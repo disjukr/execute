@@ -21,7 +21,8 @@ if (interactive) {
 const events: {ms: number, kind: string, title?: string}[] = [];
 const output = new TextDecoder();
 const probe = { events, stdout: "", resources:0, resourceBytes:0, files: [] as string[], fontReads: [] as string[],
-  systemFiles:0, systemReads:[] as string[], systemApiSet:false, systemConfigRead:false };
+  systemFiles:0, systemReads:[] as string[], systemApiSet:false, systemConfigRead:false,
+  savedGameBytes:0, savedMoves:[] as string[], localizedFolders:0, firstExitMs:0 };
 Object.assign(window, { graphicsProbe: probe });
 
 try {
@@ -92,6 +93,13 @@ try {
     storage.createDirectory("C:\\Program Files");
     storage.createDirectory("C:\\Program Files (x86)");
   }
+  // A profile without Saved Games skips the Shell calls made on shutdown.
+  // Keep all writes in this probe, including both folders' desktop.ini files.
+  const profile = "C:\\Users\\Player";
+  if (target === "chess") {
+    for (const folder of ["C:\\Users", profile, profile+"\\Saved Games", profile+"\\AppData", profile+"\\AppData\\Local"])
+      storage.createDirectory(folder);
+  }
   const fileSystem = {
     ...storage,
     stat(name:string,fields?:Parameters<typeof storage.stat>[1]) {
@@ -127,8 +135,17 @@ try {
   };
   const args = target === "aio" && api !== "gui" ? ["--cube", api, "--bench", "3"] : [];
   status.hidden=true;
-  const code = await runExecutable({path, cwd, args, d3d11Preview: target === "interop" || (target === "aio" && ["dx10", "dx11", "dx12", "gui"].includes(api))}, {
+  const launch = () => runExecutable({path, cwd, args, d3d11Preview: target === "interop" || (target === "aio" && ["dx10", "dx11", "dx12", "gui"].includes(api))}, {
     assetsURL: "../assets/", display, fileSystem, apiSetSchema, isMuted: () => !interactive,
+    registry: target === "chess" ? {
+      hasKey: key => key.hive==="HKEY_CURRENT_USER" && key.path.toLowerCase()==="volatile environment",
+      readValue(key, name) {
+        if (key.hive!=="HKEY_CURRENT_USER" || key.path.toLowerCase()!=="volatile environment" ||
+            name.toUpperCase()!=="USERPROFILE") return;
+        const value=Uint16Array.from([...profile,"\0"], ch=>ch.charCodeAt(0));
+        return {type:1, bytes:new Uint8Array(value.buffer)};
+      },
+    } : undefined,
     d3d9FrameBudgetMs: target!=="tm" || !params.has("solo") ? undefined :
       params.has("realTime") ? false : params.has("frameMs") ? Number(params.get("frameMs")) : undefined,
     signal: new AbortController().signal,
@@ -140,6 +157,35 @@ try {
         ...("title" in event ? {title: String(event.title).slice(0, 180)} : {}) });
     },
   });
+  let code=await launch();
+  if (!interactive && target==="chess" && code===0) {
+    for (const name of probe.files) {
+      if (!name.toLowerCase().startsWith(profile.toLowerCase()+"\\saved games\\")) continue;
+      const data=storage.readFile(name);
+      if (!data) continue;
+      const bytes=data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
+      if (/\.chesstitanssave-ms$/i.test(name)) {
+        probe.savedGameBytes=bytes.length;
+        // Rich Game Media header followed by the optional image and move text.
+        // A valid header alone is not a playable save.
+        if (bytes.length>=24 && new TextDecoder().decode(bytes.subarray(0,4))==="RGMH") {
+          const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.length);
+          const start=view.getUint32(8,true)+view.getUint32(20,true);
+          const moves=new TextDecoder().decode(bytes.subarray(start)).split(/\r?\n\r?\n/)[1];
+          probe.savedMoves=moves?.trim().split(/\s+/) ?? [];
+        }
+      } else if (/\\desktop\.ini$/i.test(name)) {
+        const text=new TextDecoder(bytes[0]===0xff ? "utf-16le" : "utf-8").decode(bytes);
+        if (/^LocalizedResourceName=@.+,-\d+$/mi.test(text)) probe.localizedFolders++;
+      }
+    }
+    if (probe.localizedFolders!==2 || probe.savedMoves[0]!=="e2e4" ||
+        !/^[a-h][1-8][a-h][1-8]$/.test(probe.savedMoves[1] ?? ""))
+      throw Error("Incomplete saved game or folder metadata");
+    // Launch another guest process against the same private file system.
+    probe.firstExitMs=Math.round(performance.now());
+    code=await launch();
+  }
   status.textContent = "Exit code " + code;
 } catch (error) {
   status.textContent = String(error);

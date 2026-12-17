@@ -463,12 +463,15 @@ on the host clock. Closing the last presenting device restores normal speed.
 Use `--tm-real-time` for measurements with an unpaced guest clock.
 
 For Windows 7 Chess Titans (AMD64), place `chess.exe`, `chess.dll` and
-`en-US/chess.exe.mui` together. The 90-second test waits for the default
+`en-US/chess.exe.mui` together. The 150-second test waits for the default
 camera and both pawn ranks, dismisses the tip and selects e2. It checks
 that e3 and e4 light up before clicking e4, then looks for the white pawn
-on e4 and a black piece on rank five or six. The report records each
-milestone in milliseconds. A pass ends the temporary browser session
-after the computer's reply with the game still running.
+on e4 and a black piece on rank five or six. The test closes the title bar
+and checks the two localized folders and both moves in the saved game.
+It launches a new process in the same in-memory profile, accepts the resume
+prompt, verifies the restored board and closes it again. Both processes
+must exit successfully. The report records each milestone in milliseconds.
+Interactive sessions leave all moves and close actions to the player.
 
 Use [AIO Graphics Test 2.3.1](https://github.com/The412Banner/AIO-Graphics-Test/releases/tag/2.3.1)
 with `--api dx7`, `ddraw2d`, `dx8`, `dx9`, `dx10`, `dx11`, `dx12`, `gl` or `vk`.

@@ -38,7 +38,7 @@ const frameMs=values["tm-frame-ms"]===undefined ? undefined : Number(values["tm-
 if (frameMs!==undefined && (!solo || !Number.isFinite(frameMs) || frameMs<1 || frameMs>1000))
   throw Error("--tm-frame-ms requires --tm-solo, --tm-roundtrip or interactive --tm, and a frame budget between 1 and 1000 ms");
 const limit=solo ? 3600000 : 600000;
-const timeout=Number(values.timeout ?? (solo ? 1500000 : gui ? 120000 : target==="chess" ? 90000 : 30000));
+const timeout=Number(values.timeout ?? (solo ? 1500000 : gui ? 120000 : target==="chess" ? 150000 : 30000));
 if (!Number.isInteger(timeout) || timeout<1000 || timeout>limit) throw Error("Expected timeout in ms between 1000 and "+limit);
 const driveMs=Number(values["tm-drive-ms"] ?? 0);
 if (values["tm-drive-ms"]!==undefined && (!solo || interactive || !Number.isInteger(driveMs) || driveMs<1000 || driveMs>=timeout))
@@ -204,10 +204,13 @@ function sample(chess,solo,aio) {
   const dialog=document.querySelector("dialog.execute-message-box[open]");
   const title=wnd?.querySelector(".execute-title")?.textContent;
   const rect=canvas?.getBoundingClientRect();
-  const button=dialog?.querySelector("button")?.getBoundingClientRect();
+  const button=(dialog?.querySelector("button[autofocus]") ?? dialog?.querySelector("button"))?.getBoundingClientRect();
+  const close=chess && wnd?.querySelector('.execute-caption [data-control="close"]')?.getBoundingClientRect();
   const state={
     status:document.querySelector("#graphics-status")?.textContent,
     title, probe:window.graphicsProbe,
+    resumeChoice:chess && !!dialog?.querySelector('input[type="checkbox"]') && dialog.querySelectorAll("button").length===2,
+    close:close && [close.x+close.width/2,close.y+close.height/2],
     dialog:dialog?.innerText.slice(0,1400),
     button:button && [button.x+button.width/2,button.y+button.height/2],
     network:canvas?.dataset.dialog && title==="Network check" &&
@@ -300,7 +303,7 @@ async function run(call) {
   const end=Date.now()+timeout;
   await call("Log.enable");
   await call("Page.navigate",{url});
-  let state, captured=false, clicked=false, networkStart,networkAttempt,boardStart, replyStart, animationStart, animationChanges=0;
+  let state, captured=false, clicked=false, networkStart,networkAttempt,boardStart, replyStart, resumeStart, animationStart, animationChanges=0;
   while (Date.now()<end) {
     await sleep(100);
     const value=await call("Runtime.evaluate",{expression,returnByValue:true});
@@ -325,7 +328,7 @@ async function run(call) {
       await capture("frame");
       captured=true;
     }
-    if (state.board && !state.status && state.title==="Chess Titans") {
+    if (state.board && !state.status && !report.replyMs && state.title==="Chess Titans") {
       const {ready,selected,moved,advanced,rect}=state.board;
       const point=(x,y)=>[rect[0]+x*rect[2]/800,rect[1]+y*rect[3]/497];
       if (!ready) boardStart=undefined;
@@ -349,9 +352,30 @@ async function run(call) {
           if (state.ms-replyStart>=750) {
             await capture("reply");
             report.replyMs=state.ms;
-            break;
+            if (!state.close) throw Error("No Chess Titans caption close button");
+            await click(state.close);
           }
         } else replyStart=undefined;
+      }
+    }
+    if (target==="chess" && report.replyMs && state.probe?.firstExitMs) {
+      report.firstExitMs=state.probe.firstExitMs;
+      if (state.dialog && state.resumeChoice && state.button && !report.promptMs) {
+        await capture("resume");
+        report.promptMs=state.ms;
+        await click(state.button);
+        clicked=true;
+      }
+      if (report.promptMs && !report.resumedMs) {
+        if (state.board?.moved && state.board.whites===7 && state.board.advanced) {
+          resumeStart??=state.ms;
+          if (state.ms-resumeStart>750) {
+            await capture("resumed");
+            report.resumedMs=state.ms;
+            if (!state.close) throw Error("No close button after resuming the saved game");
+            await click(state.close);
+          }
+        } else resumeStart=undefined;
       }
     }
     if (state.status) break;
@@ -389,14 +413,17 @@ async function run(call) {
   }
   if (driver) await driver.release();
   const driven=!!driver?.complete && !roundtrip && !report.driveError;
-  if (!state?.status && !report.dialog && !report.replyMs && !driven && !report.driveError) await capture("timeout");
-  if (target==="chess" && state?.status && report.title) await capture("end");
+  if (!state?.status && !report.dialog && !driven && !report.driveError) await capture("timeout");
+  if (target==="chess" && state?.status && report.title) {
+    await capture("end");
+    if (report.resumedMs && state.status==="Exit code 0") report.closedMs=state.ms;
+  }
   report.status=report.driveError || state?.status || (driven ? "A01 solo acceleration and road motion verified" :
-    report.replyMs ? "e2-e4 and computer reply verified" : report.dialog ? "blocked by dialog" : "timed out");
+    report.dialog ? "blocked by dialog" : "timed out");
   report.probe=state?.probe;
   report.ok=roundtrip ? !!report.stages?.quit && report.status==="Exit code 0" :
     gui ? !!report.restoredMs && report.status==="Exit code 0" :
-    solo ? driven : target==="chess" ? !!report.replyMs :
+    solo ? driven : target==="chess" ? !!report.closedMs :
     report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.longestAnimationMs>=500));
   if (driveMs && !(report.drive?.frames>=2)) report.ok=false;
   if (steer && !report.drive?.opening) report.ok=false;
