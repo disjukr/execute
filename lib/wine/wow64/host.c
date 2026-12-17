@@ -586,6 +586,25 @@ S(GetVersion) { return GetVersion(); }
 S(GetVersionExA) { return GetVersionExA(P(0)); }
 S(GetVersionExW) { return GetVersionExW(P(0)); }
 S(VerifyVersionInfoW) { return VerifyVersionInfoW(P(0),a[1],arg64(a+2)); }
+S(OpenProcess) { return HandleToLong(OpenProcess(a[0],a[1],a[2])); }
+S(OpenThread) { return HandleToLong(OpenThread(a[0],a[1],a[2])); }
+S(DuplicateHandle) {
+    HANDLE h;
+    if (!DuplicateHandle(LongToHandle((LONG)a[0]),LongToHandle((LONG)a[1]),LongToHandle((LONG)a[2]),
+            a[3] ? &h : NULL,a[4],a[5],a[6])) return FALSE;
+    if (a[3]) *(DWORD *)P(3)=HandleToLong(h);
+    return TRUE;
+}
+S(ProcessIdToSessionId) { return ProcessIdToSessionId(a[0],P(1)); }
+S(GetSystemWindowsDirectoryW) { return GetSystemWindowsDirectoryW(P(0),a[1]); }
+S(GetUserDefaultUILanguage) { return GetUserDefaultUILanguage(); }
+S(GetSystemDefaultUILanguage) { return GetSystemDefaultUILanguage(); }
+S(GetThreadUILanguage) { return GetThreadUILanguage(); }
+S(CreateMemoryResourceNotification) { return HandleToLong(CreateMemoryResourceNotification(a[0])); }
+S(GetLongPathNameW) { return GetLongPathNameW(P(0),P(1),a[2]); }
+S(FindResourceExW) { return ptr32(FindResourceExW(a[0]?P(0):image,P(1),P(2),a[3])); }
+S(GetStringTypeExW) { return GetStringTypeExW(a[0],a[1],P(2),a[3],P(4)); }
+S(GetFileInformationByHandle) { return GetFileInformationByHandle(H(0),P(1)); }
 S(GetProcessId) { return GetProcessId(LongToHandle((LONG)a[0])); }
 S(IsWow64Process) { return IsWow64Process(LongToHandle((LONG)a[0]),P(1)); }
 S(IsWow64Process2) { return IsWow64Process2(LongToHandle((LONG)a[0]),P(1),P(2)); }

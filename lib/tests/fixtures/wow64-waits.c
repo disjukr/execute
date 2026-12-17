@@ -27,5 +27,13 @@ void start(void)
         !SetEvent(handles[0]) || WaitForMultipleObjectsEx(2,handles,TRUE,0,TRUE)!=WAIT_OBJECT_0) ExitProcess(20);
     CloseHandle(handles[0]);
     CloseHandle(handles[1]);
+    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,GetCurrentProcessId());
+    if (!process || GetProcessId(process)!=GetCurrentProcessId() || !CloseHandle(process)) ExitProcess(21);
+    HANDLE current=GetCurrentProcess();
+    struct { HANDLE value; DWORD sentinel; } copy={NULL,43};
+    event=CreateEventW(NULL,TRUE,FALSE,NULL);
+    if (!event || !DuplicateHandle(current,event,current,&copy.value,0,FALSE,DUPLICATE_SAME_ACCESS) ||
+        copy.sentinel!=43 || !SetEvent(event) || !CloseHandle(event) ||
+        WaitForSingleObject(copy.value,0)!=WAIT_OBJECT_0 || !CloseHandle(copy.value)) ExitProcess(22);
     ExitProcess(42);
 }
