@@ -12,6 +12,14 @@ void start(void)
     if (RegQueryValueExW(key, L"ExecuteProof", 0, &type, actual, &size) ||
         type != REG_BINARY || size != sizeof(value)) ExitProcess(4);
     for (unsigned i = 0; i < sizeof(value); i++) if (actual[i] != value[i]) ExitProcess(5);
+    /* The legacy API writes the default REG_SZ, including the terminator,
+       even when the caller supplies a zero or inaccurate byte count. */
+    if (RegSetValueW(key, NULL, REG_BINARY, L"x", 0) != ERROR_INVALID_PARAMETER ||
+        RegSetValueW(key, NULL, REG_SZ, NULL, 0) != ERROR_INVALID_PARAMETER)
+        ExitProcess(15);
+    if (RegSetValueW(key, L"Nested", REG_SZ, L"\xAC00z", 0)) ExitProcess(16);
+    if (RegSetValueW(key, NULL, REG_SZ, L"", 77) != ERROR_ACCESS_DENIED) ExitProcess(17);
+    if (RegSetValueA(key, "Nested", REG_SZ, "abc", 1)) ExitProcess(18);
     if (RegCloseKey(key)) ExitProcess(6);
     DWORD disposition=0;
     if (RegCreateKeyExW(HKEY_CURRENT_USER,L"Software\\ExecuteHostWriteSmoke_bf83c8b2",0,NULL,0,
@@ -19,6 +27,8 @@ void start(void)
         ExitProcess(13);
     if (RegCreateKeyW(HKEY_CURRENT_USER,L"Software\\ExecuteHostWriteSmoke_bf83c8b2",&key) || RegCloseKey(key))
         ExitProcess(14);
+    if (RegCreateKeyA(HKEY_CURRENT_USER,"Software\\ExecuteHostWriteSmoke_bf83c8b2",&key) || RegCloseKey(key))
+        ExitProcess(19);
     HANDLE file = CreateFileW(L"execute-write-proof.bin", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) ExitProcess(7);
     if (!WriteFile(file, value, sizeof(value), &written, NULL) || written != sizeof(value)) ExitProcess(8);

@@ -1553,6 +1553,11 @@
     ["RegDeleteKeyExA","kernelbase.RegDeleteKeyExA"],
     ["SaferIdentifyLevel","kernelbase.SaferIdentifyLevel"],
     ["SaferGetLevelInformation","kernelbase.SaferGetLevelInformation"],
-    ["RegisterTraceGuidsA","ntdll.EtwRegisterTraceGuidsA"]
+    ["RegisterTraceGuidsA","ntdll.EtwRegisterTraceGuidsA"],
+    ["RegSetValueW","kernelbase.RegSetValueW"],
+    ["RegSetKeyValueW","kernelbase.RegSetKeyValueW"],
+    ["RegCreateKeyA","kernelbase.RegCreateKeyA"],
+    ["RegSetValueA","kernelbase.RegSetValueA"],
+    ["RegSetKeyValueA","kernelbase.RegSetKeyValueA"]
   ]
 }

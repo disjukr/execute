@@ -918,3 +918,7 @@ EnumResourceNamesExW @984
 GlobalMemoryStatus @985
 GetFileAttributesA @986
 SetFileAttributesA @987
+RegSetValueW=execute_RegSetValueW @988
+RegCreateKeyA=execute_RegCreateKeyA @989
+RegSetKeyValueA=execute_RegSetKeyValueA @990
+RegSetValueA=execute_RegSetValueA @991
