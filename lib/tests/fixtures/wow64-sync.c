@@ -1,5 +1,13 @@
 #include <windows.h>
 
+static int calls;
+static BOOL WINAPI initialize(INIT_ONCE *once,void *data,void **out)
+{
+    if (++calls==1) return FALSE;
+    *out=data;
+    return TRUE;
+}
+
 static BOOL WINAPI ctrl_handler(DWORD event) { return event==CTRL_C_EVENT; }
 
 void start(void)
@@ -8,6 +16,19 @@ void start(void)
         !SetConsoleCtrlHandler(ctrl_handler,TRUE) || !SetConsoleCtrlHandler(ctrl_handler,TRUE) ||
         !SetConsoleCtrlHandler(ctrl_handler,FALSE) || !SetConsoleCtrlHandler(ctrl_handler,FALSE) ||
         SetConsoleCtrlHandler(ctrl_handler,FALSE) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(80);
+    struct { INIT_ONCE once; DWORD guard; } onceState={INIT_ONCE_STATIC_INIT,42};
+    BOOL pending=TRUE;
+    void *context=NULL;
+    if (InitOnceExecuteOnce(&onceState.once,initialize,&calls,&context) ||
+        !InitOnceExecuteOnce(&onceState.once,initialize,&calls,&context) || context!=&calls ||
+        !InitOnceExecuteOnce(&onceState.once,initialize,NULL,&context) || calls!=2 ||
+        !InitOnceBeginInitialize(&onceState.once,INIT_ONCE_CHECK_ONLY,&pending,&context) ||
+        pending || context!=&calls || onceState.guard!=42) ExitProcess(180);
+    INIT_ONCE async=INIT_ONCE_STATIC_INIT;
+    if (!InitOnceBeginInitialize(&async,INIT_ONCE_ASYNC,&pending,NULL) || !pending ||
+        !InitOnceComplete(&async,INIT_ONCE_ASYNC,&calls) ||
+        !InitOnceBeginInitialize(&async,INIT_ONCE_CHECK_ONLY,&pending,&context) || pending || context!=&calls)
+        ExitProcess(181);
     DWORD index=TlsAlloc();
     if (index==TLS_OUT_OF_INDEXES) ExitProcess(1);
     SetLastError(42);

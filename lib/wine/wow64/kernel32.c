@@ -109,6 +109,18 @@ static CRITICAL_SECTION console_section={.LockCount=-1};
 #include "wine-stack32.inc"
 #include "wine-wer32.inc"
 #include "format-message.h"
+
+/* Keep the callback, pointer-sized CAS and context entirely in the caller's
+ * ABI. Address waits use the shared desktop queue, as they do on AMD64. */
+#define RtlWaitOnAddress(addr,cmp,size,timeout) WaitOnAddress(addr,cmp,size,INFINITE)
+#define RtlWakeAddressAll WakeByAddressAll
+#define RtlNtStatusToDosError GuestStatusToError
+#define ReadPointerAcquire(addr) __atomic_load_n(addr,__ATOMIC_ACQUIRE)
+#include "wine-once32.inc"
+#undef ReadPointerAcquire
+#undef RtlNtStatusToDosError
+#undef RtlWakeAddressAll
+#undef RtlWaitOnAddress
 #include "fls.h"
 
 BOOL WINAPI PortInitializeCriticalSectionEx(CRITICAL_SECTION *cs,DWORD spins,DWORD flags)

@@ -850,6 +850,9 @@ S(AcquireSRWLockShared) { AcquireSRWLockShared(P(0)); return 0; }
 S(ReleaseSRWLockShared) { ReleaseSRWLockShared(P(0)); return 0; }
 S(TryAcquireSRWLockShared) { return TryAcquireSRWLockShared(P(0)); }
 
+S(WaitOnAddress) { return WaitOnAddress(P(0),P(1),a[2],a[3]); }
+S(WakeByAddressSingle) { WakeByAddressSingle(P(0)); return 0; }
+S(WakeByAddressAll) { WakeByAddressAll(P(0)); return 0; }
 S(GuestCriticalWait) {
     static const LONG zero;
     LONG *lock=P(0);
