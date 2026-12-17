@@ -32,7 +32,7 @@ static int WS2_recv_base(SOCKET,WSABUF *,DWORD,DWORD *,DWORD *,struct sockaddr *
                          OVERLAPPED *,LPWSAOVERLAPPED_COMPLETION_ROUTINE,WSABUF *);
 static int WS2_sendto(SOCKET,WSABUF *,DWORD,DWORD *,DWORD,const struct sockaddr *,int,
                       OVERLAPPED *,LPWSAOVERLAPPED_COMPLETION_ROUTINE);
-#include "wine-winsock32.inc"
+#include "wine-winsock.inc"
 #undef WSACleanup
 #undef WSAStartup
 #undef strcpy

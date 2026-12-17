@@ -22,6 +22,7 @@ try {
     : location.search === '?wow64-openal' ? 'wow64-openal.exe'
     : location.search === '?wow64-dsound' ? 'wow64-dsound.exe'
     : location.search === '?wow64-multimedia' ? 'wow64-multimedia.exe'
+    : location.search === '?winsock-offline' ? 'winsock-offline.exe'
     : location.search === '?wow64-offline' ? 'wow64-offline.exe'
     : location.search === '?wow64-waits' ? 'wow64-waits.exe'
     : location.search === '?char-upper' ? 'user32-char-upper.exe'
@@ -114,10 +115,11 @@ try {
     files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
   }));
   const dragFixture = name === 'shell-drag-accept.exe';
-  if (name.startsWith('user32-char-') || name.startsWith('wow64-')) {
+  if (name.startsWith('user32-char-') || name.startsWith('wow64-') || name==='winsock-offline.exe') {
     const extra=name.endsWith('32.exe') || name.startsWith('wow64-') ?
       ['wow64host.exe','user32.dll','gdi32.dll','kernelbase.dll','i386-user32.dll','i386-kernel32.dll','i386-gdi32.dll'] :
       ['user32.dll','kernelbase.dll','gdi32.dll'];
+    if (name==='winsock-offline.exe') extra.push('ws2_32.dll','wsock32.dll','ucrtbase.dll');
     if (name==='wow64-threads.exe') extra.push('i386-winmm.dll','i386-version.dll');
     if (name==='wow64-d3d9.exe') extra.push('i386-d3d9.dll','i386-msvcrt.dll');
     if (name==='wow64-dsound.exe') extra.push('i386-dsound.dll');
