@@ -9,8 +9,13 @@
 #include <windows.h>
 #include <commctrl.h>
 
+#ifdef _WIN64
 __declspec(dllimport) LONG WINAPI RtlEnterCriticalSection(RTL_CRITICAL_SECTION *);
 __declspec(dllimport) LONG WINAPI RtlLeaveCriticalSection(RTL_CRITICAL_SECTION *);
+#else
+#define RtlEnterCriticalSection EnterCriticalSection
+#define RtlLeaveCriticalSection LeaveCriticalSection
+#endif
 
 struct callback {
     struct callback *next;

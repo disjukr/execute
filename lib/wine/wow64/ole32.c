@@ -79,6 +79,7 @@ static void string_free(void *p) { HeapFree(GetProcessHeap(),0,p); }
 #include "../winrt/initialize-spy.h"
 #include "../winrt/apartment-api.h"
 #include "../winrt/ole-clipboard.h"
+#include "../winrt/ole-drop.h"
 HRESULT WINAPI CoInitialize(void *reserved) { return CoInitializeEx(reserved,COINIT_APARTMENTTHREADED); }
 #define TRACE(...) ((void)0)
 

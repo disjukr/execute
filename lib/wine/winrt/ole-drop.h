@@ -18,7 +18,7 @@ struct ole_drop_packet
     UINT token;
     LONG x,y;
     DWORD keys;
-    WCHAR *text;
+    UINT64 text; /* fixed-width address for the GUI transport */
 };
 
 static const WCHAR ole_drop_property[]=L"Execute.OleDropTarget";
@@ -56,7 +56,7 @@ static LRESULT CALLBACK ole_drop_window(HWND window,UINT message,WPARAM wparam,L
     struct ole_clipboard_text *object=HeapAlloc(GetProcessHeap(),0,
         sizeof(*object)+GUEST_OLE_TEXT_DROP_LIMIT*sizeof(WCHAR));
     if (!object) return 0;
-    struct ole_drop_packet packet={(UINT)wparam,0,0,0,(WCHAR *)object->text};
+    struct ole_drop_packet packet={(UINT)wparam,0,0,0,(UINT_PTR)object->text};
     POINT client;
     if (!registration->transport(window,GUEST_OLE_TEXT_DROP_TAKE,(unsigned *)&packet)) {
         HeapFree(GetProcessHeap(),0,object);
