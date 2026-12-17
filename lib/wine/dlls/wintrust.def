@@ -1,0 +1,4 @@
+LIBRARY wintrust.dll
+EXPORTS
+WinVerifyTrust
+WinVerifyTrustEx

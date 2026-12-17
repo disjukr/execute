@@ -1,5 +1,7 @@
 #include <windows.h>
 #include <wtsapi32.h>
+#include <wintrust.h>
+#include <softpub.h>
 
 static FARPROC required(HMODULE module,const char *name)
 {
@@ -12,6 +14,16 @@ static FARPROC required(HMODULE module,const char *name)
 static void check_resources(void)
 {
     static const WCHAR name[]=L"D:\\Resources\\wow64-modal.exe";
+    HMODULE trust=LoadLibraryW(L"wintrust.dll");
+    LONG (WINAPI *verify)(HWND,GUID *,void *)=(void *)required(trust,"WinVerifyTrust");
+    GUID action=WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    WINTRUST_FILE_INFO file_info={.cbStruct=sizeof(file_info),.pcwszFilePath=name};
+    WINTRUST_DATA policy={.cbStruct=sizeof(policy),.dwUIChoice=WTD_UI_NONE,
+        .dwUnionChoice=WTD_CHOICE_FILE,.pFile=&file_info,.dwStateAction=WTD_STATEACTION_VERIFY};
+    if (verify(NULL,&action,&policy)!=TRUST_E_NOSIGNATURE || GetLastError()!=TRUST_E_NOSIGNATURE ||
+        policy.hWVTStateData) ExitProcess(87);
+    policy.dwStateAction=WTD_STATEACTION_CLOSE;
+    if (verify(NULL,&action,&policy) || !FreeLibrary(trust)) ExitProcess(88);
     if (LoadLibraryW(L"fixed-lang.dll")) ExitProcess(75);
     HMODULE lang=LoadLibraryW(L"move-lang.dll");
     WCHAR resource[6];

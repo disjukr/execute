@@ -217,6 +217,7 @@ export async function runExecutable(
         "uxtheme",
         "imm32",
         "dwmapi",
+        "wintrust",
         "ws2_32",
         "wininet",
         "msvcrt",
