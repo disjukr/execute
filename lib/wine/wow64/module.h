@@ -27,25 +27,45 @@ void WINAPI PortExecuteInitializeModules(void)
     ExitProcess(entry());
 }
 
-static HMODULE get_module(const WCHAR *name,BOOL load)
+static HMODULE get_module(const WCHAR *name,BOOL load,DWORD flags)
 {
     if (!name && !load) return main_image();
+    if (!name || (flags&LOAD_WITH_ALTERED_SEARCH_PATH && flags&0x1f00)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (flags==0x4000 /* LOAD_LIBRARY_SEARCH_SYSTEM32_NO_FORWARDER */) flags=LOAD_LIBRARY_SEARCH_SYSTEM32;
+    if (flags && flags!=LOAD_WITH_ALTERED_SEARCH_PATH &&
+        flags!=LOAD_LIBRARY_SEARCH_SYSTEM32 && flags!=LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
     DWORD error=ERROR_MOD_NOT_FOUND;
-    HMODULE module=(HMODULE)GuestModule(load ? WOW_MODULE_LOAD : WOW_MODULE_FIND,0,(DWORD)name,(DWORD)&error);
+    HMODULE module=(HMODULE)GuestModule(load ? WOW_MODULE_LOAD : WOW_MODULE_FIND,flags,(DWORD)name,(DWORD)&error);
     if (!module) SetLastError(error);
     else if (load && !attach_modules(module,NULL)) return NULL;
     return module;
 }
-static HMODULE get_module_ansi(const char *name,BOOL load)
+static HMODULE get_module_ansi(const char *name,BOOL load,DWORD flags)
 {
     WCHAR wide[MAX_PATH];
     if (name && !MultiByteToWideChar(CP_ACP,0,name,-1,wide,MAX_PATH)) return NULL;
-    return get_module(name ? wide : NULL,load);
+    return get_module(name ? wide : NULL,load,flags);
 }
-HMODULE WINAPI PortGetModuleHandleA(LPCSTR name) { return get_module_ansi(name,FALSE); }
-HMODULE WINAPI PortGetModuleHandleW(LPCWSTR name) { return get_module(name,FALSE); }
-HMODULE WINAPI PortLoadLibraryA(LPCSTR name) { return get_module_ansi(name,TRUE); }
-HMODULE WINAPI PortLoadLibraryW(LPCWSTR name) { return get_module(name,TRUE); }
+HMODULE WINAPI PortGetModuleHandleA(LPCSTR name) { return get_module_ansi(name,FALSE,0); }
+HMODULE WINAPI PortGetModuleHandleW(LPCWSTR name) { return get_module(name,FALSE,0); }
+HMODULE WINAPI PortLoadLibraryExA(LPCSTR name,HANDLE reserved,DWORD flags)
+{
+    if (reserved) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    return get_module_ansi(name,TRUE,flags);
+}
+HMODULE WINAPI PortLoadLibraryExW(LPCWSTR name,HANDLE reserved,DWORD flags)
+{
+    if (reserved) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    return get_module(name,TRUE,flags);
+}
+HMODULE WINAPI PortLoadLibraryA(LPCSTR name) { return PortLoadLibraryExA(name,NULL,0); }
+HMODULE WINAPI PortLoadLibraryW(LPCWSTR name) { return PortLoadLibraryExW(name,NULL,0); }
 BOOL WINAPI PortFreeLibrary(HMODULE module)
 {
     if (!GuestModule(WOW_MODULE_FREE,(DWORD)module,0,0)) {

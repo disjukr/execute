@@ -38,6 +38,14 @@ void start(void)
     if (LoadLibraryA("wow-wrong") || GetLastError()!=ERROR_BAD_EXE_FORMAT ||
         GetModuleHandleA("wow-wrong")) ExitProcess(13);
     if (GetModuleHandleW(L"wow-dynamic.dll")) ExitProcess(7);
+    if (LoadLibraryExA("wow-dynamic",(HANDLE)1,0) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        LoadLibraryExW(L"wow-dynamic",NULL,LOAD_WITH_ALTERED_SEARCH_PATH|LOAD_LIBRARY_SEARCH_SYSTEM32) ||
+        GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(14);
+    HMODULE extra=LoadLibraryExA("wow-dynamic.dll   ",NULL,LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    if (!extra || extra!=LoadLibraryExW(L"C:\\bin\\wow-dynamic.dll",NULL,LOAD_WITH_ALTERED_SEARCH_PATH) ||
+        !FreeLibrary(extra) || !FreeLibrary(extra) || GetModuleHandleW(L"wow-dynamic.dll")) ExitProcess(15);
+    if (LoadLibraryExW(L"kernel32",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32)!=GetModuleHandleW(L"kernel32"))
+        ExitProcess(16);
     for (int i=0;i<2;i++) {
         DWORD detaches=0;
         HMODULE lib=LoadLibraryW(L"wow-dynamic.dll");
