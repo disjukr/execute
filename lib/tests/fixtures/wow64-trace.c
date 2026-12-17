@@ -48,6 +48,13 @@ static void tokens(void)
 void start(void)
 {
     tokens();
+    HANDLE source=RegisterEventSourceW(NULL,L"Test provider");
+    const WCHAR *text[9]={L"hello",L"world",L"1",L"2",L"3",L"4",L"5",L"6",L"7"};
+    if (!source || !ReportEventW(source,EVENTLOG_INFORMATION_TYPE,3,42,NULL,2,0,text,NULL) ||
+        !ReportEventW(source,EVENTLOG_WARNING_TYPE,5,43,NULL,9,0,text,NULL) ||
+        ReportEventW(source,EVENTLOG_ERROR_TYPE,5,44,NULL,2,0,NULL,NULL) ||
+        GetLastError()!=ERROR_INVALID_PARAMETER || !DeregisterEventSource(source) ||
+        DeregisterEventSource(source) || GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(33);
     const GUID id={0xf5e3188,0xac92,0x49b6,{0xbf,0x89,0xf9,0xac,0xff,0x0a,0x27,0xe4}};
     EVENT_DESCRIPTOR event={.Id=7};
     struct { REGHANDLE handle; DWORD end; } provider={0,42};

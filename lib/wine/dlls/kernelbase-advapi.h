@@ -2,6 +2,7 @@
  * caller as a pointer, including after a close or across handle types.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "winsafer.h"
+#include "advapi-handle.h"
 
 enum advapi_kind { ADVAPI_LEVEL, ADVAPI_SOURCE };
 struct advapi_object {
@@ -14,7 +15,7 @@ struct advapi_object {
 
 static RTL_SRWLOCK advapi_lock;
 static struct advapi_object *advapi_objects;
-static ULONG_PTR advapi_serial;
+static DWORD advapi_serial;
 
 static BOOL advapi_error(DWORD error)
 {
@@ -35,7 +36,13 @@ static HANDLE advapi_open(enum advapi_kind kind,DWORD value,DWORD scope,LPCWSTR 
     object->scope=scope;
     if (size) registry_copy(object->name,name,size);
     RtlAcquireSRWLockExclusive(&advapi_lock);
-    HANDLE id=object->id=(HANDLE)(ULONG_PTR)(0x100000000ull + ++advapi_serial);
+    if (advapi_serial==MAXDWORD) {
+        RtlReleaseSRWLockExclusive(&advapi_lock);
+        HeapFree(GetProcessHeap(),0,object);
+        SetLastError(ERROR_NO_SYSTEM_RESOURCES);
+        return NULL;
+    }
+    HANDLE id=object->id=advapi_handle(++advapi_serial);
     object->next=advapi_objects;
     advapi_objects=object;
     RtlReleaseSRWLockExclusive(&advapi_lock);

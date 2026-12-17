@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <winternl.h>
 #include <evntprov.h>
+#include "../dlls/advapi-handle.h"
 #include <shlwapi.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -301,6 +302,26 @@ S(CoTaskMemFree) {
 static ULONGLONG arg64(const UINT *a)
 {
     return a[0]|((ULONGLONG)a[1]<<32);
+}
+S(RegisterEventSourceW) { return HandleToULong(RegisterEventSourceW(P(0),P(1))); }
+S(DeregisterEventSource) { return DeregisterEventSource(advapi_handle(a[0])); }
+S(ReportEventW) {
+    WORD count=a[5];
+    const DWORD *values=P(7);
+    LPCWSTR local[8], *strings=local;
+    if (count && !values) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (count>ARRAYSIZE(local)) {
+        strings=HeapAlloc(GetProcessHeap(),0,count*sizeof(*strings));
+        if (!strings) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+    }
+    for (unsigned i=0;i<count;i++) strings[i]=ULongToPtr(values[i]);
+    BOOL ok=ReportEventW(advapi_handle(a[0]),a[1],a[2],a[3],P(4),count,a[6],strings,P(8));
+    if (strings!=local) {
+        DWORD error=GetLastError();
+        HeapFree(GetProcessHeap(),0,strings);
+        SetLastError(error);
+    }
+    return ok;
 }
 S(EventRegister) { return EventRegister(P(0),(PENABLECALLBACK)P(1),P(2),P(3)); }
 S(EventUnregister) { return EventUnregister(arg64(a)); }
