@@ -132,6 +132,10 @@ static void file_io(void)
         !GetExitCodeThread(thread,&code) || code || !CloseHandle(thread)) ExitProcess(45);
     if (SetFilePointer(file,0,NULL,FILE_CURRENT)!=130 ||
         !ReadFile(file,data,1,&n,NULL) || n!=1 || data[0]!=130) ExitProcess(46);
+    struct { OVERLAPPED io; DWORD guard; } request={{.Offset=4097},0x12345678};
+    if (!ReadFile(file,data,3,&n,&request.io) || n!=3 || data[0]!=4097%251 || data[2]!=4099%251 ||
+        request.io.Internal || request.io.InternalHigh!=3 || request.io.Offset!=4097 ||
+        request.io.OffsetHigh || request.io.hEvent || request.guard!=0x12345678) ExitProcess(48);
     if (SetFilePointer(file,24999,NULL,FILE_BEGIN)!=24999 ||
         !ReadFile(file,data,4,&n,NULL) || n!=1 || data[0]!=24999%251 ||
         !ReadFile(file,data,4,&n,NULL) || n) ExitProcess(41);

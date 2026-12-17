@@ -1335,8 +1335,8 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
     guest_write(output,&handle,sizeof(handle));
     return 0;
 }
-__attribute__((import_module("browser"),import_name("fileWrite"))) int file_write(unsigned handle,uint64_t src,unsigned count,uint64_t written,uint64_t overlapped);
-__attribute__((import_module("browser"),import_name("fileRead"))) int file_read(unsigned handle,uint64_t dest,unsigned count,uint64_t bytes_read,uint64_t overlapped);
+__attribute__((import_module("browser"),import_name("fileWrite"))) int file_write(unsigned handle,uint64_t src,unsigned count,uint64_t written,uint64_t overlapped,unsigned word_size);
+__attribute__((import_module("browser"),import_name("fileRead"))) int file_read(unsigned handle,uint64_t dest,unsigned count,uint64_t bytes_read,uint64_t overlapped,unsigned word_size);
 __attribute__((import_module("browser"),import_name("fileClose"))) int file_close(unsigned handle);
 
 static int guest_file_or_console(uint64_t handle)
@@ -2681,13 +2681,13 @@ static uint64_t wine_leaf(unsigned service, uint64_t a, uint64_t b, uint64_t c, 
 }
 
 static unsigned transfer_file(unsigned service, uint64_t handle, uint64_t buffer, unsigned count,
-                              uint64_t transferred, uint64_t overlapped)
+                              uint64_t transferred, uint64_t overlapped, unsigned word_size)
 {
     int writing=service==WRITE_FILE;
     int pipe=(handle&~0x0ffffffcULL)==0x50000003;
     int file=(handle&~0x0ffffffcULL)==0x40000001;
     int error=overlapped && !pipe && (writing || !file) ? 87 :
-        (writing ? file_write : file_read)(handle,buffer,count,transferred,overlapped);
+        (writing ? file_write : file_read)(handle,buffer,count,transferred,overlapped,word_size);
     if (error) set_error(error);
     return !error;
 }
@@ -2729,10 +2729,9 @@ static int wow64_leaf_call(unsigned cleanup)
         return 0;
     }
     if (service==READ_FILE || service==WRITE_FILE) {
-        /* The small gate only accepts calls without an OVERLAPPED.
-         * Check it again after copying the guest's mutable argument list. */
-        if (args[4]) return -KW_EV_BREAKPOINT;
-        regs.gpr[0]=transfer_file(service,args[0],args[1],args[2],args[3],0);
+        /* Async providers retain the original guest OVERLAPPED until
+         * completion. Its two size_t fields and HANDLE are four bytes. */
+        regs.gpr[0]=transfer_file(service,args[0],args[1],args[2],args[3],args[4],4);
         return 0;
     }
     if ((service==BAD_READ_PTR || service==BAD_WRITE_PTR) && (uint64_t)args[0]+args[1]>UINT32_MAX+1ull) {
@@ -3522,7 +3521,7 @@ static int step(int allow_breakpoint_dispatch) {
     }
     case WRITE_FILE:
     case READ_FILE:
-        regs.gpr[0]=transfer_file(service,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
+        regs.gpr[0]=transfer_file(service,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),8);
         break;
     case CLOSE_HANDLE:
         if (guest_file_or_console(regs.gpr[1])) {
