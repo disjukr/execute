@@ -183,6 +183,10 @@ UINT WINAPI RegisterWindowMessageA(LPCSTR name)
     return RegisterClipboardFormatA(name);
 }
 
+#ifndef _WIN64
+ULONG GuestStatusToError(LONG status);
+#define RtlNtStatusToDosError GuestStatusToError
+#endif
 ULONG_PTR WindowQuery(HWND hwnd,unsigned op,ULONG_PTR arg);
 HWND WINAPI GetDesktopWindow(void)
 {
@@ -693,6 +697,7 @@ static HWND WIN_GetFullHandle(HWND hwnd)
 #include "user32-default-case.h"
 INT WINAPI GetDlgCtrlID(HWND hwnd) { return (INT)GetWindowLongPtrW(hwnd,GWLP_ID); }
 LONG BuildGuestHwndSiblings(HWND first,ULONG capacity,HWND *buffer,ULONG *size);
+#endif
 LONG BuildGuestHwndList(HWND first,ULONG capacity,HWND *buffer,ULONG *size,unsigned mode);
 
 static HWND *snapshot_guest_windows(HWND root,ULONG *length)
@@ -746,6 +751,7 @@ BOOL WINAPI EnumChildWindows(HWND parent,WNDENUMPROC proc,LPARAM param)
     return enumerate_guest_windows(parent,proc,param);
 }
 
+#ifdef _WIN64
 static HWND *list_window_children(HWND parent)
 {
     const HWND first=GetWindow(parent,GW_CHILD);
@@ -1257,10 +1263,6 @@ HWND WINAPI SetFocus(HWND hwnd)
     return previous;
 }
 
-#endif
-#ifndef _WIN64
-ULONG GuestStatusToError(LONG status);
-#define RtlNtStatusToDosError GuestStatusToError
 #endif
 
 DWORD WINAPI GetQueueStatus(UINT flags)
@@ -2634,14 +2636,7 @@ LRESULT WINAPI DispatchMessageW(const MSG *msg) { return dispatch_message(msg,FA
 #ifndef _WIN64
 static void handle_window_pos_changed(HWND,const WINDOWPOS *);
 #endif
-#ifdef _WIN64
 INT ReadWindowCaption(HWND,LPWSTR,INT);
-BOOL WriteWindowCaption(HWND,LPCWSTR);
-
-static BOOL is_caption_message(UINT msg)
-{
-    return msg==WM_GETTEXT || msg==WM_GETTEXTLENGTH || msg==WM_SETTEXT;
-}
 static WCHAR *caption_to_wide(LPCSTR text)
 {
     INT size=MultiByteToWideChar(CP_ACP,0,text,-1,NULL,0);
@@ -2651,6 +2646,13 @@ static WCHAR *caption_to_wide(LPCSTR text)
     HeapFree(GetProcessHeap(),0,wide);
     return NULL;
 }
+BOOL WriteWindowCaption(HWND,LPCWSTR);
+
+static BOOL is_caption_message(UINT msg)
+{
+    return msg==WM_GETTEXT || msg==WM_GETTEXTLENGTH || msg==WM_SETTEXT;
+}
+#ifdef _WIN64
 static char *caption_to_ansi(LPCWSTR text)
 {
     INT size=WideCharToMultiByte(CP_ACP,0,text,-1,NULL,0,NULL,NULL);
@@ -2661,6 +2663,7 @@ static char *caption_to_ansi(LPCWSTR text)
     return NULL;
 }
 
+#endif
 /* Only the calling GUI thread can directly call its own WndProc.
  * Foreign processes return their caption without sending WM_GETTEXT. */
 static BOOL caption_target(HWND hwnd,WNDPROC *proc,BOOL *ansi,BOOL writing)
@@ -2686,6 +2689,7 @@ static BOOL caption_target(HWND hwnd,WNDPROC *proc,BOOL *ansi,BOOL writing)
     *ansi=!!address[2];
     return *proc!=NULL;
 }
+#ifdef _WIN64
 #if !defined(EXECUTE_USER32_UPDOWN_FIXTURE) && !defined(EXECUTE_USER32_NOTIFY_FIXTURE) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
 static LRESULT send_window_timed(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam,UINT timeout,BOOL *sent)
 {
@@ -2805,11 +2809,12 @@ BOOL WINAPI SendMessageCallbackW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam,
     if (callback) callback(hwnd,msg,data,result);
     return TRUE;
 }
+#endif
 static INT copy_caption(HWND hwnd,WNDPROC proc,BOOL source_ansi,BOOL output_ansi,void *out,INT cap)
 {
     if (out && cap<=0) return 0;
     INT maximum=source_ansi ? 4*GUEST_WINDOW_CAPTION_MAX : GUEST_WINDOW_CAPTION_MAX;
-#if !defined(EXECUTE_USER32_EDIT_FIXTURE)
+#if defined(_WIN64) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
     if (proc && edit_state(hwnd)) maximum=INT_MAX-1;
 #endif
     if (source_ansi==output_ansi) {
@@ -2907,6 +2912,7 @@ static INT get_window_text_length(HWND hwnd,BOOL ansi)
     if (!caption_target(hwnd,&proc,&source_ansi,FALSE)) return 0;
     return copy_caption(hwnd,proc,source_ansi,ansi,NULL,0);
 }
+#ifdef _WIN64
 static BOOL set_window_text(HWND hwnd,const void *text,BOOL ansi)
 {
     WNDPROC proc;
@@ -2919,10 +2925,12 @@ static BOOL set_window_text(HWND hwnd,const void *text,BOOL ansi)
     HeapFree(GetProcessHeap(),0,converted);
     return written;
 }
+#endif
 INT WINAPI GetWindowTextW(HWND hwnd,LPWSTR text,INT capacity) { return get_window_text(hwnd,text,capacity,FALSE); }
 INT WINAPI GetWindowTextA(HWND hwnd,LPSTR text,INT capacity) { return get_window_text(hwnd,text,capacity,TRUE); }
 INT WINAPI GetWindowTextLengthW(HWND hwnd) { return get_window_text_length(hwnd,FALSE); }
 INT WINAPI GetWindowTextLengthA(HWND hwnd) { return get_window_text_length(hwnd,TRUE); }
+#ifdef _WIN64
 BOOL WINAPI SetWindowTextW(HWND hwnd,LPCWSTR text) { return set_window_text(hwnd,text,FALSE); }
 BOOL WINAPI SetWindowTextA(HWND hwnd,LPCSTR text) { return set_window_text(hwnd,text,TRUE); }
 INT WINAPI InternalGetWindowText(HWND hwnd,LPWSTR text,INT capacity)
@@ -3013,13 +3021,13 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         return 0;
     }
     if (msg==WM_NCHITTEST) return HTCLIENT;
-    if (is_caption_message(msg)) return default_caption(hwnd,msg,w,l,FALSE);
     if (msg==WM_ERASEBKGND) {
         HBRUSH background=class_background_brush(hwnd);
         RECT client;
         return background && GetClientRect(hwnd,&client) && FillRect((HDC)w,&client,background);
     }
 #endif
+    if (is_caption_message(msg)) return default_caption(hwnd,msg,w,l,FALSE);
     if (msg==WM_NCCALCSIZE) return default_nc_calc_size(hwnd,(RECT *)l);
     if (msg==WM_PAINT) {
         PAINTSTRUCT paint;
@@ -3421,10 +3429,27 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
 
 LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
-#ifdef _WIN64
     if (is_caption_message(msg)) return default_caption(hwnd,msg,w,l,TRUE);
-#endif
     return DefWindowProcW(hwnd,msg,w,l);
+}
+
+#ifdef _WIN64
+static ATOM dialog_class_atom(void);
+#endif
+#include "user32-class-query.h"
+HWND WINAPI FindWindowExA(HWND parent,HWND after,LPCSTR name,LPCSTR title)
+{
+    WCHAR class_name[256];
+    LPCWSTR class_w=(LPCWSTR)name;
+    if (!IS_INTRESOURCE(name)) {
+        if (!MultiByteToWideChar(CP_ACP,0,name,-1,class_name,ARRAY_SIZE(class_name))) return NULL;
+        class_w=class_name;
+    }
+    WCHAR *caption=title ? caption_to_wide(title) : NULL;
+    if (title && !caption) return NULL;
+    HWND hwnd=FindWindowExW(parent,after,class_w,caption);
+    if (caption) HeapFree(GetProcessHeap(),0,caption);
+    return hwnd;
 }
 
 #include "user32-win-event.h"
@@ -3450,7 +3475,6 @@ BOOL WINAPI ShowWindowAsync(HWND hwnd,int command)
     return TRUE;
 }
 
-#include "user32-class-query.h"
 #include "user32-defer-window-pos.h"
 #include "user32-display-enumeration.h"
 #include "user32-display-paths.h"

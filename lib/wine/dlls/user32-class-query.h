@@ -6,6 +6,7 @@ BOOL WINAPI GetClassInfoExW(HINSTANCE instance,LPCWSTR name,WNDCLASSEXW *info)
     const HINSTANCE builtin=GetModuleHandleW(L"user32.dll");
     if (!instance) instance=builtin;
     LPCWSTR lookup=name;
+#ifdef _WIN64
     if (instance==builtin && name) {
         if ((UINT_PTR)name==32770 || (!IS_INTRESOURCE(name) &&
             CompareStringOrdinal(name,-1,L"#32770",-1,TRUE)==CSTR_EQUAL)) {
@@ -13,6 +14,7 @@ BOOL WINAPI GetClassInfoExW(HINSTANCE instance,LPCWSTR name,WNDCLASSEXW *info)
             if (IS_INTRESOURCE(name) && atom) lookup=MAKEINTRESOURCEW(atom);
         } else production_edit_class(name);
     }
+#endif
     const struct guest_class_resources *res=find_class_resources(lookup);
     if (!res || (res->info.hInstance ? res->info.hInstance : GetModuleHandleW(NULL))!=instance) {
         SetLastError(ERROR_CLASS_DOES_NOT_EXIST);

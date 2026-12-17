@@ -21,21 +21,6 @@ int WINAPI MessageBoxA(HWND hwnd,LPCSTR text,LPCSTR title,UINT flags)
     return result;
 }
 
-HWND WINAPI FindWindowExA(HWND parent,HWND after,LPCSTR name,LPCSTR title)
-{
-    WCHAR class_name[256];
-    LPCWSTR class_w=(LPCWSTR)name;
-    if (!IS_INTRESOURCE(name)) {
-        if (!MultiByteToWideChar(CP_ACP,0,name,-1,class_name,ARRAY_SIZE(class_name))) return NULL;
-        class_w=class_name;
-    }
-    WCHAR *caption=title ? caption_to_wide(title) : NULL;
-    if (title && !caption) return NULL;
-    HWND hwnd=FindWindowExW(parent,after,class_w,caption);
-    if (caption) HeapFree(GetProcessHeap(),0,caption);
-    return hwnd;
-}
-
 static struct wm_char_mapping_data *get_wmchar_data(BOOL create)
 {
     struct guest_user_thread *thread=get_guest_user_thread(create);

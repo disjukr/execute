@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "win32-service.h"
+#include "../../process/process-services.h"
 
 __declspec(dllimport) void *WINAPI RtlGetCurrentPeb(void);
 __declspec(dllimport) NTSTATUS WINAPI NtAllocateVirtualMemory(HANDLE,void **,ULONG_PTR,SIZE_T *,ULONG,ULONG);
@@ -914,6 +915,26 @@ S(MultiByteToWideChar) { return MultiByteToWideChar(a[0],a[1],P(2),a[3],P(4),a[5
 __declspec(dllimport) NTSTATUS WINAPI RtlWaitOnAddress(const void *,const void *,SIZE_T,const LARGE_INTEGER *);
 __declspec(dllimport) void WINAPI RtlWakeAddressSingle(void *);
 __declspec(dllimport) void *WINAPI RtlImageDirectoryEntryToData(void *,BOOLEAN,USHORT,ULONG *);
+INT ReadWindowCaption(HWND,LPWSTR,INT);
+BOOL WriteWindowCaption(HWND,LPCWSTR);
+S(WriteWindowCaption) { return WriteWindowCaption(H(0),P(1)); }
+LONG BuildGuestHwndList(HWND,ULONG,HWND *,ULONG *,unsigned);
+S(ReadWindowCaption) { return ReadWindowCaption(H(0),P(1),a[2]); }
+S(BuildGuestHwndList)
+{
+    /* Wine takes the snapshot before invoking callbacks. The server's
+     * HWND array uses 64-bit slots, including its terminating handle. */
+    if (a[1]>GUEST_WINDOW_SIBLING_LIMIT) return (NTSTATUS)0xc000000d;
+    HWND *wide=HeapAlloc(GetProcessHeap(),0,a[1]*sizeof(*wide));
+    if (!wide) return (NTSTATUS)0xc0000017;
+    NTSTATUS result=BuildGuestHwndList(H(0),a[1],wide,P(3),a[4]);
+    if (!result) {
+        DWORD *handles=P(2);
+        for (ULONG i=0;i<*(ULONG *)P(3);i++) handles[i]=HandleToULong(wide[i]);
+    }
+    HeapFree(GetProcessHeap(),0,wide);
+    return result;
+}
 S(GuestImageDirectory) { return ptr32(RtlImageDirectoryEntryToData(P(0),a[1],a[2],P(3))); }
 S(GuestOpenDatafile)
 {

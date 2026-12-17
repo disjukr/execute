@@ -160,6 +160,12 @@ static void CALLBACK win_event(HWINEVENTHOOK hook,DWORD event,HWND hwnd,LONG obj
     event_target=hwnd;
 }
 
+static BOOL CALLBACK find_self(HWND hwnd,LPARAM data)
+{
+    if (hwnd!=*(HWND *)data) return TRUE;
+    *(HWND *)data=NULL;
+    return FALSE;
+}
 static void check_position(HMODULE self)
 {
     WNDCLASSW wc={.lpfnWndProc=position_proc,.hInstance=self,.lpszClassName=L"GuestPlacement"};
@@ -170,6 +176,19 @@ static void check_position(HMODULE self)
     POINT origin={0};
     if (!h || !GetWindowRect(h,&r) || r.left!=18 || r.top!=21 || r.right!=248 || r.bottom!=211)
         ExitProcess(12);
+    HWND query=h;
+    WNDCLASSEXW reg={.cbSize=sizeof(reg)};
+    char text[8];
+    if (EnumWindows(find_self,(LPARAM)&query) || query ||
+        GetClassInfoExW(self,wc.lpszClassName,&reg)!=atom || reg.lpfnWndProc!=position_proc)
+        ExitProcess(66);
+    if (!SetWindowTextW(h,L"Test") || GetWindowTextLengthW(h)!=4 ||
+        GetWindowTextA(h,text,sizeof(text))!=4 || text[0]!='T' || text[3]!='t' || text[4])
+        ExitProcess(67);
+    if (FindWindowW(MAKEINTRESOURCEW(atom),L"test")!=h ||
+        FindWindowExA(NULL,NULL,"guestplacement","TEST")!=h ||
+        FindWindowExA(NULL,h,"GuestPlacement",NULL) || FindWindowW(wc.lpszClassName,L"Te"))
+        ExitProcess(68);
     event_hook=SetWinEventHook(EVENT_OBJECT_NAMECHANGE,EVENT_OBJECT_NAMECHANGE,NULL,win_event,
                               GetCurrentProcessId(),GetCurrentThreadId(),WINEVENT_OUTOFCONTEXT);
     if (!event_hook) ExitProcess(63);
