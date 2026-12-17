@@ -33,6 +33,23 @@ static void WINAPI d3d_context_RSSetViewports(ID3D11DeviceContext *iface,UINT co
     wined3d_mutex_unlock();
 }
 
+#ifdef EXECUTE_ATLAS_DRAW
+static BOOL snapshot_uniforms(UINT *out,const struct shader_uniforms *layout,
+                              struct fixture_buffer *const *bindings)
+{
+    for (UINT i=0;i<layout->count;i++) {
+        const struct fixture_buffer *b=bindings[layout->range[i].slot];
+        const UINT span=layout->range[i].bytes;
+        if (b && b->mapped) return FALSE;
+        UINT bytes=b && b->vertices ? min(span,b->desc.ByteWidth) : 0;
+        if (bytes) memcpy(out,b->vertices,bytes);
+        if (bytes<span) memset((BYTE *)out+bytes,0,span-bytes);
+        out+=span/4;
+    }
+    return TRUE;
+}
+#endif
+
 static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL indexed,INT base)
 {
     if (!count) return;
@@ -116,8 +133,7 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
         state|=ds.DepthFunc ? ds.DepthFunc : D3D11_COMPARISON_LESS;
         if (!ds.DepthFunc || ds.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ALL) state|=16;
     }
-    const struct fixture_buffer *vc=context->constants[0][0],*pc=context->constants[1][0];
-    const UINT vsize=vc ? vc->desc.ByteWidth : 0, psize=pc ? pc->desc.ByteWidth : 0;
+    const UINT vsize=vs->uniforms.bytes,psize=ps->uniforms.bytes;
     UINT storage[24+128];
     const UINT header=indexed ? 24 : 12;
     UINT size=header*sizeof(UINT)+vsize+psize;
@@ -134,7 +150,8 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
         }
     }
     UINT *packet=size<=sizeof(storage) ? storage : heap_alloc(size);
-    if (!packet || (vc && vc->mapped) || (pc && pc->mapped)) {
+    if (!packet || !snapshot_uniforms(packet+header,&vs->uniforms,context->constants[STAGE_VS]) ||
+        !snapshot_uniforms(packet+header+vsize/4,&ps->uniforms,context->constants[STAGE_PS])) {
         if (packet && packet!=storage) heap_free(packet);
         wined3d_mutex_unlock();
         d3d_fixture_unsupported();
@@ -172,8 +189,6 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
         ++indices->submissions;
         ++vertex->submissions;
     }
-    if (vsize) memcpy(packet+header,vc->vertices,vsize);
-    if (psize) memcpy(packet+header+vsize/4,pc->vertices,psize);
     request.command=indexed ? GFX_DRAW_INDEXED : GFX_DRAW_GEOMETRY;
     request.bytes=size;
     request.address=(UINT_PTR)packet;

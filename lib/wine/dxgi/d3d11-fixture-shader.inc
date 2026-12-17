@@ -6,11 +6,50 @@
  */
 #ifdef EXECUTE_ATLAS_DRAW
 #include "atlas-shader.inc"
+
+/* Store the constant ranges once per shader. The compiler validates the
+ * stream, including duplicate slots, and uses this same declaration order. */
+struct shader_uniforms {
+    UINT bytes,count;
+    struct { UINT slot,bytes; } range[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
+};
+
+static struct shader_uniforms shader_uniforms(const UINT *p,UINT size)
+{
+    struct shader_uniforms result={0};
+    if (!p || size<32 || size%4 || p[0]!=0x43425844 || size!=p[6] || p[7]>(size-32)/4) return result;
+    for (UINT i=0;i<p[7];i++) {
+        UINT offset=p[8+i];
+        if (offset%4 || offset>size-8 || offset<32+p[7]*4) return result;
+        const UINT *chunk=p+offset/4;
+        if (chunk[0]!=0x52444853 && chunk[0]!=0x58454853) continue;
+        if (chunk[1]>size-offset-8 || chunk[1]%4 || chunk[1]<8) return result;
+        const UINT *code=chunk+2;
+        const UINT words=chunk[1]/4;
+        if (code[1]!=words) return result;
+        for (UINT j=2;j<words;) {
+            const UINT len=(code[j]>>24)&127;
+            if (!len || len>words-j) break;
+            if ((code[j]&2047)==89 && len==4 && code[j+1]==0x208e46) {
+                const UINT slot=code[j+2],rows=code[j+3];
+                if (!rows || rows>(65536-result.bytes)/16 ||
+                    slot>=ARRAYSIZE(result.range) || result.count>=ARRAYSIZE(result.range)) break;
+                result.range[result.count].slot=slot;
+                result.range[result.count++].bytes=rows*16;
+                result.bytes+=rows*16;
+            }
+            j+=len;
+        }
+        break;
+    }
+    return result;
+}
 #endif
 struct fixture_shader_child {
 #ifdef EXECUTE_ATLAS_DRAW
     union { ID3D10VertexShader vs; ID3D10PixelShader ps; ID3D10InputLayout layout; } ten;
     struct atlas_program program;
+    struct shader_uniforms uniforms;
     void *bytecode;
     UINT bytecode_size;
     struct vertex_layout layout;
@@ -156,6 +195,7 @@ static HRESULT shader_child_create(ID3D11Device *device,UINT command,UINT stage,
         d3d_device_impl(device)->feature_level==D3D_FEATURE_LEVEL_9_3 && downlevel_shader(code,size,stage==1);
     if (child) {
         child->program=program;
+        child->uniforms=command==GFX_CREATE_SHADER ? shader_uniforms(code,(UINT)size) : (struct shader_uniforms){0};
         child->layout=layout;
         child->bytecode=NULL;
         if (deferred) {
