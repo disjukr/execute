@@ -1,6 +1,7 @@
 /* Browser platform for the Wine wow64cpu transition and wow64win service table. */
 #include <windows.h>
 #include <winternl.h>
+#include <evntprov.h>
 #include <stdint.h>
 #include <stddef.h>
 #include "win32-service.h"
@@ -275,6 +276,21 @@ static BOOL convert_attributes(SECURITY_ATTRIBUTES *sa,const ULONG *src)
     *sa=(SECURITY_ATTRIBUTES){sizeof(*sa),sd,src[2]};
     return TRUE;
 }
+/* REGHANDLE and the event descriptors keep their 64-bit widths in
+ * PE32. The guest ETW provider registry has no active trace sessions
+ * and never enters a callback from the other CPU mode. */
+static ULONGLONG arg64(const UINT *a)
+{
+    return a[0]|((ULONGLONG)a[1]<<32);
+}
+S(EventRegister) { return EventRegister(P(0),(PENABLECALLBACK)P(1),P(2),P(3)); }
+S(EventUnregister) { return EventUnregister(arg64(a)); }
+S(EventEnabled) { return EventEnabled(arg64(a),P(2)); }
+S(EventProviderEnabled) { return EventProviderEnabled(arg64(a),a[2],arg64(a+3)); }
+S(EventWrite) { return EventWrite(arg64(a),P(2),a[3],P(4)); }
+S(EventWriteTransfer) { return EventWriteTransfer(arg64(a),P(2),P(3),P(4),a[5],P(6)); }
+S(EventSetInformation) { return EventSetInformation(arg64(a),a[2],P(3),a[4]); }
+
 /* Predefined HKEYs are negative signed pseudo-handles. The returned
  * handle has native width, while the guest reserves only four bytes. */
 #define KEY32(i) ((HKEY)LongToHandle(a[i]))
@@ -296,6 +312,26 @@ S(RegCreateKeyExA) {
         a[6] ? &sa : NULL,a[7] ? &key : NULL,P(8));
     if (a[7]) *(ULONG *)P(7)=HandleToULong(key);
     return status;
+}
+/* Key metadata, enumeration counts and FILETIMEs have fixed widths.
+ * HKEYs and pointers still need widening at the service boundary. */
+S(RegQueryInfoKeyA) {
+    return RegQueryInfoKeyA(KEY32(0),P(1),P(2),P(3),P(4),P(5),P(6),P(7),P(8),P(9),P(10),P(11));
+}
+S(RegQueryInfoKeyW) {
+    return RegQueryInfoKeyW(KEY32(0),P(1),P(2),P(3),P(4),P(5),P(6),P(7),P(8),P(9),P(10),P(11));
+}
+S(RegEnumKeyExA) {
+    return RegEnumKeyExA(KEY32(0),a[1],P(2),P(3),P(4),P(5),P(6),P(7));
+}
+S(RegEnumKeyExW) {
+    return RegEnumKeyExW(KEY32(0),a[1],P(2),P(3),P(4),P(5),P(6),P(7));
+}
+S(RegEnumValueA) {
+    return RegEnumValueA(KEY32(0),a[1],P(2),P(3),P(4),P(5),P(6),P(7));
+}
+S(RegEnumValueW) {
+    return RegEnumValueW(KEY32(0),a[1],P(2),P(3),P(4),P(5),P(6),P(7));
 }
 S(RegQueryValueExA) { return RegQueryValueExA(KEY32(0),P(1),P(2),P(3),P(4),P(5)); }
 S(RegSetValueExA) { return RegSetValueExA(KEY32(0),P(1),a[2],a[3],P(4),a[5]); }

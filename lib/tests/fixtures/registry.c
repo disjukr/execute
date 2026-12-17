@@ -198,6 +198,22 @@ void start(void)
         !child.key || child.end!=42) ExitProcess(2);
     if (RegQueryValueExA(child.key,"Counter",NULL,&type,(BYTE *)&data,&bytes) ||
         type!=REG_DWORD || data!=0x12345678 || bytes!=4) ExitProcess(3);
+    struct { FILETIME time; DWORD end; } written={{0},42};
+    WCHAR name[16];
+    DWORD chars=16,children,values,longest;
+    if (RegQueryInfoKeyW(child.key,name,&chars,NULL,&children,NULL,NULL,&values,&longest,
+                         NULL,NULL,&written.time) || children || values!=1 || longest!=7 ||
+        written.time.dwLowDateTime!=0x6789abcd || written.end!=42 ||
+        chars!=9 || name[0]!=L'T') ExitProcess(7);
+    chars=16;
+    if (RegEnumKeyExW(root.key,0,name,&chars,NULL,NULL,NULL,&written.time) ||
+        chars!=6 || name[0]!=L'N' || written.end!=42) ExitProcess(8);
+    char ansi[16];
+    chars=sizeof(ansi);
+    data=0;
+    if (RegEnumValueA(child.key,0,ansi,&chars,NULL,&type,(BYTE *)&data,&bytes) ||
+        chars!=7 || ansi[0]!='C' || type!=REG_DWORD || bytes!=4 || data!=0x12345678)
+        ExitProcess(9);
     if (RegCloseKey(child.key) || RegCloseKey(root.key)) ExitProcess(4);
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",0,
                       KEY_WOW64_64KEY|KEY_READ,&root.key)!=ERROR_FILE_NOT_FOUND) ExitProcess(5);
