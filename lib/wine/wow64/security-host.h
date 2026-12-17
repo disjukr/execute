@@ -194,6 +194,13 @@ S(DuplicateTokenEx) {
     *(DWORD *)P(5)=HandleToLong(token);
     return TRUE;
 }
+/* LUID, PRIVILEGE_SET and TOKEN_PRIVILEGES contain no pointers. */
+S(LookupPrivilegeValueW) { return LookupPrivilegeValueW(P(0),P(1),P(2)); }
+S(LookupPrivilegeValueA) { return LookupPrivilegeValueA(P(0),P(1),P(2)); }
+S(LookupPrivilegeNameW) { return LookupPrivilegeNameW(P(0),P(1),P(2),P(3)); }
+S(LookupPrivilegeNameA) { return LookupPrivilegeNameA(P(0),P(1),P(2),P(3)); }
+S(AdjustTokenPrivileges) { return AdjustTokenPrivileges(LongToHandle(a[0]),a[1],P(2),a[3],P(4),P(5)); }
+S(PrivilegeCheck) { return PrivilegeCheck(LongToHandle(a[0]),P(1),P(2)); }
 S(OpenProcessToken) {
     HANDLE token;
     if (!a[2]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }

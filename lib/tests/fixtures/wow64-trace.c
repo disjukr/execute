@@ -10,6 +10,15 @@ static void tokens(void)
     if (!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY|TOKEN_DUPLICATE,&process.token) ||
         process.sentinel!=42 || !DuplicateTokenEx(process.token,TOKEN_QUERY|TOKEN_IMPERSONATE,NULL,
         SecurityImpersonation,TokenImpersonation,&copy.token) || copy.sentinel!=43) ExitProcess(22);
+    LUID privilege;
+    WCHAR name[32];
+    DWORD length=ARRAYSIZE(name);
+    if (!LookupPrivilegeValueA(NULL,"SeChangeNotifyPrivilege",&privilege) ||
+        privilege.LowPart!=23 || privilege.HighPart ||
+        !LookupPrivilegeNameW(NULL,&privilege,name,&length) || lstrcmpW(name,L"SeChangeNotifyPrivilege") ||
+        LookupPrivilegeValueW(NULL,L"UnknownPrivilege",&privilege) || GetLastError()!=ERROR_NO_SUCH_PRIVILEGE ||
+        AdjustTokenPrivileges(process.token,TRUE,NULL,0,NULL,NULL) || GetLastError()!=ERROR_ACCESS_DENIED)
+        ExitProcess(36);
     struct { DWORD bytes[96]; DWORD after; } storage;
     storage.after=42;
     DWORD size=0;
