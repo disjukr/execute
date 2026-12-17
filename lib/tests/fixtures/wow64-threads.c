@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <intrin.h>
 #include <mmsystem.h>
+#include "wow64-static-tls.h"
 
 struct context {
     DWORD parent,index,teb,child,started;
@@ -11,6 +12,8 @@ struct context {
 static DWORD WINAPI worker(void *param)
 {
     struct context *ctx=param;
+    if (!static_data() || static_data()[1]!=GetCurrentThreadId() || static_data()[2]) return 24;
+    static_data()[2]=99;
     DWORD id=GetCurrentThreadId();
     if (id==ctx->parent || id!=ctx->child || __readfsdword(0x18)==ctx->teb ||
         __readfsdword(0x24)!=id || !GetModuleHandleW(NULL)) return 10;
@@ -44,6 +47,8 @@ static DWORD WINAPI unload(void *module)
 void start(void)
 {
     struct context ctx;
+    if (!static_data() || static_data()[1]!=GetCurrentThreadId() || tls_attach!=1) ExitProcess(25);
+    static_data()[2]=41;
     ctx.parent=GetCurrentThreadId();
     ctx.teb=__readfsdword(0x18);
     ctx.index=TlsAlloc();
@@ -86,5 +91,6 @@ void start(void)
         if (GetModuleHandleW(L"version.dll") || GetProcAddress(lib,"GetFileVersionInfoA"))
             ExitProcess(21);
     }
+    if (static_data()[2]!=41 || tls_attach!=5 || tls_detach!=4) ExitProcess(26);
     ExitProcess(42);
 }

@@ -1,4 +1,8 @@
 #include <windows.h>
+#include <intrin.h>
+#if !defined(MODULE_KIND) || MODULE_KIND==2
+#include "wow64-static-tls.h"
+#endif
 
 #ifdef MODULE_KIND
 static DWORD initialized;
@@ -10,7 +14,12 @@ BOOL WINAPI DllMain(HMODULE image,DWORD reason,LPVOID reserved)
         if (MODULE_KIND==3 || !!reserved!=(MODULE_KIND==1) ||
             image==(HMODULE)0x400000 || image!=GetModuleHandleW(
               MODULE_KIND==1 ? L"wow-static.dll" : L"wow-dynamic.dll")) return FALSE;
+#if MODULE_KIND==2
+        if (!static_data() || static_data()[1]!=GetCurrentThreadId() || tls_attach!=1 ||
+            DisableThreadLibraryCalls(image)) return FALSE;
+#else
         if (!DisableThreadLibraryCalls(image)) return FALSE;
+#endif
         *slot=40;
     } else if (reason==DLL_PROCESS_DETACH && detaches) ++*detaches;
     return TRUE;
@@ -29,6 +38,8 @@ __declspec(dllimport) DWORD __cdecl Probe(DWORD,DWORD *);
 typedef DWORD (__cdecl *probe_t)(DWORD,DWORD *);
 void start(void)
 {
+    if (!static_data() || static_data()[1]!=GetCurrentThreadId() || tls_attach!=1) ExitProcess(22);
+    static_data()[2]=0xfeedface;
     HMODULE main=GetModuleHandleA(NULL),original=GetModuleHandleA("WoW-StAtIc");
     char path[MAX_PATH];
     if (main!=(HMODULE)0x400000 || !original || main==original || Probe(2,NULL)!=42) ExitProcess(1);
@@ -79,6 +90,7 @@ void start(void)
     if (!lib || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"wow-dynamic.dll",&found) ||
         !FreeLibrary(lib) || !FreeLibrary(found) || GetModuleHandleW(L"wow-dynamic")!=lib)
         ExitProcess(21);
+    if (static_data()[2]!=0xfeedface) ExitProcess(23);
     ExitProcess(42);
 }
 #endif

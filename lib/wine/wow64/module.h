@@ -2,15 +2,24 @@
 #include "module-requests.h"
 DWORD WINAPI GuestModule(DWORD,DWORD,DWORD,DWORD);
 
+#include "static-tls.h"
+
 typedef BOOL (WINAPI *dll_entry)(HMODULE,DWORD,void *);
 
 BOOL WINAPI PortFreeLibrary(HMODULE module);
 static BOOL attach_modules(HMODULE root,void *reserved)
 {
+    if (!tls_register_images()) {
+        if (!reserved) PortFreeLibrary(root);
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
     DWORD base;
     while ((base=GuestModule(WOW_MODULE_NEXT,(DWORD)root,0,0))) {
         dll_entry entry=(dll_entry)GuestModule(WOW_MODULE_ENTRY,base,0,0);
-        if (!entry((HMODULE)base,DLL_PROCESS_ATTACH,reserved)) {
+        tls_callbacks(base,DLL_PROCESS_ATTACH,reserved);
+        if (entry && !entry((HMODULE)base,DLL_PROCESS_ATTACH,reserved)) {
+            tls_callbacks(base,DLL_PROCESS_DETACH,reserved);
             entry((HMODULE)base,DLL_PROCESS_DETACH,reserved);
             if (!reserved) PortFreeLibrary(root);
             SetLastError(ERROR_DLL_INIT_FAILED);
@@ -22,7 +31,8 @@ static BOOL attach_modules(HMODULE root,void *reserved)
 }
 void WINAPI PortExecuteInitializeModules(void)
 {
-    if (!attach_modules(main_image(),main_image())) ExitProcess(0xc0000142);
+    if (!tls_thread_init() || !attach_modules(main_image(),main_image())) ExitProcess(0xc0000142);
+    tls_callbacks((DWORD)main_image(),DLL_PROCESS_ATTACH,main_image());
     DWORD (WINAPI *entry)(void)=(void *)GuestModule(WOW_MODULE_ENTRY,(DWORD)main_image(),0,0);
     ExitProcess(entry());
 }
@@ -100,7 +110,9 @@ BOOL WINAPI PortFreeLibrary(HMODULE module)
     DWORD base;
     while ((base=GuestModule(WOW_MODULE_UNLOAD_NEXT,0,0,0))) {
         dll_entry entry=(dll_entry)GuestModule(WOW_MODULE_DETACH_ENTRY,base,0,0);
+        if (GuestModule(WOW_MODULE_IS_ATTACHED,base,0,0)) tls_callbacks(base,DLL_PROCESS_DETACH,NULL);
         if (entry) entry((HMODULE)base,DLL_PROCESS_DETACH,NULL);
+        tls_unregister_image(base);
         GuestModule(WOW_MODULE_RELEASE,base,0,0);
     }
     return TRUE;

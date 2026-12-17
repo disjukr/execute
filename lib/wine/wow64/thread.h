@@ -8,12 +8,14 @@ static void notify_thread(DWORD reason)
     DWORD base=0;
     while ((base=GuestModule(WOW_MODULE_NOTIFY,base,reason,0))) {
         dll_entry entry=(dll_entry)GuestModule(WOW_MODULE_ENTRY,base,0,0);
-        entry((HMODULE)base,reason,NULL);
+        tls_callbacks(base,reason,NULL);
+        if (entry && (HMODULE)base!=main_image()) entry((HMODULE)base,reason,NULL);
     }
 }
 __attribute__((noreturn)) void WINAPI PortExitThread(DWORD code)
 {
     notify_thread(DLL_THREAD_DETACH);
+    tls_thread_exit();
     GuestExitThread(code);
 }
 __attribute__((noreturn)) void WINAPI PortFreeLibraryAndExitThread(HMODULE module,DWORD code)
@@ -23,6 +25,7 @@ __attribute__((noreturn)) void WINAPI PortFreeLibraryAndExitThread(HMODULE modul
 }
 static void WINAPI enter_thread(LPTHREAD_START_ROUTINE proc,void *arg)
 {
+    if (!tls_thread_init()) GuestExitThread(ERROR_NOT_ENOUGH_MEMORY);
     notify_thread(DLL_THREAD_ATTACH);
     PortExitThread(proc(arg));
 }
