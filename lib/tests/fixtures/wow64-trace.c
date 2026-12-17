@@ -1,8 +1,27 @@
 #include <windows.h>
 #include <evntprov.h>
 
+static void tokens(void)
+{
+    struct { HANDLE token; DWORD sentinel; } process={NULL,42}, copy={NULL,43}, current={NULL,44};
+    if (OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&current.token) ||
+        GetLastError()!=ERROR_NO_TOKEN || current.token || current.sentinel!=44) ExitProcess(21);
+    if (!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY|TOKEN_DUPLICATE,&process.token) ||
+        process.sentinel!=42 || !DuplicateTokenEx(process.token,TOKEN_QUERY|TOKEN_IMPERSONATE,NULL,
+        SecurityImpersonation,TokenImpersonation,&copy.token) || copy.sentinel!=43) ExitProcess(22);
+    if (!SetThreadToken(NULL,copy.token) ||
+        !OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,FALSE,&current.token) ||
+        current.sentinel!=44 || !RevertToSelf()) ExitProcess(23);
+    if (!CloseHandle(current.token) || !CloseHandle(copy.token) ||
+        !DuplicateToken(process.token,SecurityIdentification,&copy.token) ||
+        copy.sentinel!=43 || !CloseHandle(copy.token) || !CloseHandle(process.token)) ExitProcess(24);
+    if (OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&current.token) ||
+        GetLastError()!=ERROR_NO_TOKEN) ExitProcess(25);
+}
+
 void start(void)
 {
+    tokens();
     const GUID id={0xf5e3188,0xac92,0x49b6,{0xbf,0x89,0xf9,0xac,0xff,0x0a,0x27,0xe4}};
     EVENT_DESCRIPTOR event={.Id=7};
     struct { REGHANDLE handle; DWORD end; } provider={0,42};

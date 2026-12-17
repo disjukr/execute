@@ -73,8 +73,37 @@ S(AllocateAndInitializeSid) {
     return TRUE;
 }
 S(FreeSid) { return ptr32(FreeSid(P(0))); }
+S(OpenThreadToken) {
+    HANDLE token;
+    if (!a[3]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (!OpenThreadToken(LongToHandle((LONG)a[0]),a[1],a[2],&token)) return FALSE;
+    *(DWORD *)P(3)=HandleToLong(token);
+    return TRUE;
+}
+S(SetThreadToken) {
+    HANDLE thread=a[0] ? LongToHandle(*(LONG *)P(0)) : NULL;
+    return SetThreadToken(a[0] ? &thread : NULL,H(1));
+}
+S(RevertToSelf) { return RevertToSelf(); }
+S(DuplicateToken) {
+    HANDLE token;
+    if (!a[2]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (!DuplicateToken(H(0),a[1],&token)) return FALSE;
+    *(DWORD *)P(2)=HandleToLong(token);
+    return TRUE;
+}
+S(DuplicateTokenEx) {
+    HANDLE token;
+    struct attributes32 sa;
+    if (!a[5]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (a[2] && !convert_attributes(&sa,P(2))) return FALSE;
+    if (!DuplicateTokenEx(H(0),a[1],a[2] ? &sa.attributes : NULL,a[3],a[4],&token)) return FALSE;
+    *(DWORD *)P(5)=HandleToLong(token);
+    return TRUE;
+}
 S(OpenProcessToken) {
     HANDLE token;
+    if (!a[2]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
     if (!OpenProcessToken(LongToHandle((LONG)a[0]),a[1],&token)) return FALSE;
     *(DWORD *)P(2)=HandleToLong(token);
     return TRUE;
