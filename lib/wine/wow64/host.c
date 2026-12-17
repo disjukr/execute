@@ -906,6 +906,10 @@ S(GuestKeyboardLayout) {
     HKL (WINAPI *layout)(DWORD)=(void *)native_export(L"user32.dll","GetKeyboardLayout");
     return layout ? HandleToULong(layout(a[0])) : 0;
 }
+S(GuestDoubleClickTime) {
+    UINT (WINAPI *fn)(void)=(void *)native_export(L"user32.dll","GetDoubleClickTime");
+    return fn ? fn() : 500;
+}
 S(GuestKeyboardType) {
     int (WINAPI *type)(int)=(void *)native_export(L"user32.dll","GetKeyboardType");
     return type ? type(a[0]) : 0;

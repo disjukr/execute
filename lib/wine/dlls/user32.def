@@ -399,3 +399,4 @@ GetClipCursor @375
 SetCursorPos @376
 SetProcessDPIAware @377
 IsProcessDPIAware @378
+GetUserObjectInformationA @379

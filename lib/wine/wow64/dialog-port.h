@@ -79,7 +79,7 @@ static BOOL set_window_pos(WINDOWPOS *pos,int parent_x,int parent_y)
     return TRUE;
 }
 #define is_broadcast(h) ((h)==HWND_BROADCAST)
-#define RtlSetLastWin32Error(e) __asm__ volatile("movl %0,%%fs:0x34" :: "r" ((DWORD)(e)))
+#define RtlSetLastWin32Error SetLastError
 #define get_full_window_handle(h) (h)
 #define map_dpi_winpos(pos) ((void)0) /* single 96 DPI display */
 #define is_current_thread_window(h) (window_procedure(h)!=NULL)
@@ -297,7 +297,6 @@ static HWND create_control_a(DWORD ex,LPCSTR cls,LPCSTR label,DWORD style,int x,
 #define CreateWindowExW create_control_w
 #define CreateWindowExA create_control_a
 #define SendMessageW control_proc
-#define SetLastError RtlSetLastWin32Error
 #undef GetWindowLongPtrA
 #define GetWindowLongPtrA(h,index) (lookup_control(h)->id)
 #include "wine-dialog-controls.inc"

@@ -33,10 +33,15 @@ static void check_queue(void)
     HWND thread=(HWND)(INT_PTR)-1;
     if (PeekMessageA(&msg,NULL,0,0,PM_NOREMOVE) ||
         !PostThreadMessageW(GetCurrentThreadId(),WM_APP+7,15,-11)) ExitProcess(20);
+    if (SetMessageExtraInfo(0x12345678) || GetMessageExtraInfo()!=0x12345678 ||
+        MsgWaitForMultipleObjectsEx(0,NULL,0,QS_POSTMESSAGE,MWMO_INPUTAVAILABLE)!=WAIT_OBJECT_0)
+        ExitProcess(36);
     UINT_PTR id=SetTimer(NULL,0,10,timer_proc);
     if (!id || GetMessageA(&msg,NULL,WM_TIMER,WM_TIMER)!=TRUE || msg.hwnd ||
         msg.message!=WM_TIMER || msg.wParam!=id || msg.lParam!=(LPARAM)timer_proc ||
         !KillTimer(NULL,id)) ExitProcess(21);
+    if ((DWORD)GetMessageTime()!=msg.time || GetMessageExtraInfo() ||
+        GetMessagePos()!=MAKELONG(msg.pt.x,msg.pt.y)) ExitProcess(37);
     DispatchMessageW(&msg);
     if (fired!=id || GetMessageW(&msg,thread,0,0)!=TRUE || msg.message!=WM_APP+7 ||
         msg.wParam!=15 || msg.lParam!=-11) ExitProcess(22);

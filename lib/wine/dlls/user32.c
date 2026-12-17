@@ -632,11 +632,13 @@ LONG_PTR WINAPI GetWindowLongPtrW(HWND hwnd,INT offset)
 #endif
     return WindowStyleLong(hwnd,offset,0,offset==GWLP_WNDPROC ? WINDOW_LONG_READ_PROC_W : WINDOW_LONG_READ);
 }
+#endif
 BOOL WINAPI IsChild(HWND parent,HWND child)
 {
     if ((UINT_PTR)parent>UINT32_MAX) return FALSE;
     return GuiRequest(parent,GUI_IS_CHILD_WINDOW,(unsigned)(UINT_PTR)child,NULL);
 }
+#ifdef _WIN64
 static HWND WIN_GetFullHandle(HWND hwnd)
 {
     if ((UINT_PTR)hwnd>>16) return hwnd;
@@ -1208,6 +1210,12 @@ HWND WINAPI SetFocus(HWND hwnd)
     return previous;
 }
 
+#endif
+#ifndef _WIN64
+ULONG GuestStatusToError(LONG status);
+#define RtlNtStatusToDosError GuestStatusToError
+#endif
+
 DWORD WINAPI GetQueueStatus(UINT flags)
 {
     unsigned result[4];
@@ -1273,6 +1281,7 @@ BOOL WINAPI SetLayeredWindowAttributes(HWND hwnd,COLORREF key,BYTE alpha,DWORD f
     return TRUE;
 }
 
+#ifdef _WIN64
 int WINAPI SetWindowRgn(HWND hwnd,HRGN region,BOOL redraw)
 {
     /* Wine serializes a GDI region as normalized RECT bands. A single
@@ -2210,6 +2219,9 @@ static BOOL activate_mouse_window(HWND hwnd)
 #ifdef _WIN64
 #include "user32-mouse-pointer.h"
 #include "user32-device-notify.h"
+#else
+static LONG message_position_tls;
+#endif
 static LONG message_state_tls,message_extra_tls;
 
 static void store_message_value(LONG *key,ULONG_PTR value)
@@ -2241,7 +2253,12 @@ static ULONG_PTR message_value(LONG *key)
 static void remember_message_state(const MSG *msg)
 {
     const DWORD position=MAKELONG(msg->pt.x,msg->pt.y);
+#ifdef _WIN64
     store_message_value(&message_state_tls,((UINT64)position<<32)|msg->time);
+#else
+    store_message_value(&message_position_tls,position);
+    store_message_value(&message_state_tls,msg->time);
+#endif
     /* Wine win32u/message.c replaces the thread's extra value on retrieval.
      * Posted messages and browser mouse/keyboard events have no injection tag. */
     if (message_extra_tls) store_message_value(&message_extra_tls,0);
@@ -2257,8 +2274,13 @@ LPARAM WINAPI SetMessageExtraInfo(LPARAM value)
 
 DWORD WINAPI GetMessagePos(void)
 {
+#ifdef _WIN64
     return (DWORD)(message_value(&message_state_tls)>>32);
+#else
+    return message_value(&message_position_tls);
+#endif
 }
+#ifdef _WIN64
 
 static BOOL destroy_guest_window(HWND hwnd,BOOL orphan);
 
@@ -2330,7 +2352,9 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
 #ifdef _WIN64
                 if ((received==3 || received==6) && (flags&PM_REMOVE) && msg->message>=WM_MOUSEFIRST)
                     dispatch_mouse_pointer(msg);
+#endif
                 remember_message_state(msg);
+#ifdef _WIN64
                 invoke_guest_hook_type(WH_GETMESSAGE,HC_ACTION,flags&PM_REMOVE,(LPARAM)msg);
 #endif
                 return TRUE;
@@ -2347,11 +2371,6 @@ BOOL WINAPI PeekMessageW(MSG *msg,HWND filter,UINT first,UINT last,UINT flags)
     if (!msg) return FALSE;
     return read_guest_message(msg,filter,first,last,flags,GUEST_MESSAGE_PEEK);
 }
-
-#ifndef _WIN64
-ULONG GuestStatusToError(LONG status);
-#define RtlNtStatusToDosError GuestStatusToError
-#endif
 
 #include "wine-user32-pointer-messages.inc"
 static BOOL post_guest_message(HWND target,unsigned action,UINT message,WPARAM wparam,LPARAM lparam)
@@ -3426,10 +3445,15 @@ HWND WINAPI GetCapture(void)
         (HWND)(UINT_PTR)result[1] : NULL;
 }
 
+#endif
 static struct { LONG timeout; } caret={500}; /* Wine's initial blink period. */
 enum { UserThreadStateMessageTime, UserThreadStateExtraInfo };
 #define NtUserGetThreadState(state) ((state)==UserThreadStateExtraInfo ? message_value(&message_extra_tls) : (DWORD)message_value(&message_state_tls))
 #define NtUserMsgWaitForMultipleObjectsEx MsgWaitForMultipleObjectsEx
+#include "wine-user32-message-state.inc"
+#undef NtUserMsgWaitForMultipleObjectsEx
+#undef NtUserGetThreadState
+#ifdef _WIN64
 #define NtUserMapVirtualKeyEx MapVirtualKeyExW
 #define NtUserGetKeyboardLayout GetKeyboardLayout
 static DWORD NtUserGetLastInputTime(void)
@@ -3446,8 +3470,6 @@ static DWORD NtUserGetLastInputTime(void)
 #undef TRACE_
 #undef NtUserGetKeyboardLayout
 #undef NtUserMapVirtualKeyEx
-#undef NtUserMsgWaitForMultipleObjectsEx
-#undef NtUserGetThreadState
 #endif
 
 /* Guest HWNDs use desktop coordinates, with no OneCore visual transform. */

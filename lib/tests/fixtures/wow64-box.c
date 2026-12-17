@@ -9,6 +9,17 @@ void start(void)
     if (!station || !desktop || (HANDLE)station==(HANDLE)desktop || InSendMessage() ||
         !GetUserObjectInformationW(station,UOI_FLAGS,&flags,sizeof(flags),&size) ||
         size!=sizeof(flags) || !(flags.dwFlags&WSF_VISIBLE)) ExitProcess(6);
+    char name[8];
+    if (GetUserObjectInformationA(station,UOI_NAME,name,7,&size)) ExitProcess(11);
+    if (GetLastError()!=ERROR_INSUFFICIENT_BUFFER) ExitProcess(13);
+    if (size!=16) ExitProcess(14);
+    if (!GetUserObjectInformationA(station,UOI_NAME,name,sizeof(name),&size)) ExitProcess(15);
+    if (size!=8 || name[0]!='W' || name[6]!='0' || name[7]) ExitProcess(16);
+    if (!GetUserObjectInformationA(station,UOI_FLAGS,&flags,sizeof(flags),&size) ||
+        !(flags.dwFlags&WSF_VISIBLE)) ExitProcess(17);
+    if (!GetDoubleClickTime() || !SetCaretBlinkTime(370) || GetCaretBlinkTime()!=370 ||
+        !SetCaretBlinkTime(500) || MsgWaitForMultipleObjectsEx(0,NULL,0,QS_POSTMESSAGE,0)!=WAIT_TIMEOUT)
+        ExitProcess(12);
     if (!SetProcessDPIAware() || !IsProcessDPIAware() ||
         GetAwarenessFromDpiAwarenessContext(GetThreadDpiAwarenessContext())!=DPI_AWARENESS_SYSTEM_AWARE)
         ExitProcess(10);
