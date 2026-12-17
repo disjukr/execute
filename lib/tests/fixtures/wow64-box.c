@@ -30,6 +30,18 @@ void start(void)
         ExitProcess(10);
     HMONITOR primary=MonitorFromPoint((POINT){0,0},MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO info={.cbSize=sizeof(info)};
+    DISPLAY_DEVICEW adapter,monitor;
+    DEVMODEW mode;
+    adapter.cb=sizeof(adapter);
+    monitor.cb=sizeof(monitor);
+    mode.dmSize=sizeof(mode);
+    if (!EnumDisplayDevicesW(NULL,0,&adapter,0) ||
+        !(adapter.StateFlags&DISPLAY_DEVICE_PRIMARY_DEVICE) || !adapter.DeviceName[0] ||
+        !EnumDisplayDevicesW(adapter.DeviceName,0,&monitor,0) || !(monitor.StateFlags&DISPLAY_DEVICE_ACTIVE) ||
+        EnumDisplayDevicesW(NULL,1,&monitor,0) ||
+        !EnumDisplaySettingsW(adapter.DeviceName,ENUM_CURRENT_SETTINGS,&mode) ||
+        mode.dmPelsWidth!=GetSystemMetrics(SM_CXSCREEN) || mode.dmPelsHeight!=GetSystemMetrics(SM_CYSCREEN) ||
+        !EnumDisplaySettingsExW(NULL,0,&mode,0)) ExitProcess(19);
     RECT ansi,wide;
     if (!primary || !GetMonitorInfoW(primary,&info) || !(info.dwFlags&MONITORINFOF_PRIMARY) ||
         !SystemParametersInfoA(SPI_GETWORKAREA,0,&ansi,0) ||

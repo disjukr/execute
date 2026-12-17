@@ -1,8 +1,7 @@
 DWORD DisplayTicks(void);
 UINT GuestDoubleClickTime(void);
 UINT WINAPI GetDoubleClickTime(void) { return GuestDoubleClickTime(); }
-BOOL GuestDisplaySettings(LPCWSTR,DWORD,DEVMODEW *);
-BOOL WINAPI EnumDisplaySettingsW(LPCWSTR name,DWORD mode,DEVMODEW *dm) {return GuestDisplaySettings(name,mode,dm);}
+#include "../dlls/user32-display-enumeration.h"
 #include "wine-sysparams32.inc"
 UINT GuestMapKey(UINT,UINT);
 int GuestKeyboardType(int);

@@ -901,10 +901,6 @@ S(GuestCriticalWake) {
 UINT RegisterUserAtom(LPCWSTR);
 SHORT ReadGuestKeyState(INT);
 S(ReadGuestKeyState) { return ReadGuestKeyState(a[0]); }
-S(GuestDisplaySettings) {
-    BOOL (WINAPI *fn)(LPCWSTR,DWORD,DEVMODEW *)=(void *)native_export(L"user32.dll","EnumDisplaySettingsW");
-    return fn && fn(P(0),a[1],P(2));
-}
 ULONG_PTR GuestMonitor(ULONG_PTR,ULONG_PTR,UINT);
 ULONG_PTR ReadDpi(ULONG_PTR,UINT);
 S(GuestMonitor) { return GuestMonitor(a[0],a[1],a[2]); }
