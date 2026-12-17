@@ -641,21 +641,61 @@ S(GetDateFormatA) { return GetDateFormatA(a[0],a[1],P(2),P(3),P(4),a[5]); }
 S(GetTimeFormatA) { return GetTimeFormatA(a[0],a[1],P(2),P(3),P(4),a[5]); }
 S(GetConsoleCP) { return GetConsoleCP(); }
 S(GetConsoleOutputCP) { return GetConsoleOutputCP(); }
-S(GetSystemInfo) {
+static void system_info32(UINT *a,BOOL native) {
     SYSTEM_INFO info;
     struct system_info32 {
         DWORD processor, page_size, minimum, maximum, mask, count, type, granularity;
         WORD level, revision;
     } *out=P(0);
     _Static_assert(sizeof(*out)==36,"SYSTEM_INFO32");
-    GetSystemInfo(&info);
+    if (native) GetNativeSystemInfo(&info);
+    else GetSystemInfo(&info);
     *out=(struct system_info32){
         PROCESSOR_ARCHITECTURE_INTEL,info.dwPageSize,ptr32(info.lpMinimumApplicationAddress),
         (DWORD)user_limit-65536,(DWORD)info.dwActiveProcessorMask,min(info.dwNumberOfProcessors,32),
         PROCESSOR_INTEL_PENTIUM,info.dwAllocationGranularity,info.wProcessorLevel,info.wProcessorRevision
     };
-    return 0;
+    if (native) {
+        out->processor=info.wProcessorArchitecture;
+        out->type=info.dwProcessorType;
+        out->maximum=(DWORD)min((ULONG_PTR)info.lpMaximumApplicationAddress,(ULONG_PTR)0xfffeffff);
+    }
 }
+S(GetSystemInfo) { system_info32(a,FALSE); return 0; }
+S(GetNativeSystemInfo) { system_info32(a,TRUE); return 0; }
+S(GetNumaHighestNodeNumber) { return GetNumaHighestNodeNumber(P(0)); }
+S(GetCurrentProcessorNumber) { return GetCurrentProcessorNumber(); }
+S(GuestTicks64) { *(ULONGLONG *)P(0)=GetTickCount64(); return 0; }
+S(SetThreadErrorMode) { return SetThreadErrorMode(a[0],P(1)); }
+S(GetThreadErrorMode) { return GetThreadErrorMode(); }
+S(GetThreadTimes) { return GetThreadTimes(LongToHandle(a[0]),P(1),P(2),P(3),P(4)); }
+S(GetProcessTimes) { return GetProcessTimes(LongToHandle(a[0]),P(1),P(2),P(3),P(4)); }
+S(FlushProcessWriteBuffers) { FlushProcessWriteBuffers(); return 0; }
+S(OpenEventW) { return HandleToLong(OpenEventW(a[0],a[1],P(2))); }
+S(OpenEventA) { return HandleToLong(OpenEventA(a[0],a[1],P(2))); }
+static DWORD wait_handles32(UINT *a,BOOL alertable)
+{
+    HANDLE handles[MAXIMUM_WAIT_OBJECTS];
+    if (!a[0] || a[0]>MAXIMUM_WAIT_OBJECTS || !a[1]) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return WAIT_FAILED;
+    }
+    const DWORD *input=P(1);
+    for (DWORD i=0;i<a[0];i++) handles[i]=LongToHandle((LONG)input[i]);
+    return WaitForMultipleObjectsEx(a[0],handles,a[2],a[3],alertable);
+}
+S(WaitForMultipleObjects) { return wait_handles32(a,FALSE); }
+S(WaitForMultipleObjectsEx) { return wait_handles32(a,a[4]); }
+
+/* Keep pointer encoding bijective over PE32 addresses. Truncating a
+ * rotated 64-bit pointer would discard part of the application value. */
+static UINT pointer_key32(void)
+{
+    UINT_PTR key=(UINT_PTR)EncodePointer(NULL);
+    return (UINT)key^(UINT)(key>>32);
+}
+S(EncodePointer) { UINT k=pointer_key32(); return __builtin_rotateright32(a[0]^k,k); }
+S(DecodePointer) { UINT k=pointer_key32(); return __builtin_rotateleft32(a[0],k)^k; }
 S(MultiByteToWideChar) { return MultiByteToWideChar(a[0],a[1],P(2),a[3],P(4),a[5]); }
 /* Like Wine's semaphore-free critical sections, pass the lock word to
  * the shared guest address queue only if the 32-bit fast path contends. */

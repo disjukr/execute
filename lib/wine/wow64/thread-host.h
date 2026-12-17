@@ -8,7 +8,9 @@ struct thread32 {
         DWORD environment,pid,tid,rpc,tls,peb,last_error;
         BYTE reserved[0xc0-0x38];
         DWORD syscall;
-        BYTE tail[0x1000-0xc4];
+        BYTE tail[0xe0c-0xc4];
+        DWORD deallocation_stack;
+        BYTE rest[0x1000-0xe10];
     } teb;
 };
 _Static_assert(offsetof(struct thread32,teb.syscall)-offsetof(struct thread32,teb)==0xc0,
@@ -36,6 +38,7 @@ static struct thread32 *prepare_thread32(SIZE_T requested, DWORD flags, DWORD en
     t->teb.tib.ExceptionList=UINT32_MAX;
     t->teb.tib.StackBase=ptr32((BYTE *)stack+stack_size);
     t->teb.tib.StackLimit=ptr32(stack);
+    t->teb.deallocation_stack=ptr32((BYTE *)stack-4096);
     t->teb.tib.Self=ptr32(&t->teb);
     t->teb.peb=ptr32(&peb32);
     t->teb.pid=GetCurrentProcessId();

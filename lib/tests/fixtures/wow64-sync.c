@@ -58,5 +58,26 @@ void start(void)
     if (InterlockedPopEntrySList(&list.head)!=&second || QueryDepthSList(&list.head)!=1 ||
         InterlockedFlushSList(&list.head)!=&first || InterlockedFlushSList(&list.head) ||
         list.sentinel!=42) ExitProcess(14);
+    DWORD reserve=1;
+    if (!SetThreadStackGuarantee(&reserve) || reserve) ExitProcess(15);
+    reserve=0;
+    if (!SetThreadStackGuarantee(&reserve) || reserve!=4096) ExitProcess(16);
+    reserve=0x40000000;
+    if (SetThreadStackGuarantee(&reserve) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(17);
+    if (!InitializeCriticalSectionEx(&state.cs,800,CRITICAL_SECTION_NO_DEBUG_INFO) ||
+        state.cs.LockCount!=-1 || state.sentinel!=42) ExitProcess(18);
+    DeleteCriticalSection(&state.cs);
+    const DWORD key[]={0,1,0xcafebabe,MAXDWORD};
+    for (int i=0;i<4;i++) if (DecodePointer(EncodePointer((void *)key[i]))!=(void *)key[i]) ExitProcess(19);
+    SYSTEM_INFO native,guest;
+    GetNativeSystemInfo(&native);
+    GetSystemInfo(&guest);
+    if (native.wProcessorArchitecture!=PROCESSOR_ARCHITECTURE_AMD64 ||
+        guest.wProcessorArchitecture!=PROCESSOR_ARCHITECTURE_INTEL || native.dwPageSize!=4096) ExitProcess(21);
+    ULONGLONG tick=GetTickCount64();
+    if ((DWORD)(GetTickCount()-(DWORD)tick)>1000) ExitProcess(22);
+    DWORD old;
+    if (!SetThreadErrorMode(SEM_FAILCRITICALERRORS,&old) || GetThreadErrorMode()!=SEM_FAILCRITICALERRORS ||
+        !SetThreadErrorMode(old,NULL)) ExitProcess(23);
     ExitProcess(42);
 }

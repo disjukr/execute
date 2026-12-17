@@ -20,5 +20,12 @@ void start(void)
     LONG count=-1;
     if (!sem || WaitForSingleObject(sem,0)!=WAIT_OBJECT_0 ||
         !ReleaseSemaphore(sem,2,&count) || count!=0 || !CloseHandle(sem)) ExitProcess(6);
+    HANDLE handles[]={CreateEventW(NULL,TRUE,FALSE,NULL),CreateEventW(NULL,TRUE,TRUE,NULL)};
+    if (!handles[0] || !handles[1] ||
+        WaitForMultipleObjects(2,handles,FALSE,0)!=WAIT_OBJECT_0+1 ||
+        WaitForMultipleObjectsEx(2,handles,TRUE,0,FALSE)!=WAIT_TIMEOUT ||
+        !SetEvent(handles[0]) || WaitForMultipleObjectsEx(2,handles,TRUE,0,TRUE)!=WAIT_OBJECT_0) ExitProcess(20);
+    CloseHandle(handles[0]);
+    CloseHandle(handles[1]);
     ExitProcess(42);
 }

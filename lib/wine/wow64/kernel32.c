@@ -91,3 +91,19 @@ BOOL WINAPI GuestConsoleIgnore(BOOL);
 static CRITICAL_SECTION console_section={.LockCount=-1};
 #define FIXME(...) ((void)0)
 #include "wine-console32.inc"
+#include "wine-stack32.inc"
+
+BOOL WINAPI PortInitializeCriticalSectionEx(CRITICAL_SECTION *cs,DWORD spins,DWORD flags)
+{
+    /* As in Wine, the no-debug-info path uses the sentinel. */
+    return PortInitializeCriticalSectionAndSpinCount(cs,spins);
+}
+
+/* The service gate returns one DWORD. Return all 64 bits in EDX:EAX. */
+void WINAPI GuestTicks64(ULONGLONG *);
+ULONGLONG WINAPI PortGetTickCount64(void)
+{
+    ULONGLONG ticks;
+    GuestTicks64(&ticks);
+    return ticks;
+}
