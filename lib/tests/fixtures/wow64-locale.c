@@ -105,6 +105,8 @@ void start(void)
         CompareStringA(0x409,NORM_IGNORECASE,"Ab",-1,"AB",-1)!=CSTR_EQUAL ||
         CompareStringW(0x409,0,L"A",1,L"B",1)!=CSTR_LESS_THAN) ExitProcess(7);
     WORD types[5]={0,0,0,0,0x7654};
+    WCHAR scripts[8];
+    if (GetStringScripts(0,L"Hello",-1,scripts,8)!=6 || lstrcmpW(scripts,L"Latn;")) ExitProcess(31);
     if (!GetStringTypeA(0x409,CT_CTYPE1,"Ab7",-1,types) || !(types[0]&C1_UPPER) ||
         !(types[1]&C1_LOWER) || !(types[2]&C1_DIGIT) || !(types[3]&C1_CNTRL) ||
         types[4]!=0x7654) ExitProcess(12);

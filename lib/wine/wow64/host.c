@@ -747,6 +747,11 @@ S(GetThreadUILanguage) { return GetThreadUILanguage(); }
 S(CreateMemoryResourceNotification) { return HandleToLong(CreateMemoryResourceNotification(a[0])); }
 S(GetLongPathNameW) { return GetLongPathNameW(P(0),P(1),a[2]); }
 S(FindResourceExW) { return ptr32(FindResourceExW(a[0]?P(0):image,P(1),P(2),a[3])); }
+S(GetStringScripts) { return GetStringScripts(a[0],P(1),a[2],P(3),a[4]); }
+S(RtlLogUnexpectedCodepath) {
+    LONG (WINAPI *log)(const DWORD *)=(void *)native_export(L"ntdll.dll","RtlLogUnexpectedCodepath");
+    return log ? log(P(0)) : (NTSTATUS)0xc0000002;
+}
 S(GetStringTypeExW) { return GetStringTypeExW(a[0],a[1],P(2),a[3],P(4)); }
 S(GetFileInformationByHandle) { return GetFileInformationByHandle(H(0),P(1)); }
 S(IsProcessInJob) { return IsProcessInJob(LongToHandle((LONG)a[0]),H(1),P(2)); }
