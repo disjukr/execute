@@ -43,6 +43,9 @@ export function sampleSolo(canvas,rect) {
     load:count(15,66,155,31,white)>3500 && count(614,317,153,31,white)>3300,
     ready:count(640,395,16,10,orange)>80,
     rivals:count(274,125,235,15,green)>2300 && count(363,296,102,31,gray)>250 && count(80,120,155,287,black)>42000,
+    // The game's performance prompt leaves the race HUD visible underneath.
+    qualityPrompt:count(222,214,353,38,gray)>10500 && count(220,298,130,12,white)>900 &&
+      count(440,298,130,12,white)>900 && count(262,265,260,10,white)>1550,
     pause:count(223,155,345,16,green)>4100 && count(230,335,135,12,white)>1000 &&
       count(430,335,130,12,white)>900 && count(223,179,345,39,gray)>10500,
     quitSelected:count(475,334,36,15,green)>12,
@@ -66,6 +69,8 @@ export function sampleSolo(canvas,rect) {
 // improve the comparison.
 const openingFrames=68;
 const steering=new Map([[11,39],[19,-39],[21,37],[27,-37],[51,37],[57,-37],[68,39],[72,-39]]);
+// Finish the last turn and its key release before restarting the race.
+const restartFrame=80;
 
 function frameGaps(frames) {
   const gaps=frames.slice(1).map((t,i)=>t-frames[i]).sort((a,b)=>a-b);
@@ -75,33 +80,43 @@ function frameGaps(frames) {
 
 // Measure copies to the driving window's canvas. Game ticks can be paced
 // and the 100 ms menu probe can miss frames. Neither measures delivery.
-async function measureDrive(call,duration,sleep,steer) {
+async function measureDrive(call,duration,sleep,steer,limit) {
   const start=await call("Runtime.evaluate",{expression:`(() => {
     const canvas=document.querySelector(".execute-window canvas");
     const ctx=canvas.getContext("2d");
     const draw=ctx.drawImage;
     const frames=[];
+    const cap=${limit ? restartFrame : 0};
     const turns=new Set(${JSON.stringify(steer ? [...steering.keys()] : [])});
     const first=performance.now();
     ctx.drawImage=function(image,...args) {
       const result=draw.call(this,image,...args);
-      if (image instanceof ImageBitmap && this.globalCompositeOperation==="copy" && canvas.isConnected) {
+      if ((!cap || frames.length<cap) && image instanceof ImageBitmap && this.globalCompositeOperation==="copy" && canvas.isConnected) {
         frames.push(performance.now()-first);
-        if (turns.has(frames.length)) window.drivePresented(String(frames.length));
+        if (turns.has(frames.length) || frames.length===cap) window.drivePresented(String(frames.length));
       }
       return result;
     };
     window.stopDriveMeter=()=>{
-      const elapsedMs=performance.now()-first;
+      const elapsedMs=cap && frames.length===cap ? frames.at(-1) : performance.now()-first;
       delete ctx.drawImage;
       delete window.stopDriveMeter;
-      return {elapsedMs,frames,width:canvas.width,height:canvas.height};
+      // Inspect the final screen only after the interval has ended.
+      const qualityPrompt=(${sampleSolo.toString()})(canvas,canvas.getBoundingClientRect()).qualityPrompt;
+      return {elapsedMs,frames,width:canvas.width,height:canvas.height,qualityPrompt};
     };
   })()`});
   if (start.exceptionDetails) throw Error(start.exceptionDetails.exception?.description);
-  await sleep(duration);
-  const end=await call("Runtime.evaluate",{expression:"window.stopDriveMeter()",returnByValue:true});
+  let end;
+  try {
+    await sleep(duration,undefined,{signal:limit?.signal});
+  } catch (error) {
+    if (!limit?.signal.aborted || error.name!=="AbortError") throw error;
+  } finally {
+    end=await call("Runtime.evaluate",{expression:"window.stopDriveMeter()",returnByValue:true});
+  }
   if (end.exceptionDetails) throw Error(end.exceptionDetails.exception?.description);
+  if (end.result.value.qualityPrompt) return {qualityPrompt:true};
   const {elapsedMs,frames,width,height}=end.result.value;
   const result={width,height,elapsedMs,frames:frames.length,fps:1000*frames.length/elapsedMs,...frameGaps(frames)};
   if (steer && frames.length>=openingFrames) {
@@ -114,8 +129,10 @@ async function measureDrive(call,duration,sleep,steer) {
 
 // Use only ordinary mouse and keyboard events. Retry only while the same
 // control is visible. A slow frame can consume a click before a menu is live.
-export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false) {
+export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false,openings) {
   const stages=report.stages={};
+  const runs=openings && (report.openings=[]);
+  let attempt=stages,limit;
   let lastClick=0,stable=0,screen,held=false,previousRoad,pauseClick;
   const key=(key,code,windowsVirtualKeyCode,down)=>call("Input.dispatchKeyEvent",{
     type:down?"rawKeyDown":"keyUp",key,code,windowsVirtualKeyCode,nativeVirtualKeyCode:windowsVirtualKeyCode,
@@ -123,6 +140,7 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
   const sent=[];
   let pending=Promise.resolve(),inputError,turnKey;
   function frame(n) {
+    if (n===restartFrame) limit?.abort();
     const change=steering.get(n);
     if (!steer || !held || !change) return;
     pending=pending.then(async()=>{
@@ -150,10 +168,13 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
     await sleep(220);
     await call("Input.dispatchMouseEvent",{type:"mouseReleased",...point,button:"left",buttons:0,clickCount:1});
   }
-  async function record(name,ms) {
-    if (stages[name]!==undefined) return;
-    stages[name]=ms;
-    await capture(name);
+  function shot(name) {
+    return capture(runs?.length ? name+"-"+(runs.length+1) : name);
+  }
+  async function record(name,ms,times=stages) {
+    if (times[name]!==undefined) return;
+    times[name]=ms;
+    await (times===stages ? capture(name) : shot(name));
   }
   async function release() {
     await pending;
@@ -163,9 +184,17 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
     turnKey=undefined;
     if (inputError) throw inputError;
   }
+  async function interrupted() {
+    await shot("quality-prompt");
+    throw Error("A01 interrupted by the graphics quality prompt");
+  }
   async function step({solo:s,ms,changed}) {
     if (!s) return;
-    if (stages.drive) {
+    if (s.qualityPrompt && stages.opponents) {
+      await release();
+      return interrupted();
+    }
+    if (attempt.drive) {
       // Use the in-game controls to release the race, the device, and the
       // window class. A crash during shutdown must fail this test too.
       const next=s.confirm && stages.home ? "quit" :
@@ -196,29 +225,47 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
     }
     if (stages.opponents && s.timer>235 && s.title>60 && s.wheels>900) {
       if (!held) {
+        // A delayed Delete may leave the previous race visible. Wait for
+        // the distance counter to go back to its single starting digit.
+        if (runs?.length && s.distance>3) return;
         await key("ArrowUp","ArrowUp",38,true);
         held=true;
-        await record("start",ms);
-      } else if (!stages.accelerating && s.speed>22 && changed>75) {
-        await record("accelerating",ms);
+        await record("start",ms,attempt);
+      } else if (!attempt.accelerating && s.speed>22 && changed>75) {
+        await record("accelerating",ms,attempt);
         previousRoad=s.road;
       }
     }
     if (held) {
-      if (stages.accelerating && ms>stages.accelerating && changed>60 && s.timer>200 &&
+      if (attempt.accelerating && ms>attempt.accelerating && changed>60 && s.timer>200 &&
           s.title>50 && s.wheels>540 && s.distance>3 && s.road.filter((v,i)=>Math.abs(v-previousRoad[i])>38).length>=20) {
-        await record("drive",ms);
+        await record("drive",ms,attempt);
         try {
           if (driveMs) {
-            report.drive=await measureDrive(call,driveMs,sleep,steer);
-            await capture("driven");
+            if (runs) limit=new AbortController();
+            report.drive=await measureDrive(call,driveMs,sleep,steer,limit);
+            if (report.drive.qualityPrompt) await interrupted();
+            await shot("driven");
           }
-        } finally { await release(); }
+        } finally { limit=undefined; await release(); }
         if (steer) {
           const expected=[...steering.keys()].filter(n=>n<=report.drive.frames);
           if (sent.length!==expected.length || sent.some((n,i)=>n!==expected[i]))
             throw Error("Incomplete steering sequence");
-          report.drive.steeringFrames=sent;
+          report.drive.steeringFrames=sent.splice(0);
+        }
+        if (runs) {
+          if (report.drive.frames!==restartFrame)
+            throw Error("Incomplete A01 start "+(runs.length+1)+". Increase --tm-drive-ms");
+          const {start,accelerating,drive}=attempt;
+          runs.push({start,accelerating,drive,...report.drive});
+          if (runs.length<openings) {
+            attempt={};
+            await tap("Delete","Delete",46);
+          } else {
+            const rates=runs.map(r=>r.opening.fps).sort((a,b)=>a-b);
+            report.medianOpeningFps=(rates[Math.floor((rates.length-1)/2)]+rates[Math.floor(rates.length/2)])/2;
+          }
         }
         lastClick=ms;
       }
@@ -248,5 +295,5 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
         break;
     }
   }
-  return {step,release,frame};
+  return {step,release,frame,get complete(){return !!attempt.drive && (!runs || runs.length===openings);}};
 }

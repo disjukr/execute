@@ -4,39 +4,60 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { createSoloDriver } from "./trackmania-solo.mjs";
 
-async function drive(frames,steer,skipFrame) {
+async function drive(frames,steer,skipFrame,intervals,prompt=false,shots=[]) {
   const events=[],report={};
   const drawImage=()=>{};
   const ctx=Object.create({drawImage});
   ctx.globalCompositeOperation="copy";
-  const canvas={width:800,height:600,isConnected:true,getContext:()=>ctx};
+  const canvas={width:800,height:600,isConnected:true,getContext:()=>ctx,getBoundingClientRect:()=>({})};
+  const data=new Uint8Array(790*503*4);
+  if (prompt) {
+    data.fill(55);
+    data.fill(230,265*790*4,275*790*4);
+    data.fill(230,298*790*4,310*790*4);
+  }
+  const scratch={clearRect(){},drawImage,getImageData:()=>({data})};
   let now=0;
   const page={ImageBitmap:class {},performance:{now:()=>now},document:{querySelector:()=>canvas}};
+  page.soloSample={getContext:()=>scratch};
   page.window=page;
   async function call(method,params) {
     if (method==="Runtime.evaluate") return {result:{value:runInNewContext(params.expression,page)}};
     assert.equal(method,"Input.dispatchKeyEvent");
     events.push([params.key,params.type]);
   }
-  async function deliver() {
+  let pass=0;
+  async function deliver(ms,_,options) {
+    if (ms===400) return; // Delete key hold
     for (let i=0;i<frames;i++) {
-      now+=i<68 ? 250 : 50;
+      now+=i<68 ? (intervals?.[pass] ?? 250) : 50;
       ctx.drawImage({}); // Ignore canvas draws which are not game presents.
       ctx.drawImage(new page.ImageBitmap());
       await Promise.resolve();
     }
+    options.signal?.throwIfAborted();
   }
-  const driver=createSoloDriver(call,async()=>{},report,deliver,30000,steer);
+  const driver=createSoloDriver(call,async name=>shots.push(name),report,deliver,30000,steer,intervals?.length);
   if (steer) page.drivePresented=n=>{ if (Number(n)!==skipFrame) driver.frame(Number(n)); };
   report.stages.opponents=1;
   const solo={timer:300,title:80,wheels:1000,speed:30,distance:8,road:Array(25).fill(0)};
-  await driver.step({solo,ms:2,changed:100});
-  await driver.step({solo,ms:3,changed:100});
-  await driver.step({solo:{...solo,road:Array(25).fill(80)},ms:4,changed:100});
+  let ms=2;
+  for (;pass<(intervals?.length ?? 1);pass++) {
+    if (pass) {
+      const count=events.length;
+      await driver.step({solo,ms:ms++,changed:100}); // Still moving after Delete.
+      assert.equal(events.length,count);
+      assert.equal(driver.complete,false);
+    }
+    await driver.step({solo:{...solo,distance:0},ms:ms++,changed:100});
+    await driver.step({solo,ms:ms++,changed:100});
+    await driver.step({solo:{...solo,road:Array(25).fill(80)},ms:ms++,changed:100});
+  }
+  assert.equal(driver.complete,true);
   await driver.release();
   assert.equal(ctx.drawImage,drawImage);
   assert.equal(page.stopDriveMeter,undefined);
-  return {events,drive:report.drive};
+  return {events,shots,...report};
 }
 
 test("the opening score excludes later changes in scene complexity",async()=>{
@@ -63,4 +84,30 @@ test("a straight drive does not require the CDP steering binding",async()=>{
   const result=await drive(100,false);
   assert.deepEqual(result.events,[["ArrowUp","rawKeyDown"],["ArrowUp","keyUp"]]);
   assert.equal(result.drive.opening,undefined);
+});
+
+test("restarts keep the first start time, isolate inputs and score only the same 68 frames",async()=>{
+  const result=await drive(92,true,undefined,[250,100,200]);
+  assert.equal(result.stages.start,2);
+  assert.deepEqual(result.openings.map(r=>r.start),[2,6,10]);
+  assert.deepEqual(result.openings.map(r=>r.opening.fps),[4,10,5]);
+  assert.equal(result.medianOpeningFps,5);
+  for (const run of result.openings) {
+    assert.equal(run.frames,80);
+    assert.deepEqual(run.steeringFrames,[11,19,21,27,51,57,68,72]);
+  }
+  assert.deepEqual(result.events.filter(([key])=>key==="Delete"),[
+    ["Delete","rawKeyDown"],["Delete","keyUp"],["Delete","rawKeyDown"],["Delete","keyUp"],
+  ]);
+  assert.deepEqual(result.shots.filter(s=>s.startsWith("driven")),["driven","driven-2","driven-3"]);
+});
+
+test("a partial final turn cannot be counted as a complete start",async()=>{
+  await assert.rejects(drive(71,true,undefined,[200,200]),/Incomplete A01 start 1/);
+});
+
+test("a graphics prompt over the race invalidates an otherwise complete interval",async()=>{
+  const shots=[];
+  await assert.rejects(drive(80,true,undefined,[200],true,shots),/graphics quality prompt/);
+  assert.equal(shots.at(-1),"quality-prompt");
 });

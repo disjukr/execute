@@ -394,6 +394,24 @@ interval separately, since later jumps and collisions can change how much
 work is visible. The same input sequence can produce slightly different
 trajectories as the guest clock changes.
 
+Use `--tm-openings 3` to separate the initial start from two restarts in
+the same process. This enables steering. Each start must deliver 80 frames
+within `--tm-drive-ms`, including the final steering key release. The driver
+presses Delete between starts and waits for the distance counter to reset
+before accelerating again. Only the first 68 frames count toward each score.
+If the game offers to lower the graphics quality, the probe captures the
+prompt and fails the run.
+
+```powershell
+node dev/graphics-targets.mjs --tm "$game\TmForever.exe" --tm-roundtrip --tm-openings 3 --tm-drive-ms 95000 --fonts-dir "$env:SystemRoot\Fonts" --out build/a01
+```
+
+Compare `medianOpeningFps` across runs with the same CPU allocation, window
+size, frame budget and settings. The `openings` array includes every start's
+timings, canvas size, steering events and frame gaps. `stages.start` is the
+first start and `drive` holds the last drive. Review the numbered screenshots
+for changes in the scene or dialogs before comparing results.
+
 To measure a running fullscreen D3D9 game in a release build, run
 [`d3d9-fps.js`](d3d9-fps.js) as a browser DevTools snippet. Keep one game
 visible in the same pane for 15 seconds. The console reports bitmap copies

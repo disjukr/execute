@@ -15,7 +15,7 @@ import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-input
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},"tm-steer":{type:"boolean"},...Object.fromEntries(
-  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","tm-frame-ms","tm-drive-ms","tm-system-config"].map(name=>[name,{type:"string"}]))}});
+  ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","tm-frame-ms","tm-drive-ms","tm-openings","tm-system-config"].map(name=>[name,{type:"string"}]))}});
 const interactive=!!values.interactive;
 if (interactive && (values.out || values.timeout))
   throw Error("Use --out and --timeout only for automated probes");
@@ -43,7 +43,10 @@ if (!Number.isInteger(timeout) || timeout<1000 || timeout>limit) throw Error("Ex
 const driveMs=Number(values["tm-drive-ms"] ?? 0);
 if (values["tm-drive-ms"]!==undefined && (!solo || interactive || !Number.isInteger(driveMs) || driveMs<1000 || driveMs>=timeout))
   throw Error("--tm-drive-ms requires automated solo driving for at least 1000 ms and less than the timeout");
-const steer=!!values["tm-steer"];
+const openings=values["tm-openings"]===undefined ? undefined : Number(values["tm-openings"]);
+if (openings!==undefined && (!driveMs || !Number.isSafeInteger(openings) || openings<1))
+  throw Error("--tm-openings requires a positive start count and --tm-drive-ms as the limit per start");
+const steer=!!values["tm-steer"] || openings!==undefined;
 if (steer && !driveMs) throw Error("--tm-steer requires --tm-drive-ms");
 const systemConfig=values["tm-system-config"];
 if (systemConfig!==undefined && (!solo || !systemConfig))
@@ -262,7 +265,7 @@ async function run(call) {
   }
   const url=guestUrl();
   const report={target,api,sha256,systemConfigSha256,d3d9FrameBudgetMs:realTime ? false : frameMs ?? (solo ? "auto" : undefined),localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
-  const driver=solo && createSoloDriver(call,capture,report,sleep,driveMs,steer);
+  const driver=solo && createSoloDriver(call,capture,report,sleep,driveMs,steer,openings);
   if (steer) {
     driveFrame=driver.frame;
     await call("Runtime.enable");
@@ -335,7 +338,7 @@ async function run(call) {
     // directly to the in-game offline prompt.
     if (driver && !state.network) {
       await driver.step(state);
-      if (!roundtrip && report.stages.drive) break;
+      if (!roundtrip && driver.complete) break;
     }
     if (target==="tm" && state.network) {
       networkStart??=state.ms;
@@ -357,7 +360,7 @@ async function run(call) {
     }
   }
   if (driver) await driver.release();
-  const driven=!!report.stages?.drive && !roundtrip;
+  const driven=!!driver?.complete && !roundtrip;
   if (!state?.status && !report.dialog && !report.replyMs && !driven) await capture("timeout");
   if (target==="chess" && state?.status && report.title) await capture("end");
   report.status=state?.status || (driven ? "A01 solo acceleration and road motion verified" :
@@ -369,6 +372,7 @@ async function run(call) {
     report.status==="Exit code 0" && clicked && (target==="tm" || (!!api && report.longestAnimationMs>=500));
   if (driveMs && !(report.drive?.frames>=2)) report.ok=false;
   if (steer && !report.drive?.opening) report.ok=false;
+  if (openings && report.openings.length!==openings) report.ok=false;
   if (systemConfig && !report.probe?.systemConfigRead) {
     report.ok=false;
     report.systemConfigError="The guest did not read the selected settings snapshot";
