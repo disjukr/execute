@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <intrin.h>
+#include <wtsapi32.h>
 #include <mmsystem.h>
 #include "wow64-static-tls.h"
 
@@ -53,8 +54,30 @@ static DWORD WINAPI unload(void *module)
 {
     FreeLibraryAndExitThread(module,44);
 }
+BOOL WINAPI WTSEnumerateProcessesExA(HANDLE,DWORD *,DWORD,char **,DWORD *);
+static void check_process_list(void)
+{
+    struct { WTS_PROCESS_INFOW *rows; DWORD sentinel; } info={NULL,42};
+    DWORD count=0;
+    if (WTSEnumerateProcessesW(NULL,1,1,&info.rows,&count) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !WTSEnumerateProcessesW(NULL,0,1,&info.rows,&count) || !count || info.sentinel!=42) ExitProcess(34);
+    BOOL found=FALSE;
+    for (DWORD i=0;i<count;i++) {
+        WTS_PROCESS_INFOW *row=&info.rows[i];
+        if (!row->pProcessName || !IsValidSid(row->pUserSid)) ExitProcess(35);
+        if (row->ProcessId==GetCurrentProcessId() && *row->pProcessName) found=TRUE;
+    }
+    WTSFreeMemory(info.rows);
+    DWORD level=0;
+    WTS_PROCESS_INFOA *rows;
+    if (!found || !WTSEnumerateProcessesExA(NULL,&level,WTS_CURRENT_SESSION,(char **)&rows,&count) ||
+        !count || !rows[0].pProcessName || !IsValidSid(rows[0].pUserSid) ||
+        !WTSFreeMemoryExA(WTSTypeProcessInfoLevel0,rows,count)) ExitProcess(36);
+}
+
 void start(void)
 {
+    check_process_list();
     struct context ctx;
     if (!static_data() || static_data()[1]!=GetCurrentThreadId() || tls_attach!=1) ExitProcess(25);
     static_data()[2]=41;

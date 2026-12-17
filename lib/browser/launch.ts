@@ -162,6 +162,7 @@ export async function runExecutable(
     "ucrtbase.dll",
     "shlwapi.dll",
     "version.dll",
+    "wtsapi32.dll",
   ] : [...amd64Libraries];
   if (!x86) {
     dllSearch = withAppSdkDispatcher(packageData, registry, dllSearch, signal);
@@ -185,6 +186,7 @@ export async function runExecutable(
         "shlwapi",
         "iphlpapi",
         "version",
+        "wtsapi32",
         "dinput8",
         "d3d9",
         "ws2_32",

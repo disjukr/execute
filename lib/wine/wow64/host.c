@@ -4,6 +4,7 @@
 #include <evntprov.h>
 #include "../dlls/advapi-handle.h"
 #include <shlwapi.h>
+#include <wtsapi32.h>
 #include <stdint.h>
 #include <stddef.h>
 #include "win32-service.h"
@@ -159,6 +160,55 @@ static FARPROC native_export(LPCWSTR library,LPCSTR name)
     if (!mod) mod=LoadLibraryW(library);
     return mod ? GetProcAddress(mod,name) : NULL;
 }
+/* Both WTS_PROCESS_INFO variants store the name and SID after the
+ * array, in the same guest heap allocation. Compact just the records in
+ * place so Wine's WTSFreeMemory still receives the original pointer. */
+static BOOL enumerate_processes32(UINT *a,BOOL extended,BOOL ansi)
+{
+    struct process32 { DWORD session,pid,name,sid; };
+    WTS_PROCESS_INFOW *rows=NULL;
+    DWORD *out=P(3),*count=P(4),total=0;
+    const char *name=extended ?
+        (ansi ? "WTSEnumerateProcessesExA" : "WTSEnumerateProcessesExW") :
+        (ansi ? "WTSEnumerateProcessesA" : "WTSEnumerateProcessesW");
+    FARPROC func=native_export(L"wtsapi32.dll",name);
+    if (!func) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
+    if (!out || !count) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    BOOL ok;
+    if (extended) {
+        BOOL (WINAPI *enumerate)(HANDLE,DWORD *,DWORD,void *,DWORD *)=(void *)func;
+        ok=enumerate(H(0),P(1),a[2],&rows,&total);
+    } else {
+        BOOL (WINAPI *enumerate)(HANDLE,DWORD,DWORD,void *,DWORD *)=(void *)func;
+        ok=enumerate(H(0),a[1],a[2],&rows,&total);
+    }
+    if (!ok) return FALSE;
+    for (DWORD i=0;i<total;i++) {
+        struct process32 row={rows[i].SessionId,rows[i].ProcessId,
+                              ptr32(rows[i].pProcessName),ptr32(rows[i].pUserSid)};
+        __builtin_memcpy((BYTE *)rows+i*sizeof(row),&row,sizeof(row));
+    }
+    *out=ptr32(rows);
+    *count=total;
+    return TRUE;
+}
+S(WTSEnumerateProcessesA) { return enumerate_processes32(a,FALSE,TRUE); }
+S(WTSEnumerateProcessesW) { return enumerate_processes32(a,FALSE,FALSE); }
+S(WTSEnumerateProcessesExA) { return enumerate_processes32(a,TRUE,TRUE); }
+S(WTSEnumerateProcessesExW) { return enumerate_processes32(a,TRUE,FALSE); }
+S(WTSFreeMemory) {
+    void (WINAPI *release)(void *)=(void *)native_export(L"wtsapi32.dll","WTSFreeMemory");
+    if (release) release(P(0));
+    return 0;
+}
+static BOOL free_processes32(UINT *a,const char *name)
+{
+    BOOL (WINAPI *release)(DWORD,void *,DWORD)=(void *)native_export(L"wtsapi32.dll",name);
+    if (!release) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
+    return release(a[0],P(1),a[2]);
+}
+S(WTSFreeMemoryExA) { return free_processes32(a,"WTSFreeMemoryExA"); }
+S(WTSFreeMemoryExW) { return free_processes32(a,"WTSFreeMemoryExW"); }
 /* The browser guest has no non-loopback IP interfaces. Follow Wine's
  * iphlpapi GetAdaptersInfo empty-table case without exposing host adapters. */
 S(GetAdaptersInfo) { return a[1] ? ERROR_NO_DATA : ERROR_INVALID_PARAMETER; }
