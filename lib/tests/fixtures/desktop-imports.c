@@ -12,6 +12,16 @@ void start(void)
     HMODULE second=LoadLibraryExW(L"kernelbase.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (second!=core || !FreeLibrary(second)) ExitProcess(5);
     switch (*GetCommandLineA()) {
+        case 'd':
+        case 'D':
+        case 'u': {
+            HMODULE dll=LoadLibraryW(L"desktop-plugin.dll");
+            if (!dll) ExitProcess(GetLastError()==ERROR_PROC_NOT_FOUND ? 40 : 41);
+            int (WINAPI *probe)(BOOL)=(void *)GetProcAddress(dll,"probe");
+            if (!probe || GetProcAddress(GetModuleHandleA("kernel32.dll"),"FatalAppExitA"))
+                ExitProcess(6);
+            ExitProcess(probe(*GetCommandLineA()=='D'));
+        }
         case 'v': vkEnumerateInstanceVersion(NULL); break;
         case 'o': DirectSoundCreate8(NULL,NULL,NULL); break;
         case 'k': FatalAppExitA(0,"unexpected"); break;

@@ -155,11 +155,12 @@ const struct deferred_import *deferred_import_at(ULONG_PTR address)
 
 static ULONG_PTR missing_import(WINE_MODREF *importer, WINE_MODREF *target, const char *dll, const char *name)
 {
-    /* An EXE or a DLL in its startup graph may import several independent backends.
-     * Only defer functions declared for this architecture. Never synthesize a
-     * module handle, a GetProcAddress result or a return value. */
+    /* A late-loaded DLL may also import optional functions. Outside startup
+     * require the actual system module to be present. known_system_import
+     * accepts only bundled providers and Wine-declared callable exports.
+     * LoadLibrary and GetProcAddress never receive synthetic results. */
     if (deferred_count < EXECUTE_PAGE_SIZE &&
-        (binding_package || (binding_desktop &&
+        (binding_package || ((binding_desktop || target) &&
          known_system_import(dll, name, target ? target->ldr.DllBase : NULL))))
     {
         if (!deferred)
