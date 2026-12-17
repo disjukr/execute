@@ -72,6 +72,10 @@ static HRESULT WINAPI d3d_device_CheckFormatSupport(ID3D11Device *i,DXGI_FORMAT 
     if (!support) return E_INVALIDARG;
     *support=0;
 #ifdef EXECUTE_ATLAS_DRAW
+    if (format==DXGI_FORMAT_R8G8B8A8_TYPELESS || format==DXGI_FORMAT_B8G8R8A8_TYPELESS) {
+        *support=D3D11_FORMAT_SUPPORT_TEXTURE2D;
+        return S_OK;
+    }
     if (format==DXGI_FORMAT_B8G8R8A8_UNORM || format==DXGI_FORMAT_B8G8R8X8_UNORM ||
         format==DXGI_FORMAT_R8G8B8A8_UNORM || format==DXGI_FORMAT_A8_UNORM) {
         *support=D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE |

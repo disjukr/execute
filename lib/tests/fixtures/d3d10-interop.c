@@ -9,6 +9,64 @@
 
 #include "d3d12-probe.h"
 
+/* During a swapchain resize the previous frame may still be rendered
+ * into a typeless texture, then read through a typed shader view. */
+static void check_color_views(ID3D11Device *device,ID3D11DeviceContext *ctx,DXGI_FORMAT format,DXGI_FORMAT typed)
+{
+    D3D11_TEXTURE2D_DESC desc={96,64,1,1,format,{1,0},D3D11_USAGE_DEFAULT,
+        D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE},actual;
+    ID3D11Texture2D *texture,*stage;
+    ID3D11RenderTargetView *rtv;
+    ID3D11ShaderResourceView *srv;
+    D3D11_RENDER_TARGET_VIEW_DESC target={.Format=format,.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D};
+    D3D11_SHADER_RESOURCE_VIEW_DESC sampled={.Format=format,.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D,
+        .Texture2D={0,1}};
+    UINT support;
+    CHECK(ID3D11Device_CreateTexture2D(device,&desc,NULL,NULL)==S_FALSE);
+    CHECK(ID3D11Device_CheckFormatSupport(device,format,&support)==S_OK && (support&D3D11_FORMAT_SUPPORT_TEXTURE2D));
+    CHECK(ID3D11Device_CreateTexture2D(device,&desc,NULL,&texture)==S_OK);
+    ID3D11Texture2D_GetDesc(texture,&actual);
+    CHECK(actual.Format==format && actual.BindFlags==desc.BindFlags);
+    IDXGISurface *surface;
+    DXGI_SURFACE_DESC surface_desc;
+    CHECK(ID3D11Texture2D_QueryInterface(texture,&IID_IDXGISurface,(void **)&surface)==S_OK);
+    CHECK(IDXGISurface_GetDesc(surface,&surface_desc)==S_OK && surface_desc.Format==format);
+    IDXGISurface_Release(surface);
+    ID3D11Resource *res=(ID3D11Resource *)texture;
+    CHECK(FAILED(ID3D11Device_CreateRenderTargetView(device,res,NULL,&rtv)) && !rtv);
+    CHECK(FAILED(ID3D11Device_CreateShaderResourceView(device,res,NULL,&srv)) && !srv);
+    const DXGI_FORMAT invalid[]={DXGI_FORMAT_UNKNOWN,format,
+        typed==DXGI_FORMAT_R8G8B8A8_UNORM ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM};
+    for (UINT j=0;j<3;j++) {
+        target.Format=sampled.Format=invalid[j];
+        CHECK(FAILED(ID3D11Device_CreateRenderTargetView(device,res,&target,&rtv)) && !rtv);
+        CHECK(FAILED(ID3D11Device_CreateShaderResourceView(device,res,&sampled,&srv)) && !srv);
+    }
+    target.Format=sampled.Format=typed;
+    CHECK(ID3D11Device_CreateRenderTargetView(device,res,&target,&rtv)==S_OK);
+    CHECK(ID3D11Device_CreateShaderResourceView(device,res,&sampled,&srv)==S_OK);
+    target.Format=sampled.Format=DXGI_FORMAT_UNKNOWN;
+    ID3D11RenderTargetView_GetDesc(rtv,&target);
+    ID3D11ShaderResourceView_GetDesc(srv,&sampled);
+    CHECK(target.Format==typed && sampled.Format==typed);
+    const FLOAT red[]={1,0,0,1};
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,rtv,red);
+    desc.Usage=D3D11_USAGE_STAGING;
+    desc.Format=typed;
+    desc.BindFlags=0;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    CHECK(ID3D11Device_CreateTexture2D(device,&desc,NULL,&stage)==S_OK);
+    ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)stage,res);
+    D3D11_MAPPED_SUBRESOURCE data;
+    CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ,0,&data)==S_OK);
+    CHECK(*(UINT *)data.pData==(typed==DXGI_FORMAT_R8G8B8A8_UNORM ? 0xff0000ff : 0xffff0000));
+    ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+    ID3D11Texture2D_Release(stage);
+    ID3D11ShaderResourceView_Release(srv);
+    ID3D11RenderTargetView_Release(rtv);
+    CHECK(!ID3D11Texture2D_Release(texture));
+}
+
 static void check_dynamic_texture(ID3D11Device *device,ID3D11DeviceContext *ctx)
 {
     D3D11_TEXTURE2D_DESC desc={257,133,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DYNAMIC,
@@ -245,6 +303,8 @@ static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
     UINT presents;
     CHECK(IDXGISwapChain_GetLastPresentCount(chain,&presents)==S_OK && presents==2);
     ID3D11RenderTargetView_Release(view);
+    check_color_views(device,ctx,DXGI_FORMAT_R8G8B8A8_TYPELESS,DXGI_FORMAT_R8G8B8A8_UNORM);
+    check_color_views(device,ctx,DXGI_FORMAT_B8G8R8A8_TYPELESS,DXGI_FORMAT_B8G8R8A8_UNORM);
     D3D11_TEXTURE2D_DESC offscreen={96,64,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,
         {1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET,0,0};
     CHECK(ID3D11Device_CreateTexture2D(device,&offscreen,NULL,&buffer)==S_OK);

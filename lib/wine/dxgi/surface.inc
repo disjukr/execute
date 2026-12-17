@@ -418,7 +418,11 @@ static HRESULT WINAPI surface_device(IDXGISurface *iface,REFIID iid,void **out)
 static HRESULT WINAPI surface_desc(IDXGISurface *iface,DXGI_SURFACE_DESC *out)
 {
     if (!out) return E_INVALIDARG;
-    *out=surface_impl(iface)->desc;
+    struct browser_surface *s=surface_impl(iface);
+    *out=s->desc;
+#ifdef EXECUTE_D3D11_COM_FIXTURE
+    if (s->texture_desc.Format!=DXGI_FORMAT_UNKNOWN) out->Format=s->texture_desc.Format;
+#endif
     return S_OK;
 }
 static HRESULT WINAPI surface_map(IDXGISurface *iface,DXGI_MAPPED_RECT *out,UINT flags)

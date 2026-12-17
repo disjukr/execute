@@ -63,10 +63,10 @@ static HRESULT WINAPI d3d_device_CreateShaderResourceView(ID3D11Device *i,ID3D11
     const UINT levels=s->texture_desc.MipLevels,layers=s->texture_desc.ArraySize;
     const BOOL cube=!!(s->texture_desc.MiscFlags&D3D11_RESOURCE_MISC_TEXTURECUBE);
     D3D11_SHADER_RESOURCE_VIEW_DESC view=desc ? *desc : (D3D11_SHADER_RESOURCE_VIEW_DESC){
-        .Format=s->desc.Format,.ViewDimension=cube ? D3D11_SRV_DIMENSION_TEXTURECUBE :
+        .Format=s->texture_desc.Format,.ViewDimension=cube ? D3D11_SRV_DIMENSION_TEXTURECUBE :
             layers>1 ? D3D11_SRV_DIMENSION_TEXTURE2DARRAY : D3D11_SRV_DIMENSION_TEXTURE2D,
         .Texture2DArray={0,levels,0,layers}};
-    if (view.Format==DXGI_FORMAT_UNKNOWN) view.Format=s->desc.Format;
+    if (view.Format==DXGI_FORMAT_UNKNOWN) view.Format=s->texture_desc.Format;
     if (view.Format!=s->desc.Format || !levels) return E_INVALIDARG;
     if (view.Texture2D.MipLevels==UINT_MAX) view.Texture2D.MipLevels=levels;
     if (view.Texture2D.MostDetailedMip || view.Texture2D.MipLevels!=levels) return DXGI_ERROR_UNSUPPORTED;

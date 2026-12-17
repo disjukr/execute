@@ -157,8 +157,9 @@ static HRESULT WINAPI d3d_device_CreateRenderTargetView(ID3D11Device *iface,ID3D
     struct browser_surface *surface=d3d_texture_impl((ID3D11Texture2D *)resource);
     if (surface->device!=d3d_device_impl(iface) || !(surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET))
         return E_INVALIDARG;
-    if (desc && (desc->Format!=surface->desc.Format || desc->ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D ||
-            desc->Texture2D.MipSlice)) return E_INVALIDARG;
+    DXGI_FORMAT format=desc && desc->Format ? desc->Format : surface->texture_desc.Format;
+    if (format!=surface->desc.Format || (desc && (desc->ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D ||
+            desc->Texture2D.MipSlice))) return E_INVALIDARG;
     if (!out) return S_FALSE;
     struct fixture_target *view;
     HRESULT hr=create_target_view(surface,resource,&view);
