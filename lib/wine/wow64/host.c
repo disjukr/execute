@@ -717,6 +717,14 @@ S(CreateMutexW) {
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
     return HandleToLong(CreateMutexW(a[0] ? &sa.attributes : NULL,a[1],P(2)));
 }
+S(AddAtomW) { return AddAtomW(P(0)); }
+S(FindAtomW) { return FindAtomW(P(0)); }
+S(FindAtomA) { return FindAtomA(P(0)); }
+S(DeleteAtom) { return DeleteAtom(a[0]); }
+S(GlobalAddAtomW) { return GlobalAddAtomW(P(0)); }
+S(GlobalAddAtomA) { return GlobalAddAtomA(P(0)); }
+S(GlobalFindAtomW) { return GlobalFindAtomW(P(0)); }
+S(GlobalDeleteAtom) { return GlobalDeleteAtom(a[0]); }
 S(CreateMutexExA) {
     struct attributes32 sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;

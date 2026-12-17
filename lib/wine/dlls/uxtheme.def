@@ -18,6 +18,7 @@ GetColorFromPreference @121
 ShouldAppsUseDarkMode @132 NONAME
 ShouldSystemUseDarkMode @138 NONAME
 IsThemeActive
+SetWindowTheme
 IsAppThemed
 DrawThemeBackground
 

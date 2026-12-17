@@ -7,6 +7,7 @@
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
 #include "wine-uxtheme-metrics.inc"
+#include "wine-window-theme.inc"
 
 #include "uxtheme-animation.h"
 

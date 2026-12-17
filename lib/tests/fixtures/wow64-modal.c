@@ -3,8 +3,10 @@
 
 static LPARAM moved,sized;
 static UINT activation;
+static unsigned themes;
 static LRESULT CALLBACK position_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if (msg==WM_THEMECHANGED) ++themes;
     if (msg==WM_ACTIVATEAPP && wp) activation=activation*10+1;
     if (msg==WM_NCACTIVATE && wp) activation=activation*10+2;
     if (msg==WM_ACTIVATE && LOWORD(wp)==WA_ACTIVE) activation=activation*10+3;
@@ -122,6 +124,13 @@ static void check_position(HMODULE self)
     POINT origin={0};
     if (!h || !GetWindowRect(h,&r) || r.left!=18 || r.top!=21 || r.right!=248 || r.bottom!=211)
         ExitProcess(12);
+    HMODULE theme=LoadLibraryW(L"uxtheme.dll");
+    HRESULT (WINAPI *set_theme)(HWND,LPCWSTR,LPCWSTR)=(void *)GetProcAddress(theme,"SetWindowTheme");
+    if (!theme || !set_theme || set_theme(NULL,NULL,NULL)!=E_HANDLE ||
+        set_theme(h,L"CustomTheme",L"ListView")!=S_OK || themes!=1 ||
+        (ULONG_PTR)GetPropW(h,L"ux_subapp")!=FindAtomW(L"CustomTheme") || !FindAtomW(L"ListView") ||
+        set_theme(h,NULL,NULL)!=S_OK || themes!=2 || GetPropW(h,L"ux_subapp") ||
+        FindAtomW(L"CustomTheme") || !FreeLibrary(theme)) ExitProcess(81);
     char name[32];
     WCHAR wide[32];
     DWORD pid=0;
