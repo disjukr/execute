@@ -81,6 +81,10 @@ void SurfacePresent(HWND,void *,SIZE_T);
 #else
 __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);
 __declspec(dllimport) HDC DisplayWindowDC(HWND);
+__declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
+__declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
+__declspec(dllimport) HWND WINAPI ExecuteWindowFromDC(HDC);
+HWND WINAPI WindowFromDC(HDC dc) { return ExecuteWindowFromDC(dc); }
 __declspec(dllimport) void *DisplayBits(HDC);
 __declspec(dllimport) HMENU DisplayFreeDC(HDC);
 #ifdef _WIN64
@@ -3057,11 +3061,6 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 }
 #include "user32-paint.h"
 #ifdef _WIN64
-__declspec(dllimport) HWND WINAPI ExecuteWindowFromDC(HDC);
-HWND WINAPI WindowFromDC(HDC dc) { return ExecuteWindowFromDC(dc); }
-__declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
-__declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
-
 HDC WINAPI GetDC(HWND hwnd)
 {
     if (!hwnd) return ExecuteBorrowWindowDC(NULL);

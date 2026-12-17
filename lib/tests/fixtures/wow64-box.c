@@ -7,6 +7,10 @@ void start(void)
     ULONG (WINAPI *alias)(void)=(void *)GetProcAddress(gdi,"DdQueryDisplaySettingsUniqueness");
     if (!gdi || !generation || !alias || !generation() || generation()!=alias()) ExitProcess(18);
     FreeLibrary(gdi);
+    HDC screen=GetDC(NULL);
+    if (!screen || WindowFromDC(screen) || GetDeviceCaps(screen,LOGPIXELSX)!=GetDpiForSystem() ||
+        GetDeviceCaps(screen,HORZRES)!=GetSystemMetrics(SM_CXSCREEN) ||
+        !ReleaseDC(NULL,screen) || ReleaseDC(NULL,screen)) ExitProcess(20);
     HWINSTA station=GetProcessWindowStation();
     HDESK desktop=GetThreadDesktop(GetCurrentThreadId());
     USEROBJECTFLAGS flags;

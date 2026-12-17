@@ -969,6 +969,12 @@ __declspec(dllimport) HMENU DisplayMenu(HDC);
 S(DisplayMenu) {return ptr32(DisplayMenu(H(0)));}
 S(DisplayDC) { return ptr32(DisplayDC(H(0),a[1],a[2],H(3))); }
 S(DisplayWindowDC) { return ptr32(DisplayWindowDC(H(0))); }
+__declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
+__declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
+__declspec(dllimport) HWND WINAPI ExecuteWindowFromDC(HDC);
+S(ExecuteBorrowWindowDC) { return ptr32(ExecuteBorrowWindowDC(H(0))); }
+S(ExecuteReturnWindowDC) { return ExecuteReturnWindowDC(H(0),H(1)); }
+S(ExecuteWindowFromDC) { return ptr32(ExecuteWindowFromDC(H(0))); }
 S(DisplayBits) { return ptr32(DisplayBits(H(0))); }
 __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
 S(DisplayResizeDC) { return DisplayResizeDC(H(0),a[1],a[2]); }

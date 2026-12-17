@@ -45,8 +45,9 @@ static void frame_size(HWND hwnd,int *w,int *h) {
 BOOL WINAPI GetWindowRect(HWND h,RECT *r) {
     return r && GuiRequest(h,GUI_READ_WINDOW_GEOMETRY,WINDOW_GEOMETRY_RECT,(unsigned *)r);
 }
-HDC WINAPI GetDC(HWND h) {return DisplayWindowDC(h);}
+HDC WINAPI GetDC(HWND h) { return h ? DisplayWindowDC(h) : ExecuteBorrowWindowDC(NULL); }
 int WINAPI ReleaseDC(HWND h,HDC dc) {
+    if (!h) return ExecuteReturnWindowDC(NULL,dc);
     RECT r;if(!dc || dc!=DisplayWindowDC(h) || !GetClientRect(h,&r))return 0;
     SurfacePresent(h,DisplayBits(dc),(SIZE_T)r.right*r.bottom*4);return 1;
 }
