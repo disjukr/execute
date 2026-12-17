@@ -294,20 +294,7 @@ S(CoTaskMemFree) {
     if (release) release(P(0));
     return 0;
 }
-static BOOL convert_attributes(SECURITY_ATTRIBUTES *sa,const ULONG *src)
-{
-    if (src[0]!=12) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-    SECURITY_DESCRIPTOR_RELATIVE *sd=ULongToPtr(src[1]);
-    if (sd && !(sd->Control&SE_SELF_RELATIVE)) {
-        SetLastError(ERROR_INVALID_SECURITY_DESCR);
-        return FALSE;
-    }
-    *sa=(SECURITY_ATTRIBUTES){sizeof(*sa),sd,src[2]};
-    return TRUE;
-}
+#include "security-host.h"
 /* REGHANDLE and the event descriptors keep their 64-bit widths in
  * PE32. The guest ETW provider registry has no active trace sessions
  * and never enters a callback from the other CPU mode. */
@@ -338,10 +325,10 @@ S(RegOpenKeyExA) {
 }
 S(RegCreateKeyExA) {
     HKEY key=NULL;
-    SECURITY_ATTRIBUTES sa;
+    struct attributes32 sa;
     if (a[6] && !convert_attributes(&sa,P(6))) return GetLastError();
     LSTATUS status=RegCreateKeyExA(KEY32(0),P(1),a[2],P(3),a[4],key_access32(a[5]),
-        a[6] ? &sa : NULL,a[7] ? &key : NULL,P(8));
+        a[6] ? &sa.attributes : NULL,a[7] ? &key : NULL,P(8));
     if (a[7]) *(ULONG *)P(7)=HandleToULong(key);
     return status;
 }
@@ -389,10 +376,10 @@ S(RegOpenKeyA) { return open_key32(a,FALSE); }
 S(RegOpenKeyW) { return open_key32(a,TRUE); }
 S(RegCreateKeyExW) {
     HKEY key=NULL;
-    SECURITY_ATTRIBUTES sa;
+    struct attributes32 sa;
     if (a[6] && !convert_attributes(&sa,P(6))) return GetLastError();
     LSTATUS status=RegCreateKeyExW(KEY32(0),P(1),a[2],P(3),a[4],key_access32(a[5]),
-        a[6] ? &sa : NULL,a[7] ? &key : NULL,P(8));
+        a[6] ? &sa.attributes : NULL,a[7] ? &key : NULL,P(8));
     if (a[7]) *(ULONG *)P(7)=HandleToULong(key);
     return status;
 }
@@ -440,11 +427,11 @@ S(GetDiskFreeSpaceExW) { return GetDiskFreeSpaceExW(P(0),P(1),P(2),P(3)); }
  * file pseudo-handle. Section data and views remain in Wine's VM manager. */
 static NTSTATUS create_mapping32(UINT *a, BOOL wide)
 {
-    SECURITY_ATTRIBUTES sa;
+    struct attributes32 sa;
     if (a[1] && !convert_attributes(&sa,P(1))) return 0;
     HANDLE (WINAPI *create)(HANDLE,SECURITY_ATTRIBUTES *,DWORD,DWORD,DWORD,const void *)=
         (void *)native_export(L"kernel32.dll",wide ? "CreateFileMappingW" : "CreateFileMappingA");
-    return create ? HandleToLong(create(LongToHandle(a[0]),a[1]?&sa:NULL,a[2],a[3],a[4],P(5))) : 0;
+    return create ? HandleToLong(create(LongToHandle(a[0]),a[1]?&sa.attributes:NULL,a[2],a[3],a[4],P(5))) : 0;
 }
 S(CreateFileMappingW) {return create_mapping32(a,TRUE);}
 S(CreateFileMappingA) {return create_mapping32(a,FALSE);}
@@ -490,9 +477,9 @@ S(MoveFileW) { return MoveFileW(P(0),P(1)); }
 S(MoveFileExW) { return MoveFileExW(P(0),P(1),a[2]); }
 S(CopyFileW) { return CopyFileW(P(0),P(1),a[2]); }
 S(CreateDirectoryW) {
-    SECURITY_ATTRIBUTES sa;
+    struct attributes32 sa;
     if (a[1] && !convert_attributes(&sa,P(1))) return 0;
-    return CreateDirectoryW(P(0),a[1] ? &sa : NULL);
+    return CreateDirectoryW(P(0),a[1] ? &sa.attributes : NULL);
 }
 S(GetFullPathNameW) {
     WCHAR *part=NULL;
@@ -567,29 +554,29 @@ S(SetConsoleMode) { return SetConsoleMode(H(0),a[1]); }
 S(GetConsoleTitleW) { return GetConsoleTitleW(P(0),a[1]); }
 S(SetConsoleTitleW) { return SetConsoleTitleW(P(0)); }
 S(CreateMutexA) {
-    SECURITY_ATTRIBUTES sa;
+    struct attributes32 sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
-    return HandleToLong(CreateMutexA(a[0] ? &sa : NULL,a[1],P(2)));
+    return HandleToLong(CreateMutexA(a[0] ? &sa.attributes : NULL,a[1],P(2)));
 }
 S(CreateMutexW) {
-    SECURITY_ATTRIBUTES sa;
+    struct attributes32 sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
-    return HandleToLong(CreateMutexW(a[0] ? &sa : NULL,a[1],P(2)));
+    return HandleToLong(CreateMutexW(a[0] ? &sa.attributes : NULL,a[1],P(2)));
 }
 S(CreateEventA) {
-    SECURITY_ATTRIBUTES sa;
+    struct attributes32 sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
-    return HandleToLong(CreateEventA(a[0] ? &sa : NULL,a[1],a[2],P(3)));
+    return HandleToLong(CreateEventA(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));
 }
 S(CreateEventW) {
-    SECURITY_ATTRIBUTES sa;
+    struct attributes32 sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
-    return HandleToLong(CreateEventW(a[0] ? &sa : NULL,a[1],a[2],P(3)));
+    return HandleToLong(CreateEventW(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));
 }
 S(CreateSemaphoreW) {
-    SECURITY_ATTRIBUTES sa;
+    struct attributes32 sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
-    return HandleToLong(CreateSemaphoreW(a[0] ? &sa : NULL,a[1],a[2],P(3)));
+    return HandleToLong(CreateSemaphoreW(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));
 }
 S(TlsAlloc) { return TlsAlloc(); }
 S(TlsFree) { return TlsFree(a[0]); }

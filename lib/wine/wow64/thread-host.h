@@ -65,7 +65,7 @@ static DWORD WINAPI enter_thread32(void *data)
 }
 
 S(GuestCreateThread) {
-    SECURITY_ATTRIBUTES sa;
+    struct attributes32 sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
     if (!a[2] || (a[4]&~(CREATE_SUSPENDED|STACK_SIZE_PARAM_IS_A_RESERVATION))) {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -75,7 +75,7 @@ S(GuestCreateThread) {
     if (!t) return 0;
     /* The broker owns the native stack. The caller's stack size describes
      * the separate x86 stack prepared above, including a guard page. */
-    HANDLE thread=CreateThread(a[0] ? &sa : NULL,0,enter_thread32,t,a[4]&CREATE_SUSPENDED,P(5));
+    HANDLE thread=CreateThread(a[0] ? &sa.attributes : NULL,0,enter_thread32,t,a[4]&CREATE_SUSPENDED,P(5));
     if (!thread) {
         DWORD error=GetLastError();
         VirtualFree(t,0,MEM_RELEASE);
