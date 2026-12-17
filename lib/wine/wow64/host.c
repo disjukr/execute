@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <winternl.h>
 #include <evntprov.h>
+#include <shlwapi.h>
 #include <stdint.h>
 #include <stddef.h>
 #include "win32-service.h"
@@ -177,14 +178,45 @@ S(VerQueryValueW) {
     *(ULONG *)P(2)=ptr32(value);
     return TRUE;
 }
-S(PathFindExtensionW) {
-    WCHAR *(WINAPI *find)(LPCWSTR)=(void *)native_export(L"shlwapi.dll","PathFindExtensionW");
-    return find ? ptr32(find(P(0))) : 0;
-}
-S(PathFindFileNameW) {
-    WCHAR *(WINAPI *find)(LPCWSTR)=(void *)native_export(L"shlwapi.dll","PathFindFileNameW");
-    return find ? ptr32(find(P(0))) : 0;
-}
+/* Plain UTF-16 buffers are shared with the native Wine implementation.
+ * Avoid loading SHLWAPI and its dependencies in processes that never call
+ * these helpers. Returned string pointers refer to the caller's buffer. */
+#define SHELL_FN(name) __typeof__(&name) fn=(void *)native_export(L"shlwapi.dll",#name)
+#define SHELL_PTR(name,...) S(name) { SHELL_FN(name); return fn ? ptr32(fn(__VA_ARGS__)) : 0; }
+#define SHELL_INT(name,...) S(name) { SHELL_FN(name); return fn ? fn(__VA_ARGS__) : 0; }
+#define SHELL_HR(name,...) S(name) { SHELL_FN(name); return fn ? fn(__VA_ARGS__) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND); }
+#define SHELL_VOID(name,...) S(name) { SHELL_FN(name); if (fn) fn(__VA_ARGS__); return 0; }
+SHELL_PTR(PathFindExtensionW,P(0))
+SHELL_PTR(PathFindFileNameW,P(0))
+SHELL_INT(PathIsURLW,P(0))
+SHELL_INT(PathIsUNCW,P(0))
+SHELL_INT(PathIsRelativeW,P(0))
+SHELL_PTR(PathAddBackslashW,P(0))
+SHELL_INT(PathRemoveFileSpecW,P(0))
+SHELL_PTR(PathRemoveBackslashW,P(0))
+SHELL_VOID(PathRemoveExtensionW,P(0))
+SHELL_INT(PathCanonicalizeW,P(0),P(1))
+SHELL_PTR(PathCombineW,P(0),P(1),P(2))
+SHELL_INT(UrlIsW,P(0),a[1])
+SHELL_HR(UrlCanonicalizeW,P(0),P(1),P(2),a[3])
+SHELL_HR(UrlCombineW,P(0),P(1),P(2),P(3),a[4])
+SHELL_HR(UrlCreateFromPathW,P(0),P(1),P(2),a[3])
+SHELL_HR(PathCreateFromUrlW,P(0),P(1),P(2),a[3])
+SHELL_HR(UrlGetPartW,P(0),P(1),P(2),a[3],a[4])
+SHELL_HR(UrlEscapeW,P(0),P(1),P(2),a[3])
+SHELL_HR(UrlUnescapeW,P(0),P(1),P(2),a[3])
+SHELL_PTR(StrChrW,P(0),a[1])
+SHELL_PTR(StrRChrW,P(0),P(1),a[2])
+SHELL_INT(StrCmpW,P(0),P(1))
+SHELL_INT(StrCmpIW,P(0),P(1))
+SHELL_INT(StrCmpNW,P(0),P(1),a[2])
+SHELL_PTR(StrStrW,P(0),P(1))
+SHELL_INT(StrToIntW,P(0))
+#undef SHELL_VOID
+#undef SHELL_HR
+#undef SHELL_INT
+#undef SHELL_PTR
+#undef SHELL_FN
 S(SHGetFolderPathW) {
     HRESULT (WINAPI *get)(HWND,int,HANDLE,DWORD,WCHAR *)=(void *)native_export(L"shell32.dll","SHGetFolderPathW");
     return get ? get(H(0),a[1],LongToHandle(a[2]),a[3],P(4)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);

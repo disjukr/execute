@@ -23,6 +23,14 @@ void start(void)
     const WCHAR *path=L"C:\\Test\\game.exe";
     if (PathFindExtensionW(path)!=path+12) ExitProcess(6);
     if (PathFindFileNameW(path)!=path+8) ExitProcess(8);
+    WCHAR url[MAX_PATH],file[MAX_PATH];
+    DWORD length=MAX_PATH;
+    if (PathIsURLW(path) || UrlCreateFromPathW(path,url,&length,0)!=S_OK ||
+        !UrlIsW(url,URLIS_FILEURL) || !PathIsURLW(url)) ExitProcess(22);
+    length=MAX_PATH;
+    if (PathCreateFromUrlW(url,file,&length,0)!=S_OK || StrCmpW(file,path) ||
+        StrChrW(file,L':')!=file+1 || !PathRemoveFileSpecW(file) ||
+        StrCmpW(file,L"C:\\Test") || PathAddBackslashW(file)!=file+8) ExitProcess(23);
     if (GetThreadPriority(GetCurrentThread())==THREAD_PRIORITY_ERROR_RETURN) ExitProcess(7);
     if (!GetPriorityClass(GetCurrentProcess())) ExitProcess(9);
     DWORD status=0;
