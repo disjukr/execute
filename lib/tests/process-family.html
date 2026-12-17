@@ -64,7 +64,11 @@ try {
   const directory = "D:\\Programs\\Family\\";
   const path = directory + name;
   const files = {[path]:file};
-  if (name==='wow64-modal.exe') files['D:\\Resources\\'+name]=file;
+  if (name==='wow64-modal.exe') {
+    files['D:\\Resources\\'+name]=file;
+    for (const lang of ['fixed-lang.dll','move-lang.dll'])
+      files[directory+lang]=new Uint8Array(await (await fetch(lang)).arrayBuffer());
+  }
   const wowImports = name==='wow64-imports.exe';
   if (wowImports) {
     // A host image that cannot run under the guest ABI. The implicit import

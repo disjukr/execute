@@ -12,6 +12,11 @@ static FARPROC required(HMODULE module,const char *name)
 static void check_resources(void)
 {
     static const WCHAR name[]=L"D:\\Resources\\wow64-modal.exe";
+    if (LoadLibraryW(L"fixed-lang.dll")) ExitProcess(75);
+    HMODULE lang=LoadLibraryW(L"move-lang.dll");
+    WCHAR resource[6];
+    if (!lang || (ULONG_PTR)lang==0x400000 || LoadStringW(lang,103,resource,6)!=5 ||
+        resource[4]!=0xd55c || !FreeLibrary(lang)) ExitProcess(76);
     WIN32_FIND_DATAW data;
     HANDLE found=FindFirstFileExW(name,FindExInfoBasic,&data,FindExSearchNameMatch,NULL,FIND_FIRST_EX_LARGE_FETCH);
     if (found==INVALID_HANDLE_VALUE || !data.nFileSizeLow || !FindClose(found)) ExitProcess(73);
