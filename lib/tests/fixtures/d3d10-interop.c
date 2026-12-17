@@ -64,6 +64,24 @@ static void check_context(ID3D11Device *device,ID3D11DeviceContext *ctx)
     ID3D11DeviceContext_IASetIndexBuffer(ctx,ib,DXGI_FORMAT_R16_UINT,0);
     ID3D11Buffer_Release(ib);
 
+    D3D11_RASTERIZER_DESC rd={.FillMode=D3D11_FILL_SOLID,.DepthClipEnable=TRUE,.MultisampleEnable=TRUE};
+    ID3D11RasterizerState *rs;
+    CHECK(FAILED(ID3D11Device_CreateRasterizerState(device,&rd,&rs)) && !rs);
+    for (UINT cull=D3D11_CULL_NONE;cull<=D3D11_CULL_BACK;cull++) {
+        rd.CullMode=cull;
+        rd.FrontCounterClockwise=cull&1;
+        CHECK(ID3D11Device_CreateRasterizerState(device,&rd,&rs)==S_OK);
+        ID3D11DeviceContext_RSSetState(ctx,rs);
+        ID3D11RasterizerState_Release(rs);
+        ID3D11DeviceContext_RSGetState(ctx,&rs);
+        D3D11_RASTERIZER_DESC actual;
+        CHECK(rs);
+        ID3D11RasterizerState_GetDesc(rs,&actual);
+        CHECK(actual.CullMode==cull && actual.FrontCounterClockwise==rd.FrontCounterClockwise &&
+            actual.MultisampleEnable);
+        ID3D11RasterizerState_Release(rs);
+    }
+    ID3D11DeviceContext_RSSetState(ctx,NULL);
     D3D11_RECT clip={3,1,9,19};
     D3D11_VIEWPORT vp={0,0,320,180,0,1};
     ID3D11DeviceContext_RSSetScissorRects(ctx,1,&clip);

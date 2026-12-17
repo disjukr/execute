@@ -76,7 +76,12 @@ static BOOL sampler_supports(const D3D11_SAMPLER_DESC *d)
         d->AddressW>=D3D11_TEXTURE_ADDRESS_WRAP && d->AddressW<=D3D11_TEXTURE_ADDRESS_CLAMP;
 }
 static BOOL raster_supports(const D3D11_RASTERIZER_DESC *d)
-{ return d->FillMode==D3D11_FILL_SOLID && d->CullMode==D3D11_CULL_NONE && !d->MultisampleEnable; }
+{
+    /* The triangle pipeline carries culling and winding separately. A
+     * single-sample render target is valid with MultisampleEnable set. */
+    return d->FillMode==D3D11_FILL_SOLID &&
+        d->CullMode>=D3D11_CULL_NONE && d->CullMode<=D3D11_CULL_BACK;
+}
 static BOOL depth_supports(const D3D11_DEPTH_STENCIL_DESC *d)
 {
     if (d->DepthEnable && (d->DepthFunc<D3D11_COMPARISON_NEVER || d->DepthFunc>D3D11_COMPARISON_ALWAYS ||
