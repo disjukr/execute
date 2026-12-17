@@ -60,6 +60,15 @@ interface Reply {
 }
 const READ_WINDOW = 64 * 1024;
 const MAX_READ_WINDOW = 1024 * 1024;
+const STREAM_BLOCK = 2 * MAX_READ_WINDOW;
+
+interface ReadBlock {
+  file: OpenFile;
+  start: number;
+  end: number;
+  bytes: Promise<Uint8Array | undefined>;
+}
+
 interface ReadWindow {
   size: number;
   start: number;
@@ -71,6 +80,8 @@ interface OpenFile {
   id: number;
   snapshot?: Blob;
   readCursor?: BigInt64Array;
+  lastEnd?: number;
+  sequentialBytes?: number;
   directory?: DirectoryScan;
   pid: number;
   path: string;
@@ -155,8 +166,50 @@ export function guestFiles(fs: ExecuteFileSystem) {
   const exited = new Set<number>();
   let disposed = false;
   let next = 0x40000001;
+  // One bounded read-ahead slot per launch. Only lend bytes on the existing
+  // immutable, unlocked path. Direct reads, seeks and other files still work
+  // if a speculative request fails, is short, or finishes after close.
+  let stream: ReadBlock | undefined;
+  let fetching = false;
+  async function fetchBlock(file: OpenFile, start: number, count: number) {
+    fetching = true;
+    try {
+      const data = await fs.readRange!(file.path, start, count);
+      if (data instanceof ArrayBuffer && data.byteLength === count) return new Uint8Array(data);
+    } catch {
+      // A failed speculative read must not affect the guest's smaller request.
+    } finally {
+      fetching = false;
+    }
+  }
+  function prepareBlock(file: OpenFile, start: number): ReadBlock {
+    const end = Math.min(start + STREAM_BLOCK, file.window!.size);
+    return { file, start, end, bytes: fetchBlock(file, start, end - start) };
+  }
+  async function consumeBlock(block: ReadBlock, start: number, end: number) {
+    const first = await block.bytes;
+    if (stream !== block) return;
+    if (!first) {
+      stream = undefined;
+      return;
+    }
+    if (end <= block.end) return first.slice(start - block.start, end - block.start);
+    // A request spans at most two blocks. Retain only the one with unread data.
+    const next = stream = prepareBlock(block.file, block.end);
+    const second = await next.bytes;
+    if (stream !== next) return;
+    if (!second) {
+      stream = undefined;
+      return;
+    }
+    const data = new Uint8Array(end - start);
+    data.set(first.subarray(start - block.start));
+    data.set(second.subarray(0, end - block.end), block.end - start);
+    return data;
+  }
   function close(id: number, file: OpenFile) {
     reclaimCursor(file);
+    if (stream?.file === file) stream = undefined;
     handles.delete(id);
     const key = file.key;
     const state = volume.get(key)!;
@@ -572,15 +625,27 @@ export function guestFiles(fs: ExecuteFileSystem) {
           const size = file.snapshot?.size ?? file.window?.size;
           const unlocked = (ahead || file.window) && !state.waiters?.length &&
             ![...state.handles].some(owner => owner.locks?.length);
-          const grant = ahead && size !== undefined && !file.asynchronous && q.offset === undefined &&
+          const streaming = stream?.file === file && file.lastEnd === start &&
+            start >= stream.start && start < stream.end ? stream : undefined;
+          const grant = !streaming && ahead && size !== undefined && !file.asynchronous && q.offset === undefined &&
             ahead.cursor instanceof BigInt64Array && ahead.cursor.length === 3 &&
             ahead.cursor.buffer instanceof SharedArrayBuffer &&
             ahead.bytes instanceof Uint8Array && ahead.bytes.buffer instanceof SharedArrayBuffer &&
             ahead.bytes.length >= READ_WINDOW && ahead.bytes.length <= MAX_READ_WINDOW &&
             !(ahead.bytes.length & (ahead.bytes.length - 1)) &&
             q.count > 0 && q.count <= 4096 && start < size && unlocked;
+          const sequential = file.window && unlocked && !grant && !file.asynchronous &&
+            q.offset === undefined && q.count > 0 && q.count <= STREAM_BLOCK && start < file.window.size;
+          if (stream?.file === file && (!sequential || !streaming)) stream = undefined;
+          let prefetched: Uint8Array | undefined;
+          if (sequential && streaming) {
+            prefetched = await consumeBlock(streaming, start, Math.min(end, file.window!.size));
+            if (!handles.has(file.id)) return { status: INVALID_HANDLE };
+          }
           let chunk: Uint8Array;
-          if (file.window && (!q.count || start >= file.window.size)) {
+          if (prefetched) {
+            chunk = prefetched;
+          } else if (file.window && (!q.count || start >= file.window.size)) {
             chunk = new Uint8Array();
           } else if (grant || (file.window && unlocked && q.count <= READ_WINDOW / 2)) {
             // Keep at most one window per immutable file. A single tail window
@@ -640,6 +705,17 @@ export function guestFiles(fs: ExecuteFileSystem) {
           // on a synchronous handle updates the shared cursor atomically.
           if (q.offset === undefined || (q.seek && !file.asynchronous && chunk.length))
             file.offset = start + chunk.length;
+          if (sequential && (!streaming || prefetched) && handles.has(file.id)) {
+            const consecutive = file.lastEnd === start;
+            file.sequentialBytes = chunk.length + (consecutive ? file.sequentialBytes ?? 0 : 0);
+            file.lastEnd = start + chunk.length;
+            if (stream?.file === file && file.lastEnd === stream.end) stream = undefined;
+            // Wait for at least two consecutive reads totalling 512 KiB.
+            // A seek or close can discard a block while it is still in flight.
+            if (consecutive && file.sequentialBytes >= MAX_READ_WINDOW / 2 &&
+                file.lastEnd < file.window!.size && !stream && !fetching)
+              stream = prepareBlock(file, file.lastEnd);
+          } else file.lastEnd = undefined;
           if (q.offset===undefined && handles.has(file.id)) grantPosition(file,q.position);
           return { status: 0, bytes: chunk };
         }
