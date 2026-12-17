@@ -984,6 +984,9 @@ S(DeleteDC) {return DeleteDC(H(0));}
 S(DeleteObject) {return DeleteObject(H(0));}
 S(GetStockObject) {return ptr32(GetStockObject(a[0]));}
 S(GetDeviceCaps) {return GetDeviceCaps(H(0),a[1]);}
+ULONG WINAPI DdQueryDisplaySettingsUniqueness(void);
+S(GdiEntry13) { return DdQueryDisplaySettingsUniqueness(); }
+S(DdQueryDisplaySettingsUniqueness) { return DdQueryDisplaySettingsUniqueness(); }
 S(CreateDIBSection) {
     void *bits=NULL;
     HBITMAP b=CreateDIBSection(H(0),P(1),a[2],&bits,H(4),a[5]);

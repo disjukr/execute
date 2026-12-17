@@ -2,6 +2,11 @@
 
 void start(void)
 {
+    HMODULE gdi=LoadLibraryW(L"gdi32.dll");
+    ULONG (WINAPI *generation)(void)=(void *)GetProcAddress(gdi,"GdiEntry13");
+    ULONG (WINAPI *alias)(void)=(void *)GetProcAddress(gdi,"DdQueryDisplaySettingsUniqueness");
+    if (!gdi || !generation || !alias || !generation() || generation()!=alias()) ExitProcess(18);
+    FreeLibrary(gdi);
     HWINSTA station=GetProcessWindowStation();
     HDESK desktop=GetThreadDesktop(GetCurrentThreadId());
     USEROBJECTFLAGS flags;
