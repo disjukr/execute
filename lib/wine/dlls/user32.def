@@ -400,3 +400,7 @@ SetCursorPos @376
 SetProcessDPIAware @377
 IsProcessDPIAware @378
 GetUserObjectInformationA @379
+RegisterPowerSettingNotification @380
+UnregisterPowerSettingNotification @381
+RegisterSuspendResumeNotification @382
+UnregisterSuspendResumeNotification @383

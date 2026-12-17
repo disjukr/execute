@@ -10,6 +10,46 @@
 #include <stdint.h>
 #include "../../process/process-services.h"
 #include "menu-port.h"
+#include "power-notifications.h"
+
+static HPOWERNOTIFY register_power(HANDLE recipient,const GUID *setting,DWORD flags)
+{
+    HPOWERNOTIFY handle;
+    DWORD error;
+    if (flags==DEVICE_NOTIFY_WINDOW_HANDLE && !IsWindow(recipient))
+        error=ERROR_INVALID_WINDOW_HANDLE;
+    else if (flags!=DEVICE_NOTIFY_WINDOW_HANDLE && flags!=DEVICE_NOTIFY_SERVICE_HANDLE)
+        error=ERROR_INVALID_PARAMETER;
+    else
+        error=power_subscribe(setting,flags,recipient,&handle);
+    if (!error) return handle;
+    SetLastError(error);
+    return NULL;
+}
+
+HPOWERNOTIFY WINAPI RegisterPowerSettingNotification(HANDLE recipient,const GUID *setting,DWORD flags)
+{
+    if (!setting) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    return register_power(recipient,setting,flags);
+}
+HPOWERNOTIFY WINAPI RegisterSuspendResumeNotification(HANDLE recipient,DWORD flags)
+{
+    return register_power(recipient,NULL,flags);
+}
+static BOOL unregister_power(HPOWERNOTIFY handle,BOOL suspend)
+{
+    DWORD error=power_unsubscribe(handle,suspend);
+    if (error) SetLastError(error);
+    return !error;
+}
+BOOL WINAPI UnregisterPowerSettingNotification(HPOWERNOTIFY handle)
+{
+    return unregister_power(handle,FALSE);
+}
+BOOL WINAPI UnregisterSuspendResumeNotification(HPOWERNOTIFY handle)
+{
+    return unregister_power(handle,TRUE);
+}
 
 unsigned SurfaceOpen(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
 unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);

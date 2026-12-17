@@ -131,6 +131,14 @@ static void check_position(HMODULE self)
 static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
     if (msg==WM_INITDIALOG) {
+        static const GUID setting={0x02731015,0x4510,0x4526,{0x99,0xe6,0xe5,0xa1,0x7e,0xbd,0x1a,0xea}};
+        HPOWERNOTIFY power=RegisterPowerSettingNotification(hwnd,&setting,DEVICE_NOTIFY_WINDOW_HANDLE);
+        HPOWERNOTIFY resume=RegisterSuspendResumeNotification(hwnd,DEVICE_NOTIFY_WINDOW_HANDLE);
+        if (!power || !resume || power==resume || UnregisterPowerSettingNotification(resume) ||
+            GetLastError()!=ERROR_INVALID_HANDLE || !UnregisterPowerSettingNotification(power) ||
+            UnregisterPowerSettingNotification(power) || !UnregisterSuspendResumeNotification(resume) ||
+            RegisterPowerSettingNotification(hwnd,NULL,0) || GetLastError()!=ERROR_INVALID_PARAMETER)
+            ExitProcess(38);
         HWND control=GetDlgItem(hwnd,20);
         WCHAR value[16];
         if (!control || !IsWindow(hwnd) || !SetDlgItemTextW(hwnd,20,L"Line one\r\nTwo") ||
