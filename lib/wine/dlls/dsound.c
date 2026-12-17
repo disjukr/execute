@@ -61,7 +61,7 @@ static BOOL equal(REFGUID a,REFGUID b)
     for (unsigned i=0;i<sizeof(GUID);i++) if (((BYTE *)a)[i]!=((BYTE *)b)[i]) return FALSE;
     return TRUE;
 }
-static void publish(IDirectSoundBufferImpl *b,UINT op)
+static void publish_region(IDirectSoundBufferImpl *b,UINT op,DWORD offset,DWORD length)
 {
     /* Keep the object identity and the sample address at the calling
        DLL's pointer width. The mixer only receives a copy of the samples. */
@@ -69,9 +69,15 @@ static void publish(IDirectSoundBufferImpl *b,UINT op)
         const void *id, *samples;
         DWORD size, rate, channels, bits, position;
         LONG pan, volume;
+        DWORD offset, length;
     } data={b,b->buffer->memory,b->buflen,b->freq,b->format.nChannels,
-            b->format.wBitsPerSample,b->sec_playpos,b->volpan.lPan,b->volpan.lVolume};
+            b->format.wBitsPerSample,b->sec_playpos,b->volpan.lPan,b->volpan.lVolume,offset,length};
     DisplayAudio(op | (sizeof(void *) == 8 ? 0x100 : 0), &data);
+}
+
+static void publish(IDirectSoundBufferImpl *b,UINT op)
+{
+    publish_region(b,op,0,b->buflen);
 }
 
 /* Advance by complete sample frames. Keep fractional frames across polls
@@ -155,7 +161,15 @@ static HRESULT WINAPI unlock_buffer(IDirectSoundBuffer8 *iface,void *p,DWORD n,v
     EnterCriticalSection(&b->lock);
     b->buffer->lockedbytes-=n+m;
     advance(b);
-    if (b->state && (n || m)) publish(b,b->playflags&DSBPLAY_LOOPING ? 4 : 1);
+    if (b->state && (n || m)) {
+        /* A streaming lock can straddle the end of the looping buffer.
+         * Send one wrapped patch, preserving the original playback clock. */
+        DWORD offset=(BYTE *)(n ? p : q)-b->buffer->memory;
+        if (!(b->playflags&DSBPLAY_LOOPING)) publish(b,1);
+        else if (!n || !m || (q==b->buffer->memory && offset+n==b->buflen && m<=offset))
+            publish_region(b,10,offset,n+m);
+        else publish(b,4);
+    }
     LeaveCriticalSection(&b->lock);
     return DS_OK;
 }

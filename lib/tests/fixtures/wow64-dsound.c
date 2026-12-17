@@ -75,6 +75,11 @@ void start(void)
         IDirectSoundBuffer_GetCurrentPosition(buffer,&play,&write)!=DS_OK ||
         play!=16 || write!=16 ||
         IDirectSoundBuffer_Play(buffer,0,0,DSBPLAY_LOOPING)!=DS_OK) ExitProcess(9);
+    if (IDirectSoundBuffer_Lock(buffer,3196,12,&a,&n,&b,&m,0)!=DS_OK ||
+        n!=4 || m!=8) ExitProcess(14);
+    *(DWORD *)a=0x12345678;
+    *(DWORD *)b=0x87654321;
+    if (IDirectSoundBuffer_Unlock(buffer,a,n,b,m)!=DS_OK) ExitProcess(15);
     Sleep(24);
     if (IDirectSoundBuffer_GetCurrentPosition(buffer,&play,&write)!=DS_OK ||
         play>=3200 || play%4 || write!=(play+320)%3200 ||
