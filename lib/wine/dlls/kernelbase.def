@@ -922,3 +922,8 @@ RegSetValueW=execute_RegSetValueW @988
 RegCreateKeyA=execute_RegCreateKeyA @989
 RegSetKeyValueA=execute_RegSetKeyValueA @990
 RegSetValueA=execute_RegSetValueA @991
+GetCurrentDirectoryA @992
+SetDllDirectoryW @993
+VerifyVersionInfoA @994
+CreateWaitableTimerExA @995
+CreateWaitableTimerA @996

@@ -852,7 +852,12 @@
     ["SetFileAttributesA","kernelbase.SetFileAttributesA"],
     ["IsBadReadPtr","code"],
     ["IsBadWritePtr","code"],
-    ["IsBadCodePtr","code"]
+    ["IsBadCodePtr","code"],
+    ["GetCurrentDirectoryA","kernelbase.GetCurrentDirectoryA"],
+    ["SetDllDirectoryW","kernelbase.SetDllDirectoryW"],
+    ["VerifyVersionInfoA","kernelbase.VerifyVersionInfoA"],
+    ["CreateWaitableTimerExA","kernelbase.CreateWaitableTimerExA"],
+    ["CreateWaitableTimerA","kernelbase.CreateWaitableTimerA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

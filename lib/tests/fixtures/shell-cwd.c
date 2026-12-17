@@ -20,6 +20,13 @@ static void expect_directory(const WCHAR *directory,UINT code)
         GetCurrentDirectoryW(needed,out)!=needed+1 || out[0]!=L'!' ||
         GetCurrentDirectoryW(ARRAYSIZE(out),out)!=needed || !same(out,directory))
         ExitProcess(code);
+    char narrow[MAX_PATH];
+    narrow[0]='!';
+    if (GetCurrentDirectoryA(0,NULL)!=needed+1 ||
+        GetCurrentDirectoryA(needed,narrow)!=needed+1 || narrow[0]!='!' ||
+        GetCurrentDirectoryA(ARRAYSIZE(narrow),narrow)!=needed)
+        ExitProcess(code);
+    for (DWORD i=0;i<=needed;++i) if (narrow[i]!=directory[i]) ExitProcess(code);
 }
 static void expect_relative_file(BYTE expected,UINT code)
 {
@@ -45,6 +52,14 @@ void start(void)
 void start(void)
 {
     expect_directory(initial,1);
+    if (!SetDllDirectoryW(L"C:\\Workspace\\\x30c6\x30b9\x30c8") || !SetDllDirectoryW(NULL))
+        ExitProcess(61);
+    OSVERSIONINFOEXA version={.dwOSVersionInfoSize=sizeof(version),.dwMajorVersion=6};
+    DWORDLONG mask=VerSetConditionMask(0,VER_MAJORVERSION,VER_GREATER_EQUAL);
+    if (!VerifyVersionInfoA(&version,VER_MAJORVERSION,mask)) ExitProcess(62);
+    version.dwMajorVersion=100;
+    if (VerifyVersionInfoA(&version,VER_MAJORVERSION,mask) || GetLastError()!=ERROR_OLD_WIN_VERSION)
+        ExitProcess(63);
     if (SheChangeDirExW(L".") || SheChangeDirExW(L"") || SheChangeDirExW(L"build"))
         ExitProcess(2);
     expect_directory(changed,3);
