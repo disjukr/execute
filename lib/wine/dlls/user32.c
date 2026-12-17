@@ -3427,6 +3427,7 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     return DefWindowProcW(hwnd,msg,w,l);
 }
 
+#include "user32-win-event.h"
 #include "user32-system-parameters.h"
 #ifndef _WIN64
 #include "../wow64/window-api.h"
@@ -3438,7 +3439,6 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-ansi.h"
 #include "user32-keyboard-layout.h"
 #include "user32-keyboard.h"
-#include "user32-win-event.h"
 #include "user32-scroll.h"
 
 BOOL WINAPI ShowWindowAsync(HWND hwnd,int command)

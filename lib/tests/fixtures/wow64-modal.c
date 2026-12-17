@@ -150,6 +150,16 @@ static void check_queue(void)
         GetLastError()!=ERROR_INVALID_WINDOW_HANDLE) ExitProcess(25);
 }
 
+static HWINEVENTHOOK event_hook;
+static HWND event_target;
+static void CALLBACK win_event(HWINEVENTHOOK hook,DWORD event,HWND hwnd,LONG object,LONG child,
+                               DWORD thread,DWORD time)
+{
+    if (hook!=event_hook || event!=EVENT_OBJECT_NAMECHANGE || thread!=GetCurrentThreadId() ||
+        object!=OBJID_CLIENT || child!=9 || event_target) ExitProcess(62);
+    event_target=hwnd;
+}
+
 static void check_position(HMODULE self)
 {
     WNDCLASSW wc={.lpfnWndProc=position_proc,.hInstance=self,.lpszClassName=L"GuestPlacement"};
@@ -160,6 +170,14 @@ static void check_position(HMODULE self)
     POINT origin={0};
     if (!h || !GetWindowRect(h,&r) || r.left!=18 || r.top!=21 || r.right!=248 || r.bottom!=211)
         ExitProcess(12);
+    event_hook=SetWinEventHook(EVENT_OBJECT_NAMECHANGE,EVENT_OBJECT_NAMECHANGE,NULL,win_event,
+                              GetCurrentProcessId(),GetCurrentThreadId(),WINEVENT_OUTOFCONTEXT);
+    if (!event_hook) ExitProcess(63);
+    NotifyWinEvent(EVENT_OBJECT_NAMECHANGE,h,OBJID_CLIENT,9);
+    if (event_target) ExitProcess(64);
+    MSG event_msg;
+    PeekMessageW(&event_msg,NULL,WM_APP+11,WM_APP+11,PM_NOREMOVE);
+    if (event_target!=h || !UnhookWinEvent(event_hook) || UnhookWinEvent(event_hook)) ExitProcess(65);
     HMODULE theme=LoadLibraryW(L"uxtheme.dll");
     HRESULT (WINAPI *set_theme)(HWND,LPCWSTR,LPCWSTR)=(void *)GetProcAddress(theme,"SetWindowTheme");
     if (!theme || !set_theme || set_theme(NULL,NULL,NULL)!=E_HANDLE ||
