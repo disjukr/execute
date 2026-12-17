@@ -4,6 +4,8 @@ WTSEnumerateProcessesW
 WTSEnumerateProcessesA
 WTSEnumerateProcessesExW
 WTSEnumerateProcessesExA
+WTSQuerySessionInformationW
+WTSQuerySessionInformationA
 WTSFreeMemory
 WTSFreeMemoryExW
 WTSFreeMemoryExA

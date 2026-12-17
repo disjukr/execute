@@ -66,6 +66,21 @@ static void check_process_list(void)
 {
     struct { WTS_PROCESS_INFOW *rows; DWORD sentinel; } info={NULL,42};
     DWORD count=0;
+    struct { WCHAR *data; DWORD sentinel; } session={NULL,73};
+    if (WTSQuerySessionInformationW(NULL,WTS_CURRENT_SESSION,WTSConnectState,NULL,&count) ||
+        GetLastError()!=ERROR_INVALID_USER_BUFFER ||
+        !WTSQuerySessionInformationW(NULL,WTS_CURRENT_SESSION,WTSConnectState,&session.data,&count) ||
+        session.sentinel!=73 || count!=sizeof(WTS_CONNECTSTATE_CLASS) ||
+        *(WTS_CONNECTSTATE_CLASS *)session.data!=WTSActive) ExitProcess(37);
+    WTSFreeMemory(session.data);
+    char *client;
+    if (!WTSQuerySessionInformationA(NULL,WTS_CURRENT_SESSION,WTSClientProtocolType,&client,&count) ||
+        count!=sizeof(USHORT) || *(USHORT *)client!=0) ExitProcess(38);
+    WTSFreeMemory(client);
+    if (!WTSQuerySessionInformationW(NULL,WTS_CURRENT_SESSION,WTSSessionInfo,&session.data,&count) ||
+        count!=sizeof(WTSINFOW) || ((WTSINFOW *)session.data)->State!=WTSActive ||
+        ((WTSINFOW *)session.data)->WinStationName[0]!=L'C') ExitProcess(39);
+    WTSFreeMemory(session.data);
     if (WTSEnumerateProcessesW(NULL,1,1,&info.rows,&count) || GetLastError()!=ERROR_INVALID_PARAMETER ||
         !WTSEnumerateProcessesW(NULL,0,1,&info.rows,&count) || !count || info.sentinel!=42) ExitProcess(34);
     BOOL found=FALSE;

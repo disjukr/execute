@@ -5,12 +5,16 @@
 #include <windows.h>
 #include <winternl.h>
 #include <wtsapi32.h>
+#include <lmcons.h>
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 #include <stddef.h>
 #include <string.h>
 
 #define TRACE(...) ((void)0)
+#define FIXME(...) ((void)0)
+#define malloc(n) HeapAlloc(GetProcessHeap(),0,(n))
+#define wcscpy(dst,src) memcpy((dst),(src),(lstrlenW(src)+1)*sizeof(WCHAR))
 #define free(p) ((void)((p) && HeapFree(GetProcessHeap(),0,(p))))
 BOOL WINAPI WTSEnumerateProcessesExW(HANDLE,DWORD *,DWORD,WCHAR **,DWORD *);
 #include "wine-functions.inc"

@@ -195,6 +195,21 @@ S(WTSEnumerateProcessesA) { return enumerate_processes32(a,FALSE,TRUE); }
 S(WTSEnumerateProcessesW) { return enumerate_processes32(a,FALSE,FALSE); }
 S(WTSEnumerateProcessesExA) { return enumerate_processes32(a,TRUE,TRUE); }
 S(WTSEnumerateProcessesExW) { return enumerate_processes32(a,TRUE,FALSE); }
+/* The returned WTS strings, scalar values and WTSINFO contain no pointers.
+ * Narrow only the output pointer, preserving the caller's adjacent DWORD. */
+static BOOL query_session32(UINT *a,const char *name)
+{
+    BOOL (WINAPI *query)(HANDLE,DWORD,WTS_INFO_CLASS,void **,DWORD *)=
+        (void *)native_export(L"wtsapi32.dll",name);
+    DWORD *out=P(3);
+    void *data=NULL;
+    if (!query) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
+    BOOL ok=query(H(0),a[1],a[2],out ? &data : NULL,P(4));
+    if (out && a[4]) *out=ptr32(data);
+    return ok;
+}
+S(WTSQuerySessionInformationA) { return query_session32(a,"WTSQuerySessionInformationA"); }
+S(WTSQuerySessionInformationW) { return query_session32(a,"WTSQuerySessionInformationW"); }
 S(WTSFreeMemory) {
     void (WINAPI *release)(void *)=(void *)native_export(L"wtsapi32.dll","WTSFreeMemory");
     if (release) release(P(0));
