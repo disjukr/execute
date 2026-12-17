@@ -143,7 +143,7 @@ struct deferred_import
 static struct deferred_import *deferred;
 static unsigned deferred_count;
 static BOOL binding_package;
-static WINE_MODREF *binding_application;
+static BOOL binding_desktop;
 extern BOOL known_system_import(const char *dll, const char *name, HMODULE target);
 #define IMPORT_TRAP_BASE (EXECUTE_STARTUP_BASE + EXECUTE_WINE_DATA_GUARD)
 
@@ -155,11 +155,11 @@ const struct deferred_import *deferred_import_at(ULONG_PTR address)
 
 static ULONG_PTR missing_import(WINE_MODREF *importer, WINE_MODREF *target, const char *dll, const char *name)
 {
-    /* The desktop EXE may import several independent graphics backends.
+    /* An EXE or a DLL in its startup graph may import several independent backends.
      * Only defer functions declared for this architecture. Never synthesize a
      * module handle, a GetProcAddress result or a return value. */
     if (deferred_count < EXECUTE_PAGE_SIZE &&
-        (binding_package || (binding_application == importer &&
+        (binding_package || (binding_desktop &&
          known_system_import(dll, name, target ? target->ldr.DllBase : NULL))))
     {
         if (!deferred)
@@ -228,7 +228,7 @@ static NTSTATUS mapped_dll(const WCHAR *name, WINE_MODREF *importer, WINE_MODREF
     if (!*out) {
         /* SEARCH_STARTUP returns NULL only for an absent system DLL whose
          * individual function imports will be checked in missing_import. */
-        BOOL startup = eager && importer && importer == binding_application && import_search == SEARCH_NORMAL;
+        BOOL startup = eager && importer && binding_desktop && import_search == SEARCH_NORMAL;
         if (!(*out = map_library(name, startup ? SEARCH_STARTUP : import_search,
                                  importer ? importer->ldr.FullDllName.Buffer : NULL, altered_path)))
             return startup ? STATUS_SUCCESS : STATUS_DLL_NOT_FOUND;
@@ -648,9 +648,9 @@ NTSTATUS bind_image(WINE_MODREF *exe, BOOL packaged)
     RtlEnterCriticalSection(&loader_section);
     actctx_init();
     binding_package = packaged;
-    binding_application = packaged ? NULL : exe;
+    binding_desktop = !packaged;
     NTSTATUS status = fixup_imports(exe, NULL);
-    binding_application = NULL;
+    binding_desktop = FALSE;
     binding_package = FALSE;
     RtlLeaveCriticalSection(&loader_section);
     return failed_library ? STATUS_PROCEDURE_NOT_FOUND : status;
