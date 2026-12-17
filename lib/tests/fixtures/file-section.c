@@ -72,6 +72,10 @@ void start(void)
     check_native_file_open();
     const DWORD file_size=70001;
     HANDLE file=CreateFileW(L"section-source.bin",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    FILE_BASIC_INFO basic;
+    if (!GetFileInformationByHandleEx(file,FileBasicInfo,&basic,sizeof(basic)) ||
+        basic.FileAttributes!=FILE_ATTRIBUTE_NORMAL || basic.CreationTime.QuadPart || basic.LastWriteTime.QuadPart)
+        ExitProcess(49);
     check_positioned_read(file,file_size);
     LARGE_INTEGER offset={.QuadPart=123},zero={0},position;
     if (file==INVALID_HANDLE_VALUE || !SetFilePointerEx(file,offset,NULL,FILE_BEGIN)) ExitProcess(1);
