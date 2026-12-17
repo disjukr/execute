@@ -362,7 +362,9 @@ To compare texture settings, save each preset in the game's launcher and
 pass a copy of `Default.SystemConfig.Gbx` with `--tm-system-config FILE`.
 The runner snapshots that file alone. Guest changes stay in memory. An
 automated run records `systemConfigSha256` and checks that the guest read
-the snapshot. Use the same file hash for speed comparisons. A preset can
+the snapshot. The driver locates the in-game offline button in the English
+and Korean layouts. The separate Windows network check still needs the
+English dialog. Use the same file hash for speed comparisons. A preset can
 still enable automatic quality changes or dialogs, so check the screenshots
 as well. Omit this option to measure a fresh configuration.
 
@@ -400,7 +402,8 @@ within `--tm-drive-ms`, including the final steering key release. The driver
 presses Delete between starts and waits for the distance counter to reset
 before accelerating again. Only the first 68 frames count toward each score.
 If the game offers to lower the graphics quality, the probe captures the
-prompt and fails the run.
+prompt and fails the run. Check `ok` before using any score. An interrupted
+drive records its reason in `driveError` and omits the median.
 
 ```powershell
 node dev/graphics-targets.mjs --tm "$game\TmForever.exe" --tm-roundtrip --tm-openings 3 --tm-drive-ms 95000 --fonts-dir "$env:SystemRoot\Fonts" --out build/a01

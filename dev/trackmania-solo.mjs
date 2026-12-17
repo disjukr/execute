@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Only used with a local English Nations Forever installation. This function
+// Only used with a local Nations Forever installation. This function
 // is serialized into the page and must not capture Node or module bindings.
 export function sampleSolo(canvas,rect) {
   const scratch=window.soloSample??=document.createElement("canvas");
@@ -24,6 +24,16 @@ export function sampleSolo(canvas,rect) {
   const green=(r,g,b)=>g>90 && g-r>55 && g-b>40;
   const orange=(r,g,b)=>r>168 && g>68 && g<212 && b<60;
   const gray=(r,g,b)=>r>40 && r<78 && Math.abs(r-b)<8 && Math.abs(g-b)<8;
+  // The explanation can wrap onto another line in a saved locale.
+  // Find both buttons on the dark panel before targeting the right one.
+  let offlineY=0;
+  if (count(417,274,140,26,white)>940 && count(204,199,380,68,gray)>19000) {
+    let best=940;
+    for (let y=274;y<=286;y++) {
+      const score=Math.min(count(417,y,140,14,white),count(231,y,140,14,white));
+      if (score>best) { best=score; offlineY=(y+7)/503; }
+    }
+  }
   // Compare the approach to the first turn, away from the car and HUD.
   const road=[];
   for (let y=218;y<340;y+=12) for (let x=90;x<720;x+=22) {
@@ -35,7 +45,7 @@ export function sampleSolo(canvas,rect) {
     road,rect:[rect.x,rect.y,rect.width,rect.height],
     // Buttons alone can also be present in a loading overlay. Look for
     // each menu's own banner, panel and controls in client coordinates.
-    offline:count(417,283,140,14,white)>940 && count(231,283,140,14,white)>920 && count(202,193,386,85,gray)>24000,
+    offlineY,
     profile:count(214,145,362,15,green)>3500 && count(430,341,138,12,white)>960 && count(349,255,90,49,white)>1300,
     menu:count(548,31,196,14,green)>1600 && count(12,64,30,30,green)>113,
     solo:count(276,25,428,14,green)>3700 && count(12,65,34,31,white)>72 && count(15,216,26,36,(r,g,b)=>r>150 && r-g>80)>66,
@@ -127,6 +137,10 @@ async function measureDrive(call,duration,sleep,steer,limit) {
   return result;
 }
 
+// Invalid measurements still produce a failed JSON report. Browser and
+// protocol failures propagate with their original error.
+export class SoloDriveError extends Error {}
+
 // Use only ordinary mouse and keyboard events. Retry only while the same
 // control is visible. A slow frame can consume a click before a menu is live.
 export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false,openings) {
@@ -186,7 +200,7 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
   }
   async function interrupted() {
     await shot("quality-prompt");
-    throw Error("A01 interrupted by the graphics quality prompt");
+    throw new SoloDriveError("A01 interrupted by the graphics quality prompt");
   }
   async function step({solo:s,ms,changed}) {
     if (!s) return;
@@ -251,12 +265,12 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
         if (steer) {
           const expected=[...steering.keys()].filter(n=>n<=report.drive.frames);
           if (sent.length!==expected.length || sent.some((n,i)=>n!==expected[i]))
-            throw Error("Incomplete steering sequence");
+            throw new SoloDriveError("Incomplete steering sequence");
           report.drive.steeringFrames=sent.splice(0);
         }
         if (runs) {
           if (report.drive.frames!==restartFrame)
-            throw Error("Incomplete A01 start "+(runs.length+1)+". Increase --tm-drive-ms");
+            throw new SoloDriveError("Incomplete A01 start "+(runs.length+1)+". Increase --tm-drive-ms");
           const {start,accelerating,drive}=attempt;
           runs.push({start,accelerating,drive,...report.drive});
           if (runs.length<openings) {
@@ -277,13 +291,13 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
       s.solo && stages.menu && !stages.white ? "solo" :
       s.menu && stages.profile && !stages.solo ? "menu" :
       s.profile && stages.offline && !stages.menu ? "profile" :
-      s.offline && !stages.profile ? "offline" : undefined;
+      s.offlineY && !stages.profile ? "offline" : undefined;
     if (screen!==name) { screen=name; stable=ms; }
     if (!screen || ms-stable<400 || ms-lastClick<3000) return;
     lastClick=ms;
     await record(screen,ms);
     switch (screen) {
-      case "offline": await click(s.rect,0.617,0.579); break;
+      case "offline": await click(s.rect,0.617,s.offlineY); break;
       case "profile": await click(s.rect,0.632,0.69); break;
       case "menu": case "solo": await click(s.rect,0.113,0.153); break;
       case "white": await click(s.rect,0.36,0.34); break;

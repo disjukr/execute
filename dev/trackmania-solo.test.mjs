@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { createSoloDriver } from "./trackmania-solo.mjs";
+import { createSoloDriver, sampleSolo, SoloDriveError } from "./trackmania-solo.mjs";
 
 async function drive(frames,steer,skipFrame,intervals,prompt=false,shots=[]) {
   const events=[],report={};
@@ -108,6 +108,33 @@ test("a partial final turn cannot be counted as a complete start",async()=>{
 
 test("a graphics prompt over the race invalidates an otherwise complete interval",async()=>{
   const shots=[];
-  await assert.rejects(drive(80,true,undefined,[200],true,shots),/graphics quality prompt/);
+  await assert.rejects(drive(80,true,undefined,[200],true,shots),
+    error=>error instanceof SoloDriveError && /graphics quality prompt/.test(error.message));
   assert.equal(shots.at(-1),"quality-prompt");
+});
+
+test("the offline click tracks two buttons as the explanation changes height",async()=>{
+  const rect={x:10,y:15,width:1580,height:1006};
+  for (const y of [276,283]) {
+    const data=new Uint8Array(790*503*4).fill(56);
+    const scratch={clearRect(){},drawImage(){},getImageData:()=>({data})};
+    const page={window:{soloSample:{getContext:()=>scratch}},rect};
+    const sample=()=>runInNewContext("("+sampleSolo.toString()+")({},rect)",page);
+    const button=x=>{
+      for (let j=y;j<y+14;j++) data.fill(222,(790*j+x)*4,(790*j+x+140)*4);
+    };
+    button(417);
+    assert.equal(sample().offlineY,0);
+    button(231);
+    const solo=sample();
+    const events=[];
+    const driver=createSoloDriver(async(_,e)=>events.push(e),async()=>{},{},async()=>{});
+    await driver.step({solo,ms:3800});
+    await driver.step({solo,ms:4300});
+    assert.equal(events.at(-1).type,"mouseReleased");
+    assert.ok(events.at(-1).x>rect.x+rect.width/2);
+    assert.equal(events.at(-1).y,rect.y+2*(y+7));
+    data.fill(0,199*790*4,267*790*4);
+    assert.equal(sample().offlineY,0);
+  }
 });

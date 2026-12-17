@@ -10,7 +10,7 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {sampleAio, createAioDriver} from "./aio-gui.mjs";
-import {sampleSolo, createSoloDriver} from "./trackmania-solo.mjs";
+import {sampleSolo, createSoloDriver, SoloDriveError} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
@@ -337,7 +337,13 @@ async function run(call) {
     // Saved settings can skip the native network question and go
     // directly to the in-game offline prompt.
     if (driver && !state.network) {
-      await driver.step(state);
+      try { await driver.step(state); }
+      catch (error) {
+        if (!(error instanceof SoloDriveError)) throw error;
+        report.driveError=error.message;
+        delete report.medianOpeningFps;
+        break;
+      }
       if (!roundtrip && driver.complete) break;
     }
     if (target==="tm" && state.network) {
@@ -360,10 +366,10 @@ async function run(call) {
     }
   }
   if (driver) await driver.release();
-  const driven=!!driver?.complete && !roundtrip;
-  if (!state?.status && !report.dialog && !report.replyMs && !driven) await capture("timeout");
+  const driven=!!driver?.complete && !roundtrip && !report.driveError;
+  if (!state?.status && !report.dialog && !report.replyMs && !driven && !report.driveError) await capture("timeout");
   if (target==="chess" && state?.status && report.title) await capture("end");
-  report.status=state?.status || (driven ? "A01 solo acceleration and road motion verified" :
+  report.status=report.driveError || state?.status || (driven ? "A01 solo acceleration and road motion verified" :
     report.replyMs ? "e2-e4 and computer reply verified" : report.dialog ? "blocked by dialog" : "timed out");
   report.probe=state?.probe;
   report.ok=roundtrip ? !!report.stages?.quit && report.status==="Exit code 0" :
