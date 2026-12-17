@@ -596,10 +596,6 @@ S(CreateSemaphoreW) {
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
     return HandleToLong(CreateSemaphoreW(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));
 }
-S(TlsAlloc) { return TlsAlloc(); }
-S(TlsFree) { return TlsFree(a[0]); }
-S(TlsGetValue) { return ptr32(TlsGetValue(a[0])); }
-S(TlsSetValue) { return TlsSetValue(a[0],P(1)); }
 S(GetVersion) { return GetVersion(); }
 S(GetVersionExA) { return GetVersionExA(P(0)); }
 S(GetVersionExW) { return GetVersionExW(P(0)); }

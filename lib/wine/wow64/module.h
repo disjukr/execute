@@ -3,6 +3,7 @@
 DWORD WINAPI GuestModule(DWORD,DWORD,DWORD,DWORD);
 
 #include "static-tls.h"
+#include "dynamic-tls.h"
 
 typedef BOOL (WINAPI *dll_entry)(HMODULE,DWORD,void *);
 
@@ -31,6 +32,7 @@ static BOOL attach_modules(HMODULE root,void *reserved)
 }
 void WINAPI PortExecuteInitializeModules(void)
 {
+    init_tls_slots();
     if (!tls_thread_init() || !attach_modules(main_image(),main_image())) ExitProcess(0xc0000142);
     tls_callbacks((DWORD)main_image(),DLL_PROCESS_ATTACH,main_image());
     DWORD (WINAPI *entry)(void)=(void *)GuestModule(WOW_MODULE_ENTRY,(DWORD)main_image(),0,0);

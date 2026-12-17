@@ -5,6 +5,7 @@
 #define STATIC_TLS_SLOTS 1024
 struct tls_thread {
     struct tls_thread *next;
+    struct tls_teb32 *teb;
     void *slots[STATIC_TLS_SLOTS];
 };
 struct tls_image {
@@ -50,6 +51,7 @@ static BOOL tls_thread_init(void)
         HeapFree(GetProcessHeap(),0,t);
         return FALSE;
     }
+    t->teb=(struct tls_teb32 *)__readfsdword(0x18);
     t->next=tls_threads;
     tls_threads=t;
     __writefsdword(0x2c,(DWORD)t->slots);
@@ -71,6 +73,9 @@ static void tls_thread_exit(void)
         HeapFree(GetProcessHeap(),0,t);
     }
     ReleaseSRWLockExclusive(&tls_lock);
+    void *expansion=(void *)__readfsdword(0xf94);
+    __writefsdword(0xf94,0);
+    if (expansion) HeapFree(GetProcessHeap(),0,expansion);
 }
 
 static BOOL tls_register_images(void)

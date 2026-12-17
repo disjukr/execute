@@ -14,6 +14,26 @@ void start(void)
     if (TlsGetValue(index) || GetLastError()!=ERROR_SUCCESS ||
         !TlsSetValue(index,(void *)0xcafebabe) || TlsGetValue(index)!=(void *)0xcafebabe ||
         !TlsFree(index)) ExitProcess(2);
+    /* A JIT can read and write PE32 TLS directly through the TEB. */
+    void **slots=(void **)(__readfsdword(0x18)+0xe10);
+    if (index>=TLS_MINIMUM_AVAILABLE || slots[index]) ExitProcess(81);
+    index=TlsAlloc();
+    if (index>=TLS_MINIMUM_AVAILABLE || !TlsSetValue(index,(void *)42) ||
+        slots[index]!=(void *)42) ExitProcess(82);
+    slots[index]=(void *)43;
+    if (TlsGetValue(index)!=(void *)43 || !TlsFree(index) || slots[index]) ExitProcess(83);
+    DWORD indices[TLS_MINIMUM_AVAILABLE+2];
+    for (int i=0;i<ARRAYSIZE(indices);i++) {
+        indices[i]=TlsAlloc();
+        if (indices[i]==TLS_OUT_OF_INDEXES || TlsGetValue(indices[i])) ExitProcess(84);
+    }
+    index=indices[ARRAYSIZE(indices)-1];
+    void **more=(void **)__readfsdword(0xf94);
+    if (index<TLS_MINIMUM_AVAILABLE || !more || !TlsSetValue(index,(void *)44) ||
+        more[index-TLS_MINIMUM_AVAILABLE]!=(void *)44) ExitProcess(85);
+    for (int i=0;i<ARRAYSIZE(indices);i++) if (!TlsFree(indices[i])) ExitProcess(86);
+    if (more[index-TLS_MINIMUM_AVAILABLE] || TlsFree(index) ||
+        GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(87);
 
     struct { CRITICAL_SECTION cs; DWORD sentinel; } state;
     _Static_assert(sizeof(state.cs)==24,"i386 critical section");

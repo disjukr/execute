@@ -1,6 +1,9 @@
 /* The WoW64 CPU transfer expects TEB64.TlsSlots[1] to point at this
  * thread's CPU area. Only the PEB and the entry image are process-wide. */
-static struct { DWORD reserved[2],image_base,padding[3],process_heap; } peb32;
+static struct {
+    DWORD reserved[2],image_base,padding[3],process_heap;
+    BYTE tail[0x1d4-0x1c]; /* includes TlsBitmapBits and TlsExpansionBitmapBits */
+} peb32;
 struct thread32 {
     struct { DWORD flags; WOW64_CONTEXT context; } cpu;
     struct {
