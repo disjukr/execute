@@ -329,6 +329,7 @@ S(CoTaskMemFree) {
     if (release) release(P(0));
     return 0;
 }
+#include "psapi-host.h"
 #include "activation-host.h"
 #include "security-host.h"
 #include "crypto-host.h"

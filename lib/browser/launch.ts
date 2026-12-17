@@ -190,6 +190,7 @@ export async function runExecutable(
         "iphlpapi",
         "version",
         "wtsapi32",
+        "psapi",
         "cryptsp",
         "dinput8",
         "d3d9",
