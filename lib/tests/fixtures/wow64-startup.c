@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <mmsystem.h>
 
 void start(void)
@@ -39,5 +40,9 @@ void start(void)
     remove.fFlags=FOF_NOCONFIRMATION|FOF_SILENT;
     remove.pFrom=L"";
     if (SHFileOperationW(&remove) || remove.fAnyOperationsAborted) ExitProcess(10);
+    WCHAR path[MAX_PATH];
+    if (SHGetFolderPathW(NULL,CSIDL_WINDOWS|CSIDL_FLAG_DONT_VERIFY,NULL,SHGFP_TYPE_CURRENT,path)!=S_OK ||
+        !*path || !SHGetSpecialFolderPathW(NULL,path,CSIDL_WINDOWS|CSIDL_FLAG_DONT_VERIFY,FALSE) || !*path)
+        ExitProcess(11);
     ExitProcess(42);
 }

@@ -268,6 +268,26 @@ SHELL_INT(StrToIntW,P(0))
 #undef SHELL_INT
 #undef SHELL_PTR
 #undef SHELL_FN
+S(SHGetSpecialFolderPathW) {
+    BOOL (WINAPI *get)(HWND,WCHAR *,int,BOOL)=(void *)native_export(L"shell32.dll","SHGetSpecialFolderPathW");
+    if (!get) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
+    return get(H(0),P(1),a[2],a[3]);
+}
+S(SHGetKnownFolderPath) {
+    HRESULT (WINAPI *get)(const GUID *,DWORD,HANDLE,WCHAR **)=
+        (void *)native_export(L"shell32.dll","SHGetKnownFolderPath");
+    WCHAR *path=NULL;
+    if (!get) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+    if (!a[3]) return E_INVALIDARG;
+    HRESULT hr=get(P(0),a[1],LongToHandle(a[2]),&path);
+    *(DWORD *)P(3)=ptr32(path);
+    return hr;
+}
+S(SHGetFolderPathEx) {
+    HRESULT (WINAPI *get)(const GUID *,DWORD,HANDLE,WCHAR *,UINT)=
+        (void *)native_export(L"shell32.dll","SHGetFolderPathEx");
+    return get ? get(P(0),a[1],LongToHandle(a[2]),P(3),a[4]) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+}
 S(SHGetFolderPathW) {
     HRESULT (WINAPI *get)(HWND,int,HANDLE,DWORD,WCHAR *)=(void *)native_export(L"shell32.dll","SHGetFolderPathW");
     return get ? get(H(0),a[1],LongToHandle(a[2]),a[3],P(4)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
