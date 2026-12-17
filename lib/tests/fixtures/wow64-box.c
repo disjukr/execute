@@ -2,6 +2,13 @@
 
 void start(void)
 {
+    HWINSTA station=GetProcessWindowStation();
+    HDESK desktop=GetThreadDesktop(GetCurrentThreadId());
+    USEROBJECTFLAGS flags;
+    DWORD size;
+    if (!station || !desktop || (HANDLE)station==(HANDLE)desktop || InSendMessage() ||
+        !GetUserObjectInformationW(station,UOI_FLAGS,&flags,sizeof(flags),&size) ||
+        size!=sizeof(flags) || !(flags.dwFlags&WSF_VISIBLE)) ExitProcess(6);
     UINT atom=RegisterWindowMessageW(L"Wow64 test");
     if (atom<0xc000 || atom!=RegisterWindowMessageA("Wow64 test") ||
         atom!=RegisterClipboardFormatW(L"Wow64 test")) ExitProcess(1);

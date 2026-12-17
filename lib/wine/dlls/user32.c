@@ -266,11 +266,16 @@ HWND ChangeGuestFocus(HWND hwnd);
 HWND WINAPI SetFocus(HWND hwnd) { return ChangeGuestFocus(hwnd); }
 #endif
 BOOL WINAPI GetKeyboardState(BYTE *state) { return ReadGuestKeyboardState(state); }
+#endif
+
 DWORD WINAPI InSendMessageEx(PVOID reserved)
 {
     unsigned reply[4];
     return GuiRequest(NULL,GUI_IN_SEND_MESSAGE,0,reply) ? reply[0] : ISMEX_NOSEND;
 }
+#ifndef _WIN64
+#include "wine-message32.inc"
+#endif
 HWINSTA WINAPI GetProcessWindowStation(void)
 {
     unsigned reply[4];
@@ -342,6 +347,7 @@ BOOL WINAPI SetThreadDesktop(HDESK desktop)
     SetLastError(error);
     return FALSE;
 }
+#ifdef _WIN64
 BOOL WINAPI GetGUIThreadInfo(DWORD tid,GUITHREADINFO *info)
 {
     return QueryGuiThreadInfo(tid,info);
