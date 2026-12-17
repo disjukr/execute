@@ -6,6 +6,7 @@
 #include <wine/list.h>
 #include "../../process/process-services.h"
 
+#ifdef _WIN64
 __declspec(dllimport) NTSTATUS WINAPI NtQuerySystemTime(LARGE_INTEGER *);
 __declspec(dllimport) NTSTATUS WINAPI NtQueryPerformanceCounter(LARGE_INTEGER *,LARGE_INTEGER *);
 __declspec(dllimport) NTSTATUS WINAPI RtlSleepConditionVariableSRW(CONDITION_VARIABLE *,SRWLOCK *,LARGE_INTEGER *,ULONG);
@@ -20,6 +21,9 @@ __declspec(dllimport) HANDLE WINAPI timer_process_heap(void) __asm__("GetProcess
 __declspec(dllimport) LPVOID WINAPI timer_heap_alloc(HANDLE,DWORD,SIZE_T) __asm__("HeapAlloc");
 __declspec(dllimport) BOOL WINAPI timer_heap_free(HANDLE,DWORD,LPVOID) __asm__("HeapFree");
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+#else
+#include "../wow64/threadpool.h"
+#endif
 
 #define TRACE(...) ((void)0)
 #define assert(expression) do { if (!(expression)) __builtin_trap(); } while (0)

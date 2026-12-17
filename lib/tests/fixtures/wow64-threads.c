@@ -134,6 +134,39 @@ static void check_snapshot(DWORD kind, DWORD other)
     FreeLibrary(native);
 }
 
+static volatile LONG fired;
+static void CALLBACK on_timer(PTP_CALLBACK_INSTANCE instance,void *ready,PTP_TIMER timer)
+{
+    if (instance && timer) InterlockedIncrement(&fired);
+    SetEvent(ready);
+}
+
+static void check_pool(void)
+{
+    HANDLE ready=CreateEventW(NULL,FALSE,FALSE,NULL);
+    PTP_TIMER timer=CreateThreadpoolTimer(on_timer,ready,NULL);
+    if (!ready || !timer) ExitProcess(51);
+    LARGE_INTEGER time={.QuadPart=-100000};
+    SetThreadpoolTimer(timer,(FILETIME *)&time,0,0);
+    if (WaitForSingleObject(ready,5000)!=WAIT_OBJECT_0) ExitProcess(52);
+    WaitForThreadpoolTimerCallbacks(timer,FALSE);
+    if (fired!=1) ExitProcess(53);
+    time.QuadPart=-10000000;
+    SetThreadpoolTimer(timer,(FILETIME *)&time,0,0);
+    if (!SetThreadpoolTimerEx(timer,NULL,0,0)) ExitProcess(54);
+    WaitForThreadpoolTimerCallbacks(timer,TRUE);
+    CloseThreadpoolTimer(timer);
+    if (WaitForSingleObject(ready,30)!=WAIT_TIMEOUT || fired!=1) ExitProcess(55);
+    CloseHandle(ready);
+    CONDITION_VARIABLE cv;
+    SRWLOCK lock=SRWLOCK_INIT;
+    InitializeConditionVariable(&cv);
+    AcquireSRWLockExclusive(&lock);
+    if (SleepConditionVariableSRW(&cv,&lock,1,0) || GetLastError()!=ERROR_TIMEOUT ||
+        TryAcquireSRWLockExclusive(&lock)) ExitProcess(56);
+    ReleaseSRWLockExclusive(&lock);
+}
+
 void start(void)
 {
     struct { LUID first,second; DWORD guard; } values;
@@ -200,5 +233,6 @@ void start(void)
             ExitProcess(21);
     }
     if (static_data()[2]!=41 || tls_attach!=5 || tls_detach!=4) ExitProcess(26);
+    check_pool();
     ExitProcess(42);
 }
