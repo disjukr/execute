@@ -58,6 +58,7 @@ static BOOL sse2_supported;
 static DWORD data_slot=TLS_OUT_OF_INDEXES;
 typedef struct {
     int thread_errno;
+    _invalid_parameter_handler invalid_parameter_handler;
     unsigned int random_seed,locale_flags;
     BOOL utf8_locale;
 } thread_data_t;
@@ -129,6 +130,18 @@ BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
 }
 #define assert(expr) do { if (!(expr)) __builtin_trap(); } while (0)
 #include "wine-msvcrt32.inc"
+#undef _MSVCR_VER
+#define _MSVCR_VER 140
+static _invalid_parameter_handler invalid_parameter_handler;
+#include "wine-msvcrt32-parameters.inc"
+#undef MSVCRT_CHECK_PMT
+#define MSVCRT_INVALID_PMT(expr,error) (*_errno()=(error),_invalid_parameter_noinfo())
+#define MSVCRT_CHECK_PMT_ERR(expr,error) ((expr) || (MSVCRT_INVALID_PMT(expr,error),0))
+#define MSVCRT_CHECK_PMT(expr) MSVCRT_CHECK_PMT_ERR(expr,EINVAL)
+double CDECL frexp(double,int *);
+#include "../dlls/ucrtbase-printf.h"
+#undef _MSVCR_VER
+#define _MSVCR_VER 0
 
 char *CDECL getenv(const char *name)
 {

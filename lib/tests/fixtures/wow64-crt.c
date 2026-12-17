@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <locale.h>
+#include <stdarg.h>
 /* Clang's freestanding float.h has no Microsoft CRT extensions. */
 __declspec(dllimport) unsigned int __cdecl _controlfp(unsigned int,unsigned int);
 __declspec(dllimport) int __cdecl _finite(double);
@@ -69,12 +70,27 @@ static void check_jump(int value)
     if (result!=(value ? value : 1) || frame.end!=0x12345678 || frame.state[8]!=0x56433230) ExitProcess(14);
 }
 
+static int format(HMODULE crt,WCHAR *text,SIZE_T capacity,const WCHAR *pattern,...)
+{
+    int (__cdecl *print)(ULONGLONG,WCHAR *,SIZE_T,const WCHAR *,void *,va_list)=
+        (void *)GetProcAddress(crt,"_o___stdio_common_vswprintf");
+    if (!print) ExitProcess(92);
+    va_list args;
+    va_start(args,pattern);
+    int count=print(0,text,capacity,pattern,NULL,args);
+    va_end(args);
+    return count;
+}
+
 void start(void)
 {
     HMODULE crt=GetModuleHandleW(L"msvcrt.dll");
     if (!crt || !GetProcAddress(crt,"_purecall") ||
         GetProcAddress(crt,"_o__purecall")!=GetProcAddress(crt,"_purecall")) ExitProcess(85);
     check_onexit(crt);
+    WCHAR message[40];
+    if (format(crt,message,40,L"%ls:%04X %I64u %.1f",L"abc",42,4294967297ull,1.5)!=23 ||
+        lstrcmpW(message,L"abc:002A 4294967297 1.5")) ExitProcess(93);
     int (__cdecl *compare)(const WCHAR *,const WCHAR *,size_t)=(void *)GetProcAddress(crt,"wcsncmp");
     if (!compare || compare(L"abc",L"abd",2) || compare(L"abc",L"abd",3)>=0) ExitProcess(86);
     char *stop;
