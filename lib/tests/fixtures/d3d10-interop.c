@@ -184,6 +184,16 @@ static void check_context(ID3D11Device *device,ID3D11DeviceContext *ctx)
     CHECK(n==1 && r.left==3 && r.bottom==19);
     ID3D11DeviceContext_RSGetViewports(ctx,&n,&vp);
     CHECK(n==1 && vp.Width==320 && vp.Height==180 && vp.MaxDepth==1);
+    ID3D11DeviceContext_RSSetViewports(ctx,0,NULL);
+    ID3D11DeviceContext_RSGetViewports(ctx,&n,NULL);
+    CHECK(!n);
+    const D3D11_VIEWPORT shifted={-0.5f,1.25f,319.5f,129.75f,0.25f,0.75f};
+    ID3D11DeviceContext_RSSetViewports(ctx,1,&shifted);
+    ID3D11DeviceContext_RSGetViewports(ctx,&n,NULL);
+    CHECK(n==1);
+    ID3D11DeviceContext_RSGetViewports(ctx,&n,&vp);
+    CHECK(n==1 && vp.TopLeftX==-0.5f && vp.TopLeftY==1.25f && vp.Width==319.5f &&
+        vp.Height==129.75f && vp.MinDepth==0.25f && vp.MaxDepth==0.75f);
     static const D3D11_BLEND_DESC blend={.RenderTarget={{.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL}}};
     ID3D11BlendState *state,*got;
     CHECK(ID3D11Device_CreateBlendState(device,&blend,&state)==S_OK);
@@ -216,6 +226,8 @@ static void check_context(ID3D11Device *device,ID3D11DeviceContext *ctx)
     ID3D11DeviceContext_PSGetShaderResources(ctx,0,1,&held);
     CHECK(held==srv);
     ID3D11DeviceContext_ClearState(ctx);
+    ID3D11DeviceContext_RSGetViewports(ctx,&n,NULL);
+    CHECK(!n);
     ID3D11Resource *resource;
     ID3D11ShaderResourceView_GetResource(held,&resource);
     CHECK(resource==(ID3D11Resource *)texture);

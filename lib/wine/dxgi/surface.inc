@@ -67,7 +67,8 @@ struct fixture_context {
     struct fixture_target *bound_target;
     D3D11_PRIMITIVE_TOPOLOGY topology;
 #ifdef EXECUTE_D3D11_DRAW_FIXTURE
-    UINT viewport_width,viewport_height;
+    D3D11_VIEWPORT viewport;
+    BOOL has_viewport;
 #ifdef EXECUTE_ATLAS_DRAW
     struct fixture_buffer *index,*constants[STAGE_COUNT][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
     UINT index_offset,sample_mask;

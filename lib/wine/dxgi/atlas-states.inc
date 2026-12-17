@@ -210,8 +210,10 @@ static void WINAPI d3d_context_RSGetViewports(ID3D11DeviceContext *i,UINT *count
 {
     if (!count) return;
     struct fixture_context *c=d3d_context_impl(i);
-    if (out && *count) *out=(D3D11_VIEWPORT){0,0,c->viewport_width,c->viewport_height,0,c->viewport_width ? 1 : 0};
-    *count=!!c->viewport_width;
+    wined3d_mutex_lock();
+    if (out && *count) *out=c->viewport;
+    *count=c->has_viewport;
+    wined3d_mutex_unlock();
 }
 static void get_samplers(struct fixture_context *c,UINT stage,UINT start,UINT count,ID3D11SamplerState **out)
 {

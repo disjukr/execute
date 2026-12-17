@@ -25,22 +25,31 @@ static void sample_triangle(struct atlas_vertex *v,RECT r,struct browser_surface
         for (UINT j=0;j<bytes;j++) output[(y*dst->desc.Width+x)*bytes+j]=input[(sy*src->desc.Width+sx)*bytes+j];
     }
 }
+static LONG viewport_edge(FLOAT x)
+{
+    /* Raster samples lie at half-integer pixel centres. */
+    x-=.5f;
+    return (LONG)x+(x>(LONG)x);
+}
 static BOOL draw_atlas(struct fixture_context *c,struct fixture_buffer *vertex,
         struct browser_surface *dst,UINT first,UINT count)
 {
     struct browser_surface *src=c->sampled;
     if (!c->point_clamp || !src || dst==src || (!src->scratch && !src->atlas) ||
         src->desc.Format!=dst->desc.Format || !vertex->vertices || vertex->mapped ||
-        !c->viewport_width || !c->viewport_height) return FALSE;
+        !c->viewport.Width || !c->viewport.Height) return FALSE;
     UINT bytes=dst->desc.Format==DXGI_FORMAT_A8_UNORM?1:4;
     if (!dst->atlas && !dst->scratch) {
         dst->scratch=heap_alloc(dst->desc.Width*dst->desc.Height*bytes);
         if (!dst->scratch) return FALSE;
         memset(dst->scratch,0,dst->desc.Width*dst->desc.Height*bytes);
     }
-    RECT r={0,0,min(c->viewport_width,dst->desc.Width),min(c->viewport_height,dst->desc.Height)};
+    const D3D11_VIEWPORT *vp=&c->viewport;
+    RECT r={max(0,viewport_edge(vp->TopLeftX)),max(0,viewport_edge(vp->TopLeftY)),
+        min((LONG)dst->desc.Width,viewport_edge(vp->TopLeftX+vp->Width)),
+        min((LONG)dst->desc.Height,viewport_edge(vp->TopLeftY+vp->Height))};
     if (c->scissoring) {
-        r.left=max(0,c->scissor.left);r.top=max(0,c->scissor.top);
+        r.left=max(r.left,c->scissor.left);r.top=max(r.top,c->scissor.top);
         r.right=min(r.right,c->scissor.right);r.bottom=min(r.bottom,c->scissor.bottom);
     }
     const struct atlas_program *prog=&c->bound_shaders[BIND_VS]->program;
@@ -48,8 +57,8 @@ static BOOL draw_atlas(struct fixture_context *c,struct fixture_buffer *vertex,
     for (UINT j=0;j<count;j+=3) {
         struct atlas_vertex v[3];
         for (UINT k=0;k<3;k++,data+=4) {
-            v[k].x=(1+data[0]*prog->scale[0]+prog->bias[0])*c->viewport_width*.5f;
-            v[k].y=(1-data[1]*prog->scale[1]-prog->bias[1])*c->viewport_height*.5f;
+            v[k].x=vp->TopLeftX+(1+data[0]*prog->scale[0]+prog->bias[0])*vp->Width*.5f;
+            v[k].y=vp->TopLeftY+(1-data[1]*prog->scale[1]-prog->bias[1])*vp->Height*.5f;
             v[k].u=data[2]*prog->uv[0];v[k].v=data[3]*prog->uv[1];
             if (!(v[k].x>=-65536 && v[k].x<=65536 && v[k].y>=-65536 && v[k].y<=65536)) return FALSE;
         }

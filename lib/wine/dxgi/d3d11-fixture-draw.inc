@@ -6,30 +6,28 @@
 #ifdef EXECUTE_ATLAS_DRAW
 #include "atlas-draw.inc"
 #include "atlas-indexed.inc"
-#define VIEW_LIMIT 2048
-#else
-#define VIEW_LIMIT 128
 #endif
 static void WINAPI d3d_context_RSSetViewports(ID3D11DeviceContext *iface,UINT count,
         const D3D11_VIEWPORT *viewports)
 {
     if (count>1 || (count && !viewports)) return;
-    UINT width=0,height=0;
-    if (count)
-    {
-        const D3D11_VIEWPORT v=*viewports;
-        if (v.TopLeftX!=0 || v.TopLeftY!=0 || v.MinDepth!=0 || v.MaxDepth!=1 ||
-                !(v.Width>=1 && v.Width<=VIEW_LIMIT && v.Height>=1 && v.Height<=VIEW_LIMIT))
-            return;
-        width=(UINT)v.Width;
-        height=(UINT)v.Height;
-        if (v.Width!=width || v.Height!=height) return;
-    }
+    D3D11_VIEWPORT v=count ? *viewports : (D3D11_VIEWPORT){0};
+#ifdef EXECUTE_ATLAS_DRAW
+    /* The level 10 device can place a viewport partially outside a target.
+     * Check the supported coordinates independently of the current bindings. */
+    if (!(v.TopLeftX>=-16384 && v.TopLeftY>=-16384 && v.Width>=0 && v.Height>=0 &&
+          v.Width<=8192 && v.Height<=8192 && v.TopLeftX+v.Width<=16383 && v.TopLeftY+v.Height<=16383 &&
+          v.MinDepth>=0 && v.MinDepth<=v.MaxDepth && v.MaxDepth<=1)) return;
+#else
+    if (count && (v.TopLeftX!=0 || v.TopLeftY!=0 || v.MinDepth!=0 || v.MaxDepth!=1 ||
+            !(v.Width>=1 && v.Width<=128 && v.Height>=1 && v.Height<=128) ||
+            v.Width!=(UINT)v.Width || v.Height!=(UINT)v.Height)) return;
+#endif
     struct fixture_context *context=d3d_context_impl(iface);
     if (FAILED(d3d_device_GetDeviceRemovedReason(&context->device->d3d_iface))) return;
     wined3d_mutex_lock();
-    context->viewport_width=width;
-    context->viewport_height=height;
+    context->viewport=v;
+    context->has_viewport=!!count;
     wined3d_mutex_unlock();
 }
 
@@ -114,7 +112,8 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
     UINT stream_count=0;
 #ifdef EXECUTE_ATLAS_DRAW
     /* No rasterized pixels are produced without an active viewport. */
-    if (!context->viewport_width || !context->viewport_height) {
+    const D3D11_VIEWPORT viewport=context->viewport;
+    if (!viewport.Width || !viewport.Height) {
         wined3d_mutex_unlock();
         return;
     }
@@ -181,11 +180,11 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
             !vs->resource || !ps->resource || !layout->resource || !stride || (stride&3u) ||
             (!indexed && (context->scissoring || context->blend.BlendEnable)) ||
 #else
-            stride!=16 ||
+            stride!=16 || context->viewport.Width!=surface->desc.Width ||
+            context->viewport.Height!=surface->desc.Height ||
 #endif
             (offset&3u) || (!indexed && (first>available || count>available-first)) ||
-            context->topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST ||
-            context->viewport_width!=surface->desc.Width || context->viewport_height!=surface->desc.Height)
+            context->topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST)
     {
         wined3d_mutex_unlock();
         d3d_fixture_unsupported();
@@ -213,8 +212,11 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
     const UINT fixed=indexed ? 24 : 12;
     const UINT texture_offset=fixed+4*(stream_count-1);
     const UINT stencil_offset=texture_offset+4*pairs;
-    const UINT header=stencil_offset+(stencil ? 4 : 0);
-    state|=((stream_count-1)<<8)|(pairs<<12)|(stencil ? 1<<17 : 0);
+    const UINT viewport_offset=stencil_offset+(stencil ? 4 : 0);
+    const BOOL custom_viewport=viewport.TopLeftX || viewport.TopLeftY || viewport.MinDepth ||
+        viewport.MaxDepth!=1 || viewport.Width!=surface->desc.Width || viewport.Height!=surface->desc.Height;
+    const UINT header=viewport_offset+(custom_viewport ? 8 : 0);
+    state|=((stream_count-1)<<8)|(pairs<<12)|(stencil ? 1<<17 : 0)|(custom_viewport ? 1<<18 : 0);
     UINT size=header*sizeof(UINT)+vsize+psize;
     D3D11_RECT clip={0,0,surface->desc.Width,surface->desc.Height};
     if (indexed && context->scissoring) {
@@ -303,6 +305,12 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
         packet[stencil_offset+1]=pack_stencil(&ds.BackFace);
         packet[stencil_offset+2]=ds.StencilReadMask|(ds.StencilWriteMask<<8);
         packet[stencil_offset+3]=context->stencil_ref&255;
+    }
+    if (custom_viewport) {
+        /* Keep the constant buffer payload aligned to a 16-byte register. */
+        _Static_assert(sizeof(viewport)==6*sizeof(UINT),"D3D11 viewport layout");
+        memcpy(packet+viewport_offset,&viewport,sizeof(viewport));
+        packet[viewport_offset+6]=packet[viewport_offset+7]=0;
     }
     request.command=indexed ? GFX_DRAW_INDEXED : GFX_DRAW_GEOMETRY;
     if (extra_bytes) {

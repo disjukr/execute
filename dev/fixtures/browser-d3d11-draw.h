@@ -16,7 +16,7 @@ static void check_draw(ID3D11Device *device,ID3D11DeviceContext *context)
     const D3D11_SUBRESOURCE_DATA data={points};
     ID3D11Buffer *vb=NULL;
     if (FAILED(ID3D11Device_CreateBuffer(device,&desc,&data,&vb))) ExitProcess(85);
-    ID3D11Texture2D *target=create_target(device,2,2);
+    ID3D11Texture2D *target=create_target(device,4,3);
     ID3D11RenderTargetView *view=NULL;
     if (FAILED(ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)target,NULL,&view))) ExitProcess(86);
     const FLOAT red[]={1,0,0,1};
@@ -31,6 +31,10 @@ static void check_draw(ID3D11Device *device,ID3D11DeviceContext *context)
     const D3D11_VIEWPORT viewport={0,0,2,2,0,1};
     ID3D11DeviceContext_RSSetViewports(context,1,&viewport);
     ID3D11DeviceContext_Draw(context,3,0);
+    /* A second draw must transform the same triangle without disturbing the first. */
+    const D3D11_VIEWPORT shifted={2,1,2,2,.25f,.75f};
+    ID3D11DeviceContext_RSSetViewports(context,1,&shifted);
+    ID3D11DeviceContext_Draw(context,3,0);
     ID3D11DeviceContext_ClearState(context);
     D3D11_TEXTURE2D_DESC staging_desc;
     ID3D11Texture2D_GetDesc(target,&staging_desc);
@@ -42,9 +46,10 @@ static void check_draw(ID3D11Device *device,ID3D11DeviceContext *context)
     ID3D11DeviceContext_CopyResource(context,(ID3D11Resource *)staging,(ID3D11Resource *)target);
     D3D11_MAPPED_SUBRESOURCE map;
     if (FAILED(ID3D11DeviceContext_Map(context,(ID3D11Resource *)staging,0,D3D11_MAP_READ,0,&map))) ExitProcess(88);
-    for (UINT y=0;y<2;y++) for (UINT x=0;x<2;x++) {
+    for (UINT y=0;y<3;y++) for (UINT x=0;x<4;x++) {
         const BYTE *p=(BYTE *)map.pData+y*map.RowPitch+x*4;
-        if (*(const DWORD *)p!=(x||y ? 0xffff0000u : 0xff004080u)) ExitProcess(89);
+        BOOL drawn=(!x && !y) || (x==2 && y==1);
+        if (*(const DWORD *)p!=(drawn ? 0xff004080u : 0xffff0000u)) ExitProcess(89);
     }
     ID3D11DeviceContext_Unmap(context,(ID3D11Resource *)staging,0);
     ID3D11Texture2D_Release(staging);

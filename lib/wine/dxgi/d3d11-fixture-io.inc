@@ -225,8 +225,8 @@ static void clear_bound_io(struct fixture_context *context)
         destroy_depth=target_can_retire_locked(depth);
     }
 #endif
-    context->viewport_width=0;
-    context->viewport_height=0;
+    context->viewport=(D3D11_VIEWPORT){0};
+    context->has_viewport=FALSE;
 #endif
     BOOL destroy_view=FALSE;
     if (view)
