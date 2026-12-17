@@ -17,6 +17,7 @@ __declspec(dllimport) void WINAPI RtlUnwind(void *,void *,EXCEPTION_RECORD *,voi
 typedef long __msvcrt_long;
 typedef unsigned long __msvcrt_ulong;
 #include "../dlls/ucrtbase-heap.h"
+#include "../dlls/ucrtbase-math.h"
 
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
@@ -68,6 +69,29 @@ static thread_data_t *msvcrt_get_thread_data(void)
 }
 int *CDECL _errno(void) { return &msvcrt_get_thread_data()->thread_errno; }
 #include "../dlls/ucrtbase-locale.h"
+/* Without _putenv the CRT's environment is an immutable snapshot. Keep
+ * getenv results stable across calls and release both arrays on detach. */
+static char **MSVCRT__environ;
+static char *environment;
+static INIT_ONCE env_once=INIT_ONCE_STATIC_INIT;
+static BOOL WINAPI init_environ(INIT_ONCE *once,void *arg,void **ctx)
+{
+    char *block=GetEnvironmentStringsA();
+    if (!block) return FALSE;
+    size_t count=0;
+    for (char *p=block;*p;p+=strlen(p)+1) if (*p!='=') ++count;
+    char **entries=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,(count+1)*sizeof(*entries));
+    if (!entries) {
+        FreeEnvironmentStringsA(block);
+        return FALSE;
+    }
+    count=0;
+    for (char *p=block;*p;p+=strlen(p)+1) if (*p!='=') entries[count++]=p;
+    MSVCRT__environ=entries;
+    environment=block;
+    return TRUE;
+}
+
 BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
 {
     if (reason==DLL_PROCESS_ATTACH) {
@@ -80,6 +104,8 @@ BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
         void *value=TlsGetValue(data_slot);
         if (value) HeapFree(GetProcessHeap(),0,value);
         if (reason==DLL_PROCESS_DETACH) {
+            if (environment) FreeEnvironmentStringsA(environment);
+            if (MSVCRT__environ) HeapFree(GetProcessHeap(),0,MSVCRT__environ);
             DeleteCriticalSection(&heap_lock);
             TlsFree(data_slot);
         }
@@ -88,6 +114,11 @@ BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
 }
 #define assert(expr) do { if (!(expr)) __builtin_trap(); } while (0)
 #include "wine-msvcrt32.inc"
+
+char *CDECL getenv(const char *name)
+{
+    return InitOnceExecuteOnce(&env_once,init_environ,NULL,NULL) ? getenv_helper(name) : NULL;
+}
 #include <stdarg.h>
 #define TRYLEVEL_END (-1)
 typedef void *PSCOPETABLE;

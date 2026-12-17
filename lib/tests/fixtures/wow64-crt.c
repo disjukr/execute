@@ -13,6 +13,13 @@ __declspec(dllimport) void __cdecl _initterm(init_fn *,init_fn *);
 __declspec(dllimport) _onexit_t __cdecl __dllonexit(_onexit_t,_onexit_t **,_onexit_t **);
 __declspec(dllimport) int _adjust_fdiv;
 
+__declspec(dllimport) float __cdecl floorf(float);
+__declspec(dllimport) float __cdecl powf(float,float);
+__declspec(dllimport) wchar_t * __cdecl wcstok_s(wchar_t *,const wchar_t *,wchar_t **);
+static int __cdecl compare_int(const void *a,const void *b)
+{
+    return *(const int *)a-*(const int *)b;
+}
 static int order;
 static void __cdecl first(void) { order=4; }
 static void __cdecl second(void) { order=order*10+2; }
@@ -85,6 +92,16 @@ void start(void)
     char *endptr;
     if (atof(" -5.125e+1")!=-51.25 || strtod("0.25;",&endptr)!=0.25 || *endptr!=';')
         ExitProcess(13);
+    int values[]={9,7,3,2,8,5,1,4,6,0},key=5;
+    qsort(values,10,sizeof(int),compare_int);
+    if (values[0] || values[9]!=9 || bsearch(&key,values,10,sizeof(int),compare_int)!=values+5) ExitProcess(17);
+    WCHAR *copy=_wcsdup(L"One,Two"),*next=NULL;
+    if (!copy || _wcsicmp(copy,L"one,two") || _wcsnicmp(copy,L"ONE",3) || _wcslwr(copy)!=copy ||
+        wcscmp(wcstok_s(copy,L",",&next),L"one") || wcscmp(wcstok_s(NULL,L",",&next),L"two"))
+        ExitProcess(18);
+    free(copy);
+    if (!getenv("SystemRoot") || !*getenv("SYSTEMROOT") || getenv("Missing_Env_0x42")) ExitProcess(19);
+    if (floorf(-1.25f)!=-2 || powf(2,3)!=8) ExitProcess(20);
     check_jump(0);
     check_jump(42);
     /* The old x87 arctangent reduction recursed between 5/12 and 7/17.

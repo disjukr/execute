@@ -59,14 +59,7 @@ int MSVCRT__fmode = _O_TEXT;
 int MSVCRT_app_type;
 
 /* ABI and error codes from Wine include/msvcrt/math.h and msvcrt/math.c. */
-struct _exception {
-    int type;
-    char *name;
-    double arg1, arg2, retval;
-};
-enum { _DOMAIN = 1, _SING, _OVERFLOW, _UNDERFLOW };
-typedef int (CDECL *MSVCRT_matherr_func)(struct _exception *);
-static MSVCRT_matherr_func MSVCRT_default_matherr_func;
+#include "ucrtbase-math.h"
 
 typedef int (CDECL *MSVCRT_new_handler_func)(size_t);
 static MSVCRT_new_handler_func MSVCRT_new_handler;
