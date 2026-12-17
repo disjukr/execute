@@ -270,6 +270,8 @@ static void check_position(HMODULE self)
     POINT origin={0};
     if (!h || !GetWindowRect(h,&r) || r.left!=18 || r.top!=21 || r.right!=248 || r.bottom!=211)
         ExitProcess(12);
+    if (GetCapture() || SetCapture(h) || GetCapture()!=h || !ReleaseCapture() || GetCapture())
+        ExitProcess(78);
     check_renderer(h);
     check_layout(h);
     HWND query=h;

@@ -3519,6 +3519,8 @@ BOOL WINAPI ShowWindowAsync(HWND hwnd,int command)
 #include "user32-display-enumeration.h"
 #include "user32-display-paths.h"
 #include "user32-menu-items.h"
+#endif
+
 static BOOL change_pointer_capture(HWND hwnd,HWND *previous)
 {
     unsigned result[4];
@@ -3556,7 +3558,6 @@ HWND WINAPI GetCapture(void)
         (HWND)(UINT_PTR)result[1] : NULL;
 }
 
-#endif
 static struct { LONG timeout; } caret={500}; /* Wine's initial blink period. */
 enum { UserThreadStateMessageTime, UserThreadStateExtraInfo };
 #define NtUserGetThreadState(state) ((state)==UserThreadStateExtraInfo ? message_value(&message_extra_tls) : (DWORD)message_value(&message_state_tls))
