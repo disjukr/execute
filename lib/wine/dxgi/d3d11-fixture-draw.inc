@@ -116,6 +116,14 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     struct vertex_binding streams[16];
     UINT stream_count=0;
 #ifdef EXECUTE_ATLAS_DRAW
+    /* ExecuteDxgiComposite supplies its own surface and clip. A renderer
+     * can emit indexed glyphs before any ordinary D3D viewport is bound. */
+    if (indexed && context->compositor_target) {
+        BOOL ok=draw_composition_indexed(context,count,first,base);
+        wined3d_mutex_unlock();
+        if (!ok) d3d_fixture_unsupported();
+        return;
+    }
     /* Bits 19..21 of the state word select a WebGPU topology. Keep zero
      * for triangle lists so existing draw packets retain their meaning. */
     UINT primitive=0;
@@ -145,12 +153,6 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     const UINT available=vertex && stride && offset<=vertex->desc.ByteWidth ?
         (vertex->desc.ByteWidth-offset)/stride : 0;
 #ifdef EXECUTE_ATLAS_DRAW
-    if (indexed && context->compositor_target) {
-        BOOL ok=draw_composition_indexed(context,count,first,base);
-        wined3d_mutex_unlock();
-        if (!ok) d3d_fixture_unsupported();
-        return;
-    }
     /* A downlevel shader may be created speculatively and never drawn.
      * Compile only bound stages, never interpret them as atlas shaders. */
     for (unsigned j=0;j<2;j++) {
