@@ -566,7 +566,10 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     w.canvas.focus({ preventScroll: true });
   }
   function activate(w: DesktopWindow) {
-    if (!w.element.isConnected || w.guestHidden() || w.dwmCloaked()) return;
+    if (!w.guestHidden()) activateVisible(w);
+  }
+  function activateVisible(w: DesktopWindow) {
+    if (!w.element.isConnected || w.element.inert || w.dwmCloaked()) return;
     if (w.element.hidden || w.taskbarMotion?.id === "minimize")
       moveWindowToTaskbar(w, false);
     focusClient(w);
@@ -834,7 +837,9 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       }
       if (e.kind === "surfaceShown" && win) {
         win.setGuestHidden(false);
-        activate(win);
+        // ShowWindow has made the frame visible. Solid still returns the
+        // previous visibility during this turn, leaving keys on the launcher.
+        activateVisible(win);
       }
       if (e.kind === "surfaceHidden" && win) {
         if (peeked === win) peek();
