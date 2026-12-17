@@ -12,12 +12,7 @@ struct agile_reference {
     UINT64 apartment;
 };
 
-static BOOL agile_same_guid(REFIID first,REFIID second)
-{
-    for (SIZE_T i=0;i<sizeof(*first);++i)
-        if (((const BYTE *)first)[i]!=((const BYTE *)second)[i]) return FALSE;
-    return TRUE;
-}
+#include "guid-equal.h"
 HRESULT WINAPI RoGetApartmentIdentifier(UINT64 *id);
 static HRESULT resolve_local_reference(struct agile_reference *reference,REFIID iid,void **out)
 {

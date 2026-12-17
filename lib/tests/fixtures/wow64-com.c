@@ -50,7 +50,19 @@ void start(void)
     APTTYPEQUALIFIER qualifier;
     if (CoInitialize(NULL)!=S_OK || CoInitializeEx(NULL,COINIT_APARTMENTTHREADED)!=S_FALSE ||
         CoInitializeEx(NULL,COINIT_MULTITHREADED)!=RPC_E_CHANGED_MODE) ExitProcess(1);
+    struct { ULONG_PTR value; DWORD guard; } token={0,42};
+    IUnknown *identity=NULL;
+    if (CoGetContextToken(&token.value)!=S_OK || !token.value || token.guard!=42 ||
+        CoGetObjectContext(&unknown,(void **)&identity)!=S_OK || (ULONG_PTR)identity!=token.value)
+        ExitProcess(21);
+    /* Invoke the borrowed object's vtable in PE32. */
+    IUnknown *again=NULL;
+    if (identity->lpVtbl->QueryInterface(identity,&unknown,(void **)&again)!=S_OK || again!=identity)
+        ExitProcess(22);
+    again->lpVtbl->Release(again);
     CoUninitialize();
+    if (CoGetContextToken(&token.value)!=S_OK || (ULONG_PTR)identity!=token.value) ExitProcess(23);
+    identity->lpVtbl->Release(identity);
     if (CoGetApartmentType(&type,&qualifier)!=S_OK || type!=APTTYPE_MAINSTA) ExitProcess(2);
     activation();
     GUID guid;
@@ -72,6 +84,7 @@ void start(void)
     if (!p || p[7]!=42) ExitProcess(5);
     CoTaskMemFree(p);
     CoUninitialize();
+    if (CoGetContextToken(&token.value)!=CO_E_NOTINITIALIZED || token.guard!=42) ExitProcess(24);
     if (CoInitializeEx(NULL,COINIT_MULTITHREADED)!=S_OK ||
         CoGetApartmentType(&type,&qualifier)!=S_OK || type!=APTTYPE_MTA) ExitProcess(6);
     CoUninitialize();

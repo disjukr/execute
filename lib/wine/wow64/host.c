@@ -272,22 +272,6 @@ S(SHGetFolderPathW) {
     HRESULT (WINAPI *get)(HWND,int,HANDLE,DWORD,WCHAR *)=(void *)native_export(L"shell32.dll","SHGetFolderPathW");
     return get ? get(H(0),a[1],LongToHandle(a[2]),a[3],P(4)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
 }
-static HRESULT initialize_com(void *reserved,DWORD flags)
-{
-    HRESULT (WINAPI *init)(void *,DWORD)=(void *)native_export(L"combase.dll","CoInitializeEx");
-    return init ? init(reserved,flags) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
-}
-S(CoInitialize) { return initialize_com(P(0),COINIT_APARTMENTTHREADED); }
-S(CoInitializeEx) { return initialize_com(P(0),a[1]); }
-S(CoUninitialize) {
-    void (WINAPI *uninit)(void)=(void *)native_export(L"combase.dll","CoUninitialize");
-    if (uninit) uninit();
-    return 0;
-}
-S(CoGetApartmentType) {
-    HRESULT (WINAPI *type)(APTTYPE *,APTTYPEQUALIFIER *)=(void *)native_export(L"combase.dll","CoGetApartmentType");
-    return type ? type(P(0),P(1)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
-}
 /* UUIDs are width independent. The RPC string slots in PE32 have
  * room for just one 32-bit pointer, including the RpcStringFree input. */
 static LONG uuid_create32(UINT *a,const char *name)
@@ -329,7 +313,6 @@ S(UuidFromStringW) { return uuid_parse32(a,"UuidFromStringW"); }
 S(RpcStringFreeA) { return rpc_free32(a,"RpcStringFreeA"); }
 S(RpcStringFreeW) { return rpc_free32(a,"RpcStringFreeW"); }
 S(CoCreateGuid) {
-#include "activation-host.h"
     HRESULT (WINAPI *create)(GUID *)=(void *)native_export(L"combase.dll","CoCreateGuid");
     return create ? create(P(0)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
 }
@@ -346,6 +329,7 @@ S(CoTaskMemFree) {
     if (release) release(P(0));
     return 0;
 }
+#include "activation-host.h"
 #include "security-host.h"
 /* REGHANDLE and the event descriptors keep their 64-bit widths in
  * PE32. The guest ETW provider registry has no active trace sessions

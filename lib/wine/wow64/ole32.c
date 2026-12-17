@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * Activation must stay in PE32. The native-width combase tracks apartments
- * and memory, but a factory or object returned here needs an i386 vtable. */
+ * In-process COM servers, apartments and callbacks share the PE32 ABI. */
 #define _OLE32_
 #define _OLEAUT32_
 #define INITGUID
@@ -10,6 +9,10 @@
 #include <objbase.h>
 #include <oleauto.h>
 #include <rpc.h>
+#include <roapi.h>
+#include <stdint.h>
+#include <limits.h>
+#include "../winrt/guid-equal.h"
 
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
@@ -47,6 +50,37 @@ static void release_class(struct registered_class *p)
     IUnknown_Release(p->object);
     HeapFree(GetProcessHeap(),0,p);
 }
+/* Keep COM apartments, callbacks, and the controlling IUnknown entirely
+ * in PE32, including the vtable borrowed by CoGetContextToken. */
+static void revoke_apartment_classes(DWORD apartment)
+{
+    struct registered_class *revoked=NULL;
+    EnterCriticalSection(&classes_lock);
+    struct registered_class **link=&classes;
+    while (*link) {
+        struct registered_class *p=*link;
+        if (p->apartment!=apartment) { link=&p->next; continue; }
+        *link=p->next;
+        p->next=revoked;
+        revoked=p;
+    }
+    LeaveCriticalSection(&classes_lock);
+    while (revoked) {
+        struct registered_class *next=revoked->next;
+        release_class(revoked);
+        revoked=next;
+    }
+}
+static void *string_alloc(SIZE_T len) { return HeapAlloc(GetProcessHeap(),0,len); }
+static void string_free(void *p) { HeapFree(GetProcessHeap(),0,p); }
+#include "wine-list.h"
+#include "../winrt/apartment-state.h"
+#include "../winrt/com-context.h"
+#include "../winrt/initialize-spy.h"
+#include "../winrt/apartment-api.h"
+HRESULT WINAPI CoInitialize(void *reserved) { return CoInitializeEx(reserved,COINIT_APARTMENTTHREADED); }
+#define TRACE(...) ((void)0)
+
 HRESULT WINAPI CoRegisterClassObject(REFCLSID id,IUnknown *object,DWORD context,DWORD flags,DWORD *cookie)
 {
     if (!id || !object || !cookie) return E_INVALIDARG;
