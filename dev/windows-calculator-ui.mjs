@@ -105,13 +105,17 @@ export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs, st
     const state = await navigation();
     return state?.selected && state.covered && state.settings && state.acrylic;
   }, 20000).finally(capture);
-  if (startup) return startup.mark("menu");
+  startup?.mark("menu");
+  // The menu pixels can arrive before the first GPU acrylic submission.
+  // Keep the visual timing independent of the separate GPU assertion.
+  if (process.env.EXECUTE_TEST_WEBGPU)
+    await poll("GPU acrylic submission", () => evaluate('window.framesGPU["Execute acrylic"] > 0'), 5000);
+  if (startup) return;
   if (path) {
     const screenshot = await call("Page.captureScreenshot", { format: "png" });
     await writeFile(path + ".menu.png", Buffer.from(screenshot.data, "base64"));
   }
   if (process.env.EXECUTE_TEST_WEBGPU === "loss") {
-    await poll("GPU acrylic submission", () => evaluate('window.framesGPU["Execute acrylic"] > 0'), 5000);
     await evaluate(`(() => {
       const canvas = document.querySelector(".execute-window[data-application-frame] canvas");
       const ctx = canvas.getContext("2d");
@@ -132,11 +136,13 @@ export async function checkCalculator({ call, evaluate, poll, guestTimeoutMs, st
     return state?.bars === 3 && !state.selected && (await frame())?.labels;
   }, 20000);
   console.log("Guest Calculator navigation passed");
-  const zero = view.ink;
   const span = ink => {
     const xs = ink.map(i => i % 320);
     return Math.max(...xs) - Math.min(...xs) + 1;
   };
+  // The inactive window can have dark pixels across the whole result line.
+  // Compare the C-key result to a zero sampled in the same active window.
+  const zero = await display("0", ink => span(ink) < 30);
   await click(43, 375); // 4
   await display("4", ink => span(ink) < 30 && !same(ink, zero));
   await click(121, 423); // 2
