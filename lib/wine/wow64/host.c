@@ -1168,6 +1168,33 @@ S(GetDIBColorTable) {return GetDIBColorTable(H(0),a[1],a[2],P(3));}
 S(SetDIBColorTable) {return SetDIBColorTable(H(0),a[1],a[2],P(3));}
 S(StretchBlt) {return StretchBlt(H(0),a[1],a[2],a[3],a[4],H(5),a[6],a[7],a[8],a[9],a[10]);}
 #include "thread-host.h"
+
+/* Wine's EnumSystemLocalesW callback has no LPARAM. Collect the thread's
+ * LCIDs before returning to PE32 so user code can enumerate recursively. */
+struct locale_list {
+    WCHAR (*names)[9];
+    DWORD count, capacity;
+};
+static struct thread32 *current_thread32(void)
+{
+    return *(struct thread32 **)((BYTE *)NtCurrentTeb()+0x1488);
+}
+static BOOL CALLBACK collect_locale(WCHAR *name)
+{
+    struct locale_list *list=current_thread32()->locales;
+    if (list->count<list->capacity)
+        for (unsigned i=0;i<9;i++) list->names[list->count][i]=name[i];
+    list->count++;
+    return TRUE;
+}
+S(GuestLocaleList) {
+    struct thread32 *thread=current_thread32();
+    struct locale_list list={P(1),0,a[2]};
+    thread->locales=&list;
+    BOOL ok=EnumSystemLocalesW(collect_locale,a[0]);
+    thread->locales=NULL;
+    return ok ? list.count : -1;
+}
 static const service win32[] = {[CREATE_WINDOW_SERVICE & 0xfff] = wow64_NtUserCreateWindowEx};
 static const service platform[] = {
 #include "private-services.inc"

@@ -15,6 +15,7 @@ struct thread32 {
         DWORD deallocation_stack;
         BYTE rest[0x1000-0xe10];
     } teb;
+    struct locale_list *locales;
 };
 _Static_assert(offsetof(struct thread32,teb.syscall)-offsetof(struct thread32,teb)==0xc0,
                "TEB32.WOW32Reserved");

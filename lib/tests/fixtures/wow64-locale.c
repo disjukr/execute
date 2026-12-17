@@ -26,8 +26,25 @@ static void messages(void)
                         ERROR_FILE_NOT_FOUND,0,buf,48,NULL)) ExitProcess(54);
 }
 
+static unsigned wide_count,ansi_count;
+static BOOL found_english,found_korean;
+static BOOL CALLBACK first_locale(char *id)
+{
+    if (++ansi_count!=1 || lstrlenA(id)!=8) ExitProcess(71);
+    return FALSE;
+}
+static BOOL CALLBACK check_locale(WCHAR *id)
+{
+    if (!wide_count++ && !EnumSystemLocalesA(first_locale,LCID_INSTALLED)) ExitProcess(72);
+    if (lstrlenW(id)!=8) ExitProcess(73);
+    if (!lstrcmpW(id,L"00000409")) found_english=TRUE;
+    if (!lstrcmpW(id,L"00000412")) found_korean=TRUE;
+    return TRUE;
+}
 void start(void)
 {
+    if (!EnumSystemLocalesW(check_locale,0) || !found_english || !found_korean || ansi_count!=1 ||
+        EnumSystemLocalesW(NULL,0) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(74);
     messages();
     WCHAR name[LOCALE_NAME_MAX_LENGTH], mapped[LOCALE_NAME_MAX_LENGTH];
     LCID lcid=GetUserDefaultLCID();
