@@ -886,9 +886,9 @@ WINE_IMPORT("RtlInitializeCriticalSectionEx") unsigned rtl_initialize_critical_s
 static unsigned initialize_guest_critical_section_ex(uint64_t target,unsigned spin,unsigned flags)
 {
     enum { amd64_cs_size = 40, no_debug_info = 0x01000000 };
-    /* This profile supports the actual no-debug Wine lock state only.
-     * Never synthesize legacy debug allocations or static/dynamic behavior. */
-    if (flags & ~no_debug_info) return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
+    /* RTL_CRITICAL_SECTION_ALL_FLAG_BITS reserves only the high byte.
+     * As on Windows, low bits must not leave the caller's lock uninitialized. */
+    if (flags & 0xff000000u & ~no_debug_info) return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
     if ((target & 7) || !guest_can_access(target,amd64_cs_size,READ|WRITE))
         return 0xc0000005; /* STATUS_ACCESS_VIOLATION */
     return rtl_initialize_critical_section_ex(target,spin,flags);

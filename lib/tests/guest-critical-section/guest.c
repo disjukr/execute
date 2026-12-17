@@ -88,10 +88,11 @@ unsigned start(void)
         GetProcAddress(module,(const char *)76)!=(FARPROC)InitializeCriticalSectionEx ||
         GetProcAddress(module,(const char *)77)!=(FARPROC)LeaveCriticalSection) return 170;
     const DWORD expected_spin=RtlGetCurrentPeb()->NumberOfProcessors>1 ? 0x20 : 0;
-    const DWORD flags[]={0,CRITICAL_SECTION_NO_DEBUG_INFO};
-    for (unsigned i=0;i<2;++i) {
+    const DWORD flags[]={0,CRITICAL_SECTION_NO_DEBUG_INFO,1,CRITICAL_SECTION_NO_DEBUG_INFO|0xffffff};
+    for (unsigned i=0;i<sizeof(flags)/sizeof(flags[0]);++i) {
         /* This temporary lock returns to idle and owns no external resource. */
         CRITICAL_SECTION local;
+        for (SIZE_T j=0;j<sizeof(local);++j) ((volatile BYTE *)&local)[j]=0x6a;
         SetLastError(0x1409);
         if (!InitializeCriticalSectionEx(&local,0x80000020u,flags[i]) ||
             !unlocked(&local) || local.SpinCount!=expected_spin || local.LockSemaphore ||
