@@ -10,6 +10,19 @@ void start(void)
     if (LoadLibraryW(L"C:\\Windows\\SYSTEM32\\wow64-probe.dll") || GetLastError()!=ERROR_MOD_NOT_FOUND)
         ExitProcess(4);
     switch (*GetCommandLineA()) {
+        case 's': {
+            HMODULE lib=LoadLibraryW(L"api-ms-win-core-synch-l1-2-0.dll");
+            if (lib!=GetModuleHandleW(L"kernel32.dll") || !GetProcAddress(lib,"Sleep")) ExitProcess(5);
+            FreeLibrary(lib);
+            ExitProcess(42);
+        }
+        case 'a': {
+            HMODULE lib=LoadLibraryA("api-ms-win-core-winrt-error-l1-1-0");
+            if (!lib) ExitProcess(6);
+            if (lib==GetModuleHandleA("schema-importer.dll")) ExitProcess(43);
+            if (lib==GetModuleHandleA("schema-default.dll")) ExitProcess(42);
+            ExitProcess(7);
+        }
         case 'd': Direct3DCreate9(32); break;
         case 'o': SysAllocString(L""); break;
         case 'k': GetLargePageMinimum(); break;
