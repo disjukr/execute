@@ -2,6 +2,9 @@
 /* Operate on the application's 24-byte i386 CRITICAL_SECTION. The native
  * layout has wider handles and must never be written to the same storage. */
 _Static_assert(sizeof(CRITICAL_SECTION)==24,"CRITICAL_SECTION32");
+_Static_assert(sizeof(SRWLOCK)==4,"SRWLOCK32");
+void WINAPI PortInitializeSRWLock(SRWLOCK *lock) { lock->Ptr=NULL; }
+
 LONG WINAPI PortInterlockedIncrement(volatile LONG *v) { return InterlockedIncrement(v); }
 LONG WINAPI PortInterlockedDecrement(volatile LONG *v) { return InterlockedDecrement(v); }
 LONG WINAPI PortInterlockedExchange(volatile LONG *v,LONG n) { return InterlockedExchange(v,n); }

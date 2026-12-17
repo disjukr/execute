@@ -26,5 +26,20 @@ void start(void)
         DeleteCriticalSection(&state.cs);
         if (state.sentinel!=42) ExitProcess(7);
     }
+    struct { SRWLOCK lock; DWORD sentinel; } srw;
+    srw.sentinel=0xfebadeaf;
+    srw.lock.Ptr=(void *)1;
+    InitializeSRWLock(&srw.lock);
+    if (srw.lock.Ptr || srw.sentinel!=0xfebadeaf) ExitProcess(8);
+    AcquireSRWLockShared(&srw.lock);
+    if (!TryAcquireSRWLockShared(&srw.lock) || TryAcquireSRWLockExclusive(&srw.lock)) ExitProcess(9);
+    ReleaseSRWLockShared(&srw.lock);
+    ReleaseSRWLockShared(&srw.lock);
+    AcquireSRWLockExclusive(&srw.lock);
+    if (TryAcquireSRWLockShared(&srw.lock)) ExitProcess(10);
+    ReleaseSRWLockExclusive(&srw.lock);
+    if (!TryAcquireSRWLockExclusive(&srw.lock)) ExitProcess(11);
+    ReleaseSRWLockExclusive(&srw.lock);
+    if (srw.sentinel!=0xfebadeaf) ExitProcess(12);
     ExitProcess(42);
 }

@@ -576,6 +576,16 @@ __declspec(dllimport) NTSTATUS WINAPI RtlWaitOnAddress(const void *,const void *
 __declspec(dllimport) void WINAPI RtlWakeAddressSingle(void *);
 S(GuestModule) { return Wow64Module(a[0],a[1],a[2],a[3]); }
 S(GuestRaiseStatus) { RaiseException(a[0],EXCEPTION_NONCONTINUABLE,0,NULL); return 0; }
+/* Wine's shared/exclusive operations use the same four-byte srw_lock
+ * state on both architectures. Initialization writes a pointer, so it
+ * must run in the PE32 front end. */
+S(AcquireSRWLockExclusive) { AcquireSRWLockExclusive(P(0)); return 0; }
+S(ReleaseSRWLockExclusive) { ReleaseSRWLockExclusive(P(0)); return 0; }
+S(TryAcquireSRWLockExclusive) { return TryAcquireSRWLockExclusive(P(0)); }
+S(AcquireSRWLockShared) { AcquireSRWLockShared(P(0)); return 0; }
+S(ReleaseSRWLockShared) { ReleaseSRWLockShared(P(0)); return 0; }
+S(TryAcquireSRWLockShared) { return TryAcquireSRWLockShared(P(0)); }
+
 S(GuestCriticalWait) {
     static const LONG zero;
     LONG *lock=P(0);
