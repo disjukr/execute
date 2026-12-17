@@ -717,6 +717,31 @@ S(CreateEventA) {
     return HandleToLong(CreateEventA(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));
 }
 S(CreateEventW) {
+S(CreateMutexExA) {
+    struct attributes32 sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    return HandleToLong(CreateMutexExA(a[0] ? &sa.attributes : NULL,P(1),a[2],a[3]));
+}
+S(CreateMutexExW) {
+    struct attributes32 sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    return HandleToLong(CreateMutexExW(a[0] ? &sa.attributes : NULL,P(1),a[2],a[3]));
+}
+S(CreateEventExA) {
+    struct attributes32 sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    return HandleToLong(CreateEventExA(a[0] ? &sa.attributes : NULL,P(1),a[2],a[3]));
+}
+S(CreateEventExW) {
+    struct attributes32 sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    return HandleToLong(CreateEventExW(a[0] ? &sa.attributes : NULL,P(1),a[2],a[3]));
+}
+S(CreateSemaphoreExW) {
+    struct attributes32 sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    return HandleToLong(CreateSemaphoreExW(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3),a[4],a[5]));
+}
     struct attributes32 sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
     return HandleToLong(CreateEventW(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));

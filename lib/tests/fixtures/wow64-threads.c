@@ -141,6 +141,23 @@ static void CALLBACK on_timer(PTP_CALLBACK_INSTANCE instance,void *ready,PTP_TIM
     SetEvent(ready);
 }
 
+static void check_objects(void)
+{
+    struct { SECURITY_ATTRIBUTES sa; DWORD guard; } attrs={{sizeof(SECURITY_ATTRIBUTES),NULL,FALSE},42};
+    HANDLE m=CreateMutexExW(&attrs.sa,NULL,CREATE_MUTEX_INITIAL_OWNER,MUTEX_ALL_ACCESS);
+    HANDLE gate=CreateEventExA(NULL,NULL,CREATE_EVENT_INITIAL_SET,EVENT_ALL_ACCESS);
+    HANDLE sem=CreateSemaphoreExW(&attrs.sa,1,2,NULL,0,SEMAPHORE_ALL_ACCESS);
+    if (!m) ExitProcess(187);
+    if (!gate) ExitProcess(188);
+    if (!sem) ExitProcess(189);
+    if (attrs.guard!=42 || !ReleaseMutex(m)) ExitProcess(190);
+    if (WaitForSingleObject(gate,0)!=WAIT_OBJECT_0 || WaitForSingleObject(gate,0)!=WAIT_TIMEOUT)
+        ExitProcess(191);
+    if (WaitForSingleObject(sem,0)!=WAIT_OBJECT_0 || WaitForSingleObject(sem,0)!=WAIT_TIMEOUT ||
+        !ReleaseSemaphore(sem,1,NULL)) ExitProcess(192);
+    if (!CloseHandle(sem) || !CloseHandle(m) || !CloseHandle(gate)) ExitProcess(193);
+}
+
 static void check_pool(void)
 {
     HANDLE ready=CreateEventW(NULL,FALSE,FALSE,NULL);
@@ -233,6 +250,7 @@ void start(void)
             ExitProcess(21);
     }
     if (static_data()[2]!=41 || tls_attach!=5 || tls_detach!=4) ExitProcess(26);
+    check_objects();
     check_pool();
     ExitProcess(42);
 }
