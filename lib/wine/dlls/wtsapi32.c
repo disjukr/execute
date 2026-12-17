@@ -131,3 +131,33 @@ BOOL WINAPI WTSEnumerateProcessesA(HANDLE server,DWORD reserved,DWORD version,WT
     DWORD level=0;
     return WTSEnumerateProcessesExA(server,&level,WTS_ANY_SESSION,(char **)info,count);
 }
+
+/* The local desktop stays connected. Keep notification registrations on
+ * the target window, so they expire automatically when it is destroyed. */
+static const WCHAR session_property[]=L"Execute.WTS.SessionNotification";
+
+BOOL WINAPI WTSRegisterSessionNotificationEx(HANDLE server,HWND hwnd,DWORD flags)
+{
+    if (server!=WTS_CURRENT_SERVER_HANDLE || flags>NOTIFY_FOR_ALL_SESSIONS) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!IsWindow(hwnd)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
+    return SetPropW(hwnd,session_property,ULongToHandle(1+flags));
+}
+BOOL WINAPI WTSRegisterSessionNotification(HWND hwnd,DWORD flags)
+{
+    return WTSRegisterSessionNotificationEx(WTS_CURRENT_SERVER_HANDLE,hwnd,flags);
+}
+BOOL WINAPI WTSUnRegisterSessionNotificationEx(HANDLE server,HWND hwnd)
+{
+    if (server!=WTS_CURRENT_SERVER_HANDLE) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (!IsWindow(hwnd)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
+    if (RemovePropW(hwnd,session_property)) return TRUE;
+    SetLastError(ERROR_NOT_FOUND);
+    return FALSE;
+}
+BOOL WINAPI WTSUnRegisterSessionNotification(HWND hwnd)
+{
+    return WTSUnRegisterSessionNotificationEx(WTS_CURRENT_SERVER_HANDLE,hwnd);
+}

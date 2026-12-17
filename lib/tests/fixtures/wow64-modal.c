@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <wtsapi32.h>
 
 static LPARAM moved,sized;
 static UINT activation;
@@ -139,6 +140,11 @@ static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
             UnregisterPowerSettingNotification(power) || !UnregisterSuspendResumeNotification(resume) ||
             RegisterPowerSettingNotification(hwnd,NULL,0) || GetLastError()!=ERROR_INVALID_PARAMETER)
             ExitProcess(38);
+        if (WTSRegisterSessionNotification(hwnd,2) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+            !WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION) ||
+            !WTSUnRegisterSessionNotification(hwnd) || WTSUnRegisterSessionNotification(hwnd) ||
+            !WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_ALL_SESSIONS))
+            ExitProcess(39);
         HWND control=GetDlgItem(hwnd,20);
         WCHAR value[16];
         if (!control || !IsWindow(hwnd) || !SetDlgItemTextW(hwnd,20,L"Line one\r\nTwo") ||

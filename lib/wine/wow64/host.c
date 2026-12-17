@@ -210,6 +210,22 @@ static BOOL query_session32(UINT *a,const char *name)
 }
 S(WTSQuerySessionInformationA) { return query_session32(a,"WTSQuerySessionInformationA"); }
 S(WTSQuerySessionInformationW) { return query_session32(a,"WTSQuerySessionInformationW"); }
+static BOOL register_session32(HANDLE server,HWND hwnd,DWORD flags)
+{
+    BOOL (WINAPI *reg)(HANDLE,HWND,DWORD)=(void *)native_export(L"wtsapi32.dll","WTSRegisterSessionNotificationEx");
+    if (!reg) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
+    return reg(server,hwnd,flags);
+}
+static BOOL unregister_session32(HANDLE server,HWND hwnd)
+{
+    BOOL (WINAPI *unreg)(HANDLE,HWND)=(void *)native_export(L"wtsapi32.dll","WTSUnRegisterSessionNotificationEx");
+    if (!unreg) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
+    return unreg(server,hwnd);
+}
+S(WTSRegisterSessionNotification) { return register_session32(NULL,H(0),a[1]); }
+S(WTSRegisterSessionNotificationEx) { return register_session32(H(0),H(1),a[2]); }
+S(WTSUnRegisterSessionNotification) { return unregister_session32(NULL,H(0)); }
+S(WTSUnRegisterSessionNotificationEx) { return unregister_session32(H(0),H(1)); }
 S(WTSFreeMemory) {
     void (WINAPI *release)(void *)=(void *)native_export(L"wtsapi32.dll","WTSFreeMemory");
     if (release) release(P(0));

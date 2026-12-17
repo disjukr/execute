@@ -9,3 +9,7 @@ WTSQuerySessionInformationA
 WTSFreeMemory
 WTSFreeMemoryExW
 WTSFreeMemoryExA
+WTSRegisterSessionNotification
+WTSRegisterSessionNotificationEx
+WTSUnRegisterSessionNotification
+WTSUnRegisterSessionNotificationEx
