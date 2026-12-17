@@ -41,10 +41,52 @@ static BOOL CALLBACK check_locale(WCHAR *id)
     if (!lstrcmpW(id,L"00000412")) found_korean=TRUE;
     return TRUE;
 }
+static unsigned nls_count;
+static BOOL CALLBACK calendar(WCHAR *name,CALID id)
+{
+    if (!name || !*name || id!=CAL_GREGORIAN) ExitProcess(75);
+    nls_count++;
+    return FALSE;
+}
+static BOOL CALLBACK calendar_ex(WCHAR *name,CALID id,WCHAR *reserved,LPARAM param)
+{
+    if (param!=-7 || reserved) ExitProcess(76);
+    return calendar(name,id);
+}
+static BOOL CALLBACK time_format(WCHAR *text)
+{
+    if (!text || !*text) ExitProcess(77);
+    nls_count++;
+    return FALSE;
+}
+static BOOL CALLBACK time_format_ex(WCHAR *text,LPARAM param)
+{
+    if (param!=42) ExitProcess(78);
+    return time_format(text);
+}
+static BOOL CALLBACK locale_ex(WCHAR *name,DWORD flags,LPARAM param)
+{
+    if (!(flags&LOCALE_SPECIFICDATA) || !name || param!=123) ExitProcess(79);
+    if (!*name) return TRUE; /* invariant locale */
+    nls_count++;
+    return FALSE;
+}
+static void calendar_formats(void)
+{
+    DWORD id=0;
+    if (!EnumCalendarInfoExW(calendar,0x409,CAL_GREGORIAN,CAL_SCALNAME) ||
+        !EnumCalendarInfoExEx(calendar_ex,L"en-US",CAL_GREGORIAN,NULL,CAL_SCALNAME,-7) ||
+        !EnumTimeFormatsW(time_format,0x409,0) || !EnumTimeFormatsEx(time_format_ex,L"en-US",TIME_NOSECONDS,42) ||
+        !EnumSystemLocalesEx(locale_ex,LOCALE_SPECIFICDATA,123,NULL) || nls_count!=5) ExitProcess(80);
+    if (!GetCalendarInfoEx(L"en-US",CAL_GREGORIAN,NULL,CAL_ICALINTVALUE|CAL_RETURN_NUMBER,NULL,0,&id) ||
+        id!=CAL_GREGORIAN || EnumCalendarInfoExW(NULL,0x409,1,0) ||
+        GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(81);
+}
 void start(void)
 {
     if (!EnumSystemLocalesW(check_locale,0) || !found_english || !found_korean || ansi_count!=1 ||
         EnumSystemLocalesW(NULL,0) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(74);
+    calendar_formats();
     messages();
     WCHAR name[LOCALE_NAME_MAX_LENGTH], mapped[LOCALE_NAME_MAX_LENGTH];
     LCID lcid=GetUserDefaultLCID();

@@ -7,36 +7,7 @@
 
 /* Process-local KERNEL32 front end. PEB32 and TEB32 are installed by wow64host. */
 static HMODULE main_image(void) { return *(HMODULE *)(__readfsdword(0x30)+8); }
-DWORD WINAPI GuestLocaleList(DWORD,WCHAR (*)[9],DWORD);
-static BOOL enum_locales(LOCALE_ENUMPROCW wide,LOCALE_ENUMPROCA ansi,DWORD flags)
-{
-    if (!wide && !ansi) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
-    DWORD count=GuestLocaleList(flags,NULL,0);
-    if (count==MAXDWORD) return FALSE;
-    if (!count) return TRUE;
-    WCHAR (*names)[9]=HeapAlloc(GetProcessHeap(),0,count*sizeof(*names));
-    if (!names) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
-    DWORD n=GuestLocaleList(flags,names,count);
-    for (DWORD i=0;i<n && n<=count;i++) {
-        if (wide) {
-            if (!wide(names[i])) break;
-        } else {
-            char text[9];
-            for (int j=0;j<9;j++) text[j]=(char)names[i][j];
-            if (!ansi(text)) break;
-        }
-    }
-    HeapFree(GetProcessHeap(),0,names);
-    return n<=count;
-}
-BOOL WINAPI PortEnumSystemLocalesW(LOCALE_ENUMPROCW callback,DWORD flags)
-{
-    return enum_locales(callback,NULL,flags);
-}
-BOOL WINAPI PortEnumSystemLocalesA(LOCALE_ENUMPROCA callback,DWORD flags)
-{
-    return enum_locales(NULL,callback,flags);
-}
+#include "locale-enumeration.h"
 
 static char *command;
 char * WINAPI PortGetCommandLineA(void)
