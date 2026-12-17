@@ -927,3 +927,7 @@ SetDllDirectoryW @993
 VerifyVersionInfoA @994
 CreateWaitableTimerExA @995
 CreateWaitableTimerA @996
+GetFileVersionInfoSizeExA=version.GetFileVersionInfoSizeExA @997
+GetFileVersionInfoExA=version.GetFileVersionInfoExA @998
+GetFileVersionInfoSizeA=version.GetFileVersionInfoSizeA @999
+GetFileVersionInfoA=version.GetFileVersionInfoA @1000

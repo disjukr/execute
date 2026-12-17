@@ -50,6 +50,10 @@ static void check_file_version(void)
     DWORD (WINAPI *size)(LPCWSTR,DWORD *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoSizeW");
     BOOL (WINAPI *read_ex)(DWORD,LPCWSTR,DWORD,DWORD,void *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoExW");
     BOOL (WINAPI *read)(LPCWSTR,DWORD,DWORD,void *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoW");
+    DWORD (WINAPI *size_a)(LPCSTR,DWORD *)=(void *)GetProcAddress(version,"GetFileVersionInfoSizeA");
+    BOOL (WINAPI *read_a)(LPCSTR,DWORD,DWORD,void *)=(void *)GetProcAddress(version,"GetFileVersionInfoA");
+    DWORD (WINAPI *size_ex_a)(DWORD,LPCSTR,DWORD *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoSizeExA");
+    BOOL (WINAPI *read_ex_a)(DWORD,LPCSTR,DWORD,DWORD,void *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoExA");
     BOOL (WINAPI *query)(const void *,LPCWSTR,void **,UINT *)=(void *)GetProcAddress(version,"VerQueryValueW");
     BOOL (WINAPI *by_handle)(DWORD,HANDLE,void **,DWORD *)=(void *)GetProcAddress(kernel,"GetFileVersionInfoByHandle");
     DWORD legacy=123;
@@ -61,6 +65,13 @@ static void check_file_version(void)
     void *buffer=HeapAlloc(GetProcessHeap(),0,length);
     VS_FIXEDFILEINFO *info=NULL;
     UINT info_size=0;
+    if (!size_a || !read_a || !size_ex_a || !read_ex_a || !buffer ||
+        size_a("family.exe",NULL)!=length || size_ex_a(FILE_VER_GET_LOCALISED,"family.exe",&legacy)!=length ||
+        !read_a("family.exe",0,length,buffer) ||
+        !query(buffer,L"\\",(void **)&info,&info_size) || info->dwFileVersionMS!=MAKELONG(11,7) ||
+        !read_ex_a(FILE_VER_GET_NEUTRAL,"family.exe",0,length,buffer) ||
+        !query(buffer,L"\\",(void **)&info,&info_size) || info->dwFileVersionLS!=MAKELONG(17,13))
+        ExitProcess(29);
     if (!buffer || !read(L"padded.exe",0,length,buffer) ||
         !query(buffer,L"\\",(void **)&info,&info_size) || info_size!=sizeof(*info) ||
         info->dwSignature!=VS_FFI_SIGNATURE || info->dwFileVersionMS!=MAKELONG(11,7) ||

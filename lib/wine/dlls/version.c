@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <winver.h>
+#include <winternl.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -47,3 +48,4 @@ static BOOL version_root_valid(const void *data)
 
 #include "wine-version-query.inc"
 #include "version-file.h"
+#include "wine-version-ansi.inc"
