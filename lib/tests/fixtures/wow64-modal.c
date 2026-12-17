@@ -13,6 +13,13 @@ static LRESULT CALLBACK position_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 
+static WNDPROC previous;
+static LRESULT CALLBACK subclass(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if (msg==WM_APP+9) return GetWindowLongW(hwnd,GWL_USERDATA);
+    return CallWindowProcW(previous,hwnd,msg,wp,lp);
+}
+
 static UINT_PTR fired;
 static void CALLBACK timer_proc(HWND hwnd,UINT msg,UINT_PTR id,DWORD time)
 {
@@ -60,6 +67,16 @@ static void check_position(HMODULE self)
         GetClassNameA(h,name,sizeof(name))!=14 || name[13]!='t' || name[14] ||
         GetClassNameW(h,wide,6)!=5 || wide[4]!='t' || wide[5] ||
         GetWindowLongA(h,GWL_WNDPROC)!=(LONG)position_proc || IsWindowVisible(h)) ExitProcess(31);
+    SetLastError(0);
+    if (SetWindowLongA(h,GWL_USERDATA,(LONG)0xfedcba98) || GetLastError() ||
+        GetWindowLongA(h,GWL_USERDATA)!=(LONG)0xfedcba98) ExitProcess(33);
+    previous=(WNDPROC)SetWindowLongW(h,GWL_WNDPROC,(LONG)subclass);
+    if (previous!=position_proc || GetWindowLongW(h,GWL_WNDPROC)!=(LONG)subclass ||
+        GetClassLongW(h,GCL_WNDPROC)!=(DWORD)position_proc ||
+        SendMessageW(h,WM_APP+9,0,0)!=(LONG)0xfedcba98) ExitProcess(34);
+    if (SetWindowLongW(h,GWL_WNDPROC,1) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        SetWindowLongW(h,GWL_WNDPROC,(LONG)previous)!=(LONG)subclass ||
+        SetWindowLongW(h,GWL_USERDATA,0)!=(LONG)0xfedcba98) ExitProcess(35);
     UINT flags=SWP_NOACTIVATE|SWP_NOZORDER|SWP_FRAMECHANGED;
     SetWindowLongW(h,GWL_STYLE,WS_POPUP);
     if (!SetWindowPos(h,NULL,-7,6,301,205,flags) ||

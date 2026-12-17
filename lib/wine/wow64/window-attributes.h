@@ -1,9 +1,11 @@
 /* PE32 window operations use the same server window and queue as the
  * AMD64 version. Enter callbacks on the caller's i386 stack. */
+ULONG_PTR WindowStyleLong(HWND,INT,ULONG_PTR,UINT);
 LONG WINAPI GetWindowLongW(HWND hwnd,int index)
 {
     unsigned v[4];
     if (index==GWL_WNDPROC) return (LONG)window_procedure(hwnd);
+    if (index==GWL_USERDATA) return WindowStyleLong(hwnd,index,0,WINDOW_LONG_READ);
     if (!GuiRequest(hwnd,GUI_READ_WINDOW_STYLE,index,v)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return 0; }
     if (v[0]) SetLastError(v[0]);
     return v[1];
@@ -23,6 +25,8 @@ DWORD WINAPI GetClassLongA(HWND hwnd,int index)
 }
 LONG WINAPI SetWindowLongW(HWND hwnd,int index,LONG value)
 {
+    if (index==GWL_WNDPROC || index==GWL_USERDATA)
+        return WindowStyleLong(hwnd,index,value,index==GWL_WNDPROC ? WINDOW_LONG_SWAP_PROC_W : WINDOW_LONG_WRITE);
     if (index!=GWL_STYLE && index!=GWL_EXSTYLE) { SetLastError(ERROR_INVALID_INDEX); return 0; }
     unsigned v[4];
     UINT op=index==GWL_STYLE ? GUI_PREPARE_WINDOW_STYLE : GUI_PREPARE_WINDOW_EXSTYLE;
@@ -36,6 +40,10 @@ LONG WINAPI SetWindowLongW(HWND hwnd,int index,LONG value)
     style=(STYLESTRUCT){v[1],v[2]};
     SendMessageW(hwnd,WM_STYLECHANGED,index,(LPARAM)&style);
     return v[1];
+}
+LONG WINAPI SetWindowLongA(HWND hwnd,int index,LONG value)
+{
+    return SetWindowLongW(hwnd,index,value);
 }
 BOOL WINAPI ClientToScreen(HWND hwnd,POINT *p)
 {

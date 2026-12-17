@@ -910,6 +910,8 @@ S(GuestKeyboardType) {
     return type ? type(a[0]) : 0;
 }
 ULONG_PTR WindowQuery(HWND,UINT,ULONG_PTR);
+ULONG_PTR WindowStyleLong(HWND,INT,ULONG_PTR,UINT);
+S(WindowStyleLong) { return WindowStyleLong(H(0),a[1],a[2],a[3]); }
 int GetUserClassName(HWND,WCHAR *,int);
 __declspec(dllimport) NTSTATUS WINAPI RtlUnicodeToMultiByteN(char *,ULONG,ULONG *,const WCHAR *,ULONG);
 S(WindowQuery) { return WindowQuery(H(0),a[1],a[2]); }
