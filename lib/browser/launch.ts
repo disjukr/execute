@@ -149,6 +149,18 @@ export async function runExecutable(
   const base = new URL(assetsURL, document.baseURI);
   if (!base.pathname.endsWith("/")) base.pathname += "/";
   signal.throwIfAborted();
+  // Both architectures use the same two modules. Overlap their downloads
+  // and compilation with the executable read, including a remote provider.
+  async function compileRuntime(name: string) {
+    const response = await fetchAsset(name);
+    return response.headers.get("content-type")?.toLowerCase() === "application/wasm"
+      ? WebAssembly.compileStreaming(response)
+      : WebAssembly.compile(await response.arrayBuffer());
+  }
+  const runtime = Promise.all([compileRuntime("process.wasm"), compileRuntime("process-server.wasm")]);
+  // The file read or PE validation may fail before we join the downloads.
+  // Keep the original promise so an asset error still rejects a valid launch.
+  void runtime.catch(() => {});
   const image = await readImage(fileSystem, path);
   signal.throwIfAborted();
   if (!image) throw Error("Executable not found: " + path);
@@ -238,11 +250,11 @@ export async function runExecutable(
     bytes.set(new Uint8Array(source));
     return [name, bytes] as const;
   }
-  // Compile the process and fetch unrelated DLLs during adapter selection.
+  // Fetch unrelated DLLs during adapter selection.
   const graphics = selectGraphics();
   const graphicsLibraries = new Set(["dxgi.dll", "dcomp.dll", "dwrite.dll"]);
-  const [module, common, selected, d3d11] = await Promise.all([
-    fetchAsset("process.wasm").then((response) => WebAssembly.compileStreaming(response)),
+  const [[module, serverModule], common, selected, d3d11] = await Promise.all([
+    runtime,
     Promise.all(libraries.filter(name => !graphicsLibraries.has(name)).map(name => loadLibrary(name))),
     graphics.then(device => {
       signal.throwIfAborted();
@@ -274,6 +286,7 @@ export async function runExecutable(
     onOutput,
     {
       display,
+      serverModule,
       runtimeD3D9: true,
       d3d9FrameBudgetMs: d3d9FrameBudgetMs ?? (x86 ? "auto" : undefined),
       d3d11,
