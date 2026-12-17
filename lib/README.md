@@ -119,9 +119,9 @@ Cross-Origin-Embedder-Policy: require-corp
 
 `ExecuteDesktop` accepts an optional `network: ExecuteNetwork` prop for both 32-bit and 64-bit guest Winsock. Passing the adapter lets guest programs resolve host names, dial TCP peers and exchange UDP datagrams from the adapter's network, including reachable private and loopback addresses. Only enable it for programs you trust. With no adapter, local guest IPv4 sockets still work and no host network requests are made.
 
-`getaddrinfo` and `gethostbyname` use the supplied resolver. Guest listeners stay process-local. Outbound connections use ephemeral host ports, so the port returned by `getsockname` is local to the guest. The transport supports blocking and nonblocking calls, `select`, and synchronous scatter/gather I/O. Overlapped socket I/O, inbound host listeners, and WinINet requests are outside this adapter.
+`getaddrinfo` and `gethostbyname` use the supplied resolver. Guest listeners stay process-local. Outbound connections use ephemeral host ports, so the port returned by `getsockname` is local to the guest. The transport supports blocking and nonblocking calls, `select`, and synchronous scatter/gather I/O. TLS and certificate verification remain the responsibility of the guest. The adapter does not provide overlapped socket I/O, host listeners or WinINet requests.
 
-Numeric IPv6 addresses may include a backend-supported zone suffix (for example, `fe80::1%3`). A TCP connection exposes readable and writable byte streams. Closing the writer sends FIN but does not stop the reader; reader EOF does not close the writer. Closing the connection or aborting its signal closes both. UDP preserves datagram boundaries and returns the sender's address on receive. UDP backends can expose `maxPayload` in bytes and must reject oversize sends; successful sends do not confirm delivery. No listening, privileged binding, or Unix-domain sockets are part of this interface.
+Numeric IPv6 addresses may include a backend-supported zone suffix (for example, `fe80::1%3`). A TCP connection exposes readable and writable byte streams. Closing the writer sends FIN and leaves the reader open. Reader EOF leaves the writer open. Closing the connection or aborting its signal closes both. UDP preserves datagram boundaries and returns the sender's address on receive. UDP backends can expose `maxPayload` in bytes and must reject oversize sends. Successful sends do not confirm delivery. No listening, privileged binding, or Unix-domain sockets are part of this interface.
 
 ## Registry provider
 
@@ -169,6 +169,18 @@ on demand. The driver supports a subset of
 Vulkan and presents Win32 swap chains to the owning process's windows.
 Interactive file selection requires a workspace picker.
 
+On AMD64, the Direct3D 11 runtime translates supported DXBC shaders to WGSL
+and submits them to WebGPU. It handles indexed triangle draws, dynamic vertex
+and index data, multiple texture and sampler bindings, mipmaps, blending,
+depth and stencil tests. A separate render thread can present to a window in
+the same process. This is partial Direct3D coverage. Applications that require
+unsupported formats, shader instructions or resource types may fail to render.
+
+DirectSound uses Web Audio for PCM playback. Live writes to a looping buffer
+are copied into a shared ring and mixed by an AudioWorklet. Serve the runtime
+JavaScript files with a JavaScript MIME type, including `pcm-loop.js`. When
+the browser disallows worklets, Execute falls back to buffer sources.
+
 When a PE32 program imports both the bundled D3D9 device and a matching
 Microsoft D3DX9 redistributable (SDK versions 24 through 31), Execute can
 decode full DXT1, DXT3 and DXT5 surfaces into BGRA using Wine's block decoder
@@ -180,10 +192,10 @@ List the SDK DLL in `dllSearch.filesystemFirst` to use it for every call.
 In `ExecuteDesktop`, the embedded desktop defines the guest monitor. The
 work area excludes the taskbar. Resizing the desktop updates the monitor
 metrics and sends `WM_DISPLAYCHANGE` to guest windows. A window receives
-`WM_SIZE` when its client area changes. A fullscreen D3D9 device covers the
-desktop and hides the taskbar. If the application keeps its current back
-buffer, Execute scales the image to fit, preserves its aspect ratio and
-maps pointer coordinates back to the guest pixels.
+`WM_SIZE` when its client area changes. Fullscreen D3D9 devices and monitor-sized,
+borderless DXGI popups cover the desktop and hide the taskbar. If the
+application keeps its current back buffer, Execute scales the image to fit,
+preserves its aspect ratio and maps pointer coordinates back to guest pixels.
 
 PE32 D3D9 applications start in real time. To keep slow simulations from
 spending each new frame catching up, Execute applies a 94 ms frame budget
@@ -364,6 +376,7 @@ hold alternative providers selected by the runtime.
 | `amd64-imports.js`, `wow64-imports.js`, `api-set-schema.js`, `pe.js` | Resolve DLL imports, API sets and PE architecture. | `wine/spec.js`, `wine/wow64`, `browser` |
 | `shell-watch-broker.js` | Forward directory changes from the supplied file system. | `browser/shell-watch-broker.ts` |
 | `gdiplus-text.js` | Measure and draw text for GDI+. | `browser/gdiplus-text.js` |
+| `pcm-loop.js` | Play live DirectSound buffer updates on the browser audio thread. | `browser/pcm-loop.js` |
 | `d3d9-broker.js`, `d3d11/dxbc-worker.js`, `d3d11/sm4.js`, `vulkan.js` | Process draw commands and translate shaders for browser graphics APIs. | `browser/graphics`, `wine/dxgi`, `wine/vulkan` |
 | `webaudio-tinysynth.min.js` | Render MIDI in Web Audio. Copied from the webaudio-tinysynth dependency in pnpm-lock.yaml. | `build.js` |
 | `directwrite/FTL.TXT` | FreeType license for the font provider. | `wine/dlls/dwrite` |
