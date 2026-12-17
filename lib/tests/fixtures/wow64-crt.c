@@ -85,6 +85,9 @@ void start(void)
     init_fn list[]={first,NULL,second};
     _initterm(list,list+3);
     if (_adjust_fdiv || order!=42) ExitProcess(1);
+    int (__cdecl *init_e)(_onexit_t *,_onexit_t *)=(void *)GetProcAddress(crt,"_initterm_e");
+    _onexit_t checks[]={NULL,finish,NULL};
+    if (!init_e || init_e(checks,checks+1) || init_e(checks,checks+3)!=42) ExitProcess(91);
     _onexit_t *begin=calloc(1,sizeof(*begin)),*end=begin;
     if (!begin || *begin || __dllonexit(finish,&begin,&end)!=finish ||
         end!=begin+1 || (*begin)()!=42) ExitProcess(2);

@@ -25,6 +25,7 @@ typedef unsigned long __msvcrt_ulong;
 #define DECLSPEC_HOTPATCH
 #define _MSVCR_VER 0
 typedef void (CDECL *_INITTERMFUN)(void);
+typedef int (CDECL *_INITTERM_E_FN)(void);
 typedef int (CDECL *MSVCRT_new_handler_func)(size_t);
 static MSVCRT_new_handler_func MSVCRT_new_handler;
 static LONG MSVCRT_new_mode;
