@@ -25,23 +25,18 @@ ZIG=zig CHROME=chromium node lib/wine/comctl32-capsule/check.mjs \
   /path/to/current/subclass-runtime /tmp/comctl-compact.dll /path/to/opted-shell32.dll
 ```
 
-The compact test uses its runtime's genuine kernel and USER/GDI DLLs, with
-no trap companions. Its baseline explicitly omits COMCTL from the fixture catalog. An explicit
-second guest loads the opted Shell #71 capsule and the composed COMCTL; the
-same loaded COMCTL serves both Shell's borrowed 16/32 image lists and the
-guest's other calls. The fixture observes typed array operations, copied
-UTF-16 text, property-page callbacks, a genuine browser HWND using
-#410/412/413, and borrowed image-list retirement. The compact GDI plane
-does not implement alpha Draw, and the fixture checks that it does not
-write through a would-be alpha operation.
+The first guest omits the test COMCTL32 DLL and checks that the embedded
+fallback lacks `InitCommonControlsEx`. A second guest loads the test COMCTL32
+and Shell ordinal 71. The same COMCTL32 provides the borrowed 16/32 image
+lists, typed array operations, UTF-16 strings, property-page callbacks
+and window subclasses via ordinals 410, 412 and 413. The test also checks
+image-list retirement. The basic COMCTL32 fixture leaves alpha drawing
+disabled and checks that an attempted draw preserves the original pixels.
 
-The optional `build.mjs ... --alpha-draw` produces a different explicitly
-scoped fixture PE using full pinned Wine memory GDI. The compact USER32
-window renderer still depends on private compact GDI Display* entry points
-and does not use that GDI plane; the full variant is not a compact desktop
-replacement. A coherent eventual route needs actual alpha operations for
-owned compact display/DIB targets or complete USER/GDI integration with
-one provider and its typed handles. Never pass HDC/HBITMAP between planes.
+The optional `build.mjs ... --alpha-draw` enables image-list alpha drawing.
+The memory tests use pinned Wine GDI. The browser tests below use compact
+GDI with the private Display* functions required by USER32. Each test
+creates and draws with handles from a single provider.
 
 The static PE oracle lists true bindings, not application compatibility.
 It covers both direct native Notepad COMCTL ordinals and 26 of 30 regular
@@ -54,8 +49,8 @@ install anything or claim Notepad activation.
 A separate `--notify` variant adds the independently verified #341
 `SendNotify` and requires the explicitly configured
 `assets/user32-notify-fixture.dll` in the test runtime. The runner first
-checks that the composed DLL fails against ordinary USER32 (missing
-`SendMessageW`), then supplies the separate USER32 in the guest only. The
+checks the composed DLL with ordinary USER32, then runs the same checks
+with the separate USER32 in the guest only. The
 AMD64 guest calls #341 through its real ordinal and verifies that the
 genuine `WM_NOTIFY` arrives through the existing subclass in the same
 process/thread, that both callback layers see and change the original
