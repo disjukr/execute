@@ -78,7 +78,9 @@ void start(void)
     const GUID id={0xf5e3188,0xac92,0x49b6,{0xbf,0x89,0xf9,0xac,0xff,0x0a,0x27,0xe4}};
     EVENT_DESCRIPTOR event={.Id=7};
     struct { REGHANDLE handle; DWORD end; } provider={0,42};
-    if (EventRegister(&id,NULL,NULL,&provider.handle) || !provider.handle || provider.end!=42)
+    HMODULE api=LoadLibraryW(L"api-ms-win-eventing-provider-l1-1-0.dll");
+    ULONG (WINAPI *reg)(LPCGUID,PENABLECALLBACK,void *,PREGHANDLE)=(void *)GetProcAddress(api,"EventRegister");
+    if (!api || !reg || reg(&id,NULL,NULL,&provider.handle) || !provider.handle || provider.end!=42)
         ExitProcess(1);
     if (EventEnabled(provider.handle,&event) ||
         EventProviderEnabled(provider.handle,5,1ULL<<40) ||
