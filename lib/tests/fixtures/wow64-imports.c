@@ -7,6 +7,8 @@ void start(void)
         ExitProcess(1);
     if (GetProcAddress(GetModuleHandleA("kernel32.dll"),"GetLargePageMinimum") || GetLastError()!=ERROR_PROC_NOT_FOUND)
         ExitProcess(2);
+    if (LoadLibraryW(L"C:\\Windows\\SYSTEM32\\wow64-probe.dll") || GetLastError()!=ERROR_MOD_NOT_FOUND)
+        ExitProcess(4);
     switch (*GetCommandLineA()) {
         case 'd': Direct3DCreate9(32); break;
         case 'o': SysAllocString(L""); break;

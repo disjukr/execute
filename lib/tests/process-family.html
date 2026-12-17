@@ -71,7 +71,7 @@ try {
     files['C:\\Windows\\SysWOW64\\oleaut32.dll']=new Uint8Array(16);
     if (location.search==='?wow64-imports-local')
       files[directory+'oleaut32.dll']=new Uint8Array(16);
-    window.explicitLoads=0;
+    window.explicitLoads=[];
   }
   const errorModeFixture = name === 'api-set-error-mode.exe';
   if (errorModeFixture)
@@ -325,8 +325,8 @@ try {
       ...(pidlFixture ? { statFile(path) { pidlStats.push(path); } } : {}),
       async readFile(path) {
         // The fixture explicitly calls LoadLibrary on this deferred import.
-        if (wowImports && path.toLowerCase()==='c:\\windows\\syswow64\\d3d9.dll')
-          window.explicitLoads++;
+        if (wowImports && /\\(?:d3d9|wow64-probe)\.dll$/i.test(path))
+          window.explicitLoads.push(path.toLowerCase());
         if (fontMetricsFixture && ['c:\\fixture\\brokenmetrics.ttf','c:\\fixture\\absentmetrics.ttf']
             .includes(path.toLowerCase())) {
           window.fontFileRequests.push(path);
