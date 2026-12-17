@@ -31,6 +31,10 @@ void start(void)
     if (PathCreateFromUrlW(url,file,&length,0)!=S_OK || StrCmpW(file,path) ||
         StrChrW(file,L':')!=file+1 || !PathRemoveFileSpecW(file) ||
         StrCmpW(file,L"C:\\Test") || PathAddBackslashW(file)!=file+8) ExitProcess(23);
+    if (!PathAppendW(file,L"game.exe") || StrCmpW(file,path) || !PathIsPrefixW(L"C:\\Test",file) ||
+        PathGetDriveNumberW(file)!=2 || PathSkipRootW(file)!=file+3 ||
+        !PathIsSameRootW(file,L"C:\\Users") || !PathStripToRootW(file) || !PathIsRootW(file) ||
+        StrCmpW(file,L"C:\\")) ExitProcess(24);
     if (GetThreadPriority(GetCurrentThread())==THREAD_PRIORITY_ERROR_RETURN) ExitProcess(7);
     if (!GetPriorityClass(GetCurrentProcess())) ExitProcess(9);
     DWORD status=0;
