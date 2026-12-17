@@ -1,5 +1,5 @@
 #include <windows.h>
-static unsigned promoted,legacy,btns;
+static unsigned promoted,legacy,btns,raw_buttons,raw_keys;
 static POINT press;
 static LRESULT WINAPI proc(HWND window,UINT id,WPARAM w,LPARAM l)
 {
@@ -49,6 +49,20 @@ static LRESULT WINAPI proc(HWND window,UINT id,WPARAM w,LPARAM l)
             btns|=2;
         }
     }
+    if (id==WM_INPUT) {
+        HRAWINPUT token=(HRAWINPUT)l;
+        RAWINPUT raw;
+        UINT n=0;
+        if (GetRawInputData(token,RID_INPUT,NULL,&n,sizeof(RAWINPUTHEADER)) || n>sizeof(raw) ||
+            n<sizeof(RAWINPUTHEADER) || GetRawInputData(token,RID_INPUT,&raw,&n,sizeof(RAWINPUTHEADER))!=n ||
+            raw.header.dwSize!=n || raw.header.wParam!=w) ExitProcess(61);
+        if (raw.header.dwType==RIM_TYPEMOUSE && raw.header.hDevice==(HANDLE)1) {
+            raw_buttons|=raw.data.mouse.usButtonFlags&3;
+        } else if (raw.header.dwType==RIM_TYPEKEYBOARD && raw.header.hDevice==(HANDLE)2) {
+            if (raw.data.keyboard.VKey!=VK_RIGHT || !(raw.data.keyboard.Flags&RI_KEY_E0)) ExitProcess(62);
+            raw_keys|=raw.data.keyboard.Flags&RI_KEY_BREAK ? 2 : 1;
+        } else ExitProcess(63);
+    }
     if (id==WM_LBUTTONDOWN) legacy|=1;
     if (id==WM_LBUTTONUP) legacy|=2;
     return DefWindowProcW(window,id,w,l);
@@ -67,20 +81,25 @@ void start(void)
     if (IsImmersiveProcess(GetCurrentProcess()) || GetLastError()!=123 ||
         IsImmersiveProcess(NULL) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(53);
     count=9;
-    RAWINPUTDEVICELIST raw={(HANDLE)15,4};
+    RAWINPUTDEVICELIST raw[2];
     RECT device,display;
     POINTER_DEVICE_PROPERTY property;
     LONG data=17;
     SetLastError(123);
-    if (GetRawInputDeviceList(NULL,&count,sizeof(raw)) || count || GetLastError()!=123)
+    if (GetRawInputDeviceList(NULL,&count,sizeof(*raw)) || count!=2 || GetLastError()!=123)
         ExitProcess(9);
     count=1;
-    if (GetRawInputDeviceList(&raw,&count,sizeof(raw)) || count!=1 ||
-        raw.hDevice!=(HANDLE)15 || raw.dwType!=4)
-        ExitProcess(10);
+    if (GetRawInputDeviceList(raw,&count,sizeof(*raw))!=~0u || count!=2 ||
+        GetLastError()!=ERROR_INSUFFICIENT_BUFFER || GetRawInputDeviceList(raw,&count,sizeof(*raw))!=2 ||
+        raw[0].dwType!=RIM_TYPEMOUSE || raw[1].dwType!=RIM_TYPEKEYBOARD) ExitProcess(10);
+    RID_DEVICE_INFO raw_info={.cbSize=sizeof(raw_info)};
+    UINT bytes=sizeof(raw_info);
+    if (GetRawInputDeviceInfoW(raw[1].hDevice,RIDI_DEVICEINFO,&raw_info,&bytes)!=sizeof(raw_info) ||
+        raw_info.dwType!=RIM_TYPEKEYBOARD || raw_info.keyboard.dwNumberOfKeysTotal<80) ExitProcess(64);
     if (GetRawInputDeviceList(NULL,&count,0)!=~0u || GetLastError()!=ERROR_INVALID_PARAMETER ||
-        GetRawInputDeviceList(NULL,NULL,sizeof(raw))!=~0u || GetLastError()!=ERROR_NOACCESS)
+        GetRawInputDeviceList(NULL,NULL,sizeof(*raw))!=~0u || GetLastError()!=ERROR_NOACCESS)
         ExitProcess(11);
+    count=1;
     if (GetPointerDeviceProperties(INVALID_HANDLE_VALUE,&count,&property) ||
         GetLastError()!=ERROR_INVALID_HANDLE || count!=1 ||
         GetPointerDeviceRects(NULL,&device,&display) || GetLastError()!=ERROR_INVALID_PARAMETER ||
@@ -120,12 +139,25 @@ void start(void)
     HWND window=CreateWindowExW(0,class.lpszClassName,L"Pointer source",WS_OVERLAPPEDWINDOW,
                          15,15,220,150,NULL,NULL,inst,NULL);
     if (!window) ExitProcess(5);
+    RAWINPUTDEVICE registrations[]={{1,2,0,window},{1,6,0,window}};
+    HDEVNOTIFY notify=RegisterDeviceNotificationW(window,NULL,DEVICE_NOTIFY_ALL_INTERFACE_CLASSES);
+    if (!notify || !UnregisterDeviceNotification(notify) || UnregisterDeviceNotification(notify))
+        ExitProcess(65);
+    count=0;
+    if (!RegisterRawInputDevices(registrations,2,sizeof(*registrations)) ||
+        GetRegisteredRawInputDevices(NULL,&count,sizeof(*registrations)) || count!=2) ExitProcess(66);
     MSG msg;
     if (!PostMessageW(window,WM_MOUSEMOVE,0,MAKELPARAM(1,1)) ||
         !PeekMessageW(&msg,window,WM_MOUSEMOVE,WM_MOUSEMOVE,PM_REMOVE) || promoted) ExitProcess(6);
     ShowWindow(window,SW_SHOW);
-    while ((btns!=3 || legacy!=3) && GetMessageW(&msg,NULL,0,0)>0) DispatchMessageW(&msg);
+    while ((btns!=3 || legacy!=3 || raw_keys!=3 || raw_buttons!=3) && GetMessageW(&msg,NULL,0,0)>0) DispatchMessageW(&msg);
     if (promoted<2 || btns!=3 || legacy!=3) ExitProcess(8);
+    if (raw_keys!=3 || raw_buttons!=3) ExitProcess(67);
+    registrations[0].dwFlags=registrations[1].dwFlags=RIDEV_REMOVE;
+    if (RegisterRawInputDevices(registrations,2,sizeof(*registrations))) ExitProcess(68);
+    registrations[0].hwndTarget=registrations[1].hwndTarget=NULL;
+    if (!RegisterRawInputDevices(registrations,2,sizeof(*registrations)) ||
+        GetRegisteredRawInputDevices(NULL,&count,sizeof(*registrations)) || count) ExitProcess(69);
     DestroyWindow(window);
     ExitProcess(42);
 }

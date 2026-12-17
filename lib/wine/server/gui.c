@@ -1290,6 +1290,39 @@ EXPORT("hotKey") unsigned guest_hot_key(unsigned tid,user_handle_t hwnd,int id,u
     return ERROR_SUCCESS;
 }
 
+/* Update both supported usages atomically. Wine owns the allocation until
+ * process_destroy and checks RIDEV_NOLEGACY during hardware dispatch. */
+EXPORT("registerRawInput") unsigned register_raw_input(unsigned tid,unsigned mouse,unsigned mflags,
+                                                       unsigned keyboard,unsigned kflags)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return ERROR_INVALID_THREAD_ID;
+    struct process *p=current->process;
+    const unsigned targets[]={mouse,keyboard};
+    for (unsigned i=0;i<2;i++) if (targets[i]) {
+        struct window *w=get_user_object(targets[i],NTUSER_OBJ_WINDOW);
+        if (!w || !w->thread || w->in_destroy || w->thread->process!=p) return ERROR_INVALID_WINDOW_HANDLE;
+    }
+    if (!p->rawinput_devices) {
+        p->rawinput_devices=mem_alloc(2*sizeof(*p->rawinput_devices));
+        if (!p->rawinput_devices) return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    p->rawinput_device_count=0;
+    p->rawinput_mouse=NULL;
+    p->rawinput_kbd=NULL;
+    if (!(mflags&RIDEV_REMOVE)) {
+        struct rawinput_device *d=&p->rawinput_devices[p->rawinput_device_count++];
+        *d=(struct rawinput_device){MAKELONG(HID_USAGE_GENERIC_MOUSE,HID_USAGE_PAGE_GENERIC),mflags,mouse};
+        p->rawinput_mouse=d;
+    }
+    if (!(kflags&RIDEV_REMOVE)) {
+        struct rawinput_device *d=&p->rawinput_devices[p->rawinput_device_count++];
+        *d=(struct rawinput_device){MAKELONG(HID_USAGE_GENERIC_KEYBOARD,HID_USAGE_PAGE_GENERIC),kflags,keyboard};
+        p->rawinput_kbd=d;
+    }
+    return 0;
+}
+
 EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned op,unsigned arg)
 {
     current=get_ptid_entry(tid);
@@ -2534,6 +2567,19 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
         if (blocked) {
             if (!hardware_reply.hw_id || get_error()) return 0;
             continue;
+        }
+        if (reply.msg==WM_INPUT) {
+            kind=7;
+            reply.lparam=hardware_reply.hw_id;
+            result[9]=hardware_reply.rawinput.type;
+            memset(result+10,0,sizeof(RAWMOUSE));
+            if (result[9]==RIM_TYPEMOUSE) {
+                hardware_packet.data.mouse.ulExtraInformation=0;
+                memcpy(result+10,&hardware_packet.data.mouse,sizeof(RAWMOUSE));
+            } else {
+                hardware_packet.data.keyboard.ExtraInformation=0;
+                memcpy(result+10,&hardware_packet.data.keyboard,sizeof(RAWKEYBOARD));
+            }
         }
         if (tagged && (flags&PM_REMOVE) && !get_error() && reply.msg==WM_KEYDOWN &&
             LOWORD(reply.lparam)==1 && printable_keyboard_character(HIWORD(reply.lparam))) {

@@ -109,7 +109,10 @@ static void check_dialog_resources(void)
         ExitProcess(239);
     if (!radio(dialog,205,205,205) || checked(dialog,205)!=BST_CHECKED || checked(dialog,206)!=BST_CHECKED)
         ExitProcess(240);
+    INT_PTR (WINAPI *modal_ansi)(HINSTANCE,LPCSTR,HWND,DLGPROC,LPARAM)=(void *)required(user,"DialogBoxParamA");
     if (!DestroyWindow(dialog) || resource_destroyed!=4 ||
+        modal_ansi(exe,"ResourceModal",resource_owner,resource_dialog_proc,2)!=dialog_resource_result ||
+        !IsWindowEnabled(resource_owner) || resource_destroyed!=5 ||
         !DestroyWindow(resource_owner) || !remove_font(font))
         ExitProcess(236);
 }

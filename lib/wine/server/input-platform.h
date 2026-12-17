@@ -15,15 +15,18 @@ int is_window_visible(user_handle_t hwnd)
 #define queue_cursor_message(...) ((void)0)
 #define prepend_cursor_history(...) ((void)0)
 #define send_hook_ll_message(...) 0
-#define get_foreground_thread(...) NULL /* no raw-input subscriptions */
-#define rawmouse_init(...) 0
-#define rawkeyboard_init(...) ((void)0)
-#define dispatch_rawinput_message(...) ((void)0)
+#include "hidusage.h"
+#define WINE_MOUSE_HANDLE 1
+#define WINE_KEYBOARD_HANDLE 2
 #define queue_custom_hardware_message(...) set_error(STATUS_NOT_SUPPORTED)
 #define key_repeat_timeout NULL /* browser keydown events include repeats */
 static unsigned int last_input_time;
-static struct hardware_msg_data hardware_reply;
+static struct {
+    struct hardware_msg_data message;
+    union { RAWMOUSE mouse; RAWKEYBOARD keyboard; } data;
+} hardware_packet;
+#define hardware_reply hardware_packet.message
 #undef get_reply_max_size
 #undef set_reply_data
-#define get_reply_max_size() sizeof(hardware_reply)
-#define set_reply_data(data,size) memcpy(&hardware_reply,data,size)
+#define get_reply_max_size() sizeof(hardware_packet)
+#define set_reply_data(data,size) memcpy(&hardware_packet,data,size)

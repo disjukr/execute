@@ -178,20 +178,7 @@ BOOL WINAPI GetRawPointerDeviceData(UINT32 id,UINT32 history_count,UINT32 proper
     return FALSE;
 }
 
-UINT WINAPI GetRawInputDeviceList(RAWINPUTDEVICELIST *devices,UINT *count,UINT size)
-{
-    /* Wine's raw input list contract with an empty inventory. */
-    if (size!=sizeof(*devices)) {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return ~0u;
-    }
-    if (!count) {
-        SetLastError(ERROR_NOACCESS);
-        return ~0u;
-    }
-    if (!devices) *count=0;
-    return 0;
-}
+#include "user32-raw-input.h"
 
 static const WCHAR mouse_in_pointer_property[]=L"Execute.MouseInPointer";
 BOOL WINAPI EnableMouseInPointerForWindow(HWND hwnd,BOOL enabled)

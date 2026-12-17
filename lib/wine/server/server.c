@@ -193,7 +193,7 @@ static const struct object_ops process_ops = {.size=sizeof(struct guest_process)
 static const struct object_ops thread_ops = {.size=sizeof(struct thread), .type=&thread_type, .get_sync=thread_get_sync, .destroy=thread_destroy};
 static const struct object_ops startup_info_ops = {.size=sizeof(struct startup_info), .type=&no_type, .get_sync=startup_info_get_sync, .destroy=startup_info_destroy};
 struct type_descr process_type, thread_type;
-static unsigned result[9];
+static unsigned result[16];
 static unsigned create_composition_share(struct process *process,unsigned hwnd,unsigned plane,
                                          unsigned type,unsigned *key,unsigned *out)
 {

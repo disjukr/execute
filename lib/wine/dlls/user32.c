@@ -2171,6 +2171,7 @@ static BOOL activate_mouse_window(HWND hwnd)
 }
 #ifdef _WIN64
 #include "user32-mouse-pointer.h"
+#include "user32-device-notify.h"
 static LONG message_state_tls,message_extra_tls;
 
 static void store_message_value(LONG *key,ULONG_PTR value)
@@ -2245,7 +2246,7 @@ static void hit_test_mouse_message(MSG *msg)
 
 static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT flags,UINT action)
 {
-    unsigned result[9]={first,first || last ? last : UINT_MAX,flags};
+    unsigned result[16]={first,first || last ? last : UINT_MAX,flags};
     if (filter==(HWND)(LONG_PTR)-1) filter=(HWND)(UINT_PTR)UINT_MAX;
     do {
         const unsigned received=GuiRequest(filter,GUI_GUEST_MESSAGE,action,result);
@@ -2284,6 +2285,7 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
                 .wParam=(UINT64)result[4]<<32|result[2],.lParam=(UINT64)result[5]<<32|result[3],
                 .time=result[6],.pt={(LONG)result[7],(LONG)result[8]}};
 #ifdef _WIN64
+            if (received==7) remember_raw_message(msg,result+9);
             if (received==3) hit_test_mouse_message(msg);
 #endif
             if (!(flags&PM_REMOVE) || msg->message!=WM_LBUTTONDOWN || activate_mouse_window(msg->hwnd)) {

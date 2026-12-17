@@ -11,6 +11,8 @@ struct guest_hook {
 struct guest_user_thread {
     struct guest_hook *head,*active;
     struct wm_char_mapping_data wmchar;
+    HRAWINPUT raw_handle;
+    RAWINPUT raw;
 };
 
 static LONG guest_user_thread_slot=-1, guest_hook_id;
