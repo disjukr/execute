@@ -84,6 +84,10 @@ static __attribute__((noinline)) void check_stack(void)
     USHORT (WINAPI *capture)(DWORD,DWORD,void **,DWORD *)=
         (void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"RtlCaptureStackBackTrace");
     if (!capture) ExitProcess(11);
+    LONG (__cdecl *debug)(ULONG,ULONG,const char *,...)=(void *)GetProcAddress(
+        GetModuleHandleW(L"ntdll.dll"),"DbgPrintEx");
+    if (!debug || debug(0x261,3,"%s %d %I64x","trace",-7,0x1122334455667788ull) ||
+        debug(7,0,"%01100u",1)) ExitProcess(15);
     void *frames[9];
     frames[8]=(void *)0x99887766;
     DWORD hash=0,sum=0;
