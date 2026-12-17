@@ -32,6 +32,10 @@ void start(void)
     DSBUFFERDESC desc={.dwSize=sizeof(desc),.dwFlags=DSBCAPS_PRIMARYBUFFER};
     WAVEFORMATEX format={WAVE_FORMAT_PCM,2,8000,32000,4,16,0},out;
     DWORD size;
+    desc.dwFlags|=DSBCAPS_CTRLFX;
+    if (IDirectSound8_CreateSoundBuffer(device,&desc,&primary,NULL)!=DSERR_INVALIDPARAM || primary)
+        ExitProcess(13);
+    desc.dwFlags=DSBCAPS_PRIMARYBUFFER|DSBCAPS_CTRL3D;
     if (IDirectSound8_CreateSoundBuffer(device,&desc,&primary,NULL)!=DS_OK ||
         IDirectSoundBuffer_SetFormat(primary,&format)!=DS_OK ||
         IDirectSoundBuffer_GetFormat(primary,&out,sizeof(out),&size)!=DS_OK ||

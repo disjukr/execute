@@ -363,13 +363,16 @@ static HRESULT WINAPI create(IDirectSound8 *iface,const DSBUFFERDESC *d,IDirectS
     *out=NULL;
     if (!d || d->dwSize<sizeof(DSBUFFERDESC1) || outer || d->dwBufferBytes>DSBSIZE_MAX)
         return DSERR_INVALIDPARAM;
+    if (d->dwFlags&DSBCAPS_PRIMARYBUFFER) {
+        /* Like Wine, accept CTRL3D on the primary (listener) buffer.
+         * Only secondary buffers represent positional sound sources. */
+        static const WAVEFORMATEX primary={WAVE_FORMAT_PCM,2,48000,192000,4,16,0};
+        if (d->lpwfxFormat || d->dwBufferBytes || (d->dwFlags&DSBCAPS_CTRLFX)) return DSERR_INVALIDPARAM;
+        DWORD flags=(d->dwFlags&~DSBCAPS_LOCHARDWARE)|DSBCAPS_LOCSOFTWARE;
+        return allocate_buffer(iface,&primary,flags,32768,NULL,out);
+    }
     if (d->dwFlags&DSBCAPS_LOCHARDWARE) return DSERR_ALLOCATED;
     if (d->dwFlags&DSBCAPS_CTRL3D) return DSERR_CONTROLUNAVAIL;
-    if (d->dwFlags&DSBCAPS_PRIMARYBUFFER) {
-        static const WAVEFORMATEX primary={WAVE_FORMAT_PCM,2,48000,192000,4,16,0};
-        if (d->lpwfxFormat || d->dwBufferBytes) return DSERR_INVALIDPARAM;
-        return allocate_buffer(iface,&primary,d->dwFlags,32768,NULL,out);
-    }
     if (d->dwBufferBytes<DSBSIZE_MIN) return DSERR_INVALIDPARAM;
     if (!pcm_format(d->lpwfxFormat)) return DSERR_BADFORMAT;
     DWORD align=d->lpwfxFormat->nBlockAlign;
