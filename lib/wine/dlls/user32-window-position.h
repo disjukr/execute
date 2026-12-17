@@ -92,8 +92,11 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
         return FALSE;
     }
     BOOL client_move=move,client_resize=resize;
+    /* A resize also recalculates the nonclient area after the application
+     * removes its caption or sizing border. Reusing the old frame insets
+     * would shrink the client on the first borderless MoveWindow. */
     const BOOL frame=(pos.flags&SWP_FRAMECHANGED) ||
-        (resize && !(style&WS_CHILD) && (style&(WS_CAPTION|WS_THICKFRAME)));
+        (resize && !(style&WS_CHILD) && pos.cx>0 && pos.cy>0);
     unsigned commit[8]={pos.x,pos.y,pos.cx,pos.cy},geometry[8];
     if (frame) {
         if (pos.x<SHRT_MIN || pos.x>SHRT_MAX || pos.y<SHRT_MIN || pos.y>SHRT_MAX ||

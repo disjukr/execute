@@ -107,6 +107,10 @@ void start(void)
         !DestroyWindow(menued))
         ExitProcess(14);
 
+    HWND popup=CreateWindowExW(0,name,name,WS_OVERLAPPEDWINDOW,20,30,240,180,NULL,NULL,NULL,NULL);
+    if (!popup || !SetWindowLongW(popup,GWL_STYLE,WS_POPUP) || !MoveWindow(popup,0,0,500,300,TRUE) ||
+        !CLIENT_RECT(popup,&out) || !matches(out,0,0,500,300) || !DestroyWindow(popup)) ExitProcess(16);
+
     /* An application handling WM_NCCALCSIZE itself may keep the entire
      * proposed rectangle as client area, even with WS_OVERLAPPEDWINDOW. */
     full_client=TRUE;
