@@ -722,7 +722,7 @@ static HWND *snapshot_guest_windows(HWND root,ULONG *length)
     }
 }
 
-static BOOL enumerate_guest_windows(HWND root,WNDENUMPROC proc,LPARAM param)
+static BOOL enumerate_guest_windows(HWND root,DWORD tid,WNDENUMPROC proc,LPARAM param)
 {
     ULONG count;
     BOOL result=!root;
@@ -735,7 +735,8 @@ static BOOL enumerate_guest_windows(HWND root,WNDENUMPROC proc,LPARAM param)
     for (ULONG i=0;i<count;i++) {
         /* Skip windows destroyed by earlier callbacks without clobbering
          * the callback's Win32 last error. New HWNDs cannot join this list. */
-        if (!GuiRequest(list[i],GUI_IS_WINDOW,0,NULL)) continue;
+        if (tid ? GetWindowThreadProcessId(list[i],NULL)!=tid :
+                  !GuiRequest(list[i],GUI_IS_WINDOW,0,NULL)) continue;
         if (!(result=proc(list[i],param))) break;
     }
     HeapFree(GetProcessHeap(),0,list);
@@ -744,11 +745,15 @@ static BOOL enumerate_guest_windows(HWND root,WNDENUMPROC proc,LPARAM param)
 
 BOOL WINAPI EnumWindows(WNDENUMPROC proc,LPARAM param)
 {
-    return enumerate_guest_windows(NULL,proc,param);
+    return enumerate_guest_windows(NULL,0,proc,param);
+}
+BOOL WINAPI EnumThreadWindows(DWORD tid,WNDENUMPROC proc,LPARAM param)
+{
+    return enumerate_guest_windows(NULL,tid,proc,param);
 }
 BOOL WINAPI EnumChildWindows(HWND parent,WNDENUMPROC proc,LPARAM param)
 {
-    return enumerate_guest_windows(parent,proc,param);
+    return enumerate_guest_windows(parent,0,proc,param);
 }
 
 DWORD WINAPI GetGuiResources(HANDLE process,DWORD kind)

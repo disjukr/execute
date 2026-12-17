@@ -357,6 +357,9 @@ static void check_position(HMODULE self)
     HWND query=h;
     WNDCLASSEXW reg={.cbSize=sizeof(reg)};
     char text[8];
+    if (!EnumThreadWindows(GetCurrentThreadId()+1,find_self,(LPARAM)&query) || query!=h ||
+        EnumThreadWindows(GetCurrentThreadId(),find_self,(LPARAM)&query) || query) ExitProcess(86);
+    query=h;
     if (EnumWindows(find_self,(LPARAM)&query) || query ||
         GetClassInfoExW(self,wc.lpszClassName,&reg)!=atom || reg.lpfnWndProc!=position_proc)
         ExitProcess(66);

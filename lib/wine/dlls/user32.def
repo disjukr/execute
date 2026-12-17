@@ -411,3 +411,4 @@ ChangeWindowMessageFilterEx @387
 GetGuiResources @388
 UpdateLayeredWindow @389
 UpdateLayeredWindowIndirect @390
+EnumThreadWindows @391
