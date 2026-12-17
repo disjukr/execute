@@ -71,4 +71,15 @@ static IMAGE_NT_HEADERS *main_nt_headers(void)
 }
 #include "wine-memory32.inc"
 
+/* PE32 SLIST_HEADER packs the pointer, depth and sequence into one
+ * CMPXCHG8B operand. Use Wine's 32-bit layout and CAS loops here. */
+_Static_assert(sizeof(SLIST_HEADER)==8,"SLIST_HEADER32");
+#define __TRY if (1)
+#define __EXCEPT_PAGE_FAULT else
+#define __ENDTRY
+#include "wine-slist32.inc"
+#undef __ENDTRY
+#undef __EXCEPT_PAGE_FAULT
+#undef __TRY
+
 #include "critical-section.h"

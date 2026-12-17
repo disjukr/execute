@@ -41,5 +41,16 @@ void start(void)
     if (!TryAcquireSRWLockExclusive(&srw.lock)) ExitProcess(11);
     ReleaseSRWLockExclusive(&srw.lock);
     if (srw.sentinel!=0xfebadeaf) ExitProcess(12);
+    struct { SLIST_HEADER head; DWORD sentinel; } list;
+    SLIST_ENTRY first,second;
+    list.sentinel=42;
+    InitializeSListHead(&list.head);
+    if (QueryDepthSList(&list.head) || InterlockedPopEntrySList(&list.head) ||
+        InterlockedPushEntrySList(&list.head,&first) ||
+        InterlockedPushEntrySList(&list.head,&second)!=&first ||
+        QueryDepthSList(&list.head)!=2 || second.Next!=&first) ExitProcess(13);
+    if (InterlockedPopEntrySList(&list.head)!=&second || QueryDepthSList(&list.head)!=1 ||
+        InterlockedFlushSList(&list.head)!=&first || InterlockedFlushSList(&list.head) ||
+        list.sentinel!=42) ExitProcess(14);
     ExitProcess(42);
 }
