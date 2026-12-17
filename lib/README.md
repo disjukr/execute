@@ -371,6 +371,7 @@ hold alternative providers selected by the runtime.
 | `d3d11/d3d10.dll`, `d3d11/d3d11.dll`, `d3d11/d3d12.dll` | Direct3D device entry points, resources and command submission. | `dxgi` |
 | `vulkan-1.dll` | Vulkan entry points and command encoding from unkernel's driver. | `vulkan` |
 | `wow64host.exe` | AMD64 guest bootstrap that loads the x86 executable and handles 32/64-bit transitions. | `wow64/host.c` |
+| `i386-ntdll.dll` | 32-bit native system and process queries, RTL bitmap operations, critical sections and exception handling. | `wow64/ntdll.c`, `wow64/system-information.h` |
 | `i386-kernel32.dll`, `i386-advapi32.dll` | 32-bit module, thread, memory, file and registry interfaces. | `wow64` |
 | `i386-msvcrt.dll` | 32-bit C runtime, including allocation, conversions and exception unwinding. | `wow64/msvcrt.c` |
 | `i386-user32.dll`, `i386-gdi32.dll` | 32-bit window messages, controls and drawing. | `wow64` |

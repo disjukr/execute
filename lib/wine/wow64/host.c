@@ -80,6 +80,7 @@ S(HeapDestroy) { return HeapDestroy(H(0)); }
 /* Limit new mappings to the guest's address space using the Wine VM
  * allocator. Preserve explicit addresses when committing reserved pages. */
 static ULONG_PTR user_limit;
+#include "system-information.h"
 S(VirtualAlloc) {
     void *base=P(0);
     SIZE_T size=a[1];

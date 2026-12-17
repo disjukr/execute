@@ -1,0 +1,26 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <intrin.h>
+typedef LONG NTSTATUS;
+
+NTSTATUS WINAPI RtlInitializeCriticalSection(RTL_CRITICAL_SECTION *cs)
+{
+    InitializeCriticalSection(cs);
+    return 0;
+}
+NTSTATUS WINAPI RtlInitializeCriticalSectionAndSpinCount(RTL_CRITICAL_SECTION *cs,ULONG count)
+{
+    return InitializeCriticalSectionAndSpinCount(cs,count) ? 0 : (NTSTATUS)0xc0000017;
+}
+NTSTATUS WINAPI RtlEnterCriticalSection(RTL_CRITICAL_SECTION *cs) { EnterCriticalSection(cs); return 0; }
+NTSTATUS WINAPI RtlLeaveCriticalSection(RTL_CRITICAL_SECTION *cs) { LeaveCriticalSection(cs); return 0; }
+NTSTATUS WINAPI RtlDeleteCriticalSection(RTL_CRITICAL_SECTION *cs) { DeleteCriticalSection(cs); return 0; }
+BOOLEAN WINAPI RtlTryEnterCriticalSection(RTL_CRITICAL_SECTION *cs) { return TryEnterCriticalSection(cs); }
+
+typedef struct { ULONG SizeOfBitMap; ULONG *Buffer; } RTL_BITMAP, *PRTL_BITMAP;
+typedef const RTL_BITMAP *PCRTL_BITMAP;
+#define TRACE(...) ((void)0)
+#define __popcnt(x) __builtin_popcount(x)
+#define memset(p,value,len) __stosb((BYTE *)(p),value,len)
+#include "wine-bitmap32.inc"

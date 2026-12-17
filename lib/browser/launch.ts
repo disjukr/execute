@@ -175,6 +175,7 @@ export async function runExecutable(
       "wow64host.exe",
       ...[
         "kernel32",
+        "ntdll",
         "user32",
         "gdi32",
         "dsound",

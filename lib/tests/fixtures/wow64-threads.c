@@ -82,6 +82,43 @@ static void check_process_list(void)
         !WTSFreeMemoryExA(WTSTypeProcessInfoLevel0,rows,count)) ExitProcess(36);
 }
 
+static void check_snapshot(DWORD kind, DWORD other)
+{
+    HMODULE native=LoadLibraryW(L"ntdll.dll");
+    LONG (WINAPI *query)(ULONG,void *,ULONG,ULONG *)=(void *)GetProcAddress(native,"NtQuerySystemInformation");
+    ULONG bytes=0;
+    if (!query || query(kind,NULL,0,&bytes)!=(LONG)0xc0000004 || bytes<184+128) ExitProcess(51);
+    BYTE *buffer=HeapAlloc(GetProcessHeap(),0,bytes+4);
+    if (!buffer) ExitProcess(52);
+    *(DWORD *)(buffer+bytes)=0xdead1234;
+    ULONG used=0;
+    if (query(kind,buffer,bytes,&used) || used!=bytes ||
+        *(DWORD *)(buffer+bytes)!=0xdead1234) ExitProcess(53);
+    BOOL current=FALSE,child=FALSE;
+    for (BYTE *p=buffer;p+184<=buffer+used;) {
+        DWORD next=*(DWORD *)p,count=*(DWORD *)(p+4);
+        if (*(DWORD *)(p+68)==GetCurrentProcessId()) {
+            BYTE *name=*(BYTE **)(p+60);
+            DWORD stride=kind==5 ? 64 : 96;
+            if (name!=p+184+stride*count || !*(USHORT *)(p+56) ||
+                name+*(USHORT *)(p+58)>buffer+used || !*(WCHAR *)name) ExitProcess(54);
+            for (DWORD i=0;i<count;i++) {
+                BYTE *thread=p+184+i*stride;
+                DWORD id=*(DWORD *)(thread+36);
+                if (*(DWORD *)(thread+32)!=GetCurrentProcessId()) ExitProcess(55);
+                current|=id==GetCurrentThreadId();
+                child|=id==other;
+            }
+        }
+        if (!next) break;
+        if (next<184 || next%8 || next>buffer+used-p) ExitProcess(56);
+        p+=next;
+    }
+    if (!current || !child) ExitProcess(57);
+    HeapFree(GetProcessHeap(),0,buffer);
+    FreeLibrary(native);
+}
+
 void start(void)
 {
     check_process_list();
@@ -104,6 +141,8 @@ void start(void)
     ctx.started=timeGetTime();
     HANDLE t=CreateThread(NULL,65536,worker,&ctx,CREATE_SUSPENDED,&ctx.child);
     if (!t || !ctx.child || ctx.child==ctx.parent) ExitProcess(2);
+    check_snapshot(5,ctx.child);
+    check_snapshot(57,ctx.child);
     DWORD code;
     if (GetThreadId(t)!=ctx.child || !GetExitCodeThread(t,&code) || code!=STILL_ACTIVE ||
         WaitForSingleObject(t,0)!=WAIT_TIMEOUT || ctx.stage || ResumeThread(t)!=1) ExitProcess(3);
