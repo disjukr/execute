@@ -37,6 +37,87 @@
   outline: 2px solid #075fb1;
   outline-offset: -2px;
 }
+.execute-message-box {
+  box-sizing: border-box;
+  width: min(396px, 94vw);
+  max-height: 90vh;
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid #777;
+  border-radius: 8px;
+  background: #fff;
+  color: #182333;
+  box-shadow: 0 12px 30px #0003;
+  font: 14px/1.45 "Segoe UI", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.execute-message-box::backdrop {
+  background: #0002;
+}
+.execute-message-box > strong {
+  display: block;
+  padding: 10px 16px;
+  background: #f4f5f7;
+  font-size: 13px;
+  font-weight: 500;
+}
+.execute-message-box > h2 {
+  margin: 16px 20px 10px;
+  color: #003399;
+  font-size: 17px;
+  font-weight: 500;
+  white-space: pre-wrap;
+}
+.execute-message-box > p {
+  margin: 16px 20px;
+  white-space: pre-wrap;
+}
+.execute-message-box > label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 16px 20px;
+}
+.execute-message-box > label input {
+  margin: 0;
+  accent-color: #075fb1;
+}
+.execute-message-box > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid #e0e0e0;
+  background: #f4f5f7;
+}
+.execute-message-box > div > button {
+  min-width: 78px;
+  min-height: 30px;
+  padding: 4px 14px;
+  border: 1px solid #b1b5ba;
+  border-radius: 4px;
+  background: #fff;
+  color: #111;
+  font: inherit;
+}
+.execute-message-box > div > button:hover {
+  background: #e8f2ff;
+  border-color: #0078d4;
+}
+.execute-message-box > div > button[autofocus] {
+  border-color: #075fb1;
+  background: #075fb1;
+  color: #fff;
+}
+.execute-message-box > div > button[autofocus]:hover {
+  background: #004f97;
+}
+.execute-message-box > div > button:focus-visible {
+  outline: 1px dotted currentColor;
+  outline-offset: -4px;
+}
 .execute-shortcut {
   position: absolute;
   width: 86px;

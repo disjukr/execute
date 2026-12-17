@@ -3,9 +3,10 @@
 The default AMD64 COMCTL32 also includes a docked Unicode status control,
 resource-backed 32-bit icon replacement for 16/32-pixel image lists, and
 TaskDialogIndirect by name and ordinal 345. Task dialogs support common and
-custom buttons, stock error/warning/information icons, a default action and
-cancellation. Configurations that need a task-dialog HWND, radio buttons,
-verification controls or callbacks report unsupported. The status control
+custom buttons, string-table resources, stock error/warning/information icons,
+a default action, verification checkboxes, owner positioning, mnemonics and
+cancellation. Configurations that need a task-dialog HWND, radio buttons
+or callbacks report unsupported. The status control
 supports Unicode text and parts. Its GDI labels use the available guest font.
 Icon alpha drawing targets the compact window DC at its native scale.
 

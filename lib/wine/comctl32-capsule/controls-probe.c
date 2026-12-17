@@ -56,6 +56,19 @@ void WINAPI start(void)
     if (hr != S_OK) ExitProcess(hr);
     CHECK(button==902 && radio==0 && !verification, 21);
     CHECK(IsWindowEnabled(parent), 22);
+    config.hInstance=GetModuleHandleW(NULL);
+    config.dwFlags=TDF_POSITION_RELATIVE_TO_WINDOW|TDF_ALLOW_DIALOG_CANCELLATION;
+    config.pszWindowTitle=MAKEINTRESOURCEW(210);
+    config.pszMainInstruction=MAKEINTRESOURCEW(211);
+    config.pszContent=MAKEINTRESOURCEW(212);
+    config.pszVerificationText=MAKEINTRESOURCEW(213);
+    custom.pszButtonText=MAKEINTRESOURCEW(214);
+    config.nDefaultButton=IDYES;
+    CHECK(TaskDialogIndirect(&config,&button,NULL,&verification)==S_OK &&
+          button==902 && verification && IsWindowEnabled(parent), 24);
+    config.dwFlags|=TDF_VERIFICATION_FLAG_CHECKED;
+    CHECK(TaskDialogIndirect(&config,&button,NULL,&verification)==S_OK &&
+          button==IDCANCEL && !verification && IsWindowEnabled(parent), 25);
     CHECK(DestroyWindow(parent), 23);
     ExitProcess(42);
 }
