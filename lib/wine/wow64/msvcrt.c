@@ -31,6 +31,17 @@ static CRITICAL_SECTION heap_lock;
 #define UNLOCK_HEAP LeaveCriticalSection(&heap_lock)
 #define MSVCRT_CHECK_PMT(expr) ((expr) || (*_errno()=EINVAL,0))
 int MSVCRT__adjust_fdiv;
+static _purecall_handler purecall_handler;
+static void CDECL fatal_runtime_error(int code)
+{
+    char error[]="\nruntime error R6000\n";
+    DWORD written;
+    error[18]='0'+code/10;
+    error[19]='0'+code%10;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE),error,sizeof(error)-1,&written,NULL);
+    ExitProcess(255);
+}
+#define _amsg_exit fatal_runtime_error
 
 static BOOL sse2_supported;
 static DWORD data_slot=TLS_OUT_OF_INDEXES;

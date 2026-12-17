@@ -44,6 +44,11 @@ static void check_jump(int value)
 
 void start(void)
 {
+    HMODULE crt=GetModuleHandleW(L"msvcrt.dll");
+    if (!crt || !GetProcAddress(crt,"_purecall") ||
+        GetProcAddress(crt,"_o__purecall")!=GetProcAddress(crt,"_purecall")) ExitProcess(85);
+    int (__cdecl *compare)(const WCHAR *,const WCHAR *,size_t)=(void *)GetProcAddress(crt,"wcsncmp");
+    if (!compare || compare(L"abc",L"abd",2) || compare(L"abc",L"abd",3)>=0) ExitProcess(86);
     char *stop;
     if (strtoul("0xDeadBeef!",&stop,0)!=0xdeadbeefUL || *stop!='!' ||
         strtol("-052 ",&stop,0)!=-42 || *stop!=' ') ExitProcess(17);
