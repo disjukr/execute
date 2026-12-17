@@ -12,6 +12,9 @@ void start(void)
     UINT atom=RegisterWindowMessageW(L"Wow64 test");
     if (atom<0xc000 || atom!=RegisterWindowMessageA("Wow64 test") ||
         atom!=RegisterClipboardFormatW(L"Wow64 test")) ExitProcess(1);
+    if (ChangeWindowMessageFilter(WM_DROPFILES,MSGFLT_ADD) || GetLastError()!=ERROR_NOT_SUPPORTED ||
+        ChangeWindowMessageFilter(0x10000,MSGFLT_ADD) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(7);
     if (!GetSysColor(COLOR_WINDOW) || !GetSysColorBrush(COLOR_WINDOW)) ExitProcess(2);
     UINT_PTR id=SetTimer(NULL,0,1000,NULL);
     if (!id || !KillTimer(NULL,id) || KillTimer(NULL,id)) ExitProcess(3);

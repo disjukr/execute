@@ -2381,7 +2381,6 @@ BOOL WINAPI PostThreadMessageW(DWORD tid,UINT message,WPARAM wparam,LPARAM lpara
     return post_guest_message((HWND)(ULONG_PTR)tid,GUEST_MESSAGE_POST_THREAD,message,wparam,lparam);
 }
 
-#ifdef _WIN64
 BOOL WINAPI ChangeWindowMessageFilter(UINT message,DWORD action)
 {
     if (message>0xffff || (action!=MSGFLT_ADD && action!=MSGFLT_REMOVE))
@@ -2394,7 +2393,6 @@ BOOL WINAPI ChangeWindowMessageFilter(UINT message,DWORD action)
 
 #ifdef _WIN64
 UINT_PTR WINAPI wine_delegate_input(void *,void *,void *,void *,void *,void *);
-#endif
 /* InputStateManager registers a thread and a callback for QS_POINTER.
  * Use Wine's registration stub only for this class of packets, which the
  * browser does not produce. Mouse and keyboard still use the HWND queues. */
