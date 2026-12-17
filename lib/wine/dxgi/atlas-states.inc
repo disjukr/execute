@@ -100,17 +100,17 @@ static void WINAPI d3d_context_OMSetBlendState(ID3D11DeviceContext *i,ID3D11Blen
     c->sample_mask=mask;
     for (UINT j=0;j<4;j++) c->blend_factor[j]=factor?factor[j]:1;
 }
-static void WINAPI d3d_context_PSSetSamplers(ID3D11DeviceContext *i,UINT start,UINT count,
+static void set_samplers(struct fixture_context *c,UINT stage,UINT start,UINT count,
         ID3D11SamplerState *const *states)
 {
-    if (start>=2 || !states) return;
-    struct fixture_context *c=d3d_context_impl(i);
-    for (UINT j=0;j<count && j+start<2;j++) {
+    if (!states || start>=D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT ||
+        count>D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT-start) return;
+    for (UINT j=0;j<count;j++) {
         ID3D11SamplerState *s=states[j];
         if (s && (s->lpVtbl!=&sampler_vt || sampler_impl(s)->device!=&c->device->d3d_iface)) continue;
-        sampler_bind(&c->samplers[j+start],s);
-        if (j+start) c->linear_mask=s && sampler_impl(s)->desc.Filter==D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-        else c->point_clamp=s && sampler_impl(s)->desc.Filter==D3D11_FILTER_MIN_MAG_MIP_POINT;
+        sampler_bind(&c->samplers[stage][start+j],s);
+        if (stage==STAGE_PS && start+j==1) c->linear_mask=s && sampler_impl(s)->desc.Filter==D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        if (stage==STAGE_PS && !start && !j) c->point_clamp=s && sampler_impl(s)->desc.Filter==D3D11_FILTER_MIN_MAG_MIP_POINT;
     }
 }
 static void WINAPI d3d_context_RSSetState(ID3D11DeviceContext *i,ID3D11RasterizerState *state)
@@ -141,30 +141,39 @@ static void WINAPI d3d_context_OMSetDepthStencilState(ID3D11DeviceContext *i,ID3
         c->stencil_ref=ref;
     }
 }
-static void WINAPI d3d_context_PSSetShaderResources(ID3D11DeviceContext *i,UINT start,UINT count,
+static void set_resources(struct fixture_context *c,UINT stage,UINT start,UINT count,
         ID3D11ShaderResourceView *const *views)
 {
-    if (!count || start>=2 || !views) return;
-    if (count>1 && !start) d3d_context_PSSetShaderResources(i,1,1,views+1);
-    struct fixture_context *c=d3d_context_impl(i);
-    struct browser_surface *s=NULL;
-    if (*views) {
-        if ((*views)->lpVtbl!=&srv_vtbl) return;
-        s=d3d_texture_impl((ID3D11Texture2D *)srv_impl(*views)->resource);
-        if (s->device!=c->device) return;
-    }
+    if (!views || start>=D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT ||
+        count>D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT-start) return;
     wined3d_mutex_lock();
-    struct shader_view *view=*views ? srv_impl(*views) : NULL;
-    struct shader_view *prior=c->resources[start];
-    if (view) { ++view->pins; ++s->pins; }
-    c->resources[start]=view;
-    BOOL retire=prior && !--prior->pins && !prior->refs;
-    struct browser_surface **slot=start?&c->mask:&c->sampled;
-    struct browser_surface *old=*slot;
-    *slot=s;
+    for (UINT j=0;j<count;j++) {
+        const UINT slot=start+j;
+        struct shader_view *prior=c->resources[stage][slot];
+        if (views[j]==(prior ? &prior->iface : NULL)) continue;
+        struct shader_view *view=NULL;
+        struct browser_surface *s=NULL;
+        if (views[j]) {
+            if (views[j]->lpVtbl!=&srv_vtbl) continue;
+            view=srv_impl(views[j]);
+            s=d3d_texture_impl((ID3D11Texture2D *)view->resource);
+            if (s->device!=c->device) continue;
+            ++view->pins;
+            ++s->pins;
+        }
+        c->resources[stage][slot]=view;
+        if (stage==STAGE_PS && slot==0) c->sampled=s;
+        if (stage==STAGE_PS && slot==1) c->mask=s;
+        if (prior) {
+            struct browser_surface *old=d3d_texture_impl((ID3D11Texture2D *)prior->resource);
+            BOOL retire=!--prior->pins && !prior->refs;
+            wined3d_mutex_unlock();
+            if (retire) srv_destroy(prior);
+            surface_unpin(old);
+            wined3d_mutex_lock();
+        }
+    }
     wined3d_mutex_unlock();
-    if (retire) srv_destroy(prior);
-    if (old) surface_unpin(old);
 }
 static void WINAPI d3d_context_OMGetBlendState(ID3D11DeviceContext *i,ID3D11BlendState **out,FLOAT factor[4],UINT *mask)
 {
@@ -197,24 +206,19 @@ static void WINAPI d3d_context_RSGetViewports(ID3D11DeviceContext *i,UINT *count
     if (out && *count) *out=(D3D11_VIEWPORT){0,0,c->viewport_width,c->viewport_height,0,c->viewport_width ? 1 : 0};
     *count=!!c->viewport_width;
 }
-static void WINAPI d3d_context_PSGetSamplers(ID3D11DeviceContext *i,UINT start,UINT count,ID3D11SamplerState **out)
+static void get_samplers(struct fixture_context *c,UINT stage,UINT start,UINT count,ID3D11SamplerState **out)
 {
     if (!out || start>=D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT || count>D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT-start) return;
-    struct fixture_context *c=d3d_context_impl(i);
-    for (UINT j=0;j<count;j++) {
-        if (start+j<2) sampler_get(&c->samplers[start+j],out+j);
-        else out[j]=NULL;
-    }
+    for (UINT j=0;j<count;j++) sampler_get(&c->samplers[stage][start+j],out+j);
 }
-static void WINAPI d3d_context_PSGetShaderResources(ID3D11DeviceContext *i,UINT start,UINT count,
+static void get_resources(struct fixture_context *c,UINT stage,UINT start,UINT count,
         ID3D11ShaderResourceView **out)
 {
     if (!out || start>=D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT ||
         count>D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT-start) return;
-    struct fixture_context *c=d3d_context_impl(i);
     wined3d_mutex_lock();
     for (UINT j=0;j<count;j++) {
-        struct shader_view *v=start+j<2 ? c->resources[start+j] : NULL;
+        struct shader_view *v=c->resources[stage][start+j];
         out[j]=v ? &v->iface : NULL;
         if (v) srv_add(out[j]);
     }

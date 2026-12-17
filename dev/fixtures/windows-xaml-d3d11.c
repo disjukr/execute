@@ -1258,6 +1258,54 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
 #endif
 
 #ifdef PROBE_BROWSER
+static void check_shader_slots(ID3D11Device *device,ID3D11DeviceContext *ctx)
+{
+    D3D11_TEXTURE2D_DESC desc={.Width=4,.Height=4,.MipLevels=1,.ArraySize=1,
+        .Format=DXGI_FORMAT_B8G8R8A8_UNORM,.SampleDesc={.Count=1},
+        .Usage=D3D11_USAGE_DEFAULT,.BindFlags=D3D11_BIND_SHADER_RESOURCE};
+    ID3D11Texture2D *image;
+    ID3D11ShaderResourceView *view,*read=NULL;
+    static ID3D11ShaderResourceView *const empty[64]={0};
+    ID3D11SamplerState *sampler,*state=NULL;
+    D3D11_SAMPLER_DESC filtering={.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+        .AddressU=D3D11_TEXTURE_ADDRESS_CLAMP,.AddressV=D3D11_TEXTURE_ADDRESS_CLAMP,
+        .AddressW=D3D11_TEXTURE_ADDRESS_CLAMP,.ComparisonFunc=D3D11_COMPARISON_NEVER,.MaxLOD=100};
+    if (FAILED(ID3D11Device_CreateTexture2D(device,&desc,NULL,&image)) ||
+        FAILED(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource *)image,NULL,&view)) ||
+        FAILED(ID3D11Device_CreateSamplerState(device,&filtering,&sampler))) ExitProcess(201);
+    ID3D11DeviceContext_VSSetShaderResources(ctx,63,1,&view);
+    ID3D11DeviceContext_CSSetShaderResources(ctx,127,1,&view);
+    ID3D11DeviceContext_GSSetSamplers(ctx,15,1,&sampler);
+    ID3D11ShaderResourceView_Release(view);
+    ID3D11Texture2D_Release(image);
+    ID3D11SamplerState_Release(sampler);
+    ID3D11DeviceContext_VSGetShaderResources(ctx,63,1,&read);
+    if (!read || read!=view) ExitProcess(202);
+    ID3D11ShaderResourceView_Release(read);
+    ID3D11DeviceContext_PSGetShaderResources(ctx,63,1,&read);
+    if (read) ExitProcess(203);
+    ID3D11DeviceContext_VSSetShaderResources(ctx,0,64,empty);
+    ID3D11DeviceContext_VSGetShaderResources(ctx,63,1,&read);
+    if (read) ExitProcess(204);
+    ID3D11DeviceContext_CSGetShaderResources(ctx,127,1,&read);
+    ID3D11DeviceContext_GSGetSamplers(ctx,15,1,&state);
+    if (read!=view || state!=sampler) ExitProcess(205);
+    ID3D11ShaderResourceView_Release(read);
+    ID3D11SamplerState_Release(state);
+
+    ID3D11Buffer *vertex;
+    D3D11_BUFFER_DESC vertices={.ByteWidth=60,.BindFlags=D3D11_BIND_VERTEX_BUFFER,.Usage=D3D11_USAGE_DEFAULT};
+    UINT data[15]={1,2,3},stride=20,offset=0;
+    if (FAILED(ID3D11Device_CreateBuffer(device,&vertices,NULL,&vertex))) ExitProcess(206);
+    ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)vertex,0,NULL,data,0,0);
+    ID3D11DeviceContext_IASetVertexBuffers(ctx,0,1,&vertex,&stride,&offset);
+    ID3D11Buffer_Release(vertex);
+    ID3D11DeviceContext_ClearState(ctx);
+    ID3D11DeviceContext_CSGetShaderResources(ctx,127,1,&read);
+    ID3D11DeviceContext_GSGetSamplers(ctx,15,1,&state);
+    if (read || state) ExitProcess(207);
+}
+
 static void check_xaml_device(ID3D11Device *device)
 {
     static const IID priority_id={0xf898b024,0xb5c8,0x42cd,{0xa1,0x4f,0xac,0x5a,0xdb,0xf4,0xbe,0x22}};
@@ -1377,6 +1425,7 @@ void start(void)
     if (ID3D11Device_GetFeatureLevel(device)!=level ||
         ID3D11Device_GetCreationFlags(device)!=creation) ExitProcess(91);
     check_xaml_device(device);
+    check_shader_slots(device,context);
     ID3D11Device *compositor=NULL;
     ID3D11DeviceContext *secondary=NULL;
     const D3D_FEATURE_LEVEL offered[]={D3D_FEATURE_LEVEL_9_3,D3D_FEATURE_LEVEL_9_2,D3D_FEATURE_LEVEL_9_1};

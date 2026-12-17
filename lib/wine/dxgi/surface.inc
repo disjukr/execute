@@ -41,6 +41,7 @@ struct fixture_target;
 #endif
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_DRAW_FIXTURE)
 #define EXECUTE_ATLAS_DRAW
+enum shader_stage { STAGE_VS, STAGE_PS, STAGE_GS, STAGE_HS, STAGE_DS, STAGE_CS, STAGE_COUNT };
 #endif
 #include "d3d10-interfaces.inc"
 struct fixture_context {
@@ -60,7 +61,7 @@ struct fixture_context {
 #ifdef EXECUTE_D3D11_DRAW_FIXTURE
     UINT viewport_width,viewport_height;
 #ifdef EXECUTE_ATLAS_DRAW
-    struct fixture_buffer *index,*constants[2][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
+    struct fixture_buffer *index,*constants[STAGE_COUNT][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
     UINT index_offset,sample_mask;
     DXGI_FORMAT index_format;
     D3D11_RENDER_TARGET_BLEND_DESC blend;
@@ -68,8 +69,8 @@ struct fixture_context {
     struct blend *blend_object;
     struct raster *raster_object;
     struct depth *depth_object;
-    struct sampler *samplers[2];
-    struct shader_view *resources[2];
+    struct sampler *samplers[STAGE_COUNT][D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT];
+    struct shader_view *resources[STAGE_COUNT][D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT];
     struct browser_surface *sampled,*mask,*compositor_target;
     BOOL linear_mask;
     RECT compositor_clip;

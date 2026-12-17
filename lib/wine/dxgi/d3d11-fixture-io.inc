@@ -202,17 +202,18 @@ static void clear_bound_io(struct fixture_context *context)
 {
 #ifdef EXECUTE_ATLAS_DRAW
     ID3D11Buffer *empty[CONSTANT_SLOTS]={0};
-    set_constants(context,0,0,CONSTANT_SLOTS,empty);
-    set_constants(context,1,0,CONSTANT_SLOTS,empty);
     d3d_context_IASetIndexBuffer(&context->iface,NULL,DXGI_FORMAT_UNKNOWN,0);
     d3d_context_OMSetBlendState(&context->iface,NULL,NULL,UINT_MAX);
     d3d_context_OMSetDepthStencilState(&context->iface,NULL,0);
     d3d_context_RSSetState(&context->iface,NULL);
     d3d_context_RSSetScissorRects(&context->iface,0,NULL);
-    ID3D11ShaderResourceView *resources[2]={0};
-    ID3D11SamplerState *samplers[2]={0};
-    d3d_context_PSSetShaderResources(&context->iface,0,2,resources);
-    d3d_context_PSSetSamplers(&context->iface,0,2,samplers);
+    ID3D11ShaderResourceView *resources[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT]={0};
+    ID3D11SamplerState *samplers[D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT]={0};
+    for (UINT stage=0;stage<STAGE_COUNT;stage++) {
+        set_constants(context,stage,0,CONSTANT_SLOTS,empty);
+        set_resources(context,stage,0,D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT,resources);
+        set_samplers(context,stage,0,D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT,samplers);
+    }
 #endif
     wined3d_mutex_lock();
     struct fixture_buffer *vertex=context->bound_vertex;

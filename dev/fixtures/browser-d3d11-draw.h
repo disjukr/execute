@@ -10,7 +10,8 @@ static void check_draw(ID3D11Device *device,ID3D11DeviceContext *context)
     if (FAILED(ID3D11Device_CreateVertexShader(device,vs_a,sizeof(vs_a),NULL,&vs))) ExitProcess(82);
     if (FAILED(ID3D11Device_CreatePixelShader(device,literal_ps,sizeof(literal_ps),NULL,&ps))) ExitProcess(83);
     if (FAILED(ID3D11Device_CreateInputLayout(device,&input,1,vs_a,sizeof(vs_a),&layout))) ExitProcess(84);
-    const FLOAT points[][4]={{-.95f,.05f,0,1},{-.05f,.05f,0,1},{-.5f,.95f,0,1}};
+    /* The default D3D11 rasterizer culls back faces. Use clockwise winding. */
+    const FLOAT points[][4]={{-.95f,.05f,0,1},{-.5f,.95f,0,1},{-.05f,.05f,0,1}};
     const D3D11_BUFFER_DESC desc={sizeof(points),D3D11_USAGE_IMMUTABLE,D3D11_BIND_VERTEX_BUFFER};
     const D3D11_SUBRESOURCE_DATA data={points};
     ID3D11Buffer *vb=NULL;

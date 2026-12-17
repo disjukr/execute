@@ -123,15 +123,17 @@ static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BU
     if (out) *out=NULL;
     if (!desc || !desc->ByteWidth || (desc->Usage==D3D11_USAGE_IMMUTABLE && (!data || !data->pSysMem)))
         return E_INVALIDARG;
-    /* Dynamic streams and constant buffers keep their contents in guest memory. */
+    /* Mutable geometry and constant buffers retain contents for UpdateSubresource and Map. */
     BOOL local=FALSE;
     BOOL vertex=desc->BindFlags==D3D11_BIND_VERTEX_BUFFER;
 #ifdef EXECUTE_ATLAS_DRAW
     local=desc->Usage==D3D11_USAGE_DYNAMIC && desc->CPUAccessFlags==D3D11_CPU_ACCESS_WRITE;
     BOOL constant=desc->BindFlags==D3D11_BIND_CONSTANT_BUFFER;
     if (constant && ((desc->ByteWidth&15) || desc->ByteWidth>65536)) return E_INVALIDARG;
-    if (constant && (desc->Usage==D3D11_USAGE_DEFAULT || desc->Usage==D3D11_USAGE_IMMUTABLE) &&
-        !desc->CPUAccessFlags) local=TRUE;
+    BOOL index=desc->BindFlags==D3D11_BIND_INDEX_BUFFER;
+    if (!desc->CPUAccessFlags && (desc->Usage==D3D11_USAGE_DEFAULT ||
+        (desc->Usage==D3D11_USAGE_IMMUTABLE && (constant || index || desc->ByteWidth>65536))))
+        local=TRUE;
     if (local && !vertex && !constant && desc->BindFlags!=D3D11_BIND_INDEX_BUFFER)
         return DXGI_ERROR_UNSUPPORTED;
     if (local && data && !data->pSysMem) return E_INVALIDARG;

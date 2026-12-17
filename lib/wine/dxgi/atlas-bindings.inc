@@ -70,11 +70,20 @@ static void get_constants(struct fixture_context *c,UINT stage,UINT start,UINT c
     }
     wined3d_mutex_unlock();
 }
-static void WINAPI d3d_context_VSSetConstantBuffers(ID3D11DeviceContext *i,UINT start,UINT n,ID3D11Buffer *const *b)
-{ set_constants(d3d_context_impl(i),0,start,n,b); }
-static void WINAPI d3d_context_VSGetConstantBuffers(ID3D11DeviceContext *i,UINT start,UINT n,ID3D11Buffer **b)
-{ get_constants(d3d_context_impl(i),0,start,n,b); }
-static void WINAPI d3d_context_PSSetConstantBuffers(ID3D11DeviceContext *i,UINT start,UINT n,ID3D11Buffer *const *b)
-{ set_constants(d3d_context_impl(i),1,start,n,b); }
-static void WINAPI d3d_context_PSGetConstantBuffers(ID3D11DeviceContext *i,UINT start,UINT n,ID3D11Buffer **b)
-{ get_constants(d3d_context_impl(i),1,start,n,b); }
+#define STAGE_BINDINGS(prefix,kind,type,helper) \
+static void WINAPI d3d_context_##prefix##Set##kind(ID3D11DeviceContext *i,UINT start,UINT n,type *const *v) \
+{ set_##helper(d3d_context_impl(i),STAGE_##prefix,start,n,v); } \
+static void WINAPI d3d_context_##prefix##Get##kind(ID3D11DeviceContext *i,UINT start,UINT n,type **v) \
+{ get_##helper(d3d_context_impl(i),STAGE_##prefix,start,n,v); }
+#define SHADER_STAGE(prefix) \
+STAGE_BINDINGS(prefix,ConstantBuffers,ID3D11Buffer,constants) \
+STAGE_BINDINGS(prefix,ShaderResources,ID3D11ShaderResourceView,resources) \
+STAGE_BINDINGS(prefix,Samplers,ID3D11SamplerState,samplers)
+SHADER_STAGE(VS)
+SHADER_STAGE(PS)
+SHADER_STAGE(GS)
+SHADER_STAGE(HS)
+SHADER_STAGE(DS)
+SHADER_STAGE(CS)
+#undef SHADER_STAGE
+#undef STAGE_BINDINGS
