@@ -201,6 +201,7 @@ export async function runExecutable(
         "d3d9",
         "dwrite",
         "urlmon",
+        "uxtheme",
         "ws2_32",
         "wininet",
         "msvcrt",

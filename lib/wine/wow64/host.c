@@ -481,6 +481,12 @@ S(RegEnumValueA) {
 S(RegEnumValueW) {
     return RegEnumValueW(KEY32(0),a[1],P(2),P(3),P(4),P(5),P(6),P(7));
 }
+static DWORD value_flags32(DWORD flags)
+{
+    return (flags&RRF_WOW64_MASK) ? flags : flags|RRF_SUBKEY_WOW6432KEY;
+}
+S(RegGetValueA) { return RegGetValueA(KEY32(0),P(1),P(2),value_flags32(a[3]),P(4),P(5),P(6)); }
+S(RegGetValueW) { return RegGetValueW(KEY32(0),P(1),P(2),value_flags32(a[3]),P(4),P(5),P(6)); }
 S(RegQueryValueExA) { return RegQueryValueExA(KEY32(0),P(1),P(2),P(3),P(4),P(5)); }
 S(RegSetValueExA) { return RegSetValueExA(KEY32(0),P(1),a[2],a[3],P(4),a[5]); }
 S(RegOpenKeyExW) {
@@ -711,12 +717,6 @@ S(CreateMutexW) {
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
     return HandleToLong(CreateMutexW(a[0] ? &sa.attributes : NULL,a[1],P(2)));
 }
-S(CreateEventA) {
-    struct attributes32 sa;
-    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
-    return HandleToLong(CreateEventA(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));
-}
-S(CreateEventW) {
 S(CreateMutexExA) {
     struct attributes32 sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
@@ -742,6 +742,12 @@ S(CreateSemaphoreExW) {
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
     return HandleToLong(CreateSemaphoreExW(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3),a[4],a[5]));
 }
+S(CreateEventA) {
+    struct attributes32 sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    return HandleToLong(CreateEventA(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));
+}
+S(CreateEventW) {
     struct attributes32 sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
     return HandleToLong(CreateEventW(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));
@@ -1062,6 +1068,16 @@ S(FrameRgn) { return FrameRgn(H(0),H(1),H(2),a[3],a[4]); }
 S(InvertRgn) { return InvertRgn(H(0),H(1)); }
 S(GetDIBits) { return GetDIBits(H(0),H(1),a[2],a[3],P(4),P(5),a[6]); }
 S(BitBlt) { return BitBlt(H(0),a[1],a[2],a[3],a[4],H(5),a[6],a[7],a[8]); }
+S(GetWindowOrgEx) { return GetWindowOrgEx(H(0),P(1)); }
+S(SetWindowOrgEx) { return SetWindowOrgEx(H(0),a[1],a[2],P(3)); }
+S(GetViewportOrgEx) { return GetViewportOrgEx(H(0),P(1)); }
+S(SetViewportOrgEx) { return SetViewportOrgEx(H(0),a[1],a[2],P(3)); }
+S(GetBrushOrgEx) { return GetBrushOrgEx(H(0),P(1)); }
+S(SetBrushOrgEx) { return SetBrushOrgEx(H(0),a[1],a[2],P(3)); }
+S(GetWindowExtEx) { return GetWindowExtEx(H(0),P(1)); }
+S(SetWindowExtEx) { return SetWindowExtEx(H(0),a[1],a[2],P(3)); }
+S(GetViewportExtEx) { return GetViewportExtEx(H(0),P(1)); }
+S(SetViewportExtEx) { return SetViewportExtEx(H(0),a[1],a[2],P(3)); }
 S(GetLayout) { return GetLayout(H(0)); }
 S(GetDIBColorTable) {return GetDIBColorTable(H(0),a[1],a[2],P(3));}
 S(SetDIBColorTable) {return SetDIBColorTable(H(0),a[1],a[2],P(3));}
