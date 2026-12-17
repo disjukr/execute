@@ -574,7 +574,8 @@ struct guest_system_message {
 static const WCHAR *guest_find_system_message(const struct guest_system_message *messages, SIZE_T count,
                                                DWORD language, DWORD id)
 {
-    if (language && language!=LANGIDFROMLCID(EXECUTE_DEFAULT_LCID)) {
+    if (language && language!=LANG_USER_DEFAULT && language!=LANG_SYSTEM_DEFAULT &&
+        language!=LANGIDFROMLCID(EXECUTE_DEFAULT_LCID)) {
         SetLastError(ERROR_RESOURCE_LANG_NOT_FOUND);
         return NULL;
     }

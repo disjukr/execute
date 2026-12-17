@@ -48,5 +48,12 @@ void WINAPI start(void)
           text[0]==L'S' && text[5]==L'd',27);
     CHECK(!FormatMessageW(flags,first_dll,42,0x412,text,ARRAYSIZE(text),NULL),28);
     CHECK(!FormatMessageW(flags,second_dll,43,0,text,ARRAYSIZE(text),NULL),29);
+    const DWORD system=FORMAT_MESSAGE_FROM_SYSTEM|FORMAT_MESSAGE_IGNORE_INSERTS;
+    WCHAR *message=NULL;
+    CHECK(FormatMessageW(system|FORMAT_MESSAGE_ALLOCATE_BUFFER,NULL,ERROR_MOD_NOT_FOUND,LANG_USER_DEFAULT,
+                         (LPWSTR)&message,0,NULL)>0 && message && *message,30);
+    CHECK(!LocalFree(message),31);
+    CHECK(FormatMessageW(system,NULL,ERROR_MOD_NOT_FOUND,LANG_SYSTEM_DEFAULT,text,ARRAYSIZE(text),NULL)>0,32);
+    CHECK(!FormatMessageW(system,NULL,ERROR_MOD_NOT_FOUND,0x412,text,ARRAYSIZE(text),NULL),33);
     ExitProcess(42);
 }
