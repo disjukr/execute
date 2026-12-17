@@ -329,6 +329,7 @@ hold alternative providers selected by the runtime.
 | `iertutil.dll`, `urlmon.dll` | URI handling and MIME type detection. | `dlls/urlmon-build.js` |
 | `winmm.dll` | PlaySound and sndPlaySound waveform playback. | `dlls` |
 | `dinput8.dll`, `xinput1_4.dll`, `xinput9_1_0.dll` | DirectInput and XInput interfaces for guest input devices. | `dlls` |
+| `dsound.dll` | DirectSound software buffers and PCM playback through the browser audio output. | `dlls` |
 | `ddraw.dll`, `d3d8.dll`, `d3d9.dll`, `opengl32.dll` | DirectDraw, legacy Direct3D and OpenGL entry points backed by the browser graphics implementation. | `d3d9` |
 | `dxgi.dll`, `dcomp.dll` | Adapter and surface discovery and DirectComposition objects. | `dxgi`, `dlls/dcomp.c` |
 | `d3d11/dxgi.dll`, `d3d11/dcomp.dll`, `d3d11/d2d1.dll` | WebGPU-backed swap chains, composition surfaces and Direct2D drawing. | `dxgi` |
@@ -341,7 +342,7 @@ hold alternative providers selected by the runtime.
 | `i386-shell32.dll`, `i386-shfolder.dll`, `i386-shlwapi.dll`, `i386-version.dll` | 32-bit shell operations, special folders, paths and file versions. | `wow64`, `dlls` |
 | `i386-ole32.dll`, `i386-rpcrt4.dll` | 32-bit COM and UUID conversion. | `wow64` |
 | `i386-d3d9.dll`, `i386-dinput8.dll` | 32-bit Direct3D 9 rendering and DirectInput. | `d3d9`, `dlls` |
-| `i386-dsound.dll`, `i386-winmm.dll`, `i386-openal32.dll` | DirectSound, waveform and MIDI playback, timers and OpenAL voices. | `wow64` |
+| `i386-dsound.dll`, `i386-winmm.dll`, `i386-openal32.dll` | DirectSound, waveform and MIDI playback, timers and OpenAL voices. | `dlls`, `wow64` |
 | `i386-iphlpapi.dll`, `i386-ws2_32.dll`, `i386-wininet.dll` | Offline adapter discovery, process-local IPv4 sockets and WinINet handles. These do not open host network connections. | `wow64` |
 
 ### WebAssembly, browser workers and data

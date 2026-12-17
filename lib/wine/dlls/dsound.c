@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * DirectSound software buffers for the PE32 guest. Reuse Wine's control,
+ * DirectSound software buffers for PE32 and PE32+. Reuse Wine's control,
  * descriptor and split-lock semantics. Web Audio owns the output mixer. */
 #define COBJMACROS
 #include <windows.h>
@@ -54,7 +54,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_GetCurrentPosition(IDirectSoundBuff
 #define ReleaseSRWLockExclusive LeaveCriticalSection
 #undef CopyMemory
 #define CopyMemory(dst,src,n) __movsb((BYTE *)(dst),(const BYTE *)(src),(n))
-#include "wine-dsound32.inc"
+#include "wine-dsound.inc"
 
 static BOOL equal(REFGUID a,REFGUID b)
 {
@@ -63,9 +63,15 @@ static BOOL equal(REFGUID a,REFGUID b)
 }
 static void publish(IDirectSoundBufferImpl *b,UINT op)
 {
-    DWORD data[]={(DWORD)b,(DWORD)b->buffer->memory,b->buflen,b->freq,b->format.nChannels,
-                  b->format.wBitsPerSample,b->sec_playpos,b->volpan.lPan,b->volpan.lVolume};
-    DisplayAudio(op,data);
+    /* Keep the object identity and the sample address at the calling
+       DLL's pointer width. The mixer only receives a copy of the samples. */
+    struct {
+        const void *id, *samples;
+        DWORD size, rate, channels, bits, position;
+        LONG pan, volume;
+    } data={b,b->buffer->memory,b->buflen,b->freq,b->format.nChannels,
+            b->format.wBitsPerSample,b->sec_playpos,b->volpan.lPan,b->volpan.lVolume};
+    DisplayAudio(op | (sizeof(void *) == 8 ? 0x100 : 0), &data);
 }
 
 /* Advance by complete sample frames. Keep fractional frames across polls
@@ -138,7 +144,7 @@ static HRESULT WINAPI lock_buffer(IDirectSoundBuffer8 *iface,DWORD off,DWORD siz
 }
 static BOOL valid_region(IDirectSoundBufferImpl *b,void *p,DWORD n)
 {
-    UINT offset=(UINT_PTR)p-(UINT_PTR)b->buffer->memory;
+    UINT_PTR offset=(UINT_PTR)p-(UINT_PTR)b->buffer->memory;
     return (!p && !n) || (offset<b->buflen && n<=b->buflen-offset);
 }
 static HRESULT WINAPI unlock_buffer(IDirectSoundBuffer8 *iface,void *p,DWORD n,void *q,DWORD m)

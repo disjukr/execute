@@ -52,6 +52,10 @@ void start(void)
     if (IDirectSoundBuffer_Lock(buffer,3196,12,&a,&n,&b,&m,0)!=DS_OK ||
         !a || !b || n!=4 || m!=8) ExitProcess(7);
     *(DWORD *)b=0x10008000;
+#ifdef _WIN64
+    if (IDirectSoundBuffer_Unlock(buffer,(void *)((UINT_PTR)a+0x100000000ull),n,b,m)!=DSERR_INVALIDPARAM)
+        ExitProcess(12);
+#endif
     if (IDirectSoundBuffer_Unlock(buffer,a,n,b,m)!=DS_OK ||
         IDirectSoundBuffer_Lock(copy,0,0,&a,&n,NULL,NULL,DSBLOCK_ENTIREBUFFER)!=DS_OK ||
         n!=3200 || *(DWORD *)a!=0x10008000 ||
