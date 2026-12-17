@@ -186,6 +186,7 @@ struct guest_process {
     unsigned warp_serial, dpi_context;
     struct event *commit_events[COMPOSITION_CHANNEL_LIMIT];
 };
+static unsigned result[16];
 #include "wine-server.inc"
 
 #include "warp-batch.h"
@@ -193,7 +194,6 @@ static const struct object_ops process_ops = {.size=sizeof(struct guest_process)
 static const struct object_ops thread_ops = {.size=sizeof(struct thread), .type=&thread_type, .get_sync=thread_get_sync, .destroy=thread_destroy};
 static const struct object_ops startup_info_ops = {.size=sizeof(struct startup_info), .type=&no_type, .get_sync=startup_info_get_sync, .destroy=startup_info_destroy};
 struct type_descr process_type, thread_type;
-static unsigned result[16];
 static unsigned create_composition_share(struct process *process,unsigned hwnd,unsigned plane,
                                          unsigned type,unsigned *key,unsigned *out)
 {
@@ -1264,8 +1264,8 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         break;
     }
     case RPC_THREAD_SUSPEND: {
-        /* A pre-start or server-parked worker cannot return until resumed.
-         * Running browser workers have no preemption or register rendezvous. */
+        /* Wine owns suspend counts and access checks. The broker also
+         * gates the target worker at process execution checkpoints. */
         struct suspend_thread_reply reply = {0};
         req_suspend_thread(&(struct suspend_thread_request){.handle=handle}, &reply);
         result[0] = reply.count;

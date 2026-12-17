@@ -3,14 +3,15 @@
 
 struct suspend_probe_state {
     HANDLE ready, release;
-    LONG running;
+    LONG running, ticks;
 };
 
 static DWORD WINAPI suspend_probe_worker(void *param)
 {
     struct suspend_probe_state *state=param;
     if (!SetEvent(state->ready)) return 1;
-    while (!InterlockedCompareExchange(&state->running,0,0)) {}
+    while (!InterlockedCompareExchange(&state->running,0,0)) InterlockedIncrement(&state->ticks);
+    if (!SetEvent(state->ready)) return 3;
     return WaitForSingleObject(state->release,5000)==WAIT_OBJECT_0 ? 42 : 2;
 }
 
@@ -40,20 +41,30 @@ static void check_thread_suspend(void)
         if (ResumeThread(thread)!=i) ExitProcess(244);
     if (WaitForSingleObject(state.ready,20)!=WAIT_TIMEOUT || ResumeThread(thread)!=1 ||
         WaitForSingleObject(state.ready,5000)!=WAIT_OBJECT_0) ExitProcess(245);
-    if (suspend(thread)!=MAXDWORD || GetLastError()!=ERROR_NOT_SUPPORTED || ResumeThread(thread)!=0 ||
-        suspend(GetCurrentThread())!=MAXDWORD || GetLastError()!=ERROR_NOT_SUPPORTED)
+    if (suspend(GetCurrentThread())!=MAXDWORD || GetLastError()!=ERROR_NOT_SUPPORTED)
         ExitProcess(246);
 
-    InterlockedExchange(&state.running,1);
-    DWORD previous=MAXDWORD;
-    for (unsigned i=0;i<500 && previous==MAXDWORD;++i) {
-        previous=suspend(thread);
-        if (previous==MAXDWORD) {
-            if (GetLastError()!=ERROR_NOT_SUPPORTED) ExitProcess(247);
-            Sleep(1);
-        }
+    /* Suspend a CPU-bound worker. GetThreadContext synchronizes with the
+     * worker before we inspect the register file and its progress counter. */
+    BOOL (WINAPI *context)(HANDLE,CONTEXT *)=(void *)GetProcAddress(kernel,"GetThreadContext");
+    static CONTEXT regs;
+    regs.ContextFlags=CONTEXT_CONTROL|CONTEXT_INTEGER;
+    for (unsigned pass=0;pass<4;++pass) {
+        LONG ticks=InterlockedCompareExchange(&state.ticks,0,0);
+        for (unsigned i=0;i<500 && InterlockedCompareExchange(&state.ticks,0,0)==ticks;++i) Sleep(1);
+        if (InterlockedCompareExchange(&state.ticks,0,0)==ticks ||
+            suspend(thread)!=0 || suspend(thread)!=1 || !context ||
+            !context(thread,&regs) || !regs.Rip || !regs.Rsp) ExitProcess(246);
+        ticks=InterlockedCompareExchange(&state.ticks,0,0);
+        if (ResumeThread(thread)!=2) ExitProcess(247);
+        Sleep(10);
+        if (InterlockedCompareExchange(&state.ticks,0,0)!=ticks ||
+            ResumeThread(thread)!=1) ExitProcess(247);
     }
-    if (previous!=0 || !SetEvent(state.release) ||
+    if (!ResetEvent(state.ready)) ExitProcess(248);
+    InterlockedExchange(&state.running,1);
+    if (WaitForSingleObject(state.ready,5000)!=WAIT_OBJECT_0 ||
+        suspend(thread)!=0 || !SetEvent(state.release) ||
         WaitForSingleObject(thread,20)!=WAIT_TIMEOUT || ResumeThread(thread)!=1 ||
         WaitForSingleObject(thread,5000)!=WAIT_OBJECT_0 ||
         !GetExitCodeThread(thread,&code) || code!=42)
