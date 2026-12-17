@@ -71,6 +71,7 @@ try {
     files['C:\\Windows\\SysWOW64\\oleaut32.dll']=new Uint8Array(16);
     if (location.search==='?wow64-imports-local')
       files[directory+'oleaut32.dll']=new Uint8Array(16);
+    files['C:\\Windows\\SysWOW64\\version.dll']=new Uint8Array(16);
     window.explicitLoads=[];
   }
   const errorModeFixture = name === 'api-set-error-mode.exe';
@@ -121,6 +122,7 @@ try {
     const extra=name.endsWith('32.exe') || name.startsWith('wow64-') ?
       ['wow64host.exe','user32.dll','gdi32.dll','kernelbase.dll','i386-user32.dll','i386-kernel32.dll','i386-gdi32.dll'] :
       ['user32.dll','kernelbase.dll','gdi32.dll'];
+    if (wowImports) extra.push('i386-version.dll');
     if (name==='wow64-network.exe') extra.push('i386-ws2_32.dll','i386-msvcrt.dll');
     if (name.startsWith('winsock-')) extra.push('ws2_32.dll','wsock32.dll','ucrtbase.dll');
     if (name==='wow64-modal.exe') extra.push('i386-wtsapi32.dll','wtsapi32.dll','i386-ole32.dll',
@@ -340,7 +342,7 @@ try {
         }
         if (path === directory + 'broken.exe') return new Uint8Array(64);
       },
-      commandLine:errorModeFixture ? "P" : monitorFixture ? "R" : name==='shell-watch-notify.exe' ? (watches ? "1" : "0") : sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
+      commandLine:wowImports ? "v" : errorModeFixture ? "P" : monitorFixture ? "R" : name==='shell-watch-notify.exe' ? (watches ? "1" : "0") : sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
         location.search==='?keyboard-state' ? "*" : siblingFixture ? "S" : location.search==='?window-enumeration' ? "E" :
         location.search==='?dialog-tabs' ? "B" : location.search==='?layered-child' ? "L" :
         location.search==='?window-state' ? "Y" : undefined});

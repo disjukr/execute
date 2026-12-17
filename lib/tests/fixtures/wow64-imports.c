@@ -10,6 +10,12 @@ void start(void)
     if (LoadLibraryW(L"C:\\Windows\\SYSTEM32\\wow64-probe.dll") || GetLastError()!=ERROR_MOD_NOT_FOUND)
         ExitProcess(4);
     switch (*GetCommandLineA()) {
+        case 'v': {
+            HMODULE version=LoadLibraryW(L"C:\\Windows\\SYSTEM32\\version.dll");
+            if (!version || !GetProcAddress(version,"GetFileVersionInfoW")) ExitProcess(8);
+            FreeLibrary(version);
+            ExitProcess(42);
+        }
         case 's': {
             HMODULE lib=LoadLibraryW(L"api-ms-win-core-synch-l1-2-0.dll");
             if (lib!=GetModuleHandleW(L"kernel32.dll") || !GetProcAddress(lib,"Sleep")) ExitProcess(5);
