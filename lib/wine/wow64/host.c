@@ -547,6 +547,35 @@ S(SetThreadAffinityMask) { return SetThreadAffinityMask(LongToHandle(a[0]),a[1])
 S(GetShortPathNameW) { return GetShortPathNameW(P(0),P(1),a[2]); }
 S(GetFileAttributesExW) { return GetFileAttributesExW(P(0),a[1],P(2)); }
 S(GetFileSizeEx) { return GetFileSizeEx(H(0),P(1)); }
+S(CreateIoCompletionPort) {
+    return ptr32(CreateIoCompletionPort(LongToHandle(a[0]),H(1),a[2],a[3]));
+}
+S(PostQueuedCompletionStatus) {
+    return PostQueuedCompletionStatus(H(0),a[1],a[2],P(3));
+}
+S(GetQueuedCompletionStatus) {
+    ULONG_PTR key;
+    OVERLAPPED *overlapped=NULL;
+    if (!a[1] || !a[2] || !a[3]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    BOOL ok=GetQueuedCompletionStatus(H(0),P(1),&key,&overlapped,a[4]);
+    *(ULONG *)P(3)=PtrToUlong(overlapped);
+    if (ok || overlapped) *(ULONG *)P(2)=(ULONG)key;
+    return ok;
+}
+S(GetQueuedCompletionStatusEx) {
+    /* The native completion queue returns at most 64 records in one call.
+     * lpOverlapped is an opaque cookie, never dereference it as a native structure. */
+    OVERLAPPED_ENTRY entries[64];
+    struct entry32 { ULONG key,overlapped,status,bytes; } *out=P(1);
+    DWORD count=0;
+    if (!out || !a[2] || !a[3]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    BOOL ok=GetQueuedCompletionStatusEx(H(0),entries,min(a[2],64),&count,a[4],a[5]);
+    for (DWORD i=0;i<count;i++)
+        out[i]=(struct entry32){(ULONG)entries[i].lpCompletionKey,PtrToUlong(entries[i].lpOverlapped),
+                                (ULONG)entries[i].Internal,entries[i].dwNumberOfBytesTransferred};
+    *(ULONG *)P(3)=count;
+    return ok;
+}
 S(OutputDebugStringW) { OutputDebugStringW(P(0)); return 0; }
 S(OutputDebugStringA) { OutputDebugStringA(P(0)); return 0; }
 S(GetProcessAffinityMask) {

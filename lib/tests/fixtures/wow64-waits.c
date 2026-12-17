@@ -1,7 +1,31 @@
 #include <windows.h>
 
+static void check_port(void)
+{
+    HANDLE port=CreateIoCompletionPort(INVALID_HANDLE_VALUE,NULL,0,0);
+    struct { ULONG_PTR key; DWORD guard; } key={0,42};
+    struct { OVERLAPPED *ptr; DWORD guard; } op={NULL,37};
+    struct { OVERLAPPED_ENTRY item[2]; DWORD guard; } queue={.guard=19};
+    OVERLAPPED first={0};
+    DWORD count;
+    if (!port || !PostQueuedCompletionStatus(port,17,0xfedcba98,&first) ||
+        !GetQueuedCompletionStatus(port,&count,&key.key,&op.ptr,0) || count!=17 ||
+        key.key!=0xfedcba98 || key.guard!=42 || op.ptr!=&first || op.guard!=37 ||
+        GetQueuedCompletionStatus(port,&count,&key.key,&op.ptr,0) || GetLastError()!=WAIT_TIMEOUT ||
+        op.ptr || op.guard!=37) ExitProcess(190);
+    if (!PostQueuedCompletionStatus(port,21,11,NULL) ||
+        !PostQueuedCompletionStatus(port,42,0x80000001,&first) ||
+        !GetQueuedCompletionStatusEx(port,queue.item,2,&count,0,FALSE) || count!=2 ||
+        queue.item[0].lpCompletionKey!=11 || queue.item[0].lpOverlapped ||
+        queue.item[0].Internal || queue.item[0].dwNumberOfBytesTransferred!=21 ||
+        queue.item[1].lpCompletionKey!=0x80000001 || queue.item[1].lpOverlapped!=&first ||
+        queue.item[1].Internal || queue.item[1].dwNumberOfBytesTransferred!=42 ||
+        queue.guard!=19 || !CloseHandle(port)) ExitProcess(191);
+}
+
 void start(void)
 {
+    check_port();
     HANDLE signal=CreateEventW(NULL,FALSE,FALSE,NULL), waiter=CreateEventW(NULL,FALSE,TRUE,NULL);
     if (!signal || !waiter || SignalObjectAndWait(signal,waiter,0,FALSE)!=WAIT_OBJECT_0 ||
         WaitForSingleObject(signal,0)!=WAIT_OBJECT_0 || !CloseHandle(signal) || !CloseHandle(waiter))
