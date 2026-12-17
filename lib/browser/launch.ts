@@ -163,6 +163,7 @@ export async function runExecutable(
     "shlwapi.dll",
     "version.dll",
     "wtsapi32.dll",
+    "sechost.dll",
   ] : [...amd64Libraries];
   if (!x86) {
     dllSearch = withAppSdkDispatcher(packageData, registry, dllSearch, signal);

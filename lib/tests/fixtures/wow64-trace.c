@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <evntprov.h>
+#include <sddl.h>
 
 static void tokens(void)
 {
@@ -21,6 +22,16 @@ static void tokens(void)
         user->User.Sid!=user+1 || !IsValidSid(user->User.Sid) ||
         size!=sizeof(*user)+GetLengthSid(user->User.Sid) ||
         storage.bytes[size/4]!=43) ExitProcess(27);
+    struct { void *value; DWORD sentinel; } sidbuf={NULL,42}, text={NULL,43}, sd={NULL,44};
+    if (!ConvertStringSidToSidW(L"S-1-5-32-544",&sidbuf.value) || !IsValidSid(sidbuf.value) ||
+        !ConvertSidToStringSidW(sidbuf.value,(WCHAR **)&text.value) ||
+        lstrcmpW(text.value,L"S-1-5-32-544") || sidbuf.sentinel!=42 || text.sentinel!=43 ||
+        LocalFree(text.value) || LocalFree(sidbuf.value)) ExitProcess(34);
+    DWORD sd_size;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;WD)",SDDL_REVISION_1,
+            &sd.value,&sd_size) || sd_size<=sizeof(SECURITY_DESCRIPTOR_RELATIVE) ||
+        !(((SECURITY_DESCRIPTOR_RELATIVE *)sd.value)->Control&SE_SELF_RELATIVE) ||
+        sd.sentinel!=44 || LocalFree(sd.value)) ExitProcess(35);
     TOKEN_GROUPS *groups=(TOKEN_GROUPS *)storage.bytes;
     if (!GetTokenInformation(process.token,TokenGroups,groups,sizeof(storage.bytes),&size) ||
         !groups->GroupCount || size>sizeof(storage.bytes)) ExitProcess(28);

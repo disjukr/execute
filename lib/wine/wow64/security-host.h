@@ -56,6 +56,30 @@ S(GetAce) {
     *(DWORD *)P(2)=ptr32(ace);
     return TRUE;
 }
+/* The parsed SID and self-relative descriptor have no native pointers.
+ * Only the caller's output slot needs to be narrowed. */
+static BOOL sid_string32(UINT *a,const char *name)
+{
+    BOOL (WINAPI *convert)(const void *,void **)=(void *)native_export(L"sechost.dll",name);
+    if (!convert) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
+    if (!a[1]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    void *result;
+    if (!convert(P(0),&result)) return FALSE;
+    *(DWORD *)P(1)=ptr32(result);
+    return TRUE;
+}
+S(ConvertSidToStringSidW) { return sid_string32(a,"ConvertSidToStringSidW"); }
+S(ConvertStringSidToSidW) { return sid_string32(a,"ConvertStringSidToSidW"); }
+S(ConvertStringSecurityDescriptorToSecurityDescriptorW) {
+    BOOL (WINAPI *convert)(LPCWSTR,DWORD,void **,DWORD *)=
+        (void *)native_export(L"sechost.dll","ConvertStringSecurityDescriptorToSecurityDescriptorW");
+    if (!convert) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
+    if (!a[2]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    void *result;
+    if (!convert(P(0),a[1],&result,P(3))) return FALSE;
+    *(DWORD *)P(2)=ptr32(result);
+    return TRUE;
+}
 S(IsValidSid) { return IsValidSid(P(0)); }
 S(CopySid) { return CopySid(a[0],P(1),P(2)); }
 S(GetLengthSid) { return GetLengthSid(P(0)); }
