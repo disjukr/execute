@@ -99,5 +99,17 @@ void start(void)
     DWORD old;
     if (!SetThreadErrorMode(SEM_FAILCRITICALERRORS,&old) || GetThreadErrorMode()!=SEM_FAILCRITICALERRORS ||
         !SetThreadErrorMode(old,NULL)) ExitProcess(23);
+    BOOL in_job=TRUE;
+    if (!IsProcessInJob(GetCurrentProcess(),NULL,&in_job) || in_job || IsThreadAFiber() ||
+        IsProcessInJob(GetCurrentProcess(),(HANDLE)1,&in_job) || GetLastError()!=ERROR_INVALID_HANDLE)
+        ExitProcess(90);
+    if (!HeapValidate(GetProcessHeap(),0,NULL)) ExitProcess(92);
+    FILETIME local,utc;
+    if (!DosDateTimeToFileTime(0x5821,0,&local) ||
+        !LocalFileTimeToFileTime(&local,&utc)) ExitProcess(93);
+    /* This fixture runs without a filesystem provider. */
+    DWORD sectors=42,bytes=43;
+    if (GetDiskFreeSpaceA("C:\\",&sectors,&bytes,NULL,NULL) ||
+        GetLastError()!=ERROR_NOT_SUPPORTED || sectors!=42 || bytes!=43) ExitProcess(94);
     ExitProcess(42);
 }

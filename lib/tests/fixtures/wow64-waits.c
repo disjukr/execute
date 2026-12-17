@@ -2,6 +2,10 @@
 
 void start(void)
 {
+    HANDLE signal=CreateEventW(NULL,FALSE,FALSE,NULL), waiter=CreateEventW(NULL,FALSE,TRUE,NULL);
+    if (!signal || !waiter || SignalObjectAndWait(signal,waiter,0,FALSE)!=WAIT_OBJECT_0 ||
+        WaitForSingleObject(signal,0)!=WAIT_OBJECT_0 || !CloseHandle(signal) || !CloseHandle(waiter))
+        ExitProcess(91);
     SECURITY_ATTRIBUTES attr={sizeof(attr),NULL,TRUE};
     HANDLE mutex=CreateMutexA(&attr,TRUE,"Wow64Mutex");
     if (!mutex) ExitProcess(1);
