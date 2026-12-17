@@ -9,6 +9,21 @@ void start(void)
     if (!GetVersionExA(&a) || !GetVersionExW(&w) || !a.dwMajorVersion ||
         a.dwMajorVersion!=w.dwMajorVersion || a.dwBuildNumber!=w.dwBuildNumber ||
         LOBYTE(LOWORD(GetVersion()))!=a.dwMajorVersion) ExitProcess(1);
+    static OSVERSIONINFOEXW target;
+    target.dwOSVersionInfoSize=sizeof(target);
+    target.dwMajorVersion=w.dwMajorVersion;
+    ULONGLONG mask=VerSetConditionMask(1ULL<<41,VER_MAJORVERSION,VER_EQUAL);
+    if (!(mask&(1ULL<<41)) || !VerifyVersionInfoW(&target,VER_MAJORVERSION,mask)) ExitProcess(40);
+    BOOL wow=FALSE;
+    USHORT machine=0,native=0;
+    if (!IsWow64Process(GetCurrentProcess(),&wow) || !wow ||
+        !IsWow64Process2(GetCurrentProcess(),&machine,&native) ||
+        machine!=IMAGE_FILE_MACHINE_I386 || native!=IMAGE_FILE_MACHINE_AMD64 ||
+        GetProcessId(GetCurrentProcess())!=GetCurrentProcessId()) ExitProcess(41);
+    struct { SIZE_T bytes; DWORD end; } copied={0,42};
+    DWORD read=0;
+    if (!ReadProcessMemory(GetCurrentProcess(),&w.dwMajorVersion,&read,sizeof(read),&copied.bytes) ||
+        read!=w.dwMajorVersion || copied.bytes!=sizeof(read) || copied.end!=42) ExitProcess(43);
     struct { SYSTEM_INFO info; DWORD sentinel; } sys;
     sys.sentinel=0xabcdef01;
     GetSystemInfo(&sys.info);

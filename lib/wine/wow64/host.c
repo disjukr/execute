@@ -566,6 +566,25 @@ S(TlsSetValue) { return TlsSetValue(a[0],P(1)); }
 S(GetVersion) { return GetVersion(); }
 S(GetVersionExA) { return GetVersionExA(P(0)); }
 S(GetVersionExW) { return GetVersionExW(P(0)); }
+S(VerifyVersionInfoW) { return VerifyVersionInfoW(P(0),a[1],arg64(a+2)); }
+S(GetProcessId) { return GetProcessId(LongToHandle((LONG)a[0])); }
+S(IsWow64Process) { return IsWow64Process(LongToHandle((LONG)a[0]),P(1)); }
+S(IsWow64Process2) { return IsWow64Process2(LongToHandle((LONG)a[0]),P(1),P(2)); }
+S(GetWindowsDirectoryW) { return GetWindowsDirectoryW(P(0),a[1]); }
+S(GetSystemDirectoryW) { return GetSystemDirectoryW(P(0),a[1]); }
+S(GetDateFormatW) { return GetDateFormatW(a[0],a[1],P(2),P(3),P(4),a[5]); }
+S(GetTimeFormatW) { return GetTimeFormatW(a[0],a[1],P(2),P(3),P(4),a[5]); }
+S(IsDBCSLeadByteEx) { return IsDBCSLeadByteEx(a[0],a[1]); }
+S(ReadProcessMemory) {
+    SIZE_T count=0;
+    BOOL ok=ReadProcessMemory(LongToHandle((LONG)a[0]),P(1),P(2),a[3],a[4] ? &count : NULL);
+    if (a[4]) *(DWORD *)P(4)=count;
+    return ok;
+}
+S(SetFilePointerEx) {
+    LARGE_INTEGER offset={.QuadPart=arg64(a+1)};
+    return SetFilePointerEx(H(0),offset,P(3),a[4]);
+}
 S(IsProcessorFeaturePresent) { return IsProcessorFeaturePresent(a[0]); }
 S(GlobalMemoryStatusEx) { return GlobalMemoryStatusEx(P(0)); }
 S(GetOEMCP) { return GetOEMCP(); }

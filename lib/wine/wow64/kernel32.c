@@ -70,6 +70,7 @@ static IMAGE_NT_HEADERS *main_nt_headers(void)
     return (IMAGE_NT_HEADERS *)((BYTE *)dos+dos->e_lfanew);
 }
 #include "wine-memory32.inc"
+#include "wine-version32.inc"
 
 /* PE32 SLIST_HEADER packs the pointer, depth and sequence into one
  * CMPXCHG8B operand. Use Wine's 32-bit layout and CAS loops here. */
