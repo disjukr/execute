@@ -214,6 +214,72 @@ static void check_ansi_process_launch(void)
     CloseHandle(child.hProcess);
 }
 
+static void check_heap_snapshot(HANDLE without_heaps)
+{
+    DWORD pid=GetCurrentProcessId();
+    HEAPLIST32 list;
+    list.dwSize=sizeof(list);
+    if (Heap32ListFirst(without_heaps,&list) || GetLastError()!=ERROR_NO_MORE_FILES)
+        ExitProcess(111);
+
+    HANDLE heap=HeapCreate(0,0,0);
+    if (!heap) ExitProcess(112);
+    BYTE *a=HeapAlloc(heap,0,61), *b=HeapAlloc(heap,0,600*1024);
+    if (!a || !b) ExitProcess(112);
+    HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPHEAPLIST,pid);
+    HANDLE later=HeapCreate(0,0,0);
+    if (snap==INVALID_HANDLE_VALUE || !later || !Heap32ListFirst(snap,&list) ||
+        list.th32HeapID!=(ULONG_PTR)GetProcessHeap() || list.dwFlags!=HF32_DEFAULT)
+        ExitProcess(113);
+    BOOL found=FALSE;
+    do {
+        if (list.dwSize!=sizeof(list) || list.th32ProcessID!=pid ||
+            list.th32HeapID==(ULONG_PTR)later) ExitProcess(114);
+        if (list.th32HeapID==(ULONG_PTR)heap) found=TRUE;
+    } while (Heap32ListNext(snap,&list));
+    if (GetLastError()!=ERROR_NO_MORE_FILES || !found || !Heap32ListFirst(snap,&list) ||
+        list.th32HeapID!=(ULONG_PTR)GetProcessHeap() || !CloseHandle(snap))
+        ExitProcess(115);
+
+    HEAPENTRY32 block;
+    block.dwSize=0;
+    if (Heap32First(&block,pid,(ULONG_PTR)heap) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER)
+        ExitProcess(116);
+    block.dwSize=sizeof(block);
+    if (!Heap32First(&block,pid,(ULONG_PTR)heap)) ExitProcess(117);
+    DWORD seen=0;
+    do {
+        if (block.dwSize!=sizeof(block) || block.th32ProcessID!=pid ||
+            block.th32HeapID!=(ULONG_PTR)heap || block.dwLockCount) ExitProcess(118);
+        if (block.dwFlags==LF32_FIXED) {
+            if (block.dwAddress==(ULONG_PTR)a && block.dwBlockSize>=61) seen|=1;
+            if (block.dwAddress==(ULONG_PTR)b && block.dwBlockSize>=600*1024) seen|=2;
+        } else if (block.dwFlags!=LF32_FREE) ExitProcess(119);
+    } while (Heap32Next(&block));
+    if (GetLastError()!=ERROR_NO_MORE_FILES || seen!=3) ExitProcess(120);
+    if (!HeapDestroy(later) || !HeapDestroy(heap) ||
+        Heap32First(&block,pid,(ULONG_PTR)heap) || GetLastError()!=ERROR_NO_MORE_FILES) ExitProcess(121);
+    snap=CreateToolhelp32Snapshot(TH32CS_SNAPALL,0);
+    if (snap==INVALID_HANDLE_VALUE || !Heap32ListFirst(snap,&list)) ExitProcess(122);
+    MODULEENTRY32W module;
+    module.dwSize=sizeof(module);
+    if (!Module32FirstW(snap,&module) || module.th32ProcessID!=pid || !module.hModule ||
+        !CloseHandle(snap)) ExitProcess(123);
+
+    /* Exercise the dynamically sized ID list and a stale block cursor. */
+    HANDLE many[35];
+    for (unsigned i=0;i<35;i++) if (!(many[i]=HeapCreate(0,0,0))) ExitProcess(124);
+    snap=CreateToolhelp32Snapshot(TH32CS_SNAPHEAPLIST,0);
+    if (snap==INVALID_HANDLE_VALUE || !Heap32ListFirst(snap,&list)) ExitProcess(125);
+    found=FALSE;
+    while (Heap32ListNext(snap,&list)) if (list.th32HeapID==(ULONG_PTR)many[34]) found=TRUE;
+    if (!found || !CloseHandle(snap)) ExitProcess(126);
+    if (!HeapAlloc(many[34],0,48) || !Heap32First(&block,pid,(ULONG_PTR)many[34])) ExitProcess(127);
+    block.dwAddress++;
+    if (Heap32Next(&block) || GetLastError()!=ERROR_INVALID_DATA) ExitProcess(128);
+    for (unsigned i=0;i<35;i++) if (!HeapDestroy(many[i])) ExitProcess(129);
+}
+
 static HANDLE process_snapshot(void)
 {
     HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
@@ -260,6 +326,7 @@ static void check_snapshot(HANDLE handle,const PROCESS_INFORMATION *child)
     m.dwSize=sizeof(m);
     if (!module(handle,&m) || m.th32ProcessID!=pid || !m.hModule || !m.szExePath[0])
         ExitProcess(109);
+    check_heap_snapshot(handle);
     if (!CloseHandle(handle)) ExitProcess(110);
 }
 

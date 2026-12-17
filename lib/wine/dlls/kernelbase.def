@@ -931,3 +931,7 @@ GetFileVersionInfoSizeExA=version.GetFileVersionInfoSizeExA @997
 GetFileVersionInfoExA=version.GetFileVersionInfoExA @998
 GetFileVersionInfoSizeA=version.GetFileVersionInfoSizeA @999
 GetFileVersionInfoA=version.GetFileVersionInfoA @1000
+Heap32ListFirst @1001
+Heap32ListNext @1002
+Heap32First @1003
+Heap32Next @1004

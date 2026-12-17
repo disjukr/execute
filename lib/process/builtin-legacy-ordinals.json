@@ -860,7 +860,11 @@
     ["CreateWaitableTimerA","kernelbase.CreateWaitableTimerA"],
     ["RtlAddFunctionTable","ntdll.RtlAddFunctionTable"],
     ["RtlDeleteFunctionTable","ntdll.RtlDeleteFunctionTable"],
-    ["RtlInstallFunctionTableCallback","ntdll.RtlInstallFunctionTableCallback"]
+    ["RtlInstallFunctionTableCallback","ntdll.RtlInstallFunctionTableCallback"],
+    ["Heap32ListFirst","kernelbase.Heap32ListFirst"],
+    ["Heap32ListNext","kernelbase.Heap32ListNext"],
+    ["Heap32First","kernelbase.Heap32First"],
+    ["Heap32Next","kernelbase.Heap32Next"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
