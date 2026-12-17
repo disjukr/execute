@@ -50,6 +50,9 @@ void start(void)
     APTTYPEQUALIFIER qualifier;
     if (CoInitialize(NULL)!=S_OK || CoInitializeEx(NULL,COINIT_APARTMENTTHREADED)!=S_FALSE ||
         CoInitializeEx(NULL,COINIT_MULTITHREADED)!=RPC_E_CHANGED_MODE) ExitProcess(1);
+    if (OleInitialize(NULL)!=S_OK || OleInitialize(NULL)!=S_FALSE) ExitProcess(25);
+    OleUninitialize();
+    OleUninitialize();
     struct { ULONG_PTR value; DWORD guard; } token={0,42};
     IUnknown *identity=NULL;
     if (CoGetContextToken(&token.value)!=S_OK || !token.value || token.guard!=42 ||
@@ -87,6 +90,7 @@ void start(void)
     if (CoGetContextToken(&token.value)!=CO_E_NOTINITIALIZED || token.guard!=42) ExitProcess(24);
     if (CoInitializeEx(NULL,COINIT_MULTITHREADED)!=S_OK ||
         CoGetApartmentType(&type,&qualifier)!=S_OK || type!=APTTYPE_MTA) ExitProcess(6);
+    if (OleInitialize(NULL)!=RPC_E_CHANGED_MODE) ExitProcess(26);
     CoUninitialize();
     ExitProcess(42);
 }

@@ -526,13 +526,13 @@ BOOL WINAPI EnumDisplayMonitors(HDC dc,LPCRECT clip,MONITORENUMPROC proc,LPARAM 
     if (clip && !IntersectRect(&bounds,&bounds,clip)) return TRUE;
     return proc(monitor,dc,&bounds,data);
 }
-#ifdef _WIN64
 #include "user32-clipboard.h"
 
 BOOL WINAPI ExecuteOleDropTransport(HWND hwnd, UINT action, unsigned *packet)
 {
     return GuiRequest(hwnd,GUI_OLE_TEXT_DROP,action,packet)!=0;
 }
+#ifdef _WIN64
 #include "user32-scroll-state.h"
 #endif
 

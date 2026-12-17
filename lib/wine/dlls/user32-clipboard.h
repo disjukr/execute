@@ -2,7 +2,7 @@
  * server retains a copy and tracks which guest thread currently opened it. */
 struct clipboard_request {
     unsigned format,size;
-    void *data;
+    UINT64 data; /* guest address on both sides of the WoW64 transition */
     unsigned sequence;
 };
 
@@ -66,7 +66,7 @@ HANDLE WINAPI SetClipboardData(UINT format,HANDLE handle)
     }
     void *data=GlobalLock(handle);
     if (!data) return NULL;
-    struct clipboard_request request={.format=format,.size=size,.data=data};
+    struct clipboard_request request={.format=format,.size=size,.data=(UINT_PTR)data};
     BOOL ok=request_clipboard(NULL,GUEST_CLIPBOARD_SET,&request);
     const DWORD status=ok ? 0 : GetLastError();
     GlobalUnlock(handle);
@@ -85,7 +85,7 @@ HANDLE WINAPI GetClipboardData(UINT format)
     if (clipboard_memory && clipboard_sequence==request.sequence) return clipboard_memory;
     HGLOBAL handle=GlobalAlloc(GMEM_MOVEABLE,request.size);
     if (!handle) return NULL;
-    request.data=GlobalLock(handle);
+    request.data=(UINT_PTR)GlobalLock(handle);
     const BOOL ok=request.data && request_clipboard(NULL,GUEST_CLIPBOARD_GET,&request);
     const DWORD status=ok ? 0 : GetLastError();
     if (request.data) GlobalUnlock(handle);

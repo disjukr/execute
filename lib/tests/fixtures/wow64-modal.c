@@ -28,6 +28,30 @@ static void CALLBACK timer_proc(HWND hwnd,UINT msg,UINT_PTR id,DWORD time)
     fired=id;
 }
 
+static void check_clipboard(HWND owner)
+{
+    if (OleInitialize(NULL)!=S_OK) ExitProcess(48);
+    HGLOBAL mem=GlobalAlloc(GMEM_MOVEABLE,16);
+    WCHAR *text=GlobalLock(mem);
+    if (!text) ExitProcess(49);
+    text[0]=0xd55c;
+    text[1]=0;
+    GlobalUnlock(mem);
+    if (!OpenClipboard(owner) || !EmptyClipboard() || SetClipboardData(CF_UNICODETEXT,mem)!=mem ||
+        !IsClipboardFormatAvailable(CF_UNICODETEXT) || !CloseClipboard()) ExitProcess(50);
+    IDataObject *data=NULL;
+    if (OleGetClipboard(&data)!=S_OK || !data) ExitProcess(51);
+    FORMATETC format={CF_UNICODETEXT,NULL,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+    STGMEDIUM result;
+    if (data->lpVtbl->GetData(data,&format,&result)!=S_OK || result.tymed!=TYMED_HGLOBAL ||
+        !(text=GlobalLock(result.hGlobal)) || text[0]!=0xd55c || text[1]) ExitProcess(52);
+    GlobalUnlock(result.hGlobal);
+    GlobalFree(result.hGlobal);
+    data->lpVtbl->Release(data);
+    if (!OpenClipboard(owner) || !EmptyClipboard() || !CloseClipboard()) ExitProcess(53);
+    OleUninitialize();
+}
+
 static unsigned observed;
 static LRESULT CALLBACK check_message(int code,WPARAM w,LPARAM l)
 {
@@ -165,6 +189,7 @@ static void check_position(HMODULE self)
 static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
     if (msg==WM_INITDIALOG) {
+        check_clipboard(hwnd);
         static const GUID setting={0x02731015,0x4510,0x4526,{0x99,0xe6,0xe5,0xa1,0x7e,0xbd,0x1a,0xea}};
         HPOWERNOTIFY power=RegisterPowerSettingNotification(hwnd,&setting,DEVICE_NOTIFY_WINDOW_HANDLE);
         HPOWERNOTIFY resume=RegisterSuspendResumeNotification(hwnd,DEVICE_NOTIFY_WINDOW_HANDLE);
