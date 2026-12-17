@@ -939,6 +939,8 @@ S(PatBlt) { return PatBlt(H(0),a[1],a[2],a[3],a[4],a[5]); }
 S(SelectObject) { return ptr32(SelectObject(H(0),H(1))); }
 S(CreateSolidBrush) { return ptr32(CreateSolidBrush(a[0])); }
 
+S(CreateCompatibleBitmap) { return ptr32(CreateCompatibleBitmap(H(0),a[1],a[2])); }
+S(GetFontData) { return GetFontData(H(0),a[1],a[2],P(3),a[4]); }
 S(CreateCompatibleDC) {return ptr32(CreateCompatibleDC(H(0)));}
 S(DeleteDC) {return DeleteDC(H(0));}
 S(DeleteObject) {return DeleteObject(H(0));}

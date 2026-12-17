@@ -194,6 +194,7 @@ export async function runExecutable(
         "cryptsp",
         "dinput8",
         "d3d9",
+        "dwrite",
         "ws2_32",
         "wininet",
         "msvcrt",
