@@ -52,6 +52,34 @@ static LRESULT CALLBACK position_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 
+static unsigned lifecycle;
+static LRESULT CALLBACK startup_proc(HWND,UINT,WPARAM,LPARAM);
+static LRESULT CALLBACK live_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if (msg==WM_CREATE) lifecycle=lifecycle*10+2;
+    if (msg==WM_DESTROY) {
+        lifecycle=lifecycle*10+3;
+        SetWindowLongW(hwnd,GWL_WNDPROC,(LONG)startup_proc);
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+static LRESULT CALLBACK startup_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if (msg==WM_NCCREATE) {
+        lifecycle=lifecycle*10+1;
+        SetWindowLongW(hwnd,GWL_WNDPROC,(LONG)live_proc);
+    }
+    if (msg==WM_NCDESTROY) lifecycle=lifecycle*10+4;
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+static void check_subclass_lifetime(HMODULE self)
+{
+    WNDCLASSW wc={.lpfnWndProc=startup_proc,.hInstance=self,.lpszClassName=L"GuestLifetime"};
+    if (!RegisterClassW(&wc)) ExitProcess(71);
+    HWND h=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,0,0,1,1,HWND_MESSAGE,NULL,self,NULL);
+    if (!h || lifecycle!=12 || !DestroyWindow(h) || lifecycle!=1234) ExitProcess(72);
+}
+
 static WNDPROC previous;
 static LRESULT CALLBACK subclass(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
@@ -315,6 +343,7 @@ void start(void)
     check_icon(self);
     check_queue();
     check_position(self);
+    check_subclass_lifetime(self);
     HACCEL table=LoadAcceleratorsW(self,MAKEINTRESOURCEW(124));
     ACCEL entry={0};
     if (!table || CopyAcceleratorTableW(table,&entry,1)!=1 || entry.fVirt!=(FVIRTKEY|FCONTROL) ||

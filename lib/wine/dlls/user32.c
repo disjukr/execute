@@ -2220,12 +2220,17 @@ fail:
     GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
     return NULL;
 #else
+    /* WM_NCCREATE often replaces the window procedure. Dispatch each
+     * following message to the current subclass, even during creation. */
     if (!dc || !proc || !proc(hwnd,WM_NCCREATE,0,(LPARAM)cs) ||
-        proc(hwnd,WM_CREATE,0,(LPARAM)cs)==-1) {
+        !(proc=window_procedure(hwnd)) || proc(hwnd,WM_CREATE,0,(LPARAM)cs)==-1) {
+        if (!IsWindow(hwnd)) return NULL;
+        if (proc) proc(hwnd,WM_NCDESTROY,0,0);
         if (DisplayWindowDC(hwnd)) DisplayFreeDC(dc);
         GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
         return NULL;
     }
+    if (!(proc=window_procedure(hwnd))) return NULL;
     if ((cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,proc);
     return GuiRequest(hwnd,GUI_INVALIDATE,0,NULL) ? hwnd : NULL;
 #endif
@@ -3421,7 +3426,7 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
     /* Keep the HWND valid and marked throughout both destruction callbacks. */
     HMENU menu=DisplayFreeDC(dc);
     proc(hwnd,WM_DESTROY,0,0);
-    proc(hwnd,WM_NCDESTROY,0,0);
+    if ((proc=window_procedure(hwnd))) proc(hwnd,WM_NCDESTROY,0,0);
     if (menu) DestroyMenu(menu);
     return GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
 #endif
