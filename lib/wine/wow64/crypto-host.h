@@ -2,6 +2,33 @@
  * Wine's CSP owns the verification contexts, hashes and keys. Its handles
  * are indices but the output slots are ULONG_PTR, four bytes in PE32. */
 #include <wincrypt.h>
+#include <bcrypt.h>
+
+/* Reuse the guest's Wine BCrypt provider. Hash and algorithm handles are
+ * pointers into the low guest heap. Only the output slot changes width. */
+#define CNG(name) \
+    __typeof__(&name) fn=(void *)native_export(L"bcrypt.dll",#name); \
+    if (!fn) return (NTSTATUS)0xc000007a;
+#define CNG_CALL(name,...) S(name) { CNG(name) return fn(__VA_ARGS__); }
+#define CNG_HANDLE(name,slot,...) S(name) { \
+    CNG(name) \
+    void *result=NULL; \
+    NTSTATUS status=fn(__VA_ARGS__); \
+    if (status>=0 && a[slot]) *(DWORD *)P(slot)=ptr32(result); \
+    return status; \
+}
+CNG_HANDLE(BCryptOpenAlgorithmProvider,0,a[0]?&result:NULL,P(1),P(2),a[3])
+CNG_HANDLE(BCryptCreateHash,1,P(0),a[1]?&result:NULL,P(2),a[3],P(4),a[5],a[6])
+CNG_CALL(BCryptCloseAlgorithmProvider,P(0),a[1])
+CNG_CALL(BCryptGetFipsAlgorithmMode,P(0))
+CNG_CALL(BCryptGenRandom,P(0),P(1),a[2],a[3])
+CNG_CALL(BCryptGetProperty,P(0),P(1),P(2),a[3],P(4),a[5])
+CNG_CALL(BCryptHashData,P(0),P(1),a[2],a[3])
+CNG_CALL(BCryptFinishHash,P(0),P(1),a[2],a[3])
+CNG_CALL(BCryptDestroyHash,P(0))
+#undef CNG_HANDLE
+#undef CNG_CALL
+#undef CNG
 
 #define CSP(name) \
     __typeof__(&name) fn=(void *)native_export(L"cryptsp.dll",#name); \
