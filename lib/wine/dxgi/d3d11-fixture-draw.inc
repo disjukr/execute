@@ -44,6 +44,11 @@ static UINT pack_sampler(const struct sampler *sampler)
     return (d->Filter&0x15) | (d->AddressU<<8) | (d->AddressV<<12) | ((a-1)<<16);
 }
 
+static UINT pack_stencil(const D3D11_DEPTH_STENCILOP_DESC *d)
+{
+    return d->StencilFailOp|(d->StencilDepthFailOp<<8)|(d->StencilPassOp<<16)|(d->StencilFunc<<24);
+}
+
 static BOOL snapshot_uniforms(UINT *out,const struct shader_uniforms *layout,
                               struct fixture_buffer *const *bindings)
 {
@@ -140,7 +145,6 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
 #ifdef EXECUTE_ATLAS_DRAW
             !vs->resource || !ps->resource || !layout->resource || !stride || (stride&3u) ||
             (!indexed && (context->scissoring || context->blend.BlendEnable)) ||
-            (context->bound_depth && context->depth_state.StencilEnable) ||
 #else
             stride!=16 ||
 #endif
@@ -160,20 +164,22 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
      * immutable packet even if another thread immediately maps WRITE_DISCARD. */
     struct fixture_target *depth=context->bound_depth;
     const D3D11_DEPTH_STENCIL_DESC ds=context->depth_state;
-    if (ds.DepthFunc && !ds.DepthEnable) depth=NULL;
+    const BOOL stencil=depth && ds.StencilEnable && depth->surface->desc.Format!=DXGI_FORMAT_D32_FLOAT;
+    if (ds.DepthFunc && !ds.DepthEnable && !stencil) depth=NULL;
     const D3D11_RASTERIZER_DESC raster=context->raster_state;
     UINT state=(raster.CullMode ? raster.CullMode : D3D11_CULL_BACK)<<5;
     if (raster.FrontCounterClockwise) state|=128;
     if (depth) {
         state|=ds.DepthFunc ? ds.DepthFunc : D3D11_COMPARISON_LESS;
-        if (!ds.DepthFunc || ds.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ALL) state|=16;
+        if (!ds.DepthFunc || (ds.DepthEnable && ds.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ALL)) state|=16;
     }
     const UINT vsize=vs->uniforms.bytes,psize=ps->uniforms.bytes;
     UINT storage[24+128];
     const UINT fixed=indexed ? 24 : 12;
     const UINT texture_offset=fixed+4*(stream_count-1);
-    const UINT header=texture_offset+4*pairs;
-    state|=((stream_count-1)<<8)|(pairs<<12);
+    const UINT stencil_offset=texture_offset+4*pairs;
+    const UINT header=stencil_offset+(stencil ? 4 : 0);
+    state|=((stream_count-1)<<8)|(pairs<<12)|(stencil ? 1<<17 : 0);
     UINT size=header*sizeof(UINT)+vsize+psize;
     D3D11_RECT clip={0,0,surface->desc.Width,surface->desc.Height};
     if (indexed && context->scissoring) {
@@ -253,6 +259,12 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
         entry[2]=j<bindings->sampler_count ? bindings->samplers[j] : UINT_MAX;
         entry[3]=entry[2]!=UINT_MAX ? pack_sampler(context->samplers[STAGE_PS][entry[2]]) : 0;
         if (textures[j]) surface_retain_locked(textures[j]);
+    }
+    if (stencil) {
+        packet[stencil_offset]=pack_stencil(&ds.FrontFace);
+        packet[stencil_offset+1]=pack_stencil(&ds.BackFace);
+        packet[stencil_offset+2]=ds.StencilReadMask|(ds.StencilWriteMask<<8);
+        packet[stencil_offset+3]=context->stencil_ref&255;
     }
     request.command=indexed ? GFX_DRAW_INDEXED : GFX_DRAW_GEOMETRY;
     request.bytes=size;
