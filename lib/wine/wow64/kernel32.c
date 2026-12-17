@@ -64,4 +64,11 @@ BOOL WINAPI PortWriteConsoleA(HANDLE handle,const void *buffer,DWORD size,DWORD 
 #include "exception.h"
 HANDLE WINAPI PortGlobalHandle(void *p) { return p; }
 
+static IMAGE_NT_HEADERS *main_nt_headers(void)
+{
+    IMAGE_DOS_HEADER *dos=(IMAGE_DOS_HEADER *)main_image();
+    return (IMAGE_NT_HEADERS *)((BYTE *)dos+dos->e_lfanew);
+}
+#include "wine-memory32.inc"
+
 #include "critical-section.h"

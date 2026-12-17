@@ -20,6 +20,13 @@ void start(void)
     MEMORYSTATUSEX mem;
     mem.dwLength=sizeof(mem);
     if (!GlobalMemoryStatusEx(&mem) || !mem.ullTotalPhys) ExitProcess(3);
+    struct { MEMORYSTATUS status; DWORD sentinel; } legacy;
+    legacy.sentinel=0xdecafbad;
+    GlobalMemoryStatus(&legacy.status);
+    if (legacy.sentinel!=0xdecafbad || legacy.status.dwLength!=sizeof(MEMORYSTATUS) ||
+        legacy.status.dwTotalPhys!=min(mem.ullTotalPhys,MAXLONG) ||
+        legacy.status.dwTotalVirtual!=min(mem.ullTotalVirtual,MAXLONG) ||
+        legacy.status.dwMemoryLoad>100) ExitProcess(39);
     /* The Windows physical page count at KUSER_SHARED_DATA+0x2e8
      * stays constant when the process grows its linear memory. */
     DWORD pages=*(volatile const DWORD *)0x7ffe02e8;
