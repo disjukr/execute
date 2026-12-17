@@ -407,3 +407,4 @@ UnregisterSuspendResumeNotification @383
 GetPropA @384
 SetPropA @385
 RemovePropA @386
+ChangeWindowMessageFilterEx @387

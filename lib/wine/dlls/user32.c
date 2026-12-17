@@ -2459,6 +2459,18 @@ BOOL WINAPI ChangeWindowMessageFilter(UINT message,DWORD action)
     return FALSE;
 }
 
+BOOL WINAPI ChangeWindowMessageFilterEx(HWND hwnd,UINT message,DWORD action,CHANGEFILTERSTRUCT *change)
+{
+    if (message>0xffff || action>MSGFLT_DISALLOW || (change && change->cbSize!=sizeof(*change)))
+        SetLastError(ERROR_INVALID_PARAMETER);
+    else if (!IsWindow(hwnd))
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    else
+        /* As for the process-wide call, there is no UIPI filter in this desktop. */
+        SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
 #ifdef _WIN64
 UINT_PTR WINAPI wine_delegate_input(void *,void *,void *,void *,void *,void *);
 /* InputStateManager registers a thread and a callback for QS_POINTER.

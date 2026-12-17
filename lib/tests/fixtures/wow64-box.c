@@ -75,6 +75,11 @@ void start(void)
     UINT atom=RegisterWindowMessageW(L"Wow64 test");
     if (atom<0xc000 || atom!=RegisterWindowMessageA("Wow64 test") ||
         atom!=RegisterClipboardFormatW(L"Wow64 test")) ExitProcess(1);
+    CHANGEFILTERSTRUCT filter={sizeof(filter),42};
+    if (ChangeWindowMessageFilterEx(NULL,WM_DROPFILES,MSGFLT_ALLOW,&filter) ||
+        GetLastError()!=ERROR_INVALID_WINDOW_HANDLE || filter.ExtStatus!=42 ||
+        ChangeWindowMessageFilterEx(NULL,WM_DROPFILES,3,NULL) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(22);
     if (ChangeWindowMessageFilter(WM_DROPFILES,MSGFLT_ADD) || GetLastError()!=ERROR_NOT_SUPPORTED ||
         ChangeWindowMessageFilter(0x10000,MSGFLT_ADD) || GetLastError()!=ERROR_INVALID_PARAMETER)
         ExitProcess(7);
