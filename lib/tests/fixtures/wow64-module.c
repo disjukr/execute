@@ -17,6 +17,10 @@ BOOL WINAPI DllMain(HMODULE image,DWORD reason,LPVOID reserved)
 }
 DWORD __cdecl Probe(DWORD add,DWORD *count)
 {
+#if MODULE_KIND==2
+    /* An optional system import must not prevent loading the plugin. */
+    if (add==MAXDWORD) return GetLargePageMinimum();
+#endif
     detaches=count;
     return initialized+add;
 }
