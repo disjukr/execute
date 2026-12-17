@@ -13,7 +13,11 @@ void start(void)
     WCHAR **args=CommandLineToArgvW(L"\"a b\" \"\" c\\\"d",&argc);
     if (!args || argc!=3 || args[3] || args[0][1]!=' ' || *args[1] ||
         args[2][1]!='"' || args[2][2]!='d' || LocalFree(args)) ExitProcess(2);
-    args=CommandLineToArgvW(L"",&argc);
+    HMODULE argv=LoadLibraryW(L"api-ms-win-core-commandlinetoargv-l1-1-0.dll");
+    LPWSTR *(WINAPI *parse)(LPCWSTR,int *)=(void *)GetProcAddress(argv,"CommandLineToArgvW");
+    if (!argv || !parse) ExitProcess(23);
+    args=parse(L"",&argc);
+    FreeLibrary(argv);
     if (!args || argc!=1 || args[1] || !*args[0] || LocalFree(args)) ExitProcess(3);
     TIMECAPS caps;
     if (timeGetDevCaps(&caps,sizeof(caps)-1)!=TIMERR_NOCANDO ||

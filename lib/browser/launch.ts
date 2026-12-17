@@ -199,6 +199,7 @@ export async function runExecutable(
         "dinput8",
         "d3d9",
         "dwrite",
+        "urlmon",
         "ws2_32",
         "wininet",
         "msvcrt",
