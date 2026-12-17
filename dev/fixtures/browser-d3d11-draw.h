@@ -63,7 +63,31 @@ static void check_draw(ID3D11Device *device,ID3D11DeviceContext *context)
         ID3D11DeviceContext_IASetPrimitiveTopology(context,(D3D11_PRIMITIVE_TOPOLOGY)i);
         ID3D11DeviceContext_Draw(context,i==1 ? 1 : 2,i==1 ? 9 : 7);
     }
+    /* Blend over one red pixel and limit a second draw to the blue channel. */
+    const D3D11_RASTERIZER_DESC raster={.FillMode=D3D11_FILL_SOLID,.CullMode=D3D11_CULL_NONE,
+        .DepthClipEnable=TRUE,.ScissorEnable=TRUE};
+    ID3D11RasterizerState *rs;
+    if (FAILED(ID3D11Device_CreateRasterizerState(device,&raster,&rs))) ExitProcess(92);
+    ID3D11DeviceContext_RSSetState(context,rs);
+    ID3D11DeviceContext_IASetPrimitiveTopology(context,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    const D3D11_VIEWPORT full={0,0,4,3,0,1};
+    ID3D11DeviceContext_RSSetViewports(context,1,&full);
+    static const D3D11_BLEND_DESC output[]={
+        {.RenderTarget={{TRUE,D3D11_BLEND_ONE,D3D11_BLEND_ONE,D3D11_BLEND_OP_ADD,
+            D3D11_BLEND_ONE,D3D11_BLEND_ZERO,D3D11_BLEND_OP_ADD,D3D11_COLOR_WRITE_ENABLE_ALL}}},
+        {.RenderTarget={{.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_BLUE}}}
+    };
+    for (LONG i=0;i<2;i++) {
+        const D3D11_RECT clip={i*3,1,i*3+1,2};
+        ID3D11DeviceContext_RSSetScissorRects(context,1,&clip);
+        ID3D11BlendState *blend;
+        if (FAILED(ID3D11Device_CreateBlendState(device,&output[i],&blend))) ExitProcess(93);
+        ID3D11DeviceContext_OMSetBlendState(context,blend,NULL,0xffffffff);
+        ID3D11DeviceContext_Draw(context,4,3);
+        ID3D11BlendState_Release(blend);
+    }
     ID3D11DeviceContext_ClearState(context);
+    ID3D11RasterizerState_Release(rs);
     ID3D11Buffer_Release(ib);
     D3D11_TEXTURE2D_DESC staging_desc;
     ID3D11Texture2D_GetDesc(target,&staging_desc);
@@ -77,8 +101,8 @@ static void check_draw(ID3D11Device *device,ID3D11DeviceContext *context)
     if (FAILED(ID3D11DeviceContext_Map(context,(ID3D11Resource *)staging,0,D3D11_MAP_READ,0,&map))) ExitProcess(88);
     for (UINT y=0;y<3;y++) for (UINT x=0;x<4;x++) {
         const BYTE *p=(BYTE *)map.pData+y*map.RowPitch+x*4;
-        BOOL drawn=y!=1 || x==2;
-        if (*(const DWORD *)p!=(drawn ? 0xff004080u : 0xffff0000u)) ExitProcess(89);
+        static const DWORD middle[]={0xffff4080u,0xffff0000u,0xff004080u,0xffff0080u};
+        if (*(const DWORD *)p!=(y==1 ? middle[x] : 0xff004080u)) ExitProcess(89);
     }
     ID3D11DeviceContext_Unmap(context,(ID3D11Resource *)staging,0);
     ID3D11Texture2D_Release(staging);

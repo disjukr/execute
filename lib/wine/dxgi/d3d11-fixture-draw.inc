@@ -127,9 +127,9 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     case D3D11_PRIMITIVE_TOPOLOGY_POINTLIST: primitive=4; break;
     default: wined3d_mutex_unlock(); d3d_fixture_unsupported();
     }
-    /* No rasterized pixels are produced without an active viewport. */
+    /* Every supported attachment is single-sampled. */
     const D3D11_VIEWPORT viewport=context->viewport;
-    if (!count || !viewport.Width || !viewport.Height) {
+    if (!count || !viewport.Width || !viewport.Height || !(context->sample_mask&1)) {
         wined3d_mutex_unlock();
         return;
     }
@@ -186,7 +186,7 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     }
     struct browser_surface *sampled=indexed && !pairs ? context->sampled : NULL;
     if (indexed && (!indices || first>capacity || count>capacity-first ||
-            context->sample_mask!=UINT_MAX || (sampled && (sampled==surface || !sampled->resource)))) {
+            (sampled && (sampled==surface || !sampled->resource)))) {
         wined3d_mutex_unlock();
         d3d_fixture_unsupported();
     }
@@ -194,7 +194,6 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     if (!vertex || !view || !vs || !ps || !layout ||
 #ifdef EXECUTE_ATLAS_DRAW
             !vs->resource || !ps->resource || !layout->resource || !stride || (stride&3u) ||
-            (!indexed && (context->scissoring || context->blend.BlendEnable)) ||
 #else
             context->topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST ||
             stride!=16 || context->viewport.Width!=surface->desc.Width ||
@@ -225,7 +224,13 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     }
     const UINT vsize=vs->uniforms.bytes,psize=ps->uniforms.bytes;
     UINT storage[24+128];
-    const UINT fixed=indexed ? 24 : 12;
+    /* Indexed packets already carry the clip and blend words. Append two
+     * registers for Draw only when it needs non-default output state. */
+    const D3D11_RENDER_TARGET_BLEND_DESC blend=context->blend;
+    const BOOL output_state=!indexed && (context->scissoring || blend.BlendEnable ||
+        blend.RenderTargetWriteMask!=D3D11_COLOR_WRITE_ENABLE_ALL);
+    if (output_state) state|=1<<22;
+    const UINT fixed=indexed ? 24 : output_state ? 20 : 12;
     const UINT texture_offset=fixed+4*(stream_count-1);
     const UINT stencil_offset=texture_offset+4*pairs;
     const UINT viewport_offset=stencil_offset+(stencil ? 4 : 0);
@@ -235,7 +240,7 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     state|=((stream_count-1)<<8)|(pairs<<12)|(stencil ? 1<<17 : 0)|(custom_viewport ? 1<<18 : 0);
     UINT size=header*sizeof(UINT)+vsize+psize;
     D3D11_RECT clip={0,0,surface->desc.Width,surface->desc.Height};
-    if (indexed && context->scissoring) {
+    if (context->scissoring) {
         D3D11_RECT scissor=context->scissor;
         if (scissor.left>clip.left) clip.left=scissor.left;
         if (scissor.top>clip.top) clip.top=scissor.top;
@@ -291,18 +296,21 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
         packet[15]=(UINT)base;
         packet[16]=sampled ? sampled->resource : 0;
         packet[17]=!context->point_clamp;
-        packet[18]=clip.left; packet[19]=clip.top;
-        packet[20]=clip.right; packet[21]=clip.bottom;
-        const D3D11_RENDER_TARGET_BLEND_DESC blend=context->blend;
-        packet[22]=(UINT)blend.RenderTargetWriteMask<<24;
-        packet[23]=0;
-        if (blend.BlendEnable) {
-            packet[22]|=blend.SrcBlend|(blend.DestBlend<<8)|(blend.BlendOp<<16);
-            packet[23]=blend.SrcBlendAlpha|(blend.DestBlendAlpha<<8)|(blend.BlendOpAlpha<<16);
-        }
         if (sampled) surface_retain_locked(sampled);
         buffer_retain_locked(indices);
         ++indices->submissions;
+    }
+    if (indexed || output_state) {
+        UINT *output=packet+(indexed ? 18 : 12);
+        output[0]=clip.left; output[1]=clip.top;
+        output[2]=clip.right; output[3]=clip.bottom;
+        output[4]=(UINT)blend.RenderTargetWriteMask<<24;
+        output[5]=0;
+        if (blend.BlendEnable) {
+            output[4]|=blend.SrcBlend|(blend.DestBlend<<8)|(blend.BlendOp<<16);
+            output[5]=blend.SrcBlendAlpha|(blend.DestBlendAlpha<<8)|(blend.BlendOpAlpha<<16);
+        }
+        if (output_state) output[6]=output[7]=0;
     }
     for (UINT j=0;j<stream_count;j++) {
         if (j) buffer_retain_locked(streams[j].buffer);

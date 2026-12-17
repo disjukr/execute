@@ -189,8 +189,9 @@ other shader profiles is excluded from normal builds and releases.
   pixels through CopyResource and a staging Map.
 - **draw** uses pinned Wine DXBC for a float4 POSITION and a constant pixel
   color. It checks validation-only shader creation, primitive topologies,
-  viewport placement and strip restart with a base vertex. It reads back
-  all 12 pixels of the render target.
+  viewport placement and strip restart with a base vertex. It also uses
+  non-indexed strips to test clipping, additive blending and a blue-only
+  write mask. It reads back all 12 pixels of the render target.
 - **composition** freezes a magenta render target at EndDraw, overwrites the
   source with green, and checks the committed texture and its translated bounds.
 - **text** uses D2D1CreateDeviceContext on a DXGI surface, the Wine DrawText
