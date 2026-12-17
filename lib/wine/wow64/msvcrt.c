@@ -12,6 +12,7 @@ __declspec(dllimport) void WINAPI RtlUnwind(void *,void *,EXCEPTION_RECORD *,voi
 #include <string.h>
 #include <float.h>
 #include <limits.h>
+#define WARN(...) ((void)0)
 #define ERR(...) ((void)0)
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
 typedef long __msvcrt_long;
@@ -28,6 +29,14 @@ typedef int (CDECL *MSVCRT_new_handler_func)(size_t);
 static MSVCRT_new_handler_func MSVCRT_new_handler;
 static LONG MSVCRT_new_mode;
 static CRITICAL_SECTION heap_lock;
+typedef void (CDECL *_PVFV)(void);
+typedef struct { _PVFV *_first,*_last,*_end; } _onexit_table_t;
+typedef void (WINAPI *_tls_callback_type)(void *,ULONG,void *);
+static _onexit_table_t MSVCRT_atexit_table;
+static _tls_callback_type tls_atexit_callback;
+static CRITICAL_SECTION MSVCRT_onexit_cs={.LockCount=-1}, exit_lock={.LockCount=-1};
+#define LOCK_EXIT EnterCriticalSection(&exit_lock)
+#define UNLOCK_EXIT LeaveCriticalSection(&exit_lock)
 #define LOCK_HEAP EnterCriticalSection(&heap_lock)
 #define UNLOCK_HEAP LeaveCriticalSection(&heap_lock)
 #define MSVCRT_CHECK_PMT(expr) ((expr) || (*_errno()=EINVAL,0))
@@ -90,6 +99,11 @@ static BOOL WINAPI init_environ(INIT_ONCE *once,void *arg,void **ctx)
     MSVCRT__environ=entries;
     environment=block;
     return TRUE;
+}
+
+int CDECL _initialize_narrow_environment(void)
+{
+    return InitOnceExecuteOnce(&env_once,init_environ,NULL,NULL) ? 0 : -1;
 }
 
 BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)

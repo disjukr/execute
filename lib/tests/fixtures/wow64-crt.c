@@ -25,6 +25,26 @@ static void __cdecl first(void) { order=4; }
 static void __cdecl second(void) { order=order*10+2; }
 static int __cdecl finish(void) { return order; }
 
+static void check_onexit(HMODULE crt)
+{
+    struct { init_fn *first,*last,*end; DWORD guard; } table={NULL,NULL,NULL,42};
+    int (__cdecl *init)(void *)=(void *)GetProcAddress(crt,"_o__initialize_onexit_table");
+    int (__cdecl *add)(void *,init_fn)=(void *)GetProcAddress(crt,"_o__register_onexit_function");
+    int (__cdecl *run)(void *)=(void *)GetProcAddress(crt,"_o__execute_onexit_table");
+    int (__cdecl *register_exit)(init_fn)=(void *)GetProcAddress(crt,"_o__crt_atexit");
+    void (__cdecl *flush)(void)=(void *)GetProcAddress(crt,"_o__cexit");
+    if (!init || !add || !run || !register_exit || !flush || init(NULL)!=-1 ||
+        init(&table) || add(&table,second) || add(&table,first) || run(&table) ||
+        order!=42 || table.first || table.last || table.end || table.guard!=42) ExitProcess(87);
+    order=0;
+    if (run(&table) || order || register_exit(second) || register_exit(first)) ExitProcess(88);
+    flush();
+    if (order!=42) ExitProcess(89);
+    order=0;
+    flush();
+    if (order) ExitProcess(90);
+}
+
 __declspec(dllimport) __attribute__((returns_twice)) int __cdecl _setjmp3(DWORD *,int,...);
 __declspec(dllimport) __declspec(noreturn) void __cdecl longjmp(DWORD *,int);
 static volatile int unwound;
@@ -54,6 +74,7 @@ void start(void)
     HMODULE crt=GetModuleHandleW(L"msvcrt.dll");
     if (!crt || !GetProcAddress(crt,"_purecall") ||
         GetProcAddress(crt,"_o__purecall")!=GetProcAddress(crt,"_purecall")) ExitProcess(85);
+    check_onexit(crt);
     int (__cdecl *compare)(const WCHAR *,const WCHAR *,size_t)=(void *)GetProcAddress(crt,"wcsncmp");
     if (!compare || compare(L"abc",L"abd",2) || compare(L"abc",L"abd",3)>=0) ExitProcess(86);
     char *stop;
