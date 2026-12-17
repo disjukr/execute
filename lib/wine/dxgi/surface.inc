@@ -9,7 +9,8 @@ unsigned GuiRequest(HWND owner,unsigned op,unsigned version,const void *request)
 enum gfx_cmd { GFX_OPEN=1,GFX_ALLOCATE,GFX_UPLOAD,GFX_DESTROY,GFX_PRESENT,GFX_CLOSE,GFX_FREEZE,GFX_DROP_SNAPSHOT,
     GFX_ALLOCATE_TARGET,GFX_CLEAR_TARGET,GFX_DEVICE_STATUS,GFX_ALLOCATE_VERTEX_BUFFER,
     GFX_CREATE_SHADER,GFX_CREATE_LAYOUT,GFX_VALIDATE_BOUND_SHADERS,GFX_DRAW_TRIANGLE,GFX_COPY_RESOURCE,GFX_COPY_REGION,GFX_ALLOCATE_READBACK,GFX_READBACK,GFX_WAIT=24,GFX_UPLOAD_REGION=25,GFX_DRAW_TEXTURE=26,
-    GFX_ALLOCATE_DEPTH,GFX_CLEAR_DEPTH,GFX_DRAW_GEOMETRY,GFX_DRAW_INDEXED,GFX_DRAW_INLINE };
+    GFX_ALLOCATE_DEPTH,GFX_CLEAR_DEPTH,GFX_DRAW_GEOMETRY,GFX_DRAW_INDEXED,GFX_DRAW_INLINE,
+    GFX_ALLOCATE_VOLUME,GFX_UPLOAD_VOLUME };
 struct gfx_request { UINT command,resource,width,height,pitch,bytes; UINT64 address; };
 _Static_assert(sizeof(struct gfx_request)==32 && offsetof(struct gfx_request,address)==24,"test graphics v2");
 static unsigned gfx_call(struct gfx_request req)
@@ -137,6 +138,8 @@ struct browser_surface {
     ID3D11Texture2D texture_iface;
 #ifdef EXECUTE_ATLAS_DRAW
     ID3D10Texture2D ten;
+    ID3D11Texture3D volume_iface;
+    D3D11_TEXTURE3D_DESC volume_desc;
 #endif
 #ifdef EXECUTE_DXGI_RUNTIME
     RECT guard;
@@ -487,6 +490,26 @@ static UINT bc_block_size(DXGI_FORMAT format)
     return 0;
 }
 
+static void register_surface(struct browser_surface *surface,IDXGIDevice *iface,
+        const DXGI_SURFACE_DESC *desc,UINT resource,BOOL readback)
+{
+    surface->iface.lpVtbl=&surface_vtbl;
+    surface->refs=1;
+#ifdef EXECUTE_D3D11_IO_FIXTURE
+    surface->pins=0;
+#endif
+    surface->device=device_impl(iface);
+    surface->desc=*desc;
+    surface->resource=resource;
+    surface->readback=readback;
+    wined3d_private_store_init(&surface->private_store);
+    IDXGIDevice_AddRef(iface);
+    wined3d_mutex_lock();
+    surface->next=surface->device->surfaces;
+    surface->device->surfaces=surface;
+    wined3d_mutex_unlock();
+}
+
 static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,BOOL staged,BOOL render_target,BOOL readback,
         UINT levels,UINT layers,IDXGISurface **out)
 {
@@ -517,21 +540,7 @@ static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC
         return resource ? bridge_status(resource) : E_FAIL;
     }
     if (surface->staging) memset(surface->staging,0,surface->pitch*desc->Height);
-    surface->iface.lpVtbl=&surface_vtbl;
-    surface->refs=1;
-#ifdef EXECUTE_D3D11_IO_FIXTURE
-    surface->pins=0;
-#endif
-    surface->device=device_impl(iface);
-    surface->desc=*desc;
-    surface->resource=resource;
-    surface->readback=readback;
-    wined3d_private_store_init(&surface->private_store);
-    IDXGIDevice_AddRef(iface);
-    wined3d_mutex_lock();
-    surface->next=surface->device->surfaces;
-    surface->device->surfaces=surface;
-    wined3d_mutex_unlock();
+    register_surface(surface,iface,desc,resource,readback);
     *out=&surface->iface;
     return S_OK;
 }

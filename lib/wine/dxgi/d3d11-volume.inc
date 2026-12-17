@@ -1,0 +1,163 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+/* ID3D11Texture3D has one subresource per mip. Share the browser resource
+ * lifetime and context pins, without exposing a volume as IDXGISurface. */
+static const ID3D11Texture3DVtbl d3d_volume_vtbl;
+static struct browser_surface *d3d_volume_impl(ID3D11Texture3D *iface)
+{
+    return CONTAINING_RECORD(iface,struct browser_surface,volume_iface);
+}
+static BOOL is_volume(ID3D11Resource *r)
+{
+    return r && r->lpVtbl==(const ID3D11ResourceVtbl *)&d3d_volume_vtbl;
+}
+static ULONG WINAPI d3d_volume_AddRef(ID3D11Texture3D *iface)
+{
+    return IDXGISurface_AddRef(&d3d_volume_impl(iface)->iface);
+}
+static ULONG WINAPI d3d_volume_Release(ID3D11Texture3D *iface)
+{
+    return IDXGISurface_Release(&d3d_volume_impl(iface)->iface);
+}
+static HRESULT WINAPI d3d_volume_QueryInterface(ID3D11Texture3D *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild) &&
+        !IsEqualGUID(iid,&IID_ID3D11Resource) && !IsEqualGUID(iid,&IID_ID3D11Texture3D)) return E_NOINTERFACE;
+    *out=iface;
+    d3d_volume_AddRef(iface);
+    return S_OK;
+}
+static void WINAPI d3d_volume_GetDevice(ID3D11Texture3D *iface,ID3D11Device **out)
+{
+    *out=&d3d_volume_impl(iface)->device->d3d_iface;
+    ID3D11Device_AddRef(*out);
+}
+static void WINAPI d3d_volume_GetType(ID3D11Texture3D *iface,D3D11_RESOURCE_DIMENSION *out)
+{
+    *out=D3D11_RESOURCE_DIMENSION_TEXTURE3D;
+}
+static void WINAPI d3d_volume_GetDesc(ID3D11Texture3D *iface,D3D11_TEXTURE3D_DESC *out)
+{
+    *out=d3d_volume_impl(iface)->volume_desc;
+}
+static void WINAPI d3d_volume_SetEvictionPriority(ID3D11Texture3D *iface,UINT priority)
+{
+    d3d_volume_impl(iface)->priority=priority;
+}
+static UINT WINAPI d3d_volume_GetEvictionPriority(ID3D11Texture3D *iface)
+{
+    return d3d_volume_impl(iface)->priority;
+}
+D3D_PRIVATE_METHODS(d3d_volume,ID3D11Texture3D)
+
+static UINT volume_pixel_size(DXGI_FORMAT format)
+{
+    if (format==DXGI_FORMAT_R8_UNORM || format==DXGI_FORMAT_A8_UNORM) return 1;
+    if (format==DXGI_FORMAT_R8G8B8A8_UNORM || format==DXGI_FORMAT_B8G8R8A8_UNORM) return 4;
+    return 0;
+}
+static D3D11_BOX volume_extent(const D3D11_TEXTURE3D_DESC *d,UINT level)
+{
+    return (D3D11_BOX){0,0,0,max(1,d->Width>>level),max(1,d->Height>>level),max(1,d->Depth>>level)};
+}
+static UINT volume_span(UINT w,UINT h,UINT depth,UINT pixel,UINT row_pitch,UINT slice_pitch)
+{
+    const UINT64 row=w*pixel,slice=(UINT64)(h-1)*row_pitch+row;
+    if (row_pitch<row || (depth>1 && slice_pitch<slice)) return 0;
+    const UINT64 span=(UINT64)(depth-1)*slice_pitch+slice;
+    return span<=67108864 ? (UINT)span : 0;
+}
+static HRESULT upload_volume(struct browser_surface *s,UINT level,const D3D11_BOX *box,
+        const void *data,UINT row_pitch,UINT slice_pitch)
+{
+    const D3D11_TEXTURE3D_DESC *d=&s->volume_desc;
+    const D3D11_BOX extent=volume_extent(d,level),r=box ? *box : extent;
+    if (r.left>=r.right || r.top>=r.bottom || r.front>=r.back) return S_OK;
+    if (!data || r.right>extent.right || r.bottom>extent.bottom || r.back>extent.back) return E_INVALIDARG;
+    const UINT w=r.right-r.left,h=r.bottom-r.top,depth=r.back-r.front;
+    const UINT span=volume_span(w,h,depth,volume_pixel_size(d->Format),row_pitch,slice_pitch);
+    if (!span) return E_INVALIDARG;
+    const struct { UINT x,y,z,depth,level_format,slice_pitch; UINT64 pixels; } upload={
+        r.left,r.top,r.front,depth,level|(d->Format<<16),slice_pitch,(UINT_PTR)data};
+    _Static_assert(sizeof(upload)==32,"volume upload descriptor");
+    const UINT status=gfx_call((struct gfx_request){GFX_UPLOAD_VOLUME,s->resource,w,h,row_pitch,span,(UINT_PTR)&upload});
+    if (!status) s->uploaded=TRUE;
+    return bridge_status(status);
+}
+static HRESULT WINAPI d3d_device_CreateTexture3D(ID3D11Device *iface,const D3D11_TEXTURE3D_DESC *desc,
+        const D3D11_SUBRESOURCE_DATA *initial,ID3D11Texture3D **out)
+{
+    if (out) *out=NULL;
+    if (!desc || !desc->Width || !desc->Height || !desc->Depth || desc->Format==DXGI_FORMAT_UNKNOWN)
+        return E_INVALIDARG;
+    D3D11_TEXTURE3D_DESC d=*desc;
+    const UINT largest=max(max(d.Width,d.Height),d.Depth);
+    if (largest>D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION || (UINT64)d.Width*d.Height*d.Depth>16777216)
+        return DXGI_ERROR_UNSUPPORTED;
+    const UINT full=wined3d_log2i(largest)+1;
+    if (d.MipLevels>full) return E_INVALIDARG;
+    if (!d.MipLevels) d.MipLevels=full;
+    const UINT pixel=volume_pixel_size(d.Format);
+    if (!pixel || d.MiscFlags || d.BindFlags!=D3D11_BIND_SHADER_RESOURCE) return DXGI_ERROR_UNSUPPORTED;
+    if (d.Usage==D3D11_USAGE_DYNAMIC) {
+        if (d.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE || d.MipLevels!=1) return E_INVALIDARG;
+    } else if (d.Usage==D3D11_USAGE_IMMUTABLE || d.Usage==D3D11_USAGE_DEFAULT) {
+        if (d.CPUAccessFlags || (d.Usage==D3D11_USAGE_IMMUTABLE && !initial)) return E_INVALIDARG;
+    } else return E_INVALIDARG;
+
+    if (initial) for (UINT i=0;i<d.MipLevels;i++) {
+        D3D11_BOX r=volume_extent(&d,i);
+        if (!initial[i].pSysMem || !volume_span(r.right,r.bottom,r.back,pixel,
+            initial[i].SysMemPitch,initial[i].SysMemSlicePitch)) return E_INVALIDARG;
+    }
+    if (!out) return S_FALSE;
+    struct browser_surface *s=heap_alloc(sizeof(*s));
+    if (!s) return E_OUTOFMEMORY;
+    memset(s,0,sizeof(*s));
+    s->volume_desc=d;
+    s->volume_iface.lpVtbl=&d3d_volume_vtbl;
+    s->priority=DXGI_RESOURCE_PRIORITY_NORMAL;
+    s->pitch=pixel*d.Width;
+    s->span=s->pitch*d.Height;
+    if (d.Usage==D3D11_USAGE_DYNAMIC && !(s->staging=heap_alloc(s->span*d.Depth))) {
+        heap_free(s);
+        return E_OUTOFMEMORY;
+    }
+    const UINT resource=gfx_call((struct gfx_request){.command=GFX_ALLOCATE_VOLUME,
+        .width=d.Width,.height=d.Height,.pitch=d.Depth|(d.MipLevels<<16)|((UINT)d.Format<<24)});
+    if (!resource || resource>0x7fffffffu) {
+        heap_free(s->staging);
+        heap_free(s);
+        return resource ? bridge_status(resource) : E_FAIL;
+    }
+    const DXGI_SURFACE_DESC size={d.Width,d.Height,d.Format,{1,0}};
+    register_surface(s,&d3d_device_impl(iface)->iface,&size,resource,FALSE);
+    if (initial) for (UINT i=0;i<d.MipLevels;i++) {
+        HRESULT hr=upload_volume(s,i,NULL,initial[i].pSysMem,initial[i].SysMemPitch,initial[i].SysMemSlicePitch);
+        if (FAILED(hr)) {
+            d3d_volume_Release(&s->volume_iface);
+            return hr;
+        }
+    }
+    *out=&s->volume_iface;
+    return S_OK;
+}
+
+static HRESULT map_volume(ID3D11DeviceContext *iface,struct browser_surface *s,UINT index,D3D11_MAP mode,
+        UINT flags,D3D11_MAPPED_SUBRESOURCE *mapped)
+{
+    if (index || flags || mode!=D3D11_MAP_WRITE_DISCARD || !s->staging ||
+        s->device!=d3d_context_impl(iface)->device) return E_INVALIDARG;
+    if (InterlockedCompareExchange(&s->busy,1,0)) return DXGI_ERROR_INVALID_CALL;
+    *mapped=(D3D11_MAPPED_SUBRESOURCE){s->staging,s->pitch,s->span};
+    return S_OK;
+}
+static void unmap_volume(ID3D11DeviceContext *iface,struct browser_surface *s,UINT index)
+{
+    if (index || s->device!=d3d_context_impl(iface)->device || InterlockedCompareExchange(&s->busy,2,1)!=1)
+        return;
+    HRESULT hr=upload_volume(s,0,NULL,s->staging,s->pitch,s->span);
+    InterlockedExchange(&s->busy,0);
+    if (FAILED(hr)) d3d_fixture_unsupported();
+}

@@ -118,6 +118,9 @@ static HRESULT WINAPI prefix##_GetPrivateData(iface_type *iface,REFGUID guid,UIN
 D3D_PRIVATE_METHODS(d3d_device,ID3D11Device)
 D3D_PRIVATE_METHODS(d3d_context,ID3D11DeviceContext)
 D3D_PRIVATE_METHODS(d3d_texture,ID3D11Texture2D)
+#ifdef EXECUTE_ATLAS_DRAW
+#include "d3d11-volume.inc"
+#endif
 #include "device-state.inc"
 #include "shader-view.inc"
 #ifdef EXECUTE_ATLAS_DRAW
@@ -326,6 +329,15 @@ static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D
         UINT index,const D3D11_BOX *box,const void *bytes,UINT row_pitch,UINT depth_pitch)
 {
 #ifdef EXECUTE_ATLAS_DRAW
+    if (is_volume(resource)) {
+        struct browser_surface *s=d3d_volume_impl((ID3D11Texture3D *)resource);
+        if (s->device!=d3d_context_impl(iface)->device || s->volume_desc.Usage!=D3D11_USAGE_DEFAULT ||
+            index>=s->volume_desc.MipLevels || InterlockedCompareExchange(&s->busy,2,0)) return;
+        HRESULT hr=upload_volume(s,index,box,bytes,row_pitch,depth_pitch);
+        InterlockedExchange(&s->busy,0);
+        if (FAILED(hr) && hr!=E_INVALIDARG) d3d_fixture_unsupported();
+        return;
+    }
     if (!index && update_buffer(iface,resource,box,bytes)) return;
 #endif
     if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl)
@@ -535,6 +547,8 @@ static HRESULT WINAPI d3d_context_Map(ID3D11DeviceContext *iface,ID3D11Resource 
     if (!mapped) return E_INVALIDARG;
     *mapped=(D3D11_MAPPED_SUBRESOURCE){0};
 #ifdef EXECUTE_ATLAS_DRAW
+    if (is_volume(resource))
+        return map_volume(iface,d3d_volume_impl((ID3D11Texture3D *)resource),index,mode,flags,mapped);
     if (!index && !flags && (mode==D3D11_MAP_WRITE_DISCARD || mode==D3D11_MAP_WRITE_NO_OVERWRITE)) {
         HRESULT hr=map_vertices(iface,resource,mode,mapped);
         if (SUCCEEDED(hr) || mode!=D3D11_MAP_WRITE_DISCARD) return hr;
@@ -593,6 +607,10 @@ static HRESULT WINAPI d3d_context_Map(ID3D11DeviceContext *iface,ID3D11Resource 
 static void WINAPI d3d_context_Unmap(ID3D11DeviceContext *iface,ID3D11Resource *resource,UINT index)
 {
 #ifdef EXECUTE_ATLAS_DRAW
+    if (is_volume(resource)) {
+        unmap_volume(iface,d3d_volume_impl((ID3D11Texture3D *)resource),index);
+        return;
+    }
     if (!index && unmap_vertices(iface,resource)) return;
 #endif
     struct browser_surface *s=index ? NULL : retain_cpu_texture(iface,resource);

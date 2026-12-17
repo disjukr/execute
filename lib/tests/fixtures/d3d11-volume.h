@@ -1,0 +1,147 @@
+/* Generated SM4 tokens. VS passes through POSITION and TEXCOORD.xyz.
+ * PS reads Texture3D t7 with sampler s3 at a literal LOD. */
+static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
+{
+    static const UINT vertex_code[]={
+        0x43425844,0,0,0,0,1,0x148,3,
+        0x2c,0x80,0xd8,0x4e475349,0x4c,2,8,0x38,
+        0,0,3,0,0xf,0x41,0,0,
+        3,1,7,0x49534f50,0x4e4f4954,0x58455400,0x524f4f43,0x44,
+        0x4e47534f,0x50,2,8,0x38,0,1,3,
+        0,0xf,0x44,0,0,3,1,7,
+        0x505f5653,0x5449534f,0x4e4f49,0x43584554,0x44524f4f,0,0x52444853,0x68,
+        0x10040,0x1a,0x300005f,0x1010f2,0,0x300005f,0x101072,1,
+        0x4000067,0x1020f2,0,1,0x3000065,0x102072,1,0x5000036,
+        0x1020f2,0,0x101e46,0,0x5000036,0x102072,1,0x101246,
+        1,0x100003e,
+    };
+    static UINT pixel_code[]={
+        0x43425844,0,0,0,0,1,0x108,3,
+        0x2c,0x60,0x94,0x4e475349,0x2c,1,8,0x20,
+        0,0,3,1,7,0x43584554,0x44524f4f,0,
+        0x4e47534f,0x2c,1,8,0x20,0,0,3,
+        0,0xf,0x545f5653,0x45475241,0x54,0x52444853,0x6c,0x40,
+        0x1b,0x300005a,0x106000,3,0x4002858,0x107000,7,0x5555,
+        0x3001062,0x101072,1,0x3000065,0x1020f2,0,0xb000048,0x1020f2,
+        0,0x101e46,1,0x107e46,7,0x106000,3,0x4001,
+        0,0x100003e,
+    };
+    ID3D11VertexShader *vs;
+    ID3D11PixelShader *ps;
+    ID3D11InputLayout *layout;
+    const D3D11_INPUT_ELEMENT_DESC elements[]={
+        {"POSITION",0,DXGI_FORMAT_R32G32B32A32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
+        {"TEXCOORD",0,DXGI_FORMAT_R32G32B32_FLOAT,0,16,D3D11_INPUT_PER_VERTEX_DATA,0}};
+    CHECK(ID3D11Device_CreateInputLayout(device,elements,2,vertex_code,sizeof(vertex_code),&layout)==S_OK);
+    CHECK(ID3D11Device_CreateVertexShader(device,vertex_code,sizeof(vertex_code),NULL,&vs)==S_OK);
+    ID3D11DeviceContext_VSSetShader(ctx,vs,NULL,0);
+    ID3D11DeviceContext_IASetInputLayout(ctx,layout);
+    ID3D11VertexShader_Release(vs);
+    ID3D11InputLayout_Release(layout);
+    static const FLOAT v[][7]={{-1,-1,0,1,.75,.75,0},{-1,3,0,1,.75,.75,0},{3,-1,0,1,.75,.75,2}};
+    const D3D11_BUFFER_DESC bd={sizeof(v),D3D11_USAGE_IMMUTABLE,D3D11_BIND_VERTEX_BUFFER};
+    const D3D11_SUBRESOURCE_DATA vertices={v};
+    ID3D11Buffer *vb;
+    const UINT stride=sizeof(v[0]),zero=0;
+    CHECK(ID3D11Device_CreateBuffer(device,&bd,&vertices,&vb)==S_OK);
+    ID3D11DeviceContext_IASetVertexBuffers(ctx,0,1,&vb,&stride,&zero);
+    ID3D11Buffer_Release(vb);
+    ID3D11DeviceContext_IASetPrimitiveTopology(ctx,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    const D3D11_SAMPLER_DESC samp={.Filter=D3D11_FILTER_MIN_MAG_MIP_POINT,
+        .AddressU=D3D11_TEXTURE_ADDRESS_CLAMP,.AddressV=D3D11_TEXTURE_ADDRESS_CLAMP,
+        .AddressW=D3D11_TEXTURE_ADDRESS_CLAMP,.ComparisonFunc=D3D11_COMPARISON_NEVER,.MaxLOD=10,.MaxAnisotropy=1};
+    ID3D11SamplerState *sampler;
+    CHECK(ID3D11Device_CreateSamplerState(device,&samp,&sampler)==S_OK);
+    ID3D11DeviceContext_PSSetSamplers(ctx,3,1,&sampler);
+    ID3D11SamplerState_Release(sampler);
+
+    D3D11_TEXTURE2D_DESC target={2,1,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},
+        D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET};
+    ID3D11Texture2D *rt,*stage;
+    ID3D11RenderTargetView *rtv;
+    CHECK(ID3D11Device_CreateTexture2D(device,&target,NULL,&rt)==S_OK);
+    CHECK(ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)rt,NULL,&rtv)==S_OK);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx,1,&rtv,NULL);
+    ID3D11RenderTargetView_Release(rtv);
+    const D3D11_VIEWPORT vp={0,0,2,1,0,1};
+    ID3D11DeviceContext_RSSetViewports(ctx,1,&vp);
+    target.BindFlags=0;
+    target.Usage=D3D11_USAGE_STAGING;
+    target.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    CHECK(ID3D11Device_CreateTexture2D(device,&target,NULL,&stage)==S_OK);
+
+    /* 12-byte rows and 28-byte slices. Only (1,1,z) is sampled. */
+    const UINT base[12]={[4]=0xff112233,[11]=0xff445566},mip=0xff778899,patch=0xffc0ffee;
+    D3D11_SUBRESOURCE_DATA data[2]={{base,12,19},{&mip,4,0}};
+    D3D11_TEXTURE3D_DESC d={2,2,2,0,DXGI_FORMAT_R8G8B8A8_UNORM,
+        D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE},actual;
+    ID3D11Texture3D *texture;
+    UINT support;
+    CHECK(ID3D11Device_CheckFormatSupport(device,d.Format,&support)==S_OK && (support&D3D11_FORMAT_SUPPORT_TEXTURE3D));
+    CHECK(ID3D11Device_CreateTexture3D(device,&d,data,&texture)==E_INVALIDARG && !texture);
+    data[0].SysMemSlicePitch=28;
+    CHECK(ID3D11Device_CreateTexture3D(device,&d,data,NULL)==S_FALSE);
+    CHECK(ID3D11Device_CreateTexture3D(device,&d,data,&texture)==S_OK);
+    ID3D11Texture3D_GetDesc(texture,&actual);
+    CHECK(actual.MipLevels==2 && actual.Depth==2 && actual.Format==d.Format);
+    D3D11_RESOURCE_DIMENSION type;
+    ID3D11Texture3D_GetType(texture,&type);
+    CHECK(type==D3D11_RESOURCE_DIMENSION_TEXTURE3D);
+    ID3D11Resource *res;
+    CHECK(ID3D11Texture3D_QueryInterface(texture,&IID_IDXGISurface,(void **)&res)==E_NOINTERFACE && !res);
+    CHECK(ID3D11Texture3D_QueryInterface(texture,&IID_ID3D11Resource,(void **)&res)==S_OK && res==(ID3D11Resource *)texture);
+    ID3D11Resource_Release(res);
+    ID3D11Device *owner;
+    ID3D11Texture3D_GetDevice(texture,&owner);
+    CHECK(owner==device);
+    ID3D11Device_Release(owner);
+
+    const UINT expected[][2]={{base[4],base[11]},{base[4],patch},{mip,mip},{0x51000000,0xac000000}};
+    for (UINT pass=0;pass<ARRAYSIZE(expected);pass++) {
+        D3D11_MAPPED_SUBRESOURCE mapping;
+        if (pass==1) {
+            const D3D11_BOX r={1,1,1,2,2,2};
+            ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)texture,0,&r,&patch,4,0);
+        }
+        if (pass==3) {
+            ID3D11Texture3D_Release(texture);
+            d.Usage=D3D11_USAGE_DYNAMIC;
+            d.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+            d.Format=DXGI_FORMAT_A8_UNORM;
+            d.MipLevels=1;
+            CHECK(ID3D11Device_CreateTexture3D(device,&d,NULL,&texture)==S_OK);
+            res=(ID3D11Resource *)texture;
+            CHECK(FAILED(ID3D11DeviceContext_Map(ctx,res,0,D3D11_MAP_READ,0,&mapping)));
+            CHECK(ID3D11DeviceContext_Map(ctx,res,0,D3D11_MAP_WRITE_DISCARD,0,&mapping)==S_OK);
+            CHECK(mapping.RowPitch>=2 && mapping.DepthPitch>=2*mapping.RowPitch);
+            BYTE *bytes=mapping.pData;
+            bytes[1+mapping.RowPitch]=0x51;
+            bytes[1+mapping.RowPitch+mapping.DepthPitch]=0xac;
+            ID3D11DeviceContext_Unmap(ctx,res,0);
+        }
+        ID3D11ShaderResourceView *view;
+        CHECK(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource *)texture,NULL,&view)==S_OK);
+        D3D11_SHADER_RESOURCE_VIEW_DESC desc;
+        ID3D11ShaderResourceView_GetDesc(view,&desc);
+        CHECK(desc.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE3D && desc.Texture3D.MipLevels==(pass==3 ? 1 : 2));
+        ID3D11ShaderResourceView_GetResource(view,&res);
+        CHECK(res==(ID3D11Resource *)texture);
+        ID3D11Resource_Release(res);
+        ID3D11DeviceContext_PSSetShaderResources(ctx,7,1,&view);
+        ID3D11ShaderResourceView_Release(view);
+        pixel_code[ARRAYSIZE(pixel_code)-2]=pass==2 ? 0x3f800000 : 0;
+        CHECK(ID3D11Device_CreatePixelShader(device,pixel_code,sizeof(pixel_code),NULL,&ps)==S_OK);
+        ID3D11DeviceContext_PSSetShader(ctx,ps,NULL,0);
+        ID3D11PixelShader_Release(ps);
+        ID3D11DeviceContext_Draw(ctx,3,0);
+        ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)stage,(ID3D11Resource *)rt);
+        CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ,0,&mapping)==S_OK);
+        const UINT *pixels=mapping.pData;
+        if (pixels[0]!=expected[pass][0] || pixels[1]!=expected[pass][1]) ExitProcess(5000+pass);
+        ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+    }
+    ID3D11DeviceContext_ClearState(ctx);
+    CHECK(!ID3D11Texture3D_Release(texture));
+    ID3D11Texture2D_Release(rt);
+    ID3D11Texture2D_Release(stage);
+}

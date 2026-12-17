@@ -72,6 +72,10 @@ static HRESULT WINAPI d3d_device_CheckFormatSupport(ID3D11Device *i,DXGI_FORMAT 
     if (!support) return E_INVALIDARG;
     *support=0;
 #ifdef EXECUTE_ATLAS_DRAW
+    if (format==DXGI_FORMAT_R8_UNORM) {
+        *support=D3D11_FORMAT_SUPPORT_TEXTURE3D|D3D11_FORMAT_SUPPORT_MIP|D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+        return S_OK;
+    }
     if (bc_block_size(format)) {
         *support=D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_MIP;
         return S_OK;
@@ -85,6 +89,7 @@ static HRESULT WINAPI d3d_device_CheckFormatSupport(ID3D11Device *i,DXGI_FORMAT 
         format==DXGI_FORMAT_R8G8B8A8_UNORM || format==DXGI_FORMAT_A8_UNORM) {
         *support=D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE |
             D3D11_FORMAT_SUPPORT_RENDER_TARGET | D3D11_FORMAT_SUPPORT_BLENDABLE;
+        if (volume_pixel_size(format)) *support|=D3D11_FORMAT_SUPPORT_TEXTURE3D|D3D11_FORMAT_SUPPORT_MIP;
         return S_OK;
     }
 #endif

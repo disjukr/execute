@@ -32,14 +32,14 @@ static void WINAPI d3d_context_RSSetViewports(ID3D11DeviceContext *iface,UINT co
 }
 
 #ifdef EXECUTE_ATLAS_DRAW
-/* One word describes the sampler for a 2D float texture. A null D3D11
+/* One word describes the sampler for a sampled float texture. A null D3D11
  * sampler defaults to linear interpolation and clamped coordinates. */
 static UINT pack_sampler(const struct sampler *sampler)
 {
-    if (!sampler) return 0x3315;
+    if (!sampler) return 0x303315;
     const D3D11_SAMPLER_DESC *d=&sampler->desc;
     UINT a=d->Filter==D3D11_FILTER_ANISOTROPIC ? min(16,max(1,d->MaxAnisotropy)) : 1;
-    return (d->Filter&0x15) | (d->AddressU<<8) | (d->AddressV<<12) | ((a-1)<<16);
+    return (d->Filter&0x15) | (d->AddressU<<8) | (d->AddressV<<12) | ((a-1)<<16) | (d->AddressW<<20);
 }
 
 static UINT pack_stencil(const D3D11_DEPTH_STENCILOP_DESC *d)
@@ -180,7 +180,7 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     struct browser_surface *textures[16]={0};
     for (UINT j=0;bindings && j<bindings->texture_count;j++) {
         struct shader_view *srv=context->resources[STAGE_PS][bindings->textures[j]];
-        if (srv) textures[j]=d3d_texture_impl((ID3D11Texture2D *)srv->resource);
+        if (srv) textures[j]=srv->surface;
         if (textures[j] && (textures[j]==surface || !textures[j]->resource)) {
             wined3d_mutex_unlock();
             d3d_fixture_unsupported();

@@ -184,6 +184,8 @@ static void check_block_texture(ID3D11Device *device,ID3D11DeviceContext *ctx,DX
     ID3D11Texture2D_Release(texture);
 }
 
+#include "d3d11-volume.h"
+
 static void check_context(ID3D11Device *device,ID3D11DeviceContext *ctx)
 {
     D3D11_BUFFER_DESC bd={6,D3D11_USAGE_DYNAMIC,D3D11_BIND_INDEX_BUFFER,D3D11_CPU_ACCESS_WRITE};
@@ -420,6 +422,7 @@ void start(void)
     check_block_texture(eleven,ctx,DXGI_FORMAT_BC1_UNORM,DXGI_FORMAT_BC1_TYPELESS,8);
     check_block_texture(eleven,ctx,DXGI_FORMAT_BC2_UNORM,DXGI_FORMAT_BC2_TYPELESS,16);
     check_block_texture(eleven,ctx,DXGI_FORMAT_BC3_UNORM,DXGI_FORMAT_BC3_TYPELESS,16);
+    check_volume(eleven,ctx);
     check_context(eleven,ctx);
     check_window(eleven,ctx);
     ID3D11DeviceContext_Release(ctx);

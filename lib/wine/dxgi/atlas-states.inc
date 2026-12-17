@@ -163,7 +163,7 @@ static void set_resources(struct fixture_context *c,UINT stage,UINT start,UINT c
         if (views[j]) {
             if (views[j]->lpVtbl!=&srv_vtbl) continue;
             view=srv_impl(views[j]);
-            s=d3d_texture_impl((ID3D11Texture2D *)view->resource);
+            s=view->surface;
             if (s->device!=c->device) continue;
             ++view->pins;
             ++s->pins;
@@ -172,7 +172,7 @@ static void set_resources(struct fixture_context *c,UINT stage,UINT start,UINT c
         if (stage==STAGE_PS && slot==0) c->sampled=s;
         if (stage==STAGE_PS && slot==1) c->mask=s;
         if (prior) {
-            struct browser_surface *old=d3d_texture_impl((ID3D11Texture2D *)prior->resource);
+            struct browser_surface *old=prior->surface;
             BOOL retire=!--prior->pins && !prior->refs;
             wined3d_mutex_unlock();
             if (retire) srv_destroy(prior);

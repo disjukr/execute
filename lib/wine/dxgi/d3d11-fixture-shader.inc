@@ -39,11 +39,14 @@ static struct shader_uniforms shader_uniforms(const UINT *p,UINT size)
                 result.range[result.count].slot=slot;
                 result.range[result.count++].bytes=rows*16;
                 result.bytes+=rows*16;
-            } else if ((code[j]&2047)==69 && len>=5 &&
-                       (code[j+len-4]&~0xff0u)==0x107006 && code[j+len-2]==0x106000) {
-                /* SAMPLE ends with independent texture and sampler operands.
-                 * Capture only referenced slots, in the compiler's first-use order. */
-                UINT t=code[j+len-3],s=code[j+len-1],k=0;
+            } else if (((code[j]&2047)==69 || (code[j]&2047)==72) && len>=9) {
+                /* Skip the destination and coordinate operands. SAMPLE_L
+                 * has an additional LOD after the resource/sampler pair. */
+                const UINT uv=code[j+3];
+                const UINT size=((uv>>12)&255)==4 ? ((uv&3)==1 ? 1 : 4) : (uv>>20)&3;
+                const UINT at=4+(uv>>31)+size;
+                if (at+4>len || (code[j+at]&~0xff0u)!=0x107006 || code[j+at+2]!=0x106000) break;
+                UINT t=code[j+at+1],s=code[j+at+3],k=0;
                 if (t>=D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT ||
                     s>=D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT) break;
                 while (k<result.texture_count && result.textures[k]!=t) k++;

@@ -4,6 +4,7 @@ struct shader_view {
     UINT refs,pins;
     struct wined3d_private_store private_store;
     ID3D11Resource *resource;
+    struct browser_surface *surface;
     D3D11_SHADER_RESOURCE_VIEW_DESC desc;
 };
 static struct shader_view *srv_impl(ID3D11ShaderResourceView *i) {return (struct shader_view *)i;}
@@ -53,10 +54,44 @@ D3D_PRIVATE_METHODS(srv,ID3D11ShaderResourceView)
 static const ID3D11ShaderResourceViewVtbl srv_vtbl={
     srv_query,srv_add,srv_release,srv_device,srv_GetPrivateData,srv_SetPrivateData,srv_SetPrivateDataInterface,srv_resource,srv_desc
 };
+static HRESULT create_shader_view(struct browser_surface *s,ID3D11Resource *resource,
+        D3D11_SHADER_RESOURCE_VIEW_DESC view,ID3D11ShaderResourceView **out)
+{
+    if (!out) return S_FALSE;
+    struct shader_view *v=heap_alloc(sizeof(*v));
+    if (!v) return E_OUTOFMEMORY;
+    v->iface.lpVtbl=&srv_vtbl;
+    v->refs=1;
+    v->pins=0;
+    v->resource=resource;
+    v->surface=s;
+    v->desc=view;
+    wined3d_private_store_init(&v->private_store);
+    ID3D11Resource_AddRef(resource);
+    *out=&v->iface;
+    return S_OK;
+}
 static HRESULT WINAPI d3d_device_CreateShaderResourceView(ID3D11Device *i,ID3D11Resource *resource,
         const D3D11_SHADER_RESOURCE_VIEW_DESC *desc,ID3D11ShaderResourceView **out)
 {
     if (out) *out=NULL;
+#ifdef EXECUTE_ATLAS_DRAW
+    if (is_volume(resource)) {
+        struct browser_surface *s=d3d_volume_impl((ID3D11Texture3D *)resource);
+        const D3D11_TEXTURE3D_DESC *d=&s->volume_desc;
+        if (s->device!=d3d_device_impl(i) || !(d->BindFlags&D3D11_BIND_SHADER_RESOURCE)) return E_INVALIDARG;
+        D3D11_SHADER_RESOURCE_VIEW_DESC view=desc ? *desc : (D3D11_SHADER_RESOURCE_VIEW_DESC){
+            .Format=d->Format,.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE3D,.Texture3D={0,d->MipLevels}};
+        if (!view.Format) view.Format=d->Format;
+        if (view.Format!=d->Format || view.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE3D ||
+            view.Texture3D.MostDetailedMip>=d->MipLevels) return E_INVALIDARG;
+        if (view.Texture3D.MipLevels==UINT_MAX) view.Texture3D.MipLevels=d->MipLevels-view.Texture3D.MostDetailedMip;
+        if (!view.Texture3D.MipLevels || view.Texture3D.MipLevels>d->MipLevels-view.Texture3D.MostDetailedMip)
+            return E_INVALIDARG;
+        if (view.Texture3D.MostDetailedMip || view.Texture3D.MipLevels!=d->MipLevels) return DXGI_ERROR_UNSUPPORTED;
+        return create_shader_view(s,resource,view,out);
+    }
+#endif
     if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl) return E_INVALIDARG;
     struct browser_surface *s=d3d_texture_impl((ID3D11Texture2D *)resource);
     if (s->device!=d3d_device_impl(i) || !(s->texture_desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)) return E_INVALIDARG;
@@ -83,16 +118,5 @@ static HRESULT WINAPI d3d_device_CreateShaderResourceView(ID3D11Device *i,ID3D11
             break;
         default: return DXGI_ERROR_UNSUPPORTED;
     }
-    if (!out) return S_FALSE;
-    struct shader_view *v=heap_alloc(sizeof(*v));
-    if (!v) return E_OUTOFMEMORY;
-    v->iface.lpVtbl=&srv_vtbl;
-    v->refs=1;
-    v->pins=0;
-    v->resource=resource;
-    v->desc=view;
-    wined3d_private_store_init(&v->private_store);
-    ID3D11Resource_AddRef(resource);
-    *out=&v->iface;
-    return S_OK;
+    return create_shader_view(s,resource,view,out);
 }
