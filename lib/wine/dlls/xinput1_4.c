@@ -49,3 +49,15 @@ DWORD WINAPI XInputSetState(DWORD index,XINPUT_VIBRATION *vibration)
     /* No actuator is advertised by the standard browser input mapping. */
     return vibration->wLeftMotorSpeed || vibration->wRightMotorSpeed ? ERROR_NOT_SUPPORTED : ERROR_SUCCESS;
 }
+
+/* Gamepad snapshots contain no headset or battery information. */
+DWORD WINAPI XInputGetBatteryInformation(DWORD index,BYTE type,XINPUT_BATTERY_INFORMATION *battery)
+{
+    if (!battery) return ERROR_BAD_ARGUMENTS;
+    XINPUT_STATE state;
+    DWORD error=xinput_get_state(index,&state);
+    return error ? error : ERROR_NOT_SUPPORTED;
+}
+
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
+#include "wine-xinput-keys.inc"

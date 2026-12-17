@@ -186,6 +186,7 @@ static FARPROC required(HMODULE module,const char *name)
 
 #include "cabinet-probe.h"
 #include "xinput-probe.h"
+#include "device-discovery.h"
 #include "usp10-probe.h"
 #include "d3d9-state-probe.h"
 void check_ddraw_readback(HWND window);
@@ -1968,6 +1969,7 @@ void start(void)
     check_resource_enumeration();
     check_cabinet();
     check_xinput();
+    check_device_discovery();
     check_uniscribe();
     check_gdiplus_bitmap();
     check_gdi_abort_proc();

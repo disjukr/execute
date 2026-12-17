@@ -330,8 +330,10 @@ hold alternative providers selected by the runtime.
 | `version.dll`, `cabinet.dll` | Version resources and Cabinet archive inspection and decompression. | `dlls` |
 | `bcrypt.dll`, `cryptsp.dll`, `crypt32.dll` | Cryptographic primitives and hash contexts, binary and text conversions. | `dlls` |
 | `iertutil.dll`, `urlmon.dll` | URI handling and MIME type detection. | `dlls/urlmon-build.js` |
-| `winmm.dll` | PlaySound and sndPlaySound waveform playback. | `dlls` |
-| `dinput8.dll`, `xinput1_4.dll`, `xinput9_1_0.dll` | DirectInput and XInput interfaces for guest input devices. | `dlls` |
+| `setupapi.dll` | Enumerates the guest device namespace shared with Configuration Manager. | `dlls` |
+| `winhttp.dll` | Reads per-user proxy settings from the guest registry. No HTTP transport. | `dlls` |
+| `winmm.dll` | Waveform playback, time queries and timer resolution. | `dlls` |
+| `dinput8.dll`, `xinput1_3.dll`, `xinput1_4.dll`, `xinput9_1_0.dll` | DirectInput and XInput interfaces for guest input devices. | `dlls` |
 | `dsound.dll` | DirectSound software buffers and PCM playback through the browser audio output. | `dlls` |
 | `ddraw.dll`, `d3d8.dll`, `d3d9.dll`, `opengl32.dll` | DirectDraw, legacy Direct3D and OpenGL entry points backed by the browser graphics implementation. | `d3d9` |
 | `dxgi.dll`, `dcomp.dll` | Adapter and surface discovery and DirectComposition objects. | `dxgi`, `dlls/dcomp.c` |

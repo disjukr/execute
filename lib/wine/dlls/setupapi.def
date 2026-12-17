@@ -1,0 +1,13 @@
+LIBRARY setupapi.dll
+EXPORTS
+SetupDiCreateDeviceInfoList
+SetupDiCreateDeviceInfoListExW
+SetupDiDestroyDeviceInfoList
+SetupDiEnumDeviceInfo
+SetupDiEnumDeviceInterfaces
+SetupDiGetClassDevsA
+SetupDiGetClassDevsExA
+SetupDiGetClassDevsExW
+SetupDiGetClassDevsW
+SetupDiGetDeviceInterfaceDetailA
+SetupDiGetDeviceInterfaceDetailW
