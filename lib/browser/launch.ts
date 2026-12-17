@@ -99,6 +99,7 @@ interface LaunchOptions {
   audioState?: EventTarget;
   isMuted?: () => boolean;
   fileSystem: ExecuteFileSystem;
+  readImage?: typeof readBytes;
   registry?: ExecuteRegistry;
   network?: ExecuteNetwork;
   dllSearch?: ExecuteDllSearch;
@@ -120,6 +121,7 @@ export async function runExecutable(
     audioState,
     isMuted,
     fileSystem,
+    readImage = readBytes,
     registry,
     network,
     printer,
@@ -147,7 +149,7 @@ export async function runExecutable(
   const base = new URL(assetsURL, document.baseURI);
   if (!base.pathname.endsWith("/")) base.pathname += "/";
   signal.throwIfAborted();
-  const image = await readBytes(fileSystem, path);
+  const image = await readImage(fileSystem, path);
   signal.throwIfAborted();
   if (!image) throw Error("Executable not found: " + path);
   const x86 = isI386(image);

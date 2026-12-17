@@ -55,10 +55,10 @@ const fileSystem = {
 };
 function App() {
   const [shortcuts, setShortcuts] = createSignal(
-    autoMode ? [] : [{ path, label: "writer.exe" }],
+    autoMode && autoMode !== "both" ? [] : [{ path, label: "writer.exe" }],
   );
   const [autoRun, setAutoRun] = createSignal(
-    autoMode === "object" ? configured
+    autoMode === "object" || autoMode === "both" ? configured
       : autoMode === "string" ? path.toLowerCase().replaceAll("\\", "/")
       : undefined,
   );

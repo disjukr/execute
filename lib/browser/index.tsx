@@ -401,6 +401,20 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     const rows = Math.max(1, Math.floor((area.clientHeight - 12) / 88));
     return [8 + Math.floor(index / rows) * 92, 8 + (index % rows) * 88];
   }
+  // A shortcut and AutoRun can request the same image during one render.
+  // Drop it before the next turn so later launches see the latest file.
+  const imageReads = new Map<string, { fs: ExecuteFileSystem; promise: ReturnType<typeof readBytes> }>();
+  function readImage(fs: ExecuteFileSystem, path: string) {
+    const key = path.toLowerCase();
+    const entry = imageReads.get(key);
+    if (entry?.fs === fs) return entry.promise;
+    const promise = readBytes(fs, path);
+    imageReads.set(key, { fs, promise });
+    queueMicrotask(() => {
+      if (imageReads.get(key)?.promise === promise) imageReads.delete(key);
+    });
+    return promise;
+  }
   function makeShortcut(
     fs: ExecuteFileSystem,
     spec: LaunchSpec,
@@ -411,10 +425,10 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     const [name, rename] = createSignal(label);
     const [src, setSrc] = createSignal<string>();
     // A data URL follows the shortcut's lifetime, including any running task.
-    void readBytes(fs, path)
+    void readImage(fs, path)
       .then((bytes) => {
         if (!bytes || disposed) return;
-        const blob = executableIcon(bytes.slice().buffer);
+        const blob = executableIcon(bytes);
         if (!blob) return;
         const reader = new FileReader();
         reader.onload = () => {
@@ -935,6 +949,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     }
     const fileSystem = props.fileSystem;
     void runExecutable(spec, {
+      readImage,
       assetsURL: props.assetsURL,
       audioState,
       isMuted: () => !!props.muted,

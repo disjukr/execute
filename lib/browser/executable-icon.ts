@@ -1,6 +1,6 @@
 // Reassemble an ICO from the PE's group icon and language-specific icon resources.
-export function executableIcon(bytes: ArrayBuffer) {
-  const v = new DataView(bytes),
+export function executableIcon(bytes: Uint8Array) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     u16 = (p: number) => v.getUint16(p, true),
     u32 = (p: number) => v.getUint32(p, true);
   try {
@@ -30,7 +30,13 @@ export function executableIcon(bytes: ArrayBuffer) {
     function resource(type: number, id?: number) {
       const e = entry(entry(entry(base, type), id)),
         pos = offset(u32(e));
-      return new Uint8Array(bytes, pos, u32(e + 4));
+      const length = u32(e + 4);
+      if (length > bytes.byteLength - pos) throw RangeError();
+      // Blob cannot wrap SharedArrayBuffer views. Copy only the requested
+      // resource in that case, retaining the provider's view bounds.
+      return bytes.buffer instanceof ArrayBuffer
+        ? new Uint8Array(bytes.buffer, bytes.byteOffset + pos, length)
+        : new Uint8Array(bytes.subarray(pos, pos + length));
     }
     const group = resource(14),
       g = new DataView(group.buffer, group.byteOffset, group.byteLength);
