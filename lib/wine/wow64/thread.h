@@ -3,6 +3,7 @@
 HANDLE WINAPI GuestCreateThread(SECURITY_ATTRIBUTES *,SIZE_T,LPTHREAD_START_ROUTINE,
                                 void *,DWORD,DWORD *,DWORD);
 void WINAPI GuestExitThread(DWORD) __attribute__((noreturn));
+static void release_thread_fls(void);
 static void notify_thread(DWORD reason)
 {
     DWORD base=0;
@@ -14,6 +15,7 @@ static void notify_thread(DWORD reason)
 }
 __attribute__((noreturn)) void WINAPI PortExitThread(DWORD code)
 {
+    release_thread_fls();
     notify_thread(DLL_THREAD_DETACH);
     tls_thread_exit();
     GuestExitThread(code);

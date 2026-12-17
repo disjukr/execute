@@ -3,6 +3,14 @@
 #include <mmsystem.h>
 #include "wow64-static-tls.h"
 
+static DWORD fls;
+static volatile LONG destructors;
+
+static void WINAPI destroy_slot(void *value)
+{
+    if ((DWORD)value==GetCurrentThreadId()) InterlockedIncrement(&destructors);
+}
+
 struct context {
     DWORD parent,index,teb,child,started;
     HANDLE event;
@@ -15,6 +23,7 @@ static DWORD WINAPI worker(void *param)
     if (!static_data() || static_data()[1]!=GetCurrentThreadId() || static_data()[2]) return 24;
     static_data()[2]=99;
     DWORD id=GetCurrentThreadId();
+    if (FlsGetValue(fls) || !FlsSetValue(fls,(void *)id) || (DWORD)FlsGetValue(fls)!=id) return 32;
     if (id==ctx->parent || id!=ctx->child || __readfsdword(0x18)==ctx->teb ||
         __readfsdword(0x24)!=id || !GetModuleHandleW(NULL)) return 10;
     HMODULE lib=GetModuleHandleW(L"kernel32");
@@ -50,6 +59,9 @@ void start(void)
     if (!static_data() || static_data()[1]!=GetCurrentThreadId() || tls_attach!=1) ExitProcess(25);
     static_data()[2]=41;
     ctx.parent=GetCurrentThreadId();
+    fls=FlsAlloc(destroy_slot);
+    if (fls==FLS_OUT_OF_INDEXES || FlsGetValue(fls) || GetLastError()!=ERROR_SUCCESS ||
+        !FlsSetValue(fls,(void *)ctx.parent)) ExitProcess(31);
     ctx.teb=__readfsdword(0x18);
     ctx.index=TlsAlloc();
     ctx.event=CreateEventW(NULL,FALSE,FALSE,NULL);
@@ -73,6 +85,9 @@ void start(void)
     if (WaitForSingleObject(t,5000)!=WAIT_OBJECT_0 || !GetExitCodeThread(t,&code) || code!=42)
         ExitProcess(6);
     if (TlsGetValue(ctx.index)!=(void *)1 || !TlsFree(ctx.index)) ExitProcess(7);
+    if (destructors!=1 || (DWORD)FlsGetValue(fls)!=ctx.parent ||
+        !FlsFree(fls) || destructors!=2 || FlsFree(fls) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(33);
     DeleteCriticalSection(&ctx.lock);
     CloseHandle(t);
     CloseHandle(ctx.event);

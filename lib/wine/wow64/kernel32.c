@@ -93,6 +93,7 @@ static CRITICAL_SECTION console_section={.LockCount=-1};
 #include "wine-console32.inc"
 #include "wine-stack32.inc"
 #include "format-message.h"
+#include "fls.h"
 
 BOOL WINAPI PortInitializeCriticalSectionEx(CRITICAL_SECTION *cs,DWORD spins,DWORD flags)
 {
