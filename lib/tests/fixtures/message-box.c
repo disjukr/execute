@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <mmsystem.h>
 #include "threadpool-timer-probe.h"
 #include "waitable-timer-deadline-probe.h"
 #include "io-completion-probe.h"
@@ -64,6 +65,26 @@ static DWORD WINAPI release_thread_module(void *module)
         GetModuleHandleW(L"kernelbase.dll"),"FreeLibraryAndExitThread");
     if (release) release(module,73);
     return 1;
+}
+
+static void check_multimedia_clock(void)
+{
+    HMODULE mm=LoadLibraryW(L"winmm.dll");
+    DWORD (WINAPI *ticks)(void)=(void *)GetProcAddress(mm,"timeGetTime");
+    MMRESULT (WINAPI *system_time)(MMTIME *,UINT)=(void *)GetProcAddress(mm,"timeGetSystemTime");
+    MMRESULT (WINAPI *caps)(TIMECAPS *,UINT)=(void *)GetProcAddress(mm,"timeGetDevCaps");
+    MMRESULT (WINAPI *begin)(UINT)=(void *)GetProcAddress(mm,"timeBeginPeriod");
+    MMRESULT (WINAPI *end)(UINT)=(void *)GetProcAddress(mm,"timeEndPeriod");
+    TIMECAPS range;
+    MMTIME value;
+    if (!ticks || !system_time || !caps || !begin || !end ||
+        caps(&range,sizeof(range)-1)!=TIMERR_NOCANDO || caps(&range,sizeof(range)) ||
+        range.wPeriodMin!=1 || range.wPeriodMax!=65535 ||
+        begin(0)!=TIMERR_NOCANDO || end(65536)!=TIMERR_NOCANDO || begin(1) || end(1)) ExitProcess(286);
+    DWORD first=ticks();
+    if (system_time(&value,sizeof(value)) || value.wType!=TIME_MS ||
+        (DWORD)(value.u.ms-first)>(DWORD)(ticks()-first)) ExitProcess(287);
+    FreeLibrary(mm);
 }
 
 static void check_waitable_timers(void)
@@ -392,6 +413,7 @@ void start(void)
     check_alpc_transport();
     check_thread_handles();
     check_thread_suspend();
+    check_multimedia_clock();
     check_waitable_timers();
     check_extreme_waitable_timer_deadlines();
     check_class_background();

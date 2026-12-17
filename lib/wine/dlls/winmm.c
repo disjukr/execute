@@ -115,4 +115,7 @@ static BOOL MULTIMEDIA_PlaySound(LPCWSTR name,HMODULE module,DWORD flags,BOOL un
     return !(flags&SND_NODEFAULT) && play_alias(L".Default",flags);
 }
 
+#define TRACE(...) ((void)0)
+#define WARN(...) ((void)0)
+#include "wine-mm-limits.inc"
 #include "wine-functions.inc"

@@ -2,3 +2,8 @@ LIBRARY winmm.dll
 EXPORTS
 PlaySoundW
 sndPlaySoundW
+timeGetTime
+timeGetSystemTime
+timeGetDevCaps
+timeBeginPeriod
+timeEndPeriod
