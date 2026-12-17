@@ -310,6 +310,23 @@ static void check_renderer(HWND h)
         GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)!=before) ExitProcess(77);
 }
 
+static void check_composition(HWND h)
+{
+    HMODULE dwm=LoadLibraryW(L"dwmapi.dll");
+    HRESULT (WINAPI *composition)(BOOL *)=(void *)required(dwm,"DwmIsCompositionEnabled");
+    HRESULT (WINAPI *colorization)(DWORD *,BOOL *)=(void *)required(dwm,"DwmGetColorizationColor");
+    HRESULT (WINAPI *attribute)(HWND,DWORD,void *,DWORD)=(void *)required(dwm,"DwmGetWindowAttribute");
+    RECT bounds={0};
+    BOOL enabled=FALSE, opaque=FALSE;
+    DWORD color=0;
+    if (composition(NULL)!=E_INVALIDARG || composition(&enabled)!=S_OK || !enabled ||
+        colorization(&color,&opaque)!=S_OK || color!=0xc40078d7 || opaque ||
+        attribute(h,9,&bounds,sizeof(bounds)-1)!=HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) ||
+        attribute(h,9,&bounds,sizeof(bounds))!=S_OK ||
+        bounds.left!=18 || bounds.top!=21 || bounds.right!=248 || bounds.bottom!=211 ||
+        !FreeLibrary(dwm)) ExitProcess(85);
+}
+
 static void check_position(HMODULE self)
 {
     WNDCLASSW wc={.lpfnWndProc=position_proc,.hInstance=self,.lpszClassName=L"GuestPlacement"};
@@ -334,6 +351,7 @@ static void check_position(HMODULE self)
     if (!ClientToScreen(h,&b) || a.x!=b.x || a.y!=b.y) ExitProcess(83);
     MapWindowPoints(NULL,h,&a,1);
     if (a.x!=5 || a.y!=9) ExitProcess(84);
+    check_composition(h);
     check_renderer(h);
     check_layout(h);
     HWND query=h;
