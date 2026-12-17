@@ -121,6 +121,8 @@ Cross-Origin-Embedder-Policy: require-corp
 
 `getaddrinfo` and `gethostbyname` use the supplied resolver. Guest listeners stay process-local. Outbound connections use ephemeral host ports, so the port returned by `getsockname` is local to the guest. The transport supports blocking and nonblocking calls, `select`, and synchronous scatter/gather I/O. TLS and certificate verification remain the responsibility of the guest. The adapter does not provide overlapped socket I/O, host listeners or WinINet requests.
 
+The bundled AMD64 `crypt32.dll` can decode X.509 certificates into temporary memory stores. Adding a certificate to a store does not establish trust. The bundled provider cannot build or validate Windows certificate chains. Requests that rely on that check can fail even after TCP connects.
+
 Numeric IPv6 addresses may include a backend-supported zone suffix (for example, `fe80::1%3`). A TCP connection exposes readable and writable byte streams. Closing the writer sends FIN and leaves the reader open. Reader EOF leaves the writer open. Closing the connection or aborting its signal closes both. UDP preserves datagram boundaries and returns the sender's address on receive. UDP backends can expose `maxPayload` in bytes and must reject oversize sends. Successful sends do not confirm delivery. No listening, privileged binding, or Unix-domain sockets are part of this interface.
 
 ## Registry provider
@@ -343,7 +345,8 @@ hold alternative providers selected by the runtime.
 | `cfgmgr32.dll`, `powrprof.dll` | Device interface queries, power settings and notification registration. | `dlls` |
 | `slc.dll`, `gameux.dll` | Product policy queries and Game Explorer COM interfaces. | `dlls` |
 | `version.dll`, `cabinet.dll` | Version resources and Cabinet archive inspection and decompression. | `dlls` |
-| `bcrypt.dll`, `cryptsp.dll`, `crypt32.dll` | Cryptographic primitives and hash contexts, binary and text conversions. | `dlls` |
+| `bcrypt.dll`, `cryptsp.dll` | Cryptographic primitives and hash contexts. | `dlls` |
+| `crypt32.dll` | Binary and text conversions, X.509 decoding and temporary certificate stores. | `dlls/crypt32.c` |
 | `iertutil.dll`, `urlmon.dll` | URI handling and MIME type detection. | `dlls/urlmon-build.js` |
 | `setupapi.dll` | Enumerates the guest device namespace shared with Configuration Manager. | `dlls` |
 | `winhttp.dll` | Reads per-user proxy settings from the guest registry. No HTTP transport. | `dlls` |

@@ -14,3 +14,10 @@ CertFindCertificateInStore @1006
 CertGetCertificateChain @1007
 CertVerifyCertificateChainPolicy @1008
 CertCloseStore @1009
+CertOpenStore @1010
+CertAddEncodedCertificateToStore @1011
+CertCreateCertificateContext @1012
+CertDuplicateCertificateContext @1013
+CertAddCertificateContextToStore @1014
+CertEnumCertificatesInStore @1015
+CertDuplicateStore @1016

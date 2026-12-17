@@ -1,4 +1,4 @@
-/* Compact certificate-query boundary. No SIP decoder, certificate store, or
+/* Compact certificate-query boundary. No SIP decoder or
  * trust policy is installed. Follow Wine crypt32/object.c's query setup,
  * and check the guest PE's embedded certificate directory before failing closed.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
@@ -94,18 +94,12 @@ BOOL WINAPI CryptQueryObject(DWORD type, const void *object, DWORD content_flags
     return FALSE;
 }
 
-/* Wine allows releasing null objects. This provider creates no objects, so
- * any non-null handle is foreign and cannot safely be dereferenced or freed. */
+/* Message and chain handles are not created by this provider. */
 static BOOL close_absent_object(const void *object)
 {
     if (!object) return TRUE;
     SetLastError(ERROR_INVALID_HANDLE);
     return FALSE;
-}
-
-BOOL WINAPI CertFreeCertificateContext(PCCERT_CONTEXT context)
-{
-    return close_absent_object(context);
 }
 
 void WINAPI CertFreeCertificateChain(PCCERT_CHAIN_CONTEXT context)
@@ -118,11 +112,6 @@ BOOL WINAPI CryptMsgClose(HCRYPTMSG message)
     return close_absent_object(message);
 }
 
-BOOL WINAPI CertCloseStore(HCERTSTORE store, DWORD flags)
-{
-    return close_absent_object(store);
-}
-
 BOOL WINAPI CryptMsgGetParam(HCRYPTMSG message, DWORD type, DWORD index, void *data, DWORD *size)
 {
     SetLastError(ERROR_INVALID_HANDLE);
@@ -132,7 +121,9 @@ BOOL WINAPI CryptMsgGetParam(HCRYPTMSG message, DWORD type, DWORD index, void *d
 PCCERT_CONTEXT WINAPI CertFindCertificateInStore(HCERTSTORE store, DWORD encoding, DWORD flags,
                                                 DWORD type, const void *parameter, PCCERT_CONTEXT previous)
 {
-    SetLastError(ERROR_INVALID_HANDLE);
+    if (type == CERT_FIND_ANY) return CertEnumCertificatesInStore(store, previous);
+    CertFreeCertificateContext(previous);
+    SetLastError(ERROR_NOT_SUPPORTED);
     return NULL;
 }
 

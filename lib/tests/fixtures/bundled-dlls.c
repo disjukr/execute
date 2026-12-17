@@ -185,6 +185,7 @@ static FARPROC required(HMODULE module,const char *name)
 }
 
 #include "cabinet-probe.h"
+#include "crypt32-probe.h"
 #include "xinput-probe.h"
 #include "device-discovery.h"
 #include "usp10-probe.h"
@@ -1889,6 +1890,7 @@ static void check_wine_imports(void)
     HMODULE rpc=LoadLibraryW(L"rpcrt4.dll"), paths=LoadLibraryW(L"shlwapi.dll");
     HMODULE crt=LoadLibraryW(L"ucrtbase.dll"), crypt=LoadLibraryW(L"crypt32.dll");
     if (!rpc || !paths || !crt || !crypt) ExitProcess(32);
+    check_cert_store(crypt);
     check_local_rpc_binding(rpc);
     RPC_STATUS (WINAPI *format)(const UUID *,RPC_WSTR *)=(void *)required(rpc,"UuidToStringW");
     RPC_STATUS (WINAPI *release)(RPC_WSTR *)=(void *)required(rpc,"RpcStringFreeW");
