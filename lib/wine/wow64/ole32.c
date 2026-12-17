@@ -2,15 +2,17 @@
  * Activation must stay in PE32. The native-width combase tracks apartments
  * and memory, but a factory or object returned here needs an i386 vtable. */
 #define _OLE32_
+#define _OLEAUT32_
+#define INITGUID
+#define CONST_VTABLE
 #define COBJMACROS
 #include <windows.h>
 #include <objbase.h>
+#include <oleauto.h>
 #include <rpc.h>
 
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
-static const GUID factory_iid={1,0,0,{0xc0,0,0,0,0,0,0,0x46}};
-#define IID_IClassFactory factory_iid
 static CRITICAL_SECTION classes_lock={.LockCount=-1};
 static DWORD next_cookie;
 static struct registered_class {
@@ -194,3 +196,4 @@ static HRESULT com_get_class_object(REFCLSID id,DWORD context,COSERVERINFO *serv
     return server_factory(name,id,iid,out);
 }
 #include "wine-ole32.inc"
+#include "../dlls/classic-error-info.h"

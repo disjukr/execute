@@ -1,3 +1,4 @@
+#define COBJMACROS
 #include <windows.h>
 #include <oleauto.h>
 
@@ -38,5 +39,27 @@ void start(void)
         items[1][0] != 'a' || items[1][1] || items[1][2] != 'b' || items[1][3]) ExitProcess(6);
     if (pSafeArrayUnaccessData(V_ARRAY(&copy)) != S_OK ||
         pVariantClear(&copy) != S_OK || V_VT(&copy) != VT_EMPTY) ExitProcess(7);
+    LOAD(CreateErrorInfo);
+    LOAD(GetErrorInfo);
+    LOAD(SetErrorInfo);
+    if ((FARPROC)pGetErrorInfo != GetProcAddress(ole, MAKEINTRESOURCEA(200)) ||
+        (FARPROC)pGetErrorInfo != GetProcAddress(GetModuleHandleW(L"ole32.dll"), "GetErrorInfo"))
+        ExitProcess(60);
+    const IID error_iid={0x1cf2b120,0x547d,0x101b,{0x8e,0x65,8,0,0x2b,0x2b,0xd1,0x19}};
+    ICreateErrorInfo *create;
+    IErrorInfo *info=(void *)1, *fetched=NULL;
+    if (pGetErrorInfo(0, &info) != S_FALSE || info || pCreateErrorInfo(&create) != S_OK ||
+        ICreateErrorInfo_SetDescription(create, L"example") != S_OK ||
+        ICreateErrorInfo_QueryInterface(create, &error_iid, (void **)&info) != S_OK ||
+        pSetErrorInfo(0, info) != S_OK) ExitProcess(61);
+    ICreateErrorInfo_Release(create);
+    IErrorInfo_Release(info);
+    BSTR description;
+    if (pGetErrorInfo(0, &fetched) != S_OK || fetched != info ||
+        pGetErrorInfo(0, &info) != S_FALSE || info ||
+        IErrorInfo_GetDescription(fetched, &description) != S_OK ||
+        lstrcmpW(description, L"example")) ExitProcess(62);
+    pSysFreeString(description);
+    if (IErrorInfo_Release(fetched)) ExitProcess(63);
     ExitProcess(42);
 }
