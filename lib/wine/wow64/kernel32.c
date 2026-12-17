@@ -92,6 +92,7 @@ static CRITICAL_SECTION console_section={.LockCount=-1};
 #define FIXME(...) ((void)0)
 #include "wine-console32.inc"
 #include "wine-stack32.inc"
+#include "format-message.h"
 
 BOOL WINAPI PortInitializeCriticalSectionEx(CRITICAL_SECTION *cs,DWORD spins,DWORD flags)
 {

@@ -1,7 +1,34 @@
 #include <windows.h>
 
+static DWORD format64(WCHAR *buf, ...)
+{
+    va_list args;
+    va_start(args,buf);
+    DWORD len=FormatMessageW(FORMAT_MESSAGE_FROM_STRING,L"%1!I64u!+%2!u!",0,0,buf,48,&args);
+    va_end(args);
+    return len;
+}
+
+static void messages(void)
+{
+    WCHAR buf[48];
+    if (format64(buf,0x100000002ULL,7)!=12 || lstrcmpW(buf,L"4294967298+7")) ExitProcess(51);
+    ULONG_PTR inputs[]={42,(ULONG_PTR)L"wide"};
+    struct { WCHAR *text; DWORD end; } result={NULL,42};
+    if (FormatMessageW(FORMAT_MESSAGE_FROM_STRING|FORMAT_MESSAGE_ARGUMENT_ARRAY|FORMAT_MESSAGE_ALLOCATE_BUFFER,
+                       L"%2 %1!04u!",0,0,(WCHAR *)&result.text,0,(va_list *)inputs)!=9 ||
+        result.end!=42 || lstrcmpW(result.text,L"wide 0042") || LocalFree(result.text)) ExitProcess(52);
+    char code[32];
+    if (FormatMessageA(FORMAT_MESSAGE_FROM_STRING|FORMAT_MESSAGE_ARGUMENT_ARRAY,
+                       "err%1!u!",0,0,code,sizeof(code),(va_list *)inputs)!=5 ||
+        code[3]!='4' || code[4]!='2' || code[5]) ExitProcess(53);
+    if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM|FORMAT_MESSAGE_IGNORE_INSERTS,NULL,
+                        ERROR_FILE_NOT_FOUND,0,buf,48,NULL)) ExitProcess(54);
+}
+
 void start(void)
 {
+    messages();
     OSVERSIONINFOA a;
     a.dwOSVersionInfoSize=sizeof(a);
     OSVERSIONINFOW w;

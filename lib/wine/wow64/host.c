@@ -768,6 +768,22 @@ S(GuestMapKey) {
     UINT (WINAPI *map)(UINT,UINT)=(void *)native_export(L"user32.dll","MapVirtualKeyW");
     return map ? map(a[0],a[1]) : 0;
 }
+__declspec(dllimport) int __cdecl _vsnwprintf(WCHAR *,size_t,const WCHAR *,va_list);
+S(GuestFormatInsert) {
+    const WCHAR *format=P(2);
+    const DWORD *args=P(3);
+    ULONG_PTR native[5];
+    for (int i=0; i<5; ++i) native[i]=args[i];
+    /* Wine has already validated the single conversion and permits at most
+     * two stars before its value. Widen only the actual I64 argument. */
+    unsigned stars=0;
+    for (const WCHAR *p=format; *p; ++p) {
+        if (*p=='*') ++stars;
+        if (*p=='I' && p[1]=='6' && p[2]=='4' && stars<=2)
+            native[stars]|=(ULONG_PTR)args[stars+1]<<32;
+    }
+    return _vsnwprintf(P(0),a[1],format,(va_list)native);
+}
 S(GuestStatusToError) { return RtlNtStatusToDosError(a[0]); }
 S(GuestKeyboardLayout) {
     HKL (WINAPI *layout)(DWORD)=(void *)native_export(L"user32.dll","GetKeyboardLayout");
