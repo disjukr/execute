@@ -433,16 +433,34 @@ static NTSTATUS create_mapping32(UINT *a, BOOL wide)
         (void *)native_export(L"kernel32.dll",wide ? "CreateFileMappingW" : "CreateFileMappingA");
     return create ? HandleToLong(create(LongToHandle(a[0]),a[1]?&sa.attributes:NULL,a[2],a[3],a[4],P(5))) : 0;
 }
+S(OpenFileMappingW) { return HandleToLong(OpenFileMappingW(a[0],a[1],P(2))); }
+S(OpenSemaphoreW) { return HandleToLong(OpenSemaphoreW(a[0],a[1],P(2))); }
+S(OpenMutexW) {
+    HANDLE (WINAPI *open)(DWORD,BOOL,LPCWSTR)=(void *)native_export(L"kernelbase.dll","OpenMutexW");
+    return open ? HandleToLong(open(a[0],a[1],P(2))) : 0;
+}
+S(FlushViewOfFile) { return FlushViewOfFile(P(0),a[1]); }
+S(VirtualLock) { return VirtualLock(P(0),a[1]); }
+S(VirtualUnlock) { return VirtualUnlock(P(0),a[1]); }
 S(CreateFileMappingW) {return create_mapping32(a,TRUE);}
 S(CreateFileMappingA) {return create_mapping32(a,FALSE);}
-S(MapViewOfFile) {
-    void *p=MapViewOfFile(H(0),a[1],a[2],a[3],a[4]);
+static NTSTATUS map_view32(UINT *a,void *base)
+{
+    void *p=MapViewOfFileEx(H(0),a[1],a[2],a[3],a[4],base);
     if ((ULONG_PTR)p>user_limit || (p && a[4] && a[4]-1>user_limit-(ULONG_PTR)p)) {
         UnmapViewOfFile(p);
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return 0;
     }
     return ptr32(p);
+}
+S(MapViewOfFile) { return map_view32(a,NULL); }
+S(MapViewOfFileEx) { return map_view32(a,P(5)); }
+S(SearchPathW) {
+    WCHAR *part=NULL;
+    DWORD len=SearchPathW(P(0),P(1),P(2),a[3],P(4),a[5] ? &part : NULL);
+    if (a[5] && len && len<a[3]) *(DWORD *)P(5)=ptr32(part);
+    return len;
 }
 S(UnmapViewOfFile) {return UnmapViewOfFile(P(0));}
 S(FindFirstFileA) {return HandleToLong(FindFirstFileA(P(0),P(1)));}

@@ -35,5 +35,14 @@ void start(void)
     if (!event || !DuplicateHandle(current,event,current,&copy.value,0,FALSE,DUPLICATE_SAME_ACCESS) ||
         copy.sentinel!=43 || !SetEvent(event) || !CloseHandle(event) ||
         WaitForSingleObject(copy.value,0)!=WAIT_OBJECT_0 || !CloseHandle(copy.value)) ExitProcess(22);
+    HANDLE section=CreateFileMappingW(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,4096,L"test-wow64-section");
+    HANDLE again=OpenFileMappingW(FILE_MAP_READ,FALSE,L"test-wow64-section");
+    if (!section || !again) ExitProcess(15);
+    BYTE *read=MapViewOfFileEx(again,FILE_MAP_READ,0,0,4096,NULL);
+    BYTE *write=MapViewOfFile(section,FILE_MAP_WRITE,0,0,0);
+    if (!read || !write || read==write) ExitProcess(16);
+    write[0]=42;
+    if (read[0]!=42 || !FlushViewOfFile(write,1) || !UnmapViewOfFile(read) ||
+        !UnmapViewOfFile(write) || !CloseHandle(again) || !CloseHandle(section)) ExitProcess(17);
     ExitProcess(42);
 }
