@@ -237,6 +237,7 @@ __declspec(dllimport) LONG WINAPI RtlUnicodeToMultiByteN(char *,ULONG,ULONG *,co
 #else
 LONG GuestUnicodeToMultiByteN(char *,ULONG,ULONG *,const WCHAR *,ULONG);
 #define RtlUnicodeToMultiByteN GuestUnicodeToMultiByteN
+#include "string-resource.h"
 #endif
 
 INT WINAPI GetClassNameW(HWND hwnd,LPWSTR output,INT capacity)
@@ -1216,8 +1217,8 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
     HeapFree(GetProcessHeap(),0,menu);
     return atom;
 }
-#ifdef _WIN64
 #include "user32-icon-pixels.h"
+#ifdef _WIN64
 #include "user32-draw-icon.h"
 #endif
 static WNDPROC window_procedure(HWND hwnd);
@@ -1371,9 +1372,7 @@ static BOOL register_icon_pixels(const BYTE *pixels,DWORD size,const BYTE *entry
     unsigned fields[]={(unsigned)handle,(unsigned)(handle>>32),(unsigned)bits,(unsigned)((UINT64)bits>>32),
         size,*(const DWORD *)entry,*(const DWORD *)(entry+4)};
     BOOL registered=GuiRequest(NULL,GUI_ICON_RESOURCE,owned,fields);
-#ifdef _WIN64
     if (registered) remember_compact_icon(icon,entry,(const BYTE *)bits,size);
-#endif
     return registered;
 }
 static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,HICON icon,BOOL owned)
@@ -1458,15 +1457,12 @@ BOOL WINAPI DestroyIcon(HICON icon)
     unsigned words[]={(unsigned)handle,(unsigned)(handle>>32)};
     const unsigned kind=GuiRequest(NULL,GUI_ICON_DESTROY,0,words);
     if (kind==2) {
-#ifdef _WIN64
         forget_compact_icon(icon);
-#endif
         return HeapFree(GetProcessHeap(),0,icon);
     }
     return kind==1;
 }
 
-#ifdef _WIN64
 HANDLE WINAPI CopyImage(HANDLE image,UINT type,INT width,INT height,UINT flags)
 {
     /* Wine makes an independent icon even with LR_COPYRETURNORG. Native-size
@@ -1496,7 +1492,7 @@ HANDLE WINAPI CopyImage(HANDLE image,UINT type,INT width,INT height,UINT flags)
     if (copy && (flags&LR_COPYDELETEORG)) DestroyIcon(image);
     return copy;
 }
-#endif
+#include "user32-icon-info.h"
 INT WINAPI ShowCursor(BOOL show)
 {
     return (INT)GuiRequest(NULL,GUI_SHOW_CURSOR,!!show,NULL);
@@ -3444,7 +3440,6 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-keyboard.h"
 #include "user32-win-event.h"
 #include "user32-scroll.h"
-#include "user32-icon-info.h"
 
 BOOL WINAPI ShowWindowAsync(HWND hwnd,int command)
 {

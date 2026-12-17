@@ -77,4 +77,6 @@ SHFileOperationW @2096
 SHGetLocalizedName @2097
 SHSetLocalizedName @2098
 SHRemoveLocalizedName @2099
+ExtractIconExW @2100
+ExtractIconExA @2101
 ShellPathRelation850 @850 NONAME

@@ -1,4 +1,9 @@
 #include <windows.h>
+101 ICON "tray.ico"
+STRINGTABLE
+BEGIN
+    103 L"Test\xd55c"
+END
 124 ACCELERATORS
 BEGIN
     "G", 77, VIRTKEY, CONTROL

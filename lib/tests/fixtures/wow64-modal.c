@@ -1,6 +1,42 @@
 #include <windows.h>
 #include <wtsapi32.h>
 
+static void check_resources(void)
+{
+    static const WCHAR name[]=L"D:\\Resources\\wow64-modal.exe";
+    for (int i=0;i<2;i++) {
+        HMODULE map=LoadLibraryExW(name,NULL,i ? LOAD_LIBRARY_AS_IMAGE_RESOURCE : LOAD_LIBRARY_AS_DATAFILE);
+        if (((UINT_PTR)map&3)!=(UINT)i+1) ExitProcess(59);
+        struct { const WCHAR *str; UINT guard; } value={NULL,300};
+        WCHAR wide[6];
+        char narrow[5];
+        if (LoadStringW(map,103,(WCHAR *)&value.str,0)!=5 || !value.str || value.str[4]!=0xd55c ||
+            value.guard!=300 || LoadStringW(map,103,wide,6)!=5 || wide[4]!=0xd55c || wide[5] ||
+            LoadStringA(map,103,narrow,5)!=4 || narrow[0]!='T' || narrow[3]!='t' || narrow[4])
+            ExitProcess(60);
+        if (!FreeLibrary(map)) ExitProcess(61);
+    }
+}
+
+static void check_icon(HMODULE self)
+{
+    WCHAR path[MAX_PATH];
+    HMODULE shell=LoadLibraryW(L"shell32.dll");
+    UINT (WINAPI *extract)(LPCWSTR,int,HICON *,HICON *,UINT)=(void *)GetProcAddress(shell,"ExtractIconExW");
+    if (!extract || !GetModuleFileNameW(self,path,MAX_PATH)) ExitProcess(55);
+    HMODULE image=LoadLibraryExW(path,NULL,LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if (image!=self || !FreeLibrary(image) || extract(path,-1,NULL,NULL,0)!=1) ExitProcess(56);
+    HICON icon=NULL;
+    if (extract(path,0,NULL,&icon,1)!=1 || !icon) ExitProcess(57);
+    HICON copy=CopyImage(icon,IMAGE_ICON,16,16,0);
+    ICONINFO planes;
+    if (!copy || copy==icon || !DestroyIcon(icon) || !GetIconInfo(copy,&planes) ||
+        !planes.fIcon || planes.xHotspot!=8 || planes.yHotspot!=8 ||
+        !DeleteObject(planes.hbmColor) || !DeleteObject(planes.hbmMask) || !DestroyIcon(copy))
+        ExitProcess(58);
+    FreeLibrary(shell);
+}
+
 static LPARAM moved,sized;
 static UINT activation;
 static unsigned themes;
@@ -238,6 +274,8 @@ static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 void start(void)
 {
     HMODULE self=GetModuleHandleW(NULL);
+    check_resources();
+    check_icon(self);
     check_queue();
     check_position(self);
     HACCEL table=LoadAcceleratorsW(self,MAKEINTRESOURCEW(124));

@@ -39,12 +39,35 @@ void WINAPI PortExecuteInitializeModules(void)
     ExitProcess(entry());
 }
 
+HMODULE WINAPI GuestOpenDatafile(LPCWSTR,DWORD);
+BOOL WINAPI GuestFreeDatafile(HMODULE);
+BOOL WINAPI PortGetModuleHandleExW(DWORD,LPCWSTR,HMODULE *);
+DWORD WINAPI PortGetModuleFileNameW(HMODULE,WCHAR *,DWORD);
+
 static HMODULE get_module(const WCHAR *name,BOOL load,DWORD flags)
 {
     if (!name && !load) return main_image();
     if (!name || (flags&LOAD_WITH_ALTERED_SEARCH_PATH && flags&0x1f00)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
+    }
+    const DWORD resource_flags=LOAD_LIBRARY_AS_DATAFILE|LOAD_LIBRARY_AS_IMAGE_RESOURCE;
+    if (load && (flags&resource_flags) &&
+        !(flags&~(resource_flags|LOAD_WITH_ALTERED_SEARCH_PATH|LOAD_LIBRARY_SEARCH_SYSTEM32))) {
+        /* Borrow a reference to the loaded image, but never match a
+         * different directory just because the two basenames are equal. */
+        HMODULE present;
+        if (!(flags&LOAD_LIBRARY_SEARCH_SYSTEM32) && PortGetModuleHandleExW(0,name,&present)) {
+            const WCHAR *p=name;
+            while (*p && *p!=L'\\' && *p!=L'/' && *p!=L':') ++p;
+            WCHAR path[MAX_PATH];
+            if (!*p || (PortGetModuleFileNameW(present,path,MAX_PATH) &&
+                        CompareStringOrdinal(path,-1,name,-1,TRUE)==CSTR_EQUAL)) return present;
+            PortFreeLibrary(present);
+        }
+        /* Resource-only mappings do not participate in the PE32 loader,
+         * TLS initialization or DllMain notifications. */
+        return GuestOpenDatafile(name,flags);
     }
     if (flags==0x4000 /* LOAD_LIBRARY_SEARCH_SYSTEM32_NO_FORWARDER */) flags=LOAD_LIBRARY_SEARCH_SYSTEM32;
     if (flags && flags!=LOAD_WITH_ALTERED_SEARCH_PATH &&
@@ -105,6 +128,7 @@ HMODULE WINAPI PortLoadLibraryA(LPCSTR name) { return PortLoadLibraryExA(name,NU
 HMODULE WINAPI PortLoadLibraryW(LPCWSTR name) { return PortLoadLibraryExW(name,NULL,0); }
 BOOL WINAPI PortFreeLibrary(HMODULE module)
 {
+    if ((DWORD)module&3) return GuestFreeDatafile(module);
     if (!GuestModule(WOW_MODULE_FREE,(DWORD)module,0,0)) {
         SetLastError(ERROR_INVALID_HANDLE);
         return FALSE;

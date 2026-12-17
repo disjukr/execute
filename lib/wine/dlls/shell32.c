@@ -462,6 +462,12 @@ DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEINFOW *inf
     return 1;
 }
 
+#define TRACE(...) ((void)0)
+#define ICO_ExtractIconExW(path,icons,index,count,cx,cy,ids,flags) extract(path,index,cx,cy,icons,ids,count,flags)
+#include "wine-extract-icon.inc"
+#undef ICO_ExtractIconExW
+#undef TRACE
+
 #ifdef _WIN64
 struct shell_reveal_request {
     const WCHAR *folder;
@@ -585,7 +591,6 @@ HRESULT WINAPI SHCoCreateInstance(LPCWSTR text,const CLSID *clsid,IUnknown *oute
 #include "shell-csidl.h"
 #define TRACE(...) ((void)0)
 #include "wine-shell-folder-path.inc"
-#include "wine-extract-icon.inc"
 #undef TRACE
 #include "shell-path-relation.h"
 #include "shell-explorer-role.h"

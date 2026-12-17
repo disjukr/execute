@@ -913,6 +913,23 @@ S(MultiByteToWideChar) { return MultiByteToWideChar(a[0],a[1],P(2),a[3],P(4),a[5
  * the shared guest address queue only if the 32-bit fast path contends. */
 __declspec(dllimport) NTSTATUS WINAPI RtlWaitOnAddress(const void *,const void *,SIZE_T,const LARGE_INTEGER *);
 __declspec(dllimport) void WINAPI RtlWakeAddressSingle(void *);
+__declspec(dllimport) void *WINAPI RtlImageDirectoryEntryToData(void *,BOOLEAN,USHORT,ULONG *);
+S(GuestImageDirectory) { return ptr32(RtlImageDirectoryEntryToData(P(0),a[1],a[2],P(3))); }
+S(GuestOpenDatafile)
+{
+    if (!(a[1]&(LOAD_LIBRARY_AS_DATAFILE|LOAD_LIBRARY_AS_IMAGE_RESOURCE))) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    HMODULE module=LoadLibraryExW(P(0),NULL,a[1]);
+    if (module && (!((UINT_PTR)module&3) || (UINT_PTR)module>UINT_MAX)) {
+        FreeLibrary(module);
+        SetLastError(ERROR_BAD_EXE_FORMAT);
+        return 0;
+    }
+    return ptr32(module);
+}
+S(GuestFreeDatafile) { return (a[0]&3) && FreeLibrary(P(0)); }
 S(GuestModule) { return Wow64Module(a[0],a[1],a[2],a[3]); }
 S(GuestConsoleIgnore) { return SetConsoleCtrlHandler(NULL,a[0]); }
 S(GuestRaiseStatus) { RaiseException(a[0],EXCEPTION_NONCONTINUABLE,0,NULL); return 0; }

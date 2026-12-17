@@ -37,7 +37,12 @@ BOOL WINAPI GetIconInfo(HICON icon,ICONINFO *out)
     return result;
 }
 
+#ifdef _WIN64
 __declspec(dllimport) void *WINAPI RtlImageDirectoryEntryToData(void *,BOOLEAN,USHORT,ULONG *);
+#else
+void *GuestImageDirectory(void *,BOOL,UINT,ULONG *);
+#define RtlImageDirectoryEntryToData GuestImageDirectory
+#endif
 static const IMAGE_RESOURCE_DIRECTORY *icon_directory(const BYTE *base,DWORD bytes,DWORD offset)
 {
     if (offset>bytes || bytes-offset<sizeof(IMAGE_RESOURCE_DIRECTORY)) return NULL;
