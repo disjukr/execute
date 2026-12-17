@@ -3,7 +3,7 @@
 #include <windows.h>
 #include <urlmon.h>
 
-DWORD WINAPI start(void)
+static DWORD check_zones(void)
 {
     HMODULE urlmon=LoadLibraryW(L"urlmon.dll");
     HRESULT (WINAPI *create)(IServiceProvider *,IInternetSecurityManager **,DWORD)=
@@ -29,3 +29,9 @@ DWORD WINAPI start(void)
     }
     return IInternetSecurityManager_Release(mgr) ? 12 : 42;
 }
+
+#ifdef _WIN64
+DWORD WINAPI start(void) { return check_zones(); }
+#else
+void start(void) { ExitProcess(check_zones()); }
+#endif

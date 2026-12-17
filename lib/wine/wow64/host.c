@@ -782,6 +782,44 @@ S(CreateSemaphoreW) {
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
     return HandleToLong(CreateSemaphoreW(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));
 }
+S(RtlDowncaseUnicodeChar)
+{
+    WCHAR (WINAPI *lower)(WCHAR)=(void *)native_export(L"ntdll.dll","RtlDowncaseUnicodeChar");
+    return lower ? lower(a[0]) : (WCHAR)a[0];
+}
+/* The address bytes have identical layouts. Keep the wide terminator
+ * pointer out of the 32-bit caller's stack and return a single DWORD. */
+S(RtlIpv4StringToAddressW)
+{
+    NTSTATUS (WINAPI *parse)(LPCWSTR,BOOLEAN,LPCWSTR *,void *)=
+        (void *)native_export(L"ntdll.dll","RtlIpv4StringToAddressW");
+    if (!parse || !a[0] || !a[2] || !a[3]) return (NTSTATUS)0xc000000d;
+    LPCWSTR end=NULL;
+    NTSTATUS status=parse(P(0),a[1],&end,P(3));
+    if (end) *(DWORD *)P(2)=ptr32(end);
+    return status;
+}
+S(RtlIpv6StringToAddressW)
+{
+    NTSTATUS (WINAPI *parse)(LPCWSTR,LPCWSTR *,void *)=
+        (void *)native_export(L"ntdll.dll","RtlIpv6StringToAddressW");
+    if (!parse || !a[0] || !a[1] || !a[2]) return (NTSTATUS)0xc000000d;
+    LPCWSTR end=NULL;
+    NTSTATUS status=parse(P(0),&end,P(2));
+    if (end) *(DWORD *)P(1)=ptr32(end);
+    return status;
+}
+S(RtlIpv4AddressToStringW)
+{
+    WCHAR *(WINAPI *format)(const void *,WCHAR *)=(void *)native_export(L"ntdll.dll","RtlIpv4AddressToStringW");
+    return format ? ptr32(format(P(0),P(1))) : 0;
+}
+S(RtlIpv6AddressToStringExW)
+{
+    NTSTATUS (WINAPI *format)(const void *,DWORD,USHORT,WCHAR *,DWORD *)=
+        (void *)native_export(L"ntdll.dll","RtlIpv6AddressToStringExW");
+    return format ? format(P(0),a[1],a[2],P(3),P(4)) : (NTSTATUS)0xc000007a;
+}
 S(RtlGetVersion)
 {
     NTSTATUS (WINAPI *get)(OSVERSIONINFOW *)=(void *)native_export(L"ntdll.dll","RtlGetVersion");
