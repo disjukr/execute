@@ -22,7 +22,12 @@ static void tokens(void)
     struct { DWORD bytes[96]; DWORD after; } storage;
     storage.after=42;
     DWORD size=0;
-    if (GetTokenInformation(process.token,TokenUser,NULL,0,&size) ||
+    HMODULE security=LoadLibraryW(L"api-ms-win-security-base-l1-1-0.dll");
+    BOOL (WINAPI *token_info)(HANDLE,TOKEN_INFORMATION_CLASS,void *,DWORD,DWORD *)=
+        (void *)GetProcAddress(security,"GetTokenInformation");
+    HMODULE base=LoadLibraryW(L"api-ms-win-core-processthreads-l1-1-0.dll");
+    if (!security || !token_info || !base || !GetProcAddress(base,"OpenProcessToken")) ExitProcess(48);
+    if (token_info(process.token,TokenUser,NULL,0,&size) ||
         GetLastError()!=ERROR_INSUFFICIENT_BUFFER || size<=sizeof(TOKEN_USER) ||
         size>sizeof(storage.bytes)) ExitProcess(26);
     storage.bytes[size/4]=43;
