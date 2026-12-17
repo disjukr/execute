@@ -6,6 +6,11 @@ void start(void)
 {
     if (GetModuleHandleA("vulkan-1.dll") || LoadLibraryA("vulkan-1.dll")) ExitProcess(1);
     if (GetProcAddress(GetModuleHandleA("kernel32.dll"),"FatalAppExitA")) ExitProcess(2);
+    HMODULE core=GetModuleHandleW(L"kernelbase.dll");
+    if (!core || GetModuleHandleW(L"C:\\WINDOWS\\System32\\KERNELBASE.dll")!=core ||
+        GetModuleHandleW(L"C:\\Private\\kernelbase.dll")) ExitProcess(4);
+    HMODULE second=LoadLibraryExW(L"kernelbase.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (second!=core || !FreeLibrary(second)) ExitProcess(5);
     switch (*GetCommandLineA()) {
         case 'v': vkEnumerateInstanceVersion(NULL); break;
         case 'o': DirectSoundCreate8(NULL,NULL,NULL); break;

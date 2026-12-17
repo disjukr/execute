@@ -191,7 +191,6 @@ static const WCHAR *altered_path;
 
 static unsigned prefix_system_dll(WCHAR *path, unsigned length)
 {
-    static const WCHAR system_dir[] = L"C:\\Windows\\System32\\";
     unsigned prefix = ARRAY_SIZE(system_dir)-1;
     if (!length || length+prefix >= MAX_PATH) return 0;
     for (unsigned i=0;i<length;++i)
@@ -209,7 +208,19 @@ static WINE_MODREF *find_absolute_module(const WCHAR *path)
     memcpy(wide+4,path,(length+1)*sizeof(WCHAR));
     UNICODE_STRING nt_name;
     RtlInitUnicodeString(&nt_name,wide);
-    return find_fullname_module(&nt_name);
+    WINE_MODREF *wm = find_fullname_module(&nt_name);
+    /* A bundled desktop module may be registered under just its basename.
+     * A System32 lookup must not load a second copy of the runtime. Only
+     * match a bare registration, never a private DLL with the same leaf. */
+    const size_t prefix = ARRAY_SIZE(system_dir)-1;
+    if (!wm && length > prefix && !wcsnicmp(path, system_dir, prefix) &&
+        !wcschr(path + prefix, '\\'))
+    {
+        memcpy(wide + 4, path + prefix, (length - prefix + 1) * sizeof(WCHAR));
+        RtlInitUnicodeString(&nt_name, wide);
+        wm = find_fullname_module(&nt_name);
+    }
+    return wm;
 }
 
 static NTSTATUS mapped_dll(const WCHAR *name, WINE_MODREF *importer, WINE_MODREF **out, BOOL eager)
@@ -331,11 +342,7 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
     WINE_MODREF *wm = NULL;
     if (!explicit) wm = find_basename_module(normalized);
     else if (n >= 3 && normalized[1] == ':' && normalized[2] == '\\')
-    {
-        UNICODE_STRING nt_name;
-        RtlInitUnicodeString(&nt_name, wide);
-        wm = find_fullname_module(&nt_name);
-    }
+        wm = find_absolute_module(normalized);
     if (mode != MAPPED_LOAD)
     {
         /* A completed failed attach is not visible through GetModuleHandle.

@@ -238,8 +238,9 @@ Execute checks the package candidates, the executable directory, the guest
 system DLL directory (`System32` or `SysWOW64`), then the working directory.
 An embedding can explicitly opt specific DLL basenames into the old order via
 `dllSearch.filesystemFirst`; a missing file then falls back to the bundle.
-Explicit DLL paths still use the filesystem. Execute reports failed reads and
-invalid DLLs.
+A System32 path also matches a bundled module already registered by basename.
+Other explicit DLL paths still use the filesystem. Execute reports failed
+reads and invalid DLLs.
 
 For static PE32 imports, a Windows DLL listed in the Wine import catalog
 without a bundled PE32 implementation skips the host `SysWOW64` copy.
