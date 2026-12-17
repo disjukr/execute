@@ -885,6 +885,22 @@ static void verify_dib_upload(void)
 static void verify_dib_readback(void)
 {
     HDC display=DisplayDC((HWND)2,8,8,NULL),dc=CreateCompatibleDC(display);
+    DWORD pixels[]={0x123456,0x6789ab,0x234567,0x789abc};
+    HBITMAP rgb=CreateBitmap(2,2,1,32,pixels);
+    pixels[0]=0;
+    HGDIOBJ original=SelectObject(dc,rgb);
+    require(rgb && original && GetPixel(dc,0,0)==RGB(0x12,0x34,0x56) &&
+            GetPixel(dc,1,1)==RGB(0x78,0x9a,0xbc) && SelectObject(dc,original)==rgb && DeleteObject(rgb),211);
+    const WORD rows[]={0x0080,0x8000};
+    BITMAP desc;
+    HBITMAP mono=CreateBitmap(9,2,1,1,rows);
+    BITMAPINFO readback={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=9,
+        .biHeight=-2,.biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};
+    DWORD expanded[18];
+    require(mono && GetObjectW(mono,sizeof(desc),&desc)==sizeof(desc) &&
+            desc.bmWidthBytes==2 && desc.bmBitsPixel==1 && !desc.bmBits &&
+            GetDIBits(display,mono,0,2,expanded,&readback,DIB_RGB_COLORS)==2 &&
+            expanded[0]==0xffffff && expanded[9]==0 && expanded[17]==0xffffff && DeleteObject(mono),212);
     HBITMAP ddb=CreateCompatibleBitmap(display,3,4);
     HGDIOBJ stock=SelectObject(dc,ddb);
     struct { BITMAPINFOHEADER header; RGBQUAD table[256]; } info;

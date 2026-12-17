@@ -1976,6 +1976,44 @@ static HBITMAP get_default_bitmap(void)
     pthread_mutex_unlock(&gdi_lock);
     return result;
 }
+/* Device-dependent bitmap input uses top-down, WORD-aligned scanlines.
+ * Keep the compact DIB's DWORD pitch and bottom-up storage private. */
+static UINT ddb_stride(UINT width,UINT bpp)
+{
+    return ((width*bpp+15)/16)*2;
+}
+
+HBITMAP WINAPI CreateBitmap(INT width,INT height,UINT planes,UINT bpp,const void *pixels)
+{
+    if (!width || !height) return get_default_bitmap();
+    if (width < -16384 || width>16384 || height < -16384 || height>16384 ||
+        planes!=1 || !bpp || bpp>32) {
+        RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (width<0) width=-width;
+    if (height<0) height=-height;
+    if (bpp!=1 && bpp!=8 && bpp!=32) {
+        RtlSetLastWin32Error(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    RGBQUAD table[256];
+    UINT colors=bpp==32 ? 0 : 1u<<bpp;
+    for (UINT i=0;i<colors;i++) {
+        BYTE level=(BYTE)(i*255/(colors-1));
+        table[i]=(RGBQUAD){level,level,level,0};
+    }
+    void *bits;
+    HBITMAP handle=allocate_bitmap(width,height,bpp,FALSE,colors,0,table,colors,&bits);
+    if (!handle) { RtlSetLastWin32Error(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
+    if (pixels) {
+        const UINT source=ddb_stride(width,bpp),target=(source+3u)&~3u;
+        for (INT y=0;y<height;y++)
+            memcpy((BYTE *)bits+(SIZE_T)(height-1-y)*target,(const BYTE *)pixels+(SIZE_T)y*source,source);
+    }
+    return handle;
+}
+
 static HBITMAP create_dib_section(const BITMAPINFO *info,UINT usage,void **bits,
                                   HANDLE mapping,DWORD offset,INT scale)
 {
@@ -2065,7 +2103,8 @@ static INT get_bitmap_object(HGDIOBJ handle,int bytes,void *out)
     if (!out) result=sizeof(BITMAP);
     else if (bytes>=(int)sizeof(BITMAP)) {
         BITMAP info={.bmWidth=bitmap->width,.bmHeight=bitmap_height(bitmap),
-                     .bmWidthBytes=bitmap->bpp ? bitmap->stride : 2,
+                     .bmWidthBytes=bitmap->dib_section ? bitmap->stride :
+                          bitmap->bpp ? ddb_stride(bitmap->width,bitmap->bpp) : 2,
                      .bmPlanes=1,.bmBitsPixel=bitmap->bpp ? bitmap->bpp : 1,
                      .bmBits=bitmap->dib_section ? bitmap_bits(bitmap) : NULL};
         if (bitmap->dib_section && bytes>=(int)sizeof(DIBSECTION)) {
