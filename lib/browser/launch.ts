@@ -215,6 +215,7 @@ export async function runExecutable(
         "dwrite",
         "urlmon",
         "uxtheme",
+        "imm32",
         "ws2_32",
         "wininet",
         "msvcrt",

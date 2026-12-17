@@ -5,11 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* AMD64 TEB.Win32ClientInfo[0] is shared with the guest text services.
+/* TEB.Win32ClientInfo[0] is shared with the guest text services.
  * Keep the thread-manager bit separate from the legacy input context. */
 static ULONG_PTR *client_flags(void)
 {
-    return (ULONG_PTR *)((BYTE *)NtCurrentTeb()+0x800);
+    return (ULONG_PTR *)((BYTE *)NtCurrentTeb()+(sizeof(void *)==8 ? 0x800 : 0x6cc));
 }
 
 void WINAPI CtfImmCoUninitialize(void)
@@ -362,4 +362,4 @@ HRESULT WINAPI CtfImmLastEnabledWndDestroy(HWND hwnd)
 
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
-#include "wine-functions.inc"
+#include "wine-imm32.inc"

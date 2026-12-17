@@ -673,6 +673,7 @@ S(GlobalFree) { return ptr32(GlobalFree(P(0))); }
 S(GlobalLock) { return ptr32(GlobalLock(P(0))); }
 S(GlobalUnlock) { return GlobalUnlock(P(0)); }
 S(GlobalSize) { return GlobalSize(P(0)); }
+S(GlobalFlags) { return GlobalFlags(P(0)); }
 S(GetFileSize) { return GetFileSize(H(0),P(1)); }
 S(SetFilePointer) { return SetFilePointer(H(0),a[1],P(2),a[3]); }
 S(SetEndOfFile) { return SetEndOfFile(H(0)); }

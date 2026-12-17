@@ -1,6 +1,14 @@
 #include <windows.h>
 #include <wtsapi32.h>
 
+static FARPROC required(HMODULE module,const char *name)
+{
+    FARPROC proc=GetProcAddress(module,name);
+    if (!proc) ExitProcess(46000);
+    return proc;
+}
+#include "imm32-probe.h"
+
 static void check_resources(void)
 {
     static const WCHAR name[]=L"D:\\Resources\\wow64-modal.exe";
@@ -381,7 +389,10 @@ static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
             ExitProcess(1);
         if (EnableWindow(control,FALSE) || !EnableWindow(control,TRUE))
             ExitProcess(2);
-        if (lp==1) EndDialog(hwnd,24);
+        if (lp==1) {
+            check_imm_context(hwnd,control);
+            EndDialog(hwnd,24);
+        }
         return TRUE;
     }
     if (msg==WM_COMMAND && LOWORD(wp)==IDCANCEL) {
