@@ -1,4 +1,7 @@
+#define COBJMACROS
 #include <windows.h>
+#include <winstring.h>
+#include <propidl.h>
 #include <objbase.h>
 #include <rpc.h>
 
@@ -41,8 +44,41 @@ static void activation(void)
         ExitProcess(13);
 }
 
+static void com_data(void)
+{
+    HMODULE com=LoadLibraryW(L"combase.dll");
+    HRESULT (WINAPI *create)(PCWSTR,UINT32,HSTRING *)=(void *)GetProcAddress(com,"WindowsCreateString");
+    PCWSTR (WINAPI *get)(HSTRING,UINT32 *)=(void *)GetProcAddress(com,"WindowsGetStringRawBuffer");
+    HRESULT (WINAPI *release)(HSTRING)=(void *)GetProcAddress(com,"WindowsDeleteString");
+    HRESULT (WINAPI *stream)(HGLOBAL,BOOL,IStream **)=(void *)GetProcAddress(com,"CreateStreamOnHGlobal");
+    HSTRING text;
+    UINT32 count=0;
+    if (!com || !create || !get || !release || !stream || create(L"A\x03b2Z",3,&text)!=S_OK ||
+        get(text,&count)[1]!=0x3b2 || count!=3 || release(text)!=S_OK) ExitProcess(27);
+    IStream *s;
+    ULONG written;
+    HGLOBAL handle;
+    if (stream(NULL,TRUE,&s)!=S_OK || IStream_Write(s,"abc",3,&written)!=S_OK || written!=3 ||
+        GetHGlobalFromStream(s,&handle)!=S_OK || GlobalSize(handle)<3) ExitProcess(28);
+    BYTE *data=GlobalLock(handle);
+    if (!data || data[2]!='c') ExitProcess(29);
+    GlobalUnlock(handle);
+    if (IStream_Release(s)) ExitProcess(30);
+    WCHAR guid[39];
+    IID value;
+    if (StringFromGUID2(&test_class,guid,39)!=39 || IIDFromString(guid,&value)!=S_OK ||
+        value.Data1!=test_class.Data1 || value.Data4[7]!=test_class.Data4[7]) ExitProcess(31);
+    PROPVARIANT src={.vt=VT_LPWSTR},dst;
+    src.pwszVal=L"test";
+    if (PropVariantCopy(&dst,&src)!=S_OK || dst.pwszVal==src.pwszVal ||
+        lstrcmpW(dst.pwszVal,src.pwszVal) || PropVariantClear(&dst)!=S_OK || dst.vt!=VT_EMPTY)
+        ExitProcess(32);
+    FreeLibrary(com);
+}
+
 void start(void)
 {
+    com_data();
     void *out=(void *)1;
     if (CoCreateInstance(&test_class,NULL,CLSCTX_INPROC_SERVER,&unknown,&out)!=CO_E_NOTINITIALIZED || out)
         ExitProcess(8);

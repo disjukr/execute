@@ -185,6 +185,7 @@ export async function runExecutable(
         "winmm",
         "shell32",
         "ole32",
+        "combase",
         "comctl32",
         "oleaut32",
         "rpcrt4",
