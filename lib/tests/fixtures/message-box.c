@@ -507,7 +507,7 @@ void start(void)
         !IsWindowEnabled(owner) || transitions!=2) ExitProcess(63);
     BOOL (WINAPI *beep)(UINT)=(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"MessageBeep");
     if (!beep || !beep(MB_ICONEXCLAMATION)) ExitProcess(66);
-    if (box(owner,L"Cancel with Escape.",NULL,MB_OKCANCEL)!=IDCANCEL ||
+    if (box(NULL,L"Cancel with Escape.",NULL,MB_OKCANCEL|MB_TASKMODAL)!=IDCANCEL ||
         !IsWindowEnabled(owner) || transitions!=4 || !DestroyWindow(owner)) ExitProcess(64);
     ExitProcess(42);
 }

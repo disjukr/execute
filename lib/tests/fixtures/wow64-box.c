@@ -17,7 +17,7 @@ void start(void)
     if (!id || !KillTimer(NULL,id) || KillTimer(NULL,id)) ExitProcess(3);
     if (MessageBoxA(NULL,"Continue?","WoW64 question",MB_YESNO|MB_DEFBUTTON2)!=IDNO)
         ExitProcess(4);
-    if (MessageBoxW(NULL,L"Unicode \x2603",L"WoW64",MB_OK)!=IDOK)
+    if (MessageBoxW(NULL,L"Unicode \x2603",L"WoW64",MB_OK|MB_TASKMODAL)!=IDOK)
         ExitProcess(5);
     ExitProcess(42);
 }
