@@ -18,6 +18,9 @@ static void check_oleacc(HWND parent,HWND child,const WCHAR *title)
     HRESULT (WINAPI *take)(LRESULT,REFIID,WPARAM,void **)=(void *)required(acc,"ObjectFromLresult");
     acc_result=(void *)required(acc,"LresultFromObject");
     acc_iid=(void *)required(acc,"IID_IAccessible");
+    if (GetProcAddress(acc,MAKEINTRESOURCEA(11))!=(FARPROC)create ||
+        GetProcAddress(acc,MAKEINTRESOURCEA(25))!=(FARPROC)acc_result ||
+        GetProcAddress(acc,MAKEINTRESOURCEA(26))!=(FARPROC)take) ExitProcess(2185);
     HRESULT hr=init(NULL,COINIT_APARTMENTTHREADED);
     if (hr==RPC_E_CHANGED_MODE) hr=init(NULL,COINIT_MULTITHREADED);
     IAccessible *client,*received,*item;
