@@ -2,6 +2,10 @@
 #define DECLSPEC_HOTPATCH
 #define COLOR_MAX COLOR_MENUBAR
 #include <windows.h>
+#ifdef _WIN64
+#include <winternl.h>
+#include <stddef.h>
+#endif
 #include <limits.h>
 #include <stdint.h>
 #include "../../process/process-services.h"
@@ -631,7 +635,6 @@ static HWND WIN_GetFullHandle(HWND hwnd)
 INT WINAPI GetDlgCtrlID(HWND hwnd) { return (INT)GetWindowLongPtrW(hwnd,GWLP_ID); }
 LONG BuildGuestHwndSiblings(HWND first,ULONG capacity,HWND *buffer,ULONG *size);
 LONG BuildGuestHwndList(HWND first,ULONG capacity,HWND *buffer,ULONG *size,unsigned mode);
-__declspec(dllimport) ULONG WINAPI RtlNtStatusToDosError(LONG status);
 
 static BOOL enumerate_guest_windows(HWND root,WNDENUMPROC proc,LPARAM param)
 {
@@ -1115,7 +1118,7 @@ ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
     /* The ordinary server registers process-local class names and WndProcs.
      * Its compact raster redraws the client on resize along either axis. */
     const UINT cursor=system_cursor_id(wc->hCursor);
-    if ((wc->style&~(CS_HREDRAW|CS_VREDRAW|CS_DBLCLKS)) || wc->cbClsExtra || !valid_window_extra(wc->cbWndExtra) ||
+    if ((wc->style&~(CS_HREDRAW|CS_VREDRAW|CS_DBLCLKS|CS_OWNDC)) || wc->cbClsExtra || !valid_window_extra(wc->cbWndExtra) ||
         (wc->hCursor && !cursor)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
@@ -2968,12 +2971,15 @@ HDC WINAPI GetDC(HWND hwnd)
         SetLastError(IsWindow(hwnd) ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
     }
+    /* A private DC is the persistent paint DC, owned by the window until destruction. */
+    if (GetClassLongPtrW(hwnd,GCL_STYLE)&CS_OWNDC) return DisplayWindowDC(hwnd);
     return ExecuteBorrowWindowDC(hwnd);
 }
 
 INT WINAPI ReleaseDC(HWND hwnd,HDC hdc)
 {
-    if (!ExecuteReturnWindowDC(hwnd,hdc)) return 0;
+    if (!(hwnd && hdc && DisplayWindowDC(hwnd)==hdc && (GetClassLongPtrW(hwnd,GCL_STYLE)&CS_OWNDC)) &&
+        !ExecuteReturnWindowDC(hwnd,hdc)) return 0;
     if (!hwnd) return 1;
 #ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
     RECT client;

@@ -6,6 +6,21 @@ static int check_display_paths(void)
     DEVMODEW current;
     current.dmSize=sizeof(current);
     if (!EnumDisplaySettingsW(NULL,ENUM_CURRENT_SETTINGS,&current)) return 1;
+    DISPLAY_DEVICEA adapter,monitor;
+    DEVMODEA mode;
+    adapter.cb=sizeof(adapter);
+    monitor.cb=sizeof(monitor);
+    mode.dmSize=sizeof(mode);
+    if (!EnumDisplayDevicesA(NULL,0,&adapter,0) || !adapter.DeviceName[0] ||
+        !(adapter.StateFlags&DISPLAY_DEVICE_PRIMARY_DEVICE) || EnumDisplayDevicesA(NULL,1,&monitor,0) ||
+        !EnumDisplayDevicesA(adapter.DeviceName,0,&monitor,0) || !(monitor.StateFlags&DISPLAY_DEVICE_ACTIVE) ||
+        !EnumDisplaySettingsA(adapter.DeviceName,ENUM_CURRENT_SETTINGS,&mode) ||
+        mode.dmPelsWidth!=current.dmPelsWidth || mode.dmPelsHeight!=current.dmPelsHeight ||
+        !EnumDisplaySettingsExA(NULL,0,&mode,0) || mode.dmBitsPerPel!=current.dmBitsPerPel ||
+        EnumDisplaySettingsExA("Missing",0,&mode,0)) return 9;
+    mode.dmSize=1;
+    adapter.cb=1;
+    if (EnumDisplaySettingsA(NULL,0,&mode) || EnumDisplayDevicesA(NULL,0,&adapter,0)) return 10;
     if (GetDisplayConfigBufferSizes(0,&paths_count,&modes_count)!=ERROR_INVALID_PARAMETER ||
         GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,NULL,&modes_count)!=ERROR_INVALID_PARAMETER)
         return 2;

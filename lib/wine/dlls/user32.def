@@ -379,3 +379,6 @@ RealGetWindowClassW @355
 ChildWindowFromPoint @356
 ChildWindowFromPointEx @357
 RealChildWindowFromPoint @358
+EnumDisplayDevicesA @359
+EnumDisplaySettingsA @360
+EnumDisplaySettingsExA @361

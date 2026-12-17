@@ -174,11 +174,20 @@ void WINAPI start(void)
         GetSystemMetrics(SM_CXSCREEN)!=640 || GetSystemMetrics(SM_CYSCREEN)!=480) ExitProcess(11);
 
     if (mode==L'R') {
-        WNDCLASSW wc={.lpfnWndProc=display_proc,.lpszClassName=L"Display listener"};
-        if (!RegisterClassW(&wc)) ExitProcess(30);
+        WNDCLASSEXW wc={.cbSize=sizeof(wc),.style=CS_HREDRAW|CS_VREDRAW|CS_DBLCLKS|CS_OWNDC,
+                         .lpfnWndProc=display_proc,.lpszClassName=L"Display listener"};
+        if (!RegisterClassExW(&wc)) ExitProcess(30);
         parent=CreateWindowExW(0,wc.lpszClassName,L"Monitor",WS_POPUP,0,0,128,80,NULL,NULL,NULL,NULL);
         child=CreateWindowExW(0,wc.lpszClassName,L"Child",WS_CHILD,0,0,10,10,parent,NULL,NULL,NULL);
         if (!parent || !child) ExitProcess(31);
+        HDC own=GetDC(parent),other=GetDC(child);
+        HMODULE gdi=GetModuleHandleW(L"gdi32.dll");
+        COLORREF (WINAPI *set_color)(HDC,COLORREF)=(void *)GetProcAddress(gdi,"SetTextColor");
+        COLORREF (WINAPI *get_color)(HDC)=(void *)GetProcAddress(gdi,"GetTextColor");
+        if (!own || !other || own==other || WindowFromDC(own)!=parent || !set_color || !get_color ||
+            set_color(own,RGB(1,2,3))==CLR_INVALID || !ReleaseDC(parent,own) ||
+            GetDC(parent)!=own || get_color(own)!=RGB(1,2,3) || get_color(other)==RGB(1,2,3) ||
+            !ReleaseDC(child,other) || !ReleaseDC(parent,own)) ExitProcess(39);
         _cputs("guest monitor initial snapshot ready");
         if (!await_display(monitor,320,240,1,generation,initial+1) ||
             !at(0,0,MONITOR_DEFAULTTONULL,monitor) ||
