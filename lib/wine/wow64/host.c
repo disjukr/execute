@@ -1173,6 +1173,18 @@ S(SelectObject) { return ptr32(SelectObject(H(0),H(1))); }
 S(CreateSolidBrush) { return ptr32(CreateSolidBrush(a[0])); }
 
 S(CreateCompatibleBitmap) { return ptr32(CreateCompatibleBitmap(H(0),a[1],a[2])); }
+#include "font-enumeration.h"
+S(AddFontResourceExW) { return AddFontResourceExW(P(0),a[1],P(2)); }
+S(RemoveFontResourceExW) { return RemoveFontResourceExW(P(0),a[1],P(2)); }
+S(CreateFontIndirectW) { return ptr32(CreateFontIndirectW(P(0))); }
+S(CreateFontIndirectA) { return ptr32(CreateFontIndirectA(P(0))); }
+S(GetTextMetricsW) { return GetTextMetricsW(H(0),P(1)); }
+S(GetTextMetricsA) { return GetTextMetricsA(H(0),P(1)); }
+S(GetTextFaceW) { return GetTextFaceW(H(0),a[1],P(2)); }
+S(GetFontLanguageInfo) { return GetFontLanguageInfo(H(0)); }
+S(GetCharWidth32W) { return GetCharWidth32W(H(0),a[1],a[2],P(3)); }
+S(GetCharABCWidthsW) { return GetCharABCWidthsW(H(0),a[1],a[2],P(3)); }
+S(GetFontUnicodeRanges) { return GetFontUnicodeRanges(H(0),P(1)); }
 S(GetFontData) { return GetFontData(H(0),a[1],a[2],P(3),a[4]); }
 S(CreateCompatibleDC) {return ptr32(CreateCompatibleDC(H(0)));}
 S(DeleteDC) {return DeleteDC(H(0));}

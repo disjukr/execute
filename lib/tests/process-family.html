@@ -66,6 +66,7 @@ try {
   const files = {[path]:file};
   if (name==='wow64-modal.exe') {
     files['D:\\Resources\\'+name]=file;
+    files['D:\\Resources\\font.ttf']=new Uint8Array(await (await fetch('execute-metrics.ttf')).arrayBuffer());
     for (const lang of ['fixed-lang.dll','move-lang.dll'])
       files[directory+lang]=new Uint8Array(await (await fetch(lang)).arrayBuffer());
   }

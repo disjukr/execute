@@ -11,6 +11,29 @@ static FARPROC required(HMODULE module,const char *name)
 }
 #include "imm32-probe.h"
 
+static const WCHAR font_path[]=L"D:\\Resources\\font.ttf";
+
+static INT CALLBACK font_callback(const LOGFONTW *log,const TEXTMETRICW *metric,DWORD type,LPARAM param)
+{
+    const NEWTEXTMETRICEXW *extended=(const NEWTEXTMETRICEXW *)metric;
+    if (type!=TRUETYPE_FONTTYPE || log->lfFaceName[0]!=0xd14c || log->lfHeight!=metric->tmHeight ||
+        log->lfCharSet!=metric->tmCharSet || extended->ntmTm.ntmSizeEM!=1000 ||
+        !(extended->ntmFontSig.fsCsb[0]&(1u<<19))) ExitProcess(92);
+    UINT *seen=(UINT *)param;
+    if (!*seen && !RemoveFontResourceExW(font_path,FR_PRIVATE,NULL)) ExitProcess(93);
+    *seen|=log->lfCharSet==HANGEUL_CHARSET ? 2 : 1;
+    return 7;
+}
+
+static void check_font_callbacks(void)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    UINT seen=0;
+    if (!dc || AddFontResourceExW(font_path,FR_PRIVATE,NULL)!=1 ||
+        EnumFontFamiliesExW(dc,NULL,font_callback,(LPARAM)&seen,0)!=7 || seen!=3 ||
+        EnumFontsW(dc,NULL,font_callback,(LPARAM)&seen)!=1 || !DeleteDC(dc)) ExitProcess(94);
+}
+
 static void check_resources(void)
 {
     static const WCHAR name[]=L"D:\\Resources\\wow64-modal.exe";
@@ -508,6 +531,7 @@ void start(void)
 {
     HMODULE self=GetModuleHandleW(NULL);
     check_resources();
+    check_font_callbacks();
     check_icon(self);
     check_queue();
     check_position(self);
