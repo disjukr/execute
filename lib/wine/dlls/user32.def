@@ -394,3 +394,6 @@ GetRawInputDeviceInfoA @370
 RegisterDeviceNotificationW @371
 RegisterDeviceNotificationA @372
 UnregisterDeviceNotification @373
+ClipCursor @374
+GetClipCursor @375
+SetCursorPos @376

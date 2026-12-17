@@ -51,7 +51,8 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     const UINT mips=desc->MipLevels ? desc->MipLevels : max_mips;
     if (mips>max_mips || (desc->SampleDesc.Count>1 && (mips!=1 || initial))) return E_INVALIDARG;
 #ifdef EXECUTE_ATLAS_DRAW
-    if (desc->Format==DXGI_FORMAT_D24_UNORM_S8_UINT || desc->Format==DXGI_FORMAT_D32_FLOAT) {
+    if (desc->Format==DXGI_FORMAT_D24_UNORM_S8_UINT || desc->Format==DXGI_FORMAT_D32_FLOAT ||
+        desc->Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT) {
         if (initial || desc->BindFlags!=D3D11_BIND_DEPTH_STENCIL || desc->Usage!=D3D11_USAGE_DEFAULT ||
             desc->Width>GRAPHICS_RENDER_TARGET_MAX_EDGE || desc->Height>GRAPHICS_RENDER_TARGET_MAX_EDGE ||
             mips!=1 || desc->ArraySize!=1 || desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||

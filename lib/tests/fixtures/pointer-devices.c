@@ -139,6 +139,14 @@ void start(void)
     HWND window=CreateWindowExW(0,class.lpszClassName,L"Pointer source",WS_OVERLAPPEDWINDOW,
                          15,15,220,150,NULL,NULL,inst,NULL);
     if (!window) ExitProcess(5);
+    RECT bounds={12,21,72,118},queried;
+    POINT point;
+    if (!ClipCursor(&bounds) || !SetCursorPos(80,17) || !GetCursorPos(&point) ||
+        point.x!=71 || point.y!=21 || !GetClipCursor(&queried) ||
+        queried.left!=12 || queried.top!=21 || queried.right!=72 || queried.bottom!=118 ||
+        !ClipCursor(NULL) || !GetClipCursor(&queried) || queried.left || queried.top ||
+        queried.right!=GetSystemMetrics(SM_CXSCREEN) || queried.bottom!=GetSystemMetrics(SM_CYSCREEN))
+        ExitProcess(70);
     RAWINPUTDEVICE registrations[]={{1,2,0,window},{1,6,0,window}};
     HDEVNOTIFY notify=RegisterDeviceNotificationW(window,NULL,DEVICE_NOTIFY_ALL_INTERFACE_CLASSES);
     if (!notify || !UnregisterDeviceNotification(notify) || UnregisterDeviceNotification(notify))

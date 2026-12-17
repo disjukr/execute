@@ -1258,6 +1258,50 @@ static void check_d2d_text(ID3D11Device *device,ID3D11DeviceContext *immediate)
 #endif
 
 #ifdef PROBE_BROWSER
+static void check_texture_upload(ID3D11Device *device,ID3D11DeviceContext *ctx)
+{
+    D3D11_TEXTURE2D_DESC d={.Width=7,.Height=3,.MipLevels=1,.ArraySize=1,.Format=DXGI_FORMAT_R8G8B8A8_UNORM,
+        .SampleDesc={.Count=1},.Usage=D3D11_USAGE_STAGING,.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE};
+    ID3D11Texture2D *upload,*sample,*readback;
+    D3D11_MAPPED_SUBRESOURCE map;
+    if (FAILED(ID3D11Device_CreateTexture2D(device,&d,NULL,&upload)) ||
+        SUCCEEDED(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)upload,0,D3D11_MAP_READ,0,&map)) ||
+        FAILED(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)upload,0,D3D11_MAP_WRITE,0,&map))) ExitProcess(211);
+    for (UINT y=0;y<3;y++)
+        for (UINT x=0;x<7;x++) ((DWORD *)((BYTE *)map.pData+map.RowPitch*y))[x]=0xff45a010+x+y*16;
+    ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)upload,0);
+    d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    if (FAILED(ID3D11Device_CreateTexture2D(device,&d,NULL,&readback))) ExitProcess(212);
+    d.CPUAccessFlags=0;
+    d.Usage=D3D11_USAGE_DEFAULT;
+    d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(ID3D11Device_CreateTexture2D(device,&d,NULL,&sample))) ExitProcess(213);
+    ID3D11DeviceContext_CopySubresourceRegion(ctx,(ID3D11Resource *)sample,0,0,0,0,(ID3D11Resource *)upload,0,NULL);
+    ID3D11Texture2D_Release(upload);
+    ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)readback,(ID3D11Resource *)sample);
+    if (FAILED(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)readback,0,D3D11_MAP_READ,0,&map))) ExitProcess(214);
+    for (UINT y=0;y<3;y++)
+        for (UINT x=0;x<7;x++)
+            if (((DWORD *)((BYTE *)map.pData+map.RowPitch*y))[x]!=0xff45a010+x+y*16) ExitProcess(215);
+    ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)readback,0);
+    ID3D11Texture2D_Release(readback);
+    ID3D11Texture2D_Release(sample);
+    d.Format=DXGI_FORMAT_R32G8X24_TYPELESS;
+    d.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+    ID3D11DepthStencilView *dsv;
+    D3D11_DEPTH_STENCIL_VIEW_DESC depth={.Format=DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
+        .ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D};
+    if (FAILED(ID3D11Device_CreateTexture2D(device,&d,NULL,&sample)) ||
+        SUCCEEDED(ID3D11Device_CreateDepthStencilView(device,(ID3D11Resource *)sample,NULL,&dsv)) ||
+        FAILED(ID3D11Device_CreateDepthStencilView(device,(ID3D11Resource *)sample,&depth,&dsv))) ExitProcess(216);
+    ID3D11DeviceContext_ClearDepthStencilView(ctx,dsv,D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,0.5f,0x45);
+    ID3D11DepthStencilView_GetDesc(dsv,&depth);
+    ID3D11Texture2D_GetDesc(sample,&d);
+    if (d.Format!=DXGI_FORMAT_R32G8X24_TYPELESS || depth.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT) ExitProcess(217);
+    ID3D11DepthStencilView_Release(dsv);
+    ID3D11Texture2D_Release(sample);
+}
+
 static void check_shader_slots(ID3D11Device *device,ID3D11DeviceContext *ctx)
 {
     D3D11_TEXTURE2D_DESC desc={.Width=4,.Height=4,.MipLevels=1,.ArraySize=1,
@@ -1426,6 +1470,7 @@ void start(void)
         ID3D11Device_GetCreationFlags(device)!=creation) ExitProcess(91);
     check_xaml_device(device);
     check_shader_slots(device,context);
+    check_texture_upload(device,context);
     ID3D11Device *compositor=NULL;
     ID3D11DeviceContext *secondary=NULL;
     const D3D_FEATURE_LEVEL offered[]={D3D_FEATURE_LEVEL_9_3,D3D_FEATURE_LEVEL_9_2,D3D_FEATURE_LEVEL_9_1};

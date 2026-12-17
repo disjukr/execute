@@ -13,7 +13,8 @@ static HRESULT WINAPI d3d_device_CreateDepthStencilView(ID3D11Device *iface,ID3D
     if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl) return E_INVALIDARG;
     struct browser_surface *surface=d3d_texture_impl((ID3D11Texture2D *)resource);
     if (surface->device!=d3d_device_impl(iface) || (surface->desc.Format!=DXGI_FORMAT_D24_UNORM_S8_UINT &&
-        surface->desc.Format!=DXGI_FORMAT_D32_FLOAT) ||
+        surface->desc.Format!=DXGI_FORMAT_D32_FLOAT && surface->desc.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT) ||
+        ((!desc || !desc->Format) && surface->desc.Format!=surface->texture_desc.Format) ||
         !(surface->texture_desc.BindFlags&D3D11_BIND_DEPTH_STENCIL)) return E_INVALIDARG;
     if (desc && ((desc->Format && desc->Format!=surface->desc.Format) ||
         desc->ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D || desc->Texture2D.MipSlice || desc->Flags))
@@ -70,12 +71,13 @@ static void WINAPI d3d_context_ClearDepthStencilView(ID3D11DeviceContext *iface,
         (flags&~(D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL))) return;
     struct browser_surface *surface=dsv_impl(view)->surface;
     if (surface->device!=d3d_context_impl(iface)->device || InterlockedCompareExchange(&surface->busy,2,0)) return;
-    BOOL fp=surface->desc.Format==DXGI_FORMAT_D32_FLOAT;
-    if (fp) flags&=D3D11_CLEAR_DEPTH;
+    const BOOL no_stencil=surface->desc.Format==DXGI_FORMAT_D32_FLOAT;
+    const BOOL fp=no_stencil || surface->desc.Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+    if (no_stencil) flags&=D3D11_CLEAR_DEPTH;
     if (!flags) { InterlockedExchange(&surface->busy,0); return; }
     union { FLOAT value; UINT bits; } z={!(depth>0.f) ? 0.f : depth>=1.f ? 1.f : depth};
     const UINT status=gfx_call((struct gfx_request){.command=GFX_CLEAR_DEPTH,.resource=surface->resource,
-        .width=fp ? flags : flags|((UINT)stencil<<8),.pitch=fp ? DXGI_FORMAT_D32_FLOAT : 0,
+        .width=no_stencil ? flags : flags|((UINT)stencil<<8),.pitch=fp ? surface->desc.Format : 0,
         .height=fp ? z.bits : (UINT)((double)z.value*16777215.0+0.5)});
     InterlockedExchange(&surface->busy,0);
     if (status && status!=0xc0000008) d3d_fixture_unsupported();

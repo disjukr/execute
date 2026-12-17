@@ -94,8 +94,16 @@ static HRESULT window_resolve_desc(DXGI_SWAP_CHAIN_DESC *desc)
 #else
     if (desc->BufferCount!=1) return DXGI_ERROR_UNSUPPORTED;
 #endif
-    if (!desc->Windowed || desc->BufferUsage!=DXGI_USAGE_RENDER_TARGET_OUTPUT ||
-        desc->Flags || desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
+    /* ALLOW_MODE_SWITCH permits a later mode change. It does not request one
+     * when creating a windowed swapchain. Preserve the requested SRV bind. */
+    if (!desc->Windowed ||
+#ifdef EXECUTE_DXGI_RUNTIME
+        (desc->BufferUsage&~DXGI_USAGE_SHADER_INPUT)!=DXGI_USAGE_RENDER_TARGET_OUTPUT ||
+        (desc->Flags&~DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH) ||
+#else
+        desc->BufferUsage!=DXGI_USAGE_RENDER_TARGET_OUTPUT || desc->Flags ||
+#endif
+        desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
         !desc->BufferDesc.Width || !desc->BufferDesc.Height ||
 #ifdef EXECUTE_DXGI_RUNTIME
         (desc->SwapEffect!=DXGI_SWAP_EFFECT_SEQUENTIAL && desc->SwapEffect!=DXGI_SWAP_EFFECT_DISCARD) ||
@@ -115,7 +123,8 @@ static HRESULT window_resolve_desc(DXGI_SWAP_CHAIN_DESC *desc)
 static HRESULT window_create_texture(struct browser_device *device,const DXGI_SWAP_CHAIN_DESC *desc,ID3D11Texture2D **out)
 {
     const D3D11_TEXTURE2D_DESC texture={desc->BufferDesc.Width,desc->BufferDesc.Height,1,1,
-        desc->BufferDesc.Format,desc->SampleDesc,D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET,0,0};
+        desc->BufferDesc.Format,desc->SampleDesc,D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET |
+            (desc->BufferUsage&DXGI_USAGE_SHADER_INPUT ? D3D11_BIND_SHADER_RESOURCE : 0),0,0};
     return ID3D11Device_CreateTexture2D(&device->d3d_iface,&texture,NULL,out);
 }
 
@@ -153,7 +162,8 @@ static HRESULT STDMETHODCALLTYPE window_swapchain_GetBuffer(IDXGISwapChain *ifac
 }
 static HRESULT STDMETHODCALLTYPE window_swapchain_SetFullscreenState(IDXGISwapChain *iface,BOOL fullscreen,IDXGIOutput *target)
 {
-    return DXGI_ERROR_UNSUPPORTED;
+    if (!fullscreen && target) return DXGI_ERROR_INVALID_CALL;
+    return fullscreen ? DXGI_ERROR_UNSUPPORTED : S_OK;
 }
 static HRESULT STDMETHODCALLTYPE window_swapchain_GetFullscreenState(IDXGISwapChain *iface,BOOL *fullscreen,IDXGIOutput **target)
 {

@@ -1455,6 +1455,24 @@ BOOL WINAPI GetCursorPos(POINT *point)
     point->x=words[0]; point->y=words[1]; return TRUE;
 }
 #ifdef _WIN64
+BOOL WINAPI ClipCursor(const RECT *rect)
+{
+    if (rect && (rect->left>rect->right || rect->top>rect->bottom)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    return GuiRequest(NULL,GUI_CURSOR_POSITION,rect ? 2 : 3,(unsigned *)rect);
+}
+BOOL WINAPI GetClipCursor(RECT *rect)
+{
+    if (!rect) { SetLastError(ERROR_NOACCESS); return FALSE; }
+    return GuiRequest(NULL,GUI_CURSOR_POSITION,4,(unsigned *)rect);
+}
+BOOL WINAPI SetCursorPos(int x,int y)
+{
+    unsigned args[]={(unsigned)x,(unsigned)y};
+    return GuiRequest(NULL,GUI_CURSOR_POSITION,5,args);
+}
 /* Wine win32u/input.c installs client tracking against the current pointer
  * window. The broker sees the accepted pointer motion for browser surfaces. */
 BOOL WINAPI TrackMouseEvent(TRACKMOUSEEVENT *info)
