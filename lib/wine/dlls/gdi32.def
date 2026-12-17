@@ -357,6 +357,7 @@ ExecuteWindowFromDC @371
 ExecuteWindowPixelFormat @372
 CreateBitmap @373
 CreateBitmapIndirect @374
+ExecuteGdiHandleCount @375
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
 GdiAlphaBlend @1523
 GdiGradientFill @1585

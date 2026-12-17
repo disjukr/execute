@@ -751,6 +751,33 @@ BOOL WINAPI EnumChildWindows(HWND parent,WNDENUMPROC proc,LPARAM param)
     return enumerate_guest_windows(parent,proc,param);
 }
 
+DWORD WINAPI GetGuiResources(HANDLE process,DWORD kind)
+{
+    DWORD pid=GetProcessId(process);
+    if (!pid) return 0;
+    if (pid!=GetCurrentProcessId()) { SetLastError(ERROR_ACCESS_DENIED); return 0; }
+    if (kind==GR_GDIOBJECTS) {
+        DWORD (WINAPI *count)(void)=(void *)GetProcAddress(GetModuleHandleW(L"gdi32.dll"),"ExecuteGdiHandleCount");
+        if (count) return count();
+    }
+    if (kind==GR_USEROBJECTS) {
+        /* The guest desktop owns the USER window handles. Include hidden
+         * windows and descendants, but exclude other processes' HWNDs. */
+        ULONG size=0;
+        HWND *list=snapshot_guest_windows(GetDesktopWindow(),&size);
+        if (!list) return 0;
+        DWORD count=0;
+        for (ULONG i=0;i<size;i++) {
+            DWORD owner=0;
+            if (GetWindowThreadProcessId(list[i],&owner) && owner==pid) count++;
+        }
+        HeapFree(GetProcessHeap(),0,list);
+        return count;
+    }
+    SetLastError(kind>3 ? ERROR_INVALID_PARAMETER : ERROR_CALL_NOT_IMPLEMENTED);
+    return 0;
+}
+
 #ifdef _WIN64
 static HWND *list_window_children(HWND parent)
 {
@@ -3081,33 +3108,41 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     return msg==WM_NCCREATE;
 }
 #include "user32-paint.h"
-#ifdef _WIN64
 HDC WINAPI GetDC(HWND hwnd)
 {
     if (!hwnd) return ExecuteBorrowWindowDC(NULL);
-    if (GetWindowThreadProcessId(hwnd,NULL)!=GetCurrentThreadId()) {
-        SetLastError(IsWindow(hwnd) ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_WINDOW_HANDLE);
+    DWORD pid=0;
+    DWORD tid=GetWindowThreadProcessId(hwnd,&pid);
+    if (!tid || pid!=GetCurrentProcessId()) {
+        SetLastError(tid ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
     }
-    /* A private DC is the persistent paint DC, owned by the window until destruction. */
-    if (GetClassLongPtrW(hwnd,GCL_STYLE)&CS_OWNDC) return DisplayWindowDC(hwnd);
+    /* Keep a private class DC on its owning thread. A renderer on a
+     * different thread gets its own selection, clip and mapping state. */
+    if (tid==GetCurrentThreadId() && (GetClassLongPtrW(hwnd,GCL_STYLE)&CS_OWNDC))
+        return DisplayWindowDC(hwnd);
     return ExecuteBorrowWindowDC(hwnd);
 }
 
 INT WINAPI ReleaseDC(HWND hwnd,HDC hdc)
 {
-    if (!(hwnd && hdc && DisplayWindowDC(hwnd)==hdc && (GetClassLongPtrW(hwnd,GCL_STYLE)&CS_OWNDC)) &&
-        !ExecuteReturnWindowDC(hwnd,hdc)) return 0;
-    if (!hwnd) return 1;
-#ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
-    RECT client;
+    if (!hdc) return 0;
+    if (!hwnd) return ExecuteReturnWindowDC(NULL,hdc);
     HDC owner=DisplayWindowDC(hwnd);
-    if (owner && IsWindowVisible(hwnd) && GetClientRect(hwnd,&client))
-        SurfacePresent(hwnd,DisplayBits(owner),(SIZE_T)client.right*client.bottom*4);
+    if (hdc==owner && !(GetClassLongPtrW(hwnd,GCL_STYLE)&CS_OWNDC)) return 0;
+#ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
+    /* Present while the borrowed backing is still pinned. The owning
+     * thread may destroy or resize the window as soon as we release it. */
+    RECT client;
+    if (ExecuteWindowFromDC(hdc)==hwnd && IsWindowVisible(hwnd) && GetClientRect(hwnd,&client)) {
+        void *pixels=DisplayBits(hdc);
+        if (pixels) SurfacePresent(hwnd,pixels,(SIZE_T)client.right*client.bottom*4);
+    }
 #endif
-    return 1;
+    return hdc==owner || ExecuteReturnWindowDC(hwnd,hdc);
 }
 
+#ifdef _WIN64
 static BOOL paint_pending_window(HWND hwnd)
 {
     DWORD tid=GetWindowThreadProcessId(hwnd,NULL);

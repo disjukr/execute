@@ -1056,6 +1056,12 @@ S(DisplayWindowDC) { return ptr32(DisplayWindowDC(H(0))); }
 __declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
 __declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
 __declspec(dllimport) HWND WINAPI ExecuteWindowFromDC(HDC);
+S(ExecuteGdiHandleCount)
+{
+    DWORD (WINAPI *count)(void)=(void *)native_export(L"gdi32.dll","ExecuteGdiHandleCount");
+    if (!count) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return 0; }
+    return count();
+}
 S(ExecuteBorrowWindowDC) { return ptr32(ExecuteBorrowWindowDC(H(0))); }
 S(ExecuteReturnWindowDC) { return ExecuteReturnWindowDC(H(0),H(1)); }
 S(ExecuteWindowFromDC) { return ptr32(ExecuteWindowFromDC(H(0))); }

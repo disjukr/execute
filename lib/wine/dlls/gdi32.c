@@ -141,14 +141,27 @@ typedef struct browser_device {
 } browser_device;
 static browser_device *devices;
 
-HDC DisplayWindowDC(HWND hwnd)
+/* Window ownership stays on the GUI thread. Only common DCs may
+ * borrow a backing store from another thread in the same process. */
+static HDC find_window_dc(HWND hwnd,BOOL own_thread)
 {
     HDC hdc=NULL;
     pthread_mutex_lock(&gdi_lock);
     for (browser_device *p=devices;p;p=p->next)
-        if (p->hwnd==hwnd && p->tid==GetCurrentThreadId()) { hdc=p->dev.hdc; break; }
+        if (p->hwnd==hwnd && (!own_thread || p->tid==GetCurrentThreadId())) { hdc=p->dev.hdc; break; }
     pthread_mutex_unlock(&gdi_lock);
     return hdc;
+}
+HDC DisplayWindowDC(HWND hwnd) { return find_window_dc(hwnd,TRUE); }
+
+DWORD WINAPI ExecuteGdiHandleCount(void)
+{
+    DWORD count=0;
+    pthread_mutex_lock(&gdi_lock);
+    for (GDI_HANDLE_ENTRY *entry=shared_handles.Handles+32;entry<next_unused;entry++)
+        if (entry->Type) count++;
+    pthread_mutex_unlock(&gdi_lock);
+    return count;
 }
 #define memset gdi_memset
 #include "wine-functions.inc"

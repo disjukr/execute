@@ -194,6 +194,32 @@ static BOOL CALLBACK find_self(HWND hwnd,LPARAM data)
     *(HWND *)data=NULL;
     return FALSE;
 }
+static DWORD WINAPI render_thread(void *arg)
+{
+    HWND hwnd=arg;
+    HDC dc=GetDC(hwnd);
+    POINT origin;
+    if (!dc || WindowFromDC(dc)!=hwnd || !GetWindowOrgEx(dc,&origin) || origin.x || origin.y ||
+        !SetWindowOrgEx(dc,8,9,NULL) || !ReleaseDC(hwnd,dc) || ReleaseDC(hwnd,dc)) return 1;
+    return 0;
+}
+
+static void check_renderer(HWND h)
+{
+    DWORD before=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+    HDC own=GetDC(h);
+    if (!before || !GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS) || !own ||
+        GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)<=before ||
+        !SetWindowOrgEx(own,2,4,NULL)) ExitProcess(75);
+    DWORD code;
+    POINT origin;
+    HANDLE thread=CreateThread(NULL,0,render_thread,h,0,NULL);
+    if (!thread || WaitForSingleObject(thread,5000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeThread(thread,&code) || code || !CloseHandle(thread)) ExitProcess(76);
+    if (!GetWindowOrgEx(own,&origin) || origin.x!=2 || origin.y!=4 || !ReleaseDC(h,own) ||
+        GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)!=before) ExitProcess(77);
+}
+
 static void check_position(HMODULE self)
 {
     WNDCLASSW wc={.lpfnWndProc=position_proc,.hInstance=self,.lpszClassName=L"GuestPlacement"};
@@ -204,6 +230,7 @@ static void check_position(HMODULE self)
     POINT origin={0};
     if (!h || !GetWindowRect(h,&r) || r.left!=18 || r.top!=21 || r.right!=248 || r.bottom!=211)
         ExitProcess(12);
+    check_renderer(h);
     HWND query=h;
     WNDCLASSEXW reg={.cbSize=sizeof(reg)};
     char text[8];

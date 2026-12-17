@@ -3,7 +3,7 @@
 HDC WINAPI ExecuteBorrowWindowDC(HWND hwnd)
 {
     if (!hwnd) return create_display_metrics_dc(TRUE);
-    DC *owner=get_dc_ptr(DisplayWindowDC(hwnd));
+    DC *owner=get_dc_ptr(find_window_dc(hwnd,FALSE));
     if (!owner) return NULL;
     browser_device *surface=(browser_device *)owner->physDev;
     if (!surface->window_backing) {

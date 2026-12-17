@@ -45,12 +45,6 @@ static void frame_size(HWND hwnd,int *w,int *h) {
 BOOL WINAPI GetWindowRect(HWND h,RECT *r) {
     return r && GuiRequest(h,GUI_READ_WINDOW_GEOMETRY,WINDOW_GEOMETRY_RECT,(unsigned *)r);
 }
-HDC WINAPI GetDC(HWND h) { return h ? DisplayWindowDC(h) : ExecuteBorrowWindowDC(NULL); }
-int WINAPI ReleaseDC(HWND h,HDC dc) {
-    if (!h) return ExecuteReturnWindowDC(NULL,dc);
-    RECT r;if(!dc || dc!=DisplayWindowDC(h) || !GetClientRect(h,&r))return 0;
-    SurfacePresent(h,DisplayBits(dc),(SIZE_T)r.right*r.bottom*4);return 1;
-}
 LRESULT WINAPI SendMessageA(HWND h,UINT msg,WPARAM w,LPARAM l) {WNDPROC proc=window_procedure(h);return proc?proc(h,msg,w,l):0;}
 BOOL WINAPI ShowWindow(HWND h,int cmd) {WNDPROC proc=window_procedure(h);if(!proc)return FALSE;GuiRequest(h,cmd==SW_HIDE?GUI_HIDE:GUI_SHOW,0,NULL);if(cmd!=SW_HIDE) {focus_window(h,proc);InvalidateRect(h,NULL,FALSE);}return TRUE;}
 HCURSOR WINAPI LoadCursorA(HINSTANCE mod,LPCSTR name) {return mod?(HCURSOR)FindResourceA(mod,name,(LPCSTR)RT_GROUP_CURSOR):(HCURSOR)name;}
