@@ -1,8 +1,12 @@
+#include "oleacc-probe.h"
+
 static HWND child_probe_root, child_probe_child, child_probe_leaf;
 static UINT child_probe_created, child_probe_removed, child_probe_order;
 
 static LRESULT CALLBACK child_probe_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
+    if (message==WM_GETOBJECT && (LONG)lparam==OBJID_CLIENT && acc_published && hwnd==child_probe_root)
+        return acc_last=acc_result(acc_iid,wparam,(IUnknown *)acc_published);
     if (message == WM_PARENTNOTIFY && hwnd == child_probe_root) {
         if (LOWORD(wparam) == WM_CREATE && (HIWORD(wparam) == 0x201 || HIWORD(wparam) == 0x203)) {
             if (GetDlgCtrlID((HWND)lparam) != HIWORD(wparam) || GetParent((HWND)lparam) != hwnd)
@@ -72,6 +76,7 @@ static void check_production_child_windows(void)
     ShowWindow(child_probe_root, SW_SHOWNA);
     if (!SetWindowPos(child_probe_root,NULL,113,84,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE) ||
         ChildWindowFromPoint(child_probe_root,hit)!=child_probe_child) ExitProcess(217);
+    check_oleacc(child_probe_root,child_probe_child,name);
     if (!IsWindowVisible(child_probe_leaf) || !DestroyWindow(child_probe_root) ||
         IsWindow(child_probe_child) || IsWindow(child_probe_leaf) || child_probe_order != 123654)
         ExitProcess(215);

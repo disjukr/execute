@@ -1,0 +1,12 @@
+LIBRARY oleacc.dll
+EXPORTS
+AccessibleChildren
+AccessibleObjectFromEvent
+AccessibleObjectFromWindow
+CreateStdAccessibleObject
+IID_IAccessible DATA
+IID_IAccessibleHandler DATA
+LIBID_Accessibility DATA
+LresultFromObject
+ObjectFromLresult
+WindowFromAccessibleObject
