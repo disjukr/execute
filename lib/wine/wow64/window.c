@@ -1,6 +1,15 @@
 #include <windows.h>
 #include <winternl.h>
 #include "win32-service.h"
+#include <intrin.h>
+
+/* The freestanding USER32 link has no CRT. Variable-size copies in Wine's
+ * message and input paths can still lower to a compiler memcpy call. */
+void *memcpy(void *dst,const void *src,size_t n)
+{
+    __movsb(dst,src,n);
+    return dst;
+}
 
 #define STR_INNER(x) #x
 #define STR(x) STR_INNER(x)

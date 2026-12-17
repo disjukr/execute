@@ -28,8 +28,40 @@ static void CALLBACK timer_proc(HWND hwnd,UINT msg,UINT_PTR id,DWORD time)
     fired=id;
 }
 
+static unsigned observed;
+static LRESULT CALLBACK check_message(int code,WPARAM w,LPARAM l)
+{
+    const MSG *msg=(const MSG *)l;
+    if (code==HC_ACTION && w==PM_REMOVE && msg->message==WM_APP+7) observed++;
+    return CallNextHookEx(NULL,code,w,l);
+}
+static void check_raw_devices(void)
+{
+    struct { RAWINPUTDEVICELIST list[2]; UINT guard; } devices;
+    UINT count=0;
+    devices.guard=234;
+    if (GetRawInputDeviceList(NULL,&count,sizeof(RAWINPUTDEVICELIST)) || count!=2 ||
+        GetRawInputDeviceList(devices.list,&count,sizeof(RAWINPUTDEVICELIST))!=2 ||
+        devices.guard!=234 || devices.list[0].dwType!=RIM_TYPEMOUSE ||
+        devices.list[1].dwType!=RIM_TYPEKEYBOARD) ExitProcess(40);
+    RID_DEVICE_INFO info;
+    UINT size=info.cbSize=sizeof(info);
+    if (GetRawInputDeviceInfoW(devices.list[1].hDevice,RIDI_DEVICEINFO,&info,&size)!=sizeof(info) ||
+        info.dwType!=RIM_TYPEKEYBOARD) ExitProcess(41);
+    RAWINPUTDEVICE keyboard={1,6,0,NULL},registered;
+    count=1;
+    if (!RegisterRawInputDevices(&keyboard,1,sizeof(keyboard)) ||
+        GetRegisteredRawInputDevices(&registered,&count,sizeof(registered))!=1 ||
+        registered.usUsage!=6 || registered.hwndTarget) ExitProcess(43);
+    keyboard.dwFlags=RIDEV_REMOVE;
+    if (!RegisterRawInputDevices(&keyboard,1,sizeof(keyboard)) ||
+        GetRegisteredRawInputDevices(NULL,&count,sizeof(registered)) || count) ExitProcess(44);
+}
 static void check_queue(void)
 {
+    check_raw_devices();
+    HHOOK hook=SetWindowsHookExW(WH_GETMESSAGE,check_message,NULL,GetCurrentThreadId());
+    if (!hook) ExitProcess(45);
     MSG msg;
     HWND thread=(HWND)(INT_PTR)-1;
     if (PeekMessageA(&msg,NULL,0,0,PM_NOREMOVE) ||
@@ -46,6 +78,7 @@ static void check_queue(void)
     DispatchMessageW(&msg);
     if (fired!=id || GetMessageW(&msg,thread,0,0)!=TRUE || msg.message!=WM_APP+7 ||
         msg.wParam!=15 || msg.lParam!=-11) ExitProcess(22);
+    if (observed!=1 || !UnhookWindowsHookEx(hook) || UnhookWindowsHookEx(hook)) ExitProcess(46);
     fired=0;
     id=SetTimer(NULL,0,10,timer_proc);
     if (!id || GetMessageA(&msg,NULL,0,0)!=TRUE || msg.message!=WM_TIMER || !KillTimer(NULL,id))

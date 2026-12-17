@@ -1215,9 +1215,11 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 #ifdef _WIN64
 #include "user32-icon-pixels.h"
 #include "user32-draw-icon.h"
+#endif
 static WNDPROC window_procedure(HWND hwnd);
 #include "wine-user32-ansi-types.inc"
 #include "user32-hooks.h"
+#ifdef _WIN64
 #include "user32-gesture.h"
 #include "user32-display-config.h"
 
@@ -2256,6 +2258,7 @@ static BOOL activate_mouse_window(HWND hwnd)
     }
     return mode!=MA_ACTIVATEANDEAT && mode!=MA_NOACTIVATEANDEAT;
 }
+#include "user32-raw-input.h"
 #ifdef _WIN64
 #include "user32-mouse-pointer.h"
 #include "user32-device-notify.h"
@@ -2384,8 +2387,8 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
             *msg=(MSG){.hwnd=(HWND)(UINT_PTR)result[1],.message=result[0],
                 .wParam=(UINT64)result[4]<<32|result[2],.lParam=(UINT64)result[5]<<32|result[3],
                 .time=result[6],.pt={(LONG)result[7],(LONG)result[8]}};
-#ifdef _WIN64
             if (received==7) remember_raw_message(msg,result+9);
+#ifdef _WIN64
             if (received==3) hit_test_mouse_message(msg);
 #endif
             if (!(flags&PM_REMOVE) || msg->message!=WM_LBUTTONDOWN || activate_mouse_window(msg->hwnd)) {
@@ -2394,9 +2397,7 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
                     dispatch_mouse_pointer(msg);
 #endif
                 remember_message_state(msg);
-#ifdef _WIN64
                 invoke_guest_hook_type(WH_GETMESSAGE,HC_ACTION,flags&PM_REMOVE,(LPARAM)msg);
-#endif
                 return TRUE;
             }
         }

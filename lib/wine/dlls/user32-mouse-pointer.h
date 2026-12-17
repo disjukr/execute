@@ -178,7 +178,6 @@ BOOL WINAPI GetRawPointerDeviceData(UINT32 id,UINT32 history_count,UINT32 proper
     return FALSE;
 }
 
-#include "user32-raw-input.h"
 
 static const WCHAR mouse_in_pointer_property[]=L"Execute.MouseInPointer";
 BOOL WINAPI EnableMouseInPointerForWindow(HWND hwnd,BOOL enabled)

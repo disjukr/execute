@@ -22,7 +22,6 @@ HCURSOR WINAPI SetCursor(HCURSOR value)
 HKL GuestKeyboardLayout(DWORD);
 HKL WINAPI GetKeyboardLayout(DWORD thread) { return GuestKeyboardLayout(thread); }
 
-#include "wine-user32-ansi-types.inc"
 static struct wm_char_mapping_data *get_wmchar_data(BOOL create)
 {
     /* The WoW64 host zeroes TEB32.User32Reserved for each guest thread.
@@ -59,7 +58,7 @@ HMENU WINAPI GetMenu(HWND h) {return DisplayMenu(DisplayWindowDC(h));}
 LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
     WNDPROC proc=window_procedure(hwnd);
-    return proc ? proc(hwnd,msg,wp,lp) : 0;
+    return proc ? send_hooked_window_message(proc,hwnd,msg,wp,lp) : 0;
 }
 BOOL WINAPI SetWindowTextW(HWND hwnd,LPCWSTR text)
 {

@@ -86,8 +86,9 @@ BOOL WINAPI RegisterRawInputDevices(const RAWINPUTDEVICE *devices,UINT count,UIN
     EnterCriticalSection(&raw_lock);
     DWORD error=ERROR_NOT_ENOUGH_MEMORY;
     UINT n=raw_count;
-    if (count>UINT_MAX-n) goto done;
-    RAWINPUTDEVICE *next=HeapAlloc(GetProcessHeap(),0,(SIZE_T)(n+count)*sizeof(*next));
+    SIZE_T bytes;
+    if (count>UINT_MAX-n || __builtin_mul_overflow((SIZE_T)(n+count),sizeof(RAWINPUTDEVICE),&bytes)) goto done;
+    RAWINPUTDEVICE *next=HeapAlloc(GetProcessHeap(),0,bytes);
     if (!next) goto done;
     if (n) __builtin_memcpy(next,raw_devices,n*sizeof(*next));
     for (UINT i=0;i<count;i++) {
