@@ -74,7 +74,7 @@ export interface ExecuteDesktopProps {
   shortcuts: readonly DesktopShortcut[];
   /** Launch once per desktop mount without looking up a shortcut. */
   autoRun?: LaunchSpec | string;
-  /** Reserved for future Winsock support. Not used by the current runtime. */
+  /** Optional host resolver and outbound TCP and UDP transport for guest Winsock. */
   network?: ExecuteNetwork;
   onShortcutRename?: (path: string, label: string) => void;
   onShortcutRemove?: (path: string) => void;
@@ -943,6 +943,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       fileSystem,
       updateRecentDocuments: update => updateRecentDocuments(fileSystem, controller.signal, update),
       registry: props.registry,
+      network: props.network,
       printer: props.printer,
       dllSearch: props.dllSearch,
       apiSetSchema: props.apiSetSchema,

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * Process-local Winsock for the offline desktop. Socket creation, port
- * ownership and blocking waits are local. There is no host transport. */
+ * Local endpoints and optional outbound Winsock transport. Port ownership
+ * and local listeners stay in the guest process. */
 #define WINSOCK_API_LINKAGE
 #define FD_SETSIZE 256
 #include <winsock2.h>
@@ -9,7 +9,26 @@
 #include <limits.h>
 #include <ctype.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
+#include "../../process/process-services.h"
+
+unsigned GuiRequest(HWND,unsigned,unsigned,void *);
+static BOOL network_enabled;
+
+struct network_request {
+    DWORD serial,slot,flags,length,error,family;
+    UINT64 data;
+    struct sockaddr_in6 address;
+};
+_Static_assert(offsetof(struct network_request,address)==32 && sizeof(struct sockaddr_in6)==28,
+               "Winsock transport");
+enum { CONNECTING=1, WRITABLE=2, READABLE=4, PEER_EOF=8 };
+
+static DWORD network_call(unsigned op,void *request)
+{
+    return GuiRequest(NULL,GUI_GUEST_NETWORK,op,request);
+}
 
 #define TRACE(...) ((void)0)
 #define TRACE_ON(...) 0
@@ -25,8 +44,7 @@ static char *get_fqdn(void);
 static int do_getaddrinfo(const char *,const char *,const struct addrinfo *,struct addrinfo **);
 static int dns_only_query(const char *node,const struct addrinfo *hints,struct addrinfo **info)
 {
-    /* Process-local sockets have no DNS transport. */
-    return EAI_NONAME;
+    return do_getaddrinfo(node,NULL,hints,info);
 }
 #define RtlUlongByteSwap __builtin_bswap32
 #define RtlUshortByteSwap __builtin_bswap16
@@ -36,6 +54,7 @@ static SOCKET socket_list[256];
 static const unsigned socket_list_size=ARRAYSIZE(socket_list);
 static CRITICAL_SECTION socket_cs={.LockCount=-1};
 static void close_endpoint(unsigned slot);
+static void free_host_entries(void);
 
 static char *copy_description(char *dst,const char *src)
 {
@@ -59,6 +78,7 @@ int WINAPI WSAStartup(WORD version,WSADATA *data)
 {
     EnterCriticalSection(&socket_cs);
     int status=wine_WSAStartup(version,data);
+    if (!status && num_startup==1) network_enabled=!!network_call(NET_AVAILABLE,NULL);
     LeaveCriticalSection(&socket_cs);
     return status;
 }
@@ -67,8 +87,10 @@ int WINAPI WSACleanup(void)
 {
     EnterCriticalSection(&socket_cs);
     int status=wine_WSACleanup();
-    if (!num_startup)
+    if (!num_startup) {
         for (unsigned i=0;i<ARRAYSIZE(retries);i++) retries[i].tid=0;
+        free_host_entries();
+    }
     LeaveCriticalSection(&socket_cs);
     return status;
 }
@@ -96,7 +118,9 @@ struct endpoint {
     SOCKET socket;
     unsigned serial;
     int type, error;
-    struct sockaddr_in local, remote;
+    union { struct sockaddr_in local; struct sockaddr_in6 local6; };
+    union { struct sockaddr_in remote; struct sockaddr_in6 remote6; };
+    BOOL host, error_read;
     int receive_timeout, send_timeout, receive_buffer, send_buffer;
     BOOL nonblocking, listening, shutdown_read, shutdown_write, reset;
     BOOL reuse, exclusive, broadcast, nodelay, keepalive, dont_route, inline_data;
@@ -110,6 +134,22 @@ struct endpoint {
 static struct endpoint sockets[ARRAYSIZE(socket_list)];
 static unsigned next_port=49152, next_serial;
 
+static int host_request(struct endpoint *s,unsigned op,struct network_request *request)
+{
+    request->slot=s-sockets;
+    request->serial=s->serial;
+    request->family=s->local.sin_family;
+    return network_call(op,request);
+}
+
+static struct network_request host_status(struct endpoint *s)
+{
+    struct network_request status={0};
+    int error=host_request(s,NET_STATUS,&status);
+    if (error) status.error=error;
+    return status;
+}
+
 /* A stack waiter is linked and checked under the socket lock, including
  * the transition into the wait. Each blocking call gets its own event, so
  * one receiver cannot consume the wakeup for a concurrent select. */
@@ -118,23 +158,35 @@ static struct waiter *waiters;
 
 static void wake_waiters(void)
 {
+    if (network_enabled) network_call(NET_WAKE,NULL);
     for (struct waiter *w=waiters;w;w=w->next) SetEvent(w->event);
 }
 
-struct timeout { DWORD start, duration; };
+/* Take the epoch before inspecting readiness. A packet arriving between
+ * the check and the wait invalidates the epoch and skips the sleep. */
+struct timeout { DWORD start, duration, epoch; };
 
 static struct timeout deadline(DWORD duration)
 {
-    return (struct timeout){duration ? GetTickCount() : 0,duration ? duration : INFINITE};
+    return (struct timeout){duration ? GetTickCount() : 0,duration ? duration : INFINITE,
+                            network_enabled ? network_call(NET_EPOCH,NULL) : 0};
 }
 
-static int wait_for_change(struct timeout timeout)
+static int wait_for_change(struct timeout *timeout)
 {
-    DWORD remaining=timeout.duration;
+    DWORD remaining=timeout->duration;
     if (remaining!=INFINITE) {
-        DWORD elapsed=GetTickCount()-timeout.start;
+        DWORD elapsed=GetTickCount()-timeout->start;
         if (elapsed>=remaining) return WSAETIMEDOUT;
         remaining-=elapsed;
+    }
+    if (network_enabled) {
+        DWORD wait[]={timeout->epoch,remaining};
+        LeaveCriticalSection(&socket_cs);
+        int error=network_call(NET_WAIT,wait);
+        EnterCriticalSection(&socket_cs);
+        timeout->epoch=network_call(NET_EPOCH,NULL);
+        return error;
     }
     struct waiter waiter={CreateEventW(NULL,FALSE,FALSE,NULL),waiters};
     if (!waiter.event) return WSAENOBUFS;
@@ -150,7 +202,7 @@ static int wait_for_change(struct timeout timeout)
     return status==WAIT_OBJECT_0 ? 0 : WSAEINTR;
 }
 
-static int wait_endpoint(struct endpoint *s,struct timeout timeout)
+static int wait_endpoint(struct endpoint *s,struct timeout *timeout)
 {
     if (s->nonblocking) return WSAEWOULDBLOCK;
     unsigned serial=s->serial;
@@ -201,6 +253,7 @@ static struct endpoint *create_endpoint(int type)
 static void close_endpoint(unsigned slot)
 {
     struct endpoint *s=sockets+slot;
+    if (s->host) host_request(s,NET_CLOSE,&(struct network_request){.flags=s->linger.l_onoff && !s->linger.l_linger});
     while (s->pending) close_endpoint(s->pending-sockets);
     if (s->listener) {
         struct endpoint **p=&s->listener->pending;
@@ -225,13 +278,14 @@ static SOCKET open_endpoint(int af,int type,int protocol,GROUP group,DWORD flags
 {
     EnterCriticalSection(&socket_cs);
     if (!num_startup) return finish(WSANOTINITIALISED);
-    if (af!=AF_INET) return finish(WSAEAFNOSUPPORT);
+    if (af!=AF_INET && !(network_enabled && af==AF_INET6)) return finish(WSAEAFNOSUPPORT);
     if (type!=SOCK_STREAM && type!=SOCK_DGRAM) return finish(WSAESOCKTNOSUPPORT);
     if (protocol && protocol!=(type==SOCK_STREAM ? IPPROTO_TCP : IPPROTO_UDP))
         return finish(WSAEPROTONOSUPPORT);
     if (group || (flags&~(WSA_FLAG_OVERLAPPED|WSA_FLAG_NO_HANDLE_INHERIT))) return finish(WSAEINVAL);
     struct endpoint *s=create_endpoint(type);
     if (!s) return finish(WSAEMFILE);
+    s->local.sin_family=af;
     SOCKET socket=s->socket;
     LeaveCriticalSection(&socket_cs);
     return socket;
@@ -262,25 +316,36 @@ static BOOL loopback(ULONG address)
     return (ntohl(address)>>24)==127;
 }
 
-static int check_address(const struct sockaddr *address,int length)
+static int address_size(const struct sockaddr_in *address)
+{
+    return address->sin_family==AF_INET6 ? sizeof(struct sockaddr_in6) : sizeof(*address);
+}
+
+static int check_address(const struct endpoint *s,const struct sockaddr *address,int length)
 {
     if (!address || length<(int)sizeof(struct sockaddr_in)) return WSAEFAULT;
-    return address->sa_family==AF_INET ? 0 : WSAEAFNOSUPPORT;
+    if (address->sa_family!=s->local.sin_family) return WSAEAFNOSUPPORT;
+    return length<address_size(&s->local) ? WSAEFAULT : 0;
 }
 
 static int write_address(struct sockaddr *out,int *len,const struct sockaddr_in *address)
 {
-    if (!out || !len || *len<(int)sizeof(*address)) return WSAEFAULT;
-    __builtin_memcpy(out,address,sizeof(*address));
-    *len=sizeof(*address);
+    int size=address_size(address);
+    if (!out || !len || *len<size) return WSAEFAULT;
+    __builtin_memcpy(out,address,size);
+    *len=size;
     return 0;
 }
 
 static int bind_address(struct endpoint *s,const struct sockaddr_in *address)
 {
     if (s->local.sin_port) return WSAEINVAL;
+    BOOL ipv6=s->local.sin_family==AF_INET6;
     ULONG ip=address->sin_addr.s_addr;
-    if (ip!=INADDR_ANY && !loopback(ip)) return WSAEADDRNOTAVAIL;
+    if (ipv6) {
+        const struct in6_addr *a=&((const struct sockaddr_in6 *)address)->sin6_addr;
+        if (!IN6_IS_ADDR_UNSPECIFIED(a)) return WSAEADDRNOTAVAIL;
+    } else if (ip!=INADDR_ANY && !loopback(ip)) return WSAEADDRNOTAVAIL;
     for (unsigned round=0;round<16384;round++) {
         USHORT port=address->sin_port;
         if (!port) {
@@ -290,7 +355,8 @@ static int bind_address(struct endpoint *s,const struct sockaddr_in *address)
         unsigned i;
         for (i=0;i<socket_list_size;i++) {
             struct endpoint *other=sockets+i;
-            if (!socket_list[i] || other->type!=s->type || other->local.sin_port!=port) continue;
+            if (!socket_list[i] || other->type!=s->type || other->local.sin_port!=port ||
+                other->local.sin_family!=s->local.sin_family) continue;
             ULONG bound=other->local.sin_addr.s_addr;
             if (ip && bound && ip!=bound) continue;
             if (address->sin_port && s->reuse && !other->exclusive) continue;
@@ -310,7 +376,7 @@ int WINAPI bind(SOCKET socket,const struct sockaddr *address,int length)
 {
     struct endpoint *s=acquire(socket);
     if (!s) return SOCKET_ERROR;
-    int error=check_address(address,length);
+    int error=check_address(s,address,length);
     return finish(error ? error : bind_address(s,(const struct sockaddr_in *)address));
 }
 
@@ -325,6 +391,10 @@ int WINAPI getpeername(SOCKET socket,struct sockaddr *address,int *length)
 {
     struct endpoint *s=acquire(socket);
     if (!s) return SOCKET_ERROR;
+    if (s->host && s->type==SOCK_STREAM) {
+        struct network_request status=host_status(s);
+        if (status.error || (status.flags&CONNECTING)) return finish(WSAENOTCONN);
+    }
     return finish(s->remote.sin_port ? write_address(address,length,&s->remote) : WSAENOTCONN);
 }
 
@@ -332,7 +402,7 @@ int WINAPI listen(SOCKET socket,int backlog)
 {
     struct endpoint *s=acquire(socket);
     if (!s) return SOCKET_ERROR;
-    if (s->type!=SOCK_STREAM) return finish(WSAEOPNOTSUPP);
+    if (s->type!=SOCK_STREAM || s->local.sin_family!=AF_INET) return finish(WSAEOPNOTSUPP);
     if (!s->local.sin_port) return finish(WSAEINVAL);
     if (s->remote.sin_port) return finish(WSAEISCONN);
     s->listening=TRUE;
@@ -340,10 +410,13 @@ int WINAPI listen(SOCKET socket,int backlog)
     return finish(0);
 }
 
-static int bind_implicit(struct endpoint *s)
+static int bind_implicit(struct endpoint *s,BOOL local)
 {
-    const struct sockaddr_in local={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK)};
-    return s->local.sin_port ? 0 : bind_address(s,&local);
+    if (s->local.sin_port) return 0;
+    if (s->local.sin_family==AF_INET6) return bind_address(s,&s->local);
+    struct sockaddr_in address={.sin_family=AF_INET};
+    if (local) address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    return bind_address(s,&address);
 }
 
 static struct sockaddr_in local_address(const struct endpoint *s)
@@ -357,7 +430,8 @@ static struct endpoint *destination(int type,const struct sockaddr_in *dest,cons
 {
     for (unsigned i=0;i<socket_list_size;i++) {
         struct endpoint *s=sockets+i;
-        if (!socket_list[i] || s->type!=type || s->local.sin_port!=dest->sin_port ||
+        if (!socket_list[i] || s->local.sin_family!=AF_INET || s->type!=type ||
+            s->local.sin_port!=dest->sin_port ||
             (s->local.sin_addr.s_addr && s->local.sin_addr.s_addr!=dest->sin_addr.s_addr)) continue;
         if (type==SOCK_STREAM && !s->listening) continue;
         if (s->remote.sin_port && (s->remote.sin_port!=source->sin_port ||
@@ -407,7 +481,7 @@ SOCKET WINAPI accept(SOCKET socket,struct sockaddr *address,int *length)
     if (!s->listening) return finish(WSAEINVAL);
     struct timeout timeout=deadline(s->receive_timeout);
     while (!s->pending) {
-        int error=wait_endpoint(s,timeout);
+        int error=wait_endpoint(s,&timeout);
         if (error) return finish(error);
     }
     struct endpoint *child=s->pending;
@@ -443,25 +517,59 @@ static int unreachable(struct endpoint *s,const struct sockaddr_in *dest)
     return fail(WSAENETUNREACH);
 }
 
+static int open_host(struct endpoint *s,const struct sockaddr_in *dest)
+{
+    struct network_request request={0};
+    if (s->host) return 0;
+    if (dest) __builtin_memcpy(&request.address,dest,address_size(dest));
+    int error=host_request(s,s->type==SOCK_DGRAM ? NET_OPEN_UDP : NET_CONNECT,&request);
+    if (!error) s->host=TRUE;
+    return error;
+}
+
 int WINAPI connect(SOCKET socket,const struct sockaddr *address,int length)
 {
     struct endpoint *s=acquire(socket);
     if (!s) return SOCKET_ERROR;
-    int error=check_address(address,length);
+    int error=check_address(s,address,length);
     if (error) return finish(error);
     const struct sockaddr_in *dest=(const struct sockaddr_in *)address;
     if (s->listening || !dest->sin_port) return finish(WSAEINVAL);
-    if (s->type==SOCK_STREAM && s->remote.sin_port) return finish(WSAEISCONN);
-    if (!loopback(dest->sin_addr.s_addr)) return unreachable(s,dest);
-    if ((error=bind_implicit(s))) return finish(error);
+    if (s->type==SOCK_STREAM && s->remote.sin_port) {
+        if (s->host && (host_status(s).flags&CONNECTING)) return finish(WSAEALREADY);
+        return finish(WSAEISCONN);
+    }
+    BOOL local=dest->sin_family==AF_INET && loopback(dest->sin_addr.s_addr);
+    if (!local && !network_enabled) return unreachable(s,dest);
+    if ((error=bind_implicit(s,local))) return finish(error);
     if (s->type==SOCK_DGRAM) {
-        s->remote=*dest;
+        __builtin_memcpy(&s->remote6,dest,address_size(dest));
+        if (s->host) return finish(host_request(s,NET_SET_PEER,&(struct network_request){.address=s->remote6}));
         return finish(0);
     }
-    error=queue_connection(s,dest);
-    s->error=s->nonblocking ? error : 0;
-    wake_waiters();
-    return finish(s->nonblocking ? WSAEWOULDBLOCK : error);
+    struct sockaddr_in source=local_address(s);
+    if (!network_enabled || (local && destination(SOCK_STREAM,dest,&source))) {
+        error=queue_connection(s,dest);
+        s->error=s->nonblocking ? error : 0;
+        wake_waiters();
+        return finish(s->nonblocking ? WSAEWOULDBLOCK : error);
+    }
+    if ((error=open_host(s,dest))) return finish(error);
+    __builtin_memcpy(&s->remote6,dest,address_size(dest));
+    if (s->nonblocking) return finish(WSAEWOULDBLOCK);
+    struct timeout timeout=deadline(s->send_timeout);
+    for (;;) {
+        struct network_request status=host_status(s);
+        if (!(status.flags&CONNECTING)) return finish(status.error);
+        if ((error=wait_endpoint(s,&timeout))) {
+            if (error==WSAETIMEDOUT) {
+                host_request(s,NET_CLOSE,&(struct network_request){0});
+                s->host=FALSE;
+                s->remote.sin_port=0;
+            }
+            return finish(error);
+        }
+    }
 }
 
 int WINAPI shutdown(SOCKET socket,int how)
@@ -470,6 +578,10 @@ int WINAPI shutdown(SOCKET socket,int how)
     if (!s) return SOCKET_ERROR;
     if ((unsigned)how>SD_BOTH) return finish(WSAEINVAL);
     if (!s->remote.sin_port) return finish(WSAENOTCONN);
+    if (s->host && how!=SD_RECEIVE && !s->shutdown_write) {
+        int error=host_request(s,NET_SHUTDOWN,&(struct network_request){0});
+        if (error) return finish(error);
+    }
     if (how!=SD_SEND) s->shutdown_read=TRUE;
     if (how!=SD_RECEIVE) s->shutdown_write=TRUE;
     wake_waiters();
@@ -483,7 +595,7 @@ int WINAPI ioctlsocket(SOCKET socket,LONG cmd,ULONG *value)
     if (!value) return finish(WSAEFAULT);
     switch ((ULONG)cmd) {
     case FIONBIO: s->nonblocking=!!*value; break;
-    case FIONREAD: *value=s->queued; break;
+    case FIONREAD: *value=s->queued+(s->host ? host_status(s).length : 0); break;
     default: return finish(WSAEINVAL);
     }
     return finish(0);
@@ -551,7 +663,13 @@ int WINAPI getsockopt(SOCKET socket,int level,int option,char *value,int *len)
     case SO_DONTLINGER: flag=!s->linger.l_onoff; from=&flag; break;
     case SO_ACCEPTCONN: from=&s->listening; break;
     case SO_TYPE: from=&s->type; break;
-    case SO_ERROR: from=&s->error; break;
+    case SO_ERROR:
+        if (s->host && !s->error_read) {
+            s->error=host_status(s).error;
+            if (s->error) s->error_read=TRUE;
+        }
+        from=&s->error;
+        break;
     case SO_LINGER: from=&s->linger; break;
     }
     if (!from) return finish(WSAENOPROTOOPT);
@@ -571,8 +689,8 @@ static char *get_fqdn(void)
 }
 
 /* Wine's getaddrinfo owns the public API and error reporting. Resolve its
- * query in the same offline namespace as open_endpoint. A single allocation
- * holds the result, address and optional canonical name for freeaddrinfo. */
+ * query locally when possible. All nodes, addresses and the optional
+ * canonical name share a single allocation for Wine's freeaddrinfo. */
 static int do_getaddrinfo(const char *node,const char *service,const struct addrinfo *hints,
                           struct addrinfo **info)
 {
@@ -592,50 +710,118 @@ static int do_getaddrinfo(const char *node,const char *service,const struct addr
             if (*p<'0' || *p>'9' || (port=port*10+*p-'0')>65535) return EAI_SERVICE;
         }
     }
-    struct sockaddr_in ipv4={.sin_family=AF_INET,.sin_port=htons(port)};
-    struct sockaddr_in6 ipv6={.sin6_family=AF_INET6,.sin6_port=htons(port)};
+    struct sockaddr_in6 addresses[64]={0};
+    unsigned count=1;
     BOOL local=!node;
-    if (node && !(flags&AI_NUMERICHOST)) {
+    if (node && !(flags&(AI_NUMERICHOST|AI_DNS_ONLY))) {
         char name[MAX_COMPUTERNAME_LENGTH+1];
         local=!_stricmp(node,"localhost") || (!gethostname(name,sizeof(name)) && !_stricmp(name,node));
     }
+    struct sockaddr_in *ipv4=(struct sockaddr_in *)addresses;
     if (local) {
         if (family==AF_UNSPEC) family=AF_INET;
         if (node || !(flags&AI_PASSIVE)) {
-            ipv4.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
-            ipv6.sin6_addr.s6_addr[15]=1;
+            if (family==AF_INET) ipv4->sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+            else addresses[0].sin6_addr.s6_addr[15]=1;
         }
-    } else {
+        addresses[0].sin6_family=family;
+    } else if (family!=AF_INET6 && ((ipv4->sin_addr.s_addr=inet_addr(node))!=INADDR_NONE ||
+                                   !strcmp(node,"255.255.255.255"))) {
+        ipv4->sin_family=AF_INET;
 #ifdef _WIN64
-        if (family!=AF_INET && inet_pton(AF_INET6,node,&ipv6.sin6_addr)==1) family=AF_INET6;
-        else
+    } else if (family!=AF_INET && inet_pton(AF_INET6,node,&addresses[0].sin6_addr)==1) {
+        addresses[0].sin6_family=AF_INET6;
+        addresses[0].sin6_flowinfo=0;
 #endif
-        {
-            if (family==AF_INET6) return EAI_NONAME;
-            ipv4.sin_addr.s_addr=inet_addr(node);
-            if (ipv4.sin_addr.s_addr==INADDR_NONE && strcmp(node,"255.255.255.255")) return EAI_NONAME;
-            family=AF_INET;
-        }
+    } else {
+        if (!network_enabled || (flags&AI_NUMERICHOST)) return EAI_NONAME;
+        size_t n=strlen(node);
+        if (n>255) return EAI_NONAME;
+        /* Reuse the request storage after the synchronous resolver returns. */
+        memcpy(addresses,node,n);
+        struct network_request request={.length=n,.family=family,.data=(UINT_PTR)addresses};
+        int error=network_call(NET_RESOLVE,&request);
+        if (error) return error;
+        count=request.length;
+        if (!count || count>ARRAYSIZE(addresses)) return EAI_NONAME;
     }
-    const SIZE_T length=family==AF_INET ? sizeof(ipv4) : sizeof(ipv6);
     const SIZE_T canonical=node && (flags&AI_CANONNAME) ? strlen(node)+1 : 0;
-    struct addrinfo *ai=malloc(sizeof(*ai)+length+canonical);
+    struct addrinfo *ai=malloc(count*(sizeof(*ai)+sizeof(*addresses))+canonical);
     if (!ai) return EAI_MEMORY;
-    *ai=(struct addrinfo){.ai_family=family,.ai_socktype=type,.ai_protocol=protocol,
-        .ai_addrlen=length,.ai_addr=(struct sockaddr *)(ai+1)};
-    if (family==AF_INET) *(struct sockaddr_in *)ai->ai_addr=ipv4;
-    else *(struct sockaddr_in6 *)ai->ai_addr=ipv6;
-    if (canonical) ai->ai_canonname=copy_description((char *)ai->ai_addr+length,node);
+    struct sockaddr_in6 *out=(struct sockaddr_in6 *)(ai+count);
+    for (unsigned i=0;i<count;i++) {
+        out[i]=addresses[i];
+        out[i].sin6_port=htons(port);
+        family=out[i].sin6_family;
+        ai[i]=(struct addrinfo){.ai_family=family,.ai_socktype=type,.ai_protocol=protocol,
+            .ai_addrlen=family==AF_INET ? sizeof(*ipv4) : sizeof(*out),
+            .ai_addr=(struct sockaddr *)(out+i),.ai_next=i+1<count ? ai+i+1 : NULL};
+    }
+    if (canonical) ai->ai_canonname=copy_description((char *)(out+count),node);
     *info=ai;
     return 0;
+}
+
+/* Legacy gethostbyname returns storage owned by Winsock, valid until the
+ * next lookup on the same thread or the final WSACleanup. */
+struct host_entry {
+    struct host_entry *next;
+    DWORD tid;
+    struct hostent host;
+    char name[256], *aliases[1], *list[65];
+    struct in_addr addresses[64];
+};
+static struct host_entry *host_entries;
+
+static void free_host_entries(void)
+{
+    while (host_entries) {
+        struct host_entry *entry=host_entries;
+        host_entries=entry->next;
+        free(entry);
+    }
 }
 
 struct hostent *WINAPI gethostbyname(const char *name)
 {
     EnterCriticalSection(&socket_cs);
-    finish(num_startup ? WSAENETDOWN : WSANOTINITIALISED);
-    return NULL;
+    if (!num_startup) { finish(WSANOTINITIALISED); return NULL; }
+    LeaveCriticalSection(&socket_cs);
+    char local[MAX_COMPUTERNAME_LENGTH+1];
+    if (!name || !*name) {
+        if (gethostname(local,sizeof(local))) return NULL;
+        name=local;
+    }
+    if (strlen(name)>255) { fail(WSAHOST_NOT_FOUND); return NULL; }
+    struct addrinfo *info,hints={.ai_family=AF_INET,.ai_flags=AI_CANONNAME};
+    if (getaddrinfo(name,NULL,&hints,&info)) return NULL;
+    DWORD tid=GetCurrentThreadId();
+    EnterCriticalSection(&socket_cs);
+    if (!num_startup) { freeaddrinfo(info); finish(WSANOTINITIALISED); return NULL; }
+    struct host_entry *entry=host_entries;
+    while (entry && entry->tid!=tid) entry=entry->next;
+    if (!entry) {
+        entry=malloc(sizeof(*entry));
+        if (!entry) { freeaddrinfo(info); finish(WSAENOBUFS); return NULL; }
+        entry->next=host_entries;
+        host_entries=entry;
+        entry->tid=tid;
+    }
+    entry->host=(struct hostent){entry->name,entry->aliases,AF_INET,sizeof(struct in_addr),entry->list};
+    copy_description(entry->name,info->ai_canonname);
+    entry->aliases[0]=NULL;
+    unsigned n=0;
+    for (struct addrinfo *ai=info;ai && n<ARRAYSIZE(entry->addresses);ai=ai->ai_next) {
+        entry->addresses[n]=((struct sockaddr_in *)ai->ai_addr)->sin_addr;
+        entry->list[n]=(char *)&entry->addresses[n];
+        n++;
+    }
+    entry->list[n]=NULL;
+    freeaddrinfo(info);
+    LeaveCriticalSection(&socket_cs);
+    return &entry->host;
 }
+
 int WINAPI gethostname(char *name,int len)
 {
     EnterCriticalSection(&socket_cs);

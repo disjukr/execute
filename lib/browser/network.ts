@@ -30,7 +30,7 @@ export interface UdpSocket {
   close(): void;
 }
 
-/** Host networking adapter for a future Winsock implementation. */
+/** Host networking adapter for 32-bit and 64-bit Winsock. */
 export interface ExecuteNetwork {
   /** Resolve using the backend's resolver, optionally restricted by IP family. */
   resolve(host: string, options: { family?: NetworkFamily; signal: AbortSignal }): Promise<string[]>;

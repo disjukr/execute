@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * Synchronous transport for Wine's socket wrappers. Only endpoints in the
- * calling process are reachable. The socket lock protects all queue state.
+ * Synchronous transport for Wine's socket wrappers. The socket lock protects
+ * local queues and host handle lifetimes. Never hold it over a blocking wait.
  */
 static int buffer_size(const WSABUF *buffers,DWORD count,unsigned *size)
 {
@@ -46,6 +46,60 @@ static int enqueue(struct endpoint *to,const struct sockaddr_in *source,
     return 0;
 }
 
+/* Pass contiguous buffers directly. Scatter/gather requests need at most
+ * one chunk of staging memory, even for larger TCP writes. */
+static int host_io(struct endpoint *s,WSABUF *buffers,unsigned capacity,DWORD *done,
+                   struct sockaddr_in6 *address,BOOL sending,BOOL peek)
+{
+    if (capacity>65536) capacity=65536;
+    BOOL multi=capacity>buffers->len;
+    char *data=multi ? HeapAlloc(GetProcessHeap(),0,capacity) : buffers->buf;
+    if (multi && !data) return WSAENOBUFS;
+    struct network_request req={.length=capacity,.data=(UINT_PTR)data,.flags=peek};
+    if (sending) {
+        req.address=*address;
+        if (multi) for (unsigned i=0,pos=0;pos<capacity;i++) {
+            unsigned n=buffers[i].len<capacity-pos ? buffers[i].len : capacity-pos;
+            if (n) __builtin_memcpy(data+pos,buffers[i].buf,n);
+            pos+=n;
+        }
+    }
+    int error=host_request(s,sending ? NET_SEND : NET_RECEIVE,&req);
+    if (!error || (!sending && error==WSAEMSGSIZE)) {
+        *done=req.length;
+        if (!sending) {
+            *address=req.address;
+            if (multi) for (unsigned i=0,pos=0;pos<req.length;i++) {
+                unsigned n=buffers[i].len<req.length-pos ? buffers[i].len : req.length-pos;
+                if (n) __builtin_memcpy(buffers[i].buf,data+pos,n);
+                pos+=n;
+            }
+        }
+    }
+    if (multi) HeapFree(GetProcessHeap(),0,data);
+    return error;
+}
+
+static int host_send(struct endpoint *s,const struct sockaddr_in *dest,WSABUF *buffers,
+                     unsigned length,DWORD *sent)
+{
+    struct sockaddr_in6 to={0};
+    __builtin_memcpy(&to,dest,address_size(dest));
+    struct timeout timeout=deadline(s->send_timeout);
+    for (;;) {
+        if (s->shutdown_write) return WSAESHUTDOWN;
+        struct network_request status=host_status(s);
+        if (status.error) return status.error;
+        if (status.flags&WRITABLE) {
+            if (!length && s->type==SOCK_STREAM) { *sent=0; return 0; }
+            int error=host_io(s,buffers,length,sent,&to,TRUE,FALSE);
+            if (error!=WSAEWOULDBLOCK) return error;
+        }
+        int error=wait_endpoint(s,&timeout);
+        if (error) return error;
+    }
+}
+
 static int WS2_sendto(SOCKET socket,WSABUF *buffers,DWORD count,DWORD *sent,DWORD flags,
         const struct sockaddr *address,int length,OVERLAPPED *overlapped,
         LPWSAOVERLAPPED_COMPLETION_ROUTINE completion)
@@ -60,18 +114,29 @@ static int WS2_sendto(SOCKET socket,WSABUF *buffers,DWORD count,DWORD *sent,DWOR
     if (s->shutdown_write) return finish(WSAESHUTDOWN);
     if (s->type==SOCK_DGRAM) {
         if (size>65507) return finish(WSAEMSGSIZE);
-        if (address && (error=check_address(address,length))) return finish(error);
+        if (address && (error=check_address(s,address,length))) return finish(error);
         const struct sockaddr_in *dest=address ? (const struct sockaddr_in *)address : &s->remote;
         if (!dest->sin_port) return finish(WSAEDESTADDRREQ);
-        if (!loopback(dest->sin_addr.s_addr)) return finish(WSAENETUNREACH);
-        if ((error=bind_implicit(s))) return finish(error);
+        BOOL local=dest->sin_family==AF_INET && loopback(dest->sin_addr.s_addr);
+        if (!local && !network_enabled) return finish(WSAENETUNREACH);
+        if ((error=bind_implicit(s,local))) return finish(error);
         struct sockaddr_in source=local_address(s);
-        struct endpoint *to=destination(SOCK_DGRAM,dest,&source);
+        struct endpoint *to=local ? destination(SOCK_DGRAM,dest,&source) : NULL;
+        if (!to && network_enabled) {
+            if (!s->host) {
+                if ((error=open_host(s,NULL))) return finish(error);
+                if (s->remote.sin_port &&
+                    (error=host_request(s,NET_SET_PEER,&(struct network_request){.address=s->remote6})))
+                    return finish(error);
+            }
+            return finish(host_send(s,dest,buffers,size,sent));
+        }
         /* UDP does not acknowledge the receiver or its queue space. */
         if (to && !to->shutdown_read && to->packets<4096 && available(to)>=size)
             error=enqueue(to,&source,buffers,size);
     } else {
         if (!s->remote.sin_port) return finish(WSAENOTCONN);
+        if (s->host) return finish(host_send(s,&s->remote,buffers,size,sent));
         struct timeout timeout=deadline(s->send_timeout);
         for (;;) {
             if (s->shutdown_write) return finish(WSAESHUTDOWN);
@@ -83,7 +148,7 @@ static int WS2_sendto(SOCKET socket,WSABUF *buffers,DWORD count,DWORD *sent,DWOR
                 error=enqueue(s->peer,&s->local,buffers,size);
                 break;
             }
-            if ((error=wait_endpoint(s,timeout))) return finish(error);
+            if ((error=wait_endpoint(s,&timeout))) return finish(error);
         }
     }
     if (!error) *sent=size;
@@ -139,18 +204,34 @@ static int WS2_recv_base(SOCKET socket,WSABUF *buffers,DWORD count,DWORD *receiv
     if (error) return finish(error);
     if (s->type==SOCK_STREAM && !s->remote.sin_port) return finish(WSAENOTCONN);
     if (!s->local.sin_port) return finish(WSAEINVAL);
-    if (address && (!length || *length<(int)sizeof(struct sockaddr_in))) return finish(WSAEFAULT);
+    if (address && (!length || *length<address_size(&s->local))) return finish(WSAEFAULT);
     struct timeout timeout=deadline(s->receive_timeout);
     for (;;) {
         if (s->shutdown_read) return finish(WSAESHUTDOWN);
         if (s->reset) return finish(WSAECONNRESET);
         if (s->head) break;
+        if (s->host) {
+            struct network_request status=host_status(s);
+            if (status.flags&READABLE) {
+                struct sockaddr_in6 source;
+                error=host_io(s,buffers,capacity,received,&source,FALSE,!!(*flags&MSG_PEEK));
+                if (!error || error==WSAEMSGSIZE) {
+                    *flags=0;
+                    if (address) write_address(address,length,(const struct sockaddr_in *)&source);
+                }
+                return finish(error);
+            }
+            if (status.error) return finish(status.error);
+            if (status.flags&PEER_EOF) { *received=0; *flags=0; return finish(0); }
+            if ((error=wait_endpoint(s,&timeout))) return finish(error);
+            continue;
+        }
         if (s->type==SOCK_STREAM && (!s->peer || s->peer->shutdown_write)) {
             *received=0;
             *flags=0;
             return finish(0);
         }
-        if ((error=wait_endpoint(s,timeout))) return finish(error);
+        if ((error=wait_endpoint(s,&timeout))) return finish(error);
     }
     if (address) write_address(address,length,&s->head->source);
     BOOL peek=!!(*flags&MSG_PEEK);
@@ -160,8 +241,14 @@ static int WS2_recv_base(SOCKET socket,WSABUF *buffers,DWORD count,DWORD *receiv
     return finish(error);
 }
 
-static BOOL ready(const struct endpoint *s,unsigned set)
+static BOOL ready(struct endpoint *s,unsigned set)
 {
+    if (s->host) {
+        struct network_request status=host_status(s);
+        if (!set) return s->head || (status.flags&(READABLE|PEER_EOF)) || status.error==WSAECONNRESET;
+        if (set==1) return !s->shutdown_write && (status.flags&WRITABLE);
+        return !s->error_read && status.error;
+    }
     switch (set) {
     case 0: /* readable */
         if (s->listening) return !!s->pending;
@@ -204,7 +291,7 @@ int WINAPI select(int ignored,fd_set *read_set,fd_set *write_set,fd_set *except_
         }
         if (any || !ms) break;
         first=FALSE;
-        int error=wait_for_change(timeout);
+        int error=wait_for_change(&timeout);
         if (error==WSAETIMEDOUT) ms=0;
         else if (error) return finish(error);
     }

@@ -117,7 +117,9 @@ Cross-Origin-Embedder-Policy: require-corp
 
 ## Network adapter
 
-`ExecuteDesktop` accepts an optional `network: ExecuteNetwork` prop. The runtime does not call this adapter yet. The 32-bit and 64-bit Winsock implementation handles local socket state within the guest process and has no host network transport. A future adapter can resolve host names, dial outbound TCP and open ephemeral UDP sockets through a host-provided transport.
+`ExecuteDesktop` accepts an optional `network: ExecuteNetwork` prop for both 32-bit and 64-bit guest Winsock. Passing the adapter lets guest programs resolve host names, dial TCP peers and exchange UDP datagrams from the adapter's network, including reachable private and loopback addresses. Only enable it for programs you trust. With no adapter, local guest IPv4 sockets still work and no host network requests are made.
+
+`getaddrinfo` and `gethostbyname` use the supplied resolver. Guest listeners stay process-local. Outbound connections use ephemeral host ports, so the port returned by `getsockname` is local to the guest. The transport supports blocking and nonblocking calls, `select`, and synchronous scatter/gather I/O. Overlapped socket I/O, inbound host listeners, and WinINet requests are outside this adapter.
 
 Numeric IPv6 addresses may include a backend-supported zone suffix (for example, `fe80::1%3`). A TCP connection exposes readable and writable byte streams. Closing the writer sends FIN but does not stop the reader; reader EOF does not close the writer. Closing the connection or aborting its signal closes both. UDP preserves datagram boundaries and returns the sender's address on receive. UDP backends can expose `maxPayload` in bytes and must reject oversize sends; successful sends do not confirm delivery. No listening, privileged binding, or Unix-domain sockets are part of this interface.
 
@@ -348,8 +350,8 @@ hold alternative providers selected by the runtime.
 | `i386-ole32.dll`, `i386-rpcrt4.dll` | 32-bit COM and UUID conversion. | `wow64` |
 | `i386-d3d9.dll`, `i386-dinput8.dll` | 32-bit Direct3D 9 rendering and DirectInput. | `d3d9`, `dlls` |
 | `i386-dsound.dll`, `i386-winmm.dll`, `i386-openal32.dll` | DirectSound, waveform and MIDI playback, timers and OpenAL voices. | `dlls`, `wow64` |
-| `ws2_32.dll`, `wsock32.dll` | Process-local IPv4 sockets, waits, and legacy Winsock calls. These do not connect to the host network. | `dlls` |
-| `i386-iphlpapi.dll`, `i386-ws2_32.dll`, `i386-wininet.dll` | Offline adapter discovery, process-local IPv4 sockets and WinINet handles. These do not open host network connections. | `wow64` |
+| `ws2_32.dll`, `wsock32.dll` | Local IPv4 sockets, waits and legacy Winsock calls. An optional host adapter provides DNS, outbound TCP and UDP. | `dlls` |
+| `i386-iphlpapi.dll`, `i386-ws2_32.dll`, `i386-wininet.dll` | Adapter discovery, 32-bit Winsock with the same optional host networking, and local WinINet handles. | `wow64` |
 
 ### WebAssembly, browser workers and data
 

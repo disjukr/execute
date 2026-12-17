@@ -262,6 +262,7 @@ enum window_service {
     GUI_GAMEPAD = 205,
     GUI_DIRECT_INPUT = 206,
     GUI_REGISTER_RAW_INPUT = 207,
+    GUI_GUEST_NETWORK = 208,
     GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89,
     GUI_UPDOWN_FIXTURE_SEND = 90,
     GUI_OWNER_MODAL_FIXTURE = 91,
@@ -273,6 +274,22 @@ enum window_service {
     GUI_GUEST_MESSAGE = 99,
     GUI_GUEST_PRINT = 100,
     GUI_GUEST_RANDOM = 104
+};
+
+enum guest_network_operation {
+    NET_AVAILABLE = 0,
+    NET_EPOCH = 1,
+    NET_WAKE = 2,
+    NET_WAIT = 3,
+    NET_STATUS = 4,
+    NET_RESOLVE = 5,
+    NET_CONNECT = 6,
+    NET_OPEN_UDP = 7,
+    NET_SET_PEER = 8,
+    NET_SEND = 9,
+    NET_RECEIVE = 10,
+    NET_SHUTDOWN = 11,
+    NET_CLOSE = 12
 };
 
 enum caret_operation {

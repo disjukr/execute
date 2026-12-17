@@ -5,6 +5,8 @@ import type { ExecuteDllSearch } from "./dll-search";
 import { prepareLaunch, type LaunchSpec } from "./launch-spec";
 import { guestFiles } from "./guest-files";
 import { guestRegistry, type ExecuteRegistry } from "./registry";
+import type { ExecuteNetwork } from "./network";
+import { createGuestNetwork } from "./network-host.js";
 import { guestPrint } from "./guest-print.mjs";
 import { readBytes, type ExecuteFileSystem } from "./file-system";
 import type { RecentDocumentUpdate } from "./recent-documents";
@@ -98,6 +100,7 @@ interface LaunchOptions {
   isMuted?: () => boolean;
   fileSystem: ExecuteFileSystem;
   registry?: ExecuteRegistry;
+  network?: ExecuteNetwork;
   dllSearch?: ExecuteDllSearch;
   apiSetSchema?: Uint8Array;
   signal: AbortSignal;
@@ -118,6 +121,7 @@ export async function runExecutable(
     isMuted,
     fileSystem,
     registry,
+    network,
     printer,
     dllSearch,
     apiSetSchema,
@@ -285,6 +289,7 @@ export async function runExecutable(
       dllSearch,
       apiSetSchema: schema,
       guestRegistry: registry ? guestRegistry(registry, signal) : undefined,
+      guestNetwork: network ? createGuestNetwork(network, signal) : undefined,
       guestPrinter: printer ? guestPrint(printer, signal) : undefined,
       readFile: (path: string, transfer?: ArrayBuffer[]) => readBytes(fileSystem, path, transfer),
     },
