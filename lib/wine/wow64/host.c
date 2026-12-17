@@ -647,6 +647,12 @@ S(GetOEMCP) { return GetOEMCP(); }
 S(GetCPInfo) { return GetCPInfo(a[0],P(1)); }
 S(IsValidCodePage) { return IsValidCodePage(a[0]); }
 S(IsDBCSLeadByte) { return IsDBCSLeadByte(a[0]); }
+S(LCIDToLocaleName) { return LCIDToLocaleName(a[0],P(1),a[2],a[3]); }
+S(LocaleNameToLCID) { return LocaleNameToLCID(P(0),a[1]); }
+S(GetLocaleInfoEx) { return GetLocaleInfoEx(P(0),a[1],P(2),a[3]); }
+S(GetUserDefaultLocaleName) { return GetUserDefaultLocaleName(P(0),a[1]); }
+S(IsValidLocaleName) { return IsValidLocaleName(P(0)); }
+S(ResolveLocaleName) { return ResolveLocaleName(P(0),P(1),a[2]); }
 S(GetLocaleInfoA) { return GetLocaleInfoA(a[0],a[1],P(2),a[3]); }
 S(GetLocaleInfoW) { return GetLocaleInfoW(a[0],a[1],P(2),a[3]); }
 S(GetThreadLocale) { return GetThreadLocale(); }

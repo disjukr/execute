@@ -29,6 +29,14 @@ static void messages(void)
 void start(void)
 {
     messages();
+    WCHAR name[LOCALE_NAME_MAX_LENGTH], mapped[LOCALE_NAME_MAX_LENGTH];
+    LCID lcid=GetUserDefaultLCID();
+    if (!GetUserDefaultLocaleName(name,ARRAYSIZE(name)) ||
+        !IsValidLocaleName(name) || LocaleNameToLCID(name,0)!=lcid ||
+        !LCIDToLocaleName(lcid,mapped,ARRAYSIZE(mapped),0) || lstrcmpW(name,mapped) ||
+        !ResolveLocaleName(name,mapped,ARRAYSIZE(mapped)) || lstrcmpW(name,mapped) ||
+        !GetLocaleInfoEx(name,LOCALE_SNAME,mapped,ARRAYSIZE(mapped)) ||
+        lstrcmpW(name,mapped)) ExitProcess(55);
     OSVERSIONINFOA a;
     a.dwOSVersionInfoSize=sizeof(a);
     OSVERSIONINFOW w;
