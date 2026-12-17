@@ -11,7 +11,11 @@ static void check_draw(ID3D11Device *device,ID3D11DeviceContext *context)
     if (FAILED(ID3D11Device_CreatePixelShader(device,literal_ps,sizeof(literal_ps),NULL,&ps))) ExitProcess(83);
     if (FAILED(ID3D11Device_CreateInputLayout(device,&input,1,vs_a,sizeof(vs_a),&layout))) ExitProcess(84);
     /* The default D3D11 rasterizer culls back faces. Use clockwise winding. */
-    const FLOAT points[][4]={{-.95f,.05f,0,1},{-.5f,.95f,0,1},{-.05f,.05f,0,1}};
+    static const FLOAT points[][4]={
+        {-.95f,.05f,0,1},{-.5f,.95f,0,1},{-.05f,.05f,0,1},
+        {-1,1,0,1},{1,1,0,1},{-1,-1,0,1},{1,-1,0,1},
+        {-1,0,0,1},{1,0,0,1},{0,0,0,1}
+    };
     const D3D11_BUFFER_DESC desc={sizeof(points),D3D11_USAGE_IMMUTABLE,D3D11_BIND_VERTEX_BUFFER};
     const D3D11_SUBRESOURCE_DATA data={points};
     ID3D11Buffer *vb=NULL;
@@ -35,7 +39,32 @@ static void check_draw(ID3D11Device *device,ID3D11DeviceContext *context)
     const D3D11_VIEWPORT shifted={2,1,2,2,.25f,.75f};
     ID3D11DeviceContext_RSSetViewports(context,1,&shifted);
     ID3D11DeviceContext_Draw(context,3,0);
+    /* Draw both halves of the bottom row, first with a nonzero first
+     * vertex and then with a restart marker and a nonzero base vertex. */
+    ID3D11DeviceContext_IASetPrimitiveTopology(context,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    D3D11_PRIMITIVE_TOPOLOGY topology;
+    ID3D11DeviceContext_IAGetPrimitiveTopology(context,&topology);
+    if (topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP) ExitProcess(90);
+    const D3D11_VIEWPORT left={0,2,2,1,0,1},right={2,2,2,1,0,1};
+    ID3D11DeviceContext_RSSetViewports(context,1,&left);
+    ID3D11DeviceContext_Draw(context,4,3);
+    const WORD order[]={0,1,2,0xffff,2,1,3};
+    const D3D11_BUFFER_DESC index_desc={sizeof(order),D3D11_USAGE_IMMUTABLE,D3D11_BIND_INDEX_BUFFER};
+    const D3D11_SUBRESOURCE_DATA index_data={order};
+    ID3D11Buffer *ib=NULL;
+    if (FAILED(ID3D11Device_CreateBuffer(device,&index_desc,&index_data,&ib))) ExitProcess(91);
+    ID3D11DeviceContext_IASetIndexBuffer(context,ib,DXGI_FORMAT_R16_UINT,0);
+    ID3D11DeviceContext_RSSetViewports(context,1,&right);
+    ID3D11DeviceContext_DrawIndexed(context,7,0,3);
+    /* One pixel per topology across the rest of the first row. */
+    for (UINT i=1;i<=3;i++) {
+        D3D11_VIEWPORT cell={(FLOAT)i,0,1,1,0,1};
+        ID3D11DeviceContext_RSSetViewports(context,1,&cell);
+        ID3D11DeviceContext_IASetPrimitiveTopology(context,(D3D11_PRIMITIVE_TOPOLOGY)i);
+        ID3D11DeviceContext_Draw(context,i==1 ? 1 : 2,i==1 ? 9 : 7);
+    }
     ID3D11DeviceContext_ClearState(context);
+    ID3D11Buffer_Release(ib);
     D3D11_TEXTURE2D_DESC staging_desc;
     ID3D11Texture2D_GetDesc(target,&staging_desc);
     staging_desc.Usage=D3D11_USAGE_STAGING;
@@ -48,7 +77,7 @@ static void check_draw(ID3D11Device *device,ID3D11DeviceContext *context)
     if (FAILED(ID3D11DeviceContext_Map(context,(ID3D11Resource *)staging,0,D3D11_MAP_READ,0,&map))) ExitProcess(88);
     for (UINT y=0;y<3;y++) for (UINT x=0;x<4;x++) {
         const BYTE *p=(BYTE *)map.pData+y*map.RowPitch+x*4;
-        BOOL drawn=(!x && !y) || (x==2 && y==1);
+        BOOL drawn=y!=1 || x==2;
         if (*(const DWORD *)p!=(drawn ? 0xff004080u : 0xffff0000u)) ExitProcess(89);
     }
     ID3D11DeviceContext_Unmap(context,(ID3D11Resource *)staging,0);

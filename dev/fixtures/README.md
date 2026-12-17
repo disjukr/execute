@@ -178,32 +178,19 @@ The text probe also needs installed fonts and the guest font registry.
 
 ```powershell
 $SdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
-./dev/fixtures/check-browser-d3d11.ps1 -SdkLib $SdkLib -Cases clear,composition,text
+./dev/fixtures/check-browser-d3d11.ps1 -SdkLib $SdkLib -Cases clear,draw,composition,text
 ```
 
-The draw probe additionally requires the local-only Iridia compiler. Follow
-[the pinned compiler setup](../../lib/tests/fixtures/iridia-webgpu/README.md)
-with Rust 1.99.0, the wasm32-unknown-unknown target and the pinned source.
-On Windows use the normalized local build below. The output file must be new.
-
-```powershell
-$env:CARGO = "$HOME/.cargo/bin/cargo.exe"
-$compiler = Join-Path $env:TEMP ("iridia-" + [guid]::NewGuid() + ".wasm")
-node lib/tests/fixtures/iridia-webgpu/build.mjs build/iridia-src $compiler --local-stages
-if ($LASTEXITCODE) { throw "Failed to build compiler" }
-Copy-Item $compiler "$env:EXECUTE_TEST_PUBLIC_DIR/execute-runtime/d3d11/iridia.wasm"
-./dev/fixtures/check-browser-d3d11.ps1 -SdkLib $SdkLib -Cases draw
-```
-
-The worker checks the artifact digest before instantiation. The compiler is
-excluded from normal builds and releases. Preserve the licensing and source
-requirements in the compiler setup guide if preparing any distribution.
+The draw probe uses the built-in SM4 translator. The optional
+[Iridia compiler](../../lib/tests/fixtures/iridia-webgpu/README.md) for
+other shader profiles is excluded from normal builds and releases.
 
 - **clear** creates a device via D3D11CreateDevice and verifies all 21 BGRA
   pixels through CopyResource and a staging Map.
 - **draw** uses pinned Wine DXBC for a float4 POSITION and a constant pixel
-  color. It checks validation-only shader creation, Draw and the four pixels
-  of a small target.
+  color. It checks validation-only shader creation, primitive topologies,
+  viewport placement and strip restart with a base vertex. It reads back
+  all 12 pixels of the render target.
 - **composition** freezes a magenta render target at EndDraw, overwrites the
   source with green, and checks the committed texture and its translated bounds.
 - **text** uses D2D1CreateDeviceContext on a DXGI surface, the Wine DrawText

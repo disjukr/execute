@@ -69,7 +69,11 @@ static void WINAPI d3d_context_IAGetVertexBuffers(ID3D11DeviceContext *iface,UIN
 
 static void WINAPI d3d_context_IASetPrimitiveTopology(ID3D11DeviceContext *iface,D3D11_PRIMITIVE_TOPOLOGY value)
 {
+#ifdef EXECUTE_ATLAS_DRAW
+    if ((UINT)value>D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP) return;
+#else
     if (value!=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED && value!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST) return;
+#endif
     struct fixture_context *context=d3d_context_impl(iface);
     if (FAILED(d3d_device_GetDeviceRemovedReason(&context->device->d3d_iface))) return;
     wined3d_mutex_lock();

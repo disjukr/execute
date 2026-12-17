@@ -1,5 +1,5 @@
 /*
- * Triangle lists on the browser device. Retain all referenced SDK objects
+ * Primitive draws on the browser device. Retain all referenced SDK objects
  * until the host has accepted the complete draw.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -72,7 +72,7 @@ struct inline_geometry {
 };
 
 static UINT compact_geometry(struct inline_geometry *out,const struct vertex_binding *binding,
-        const struct fixture_buffer *indices,UINT start,UINT step,UINT first,UINT count,INT base)
+        const struct fixture_buffer *indices,UINT start,UINT step,UINT first,UINT count,INT base,BOOL strip)
 {
     const struct fixture_buffer *vertex=binding->buffer;
     if (count>4096 || vertex->mapped || indices->mapped || vertex->stream || indices->stream ||
@@ -80,9 +80,12 @@ static UINT compact_geometry(struct inline_geometry *out,const struct vertex_bin
         indices->desc.Usage!=D3D11_USAGE_DYNAMIC || vertex->desc.ByteWidth+indices->desc.ByteWidth<=65536 ||
         start%step || start>indices->desc.ByteWidth || binding->offset>vertex->desc.ByteWidth) return 0;
     const BYTE *src=indices->vertices+start+first*step;
+    const UINT restart=step==2 ? 0xffff : UINT_MAX;
     UINT low=UINT_MAX,high=0;
     for (UINT i=0;i<count;i++) {
         UINT n=step==2 ? ((const WORD *)src)[i] : ((const UINT *)src)[i];
+        /* Restart indices stay in the upload but never fetch a vertex. */
+        if (strip && n==restart) continue;
         if (n<low) low=n;
         if (n>high) high=n;
     }
@@ -97,10 +100,12 @@ static UINT compact_geometry(struct inline_geometry *out,const struct vertex_bin
 }
 #endif
 
-static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL indexed,INT base)
+static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL indexed,INT base)
 {
     if (!count) return;
+#ifndef EXECUTE_ATLAS_DRAW
     if (count%3) d3d_fixture_unsupported();
+#endif
     struct fixture_context *context=d3d_context_impl(iface);
     if (FAILED(d3d_device_GetDeviceRemovedReason(&context->device->d3d_iface))) return;
     wined3d_mutex_lock();
@@ -111,9 +116,20 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
     struct vertex_binding streams[16];
     UINT stream_count=0;
 #ifdef EXECUTE_ATLAS_DRAW
+    /* Bits 19..21 of the state word select a WebGPU topology. Keep zero
+     * for triangle lists so existing draw packets retain their meaning. */
+    UINT primitive=0;
+    switch (context->topology) {
+    case D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST: count-=count%3; break;
+    case D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP: primitive=1; if (count<3) count=0; break;
+    case D3D11_PRIMITIVE_TOPOLOGY_LINELIST: primitive=2; count-=count%2; break;
+    case D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP: primitive=3; if (count<2) count=0; break;
+    case D3D11_PRIMITIVE_TOPOLOGY_POINTLIST: primitive=4; break;
+    default: wined3d_mutex_unlock(); d3d_fixture_unsupported();
+    }
     /* No rasterized pixels are produced without an active viewport. */
     const D3D11_VIEWPORT viewport=context->viewport;
-    if (!viewport.Width || !viewport.Height) {
+    if (!count || !viewport.Width || !viewport.Height) {
         wined3d_mutex_unlock();
         return;
     }
@@ -180,11 +196,11 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
             !vs->resource || !ps->resource || !layout->resource || !stride || (stride&3u) ||
             (!indexed && (context->scissoring || context->blend.BlendEnable)) ||
 #else
+            context->topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST ||
             stride!=16 || context->viewport.Width!=surface->desc.Width ||
             context->viewport.Height!=surface->desc.Height ||
 #endif
-            (offset&3u) || (!indexed && (first>available || count>available-first)) ||
-            context->topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST)
+            (offset&3u) || (!indexed && (first>available || count>available-first)))
     {
         wined3d_mutex_unlock();
         d3d_fixture_unsupported();
@@ -201,7 +217,7 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
     const BOOL stencil=depth && ds.StencilEnable && depth->surface->desc.Format!=DXGI_FORMAT_D32_FLOAT;
     if (ds.DepthFunc && !ds.DepthEnable && !stencil) depth=NULL;
     const D3D11_RASTERIZER_DESC raster=context->raster_state;
-    UINT state=(raster.CullMode ? raster.CullMode : D3D11_CULL_BACK)<<5;
+    UINT state=(primitive<<19)|((raster.CullMode ? raster.CullMode : D3D11_CULL_BACK)<<5);
     if (raster.FrontCounterClockwise) state|=128;
     if (depth) {
         state|=ds.DepthFunc ? ds.DepthFunc : D3D11_COMPARISON_LESS;
@@ -232,7 +248,7 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
     }
     struct inline_geometry geometry;
     const UINT extra_bytes=indexed && stream_count==1 ?
-        compact_geometry(&geometry,streams,indices,context->index_offset,step,first,count,base) : 0;
+        compact_geometry(&geometry,streams,indices,context->index_offset,step,first,count,base,primitive&1) : 0;
     UINT *packet=size+extra_bytes<=sizeof(storage) ? storage : heap_alloc(size+extra_bytes);
     if (!packet || !snapshot_uniforms(packet+header,&vs->uniforms,context->constants[STAGE_VS]) ||
         !snapshot_uniforms(packet+header+vsize/4,&ps->uniforms,context->constants[STAGE_PS])) {
@@ -369,11 +385,11 @@ static void draw_triangles(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL
 }
 static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT first)
 {
-    draw_triangles(iface,count,first,FALSE,0);
+    draw_primitives(iface,count,first,FALSE,0);
 }
 #ifdef EXECUTE_ATLAS_DRAW
 static void WINAPI d3d_context_DrawIndexed(ID3D11DeviceContext *iface,UINT count,UINT first,INT base)
 {
-    draw_triangles(iface,count,first,TRUE,base);
+    draw_primitives(iface,count,first,TRUE,base);
 }
 #endif

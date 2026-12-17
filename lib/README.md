@@ -170,8 +170,9 @@ Vulkan and presents Win32 swap chains to the owning process's windows.
 Interactive file selection requires a workspace picker.
 
 On AMD64, the Direct3D 11 runtime translates supported DXBC shaders to WGSL
-and submits them to WebGPU. It handles indexed triangle draws, dynamic vertex
-and index data, multiple texture and sampler bindings, mipmaps, blending,
+and submits them to WebGPU. It handles point, line and triangle lists, line
+and triangle strips, indexed draws with strip cuts, dynamic vertex and index
+data, multiple texture and sampler bindings, mipmaps, blending,
 depth and stencil tests. A separate render thread can present to a window in
 the same process. This is partial Direct3D coverage. Applications that require
 unsupported formats, shader instructions or resource types may fail to render.
