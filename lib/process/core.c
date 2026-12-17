@@ -1113,7 +1113,7 @@ enum { THREAD_AFFINITY_CLASS=4, THREAD_IDEAL_CLASS=13, THREAD_GROUP_CLASS=30,
 
 /* Thread scheduling is virtual. Resolve real handles through Wine before
  * looking up the matching worker. The mapping lock protects its lifetime. */
-static unsigned scheduling_target(uint64_t handle, unsigned set, struct guest_thread **target)
+static unsigned resolve_thread_target(uint64_t handle, unsigned op, unsigned set, struct guest_thread **target)
 {
     if (handle==UINT64_MAX-1) {
         *target=active;
@@ -1121,7 +1121,7 @@ static unsigned scheduling_target(uint64_t handle, unsigned set, struct guest_th
     }
     if (handle>UINT32_MAX) return 0xc0000008;
     unsigned values[4];
-    unsigned status=process_request(RPC_THREAD_SCHEDULING_TARGET,handle,set,NULL,NULL,values);
+    unsigned status=process_request(op,handle,set,NULL,NULL,values);
     if (status) return status;
     begin_mapping();
     for (struct guest_thread *t=&main_thread;t;t=t->next) {
@@ -1133,6 +1133,13 @@ static unsigned scheduling_target(uint64_t handle, unsigned set, struct guest_th
     end_mapping();
     return 0xc000004b; /* STATUS_THREAD_IS_TERMINATING */
 }
+static unsigned scheduling_target(uint64_t handle, unsigned set, struct guest_thread **target)
+{
+    return resolve_thread_target(handle,RPC_THREAD_SCHEDULING_TARGET,set,target);
+}
+
+#include "thread-context.h"
+
 struct guest_thread_name {
     uint16_t length, capacity;
     uint32_t padding;
@@ -3957,6 +3964,9 @@ static int step(int allow_breakpoint_dispatch) {
         break;
     case NT_SET_THREAD_INFO:
         regs.gpr[0]=set_thread_information(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        break;
+    case NT_GET_THREAD_CONTEXT:
+        regs.gpr[0]=get_thread_context(regs.gpr[1],regs.gpr[2]);
         break;
     case NT_QUERY_THREAD_INFO:
         regs.gpr[0]=query_thread_information(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));

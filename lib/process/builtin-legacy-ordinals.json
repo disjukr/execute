@@ -857,7 +857,10 @@
     ["SetDllDirectoryW","kernelbase.SetDllDirectoryW"],
     ["VerifyVersionInfoA","kernelbase.VerifyVersionInfoA"],
     ["CreateWaitableTimerExA","kernelbase.CreateWaitableTimerExA"],
-    ["CreateWaitableTimerA","kernelbase.CreateWaitableTimerA"]
+    ["CreateWaitableTimerA","kernelbase.CreateWaitableTimerA"],
+    ["RtlAddFunctionTable","ntdll.RtlAddFunctionTable"],
+    ["RtlDeleteFunctionTable","ntdll.RtlDeleteFunctionTable"],
+    ["RtlInstallFunctionTableCallback","ntdll.RtlInstallFunctionTableCallback"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1416,7 +1419,8 @@
     ["RtlTryAcquireSRWLockShared","code"],
     ["NtQueryLicenseValue","code"],
     ["ZwQueryLicenseValue","code"],
-    ["EtwRegisterTraceGuidsA","code"]
+    ["EtwRegisterTraceGuidsA","code"],
+    ["NtGetContextThread","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

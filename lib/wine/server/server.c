@@ -885,7 +885,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         clear_error();
         /* The caller may configure a thread it just created before resuming it. */
         req_new_thread(&(struct new_thread_request){.process=~0u,.access=SYNCHRONIZE|THREAD_QUERY|
-            THREAD_SET_INFORMATION|THREAD_SET_LIMITED_INFORMATION|THREAD_SET_CONTEXT|RESUME,
+            THREAD_SET_INFORMATION|THREAD_SET_LIMITED_INFORMATION|THREAD_GET_CONTEXT|THREAD_SET_CONTEXT|RESUME,
             .flags=handle}, &reply);
         result[0]=reply.handle;
         result[1]=reply.tid;
@@ -1372,12 +1372,15 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         }
         break;
     }
+    case RPC_THREAD_CONTEXT_TARGET:
     case RPC_THREAD_SCHEDULING_TARGET: {
-        struct thread *thread = get_thread_from_handle(handle,timeout ? THREAD_SET_LIMITED_INFORMATION :
-                                                                     THREAD_QUERY_LIMITED_INFORMATION);
+        const unsigned access=op==RPC_THREAD_CONTEXT_TARGET ? THREAD_GET_CONTEXT :
+                              timeout ? THREAD_SET_LIMITED_INFORMATION : THREAD_QUERY_LIMITED_INFORMATION;
+        struct thread *thread = get_thread_from_handle(handle,access);
         if (!thread) return get_error();
         if (thread->process!=p) set_error(STATUS_NOT_SUPPORTED);
         else if (thread->state!=RUNNING) set_error(STATUS_THREAD_IS_TERMINATING);
+        else if (op==RPC_THREAD_CONTEXT_TARGET && !is_thread_suspended(thread)) set_error(STATUS_NOT_SUPPORTED);
         else result[0]=thread->id;
         release_object(thread);
         break;

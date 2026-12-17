@@ -787,23 +787,19 @@ DWORD WINAPI GetThreadId(HANDLE thread)
     return id;
 }
 
-/* Workers own their register files. A thread ID alone cannot provide a
- * synchronized CONTEXT snapshot or install a new register set. */
-static BOOL thread_context_unavailable(HANDLE thread,const CONTEXT *context)
-{
-    if (!GetThreadId(thread)) return FALSE;
-    SetLastError(context ? ERROR_NOT_SUPPORTED : ERROR_NOACCESS);
-    return FALSE;
-}
-
+__declspec(dllimport) NTSTATUS WINAPI NtGetContextThread(HANDLE,CONTEXT *);
 BOOL WINAPI GetThreadContext(HANDLE thread,CONTEXT *context)
 {
-    return thread_context_unavailable(thread,context);
+    NTSTATUS status=NtGetContextThread(thread,context);
+    if (status<0) SetLastError(RtlNtStatusToDosErrorNoTeb(status));
+    return status>=0;
 }
 
 BOOL WINAPI SetThreadContext(HANDLE thread,const CONTEXT *context)
 {
-    return thread_context_unavailable(thread,context);
+    if (!GetThreadId(thread)) return FALSE;
+    SetLastError(context ? ERROR_NOT_SUPPORTED : ERROR_NOACCESS);
+    return FALSE;
 }
 
 HANDLE WINAPI OpenProcess(DWORD access, BOOL inherit, DWORD pid)

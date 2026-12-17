@@ -548,7 +548,22 @@ static void check_thread_affinity(HMODULE kernel)
 
     HANDLE (WINAPI *create)(LPSECURITY_ATTRIBUTES,SIZE_T,LPTHREAD_START_ROUTINE,LPVOID,DWORD,LPDWORD)=
         (void *)required(kernel,"CreateThread");
-    HANDLE worker=create(NULL,0,report_processor,NULL,CREATE_SUSPENDED,NULL);
+    DWORD worker_id;
+    HANDLE worker=create(NULL,0,report_processor,NULL,CREATE_SUSPENDED,&worker_id);
+    BOOL (WINAPI *snapshot)(HANDLE,CONTEXT *)=(void *)required(kernel,"GetThreadContext");
+    HANDLE (WINAPI *open)(DWORD,BOOL,DWORD)=(void *)required(kernel,"OpenThread");
+    CONTEXT ctx,other;
+    ctx.ContextFlags=CONTEXT_FULL;
+    if (!worker || !snapshot(worker,&ctx) || !ctx.Rsp || !ctx.Rip || ctx.SegCs!=0x33 ||
+        ctx.MxCsr!=0x1f80 || ctx.FltSave.ControlWord!=0x37f) ExitProcess(2164);
+    HANDLE limited=open(THREAD_QUERY_INFORMATION,FALSE,worker_id);
+    if (!limited || snapshot(limited,&ctx) || GetLastError()!=ERROR_ACCESS_DENIED || !CloseHandle(limited))
+        ExitProcess(2165);
+    other.ContextFlags=CONTEXT_CONTROL;
+    other.Rax=0xbadf00d;
+    if (!snapshot(worker,&other) || ctx.Rsp!=other.Rsp || ctx.Rip!=other.Rip ||
+        other.Rax!=0xbadf00d || snapshot(worker,NULL) || GetLastError()!=ERROR_NOACCESS)
+        ExitProcess(2166);
     DWORD code;
     DWORD_PTR mask=original.Mask&2 ? 2 : 1;
     if (!worker || affinity(worker,mask)!=original.Mask || !get(worker,&previous) || previous.Mask!=mask ||
