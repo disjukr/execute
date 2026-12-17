@@ -73,8 +73,13 @@ A custom file system implements `readFile(path)` and returns a `Blob`, `Uint8Arr
 Remote adapters can optionally provide `probeRead(path)` and `readRange(path, offset, count)`.
 The probe verifies read access and returns the current file size. With both methods available,
 opening a large file for reading no longer downloads it just to inspect the header.
-While a read-only handle excludes writes and replacement, Execute can reuse a single
-64 KiB window for short reads. Handles that permit writers or replacement read live ranges.
+While a read-only handle excludes writes and replacement, Execute can reuse
+a window for short reads. After at least two consecutive reads totaling 512 KiB,
+Execute may read ahead by up to 2 MiB on an unlocked synchronous handle.
+Only one such block is prefetched per launch at a time. A failed or short prefetch
+falls back to the requested range. Handles that permit writers or replacement
+read live ranges. A synchronous reader can still seek locally using a shared
+file position that the host can reclaim.
 A range read returns a fresh transferable `ArrayBuffer` of at most `count` bytes, shortened at EOF.
 Both return `undefined` for a missing file and reject access failures. The adapter must apply the same path and access rules as `readFile`.
 
@@ -178,6 +183,12 @@ data, multiple texture and sampler bindings, mipmaps, blending,
 depth and stencil tests. A separate render thread can present to a window in
 the same process. This is partial Direct3D coverage. Applications that require
 unsupported formats, shader instructions or resource types may fail to render.
+
+For sampled 2D textures, Execute sends BC1, BC2 and BC3 UNORM blocks to WebGPU
+when the device supports `texture-compression-bc`. On other devices the renderer
+loads Wine's block decoder from `d3d9-dxt.wasm` and expands the blocks before
+upload. Both paths preserve the texture dimensions and supplied mip levels.
+Compressed sRGB views and compressed render targets are unsupported.
 
 DirectSound uses Web Audio for PCM playback. Live writes to a looping buffer
 are copied into a shared ring and mixed by an AudioWorklet. Serve the runtime
