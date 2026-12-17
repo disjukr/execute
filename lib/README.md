@@ -328,7 +328,8 @@ hold alternative providers selected by the runtime.
 | `dwmapi.dll`, `uxtheme.dll` | Window composition attributes, frame metrics and themed controls. | `dlls` |
 | `gdiplus.dll` | GDI+ bitmap, text and drawing operations. | `dlls/gdiplus.c` |
 | `dwrite.dll`, `directwrite/dwrite.dll` | DirectWrite text analysis and fonts. The larger provider includes Wine DirectWrite and FreeType for font files and glyph outlines. | `dlls/dwrite.c`, `dlls/dwrite` |
-| `imm32.dll`, `msctf.dll`, `usp10.dll` | Input methods, Text Services Framework and script shaping. | `dlls` |
+| `imm32.dll` | Per-thread input contexts, window associations, and ANSI and Unicode composition queries for guest applications. The browser handles the native IME and forwards committed text. | `dlls` |
+| `msctf.dll`, `usp10.dll` | Text Services Framework and script shaping. | `dlls` |
 | `bcp47langs.dll`, `elscore.dll`, `icu.dll` | Language tags and fallback, script recognition and Unicode processing. | `dlls`, `icu` |
 | `uiautomationcore.dll` | Accessibility provider for guest windows. | `dlls` |
 | `winspool.drv` | User-mode queries for the default printer and printer driver profile. | `print` |

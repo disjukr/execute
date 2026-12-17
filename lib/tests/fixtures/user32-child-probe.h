@@ -1,4 +1,5 @@
 #include "oleacc-probe.h"
+#include "imm32-probe.h"
 
 static HWND child_probe_root, child_probe_child, child_probe_leaf;
 static UINT child_probe_created, child_probe_removed, child_probe_order;
@@ -77,6 +78,7 @@ static void check_production_child_windows(void)
     if (!SetWindowPos(child_probe_root,NULL,113,84,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE) ||
         ChildWindowFromPoint(child_probe_root,hit)!=child_probe_child) ExitProcess(217);
     check_oleacc(child_probe_root,child_probe_child,name);
+    check_imm_context(child_probe_root,child_probe_child);
     if (!IsWindowVisible(child_probe_leaf) || !DestroyWindow(child_probe_root) ||
         IsWindow(child_probe_child) || IsWindow(child_probe_leaf) || child_probe_order != 123654)
         ExitProcess(215);
