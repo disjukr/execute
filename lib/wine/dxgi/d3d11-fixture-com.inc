@@ -192,6 +192,9 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
      * The renderer currently exposes one typed view per typeless family. */
     if (desc && !desc->MiscFlags) {
         D3D11_TEXTURE2D_DESC typed=*desc;
+        if (desc->Format==DXGI_FORMAT_BC1_TYPELESS) typed.Format=DXGI_FORMAT_BC1_UNORM;
+        if (desc->Format==DXGI_FORMAT_BC2_TYPELESS) typed.Format=DXGI_FORMAT_BC2_UNORM;
+        if (desc->Format==DXGI_FORMAT_BC3_TYPELESS) typed.Format=DXGI_FORMAT_BC3_UNORM;
         if (desc->Format==DXGI_FORMAT_R8G8B8A8_TYPELESS) typed.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
         if (desc->Format==DXGI_FORMAT_B8G8R8A8_TYPELESS) typed.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
         if (desc->BindFlags==D3D11_BIND_DEPTH_STENCIL) {
@@ -284,26 +287,29 @@ static BOOL upload_texture_rows(struct browser_surface *surface,UINT index,UINT 
                                 UINT width,UINT height,const BYTE *src,UINT row_pitch)
 {
     const BOOL alpha=surface->desc.Format==DXGI_FORMAT_A8_UNORM;
-    const UINT pitch=width*4;
-    if (!width || !height || !src || row_pitch<(alpha ? width : pitch)) return FALSE;
+    const UINT block=bc_block_size(surface->desc.Format);
+    const UINT pitch=block ? ((width+3)/4)*block : width*4;
     const UINT level=index%surface->texture_desc.MipLevels;
-    if (!left && !top && width==max(1,surface->desc.Width>>level) && height==max(1,surface->desc.Height>>level) &&
-        surface->texture_desc.BindFlags==D3D11_BIND_SHADER_RESOURCE) {
-        UINT64 size=(UINT64)(height-1)*row_pitch+(alpha ? width : pitch);
+    const UINT w=max(1,surface->desc.Width>>level),h=max(1,surface->desc.Height>>level);
+    if (!width || !height || !src || row_pitch<(alpha ? width : pitch)) return FALSE;
+    if (block && ((left|top)&3 || ((width&3) && left+width!=w) || ((height&3) && top+height!=h))) return FALSE;
+    const UINT step=block ? 4 : 1,row_count=(height+step-1)/step;
+    if (!left && !top && width==w && height==h && surface->texture_desc.BindFlags==D3D11_BIND_SHADER_RESOURCE) {
+        UINT64 size=(UINT64)(row_count-1)*row_pitch+(alpha ? width : pitch);
         if (size<=(UINT64)GRAPHICS_RENDER_TARGET_MAX_EDGE*GRAPHICS_RENDER_TARGET_MAX_EDGE*4)
             return SUCCEEDED(upload_texture_level(surface,index,width,height,src,row_pitch));
     }
     const UINT rows=(65536-16)/pitch;
     if (!rows) return FALSE;
-    UINT *packet=heap_alloc(16+min(rows,height)*pitch);
+    UINT *packet=heap_alloc(16+min(rows,row_count)*pitch);
     if (!packet) return FALSE;
     BOOL ok=TRUE;
-    for (UINT y=0;y<height;y+=rows) {
-        UINT n=min(rows,height-y);
-        packet[0]=left|(index<<16); packet[1]=top+y; packet[2]=width; packet[3]=n;
+    for (UINT y=0;y<row_count;y+=rows) {
+        UINT n=min(rows,row_count-y);
+        packet[0]=left|(index<<16); packet[1]=top+y*step; packet[2]=width; packet[3]=min(n*step,height-y*step);
         for (UINT j=0;j<n;j++) {
             const BYTE *row=src+(SIZE_T)(y+j)*row_pitch;
-            UINT *dst=packet+4+j*width;
+            UINT *dst=packet+4+j*(pitch/4);
             if (alpha) {
                 for (UINT x=0;x<width;x++) dst[x]=(UINT)row[x]<<24;
             } else memcpy(dst,row,pitch);

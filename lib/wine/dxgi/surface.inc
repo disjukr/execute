@@ -478,6 +478,15 @@ static const IDXGISurfaceVtbl surface_vtbl={
 #endif
 };
 
+/* BC1, BC2 and BC3 store one 8- or 16-byte block per 4x4 texels.
+ * Keep the block storage visible across the bridge, including tiny mips. */
+static UINT bc_block_size(DXGI_FORMAT format)
+{
+    if (format==DXGI_FORMAT_BC1_UNORM) return 8;
+    if (format==DXGI_FORMAT_BC2_UNORM || format==DXGI_FORMAT_BC3_UNORM) return 16;
+    return 0;
+}
+
 static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC *desc,BOOL staged,BOOL render_target,BOOL readback,
         UINT levels,UINT layers,IDXGISurface **out)
 {
@@ -500,7 +509,7 @@ static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC
         .pitch=((layers-1)<<16) | ((levels-1)<<8) |
             (desc->Format==DXGI_FORMAT_A8_UNORM ? DXGI_FORMAT_R8G8B8A8_UNORM :
              desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM || desc->Format==DXGI_FORMAT_D32_FLOAT ||
-             desc->Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT ? desc->Format : 0)});
+             desc->Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT || bc_block_size(desc->Format) ? desc->Format : 0)});
     if ((!resource && !(staged && readback)) || resource>0x7fffffffu)
     {
         heap_free(surface->staging);

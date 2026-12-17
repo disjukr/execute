@@ -78,6 +78,10 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     if (sampled) {
         max_edge=GRAPHICS_RENDER_TARGET_MAX_EDGE;
         valid_color |= desc->Format==DXGI_FORMAT_A8_UNORM && desc->Usage!=D3D11_USAGE_DYNAMIC;
+        if (bc_block_size(desc->Format) && desc->Usage!=D3D11_USAGE_DYNAMIC) {
+            if ((desc->Width|desc->Height)&3) return E_INVALIDARG;
+            valid_color=TRUE;
+        }
     }
     valid_color |= (render_target || sampled) && desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM;
 #endif
@@ -105,11 +109,12 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     *span=0;
     if (initial)
     {
-        const UINT pixel=desc->Format==DXGI_FORMAT_A8_UNORM ? 1 : 4;
+        const UINT pixel=desc->Format==DXGI_FORMAT_A8_UNORM ? 1 : 4,block=bc_block_size(desc->Format);
         for (UINT i=0;i<desc->ArraySize*mips;i++) {
             const UINT w=max(1,desc->Width>>(i%mips)),h=max(1,desc->Height>>(i%mips));
-            if (!initial[i].pSysMem || initial[i].SysMemPitch<w*pixel) return E_INVALIDARG;
-            const UINT64 size=(UINT64)(h-1)*initial[i].SysMemPitch+w*pixel;
+            const UINT stride=block ? ((w+3)/4)*block : w*pixel,rows=block ? (h+3)/4 : h;
+            if (!initial[i].pSysMem || initial[i].SysMemPitch<stride) return E_INVALIDARG;
+            const UINT64 size=(UINT64)(rows-1)*initial[i].SysMemPitch+stride;
             if (size>(sampled ? (UINT64)max_edge*max_edge*4 : 65536)) return E_INVALIDARG;
             if (!i) *span=(UINT)size;
         }
@@ -122,6 +127,14 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
 static HRESULT upload_texture_level(struct browser_surface *surface,UINT index,UINT w,UINT h,
                                     const void *data,UINT pitch)
 {
+    const UINT block=bc_block_size(surface->desc.Format);
+    if (block) {
+        /* Width carries the subresource. The high half of height carries
+         * the DXGI format so the worker can validate the exact guest span. */
+        UINT bytes=((h-1)/4)*pitch+((w+3)/4)*block;
+        return bridge_status(gfx_call((struct gfx_request){GFX_UPLOAD,surface->resource,
+            w|(index<<16),h|(surface->desc.Format<<16),pitch,bytes,(UINT_PTR)data}));
+    }
     UINT *rgba=NULL;
     if (surface->desc.Format==DXGI_FORMAT_A8_UNORM) {
         if (!(rgba=heap_alloc(w*h*4))) return E_OUTOFMEMORY;
@@ -145,7 +158,8 @@ HRESULT WINAPI ExecuteDxgiUploadD3D11Texture2D(IDXGIDevice *device,IDXGISurface 
     if (!surface) return E_INVALIDARG;
     UINT span=0;
     HRESULT hr=validate_texture2d_leaf(desc,source,&span);
-    if (SUCCEEDED(hr) && (!span || surface->desc.Width!=desc->Width || surface->desc.Height!=desc->Height))
+    if (SUCCEEDED(hr) && (!span || surface->desc.Width!=desc->Width || surface->desc.Height!=desc->Height ||
+        surface->desc.Format!=desc->Format))
         hr=E_INVALIDARG;
     if (SUCCEEDED(hr))
     {
