@@ -838,6 +838,51 @@ static void check_profile_file(HMODULE kernel)
         ExitProcess(2223);
 }
 
+static void check_localized_names(HMODULE kernel)
+{
+    HMODULE shell=LoadLibraryW(L"shell32.dll");
+    HRESULT (WINAPI *set)(PCWSTR,PCWSTR,int)=(void *)required(shell,"SHSetLocalizedName");
+    HRESULT (WINAPI *get)(PCWSTR,PWSTR,UINT,int *)=(void *)required(shell,"SHGetLocalizedName");
+    HRESULT (WINAPI *remove_name)(PCWSTR)=(void *)required(shell,"SHRemoveLocalizedName");
+    BOOL (WINAPI *write)(LPCWSTR,LPCWSTR,LPCWSTR,LPCWSTR)=(void *)required(kernel,"WritePrivateProfileStringW");
+    DWORD (WINAPI *read)(LPCWSTR,LPCWSTR,LPCWSTR,LPWSTR,DWORD,LPCWSTR)=(void *)required(kernel,"GetPrivateProfileStringW");
+    static const WCHAR folder[]=L"C:\\Apps\\Names", file[]=L"C:\\Apps\\Names\\Item.txt";
+    static const WCHAR ini[]=L"C:\\Apps\\Names\\desktop.ini";
+    static const WCHAR module[]=L"%SystemRoot%\\System32\\\xd55c\xae00.dll";
+    WCHAR buffer[MAX_PATH];
+    int id=11;
+
+    buffer[0]='!';
+    if (get(folder,buffer,ARRAYSIZE(buffer),&id)!=HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+        buffer[0]!='!' || id!=11 || !CreateDirectoryW(folder,NULL)) ExitProcess(42501);
+    HANDLE h=CreateFileW(file,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if (h==INVALID_HANDLE_VALUE || !CloseHandle(h)) ExitProcess(42502);
+    if (set(folder,module,123)!=S_OK) ExitProcess(42503);
+    DWORD attrs=GetFileAttributesW(ini), flags=FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM;
+    if (attrs==INVALID_FILE_ATTRIBUTES || (attrs&flags)!=flags ||
+        !(GetFileAttributesW(folder)&FILE_ATTRIBUTE_READONLY)) ExitProcess(42504);
+    if (get(folder,buffer,ARRAYSIZE(buffer),&id)!=S_OK || id!=123 || lstrcmpW(buffer,module))
+        ExitProcess(42505);
+    if (get(folder,buffer,4,&id)!=HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) ||
+        id!=123 || lstrcmpW(buffer,L"%Sy")) ExitProcess(42506);
+    if (!write(L".ShellClassInfo",L"InfoTip",L"keep",ini) ||
+        set(file,L"C:\\Path,with,commas.dll",-17)!=S_OK) ExitProcess(42507);
+    if (!read(L"LocalizedFileNames",L"Item.txt",NULL,buffer,ARRAYSIZE(buffer),ini) ||
+        lstrcmpW(buffer,L"@C:\\Path,with,commas.dll,17") ||
+        get(file,buffer,ARRAYSIZE(buffer),&id)!=S_OK || id!=-17 ||
+        lstrcmpW(buffer,L"C:\\Path,with,commas.dll")) ExitProcess(42508);
+    if (remove_name(file)!=S_OK || read(L"LocalizedFileNames",L"Item.txt",NULL,buffer,ARRAYSIZE(buffer),ini) ||
+        !read(L".ShellClassInfo",L"LocalizedResourceName",NULL,buffer,ARRAYSIZE(buffer),ini) ||
+        lstrcmpW(buffer,L"@%SystemRoot%\\System32\\\xd55c\xae00.dll,-123")) ExitProcess(42509);
+    if (remove_name(folder)!=S_OK || remove_name(folder)!=S_OK ||
+        get(folder,buffer,ARRAYSIZE(buffer),&id)!=HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ||
+        buffer[0] || id || read(L".ShellClassInfo",L"InfoTip",NULL,buffer,ARRAYSIZE(buffer),ini)!=4 ||
+        lstrcmpW(buffer,L"keep")) ExitProcess(42510);
+    if (!write(L".ShellClassInfo",L"InfoTip",NULL,ini) || set(folder,module,42)!=S_OK ||
+        remove_name(folder)!=S_OK || GetFileAttributesW(ini)!=INVALID_FILE_ATTRIBUTES ||
+        !FreeLibrary(shell)) ExitProcess(42511);
+}
+
 static void check_thread_context(HMODULE kernel)
 {
     BOOL (WINAPI *init)(void *,DWORD,CONTEXT **,DWORD *)=(void *)required(kernel,"InitializeContext");
@@ -1733,6 +1778,7 @@ static void check_wine_imports(void)
     check_guest_apc(kernel32);
     check_thread_context(kernel32);
     check_profile_file(kernel32);
+    check_localized_names(kernel32);
     check_completion_port(kernel32);
     check_named_pipes(kernel32);
     check_console_lifetime(kernel32);

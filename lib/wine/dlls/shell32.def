@@ -74,4 +74,7 @@ CreateStorageItemFromShellItem_FullTrustCaller_ForPackage @2088
 SHGetFolderPathEx @2089
 ExtractIconW @2095
 SHFileOperationW @2096
+SHGetLocalizedName @2097
+SHSetLocalizedName @2098
+SHRemoveLocalizedName @2099
 ShellPathRelation850 @850 NONAME

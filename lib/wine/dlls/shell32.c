@@ -550,6 +550,7 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 
 #include "shell-known-folders.h"
 #include "shell-execute.h"
+#include "shell-localized-name.h"
 
 /* Shell32 ordinal 102. Guest shell and external classes share the COM
  * class table. Keep COM demand-loaded for non-COM shell clients. */
