@@ -909,10 +909,10 @@ static BOOL map_axis(int value,int in_org,int out_org,int input,int output,int *
 static BOOL identity_mapping(const DC *dc)
 {
     const DC_ATTR *a=dc->attr;
-    return world_identity(&dc->xformWorld2Wnd) && a->wnd_ext.cx==a->vport_ext.cx && a->wnd_ext.cy==a->vport_ext.cy &&
+    return !(a->layout&LAYOUT_RTL) && world_identity(&dc->xformWorld2Wnd) && a->wnd_ext.cx==a->vport_ext.cx && a->wnd_ext.cy==a->vport_ext.cy &&
            a->wnd_org.x==a->vport_org.x && a->wnd_org.y==a->vport_org.y;
 }
-static BOOL map_point(DC *dc,POINT input,POINT *output,BOOL inverse)
+static BOOL map_unmirrored(DC *dc,POINT input,POINT *output,BOOL inverse)
 {
     if (!world_identity(&dc->xformWorld2Wnd)) return world_point(dc,input,output,inverse);
     if (identity_mapping(dc)) { *output=input; return TRUE; }
@@ -926,6 +926,20 @@ static BOOL map_point(DC *dc,POINT input,POINT *output,BOOL inverse)
         !map_axis(input.y,in_org.y,out_org.y,in_ext.cy,out_ext.cy,&y)) return FALSE;
     *output=(POINT){x,y};
     return TRUE;
+}
+static BOOL mirror_point(DC *dc,POINT *p)
+{
+    INT64 x=(INT64)dc->attr->vis_rect.right-dc->attr->vis_rect.left-1-p->x;
+    if (x<INT_MIN || x>INT_MAX) return FALSE;
+    p->x=(INT)x;
+    return TRUE;
+}
+static BOOL map_point(DC *dc,POINT input,POINT *output,BOOL inverse)
+{
+    BOOL rtl=(dc->attr->layout&LAYOUT_RTL)!=0;
+    if (rtl && inverse && !mirror_point(dc,&input)) return FALSE;
+    if (!map_unmirrored(dc,input,output,inverse)) return FALSE;
+    return !rtl || inverse || mirror_point(dc,output);
 }
 static BOOL map_rectangle(DC *dc,RECT *rect,BOOL inverse)
 {
@@ -1153,6 +1167,7 @@ static HRGN get_dc_region(DC *dc) { return dc->hClipRgn; }
 #define NtGdiPtVisible wine_pt_visible
 #define NtGdiGetAppClipBox wine_get_app_clip_box
 #include "wine-clipping.inc"
+#include "wine-gdi-layout.inc"
 #undef NtGdiGetAppClipBox
 #undef NtGdiPtVisible
 #undef NtGdiExcludeClipRect
@@ -1220,13 +1235,25 @@ INT WINAPI SelectClipRgn(HDC hdc, HRGN region)
 {
     return NtGdiExtSelectClipRgn(hdc,region,RGN_COPY);
 }
+DWORD WINAPI SetLayout(HDC hdc,DWORD flags)
+{
+    return NtGdiSetLayout(hdc,-1,flags);
+}
+HWND WINAPI ExecuteWindowFromDC(HDC);
+INT WINAPI GetRandomRgn(HDC hdc,HRGN region,INT kind)
+{
+    INT result=NtGdiGetRandomRgn(hdc,region,kind);
+    if (result>0 && kind==SYSRGN) {
+        HWND hwnd=ExecuteWindowFromDC(hdc);
+        unsigned origin[4];
+        if (hwnd && GuiRequest(hwnd,GUI_READ_WINDOW_GEOMETRY,WINDOW_GEOMETRY_CLIENT_ORIGIN,origin) &&
+            !NtGdiOffsetRgn(region,origin[0],origin[1])) return -1;
+    }
+    return result;
+}
 INT WINAPI GetClipRgn(HDC hdc, HRGN region)
 {
-    DC *dc=get_dc_ptr(hdc);
-    if (!dc) return -1;
-    INT result=!dc->hClipRgn ? 0 : NtGdiCombineRgn(region,dc->hClipRgn,0,RGN_COPY) ? 1 : -1;
-    release_dc_ptr(dc);
-    return result;
+    return NtGdiGetRandomRgn(hdc,region,1);
 }
 BOOL WINAPI RectVisible(HDC hdc, const RECT *rect)
 {
@@ -1401,10 +1428,9 @@ static HDC create_display_metrics_dc(BOOL borrowed)
 HDC WINAPI CreateDCW(LPCWSTR driver, LPCWSTR device, LPCWSTR port, const DEVMODEW *mode)
 {
     if (default_display_name(driver) || default_display_name(device)) {
-#ifdef EXECUTE_TEST_GDI_DISPLAY_METRICS
-        if (default_display_name(driver) && !device && !mode)
+        if (default_display_name(driver) && (!device || !*device || default_display_name(device) ||
+            device_name_is(device,L"\\\\.\\DISPLAY1")) && !mode)
             return create_display_metrics_dc(FALSE);
-#endif
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
     }
@@ -1433,6 +1459,11 @@ HDC WINAPI CreateDCW(LPCWSTR driver, LPCWSTR device, LPCWSTR port, const DEVMODE
     HDC hdc = create_printer_dc(&profile);
     if (!hdc) SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     return hdc;
+}
+
+HDC WINAPI CreateICW(LPCWSTR driver,LPCWSTR device,LPCWSTR port,const DEVMODEW *mode)
+{
+    return CreateDCW(driver,device,port,mode);
 }
 
 #ifdef EXECUTE_TEST_GDI_SCALED_BACKING

@@ -1131,6 +1131,14 @@ S(SetWindowExtEx) { return SetWindowExtEx(H(0),a[1],a[2],P(3)); }
 S(GetViewportExtEx) { return GetViewportExtEx(H(0),P(1)); }
 S(SetViewportExtEx) { return SetViewportExtEx(H(0),a[1],a[2],P(3)); }
 S(GetLayout) { return GetLayout(H(0)); }
+S(LPtoDP) { return LPtoDP(H(0),P(1),a[2]); }
+S(DPtoLP) { return DPtoLP(H(0),P(1),a[2]); }
+S(GetMapMode) { return GetMapMode(H(0)); }
+S(SetMapMode) { return SetMapMode(H(0),a[1]); }
+S(SetLayout) { return SetLayout(H(0),a[1]); }
+S(GetRandomRgn) { return GetRandomRgn(H(0),H(1),a[2]); }
+S(CreateICW) { return ptr32(CreateICW(P(0),P(1),P(2),P(3))); }
+S(CreateDCW) { return ptr32(CreateDCW(P(0),P(1),P(2),P(3))); }
 S(GetDIBColorTable) {return GetDIBColorTable(H(0),a[1],a[2],P(3));}
 S(SetDIBColorTable) {return SetDIBColorTable(H(0),a[1],a[2],P(3));}
 S(StretchBlt) {return StretchBlt(H(0),a[1],a[2],a[3],a[4],H(5),a[6],a[7],a[8],a[9],a[10]);}

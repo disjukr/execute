@@ -204,6 +204,26 @@ static DWORD WINAPI render_thread(void *arg)
     return 0;
 }
 
+static void check_layout(HWND hwnd)
+{
+    HDC dc=GetDC(hwnd);
+    HRGN r=CreateRectRgn(0,0,0,0);
+    RECT client,screen;
+    POINT origin={0},point={4,8};
+    if (!dc || !r || !GetClientRect(hwnd,&client) || !ClientToScreen(hwnd,&origin) ||
+        GetRandomRgn(dc,r,1)!=0 || GetRandomRgn(dc,r,SYSRGN)!=1 || GetRgnBox(r,&screen)!=SIMPLEREGION ||
+        screen.left!=origin.x || screen.top!=origin.y ||
+        screen.right!=origin.x+client.right || screen.bottom!=origin.y+client.bottom) ExitProcess(90);
+    if (SetLayout(dc,LAYOUT_RTL)!=0 || GetLayout(dc)!=LAYOUT_RTL || GetMapMode(dc)!=MM_ANISOTROPIC ||
+        !LPtoDP(dc,&point,1) || point.x!=client.right-5 || point.y!=8 ||
+        !DPtoLP(dc,&point,1) || point.x!=4 || point.y!=8 || SetLayout(dc,0)!=LAYOUT_RTL)
+        ExitProcess(91);
+    if (!DeleteObject(r) || !ReleaseDC(hwnd,dc)) ExitProcess(92);
+    HDC metrics=CreateICW(L"DISPLAY",NULL,NULL,NULL);
+    if (!metrics || GetDeviceCaps(metrics,BITSPIXEL)!=32 || GetDeviceCaps(metrics,HORZRES)<=0 ||
+        !DeleteDC(metrics)) ExitProcess(93);
+}
+
 static void check_renderer(HWND h)
 {
     DWORD before=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
@@ -231,6 +251,7 @@ static void check_position(HMODULE self)
     if (!h || !GetWindowRect(h,&r) || r.left!=18 || r.top!=21 || r.right!=248 || r.bottom!=211)
         ExitProcess(12);
     check_renderer(h);
+    check_layout(h);
     HWND query=h;
     WNDCLASSEXW reg={.cbSize=sizeof(reg)};
     char text[8];
