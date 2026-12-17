@@ -4,6 +4,13 @@
 static void check_resources(void)
 {
     static const WCHAR name[]=L"D:\\Resources\\wow64-modal.exe";
+    WIN32_FIND_DATAW data;
+    HANDLE found=FindFirstFileExW(name,FindExInfoBasic,&data,FindExSearchNameMatch,NULL,FIND_FIRST_EX_LARGE_FETCH);
+    if (found==INVALID_HANDLE_VALUE || !data.nFileSizeLow || !FindClose(found)) ExitProcess(73);
+    char full[MAX_PATH];
+    struct { char *part; UINT guard; } file={NULL,42};
+    if (!GetFullPathNameA("D:\\Resources\\wow64-modal.exe",MAX_PATH,full,&file.part) ||
+        !file.part || file.guard!=42 || lstrcmpA(file.part,"wow64-modal.exe")) ExitProcess(74);
     for (int i=0;i<2;i++) {
         HMODULE map=LoadLibraryExW(name,NULL,i ? LOAD_LIBRARY_AS_IMAGE_RESOURCE : LOAD_LIBRARY_AS_DATAFILE);
         if (((UINT_PTR)map&3)!=(UINT)i+1) ExitProcess(59);

@@ -617,7 +617,14 @@ S(GetCurrentDirectoryA) {
     return bytes;
 }
 S(DeleteFileA) {return DeleteFileA(P(0));}
+S(lstrcmpA) {return lstrcmpA(P(0),P(1));}
 S(lstrcmpW) {return lstrcmpW(P(0),P(1));}
+S(AreFileApisANSI) { return AreFileApisANSI(); }
+S(GetTempPathA) { return GetTempPathA(a[0],P(1)); }
+S(GetLogicalDrives) { return GetLogicalDrives(); }
+S(SystemTimeToTzSpecificLocalTime) { return SystemTimeToTzSpecificLocalTime(P(0),P(1),P(2)); }
+S(FindFirstFileExA) { return HandleToLong(FindFirstFileExA(P(0),a[1],P(2),a[3],P(4),a[5])); }
+S(FindFirstFileExW) { return HandleToLong(FindFirstFileExW(P(0),a[1],P(2),a[3],P(4),a[5])); }
 S(FindFirstFileW) { return HandleToLong(FindFirstFileW(P(0),P(1))); }
 S(FindNextFileW) { return FindNextFileW(H(0),P(1)); }
 S(FindClose) { return FindClose(H(0)); }
@@ -634,6 +641,12 @@ S(CreateDirectoryW) {
     struct attributes32 sa;
     if (a[1] && !convert_attributes(&sa,P(1))) return 0;
     return CreateDirectoryW(P(0),a[1] ? &sa.attributes : NULL);
+}
+S(GetFullPathNameA) {
+    char *part=NULL;
+    DWORD result=GetFullPathNameA(P(0),a[1],P(2),a[3] ? &part : NULL);
+    if (a[3] && result && result<a[1]) *(ULONG *)P(3)=ptr32(part);
+    return result;
 }
 S(GetFullPathNameW) {
     WCHAR *part=NULL;
