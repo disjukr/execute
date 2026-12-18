@@ -7,6 +7,29 @@ static const IID moniker_id = {15, 0, 0, {0xc0,0,0,0,0,0,0,0x46}};
 #define LOAD(name) __typeof__(&name) p##name = (void *)GetProcAddress(dll, #name); if (!p##name) ExitProcess(130)
 #define CHECK(x, code) do { if (!(x)) ExitProcess(code); } while (0)
 
+static void check_automation(void)
+{
+    static const IID marshal_id = {3, 0, 0, {0xc0,0,0,0,0,0,0,0x46}};
+    static const IID unknown_id = {0, 0, 0, {0xc0,0,0,0,0,0,0,0x46}};
+    static const GUID property = {0xc3a6921b,0x4a99,0x44f1,{0xbc,0xa6,0x61,0x18,0x70,0x52,0xc4,0x31}};
+    HMODULE uia=LoadLibraryW(L"uiautomationcore.dll");
+    int (WINAPI *lookup)(int,const GUID *)=(void *)GetProcAddress(uia,"UiaLookupId");
+    HRESULT (WINAPI *unsupported)(IUnknown **)=(void *)GetProcAddress(uia,"UiaGetReservedNotSupportedValue");
+    HRESULT (WINAPI *mixed)(IUnknown **)=(void *)GetProcAddress(uia,"UiaGetReservedMixedAttributeValue");
+    IUnknown *a,*b,*again;
+    IMarshal *marshal;
+    DWORD size=0;
+    CHECK(lookup && unsupported && mixed && lookup(0,&property)==30005 && !lookup(1,&property), 152);
+    CHECK(!unsupported(&a) && !mixed(&b) && a && b && a!=b && !unsupported(&again) && a==again,153);
+    IUnknown_Release(again);
+    CHECK(!IUnknown_QueryInterface(a,&marshal_id,(void **)&marshal),154);
+    CHECK(!IMarshal_GetMarshalSizeMax(marshal,&unknown_id,a,MSHCTX_INPROC,NULL,MSHLFLAGS_NORMAL,&size) && size==28,155);
+    IMarshal_Release(marshal);
+    IUnknown_Release(a);
+    IUnknown_Release(b);
+    FreeLibrary(uia);
+}
+
 void start(void)
 {
     HMODULE dll = LoadLibraryW(L"ole32.dll");
@@ -77,6 +100,7 @@ void start(void)
     IMoniker_Release(name);
     IRunningObjectTable_Release(other);
     IRunningObjectTable_Release(rot);
+    check_automation();
     pCoUninitialize();
     ExitProcess(42);
 }

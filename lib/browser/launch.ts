@@ -219,6 +219,7 @@ export async function runExecutable(
         "dwmapi",
         "wintrust",
         "gdiplus",
+        "uiautomationcore",
         "ws2_32",
         "wininet",
         "msvcrt",
