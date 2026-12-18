@@ -94,6 +94,18 @@ static void check_plus(void)
     LOAD(GdipGetDpiY,void *,float *);
     LOAD(GdipGetPageUnit,void *,int *);
     LOAD(GdipGetPageScale,void *,float *);
+    LOAD(GdipSetPageScale,void *,float);
+    LOAD(GdipSetPageUnit,void *,int);
+    LOAD(GdipSetInterpolationMode,void *,int);
+    LOAD(GdipGetInterpolationMode,void *,int *);
+    LOAD(GdipSetSmoothingMode,void *,int);
+    LOAD(GdipGetSmoothingMode,void *,int *);
+    LOAD(GdipSetRenderingOrigin,void *,int,int);
+    LOAD(GdipGetRenderingOrigin,void *,int *,int *);
+    LOAD(GdipCreateSolidFill,DWORD,void **);
+    LOAD(GdipSetSolidFillColor,void *,DWORD);
+    LOAD(GdipGetSolidFillColor,void *,DWORD *);
+    LOAD(GdipDeleteBrush,void *);
     LOAD(GdipSetTextRenderingHint,void *,int);
     LOAD(GdipGetTextRenderingHint,void *,int *);
     LOAD(GdipDeleteGraphics,void *);
@@ -138,8 +150,20 @@ static void check_plus(void)
         GdipGetPageUnit(graphics,&unit) || unit!=1 || GdipGetPageScale(graphics,&scale) || scale!=1 ||
         GdipSetTextRenderingHint(graphics,4) || GdipGetTextRenderingHint(graphics,&hint) || hint!=4 ||
         GdipGetFontHeight(font,graphics,&height) ||
-        !(height>spacing*0.016f-0.01f && height<spacing*0.016f+0.01f) ||
-        GdipDeleteFont(font) || GdipDeleteGraphics(graphics) || !DeleteDC(dc)) ExitProcess(200);
+        !(height>spacing*0.016f-0.01f && height<spacing*0.016f+0.01f)) ExitProcess(200);
+    int mode,x,y;
+    void *solid;
+    DWORD color;
+    if (GdipSetPageUnit(graphics,0)!=2 || GdipSetPageScale(graphics,0)!=2 ||
+        GdipSetPageUnit(graphics,2) || GdipSetPageScale(graphics,1.5f) ||
+        GdipGetPageUnit(graphics,&unit) || unit!=2 || GdipGetPageScale(graphics,&scale) || scale!=1.5f ||
+        GdipSetInterpolationMode(graphics,-1)!=2 || GdipSetInterpolationMode(graphics,2) ||
+        GdipGetInterpolationMode(graphics,&mode) || mode!=7 ||
+        GdipSetSmoothingMode(graphics,4) || GdipGetSmoothingMode(graphics,&mode) || mode!=4 ||
+        GdipSetRenderingOrigin(graphics,-2,12) || GdipGetRenderingOrigin(graphics,&x,&y) || x!=-2 || y!=12 ||
+        GdipCreateSolidFill(0,&solid) || GdipSetSolidFillColor(solid,0x7f123456) ||
+        GdipGetSolidFillColor(solid,&color) || color!=0x7f123456 || GdipDeleteBrush(solid) ||
+        GdipDeleteFont(font) || GdipDeleteGraphics(graphics) || !DeleteDC(dc)) ExitProcess(207);
     /* The fixture's GDI catalog contains only 테스트 Sans. A face resolved by
      * the browser must also have nonzero metrics, even without a guest HDC. */
     if (GdipCreateFontFamilyFromName(L"Arial",NULL,&family) ||
