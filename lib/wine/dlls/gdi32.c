@@ -2552,6 +2552,11 @@ int WINAPI GetDeviceCaps(HDC h,int index) {
     case BITSPIXEL:return 32;case PLANES:return 1;case LOGPIXELSX:case LOGPIXELSY:return 96;default:return 0;}
 }
 #include "gdi-emf.h"
+#define SaveDC NtGdiSaveDC
+#define RestoreDC NtGdiRestoreDC
+#include "gdi-metafile-enum.h"
+#undef RestoreDC
+#undef SaveDC
 struct indexed_copy { void *dst;const void *src;const DWORD *palette;int w,h,dst_stride,src_stride,sw,sh; };
 void DisplayIndexed(const struct indexed_copy *);
 enum copy_format { COPY_INDEX8, COPY_BGRX, COPY_WINDOW_RGBA };

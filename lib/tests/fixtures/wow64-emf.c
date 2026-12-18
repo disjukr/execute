@@ -1,5 +1,26 @@
 #include <windows.h>
 
+struct sequence { HENHMETAFILE source; unsigned next,stop; };
+static int CALLBACK enum_emf(HDC dc,HANDLETABLE *table,const ENHMETARECORD *record,int handles,LPARAM value)
+{
+    const DWORD types[]={EMR_HEADER,EMR_GDICOMMENT,EMR_EOF};
+    struct sequence *s=(void *)value;
+    if (!s || handles!=1 || !table || table->objectHandle[0]!=s->source || s->next>=3 ||
+        record->iType!=types[s->next]) ExitProcess(21);
+    if (!s->next && !s->stop && !DeleteEnhMetaFile(s->source)) ExitProcess(22);
+    if (dc && !s->next && (!SetPolyFillMode(dc,WINDING) || !SetViewportOrgEx(dc,10,25,NULL)))
+        ExitProcess(23);
+    s->next++;
+    return s->next!=s->stop;
+}
+static int CALLBACK enum_wmf(HDC dc,HANDLETABLE *table,METARECORD *record,int handles,LPARAM value)
+{
+    if (handles!=1 || !table || table->objectHandle[0] || record->rdFunction!=META_SETBKMODE ||
+        record->rdParm[0]!=TRANSPARENT) ExitProcess(24);
+    (*(INT *)value)++;
+    return TRUE;
+}
+
 static void test_wmf(void)
 {
     /* A WMF header and META_EOF. mtHeaderSize, mtSize and rdSize count words. */
@@ -22,6 +43,13 @@ static void test_wmf(void)
     original[3]=original[4]=0xffff;
     if (file==INVALID_HANDLE_VALUE || !WriteFile(file,original,sizeof(original),&written,NULL) ||
         written!=sizeof(original) || !CloseHandle(file) || GetMetaFileA("C:\\Apps\\truncated.wmf")) ExitProcess(18);
+    WORD commands[]={1,9,0x300,16,0,1,4,0,0,4,0,META_SETBKMODE,TRANSPARENT,3,0,0};
+    int count=0;
+    mf=SetMetaFileBitsEx(sizeof(commands),(BYTE *)commands);
+    if (!mf || !EnumMetaFile(NULL,mf,enum_wmf,(LPARAM)&count) || count!=1 || !DeleteMetaFile(mf)) ExitProcess(25);
+    commands[9]=0;
+    mf=SetMetaFileBitsEx(sizeof(commands),(BYTE *)commands);
+    if (!mf || EnumMetaFile(NULL,mf,enum_wmf,(LPARAM)&count) || count!=1 || !DeleteMetaFile(mf)) ExitProcess(26);
 }
 
 void start(void)
@@ -59,7 +87,21 @@ void start(void)
     mf=CopyEnhMetaFileW(copy,L"C:\\Apps\\roundtrip.emf");
     if (!mf || !DeleteEnhMetaFile(mf) || !DeleteEnhMetaFile(copy)) ExitProcess(19);
     mf=GetEnhMetaFileA("C:\\Apps\\roundtrip.emf");
-    if (!mf || GetEnhMetaFileBits(mf,0,NULL)!=h.nBytes || !DeleteEnhMetaFile(mf)) ExitProcess(20);
+    if (!mf || GetEnhMetaFileBits(mf,0,NULL)!=h.nBytes) ExitProcess(20);
+    struct sequence s={mf,0,2};
+    if (EnumEnhMetaFile(NULL,mf,enum_emf,&s,NULL) || s.next!=2) ExitProcess(27);
+    s.next=s.stop=0;
+    dc=CreateCompatibleDC(NULL);
+    POINT pt;
+    if (!dc || !SetViewportOrgEx(dc,13,12,NULL) || !EnumEnhMetaFile(dc,mf,enum_emf,&s,&frame) ||
+        s.next!=3 || !GetViewportOrgEx(dc,&pt) || pt.x!=13 || pt.y!=12 ||
+        GetPolyFillMode(dc)!=ALTERNATE || !DeleteDC(dc)) ExitProcess(28);
+    ((ENHMETAHEADER *)words)->offDescription=h.offDescription;
+    comment->emr.nSize=0;
+    mf=SetEnhMetaFileBits(h.nBytes,(BYTE *)words);
+    s=(struct sequence){mf,0,3};
+    if (!mf || EnumEnhMetaFile(NULL,mf,enum_emf,&s,NULL) || s.next!=1 || !DeleteEnhMetaFile(mf))
+        ExitProcess(29);
     dc=CreateEnhMetaFileW(NULL,NULL,NULL,NULL);
     mf=CloseEnhMetaFile(dc);
     if (!dc || !mf || !DeleteEnhMetaFile(mf)) ExitProcess(11);
