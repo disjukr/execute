@@ -395,6 +395,7 @@ hold alternative providers selected by the runtime.
 | `i386-d3d9.dll`, `i386-dinput8.dll` | 32-bit Direct3D 9 rendering and DirectInput. | `d3d9`, `dlls` |
 | `i386-dsound.dll`, `i386-winmm.dll`, `i386-openal32.dll` | DirectSound, waveform and MIDI playback, timers and OpenAL voices. | `dlls`, `wow64` |
 | `ws2_32.dll`, `wsock32.dll` | Local IPv4 sockets, waits and legacy Winsock calls. An optional host adapter provides DNS, outbound TCP and UDP. | `dlls` |
+| `i386-wkscli.dll`, `i386-netutils.dll` | Local workstation details from the guest computer name and OS version, and process-heap buffers used by NetAPI. Remote workstation queries are unsupported. | `wow64` |
 | `i386-iphlpapi.dll`, `i386-ws2_32.dll`, `i386-wininet.dll` | Adapter discovery, 32-bit Winsock with the same optional host networking, and local WinINet handles. | `wow64` |
 
 ### WebAssembly, browser workers and data

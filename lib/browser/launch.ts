@@ -203,6 +203,8 @@ export async function runExecutable(
         "shfolder",
         "shlwapi",
         "iphlpapi",
+        "netutils",
+        "wkscli",
         "version",
         "wtsapi32",
         "psapi",
