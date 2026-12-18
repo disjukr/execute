@@ -192,8 +192,12 @@ loads Wine's block decoder from `d3d9-dxt.wasm` and expands the blocks before
 upload. Both paths preserve the texture dimensions and supplied mip levels.
 Compressed sRGB views and compressed render targets are unsupported.
 
-Direct3D 11 supports sampled 3D textures in R8, A8, RGBA8, BGRA8, BC1,
-BC2 and BC3 UNORM formats. Uploads accept row and slice padding. The runtime supports boxed
+Direct3D 11 supports sampled 3D textures in R8, A8, RG8, RGBA8, BGRA8,
+BC1, BC2 and BC3 UNORM formats and in R16, RG16 and RGBA16 FLOAT formats.
+Uploads accept row and slice padding. Floating-point volumes use native
+half-float WebGPU textures, so staging copies retain negative values and
+values above one. A volume is limited to 16,777,216 texels and its base
+level to 64 MiB. The runtime supports boxed
 updates and copies, staging readback, dynamic write-discard mapping and
 shader resource views over a range of mip levels. Pixel shaders can sample
 these views, load a texel by integer coordinates and query view dimensions.

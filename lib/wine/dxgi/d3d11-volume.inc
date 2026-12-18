@@ -54,7 +54,10 @@ D3D_PRIVATE_METHODS(d3d_volume,ID3D11Texture3D)
 static UINT volume_pixel_size(DXGI_FORMAT format)
 {
     if (format==DXGI_FORMAT_R8_UNORM || format==DXGI_FORMAT_A8_UNORM) return 1;
-    if (format==DXGI_FORMAT_R8G8B8A8_UNORM || format==DXGI_FORMAT_B8G8R8A8_UNORM) return 4;
+    if (format==DXGI_FORMAT_R8G8_UNORM || format==DXGI_FORMAT_R16_FLOAT) return 2;
+    if (format==DXGI_FORMAT_R8G8B8A8_UNORM || format==DXGI_FORMAT_B8G8R8A8_UNORM ||
+        format==DXGI_FORMAT_R16G16_FLOAT) return 4;
+    if (format==DXGI_FORMAT_R16G16B16A16_FLOAT) return 8;
     return 0;
 }
 static D3D11_BOX volume_extent(const D3D11_TEXTURE3D_DESC *d,UINT level)
@@ -108,7 +111,9 @@ static HRESULT WINAPI d3d_device_CreateTexture3D(ID3D11Device *iface,const D3D11
         return E_INVALIDARG;
     D3D11_TEXTURE3D_DESC d=*desc;
     const UINT largest=max(max(d.Width,d.Height),d.Depth);
-    if (largest>D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION || (UINT64)d.Width*d.Height*d.Depth>16777216)
+    const UINT64 texels=(UINT64)d.Width*d.Height*d.Depth;
+    if (largest>D3D11_REQ_TEXTURE3D_U_V_OR_W_DIMENSION || texels>16777216 ||
+        texels*volume_pixel_size(d.Format)>67108864)
         return DXGI_ERROR_UNSUPPORTED;
     const UINT full=wined3d_log2i(largest)+1;
     if (d.MipLevels>full) return E_INVALIDARG;
