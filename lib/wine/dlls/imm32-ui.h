@@ -43,7 +43,15 @@ static void set_composition_rect(HWND hwnd,const RECT *rect)
     if (hwnd) GuiRequest(hwnd,GUI_TSF_INPUT,GUEST_TSF_SET_RECT,(unsigned *)(rect ? rect : &empty));
 }
 
+/* ImmIsUIMessage only forwards composition state and IME notifications.
+ * None carry ANSI text. AMD64 USER32 exposes the Unicode dispatch path. */
+#ifdef _WIN64
+#define SendMessageA SendMessageW
+#endif
 #include "wine-imm32-ui.inc"
+#ifdef _WIN64
+#undef SendMessageA
+#endif
 
 static LRESULT CALLBACK ime_window_proc(HWND hwnd,UINT msg,WPARAM command,LPARAM param)
 {
