@@ -88,7 +88,6 @@ static HRESULT WINAPI d3d_device_CreateShaderResourceView(ID3D11Device *i,ID3D11
         if (view.Texture3D.MipLevels==UINT_MAX) view.Texture3D.MipLevels=d->MipLevels-view.Texture3D.MostDetailedMip;
         if (!view.Texture3D.MipLevels || view.Texture3D.MipLevels>d->MipLevels-view.Texture3D.MostDetailedMip)
             return E_INVALIDARG;
-        if (view.Texture3D.MostDetailedMip || view.Texture3D.MipLevels!=d->MipLevels) return DXGI_ERROR_UNSUPPORTED;
         return create_shader_view(s,resource,view,out);
     }
 #endif

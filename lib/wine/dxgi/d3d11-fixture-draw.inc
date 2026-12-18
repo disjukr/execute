@@ -321,6 +321,16 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     for (UINT j=0;j<pairs;j++) {
         UINT *entry=packet+texture_offset+4*j;
         entry[0]=j<bindings->texture_count ? bindings->textures[j] : UINT_MAX;
+        /* Slots use at most seven bits. Pack an optional volume mip range
+         * in the next two bytes, preserving ordinary and null bindings. */
+        if (textures[j]) {
+            const struct shader_view *srv=context->resources[STAGE_PS][entry[0]];
+            if (srv->desc.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE3D) {
+                const D3D11_TEX3D_SRV *range=&srv->desc.Texture3D;
+                if (range->MipLevels!=textures[j]->volume_desc.MipLevels)
+                    entry[0]|=(range->MostDetailedMip<<8)|(range->MipLevels<<16);
+            }
+        }
         entry[1]=textures[j] ? textures[j]->resource : 0;
         entry[2]=j<bindings->sampler_count ? bindings->samplers[j] : UINT_MAX;
         entry[3]=entry[2]!=UINT_MAX ? pack_sampler(context->samplers[STAGE_PS][entry[2]]) : 0;
