@@ -21,6 +21,9 @@ export interface ExecuteFileStat {
   size?: number;
   /** Number of directory entries for this file; defaults to one. */
   hardLinkCount?: number;
+  /** Optional unsigned 32-bit filesystem serial for this path. Providers
+   * that omit it get a synthetic volume identity scoped to the adapter. */
+  volumeSerialNumber?: number;
   /** Windows FILETIME values in 100 ns since 1601. Unavailable times read as zero. */
   creationTime?: bigint;
   lastAccessTime?: bigint;
@@ -50,7 +53,7 @@ export interface ExecuteFileSystem {
   /** Inspect an absolute guest Windows path. Return undefined if absent.
    * With driveType, the requested path is a drive root; omit the field when
    * its type is unknown. Reject on permission failure instead of reporting absence. */
-  stat?(path: string, fields?: { temporary?: true; driveType?: true; securityZone?: true }): ExecuteFileStat | undefined | Promise<ExecuteFileStat | undefined>;
+  stat?(path: string, fields?: { temporary?: true; driveType?: true; securityZone?: true; volumeSerialNumber?: true }): ExecuteFileStat | undefined | Promise<ExecuteFileStat | undefined>;
   /** List immediate leaf names in an absolute guest directory, without dot entries.
    * Return undefined for a missing path or a non-directory, and reject access failures. */
   listDirectory?(path: string): string[] | undefined | Promise<string[] | undefined>;

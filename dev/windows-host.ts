@@ -334,6 +334,8 @@ export function windowsHostPlugin(): Plugin {
           // Keep FILETIME's 100 ns precision across the JSON bridge.
           const fileTime = (unixNs: bigint) => ((unixNs + 11644473600000000000n) / 100n).toString();
           res.end(JSON.stringify({ kind, temporary: typeof temporary === "boolean" ? temporary : undefined,
+            // libuv uses the Windows volume serial for st_dev.
+            volumeSerialNumber: url.searchParams.get("volumeSerialNumber") === "1" ? Number(info.dev) : undefined,
             size: kind === "directory" ? 0 : Number(info.size),
             creationTime: fileTime(info.birthtimeNs), lastAccessTime: fileTime(info.atimeNs),
             lastWriteTime: fileTime(info.mtimeNs) }));

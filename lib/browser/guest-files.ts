@@ -576,7 +576,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
         }
         if (q.op === "fileHandleStat") {
           if (!(q.buffer instanceof SharedArrayBuffer) || q.buffer.byteLength!==52) return {status:INVALID_PARAMETER};
-          const info=fs.stat ? await fs.stat(path,{temporary:true}) : undefined;
+          const info=fs.stat ? await fs.stat(path,{temporary:true,volumeSerialNumber:true}) : undefined;
           const directory=info?.kind==="directory";
           if (directory!==!!file.directory) return {status:FILE_NOT_FOUND};
           const known = info?.size ?? contentSize(file.snapshot) ?? file.window?.size;
@@ -584,12 +584,14 @@ export function guestFiles(fs: ExecuteFileSystem) {
           if (!info && known === undefined && !contents) return {status:FILE_NOT_FOUND};
           const size = directory ? 0 : known ?? contentSize(contents);
           if (size===undefined || !Number.isSafeInteger(size) || size<0) return {status:INVALID_PARAMETER};
+          const serial=info?.volumeSerialNumber ?? identity.serial;
+          if (!Number.isInteger(serial) || serial<0 || serial>0xffffffff) return {status:INVALID_PARAMETER};
           const data=new DataView(q.buffer);
           const attributes=((info?.attributes ?? 0)&0x3127) | (info?.temporary ? 0x100 : 0);
           data.setUint32(0,(directory ? attributes|0x10 : attributes) || 0x80,true);
           const times=[info?.creationTime,info?.lastAccessTime,info?.lastWriteTime];
           times.forEach((time,i)=>data.setBigUint64(4+i*8,time ?? 0n,true));
-          data.setUint32(28,identity.serial,true);
+          data.setUint32(28,serial,true);
           const size64=BigInt(size);
           data.setUint32(32,Number(size64>>32n),true);
           data.setUint32(36,Number(size64&0xffffffffn),true);

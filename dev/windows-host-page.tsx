@@ -98,6 +98,7 @@ function HostTest() {
           if (wineGui && wineGuiNameFromPath(path)) return { kind: "file" };
           const query = new URLSearchParams({ path });
           if (fields?.temporary) query.set("temporary", "1");
+          if (fields?.volumeSerialNumber) query.set("volumeSerialNumber", "1");
           if (fields?.driveType) query.set("driveType", "1");
           if (fields?.securityZone) query.set("securityZone", "1");
           const response = await post("stat?" + query, undefined, scope.signal, true);
