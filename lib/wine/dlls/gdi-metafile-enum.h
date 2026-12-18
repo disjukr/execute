@@ -4,6 +4,53 @@
 #include "wine-metafile-enum.inc"
 #undef WIDTH
 #undef HEIGHT
+#include "wine-metafile-play.inc"
+
+/* Serialized DIB offsets are relative to this record, not the whole stream. */
+static BOOL emf_bitmap(const ENHMETARECORD *record,UINT base,UINT bmi,UINT bmi_size,
+                      UINT bits,UINT bits_size,UINT scans)
+{
+    if (bmi<base || bits<base || (bmi&3) || bmi>record->nSize || bits>record->nSize ||
+        bmi_size<sizeof(BITMAPINFOHEADER) || bmi_size>record->nSize-bmi || bits_size>record->nSize-bits)
+        return FALSE;
+    const BITMAPINFOHEADER *h=(const BITMAPINFOHEADER *)((const BYTE *)record+bmi);
+    if (h->biSize<sizeof(*h) || h->biSize>bmi_size || h->biWidth<1 || h->biWidth>16384 ||
+        !h->biHeight || h->biHeight < -16384 || h->biHeight>16384 || h->biPlanes!=1 ||
+        !h->biBitCount || h->biBitCount>32) return FALSE;
+    UINT extra=0;
+    if (h->biBitCount<=8) extra=(h->biClrUsed ? h->biClrUsed : (1u<<h->biBitCount));
+    if (h->biCompression==BI_BITFIELDS && h->biSize==sizeof(*h)) extra=3;
+    UINT height=h->biHeight<0 ? -h->biHeight : h->biHeight;
+    if (scans==MAXDWORD) scans=height;
+    UINT stride=((h->biWidth*h->biBitCount+31)/32)*4;
+    return extra<=(bmi_size-h->biSize)/4 && scans<=height && scans<=bits_size/stride;
+}
+
+BOOL WINAPI PlayEnhMetaFileRecord(HDC dc,HANDLETABLE *table,const ENHMETARECORD *record,UINT handles)
+{
+    if (!record || record->nSize<sizeof(EMR) || (record->nSize&3)) return FALSE;
+    switch (record->iType) {
+    case EMR_GDICOMMENT: {
+        const EMRGDICOMMENT *r=(const EMRGDICOMMENT *)record;
+        if (record->nSize<12 || r->cbData>record->nSize-12) return FALSE;
+        /* Private comments are copied when playing into another recorder. */
+        return GetObjectType(dc)!=OBJ_ENHMETADC || GdiComment(dc,r->cbData,r->Data);
+    }
+    case EMR_STRETCHDIBITS: {
+        const EMRSTRETCHDIBITS *r=(const EMRSTRETCHDIBITS *)record;
+        if (record->nSize<sizeof(*r) || !emf_bitmap(record,sizeof(*r),r->offBmiSrc,r->cbBmiSrc,
+            r->offBitsSrc,r->cbBitsSrc,MAXDWORD)) return FALSE;
+        break;
+    }
+    case EMR_SETDIBITSTODEVICE: {
+        const EMRSETDIBITSTODEVICE *r=(const EMRSETDIBITSTODEVICE *)record;
+        if (record->nSize<sizeof(*r) || !emf_bitmap(record,sizeof(*r),r->offBmiSrc,r->cbBmiSrc,
+            r->offBitsSrc,r->cbBitsSrc,r->cScans)) return FALSE;
+        break;
+    }
+    }
+    return play_emf_operation(dc,record);
+}
 
 BOOL WINAPI EnumEnhMetaFile(HDC dc,HENHMETAFILE mf,ENHMFENUMPROC callback,void *data,const RECT *dst)
 {

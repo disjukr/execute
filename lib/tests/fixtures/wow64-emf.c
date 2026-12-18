@@ -1,4 +1,48 @@
 #include <windows.h>
+#include <stddef.h>
+
+static void test_playback(void)
+{
+    static struct image {
+        ENHMETAHEADER header;
+        EMRSTRETCHDIBITS stretch;
+        BITMAPINFOHEADER info;
+        DWORD color;
+        EMREOF end;
+    } image={0};
+    image.header.iType=EMR_HEADER;
+    image.header.nSize=sizeof(image.header);
+    image.header.dSignature=ENHMETA_SIGNATURE;
+    image.header.nVersion=0x10000;
+    image.header.nBytes=sizeof(image);
+    image.header.nRecords=3;
+    image.header.nHandles=1;
+    EMRSTRETCHDIBITS *r=&image.stretch;
+    r->emr.iType=EMR_STRETCHDIBITS;
+    r->emr.nSize=offsetof(struct image,end)-offsetof(struct image,stretch);
+    r->cxSrc=r->cySrc=r->cxDest=r->cyDest=1;
+    r->offBmiSrc=sizeof(*r);
+    r->cbBmiSrc=sizeof(image.info);
+    r->offBitsSrc=r->offBmiSrc+r->cbBmiSrc;
+    r->cbBitsSrc=4;
+    r->dwRop=SRCCOPY;
+    image.info=(BITMAPINFOHEADER){sizeof(image.info),1,-1,1,32,BI_RGB};
+    image.color=0x00412008;
+    image.end.emr.iType=EMR_EOF;
+    image.end.emr.nSize=image.end.nSizeLast=sizeof(image.end);
+    HDC dc=CreateCompatibleDC(NULL);
+    HBITMAP bitmap=CreateBitmap(2,2,1,32,NULL);
+    HGDIOBJ old=SelectObject(dc,bitmap);
+    HENHMETAFILE mf=SetEnhMetaFileBits(sizeof(image),(const BYTE *)&image);
+    RECT dst={0,0,1,1};
+    if (!old || !mf || !PlayEnhMetaFile(dc,mf,&dst) || GetPixel(dc,0,0)!=RGB(0x41,0x20,0x08) ||
+        !DeleteEnhMetaFile(mf)) ExitProcess(30);
+    r->offBitsSrc=0xfffffff0;
+    if (PlayEnhMetaFileRecord(dc,NULL,(const ENHMETARECORD *)r,0)) ExitProcess(31);
+    SelectObject(dc,old);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+}
 
 struct sequence { HENHMETAFILE source; unsigned next,stop; };
 static int CALLBACK enum_emf(HDC dc,HANDLETABLE *table,const ENHMETARECORD *record,int handles,LPARAM value)
@@ -106,5 +150,6 @@ void start(void)
     mf=CloseEnhMetaFile(dc);
     if (!dc || !mf || !DeleteEnhMetaFile(mf)) ExitProcess(11);
     test_wmf();
+    test_playback();
     ExitProcess(42);
 }

@@ -388,6 +388,8 @@ EnumEnhMetaFile @401
 EnumMetaFile @402
 GetPolyFillMode @403
 SetPolyFillMode @404
+PlayEnhMetaFileRecord @405
+PlayEnhMetaFile @406
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
 GdiAlphaBlend @1523
 GdiGradientFill @1585
