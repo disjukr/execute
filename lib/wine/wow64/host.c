@@ -85,6 +85,9 @@ S(HeapDestroy) { return HeapDestroy(H(0)); }
 /* Limit new mappings to the guest's address space using the Wine VM
  * allocator. Preserve explicit addresses when committing reserved pages. */
 static ULONG_PTR user_limit;
+/* The mask used for NtAllocateVirtualMemory includes the last allocation
+ * granule. Windows excludes it from the ordinary address-space walk. */
+static ULONG_PTR maximum_address32(void) { return user_limit-0x10000; }
 #include "system-information.h"
 #ifndef STATUS_CONFLICTING_ADDRESSES
 #define STATUS_CONFLICTING_ADDRESSES ((NTSTATUS)0xc0000018)
@@ -135,13 +138,15 @@ static DWORD virtual_query32(HANDLE process,UINT *a)
 {
     MEMORY_BASIC_INFORMATION native;
     MEMORY_BASIC_INFORMATION32 *out=P(1);
-    if (a[0]>user_limit || a[2]<sizeof(*out)) {
+    if (a[0]>maximum_address32() || a[2]<sizeof(*out)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
     if (!out) { SetLastError(ERROR_NOACCESS); return 0; }
     if (!VirtualQueryEx(process,P(0),&native,sizeof(native))) return 0;
-    SIZE_T left=user_limit-(ULONG_PTR)native.BaseAddress+1;
+    /* Keep BaseAddress + RegionSize representable in a 32-bit pointer,
+     * including the last MEM_FREE region in a large-address-aware image. */
+    SIZE_T left=maximum_address32()-(ULONG_PTR)native.BaseAddress+1;
     *out=(MEMORY_BASIC_INFORMATION32){
         ptr32(native.BaseAddress),ptr32(native.AllocationBase),native.AllocationProtect,
         (DWORD)min(left,native.RegionSize),native.State,native.Protect,native.Type
@@ -1273,7 +1278,7 @@ static void system_info32(UINT *a,BOOL native) {
     else GetSystemInfo(&info);
     *out=(struct system_info32){
         PROCESSOR_ARCHITECTURE_INTEL,info.dwPageSize,ptr32(info.lpMinimumApplicationAddress),
-        (DWORD)user_limit-65536,(DWORD)info.dwActiveProcessorMask,min(info.dwNumberOfProcessors,32),
+        (DWORD)maximum_address32(),(DWORD)info.dwActiveProcessorMask,min(info.dwNumberOfProcessors,32),
         PROCESSOR_INTEL_PENTIUM,info.dwAllocationGranularity,info.wProcessorLevel,info.wProcessorRevision
     };
     if (native) {
