@@ -106,11 +106,11 @@ void map_page(uintptr_t va, unsigned rights)
 
 /* Windows and Wine expose this per-process page at a fixed guest address.
  * It is seeded from guest properties, never copied from the remote host. */
-int map_shared_user_data(unsigned processors, unsigned physical_pages)
+int map_shared_user_data(unsigned processors, unsigned physical_pages, const unsigned locales[3])
 {
     struct file_view *view;
     uintptr_t address = EXECUTE_SHARED_USER_DATA;
-    C_ASSERT(sizeof(KUSER_SHARED_DATA) <= PAGE);
+    C_ASSERT(sizeof(KUSER_SHARED_DATA) <= EXECUTE_LOCALE_OFFSET);
     C_ASSERT(offsetof(KUSER_SHARED_DATA, UserModeGlobalLogger) == 0x380);
     C_ASSERT(offsetof(KUSER_SHARED_DATA, CyclesPerYield) == 0x2d6);
     C_ASSERT(offsetof(KUSER_SHARED_DATA, NumberOfPhysicalPages) == 0x2e8);
@@ -120,6 +120,7 @@ int map_shared_user_data(unsigned processors, unsigned physical_pages)
     /* The host-side mapping initializes the backing page; guest permissions
      * stay read-only, including through NtProtectVirtualMemory's section checks. */
     KUSER_SHARED_DATA *data = vm_host(address);
+    __builtin_memcpy((BYTE *)data + EXECUTE_LOCALE_OFFSET, locales, 3 * sizeof(unsigned));
     static const WCHAR system_root[] = L"C:\\Windows";
     __builtin_memcpy(data->NtSystemRoot, system_root, sizeof(system_root));
     data->ImageNumberLow = IMAGE_FILE_MACHINE_I386;

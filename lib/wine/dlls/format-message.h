@@ -10,7 +10,7 @@ static const WCHAR *guest_find_system_message(const struct guest_system_message 
                                                DWORD language, DWORD id)
 {
     if (language && language!=LANG_USER_DEFAULT && language!=LANG_SYSTEM_DEFAULT &&
-        language!=LANGIDFROMLCID(EXECUTE_DEFAULT_LCID)) {
+        language!=LANGIDFROMLCID(EXECUTE_UI_LANGID) && language!=LANGIDFROMLCID(EXECUTE_DEFAULT_LCID)) {
         SetLastError(ERROR_RESOURCE_LANG_NOT_FOUND);
         return NULL;
     }

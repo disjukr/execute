@@ -182,7 +182,8 @@ EXPORT("bindWineWin32uPC") void bind_wine_win32u_pc(unsigned kind, uint64_t pc) 
 
 static void init_nls_files(void) {
     uint64_t address = regs.gpr[10], locale = regs.gpr[2];
-    uint32_t lcid = EXECUTE_DEFAULT_LCID;
+    uint32_t lcid;
+    guest_read(&lcid, EXECUTE_SHARED_USER_DATA + EXECUTE_LOCALE_OFFSET, sizeof(lcid));
     if (!guest_can_access(address,sizeof(locale_view),WRITE) || !guest_can_access(locale,sizeof(lcid),WRITE)) {
         regs.gpr[0] = 0xc0000005; /* STATUS_ACCESS_VIOLATION */
         return;
@@ -483,9 +484,13 @@ EXPORT("mapStartupBlock") uintptr_t map_startup_block(unsigned bytes) {
 }
 EXPORT("mapApiSetSchema") uintptr_t map_api_set_schema(unsigned bytes) { return map_startup_block(bytes); }
 EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_t cookie, uintptr_t startup,
-                          unsigned physical_pages) {
+                          unsigned physical_pages, unsigned user_lcid, unsigned system_lcid, unsigned ui_langid) {
+    unsigned locales[] = { user_lcid, system_lcid, ui_langid };
+    for (unsigned i = 0; i < 3; ++i)
+        if (locales[i] < 0x400 || locales[i] > 0xffff || !(locales[i] & 0x3ff))
+            locales[i] = EXECUTE_DEFAULT_LCID;
     process_cookie = cookie;
-    if (!map_shared_user_data(processors,physical_pages)) return 0;
+    if (!map_shared_user_data(processors,physical_pages,locales)) return 0;
     active->affinity=process_affinity=processors>=64 ? UINT64_MAX : (UINT64_C(1)<<processors)-1;
     active->ideal_processor=64;
     active->teb = EXECUTE_STARTUP_BASE;

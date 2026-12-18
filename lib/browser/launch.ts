@@ -5,6 +5,8 @@ import type { ExecuteDllSearch } from "./dll-search";
 import { prepareLaunch, type LaunchSpec } from "./launch-spec";
 import { guestFiles } from "./guest-files";
 import { guestRegistry, type ExecuteRegistry } from "./registry";
+import { launchLocale, locales, type ExecuteLocale } from "./locale";
+export type { ExecuteLocale } from "./locale";
 import type { ExecuteNetwork } from "./network";
 import { createGuestNetwork } from "./network-host.js";
 import { guestPrint } from "./guest-print.mjs";
@@ -66,14 +68,6 @@ export type SendCommand = (
     | { kind: "trayInput"; key: string; context: boolean; x: number; y: number }
     | { kind: "popupResult"; tid: number; id: number },
 ) => void;
-const locales = {
-  ko_KR: [949, "euc-kr"],
-  ja_JP: [932, "shift_jis"],
-  zh_CN: [936, "gbk"],
-  zh_TW: [950, "big5"],
-} as const;
-export type ExecuteLocale = keyof typeof locales;
-
 export interface ExecutePrinter {
   name: string;
   paperWidthTenthMm: number;
@@ -116,7 +110,7 @@ export async function runExecutable(
   {
     display,
     assetsURL = "./execute-runtime/",
-    locale = "ja_JP",
+    locale: requestedLocale,
     d3d9FrameBudgetMs,
     audioState,
     isMuted,
@@ -161,9 +155,13 @@ export async function runExecutable(
   // The file read or PE validation may fail before we join the downloads.
   // Keep the original promise so an asset error still rejects a valid launch.
   void runtime.catch(() => {});
-  const image = await readImage(fileSystem, path);
+  const [image, regionalSettings] = await Promise.all([
+    readImage(fileSystem, path),
+    launchLocale(requestedLocale, registry, signal),
+  ]);
   signal.throwIfAborted();
   if (!image) throw Error("Executable not found: " + path);
+  const {locale} = regionalSettings;
   const x86 = isI386(image);
   const libraries = x86 ? [
     "kernelbase.dll",
@@ -306,6 +304,7 @@ export async function runExecutable(
       createCompositionGpu,
       renderCompositionEffect,
       baseURL: base,
+      regionalSettings,
       codePage: locales[locale][0],
       encoding: locales[locale][1],
       audioState,

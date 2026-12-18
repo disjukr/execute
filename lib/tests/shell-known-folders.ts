@@ -211,6 +211,8 @@ try {
     assetsURL: "../assets/", display: document.querySelector<HTMLElement>("#desktop")!,
     dllSearch: mode === "clone-special" || mode === "desktop-folder"
       ? { filesystemFirst: ["combase.dll"] } : undefined,
+    // Keep the registry trace specific to shell folder and extension lookups.
+    locale: "ja_JP",
     signal: new AbortController().signal, fileSystem: files, registry:
       desktopFolder ? (mode === "desktop-folder" ? desktopFolderRegistry : undefined) :
       cloneSpecial ? (mode === "clone-special" ? cloneRegistry : undefined) :

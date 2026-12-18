@@ -317,9 +317,7 @@ static NTSTATUS guest_query_process_memory(HANDLE process,VM_COUNTERS *counters)
 
 static void guest_query_ui_language(LANGID *language)
 {
-    /* The same guest default feeds NtInitializeNlsFiles. This profile has
-     * one UI language and no separate per-user UI language store. */
-    *language = LANGIDFROMLCID(EXECUTE_DEFAULT_LCID);
+    *language = LANGIDFROMLCID(EXECUTE_UI_LANGID);
 }
 
 static BOOL local_data_range(const void *base,SIZE_T size,BOOL write);

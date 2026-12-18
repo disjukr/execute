@@ -14,6 +14,15 @@ void start(void)
     case 950: ch=0x4e2d; encoded=0xa4a4; break;
     default: ExitProcess(1);
     }
+    LCID lcid=page==932 ? 0x0411 : page==936 ? 0x0804 : page==949 ? 0x0412 : 0x0404;
+    LCID user=*arg==' ' ? 0x0411 : lcid;
+    LANGID ui=*arg==' ' ? 0x0409 : lcid;
+    if (GetUserDefaultLCID()!=user || GetSystemDefaultLCID()!=lcid ||
+        GetSystemDefaultUILanguage()!=ui || GetUserDefaultUILanguage()!=ui ||
+        GetThreadLocale()!=user) ExitProcess(5);
+    DWORD default_page=0;
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+                        (WCHAR *)&default_page, 2) || default_page!=(*arg==' ' ? 932 : page)) ExitProcess(6);
     CPINFO info;
     if (GetACP()!=page || GetOEMCP()!=page || !GetCPInfo(CP_OEMCP,&info) ||
         info.MaxCharSize!=2) ExitProcess(2);

@@ -28,12 +28,13 @@ static const NLS_LOCALE_HEADER *const locale_table = (const void *)execute_local
 static const NLS_LOCALE_LCID_INDEX *const lcids_index = (const void *)(execute_locale_table+EXECUTE_LCID_OFFSET);
 static const NLS_LOCALE_LCNAME_INDEX *const lcnames_index = (const void *)(execute_locale_table+EXECUTE_LCNAME_OFFSET);
 static const WCHAR *const locale_strings = (const void *)(execute_locale_table+EXECUTE_LOCALE_STRINGS_OFFSET);
-static const NLS_LOCALE_DATA *const user_locale = (const void *)(execute_locale_table+EXECUTE_DEFAULT_LOCALE_OFFSET);
-#define system_locale user_locale
-#define user_ui_locale user_locale
-#define user_lcid ((LCID)EXECUTE_DEFAULT_LCID)
-#define system_lcid user_lcid
-#define user_ui_lcid user_lcid
+static const NLS_LOCALE_DATA *guest_default_locale(LCID lcid);
+#define user_lcid ((LCID)EXECUTE_USER_LCID)
+#define system_lcid ((LCID)EXECUTE_SYSTEM_LCID)
+#define user_ui_lcid ((LCID)EXECUTE_UI_LANGID)
+#define user_locale guest_default_locale(user_lcid)
+#define system_locale guest_default_locale(system_lcid)
+#define user_ui_locale guest_default_locale(user_ui_lcid)
 
 static void locale_copy(void *destination,const void *source,SIZE_T count)
 {
@@ -124,6 +125,14 @@ static WCHAR *locale_format_buffer(const WCHAR *format,SIZE_T *capacity)
 }
 
 #include "wine-kernelbase-locale-functions.inc"
+
+static const NLS_LOCALE_DATA *guest_default_locale(LCID lcid)
+{
+    const NLS_LOCALE_LCID_INDEX *entry = find_lcid_entry(lcid);
+    if (entry) return get_locale_data(entry->idx);
+    return (const void *)(execute_locale_table + EXECUTE_DEFAULT_LOCALE_OFFSET);
+}
+
 #include "wine-kernelbase-geo.inc"
 static int locale_ansi_length(const char *text)
 {

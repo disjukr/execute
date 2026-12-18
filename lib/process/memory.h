@@ -30,7 +30,7 @@ enum { VM_ALLOC, VM_FREE, VM_PROTECT, VM_GUEST_ALLOC };
 uintptr_t reserve_startup(uintptr_t va, size_t bytes);
 void map_page(uintptr_t va, unsigned rights);
 void wine_vm_init(uintptr_t start);
-int map_shared_user_data(unsigned processors, unsigned physical_pages);
+int map_shared_user_data(unsigned processors, unsigned physical_pages, const unsigned locales[3]);
 uint64_t guest_physical_memory(void);
 uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *size,
                       uintptr_t zero_bits, unsigned flags, unsigned prot, unsigned *old);

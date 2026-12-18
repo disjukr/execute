@@ -195,7 +195,7 @@ static ULONG read_system_preferred_languages(USHORT *locales,BOOL include_defaul
     ULONG length=read_registry_preferred_languages(L"Control Panel\\Desktop\\MuiCached",
                                                   L"MachinePreferredUILanguages",locales);
     if (include_default) {
-        const NLS_LOCALE_LCID_INDEX *entry=find_lcid_entry(system_lcid);
+        const NLS_LOCALE_LCID_INDEX *entry=find_lcid_entry(EXECUTE_UI_LANGID);
         if (entry) append_preferred_locale(locales,&length,MAX_PREFERRED_LANGUAGES+1,entry->idx);
     }
     return length;
