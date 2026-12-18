@@ -83,24 +83,30 @@ S(HeapDestroy) { return HeapDestroy(H(0)); }
  * allocator. Preserve explicit addresses when committing reserved pages. */
 static ULONG_PTR user_limit;
 #include "system-information.h"
-S(VirtualAlloc) {
+static DWORD virtual_alloc32(HANDLE process,UINT *a)
+{
     void *base=P(0);
     SIZE_T size=a[1];
     if ((ULONG_PTR)base>user_limit || (base && size && size-1>user_limit-(ULONG_PTR)base)) {
         SetLastError(ERROR_INVALID_ADDRESS);
         return 0;
     }
-    NTSTATUS status=NtAllocateVirtualMemory(GetCurrentProcess(),&base,base ? 0 : user_limit,&size,a[2],a[3]);
+    NTSTATUS status=NtAllocateVirtualMemory(process,&base,base ? 0 : user_limit,&size,a[2],a[3]);
     if (status) {
         SetLastError(RtlNtStatusToDosError(status));
         return 0;
     }
     return ptr32(base);
 }
+S(VirtualAlloc) { return virtual_alloc32(GetCurrentProcess(),a); }
+S(VirtualAllocEx) { return virtual_alloc32(LongToHandle((LONG)a[0]),a+1); }
 S(VirtualFree) { return VirtualFree(P(0),a[1],a[2]); }
+S(VirtualFreeEx) { return VirtualFreeEx(LongToHandle((LONG)a[0]),P(1),a[2],a[3]); }
 S(VirtualProtect) { return VirtualProtect(P(0),a[1],a[2],P(3)); }
+S(VirtualProtectEx) { return VirtualProtectEx(LongToHandle((LONG)a[0]),P(1),a[2],a[3],P(4)); }
 S(FlushInstructionCache) { return FlushInstructionCache(LongToHandle((LONG)a[0]),P(1),a[2]); }
-S(VirtualQuery) {
+static DWORD virtual_query32(HANDLE process,UINT *a)
+{
     MEMORY_BASIC_INFORMATION native;
     MEMORY_BASIC_INFORMATION32 *out=P(1);
     if (a[0]>user_limit || a[2]<sizeof(*out)) {
@@ -108,7 +114,7 @@ S(VirtualQuery) {
         return 0;
     }
     if (!out) { SetLastError(ERROR_NOACCESS); return 0; }
-    if (!VirtualQuery(P(0),&native,sizeof(native))) return 0;
+    if (!VirtualQueryEx(process,P(0),&native,sizeof(native))) return 0;
     SIZE_T left=user_limit-(ULONG_PTR)native.BaseAddress+1;
     *out=(MEMORY_BASIC_INFORMATION32){
         ptr32(native.BaseAddress),ptr32(native.AllocationBase),native.AllocationProtect,
@@ -116,6 +122,8 @@ S(VirtualQuery) {
     };
     return sizeof(*out);
 }
+S(VirtualQuery) { return virtual_query32(GetCurrentProcess(),a); }
+S(VirtualQueryEx) { return virtual_query32(LongToHandle((LONG)a[0]),a+1); }
 /* FILETIME, SYSTEMTIME and LARGE_INTEGER have the same layout in both
  * guests. Keep the timing source shared with the native scheduler. */
 S(GetCurrentProcess) { return HandleToLong(GetCurrentProcess()); }

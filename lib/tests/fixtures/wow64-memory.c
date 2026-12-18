@@ -163,6 +163,16 @@ void start(void)
         !VirtualFree(p,0,MEM_RELEASE)) ExitProcess(10);
     if (VirtualAlloc(NULL,0,MEM_RESERVE,PAGE_READWRITE) || GetLastError()!=ERROR_INVALID_PARAMETER)
         ExitProcess(11);
+    HANDLE self=GetCurrentProcess();
+    p=VirtualAllocEx(self,NULL,4096,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    if (!p || (ULONG_PTR)p>=0x80000000u || ((ULONG_PTR)p&0xffff)) ExitProcess(24);
+    p[4095]=37;
+    if (!VirtualProtectEx(self,p,4096,PAGE_READONLY,&old) || old!=PAGE_READWRITE ||
+        VirtualQueryEx(self,p+4095,&query.info,sizeof(query))!=sizeof(query.info) ||
+        query.info.BaseAddress!=p || query.info.Protect!=PAGE_READONLY ||
+        query.sentinel!=0xabcdef01 || p[4095]!=37 || !VirtualFreeEx(self,p,0,MEM_RELEASE)) ExitProcess(25);
+    if (VirtualAllocEx(NULL,NULL,4096,MEM_RESERVE,PAGE_READWRITE) || GetLastError()!=ERROR_INVALID_HANDLE)
+        ExitProcess(26);
     SECURITY_ATTRIBUTES attrs={sizeof(attrs),NULL,FALSE};
     HANDLE section=CreateFileMappingW(INVALID_HANDLE_VALUE,&attrs,PAGE_READWRITE,0,8192,NULL);
     if (!section) ExitProcess(12);
