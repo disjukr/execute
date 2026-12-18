@@ -39,13 +39,15 @@ static struct shader_uniforms shader_uniforms(const UINT *p,UINT size)
                 result.range[result.count].slot=slot;
                 result.range[result.count++].bytes=rows*16;
                 result.bytes+=rows*16;
-            } else if ((op==45 || op==61 || op==69 || op==72) && len>=7) {
-                /* LD, RESINFO, SAMPLE and SAMPLE_L all place the resource
-                 * after the address or mip operand. Only samples use s#. */
-                const BOOL sampled=op==69 || op==72;
-                const UINT uv=code[j+3];
+            } else if ((op==45 || op==61 || op==69 || (op>=72 && op<=74)) && len>=7) {
+                /* LD, RESINFO and the four sample forms place t# after the
+                 * address or mip operand. AOFFIMMI precedes the destination. */
+                const BOOL sampled=op>=69;
+                const UINT extra=code[j]>>31;
+                if (extra && (op==61 || (code[j+1]&~0x1ffe00u)!=1)) break;
+                const UINT uv=code[j+3+extra];
                 const UINT size=((uv>>12)&255)==4 ? ((uv&3)==1 ? 1 : 4) : (uv>>20)&3;
-                const UINT at=4+(uv>>31)+size;
+                const UINT at=4+extra+(uv>>31)+size;
                 if (at+2>len || (code[j+at]&~0xff0u)!=0x107006) break;
                 const UINT t=code[j+at+1];
                 if (t>=D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT) break;

@@ -204,7 +204,9 @@ values above one. A volume is limited to 16,777,216 texels and its base
 level to 64 MiB. The runtime supports boxed updates and copies, staging
 readback, dynamic write-discard mapping and
 shader resource views over a range of mip levels. Pixel shaders can sample
-these views, load a texel by integer coordinates and query view dimensions.
+these views with implicit or explicit mip levels, gradients or a mip bias.
+They also support signed texel offsets on samples and integer-coordinate
+loads, and can query view dimensions.
 R8 volumes use one byte per texel. A8 uses the same storage on WebGPU devices
 with `texture-component-swizzle` and falls back to expanded RGBA elsewhere.
 Devices with `texture-compression-bc-sliced-3d` keep BC volumes compressed.

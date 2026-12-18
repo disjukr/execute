@@ -97,8 +97,28 @@ static ID3D11Texture3D *make_wide_volume(ID3D11Device *device,ID3D11DeviceContex
     return texture;
 }
 
-/* Generated SM4 tokens. VS passes through POSITION and TEXCOORD.xyz.
- * PS reads Texture3D t7 with sampler s3 at a literal LOD. */
+/* Update the DXBC and SHDR lengths when replacing the sample instruction. */
+static void draw_volume_pixels(ID3D11Device *device,ID3D11DeviceContext *ctx,
+        ID3D11Texture2D *rt,ID3D11Texture2D *stage,UINT *code,UINT n,UINT left,UINT right,UINT error)
+{
+    ID3D11PixelShader *ps;
+    D3D11_MAPPED_SUBRESOURCE mapping;
+    code[6]=n*sizeof(UINT);
+    code[38]=(n-39)*sizeof(UINT);
+    code[40]=n-39;
+    CHECK(ID3D11Device_CreatePixelShader(device,code,code[6],NULL,&ps)==S_OK);
+    ID3D11DeviceContext_PSSetShader(ctx,ps,NULL,0);
+    ID3D11PixelShader_Release(ps);
+    ID3D11DeviceContext_Draw(ctx,3,0);
+    ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)stage,(ID3D11Resource *)rt);
+    CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ,0,&mapping)==S_OK);
+    const UINT *pixels=mapping.pData;
+    if (pixels[0]!=left || pixels[1]!=right) ExitProcess(error);
+    ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+}
+
+/* VS passes through POSITION and TEXCOORD.xyz. PS reads Texture3D t7
+ * with sampler s3, or issues samplerless loads and queries. */
 static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
 {
     static const UINT vertex_code[]={
@@ -126,7 +146,6 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
         0,0x100003e,
     };
     ID3D11VertexShader *vs;
-    ID3D11PixelShader *ps;
     ID3D11InputLayout *layout;
     const D3D11_INPUT_ELEMENT_DESC elements[]={
         {"POSITION",0,DXGI_FORMAT_R32G32B32A32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
@@ -238,7 +257,6 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
         DXGI_FORMAT_BC1_UNORM_SRGB,DXGI_FORMAT_BC2_UNORM_SRGB,DXGI_FORMAT_BC3_UNORM_SRGB};
     const UINT wide=8+ARRAYSIZE(formats);
     for (UINT pass=0;pass<ARRAYSIZE(expected);pass++) {
-        D3D11_MAPPED_SUBRESOURCE mapping;
         if (pass==1) {
             const D3D11_BOX r={1,1,1,2,2,2};
             ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)texture,0,&r,&patch,4,0);
@@ -250,6 +268,7 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
             ID3D11Texture3D_Release(texture);
             texture=make_bc_volume(device,ctx,formats[pass-8]);
         } else if (pass>=6) {
+            D3D11_MAPPED_SUBRESOURCE mapping;
             ID3D11Texture3D_Release(texture);
             d.Usage=D3D11_USAGE_DYNAMIC;
             d.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
@@ -296,20 +315,50 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
         ID3D11DeviceContext_PSSetShaderResources(ctx,7,1,&view);
         ID3D11ShaderResourceView_Release(view);
         pixel_code[ARRAYSIZE(pixel_code)-2]=(pass==2 || pass==4 || pass==5) ? 0x3f800000 : 0;
-        CHECK(ID3D11Device_CreatePixelShader(device,pixel_code,sizeof(pixel_code),NULL,&ps)==S_OK);
-        ID3D11DeviceContext_PSSetShader(ctx,ps,NULL,0);
-        ID3D11PixelShader_Release(ps);
-        ID3D11DeviceContext_Draw(ctx,3,0);
-        ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)stage,(ID3D11Resource *)rt);
-        CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ,0,&mapping)==S_OK);
-        const UINT *pixels=mapping.pData;
-        if (pixels[0]!=expected[pass][0] || pixels[1]!=expected[pass][1]) ExitProcess(5000+pass);
-        ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+        draw_volume_pixels(device,ctx,rt,stage,pixel_code,ARRAYSIZE(pixel_code),
+                expected[pass][0],expected[pass][1],5000+pass);
 
+        if (pass==0) {
+            /* The implicit Z gradient spans one texel. A bias of +2 or
+             * an explicit gradient of a full slice stack selects mip 1.
+             * The signed offsets must instead move within the base mip. */
+            const struct { UINT op,offset,value,left,right; } samples[]={
+                {74,0,0x40000000,mip,mip},
+                {73,0,0x3f800000,mip,mip},
+                {73,0,0,base[4],base[11]},
+                {69,1|(15<<17),0,base[4],base[4]},
+                {72,1|(1<<17),0,base[11],base[11]},
+            };
+            for (UINT c=0;c<ARRAYSIZE(samples);c++) {
+                UINT code[80],n=0;
+                for (;n<54;n++) code[n]=pixel_code[n];
+                const UINT begin=n++,op=samples[c].op;
+                if (samples[c].offset) code[n++]=samples[c].offset;
+                for (UINT j=55;j<63;j++) code[n++]=pixel_code[j];
+                if (op==73) {
+                    code[n++]=0x4002;
+                    code[n++]=0;
+                    code[n++]=0;
+                    code[n++]=samples[c].value;
+                    code[n++]=0;
+                    code[n++]=0x4001;
+                    code[n++]=0;
+                } else if (op!=69) {
+                    code[n++]=0x4001;
+                    code[n++]=samples[c].value;
+                }
+                code[begin]=(samples[c].offset ? 0x80000000u : 0)|((n-begin)<<24)|op;
+                code[n++]=0x0100003e;
+                draw_volume_pixels(device,ctx,rt,stage,code,n,samples[c].left,samples[c].right,5300+c);
+            }
+        }
         if (pass!=0 && pass!=3) continue;
         /* LD and RESINFO use only t7. Exercise the same code with a full
          * resource, a view starting at mip one, and no bound resource. */
-        const struct { UINT op, x, y, z, level, color; } cases[]={
+        const struct { UINT op, x, y, z, level, color, offset; } cases[]={
+            {45,1,1,1,0,pass ? 0 : base[4],1|(15<<17)},
+            {45,1,1,0,0,0,1|(15<<17)},
+            {45,0,0,0,0,pass ? 0 : base[11],1|(1<<9)|(1<<13)|(1<<17)},
             {45,1,1,1,0,pass ? 0 : base[11]},
             {45,0,0,0,1,pass ? 0 : mip},
             {45,0,0,0,0,pass ? mip : 0},
@@ -330,7 +379,10 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
             UINT n=0;
             for (;n<41;n++) code[n]=pixel_code[n];
             for (;n<51;n++) code[n]=pixel_code[n+3];
-            code[n++]=cases[c].op==45 ? 0x0a00002d : 0x07000000|cases[c].op;
+            if (cases[c].offset) {
+                code[n++]=0x8b00002d;
+                code[n++]=cases[c].offset;
+            } else code[n++]=cases[c].op==45 ? 0x0a00002d : 0x07000000|cases[c].op;
             code[n++]=0x1020f2;
             code[n++]=0;
             if (cases[c].op==45) {
@@ -343,18 +395,7 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
             code[n++]=0x107e46;
             code[n++]=7;
             code[n++]=0x0100003e;
-            code[6]=n*sizeof(UINT);
-            code[38]=(n-39)*sizeof(UINT);
-            code[40]=n-39;
-            if (ID3D11Device_CreatePixelShader(device,code,code[6],NULL,&ps)!=S_OK) ExitProcess(5200+pass*10+c);
-            ID3D11DeviceContext_PSSetShader(ctx,ps,NULL,0);
-            ID3D11PixelShader_Release(ps);
-            ID3D11DeviceContext_Draw(ctx,3,0);
-            ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)stage,(ID3D11Resource *)rt);
-            CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ,0,&mapping)==S_OK);
-            pixels=mapping.pData;
-            if (pixels[0]!=cases[c].color || pixels[1]!=cases[c].color) ExitProcess(5100+pass*10+c);
-            ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+            draw_volume_pixels(device,ctx,rt,stage,code,n,cases[c].color,cases[c].color,5100+pass*20+c);
         }
     }
     ID3D11DeviceContext_ClearState(ctx);
