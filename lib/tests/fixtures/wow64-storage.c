@@ -62,6 +62,13 @@ void start(void)
     write_data(storage,11);
     if (IStorage_Commit(storage,STGC_DEFAULT)) ExitProcess(207);
     IStorage_Release(storage);
+    const DWORD shared=STGM_READ|STGM_SHARE_DENY_NONE|STGM_TRANSACTED;
+    if (open(path,NULL,shared,NULL,0,&storage)) ExitProcess(213);
+    verify(storage,11);
+    IStorage_Release(storage);
+    if (open(path,NULL,STGM_READ|STGM_PRIORITY,NULL,0,&storage)) ExitProcess(215);
+    verify(storage,11);
+    IStorage_Release(storage);
     if (is_storage(path)!=S_OK || open(path,NULL,rw|STGM_TRANSACTED,NULL,0,&storage)) ExitProcess(208);
     verify(storage,11);
     write_data(storage,13);
@@ -70,6 +77,20 @@ void start(void)
     write_data(storage,17);
     if (IStorage_Commit(storage,STGC_DEFAULT)) ExitProcess(210);
     IStorage_Release(storage);
+    if (open(path,NULL,shared,NULL,0,&storage)) ExitProcess(214);
+    verify(storage,17);
+    IStorage_Release(storage);
+    /* A lock outside the requested sectors may overlap a speculative
+     * read. It must not turn an otherwise valid file into a read fault. */
+    HANDLE other=CreateFileW(path,GENERIC_READ,3,NULL,OPEN_EXISTING,0,NULL);
+    OVERLAPPED range={.Offset=65536};
+    DWORD flags=LOCKFILE_EXCLUSIVE_LOCK|LOCKFILE_FAIL_IMMEDIATELY;
+    if (other==INVALID_HANDLE_VALUE || !LockFileEx(other,flags,0,16,0,&range)) ExitProcess(217);
+    if (open(path,NULL,STGM_READ|STGM_PRIORITY,NULL,0,&storage)) ExitProcess(216);
+    verify(storage,17);
+    IStorage_Release(storage);
+    if (!UnlockFileEx(other,0,16,0,&range)) ExitProcess(218);
+    CloseHandle(other);
     if (open(path,NULL,ro,NULL,0,&storage)) ExitProcess(211);
     verify(storage,17);
     IStorage_Release(storage);

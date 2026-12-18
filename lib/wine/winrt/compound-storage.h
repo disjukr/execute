@@ -16,6 +16,8 @@
 #include <stdint.h>
 #include <wchar.h>
 
+void storage_file_snapshot(ILockBytes *iface, BOOL begin);
+
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)
