@@ -20,6 +20,7 @@ void start(void)
     int (WINAPI *pixel)(void *,INT,INT,DWORD *)=(void *)GetProcAddress(g,"GdipBitmapGetPixel");
     int (WINAPI *dispose)(void *)=(void *)GetProcAddress(g,"GdipDisposeImage");
     int (WINAPI *size)(void *,float *,float *)=(void *)GetProcAddress(g,"GdipGetImageDimension");
+    int (WINAPI *rotate)(void *,int)=(void *)GetProcAddress(g,"GdipImageRotateFlip");
     int (WINAPI *format)(void *,GUID *)=(void *)GetProcAddress(g,"GdipGetImageRawFormat");
     int (WINAPI *iconFrom)(void *,HICON *)=(void *)GetProcAddress(g,"GdipCreateHICONFromBitmap");
     int (WINAPI *iconTo)(HICON,void **)=(void *)GetProcAddress(g,"GdipCreateBitmapFromHICON");
@@ -68,7 +69,15 @@ void start(void)
     if (h==INVALID_HANDLE_VALUE || !WriteFile(h,png,sizeof(png),&n,NULL) ||
         n!=sizeof(png) || !CloseHandle(h)) ExitProcess(158);
     if (file(path,&bitmap) || !bitmap || pixel(bitmap,1,0,&color) ||
-        color!=0x8000ff00 || dispose(bitmap)) ExitProcess(159);
+        color!=0x8000ff00) ExitProcess(159);
+    // Rotate clockwise, then mirror vertically. The caller keeps the same
+    // image pointer, including the translucent green pixel in the new row.
+    if (!rotate || rotate(NULL,1)!=2 || rotate(bitmap,1) ||
+        size(bitmap,&width,&height) || width!=1 || height!=2 ||
+        pixel(bitmap,0,0,&color) || color!=0xfff01044 ||
+        pixel(bitmap,0,1,&color) || color!=0x8000ff00 ||
+        rotate(bitmap,6) || pixel(bitmap,0,0,&color) || color!=0x8000ff00 ||
+        pixel(bitmap,0,1,&color) || color!=0xfff01044 || dispose(bitmap)) ExitProcess(169);
 
     // A positive-height packed DIB starts at the bottom. Conversion to an
     // HBITMAP and back must preserve orientation and own the returned copy.

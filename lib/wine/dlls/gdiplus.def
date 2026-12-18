@@ -88,6 +88,7 @@ GdipGetStringFormatFlags @375
 GdipGetTextContrast @382
 GdipGetTextRenderingHint @383
 GdipImageForceValidation @391
+GdipImageRotateFlip @395
 GdipIsStyleAvailable @407
 GdipLoadImageFromFile @419
 GdipLoadImageFromFileICM @420
