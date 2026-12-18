@@ -3707,7 +3707,11 @@ static int step(int allow_breakpoint_dispatch) {
     case ACTCTX_CREATE: regs.gpr[0]=actctx_create(regs.gpr[1],regs.gpr[2]); break;
     case ACTCTX_GET_ACTIVE: regs.gpr[0]=actctx_get_active(regs.gpr[1]); break;
     case ACTCTX_ACTIVATE: regs.gpr[0]=actctx_activate(regs.gpr[1],regs.gpr[2],regs.gpr[8]); break;
-    case ACTCTX_DEACTIVATE: actctx_deactivate(regs.gpr[1],regs.gpr[2]); break;
+    case ACTCTX_DEACTIVATE:
+        /* Windows treats a zero cookie as an empty scope, even if another
+         * frame is active. Only real cookies participate in Wine's lookup. */
+        if (regs.gpr[2]) actctx_deactivate(regs.gpr[1],regs.gpr[2]);
+        break;
     case ACTCTX_RELEASE: actctx_release(regs.gpr[1]); break;
     case RTL_IMAGE_HEADER: regs.gpr[0]=rtl_image_header(regs.gpr[1]); break;
     case RTL_IMAGE_DIRECTORY: regs.gpr[0]=rtl_image_directory(regs.gpr[1],(uint32_t)regs.gpr[2],(uint16_t)regs.gpr[8],regs.gpr[9]); break;

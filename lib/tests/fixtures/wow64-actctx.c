@@ -7,7 +7,10 @@ void start(void)
     HANDLE context=CreateActCtxW(&spec);
     if (context==INVALID_HANDLE_VALUE) ExitProcess(11);
     struct { ULONG_PTR cookie; DWORD sentinel; } stack={0,41};
+    SetLastError(5555);
+    if (!DeactivateActCtx(0,0) || GetLastError()!=5555) ExitProcess(20);
     if (!ActivateActCtx(context,&stack.cookie) || !stack.cookie || stack.sentinel!=41) ExitProcess(12);
+    if (!DeactivateActCtx(DEACTIVATE_ACTCTX_FLAG_FORCE_EARLY_DEACTIVATION,0)) ExitProcess(21);
     HANDLE active;
     if (!GetCurrentActCtx(&active) || active!=context) ExitProcess(13);
     ReleaseActCtx(active);

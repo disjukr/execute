@@ -133,7 +133,9 @@ void start(void)
     RtlReleaseActivationContext(active);
     RtlDeactivateActivationContextUnsafeFast(&outer);
     if (RtlGetActiveActivationContext(&active) || active) ExitProcess(33);
+    RtlDeactivateActivationContext(0, 0);
     if (RtlActivateActivationContext(0, context, &cookie) || !cookie) ExitProcess(5);
+    RtlDeactivateActivationContext(1, 0);
     RtlReleaseActivationContext(context);
     if (RtlGetActiveActivationContext(&active) || active != context) ExitProcess(6);
     RtlReleaseActivationContext(active);
