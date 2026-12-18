@@ -636,6 +636,8 @@ S(GetExitCodeThread) { return GetExitCodeThread(LongToHandle(a[0]),P(1)); }
 S(SuspendThread) { return SuspendThread(LongToHandle(a[0])); }
 S(ResumeThread) { return ResumeThread(LongToHandle(a[0])); }
 S(GetComputerNameW) { return GetComputerNameW(P(0),P(1)); }
+S(GetComputerNameExW) { return GetComputerNameExW(a[0],P(1),P(2)); }
+S(GetComputerNameExA) { return GetComputerNameExA(a[0],P(1),P(2)); }
 S(GetThreadPriority) { return GetThreadPriority(LongToHandle(a[0])); }
 S(SetThreadPriority) { return SetThreadPriority(LongToHandle(a[0]),a[1]); }
 S(GetPriorityClass) { return GetPriorityClass(LongToHandle(a[0])); }

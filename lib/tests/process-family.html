@@ -133,7 +133,7 @@ try {
       ['user32.dll','kernelbase.dll','gdi32.dll'];
     if (wowImports) extra.push('i386-version.dll');
     if (name==='wow64-process.exe') extra.push('i386-shell32.dll','i386-advapi32.dll','shell32.dll');
-    if (name==='wow64-network.exe') extra.push('i386-ws2_32.dll','i386-msvcrt.dll','i386-iphlpapi.dll');
+    if (name==='wow64-network.exe') extra.push('i386-ws2_32.dll','i386-msvcrt.dll','i386-iphlpapi.dll','i386-advapi32.dll');
     if (name.startsWith('winsock-')) extra.push('ws2_32.dll','wsock32.dll','ucrtbase.dll');
     if (name==='wow64-modal.exe') extra.push('i386-shell32.dll','i386-wtsapi32.dll','wtsapi32.dll','i386-ole32.dll','i386-uxtheme.dll','i386-imm32.dll','i386-dwmapi.dll','i386-wintrust.dll','i386-msvcrt.dll',
       'i386-rpcrt4.dll','i386-advapi32.dll','i386-comctl32.dll','combase.dll','rpcrt4.dll');
@@ -145,7 +145,7 @@ try {
       extra.push('i386-winmm.dll');
       files[directory+'sound.bin']=Uint8Array.from({length:25000},(_,i)=>i%251);
     }
-    if (name==='wow64-offline.exe') extra.push('i386-iphlpapi.dll','i386-ws2_32.dll','i386-msvcrt.dll','i386-wininet.dll','i386-shlwapi.dll','shlwapi.dll','version.dll');
+    if (name==='wow64-offline.exe') extra.push('i386-iphlpapi.dll','i386-advapi32.dll','i386-ws2_32.dll','i386-msvcrt.dll','i386-wininet.dll','i386-shlwapi.dll','shlwapi.dll','version.dll');
     await Promise.all(extra.map(async name=>{
       files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
     }));

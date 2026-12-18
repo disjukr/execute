@@ -10,6 +10,8 @@
 #include "../../process/process-services.h"
 
 unsigned GuiRequest(HWND, unsigned, unsigned, unsigned *);
+NTSTATUS WINAPI RtlIpv4StringToAddressW(const WCHAR *, BOOLEAN, const WCHAR **, IN_ADDR *);
+WCHAR *WINAPI RtlIpv4AddressToStringW(const IN_ADDR *, WCHAR *);
 
 #define ADAPTER_BUFFER_SIZE (256 * 1024)
 
@@ -26,6 +28,64 @@ struct address { char ip[16], mask[16]; };
 
 _Static_assert(sizeof(struct adapter) == 844, "adapter transport layout");
 _Static_assert(sizeof(IP_ADAPTER_INFO) == 640, "PE32 adapter layout");
+_Static_assert(sizeof(FIXED_INFO) == 584, "PE32 fixed info layout");
+
+/* Use only guest-visible configuration. A socket resolver need not reveal
+ * host DNS servers, and a DHCP server is not necessarily a DNS server. */
+struct network_settings
+{
+    DWORD routing;
+    IN_ADDR servers[64];
+};
+
+static DWORD read_settings(struct network_settings *settings)
+{
+    static const WCHAR key[] = L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters";
+    DWORD bytes = sizeof(DWORD), count = 0;
+    WCHAR buf[1025], *p = buf;
+    const WCHAR *end;
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"IPEnableRouter", RRF_RT_REG_DWORD,
+                     NULL, &settings->routing, &bytes)) settings->routing = 0;
+    settings->routing = !!settings->routing;
+    bytes = sizeof(buf) - sizeof(WCHAR);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"NameServer", RRF_RT_REG_SZ, NULL, buf, &bytes) || !buf[0])
+    {
+        bytes = sizeof(buf) - sizeof(WCHAR);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"DhcpNameServer", RRF_RT_REG_SZ, NULL, buf, &bytes))
+            return 0;
+    }
+    buf[bytes / sizeof(WCHAR)] = 0;
+    while (*p && count < _countof(settings->servers))
+    {
+        WCHAR *start;
+        while (*p == ' ' || *p == ',' || *p == ';' || *p == '\t') p++;
+        start = p;
+        while (*p && *p != ' ' && *p != ',' && *p != ';' && *p != '\t') p++;
+        if (*p) *p++ = 0;
+        if (*start && !RtlIpv4StringToAddressW(start, TRUE, &end, &settings->servers[count]) && !*end) count++;
+    }
+    return count;
+}
+
+static void copy_servers(FIXED_INFO *info, const struct network_settings *settings, DWORD count)
+{
+    IP_ADDR_STRING *item = &info->DnsServerList, *extra = (IP_ADDR_STRING *)(info + 1);
+    for (DWORD i = 0; i < count; i++)
+    {
+        WCHAR text[16];
+        RtlIpv4AddressToStringW(&settings->servers[i], text);
+        for (unsigned j = 0; j < _countof(text) && text[j]; j++)
+            item->IpAddress.String[j] = (char)text[j];
+        if (i + 1 != count)
+        {
+            item->Next = extra++;
+            item = item->Next;
+        }
+    }
+}
+
+#define TRACE(...) ((void)0)
+#include "wine-network-params.inc"
 
 static void copy_text(char *dest, DWORD size, const WCHAR *src, DWORD capacity)
 {

@@ -1,4 +1,31 @@
+#include <winsock2.h>
 #include <windows.h>
+#include <iphlpapi.h>
+
+static void check_network_params(void)
+{
+    struct { FIXED_INFO info; IP_ADDR_STRING next; DWORD guard; } buffer;
+    ULONG length=0;
+    if (GetNetworkParams(NULL,NULL)!=ERROR_INVALID_PARAMETER ||
+        GetNetworkParams(NULL,&length)!=ERROR_BUFFER_OVERFLOW ||
+        length!=sizeof(FIXED_INFO)+sizeof(IP_ADDR_STRING)) ExitProcess(9);
+    buffer.guard=0xfeedface;
+    buffer.info.HostName[0]='?';
+    length--;
+    if (GetNetworkParams(&buffer.info,&length)!=ERROR_BUFFER_OVERFLOW || buffer.info.HostName[0]!='?' ||
+        length!=sizeof(FIXED_INFO)+sizeof(IP_ADDR_STRING)) ExitProcess(10);
+    if (GetNetworkParams(&buffer.info,&length) || buffer.guard!=0xfeedface ||
+        buffer.info.CurrentDnsServer!=&buffer.info.DnsServerList ||
+        buffer.info.DnsServerList.Next!=&buffer.next || buffer.next.Next ||
+        lstrcmpA(buffer.info.DnsServerList.IpAddress.String,"192.0.2.5") ||
+        lstrcmpA(buffer.next.IpAddress.String,"198.51.100.1") ||
+        buffer.info.NodeType!=HYBRID_NODETYPE || !buffer.info.EnableRouting ||
+        lstrcmpA(buffer.info.ScopeId,"fixture")) ExitProcess(11);
+    char name[132];
+    DWORD size=sizeof(name);
+    if (!GetComputerNameExA(ComputerNameDnsHostname,name,&size) ||
+        !size || lstrcmpA(name,buffer.info.HostName)) ExitProcess(12);
+}
 
 void start(void)
 {
@@ -20,5 +47,6 @@ void start(void)
     bytes=sizeof(name);
     if (RegQueryValueW(key,L"Child",name,&bytes) || bytes!=8 || lstrcmpW(name,L"abc")) ExitProcess(7);
     if (RegCloseKey(key)) ExitProcess(8);
+    check_network_params();
     ExitProcess(42);
 }

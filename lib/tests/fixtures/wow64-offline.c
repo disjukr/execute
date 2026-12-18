@@ -19,6 +19,11 @@ void start(void)
     ULONG size=42;
     if (GetAdaptersInfo(NULL,NULL)!=ERROR_INVALID_PARAMETER ||
         GetAdaptersInfo(NULL,&size)!=ERROR_NO_DATA || size!=42) ExitProcess(1);
+    FIXED_INFO info;
+    if (GetNetworkParams(NULL,&size)!=ERROR_BUFFER_OVERFLOW || size!=sizeof(info) ||
+        GetNetworkParams(&info,&size) || info.CurrentDnsServer!=&info.DnsServerList ||
+        info.DnsServerList.Next || info.DnsServerList.IpAddress.String[0] ||
+        info.EnableRouting || !info.HostName[0]) ExitProcess(30);
     check_winsock();
     const WCHAR *path=L"C:\\Test\\game.exe";
     if (PathFindExtensionW(path)!=path+12) ExitProcess(6);
