@@ -31,6 +31,12 @@ void start(void)
     const WCHAR *path=L"C:\\Test\\game.exe";
     if (PathFindExtensionW(path)!=path+12) ExitProcess(6);
     if (PathFindFileNameW(path)!=path+8) ExitProcess(8);
+    if (!PathMatchSpecW(L"자료.HWP",L"*.txt;  ??.hwp") ||
+        PathMatchSpecW(L"자료.HWP",L"?.hwp") ||
+        PathMatchSpecExW(L"readme",L"*.*",0)!=S_OK ||
+        PathMatchSpecExW(L"readme",L"*.log",0)!=S_FALSE ||
+        !PathMatchSpecA("report.TXT","*.doc;*.txt") ||
+        PathMatchSpecExA("demo","*.bin",0)!=S_FALSE) ExitProcess(101);
     WCHAR url[MAX_PATH],file[MAX_PATH];
     DWORD length=MAX_PATH;
     if (PathIsURLW(path) || UrlCreateFromPathW(path,url,&length,0)!=S_OK ||

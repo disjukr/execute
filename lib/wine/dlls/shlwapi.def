@@ -139,3 +139,7 @@ UrlIsOpaqueW @1061
 PathIsUNCServerShareW @1062
 PathCanonicalizeW @1063
 UrlGetPartW @1064
+PathMatchSpecW=kernelbase.PathMatchSpecW @1065
+PathMatchSpecExW=kernelbase.PathMatchSpecExW @1066
+PathMatchSpecA=kernelbase.PathMatchSpecA @1067
+PathMatchSpecExA=kernelbase.PathMatchSpecExA @1068
