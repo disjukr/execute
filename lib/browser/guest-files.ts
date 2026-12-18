@@ -67,6 +67,7 @@ interface ReadBlock {
   start: number;
   end: number;
   bytes: Promise<Uint8Array | undefined>;
+  next?: ReadBlock;
 }
 
 interface ReadWindow {
@@ -170,8 +171,8 @@ export function guestFiles(fs: ExecuteFileSystem) {
   const exited = new Set<number>();
   let disposed = false;
   let next = 0x40000001;
-  // One bounded read-ahead slot per launch. Only lend bytes on the existing
-  // immutable, unlocked path. Direct reads, seeks and other files still work
+  // One active stream per launch. Keep its current block and at most one
+  // outstanding read on the immutable, unlocked path. Other reads still work
   // if a speculative request fails, is short, or finishes after close.
   let stream: ReadBlock | undefined;
   let fetching = false;
@@ -199,7 +200,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
     }
     if (end <= block.end) return first.slice(start - block.start, end - block.start);
     // A request spans at most two blocks. Retain only the one with unread data.
-    const next = stream = prepareBlock(block.file, block.end);
+    const next = stream = block.next ?? prepareBlock(block.file, block.end);
     const second = await next.bytes;
     if (stream !== next) return;
     if (!second) {
@@ -733,7 +734,13 @@ export function guestFiles(fs: ExecuteFileSystem) {
             const consecutive = file.lastEnd === start;
             file.sequentialBytes = chunk.length + (consecutive ? file.sequentialBytes ?? 0 : 0);
             file.lastEnd = start + chunk.length;
-            if (stream?.file === file && file.lastEnd === stream.end) stream = undefined;
+            if (stream?.file === file && file.lastEnd === stream.end) stream = stream.next;
+            else if (prefetched && stream?.file === file && !stream.next && !fetching &&
+                     stream.end < file.window!.size) {
+              // The guest has started consuming this block. Overlap work on
+              // its remaining bytes with the next read, without chasing EOF.
+              stream.next = prepareBlock(file, stream.end);
+            }
             // Wait for at least two consecutive reads totalling 512 KiB.
             // A seek or close can discard a block while it is still in flight.
             if (consecutive && file.sequentialBytes >= MAX_READ_WINDOW / 2 &&
