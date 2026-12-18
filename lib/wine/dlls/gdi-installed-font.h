@@ -55,6 +55,28 @@ static BOOL installed_font_path(const LOGFONTW *request,UINT length,WCHAR path[M
     return !*name && private_font_path_length(path,FR_PRIVATE,NULL);
 }
 
+/* If enumeration has already discovered the files, resolve its names
+ * without a registry round trip. A simple font selection must not cause
+ * an initial directory scan on its own. */
+static const struct installed_face *catalog_match(const LOGFONTW *request)
+{
+    const struct installed_face *match=NULL;
+    LONG weight=request->lfWeight ? request->lfWeight : FW_NORMAL;
+    UINT best=MAXDWORD;
+    for (UINT i=0;i<installed_count;i++) {
+        const struct installed_face *face=installed_faces+i;
+        const ENUMLOGFONTEXW *row=&face->rows[!(face->charsets&1)].log;
+        const LOGFONTW *lf=&row->elfLogFont;
+        if (!enum_name_equal(lf->lfFaceName,request->lfFaceName) &&
+            !enum_name_equal(row->elfFullName,request->lfFaceName)) continue;
+        UINT score=weight<lf->lfWeight ? (UINT)lf->lfWeight-(UINT)weight : (UINT)weight-(UINT)lf->lfWeight;
+        if (!!lf->lfItalic!=!!request->lfItalic && score<=MAXDWORD-1000) score+=1000;
+        if (score<best) { best=score; match=face; }
+        if (!score) break;
+    }
+    return match;
+}
+
 /* Access is serialized by gdi_lock. Keep successful faces outside the
  * removable private-registration list. Cache absent styles as well so a
  * missing font does not issue registry and file RPCs on every SelectObject. */
@@ -64,12 +86,13 @@ static struct registered_font_resource *installed_face(const LOGFONTW *request,U
         WCHAR family[LF_FACESIZE];
         UINT length;
         LONG weight;
-        BOOL italic;
+        BOOL italic,enumerated;
         struct registered_font_resource *font;
     } cache[64];
     static UINT count,next;
+    BOOL enumerated=InterlockedCompareExchange(&installed_ready,0,0)!=0;
     for (UINT i=0;i<count;++i)
-        if (cache[i].weight==request->lfWeight && cache[i].italic==!!request->lfItalic &&
+        if ((cache[i].font || cache[i].enumerated==enumerated) && cache[i].weight==request->lfWeight && cache[i].italic==!!request->lfItalic &&
             !RtlCompareUnicodeStrings(request->lfFaceName,length,cache[i].family,cache[i].length,TRUE))
             return cache[i].font;
     UINT i=next;
@@ -78,13 +101,15 @@ static struct registered_font_resource *installed_face(const LOGFONTW *request,U
     else release_gdi_face(cache[i].font);
     cache[i].font=NULL;
     cache[i].length=length;
+    cache[i].enumerated=enumerated;
     cache[i].weight=request->lfWeight;
     cache[i].italic=!!request->lfItalic;
     region_memcpy(cache[i].family,request->lfFaceName,length*sizeof(WCHAR));
     WCHAR path[MAX_PATH];
     DWORD saved=GetLastError();
-    if (installed_font_path(request,length,path))
-        cache[i].font=read_file_face(path);
+    const struct installed_face *match=enumerated ? catalog_match(request) : NULL;
+    if (match) cache[i].font=read_file_face_at(match->path,match->offset);
+    else if (installed_font_path(request,length,path)) cache[i].font=read_file_face_at(path,0);
     RtlSetLastWin32Error(saved);
     return cache[i].font;
 }

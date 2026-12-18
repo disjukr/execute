@@ -1,7 +1,7 @@
 /* Font callback records use the pinned Wine win32u/font.c
  * get_face_enum_data convention: TrueType design metrics scaled to 32 ppem.
- * Compact GDI enumerates only its explicitly registered, enumerable files;
- * the subset has actual ANSI/Hangul charsets, not host discovery or fallback. */
+ * Use the font's actual ANSI/Hangul character sets for both private and
+ * installed faces. */
 struct font_enum_row {
     ENUMLOGFONTEXW log;
     NEWTEXTMETRICEXW metric;
@@ -16,7 +16,9 @@ static UINT enum_name_length(const WCHAR *name)
 
 static BOOL enum_name_equal(const WCHAR *left,const WCHAR *right)
 {
-    return !RtlCompareUnicodeStrings(left,enum_name_length(left),right,enum_name_length(right),TRUE);
+    while (*left && *left==*right) { left++; right++; }
+    if (*left<128 && *right<128 && (*left|32)!=(*right|32)) return FALSE;
+    return *left==*right || !RtlCompareUnicodeStrings(left,enum_name_length(left),right,enum_name_length(right),TRUE);
 }
 
 static BOOL font_enum_record(const struct gdi_face_design *face,BYTE charset,struct font_enum_row *row)
@@ -76,6 +78,30 @@ static BOOL duplicate_font_row(const struct font_enum_row *rows,SIZE_T count,
     return FALSE;
 }
 
+#include "gdi-font-catalog.h"
+
+struct font_rows {
+    struct font_enum_row *data;
+    SIZE_T count,capacity;
+};
+
+static BOOL append_font_row(struct font_rows *list,const struct font_enum_row *row,const WCHAR *name)
+{
+    if ((name && !enum_name_equal(name,row->log.elfLogFont.lfFaceName) &&
+                 !enum_name_equal(name,row->log.elfFullName)) ||
+        duplicate_font_row(list->data,list->count,row,name!=NULL)) return TRUE;
+    if (list->count==list->capacity) {
+        if (list->capacity>~(SIZE_T)0/(2*sizeof(*row))) return FALSE;
+        list->capacity=list->capacity ? list->capacity*2 : 8;
+        SIZE_T bytes=list->capacity*sizeof(*row);
+        void *data=list->data ? HeapReAlloc(GetProcessHeap(),0,list->data,bytes) : malloc(bytes);
+        if (!data) return FALSE;
+        list->data=data;
+    }
+    region_memcpy(list->data+list->count++,row,sizeof(*row));
+    return TRUE;
+}
+
 INT WINAPI EnumFontFamiliesExW(HDC hdc,LOGFONTW *filter,FONTENUMPROCW callback,LPARAM arg,DWORD flags)
 {
     if (!callback || flags || (filter && face_name_length(filter->lfFaceName)==LF_FACESIZE)) {
@@ -90,8 +116,8 @@ INT WINAPI EnumFontFamiliesExW(HDC hdc,LOGFONTW *filter,FONTENUMPROCW callback,L
 
     BYTE requested=filter ? filter->lfCharSet : DEFAULT_CHARSET;
     const WCHAR *name=filter && filter->lfFaceName[0] ? filter->lfFaceName : NULL;
-    struct font_enum_row *rows=NULL;
-    SIZE_T count=0,capacity=0;
+    struct font_rows rows={0};
+    ensure_installed_faces();
     INT result=1;
     pthread_mutex_lock(&gdi_lock);
     for (const struct registered_font_resource *font=registered_fonts;font;font=font->next) {
@@ -101,29 +127,28 @@ INT WINAPI EnumFontFamiliesExW(HDC hdc,LOGFONTW *filter,FONTENUMPROCW callback,L
             if (!(font->face.charsets&(1u<<i)) || (requested!=DEFAULT_CHARSET && requested!=charset)) continue;
             struct font_enum_row row;
             gdi_memset(&row,0,sizeof(row));
-            if (!font_enum_record(&font->face,charset,&row) ||
-                (name && !enum_name_equal(name,row.log.elfLogFont.lfFaceName) &&
-                         !enum_name_equal(name,row.log.elfFullName)) ||
-                duplicate_font_row(rows,count,&row,name!=NULL)) continue;
-            if (count==capacity) {
-                if (capacity>~(SIZE_T)0/(2*sizeof(*rows))) {result=0;goto snapshot_done;}
-                capacity=capacity ? capacity*2 : 8;
-                void *allocation=rows ? HeapReAlloc(GetProcessHeap(),0,rows,capacity*sizeof(*rows)) :
-                                        malloc(capacity*sizeof(*rows));
-                if (!allocation) {result=0;goto snapshot_done;}
-                rows=allocation;
+            if (font_enum_record(&font->face,charset,&row) && !append_font_row(&rows,&row,name)) {
+                result=0;
+                goto snapshot_done;
             }
-            region_memcpy(rows+count++,&row,sizeof(row));
         }
     }
 snapshot_done:
     pthread_mutex_unlock(&gdi_lock);
+    for (UINT j=0;result && j<installed_count;j++) {
+        const struct installed_face *face=installed_faces+j;
+        for (UINT i=0;i<2;i++) {
+            BYTE charset=i ? HANGEUL_CHARSET : ANSI_CHARSET;
+            if (!(face->charsets&(1u<<i)) || (requested!=DEFAULT_CHARSET && requested!=charset)) continue;
+            if (!append_font_row(&rows,&face->rows[i],name)) { result=0; break; }
+        }
+    }
     /* User callback may remove or add fonts. No DC, cache or pointers to
      * mutable registration records are kept live across a callback. */
-    for (SIZE_T i=0;result && i<count;i++)
-        result=callback(&rows[i].log.elfLogFont,(const TEXTMETRICW *)&rows[i].metric,
+    for (SIZE_T i=0;result && i<rows.count;i++)
+        result=callback(&rows.data[i].log.elfLogFont,(const TEXTMETRICW *)&rows.data[i].metric,
                         TRUETYPE_FONTTYPE,arg);
-    if (rows) free(rows);
+    if (rows.data) free(rows.data);
     return result;
 }
 

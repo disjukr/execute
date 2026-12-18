@@ -385,44 +385,96 @@ static UINT private_font_path_length(const WCHAR *path,DWORD flags,const void *r
     return 0;
 }
 
-static struct registered_font_resource *read_file_face(const WCHAR *path)
+static BOOL font_read_bytes(HANDLE file,BYTE *buffer,DWORD length)
+{
+    while (length) {
+        /* Keep large reads on the provider's inline path, with one allocation
+         * for the face even when the file spans many transfer blocks. */
+        DWORD chunk=length>8*1024*1024 ? 8*1024*1024 : length,done=0;
+        if (!ReadFile(file,buffer,chunk,&done,NULL) || !done || done>chunk) return FALSE;
+        length-=done;
+        buffer+=done;
+    }
+    return TRUE;
+}
+
+static BOOL font_read_at(HANDLE file,DWORD offset,BYTE *buffer,DWORD length)
+{
+    LARGE_INTEGER pos={.QuadPart=offset};
+    return SetFilePointerEx(file,pos,NULL,FILE_BEGIN) && font_read_bytes(file,buffer,length);
+}
+
+static void font_put_u32(BYTE *p,DWORD v)
+{
+    p[0]=v>>24; p[1]=v>>16; p[2]=v>>8; p[3]=v;
+}
+
+/* Table offsets in a collection are file-relative. Build a standalone
+ * face for the existing SFNT parser and GetFontData without copying the
+ * other fonts or keeping the collection open. */
+static struct registered_font_resource *read_collection_face(HANDLE file,DWORD size,DWORD offset)
+{
+    BYTE directory[12+16*128],header[12];
+    if (!font_read_bytes(file,header,sizeof(header)) ||
+        sfnt_u32(header)!=sfnt_u32((const BYTE *)"ttcf") ||
+        offset>size || size-offset<12 || !font_read_at(file,offset,directory,12) ||
+        sfnt_u32(directory)!=0x10000) return NULL;
+    UINT count=sfnt_u16(directory+4);
+    DWORD length=12+count*16;
+    if (!count || length>sizeof(directory) || length>size-offset ||
+        !font_read_bytes(file,directory+12,length-12)) return NULL;
+    for (UINT i=0;i<count;i++) {
+        const BYTE *row=directory+12+16*i;
+        DWORD at=sfnt_u32(row+8),n=sfnt_u32(row+12);
+        if (at>size || n>size-at || n>size-length || length+n>MAXDWORD-3) return NULL;
+        length=(length+n+3)&~3u;
+        if (length>size && i+1<count) return NULL;
+    }
+    struct registered_font_resource *font=malloc(sizeof(*font)+(SIZE_T)length);
+    if (!font) return NULL;
+    DWORD at=12+count*16;
+    region_memcpy(font->bytes,directory,at);
+    BYTE *adjustment=NULL;
+    for (UINT i=0;i<count;i++) {
+        BYTE *row=font->bytes+12+16*i;
+        DWORD n=sfnt_u32(row+12);
+        if (!font_read_at(file,sfnt_u32(row+8),font->bytes+at,n)) {
+            free(font);
+            return NULL;
+        }
+        if (sfnt_u32(row)==sfnt_u32((const BYTE *)"head") && n>=12) adjustment=font->bytes+at+8;
+        font_put_u32(row+8,at);
+        at+=n;
+        while (at%4) font->bytes[at++]=0;
+    }
+    if (adjustment) {
+        DWORD check=0xb1b0afba;
+        font_put_u32(adjustment,0);
+        for (DWORD i=0;i<length;i+=4) check-=sfnt_u32(font->bytes+i);
+        font_put_u32(adjustment,check);
+    }
+    font->byte_size=length;
+    return font;
+}
+
+static struct registered_font_resource *read_file_face_at(const WCHAR *path,DWORD offset)
 {
     HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
     if (file==INVALID_HANDLE_VALUE) return NULL;
-
-    /* Regular guest files are opened read-only. Read through the existing
-     * guest file provider; sfnt offsets and file length are DWORDs. */
-    DWORD size=0,capacity=0;
     struct registered_font_resource *font=NULL;
-    BOOL eof=FALSE;
-    for (;;) {
-        if (size==capacity) {
-            if (capacity==MAXDWORD) {
-                BYTE excess;
-                DWORD read=0;
-                eof=ReadFile(file,&excess,1,&read,NULL) && !read;
-                break;
-            }
-            capacity=!capacity ? 4096 : capacity>MAXDWORD/2 ? MAXDWORD : 2*capacity;
-            SIZE_T allocation=sizeof(*font)+(SIZE_T)capacity;
-            void *new_font=font ? HeapReAlloc(GetProcessHeap(),0,font,allocation) : malloc(allocation);
-            if (!new_font) break;
-            font=new_font;
-        }
-        DWORD read=0,requested=capacity-size;
-        if (!ReadFile(file,font->bytes+size,requested,&read,NULL) || read>requested) break;
-        if (!read) { eof=TRUE; break; }
-        size+=read;
+    LARGE_INTEGER size;
+    if (GetFileSizeEx(file,&size) && !size.HighPart && size.LowPart>=12) {
+        if (offset) font=read_collection_face(file,size.LowPart,offset);
+        else if ((font=malloc(sizeof(*font)+(SIZE_T)size.LowPart)))
+            font->byte_size=font_read_bytes(file,font->bytes,size.LowPart) ? size.LowPart : 0;
     }
-    BOOL closed=CloseHandle(file);
-    if (!closed || !eof || !font || !read_font_design(font,size)) {
+    if (!CloseHandle(file) || !font || !font->byte_size || !read_font_design(font,font->byte_size)) {
         if (font) free(font);
         return NULL;
     }
     font->path=NULL;
     font->path_length=0;
     font->flags=0;
-    font->byte_size=size;
     font->token=NULL;
     font->references=1;
     return font;
@@ -432,7 +484,7 @@ INT WINAPI AddFontResourceExW(const WCHAR *path,DWORD flags,void *reserved)
 {
     UINT path_length=private_font_path_length(path,flags,reserved);
     if (!path_length) return 0;
-    struct registered_font_resource *font=read_file_face(path);
+    struct registered_font_resource *font=read_file_face_at(path,0);
     if (!font) return 0;
     font->path=malloc((SIZE_T)(path_length+1)*sizeof(*path));
     if (!font->path) { free(font); return 0; }

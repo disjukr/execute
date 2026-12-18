@@ -178,50 +178,16 @@ static UINT sfnt_glyph_index(const struct gdi_face_design *face,DWORD scalar)
 /* Only plain single-face TrueType outline metrics, not variable,
  * bitmap strike, CFF, collections or symbol fonts. A malformed required
  * table fails the load before publication. No glyph claims are inferred. */
-static BOOL sfnt_read_face(struct sfnt_view font,struct gdi_face_design *face)
+/* Enumeration needs design metrics and names, not the glyph data. */
+static BOOL sfnt_read_design(struct gdi_face_design *face,struct sfnt_view head,struct sfnt_view hhea,
+                             struct sfnt_view os2,struct sfnt_view post,struct sfnt_view names)
 {
-    if (font.size<12 || sfnt_u32(font.bytes)!=0x00010000) return FALSE;
-    UINT count=sfnt_u16(font.bytes+4);
-    if (!count || count>(font.size-12)/16) return FALSE;
-    /* Validate every record's extent, even records this provider ignores. */
-    for (UINT i=0;i<count;i++) {
-        const BYTE *row=font.bytes+12+16*i;
-        DWORD offset=sfnt_u32(row+8),length=sfnt_u32(row+12);
-        if (offset<12+16*count || offset>font.size || length>font.size-offset) return FALSE;
-        DWORD tag=sfnt_u32(row);
-        if (tag==SFNT_TAG('f','v','a','r') ||
-            tag==SFNT_TAG('E','B','L','C') || tag==SFNT_TAG('C','B','L','C') ||
-            tag==SFNT_TAG('s','b','i','x')) return FALSE;
-    }
-#define TABLE(a,b,c,d) sfnt_table(font,count,SFNT_TAG(a,b,c,d))
-    struct sfnt_view head=TABLE('h','e','a','d'),hhea=TABLE('h','h','e','a'),
-                     os2=TABLE('O','S','/','2'),post=TABLE('p','o','s','t'),
-                     cmap=TABLE('c','m','a','p'),glyf=TABLE('g','l','y','f'),
-                     maxp=TABLE('m','a','x','p'),loca=TABLE('l','o','c','a'),
-                     hmtx=TABLE('h','m','t','x'),names=TABLE('n','a','m','e');
     if (head.size<54 || hhea.size<36 || os2.size<86 || post.size<32 ||
-        cmap.size<4 || !glyf.size || maxp.size<6 ||
         sfnt_u32(head.bytes+12)!=0x5f0f3cf5 || !sfnt_u16(os2.bytes) ||
         sfnt_u16(os2.bytes)==0xffff || !sfnt_name(names,1,16,face->family,LF_FACESIZE))
         return FALSE;
-    face->vdmx=TABLE('V','D','M','X');
-#undef TABLE
-    UINT glyphs=sfnt_u16(maxp.bytes+4),horizontal=sfnt_u16(hhea.bytes+34);
-    INT location_format=sfnt_i16(head.bytes+50);
-    if (!glyphs || !horizontal || horizontal>glyphs ||
-        (location_format!=0 && location_format!=1) ||
-        loca.size<(glyphs+1)*(location_format ? 4u : 2u) ||
-        hmtx.size<4*horizontal+2*(glyphs-horizontal) ||
-        !sfnt_select_cmap(cmap,glyphs,&face->char_map)) return FALSE;
-    face->glyph_count=glyphs;
-    face->full_metrics=horizontal;
-    face->advances=hmtx;
-    face->locations=loca;
-    face->outlines=glyf;
     face->names=names;
     face->os2=os2;
-    face->long_offsets=location_format!=0;
-
     face->em=sfnt_u16(head.bytes+18);
     INT hhea_ascent=sfnt_i16(hhea.bytes+4),hhea_descent=sfnt_i16(hhea.bytes+6);
     face->horizontal_height=hhea_ascent-hhea_descent;
@@ -254,6 +220,47 @@ static BOOL sfnt_read_face(struct sfnt_view font,struct gdi_face_design *face)
     else if (fixed) face->pitch_and_family|=FF_MODERN;
     else if (serif>=2 && serif<=10) face->pitch_and_family|=FF_ROMAN;
     else if (serif>=11 && serif<=15) face->pitch_and_family|=FF_SWISS;
+    return TRUE;
+}
+
+static BOOL sfnt_read_face(struct sfnt_view font,struct gdi_face_design *face)
+{
+    if (font.size<12 || sfnt_u32(font.bytes)!=0x00010000) return FALSE;
+    UINT count=sfnt_u16(font.bytes+4);
+    if (!count || count>(font.size-12)/16) return FALSE;
+    /* Validate every record's extent, even records this provider ignores. */
+    for (UINT i=0;i<count;i++) {
+        const BYTE *row=font.bytes+12+16*i;
+        DWORD offset=sfnt_u32(row+8),length=sfnt_u32(row+12);
+        if (offset<12+16*count || offset>font.size || length>font.size-offset) return FALSE;
+        DWORD tag=sfnt_u32(row);
+        if (tag==SFNT_TAG('f','v','a','r') ||
+            tag==SFNT_TAG('E','B','L','C') || tag==SFNT_TAG('C','B','L','C') ||
+            tag==SFNT_TAG('s','b','i','x')) return FALSE;
+    }
+#define TABLE(a,b,c,d) sfnt_table(font,count,SFNT_TAG(a,b,c,d))
+    struct sfnt_view head=TABLE('h','e','a','d'),hhea=TABLE('h','h','e','a'),
+                     os2=TABLE('O','S','/','2'),post=TABLE('p','o','s','t'),
+                     cmap=TABLE('c','m','a','p'),glyf=TABLE('g','l','y','f'),
+                     maxp=TABLE('m','a','x','p'),loca=TABLE('l','o','c','a'),
+                     hmtx=TABLE('h','m','t','x'),names=TABLE('n','a','m','e');
+    if (cmap.size<4 || !glyf.size || maxp.size<6 || !sfnt_read_design(face,head,hhea,os2,post,names))
+        return FALSE;
+    face->vdmx=TABLE('V','D','M','X');
+#undef TABLE
+    UINT glyphs=sfnt_u16(maxp.bytes+4),horizontal=sfnt_u16(hhea.bytes+34);
+    INT location_format=sfnt_i16(head.bytes+50);
+    if (!glyphs || !horizontal || horizontal>glyphs ||
+        (location_format!=0 && location_format!=1) ||
+        loca.size<(glyphs+1)*(location_format ? 4u : 2u) ||
+        hmtx.size<4*horizontal+2*(glyphs-horizontal) ||
+        !sfnt_select_cmap(cmap,glyphs,&face->char_map)) return FALSE;
+    face->glyph_count=glyphs;
+    face->full_metrics=horizontal;
+    face->advances=hmtx;
+    face->locations=loca;
+    face->outlines=glyf;
+    face->long_offsets=location_format!=0;
     return TRUE;
 }
 

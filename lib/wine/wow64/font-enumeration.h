@@ -36,7 +36,7 @@ DWORD WINAPI GuestFontList(HDC,LOGFONTW *,struct font_row32 *,DWORD,DWORD);
 INT WINAPI EnumFontFamiliesExW(HDC dc,LOGFONTW *filter,FONTENUMPROCW callback,LPARAM arg,DWORD flags)
 {
     struct font_row32 *rows;
-    DWORD capacity=16,count;
+    DWORD capacity=filter && filter->lfFaceName[0] ? 16 : 256,count;
     INT result=1;
     if (!callback) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
     for (;;) {
