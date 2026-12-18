@@ -54,6 +54,8 @@ try {
   const mode = new URLSearchParams(location.search);
   const filename = mode.has("throw") ? "ucrt-throw-probe.exe" :
     mode.has("wow64-profile") ? "wow64-profile.exe" :
+    mode.has("wow64-fonts") ? "wow64-fonts.exe" :
+    mode.has("gdi-fonts") ? "gdi-fonts.exe" :
     mode.has("message-box") ? "message-box.exe" :
     mode.has("pointer-devices") ? "pointer-devices.exe" : "bundled-dlls.exe";
   if (mode.has("pointer-devices") || filename === "bundled-dlls.exe") document.querySelector("main").style.height = "600px";
@@ -73,7 +75,27 @@ try {
   const hasClassKey = key => key.hive === "HKEY_CLASSES_ROOT" &&
     key.path.toLowerCase() === "clsid\\{dc1c5a9c-e88a-4dde-a5a1-60f82a20aef7}\\inprocserver32";
   const mimeType = "application/x-execute-probe";
-  const files = memoryFileSystem({[path]: image,
+  const fontFiles = {};
+  if (mode.has("wow64-fonts") || mode.has("gdi-fonts")) {
+    // Wrap the metrics fixture in a collection. Each table offset is
+    // relative to the TTC, including a face that does not start at zero.
+    const font = new Uint8Array(await (await fetch("execute-metrics.ttf")).arrayBuffer());
+    const ttc = new Uint8Array(16 + font.length);
+    ttc.set(font, 16);
+    const data = new DataView(ttc.buffer);
+    data.setUint32(0, 0x74746366);
+    data.setUint32(4, 0x10000);
+    data.setUint32(8, 1);
+    data.setUint32(12, 16);
+    for (let i=0; i<data.getUint16(20); i++) {
+      const at = 16 + 12 + 16*i + 8;
+      data.setUint32(at, data.getUint32(at) + 16);
+    }
+    fontFiles["C:\\Windows\\Fonts\\empty.ttf"] = new Uint8Array(3);
+    fontFiles["C:\\Windows\\Fonts\\bad.ttc"] = ttc.slice(0, 32);
+    fontFiles["C:\\Windows\\Fonts\\collection.ttc"] = ttc;
+  }
+  const files = memoryFileSystem({[path]: image, ...fontFiles,
     "C:\\Apps\\Gpu-A.dat": new Uint8Array(3), "C:\\Apps\\Gpu-B.dat": new Uint8Array(4)});
   const checkPrinting = mode.has("print");
   const printChunks = [];

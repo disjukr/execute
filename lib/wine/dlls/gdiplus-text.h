@@ -5,15 +5,48 @@
 
 unsigned GuiRequest(HWND, unsigned, unsigned, unsigned *);
 
+static SRWLOCK font_cs=SRWLOCK_INIT;
+static int compare_family(const WCHAR *a,const WCHAR *b)
+{
+    while (*a && *a==*b) { a++; b++; }
+    if (*a<128 && *b<128 && (*a|32)!=(*b|32)) return 1;
+    return *a!=*b && CompareStringOrdinal(a,-1,b,-1,TRUE)!=CSTR_EQUAL;
+}
+
+static void set_family_metrics(GpFontFamily *family,const NEWTEXTMETRICW *metrics)
+{
+    /* GDI reports cell height and em in design units. Its other distances
+     * are scaled to the enumeration height in pixels. */
+    UINT cell=metrics->ntmCellHeight,height=metrics->tmHeight;
+    family->em_height=metrics->ntmSizeEM;
+    family->ascent=(cell*metrics->tmAscent+height/2)/height;
+    family->descent=cell-family->ascent;
+    family->line_spacing=cell+(cell*metrics->tmExternalLeading+height/2)/height;
+    family->dpi=96;
+}
+
+#include "wine-gdiplus-fonts.inc"
+
 GpStatus WINGDIPAPI GdipCreateFontFamilyFromName(GDIPCONST WCHAR *name,
     GpFontCollection *collection,GpFontFamily **out)
 {
     if (!name || !out) return InvalidParameter;
     *out=NULL;
-    if (collection) return NotImplemented;
     UINT n=0;
     while (n<LF_FACESIZE && name[n]) ++n;
     if (!n || n==LF_FACESIZE) return FontFamilyNotFound;
+    GpFontCollection *fonts=collection ? collection : &installedFontCollection;
+    AcquireSRWLockShared(&font_cs);
+    for (int i=0;i<fonts->count;i++) {
+        GpFontFamily *item=fonts->FontFamilies[i];
+        if (!compare_family(name,item->FamilyName) || !compare_family(name,item->VerticalFamilyName)) {
+            GpStatus status=GdipCloneFontFamily(item,out);
+            ReleaseSRWLockShared(&font_cs);
+            return status;
+        }
+    }
+    ReleaseSRWLockShared(&font_cs);
+    if (collection) return FontFamilyNotFound;
     GpFontFamily *family=calloc(1,sizeof(*family));
     if (!family) return OutOfMemory;
     memcpy(family->FamilyName,name,(n+1)*sizeof(WCHAR));

@@ -35,9 +35,14 @@ GdipDrawImageRectI @174
 GdipDrawImageRectRectI @176
 GdipDrawString @190
 GdipFree @225
+GdipGetCellAscent @232
+GdipGetCellDescent @233
 GdipGetDC @245
+GdipGetEmHeight @248
 GdipGetFamily @251
 GdipGetFamilyName @252
+GdipGetFontCollectionFamilyCount @253
+GdipGetFontCollectionFamilyList @254
 GdipGetFontSize @257
 GdipGetFontStyle @258
 GdipGetFontUnit @259
@@ -46,7 +51,10 @@ GdipGetImageEncodersSize @273
 GdipGetImageGraphicsContext @275
 GdipGetImageHeight @276
 GdipGetImageWidth @285
+GdipGetLineSpacing @295
 GdipGetStringFormatFlags @375
+GdipIsStyleAvailable @407
+GdipNewInstalledFontCollection @432
 GdipMeasureString @425
 GdipReleaseDC @455
 GdipResetClip @457

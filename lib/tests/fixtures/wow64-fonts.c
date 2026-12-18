@@ -1,0 +1,84 @@
+/* Exercise the installed font catalog through both Windows ABIs. */
+#include <windows.h>
+
+static BOOL same(const WCHAR *a,const WCHAR *b)
+{
+    while (*a && *a==*b) { a++; b++; }
+    return *a==*b;
+}
+
+static INT CALLBACK check(const LOGFONTW *lf,const TEXTMETRICW *tm,DWORD type,LPARAM data)
+{
+    UINT *seen=(UINT *)data;
+    const NEWTEXTMETRICEXW *ext=(const NEWTEXTMETRICEXW *)tm;
+    UINT bit=lf->lfCharSet==ANSI_CHARSET ? 1 : lf->lfCharSet==HANGEUL_CHARSET ? 2 : 0;
+    if (!bit || (*seen&bit) || type!=TRUETYPE_FONTTYPE || !same(lf->lfFaceName,L"테스트 Sans") ||
+        lf->lfCharSet!=tm->tmCharSet || ext->ntmTm.ntmSizeEM!=1000 || tm->tmAscent!=29 ||
+        ext->ntmTm.ntmCellHeight!=1150 || !(ext->ntmFontSig.fsCsb[0]&(1<<19))) ExitProcess(191);
+    *seen|=bit;
+    return 7;
+}
+
+static void check_gdi(void)
+{
+    HDC dc=CreateCompatibleDC(0);
+    UINT seen=0;
+    if (!dc || EnumFontFamiliesExW(dc,NULL,check,(LPARAM)&seen,0)!=7 || seen!=3) ExitProcess(192);
+    LOGFONTW lf={.lfHeight=-24,.lfFaceName=L"테스트 sans",.lfCharSet=HANGEUL_CHARSET};
+    seen=0;
+    if (EnumFontFamiliesExW(dc,&lf,check,(LPARAM)&seen,0)!=7 || seen!=2) ExitProcess(193);
+    HFONT font=CreateFontIndirectW(&lf);
+    HGDIOBJ old=SelectObject(dc,font);
+    BYTE head[54];
+    if (!font || !old || GetFontData(dc,0x64616568,0,head,sizeof(head))!=sizeof(head) ||
+        head[18]!=3 || head[19]!=232) ExitProcess(194);
+    SelectObject(dc,old);
+    DeleteObject(font);
+    DeleteDC(dc);
+}
+
+static void check_plus(void)
+{
+    HMODULE dll=LoadLibraryW(L"gdiplus.dll");
+    if (!dll) ExitProcess(195);
+    struct input { UINT version; void *callback; BOOL background,codecs; } input={1};
+#define LOAD(name,...) int (WINAPI *name)(__VA_ARGS__)=(void *)GetProcAddress(dll,#name); if (!name) ExitProcess(196)
+    LOAD(GdiplusStartup,ULONG_PTR *,struct input *,void *);
+    LOAD(GdipNewInstalledFontCollection,void **);
+    LOAD(GdipGetFontCollectionFamilyCount,void *,int *);
+    LOAD(GdipGetFontCollectionFamilyList,void *,int,void **,int *);
+    LOAD(GdipGetFamilyName,void *,WCHAR *,LANGID);
+    LOAD(GdipCreateFontFamilyFromName,const WCHAR *,void *,void **);
+    LOAD(GdipDeleteFontFamily,void *);
+    LOAD(GdipGetEmHeight,void *,int,UINT16 *);
+    LOAD(GdipIsStyleAvailable,void *,int,BOOL *);
+#undef LOAD
+    void (WINAPI *shutdown)(ULONG_PTR)=(void *)GetProcAddress(dll,"GdiplusShutdown");
+    ULONG_PTR token;
+    void *collection,*again,*list[2],*family=NULL;
+    WCHAR name[LF_FACESIZE];
+    int n=0;
+    UINT16 em=0;
+    BOOL style=FALSE;
+    if (!shutdown || GdiplusStartup(&token,&input,NULL) || GdipNewInstalledFontCollection(&collection) ||
+        GdipNewInstalledFontCollection(&again) || again!=collection ||
+        GdipGetFontCollectionFamilyCount(collection,&n) || n!=1) ExitProcess(197);
+    if (GdipGetFontCollectionFamilyList(collection,-1,list,&n)!=2 ||
+        GdipGetFontCollectionFamilyList(collection,2,list,&n) || n!=1 || list[1] ||
+        GdipGetFamilyName(list[0],name,0) || !same(name,L"테스트 Sans")) ExitProcess(198);
+    if (GdipCreateFontFamilyFromName(L"Absent",collection,&family)!=14 ||
+        GdipCreateFontFamilyFromName(L"테스트 sans",collection,&family) ||
+        GdipGetEmHeight(family,0,&em) || em!=1000 ||
+        GdipIsStyleAvailable(family,0,&style) || !style ||
+        GdipIsStyleAvailable(family,1,&style) || style ||
+        GdipDeleteFontFamily(family)) ExitProcess(199);
+    shutdown(token);
+    FreeLibrary(dll);
+}
+
+void start(void)
+{
+    check_gdi();
+    check_plus();
+    ExitProcess(42);
+}
