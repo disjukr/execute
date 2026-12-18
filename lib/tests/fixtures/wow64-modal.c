@@ -864,6 +864,11 @@ static void check_window_tree(HINSTANCE self)
         !MoveWindow(tree_child,6,9,80,60,FALSE) || !MoveWindow(nested,2,3,19,16,FALSE) ||
         !SetWindowPos(nested,NULL,0,0,20,18,SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER)) ExitProcess(486);
     if (child_move!=MAKELPARAM(6,9) || child_size!=MAKELPARAM(80,60)) ExitProcess(489);
+    /* The parent is hidden throughout. ShowWindow observes this child's
+     * style, whereas IsWindowVisible must still account for its ancestors. */
+    if (ShowWindow(nested,SW_SHOWNOACTIVATE) || IsWindowVisible(nested) ||
+        !ShowWindow(nested,SW_HIDE) || (GetWindowLongW(nested,GWL_STYLE)&WS_VISIBLE))
+        ExitProcess(490);
     POINT origin={0,0};
     if (!ClientToScreen(tree_parent,&origin) || !GetWindowRect(nested,&bounds) ||
         bounds.left!=origin.x+8 || bounds.top!=origin.y+12 ||

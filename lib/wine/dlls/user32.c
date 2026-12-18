@@ -1851,7 +1851,9 @@ static BOOL set_iconic(HWND hwnd,BOOL iconic)
 
 BOOL WINAPI ShowWindow(HWND hwnd,INT command)
 {
-    const BOOL visible=IsWindowVisible(hwnd);
+    /* IsWindowVisible also walks the ancestors. A hidden parent must not
+     * swallow SW_HIDE on a child that still has its own WS_VISIBLE bit. */
+    const BOOL visible=!!(GetWindowLongW(hwnd,GWL_STYLE)&WS_VISIBLE);
     WNDPROC proc=window_procedure(hwnd);
     if (!proc) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
     if (minimize_command(command)) {
