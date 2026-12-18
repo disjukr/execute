@@ -48,7 +48,6 @@ BOOL WINAPI GetWindowRect(HWND h,RECT *r) {
     return r && GuiRequest(h,GUI_READ_WINDOW_GEOMETRY,WINDOW_GEOMETRY_RECT,(unsigned *)r);
 }
 LRESULT WINAPI SendMessageA(HWND h,UINT msg,WPARAM w,LPARAM l) {WNDPROC proc=window_procedure(h);return proc?proc(h,msg,w,l):0;}
-BOOL WINAPI ShowWindow(HWND h,int cmd) {WNDPROC proc=window_procedure(h);if(!proc)return FALSE;GuiRequest(h,cmd==SW_HIDE?GUI_HIDE:GUI_SHOW,0,NULL);if(cmd!=SW_HIDE) {focus_window(h,proc);InvalidateRect(h,NULL,FALSE);}return TRUE;}
 HCURSOR WINAPI LoadCursorA(HINSTANCE mod,LPCSTR name) {return mod?(HCURSOR)FindResourceA(mod,name,(LPCSTR)RT_GROUP_CURSOR):(HCURSOR)name;}
 __declspec(dllimport) HMENU DisplayMenu(HDC);
 HMENU WINAPI GetMenu(HWND h) {return DisplayMenu(DisplayWindowDC(h));}

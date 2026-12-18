@@ -1649,6 +1649,8 @@ static WNDPROC window_procedure(HWND hwnd)
 #include "user32-client-frame.h"
 #ifdef _WIN64
 #include "user32-window-position.h"
+#else
+__declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
 #endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
 static HWND create_visible_child_fixture(CREATESTRUCTW *,LPCWSTR,BOOL,UINT);
@@ -1690,7 +1692,6 @@ static void focus_window(HWND hwnd,WNDPROC proc)
 #endif
     }
 }
-#ifdef _WIN64
 static void send_activation(HWND hwnd,BOOL active,BOOL foreground,HWND other)
 {
     WNDPROC proc=window_procedure(hwnd);
@@ -1699,6 +1700,7 @@ static void send_activation(HWND hwnd,BOOL active,BOOL foreground,HWND other)
     if (proc) CallWindowProcW(proc,hwnd,WM_ACTIVATE,active ? WA_ACTIVE : WA_INACTIVE,(LPARAM)other);
 }
 
+#ifdef _WIN64
 BOOL WINAPI SetForegroundWindow(HWND hwnd)
 {
     unsigned result[4];
@@ -1719,6 +1721,7 @@ BOOL WINAPI SetForegroundWindow(HWND hwnd)
     return TRUE;
 }
 
+#endif
 BOOL WINAPI AllowSetForegroundWindow(DWORD pid)
 {
     unsigned result[4];
@@ -1995,6 +1998,7 @@ BOOL WINAPI SetWindowPlacement(HWND hwnd,const WINDOWPLACEMENT *placement)
     return IsWindow(hwnd) && IsWindowVisible(hwnd)==(placement->showCmd!=SW_HIDE);
 }
 
+#ifdef _WIN64
 /* Wine win32u/window.c toggles only WS_DISABLED, clears focus on disable,
  * and calls the owning window with cancel/enable notifications. */
 BOOL WINAPI EnableWindow(HWND hwnd,BOOL enable)
@@ -2802,7 +2806,6 @@ LRESULT WINAPI SendMessageTimeoutW(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT f
     return 1;
 }
 
-#ifdef _WIN64
 static BOOL queue_window_notification(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
 {
     unsigned args[]={msg,(unsigned)wparam,(unsigned)((UINT64)wparam>>32),
@@ -2812,6 +2815,7 @@ static BOOL queue_window_notification(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lp
     return !error;
 }
 
+#ifdef _WIN64
 /* Wine win32u/message.c rejects pointer messages for MSG_NOTIFY and calls
  * the window procedure directly when the caller owns the target thread. */
 BOOL WINAPI SendNotifyMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
@@ -3558,6 +3562,7 @@ HWND WINAPI FindWindowExA(HWND parent,HWND after,LPCSTR name,LPCSTR title)
 #include "user32-ansi.h"
 #include "user32-keyboard.h"
 #include "user32-scroll.h"
+#endif
 
 BOOL WINAPI ShowWindowAsync(HWND hwnd,int command)
 {
@@ -3568,6 +3573,7 @@ BOOL WINAPI ShowWindowAsync(HWND hwnd,int command)
     return TRUE;
 }
 
+#ifdef _WIN64
 #include "user32-defer-window-pos.h"
 #include "user32-display-enumeration.h"
 #include "user32-display-paths.h"

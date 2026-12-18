@@ -533,8 +533,23 @@ static void check_position(HMODULE self)
         hit(point)!=h || physical(point)!=h) ExitProcess(179);
     if (GetWindow(h,GW_HWNDFIRST)!=h || GetWindow(h,GW_HWNDNEXT)) ExitProcess(35);
     if (activation!=1234 || GetForegroundWindow()!=h || !SetForegroundWindow(h) ||
-        activation!=1234 || GetForegroundWindow()!=h || !DestroyWindow(h) || GetForegroundWindow()==h)
-        ExitProcess(15);
+        activation!=1234 || GetForegroundWindow()!=h) ExitProcess(15);
+    BOOL (WINAPI *placement)(HWND,WINDOWPLACEMENT *)=(void *)GetProcAddress(user,"GetWindowPlacement");
+    BOOL (WINAPI *show_async)(HWND,int)=(void *)GetProcAddress(user,"ShowWindowAsync");
+    WINDOWPLACEMENT place={0};
+    if (!placement || !show_async || placement(h,&place) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(184);
+    place.length=sizeof(place);
+    if (!placement(h,&place) || place.showCmd!=SW_SHOWNORMAL ||
+        place.rcNormalPosition.left!=18 || place.rcNormalPosition.bottom!=211 ||
+        !ShowWindow(h,SW_MINIMIZE) || !placement(h,&place) ||
+        place.showCmd!=SW_SHOWMINIMIZED || !show_async(h,SW_RESTORE) ||
+        !placement(h,&place) || place.showCmd!=SW_SHOWNORMAL) ExitProcess(185);
+    if (!ShowWindow(h,SW_MAXIMIZE) || !placement(h,&place) || place.showCmd!=SW_SHOWMAXIMIZED ||
+        place.rcNormalPosition.right!=248 || !ShowWindow(h,SW_RESTORE) ||
+        !placement(h,&place) || place.showCmd!=SW_SHOWNORMAL || place.rcNormalPosition.left!=18)
+        ExitProcess(186);
+    if (!DestroyWindow(h) || GetForegroundWindow()==h) ExitProcess(15);
     if (!UnregisterClassW((LPCWSTR)MAKEINTATOM(atom),self) || UnregisterClassW(wc.lpszClassName,self) ||
         GetLastError()!=ERROR_CLASS_DOES_NOT_EXIST) ExitProcess(27);
     WNDCLASSA ansi={.lpfnWndProc=position_proc,.hInstance=self,.lpszClassName="GuestPlacement"};
