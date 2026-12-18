@@ -28,4 +28,5 @@ static BOOL readable_magic(const void *address)
 }
 
 #define abs __builtin_abs
+#include "wine-commctrl.inc"
 #include "wine-imagelist.inc"

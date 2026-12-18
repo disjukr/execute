@@ -43,6 +43,14 @@ void start(void)
     CHECK(GetPixel(dc,0,0)==RGB(255,0,0) && GetPixel(dc,5,1)==RGB(0,0,255),107);
     CHECK(DestroyIcon(icon) && SelectObject(dc,old)==bitmap,108);
 #ifndef _WIN64
+    INITCOMMONCONTROLSEX init={sizeof(init)-1,ICC_WIN95_CLASSES|ICC_STANDARD_CLASSES};
+    InitCommonControls();
+    CHECK(!InitCommonControlsEx(NULL) && !InitCommonControlsEx(&init),127);
+    init.dwSize=sizeof(init);
+    CHECK(InitCommonControlsEx(&init) && InitCommonControlsEx(&init),128);
+    TRACKMOUSEEVENT query={sizeof(query),TME_QUERY};
+    CHECK(!_TrackMouseEvent(NULL) && GetLastError()==ERROR_INVALID_PARAMETER &&
+        _TrackMouseEvent(&query) && !query.hwndTrack && !query.dwFlags,129);
     HIMAGELIST list=ImageList_Create(3,2,ILC_COLOR32,1,2);
     CHECK(list && ImageList_GetImageCount(list)==0,109);
     int cx,cy;
