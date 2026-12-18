@@ -910,6 +910,17 @@ void start(void)
         ShowCursor(TRUE)!=0 || !GetCursorInfo(&info) || info.flags!=CURSOR_SHOWING ||
         SetCursor(old)!=hand) ExitProcess(8);
     if (DialogBoxParamW(self,MAKEINTRESOURCEW(123),NULL,handle,1)!=24) ExitProcess(4);
+    HWND child=CreateWindowExW(0,L"ChildPlaceholder",L"Desktop child",WS_CHILD|WS_CLIPSIBLINGS,
+                              4,5,26,17,GetDesktopWindow(),(HMENU)59,self,NULL);
+    if (!child || GetParent(child)!=GetDesktopWindow() || GetAncestor(child,GA_PARENT)!=GetDesktopWindow() ||
+        GetAncestor(child,GA_ROOT)!=child || GetAncestor(child,GA_ROOTOWNER)!=GetDesktopWindow() ||
+        GetWindow(child,GW_OWNER)) ExitProcess(479);
+    ShowWindow(child,SW_SHOWNOACTIVATE);
+    ShowWindow(child,SW_HIDE);
+    if (IsWindowVisible(child)) ExitProcess(480);
+    ShowWindow(child,SW_SHOWNOACTIVATE);
+    if (!IsWindowVisible(child)) ExitProcess(481);
     INT_PTR code=DialogBoxParamW(self,MAKEINTRESOURCEW(123),NULL,handle,0);
+    if (!DestroyWindow(child)) ExitProcess(482);
     ExitProcess((DWORD)code);
 }

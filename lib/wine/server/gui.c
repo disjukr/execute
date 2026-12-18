@@ -641,6 +641,9 @@ EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t 
     w->window_rect=(struct rectangle){x,y,x+(int)width,y+(int)height};
     w->has_surface_geometry=true;
     link_window(w,WINPTR_TOP);
+    /* The desktop has an HWND but no parent canvas. Use the same display
+     * parent as SetParent(child, NULL), preserving the Wine window tree. */
+    result[0]=p==display_desktop->top_window ? 0 : parent;
     return w->handle;
 }
 
@@ -938,7 +941,7 @@ static struct window *parent_or_owner(const struct window *win)
 {
     const unsigned style=win->shared->info.style.ws;
     if (style&WS_POPUP) return get_user_object(window_owner_handle(win),NTUSER_OBJ_WINDOW);
-    if ((style&WS_CHILD) && win->parent!=display_desktop->top_window) return win->parent;
+    if (style&WS_CHILD) return win->parent;
     return NULL;
 }
 
