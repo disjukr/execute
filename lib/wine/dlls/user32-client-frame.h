@@ -17,6 +17,10 @@ static LRESULT default_nc_calc_size(HWND hwnd,RECT *rect)
     return 0;
 }
 
+#ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
+__declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
+#endif
+
 #ifndef EXECUTE_USER32_CHILD_POSITION_FIXTURE
 static BOOL calculate_frame(HWND hwnd,WNDPROC proc,const RECT *outer,const WINDOWPOS *pos,
                             unsigned *geometry,BOOL *client_move,BOOL *client_resize)
@@ -49,5 +53,30 @@ static BOOL calculate_frame(HWND hwnd,WNDPROC proc,const RECT *outer,const WINDO
     geometry[6]=next.right-client.right;
     geometry[7]=next.bottom-client.bottom;
     return TRUE;
+}
+
+/* No WM_WINDOWPOSCHANGED or WM_SIZE before WM_CREATE. Skip the transaction
+ * entirely when the default frame already matches the initial DC. */
+static BOOL create_window_frame(HWND hwnd,WNDPROC proc,HDC dc)
+{
+    RECT outer;
+    if (!GetWindowRect(hwnd,&outer)) return FALSE;
+    unsigned geometry[8]={outer.left,outer.top,outer.right-outer.left,outer.bottom-outer.top};
+    BOOL move,resize;
+    if (!calculate_frame(hwnd,proc,&outer,NULL,geometry,&move,&resize)) return FALSE;
+    if (!move && !resize) return TRUE;
+    /* The initial WM_NCCALCSIZE uses screen coordinates. The server stores
+     * the result for a child relative to its parent's client origin. */
+    if ((GetWindowLongW(hwnd,GWL_STYLE)&(WS_CHILD|WS_POPUP))==WS_CHILD) {
+        POINT origin={outer.left,outer.top};
+        if (!ScreenToClient(GetParent(hwnd),&origin)) return FALSE;
+        geometry[0]=origin.x;
+        geometry[1]=origin.y;
+    }
+    unsigned checked[8];
+    for (int i=0;i<8;i++) checked[i]=geometry[i];
+    if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,WINDOW_POSITION_VALIDATE_FRAME,checked)) return FALSE;
+    if (resize && checked[2] && checked[3] && !DisplayResizeDC(dc,checked[2],checked[3])) return FALSE;
+    return GuiRequest(hwnd,GUI_WINDOW_POSITION,WINDOW_POSITION_COMMIT_FRAME,geometry);
 }
 #endif

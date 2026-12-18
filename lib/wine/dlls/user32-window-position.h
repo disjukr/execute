@@ -1,32 +1,11 @@
 /* The compact subset of Wine win32u/window.c NtUserSetWindowPos
  * and NtUserMoveWindow. The host has no z-order or activation transaction. */
-#ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
-__declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
-#endif
-
 #define WINDOW_POSITION_REQUIRED (SWP_NOACTIVATE|SWP_NOZORDER)
 #define WINDOW_POSITION_ALLOWED (WINDOW_POSITION_REQUIRED|SWP_NOMOVE|SWP_NOSIZE|SWP_NOSENDCHANGING|SWP_NOREDRAW|SWP_SHOWWINDOW|SWP_NOCOPYBITS)
 #define WINDOW_POSITION_NOCLIENTSIZE 0x0800
 #define WINDOW_POSITION_NOCLIENTMOVE 0x1000
 
 #ifndef EXECUTE_USER32_CHILD_POSITION_FIXTURE
-/* No WM_WINDOWPOSCHANGED or WM_SIZE before WM_CREATE. Skip the transaction
- * entirely when the default frame already matches the initial DC. */
-static BOOL create_window_frame(HWND hwnd,WNDPROC proc,HDC dc)
-{
-    RECT outer;
-    if (!GetWindowRect(hwnd,&outer)) return FALSE;
-    unsigned geometry[8]={outer.left,outer.top,outer.right-outer.left,outer.bottom-outer.top};
-    BOOL move,resize;
-    if (!calculate_frame(hwnd,proc,&outer,NULL,geometry,&move,&resize)) return FALSE;
-    if (!move && !resize) return TRUE;
-    unsigned checked[8];
-    for (int i=0;i<8;i++) checked[i]=geometry[i];
-    if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,WINDOW_POSITION_VALIDATE_FRAME,checked)) return FALSE;
-    if (resize && !DisplayResizeDC(dc,checked[2],checked[3])) return FALSE;
-    return GuiRequest(hwnd,GUI_WINDOW_POSITION,WINDOW_POSITION_COMMIT_FRAME,geometry);
-}
-
 static BOOL hide_at_bottom(HWND after,UINT flags)
 {
     /* Hiding a child never activates it. The server verifies the parent

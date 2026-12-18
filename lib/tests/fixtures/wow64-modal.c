@@ -832,6 +832,52 @@ static void check_frame_and_scroll(HWND hwnd)
     ShowWindow(hwnd,SW_HIDE);
 }
 
+static HWND sequence_parent;
+static unsigned sequence_step;
+static LRESULT CALLBACK creation_sequence(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    static const UINT expected[]={WM_NCCREATE,WM_NCCALCSIZE,WM_CREATE,WM_SIZE,WM_MOVE,
+                                  WM_PARENTNOTIFY,WM_SHOWWINDOW};
+    if (sequence_parent && sequence_step<ARRAYSIZE(expected)) {
+        for (unsigned i=0;i<ARRAYSIZE(expected);i++) {
+            if (msg!=expected[i]) continue;
+            if (i!=sequence_step++ || (GetWindowLongW(hwnd,GWL_STYLE)&WS_VISIBLE)) ExitProcess(498);
+            if (msg==WM_NCCALCSIZE) {
+                RECT *r=(RECT *)lp;
+                if (wp || r->left!=39 || r->top!=51 || r->right!=143 || r->bottom!=143) ExitProcess(499);
+                r->left+=4;
+                r->top+=6;
+                r->right-=2;
+                r->bottom-=1;
+                return 0;
+            }
+            if (msg==WM_CREATE || msg==WM_NCCREATE) {
+                CREATESTRUCTW *cs=(CREATESTRUCTW *)lp;
+                if (!(cs->style&WS_VISIBLE) || cs->x!=6 || cs->y!=9 || cs->cx!=104 || cs->cy!=92)
+                    ExitProcess(504);
+            }
+            if ((msg==WM_SIZE && lp!=MAKELPARAM(98,85)) || (msg==WM_MOVE && lp!=MAKELPARAM(10,15)) ||
+                (msg==WM_PARENTNOTIFY && (hwnd!=sequence_parent || wp!=MAKEWPARAM(WM_CREATE,7))) ||
+                (msg==WM_SHOWWINDOW && !wp)) ExitProcess(500);
+            break;
+        }
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+
+static void check_child_creation(HINSTANCE self)
+{
+    WNDCLASSW wc={.lpfnWndProc=creation_sequence,.lpszClassName=L"CHILD_ORDER",.hInstance=self};
+    if (!RegisterClassW(&wc)) ExitProcess(501);
+    sequence_parent=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,33,42,300,220,NULL,NULL,self,NULL);
+    HWND child=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|WS_CLIPSIBLINGS|WS_CLIPCHILDREN,
+                              6,9,104,92,sequence_parent,(HMENU)7,self,NULL);
+    if (!child || sequence_step!=7 || !(GetWindowLongW(child,GWL_STYLE)&WS_VISIBLE) ||
+        IsWindowVisible(child) || !DestroyWindow(sequence_parent)) ExitProcess(502);
+    sequence_parent=NULL;
+    if (!UnregisterClassW(wc.lpszClassName,self)) ExitProcess(503);
+}
+
 static void check_window_tree(HINSTANCE self)
 {
     WNDCLASSW placeholder={.lpfnWndProc=DefWindowProcW,.lpszClassName=L"ChildPlaceholder",.hInstance=self};
@@ -919,6 +965,7 @@ void start(void)
     check_icon(self);
     check_queue();
     check_menu_and_text();
+    check_child_creation(self);
     check_window_tree(self);
     check_position(self);
     check_subclass_lifetime(self);

@@ -1681,8 +1681,6 @@ static WNDPROC window_procedure(HWND hwnd)
 #include "user32-client-frame.h"
 #ifdef _WIN64
 #include "user32-window-position.h"
-#else
-__declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
 #endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
 static HWND create_visible_child_fixture(CREATESTRUCTW *,LPCWSTR,BOOL,UINT);
@@ -2187,6 +2185,28 @@ static BOOL resolve_default_coordinates(CREATESTRUCTW *cs)
     return TRUE;
 }
 
+/* Wine win32u/window.c sends the initial child layout before notifying
+ * the parent. Each callback can subclass, reparent or destroy the child. */
+static BOOL finish_child_creation(HWND hwnd,DWORD style)
+{
+    RECT client;
+    POINT origin={0};
+    if (!GetClientRect(hwnd,&client) || !ClientToScreen(hwnd,&origin) ||
+        !ScreenToClient(GetParent(hwnd),&origin)) return FALSE;
+    SendMessageW(hwnd,WM_SIZE,SIZE_RESTORED,MAKELPARAM(client.right,client.bottom));
+    if (!IsWindow(hwnd)) return FALSE;
+    SendMessageW(hwnd,WM_MOVE,0,MAKELPARAM(origin.x,origin.y));
+    if (!IsWindow(hwnd)) return FALSE;
+    if (!(GetWindowLongW(hwnd,GWL_EXSTYLE)&WS_EX_NOPARENTNOTIFY)) {
+        HWND parent=GetParent(hwnd);
+        if (parent && parent!=GetDesktopWindow())
+            SendMessageW(parent,WM_PARENTNOTIFY,MAKEWPARAM(WM_CREATE,GetDlgCtrlID(hwnd)),(LPARAM)hwnd);
+        if (!IsWindow(hwnd)) return FALSE;
+    }
+    if (style&WS_VISIBLE) ShowWindow(hwnd,SW_SHOWNOACTIVATE);
+    return IsWindow(hwnd);
+}
+
 static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL unicode)
 {
 #ifndef _WIN64
@@ -2253,6 +2273,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
 #endif
     const BOOL menu=!child && cs->hMenu && (style&WS_CAPTION);
     const int border=GUEST_FRAME_BORDER(style);
+    const int outer_width=cs->cx,outer_height=cs->cy;
     cs->cx-=2*border;
     cs->cy-=2*border+GUEST_CAPTION_INSET(style);
     if(menu) cs->cy-=GUEST_FRAME_MENU;
@@ -2264,7 +2285,9 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
         if(cs->cx<=0)cs->cx=1;
         if(cs->cy<=0)cs->cy=1;
     }
-    HWND hwnd=(HWND)(UINT_PTR)SurfaceOpen(title,cs->cx,cs->cy,name,cs->hMenu,style,cs->dwExStyle,cs->hwndParent,cs->x,cs->y);
+    /* CREATESTRUCT retains WS_VISIBLE, the actual child gains it at show. */
+    const DWORD initial_style=child ? style&~WS_VISIBLE : style;
+    HWND hwnd=(HWND)(UINT_PTR)SurfaceOpen(title,cs->cx,cs->cy,name,cs->hMenu,initial_style,cs->dwExStyle,cs->hwndParent,cs->x,cs->y);
     if (converted) HeapFree(GetProcessHeap(),0,converted);
     if (!hwnd) {
 #ifdef _WIN64
@@ -2279,19 +2302,23 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
 #endif
         return NULL;
     }
-    GuiRequest(hwnd,GUI_WINDOW_STYLE,style,NULL);
+    GuiRequest(hwnd,GUI_WINDOW_STYLE,initial_style,NULL);
     if(message_only || !style) GuiRequest(hwnd,GUI_HIDE,0,NULL);
     /* A placeholder child can be empty until the parent arranges it.
      * Only GDI storage needs a pixel. USER and the DOM keep the exact rect. */
     HDC dc=DisplayDC(hwnd,max(1,cs->cx),max(1,cs->cy),child ? NULL : cs->hMenu);
+    if (child) {
+        cs->cx=outer_width;
+        cs->cy=outer_height;
+    }
     WNDPROC proc=window_procedure(hwnd);
 #ifdef _WIN64
     if (!dc || !proc || !allocate_window_extra(hwnd,name)) goto fail;
     const LRESULT created=proc(hwnd,WM_NCCREATE,0,(LPARAM)cs);
     if (!IsWindow(hwnd)) return NULL;
 #ifndef EXECUTE_USER32_CHILD_POSITION_FIXTURE
-    if (created && unicode && !child && !message_only && (style&(WS_CAPTION|WS_THICKFRAME)) &&
-        !(style&(WS_MAXIMIZE|WS_MINIMIZE)) && !(cs->dwExStyle&WS_EX_LAYERED)) {
+    if (created && unicode && (child || (!message_only && (style&(WS_CAPTION|WS_THICKFRAME)) &&
+        !(style&(WS_MAXIMIZE|WS_MINIMIZE)) && !(cs->dwExStyle&WS_EX_LAYERED)))) {
         proc=window_procedure(hwnd);
         if (!proc || !create_window_frame(hwnd,proc,dc) || !(proc=window_procedure(hwnd))) goto fail;
     }
@@ -2301,9 +2328,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
         goto fail;
     }
     if (!IsWindow(hwnd)) return NULL;
-    if (child && !(cs->dwExStyle&WS_EX_NOPARENTNOTIFY))
-        SendMessageW(cs->hwndParent,WM_PARENTNOTIFY,MAKEWPARAM(WM_CREATE,(UINT_PTR)cs->hMenu),(LPARAM)hwnd);
-    if (!IsWindow(hwnd)) return NULL;
+    if (child && !finish_child_creation(hwnd,style)) goto fail;
     if (!child && (cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,FALSE);
     if (GuiRequest(hwnd,GUI_INVALIDATE,message_only ? 0 : GUEST_INVALIDATE_CREATED|GUEST_INVALIDATE_ERASE,NULL)) return hwnd;
 fail:
@@ -2317,7 +2342,9 @@ fail:
     /* WM_NCCREATE often replaces the window procedure. Dispatch each
      * following message to the current subclass, even during creation. */
     if (!dc || !proc || !allocate_window_extra(hwnd,name) || !proc(hwnd,WM_NCCREATE,0,(LPARAM)cs) ||
-        !(proc=window_procedure(hwnd)) || proc(hwnd,WM_CREATE,0,(LPARAM)cs)==-1) {
+        (child && (!(proc=window_procedure(hwnd)) || !create_window_frame(hwnd,proc,dc))) ||
+        !(proc=window_procedure(hwnd)) || proc(hwnd,WM_CREATE,0,(LPARAM)cs)==-1 ||
+        (child && !finish_child_creation(hwnd,style))) {
         if (!IsWindow(hwnd)) return NULL;
         if (proc) proc(hwnd,WM_NCDESTROY,0,0);
         free_window_extra(hwnd);
@@ -2325,8 +2352,6 @@ fail:
         GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
         return NULL;
     }
-    if (child && !(cs->dwExStyle&WS_EX_NOPARENTNOTIFY))
-        SendMessageW(cs->hwndParent,WM_PARENTNOTIFY,MAKEWPARAM(WM_CREATE,(UINT_PTR)cs->hMenu),(LPARAM)hwnd);
     if (!window_procedure(hwnd)) return NULL;
     if (!child && (cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,FALSE);
     return GuiRequest(hwnd,GUI_INVALIDATE,0,NULL) ? hwnd : NULL;
