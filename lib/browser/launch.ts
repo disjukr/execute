@@ -216,6 +216,7 @@ export async function runExecutable(
         "urlmon",
         "uxtheme",
         "imm32",
+        "msctf",
         "dwmapi",
         "wintrust",
         "gdiplus",

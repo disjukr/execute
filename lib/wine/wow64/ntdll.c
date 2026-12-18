@@ -27,6 +27,9 @@ typedef const RTL_BITMAP *PCRTL_BITMAP;
 #undef RtlMoveMemory
 #undef RtlFillMemory
 #undef RtlZeroMemory
+typedef struct { USHORT Length,MaximumLength; WCHAR *Buffer; } UNICODE_STRING, *PUNICODE_STRING;
+#define STATUS_SUCCESS ((NTSTATUS)0)
+#include "wine-rtl-string32.inc"
 #include "wine-rtl-memory32.inc"
 #include "wine-bitmap32.inc"
 #include "wine-frames32.inc"

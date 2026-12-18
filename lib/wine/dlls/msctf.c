@@ -244,7 +244,7 @@ static HRESULT ThreadMgr_Constructor(IUnknown *outer,IUnknown **out)
     return S_OK;
 }
 
-#include "wine-functions.inc"
+#include "wine-msctf-api.inc"
 __declspec(dllimport) int __cdecl swprintf_s(WCHAR *,size_t,const WCHAR *,...);
 NTSYSAPI NTSTATUS WINAPI RtlGUIDFromString(const UNICODE_STRING *,GUID *);
 static HRESULT parse_guid(const WCHAR *name,GUID *guid)
