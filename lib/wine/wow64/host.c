@@ -1,6 +1,7 @@
 /* Browser platform for the Wine wow64cpu transition and wow64win service table. */
 #include <windows.h>
 #include <winternl.h>
+#include <appmodel.h>
 #include <evntprov.h>
 #include "../dlls/advapi-handle.h"
 #include <shlwapi.h>
@@ -788,6 +789,15 @@ S(UnlockFile) { return UnlockFile(H(0),a[1],a[2],a[3],a[4]); }
 S(LockFileEx) { return file_lock32(a,FALSE); }
 S(UnlockFileEx) { return file_lock32(a,TRUE); }
 S(FlushFileBuffers) { return FlushFileBuffers(H(0)); }
+#include "../dlls/kernelbase-package-query.h"
+S(GetCurrentPackageId) { return query_current_package(0x100,0,P(0),P(1),NULL); }
+S(GetCurrentPackageInfo) { return query_current_package(0x101,a[0],P(1),P(2),P(3)); }
+S(GetCurrentPackageFullName) { return GetCurrentPackageFullName(P(0),P(1)); }
+S(GetCurrentPackageFamilyName) { return GetCurrentPackageFamilyName(P(0),P(1)); }
+S(GetCurrentPackagePath) { return GetCurrentPackagePath(P(0),P(1)); }
+S(GetPackagePathByFullName) { return GetPackagePathByFullName(P(0),P(1),P(2)); }
+S(GetCurrentApplicationUserModelId) { return GetCurrentApplicationUserModelId(P(0),P(1)); }
+
 S(GetCurrentDirectoryW) { return GetCurrentDirectoryW(a[0],P(1)); }
 S(SetDllDirectoryA) { return SetDllDirectoryA(P(0)); }
 S(SetDllDirectoryW) { return SetDllDirectoryW(P(0)); }
