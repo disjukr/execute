@@ -2593,7 +2593,7 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
     current=get_ptid_entry(tid);
     /* The first PeekMessage creates the per-thread queue, even without an HWND. */
     if (!current || (!current->queue && (!start_display() || !init_thread_queue(current)))) return 0;
-    if (flags&PM_REMOVE) revoke_removed_key(tid);
+    if ((flags&PM_REMOVE) && edit_packet_witness.tid==tid) edit_packet_witness.tid=0;
     struct get_message_reply reply;
     unsigned kind=1;
     for (;;) {
@@ -2648,6 +2648,12 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
             edit_packet_witness.hwnd=reply.win;
             edit_packet_witness.lparam=(unsigned)reply.lparam;
         }
+        /* An accelerator or a hook can drain unrelated messages (or just
+         * find an empty queue) between GetMessage and TranslateMessage.
+         * Only a subsequent hardware key supersedes the saved keydown.
+         * Focus changes and destruction still revoke it immediately. */
+        if ((flags&PM_REMOVE) && reply.msg>=WM_KEYFIRST && reply.msg<=WM_KEYLAST &&
+            host_text_witness.tid==tid) host_text_witness.tid=0;
         if ((flags&PM_REMOVE) && !get_error() && reply.msg==WM_KEYDOWN &&
             hardware_reply.source.origin==IMO_HARDWARE &&
             ((uint64_t)hardware_reply.info>>32)==HOST_TEXT_COOKIE) {
