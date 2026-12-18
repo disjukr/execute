@@ -53,6 +53,7 @@ static GpStatus free_image_data(GpImage *image)
 #include "wine-gdiplus-bitmap.inc"
 #include "wine-gdiplus-startup.inc"
 #include "gdiplus-bmp-encoder.h"
+#include "gdiplus-icons.h"
 #include "gdiplus-graphics.h"
 #include "gdiplus-images.h"
 #include "gdiplus-stream.h"

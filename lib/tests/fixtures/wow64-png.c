@@ -21,7 +21,13 @@ void start(void)
     int (WINAPI *dispose)(void *)=(void *)GetProcAddress(g,"GdipDisposeImage");
     int (WINAPI *size)(void *,float *,float *)=(void *)GetProcAddress(g,"GdipGetImageDimension");
     int (WINAPI *format)(void *,GUID *)=(void *)GetProcAddress(g,"GdipGetImageRawFormat");
-    if (!create || !load || !file || !pixel || !dispose || !size || !format) ExitProcess(151);
+    int (WINAPI *iconFrom)(void *,HICON *)=(void *)GetProcAddress(g,"GdipCreateHICONFromBitmap");
+    int (WINAPI *iconTo)(HICON,void **)=(void *)GetProcAddress(g,"GdipCreateBitmapFromHICON");
+    BOOL (WINAPI *destroyIcon)(HICON)=(void *)GetProcAddress(LoadLibraryW(L"user32.dll"),"DestroyIcon");
+    if (!create || !load || !file || !pixel || !dispose || !size || !format ||
+        !iconFrom || !iconTo || !destroyIcon) ExitProcess(151);
+    HICON icon;
+    void *copy;
 
     IStream *stream;
     void *bitmap;
@@ -34,6 +40,9 @@ void start(void)
     DWORD color;
     if (size(bitmap,&width,&height) || width!=2 || height!=1 || format(bitmap,&codec) ||
         codec.Data1!=0xb96b3caf) ExitProcess(154);
+    if (iconFrom(bitmap,&icon) || !icon || iconTo(icon,&copy) || !copy || !destroyIcon(icon)) ExitProcess(166);
+    if (pixel(copy,0,0,&color) || color!=0xfff01044) ExitProcess(167);
+    if (pixel(copy,1,0,&color) || color!=0x8000ff00 || dispose(copy)) ExitProcess(168);
     if (pixel(bitmap,0,0,&color) || color!=0xfff01044 ||
         pixel(bitmap,1,0,&color) || color!=0x8000ff00 || dispose(bitmap)) ExitProcess(155);
 
@@ -61,6 +70,9 @@ void start(void)
     if (!dib || !from || !to || !destroy || from(NULL,NULL,&bitmap)!=2) ExitProcess(160);
     if (dib(&info,rgb,&bitmap) || pixel(bitmap,0,0,&color) || color!=0xff445566 ||
         pixel(bitmap,0,1,&color) || color!=0xff010203) ExitProcess(161);
+    if (iconFrom(bitmap,&icon) || !icon || iconTo(icon,&copy) || !copy ||
+        !destroyIcon(icon) || pixel(copy,0,0,&color) || color!=0xff445566 ||
+        pixel(copy,0,1,&color) || color!=0xff010203 || dispose(copy)) ExitProcess(169);
     if (to(bitmap,&native,0) || !native || dispose(bitmap)) ExitProcess(162);
     if (from(native,NULL,&bitmap) || !bitmap || !destroy(native)) ExitProcess(163);
     if (pixel(bitmap,0,0,&color) || color!=0xff445566 || pixel(bitmap,0,1,&color) ||

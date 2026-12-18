@@ -13,6 +13,7 @@ GdipCreateBitmapFromFile @66
 GdipCreateBitmapFromFileICM @67
 GdipCreateBitmapFromGdiDib @68
 GdipCreateBitmapFromHBITMAP @70
+GdipCreateBitmapFromHICON @71
 GdipCreateBitmapFromResource @72
 GdipCreateBitmapFromScan0 @73
 GdipCreateBitmapFromStream @74
@@ -25,6 +26,7 @@ GdipCreateFontFromLogfontW @82
 GdipCreateFromHDC2 @83
 GdipCreateFromHDC @84
 GdipCreateHBITMAPFromBitmap @87
+GdipCreateHICONFromBitmap @88
 GdipCreateImageAttributes @91
 GdipCreateRegion @116
 GdipCreateRegionHrgn @117
@@ -70,6 +72,7 @@ GdipGetImageVerticalResolution @284
 GdipGetImageWidth @285
 GdipGetLineSpacing @295
 GdipGetStringFormatFlags @375
+GdipImageForceValidation @391
 GdipIsStyleAvailable @407
 GdipLoadImageFromFile @419
 GdipLoadImageFromFileICM @420
