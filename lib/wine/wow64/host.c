@@ -1572,6 +1572,16 @@ S(GetCharABCWidthsW) { return GetCharABCWidthsW(H(0),a[1],a[2],P(3)); }
 S(GetFontUnicodeRanges) { return GetFontUnicodeRanges(H(0),P(1)); }
 S(GetFontData) { return GetFontData(H(0),a[1],a[2],P(3),a[4]); }
 S(CreateCompatibleDC) {return ptr32(CreateCompatibleDC(H(0)));}
+S(CreateEnhMetaFileA) { return ptr32(CreateEnhMetaFileA(H(0),P(1),P(2),P(3))); }
+S(CreateEnhMetaFileW) { return ptr32(CreateEnhMetaFileW(H(0),P(1),P(2),P(3))); }
+S(CloseEnhMetaFile) { return ptr32(CloseEnhMetaFile(H(0))); }
+S(DeleteEnhMetaFile) { return DeleteEnhMetaFile(H(0)); }
+S(GetEnhMetaFileBits) { return GetEnhMetaFileBits(H(0),a[1],P(2)); }
+S(SetEnhMetaFileBits) { return ptr32(SetEnhMetaFileBits(a[0],P(1))); }
+S(GetEnhMetaFileHeader) { return GetEnhMetaFileHeader(H(0),a[1],P(2)); }
+S(GetEnhMetaFileDescriptionA) { return GetEnhMetaFileDescriptionA(H(0),a[1],P(2)); }
+S(GetEnhMetaFileDescriptionW) { return GetEnhMetaFileDescriptionW(H(0),a[1],P(2)); }
+S(GdiComment) { return GdiComment(H(0),a[1],P(2)); }
 S(CreateBitmap) { return ptr32(CreateBitmap(a[0],a[1],a[2],a[3],P(4))); }
 S(CreatePen) { return ptr32(CreatePen(a[0],a[1],a[2])); }
 S(CreatePatternBrush) { return ptr32(CreatePatternBrush(H(0))); }

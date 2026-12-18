@@ -363,6 +363,16 @@ SetLayout @376
 GetRandomRgn @377
 CreateICW @378
 ExecuteLayeredWindowPixels @379
+CreateEnhMetaFileA @380
+CreateEnhMetaFileW @381
+CloseEnhMetaFile @382
+DeleteEnhMetaFile @383
+GetEnhMetaFileBits @384
+SetEnhMetaFileBits @385
+GetEnhMetaFileHeader @386
+GetEnhMetaFileDescriptionA @387
+GetEnhMetaFileDescriptionW @388
+GdiComment @389
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
 GdiAlphaBlend @1523
 GdiGradientFill @1585

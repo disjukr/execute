@@ -34,6 +34,7 @@ static const struct gdi_obj_funcs dc_funcs,brush_funcs;
 #define alloc_dc_attr() calloc(1,sizeof(DC_ATTR))
 #define free_dc_attr free
 static void free_dc_ptr(DC *);
+static void EMFDC_DeleteDC(DC_ATTR *);
 static BOOL NtGdiDeleteObjectApp(HGDIOBJ);
 static DWORD get_object_type(HGDIOBJ);
 static HANDLE NtGdiGetDCObject(HDC, UINT);
@@ -185,7 +186,8 @@ static DWORD get_object_type(HGDIOBJ object)
     DWORD type = entry ? entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT : 0;
     if (type == NTGDI_OBJ_DC) {
         DC *dc = (DC *)entry_obj(entry);
-        if (dc->physDev != &dc->nulldrv && ((browser_device *)dc->physDev)->bitmap)
+        if (dc->attr->emf) type = NTGDI_OBJ_ENHMETADC;
+        else if (dc->physDev != &dc->nulldrv && ((browser_device *)dc->physDev)->bitmap)
             type = NTGDI_OBJ_MEMDC;
     }
     pthread_mutex_unlock(&gdi_lock);
@@ -1361,6 +1363,7 @@ HBRUSH WINAPI ExecuteSystemColorBrush(UINT index,COLORREF color)
 #include "gdi-dc-state.h"
 static void free_dc_ptr(DC *dc)
 {
+    if (dc->attr->emf) EMFDC_DeleteDC(dc->attr);
     while (dc->saved_dc) {
         DC *saved=dc->saved_dc;
         dc->saved_dc=saved->saved_dc;
@@ -2352,6 +2355,7 @@ BOOL WINAPI DeleteDC(HDC h)
 }
 BOOL WINAPI DeleteObject(HGDIOBJ obj)
 {
+    if (get_object_type(obj)==NTGDI_OBJ_ENHMETAFILE) return DeleteEnhMetaFile(obj);
     DC *dc=GDI_GetObjPtr(obj,NTGDI_OBJ_DC);
     if (dc) {
         BOOL restricted=as_printer_device(dc)!=NULL ||
@@ -2537,6 +2541,8 @@ int WINAPI GetDeviceCaps(HDC h,int index) {
         case TECHNOLOGY: return DT_RASDISPLAY;
         case HORZRES: case DESKTOPHORZRES: return rect.right;
         case VERTRES: case DESKTOPVERTRES: return rect.bottom;
+        case HORZSIZE: return max(1,((LONGLONG)rect.right*254+480)/960);
+        case VERTSIZE: return max(1,((LONGLONG)rect.bottom*254+480)/960);
         case RASTERCAPS: return 0;
         default: break;
         }
@@ -2544,6 +2550,7 @@ int WINAPI GetDeviceCaps(HDC h,int index) {
     switch(index){case RASTERCAPS:return RC_BITBLT|RC_DIBTODEV|RC_STRETCHBLT|RC_STRETCHDIB;
     case BITSPIXEL:return 32;case PLANES:return 1;case LOGPIXELSX:case LOGPIXELSY:return 96;default:return 0;}
 }
+#include "gdi-emf.h"
 struct indexed_copy { void *dst;const void *src;const DWORD *palette;int w,h,dst_stride,src_stride,sw,sh; };
 void DisplayIndexed(const struct indexed_copy *);
 enum copy_format { COPY_INDEX8, COPY_BGRX, COPY_WINDOW_RGBA };
