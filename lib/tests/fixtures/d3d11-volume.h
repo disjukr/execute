@@ -212,6 +212,78 @@ static void check_volume_target(ID3D11Device *device,ID3D11DeviceContext *ctx,UI
     CHECK(!ID3D11Texture3D_Release(stage));
 }
 
+static void check_volume_mips(ID3D11Device *device,ID3D11DeviceContext *ctx)
+{
+    D3D11_TEXTURE3D_DESC d={8,4,8,4,DXGI_FORMAT_R8G8B8A8_UNORM,D3D11_USAGE_DEFAULT,
+        D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,D3D11_RESOURCE_MISC_GENERATE_MIPS};
+    ID3D11Texture3D *volume,*stage;
+    ID3D11ShaderResourceView *view;
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    D3D11_TEXTURE3D_DESC bad=d;
+    bad.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    CHECK(ID3D11Device_CreateTexture3D(device,&bad,NULL,NULL)==E_INVALIDARG);
+    bad.BindFlags=D3D11_BIND_RENDER_TARGET;
+    CHECK(ID3D11Device_CreateTexture3D(device,&bad,NULL,NULL)==E_INVALIDARG);
+    UINT original[256],input[32],blank[4]={0},marker=0xffabcdef;
+    for (UINT i=0;i<ARRAYSIZE(original);i++) original[i]=0xff123456;
+    for (UINT i=0;i<ARRAYSIZE(input);i++)
+        input[i]=0xff000000|(i&1 ? 0xc0 : 0x40)|(i&4 ? 0xc000 : 0x4000)|(i&16 ? 0xe00000 : 0x200000);
+    const D3D11_SUBRESOURCE_DATA data[]={{original,32,128},{input,16,32},{blank,8,8},{&marker,4,4}};
+    CHECK(ID3D11Device_CreateTexture3D(device,&d,data,&volume)==S_OK);
+    ID3D11Resource *res=(ID3D11Resource *)volume;
+    d.Usage=D3D11_USAGE_STAGING;
+    d.BindFlags=d.MiscFlags=0;
+    d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    CHECK(ID3D11Device_CreateTexture3D(device,&d,NULL,&stage)==S_OK);
+    ID3D11Resource *dst=(ID3D11Resource *)stage;
+    for (UINT pass=0;pass<2;pass++) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv={.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE3D,
+            .Texture3D={1+pass,pass ? UINT_MAX : 2}};
+        CHECK(ID3D11Device_CreateShaderResourceView(device,res,&srv,&view)==S_OK);
+        ID3D11DeviceContext_GenerateMips(ctx,view);
+        ID3D11ShaderResourceView_Release(view);
+        ID3D11DeviceContext_CopyResource(ctx,dst,res);
+        for (UINT level=0;level<4;level++) {
+            CHECK(ID3D11DeviceContext_Map(ctx,dst,level,D3D11_MAP_READ,0,&mapped)==S_OK);
+            const UINT *pixels=mapped.pData;
+            for (UINT i=0;i<(level==3 ? 1u : 256u>>(level*3));i++) {
+                UINT expected=level==0 ? original[i] : level==1 ? input[i] :
+                    level==2 ? (i<2 ? 0xff208080 : 0xffe08080) : pass ? 0xff808080 : marker;
+                if (pixels[i]!=expected) ExitProcess(5500+10*pass+level);
+            }
+            ID3D11DeviceContext_Unmap(ctx,dst,level);
+        }
+    }
+    CHECK(!ID3D11Texture3D_Release(stage));
+    CHECK(!ID3D11Texture3D_Release(volume));
+
+    /* 1x3x5 -> 1x1x2 -> 1x1x1. The middle row contains 0,4,6,8,12.
+     * Linear sampling at output texel centers yields 3 and 9, then 6. */
+    d=(D3D11_TEXTURE3D_DESC){1,3,5,0,DXGI_FORMAT_R16_FLOAT,D3D11_USAGE_DEFAULT,
+        D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,D3D11_RESOURCE_MISC_GENERATE_MIPS};
+    const WORD values[15]={[4]=0x4400,[7]=0x4600,[10]=0x4800,[13]=0x4a00};
+    CHECK(ID3D11Device_CreateTexture3D(device,&d,NULL,&volume)==S_OK);
+    res=(ID3D11Resource *)volume;
+    ID3D11DeviceContext_UpdateSubresource(ctx,res,0,NULL,values,2,6);
+    CHECK(ID3D11Device_CreateShaderResourceView(device,res,NULL,&view)==S_OK);
+    ID3D11DeviceContext_GenerateMips(ctx,view);
+    ID3D11ShaderResourceView_Release(view);
+    d.Usage=D3D11_USAGE_STAGING;
+    d.BindFlags=d.MiscFlags=0;
+    d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    CHECK(ID3D11Device_CreateTexture3D(device,&d,NULL,&stage)==S_OK);
+    dst=(ID3D11Resource *)stage;
+    ID3D11DeviceContext_CopyResource(ctx,dst,res);
+    for (UINT level=1;level<3;level++) {
+        CHECK(ID3D11DeviceContext_Map(ctx,dst,level,D3D11_MAP_READ,0,&mapped)==S_OK);
+        const WORD *p=mapped.pData;
+        CHECK(level==1 ? p[0]==0x4200 && p[1]==0x4880 : p[0]==0x4600);
+        ID3D11DeviceContext_Unmap(ctx,dst,level);
+    }
+    CHECK(!ID3D11Texture3D_Release(stage));
+    CHECK(!ID3D11Texture3D_Release(volume));
+}
+
 /* VS passes through POSITION and TEXCOORD.xyz. PS reads Texture3D t7
  * with sampler s3, or issues samplerless loads and queries. */
 static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
@@ -495,6 +567,7 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
         }
     }
     ID3D11DeviceContext_ClearState(ctx);
+    check_volume_mips(device,ctx);
     CHECK(!ID3D11Texture3D_Release(texture));
     ID3D11Texture2D_Release(rt);
     ID3D11Texture2D_Release(stage);

@@ -216,8 +216,12 @@ blocks for byte-exact staging reads.
 D3D11 render target views can address a range of slices within one mip of
 an R8, RG8, RGBA8 or BGRA8 UNORM volume or an R16, RG16 or RGBA16 FLOAT
 volume. A clear covers the selected range. Draws write to the first slice
-of the view using WebGPU depth slices. Geometry shader layer selection
-and unordered access views are unsupported.
+of the view using WebGPU depth slices. On a volume created with both
+render target and shader resource bindings and the GENERATE_MIPS flag,
+GenerateMips filters the selected shader resource view's mip range on
+the GPU. The format query advertises automatic mip generation only for
+volume-only formats since 2D render targets currently have a single level.
+Geometry shader layer selection and unordered access views are unsupported.
 
 DirectSound uses Web Audio for PCM playback. Live writes to a looping buffer
 are copied into a shared ring and mixed by an AudioWorklet. Serve the runtime

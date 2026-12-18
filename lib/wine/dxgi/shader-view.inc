@@ -54,6 +54,24 @@ D3D_PRIVATE_METHODS(srv,ID3D11ShaderResourceView)
 static const ID3D11ShaderResourceViewVtbl srv_vtbl={
     srv_query,srv_add,srv_release,srv_device,srv_GetPrivateData,srv_SetPrivateData,srv_SetPrivateDataInterface,srv_resource,srv_desc
 };
+#ifdef EXECUTE_ATLAS_DRAW
+static void WINAPI d3d_context_GenerateMips(ID3D11DeviceContext *iface,ID3D11ShaderResourceView *view)
+{
+    if (!view || view->lpVtbl!=&srv_vtbl) return;
+    struct shader_view *v=srv_impl(view);
+    struct browser_surface *s=v->surface;
+    if (v->desc.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE3D ||
+        s->device!=d3d_context_impl(iface)->device ||
+        !(s->volume_desc.MiscFlags&D3D11_RESOURCE_MISC_GENERATE_MIPS) ||
+        v->desc.Texture3D.MipLevels<2 || InterlockedCompareExchange(&s->busy,2,0)) return;
+    const UINT status=gfx_call((struct gfx_request){.command=GFX_GENERATE_VOLUME_MIPS,.resource=s->resource,
+        .width=v->desc.Texture3D.MostDetailedMip,.height=v->desc.Texture3D.MipLevels});
+    if (!status) s->uploaded=TRUE;
+    InterlockedExchange(&s->busy,0);
+    if (status) d3d_fixture_unsupported();
+}
+#endif
+
 static HRESULT create_shader_view(struct browser_surface *s,ID3D11Resource *resource,
         D3D11_SHADER_RESOURCE_VIEW_DESC view,ID3D11ShaderResourceView **out)
 {
