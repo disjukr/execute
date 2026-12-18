@@ -75,9 +75,9 @@ The probe verifies read access and returns the current file size. With both meth
 opening a large file for reading no longer downloads it just to inspect the header.
 While a read-only handle excludes writes and replacement, Execute can reuse
 a window for short reads. After at least two consecutive reads totaling 512 KiB,
-Execute may read ahead by up to 2 MiB on an unlocked synchronous handle.
-Only one such block is prefetched per launch at a time. A failed or short prefetch
-falls back to the requested range. Handles that permit writers or replacement
+Execute may read an unlocked synchronous handle in blocks of up to 2 MiB.
+One stream per launch can fetch the next block while the application consumes
+the current one. A failed or short prefetch falls back to the requested range. Handles that permit writers or replacement
 read live ranges. A synchronous reader can still seek locally using a shared
 file position that the host can reclaim.
 A range read returns a fresh transferable `ArrayBuffer` of at most `count` bytes, shortened at EOF.
@@ -313,8 +313,10 @@ delay imports, forwarders and `LoadLibrary`. For the appmodel runtime, GDI UAP
 initialization and Shell Folders contracts, Execute routes the corresponding
 Windows default providers to its KernelBase, GDI32 and Shell32. Importer-specific
 mappings and explicit DLL paths stay intact. Child processes inherit the
-same override. 32-bit guest behavior is unchanged. Omit the prop to keep the
-Wine default. Invalid or unsupported data fails the launch; the namespace
+same override. PE32 processes also use the supplied namespace and preserve
+importer-specific mappings. The 32-bit loader redirects the selected host
+to the corresponding PE32 implementation, including registry calls in Advapi32.
+Omit the prop to keep the Wine default. Invalid data fails the launch. The namespace
 must be at most 1 MiB. The schema does not provide DLL binaries, which still
 come from the guest file system, or add package activation or WinRT support.
 
