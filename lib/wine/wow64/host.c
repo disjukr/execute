@@ -721,6 +721,25 @@ S(GlobalFlags) { return GlobalFlags(P(0)); }
 S(GetFileSize) { return GetFileSize(H(0),P(1)); }
 S(SetFilePointer) { return SetFilePointer(H(0),a[1],P(2),a[3]); }
 S(SetEndOfFile) { return SetEndOfFile(H(0)); }
+
+/* The status words and event in OVERLAPPED are pointer-sized. Marshal
+ * just those fields and preserve the 64-bit byte offset on both ABIs. */
+static BOOL file_lock32(UINT *a,BOOL unlock)
+{
+    struct overlapped32 { DWORD status,bytes,low,high,event; } *guest=P(unlock ? 4 : 5);
+    OVERLAPPED io;
+    if (guest) io=(OVERLAPPED){.Internal=guest->status,.InternalHigh=guest->bytes,
+        .Offset=guest->low,.OffsetHigh=guest->high,.hEvent=ULongToHandle(guest->event)};
+    BOOL result=unlock ? UnlockFileEx(H(0),a[1],a[2],a[3],guest ? &io : NULL) :
+        LockFileEx(H(0),a[1],a[2],a[3],a[4],guest ? &io : NULL);
+    if (guest) {
+        guest->status=(DWORD)io.Internal;
+        guest->bytes=(DWORD)io.InternalHigh;
+    }
+    return result;
+}
+S(LockFileEx) { return file_lock32(a,FALSE); }
+S(UnlockFileEx) { return file_lock32(a,TRUE); }
 S(FlushFileBuffers) { return FlushFileBuffers(H(0)); }
 S(GetCurrentDirectoryW) { return GetCurrentDirectoryW(a[0],P(1)); }
 S(GetFileAttributesA) { return GetFileAttributesA(P(0)); }
@@ -825,6 +844,11 @@ S(CreateSemaphoreW) {
     struct attributes32 sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
     return HandleToLong(CreateSemaphoreW(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));
+}
+S(RtlUpcaseUnicodeChar)
+{
+    WCHAR (WINAPI *upper)(WCHAR)=(void *)native_export(L"ntdll.dll","RtlUpcaseUnicodeChar");
+    return upper ? upper(a[0]) : (WCHAR)a[0];
 }
 S(RtlDowncaseUnicodeChar)
 {

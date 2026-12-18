@@ -1,4 +1,4 @@
-/* Guest bindings for Wine direct compound storage on ILockBytes.
+/* Guest bindings for Wine compound storage on file and memory ILockBytes.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 #define _OLE32_
 #define _CRTBLD

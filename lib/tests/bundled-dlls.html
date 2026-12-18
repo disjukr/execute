@@ -54,6 +54,8 @@ try {
   const mode = new URLSearchParams(location.search);
   const filename = mode.has("throw") ? "ucrt-throw-probe.exe" :
     mode.has("wow64-profile") ? "wow64-profile.exe" :
+    mode.has("wow64-storage") ? "wow64-storage.exe" :
+    mode.has("ole-storage") ? "ole-storage.exe" :
     mode.has("wow64-fonts") ? "wow64-fonts.exe" :
     mode.has("gdi-fonts") ? "gdi-fonts.exe" :
     mode.has("message-box") ? "message-box.exe" :
