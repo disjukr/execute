@@ -1428,7 +1428,13 @@
     ["NtGetContextThread","code"],
     ["RtlCreateEnvironment","code"],
     ["RtlDestroyEnvironment","code"],
-    ["RtlCreateEnvironmentEx","kernelbase.RtlCreateEnvironmentEx"]
+    ["RtlCreateEnvironmentEx","kernelbase.RtlCreateEnvironmentEx"],
+    ["RtlSetEnvironmentVar","code"],
+    ["RtlQueryEnvironmentVariable","code"],
+    ["RtlExpandEnvironmentStrings","code"],
+    ["RtlSetEnvironmentVariable","code"],
+    ["RtlQueryEnvironmentVariable_U","code"],
+    ["RtlExpandEnvironmentStrings_U","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

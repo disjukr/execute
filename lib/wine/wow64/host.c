@@ -1001,6 +1001,67 @@ S(RtlDestroyEnvironment)
     NTSTATUS (WINAPI *destroy)(WCHAR *)=(void *)native_export(L"ntdll.dll","RtlDestroyEnvironment");
     return destroy ? destroy(P(0)) : (NTSTATUS)0xc000007a;
 }
+/* A successful setter can reallocate an explicit block. Keep the process
+ * environment case (NULL pointer-to-pointer) distinct from a guest address. */
+static NTSTATUS set_native_environment(UINT *a,BOOL counted)
+{
+    ULONG *slot=P(0);
+    WCHAR *block=slot ? ULongToPtr(*slot) : NULL;
+    NTSTATUS status;
+    if (counted) {
+        NTSTATUS (WINAPI *set)(WCHAR **,const WCHAR *,SIZE_T,const WCHAR *,SIZE_T)=
+            (void *)native_export(L"ntdll.dll","RtlSetEnvironmentVar");
+        if (!set) return (NTSTATUS)0xc000007a;
+        status=set(slot ? &block : NULL,P(1),a[2],P(3),a[4]);
+    } else {
+        UNICODE_STRING name,value;
+        NTSTATUS (WINAPI *set)(WCHAR **,UNICODE_STRING *,UNICODE_STRING *)=
+            (void *)native_export(L"ntdll.dll","RtlSetEnvironmentVariable");
+        if (!set) return (NTSTATUS)0xc000007a;
+        status=set(slot ? &block : NULL,unicode_str_32to64(&name,P(1)),unicode_str_32to64(&value,P(2)));
+    }
+    if (!status && slot) *slot=ptr32(block);
+    return status;
+}
+S(RtlSetEnvironmentVar) { return set_native_environment(a,TRUE); }
+S(RtlSetEnvironmentVariable) { return set_native_environment(a,FALSE); }
+
+static NTSTATUS counted_environment(UINT *a,const char *function)
+{
+    NTSTATUS (WINAPI *call)(const WCHAR *,const WCHAR *,SIZE_T,WCHAR *,SIZE_T,SIZE_T *)=
+        (void *)native_export(L"ntdll.dll",function);
+    if (!call) return (NTSTATUS)0xc000007a;
+    SIZE_T length=0;
+    NTSTATUS status=call(P(0),P(1),a[2],P(3),a[4],&length);
+    if (a[5]) *(ULONG *)P(5)=(ULONG)length;
+    return status;
+}
+S(RtlQueryEnvironmentVariable) { return counted_environment(a,"RtlQueryEnvironmentVariable"); }
+S(RtlExpandEnvironmentStrings) { return counted_environment(a,"RtlExpandEnvironmentStrings"); }
+
+static NTSTATUS unicode_environment(UINT *a,BOOL expand)
+{
+    UNICODE_STRING source,dest;
+    UNICODE_STRING32 *output=P(2);
+    if (!unicode_str_32to64(&source,P(1)) || !unicode_str_32to64(&dest,output))
+        return STATUS_INVALID_PARAMETER;
+    NTSTATUS status;
+    if (expand) {
+        NTSTATUS (WINAPI *call)(const WCHAR *,const UNICODE_STRING *,UNICODE_STRING *,ULONG *)=
+            (void *)native_export(L"ntdll.dll","RtlExpandEnvironmentStrings_U");
+        if (!call) return (NTSTATUS)0xc000007a;
+        status=call(P(0),&source,&dest,P(3));
+    } else {
+        NTSTATUS (WINAPI *call)(WCHAR *,UNICODE_STRING *,UNICODE_STRING *)=
+            (void *)native_export(L"ntdll.dll","RtlQueryEnvironmentVariable_U");
+        if (!call) return (NTSTATUS)0xc000007a;
+        status=call(P(0),&source,&dest);
+    }
+    output->Length=dest.Length;
+    return status;
+}
+S(RtlQueryEnvironmentVariable_U) { return unicode_environment(a,FALSE); }
+S(RtlExpandEnvironmentStrings_U) { return unicode_environment(a,TRUE); }
 S(RtlGetVersion)
 {
     NTSTATUS (WINAPI *get)(OSVERSIONINFOW *)=(void *)native_export(L"ntdll.dll","RtlGetVersion");
