@@ -33,7 +33,11 @@ DefWindowProcA @17
 LoadMenuA @89
 LoadMenuW @90
 DestroyMenu @20
+CreateMenu @399
+GetDlgCtrlID @40
 CreatePopupMenu @14
+DrawTextExW @24
+DrawTextW @142
 AppendMenuW @2
 TrackPopupMenu @116
 TrackPopupMenuEx @117
@@ -77,12 +81,10 @@ IsZoomed @86
 IsHungAppWindow @78
 GetWindowRect @67
 GetClientRect @35
-GetDlgCtrlID @40
 GetDlgItem @41
 GetDlgItemTextW @42
 SetDlgItemTextW @104
 SendDlgItemMessageW @103
-DrawTextExW @24
 CreateAcceleratorTableW @13
 CopyAcceleratorTableW @11
 DestroyAcceleratorTable @19
@@ -147,7 +149,6 @@ RegisterClassExW @138
 TranslateMessage @139
 UpdateWindow @140
 RedrawWindow @141
-DrawTextW @142
 SetWindowPos @143
 MoveWindow @144
 GetDC @145

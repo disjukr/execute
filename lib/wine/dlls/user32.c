@@ -711,9 +711,9 @@ static HWND WIN_GetFullHandle(HWND hwnd)
 }
 #include "wine-user32-amd64.inc"
 #include "user32-default-case.h"
-INT WINAPI GetDlgCtrlID(HWND hwnd) { return (INT)GetWindowLongPtrW(hwnd,GWLP_ID); }
 LONG BuildGuestHwndSiblings(HWND first,ULONG capacity,HWND *buffer,ULONG *size);
 #endif
+INT WINAPI GetDlgCtrlID(HWND hwnd) { return (INT)GetWindowLongPtrW(hwnd,GWLP_ID); }
 LONG BuildGuestHwndList(HWND first,ULONG capacity,HWND *buffer,ULONG *size,unsigned mode);
 
 static HWND *snapshot_guest_windows(HWND root,ULONG *length)
@@ -1648,6 +1648,7 @@ BOOL WINAPI AppendMenuA(HMENU menu,UINT flags,UINT_PTR id,LPCSTR text)
     BOOL ok=MultiByteToWideChar(CP_ACP,0,text,-1,wide,length) && AppendMenuW(menu,flags,id,wide);
     HeapFree(GetProcessHeap(),0,wide);return ok;
 }
+HMENU WINAPI CreateMenu(void) { return NtUserCreateMenu(); }
 HMENU WINAPI CreatePopupMenu(void) { return NtUserCreatePopupMenu(); }
 BOOL WINAPI TrackPopupMenuEx(HMENU menu,UINT flags,int x,int y,HWND hwnd,TPMPARAMS *params)
 {
@@ -2190,14 +2191,10 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
 #if defined(_WIN64) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
     if (child && unicode) name=production_edit_class(name);
 #endif
-#ifdef _WIN64
     if (child && (!unicode || !cs->hwndParent || (cs->style&WS_POPUP))) {
         SetLastError(!cs->hwndParent ? ERROR_INVALID_WINDOW_HANDLE : ERROR_NOT_SUPPORTED);
         return NULL;
     }
-#else
-    if (child && cs->hwndParent) return NULL;
-#endif
     if (!message_only && !resolve_overlapped_default_size(cs)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
@@ -2299,8 +2296,10 @@ fail:
         GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
         return NULL;
     }
-    if (!(proc=window_procedure(hwnd))) return NULL;
-    if ((cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,FALSE);
+    if (child && !(cs->dwExStyle&WS_EX_NOPARENTNOTIFY))
+        SendMessageW(cs->hwndParent,WM_PARENTNOTIFY,MAKEWPARAM(WM_CREATE,(UINT_PTR)cs->hMenu),(LPARAM)hwnd);
+    if (!window_procedure(hwnd)) return NULL;
+    if (!child && (cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,FALSE);
     return GuiRequest(hwnd,GUI_INVALIDATE,0,NULL) ? hwnd : NULL;
 #endif
 }
@@ -3057,8 +3056,6 @@ static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wpar
 #define SendDlgItemMessageW dlg_item_text_message
 #include "wine-user32-dialog-text.inc"
 #undef SendDlgItemMessageW
-#include "user32-draw-text.h"
-#include "wine-user32-draw-text.inc"
 __declspec(dllimport) HPEN WINAPI ExecuteCreateFocusPen(void);
 
 /* Wine user32/uitools.c uses an alternate cosmetic pen and R2_NOT. */
@@ -3084,6 +3081,8 @@ BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
 }
 #include "user32-frame-track.h"
 #endif
+#include "user32-draw-text.h"
+#include "wine-user32-draw-text.inc"
 #include "user32-accelerators.h"
 #define TRACE_(channel) TRACE
 #include "wine-user32-accelerators.inc"
@@ -3465,6 +3464,7 @@ void WINAPI ExecuteSetWindowDragDropCleanup(window_cleanup_fn cleanup)
 {
     __atomic_store_n(&window_dragdrop_cleanup,cleanup,__ATOMIC_RELEASE);
 }
+#endif
 
 static BOOL notify_guest_destroy_tree(HWND hwnd,BOOL orphan)
 {
@@ -3505,14 +3505,18 @@ static BOOL retire_guest_destroy_tree(HWND hwnd)
     const HDC dc=DisplayWindowDC(hwnd);
     const HMENU menu=dc ? DisplayFreeDC(dc) : NULL;
     proc(hwnd,WM_NCDESTROY,0,0);
+#ifdef _WIN64
     AcquireSRWLockExclusive(&service_lock);
     window_cleanup_fn cleanup=detach_service_window(hwnd);
     ReleaseSRWLockExclusive(&service_lock);
     if (cleanup) cleanup(hwnd);
     free_window_extra(hwnd);
+#endif
     cleanup_window_scale(hwnd);
+#ifdef _WIN64
     cleanup=__atomic_load_n(&window_dragdrop_cleanup,__ATOMIC_ACQUIRE);
     if (cleanup) cleanup(hwnd);
+#endif
     if (menu) DestroyMenu(menu);
     HMENU system=lookup_system_menu(hwnd);
     if (system) DestroyMenu(system);
@@ -3532,26 +3536,10 @@ static BOOL destroy_guest_window(HWND hwnd,BOOL orphan)
 #endif
     return retire_guest_destroy_tree(hwnd);
 }
-#endif
 
 BOOL WINAPI DestroyWindow(HWND hwnd)
 {
-#ifdef _WIN64
     return destroy_guest_window(hwnd,FALSE);
-#else
-    HDC dc=DisplayWindowDC(hwnd);
-    WNDPROC proc=window_procedure(hwnd);
-    if (!dc || !proc || !GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,0,NULL)) return FALSE;
-    /* Keep the HWND valid and marked throughout both destruction callbacks. */
-    HMENU menu=DisplayFreeDC(dc);
-    proc(hwnd,WM_DESTROY,0,0);
-    if ((proc=window_procedure(hwnd))) proc(hwnd,WM_NCDESTROY,0,0);
-    cleanup_window_scale(hwnd);
-    if (menu) DestroyMenu(menu);
-    HMENU system=lookup_system_menu(hwnd);
-    if (system) DestroyMenu(system);
-    return GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
-#endif
 }
 
 LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)

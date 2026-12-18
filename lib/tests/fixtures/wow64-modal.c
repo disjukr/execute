@@ -668,6 +668,60 @@ static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     }
     return FALSE;
 }
+static HWND tree_parent,tree_child;
+static UINT tree_order,tree_creates;
+static LRESULT CALLBACK tree_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if (msg==WM_PARENTNOTIFY && LOWORD(wp)==WM_CREATE) {
+        if (hwnd!=tree_parent || HIWORD(wp)!=0x1234 || !IsWindow((HWND)lp)) ExitProcess(431);
+        tree_creates++;
+    }
+    if (msg==WM_DESTROY) tree_order=tree_order*10+(hwnd==tree_parent?1:2);
+    if (msg==WM_NCDESTROY) tree_order=tree_order*10+(hwnd==tree_parent?4:3);
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+static void check_window_tree(HINSTANCE self)
+{
+    WNDCLASSW wc={.lpfnWndProc=tree_proc,.lpszClassName=L"WindowTree",.hInstance=self};
+    if (!RegisterClassW(&wc)) ExitProcess(432);
+    tree_parent=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,10,12,128,96,NULL,NULL,self,NULL);
+    if (!tree_parent) ExitProcess(433);
+    tree_child=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD,7,3,0,0,tree_parent,(HMENU)0x1234,self,NULL);
+    if (!tree_child || tree_creates!=1 || GetDlgCtrlID(tree_child)!=0x1234 ||
+        GetParent(tree_child)!=tree_parent || !IsChild(tree_parent,tree_child) ||
+        GetWindow(tree_parent,GW_CHILD)!=tree_child || GetDlgItem(tree_parent,0x1234)!=tree_child) ExitProcess(434);
+    HWND nested=CreateWindowExW(WS_EX_NOPARENTNOTIFY,wc.lpszClassName,L"",WS_CHILD,0,0,2,3,
+                                tree_child,NULL,self,NULL);
+    if (!nested || GetDlgCtrlID(nested) || GetDlgItem(tree_child,0)!=nested ||
+        !IsChild(tree_parent,nested) || tree_creates!=1) ExitProcess(435);
+    if (!DestroyWindow(tree_parent) || tree_order!=122334 || IsWindow(nested) ||
+        IsWindow(tree_child) || IsWindow(tree_parent)) ExitProcess(436);
+    if (!UnregisterClassW(wc.lpszClassName,self)) ExitProcess(437);
+}
+
+static void check_menu_and_text(void)
+{
+    HMENU menu=CreateMenu();
+    if (!menu || !AppendMenuW(menu,MF_STRING,42,L"Item") || GetMenuItemID(menu,0)!=42 ||
+        !DestroyMenu(menu)) ExitProcess(438);
+    static const WCHAR path[]=L"C:\\Fixture\\ExecuteMetrics.ttf";
+    LOGFONTW lf={.lfHeight=-20,.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 Sans"};
+    if (!AddFontResourceExW(path,FR_PRIVATE,NULL)) ExitProcess(440);
+    HFONT font=CreateFontIndirectW(&lf);
+    HDC dc=CreateCompatibleDC(NULL);
+    HGDIOBJ old=SelectObject(dc,font);
+    if (!dc || !font || !old) ExitProcess(441);
+    RECT rect={0,0,200,100};
+    WCHAR label[]=L"AB한글";
+    DRAWTEXTPARAMS params={.cbSize=sizeof(params)};
+    UINT flags=DT_CALCRECT|DT_SINGLELINE|DT_NOPREFIX;
+    int height=DrawTextW(dc,label,-1,&rect,flags);
+    if (height<=0 || rect.right<=0 || rect.bottom!=height ||
+        DrawTextExW(dc,label,4,&rect,flags,&params)!=height || params.uiLengthDrawn!=4) ExitProcess(439);
+    if (SelectObject(dc,old)!=font || !DeleteObject(font) || !DeleteDC(dc) ||
+        !RemoveFontResourceExW(path,FR_PRIVATE,NULL)) ExitProcess(442);
+}
+
 void start(void)
 {
     HMODULE self=GetModuleHandleW(NULL);
@@ -675,6 +729,8 @@ void start(void)
     check_font_callbacks();
     check_icon(self);
     check_queue();
+    check_menu_and_text();
+    check_window_tree(self);
     check_position(self);
     check_subclass_lifetime(self);
     check_layered(self);

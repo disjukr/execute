@@ -291,7 +291,8 @@ try {
       if (waitableRearmed) watches[3].send({kind:'removed',entryKind:'file',path:'C:\\Watch\\new.txt'});
     }
   };
-  if (fontMetricsFixture || fontRenderFixture) window.fontFileRequests=[];
+  const fontFileFixture = fontMetricsFixture || fontRenderFixture || name==='wow64-modal.exe';
+  if (fontFileFixture) window.fontFileRequests=[];
   let guestNetwork;
   if (name==='winsock-host.exe' || name==='wow64-network.exe') {
     const {createGuestNetwork}=await import('../network-host.js');
@@ -357,7 +358,7 @@ try {
           window.fontFileRequests.push(path);
           return path.toLowerCase().includes('broken') ? new Uint8Array(15) : undefined;
         }
-        if ((fontMetricsFixture || fontRenderFixture) && path.toLowerCase()==='c:\\fixture\\executemetrics.ttf') {
+        if (fontFileFixture && path.toLowerCase()==='c:\\fixture\\executemetrics.ttf') {
           window.fontFileRequests.push(path);
           return new Uint8Array(await (await fetch('execute-metrics.ttf')).arrayBuffer());
         }

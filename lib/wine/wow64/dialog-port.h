@@ -213,6 +213,8 @@ HWND WINAPI GetDlgItem(HWND hwnd,int id)
 {
     DIALOGINFO *d=DIALOG_get_info(hwnd,FALSE);
     if (d) for (UINT i=0;i<d->count;++i) if (d->controls[i].id==(UINT)id) return d->controls[i].hwnd;
+    for (HWND child=GetWindow(hwnd,GW_CHILD);child;child=GetWindow(child,GW_HWNDNEXT))
+        if (GetDlgCtrlID(child)==id) return child;
     return NULL;
 }
 BOOL WINAPI IsWindow(HWND hwnd)
