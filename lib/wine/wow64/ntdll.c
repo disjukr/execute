@@ -24,5 +24,9 @@ typedef const RTL_BITMAP *PCRTL_BITMAP;
 #define TRACE(...) ((void)0)
 #define __popcnt(x) __builtin_popcount(x)
 #define memset(p,value,len) __stosb((BYTE *)(p),value,len)
+#undef RtlMoveMemory
+#undef RtlFillMemory
+#undef RtlZeroMemory
+#include "wine-rtl-memory32.inc"
 #include "wine-bitmap32.inc"
 #include "wine-frames32.inc"

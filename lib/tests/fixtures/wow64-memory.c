@@ -83,8 +83,33 @@ static void check_code_change(void)
         if (add_pair(i)!=i+26) ExitProcess(22);
 }
 
+static void check_rtl_memory(void)
+{
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll"),nt=LoadLibraryW(L"ntdll.dll");
+    void (WINAPI *move)(void *,const void *,SIZE_T)=(void *)GetProcAddress(kernel,"RtlMoveMemory");
+    void (WINAPI *fill)(void *,SIZE_T,BYTE)=(void *)GetProcAddress(kernel,"RtlFillMemory");
+    void (WINAPI *zero)(void *,SIZE_T)=(void *)GetProcAddress(kernel,"RtlZeroMemory");
+    SIZE_T (WINAPI *compare)(const void *,const void *,SIZE_T)=(void *)GetProcAddress(nt,"RtlCompareMemory");
+    SIZE_T (WINAPI *words)(void *,SIZE_T,ULONG)=(void *)GetProcAddress(nt,"RtlCompareMemoryUlong");
+    void (WINAPI *set)(ULONG *,ULONG,ULONG)=(void *)GetProcAddress(nt,"RtlFillMemoryUlong");
+    BYTE bytes[8]={0,1,2,3,4,5,6,7},expected[8]={0,1,1,2,3,4,5,7};
+    ULONG values[3]={0,0,99};
+    if (!move || !fill || !zero) ExitProcess(177);
+    if (!compare || !words || !set) ExitProcess(181);
+    move(bytes+2,bytes+1,5);
+    if (compare(bytes,expected,8)!=8) ExitProcess(178);
+    move(bytes+1,bytes+2,5);
+    fill(bytes+2,2,0xf3);
+    zero(bytes+4,2);
+    if (compare(bytes,expected,8)!=2 || bytes[2]!=0xf3 || bytes[3]!=0xf3 ||
+        bytes[4] || bytes[5] || bytes[6]!=5 || bytes[7]!=7) ExitProcess(179);
+    set(values,11,0x1000001);
+    if (words(values,12,0x1000001)!=8 || values[2]!=99) ExitProcess(180);
+}
+
 void start(void)
 {
+    check_rtl_memory();
     check_code_change();
     /* Repeatedly cross between the scalar gate and the regular WoW64
      * dispatcher. A wrong stdcall cleanup or a truncated DWORD is visible
