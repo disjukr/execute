@@ -1,0 +1,46 @@
+#include <windows.h>
+#include <commctrl.h>
+
+#define CHECK(expr,n) do { if (!(expr)) ExitProcess(n); } while (0)
+
+void start(void)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    BITMAPINFO info={.bmiHeader={sizeof(BITMAPINFOHEADER),6,-2,1,32,BI_RGB}};
+    DWORD *pixels;
+    HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,(void **)&pixels,NULL,0);
+    CHECK(dc && bitmap,101);
+    for (int i=0;i<12;i++) pixels[i]=(i%6<3) ? 0xffff0000 : 0xff0000ff;
+    HBITMAP mask=CreateBitmap(6,2,1,1,NULL);
+    ICONINFO src={TRUE,0,0,mask,bitmap},copy;
+    HICON icon=CreateIconIndirect(&src);
+    CHECK(icon && GetIconInfo(icon,&copy),102);
+    BITMAP object;
+    CHECK(GetObjectW(copy.hbmColor,sizeof(object),&object)==sizeof(object) &&
+        object.bmWidth==6 && object.bmHeight==2 && copy.hbmColor!=bitmap &&
+        copy.hbmMask!=mask && copy.xHotspot==3 && copy.yHotspot==1,103);
+    CHECK(DeleteObject(copy.hbmColor) && DeleteObject(copy.hbmMask) && DeleteObject(mask),104);
+    HGDIOBJ old=SelectObject(dc,bitmap);
+    CHECK(old && GetNearestColor(dc,RGB(10,20,30))==RGB(10,20,30),105);
+    CHECK(PatBlt(dc,0,0,6,2,BLACKNESS) && DrawIconEx(dc,0,0,icon,6,2,0,NULL,DI_NORMAL),106);
+    CHECK(GetPixel(dc,0,0)==RGB(255,0,0) && GetPixel(dc,5,1)==RGB(0,0,255),107);
+    CHECK(DestroyIcon(icon) && SelectObject(dc,old)==bitmap,108);
+#ifndef _WIN64
+    HIMAGELIST list=ImageList_Create(3,2,ILC_COLOR32,1,2);
+    CHECK(list && ImageList_GetImageCount(list)==0,109);
+    int cx,cy;
+    CHECK(ImageList_GetIconSize(list,&cx,&cy) && cx==3 && cy==2,110);
+    CHECK(ImageList_Add(list,bitmap,NULL)==0 && ImageList_GetImageCount(list)==2,111);
+    IMAGEINFO img;
+    CHECK(ImageList_GetImageInfo(list,1,&img) && img.rcImage.right-img.rcImage.left==3 &&
+        img.rcImage.bottom-img.rcImage.top==2,112);
+    CHECK(SelectObject(dc,bitmap)==old && PatBlt(dc,0,0,6,2,BLACKNESS),113);
+    CHECK(ImageList_Draw(list,1,dc,0,0,ILD_NORMAL) && GetPixel(dc,1,0)==RGB(0,0,255),114);
+    CHECK(ImageList_Draw(list,0,dc,3,0,ILD_NORMAL) && GetPixel(dc,4,0)==RGB(255,0,0),115);
+    CHECK(SelectObject(dc,old)==bitmap,116);
+    CHECK(ImageList_Remove(list,0) && ImageList_GetImageCount(list)==1,117);
+    CHECK(ImageList_Destroy(list) && !ImageList_Destroy(list),118);
+#endif
+    CHECK(DeleteObject(bitmap) && DeleteDC(dc),119);
+    ExitProcess(42);
+}

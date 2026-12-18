@@ -12,6 +12,11 @@ int WINAPI GetKeyboardType(int kind) {return GuestKeyboardType(kind);}
 
 static HCURSOR cursor=(HCURSOR)(UINT_PTR)32512;
 HCURSOR WINAPI GetCursor(void) { return cursor; }
+BOOL WINAPI DestroyCursor(HCURSOR value)
+{
+    if (!value || value==cursor) return FALSE;
+    return IS_INTRESOURCE(value) || DestroyIcon((HICON)value);
+}
 HCURSOR WINAPI SetCursor(HCURSOR value)
 {
     HCURSOR old=cursor;

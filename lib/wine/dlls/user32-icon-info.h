@@ -1,38 +1,77 @@
+HICON WINAPI CreateIconIndirect(ICONINFO *info)
+{
+    BITMAP color,mask;
+    if (!info || !info->fIcon || !info->hbmColor || !info->hbmMask ||
+        !GetObjectW(info->hbmColor,sizeof(color),&color) ||
+        !GetObjectW(info->hbmMask,sizeof(mask),&mask) ||
+        color.bmWidth<1 || color.bmWidth>256 || color.bmHeight<1 || color.bmHeight>256 ||
+        color.bmWidth!=mask.bmWidth || color.bmHeight!=mask.bmHeight || mask.bmBitsPixel!=1) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    const UINT w=color.bmWidth,h=color.bmHeight,bytes=w*h*4;
+    const UINT length=sizeof(BITMAPINFOHEADER)+bytes+((w+31)/32)*4*h;
+    BITMAPINFO rgb={.bmiHeader={sizeof(BITMAPINFOHEADER),w,h,1,32,BI_RGB,bytes}};
+    struct { BITMAPINFOHEADER header; RGBQUAD palette[2]; } mono={
+        .header={sizeof(BITMAPINFOHEADER),w,h,1,1,BI_RGB}};
+    HICON icon=NULL;
+    HDC dc=CreateCompatibleDC(NULL);
+    if (!dc) return NULL;
+    BYTE *dib=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,length);
+    if (dib && GetDIBits(dc,info->hbmColor,0,h,dib+40,&rgb,DIB_RGB_COLORS)==h &&
+        GetDIBits(dc,info->hbmMask,0,h,dib+40+bytes,(BITMAPINFO *)&mono,DIB_RGB_COLORS)==h) {
+        const BYTE entry[8]={(BYTE)w,(BYTE)h,0,0,1,0,32,0};
+        rgb.bmiHeader.biHeight=h*2;
+        *(BITMAPINFOHEADER *)dib=rgb.bmiHeader;
+        icon=HeapAlloc(GetProcessHeap(),0,1);
+        if (icon && !register_icon_pixels(dib,length,entry,icon,TRUE)) {
+            HeapFree(GetProcessHeap(),0,icon);
+            icon=NULL;
+        }
+    }
+    if (dib) HeapFree(GetProcessHeap(),0,dib);
+    DeleteDC(dc);
+    return icon;
+}
+
 /* Publish copies of the two planes retained by the compact ICO adapter.
  * User32 owns the original. The caller owns both GetIconInfo bitmaps. */
 static BOOL copy_icon_planes(const BYTE *data,UINT length,ICONINFO *out)
 {
     if (length<62) { SetLastError(ERROR_INVALID_CURSOR_HANDLE); return FALSE; }
-    const UINT size=data[6];
+    const UINT w=icon_dimension(data[6]),h=icon_dimension(data[7]);
+    const UINT size=w*h*4,mask_bytes=icon_mask_stride(w)*h;
     BITMAPINFO color={0};
     for (unsigned i=0;i<40;i++) ((BYTE *)&color)[i]=data[22+i];
-    if (!(size==16 || size==32) || color.bmiHeader.biSize!=40 ||
-        color.bmiHeader.biWidth!=(LONG)size || color.bmiHeader.biHeight!=(LONG)(2*size) ||
-        color.bmiHeader.biBitCount!=32 || color.bmiHeader.biCompression!=BI_RGB ||
-        length!=62+size*size*4+size*4) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
-    color.bmiHeader.biHeight=size;
-    color.bmiHeader.biSizeImage=size*size*4;
+    if (color.bmiHeader.biSize!=40 || color.bmiHeader.biWidth!=(LONG)w ||
+        color.bmiHeader.biHeight!=(LONG)(2*h) || color.bmiHeader.biBitCount!=32 ||
+        color.bmiHeader.biCompression!=BI_RGB || length!=62+size+mask_bytes) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    color.bmiHeader.biHeight=h;
+    color.bmiHeader.biSizeImage=size;
     struct { BITMAPINFOHEADER hdr; RGBQUAD palette[2]; } mask={
-        {sizeof(BITMAPINFOHEADER),size,size,1,1,BI_RGB,size*4,0,0,2,0},
+        {sizeof(BITMAPINFOHEADER),w,h,1,1,BI_RGB,mask_bytes,0,0,2,0},
         {{0,0,0,0},{255,255,255,0}}};
     BYTE *rgba,*bits;
     HBITMAP bitmap=CreateDIBSection(NULL,&color,DIB_RGB_COLORS,(void **)&rgba,NULL,0);
     if (!bitmap) return FALSE;
     HBITMAP mono=CreateDIBSection(NULL,(BITMAPINFO *)&mask,DIB_RGB_COLORS,(void **)&bits,NULL,0);
     if (!mono) { DeleteObject(bitmap); return FALSE; }
-    for (unsigned i=0;i<size*size*4;i++) rgba[i]=data[62+i];
-    for (unsigned i=0;i<size*4;i++) bits[i]=data[62+size*size*4+i];
-    *out=(ICONINFO){TRUE,size/2,size/2,mono,bitmap};
+    for (unsigned i=0;i<size;i++) rgba[i]=data[62+i];
+    for (unsigned i=0;i<mask_bytes;i++) bits[i]=data[62+size+i];
+    *out=(ICONINFO){TRUE,w/2,h/2,mono,bitmap};
     return TRUE;
 }
 
 BOOL WINAPI GetIconInfo(HICON icon,ICONINFO *out)
 {
     if (!out) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
-    const UINT capacity=22+40+32*32*4+32*4;
-    BYTE *data=HeapAlloc(GetProcessHeap(),0,capacity);
-    if (!data) { SetLastError(ERROR_OUTOFMEMORY); return FALSE; }
-    BOOL result=copy_icon_planes(data,ExecuteReadImageListIcon(icon,data,capacity),out);
+    UINT length;
+    BYTE *data=copy_compact_icon(icon,&length);
+    if (!data) return FALSE;
+    BOOL result=copy_icon_planes(data,length,out);
     HeapFree(GetProcessHeap(),0,data);
     return result;
 }

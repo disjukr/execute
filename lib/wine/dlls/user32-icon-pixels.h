@@ -17,11 +17,13 @@ static struct compact_icon **find_compact_icon(HICON handle)
     return link;
 }
 
+static UINT icon_dimension(BYTE size) { return size ? size : 256; }
+static UINT icon_mask_stride(UINT width) { return ((width+31)/32)*4; }
+
 static void remember_compact_icon(HICON handle, const BYTE *entry, const BYTE *dib, UINT size)
 {
-    UINT edge = entry[0];
-    if ((edge != 16 && edge != 32) || entry[1] != edge ||
-        size != 40 + edge * edge * 4 + edge * 4) return;
+    UINT width=icon_dimension(entry[0]),height=icon_dimension(entry[1]);
+    if (size!=40+(width*4+icon_mask_stride(width))*height) return;
     struct compact_icon *record = HeapAlloc(GetProcessHeap(), 0, sizeof(*record) + 22 + size);
     if (!record) return;
     record->handle = handle;
@@ -33,6 +35,8 @@ static void remember_compact_icon(HICON handle, const BYTE *entry, const BYTE *d
     for (UINT i = 0; i < 8; ++i) ico[6+i] = entry[i];
     ico[14] = LOBYTE(size);
     ico[15] = HIBYTE(size);
+    ico[16] = LOBYTE(HIWORD(size));
+    ico[17] = HIBYTE(HIWORD(size));
     ico[18] = 22;
     for (UINT i = 0; i < size; ++i) ico[22+i] = dib[i];
     EnterCriticalSection(&compact_icons_lock);
@@ -52,6 +56,22 @@ static void forget_compact_icon(HICON handle)
     if (old) *link = old->next;
     LeaveCriticalSection(&compact_icons_lock);
     if (old) HeapFree(GetProcessHeap(), 0, old);
+}
+
+static BYTE *copy_compact_icon(HICON handle,UINT *size)
+{
+    BYTE *copy=NULL;
+    *size=0;
+    EnterCriticalSection(&compact_icons_lock);
+    const struct compact_icon *record=*find_compact_icon(handle);
+    const DWORD failure=record ? ERROR_OUTOFMEMORY : ERROR_INVALID_CURSOR_HANDLE;
+    if (record && (copy=HeapAlloc(GetProcessHeap(),0,record->size))) {
+        for (UINT i=0;i<record->size;++i) copy[i]=record->ico[i];
+        *size=record->size;
+    }
+    LeaveCriticalSection(&compact_icons_lock);
+    if (!copy) SetLastError(failure);
+    return copy;
 }
 
 UINT WINAPI ExecuteReadImageListIcon(HICON handle, BYTE *buffer, UINT capacity)

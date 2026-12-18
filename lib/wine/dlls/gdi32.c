@@ -2113,7 +2113,8 @@ HBITMAP WINAPI CreateBitmap(INT width,INT height,UINT planes,UINT bpp,const void
 static HBITMAP create_dib_section(const BITMAPINFO *info,UINT usage,void **bits,
                                   HANDLE mapping,DWORD offset,INT scale)
 {
-    if (!bits) return NULL;
+    void *ignored;
+    if (!bits) bits=&ignored;
     *bits=NULL;
     if (!info || scale<=0) return NULL;
     const BITMAPINFOHEADER *h=&info->bmiHeader;
@@ -2653,6 +2654,21 @@ INT WINAPI SetROP2(HDC hdc,INT mode)
     dc->attr->rop_mode=mode;
     release_dc_ptr(dc);
     return previous;
+}
+COLORREF WINAPI GetNearestColor(HDC hdc,COLORREF color)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return CLR_INVALID;
+    COLORREF result=CLR_INVALID;
+    paint_target target;
+    if (get_paint_target(dc,&target)) {
+        DWORD pixel;
+        if (resolve_paint_color(&target,color,&pixel))
+            result=target_pixel_color(&target,pixel);
+        release_paint_target(&target);
+    }
+    release_dc_ptr(dc);
+    return result;
 }
 COLORREF WINAPI SetPixel(HDC hdc,int x,int y,COLORREF color)
 {

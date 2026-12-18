@@ -1262,6 +1262,43 @@ S(GetCharABCWidthsW) { return GetCharABCWidthsW(H(0),a[1],a[2],P(3)); }
 S(GetFontUnicodeRanges) { return GetFontUnicodeRanges(H(0),P(1)); }
 S(GetFontData) { return GetFontData(H(0),a[1],a[2],P(3),a[4]); }
 S(CreateCompatibleDC) {return ptr32(CreateCompatibleDC(H(0)));}
+S(CreateBitmap) { return ptr32(CreateBitmap(a[0],a[1],a[2],a[3],P(4))); }
+S(CreatePen) { return ptr32(CreatePen(a[0],a[1],a[2])); }
+S(CreatePatternBrush) { return ptr32(CreatePatternBrush(H(0))); }
+S(CreateHatchBrush) { return ptr32(CreateHatchBrush(a[0],a[1])); }
+S(GetNearestColor) { return GetNearestColor(H(0),a[1]); }
+S(GetBkColor) { return GetBkColor(H(0)); }
+S(SetBkColor) { return SetBkColor(H(0),a[1]); }
+S(GetTextColor) { return GetTextColor(H(0)); }
+S(SetTextColor) { return SetTextColor(H(0),a[1]); }
+S(GetBkMode) { return GetBkMode(H(0)); }
+S(SetBkMode) { return SetBkMode(H(0),a[1]); }
+S(GetTextAlign) { return GetTextAlign(H(0)); }
+S(SetTextAlign) { return SetTextAlign(H(0),a[1]); }
+S(GetTextExtentPoint32A) { return GetTextExtentPoint32A(H(0),P(1),a[2],P(3)); }
+S(GetTextExtentExPointW) { return GetTextExtentExPointW(H(0),P(1),a[2],a[3],P(4),P(5),P(6)); }
+S(TextOutA) { return TextOutA(H(0),a[1],a[2],P(3),a[4]); }
+S(TextOutW) { return TextOutW(H(0),a[1],a[2],P(3),a[4]); }
+S(ExtTextOutA) { return ExtTextOutA(H(0),a[1],a[2],a[3],P(4),P(5),a[6],P(7)); }
+S(ExtTextOutW) { return ExtTextOutW(H(0),a[1],a[2],a[3],P(4),P(5),a[6],P(7)); }
+S(SetPixel) { return SetPixel(H(0),a[1],a[2],a[3]); }
+S(SetPixelV) { return SetPixelV(H(0),a[1],a[2],a[3]); }
+S(GetROP2) { return GetROP2(H(0)); }
+S(SetROP2) { return SetROP2(H(0),a[1]); }
+S(GetGraphicsMode) { return GetGraphicsMode(H(0)); }
+S(GetCurrentPositionEx) { return GetCurrentPositionEx(H(0),P(1)); }
+S(MoveToEx) { return MoveToEx(H(0),a[1],a[2],P(3)); }
+S(LineTo) { return LineTo(H(0),a[1],a[2]); }
+S(Polyline) { return Polyline(H(0),P(1),a[2]); }
+S(PolylineTo) { return PolylineTo(H(0),P(1),a[2]); }
+S(PolyPolyline) { return PolyPolyline(H(0),P(1),P(2),a[3]); }
+S(Rectangle) { return Rectangle(H(0),a[1],a[2],a[3],a[4]); }
+S(GetStretchBltMode) { return GetStretchBltMode(H(0)); }
+S(SetStretchBltMode) { return SetStretchBltMode(H(0),a[1]); }
+S(GdiAlphaBlend) {
+    union { DWORD value; BLENDFUNCTION blend; } flags={a[10]};
+    return GdiAlphaBlend(H(0),a[1],a[2],a[3],a[4],H(5),a[6],a[7],a[8],a[9],flags.blend);
+}
 S(DeleteDC) {return DeleteDC(H(0));}
 S(DeleteObject) {return DeleteObject(H(0));}
 S(GetStockObject) {return ptr32(GetStockObject(a[0]));}
@@ -1272,7 +1309,7 @@ S(DdQueryDisplaySettingsUniqueness) { return DdQueryDisplaySettingsUniqueness();
 S(CreateDIBSection) {
     void *bits=NULL;
     HBITMAP b=CreateDIBSection(H(0),P(1),a[2],&bits,H(4),a[5]);
-    if(b) *(UINT *)P(3)=ptr32(bits);
+    if (b && a[3]) *(UINT *)P(3)=ptr32(bits);
     return ptr32(b);
 }
 /* RECT, POINT, XFORM, RGNDATA and BITMAPINFO are pointer-free. */

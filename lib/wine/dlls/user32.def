@@ -151,6 +151,9 @@ DrawTextW @142
 SetWindowPos @143
 MoveWindow @144
 GetDC @145
+GetDCEx
+GetWindowDC
+CreateIconIndirect
 ReleaseDC @146
 DrawFocusRect @147
 LoadImageW @148

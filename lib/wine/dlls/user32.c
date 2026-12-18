@@ -1270,9 +1270,7 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
     return atom;
 }
 #include "user32-icon-pixels.h"
-#ifdef _WIN64
 #include "user32-draw-icon.h"
-#endif
 static WNDPROC window_procedure(HWND hwnd);
 #include "wine-user32-ansi-types.inc"
 #include "user32-hooks.h"
@@ -1524,13 +1522,13 @@ HANDLE WINAPI CopyImage(HANDLE image,UINT type,INT width,INT height,UINT flags)
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    BYTE *buffer=HeapAlloc(GetProcessHeap(),0,22+40+32*32*4+32*4);
+    UINT size;
+    BYTE *buffer=copy_compact_icon(image,&size);
     if (!buffer) return NULL;
-    const UINT size=ExecuteReadImageListIcon(image,buffer,22+40+32*32*4+32*4);
-    if (!width) width=(flags&LR_DEFAULTSIZE) ? 32 : size ? buffer[6] : 0;
-    if (!height) height=(flags&LR_DEFAULTSIZE) ? 32 : size ? buffer[7] : 0;
+    if (!width) width=(flags&LR_DEFAULTSIZE) ? 32 : icon_dimension(buffer[6]);
+    if (!height) height=(flags&LR_DEFAULTSIZE) ? 32 : icon_dimension(buffer[7]);
     HICON copy=NULL;
-    if (size && width==buffer[6] && height==buffer[7]) {
+    if (width==icon_dimension(buffer[6]) && height==icon_dimension(buffer[7])) {
         copy=HeapAlloc(GetProcessHeap(),0,1);
         if (copy && !register_icon_pixels(buffer+22,size-22,buffer+6,copy,TRUE)) {
             HeapFree(GetProcessHeap(),0,copy);
@@ -3143,6 +3141,35 @@ HDC WINAPI GetDC(HWND hwnd)
         return DisplayWindowDC(hwnd);
     return ExecuteBorrowWindowDC(hwnd);
 }
+
+HDC WINAPI GetDCEx(HWND hwnd,HRGN region,DWORD flags)
+{
+    /* The surface stores the client pixels. Window DC coordinates include
+     * the non-client area rendered by the browser around that surface. */
+    const DWORD clipping=flags&(DCX_INTERSECTRGN|DCX_EXCLUDERGN);
+    if ((clipping && !region) || clipping==(DCX_INTERSECTRGN|DCX_EXCLUDERGN)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (!(flags&(DCX_CACHE|DCX_WINDOW)) && !clipping) return GetDC(hwnd);
+    HDC dc=ExecuteBorrowWindowDC(hwnd);
+    if (!dc) return NULL;
+    if (hwnd && (flags&DCX_WINDOW)) {
+        RECT window;
+        POINT point={0};
+        if (!GetWindowRect(hwnd,&window) || !ClientToScreen(hwnd,&point) ||
+            !SetViewportOrgEx(dc,window.left-point.x,window.top-point.y,NULL)) goto fail;
+    }
+    if (clipping) {
+        if (ExtSelectClipRgn(dc,region,clipping==DCX_EXCLUDERGN ? RGN_DIFF : RGN_AND)==ERROR) goto fail;
+        DeleteObject(region);
+    }
+    return dc;
+fail:
+    ExecuteReturnWindowDC(hwnd,dc);
+    return NULL;
+}
+HDC WINAPI GetWindowDC(HWND hwnd) { return GetDCEx(hwnd,NULL,DCX_WINDOW|DCX_CACHE); }
 
 INT WINAPI ReleaseDC(HWND hwnd,HDC hdc)
 {
