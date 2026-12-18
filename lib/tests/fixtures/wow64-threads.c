@@ -300,9 +300,12 @@ void start(void)
     const NT_TIB *tib=(const NT_TIB *)ctx.child_teb;
     if (context.Esp<(DWORD)tib->StackLimit || context.Esp>=(DWORD)tib->StackBase) ExitProcess(83);
     DWORD ip=context.Eip,sp=context.Esp;
-    context.ContextFlags=CONTEXT_ALL;
+    context.ContextFlags=CONTEXT_ALL|0x40000000; /* CONTEXT_EXCEPTION_REQUEST */
     if (!GetThreadContext(t,&context) || context.Eip!=ip || context.Esp!=sp ||
-        context.SegFs!=0x63 || ResumeThread(t)!=1) ExitProcess(84);
+        context.SegFs!=0x63 || (context.ContextFlags&0xc0000000)!=0xc0000000) ExitProcess(84);
+    if (!GetThreadContext(t,&context) || context.Eip!=ip) ExitProcess(85);
+    context.ContextFlags &= ~0x40000000u;
+    if (!GetThreadContext(t,&context) || context.ContextFlags!=CONTEXT_ALL || ResumeThread(t)!=1) ExitProcess(86);
     if (!ctx.late || InterlockedIncrement(&ctx.stage)!=2) ExitProcess(5);
     LeaveCriticalSection(&ctx.lock);
     if (WaitForSingleObject(t,5000)!=WAIT_OBJECT_0 || !GetExitCodeThread(t,&code) || code!=42)

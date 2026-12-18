@@ -49,6 +49,24 @@ static void get_fx_state(const struct kw_x64_regs *r, __typeof__(((struct thread
     for (unsigned i=0;i<xmm_count;i++) __builtin_memcpy(fp->xmm[i],r->ymm[i],16);
 }
 
+/* Wine ntdll/unix/unix_private.h, set_context_exception_reporting_flags.
+ * These flags describe the snapshot. A caller can reuse a previously
+ * filled CONTEXT on the next request. */
+#define CTX_EXCEPTION_ACTIVE 0x08000000u
+#define CTX_SERVICE_ACTIVE 0x10000000u
+#define CTX_EXCEPTION_REQUEST 0x40000000u
+#define CTX_EXCEPTION_REPORTING 0x80000000u
+#define CTX_REPORT_MASK (CTX_EXCEPTION_ACTIVE|CTX_SERVICE_ACTIVE|CTX_EXCEPTION_REQUEST|CTX_EXCEPTION_REPORTING)
+static uint32_t context_report(uint32_t flags,const struct guest_thread *t)
+{
+    uint32_t clean=flags&~CTX_REPORT_MASK;
+    if (!(flags&CTX_EXCEPTION_REQUEST)) return clean;
+    clean|=CTX_EXCEPTION_REQUEST|CTX_EXCEPTION_REPORTING;
+    if (t->software_dispatching) return clean|CTX_EXCEPTION_ACTIVE;
+    if (t->wow_context && !t->context.is_compat) return clean|CTX_SERVICE_ACTIVE;
+    return clean;
+}
+
 static unsigned query_wow64_context(uint64_t handle,uintptr_t address,unsigned size,uintptr_t returned)
 {
     const uint32_t required=sizeof(struct thread_context32);
@@ -63,7 +81,8 @@ static unsigned query_wow64_context(uint64_t handle,uintptr_t address,unsigned s
         (returned && !guest_can_access(returned,4,WRITE))) { status=0xc0000005; goto done; }
     if (!t->wow_context || !guest_can_access(t->wow_context,required,READ)) { status=0xc00000bb; goto done; }
     guest_read(&ctx,address,required);
-    if ((ctx.flags&~0x7fu)!=0x10000) { status=0xc000000d; goto done; }
+    if ((ctx.flags&~(0x7fu|CTX_REPORT_MASK))!=0x10000) { status=0xc000000d; goto done; }
+    ctx.flags=context_report(ctx.flags,t);
     /* During a native service call the instruction pointer, stack and
      * nonvolatile registers are in Wine wow64cpu's saved compatibility frame.
      * During PE32 execution the emulator register file is authoritative. */
@@ -116,8 +135,9 @@ static unsigned get_thread_context(uint64_t handle, uintptr_t address)
         guest_read(&ctx,address,sizeof(ctx));
         const struct kw_x64_regs *r=&t->context;
         const unsigned flags=ctx.flags;
-        if ((flags&~31u)!=0x100000 || r->is_compat) status=0xc00000bb;
+        if ((flags&~(31u|CTX_REPORT_MASK))!=0x100000 || r->is_compat) status=0xc00000bb;
         if (!status) {
+            ctx.flags=context_report(flags,t);
             if (flags&1) {
                 ctx.cs=r->cs;
                 ctx.ss=r->ss;
