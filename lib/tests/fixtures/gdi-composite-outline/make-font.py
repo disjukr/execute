@@ -3,6 +3,7 @@ from pathlib import Path
 
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib.tables.ttProgram import Program
 
 
 def rects(*rectangles):
@@ -28,8 +29,10 @@ pen.addComponent("mark", (1, 0, 0, 1, -64, 512))
 translated = pen.glyph()
 # TTGlyphPen defaults to grid rounding. This fixture wants design-unit
 # offsets; the two components exercise byte and word arguments respectively.
-translated.components[0].flags = 0
+translated.components[0].flags = 0x1200  # unscaled offset and USE_MY_METRICS
 translated.components[1].flags = 0x1000
+translated.program = Program()
+translated.program.fromBytecode([0x00])  # SVTCA[y], skipped by the unhinted driver
 outlines["translated"] = translated
 
 pen = TTGlyphPen(outlines)
@@ -42,7 +45,7 @@ face = FontBuilder(1024,isTTF=True)
 face.setupGlyphOrder(list(outlines))
 face.setupCharacterMap({65:"body",67:"translated",68:"flat",69:"transformed"})
 face.setupGlyf(outlines)
-face.setupHorizontalMetrics({name:(640,glyph.xMin if glyph.numberOfContours else 0)
+face.setupHorizontalMetrics({name:(800 if name=="translated" else 640,glyph.xMin if glyph.numberOfContours else 0)
                              for name,glyph in outlines.items()})
 face.setupHorizontalHeader(ascent=768,descent=-256)
 face.setupNameTable({"familyName":"Execute Composite Fixture","styleName":"Regular",

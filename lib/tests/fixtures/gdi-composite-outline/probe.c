@@ -4,25 +4,38 @@
 static const COLORREF canvas=RGB(35,59,83);
 static const COLORREF ink=RGB(183,43,87);
 static HFONT face;
+#ifdef _WIN64
 static HANDLE font_resource;
+#endif
+static const WCHAR font_path[]=L"C:\\Fixture\\composite.ttf";
 
 static void load_face(void)
 {
+#ifdef _WIN64
     static BYTE bytes[8192];
     DWORD size=0,count=0;
-    HANDLE f=CreateFileW(L"C:\\Fixture\\composite.ttf",GENERIC_READ,FILE_SHARE_READ,
+    HANDLE f=CreateFileW(font_path,GENERIC_READ,FILE_SHARE_READ,
         NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
     REQUIRE(f!=INVALID_HANDLE_VALUE && ReadFile(f,bytes,sizeof(bytes),&size,NULL) && CloseHandle(f),1);
     font_resource=AddFontMemResourceEx(bytes,size,NULL,&count);
+    REQUIRE(font_resource && count==1,2);
+#else
+    REQUIRE(AddFontResourceExW(font_path,FR_PRIVATE,NULL)==1,2);
+#endif
     LOGFONTW logical={.lfHeight=-32,.lfWeight=FW_NORMAL,.lfCharSet=DEFAULT_CHARSET,
         .lfQuality=NONANTIALIASED_QUALITY,.lfFaceName=L"Execute Composite Fixture"};
     face=CreateFontIndirectW(&logical);
-    REQUIRE(font_resource && count==1 && face,2);
+    REQUIRE(face,2);
 }
 
 static void released(void)
 {
-    REQUIRE(DeleteObject(face) && RemoveFontMemResourceEx(font_resource),3);
+    REQUIRE(DeleteObject(face),3);
+#ifdef _WIN64
+    REQUIRE(RemoveFontMemResourceEx(font_resource),3);
+#else
+    REQUIRE(RemoveFontResourceExW(font_path,FR_PRIVATE,NULL),3);
+#endif
 }
 
 static void paint_checked(HDC dc,const DWORD *pixels)
@@ -34,6 +47,7 @@ static void paint_checked(HDC dc,const DWORD *pixels)
     REQUIRE(SetTextColor(dc,ink)==RGB(0,0,0) && SetBkMode(dc,TRANSPARENT),5);
     TEXTMETRICW metrics;
     SIZE extent;
+    /* C has a 25-pixel hmtx advance but uses the 20-pixel body metrics. */
     REQUIRE(GetTextMetricsW(dc,&metrics) && metrics.tmAscent==24 &&
         GetTextExtentPoint32W(dc,L"C",1,&extent) && extent.cx==20,6);
 
@@ -44,12 +58,6 @@ static void paint_checked(HDC dc,const DWORD *pixels)
     for (int y=1;y<42;y++) for (int x=52;x<72;x++)
         REQUIRE(GetPixel(dc,x,y)==canvas,8);
 
-#ifdef EXPECT_DISABLED
-    const RECT disabled={0,1,52,42};
-    REQUIRE(!ExtTextOutW(dc,8,4,ETO_OPAQUE,&disabled,L"AC",2,NULL),9);
-    for (int y=1;y<42;y++) for (int x=0;x<52;x++)
-        REQUIRE(GetPixel(dc,x,y)==canvas,10);
-#else
     /* The simple reference glyph contains the exact translated outlines
      * inline; compare all pixels rather than trusting just two spots. */
     REQUIRE(TextOutW(dc,8,4,L"C",1) && TextOutW(dc,34,4,L"D",1),9);
@@ -70,7 +78,6 @@ static void paint_checked(HDC dc,const DWORD *pixels)
     REQUIRE(ExtTextOutW(dc,8,24,ETO_CLIPPED,&clip,L"C",1,NULL) &&
         GetPixel(dc,12,42)==ink && GetPixel(dc,7,30)==canvas &&
         GetPixel(dc,10,42)==canvas && GetPixel(dc,12,46)==canvas,13);
-#endif
     REQUIRE(SelectObject(dc,old_font)==face && SelectObject(dc,old_brush)==brush &&
         DeleteObject(brush),14);
 }

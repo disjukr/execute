@@ -15,16 +15,14 @@ static BOOL character_metrics(HDC hdc,UINT first,UINT last,INT *widths,ABC *abc,
             if (glyph>=face->glyph_count) glyph=0;
             INT width=sfnt_glyph_advance(face,scale,glyph);
             if (widths) { *widths++=width; continue; }
-            const BYTE *loc=face->locations.bytes;
-            ULONG begin=face->long_offsets ? sfnt_u32(loc+4*glyph) : 2*sfnt_u16(loc+2*glyph);
-            ULONG end=face->long_offsets ? sfnt_u32(loc+4*glyph+4) : 2*sfnt_u16(loc+2*glyph+2);
-            if (end<begin || end>face->outlines.size || (end!=begin && end-begin<10)) {
+            struct sfnt_view record;
+            if (!sfnt_glyph_record(face,glyph,&record)) {
                 ok=FALSE;
                 break;
             }
             INT left=0,right=0;
-            if (end>begin) {
-                const BYTE *data=face->outlines.bytes+begin;
+            if (record.size) {
+                const BYTE *data=record.bytes;
                 left=scale_face_int(sfnt_i16(data+2),scale,65536);
                 right=scale_face_int(sfnt_i16(data+6),scale,65536);
                 if (right<left) { ok=FALSE; break; }

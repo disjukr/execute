@@ -58,6 +58,9 @@ try {
     mode.has("ole-storage") ? "ole-storage.exe" :
     mode.has("wow64-fonts") ? "wow64-fonts.exe" :
     mode.has("gdi-fonts") ? "gdi-fonts.exe" :
+    mode.has("wow64-composite") ? "wow64-composite.exe" :
+    mode.has("gdi-composite") ? "gdi-composite.exe" :
+    mode.has("gdi-composite-window") ? "gdi-composite-window.exe" :
     mode.has("wow64-emf") ? "wow64-emf.exe" :
     mode.has("gdi-emf") ? "gdi-emf.exe" :
     mode.has("wow64-imagelist") ? "wow64-imagelist.exe" :
@@ -89,6 +92,8 @@ try {
     key.path.toLowerCase() === "clsid\\{dc1c5a9c-e88a-4dde-a5a1-60f82a20aef7}\\inprocserver32";
   const mimeType = "application/x-execute-probe";
   const fontFiles = {};
+  if (mode.has("wow64-composite") || mode.has("gdi-composite") || mode.has("gdi-composite-window"))
+    fontFiles["C:\\Fixture\\composite.ttf"] = new Uint8Array(await (await fetch("composite.ttf")).arrayBuffer());
   if (mode.has("wow64-fonts") || mode.has("gdi-fonts")) {
     // Wrap the metrics fixture in a collection. Each table offset is
     // relative to the TTC, including a face that does not start at zero.

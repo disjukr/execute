@@ -383,8 +383,17 @@ static UINT sfnt_next_glyph(const struct gdi_face_design *face,const WCHAR *text
     return glyph<face->glyph_count ? glyph : 0;
 }
 
+#include "gdi-sfnt-composite.h"
+
 static INT sfnt_glyph_advance(const struct gdi_face_design *face,UINT scale,UINT glyph)
 {
+    struct sfnt_view record;
+    if (sfnt_glyph_record(face,glyph,&record) && record.size && sfnt_i16(record.bytes)==-1) {
+        struct sfnt_component parts[SFNT_MAX_PARTS];
+        UINT count=sfnt_components(face,record,parts);
+        for (UINT i=0;i<count;i++)
+            if (parts[i].flags&SFNT_USE_METRICS) glyph=parts[i].glyph;
+    }
     UINT index=min(glyph,face->full_metrics-1);
     return scale_face_int(sfnt_u16(face->advances.bytes+4*index),scale,65536);
 }
