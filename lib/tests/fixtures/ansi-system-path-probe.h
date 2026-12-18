@@ -29,6 +29,16 @@ static void check_ansi_system_paths(void)
         !ansi_system_path_equal(path,"C:\\windows\\syswow64")) ExitProcess(553);
     if (wowdir(path,ARRAYSIZE(path),IMAGE_FILE_MACHINE_AMD64) || GetLastError()!=ERROR_BAD_ARGUMENTS)
         ExitProcess(554);
+    UINT (WINAPI *wow_w)(WCHAR *,UINT,WORD)=(void *)GetProcAddress(kbase,"GetSystemWow64Directory2W");
+    UINT (WINAPI *wow_default)(WCHAR *,UINT)=(void *)GetProcAddress(k32,"GetSystemWow64DirectoryW");
+    WCHAR wide[MAX_PATH];
+    wide[0]='!';
+    if (!wow_w || !wow_default || wow_w(NULL,0,IMAGE_FILE_MACHINE_I386)!=needed ||
+        wow_w(wide,needed-1,IMAGE_FILE_MACHINE_I386)!=needed || wide[0]!='!' ||
+        wow_default(wide,needed)!=needed-1 || lstrcmpiW(wide,L"C:\\windows\\syswow64") ||
+        wow_w(wide,needed,1)!=needed-1 || lstrcmpiW(wide,L"C:\\windows\\system32") ||
+        wow_w(wide,needed,IMAGE_FILE_MACHINE_AMD64) || GetLastError()!=ERROR_BAD_ARGUMENTS)
+        ExitProcess(560);
 
     DWORD length=module_name(GetCurrentProcess(),NULL,expected,ARRAYSIZE(expected));
     if (!length || module_name(NULL,NULL,path,ARRAYSIZE(path)) ||

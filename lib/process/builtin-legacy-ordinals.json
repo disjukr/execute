@@ -870,7 +870,10 @@
     ["GetSystemPreferredUILanguages","kernelbase.GetSystemPreferredUILanguages"],
     ["QueryFullProcessImageNameW","kernelbase.QueryFullProcessImageNameW"],
     ["GetSystemDEPPolicy","kernelbase.GetSystemDEPPolicy"],
-    ["GetProcessDEPPolicy","kernelbase.GetProcessDEPPolicy"]
+    ["GetProcessDEPPolicy","kernelbase.GetProcessDEPPolicy"],
+    ["GetSystemWow64DirectoryW","kernelbase.GetSystemWow64DirectoryW"],
+    ["GetSystemWow64DirectoryA","kernelbase.GetSystemWow64DirectoryA"],
+    ["SetProcessDEPPolicy","kernelbase.SetProcessDEPPolicy"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

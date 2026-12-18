@@ -1221,6 +1221,10 @@ S(Wow64RevertWow64FsRedirection) { return set_wow64_redirection(!!a[0],NULL); }
 S(Wow64EnableWow64FsRedirection) { return set_wow64_redirection(!(BYTE)a[0],NULL); }
 S(GetWindowsDirectoryW) { return GetWindowsDirectoryW(P(0),a[1]); }
 S(GetSystemDirectoryW) { return GetSystemDirectoryW(P(0),a[1]); }
+S(GetSystemWow64DirectoryW) { return GetSystemWow64DirectoryW(P(0),a[1]); }
+S(GetSystemWow64DirectoryA) { return GetSystemWow64DirectoryA(P(0),a[1]); }
+S(GetSystemWow64Directory2W) { return GetSystemWow64Directory2W(P(0),a[1],a[2]); }
+S(GetSystemWow64Directory2A) { return GetSystemWow64Directory2A(P(0),a[1],a[2]); }
 S(GetDateFormatW) { return GetDateFormatW(a[0],a[1],P(2),P(3),P(4),a[5]); }
 S(GetTimeFormatW) { return GetTimeFormatW(a[0],a[1],P(2),P(3),P(4),a[5]); }
 S(IsDBCSLeadByteEx) { return IsDBCSLeadByteEx(a[0],a[1]); }
@@ -1296,6 +1300,7 @@ S(GetOsSafeBootMode)
 }
 S(GetSystemInfo) { system_info32(a,FALSE); return 0; }
 S(GetSystemDEPPolicy) { return GetSystemDEPPolicy(); }
+S(SetProcessDEPPolicy) { return SetProcessDEPPolicy(a[0]); }
 S(GetProcessDEPPolicy) { return GetProcessDEPPolicy(LongToHandle((LONG)a[0]),P(1),P(2)); }
 S(GetProcessMitigationPolicy) { return GetProcessMitigationPolicy(LongToHandle((LONG)a[0]),a[1],P(2),a[3]); }
 S(GetNativeSystemInfo) { system_info32(a,TRUE); return 0; }

@@ -18,4 +18,7 @@ static void check_process_dep(void)
         flags!=(PROCESS_DEP_ENABLE|PROCESS_DEP_DISABLE_ATL_THUNK_EMULATION)) ExitProcess(211);
     if (!mitigation || !mitigation(self,ProcessDEPPolicy,&dep,sizeof(dep)) ||
         dep.Flags!=flags || !dep.Permanent) ExitProcess(212);
+    BOOL (WINAPI *set)(DWORD)=(void *)GetProcAddress(kernel,"SetProcessDEPPolicy");
+    if (!set || set(flags) || GetLastError()!=(sizeof(void *)==4 ? ERROR_ACCESS_DENIED : ERROR_NOT_SUPPORTED))
+        ExitProcess(213);
 }

@@ -380,7 +380,7 @@ static BOOL process_mode_buffer(const void *buffer,SIZE_T size,BOOL write)
 
 NTSTATUS WINAPI execute_set_process(HANDLE process,PROCESSINFOCLASS cls,const void *info,ULONG size)
 {
-    if (cls!=ProcessDefaultHardErrorMode) return STATUS_NOT_IMPLEMENTED;
+    if (cls!=ProcessDefaultHardErrorMode && cls!=ProcessExecuteFlags) return STATUS_NOT_IMPLEMENTED;
     if (process!=GetCurrentProcess()) {
         const DWORD saved=GetLastError(),id=GetProcessId(process),error=GetLastError();
         SetLastError(saved);
@@ -389,10 +389,26 @@ NTSTATUS WINAPI execute_set_process(HANDLE process,PROCESSINFOCLASS cls,const vo
     }
     if (size!=sizeof(UINT)) return STATUS_INVALID_PARAMETER;
     if (!process_mode_buffer(info,size,FALSE)) return STATUS_ACCESS_VIOLATION;
+    if (cls==ProcessExecuteFlags) {
+        /* Execute permissions are permanent for the lifetime of this VM.
+         * No process can opt out or enable ATL thunk execution. */
+        return STATUS_ACCESS_DENIED;
+    }
     UINT mode;
     registry_copy(&mode,info,sizeof(mode));
     SetErrorMode(mode);
     return STATUS_SUCCESS;
+}
+
+BOOL WINAPI SetProcessDEPPolicy(DWORD flags)
+{
+    BOOL wow;
+    if (!IsWow64Process(GetCurrentProcess(),&wow)) return FALSE;
+    if (!wow) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+    ULONG options=0;
+    if (flags & PROCESS_DEP_ENABLE) options|=MEM_EXECUTE_OPTION_DISABLE|MEM_EXECUTE_OPTION_PERMANENT;
+    if (flags & PROCESS_DEP_DISABLE_ATL_THUNK_EMULATION) options|=MEM_EXECUTE_OPTION_DISABLE_THUNK_EMULATION;
+    return set_ntstatus(execute_set_process(GetCurrentProcess(),ProcessExecuteFlags,&options,sizeof(options)));
 }
 
 /* Use the same DOS device map as QueryDosDeviceW. The tail remains in

@@ -45,6 +45,14 @@ void start(void)
     remove.pFrom=L"";
     if (SHFileOperationW(&remove) || remove.fAnyOperationsAborted) ExitProcess(10);
     WCHAR path[MAX_PATH];
+    char ansi[MAX_PATH];
+    path[0]='!';
+    UINT needed=GetSystemWow64DirectoryW(NULL,0);
+    if (needed!=20 || GetSystemWow64DirectoryW(path,needed-1)!=needed || path[0]!='!' ||
+        GetSystemWow64DirectoryW(path,needed)!=needed-1 || lstrcmpiW(path,L"C:\\windows\\syswow64"))
+        ExitProcess(12);
+    if (GetSystemWow64DirectoryA(ansi,MAX_PATH)!=needed-1 || lstrcmpiA(ansi,"C:\\windows\\syswow64"))
+        ExitProcess(13);
     if (SHGetFolderPathW(NULL,CSIDL_WINDOWS|CSIDL_FLAG_DONT_VERIFY,NULL,SHGFP_TYPE_CURRENT,path)!=S_OK ||
         !*path || !SHGetSpecialFolderPathW(NULL,path,CSIDL_WINDOWS|CSIDL_FLAG_DONT_VERIFY,FALSE) || !*path)
         ExitProcess(11);
