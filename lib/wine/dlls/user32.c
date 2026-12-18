@@ -3526,6 +3526,7 @@ LRESULT WINAPI DefWindowProcA(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 static ATOM dialog_class_atom(void);
 #endif
 #include "user32-class-query.h"
+#include "user32-point.h"
 HWND WINAPI FindWindowExA(HWND parent,HWND after,LPCSTR name,LPCSTR title)
 {
     WCHAR class_name[256];

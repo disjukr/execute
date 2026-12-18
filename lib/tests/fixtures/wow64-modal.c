@@ -497,6 +497,11 @@ static void check_position(HMODULE self)
     if (!IsWindowVisible(h)) ExitProcess(32);
     if (GetTopWindow(NULL)!=h) ExitProcess(33);
     if (GetTopWindow(h)) ExitProcess(34);
+    HWND (WINAPI *hit)(POINT)=(void *)GetProcAddress(user,"WindowFromPoint");
+    HWND (WINAPI *physical)(POINT)=(void *)GetProcAddress(user,"WindowFromPhysicalPoint");
+    POINT point={2,2};
+    if (!hit || !physical || !ClientToScreen(h,&point) ||
+        hit(point)!=h || physical(point)!=h) ExitProcess(179);
     if (GetWindow(h,GW_HWNDFIRST)!=h || GetWindow(h,GW_HWNDNEXT)) ExitProcess(35);
     if (activation!=1234 || GetForegroundWindow()!=h || !SetForegroundWindow(h) ||
         activation!=1234 || GetForegroundWindow()!=h || !DestroyWindow(h) || GetForegroundWindow()==h)
