@@ -143,3 +143,4 @@ PathMatchSpecW=kernelbase.PathMatchSpecW @1065
 PathMatchSpecExW=kernelbase.PathMatchSpecExW @1066
 PathMatchSpecA=kernelbase.PathMatchSpecA @1067
 PathMatchSpecExA=kernelbase.PathMatchSpecExA @1068
+PathFileExistsA=kernelbase.PathFileExistsA @1069

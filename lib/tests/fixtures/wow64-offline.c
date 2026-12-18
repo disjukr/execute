@@ -37,6 +37,11 @@ void start(void)
         PathMatchSpecExW(L"readme",L"*.log",0)!=S_FALSE ||
         !PathMatchSpecA("report.TXT","*.doc;*.txt") ||
         PathMatchSpecExA("demo","*.bin",0)!=S_FALSE) ExitProcess(101);
+    UINT previous_mode=SetErrorMode(SEM_NOGPFAULTERRORBOX);
+    if (!PathFileExistsA("D:\\Programs\\Family\\wow64-offline.exe") ||
+        !PathFileExistsW(L"D:\\Programs\\Family\\wow64-offline.exe") ||
+        PathFileExistsA("D:\\Programs\\Family\\missing.txt") || PathFileExistsA(NULL) ||
+        SetErrorMode(previous_mode)!=SEM_NOGPFAULTERRORBOX) ExitProcess(102);
     WCHAR url[MAX_PATH],file[MAX_PATH];
     DWORD length=MAX_PATH;
     if (PathIsURLW(path) || UrlCreateFromPathW(path,url,&length,0)!=S_OK ||

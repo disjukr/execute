@@ -1844,8 +1844,12 @@ static void check_wine_imports(void)
         "FindNLSString","SetCurrentDirectoryW","FormatMessageW","GetFileAttributesExW","CreateDirectoryW"};
     for (unsigned i=0;i<ARRAYSIZE(forwarded);i++)
         if (required(kernel32,forwarded[i])!=required(base,forwarded[i])) ExitProcess(70);
-    if (required(LoadLibraryW(L"advapi32.dll"),"RegGetValueW")!=required(base,"RegGetValueW") ||
-        required(LoadLibraryW(L"shlwapi.dll"),"PathFileExistsW")!=required(base,"PathFileExistsW")) ExitProcess(71);
+    if (required(LoadLibraryW(L"advapi32.dll"),"RegGetValueW")!=required(base,"RegGetValueW")) ExitProcess(71);
+    HMODULE path_api=LoadLibraryW(L"shlwapi.dll");
+    static const char *path_forwards[]={"PathFileExistsA","PathFileExistsW","PathMatchSpecA",
+        "PathMatchSpecW","PathMatchSpecExA","PathMatchSpecExW"};
+    for (unsigned i=0;i<ARRAYSIZE(path_forwards);i++)
+        if (required(path_api,path_forwards[i])!=required(base,path_forwards[i])) ExitProcess(71);
     HMODULE controls=LoadLibraryW(L"comctl32.dll");
     HIMAGELIST (WINAPI *create)(int,int,UINT,int,int)=(void *)required(controls,"ImageList_Create");
     BOOL (WINAPI *destroy)(HIMAGELIST)=(void *)required(controls,"ImageList_Destroy");

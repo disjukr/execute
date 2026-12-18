@@ -955,3 +955,4 @@ PathMatchSpecW @1021
 PathMatchSpecExW @1022
 PathMatchSpecA @1023
 PathMatchSpecExA @1024
+PathFileExistsA @1025
