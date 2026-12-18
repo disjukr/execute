@@ -60,6 +60,8 @@ try {
     mode.has("gdi-fonts") ? "gdi-fonts.exe" :
     mode.has("wow64-imagelist") ? "wow64-imagelist.exe" :
     mode.has("icon-planes") ? "icon-planes.exe" :
+    mode.has("wow64-png") ? "wow64-png.exe" :
+    mode.has("gdiplus-png") ? "gdiplus-png.exe" :
     mode.has("message-box") ? "message-box.exe" :
     mode.has("pointer-devices") ? "pointer-devices.exe" : "bundled-dlls.exe";
   if (mode.has("pointer-devices") || filename === "bundled-dlls.exe") document.querySelector("main").style.height = "600px";

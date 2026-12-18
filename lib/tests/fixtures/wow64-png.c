@@ -1,0 +1,52 @@
+#define COBJMACROS
+#include <windows.h>
+#include <ole2.h>
+
+// 2x1 RGBA pixels 0xfff01044 and 0x8000ff00.
+static const BYTE png[]={
+    137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,
+    0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,
+    138,0,0,0,17,73,68,65,84,120,156,99,248,32,224,242,
+    159,225,63,67,3,0,18,9,3,195,163,92,218,34,0,0,
+    0,0,73,69,78,68,174,66,96,130
+};
+
+void start(void)
+{
+    HMODULE g=LoadLibraryW(L"gdiplus.dll"),o=LoadLibraryW(L"ole32.dll");
+    HRESULT (WINAPI *create)(HGLOBAL,BOOL,IStream **)=(void *)GetProcAddress(o,"CreateStreamOnHGlobal");
+    int (WINAPI *load)(IStream *,void **)=(void *)GetProcAddress(g,"GdipCreateBitmapFromStreamICM");
+    int (WINAPI *file)(LPCWSTR,void **)=(void *)GetProcAddress(g,"GdipLoadImageFromFile");
+    int (WINAPI *pixel)(void *,INT,INT,DWORD *)=(void *)GetProcAddress(g,"GdipBitmapGetPixel");
+    int (WINAPI *dispose)(void *)=(void *)GetProcAddress(g,"GdipDisposeImage");
+    int (WINAPI *size)(void *,float *,float *)=(void *)GetProcAddress(g,"GdipGetImageDimension");
+    int (WINAPI *format)(void *,GUID *)=(void *)GetProcAddress(g,"GdipGetImageRawFormat");
+    if (!create || !load || !file || !pixel || !dispose || !size || !format) ExitProcess(151);
+
+    IStream *stream;
+    void *bitmap;
+    ULONG n;
+    if (create(NULL,TRUE,&stream) || IStream_Write(stream,png,sizeof(png),&n) || n!=sizeof(png)) ExitProcess(152);
+    if (load(stream,&bitmap) || !bitmap) ExitProcess(153);
+    IStream_Release(stream);
+    float width,height;
+    GUID codec;
+    DWORD color;
+    if (size(bitmap,&width,&height) || width!=2 || height!=1 || format(bitmap,&codec) ||
+        codec.Data1!=0xb96b3caf) ExitProcess(154);
+    if (pixel(bitmap,0,0,&color) || color!=0xfff01044 ||
+        pixel(bitmap,1,0,&color) || color!=0x8000ff00 || dispose(bitmap)) ExitProcess(155);
+
+    if (create(NULL,TRUE,&stream) || IStream_Write(stream,png,51,&n) || n!=51) ExitProcess(156);
+    bitmap=(void *)1;
+    if (!load(stream,&bitmap) || bitmap) ExitProcess(157);
+    IStream_Release(stream);
+
+    static const WCHAR path[]=L"C:\\Apps\\test.png";
+    HANDLE h=CreateFileW(path,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,0,NULL);
+    if (h==INVALID_HANDLE_VALUE || !WriteFile(h,png,sizeof(png),&n,NULL) ||
+        n!=sizeof(png) || !CloseHandle(h)) ExitProcess(158);
+    if (file(path,&bitmap) || !bitmap || pixel(bitmap,1,0,&color) ||
+        color!=0x8000ff00 || dispose(bitmap)) ExitProcess(159);
+    ExitProcess(42);
+}

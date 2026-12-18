@@ -337,7 +337,7 @@ hold alternative providers selected by the runtime.
 | `msimg32.dll` | Forwards alpha blending, transparent bitmap copies and gradient fills to the guest GDI renderer. | `dlls` |
 | `comctl32.dll`, `comdlg32.dll` | Common controls and file dialogs. | `comctl32-capsule`, `file-dialog` |
 | `dwmapi.dll`, `uxtheme.dll` | Window composition attributes, frame metrics and themed controls. | `dlls` |
-| `gdiplus.dll` | GDI+ bitmap, text and drawing operations. | `dlls/gdiplus.c` |
+| `gdiplus.dll`, `i386-gdiplus.dll` | GDI+ bitmap, text and drawing operations. PNG decoding uses the libpng and zlib sources bundled with Wine. | `dlls/gdiplus.c`, `dlls/gdiplus-stream.h` |
 | `dwrite.dll`, `directwrite/dwrite.dll` | DirectWrite text analysis and fonts. The larger provider includes Wine DirectWrite and FreeType for font files and glyph outlines. | `dlls/dwrite.c`, `dlls/dwrite` |
 | `imm32.dll` | Per-thread input contexts, window associations, and ANSI and Unicode composition queries for guest applications. The browser handles the native IME and forwards committed text. | `dlls` |
 | `msctf.dll`, `usp10.dll` | Text Services Framework and script shaping. | `dlls` |

@@ -8,6 +8,7 @@
 #define __WINE_DEALLOC(function)
 #define __WINE_MALLOC __attribute__((malloc))
 #include "wine-gdiplus-api.inc"
+#include "wine-png.h"
 
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
@@ -17,8 +18,8 @@
 #include "wine-gdiplus-layout.inc"
 
 /* The Wine allocator uses the DLL's process heap. */
-static void *gdip_alloc(SIZE_T size) { return HeapAlloc(GetProcessHeap(), 0, size); }
-static void gdip_free(void *ptr) { if (ptr) HeapFree(GetProcessHeap(), 0, ptr); }
+void *gdip_alloc(SIZE_T size) { return HeapAlloc(GetProcessHeap(), 0, size); }
+void gdip_free(void *ptr) { if (ptr) HeapFree(GetProcessHeap(), 0, ptr); }
 static void *gdip_calloc(SIZE_T count, SIZE_T size)
 {
     if (size && count > SIZE_MAX / size) return NULL;
@@ -54,4 +55,5 @@ static GpStatus free_image_data(GpImage *image)
 #include "gdiplus-bmp-encoder.h"
 #include "gdiplus-graphics.h"
 #include "gdiplus-images.h"
+#include "gdiplus-stream.h"
 #include "gdiplus-text.h"
