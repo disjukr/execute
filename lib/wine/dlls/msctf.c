@@ -35,6 +35,11 @@ typedef struct {
     ITfThreadMgrEx ITfThreadMgrEx_iface;
     ITfCompartmentMgr *compartments;
     ITfSource ITfSource_iface;
+    ITfKeystrokeMgr ITfKeystrokeMgr_iface;
+    ITfKeyEventSink *key_sink;
+    TfClientId key_client;
+    BOOL foreground_keys;
+    struct list CurrentPreservedKeys;
     LONG refCount;
     DWORD activationCount,flags;
     ITfDocumentMgr *focus;
@@ -74,6 +79,7 @@ static void ThreadMgr_Destructor(ThreadMgr *manager);
 #include "msctf-context.h"
 #include "msctf-document.h"
 #include "msctf-input.h"
+#include "msctf-keys.h"
 
 /* A CoreDispatcher can query TSF even before its UI thread activates a
  * document. Only bound threads can have edits posted by the input broker. */
@@ -94,6 +100,7 @@ static HRESULT WINAPI ThreadMgr_QueryInterface(ITfThreadMgrEx *iface,REFIID iid,
     if (IsEqualIID(iid,&IID_IUnknown) || IsEqualIID(iid,&IID_ITfThreadMgr) || IsEqualIID(iid,&IID_ITfThreadMgrEx))
         *out=iface;
     else if (IsEqualIID(iid,&IID_ITfSource)) *out=&manager->ITfSource_iface;
+    else if (IsEqualIID(iid,&IID_ITfKeystrokeMgr)) *out=&manager->ITfKeystrokeMgr_iface;
     else if (IsEqualIID(iid,&IID_ITfCompartmentMgr)) *out=manager->compartments;
     else return E_NOINTERFACE;
     ThreadMgr_AddRef(iface);
@@ -195,6 +202,7 @@ static void ThreadMgr_Destructor(ThreadMgr *manager)
     TlsSetValue(tlsIndex,NULL);
     if (manager->bound) GuiRequest(NULL,GUI_TSF_INPUT,GUEST_TSF_UNBIND,NULL);
     if (manager->hook) UnhookWindowsHookEx(manager->hook);
+    release_keys(manager);
     while (!list_empty(&manager->timers))
         cancel_timer(LIST_ENTRY(list_head(&manager->timers),Context,timer_entry));
     while (!list_empty(&manager->documents)) {
@@ -226,6 +234,8 @@ static HRESULT ThreadMgr_Constructor(IUnknown *outer,IUnknown **out)
         if (!manager) return E_OUTOFMEMORY;
         manager->ITfThreadMgrEx_iface.lpVtbl=&manager_methods;
         manager->ITfSource_iface.lpVtbl=&source_methods;
+        manager->ITfKeystrokeMgr_iface.lpVtbl=&key_methods;
+        list_init(&manager->CurrentPreservedKeys);
         manager->refCount=1;
         list_init(&manager->documents);
         list_init(&manager->timers);

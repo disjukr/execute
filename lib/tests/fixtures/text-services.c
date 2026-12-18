@@ -141,6 +141,65 @@ static void check_compartments(ITfThreadMgr *thread,ITfDocumentMgr *doc,ITfConte
     ITfCompartmentMgr_Release(mgr);
 }
 
+static ULONG key_refs=1;
+static BOOL key_focus;
+static HRESULT WINAPI key_query(ITfKeyEventSink *sink,REFIID iid,void **out)
+{
+    if (!IsEqualIID(iid,&IID_ITfKeyEventSink) && !IsEqualIID(iid,&IID_IUnknown)) return E_NOINTERFACE;
+    *out=sink;
+    ITfKeyEventSink_AddRef(sink);
+    return S_OK;
+}
+static ULONG WINAPI key_add(ITfKeyEventSink *sink) { return ++key_refs; }
+static ULONG WINAPI key_release(ITfKeyEventSink *sink) { return --key_refs; }
+static HRESULT WINAPI key_focus_change(ITfKeyEventSink *sink,BOOL foreground)
+{
+    key_focus=foreground;
+    return S_OK;
+}
+static HRESULT WINAPI key_input(ITfKeyEventSink *sink,ITfContext *ctx,WPARAM key,LPARAM flags,BOOL *eaten)
+{
+    check(ctx==context && key_focus && flags==9);
+    *eaten=key==VK_F5;
+    return S_OK;
+}
+static HRESULT WINAPI key_preserved(ITfKeyEventSink *sink,ITfContext *ctx,REFGUID guid,BOOL *eaten)
+{
+    check(ctx==context && IsEqualGUID(guid,&category_class));
+    *eaten=TRUE;
+    return S_OK;
+}
+static void check_keys(ITfThreadMgr *thread)
+{
+    static ITfKeyEventSinkVtbl methods={key_query,key_add,key_release,key_focus_change,
+        key_input,key_input,key_input,key_input,key_preserved};
+    ITfKeyEventSink sink={&methods};
+    ITfKeystrokeMgr *keys;
+    GUID guid;
+    BOOL eaten=TRUE;
+    const TF_PRESERVEDKEY combo={VK_F5,TF_MOD_CONTROL};
+    check(ITfThreadMgr_QueryInterface(thread,&IID_ITfKeystrokeMgr,(void **)&keys)==S_OK);
+    check(ITfKeystrokeMgr_TestKeyDown(keys,VK_ESCAPE,0,&eaten)==S_OK && !eaten);
+    check(ITfKeystrokeMgr_TestKeyUp(keys,VK_ESCAPE,0,NULL)==E_INVALIDARG);
+    check(ITfKeystrokeMgr_AdviseKeyEventSink(keys,client,&sink,TRUE)==S_OK && key_focus && key_refs==2);
+    check(ITfKeystrokeMgr_TestKeyDown(keys,VK_F5,9,&eaten)==S_OK && eaten);
+    check(ITfKeystrokeMgr_KeyDown(keys,VK_F5,9,&eaten)==S_OK && eaten);
+    check(ITfKeystrokeMgr_TestKeyUp(keys,VK_F5,9,&eaten)==S_OK && eaten);
+    check(ITfKeystrokeMgr_KeyUp(keys,VK_ESCAPE,9,&eaten)==S_OK && !eaten);
+    check(ITfKeystrokeMgr_PreserveKey(keys,client,&category_class,&combo,L"Reload",6)==S_OK);
+    check(ITfKeystrokeMgr_PreserveKey(keys,client,&category_class,&combo,NULL,0)==TF_E_ALREADY_EXISTS);
+    check(ITfKeystrokeMgr_GetPreservedKey(keys,context,&combo,&guid)==S_OK && IsEqualGUID(&guid,&category_class));
+    check(ITfKeystrokeMgr_SetPreservedKeyDescription(keys,&guid,L"a\0b",3)==S_OK);
+    BSTR desc=NULL;
+    check(ITfKeystrokeMgr_GetPreservedKeyDescription(keys,&guid,&desc)==S_OK &&
+        desc && SysStringLen(desc)==3 && !desc[1] && desc[2]=='b');
+    SysFreeString(desc);
+    check(ITfKeystrokeMgr_SimulatePreservedKey(keys,context,&guid,&eaten)==S_OK && eaten);
+    check(ITfKeystrokeMgr_UnpreserveKey(keys,&guid,&combo)==S_OK);
+    check(ITfKeystrokeMgr_IsPreservedKey(keys,&guid,&combo,&eaten)==S_FALSE && !eaten);
+    check(ITfKeystrokeMgr_UnadviseKeyEventSink(keys,client)==S_OK && !key_focus && key_refs==1);
+    ITfKeystrokeMgr_Release(keys);
+}
 static void check_document(void)
 {
     static ITfEditSessionVtbl methods={session_query,session_add,session_release,edit};
@@ -163,6 +222,7 @@ static void check_document(void)
     check(ITfDocumentMgr_Push(doc,context)==S_OK);
     check(ITfDocumentMgr_Push(doc,context)==E_INVALIDARG);
     check(ITfThreadMgr_SetFocus(thread,doc)==S_OK);
+    check_keys(thread);
     check(!HasDeferredInputForCoreDispatcher());
     check(ITfThreadMgr_GetFocus(thread,&focus)==S_OK && focus==doc);
     ITfDocumentMgr_Release(focus);
