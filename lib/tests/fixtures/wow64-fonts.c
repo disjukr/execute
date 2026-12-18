@@ -49,6 +49,11 @@ static void check_gdi(void)
     if (GetGlyphIndicesW(dc,L"AB",2,indices,0)!=2 || !GetCharWidthI(dc,0,2,indices,widths) ||
         !GetCharABCWidthsI(dc,0,2,indices,abc) || !widths[0] ||
         abc[0].abcA+(INT)abc[0].abcB+abc[0].abcC!=widths[0]) ExitProcess(203);
+    SIZE extent,legacy;
+    if (!GetTextExtentPoint32W(dc,L"AB",2,&extent) || extent.cx<=0 || extent.cy<=0 ||
+        !GetTextExtentPointW(dc,L"AB",2,&legacy) || legacy.cx!=extent.cx || legacy.cy!=extent.cy ||
+        !GetTextExtentPointA(dc,"AB",2,&legacy) || legacy.cx!=extent.cx || legacy.cy!=extent.cy ||
+        GetTextExtentPointW(dc,L"AB",-1,&legacy)) ExitProcess(206);
     struct { OUTLINETEXTMETRICW metrics; WCHAR strings[512]; } outline;
     OUTLINETEXTMETRICW *m=&outline.metrics;
     UINT size=GetOutlineTextMetricsW(dc,0,NULL);

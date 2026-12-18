@@ -395,6 +395,8 @@ ScaleViewportExtEx @408
 ScaleWindowExtEx @409
 OffsetViewportOrgEx @410
 OffsetWindowOrgEx @411
+GetTextExtentPointA @412
+GetTextExtentPointW @413
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
 GdiAlphaBlend @1523
 GdiGradientFill @1585
