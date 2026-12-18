@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <cfgmgr32.h>
+#include "working-set.h"
 
 static DWORD CALLBACK unexpected_device_event(HCMNOTIFICATION notification, void *context, CM_NOTIFY_ACTION action,
                                               CM_NOTIFY_EVENT_DATA *data, DWORD size)
@@ -62,6 +63,7 @@ static void check_device_registration(void)
 
 void start(void)
 {
+    check_working_set();
     HANDLE mutex=CreateMutexW(NULL,TRUE,L"Execute XAML startup fixture");
     if (!mutex || GetLastError()==ERROR_ALREADY_EXISTS) ExitProcess(1);
     HANDLE duplicate=CreateMutexW(NULL,TRUE,L"Execute XAML startup fixture");

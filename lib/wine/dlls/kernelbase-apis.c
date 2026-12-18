@@ -353,6 +353,29 @@ static NTSTATUS guest_set_process_priority(HANDLE process,UCHAR priority)
     return GuiRequest((HWND)process,GUI_PROCESS_PRIORITY_CLASS,priority,NULL);
 }
 
+struct guest_working_set {
+    SIZE_T min,max;
+    DWORD flags;
+};
+
+BOOL WINAPI GetProcessWorkingSetSizeEx(HANDLE process,SIZE_T *low,SIZE_T *high,DWORD *flags)
+{
+    struct guest_working_set limits;
+    if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return set_ntstatus(STATUS_INVALID_HANDLE);
+    if (!set_ntstatus(GuiRequest((HWND)process,GUI_PROCESS_WORKING_SET,0,(unsigned *)&limits))) return FALSE;
+    if (low) *low=limits.min;
+    if (high) *high=limits.max;
+    if (flags) *flags=QUOTA_LIMITS_HARDWS_MIN_DISABLE|QUOTA_LIMITS_HARDWS_MAX_DISABLE;
+    return TRUE;
+}
+
+BOOL WINAPI SetProcessWorkingSetSizeEx(HANDLE process,SIZE_T low,SIZE_T high,DWORD flags)
+{
+    struct guest_working_set limits={low,high,flags};
+    if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return set_ntstatus(STATUS_INVALID_HANDLE);
+    return set_ntstatus(GuiRequest((HWND)process,GUI_PROCESS_WORKING_SET,1,(unsigned *)&limits));
+}
+
 struct process_memory_counters_ex {
     PROCESS_MEMORY_COUNTERS base;
     SIZE_T private_usage;

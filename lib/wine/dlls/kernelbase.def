@@ -947,3 +947,7 @@ GetSystemWow64Directory2W @1013
 SetProcessDEPPolicy @1014
 GetDllDirectoryW @1015
 GetDllDirectoryA @1016
+GetProcessWorkingSetSize @1017
+GetProcessWorkingSetSizeEx @1018
+SetProcessWorkingSetSize @1019
+SetProcessWorkingSetSizeEx @1020

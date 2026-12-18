@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <shellapi.h>
+#include "working-set.h"
 
 #define IMAGE L"D:\\Programs\\Family\\wow64-process.exe"
 
@@ -17,6 +18,7 @@ void start(void)
     if (!lstrcmpW(cmd,L"child")) ExitProcess(111);
     if (!lstrcmpW(cmd,L"\"" IMAGE L"\" one \"two three\"")) ExitProcess(112);
     if (lstrcmpW(cmd,L"parent")) ExitProcess(2);
+    check_working_set();
 
     WCHAR child[]=L"child";
     STARTUPINFOW si={.cb=sizeof(si)};

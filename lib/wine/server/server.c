@@ -182,10 +182,20 @@ static void complete_warp_batches(struct object *);
 struct guest_process {
     struct process process;
     uint64_t retired_user_time;
+    uint64_t working_min, working_max;
     uint64_t warp_resource_owner;
     unsigned warp_serial, dpi_context;
     struct event *commit_events[COMPOSITION_CHANNEL_LIMIT];
 };
+static void init_guest_process(struct guest_process *p)
+{
+    p->retired_user_time=0;
+    p->dpi_context=0;
+    /* Default soft bounds for a newly created Windows desktop process. */
+    p->working_min=50*get_page_size();
+    p->working_max=345*get_page_size();
+}
+
 static unsigned result[16];
 #include "wine-server.inc"
 
@@ -873,6 +883,43 @@ EXPORT("changeWaitableTimer") unsigned change_waitable_timer(unsigned tid,unsign
     else waitable_set_timer(timer,expire,period,0,0);
     release_object(timer);
     return get_error();
+}
+
+/* Working set targets are advisory. The browser owns physical residency
+ * and the VM has no evictable guest pages. A trim preserves both targets.
+ * Do not promise hard limits that the VM could not enforce. */
+EXPORT("processWorkingSet") unsigned process_working_set(unsigned tid,unsigned handle,unsigned set,
+                                                        uint64_t low,uint64_t high,unsigned flags)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    clear_error();
+    struct process *target=get_process_from_handle(handle,set ? PROCESS_SET_QUOTA : PROCESS_QUERY_LIMITED_INFORMATION);
+    if (!target) return get_error();
+    struct guest_process *p=(struct guest_process *)target;
+    const unsigned min_flags=QUOTA_LIMITS_HARDWS_MIN_ENABLE|QUOTA_LIMITS_HARDWS_MIN_DISABLE;
+    const unsigned max_flags=QUOTA_LIMITS_HARDWS_MAX_ENABLE|QUOTA_LIMITS_HARDWS_MAX_DISABLE;
+    unsigned status=0;
+    if (!set) {
+        result[0]=(unsigned)p->working_min;
+        result[1]=p->working_min>>32;
+        result[2]=(unsigned)p->working_max;
+        result[3]=p->working_max>>32;
+    } else if (!low || low>high || (flags&min_flags)==min_flags || (flags&max_flags)==max_flags) {
+        status=STATUS_INVALID_PARAMETER;
+    } else if (flags&(QUOTA_LIMITS_HARDWS_MIN_ENABLE|QUOTA_LIMITS_HARDWS_MAX_ENABLE)) {
+        status=STATUS_NOT_SUPPORTED;
+    } else if (low!=UINT64_MAX || high!=UINT64_MAX) {
+        const uint64_t floor=20*get_page_size(), ceiling=0x7fffffff0000ULL;
+        const uint64_t mask=~(uint64_t)(get_page_size()-1);
+        if (low>ceiling) status=STATUS_INVALID_PARAMETER;
+        else {
+            p->working_min=max(floor,low&mask);
+            p->working_max=min(ceiling,max(floor,high&mask));
+        }
+    }
+    release_object(target);
+    return status;
 }
 
 EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigned timeout)

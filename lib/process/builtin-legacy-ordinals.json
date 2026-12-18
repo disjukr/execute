@@ -875,7 +875,11 @@
     ["GetSystemWow64DirectoryA","kernelbase.GetSystemWow64DirectoryA"],
     ["SetProcessDEPPolicy","kernelbase.SetProcessDEPPolicy"],
     ["GetDllDirectoryA","kernelbase.GetDllDirectoryA"],
-    ["GetDllDirectoryW","kernelbase.GetDllDirectoryW"]
+    ["GetDllDirectoryW","kernelbase.GetDllDirectoryW"],
+    ["GetProcessWorkingSetSize","kernelbase.GetProcessWorkingSetSize"],
+    ["GetProcessWorkingSetSizeEx","kernelbase.GetProcessWorkingSetSizeEx"],
+    ["SetProcessWorkingSetSize","kernelbase.SetProcessWorkingSetSize"],
+    ["SetProcessWorkingSetSizeEx","kernelbase.SetProcessWorkingSetSizeEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

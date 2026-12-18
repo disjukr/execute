@@ -1344,6 +1344,24 @@ S(SetThreadErrorMode) { return SetThreadErrorMode(a[0],P(1)); }
 S(GetThreadErrorMode) { return GetThreadErrorMode(); }
 S(GetThreadTimes) { return GetThreadTimes(LongToHandle(a[0]),P(1),P(2),P(3),P(4)); }
 S(GetProcessTimes) { return GetProcessTimes(LongToHandle(a[0]),P(1),P(2),P(3),P(4)); }
+static BOOL get_working_set32(UINT *a,DWORD *flags)
+{
+    SIZE_T low,high;
+    if (!GetProcessWorkingSetSizeEx(LongToHandle(a[0]),&low,&high,flags)) return FALSE;
+    if (a[1]) *(ULONG *)P(1)=(ULONG)min(low,MAXDWORD);
+    if (a[2]) *(ULONG *)P(2)=(ULONG)min(high,MAXDWORD);
+    return TRUE;
+}
+static BOOL set_working_set32(UINT *a,DWORD flags)
+{
+    SIZE_T low=a[1]==MAXDWORD ? ~(SIZE_T)0 : a[1];
+    SIZE_T high=a[2]==MAXDWORD ? ~(SIZE_T)0 : a[2];
+    return SetProcessWorkingSetSizeEx(LongToHandle(a[0]),low,high,flags);
+}
+S(GetProcessWorkingSetSize) { return get_working_set32(a,NULL); }
+S(GetProcessWorkingSetSizeEx) { return get_working_set32(a,P(3)); }
+S(SetProcessWorkingSetSize) { return set_working_set32(a,0); }
+S(SetProcessWorkingSetSizeEx) { return set_working_set32(a,a[3]); }
 S(FlushProcessWriteBuffers) { FlushProcessWriteBuffers(); return 0; }
 S(OpenEventW) { return HandleToLong(OpenEventW(a[0],a[1],P(2))); }
 S(OpenEventA) { return HandleToLong(OpenEventA(a[0],a[1],P(2))); }
