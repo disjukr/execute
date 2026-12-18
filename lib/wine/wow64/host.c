@@ -869,14 +869,15 @@ S(SetEnvironmentVariableW) { return SetEnvironmentVariableW(P(0),P(1)); }
 S(GetEnvironmentVariableA) { return GetEnvironmentVariableA(P(0),P(1),a[2]); }
 S(GetEnvironmentVariableW) { return GetEnvironmentVariableW(P(0),P(1),a[2]); }
 S(ExpandEnvironmentStringsW) { return ExpandEnvironmentStringsW(P(0),P(1),a[2]); }
+struct startup_info32 {
+    ULONG size,reserved,desktop,title,x,y,cx,cy,xchars,ychars,fill,flags;
+    WORD show,reserved_size;
+    ULONG reserved2,input,output,error;
+};
+_Static_assert(sizeof(struct startup_info32)==68,"STARTUPINFOW32");
 S(GetStartupInfoW) {
     STARTUPINFOW src={0};
-    struct startup_info32 {
-        ULONG size,reserved,desktop,title,x,y,cx,cy,xchars,ychars,fill,flags;
-        WORD show,reserved_size;
-        ULONG reserved2,input,output,error;
-    } *dst=P(0);
-    _Static_assert(sizeof(*dst)==68,"STARTUPINFOW32");
+    struct startup_info32 *dst=P(0);
     GetStartupInfoW(&src);
     *dst=(struct startup_info32){sizeof(*dst),ptr32(src.lpReserved),ptr32(src.lpDesktop),ptr32(src.lpTitle),
         src.dwX,src.dwY,src.dwXSize,src.dwYSize,src.dwXCountChars,src.dwYCountChars,
@@ -884,6 +885,34 @@ S(GetStartupInfoW) {
         HandleToULong(src.hStdInput),HandleToULong(src.hStdOutput),HandleToULong(src.hStdError)};
     return 0;
 }
+S(CreateProcessW) {
+    const struct startup_info32 *src=P(8);
+    struct process_info32 { ULONG process,thread,pid,tid; } *out=P(9);
+    STARTUPINFOEXW startup={0};
+    PROCESS_INFORMATION child={0};
+    struct attributes32 process,thread;
+    if (!src || !out) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if ((a[2] && !convert_attributes(&process,P(2))) ||
+        (a[3] && !convert_attributes(&thread,P(3)))) return FALSE;
+    DWORD size=sizeof(STARTUPINFOW);
+    if (a[5] & EXTENDED_STARTUPINFO_PRESENT) {
+        /* PE32 attribute lists contain pointer-sized fields. Never pass them
+         * through unconverted or discard a caller's launch restrictions. */
+        if (src->size<sizeof(*src)+sizeof(ULONG)) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+        if (*(const ULONG *)(src+1)) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+        size=sizeof(startup);
+    }
+    startup.StartupInfo=(STARTUPINFOW){size,ULongToPtr(src->reserved),ULongToPtr(src->desktop),
+        ULongToPtr(src->title),src->x,src->y,src->cx,src->cy,src->xchars,src->ychars,src->fill,
+        src->flags,src->show,src->reserved_size,ULongToPtr(src->reserved2),LongToHandle(src->input),
+        LongToHandle(src->output),LongToHandle(src->error)};
+    BOOL ok=CreateProcessW(P(0),P(1),a[2]?&process.attributes:NULL,a[3]?&thread.attributes:NULL,
+        a[4],a[5],P(6),P(7),&startup.StartupInfo,&child);
+    *out=(struct process_info32){HandleToULong(child.hProcess),HandleToULong(child.hThread),
+        child.dwProcessId,child.dwThreadId};
+    return ok;
+}
+S(GetExitCodeProcess) { return GetExitCodeProcess(LongToHandle(a[0]),P(1)); }
 S(ReleaseMutex) { return ReleaseMutex(H(0)); }
 S(ReleaseSemaphore) { return ReleaseSemaphore(H(0),a[1],P(2)); }
 S(PulseEvent) { return PulseEvent(H(0)); }

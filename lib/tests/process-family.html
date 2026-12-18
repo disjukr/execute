@@ -13,6 +13,7 @@ try {
     : location.search === '?char-next' ? 'user32-char-next.exe'
     : location.search === '?char-next32' ? 'user32-char-next32.exe'
     : location.search === '?wow64-modal' ? 'wow64-modal.exe'
+    : location.search === '?wow64-process' ? 'wow64-process.exe'
     : location.search === '?wow64-box' ? 'wow64-box.exe'
     : location.search === '?wow64-arithmetic' ? 'wow64-arithmetic.exe'
     : location.search === '?wow64-memory' ? 'wow64-memory.exe'
@@ -131,6 +132,7 @@ try {
       ['wow64host.exe','user32.dll','gdi32.dll','kernelbase.dll','i386-user32.dll','i386-kernel32.dll','i386-ntdll.dll','i386-gdi32.dll'] :
       ['user32.dll','kernelbase.dll','gdi32.dll'];
     if (wowImports) extra.push('i386-version.dll');
+    if (name==='wow64-process.exe') extra.push('i386-shell32.dll','i386-advapi32.dll','shell32.dll');
     if (name==='wow64-network.exe') extra.push('i386-ws2_32.dll','i386-msvcrt.dll','i386-iphlpapi.dll');
     if (name.startsWith('winsock-')) extra.push('ws2_32.dll','wsock32.dll','ucrtbase.dll');
     if (name==='wow64-modal.exe') extra.push('i386-shell32.dll','i386-wtsapi32.dll','wtsapi32.dll','i386-ole32.dll','i386-uxtheme.dll','i386-imm32.dll','i386-dwmapi.dll','i386-wintrust.dll','i386-msvcrt.dll',
@@ -367,7 +369,7 @@ try {
       commandLine:wowImports ? "v" : errorModeFixture ? "P" : monitorFixture ? "R" : name==='shell-watch-notify.exe' ? (watches ? "1" : "0") : sharedCode ? "&" : name==='clipboard-formats-compact.exe' ? "!" :
         location.search==='?keyboard-state' ? "*" : siblingFixture ? "S" : location.search==='?window-enumeration' ? "E" :
         location.search==='?dialog-tabs' ? "B" : location.search==='?layered-child' ? "L" :
-        location.search==='?window-state' ? "Y" : undefined});
+        location.search==='?window-state' ? "Y" : name==='wow64-process.exe' ? "parent" : undefined});
   if (watches) {
     const until=Date.now()+2000;
     while (watches.some(stream=>!stream.stopped) && Date.now()<until)
