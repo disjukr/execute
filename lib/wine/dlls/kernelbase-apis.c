@@ -200,6 +200,46 @@ BOOL WINAPI SetDllDirectoryW(const WCHAR *path)
     return !result;
 }
 
+/* Wine's RtlCreateEnvironment owns the PEB lock and process heap. The Ex
+ * variant can also clone an explicit block or convert an ANSI/OEM block. */
+NTSTATUS WINAPI execute_RtlCreateEnvironmentEx(const void *source,WCHAR **out,ULONG flags)
+{
+    enum { translate=1, from_oem=2, empty=4 };
+    if (!out) return STATUS_INVALID_PARAMETER_2;
+    if (flags && flags!=translate && flags!=(translate|from_oem) && flags!=empty)
+        return STATUS_INVALID_PARAMETER_3;
+    if (!source) {
+        if (flags&translate) return STATUS_INVALID_PARAMETER_MIX;
+        return RtlCreateEnvironment(flags!=empty,out);
+    }
+    if (flags==empty) return STATUS_INVALID_PARAMETER_MIX;
+
+    SIZE_T n=0;
+    if (flags&translate) {
+        const char *bytes=source;
+        while (bytes[n]) {
+            do { if (++n>=INT_MAX-1) return STATUS_NAME_TOO_LONG; } while (bytes[n]);
+            ++n;
+        }
+    } else {
+        const WCHAR *wide=source;
+        while (wide[n]) {
+            do { if (++n>=INT_MAX-1) return STATUS_NAME_TOO_LONG; } while (wide[n]);
+            ++n;
+        }
+    }
+    ++n; /* final NUL after the last variable */
+    WCHAR *copy=HeapAlloc(GetProcessHeap(),0,n*sizeof(WCHAR));
+    if (!copy) return STATUS_NO_MEMORY;
+    if (!(flags&translate)) registry_copy(copy,source,n*sizeof(WCHAR));
+    else if (!MultiByteToWideChar(flags&from_oem ? CP_OEMCP : CP_ACP,0,source,n,copy,n)) {
+        HeapFree(GetProcessHeap(),0,copy);
+        return STATUS_NO_UNICODE_TRANSLATION;
+    }
+    *out=copy;
+    return STATUS_SUCCESS;
+}
+
 BOOL WINAPI execute_GetOsSafeBootMode(DWORD *flags)
 {
     if (!flags) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }

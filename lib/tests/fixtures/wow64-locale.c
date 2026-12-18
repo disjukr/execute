@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "native-environment.h"
 
 static DWORD format64(WCHAR *buf, ...)
 {
@@ -173,6 +174,7 @@ void start(void)
         !(types[1]&C1_LOWER) || !(types[2]&C1_DIGIT) || !(types[3]&C1_CNTRL) ||
         types[4]!=0x7654) ExitProcess(12);
     if (!SetEnvironmentVariableW(L"EXECUTE_TEST",L"one")) ExitProcess(8);
+    check_native_environment();
     WCHAR *env=GetEnvironmentStringsW();
     char *ansi=GetEnvironmentStrings();
     if (!env || !ansi || !SetEnvironmentVariableA("EXECUTE_TEST","two")) ExitProcess(9);

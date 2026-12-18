@@ -1,5 +1,6 @@
 #define COBJMACROS
 #include <windows.h>
+#include "native-environment.h"
 #include <winternl.h>
 #include <commctrl.h>
 #include <d3d9.h>
@@ -1809,6 +1810,7 @@ static void check_wine_imports(void)
     check_completion_port(kernel32);
     check_named_pipes(kernel32);
     check_console_lifetime(kernel32);
+    check_native_environment();
     check_runtime_environment(kernel32);
     check_locale_enumeration(kernel32);
     check_ui_languages(base);

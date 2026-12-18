@@ -956,6 +956,33 @@ static NTSTATUS query_contract(const UNICODE_STRING32 *source, BOOLEAN *in_schem
 }
 S(ApiSetQueryApiSetPresence) { return query_contract(P(0),NULL,P(1)); }
 S(ApiSetQueryApiSetPresenceEx) { return a[1] ? query_contract(P(0),P(1),P(2)) : STATUS_INVALID_PARAMETER; }
+/* The environment block has no native-width pointers. Only the returned
+ * pointer itself needs narrowing, just like GetEnvironmentStringsW. */
+S(RtlCreateEnvironment)
+{
+    NTSTATUS (WINAPI *create)(BOOLEAN,WCHAR **)=(void *)native_export(L"ntdll.dll","RtlCreateEnvironment");
+    if (!create) return (NTSTATUS)0xc000007a;
+    if (!a[1]) return STATUS_INVALID_PARAMETER;
+    WCHAR *env=NULL;
+    NTSTATUS status=create(a[0],&env);
+    if (!status) *(ULONG *)P(1)=ptr32(env);
+    return status;
+}
+S(RtlCreateEnvironmentEx)
+{
+    NTSTATUS (WINAPI *create)(void *,WCHAR **,ULONG)=(void *)native_export(L"ntdll.dll","RtlCreateEnvironmentEx");
+    if (!create) return (NTSTATUS)0xc000007a;
+    if (!a[1]) return STATUS_INVALID_PARAMETER;
+    WCHAR *env=NULL;
+    NTSTATUS status=create(P(0),&env,a[2]);
+    if (!status) *(ULONG *)P(1)=ptr32(env);
+    return status;
+}
+S(RtlDestroyEnvironment)
+{
+    NTSTATUS (WINAPI *destroy)(WCHAR *)=(void *)native_export(L"ntdll.dll","RtlDestroyEnvironment");
+    return destroy ? destroy(P(0)) : (NTSTATUS)0xc000007a;
+}
 S(RtlGetVersion)
 {
     NTSTATUS (WINAPI *get)(OSVERSIONINFOW *)=(void *)native_export(L"ntdll.dll","RtlGetVersion");

@@ -937,3 +937,4 @@ Heap32First @1003
 Heap32Next @1004
 GetVolumeInformationA @1005
 GetOsSafeBootMode=execute_GetOsSafeBootMode @1006
+RtlCreateEnvironmentEx=execute_RtlCreateEnvironmentEx @1007

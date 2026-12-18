@@ -1425,7 +1425,10 @@
     ["NtQueryLicenseValue","code"],
     ["ZwQueryLicenseValue","code"],
     ["EtwRegisterTraceGuidsA","code"],
-    ["NtGetContextThread","code"]
+    ["NtGetContextThread","code"],
+    ["RtlCreateEnvironment","code"],
+    ["RtlDestroyEnvironment","code"],
+    ["RtlCreateEnvironmentEx","kernelbase.RtlCreateEnvironmentEx"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
