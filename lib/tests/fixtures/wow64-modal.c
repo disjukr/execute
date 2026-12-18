@@ -146,7 +146,16 @@ static WNDPROC previous;
 static LRESULT CALLBACK subclass(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
     if (msg==WM_APP+9) return GetWindowLongW(hwnd,GWL_USERDATA);
+    if (msg==WM_APP+10 && wp==0x80000002u && lp==-9) return GetCurrentThreadId();
     return CallWindowProcW(previous,hwnd,msg,wp,lp);
+}
+
+static LRESULT (WINAPI *timed_send)(HWND,UINT,WPARAM,LPARAM,UINT,UINT,PDWORD_PTR);
+static DWORD WINAPI send_from_thread(void *target)
+{
+    DWORD_PTR result=0;
+    if (!timed_send(target,WM_APP+10,0x80000002u,-9,SMTO_NORMAL,3000,&result)) return 1;
+    return result!=GetWindowThreadProcessId(target,NULL);
 }
 
 static UINT_PTR fired;
@@ -459,6 +468,17 @@ static void check_position(HMODULE self)
     if (previous!=position_proc || GetWindowLongW(h,GWL_WNDPROC)!=(LONG)subclass ||
         GetClassLongW(h,GCL_WNDPROC)!=(DWORD)position_proc ||
         SendMessageW(h,WM_APP+9,0,0)!=(LONG)0xfedcba98) ExitProcess(34);
+    timed_send=(void *)GetProcAddress(user,"SendMessageTimeoutW");
+    DWORD_PTR reply=0;
+    if (!timed_send || !timed_send(h,WM_APP+9,0,0,SMTO_BLOCK,0,&reply) ||
+        reply!=0xfedcba98u || timed_send(h,WM_APP+9,0,0,0x8000,1,NULL) ||
+        GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(181);
+    HANDLE sender=CreateThread(NULL,0,send_from_thread,h,0,NULL);
+    if (!sender) ExitProcess(182);
+    DWORD result;
+    for (int count=0;count<500 && WaitForSingleObject(sender,10)==WAIT_TIMEOUT;count++)
+        PeekMessageW(&event_msg,NULL,WM_APP+11,WM_APP+11,PM_NOREMOVE);
+    if (!GetExitCodeThread(sender,&result) || result || !CloseHandle(sender)) ExitProcess(183);
     if (SetWindowLongW(h,GWL_WNDPROC,1) || GetLastError()!=ERROR_INVALID_PARAMETER ||
         SetWindowLongW(h,GWL_WNDPROC,(LONG)previous)!=(LONG)subclass ||
         SetWindowLongW(h,GWL_USERDATA,0)!=(LONG)0xfedcba98) ExitProcess(35);

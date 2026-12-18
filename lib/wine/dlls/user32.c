@@ -2710,6 +2710,17 @@ static char *caption_to_ansi(LPCWSTR text)
 }
 
 #endif
+static BOOL get_guest_wndproc(HWND hwnd,WNDPROC *proc,BOOL *ansi)
+{
+    unsigned address[4];
+    if (!GuiRequest(hwnd,GUI_GET_WNDPROC,0,address)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    *proc=(WNDPROC)(UINT_PTR)(((UINT64)address[1]<<32)|address[0]);
+    *ansi=!!address[2];
+    return *proc!=NULL;
+}
 /* Only the calling GUI thread can directly call its own WndProc.
  * Foreign processes return their caption without sending WM_GETTEXT. */
 static BOOL caption_target(HWND hwnd,WNDPROC *proc,BOOL *ansi,BOOL writing)
@@ -2726,16 +2737,9 @@ static BOOL caption_target(HWND hwnd,WNDPROC *proc,BOOL *ansi,BOOL writing)
         SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
         return FALSE;
     }
-    unsigned address[4];
-    if (!GuiRequest(hwnd,GUI_GET_WNDPROC,0,address)) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return FALSE;
-    }
-    *proc=(WNDPROC)(UINT_PTR)(((UINT64)address[1]<<32)|address[0]);
-    *ansi=!!address[2];
-    return *proc!=NULL;
+    return get_guest_wndproc(hwnd,proc,ansi);
 }
-#ifdef _WIN64
+
 #if !defined(EXECUTE_USER32_UPDOWN_FIXTURE) && !defined(EXECUTE_USER32_NOTIFY_FIXTURE) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
 static LRESULT send_window_timed(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam,UINT timeout,BOOL *sent)
 {
@@ -2746,10 +2750,11 @@ static LRESULT send_window_timed(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam,
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
     }
-#ifdef _WIN64
     DWORD pid=0,tid=GetWindowThreadProcessId(hwnd,&pid);
-    if (tid && tid!=GetCurrentThreadId() && pid==GetCurrentProcessId()) {
-        unsigned args[]={msg,(UINT)wparam,(UINT)(wparam>>32),(UINT)lparam,(UINT)((UINT64)lparam>>32),timeout};
+    if (!tid) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return 0; }
+    if (pid!=GetCurrentProcessId()) { SetLastError(ERROR_ACCESS_DENIED); return 0; }
+    if (tid!=GetCurrentThreadId()) {
+        unsigned args[]={msg,(UINT)wparam,(UINT)((UINT64)wparam>>32),(UINT)lparam,(UINT)((UINT64)(UINT_PTR)lparam>>32),timeout};
         unsigned status=GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_SEND,args);
         while (status==0x103) { /* STATUS_PENDING */
             MSG nested;
@@ -2761,11 +2766,12 @@ static LRESULT send_window_timed(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam,
             return 0;
         }
         *sent=TRUE;
-        return (UINT64)args[1]<<32|args[0];
+        return (LRESULT)((UINT64)args[1]<<32|args[0]);
     }
-#endif
-    if (!caption_target(hwnd,&proc,&ansi,TRUE)) return 0;
+    if (!get_guest_wndproc(hwnd,&proc,&ansi)) return 0;
+#ifdef _WIN64
     if (ansi) { SetLastError(ERROR_NOT_SUPPORTED); return 0; }
+#endif
     *sent=TRUE;
     return send_hooked_window_message(proc,hwnd,msg,wparam,lparam);
 }
@@ -2796,6 +2802,7 @@ LRESULT WINAPI SendMessageTimeoutW(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT f
     return 1;
 }
 
+#ifdef _WIN64
 static BOOL queue_window_notification(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
 {
     unsigned args[]={msg,(unsigned)wparam,(unsigned)((UINT64)wparam>>32),

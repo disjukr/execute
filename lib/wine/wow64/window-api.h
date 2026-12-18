@@ -52,11 +52,6 @@ BOOL WINAPI ShowWindow(HWND h,int cmd) {WNDPROC proc=window_procedure(h);if(!pro
 HCURSOR WINAPI LoadCursorA(HINSTANCE mod,LPCSTR name) {return mod?(HCURSOR)FindResourceA(mod,name,(LPCSTR)RT_GROUP_CURSOR):(HCURSOR)name;}
 __declspec(dllimport) HMENU DisplayMenu(HDC);
 HMENU WINAPI GetMenu(HWND h) {return DisplayMenu(DisplayWindowDC(h));}
-LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
-{
-    WNDPROC proc=window_procedure(hwnd);
-    return proc ? send_hooked_window_message(proc,hwnd,msg,wp,lp) : 0;
-}
 BOOL WINAPI SetWindowTextW(HWND hwnd,LPCWSTR text)
 {
     return SendMessageW(hwnd,WM_SETTEXT,0,(LPARAM)text)!=0;
