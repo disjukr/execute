@@ -106,6 +106,7 @@ static UINT activation;
 static unsigned themes;
 static LRESULT CALLBACK position_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if (msg==WM_MOUSEACTIVATE && hwnd==(HWND)wp) return MA_NOACTIVATE;
     if (msg==WM_THEMECHANGED) ++themes;
     if (msg==WM_ACTIVATEAPP && wp) activation=activation*10+1;
     if (msg==WM_NCACTIVATE && wp) activation=activation*10+2;
@@ -632,6 +633,16 @@ static void check_position(HMODULE self)
     if (GetWindow(h,GW_HWNDFIRST)!=h || GetWindow(h,GW_HWNDNEXT)) ExitProcess(35);
     if (activation!=1234 || GetForegroundWindow()!=h || !SetForegroundWindow(h) ||
         activation!=1234 || GetForegroundWindow()!=h) ExitProcess(15);
+    /* SW_SHOW on a sibling keeps keyboard focus in the editor. A child
+     * forwards activation to its parent, which can decline the click. */
+    HWND editor=CreateWindowW(wc.lpszClassName,L"",WS_CHILD|WS_VISIBLE,2,10,40,30,h,(HMENU)7,self,NULL);
+    HWND ruler=CreateWindowW(wc.lpszClassName,L"",WS_CHILD,2,2,40,8,h,(HMENU)8,self,NULL);
+    if (!editor || !ruler || SetFocus(editor)!=h || GetFocus()!=editor) ExitProcess(511);
+    if (ShowWindow(ruler,SW_SHOW) || !ShowWindow(ruler,SW_SHOW) || GetFocus()!=editor ||
+        GetForegroundWindow()!=h || SendMessageW(ruler,WM_MOUSEACTIVATE,(WPARAM)h,
+        MAKELPARAM(HTCLIENT,WM_LBUTTONDOWN))!=MA_NOACTIVATE) ExitProcess(512);
+    if (!ShowWindow(editor,SW_HIDE) || GetFocus()!=h || GetForegroundWindow()!=h ||
+        !DestroyWindow(ruler) || !DestroyWindow(editor)) ExitProcess(513);
     BOOL (WINAPI *placement)(HWND,WINDOWPLACEMENT *)=(void *)GetProcAddress(user,"GetWindowPlacement");
     BOOL (WINAPI *show_async)(HWND,int)=(void *)GetProcAddress(user,"ShowWindowAsync");
     WINDOWPLACEMENT place={0};

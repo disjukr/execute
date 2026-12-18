@@ -1851,7 +1851,8 @@ BOOL WINAPI ShowWindow(HWND hwnd,INT command)
 {
     /* IsWindowVisible also walks the ancestors. A hidden parent must not
      * swallow SW_HIDE on a child that still has its own WS_VISIBLE bit. */
-    const BOOL visible=!!(GetWindowLongW(hwnd,GWL_STYLE)&WS_VISIBLE);
+    const DWORD style=GetWindowLongW(hwnd,GWL_STYLE);
+    const BOOL visible=!!(style&WS_VISIBLE);
     WNDPROC proc=window_procedure(hwnd);
     if (!proc) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
     if (minimize_command(command)) {
@@ -1898,11 +1899,18 @@ BOOL WINAPI ShowWindow(HWND hwnd,INT command)
             if (proc) proc(hwnd,WM_SIZE,SIZE_RESTORED,MAKELPARAM(layout[1],layout[2]));
             if (!IsWindow(hwnd)) return visible;
         }
-        if (!show && (GetActiveWindow()==hwnd || GetFocus()==hwnd))
-            GuiRequest(hwnd,GUI_HOST_DEACTIVATE,0,NULL);
+        if (!show) {
+            if (GetActiveWindow()==hwnd) GuiRequest(hwnd,GUI_HOST_DEACTIVATE,0,NULL);
+            else if (GetFocus()==hwnd) {
+                HWND parent=GetAncestor(hwnd,GA_PARENT);
+                SetFocus(parent==GetDesktopWindow() ? NULL : parent);
+            }
+        }
     }
     if (show) {
-        if (activate && IsWindowEnabled(hwnd)) {
+        /* Wine show_window sets SWP_NOACTIVATE for ordinary child shows.
+         * Showing a sibling must not steal focus from the active control. */
+        if (activate && !visible && !(style&WS_CHILD) && IsWindowEnabled(hwnd)) {
             proc=window_procedure(hwnd);
             if (proc) focus_window(hwnd,FALSE);
         }
@@ -2379,12 +2387,15 @@ static BOOL activate_mouse_window(HWND hwnd)
     if ((GetWindowLongW(hwnd,GWL_STYLE)&(WS_CHILD|0x40))==(WS_CHILD|0x40))
         return TRUE;
 #endif
-    WNDPROC proc=window_procedure(hwnd);
-    if (!proc || GetFocus()==hwnd) return TRUE;
-    LRESULT mode=proc(hwnd,WM_MOUSEACTIVATE,(WPARAM)hwnd,MAKELPARAM(HTCLIENT,WM_LBUTTONDOWN));
-    if (mode!=MA_NOACTIVATE && mode!=MA_NOACTIVATEANDEAT) {
-        focus_window(hwnd,TRUE);
-    }
+    /* Wine process_mouse_message targets the hit control but activates
+     * its top-level window. The control can set keyboard focus itself. */
+    HWND active=GetActiveWindow();
+    if (active==hwnd) return TRUE;
+    HWND root=GetAncestor(hwnd,GA_ROOT);
+    if (!root || (GetWindowLongW(root,GWL_STYLE)&(WS_CHILD|WS_POPUP))==WS_CHILD) return TRUE;
+    LRESULT mode=SendMessageW(hwnd,WM_MOUSEACTIVATE,(WPARAM)root,MAKELPARAM(HTCLIENT,WM_LBUTTONDOWN));
+    if ((mode==MA_ACTIVATE || mode==MA_ACTIVATEANDEAT || !mode) && GetActiveWindow()!=root)
+        focus_window(root,TRUE);
     return mode!=MA_ACTIVATEANDEAT && mode!=MA_NOACTIVATEANDEAT;
 }
 #include "user32-raw-input.h"
@@ -3187,7 +3198,16 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         return 0;
     }
 #endif
-    if (msg==WM_MOUSEACTIVATE) return MA_ACTIVATE;
+    if (msg==WM_MOUSEACTIVATE) {
+        if (GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD) {
+            HWND parent=GetParent(hwnd);
+            if (parent && parent!=GetDesktopWindow()) {
+                LRESULT result=SendMessageW(parent,msg,w,l);
+                if (result) return result;
+            }
+        }
+        return HIWORD(l)==WM_LBUTTONDOWN && LOWORD(l)==HTCAPTION ? MA_NOACTIVATE : MA_ACTIVATE;
+    }
     if (msg==WM_CLOSE) { DestroyWindow(hwnd); return 0; }
 #ifdef _WIN64
     if (msg==WM_NCLBUTTONDOWN) {
