@@ -106,6 +106,13 @@ static void check_plus(void)
     LOAD(GdipSetSolidFillColor,void *,DWORD);
     LOAD(GdipGetSolidFillColor,void *,DWORD *);
     LOAD(GdipDeleteBrush,void *);
+    LOAD(GdipCreatePen1,DWORD,float,int,void **);
+    LOAD(GdipCreatePen2,void *,float,int,void **);
+    LOAD(GdipGetPenColor,void *,DWORD *);
+    LOAD(GdipSetPenColor,void *,DWORD);
+    LOAD(GdipGetPenWidth,void *,float *);
+    LOAD(GdipSetPenWidth,void *,float);
+    LOAD(GdipDeletePen,void *);
     LOAD(GdipSetTextRenderingHint,void *,int);
     LOAD(GdipGetTextRenderingHint,void *,int *);
     LOAD(GdipDeleteGraphics,void *);
@@ -152,7 +159,7 @@ static void check_plus(void)
         GdipGetFontHeight(font,graphics,&height) ||
         !(height>spacing*0.016f-0.01f && height<spacing*0.016f+0.01f)) ExitProcess(200);
     int mode,x,y;
-    void *solid;
+    void *solid,*pen;
     DWORD color;
     if (GdipSetPageUnit(graphics,0)!=2 || GdipSetPageScale(graphics,0)!=2 ||
         GdipSetPageUnit(graphics,2) || GdipSetPageScale(graphics,1.5f) ||
@@ -162,7 +169,13 @@ static void check_plus(void)
         GdipSetSmoothingMode(graphics,4) || GdipGetSmoothingMode(graphics,&mode) || mode!=4 ||
         GdipSetRenderingOrigin(graphics,-2,12) || GdipGetRenderingOrigin(graphics,&x,&y) || x!=-2 || y!=12 ||
         GdipCreateSolidFill(0,&solid) || GdipSetSolidFillColor(solid,0x7f123456) ||
-        GdipGetSolidFillColor(solid,&color) || color!=0x7f123456 || GdipDeleteBrush(solid) ||
+        GdipGetSolidFillColor(solid,&color) || color!=0x7f123456 ||
+        GdipCreatePen2(solid,1.5f,2,&pen) || GdipDeleteBrush(solid) ||
+        GdipGetPenColor(pen,&color) || color!=0x7f123456 ||
+        GdipGetPenWidth(pen,&scale) || scale!=1.5f || GdipDeletePen(pen) ||
+        GdipCreatePen1(0xff302010,1,0,&pen) || GdipSetPenColor(pen,0xff184260) ||
+        GdipGetPenColor(pen,&color) || color!=0xff184260 ||
+        GdipSetPenWidth(pen,2) || GdipGetPenWidth(pen,&scale) || scale!=2 || GdipDeletePen(pen) ||
         GdipDeleteFont(font) || GdipDeleteGraphics(graphics) || !DeleteDC(dc)) ExitProcess(207);
     /* The fixture's GDI catalog contains only 테스트 Sans. A face resolved by
      * the browser must also have nonzero metrics, even without a guest HDC. */
