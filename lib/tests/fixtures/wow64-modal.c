@@ -699,6 +699,15 @@ static UINT changing,changed;
 static BOOL reject_drop;
 static LRESULT CALLBACK tree_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if (msg==WM_NCCREATE) {
+        if (GetWindowLongW(hwnd,0) || SetWindowLongA(hwnd,0,(LONG)hwnd) ||
+            SetWindowLongW(hwnd,5,(LONG)0x80001234) ||
+            GetWindowLongA(hwnd,5)!=(LONG)0x80001234) ExitProcess(463);
+        SetLastError(0);
+        if (SetWindowLongW(hwnd,6,1) || GetLastError()!=ERROR_INVALID_INDEX) ExitProcess(464);
+    }
+    if (msg==WM_NCDESTROY && (GetWindowLongW(hwnd,0)!=(LONG)hwnd ||
+        SetWindowLongW(hwnd,5,0)!=(LONG)0x80001234)) ExitProcess(465);
     if (msg==WM_CREATE) {
         CREATESTRUCTW *cs=(CREATESTRUCTW *)lp;
         if (cs->style&WS_CHILD && (cs->x || cs->y || cs->cx || cs->cy)) ExitProcess(461);
@@ -762,7 +771,7 @@ static void check_file_drop(HWND hwnd)
 }
 static void check_window_tree(HINSTANCE self)
 {
-    WNDCLASSW wc={.lpfnWndProc=tree_proc,.lpszClassName=L"WindowTree",.hInstance=self};
+    WNDCLASSW wc={.lpfnWndProc=tree_proc,.cbWndExtra=9,.lpszClassName=L"WindowTree",.hInstance=self};
     if (!RegisterClassW(&wc)) ExitProcess(432);
     tree_parent=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,CW_USEDEFAULT,12,128,96,NULL,NULL,self,NULL);
     if (!tree_parent) ExitProcess(433);

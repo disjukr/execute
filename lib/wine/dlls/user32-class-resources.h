@@ -96,7 +96,6 @@ static WNDCLASSEXW read_class_info(const struct guest_class_resources *res)
     return info;
 }
 
-#ifdef _WIN64
 /* Keep the class-sized bytes in the owning process from WM_NCCREATE
  * through WM_NCDESTROY. Never hold the lock across a window callback. */
 struct window_extra {
@@ -106,7 +105,6 @@ struct window_extra {
     BYTE bytes[];
 };
 static struct window_extra *window_extras;
-static SRWLOCK window_extra_lock;
 
 static BOOL allocate_window_extra(HWND hwnd,LPCWSTR name)
 {
@@ -116,27 +114,27 @@ static BOOL allocate_window_extra(HWND hwnd,LPCWSTR name)
     if (!entry) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
     entry->hwnd=hwnd;
     entry->size=res->info.cbWndExtra;
-    AcquireSRWLockExclusive(&window_extra_lock);
+    lock_class_resources();
     entry->next=window_extras;
     window_extras=entry;
-    ReleaseSRWLockExclusive(&window_extra_lock);
+    unlock_class_resources();
     return TRUE;
 }
 
 static void free_window_extra(HWND hwnd)
 {
-    AcquireSRWLockExclusive(&window_extra_lock);
+    lock_class_resources();
     struct window_extra **link=&window_extras;
     while (*link && (*link)->hwnd!=hwnd) link=&(*link)->next;
     struct window_extra *entry=*link;
     if (entry) *link=entry->next;
-    ReleaseSRWLockExclusive(&window_extra_lock);
+    unlock_class_resources();
     if (entry) HeapFree(GetProcessHeap(),0,entry);
 }
 
 static BOOL extra_window_long(HWND hwnd,INT offset,ULONG_PTR *value,UINT width,BOOL write)
 {
-    AcquireSRWLockExclusive(&window_extra_lock);
+    lock_class_resources();
     struct window_extra *entry=window_extras;
     while (entry && entry->hwnd!=hwnd) entry=entry->next;
     if (entry) {
@@ -150,10 +148,11 @@ static BOOL extra_window_long(HWND hwnd,INT offset,ULONG_PTR *value,UINT width,B
         }
         *value=previous;
     }
-    ReleaseSRWLockExclusive(&window_extra_lock);
+    unlock_class_resources();
     return entry!=NULL;
 }
 
+#ifdef _WIN64
 static BOOL class_menu_resource(LPCWSTR name,HINSTANCE *module,LPCWSTR *resource)
 {
     const struct guest_class_resources *res=find_class_resources(name);

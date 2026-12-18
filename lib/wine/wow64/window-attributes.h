@@ -2,6 +2,8 @@
  * AMD64 version. Enter callbacks on the caller's i386 stack. */
 LONG WINAPI GetWindowLongW(HWND hwnd,int index)
 {
+    ULONG_PTR value=0;
+    if (index>=0 && extra_window_long(hwnd,index,&value,sizeof(LONG),FALSE)) return (LONG)value;
     unsigned v[4];
     if (index==GWL_WNDPROC) return (LONG)window_procedure(hwnd);
     if (index==GWL_USERDATA) return WindowStyleLong(hwnd,index,0,WINDOW_LONG_READ);
@@ -15,6 +17,8 @@ LONG WINAPI GetWindowLongA(HWND hwnd,int index)
 }
 LONG WINAPI SetWindowLongW(HWND hwnd,int index,LONG value)
 {
+    ULONG_PTR bits=(DWORD)value;
+    if (index>=0 && extra_window_long(hwnd,index,&bits,sizeof(LONG),TRUE)) return (LONG)bits;
     if (index==GWL_WNDPROC || index==GWL_USERDATA)
         return WindowStyleLong(hwnd,index,value,index==GWL_WNDPROC ? WINDOW_LONG_SWAP_PROC_W : WINDOW_LONG_WRITE);
     if (index!=GWL_STYLE && index!=GWL_EXSTYLE) { SetLastError(ERROR_INVALID_INDEX); return 0; }

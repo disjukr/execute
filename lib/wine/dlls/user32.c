@@ -1158,11 +1158,7 @@ BOOL WINAPI UnregisterClassW(LPCWSTR name,HINSTANCE instance)
 #endif
 static BOOL valid_window_extra(INT size)
 {
-#ifdef _WIN64
     return (UINT)size<=4096; /* Wine server/class.c create_class limit */
-#else
-    return !size;
-#endif
 }
 static ATOM register_class(const WNDCLASSEXW *wc,BOOL ansi)
 {
@@ -2292,10 +2288,11 @@ fail:
 #else
     /* WM_NCCREATE often replaces the window procedure. Dispatch each
      * following message to the current subclass, even during creation. */
-    if (!dc || !proc || !proc(hwnd,WM_NCCREATE,0,(LPARAM)cs) ||
+    if (!dc || !proc || !allocate_window_extra(hwnd,name) || !proc(hwnd,WM_NCCREATE,0,(LPARAM)cs) ||
         !(proc=window_procedure(hwnd)) || proc(hwnd,WM_CREATE,0,(LPARAM)cs)==-1) {
         if (!IsWindow(hwnd)) return NULL;
         if (proc) proc(hwnd,WM_NCDESTROY,0,0);
+        free_window_extra(hwnd);
         if (DisplayWindowDC(hwnd)) DisplayFreeDC(dc);
         GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
         return NULL;
@@ -3514,8 +3511,8 @@ static BOOL retire_guest_destroy_tree(HWND hwnd)
     window_cleanup_fn cleanup=detach_service_window(hwnd);
     ReleaseSRWLockExclusive(&service_lock);
     if (cleanup) cleanup(hwnd);
-    free_window_extra(hwnd);
 #endif
+    free_window_extra(hwnd);
     cleanup_window_scale(hwnd);
 #ifdef _WIN64
     cleanup=__atomic_load_n(&window_dragdrop_cleanup,__ATOMIC_ACQUIRE);
