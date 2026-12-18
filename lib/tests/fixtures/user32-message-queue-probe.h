@@ -54,7 +54,7 @@ static void check_user32_message_queue(void)
         ExitProcess(59);
     if (GetQueueStatus(0x40000000) || GetLastError()!=ERROR_INVALID_FLAGS) ExitProcess(61);
     if (GetQueueStatus(QS_POSTMESSAGE)) ExitProcess(62);
-    if (!PostMessageW(NULL,WM_APP,0,0)) ExitProcess(63);
+    if (!PostMessageW(NULL,WM_APP,0,0) || GetInputState()) ExitProcess(63);
     DWORD status=GetQueueStatus(QS_POSTMESSAGE);
     if (LOWORD(status)!=QS_POSTMESSAGE || HIWORD(status)!=QS_POSTMESSAGE ||
         GetQueueStatus(QS_POSTMESSAGE)!=MAKELONG(0,QS_POSTMESSAGE)) ExitProcess(64);

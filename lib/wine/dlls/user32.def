@@ -441,3 +441,4 @@ SetClassLongPtrA @395
 SetClassLongPtrW @396
 SetClassLongA @397
 SetClassLongW @398
+GetInputState @399

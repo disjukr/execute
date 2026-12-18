@@ -1336,6 +1336,12 @@ DWORD WINAPI GetQueueStatus(UINT flags)
     return GuiRequest(NULL,GUI_QUERY_MESSAGE_QUEUE,flags,result) ? result[0] : 0;
 }
 
+BOOL WINAPI GetInputState(void)
+{
+    unsigned result[4];
+    return GuiRequest(NULL,GUI_QUERY_MESSAGE_QUEUE,0,result) ? result[1] : 0;
+}
+
 BOOL WINAPI IsGUIThread(BOOL convert)
 {
     unsigned result[4];

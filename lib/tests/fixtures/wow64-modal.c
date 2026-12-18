@@ -581,7 +581,7 @@ static void check_position(HMODULE self)
     /* A synthetic key message has no browser text to consume. A Unicode
      * IME result does, and DefWindowProc must queue it exactly once. */
     msg=(MSG){.hwnd=h,.message=WM_KEYDOWN,.wParam='1',.lParam=1};
-    if (!TranslateMessage(&msg) || PeekMessageW(&msg,h,WM_CHAR,WM_CHAR,PM_REMOVE)) ExitProcess(181);
+    if (GetInputState() || !TranslateMessage(&msg) || PeekMessageW(&msg,h,WM_CHAR,WM_CHAR,PM_REMOVE)) ExitProcess(181);
     if (DefWindowProcW(h,WM_IME_CHAR,0xd55c,1) ||
         !PeekMessageW(&msg,h,WM_CHAR,WM_CHAR,PM_REMOVE) || msg.wParam!=0xd55c || msg.lParam!=1 ||
         PeekMessageW(&msg,h,WM_CHAR,WM_CHAR,PM_REMOVE)) ExitProcess(182);

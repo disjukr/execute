@@ -1529,6 +1529,9 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         struct get_queue_status_reply reply={0};
         req_get_queue_status(&(struct get_queue_status_request){.clear_bits=arg},&reply);
         result[0]=MAKELONG(reply.changed_bits&arg,reply.wake_bits&arg);
+        /* Wine win32u/input.c get_input_state reads the queue's current
+         * key/button bits. A zero clear mask preserves changed_bits. */
+        result[1]=reply.wake_bits&(QS_KEY|QS_MOUSEBUTTON);
         return 1;
     }
     if (op==GUI_SET_ACTIVE_WINDOW) {
