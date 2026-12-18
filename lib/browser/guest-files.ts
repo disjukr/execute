@@ -75,10 +75,14 @@ interface ReadWindow {
   bytes?: Uint8Array;
 }
 
+function contentSize(contents?: FileContents) {
+  return contents instanceof Blob ? contents.size : contents?.byteLength;
+}
+
 interface OpenFile {
   window?: ReadWindow;
   id: number;
-  snapshot?: Blob;
+  snapshot?: FileContents;
   readCursor?: BigInt64Array;
   lastEnd?: number;
   sequentialBytes?: number;
@@ -405,7 +409,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           }
           // Verify each new handle independently before reusing any bytes.
           // A probe alone suffices for metadata and shared-writer handles.
-          // For a large read-only file, fetch only the ranges actually read.
+          // Defer even small payloads until the first read on a range provider.
           const canProbe = !q.directory && q.mode === OPEN_EXISTING && !write && fs.probeRead !== undefined;
           let contents: FileContents | undefined;
           let window: ReadWindow | undefined;
@@ -417,15 +421,21 @@ export function guestFiles(fs: ExecuteFileSystem) {
               if (length === undefined) return {status:FILE_NOT_FOUND};
               if (!Number.isSafeInteger(length) || length < 0) return {status:INVALID_PARAMETER};
               if (reader && state.handles.has(reader) && objectKey(path) === key) {
-                if (reader.snapshot?.size === length) contents = reader.snapshot;
+                if (contentSize(reader.snapshot) === length) contents = reader.snapshot;
                 if (reader.window?.size === length) window = reader.window;
               }
-              if (immutable && fs.readRange && length > READ_WINDOW && !contents)
+              if (immutable && fs.readRange && !contents)
                 window ??= {size: length, start: 0};
             }
             if ((!canProbe || immutable) && !window) {
-              contents ??= await fs.readFile(path);
-              length = contents instanceof Blob ? contents.size : contents?.length;
+              if (!contents) {
+                contents = await fs.readFile(path);
+                // A provider can return a view into its own mutable backing
+                // store. Take one owned copy before sharing it across readers.
+                if (immutable && contents instanceof Uint8Array)
+                  contents = new Uint8Array(contents);
+              }
+              length = contentSize(contents);
             }
           }
           if (length !== undefined && (!Number.isSafeInteger(length) || length < 0))
@@ -465,8 +475,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             id,
             // Reuse the immutable bytes fetched at open only while this
             // read-only handle excludes both writers and replacement.
-            snapshot: immutable && !clear && contents instanceof Blob
-              ? contents : undefined,
+            snapshot: immutable && !clear ? contents : undefined,
             window,
             pid,
             path,
@@ -560,10 +569,10 @@ export function guestFiles(fs: ExecuteFileSystem) {
           const info=fs.stat ? await fs.stat(path,{temporary:true}) : undefined;
           const directory=info?.kind==="directory";
           if (directory!==!!file.directory) return {status:FILE_NOT_FOUND};
-          const known = info?.size ?? file.snapshot?.size ?? file.window?.size;
+          const known = info?.size ?? contentSize(file.snapshot) ?? file.window?.size;
           const contents = !directory && known === undefined ? await fs.readFile(path) : undefined;
           if (!info && known === undefined && !contents) return {status:FILE_NOT_FOUND};
-          const size = directory ? 0 : known ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
+          const size = directory ? 0 : known ?? contentSize(contents);
           if (size===undefined || !Number.isSafeInteger(size) || size<0) return {status:INVALID_PARAMETER};
           const data=new DataView(q.buffer);
           const attributes=((info?.attributes ?? 0)&0x3127) | (info?.temporary ? 0x100 : 0);
@@ -596,7 +605,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           return { status: 0 };
         }
         if (q.op === "fileGetSize") {
-          const known = file.snapshot?.size ?? file.window?.size;
+          const known = contentSize(file.snapshot) ?? file.window?.size;
           if (known !== undefined && !q.withLinkCount)
             return {status:0, values:[known >>> 0, Math.floor(known / 0x100000000)]};
           const info = await fs.stat?.(path);
@@ -605,7 +614,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             return {status:0,values:[0,0,info.hardLinkCount ?? 1,1]};
           }
           const contents = info?.size === undefined && known === undefined ? await fs.readFile(path) : undefined;
-          const size = info?.size ?? known ?? (contents instanceof Blob ? contents.size : contents?.byteLength);
+          const size = info?.size ?? known ?? contentSize(contents);
           if (size === undefined) return { status: FILE_NOT_FOUND };
           if (!Number.isSafeInteger(size) || size < 0) return { status: INVALID_PARAMETER };
           const values=[size >>> 0, Math.floor(size / 0x100000000)];
@@ -622,7 +631,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           const end = start + q.count;
           if (conflicts(state,file,BigInt(start),BigInt(start)+BigInt(q.count))) return {status:33};
           const ahead = q.readAhead;
-          const size = file.snapshot?.size ?? file.window?.size;
+          const size = contentSize(file.snapshot) ?? file.window?.size;
           const unlocked = (ahead || file.window) && !state.waiters?.length &&
             ![...state.handles].some(owner => owner.locks?.length);
           const streaming = stream?.file === file && file.lastEnd === start &&
@@ -674,7 +683,10 @@ export function guestFiles(fs: ExecuteFileSystem) {
                 cached.bytes = count <= READ_WINDOW ? view : undefined;
               }
             } else {
-              view = new Uint8Array(await file.snapshot!.slice(base, base + capacity).arrayBuffer());
+              const snapshot = file.snapshot!;
+              view = snapshot instanceof Blob
+                ? new Uint8Array(await snapshot.slice(base, base + capacity).arrayBuffer())
+                : snapshot.subarray(base, base + capacity);
             }
             if (!handles.has(file.id)) return {status:INVALID_HANDLE};
             const at = start - base;
