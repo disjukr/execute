@@ -527,12 +527,25 @@ S(GetUserNameW) { return GetUserNameW(P(0),P(1)); }
 S(RegCloseKey) { return RegCloseKey(KEY32(0)); }
 #undef KEY32
 
-/* The ANSI profile reader in Wine delegates to the shared kernelbase
- * parser, including the guest filesystem and registry mapping policy. */
+/* Use Wine's ANSI conversions and the same guest profile parser and
+ * file/registry mapping as native callers, including the legacy win.ini. */
 #define GetPrivateProfileStringA guest_profile_string_a
+#define GetPrivateProfileIntA guest_profile_int_a
+#define WritePrivateProfileStringA guest_profile_write_a
 #include "wine-profile32.inc"
+#undef WritePrivateProfileStringA
+#undef GetPrivateProfileIntA
 #undef GetPrivateProfileStringA
 S(GetPrivateProfileStringA) { return guest_profile_string_a(P(0),P(1),P(2),P(3),a[4],P(5)); }
+S(GetPrivateProfileIntA) { return guest_profile_int_a(P(0),P(1),a[2],P(3)); }
+S(GetProfileStringA) { return guest_profile_string_a(P(0),P(1),P(2),P(3),a[4],"win.ini"); }
+S(GetProfileStringW) { return GetPrivateProfileStringW(P(0),P(1),P(2),P(3),a[4],L"win.ini"); }
+S(GetProfileIntA) { return guest_profile_int_a(P(0),P(1),a[2],"win.ini"); }
+S(GetProfileIntW) { return GetPrivateProfileIntW(P(0),P(1),a[2],L"win.ini"); }
+S(WritePrivateProfileStringW) { return WritePrivateProfileStringW(P(0),P(1),P(2),P(3)); }
+S(WritePrivateProfileStringA) { return guest_profile_write_a(P(0),P(1),P(2),P(3)); }
+S(WriteProfileStringW) { return WritePrivateProfileStringW(P(0),P(1),P(2),L"win.ini"); }
+S(WriteProfileStringA) { return guest_profile_write_a(P(0),P(1),P(2),"win.ini"); }
 S(GetACP) { return GetACP(); }
 S(GetThreadId) { return GetThreadId(LongToHandle(a[0])); }
 S(GetExitCodeThread) { return GetExitCodeThread(LongToHandle(a[0]),P(1)); }

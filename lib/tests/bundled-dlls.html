@@ -53,6 +53,7 @@ function observeFullscreen(area) {
 try {
   const mode = new URLSearchParams(location.search);
   const filename = mode.has("throw") ? "ucrt-throw-probe.exe" :
+    mode.has("wow64-profile") ? "wow64-profile.exe" :
     mode.has("message-box") ? "message-box.exe" :
     mode.has("pointer-devices") ? "pointer-devices.exe" : "bundled-dlls.exe";
   if (mode.has("pointer-devices") || filename === "bundled-dlls.exe") document.querySelector("main").style.height = "600px";
