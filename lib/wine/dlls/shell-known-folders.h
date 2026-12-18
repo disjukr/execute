@@ -10,8 +10,9 @@ enum shell_folder_key {
 };
 
 struct shell_folder_query {
-    LPCWSTR name;
-    WCHAR *text;
+    /* GUI_SHELL_FOLDER_REGISTRY uses offsets 0, 8 and 16 on both ABIs. */
+    ULONGLONG name;
+    ULONGLONG text;
     DWORD type;
 };
 
@@ -61,7 +62,7 @@ static BOOL shell_case_equal(LPCWSTR a, LPCWSTR b)
 
 static DWORD shell_folder_registry(enum shell_folder_key key, LPCWSTR name, WCHAR value[MAX_PATH], DWORD *type)
 {
-    struct shell_folder_query query = {name, value, 0};
+    struct shell_folder_query query = {(ULONG_PTR)name, (ULONG_PTR)value, 0};
     DWORD error = GuiRequest(NULL, GUI_SHELL_FOLDER_REGISTRY, key, (unsigned *)&query);
     if (!error) *type = query.type;
     return error;

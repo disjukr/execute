@@ -360,30 +360,6 @@ SHELL_INT(StrToIntW,P(0))
 #undef SHELL_INT
 #undef SHELL_PTR
 #undef SHELL_FN
-S(SHGetSpecialFolderPathW) {
-    BOOL (WINAPI *get)(HWND,WCHAR *,int,BOOL)=(void *)native_export(L"shell32.dll","SHGetSpecialFolderPathW");
-    if (!get) { SetLastError(ERROR_PROC_NOT_FOUND); return FALSE; }
-    return get(H(0),P(1),a[2],a[3]);
-}
-S(SHGetKnownFolderPath) {
-    HRESULT (WINAPI *get)(const GUID *,DWORD,HANDLE,WCHAR **)=
-        (void *)native_export(L"shell32.dll","SHGetKnownFolderPath");
-    WCHAR *path=NULL;
-    if (!get) return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
-    if (!a[3]) return E_INVALIDARG;
-    HRESULT hr=get(P(0),a[1],LongToHandle(a[2]),&path);
-    *(DWORD *)P(3)=ptr32(path);
-    return hr;
-}
-S(SHGetFolderPathEx) {
-    HRESULT (WINAPI *get)(const GUID *,DWORD,HANDLE,WCHAR *,UINT)=
-        (void *)native_export(L"shell32.dll","SHGetFolderPathEx");
-    return get ? get(P(0),a[1],LongToHandle(a[2]),P(3),a[4]) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
-}
-S(SHGetFolderPathW) {
-    HRESULT (WINAPI *get)(HWND,int,HANDLE,DWORD,WCHAR *)=(void *)native_export(L"shell32.dll","SHGetFolderPathW");
-    return get ? get(H(0),a[1],LongToHandle(a[2]),a[3],P(4)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
-}
 /* UUIDs are width independent. The RPC string slots in PE32 have
  * room for just one 32-bit pointer, including the RpcStringFree input. */
 static LONG uuid_create32(UINT *a,const char *name)
@@ -960,6 +936,8 @@ S(CreateSemaphoreW) {
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
     return HandleToLong(CreateSemaphoreW(a[0] ? &sa.attributes : NULL,a[1],a[2],P(3)));
 }
+__declspec(dllimport) LONG WINAPI RtlCompareUnicodeStrings(LPCWCH,SIZE_T,LPCWCH,SIZE_T,BOOLEAN);
+S(RtlCompareUnicodeStrings) { return RtlCompareUnicodeStrings(P(0),a[1],P(2),a[3],a[4]); }
 S(RtlUpcaseUnicodeChar)
 {
     WCHAR (WINAPI *upper)(WCHAR)=(void *)native_export(L"ntdll.dll","RtlUpcaseUnicodeChar");

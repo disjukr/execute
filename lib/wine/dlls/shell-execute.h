@@ -46,6 +46,7 @@ static BOOL shell_exec_path(LPCWSTR raw, WCHAR path[MAX_PATH], BOOL quoted)
     return TRUE;
 }
 
+#ifdef _WIN64
 static BOOL shell_exec_directory(LPCWSTR directory, LPCWSTR executable)
 {
     if (!directory || !*directory) return TRUE;
@@ -200,3 +201,4 @@ HINSTANCE WINAPI ShellExecuteW(HWND owner, LPCWSTR verb, LPCWSTR file, LPCWSTR p
     ShellExecuteExW(&info);
     return info.hInstApp;
 }
+#endif

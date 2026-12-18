@@ -436,9 +436,7 @@ done:
     return result;
 }
 
-#ifdef _WIN64
 static BOOL shell_file_info_metadata(LPCWSTR, SHFILEINFOW *, UINT);
-#endif
 
 DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEINFOW *info, UINT size, UINT flags)
 {
@@ -449,12 +447,10 @@ DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEINFOW *inf
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
-#ifdef _WIN64
     const UINT metadata_fields=SHGFI_ATTRIBUTES | SHGFI_DISPLAYNAME;
     if ((flags & metadata_fields) && !(flags & ~(metadata_fields | SHGFI_ATTR_SPECIFIED | SHGFI_PIDL)) &&
         (!(flags & SHGFI_ATTR_SPECIFIED) || (flags & SHGFI_ATTRIBUTES)))
         return shell_file_info_metadata(path,info,flags);
-#endif
     if (flags != SHGFI_ICONLOCATION && flags != (SHGFI_ICONLOCATION | SHGFI_PIDL)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
@@ -519,19 +515,19 @@ static HICON shell_load_fallback_icon(HINSTANCE instance, LPCWSTR name)
 #undef ICO_ExtractIconExW
 #undef TRACE
 
-#ifdef _WIN64
-struct shell_reveal_request {
-    const WCHAR *folder;
-    const WCHAR (*items)[MAX_PATH];
-    DWORD flags;
-};
-
 static UINT shell_path_length(const WCHAR *path)
 {
     UINT len = 0;
     while (path[len]) ++len;
     return len;
 }
+
+#ifdef _WIN64
+struct shell_reveal_request {
+    const WCHAR *folder;
+    const WCHAR (*items)[MAX_PATH];
+    DWORD flags;
+};
 
 static BOOL shell_direct_child(const WCHAR *folder, const WCHAR *item)
 {
@@ -604,10 +600,13 @@ DWORD WINAPI SHRestricted(RESTRICTIONS restriction)
 {
     return GuiRequest(NULL,GUI_SHELL_RESTRICTED,(DWORD)restriction,NULL);
 }
+#endif
 
 #include "shell-known-folders.h"
 #include "shell-execute.h"
+#ifdef _WIN64
 #include "shell-localized-name.h"
+#endif
 
 /* Shell32 ordinal 102. Guest shell and external classes share the COM
  * class table. Keep COM demand-loaded for non-COM shell clients. */
@@ -633,7 +632,9 @@ HRESULT WINAPI SHCoCreateInstance(LPCWSTR text,const CLSID *clsid,IUnknown *oute
     return create(clsid,outer,CLSCTX_INPROC_SERVER,iid,out);
 }
 #include "shell-items.h"
+#ifdef _WIN64
 #include "shell-storage-folder.h"
+#endif
 #include "shell-fileinfo-metadata.h"
 #include "shell-pidl-equal.h"
 #include "shell-fs-folder.h"
@@ -643,6 +644,7 @@ HRESULT WINAPI SHCoCreateInstance(LPCWSTR text,const CLSID *clsid,IUnknown *oute
 #define TRACE(...) ((void)0)
 #include "wine-shell-folder-path.inc"
 #undef TRACE
+#ifdef _WIN64
 #include "shell-path-relation.h"
 #include "shell-explorer-role.h"
 #include "shell-current-directory.h"
