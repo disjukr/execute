@@ -328,7 +328,16 @@ static void check_layered(HMODULE self)
     if (!hwnd || !renderer || WaitForSingleObject(renderer,5000)!=WAIT_OBJECT_0 ||
         !GetExitCodeThread(renderer,&result) || !CloseHandle(renderer)) ExitProcess(108);
     if (result) ExitProcess(result);
+    BOOL (WINAPI *get_layered)(HWND,COLORREF *,BYTE *,DWORD *)=
+        (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetLayeredWindowAttributes");
+    BYTE alpha=1;
+    COLORREF key=~0u;
+    DWORD flags=0;
+    if (!get_layered || get_layered(hwnd,&key,&alpha,&flags) ||
+        GetLastError()!=ERROR_INVALID_WINDOW_HANDLE || alpha!=1) ExitProcess(187);
     if (!SetLayeredWindowAttributes(hwnd,0,128,LWA_ALPHA) ||
+        !get_layered(hwnd,&key,&alpha,&flags) || alpha!=128 || flags!=LWA_ALPHA ||
+        !get_layered(hwnd,NULL,NULL,NULL) ||
         UpdateLayeredWindow(hwnd,NULL,NULL,NULL,NULL,NULL,0,NULL,0) ||
         GetLastError()!=ERROR_INVALID_PARAMETER || !DestroyWindow(hwnd)) ExitProcess(109);
 }

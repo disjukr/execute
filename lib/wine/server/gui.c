@@ -1912,6 +1912,16 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         result[3]=w->is_layered ? w->layered_flags : 0;
         return 1;
     }
+    /* Wine get_window_layered_info distinguishes constant alpha from
+     * a per-pixel surface with only WS_EX_LAYERED set. */
+    if (op==GUI_GET_LAYERED_ATTRIBUTES) {
+        if (!current || !w || !w->thread || w->desktop!=display_desktop || !w->is_layered) return 0;
+        result[0]=w->color_key;
+        result[1]=w->alpha;
+        result[2]=w->layered_flags;
+        result[3]=0;
+        return 1;
+    }
     if (op==GUI_SET_LAYERED_ALPHA) {
         result[0]=1400; /* ERROR_INVALID_WINDOW_HANDLE */
         if (!current || !w || !w->thread || w->in_destroy || w->desktop!=display_desktop) return 1;

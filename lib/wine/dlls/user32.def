@@ -214,6 +214,7 @@ VkKeyScanExW @199
 FindWindowExW @200
 DrawIconEx @201
 SetLayeredWindowAttributes @202
+GetLayeredWindowAttributes
 CopyImage @203
 GetQueueStatus @204
 IsGUIThread @205
