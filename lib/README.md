@@ -403,9 +403,17 @@ hold alternative providers selected by the runtime.
 | `i386-kernel32.dll`, `i386-advapi32.dll` | 32-bit module, thread, memory, file and registry interfaces. | `wow64` |
 | `i386-msvcrt.dll` | 32-bit C runtime, including allocation, conversions and exception unwinding. | `wow64/msvcrt.c` |
 | `i386-user32.dll`, `i386-gdi32.dll` | 32-bit window messages, controls and drawing. | `wow64` |
+| `i386-comctl32.dll` | Window subclass callbacks and image lists for 32-bit controls. | `comctl32-subclass`, `wow64/imagelist-build.js` |
+| `i386-dwmapi.dll`, `i386-uxtheme.dll` | Guest window composition settings, themed drawing and buffered painting. | `dlls/dwmapi.c`, `dlls/uxtheme.c` |
+| `i386-imm32.dll`, `i386-msctf.dll` | Input contexts, composition queries and Text Services Framework objects. | `dlls/imm32.c`, `dlls/msctf.c` |
+| `i386-uiautomationcore.dll` | Accessibility providers and UI Automation identifiers for 32-bit guest controls. | `dlls/uiautomationcore-build.js` |
+| `i386-oleaut32.dll` | Automation strings, variants and arrays using 32-bit layouts. | `dlls/oleaut32-build.js` |
+| `i386-urlmon.dll` | URI parsing, MIME type detection and URL security manager queries. | `dlls/urlmon.c`, `dlls/urlmon-uri.c`, `dlls/urlmon-security.c` |
 | `i386-shell32.dll`, `i386-shfolder.dll`, `i386-shcore.dll`, `i386-shlwapi.dll`, `i386-version.dll` | 32-bit shell operations, special folders, streams, DPI queries, paths and file versions. | `wow64`, `dlls` |
 | `i386-psapi.dll` | Queries the current 32-bit module list and guest process information. | `wow64`, `dlls/psapi.def` |
 | `i386-wtsapi32.dll` | Lists processes in the guest session with 32-bit name and user SID pointers. | `wow64`, `dlls/wtsapi32.c` |
+| `i386-bcrypt.dll` | 32-bit algorithm handles, hashing and random bytes from the guest BCrypt provider. | `wow64/crypto-host.h`, `dlls/bcrypt.c` |
+| `i386-wintrust.dll` | Checks for an embedded PE certificate. Reports unsupported trust verification when it cannot validate the signature and certificate chain. | `dlls/wintrust.c`, `dlls/pe-certificate.h` |
 | `i386-crypt32.dll` | Base64 conversion, certificate decoding and in-memory certificate stores for 32-bit callers. | `dlls`, `wow64` |
 | `i386-cryptsp.dll` | 32-bit CryptoAPI verification contexts, hashing, random bytes, signature verification and key operations using the Wine provider. | `wow64`, `dlls/cryptsp.c` |
 | `i386-ole32.dll`, `i386-combase.dll`, `i386-rpcrt4.dll` | 32-bit COM apartments, UUIDs, WinRT strings and in-process activation. Process registrations take priority. Unpackaged apps can also resolve DLL servers from the guest's 32-bit registry view. | `wow64`, `winrt` |
