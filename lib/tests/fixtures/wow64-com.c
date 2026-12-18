@@ -3,6 +3,7 @@
 #include <winstring.h>
 #include <propidl.h>
 #include <objbase.h>
+#include <roapi.h>
 #include <rpc.h>
 
 static const GUID test_class={0xfabcb123,0x3124,0x4426,{0xaa,0x2d,0x38,0x08,0x46,0x51,0x72,0x12}};
@@ -86,6 +87,22 @@ void start(void)
     APTTYPEQUALIFIER qualifier;
     if (CoInitialize(NULL)!=S_OK || CoInitializeEx(NULL,COINIT_APARTMENTTHREADED)!=S_FALSE ||
         CoInitializeEx(NULL,COINIT_MULTITHREADED)!=RPC_E_CHANGED_MODE) ExitProcess(1);
+    HMODULE combase=LoadLibraryW(L"combase.dll");
+    HRESULT (WINAPI *initialize)(RO_INIT_TYPE)=(void *)GetProcAddress(combase,"RoInitialize");
+    void (WINAPI *uninitialize)(void)=(void *)GetProcAddress(combase,"RoUninitialize");
+    HRESULT (WINAPI *apartment)(UINT64 *)=(void *)GetProcAddress(combase,"RoGetApartmentIdentifier");
+    HRESULT (WINAPI *agile)(enum AgileReferenceOptions,REFIID,IUnknown *,IAgileReference **)=
+        (void *)GetProcAddress(combase,"RoGetAgileReference");
+    UINT64 before=0,after=0;
+    if (!initialize || !uninitialize || !apartment || !agile || apartment(&before)!=S_OK || !before ||
+        initialize(RO_INIT_MULTITHREADED)!=RPC_E_CHANGED_MODE ||
+        initialize(RO_INIT_SINGLETHREADED)!=S_FALSE || apartment(&after)!=S_OK || before!=after) ExitProcess(30);
+    IAgileReference *reference=NULL;
+    IUnknown *resolved=NULL;
+    if (agile(AGILEREFERENCE_DEFAULT,&unknown,(IUnknown *)&factory,&reference)!=S_OK || refs!=2 ||
+        IAgileReference_Resolve(reference,&unknown,(void **)&resolved)!=S_OK || resolved!=(IUnknown *)&factory ||
+        IUnknown_Release(resolved)!=2 || IAgileReference_Release(reference) || refs!=1) ExitProcess(31);
+    uninitialize();
     if (OleInitialize(NULL)!=S_OK || OleInitialize(NULL)!=S_FALSE) ExitProcess(25);
     OleUninitialize();
     OleUninitialize();

@@ -12,7 +12,6 @@
 #include <roapi.h>
 #include <stdint.h>
 #include <limits.h>
-#include "../winrt/guid-equal.h"
 
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
@@ -75,9 +74,13 @@ static void *string_alloc(SIZE_T len) { return HeapAlloc(GetProcessHeap(),0,len)
 static void string_free(void *p) { HeapFree(GetProcessHeap(),0,p); }
 #include "wine-list.h"
 #include "../winrt/apartment-state.h"
+#include "../winrt/agile-reference.h"
+#define TRACE(...) ((void)0)
+#define FIXME(...) ((void)0)
 #include "../winrt/com-context.h"
 #include "../winrt/initialize-spy.h"
 #include "../winrt/apartment-api.h"
+#include "wine-ro-init32.inc"
 #include "../winrt/ole-clipboard.h"
 #include "../winrt/ole-drop.h"
 HRESULT WINAPI CoInitialize(void *reserved) { return CoInitializeEx(reserved,COINIT_APARTMENTTHREADED); }
