@@ -50,6 +50,14 @@ static BOOL set_window_pos(WINDOWPOS *pos,int parent_x,int parent_y)
     if(!(pos->flags&SWP_NOSENDCHANGING))proc(hwnd,WM_WINDOWPOSCHANGING,0,(LPARAM)pos);
     RECT outer;
     if (pos->hwnd!=hwnd || !GetWindowRect(hwnd,&outer)) return FALSE;
+    /* WINDOWPOS and the child WM_NCCALCSIZE rectangles use the parent's
+     * client space. GetWindowRect always returns screen coordinates. */
+    if ((GetWindowLongW(hwnd,GWL_STYLE)&(WS_CHILD|WS_POPUP))==WS_CHILD) {
+        HWND parent=GetParent(hwnd);
+        POINT origin={outer.left,outer.top};
+        if (!parent || !ScreenToClient(parent,&origin)) return FALSE;
+        OffsetRect(&outer,origin.x-outer.left,origin.y-outer.top);
+    }
     if (pos->flags&SWP_NOMOVE) { pos->x=outer.left; pos->y=outer.top; }
     if (pos->flags&SWP_NOSIZE) { pos->cx=outer.right-outer.left; pos->cy=outer.bottom-outer.top; }
     if (pos->x<SHRT_MIN || pos->x>SHRT_MAX || pos->y<SHRT_MIN || pos->y>SHRT_MAX ||
@@ -99,6 +107,8 @@ static BOOL parent_client_rect(HWND hwnd,RECT *rect)
 {
     POINT origin={0};
     if (!GetClientRect(hwnd,rect) || !ClientToScreen(hwnd,&origin)) return FALSE;
+    if ((window_style(hwnd)&(WS_CHILD|WS_POPUP))==WS_CHILD &&
+        !ScreenToClient(GetParent(hwnd),&origin)) return FALSE;
     rect->left=origin.x; rect->top=origin.y;
     rect->right+=origin.x; rect->bottom+=origin.y;
     return TRUE;

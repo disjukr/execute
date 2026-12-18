@@ -752,9 +752,9 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
     const bool hide_bottom=action==WINDOW_POSITION_VALIDATE_HIDE_BOTTOM ||
         action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM;
     if (style&WS_CHILD) {
-        if (w->parent==display_desktop->top_window || !w->parent->thread ||
-            w->parent->thread->process!=current->process ||
-            w->parent->in_destroy || (!hide_bottom && !show_top && !show_bottom && action>WINDOW_POSITION_COMMIT)) return 0;
+        if (w->parent!=display_desktop->top_window &&
+            (!w->parent->thread || w->parent->thread->process!=current->process || w->parent->in_destroy)) return 0;
+        if (!frame && !hide_bottom && !show_top && !show_bottom && action>WINDOW_POSITION_COMMIT) return 0;
     } else if (w->parent!=display_desktop->top_window) return 0;
     if ((hide_bottom || show_top || show_bottom) && (!is_child(w) || !w->is_linked)) return 0;
     const bool maximize=action==WINDOW_POSITION_VALIDATE_MAXIMIZE || action==WINDOW_POSITION_MAXIMIZE;
@@ -1699,6 +1699,13 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     }
     if (op==GUI_READ_WINDOW_GEOMETRY) {
         result[0]=result[1]=result[2]=result[3]=0;
+        /* The desktop origin is always (0,0). Its live extent is owned by
+         * the browser and shared with GetSystemMetrics. */
+        if (current && display_desktop && w && w==display_desktop->top_window) {
+            if (arg==WINDOW_GEOMETRY_CLIENT_ORIGIN) return 1;
+            if (arg==WINDOW_GEOMETRY_RECT || arg==WINDOW_GEOMETRY_CLIENT_RECT) return 2;
+            return 0;
+        }
         if (!current || !w || !w->thread || w->desktop!=display_desktop ||
             !w->frame_recorded) return 0;
         const struct rectangle own=w->window_rect;

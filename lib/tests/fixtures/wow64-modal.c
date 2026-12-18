@@ -730,6 +730,7 @@ static void check_progress(HWND parent,HINSTANCE self)
 
 static HWND tree_parent,tree_child;
 static UINT tree_order,tree_creates;
+static LPARAM child_move,child_size;
 static UINT changing,changed;
 static BOOL reject_drop;
 static LRESULT CALLBACK tree_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
@@ -764,6 +765,8 @@ static LRESULT CALLBACK tree_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
             changed++;
         }
     }
+    if (hwnd==tree_child && msg==WM_MOVE) child_move=lp;
+    if (hwnd==tree_child && msg==WM_SIZE) child_size=lp;
     if (msg==WM_DESTROY) tree_order=tree_order*10+(hwnd==tree_parent?1:2);
     if (msg==WM_NCDESTROY) tree_order=tree_order*10+(hwnd==tree_parent?4:3);
     return DefWindowProcW(hwnd,msg,wp,lp);
@@ -856,6 +859,15 @@ static void check_window_tree(HINSTANCE self)
                                 tree_child,NULL,self,NULL);
     if (!nested || GetDlgCtrlID(nested) || GetDlgItem(tree_child,0)!=nested ||
         !IsChild(tree_parent,nested) || tree_creates!=1) ExitProcess(435);
+    /* Resizing a child with SWP_NOMOVE preserves parent-relative coordinates. */
+    if (!SetWindowPos(tree_parent,NULL,33,42,140,130,SWP_NOACTIVATE|SWP_NOZORDER) ||
+        !MoveWindow(tree_child,6,9,80,60,FALSE) || !MoveWindow(nested,2,3,19,16,FALSE) ||
+        !SetWindowPos(nested,NULL,0,0,20,18,SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER)) ExitProcess(486);
+    if (child_move!=MAKELPARAM(6,9) || child_size!=MAKELPARAM(80,60)) ExitProcess(489);
+    POINT origin={0,0};
+    if (!ClientToScreen(tree_parent,&origin) || !GetWindowRect(nested,&bounds) ||
+        bounds.left!=origin.x+8 || bounds.top!=origin.y+12 ||
+        bounds.right!=origin.x+28 || bounds.bottom!=origin.y+30) ExitProcess(487);
     if (!DestroyWindow(tree_parent) || tree_order!=122334 || IsWindow(nested) ||
         IsWindow(tree_child) || IsWindow(tree_parent)) ExitProcess(436);
     if (!UnregisterClassW(wc.lpszClassName,self)) ExitProcess(437);
@@ -918,6 +930,13 @@ void start(void)
         GetWindow(child,GW_OWNER)) ExitProcess(479);
     SetLastError(0);
     if (GetWindowLongPtrW(child,GWLP_HWNDPARENT) || GetLastError()) ExitProcess(483);
+    RECT child_rect;
+    if (!GetClientRect(GetDesktopWindow(),&child_rect) || child_rect.left || child_rect.top ||
+        child_rect.right!=GetSystemMetrics(SM_CXSCREEN) ||
+        child_rect.bottom!=GetSystemMetrics(SM_CYSCREEN)) ExitProcess(488);
+    if (!MoveWindow(child,11,12,29,19,FALSE)) ExitProcess(484);
+    if (!GetWindowRect(child,&child_rect) || child_rect.left!=11 || child_rect.top!=12 ||
+        child_rect.right!=40 || child_rect.bottom!=31) ExitProcess(485);
     ShowWindow(child,SW_SHOWNOACTIVATE);
     ShowWindow(child,SW_HIDE);
     if (IsWindowVisible(child)) ExitProcess(480);

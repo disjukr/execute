@@ -34,7 +34,9 @@ static struct wm_char_mapping_data *get_wmchar_data(BOOL create)
 #include "wine-user32-ansi.inc"
 BOOL WINAPI GetKeyboardState(BYTE *out) {return out && GuiRequest(NULL,GUI_KEYBOARD_STATE,0,(unsigned *)out);}
 BOOL WINAPI TranslateMessage(const MSG *msg) {return FALSE;}
-BOOL WINAPI GetClientRect(HWND h,RECT *r) {unsigned v[4];if(!GuiRequest(h,GUI_CLIENT_RECT,0,v))return FALSE;*r=(RECT){0,0,v[0],v[1]};return TRUE;}
+BOOL WINAPI GetClientRect(HWND h,RECT *r) {
+    return r && GuiRequest(h,GUI_READ_WINDOW_GEOMETRY,WINDOW_GEOMETRY_CLIENT_RECT,(unsigned *)r);
+}
 static DWORD window_style(HWND hwnd) {
     unsigned reply[4];return GuiRequest(hwnd,GUI_WINDOW_STYLE,0,reply)?reply[0]:0;
 }
