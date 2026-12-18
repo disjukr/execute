@@ -94,6 +94,10 @@ static void check_plus(void)
     LOAD(GdipDeleteFont,void *);
     LOAD(GdipIsStyleAvailable,void *,int,BOOL *);
     LOAD(GdipCreateFromHDC,HDC,void **);
+    LOAD(GdipCreateFromHWND,HWND,void **);
+    LOAD(GdipCreateFromHWNDICM,HWND,void **);
+    LOAD(GdipGetDC,void *,HDC *);
+    LOAD(GdipReleaseDC,void *,HDC);
     LOAD(GdipGetDpiX,void *,float *);
     LOAD(GdipGetDpiY,void *,float *);
     LOAD(GdipGetPageUnit,void *,int *);
@@ -181,6 +185,20 @@ static void check_plus(void)
         GdipGetPenColor(pen,&color) || color!=0xff184260 ||
         GdipSetPenWidth(pen,2) || GdipGetPenWidth(pen,&scale) || scale!=2 || GdipDeletePen(pen) ||
         GdipDeleteFont(font) || GdipDeleteGraphics(graphics) || !DeleteDC(dc)) ExitProcess(207);
+    /* HWND graphics borrow a DC for each pass. Both screen constructors
+     * must release that DC even when another acquisition follows. */
+    for (int icm=0;icm<2;icm++) {
+        if ((icm ? GdipCreateFromHWNDICM : GdipCreateFromHWND)(NULL,&graphics) ||
+            GdipGetDpiX(graphics,&dx) || dx<=0) ExitProcess(208);
+        for (int pass=0;pass<2;pass++) {
+            HDC other=NULL;
+            if (GdipGetDC(graphics,&dc) || !dc || dx!=GetDeviceCaps(dc,LOGPIXELSX) ||
+                GdipGetDC(graphics,&other)!=4 || GdipDeleteGraphics(graphics)!=4 ||
+                GdipReleaseDC(graphics,dc) || GdipReleaseDC(graphics,dc)!=2)
+                ExitProcess(209);
+        }
+        if (GdipDeleteGraphics(graphics)) ExitProcess(210);
+    }
     /* The fixture's GDI catalog contains only 테스트 Sans. A face resolved by
      * the browser must also have nonzero metrics, even without a guest HDC. */
     if (GdipCreateFontFamilyFromName(L"Arial",NULL,&family) ||

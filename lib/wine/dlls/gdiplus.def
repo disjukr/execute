@@ -43,6 +43,8 @@ GdipCreateFontFromLogfontA @81
 GdipCreateFontFromLogfontW @82
 GdipCreateFromHDC2 @83
 GdipCreateFromHDC @84
+GdipCreateFromHWND @85
+GdipCreateFromHWNDICM @86
 GdipCreateHBITMAPFromBitmap @87
 GdipCreateHICONFromBitmap @88
 GdipCreateImageAttributes @91

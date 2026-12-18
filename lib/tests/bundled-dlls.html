@@ -73,7 +73,7 @@ try {
     mode.has("message-box") ? "message-box.exe" :
     mode.has("pointer-devices") ? "pointer-devices.exe" : "bundled-dlls.exe";
   if (mode.has("pointer-devices") || mode.has("wow64-profile") || filename.endsWith("-emf.exe") ||
-      filename === "bundled-dlls.exe")
+      filename.endsWith("-fonts.exe") || filename === "bundled-dlls.exe")
     document.querySelector("main").style.height = "600px";
   if (filename === "bundled-dlls.exe") {
     const buttons = Array.from({length:17},(_,i)=>({

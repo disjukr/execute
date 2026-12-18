@@ -136,7 +136,11 @@ GpStatus WINGDIPAPI GdipGetDC(GpGraphics *g,HDC *out)
     if (!g || !out) return InvalidParameter;
     if (g->busy) return ObjectBusy;
     HDC dc=g->hdc;
-    if (!dc) {
+    if (g->owndc) {
+        dc=GetDC(g->hwnd);
+        if (!dc) return OutOfMemory;
+        g->temp_hdc=dc;
+    } else if (!dc) {
         GpStatus status=bitmap_dc(g,&dc);
         if (status!=Ok) return status;
     }
@@ -148,6 +152,11 @@ GpStatus WINGDIPAPI GdipReleaseDC(GpGraphics *g,HDC dc)
 {
     if (!g || !dc || !g->busy || dc!=(g->hdc ? g->hdc : g->temp_hdc)) return InvalidParameter;
     g->busy=FALSE;
+    if (g->owndc) {
+        ReleaseDC(g->hwnd,dc);
+        g->temp_hdc=NULL;
+        return Ok;
+    }
     if (g->hdc) return Ok;
     GpBitmap *b=(GpBitmap *)g->image;
     if (b->width!=g->temp_hbitmap_width || b->height!=g->temp_hbitmap_height) return WrongState;
