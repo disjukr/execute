@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * Wine owns the figure data and pen state. Rasterize straight segments in
+ * Wine owns the figures and stroke geometry. Rasterize their outlines in
  * the same ARGB format as the guest bitmap and text backends. */
 
 static BOOL lengthen_path(GpPath *path, INT count)
@@ -30,63 +30,77 @@ static BOOL lengthen_path(GpPath *path, INT count)
     return TRUE;
 }
 
+static REAL path_hypot(REAL x, REAL y)
+{
+    return __builtin_elementwise_sqrt((double)x * x + (double)y * y);
+}
+
 #include "wine-gdiplus-path.inc"
 
-static BOOL path_covered(const GpPath *path, const GpPointF *points, REAL x, REAL y,
-                         REAL radius, BOOL stroke)
+/* Record signed intersections once per sample row. The crossing at the
+ * left boundary includes edges outside the clip. Both fill rules then
+ * need just one prefix sum, including where outlines overlap. */
+static void path_row(const GpPath *path, INT *edges, INT span, REAL origin, REAL y, INT samples)
 {
     const BYTE *types = path->pathdata.Types;
-    INT count = path->pathdata.Count, figure = 0, winding = 0;
+    const GpPointF *points = path->pathdata.Points;
+    INT count = path->pathdata.Count, figure = 0;
+    memset(edges,0,span * sizeof(*edges));
     for (INT i = 0; i < count; i++)
     {
         if ((types[i] & PathPointTypePathTypeMask) == PathPointTypeStart) figure = i;
         BOOL end = i + 1 == count || (types[i + 1] & PathPointTypePathTypeMask) == PathPointTypeStart;
-        if (end && stroke && !(types[i] & PathPointTypeCloseSubpath)) continue;
         GpPointF a = points[i], b = points[end ? figure : i + 1];
-        REAL dx = b.X - a.X, dy = b.Y - a.Y;
-        REAL cross = (y - a.Y) * dx - (x - a.X) * dy;
-        if (stroke)
-        {
-            REAL dot = (x - a.X) * dx + (y - a.Y) * dy;
-            REAL length2 = dx * dx + dy * dy;
-            if (dot >= 0 && dot < length2 && cross * cross <= radius * radius * length2)
-                return TRUE;
-        }
-        else if (a.Y <= y && y < b.Y && cross > 0) winding++;
-        else if (b.Y <= y && y < a.Y && cross < 0) winding--;
+        if ((a.Y <= y) == (b.Y <= y)) continue;
+        REAL x = (a.X - origin + (b.X - a.X) * ((y - a.Y) / (b.Y - a.Y))) * samples;
+        if (x >= span) continue;
+        INT index = x <= 0 ? 0 : (INT)x + (x > (INT)x);
+        if (index < span) edges[index] += a.Y < b.Y ? 1 : -1;
     }
-    return path->fill == FillModeAlternate ? (winding & 1) : winding != 0;
 }
 
-static GpStatus render_path(GpGraphics *g, GpBrush *brush, GpPen *pen, GpPath *path)
+static GpStatus render_path(GpGraphics *g, GpBrush *brush, GpPen *pen, GpPath *source)
 {
-    if (!g || !brush || !path) return InvalidParameter;
+    if (!g || !brush || !source) return InvalidParameter;
     if (g->busy) return ObjectBusy;
     if (brush->bt != BrushTypeSolidColor) return NotImplemented;
-    INT count = path->pathdata.Count;
-    if (count < 2) return Ok;
-    GpPointF *points = malloc(count * sizeof(*points));
-    if (!points) return OutOfMemory;
+    if (source->pathdata.Count < 2) return Ok;
     const REAL *m = g->worldtrans.matrix;
     REAL sx = units_to_pixels(g->scale,g->unit,g->xres,g->printer_display);
     REAL sy = units_to_pixels(g->scale,g->unit,g->yres,g->printer_display);
-    REAL width = pen ? pen->width * (pen->unit == UnitPixel ? 1 : sx) : 0;
-    REAL radius = pen ? max(1.0f,width) * 0.5f : 0;
-    REAL left = 0, top = 0, right = 0, bottom = 0;
-    GpStatus status = InvalidParameter;
-    if (!(radius < 0x1000000)) goto done;
-    for (INT i = 0; i < count; i++)
+    GpMatrix device = {{m[0]*sx,m[1]*sy,m[2]*sx,m[3]*sy,m[4]*sx,m[5]*sy}};
+    GpPath *path;
+    GpStatus status = GdipClonePath(source,&path);
+    if (status != Ok) return status;
+    if (pen)
     {
-        if ((path->pathdata.Types[i] & PathPointTypePathTypeMask) > PathPointTypeLine)
+        GpPen stroke = *pen;
+        if (stroke.width == 0 || (stroke.unit == UnitPixel && stroke.width < 1))
         {
-            status = NotImplemented;
+            stroke.width = 1;
+            stroke.unit = UnitPixel;
+        }
+        status = GdipWidenPath(path,&stroke,&device,0.25f);
+    }
+    else status = GdipTransformPath(path,&device);
+    if (status != Ok) goto done;
+    for (INT i = 0; i < path->pathdata.Count; i++)
+        if ((path->pathdata.Types[i] & PathPointTypePathTypeMask) == PathPointTypeBezier)
+        {
+            status = GdipFlattenPath(path,NULL,0.25f);
+            if (status != Ok) goto done;
+            break;
+        }
+    if (path->pathdata.Count < 2) goto done;
+    REAL left = 0, top = 0, right = 0, bottom = 0;
+    for (INT i = 0; i < path->pathdata.Count; i++)
+    {
+        REAL x = path->pathdata.Points[i].X, y = path->pathdata.Points[i].Y;
+        if (!(x > -0x1000000 && y > -0x1000000 && x < 0x1000000 && y < 0x1000000))
+        {
+            status = InvalidParameter;
             goto done;
         }
-        GpPointF p = path->pathdata.Points[i];
-        REAL x = (p.X * m[0] + p.Y * m[2] + m[4]) * sx;
-        REAL y = (p.X * m[1] + p.Y * m[3] + m[5]) * sy;
-        if (!(x > -0x1000000 && y > -0x1000000 && x < 0x1000000 && y < 0x1000000)) goto done;
-        points[i] = (GpPointF){x,y};
         if (!i || x < left) left = x;
         if (!i || x > right) right = x;
         if (!i || y < top) top = y;
@@ -101,8 +115,8 @@ static GpStatus render_path(GpGraphics *g, GpBrush *brush, GpPen *pen, GpPath *p
         status = gp_end(g,dc,FALSE);
         goto done;
     }
-    INT x0 = max(clip.left,(INT)(left - radius) - 1), x1 = min(clip.right,(INT)(right + radius) + 2);
-    INT y0 = max(clip.top,(INT)(top - radius) - 1), y1 = min(clip.bottom,(INT)(bottom + radius) + 2);
+    INT x0 = max(clip.left,(INT)left - 1), x1 = min(clip.right,(INT)right + 2);
+    INT y0 = max(clip.top,(INT)top - 1), y1 = min(clip.bottom,(INT)bottom + 2);
     if (x1 <= x0 || y1 <= y0)
     {
         status = gp_end(g,dc,TRUE);
@@ -115,35 +129,48 @@ static GpStatus render_path(GpGraphics *g, GpBrush *brush, GpPen *pen, GpPath *p
     const REAL shift = g->pixeloffset == PixelOffsetModeHalf || g->pixeloffset == PixelOffsetModeHighQuality ? 0.5f : 0;
     const INT w = x1 - x0, rows = min(16,y1 - y0);
     ARGB *pixels = w <= 16384 ? malloc(w * rows * sizeof(*pixels)) : NULL;
-    if (!pixels)
+    INT *edges = pixels ? malloc(w * samples * sizeof(*edges)) : NULL;
+    if (!edges)
     {
+        free(pixels);
         gp_end(g,dc,FALSE);
         status = OutOfMemory;
         goto done;
     }
+    REAL offset = shift + 0.5f / samples - 0.5f;
     BOOL ok = TRUE;
     for (INT y = y0; y < y1 && ok; y += rows)
     {
         INT h = min(rows,y1 - y);
         BOOL any = FALSE;
+        memset(pixels,0,w * h * sizeof(*pixels));
         for (INT j = 0; j < h; j++)
+        {
+            ARGB *row = pixels + j * w;
+            for (INT v = 0; v < samples; v++)
+            {
+                INT winding = 0;
+                path_row(path,edges,w * samples,x0 + offset,y + j + offset + (REAL)v / samples,samples);
+                for (INT i = 0; i < w * samples; i++)
+                {
+                    winding += edges[i];
+                    if (path->fill == FillModeAlternate ? (winding & 1) : winding != 0) row[i / samples]++;
+                }
+            }
             for (INT i = 0; i < w; i++)
             {
-                INT hits = 0;
-                for (INT v = 0; v < samples; v++)
-                    for (INT u = 0; u < samples; u++)
-                        hits += path_covered(path,points,x0 + i + shift + (u + 0.5f) / samples - 0.5f,
-                            y + j + shift + (v + 0.5f) / samples - 0.5f,radius,pen != NULL);
-                DWORD alpha = ((color >> 24) * hits + samples * samples / 2) / (samples * samples);
-                pixels[j * w + i] = (color & 0xffffff) | (alpha << 24);
+                DWORD alpha = ((color >> 24) * row[i] + samples * samples / 2) / (samples * samples);
+                row[i] = (color & 0xffffff) | (alpha << 24);
                 any |= alpha != 0;
             }
+        }
         if (any) ok = ExecuteDrawArgb(dc,x0,y,w,h,(const BYTE *)pixels,w * 4,w,h,gp_alpha_target(g));
     }
+    free(edges);
     free(pixels);
     status = gp_end(g,dc,ok);
 done:
-    free(points);
+    GdipDeletePath(path);
     return status;
 }
 

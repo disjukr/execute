@@ -21,6 +21,15 @@ static void check_paths(HMODULE g)
     LOAD(GdipCreatePath,int,void **);
     LOAD(GdipAddPathPolygonI,void *,const POINT *,int);
     LOAD(GdipAddPathRectangleI,void *,int,int,int,int);
+    LOAD(GdipAddPathBezierI,void *,int,int,int,int,int,int,int,int);
+    LOAD(GdipFlattenPath,void *,void *,float);
+    LOAD(GdipSetPenLineCap197819,void *,int,int,int);
+    LOAD(GdipGetPenStartCap,void *,int *);
+    LOAD(GdipSetPenWidth,void *,float);
+    LOAD(GdipSetPenDashArray,void *,const float *,int);
+    LOAD(GdipFillRectangleI,void *,void *,int,int,int,int);
+    LOAD(GdipTranslateWorldTransform,void *,float,float,int);
+    LOAD(GdipResetWorldTransform,void *);
     LOAD(GdipGetPointCount,void *,int *);
     LOAD(GdipResetPath,void *);
     LOAD(GdipDrawLineI,void *,void *,int,int,int,int);
@@ -36,7 +45,7 @@ static void check_paths(HMODULE g)
     const POINT points[]={{2,2},{12,2},{12,12},{2,12}};
     DWORD color;
     int count;
-    if (GdipCreateBitmapFromScan0(16,20,0,0x26200a,NULL,&bitmap) ||
+    if (GdipCreateBitmapFromScan0(16,32,0,0x26200a,NULL,&bitmap) ||
         GdipGetImageGraphicsContext(bitmap,&graphics) ||
         GdipCreatePen1(0xff102030,1,2,&pen) || GdipCreateSolidFill(0xff665544,&brush) ||
         GdipCreatePath(0,&path) || GdipAddPathPolygonI(path,points,4) ||
@@ -46,9 +55,24 @@ static void check_paths(HMODULE g)
         GdipResetPath(path) || GdipGetPointCount(path,&count) || count) ExitProcess(173);
     if (GdipDrawLineI(graphics,pen,1,16,12,16) ||
         GdipBitmapGetPixel(bitmap,6,16,&color) || color!=0xff102030 ||
-        GdipBitmapGetPixel(bitmap,6,15,&color) || color ||
+        GdipBitmapGetPixel(bitmap,6,15,&color) || color) ExitProcess(174);
+    if (GdipTranslateWorldTransform(graphics,5,5,0) || GdipFillRectangleI(graphics,brush,0,0,2,2) ||
+        GdipResetWorldTransform(graphics) || GdipBitmapGetPixel(bitmap,5,5,&color) || color!=0xff665544 ||
+        GdipBitmapGetPixel(bitmap,0,0,&color) || color) ExitProcess(175);
+    if (GdipSetPenWidth(pen,4) || GdipSetPenLineCap197819(pen,1,0,0) ||
+        GdipGetPenStartCap(pen,&count) || count!=1 || GdipDrawLineI(graphics,pen,5,21,10,21) ||
+        GdipBitmapGetPixel(bitmap,4,21,&color) || color!=0xff102030 ||
+        GdipBitmapGetPixel(bitmap,11,21,&color) || color) ExitProcess(176);
+    const float dashes[]={3,2};
+    if (GdipSetPenWidth(pen,1) || GdipSetPenLineCap197819(pen,0,0,0) ||
+        GdipSetPenDashArray(pen,dashes,2) || GdipDrawLineI(graphics,pen,1,26,15,26) ||
+        GdipBitmapGetPixel(bitmap,2,26,&color) || color!=0xff102030 ||
+        GdipBitmapGetPixel(bitmap,5,26,&color) || color ||
+        GdipBitmapGetPixel(bitmap,7,26,&color) || color!=0xff102030) ExitProcess(177);
+    if (GdipAddPathBezierI(path,0,0,0,30,15,30,15,0) || GdipFlattenPath(path,NULL,0.25f) ||
+        GdipGetPointCount(path,&count) || count<5 ||
         GdipDeletePath(path) || GdipDeleteBrush(brush) || GdipDeletePen(pen) ||
-        GdipDeleteGraphics(graphics) || GdipDisposeImage(bitmap)) ExitProcess(174);
+        GdipDeleteGraphics(graphics) || GdipDisposeImage(bitmap)) ExitProcess(178);
 }
 
 void start(void)
