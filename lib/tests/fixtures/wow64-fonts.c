@@ -62,7 +62,20 @@ static void check_plus(void)
     LOAD(GdipCreateFontFamilyFromName,const WCHAR *,void *,void **);
     LOAD(GdipDeleteFontFamily,void *);
     LOAD(GdipGetEmHeight,void *,int,UINT16 *);
+    LOAD(GdipGetLineSpacing,void *,int,UINT16 *);
+    LOAD(GdipCreateFont,void *,float,int,int,void **);
+    LOAD(GdipGetFontHeight,void *,void *,float *);
+    LOAD(GdipGetFontHeightGivenDPI,void *,float,float *);
+    LOAD(GdipDeleteFont,void *);
     LOAD(GdipIsStyleAvailable,void *,int,BOOL *);
+    LOAD(GdipCreateFromHDC,HDC,void **);
+    LOAD(GdipGetDpiX,void *,float *);
+    LOAD(GdipGetDpiY,void *,float *);
+    LOAD(GdipGetPageUnit,void *,int *);
+    LOAD(GdipGetPageScale,void *,float *);
+    LOAD(GdipSetTextRenderingHint,void *,int);
+    LOAD(GdipGetTextRenderingHint,void *,int *);
+    LOAD(GdipDeleteGraphics,void *);
 #undef LOAD
     void (WINAPI *shutdown)(ULONG_PTR)=(void *)GetProcAddress(dll,"GdiplusShutdown");
     ULONG_PTR token;
@@ -71,7 +84,19 @@ static void check_plus(void)
     int n=0;
     UINT16 em=0;
     BOOL style=FALSE;
-    if (!shutdown || GdiplusStartup(&token,&input,NULL) || GdipNewInstalledFontCollection(&collection) ||
+    if (!shutdown || GdiplusStartup(&token,&input,NULL)) ExitProcess(197);
+    /* A name lookup can precede enumeration. Height uses the face's design
+     * units and the requested DPI, including after the family is released. */
+    void *font;
+    UINT16 spacing;
+    float height;
+    if (GdipCreateFontFamilyFromName(L"테스트 Sans",NULL,&family) ||
+        GdipGetEmHeight(family,0,&em) || em!=1000 ||
+        GdipGetLineSpacing(family,0,&spacing) || spacing<1150 ||
+        GdipCreateFont(family,12,0,3,&font) || GdipDeleteFontFamily(family) ||
+        GdipGetFontHeightGivenDPI(font,144,&height) ||
+        !(height>spacing*0.024f-0.01f && height<spacing*0.024f+0.01f)) ExitProcess(201);
+    if (GdipNewInstalledFontCollection(&collection) ||
         GdipNewInstalledFontCollection(&again) || again!=collection ||
         GdipGetFontCollectionFamilyCount(collection,&n) || n!=1) ExitProcess(197);
     if (GdipGetFontCollectionFamilyList(collection,-1,list,&n)!=2 ||
@@ -83,6 +108,23 @@ static void check_plus(void)
         GdipIsStyleAvailable(family,0,&style) || !style ||
         GdipIsStyleAvailable(family,1,&style) || style ||
         GdipDeleteFontFamily(family)) ExitProcess(199);
+    HDC dc=CreateCompatibleDC(NULL);
+    void *graphics;
+    float dx,dy,scale;
+    int unit,hint;
+    if (!dc || GdipCreateFromHDC(dc,&graphics) || GdipGetDpiX(graphics,&dx) ||
+        GdipGetDpiY(graphics,&dy) || dx!=GetDeviceCaps(dc,LOGPIXELSX) || dy!=GetDeviceCaps(dc,LOGPIXELSY) ||
+        GdipGetPageUnit(graphics,&unit) || unit!=1 || GdipGetPageScale(graphics,&scale) || scale!=1 ||
+        GdipSetTextRenderingHint(graphics,4) || GdipGetTextRenderingHint(graphics,&hint) || hint!=4 ||
+        GdipGetFontHeight(font,graphics,&height) ||
+        !(height>spacing*0.016f-0.01f && height<spacing*0.016f+0.01f) ||
+        GdipDeleteFont(font) || GdipDeleteGraphics(graphics) || !DeleteDC(dc)) ExitProcess(200);
+    /* The fixture's GDI catalog contains only 테스트 Sans. A face resolved by
+     * the browser must also have nonzero metrics, even without a guest HDC. */
+    if (GdipCreateFontFamilyFromName(L"Arial",NULL,&family) ||
+        GdipCreateFont(family,16,0,2,&font) || GdipDeleteFontFamily(family) ||
+        GdipGetFontHeight(font,NULL,&height) || !(height>0 && height<64) ||
+        GdipDeleteFont(font)) ExitProcess(202);
     shutdown(token);
     FreeLibrary(dll);
 }

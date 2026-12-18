@@ -2,6 +2,7 @@
  * Guest HDCs and memory-backed Wine bitmaps. A null HRGN is an infinite clip. */
 struct GpRegion { HRGN handle; };
 
+static const REAL mm_per_inch = 25.4, point_per_inch = 72.0;
 static const REAL inch_per_mm = 1.0 / 25.4, inch_per_point = 1.0 / 72.0;
 #define SetRect(r,l,t,x,y) (*(r)=(RECT){l,t,x,y})
 #include "wine-gdiplus-graphics.inc"

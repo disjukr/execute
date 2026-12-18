@@ -40,6 +40,18 @@ void start(void)
     DWORD color;
     if (size(bitmap,&width,&height) || width!=2 || height!=1 || format(bitmap,&codec) ||
         codec.Data1!=0xb96b3caf) ExitProcess(154);
+    int (WINAPI *resolution)(void *,float,float)=(void *)GetProcAddress(g,"GdipBitmapSetResolution");
+    int (WINAPI *context)(void *,void **)=(void *)GetProcAddress(g,"GdipGetImageGraphicsContext");
+    int (WINAPI *dpiX)(void *,float *)=(void *)GetProcAddress(g,"GdipGetDpiX");
+    int (WINAPI *dpiY)(void *,float *)=(void *)GetProcAddress(g,"GdipGetDpiY");
+    int (WINAPI *deleteGraphics)(void *)=(void *)GetProcAddress(g,"GdipDeleteGraphics");
+    void *graphics;
+    float xdpi,ydpi;
+    if (!resolution || !context || !dpiX || !dpiY || !deleteGraphics ||
+        resolution(bitmap,120,144) || context(bitmap,&graphics) ||
+        dpiX(NULL,&xdpi)!=2 || dpiY(graphics,NULL)!=2 ||
+        dpiX(graphics,&xdpi) || dpiY(graphics,&ydpi) || xdpi!=120 || ydpi!=144 ||
+        deleteGraphics(graphics)) ExitProcess(170);
     if (iconFrom(bitmap,&icon) || !icon || iconTo(icon,&copy) || !copy || !destroyIcon(icon)) ExitProcess(166);
     if (pixel(copy,0,0,&color) || color!=0xfff01044) ExitProcess(167);
     if (pixel(copy,1,0,&color) || color!=0x8000ff00 || dispose(copy)) ExitProcess(168);

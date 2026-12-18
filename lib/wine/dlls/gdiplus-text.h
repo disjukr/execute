@@ -27,6 +27,8 @@ static void set_family_metrics(GpFontFamily *family,const NEWTEXTMETRICW *metric
 
 #include "wine-gdiplus-fonts.inc"
 
+static BOOL browser_family_metrics(GpFontFamily *family);
+
 GpStatus WINGDIPAPI GdipCreateFontFamilyFromName(GDIPCONST WCHAR *name,
     GpFontCollection *collection,GpFontFamily **out)
 {
@@ -35,7 +37,8 @@ GpStatus WINGDIPAPI GdipCreateFontFamilyFromName(GDIPCONST WCHAR *name,
     UINT n=0;
     while (n<LF_FACESIZE && name[n]) ++n;
     if (!n || n==LF_FACESIZE) return FontFamilyNotFound;
-    GpFontCollection *fonts=collection ? collection : &installedFontCollection;
+    GpFontCollection *fonts=collection;
+    if (!fonts && GdipNewInstalledFontCollection(&fonts)!=Ok) fonts=&installedFontCollection;
     AcquireSRWLockShared(&font_cs);
     for (int i=0;i<fonts->count;i++) {
         GpFontFamily *item=fonts->FontFamilies[i];
@@ -52,6 +55,7 @@ GpStatus WINGDIPAPI GdipCreateFontFamilyFromName(GDIPCONST WCHAR *name,
     memcpy(family->FamilyName,name,(n+1)*sizeof(WCHAR));
     family->ref=1;
     family->dpi=96;
+    if (!browser_family_metrics(family)) { free(family); return FontFamilyNotFound; }
     *out=family;
     return Ok;
 }
@@ -103,6 +107,21 @@ struct graphics_text {
 };
 _Static_assert(offsetof(struct graphics_text,bounds)==80 && sizeof(struct graphics_text)==120,
                "graphics text worker ABI");
+
+/* A browser face may have no installed TrueType file in the guest. Measure
+ * the same font as the layout worker at a large em to retain fractional sizes. */
+static BOOL browser_family_metrics(GpFontFamily *family)
+{
+    struct graphics_text request={.face=(UINT_PTR)family->FamilyName,.em=1024};
+    if (!GuiRequest(NULL,GUI_GDIPLUS_TEXT,2,(unsigned *)&request)) return FALSE;
+    REAL ascent=-request.bounds.Y, height=request.bounds.Height;
+    if (!(height>=1 && height<=65535 && ascent>=0 && ascent<=height)) return FALSE;
+    family->em_height=(UINT16)request.em;
+    family->ascent=(UINT16)(ascent+0.5f);
+    family->line_spacing=(UINT16)(height+0.5f);
+    family->descent=family->line_spacing-family->ascent;
+    return TRUE;
+}
 
 static GpStatus gp_text(GpGraphics *g,GDIPCONST WCHAR *text,INT length,GDIPCONST GpFont *font,
         GDIPCONST RectF *layout,GDIPCONST GpStringFormat *format,GDIPCONST GpBrush *brush,

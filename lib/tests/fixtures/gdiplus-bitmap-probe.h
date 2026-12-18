@@ -125,6 +125,7 @@ static void check_gdiplus_bitmap(void)
     GDIP_PROC(GdipCreateFontFamilyFromName);
     GDIP_PROC(GdipDeleteFontFamily);
     GDIP_PROC(GdipCreateFont);
+    GDIP_PROC(GdipGetFontHeight);
     GDIP_PROC(GdipDeleteFont);
     GDIP_PROC(GdipCreateSolidFill);
     GDIP_PROC(GdipDeleteBrush);
@@ -154,8 +155,10 @@ static void check_gdiplus_bitmap(void)
     GpSolidFill *fill;
     GpRectF rect={4,5,90,40}, measured;
     INT chars,lines;
+    REAL font_height;
     if (pGdipCreateFontFamilyFromName(L"Arial",NULL,&family)!=Ok ||
         pGdipCreateFont(family,16,FontStyleRegular,UnitPixel,&font)!=Ok ||
+        pGdipGetFontHeight(font,g,&font_height)!=Ok || !(font_height>0 && font_height<64) ||
         pGdipDeleteFontFamily(family)!=Ok ||
         pGdipCreateSolidFill(0xff00ff00,&fill)!=Ok ||
         pGdipMeasureString(g,L"Test",-1,font,&rect,NULL,&measured,&chars,&lines)!=Ok ||
