@@ -1,18 +1,19 @@
 # Guest KernelBase LoadLibraryExW
 
-This is a regular AMD64 PE entry supporting ordinary executable DLL loads
-with flags 0, `LOAD_WITH_ALTERED_SEARCH_PATH` for bare names and absolute drive paths,
-basename-only `LOAD_LIBRARY_SEARCH_SYSTEM32`, and
-`LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`. The default search includes absolute
-guest drive directories registered through `AddDllDirectory`. Each registration
-has a separate cookie, including repeated additions of the same path.
-Removing the final cookie excludes that directory from later searches. It uses the
-existing guest Wine-backed loader, relocations, dependency policy, and
-module references. The native counted-name request uses Wine's tagged
-search flags, including the tracked strict System32 dependency mode.
-The restricted mode never attempts an app-directory substitute even if a
-same-named module is already registered. No Windows filesystem or unmanaged
-native provider is accessed by the fixture.
+The fixture exercises the AMD64 loader through ordinary KernelBase and
+API-set imports. The process can select the application directory, directories
+registered through `AddDllDirectory` or `SetDllDirectory`, and System32.
+`SetDefaultDllDirectories` applies to subsequent unqualified searches.
+An explicit `LoadLibraryExW` search mask overrides it. The default-directories
+mask includes all three groups. A fully qualified path with
+`LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` puts the loaded DLL's directory first
+when resolving its dependencies.
+
+Each added directory has a separate cookie, including repeated additions
+of the same path. Removing the final cookie excludes that directory from
+later searches. The browser tests use the same basename in application,
+user and system directories and check transitive imports under the selected
+mask. The fixture supplies its own DLL images in memory.
 
 For a bare name, the altered search has no directory to substitute and
 uses the regular guest search. For an absolute drive path, the explicitly

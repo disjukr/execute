@@ -186,7 +186,10 @@ static ULONG_PTR missing_import(WINE_MODREF *importer, WINE_MODREF *target, cons
 extern WINE_MODREF *map_library(const WCHAR *, int, const WCHAR *, const WCHAR *);
 
 /* Only used during recursive fixup while holding the loader lock. */
-enum search_policy { SEARCH_NORMAL, SEARCH_SYSTEM, SEARCH_DEFAULT_DIRS, SEARCH_ALTERED, SEARCH_STARTUP };
+/* Other combinations keep the Windows LOAD_LIBRARY_SEARCH_* bits.
+ * Preserve the existing absolute System32 and default-directory modes. */
+enum search_policy { SEARCH_NORMAL, SEARCH_SYSTEM, SEARCH_DEFAULT_DIRS, SEARCH_ALTERED, SEARCH_STARTUP,
+                     SEARCH_DLL_LOAD_DIR = 0x100 };
 static enum search_policy import_search;
 static const WCHAR *altered_path;
 
@@ -331,7 +334,7 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
         }
     }
 
-    if (search==SEARCH_ALTERED && (n<3 || normalized[1]!=':' || normalized[2]!='\\'))
+    if ((search==SEARCH_ALTERED || (search&SEARCH_DLL_LOAD_DIR)) && (n<3 || normalized[1]!=':' || normalized[2]!='\\'))
         return STATUS_NOT_SUPPORTED;
     if (search==SEARCH_SYSTEM)
     {
@@ -358,7 +361,7 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
     NTSTATUS status = STATUS_SUCCESS;
     if (wm) {
         if (wm->ldr.LoadCount != -1) ++wm->ldr.LoadCount;
-    } else if (!(wm = map_library(normalized, search==SEARCH_DEFAULT_DIRS ? 2 : 1,
+    } else if (!(wm = map_library(normalized, search>=SEARCH_DLL_LOAD_DIR ? search : search==SEARCH_DEFAULT_DIRS ? 2 : 1,
                                   importer ? importer->ldr.FullDllName.Buffer : NULL, NULL))) {
         status = STATUS_DLL_NOT_FOUND;
     }
@@ -381,7 +384,7 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
          * Restore the caller's scope before invoking any attach callbacks. */
         if (search!=SEARCH_NORMAL) {
             import_search=search;
-            altered_path=search==SEARCH_ALTERED ? normalized : NULL;
+            altered_path=search==SEARCH_ALTERED || (search&SEARCH_DLL_LOAD_DIR) ? normalized : NULL;
         }
         status = fixup_imports(wm, NULL);
         binding_package=previous_binding;

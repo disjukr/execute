@@ -42,5 +42,17 @@ void start(void)
 {
     check_directories();
     check_profile();
+
+    if (AddDllDirectory(L"relative") || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        SetDefaultDllDirectories(0) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(201);
+    DLL_DIRECTORY_COOKIE first=AddDllDirectory(L"C:\\Apps"), second=AddDllDirectory(L"C:\\Apps");
+    if (!first || !second || first==second || !RemoveDllDirectory(first) ||
+        RemoveDllDirectory(first) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_USER_DIRS|LOAD_LIBRARY_SEARCH_SYSTEM32) ||
+        !RemoveDllDirectory(second)) ExitProcess(202);
+    if (LoadLibraryExW(L"relative.dll",NULL,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) ||
+        GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(203);
     ExitProcess(42);
 }

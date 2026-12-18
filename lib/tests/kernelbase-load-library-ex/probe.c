@@ -78,6 +78,33 @@ static void test_legacy_dll_directory(void)
         !path_is(LoadLibraryExW(L"legacy-cwd.dll",NULL,0),L"D:\\Working\\legacy-cwd.dll")) ExitProcess(36);
 }
 
+static void test_restricted_directories(void)
+{
+    if (SetDefaultDllDirectories(0) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(51);
+    if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_USER_DIRS|LOAD_LIBRARY_SEARCH_SYSTEM32))
+        ExitProcess(52);
+    if (LoadLibraryExW(L"cwd-only.dll",NULL,0) || GetLastError()!=ERROR_MOD_NOT_FOUND ||
+        LoadLibraryExW(L"useronly.dll",NULL,0) || GetLastError()!=ERROR_MOD_NOT_FOUND) ExitProcess(53);
+    if (!path_is(LoadLibraryExW(L"useronly.dll",NULL,LOAD_LIBRARY_SEARCH_APPLICATION_DIR),
+                 L"C:\\Fixture\\useronly.dll")) ExitProcess(54);
+
+    DLL_DIRECTORY_COOKIE entry=AddDllDirectory(L"D:\\Working");
+    if (!entry || !path_is(LoadLibraryExW(L"added.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32|LOAD_LIBRARY_SEARCH_USER_DIRS),
+                           L"D:\\Working\\added.dll") ||
+        !path_is(LoadLibraryExW(L"shared.dll",NULL,0),L"D:\\Working\\shared.dll") ||
+        !RemoveDllDirectory(entry)) ExitProcess(55);
+    if (LoadLibraryExW(L"cwd-only.dll",NULL,0) || GetLastError()!=ERROR_MOD_NOT_FOUND)
+        ExitProcess(56);
+
+    HMODULE dll=LoadLibraryExW(L"D:\\Altered\\altered.dll",NULL,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_APPLICATION_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dll || observe(dll,"Observe")!=10490) ExitProcess(57);
+    if (!path_is(LoadLibraryExW(L"variant.dll",NULL,0),L"C:\\Windows\\System32\\variant.dll") ||
+        !path_is(GetModuleHandleW(L"support.dll"),L"C:\\Windows\\System32\\support.dll")) ExitProcess(58);
+}
+
 void Start(void)
 {
     const WCHAR *command=GetCommandLineW();
@@ -87,14 +114,15 @@ void Start(void)
     }
     if (command[0]==L'X') {
         test_legacy_dll_directory();
+        test_restricted_directories();
         ExitProcess(42);
     }
     if (!deny(NULL,NULL,0,ERROR_INVALID_PARAMETER,STATUS_OBJECT_NAME_NOT_FOUND) ||
         !deny(L"variant.dll",(HANDLE)1,0,ERROR_INVALID_PARAMETER,STATUS_OBJECT_NAME_NOT_FOUND))
         ExitProcess(1);
     if (!deny(L"variant.dll",NULL,DONT_RESOLVE_DLL_REFERENCES,ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND) ||
-        !deny(L"variant.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32|LOAD_LIBRARY_SEARCH_USER_DIRS,
-             ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND) ||
+        !deny(L"variant.dll",NULL,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+             ERROR_INVALID_PARAMETER,STATUS_OBJECT_NAME_NOT_FOUND) ||
         !deny(L"variant.dll",NULL,0x80000000u,ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND))
         ExitProcess(2);
     WCHAR longName[MAX_PATH+1];
@@ -136,9 +164,9 @@ void Start(void)
         !deny(L"D:Altered\\altered.dll",NULL,LOAD_WITH_ALTERED_SEARCH_PATH,
               ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND) ||
         !deny(L"variant.dll",NULL,LOAD_WITH_ALTERED_SEARCH_PATH|LOAD_LIBRARY_SEARCH_SYSTEM32,
-              ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND) ||
+              ERROR_INVALID_PARAMETER,STATUS_OBJECT_NAME_NOT_FOUND) ||
         !deny(L"D:\\Altered\\altered.dll",NULL,LOAD_WITH_ALTERED_SEARCH_PATH|LOAD_LIBRARY_SEARCH_SYSTEM32,
-              ERROR_NOT_SUPPORTED,STATUS_OBJECT_NAME_NOT_FOUND)) ExitProcess(43);
+              ERROR_INVALID_PARAMETER,STATUS_OBJECT_NAME_NOT_FOUND)) ExitProcess(43);
     if (GetModuleHandleW(L"altered-support.dll")) ExitProcess(44);
     prev();
     HMODULE altered=LoadLibraryExW(L"D:\\Altered\\altered.dll",NULL,LOAD_WITH_ALTERED_SEARCH_PATH);

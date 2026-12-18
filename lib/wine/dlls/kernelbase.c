@@ -1319,6 +1319,19 @@ __declspec(dllimport) NTSTATUS WINAPI LdrLoadDll(const WCHAR *, ULONG *, const s
 
 /* Wine's per-process search list lives with the browser file broker so
  * worker threads see the same directories and cookie lifetimes. */
+BOOL WINAPI SetDefaultDllDirectories(DWORD flags)
+{
+    const DWORD dirs=LOAD_LIBRARY_SEARCH_APPLICATION_DIR|LOAD_LIBRARY_SEARCH_USER_DIRS|
+                     LOAD_LIBRARY_SEARCH_SYSTEM32|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+    if (!flags || (flags&~dirs)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    DWORD error=GuiRequest(NULL,GUI_SET_DEFAULT_DLL_DIRECTORIES,flags,NULL);
+    if (error) SetLastError(error);
+    return !error;
+}
+
 DLL_DIRECTORY_COOKIE WINAPI AddDllDirectory(LPCWSTR path)
 {
     if (!path || !path[0] || path[1]!=':' || (path[2]!='\\' && path[2]!='/')) {
@@ -1360,12 +1373,13 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
     const DWORD data_flags=LOAD_LIBRARY_AS_DATAFILE|LOAD_LIBRARY_AS_IMAGE_RESOURCE;
     BOOL resources=(flags&data_flags) &&
         !(flags&~(data_flags|LOAD_WITH_ALTERED_SEARCH_PATH|LOAD_LIBRARY_SEARCH_SYSTEM32));
-    if ((flags&LOAD_LIBRARY_SEARCH_SYSTEM32) && (flags&LOAD_WITH_ALTERED_SEARCH_PATH)) {
+    const DWORD search_dirs=LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_APPLICATION_DIR|
+        LOAD_LIBRARY_SEARCH_USER_DIRS|LOAD_LIBRARY_SEARCH_SYSTEM32|LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+    if ((flags&search_dirs) && (flags&LOAD_WITH_ALTERED_SEARCH_PATH)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    if (flags && !resources && flags != LOAD_WITH_ALTERED_SEARCH_PATH &&
-        flags != LOAD_LIBRARY_SEARCH_SYSTEM32 && flags != LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)
+    if (!resources && flags != LOAD_WITH_ALTERED_SEARCH_PATH && (flags&~search_dirs))
     {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
@@ -1375,6 +1389,12 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
     if (length == MAX_PATH)
     {
         SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return NULL;
+    }
+    if ((flags&LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) &&
+        (length<4 || name[1]!=':' || (name[2]!='\\' && name[2]!='/') ||
+         (unsigned)((name[0]|32)-'a')>25)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     unsigned capacity = length + 1;

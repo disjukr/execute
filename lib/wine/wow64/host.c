@@ -790,6 +790,9 @@ S(FlushFileBuffers) { return FlushFileBuffers(H(0)); }
 S(GetCurrentDirectoryW) { return GetCurrentDirectoryW(a[0],P(1)); }
 S(SetDllDirectoryA) { return SetDllDirectoryA(P(0)); }
 S(SetDllDirectoryW) { return SetDllDirectoryW(P(0)); }
+S(AddDllDirectory) { return ptr32(AddDllDirectory(P(0))); }
+S(RemoveDllDirectory) { return RemoveDllDirectory(P(0)); }
+S(SetDefaultDllDirectories) { return SetDefaultDllDirectories(a[0]); }
 S(SetCurrentDirectoryW) { return SetCurrentDirectoryW(P(0)); }
 S(SetCurrentDirectoryA) {
     int n=MultiByteToWideChar(CP_ACP,0,P(0),-1,NULL,0);

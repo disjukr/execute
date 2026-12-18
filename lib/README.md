@@ -281,6 +281,14 @@ A System32 path also matches a bundled module already registered by basename.
 Other explicit DLL paths still use the filesystem. Execute reports failed
 reads and invalid DLLs.
 
+For both PE32 and AMD64, `SetDefaultDllDirectories` controls the directories
+searched for a named DLL. An explicit `LoadLibraryExW` directory mask
+overrides the process default. Restricted searches skip the package callback
+and working directory and use the selected application, user and system
+directories. `AddDllDirectory` returns a cookie that `RemoveDllDirectory`
+can revoke. With `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR`, a fully qualified DLL's
+own directory comes first for its imports.
+
 For static PE32 imports, a Windows DLL listed in the Wine import catalog
 without a bundled PE32 implementation skips the host `SysWOW64` copy.
 An application can still supply its own DLL. If none is found, known

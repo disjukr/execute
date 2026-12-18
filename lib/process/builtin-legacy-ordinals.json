@@ -865,7 +865,8 @@
     ["Heap32ListNext","kernelbase.Heap32ListNext"],
     ["Heap32First","kernelbase.Heap32First"],
     ["Heap32Next","kernelbase.Heap32Next"],
-    ["GetVolumeInformationA","kernelbase.GetVolumeInformationA"]
+    ["GetVolumeInformationA","kernelbase.GetVolumeInformationA"],
+    ["SetDefaultDllDirectories","kernelbase.SetDefaultDllDirectories"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

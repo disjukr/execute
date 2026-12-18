@@ -463,7 +463,9 @@ unsigned start(void)
     void *restricted=0;
     if (LdrLoadDll((void *)0x801,0,&name,&restricted) || !restricted ||
         *(const uint16_t *)restricted!=0x5a4d) return 46;
-    if (LdrLoadDll((void *)0x401,0,&name,&restricted)!=0xc00000bb) return 47;
+    void *already_loaded=0;
+    if (LdrLoadDll((void *)0x401,0,&name,&already_loaded) || already_loaded!=restricted ||
+        LdrLoadDll((void *)0x2001,0,&name,&restricted)!=0xc00000bb) return 47;
     unsigned first=0,second_slot=0;
     void *value_ptr=(void *)1;
     if (RtlFlsAlloc(fls_callback,&first) || !first || RtlFlsAlloc(0,&second_slot) ||

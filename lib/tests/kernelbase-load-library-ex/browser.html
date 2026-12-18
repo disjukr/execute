@@ -20,6 +20,9 @@ try {
   files["C:\\Windows\\System32\\kernelbase.dll"]=await bytes("kernelbase.dll");
   files["D:\\Working\\cwd-only.dll"]=await bytes("app/useronly.dll");
   files["D:\\Working\\added.dll"]=await bytes("app/useronly.dll");
+  files["D:\\Working\\shared.dll"]=files["D:\\Working\\added.dll"];
+  files["C:\\Fixture\\shared.dll"]=files["C:\\Fixture\\support.dll"];
+  files["C:\\Windows\\System32\\shared.dll"]=files["C:\\Windows\\System32\\support.dll"];
   files["D:\\Working\\legacy-cwd.dll"]=files["D:\\Working\\cwd-only.dll"];
   files["C:\\Fixture\\legacy-both.dll"]=files["D:\\Working\\cwd-only.dll"];
   for(const name of ["legacy-normal.dll","legacy-search.dll","legacy-both.dll","legacy-child.dll"])

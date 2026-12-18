@@ -4118,12 +4118,14 @@ static int step(int allow_breakpoint_dispatch) {
         if (flags) guest_read(&characteristics,flags,sizeof(characteristics));
         /* This signature also accepts an encoded LoadLibraryEx search mask
          * in place of a path. Don't widen an unsupported restricted lookup. */
-        if (characteristics || (path > 1 && path != 9 && path != 0x801 && path != 0x1001)) {
+        if (characteristics || (path && path!=9 && (!(path&1) || (path&~0x1f01ULL)))) {
             regs.gpr[0]=0xc00000bb;
             break;
         }
         /* Translate Wine's tagged masks to loader-port.c's search_policy. */
-        regs.gpr[0]=ldr_load(name.address,name.length/2,output,path==9 ? 3 : path>>11);
+        uint32_t mask=path & 0x1f00;
+        uint32_t policy=path==9 ? 3 : mask==0x800 ? 1 : mask==0x1000 ? 2 : mask;
+        regs.gpr[0]=ldr_load(name.address,name.length/2,output,policy);
         break;
     }
     case GET_DLL_HANDLE: {

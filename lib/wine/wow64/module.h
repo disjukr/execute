@@ -70,8 +70,12 @@ static HMODULE get_module(const WCHAR *name,BOOL load,DWORD flags)
         return GuestOpenDatafile(name,flags);
     }
     if (flags==0x4000 /* LOAD_LIBRARY_SEARCH_SYSTEM32_NO_FORWARDER */) flags=LOAD_LIBRARY_SEARCH_SYSTEM32;
-    if (flags && flags!=LOAD_WITH_ALTERED_SEARCH_PATH &&
-        flags!=LOAD_LIBRARY_SEARCH_SYSTEM32 && flags!=LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) {
+    if ((flags&LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) && (!name[0] || name[1]!=':' ||
+        (name[2]!='\\' && name[2]!='/') || !name[3] || (unsigned)((name[0]|32)-'a')>25)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (flags!=LOAD_WITH_ALTERED_SEARCH_PATH && (flags&~0x1f00)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
     }
