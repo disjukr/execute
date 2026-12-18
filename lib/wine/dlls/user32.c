@@ -599,8 +599,6 @@ BOOL WINAPI ExecuteTransformPointDpi(POINT *point,DPI_AWARENESS_CONTEXT from,DPI
     return FALSE;
 }
 
-int GetUserFormatName(UINT format,WCHAR *out,int capacity);
-
 UINT WINAPI GetDoubleClickTime(void)
 {
     /* Wine win32u/sysparams.c reads the unsigned DoubleClickSpeed entry
@@ -624,7 +622,9 @@ UINT WINAPI GetDoubleClickTime(void)
     }
     return 500;
 }
+#endif
 
+int GetUserFormatName(UINT format,WCHAR *out,int capacity);
 int WINAPI GetClipboardFormatNameW(UINT format,LPWSTR out,int capacity)
 {
     return GetUserFormatName(format,out,capacity);
@@ -655,7 +655,6 @@ int WINAPI GetClipboardFormatNameA(UINT format,LPSTR out,int capacity)
 #ifdef _WIN64
 static BOOL extra_window_long(HWND,INT,ULONG_PTR *,UINT,BOOL);
 static BOOL dialog_window_long(HWND,INT,ULONG_PTR *,UINT,BOOL);
-#endif
 #ifdef EXECUTE_USER32_MODELESS_DIALOG_FIXTURE
 static LONG_PTR dialog_fixture_window_long(HWND,UINT,LONG_PTR,UINT,UINT);
 #endif

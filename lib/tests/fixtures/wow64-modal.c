@@ -174,8 +174,22 @@ static void check_clipboard(HWND owner)
     text[0]=0xd55c;
     text[1]=0;
     GlobalUnlock(mem);
-    if (!OpenClipboard(owner) || !EmptyClipboard() || SetClipboardData(CF_UNICODETEXT,mem)!=mem ||
+    UINT registered=RegisterClipboardFormatW(L"Test.Format"),formats[]={CF_DIB,CF_UNICODETEXT};
+    WCHAR wide[16];
+    char ansi[16];
+    if (!registered || GetClipboardFormatNameW(registered,wide,16)!=11 ||
+        GetClipboardFormatNameA(registered,ansi,16)!=11 ||
+        wide[0]!='T' || wide[10]!='t' || wide[11] || ansi[0]!='T' || ansi[10]!='t' || ansi[11])
+        ExitProcess(451);
+    if (!OpenClipboard(owner) || !EmptyClipboard() || GetOpenClipboardWindow()!=owner ||
+        GetClipboardOwner()!=owner || GetClipboardViewer() || CountClipboardFormats() ||
+        GetPriorityClipboardFormat(formats,2)) ExitProcess(452);
+    DWORD sequence=GetClipboardSequenceNumber();
+    if (SetClipboardData(CF_UNICODETEXT,mem)!=mem ||
         !IsClipboardFormatAvailable(CF_UNICODETEXT) || !CloseClipboard()) ExitProcess(50);
+    if (GetOpenClipboardWindow() || GetClipboardOwner()!=owner || CountClipboardFormats()!=1 ||
+        GetPriorityClipboardFormat(formats,2)!=CF_UNICODETEXT || GetPriorityClipboardFormat(formats,1)!=-1 ||
+        GetClipboardSequenceNumber()==sequence) ExitProcess(453);
     IDataObject *data=NULL;
     if (OleGetClipboard(&data)!=S_OK || !data) ExitProcess(51);
     FORMATETC format={CF_UNICODETEXT,NULL,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};

@@ -26,6 +26,7 @@ static void release_clipboard_window(user_handle_t window)
 {
     if (guest_clipboard.open_win==window) close_guest_clipboard();
     if (guest_clipboard.owner==window) guest_clipboard.owner=0;
+    if (guest_clipboard.viewer==window) guest_clipboard.viewer=0;
 }
 
 EXPORT("clipboardCommand") unsigned clipboard_command(unsigned tid,unsigned action,user_handle_t hwnd,
@@ -45,9 +46,15 @@ EXPORT("clipboardCommand") unsigned clipboard_command(unsigned tid,unsigned acti
         clip->open_thread=current;
         return 0;
     }
-    if (action==GUEST_CLIPBOARD_AVAILABLE) {
-        result[0]=get_format(clip,format)!=NULL;
-        return 0;
+    /* Like Wine's get_clipboard_info and get_clipboard_formats, metadata
+     * queries need neither ownership nor an open clipboard. */
+    switch (action) {
+    case GUEST_CLIPBOARD_AVAILABLE: result[0]=get_format(clip,format)!=NULL; return 0;
+    case GUEST_CLIPBOARD_COUNT: result[0]=clip->format_count; return 0;
+    case GUEST_CLIPBOARD_VIEWER: result[0]=clip->viewer; return 0;
+    case GUEST_CLIPBOARD_OWNER: result[0]=clip->owner; return 0;
+    case GUEST_CLIPBOARD_OPEN_WINDOW: result[0]=clip->open_win; return 0;
+    case GUEST_CLIPBOARD_SEQUENCE: result[0]=clip->seqno; return 0;
     }
     if (clip->open_thread!=current) return ERROR_CLIPBOARD_NOT_OPEN;
     if (action==GUEST_CLIPBOARD_CLOSE) {

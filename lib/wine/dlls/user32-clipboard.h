@@ -53,6 +53,27 @@ BOOL WINAPI IsClipboardFormatAvailable(UINT format)
     return format && request_clipboard(NULL,GUEST_CLIPBOARD_AVAILABLE,&request) && request.size;
 }
 
+static DWORD clipboard_info(UINT action)
+{
+    struct clipboard_request request={0};
+    return request_clipboard(NULL,action,&request) ? request.size : 0;
+}
+
+int WINAPI CountClipboardFormats(void) { return clipboard_info(GUEST_CLIPBOARD_COUNT); }
+HWND WINAPI GetClipboardViewer(void) { return (HWND)(UINT_PTR)clipboard_info(GUEST_CLIPBOARD_VIEWER); }
+HWND WINAPI GetClipboardOwner(void) { return (HWND)(UINT_PTR)clipboard_info(GUEST_CLIPBOARD_OWNER); }
+HWND WINAPI GetOpenClipboardWindow(void) { return (HWND)(UINT_PTR)clipboard_info(GUEST_CLIPBOARD_OPEN_WINDOW); }
+DWORD WINAPI GetClipboardSequenceNumber(void) { return clipboard_info(GUEST_CLIPBOARD_SEQUENCE); }
+
+/* Wine win32u/clipboard.c, NtUserGetPriorityClipboardFormat. */
+int WINAPI GetPriorityClipboardFormat(UINT *formats,int count)
+{
+    if (!CountClipboardFormats()) return 0;
+    for (int i=0;i<count;i++)
+        if (IsClipboardFormatAvailable(formats[i])) return formats[i];
+    return -1;
+}
+
 HANDLE WINAPI SetClipboardData(UINT format,HANDLE handle)
 {
     if (format!=CF_UNICODETEXT || !handle) {

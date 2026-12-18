@@ -59,6 +59,14 @@ SubtractRect @115
 UnionRect @119
 OffsetRect @94
 EnableMenuItem @25
+GetClipboardFormatNameW @37
+GetClipboardFormatNameA @36
+CountClipboardFormats @400
+GetPriorityClipboardFormat @401
+GetClipboardViewer @402
+GetClipboardOwner @403
+GetOpenClipboardWindow @404
+GetClipboardSequenceNumber @405
 ; AMD64 only
 CharUpperW @8
 CharUpperBuffW @7
@@ -118,8 +126,6 @@ SetWindowTextA @113
 InternalGetWindowText @74
 RegisterClipboardFormatW @100
 RegisterClipboardFormatA @99
-GetClipboardFormatNameW @37
-GetClipboardFormatNameA @36
 GetWindowLongA @63
 GetWindowLongW @66
 GetWindowLongPtrA @64
