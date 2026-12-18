@@ -197,6 +197,8 @@ formats. Uploads accept row and slice padding. The runtime supports boxed
 updates and copies, staging readback, dynamic write-discard mapping and
 shader resource views over a range of mip levels. Pixel shaders can sample
 these views, load a texel by integer coordinates and query view dimensions.
+R8 volumes use one byte per texel. A8 uses the same storage on WebGPU devices
+with `texture-component-swizzle` and falls back to expanded RGBA elsewhere.
 Compressed volumes, 3D render targets and unordered access views are unsupported.
 
 DirectSound uses Web Audio for PCM playback. Live writes to a looping buffer

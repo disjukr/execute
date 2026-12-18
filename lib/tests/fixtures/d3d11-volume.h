@@ -130,18 +130,18 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
     /* Relative LOD 0 on a tail view, LOD 1 clamped to a single-level
      * view, and then the full view again all refer to the same texture. */
     const UINT expected[][2]={{base[4],base[11]},{base[4],patch},{mip,mip},
-        {mip,mip},{base[4],patch},{mip,mip},{0x51000000,0xac000000}};
+        {mip,mip},{base[4],patch},{mip,mip},{0x51000000,0xac000000},{0xff000051,0xff0000ac}};
     for (UINT pass=0;pass<ARRAYSIZE(expected);pass++) {
         D3D11_MAPPED_SUBRESOURCE mapping;
         if (pass==1) {
             const D3D11_BOX r={1,1,1,2,2,2};
             ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)texture,0,&r,&patch,4,0);
         }
-        if (pass==6) {
+        if (pass>=6) {
             ID3D11Texture3D_Release(texture);
             d.Usage=D3D11_USAGE_DYNAMIC;
             d.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
-            d.Format=DXGI_FORMAT_A8_UNORM;
+            d.Format=pass==6 ? DXGI_FORMAT_A8_UNORM : DXGI_FORMAT_R8_UNORM;
             d.MipLevels=1;
             CHECK(ID3D11Device_CreateTexture3D(device,&d,NULL,&texture)==S_OK);
             res=(ID3D11Resource *)texture;
@@ -177,7 +177,7 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
         CHECK(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource *)texture,partial ? &desc : NULL,&view)==S_OK);
         ID3D11ShaderResourceView_GetDesc(view,&desc);
         CHECK(desc.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE3D && desc.Texture3D.MostDetailedMip==(pass==3) &&
-              desc.Texture3D.MipLevels==(pass==6 || partial ? 1 : 2));
+              desc.Texture3D.MipLevels==(pass>=6 || partial ? 1 : 2));
         ID3D11ShaderResourceView_GetResource(view,&res);
         CHECK(res==(ID3D11Resource *)texture);
         ID3D11Resource_Release(res);
