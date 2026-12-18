@@ -55,6 +55,24 @@ void start(void)
         deleteGraphics(graphics)) ExitProcess(170);
     if (iconFrom(bitmap,&icon) || !icon || iconTo(icon,&copy) || !copy || !destroyIcon(icon)) ExitProcess(166);
     if (pixel(copy,0,0,&color) || color!=0xfff01044) ExitProcess(167);
+    int (WINAPI *attributes)(void **)=(void *)GetProcAddress(g,"GdipCreateImageAttributes");
+    int (WINAPI *release)(void *)=(void *)GetProcAddress(g,"GdipDisposeImageAttributes");
+    int (WINAPI *matrix)(void *,int,BOOL,const void *,const void *,int)=
+        (void *)GetProcAddress(g,"GdipSetImageAttributesColorMatrix");
+    int (WINAPI *draw)(void *,void *,int,int,int,int,int,int,int,int,int,void *,void *,void *)=
+        (void *)GetProcAddress(g,"GdipDrawImageRectRectI");
+    // Swap red and blue using the default adjustment, then disable the
+    // transform. Drawing into a second bitmap must not recolor the source.
+    static const float swap[5][5]={{0,0,1},{0,1},{1},{0,0,0,1},{0,0,0,0,1}};
+    void *attr;
+    if (!attributes || !release || !matrix || !draw || attributes(&attr) ||
+        matrix(attr,0,TRUE,swap,NULL,2)!=2 || matrix(attr,0,TRUE,swap,NULL,0) ||
+        context(copy,&graphics) || draw(graphics,bitmap,0,0,1,1,0,0,1,1,2,attr,NULL,NULL) ||
+        pixel(copy,0,0,&color) || color!=0xff4410f0 ||
+        matrix(attr,0,FALSE,NULL,NULL,0) ||
+        draw(graphics,bitmap,0,0,1,1,0,0,1,1,2,attr,NULL,NULL) ||
+        pixel(copy,0,0,&color) || color!=0xfff01044 || deleteGraphics(graphics) ||
+        release(attr)) ExitProcess(171);
     if (pixel(copy,1,0,&color) || color!=0x8000ff00 || dispose(copy)) ExitProcess(168);
     if (pixel(bitmap,0,0,&color) || color!=0xfff01044 ||
         pixel(bitmap,1,0,&color) || color!=0x8000ff00 || dispose(bitmap)) ExitProcess(155);

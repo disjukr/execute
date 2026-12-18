@@ -103,6 +103,7 @@ GdipSetClipRectI @493
 GdipSetClipRegion @494
 GdipSetCompositingMode @495
 GdipSetCompositingQuality @496
+GdipSetImageAttributesColorMatrix @505
 GdipSetImageAttributesWrapMode @513
 GdipSetImagePalette @514
 GdipSetInterpolationMode @516

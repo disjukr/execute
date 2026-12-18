@@ -4,6 +4,16 @@ struct GpRegion { HRGN handle; };
 
 static const REAL mm_per_inch = 25.4, point_per_inch = 72.0;
 static const REAL inch_per_mm = 1.0 / 25.4, inch_per_point = 1.0 / 72.0;
+/* Wine's gdip_round uses floorf(x + 0.5). Avoid a CRT dependency and
+ * bound conversions before accepting untrusted matrix coefficients. */
+static INT matrix_round(REAL x)
+{
+    if (!(x==x)) return 0;
+    if (x>=2147483648.0f) return INT_MAX;
+    if (x<=-2147483648.0f) return INT_MIN;
+    REAL y=x+0.5f;
+    return (INT)y-(y<(INT)y);
+}
 #define SetRect(r,l,t,x,y) (*(r)=(RECT){l,t,x,y})
 #include "wine-gdiplus-graphics.inc"
 #undef SetRect

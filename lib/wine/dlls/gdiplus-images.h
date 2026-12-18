@@ -89,15 +89,34 @@ GpStatus WINGDIPAPI GdipDrawImageRectRectI(GpGraphics *g,GpImage *image,
     if (callback && callback(ctx)) return Aborted;
     if (!image_lock(image)) return ObjectBusy;
     HDC dc;
-    GpStatus status=gp_begin(g,&dc);
+    GpStatus status;
+    BYTE *pixels=NULL;
+    if (attrs && (attrs->colormatrices[ColorAdjustTypeBitmap].enabled ||
+                  attrs->colormatrices[ColorAdjustTypeDefault].enabled)) {
+        const INT bpp=PIXELFORMATBPP(b->format);
+        if (bpp<8) { status=NotImplemented; goto done; }
+        if (sw>INT_MAX/4/sh || !(pixels=malloc((SIZE_T)sw*sh*4))) {
+            status=OutOfMemory;
+            goto done;
+        }
+        status=convert_pixels(sw,sh,sw*4,pixels,PixelFormat32bppARGB,NULL,b->stride,
+            b->bits+(INT_PTR)sy*b->stride+(INT_PTR)sx*(bpp/8),b->format,b->image.palette);
+        if (status!=Ok) goto done;
+        apply_color_matrix(attrs,pixels,sw,sh,sw*4,ColorAdjustTypeBitmap,PixelFormat32bppARGB);
+    }
+    status=gp_begin(g,&dc);
     if (status==Ok) {
         BOOL ok=FALSE;
-        if (b->format==PixelFormat24bppRGB || b->format==PixelFormat32bppRGB)
+        if (pixels)
+            ok=ExecuteDrawArgb(dc,x,y,w,h,pixels,sw*4,sw,sh,gp_alpha_target(g));
+        else if (b->format==PixelFormat24bppRGB || b->format==PixelFormat32bppRGB)
             ok=gp_draw_opaque(dc,x,y,w,h,b,sx,sy,sw,sh);
         else if (b->format==PixelFormat32bppARGB)
             ok=ExecuteDrawArgb(dc,x,y,w,h,b->bits+(INT_PTR)sy*b->stride+sx*4,b->stride,sw,sh,gp_alpha_target(g));
         status=gp_end(g,dc,ok);
     }
+done:
+    free(pixels);
     image_unlock(image);
     return status;
 }
