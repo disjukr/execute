@@ -241,9 +241,6 @@ static BOOL free_processes32(UINT *a,const char *name)
 }
 S(WTSFreeMemoryExA) { return free_processes32(a,"WTSFreeMemoryExA"); }
 S(WTSFreeMemoryExW) { return free_processes32(a,"WTSFreeMemoryExW"); }
-/* The browser guest has no non-loopback IP interfaces. Follow Wine's
- * iphlpapi GetAdaptersInfo empty-table case without exposing host adapters. */
-S(GetAdaptersInfo) { return a[1] ? ERROR_NO_DATA : ERROR_INVALID_PARAMETER; }
 /* The version resource block is byte-for-byte identical across PE32 and
  * PE32+. Only VerQueryValue's output pointer changes width. */
 S(VerLanguageNameA) { return VerLanguageNameA(a[0],P(1),a[2]); }

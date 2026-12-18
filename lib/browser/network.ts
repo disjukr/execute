@@ -30,8 +30,24 @@ export interface UdpSocket {
   close(): void;
 }
 
+/** One IPv4 adapter in provider enumeration order. The network provider
+ * chooses which interfaces and hardware addresses may be seen by the guest. */
+export interface NetworkAdapter {
+  name: string;
+  description: string;
+  index: number;
+  type: number;
+  physicalAddress: Uint8Array;
+  addresses: readonly { ip: string; mask: string }[];
+  gateway?: string;
+  dhcpEnabled?: boolean;
+  dhcpServer?: string;
+}
+
 /** Host networking adapter for 32-bit and 64-bit Winsock. */
 export interface ExecuteNetwork {
+  /** Optional. Winsock connectivity alone does not expose host interfaces. */
+  getAdaptersInfo?(signal: AbortSignal): Promise<readonly NetworkAdapter[]>;
   /** Resolve using the backend's resolver, optionally restricted by IP family. */
   resolve(host: string, options: { family?: NetworkFamily; signal: AbortSignal }): Promise<string[]>;
   /** Dial a numeric peer. Aborting the signal closes the connection. */

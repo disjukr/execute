@@ -1,7 +1,39 @@
 /* Run unchanged through both guest ABIs against a deterministic test adapter. */
+#ifndef _WIN64
+#define _USE_32BIT_TIME_T
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+
+#ifndef _WIN64
+#include <iphlpapi.h>
+
+static void check_adapters(void)
+{
+    ULONG size=0,needed=2*sizeof(IP_ADAPTER_INFO)+sizeof(IP_ADDR_STRING);
+    IP_ADAPTER_INFO *list,*wifi;
+    IP_ADDR_STRING *second;
+    if (GetAdaptersInfo(NULL,NULL)!=ERROR_INVALID_PARAMETER) ExitProcess(41);
+    if (GetAdaptersInfo(NULL,&size)!=ERROR_BUFFER_OVERFLOW || size!=needed) ExitProcess(49);
+    list=HeapAlloc(GetProcessHeap(),0,size);
+    if (!list) ExitProcess(43);
+    size--;
+    if (GetAdaptersInfo(list,&size)!=ERROR_BUFFER_OVERFLOW || size!=needed) ExitProcess(44);
+    if (GetAdaptersInfo(list,&size) || !(wifi=list->Next) || wifi->Next) ExitProcess(45);
+    if (list->Index!=7 || list->Type!=6 || list->AdapterName[3]!='0' || list->AdapterName[4] ||
+        list->Description[0]!='E' || list->AddressLength!=6 || list->Address[5]!=1 ||
+        !list->DhcpEnabled || inet_addr(list->DhcpServer.IpAddress.String)!=inet_addr("192.0.2.2") ||
+        inet_addr(list->GatewayList.IpAddress.String)!=inet_addr("192.0.2.1")) ExitProcess(46);
+    if (!(second=list->IpAddressList.Next) || second->Next ||
+        inet_addr(list->IpAddressList.IpAddress.String)!=inet_addr("192.0.2.8") ||
+        inet_addr(second->IpAddress.String)!=inet_addr("192.0.2.9") ||
+        inet_addr(second->IpMask.String)!=inet_addr("255.255.255.0")) ExitProcess(47);
+    if (wifi->Index!=9 || wifi->Type!=71 || wifi->AddressLength || wifi->IpAddressList.Next ||
+        inet_addr(wifi->IpAddressList.IpAddress.String)) ExitProcess(48);
+    HeapFree(GetProcessHeap(),0,list);
+}
+#endif
 
 static void check_tcp(struct sockaddr_in *dest)
 {
@@ -61,6 +93,9 @@ void start(void)
     WSADATA data;
     struct addrinfo hints={.ai_flags=AI_CANONNAME},*info;
     if (WSAStartup(MAKEWORD(2,2),&data)) ExitProcess(1);
+#ifndef _WIN64
+    check_adapters();
+#endif
     if (getaddrinfo("echo.test","http",&hints,&info) || !info || !info->ai_canonname ||
         info->ai_family!=AF_INET || !info->ai_next || info->ai_next->ai_family!=AF_INET6 ||
         info->ai_next->ai_next) ExitProcess(2);

@@ -46,6 +46,7 @@ export { readRegisteredPackage } from "./registered-package";
 export type { LaunchSpec, ExecuteWindowsPackageData } from "./launch-spec";
 export type {
   ExecuteNetwork,
+  NetworkAdapter,
   NetworkEndpoint,
   NetworkFamily,
   TcpConnection,
