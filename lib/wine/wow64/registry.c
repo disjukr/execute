@@ -3,5 +3,6 @@
 #define _ADVAPI32_
 #include <windows.h>
 #define TRACE(...) ((void)0)
-/* Keep recursion within the guest so each key open uses its registry view. */
-#include "wine-delete-tree32.inc"
+/* Keep Wine's wrapper calls within the guest so every open, enumeration,
+ * value change and recursive deletion uses the same registry view. */
+#include "wine-registry32.inc"
