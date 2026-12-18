@@ -558,6 +558,10 @@ static void check_position(HMODULE self)
         place.rcNormalPosition.right!=248 || !ShowWindow(h,SW_RESTORE) ||
         !placement(h,&place) || place.showCmd!=SW_SHOWNORMAL || place.rcNormalPosition.left!=18)
         ExitProcess(186);
+    int (WINAPI *set_region)(HWND,HRGN,BOOL)=(void *)GetProcAddress(user,"SetWindowRgn");
+    HRGN region=CreateRectRgn(0,0,100,80);
+    if (!region || !set_region || !set_region(h,region,FALSE) || DeleteObject(region) ||
+        !set_region(h,NULL,TRUE)) ExitProcess(188);
     if (!DestroyWindow(h) || GetForegroundWindow()==h) ExitProcess(15);
     if (!UnregisterClassW((LPCWSTR)MAKEINTATOM(atom),self) || UnregisterClassW(wc.lpszClassName,self) ||
         GetLastError()!=ERROR_CLASS_DOES_NOT_EXIST) ExitProcess(27);

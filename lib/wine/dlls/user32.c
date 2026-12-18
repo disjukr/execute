@@ -1382,7 +1382,6 @@ BOOL WINAPI SetLayeredWindowAttributes(HWND hwnd,COLORREF key,BYTE alpha,DWORD f
     return TRUE;
 }
 
-#ifdef _WIN64
 int WINAPI SetWindowRgn(HWND hwnd,HRGN region,BOOL redraw)
 {
     /* Wine serializes a GDI region as normalized RECT bands. A single
@@ -1417,7 +1416,6 @@ int WINAPI SetWindowRgn(HWND hwnd,HRGN region,BOOL redraw)
     if (region) DeleteObject(region);
     return TRUE;
 }
-#endif
 static BOOL register_icon_pixels(const BYTE *pixels,DWORD size,const BYTE *entry,HICON icon,BOOL owned)
 {
     const UINT_PTR bits=(UINT_PTR)pixels;
