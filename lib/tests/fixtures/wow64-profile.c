@@ -15,8 +15,21 @@ static void check_profile(void)
         !WritePrivateProfileStringA("test",NULL,NULL,ansi)) ExitProcess(195);
 }
 
+static void check_directories(void)
+{
+    WCHAR path[MAX_PATH];
+    if (!SetCurrentDirectoryW(L"C:\\") || !SetCurrentDirectoryA("Apps") ||
+        !GetCurrentDirectoryW(MAX_PATH,path) || lstrcmpiW(path,L"c:\\apps")) ExitProcess(196);
+    if (SetCurrentDirectoryW(L"Gpu-A.dat") || GetLastError()!=ERROR_DIRECTORY ||
+        !GetCurrentDirectoryW(MAX_PATH,path) || lstrcmpiW(path,L"C:\\Apps")) ExitProcess(197);
+    HANDLE file=CreateFileW(L"Gpu-A.dat",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    if (file==INVALID_HANDLE_VALUE || GetFileSize(file,NULL)!=3 ||
+        !LockFile(file,1,0,1,0) || !UnlockFile(file,1,0,1,0) || !CloseHandle(file)) ExitProcess(198);
+}
+
 void start(void)
 {
+    check_directories();
     check_profile();
     ExitProcess(42);
 }

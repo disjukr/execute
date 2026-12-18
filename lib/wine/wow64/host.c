@@ -738,10 +738,24 @@ static BOOL file_lock32(UINT *a,BOOL unlock)
     }
     return result;
 }
+S(LockFile) { return LockFile(H(0),a[1],a[2],a[3],a[4]); }
+S(UnlockFile) { return UnlockFile(H(0),a[1],a[2],a[3],a[4]); }
 S(LockFileEx) { return file_lock32(a,FALSE); }
 S(UnlockFileEx) { return file_lock32(a,TRUE); }
 S(FlushFileBuffers) { return FlushFileBuffers(H(0)); }
 S(GetCurrentDirectoryW) { return GetCurrentDirectoryW(a[0],P(1)); }
+S(SetCurrentDirectoryW) { return SetCurrentDirectoryW(P(0)); }
+S(SetCurrentDirectoryA) {
+    int n=MultiByteToWideChar(CP_ACP,0,P(0),-1,NULL,0);
+    if (!n) return FALSE;
+    WCHAR *dir=HeapAlloc(GetProcessHeap(),0,(SIZE_T)n*sizeof(*dir));
+    if (!dir) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+    BOOL ok=MultiByteToWideChar(CP_ACP,0,P(0),-1,dir,n) && SetCurrentDirectoryW(dir);
+    DWORD saved=GetLastError();
+    HeapFree(GetProcessHeap(),0,dir);
+    SetLastError(saved);
+    return ok;
+}
 S(GetFileAttributesA) { return GetFileAttributesA(P(0)); }
 S(GetFileAttributesW) { return GetFileAttributesW(P(0)); }
 S(GetWindowsDirectoryA) { return GetWindowsDirectoryA(P(0),a[1]); }
@@ -934,6 +948,8 @@ S(IsThreadAFiber) { return IsThreadAFiber(); }
 S(SwitchToThread) { return SwitchToThread(); }
 S(SignalObjectAndWait) { return SignalObjectAndWait(H(0),H(1),a[2],a[3]); }
 S(HeapValidate) { return HeapValidate(H(0),a[1],P(2)); }
+S(lstrcmpiW) { return lstrcmpiW(P(0),P(1)); }
+S(GetDiskFreeSpaceW) { return GetDiskFreeSpaceW(P(0),P(1),P(2),P(3),P(4)); }
 S(GetDiskFreeSpaceA) { return GetDiskFreeSpaceA(P(0),P(1),P(2),P(3),P(4)); }
 S(LocalFileTimeToFileTime) { return LocalFileTimeToFileTime(P(0),P(1)); }
 S(DosDateTimeToFileTime) { return DosDateTimeToFileTime(a[0],a[1],P(2)); }
