@@ -390,6 +390,11 @@ GetPolyFillMode @403
 SetPolyFillMode @404
 PlayEnhMetaFileRecord @405
 PlayEnhMetaFile @406
+GetDCOrgEx @407
+ScaleViewportExtEx @408
+ScaleWindowExtEx @409
+OffsetViewportOrgEx @410
+OffsetWindowOrgEx @411
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
 GdiAlphaBlend @1523
 GdiGradientFill @1585

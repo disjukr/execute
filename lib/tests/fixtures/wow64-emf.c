@@ -39,6 +39,15 @@ static void test_playback(void)
         !DeleteEnhMetaFile(mf)) ExitProcess(30);
     r->offBitsSrc=0xfffffff0;
     if (PlayEnhMetaFileRecord(dc,NULL,(const ENHMETARECORD *)r,0)) ExitProcess(31);
+    SIZE old_extent;
+    POINT point={4,10},prior;
+    if (!SetMapMode(dc,MM_ANISOTROPIC) || !SetWindowExtEx(dc,10,8,NULL) ||
+        !SetViewportExtEx(dc,20,16,NULL) || !ScaleWindowExtEx(dc,2,1,1,2,&old_extent) ||
+        old_extent.cx!=10 || old_extent.cy!=8 || !ScaleViewportExtEx(dc,-2,1,1,2,&old_extent) ||
+        old_extent.cx!=20 || old_extent.cy!=16 || ScaleViewportExtEx(dc,1,0,1,1,NULL) ||
+        !OffsetWindowOrgEx(dc,1,2,&prior) || prior.x || prior.y ||
+        !OffsetViewportOrgEx(dc,10,20,NULL) || !LPtoDP(dc,&point,1) || point.x!=4 || point.y!=36)
+        ExitProcess(32);
     SelectObject(dc,old);
     DeleteObject(bitmap);
     DeleteDC(dc);

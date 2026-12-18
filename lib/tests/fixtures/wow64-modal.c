@@ -363,8 +363,9 @@ static void check_layout(HWND hwnd)
     HDC dc=GetDC(hwnd);
     HRGN r=CreateRectRgn(0,0,0,0);
     RECT client,screen;
-    POINT origin={0},point={4,8};
+    POINT origin={0},point={4,8},dc_origin;
     if (!dc || !r || !GetClientRect(hwnd,&client) || !ClientToScreen(hwnd,&origin) ||
+        !GetDCOrgEx(dc,&dc_origin) || dc_origin.x!=origin.x || dc_origin.y!=origin.y ||
         GetRandomRgn(dc,r,1)!=0 || GetRandomRgn(dc,r,SYSRGN)!=1 || GetRgnBox(r,&screen)!=SIMPLEREGION ||
         screen.left!=origin.x || screen.top!=origin.y ||
         screen.right!=origin.x+client.right || screen.bottom!=origin.y+client.bottom) ExitProcess(90);

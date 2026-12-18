@@ -1294,14 +1294,32 @@ DWORD WINAPI SetLayout(HDC hdc,DWORD flags)
     return NtGdiSetLayout(hdc,-1,flags);
 }
 HWND WINAPI ExecuteWindowFromDC(HDC);
+BOOL WINAPI GetDCOrgEx(HDC hdc,POINT *point)
+{
+    if (!point) return FALSE;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    /* The visible rectangle is client-relative in the raster backend. A
+     * window can move after its DC is acquired, so use its live origin. */
+    POINT origin={dc->attr->vis_rect.left,dc->attr->vis_rect.top};
+    release_dc_ptr(dc);
+    HWND hwnd=ExecuteWindowFromDC(hdc);
+    if (hwnd) {
+        unsigned pos[4];
+        if (!GuiRequest(hwnd,GUI_READ_WINDOW_GEOMETRY,WINDOW_GEOMETRY_CLIENT_ORIGIN,pos)) return FALSE;
+        origin.x+=pos[0];
+        origin.y+=pos[1];
+    }
+    *point=origin;
+    return TRUE;
+}
 INT WINAPI GetRandomRgn(HDC hdc,HRGN region,INT kind)
 {
     INT result=NtGdiGetRandomRgn(hdc,region,kind);
     if (result>0 && kind==SYSRGN) {
-        HWND hwnd=ExecuteWindowFromDC(hdc);
-        unsigned origin[4];
-        if (hwnd && GuiRequest(hwnd,GUI_READ_WINDOW_GEOMETRY,WINDOW_GEOMETRY_CLIENT_ORIGIN,origin) &&
-            !NtGdiOffsetRgn(region,origin[0],origin[1])) return -1;
+        POINT origin;
+        if (GetDCOrgEx(hdc,&origin) && (origin.x || origin.y) &&
+            !NtGdiOffsetRgn(region,origin.x,origin.y)) return -1;
     }
     return result;
 }

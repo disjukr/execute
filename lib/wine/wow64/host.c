@@ -1637,6 +1637,11 @@ S(SetWorldTransform) { return SetWorldTransform(H(0),P(1)); }
 S(CombineTransform) { return CombineTransform(P(0),P(1),P(2)); }
 S(GetPolyFillMode) { return GetPolyFillMode(H(0)); }
 S(SetPolyFillMode) { return SetPolyFillMode(H(0),a[1]); }
+S(GetDCOrgEx) { return GetDCOrgEx(H(0),P(1)); }
+S(ScaleViewportExtEx) { return ScaleViewportExtEx(H(0),a[1],a[2],a[3],a[4],P(5)); }
+S(ScaleWindowExtEx) { return ScaleWindowExtEx(H(0),a[1],a[2],a[3],a[4],P(5)); }
+S(OffsetViewportOrgEx) { return OffsetViewportOrgEx(H(0),a[1],a[2],P(3)); }
+S(OffsetWindowOrgEx) { return OffsetWindowOrgEx(H(0),a[1],a[2],P(3)); }
 S(SetDIBitsToDevice) { return SetDIBitsToDevice(H(0),a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],P(9),P(10),a[11]); }
 S(CreatePatternBrush) { return ptr32(CreatePatternBrush(H(0))); }
 S(CreateHatchBrush) { return ptr32(CreateHatchBrush(a[0],a[1])); }
