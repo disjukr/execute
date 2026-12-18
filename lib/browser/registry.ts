@@ -100,6 +100,18 @@ const failure = (status: number) => ({ status, values: [] as number[] });
 const maxValueSize = 65536;
 const uint32 = (value: number) => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
 const validName = (name: string) => typeof name === "string" && name.length <= 16383 && !name.includes("\0");
+// Map generic rights before checking the actual provider and parent handle.
+// Keep the WOW64 view selectors and MAXIMUM_ALLOWED out of the rights mask.
+function keyAccess(mask: number, maximum: number) {
+  let access = mask & ~(0xf0000000 | 0x02000000 | 0x300);
+  if (mask & 0x80000000) access |= 0x20019; // GENERIC_READ
+  if (mask & 0x40000000) access |= 0x20006; // GENERIC_WRITE
+  if (mask & 0x20000000) access |= 0x20019; // GENERIC_EXECUTE
+  if (mask & 0x10000000) access |= 0xf003f; // GENERIC_ALL
+  if (mask & 0x02000000) access |= maximum;
+  return access;
+}
+
 function subkeyPath(input: string) {
   if (!validName(input)) return;
   // RegOpenKey accepts one trailing separator, never empty interior names.
@@ -262,9 +274,7 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         const allowed = 0x20019 | (provider.writeValue ? 0x6 : 0) | (provider.createKey ? 0x4 : 0)
           | (provider.deleteValue ? 0x2 : 0)
           | (provider.deleteKey ? 0x10000 : 0);
-        const requested = req.access & ~0x300;
-        const access = req.create && requested === 0x02000000 // MAXIMUM_ALLOWED
-          ? (opened?.access ?? allowed) : requested;
+        const access = keyAccess(req.access, opened?.access ?? allowed);
         if (flags === 0x300 || (opened && flags && (flags === 0x200 ? 32 : 64) !== base.view))
           return failure(87);
         const path = subkeyPath(req.path);
