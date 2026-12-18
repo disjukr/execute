@@ -10,6 +10,7 @@ static FARPROC required(HMODULE dll,const char *name)
 }
 
 #include "cryptsp-hash-probe.h"
+#include "crypt32-probe.h"
 
 static void check_cng(void)
 {
@@ -43,5 +44,6 @@ void start(void)
         ExitProcess(2);
     check_compiler_hash();
     check_cng();
+    check_cert_store(LoadLibraryW(L"crypt32.dll"));
     ExitProcess(42);
 }

@@ -210,6 +210,7 @@ export async function runExecutable(
         "wtsapi32",
         "psapi",
         "cryptsp",
+        "crypt32",
         "bcrypt",
         "dinput8",
         "d3d9",

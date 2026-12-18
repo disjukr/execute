@@ -9,10 +9,14 @@
 #define ERR(...) ((void)0)
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define ALIGN_DWORD_PTR(x) (((x) + sizeof(DWORD_PTR) - 1) & ~(sizeof(DWORD_PTR) - 1))
+#ifdef __i386__
+#include "../wow64/page-fault.h"
+#else
 #define __TRY __try
 #define __EXCEPT_PAGE_FAULT __except(GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? \
                                      EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH)
 #define __ENDTRY
+#endif
 #define assert(x) do { if (!(x)) { SetLastError(CRYPT_E_ASN1_CORRUPT); return FALSE; } } while (0)
 #define CryptMemAlloc(n) HeapAlloc(GetProcessHeap(), 0, (n))
 #define CryptMemRealloc(p,n) HeapReAlloc(GetProcessHeap(), 0, (p), (n))

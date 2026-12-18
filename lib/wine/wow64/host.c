@@ -708,6 +708,7 @@ S(GetCurrentDirectoryA) {
 }
 S(DeleteFileA) {return DeleteFileA(P(0));}
 S(lstrcmpA) {return lstrcmpA(P(0),P(1));}
+S(lstrcmpiA) {return lstrcmpiA(P(0),P(1));}
 S(lstrcmpW) {return lstrcmpW(P(0),P(1));}
 S(AreFileApisANSI) { return AreFileApisANSI(); }
 S(GetTempPathA) { return GetTempPathA(a[0],P(1)); }

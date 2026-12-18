@@ -400,6 +400,7 @@ hold alternative providers selected by the runtime.
 | `i386-shell32.dll`, `i386-shfolder.dll`, `i386-shcore.dll`, `i386-shlwapi.dll`, `i386-version.dll` | 32-bit shell operations, special folders, streams, DPI queries, paths and file versions. | `wow64`, `dlls` |
 | `i386-psapi.dll` | Queries the current 32-bit module list and guest process information. | `wow64`, `dlls/psapi.def` |
 | `i386-wtsapi32.dll` | Lists processes in the guest session with 32-bit name and user SID pointers. | `wow64`, `dlls/wtsapi32.c` |
+| `i386-crypt32.dll` | Base64 conversion, certificate decoding and in-memory certificate stores for 32-bit callers. | `dlls`, `wow64` |
 | `i386-cryptsp.dll` | 32-bit CryptoAPI verification contexts, hashing, random bytes, signature verification and key operations using the Wine provider. | `wow64`, `dlls/cryptsp.c` |
 | `i386-ole32.dll`, `i386-rpcrt4.dll` | 32-bit COM and UUID conversion. | `wow64` |
 | `i386-dwrite.dll` | 32-bit Wine DirectWrite, including FreeType font parsing and glyph outlines. | `dlls/dwrite` |

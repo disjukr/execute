@@ -1,5 +1,6 @@
 /* PE32 software exception search, unwind and return through real guest frames. */
 #include <windows.h>
+#include "../../wine/wow64/page-fault.h"
 typedef DWORD (WINAPI *unwind_proc)(void *,void *,EXCEPTION_RECORD *,void *);
 static volatile LONG seen;
 static EXCEPTION_REGISTRATION_RECORD *outer;
@@ -138,5 +139,12 @@ void start(void)
     RaiseException(0xe1112223,0,16,args);
     if (seen!=4 || SetUnhandledExceptionFilter(NULL)!=filter || __readfsdword(0)!=saved)
         ExitProcess(9);
+    volatile LONG caught=0;
+    __TRY {
+        RaiseException(EXCEPTION_ACCESS_VIOLATION,0,0,NULL);
+    } __EXCEPT_PAGE_FAULT {
+        caught=1;
+    } __ENDTRY
+    if (!caught || __readfsdword(0)!=saved) ExitProcess(32);
     ExitProcess(42);
 }

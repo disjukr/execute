@@ -11,7 +11,7 @@ __declspec(dllimport) WCHAR WINAPI RtlDowncaseUnicodeChar(WCHAR);
 #define towlower RtlDowncaseUnicodeChar
 #define lstrlenW(s) ((int)wcslen(s))
 #define lstrcpyW wcscpy
-#include "wine-functions.inc"
+#include "wine-crypt32.inc"
 #include "wine-base64.inc"
 #include "crypt32-decode.h"
 #include "crypt32-store.h"
