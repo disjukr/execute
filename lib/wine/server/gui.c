@@ -417,13 +417,21 @@ EXPORT("windowProcedure") unsigned window_procedure(unsigned tid,user_handle_t h
     if (!current || !w || w->handle!=hwnd || !w->thread || w->desktop!=display_desktop)
         return STATUS_INVALID_HANDLE;
     if (w->thread->process!=current->process) return STATUS_ACCESS_DENIED;
-    if (w->thread!=current || w->shared->ansi) return STATUS_NOT_SUPPORTED;
-    if ((action!=WINDOW_PROCEDURE_GET && action!=WINDOW_PROCEDURE_SWAP) ||
-        candidate>=(UINT64_C(1)<<47) || (!!candidate!=(action==WINDOW_PROCEDURE_SWAP)))
-        return STATUS_INVALID_PARAMETER;
-    const uint64_t old=w->shared->info.wndproc;
+    const bool change_class=action==WINDOW_PROCEDURE_CLASS_W || action==WINDOW_PROCEDURE_CLASS_A;
+    if (action>WINDOW_PROCEDURE_CLASS_A || candidate>=(UINT64_C(1)<<47) ||
+        (!!candidate!=(action!=WINDOW_PROCEDURE_GET))) return STATUS_INVALID_PARAMETER;
+    if (!change_class && (w->thread!=current || w->shared->ansi)) return STATUS_NOT_SUPPORTED;
+    if (change_class && !w->class) return STATUS_INVALID_HANDLE;
+    const uint64_t old=change_class ? w->class->shared->info.wndproc : w->shared->info.wndproc;
     if (!old) return STATUS_INVALID_HANDLE;
-    if (action==WINDOW_PROCEDURE_SWAP) {
+    /* Wine set_class_info changes the initial procedure for future
+     * windows. Existing HWNDs keep their own procedure and subclass chain. */
+    if (change_class) {
+        SHARED_WRITE_BEGIN(w->class->shared,class_shm_t) {
+            shared->info.wndproc=candidate;
+            w->class->ansi=action==WINDOW_PROCEDURE_CLASS_A;
+        } SHARED_WRITE_END;
+    } else if (action==WINDOW_PROCEDURE_SWAP) {
         SHARED_WRITE_BEGIN(w->shared,window_shm_t) {
             shared->info.wndproc=candidate;
         } SHARED_WRITE_END;

@@ -454,14 +454,18 @@ enum owner_modal_fixture_action {
 };
 enum window_procedure_action {
     WINDOW_PROCEDURE_GET = 0,
-    WINDOW_PROCEDURE_SWAP = 1
+    WINDOW_PROCEDURE_SWAP = 1,
+    WINDOW_PROCEDURE_CLASS_W = 2,
+    WINDOW_PROCEDURE_CLASS_A = 3
 };
 enum window_style_long_action {
     WINDOW_LONG_READ = 0,
     WINDOW_LONG_WRITE = 1,
     WINDOW_LONG_READ_PROC_W = 2,
     WINDOW_LONG_SWAP_PROC_W = 3,
-    WINDOW_LONG_SEND_NOTIFY_PROC_W = 4
+    WINDOW_LONG_SEND_NOTIFY_PROC_W = 4,
+    WINDOW_LONG_CLASS_PROC_W = 5,
+    WINDOW_LONG_CLASS_PROC_A = 6
 };
 enum screen_dimension_query {
     SCREEN_DIMENSION_WIDTH = 0,

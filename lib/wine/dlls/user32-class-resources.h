@@ -71,12 +71,12 @@ static void remember_class_resources(struct guest_class_resources *res,ATOM atom
     unlock_class_resources();
 }
 
-static const struct guest_class_resources *find_class_resources(LPCWSTR name)
+static struct guest_class_resources *find_class_resources(LPCWSTR name)
 {
     if (!name) return NULL;
-    const struct guest_class_resources *found=NULL;
+    struct guest_class_resources *found=NULL;
     read_lock_class_resources();
-    for (const struct guest_class_resources *res=class_resource_list;res;res=res->next) {
+    for (struct guest_class_resources *res=class_resource_list;res;res=res->next) {
         if (IS_INTRESOURCE(name) ? res->atom!=(UINT_PTR)name :
             CompareStringOrdinal(res->name,-1,name,-1,TRUE)!=CSTR_EQUAL) continue;
         found=res;
@@ -84,6 +84,16 @@ static const struct guest_class_resources *find_class_resources(LPCWSTR name)
     }
     read_unlock_class_resources();
     return found;
+}
+
+/* Never hold the class lock across guest callbacks. The class name and
+ * menu strings remain valid even if a callback changes the class. */
+static WNDCLASSEXW read_class_info(const struct guest_class_resources *res)
+{
+    read_lock_class_resources();
+    WNDCLASSEXW info=res->info;
+    read_unlock_class_resources();
+    return info;
 }
 
 #ifdef _WIN64
@@ -147,9 +157,11 @@ static BOOL extra_window_long(HWND hwnd,INT offset,ULONG_PTR *value,UINT width,B
 static BOOL class_menu_resource(LPCWSTR name,HINSTANCE *module,LPCWSTR *resource)
 {
     const struct guest_class_resources *res=find_class_resources(name);
-    if (!res || !res->info.lpszMenuName) return FALSE;
-    *module=res->info.hInstance;
-    *resource=res->info.lpszMenuName;
+    if (!res) return FALSE;
+    WNDCLASSEXW info=read_class_info(res);
+    if (!info.lpszMenuName) return FALSE;
+    *module=info.hInstance;
+    *resource=info.lpszMenuName;
     return TRUE;
 }
 
@@ -161,22 +173,30 @@ static HBRUSH class_background_brush(HWND hwnd)
     WCHAR name[256];
     if (!any || !GetClassNameW(hwnd,name,ARRAY_SIZE(name))) return NULL;
     const struct guest_class_resources *res=find_class_resources(name);
-    if (!res || !res->info.hbrBackground) return NULL;
-    const UINT_PTR background=(UINT_PTR)res->info.hbrBackground;
-    return background<=COLOR_MENUBAR+1 ? GetSysColorBrush(background-1) : res->info.hbrBackground;
+    if (!res) return NULL;
+    HBRUSH brush=read_class_info(res).hbrBackground;
+    const UINT_PTR background=(UINT_PTR)brush;
+    return brush && background<=COLOR_MENUBAR+1 ? GetSysColorBrush(background-1) : brush;
 }
 #endif
 
-ULONG_PTR WINAPI GetClassLongPtrW(HWND hwnd,INT offset)
+static struct guest_class_resources *get_window_class(HWND hwnd)
 {
     DWORD pid=0;
     if (!GetWindowThreadProcessId(hwnd,&pid)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return 0; }
     if (pid!=GetCurrentProcessId()) { SetLastError(ERROR_ACCESS_DENIED); return 0; }
     WCHAR class_name[256];
     if (!GetClassNameW(hwnd,class_name,ARRAYSIZE(class_name))) return 0;
-    const struct guest_class_resources *res=find_class_resources(class_name);
-    if (!res) { SetLastError(ERROR_CLASS_DOES_NOT_EXIST); return 0; }
-    const WNDCLASSEXW *value=&res->info;
+    struct guest_class_resources *res=find_class_resources(class_name);
+    if (!res) SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
+    return res;
+}
+
+ULONG_PTR WINAPI GetClassLongPtrW(HWND hwnd,INT offset)
+{
+    const struct guest_class_resources *res=get_window_class(hwnd);
+    if (!res) return 0;
+    const WNDCLASSEXW info=read_class_info(res),*value=&info;
     switch (offset) {
     case GCW_ATOM: return res->atom;
     case GCL_STYLE: return value->style;
@@ -192,3 +212,112 @@ ULONG_PTR WINAPI GetClassLongPtrW(HWND hwnd,INT offset)
     default: SetLastError(ERROR_INVALID_INDEX); return 0;
     }
 }
+
+static ULONG_PTR ansi_class_value(INT offset,ULONG_PTR value)
+{
+    if (offset!=GCLP_MENUNAME || IS_INTRESOURCE(value)) return value;
+    LPCWSTR menu=(LPCWSTR)value;
+    return (ULONG_PTR)(menu+class_resource_length(menu,32768)+1);
+}
+
+ULONG_PTR WINAPI GetClassLongPtrA(HWND hwnd,INT offset)
+{
+    return ansi_class_value(offset,GetClassLongPtrW(hwnd,offset));
+}
+
+/* As in Wine user32/class.c, make both representations before publishing a
+ * new menu. Callers may keep the returned pointer across message dispatch. */
+static LPCWSTR copy_class_menu(LONG_PTR value,BOOL ansi)
+{
+    if (IS_INTRESOURCE(value)) return (LPCWSTR)value;
+    INT wide=ansi ? MultiByteToWideChar(CP_ACP,0,(LPCSTR)value,-1,NULL,0) :
+                    (INT)class_resource_length((LPCWSTR)value,32768)+1;
+    if (wide<=0 || wide>32768) return NULL;
+    INT bytes=ansi ? lstrlenA((LPCSTR)value)+1 :
+                    WideCharToMultiByte(CP_ACP,0,(LPCWSTR)value,-1,NULL,0,NULL,NULL);
+    if (bytes<=0) return NULL;
+    WCHAR *menu=HeapAlloc(GetProcessHeap(),0,wide*sizeof(WCHAR)+bytes);
+    if (!menu) return NULL;
+    char *narrow=(char *)(menu+wide);
+    if (ansi) {
+        if (!MultiByteToWideChar(CP_ACP,0,(LPCSTR)value,-1,menu,wide)) goto failed;
+        for (INT i=0;i<bytes;i++) narrow[i]=((LPCSTR)value)[i];
+    } else {
+        for (INT i=0;i<wide;i++) menu[i]=((LPCWSTR)value)[i];
+        if (!WideCharToMultiByte(CP_ACP,0,menu,-1,narrow,bytes,NULL,NULL)) goto failed;
+    }
+    return menu;
+failed:
+    HeapFree(GetProcessHeap(),0,menu);
+    return NULL;
+}
+
+static ULONG_PTR set_class_long(HWND hwnd,INT offset,LONG_PTR value,BOOL ansi)
+{
+    struct guest_class_resources *res=get_window_class(hwnd);
+    if (!res) return 0;
+    if (offset==GCLP_MENUNAME && value) {
+        value=(LONG_PTR)copy_class_menu(value,ansi);
+        if (!value) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
+    }
+    WNDCLASSEXW *wc=&res->info;
+    ULONG_PTR old=0;
+    lock_class_resources();
+    switch (offset) {
+    case GCL_STYLE:
+        old=wc->style;
+        wc->style=(UINT)value;
+        break;
+    case GCLP_WNDPROC:
+        old=WindowStyleLong(hwnd,offset,value,ansi ? WINDOW_LONG_CLASS_PROC_A : WINDOW_LONG_CLASS_PROC_W);
+        if (old) wc->lpfnWndProc=(WNDPROC)value;
+        break;
+    case GCLP_HBRBACKGROUND:
+        old=(ULONG_PTR)wc->hbrBackground;
+        wc->hbrBackground=(HBRUSH)value;
+        if (value) class_backgrounds=TRUE;
+        break;
+    case GCLP_HCURSOR:
+        old=(ULONG_PTR)wc->hCursor;
+        wc->hCursor=(HCURSOR)value;
+        set_class_cursor(res->atom,wc->hCursor);
+        break;
+    case GCLP_HICON:
+    case GCLP_HICONSM: {
+        HICON *icon=offset==GCLP_HICON ? &wc->hIcon : &wc->hIconSm;
+        old=(ULONG_PTR)*icon;
+        *icon=(HICON)value;
+        set_class_icons(res->atom,wc->hIconSm,wc->hIcon);
+        break;
+    }
+    case GCLP_HMODULE:
+        old=(ULONG_PTR)wc->hInstance;
+        wc->hInstance=(HINSTANCE)value;
+        break;
+    case GCLP_MENUNAME:
+        old=(ULONG_PTR)wc->lpszMenuName;
+        wc->lpszMenuName=(LPCWSTR)value;
+        break;
+    default:
+        SetLastError(ERROR_INVALID_INDEX);
+        break;
+    }
+    unlock_class_resources();
+    return ansi ? ansi_class_value(offset,old) : old;
+}
+
+ULONG_PTR WINAPI SetClassLongPtrW(HWND hwnd,INT offset,LONG_PTR value)
+{
+    return set_class_long(hwnd,offset,value,FALSE);
+}
+ULONG_PTR WINAPI SetClassLongPtrA(HWND hwnd,INT offset,LONG_PTR value)
+{
+    return set_class_long(hwnd,offset,value,TRUE);
+}
+
+#ifdef _WIN64
+DWORD WINAPI GetClassLongA(HWND hwnd,INT offset) { return GetClassLongPtrA(hwnd,offset); }
+DWORD WINAPI GetClassLongW(HWND hwnd,INT offset) { return GetClassLongPtrW(hwnd,offset); }
+DWORD WINAPI SetClassLongA(HWND hwnd,INT offset,LONG value) { return SetClassLongPtrA(hwnd,offset,value); }
+DWORD WINAPI SetClassLongW(HWND hwnd,INT offset,LONG value) { return SetClassLongPtrW(hwnd,offset,value); }
+#endif

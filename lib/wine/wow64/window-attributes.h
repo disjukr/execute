@@ -1,6 +1,5 @@
 /* PE32 window operations use the same server window and queue as the
  * AMD64 version. Enter callbacks on the caller's i386 stack. */
-ULONG_PTR WindowStyleLong(HWND,INT,ULONG_PTR,UINT);
 LONG WINAPI GetWindowLongW(HWND hwnd,int index)
 {
     unsigned v[4];
@@ -13,15 +12,6 @@ LONG WINAPI GetWindowLongW(HWND hwnd,int index)
 LONG WINAPI GetWindowLongA(HWND hwnd,int index)
 {
     return GetWindowLongW(hwnd,index);
-}
-DWORD WINAPI GetClassLongA(HWND hwnd,int index)
-{
-    DWORD value=GetClassLongW(hwnd,index);
-    if (index==GCL_MENUNAME && !IS_INTRESOURCE(value)) {
-        int count=lstrlenW((LPCWSTR)value)+1;
-        return (DWORD)((LPCWSTR)value+count);
-    }
-    return value;
 }
 LONG WINAPI SetWindowLongW(HWND hwnd,int index,LONG value)
 {

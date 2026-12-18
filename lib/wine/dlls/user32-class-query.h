@@ -16,11 +16,13 @@ BOOL WINAPI GetClassInfoExW(HINSTANCE instance,LPCWSTR name,WNDCLASSEXW *info)
     }
 #endif
     const struct guest_class_resources *res=find_class_resources(lookup);
-    if (!res || (res->info.hInstance ? res->info.hInstance : GetModuleHandleW(NULL))!=instance) {
+    WNDCLASSEXW wc;
+    if (res) wc=read_class_info(res);
+    if (!res || (wc.hInstance ? wc.hInstance : GetModuleHandleW(NULL))!=instance) {
         SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
         return FALSE;
     }
-    *info=res->info;
+    *info=wc;
     info->lpszClassName=name;
     return res->atom;
 }

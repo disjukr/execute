@@ -395,6 +395,37 @@ static void check_composition(HWND h)
         !FreeLibrary(dwm)) ExitProcess(85);
 }
 
+static LRESULT CALLBACK replacement_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+static void check_class_changes(HMODULE self,HWND window,LPCWSTR name)
+{
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    DWORD (WINAPI *set_w)(HWND,INT,LONG)=(void *)GetProcAddress(user,"SetClassLongW");
+    DWORD (WINAPI *set_a)(HWND,INT,LONG)=(void *)GetProcAddress(user,"SetClassLongA");
+    WNDCLASSEXW current={.cbSize=sizeof(current)};
+    if (!set_w || !set_a || set_w(window,GCL_STYLE,CS_DBLCLKS) ||
+        GetClassLongA(window,GCL_STYLE)!=CS_DBLCLKS || set_a(window,GCL_STYLE,0)!=CS_DBLCLKS ||
+        set_w(window,GCL_HCURSOR,32513) || GetClassLongW(window,GCL_HCURSOR)!=32513 ||
+        set_w(window,GCL_HCURSOR,0)!=32513) ExitProcess(194);
+    char menu[]="aMenu";
+    if (set_a(window,GCL_MENUNAME,(LONG)menu)) ExitProcess(195);
+    menu[0]='?';
+    LPCWSTR wide=(LPCWSTR)GetClassLongW(window,GCL_MENUNAME);
+    LPCSTR ansi=(LPCSTR)GetClassLongA(window,GCL_MENUNAME);
+    if (!wide || !ansi || wide[0]!='a' || ansi[0]!='a' || wide[4]!='u' || ansi[5] ||
+        set_w(window,GCL_MENUNAME,35)!=(DWORD)wide || set_a(window,GCL_MENUNAME,0)!=35) ExitProcess(196);
+    if (set_w(window,GCL_WNDPROC,1) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        set_w(window,GCL_WNDPROC,(LONG)replacement_proc)!=(DWORD)position_proc ||
+        !GetClassInfoExW(self,name,&current) || current.lpfnWndProc!=replacement_proc ||
+        GetWindowLongW(window,GWL_WNDPROC)!=(LONG)position_proc) ExitProcess(197);
+    HWND next=CreateWindowExW(0,name,L"",0,0,0,1,1,HWND_MESSAGE,NULL,self,NULL);
+    if (!next || GetWindowLongW(next,GWL_WNDPROC)!=(LONG)replacement_proc ||
+        set_w(window,GCL_WNDPROC,(LONG)position_proc)!=(DWORD)replacement_proc ||
+        GetWindowLongW(next,GWL_WNDPROC)!=(LONG)replacement_proc ||
+        GetClassLongW(next,GCL_WNDPROC)!=(DWORD)position_proc || !DestroyWindow(next)) ExitProcess(198);
+}
 static void check_position(HMODULE self)
 {
     WNDCLASSW wc={.lpfnWndProc=position_proc,.hInstance=self,.lpszClassName=L"GuestPlacement"};
@@ -440,6 +471,7 @@ static void check_position(HMODULE self)
         retrieved.lpfnWndProc!=position_proc || retrieved.lpszClassName!=MAKEINTRESOURCEW(atom) ||
         lookupA(self,"guestplacement",&narrow_class)!=atom || narrow_class.hInstance!=self ||
         narrow_class.lpfnWndProc!=position_proc || narrow_class.lpszClassName[0]!='g') ExitProcess(178);
+    check_class_changes(self,h,wc.lpszClassName);
     if (!SetWindowTextW(h,L"Test") || GetWindowTextLengthW(h)!=4 ||
         GetWindowTextA(h,text,sizeof(text))!=4 || text[0]!='T' || text[3]!='t' || text[4])
         ExitProcess(67);

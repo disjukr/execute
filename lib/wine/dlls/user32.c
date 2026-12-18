@@ -66,6 +66,7 @@ BOOL WINAPI UnregisterSuspendResumeNotification(HPOWERNOTIFY handle)
 }
 
 unsigned SurfaceOpen(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
+ULONG_PTR WindowStyleLong(HWND hwnd,INT offset,ULONG_PTR value,UINT action);
 unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
 unsigned RegisterDisplayClassAnsi(LPCWSTR,WNDPROC);
 unsigned GuiRequest(HWND hwnd,unsigned op,unsigned arg,unsigned *reply);
@@ -651,7 +652,6 @@ int WINAPI GetClipboardFormatNameA(UINT format,LPSTR out,int capacity)
     return bytes;
 }
 
-ULONG_PTR WindowStyleLong(HWND hwnd,INT offset,ULONG_PTR value,UINT action);
 #ifdef _WIN64
 static BOOL extra_window_long(HWND,INT,ULONG_PTR *,UINT,BOOL);
 static BOOL dialog_window_long(HWND,INT,ULONG_PTR *,UINT,BOOL);
@@ -1106,14 +1106,28 @@ BOOL WINAPI EnableMenuItem(HMENU m,UINT id,UINT flags) {
     return old;
 }
 
+static void set_class_icons(ATOM atom,HICON small,HICON large)
+{
+    UINT64 a=(UINT_PTR)small,b=(UINT_PTR)large;
+    unsigned fields[]={(unsigned)a,(unsigned)(a>>32),(unsigned)b,(unsigned)(b>>32)};
+    GuiRequest(NULL,GUI_CLASS_ICON,atom,fields);
+}
+#ifdef _WIN64
+static UINT system_cursor_id(HCURSOR);
+#endif
+static void set_class_cursor(ATOM atom,HCURSOR cursor)
+{
+#ifdef _WIN64
+    UINT shape=system_cursor_id(cursor);
+#else
+    UINT shape=IS_INTRESOURCE(cursor) ? (UINT_PTR)cursor : 0;
+#endif
+    GuiRequest(NULL,GUI_CLASS_CURSOR,atom,&shape);
+}
 static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON large,BOOL ansi)
 {
     ATOM atom=ansi ? RegisterDisplayClassAnsi(name,proc) : RegisterDisplayClass(name,proc);
-    if (atom && (small || large)) {
-        UINT64 a=(UINT_PTR)small,b=(UINT_PTR)large;
-        unsigned fields[]={(unsigned)a,(unsigned)(a>>32),(unsigned)b,(unsigned)(b>>32)};
-        GuiRequest(NULL,GUI_CLASS_ICON,atom,fields);
-    }
+    if (atom && (small || large)) set_class_icons(atom,small,large);
     return atom;
 }
 #include "user32-class-resources.h"
@@ -1121,7 +1135,8 @@ static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON la
 BOOL WINAPI UnregisterClassW(LPCWSTR name,HINSTANCE instance)
 {
     const struct guest_class_resources *res=find_class_resources(name);
-    if (!res || (instance && res->info.hInstance && res->info.hInstance!=instance)) {
+    HINSTANCE owner=res ? read_class_info(res).hInstance : NULL;
+    if (!res || (instance && owner && owner!=instance)) {
         SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
         return FALSE;
     }
@@ -1133,7 +1148,7 @@ BOOL WINAPI UnregisterClassW(LPCWSTR name,HINSTANCE instance)
     lock_class_resources();
     struct guest_class_resources **link=&class_resource_list;
     while (*link && *link!=res) link=&(*link)->next;
-    /* Existing readers retain the immutable descriptor across callbacks. */
+    /* Readers can retain class-owned names across callbacks. */
     if (*link) *link=(*link)->next;
     unlock_class_resources();
     return TRUE;
@@ -1158,7 +1173,10 @@ static ATOM register_class(const WNDCLASSEXW *wc,BOOL ansi)
         return 0;
     }
     const ATOM atom=register_window_class(wc->lpszClassName,wc->lpfnWndProc,wc->hIconSm,wc->hIcon,ansi);
-    if (atom) remember_class_resources(res,atom);
+    if (atom) {
+        remember_class_resources(res,atom);
+        if (wc->hCursor) set_class_cursor(atom,wc->hCursor);
+    }
     else HeapFree(GetProcessHeap(),0,res);
     return atom;
 }
@@ -1238,12 +1256,7 @@ ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
         SetLastError(ERROR_NOT_SUPPORTED);
         return 0;
     }
-    const ATOM atom=register_class_ex_w(wc);
-    if (atom && cursor) {
-        unsigned data[]={cursor};
-        GuiRequest(NULL,GUI_CLASS_CURSOR,atom,data);
-    }
-    return atom;
+    return register_class_ex_w(wc);
 }
 #else
 ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc) { return register_class_ex_w(wc); }
@@ -3682,7 +3695,8 @@ BOOL WINAPI SetClassScope(LPCWSTR name,HINSTANCE instance,DWORD scope)
 {
 #ifdef _WIN64
     const struct guest_class_resources *res=find_class_resources(name);
-    if (!res || (instance && res->info.hInstance && res->info.hInstance!=instance)) {
+    HINSTANCE owner=res ? read_class_info(res).hInstance : NULL;
+    if (!res || (instance && owner && owner!=instance)) {
         SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
         return FALSE;
     }

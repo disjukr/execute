@@ -427,3 +427,10 @@ GetGuiResources @388
 UpdateLayeredWindow @389
 UpdateLayeredWindowIndirect @390
 EnumThreadWindows @391
+GetClassLongPtrA @392
+GetClassLongW @393
+GetClassLongA @394
+SetClassLongPtrA @395
+SetClassLongPtrW @396
+SetClassLongA @397
+SetClassLongW @398

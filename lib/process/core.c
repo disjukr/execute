@@ -1879,7 +1879,7 @@ static uint64_t window_procedure_long(uint64_t hwnd,uint64_t candidate,unsigned 
     unsigned status=0;
     begin_mapping();
     if (!guest_can_access(scratch,sizeof(candidate),READ|WRITE)) status=0xc0000005;
-    else if (op==WINDOW_PROCEDURE_SWAP && (!candidate || candidate>=VA_LIMIT ||
+    else if (op!=WINDOW_PROCEDURE_GET && (!candidate || candidate>=VA_LIMIT ||
              !guest_can_access(candidate,1,EXEC))) status=0xc000000d;
     else {
         guest_write(scratch,&candidate,sizeof(candidate));
@@ -3454,6 +3454,9 @@ static int step(int allow_breakpoint_dispatch) {
             regs.gpr[0]=window_procedure_long(regs.gpr[1],regs.gpr[8],
                 action==WINDOW_LONG_SWAP_PROC_W ? WINDOW_PROCEDURE_SWAP : WINDOW_PROCEDURE_GET,
                 action==WINDOW_LONG_SEND_NOTIFY_PROC_W);
+        else if ((int32_t)regs.gpr[2]==-24 && (action==WINDOW_LONG_CLASS_PROC_W || action==WINDOW_LONG_CLASS_PROC_A))
+            regs.gpr[0]=window_procedure_long(regs.gpr[1],regs.gpr[8],
+                action==WINDOW_LONG_CLASS_PROC_W ? WINDOW_PROCEDURE_CLASS_W : WINDOW_PROCEDURE_CLASS_A,0);
         else regs.gpr[0]=window_style_long(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
     }
