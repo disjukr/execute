@@ -192,8 +192,29 @@ static void check_nt_write_watch(void)
         !VirtualFree(base,0,MEM_RELEASE)) ExitProcess(46);
 }
 
+static void check_lstrlen(void)
+{
+    BYTE *base=VirtualAlloc(NULL,8192,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+    DWORD old;
+    if (!base) ExitProcess(71);
+    for (unsigned i=0;i<4096;i++) base[i]='x';
+    SetLastError(0x5555);
+    /* The final UTF-16 character straddles two pages. */
+    if (lstrlenW((WCHAR *)(base+4093))!=2 || lstrlenA((char *)base)!=4096 ||
+        lstrlenW(L"가\U0001f600")!=3 || GetLastError()!=0x5555) ExitProcess(72);
+    if (!VirtualProtect(base+4096,4096,PAGE_NOACCESS,&old)) ExitProcess(73);
+    SetLastError(0);
+    if (lstrlenW((WCHAR *)(base+4093)) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(74);
+    SetLastError(0);
+    if (lstrlenA((char *)base) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(75);
+    base[4094]=base[4095]=0;
+    if (lstrlenW((WCHAR *)base)!=2047 || lstrlenA((char *)base)!=4094 ||
+        !VirtualFree(base,0,MEM_RELEASE)) ExitProcess(76);
+}
+
 void start(void)
 {
+    check_lstrlen();
     check_rtl_memory();
     check_nt_memory();
     check_write_watch();

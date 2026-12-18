@@ -862,8 +862,6 @@ S(GetWindowsDirectoryA) { return GetWindowsDirectoryA(P(0),a[1]); }
 S(GetSystemDirectoryA) { return GetSystemDirectoryA(P(0),a[1]); }
 S(lstrcpynW) { return ptr32(lstrcpynW(P(0),P(1),a[2])); }
 S(lstrcpynA) { return ptr32(lstrcpynA(P(0),P(1),a[2])); }
-S(lstrlenW) { return lstrlenW(P(0)); }
-S(lstrlenA) { return lstrlenA(P(0)); }
 S(GetEnvironmentStringsW) { return ptr32(GetEnvironmentStringsW()); }
 S(FreeEnvironmentStringsW) { return FreeEnvironmentStringsW(P(0)); }
 S(SetEnvironmentVariableA) { return SetEnvironmentVariableA(P(0),P(1)); }

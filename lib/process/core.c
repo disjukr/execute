@@ -2657,6 +2657,27 @@ static unsigned build_guest_hwnd_list(uint32_t first,unsigned count,uint64_t out
 enum { EXECUTE_SOFTWARE_STALE_ENTRY = -4096 };
 static void dispatch_guest_breakpoint(void);
 
+/* Wine KERNELBASE_lstrlenA/W catch page faults and report an invalid
+ * parameter. Check one guest page at a time, including unaligned UTF-16. */
+static unsigned guest_lstrlen(uintptr_t address, unsigned unit)
+{
+    unsigned length = 0;
+    for (;;) {
+        unsigned char data[256];
+        unsigned bytes = 4096 - (address & 4095);
+        if (bytes > sizeof(data)) bytes = sizeof(data);
+        bytes -= bytes % unit;
+        if (!bytes) bytes = unit;
+        if (!guest_can_access(address,bytes,READ)) { set_last_error(87); return 0; }
+        guest_read(data,address,bytes);
+        unsigned i = 0;
+        while (i < bytes && (data[i] || (unit == 2 && data[i+1]))) i += unit;
+        length += i / unit;
+        if (i < bytes) return length;
+        address += bytes;
+    }
+}
+
 /* Both guest ABIs call the same Wine functions. Keep this group limited to
  * operations without callbacks, structured arguments or stack switching. */
 static uint64_t wine_leaf(unsigned service, uint64_t a, uint64_t b, uint64_t c, uint64_t d)
@@ -2669,6 +2690,8 @@ static uint64_t wine_leaf(unsigned service, uint64_t a, uint64_t b, uint64_t c, 
     case BAD_READ_PTR: return b && !guest_can_access(a,b,READ);
     case BAD_WRITE_PTR: return b && !guest_can_access(a,b,READ|WRITE);
     case BAD_CODE_PTR: return !guest_can_access(a,1,READ);
+    case LSTRLEN_A: return guest_lstrlen(a,1);
+    case LSTRLEN_W: return guest_lstrlen(a,2);
     case GET_HEAP: return process_heap_handle();
     case HEAP_ALLOC: return heap_alloc(a,b,c);
     case HEAP_REALLOC: return heap_realloc(a,b,c,d);
@@ -3615,30 +3638,6 @@ static int step(int allow_breakpoint_dispatch) {
         unsigned size=stack_argument(48);
         regs.gpr[0]=size>65536 ? 223 : size && !guest_can_access(data,size,READ) ? 87 :
             registry_write(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],data,size);
-        break;
-    }
-    case LSTRLEN_A:
-    case LSTRLEN_W: {
-        /* Wine KERNELBASE_lstrlenA/W catch page faults and report an invalid
-         * parameter. Check one guest page at a time, including unaligned UTF-16. */
-        unsigned unit = service == LSTRLEN_W ? 2 : 1;
-        uintptr_t address = regs.gpr[1];
-        unsigned length = 0;
-        regs.gpr[0] = 0;
-        for (;;) {
-            unsigned char data[256];
-            unsigned bytes = 4096 - (address & 4095);
-            if (bytes > sizeof(data)) bytes = sizeof(data);
-            bytes -= bytes % unit;
-            if (!bytes) bytes = unit;
-            if (!guest_can_access(address,bytes,READ)) { set_last_error(87); break; }
-            guest_read(data,address,bytes);
-            unsigned i = 0;
-            while (i < bytes && (data[i] || (unit == 2 && data[i+1]))) i += unit;
-            length += i / unit;
-            if (i < bytes) { regs.gpr[0] = length; break; }
-            address += bytes;
-        }
         break;
     }
     case GET_ENVIRONMENT_VARIABLE_W:
