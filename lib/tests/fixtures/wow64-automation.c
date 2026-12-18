@@ -1,6 +1,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <oleauto.h>
+#include "oleaut-decimal.h"
 
 #define LOAD(fn) \
     __typeof__(&fn) p##fn = (__typeof__(&fn))GetProcAddress(ole, #fn); \
@@ -10,6 +11,7 @@ void start(void)
 {
     HMODULE ole = LoadLibraryW(L"oleaut32.dll");
     if (!ole) ExitProcess(1);
+    check_automation_decimal(ole);
     LOAD(SysAllocStringLen);
     LOAD(SysFreeString);
     LOAD(SysStringByteLen);

@@ -1,5 +1,6 @@
 #include <oleauto.h>
 #include <rpcndr.h>
+#include "oleaut-decimal.h"
 
 /* NDR32 and NDR64 layouts observed with AMD64 Windows OleAut32,
  * starting one byte into an aligned buffer. The wire size counts WCHARs,
@@ -56,6 +57,7 @@ static void check_oleaut32(void)
 {
     HMODULE oleaut = LoadLibraryW(L"oleaut32.dll");
     if (!oleaut) ExitProcess(70);
+    check_automation_decimal(oleaut);
     check_bstr_rpc(oleaut);
     BSTR (WINAPI *alloc)(LPCOLESTR) = (void *)required(oleaut, MAKEINTRESOURCEA(2));
     void (WINAPI *init)(VARIANTARG *) = (void *)required(oleaut, MAKEINTRESOURCEA(8));
