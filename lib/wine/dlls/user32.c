@@ -415,6 +415,7 @@ BOOL WINAPI GetGUIThreadInfo(DWORD tid,GUITHREADINFO *info)
 {
     return QueryGuiThreadInfo(tid,info);
 }
+#endif
 
 static BOOL caret_request(HWND hwnd,unsigned op,int x,int y,POINT *position)
 {
@@ -453,6 +454,7 @@ BOOL WINAPI GetCaretPos(POINT *position)
     return FALSE;
 }
 
+#ifdef _WIN64
 ULONG_PTR WindowGeometry(HWND hwnd,unsigned op,const void *params,unsigned dpi);
 struct map_window_points_args { HWND target; POINT *points; UINT count,dpi; };
 BOOL WINAPI GetWindowRect(HWND hwnd,RECT *rect)

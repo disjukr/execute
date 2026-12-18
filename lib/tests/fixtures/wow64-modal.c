@@ -548,6 +548,16 @@ static void check_position(HMODULE self)
         menu_count(menu)!=7 || !item_id || item_id(menu,6)!=SC_CLOSE ||
         !remove_item(menu,SC_CLOSE,MF_BYCOMMAND) || menu_count(menu)!=6 ||
         system_menu(h,TRUE) || menu_count(system_menu(h,FALSE))!=7) ExitProcess(180);
+    BOOL (WINAPI *make_caret)(HWND,HBITMAP,int,int)=(void *)GetProcAddress(user,"CreateCaret");
+    BOOL (WINAPI *show_caret)(HWND)=(void *)GetProcAddress(user,"ShowCaret");
+    BOOL (WINAPI *hide_caret)(HWND)=(void *)GetProcAddress(user,"HideCaret");
+    BOOL (WINAPI *move_caret)(int,int)=(void *)GetProcAddress(user,"SetCaretPos");
+    BOOL (WINAPI *read_caret)(POINT *)=(void *)GetProcAddress(user,"GetCaretPos");
+    BOOL (WINAPI *drop_caret)(void)=(void *)GetProcAddress(user,"DestroyCaret");
+    POINT caret;
+    if (!make_caret || !show_caret || !hide_caret || !move_caret || !read_caret || !drop_caret ||
+        !make_caret(h,NULL,1,17) || !move_caret(10,11) || !show_caret(h) || !read_caret(&caret) ||
+        caret.x!=10 || caret.y!=11 || !hide_caret(h) || !drop_caret()) ExitProcess(193);
     HWND (WINAPI *hit)(POINT)=(void *)GetProcAddress(user,"WindowFromPoint");
     HWND (WINAPI *physical)(POINT)=(void *)GetProcAddress(user,"WindowFromPhysicalPoint");
     POINT point={2,2};
