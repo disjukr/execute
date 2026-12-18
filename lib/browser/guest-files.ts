@@ -645,8 +645,13 @@ export function guestFiles(fs: ExecuteFileSystem) {
           if (conflicts(state,file,BigInt(start),BigInt(start)+BigInt(q.count))) return {status:33};
           const ahead = q.readAhead;
           const size = contentSize(file.snapshot) ?? file.window?.size;
-          const unlocked = (ahead || file.window) && !state.waiters?.length &&
-            ![...state.handles].some(owner => owner.locks?.length);
+          // Compound files can coordinate readers with locks beyond EOF.
+          // A window only contains actual bytes. A lock held by this handle,
+          // a shared lock or a lock outside that range cannot deny those reads.
+          // New locks reclaim the cursor, and no cursor is lent while a waiter
+          // could acquire a conflicting range when another handle closes.
+          const readable = (ahead || file.window) && size !== undefined && !state.waiters?.length &&
+            !conflicts(state,file,0n,BigInt(size));
           const streaming = stream?.file === file && file.lastEnd === start &&
             start >= stream.start && start < stream.end ? stream : undefined;
           const grant = !streaming && ahead && size !== undefined && !file.asynchronous && q.offset === undefined &&
@@ -655,8 +660,8 @@ export function guestFiles(fs: ExecuteFileSystem) {
             ahead.bytes instanceof Uint8Array && ahead.bytes.buffer instanceof SharedArrayBuffer &&
             ahead.bytes.length >= READ_WINDOW && ahead.bytes.length <= MAX_READ_WINDOW &&
             !(ahead.bytes.length & (ahead.bytes.length - 1)) &&
-            q.count > 0 && q.count <= 4096 && start < size && unlocked;
-          const sequential = file.window && unlocked && !grant && !file.asynchronous &&
+            q.count > 0 && q.count <= 4096 && start < size && readable;
+          const sequential = file.window && readable && !grant && !file.asynchronous &&
             q.offset === undefined && q.count > 0 && q.count <= STREAM_BLOCK && start < file.window.size;
           if (stream?.file === file && (!sequential || !streaming)) stream = undefined;
           let prefetched: Uint8Array | undefined;
@@ -669,7 +674,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             chunk = prefetched;
           } else if (file.window && (!q.count || start >= file.window.size)) {
             chunk = new Uint8Array();
-          } else if (grant || (file.window && unlocked && q.count <= READ_WINDOW / 2)) {
+          } else if (grant || (file.window && readable && q.count <= READ_WINDOW / 2)) {
             // Keep at most one window per immutable file. A single tail window
             // also covers backward seeks through an archive's directory.
             const cached = file.window;
