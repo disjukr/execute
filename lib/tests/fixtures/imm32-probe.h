@@ -13,19 +13,37 @@ static void check_imm_context(HWND parent,HWND child)
     IMM_PROC(ImmAssociateContextEx,44);
     IMM_PROC(ImmCreateContext,47);
     IMM_PROC(ImmDestroyContext,50);
+    IMM_PROC(ImmGetCandidateWindow,69);
+    IMM_PROC(ImmGetCompositionFontA,70);
+    IMM_PROC(ImmGetCompositionFontW,71);
     IMM_PROC(ImmGetCompositionStringA,72);
     IMM_PROC(ImmGetCompositionStringW,73);
+    IMM_PROC(ImmGetCompositionWindow,74);
     IMM_PROC(ImmGetContext,75);
     IMM_PROC(ImmGetConversionStatus,78);
+    IMM_PROC(ImmGetDefaultIMEWnd,79);
+    IMM_PROC(ImmGetDescriptionA,80);
+    IMM_PROC(ImmGetDescriptionW,81);
     IMM_PROC(ImmGetIMCCLockCount,85);
     IMM_PROC(ImmGetIMCLockCount,87);
+    IMM_PROC(ImmGetIMEFileNameA,88);
+    IMM_PROC(ImmGetIMEFileNameW,89);
     IMM_PROC(ImmGetOpenStatus,93);
+    IMM_PROC(ImmGetProperty,94);
+    IMM_PROC(ImmGetVirtualKey,98);
+    IMM_PROC(ImmIsIME,101);
+    IMM_PROC(ImmIsUIMessageA,102);
+    IMM_PROC(ImmIsUIMessageW,103);
     IMM_PROC(ImmLockIMC,107);
     IMM_PROC(ImmLockIMCC,108);
     IMM_PROC(ImmNotifyIME,110);
     IMM_PROC(ImmReleaseContext,115);
+    IMM_PROC(ImmSetCandidateWindow,119);
+    IMM_PROC(ImmSetCompositionFontA,120);
+    IMM_PROC(ImmSetCompositionFontW,121);
     IMM_PROC(ImmSetCompositionStringA,122);
     IMM_PROC(ImmSetCompositionStringW,123);
+    IMM_PROC(ImmSetCompositionWindow,124);
     IMM_PROC(ImmSetConversionStatus,125);
     IMM_PROC(ImmSetOpenStatus,127);
     IMM_PROC(ImmUnlockIMC,133);
@@ -39,6 +57,30 @@ static void check_imm_context(HWND parent,HWND child)
         !pImmAssociateContextEx(parent,custom,IACE_IGNORENOCONTEXT) || pImmGetContext(parent) ||
         pImmAssociateContextEx(parent,custom,0x4000) || pImmAssociateContext(parent,custom) ||
         pImmGetContext(parent)!=custom || pImmGetContext(child)!=original) ExitProcess(46201);
+    HKL korean=(HKL)(UINT_PTR)0x04120412,english=(HKL)(UINT_PTR)0x04090409;
+    if (!pImmIsIME(korean) || pImmIsIME(english) || pImmIsIME(NULL) ||
+        pImmGetProperty(english,IGP_PROPERTY) || !(pImmGetProperty(korean,IGP_PROPERTY)&IME_PROP_UNICODE) ||
+        !(pImmGetProperty(korean,IGP_SETCOMPSTR)&SCS_CAP_COMPSTR) ||
+        pImmGetProperty(korean,IGP_GETIMEVERSION)!=IMEVER_0400 ||
+        !pImmIsUIMessageW(NULL,WM_IME_COMPOSITION,0,0) || pImmIsUIMessageA(NULL,WM_KEYDOWN,0,0) ||
+        pImmGetVirtualKey(parent)!=VK_PROCESSKEY) ExitProcess(46212);
+    COMPOSITIONFORM pos={.dwStyle=CFS_POINT,.ptCurrentPos={21,37}},got;
+    CANDIDATEFORM candidate={.dwIndex=2,.dwStyle=CFS_CANDIDATEPOS,.ptCurrentPos={11,15}},other;
+    if (pImmGetCompositionWindow(custom,&got) || !pImmSetCompositionWindow(custom,&pos) ||
+        !pImmGetCompositionWindow(custom,&got) || got.dwStyle!=CFS_POINT || got.ptCurrentPos.y!=37 ||
+        pImmGetCompositionWindow(original,&got) || pImmGetCandidateWindow(custom,2,&other) ||
+        !pImmSetCandidateWindow(custom,&candidate) || !pImmGetCandidateWindow(custom,2,&other) ||
+        other.dwIndex!=2 || other.ptCurrentPos.x!=11 || pImmGetCandidateWindow(custom,4,&other))
+        ExitProcess(46213);
+    LOGFONTA fa={.lfHeight=-22,.lfFaceName="Test"};
+    LOGFONTW fw;
+    if (pImmGetCompositionFontW(custom,&fw) || !pImmSetCompositionFontA(custom,&fa) ||
+        !pImmGetCompositionFontW(custom,&fw) || fw.lfHeight!=-22 || fw.lfFaceName[3]!=L't') ExitProcess(46214);
+    fw.lfHeight=-20;
+    if (!pImmSetCompositionFontW(custom,&fw) || !pImmGetCompositionFontA(custom,&fa) ||
+        fa.lfHeight!=-20 || fa.lfFaceName[3]!='t' || pImmGetIMCLockCount(custom)) ExitProcess(46215);
+    HWND ime=pImmGetDefaultIMEWnd(parent);
+    if (!ime || !IsWindow(ime) || pImmGetDefaultIMEWnd(child)!=ime) ExitProcess(46216);
     DWORD conversion=0,sentence=0;
     if (!pImmSetOpenStatus(custom,TRUE) || !pImmGetOpenStatus(custom) ||
         pImmGetOpenStatus(original) || !pImmSetConversionStatus(custom,IME_CMODE_NATIVE,IME_SMODE_SINGLECONVERT) ||

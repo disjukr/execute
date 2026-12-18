@@ -384,6 +384,7 @@ enum guest_tsf_input {
     GUEST_TSF_UNBIND = 1,
     GUEST_TSF_TAKE = 2,
     GUEST_TSF_PENDING = 3,
+    GUEST_TSF_SET_RECT = 4,
     GUEST_TSF_MESSAGE = 33522,
     GUEST_TSF_LIMIT = 32768
 };

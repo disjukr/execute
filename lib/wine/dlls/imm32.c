@@ -2,8 +2,12 @@
 #include <windows.h>
 #include <imm.h>
 #include <immdev.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../../process/process-services.h"
+
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 
 /* TEB.Win32ClientInfo[0] is shared with the guest text services.
  * Keep the thread-manager bit separate from the legacy input context. */
@@ -45,11 +49,13 @@ struct imc {
     struct imc *next;
     HIMC handle;
     DWORD dwLock;
+    UINT vkey;
     INPUTCONTEXT IMC;
 };
 struct input_thread {
     struct imc *contexts;
     HIMC default_context;
+    HWND ime_window;
     BOOL disabled;
 };
 static DWORD input_slot=TLS_OUT_OF_INDEXES;
@@ -152,6 +158,8 @@ HIMC WINAPI ImmCreateContext(void)
     if (!thread) return NULL;
     struct imc *data=calloc(1,sizeof(*data));
     if (!data) return NULL;
+    data->vkey=VK_PROCESSKEY;
+    for (unsigned i=0;i<4;i++) data->IMC.cfCandForm[i].dwIndex=~0u;
     do data->handle=(HIMC)(ULONG_PTR)(DWORD)InterlockedIncrement(&next_context);
     while (!data->handle || get_imc_data(data->handle));
     data->next=thread->contexts;
@@ -363,3 +371,4 @@ HRESULT WINAPI CtfImmLastEnabledWndDestroy(HWND hwnd)
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
 #include "wine-imm32.inc"
+#include "imm32-ui.h"
