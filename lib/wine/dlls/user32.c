@@ -3143,9 +3143,9 @@ BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
 #undef TRACE_
 LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
-#ifdef _WIN64
     /* Wine user32/defwnd.c: deliver an unconsumed IME result to Unicode controls. */
     if (msg==WM_IME_CHAR) { PostMessageW(hwnd,WM_CHAR,w,l); return 0; }
+#ifdef _WIN64
     if (msg>=WM_POINTERUPDATE && msg<=WM_POINTERHWHEEL) {
         WNDPROC handler=(WNDPROC)InterlockedCompareExchangePointer(&natural_input_handler,NULL,NULL);
         if (handler) return handler(hwnd,msg,w,l);
@@ -3423,7 +3423,7 @@ BOOL WINAPI EndPaint(HWND hwnd,const PAINTSTRUCT *ps)
 }
 void WINAPI PostQuitMessage(int code) { GuiRequest(NULL,GUI_POST_QUIT,code,NULL); }
 
-#if defined(_WIN64) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
+#ifndef EXECUTE_USER32_EDIT_FIXTURE
 BOOL WINAPI TranslateMessage(const MSG *message)
 {
     if (!message || message->message<WM_KEYFIRST || message->message>WM_KEYLAST ||
