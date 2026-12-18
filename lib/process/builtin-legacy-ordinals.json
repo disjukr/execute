@@ -873,7 +873,9 @@
     ["GetProcessDEPPolicy","kernelbase.GetProcessDEPPolicy"],
     ["GetSystemWow64DirectoryW","kernelbase.GetSystemWow64DirectoryW"],
     ["GetSystemWow64DirectoryA","kernelbase.GetSystemWow64DirectoryA"],
-    ["SetProcessDEPPolicy","kernelbase.SetProcessDEPPolicy"]
+    ["SetProcessDEPPolicy","kernelbase.SetProcessDEPPolicy"],
+    ["GetDllDirectoryA","kernelbase.GetDllDirectoryA"],
+    ["GetDllDirectoryW","kernelbase.GetDllDirectoryW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

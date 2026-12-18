@@ -945,3 +945,5 @@ GetSystemWow64DirectoryW @1011
 GetSystemWow64DirectoryA @1012
 GetSystemWow64Directory2W @1013
 SetProcessDEPPolicy @1014
+GetDllDirectoryW @1015
+GetDllDirectoryA @1016

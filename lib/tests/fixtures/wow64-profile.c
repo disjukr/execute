@@ -128,8 +128,21 @@ static void check_directories(void)
     HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
     BOOL (WINAPI *set_w)(LPCWSTR)=(void *)GetProcAddress(kernel,"SetDllDirectoryW");
     BOOL (WINAPI *set_a)(LPCSTR)=(void *)GetProcAddress(kernel,"SetDllDirectoryA");
-    if (!set_w || !set_a || !set_w(L"C:\\Apps\\Lib") || !set_a("") || !set_w(NULL) ||
+    DWORD (WINAPI *get_w)(DWORD,LPWSTR)=(void *)GetProcAddress(kernel,"GetDllDirectoryW");
+    DWORD (WINAPI *get_a)(DWORD,LPSTR)=(void *)GetProcAddress(kernel,"GetDllDirectoryA");
+    char narrow[MAX_PATH];
+    if (!set_w || !set_a || !get_w || !get_a || !set_w(L"C:\\Apps\\Lib") ||
+        get_w(0,NULL)!=12 || get_a(0,NULL)!=12 ||
+        get_w(11,path)!=12 || path[0] || get_w(12,path)!=11 || lstrcmpiW(path,L"C:\\Apps\\Lib") ||
+        get_a(12,narrow)!=11 || narrow[0]!='C' || narrow[10]!='b' || narrow[11] ||
+        !set_a("") || get_w(MAX_PATH,path)!=0 || path[0] || !set_w(NULL) ||
         !GetCurrentDirectoryW(MAX_PATH,path) || lstrcmpiW(path,L"C:\\Apps")) ExitProcess(199);
+    static WCHAR name[300]=L"C:\\";
+    char long_path[300];
+    for (int i=3;i<290;i++) name[i]=i%20 ? L'a' : L'\\';
+    if (!set_w(name) || get_a(0,NULL)!=291 || get_a(291,long_path)!=290 ||
+        long_path[289]!='a' || long_path[290] || !set_w(L"C:\\자료") ||
+        get_w(MAX_PATH,path)!=5 || lstrcmpiW(path,L"C:\\자료") || !set_w(NULL)) ExitProcess(198);
     BOOL (WINAPI *volume_a)(LPCSTR,LPSTR,DWORD,DWORD *,DWORD *,DWORD *,LPSTR,DWORD)=
         (void *)GetProcAddress(kernel,"GetVolumeInformationA");
     DWORD serial,component,serial_a,component_a;

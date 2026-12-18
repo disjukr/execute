@@ -843,6 +843,8 @@ S(GetCurrentApplicationUserModelId) { return GetCurrentApplicationUserModelId(P(
 S(GetCurrentDirectoryW) { return GetCurrentDirectoryW(a[0],P(1)); }
 S(SetDllDirectoryA) { return SetDllDirectoryA(P(0)); }
 S(SetDllDirectoryW) { return SetDllDirectoryW(P(0)); }
+S(GetDllDirectoryA) { return GetDllDirectoryA(a[0],P(1)); }
+S(GetDllDirectoryW) { return GetDllDirectoryW(a[0],P(1)); }
 S(AddDllDirectory) { return ptr32(AddDllDirectory(P(0))); }
 S(RemoveDllDirectory) { return RemoveDllDirectory(P(0)); }
 S(SetDefaultDllDirectories) { return SetDefaultDllDirectories(a[0]); }

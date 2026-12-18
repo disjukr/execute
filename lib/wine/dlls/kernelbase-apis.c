@@ -201,6 +201,21 @@ BOOL WINAPI SetDllDirectoryW(const WCHAR *path)
     return !result;
 }
 
+/* The process server owns the directory used for DLL lookup, including
+ * changes from other guest threads. Query and copy the same value. */
+static NTSTATUS guest_get_dll_directory(UNICODE_STRING *dir)
+{
+    UINT capacity=dir->Buffer ? dir->MaximumLength/sizeof(WCHAR) : 0;
+    UINT need=GuiRequest(NULL,GUI_SET_DLL_DIRECTORY,capacity+1,(unsigned *)dir->Buffer);
+    if (!need || need>UNICODE_STRING_MAX_CHARS) return STATUS_INVALID_PARAMETER;
+    if (need>capacity) {
+        dir->Length=need*sizeof(WCHAR);
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    dir->Length=(need-1)*sizeof(WCHAR);
+    return STATUS_SUCCESS;
+}
+
 /* Wine's RtlCreateEnvironment owns the PEB lock and process heap. The Ex
  * variant can also clone an explicit block or convert an ANSI/OEM block. */
 NTSTATUS WINAPI execute_RtlCreateEnvironmentEx(const void *source,WCHAR **out,ULONG flags)
@@ -775,6 +790,7 @@ NTSTATUS WINAPI BaseFormatObjectAttributes(OBJECT_ATTRIBUTES *attributes,const S
 
 static int file_name_WtoA(const WCHAR *input, int length, char *output, int capacity)
 {
+    if (!output && length>0) return WideCharToMultiByte(CP_ACP,0,input,length,NULL,0,NULL,NULL);
     if (length==-1) {
         if (!output || capacity<=0)
             return WideCharToMultiByte(CP_ACP,0,input,-1,NULL,0,NULL,NULL);
