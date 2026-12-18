@@ -3138,6 +3138,10 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #endif
     if (is_caption_message(msg)) return default_caption(hwnd,msg,w,l,FALSE);
     if (msg==WM_NCCALCSIZE) return default_nc_calc_size(hwnd,(RECT *)l);
+    if (msg==WM_SETREDRAW) {
+        GuiRequest(hwnd,GUI_SET_REDRAW,!!w,NULL);
+        return 0;
+    }
     if (msg==WM_PAINT) {
         PAINTSTRUCT paint;
         if (BeginPaint(hwnd,&paint)) EndPaint(hwnd,&paint);

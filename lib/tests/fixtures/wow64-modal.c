@@ -869,6 +869,10 @@ static void check_window_tree(HINSTANCE self)
     if (ShowWindow(nested,SW_SHOWNOACTIVATE) || IsWindowVisible(nested) ||
         !ShowWindow(nested,SW_HIDE) || (GetWindowLongW(nested,GWL_STYLE)&WS_VISIBLE))
         ExitProcess(490);
+    SendMessageW(nested,WM_SETREDRAW,TRUE,0);
+    if (!(GetWindowLongW(nested,GWL_STYLE)&WS_VISIBLE) || IsWindowVisible(nested)) ExitProcess(491);
+    SendMessageW(nested,WM_SETREDRAW,FALSE,0);
+    if (GetWindowLongW(nested,GWL_STYLE)&WS_VISIBLE) ExitProcess(492);
     POINT origin={0,0};
     if (!ClientToScreen(tree_parent,&origin) || !GetWindowRect(nested,&bounds) ||
         bounds.left!=origin.x+8 || bounds.top!=origin.y+12 ||
@@ -953,6 +957,11 @@ void start(void)
     if (IsWindowVisible(child)) ExitProcess(480);
     ShowWindow(child,SW_SHOWNOACTIVATE);
     if (!IsWindowVisible(child)) ExitProcess(481);
+    if (!InvalidateRect(child,NULL,FALSE) || !GetUpdateRect(child,NULL,FALSE)) ExitProcess(495);
+    SendMessageW(child,WM_SETREDRAW,FALSE,0);
+    if (IsWindowVisible(child) || GetUpdateRect(child,NULL,FALSE)) ExitProcess(496);
+    SendMessageW(child,WM_SETREDRAW,TRUE,0);
+    if (!IsWindowVisible(child) || GetUpdateRect(child,NULL,FALSE)) ExitProcess(497);
     INT_PTR code=DialogBoxParamW(self,MAKEINTRESOURCEW(123),NULL,handle,0);
     if (!DestroyWindow(child)) ExitProcess(482);
     ExitProcess((DWORD)code);

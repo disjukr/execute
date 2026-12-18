@@ -2112,6 +2112,18 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         w->window_rect.bottom=w->window_rect.top+(int)height+w->frame_top+w->frame_bottom;
         return 1;
     }
+    case GUI_SET_REDRAW:
+        /* DefWindowProc consumes pending paints before clearing WS_VISIBLE.
+         * The last pixels stay on screen until the application redraws. */
+        if (!arg) {
+            validate_whole_window(w);
+            validate_children(w);
+        }
+        SHARED_WRITE_BEGIN(w->shared,window_shm_t) {
+            if (arg) shared->info.style.ws|=WS_VISIBLE;
+            else shared->info.style.ws&=~WS_VISIBLE;
+        } SHARED_WRITE_END;
+        return 1;
     case GUI_SHOW: {
         const bool changed=!(w->shared->info.style.ws&WS_VISIBLE);
         result[0]=changed && w->initial_size_pending;
