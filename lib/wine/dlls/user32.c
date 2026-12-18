@@ -12,6 +12,20 @@
 #include "menu-port.h"
 #include "power-notifications.h"
 
+#ifndef _WIN64
+#include "udivmoddi4.c"
+#include "udivdi3.c"
+#endif
+static void format_copy(void *to,const void *from,SIZE_T size)
+{
+    BYTE *out=to;
+    const BYTE *in=from;
+    for (SIZE_T i=0;i<size;++i) out[i]=in[i];
+}
+#define memcpy format_copy
+#include "wine-user32-printf.inc"
+#undef memcpy
+
 static HPOWERNOTIFY register_power(HANDLE recipient,const GUID *setting,DWORD flags)
 {
     HPOWERNOTIFY handle;

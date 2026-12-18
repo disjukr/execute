@@ -10,6 +10,10 @@ GetForegroundWindow @47
 GetSystemMetrics @58
 GetWindowBand @61
 CharNextW @6
+wsprintfA
+wsprintfW
+wvsprintfA
+wvsprintfW
 IsWindowInDestroy @83
 GetMessageW @53
 DispatchMessageW @23
