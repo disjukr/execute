@@ -33,6 +33,7 @@ typedef struct {
 
 typedef struct {
     ITfThreadMgrEx ITfThreadMgrEx_iface;
+    ITfCompartmentMgr *compartments;
     ITfSource ITfSource_iface;
     LONG refCount;
     DWORD activationCount,flags;
@@ -69,6 +70,7 @@ static DWORD generate_Cookie(DWORD magic,Sink *sink)
 static void ThreadMgr_Destructor(ThreadMgr *manager);
 #include "wine-msctf.inc"
 #include "msctf-enum.h"
+#include "msctf-compartments.h"
 #include "msctf-context.h"
 #include "msctf-document.h"
 #include "msctf-input.h"
@@ -92,6 +94,7 @@ static HRESULT WINAPI ThreadMgr_QueryInterface(ITfThreadMgrEx *iface,REFIID iid,
     if (IsEqualIID(iid,&IID_IUnknown) || IsEqualIID(iid,&IID_ITfThreadMgr) || IsEqualIID(iid,&IID_ITfThreadMgrEx))
         *out=iface;
     else if (IsEqualIID(iid,&IID_ITfSource)) *out=&manager->ITfSource_iface;
+    else if (IsEqualIID(iid,&IID_ITfCompartmentMgr)) *out=manager->compartments;
     else return E_NOINTERFACE;
     ThreadMgr_AddRef(iface);
     return S_OK;
@@ -158,12 +161,6 @@ static HRESULT WINAPI enum_providers(ITfThreadMgrEx *iface,IEnumTfFunctionProvid
     *out=NULL;
     return E_NOTIMPL;
 }
-static HRESULT WINAPI get_compartment(ITfThreadMgrEx *iface,ITfCompartmentMgr **out)
-{
-    if (!out) return E_INVALIDARG;
-    *out=NULL;
-    return E_NOTIMPL;
-}
 
 static ITfThreadMgrExVtbl manager_methods={
     ThreadMgr_QueryInterface, ThreadMgr_AddRef, ThreadMgr_Release, ThreadMgr_Activate,
@@ -212,6 +209,7 @@ static void ThreadMgr_Destructor(ThreadMgr *manager)
     free_sinks(&manager->UIElementSink);
     free_sinks(&manager->InputProcessorProfileActivationSink);
     if (manager->focus) ITfDocumentMgr_Release(manager->focus);
+    CompartmentMgr_Destructor(manager->compartments);
     free(manager);
     InterlockedDecrement(&objects);
 }
@@ -237,7 +235,12 @@ static HRESULT ThreadMgr_Constructor(IUnknown *outer,IUnknown **out)
         list_init(&manager->KeyTraceEventSink);
         list_init(&manager->UIElementSink);
         list_init(&manager->InputProcessorProfileActivationSink);
-        if (!TlsSetValue(tlsIndex,manager)) { free(manager); return E_OUTOFMEMORY; }
+        if (FAILED(attach_compartments(&manager->ITfThreadMgrEx_iface,&manager->compartments)) ||
+            !TlsSetValue(tlsIndex,manager)) {
+            if (manager->compartments) CompartmentMgr_Destructor(manager->compartments);
+            free(manager);
+            return E_OUTOFMEMORY;
+        }
         InterlockedIncrement(&objects);
     }
     *out=(IUnknown *)&manager->ITfThreadMgrEx_iface;
@@ -316,6 +319,7 @@ BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,void *reserved)
     if (reason==DLL_PROCESS_ATTACH) return (tlsIndex=TlsAlloc())!=TLS_OUT_OF_INDEXES;
     if (reason==DLL_PROCESS_DETACH) {
         if (tlsIndex!=TLS_OUT_OF_INDEXES) TlsFree(tlsIndex);
+        if (global_compartments) ITfCompartmentMgr_Release(global_compartments);
         if (atoms) free(atoms);
     }
     return TRUE;

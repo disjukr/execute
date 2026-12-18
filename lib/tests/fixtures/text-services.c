@@ -98,6 +98,49 @@ static void check_properties(TfEditCookie cookie)
     ITfReadOnlyProperty_Release(props);
 }
 
+static void check_compartments(ITfThreadMgr *thread,ITfDocumentMgr *doc,ITfContext *ctx)
+{
+    ITfCompartmentMgr *mgr,*local,*global,*per_context;
+    ITfCompartment *value,*other;
+    IEnumGUID *ids,*clone;
+    IUnknown *identity;
+    GUID key;
+    VARIANT data={0};
+    ULONG fetched;
+    check(ITfDocumentMgr_QueryInterface(doc,&IID_ITfCompartmentMgr,(void **)&mgr)==S_OK);
+    check(ITfCompartmentMgr_QueryInterface(mgr,&IID_IUnknown,(void **)&identity)==S_OK &&
+          identity==(IUnknown *)doc);
+    IUnknown_Release(identity);
+    check(ITfThreadMgr_QueryInterface(thread,&IID_ITfCompartmentMgr,(void **)&local)==S_OK);
+    check(ITfThreadMgr_GetGlobalCompartment(thread,&global)==S_OK && local!=global);
+    check(ITfContext_QueryInterface(ctx,&IID_ITfCompartmentMgr,(void **)&per_context)==S_OK);
+    check(ITfCompartmentMgr_GetCompartment(mgr,&category_class,&value)==S_OK);
+    check(ITfCompartment_GetValue(value,&data)==S_FALSE && V_VT(&data)==VT_EMPTY);
+    V_VT(&data)=VT_I4;
+    V_I4(&data)=123;
+    check(ITfCompartment_SetValue(value,client,&data)==S_OK);
+    check(ITfCompartmentMgr_GetCompartment(mgr,&category_class,&other)==S_OK && other==value);
+    ITfCompartment_Release(other);
+    check(ITfCompartmentMgr_GetCompartment(per_context,&category_class,&other)==S_OK && other!=value);
+    check(ITfCompartment_GetValue(other,&data)==S_FALSE && V_VT(&data)==VT_EMPTY);
+    ITfCompartment_Release(other);
+    check(ITfCompartmentMgr_EnumCompartments(mgr,&ids)==S_OK);
+    check(ITfCompartmentMgr_ClearCompartment(mgr,client+1,&category_class)==E_UNEXPECTED);
+    check(ITfCompartmentMgr_ClearCompartment(mgr,client,&category_class)==S_OK);
+    check(ITfCompartment_GetValue(value,&data)==S_OK && V_VT(&data)==VT_I4 && V_I4(&data)==123);
+    check(ITfCompartment_SetValue(value,client,&data)==S_OK);
+    ITfCompartment_Release(value);
+    check(IEnumGUID_Clone(ids,&clone)==S_OK);
+    check(IEnumGUID_Skip(ids,2)==S_FALSE && IEnumGUID_Next(ids,1,&key,&fetched)==S_FALSE && !fetched);
+    check(IEnumGUID_Next(clone,1,&key,&fetched)==S_OK && fetched==1 && IsEqualGUID(&key,&category_class));
+    IEnumGUID_Release(clone);
+    IEnumGUID_Release(ids);
+    ITfCompartmentMgr_Release(per_context);
+    ITfCompartmentMgr_Release(global);
+    ITfCompartmentMgr_Release(local);
+    ITfCompartmentMgr_Release(mgr);
+}
+
 static void check_document(void)
 {
     static ITfEditSessionVtbl methods={session_query,session_add,session_release,edit};
@@ -116,6 +159,7 @@ static void check_document(void)
     check(ITfThreadMgr_Activate(thread,&client)==S_OK);
     check(ITfThreadMgr_CreateDocumentMgr(thread,&doc)==S_OK);
     check(ITfDocumentMgr_CreateContext(doc,client,0,NULL,&context,&cookie)==S_OK);
+    check_compartments(thread,doc,context);
     check(ITfDocumentMgr_Push(doc,context)==S_OK);
     check(ITfDocumentMgr_Push(doc,context)==E_INVALIDARG);
     check(ITfThreadMgr_SetFocus(thread,doc)==S_OK);

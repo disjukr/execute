@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 typedef struct {
     ITfDocumentMgr ITfDocumentMgr_iface;
+    ITfCompartmentMgr *compartments;
     ITfSource ITfSource_iface;
     LONG refCount;
     ThreadMgr *thread;  /* weak, cleared when the creating manager goes away */
@@ -50,6 +51,7 @@ static void DocumentMgr_Destructor(DocumentMgr *doc)
     if (doc->thread) list_remove(&doc->entry);
     while (doc->contextStack[0]) disconnect_top(doc);
     free_sinks(&doc->TransitoryExtensionSink);
+    CompartmentMgr_Destructor(doc->compartments);
     free(doc);
     InterlockedDecrement(&objects);
 }
@@ -60,6 +62,7 @@ static HRESULT WINAPI document_query(ITfDocumentMgr *iface,REFIID iid,void **out
     *out=NULL;
     if (IsEqualIID(iid,&IID_IUnknown) || IsEqualIID(iid,&IID_ITfDocumentMgr)) *out=iface;
     else if (IsEqualIID(iid,&IID_ITfSource)) *out=&impl_from_ITfDocumentMgr(iface)->ITfSource_iface;
+    else if (IsEqualIID(iid,&IID_ITfCompartmentMgr)) *out=impl_from_ITfDocumentMgr(iface)->compartments;
     else return E_NOINTERFACE;
     ITfDocumentMgr_AddRef(iface);
     return S_OK;
@@ -130,6 +133,10 @@ static HRESULT WINAPI create_document(ITfThreadMgrEx *iface,ITfDocumentMgr **out
     if (!doc) return E_OUTOFMEMORY;
     doc->ITfDocumentMgr_iface.lpVtbl=&methods;
     doc->ITfSource_iface.lpVtbl=&source;
+    if (FAILED(attach_compartments(&doc->ITfDocumentMgr_iface,&doc->compartments))) {
+        free(doc);
+        return E_OUTOFMEMORY;
+    }
     doc->thread=impl_from_ITfThreadMgrEx(iface);
     doc->refCount=1;
     doc->id=new_cookie();

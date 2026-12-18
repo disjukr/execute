@@ -19,6 +19,7 @@ struct Owner {
 
 typedef struct {
     ITfContext ITfContext_iface;
+    ITfCompartmentMgr *compartments;
     ITfSource source;
     ITfContextView view;
     ITfContextOwnerCompositionServices compositions;
@@ -68,6 +69,7 @@ static HRESULT WINAPI context_query(ITfContext *iface,REFIID iid,void **out)
     *out=NULL;
     if (IsEqualIID(iid,&IID_IUnknown) || IsEqualIID(iid,&IID_ITfContext)) *out=iface;
     else if (IsEqualIID(iid,&IID_ITfSource)) *out=&ctx->source;
+    else if (IsEqualIID(iid,&IID_ITfCompartmentMgr)) *out=ctx->compartments;
     else if (IsEqualIID(iid,&IID_ITfContextOwnerCompositionServices) || IsEqualIID(iid,&IID_ITfContextComposition))
         *out=&ctx->compositions;
     else return E_NOINTERFACE;
@@ -400,6 +402,7 @@ static void Context_Destructor(Context *ctx)
     free_sinks(&ctx->edit_sinks);
     if (ctx->composition_sink) ITfContextOwnerCompositionSink_Release(ctx->composition_sink);
     if (ctx->text) free(ctx->text);
+    CompartmentMgr_Destructor(ctx->compartments);
     free(ctx);
     InterlockedDecrement(&objects);
 }
@@ -419,7 +422,8 @@ static HRESULT new_context(DWORD document,TfClientId client,IUnknown *store,ITfC
     if (store && FAILED(IUnknown_QueryInterface(store,&IID_ITfContextOwnerCompositionSink,(void **)&sink)))
         return E_NOTIMPL; /* A full application-owned ITextStoreACP needs a different lock protocol. */
     Context *ctx=calloc(1,sizeof(*ctx));
-    if (!ctx) {
+    if (!ctx || FAILED(attach_compartments(&ctx->ITfContext_iface,&ctx->compartments))) {
+        if (ctx) free(ctx);
         if (sink) ITfContextOwnerCompositionSink_Release(sink);
         return E_OUTOFMEMORY;
     }
