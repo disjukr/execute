@@ -107,9 +107,45 @@ static void check_rtl_memory(void)
     if (words(values,12,0x1000001)!=8 || values[2]!=99) ExitProcess(180);
 }
 
+static void check_nt_memory(void)
+{
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *allocate)(HANDLE,void **,ULONG_PTR,SIZE_T *,ULONG,ULONG)=(void *)GetProcAddress(nt,"NtAllocateVirtualMemory");
+    LONG (WINAPI *protect)(HANDLE,void **,SIZE_T *,ULONG,ULONG *)=(void *)GetProcAddress(nt,"ZwProtectVirtualMemory");
+    LONG (WINAPI *release)(HANDLE,void **,SIZE_T *,ULONG)=(void *)GetProcAddress(nt,"NtFreeVirtualMemory");
+    LONG (WINAPI *unmap)(HANDLE,void *)=(void *)GetProcAddress(nt,"ZwUnmapViewOfSection");
+    if (!allocate || !protect || !release || !unmap) ExitProcess(27);
+    HANDLE self=GetCurrentProcess();
+    struct { void *addr; DWORD guard1; SIZE_T size; DWORD guard2; } region={NULL,17,4097,29};
+    if (allocate(self,&region.addr,0,&region.size,MEM_COMMIT,PAGE_READWRITE) ||
+        !region.addr || (ULONG_PTR)region.addr>=0x80000000u || region.size!=8192) ExitProcess(28);
+    BYTE *base=region.addr;
+    ULONG old=0;
+    region.addr=base+4099;
+    region.size=1;
+    if (protect(self,&region.addr,&region.size,PAGE_READONLY,&old) ||
+        region.addr!=base+4096 || region.size!=4096 || old!=PAGE_READWRITE ||
+        !IsBadWritePtr(base+4096,1) || IsBadWritePtr(base,1)) ExitProcess(29);
+    if (release(self,&region.addr,&region.size,MEM_DECOMMIT) ||
+        region.addr!=base+4096 || region.size!=4096 || !IsBadReadPtr(base+4096,1)) ExitProcess(30);
+    region.addr=base;
+    region.size=0;
+    if (release(self,&region.addr,&region.size,MEM_RELEASE) || region.guard1!=17 || region.guard2!=29)
+        ExitProcess(31);
+    region.addr=(void *)0x7ffff000;
+    region.size=8192;
+    if (allocate(self,&region.addr,0,&region.size,MEM_RESERVE,PAGE_READWRITE)!=(LONG)0xc0000018 ||
+        region.addr!=(void *)0x7ffff000 || region.size!=8192) ExitProcess(32);
+    HANDLE section=CreateFileMappingW(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,8192,NULL);
+    base=MapViewOfFile(section,FILE_MAP_READ,0,0,0);
+    if (!base || !CloseHandle(section) || unmap(self,base+4099) ||
+        unmap(self,base)!=(LONG)0xc0000019) ExitProcess(33);
+}
+
 void start(void)
 {
     check_rtl_memory();
+    check_nt_memory();
     check_code_change();
     /* Repeatedly cross between the scalar gate and the regular WoW64
      * dispatcher. A wrong stdcall cleanup or a truncated DWORD is visible

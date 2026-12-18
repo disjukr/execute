@@ -13,6 +13,9 @@
 
 __declspec(dllimport) void *WINAPI RtlGetCurrentPeb(void);
 __declspec(dllimport) NTSTATUS WINAPI NtAllocateVirtualMemory(HANDLE,void **,ULONG_PTR,SIZE_T *,ULONG,ULONG);
+__declspec(dllimport) NTSTATUS WINAPI NtFreeVirtualMemory(HANDLE,void **,SIZE_T *,ULONG);
+__declspec(dllimport) NTSTATUS WINAPI NtProtectVirtualMemory(HANDLE,void **,SIZE_T *,ULONG,ULONG *);
+__declspec(dllimport) NTSTATUS WINAPI NtUnmapViewOfSection(HANDLE,void *);
 #include "module-requests.h"
 void InitWowTeb(void *,const void *);
 DWORD Wow64Module(DWORD,DWORD,DWORD,DWORD);
@@ -83,6 +86,29 @@ S(HeapDestroy) { return HeapDestroy(H(0)); }
  * allocator. Preserve explicit addresses when committing reserved pages. */
 static ULONG_PTR user_limit;
 #include "system-information.h"
+#ifndef STATUS_CONFLICTING_ADDRESSES
+#define STATUS_CONFLICTING_ADDRESSES ((NTSTATUS)0xc0000018)
+#endif
+#define highest_user_address user_limit
+#define default_zero_bits user_limit
+#include "wine-virtual32.inc"
+#undef highest_user_address
+#undef default_zero_bits
+S(NtAllocateVirtualMemory) {
+    if (!a[1] || !a[3]) return STATUS_ACCESS_VIOLATION;
+    return wow64_NtAllocateVirtualMemory(a);
+}
+S(NtFreeVirtualMemory) {
+    if (!a[1] || !a[2]) return STATUS_ACCESS_VIOLATION;
+    return wow64_NtFreeVirtualMemory(a);
+}
+S(NtProtectVirtualMemory) {
+    if (!a[1] || !a[2] || !a[4]) return STATUS_ACCESS_VIOLATION;
+    return wow64_NtProtectVirtualMemory(a);
+}
+S(NtUnmapViewOfSection) {
+    return NtUnmapViewOfSection(LongToHandle((LONG)a[0]),P(1));
+}
 static DWORD virtual_alloc32(HANDLE process,UINT *a)
 {
     void *base=P(0);
