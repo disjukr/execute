@@ -3395,11 +3395,23 @@ BOOL WINAPI ExecuteEnterOwnerModalFixture(HWND popup)
 }
 #endif
 
+typedef void (WINAPI *window_cleanup_fn)(HWND);
+static window_cleanup_fn window_scale_cleanup;
+
+void WINAPI ExecuteSetWindowScaleCleanup(window_cleanup_fn cleanup)
+{
+    __atomic_store_n(&window_scale_cleanup,cleanup,__ATOMIC_RELEASE);
+}
+
+static void cleanup_window_scale(HWND hwnd)
+{
+    window_cleanup_fn cleanup=__atomic_load_n(&window_scale_cleanup,__ATOMIC_ACQUIRE);
+    if (cleanup) cleanup(hwnd);
+}
+
 #ifdef _WIN64
 /* Wine has separate WM_DESTROY (parent first) and WM_NCDESTROY (descendants
  * first) traversals. The server rejects new children beneath marked windows. */
-typedef void (WINAPI *window_cleanup_fn)(HWND);
-static window_cleanup_fn window_scale_cleanup;
 static window_cleanup_fn window_dragdrop_cleanup;
 
 /* USER32 shares one window-services callback across all registered HWNDs.
@@ -3447,11 +3459,6 @@ BOOL WINAPI SetWindowServicesDestroyCallback(HWND hwnd,window_cleanup_fn callbac
     ReleaseSRWLockExclusive(&service_lock);
     if (error) SetLastError(error);
     return !error;
-}
-
-void WINAPI ExecuteSetWindowScaleCleanup(window_cleanup_fn cleanup)
-{
-    __atomic_store_n(&window_scale_cleanup,cleanup,__ATOMIC_RELEASE);
 }
 
 void WINAPI ExecuteSetWindowDragDropCleanup(window_cleanup_fn cleanup)
@@ -3503,8 +3510,7 @@ static BOOL retire_guest_destroy_tree(HWND hwnd)
     ReleaseSRWLockExclusive(&service_lock);
     if (cleanup) cleanup(hwnd);
     free_window_extra(hwnd);
-    cleanup=__atomic_load_n(&window_scale_cleanup,__ATOMIC_ACQUIRE);
-    if (cleanup) cleanup(hwnd);
+    cleanup_window_scale(hwnd);
     cleanup=__atomic_load_n(&window_dragdrop_cleanup,__ATOMIC_ACQUIRE);
     if (cleanup) cleanup(hwnd);
     if (menu) DestroyMenu(menu);
@@ -3540,6 +3546,7 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
     HMENU menu=DisplayFreeDC(dc);
     proc(hwnd,WM_DESTROY,0,0);
     if ((proc=window_procedure(hwnd))) proc(hwnd,WM_NCDESTROY,0,0);
+    cleanup_window_scale(hwnd);
     if (menu) DestroyMenu(menu);
     HMENU system=lookup_system_menu(hwnd);
     if (system) DestroyMenu(system);

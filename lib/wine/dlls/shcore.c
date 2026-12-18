@@ -74,7 +74,7 @@ static void *stream_recalloc(void *ptr, size_t count, size_t size)
 #define free stream_free
 #define _recalloc stream_recalloc
 #define FIXME(...) ((void)0)
-#include "wine-functions.inc"
+#include "wine-shcore.inc"
 #undef FIXME
 #include "wine-shcore-memory-stream.inc"
 #include "shcore-shared-buffer-stream.h"

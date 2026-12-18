@@ -67,7 +67,8 @@ try {
     mode.has("gdiplus-png") ? "gdiplus-png.exe" :
     mode.has("message-box") ? "message-box.exe" :
     mode.has("pointer-devices") ? "pointer-devices.exe" : "bundled-dlls.exe";
-  if (mode.has("pointer-devices") || filename === "bundled-dlls.exe") document.querySelector("main").style.height = "600px";
+  if (mode.has("pointer-devices") || mode.has("wow64-profile") || filename === "bundled-dlls.exe")
+    document.querySelector("main").style.height = "600px";
   if (filename === "bundled-dlls.exe") {
     const buttons = Array.from({length:17},(_,i)=>({
       pressed: i===0 || i===13 || i===16, value: i===6 ? 0.5 : i===7 ? 1 : 0,

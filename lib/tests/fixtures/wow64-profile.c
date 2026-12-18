@@ -1,4 +1,6 @@
+#define COBJMACROS
 #include <windows.h>
+#include <objidl.h>
 
 static void check_profile(void)
 {
@@ -56,8 +58,35 @@ static void check_directories(void)
         standard.EndOfFile.QuadPart!=37 || !CloseHandle(file) || !DeleteFileW(L"fileinfo.tmp")) ExitProcess(206);
 }
 
+static void check_shell(void)
+{
+    HMODULE core=LoadLibraryW(L"shcore.dll"),user=GetModuleHandleW(L"user32.dll");
+    HMONITOR (WINAPI *monitor)(POINT,DWORD)=(void *)GetProcAddress(user,"MonitorFromPoint");
+    UINT (WINAPI *system_dpi)(void)=(void *)GetProcAddress(user,"GetDpiForSystem");
+    HRESULT (WINAPI *dpi)(HMONITOR,UINT,UINT *,UINT *)=(void *)GetProcAddress(core,"GetDpiForMonitor");
+    IStream *(WINAPI *memory)(const BYTE *,UINT)=(void *)GetProcAddress(core,"SHCreateMemStream");
+    if (!monitor || !system_dpi || !dpi || !memory) ExitProcess(210);
+    UINT x=0,y=0;
+    if (dpi(monitor((POINT){0,0},MONITOR_DEFAULTTOPRIMARY),0,&x,&y)!=S_OK ||
+        !x || x!=y || x!=system_dpi()) ExitProcess(211);
+    const BYTE initial[]={53,92,14};
+    IStream *stream=memory(initial,sizeof(initial));
+    STATSTG stat;
+    BYTE bytes[2];
+    ULONG n;
+    if (!stream || IStream_Stat(stream,&stat,STATFLAG_NONAME)!=S_OK || stat.cbSize.QuadPart!=3 ||
+        IStream_Read(stream,bytes,sizeof(bytes),&n)!=S_OK || n!=2 || bytes[0]!=53 || bytes[1]!=92 ||
+        IStream_Release(stream)) ExitProcess(212);
+    WCHAR buf[32],*end=NULL;
+    long (__cdecl *parse)(LPCWSTR,WCHAR **,int)=(void *)GetProcAddress(GetModuleHandleW(L"msvcrt.dll"),"wcstol");
+    if (!parse || !SetEnvironmentVariableW(L"TEST_NUMBER",L"-0x2a") ||
+        ExpandEnvironmentStringsW(L"%TEST_NUMBER%!",buf,32)!=7 || parse(buf,&end,0)!=-42 ||
+        end!=buf+5 || *end!='!' || !SetEnvironmentVariableW(L"TEST_NUMBER",NULL)) ExitProcess(213);
+}
+
 void start(void)
 {
+    check_shell();
     check_directories();
     check_profile();
 

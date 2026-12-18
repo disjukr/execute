@@ -201,6 +201,7 @@ export async function runExecutable(
         "rpcrt4",
         "advapi32",
         "shfolder",
+        "shcore",
         "shlwapi",
         "iphlpapi",
         "netutils",
