@@ -383,6 +383,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA | FILE_APPEND_DATA)
           );
           const access = Number(read) | (Number(write) << 1);
+          const discards = q.mode === CREATE_ALWAYS || q.mode === TRUNCATE_EXISTING;
           if (q.mode < CREATE_NEW || q.mode > TRUNCATE_EXISTING)
             return { status: INVALID_PARAMETER };
           if (
@@ -393,7 +394,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           const immutable = read && !write && !(q.share & 6);
           let reader: OpenFile | undefined;
           for (const other of state.handles) {
-            if (access & ~other.share || other.access & ~q.share)
+            if ((access | (discards ? 2 : 0)) & ~other.share || other.access & ~q.share)
               return { status: SHARING_VIOLATION };
             // The CLR opens the same image repeatedly while its original
             // FILE_SHARE_READ handle still excludes writers and replacement.
@@ -415,6 +416,18 @@ export function guestFiles(fs: ExecuteFileSystem) {
           let window: ReadWindow | undefined;
           let length: number | undefined;
           if (q.directory) length = 0;
+          else if (fs.stat && (q.mode === CREATE_NEW || (discards && (!read || fs.probeRead)))) {
+            // No old byte survives these dispositions. A readable-open probe
+            // still checks a caller requesting read access before truncation.
+            const info = await fs.stat(path);
+            if (info) {
+              if (info.kind === "directory") return {status:ACCESS_DENIED};
+              if (q.mode === CREATE_NEW) return {status:FILE_EXISTS};
+              if ((info.attributes ?? 0) & 1) return {status:ACCESS_DENIED};
+              if (read && await fs.probeRead!(path) === undefined) return {status:FILE_NOT_FOUND};
+              length = info.size ?? 0;
+            }
+          }
           else {
             if (canProbe && (!immutable || reader || fs.readRange)) {
               length = await fs.probeRead!(path);
@@ -441,17 +454,14 @@ export function guestFiles(fs: ExecuteFileSystem) {
           if (length !== undefined && (!Number.isSafeInteger(length) || length < 0))
             return { status: INVALID_PARAMETER };
           if (length !== undefined && q.mode === CREATE_NEW) return { status: FILE_EXISTS };
-          if (contents && (write || q.mode===CREATE_ALWAYS || q.mode===TRUNCATE_EXISTING) &&
+          if (contents && (write || discards) &&
               (((await fs.stat?.(path))?.attributes ?? 0) & 1)) return {status:ACCESS_DENIED};
           if (
             length === undefined &&
             (q.mode === OPEN_EXISTING || q.mode === TRUNCATE_EXISTING)
           )
             return { status: FILE_NOT_FOUND };
-          const clear =
-            length === undefined ||
-            q.mode === CREATE_ALWAYS ||
-            q.mode === TRUNCATE_EXISTING;
+          const clear = length === undefined || discards;
           if (clear) {
             if (!fs.writeFile) return { status: ACCESS_DENIED };
             try {
@@ -498,7 +508,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             values: [
               id,
               clear ? 0 : length!,
-              contents && (q.mode === CREATE_ALWAYS || q.mode === OPEN_ALWAYS)
+              length !== undefined && (q.mode === CREATE_ALWAYS || q.mode === OPEN_ALWAYS)
                 ? ALREADY_EXISTS
                 : 0,
             ],
