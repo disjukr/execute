@@ -149,7 +149,7 @@ static void check_sampled_update(ID3D11Device *device,ID3D11DeviceContext *ctx)
 /* D3D uses texel extents for BC textures and a pitch between block rows.
  * Exercise padding, a non-power-of-two mip and the last slice in an array. */
 static void check_block_texture(ID3D11Device *device,ID3D11DeviceContext *ctx,DXGI_FORMAT format,
-                                DXGI_FORMAT typeless,UINT block)
+                                DXGI_FORMAT resourceFormat,UINT block)
 {
     D3D11_TEXTURE2D_DESC desc={12,8,4,2,format,{1,0},D3D11_USAGE_IMMUTABLE,D3D11_BIND_SHADER_RESOURCE};
     ID3D11Texture2D *texture;
@@ -169,17 +169,38 @@ static void check_block_texture(ID3D11Device *device,ID3D11DeviceContext *ctx,DX
     ID3D11ShaderResourceView_Release(srv);
     ID3D11Texture2D_Release(texture);
 
-    desc.Format=typeless;
+    desc.Format=resourceFormat;
     desc.Usage=D3D11_USAGE_DEFAULT;
     desc.ArraySize=1;
     CHECK(ID3D11Device_CreateTexture2D(device,&desc,NULL,&texture)==S_OK);
-    CHECK(FAILED(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource *)texture,NULL,&srv)) && !srv);
+    if (resourceFormat!=format)
+        CHECK(FAILED(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource *)texture,NULL,&srv)) && !srv);
+    else {
+        CHECK(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource *)texture,NULL,&srv)==S_OK);
+        ID3D11ShaderResourceView_Release(srv);
+    }
     D3D11_SHADER_RESOURCE_VIEW_DESC view={.Format=format,.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D,.Texture2D={0,4}};
     CHECK(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource *)texture,&view,&srv)==S_OK);
     ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)texture,0,NULL,bytes,3*block+1,0);
     const D3D11_BOX edge={4,0,0,6,4,1};
     ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)texture,1,&edge,bytes,block,0);
     ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)texture,3,NULL,bytes,block,0);
+    ID3D11ShaderResourceView_Release(srv);
+    ID3D11Texture2D_Release(texture);
+}
+
+static void check_srgb_texture(ID3D11Device *device,DXGI_FORMAT format)
+{
+    D3D11_TEXTURE2D_DESC desc={2,2,1,1,format,{1,0},D3D11_USAGE_IMMUTABLE,D3D11_BIND_SHADER_RESOURCE};
+    const BYTE data[17]={128,64,0,128};
+    const D3D11_SUBRESOURCE_DATA initial={data,9,0};
+    ID3D11Texture2D *texture;
+    ID3D11ShaderResourceView *srv;
+    D3D11_SHADER_RESOURCE_VIEW_DESC view;
+    CHECK(ID3D11Device_CreateTexture2D(device,&desc,&initial,&texture)==S_OK);
+    CHECK(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource *)texture,NULL,&srv)==S_OK);
+    ID3D11ShaderResourceView_GetDesc(srv,&view);
+    CHECK(view.Format==format && view.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D);
     ID3D11ShaderResourceView_Release(srv);
     ID3D11Texture2D_Release(texture);
 }
@@ -422,6 +443,11 @@ void start(void)
     check_block_texture(eleven,ctx,DXGI_FORMAT_BC1_UNORM,DXGI_FORMAT_BC1_TYPELESS,8);
     check_block_texture(eleven,ctx,DXGI_FORMAT_BC2_UNORM,DXGI_FORMAT_BC2_TYPELESS,16);
     check_block_texture(eleven,ctx,DXGI_FORMAT_BC3_UNORM,DXGI_FORMAT_BC3_TYPELESS,16);
+    check_block_texture(eleven,ctx,DXGI_FORMAT_BC1_UNORM_SRGB,DXGI_FORMAT_BC1_UNORM_SRGB,8);
+    check_block_texture(eleven,ctx,DXGI_FORMAT_BC2_UNORM_SRGB,DXGI_FORMAT_BC2_UNORM_SRGB,16);
+    check_block_texture(eleven,ctx,DXGI_FORMAT_BC3_UNORM_SRGB,DXGI_FORMAT_BC3_UNORM_SRGB,16);
+    check_srgb_texture(eleven,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
+    check_srgb_texture(eleven,DXGI_FORMAT_B8G8R8A8_UNORM_SRGB);
     check_volume(eleven,ctx);
     check_context(eleven,ctx);
     check_window(eleven,ctx);

@@ -56,7 +56,7 @@ static UINT volume_pixel_size(DXGI_FORMAT format)
     if (format==DXGI_FORMAT_R8_UNORM || format==DXGI_FORMAT_A8_UNORM) return 1;
     if (format==DXGI_FORMAT_R8G8_UNORM || format==DXGI_FORMAT_R16_FLOAT) return 2;
     if (format==DXGI_FORMAT_R8G8B8A8_UNORM || format==DXGI_FORMAT_B8G8R8A8_UNORM ||
-        format==DXGI_FORMAT_R16G16_FLOAT) return 4;
+        format==DXGI_FORMAT_R16G16_FLOAT || srgb_color(format)) return 4;
     if (format==DXGI_FORMAT_R16G16B16A16_FLOAT) return 8;
     return 0;
 }

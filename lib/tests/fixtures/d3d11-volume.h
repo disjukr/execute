@@ -3,14 +3,17 @@
  * observable to callers that copy into a CPU-readable staging volume. */
 static ID3D11Texture3D *make_bc_volume(ID3D11Device *device,ID3D11DeviceContext *ctx,DXGI_FORMAT format)
 {
-    const UINT block=format==DXGI_FORMAT_BC1_UNORM ? 8 : 16;
+    const BOOL srgb=format==DXGI_FORMAT_BC1_UNORM_SRGB || format==DXGI_FORMAT_BC2_UNORM_SRGB ||
+        format==DXGI_FORMAT_BC3_UNORM_SRGB;
+    const UINT block=format==DXGI_FORMAT_BC1_UNORM || format==DXGI_FORMAT_BC1_UNORM_SRGB ? 8 : 16;
     const UINT row=2*block+1,slice=2*row+2;
     BYTE red[16]={0},blue[16]={0},data[144]={0};
-    if (format==DXGI_FORMAT_BC2_UNORM)
+    if (format==DXGI_FORMAT_BC2_UNORM || format==DXGI_FORMAT_BC2_UNORM_SRGB)
         for (UINT i=0;i<8;i++) red[i]=blue[i]=0xff;
-    if (format==DXGI_FORMAT_BC3_UNORM) red[0]=blue[0]=0xff;
-    red[block-7]=0xf8;
-    blue[block-8]=0x1f;
+    if (format==DXGI_FORMAT_BC3_UNORM || format==DXGI_FORMAT_BC3_UNORM_SRGB) red[0]=blue[0]=0xff;
+    /* 4/31 in a 565 endpoint becomes 4/255 in a linear RGBA8 target. */
+    red[block-7]=srgb ? 0x20 : 0xf8;
+    blue[block-8]=srgb ? 4 : 0x1f;
     for (UINT i=0;i<block;i++) data[row+block+i]=red[i];
     const D3D11_SUBRESOURCE_DATA levels[]={{data,row,slice},{red,block,0},{red,block,0},{blue,block,0}};
     D3D11_TEXTURE3D_DESC d={8,8,2,0,format,D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};
@@ -55,7 +58,9 @@ static ID3D11Texture3D *make_wide_volume(ID3D11Device *device,ID3D11DeviceContex
         {DXGI_FORMAT_R8G8_UNORM,2,{{0x8d25},{0x51e4}}},
         {DXGI_FORMAT_R16_FLOAT,2,{{0x3800},{0x4000}}},
         {DXGI_FORMAT_R16G16_FLOAT,4,{{0x3c00,0x3400},{0xbc00,0x3c00}}},
-        {DXGI_FORMAT_R16G16B16A16_FLOAT,8,{{0x3c00,0x3800,0x3400,0x3c00},{0xbc00,0x3800,0x4000,0x3800}}}
+        {DXGI_FORMAT_R16G16B16A16_FLOAT,8,{{0x3c00,0x3800,0x3400,0x3c00},{0xbc00,0x3800,0x4000,0x3800}}},
+        {DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,4,{{0x4080,0x8000},{0x1000,0xff20}}},
+        {DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,4,{{0x4080,0x8000},{0x1000,0xff20}}}
     };
     const UINT size=cases[index].size,row=2*size+1,slice=2*row+3;
     D3D11_TEXTURE3D_DESC d={2,2,2,1,cases[index].format,D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};
@@ -226,18 +231,22 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
     const UINT expected[][2]={{base[4],base[11]},{base[4],patch},{mip,mip},
         {mip,mip},{base[4],patch},{mip,mip},{0x51000000,0xac000000},{0xff000051,0xff0000ac},
         {0xff0000ff,0xffff0000},{0xff0000ff,0xffff0000},{0xff0000ff,0xffff0000},
-        {0xff008d25,0xff0051e4},{0xff000080,0xff0000ff},{0xff0040ff,0xff00ff00},{0xff4080ff,0x80ff8000}};
+        {0xff000004,0xff040000},{0xff000004,0xff040000},{0xff000004,0xff040000},
+        {0xff008d25,0xff0051e4},{0xff000080,0xff0000ff},{0xff0040ff,0xff00ff00},{0xff4080ff,0x80ff8000},
+        {0x80000d37,0xff040100},{0x80370d00,0xff000104}};
+    const DXGI_FORMAT formats[]={DXGI_FORMAT_BC1_UNORM,DXGI_FORMAT_BC2_UNORM,DXGI_FORMAT_BC3_UNORM,
+        DXGI_FORMAT_BC1_UNORM_SRGB,DXGI_FORMAT_BC2_UNORM_SRGB,DXGI_FORMAT_BC3_UNORM_SRGB};
+    const UINT wide=8+ARRAYSIZE(formats);
     for (UINT pass=0;pass<ARRAYSIZE(expected);pass++) {
         D3D11_MAPPED_SUBRESOURCE mapping;
         if (pass==1) {
             const D3D11_BOX r={1,1,1,2,2,2};
             ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)texture,0,&r,&patch,4,0);
         }
-        if (pass>=11) {
+        if (pass>=wide) {
             ID3D11Texture3D_Release(texture);
-            texture=make_wide_volume(device,ctx,pass-11);
+            texture=make_wide_volume(device,ctx,pass-wide);
         } else if (pass>=8) {
-            const DXGI_FORMAT formats[]={DXGI_FORMAT_BC1_UNORM,DXGI_FORMAT_BC2_UNORM,DXGI_FORMAT_BC3_UNORM};
             ID3D11Texture3D_Release(texture);
             texture=make_bc_volume(device,ctx,formats[pass-8]);
         } else if (pass>=6) {
@@ -280,7 +289,7 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
         CHECK(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource *)texture,partial ? &desc : NULL,&view)==S_OK);
         ID3D11ShaderResourceView_GetDesc(view,&desc);
         CHECK(desc.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE3D && desc.Texture3D.MostDetailedMip==(pass==3) &&
-              desc.Texture3D.MipLevels==(pass>=8 && pass<11 ? 4 : pass>=6 || partial ? 1 : 2));
+              desc.Texture3D.MipLevels==(pass>=8 && pass<wide ? 4 : pass>=6 || partial ? 1 : 2));
         ID3D11ShaderResourceView_GetResource(view,&res);
         CHECK(res==(ID3D11Resource *)texture);
         ID3D11Resource_Release(res);

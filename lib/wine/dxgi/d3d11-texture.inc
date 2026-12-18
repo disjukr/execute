@@ -77,7 +77,8 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     sampled=desc->BindFlags==D3D11_BIND_SHADER_RESOURCE;
     if (sampled) {
         max_edge=GRAPHICS_RENDER_TARGET_MAX_EDGE;
-        valid_color |= desc->Format==DXGI_FORMAT_A8_UNORM && desc->Usage!=D3D11_USAGE_DYNAMIC;
+        valid_color |= (desc->Format==DXGI_FORMAT_A8_UNORM || srgb_color(desc->Format)) &&
+                       desc->Usage!=D3D11_USAGE_DYNAMIC;
         if (bc_block_size(desc->Format) && desc->Usage!=D3D11_USAGE_DYNAMIC) {
             if ((desc->Width|desc->Height)&3) return E_INVALIDARG;
             valid_color=TRUE;

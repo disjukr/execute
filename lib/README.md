@@ -190,15 +190,19 @@ For sampled 2D textures, Execute sends BC1, BC2 and BC3 UNORM blocks to WebGPU
 when the device supports `texture-compression-bc`. On other devices the renderer
 loads Wine's block decoder from `d3d9-dxt.wasm` and expands the blocks before
 upload. Both paths preserve the texture dimensions and supplied mip levels.
-Compressed sRGB views and compressed render targets are unsupported.
+For 2D and 3D shader resources, typed sRGB variants of RGBA8, BGRA8, BC1,
+BC2 and BC3 preserve the encoded bytes. WebGPU converts RGB to linear
+values during sampling and leaves alpha unchanged, including when Wine
+decodes the blocks. Reinterpreting a typeless resource as sRGB and drawing
+to compressed or sRGB render targets are unsupported.
 
 Direct3D 11 supports sampled 3D textures in R8, A8, RG8, RGBA8, BGRA8,
 BC1, BC2 and BC3 UNORM formats and in R16, RG16 and RGBA16 FLOAT formats.
 Uploads accept row and slice padding. Floating-point volumes use native
 half-float WebGPU textures, so staging copies retain negative values and
 values above one. A volume is limited to 16,777,216 texels and its base
-level to 64 MiB. The runtime supports boxed
-updates and copies, staging readback, dynamic write-discard mapping and
+level to 64 MiB. The runtime supports boxed updates and copies, staging
+readback, dynamic write-discard mapping and
 shader resource views over a range of mip levels. Pixel shaders can sample
 these views, load a texel by integer coordinates and query view dimensions.
 R8 volumes use one byte per texel. A8 uses the same storage on WebGPU devices
