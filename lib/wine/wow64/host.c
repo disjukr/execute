@@ -929,6 +929,32 @@ S(RtlIpv6AddressToStringExW)
         (void *)native_export(L"ntdll.dll","RtlIpv6AddressToStringExW");
     return format ? format(P(0),a[1],a[2],P(3),P(4)) : (NTSTATUS)0xc000007a;
 }
+/* PE32 imports can use an override while the native host must retain
+ * Wine's own namespace. Query the same contract map used by the importer. */
+static NTSTATUS query_contract(const UNICODE_STRING32 *source, BOOLEAN *in_schema, BOOLEAN *present)
+{
+    UNICODE_STRING name;
+    if (!source || !source->Buffer || !present) return STATUS_INVALID_PARAMETER;
+    DWORD result=Wow64Module(WOW_MODULE_QUERY_CONTRACT,source->Buffer,
+                             source->Length/sizeof(WCHAR),in_schema!=NULL);
+    if (result) {
+        if (result==4) return STATUS_INVALID_PARAMETER;
+        if (in_schema) *in_schema=result>=2;
+        *present=result==3;
+        return 0;
+    }
+    unicode_str_32to64(&name,source);
+    if (in_schema) {
+        NTSTATUS (WINAPI *query)(const UNICODE_STRING *,BOOLEAN *,BOOLEAN *)=
+            (void *)native_export(L"ntdll.dll","ApiSetQueryApiSetPresenceEx");
+        return query ? query(&name,in_schema,present) : (NTSTATUS)0xc000007a;
+    }
+    NTSTATUS (WINAPI *query)(const UNICODE_STRING *,BOOLEAN *)=
+        (void *)native_export(L"ntdll.dll","ApiSetQueryApiSetPresence");
+    return query ? query(&name,present) : (NTSTATUS)0xc000007a;
+}
+S(ApiSetQueryApiSetPresence) { return query_contract(P(0),NULL,P(1)); }
+S(ApiSetQueryApiSetPresenceEx) { return a[1] ? query_contract(P(0),P(1),P(2)) : STATUS_INVALID_PARAMETER; }
 S(RtlGetVersion)
 {
     NTSTATUS (WINAPI *get)(OSVERSIONINFOW *)=(void *)native_export(L"ntdll.dll","RtlGetVersion");

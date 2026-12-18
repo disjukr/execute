@@ -70,6 +70,34 @@ void start(void)
             ExitProcess(42);
         }
         case 'a': {
+            /* Counted PE32 strings must use the same v6 namespace as
+             * the loader. The sentinel suffix is outside Length. */
+            typedef struct { USHORT length,capacity; const WCHAR *buffer; } string32;
+            HMODULE nt=LoadLibraryW(L"ntdll.dll");
+            LONG (WINAPI *query)(const string32 *,BOOLEAN *)=(void *)GetProcAddress(nt,"ApiSetQueryApiSetPresence");
+            LONG (WINAPI *extended)(const string32 *,BOOLEAN *,BOOLEAN *)=(void *)GetProcAddress(nt,"ApiSetQueryApiSetPresenceEx");
+            static const WCHAR contract[]=L"api-ms-win-core-winrt-error-l1-1-0.dll";
+            static const WCHAR absent[]=L"api-ms-win-core-undefined-contract-l1-1-0";
+            static const WCHAR empty[]=L"ext-ms-execute-empty-l1-1-0";
+            static const WCHAR other[]=L"API-MS-win-core-winrt-error-l1-1-8";
+            string32 name={sizeof(contract)-sizeof(L".dll"),sizeof(contract),contract};
+            BOOLEAN found=0,present=0;
+            if (!query || !extended) ExitProcess(60);
+            if (query(&name,&present) || !present) ExitProcess(61);
+            present=0;
+            LONG status=extended(&name,&found,&present);
+            if (status) ExitProcess(status);
+            if (!found) ExitProcess(62);
+            if (!present) ExitProcess(65);
+            name.length=sizeof(contract)-sizeof(WCHAR);
+            if (extended(&name,&found,&present)!=(LONG)0xc000000d) ExitProcess(63);
+            name=(string32){sizeof(other)-sizeof(WCHAR),sizeof(other),other};
+            if (query(&name,&present) || !present || extended(&name,&found,&present) ||
+                found || present) ExitProcess(66);
+            name=(string32){sizeof(empty)-sizeof(WCHAR),sizeof(empty),empty};
+            if (extended(&name,&found,&present) || !found || present) ExitProcess(67);
+            name=(string32){sizeof(absent)-sizeof(WCHAR),sizeof(absent),absent};
+            if (extended(&name,&found,&present) || found || present) ExitProcess(64);
             HMODULE lib=LoadLibraryA("api-ms-win-core-winrt-error-l1-1-0");
             if (!lib) ExitProcess(6);
             if (lib==GetModuleHandleA("schema-importer.dll")) ExitProcess(43);
