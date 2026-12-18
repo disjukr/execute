@@ -1155,6 +1155,10 @@ S(GetUserDefaultLangID) { return GetUserDefaultLangID(); }
 S(IsValidLocale) { return IsValidLocale(a[0],a[1]); }
 S(LCMapStringA) { return LCMapStringA(a[0],a[1],P(2),a[3],P(4),a[5]); }
 S(LCMapStringW) { return LCMapStringW(a[0],a[1],P(2),a[3],P(4),a[5]); }
+/* NLSVERSIONINFO(EX) has no pointers. The last parameter is a guest
+ * LPARAM, not a callback or a pointer to a 64-bit buffer. */
+S(LCMapStringEx) { return LCMapStringEx(P(0),a[1],P(2),a[3],P(4),a[5],P(6),P(7),(LONG)a[8]); }
+S(CompareStringEx) { return CompareStringEx(P(0),a[1],P(2),a[3],P(4),a[5],P(6),P(7),(LONG)a[8]); }
 S(CompareStringA) { return CompareStringA(a[0],a[1],P(2),a[3],P(4),a[5]); }
 S(CompareStringW) { return CompareStringW(a[0],a[1],P(2),a[3],P(4),a[5]); }
 S(CompareStringOrdinal) { return CompareStringOrdinal(P(0),a[1],P(2),a[3],a[4]); }

@@ -163,6 +163,14 @@ void start(void)
     if (GetLocaleInfoA(0x409,LOCALE_SISO639LANGNAME,text,10)!=3 || text[0]!='e' || text[1]!='n' ||
         GetLocaleInfoW(0x409,LOCALE_SISO639LANGNAME,wide,10)!=3 || wide[0]!='e' || wide[1]!='n' ||
         !GetStringTypeW(CT_CTYPE1,L"A",1,&type) || !(type & C1_UPPER)) ExitProcess(6);
+    NLSVERSIONINFOEX nls;
+    nls.dwNLSVersionInfoSize=sizeof(nls);
+    if (!GetNLSVersionEx(COMPARE_STRING,L"en-US",&nls) || !nls.dwNLSVersion || nls.dwEffectiveId!=0x409 ||
+        LCMapStringEx(L"en-US",LCMAP_UPPERCASE,L"abc",-1,NULL,0,NULL,NULL,0)!=4 ||
+        LCMapStringEx(L"en-US",LCMAP_UPPERCASE,L"ab!",2,wide,10,NULL,NULL,0)!=2 ||
+        wide[0]!='A' || wide[1]!='B' ||
+        CompareStringEx(L"en-US",NORM_IGNORECASE,L"ab",-1,L"AB",-1,NULL,NULL,0)!=CSTR_EQUAL ||
+        CompareStringEx(L"en-US",0,L"az",1,L"b",1,NULL,NULL,0)!=CSTR_LESS_THAN) ExitProcess(2611);
     if (LCMapStringA(0x409,LCMAP_UPPERCASE,"ab",-1,text,10)!=3 || text[1]!='B' ||
         LCMapStringW(0x409,LCMAP_LOWERCASE,L"ED",-1,wide,10)!=3 || wide[1]!='d' ||
         CompareStringA(0x409,NORM_IGNORECASE,"Ab",-1,"AB",-1)!=CSTR_EQUAL ||
