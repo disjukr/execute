@@ -33,3 +33,16 @@ typedef struct { USHORT Length,MaximumLength; WCHAR *Buffer; } UNICODE_STRING, *
 #include "wine-rtl-memory32.inc"
 #include "wine-bitmap32.inc"
 #include "wine-frames32.inc"
+
+// Compile the feature watches in the caller's ABI. The thread pool runs
+// callbacks directly and its handles, work items and context are PE32 values.
+#include "../../process/layout.h"
+#define STATUS_NOT_FOUND ((NTSTATUS)0xc0000225)
+#define RtlAcquireSRWLockExclusive AcquireSRWLockExclusive
+#define RtlReleaseSRWLockExclusive ReleaseSRWLockExclusive
+#define ExecuteRtlQueryFeatureConfigurationChangeStamp RtlQueryFeatureConfigurationChangeStamp
+#define ExecuteRtlQueryFeatureConfiguration RtlQueryFeatureConfiguration
+#define ExecuteRtlQueryAllFeatureConfigurations RtlQueryAllFeatureConfigurations
+#define ExecuteRtlRegisterFeatureConfigurationChangeNotification RtlRegisterFeatureConfigurationChangeNotification
+#define ExecuteRtlUnregisterFeatureConfigurationChangeNotification RtlUnregisterFeatureConfigurationChangeNotification
+#include "../dlls/kernelbase-features.h"

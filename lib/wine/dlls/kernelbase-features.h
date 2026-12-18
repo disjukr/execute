@@ -3,8 +3,13 @@
  * store. Callers use their compiled defaults when an ID is absent. */
 ULONGLONG WINAPI ExecuteRtlQueryFeatureConfigurationChangeStamp(void)
 {
+#ifdef _WIN64
     const KUSER_SHARED_DATA *shared=(const KUSER_SHARED_DATA *)EXECUTE_SHARED_USER_DATA;
     return shared->FeatureConfigurationChangeStamp.LowPart;
+#else
+    /* KUSER_SHARED_DATA has the same field offset in both views. */
+    return *(volatile const DWORD *)(EXECUTE_SHARED_USER_DATA + 0xa90);
+#endif
 }
 
 NTSTATUS WINAPI ExecuteRtlQueryFeatureConfiguration(ULONG id,ULONG type,ULONGLONG *stamp,void *config)

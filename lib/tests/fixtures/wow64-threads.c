@@ -3,6 +3,7 @@
 #include <wtsapi32.h>
 #include <mmsystem.h>
 #include "wow64-static-tls.h"
+#include "feature-configuration.h"
 
 static DWORD fls;
 static volatile LONG destructors;
@@ -257,5 +258,6 @@ void start(void)
     if (static_data()[2]!=41 || tls_attach!=5 || tls_detach!=4) ExitProcess(26);
     check_objects();
     check_pool();
+    check_feature_configuration();
     ExitProcess(42);
 }
