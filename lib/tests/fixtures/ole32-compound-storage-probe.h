@@ -18,8 +18,9 @@ static void check_ole32_compound_storage(void)
     IStorage *root = NULL, *child = NULL;
     IStream *stream = NULL;
     if (FAILED(make_bytes(NULL, TRUE, &bytes))) ExitProcess(152);
-    if (make_storage(bytes, direct | STGM_CREATE | STGM_TRANSACTED, 0, &root) != STG_E_INVALIDFLAG)
-        ExitProcess(153);
+    if (FAILED(make_storage(bytes, direct | STGM_CREATE | STGM_TRANSACTED, 0, &root)) ||
+        !root || FAILED(IStorage_Commit(root, STGC_DEFAULT))) ExitProcess(153);
+    IStorage_Release(root);
     if (FAILED(make_storage(bytes, direct | STGM_CREATE, 0, &root)) || !root)
         ExitProcess(154);
 
@@ -33,9 +34,12 @@ static void check_ole32_compound_storage(void)
         ExitProcess(156);
     IStream_Release(stream);
     IStorage_Release(child);
-    if (IStorage_OpenStorage(root, L"nested", NULL, direct | STGM_TRANSACTED, NULL, 0, &child) !=
-        STG_E_INVALIDFLAG)
+    /* Deleting via a transacted child must leave the original stream
+     * available to the direct reader after Revert. */
+    if (FAILED(IStorage_OpenStorage(root, L"nested", NULL, direct | STGM_TRANSACTED, NULL, 0, &child)) ||
+        FAILED(IStorage_DestroyElement(child, L"small")) || FAILED(IStorage_Revert(child)))
         ExitProcess(157);
+    IStorage_Release(child);
     if (FAILED(IStorage_OpenStorage(root, L"nested", NULL, direct, NULL, 0, &child)) ||
         FAILED(IStorage_OpenStream(child, L"small", NULL, direct, 0, &stream)))
         ExitProcess(158);
