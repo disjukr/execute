@@ -43,6 +43,22 @@ static void check_gdi(void)
     BYTE head[54];
     if (!font || !old || GetFontData(dc,0x64616568,0,head,sizeof(head))!=sizeof(head) ||
         head[18]!=3 || head[19]!=232) ExitProcess(194);
+    WORD indices[2];
+    INT widths[2];
+    ABC abc[2];
+    if (GetGlyphIndicesW(dc,L"AB",2,indices,0)!=2 || !GetCharWidthI(dc,0,2,indices,widths) ||
+        !GetCharABCWidthsI(dc,0,2,indices,abc) || !widths[0] ||
+        abc[0].abcA+(INT)abc[0].abcB+abc[0].abcC!=widths[0]) ExitProcess(203);
+    struct { OUTLINETEXTMETRICW metrics; WCHAR strings[512]; } outline;
+    OUTLINETEXTMETRICW *m=&outline.metrics;
+    UINT size=GetOutlineTextMetricsW(dc,0,NULL);
+    if (size<sizeof(*m) || size>sizeof(outline) || GetOutlineTextMetricsW(dc,size,m)!=size ||
+        m->otmSize!=size || m->otmEMSquare!=1000 || (UINT_PTR)m->otmpFamilyName!=sizeof(*m) ||
+        (UINT_PTR)m->otmpFullName>=size ||
+        !same((WCHAR *)((BYTE *)m+(UINT_PTR)m->otmpFamilyName),L"테스트 Sans")) ExitProcess(204);
+    DWORD short_info[2]={0,0x12345678};
+    if (GetOutlineTextMetricsW(dc,4,(void *)short_info)!=4 || short_info[0]!=4 ||
+        short_info[1]!=0x12345678) ExitProcess(205);
     SelectObject(dc,old);
     DeleteObject(font);
     DeleteDC(dc);

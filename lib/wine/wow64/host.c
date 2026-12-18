@@ -1568,6 +1568,36 @@ S(GetTextMetricsA) { return GetTextMetricsA(H(0),P(1)); }
 S(GetTextFaceW) { return GetTextFaceW(H(0),a[1],P(2)); }
 S(GetFontLanguageInfo) { return GetFontLanguageInfo(H(0)); }
 S(GetCharWidth32W) { return GetCharWidth32W(H(0),a[1],a[2],P(3)); }
+S(GetCharWidthI) { return GetCharWidthI(H(0),a[1],a[2],P(3),P(4)); }
+S(GetCharABCWidthsI) { return GetCharABCWidthsI(H(0),a[1],a[2],P(3),P(4)); }
+S(GetGlyphIndicesW) { return GetGlyphIndicesW(H(0),P(1),a[2],P(3),a[4]); }
+S(GetOutlineTextMetricsW) {
+    /* The names are offsets, not pointers. The PE32 layout has four DWORD
+     * offsets with no alignment gap after otmsUnderscorePosition. */
+    struct outline32 {
+        BYTE metrics[offsetof(OUTLINETEXTMETRICW,otmsUnderscorePosition)+sizeof(INT)];
+        DWORD names[4];
+    };
+    UINT size=GetOutlineTextMetricsW(H(0),0,NULL);
+    if (size<sizeof(OUTLINETEXTMETRICW)) return 0;
+    const UINT delta=sizeof(OUTLINETEXTMETRICW)-sizeof(struct outline32);
+    if (!a[2]) return size-delta;
+    if (!a[1]) return 0;
+    HANDLE heap=GetProcessHeap();
+    OUTLINETEXTMETRICW *m=HeapAlloc(heap,0,size);
+    if (!m) return 0;
+    UINT got=GetOutlineTextMetricsW(H(0),size,m);
+    if (got<sizeof(*m)) { HeapFree(heap,0,m); return 0; }
+    const PSTR fields[]={m->otmpFamilyName,m->otmpFaceName,m->otmpStyleName,m->otmpFullName};
+    struct outline32 *out=(void *)m;
+    for (unsigned i=0;i<4;i++) out->names[i]=fields[i] ? PtrToUlong(fields[i])-delta : 0;
+    UINT copied=min(a[1],got-delta);
+    m->otmSize=copied;
+    __movsb(P(2),(const BYTE *)m,min(copied,sizeof(*out)));
+    if (copied>sizeof(*out)) __movsb((BYTE *)P(2)+sizeof(*out),(const BYTE *)(m+1),copied-sizeof(*out));
+    HeapFree(heap,0,m);
+    return copied;
+}
 S(GetCharABCWidthsW) { return GetCharABCWidthsW(H(0),a[1],a[2],P(3)); }
 S(GetFontUnicodeRanges) { return GetFontUnicodeRanges(H(0),P(1)); }
 S(GetFontData) { return GetFontData(H(0),a[1],a[2],P(3),a[4]); }
@@ -1595,6 +1625,14 @@ S(CopyEnhMetaFileA) { return ptr32(CopyEnhMetaFileA(H(0),P(1))); }
 S(CopyEnhMetaFileW) { return ptr32(CopyEnhMetaFileW(H(0),P(1))); }
 S(CreateBitmap) { return ptr32(CreateBitmap(a[0],a[1],a[2],a[3],P(4))); }
 S(CreatePen) { return ptr32(CreatePen(a[0],a[1],a[2])); }
+S(ExtCreatePen) {
+    const DWORD *src=P(2);
+    if (!src) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    LOGBRUSH brush={src[0],src[1],src[2]};
+    return ptr32(ExtCreatePen(a[0],a[1],&brush,a[3],P(4)));
+}
+S(PolyBezier) { return PolyBezier(H(0),P(1),a[2]); }
+S(SetDIBitsToDevice) { return SetDIBitsToDevice(H(0),a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],P(9),P(10),a[11]); }
 S(CreatePatternBrush) { return ptr32(CreatePatternBrush(H(0))); }
 S(CreateHatchBrush) { return ptr32(CreateHatchBrush(a[0],a[1])); }
 S(GetNearestColor) { return GetNearestColor(H(0),a[1]); }
