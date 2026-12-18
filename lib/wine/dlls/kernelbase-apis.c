@@ -400,6 +400,29 @@ NTSTATUS WINAPI execute_set_process(HANDLE process,PROCESSINFOCLASS cls,const vo
  * inline UNICODE_STRING layout (ntdll/unix/process.c). */
 NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *out,ULONG size,ULONG *returned)
 {
+    if (cls==ProcessBasicInformation) {
+        PROCESS_BASIC_INFORMATION info={0};
+        unsigned fields[4];
+        if (size!=sizeof(info)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (returned && !process_mode_buffer(returned,sizeof(*returned),TRUE)) return STATUS_ACCESS_VIOLATION;
+        if (!process_mode_buffer(out,sizeof(info),TRUE)) return STATUS_ACCESS_VIOLATION;
+        if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return STATUS_INVALID_HANDLE;
+        NTSTATUS status=GuiRequest(NULL,GUI_PROCESS_QUERY_ID,(ULONG_PTR)process,fields);
+        if (status) return status;
+        /* The guest server owns process identities. A PEB address is local
+         * to a worker's address space and only valid for this process. */
+        info.UniqueProcessId=fields[0];
+        info.InheritedFromUniqueProcessId=fields[1];
+        info.BasePriority=fields[2];
+        info.ExitStatus=fields[3];
+        if (fields[0]==GetCurrentProcessId()) info.PebBaseAddress=NtCurrentTeb()->Peb;
+        SYSTEM_INFO system;
+        GetSystemInfo(&system);
+        info.AffinityMask=system.dwActiveProcessorMask;
+        registry_copy(out,&info,sizeof(info));
+        if (returned) *returned=sizeof(info);
+        return STATUS_SUCCESS;
+    }
     if (cls==ProcessTimes) {
         if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return STATUS_INVALID_HANDLE;
         if (returned) *returned=sizeof(KERNEL_USER_TIMES);
@@ -412,6 +435,17 @@ NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *
         SetLastError(saved);
         if (!id) return error==ERROR_ACCESS_DENIED ? STATUS_ACCESS_DENIED : STATUS_INVALID_HANDLE;
         if (id!=GetCurrentProcessId() && cls!=ProcessSessionInformation) return STATUS_NOT_SUPPORTED;
+    }
+    if (cls==ProcessWow64Information) {
+        /* This entry runs in the native image. The WoW64 thunk supplies
+         * its own low PEB to a 32-bit caller. */
+        if (size!=sizeof(ULONG_PTR)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!process_mode_buffer(out,size,TRUE) ||
+            (returned && !process_mode_buffer(returned,sizeof(*returned),TRUE)))
+            return STATUS_ACCESS_VIOLATION;
+        *(ULONG_PTR *)out=0;
+        if (returned) *returned=size;
+        return STATUS_SUCCESS;
     }
     if (cls==ProcessDefaultHardErrorMode) {
         if (size!=sizeof(UINT)) return STATUS_INFO_LENGTH_MISMATCH;

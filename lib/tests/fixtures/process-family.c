@@ -3,6 +3,24 @@
 #include <winver.h>
 __declspec(dllimport) int _cputs(const char *);
 
+static void check_process_info(const PROCESS_INFORMATION *child,DWORD code)
+{
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *query)(HANDLE,ULONG,void *,ULONG,ULONG *)=(void *)GetProcAddress(nt,"NtQueryInformationProcess");
+    struct { LONG exit_code; void *peb; ULONG_PTR affinity; LONG priority; ULONG_PTR pid,parent; } info;
+    _Static_assert(sizeof(info)==48,"native process information");
+    HANDLE self=GetCurrentProcess();
+    ULONG len=999;
+    if (!query || query(self,0,&info,sizeof(info)-1,&len)!=(LONG)0xc0000004 || len!=999 ||
+        query(self,0,&info,sizeof(info)+1,&len)!=(LONG)0xc0000004 || len!=999) ExitProcess(185);
+    if (query(self,0,&info,sizeof(info),&len) || len!=sizeof(info) || info.exit_code!=STILL_ACTIVE ||
+        info.pid!=GetCurrentProcessId() || !info.peb || !info.affinity || info.priority!=8) ExitProcess(186);
+    if (query(child->hProcess,0,&info,sizeof(info),&len) || info.exit_code!=code ||
+        info.pid!=child->dwProcessId || info.parent!=GetCurrentProcessId()) ExitProcess(187);
+    ULONG_PTR wow=1;
+    if (query(self,26,&wow,sizeof(wow),&len) || len!=sizeof(wow) || wow) ExitProcess(188);
+}
+
 static void check_startup_apis(void)
 {
     HMODULE kernel=LoadLibraryW(L"kernelbase.dll");
@@ -355,10 +373,12 @@ void start(void)
     if (!CreateProcessW(L"family.exe",L"!",0,0,FALSE,CREATE_SUSPENDED,0,0,&si,&child)) ExitProcess(3);
     if (!GetExitCodeProcess(child.hProcess,&code) || code != STILL_ACTIVE ||
         WaitForSingleObject(child.hProcess,5) != WAIT_TIMEOUT) ExitProcess(4);
+    check_process_info(&child,STILL_ACTIVE);
     HANDLE snapshot=process_snapshot();
     _cputs("parent resuming\n");
     if (ResumeThread(child.hThread) != 1 || !CloseHandle(child.hThread)) ExitProcess(5);
     if (WaitForSingleObject(child.hProcess,INFINITE) || !GetExitCodeProcess(child.hProcess,&code) || code != 42) ExitProcess(6);
+    check_process_info(&child,42);
     check_snapshot(snapshot,&child);
     if (!CloseHandle(child.hProcess) || CloseHandle(child.hProcess) || GetLastError() != ERROR_INVALID_HANDLE) ExitProcess(7);
     if (!CreateProcessW(L"family.exe",L"!",0,0,FALSE,0,0,0,&si,&child)) ExitProcess(8);

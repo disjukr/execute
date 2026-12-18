@@ -4,6 +4,47 @@ static struct {
     DWORD reserved[2],image_base,padding[3],process_heap;
     BYTE tail[0x1d4-0x1c]; /* includes TlsBitmapBits and TlsExpansionBitmapBits */
 } peb32;
+
+/* The PEB for a WoW64 caller lives in the low host image, not at the
+ * fixed offset from the native PEB assumed by Wine's Unix loader. */
+_Static_assert(sizeof(PROCESS_BASIC_INFORMATION32)==24,"32-bit process information");
+S(NtQueryInformationProcess)
+{
+    HANDLE process=LongToHandle((LONG)a[0]);
+    ULONG kind=a[1],len=a[3],*returned=P(4);
+    void *out=P(2);
+    switch (kind) {
+    case ProcessBasicInformation:
+    case ProcessWow64Information: {
+        ULONG size=kind==ProcessBasicInformation ? sizeof(PROCESS_BASIC_INFORMATION32) : sizeof(ULONG);
+        if (len!=size) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!out) return STATUS_ACCESS_VIOLATION;
+        PROCESS_BASIC_INFORMATION info;
+        NTSTATUS status=NtQueryInformationProcess(process,ProcessBasicInformation,&info,sizeof(info),NULL);
+        if (status) return status;
+        DWORD peb=info.UniqueProcessId==GetCurrentProcessId() ? ptr32(&peb32) : 0;
+        if (kind==ProcessBasicInformation) {
+            /* Windows 11 WoW64 leaves the BasePriority slot untouched. */
+            PROCESS_BASIC_INFORMATION32 *result=out;
+            result->ExitStatus=info.ExitStatus;
+            result->PebBaseAddress=peb;
+            result->AffinityMask=(ULONG)info.AffinityMask;
+            result->UniqueProcessId=(ULONG)info.UniqueProcessId;
+            result->InheritedFromUniqueProcessId=(ULONG)info.InheritedFromUniqueProcessId;
+        } else *(ULONG *)out=peb;
+        if (returned) *returned=size;
+        return STATUS_SUCCESS;
+    }
+    case ProcessTimes:
+    case ProcessDefaultHardErrorMode:
+    case ProcessSessionInformation:
+    case ProcessWindowInformation:
+        return NtQueryInformationProcess(process,kind,out,len,returned);
+    default:
+        return (NTSTATUS)0xc0000003; /* STATUS_INVALID_INFO_CLASS */
+    }
+}
+
 struct thread32 {
     struct { DWORD flags; WOW64_CONTEXT context; } cpu;
     struct {

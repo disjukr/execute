@@ -107,6 +107,29 @@ static void check_rtl_memory(void)
     if (words(values,12,0x1000001)!=8 || values[2]!=99) ExitProcess(180);
 }
 
+static void check_process_info(void)
+{
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *query)(HANDLE,ULONG,void *,ULONG,ULONG *)=(void *)GetProcAddress(nt,"NtQueryInformationProcess");
+    LONG (WINAPI *zw)(HANDLE,ULONG,void *,ULONG,ULONG *)=(void *)GetProcAddress(nt,"ZwQueryInformationProcess");
+    struct { DWORD exit_code,peb,mask,priority,pid,parent,guard; } record={
+        .priority=0x55555555,.guard=0xa1b2c3d4
+    };
+    DWORD size=999,peb=0,self_peb;
+    HANDLE self=GetCurrentProcess();
+    __asm__("movl %%fs:0x30,%0":"=r"(self_peb));
+    if (!query || !zw || !self_peb) ExitProcess(34);
+    if (query(self,0,&record,23,&size)!=(LONG)0xc0000004 || size!=999 || record.pid ||
+        query(self,0,&record,25,&size)!=(LONG)0xc0000004 || size!=999 || record.pid) ExitProcess(35);
+    if (query(self,0,&record,24,&size) || size!=24 || record.guard!=0xa1b2c3d4 ||
+        record.exit_code!=STILL_ACTIVE || record.pid!=GetCurrentProcessId() || record.peb!=self_peb ||
+        !record.mask || record.priority!=0x55555555) ExitProcess(36);
+    if (zw(self,26,&peb,sizeof(peb),&size) || size!=4 || peb!=self_peb ||
+        *(HMODULE *)(peb+8)!=GetModuleHandleW(NULL) || *(HANDLE *)(peb+24)!=GetProcessHeap())
+        ExitProcess(37);
+    if (query(NULL,0,&record,24,NULL)!=(LONG)0xc0000008) ExitProcess(38);
+}
+
 static void check_nt_memory(void)
 {
     HMODULE nt=GetModuleHandleW(L"ntdll.dll");
@@ -146,6 +169,7 @@ void start(void)
 {
     check_rtl_memory();
     check_nt_memory();
+    check_process_info();
     check_code_change();
     /* Repeatedly cross between the scalar gate and the regular WoW64
      * dispatcher. A wrong stdcall cleanup or a truncated DWORD is visible

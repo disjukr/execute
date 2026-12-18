@@ -817,10 +817,10 @@ DWORD WINAPI GetProcessId(HANDLE process)
 {
     if (process==GetCurrentProcess()) return GetCurrentProcessId();
     if ((ULONG_PTR)process>MAXDWORD) { SetLastError(ERROR_INVALID_HANDLE); return 0; }
-    unsigned pid;
-    const NTSTATUS status=GuiRequest(NULL,GUI_PROCESS_QUERY_ID,(ULONG_PTR)process,&pid);
+    unsigned info[4];
+    const NTSTATUS status=GuiRequest(NULL,GUI_PROCESS_QUERY_ID,(ULONG_PTR)process,info);
     if (status<0) { SetLastError(RtlNtStatusToDosErrorNoTeb(status)); return 0; }
-    return pid;
+    return info[0];
 }
 
 BOOL WINAPI IsWow64Process2(HANDLE process,USHORT *machine,USHORT *native_machine)

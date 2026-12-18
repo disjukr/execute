@@ -1302,6 +1302,9 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         struct get_process_info_reply reply={0};
         req_get_process_info(&(struct get_process_info_request){.handle=handle},&reply);
         result[0]=reply.pid;
+        result[1]=reply.ppid;
+        result[2]=reply.base_priority;
+        result[3]=reply.exit_code;
         break;
     }
     case RPC_QUERY_PROCESS_MACHINE: {
