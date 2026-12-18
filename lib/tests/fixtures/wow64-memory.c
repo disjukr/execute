@@ -192,6 +192,41 @@ static void check_nt_write_watch(void)
         !VirtualFree(base,0,MEM_RELEASE)) ExitProcess(46);
 }
 
+static void check_extended_context(void)
+{
+    static BYTE storage[2][sizeof(CONTEXT)+64];
+    CONTEXT *a=NULL,*b=NULL;
+    DWORD size=0;
+    DWORD64 mask=0;
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    BOOL (WINAPI *init2)(void *,DWORD,CONTEXT **,DWORD *,DWORD64)=
+        (void *)GetProcAddress(kernel,"InitializeContext2");
+    if (!init2 || InitializeContext(NULL,0,&a,&size) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        InitializeContext(NULL,CONTEXT_ALL,&a,&size) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+        size!=sizeof(CONTEXT)+32+3 || a) ExitProcess(81);
+    DWORD short_size=size-1;
+    if (init2(storage[0]+1,CONTEXT_ALL,&a,&short_size,0) ||
+        short_size!=size || GetLastError()!=ERROR_INSUFFICIENT_BUFFER) ExitProcess(82);
+    if (!InitializeContext(storage[0]+1,CONTEXT_ALL,&a,&size) ||
+        !init2(storage[1]+2,CONTEXT_FULL,&b,&size,0) || ((UINT_PTR)a&3) || ((UINT_PTR)b&3) ||
+        a->ContextFlags!=CONTEXT_ALL || b->ContextFlags!=CONTEXT_FULL) ExitProcess(83);
+    a->Eax=42;
+    a->Eip=43;
+    b->Eip=44;
+    if (!CopyContext(b,CONTEXT_INTEGER,a) || b->Eax!=42 || b->Eip!=44 ||
+        !GetXStateFeaturesMask(b,&mask) || mask ||
+        !SetXStateFeaturesMask(b,3) || !GetXStateFeaturesMask(b,&mask) || mask!=3 ||
+        LocateXStateFeature(b,0,&size)!=b->ExtendedRegisters || size!=160 ||
+        LocateXStateFeature(b,1,&size)!=b->ExtendedRegisters+160 || size!=128 ||
+        LocateXStateFeature(b,2,&size)) ExitProcess(84);
+    /* The shared guest feature mask, not the host CPU, controls XSTATE. */
+    if (!GetEnabledXStateFeatures()) {
+        size=sizeof(storage[0]);
+        if (!InitializeContext(storage[0],CONTEXT_ALL|0x40,&a,&size) ||
+            a->ContextFlags!=CONTEXT_ALL) ExitProcess(85);
+    }
+}
+
 static void check_lstrlen(void)
 {
     BYTE *base=VirtualAlloc(NULL,8192,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
@@ -214,6 +249,7 @@ static void check_lstrlen(void)
 
 void start(void)
 {
+    check_extended_context();
     check_lstrlen();
     check_rtl_memory();
     check_nt_memory();
