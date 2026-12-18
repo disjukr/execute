@@ -497,6 +497,15 @@ static void check_position(HMODULE self)
     if (!IsWindowVisible(h)) ExitProcess(32);
     if (GetTopWindow(NULL)!=h) ExitProcess(33);
     if (GetTopWindow(h)) ExitProcess(34);
+    HMENU (WINAPI *system_menu)(HWND,BOOL)=(void *)GetProcAddress(user,"GetSystemMenu");
+    int (WINAPI *menu_count)(HMENU)=(void *)GetProcAddress(user,"GetMenuItemCount");
+    BOOL (WINAPI *remove_item)(HMENU,UINT,UINT)=(void *)GetProcAddress(user,"RemoveMenu");
+    UINT (WINAPI *item_id)(HMENU,int)=(void *)GetProcAddress(user,"GetMenuItemID");
+    HMENU menu=system_menu ? system_menu(h,FALSE) : NULL;
+    if (!menu || !menu_count || !remove_item || system_menu(h,FALSE)!=menu ||
+        menu_count(menu)!=7 || !item_id || item_id(menu,6)!=SC_CLOSE ||
+        !remove_item(menu,SC_CLOSE,MF_BYCOMMAND) || menu_count(menu)!=6 ||
+        system_menu(h,TRUE) || menu_count(system_menu(h,FALSE))!=7) ExitProcess(180);
     HWND (WINAPI *hit)(POINT)=(void *)GetProcAddress(user,"WindowFromPoint");
     HWND (WINAPI *physical)(POINT)=(void *)GetProcAddress(user,"WindowFromPhysicalPoint");
     POINT point={2,2};

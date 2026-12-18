@@ -974,7 +974,6 @@ static struct display_menu_item *find_item(HMENU m,UINT id,UINT flags)
     }
     return NULL;
 }
-#ifdef _WIN64
 static HMENU lookup_system_menu(HWND hwnd)
 {
     unsigned words[2]={0};
@@ -1059,7 +1058,6 @@ BOOL WINAPI RemoveMenu(HMENU handle,UINT item,UINT flags)
     }
     return FALSE;
 }
-#endif
 #ifdef _WIN64
 static BOOL change_hot_key(HWND hwnd,int id,unsigned *key)
 {
@@ -1091,9 +1089,7 @@ DWORD WINAPI CheckMenuItem(HMENU m,UINT id,UINT flags) {
     if (old!=(flags&MF_CHECKED)) {
         i->flags=(i->flags&~MF_CHECKED)|(flags&MF_CHECKED);
         GuiRequest(NULL,GUI_MENU_ITEM_STATE,i->flags,(unsigned *)i);
-#ifdef _WIN64
         publish_system_menu((struct display_menu *)m);
-#endif
     }
     return old;
 }
@@ -1103,9 +1099,7 @@ BOOL WINAPI EnableMenuItem(HMENU m,UINT id,UINT flags) {
     if (old!=(flags&3)) {
         i->flags=(i->flags&~3)|(flags&3);
         GuiRequest(NULL,GUI_MENU_ITEM_STATE,i->flags,(unsigned *)i);
-#ifdef _WIN64
         publish_system_menu((struct display_menu *)m);
-#endif
     }
     return old;
 }
@@ -2038,13 +2032,13 @@ HMENU WINAPI GetMenu(HWND hwnd)
     return dc ? DisplayMenu(dc) : NULL;
 }
 
+#endif
 HMENU WINAPI GetSubMenu(HMENU menu,INT position)
 {
     if (position<0 || !menu || !HeapValidate(GetProcessHeap(),0,menu)) return NULL;
     const struct display_menu_item *item=find_item(menu,position,MF_BYPOSITION);
     return item ? item->submenu : NULL;
 }
-#endif
 #ifdef EXECUTE_USER32_VISIBLE_CHILD_FIXTURE
 /* Explicit first child profile: Unicode, owned, no nonclient decoration
  * or parent z-order controls. hMenu is the control ID, never an HMENU. */
@@ -3512,6 +3506,8 @@ BOOL WINAPI DestroyWindow(HWND hwnd)
     proc(hwnd,WM_DESTROY,0,0);
     if ((proc=window_procedure(hwnd))) proc(hwnd,WM_NCDESTROY,0,0);
     if (menu) DestroyMenu(menu);
+    HMENU system=lookup_system_menu(hwnd);
+    if (system) DestroyMenu(system);
     return GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
 #endif
 }
@@ -3568,8 +3564,8 @@ BOOL WINAPI ShowWindowAsync(HWND hwnd,int command)
 #include "user32-defer-window-pos.h"
 #include "user32-display-enumeration.h"
 #include "user32-display-paths.h"
-#include "user32-menu-items.h"
 #endif
+#include "user32-menu-items.h"
 
 static BOOL change_pointer_capture(HWND hwnd,HWND *previous)
 {
