@@ -121,6 +121,9 @@ void start(void)
     struct { SYSTEM_INFO info; DWORD sentinel; } sys;
     sys.sentinel=0xabcdef01;
     GetSystemInfo(&sys.info);
+    BOOL (WINAPI *get_boot)(DWORD *)=(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"GetOsSafeBootMode");
+    DWORD boot=0xffffffff;
+    if (!get_boot || !get_boot(&boot) || boot) ExitProcess(93);
     if (sys.info.wProcessorArchitecture!=PROCESSOR_ARCHITECTURE_INTEL ||
         sys.info.dwPageSize!=4096 || sys.info.dwAllocationGranularity!=65536 ||
         sys.info.lpMaximumApplicationAddress!=(void *)0x7ffeffff ||

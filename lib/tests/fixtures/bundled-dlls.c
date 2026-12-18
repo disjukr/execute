@@ -453,6 +453,9 @@ static void check_offered_memory(void)
     ULONG node=~0u,needed=0;
     SYSTEM_INFO cpu;
     GetSystemInfo(&cpu);
+    BOOL (WINAPI *get_boot)(DWORD *)=(void *)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),"GetOsSafeBootMode");
+    DWORD boot=0xffffffff;
+    if (!get_boot || !get_boot(&boot) || boot) ExitProcess(2581);
     if (!highest_node(&node) || node || system_info(55,NULL,0,&needed)!=(LONG)0xc0000004 ||
         needed!=sizeof(ULONG) || system_info(55,&map,sizeof(map),&needed) || needed!=sizeof(map) ||
         map.highest || map.affinity.Group || !map.affinity.Mask || map.affinity.Mask!=cpu.dwActiveProcessorMask)

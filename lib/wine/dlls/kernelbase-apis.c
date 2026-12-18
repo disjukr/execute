@@ -200,6 +200,13 @@ BOOL WINAPI SetDllDirectoryW(const WCHAR *path)
     return !result;
 }
 
+BOOL WINAPI execute_GetOsSafeBootMode(DWORD *flags)
+{
+    if (!flags) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    *flags=((const KUSER_SHARED_DATA *)EXECUTE_SHARED_USER_DATA)->SafeBootMode;
+    return TRUE;
+}
+
 static LONGLONG guest_time_zone_bias(void)
 {
     /* Wine's conversion subtracts the active bias. The compact guest keeps

@@ -1077,6 +1077,11 @@ static void system_info32(UINT *a,BOOL native) {
         out->maximum=(DWORD)min((ULONG_PTR)info.lpMaximumApplicationAddress,(ULONG_PTR)0xfffeffff);
     }
 }
+S(GetOsSafeBootMode)
+{
+    BOOL (WINAPI *get)(DWORD *)=(void *)native_export(L"kernelbase.dll","GetOsSafeBootMode");
+    return get && get(P(0));
+}
 S(GetSystemInfo) { system_info32(a,FALSE); return 0; }
 S(GetNativeSystemInfo) { system_info32(a,TRUE); return 0; }
 S(GetNumaHighestNodeNumber) { return GetNumaHighestNodeNumber(P(0)); }
