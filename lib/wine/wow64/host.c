@@ -549,6 +549,24 @@ S(RegDeleteValueA) {
     HeapFree(GetProcessHeap(),0,name);
     return status;
 }
+S(RegNotifyChangeKeyValue)
+{
+    LSTATUS (WINAPI *watch)(HKEY,BOOL,DWORD,HANDLE,BOOL)=
+        (void *)native_export(L"kernelbase.dll","RegNotifyChangeKeyValue");
+    return watch ? watch(KEY32(0),a[1],a[2],LongToHandle(a[3]),a[4]) : ERROR_PROC_NOT_FOUND;
+}
+S(RegisterGPNotificationInternal)
+{
+    BOOL (WINAPI *subscribe)(HANDLE,BOOL)=
+        (void *)native_export(L"kernelbase.dll","RegisterGPNotificationInternal");
+    return subscribe && subscribe(LongToHandle(a[0]),a[1]);
+}
+S(UnregisterGPNotificationInternal)
+{
+    BOOL (WINAPI *unsubscribe)(HANDLE)=
+        (void *)native_export(L"kernelbase.dll","UnregisterGPNotificationInternal");
+    return unsubscribe && unsubscribe(LongToHandle(a[0]));
+}
 S(RegCloseKey) { return RegCloseKey(KEY32(0)); }
 #undef KEY32
 

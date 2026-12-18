@@ -157,26 +157,43 @@ static void check_registry_resource(HKEY key)
         text[0]!=L'L' || text[1]!=L'o' || text[2]) ExitProcess(44);
 }
 
+#endif
+
 static void check_policy_notifications(void)
 {
+#ifdef EXECUTE_REGISTRY32
+    HMODULE base=GetModuleHandleW(L"kernel32.dll");
+#else
     HMODULE base=GetModuleHandleW(L"kernelbase.dll");
+#endif
     BOOL (WINAPI *subscribe)(HANDLE,BOOL)=(void *)GetProcAddress(base,"RegisterGPNotificationInternal");
     BOOL (WINAPI *unsubscribe)(HANDLE)=(void *)GetProcAddress(base,"UnregisterGPNotificationInternal");
     HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL);
     if (!event || !subscribe || !unsubscribe) ExitProcess(45);
     if (!subscribe(event,FALSE)) ExitProcess(1000+GetLastError());
+    HKEY watched;
+    HANDLE change=CreateEventW(NULL,FALSE,FALSE,NULL);
+    LSTATUS (WINAPI *notify)(HKEY,BOOL,DWORD,HANDLE,BOOL)=
+        (void *)GetProcAddress(GetModuleHandleW(L"advapi32.dll"),"RegNotifyChangeKeyValue");
+    if (!change || !notify || RegOpenKeyExW(HKEY_CURRENT_USER,L"Software\\Policies",0,
+        KEY_NOTIFY|KEY_WOW64_64KEY,&watched) ||
+        notify(watched,TRUE,0,change,TRUE)!=ERROR_INVALID_PARAMETER ||
+        notify(watched,TRUE,REG_NOTIFY_CHANGE_NAME,change,TRUE)) ExitProcess(52);
     const char *paths[]={"Software\\Policies\\One","Software\\Policies\\Two","Software\\Policies\\Three"};
     for (int i=0;i<3;++i) {
         HKEY policy=NULL;
         DWORD disposition=0;
         if (i==2 && !unsubscribe(event)) ExitProcess(46);
-        if (RegCreateKeyExA(HKEY_CURRENT_USER,paths[i],0,NULL,0,KEY_READ,NULL,&policy,&disposition) ||
+        if (RegCreateKeyExA(HKEY_CURRENT_USER,paths[i],0,NULL,0,KEY_READ|KEY_WOW64_64KEY,NULL,&policy,&disposition) ||
             !policy || disposition!=REG_CREATED_NEW_KEY || RegCloseKey(policy)) ExitProcess(47);
+        if (WaitForSingleObject(change,0)!=(i ? WAIT_TIMEOUT : WAIT_OBJECT_0)) ExitProcess(53+i);
         if (WaitForSingleObject(event,i==2 ? 50 : 3000)!=(i==2 ? WAIT_TIMEOUT : WAIT_OBJECT_0)) ExitProcess(48+i);
     }
+    if (RegCloseKey(watched) || !CloseHandle(change)) ExitProcess(56);
     if (unsubscribe(event) || GetLastError()!=ERROR_INVALID_HANDLE || !CloseHandle(event)) ExitProcess(51);
 }
 
+#ifndef EXECUTE_REGISTRY32
 static void check_locale_sort_cache(void)
 {
     for (unsigned i=0;i<64;++i) {
@@ -227,6 +244,7 @@ void start(void)
     char profile[8];
     if (GetPrivateProfileStringA("main","name","",profile,sizeof(profile),"C:\\fixture.ini")!=4 ||
         profile[0]!='T' || profile[3]!='t' || profile[4]) ExitProcess(6);
+    check_policy_notifications();
     ExitProcess(42);
 #else
     HKEY key = NULL, nested = NULL;
