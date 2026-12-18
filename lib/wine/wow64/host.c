@@ -1228,6 +1228,7 @@ S(GetSystemInfo) { system_info32(a,FALSE); return 0; }
 S(GetNativeSystemInfo) { system_info32(a,TRUE); return 0; }
 S(GetNumaHighestNodeNumber) { return GetNumaHighestNodeNumber(P(0)); }
 S(GetCurrentProcessorNumber) { return GetCurrentProcessorNumber(); }
+S(GuestXStateFeatures) { *(DWORD64 *)P(0)=GetEnabledXStateFeatures(); return 0; }
 S(GuestTicks64) { *(ULONGLONG *)P(0)=GetTickCount64(); return 0; }
 S(SetThreadErrorMode) { return SetThreadErrorMode(a[0],P(1)); }
 S(GetThreadErrorMode) { return GetThreadErrorMode(); }

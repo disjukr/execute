@@ -15,7 +15,7 @@ static void WINAPI destroy_slot(void *value)
 }
 
 struct context {
-    DWORD parent,index,teb,child,started;
+    DWORD parent,index,teb,child,started,child_teb;
     HANDLE event;
     HMODULE late,child_module;
     CRITICAL_SECTION lock;
@@ -29,6 +29,7 @@ static DWORD WINAPI worker(void *param)
     static_data()[2]=99;
     DWORD id=GetCurrentThreadId();
     if (FlsGetValue(fls) || !FlsSetValue(fls,(void *)id) || (DWORD)FlsGetValue(fls)!=id) return 32;
+    ctx->child_teb=__readfsdword(0x18);
     if (id==ctx->parent || id!=ctx->child || __readfsdword(0x18)==ctx->teb ||
         __readfsdword(0x24)!=id || !GetModuleHandleW(NULL)) return 10;
     HMODULE lib=GetModuleHandleW(L"kernel32");
@@ -98,6 +99,60 @@ static void check_process_list(void)
     if (!found || !WTSEnumerateProcessesExA(NULL,&level,WTS_CURRENT_SESSION,(char **)&rows,&count) ||
         !count || !rows[0].pProcessName || !IsValidSid(rows[0].pUserSid) ||
         !WTSFreeMemoryExA(WTSTypeProcessInfoLevel0,rows,count)) ExitProcess(36);
+}
+
+static void check_topology(void)
+{
+    HMODULE native=LoadLibraryW(L"ntdll.dll");
+    LONG (WINAPI *query)(ULONG,void *,ULONG,ULONG *)=(void *)GetProcAddress(native,"NtQuerySystemInformation");
+    DWORD64 (WINAPI *features)(DWORD64)=(void *)GetProcAddress(native,"RtlGetEnabledExtendedFeatures");
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    DWORD bytes=0, required=0;
+    if (!query || !features || GetEnabledXStateFeatures()!=features(~0ULL) || features(0)) ExitProcess(60);
+    if (GetLogicalProcessorInformation(NULL,NULL) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        GetLogicalProcessorInformation(NULL,&bytes) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+        !bytes || bytes%24 || query(73,NULL,0,&required)!=(LONG)0xc0000004 || required!=bytes)
+        ExitProcess(61);
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION *items=HeapAlloc(GetProcessHeap(),0,bytes+4);
+    if (!items) ExitProcess(62);
+    *(DWORD *)items=0x1234abcd;
+    *(DWORD *)((BYTE *)items+bytes)=0xfeed7654;
+    required=bytes-1;
+    if (GetLogicalProcessorInformation(items,&required) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+        required!=bytes || *(DWORD *)items!=0x1234abcd || !GetLogicalProcessorInformation(items,&required) ||
+        required!=bytes || *(DWORD *)((BYTE *)items+bytes)!=0xfeed7654) ExitProcess(63);
+    DWORD cores=0, package=0, numa=0;
+    for (DWORD i=0;i<bytes/sizeof(*items);i++) {
+        DWORD mask=items[i].ProcessorMask;
+        if (!mask || (mask&~info.dwActiveProcessorMask)) ExitProcess(64);
+        if (items[i].Relationship==RelationProcessorCore) cores|=mask;
+        if (items[i].Relationship==RelationNumaNode) numa|=mask;
+        if (items[i].Relationship==RelationProcessorPackage) package|=mask;
+    }
+    if (cores!=info.dwActiveProcessorMask || package!=cores || numa!=cores) ExitProcess(65);
+    HeapFree(GetProcessHeap(),0,items);
+}
+
+static void check_native_thread(HANDLE thread,DWORD id,DWORD teb)
+{
+    HMODULE native=LoadLibraryW(L"ntdll.dll");
+    LONG (WINAPI *query)(HANDLE,ULONG,void *,ULONG,ULONG *)=(void *)GetProcAddress(native,"NtQueryInformationThread");
+    LONG (WINAPI *zw)(HANDLE,ULONG,void *,ULONG,ULONG *)=(void *)GetProcAddress(native,"ZwQueryInformationThread");
+    struct { DWORD status,teb,pid,tid,affinity,priority,base,guard; } info;
+    ULONG used=0;
+    info.guard=0x23456789;
+    if (!query || !zw || query(thread,0,&info,sizeof(info),&used) || used!=28 ||
+        info.status!=STILL_ACTIVE || info.teb!=teb || info.pid!=GetCurrentProcessId() ||
+        info.tid!=id || !info.affinity || info.guard!=0x23456789) ExitProcess(66);
+    info.teb=0x23456789;
+    if (zw(thread,0,&info,4,&used) || used!=4 || info.teb!=0x23456789 ||
+        query(GetCurrentProcess(),0,&info,28,NULL)!=(LONG)0xc0000008) ExitProcess(67);
+    GROUP_AFFINITY group;
+    if (query(thread,30,NULL,0,&used)!=(LONG)0xc0000004 || used!=sizeof(group) ||
+        query(thread,30,&group,sizeof(group),&used) || used!=12 || group.Group ||
+        group.Mask!=info.affinity || group.Reserved[0] || group.Reserved[1] || group.Reserved[2])
+        ExitProcess(68);
 }
 
 static void check_snapshot(DWORD kind, DWORD other)
@@ -195,6 +250,7 @@ void start(void)
         (values.first.LowPart==values.second.LowPart && values.first.HighPart==values.second.HighPart) ||
         values.guard!=0x17592) ExitProcess(58);
     check_process_list();
+    check_topology();
     struct context ctx;
     if (!static_data() || static_data()[1]!=GetCurrentThreadId() || tls_attach!=1) ExitProcess(25);
     static_data()[2]=41;
@@ -203,6 +259,7 @@ void start(void)
     if (fls==FLS_OUT_OF_INDEXES || FlsGetValue(fls) || GetLastError()!=ERROR_SUCCESS ||
         !FlsSetValue(fls,(void *)ctx.parent)) ExitProcess(31);
     ctx.teb=__readfsdword(0x18);
+    check_native_thread(GetCurrentThread(),ctx.parent,ctx.teb);
     ctx.index=TlsAlloc();
     ctx.event=CreateEventW(NULL,FALSE,FALSE,NULL);
     ctx.stage=0;
@@ -223,6 +280,7 @@ void start(void)
         ExitProcess(GetExitCodeThread(t,&code) && code!=STILL_ACTIVE ? code : 4);
     }
     ctx.late=LoadLibraryW(L"version.dll");
+    check_native_thread(t,ctx.child,ctx.child_teb);
     if (!ctx.late || InterlockedIncrement(&ctx.stage)!=2) ExitProcess(5);
     LeaveCriticalSection(&ctx.lock);
     if (WaitForSingleObject(t,5000)!=WAIT_OBJECT_0 || !GetExitCodeThread(t,&code) || code!=42)

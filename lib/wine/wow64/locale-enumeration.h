@@ -15,7 +15,7 @@ struct locale_list {
 };
 static struct thread32 *current_thread32(void)
 {
-    return *(struct thread32 **)((BYTE *)NtCurrentTeb()+0x1488);
+    return *thread32_slot(NtCurrentTeb());
 }
 static BOOL record_locale(WCHAR *name,DWORD value)
 {

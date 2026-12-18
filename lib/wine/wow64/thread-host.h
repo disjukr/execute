@@ -21,6 +21,14 @@ _Static_assert(offsetof(struct thread32,teb.syscall)-offsetof(struct thread32,te
                "TEB32.WOW32Reserved");
 static SIZE_T default_stack;
 
+/* The WOW64 CPU context occupies the first field of the allocation.
+ * TLS slot 1 is reserved by the guest loader for this pointer. */
+static struct thread32 **thread32_slot(void *teb)
+{
+    return (struct thread32 **)((BYTE *)teb+0x1488);
+}
+
+
 static struct thread32 *prepare_thread32(SIZE_T requested, DWORD flags, DWORD entry, DWORD proc, DWORD arg)
 {
     SIZE_T stack_size=flags&STACK_SIZE_PARAM_IS_A_RESERVATION && requested
@@ -63,9 +71,58 @@ static DWORD WINAPI enter_thread32(void *data)
     struct thread32 *t=data;
     t->teb.tid=GetCurrentThreadId();
     InitWowTeb(&t->teb,leaf32);
-    *(void **)((BYTE *)NtCurrentTeb()+0x1488)=&t->cpu;
+    *thread32_slot(NtCurrentTeb())=t;
     BTCpuSimulate();
     return ERROR_BAD_EXE_FORMAT;
+}
+
+_Static_assert(sizeof(THREAD_BASIC_INFORMATION32)==28,"32-bit thread information");
+_Static_assert(sizeof(WINE_THREAD_BASIC_INFORMATION)==48,"native thread information");
+S(NtQueryInformationThread)
+{
+    HANDLE thread=LongToHandle(a[0]);
+    ULONG kind=a[1],len=a[3],*retlen=P(4);
+    void *out=P(2);
+    if (!out && len) return (NTSTATUS)0xc0000005;
+    switch (kind) {
+    case ThreadBasicInformation: {
+        WINE_THREAD_BASIC_INFORMATION info;
+        NTSTATUS status=NtQueryInformationThread(thread,kind,&info,sizeof(info),NULL);
+        if (status) return status;
+        THREAD_BASIC_INFORMATION32 info32={0};
+        info32.ExitStatus=info.ExitStatus;
+        /* The x86 stack and TEB live in the allocation referenced by
+         * the target thread's WOW64 CPU slot. */
+        if (info.TebBaseAddress && HandleToULong(info.ClientId.UniqueProcess)==GetCurrentProcessId()) {
+            struct thread32 *t=*thread32_slot(info.TebBaseAddress);
+            if (t) info32.TebBaseAddress=ptr32(&t->teb);
+        }
+        put_client_id(&info32.ClientId,&info.ClientId);
+        info32.AffinityMask=(ULONG)info.AffinityMask;
+        info32.Priority=info.Priority;
+        info32.BasePriority=info.BasePriority;
+        ULONG used=min(len,sizeof(info32));
+        if (used) __movsb(out,(const BYTE *)&info32,used);
+        if (retlen) *retlen=used;
+        return 0;
+    }
+    case 30: { /* ThreadGroupInformation */
+        struct { DWORD mask; WORD group,reserved[3]; } *group=P(2);
+        if (retlen) *retlen=sizeof(*group);
+        if (len!=sizeof(*group)) return STATUS_INFO_LENGTH_MISMATCH;
+        GROUP_AFFINITY affinity;
+        NTSTATUS status=NtQueryInformationThread(thread,kind,&affinity,sizeof(affinity),NULL);
+        if (status) return status;
+        group->mask=(DWORD)affinity.Mask;
+        group->group=affinity.Group;
+        __stosb((BYTE *)group->reserved,0,sizeof(group->reserved));
+        return 0;
+    }
+    case 42: /* ThreadDynamicCodePolicyInfo */
+        return NtQueryInformationThread(thread,kind,out,len,retlen);
+    default:
+        return (NTSTATUS)0xc0000003;
+    }
 }
 
 S(GuestCreateThread) {
@@ -89,7 +146,7 @@ S(GuestCreateThread) {
 }
 S(GuestExitThread) {
     DWORD code=a[0];
-    void **cpu=(void **)((BYTE *)NtCurrentTeb()+0x1488);
+    struct thread32 **cpu=thread32_slot(NtCurrentTeb());
     void *allocation=*cpu;
     *cpu=NULL;
     /* The Unix-call dispatch has already switched to the native stack. */

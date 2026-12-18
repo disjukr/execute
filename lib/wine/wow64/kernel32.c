@@ -137,6 +137,13 @@ BOOL WINAPI PortInitializeCriticalSectionEx(CRITICAL_SECTION *cs,DWORD spins,DWO
 }
 
 /* The service gate returns one DWORD. Return all 64 bits in EDX:EAX. */
+void WINAPI GuestXStateFeatures(DWORD64 *);
+DWORD64 WINAPI PortGetEnabledXStateFeatures(void)
+{
+    DWORD64 features;
+    GuestXStateFeatures(&features);
+    return features;
+}
 void WINAPI GuestTicks64(ULONGLONG *);
 ULONGLONG WINAPI PortGetTickCount64(void)
 {

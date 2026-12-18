@@ -18,6 +18,44 @@ _Static_assert(sizeof(SYSTEM_THREAD_INFORMATION32)==0x40,"32-bit thread record")
 _Static_assert(sizeof(SYSTEM_EXTENDED_THREAD_INFORMATION32)==0x60,"32-bit extended thread record");
 _Static_assert(sizeof(SYSTEM_BASIC_INFORMATION32)==44,"32-bit basic system information");
 
+/* The shared guest topology contains at most 64 cores, one NUMA node
+ * and one package. A PE32 affinity mask only represents the low 32 cores. */
+_Static_assert(sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION32)==24,"32-bit logical processor record");
+static NTSTATUS query_topology32(SYSTEM_LOGICAL_PROCESSOR_INFORMATION32 *out,ULONG size,ULONG *needed)
+{
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION info[64+2];
+    ULONG bytes=0, count=0;
+    NTSTATUS status=NtQuerySystemInformation(73,info,sizeof(info),&bytes);
+    if (status) return status;
+    for (ULONG i=0;i<bytes/sizeof(*info);i++)
+        if ((ULONG)info[i].ProcessorMask) count++;
+    if (needed) *needed=count*sizeof(*out);
+    if (size<count*sizeof(*out)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!out) return (NTSTATUS)0xc0000005;
+    for (ULONG i=0;i<bytes/sizeof(*info);i++) {
+        if (!(ULONG)info[i].ProcessorMask) continue;
+        out->ProcessorMask=(ULONG)info[i].ProcessorMask;
+        out->Relationship=info[i].Relationship;
+        out->Reserved[0]=info[i].Reserved[0];
+        out->Reserved[1]=info[i].Reserved[1];
+        out++;
+    }
+    return 0;
+}
+
+S(GetLogicalProcessorInformation)
+{
+    ULONG *length=P(1);
+    if (!length) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    NTSTATUS status=query_topology32(P(0),*length,length);
+    if (!status) return TRUE;
+    SetLastError(status==STATUS_INFO_LENGTH_MISMATCH ? ERROR_INSUFFICIENT_BUFFER : RtlNtStatusToDosError(status));
+    return FALSE;
+}
+
 static NTSTATUS query_processes32(ULONG kind,void *result,ULONG size,ULONG *needed)
 {
     /* Size the temporary snapshot from the server, independently of the
@@ -61,6 +99,8 @@ S(NtQuerySystemInformation)
         if (!status) *(USHORT *)result=PROCESSOR_ARCHITECTURE_INTEL;
         return status;
     }
+    case 73: /* SystemLogicalProcessorInformation */
+        return query_topology32(result,size,needed);
     case SystemProcessInformation:
     case 57: /* SystemExtendedProcessInformation */
         return query_processes32(kind,result,size,needed);

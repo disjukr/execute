@@ -5,6 +5,11 @@
 #include <intrin.h>
 typedef LONG NTSTATUS;
 
+DWORD64 WINAPI RtlGetEnabledExtendedFeatures(DWORD64 mask)
+{
+    return mask & GetEnabledXStateFeatures();
+}
+
 NTSTATUS WINAPI RtlInitializeCriticalSection(RTL_CRITICAL_SECTION *cs)
 {
     InitializeCriticalSection(cs);
