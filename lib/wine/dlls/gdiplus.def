@@ -11,6 +11,8 @@ GdipCloneFontFamily @49
 GdipCloneImage @50
 GdipCreateBitmapFromFile @66
 GdipCreateBitmapFromFileICM @67
+GdipCreateBitmapFromGdiDib @68
+GdipCreateBitmapFromHBITMAP @70
 GdipCreateBitmapFromResource @72
 GdipCreateBitmapFromScan0 @73
 GdipCreateBitmapFromStream @74
@@ -59,6 +61,8 @@ GdipGetImageEncodersSize @273
 GdipGetImageGraphicsContext @275
 GdipGetImageHeight @276
 GdipGetImageHorizontalResolution @277
+GdipGetImagePalette @278
+GdipGetImagePaletteSize @279
 GdipGetImagePixelFormat @280
 GdipGetImageRawFormat @281
 GdipGetImageType @283
@@ -78,6 +82,7 @@ GdipResetClip @457
 GdipSaveImageToFile @477
 GdipSetClipRectI @493
 GdipSetClipRegion @494
+GdipSetImagePalette @514
 GdipSetImageAttributesWrapMode @513
 GdipSetStringFormatAlign @567
 GdipSetStringFormatFlags @569

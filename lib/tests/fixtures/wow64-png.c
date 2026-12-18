@@ -48,5 +48,24 @@ void start(void)
         n!=sizeof(png) || !CloseHandle(h)) ExitProcess(158);
     if (file(path,&bitmap) || !bitmap || pixel(bitmap,1,0,&color) ||
         color!=0x8000ff00 || dispose(bitmap)) ExitProcess(159);
+
+    // A positive-height packed DIB starts at the bottom. Conversion to an
+    // HBITMAP and back must preserve orientation and own the returned copy.
+    int (WINAPI *dib)(const BITMAPINFO *,void *,void **)=(void *)GetProcAddress(g,"GdipCreateBitmapFromGdiDib");
+    int (WINAPI *from)(HBITMAP,HPALETTE,void **)=(void *)GetProcAddress(g,"GdipCreateBitmapFromHBITMAP");
+    int (WINAPI *to)(void *,HBITMAP *,DWORD)=(void *)GetProcAddress(g,"GdipCreateHBITMAPFromBitmap");
+    BOOL (WINAPI *destroy)(HGDIOBJ)=(void *)GetProcAddress(LoadLibraryW(L"gdi32.dll"),"DeleteObject");
+    BITMAPINFO info={.bmiHeader={sizeof(BITMAPINFOHEADER),1,2,1,24,BI_RGB}};
+    BYTE rgb[]={3,2,1,0,0x66,0x55,0x44,0};
+    HBITMAP native=NULL;
+    if (!dib || !from || !to || !destroy || from(NULL,NULL,&bitmap)!=2) ExitProcess(160);
+    if (dib(&info,rgb,&bitmap) || pixel(bitmap,0,0,&color) || color!=0xff445566 ||
+        pixel(bitmap,0,1,&color) || color!=0xff010203) ExitProcess(161);
+    if (to(bitmap,&native,0) || !native || dispose(bitmap)) ExitProcess(162);
+    if (from(native,NULL,&bitmap) || !bitmap || !destroy(native)) ExitProcess(163);
+    if (pixel(bitmap,0,0,&color) || color!=0xff445566 || pixel(bitmap,0,1,&color) ||
+        color!=0xff010203 || dispose(bitmap)) ExitProcess(164);
+    info.bmiHeader.biHeight=INT_MIN;
+    if (dib(&info,rgb,&bitmap)!=2) ExitProcess(165);
     ExitProcess(42);
 }
