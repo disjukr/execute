@@ -49,6 +49,10 @@ static void check_gdi(void)
     if (GetGlyphIndicesW(dc,L"AB",2,indices,0)!=2 || !GetCharWidthI(dc,0,2,indices,widths) ||
         !GetCharABCWidthsI(dc,0,2,indices,abc) || !widths[0] ||
         abc[0].abcA+(INT)abc[0].abcB+abc[0].abcC!=widths[0]) ExitProcess(203);
+    INT modern[3],compat[4]={0,0,0,0x12345678};
+    if (!GetCharWidth32W(dc,'A','C',modern) || !GetCharWidthW(dc,'A','C',compat) ||
+        compat[0]!=modern[0] || compat[1]!=modern[1] || compat[2]!=modern[2] ||
+        compat[3]!=0x12345678 || GetCharWidthW(dc,'C','A',compat)) ExitProcess(208);
     SIZE extent,legacy;
     if (!GetTextExtentPoint32W(dc,L"AB",2,&extent) || extent.cx<=0 || extent.cy<=0 ||
         !GetTextExtentPointW(dc,L"AB",2,&legacy) || legacy.cx!=extent.cx || legacy.cy!=extent.cy ||
