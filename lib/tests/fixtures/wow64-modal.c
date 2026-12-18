@@ -82,14 +82,21 @@ static void check_icon(HMODULE self)
     HMODULE image=LoadLibraryExW(path,NULL,LOAD_LIBRARY_AS_IMAGE_RESOURCE);
     if (image!=self || !FreeLibrary(image) || extract(path,-1,NULL,NULL,0)!=1) ExitProcess(56);
     HICON icon=NULL;
-    if (extract(path,0,NULL,&icon,1)!=1 || !icon) ExitProcess(57);
+    if (extract(path,0,NULL,&icon,1)!=1 || !icon || !DestroyIcon(icon)) ExitProcess(57);
+    HICON (WINAPI *associated)(HMODULE,LPWSTR,WORD *)=(void *)GetProcAddress(shell,"ExtractAssociatedIconW");
+    HICON (WINAPI *associated_a)(HMODULE,LPSTR,WORD *)=(void *)GetProcAddress(shell,"ExtractAssociatedIconA");
+    WORD index=0;
+    char ansi[MAX_PATH];
+    for (unsigned i=0; i<MAX_PATH; ++i) if (!(ansi[i]=(char)path[i])) break;
+    if (!associated_a || !(icon=associated_a(self,ansi,NULL)) || !DestroyIcon(icon)) ExitProcess(59);
+    if (!associated || !(icon=associated(self,path,&index)) || index) ExitProcess(60);
+    FreeLibrary(shell);
     HICON copy=CopyImage(icon,IMAGE_ICON,16,16,0);
     ICONINFO planes;
     if (!copy || copy==icon || !DestroyIcon(icon) || !GetIconInfo(copy,&planes) ||
         !planes.fIcon || planes.xHotspot!=8 || planes.yHotspot!=8 ||
         !DeleteObject(planes.hbmColor) || !DeleteObject(planes.hbmMask) || !DestroyIcon(copy))
         ExitProcess(58);
-    FreeLibrary(shell);
 }
 
 static LPARAM moved,sized;

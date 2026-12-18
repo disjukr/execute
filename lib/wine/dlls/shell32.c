@@ -464,6 +464,37 @@ DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEINFOW *inf
 
 #define TRACE(...) ((void)0)
 #define ICO_ExtractIconExW(path,icons,index,count,cx,cy,ids,flags) extract(path,index,cx,cy,icons,ids,count,flags)
+/* Resolve the first open handler only when the file has no icon of its
+ * own. Do not introduce eager links from console Shell32 to USER or SHLWAPI. */
+static HINSTANCE shell_find_associated_program(LPCWSTR path, LPCWSTR directory, LPWSTR out)
+{
+    DWORD length = MAX_PATH;
+    const WCHAR *extension = NULL;
+    HMODULE dll;
+    HRESULT (WINAPI *query)(DWORD, DWORD, LPCWSTR, LPCWSTR, LPWSTR, DWORD *);
+    for (; *path; path++) {
+        if (*path == L'\\' || *path == L'/') extension = NULL;
+        if (*path == L'.') extension = path;
+    }
+    if (!extension || !extension[1]) return NULL;
+    if (!(dll = LoadLibraryW(L"shlwapi.dll"))) return NULL;
+    query = (void *)GetProcAddress(dll, "AssocQueryStringW");
+    /* ASSOCSTR_EXECUTABLE */
+    BOOL found = query && query(0, 2, extension, L"open", out, &length) == S_OK;
+    FreeLibrary(dll);
+    return found ? (HINSTANCE)33 : NULL;
+}
+
+static HICON shell_load_fallback_icon(HINSTANCE instance, LPCWSTR name)
+{
+    HMODULE user = GetModuleHandleW(L"user32.dll");
+    HANDLE (WINAPI *load)(HINSTANCE,LPCWSTR,UINT,int,int,UINT);
+    if (!user) return NULL;
+    load = (void *)GetProcAddress(user, "LoadImageW");
+    if (!load) return NULL;
+    HICON icon = load(instance, name, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
+    return icon ? icon : load(NULL, MAKEINTRESOURCEW(32512), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
+}
 #include "wine-extract-icon.inc"
 #undef ICO_ExtractIconExW
 #undef TRACE
