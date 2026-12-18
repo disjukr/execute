@@ -3,6 +3,7 @@
 #include "winternl.h"
 
 __declspec(dllimport) void WINAPI ExitProcess(UINT);
+__declspec(dllimport) ULONG WINAPI RtlGetCurrentServiceSessionId(void);
 static DECLSPEC_ALIGN(16) BYTE source[0x500], destination[0x500];
 static struct
 {
@@ -21,6 +22,7 @@ void start(void)
     CONTEXT_EX *src_ex = NULL, *dst_ex = NULL;
     CONTEXT *src, *dst;
     ULONG len = 0x1234;
+    if (RtlGetCurrentServiceSessionId()) ExitProcess(90);
 
     if (RtlGetExtendedContextLength(0, &len) != STATUS_INVALID_PARAMETER || len != 0x1234 ||
         RtlGetExtendedContextLength(CONTEXT_FULL, &len) || len != 0x4ff ||

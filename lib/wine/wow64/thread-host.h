@@ -35,7 +35,37 @@ S(NtQueryInformationProcess)
         if (returned) *returned=size;
         return STATUS_SUCCESS;
     }
+    case ProcessImageFileName:
+    case ProcessImageFileNameWin32:
+    case 60: /* ProcessCommandLineInformation, absent from MinGW */
+    {
+        /* Wine wow64/process.c uses an inline UNICODE_STRING32 and adjusts
+         * both buffer sizes for the wider native header. Bound the temporary
+         * by the USHORT string length, even if the caller passes MAXDWORD. */
+        struct { UNICODE_STRING str; WCHAR text[MAX_PATH]; } local;
+        const ULONG delta=sizeof(UNICODE_STRING)-sizeof(UNICODE_STRING32);
+        ULONG capacity=min(len,0x10000u+sizeof(UNICODE_STRING32))+delta,needed=0;
+        UNICODE_STRING *str=&local.str;
+        if (capacity>sizeof(local)) {
+            str=HeapAlloc(GetProcessHeap(),0,capacity);
+            if (!str) return (NTSTATUS)0xc0000017; /* STATUS_NO_MEMORY */
+        }
+        NTSTATUS status=NtQueryInformationProcess(process,kind,str,capacity,&needed);
+        if (!status) {
+            if (out) {
+                UNICODE_STRING32 *result=out;
+                result->Length=str->Length;
+                result->MaximumLength=str->MaximumLength;
+                result->Buffer=ptr32(result+1);
+                __movsb((BYTE *)(result+1),(BYTE *)str->Buffer,str->MaximumLength);
+            } else status=STATUS_ACCESS_VIOLATION;
+        }
+        if (str!=&local.str) HeapFree(GetProcessHeap(),0,str);
+        if (returned && needed>=delta) *returned=needed-delta;
+        return status;
+    }
     case ProcessTimes:
+    case ProcessExecuteFlags:
     case ProcessDefaultHardErrorMode:
     case ProcessSessionInformation:
     case ProcessWindowInformation:

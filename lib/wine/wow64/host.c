@@ -1199,6 +1199,8 @@ S(DosDateTimeToFileTime) { return DosDateTimeToFileTime(a[0],a[1],P(2)); }
 S(TzSpecificLocalTimeToSystemTime) { return TzSpecificLocalTimeToSystemTime(P(0),P(1),P(2)); }
 S(SetThreadLocale) { return SetThreadLocale(a[0]); }
 S(GetProcessId) { return GetProcessId(LongToHandle((LONG)a[0])); }
+S(QueryFullProcessImageNameW) { return QueryFullProcessImageNameW(LongToHandle((LONG)a[0]),a[1],P(2),P(3)); }
+S(QueryDosDeviceW) { return QueryDosDeviceW(P(0),P(1),a[2]); }
 S(IsWow64Process) { return IsWow64Process(LongToHandle((LONG)a[0]),P(1)); }
 S(IsWow64Process2) { return IsWow64Process2(LongToHandle((LONG)a[0]),P(1),P(2)); }
 /* The cookie belongs to the caller's 32-bit address space. The browser
@@ -1293,6 +1295,9 @@ S(GetOsSafeBootMode)
     return get && get(P(0));
 }
 S(GetSystemInfo) { system_info32(a,FALSE); return 0; }
+S(GetSystemDEPPolicy) { return GetSystemDEPPolicy(); }
+S(GetProcessDEPPolicy) { return GetProcessDEPPolicy(LongToHandle((LONG)a[0]),P(1),P(2)); }
+S(GetProcessMitigationPolicy) { return GetProcessMitigationPolicy(LongToHandle((LONG)a[0]),a[1],P(2),a[3]); }
 S(GetNativeSystemInfo) { system_info32(a,TRUE); return 0; }
 S(GetNumaHighestNodeNumber) { return GetNumaHighestNodeNumber(P(0)); }
 S(GetCurrentProcessorNumber) { return GetCurrentProcessorNumber(); }

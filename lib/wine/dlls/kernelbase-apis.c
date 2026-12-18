@@ -395,6 +395,54 @@ NTSTATUS WINAPI execute_set_process(HANDLE process,PROCESSINFOCLASS cls,const vo
     return STATUS_SUCCESS;
 }
 
+/* Use the same DOS device map as QueryDosDeviceW. The tail remains in
+ * the PEB, so even a long image name needs only a small stack buffer. */
+struct process_image_name {
+    WCHAR device[64];
+    ULONG prefix, length;
+    const WCHAR *tail;
+};
+
+static NTSTATUS process_image_name(struct process_image_name *image,const UNICODE_STRING *text,BOOL native)
+{
+    image->prefix=0;
+    image->length=text->Length/sizeof(WCHAR);
+    image->tail=text->Buffer;
+    if (!native) return STATUS_SUCCESS;
+
+    const WCHAR *path=image->tail;
+    if (image->length>=4 && path[0]=='\\' && (path[1]=='\\' || path[1]=='?') &&
+        path[2]=='?' && path[3]=='\\') {
+        image->length-=4;
+        path+=4;
+    }
+    if (image->length>=3 && path[1]==':' && path[2]=='\\') {
+        WCHAR drive[]={path[0],':',0};
+        DWORD saved=GetLastError();
+        DWORD count=QueryDosDeviceW(drive,image->device,ARRAY_SIZE(image->device));
+        SetLastError(saved);
+        if (!count) return STATUS_NO_SUCH_DEVICE;
+        while (image->prefix<count && image->device[image->prefix]) image->prefix++;
+        path+=2;
+        image->length-=2;
+    } else if (image->length>=3 && path[0]=='\\' && path[1]=='\\') {
+        static const WCHAR mup[]=L"\\Device\\Mup";
+        registry_copy(image->device,mup,sizeof(mup));
+        image->prefix=ARRAY_SIZE(mup)-1;
+        path++;
+        image->length--;
+    } else return STATUS_NO_SUCH_DEVICE;
+    image->tail=path;
+    return STATUS_SUCCESS;
+}
+
+static void copy_process_name(WCHAR *buffer,const struct process_image_name *image)
+{
+    if (image->prefix) registry_copy(buffer,image->device,image->prefix*sizeof(WCHAR));
+    if (image->length) registry_copy(buffer+image->prefix,image->tail,image->length*sizeof(WCHAR));
+    buffer[image->prefix+image->length]=0;
+}
+
 /* ProcessWindowInformation is a counted title directly after the flags
  * and byte count. The image and command-line classes instead use Wine's
  * inline UNICODE_STRING layout (ntdll/unix/process.c). */
@@ -436,6 +484,18 @@ NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *
         if (!id) return error==ERROR_ACCESS_DENIED ? STATUS_ACCESS_DENIED : STATUS_INVALID_HANDLE;
         if (id!=GetCurrentProcessId() && cls!=ProcessSessionInformation) return STATUS_NOT_SUPPORTED;
     }
+    if (cls==ProcessExecuteFlags) {
+        if (size!=sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!process_mode_buffer(out,size,TRUE) ||
+            (returned && !process_mode_buffer(returned,sizeof(*returned),TRUE)))
+            return STATUS_ACCESS_VIOLATION;
+        /* Both guest CPUs require executable mappings and have no ATL
+         * thunk emulation. Match our ProcessDEPPolicy mitigation query. */
+        *(ULONG *)out=MEM_EXECUTE_OPTION_DISABLE | MEM_EXECUTE_OPTION_DISABLE_THUNK_EMULATION |
+                      MEM_EXECUTE_OPTION_PERMANENT;
+        if (returned) *returned=size;
+        return STATUS_SUCCESS;
+    }
     if (cls==ProcessWow64Information) {
         /* This entry runs in the native image. The WoW64 thunk supplies
          * its own low PEB to a 32-bit caller. */
@@ -470,13 +530,19 @@ NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *
     const UNICODE_STRING *text;
     switch (cls) {
     case ProcessWindowInformation: text=&params->WindowTitle; break;
+    case ProcessImageFileName:
     case ProcessImageFileNameWin32: text=&params->ImagePathName; break;
     case ProcessCommandLineInformation: text=&params->CommandLine; break;
     default: return STATUS_INVALID_INFO_CLASS;
     }
     struct window_info { ULONG flags; USHORT length; WCHAR title[1]; };
+    struct process_image_name name;
+    NTSTATUS status=process_image_name(&name,text,cls==ProcessImageFileName);
+    if (status) return status;
+    ULONG bytes=(name.prefix+name.length)*sizeof(WCHAR);
+    if (cls!=ProcessWindowInformation && bytes+sizeof(WCHAR)>USHRT_MAX) return STATUS_NAME_TOO_LONG;
     ULONG needed=cls==ProcessWindowInformation ? FIELD_OFFSET(struct window_info,title)+text->Length :
-        sizeof(UNICODE_STRING)+text->Length+sizeof(WCHAR);
+        sizeof(UNICODE_STRING)+bytes+sizeof(WCHAR);
     if (returned) *returned=needed;
     if (size<needed) return STATUS_INFO_LENGTH_MISMATCH;
     if (!out) return STATUS_ACCESS_VIOLATION;
@@ -487,20 +553,22 @@ NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *
         if (text->Length) registry_copy(window->title,text->Buffer,text->Length);
     } else {
         UNICODE_STRING *result=out;
-        result->Length=text->Length;
-        result->MaximumLength=text->Length+sizeof(WCHAR);
+        result->Length=bytes;
+        result->MaximumLength=bytes+sizeof(WCHAR);
         result->Buffer=(WCHAR *)(result+1);
-        if (text->Length) registry_copy(result->Buffer,text->Buffer,text->Length);
-        result->Buffer[text->Length/sizeof(WCHAR)]=0;
+        copy_process_name(result->Buffer,&name);
     }
     return STATUS_SUCCESS;
 }
 
 /* Wine kernelbase/debug.c, QueryFullProcessImageNameW. The guest PEB
- * already holds the process image string. There is no NT device map or
- * cross-process PEB reader in the guest. */
+ * holds the current process image string. */
 BOOL WINAPI QueryFullProcessImageNameW(HANDLE process,DWORD flags,WCHAR *name,DWORD *size)
 {
+    if (flags & ~PROCESS_NAME_NATIVE) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     if (process!=GetCurrentProcess()) {
         DWORD id=GetProcessId(process);
         if (!id) return FALSE;
@@ -509,22 +577,20 @@ BOOL WINAPI QueryFullProcessImageNameW(HANDLE process,DWORD flags,WCHAR *name,DW
             return FALSE;
         }
     }
-    const UNICODE_STRING *result=&NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
-    if (flags & PROCESS_NAME_NATIVE) {
-        SetLastError(ERROR_NO_SUCH_DEVICE);
-        return FALSE;
-    }
     if (!size || !name) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (result->Length/sizeof(WCHAR)+1>*size) {
+    struct process_image_name image;
+    NTSTATUS status=process_image_name(&image,&NtCurrentTeb()->Peb->ProcessParameters->ImagePathName,
+                                       flags & PROCESS_NAME_NATIVE);
+    if (status) { SetLastError(RtlNtStatusToDosError(status)); return FALSE; }
+    if (image.prefix+image.length>=*size) {
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
         return FALSE;
     }
-    *size=result->Length/sizeof(WCHAR);
-    registry_copy(name,result->Buffer,result->Length);
-    name[*size]=0;
+    *size=image.prefix+image.length;
+    copy_process_name(name,&image);
     return TRUE;
 }
 

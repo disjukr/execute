@@ -867,7 +867,10 @@
     ["Heap32Next","kernelbase.Heap32Next"],
     ["GetVolumeInformationA","kernelbase.GetVolumeInformationA"],
     ["SetDefaultDllDirectories","kernelbase.SetDefaultDllDirectories"],
-    ["GetSystemPreferredUILanguages","kernelbase.GetSystemPreferredUILanguages"]
+    ["GetSystemPreferredUILanguages","kernelbase.GetSystemPreferredUILanguages"],
+    ["QueryFullProcessImageNameW","kernelbase.QueryFullProcessImageNameW"],
+    ["GetSystemDEPPolicy","kernelbase.GetSystemDEPPolicy"],
+    ["GetProcessDEPPolicy","kernelbase.GetProcessDEPPolicy"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1436,7 +1439,8 @@
     ["RtlExpandEnvironmentStrings","code"],
     ["RtlSetEnvironmentVariable","code"],
     ["RtlQueryEnvironmentVariable_U","code"],
-    ["RtlExpandEnvironmentStrings_U","code"]
+    ["RtlExpandEnvironmentStrings_U","code"],
+    ["RtlGetCurrentServiceSessionId","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

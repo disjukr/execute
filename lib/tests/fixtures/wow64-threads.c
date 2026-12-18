@@ -3,6 +3,8 @@
 #include <wtsapi32.h>
 #include <mmsystem.h>
 #include "wow64-static-tls.h"
+#include "process-image.h"
+#include "process-dep.h"
 #include "feature-configuration.h"
 #include "waitable-timer-probe.h"
 #include "waitable-timer-deadline-probe.h"
@@ -108,6 +110,10 @@ static void check_topology(void)
     HMODULE native=LoadLibraryW(L"ntdll.dll");
     LONG (WINAPI *query)(ULONG,void *,ULONG,ULONG *)=(void *)GetProcAddress(native,"NtQuerySystemInformation");
     DWORD64 (WINAPI *features)(DWORD64)=(void *)GetProcAddress(native,"RtlGetEnabledExtendedFeatures");
+    ULONG (WINAPI *service_session)(void)=(void *)GetProcAddress(native,"RtlGetCurrentServiceSessionId");
+    if (!service_session || service_session()) ExitProcess(59);
+    check_process_names();
+    check_process_dep();
     SYSTEM_INFO info;
     GetSystemInfo(&info);
     DWORD bytes=0, required=0;

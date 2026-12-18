@@ -341,6 +341,9 @@ try {
       directoryWatchPort:watchChannel?.port2,
       baseURL,
       ...(browserFixture ? {display: document.querySelector('#workarea')} : {}),
+      ...(name==='family.exe' || name==='wow64-threads.exe' ? { statFile(path,fields) {
+        if (fields?.driveType && path==='D:\\') return {kind:'directory',driveType:'fixed'};
+      } } : {}),
       ...(shellChangeFixture ? { statFile(path) {
         return path.toLowerCase()==='c:\\watch' ? {kind:'directory'} : undefined;
       } } : {}),

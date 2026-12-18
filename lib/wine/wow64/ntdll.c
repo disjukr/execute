@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <intrin.h>
 typedef LONG NTSTATUS;
+#include "../ntdll/service-session.h"
 
 DWORD64 WINAPI RtlGetEnabledExtendedFeatures(DWORD64 mask)
 {

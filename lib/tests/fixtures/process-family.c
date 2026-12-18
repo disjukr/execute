@@ -1,6 +1,8 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <winver.h>
+#include "process-image.h"
+#include "process-dep.h"
 __declspec(dllimport) int _cputs(const char *);
 
 static void check_process_info(const PROCESS_INFORMATION *child,DWORD code)
@@ -374,6 +376,8 @@ void start(void)
     if (!GetExitCodeProcess(child.hProcess,&code) || code != STILL_ACTIVE ||
         WaitForSingleObject(child.hProcess,5) != WAIT_TIMEOUT) ExitProcess(4);
     check_process_info(&child,STILL_ACTIVE);
+    check_process_names();
+    check_process_dep();
     HANDLE snapshot=process_snapshot();
     _cputs("parent resuming\n");
     if (ResumeThread(child.hThread) != 1 || !CloseHandle(child.hThread)) ExitProcess(5);
