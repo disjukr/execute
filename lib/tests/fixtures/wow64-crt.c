@@ -104,12 +104,49 @@ static int format(HMODULE crt,WCHAR *text,SIZE_T capacity,const WCHAR *pattern,.
     return count;
 }
 
+static int invalid_count;
+static void __cdecl invalid_argument(const WCHAR *expr,const WCHAR *func,const WCHAR *file,
+                                     unsigned int line,uintptr_t reserved)
+{
+    ++invalid_count;
+}
+
+static void check_checked_crt(HMODULE crt)
+{
+    void (__cdecl *lock)(int)=(void *)GetProcAddress(crt,"_lock");
+    void (__cdecl *unlock)(int)=(void *)GetProcAddress(crt,"_unlock");
+    int (__cdecl *copy)(void *,size_t,const void *,size_t)=(void *)GetProcAddress(crt,"memcpy_s");
+    int (__cdecl *move)(void *,size_t,const void *,size_t)=(void *)GetProcAddress(crt,"memmove_s");
+    int (__cdecl *itow)(int,WCHAR *,size_t,int)=(void *)GetProcAddress(crt,"_itow_s");
+    int (__cdecl *wide64)(unsigned long long,WCHAR *,size_t,int)=(void *)GetProcAddress(crt,"_ui64tow_s");
+    _invalid_parameter_handler (__cdecl *set)(_invalid_parameter_handler)=
+        (void *)GetProcAddress(crt,"_set_thread_local_invalid_parameter_handler");
+    if (!lock || !unlock || !copy || !move || !itow || !wide64 || !set) ExitProcess(94);
+    lock(9);
+    lock(9);
+    void *p=malloc(24);
+    if (!p) ExitProcess(95);
+    free(p);
+    unlock(9);
+    unlock(9);
+    char buffer[]="xxxxx!";
+    if (copy(buffer,4,"abcd",4) || move(buffer+1,4,buffer,4) || strcmp(buffer,"aabcd!")) ExitProcess(96);
+    _invalid_parameter_handler old=set(invalid_argument);
+    if (copy(buffer,4,"abcde",5)!=ERANGE || *_errno()!=ERANGE || invalid_count!=1 ||
+        buffer[0] || buffer[1] || buffer[2] || buffer[3] || buffer[4]!='d') ExitProcess(97);
+    set(old);
+    WCHAR digits[32];
+    if (itow(-42,digits,32,10) || lstrcmpW(digits,L"-42") ||
+        wide64(0x123456789abcdef0ULL,digits,32,16) || lstrcmpW(digits,L"123456789abcdef0")) ExitProcess(98);
+}
+
 void start(void)
 {
     HMODULE crt=GetModuleHandleW(L"msvcrt.dll");
     if (!crt || !GetProcAddress(crt,"_purecall") ||
         GetProcAddress(crt,"_o__purecall")!=GetProcAddress(crt,"_purecall")) ExitProcess(85);
     check_type_info(crt);
+    check_checked_crt(crt);
     check_onexit(crt);
     WCHAR message[40];
     if (format(crt,message,40,L"%ls:%04X %I64u %.1f",L"abc",42,4294967297ull,1.5)!=23 ||

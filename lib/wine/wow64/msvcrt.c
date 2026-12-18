@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #define WIN32_LEAN_AND_MEAN
 #define _CRTBLD
+#define _SECIMP
 /* On i386 the native RtlUnwind returns to _global_unwind2. */
 #define RtlUnwind RtlUnwind_noreturn
 #include <windows.h>
@@ -30,17 +31,17 @@ typedef int (CDECL *_INITTERM_E_FN)(void);
 typedef int (CDECL *MSVCRT_new_handler_func)(size_t);
 static MSVCRT_new_handler_func MSVCRT_new_handler;
 static LONG MSVCRT_new_mode;
-static CRITICAL_SECTION heap_lock;
+#include "wine-msvcrt32-lock.inc"
 typedef void (CDECL *_PVFV)(void);
 typedef struct { _PVFV *_first,*_last,*_end; } _onexit_table_t;
 typedef void (WINAPI *_tls_callback_type)(void *,ULONG,void *);
 static _onexit_table_t MSVCRT_atexit_table;
 static _tls_callback_type tls_atexit_callback;
-static CRITICAL_SECTION MSVCRT_onexit_cs={.LockCount=-1}, exit_lock={.LockCount=-1};
-#define LOCK_EXIT EnterCriticalSection(&exit_lock)
-#define UNLOCK_EXIT LeaveCriticalSection(&exit_lock)
-#define LOCK_HEAP EnterCriticalSection(&heap_lock)
-#define UNLOCK_HEAP LeaveCriticalSection(&heap_lock)
+static CRITICAL_SECTION MSVCRT_onexit_cs={.LockCount=-1};
+#define LOCK_EXIT _lock(_EXIT_LOCK1)
+#define UNLOCK_EXIT _unlock(_EXIT_LOCK1)
+#define LOCK_HEAP _lock(_HEAP_LOCK)
+#define UNLOCK_HEAP _unlock(_HEAP_LOCK)
 #define MSVCRT_CHECK_PMT(expr) ((expr) || (*_errno()=EINVAL,0))
 int MSVCRT__adjust_fdiv;
 static _purecall_handler purecall_handler;
@@ -115,7 +116,7 @@ BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
         sse2_supported=IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE);
         data_slot=TlsAlloc();
         if (data_slot==TLS_OUT_OF_INDEXES) return FALSE;
-        InitializeCriticalSection(&heap_lock);
+        msvcrt_init_mt_locks();
     } else if ((reason==DLL_THREAD_DETACH || reason==DLL_PROCESS_DETACH) &&
                data_slot!=TLS_OUT_OF_INDEXES) {
         void *value=TlsGetValue(data_slot);
@@ -123,7 +124,7 @@ BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
         if (reason==DLL_PROCESS_DETACH) {
             if (environment) FreeEnvironmentStringsA(environment);
             if (MSVCRT__environ) HeapFree(GetProcessHeap(),0,MSVCRT__environ);
-            DeleteCriticalSection(&heap_lock);
+            msvcrt_free_locks();
             TlsFree(data_slot);
         }
     }
@@ -139,6 +140,7 @@ static _invalid_parameter_handler invalid_parameter_handler;
 #define MSVCRT_INVALID_PMT(expr,error) (*_errno()=(error),_invalid_parameter_noinfo())
 #define MSVCRT_CHECK_PMT_ERR(expr,error) ((expr) || (MSVCRT_INVALID_PMT(expr,error),0))
 #define MSVCRT_CHECK_PMT(expr) MSVCRT_CHECK_PMT_ERR(expr,EINVAL)
+#include "wine-msvcrt32-checked.inc"
 double CDECL frexp(double,int *);
 #include "../dlls/ucrtbase-printf.h"
 #undef _MSVCR_VER
