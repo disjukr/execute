@@ -935,3 +935,4 @@ Heap32ListFirst @1001
 Heap32ListNext @1002
 Heap32First @1003
 Heap32Next @1004
+GetVolumeInformationA @1005

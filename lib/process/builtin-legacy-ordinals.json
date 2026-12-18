@@ -864,7 +864,8 @@
     ["Heap32ListFirst","kernelbase.Heap32ListFirst"],
     ["Heap32ListNext","kernelbase.Heap32ListNext"],
     ["Heap32First","kernelbase.Heap32First"],
-    ["Heap32Next","kernelbase.Heap32Next"]
+    ["Heap32Next","kernelbase.Heap32Next"],
+    ["GetVolumeInformationA","kernelbase.GetVolumeInformationA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

@@ -629,6 +629,7 @@ S(GetProcessAffinityMask) {
 S(GetTempPathW) { return GetTempPathW(a[0],P(1)); }
 S(GetTempFileNameW) { return GetTempFileNameW(P(0),P(1),a[2],P(3)); }
 S(GetDriveTypeW) { return GetDriveTypeW(P(0)); }
+S(GetVolumeInformationA) { return GetVolumeInformationA(P(0),P(1),a[2],P(3),P(4),P(5),P(6),a[7]); }
 S(GetVolumeInformationW) { return GetVolumeInformationW(P(0),P(1),a[2],P(3),P(4),P(5),P(6),a[7]); }
 S(GetDiskFreeSpaceExW) { return GetDiskFreeSpaceExW(P(0),P(1),P(2),P(3)); }
 /* Convert the 12-byte PE32 SECURITY_ATTRIBUTES and sign-extend the paging

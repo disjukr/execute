@@ -1734,6 +1734,13 @@ static void check_directory_metadata(HMODULE kernel)
         metadata.nFileSizeLow || metadata.nFileSizeHigh || !CloseHandle(directory)) ExitProcess(867);
     if (!volume(L"C:\\",label,32,&serial,&component,&flags,fs,32) ||
         serial!=metadata.dwVolumeSerialNumber || !component || !fs[0]) ExitProcess(868);
+    BOOL (WINAPI *volume_a)(LPCSTR,LPSTR,DWORD,DWORD *,DWORD *,DWORD *,LPSTR,DWORD)=
+        (void *)required(kernel,"GetVolumeInformationA");
+    CHAR label_a[32],fs_a[32];
+    DWORD serial_a,component_a,flags_a;
+    if (!volume_a("C:\\",label_a,32,&serial_a,&component_a,&flags_a,fs_a,32) ||
+        serial_a!=serial || component_a!=component || flags_a!=flags || fs[0]!=fs_a[0] ||
+        !volume_a("C:\\",NULL,0,&serial_a,NULL,NULL,NULL,0) || serial_a!=serial) ExitProcess(869);
 }
 
 static void check_wine_imports(void)
