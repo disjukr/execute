@@ -269,6 +269,14 @@ static DWORD WINAPI layered_thread(void *arg)
     HBITMAP bitmap=CreateDIBSection(dc,&image,DIB_RGB_COLORS,(void **)&data,NULL,0);
     HGDIOBJ old=SelectObject(dc,bitmap);
     if (!dc || !bitmap || !old || !data) return 101;
+    struct { DIBSECTION dib; DWORD guard; } object={.guard=0x76543210};
+    if (GetCurrentObject(dc,OBJ_BITMAP)!=bitmap || GetObjectType(bitmap)!=OBJ_BITMAP ||
+        GetObjectW(bitmap,0,NULL)!=sizeof(BITMAP) ||
+        GetObjectA(bitmap,sizeof(BITMAP),&object.dib)!=sizeof(BITMAP) ||
+        object.dib.dsBm.bmBits!=data || object.dib.dsBmih.biSize ||
+        GetObjectW(bitmap,sizeof(object.dib),&object.dib)!=sizeof(object.dib) ||
+        object.dib.dsBm.bmWidth!=3 || object.dib.dsBm.bmWidthBytes!=12 || object.dib.dsBm.bmBits!=data ||
+        object.dib.dsBmih.biHeight!=2 || object.guard!=0x76543210) return 107;
     /* Bottom-up DIB, skip the first column. */
     data[4]=0x80402010; data[5]=0xff0000ff;
     data[1]=0xff302010; data[2]=0xffaabbcc;

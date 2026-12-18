@@ -727,6 +727,8 @@ S(GetFileAttributesA) { return GetFileAttributesA(P(0)); }
 S(GetFileAttributesW) { return GetFileAttributesW(P(0)); }
 S(GetWindowsDirectoryA) { return GetWindowsDirectoryA(P(0),a[1]); }
 S(GetSystemDirectoryA) { return GetSystemDirectoryA(P(0),a[1]); }
+S(lstrcpynW) { return ptr32(lstrcpynW(P(0),P(1),a[2])); }
+S(lstrcpynA) { return ptr32(lstrcpynA(P(0),P(1),a[2])); }
 S(lstrlenW) { return lstrlenW(P(0)); }
 S(lstrlenA) { return lstrlenA(P(0)); }
 S(GetEnvironmentStringsW) { return ptr32(GetEnvironmentStringsW()); }
@@ -1186,6 +1188,26 @@ S(SelectObject) { return ptr32(SelectObject(H(0),H(1))); }
 S(CreateSolidBrush) { return ptr32(CreateSolidBrush(a[0])); }
 
 S(CreateCompatibleBitmap) { return ptr32(CreateCompatibleBitmap(H(0),a[1],a[2])); }
+#include "wine-getobject32.inc"
+S(GetCurrentObject) { return ptr32(GetCurrentObject(H(0),a[1])); }
+S(GetObjectType) { return GetObjectType(H(0)); }
+S(GetObjectW) {
+    if (GetObjectType(H(0))==OBJ_BITMAP) return bitmap_object32(H(0),a[1],P(2));
+    return GetObjectW(H(0),a[1],P(2));
+}
+S(GetObjectA) {
+    if (GetObjectType(H(0))==OBJ_BITMAP) return bitmap_object32(H(0),a[1],P(2));
+    return GetObjectA(H(0),a[1],P(2));
+}
+S(GetWorldTransform) { return GetWorldTransform(H(0),P(1)); }
+S(GdiFlush) { return GdiFlush(); }
+S(SaveDC) { return SaveDC(H(0)); }
+S(RestoreDC) { return RestoreDC(H(0),a[1]); }
+S(StretchDIBits) {
+    return StretchDIBits(H(0),a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8],P(9),P(10),a[11],a[12]);
+}
+__declspec(dllimport) BOOL WINAPI ExecuteDrawArgb(HDC,INT,INT,INT,INT,const BYTE *,INT,INT,INT,BOOL);
+S(ExecuteDrawArgb) { return ExecuteDrawArgb(H(0),a[1],a[2],a[3],a[4],P(5),a[6],a[7],a[8],a[9]); }
 #include "font-enumeration.h"
 S(AddFontResourceExW) { return AddFontResourceExW(P(0),a[1],P(2)); }
 S(RemoveFontResourceExW) { return RemoveFontResourceExW(P(0),a[1],P(2)); }

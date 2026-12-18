@@ -58,8 +58,7 @@ GpStatus WINGDIPAPI GdipCreateFontFromLogfontW(HDC hdc,GDIPCONST LOGFONTW *lf,Gp
 }
 
 struct graphics_text {
-    const WCHAR *face,*text;
-    BYTE *pixels;
+    UINT64 face,text,pixels;
     UINT count;
     REAL em;
     INT style,flags,align,line_align,hotkey,trim;
@@ -87,7 +86,7 @@ static GpStatus gp_text(GpGraphics *g,GDIPCONST WCHAR *text,INT length,GDIPCONST
     if (length>16384) return OutOfMemory;
     if (!format) format=&default_drawstring_format;
     struct graphics_text request={
-        .face=font->family->FamilyName,.text=text,.count=length,
+        .face=(UINT_PTR)font->family->FamilyName,.text=(UINT_PTR)text,.count=length,
         .em=units_to_pixels(font->emSize,font->unit,g->yres ? g->yres : font->family->dpi,g->printer_display),
         .flags=format->attr,.align=format->align,.line_align=format->line_align,
         .hotkey=format->hkprefix,.trim=format->trimming,.layout=*layout,
@@ -101,17 +100,18 @@ static GpStatus gp_text(GpGraphics *g,GDIPCONST WCHAR *text,INT length,GDIPCONST
     if (!brush || !request.width || !request.height) return Ok;
     if ((UINT64)request.width*request.height>4194304) return OutOfMemory;
     request.capacity=request.width*request.height*4;
-    request.pixels=malloc(request.capacity);
-    if (!request.pixels) return OutOfMemory;
+    BYTE *pixels=malloc(request.capacity);
+    if (!pixels) return OutOfMemory;
+    request.pixels=(UINT_PTR)pixels;
     GpStatus status=GenericError;
     if (GuiRequest(NULL,GUI_GDIPLUS_TEXT,1,(unsigned *)&request)) {
         HDC dc;
         status=gp_begin(g,&dc);
         if (status==Ok)
             status=gp_end(g,dc,ExecuteDrawArgb(dc,request.left,request.top,request.width,request.height,
-                request.pixels,request.width*4,request.width,request.height,gp_alpha_target(g)));
+                pixels,request.width*4,request.width,request.height,gp_alpha_target(g)));
     }
-    free(request.pixels);
+    free(pixels);
     return status;
 }
 
