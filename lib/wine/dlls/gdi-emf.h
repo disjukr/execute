@@ -2,7 +2,6 @@
  * Wine enhanced metafiles use the existing GDI table for both the recording
  * DC and the independent, immutable object returned by CloseEnhMetaFile. */
 typedef struct {
-    struct gdi_obj_header header;
     ENHMETAHEADER *emh;
     BOOL on_disk;
 } ENHMETAFILEOBJ;
@@ -35,17 +34,26 @@ static DC_ATTR *get_dc_attr(HDC hdc)
     return attr;
 }
 
-/* The reader holds the GDI table lock until the last byte is copied. */
-static ENHMETAHEADER *EMF_GetEnhMetaHeader(HENHMETAFILE hmf)
+static HENHMETAFILE EMF_Create_HENHMETAFILE(ENHMETAHEADER *,DWORD,BOOL);
+static HENHMETAFILE EMF_GetEnhMetaFile(HANDLE file)
 {
-    GDI_HANDLE_ENTRY *entry=handle_entry(hmf);
-    if (!entry || (entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT)!=NTGDI_OBJ_ENHMETAFILE) {
-        SetLastError(ERROR_INVALID_HANDLE);
-        return NULL;
-    }
-    return ((ENHMETAFILEOBJ *)entry_obj(entry))->emh;
+    LARGE_INTEGER size;
+    if (!GetFileSizeEx(file,&size) || size.HighPart || size.LowPart<sizeof(ENHMETAHEADER)) return NULL;
+    ENHMETAHEADER *header=malloc(size.LowPart);
+    if (!header) return NULL;
+    HENHMETAFILE result=NULL;
+    if (gdi_read_bytes(file,(BYTE *)header,size.LowPart))
+        result=EMF_Create_HENHMETAFILE(header,size.LowPart,FALSE);
+    if (!result) free(header);
+    return result;
 }
 
+#define METAFILE_MEMORY 1
+#define MFVERSION 0x300
+#define metafile_cs gdi_lock
+#define enhmetafile_cs gdi_lock
+#define EnterCriticalSection RtlEnterCriticalSection
+#define LeaveCriticalSection RtlLeaveCriticalSection
 #define memset gdi_memset
 #define memcpy region_memcpy
 #define memmove region_memcpy
@@ -53,7 +61,12 @@ static ENHMETAHEADER *EMF_GetEnhMetaHeader(HENHMETAFILE hmf)
 #undef memmove
 #undef memcpy
 #undef memset
+#undef LeaveCriticalSection
+#undef EnterCriticalSection
+#undef enhmetafile_cs
+#undef metafile_cs
 
+/* Hold the handle table lock until the last byte is copied. */
 #define EMF_READER(name,type) \
 UINT WINAPI name(HENHMETAFILE hmf,UINT size,type buffer) \
 { \
@@ -68,14 +81,39 @@ EMF_READER(GetEnhMetaFileDescriptionW,LPWSTR)
 EMF_READER(GetEnhMetaFileDescriptionA,LPSTR)
 #undef EMF_READER
 
-BOOL WINAPI DeleteEnhMetaFile(HENHMETAFILE hmf)
+HENHMETAFILE WINAPI CopyEnhMetaFileW(HENHMETAFILE source,LPCWSTR path)
 {
+    ENHMETAHEADER *copy=NULL;
     pthread_mutex_lock(&gdi_lock);
-    ENHMETAHEADER *emh=EMF_GetEnhMetaHeader(hmf);
-    ENHMETAFILEOBJ *obj=emh ? free_gdi_handle(hmf) : NULL;
+    const ENHMETAHEADER *header=EMF_GetEnhMetaHeader(source);
+    if (header && (copy=malloc(header->nBytes))) region_memcpy(copy,header,header->nBytes);
     pthread_mutex_unlock(&gdi_lock);
-    if (!obj) return FALSE;
-    free(emh);
-    free(obj);
-    return TRUE;
+    if (!copy) return NULL;
+    if (path) {
+        DWORD written;
+        HANDLE file=CreateFileW(path,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,0,NULL);
+        if (file==INVALID_HANDLE_VALUE) { free(copy); return NULL; }
+        BOOL ok=WriteFile(file,copy,copy->nBytes,&written,NULL) && written==copy->nBytes;
+        CloseHandle(file);
+        if (!ok) { free(copy); return NULL; }
+    }
+    HENHMETAFILE result=EMF_Create_HENHMETAFILE(copy,copy->nBytes,FALSE);
+    if (!result) free(copy);
+    return result;
 }
+
+static HANDLE copy_metafile_ansi(HANDLE source,LPCSTR path,BOOL enhanced)
+{
+    WCHAR *wide=NULL;
+    if (path) {
+        INT len=MultiByteToWideChar(CP_ACP,0,path,-1,NULL,0);
+        if (!len || !(wide=malloc(len*sizeof(WCHAR)))) return NULL;
+        if (!MultiByteToWideChar(CP_ACP,0,path,-1,wide,len)) { free(wide); return NULL; }
+    }
+    HANDLE result=enhanced ? (HANDLE)CopyEnhMetaFileW(source,wide) : (HANDLE)CopyMetaFileW(source,wide);
+    free(wide);
+    return result;
+}
+
+HMETAFILE WINAPI CopyMetaFileA(HMETAFILE src,LPCSTR path) { return copy_metafile_ansi(src,path,FALSE); }
+HENHMETAFILE WINAPI CopyEnhMetaFileA(HENHMETAFILE src,LPCSTR path) { return copy_metafile_ansi(src,path,TRUE); }

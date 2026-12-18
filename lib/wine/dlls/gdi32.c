@@ -387,11 +387,11 @@ static UINT private_font_path_length(const WCHAR *path,DWORD flags,const void *r
     return 0;
 }
 
-static BOOL font_read_bytes(HANDLE file,BYTE *buffer,DWORD length)
+static BOOL gdi_read_bytes(HANDLE file,BYTE *buffer,DWORD length)
 {
     while (length) {
         /* Keep large reads on the provider's inline path, with one allocation
-         * for the face even when the file spans many transfer blocks. */
+         * even when the file spans many transfer blocks. */
         DWORD chunk=length>8*1024*1024 ? 8*1024*1024 : length,done=0;
         if (!ReadFile(file,buffer,chunk,&done,NULL) || !done || done>chunk) return FALSE;
         length-=done;
@@ -403,7 +403,7 @@ static BOOL font_read_bytes(HANDLE file,BYTE *buffer,DWORD length)
 static BOOL font_read_at(HANDLE file,DWORD offset,BYTE *buffer,DWORD length)
 {
     LARGE_INTEGER pos={.QuadPart=offset};
-    return SetFilePointerEx(file,pos,NULL,FILE_BEGIN) && font_read_bytes(file,buffer,length);
+    return SetFilePointerEx(file,pos,NULL,FILE_BEGIN) && gdi_read_bytes(file,buffer,length);
 }
 
 static void font_put_u32(BYTE *p,DWORD v)
@@ -417,14 +417,14 @@ static void font_put_u32(BYTE *p,DWORD v)
 static struct registered_font_resource *read_collection_face(HANDLE file,DWORD size,DWORD offset)
 {
     BYTE directory[12+16*128],header[12];
-    if (!font_read_bytes(file,header,sizeof(header)) ||
+    if (!gdi_read_bytes(file,header,sizeof(header)) ||
         sfnt_u32(header)!=sfnt_u32((const BYTE *)"ttcf") ||
         offset>size || size-offset<12 || !font_read_at(file,offset,directory,12) ||
         sfnt_u32(directory)!=0x10000) return NULL;
     UINT count=sfnt_u16(directory+4);
     DWORD length=12+count*16;
     if (!count || length>sizeof(directory) || length>size-offset ||
-        !font_read_bytes(file,directory+12,length-12)) return NULL;
+        !gdi_read_bytes(file,directory+12,length-12)) return NULL;
     for (UINT i=0;i<count;i++) {
         const BYTE *row=directory+12+16*i;
         DWORD at=sfnt_u32(row+8),n=sfnt_u32(row+12);
@@ -468,7 +468,7 @@ static struct registered_font_resource *read_file_face_at(const WCHAR *path,DWOR
     if (GetFileSizeEx(file,&size) && !size.HighPart && size.LowPart>=12) {
         if (offset) font=read_collection_face(file,size.LowPart,offset);
         else if ((font=malloc(sizeof(*font)+(SIZE_T)size.LowPart)))
-            font->byte_size=font_read_bytes(file,font->bytes,size.LowPart) ? size.LowPart : 0;
+            font->byte_size=gdi_read_bytes(file,font->bytes,size.LowPart) ? size.LowPart : 0;
     }
     if (!CloseHandle(file) || !font || !font->byte_size || !read_font_design(font,font->byte_size)) {
         if (font) free(font);
@@ -1327,7 +1327,9 @@ static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
     GDI_HANDLE_ENTRY *entry = handle_entry(handle);
     BOOL deleted;
     UINT type=entry ? entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT : 0;
-    if ((type==NTGDI_OBJ_FONT || type==NTGDI_OBJ_BRUSH) && entry_obj(entry)->system) deleted=TRUE;
+    if (type==NTGDI_OBJ_ENHMETAFILE) deleted=DeleteEnhMetaFile(handle);
+    else if (type==NTGDI_OBJ_METAFILE) deleted=DeleteMetaFile(handle);
+    else if ((type==NTGDI_OBJ_FONT || type==NTGDI_OBJ_BRUSH) && entry_obj(entry)->system) deleted=TRUE;
     else if ((type==NTGDI_OBJ_BITMAP || type==NTGDI_OBJ_BRUSH || type==NTGDI_OBJ_PEN ||
               type==NTGDI_OBJ_FONT) && entry_obj(entry)->selcount) {
         /* Wine defers removal until the DC releases its selection. */
@@ -2355,10 +2357,9 @@ BOOL WINAPI DeleteDC(HDC h)
 }
 BOOL WINAPI DeleteObject(HGDIOBJ obj)
 {
-    if (get_object_type(obj)==NTGDI_OBJ_ENHMETAFILE) return DeleteEnhMetaFile(obj);
     DC *dc=GDI_GetObjPtr(obj,NTGDI_OBJ_DC);
     if (dc) {
-        BOOL restricted=as_printer_device(dc)!=NULL ||
+        BOOL restricted=dc->attr->emf || as_printer_device(dc)!=NULL ||
             (dc->physDev!=&dc->nulldrv && ((browser_device *)dc->physDev)->borrowed_window_dc);
         GDI_ReleaseObj(obj);
         if (restricted) return FALSE;

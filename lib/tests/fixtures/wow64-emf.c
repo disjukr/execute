@@ -1,5 +1,29 @@
 #include <windows.h>
 
+static void test_wmf(void)
+{
+    /* A WMF header and META_EOF. mtHeaderSize, mtSize and rdSize count words. */
+    WORD original[]={1,9,0x300,12,0,0,3,0,0,3,0,0};
+    WORD data[12]={0};
+    if (SetMetaFileBitsEx(2,(BYTE *)original)) ExitProcess(12);
+    HMETAFILE mf=SetMetaFileBitsEx(sizeof(original),(BYTE *)original);
+    if (!mf || GetObjectType(mf)!=OBJ_METAFILE || GetMetaFileBitsEx(mf,0,NULL)!=sizeof(data))
+        ExitProcess(13);
+    HMETAFILE copy=CopyMetaFileW(mf,NULL);
+    if (!copy || !DeleteMetaFile(mf) || DeleteMetaFile(mf) ||
+        GetMetaFileBitsEx(copy,6,data)!=6 || data[2]!=0x300 || data[3]) ExitProcess(14);
+    mf=CopyMetaFileA(copy,"C:\\Apps\\roundtrip.wmf");
+    if (!mf || !DeleteMetaFile(mf) || !DeleteMetaFile(copy)) ExitProcess(15);
+    mf=GetMetaFileW(L"C:\\Apps\\roundtrip.wmf");
+    if (!mf || GetMetaFileBitsEx(mf,sizeof(data),data)!=sizeof(data) || !DeleteMetaFile(mf)) ExitProcess(16);
+    for (UINT i=0;i<12;i++) if (data[i]!=original[i]) ExitProcess(17);
+    HANDLE file=CreateFileW(L"C:\\Apps\\truncated.wmf",GENERIC_WRITE,0,NULL,CREATE_ALWAYS,0,NULL);
+    DWORD written;
+    original[3]=original[4]=0xffff;
+    if (file==INVALID_HANDLE_VALUE || !WriteFile(file,original,sizeof(original),&written,NULL) ||
+        written!=sizeof(original) || !CloseHandle(file) || GetMetaFileA("C:\\Apps\\truncated.wmf")) ExitProcess(18);
+}
+
 void start(void)
 {
     RECT frame={-20,30,1200,3000};
@@ -30,10 +54,15 @@ void start(void)
     ((ENHMETAHEADER *)words)->offDescription=h.nSize;
     if (SetEnhMetaFileBits(h.nBytes,(BYTE *)words)) ExitProcess(9);
     char buf[20];
-    if (GetEnhMetaFileDescriptionA(copy,sizeof(buf),buf)!=14 || buf[5]!='d' || !DeleteEnhMetaFile(copy))
+    if (GetEnhMetaFileDescriptionA(copy,sizeof(buf),buf)!=14 || buf[5]!='d')
         ExitProcess(10);
+    mf=CopyEnhMetaFileW(copy,L"C:\\Apps\\roundtrip.emf");
+    if (!mf || !DeleteEnhMetaFile(mf) || !DeleteEnhMetaFile(copy)) ExitProcess(19);
+    mf=GetEnhMetaFileA("C:\\Apps\\roundtrip.emf");
+    if (!mf || GetEnhMetaFileBits(mf,0,NULL)!=h.nBytes || !DeleteEnhMetaFile(mf)) ExitProcess(20);
     dc=CreateEnhMetaFileW(NULL,NULL,NULL,NULL);
     mf=CloseEnhMetaFile(dc);
     if (!dc || !mf || !DeleteEnhMetaFile(mf)) ExitProcess(11);
+    test_wmf();
     ExitProcess(42);
 }

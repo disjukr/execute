@@ -97,7 +97,7 @@ static void catalog_file(const WCHAR *path,BYTE *page)
     LARGE_INTEGER size;
     if (GetFileSizeEx(file,&size) && !size.HighPart && size.LowPart>=12) {
         struct sfnt_view first={page,size.LowPart<FONT_PREFIX_SIZE ? size.LowPart : FONT_PREFIX_SIZE};
-        if (font_read_bytes(file,page,first.size)) {
+        if (gdi_read_bytes(file,page,first.size)) {
             if (sfnt_u32(page)==sfnt_u32((const BYTE *)"ttcf")) {
                 DWORD count=sfnt_u32(page+8);
                 if (count && count<=256 && count*4<=first.size-12)

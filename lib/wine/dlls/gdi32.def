@@ -373,6 +373,17 @@ GetEnhMetaFileHeader @386
 GetEnhMetaFileDescriptionA @387
 GetEnhMetaFileDescriptionW @388
 GdiComment @389
+GetMetaFileBitsEx @390
+SetMetaFileBitsEx @391
+GetMetaFileA @392
+GetMetaFileW @393
+CopyMetaFileA @394
+CopyMetaFileW @395
+DeleteMetaFile @396
+GetEnhMetaFileA @397
+GetEnhMetaFileW @398
+CopyEnhMetaFileA @399
+CopyEnhMetaFileW @400
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
 GdiAlphaBlend @1523
 GdiGradientFill @1585

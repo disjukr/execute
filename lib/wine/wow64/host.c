@@ -1582,6 +1582,17 @@ S(GetEnhMetaFileHeader) { return GetEnhMetaFileHeader(H(0),a[1],P(2)); }
 S(GetEnhMetaFileDescriptionA) { return GetEnhMetaFileDescriptionA(H(0),a[1],P(2)); }
 S(GetEnhMetaFileDescriptionW) { return GetEnhMetaFileDescriptionW(H(0),a[1],P(2)); }
 S(GdiComment) { return GdiComment(H(0),a[1],P(2)); }
+S(GetMetaFileBitsEx) { return GetMetaFileBitsEx(H(0),a[1],P(2)); }
+S(SetMetaFileBitsEx) { return ptr32(SetMetaFileBitsEx(a[0],P(1))); }
+S(GetMetaFileA) { return ptr32(GetMetaFileA(P(0))); }
+S(GetMetaFileW) { return ptr32(GetMetaFileW(P(0))); }
+S(CopyMetaFileA) { return ptr32(CopyMetaFileA(H(0),P(1))); }
+S(CopyMetaFileW) { return ptr32(CopyMetaFileW(H(0),P(1))); }
+S(DeleteMetaFile) { return DeleteMetaFile(H(0)); }
+S(GetEnhMetaFileA) { return ptr32(GetEnhMetaFileA(P(0))); }
+S(GetEnhMetaFileW) { return ptr32(GetEnhMetaFileW(P(0))); }
+S(CopyEnhMetaFileA) { return ptr32(CopyEnhMetaFileA(H(0),P(1))); }
+S(CopyEnhMetaFileW) { return ptr32(CopyEnhMetaFileW(H(0),P(1))); }
 S(CreateBitmap) { return ptr32(CreateBitmap(a[0],a[1],a[2],a[3],P(4))); }
 S(CreatePen) { return ptr32(CreatePen(a[0],a[1],a[2])); }
 S(CreatePatternBrush) { return ptr32(CreatePatternBrush(H(0))); }
