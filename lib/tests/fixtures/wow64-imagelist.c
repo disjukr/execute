@@ -3,6 +3,22 @@
 
 #define CHECK(expr,n) do { if (!(expr)) ExitProcess(n); } while (0)
 
+static void check_bitmaps(HDC dc)
+{
+    HMODULE app=GetModuleHandleW(NULL);
+    HBITMAP bitmap=LoadBitmapW(app,MAKEINTRESOURCEW(101));
+    CHECK(bitmap,121);
+    HGDIOBJ old=SelectObject(dc,bitmap);
+    CHECK(old && GetPixel(dc,2,0)==RGB(255,0,0) && GetPixel(dc,0,1)==RGB(0,0,255),122);
+    CHECK(SelectObject(dc,old)==bitmap && DeleteObject(bitmap),123);
+    CHECK(!LoadBitmapA(app,MAKEINTRESOURCEA(102)),124);
+    bitmap=LoadImageA(app,MAKEINTRESOURCEA(103),IMAGE_BITMAP,0,0,LR_CREATEDIBSECTION);
+    DIBSECTION section;
+    CHECK(bitmap && GetObjectW(bitmap,sizeof(section),&section)==sizeof(section) &&
+        section.dsBm.bmBits && *(DWORD *)section.dsBm.bmBits==0x7f123456,125);
+    CHECK(DeleteObject(bitmap),126);
+}
+
 void start(void)
 {
     HDC dc=CreateCompatibleDC(NULL);
@@ -10,6 +26,7 @@ void start(void)
     DWORD *pixels;
     HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,(void **)&pixels,NULL,0);
     CHECK(dc && bitmap,101);
+    check_bitmaps(dc);
     for (int i=0;i<12;i++) pixels[i]=(i%6<3) ? 0xffff0000 : 0xff0000ff;
     HBITMAP mask=CreateBitmap(6,2,1,1,NULL);
     ICONINFO src={TRUE,0,0,mask,bitmap},copy;

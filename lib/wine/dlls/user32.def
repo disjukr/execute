@@ -157,6 +157,9 @@ CreateIconIndirect
 ReleaseDC @146
 DrawFocusRect @147
 LoadImageW @148
+LoadImageA
+LoadBitmapA
+LoadBitmapW
 DestroyIcon @149
 TrackMouseEvent @150
 LoadCursorW @151

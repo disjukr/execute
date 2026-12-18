@@ -1445,10 +1445,12 @@ HICON WINAPI LoadIconA(HINSTANCE mod,LPCSTR name)
 {
     return mod ? resource_icon(mod,FindResourceA(mod,name,MAKEINTRESOURCEA(14))) : (HICON)name;
 }
+#include "user32-bitmap.h"
 /* Wine cursoricon.c selects a group resource image by size and bit depth.
  * Compact icons retain the decoded browser asset at a resource's native size. */
 HANDLE WINAPI LoadImageW(HINSTANCE module,LPCWSTR name,UINT type,INT width,INT height,UINT flags)
 {
+    if (type==IMAGE_BITMAP) return load_bitmap(module,name,width,height,flags);
     if (!module && type==IMAGE_CURSOR && !width && !height &&
         (flags&LR_SHARED) && !(flags&~(LR_SHARED|LR_DEFAULTSIZE)))
         return LoadCursorW(NULL,name);
