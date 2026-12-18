@@ -192,6 +192,13 @@ loads Wine's block decoder from `d3d9-dxt.wasm` and expands the blocks before
 upload. Both paths preserve the texture dimensions and supplied mip levels.
 Compressed sRGB views and compressed render targets are unsupported.
 
+Direct3D 11 supports sampled 3D textures in R8, A8, RGBA8 and BGRA8 UNORM
+formats. Uploads accept row and slice padding. The runtime supports boxed
+updates and copies, staging readback, dynamic write-discard mapping and
+shader resource views over a range of mip levels. Pixel shaders can sample
+these views, load a texel by integer coordinates and query view dimensions.
+Compressed volumes, 3D render targets and unordered access views are unsupported.
+
 DirectSound uses Web Audio for PCM playback. Live writes to a looping buffer
 are copied into a shared ring and mixed by an AudioWorklet. Serve the runtime
 JavaScript files with a JavaScript MIME type, including `pcm-loop.js`. When

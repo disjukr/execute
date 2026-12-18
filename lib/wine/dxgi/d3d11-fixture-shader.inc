@@ -30,32 +30,38 @@ static struct shader_uniforms shader_uniforms(const UINT *p,UINT size)
         const UINT words=chunk[1]/4;
         if (code[1]!=words) return result;
         for (UINT j=2;j<words;) {
-            const UINT len=(code[j]>>24)&127;
+            const UINT op=code[j]&2047,len=(code[j]>>24)&127;
             if (!len || len>words-j) break;
-            if ((code[j]&2047)==89 && len==4 && code[j+1]==0x208e46) {
+            if (op==89 && len==4 && code[j+1]==0x208e46) {
                 const UINT slot=code[j+2],rows=code[j+3];
                 if (!rows || rows>(65536-result.bytes)/16 ||
                     slot>=ARRAYSIZE(result.range) || result.count>=ARRAYSIZE(result.range)) break;
                 result.range[result.count].slot=slot;
                 result.range[result.count++].bytes=rows*16;
                 result.bytes+=rows*16;
-            } else if (((code[j]&2047)==69 || (code[j]&2047)==72) && len>=9) {
-                /* Skip the destination and coordinate operands. SAMPLE_L
-                 * has an additional LOD after the resource/sampler pair. */
+            } else if ((op==45 || op==61 || op==69 || op==72) && len>=7) {
+                /* LD, RESINFO, SAMPLE and SAMPLE_L all place the resource
+                 * after the address or mip operand. Only samples use s#. */
+                const BOOL sampled=op==69 || op==72;
                 const UINT uv=code[j+3];
                 const UINT size=((uv>>12)&255)==4 ? ((uv&3)==1 ? 1 : 4) : (uv>>20)&3;
                 const UINT at=4+(uv>>31)+size;
-                if (at+4>len || (code[j+at]&~0xff0u)!=0x107006 || code[j+at+2]!=0x106000) break;
-                UINT t=code[j+at+1],s=code[j+at+3],k=0;
-                if (t>=D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT ||
-                    s>=D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT) break;
+                if (at+2>len || (code[j+at]&~0xff0u)!=0x107006) break;
+                const UINT t=code[j+at+1];
+                if (t>=D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT) break;
+                UINT k=0;
                 while (k<result.texture_count && result.textures[k]!=t) k++;
                 if (k==result.texture_count && k<ARRAYSIZE(result.textures))
                     result.textures[result.texture_count++]=t;
-                k=0;
-                while (k<result.sampler_count && result.samplers[k]!=s) k++;
-                if (k==result.sampler_count && k<ARRAYSIZE(result.samplers))
-                    result.samplers[result.sampler_count++]=s;
+                if (sampled) {
+                    if (at+4>len || code[j+at+2]!=0x106000) break;
+                    const UINT s=code[j+at+3];
+                    if (s>=D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT) break;
+                    k=0;
+                    while (k<result.sampler_count && result.samplers[k]!=s) k++;
+                    if (k==result.sampler_count && k<ARRAYSIZE(result.samplers))
+                        result.samplers[result.sampler_count++]=s;
+                }
             }
             j+=len;
         }

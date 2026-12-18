@@ -77,7 +77,8 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
         D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE},actual;
     ID3D11Texture3D *texture;
     UINT support;
-    CHECK(ID3D11Device_CheckFormatSupport(device,d.Format,&support)==S_OK && (support&D3D11_FORMAT_SUPPORT_TEXTURE3D));
+    CHECK(ID3D11Device_CheckFormatSupport(device,d.Format,&support)==S_OK &&
+          (support&D3D11_FORMAT_SUPPORT_TEXTURE3D) && (support&D3D11_FORMAT_SUPPORT_SHADER_LOAD));
     CHECK(ID3D11Device_CreateTexture3D(device,&d,data,&texture)==E_INVALIDARG && !texture);
     data[0].SysMemSlicePitch=28;
     CHECK(ID3D11Device_CreateTexture3D(device,&d,data,NULL)==S_FALSE);
@@ -192,6 +193,57 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
         const UINT *pixels=mapping.pData;
         if (pixels[0]!=expected[pass][0] || pixels[1]!=expected[pass][1]) ExitProcess(5000+pass);
         ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+
+        if (pass!=0 && pass!=3) continue;
+        /* LD and RESINFO use only t7. Exercise the same code with a full
+         * resource, a view starting at mip one, and no bound resource. */
+        const struct { UINT op, x, y, z, level, color; } cases[]={
+            {45,1,1,1,0,pass ? 0 : base[11]},
+            {45,0,0,0,1,pass ? 0 : mip},
+            {45,0,0,0,0,pass ? mip : 0},
+            {45,1,1,2,0,0},
+            {45,1,1,1,UINT_MAX,0},
+            {0x83d,0,0,0,0,pass ? 0xffffffff : 0xff808080},
+            {61,0,0,0,1,pass ? 0xff000000 : 0xffffffff},
+            {61,0,0,0,0,0xffffffff},
+            {61,0,0,0,0,0}, /* null SRV */
+        };
+        for (UINT c=0;c<ARRAYSIZE(cases);c++) {
+            if (c+1==ARRAYSIZE(cases)) {
+                view=NULL;
+                ID3D11DeviceContext_PSSetShaderResources(ctx,7,1,&view);
+            }
+            /* Copy the signatures and declarations except DCL_SAMPLER. */
+            UINT code[ARRAYSIZE(pixel_code)];
+            UINT n=0;
+            for (;n<41;n++) code[n]=pixel_code[n];
+            for (;n<51;n++) code[n]=pixel_code[n+3];
+            code[n++]=cases[c].op==45 ? 0x0a00002d : 0x07000000|cases[c].op;
+            code[n++]=0x1020f2;
+            code[n++]=0;
+            if (cases[c].op==45) {
+                code[n++]=0x4002;
+                code[n++]=cases[c].x;
+                code[n++]=cases[c].y;
+                code[n++]=cases[c].z;
+            } else code[n++]=0x4001;
+            code[n++]=cases[c].level;
+            code[n++]=0x107e46;
+            code[n++]=7;
+            code[n++]=0x0100003e;
+            code[6]=n*sizeof(UINT);
+            code[38]=(n-39)*sizeof(UINT);
+            code[40]=n-39;
+            if (ID3D11Device_CreatePixelShader(device,code,code[6],NULL,&ps)!=S_OK) ExitProcess(5200+pass*10+c);
+            ID3D11DeviceContext_PSSetShader(ctx,ps,NULL,0);
+            ID3D11PixelShader_Release(ps);
+            ID3D11DeviceContext_Draw(ctx,3,0);
+            ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)stage,(ID3D11Resource *)rt);
+            CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ,0,&mapping)==S_OK);
+            pixels=mapping.pData;
+            if (pixels[0]!=cases[c].color || pixels[1]!=cases[c].color) ExitProcess(5100+pass*10+c);
+            ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+        }
     }
     ID3D11DeviceContext_ClearState(ctx);
     CHECK(!ID3D11Texture3D_Release(texture));
