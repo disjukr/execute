@@ -1131,6 +1131,23 @@ static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON la
 }
 #include "user32-class-resources.h"
 
+#ifndef _WIN64
+#define wcsicmp(a,b) (CompareStringOrdinal(a,-1,b,-1,TRUE)-CSTR_EQUAL)
+#include "wine-control-classes32.inc"
+#undef wcsicmp
+
+static void load_control_class(LPCWSTR name)
+{
+    if (IS_INTRESOURCE(name) || !is_comctl32_class(name) || find_class_resources(name)) return;
+    HMODULE module=GetModuleHandleW(L"comctl32.dll");
+    if (!module) module=LoadLibraryW(L"comctl32.dll");
+    if (module) {
+        BOOLEAN (WINAPI *register_name)(LPCWSTR)=(void *)GetProcAddress(module,"RegisterClassNameW");
+        if (register_name) register_name(name);
+    }
+}
+#endif
+
 BOOL WINAPI UnregisterClassW(LPCWSTR name,HINSTANCE instance)
 {
     const struct guest_class_resources *res=find_class_resources(name);
@@ -2168,6 +2185,9 @@ static BOOL resolve_default_coordinates(CREATESTRUCTW *cs)
 
 static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL unicode)
 {
+#ifndef _WIN64
+    load_control_class(name);
+#endif
     BOOL message_only=cs->hwndParent==HWND_MESSAGE;
 #ifdef EXECUTE_USER32_EDIT_FIXTURE
     if (edit_fixture_name(name)) {

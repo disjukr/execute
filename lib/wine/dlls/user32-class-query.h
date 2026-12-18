@@ -14,11 +14,13 @@ BOOL WINAPI GetClassInfoExW(HINSTANCE instance,LPCWSTR name,WNDCLASSEXW *info)
             if (IS_INTRESOURCE(name) && atom) lookup=MAKEINTRESOURCEW(atom);
         } else production_edit_class(name);
     }
+#else
+    load_control_class(name);
 #endif
     const struct guest_class_resources *res=find_class_resources(lookup);
     WNDCLASSEXW wc;
     if (res) wc=read_class_info(res);
-    if (!res || (wc.hInstance ? wc.hInstance : GetModuleHandleW(NULL))!=instance) {
+    if (!res || (!(wc.style&CS_GLOBALCLASS) && (wc.hInstance ? wc.hInstance : GetModuleHandleW(NULL))!=instance)) {
         SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
         return FALSE;
     }

@@ -25,6 +25,8 @@ InvalidateRect @76
 BeginPaint @3
 EndPaint @26
 FillRect @30
+FrameRect @121
+InvertRect @122
 PostQuitMessage @95
 DestroyWindow @21
 RegisterClassA @97
@@ -134,8 +136,6 @@ SetWindowLongA @109
 SetWindowLongW @112
 SetWindowLongPtrA @110
 SetWindowLongPtrW @111
-FrameRect @121
-InvertRect @122
 LoadStringW=kernelbase.LoadStringW @123
 GetSysColor @124
 GetSysColorBrush @125

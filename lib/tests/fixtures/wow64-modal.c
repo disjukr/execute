@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <commctrl.h>
 #include <shlobj.h>
 #include <wtsapi32.h>
 #include <wintrust.h>
@@ -693,6 +694,35 @@ static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     }
     return FALSE;
 }
+static void check_progress(HWND parent,HINSTANCE self)
+{
+    HWND progress=CreateWindowExW(WS_EX_NOPARENTNOTIFY,L"Msctls_Progress32",L"",
+        WS_CHILD|PBS_SMOOTH,0,0,100,16,parent,(HMENU)12,self,NULL);
+    WNDCLASSEXW wc={.cbSize=sizeof(wc)};
+    if (!progress) ExitProcess(466);
+    if (!GetClassInfoExW(NULL,PROGRESS_CLASSW,&wc)) ExitProcess(471);
+    if (wc.cbWndExtra!=sizeof(void *) || !(wc.style&CS_GLOBALCLASS)) ExitProcess(472);
+    if (!GetWindowLongW(progress,0)) ExitProcess(473);
+    if (SendMessageW(progress,PBM_GETRANGE,FALSE,0)!=100 ||
+        SendMessageW(progress,PBM_SETRANGE32,0,200)!=MAKELONG(0,100) ||
+        SendMessageW(progress,PBM_SETPOS,100,0) ||
+        SendMessageW(progress,PBM_GETPOS,0,0)!=100) ExitProcess(467);
+    HDC dc=CreateCompatibleDC(NULL);
+    BITMAPINFO info={.bmiHeader={sizeof(BITMAPINFOHEADER),100,-16,1,32,BI_RGB}};
+    void *pixels;
+    HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,NULL,0);
+    HGDIOBJ old=SelectObject(dc,bitmap);
+    if (!dc || !bitmap || !old) ExitProcess(468);
+    SendMessageW(progress,PBM_SETBARCOLOR,0,RGB(50,120,230));
+    SendMessageW(progress,PBM_SETBKCOLOR,0,RGB(242,242,242));
+    SendMessageW(progress,WM_PRINTCLIENT,(WPARAM)dc,PRF_CLIENT);
+    if (GetPixel(dc,20,8)!=RGB(50,120,230) || GetPixel(dc,80,8)!=RGB(242,242,242)) ExitProcess(469);
+    if (SendMessageW(progress,PBM_SETPOS,250,0)!=100 ||
+        SendMessageW(progress,PBM_GETPOS,0,0)!=200 ||
+        !SelectObject(dc,old) || !DeleteObject(bitmap) || !DeleteDC(dc) ||
+        !DestroyWindow(progress)) ExitProcess(470);
+}
+
 static HWND tree_parent,tree_child;
 static UINT tree_order,tree_creates;
 static UINT changing,changed;
@@ -775,6 +805,7 @@ static void check_window_tree(HINSTANCE self)
     if (!RegisterClassW(&wc)) ExitProcess(432);
     tree_parent=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,CW_USEDEFAULT,12,128,96,NULL,NULL,self,NULL);
     if (!tree_parent) ExitProcess(433);
+    check_progress(tree_parent,self);
     check_file_drop(tree_parent);
     tree_child=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD,CW_USEDEFAULT,3,CW_USEDEFAULT,5,
                               tree_parent,(HMENU)0x1234,self,NULL);

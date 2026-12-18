@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <commoncontrols.h>
+#include <olectl.h>
 
 #define TRACE(...) ((void)0)
 #define WARN(...) ((void)0)
@@ -28,5 +29,9 @@ static BOOL readable_magic(const void *address)
 }
 
 #define abs __builtin_abs
+#define __WINE_COMCTL32_VERSION 5
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
+#define wcsicmp(a,b) (CompareStringOrdinal(a,-1,b,-1,TRUE)-CSTR_EQUAL)
 #include "wine-commctrl.inc"
+#undef wcsicmp
 #include "wine-imagelist.inc"
