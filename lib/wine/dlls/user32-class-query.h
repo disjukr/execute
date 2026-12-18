@@ -25,6 +25,26 @@ BOOL WINAPI GetClassInfoExW(HINSTANCE instance,LPCWSTR name,WNDCLASSEXW *info)
     return res->atom;
 }
 
+BOOL WINAPI GetClassInfoExA(HINSTANCE instance,LPCSTR name,WNDCLASSEXA *info)
+{
+    WCHAR wide[256];
+    LPCWSTR lookup=(LPCWSTR)name;
+    if (!IS_INTRESOURCE(name)) {
+        if (!MultiByteToWideChar(CP_ACP,0,name,-1,wide,ARRAY_SIZE(wide))) return FALSE;
+        lookup=wide;
+    }
+    WNDCLASSEXW wc;
+    if (!info) { SetLastError(ERROR_NOACCESS); return FALSE; }
+    BOOL atom=GetClassInfoExW(instance,lookup,&wc);
+    if (!atom) return FALSE;
+    LPCSTR menu=(LPCSTR)wc.lpszMenuName;
+    if (!IS_INTRESOURCE(menu))
+        menu=(LPCSTR)(wc.lpszMenuName+class_resource_length(wc.lpszMenuName,32768)+1);
+    *info=(WNDCLASSEXA){sizeof(*info),wc.style,wc.lpfnWndProc,wc.cbClsExtra,wc.cbWndExtra,
+        wc.hInstance,wc.hIcon,wc.hCursor,wc.hbrBackground,menu,name,wc.hIconSm};
+    return atom;
+}
+
 /* Wine exposes the registration's class values separately from window data. */
 /* Wine searches direct siblings and compares the server's stored caption,
  * so a custom WM_GETTEXT callback cannot change the match. */

@@ -321,6 +321,8 @@ GetResizeDCompositionSynchronizationObject @2614 NONAME
 RegisterTouchHitTestingWindow @295
 ScrollWindowEx @297
 GetClassInfoW @298
+GetClassInfoExA
+GetClassInfoA
 VkKeyScanW @299
 BringWindowToTop @300
 AdjustWindowRectExForDpi @301

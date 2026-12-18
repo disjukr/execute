@@ -40,10 +40,8 @@ static struct guest_class_resources *allocate_class_resources(const WNDCLASSEXW 
     const UINT menu_length=string_menu ? class_resource_length(wc->lpszMenuName,32768) : 0;
     if (menu_length>=32768) return NULL;
     UINT menu_bytes=0;
-#ifndef _WIN64
     if (string_menu && !(menu_bytes=WideCharToMultiByte(CP_ACP,0,wc->lpszMenuName,-1,NULL,0,NULL,NULL)))
         return NULL;
-#endif
     struct guest_class_resources *res=HeapAlloc(GetProcessHeap(),0,sizeof(*res)+
         (name_length+menu_length+2)*sizeof(WCHAR)+menu_bytes);
     if (!res) return NULL;
@@ -54,13 +52,11 @@ static struct guest_class_resources *allocate_class_resources(const WNDCLASSEXW 
         WCHAR *menu=res->name+name_length+1;
         for (UINT i=0;i<=menu_length;i++) menu[i]=wc->lpszMenuName[i];
         res->info.lpszMenuName=menu;
-#ifndef _WIN64
-        /* GetClassLongA returns the class-owned ANSI string immediately after its wide copy. */
+        /* GetClassInfoExA returns the class-owned ANSI string immediately after its wide copy. */
         if (!WideCharToMultiByte(CP_ACP,0,menu,-1,(char *)(menu+menu_length+1),menu_bytes,NULL,NULL)) {
             HeapFree(GetProcessHeap(),0,res);
             return NULL;
         }
-#endif
     }
     return res;
 }

@@ -413,6 +413,15 @@ static void check_position(HMODULE self)
     if (EnumWindows(find_self,(LPARAM)&query) || query ||
         GetClassInfoExW(self,wc.lpszClassName,&reg)!=atom || reg.lpfnWndProc!=position_proc)
         ExitProcess(66);
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    BOOL (WINAPI *lookupW)(HINSTANCE,LPCWSTR,WNDCLASSW *)=(void *)GetProcAddress(user,"GetClassInfoW");
+    BOOL (WINAPI *lookupA)(HINSTANCE,LPCSTR,WNDCLASSA *)=(void *)GetProcAddress(user,"GetClassInfoA");
+    WNDCLASSW retrieved;
+    WNDCLASSA narrow_class;
+    if (!lookupW || !lookupA || lookupW(self,MAKEINTRESOURCEW(atom),&retrieved)!=atom ||
+        retrieved.lpfnWndProc!=position_proc || retrieved.lpszClassName!=MAKEINTRESOURCEW(atom) ||
+        lookupA(self,"guestplacement",&narrow_class)!=atom || narrow_class.hInstance!=self ||
+        narrow_class.lpfnWndProc!=position_proc || narrow_class.lpszClassName[0]!='g') ExitProcess(178);
     if (!SetWindowTextW(h,L"Test") || GetWindowTextLengthW(h)!=4 ||
         GetWindowTextA(h,text,sizeof(text))!=4 || text[0]!='T' || text[3]!='t' || text[4])
         ExitProcess(67);
