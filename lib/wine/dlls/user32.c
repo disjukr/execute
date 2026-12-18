@@ -2125,14 +2125,19 @@ static BOOL default_window_coordinate(INT value)
     return value==CW_USEDEFAULT || value==0x8000;
 }
 
-/* Wine win32u/window.c fix_cs_coordinates places an overlapped default-size
- * window in the first three quarters of its monitor's work area. The compact
- * desktop's single work area has its origin at (0,0). */
-static BOOL resolve_overlapped_default_size(CREATESTRUCTW *cs)
+/* Wine win32u/window.c fix_cs_coordinates handles each pair of coordinates
+ * together for children and popups. Only overlapped windows use the monitor's
+ * work area, whose origin on the compact desktop is (0,0). */
+static BOOL resolve_default_coordinates(CREATESTRUCTW *cs)
 {
     const BOOL width_default=default_window_coordinate(cs->cx);
     const BOOL height_default=default_window_coordinate(cs->cy);
-    if ((!width_default && !height_default) || (cs->style&(WS_CHILD|WS_POPUP))) return TRUE;
+    if (cs->style&(WS_CHILD|WS_POPUP)) {
+        if (default_window_coordinate(cs->x)) cs->x=cs->y=0;
+        if (width_default) cs->cx=cs->cy=0;
+        return TRUE;
+    }
+    if (!width_default && !height_default) return TRUE;
     unsigned work[2];
     if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_WORK,work)) return FALSE;
 
@@ -2194,7 +2199,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
         SetLastError(!cs->hwndParent ? ERROR_INVALID_WINDOW_HANDLE : ERROR_NOT_SUPPORTED);
         return NULL;
     }
-    if (!message_only && !resolve_overlapped_default_size(cs)) {
+    if (!message_only && !resolve_default_coordinates(cs)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
     }

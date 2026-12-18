@@ -689,6 +689,11 @@ static UINT changing,changed;
 static BOOL reject_drop;
 static LRESULT CALLBACK tree_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if (msg==WM_CREATE) {
+        CREATESTRUCTW *cs=(CREATESTRUCTW *)lp;
+        if (cs->style&WS_CHILD && (cs->x || cs->y || cs->cx || cs->cy)) ExitProcess(461);
+        if (cs->style&WS_POPUP && (cs->x || cs->y || cs->cx!=128 || cs->cy!=96)) ExitProcess(462);
+    }
     if (msg==WM_PARENTNOTIFY && LOWORD(wp)==WM_CREATE) {
         if (hwnd!=tree_parent || HIWORD(wp)!=0x1234 || !IsWindow((HWND)lp)) ExitProcess(431);
         tree_creates++;
@@ -749,14 +754,15 @@ static void check_window_tree(HINSTANCE self)
 {
     WNDCLASSW wc={.lpfnWndProc=tree_proc,.lpszClassName=L"WindowTree",.hInstance=self};
     if (!RegisterClassW(&wc)) ExitProcess(432);
-    tree_parent=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,10,12,128,96,NULL,NULL,self,NULL);
+    tree_parent=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,CW_USEDEFAULT,12,128,96,NULL,NULL,self,NULL);
     if (!tree_parent) ExitProcess(433);
     check_file_drop(tree_parent);
-    tree_child=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD,7,3,0,0,tree_parent,(HMENU)0x1234,self,NULL);
+    tree_child=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD,CW_USEDEFAULT,3,CW_USEDEFAULT,5,
+                              tree_parent,(HMENU)0x1234,self,NULL);
     if (!tree_child || tree_creates!=1 || GetDlgCtrlID(tree_child)!=0x1234 ||
         GetParent(tree_child)!=tree_parent || !IsChild(tree_parent,tree_child) ||
         GetWindow(tree_parent,GW_CHILD)!=tree_child || GetDlgItem(tree_parent,0x1234)!=tree_child) ExitProcess(434);
-    HWND nested=CreateWindowExW(WS_EX_NOPARENTNOTIFY,wc.lpszClassName,L"",WS_CHILD,0,0,2,3,
+    HWND nested=CreateWindowExW(WS_EX_NOPARENTNOTIFY,wc.lpszClassName,L"",WS_CHILD,0x8000,4,0x8000,3,
                                 tree_child,NULL,self,NULL);
     if (!nested || GetDlgCtrlID(nested) || GetDlgItem(tree_child,0)!=nested ||
         !IsChild(tree_parent,nested) || tree_creates!=1) ExitProcess(435);
