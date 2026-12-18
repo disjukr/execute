@@ -21,13 +21,24 @@ static INT CALLBACK check(const LOGFONTW *lf,const TEXTMETRICW *tm,DWORD type,LP
 
 static void check_gdi(void)
 {
+    LOGFONTW check_font;
+    HFONT font=CreateFontW(-23,7,90,90,FW_BOLD,TRUE,TRUE,FALSE,HANGEUL_CHARSET,OUT_DEFAULT_PRECIS,
+                           CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"테스트 Sans");
+    if (!font || GetObjectW(font,sizeof(check_font),&check_font)!=sizeof(check_font) ||
+        check_font.lfHeight!=-23 || check_font.lfWidth!=7 || check_font.lfEscapement!=90 ||
+        check_font.lfWeight!=FW_BOLD || !check_font.lfItalic || !check_font.lfUnderline ||
+        check_font.lfCharSet!=HANGEUL_CHARSET || !same(check_font.lfFaceName,L"테스트 Sans") ||
+        !DeleteObject(font)) ExitProcess(201);
+    font=CreateFontA(14,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,ANSI_CHARSET,0,0,0,0,"Example");
+    if (!font || GetObjectW(font,sizeof(check_font),&check_font)!=sizeof(check_font) ||
+        check_font.lfHeight!=14 || !same(check_font.lfFaceName,L"Example") || !DeleteObject(font)) ExitProcess(202);
     HDC dc=CreateCompatibleDC(0);
     UINT seen=0;
     if (!dc || EnumFontFamiliesExW(dc,NULL,check,(LPARAM)&seen,0)!=7 || seen!=3) ExitProcess(192);
     LOGFONTW lf={.lfHeight=-24,.lfFaceName=L"테스트 sans",.lfCharSet=HANGEUL_CHARSET};
     seen=0;
     if (EnumFontFamiliesExW(dc,&lf,check,(LPARAM)&seen,0)!=7 || seen!=2) ExitProcess(193);
-    HFONT font=CreateFontIndirectW(&lf);
+    font=CreateFontIndirectW(&lf);
     HGDIOBJ old=SelectObject(dc,font);
     BYTE head[54];
     if (!font || !old || GetFontData(dc,0x64616568,0,head,sizeof(head))!=sizeof(head) ||
