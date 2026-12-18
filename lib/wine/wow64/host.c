@@ -1161,6 +1161,22 @@ S(SetThreadLocale) { return SetThreadLocale(a[0]); }
 S(GetProcessId) { return GetProcessId(LongToHandle((LONG)a[0])); }
 S(IsWow64Process) { return IsWow64Process(LongToHandle((LONG)a[0]),P(1)); }
 S(IsWow64Process2) { return IsWow64Process2(LongToHandle((LONG)a[0]),P(1),P(2)); }
+/* The cookie belongs to the caller's 32-bit address space. The browser
+ * broker holds the actual state separately for each thread. */
+static BOOL set_wow64_redirection(BOOL disabled, UINT *cookie)
+{
+    unsigned old=GuiRequest(NULL,GUI_WOW64_FS_REDIRECTION,disabled,NULL);
+    if (old>1) { SetLastError(ERROR_INVALID_FUNCTION); return FALSE; }
+    if (cookie) *cookie=old;
+    return TRUE;
+}
+S(Wow64DisableWow64FsRedirection)
+{
+    if (!a[0]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    return set_wow64_redirection(TRUE,P(0));
+}
+S(Wow64RevertWow64FsRedirection) { return set_wow64_redirection(!!a[0],NULL); }
+S(Wow64EnableWow64FsRedirection) { return set_wow64_redirection(!(BYTE)a[0],NULL); }
 S(GetWindowsDirectoryW) { return GetWindowsDirectoryW(P(0),a[1]); }
 S(GetSystemDirectoryW) { return GetSystemDirectoryW(P(0),a[1]); }
 S(GetDateFormatW) { return GetDateFormatW(a[0],a[1],P(2),P(3),P(4),a[5]); }

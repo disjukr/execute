@@ -106,6 +106,12 @@ try {
     fontFiles["C:\\Windows\\Fonts\\collection.ttc"] = ttc;
   }
   const files = memoryFileSystem({[path]: image, ...fontFiles,
+    ...(mode.has("wow64-profile") ? {
+      "C:\\Windows\\SysWOW64\\probe.ini": new TextEncoder().encode("[test]\r\nvalue=32\r\n"),
+      "C:\\Windows\\System32\\probe.ini": new TextEncoder().encode("[test]\r\nvalue=64\r\n"),
+      "C:\\Windows\\SysWOW64\\only32.dat": new Uint8Array(3),
+      "C:\\Windows\\System32\\only64.dat": new Uint8Array(4),
+    } : {}),
     "C:\\Apps\\Gpu-A.dat": new Uint8Array(3), "C:\\Apps\\Gpu-B.dat": new Uint8Array(4)});
   const checkPrinting = mode.has("print");
   const printChunks = [];

@@ -2,6 +2,53 @@
 #include <windows.h>
 #include <objidl.h>
 
+static BOOL has_file(LPCWSTR path,DWORD size)
+{
+    if (GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES) return FALSE;
+    HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    if (f==INVALID_HANDLE_VALUE) return FALSE;
+    DWORD n=GetFileSize(f,NULL);
+    CloseHandle(f);
+    return n==size;
+}
+
+static DWORD WINAPI redirected_thread(void *arg)
+{
+    return has_file(L"C:\\Windows\\System32\\only32.dat",3);
+}
+
+static void check_redirection(void)
+{
+    static const WCHAR wow[]=L"C:\\Windows\\System32\\only32.dat";
+    static const WCHAR native[]=L"C:\\Windows\\System32\\only64.dat";
+    WCHAR system[MAX_PATH];
+    if (!GetSystemDirectoryW(system,MAX_PATH) || lstrcmpiW(system,L"C:\\Windows\\System32") ||
+        !has_file(wow,3) || has_file(native,4) ||
+        !has_file(L"C:\\Windows\\Sysnative\\only64.dat",4)) ExitProcess(220);
+    if (GetPrivateProfileIntW(L"test",L"value",0,L"C:\\Windows\\System32\\probe.ini")!=32 ||
+        GetPrivateProfileIntW(L"test",L"value",0,L"C:\\Windows\\Sysnative\\probe.ini")!=64)
+        ExitProcess(221);
+    if (!SetCurrentDirectoryW(L"C:\\Windows\\System32") || !has_file(L"only32.dat",3) ||
+        !SetCurrentDirectoryW(L"C:\\Apps")) ExitProcess(222);
+    void *old,*nested;
+    if (!Wow64DisableWow64FsRedirection(&old) || !Wow64DisableWow64FsRedirection(&nested) ||
+        !Wow64RevertWow64FsRedirection(nested) || !has_file(native,4) || has_file(wow,3) ||
+        !has_file(L"C:\\Windows\\Sysnative\\only64.dat",4)) ExitProcess(223);
+    DWORD code;
+    HANDLE thread=CreateThread(NULL,0,redirected_thread,NULL,0,NULL);
+    if (!thread || WaitForSingleObject(thread,10000)!=WAIT_OBJECT_0 ||
+        !GetExitCodeThread(thread,&code) || code!=1 || !CloseHandle(thread) || !has_file(native,4))
+        ExitProcess(224);
+    if (!Wow64RevertWow64FsRedirection(old) || !has_file(wow,3) ||
+        !Wow64EnableWow64FsRedirection(FALSE) || !has_file(native,4) ||
+        !Wow64EnableWow64FsRedirection(TRUE) || !has_file(wow,3)) ExitProcess(225);
+    if (!MoveFileW(wow,L"C:\\Windows\\System32\\moved.dat") ||
+        !has_file(L"C:\\Windows\\SysWOW64\\moved.dat",3) ||
+        has_file(L"C:\\Windows\\Sysnative\\moved.dat",3) ||
+        !DeleteFileW(L"C:\\Windows\\System32\\moved.dat") ||
+        has_file(L"C:\\Windows\\SysWOW64\\moved.dat",3)) ExitProcess(226);
+}
+
 static void check_profile(void)
 {
     static const WCHAR path[]=L"C:\\Apps\\prefs.ini";
@@ -89,6 +136,7 @@ void start(void)
     check_shell();
     check_directories();
     check_profile();
+    check_redirection();
 
     if (AddDllDirectory(L"relative") || GetLastError()!=ERROR_INVALID_PARAMETER ||
         SetDefaultDllDirectories(0) || GetLastError()!=ERROR_INVALID_PARAMETER ||

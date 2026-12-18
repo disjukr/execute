@@ -107,6 +107,18 @@ The in-memory filesystem implements this operation and exposes empty directories
 total and free byte counts as `bigint` values. The Windows development host reports the
 volume containing the directory and permits directory creation inside its configured write root.
 
+PE32 processes see the logical system directory as `C:\Windows\System32`.
+File operations normally reach `C:\Windows\SysWOW64` in the provider.
+`Sysnative` selects the native directory. Redirection also applies to
+relative paths and child image lookup. A thread can temporarily change
+it with the WOW64 file system redirection APIs.
+
+For file handle information, the runtime requests
+`stat(path, { temporary: true, volumeSerialNumber: true })`. A provider
+can return the unsigned 32-bit volume serial number for files and
+directories, including drive roots. This shares the volume identifier
+with the guest. Omit the field to use the virtual drive identity.
+
 When URLMON maps a local file to a security zone, it requests
 `stat(path, { securityZone: true })`. Return a file with its effective Windows
 `securityZone` (0 through 4), taking saved origin information into account.
