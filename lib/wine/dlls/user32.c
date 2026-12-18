@@ -1579,7 +1579,6 @@ BOOL WINAPI GetCursorPos(POINT *point)
     if (!point || !GuiRequest(NULL,GUI_CURSOR_POSITION,0,words)) return FALSE;
     point->x=words[0]; point->y=words[1]; return TRUE;
 }
-#ifdef _WIN64
 BOOL WINAPI ClipCursor(const RECT *rect)
 {
     if (rect && (rect->left>rect->right || rect->top>rect->bottom)) {
@@ -1624,7 +1623,6 @@ BOOL WINAPI TrackMouseEvent(TRACKMOUSEEVENT *info)
     }
     return TRUE;
 }
-#endif
 BOOL WINAPI AppendMenuA(HMENU menu,UINT flags,UINT_PTR id,LPCSTR text)
 {
     if(!text || flags&(MF_BITMAP|MF_OWNERDRAW))return AppendMenuW(menu,flags,id,NULL);

@@ -525,6 +525,19 @@ static void check_position(HMODULE self)
     ShowWindow(h,SW_SHOW);
     if (!IsWindowVisible(h)) ExitProcess(32);
     if (GetTopWindow(NULL)!=h) ExitProcess(33);
+    BOOL (WINAPI *track)(TRACKMOUSEEVENT *)=(void *)GetProcAddress(user,"TrackMouseEvent");
+    BOOL (WINAPI *clip)(const RECT *)=(void *)GetProcAddress(user,"ClipCursor");
+    BOOL (WINAPI *read_clip)(RECT *)=(void *)GetProcAddress(user,"GetClipCursor");
+    BOOL (WINAPI *move_cursor)(int,int)=(void *)GetProcAddress(user,"SetCursorPos");
+    TRACKMOUSEEVENT tracking={sizeof(tracking),TME_LEAVE,h,HOVER_DEFAULT};
+    if (!track || !track(&tracking)) ExitProcess(189);
+    tracking.dwFlags=TME_LEAVE|TME_CANCEL;
+    if (!track(&tracking)) ExitProcess(190);
+    tracking.dwFlags=TME_QUERY;
+    if (!track(&tracking) || tracking.dwFlags || tracking.hwndTrack) ExitProcess(191);
+    RECT bounds={11,15,100,145};
+    if (!clip || !read_clip || !move_cursor || !clip(&bounds) || !move_cursor(140,10) ||
+        !read_clip(&r) || r.left!=11 || r.bottom!=145 || !clip(NULL)) ExitProcess(192);
     if (GetTopWindow(h)) ExitProcess(34);
     HMENU (WINAPI *system_menu)(HWND,BOOL)=(void *)GetProcAddress(user,"GetSystemMenu");
     int (WINAPI *menu_count)(HMENU)=(void *)GetProcAddress(user,"GetMenuItemCount");
