@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <shlobj.h>
 #include <wtsapi32.h>
 #include <wintrust.h>
 #include <softpub.h>
@@ -684,15 +685,65 @@ static INT_PTR CALLBACK handle(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 }
 static HWND tree_parent,tree_child;
 static UINT tree_order,tree_creates;
+static UINT changing,changed;
+static BOOL reject_drop;
 static LRESULT CALLBACK tree_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
     if (msg==WM_PARENTNOTIFY && LOWORD(wp)==WM_CREATE) {
         if (hwnd!=tree_parent || HIWORD(wp)!=0x1234 || !IsWindow((HWND)lp)) ExitProcess(431);
         tree_creates++;
     }
+    if (hwnd==tree_parent && (msg==WM_STYLECHANGING || msg==WM_STYLECHANGED) && (INT)wp==GWL_EXSTYLE) {
+        STYLESTRUCT *style=(STYLESTRUCT *)lp;
+        DWORD actual=GetWindowLongW(hwnd,GWL_EXSTYLE);
+        if (msg==WM_STYLECHANGING) {
+            if (actual!=style->styleOld) ExitProcess(458);
+            if (reject_drop) style->styleNew&=~WS_EX_ACCEPTFILES;
+            changing++;
+        } else {
+            if (actual!=style->styleNew) ExitProcess(459);
+            changed++;
+        }
+    }
     if (msg==WM_DESTROY) tree_order=tree_order*10+(hwnd==tree_parent?1:2);
     if (msg==WM_NCDESTROY) tree_order=tree_order*10+(hwnd==tree_parent?4:3);
     return DefWindowProcW(hwnd,msg,wp,lp);
+}
+static void check_file_drop(HWND hwnd)
+{
+    HMODULE shell=LoadLibraryW(L"shell32.dll");
+    void (WINAPI *accept)(HWND,BOOL)=(void *)required(shell,"DragAcceptFiles");
+    BOOL (WINAPI *point)(HDROP,POINT *)=(void *)required(shell,"DragQueryPoint");
+    UINT (WINAPI *query_w)(HDROP,UINT,WCHAR *,UINT)=(void *)required(shell,"DragQueryFileW");
+    UINT (WINAPI *query_a)(HDROP,UINT,char *,UINT)=(void *)required(shell,"DragQueryFileA");
+    void (WINAPI *finish)(HDROP)=(void *)required(shell,"DragFinish");
+    LONG initial=GetWindowLongW(hwnd,GWL_EXSTYLE);
+    accept(hwnd,TRUE);
+    if (GetWindowLongW(hwnd,GWL_EXSTYLE)!=(initial|WS_EX_ACCEPTFILES)) ExitProcess(454);
+    accept(hwnd,FALSE);
+    if (GetWindowLongW(hwnd,GWL_EXSTYLE)!=initial) ExitProcess(455);
+    reject_drop=TRUE;
+    accept(hwnd,TRUE);
+    if (GetWindowLongW(hwnd,GWL_EXSTYLE)!=initial || changing!=3 || changed!=3) ExitProcess(460);
+    reject_drop=FALSE;
+    static const WCHAR names[]=L"one\0한글\0";
+    HGLOBAL block=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,sizeof(DROPFILES)+sizeof(names));
+    DROPFILES *header=GlobalLock(block);
+    if (!header) ExitProcess(456);
+    header->pFiles=sizeof(*header);
+    header->fWide=TRUE;
+    header->pt=(POINT){13,42};
+    for (int i=0;i<ARRAYSIZE(names);i++) ((WCHAR *)(header+1))[i]=names[i];
+    GlobalUnlock(block);
+    HDROP drop=(HDROP)block;
+    POINT pos;
+    WCHAR wide[8];
+    char ansi[8];
+    if (!point(drop,&pos) || pos.x!=13 || pos.y!=42 || query_w(drop,UINT_MAX,NULL,0)!=2 ||
+        query_w(drop,1,wide,8)!=2 || wide[0]!=0xd55c || wide[1]!=0xae00 || wide[2] ||
+        query_a(drop,0,ansi,8)!=3 || ansi[0]!='o' || ansi[2]!='e' || ansi[3]) ExitProcess(457);
+    finish(drop);
+    FreeLibrary(shell);
 }
 static void check_window_tree(HINSTANCE self)
 {
@@ -700,6 +751,7 @@ static void check_window_tree(HINSTANCE self)
     if (!RegisterClassW(&wc)) ExitProcess(432);
     tree_parent=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,10,12,128,96,NULL,NULL,self,NULL);
     if (!tree_parent) ExitProcess(433);
+    check_file_drop(tree_parent);
     tree_child=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD,7,3,0,0,tree_parent,(HMENU)0x1234,self,NULL);
     if (!tree_child || tree_creates!=1 || GetDlgCtrlID(tree_child)!=0x1234 ||
         GetParent(tree_child)!=tree_parent || !IsChild(tree_parent,tree_child) ||

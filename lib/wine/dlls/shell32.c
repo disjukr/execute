@@ -24,6 +24,8 @@ static WCHAR *shell_strcpy(WCHAR *dst, const WCHAR *src)
 }
 #ifdef _WIN64
 __declspec(dllimport) void WINAPI RtlSetLastWin32Error(DWORD);
+#define SetLastError RtlSetLastWin32Error
+#endif
 /* Keep the pinned shellole implementation without making every Shell32
  * caller load USER32/GDI32. These thunks are the same guest backend used
  * by the public USER32 imports (and the full Wine Win32u bridge). */
@@ -32,7 +34,7 @@ static BOOL shell_is_window(HWND hwnd)
 {
     if (!hwnd) return FALSE;
     if (GuiRequest(hwnd, GUI_IS_WINDOW, 0, NULL)) return TRUE;
-    RtlSetLastWin32Error(ERROR_INVALID_WINDOW_HANDLE);
+    SetLastError(ERROR_INVALID_WINDOW_HANDLE);
     return FALSE;
 }
 static LONG shell_get_window_long(HWND hwnd, INT offset)
@@ -46,19 +48,17 @@ static LONG shell_set_window_long(HWND hwnd, INT offset, LONG value)
 #define IsWindow shell_is_window
 #define GetWindowLongA shell_get_window_long
 #define SetWindowLongA shell_set_window_long
-#define SetLastError RtlSetLastWin32Error
-#endif
 #define lstrlenW shell_strlen
 #define lstrcpyW shell_strcpy
 #ifdef _WIN64
 #include "wine-functions.inc"
 #undef SetLastError
+#else
+#include "wine-shell32.inc"
+#endif
 #undef SetWindowLongA
 #undef GetWindowLongA
 #undef IsWindow
-#else
-#include "wine-argv32.inc"
-#endif
 #undef lstrcpyW
 #undef lstrlenW
 #include "shell-file-operation.h"
@@ -705,6 +705,7 @@ BOOL WINAPI PathIsTemporaryW(const WCHAR *path)
     }
     return GuiRequest(NULL, GUI_SHELL_STAT, 2, (unsigned *)path) == 1;
 }
+#endif
 
 /* Wine shell32/shellole.c's HDROP APIs operate on movable global memory,
  * not host file names or handles. Bound every walk by GlobalSize so a
@@ -712,6 +713,18 @@ BOOL WINAPI PathIsTemporaryW(const WCHAR *path)
 void WINAPI DragFinish(HDROP drop)
 {
     GlobalFree((HGLOBAL)drop);
+}
+
+BOOL WINAPI DragQueryPoint(HDROP drop, POINT *point)
+{
+    HGLOBAL block=(HGLOBAL)drop;
+    if (!point || GlobalSize(block)<sizeof(DROPFILES)) return FALSE;
+    const DROPFILES *header=GlobalLock(block);
+    if (!header) return FALSE;
+    *point=header->pt;
+    BOOL client=!header->fNC;
+    GlobalUnlock(block);
+    return client;
 }
 
 struct shell_drop_view {
@@ -819,6 +832,7 @@ UINT WINAPI DragQueryFileA(HDROP drop, UINT index, LPSTR path, UINT capacity)
 {
     return drag_query_file(drop, index, path, capacity, FALSE);
 }
+#ifdef _WIN64
 #include "shell-item-array.h"
 #include "shell-recent.h"
 #ifdef EXECUTE_STORAGE_RECENT_DIAGNOSTIC

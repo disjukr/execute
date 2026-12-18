@@ -1428,7 +1428,7 @@ S(GuestKeyboardType) {
 }
 ULONG_PTR WindowQuery(HWND,UINT,ULONG_PTR);
 ULONG_PTR WindowStyleLong(HWND,INT,ULONG_PTR,UINT);
-S(WindowStyleLong) { return WindowStyleLong(H(0),a[1],a[2],a[3]); }
+S(GuestWindowLong) { return WindowStyleLong(H(0),a[1],a[2],a[3]); }
 int GetUserClassName(HWND,WCHAR *,int);
 int GetUserFormatName(UINT,WCHAR *,int);
 S(GetUserFormatName) { return GetUserFormatName(a[0],P(1),a[2]); }
