@@ -2143,6 +2143,13 @@ static BOOL resolve_default_coordinates(CREATESTRUCTW *cs)
     if (cs->style&(WS_CHILD|WS_POPUP)) {
         if (default_window_coordinate(cs->x)) cs->x=cs->y=0;
         if (width_default) cs->cx=cs->cy=0;
+        if (cs->style&WS_CHILD) {
+            /* Parents can supply provisional extents and arrange the
+             * control later. Bound creation to the desktop's supported
+             * surface size just as for an overlapped default size. */
+            cs->cx=max(0,min(4096,cs->cx));
+            cs->cy=max(0,min(4096,cs->cy));
+        }
         return TRUE;
     }
     if (!width_default && !height_default) return TRUE;
@@ -2247,6 +2254,10 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     cs->cx-=2*border;
     cs->cy-=2*border+GUEST_CAPTION_INSET(style);
     if(menu) cs->cy-=GUEST_FRAME_MENU;
+    if (child) {
+        cs->cx=max(0,cs->cx);
+        cs->cy=max(0,cs->cy);
+    }
     if (message_only || (!child && !(style&WS_VISIBLE))) {
         if(cs->cx<=0)cs->cx=1;
         if(cs->cy<=0)cs->cy=1;

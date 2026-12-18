@@ -831,6 +831,14 @@ static void check_frame_and_scroll(HWND hwnd)
 
 static void check_window_tree(HINSTANCE self)
 {
+    WNDCLASSW placeholder={.lpfnWndProc=DefWindowProcW,.lpszClassName=L"ChildPlaceholder",.hInstance=self};
+    ATOM atom=RegisterClassW(&placeholder);
+    HWND hidden=CreateWindowExW(0,(LPCWSTR)(UINT_PTR)atom,L"",WS_CHILD|WS_CLIPSIBLINGS,0,0,INT_MAX,21,
+                               GetDesktopWindow(),(HMENU)59,self,NULL);
+    RECT bounds;
+    if (!atom || !hidden || !GetClientRect(hidden,&bounds) || bounds.bottom!=21 ||
+        bounds.right<=0 || bounds.right>32767 || GetDlgCtrlID(hidden)!=59 || !DestroyWindow(hidden))
+        ExitProcess(478);
     WNDCLASSW wc={.lpfnWndProc=tree_proc,.cbWndExtra=9,.lpszClassName=L"WindowTree",.hInstance=self};
     if (!RegisterClassW(&wc)) ExitProcess(432);
     tree_parent=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,CW_USEDEFAULT,12,128,96,NULL,NULL,self,NULL);
