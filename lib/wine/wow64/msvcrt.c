@@ -17,6 +17,7 @@ __declspec(dllimport) void WINAPI RtlUnwind(void *,void *,EXCEPTION_RECORD *,voi
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
 typedef long __msvcrt_long;
 typedef unsigned long __msvcrt_ulong;
+typedef struct { char *name; char mangled[1]; } type_info140;
 #include "../dlls/ucrtbase-heap.h"
 #include "../dlls/ucrtbase-math.h"
 

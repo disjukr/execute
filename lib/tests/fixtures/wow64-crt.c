@@ -26,6 +26,28 @@ static void __cdecl first(void) { order=4; }
 static void __cdecl second(void) { order=order*10+2; }
 static int __cdecl finish(void) { return order; }
 
+static void check_type_info(HMODULE crt)
+{
+    void (__cdecl *destroy)(SLIST_HEADER *)=(void *)GetProcAddress(crt,"_o___std_type_info_destroy_list");
+    int (__cdecl *compare)(const void *,const void *)=(void *)GetProcAddress(crt,"__std_type_info_compare");
+    size_t (__cdecl *hash)(const void *)=(void *)GetProcAddress(crt,"__std_type_info_hash");
+    struct { char *name; char mangled[4]; } a={NULL,".A"},b={NULL,".B"};
+    if (!destroy || (FARPROC)destroy!=GetProcAddress(crt,"__std_type_info_destroy_list") ||
+        !compare || !hash || compare(&a,&a) || compare(&a,&b)>=0 ||
+        hash(&a)!=(0x811c9dc5u^'A')*0x1000193u) ExitProcess(94);
+    SLIST_HEADER list;
+    InitializeSListHead(&list);
+    for (int i=0;i<2;i++) {
+        SLIST_ENTRY *entry=malloc(sizeof(*entry));
+        if (!entry) ExitProcess(95);
+        InterlockedPushEntrySList(&list,entry);
+    }
+    if (QueryDepthSList(&list)!=2) ExitProcess(96);
+    destroy(&list);
+    if (QueryDepthSList(&list) || InterlockedPopEntrySList(&list)) ExitProcess(97);
+    destroy(&list);
+}
+
 static void check_onexit(HMODULE crt)
 {
     struct { init_fn *first,*last,*end; DWORD guard; } table={NULL,NULL,NULL,42};
@@ -87,6 +109,7 @@ void start(void)
     HMODULE crt=GetModuleHandleW(L"msvcrt.dll");
     if (!crt || !GetProcAddress(crt,"_purecall") ||
         GetProcAddress(crt,"_o__purecall")!=GetProcAddress(crt,"_purecall")) ExitProcess(85);
+    check_type_info(crt);
     check_onexit(crt);
     WCHAR message[40];
     if (format(crt,message,40,L"%ls:%04X %I64u %.1f",L"abc",42,4294967297ull,1.5)!=23 ||
