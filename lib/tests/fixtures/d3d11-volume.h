@@ -1,3 +1,52 @@
+/* Each mip contains independently pitched BC slices, including mips
+ * smaller than a single compression block. Keep the exact block bytes
+ * observable to callers that copy into a CPU-readable staging volume. */
+static ID3D11Texture3D *make_bc_volume(ID3D11Device *device,ID3D11DeviceContext *ctx,DXGI_FORMAT format)
+{
+    const UINT block=format==DXGI_FORMAT_BC1_UNORM ? 8 : 16;
+    const UINT row=2*block+1,slice=2*row+2;
+    BYTE red[16]={0},blue[16]={0},data[144]={0};
+    if (format==DXGI_FORMAT_BC2_UNORM)
+        for (UINT i=0;i<8;i++) red[i]=blue[i]=0xff;
+    if (format==DXGI_FORMAT_BC3_UNORM) red[0]=blue[0]=0xff;
+    red[block-7]=0xf8;
+    blue[block-8]=0x1f;
+    for (UINT i=0;i<block;i++) data[row+block+i]=red[i];
+    const D3D11_SUBRESOURCE_DATA levels[]={{data,row,slice},{red,block,0},{red,block,0},{blue,block,0}};
+    D3D11_TEXTURE3D_DESC d={8,8,2,0,format,D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};
+    ID3D11Texture3D *texture,*staging;
+    UINT support;
+    CHECK(ID3D11Device_CheckFormatSupport(device,format,&support)==S_OK &&
+        (support&D3D11_FORMAT_SUPPORT_TEXTURE3D) && (support&D3D11_FORMAT_SUPPORT_SHADER_SAMPLE));
+    d.Width=7;
+    CHECK(ID3D11Device_CreateTexture3D(device,&d,levels,&texture)==E_INVALIDARG && !texture);
+    d.Width=8;
+    CHECK(ID3D11Device_CreateTexture3D(device,&d,levels,&texture)==S_OK);
+    d.Usage=D3D11_USAGE_STAGING;
+    d.BindFlags=0;
+    d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    CHECK(ID3D11Device_CreateTexture3D(device,&d,NULL,&staging)==S_OK);
+    ID3D11Resource *src=(ID3D11Resource *)texture,*dst=(ID3D11Resource *)staging;
+    const D3D11_BOX last={4,4,1,8,8,2};
+    ID3D11DeviceContext_UpdateSubresource(ctx,src,0,&last,blue,block,0);
+    ID3D11DeviceContext_CopyResource(ctx,dst,src);
+    ID3D11DeviceContext_CopySubresourceRegion(ctx,dst,0,0,0,0,src,0,&last);
+    D3D11_MAPPED_SUBRESOURCE map;
+    CHECK(ID3D11DeviceContext_Map(ctx,dst,0,D3D11_MAP_READ,0,&map)==S_OK);
+    CHECK(map.RowPitch==block*2 && map.DepthPitch==block*4);
+    const BYTE *p=map.pData;
+    for (UINT i=0;i<block;i++) CHECK(p[i]==blue[i] && p[3*block+i]==red[i] && p[7*block+i]==blue[i]);
+    ID3D11DeviceContext_Unmap(ctx,dst,0);
+    for (UINT i=1;i<4;i++) {
+        CHECK(ID3D11DeviceContext_Map(ctx,dst,i,D3D11_MAP_READ,0,&map)==S_OK);
+        CHECK(map.RowPitch==block && map.DepthPitch==block);
+        for (UINT j=0;j<block;j++) CHECK(((BYTE *)map.pData)[j]==(i==3 ? blue : red)[j]);
+        ID3D11DeviceContext_Unmap(ctx,dst,i);
+    }
+    CHECK(!ID3D11Texture3D_Release(staging));
+    return texture;
+}
+
 /* Generated SM4 tokens. VS passes through POSITION and TEXCOORD.xyz.
  * PS reads Texture3D t7 with sampler s3 at a literal LOD. */
 static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
@@ -130,14 +179,19 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
     /* Relative LOD 0 on a tail view, LOD 1 clamped to a single-level
      * view, and then the full view again all refer to the same texture. */
     const UINT expected[][2]={{base[4],base[11]},{base[4],patch},{mip,mip},
-        {mip,mip},{base[4],patch},{mip,mip},{0x51000000,0xac000000},{0xff000051,0xff0000ac}};
+        {mip,mip},{base[4],patch},{mip,mip},{0x51000000,0xac000000},{0xff000051,0xff0000ac},
+        {0xff0000ff,0xffff0000},{0xff0000ff,0xffff0000},{0xff0000ff,0xffff0000}};
     for (UINT pass=0;pass<ARRAYSIZE(expected);pass++) {
         D3D11_MAPPED_SUBRESOURCE mapping;
         if (pass==1) {
             const D3D11_BOX r={1,1,1,2,2,2};
             ID3D11DeviceContext_UpdateSubresource(ctx,(ID3D11Resource *)texture,0,&r,&patch,4,0);
         }
-        if (pass>=6) {
+        if (pass>=8) {
+            const DXGI_FORMAT formats[]={DXGI_FORMAT_BC1_UNORM,DXGI_FORMAT_BC2_UNORM,DXGI_FORMAT_BC3_UNORM};
+            ID3D11Texture3D_Release(texture);
+            texture=make_bc_volume(device,ctx,formats[pass-8]);
+        } else if (pass>=6) {
             ID3D11Texture3D_Release(texture);
             d.Usage=D3D11_USAGE_DYNAMIC;
             d.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
@@ -177,7 +231,7 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
         CHECK(ID3D11Device_CreateShaderResourceView(device,(ID3D11Resource *)texture,partial ? &desc : NULL,&view)==S_OK);
         ID3D11ShaderResourceView_GetDesc(view,&desc);
         CHECK(desc.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE3D && desc.Texture3D.MostDetailedMip==(pass==3) &&
-              desc.Texture3D.MipLevels==(pass>=6 || partial ? 1 : 2));
+              desc.Texture3D.MipLevels==(pass>=8 ? 4 : pass>=6 || partial ? 1 : 2));
         ID3D11ShaderResourceView_GetResource(view,&res);
         CHECK(res==(ID3D11Resource *)texture);
         ID3D11Resource_Release(res);

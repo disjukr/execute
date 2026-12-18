@@ -61,9 +61,23 @@ static D3D11_BOX volume_extent(const D3D11_TEXTURE3D_DESC *d,UINT level)
 {
     return (D3D11_BOX){0,0,0,max(1,d->Width>>level),max(1,d->Height>>level),max(1,d->Depth>>level)};
 }
-static UINT volume_span(UINT w,UINT h,UINT depth,UINT pixel,UINT row_pitch,UINT slice_pitch)
+static UINT volume_row(DXGI_FORMAT format,UINT width)
 {
-    const UINT64 row=w*pixel,slice=(UINT64)(h-1)*row_pitch+row;
+    const UINT block=bc_block_size(format);
+    return block ? ((width+3)/4)*block : width*volume_pixel_size(format);
+}
+static UINT volume_rows(DXGI_FORMAT format,UINT height)
+{
+    return bc_block_size(format) ? (height+3)/4 : height;
+}
+static BOOL volume_box_aligned(DXGI_FORMAT format,D3D11_BOX extent,D3D11_BOX r)
+{
+    return !bc_block_size(format) || (!(r.left%4 || r.top%4) &&
+        (!(r.right%4) || r.right==extent.right) && (!(r.bottom%4) || r.bottom==extent.bottom));
+}
+static UINT volume_span(UINT w,UINT h,UINT depth,DXGI_FORMAT format,UINT row_pitch,UINT slice_pitch)
+{
+    const UINT64 row=volume_row(format,w),slice=(UINT64)(volume_rows(format,h)-1)*row_pitch+row;
     if (row_pitch<row || (depth>1 && slice_pitch<slice)) return 0;
     const UINT64 span=(UINT64)(depth-1)*slice_pitch+slice;
     return span<=67108864 ? (UINT)span : 0;
@@ -76,7 +90,8 @@ static HRESULT upload_volume(struct browser_surface *s,UINT level,const D3D11_BO
     if (r.left>=r.right || r.top>=r.bottom || r.front>=r.back) return S_OK;
     if (!data || r.right>extent.right || r.bottom>extent.bottom || r.back>extent.back) return E_INVALIDARG;
     const UINT w=r.right-r.left,h=r.bottom-r.top,depth=r.back-r.front;
-    const UINT span=volume_span(w,h,depth,volume_pixel_size(d->Format),row_pitch,slice_pitch);
+    if (!volume_box_aligned(d->Format,extent,r)) return E_INVALIDARG;
+    const UINT span=volume_span(w,h,depth,d->Format,row_pitch,slice_pitch);
     if (!span) return E_INVALIDARG;
     const struct { UINT x,y,z,depth,level_format,slice_pitch; UINT64 pixels; } upload={
         r.left,r.top,r.front,depth,level|(d->Format<<16),slice_pitch,(UINT_PTR)data};
@@ -98,8 +113,10 @@ static HRESULT WINAPI d3d_device_CreateTexture3D(ID3D11Device *iface,const D3D11
     const UINT full=wined3d_log2i(largest)+1;
     if (d.MipLevels>full) return E_INVALIDARG;
     if (!d.MipLevels) d.MipLevels=full;
-    const UINT pixel=volume_pixel_size(d.Format);
-    if (!pixel || d.MiscFlags || (d.BindFlags&~D3D11_BIND_SHADER_RESOURCE)) return DXGI_ERROR_UNSUPPORTED;
+    const UINT block=bc_block_size(d.Format);
+    if ((!block && !volume_pixel_size(d.Format)) || d.MiscFlags ||
+        (d.BindFlags&~D3D11_BIND_SHADER_RESOURCE)) return DXGI_ERROR_UNSUPPORTED;
+    if (block && (d.Width%4 || d.Height%4)) return E_INVALIDARG;
     if (d.Usage==D3D11_USAGE_STAGING) {
         if (d.BindFlags || !d.CPUAccessFlags || (d.CPUAccessFlags&~(D3D11_CPU_ACCESS_READ|D3D11_CPU_ACCESS_WRITE)))
             return E_INVALIDARG;
@@ -111,7 +128,7 @@ static HRESULT WINAPI d3d_device_CreateTexture3D(ID3D11Device *iface,const D3D11
 
     if (initial) for (UINT i=0;i<d.MipLevels;i++) {
         D3D11_BOX r=volume_extent(&d,i);
-        if (!initial[i].pSysMem || !volume_span(r.right,r.bottom,r.back,pixel,
+        if (!initial[i].pSysMem || !volume_span(r.right,r.bottom,r.back,d.Format,
             initial[i].SysMemPitch,initial[i].SysMemSlicePitch)) return E_INVALIDARG;
     }
     if (!out) return S_FALSE;
@@ -121,8 +138,8 @@ static HRESULT WINAPI d3d_device_CreateTexture3D(ID3D11Device *iface,const D3D11
     s->volume_desc=d;
     s->volume_iface.lpVtbl=&d3d_volume_vtbl;
     s->priority=DXGI_RESOURCE_PRIORITY_NORMAL;
-    s->pitch=pixel*d.Width;
-    s->span=s->pitch*d.Height;
+    s->pitch=volume_row(d.Format,d.Width);
+    s->span=s->pitch*volume_rows(d.Format,d.Height);
     if (d.Usage==D3D11_USAGE_DYNAMIC && !(s->staging=heap_alloc(s->span*d.Depth))) {
         heap_free(s);
         return E_OUTOFMEMORY;
@@ -172,6 +189,8 @@ static void copy_volume(ID3D11DeviceContext *iface,ID3D11Resource *destination,U
             r.right>a.right || r.bottom>a.bottom || r.back>a.back) break;
         const UINT w=r.right-r.left,h=r.bottom-r.top,depth=r.back-r.front;
         if (w>b.right || h>b.bottom || depth>b.back || x>b.right-w || y>b.bottom-h || z>b.back-depth) break;
+        if (!volume_box_aligned(s->Format,a,r) ||
+            !volume_box_aligned(d->Format,b,(D3D11_BOX){x,y,z,x+w,y+h,z+depth})) break;
         const UINT region[]={from+i,r.left,r.top,r.front,w,h,depth,level+i,x,y,z};
         if (gfx_call((struct gfx_request){.command=GFX_COPY_VOLUME,.resource=dst->resource,
                 .width=src->resource,.bytes=sizeof(region),.address=(UINT_PTR)region})) break;
@@ -193,7 +212,7 @@ static HRESULT map_volume(ID3D11DeviceContext *iface,struct browser_surface *s,U
     } else if (d->Usage!=D3D11_USAGE_DYNAMIC || mode!=D3D11_MAP_WRITE_DISCARD) return E_INVALIDARG;
     if (InterlockedCompareExchange(&s->busy,2,0)) return DXGI_ERROR_INVALID_CALL;
     D3D11_BOX r=volume_extent(d,index);
-    UINT row=r.right*volume_pixel_size(d->Format),slice=r.bottom*row,bytes=r.back*slice;
+    UINT row=volume_row(d->Format,r.right),slice=volume_rows(d->Format,r.bottom)*row,bytes=r.back*slice;
     HRESULT hr=S_OK;
     if (d->Usage==D3D11_USAGE_STAGING) {
         s->staging=heap_alloc(bytes);
@@ -225,8 +244,8 @@ static void unmap_volume(ID3D11DeviceContext *iface,struct browser_surface *s,UI
     HRESULT hr=S_OK;
     if (s->volume_mode!=D3D11_MAP_READ) {
         D3D11_BOX r=volume_extent(&s->volume_desc,index);
-        UINT pitch=r.right*volume_pixel_size(s->volume_desc.Format);
-        hr=upload_volume(s,index,NULL,s->staging,pitch,pitch*r.bottom);
+        UINT pitch=volume_row(s->volume_desc.Format,r.right);
+        hr=upload_volume(s,index,NULL,s->staging,pitch,pitch*volume_rows(s->volume_desc.Format,r.bottom));
     }
     if (s->volume_desc.Usage==D3D11_USAGE_STAGING) {
         heap_free(s->staging);

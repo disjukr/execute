@@ -192,14 +192,17 @@ loads Wine's block decoder from `d3d9-dxt.wasm` and expands the blocks before
 upload. Both paths preserve the texture dimensions and supplied mip levels.
 Compressed sRGB views and compressed render targets are unsupported.
 
-Direct3D 11 supports sampled 3D textures in R8, A8, RGBA8 and BGRA8 UNORM
-formats. Uploads accept row and slice padding. The runtime supports boxed
+Direct3D 11 supports sampled 3D textures in R8, A8, RGBA8, BGRA8, BC1,
+BC2 and BC3 UNORM formats. Uploads accept row and slice padding. The runtime supports boxed
 updates and copies, staging readback, dynamic write-discard mapping and
 shader resource views over a range of mip levels. Pixel shaders can sample
 these views, load a texel by integer coordinates and query view dimensions.
 R8 volumes use one byte per texel. A8 uses the same storage on WebGPU devices
 with `texture-component-swizzle` and falls back to expanded RGBA elsewhere.
-Compressed volumes, 3D render targets and unordered access views are unsupported.
+Devices with `texture-compression-bc-sliced-3d` keep BC volumes compressed.
+On other devices Wine decodes each slice, and the runtime keeps the original
+blocks for byte-exact staging reads. 3D render targets and unordered access
+views are unsupported.
 
 DirectSound uses Web Audio for PCM playback. Live writes to a looping buffer
 are copied into a shared ring and mixed by an AudioWorklet. Serve the runtime
