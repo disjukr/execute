@@ -701,6 +701,10 @@ static void check_progress(HWND parent,HINSTANCE self)
         WS_CHILD|PBS_SMOOTH,0,0,100,16,parent,(HMENU)12,self,NULL);
     WNDCLASSEXW wc={.cbSize=sizeof(wc)};
     if (!progress) ExitProcess(466);
+    POINT hit={4,4};
+    if (ChildWindowFromPoint(parent,hit)!=progress ||
+        ChildWindowFromPointEx(parent,hit,CWP_SKIPINVISIBLE)!=parent ||
+        ChildWindowFromPoint(parent,(POINT){-1,4})) ExitProcess(474);
     if (!GetClassInfoExW(NULL,PROGRESS_CLASSW,&wc)) ExitProcess(471);
     if (wc.cbWndExtra!=sizeof(void *) || !(wc.style&CS_GLOBALCLASS)) ExitProcess(472);
     if (!GetWindowLongW(progress,0)) ExitProcess(473);
@@ -800,12 +804,38 @@ static void check_file_drop(HWND hwnd)
     finish(drop);
     FreeLibrary(shell);
 }
+static void check_frame_and_scroll(HWND hwnd)
+{
+    RECT frame={0,0,120,90},other=frame;
+    if (!AdjustWindowRectEx(&frame,WS_OVERLAPPEDWINDOW,FALSE,0) ||
+        !AdjustWindowRectExForDpi(&other,WS_OVERLAPPEDWINDOW,FALSE,0,GetDpiForSystem()) ||
+        !EqualRect(&frame,&other) || frame.left>=0 || frame.top>=frame.left || frame.right<=120)
+        ExitProcess(475);
+    SCROLLINFO info={.cbSize=sizeof(info),.fMask=SIF_PAGE|SIF_POS|SIF_RANGE,
+                     .nMin=5,.nMax=100,.nPage=10,.nPos=88};
+    int lo,hi;
+    if (SetScrollInfo(hwnd,SB_VERT,&info,FALSE)!=88 ||
+        SetScrollPos(hwnd,SB_VERT,100,FALSE)!=88 || GetScrollPos(hwnd,SB_VERT)!=91 ||
+        !GetScrollRange(hwnd,SB_VERT,&lo,&hi) || lo!=5 || hi!=100 ||
+        !GetScrollInfo(hwnd,SB_VERT,&info) || info.nPage!=10 || info.nPos!=91 ||
+        !ShowScrollBar(hwnd,SB_VERT,FALSE)) ExitProcess(476);
+    RECT dirty={4,5,20,24},current;
+    ShowWindow(hwnd,SW_SHOWNOACTIVATE);
+    if (!ValidateRect(hwnd,NULL) || !InvalidateRect(hwnd,&dirty,FALSE) ||
+        !GetUpdateRect(hwnd,&current,FALSE) || !EqualRect(&dirty,&current) ||
+        !ValidateRect(hwnd,&dirty) || GetUpdateRect(hwnd,NULL,FALSE) ||
+        !RedrawWindow(hwnd,NULL,NULL,RDW_INVALIDATE|RDW_NOCHILDREN) ||
+        !GetUpdateRect(hwnd,NULL,FALSE) || !ValidateRect(hwnd,NULL)) ExitProcess(477);
+    ShowWindow(hwnd,SW_HIDE);
+}
+
 static void check_window_tree(HINSTANCE self)
 {
     WNDCLASSW wc={.lpfnWndProc=tree_proc,.cbWndExtra=9,.lpszClassName=L"WindowTree",.hInstance=self};
     if (!RegisterClassW(&wc)) ExitProcess(432);
     tree_parent=CreateWindowExW(0,wc.lpszClassName,L"",WS_POPUP,CW_USEDEFAULT,12,128,96,NULL,NULL,self,NULL);
     if (!tree_parent) ExitProcess(433);
+    check_frame_and_scroll(tree_parent);
     check_progress(tree_parent,self);
     check_file_drop(tree_parent);
     tree_child=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD,CW_USEDEFAULT,3,CW_USEDEFAULT,5,

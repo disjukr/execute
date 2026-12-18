@@ -558,9 +558,7 @@ BOOL WINAPI ExecuteOleDropTransport(HWND hwnd, UINT action, unsigned *packet)
 {
     return GuiRequest(hwnd,GUI_OLE_TEXT_DROP,action,packet)!=0;
 }
-#ifdef _WIN64
 #include "user32-scroll-state.h"
-#endif
 
 DPI_AWARENESS_CONTEXT WINAPI GetThreadDpiAwarenessContext(void)
 {
@@ -710,7 +708,6 @@ static HWND WIN_GetFullHandle(HWND hwnd)
 }
 #include "wine-user32-amd64.inc"
 #include "user32-default-case.h"
-LONG BuildGuestHwndSiblings(HWND first,ULONG capacity,HWND *buffer,ULONG *size);
 #endif
 INT WINAPI GetDlgCtrlID(HWND hwnd) { return (INT)GetWindowLongPtrW(hwnd,GWLP_ID); }
 LONG BuildGuestHwndList(HWND first,ULONG capacity,HWND *buffer,ULONG *size,unsigned mode);
@@ -798,7 +795,6 @@ DWORD WINAPI GetGuiResources(HANDLE process,DWORD kind)
     return 0;
 }
 
-#ifdef _WIN64
 static HWND *list_window_children(HWND parent)
 {
     const HWND first=GetWindow(parent,GW_CHILD);
@@ -809,17 +805,16 @@ static HWND *list_window_children(HWND parent)
         const ULONG capacity=count;
         list=HeapAlloc(GetProcessHeap(),0,capacity*sizeof(*list));
         if (!list) return NULL;
-        const LONG status=BuildGuestHwndSiblings(first,capacity,list,&count);
+        const LONG status=BuildGuestHwndList(first,capacity,list,&count,WINDOW_QUERY_CONTROL_SIBLINGS);
         if (!status) break;
         HeapFree(GetProcessHeap(),0,list);
         if ((ULONG)status!=0xc0000023 || count<=capacity || count>GUEST_WINDOW_SIBLING_LIMIT)
             return NULL;
     }
-    /* BuildGuestHwndSiblings uses HWND_BOTTOM. Wine's internal list ends in NULL. */
+    /* BuildGuestHwndList uses HWND_BOTTOM. Wine's internal list ends in NULL. */
     list[count-1]=NULL;
     return list;
 }
-#ifdef _WIN64
 static BOOL child_rect(HWND parent,HWND child,RECT *rect)
 {
     if (!GetWindowRect(child,rect)) return FALSE;
@@ -827,7 +822,7 @@ static BOOL child_rect(HWND parent,HWND child,RECT *rect)
     return TRUE;
 }
 #include "wine-child-window-point.inc"
-#endif
+#ifdef _WIN64
 HWND WINAPI GetDlgItem(HWND parent,INT id)
 {
     HWND *list=list_window_children(parent),item=NULL;
@@ -3240,7 +3235,6 @@ INT WINAPI ReleaseDC(HWND hwnd,HDC hdc)
     return hdc==owner || ExecuteReturnWindowDC(hwnd,hdc);
 }
 
-#ifdef _WIN64
 static BOOL paint_pending_window(HWND hwnd)
 {
     DWORD tid=GetWindowThreadProcessId(hwnd,NULL);
@@ -3350,7 +3344,6 @@ BOOL WINAPI UpdateWindow(HWND hwnd)
     }
     return RedrawWindow(hwnd,NULL,NULL,RDW_UPDATENOW|RDW_ALLCHILDREN);
 }
-#endif
 HDC WINAPI BeginPaint(HWND hwnd,PAINTSTRUCT *ps)
 {
     HDC display_dc=DisplayWindowDC(hwnd);
@@ -3593,6 +3586,8 @@ HWND WINAPI FindWindowExA(HWND parent,HWND after,LPCSTR name,LPCSTR title)
 #include "user32-message-box.h"
 #include "user32-win-event.h"
 #include "user32-system-parameters.h"
+#include "wine-adjust-window.inc"
+#include "user32-scroll.h"
 #ifndef _WIN64
 #include "../wow64/window-api.h"
 #else
@@ -3601,7 +3596,6 @@ HWND WINAPI FindWindowExA(HWND parent,HWND after,LPCSTR name,LPCSTR title)
 #include "wine-user32-dialog-buttons.inc"
 #include "user32-ansi.h"
 #include "user32-keyboard.h"
-#include "user32-scroll.h"
 #endif
 
 BOOL WINAPI ShowWindowAsync(HWND hwnd,int command)

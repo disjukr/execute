@@ -80,10 +80,3 @@ HWND WINAPI SetFocus(HWND hwnd)
     }
     return prev;
 }
-BOOL WINAPI UpdateWindow(HWND hwnd)
-{
-    unsigned v[4];
-    if (!hwnd || !GuiRequest(hwnd,GUI_WINDOW_UPDATE_FLAGS,0,v)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
-    if (v[0]) SendMessageW(hwnd,WM_PAINT,0,0);
-    return TRUE;
-}

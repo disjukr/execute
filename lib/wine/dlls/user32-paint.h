@@ -1,17 +1,14 @@
 BOOL WINAPI InvalidateRect(HWND hwnd,const RECT *area,BOOL erase)
 {
-#ifdef _WIN64
     if (area) {
         RECT bounds=*area;
         return !!GuiRequest(hwnd,GUI_UPDATE_RECT,
             UPDATE_RECT_INVALIDATE|UPDATE_RECT_HAS_RECT|(erase ? UPDATE_RECT_ERASE : 0),
             (unsigned *)&bounds);
     }
-#endif
     return GuiRequest(hwnd,GUI_INVALIDATE,erase ? GUEST_INVALIDATE_ERASE : 0,NULL);
 }
 
-#ifdef _WIN64
 BOOL WINAPI ValidateRect(HWND hwnd,const RECT *area)
 {
     RECT bounds=area ? *area : (RECT){0};
@@ -38,4 +35,3 @@ BOOL WINAPI GetUpdateRect(HWND hwnd,RECT *area,BOOL erase)
     }
     return !!(state&UPDATE_RECT_PENDING);
 }
-#endif
