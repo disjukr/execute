@@ -1,28 +1,5 @@
 /* Process-local WinRT class registrations. Wine's roapi.c leaves these
  * operations unimplemented. Never invoke an application under the list lock. */
-/* Track server references per guest process, as in Wine combase/combase.c.
- * A shutdown delay belongs to the out-of-process COM server lifecycle.
- * Only its cancellation is meaningful for a purely in-process guest. */
-static LONG guest_server_refs;
-
-ULONG WINAPI CoAddRefServerProcess(void)
-{
-    return InterlockedIncrement(&guest_server_refs);
-}
-
-ULONG WINAPI CoReleaseServerProcess(void)
-{
-    LONG count=InterlockedDecrement(&guest_server_refs);
-    if (!count) CoSuspendClassObjects();
-    return count;
-}
-
-HRESULT WINAPI CoRegisterServerShutdownDelay(HANDLE event,DWORD timeout)
-{
-    if (!!event!=!!timeout) return E_INVALIDARG;
-    return event ? E_NOTIMPL : S_OK;
-}
-
 struct guest_class_entry {
     HSTRING name;
     PFNGETACTIVATIONFACTORY callback;
@@ -48,8 +25,10 @@ HRESULT WINAPI RoRegisterActivationFactories(HSTRING *names,PFNGETACTIVATIONFACT
     *cookie=NULL;
     if (!names || !callbacks || !count) return E_INVALIDARG;
     if (!effective_apartment_state()) return CO_E_NOTINITIALIZED;
-    struct guest_class_registration *record=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,
-        sizeof(*record)+(SIZE_T)count*sizeof(record->entries[0]));
+    SIZE_T bytes;
+    if (__builtin_mul_overflow(count,sizeof(struct guest_class_entry),&bytes) ||
+        __builtin_add_overflow(bytes,sizeof(struct guest_class_registration),&bytes)) return E_OUTOFMEMORY;
+    struct guest_class_registration *record=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,bytes);
     if (!record) return E_OUTOFMEMORY;
     for (UINT32 i=0;i<count;++i) {
         HRESULT status=(!callbacks[i] || !WindowsGetStringLen(names[i])) ? E_INVALIDARG :
@@ -96,4 +75,46 @@ static PFNGETACTIVATIONFACTORY guest_factory_callback(HSTRING name)
     }
     ReleaseSRWLockShared(&guest_class_lock);
     return callback;
+}
+
+static HRESULT resolve_activation_callback(HSTRING classid,REFIID iid,void **out,PFNGETACTIVATIONFACTORY *callback)
+{
+    if (out) *out=NULL;
+    if (!iid || !out) return E_INVALIDARG;
+    const uintptr_t explicit=explicit_apartment_state();
+    HRESULT hr;
+    if (!(explicit&1)) {
+        if (!explicit && !guest_has_mta()) return CO_E_NOTINITIALIZED;
+        hr=guest_mta_thread_hold(MTA_HOLD_IMPLICIT,!explicit);
+        if (FAILED(hr)) return hr;
+    }
+    *callback=guest_factory_callback(classid);
+    return S_OK;
+}
+
+static HRESULT query_activation_factory(PFNGETACTIVATIONFACTORY callback,HSTRING classid,REFIID iid,void **out)
+{
+    IActivationFactory *factory=NULL;
+    HRESULT hr=callback(classid,&factory);
+    if (FAILED(hr)) return hr;
+    if (!factory) return E_UNEXPECTED;
+    hr=IActivationFactory_QueryInterface(factory,iid,out);
+    IActivationFactory_Release(factory);
+    return hr;
+}
+
+HRESULT WINAPI RoActivateInstance(HSTRING classid,IInspectable **out)
+{
+    static const IID iid={0x00000035,0,0,{0xc0,0,0,0,0,0,0,0x46}};
+    if (!out) return E_POINTER;
+    *out=NULL;
+    IActivationFactory *factory=NULL;
+    HRESULT hr=RoGetActivationFactory(classid,&iid,(void **) &factory);
+    if (SUCCEEDED(hr)) {
+        hr=IActivationFactory_ActivateInstance(factory,out);
+        IActivationFactory_Release(factory);
+        if (FAILED(hr)) *out=NULL;
+        else if (!*out) return E_UNEXPECTED;
+    }
+    return hr;
 }

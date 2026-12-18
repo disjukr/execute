@@ -300,29 +300,37 @@ static HRESULT load_launch_catalog(void)
 }
 #endif
 
+/* Track server references per guest process, as in Wine combase/combase.c.
+ * A shutdown delay belongs to the out-of-process COM server lifecycle.
+ * Only its cancellation is meaningful for a purely in-process guest. */
+static LONG guest_server_refs;
+
+ULONG WINAPI CoAddRefServerProcess(void)
+{
+    return InterlockedIncrement(&guest_server_refs);
+}
+
+ULONG WINAPI CoReleaseServerProcess(void)
+{
+    LONG count=InterlockedDecrement(&guest_server_refs);
+    if (!count) CoSuspendClassObjects();
+    return count;
+}
+
+HRESULT WINAPI CoRegisterServerShutdownDelay(HANDLE event,DWORD timeout)
+{
+    if (!!event!=!!timeout) return E_INVALIDARG;
+    return event ? E_NOTIMPL : S_OK;
+}
+
 #include "activation-registration.h"
 
 HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
 {
-    if (out) *out=NULL;
-    if (!iid || !out) return E_INVALIDARG;
-    const uintptr_t explicit=explicit_apartment_state();
-    HRESULT hr;
-    if (!(explicit&1)) {
-        if (!explicit && !guest_has_mta()) return CO_E_NOTINITIALIZED;
-        hr=guest_mta_thread_hold(MTA_HOLD_IMPLICIT,!explicit);
-        if (FAILED(hr)) return hr;
-    }
-    PFNGETACTIVATIONFACTORY callback=guest_factory_callback(classid);
-    if (callback) {
-        IActivationFactory *factory=NULL;
-        hr=callback(classid,&factory);
-        if (FAILED(hr)) return hr;
-        if (!factory) return E_UNEXPECTED;
-        hr=IActivationFactory_QueryInterface(factory,iid,out);
-        IActivationFactory_Release(factory);
-        return hr;
-    }
+    PFNGETACTIVATIONFACTORY callback;
+    HRESULT hr=resolve_activation_callback(classid,iid,out,&callback);
+    if (FAILED(hr)) return hr;
+    if (callback) return query_activation_factory(callback,classid,iid,out);
     uintptr_t apartment=effective_apartment_state();
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
     if (runtime_name_is(classid,L"Windows.Storage.Streams.DataWriter"))
@@ -567,22 +575,6 @@ HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
         return adapt_display((IInspectable **)out,&display_statics_id,&display_statics.base);
 #endif
     if (FAILED(hr)) *out=NULL;
-    return hr;
-}
-
-HRESULT WINAPI RoActivateInstance(HSTRING classid,IInspectable **out)
-{
-    static const IID iid={0x00000035,0,0,{0xc0,0,0,0,0,0,0,0x46}};
-    if (!out) return E_POINTER;
-    *out=NULL;
-    IActivationFactory *factory=NULL;
-    HRESULT hr=RoGetActivationFactory(classid,&iid,(void **) &factory);
-    if (SUCCEEDED(hr)) {
-        hr=IActivationFactory_ActivateInstance(factory,out);
-        IActivationFactory_Release(factory);
-        if (FAILED(hr)) *out=NULL;
-        else if (!*out) return E_UNEXPECTED;
-    }
     return hr;
 }
 

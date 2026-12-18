@@ -10,6 +10,8 @@
 #include <oleauto.h>
 #include <rpc.h>
 #include <roapi.h>
+#include <winstring.h>
+#include <appmodel.h>
 #include <stdint.h>
 #include <limits.h>
 
@@ -81,6 +83,7 @@ static void string_free(void *p) { HeapFree(GetProcessHeap(),0,p); }
 #include "../winrt/initialize-spy.h"
 #include "../winrt/apartment-api.h"
 #include "wine-ro-init32.inc"
+#include "../winrt/activation-registration.h"
 #include "../winrt/ole-clipboard.h"
 #include "../winrt/ole-drop.h"
 HRESULT WINAPI CoInitialize(void *reserved) { return CoInitializeEx(reserved,COINIT_APARTMENTTHREADED); }
@@ -169,22 +172,28 @@ HRESULT WINAPI CoGetTreatAsClass(REFCLSID id,CLSID *out)
 /* Keep one loader reference per class server for the process lifetime.
  * GetModuleHandle alone would borrow the application's reference while
  * live interfaces still use the server's vtables. */
-static HRESULT server_factory(const WCHAR *name,REFCLSID id,REFIID iid,void **out)
+static HRESULT server_factory(const WCHAR *name,REFCLSID id,HSTRING classid,REFIID iid,void **out)
 {
     static struct class_server {
         struct class_server *next;
         HMODULE module;
     } *servers;
     HMODULE module=LoadLibraryW(name);
-    if (!module) return CO_E_DLLNOTFOUND;
+    if (!module) return id ? CO_E_DLLNOTFOUND : HRESULT_FROM_WIN32(GetLastError());
     struct class_server *entry=HeapAlloc(GetProcessHeap(),0,sizeof(*entry));
     if (!entry) {
         FreeLibrary(module);
         return E_OUTOFMEMORY;
     }
     typedef HRESULT (WINAPI *get_factory)(REFCLSID,REFIID,void **);
-    get_factory get=(get_factory)GetProcAddress(module,"DllGetClassObject");
-    HRESULT hr=get ? get(id,iid,out) : CO_E_ERRORINDLL;
+    HRESULT hr;
+    if (id) {
+        get_factory get=(get_factory)GetProcAddress(module,"DllGetClassObject");
+        hr=get ? get(id,iid,out) : CO_E_ERRORINDLL;
+    } else {
+        PFNGETACTIVATIONFACTORY get=(void *)GetProcAddress(module,"DllGetActivationFactory");
+        hr=get ? query_activation_factory(get,classid,iid,out) : E_FAIL;
+    }
     if (SUCCEEDED(hr)) {
         EnterCriticalSection(&classes_lock);
         struct class_server *s=servers;
@@ -201,6 +210,47 @@ static HRESULT server_factory(const WCHAR *name,REFCLSID id,REFIID iid,void **ou
         HeapFree(GetProcessHeap(),0,entry);
         FreeLibrary(module);
     }
+    return hr;
+}
+
+/* Unpackaged WinRT servers use the guest's 32-bit registry view.
+ * RegGetValueW expands REG_EXPAND_SZ via the guest environment and
+ * includes the terminator when sizing string data. */
+HRESULT WINAPI RoGetActivationFactory(HSTRING classid,REFIID iid,void **out)
+{
+    PFNGETACTIVATIONFACTORY callback;
+    HRESULT hr=resolve_activation_callback(classid,iid,out,&callback);
+    if (FAILED(hr)) return hr;
+    if (callback) return query_activation_factory(callback,classid,iid,out);
+
+    UINT32 len=0;
+    const WCHAR *name=WindowsGetStringRawBuffer(classid,&len);
+    if (!len) return REGDB_E_CLASSNOTREG;
+    for (UINT32 i=0;i<len;i++) if (!name[i] || name[i]=='\\') return REGDB_E_CLASSNOTREG;
+    UINT32 package_size=0;
+    if (GetCurrentPackageFullName(&package_size,NULL)!=APPMODEL_ERROR_NO_PACKAGE)
+        return REGDB_E_CLASSNOTREG;
+
+    HKEY root;
+    LSTATUS error=RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"Software\\Microsoft\\WindowsRuntime\\ActivatableClassId",
+                               0,KEY_READ,&root);
+    if (error) return error==ERROR_FILE_NOT_FOUND ? REGDB_E_CLASSNOTREG : REGDB_E_READREGDB;
+    DWORD size=0;
+    WCHAR *path=NULL;
+    error=RegGetValueW(root,name,L"DllPath",RRF_RT_REG_SZ,NULL,NULL,&size);
+    if (!error && (size<2*sizeof(WCHAR) || size%sizeof(WCHAR) || size>65536)) error=ERROR_INVALID_DATA;
+    if (!error) {
+        path=HeapAlloc(GetProcessHeap(),0,size);
+        if (!path) error=ERROR_OUTOFMEMORY;
+        else error=RegGetValueW(root,name,L"DllPath",RRF_RT_REG_SZ,NULL,path,&size);
+    }
+    RegCloseKey(root);
+    if (error==ERROR_FILE_NOT_FOUND) hr=REGDB_E_CLASSNOTREG;
+    else if (error==ERROR_OUTOFMEMORY) hr=E_OUTOFMEMORY;
+    else if (error || size<2*sizeof(WCHAR) || size%sizeof(WCHAR) || path[size/sizeof(WCHAR)-1] || !path[0])
+        hr=REGDB_E_READREGDB;
+    else hr=server_factory(path,NULL,classid,iid,out);
+    if (path) HeapFree(GetProcessHeap(),0,path);
     return hr;
 }
 
@@ -232,7 +282,7 @@ static HRESULT com_get_class_object(REFCLSID id,DWORD context,COSERVERINFO *serv
         name[len-1]=0;
         ++name;
     }
-    return server_factory(name,id,iid,out);
+    return server_factory(name,id,NULL,iid,out);
 }
 #include "wine-ole32.inc"
 #include "../dlls/classic-error-info.h"
