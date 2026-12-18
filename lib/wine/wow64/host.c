@@ -16,6 +16,8 @@ __declspec(dllimport) NTSTATUS WINAPI NtAllocateVirtualMemory(HANDLE,void **,ULO
 __declspec(dllimport) NTSTATUS WINAPI NtFreeVirtualMemory(HANDLE,void **,SIZE_T *,ULONG);
 __declspec(dllimport) NTSTATUS WINAPI NtProtectVirtualMemory(HANDLE,void **,SIZE_T *,ULONG,ULONG *);
 __declspec(dllimport) NTSTATUS WINAPI NtUnmapViewOfSection(HANDLE,void *);
+__declspec(dllimport) NTSTATUS WINAPI NtGetWriteWatch(HANDLE,ULONG,void *,SIZE_T,void **,ULONG_PTR *,ULONG *);
+__declspec(dllimport) NTSTATUS WINAPI NtResetWriteWatch(HANDLE,void *,SIZE_T);
 #include "module-requests.h"
 void InitWowTeb(void *,const void *);
 DWORD Wow64Module(DWORD,DWORD,DWORD,DWORD);
@@ -111,6 +113,40 @@ S(NtProtectVirtualMemory) {
 }
 S(NtUnmapViewOfSection) {
     return NtUnmapViewOfSection(LongToHandle((LONG)a[0]),P(1));
+}
+S(NtQuerySystemTime) { return NtQuerySystemTime(P(0)); }
+S(NtResetWriteWatch) { return NtResetWriteWatch(LongToHandle((LONG)a[0]),P(1),a[2]); }
+S(ResetWriteWatch) { return ResetWriteWatch(P(0),a[1]); }
+
+/* Wine wow64/virtual.c, wow64_NtGetWriteWatch. Both the output vector and
+ * the in/out count have pointer width. Bound temporary space by the number
+ * of pages in the requested range, even if the caller supplies ULONG_MAX. */
+static NTSTATUS query_write_watch32(HANDLE process,UINT *a)
+{
+    ULONG *addresses=P(3), *count=P(4);
+    if (!count || !a[5]) return STATUS_ACCESS_VIOLATION;
+    ULONG_PTR n=*count;
+    if (!n || !a[2] || (a[0]&~WRITE_WATCH_FLAG_RESET)) return STATUS_INVALID_PARAMETER;
+    if (!addresses) return STATUS_ACCESS_VIOLATION;
+    const SIZE_T pages=(((SIZE_T)a[1]&4095)+a[2]+4095)/4096;
+    if (n>pages) n=pages;
+    void *local[32], **buffer=local;
+    if (n>ARRAYSIZE(local) && !(buffer=HeapAlloc(GetProcessHeap(),0,n*sizeof(*buffer))))
+        return STATUS_NO_MEMORY;
+    NTSTATUS status=NtGetWriteWatch(process,a[0],P(1),a[2],buffer,&n,P(5));
+    if (!status) {
+        for (ULONG_PTR i=0;i<n;i++) addresses[i]=PtrToUlong(buffer[i]);
+        *count=n;
+    }
+    if (buffer!=local) HeapFree(GetProcessHeap(),0,buffer);
+    return status;
+}
+S(NtGetWriteWatch) { return query_write_watch32(LongToHandle((LONG)a[0]),a+1); }
+S(GetWriteWatch) {
+    NTSTATUS status=query_write_watch32(GetCurrentProcess(),a);
+    if (!status) return 0;
+    SetLastError(RtlNtStatusToDosError(status));
+    return -1;
 }
 static DWORD virtual_alloc32(HANDLE process,UINT *a)
 {

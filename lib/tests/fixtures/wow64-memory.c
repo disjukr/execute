@@ -1,6 +1,7 @@
 /* Verify the i386 ABI across the WoW64 host, including a 28-byte query
  * output followed by a sentinel and 32-bit placement of new VM views. */
 #include <windows.h>
+#include "write-watch-probe.h"
 
 /* The first branch goes to offset 0x801 on the same page. Both addresses
  * hash to one run pin, so the emitter has to borrow the second block.
@@ -165,10 +166,38 @@ static void check_nt_memory(void)
         unmap(self,base)!=(LONG)0xc0000019) ExitProcess(33);
 }
 
+static void check_nt_write_watch(void)
+{
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *query)(HANDLE,ULONG,void *,SIZE_T,void **,ULONG_PTR *,ULONG *)=
+        (void *)GetProcAddress(nt,"NtGetWriteWatch");
+    LONG (WINAPI *reset)(HANDLE,void *,SIZE_T)=(void *)GetProcAddress(nt,"ZwResetWriteWatch");
+    enum { pages=48, size=pages*4096 };
+    BYTE *base=VirtualAlloc(NULL,size,MEM_RESERVE|MEM_COMMIT|MEM_WRITE_WATCH,PAGE_READWRITE);
+    if (!query || !reset || !base) ExitProcess(41);
+    struct { void *addresses[pages]; DWORD guard; ULONG_PTR count; DWORD end; } view=
+        {{0},0x12345678,~(ULONG_PTR)0,0x87654321};
+    ULONG granularity=0;
+    HANDLE self=GetCurrentProcess();
+    for (int i=0;i<pages;i++) base[4096*i]=1;
+    if (query(self,0,base,size,view.addresses,&view.count,&granularity) ||
+        view.count!=pages || granularity!=4096 || view.guard!=0x12345678 || view.end!=0x87654321)
+        ExitProcess(43);
+    for (int i=0;i<pages;i++) if (view.addresses[i]!=base+4096*i) ExitProcess(44);
+    if (reset(self,base+4096,size-4096) ||
+        query(self,WRITE_WATCH_FLAG_RESET,base,size,view.addresses,&view.count,&granularity) ||
+        view.count!=1 || view.addresses[0]!=base || view.end!=0x87654321) ExitProcess(45);
+    if (query(self,0,base,size,view.addresses,&view.count,&granularity) || view.count ||
+        query(self,0,base,size,view.addresses,&view.count,&granularity)!=(LONG)0xc000000d ||
+        !VirtualFree(base,0,MEM_RELEASE)) ExitProcess(46);
+}
+
 void start(void)
 {
     check_rtl_memory();
     check_nt_memory();
+    check_write_watch();
+    check_nt_write_watch();
     check_process_info();
     check_code_change();
     /* Repeatedly cross between the scalar gate and the regular WoW64
