@@ -325,6 +325,7 @@ own directory comes first for its imports.
 
 For static PE32 imports, a Windows DLL listed in the Wine import catalog
 without a bundled PE32 implementation skips the host `SysWOW64` copy.
+This also applies to the import table of a DLL opened with `LoadLibrary`.
 An application can still supply its own DLL. If none is found, known
 functions fail on first use. Unknown imports fail at load time. Explicit
 `LoadLibrary` calls and names in `dllSearch.filesystemFirst` still search

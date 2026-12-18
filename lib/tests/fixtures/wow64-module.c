@@ -5,6 +5,7 @@
 #endif
 
 #ifdef MODULE_KIND
+__declspec(dllimport) BOOL WINAPI MiniDumpReadDumpStream(void *,DWORD,void **,void **,ULONG *);
 static DWORD initialized;
 static DWORD *volatile slot=&initialized;
 static DWORD *detaches;
@@ -29,6 +30,7 @@ DWORD __cdecl Probe(DWORD add,DWORD *count)
 #if MODULE_KIND==2
     /* An optional system import must not prevent loading the plugin. */
     if (add==MAXDWORD) return GetLargePageMinimum();
+    if (add==MAXDWORD-1) return MiniDumpReadDumpStream(NULL,0,NULL,NULL,NULL);
 #endif
     detaches=count;
     return initialized+add;

@@ -60,6 +60,14 @@ void start(void)
                 !ansi(0x409,a,64) || a[0]!='E' || ansi(0x409,a,1) ||
                 GetLastError()!=ERROR_INSUFFICIENT_BUFFER) ExitProcess(9);
             FreeLibrary(version);
+            /* The plugin imports a known system function it never calls.
+             * Loading the system DLL itself must still read the host image. */
+            HMODULE plugin=LoadLibraryW(L"wow-dynamic.dll");
+            DWORD (__cdecl *probe)(DWORD,DWORD *)=plugin ? (void *)GetProcAddress(plugin,"Probe") : NULL;
+            if (!probe || probe(2,NULL)!=42 || GetModuleHandleW(L"dbghelp") || !FreeLibrary(plugin))
+                ExitProcess(70);
+            if (LoadLibraryW(L"dbghelp.dll") || GetLastError()!=ERROR_BAD_EXE_FORMAT)
+                ExitProcess(71);
             ExitProcess(42);
         }
         case 's': {

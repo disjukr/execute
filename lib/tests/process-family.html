@@ -72,6 +72,8 @@ try {
   }
   const wowImports = name==='wow64-imports.exe';
   if (wowImports) {
+    files[directory+'wow-dynamic.dll']=new Uint8Array(await (await fetch('wow-dynamic.dll')).arrayBuffer());
+    files['C:\\Windows\\SysWOW64\\dbghelp.dll']=new Uint8Array(16);
     // A host image that cannot run under the guest ABI. The implicit import
     // must be deferred, but a local DLL or filesystemFirst must still be read.
     files['C:\\Windows\\SysWOW64\\oleaut32.dll']=new Uint8Array(16);
