@@ -849,6 +849,7 @@ static void check_window_tree(HINSTANCE self)
     tree_child=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD,CW_USEDEFAULT,3,CW_USEDEFAULT,5,
                               tree_parent,(HMENU)0x1234,self,NULL);
     if (!tree_child || tree_creates!=1 || GetDlgCtrlID(tree_child)!=0x1234 ||
+        (HWND)GetWindowLongPtrW(tree_child,GWLP_HWNDPARENT)!=tree_parent ||
         GetParent(tree_child)!=tree_parent || !IsChild(tree_parent,tree_child) ||
         GetWindow(tree_parent,GW_CHILD)!=tree_child || GetDlgItem(tree_parent,0x1234)!=tree_child) ExitProcess(434);
     HWND nested=CreateWindowExW(WS_EX_NOPARENTNOTIFY,wc.lpszClassName,L"",WS_CHILD,0x8000,4,0x8000,3,
@@ -915,6 +916,8 @@ void start(void)
     if (!child || GetParent(child)!=GetDesktopWindow() || GetAncestor(child,GA_PARENT)!=GetDesktopWindow() ||
         GetAncestor(child,GA_ROOT)!=child || GetAncestor(child,GA_ROOTOWNER)!=GetDesktopWindow() ||
         GetWindow(child,GW_OWNER)) ExitProcess(479);
+    SetLastError(0);
+    if (GetWindowLongPtrW(child,GWLP_HWNDPARENT) || GetLastError()) ExitProcess(483);
     ShowWindow(child,SW_SHOWNOACTIVATE);
     ShowWindow(child,SW_HIDE);
     if (IsWindowVisible(child)) ExitProcess(480);

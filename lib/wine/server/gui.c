@@ -1752,6 +1752,12 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (op==GUI_READ_WINDOW_STYLE) {
             result[0]=0;
             switch ((int32_t)arg) {
+            case GWLP_HWNDPARENT:
+                /* Wine returns the owner for desktop children, including
+                 * WS_CHILD windows whose GetParent returns the desktop. */
+                result[1]=w->parent==display_desktop->top_window ? window_owner_handle(w) :
+                          w->parent ? w->parent->handle : 0;
+                break;
             case GWLP_ID:
                 result[1]=(uint32_t)w->shared->info.id;
                 result[2]=(uint32_t)((uint64_t)w->shared->info.id>>32);

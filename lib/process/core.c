@@ -1964,8 +1964,8 @@ static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint64_t value,int
         else if (status) wine_set_error_status(status);
         return status ? 0 : old;
     }
-    const int32_t exstyle=-20, style=-16, id=-12;
-    if (index!=exstyle && index!=style && (write || index!=id)) {
+    const int32_t exstyle=-20, style=-16, id=-12, parent=-8;
+    if (index!=exstyle && index!=style && (write || (index!=id && index!=parent))) {
         set_last_error(1413); /* ERROR_INVALID_INDEX outside this slice */
         return 0;
     }
@@ -2920,7 +2920,7 @@ static int step(int allow_breakpoint_dispatch) {
                 if (selector==WINE_GET_WINDOW_LONG_A || selector==WINE_GET_WINDOW_LONG_W ||
                     selector==WINE_GET_WINDOW_LONG_PTR_A || selector==WINE_GET_WINDOW_LONG_PTR_W) {
                     const int32_t offset = regs.gpr[2];
-                    if (offset == -21 || offset == -20 || offset == -16 || offset == -12) {
+                    if (offset == -21 || offset == -20 || offset == -16 || offset == -12 || offset == -8) {
                         regs.gpr[0]=window_style_long(regs.gpr[10],offset,0,0);
                         return 0;
                     }
