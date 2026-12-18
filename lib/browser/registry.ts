@@ -267,9 +267,12 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
           ? (opened?.access ?? allowed) : requested;
         if (flags === 0x300 || (opened && flags && (flags === 0x200 ? 32 : 64) !== base.view))
           return failure(87);
-        if (access & ~allowed || (opened && (access & ~opened.access))) return failure(5);
         const path = subkeyPath(req.path);
         if (path === undefined) return failure(87);
+        // RegDeleteKey opens a distinct child with DELETE. Its parent can
+        // be read-only. The provider still authorizes the actual deletion.
+        const childDelete = path && !req.create ? 0x10000 : 0;
+        if (access & ~allowed || (opened && (access & ~(opened.access | childDelete)))) return failure(5);
         if (handles.size >= 4096 || next >= 0x20000000) return failure(8);
         const key = {
           hive: base.hive,

@@ -214,6 +214,13 @@ void start(void)
     if (RegEnumValueA(child.key,0,ansi,&chars,NULL,&type,(BYTE *)&data,&bytes) ||
         chars!=7 || ansi[0]!='C' || type!=REG_DWORD || bytes!=4 || data!=0x12345678)
         ExitProcess(9);
+    if (RegDeleteKeyExA(HKEY_LOCAL_MACHINE,"Software\\ExecuteRegistryFixture\\Nested",
+                        KEY_WOW64_64KEY,0)!=ERROR_FILE_NOT_FOUND) ExitProcess(10);
+    if (RegDeleteKeyW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture")!=ERROR_KEY_HAS_CHILDREN)
+        ExitProcess(11);
+    if (RegDeleteKeyW(root.key,L"Nested")) ExitProcess(12);
+    if (RegQueryValueExW(child.key,L"Counter",NULL,&type,NULL,&bytes)!=ERROR_KEY_DELETED)
+        ExitProcess(13);
     if (RegCloseKey(child.key) || RegCloseKey(root.key)) ExitProcess(4);
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",0,
                       KEY_WOW64_64KEY|KEY_READ,&root.key)!=ERROR_FILE_NOT_FOUND) ExitProcess(5);

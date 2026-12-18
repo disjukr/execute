@@ -524,6 +524,33 @@ S(RegCreateKeyExW) {
 S(RegQueryValueExW) { return RegQueryValueExW(KEY32(0),P(1),P(2),P(3),P(4),P(5)); }
 S(RegSetValueExW) { return RegSetValueExW(KEY32(0),P(1),a[2],a[3],P(4),a[5]); }
 S(GetUserNameW) { return GetUserNameW(P(0),P(1)); }
+/* The legacy entry points in Wine advapi32/registry.c select the Ex
+ * operation and use the caller's default view. Preserve explicit 64-bit
+ * requests and let the registry provider validate reserved arguments. */
+static LSTATUS create_key32(UINT *args,BOOL wide)
+{
+    if (!args[2]) return ERROR_INVALID_PARAMETER;
+    UINT ex[]={args[0],args[1],0,0,REG_OPTION_NON_VOLATILE,MAXIMUM_ALLOWED,0,args[2],0};
+    return wide ? svc_RegCreateKeyExW(ex) : svc_RegCreateKeyExA(ex);
+}
+S(RegCreateKeyA) { return create_key32(a,FALSE); }
+S(RegCreateKeyW) { return create_key32(a,TRUE); }
+S(RegDeleteKeyExA) { return RegDeleteKeyExA(KEY32(0),P(1),key_access32(a[2]),a[3]); }
+S(RegDeleteKeyExW) { return RegDeleteKeyExW(KEY32(0),P(1),key_access32(a[2]),a[3]); }
+S(RegDeleteKeyA) { return RegDeleteKeyExA(KEY32(0),P(1),KEY_WOW64_32KEY,0); }
+S(RegDeleteKeyW) { return RegDeleteKeyExW(KEY32(0),P(1),KEY_WOW64_32KEY,0); }
+S(RegDeleteValueW) { return RegDeleteValueW(KEY32(0),P(1)); }
+S(RegDeleteValueA) {
+    if (!a[1]) return RegDeleteValueW(KEY32(0),NULL);
+    int n=MultiByteToWideChar(CP_ACP,0,P(1),-1,NULL,0);
+    if (!n) return GetLastError();
+    WCHAR *name=HeapAlloc(GetProcessHeap(),0,(SIZE_T)n*sizeof(WCHAR));
+    if (!name) return ERROR_NOT_ENOUGH_MEMORY;
+    LSTATUS status=MultiByteToWideChar(CP_ACP,0,P(1),-1,name,n) ?
+        RegDeleteValueW(KEY32(0),name) : GetLastError();
+    HeapFree(GetProcessHeap(),0,name);
+    return status;
+}
 S(RegCloseKey) { return RegCloseKey(KEY32(0)); }
 #undef KEY32
 
