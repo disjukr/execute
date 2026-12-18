@@ -3,6 +3,8 @@
 #define _USE_32BIT_TIME_T
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
+#include <ws2tcpip.h>
+#include <stdlib.h>
 #include <windows.h>
 #undef DECLSPEC_IMPORT
 #define DECLSPEC_IMPORT
@@ -10,8 +12,6 @@
 #include "../../process/process-services.h"
 
 unsigned GuiRequest(HWND, unsigned, unsigned, unsigned *);
-NTSTATUS WINAPI RtlIpv4StringToAddressW(const WCHAR *, BOOLEAN, const WCHAR **, IN_ADDR *);
-WCHAR *WINAPI RtlIpv4AddressToStringW(const IN_ADDR *, WCHAR *);
 
 #define ADAPTER_BUFFER_SIZE (256 * 1024)
 
@@ -43,7 +43,7 @@ static DWORD read_settings(struct network_settings *settings)
     static const WCHAR key[] = L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters";
     DWORD bytes = sizeof(DWORD), count = 0;
     WCHAR buf[1025], *p = buf;
-    const WCHAR *end;
+    WCHAR *end;
     if (RegGetValueW(HKEY_LOCAL_MACHINE, key, L"IPEnableRouter", RRF_RT_REG_DWORD,
                      NULL, &settings->routing, &bytes)) settings->routing = 0;
     settings->routing = !!settings->routing;
@@ -92,31 +92,54 @@ static void copy_text(char *dest, DWORD size, const WCHAR *src, DWORD capacity)
     char bytes[4*260];
     DWORD i = 0, n;
     while (i < capacity && src[i]) i++;
-    n = WideCharToMultiByte(CP_ACP, 0, src, i, bytes, sizeof(bytes), NULL, NULL);
+    n = i ? WideCharToMultiByte(CP_ACP, 0, src, i, bytes, sizeof(bytes), NULL, NULL) : 0;
     if (n >= size) n = size - 1;
     memcpy(dest, bytes, n);
     dest[n] = 0;
 }
 
-static DWORD fill_adapters(IP_ADAPTER_INFO *info, ULONG *size, const BYTE *data)
+struct adapter_list
 {
-    const BYTE *p = data + sizeof(DWORD), *end = data + ADAPTER_BUFFER_SIZE;
-    const DWORD count = *(const DWORD *)data;
-    DWORD i, j, needed = count * sizeof(*info);
-    IP_ADDR_STRING *extra;
+    BYTE *data;
+    DWORD count;
+    const struct adapter *entries[256];
+};
 
-    if (!count) return ERROR_NO_DATA;
-    if (count > 256) return ERROR_INVALID_DATA;
-    for (i = 0; i < count; i++)
+/* Both queries share the transport. Validate each variable-length record
+ * once, before computing sizes or touching the caller's buffer. */
+static DWORD read_adapters(struct adapter_list *list, unsigned action)
+{
+    list->data = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, ADAPTER_BUFFER_SIZE);
+    if (!list->data) return ERROR_NOT_ENOUGH_MEMORY;
+    DWORD status = GuiRequest(NULL, GUI_GUEST_NETWORK, action, (unsigned *)list->data);
+    if (status) return status;
+    list->count = *(const DWORD *)list->data;
+    if (!list->count) return ERROR_NO_DATA;
+    if (list->count > _countof(list->entries)) return ERROR_INVALID_DATA;
+    const BYTE *p = list->data + sizeof(DWORD), *end = list->data + ADAPTER_BUFFER_SIZE;
+    for (DWORD i = 0; i < list->count; i++)
     {
         const struct adapter *entry = (const struct adapter *)p;
         if (end - p < sizeof(*entry)) return ERROR_INVALID_DATA;
         p += sizeof(*entry);
         if (entry->physical_size > sizeof(entry->physical) ||
             entry->address_count > (end - p) / sizeof(struct address)) return ERROR_INVALID_DATA;
+        list->entries[i] = entry;
+        p += entry->address_count * sizeof(struct address);
+    }
+    return ERROR_SUCCESS;
+}
+
+static DWORD fill_adapters(IP_ADAPTER_INFO *info, ULONG *size, const struct adapter_list *list)
+{
+    const DWORD count = list->count;
+    DWORD i, j, needed = count * sizeof(*info);
+    IP_ADDR_STRING *extra;
+    for (i = 0; i < count; i++)
+    {
+        const struct adapter *entry = list->entries[i];
         if (entry->address_count > 1)
             needed += (entry->address_count - 1) * sizeof(*extra);
-        p += entry->address_count * sizeof(struct address);
     }
     if (!info || *size < needed)
     {
@@ -126,10 +149,9 @@ static DWORD fill_adapters(IP_ADAPTER_INFO *info, ULONG *size, const BYTE *data)
 
     memset(info, 0, needed);
     extra = (IP_ADDR_STRING *)(info + count);
-    p = data + sizeof(DWORD);
     for (i = 0; i < count; i++, info++)
     {
-        const struct adapter *entry = (const struct adapter *)p;
+        const struct adapter *entry = list->entries[i];
         const struct address *addresses = (const struct address *)(entry + 1);
         IP_ADDR_STRING *addr = &info->IpAddressList;
         info->Next = i + 1 < count ? info + 1 : NULL;
@@ -158,20 +180,153 @@ static DWORD fill_adapters(IP_ADAPTER_INFO *info, ULONG *size, const BYTE *data)
         memcpy(info->GatewayList.IpAddress.String, entry->gateway, 15);
         memcpy(info->GatewayList.IpMask.String, "255.255.255.255", 16);
         memcpy(info->DhcpServer.IpAddress.String, entry->server, 15);
-        p = (const BYTE *)(addresses + entry->address_count);
     }
     return ERROR_SUCCESS;
 }
 
 DWORD WINAPI GetAdaptersInfo(IP_ADAPTER_INFO *info, ULONG *size)
 {
-    BYTE *data;
+    struct adapter_list list;
     DWORD status;
     if (!size) return ERROR_INVALID_PARAMETER;
-    data = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, ADAPTER_BUFFER_SIZE);
-    if (!data) return ERROR_NOT_ENOUGH_MEMORY;
-    status = GuiRequest(NULL, GUI_GUEST_NETWORK, NET_ADAPTERS, (unsigned *)data);
-    if (!status) status = fill_adapters(info, size, data);
-    HeapFree(GetProcessHeap(), 0, data);
+    status = read_adapters(&list, NET_ADAPTERS);
+    if (!status) status = fill_adapters(info, size, &list);
+    HeapFree(GetProcessHeap(), 0, list.data);
+    return status;
+}
+
+static DWORD adapters_addresses_alloc(ULONG, ULONG, IP_ADAPTER_ADDRESSES **, ULONG *);
+#include "wine-adapter-addresses.inc"
+
+/* Wine frees each address node in a single allocation. All list entries
+ * start with Length, Flags/Reserved, Next and SOCKET_ADDRESS. */
+static void *ipv4_entry(ULONG length, IN_ADDR address)
+{
+    IP_ADAPTER_DNS_SERVER_ADDRESS *item = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
+                                                   length + sizeof(SOCKADDR_IN));
+    if (!item) return NULL;
+    SOCKADDR_IN *socket = (SOCKADDR_IN *)((BYTE *)item + length);
+    item->Length = length;
+    item->Address.iSockaddrLength = sizeof(*socket);
+    item->Address.lpSockaddr = (SOCKADDR *)socket;
+    socket->sin_family = AF_INET;
+    socket->sin_addr = address;
+    return item;
+}
+
+static BOOL ipv4_value(const char *text, IN_ADDR *addr)
+{
+    WCHAR wide[16];
+    WCHAR *end;
+    for (int i = 0; i < 16; i++)
+    {
+        wide[i] = (BYTE)text[i];
+        if (!wide[i]) return i && !RtlIpv4StringToAddressW(wide, TRUE, &end, addr) && !*end;
+    }
+    return FALSE;
+}
+
+static DWORD adapter_addresses(IP_ADAPTER_ADDRESSES *aa, const struct adapter *entry, ULONG flags,
+                               const struct network_settings *settings, DWORD dns_count)
+{
+    const struct address *pair = (const struct address *)(entry + 1);
+    IP_ADAPTER_UNICAST_ADDRESS **unicast = &aa->FirstUnicastAddress;
+    IP_ADAPTER_PREFIX **prefix = &aa->FirstPrefix;
+    IP_ADAPTER_DNS_SERVER_ADDRESS **dns = &aa->FirstDnsServerAddress;
+    for (DWORD j = 0; j < entry->address_count; j++)
+    {
+        IN_ADDR address, mask;
+        if (!ipv4_value(pair[j].ip, &address) || !ipv4_value(pair[j].mask, &mask))
+            return ERROR_INVALID_DATA;
+        ULONG bits = 0;
+        while (bits < 32 && (((BYTE *)&mask)[bits / 8] & (0x80 >> (bits % 8)))) bits++;
+        if (!(flags & GAA_FLAG_SKIP_UNICAST))
+        {
+            IP_ADAPTER_UNICAST_ADDRESS *node = ipv4_entry(sizeof(*node), address);
+            if (!node) return ERROR_NOT_ENOUGH_MEMORY;
+            node->PrefixOrigin = entry->dhcp ? IpPrefixOriginDhcp : IpPrefixOriginOther;
+            node->SuffixOrigin = entry->dhcp ? IpSuffixOriginDhcp : IpSuffixOriginOther;
+            node->DadState = IpDadStatePreferred;
+            node->OnLinkPrefixLength = bits;
+            *unicast = node;
+            unicast = &node->Next;
+        }
+        if (flags & GAA_FLAG_INCLUDE_PREFIX)
+        {
+            address.s_addr &= mask.s_addr;
+            IP_ADAPTER_PREFIX *node = ipv4_entry(sizeof(*node), address);
+            if (!node) return ERROR_NOT_ENOUGH_MEMORY;
+            node->PrefixLength = bits;
+            *prefix = node;
+            prefix = &node->Next;
+        }
+    }
+    if (flags & GAA_FLAG_INCLUDE_GATEWAYS)
+    {
+        IN_ADDR gateway;
+        if (!ipv4_value(entry->gateway, &gateway)) return ERROR_INVALID_DATA;
+        if (gateway.s_addr && !(aa->FirstGatewayAddress = ipv4_entry(sizeof(*aa->FirstGatewayAddress), gateway)))
+            return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    for (DWORD i = 0; i < dns_count; i++)
+    {
+        *dns = ipv4_entry(sizeof(**dns), settings->servers[i]);
+        if (!*dns) return ERROR_NOT_ENOUGH_MEMORY;
+        dns = &(*dns)->Next;
+    }
+    return ERROR_SUCCESS;
+}
+
+struct adapter_names
+{
+    char name[4 * 260];
+    WCHAR friendly[260], description[132];
+};
+
+static DWORD adapters_addresses_alloc(ULONG family, ULONG flags, IP_ADAPTER_ADDRESSES **info, ULONG *count)
+{
+    struct network_settings settings;
+    struct adapter_list adapters;
+    DWORD dns_count = 0;
+    IP_ADAPTER_ADDRESSES *list = NULL;
+    if (family != AF_UNSPEC && family != AF_INET && family != AF_INET6) return ERROR_INVALID_PARAMETER;
+    if (family == AF_INET6 && !(flags & GAA_FLAG_INCLUDE_ALL_INTERFACES)) return ERROR_NO_DATA;
+    DWORD status = read_adapters(&adapters, NET_ADAPTER_ADDRESSES);
+    if (status) goto done;
+    *count = adapters.count;
+    list = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
+                     *count * (sizeof(*list) + sizeof(struct adapter_names)));
+    if (!list) { status = ERROR_NOT_ENOUGH_MEMORY; goto done; }
+    if (family != AF_INET6 && !(flags & GAA_FLAG_SKIP_DNS_SERVER)) dns_count = read_settings(&settings);
+    struct adapter_names *names = (struct adapter_names *)(list + *count);
+    for (DWORD i = 0; i < *count; i++)
+    {
+        const struct adapter *entry = adapters.entries[i];
+        IP_ADAPTER_ADDRESSES *aa = list + i;
+        aa->Length = sizeof(*aa);
+        if (i) list[i - 1].Next = aa;
+        aa->IfIndex = entry->index;
+        aa->IfType = entry->type;
+        aa->OperStatus = IfOperStatusUnknown;
+        aa->Flags = IP_ADAPTER_IPV4_ENABLED | (entry->dhcp ? IP_ADAPTER_DHCP_ENABLED : 0);
+        aa->PhysicalAddressLength = entry->physical_size;
+        memcpy(aa->PhysicalAddress, entry->physical, entry->physical_size);
+        copy_text(names[i].name, sizeof(names[i].name), entry->name, _countof(entry->name));
+        aa->AdapterName = names[i].name;
+        memcpy(names[i].description, entry->description, sizeof(entry->description) - sizeof(WCHAR));
+        aa->Description = names[i].description;
+        if (!(flags & GAA_FLAG_SKIP_FRIENDLY_NAME))
+        {
+            memcpy(names[i].friendly, entry->name, sizeof(entry->name) - sizeof(WCHAR));
+            aa->FriendlyName = names[i].friendly;
+        }
+        aa->DnsSuffix = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(WCHAR));
+        if (!aa->DnsSuffix) { status = ERROR_NOT_ENOUGH_MEMORY; goto done; }
+        if (family != AF_INET6 && (status = adapter_addresses(aa, entry, flags, &settings, dns_count))) goto done;
+    }
+    *info = list;
+done:
+    if (status && list) adapters_addresses_free(list);
+    HeapFree(GetProcessHeap(), 0, adapters.data);
     return status;
 }

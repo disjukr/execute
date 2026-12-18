@@ -293,7 +293,8 @@ enum guest_network_operation {
     NET_RECEIVE = 10,
     NET_SHUTDOWN = 11,
     NET_CLOSE = 12,
-    NET_ADAPTERS = 13
+    NET_ADAPTERS = 13,
+    NET_ADAPTER_ADDRESSES = 14
 };
 
 enum caret_operation {

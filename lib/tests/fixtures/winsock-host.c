@@ -9,6 +9,60 @@
 #ifndef _WIN64
 #include <iphlpapi.h>
 
+static BOOL is_address(SOCKET_ADDRESS addr,const char *expected)
+{
+    SOCKADDR_IN *v4=(SOCKADDR_IN *)addr.lpSockaddr;
+    return addr.iSockaddrLength==sizeof(*v4) && v4 && v4->sin_family==AF_INET &&
+           !v4->sin_port && v4->sin_addr.s_addr==inet_addr(expected);
+}
+
+static void check_addresses(void)
+{
+    ULONG flags=GAA_FLAG_SKIP_DNS_SERVER|GAA_FLAG_INCLUDE_PREFIX|GAA_FLAG_INCLUDE_GATEWAYS;
+    ULONG size=0,needed,count=0,seen=0;
+    IP_ADAPTER_ADDRESSES *list,*aa;
+    if (GetAdaptersAddresses(AF_INET6,0,NULL,NULL,&size)!=ERROR_NO_DATA ||
+        GetAdaptersAddresses(AF_UNSPEC,flags,NULL,NULL,&size)!=ERROR_BUFFER_OVERFLOW ||
+        size<3*sizeof(*list)) ExitProcess(51);
+    needed=size;
+    list=HeapAlloc(GetProcessHeap(),0,size+1);
+    if (!list) ExitProcess(52);
+    list->Length=0xfeedface;
+    ((BYTE *)list)[size--]=0xa5;
+    if (GetAdaptersAddresses(AF_UNSPEC,flags,NULL,list,&size)!=ERROR_BUFFER_OVERFLOW ||
+        size!=needed || list->Length!=0xfeedface) ExitProcess(53);
+    if (GetAdaptersAddresses(AF_UNSPEC,flags,NULL,list,&size) || ((BYTE *)list)[needed]!=0xa5)
+        ExitProcess(54);
+    for (aa=list;aa;aa=aa->Next)
+    {
+        IP_ADAPTER_UNICAST_ADDRESS *first=aa->FirstUnicastAddress;
+        if (++count>3 || aa<list || (BYTE *)(aa+1)>(BYTE *)list+needed ||
+            aa->Length!=sizeof(*aa) || !aa->AdapterName || !aa->FriendlyName ||
+            !aa->Description || !aa->DnsSuffix || aa->FirstDnsServerAddress) ExitProcess(55);
+        if (aa->IfIndex==1 && aa->IfType==24 && first && is_address(first->Address,"127.0.0.1"))
+            seen|=1;
+        if (aa->IfIndex==7 && aa->IfType==6)
+        {
+            if (!aa->Dhcpv4Enabled || !aa->Ipv4Enabled || aa->PhysicalAddressLength!=6 ||
+                aa->PhysicalAddress[5]!=1 || aa->AdapterName[3]!='0' || aa->FriendlyName[3]!=L'0' ||
+                aa->Description[0]!=L'E' || !first || !first->Next || first->Next->Next ||
+                !is_address(first->Address,"192.0.2.8") || !is_address(first->Next->Address,"192.0.2.9") ||
+                first->OnLinkPrefixLength!=24 || !aa->FirstPrefix || aa->FirstPrefix->PrefixLength!=24 ||
+                !is_address(aa->FirstPrefix->Address,"192.0.2.0") || !aa->FirstGatewayAddress ||
+                !is_address(aa->FirstGatewayAddress->Address,"192.0.2.1")) ExitProcess(56);
+            seen|=2;
+        }
+        if (aa->IfIndex==9 && aa->IfType==71 && !first && !aa->PhysicalAddressLength) seen|=4;
+    }
+    if (seen!=7) ExitProcess(57);
+    flags=GAA_FLAG_SKIP_UNICAST|GAA_FLAG_SKIP_FRIENDLY_NAME|GAA_FLAG_SKIP_DNS_SERVER;
+    if (GetAdaptersAddresses(AF_INET,flags,NULL,list,&size)) ExitProcess(58);
+    for (aa=list;aa;aa=aa->Next)
+        if (aa->FirstUnicastAddress || aa->FriendlyName || aa->FirstGatewayAddress || aa->FirstPrefix)
+            ExitProcess(59);
+    HeapFree(GetProcessHeap(),0,list);
+}
+
 static void check_adapters(void)
 {
     ULONG size=0,needed=2*sizeof(IP_ADAPTER_INFO)+sizeof(IP_ADDR_STRING);
@@ -95,6 +149,7 @@ void start(void)
     if (WSAStartup(MAKEWORD(2,2),&data)) ExitProcess(1);
 #ifndef _WIN64
     check_adapters();
+    check_addresses();
 #endif
     if (getaddrinfo("echo.test","http",&hints,&info) || !info || !info->ai_canonname ||
         info->ai_family!=AF_INET || !info->ai_next || info->ai_next->ai_family!=AF_INET6 ||

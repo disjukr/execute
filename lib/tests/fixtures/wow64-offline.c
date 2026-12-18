@@ -19,6 +19,9 @@ void start(void)
     ULONG size=42;
     if (GetAdaptersInfo(NULL,NULL)!=ERROR_INVALID_PARAMETER ||
         GetAdaptersInfo(NULL,&size)!=ERROR_NO_DATA || size!=42) ExitProcess(1);
+    if (GetAdaptersAddresses(AF_UNSPEC,0,NULL,NULL,NULL)!=ERROR_INVALID_PARAMETER ||
+        GetAdaptersAddresses(AF_UNSPEC,0,NULL,NULL,&size)!=ERROR_NO_DATA ||
+        GetAdaptersAddresses(AF_INET,0,NULL,NULL,&size)!=ERROR_NO_DATA || size!=42) ExitProcess(31);
     FIXED_INFO info;
     if (GetNetworkParams(NULL,&size)!=ERROR_BUFFER_OVERFLOW || size!=sizeof(info) ||
         GetNetworkParams(&info,&size) || info.CurrentDnsServer!=&info.DnsServerList ||
