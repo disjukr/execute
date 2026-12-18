@@ -403,6 +403,7 @@ S(CoTaskMemFree) {
     return 0;
 }
 #include "psapi-host.h"
+#include "toolhelp-host.h"
 #include "activation-host.h"
 #include "security-host.h"
 #include "crypto-host.h"

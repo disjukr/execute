@@ -1,3 +1,47 @@
+/* For a WOW64 caller the native PEB describes the carrier DLLs. Capture
+ * the PE32 loader's list instead, then let Wine pack the same snapshot. */
+DWORD Wow64Module(DWORD,DWORD,DWORD,DWORD);
+struct toolhelp_module32 {
+    DWORD base,size;
+    WCHAR name[MAX_MODULE_NAME32+1],path[MAX_PATH];
+};
+C_ASSERT(sizeof(struct toolhelp_module32)==1040);
+
+static BOOL fetch_modules32(LDR_DATA_TABLE_ENTRY **modules,ULONG *count)
+{
+    ULONG capacity=Wow64Module(WOW_MODULE_SNAPSHOT,0,0,0);
+    struct toolhelp_module32 *rows;
+    DWORD error=ERROR_NOT_ENOUGH_MEMORY;
+    if (!capacity) return TRUE;
+    if (capacity>MAXDWORD/sizeof(*rows) ||
+        !(rows=HeapAlloc(GetProcessHeap(),0,capacity*sizeof(*rows)))) {
+        SetLastError(error);
+        return FALSE;
+    }
+    if ((ULONG_PTR)rows<=MAXDWORD) {
+        ULONG length=Wow64Module(WOW_MODULE_SNAPSHOT,0,PtrToUlong(rows),capacity);
+        if (length>capacity) error=ERROR_BAD_LENGTH;
+        else if ((*modules=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,length*sizeof(**modules)))) {
+            error=0;
+            for (ULONG i=0;i<length;i++) {
+                LDR_DATA_TABLE_ENTRY *entry=&(*modules)[(*count)++];
+                UNICODE_STRING name;
+                NTSTATUS status;
+                entry->DllBase=ULongToPtr(rows[i].base);
+                entry->SizeOfImage=rows[i].size;
+                RtlInitUnicodeString(&name,rows[i].name);
+                status=RtlDuplicateUnicodeString(0,&name,&entry->BaseDllName);
+                RtlInitUnicodeString(&name,rows[i].path);
+                if (!status) status=RtlDuplicateUnicodeString(0,&name,&entry->FullDllName);
+                if (status) { error=RtlNtStatusToDosError(status); break; }
+            }
+        }
+    }
+    HeapFree(GetProcessHeap(),0,rows);
+    if (error) SetLastError(error);
+    return !error;
+}
+
 /* The compact loader publishes the calling process's load order. Copy
  * both names under the loader lock before Wine packs the module records. */
 static BOOL fetch_module(DWORD process,DWORD flags,LDR_DATA_TABLE_ENTRY **modules,ULONG *count)
@@ -13,6 +57,9 @@ static BOOL fetch_module(DWORD process,DWORD flags,LDR_DATA_TABLE_ENTRY **module
         SetLastError(ERROR_PARTIAL_COPY);
         return FALSE;
     }
+    BOOL wow64;
+    if (!IsWow64Process(GetCurrentProcess(),&wow64)) return FALSE;
+    if (wow64) return fetch_modules32(modules,count);
     RtlEnterCriticalSection(peb->LoaderLock);
     for (LIST_ENTRY *item=head->Flink;item!=head;item=item->Flink) ++length;
     *modules=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,length*sizeof(**modules));

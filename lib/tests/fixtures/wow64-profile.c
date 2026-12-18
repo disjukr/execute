@@ -1,6 +1,60 @@
 #define COBJMACROS
 #include <windows.h>
 #include <objidl.h>
+#include <tlhelp32.h>
+
+static void check_toolhelp(void)
+{
+    DWORD pid=GetCurrentProcessId(),tid=GetCurrentThreadId();
+    HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPALL,0);
+    if (snap==INVALID_HANDLE_VALUE) ExitProcess(230);
+    PROCESSENTRY32W process;
+    process.dwSize=sizeof(process)-1;
+    if (Process32FirstW(snap,&process) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER) ExitProcess(231);
+    process.dwSize=sizeof(process);
+    BOOL found=Process32FirstW(snap,&process);
+    while (found && process.th32ProcessID!=pid) found=Process32NextW(snap,&process);
+    if (!found || !process.cntThreads || lstrcmpiW(process.szExeFile,L"wow64-profile.exe")) ExitProcess(232);
+    PROCESSENTRY32 ansi;
+    ansi.dwSize=sizeof(ansi);
+    found=Process32First(snap,&ansi);
+    while (found && ansi.th32ProcessID!=pid) found=Process32Next(snap,&ansi);
+    if (!found || !ansi.szExeFile[0] || ansi.cntThreads!=process.cntThreads) ExitProcess(233);
+    THREADENTRY32 thread;
+    thread.dwSize=sizeof(thread);
+    found=Thread32First(snap,&thread);
+    while (found && thread.th32ThreadID!=tid) found=Thread32Next(snap,&thread);
+    if (!found || thread.th32OwnerProcessID!=pid) ExitProcess(234);
+    WCHAR path[MAX_PATH];
+    MODULEENTRY32W module;
+    module.dwSize=sizeof(module);
+    if (!Module32FirstW(snap,&module) || module.th32ProcessID!=pid ||
+        module.hModule!=GetModuleHandleW(NULL) || (HMODULE)module.modBaseAddr!=module.hModule ||
+        !module.modBaseSize || lstrcmpiW(module.szModule,L"wow64-profile.exe") ||
+        !GetModuleFileNameW(NULL,path,MAX_PATH) || lstrcmpiW(module.szExePath,path)) ExitProcess(235);
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    found=FALSE;
+    while (Module32NextW(snap,&module))
+        if (module.hModule==kernel && !lstrcmpiW(module.szModule,L"kernel32.dll")) found=TRUE;
+    if (!found || GetLastError()!=ERROR_NO_MORE_FILES) ExitProcess(236);
+    MODULEENTRY32 narrow;
+    narrow.dwSize=sizeof(narrow);
+    if (!Module32First(snap,&narrow) || narrow.hModule!=GetModuleHandleW(NULL) ||
+        !narrow.szModule[0] || !narrow.szExePath[0] || !Module32Next(snap,&narrow)) ExitProcess(237);
+    HEAPLIST32 heap;
+    heap.dwSize=sizeof(heap);
+    found=Heap32ListFirst(snap,&heap);
+    while (found && heap.th32HeapID!=(ULONG_PTR)GetProcessHeap()) found=Heap32ListNext(snap,&heap);
+    if (!found || heap.th32ProcessID!=pid || !(heap.dwFlags&HF32_DEFAULT)) ExitProcess(238);
+    HEAPENTRY32 block;
+    block.dwSize=sizeof(block);
+    if (!Heap32First(&block,pid,heap.th32HeapID) || !block.dwAddress ||
+        block.th32HeapID!=heap.th32HeapID || block.th32ProcessID!=pid) ExitProcess(240);
+    ULONG_PTR first=block.dwAddress;
+    if (!Heap32Next(&block) || block.dwAddress==first) ExitProcess(241);
+    if (!CloseHandle(snap) || CreateToolhelp32Snapshot(TH32CS_SNAPMODULE,pid+1)!=INVALID_HANDLE_VALUE ||
+        GetLastError()!=ERROR_PARTIAL_COPY) ExitProcess(239);
+}
 
 static BOOL has_file(LPCWSTR path,DWORD size)
 {
@@ -137,6 +191,7 @@ void start(void)
     check_directories();
     check_profile();
     check_redirection();
+    check_toolhelp();
 
     if (AddDllDirectory(L"relative") || GetLastError()!=ERROR_INVALID_PARAMETER ||
         SetDefaultDllDirectories(0) || GetLastError()!=ERROR_INVALID_PARAMETER ||

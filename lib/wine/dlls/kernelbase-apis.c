@@ -23,6 +23,7 @@
 #include "../../process/registry-handle.h"
 #include "../../process/process-services.h"
 #include "../../process/vm-usage.h"
+#include "../wow64/module-requests.h"
 #undef __fastfail
 
 #define DECLSPEC_HOTPATCH
