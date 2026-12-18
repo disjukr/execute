@@ -123,6 +123,7 @@ S(GetSystemTimeAsFileTime) { GetSystemTimeAsFileTime(P(0)); return 0; }
 S(GetSystemTime) { GetSystemTime(P(0)); return 0; }
 S(GetLocalTime) { GetLocalTime(P(0)); return 0; }
 S(GetTimeZoneInformation) { return GetTimeZoneInformation(P(0)); }
+S(GetDynamicTimeZoneInformation) { return GetDynamicTimeZoneInformation(P(0)); }
 S(CompareFileTime) { return CompareFileTime(P(0),P(1)); }
 S(FileTimeToSystemTime) { return FileTimeToSystemTime(P(0),P(1)); }
 S(FileTimeToLocalFileTime) { return FileTimeToLocalFileTime(P(0),P(1)); }

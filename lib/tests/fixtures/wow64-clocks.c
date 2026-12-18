@@ -27,5 +27,10 @@ void start(void)
         CompareFileTime(&converted,&again)) ExitProcess(5);
     TIME_ZONE_INFORMATION zone;
     if (GetTimeZoneInformation(&zone)==TIME_ZONE_ID_INVALID) ExitProcess(6);
+    DYNAMIC_TIME_ZONE_INFORMATION dynamic;
+    DWORD (WINAPI *query)(DYNAMIC_TIME_ZONE_INFORMATION *)=
+        (void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"GetDynamicTimeZoneInformation");
+    if (!query || query(&dynamic)==TIME_ZONE_ID_INVALID || dynamic.Bias!=zone.Bias ||
+        dynamic.StandardBias!=zone.StandardBias || dynamic.DaylightBias!=zone.DaylightBias) ExitProcess(7);
     ExitProcess(42);
 }
