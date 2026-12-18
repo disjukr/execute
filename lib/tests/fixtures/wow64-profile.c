@@ -22,6 +22,11 @@ static void check_directories(void)
         !GetCurrentDirectoryW(MAX_PATH,path) || lstrcmpiW(path,L"c:\\apps")) ExitProcess(196);
     if (SetCurrentDirectoryW(L"Gpu-A.dat") || GetLastError()!=ERROR_DIRECTORY ||
         !GetCurrentDirectoryW(MAX_PATH,path) || lstrcmpiW(path,L"C:\\Apps")) ExitProcess(197);
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    BOOL (WINAPI *set_w)(LPCWSTR)=(void *)GetProcAddress(kernel,"SetDllDirectoryW");
+    BOOL (WINAPI *set_a)(LPCSTR)=(void *)GetProcAddress(kernel,"SetDllDirectoryA");
+    if (!set_w || !set_a || !set_w(L"C:\\Apps\\Lib") || !set_a("") || !set_w(NULL) ||
+        !GetCurrentDirectoryW(MAX_PATH,path) || lstrcmpiW(path,L"C:\\Apps")) ExitProcess(199);
     HANDLE file=CreateFileW(L"Gpu-A.dat",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
     if (file==INVALID_HANDLE_VALUE || GetFileSize(file,NULL)!=3 ||
         !LockFile(file,1,0,1,0) || !UnlockFile(file,1,0,1,0) || !CloseHandle(file)) ExitProcess(198);

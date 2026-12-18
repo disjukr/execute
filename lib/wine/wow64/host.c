@@ -771,6 +771,8 @@ S(LockFileEx) { return file_lock32(a,FALSE); }
 S(UnlockFileEx) { return file_lock32(a,TRUE); }
 S(FlushFileBuffers) { return FlushFileBuffers(H(0)); }
 S(GetCurrentDirectoryW) { return GetCurrentDirectoryW(a[0],P(1)); }
+S(SetDllDirectoryA) { return SetDllDirectoryA(P(0)); }
+S(SetDllDirectoryW) { return SetDllDirectoryW(P(0)); }
 S(SetCurrentDirectoryW) { return SetCurrentDirectoryW(P(0)); }
 S(SetCurrentDirectoryA) {
     int n=MultiByteToWideChar(CP_ACP,0,P(0),-1,NULL,0);
