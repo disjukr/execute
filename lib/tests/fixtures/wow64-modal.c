@@ -873,6 +873,12 @@ static void check_window_tree(HINSTANCE self)
     if (!ClientToScreen(tree_parent,&origin) || !GetWindowRect(nested,&bounds) ||
         bounds.left!=origin.x+8 || bounds.top!=origin.y+12 ||
         bounds.right!=origin.x+28 || bounds.bottom!=origin.y+30) ExitProcess(487);
+    if (!MoveWindow(nested,11,12,0,0,FALSE) || !GetWindowRect(nested,&bounds) ||
+        bounds.left!=origin.x+17 || bounds.top!=origin.y+21 ||
+        bounds.right!=bounds.left || bounds.bottom!=bounds.top ||
+        !GetClientRect(nested,&bounds) || bounds.right || bounds.bottom) ExitProcess(493);
+    if (!MoveWindow(nested,2,3,20,18,FALSE) || !GetClientRect(nested,&bounds) ||
+        bounds.right!=20 || bounds.bottom!=18) ExitProcess(494);
     if (!DestroyWindow(tree_parent) || tree_order!=122334 || IsWindow(nested) ||
         IsWindow(tree_child) || IsWindow(tree_parent)) ExitProcess(436);
     if (!UnregisterClassW(wc.lpszClassName,self)) ExitProcess(437);

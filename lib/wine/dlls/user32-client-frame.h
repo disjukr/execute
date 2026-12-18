@@ -1,5 +1,5 @@
-/* The caller supplies an outer rectangle in screen coordinates for a
- * top-level window, or parent client coordinates for a child. Both forms
+/* The caller supplies screen coordinates at creation. During SetWindowPos
+ * a child uses the parent's client coordinates instead. Both forms
  * of WM_NCCALCSIZE start with that rectangle. The default procedure keeps
  * the same insets as GUI_RECORD_WINDOW_FRAME, and the application can give
  * any part of those insets back to its client. */
@@ -24,8 +24,8 @@ static BOOL calculate_frame(HWND hwnd,WNDPROC proc,const RECT *outer,const WINDO
     RECT old;
     POINT origin={0};
     if (!GetClientRect(hwnd,&old) || !ClientToScreen(hwnd,&origin)) return FALSE;
-    if ((GetWindowLongW(hwnd,GWL_STYLE)&(WS_CHILD|WS_POPUP))==WS_CHILD &&
-        !ScreenToClient(GetParent(hwnd),&origin)) return FALSE;
+    const BOOL child=(GetWindowLongW(hwnd,GWL_STYLE)&(WS_CHILD|WS_POPUP))==WS_CHILD;
+    if (child && pos && !ScreenToClient(GetParent(hwnd),&origin)) return FALSE;
     const RECT next={geometry[0],geometry[1],geometry[0]+geometry[2],geometry[1]+geometry[3]};
     WINDOWPOS copy;
     NCCALCSIZE_PARAMS params={.rgrc={next,*outer,
@@ -37,7 +37,8 @@ static BOOL calculate_frame(HWND hwnd,WNDPROC proc,const RECT *outer,const WINDO
     } else CallWindowProcW(proc,hwnd,WM_NCCALCSIZE,FALSE,(LPARAM)&params.rgrc[0]);
     const RECT client=params.rgrc[0];
     if (client.left<next.left || client.top<next.top || client.right>next.right ||
-        client.bottom>next.bottom || client.right<=client.left || client.bottom<=client.top) {
+        client.bottom>next.bottom || client.right<client.left || client.bottom<client.top ||
+        (!child && (client.right==client.left || client.bottom==client.top))) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }

@@ -75,7 +75,10 @@ static BOOL set_window_pos(WINDOWPOS *pos,int parent_x,int parent_y)
         for (int i=0;i<8;i++) checked[i]=commit[i];
         if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,
                 frame ? WINDOW_POSITION_VALIDATE_FRAME : WINDOW_POSITION_VALIDATE,checked)) return FALSE;
-        if (resize && !DisplayResizeDC(DisplayWindowDC(hwnd),checked[2],checked[3])) return FALSE;
+        /* A collapsed child has an empty client. Keep the backing DC until
+         * the next non-empty layout, as in the 64-bit position path. */
+        if (resize && checked[2] && checked[3] &&
+            !DisplayResizeDC(DisplayWindowDC(hwnd),checked[2],checked[3])) return FALSE;
         if (!GuiRequest(hwnd,GUI_WINDOW_POSITION,
                 frame ? WINDOW_POSITION_COMMIT_FRAME : WINDOW_POSITION_COMMIT,commit)) return FALSE;
     }

@@ -773,8 +773,8 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
     }
     const int client_width=width-left-right;
     const int client_height=height-top-bottom;
-    const bool empty_child=hide_bottom && !width && !height && !client_width && !client_height;
-    if (!empty_child && (client_width<1 || client_width>4096 || client_height<1 || client_height>4096)) return 0;
+    const int minimum=(style&WS_CHILD) ? 0 : 1;
+    if (client_width<minimum || client_width>4096 || client_height<minimum || client_height>4096) return 0;
     if (action==WINDOW_POSITION_COMMIT || action==WINDOW_POSITION_MAXIMIZE || action==WINDOW_POSITION_RESTORE ||
         action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM || action==WINDOW_POSITION_COMMIT_SHOW_TOP ||
         action==WINDOW_POSITION_COMMIT_SHOW_BOTTOM || action==WINDOW_POSITION_COMMIT_FRAME) {
