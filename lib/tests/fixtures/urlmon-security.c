@@ -27,6 +27,17 @@ static DWORD check_zones(void)
         if (SUCCEEDED(IInternetSecurityManager_MapUrlToZone(mgr,bad[i],&zone,0)) ||
             zone!=URLZONE_INVALID) return 6+i;
     }
+    const DWORD no_saved=MUTZ_NOSAVEDFILECHECK;
+    if (IInternetSecurityManager_MapUrlToZone(mgr,L"file:///c:/Program Files/Logo.png",&zone,no_saved)!=S_OK ||
+        zone!=URLZONE_LOCAL_MACHINE) return 13;
+    if (IInternetSecurityManager_MapUrlToZone(mgr,L"file:///C:/Download.dll",&zone,
+        no_saved|MUTZ_REQUIRESAVEDFILECHECK)!=S_OK || zone!=URLZONE_INTERNET) return 14;
+    if (SUCCEEDED(IInternetSecurityManager_MapUrlToZone(mgr,L"file:///D:/Remote",&zone,no_saved)) ||
+        zone!=URLZONE_INVALID) return 15;
+    if (SUCCEEDED(IInternetSecurityManager_MapUrlToZone(mgr,L"file:///C:/Name:stream",&zone,no_saved)) ||
+        zone!=URLZONE_INVALID) return 16;
+    if (SUCCEEDED(IInternetSecurityManager_MapUrlToZone(mgr,L"file:///G:/Unknown",&zone,no_saved)) ||
+        zone!=URLZONE_INVALID) return 17;
     return IInternetSecurityManager_Release(mgr) ? 12 : 42;
 }
 

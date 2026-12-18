@@ -158,8 +158,13 @@ if (mode === "known-folder-pidl") files.stat = async path => {
   throw Error("Unexpected folder PIDL path");
 };
 if (zones) files.stat = async (path, fields) => {
-  if (!fields?.securityZone) throw Error("Expected file zone request");
   verified.push(path);
+  if (fields?.driveType) {
+    if (path==="C:\\") return {kind:"directory",driveType:"fixed"};
+    if (path==="D:\\") return {kind:"directory",driveType:"network"};
+    return {kind:"directory"};
+  }
+  if (!fields?.securityZone) throw Error("Expected file zone request");
   switch (path) {
     case "C:\\Program Files\\Test.dll": return {kind:"file",securityZone:0};
     case "C:\\Download.dll": return {kind:"file",securityZone:3};

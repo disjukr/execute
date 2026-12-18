@@ -37,7 +37,7 @@ static void format_zone_key(WCHAR *out,const WCHAR *prefix,DWORD n,unsigned radi
     *out=0;
 }
 
-static HRESULT file_zone(IUri *uri,DWORD *zone)
+static HRESULT file_zone(IUri *uri,DWORD *zone,DWORD flags)
 {
     BSTR host=NULL,url=NULL;
     HRESULT hr=IUri_GetHost(uri,&host);
@@ -59,6 +59,24 @@ static HRESULT file_zone(IUri *uri,DWORD *zone)
     SysFreeString(url);
     if (FAILED(hr)) return hr;
     if (hr!=S_OK || size<3 || size>=ARRAY_SIZE(path) || path[1]!=':' || path[2]!='\\') return E_INVALIDARG;
+    if ((flags&MUTZ_NOSAVEDFILECHECK) && !(flags&MUTZ_REQUIRESAVEDFILECHECK)) {
+        /* The caller requested the URL's zone without the file's saved
+         * origin. Only a known local guest volume can establish this. */
+        if ((path[0]|32)<'a' || (path[0]|32)>'z' || wcslen(path)!=size) return E_INVALIDARG;
+        for (DWORD i=3;i<size;i++)
+            if (path[i]==':' || path[i]<' ') return E_INVALIDARG;
+        const WCHAR root[]={path[0],':','\\',0};
+        switch (GetDriveTypeW(root)) {
+        case DRIVE_FIXED:
+        case DRIVE_REMOVABLE:
+        case DRIVE_CDROM:
+        case DRIVE_RAMDISK:
+            *zone=URLZONE_LOCAL_MACHINE;
+            return S_OK;
+        default:
+            return E_ACCESSDENIED;
+        }
+    }
     DWORD id=GuiRequest(NULL,GUI_SHELL_STAT,6,(unsigned *)path);
     if (id>URLZONE_UNTRUSTED) return FAILED(id) ? id : E_ACCESSDENIED;
     *zone=id;
@@ -72,11 +90,11 @@ static HRESULT map_guest_uri(IUri *uri,DWORD *zone,IUri **ret,DWORD flags)
         *zone=URLZONE_UNTRUSTED;
         return S_OK;
     }
-    if (flags&~(MUTZ_ISFILE|MUTZ_REQUIRESAVEDFILECHECK|MUTZ_DONT_USE_CACHE)) return E_NOTIMPL;
+    if (flags&~(MUTZ_ISFILE|MUTZ_NOSAVEDFILECHECK|MUTZ_REQUIRESAVEDFILECHECK|MUTZ_DONT_USE_CACHE)) return E_NOTIMPL;
     DWORD scheme;
     HRESULT hr=IUri_GetScheme(uri,&scheme);
     if (FAILED(hr)) return hr;
-    if (scheme==URL_SCHEME_FILE) hr=file_zone(uri,zone);
+    if (scheme==URL_SCHEME_FILE) hr=file_zone(uri,zone,flags);
     else if (scheme==URL_SCHEME_HTTP || scheme==URL_SCHEME_HTTPS || scheme==URL_SCHEME_FTP) {
         hr=get_zone_from_domains(uri,zone);
         if (hr==S_FALSE) {
