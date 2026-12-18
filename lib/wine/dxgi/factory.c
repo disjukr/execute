@@ -54,6 +54,7 @@ static BOOL equal_guid(REFGUID a,REFGUID b)
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
 #define WARN(...) ((void)0)
+#define ERR(...) ((void)0)
 
 static CRITICAL_SECTION lock={.LockCount=-1};
 static void wined3d_mutex_lock(void) { EnterCriticalSection(&lock); }

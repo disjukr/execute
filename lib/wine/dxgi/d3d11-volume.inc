@@ -120,7 +120,10 @@ static HRESULT WINAPI d3d_device_CreateTexture3D(ID3D11Device *iface,const D3D11
     if (!d.MipLevels) d.MipLevels=full;
     const UINT block=bc_block_size(d.Format);
     if ((!block && !volume_pixel_size(d.Format)) || d.MiscFlags ||
-        (d.BindFlags&~D3D11_BIND_SHADER_RESOURCE)) return DXGI_ERROR_UNSUPPORTED;
+        (d.BindFlags&~(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET))) return DXGI_ERROR_UNSUPPORTED;
+    const BOOL target=(d.BindFlags&D3D11_BIND_RENDER_TARGET)!=0;
+    if (target && (block || d.Format==DXGI_FORMAT_A8_UNORM || srgb_color(d.Format))) return DXGI_ERROR_UNSUPPORTED;
+    if (target && d.Usage!=D3D11_USAGE_DEFAULT) return E_INVALIDARG;
     if (block && (d.Width%4 || d.Height%4)) return E_INVALIDARG;
     if (d.Usage==D3D11_USAGE_STAGING) {
         if (d.BindFlags || !d.CPUAccessFlags || (d.CPUAccessFlags&~(D3D11_CPU_ACCESS_READ|D3D11_CPU_ACCESS_WRITE)))
@@ -150,7 +153,7 @@ static HRESULT WINAPI d3d_device_CreateTexture3D(ID3D11Device *iface,const D3D11
         return E_OUTOFMEMORY;
     }
     const UINT resource=gfx_call((struct gfx_request){.command=GFX_ALLOCATE_VOLUME,
-        .width=d.Width,.height=d.Height,.pitch=d.Depth|(d.MipLevels<<16)|((UINT)d.Format<<24)});
+        .width=d.Width,.height=d.Height,.pitch=d.Depth|(target ? 0x8000 : 0)|(d.MipLevels<<16)|((UINT)d.Format<<24)});
     if (!resource || resource>0x7fffffffu) {
         heap_free(s->staging);
         heap_free(s);

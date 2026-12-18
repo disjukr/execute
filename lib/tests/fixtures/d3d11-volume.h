@@ -64,11 +64,15 @@ static ID3D11Texture3D *make_wide_volume(ID3D11Device *device,ID3D11DeviceContex
     };
     const UINT size=cases[index].size,row=2*size+1,slice=2*row+3;
     D3D11_TEXTURE3D_DESC d={2,2,2,1,cases[index].format,D3D11_USAGE_DEFAULT,D3D11_BIND_SHADER_RESOURCE};
+    const BOOL srgb=d.Format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || d.Format==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
     UINT support;
     CHECK(ID3D11Device_CheckFormatSupport(device,d.Format,&support)==S_OK &&
           (support&D3D11_FORMAT_SUPPORT_TEXTURE3D) && (support&D3D11_FORMAT_SUPPORT_SHADER_SAMPLE) &&
-          !(support&D3D11_FORMAT_SUPPORT_RENDER_TARGET));
+          !!(support&D3D11_FORMAT_SUPPORT_RENDER_TARGET)==!srgb);
     ID3D11Texture3D *texture,*staging;
+    D3D11_TEXTURE3D_DESC target=d;
+    target.BindFlags|=D3D11_BIND_RENDER_TARGET;
+    CHECK(ID3D11Device_CreateTexture3D(device,&target,NULL,NULL)==(srgb ? DXGI_ERROR_UNSUPPORTED : S_FALSE));
     if (size==8) {
         D3D11_TEXTURE3D_DESC large=d;
         large.Width=large.Height=large.Depth=256;
@@ -93,6 +97,22 @@ static ID3D11Texture3D *make_wide_volume(ID3D11Device *device,ID3D11DeviceContex
     for (UINT z=0;z<2;z++) for (UINT y=0;y<2;y++) for (UINT i=0;i<2*size;i++)
         CHECK(((BYTE *)map.pData)[z*map.DepthPitch+y*map.RowPitch+i]==bytes[z*slice+y*row+i]);
     ID3D11DeviceContext_Unmap(ctx,dst,0);
+    if (!srgb) {
+        ID3D11Texture3D *output;
+        ID3D11RenderTargetView *view;
+        CHECK(ID3D11Device_CreateTexture3D(device,&target,NULL,&output)==S_OK);
+        CHECK(ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)output,NULL,&view)==S_OK);
+        const FLOAT clear[]={2,-1,0.5,1};
+        const WORD expected[]={0x4000,0xbc00,0x3800,0x3c00};
+        ID3D11DeviceContext_ClearRenderTargetView(ctx,view,clear);
+        ID3D11RenderTargetView_Release(view);
+        ID3D11DeviceContext_CopyResource(ctx,dst,(ID3D11Resource *)output);
+        CHECK(!ID3D11Texture3D_Release(output));
+        CHECK(ID3D11DeviceContext_Map(ctx,dst,0,D3D11_MAP_READ,0,&map)==S_OK);
+        for (UINT i=0;i<4*size;i++)
+            CHECK(((WORD *)map.pData)[i]==(d.Format==DXGI_FORMAT_R8G8_UNORM ? 0x00ff : expected[i%(size/2)]));
+        ID3D11DeviceContext_Unmap(ctx,dst,0);
+    }
     CHECK(!ID3D11Texture3D_Release(staging));
     return texture;
 }
@@ -115,6 +135,81 @@ static void draw_volume_pixels(ID3D11Device *device,ID3D11DeviceContext *ctx,
     const UINT *pixels=mapping.pData;
     if (pixels[0]!=left || pixels[1]!=right) ExitProcess(error);
     ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+}
+
+/* Keep the current sampler and pixel shader. Only the output changes.
+ * Mip 1 is 2x1x4. Clear all its slices, clear the tail, then draw to the
+ * first slice of the tail. Neither clear may touch the base mip. */
+static void check_volume_target(ID3D11Device *device,ID3D11DeviceContext *ctx,UINT left,UINT right)
+{
+    ID3D11RenderTargetView *old,*view,*bound;
+    ID3D11DeviceContext_OMGetRenderTargets(ctx,1,&old,NULL);
+    CHECK(old);
+    D3D11_TEXTURE3D_DESC d={4,2,8,3,DXGI_FORMAT_R8G8B8A8_UNORM,
+        D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE};
+    ID3D11Texture3D *out,*stage;
+    CHECK(ID3D11Device_CreateTexture3D(device,&d,NULL,&out)==S_OK);
+    ID3D11Resource *res=(ID3D11Resource *)out,*actual;
+    CHECK(ID3D11Device_CreateRenderTargetView(device,res,NULL,NULL)==S_FALSE);
+    CHECK(ID3D11Device_CreateRenderTargetView(device,res,NULL,&view)==S_OK);
+    D3D11_RENDER_TARGET_VIEW_DESC desc;
+    ID3D11RenderTargetView_GetDesc(view,&desc);
+    CHECK(desc.Format==d.Format && desc.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE3D &&
+          !desc.Texture3D.MipSlice && !desc.Texture3D.FirstWSlice && desc.Texture3D.WSize==8);
+    ID3D11RenderTargetView_GetResource(view,&actual);
+    CHECK(actual==res);
+    ID3D11Resource_Release(actual);
+    const FLOAT red[]={1,0,0,1},black[]={0,0,0,1},green[]={0,1,0,1};
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,view,red);
+    ID3D11RenderTargetView_Release(view);
+
+    desc.Format=DXGI_FORMAT_UNKNOWN;
+    const D3D11_TEX3D_RTV invalid[]={{3,0,1},{32,0,1},{1,4,1},{1,1,4},{1,1,0},{1,UINT_MAX,2}};
+    for (UINT i=0;i<ARRAYSIZE(invalid);i++) {
+        desc.Texture3D=invalid[i];
+        CHECK(ID3D11Device_CreateRenderTargetView(device,res,&desc,&view)==E_INVALIDARG && !view);
+    }
+    desc.Texture3D=(D3D11_TEX3D_RTV){1,0,UINT_MAX};
+    CHECK(ID3D11Device_CreateRenderTargetView(device,res,&desc,&view)==S_OK);
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,view,black);
+    ID3D11RenderTargetView_Release(view);
+    desc.Texture3D.FirstWSlice=1;
+    CHECK(ID3D11Device_CreateRenderTargetView(device,res,&desc,&view)==S_OK);
+    ID3D11RenderTargetView_GetDesc(view,&desc);
+    CHECK(desc.Format==d.Format && desc.Texture3D.MipSlice==1 &&
+          desc.Texture3D.FirstWSlice==1 && desc.Texture3D.WSize==3);
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,view,green);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx,1,&view,NULL);
+    ID3D11RenderTargetView_Release(view);
+    ID3D11DeviceContext_OMGetRenderTargets(ctx,1,&bound,NULL);
+    CHECK(bound==view);
+    ID3D11RenderTargetView_Release(bound);
+    ID3D11DeviceContext_Draw(ctx,3,0);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx,1,&old,NULL);
+    ID3D11RenderTargetView_Release(old);
+
+    d.Usage=D3D11_USAGE_STAGING;
+    d.BindFlags=0;
+    d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    CHECK(ID3D11Device_CreateTexture3D(device,&d,NULL,&stage)==S_OK);
+    ID3D11Resource *dest=(ID3D11Resource *)stage;
+    CHECK(ID3D11Device_CreateRenderTargetView(device,dest,NULL,&view)==E_INVALIDARG && !view);
+    ID3D11DeviceContext_CopyResource(ctx,dest,res);
+    CHECK(!ID3D11Texture3D_Release(out));
+    for (UINT level=0;level<2;level++) {
+        D3D11_MAPPED_SUBRESOURCE mapped;
+        CHECK(ID3D11DeviceContext_Map(ctx,dest,level,D3D11_MAP_READ,0,&mapped)==S_OK);
+        for (UINT z=0;z<(8u>>level);z++) for (UINT y=0;y<(2u>>level);y++) {
+            const UINT *pixels=(const UINT *)((BYTE *)mapped.pData+z*mapped.DepthPitch+y*mapped.RowPitch);
+            for (UINT x=0;x<(4u>>level);x++) {
+                const UINT expected=!level ? 0xff0000ff : !z ? 0xff000000 :
+                    z==1 ? (x ? right : left) : 0xff00ff00;
+                if (pixels[x]!=expected) ExitProcess(5400+level*10+z);
+            }
+        }
+        ID3D11DeviceContext_Unmap(ctx,dest,level);
+    }
+    CHECK(!ID3D11Texture3D_Release(stage));
 }
 
 /* VS passes through POSITION and TEXCOORD.xyz. PS reads Texture3D t7
@@ -319,6 +414,7 @@ static void check_volume(ID3D11Device *device,ID3D11DeviceContext *ctx)
                 expected[pass][0],expected[pass][1],5000+pass);
 
         if (pass==0) {
+            check_volume_target(device,ctx,base[4],base[11]);
             /* The implicit Z gradient spans one texel. A bias of +2 or
              * an explicit gradient of a full slice stack selects mip 1.
              * The signed offsets must instead move within the base mip. */

@@ -91,7 +91,7 @@ static void WINAPI d3d_context_IAGetPrimitiveTopology(ID3D11DeviceContext *iface
 static struct fixture_target *find_target_locked(struct fixture_context *context,const ID3D11RenderTargetView *candidate)
 {
     for (struct fixture_target *view=context->device->target_views;view;view=view->next)
-        if (candidate==&view->iface && view->refs && (view->surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET))
+        if (candidate==&view->iface && view->refs && target_renderable(view))
             return view;
     return NULL;
 }
@@ -130,8 +130,8 @@ static void WINAPI d3d_context_OMSetRenderTargets(ID3D11DeviceContext *iface,UIN
     if (depth) {
         for (struct fixture_target *v=context->device->target_views;v;v=v->next)
             if (&v->depth==depth && v->refs && v->depth.lpVtbl==&d3d_dsv_vtbl) { next_depth=v; break; }
-        if (!next_depth || (next && (next_depth->surface->desc.Width!=next->surface->desc.Width ||
-                                    next_depth->surface->desc.Height!=next->surface->desc.Height))) {
+        if (!next_depth || (next && (next_depth->surface->desc.Width!=target_extent(next).right ||
+                                    next_depth->surface->desc.Height!=target_extent(next).bottom))) {
             wined3d_mutex_unlock();
             return;
         }

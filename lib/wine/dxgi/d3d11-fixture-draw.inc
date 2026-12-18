@@ -164,7 +164,8 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
         shader->resource=token;
     }
     if (!indexed && vertex && view && vs && ps && layout && (!vs->resource || !ps->resource || !layout->resource)) {
-        BOOL ok=!layout->layout.count && !vs->resource && !ps->resource && !layout->resource && stride==16 &&
+        BOOL ok=view->desc.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D &&
+            !layout->layout.count && !vs->resource && !ps->resource && !layout->resource && stride==16 &&
             first<=available && count<=available-first && context->topology==D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST &&
             draw_atlas(context,vertex,surface,first,count);
         wined3d_mutex_unlock();
@@ -236,12 +237,14 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     const UINT texture_offset=fixed+4*(stream_count-1);
     const UINT stencil_offset=texture_offset+4*pairs;
     const UINT viewport_offset=stencil_offset+(stencil ? 4 : 0);
+    const D3D11_BOX extent=target_extent(view);
+    set_target_slices(&request,view);
     const BOOL custom_viewport=viewport.TopLeftX || viewport.TopLeftY || viewport.MinDepth ||
-        viewport.MaxDepth!=1 || viewport.Width!=surface->desc.Width || viewport.Height!=surface->desc.Height;
+        viewport.MaxDepth!=1 || viewport.Width!=extent.right || viewport.Height!=extent.bottom;
     const UINT header=viewport_offset+(custom_viewport ? 8 : 0);
     state|=((stream_count-1)<<8)|(pairs<<12)|(stencil ? 1<<17 : 0)|(custom_viewport ? 1<<18 : 0);
     UINT size=header*sizeof(UINT)+vsize+psize;
-    D3D11_RECT clip={0,0,surface->desc.Width,surface->desc.Height};
+    D3D11_RECT clip={0,0,extent.right,extent.bottom};
     if (context->scissoring) {
         D3D11_RECT scissor=context->scissor;
         if (scissor.left>clip.left) clip.left=scissor.left;

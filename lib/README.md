@@ -211,8 +211,13 @@ R8 volumes use one byte per texel. A8 uses the same storage on WebGPU devices
 with `texture-component-swizzle` and falls back to expanded RGBA elsewhere.
 Devices with `texture-compression-bc-sliced-3d` keep BC volumes compressed.
 On other devices Wine decodes each slice, and the runtime keeps the original
-blocks for byte-exact staging reads. 3D render targets and unordered access
-views are unsupported.
+blocks for byte-exact staging reads.
+
+D3D11 render target views can address a range of slices within one mip of
+an R8, RG8, RGBA8 or BGRA8 UNORM volume or an R16, RG16 or RGBA16 FLOAT
+volume. A clear covers the selected range. Draws write to the first slice
+of the view using WebGPU depth slices. Geometry shader layer selection
+and unordered access views are unsupported.
 
 DirectSound uses Web Audio for PCM playback. Live writes to a looping buffer
 are copied into a shared ring and mixed by an AudioWorklet. Serve the runtime

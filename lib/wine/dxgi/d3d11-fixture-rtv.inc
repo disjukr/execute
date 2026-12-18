@@ -25,6 +25,21 @@ static struct fixture_target *d3d_target_impl(ID3D11RenderTargetView *iface)
     return CONTAINING_RECORD(iface,struct fixture_target,iface);
 }
 static const ID3D11RenderTargetViewVtbl d3d_target_vtbl;
+#ifdef EXECUTE_ATLAS_DRAW
+/* Wine's view normalizer needs the backing texture's layer count. A
+ * volume uses its full depth here, before applying the selected mip. */
+static HRESULT get_resource_properties(ID3D11Resource *resource,D3D11_RESOURCE_DIMENSION *dimension,
+        DXGI_FORMAT *format,UINT *mips,UINT *layers)
+{
+    if (!is_volume(resource)) return E_INVALIDARG;
+    const D3D11_TEXTURE3D_DESC *d=&d3d_volume_impl((ID3D11Texture3D *)resource)->volume_desc;
+    *dimension=D3D11_RESOURCE_DIMENSION_TEXTURE3D;
+    *format=d->Format;
+    if (mips) *mips=d->MipLevels;
+    *layers=d->Depth;
+    return S_OK;
+}
+#endif
 #include "wine-d3d11-rtv.inc"
 #ifdef EXECUTE_D3D11_IO_FIXTURE
 static ULONG target_retain_locked(struct fixture_target *view)
@@ -85,7 +100,8 @@ static HRESULT WINAPI d3d_target_QueryInterface(ID3D11RenderTargetView *iface,RE
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    D10_QUERY(d3d_target_impl(iface)->ten.target,RenderTargetView,View,iid,out);
+    if (d3d_target_impl(iface)->desc.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D)
+        D10_QUERY(d3d_target_impl(iface)->ten.target,RenderTargetView,View,iid,out);
     if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11RenderTargetView) &&
         !IsEqualGUID(iid,&IID_ID3D11View) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild))
         return E_NOINTERFACE;
@@ -153,6 +169,30 @@ static HRESULT WINAPI d3d_device_CreateRenderTargetView(ID3D11Device *iface,ID3D
         const D3D11_RENDER_TARGET_VIEW_DESC *desc,ID3D11RenderTargetView **out)
 {
     if (out) *out=NULL;
+#ifdef EXECUTE_ATLAS_DRAW
+    if (is_volume(resource)) {
+        struct browser_surface *s=d3d_volume_impl((ID3D11Texture3D *)resource);
+        const D3D11_TEXTURE3D_DESC *d=&s->volume_desc;
+        if (s->device!=d3d_device_impl(iface) || !(d->BindFlags&D3D11_BIND_RENDER_TARGET)) return E_INVALIDARG;
+        D3D11_RENDER_TARGET_VIEW_DESC r;
+        if (desc) {
+            r=*desc;
+            if (r.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE3D || r.Texture3D.MipSlice>=d->MipLevels ||
+                FAILED(normalize_rtv_desc(&r,resource))) return E_INVALIDARG;
+        } else if (FAILED(set_rtv_desc_from_resource(&r,resource))) return E_INVALIDARG;
+        const UINT depth=volume_extent(d,r.Texture3D.MipSlice).back;
+        if (r.Format!=d->Format || r.Texture3D.FirstWSlice>=depth || !r.Texture3D.WSize ||
+            r.Texture3D.WSize>depth-r.Texture3D.FirstWSlice) return E_INVALIDARG;
+        if (!out) return S_FALSE;
+        struct fixture_target *view;
+        HRESULT hr=create_target_view(s,resource,&view);
+        if (SUCCEEDED(hr)) {
+            view->desc=r;
+            *out=&view->iface;
+        }
+        return hr;
+    }
+#endif
     if (!resource || resource->lpVtbl!=(const ID3D11ResourceVtbl *)&d3d_texture_vtbl) return E_INVALIDARG;
     struct browser_surface *surface=d3d_texture_impl((ID3D11Texture2D *)resource);
     if (surface->device!=d3d_device_impl(iface) || !(surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET))
@@ -171,16 +211,46 @@ static HRESULT WINAPI d3d_device_CreateRenderTargetView(ID3D11Device *iface,ID3D
 #include "depth-view.inc"
 #endif
 
+static BOOL target_renderable(const struct fixture_target *view)
+{
+#ifdef EXECUTE_ATLAS_DRAW
+    if (view->desc.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE3D)
+        return !!(view->surface->volume_desc.BindFlags&D3D11_BIND_RENDER_TARGET);
+#endif
+    return !!(view->surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET);
+}
+
+#ifdef EXECUTE_ATLAS_DRAW
+static D3D11_BOX target_extent(const struct fixture_target *view)
+{
+    if (view->desc.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE3D)
+        return volume_extent(&view->surface->volume_desc,view->desc.Texture3D.MipSlice);
+    return (D3D11_BOX){0,0,0,view->surface->desc.Width,view->surface->desc.Height,1};
+}
+#endif
+
+/* Clear and draw have no upload dimensions. A nonzero slice count in
+ * height identifies a volume view, validated again by its owning broker. */
+static void set_target_slices(struct gfx_request *request,const struct fixture_target *view)
+{
+    if (view->desc.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE3D) return;
+    request->width=view->desc.Texture3D.FirstWSlice;
+    request->height=view->desc.Texture3D.WSize;
+    request->pitch=view->desc.Texture3D.MipSlice;
+}
+
 static void WINAPI d3d_context_ClearRenderTargetView(ID3D11DeviceContext *iface,ID3D11RenderTargetView *view,
         const FLOAT color[4])
 {
     if (!view || view->lpVtbl!=&d3d_target_vtbl || !color) d3d_fixture_unsupported();
-    struct browser_surface *surface=d3d_target_impl(view)->surface;
-    if (surface->device!=d3d_context_impl(iface)->device ||
-            !(surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET)) d3d_fixture_unsupported();
+    struct fixture_target *target=d3d_target_impl(view);
+    struct browser_surface *surface=target->surface;
+    if (surface->device!=d3d_context_impl(iface)->device || !target_renderable(target)) d3d_fixture_unsupported();
     if (InterlockedCompareExchange(&surface->busy,2,0)) d3d_fixture_unsupported();
-    const UINT status=gfx_call((struct gfx_request){.command=GFX_CLEAR_TARGET,.resource=surface->resource,
-        .bytes=16,.address=(UINT64)(UINT_PTR)color});
+    struct gfx_request request={.command=GFX_CLEAR_TARGET,.resource=surface->resource,
+        .bytes=16,.address=(UINT64)(UINT_PTR)color};
+    set_target_slices(&request,target);
+    const UINT status=gfx_call(request);
     if (!status) surface->uploaded=TRUE;
     InterlockedExchange(&surface->busy,0);
     if (status) d3d_fixture_unsupported();
