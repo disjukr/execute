@@ -127,6 +127,9 @@ static struct thread32 *prepare_thread32(SIZE_T requested, DWORD flags, DWORD en
     t->teb.pid=GetCurrentProcessId();
     t->teb.syscall=ptr32(bop);
     t->cpu.context.Eip=entry;
+    t->cpu.context.SegCs=cs32_sel;
+    t->cpu.context.SegSs=t->cpu.context.SegEs=t->cpu.context.SegDs=ss32_sel;
+    t->cpu.context.SegFs=0x63;
     DWORD *sp=(DWORD *)((BYTE *)stack+stack_size)-(proc ? 5 : 1);
     if (proc) { sp[1]=proc; sp[2]=arg; }
     t->cpu.context.Esp=ptr32(sp);
@@ -141,7 +144,7 @@ static DWORD WINAPI enter_thread32(void *data)
 {
     struct thread32 *t=data;
     t->teb.tid=GetCurrentThreadId();
-    InitWowTeb(&t->teb,leaf32);
+    InitWowTeb(&t->teb,leaf32,&t->cpu.context);
     *thread32_slot(NtCurrentTeb())=t;
     BTCpuSimulate();
     return ERROR_BAD_EXE_FORMAT;
@@ -149,6 +152,17 @@ static DWORD WINAPI enter_thread32(void *data)
 
 _Static_assert(sizeof(THREAD_BASIC_INFORMATION32)==28,"32-bit thread information");
 _Static_assert(sizeof(WINE_THREAD_BASIC_INFORMATION)==48,"native thread information");
+_Static_assert(sizeof(WOW64_CONTEXT)==0x2cc,"PE32 context");
+S(NtGetContextThread)
+{
+    return NtQueryInformationThread(LongToHandle(a[0]),(THREADINFOCLASS)29,P(1),sizeof(WOW64_CONTEXT),NULL);
+}
+S(GetThreadContext)
+{
+    NTSTATUS status=svc_NtGetContextThread(a);
+    if (status<0) SetLastError(RtlNtStatusToDosError(status));
+    return status>=0;
+}
 S(NtQueryInformationThread)
 {
     HANDLE thread=LongToHandle(a[0]);
@@ -189,6 +203,7 @@ S(NtQueryInformationThread)
         __stosb((BYTE *)group->reserved,0,sizeof(group->reserved));
         return 0;
     }
+    case 29: /* ThreadWow64Context */
     case 42: /* ThreadDynamicCodePolicyInfo */
         return NtQueryInformationThread(thread,kind,out,len,retlen);
     default:

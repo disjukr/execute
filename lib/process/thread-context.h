@@ -1,4 +1,4 @@
-/* Capture only a parked AMD64 guest. The server checks the handle's rights
+/* Capture only a parked guest. The server checks the handle's rights
  * and suspension, then the mapping writer lock protects the worker register
  * file and its lifetime while copying. No worker addresses cross the ABI. */
 struct thread_context64 {
@@ -20,6 +20,89 @@ struct thread_context64 {
 _Static_assert(sizeof(struct thread_context64)==0x4d0 &&
                offsetof(struct thread_context64,rip)==0xf8 &&
                offsetof(struct thread_context64,fp.xmm)==0x1a0,"AMD64 CONTEXT layout");
+
+/* WOW64_CONTEXT is a four-byte-aligned wire format even in a 64-bit caller. */
+struct thread_context32 {
+    uint32_t flags,debug[6];
+    struct {
+        uint32_t cw,sw,tw,ip,cs,dp,ds;
+        uint8_t st[8][10];
+        uint32_t cr0;
+    } fp;
+    uint32_t gs,fs,es,ds,edi,esi,ebx,edx,ecx,eax,ebp,eip,cs,eflags,esp,ss;
+    uint8_t extended[512];
+};
+_Static_assert(sizeof(struct thread_context32)==0x2cc &&
+               offsetof(struct thread_context32,eip)==0xb8 &&
+               offsetof(struct thread_context32,extended)==0xcc,"i386 CONTEXT layout");
+
+static void get_fx_state(const struct kw_x64_regs *r, __typeof__(((struct thread_context64 *)0)->fp) *fp,
+                         unsigned xmm_count)
+{
+    *fp=(__typeof__(*fp)){.cw=r->fpu_cw,.sw=r->fpu_sw,.opcode=r->fpu_fop,
+        .ip=r->fpu_rip,.dp=r->fpu_rdp,.mxcsr=r->mxcsr,.mask=0xffff};
+    unsigned top=(r->fpu_sw>>11)&7;
+    for (unsigned i=0;i<8;i++) {
+        if (((r->fpu_tw>>(2*i))&3)!=3) fp->tags|=1u<<i;
+        __builtin_memcpy(fp->st[i],&r->st[(top+i)&7],10);
+    }
+    for (unsigned i=0;i<xmm_count;i++) __builtin_memcpy(fp->xmm[i],r->ymm[i],16);
+}
+
+static unsigned query_wow64_context(uint64_t handle,uintptr_t address,unsigned size,uintptr_t returned)
+{
+    const uint32_t required=sizeof(struct thread_context32);
+    if (size!=required) return 0xc0000004;
+    if (handle==UINT64_MAX-1) return 0xc00000bb;
+    struct guest_thread *t;
+    unsigned status=resolve_thread_target(handle,RPC_THREAD_CONTEXT_TARGET,0,&t);
+    if (status) return status;
+    struct thread_context32 ctx,saved;
+    const struct kw_x64_regs *r=&t->context;
+    if (!guest_can_access(address,required,READ|WRITE) ||
+        (returned && !guest_can_access(returned,4,WRITE))) { status=0xc0000005; goto done; }
+    if (!t->wow_context || !guest_can_access(t->wow_context,required,READ)) { status=0xc00000bb; goto done; }
+    guest_read(&ctx,address,required);
+    if ((ctx.flags&~0x7fu)!=0x10000) { status=0xc000000d; goto done; }
+    /* During a native service call the instruction pointer, stack and
+     * nonvolatile registers are in Wine wow64cpu's saved compatibility frame.
+     * During PE32 execution the emulator register file is authoritative. */
+    guest_read(&saved,t->wow_context,required);
+    if (r->is_compat) {
+        saved.eip=r->rip; saved.eflags=r->rflags;
+        saved.eax=r->gpr[0]; saved.ecx=r->gpr[1]; saved.edx=r->gpr[2]; saved.ebx=r->gpr[3];
+        saved.esp=r->gpr[4]; saved.ebp=r->gpr[5]; saved.esi=r->gpr[6]; saved.edi=r->gpr[7];
+        saved.cs=r->cs; saved.ss=r->ss; saved.ds=r->ds; saved.es=r->es; saved.fs=r->fs; saved.gs=r->gs;
+    }
+    if (ctx.flags&1) {
+        ctx.eip=saved.eip; ctx.esp=saved.esp; ctx.ebp=saved.ebp;
+        ctx.cs=saved.cs; ctx.ss=saved.ss; ctx.eflags=saved.eflags;
+    }
+    if (ctx.flags&2) {
+        ctx.eax=saved.eax; ctx.ebx=saved.ebx; ctx.ecx=saved.ecx; ctx.edx=saved.edx;
+        ctx.esi=saved.esi; ctx.edi=saved.edi;
+    }
+    if (ctx.flags&4) { ctx.ds=saved.ds; ctx.es=saved.es; ctx.fs=saved.fs; ctx.gs=saved.gs; }
+    if (ctx.flags&8) {
+        ctx.fp=(__typeof__(ctx.fp)){.cw=r->fpu_cw,.sw=r->fpu_sw,.tw=r->fpu_tw,
+            .ip=r->fpu_rip,.cs=saved.cs,.dp=r->fpu_rdp,.ds=saved.ds};
+        const unsigned top=(r->fpu_sw>>11)&7;
+        for (unsigned i=0;i<8;i++) __builtin_memcpy(ctx.fp.st[i],&r->st[(top+i)&7],10);
+    }
+    if (ctx.flags&16) for (unsigned i=0;i<6;i++) ctx.debug[i]=0;
+    if (ctx.flags&32) {
+        __typeof__(((struct thread_context64 *)0)->fp) fx;
+        get_fx_state(r,&fx,8);
+        fx.ip=(uint32_t)fx.ip|((uint64_t)saved.cs<<32);
+        fx.dp=(uint32_t)fx.dp|((uint64_t)saved.ds<<32);
+        __builtin_memcpy(ctx.extended,&fx,sizeof(fx));
+    }
+    guest_write(address,&ctx,required);
+    if (returned) guest_write(returned,&required,4);
+done:
+    end_mapping();
+    return status;
+}
 
 static unsigned get_thread_context(uint64_t handle, uintptr_t address)
 {
@@ -49,14 +132,7 @@ static unsigned get_thread_context(uint64_t handle, uintptr_t address)
             }
             if (flags&8) {
                 ctx.mxcsr=r->mxcsr;
-                ctx.fp=(__typeof__(ctx.fp)){.cw=r->fpu_cw,.sw=r->fpu_sw,.opcode=r->fpu_fop,
-                    .ip=r->fpu_rip,.dp=r->fpu_rdp,.mxcsr=r->mxcsr,.mask=0xffff};
-                unsigned top=(r->fpu_sw>>11)&7;
-                for (unsigned i=0;i<8;i++) {
-                    if (((r->fpu_tw>>(2*i))&3)!=3) ctx.fp.tags|=1u<<i;
-                    __builtin_memcpy(ctx.fp.st[i],&r->st[(top+i)&7],10);
-                }
-                for (unsigned i=0;i<16;i++) __builtin_memcpy(ctx.fp.xmm[i],r->ymm[i],16);
+                get_fx_state(r,&ctx.fp,16);
             }
             if (flags&16) for (unsigned i=0;i<6;i++) ctx.debug[i]=0;
             guest_write(address,&ctx,sizeof(ctx));

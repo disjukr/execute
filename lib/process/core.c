@@ -57,7 +57,7 @@ struct guest_thread {
     uint64_t software_entry_pc, software_map_version;
     uint64_t icount, tsc_offset;
     unsigned wine_polls;
-    uint32_t wow_leaf_gate;
+    uint32_t wow_leaf_gate, wow_context;
     uint64_t jit_versions[KW_SHARED_JIT_SLOTS];
     uint64_t jit_requested[KW_SHARED_JIT_SLOTS];
     unsigned unsupported_csr;
@@ -1154,6 +1154,8 @@ struct guest_thread_name {
 static uint32_t query_thread_information(uint64_t handle, unsigned kind, uint64_t buffer,
                                         unsigned size, uint64_t returned)
 {
+    if (kind==29) /* ThreadWow64Context */
+        return query_wow64_context(handle,buffer,size,returned);
     if (kind==THREAD_DYNAMIC_CODE_POLICY_CLASS) {
         const uint32_t policy=0,required=sizeof(policy);
         if (size!=required) return 0xc0000004; /* STATUS_INFO_LENGTH_MISMATCH */
@@ -3452,6 +3454,7 @@ static int step(int allow_breakpoint_dispatch) {
         break;
     case INIT_WOW_TEB:
         active->wow_leaf_gate=(uint32_t)regs.gpr[2];
+        active->wow_context=(uint32_t)regs.gpr[8];
         regs.tls_base[0] = regs.gpr[1];
         regs.tls_limit[0] = 0xfffff;
         regs.tls_flags[0] = 0x80000051;

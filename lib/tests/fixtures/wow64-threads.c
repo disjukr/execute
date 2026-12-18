@@ -289,6 +289,20 @@ void start(void)
     }
     ctx.late=LoadLibraryW(L"version.dll");
     check_native_thread(t,ctx.child,ctx.child_teb);
+    /* A waiting PE32 worker has a Wine transition frame on the native side.
+     * GetThreadContext must describe its PE32 stack, not the service stack. */
+    if (SuspendThread(t)!=0) ExitProcess(81);
+    CONTEXT context;
+    context.ContextFlags=CONTEXT_CONTROL;
+    context.Eax=0x12345678;
+    if (!GetThreadContext(t,&context) || !context.Eip || !context.Esp ||
+        context.Eax!=0x12345678 || context.SegCs!=0x23 || context.SegSs!=0x2b) ExitProcess(82);
+    const NT_TIB *tib=(const NT_TIB *)ctx.child_teb;
+    if (context.Esp<(DWORD)tib->StackLimit || context.Esp>=(DWORD)tib->StackBase) ExitProcess(83);
+    DWORD ip=context.Eip,sp=context.Esp;
+    context.ContextFlags=CONTEXT_ALL;
+    if (!GetThreadContext(t,&context) || context.Eip!=ip || context.Esp!=sp ||
+        context.SegFs!=0x63 || ResumeThread(t)!=1) ExitProcess(84);
     if (!ctx.late || InterlockedIncrement(&ctx.stage)!=2) ExitProcess(5);
     LeaveCriticalSection(&ctx.lock);
     if (WaitForSingleObject(t,5000)!=WAIT_OBJECT_0 || !GetExitCodeThread(t,&code) || code!=42)

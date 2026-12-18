@@ -19,7 +19,7 @@ __declspec(dllimport) NTSTATUS WINAPI NtUnmapViewOfSection(HANDLE,void *);
 __declspec(dllimport) NTSTATUS WINAPI NtGetWriteWatch(HANDLE,ULONG,void *,SIZE_T,void **,ULONG_PTR *,ULONG *);
 __declspec(dllimport) NTSTATUS WINAPI NtResetWriteWatch(HANDLE,void *,SIZE_T);
 #include "module-requests.h"
-void InitWowTeb(void *,const void *);
+void InitWowTeb(void *,const void *,WOW64_CONTEXT *);
 DWORD Wow64Module(DWORD,DWORD,DWORD,DWORD);
 unsigned SurfaceOpen32(LPCWSTR,int,int,LPCWSTR,HMENU,DWORD,DWORD,HWND,int,int);
 unsigned RegisterDisplayClass(LPCWSTR,WNDPROC);
