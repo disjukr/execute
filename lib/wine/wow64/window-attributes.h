@@ -58,7 +58,7 @@ BOOL WINAPI SetForegroundWindow(HWND hwnd)
 {
     unsigned v[4];
     if (!GuiRequest(hwnd,GUI_SET_FOREGROUND_WINDOW,0,v)) return FALSE;
-    notify_activation32(hwnd,v);
+    notify_activation(hwnd,v,FALSE);
     return TRUE;
 }
 HWND WINAPI SetFocus(HWND hwnd)

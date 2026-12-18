@@ -1680,41 +1680,41 @@ __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
 static HWND create_visible_child_fixture(CREATESTRUCTW *,LPCWSTR,BOOL,UINT);
 #include "user32-modeless-dialog-fixture.h"
 #endif
-#ifndef _WIN64
-/* Wine's set_active_window sends activation before keyboard focus. The
- * i386 procedure belongs to this thread and must run on its guest stack. */
-static void notify_activation32(HWND hwnd,const unsigned result[4])
+/* A callback can replace the window procedure or redirect activation. */
+static void notify_window(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam)
 {
-    HWND focus=(HWND)result[0],active=(HWND)result[1];
+#ifdef _WIN64
+    WNDPROC proc=window_procedure(hwnd);
+    if (proc) send_hooked_window_message(proc,hwnd,message,wparam,lparam);
+#else
+    SendMessageW(hwnd,message,wparam,lparam);
+#endif
+}
+
+/* As in Wine's set_active_window, notify the application and window before
+ * keyboard focus. A client click activates only after WM_MOUSEACTIVATE. */
+static void notify_activation(HWND hwnd,const unsigned result[4],BOOL mouse)
+{
+    HWND focus=(HWND)(UINT_PTR)result[0],active=(HWND)(UINT_PTR)result[1];
     if (active!=hwnd) {
         if (active) {
-            SendMessageW(active,WM_NCACTIVATE,FALSE,(LPARAM)hwnd);
-            SendMessageW(active,WM_ACTIVATE,WA_INACTIVE,(LPARAM)hwnd);
-        } else SendMessageW(hwnd,WM_ACTIVATEAPP,TRUE,0);
-        if (GetActiveWindow()==hwnd) {
-            SendMessageW(hwnd,WM_NCACTIVATE,TRUE,(LPARAM)active);
-            SendMessageW(hwnd,WM_ACTIVATE,WA_ACTIVE,(LPARAM)active);
-        }
+            notify_window(active,WM_NCACTIVATE,FALSE,(LPARAM)hwnd);
+            notify_window(active,WM_ACTIVATE,WA_INACTIVE,(LPARAM)hwnd);
+        } else notify_window(hwnd,WM_ACTIVATEAPP,TRUE,0);
+        if (GetActiveWindow()==hwnd)
+            notify_window(hwnd,WM_NCACTIVATE,TRUE,(LPARAM)active);
+        if (GetActiveWindow()==hwnd)
+            notify_window(hwnd,WM_ACTIVATE,mouse ? WA_CLICKACTIVE : WA_ACTIVE,(LPARAM)active);
     }
     if (focus!=hwnd) {
-        if (focus) SendMessageW(focus,WM_KILLFOCUS,(WPARAM)hwnd,0);
-        if (GetFocus()==hwnd) SendMessageW(hwnd,WM_SETFOCUS,(WPARAM)focus,0);
+        if (focus) notify_window(focus,WM_KILLFOCUS,(WPARAM)hwnd,0);
+        if (GetFocus()==hwnd) notify_window(hwnd,WM_SETFOCUS,(WPARAM)focus,0);
     }
 }
-#endif
-static void focus_window(HWND hwnd,WNDPROC proc)
+static void focus_window(HWND hwnd,BOOL mouse)
 {
-    unsigned reply[4];
-    if (GuiRequest(hwnd,GUI_ACTIVATE,0,reply)) {
-#ifdef _WIN64
-        HWND previous=(HWND)(UINT_PTR)reply[0];
-        WNDPROC old=previous ? window_procedure(previous) : NULL;
-        if (old) send_hooked_window_message(old,previous,WM_KILLFOCUS,(WPARAM)hwnd,0);
-        if (GetFocus()==hwnd) send_hooked_window_message(proc,hwnd,WM_SETFOCUS,(WPARAM)previous,0);
-#else
-        notify_activation32(hwnd,reply);
-#endif
-    }
+    unsigned result[4];
+    if (GuiRequest(hwnd,GUI_ACTIVATE,0,result)) notify_activation(hwnd,result,mouse);
 }
 static void send_activation(HWND hwnd,BOOL active,BOOL foreground,HWND other)
 {
@@ -1896,7 +1896,7 @@ BOOL WINAPI ShowWindow(HWND hwnd,INT command)
     if (show) {
         if (activate && IsWindowEnabled(hwnd)) {
             proc=window_procedure(hwnd);
-            if (proc) focus_window(hwnd,proc);
+            if (proc) focus_window(hwnd,FALSE);
         }
         InvalidateRect(hwnd,NULL,FALSE);
     }
@@ -2279,7 +2279,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     if (child && !(cs->dwExStyle&WS_EX_NOPARENTNOTIFY))
         SendMessageW(cs->hwndParent,WM_PARENTNOTIFY,MAKEWPARAM(WM_CREATE,(UINT_PTR)cs->hMenu),(LPARAM)hwnd);
     if (!IsWindow(hwnd)) return NULL;
-    if (!child && (cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,proc);
+    if (!child && (cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,FALSE);
     if (GuiRequest(hwnd,GUI_INVALIDATE,message_only ? 0 : GUEST_INVALIDATE_CREATED|GUEST_INVALIDATE_ERASE,NULL)) return hwnd;
 fail:
     if (!IsWindow(hwnd)) return NULL; /* The creation callback already destroyed its attached menu. */
@@ -2300,7 +2300,7 @@ fail:
         return NULL;
     }
     if (!(proc=window_procedure(hwnd))) return NULL;
-    if ((cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,proc);
+    if ((cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,FALSE);
     return GuiRequest(hwnd,GUI_INVALIDATE,0,NULL) ? hwnd : NULL;
 #endif
 }
@@ -2330,7 +2330,7 @@ static BOOL activate_mouse_window(HWND hwnd)
     if (!proc || GetFocus()==hwnd) return TRUE;
     LRESULT mode=proc(hwnd,WM_MOUSEACTIVATE,(WPARAM)hwnd,MAKELPARAM(HTCLIENT,WM_LBUTTONDOWN));
     if (mode!=MA_NOACTIVATE && mode!=MA_NOACTIVATEANDEAT) {
-        focus_window(hwnd,proc);
+        focus_window(hwnd,TRUE);
     }
     return mode!=MA_ACTIVATEANDEAT && mode!=MA_NOACTIVATEANDEAT;
 }

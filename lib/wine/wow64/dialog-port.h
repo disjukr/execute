@@ -122,7 +122,7 @@ static BOOL restore_modal_owner(DIALOGINFO *d)
 }
 #define NtUserEnableWindow(h,on) restore_modal_owner(dlgInfo)
 #define IsChild(parent,h) FALSE /* controls share their dialog's surface */
-static void activate(HWND h){WNDPROC p=window_procedure(h);if(p)focus_window(h,p);}
+static void activate(HWND h){if(window_procedure(h))focus_window(h,FALSE);}
 #define NtUserSetFocus activate
 #define GetActiveWindow GetFocus
 #define NtUserSetForegroundWindow activate
@@ -331,7 +331,7 @@ static HWND create_dialog32(HINSTANCE inst,LPCVOID resource,HWND owner,DLGPROC p
     if (!DIALOG_get_info(h,FALSE)) return NULL;
     if (!(d->flags&DF_END)) {
         GuiRequest(h,GUI_SHOW,0,NULL);
-        focus_window(h,dialog_proc);
+        focus_window(h,FALSE);
     }
     return h;
 }

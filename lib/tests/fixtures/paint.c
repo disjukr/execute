@@ -5,6 +5,7 @@ struct paint_view {
     BOOL pressed;
     POINT mark;
     BOOL focused,key_down;
+    unsigned click_step;
 #ifndef _WIN64
     WPARAM placement_key;
 #endif
@@ -28,9 +29,20 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM w,LPARAM l)
     for (unsigned i=0;i<2;++i) if (views[i].hwnd==hwnd) view=&views[i];
     if (!view) return DefWindowProcW(hwnd,message,w,l);
     switch (message) {
+    case WM_MOUSEACTIVATE:
+        view->click_step=HIWORD(l)==WM_LBUTTONDOWN ? 1 : 0;
+        return MA_ACTIVATE;
+    case WM_NCACTIVATE:
+        if (w && view->click_step==1) view->click_step=2;
+        return TRUE;
+    case WM_ACTIVATE:
+        if (LOWORD(w)==WA_CLICKACTIVE && view->click_step==2) view->click_step=3;
+        return 0;
     case WM_SETFOCUS:
     case WM_KILLFOCUS:
         view->focused=message==WM_SETFOCUS;
+        if (!view->focused) view->click_step=0;
+        else if (view->click_step==3) view->click_step=4;
         view->key_down=FALSE;
 #ifndef _WIN64
         view->placement_key=0;
@@ -64,6 +76,7 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM w,LPARAM l)
         InvalidateRect(hwnd,NULL,FALSE);
         return 0;
     case WM_LBUTTONDOWN:
+        if (view->click_step==4) view->click_step=5;
         view->mark=(POINT){(short)LOWORD(l),(short)HIWORD(l)};
         view->pressed=!view->pressed;
         InvalidateRect(hwnd,NULL,FALSE);
@@ -82,6 +95,10 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             if (view->placement_key) strip_color=placement_key_color;
 #endif
             FillRect(dc,&strip,strip_color);
+            if (view->click_step==5) {
+                RECT activated={0,4,4,8};
+                FillRect(dc,&activated,focus_color);
+            }
         }
         EndPaint(hwnd,&ps);
         return 0;
