@@ -412,6 +412,7 @@ static void check_composition(HWND h)
 
 static LRESULT CALLBACK replacement_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if (msg==WM_APP+57) return 4321;
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 static void check_class_changes(HMODULE self,HWND window,LPCWSTR name)
@@ -435,7 +436,16 @@ static void check_class_changes(HMODULE self,HWND window,LPCWSTR name)
         set_w(window,GCL_WNDPROC,(LONG)replacement_proc)!=(DWORD)position_proc ||
         !GetClassInfoExW(self,name,&current) || current.lpfnWndProc!=replacement_proc ||
         GetWindowLongW(window,GWL_WNDPROC)!=(LONG)position_proc) ExitProcess(197);
-    HWND next=CreateWindowExW(0,name,L"",0,0,0,1,1,HWND_MESSAGE,NULL,self,NULL);
+    HWND next=CreateWindowExW(0,name,L"Message sink",0,0,0,1,1,HWND_MESSAGE,NULL,self,NULL);
+    HWND query=next,root=GetAncestor(next,GA_PARENT);
+    if (!next || !root || root==GetDesktopWindow() || !IsWindow(root) || GetAncestor(next,GA_ROOT)!=next ||
+        !EnumThreadWindows(GetCurrentThreadId(),find_self,(LPARAM)&query) ||
+        !EnumWindows(find_self,(LPARAM)&query) || query!=next || IsWindowVisible(next) ||
+        SendMessageW(next,WM_APP+57,0,0)!=4321) ExitProcess(463);
+    if (FindWindowExW(HWND_MESSAGE,NULL,name,L"Message sink")!=next ||
+        FindWindowExW(NULL,NULL,name,L"Message sink")!=next ||
+        FindWindowExW(GetDesktopWindow(),NULL,name,L"Message sink") ||
+        FindWindowExW(HWND_MESSAGE,next,name,L"Message sink")) ExitProcess(464);
     if (!next || GetWindowLongW(next,GWL_WNDPROC)!=(LONG)replacement_proc ||
         set_w(window,GCL_WNDPROC,(LONG)position_proc)!=(DWORD)replacement_proc ||
         GetWindowLongW(next,GWL_WNDPROC)!=(LONG)replacement_proc ||

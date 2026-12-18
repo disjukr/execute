@@ -56,11 +56,12 @@ static BOOL CALLBACK first_guest_top_window(HWND hwnd,LPARAM output)
     return FALSE;
 }
 
-HWND WINAPI FindWindowExW(HWND parent,HWND after,LPCWSTR class_name,LPCWSTR title)
+static HWND find_window_in_tree(HWND parent,HWND after,LPCWSTR class_name,LPCWSTR title)
 {
-    if (parent==HWND_MESSAGE) { SetLastError(ERROR_NOT_SUPPORTED); return NULL; }
     const HWND desktop=GetDesktopWindow();
-    if (!parent) parent=desktop;
+    if (parent==HWND_MESSAGE)
+        parent=(HWND)WindowQuery(HWND_MESSAGE,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_DESKTOP);
+    else if (!parent) parent=desktop;
     if (!parent || (after && GetAncestor(after,GA_PARENT)!=parent)) return NULL;
     if (class_name && !IS_INTRESOURCE(class_name) && !*class_name) return NULL;
 
@@ -92,5 +93,12 @@ HWND WINAPI FindWindowExW(HWND parent,HWND after,LPCWSTR class_name,LPCWSTR titl
         break;
     }
     if (caption) HeapFree(GetProcessHeap(),0,caption);
+    return found;
+}
+
+HWND WINAPI FindWindowExW(HWND parent,HWND after,LPCWSTR class_name,LPCWSTR title)
+{
+    HWND found=find_window_in_tree(parent,after,class_name,title);
+    if (!found && !parent && !after) found=find_window_in_tree(HWND_MESSAGE,NULL,class_name,title);
     return found;
 }

@@ -174,46 +174,40 @@ static void gui_thread_cleanup(struct thread *thread)
         if (w->thread==thread) release_display_window(w);
     if (thread->queue) { release_object(thread->queue); thread->queue=NULL; }
 }
+/* Wine keeps the message-only tree under a second, invisible desktop
+ * window. Both roots have a real HWND and neither has a GUI thread. */
+static struct window *create_desktop_root(struct desktop *desktop,unsigned style)
+{
+    struct window *root=alloc_object(&window_ops);
+    if (!root) return NULL;
+    root->scrollbars=NULL;
+    root->shared=alloc_shared_object(sizeof(window_shm_t));
+    if (!root->shared || !(root->handle=alloc_user_handle(root,root->shared,NTUSER_OBJ_WINDOW))) {
+        release_object(root);
+        return NULL;
+    }
+    root->last_active=root->handle;
+    root->shared->info.style.ws=style;
+    root->parent=NULL;
+    root->desktop=desktop;
+    list_init(&root->children);
+    list_init(&root->unlinked);
+    return root;
+}
+
 static int start_display(void)
 {
     if (display_desktop) return 1;
     struct desktop *desktop=alloc_object(&desktop_ops);
     if (!desktop) return 0;
     desktop->shared=alloc_shared_object(sizeof(*desktop->shared));
-    desktop->top_window=alloc_object(&window_ops);
-    if (desktop->top_window) desktop->top_window->scrollbars=NULL;
-    if (!desktop->shared || !desktop->top_window) {
-        if (desktop->top_window) release_object(desktop->top_window);
+    if (!desktop->shared || !(desktop->top_window=create_desktop_root(desktop,WS_VISIBLE))) {
         free_shared_object(desktop->shared);
         release_object(desktop);
         return 0;
     }
-    desktop->top_window->shared=alloc_shared_object(sizeof(window_shm_t));
-    if (!desktop->top_window->shared) {
-        release_object(desktop->top_window);
-        free_shared_object(desktop->shared);
-        release_object(desktop);
-        return 0;
-    }
-    /* A top-level window’s GA_PARENT is a real guest desktop HWND. Allocate
-     * it from the same generation-checked Wine USER registry. It is not a
-     * movable surface, and has no owning application thread. */
-    struct window *root=desktop->top_window;
-    root->handle=alloc_user_handle(root,root->shared,NTUSER_OBJ_WINDOW);
-    if (!root->handle) {
-        release_object(root);
-        free_shared_object(desktop->shared);
-        release_object(desktop);
-        return 0;
-    }
-    root->last_active=root->handle;
-    root->shared->info.style.ws=WS_VISIBLE;
     list_init(&desktop->hotkeys);
     desktop->shared->cursor.clip=(struct rectangle){-32768,-32768,32768,32768};
-    desktop->top_window->parent=NULL;
-    desktop->top_window->desktop=desktop;
-    list_init(&desktop->top_window->children);
-    list_init(&desktop->top_window->unlinked);
     display_desktop=desktop;
     return 1;
 }
@@ -571,6 +565,13 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
 {
     current=get_ptid_entry(tid);
     if (!current || !width || !height || width>4096 || height>4096 || length>MAX_ATOM_LEN || !start_display()) return 0;
+    user_handle_t parent=0;
+    if (owner==(user_handle_t)-3) { /* HWND_MESSAGE */
+        if (!display_desktop->msg_window &&
+            !(display_desktop->msg_window=create_desktop_root(display_desktop,0))) return 0;
+        parent=display_desktop->msg_window->handle;
+        owner=0;
+    }
     struct { struct window_info info; WCHAR name[MAX_ATOM_LEN]; } data={0};
     data.info.style=(struct window_style){.ws=style,.ex=ex};
     memcpy(data.name,class_request.name,length*sizeof(WCHAR));
@@ -578,7 +579,7 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
     current->req.request_header.request_size=sizeof(data.info)+length*sizeof(WCHAR);
     struct create_window_reply reply={0};
     clear_error();
-    req_create_window(&(struct create_window_request){.atom=atom,.owner=owner,
+    req_create_window(&(struct create_window_request){.atom=atom,.owner=owner,.parent=parent,
         .dpi_context=thread_dpi_context(current),.dpi=GUEST_DESKTOP_DPI,.scale={1,1}},&reply);
     current->req_data=NULL;
     current->req.request_header.request_size=0;
@@ -953,11 +954,11 @@ static unsigned query_window_relation(struct window *win,unsigned relation)
         related=win->parent; /* physical parent, not the popup owner */
         break;
     case WINDOW_QUERY_ANCESTOR_ROOT:
-        while (win->parent && win->parent!=display_desktop->top_window) win=win->parent;
+        while (win->parent && !is_desktop_window(win->parent)) win=win->parent;
         related=win;
         break;
     case WINDOW_QUERY_ANCESTOR_ROOT_OWNER: {
-        if (win==display_desktop->top_window) return 0;
+        if (is_desktop_window(win)) return 0;
         /* Follow Wine GetParent’s parent-or-owner chain. Detect cycles
          * across the two edge kinds even though each is managed separately. */
         struct window *fast=win;
@@ -1150,7 +1151,7 @@ EXPORT("queryWindowSiblings") unsigned query_window_siblings(unsigned tid,unsign
         if (desktop) first=get_first_child(desktop);
     } else {
         struct window *win=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
-        if (!win || win->desktop!=display_desktop || (!win->thread && win!=desktop)) return STATUS_INVALID_HANDLE;
+        if (!win || win->desktop!=display_desktop || (!win->thread && !is_desktop_window(win))) return STATUS_INVALID_HANDLE;
         if (mode==WINDOW_QUERY_CONTROL_SIBLINGS) {
             if (!win->thread || !win->parent || !win->is_linked) return STATUS_INVALID_HANDLE;
             first=win;
@@ -1644,7 +1645,11 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     }
     if (op==GUI_QUERY_WINDOW_RELATION && arg==WINDOW_QUERY_DESKTOP) {
         result[0]=result[1]=result[2]=result[3]=0;
-        if (!current || hwnd) result[0]=87;
+        if (!current || (hwnd && hwnd!=(user_handle_t)-3)) result[0]=87;
+        else if (hwnd) {
+            if (display_desktop && display_desktop->msg_window)
+                result[1]=display_desktop->msg_window->handle;
+        }
         else if (start_display()) result[1]=display_desktop->top_window->handle;
         else result[0]=8; /* ERROR_NOT_ENOUGH_MEMORY */
         return 1;
@@ -1726,7 +1731,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         result[1]=result[2]=result[3]=0;
         const BOOL desktop_relation=op==GUI_QUERY_WINDOW_RELATION &&
             (arg==GW_CHILD || (arg>=WINDOW_QUERY_ANCESTOR_PARENT && arg<=WINDOW_QUERY_LAST_ACTIVE_POPUP)) &&
-            display_desktop && w==display_desktop->top_window;
+            display_desktop && w && is_desktop_window(w);
         if (!current || !w || (!w->thread && !desktop_relation) || w->desktop!=display_desktop) return 1;
         result[0]=0;
         if (op==GUI_QUERY_WINDOW_THREAD) {
@@ -1791,7 +1796,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     }
     if (op==GUI_IS_WINDOW || op==GUI_GET_WINDOW_BAND || op==GUI_IS_WINDOW_IN_DESTROY) {
         if (!current || !w || w->desktop!=display_desktop) return 0;
-        if (op==GUI_IS_WINDOW) return w->thread || (display_desktop && w==display_desktop->top_window);
+        if (op==GUI_IS_WINDOW) return w->thread || is_desktop_window(w);
         if (!w->thread) return 0;
         if (op==GUI_IS_WINDOW_IN_DESTROY) return w->in_destroy;
         /* This desktop creates ordinary windows only. WS_EX_TOPMOST changes
