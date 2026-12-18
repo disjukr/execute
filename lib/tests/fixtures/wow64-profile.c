@@ -34,8 +34,26 @@ static void check_directories(void)
         !volume_a("C:\\",NULL,0,&serial_a,&component_a,NULL,NULL,0) ||
         serial!=serial_a || component!=component_a) ExitProcess(200);
     HANDLE file=CreateFileW(L"Gpu-A.dat",GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    FILE_STANDARD_INFO standard;
+    FILE_BASIC_INFO basic;
+    FILE_ID_INFO id;
+    BY_HANDLE_FILE_INFORMATION legacy;
+    if (!GetFileInformationByHandleEx(file,FileBasicInfo,&basic,sizeof(basic)) ||
+        !GetFileInformationByHandleEx(file,FileStandardInfo,&standard,sizeof(standard)) ||
+        standard.EndOfFile.QuadPart!=3 || standard.Directory || (basic.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        !GetFileInformationByHandle(file,&legacy) || !GetFileInformationByHandleEx(file,FileIdInfo,&id,sizeof(id)) ||
+        legacy.dwVolumeSerialNumber!=id.VolumeSerialNumber ||
+        *(DWORD *)id.FileId.Identifier!=legacy.nFileIndexLow ||
+        GetFileInformationByHandleEx(file,FileStandardInfo,&standard,sizeof(standard)-1) ||
+        GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(205);
     if (file==INVALID_HANDLE_VALUE || GetFileSize(file,NULL)!=3 ||
         !LockFile(file,1,0,1,0) || !UnlockFile(file,1,0,1,0) || !CloseHandle(file)) ExitProcess(198);
+    file=CreateFileW(L"fileinfo.tmp",GENERIC_READ|GENERIC_WRITE,0,NULL,CREATE_ALWAYS,0,NULL);
+    FILE_END_OF_FILE_INFO end;
+    end.EndOfFile.QuadPart=37;
+    if (file==INVALID_HANDLE_VALUE || !SetFileInformationByHandle(file,FileEndOfFileInfo,&end,sizeof(end)) ||
+        !GetFileInformationByHandleEx(file,FileStandardInfo,&standard,sizeof(standard)) ||
+        standard.EndOfFile.QuadPart!=37 || !CloseHandle(file) || !DeleteFileW(L"fileinfo.tmp")) ExitProcess(206);
 }
 
 void start(void)

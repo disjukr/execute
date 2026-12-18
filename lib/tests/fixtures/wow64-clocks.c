@@ -20,6 +20,10 @@ void start(void)
     GetSystemTime(&utc);
     GetLocalTime(&local);
     GetSystemTimeAsFileTime(&now);
+    FILETIME precise;
+    GetSystemTimePreciseAsFileTime(&precise);
+    BOOLEAN (WINAPI *shutdown)(void)=(void *)GetProcAddress(LoadLibraryW(L"ntdll.dll"),"RtlDllShutdownInProgress");
+    if (!shutdown || shutdown() || !FileTimeToSystemTime(&precise,&time) || time.wYear<1970) ExitProcess(8);
     if (utc.wYear<1970 || local.wYear<1970 || !FileTimeToLocalFileTime(&now,&local_time) ||
         !FileTimeToSystemTime(&now,&time) || !SystemTimeToFileTime(&time,&converted) ||
         CompareFileTime(&now,&converted)<0) ExitProcess(4);

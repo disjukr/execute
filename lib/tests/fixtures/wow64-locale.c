@@ -163,6 +163,28 @@ void start(void)
     if (GetLocaleInfoA(0x409,LOCALE_SISO639LANGNAME,text,10)!=3 || text[0]!='e' || text[1]!='n' ||
         GetLocaleInfoW(0x409,LOCALE_SISO639LANGNAME,wide,10)!=3 || wide[0]!='e' || wide[1]!='n' ||
         !GetStringTypeW(CT_CTYPE1,L"A",1,&type) || !(type & C1_UPPER)) ExitProcess(6);
+    ULONG count=0,units=0;
+    WCHAR list[512];
+    if (!GetUserPreferredUILanguages(MUI_LANGUAGE_NAME,&count,NULL,&units) || !count ||
+        units<3 || units>512 || !GetUserPreferredUILanguages(MUI_LANGUAGE_NAME,&count,list,&units) ||
+        !list[0] || list[units-1] || list[units-2]) ExitProcess(2612);
+    units=512;
+    if (!GetSystemPreferredUILanguages(MUI_LANGUAGE_ID,&count,list,&units) || !count ||
+        units!=count*5+1 || list[units-1] || list[units-2]) ExitProcess(2613);
+    units=512;
+    if (!SetProcessPreferredUILanguages(MUI_LANGUAGE_NAME,L"en-US\0",&count) || count!=1 ||
+        !GetProcessPreferredUILanguages(MUI_LANGUAGE_NAME,&count,list,&units) ||
+        count!=1 || lstrcmpW(list,L"en-US") ||
+        !SetThreadPreferredUILanguages(MUI_LANGUAGE_NAME,L"ko-KR\0",&count) || count!=1 ||
+        GetThreadUILanguage()!=0x0412) ExitProcess(2614);
+    units=512;
+    if (!GetThreadPreferredUILanguages(MUI_LANGUAGE_NAME|MUI_THREAD_LANGUAGES,&count,list,&units) ||
+        count!=1 || lstrcmpW(list,L"ko-KR") || !SetThreadPreferredUILanguages(MUI_LANGUAGE_NAME,NULL,NULL) ||
+        GetThreadUILanguage()!=0x0409 || !SetProcessPreferredUILanguages(MUI_LANGUAGE_NAME,NULL,NULL))
+        ExitProcess(2615);
+    int matched;
+    if (FindNLSStringEx(L"en-US",FIND_FROMEND|NORM_IGNORECASE,L"ab AB",-1,L"ab",2,&matched,NULL,NULL,0)!=3 ||
+        matched!=2) ExitProcess(2616);
     NLSVERSIONINFOEX nls;
     nls.dwNLSVersionInfoSize=sizeof(nls);
     if (!GetNLSVersionEx(COMPARE_STRING,L"en-US",&nls) || !nls.dwNLSVersion || nls.dwEffectiveId!=0x409 ||

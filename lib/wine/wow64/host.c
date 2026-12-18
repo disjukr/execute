@@ -120,6 +120,7 @@ S(VirtualQuery) {
 S(GetCurrentProcess) { return HandleToLong(GetCurrentProcess()); }
 S(GetCurrentThread) { return HandleToLong(GetCurrentThread()); }
 S(GetSystemTimeAsFileTime) { GetSystemTimeAsFileTime(P(0)); return 0; }
+S(GetSystemTimePreciseAsFileTime) { GetSystemTimePreciseAsFileTime(P(0)); return 0; }
 S(GetSystemTime) { GetSystemTime(P(0)); return 0; }
 S(GetLocalTime) { GetLocalTime(P(0)); return 0; }
 S(GetTimeZoneInformation) { return GetTimeZoneInformation(P(0)); }
@@ -1065,6 +1066,11 @@ static NTSTATUS unicode_environment(UINT *a,BOOL expand)
 }
 S(RtlQueryEnvironmentVariable_U) { return unicode_environment(a,FALSE); }
 S(RtlExpandEnvironmentStrings_U) { return unicode_environment(a,TRUE); }
+S(RtlDllShutdownInProgress)
+{
+    BOOLEAN (WINAPI *query)(void)=(void *)native_export(L"ntdll.dll","RtlDllShutdownInProgress");
+    return query ? query() : FALSE;
+}
 S(RtlGetVersion)
 {
     NTSTATUS (WINAPI *get)(OSVERSIONINFOW *)=(void *)native_export(L"ntdll.dll","RtlGetVersion");
@@ -1094,6 +1100,13 @@ S(GetSystemWindowsDirectoryW) { return GetSystemWindowsDirectoryW(P(0),a[1]); }
 S(GetUserDefaultUILanguage) { return GetUserDefaultUILanguage(); }
 S(GetSystemDefaultUILanguage) { return GetSystemDefaultUILanguage(); }
 S(GetThreadUILanguage) { return GetThreadUILanguage(); }
+S(SetThreadUILanguage) { return SetThreadUILanguage(a[0]); }
+S(GetUserPreferredUILanguages) { return GetUserPreferredUILanguages(a[0],P(1),P(2),P(3)); }
+S(GetSystemPreferredUILanguages) { return GetSystemPreferredUILanguages(a[0],P(1),P(2),P(3)); }
+S(GetThreadPreferredUILanguages) { return GetThreadPreferredUILanguages(a[0],P(1),P(2),P(3)); }
+S(SetThreadPreferredUILanguages) { return SetThreadPreferredUILanguages(a[0],P(1),P(2)); }
+S(GetProcessPreferredUILanguages) { return GetProcessPreferredUILanguages(a[0],P(1),P(2),P(3)); }
+S(SetProcessPreferredUILanguages) { return SetProcessPreferredUILanguages(a[0],P(1),P(2)); }
 S(CreateMemoryResourceNotification) { return HandleToLong(CreateMemoryResourceNotification(a[0])); }
 S(GetLongPathNameW) { return GetLongPathNameW(P(0),P(1),a[2]); }
 S(FindResourceExW) { return ptr32(FindResourceExW(a[0]?P(0):image,P(1),P(2),a[3])); }
@@ -1104,6 +1117,9 @@ S(RtlLogUnexpectedCodepath) {
 }
 S(GetStringTypeExW) { return GetStringTypeExW(a[0],a[1],P(2),a[3],P(4)); }
 S(GetFileInformationByHandle) { return GetFileInformationByHandle(H(0),P(1)); }
+/* The supported information classes contain no pointers or handles. */
+S(GetFileInformationByHandleEx) { return GetFileInformationByHandleEx(H(0),a[1],P(2),a[3]); }
+S(SetFileInformationByHandle) { return SetFileInformationByHandle(H(0),a[1],P(2),a[3]); }
 S(IsProcessInJob) { return IsProcessInJob(LongToHandle((LONG)a[0]),H(1),P(2)); }
 S(QueryInformationJobObject) { return QueryInformationJobObject(H(0),a[1],P(2),a[3],P(4)); }
 S(SetThreadIdealProcessor) { return SetThreadIdealProcessor(LongToHandle((LONG)a[0]),a[1]); }
@@ -1160,6 +1176,7 @@ S(LCMapStringA) { return LCMapStringA(a[0],a[1],P(2),a[3],P(4),a[5]); }
 S(LCMapStringW) { return LCMapStringW(a[0],a[1],P(2),a[3],P(4),a[5]); }
 /* NLSVERSIONINFO(EX) has no pointers. The last parameter is a guest
  * LPARAM, not a callback or a pointer to a 64-bit buffer. */
+S(FindNLSStringEx) { return FindNLSStringEx(P(0),a[1],P(2),a[3],P(4),a[5],P(6),P(7),P(8),(LONG)a[9]); }
 S(LCMapStringEx) { return LCMapStringEx(P(0),a[1],P(2),a[3],P(4),a[5],P(6),P(7),(LONG)a[8]); }
 S(CompareStringEx) { return CompareStringEx(P(0),a[1],P(2),a[3],P(4),a[5],P(6),P(7),(LONG)a[8]); }
 S(CompareStringA) { return CompareStringA(a[0],a[1],P(2),a[3],P(4),a[5]); }
