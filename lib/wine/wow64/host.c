@@ -428,19 +428,6 @@ S(CoCreateGuid) {
     HRESULT (WINAPI *create)(GUID *)=(void *)native_export(L"combase.dll","CoCreateGuid");
     return create ? create(P(0)) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
 }
-S(CoTaskMemAlloc) {
-    void *(WINAPI *alloc)(SIZE_T)=(void *)native_export(L"combase.dll","CoTaskMemAlloc");
-    return alloc ? ptr32(alloc(a[0])) : 0;
-}
-S(CoTaskMemRealloc) {
-    void *(WINAPI *realloc)(void *,SIZE_T)=(void *)native_export(L"combase.dll","CoTaskMemRealloc");
-    return realloc ? ptr32(realloc(P(0),a[1])) : 0;
-}
-S(CoTaskMemFree) {
-    void (WINAPI *release)(void *)=(void *)native_export(L"combase.dll","CoTaskMemFree");
-    if (release) release(P(0));
-    return 0;
-}
 #include "psapi-host.h"
 #include "toolhelp-host.h"
 #include "activation-host.h"

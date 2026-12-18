@@ -26,6 +26,7 @@ ILGetSize @152
 ILGetNext @153
 ILFree @155
 SHFree @195
+SHAlloc @196
 DriveType @64
 IsNetDrive @66 NONAME
 SHGetSetSettings @68
@@ -81,4 +82,5 @@ ExtractIconExW @2100
 ExtractIconExA @2101
 ExtractAssociatedIconW @2102
 ExtractAssociatedIconA @2103
+SHGetMalloc @2104
 ShellPathRelation850 @850 NONAME

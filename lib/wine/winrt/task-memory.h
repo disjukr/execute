@@ -21,6 +21,7 @@ void *WINAPI CoTaskMemRealloc(void *mem,SIZE_T size)
     return NULL;
 }
 
+#ifndef TASK_MEMORY_HELPERS_ONLY
 /* Wine's process-wide task allocator, without IMallocSpy dispatch. */
 static HRESULT WINAPI task_query(IMalloc *iface,REFIID iid,void **out)
 {
@@ -52,3 +53,4 @@ HRESULT WINAPI CoGetMalloc(DWORD context,IMalloc **out)
     *out=&task_allocator;
     return S_OK;
 }
+#endif

@@ -4,6 +4,7 @@
 #include <assert.h>
 #undef assert
 #define assert(condition) do { if (!(condition)) __builtin_trap(); } while (0)
+#define TASK_MEMORY_HELPERS_ONLY
 #define CoTaskMemAlloc storage_task_alloc
 #define CoTaskMemFree storage_task_free
 #define CoTaskMemRealloc storage_task_realloc

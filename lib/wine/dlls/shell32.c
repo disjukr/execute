@@ -183,7 +183,6 @@ static void shell_allocator(task_alloc_fn *alloc, task_free_fn *release)
 {
     *alloc = NULL;
     *release = NULL;
-#ifdef _WIN64
     DWORD error = GetLastError();
     HMODULE combase = GetModuleHandleW(L"combase.dll");
     if (combase) {
@@ -191,7 +190,28 @@ static void shell_allocator(task_alloc_fn *alloc, task_free_fn *release)
         *release = (task_free_fn)GetProcAddress(combase, "CoTaskMemFree");
     }
     SetLastError(error);
-#endif
+}
+
+/* Wine shellole.c delegates SHGetMalloc to CoGetMalloc(MEMCTX_TASK).
+ * Keep COMBASE lazy for programs using only SHFOLDER or icon routines.
+ * The allocator's vtable belongs to the calling process and ABI. */
+HRESULT WINAPI SHGetMalloc(IMalloc **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    HMODULE com=GetModuleHandleW(L"combase.dll");
+    if (!com) com=LoadLibraryW(L"combase.dll");
+    if (!com) return HRESULT_FROM_WIN32(GetLastError());
+    HRESULT (WINAPI *get)(DWORD,IMalloc **)=(void *)GetProcAddress(com,"CoGetMalloc");
+    return get ? get(MEMCTX_TASK,out) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+}
+
+void *WINAPI SHAlloc(SIZE_T size)
+{
+    task_alloc_fn alloc;
+    task_free_fn release;
+    shell_allocator(&alloc,&release);
+    return alloc && release ? alloc(size) : HeapAlloc(GetProcessHeap(),0,size);
 }
 
 PIDLIST_RELATIVE WINAPI ILClone(PCUIDLIST_RELATIVE pidl)

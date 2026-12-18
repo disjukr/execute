@@ -14,6 +14,7 @@
 #include <appmodel.h>
 #include <stdint.h>
 #include <limits.h>
+#include "../winrt/task-memory.h"
 
 #define TRACE(...) ((void)0)
 #define FIXME(...) ((void)0)
