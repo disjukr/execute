@@ -1155,7 +1155,7 @@ static uint32_t query_thread_information(uint64_t handle, unsigned kind, uint64_
                                         unsigned size, uint64_t returned)
 {
     if (kind==29) /* ThreadWow64Context */
-        return query_wow64_context(handle,buffer,size,returned);
+        return wow64_thread_context(handle,buffer,size,returned,0);
     if (kind==THREAD_DYNAMIC_CODE_POLICY_CLASS) {
         const uint32_t policy=0,required=sizeof(policy);
         if (size!=required) return 0xc0000004; /* STATUS_INFO_LENGTH_MISMATCH */
@@ -1201,6 +1201,8 @@ static uint32_t query_thread_information(uint64_t handle, unsigned kind, uint64_
 
 static uint32_t set_thread_information(uint64_t handle, unsigned kind, uint64_t buffer, unsigned size)
 {
+    if (kind==29) /* ThreadWow64Context */
+        return wow64_thread_context(handle,buffer,size,0,1);
     if (kind==THREAD_AFFINITY_CLASS || kind==THREAD_GROUP_CLASS || kind==THREAD_IDEAL_CLASS) {
         struct { uint64_t mask, group_and_reserved; } group={0};
         unsigned ideal=64;

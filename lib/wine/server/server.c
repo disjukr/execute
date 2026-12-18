@@ -1424,7 +1424,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     }
     case RPC_THREAD_CONTEXT_TARGET:
     case RPC_THREAD_SCHEDULING_TARGET: {
-        const unsigned access=op==RPC_THREAD_CONTEXT_TARGET ? THREAD_GET_CONTEXT :
+        const unsigned access=op==RPC_THREAD_CONTEXT_TARGET ? (timeout ? THREAD_SET_CONTEXT : THREAD_GET_CONTEXT) :
                               timeout ? THREAD_SET_LIMITED_INFORMATION : THREAD_QUERY_LIMITED_INFORMATION;
         struct thread *thread = get_thread_from_handle(handle,access);
         if (!thread) return get_error();

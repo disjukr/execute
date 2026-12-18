@@ -163,6 +163,17 @@ S(GetThreadContext)
     if (status<0) SetLastError(RtlNtStatusToDosError(status));
     return status>=0;
 }
+/* Wine RtlWow64SetThreadContext uses the native ThreadWow64Context class. */
+S(NtSetContextThread)
+{
+    return NtSetInformationThread(LongToHandle(a[0]),(THREADINFOCLASS)29,P(1),sizeof(WOW64_CONTEXT));
+}
+S(SetThreadContext)
+{
+    NTSTATUS status=svc_NtSetContextThread(a);
+    if (status<0) SetLastError(RtlNtStatusToDosError(status));
+    return status>=0;
+}
 S(NtQueryInformationThread)
 {
     HANDLE thread=LongToHandle(a[0]);

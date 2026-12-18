@@ -1,4 +1,4 @@
-/* Capture only a parked guest. The server checks the handle's rights
+/* Access only a parked guest. The server checks the handle's rights
  * and suspension, then the mapping writer lock protects the worker register
  * file and its lifetime while copying. No worker addresses cross the ABI. */
 struct thread_context64 {
@@ -67,22 +67,64 @@ static uint32_t context_report(uint32_t flags,const struct guest_thread *t)
     return clean;
 }
 
-static unsigned query_wow64_context(uint64_t handle,uintptr_t address,unsigned size,uintptr_t returned)
+/* Keep a native service's live stack and return registers intact. Wine's
+ * wow64cpu reads the saved compatibility frame when returning to PE32. */
+static unsigned restore_wow64_registers(struct guest_thread *t,struct thread_context32 *saved,
+                                        const struct thread_context32 *ctx)
+{
+    struct kw_x64_regs *r=&t->context;
+    const unsigned flags=ctx->flags;
+    if (flags&0x78) return 0xc00000bb; /* FP, debug and extended state */
+    if ((flags&4) && (ctx->ds!=saved->ds || ctx->es!=saved->es ||
+                      ctx->fs!=saved->fs || ctx->gs!=saved->gs)) return 0xc00000bb;
+    if (flags&1) {
+        if (ctx->cs!=saved->cs || ctx->ss!=saved->ss) return 0xc00000bb;
+        /* The same user-mode flag mask as kwemu's IRET. */
+        const uint32_t mask=0x254dd5;
+        saved->eflags=(saved->eflags&~mask)|(ctx->eflags&mask)|2;
+        saved->esp=ctx->esp; saved->ebp=ctx->ebp; saved->eip=ctx->eip;
+    }
+    if (flags&2) {
+        saved->eax=ctx->eax; saved->ebx=ctx->ebx; saved->ecx=ctx->ecx; saved->edx=ctx->edx;
+        saved->edi=ctx->edi; saved->esi=ctx->esi;
+    }
+    if (!(flags&3)) return 0;
+    if (r->is_compat) {
+        if (flags&1) {
+            r->rip=saved->eip; r->rflags=saved->eflags;
+            r->gpr[4]=saved->esp; r->gpr[5]=saved->ebp;
+        }
+        if (flags&2) {
+            r->gpr[0]=saved->eax; r->gpr[1]=saved->ecx; r->gpr[2]=saved->edx;
+            r->gpr[3]=saved->ebx; r->gpr[6]=saved->esi; r->gpr[7]=saved->edi;
+        }
+    } else {
+        uint32_t cpu_flags;
+        if (t->wow_context<4 || !guest_can_access(t->wow_context-4,sizeof(*saved)+4,READ|WRITE))
+            return 0xc0000005;
+        guest_read(&cpu_flags,t->wow_context-4,4);
+        cpu_flags|=1; /* WOW64_CPURESERVED_FLAG_RESET_STATE */
+        guest_write(t->wow_context,saved,sizeof(*saved));
+        guest_write(t->wow_context-4,&cpu_flags,4);
+    }
+    return 0;
+}
+
+static unsigned wow64_thread_context(uint64_t handle,uintptr_t address,unsigned size,uintptr_t returned,unsigned set)
 {
     const uint32_t required=sizeof(struct thread_context32);
     if (size!=required) return 0xc0000004;
     if (handle==UINT64_MAX-1) return 0xc00000bb;
     struct guest_thread *t;
-    unsigned status=resolve_thread_target(handle,RPC_THREAD_CONTEXT_TARGET,0,&t);
+    unsigned status=resolve_thread_target(handle,RPC_THREAD_CONTEXT_TARGET,set,&t);
     if (status) return status;
     struct thread_context32 ctx,saved;
     const struct kw_x64_regs *r=&t->context;
-    if (!guest_can_access(address,required,READ|WRITE) ||
+    if (!guest_can_access(address,required,set ? READ : READ|WRITE) ||
         (returned && !guest_can_access(returned,4,WRITE))) { status=0xc0000005; goto done; }
     if (!t->wow_context || !guest_can_access(t->wow_context,required,READ)) { status=0xc00000bb; goto done; }
     guest_read(&ctx,address,required);
     if ((ctx.flags&~(0x7fu|CTX_REPORT_MASK))!=0x10000) { status=0xc000000d; goto done; }
-    ctx.flags=context_report(ctx.flags,t);
     /* During a native service call the instruction pointer, stack and
      * nonvolatile registers are in Wine wow64cpu's saved compatibility frame.
      * During PE32 execution the emulator register file is authoritative. */
@@ -93,6 +135,11 @@ static unsigned query_wow64_context(uint64_t handle,uintptr_t address,unsigned s
         saved.esp=r->gpr[4]; saved.ebp=r->gpr[5]; saved.esi=r->gpr[6]; saved.edi=r->gpr[7];
         saved.cs=r->cs; saved.ss=r->ss; saved.ds=r->ds; saved.es=r->es; saved.fs=r->fs; saved.gs=r->gs;
     }
+    if (set) {
+        status=restore_wow64_registers(t,&saved,&ctx);
+        goto done;
+    }
+    ctx.flags=context_report(ctx.flags,t);
     if (ctx.flags&1) {
         ctx.eip=saved.eip; ctx.esp=saved.esp; ctx.ebp=saved.ebp;
         ctx.cs=saved.cs; ctx.ss=saved.ss; ctx.eflags=saved.eflags;

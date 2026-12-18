@@ -305,7 +305,25 @@ void start(void)
         context.SegFs!=0x63 || (context.ContextFlags&0xc0000000)!=0xc0000000) ExitProcess(84);
     if (!GetThreadContext(t,&context) || context.Eip!=ip) ExitProcess(85);
     context.ContextFlags &= ~0x40000000u;
-    if (!GetThreadContext(t,&context) || context.ContextFlags!=CONTEXT_ALL || ResumeThread(t)!=1) ExitProcess(86);
+    if (!GetThreadContext(t,&context) || context.ContextFlags!=CONTEXT_ALL) ExitProcess(86);
+    /* Managed runtimes reuse a snapshot including exception-report flags.
+     * A partial update must not replace the stack or instruction pointer. */
+    context.ContextFlags=CONTEXT_FULL|0x40000000;
+    if (!GetThreadContext(t,&context)) ExitProcess(87);
+    CONTEXT change;
+    change.ContextFlags=CONTEXT_INTEGER;
+    if (!GetThreadContext(t,&change)) ExitProcess(87);
+    change.Ebx^=1;
+    change.Eip=change.Esp=0;
+    HANDLE reader=OpenThread(THREAD_GET_CONTEXT,FALSE,ctx.child);
+    if (!reader || SetThreadContext(reader,&change) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        !CloseHandle(reader)) ExitProcess(88);
+    if (!SetThreadContext(t,&change)) ExitProcess(89);
+    change.ContextFlags=CONTEXT_FULL;
+    if (!GetThreadContext(t,&change) || change.Ebx!=(context.Ebx^1) ||
+        change.Eip!=ip || change.Esp!=sp || change.Ebp!=context.Ebp) ExitProcess(90);
+    if (!SetThreadContext(t,&context) || !GetThreadContext(t,&change) ||
+        change.Ebx!=context.Ebx || ResumeThread(t)!=1) ExitProcess(91);
     if (!ctx.late || InterlockedIncrement(&ctx.stage)!=2) ExitProcess(5);
     LeaveCriticalSection(&ctx.lock);
     if (WaitForSingleObject(t,5000)!=WAIT_OBJECT_0 || !GetExitCodeThread(t,&code) || code!=42)
