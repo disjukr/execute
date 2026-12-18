@@ -187,6 +187,7 @@ export async function runExecutable(
       "wow64host.exe",
       ...[
         "kernel32",
+        "kernelbase",
         "ntdll",
         "user32",
         "gdi32",

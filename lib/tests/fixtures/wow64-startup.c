@@ -9,6 +9,13 @@ void start(void)
     data.end=42;
     GetStartupInfoW(&data.info);
     if (data.info.cb!=68 || data.end!=42) ExitProcess(1);
+    HMODULE base=LoadLibraryW(L"kernelbase.dll"),kernel=GetModuleHandleW(L"kernel32.dll");
+    if (!base || !kernel || base==kernel || GetModuleHandleW(L"KERNELBASE.DLL")!=base) ExitProcess(30);
+    DWORD (WINAPI *process_id)(void)=(void *)GetProcAddress(base,"GetCurrentProcessId");
+    if (!process_id || process_id()!=GetCurrentProcessId() ||
+        GetProcAddress(base,"GetSystemWow64Directory2W")!=GetProcAddress(kernel,"GetSystemWow64Directory2W") ||
+        !GetProcAddress(base,"GetSystemWow64Directory2W") || !GetProcAddress(base,"RegOpenKeyExW") ||
+        !FreeLibrary(base)) ExitProcess(31);
     int argc=0;
     WCHAR **args=CommandLineToArgvW(L"\"a b\" \"\" c\\\"d",&argc);
     if (!args || argc!=3 || args[3] || args[0][1]!=' ' || *args[1] ||
