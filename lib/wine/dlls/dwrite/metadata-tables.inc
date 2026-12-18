@@ -2,6 +2,7 @@
  * For local font metadata, check that the entire table is in the file
  * before using its header. */
 extern BOOL local_table_fits(IDWriteFontFileStream *, UINT32, UINT32);
+#define TABLE_PRESENCE_ONLY (~(UINT32)0)
 
 static HRESULT read_table_fragment(IDWriteFontFileStream *stream, UINT32 tag,
         UINT32 offset, UINT32 length, UINT32 prefix, const void **data, void **context, UINT32 *size)
@@ -9,6 +10,13 @@ static HRESULT read_table_fragment(IDWriteFontFileStream *stream, UINT32 tag,
     UINT32 bytes = length;
     HRESULT hr;
 
+    /* The directory already establishes presence for a validated local
+     * extent. A custom loader still controls whether the table can be read. */
+    if (prefix == TABLE_PRESENCE_ONLY && local_table_fits(stream, offset, length))
+    {
+        if (size) *size = length;
+        return S_OK;
+    }
     if (prefix && prefix < length && local_table_fits(stream, offset, length))
         bytes = prefix;
     if (size) *size = bytes;

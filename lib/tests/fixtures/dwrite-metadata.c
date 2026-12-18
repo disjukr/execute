@@ -37,6 +37,13 @@ void start(void)
         if (!IDWriteFontFace2_IsMonospacedFont(face2)) ExitProcess(6);
         if (!IDWriteFontFace2_IsSymbolFont(face2)) ExitProcess(7);
         if (!!IDWriteFontFace2_IsColorFont(face2)!=(mode!=L'T')) ExitProcess(8);
+        if (mode==L'O') {
+            IDWriteFontFace4 *face4;
+            if (IDWriteFontFace_QueryInterface(face,&IID_IDWriteFontFace4,(void **)&face4)) ExitProcess(14);
+            if (!(IDWriteFontFace4_GetGlyphImageFormats(face4)&DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE))
+                ExitProcess(15);
+            IDWriteFontFace4_Release(face4);
+        }
         if (mode==L'F') {
             const UINT32 tags[]={DWRITE_MAKE_OPENTYPE_TAG('p','o','s','t'),DWRITE_MAKE_OPENTYPE_TAG('c','m','a','p'),
                 DWRITE_MAKE_OPENTYPE_TAG('C','O','L','R'),DWRITE_MAKE_OPENTYPE_TAG('C','P','A','L')};

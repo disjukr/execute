@@ -128,8 +128,8 @@ static void close_local_stream(struct dwrite_localfontfilestream *stream)
 }
 
 /* A factory builds WSS and typographic collections from the same system
- * font set. Only keep metadata private to that set's font file. A face
- * or a different font set must still open its own stream. */
+ * font set. Only reuse metadata on that set's own font file. Explicit
+ * path references and custom loaders retain their normal open semantics. */
 static unsigned int font_discoveries;
 static struct local_cached_stream *discovery_streams;
 static const IDWriteFontFileStreamVtbl localfontfilestreamvtbl;
@@ -144,24 +144,27 @@ BOOL local_table_fits(IDWriteFontFileStream *iface, UINT32 offset, UINT32 length
     return (UINT64)offset + length <= stream->size;
 }
 
+static HRESULT face_stream(IDWriteFontFile *iface, IDWriteFontFileStream **ret)
+{
+    if (iface->lpVtbl == &dwritefontfilevtbl)
+    {
+        struct dwrite_fontfile *file = impl_from_IDWriteFontFile(iface);
+        EnterCriticalSection(&local_fontfile_loader.cs);
+        if ((*ret = file->stream)) IDWriteFontFileStream_AddRef(*ret);
+        LeaveCriticalSection(&local_fontfile_loader.cs);
+        if (*ret) return S_OK;
+    }
+    return get_filestream_from_file(iface, ret);
+}
+
 static HRESULT collection_stream(IDWriteFontFile *iface, BOOL system, IDWriteFontFileStream **ret)
 {
-    struct dwrite_fontfile *file;
     struct local_cached_stream *entry;
     HRESULT hr;
 
     if (!system || iface->lpVtbl != &dwritefontfilevtbl)
         return get_filestream_from_file(iface, ret);
-    file = impl_from_IDWriteFontFile(iface);
-    EnterCriticalSection(&local_fontfile_loader.cs);
-    if ((*ret = file->stream))
-    {
-        IDWriteFontFileStream_AddRef(*ret);
-        LeaveCriticalSection(&local_fontfile_loader.cs);
-        return S_OK;
-    }
-    LeaveCriticalSection(&local_fontfile_loader.cs);
-    if (FAILED(hr = get_filestream_from_file(iface, ret))) return hr;
+    if (FAILED(hr = face_stream(iface, ret))) return hr;
     if ((*ret)->lpVtbl != &localfontfilestreamvtbl) return hr;
 
     entry = CONTAINING_RECORD(*ret, struct dwrite_localfontfilestream, IDWriteFontFileStream_iface)->entry;
