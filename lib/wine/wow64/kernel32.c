@@ -113,6 +113,7 @@ BOOL WINAPI GuestConsoleIgnore(BOOL);
 static CRITICAL_SECTION console_section={.LockCount=-1};
 #define FIXME(...) ((void)0)
 #include "wine-console32.inc"
+#include "wine-waitable-timer32.inc"
 #include "wine-stack32.inc"
 #include "wine-wer32.inc"
 #include "format-message.h"

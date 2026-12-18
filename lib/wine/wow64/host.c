@@ -901,6 +901,18 @@ S(CreateEventExW) {
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
     return HandleToLong(CreateEventExW(a[0] ? &sa.attributes : NULL,P(1),a[2],a[3]));
 }
+S(CreateWaitableTimerExW) {
+    struct attributes32 sa;
+    if (a[0] && !convert_attributes(&sa,P(0))) return 0;
+    return HandleToLong(CreateWaitableTimerExW(a[0] ? &sa.attributes : NULL,P(1),a[2],a[3]));
+}
+S(SetWaitableTimer) {
+    /* The broker has no timer APC delivery. Keep guest code pointers
+     * in the guest's ABI and report the native policy. */
+    if (a[3]) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
+    return SetWaitableTimer(H(0),P(1),(LONG)a[2],NULL,P(4),a[5]);
+}
+S(CancelWaitableTimer) { return CancelWaitableTimer(H(0)); }
 S(CreateSemaphoreExW) {
     struct attributes32 sa;
     if (a[0] && !convert_attributes(&sa,P(0))) return 0;
