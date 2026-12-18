@@ -1,5 +1,13 @@
 LIBRARY gdiplus.dll
 EXPORTS
+GdipAddPathLine2 @19
+GdipAddPathLine2I @20
+GdipAddPathLine @21
+GdipAddPathLineI @22
+GdipAddPathPolygon @26
+GdipAddPathPolygonI @27
+GdipAddPathRectangle @28
+GdipAddPathRectangleI @29
 GdipAlloc @34
 GdipBitmapGetPixel @38
 GdipBitmapLockBits @39
@@ -9,6 +17,9 @@ GdipBitmapUnlockBits @42
 GdipCloneBrush @46
 GdipCloneFontFamily @49
 GdipCloneImage @50
+GdipClonePath @53
+GdipClosePathFigure @57
+GdipClosePathFigures @58
 GdipCreateBitmapFromFile @66
 GdipCreateBitmapFromFileICM @67
 GdipCreateBitmapFromGdiDib @68
@@ -28,6 +39,9 @@ GdipCreateFromHDC @84
 GdipCreateHBITMAPFromBitmap @87
 GdipCreateHICONFromBitmap @88
 GdipCreateImageAttributes @91
+GdipCreatePath2 @107
+GdipCreatePath2I @108
+GdipCreatePath @109
 GdipCreatePen1 @114
 GdipCreatePen2 @115
 GdipCreateRegion @116
@@ -39,6 +53,7 @@ GdipDeleteCustomLineCap @132
 GdipDeleteFont @133
 GdipDeleteFontFamily @134
 GdipDeleteGraphics @135
+GdipDeletePath @137
 GdipDeletePen @139
 GdipDeleteRegion @141
 GdipDeleteStringFormat @142
@@ -47,7 +62,19 @@ GdipDisposeImageAttributes @144
 GdipDrawImagePointRectI @168
 GdipDrawImageRectI @174
 GdipDrawImageRectRectI @176
+GdipDrawLine @177
+GdipDrawLineI @178
+GdipDrawLines @179
+GdipDrawLinesI @180
+GdipDrawPath @181
+GdipDrawPolygon @184
+GdipDrawPolygonI @185
 GdipDrawString @190
+GdipFillPath @211
+GdipFillPolygon2 @214
+GdipFillPolygon2I @215
+GdipFillPolygon @216
+GdipFillPolygonI @217
 GdipFree @225
 GdipGetCellAscent @232
 GdipGetCellDescent @233
@@ -84,11 +111,16 @@ GdipGetInterpolationMode @286
 GdipGetLineSpacing @295
 GdipGetPageScale @308
 GdipGetPageUnit @309
+GdipGetPathFillMode @311
+GdipGetPathPoints @330
+GdipGetPathPointsI @331
+GdipGetPathTypes @332
 GdipGetPenBrushFill @335
 GdipGetPenColor @336
 GdipGetPenUnit @353
 GdipGetPenWidth @354
 GdipGetPixelOffsetMode @355
+GdipGetPointCount @356
 GdipGetRenderingOrigin @370
 GdipGetSmoothingMode @371
 GdipGetSolidFillColor @372
@@ -106,6 +138,7 @@ GdipMeasureString @425
 GdipNewInstalledFontCollection @432
 GdipReleaseDC @455
 GdipResetClip @457
+GdipResetPath @461
 GdipSaveImageToFile @477
 GdipSetClipRectI @493
 GdipSetClipRegion @494
@@ -117,6 +150,7 @@ GdipSetImagePalette @514
 GdipSetInterpolationMode @516
 GdipSetPageScale @527
 GdipSetPageUnit @528
+GdipSetPathFillMode @529
 GdipSetPenColor @545
 GdipSetPenWidth @561
 GdipSetPixelOffsetMode @562
@@ -129,6 +163,7 @@ GdipSetStringFormatHotkeyPrefix @570
 GdipSetStringFormatLineAlign @571
 GdipSetTextContrast @575
 GdipSetTextRenderingHint @576
+GdipStartPathFigure @581
 GdipStringFormatGetGenericDefault @582
 GdipStringFormatGetGenericTypographic @583
 GdiplusShutdown=GdiplusShutdown_wrapper @608

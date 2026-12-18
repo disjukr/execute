@@ -56,5 +56,6 @@ static GpStatus free_image_data(GpImage *image)
 #include "gdiplus-icons.h"
 #include "gdiplus-graphics.h"
 #include "gdiplus-images.h"
+#include "gdiplus-path.h"
 #include "gdiplus-stream.h"
 #include "gdiplus-text.h"

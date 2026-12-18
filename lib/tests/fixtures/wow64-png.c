@@ -11,6 +11,46 @@ static const BYTE png[]={
     0,0,73,69,78,68,174,66,96,130
 };
 
+static void check_paths(HMODULE g)
+{
+#define LOAD(name,...) int (WINAPI *name)(__VA_ARGS__)=(void *)GetProcAddress(g,#name); if (!name) ExitProcess(172)
+    LOAD(GdipCreateBitmapFromScan0,int,int,int,int,void *,void **);
+    LOAD(GdipGetImageGraphicsContext,void *,void **);
+    LOAD(GdipCreatePen1,DWORD,float,int,void **);
+    LOAD(GdipCreateSolidFill,DWORD,void **);
+    LOAD(GdipCreatePath,int,void **);
+    LOAD(GdipAddPathPolygonI,void *,const POINT *,int);
+    LOAD(GdipAddPathRectangleI,void *,int,int,int,int);
+    LOAD(GdipGetPointCount,void *,int *);
+    LOAD(GdipResetPath,void *);
+    LOAD(GdipDrawLineI,void *,void *,int,int,int,int);
+    LOAD(GdipFillPath,void *,void *,void *);
+    LOAD(GdipBitmapGetPixel,void *,int,int,DWORD *);
+    LOAD(GdipDeletePath,void *);
+    LOAD(GdipDeleteBrush,void *);
+    LOAD(GdipDeletePen,void *);
+    LOAD(GdipDeleteGraphics,void *);
+    LOAD(GdipDisposeImage,void *);
+#undef LOAD
+    void *bitmap,*graphics,*brush,*pen,*path;
+    const POINT points[]={{2,2},{12,2},{12,12},{2,12}};
+    DWORD color;
+    int count;
+    if (GdipCreateBitmapFromScan0(16,20,0,0x26200a,NULL,&bitmap) ||
+        GdipGetImageGraphicsContext(bitmap,&graphics) ||
+        GdipCreatePen1(0xff102030,1,2,&pen) || GdipCreateSolidFill(0xff665544,&brush) ||
+        GdipCreatePath(0,&path) || GdipAddPathPolygonI(path,points,4) ||
+        GdipAddPathRectangleI(path,4,4,4,4) || GdipGetPointCount(path,&count) || count!=8 ||
+        GdipFillPath(graphics,brush,path) || GdipBitmapGetPixel(bitmap,3,3,&color) ||
+        color!=0xff665544 || GdipBitmapGetPixel(bitmap,5,5,&color) || color ||
+        GdipResetPath(path) || GdipGetPointCount(path,&count) || count) ExitProcess(173);
+    if (GdipDrawLineI(graphics,pen,1,16,12,16) ||
+        GdipBitmapGetPixel(bitmap,6,16,&color) || color!=0xff102030 ||
+        GdipBitmapGetPixel(bitmap,6,15,&color) || color ||
+        GdipDeletePath(path) || GdipDeleteBrush(brush) || GdipDeletePen(pen) ||
+        GdipDeleteGraphics(graphics) || GdipDisposeImage(bitmap)) ExitProcess(174);
+}
+
 void start(void)
 {
     HMODULE g=LoadLibraryW(L"gdiplus.dll"),o=LoadLibraryW(L"ole32.dll");
@@ -27,6 +67,7 @@ void start(void)
     BOOL (WINAPI *destroyIcon)(HICON)=(void *)GetProcAddress(LoadLibraryW(L"user32.dll"),"DestroyIcon");
     if (!create || !load || !file || !pixel || !dispose || !size || !format ||
         !iconFrom || !iconTo || !destroyIcon) ExitProcess(151);
+    check_paths(g);
     HICON icon;
     void *copy;
 
