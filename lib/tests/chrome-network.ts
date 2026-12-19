@@ -2,6 +2,7 @@
 // The default test peer lives entirely in memory.
 import type { ExecuteNetwork, TcpConnection } from "../browser/network";
 import { siteConnection, siteReaders } from "./chrome-tcp";
+import { streamResponse, type StreamFixture } from "./chrome-stream";
 import page from "./chrome-site.html?raw";
 import graphic from "./chrome-graphic.svg?raw";
 import icon from "./chrome-icon.svg?raw";
@@ -39,7 +40,7 @@ function serve(request: string, peer: Peer, upload?: Uint8Array) {
   return { path, header, body };
 }
 
-function connection(signal: AbortSignal, onRequest: (path: string) => void, peer: Peer): TcpConnection {
+function connection(signal: AbortSignal, onRequest: (path: string) => void, peer: Peer, stream?: StreamFixture): TcpConnection {
   // Keep the raw bytes of a POST intact even if its header, body and UTF-8
   // characters arrive in separate TCP writes. The local test serves one
   // small request per connection and never forwards any file.
@@ -80,7 +81,8 @@ function connection(signal: AbortSignal, onRequest: (path: string) => void, peer
           }
         }
         if (used<content+length) return;
-        const { path, header, body } = serve(request,peer,length ? input.subarray(content,content+length) : undefined);
+        const { path, header, body } = stream ? streamResponse(request,stream) :
+          serve(request,peer,length ? input.subarray(content,content+length) : undefined);
         if (path) onRequest(path);
         receiver.enqueue(header);
         // Exercise a pending receive after Chrome has consumed the headers.
@@ -95,10 +97,11 @@ function connection(signal: AbortSignal, onRequest: (path: string) => void, peer
 }
 
 export function testNetwork(onRequest: (path: string) => void, initial: string[] = [], app?: "install" | "offline",
-  youtubeMedia=false): ExecuteNetwork {
+  youtubeMedia=false, stream?: StreamFixture): ExecuteNetwork {
   const sites=initial.slice();
   const readers=siteReaders();
-  if (app && sites.length) throw Error("The offline test cannot connect to public sites");
+  if ((app || stream) && sites.length) throw Error("The offline test cannot connect to public sites");
+  if (app && stream) throw Error("Choose one test peer");
   const addresses = sites.map((_,index) => "192.0.2." + (16 + index));
   return {
     async getAdaptersInfo() {
@@ -124,7 +127,7 @@ export function testNetwork(onRequest: (path: string) => void, initial: string[]
         onRequest("DNS " + sites[index]);
         return [addresses[index]];
       }
-      if (host.toLowerCase() === "images.execute.test") return [images];
+      if (!stream && name === "images.execute.test") return [images];
       return host.toLowerCase() === "execute.test" ? [ip] : [];
     },
     async connectTcp(peer, signal) {
@@ -134,6 +137,10 @@ export function testNetwork(onRequest: (path: string) => void, initial: string[]
       if (app) {
         if (app==="install" && peer.ip==="127.0.0.1" && peer.port===8080)
           return connection(signal,onRequest,"memo");
+        throw Error("Connection refused");
+      }
+      if (stream) {
+        if (peer.ip===ip && peer.port===8080) return connection(signal,onRequest,"main",stream);
         throw Error("Connection refused");
       }
       const index = addresses.indexOf(peer.ip);

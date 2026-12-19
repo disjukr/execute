@@ -21,6 +21,7 @@ type Inputs = {
   offlineApp: boolean;
   youtubeMedia: boolean;
   shadertoy: boolean;
+  streamTracks?: number;
 };
 const display = document.querySelector("main")!;
 const status = document.querySelector("output")!;
@@ -64,12 +65,23 @@ async function loadInput(index:number, size:number, path:string) {
 async function prepare() {
   const response = await fetch("chrome-inputs");
   if (!response.ok) throw Error("Use dev/windows-chrome.mjs to provide a local Chrome installation.");
-  const { files, fonts, version, url, lang, sites, interactive, webgl, offlineApp, youtubeMedia, shadertoy }: Inputs = await response.json();
+  const { files, fonts, version, url, lang, sites, interactive, webgl, offlineApp, youtubeMedia, shadertoy, streamTracks }: Inputs = await response.json();
   if (webgl && (sites.length || url!=="file:///C:/Test/page.html"))
     throw Error("--webgl is only available for the offline WebGL test");
   if (shadertoy && (new URL(url).origin!=="https://www.shadertoy.com" || sites[0]!=="www.shadertoy.com" ||
       sites.slice(1).some(host=>host!=="challenges.cloudflare.com")))
     throw Error("Unexpected site in Shadertoy mode");
+  async function streamInput(name: string) {
+    const response = await fetch("chrome-stream/"+name,{signal:controller.signal});
+    if (!response.ok) throw Error("Missing stream fixture "+name);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  if (streamTracks!==undefined && ((streamTracks!==1 && streamTracks!==2) || sites.length ||
+      offlineApp || url!=="http://execute.test:8080/player")) throw Error("Invalid HTTP stream fixture");
+  const stream=streamTracks ? {
+    player:await streamInput("player"),
+    tracks:await Promise.all(Array.from({length:streamTracks},(_,i)=>streamInput(String(i)))),
+  } : undefined;
   Object.assign(probe,{webgl,shadertoy});
   const app = "C:\\Program Files\\Google\\Chrome\\Application\\";
   // Reserve a logical quota for the writable profile and downloads. The
@@ -187,7 +199,7 @@ async function prepare() {
     dataProtectionKey,
     network:testNetwork(path => {
       if (probe.requests.length < 256) probe.requests.push(path);
-    }, sites,offlineApp ? (probe.session===1 ? "install" : "offline") : undefined,youtubeMedia),
+    }, sites,offlineApp ? (probe.session===1 ? "install" : "offline") : undefined,youtubeMedia,stream),
     onShellEvent(event,send) {
       updateWindows(event,send);
       if (event.kind === "drained") drained();

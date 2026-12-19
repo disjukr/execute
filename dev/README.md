@@ -498,6 +498,16 @@ node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --stream -
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --webm-stream --out build/chrome-webm
 ```
 
+Add `--stream-http` to either command to request video as it plays. For
+example, `--webm-stream --stream-http` streams two independent tracks.
+The guest opens `http://execute.test:8080/player` on a private in-memory
+peer. It fetches explicit byte ranges for each append and verifies the
+206 responses. The next fetch waits while that track has more than
+eight seconds buffered. The peer has no connection to the Internet.
+Every track must request new data after the 60-second checkpoint.
+The `ranges` field in the final page checkpoint lists bytes, total
+requests and requests through the first minute for each track.
+
 FFmpeg generates a 96-second, 640 × 360, 24 fps color pattern and a low
 440 Hz tone in memory. With `--stream`, Windows Chrome appends fragmented
 MP4 to a Media Source buffer in 256 KiB chunks. With `--webm-stream`, it

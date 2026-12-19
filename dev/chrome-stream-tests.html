@@ -75,22 +75,40 @@
     output.value="재생 완료 · 조각 "+parts+"개 · 전체 프레임 "+total+"개 · 대기 "+waits+"회";
     document.title="Stream complete "+total+" frames "+dropped+" dropped "+waits+" waits "+parts+" parts";
   };
-  function appendTrack({mime,base64}) {
-    const bytes=Uint8Array.fromBase64(base64);
+  function appendTrack({mime,base64,url,length}) {
+    const bytes=base64 ? Uint8Array.fromBase64(base64) : undefined;
+    const total=bytes ? bytes.length : length;
     const buffer=media.addSourceBuffer(mime);
     // Split across container boundaries. The audio buffer has a lower
     // bit rate, so use smaller chunks for it to keep both tracks active.
     const size=mime.startsWith("audio/") ? 49152 : 262144;
     let offset=0,first=true;
-    function append() {
+    async function append() {
       if (failed) return;
       try {
-        if (offset===bytes.length) {
+        if (offset===total) {
           if (++finished===sources.length) media.endOfStream();
           return;
         }
-        const end=Math.min(offset+size,bytes.length);
-        buffer.appendBuffer(bytes.subarray(offset,end));
+        // In the HTTP test the player requests each range when the
+        // corresponding track is running low. Leave playback running
+        // through the second minute while the guest fetches new bytes.
+        if (url && buffer.buffered.length && buffer.buffered.end(buffer.buffered.length-1)>video.currentTime+8) {
+          setTimeout(append,250);
+          return;
+        }
+        const end=Math.min(offset+size,total);
+        let part;
+        if (url) {
+          const range=offset+"-"+(end-1);
+          const response=await fetch(url,{headers:{Range:"bytes="+range}});
+          if (response.status!==206 || response.headers.get("Content-Range")!=="bytes "+range+"/"+total)
+            throw Error("Unexpected HTTP range "+url+" "+range);
+          part=await response.arrayBuffer();
+          if (part.byteLength!==end-offset) throw Error("Truncated HTTP response");
+          if (failed) return;
+        } else part=bytes.subarray(offset,end);
+        buffer.appendBuffer(part);
         parts++;
         offset=end;
       } catch (e) { fail(e.message); }

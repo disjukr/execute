@@ -12,7 +12,7 @@ import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,playbackButton,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
 import {resultHeadings,videoSearch} from "./chrome-search.mjs";
-import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamTiming} from "./chrome-stream.mjs";
+import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamRanges,streamTiming} from "./chrome-stream.mjs";
 
 const {values} = parseArgs({options:{
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
@@ -21,7 +21,7 @@ const {values} = parseArgs({options:{
   midi:{type:"boolean"}, webgl:{type:"boolean"}, shader:{type:"boolean"}, windows:{type:"boolean"}, "allow-host":{type:"string",multiple:true},
   "offline-app":{type:"boolean"}, "youtube-media":{type:"boolean"}, shadertoy:{type:"boolean"},
   duckduckgo:{type:"boolean"}, youtube:{type:"boolean"}, "youtube-long":{type:"boolean"},
-  "youtube-search":{type:"boolean"}, stream:{type:"boolean"}, "webm-stream":{type:"boolean"},
+  "youtube-search":{type:"boolean"}, stream:{type:"boolean"}, "webm-stream":{type:"boolean"}, "stream-http":{type:"boolean"},
   ...Object.fromEntries(["chrome", "runtime", "out", "timeout", "fonts-dir", "html", "pdf", "url", "site", "expect-title", "lang"]
     .map(name => [name, {type:"string"}])),
 }});
@@ -42,6 +42,7 @@ if (values.help) {
     "  --save-page                                             Save HTML and MHTML, then reopen the archive\n" +
     "  --audio                                                 Run the local Web Audio output test\n" +
     "  --webm-stream                                           Play separate VP9 and Opus streams offline (needs FFmpeg)\n" +
+    "  --stream-http                                           Fetch the selected stream in ranges through the guest HTTP stack\n" +
     "  --stream                                                Play 96 seconds of fragmented MP4 offline (needs FFmpeg)\n" +
     "  --midi                                                  Play three notes on the virtual MIDI synthesizer\n" +
     "  --webgl                                                 Test WebGL 1 and 2 with the bundled local page\n" +
@@ -91,6 +92,8 @@ if (shadertoy) {
     throw Error("--shadertoy only supports www.shadertoy.com and its verification service");
 }
 const streamTest=values.stream || values["webm-stream"];
+const streamHttp=values["stream-http"];
+if (streamHttp && !streamTest) throw Error("--stream-http requires --stream or --webm-stream");
 const fixtures=["audio","stream","webm-stream","midi","webgl","shader","offline-app"].filter(name=>values[name]);
 if (fixtures.length) {
   if (fixtures.length>1) throw Error("Choose one of --audio, --stream, --webm-stream, --midi, --webgl, --shader or --offline-app");
@@ -147,7 +150,7 @@ for (let pos = input.indexOf(signature); pos >= 0 && pos+16 <= input.length;
 if (!version) throw Error("No matching version directory with chrome.dll next to " + exe);
 const guestApp = "C:\\Program Files\\Google\\Chrome\\Application\\";
 const home = "http://execute.test:8080/";
-const url = values.html ? "file:///C:/Test/page.html" :
+const url = streamHttp ? "http://execute.test:8080/player" : values.html ? "file:///C:/Test/page.html" :
   values.pdf ? "file:///C:/Test/document.pdf" : values.site ?? values.url ?? home;
 if (!/^(?:https?:\/\/|file:\/\/\/|chrome:\/\/|about:blank)/i.test(url)) throw Error("Expected a guest URL");
 // Windows Chrome can discard chrome:// command-line URLs and start on a
@@ -184,6 +187,7 @@ if (values["fonts-dir"]) {
     include(source, "C:\\Windows\\Fonts\\" + file);
   }
 }
+const trackSizes=[];
 if (streamTest) {
   // Keep the synthetic color pattern and test tone in memory. The WebM
   // test drives two independent SourceBuffers on the same media timeline.
@@ -194,7 +198,11 @@ if (streamTest) {
   function generate(mime,format,args) {
     const data=execFileSync("ffmpeg",["-nostdin","-v","error",...args,"-t","96","-f",format,"pipe:1"],
       {windowsHide:true,maxBuffer:16*1024*1024});
-    return {mime,base64:data.toString("base64")};
+    if (!streamHttp) return {mime,base64:data.toString("base64")};
+    const id=trackSizes.length;
+    trackSizes.push(data.length);
+    routes.set("tests/chrome-stream/"+id,data);
+    return {mime,url:"/track/"+id,length:data.length};
   }
   const sources=values["webm-stream"] ? [
     generate('video/webm; codecs="vp9"',"webm",[...videoInput,"-c:v","libvpx-vp9",...picture,
@@ -208,8 +216,11 @@ if (streamTest) {
       "-movflags","+frag_keyframe+empty_moov+default_base_moof","-c:a","aac",...sound]),
   ];
   const html=Buffer.from(readFileSync(values.html,"utf8").replace("STREAM_SOURCES",JSON.stringify(sources)));
-  routes.set("tests/chrome-inputs/"+files.length,html);
-  files.push({path:"C:\\Test\\page.html",size:html.length});
+  if (streamHttp) routes.set("tests/chrome-stream/player",html);
+  else {
+    routes.set("tests/chrome-inputs/"+files.length,html);
+    files.push({path:"C:\\Test\\page.html",size:html.length});
+  }
 } else if (values.html) include(resolve(values.html),"C:\\Test\\page.html");
 if (values.pdf) include(resolve(values.pdf),"C:\\Test\\document.pdf");
 routes.set(page,join(runtime,page));
@@ -226,6 +237,7 @@ if (youtubeMedia && !site) throw Error("--youtube-media requires --site https://
 const transport = site && siteTransport(sites,undefined,{youtubeMedia});
 if (lang==="ko" && !fonts["malgun.ttf"]) throw Error("Use --fonts-dir with malgun.ttf for --lang ko");
 const manifest = Buffer.from(JSON.stringify({version,files,fonts,url:internal ? home : url,lang,interactive,
+  streamTracks:streamHttp ? trackSizes.length : undefined,
   sites:sites.map(s => s.hostname),webgl:!!(values.webgl || values.shader),offlineApp,youtubeMedia,shadertoy}));
 const prefix = "/" + randomUUID() + "/";
 const server = createServer((req,res) => {
@@ -1016,6 +1028,11 @@ async function drive(cdp,entry) {
         const presentation=streamPresentation(data.result.value);
         checkpoints.at(-1).presentation=presentation;
         console.log("  Guest window",JSON.stringify(presentation));
+      }
+      if (streamHttp) {
+        const ranges=streamRanges(trackSizes,state.requests,checkpoints.find(cp=>cp.name==="01-stream-60").requests);
+        checkpoints.at(-1).ranges=ranges;
+        console.log("  HTTP ranges",JSON.stringify(ranges));
       }
       if (streamTest && (state.pcm?.rate!==48000 || state.pcm.nonzero<90*48000))
         throw Error("Expected at least 90 seconds of sound from the guest video");

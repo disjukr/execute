@@ -58,6 +58,27 @@ export function streamTiming(frame,pcm,seconds) {
     return {frame,pictureSeconds,audioSeconds};
 }
 
+// Verify independent, ordered, non-overlapping ranges at the virtual
+// peer. The same tracks must still need new bytes after one minute.
+export function streamRanges(sizes,requests,minute) {
+  if (!requests.includes("/player") || !minute.includes("/player") ||
+      minute.some((value,i)=>value!==requests[i])) throw Error("Missing HTTP playback history");
+  return sizes.map((bytes,id)=>{
+    const audio=id===1,chunk=audio ? 49152 : 262144;
+    const path="/track/"+id+" bytes ";
+    const entries=list=>list.filter(s=>s.startsWith(path));
+    const parts=entries(requests),firstMinute=entries(minute).length;
+    if (!firstMinute || firstMinute>=parts.length || parts.length!==Math.ceil(bytes/chunk))
+      throw Error("Expected ranges spanning more than a minute on track "+id);
+    for (let i=0;i<parts.length;i++) {
+      const first=i*chunk,last=Math.min(bytes,first+chunk)-1;
+      if (parts[i]!==path+first+"-"+last+"/"+bytes)
+        throw Error("Missing HTTP range on track "+id+" at "+first);
+    }
+    return {id,bytes,parts:parts.length,firstMinute};
+  });
+}
+
 // Runs only in the muted host for the generated fixture. Observe full
 // repaints of the focused guest window. Multiple updates before the next
 // animation frame count once. This does not measure monitor scan-out.
