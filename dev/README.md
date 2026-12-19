@@ -313,6 +313,10 @@ The loopback server handles up to 16 active TCP connections. It shares
 one HTTP read across sockets waiting for data, reads up to 64 KiB at a
 time and leaves idle sockets out of the host browser's HTTP connection
 pool. The guest still performs the TLS handshake and validates certificates.
+The per-host transfer counts distinguish connection capacity refusals,
+60-second idle timeouts and TCP errors. The two YouTube playback checks
+save a copy of the media host counters at each checkpoint and include
+current values in the minute-by-minute progress messages.
 
 For a watch URL under `https://www.youtube.com/`, `--youtube-media` lets the
 guest resolve up to 24 video edge names of the form

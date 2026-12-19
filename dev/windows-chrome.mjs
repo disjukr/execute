@@ -625,7 +625,8 @@ async function drive(cdp,entry) {
           const audio=pcm?.rate ? (pcm.nonzero/pcm.rate).toFixed(2)+" s" : undefined;
           const received=transport.stats.reduce((sum,t)=>sum+t.received,0);
           console.log("Waiting for "+name+" at "+(Date.now()-start)+" ms",
-            JSON.stringify({received,edges,thumb,play,progress,audio,resultHeadings:state.resultHeadings}));
+            JSON.stringify({received,edges,thumb,play,progress,audio,resultHeadings:state.resultHeadings,
+              media:video ? transport.mediaSnapshot() : undefined}));
           await capture(name+"-waiting");
           reportAfter=Date.now()+60000;
         }
@@ -668,7 +669,8 @@ async function drive(cdp,entry) {
       const {printSize,pageSize,archiveSize,illustration}=state;
       checkpoints.push({name,ms,title,rect,popups,thumb,session,processes,reusedPids,active,exit,requests,edges:state.edges,
         printSize,pageSize,archiveSize,illustration,pcm,midi:state.midi,webglPixels:state.webglPixels,downloadSize,found,
-        windows:state.windows,switcher:state.switcher,focused:state.focused,resultHeadings:state.resultHeadings});
+        windows:state.windows,switcher:state.switcher,focused:state.focused,resultHeadings:state.resultHeadings,
+        media:video ? transport.mediaSnapshot() : undefined});
       console.log(name + " at " + ms + " ms");
       return;
     }
@@ -874,7 +876,7 @@ async function drive(cdp,entry) {
             // Late pictures can never turn a missed interval into a pass.
             const name="02-missed-"+seconds;
             missedPictures.push({name,from:seconds,until:next,ms:Date.now()-start,pcm:state.pcm,
-              progress:state.progress,message:error.message});
+              progress:state.progress,media:transport.mediaSnapshot(),message:error.message});
             console.warn(error.message);
             await capture(name);
           }

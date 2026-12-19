@@ -109,7 +109,7 @@ export function siteTransport(initial, dial = createConnection, {youtubeMedia=fa
     throw Error("--youtube-media requires --site https://www.youtube.com/...");
   const sites = initial.slice();
   const sockets = new Map();
-  const counters = ({hostname}) => ({hostname,connections:0,received:0,sent:0,refused:0});
+  const counters = ({hostname}) => ({hostname,connections:0,received:0,sent:0,refused:0,idleTimeouts:0,errors:0});
   const stats = sites.map(counters);
   const edges = new Map();
   function mediaIndex(name) {
@@ -148,8 +148,11 @@ export function siteTransport(initial, dial = createConnection, {youtubeMedia=fa
       const id = randomUUID();
       const tcp = dial({host:site.address, port:443, family:4, allowHalfOpen:true});
       sockets.set(id,{tcp,site,counts});
-      tcp.setTimeout(60000, () => tcp.destroy());
-      tcp.on("error", () => tcp.destroy());
+      tcp.setTimeout(60000, () => {
+        if (!tcp.destroyed) counts.idleTimeouts++;
+        tcp.destroy();
+      });
+      tcp.on("error", () => { counts.errors++; tcp.destroy(); });
       tcp.once("close", () => {
         sockets.delete(id);
         if (!res.headersSent) fail(502);
@@ -183,5 +186,9 @@ export function siteTransport(initial, dial = createConnection, {youtubeMedia=fa
       else tcp.write(Buffer.concat(chunks),sent);
     });
   }
-  return {handle,stats,close() { for (const {tcp} of sockets.values()) tcp.destroy(); }};
+  // A checkpoint must not change as subsequent media chunks arrive.
+  function mediaSnapshot() {
+    return stats.filter(s=>videoEdge.test(s.hostname)).map(s=>({...s}));
+  }
+  return {handle,stats,mediaSnapshot,close() { for (const {tcp} of sockets.values()) tcp.destroy(); }};
 }

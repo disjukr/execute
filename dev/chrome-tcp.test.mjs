@@ -71,7 +71,10 @@ function fixture(options) {
       read(){},
       write(chunk,_,callback){ sent.push(chunk); callback(); },
     });
-    socket.setTimeout=() => {};
+    socket.setTimeout=(ms,callback) => {
+      assert.equal(ms,60000);
+      socket.once("timeout",callback);
+    };
     attempts.push({options,socket,sent});
     return socket;
   },options);
@@ -162,6 +165,32 @@ test("TCP connections stay bound to the selected port and site through writes an
   assert.equal(request("DELETE",path).code,404);
   assert.equal(transport.stats[1].received,bytes.length);
   assert.equal(transport.stats[1].sent,bytes.length);
+});
+
+test("media checkpoints separate idle closures, transport errors and client shutdown",async ()=>{
+  const host="rr3---sn-example.googlevideo.com";
+  const {attempts,request,transport}=fixture({youtubeMedia:true,resolve:async()=>({address:"93.184.216.37"})});
+  const reply=request("POST","media/"+host);
+  const [index]=await once(reply,"data");
+  assert.equal(index.toString(),"2");
+  const before=transport.mediaSnapshot();
+  for (const event of ["timeout","error",null]) {
+    const req=request("POST","2/");
+    const {socket}=attempts.at(-1);
+    socket.emit("connect");
+    if (event) socket.emit(event);
+    else request("DELETE","2/"+req.headers["X-Connection"]);
+    assert.ok(socket.destroyed);
+  }
+  assert.deepEqual(before.map(s=>s.hostname),[host]);
+  assert.equal(before[0].connections,0);
+  assert.equal(before[0].idleTimeouts,0);
+  const [after]=transport.mediaSnapshot();
+  assert.equal(after.connections,3);
+  assert.equal(after.idleTimeouts,1);
+  assert.equal(after.errors,1);
+  assert.equal(transport.stats[0].errors,0);
+  transport.close();
 });
 
 test("capacity is shared and failed or cancelled requests release sockets",async () => {
