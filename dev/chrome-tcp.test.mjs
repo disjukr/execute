@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {once} from "node:events";
+import {Duplex, PassThrough, Readable} from "node:stream";
+import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
+
+test("site mode is opt-in and resolves each allowed hostname once",async () => {
+  const lookedUp=[];
+  async function resolve(name,options) {
+    assert.deepEqual(options,{family:4});
+    lookedUp.push(name);
+    return {address:"93.184.216.34"};
+  }
+  assert.deepEqual(await resolveSites(undefined,[],resolve),[]);
+  await assert.rejects(resolveSites(undefined,["www.example.org"],resolve));
+  for (const bad of ["http://example.org","https://example.org:8443","https://a:b@example.org/",
+    "https://localhost","https://foo.internal","https://foo.local","https://127.0.0.1",
+    "https://[::1]","https://0x7f000001","https://a..org","https://example.test/"])
+    await assert.rejects(resolveSites(bad,[],resolve),/public hostname/);
+  for (const bad of ["*.example.org","assets.example.org:443","user@assets.example.org","assets.example.org/"])
+    await assert.rejects(resolveSites("https://example.org",[bad],resolve),/DNS names/);
+  const sites=await resolveSites("https://example.org:443/a",["example.org","IMGS.example.org"],resolve);
+  assert.deepEqual(lookedUp,["example.org","imgs.example.org"]);
+  assert.deepEqual(sites.map(s => s.hostname),lookedUp);
+});
+
+test("reject private and special-use DNS answers",async () => {
+  for (const address of ["127.0.0.2","0.0.0.0","10.0.1.2","100.64.0.1","192.168.1.5","169.254.169.254",
+    "172.31.255.255","203.0.113.7","192.0.2.16","198.19.0.1","224.0.0.1","255.255.255.255","::1","x"])
+    await assert.rejects(resolveSites("https://example.org",[],() => ({address})),/non-public/);
+});
+
+function fixture() {
+  const attempts=[];
+  const sites=[{hostname:"example.org",address:"93.184.216.34"},{hostname:"cdn.example.org",address:"93.184.216.35"}];
+  const transport=siteTransport(sites,options => {
+    const sent=[];
+    const socket=new Duplex({
+      read(){},
+      write(chunk,_,callback){ sent.push(chunk); callback(); },
+    });
+    socket.setTimeout=() => {};
+    attempts.push({options,socket,sent});
+    return socket;
+  });
+  function request(method,path,body) {
+    const req=Readable.from(body ? [body] : []);
+    req.method=method;
+    req.headers={"content-length":String(body?.length || 0)};
+    const res=new PassThrough();
+    res.writeHead=function(code,headers) {
+      Object.assign(res,{code,headers,headersSent:true});
+      return res;
+    };
+    res.flushHeaders=() => {};
+    transport.handle(req,res,"tests/peer/"+path);
+    return res;
+  }
+  return {transport,attempts,request};
+}
+
+test("TCP connections stay bound to the selected port and site through writes and shutdown",async () => {
+  const {attempts,request,transport}=fixture();
+  for (const name of ["","0/other","0/1/","9/","www.example.org/","1/?x","1/.."])
+    assert.equal(request("POST",name).code,404);
+  assert.equal(attempts.length,0);
+  const reply=request("POST","1/");
+  const {options,socket,sent}=attempts[0];
+  assert.deepEqual(options,{host:"93.184.216.35",port:443,family:4,allowHalfOpen:true});
+  socket.emit("connect");
+  assert.equal(reply.code,200);
+  const token=reply.headers["X-Connection"];
+  const path="1/"+token;
+  assert.equal(request("POST","0/"+token,Buffer.from("test")).code,404);
+  assert.equal(request("GET",path).code,405);
+  assert.equal(request("POST",path,Buffer.alloc(65537)).code,413);
+  const bytes=Buffer.from([0,255,0,7]);
+  const write=request("POST",path,bytes);
+  await once(write,"finish");
+  assert.equal(write.code,204);
+  assert.deepEqual(Buffer.concat(sent),bytes);
+  const data=once(reply,"data");
+  socket.push(bytes);
+  assert.deepEqual((await data)[0],bytes);
+  const fin=request("POST",path);
+  await once(fin,"finish");
+  assert.equal(socket.writableEnded,true);
+  assert.equal(request("POST",path,bytes).code,405);
+  assert.equal(request("DELETE",path).code,204);
+  assert.equal(socket.destroyed,true);
+  assert.equal(request("DELETE",path).code,404);
+  assert.equal(transport.stats[1].received,bytes.length);
+  assert.equal(transport.stats[1].sent,bytes.length);
+});
+
+test("capacity is shared and failed/cancelled reads release sockets",async () => {
+  const {attempts,request,transport}=fixture();
+  const replies=Array.from({length:4},() => request("POST","0/"));
+  assert.equal(request("POST","1/").code,503);
+  assert.equal(attempts.length,4);
+  const {socket}=attempts[0];
+  const closed=once(socket,"close");
+  socket.destroy();
+  await closed;
+  assert.equal(replies[0].code,502);
+  const stream=request("POST","1/");
+  assert.equal(attempts.length,5);
+  const last=attempts[4].socket;
+  last.emit("connect");
+  const aborted=once(last,"close");
+  stream.destroy();
+  await aborted;
+  transport.close();
+  assert.ok(attempts.every(a => a.socket.destroyed));
+});

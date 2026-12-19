@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Optional TCP transport for user-selected HTTPS hosts. Windows Chrome
+// performs the TLS handshake, certificate verification and HTTP parsing.
+import {randomUUID} from "node:crypto";
+import {lookup} from "node:dns/promises";
+import {BlockList, createConnection, isIP} from "node:net";
+
+// Restrict the demo to public IPv4. Also exclude the IANA special-use
+// assignments, including the documentation ranges used by the virtual LAN.
+const excluded = new BlockList();
+for (const subnet of [
+  "0.0.0.0/8","10.0.0.0/8","100.64.0.0/10","127.0.0.0/8","169.254.0.0/16","172.16.0.0/12",
+  "192.0.0.0/24","192.0.2.0/24","192.31.196.0/24","192.52.193.0/24","192.88.99.0/24",
+  "192.168.0.0/16","192.175.48.0/24","198.18.0.0/15","198.51.100.0/24","203.0.113.0/24",
+  "224.0.0.0/4","240.0.0.0/4",
+]) {
+  const [address, bits] = subnet.split("/");
+  excluded.addSubnet(address, Number(bits));
+}
+
+export async function resolveSite(url, resolve = lookup) {
+  const {protocol,hostname,port,username,password} = new URL(url);
+  if (protocol !== "https:" || port || username || password || !hostname.includes(".") ||
+      hostname.length > 253 || hostname.split(".").some(s => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s)) ||
+      isIP(hostname) ||
+      /(?:^|\.)(?:localhost|local|internal|test|invalid)$/.test(hostname))
+    throw Error("--site expects an HTTPS URL with a public hostname on port 443");
+  const {address} = await resolve(hostname,{family:4});
+  if (isIP(address)!==4 || excluded.check(address)) throw Error("Site resolved to a non-public address");
+  return {hostname,address};
+}
+
+export async function resolveSites(url, extra=[], resolve=lookup) {
+  if (extra.length && !url) throw Error("--allow-host requires --site");
+  if (!url) return [];
+  if (extra.length > 8 || extra.some(name => !/^[a-z0-9.-]+$/i.test(name)))
+    throw Error("Specify at most eight additional DNS names with --allow-host");
+  const urls = [url, ...extra.map(name => "https://" + name.toLowerCase())];
+  const sites = [];
+  for (const candidate of urls) {
+    if (!sites.some(site => site.hostname === new URL(candidate).hostname))
+      sites.push(await resolveSite(candidate,resolve));
+  }
+  return sites;
+}
+
+// Opening a stream returns its read side and a per-connection handle. The
+// write side uses one bounded request at a time. Neither the host name nor
+// the destination address/port is taken from a browser request.
+export function siteTransport(sites, dial = createConnection) {
+  const sockets = new Map();
+  const stats = sites.map(({hostname}) => ({hostname,connections:0,received:0,sent:0,refused:0}));
+  function handle(req,res,path) {
+    const fail = code => res.writeHead(code).end();
+    const match = /^tests\/peer\/(\d)\/([a-f0-9-]*)$/.exec(path);
+    const site = match && sites[Number(match[1])];
+    if (!site) return fail(404);
+    const token = match[2];
+    if (req.method === "POST" && !token) {
+      // Leave room for writes in the host browser's HTTP/1.1 connection pool.
+      const counts = stats[Number(match[1])];
+      if (sockets.size >= 4) { counts.refused++; return fail(503); }
+      const id = randomUUID();
+      const tcp = dial({host:site.address, port:443, family:4, allowHalfOpen:true});
+      sockets.set(id,{tcp,site});
+      tcp.setTimeout(60000, () => tcp.destroy());
+      tcp.on("error", () => tcp.destroy());
+      tcp.once("close", () => {
+        sockets.delete(id);
+        if (!res.headersSent) fail(502);
+        else if (!res.writableEnded) res.destroy();
+      });
+      res.on("close", () => { if (!res.writableEnded) tcp.destroy(); });
+      tcp.once("connect", () => {
+        counts.connections++;
+        res.writeHead(200,{"X-Connection":id,"Content-Type":"application/octet-stream",
+          "Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"});
+        res.flushHeaders();
+        tcp.on("data",chunk => { counts.received+=chunk.length; });
+        tcp.pipe(res);
+      });
+      return;
+    }
+    const entry = sockets.get(token);
+    if (!entry || entry.site !== site || entry.tcp.destroyed) return fail(404);
+    const {tcp} = entry;
+    if (req.method === "DELETE") {
+      tcp.destroy();
+      return res.writeHead(204).end();
+    }
+    if (req.method !== "POST" || tcp.writableEnded) return fail(405);
+    const n = Number(req.headers["content-length"]);
+    if (!Number.isInteger(n) || n < 0 || n > 65536) return fail(413);
+    const chunks = [];
+    req.on("error", () => tcp.destroy());
+    req.on("data",chunk => chunks.push(chunk));
+    req.on("end", () => {
+      const sent = error => {
+        if (!error) stats[Number(match[1])].sent+=n;
+        res.writeHead(error ? 502 : 204).end();
+      };
+      if (!n) tcp.end(sent);
+      else tcp.write(Buffer.concat(chunks),sent);
+    });
+  }
+  return {handle,stats,close() { for (const {tcp} of sockets.values()) tcp.destroy(); }};
+}
