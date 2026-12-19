@@ -949,7 +949,8 @@
     ["FindNextVolumeW","kernelbase.FindNextVolumeW"],
     ["FindVolumeClose","kernelbase.FindVolumeClose"],
     ["FindFirstVolumeA","kernelbase.FindFirstVolumeA"],
-    ["FindNextVolumeA","kernelbase.FindNextVolumeA"]
+    ["FindNextVolumeA","kernelbase.FindNextVolumeA"],
+    ["GetFinalPathNameByHandleA","kernelbase.GetFinalPathNameByHandleA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

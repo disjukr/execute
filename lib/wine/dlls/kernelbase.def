@@ -1044,3 +1044,4 @@ FindNextVolumeW @1110
 FindVolumeClose @1111
 FindFirstVolumeA @1112
 FindNextVolumeA @1113
+GetFinalPathNameByHandleA @1114

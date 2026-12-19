@@ -761,6 +761,9 @@ S(GetTempPathA) { return GetTempPathA(a[0],P(1)); }
 S(GetLogicalDrives) { return GetLogicalDrives(); }
 S(GetVolumeNameForVolumeMountPointW) { return GetVolumeNameForVolumeMountPointW(P(0),P(1),a[2]); }
 S(GetVolumePathNamesForVolumeNameW) { return GetVolumePathNamesForVolumeNameW(P(0),P(1),a[2],P(3)); }
+S(GetVolumePathNameW) { return GetVolumePathNameW(P(0),P(1),a[2]); }
+S(GetFinalPathNameByHandleA) { return GetFinalPathNameByHandleA(H(0),P(1),a[2],a[3]); }
+S(GetFinalPathNameByHandleW) { return GetFinalPathNameByHandleW(H(0),P(1),a[2],a[3]); }
 S(FindFirstVolumeW) { return HandleToLong(FindFirstVolumeW(P(0),a[1])); }
 S(FindNextVolumeW) { return FindNextVolumeW(H(0),P(1),a[2]); }
 S(FindFirstVolumeA) { return HandleToLong(FindFirstVolumeA(P(0),a[1])); }

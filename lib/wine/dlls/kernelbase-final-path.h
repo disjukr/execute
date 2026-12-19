@@ -1,5 +1,7 @@
 /* Wine's DOS and volume-relative final path queries use the name of the
  * open file object. The browser owns the corresponding guest handle. */
+static DWORD volume_final_path(HANDLE,WCHAR *,DWORD,DWORD);
+
 DWORD WINAPI GetFinalPathNameByHandleW(HANDLE file,WCHAR *path,DWORD capacity,DWORD flags)
 {
     const DWORD volume=flags & ~FILE_NAME_OPENED;
@@ -8,14 +10,12 @@ DWORD WINAPI GetFinalPathNameByHandleW(HANDLE file,WCHAR *path,DWORD capacity,DW
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    if (volume==VOLUME_NAME_GUID || volume==VOLUME_NAME_NT) {
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return 0;
-    }
     if (!file || (ULONG_PTR)file>MAXDWORD) {
         SetLastError(ERROR_INVALID_HANDLE);
         return 0;
     }
+    if (volume==VOLUME_NAME_GUID || volume==VOLUME_NAME_NT)
+        return volume_final_path(file,path,capacity,flags);
     struct { WCHAR *path; DWORD capacity,flags,length; } query={path,capacity,flags,0};
     DWORD error=GuiRequest(NULL,GUI_FILE_FINAL_PATH,(ULONG_PTR)file,(unsigned *)&query);
     if (error) {
@@ -27,6 +27,48 @@ DWORD WINAPI GetFinalPathNameByHandleW(HANDLE file,WCHAR *path,DWORD capacity,DW
         return query.length;
     }
     return query.length ? query.length-1 : 0;
+}
+
+/* As in Wine kernelbase/file.c, replace just the DOS volume prefix.
+ * Use the guest mount and device queries so a handle opened on another
+ * drive cannot accidentally use the current drive's volume number. */
+static DWORD volume_final_path(HANDLE file,WCHAR *path,DWORD capacity,DWORD flags)
+{
+    WCHAR local[MAX_PATH],*dos=local,prefix[64],root[4];
+    DWORD count=GetFinalPathNameByHandleW(file,local,ARRAY_SIZE(local),flags&FILE_NAME_OPENED);
+    if (!count) return 0;
+    if (count>=ARRAY_SIZE(local)) {
+        DWORD size=count;
+        dos=HeapAlloc(GetProcessHeap(),0,size*sizeof(*dos));
+        if (!dos) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
+        count=GetFinalPathNameByHandleW(file,dos,size,flags&FILE_NAME_OPENED);
+        if (!count || count>=size) {
+            HeapFree(GetProcessHeap(),0,dos);
+            if (count) SetLastError(ERROR_INSUFFICIENT_BUFFER);
+            return 0;
+        }
+    }
+
+    DWORD result=0;
+    if (count<7 || !full_path_is_drive(dos[4]) || dos[5]!=':' || dos[6]!='\\') {
+        SetLastError(ERROR_PATH_NOT_FOUND);
+        goto done;
+    }
+    root[0]=dos[4]; root[1]=':'; root[2]=0;
+    if (flags&VOLUME_NAME_GUID) {
+        root[2]='\\'; root[3]=0;
+        if (!GetVolumeNameForVolumeMountPointW(root,prefix,ARRAY_SIZE(prefix))) goto done;
+    } else if (!QueryDosDeviceW(root,prefix,ARRAY_SIZE(prefix))) goto done;
+    DWORD length=wide_length(prefix);
+    if (flags&VOLUME_NAME_GUID) --length; /* retain the slash in the file path */
+    result=length+count-6;
+    if (capacity>result) {
+        memcpy(path,prefix,length*sizeof(*path));
+        memcpy(path+length,dos+6,(count-6+1)*sizeof(*path));
+    } else ++result;
+done:
+    if (dos!=local) HeapFree(GetProcessHeap(),0,dos);
+    return result;
 }
 
 static BOOL drive_separator(WCHAR value)

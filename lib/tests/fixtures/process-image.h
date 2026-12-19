@@ -15,6 +15,47 @@ static void check_ansi_image_name(HANDLE process,DWORD flags,const WCHAR *path)
     for (int i=0;i<bytes;i++) if (output[i]!=expected[i]) ExitProcess(685);
 }
 
+static void check_image_handle_path(HANDLE file,DWORD flags,const WCHAR *expected)
+{
+    static WCHAR wide[512];
+    static char ansi[2048],bytes[2048];
+    DWORD n=0;
+    while (expected[n]) n++;
+    wide[0]='!'; wide[n+1]='?';
+    if (GetFinalPathNameByHandleW(file,NULL,0,flags)!=n+1 ||
+        GetFinalPathNameByHandleW(file,wide,n,flags)!=n+1 || wide[0]!='!' ||
+        GetFinalPathNameByHandleW(file,wide,n+1,flags)!=n || wide[n+1]!='?') ExitProcess(720+flags);
+    for (DWORD i=0;i<=n;i++) if (wide[i]!=expected[i]) ExitProcess(730+flags);
+    DWORD count=WideCharToMultiByte(CP_ACP,0,expected,-1,bytes,sizeof(bytes),NULL,NULL);
+    if (!count || count>=sizeof(ansi)) ExitProcess(740);
+    ansi[0]='!'; ansi[count]='?';
+    if (GetFinalPathNameByHandleA(file,NULL,0,flags)!=count ||
+        GetFinalPathNameByHandleA(file,ansi,count-1,flags)!=count || ansi[0]!='!' ||
+        GetFinalPathNameByHandleA(file,ansi,count,flags)!=count-1 || ansi[count]!='?') ExitProcess(741+flags);
+    for (DWORD i=0;i<count;i++) if (ansi[i]!=bytes[i]) ExitProcess(752+flags);
+}
+
+static void check_image_handle(const WCHAR *dos,const WCHAR *native)
+{
+    WCHAR root[4];
+    static WCHAR guid[512],extended[512]=L"\\\\?\\";
+    HANDLE file=CreateFileW(dos,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                            NULL,OPEN_EXISTING,0,NULL);
+    if (file==INVALID_HANDLE_VALUE || !GetVolumePathNameW(dos,root,4) ||
+        !GetVolumeNameForVolumeMountPointW(root,guid,50)) ExitProcess(764);
+    for (DWORD i=0;;i++) if (!(extended[4+i]=dos[i])) break;
+    for (DWORD i=0;;i++) if (!(guid[49+i]=dos[3+i])) break;
+    check_image_handle_path(file,VOLUME_NAME_DOS,extended);
+    check_image_handle_path(file,VOLUME_NAME_GUID,guid);
+    check_image_handle_path(file,VOLUME_NAME_NT,native);
+    check_image_handle_path(file,VOLUME_NAME_NONE,dos+2);
+    check_image_handle_path(file,VOLUME_NAME_GUID|FILE_NAME_OPENED,guid);
+    if (GetFinalPathNameByHandleW(file,NULL,0,VOLUME_NAME_NT|VOLUME_NAME_GUID) ||
+        GetLastError()!=ERROR_INVALID_PARAMETER || !CloseHandle(file) ||
+        GetFinalPathNameByHandleW(file,NULL,0,VOLUME_NAME_NT) ||
+        GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(765);
+}
+
 /* Windows returns a counted, terminated string immediately after the
  * ABI-sized UNICODE_STRING, including for a WoW64 caller. */
 static void check_process_names(void)
@@ -49,6 +90,7 @@ static void check_process_names(void)
         if (native[prefix+i-2]!=dos[i]) ExitProcess(194);
     check_ansi_image_name(self,0,dos);
     check_ansi_image_name(self,PROCESS_NAME_NATIVE,native);
+    check_image_handle(dos,native);
 
     const ULONG classes[]={27,43,60};
     const WCHAR *expected[]={native,dos,GetCommandLineW()};
