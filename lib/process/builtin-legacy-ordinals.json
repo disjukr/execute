@@ -951,7 +951,8 @@
     ["FindFirstVolumeA","kernelbase.FindFirstVolumeA"],
     ["FindNextVolumeA","kernelbase.FindNextVolumeA"],
     ["GetFinalPathNameByHandleA","kernelbase.GetFinalPathNameByHandleA"],
-    ["GetConsoleDisplayMode","kernelbase.GetConsoleDisplayMode"]
+    ["GetConsoleDisplayMode","kernelbase.GetConsoleDisplayMode"],
+    ["GetPackagesByPackageFamily","kernelbase.GetPackagesByPackageFamily"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

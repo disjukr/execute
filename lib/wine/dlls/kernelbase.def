@@ -1046,3 +1046,4 @@ FindFirstVolumeA @1112
 FindNextVolumeA @1113
 GetFinalPathNameByHandleA @1114
 GetConsoleDisplayMode @1115
+GetPackagesByPackageFamily @1116

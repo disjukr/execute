@@ -114,6 +114,29 @@ void start(void)
         ExitProcess(15);
     LONG status=id(&length,NULL);
     check_package_claims(status!=APPMODEL_ERROR_NO_PACKAGE,head);
+    LONG (WINAPI *by_family)(PCWSTR,UINT32 *,PWSTR *,UINT32 *,PWSTR)=
+        (void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"GetPackagesByPackageFamily");
+    static const WCHAR family[]=L"fixture.package_123456789abcd";
+    static const WCHAR resource_name[]=L"Fixture.Package_1.2.3.4_neutral_split.language-en_123456789abcd";
+    UINT32 entries=0,units=0;
+    if (!by_family || by_family(L"bad",&entries,NULL,&units,NULL)!=ERROR_INVALID_PARAMETER ||
+        by_family(L"Absent.App_123456789abcd",&entries,NULL,&units,NULL) || entries || units) ExitProcess(71);
+    LONG lookup=by_family(family,&entries,NULL,&units,NULL);
+    if (status==APPMODEL_ERROR_NO_PACKAGE) {
+        if (lookup || entries || units) ExitProcess(72);
+    } else {
+        WCHAR names[MAX_PATH];
+        names[0]=L'!';
+        WCHAR *full[2]={NULL,NULL};
+        if (lookup!=ERROR_INSUFFICIENT_BUFFER || entries!=2 ||
+            units!=lstrlenW(head)+1+ARRAYSIZE(resource_name) || units>MAX_PATH) ExitProcess(73);
+        entries=1;
+        if (by_family(family,&entries,full,&units,names)!=ERROR_INSUFFICIENT_BUFFER ||
+            entries!=2 || full[0] || full[1] || names[0]!=L'!' ||
+            by_family(family,&entries,full,&units,names) || full[0]!=names ||
+            full[1]!=names+lstrlenW(head)+1 || !equal(full[0],head) || !equal(full[1],resource_name))
+            ExitProcess(74);
+    }
     for (unsigned app=0;app<2;++app) {
         LONG (WINAPI *name)(HANDLE,UINT32 *,WCHAR *)=(void *)GetProcAddress(base,
             app ? "GetApplicationUserModelId" : "GetPackageFamilyName");

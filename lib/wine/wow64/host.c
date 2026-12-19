@@ -849,6 +849,31 @@ S(FlushFileBuffers) { return FlushFileBuffers(H(0)); }
 #include "../dlls/kernelbase-package-query.h"
 S(GetCurrentPackageId) { return query_current_package(0x100,0,P(0),P(1),NULL); }
 S(GetCurrentPackageInfo) { return query_current_package(0x101,a[0],P(1),P(2),P(3)); }
+S(GetPackagesByPackageFamily)
+{
+    UINT32 *count=P(1),*names=P(2),*length=P(3);
+    if (!count || !length || (*count && !names) || (*length && !P(4))) return ERROR_INVALID_PARAMETER;
+    /* Size the temporary native pointer table from the immutable registration,
+       not from the 32-bit caller's capacity. */
+    UINT32 matches=0,chars=0;
+    LONG status=GetPackagesByPackageFamily(P(0),&matches,NULL,&chars,NULL);
+    if (status && status!=ERROR_INSUFFICIENT_BUFFER) return status;
+    if (!matches || *count<matches || *length<chars) {
+        *count=matches;
+        *length=chars;
+        return status;
+    }
+    PWSTR *full=HeapAlloc(GetProcessHeap(),0,matches*sizeof(*full));
+    if (!full) return ERROR_OUTOFMEMORY;
+    status=GetPackagesByPackageFamily(P(0),&matches,full,&chars,P(4));
+    if (!status) {
+        for (UINT32 i=0;i<matches;i++) names[i]=ptr32(full[i]);
+        *count=matches;
+        *length=chars;
+    }
+    HeapFree(GetProcessHeap(),0,full);
+    return status;
+}
 S(GetCurrentPackageFullName) { return GetCurrentPackageFullName(P(0),P(1)); }
 S(GetCurrentPackageFamilyName) { return GetCurrentPackageFamilyName(P(0),P(1)); }
 S(GetCurrentPackagePath) { return GetCurrentPackagePath(P(0),P(1)); }

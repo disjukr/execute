@@ -50,5 +50,15 @@ void start(void)
     size=MAX_PATH;
     if (GetCurrentApplicationUserModelId(&size,text) ||
         !equal(text,L"Fixture.Package_123456789abcd!Main")) ExitProcess(13);
+    size=count=0;
+    if (GetPackagesByPackageFamily(family,&count,NULL,&size,NULL)!=ERROR_INSUFFICIENT_BUFFER ||
+        count!=1 || size!=ARRAYSIZE(name)) ExitProcess(14);
+    PWSTR full[2]={NULL,(PWSTR)1};
+    text[0]=L'!';
+    size--;
+    if (GetPackagesByPackageFamily(family,&count,full,&size,text)!=ERROR_INSUFFICIENT_BUFFER ||
+        full[0] || text[0]!=L'!' || size!=ARRAYSIZE(name) ||
+        GetPackagesByPackageFamily(family,&count,full,&size,text) || count!=1 ||
+        full[0]!=text || full[1]!=(PWSTR)1 || !equal(text,name)) ExitProcess(15);
     ExitProcess(42);
 }

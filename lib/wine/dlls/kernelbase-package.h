@@ -330,6 +330,16 @@ LONG WINAPI FindPackagesByPackageFamily(PCWSTR family,UINT32 filters,UINT32 *cou
     return status;
 }
 
+LONG WINAPI GetPackagesByPackageFamily(PCWSTR family,UINT32 *count,PWSTR *names,
+                                      UINT32 *length,WCHAR *buffer)
+{
+    /* Include registered resource and optional packages, even when they
+       are not direct dependencies of the process. */
+    const UINT32 filters=PACKAGE_FILTER_HEAD|PACKAGE_FILTER_DIRECT|PACKAGE_FILTER_RESOURCE|
+                         PACKAGE_FILTER_BUNDLE|PACKAGE_FILTER_OPTIONAL;
+    return FindPackagesByPackageFamily(family,filters,count,names,length,buffer,NULL);
+}
+
 LONG WINAPI GetStagedPackagePathByFullName2(const WCHAR *full_name,UINT32 type,UINT32 *length,WCHAR *output)
 {
     if (!length || (*length && !output) || !valid_full_package_name(full_name,TRUE))
