@@ -1,9 +1,62 @@
 #include <ws2spi.h>
 
+static void check_namespaces(void)
+{
+    static union { WSANAMESPACE_INFOW w[2]; WSANAMESPACE_INFOA a[2]; BYTE bytes[256]; } wide,ansi;
+    DWORD a=0,w=0;
+    if (WSAEnumNameSpaceProvidersA(NULL,NULL)!=SOCKET_ERROR || WSAGetLastError()!=WSAEFAULT ||
+        WSAEnumNameSpaceProvidersA(&a,NULL)!=SOCKET_ERROR || WSAGetLastError()!=WSAEFAULT ||
+        WSAEnumNameSpaceProvidersW(&w,NULL)!=SOCKET_ERROR || WSAGetLastError()!=WSAEFAULT ||
+        a<=sizeof(ansi.a) || w-sizeof(wide.w)!=2*(a-sizeof(ansi.a)) || w>=sizeof(wide)) ExitProcess(187);
+    DWORD short_size=w-1;
+    wide.bytes[0]=0x42;
+    if (WSAEnumNameSpaceProvidersW(&short_size,wide.w)!=SOCKET_ERROR ||
+        WSAGetLastError()!=WSAEFAULT || short_size!=w || wide.bytes[0]!=0x42) ExitProcess(188);
+    ansi.bytes[a]=wide.bytes[w]=0x5a;
+    if (WSAEnumNameSpaceProvidersW(&w,wide.w)!=2 || WSAEnumNameSpaceProvidersA(&a,ansi.a)!=2 ||
+        ansi.bytes[a]!=0x5a || wide.bytes[w]!=0x5a) ExitProcess(189);
+    char *name=(char *)(ansi.a+2);
+    WCHAR *label=(WCHAR *)(wide.w+2);
+    for (int i=0;i<2;i++) {
+        WSANAMESPACE_INFOA *s=ansi.a+i;
+        WSANAMESPACE_INFOW *t=wide.w+i;
+        if (s->dwNameSpace!=(i ? NS_NLA : NS_DNS) || s->dwNameSpace!=t->dwNameSpace ||
+            !s->fActive || !t->fActive || !s->dwVersion || s->dwVersion!=t->dwVersion ||
+            s->NSProviderId.Data1!=t->NSProviderId.Data1 || s->lpszIdentifier!=name ||
+            t->lpszIdentifier!=label || !*name) ExitProcess(190);
+        do {
+            if ((BYTE *)name>=ansi.bytes+a || (BYTE *)label>=wide.bytes+w || *name++!=*label++)
+                ExitProcess(191);
+        } while (name[-1]);
+    }
+    if ((BYTE *)name!=ansi.bytes+a || (BYTE *)label!=wide.bytes+w) ExitProcess(192);
+    WSAQUERYSETW q={.dwSize=sizeof(q),.dwNameSpace=NS_NLA,.lpNSProviderId=&wide.w[1].NSProviderId};
+    WSAQUERYSETA p={.dwSize=sizeof(p),.dwNameSpace=NS_ALL,.lpNSProviderId=&ansi.a[1].NSProviderId};
+    HANDLE first,second;
+    DWORD size=0;
+    if (WSALookupServiceBeginW(&q,0,&first) || WSALookupServiceBeginA(&p,0,&second) || first==second ||
+        WSALookupServiceNextW(first,0,&size,NULL)!=SOCKET_ERROR || WSAGetLastError()!=WSA_E_NO_MORE ||
+        WSALookupServiceEnd(first) || WSALookupServiceEnd(first)!=SOCKET_ERROR ||
+        WSAGetLastError()!=WSA_INVALID_HANDLE || WSALookupServiceNextA(second,0,&size,NULL)!=SOCKET_ERROR ||
+        WSAGetLastError()!=WSA_E_NO_MORE || WSALookupServiceEnd(second)) ExitProcess(193);
+    q.lpNSProviderId=&wide.w[0].NSProviderId;
+    if (WSALookupServiceBeginW(&q,0,&first)!=SOCKET_ERROR || WSAGetLastError()!=WSASERVICE_NOT_FOUND)
+        ExitProcess(194);
+#ifdef _WIN64
+    ADDRINFOEXW *info=NULL;
+    if (GetAddrInfoExW(L"localhost",NULL,NS_DNS,&wide.w[0].NSProviderId,NULL,&info,NULL,NULL,NULL,NULL) ||
+        !info || info->ai_family!=AF_INET) ExitProcess(195);
+    FreeAddrInfoExW(info);
+    if (GetAddrInfoExW(L"localhost",NULL,NS_DNS,&wide.w[1].NSProviderId,NULL,&info,NULL,NULL,NULL,NULL)
+        !=WSAEINVAL || info) ExitProcess(196);
+#endif
+}
+
 /* Exercise the same protocol catalog through Winsock, SPI and socket
  * options, with and without the deterministic network transport. */
 static void check_socket_catalog(int families)
 {
+    check_namespaces();
     static WSAPROTOCOL_INFOW entries[4],info;
     static WSAPROTOCOL_INFOA ansi[2];
     static WCHAR path[MAX_PATH];

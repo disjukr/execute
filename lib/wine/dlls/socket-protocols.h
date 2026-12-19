@@ -7,11 +7,6 @@ static BOOL protocol_available(const WSAPROTOCOL_INFOW *entry, BOOL network)
     return entry->iAddressFamily==AF_INET || network;
 }
 
-static BOOL same_provider(const GUID *a,const GUID *b)
-{
-    return !__builtin_memcmp(a,b,sizeof(*a));
-}
-
 static void copy_protocol(void *out,const WSAPROTOCOL_INFOW *entry,BOOL wide)
 {
     if (wide) memcpy(out,entry,sizeof(*entry));

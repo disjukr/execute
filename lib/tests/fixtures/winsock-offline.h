@@ -209,6 +209,8 @@ static void check_winsock(void)
 {
     DWORD catalog_size=0;
     int catalog_error=0;
+    if (WSAEnumNameSpaceProvidersW(&catalog_size,NULL)!=SOCKET_ERROR ||
+        WSAGetLastError()!=WSANOTINITIALISED) ExitProcess(197);
     if (WSAEnumProtocolsW(NULL,NULL,&catalog_size)!=SOCKET_ERROR || WSAGetLastError()!=WSANOTINITIALISED ||
         WSCEnumProtocols(NULL,NULL,&catalog_size,&catalog_error)!=SOCKET_ERROR || catalog_error!=WSAENOBUFS ||
         catalog_size!=2*sizeof(WSAPROTOCOL_INFOW)) ExitProcess(170);

@@ -11,14 +11,6 @@ static int lookup_status(int code)
     return code;
 }
 
-static BOOL resolver_available(void)
-{
-    EnterCriticalSection(&socket_cs);
-    BOOL started=!!num_startup;
-    LeaveCriticalSection(&socket_cs);
-    return started;
-}
-
 static struct addrinfo lookup_hints(int flags,int family,int type,int protocol)
 {
     return (struct addrinfo){.ai_flags=flags,.ai_family=family,.ai_socktype=type,.ai_protocol=protocol};
@@ -187,7 +179,7 @@ int WSAAPI GetAddrInfoExW(const WCHAR *node,const WCHAR *service,DWORD space,GUI
     *result=NULL;
     if (handle) *handle=NULL;
     if (!resolver_available()) return lookup_status(WSANOTINITIALISED);
-    if ((space!=NS_DNS && space!=NS_ALL) || provider ||
+    if ((space!=NS_DNS && space!=NS_ALL) || (provider && !same_provider(provider,&dns_provider)) ||
         (timeout && (timeout->tv_sec<0 || timeout->tv_usec<0 || timeout->tv_usec>=1000000)) ||
         (callback && (!op || op->hEvent)) || (op && !callback && !op->hEvent))
         return lookup_status(WSAEINVAL);
