@@ -333,14 +333,24 @@ static NTSTATUS guest_query_thread_times(HANDLE thread,KERNEL_USER_TIMES *times)
     return GuiRequest((HWND)thread,GUI_THREAD_TIMES,0,(unsigned *)times);
 }
 
-BOOL WINAPI QueryThreadCycleTime(HANDLE thread,ULONG64 *cycles)
+static BOOL guest_query_cycles(HANDLE handle,HANDLE current,unsigned mode,ULONG64 *cycles)
 {
     if (!cycles) return set_ntstatus(STATUS_INVALID_PARAMETER);
-    if ((ULONG_PTR)thread>MAXDWORD && thread!=GetCurrentThread()) return set_ntstatus(STATUS_INVALID_HANDLE);
+    if ((ULONG_PTR)handle>MAXDWORD && handle!=current) return set_ntstatus(STATUS_INVALID_HANDLE);
     ULONG64 value;
-    if (!set_ntstatus(GuiRequest((HWND)thread,GUI_THREAD_TIMES,2,(unsigned *)&value))) return FALSE;
+    if (!set_ntstatus(GuiRequest((HWND)handle,GUI_THREAD_TIMES,mode,(unsigned *)&value))) return FALSE;
     *cycles=value;
     return TRUE;
+}
+
+BOOL WINAPI QueryThreadCycleTime(HANDLE thread,ULONG64 *cycles)
+{
+    return guest_query_cycles(thread,GetCurrentThread(),2,cycles);
+}
+
+BOOL WINAPI QueryProcessCycleTime(HANDLE process,ULONG64 *cycles)
+{
+    return guest_query_cycles(process,GetCurrentProcess(),3,cycles);
 }
 
 static NTSTATUS guest_query_process_priority(HANDLE process,PROCESS_PRIORITY_CLASS *priority)

@@ -941,7 +941,8 @@
     ["CreateFiber","kernelbase.CreateFiber"],
     ["CreateFiberEx","kernelbase.CreateFiberEx"],
     ["DeleteFiber","kernelbase.DeleteFiber"],
-    ["SwitchToFiber","kernelbase.SwitchToFiber"]
+    ["SwitchToFiber","kernelbase.SwitchToFiber"],
+    ["QueryProcessCycleTime","kernelbase.QueryProcessCycleTime"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

@@ -112,6 +112,10 @@ static void check_topology(void)
     DWORD64 (WINAPI *features)(DWORD64)=(void *)GetProcAddress(native,"RtlGetEnabledExtendedFeatures");
     ULONG (WINAPI *service_session)(void)=(void *)GetProcAddress(native,"RtlGetCurrentServiceSessionId");
     if (!service_session || service_session()) ExitProcess(59);
+    ULONG64 thread_cycles=0,process_cycles=0;
+    if (!QueryThreadCycleTime(GetCurrentThread(),&thread_cycles) || !thread_cycles ||
+        !QueryProcessCycleTime(GetCurrentProcess(),&process_cycles) ||
+        process_cycles<thread_cycles) ExitProcess(681);
     check_process_names();
     check_process_dep();
     SYSTEM_INFO info;

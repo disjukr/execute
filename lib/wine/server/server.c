@@ -184,7 +184,7 @@ struct guest_process {
     struct process process;
     struct guest_process *next_job_exit;
     unsigned job_exit_code;
-    uint64_t retired_user_time;
+    uint64_t retired_user_time, retired_cycles;
     uint64_t working_min, working_max;
     uint64_t warp_resource_owner;
     unsigned warp_serial, dpi_context;
@@ -194,7 +194,7 @@ struct guest_process {
 static void init_guest_process(struct guest_process *p)
 {
     p->next_job_exit=NULL;
-    p->retired_user_time=0;
+    p->retired_user_time=p->retired_cycles=0;
     p->dpi_context=0;
     p->power_throttling=0;
     /* Default soft bounds for a newly created Windows desktop process. */
@@ -602,10 +602,12 @@ EXPORT("accountThreadTime") void account_thread_time(unsigned tid, unsigned low,
     struct thread *thread=get_ptid_entry(tid);
     if (thread && thread->obj.ops==&thread_ops) {
         uint64_t time=((uint64_t)high << 32) | low;
+        uint64_t cycles=((uint64_t)cycles_high << 32) | cycles_low;
         struct guest_process *owner=(struct guest_process *)thread->process;
         owner->retired_user_time+=time-thread->guest_user_time;
+        owner->retired_cycles+=cycles-thread->guest_cycles;
         thread->guest_user_time=time;
-        thread->guest_cycles=((uint64_t)cycles_high << 32) | cycles_low;
+        thread->guest_cycles=cycles;
     }
 }
 
@@ -1531,10 +1533,12 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         break;
     }
     case RPC_THREAD_TIMES: {
-        if (timeout==1) {
+        if (timeout>3) return STATUS_INVALID_PARAMETER;
+        if (timeout==1 || timeout==3) {
             struct process *target=get_process_from_handle(handle,PROCESS_QUERY_LIMITED_INFORMATION);
             if (!target) return get_error();
-            const uint64_t retired=((struct guest_process *)target)->retired_user_time;
+            const struct guest_process *owner=(struct guest_process *)target;
+            const uint64_t retired=timeout==3 ? owner->retired_cycles : owner->retired_user_time;
             result[0]=(unsigned)target->start_time;
             result[1]=(uint64_t)target->start_time >> 32;
             result[2]=(unsigned)target->end_time;

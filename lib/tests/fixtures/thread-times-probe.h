@@ -24,7 +24,8 @@ static void check_thread_times(void)
     BOOL (WINAPI *times)(HANDLE,LPFILETIME,LPFILETIME,LPFILETIME,LPFILETIME)=
         (void *)GetProcAddress(kernel,"GetThreadTimes");
     BOOL (WINAPI *cycles)(HANDLE,ULONG64 *)=(void *)GetProcAddress(kernel,"QueryThreadCycleTime");
-    if (!timezone || !times || !cycles) ExitProcess(176);
+    BOOL (WINAPI *total)(HANDLE,ULONG64 *)=(void *)GetProcAddress(kernel,"QueryProcessCycleTime");
+    if (!timezone || !times || !cycles || !total) ExitProcess(176);
     DYNAMIC_TIME_ZONE_INFORMATION zone;
     if (timezone(&zone)!=TIME_ZONE_ID_UNKNOWN || zone.Bias || zone.StandardBias || zone.DaylightBias ||
         zone.StandardDate.wMonth || zone.DaylightDate.wMonth ||
@@ -56,6 +57,14 @@ static void check_thread_times(void)
         !restricted || cycles(restricted,&denied) || GetLastError()!=ERROR_ACCESS_DENIED ||
         denied!=123 || !CloseHandle(restricted) ||
         !cycles(thread,&before) || !before) ExitProcess(182);
+    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,GetCurrentProcessId());
+    restricted=OpenProcess(SYNCHRONIZE,FALSE,GetCurrentProcessId());
+    ULONG64 main_cycles=0,live=0,retired=0;
+    if (!process || !restricted || total(restricted,&denied) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        total(GetCurrentProcess(),NULL) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        total(NULL,&denied) || GetLastError()!=ERROR_INVALID_HANDLE || denied!=123 ||
+        !CloseHandle(restricted) || !cycles(GetCurrentThread(),&main_cycles) ||
+        !total(process,&live) || live<main_cycles+before) ExitProcess(185);
     Sleep(300);
     if (!cycles(thread,&after) || before!=after) ExitProcess(183);
     if (!SetEvent(timing_resume) || WaitForSingleObject(thread,5000)!=WAIT_OBJECT_0 ||
@@ -66,7 +75,10 @@ static void check_thread_times(void)
         ExitProcess(180);
     if (!cycles(thread,&after) || after<=before || !cycles(thread,&final) ||
         final!=after) ExitProcess(184);
-    CloseHandle(thread);
+    if (!CloseHandle(thread) || !cycles(GetCurrentThread(),&main_cycles) ||
+        !total(GetCurrentProcess(),&retired) || retired<main_cycles+final ||
+        retired<live || retired-live<final-before ||
+        !total(process,&final) || final<retired || !CloseHandle(process)) ExitProcess(186);
     CloseHandle(timing_ready);
     CloseHandle(timing_resume);
 }

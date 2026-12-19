@@ -1349,6 +1349,8 @@ S(SetThreadErrorMode) { return SetThreadErrorMode(a[0],P(1)); }
 S(GetThreadErrorMode) { return GetThreadErrorMode(); }
 S(GetThreadTimes) { return GetThreadTimes(LongToHandle(a[0]),P(1),P(2),P(3),P(4)); }
 S(GetProcessTimes) { return GetProcessTimes(LongToHandle(a[0]),P(1),P(2),P(3),P(4)); }
+S(QueryThreadCycleTime) { return QueryThreadCycleTime(LongToHandle((LONG)a[0]),P(1)); }
+S(QueryProcessCycleTime) { return QueryProcessCycleTime(LongToHandle((LONG)a[0]),P(1)); }
 static BOOL get_working_set32(UINT *a,DWORD *flags)
 {
     SIZE_T low,high;
