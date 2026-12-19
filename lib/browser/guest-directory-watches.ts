@@ -56,6 +56,9 @@ function scoped(w:Watch, raw:unknown): ExecuteDirectoryWatchEvent | undefined {
     if (from || to) return rescan;
   } else if (value.kind==="added" || value.kind==="removed" || value.kind==="changed") {
     const path=within(w,value.path);
+    if (path && value.kind==="changed" && typeof value.changes==="number" &&
+        Number.isInteger(value.changes) && value.changes>0 && value.changes<=0xfff)
+      return {kind:"changed",path,changes:value.changes,...extra};
     if (path) return {kind:value.kind,path,...extra};
   }
 }
@@ -65,7 +68,13 @@ function units(event:ExecuteDirectoryWatchEvent) {
 function enqueue(w:Watch, event:ExecuteDirectoryWatchEvent) {
   if (w.queue[0]?.kind==="rescan") return;
   const last=w.queue.at(-1);
-  if (event.kind==="changed" && last?.kind==="changed" && last.path===event.path && last.entryKind===event.entryKind) return;
+  if (event.kind==="changed" && last?.kind==="changed" && last.path===event.path && last.entryKind===event.entryKind) {
+    // Keep all affected notification filters when coalescing adjacent
+    // events. A provider without a mask reports ordinary content changes.
+    if (last.changes!==undefined || event.changes!==undefined)
+      last.changes=(last.changes ?? 0x10)|(event.changes ?? 0x10);
+    return;
+  }
   const cost=units(event);
   if (event.kind==="rescan" || w.queue.length===eventLimit || w.queuedUnits+cost>pathUnitLimit) {
     w.queue=[rescan];
@@ -88,7 +97,8 @@ function returnIterator(iterator:Watch["iterator"]) {
 /** One instance per Execute desktop. Only the owning broker should assign pid. */
 export function guestDirectoryWatches(fs:ExecuteFileSystem) {
   const watches=new Map<number,Map<number,Watch>>();
-  const exited=new Set<number>(); // Only the owning broker may release known guest PIDs.
+  // IDs on this channel identify process lifetimes, even if Wine reuses a PID.
+  const exited=new Set<number>();
   let disposed=false, count=0;
 
   function remove(pid:number,id:number,w:Watch) {

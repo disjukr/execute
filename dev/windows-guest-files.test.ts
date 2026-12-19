@@ -144,13 +144,14 @@ test("shared opens verify access without downloading stale bytes", async () => {
 
 test("range reads preserve explicit offsets, cursor position, EOF and exclusive snapshots", async () => {
   const ranges: [number,number][] = [];
+  let source = "fresh";
   const files = guestFiles({
     probeRead: () => 5,
-    readFile: () => new Blob(["saved"]),
+    readFile: () => new Blob([source]),
     readRange(_path, offset, count) {
       ranges.push([offset, count]);
       if (count === 99) return new ArrayBuffer(100);
-      return new TextEncoder().encode("fresh".slice(offset, offset + count)).buffer;
+      return new TextEncoder().encode(source.slice(offset, offset + count)).buffer;
     },
   });
   const open = async (share: number) => (await files.request(1, {
@@ -167,8 +168,14 @@ test("range reads preserve explicit offsets, cursor position, EOF and exclusive 
   assert.equal((await files.request(1, {op: "fileBeginRead", handle: shared, count: 99})).status, 87);
   assert.equal(await read(shared, 8), "esh");
   assert.equal(await read(shared, 2), "");
-  assert.equal(await read(await open(1), 5), "saved");
-  assert.deepEqual(ranges, [[0,2], [4,1], [2,99], [2,8], [5,2]]);
+  // A read-only open without FILE_SHARE_WRITE takes its immutable window
+  // on first read. Subsequent reads must reuse those bytes.
+  source = "saved";
+  const exclusive = await open(1);
+  assert.equal(await read(exclusive, 5), "saved");
+  source = "later";
+  assert.equal(await read(exclusive, 5, 0), "saved");
+  assert.deepEqual(ranges, [[0,2], [4,1], [2,99], [2,8], [5,2], [0,5]]);
   files.release();
 });
 

@@ -171,3 +171,4 @@ export function shellWatchBroker(port:MessagePort, server:WatchServer, client=cr
 export { attachDirectoryWatchHost } from "./directory-watch-transport.ts";
 export { createDirectoryWatchClient };
 export { directoryChangeBroker } from "./directory-change-broker.ts";
+export { directoryReadBroker } from "./directory-read-broker.ts";

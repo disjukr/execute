@@ -14,7 +14,7 @@ type Watch = {
 
 function matches(change:ExecuteDirectoryWatchEvent, filter:number):boolean {
   if (change.kind==="rescan") return true;
-  if (change.kind==="changed") return !!(filter&lastWrite);
+  if (change.kind==="changed") return !!(filter&lastWrite&(change.changes ?? lastWrite));
   if (!change.entryKind) return !!(filter&(fileName|directoryName));
   return !!(filter&(change.entryKind==="directory" ? directoryName : fileName));
 }

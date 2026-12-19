@@ -9,9 +9,13 @@ type Request =
   | { op: "fileRemoveDirectory"; path: string }
   | { op: "fileMove"; source: string; destination: string; replaceExisting: boolean }
   | { op: "fileHandleStat"; handle: number; buffer: SharedArrayBuffer }
+  | { op: "fileWatchInfo"; handle: number }
   | { op: "fileRangeLock"; handle: number; start: bigint; length: bigint; unlock: boolean; shared?: boolean; wait?: boolean }
   | { op: "fileFinalPath"; handle: number; opened: boolean; buffer: SharedArrayBuffer }
   | { op: "fileFlush"; handle: number }
+  | { op: "fileMap"; handle: number; length: number }
+  | { op: "fileMapWrite"; handle: number; offset: number; bytes: Uint8Array }
+  | { op: "fileMapClose"; handle: number }
   | { op: "fileSetTimes"; handle: number; times: ExecuteFileTimes }
   | { op: "fileSetAttributes"; path: string; attributes: number }
   | { op: "fileLink"; path: string; target: string }
@@ -19,16 +23,20 @@ type Request =
   | {
       op: "fileOpen";
       directory?: boolean;
+      allowDirectory?: boolean;
       asynchronous?: boolean;
       path: string;
       access: number;
       share: number;
       mode: number;
     }
-  | { op: "fileBeginRead"; handle: number; count: number; offset?: number; seek?: boolean;
+  | { op: "fileBeginRead"; handle: number; count: number; offset?: number; seek?: boolean; executable?: boolean;
       readAhead?: { cursor: BigInt64Array; bytes: Uint8Array }; position?: BigInt64Array }
-  | { op: "fileWrite"; handle: number; bytes: Uint8Array }
+  | { op: "fileWrite"; handle: number; bytes: Uint8Array; offset?: number }
   | { op: "fileClose"; handle: number }
+  | { op: "fileObject"; handle: number; kind: number }
+  | { op: "fileFlags"; handle: number; mask: number; flags: number }
+  | { op: "fileDuplicate"; handle: number; target: number; access: number; options: number; inherit: boolean }
   | { op: "fileGetPosition"; handle: number; position?: BigInt64Array }
   | { op: "fileSetPosition"; handle: number; length: number; position?: BigInt64Array }
   | { op: "fileGetSize"; handle: number; withLinkCount?: boolean }
@@ -41,8 +49,10 @@ const CREATE_NEW = 1,
   TRUNCATE_EXISTING = 5;
 const FILE_READ_DATA = 1,
   FILE_WRITE_DATA = 2,
-  FILE_APPEND_DATA = 4;
+  FILE_APPEND_DATA = 4,
+  FILE_EXECUTE = 0x20;
 const GENERIC_ALL = 0x10000000,
+  GENERIC_EXECUTE = 0x20000000,
   GENERIC_WRITE = 0x40000000,
   GENERIC_READ = 0x80000000;
 const FILE_NOT_FOUND = 2,
@@ -57,6 +67,7 @@ interface Reply {
   status: number;
   values?: number[];
   bytes?: Uint8Array;
+  directory?: string;
 }
 const READ_WINDOW = 64 * 1024;
 const MAX_READ_WINDOW = 1024 * 1024;
@@ -80,24 +91,32 @@ function contentSize(contents?: FileContents) {
   return contents instanceof Blob ? contents.size : contents?.byteLength;
 }
 
+function fileAccess(mask: number) {
+  let access=mask&0x0fffffff;
+  if (mask&GENERIC_READ) access|=0x120089;
+  if (mask&GENERIC_WRITE) access|=0x120116;
+  if (mask&GENERIC_EXECUTE) access|=0x1200a0;
+  if (mask&GENERIC_ALL) access|=0x1f01ff;
+  return access;
+}
+
 interface OpenFile {
   window?: ReadWindow;
-  id: number;
+  // DuplicateHandle creates a new grant on the same file object. Position,
+  // locks, sharing and the directory cursor last through its final handle.
+  grants: Map<number,{pid: number; access: number; flags: number; mapping?: Uint8Array}>;
   snapshot?: FileContents;
   readCursor?: BigInt64Array;
   lastEnd?: number;
   sequentialBytes?: number;
   directory?: DirectoryScan;
-  pid: number;
   path: string;
   key: string;
   openedPath: string;
   offset: number;
   asynchronous: boolean;
   access: number;
-  writeAttributes: boolean;
   share: number;
-  appendOnly: boolean;
   locks?: RangeLock[];
 }
 interface RangeLock { start: bigint; end: bigint; shared: boolean }
@@ -168,6 +187,8 @@ export function guestFiles(fs: ExecuteFileSystem) {
   const identity=volumeIds.get(fs) ?? {serial:nextVolumeSerial++,next:1n,files:new Map<string,bigint>()};
   volumeIds.set(fs,identity);
   const handles = new Map<number, OpenFile>();
+  // pid is the broker's per-launch owner ID. Never revive a released owner
+  // while queued operations might still refer to its grants.
   const exited = new Set<number>();
   let disposed = false;
   let next = 0x40000001;
@@ -214,8 +235,10 @@ export function guestFiles(fs: ExecuteFileSystem) {
   }
   function close(id: number, file: OpenFile) {
     reclaimCursor(file);
-    if (stream?.file === file) stream = undefined;
     handles.delete(id);
+    file.grants.delete(id);
+    if (file.grants.size) return;
+    if (stream?.file === file) stream = undefined;
     const key = file.key;
     const state = volume.get(key)!;
     state.handles.delete(file);
@@ -310,7 +333,9 @@ export function guestFiles(fs: ExecuteFileSystem) {
     const byPath = q.op === "fileOpen" || q.op === "fileCreateDirectory" || q.op === "fileDiskSpace" ||
       q.op === "fileDelete" || q.op === "fileRemoveDirectory" || q.op === "fileSetAttributes";
     const file = byPath ? undefined : handles.get(q.handle);
-    if (!byPath && file?.pid !== pid)
+    const grant=byPath ? undefined : file?.grants.get(q.handle);
+    if (!byPath && (grant?.pid !== pid ||
+        !!grant.mapping !== (q.op==="fileMapWrite" || q.op==="fileMapClose")))
       return { status: INVALID_HANDLE };
     let path = byPath ? q.path : file!.path;
     if (q.op==="fileOpen" && fs.resolveFileLink) {
@@ -385,6 +410,8 @@ export function guestFiles(fs: ExecuteFileSystem) {
           );
           const access = Number(read) | (Number(write) << 1);
           const discards = q.mode === CREATE_ALWAYS || q.mode === TRUNCATE_EXISTING;
+          if (discards && [...state.handles].some(item => [...item.grants.values()].some(g => g.mapping)))
+            return {status:1224};
           if (q.mode < CREATE_NEW || q.mode > TRUNCATE_EXISTING)
             return { status: INVALID_PARAMETER };
           if (
@@ -400,10 +427,14 @@ export function guestFiles(fs: ExecuteFileSystem) {
             // The CLR opens the same image repeatedly while its original
             // FILE_SHARE_READ handle still excludes writers and replacement.
             // state already identifies the file across changes in path casing.
-            if (immutable && (other.snapshot || other.window) && other.pid === pid && handles.get(other.id) === other)
+            if (immutable && (other.snapshot || other.window) &&
+                [...other.grants].some(([id,owner])=>owner.pid===pid && handles.get(id)===other))
               reader = other;
           }
-          if (q.directory) {
+          // FILE_FLAG_BACKUP_SEMANTICS permits directory handles. Unlike
+          // NT FILE_DIRECTORY_FILE, it still accepts ordinary files.
+          const directory=q.directory || (q.allowDirectory && (await fs.stat?.(path))?.kind==="directory");
+          if (directory) {
             if (q.mode!==OPEN_EXISTING || write) return {status:ACCESS_DENIED};
             const info=await fs.stat?.(path);
             if (!info) return {status:fs.stat ? FILE_NOT_FOUND : 50};
@@ -412,11 +443,11 @@ export function guestFiles(fs: ExecuteFileSystem) {
           // Verify each new handle independently before reusing any bytes.
           // A probe alone suffices for metadata and shared-writer handles.
           // Defer even small payloads until the first read on a range provider.
-          const canProbe = !q.directory && q.mode === OPEN_EXISTING && !write && fs.probeRead !== undefined;
+          const canProbe = !directory && q.mode === OPEN_EXISTING && !write && fs.probeRead !== undefined;
           let contents: FileContents | undefined;
           let window: ReadWindow | undefined;
           let length: number | undefined;
-          if (q.directory) length = 0;
+          if (directory) length = 0;
           else if (fs.stat && (q.mode === CREATE_NEW || (discards && (!read || fs.probeRead)))) {
             // No old byte survives these dispositions. A readable-open probe
             // still checks a caller requesting read access before truncation.
@@ -479,28 +510,24 @@ export function guestFiles(fs: ExecuteFileSystem) {
             }
           }
           if (disposed || exited.has(pid)) return { status: INVALID_HANDLE };
+          if (next>=0x50000000) return {status:4};
           const id = next;
           next += 4;
           const openedKey=objectKey(path);
           const opened = {
-            id,
+            grants:new Map([[id,{pid,access:fileAccess(q.access),flags:0}]]),
             // Reuse the immutable bytes fetched at open only while this
             // read-only handle excludes both writers and replacement.
             snapshot: immutable && !clear ? contents : undefined,
             window,
-            pid,
             path,
             key:openedKey,
             openedPath:q.path,
-            directory:q.directory ? {index:0} : undefined,
+            directory:directory ? {index:0} : undefined,
             offset: 0,
             asynchronous: !!q.asynchronous,
             access,
-            writeAttributes:!!(q.access & (GENERIC_WRITE | GENERIC_ALL | 0x100)),
             share: q.share,
-            appendOnly:
-              !!(q.access & FILE_APPEND_DATA) &&
-              !(q.access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA)),
           };
           handles.set(id, opened);
           stateFor(openedKey).handles.add(opened);
@@ -515,24 +542,101 @@ export function guestFiles(fs: ExecuteFileSystem) {
             ],
           };
         }
-        if (!file || !handles.has(q.handle)) return { status: INVALID_HANDLE };
+        if (!file || !grant || !handles.has(q.handle)) return { status: INVALID_HANDLE };
+        const access=grant.access;
+        if (q.op==="fileMapClose") {
+          close(q.handle,file);
+          return {status:0};
+        }
+        if (q.op==="fileMap") {
+          const required=FILE_READ_DATA|FILE_WRITE_DATA;
+          if (file.directory || (access&required)!==required || !fs.writeFile) return {status:ACCESS_DENIED};
+          if (!Number.isSafeInteger(q.length) || q.length<=0) return {status:INVALID_PARAMETER};
+          if (next>=0x50000000) return {status:4};
+          const contents=await fs.readFile(path);
+          if (!contents) return {status:FILE_NOT_FOUND};
+          // Keep a private baseline. A later flush must not overwrite ordinary
+          // WriteFile calls to untouched parts of the same file.
+          let bytes: Uint8Array;
+          try { bytes=new Uint8Array(q.length); } catch { return {status:8}; }
+          bytes.set(contents instanceof Blob ? new Uint8Array(await contents.slice(0,q.length).arrayBuffer())
+            : contents.subarray(0,q.length));
+          if (q.length>contentSize(contents)!) await fs.writeFile(path,new Uint8Array(bytes));
+          if (!handles.has(q.handle)) return {status:INVALID_HANDLE};
+          // Internal references cannot be used as regular guest file handles.
+          // They keep the share reservation alive after CloseHandle(file).
+          const id=next+2;
+          next+=4;
+          file.grants.set(id,{pid,access:required,flags:0,mapping:new Uint8Array(bytes)});
+          handles.set(id,file);
+          return {status:0,values:[id],bytes};
+        }
+        if (q.op==="fileMapWrite") {
+          const previous=grant.mapping!, offset=q.offset;
+          if (!Number.isSafeInteger(offset) || offset<0 || !(q.bytes instanceof Uint8Array) ||
+              offset+q.bytes.length>previous.length) return {status:INVALID_PARAMETER};
+          let i=0;
+          while (i<q.bytes.length && q.bytes[i]===previous[offset+i]) i++;
+          if (i===q.bytes.length) return {status:0};
+          const contents=await fs.readFile(path);
+          if (!contents) return {status:FILE_NOT_FOUND};
+          const updated=contents instanceof Blob ? new Uint8Array(await contents.arrayBuffer()) : new Uint8Array(contents);
+          if (updated.length<previous.length) return {status:1224};
+          for (;i<q.bytes.length;i++) {
+            if (q.bytes[i]!==previous[offset+i]) updated[offset+i]=q.bytes[i];
+          }
+          await fs.writeFile!(path,updated);
+          previous.set(q.bytes,offset);
+          return {status:0};
+        }
+        if (q.op==="fileObject") {
+          if (q.kind===2) {
+            const objects=new Set(handles.values());
+            return {status:0,values:[objects.size,handles.size,objects.size,handles.size]};
+          }
+          const attributes=(grant.flags&1)*2+(grant.flags>>>1);
+          return {status:0,values:[access,file.grants.size,file.grants.size,attributes]};
+        }
+        if (q.op==="fileFlags") {
+          if (q.mask&~3) return {status:INVALID_PARAMETER};
+          const previous=grant.flags;
+          grant.flags=(previous&~q.mask)|(q.flags&q.mask);
+          return {status:0,values:[previous]};
+        }
+        if (q.op==="fileDuplicate") {
+          if (!Number.isInteger(q.target) || q.target<=0 || exited.has(q.target)) return {status:INVALID_HANDLE};
+          if (q.options&~3) return {status:INVALID_PARAMETER};
+          if ((q.options&1) && (grant.flags&2)) return {status:ACCESS_DENIED};
+          const rights=(q.options&2) || q.access===0x2000000 ? access : fileAccess(q.access);
+          if (rights&~access) return {status:ACCESS_DENIED};
+          if (next>=0x50000000) return {status:4};
+          const id=next;
+          next+=4;
+          file.grants.set(id,{pid:q.target,access:rights,flags:q.inherit ? 1 : 0});
+          handles.set(id,file);
+          if (q.options&1) close(q.handle,file);
+          return {status:0,values:[id]};
+        }
         reclaimCursor(file);
-        if (q.op==="fileQueryDirectory") {
+        if (q.op==="fileQueryDirectory" || q.op==="fileWatchInfo") {
           if (!file.directory) return {status:267};
-          if (!(file.access & FILE_READ_DATA)) return {status:ACCESS_DENIED};
+          if (!(access & FILE_READ_DATA)) return {status:ACCESS_DENIED};
+          if (q.op==="fileWatchInfo") return {status:0,directory:file.path};
           return queryDirectory(fs,file.path,file.directory,q);
         }
         if (file.directory && q.op!=="fileClose" && q.op!=="fileFinalPath" &&
             q.op!=="fileHandleStat" && !(q.op==="fileGetSize" && q.withLinkCount))
           return {status:ACCESS_DENIED};
         if (q.op==="fileRangeLock") {
-          if (!(file.access & 3)) return {status:ACCESS_DENIED};
+          if (!(access & 7)) return {status:ACCESS_DENIED};
           // A lock on another handle, even in a different process group,
           // must exclude any future reads out of an existing window.
           for (const owner of state.handles) reclaimCursor(owner);
           const {start,length}=q;
+          // LockFileEx takes an unsigned length. Whole-file locks commonly
+          // extend beyond EOF all the way to MAXULONGLONG.
           if (typeof start!=="bigint" || typeof length!=="bigint" || start<0n || length<=0n ||
-              start+length>0x8000000000000000n) return {status:INVALID_PARAMETER};
+              length>0xffffffffffffffffn || start+length>0x10000000000000000n) return {status:INVALID_PARAMETER};
           const end=start+length;
           if (q.unlock) {
             const index=file.locks?.findIndex(lock=>lock.start===start && lock.end===end) ?? -1;
@@ -560,9 +664,9 @@ export function guestFiles(fs: ExecuteFileSystem) {
         }
         // Each write awaits the provider. This queued request waits for all
         // earlier writes to the same path before it can complete.
-        if (q.op === "fileFlush") return {status:file.access & 2 ? 0 : ACCESS_DENIED};
+        if (q.op === "fileFlush") return {status:access & 6 ? 0 : ACCESS_DENIED};
         if (q.op === "fileSetTimes") {
-          if (!file.writeAttributes) return {status:ACCESS_DENIED};
+          if (!(access&0x100)) return {status:ACCESS_DENIED};
           if (!fs.setFileTimes) return {status:50};
           const times: ExecuteFileTimes={};
           for (const field of ["creationTime","lastAccessTime","lastWriteTime"] as const) {
@@ -604,6 +708,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           return {status:0};
         }
         if (q.op === "fileClose") {
+          if (grant.flags&2) return {status:ACCESS_DENIED};
           close(q.handle, file);
           return { status: 0 };
         }
@@ -634,8 +739,12 @@ export function guestFiles(fs: ExecuteFileSystem) {
           if (q.withLinkCount) values.push(info?.hardLinkCount ?? 1);
           return {status:0,values};
         }
-        if (q.op === "fileSetEof" && file.appendOnly) return { status: ACCESS_DENIED };
-        if (!(file.access & (q.op === "fileBeginRead" ? 1 : 2)))
+        const appendOnly=!!(access&FILE_APPEND_DATA) && !(access&FILE_WRITE_DATA);
+        if (q.op === "fileSetEof" && appendOnly) return { status: ACCESS_DENIED };
+        // The image loader can populate a SEC_IMAGE view from FILE_EXECUTE
+        // without granting the caller a general-purpose ReadFile handle.
+        const image=q.op==="fileBeginRead" && q.executable && q.offset!==undefined && q.seek===false;
+        if (!(access & (q.op === "fileBeginRead" ? 1 : 6)) && !(image && (access&FILE_EXECUTE)))
           return { status: ACCESS_DENIED };
         if (q.op === "fileBeginRead") {
           const start = q.offset ?? file.offset;
@@ -667,7 +776,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           let prefetched: Uint8Array | undefined;
           if (sequential && streaming) {
             prefetched = await consumeBlock(streaming, start, Math.min(end, file.window!.size));
-            if (!handles.has(file.id)) return { status: INVALID_HANDLE };
+            if (!handles.has(q.handle)) return { status: INVALID_HANDLE };
           }
           let chunk: Uint8Array;
           if (prefetched) {
@@ -706,7 +815,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
                 ? new Uint8Array(await snapshot.slice(base, base + capacity).arrayBuffer())
                 : snapshot.subarray(base, base + capacity);
             }
-            if (!handles.has(file.id)) return {status:INVALID_HANDLE};
+            if (!handles.has(q.handle)) return {status:INVALID_HANDLE};
             const at = start - base;
             chunk = view.slice(at, at + q.count);
             if (grant) {
@@ -735,7 +844,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           // on a synchronous handle updates the shared cursor atomically.
           if (q.offset === undefined || (q.seek && !file.asynchronous && chunk.length))
             file.offset = start + chunk.length;
-          if (sequential && (!streaming || prefetched) && handles.has(file.id)) {
+          if (sequential && (!streaming || prefetched) && handles.has(q.handle)) {
             const consecutive = file.lastEnd === start;
             file.sequentialBytes = chunk.length + (consecutive ? file.sequentialBytes ?? 0 : 0);
             file.lastEnd = start + chunk.length;
@@ -752,7 +861,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
                 file.lastEnd < file.window!.size && !stream && !fetching)
               stream = prepareBlock(file, file.lastEnd);
           } else file.lastEnd = undefined;
-          if (q.offset===undefined && handles.has(file.id)) grantPosition(file,q.position);
+          if (q.offset===undefined && handles.has(q.handle)) grantPosition(file,q.position);
           return { status: 0, bytes: chunk };
         }
         const contents = file.snapshot ?? await fs.readFile(path);
@@ -761,6 +870,8 @@ export function guestFiles(fs: ExecuteFileSystem) {
           if (!Number.isSafeInteger(q.length) || q.length < 0) return { status: INVALID_PARAMETER };
           const length = contents instanceof Blob ? contents.size : contents.length;
           if (length === q.length) return { status: 0 };
+          if (q.length<length && [...state.handles].some(item => [...item.grants.values()].some(g => g.mapping)))
+            return {status:1224}; // ERROR_USER_MAPPED_FILE
           let resized: Uint8Array;
           try { resized = new Uint8Array(q.length); }
           catch { return { status: 8 }; }
@@ -776,15 +887,17 @@ export function guestFiles(fs: ExecuteFileSystem) {
           contents instanceof Blob
             ? new Uint8Array(await contents.arrayBuffer())
             : contents;
-        const offset = file.appendOnly ? bytes.length : file.offset;
+        const offset = appendOnly || q.offset === -1 ? bytes.length : q.offset ?? file.offset;
+        if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(offset + q.bytes.length))
+          return {status:INVALID_PARAMETER};
         if (conflicts(state,file,BigInt(offset),BigInt(offset)+BigInt(q.bytes.length),"write")) return {status:33};
-        const updated = new Uint8Array(
-          Math.max(bytes.length, offset + q.bytes.length),
-        );
+        let updated: Uint8Array;
+        try { updated = new Uint8Array(Math.max(bytes.length, offset + q.bytes.length)); }
+        catch { return {status:8}; }
         updated.set(bytes);
         updated.set(q.bytes, offset);
         await fs.writeFile!(path, updated);
-        file.offset = offset + q.bytes.length;
+        if (q.offset === undefined || !file.asynchronous) file.offset = offset + q.bytes.length;
         return { status: 0, values: [q.bytes.length] };
     },file?.key);
     return pendingLock ?? result;
@@ -795,7 +908,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
       if (pid === undefined) disposed = true;
       else exited.add(pid);
       for (const [id, file] of handles)
-        if (pid === undefined || file.pid === pid) close(id, file);
+        if (pid === undefined || file.grants.get(id)?.pid === pid) close(id, file);
     },
   };
 }

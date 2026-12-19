@@ -1,4 +1,5 @@
 import { windowsPath } from "./windows-path.ts";
+import { memoryDirectoryWatch } from "./memory-directory-watch.ts";
 
 export type FileContents = Blob | Uint8Array;
 
@@ -41,7 +42,9 @@ type ExecuteMetadataResult = "updated" | "missing" | "denied";
 /** A provider may emit rescan instead of an incomplete or ambiguous delta. */
 export type ExecuteDirectoryWatchEvent =
   | { kind: "rescan" }
-  | { kind: "added" | "removed" | "changed"; path: string; entryKind?: "file" | "directory" }
+  | { kind: "added" | "removed"; path: string; entryKind?: "file" | "directory" }
+  /** Optional Win32 FILE_NOTIFY_CHANGE_* mask for a known set of changes. */
+  | { kind: "changed"; path: string; entryKind?: "file" | "directory"; changes?: number }
   | { kind: "renamed"; from: string; to: string; entryKind?: "file" | "directory" };
 
 export interface ExecuteDirectoryWatchOptions {
@@ -114,7 +117,9 @@ type ExecuteMoveFileResult = "moved" | "missing" | "missingParent" | "exists" | 
 type ExecuteHardLinkResult = "created" | "missing" | "missingParent" | "exists" | "notSameDevice" | "denied";
 type ExecuteRemoveDirectoryResult = "removed" | "missing" | "notEmpty" | "notDirectory" | "denied";
 
-export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
+export function memoryFileSystem(initial: Record<string, FileContents> = {},
+                                 options: {watchChanges?: boolean; trackTimes?: boolean} = {}) {
+  const watches=options.watchChanges ? memoryDirectoryWatch() : undefined;
   type Metadata = ExecuteFileTimes & {attributes?: number; temporary?: boolean};
   type StoredFile = {id: number; contents: FileContents; fields: Metadata; links: number};
   const files = new Map<string, StoredFile>();
@@ -152,13 +157,23 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       if (!directories.has(parent)) {
         directories.add(parent);
         entryNames.set(parent, component);
+        watches?.publish({kind:"added",path:windowsPath(parent),entryKind:"directory"});
       }
     }
     const file=files.get(name);
-    if (file) file.contents=contents;
+    const now=options.trackTimes ? (11644473600000n+BigInt(Date.now()))*10000n : undefined;
+    if (file) {
+      const size=(value:FileContents)=>value instanceof Blob ? value.size : value.length;
+      watches?.publish({kind:"changed",path:resolved,entryKind:"file",
+        changes:size(contents)===size(file.contents) ? 0x10 : 0x18});
+      file.contents=contents;
+      if (now!==undefined) file.fields.lastWriteTime=now;
+    }
     else {
-      files.set(name,{id:nextId++,contents,fields:{},links:1});
+      const fields=now===undefined ? {} : {creationTime:now,lastAccessTime:now,lastWriteTime:now};
+      files.set(name,{id:nextId++,contents,fields,links:1});
       entryNames.set(name, leaf(resolved));
+      watches?.publish({kind:"added",path:resolved,entryKind:"file"});
     }
   }
   function unlink(name: string) {
@@ -176,6 +191,10 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
   for (const [path, contents] of Object.entries(initial)) store(path, contents);
   return {
     resolveFileLink,
+    ...(watches && {async watchDirectory(path:string, options: ExecuteDirectoryWatchOptions) {
+      if (!directories.has(key(path))) throw Error("Missing directory");
+      return watches.subscribe(path,options);
+    }}),
     fileIdentity(path: string) {
       return files.get(key(path))?.id;
     },
@@ -191,6 +210,7 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       files.set(name,file);
       entryNames.set(name, leaf(path));
       ++file.links;
+      watches?.publish({kind:"added",path:windowsPath(path),entryKind:"file"});
       return "created";
     },
     createFileLink(path: string, target: string): "created" | "exists" | "missingParent" | "denied" {
@@ -201,6 +221,7 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       if (!target || !windowsPath(target,parent).startsWith(name[0].toUpperCase()+":")) return "denied";
       links.set(name,target);
       entryNames.set(name, leaf(path));
+      watches?.publish({kind:"added",path:windowsPath(path),entryKind:"file"});
       return "created";
     },
     stat(path: string, _fields?: {temporary?: true; driveType?: true; securityZone?: true}): ExecuteFileStat | undefined {
@@ -224,6 +245,9 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       const file=files.get(name);
       if (!file) return "missing";
       Object.assign(file.fields,times);
+      const changes=(times.lastWriteTime!==undefined ? 0x10 : 0) |
+        (times.lastAccessTime!==undefined ? 0x20 : 0) | (times.creationTime!==undefined ? 0x40 : 0);
+      if (changes) watches?.publish({kind:"changed",path:windowsPath(path),entryKind:"file",changes});
       return "updated";
     },
     setFileAttributes(path: string, attributes: number): ExecuteMetadataResult {
@@ -234,6 +258,7 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       if (file) Object.assign(file.fields,fields);
       else if (directories.has(name)) directoryMetadata.set(name,{...directoryMetadata.get(name),...fields});
       else return "missing";
+      watches?.publish({kind:"changed",path:windowsPath(path),entryKind:file?"file":"directory",changes:4});
       return "updated";
     },
     createDirectory(path: string): "created" | "exists" | "missingParent" {
@@ -243,6 +268,7 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       if (!directories.has(parent)) return "missingParent";
       directories.add(name);
       entryNames.set(name, leaf(path));
+      watches?.publish({kind:"added",path:windowsPath(path),entryKind:"directory"});
       return "created";
     },
     removeDirectory(path: string): ExecuteRemoveDirectoryResult {
@@ -257,6 +283,7 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       directories.delete(name);
       entryNames.delete(name);
       directoryMetadata.delete(name);
+      watches?.publish({kind:"removed",path:windowsPath(path),entryKind:"directory"});
       return "removed";
     },
     moveFile(source: string,destination: string,replaceExisting: boolean): ExecuteMoveFileResult {
@@ -268,13 +295,15 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       if (!file && !link) return "missing";
       if (from===to) {
         entryNames.set(to, leaf(destination));
+        if (source!==destination)
+          watches?.publish({kind:"renamed",from:windowsPath(source),to:windowsPath(destination),entryKind:"file"});
         return "moved";
       }
       if (!replaceExisting && (files.has(to) || links.has(to))) return "exists";
       const parent=to.slice(0,Math.max(3,to.lastIndexOf("\\")));
       if (!directories.has(parent)) return "missingParent";
       if (file && files.get(to)===file) return "moved";
-      unlink(to);
+      if (unlink(to)) watches?.publish({kind:"removed",path:windowsPath(destination),entryKind:"file"});
       if (link) {
         links.set(to,link);
         links.delete(from);
@@ -284,6 +313,7 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
       }
       entryNames.delete(from);
       entryNames.set(to, leaf(destination));
+      watches?.publish({kind:"renamed",from:windowsPath(source),to:windowsPath(destination),entryKind:"file"});
       return "moved";
     },
     readFile: (path: string) => files.get(key(resolveFileLink(path)))?.contents,
@@ -291,10 +321,12 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {}) {
     deleteFile(path: string): "deleted" | "missing" | "denied" {
       const name=key(path);
       if (directories.has(name) || ((files.get(name)?.fields.attributes ?? 0)&1)) return "denied";
-      return unlink(name) ? "deleted" : "missing";
+      if (!unlink(name)) return "missing";
+      watches?.publish({kind:"removed",path:windowsPath(path),entryKind:"file"});
+      return "deleted";
     },
     removeFile(path: string) {
-      unlink(key(path));
+      if (unlink(key(path))) watches?.publish({kind:"removed",path:windowsPath(path),entryKind:"file"});
     },
   };
 }
