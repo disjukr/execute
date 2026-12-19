@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "layout.h"
+#include "vm-usage.h"
 #define PAGE ((unsigned)EXECUTE_PAGE_SIZE)
 #define STARTUP_SIZE EXECUTE_STARTUP_SIZE
 #define VA_LIMIT (UINT64_C(1) << 47)
@@ -26,6 +27,7 @@ uint32_t query_guest_write_watch(uintptr_t process,uint32_t flags,uintptr_t star
 uint32_t reset_guest_write_watch(uintptr_t process,uintptr_t start,size_t size);
 void vm_clear(uintptr_t va, size_t size);
 uint32_t query_guest_vm_usage(uintptr_t output);
+struct vm_usage current_vm_usage(void);
 void guest_read(void *out, uintptr_t va, size_t size);
 void guest_write(uintptr_t va, const void *in, size_t size);
 enum { READ = 1, WRITE = 2, EXEC = 4 };
@@ -43,6 +45,7 @@ uint32_t guest_lock_memory(uintptr_t process,uintptr_t address,uintptr_t length,
 uint32_t guest_flush_view(uintptr_t process,uintptr_t address,uintptr_t length,uintptr_t iosb);
 unsigned wine_vm_offer(uintptr_t address, size_t size, unsigned priority);
 uint32_t query_virtual_memory_basic(uintptr_t address,uintptr_t output,size_t bytes);
+uint32_t query_guest_working_set(uintptr_t output,size_t bytes);
 uintptr_t vm_root(void);
 void invalidate_pages(uint64_t start, uint64_t end);
 __attribute__((import_module("browser"), import_name("fault"), noreturn))

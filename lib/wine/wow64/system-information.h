@@ -104,6 +104,7 @@ S(NtQuerySystemInformation)
     case SystemProcessInformation:
     case 57: /* SystemExtendedProcessInformation */
         return query_processes32(kind,result,size,needed);
+    case 2: /* SystemPerformanceInformation has no pointer-sized fields */
     case 58: /* SystemRecommendedSharedDataAlignment */
         return NtQuerySystemInformation(kind,result,size,needed);
     default:

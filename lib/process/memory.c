@@ -220,6 +220,14 @@ static void account_page(struct leaf *leaf,unsigned index,unsigned flags)
     leaf->page_flags[index]=flags;
 }
 
+struct vm_usage current_vm_usage(void)
+{
+    begin_mapping();
+    const struct vm_usage current=usage;
+    end_mapping();
+    return current;
+}
+
 EXPORT("queryGuestVmUsage") uint32_t query_guest_vm_usage(uintptr_t output)
 {
     begin_mapping();

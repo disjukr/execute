@@ -61,6 +61,40 @@ static BYTE get_page_vprot(const void *addr)
     BYTE *slab = vm_protections(va >> 21);
     return slab ? slab[(va >> 12) & 511] : 0;
 }
+
+/* Wine's get_working_set_ex walks a host pagemap. Committed guest pages
+ * are resident, so we can look up each address directly in the view tree
+ * and permission map, preserving the input order and duplicate pages. */
+uint32_t query_guest_working_set(uintptr_t output,size_t bytes)
+{
+    MEMORY_WORKING_SET_EX_INFORMATION item;
+    C_ASSERT(sizeof(item)==16);
+    if (bytes<sizeof(item)) return STATUS_INFO_LENGTH_MISMATCH;
+    bytes-=bytes%sizeof(item);
+    if (!guest_can_access(output,bytes,READ|WRITE)) return STATUS_ACCESS_VIOLATION;
+    struct file_view *view=NULL;
+    for (size_t i=0;i<bytes;i+=sizeof(item)) {
+        guest_read(&item,output+i,sizeof(item));
+        const uintptr_t page=(uintptr_t)item.VirtualAddress&~(uintptr_t)(PAGE-1);
+        item.VirtualAttributes.Flags=0;
+        if (!view || page-(uintptr_t)view->base>=view->size)
+            view=page<VA_LIMIT ? find_view((void *)page,PAGE) : NULL;
+        if (view) {
+            const BYTE prot=get_page_vprot((void *)page);
+            if ((prot&VPROT_COMMITTED) && !(prot&(VPROT_GUARD|VPROT_OFFERED)) &&
+                (prot&(VPROT_READ|VPROT_WRITE|VPROT_EXEC|VPROT_WRITECOPY))) {
+                item.VirtualAttributes.Valid=1;
+                item.VirtualAttributes.Win32Protection=get_win32_prot(prot,view->protect);
+                item.VirtualAttributes.Shared=!is_view_valloc(view);
+                item.VirtualAttributes.ShareCount=item.VirtualAttributes.Shared;
+                item.VirtualAttributes.Locked=!!guest_page_locked(page);
+            }
+        }
+        guest_write(output+i+offsetof(MEMORY_WORKING_SET_EX_INFORMATION,VirtualAttributes),
+                    &item.VirtualAttributes,sizeof(item.VirtualAttributes));
+    }
+    return STATUS_SUCCESS;
+}
 static void set_view_page_vprot(const struct file_view *view,void *addr,size_t size,BYTE prot)
 {
     if (!size) return;
@@ -187,9 +221,72 @@ static uint32_t query_guest_processor_topology(uintptr_t buffer,unsigned size,ui
     return STATUS_SUCCESS;
 }
 
+/* Use the same virtual topology as the legacy query above. The extended
+ * records are variable length, even with a single processor group. */
+static NTSTATUS query_guest_topology_ex(ULONG filter,uintptr_t output,ULONG size,uintptr_t length)
+{
+    const KUSER_SHARED_DATA *shared=vm_host(EXECUTE_SHARED_USER_DATA);
+    const unsigned cpus=min(shared->ActiveProcessorCount,64);
+    const ULONG_PTR mask=cpus==64 ? ~(ULONG_PTR)0 : ((ULONG_PTR)1<<cpus)-1;
+    typedef SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX record;
+    const ULONG processor_size=FIELD_OFFSET(record,Processor.GroupMask[1]);
+    const ULONG node_size=FIELD_OFFSET(record,NumaNode.GroupMasks[1]);
+    const ULONG group_size=FIELD_OFFSET(record,Group.GroupInfo[1]);
+    BOOL all=filter==RelationAll;
+    BOOL cores=all || filter==RelationProcessorCore;
+    BOOL package=all || filter==RelationProcessorPackage;
+    BOOL node=all || filter==RelationNumaNode || filter==RelationNumaNodeEx;
+    BOOL group=all || filter==RelationGroup;
+    ULONG needed=(cores*cpus+package)*processor_size+node*node_size+group*group_size;
+    if (!needed && filter!=RelationCache) return STATUS_INVALID_PARAMETER;
+    if (length) {
+        if (!guest_can_access(length,4,WRITE)) return STATUS_ACCESS_VIOLATION;
+        guest_write(length,&needed,4);
+    }
+    if (size<needed) return STATUS_INFO_LENGTH_MISMATCH;
+    if (needed && !guest_can_access(output,needed,WRITE)) return STATUS_ACCESS_VIOLATION;
+    if (cores || package) {
+        record entry={.Size=processor_size,.Relationship=RelationProcessorCore};
+        entry.Processor.GroupCount=1;
+        if (cores) for (unsigned i=0;i<cpus;i++) {
+            entry.Processor.GroupMask[0].Mask=(ULONG_PTR)1<<i;
+            guest_write(output,&entry,processor_size);
+            output+=processor_size;
+        }
+        if (package) {
+            entry.Relationship=RelationProcessorPackage;
+            entry.Processor.GroupMask[0].Mask=mask;
+            guest_write(output,&entry,processor_size);
+            output+=processor_size;
+        }
+    }
+    if (node) {
+        record entry={.Size=node_size,.Relationship=filter==RelationNumaNodeEx ? RelationNumaNodeEx : RelationNumaNode};
+        entry.NumaNode.GroupCount=1;
+        entry.NumaNode.GroupMask.Mask=mask;
+        guest_write(output,&entry,node_size);
+        output+=node_size;
+    }
+    if (group) {
+        record entry={.Size=group_size,.Relationship=RelationGroup};
+        entry.Group.MaximumGroupCount=entry.Group.ActiveGroupCount=1;
+        entry.Group.GroupInfo[0].MaximumProcessorCount=entry.Group.GroupInfo[0].ActiveProcessorCount=cpus;
+        entry.Group.GroupInfo[0].ActiveProcessorMask=mask;
+        guest_write(output,&entry,group_size);
+    }
+    return STATUS_SUCCESS;
+}
+
 uint32_t query_guest_system_information_ex(unsigned kind,uintptr_t input,unsigned input_size,
                                            uintptr_t output,unsigned size,uintptr_t length)
 {
+    if (kind==SystemLogicalProcessorInformationEx) {
+        ULONG filter;
+        if (input_size!=sizeof(filter)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!guest_can_access(input,sizeof(filter),READ)) return STATUS_ACCESS_VIOLATION;
+        guest_read(&filter,input,sizeof(filter));
+        return query_guest_topology_ex(filter,output,size,length);
+    }
     if (kind!=SystemLogicalProcessorInformation) return STATUS_INVALID_INFO_CLASS;
     if (input_size!=2) return STATUS_INFO_LENGTH_MISMATCH;
     USHORT group;
@@ -198,8 +295,52 @@ uint32_t query_guest_system_information_ex(unsigned kind,uintptr_t input,unsigne
     if (group!=0) return STATUS_INVALID_PARAMETER;
     return query_guest_processor_topology(output,size,length);
 }
+/* Wine's RSMB provider exposes table ID zero. Describe only the virtual
+ * machine, without a host system identifier or serial number. The raw
+ * SMBIOS data contains a type 1 system and a type 127 end marker. */
+static NTSTATUS guest_firmware_information(uintptr_t buffer,unsigned size,uintptr_t length)
+{
+    static const struct {
+        BYTE method,major,minor,revision;
+        ULONG length;
+        BYTE system[27];
+        char strings[sizeof("Execute\0WebAssembly\0")];
+        BYTE end[6];
+    } smbios={
+        0,2,7,0,27+sizeof("Execute\0WebAssembly\0")+6,
+        {1,27,0,0,1,2,[24]=2}, "Execute\0WebAssembly\0", {127,4,1,0,0,0}
+    };
+    SYSTEM_FIRMWARE_TABLE_INFORMATION info;
+    const ULONG header=offsetof(SYSTEM_FIRMWARE_TABLE_INFORMATION,TableBuffer);
+    const ULONG id=0;
+    const void *data;
+    if (length && !guest_can_access(length,sizeof(ULONG),WRITE)) return STATUS_ACCESS_VIOLATION;
+    if (size<header) {
+        if (length) guest_write(length,&header,sizeof(header));
+        return STATUS_INFO_LENGTH_MISMATCH;
+    }
+    if (!guest_can_access(buffer,header,READ|WRITE)) return STATUS_ACCESS_VIOLATION;
+    guest_read(&info,buffer,header);
+    if (info.ProviderSignature!=0x52534d42) return STATUS_NOT_IMPLEMENTED;
+    if (info.Action==SystemFirmwareTable_Enumerate) {
+        info.TableBufferLength=sizeof(id);
+        data=&id;
+    } else if (info.Action==SystemFirmwareTable_Get) {
+        info.TableBufferLength=8+smbios.length;
+        data=&smbios;
+    } else return STATUS_NOT_IMPLEMENTED;
+    const ULONG needed=header+info.TableBufferLength;
+    if (length) guest_write(length,&needed,sizeof(needed));
+    guest_write(buffer,&info,header);
+    if (size<needed) return STATUS_BUFFER_TOO_SMALL;
+    if (!guest_can_access(buffer,needed,WRITE)) return STATUS_ACCESS_VIOLATION;
+    guest_write(buffer+header,data,info.TableBufferLength);
+    return STATUS_SUCCESS;
+}
+
 uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigned size, uintptr_t length)
 {
+    if (kind==SystemFirmwareTableInformation) return guest_firmware_information(buffer,size,length);
     if (kind==SystemProcessInformation || kind==SystemExtendedProcessInformation)
     {
         if (length && !guest_can_access(length,sizeof(ULONG),WRITE)) return STATUS_ACCESS_VIOLATION;
@@ -235,6 +376,25 @@ uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigne
         if (size<bytes) return STATUS_INFO_LENGTH_MISMATCH;
         if (!guest_can_access(buffer,bytes,WRITE)) return STATUS_ACCESS_VIOLATION;
         guest_write(buffer,&alignment,bytes);
+        return STATUS_SUCCESS;
+    }
+    if (kind==SystemPerformanceInformation) {
+        const ULONG needed=sizeof(SYSTEM_PERFORMANCE_INFORMATION);
+        if (length && !guest_can_access(length,sizeof(needed),WRITE)) return STATUS_ACCESS_VIOLATION;
+        if (length) guest_write(length,&needed,sizeof(needed));
+        if (size<needed) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!guest_can_access(buffer,needed,WRITE)) return STATUS_ACCESS_VIOLATION;
+        /* Each Wasm address space has its own physical memory budget and
+         * no swap or separate kernel pool. Match GlobalMemoryStatusEx. */
+        const KUSER_SHARED_DATA *shared=vm_host(EXECUTE_SHARED_USER_DATA);
+        const ULONG pages=shared->NumberOfPhysicalPages;
+        const struct vm_usage vm=current_vm_usage();
+        SYSTEM_PERFORMANCE_INFORMATION perf={0};
+        perf.AvailablePages=pages-min(pages,vm.resident/PAGE);
+        perf.TotalCommitLimit=pages;
+        perf.TotalCommittedPages=min(pages,vm.private_commit/PAGE);
+        perf.PeakCommitment=min(pages,vm.peak_private_commit/PAGE);
+        guest_write(buffer,&perf,needed);
         return STATUS_SUCCESS;
     }
     if (kind != SystemBasicInformation && kind != SystemCpuInformation) return STATUS_INVALID_INFO_CLASS;
