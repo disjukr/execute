@@ -154,7 +154,8 @@ static void destroy_guest_timer(struct object *);
 #define free_mapped_views(p) ((void)0)
 #define remove_process_locks(p) ((void)0)
 #define finish_process_tracing(p) ((void)0)
-#define release_job_process(p) ((void)0)
+static void destroy_guest_job(struct object *);
+static void terminate_job_process(struct process *,int);
 static void start_sigkill_timer(struct process *p) {
     --running_processes;
     if (!p->is_system) --user_processes;
@@ -181,29 +182,39 @@ static void notify_wait_packets(struct object *);
 static void complete_warp_batches(struct object *);
 struct guest_process {
     struct process process;
+    struct guest_process *next_job_exit;
+    unsigned job_exit_code;
     uint64_t retired_user_time;
     uint64_t working_min, working_max;
     uint64_t warp_resource_owner;
     unsigned warp_serial, dpi_context;
+    unsigned power_throttling;
     struct event *commit_events[COMPOSITION_CHANNEL_LIMIT];
 };
 static void init_guest_process(struct guest_process *p)
 {
+    p->next_job_exit=NULL;
     p->retired_user_time=0;
     p->dpi_context=0;
+    p->power_throttling=0;
     /* Default soft bounds for a newly created Windows desktop process. */
     p->working_min=50*get_page_size();
     p->working_max=345*get_page_size();
 }
 
 static unsigned result[16];
+static obj_handle_t inherited_handles[1024];
+EXPORT("inheritBuffer") void *inherit_buffer(void) { return inherited_handles; }
+static obj_handle_t active_handles[1024];
+EXPORT("activeHandles") const obj_handle_t *active_handle_buffer(void) { return active_handles; }
 #include "wine-server.inc"
 
 #include "warp-batch.h"
 static const struct object_ops process_ops = {.size=sizeof(struct guest_process), .type=&process_type, .get_sync=process_get_sync, .destroy=destroy_guest_process};
 static const struct object_ops thread_ops = {.size=sizeof(struct thread), .type=&thread_type, .get_sync=thread_get_sync, .destroy=thread_destroy};
 static const struct object_ops startup_info_ops = {.size=sizeof(struct startup_info), .type=&no_type, .get_sync=startup_info_get_sync, .destroy=startup_info_destroy};
-struct type_descr process_type, thread_type;
+static struct guest_object_type queried_type;
+EXPORT("objectType") const struct guest_object_type *object_type_buffer(void) { return &queried_type; }
 static unsigned create_composition_share(struct process *process,unsigned hwnd,unsigned plane,
                                          unsigned type,unsigned *key,unsigned *out)
 {
@@ -249,25 +260,51 @@ EXPORT("queryProcessImageName") unsigned query_process_image_name(unsigned tid,u
 }
 
 /* One live host Worker holds one reference to its initial thread. */
-EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine,unsigned image_length)
+static int job_full(struct job *,struct process *);
+EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine,unsigned image_length,
+                                 unsigned inherit,unsigned count,unsigned breakaway,unsigned requested_job)
 {
+    if (count>1024 || (count && !inherit)) return STATUS_INVALID_PARAMETER;
     if (!machine) machine=native_machine;
     if (machine!=native_machine && machine!=IMAGE_FILE_MACHINE_I386) return STATUS_INVALID_PARAMETER;
     if ((image_length&1) || image_length>sizeof(process_image_name_buffer)) return STATUS_INVALID_PARAMETER;
     current = parent_tid ? get_ptid_entry(parent_tid) : NULL;
+    if (parent_tid && !current) return STATUS_INVALID_CID;
+    if (!current && requested_job) return STATUS_INVALID_HANDLE;
     clear_error();
     WCHAR *image=image_length ? mem_alloc(image_length) : NULL;
     if (image_length && !image) return get_error();
     if (image) memcpy(image,process_image_name_buffer,image_length);
     if (current) {
+        struct job *job=current->process->job;
+        if (job && (job->limit_flags&JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)) job=NULL;
+        if (job && breakaway) {
+            if (!(job->limit_flags&JOB_OBJECT_LIMIT_BREAKAWAY_OK)) { free(image); return STATUS_ACCESS_DENIED; }
+            job=NULL;
+        }
+        if (requested_job) {
+            struct job *requested=get_job_obj(current->process,requested_job,JOB_OBJECT_ASSIGN_PROCESS);
+            if (!requested) { free(image); return get_error(); }
+            /* The parent's handle pins this object throughout create().
+             * Don't let a job list replace a mandatory inherited job. */
+            release_object(requested);
+            if (job && job!=requested) { free(image); return STATUS_NOT_SUPPORTED; }
+            job=requested;
+        }
+        if (job && job_full(job,NULL)) { free(image); return STATUS_QUOTA_EXCEEDED; }
         struct new_process_request request = {
-            .machine=machine,.access=SYNCHRONIZE|QUERY|PROCESS_VM_READ
+            .flags=inherit ? PROCESS_CREATE_FLAGS_INHERIT_HANDLES : 0,
+            .handles_size=count*sizeof(*inherited_handles),
+            .machine=machine,.access=SYNCHRONIZE|QUERY|PROCESS_VM_READ|PROCESS_VM_WRITE|PROCESS_VM_OPERATION|
+                PROCESS_QUERY_INFORMATION|PROCESS_SET_INFORMATION|PROCESS_SET_QUOTA|PROCESS_TERMINATE|
+                PROCESS_DUP_HANDLE|PROCESS_SUSPEND_RESUME
         };
         struct new_process_reply child = {0};
         req_new_process(&request,&child);
         struct new_thread_reply initial = {0};
         if (!get_error())
-            req_new_thread(&(struct new_thread_request){.process=child.handle,.access=SYNCHRONIZE|THREAD_QUERY|RESUME,
+            req_new_thread(&(struct new_thread_request){.process=child.handle,
+                .access=SYNCHRONIZE|THREAD_QUERY|RESUME|THREAD_SET_THREAD_TOKEN,
                 .flags=THREAD_CREATE_FLAGS_CREATE_SUSPENDED},&initial);
         if (get_error()) {
             unsigned status = get_error();
@@ -281,6 +318,7 @@ EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine,unsigned i
             return status;
         }
         struct process *p=get_ptid_entry(child.pid);
+        if (job) add_job_process(job,p);
         p->image=image;
         p->imagelen=image_length;
         result[0]=child.handle; result[1]=initial.handle; result[2]=child.pid; result[3]=initial.tid; result[4]=child.info;
@@ -552,6 +590,11 @@ EXPORT("liveThread") int live_thread(unsigned pid, unsigned tid)
     struct thread *thread = get_ptid_entry(tid);
     return thread && thread->obj.ops == &thread_ops && thread->process->id == pid && thread->state == RUNNING;
 }
+EXPORT("threadSuspended") int thread_suspended(unsigned pid,unsigned tid)
+{
+    if (!live_thread(pid,tid)) return 0;
+    return !!is_thread_suspended((struct thread *)get_ptid_entry(tid));
+}
 
 EXPORT("accountThreadTime") void account_thread_time(unsigned tid, unsigned low, unsigned high,
                                                    unsigned cycles_low, unsigned cycles_high)
@@ -704,6 +747,12 @@ static void destroy_guest_timer(struct object *object)
     timer_destroy(object);
 }
 
+static void destroy_guest_job(struct object *object)
+{
+    forget_guest_sync_name(object);
+    job_destroy(object);
+}
+
 static int mutant_name_equal(const WCHAR *a,const WCHAR *b,unsigned chars,int insensitive)
 {
     for (unsigned i=0;i<chars;++i) {
@@ -765,7 +814,7 @@ static unsigned create_guest_sync(unsigned tid, unsigned root, unsigned access, 
         const void *data=ops==&mutex_ops ? (const void *)&m :
                          ops==&event_ops ? (const void *)&evt :
                          ops==&timer_ops ? (const void *)&timer : (const void *)&sem;
-        if (ops->init(mutex,data))
+        if (ops->init(mutex,ops==&job_ops ? NULL : data))
             result[0]=alloc_handle_no_access_check(current->process,mutex,access,attrs&2);
         if (result[0]) {
             if (ops==&mutex_ops && initial) do_grab((struct mutex_sync *)((struct mutex *)mutex)->sync,current);
@@ -829,6 +878,48 @@ EXPORT("openSemaphore") unsigned open_guest_semaphore(unsigned tid,unsigned root
                                                       unsigned access,unsigned attrs,unsigned chars)
 {
     return open_guest_sync(tid,root,access,attrs,chars,&semaphore_ops);
+}
+
+#include "job.h"
+
+/* Only guest handles from a process opened for duplication can be used
+ * here. Changing the access mask must never grant new rights. */
+EXPORT("duplicateObject") unsigned duplicate_guest_object(unsigned tid,unsigned from,unsigned handle,
+                                                          unsigned to,unsigned access,unsigned attrs,unsigned flags)
+{
+    current=get_ptid_entry(tid);
+    if (!current) return STATUS_INVALID_CID;
+    if ((attrs&~OBJ_INHERIT) || (flags&~(DUPLICATE_SAME_ACCESS|DUPLICATE_CLOSE_SOURCE)))
+        return STATUS_INVALID_PARAMETER;
+    clear_error();
+    result[0]=0;
+    struct process *source=get_process_from_handle(from,PROCESS_DUP_HANDLE);
+    if (!source) return get_error();
+    struct process *target=get_process_from_handle(to,PROCESS_DUP_HANDLE);
+    if (target)
+    {
+        struct handle_entry *entry=get_handle(source,handle);
+        if (!entry) set_error(STATUS_INVALID_HANDLE);
+        else
+        {
+            unsigned granted=entry->access&~RESERVED_ALL;
+            if ((flags&DUPLICATE_SAME_ACCESS) || access==MAXIMUM_ALLOWED) access=granted;
+            else {
+                access=map_obj_access(entry->ptr,access);
+                /* A shared IPC wait set can contain both events and
+                 * mutexes. Only retain defined mutex-specific rights. */
+                if (entry->ptr->ops==&mutex_ops)
+                    access&=0xffff0000u|mutex_type.valid_access;
+            }
+            if (access&~granted) set_error(STATUS_ACCESS_DENIED);
+            else result[0]=alloc_handle_entry(target,entry->ptr,access,attrs);
+        }
+        release_object(target);
+    }
+    unsigned status=get_error();
+    if (flags&DUPLICATE_CLOSE_SOURCE) close_handle(source,handle);
+    release_object(source);
+    return status;
 }
 
 EXPORT("createNamedEvent") unsigned create_guest_event(unsigned tid,unsigned root,unsigned access,
@@ -1107,6 +1198,17 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         close_handle(p,handle);
         return get_error();
     }
+    case RPC_TERMINATE_TARGET: {
+        struct process *target=get_process_from_handle(handle,PROCESS_TERMINATE);
+        if (!target) return get_error();
+        result[0]=(target==p);
+        if (target!=p) {
+            if (target->is_terminating) set_error(STATUS_PROCESS_IS_TERMINATING);
+            else terminate_job_process(target,timeout);
+        }
+        release_object(target);
+        break;
+    }
     case RPC_PROCESS_TERMINATE: {
         struct terminate_process_reply reply = {0};
         req_terminate_process(&(struct terminate_process_request){.handle=handle,.exit_code=timeout}, &reply);
@@ -1267,6 +1369,33 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(share);
         return get_error();
     }
+    case RPC_OBJECT_INFO: {
+        struct object *obj=get_handle_obj(p,handle,0,NULL);
+        if (!obj) return get_error();
+        const struct type_descr *type=obj->ops->type;
+        if (timeout==2) {
+            if (!type->name.len || type->name.len>=sizeof(queried_type.name)) {
+                release_object(obj);
+                return STATUS_NOT_SUPPORTED;
+            }
+            queried_type=(struct guest_object_type){type->mapping.read,type->mapping.write,
+                type->mapping.exec,type->mapping.all,type->valid_access,type->name.len};
+            memcpy(queried_type.name,type->name.str,type->name.len);
+            result[0]=type->obj_count;
+            result[1]=type->handle_count;
+            result[2]=type->obj_max;
+            result[3]=type->handle_max;
+        } else {
+            const struct handle_entry *entry=handle>=~1u ? NULL : get_handle(p,handle);
+            result[0]=entry ? entry->access&~RESERVED_ALL : type->valid_access;
+            result[1]=obj->handle_count;
+            result[2]=obj->refcount;
+            result[3]=entry ? ((entry->access&RESERVED_INHERIT) ? OBJ_INHERIT : 0) |
+                              ((entry->access&RESERVED_CLOSE_PROTECT) ? OBJ_PROTECT_CLOSE : 0) : 0;
+        }
+        release_object(obj);
+        return get_error();
+    }
     case RPC_DCOMP_QUERY_SHARED: {
         struct object *obj=get_handle_obj(p,handle,0,NULL);
         if (!obj) return get_error();
@@ -1291,7 +1420,7 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         struct object *obj=get_handle_obj(p,handle,0,NULL);
         if (!obj) return get_error();
         int accepted=obj->ops==&event_ops || obj->ops==&process_ops || obj->ops==&thread_ops ||
-            obj->ops==&base_directory_ops || obj->ops==&mutex_ops || obj->ops==&semaphore_ops ||
+            obj->ops==&base_directory_ops || obj->ops==&mutex_ops || obj->ops==&semaphore_ops || obj->ops==&job_ops ||
             obj->ops==&composition_ops || obj->ops==&completion_ops || obj->ops==&completion_reserve_ops ||
             obj->ops==&wait_packet_ops || obj->ops==&alpc_port_ops || obj->ops==&timer_ops ||
             obj->ops==&power_request_ops || obj->ops==&warp_resource_ops || obj->ops==&composition_surface_ops ||
@@ -1303,6 +1432,12 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     }
     case RPC_OBJECT_CLOSE:
         req_close_handle(&(struct close_handle_request){.handle=handle},NULL);
+        break;
+    case RPC_PROCESS_SUSPEND:
+        req_suspend_process(&(struct suspend_process_request){.handle=handle},NULL);
+        break;
+    case RPC_PROCESS_RESUME:
+        req_resume_process(&(struct resume_process_request){.handle=handle},NULL);
         break;
     case RPC_THREAD_RESUME: {
         struct resume_thread_reply reply = {0};
@@ -1324,8 +1459,10 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         result[0] = reply.exit_code;
         break;
     }
-    case RPC_PROCESS_VM_READ_ID: {
-        struct process *target=get_process_from_handle(handle,PROCESS_VM_READ);
+    case RPC_PROCESS_VM_READ_ID:
+    case RPC_PROCESS_VM_QUERY_ID: {
+        struct process *target=get_process_from_handle(handle,op==RPC_PROCESS_VM_READ_ID ?
+                                                       PROCESS_VM_READ : PROCESS_QUERY_INFORMATION);
         if (!target) return get_error();
         result[0]=get_process_id(target);
         release_object(target);
@@ -1342,6 +1479,37 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
             access|=PROCESS_QUERY_LIMITED_INFORMATION;
         result[0]=alloc_handle_no_access_check(p,target,access,
                                                 op==RPC_OPEN_INHERITABLE_PROCESS ? OBJ_INHERIT : 0);
+        release_object(target);
+        break;
+    }
+    case RPC_PROCESS_HANDLE_COUNT: {
+        struct process *target=get_process_from_handle(handle,timeout ? PROCESS_QUERY_INFORMATION :
+                                                                       PROCESS_QUERY_LIMITED_INFORMATION);
+        if (!target) return get_error();
+        /* Wine's get_handle_table_count returns the allocated capacity.
+         * ProcessHandleCount and ProcessHandleTable count only live slots.
+         * The broker iterates the chunks without scheduling other requests. */
+        const struct handle_table *table=target->handles;
+        unsigned count=0,cursor=timeout ? timeout-1 : 0;
+        result[2]=0;
+        if (table) for (;cursor<(unsigned)(table->last+1);cursor++) {
+            if (!table->entries[cursor].ptr) continue;
+            if (timeout && count==ARRAY_SIZE(active_handles)) {
+                result[2]=cursor+1;
+                break;
+            }
+            if (timeout) active_handles[count]=index_to_handle(cursor);
+            ++count;
+        }
+        result[0]=count;
+        result[1]=get_process_id(target);
+        release_object(target);
+        break;
+    }
+    case RPC_PROCESS_DEBUG_PORT: {
+        struct process *target=get_process_from_handle(handle,PROCESS_QUERY_LIMITED_INFORMATION);
+        if (!target) return get_error();
+        result[0]=!!target->debug_obj;
         release_object(target);
         break;
     }
@@ -1392,6 +1560,22 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(target);
         break;
     }
+    case RPC_PROCESS_POWER: {
+        struct process *target=get_process_from_handle(handle,timeout ? PROCESS_SET_INFORMATION :
+                                                                       PROCESS_QUERY_LIMITED_INFORMATION);
+        if (!target) return get_error();
+        struct guest_process *owner=(struct guest_process *)target;
+        /* Execution speed and timer resolution are scheduling hints, not
+         * a request to change the host's power plan or system timers. */
+        if (timeout) {
+            if ((timeout&~0x505u)!=0x10000u || ((timeout>>8)&~timeout&5u))
+                set_error(STATUS_INVALID_PARAMETER);
+            else owner->power_throttling=timeout&0x505u;
+        }
+        result[0]=owner->power_throttling;
+        release_object(target);
+        break;
+    }
     case RPC_PROCESS_PRIORITY_CLASS: {
         if (!timeout) {
             struct get_process_info_reply reply={0};
@@ -1422,6 +1606,35 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         }
         break;
     }
+    case RPC_CHILD_MEMORY: {
+        unsigned access;
+        switch (timeout) {
+        case CHILD_READ: access=PROCESS_VM_READ; break;
+        case CHILD_WRITE: access=PROCESS_VM_WRITE|PROCESS_VM_OPERATION; break;
+        case CHILD_QUERY: access=PROCESS_QUERY_INFORMATION; break;
+        case CHILD_ALLOCATE: case CHILD_FREE: case CHILD_PROTECT: access=PROCESS_VM_OPERATION; break;
+        default: return STATUS_INVALID_PARAMETER;
+        }
+        struct process *child=get_process_from_handle(handle,access);
+        if (!child) return get_error();
+        result[0]=get_process_id(child);
+        release_object(child);
+        break;
+    }
+    case RPC_GET_THREAD_TOKEN:
+    case RPC_SET_THREAD_TOKEN: {
+        struct thread *target=get_thread_from_handle(handle,
+            op==RPC_SET_THREAD_TOKEN ? THREAD_SET_THREAD_TOKEN : THREAD_QUERY_LIMITED_INFORMATION);
+        if (!target) return get_error();
+        if (target->state!=RUNNING) set_error(STATUS_THREAD_IS_TERMINATING);
+        else if (!is_thread_suspended(target)) set_error(STATUS_NOT_SUPPORTED);
+        else {
+            result[0]=get_process_id(target->process);
+            result[1]=target->id;
+        }
+        release_object(target);
+        break;
+    }
     case RPC_THREAD_CONTEXT_TARGET:
     case RPC_THREAD_SCHEDULING_TARGET: {
         const unsigned access=op==RPC_THREAD_CONTEXT_TARGET ? (timeout ? THREAD_SET_CONTEXT : THREAD_GET_CONTEXT) :
@@ -1437,10 +1650,12 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
     }
     case RPC_THREAD_EXIT_CODE:
     case RPC_THREAD_QUERY_ID:
+    case RPC_GET_THREAD_BOOST:
     case RPC_GET_THREAD_PRIORITY: {
         struct get_thread_info_reply reply = {0};
         req_get_thread_info(&(struct get_thread_info_request){.handle=handle}, &reply);
         if (op==RPC_THREAD_QUERY_ID) result[0]=reply.tid;
+        else if (op==RPC_GET_THREAD_BOOST) result[0]=!!(reply.flags & GET_THREAD_INFO_FLAG_DISABLE_BOOST);
         else if (op==RPC_GET_THREAD_PRIORITY) result[0]=reply.base_priority;
         else result[0]=reply.exit_code;
         break;
@@ -1460,18 +1675,24 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         if (access & THREAD_SET_INFORMATION) access|=THREAD_SET_LIMITED_INFORMATION;
         result[0]=alloc_handle_no_access_check(p,target,access&THREAD_ALL_ACCESS,
                                                op==RPC_OPEN_INHERITABLE_THREAD ? OBJ_INHERIT : 0);
+        result[1]=get_process_id(target->process);
         release_object(target);
         break;
     }
+    case RPC_SET_THREAD_BOOST:
     case RPC_SET_THREAD_PRIORITY: {
         struct thread *target=get_thread_from_handle(handle,THREAD_SET_INFORMATION);
         if (!target) return get_error();
-        unsigned status=set_thread_base_priority(target,(int)timeout);
+        unsigned status=0;
+        /* Guest priority policy belongs to the Wine thread, including
+         * suspended threads. The host scheduler owns browser workers. */
+        if (op==RPC_SET_THREAD_BOOST) target->disable_boost=!!timeout;
+        else status=set_thread_base_priority(target,(int)timeout);
         release_object(target);
         return status;
     }
     case RPC_GET_HANDLE_FLAGS: {
-        result[0]=set_handle_flags(p,handle,0,0);
+        result[0]=set_handle_flags(p,handle,timeout&3,(timeout>>16)&3);
         break;
     }
     case RPC_OBJECT_WAIT: return worker_wait(handle,1,timeout);
