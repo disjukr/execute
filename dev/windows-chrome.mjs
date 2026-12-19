@@ -12,6 +12,7 @@ import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
 import {resultHeadings} from "./chrome-search.mjs";
+import {streamClockFilter,streamFrame,streamTiming} from "./chrome-stream.mjs";
 
 const {values} = parseArgs({options:{
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
@@ -182,7 +183,7 @@ if (streamTest) {
   // test drives two independent SourceBuffers on the same media timeline.
   const videoInput=["-f","lavfi","-i","testsrc2=size=640x360:rate=24"];
   const audioInput=["-f","lavfi","-i","sine=frequency=440:sample_rate=48000"];
-  const picture=["-pix_fmt","yuv420p","-threads","4","-b:v","480k","-g","48"];
+  const picture=["-vf",streamClockFilter(),"-pix_fmt","yuv420p","-threads","4","-b:v","480k","-g","48"];
   const sound=["-ac","2","-af","volume=0.65","-b:a","96k"];
   function generate(mime,format,args) {
     const data=execFileSync("ffmpeg",["-nostdin","-v","error",...args,"-t","96","-f",format,"pipe:1"],
@@ -342,7 +343,7 @@ function monitorMidi() {
 
 // Runs on the host page. Locate the test button from the guest framebuffer,
 // never from a host DOM mirror of the page that Windows Chrome rendered.
-function sample(video,shader,readTrack,readHeadings) {
+function sample(video,shader,readTrack,readHeadings,readFrame) {
   if (!window.chromeProbe) return;
   const candidates = [...document.querySelectorAll("main canvas")].filter(c =>
     c.getBoundingClientRect().width >= 600 && c.getBoundingClientRect().height >= 380);
@@ -487,6 +488,7 @@ function sample(video,shader,readTrack,readHeadings) {
   state.versionText = white > 8000 && ink > 260;
   state.edges = edges;
   if (readHeadings) state.resultHeadings=readHeadings(pixels,width,height);
+  if (readFrame) state.streamFrame=readFrame(pixels,width,height);
   if (shader) {
     // Exclude the browser chrome and the changing frame counter.
     const frame=[];
@@ -560,7 +562,8 @@ async function drive(cdp,entry) {
   }
   const sampleExpression="("+sample.toString()+")("+!!video+","+!!values.shader+","+
     (video ? playbackTrack.toString() : "null")+","+
-    (values.duckduckgo ? resultHeadings.toString() : "null")+")";
+    (values.duckduckgo ? resultHeadings.toString() : "null")+","+
+    (streamTest ? streamFrame.toString() : "null")+")";
   async function readState() {
     const snapshot = await call("Runtime.evaluate",{expression:sampleExpression,returnByValue:true});
     if (snapshot.exceptionDetails) throw Error(snapshot.exceptionDetails.exception?.description);
@@ -770,8 +773,17 @@ async function drive(cdp,entry) {
         await click(state.button.x,state.button.y);
         if (streamTest) {
           for (const seconds of [10,60,90]) {
-            await until("01-stream-"+seconds,s => s.title?.startsWith("Stream playing ") &&
-              Number(s.title.split(" ")[2])>=seconds && s.pcm?.nonzero>(seconds-3)*48000);
+            let timing;
+            await until("01-stream-"+seconds,s=>{
+              if (s.title?.startsWith("Stream complete"))
+                throw Error("Guest video ended before the "+seconds+" second check");
+              timing=streamTiming(s.streamFrame,s.pcm,seconds);
+              return timing && s.title?.startsWith("Stream playing ") &&
+                Number(s.title.split(" ")[2])>=seconds;
+            });
+            checkpoints.at(-1).stream=timing;
+            console.log("  Visible frame "+timing.frame+" at "+timing.pictureSeconds.toFixed(2)+
+              " s, guest tone "+timing.audioSeconds.toFixed(2)+" s");
           }
         }
       }

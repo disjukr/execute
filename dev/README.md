@@ -411,7 +411,7 @@ node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
   --shader --out build/chrome-shader
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
   --offline-app --out build/chrome-offline
-node --test dev/chrome-tcp.test.mjs
+node --test dev/chrome-tcp.test.mjs dev/chrome-search.test.mjs dev/chrome-playback.test.mjs dev/chrome-stream.test.mjs
 ```
 
 The automated test sends keyboard, composition, mouse and wheel events
@@ -483,12 +483,16 @@ FFmpeg generates a 96-second, 640 × 360, 24 fps color pattern and a low
 440 Hz tone in memory. With `--stream`, Windows Chrome appends fragmented
 MP4 to a Media Source buffer in 256 KiB chunks. With `--webm-stream`, it
 appends VP9 video and Opus audio to two independent buffers in 256 KiB
-and 48 KiB chunks respectively. Both tests check progress
-at 10, 60 and 90 seconds, the end event, at least 480 displayed frames
-and at least 90 seconds of non-silent stereo samples. Inspect the final
-page title in `result.json` for total and dropped frames, waits and chunk
-count. Completion alone does not establish smooth playback. The interactive
-test plays the tone audibly for the duration of the clip.
+and 48 KiB chunks respectively. At 10, 60 and 90 seconds the launcher
+reads the frame number from the black and white cells in the rendered
+guest video. It checks that the picture is within two seconds of the
+440 Hz tone delivered to the host mixer. Each `stream` record in
+`result.json` contains both times. These are spot checks of the guest
+output. They do not measure speaker latency. Both tests also require
+the end event, at least 480 displayed frames and at least 90 seconds
+of non-silent stereo samples. Inspect the final page title for total
+and dropped frames, waits and chunk count. The interactive test plays
+the tone audibly for the duration of the clip.
 
 `--webgl` opens the bundled graphics test using the Windows version of ANGLE
 and SwiftShader that ships with Chrome. The guest compositor stays in
