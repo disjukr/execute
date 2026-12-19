@@ -228,6 +228,223 @@ To include the API-set heap allocation case on Windows, set
 Other platforms include the case by default. Set the variable to `1` to skip it
 on any platform.
 
+## Windows Chrome
+
+The launcher in `dev/windows-chrome.mjs` runs an installed Windows x64
+`chrome.exe` inside Execute. A separate native browser hosts the Wasm
+runtime. The launcher reads the version from the guest executable and
+matches it to the adjacent versioned directory. Keep the installation
+intact, including `Locales`, the V8 snapshot, resource packs and DLLs.
+Chrome binaries and Windows fonts stay local.
+
+From the repository root, after installing the build tools and dependencies,
+build the test runtime once and start the interactive desktop.
+
+```powershell
+node lib/build.js --with-tests build/windows-chrome-runtime
+node dev/windows-chrome.mjs --interactive --lang ko --fonts-dir "$env:WINDIR\Fonts"
+```
+
+The default layout is `%ProgramFiles%\Google\Chrome\Application\chrome.exe`.
+Use `--chrome PATH` to select a different guest executable. Set `CHROME` to
+choose the native host browser. `--runtime DIR` selects the directory
+containing `assets` and `tests/windows-chrome.html`. The launcher looks in
+`build/windows-chrome-runtime` and then `build/windows-tests`.
+The default guest language is English. Korean UI requires `Locales\ko.pak`
+and a fonts directory containing `malgun.ttf`.
+
+The home page is `http://execute.test:8080/`. Two in-memory endpoints
+serve the page, JSON, SVG and a UTF-8 text attachment through the Windows
+browser's network stack. Enter a name, try the link and use the browser's
+Back button. **Download text** saves `execute.txt` to the guest folder
+`C:\Users\User\Downloads`. **Check file** opens a picker for that folder
+and posts the selected text file back to the in-memory server for comparison.
+The files stay in the session's virtual drive.
+Shift-click **Next page** to open a separate guest window. The bottom
+window list appears when there are multiple browser windows or a window is
+minimized. Select a title to switch windows or restore a minimized one.
+Ctrl+S saves the current page. Ctrl+P opens print preview, where **Save as PDF**
+creates a file in that same directory. Ctrl+O opens saved files. The picker
+stays within the virtual Downloads folder, even if an application suggests
+another folder. It has no access to the host's files or printers.
+Use the guest tab strip for shortcuts reserved by the host. Other starting points
+include `--interactive --url chrome://version`, `--interactive --html .\page.html`
+for one self-contained HTML file, or `--interactive --pdf .\sample.pdf`
+to open a document with the guest's built-in viewer. These file options
+copy only the selected input into `C:\Test` as `page.html` or `document.pdf`.
+Windows Chrome can drop internal URLs supplied on its command line.
+For an explicit `--url chrome://...`, the launcher waits for the local
+page, enters the address in the guest omnibox and presses Enter. In an
+interactive session, let this step finish before taking over the keyboard.
+
+Closing the guest window offers **Reopen Chrome** with the same in-memory
+drive, registry and data protection key. Closing the outer window discards
+the session. The guest has a fresh profile under `C:\Test\Profile` and a
+guest-only clipboard. Use test data. The compatibility layer implements a
+subset of Windows security, graphics and system services. It does not
+provide the isolation guarantees of native Windows. The default guest uses
+CPU rendering with hardware acceleration and WebGL disabled. The offline
+WebGL test and the explicit Shadertoy configuration below use Windows
+ANGLE and SwiftShader inside the emulated guest.
+
+### Optional HTTPS
+
+The default setup gives the guest no route to the public Internet. To
+visit a public HTTPS site, pass `--site`. Add each extra resource host
+explicitly. For example, this opens the Korean Wikipedia article on Hangul.
+
+```powershell
+node dev/windows-chrome.mjs --interactive --lang ko --fonts-dir "$env:WINDIR\Fonts" `
+  --site "https://ko.wikipedia.org/wiki/%ED%95%9C%EA%B8%80" `
+  --allow-host thumb.wikimedia.org --allow-host upload.wikimedia.org
+```
+
+The launcher resolves each name once and permits TCP to that IPv4 address
+on port 443 for the session. It excludes local and special-use addresses
+and accepts up to eight additional names. This is a destination IP and port
+restriction. It cannot restrict URL paths or distinguish sites sharing the
+same IP. TLS runs inside the guest. The host passes encrypted bytes through
+a loopback server scoped to the launcher. Other hosts, UDP, redirects to
+unlisted hosts and additional resources may fail. Use trusted test sites
+and avoid sensitive logins. The launcher does not change the default
+network policy of other Execute applications.
+
+The loopback server handles up to 16 active TCP connections. It shares
+one HTTP read across sockets waiting for data, reads up to 64 KiB at a
+time and leaves idle sockets out of the host browser's HTTP connection
+pool. The guest still performs the TLS handshake and validates certificates.
+
+For a watch URL under `https://www.youtube.com/`, `--youtube-media` lets the
+guest resolve up to 24 video edge names of the form
+`rrN---sn-….googlevideo.com` or `rrN---sn-….c.youtube.com`. Each name is
+checked for a public address and pinned for the session. This option does
+not enable other Google services.
+
+```powershell
+node dev/windows-chrome.mjs --interactive --lang ko --fonts-dir "$env:WINDIR\Fonts" `
+  --shadertoy --allow-host challenges.cloudflare.com
+```
+
+`--shadertoy` selects the Shadertoy homepage. Add `--site` with a public
+work URL on `www.shadertoy.com` to open that work directly. The only extra
+hostname available in this mode is the site's verification service.
+Use this mode only for content you trust. SwiftShader compiles shaders
+on the guest CPU and can be slow. The launcher leaves any site verification
+to the user. Reaching a verification page does not establish that a shader
+can be viewed.
+
+### Automated test
+
+```powershell
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
+  --bookmark --upload --restart --out build/chrome-check --timeout 360
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
+  --html dev/chrome-web-tests.html --expect-title "Execute checks passed" --scroll --out build/chrome-web
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
+  --audio --out build/chrome-audio
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
+  --midi --out build/chrome-midi
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
+  --html dev/chrome-video-tests.html --expect-title "Video checks passed" --out build/chrome-video
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
+  --webgl --out build/chrome-webgl
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
+  --offline-app --out build/chrome-offline
+node --test dev/chrome-tcp.test.mjs
+```
+
+The automated test sends keyboard, composition, mouse and wheel events
+to the outer browser over a private debugging pipe.
+It checks the guest window title, rendered pixels, popup windows, HTTP
+requests and process exits. The test covers Unicode composition in Korean
+mode, clipboard paste, local storage, reload, context menu, navigation,
+scrolling, maximize and restore, tab creation, `chrome://version`,
+middle-click and a clean exit. `--windows` opens a link in a second window
+with Shift+click, scrolls it and switches back and forth using the window
+buttons. It closes the second window, reloads the first without clicking
+inside it, minimizes it and restores it. `--bookmark` saves the page with Ctrl+D, dismisses
+the popup with Enter and immediately searches for text with Ctrl+F. It checks
+the rendered match highlight and the URL in the guest's Bookmarks file.
+`--download` checks the download completion
+popup and compares the file in the guest Downloads directory byte for byte
+with the HTTP response. `--upload` includes that check, selects the downloaded
+file through Chrome's file input, reads it as an ArrayBuffer and posts the
+File. The server compares the entire request body with the original bytes.
+`--print` exercises print preview, the PDF save dialog and reopening through
+Ctrl+O. It checks the PDF header and cross-reference offset, then looks for
+the original illustration in the PDF viewer. `--save-page` uses Ctrl+S and
+checks the saved HTML for the original heading and title. It then selects
+the single-file MHTML format, checks the archive, reopens it and confirms
+that the illustration renders without another image request. Both run before
+the keyboard tests, so the expected file names use the original page title.
+For example, run `node dev/windows-chrome.mjs --print --save-page --out build/chrome-print`.
+`--restart` additionally starts a second browser process group and checks
+that the saved name and any test bookmark or download survive.
+`--idle 210` leaves the first page open for
+three and a half minutes to exercise background activity before the first
+keystroke. `--devtools` opens the guest console, types an expression that
+sets the page title, checks the title and closes the console. Both options
+increase the default timeout. An explicit `--timeout` covers the entire run.
+See the PNGs and `result.json` under
+`--out` (default `build/windows-chrome`). A failure produces a nonzero
+exit code and a screenshot when available. Each checkpoint reports how many
+processes started, how many are still active, and how often Wine assigned a
+previously used process ID within a session (reusedPids). IDs can repeat in a
+long run with multiple tabs, printing and file dialogs. A new process gets
+its own handle ownership even when this happens.
+
+The second command opens a single local file in Windows Chrome. Its ten
+checks cover Canvas 2D, a Web Worker, OffscreenCanvas, IndexedDB, WebAssembly,
+Korean number formatting, EUC-KR decoding, Hangul grapheme segmentation,
+gzip compression and PNG encoding and decoding. The scroll check captures
+the last few tests and the final count.
+
+`--audio` opens a local page and clicks its play button. Windows Chrome
+generates a one-second 440 Hz tone with Web Audio. The test measures
+stereo PCM at the host Web Audio mixer, including sample rate, peak,
+cycle count and agreement between channels. Automated playback is muted.
+Use `--interactive --audio` to play the tone yourself. The WebM test passes
+a canvas stream through the guest's VP8 encoder and HTML video decoder.
+It checks the colors and timestamps of decoded frames in sequence.
+Both tests use synthetic input without reading a camera or microphone.
+
+`--webgl` opens the bundled graphics test using the Windows version of ANGLE
+and SwiftShader that ships with Chrome. The guest compositor stays in
+software. The fixture reads pixels from a WebGL 1 triangle and a WebGL 2
+cube whose hidden faces are drawn last to test depth. The launcher also
+counts samples of the triangle and each visible face in the final guest
+window. The counts are recorded in `webglPixels` in `result.json`.
+Use `--interactive --webgl` to keep the result on screen. This configuration
+is restricted to the bundled test. It rejects custom pages and HTTPS hosts.
+Keep SwiftShader's CPU shader compiler limited to trusted test content.
+
+`--offline-app` installs a small memo application with a service worker
+at a guest-only loopback address. Chrome caches the application shell and
+saves text in IndexedDB. The test closes all guest processes and reopens
+the same in-memory profile after removing the HTTP peer. It checks the
+restored text and rejects any response from the old peer. In interactive
+mode, save a memo and close the inner window, then choose **Reopen Chrome**.
+
+The automated `--midi` test opens only the bundled MIDI test page, clicks
+Allow in the guest, and compares all six Note On and Note Off messages at
+the muted software synthesizer. To hear the notes, run the interactive
+command below. Click the button and allow MIDI in the temporary Windows browser
+to play three notes. The page looks specifically for `Execute Web Audio MIDI`.
+The guest sees a software synthesizer and no MIDI input devices. Closing the
+host window discards the guest permission along with the profile.
+
+```powershell
+node dev/windows-chrome.mjs --interactive --lang ko --fonts-dir "$env:WINDIR\Fonts" --midi
+```
+
+Use `--expect-title` with `--html`, `--pdf`, `--url` or `--site` to wait for a page
+title prefix and visible content, take a screenshot and close the guest.
+For a network check, replace `--interactive` in the HTTPS example with
+`--expect-title "한글" --scroll`.
+The scroll check requires a visible vertical scroll bar and verifies that
+the thumb and page contents move. External pages can change independently
+of the runtime. Use the offline test for reproducible regression checks.
+
 ## Auditing guest DLLs
 
 After building the runtime, run `node dev/audit-wine-imports.mjs --all-exports`

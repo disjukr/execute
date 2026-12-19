@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MIDI ready</title>
+<style>
+  * { box-sizing: border-box }
+  body { background: #f6f6ef; color: #122f32; font: 17px/1.6 "Malgun Gothic","Segoe UI",Tahoma,sans-serif }
+  main { max-width: 760px; width: 90%; margin: 7vh auto }
+  header { font: bold 14px Tahoma,sans-serif; color: #18705a; letter-spacing: 1.8px }
+  h1 { margin: 14px 0 24px; font-size: 36px; letter-spacing: -1px }
+  ol { display: flex; background: #163f45; padding: 18px; gap: 12px; border-radius: 14px; list-style: none }
+  li { flex: 1; padding: 24px; background: #28555b; color: white; border-radius: 8px; font-size: 23px }
+  li span { display: block; font: 15px Tahoma,sans-serif; margin-top: 14px }
+  li.playing { background: #fbc770; color: #173938 }
+  li.done { background: #d1f980; color: #173938 }
+  button { color: white; background: #075d55; padding: 11px 24px; border: none; border-radius: 8px;
+           font: inherit; font-weight: bold; cursor: pointer }
+  button:disabled { background: #718584 }
+  output { display: block; margin: 20px 0; color: #345d57 }
+</style>
+<main>
+  <header>EXECUTE / WINDOWS CHROME</header>
+  <h1>Web MIDI 출력 검사</h1>
+  <ol>
+    <li>도<span>C4 · 60</span></li>
+    <li>미<span>E4 · 64</span></li>
+    <li>솔<span>G4 · 67</span></li>
+  </ol>
+  <p>Execute의 가상 신시사이저로 세 음을 차례로 재생합니다.</p>
+  <button type="button">세 음 재생</button>
+  <output>게스트 Chrome에서 MIDI 권한을 요청하면 허용을 선택하세요.</output>
+</main>
+<script>
+  const button=document.querySelector("button"), status=document.querySelector("output");
+  const keys=[...document.querySelectorAll("li")];
+  button.onclick=async()=>{
+    button.disabled=true;
+    let output;
+    try {
+      for(const key of keys) key.className="";
+      document.title="MIDI access pending";
+      const access=await navigator.requestMIDIAccess();
+      output=[...access.outputs.values()].find(port=>port.name==="Execute Web Audio MIDI");
+      if (!output || access.outputs.size!==1 || access.inputs.size!==0)
+        throw Error("Expected one virtual output and no inputs");
+      await output.open();
+      document.title="MIDI connected";
+      status.value=output.name+" · 연결됨";
+      for (const [i,note] of [60,64,67].entries()) {
+        keys[i].className="playing";
+        output.send([0x90,note,52]);
+        await new Promise(resolve=>setTimeout(resolve,350));
+        output.send([0x80,note,0]);
+        keys[i].className="done";
+      }
+      await output.close();
+      status.value=output.name+" · 입력 0개 · 출력 1개 · 전송 완료";
+      document.title="MIDI complete";
+    } catch(error) {
+      if (output?.connection==="open") await output.close().catch(()=>{});
+      status.value=document.title="MIDI failed "+error;
+    } finally {
+      button.disabled=false;
+    }
+  };
+</script>
+</html>

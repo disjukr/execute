@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preparing WebM</title>
+<style>
+  * { box-sizing: border-box }
+  body { background: #f6f6ef; color: #122f32; font: 17px/1.5 "Malgun Gothic", "Segoe UI", Tahoma, sans-serif }
+  main { max-width: 840px; width: 90%; margin: 6vh auto }
+  header { font: bold 14px Tahoma, sans-serif; color: #18705a; letter-spacing: 1.8px }
+  h1 { margin: 14px 0 24px; font-size: 34px; letter-spacing: -1px }
+  section { display: flex; gap: 22px }
+  figure { width: 50%; margin: 0 }
+  canvas, video { display: block; width: 100%; height: auto; aspect-ratio: 16/9; border-radius: 10px; background: #163f45 }
+  figcaption { margin: 9px 0 24px; font-size: 15px; color: #45615c }
+  output { display: block; border-radius: 14px; background: #dae8dc; padding: 18px 22px }
+  p { margin: 15px 0; font-size: 15px; color: #45615c }
+  strong { color: #173f3a }
+</style>
+<main>
+  <header>EXECUTE / WINDOWS CHROME</header>
+  <h1>WebM 동영상 재생 검사</h1>
+  <section>
+    <figure><canvas width="320" height="180"></canvas><figcaption>원본 · Canvas 2D</figcaption></figure>
+    <figure><video width="320" height="180" muted playsinline></video><figcaption>재생 · HTML Video</figcaption></figure>
+  </section>
+  <output>영상 준비 중…</output>
+  <p></p>
+</main>
+<script>
+  // Only the test canvas supplies input. No microphone, camera, screen or
+  // network connection is needed. All recording and playback is in the guest.
+  const canvas = document.querySelector("canvas");
+  const ctx = canvas.getContext("2d");
+  const video = document.querySelector("video");
+  const status = document.querySelector("output");
+  const report = document.querySelector("p");
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const mimeType = "video/webm;codecs=vp8";
+  function draw(i, n) {
+    ctx.fillStyle = "#163f45";
+    ctx.fillRect(0,0,320,180);
+    ctx.fillStyle = i < n / 2 ? "#f25631" : "#2863ee";
+    ctx.fillRect(16,16,288,105);
+    ctx.font = "bold 20px Tahoma, sans-serif";
+    ctx.fillStyle = "white";
+    ctx.fillText("VP8",31,47);
+    ctx.fillStyle = "#d5fd74";
+    ctx.beginPath();
+    ctx.arc(48 + i*224/(n-1), 87 - 28*Math.sin(i*Math.PI/(n-1)), 15, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillRect(16,140,288*(i+1)/n,6);
+    ctx.fillStyle = "white";
+    ctx.font = "11px Tahoma, sans-serif";
+    ctx.fillText("FRAME   " + String(i+1).padStart(2,"0") + " / " + n,16,166);
+    ctx.fillText("320 × 180",252,166);
+  }
+  async function encode() {
+    if (!MediaRecorder.isTypeSupported(mimeType)) throw Error("VP8 recorder unavailable");
+    draw(0,16);
+    const stream = canvas.captureStream(0);
+    const track = stream.getVideoTracks()[0];
+    try {
+      const recorder = new MediaRecorder(stream, {mimeType});
+      const chunks = [];
+      recorder.ondataavailable = ({data}) => { if (data.size) chunks.push(data); };
+      const done = new Promise((resolve,reject) => {
+        recorder.onstop = () => resolve(new Blob(chunks,{type:mimeType}));
+        recorder.onerror = e => reject(e.error);
+      });
+      recorder.start();
+      document.title = "Recording WebM";
+      status.value = "캔버스의 16개 프레임을 VP8로 인코딩하고 있습니다.";
+      for (let i=0;i<16;i++) {
+        draw(i,16);
+        track.requestFrame();
+        await sleep(160);
+      }
+      recorder.stop();
+      return await done;
+    } finally {
+      track.stop();
+    }
+  }
+  async function play(blob) {
+    if (!blob.size) throw Error("Empty recording");
+    document.title = "Playing WebM";
+    status.value = "재생된 프레임의 색과 시간을 확인하고 있습니다.";
+    let red=0,blue=0,first,latest;
+    const sample=document.createElement("canvas");
+    sample.width=sample.height=1;
+    const pixel=sample.getContext("2d",{willReadFrequently:true});
+    const url=URL.createObjectURL(blob);
+    try {
+      const ended=new Promise((resolve,reject)=>{
+        video.onended=resolve;
+        video.onerror=()=>reject(Error(video.error.message));
+      });
+      function frame(time, info) {
+        pixel.drawImage(video,180,30,1,1,0,0,1,1);
+        const [r,g,b]=pixel.getImageData(0,0,1,1).data;
+        if (r>170 && b<115 && !blue) red++;
+        if (b>170 && r<115 && red) blue++;
+        first ??= info.mediaTime;
+        latest=info.mediaTime;
+        report.textContent="빨간색 " + red + "프레임 · 파란색 " + blue + "프레임";
+        if (!video.ended) video.requestVideoFrameCallback(frame);
+      }
+      video.requestVideoFrameCallback(frame);
+      video.src=url;
+      await Promise.all([video.play(),ended]);
+      if (video.videoWidth!==320 || video.videoHeight!==180 ||
+          red<2 || blue<2 || !(latest-first>1))
+        throw Error("Unexpected frames " + red + "/" + blue + " at " + first + "–" + latest);
+      status.value="재생 완료 · 두 색상이 순서대로 표시됐습니다.";
+      report.textContent+=" · " + (latest-first).toFixed(2) + "초 구간 · " + blob.size.toLocaleString("ko-KR") + "바이트";
+      video.controls=true;
+      document.title="Video checks passed";
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  encode().then(play).catch(error => {
+    document.title=status.value="Video check failed " + error;
+  });
+</script>
+</html>

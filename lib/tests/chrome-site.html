@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starting Execute</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #f6f6ef; color: #122f32; font: 16px/1.5 "Segoe UI", Tahoma, sans-serif }
+  main { margin: 7vh auto; width: min(840px, 88%); }
+  header, section, form, aside { display: flex; align-items: center; gap: 14px }
+  header { font-size: 19px; font-weight: bold; padding-bottom: 20px; border-bottom: 1px solid #c6d0c9 }
+  header span { margin-left: auto; font-size: 14px; font-weight: normal }
+  header a, header label { margin: 0; background: #cbe6e6; padding: 6px 14px; border-radius: 7px;
+             font-size: 14px; text-decoration: none; cursor: pointer }
+  header label { position: relative; background: #dce7fb }
+  header label:focus-within { outline: 2px solid #075d55 }
+  header input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer }
+  header a:hover, header label:hover { text-decoration: underline }
+  section { padding: 56px 0; justify-content: space-between }
+  section div { max-width: 460px }
+  h1 { font-size: clamp(36px, 5vw, 56px); line-height: 1.07; margin: 0 0 20px; letter-spacing: -2px }
+  p { color: #465f5d; margin: 0 0 24px; max-width: 400px; font-size: 18px }
+  aside { background: #e1e9df; padding: 20px 24px; border-radius: 14px }
+  aside::before { content: ""; border-radius: 50%; width: 12px; height: 12px; background: #d6a023 }
+  .ready aside::before { background: #09774d }
+  a { color: inherit; font-weight: bold; margin-left: auto }
+  button, input { border-radius: 8px; padding: 12px 20px; font: inherit; border: 1px solid #9cafaa; min-width: 0 }
+  button { color: white; font-weight: bold; background: #075d55; border-color: transparent; cursor: pointer }
+  button:disabled { background: #778985 }
+  .sent button { background: #324abb }
+  input { max-width: 208px; width: 52%; background: white }
+  section img { width: 37%; height: auto }
+  article { margin-top: 24px; padding: 36px; border-radius: 14px; background: #b4d8fa; min-height: 52vh }
+  article:nth-child(even) { background: #c5f274 }
+  h2 { font-size: 36px; letter-spacing: -1px; margin: 0 0 12px }
+  @media (max-width: 680px) { section img { display: none } section { padding: 32px 0 } form, aside, header { flex-wrap: wrap } }
+</style>
+<main>
+  <header>
+    <img src="/icon.svg" width="32" height="32" alt="">
+    Execute <span>Windows x64</span>
+    <a href="/execute.txt" download>Download text</a>
+    <label>Check file<input type="file" accept=".txt" aria-label="Verify the downloaded execute.txt on the local test server"></label>
+  </header>
+  <section>
+    <div>
+      <h1 id="headline">Hello, Chrome.</h1>
+      <p>This page is running in the Windows browser. Type a name to test keyboard and mouse input.</p>
+      <form>
+        <input aria-label="Name" placeholder="Your name" maxlength="18" autocomplete="off">
+        <button disabled>Say hello</button>
+      </form>
+    </div>
+    <img src="http://images.execute.test:8080/graphic.svg" width="300" height="240" alt="">
+  </section>
+  <aside><output>Waiting for the server…</output><a href="/next">Next page</a></aside>
+</main>
+<template>
+  <article>
+    <h2>Keep scrolling.</h2>
+    <p>The browser sends each wheel event to the Windows window. This page reads its new position in pixels.</p>
+    <strong aria-live="polite"></strong>
+  </article>
+  <article>
+    <h2>Try going back.</h2>
+    <p>Use the arrow next to the address bar to return to the first page. Your browser keeps its own history for this session.</p>
+    <a href="/">Return home</a>
+  </article>
+</template>
+<script>
+  const output = document.querySelector("output");
+  const input = document.querySelector("form input");
+  const button = document.querySelector("button");
+  const headline = document.querySelector("h1");
+  const link = document.querySelector("aside a");
+  const next = location.pathname === "/next";
+  const saved = localStorage.getItem("name");
+  document.querySelector('input[type="file"]').onchange = async event => {
+    const file = event.target.files[0];
+    if (!file) return;
+    try {
+      if (file.name !== "execute.txt" || file.size === 0 || file.size > 4096)
+        throw Error("Choose execute.txt from Download text");
+      if (file.lastModified <= 0) throw Error("Missing modification time");
+      if ((await file.arrayBuffer()).byteLength !== file.size) throw Error("Incomplete file read");
+      const response = await fetch("/check-file", {method:"POST",body:file});
+      if (await response.text() !== "match") throw Error("File differs from the download");
+      output.textContent = document.title = "Verified execute.txt (" + file.size + " bytes)";
+    } catch (error) {
+      output.textContent = document.title = "File check failed (" + error.message + ")";
+    }
+    event.target.value="";
+  };
+  input.addEventListener("input",event => {
+    if (event.inputType === "insertFromPaste") document.title = "Execute pasted " + input.value;
+  });
+  if (saved) {
+    input.value = saved;
+    headline.textContent = "Hi again, " + saved + ".";
+  }
+  if (next) {
+    headline.textContent = "Page two.";
+    document.querySelector("p").textContent = "Scroll down to see how far the page has moved, then use the back arrow in Chrome.";
+    link.href = "/";
+    link.textContent = "Back home";
+    document.querySelector("main").append(document.querySelector("template").content.cloneNode(true));
+    addEventListener("scroll", () => {
+      const position = Math.round(scrollY) + " px";
+      document.querySelector("strong").textContent = position;
+      document.title = scrollY > 100 ? "Execute scrolled " + position : "Execute page two";
+    });
+  }
+  document.querySelector("form").onsubmit = event => {
+    event.preventDefault();
+    const name = input.value.trim() || "Execute";
+    localStorage.setItem("name",name);
+    const greeting = "Hello, " + name + "!";
+    document.body.classList.add("sent");
+    headline.textContent = document.title = greeting;
+    button.textContent = "Say it again";
+  };
+  Promise.all([fetch("/status").then(response => response.json()),document.querySelector("section img").decode()]).then(([data]) => {
+    document.body.classList.add("ready");
+    output.textContent = data.message;
+    button.disabled = false;
+    document.title = next ? "Execute page two" : "Execute ready" + (saved ? " (" + saved + ")" : "");
+  }).catch(error => { output.textContent = document.title = "Fetch failed (" + error.name + ")"; });
+</script>
+</html>

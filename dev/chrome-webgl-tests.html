@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Preparing WebGL</title>
+<style>
+  * { box-sizing: border-box }
+  body { background: #142d38; color: #f9faf5; font: 16px/1.5 "Segoe UI", Tahoma, "Malgun Gothic", sans-serif }
+  main { width: min(92%, 840px); margin: 5vh auto }
+  header { font: bold 13px Tahoma, sans-serif; letter-spacing: 2px; color: #a9efbc }
+  h1 { font-size: 32px; letter-spacing: -1px; margin: 10px 0 20px }
+  section { display: flex; gap: 24px }
+  figure { width: 50%; margin: 0 }
+  canvas { display: block; width: 100%; height: auto; aspect-ratio: 4/3; border-radius: 14px; background: #203f4b }
+  figcaption { margin-top: 10px; font-weight: bold }
+  output { display: block; font-size: 14px; color: #bbd4d9 }
+  footer { margin-top: 22px; padding-top: 16px; border-top: 1px solid #46606a; font: 14px/1.5 Tahoma, sans-serif }
+</style>
+<main>
+  <header>EXECUTE / WINDOWS CHROME</header>
+  <h1>Checking WebGL</h1>
+  <section>
+    <figure>
+      <canvas width="400" height="300"></canvas>
+      <figcaption>WebGL 1 · Interpolated color</figcaption>
+      <output></output>
+    </figure>
+    <figure>
+      <canvas width="400" height="300"></canvas>
+      <figcaption>WebGL 2 · Indexed geometry</figcaption>
+      <output></output>
+    </figure>
+  </section>
+  <footer></footer>
+</main>
+<script>
+  const [left,right]=document.querySelectorAll("canvas");
+  const [first,second]=document.querySelectorAll("output");
+  const heading=document.querySelector("h1");
+  const footer=document.querySelector("footer");
+  const ko=navigator.language.startsWith("ko");
+  if (ko) {
+    document.documentElement.lang="ko";
+    heading.textContent="WebGL 그래픽 검사 중";
+    const [a,b]=document.querySelectorAll("figcaption");
+    a.textContent="WebGL 1 · 색상 보간";
+    b.textContent="WebGL 2 · 인덱스 버퍼와 깊이 검사";
+  }
+
+  function setup(canvas,version,vert,frag,points,size) {
+    const gl=canvas.getContext(version,{preserveDrawingBuffer:true,antialias:false,depth:true});
+    if (!gl) throw Error(version+" context unavailable");
+    const program=gl.createProgram();
+    for (const [type,code] of [[gl.VERTEX_SHADER,vert],[gl.FRAGMENT_SHADER,frag]]) {
+      const shader=gl.createShader(type);
+      gl.shaderSource(shader,code);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program,shader);
+      gl.deleteShader(shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(points),gl.STATIC_DRAW);
+    const pos=gl.getAttribLocation(program,"pos");
+    gl.enableVertexAttribArray(pos);
+    gl.vertexAttribPointer(pos,size,gl.FLOAT,false,0,0);
+    gl.disable(gl.DITHER);
+    gl.clearColor(.97,.97,.94,1);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    return {gl,program};
+  }
+
+  function pixel(gl,x,y,expected) {
+    const bytes=new Uint8Array(4);
+    gl.readPixels(x,y,1,1,gl.RGBA,gl.UNSIGNED_BYTE,bytes);
+    if (gl.getError()!==gl.NO_ERROR || gl.isContextLost() ||
+        !expected.every((n,i)=>Math.abs(bytes[i]-n)<=3))
+      throw Error("Unexpected RGBA "+bytes+" at "+x+","+y);
+    return bytes.join(", ");
+  }
+
+  function triangle() {
+    const {gl}=setup(left,"webgl",
+      "attribute vec2 pos; varying vec3 rgb; void main(){gl_Position=vec4(pos,0.,1.);rgb=vec3(.2+.42*(pos.x+1.),.6+.35*pos.y,.8);}",
+      "precision mediump float; varying vec3 rgb; void main(){gl_FragColor=vec4(rgb,1.);}",
+      [-.82,-.72, .82,-.72, 0,.85],2);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    first.textContent="RGBA  "+pixel(gl,200,150,[158,153,204,255]);
+    pixel(gl,20,248,[247,247,240,255]);
+    const info=gl.getExtension("WEBGL_debug_renderer_info");
+    footer.textContent=gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.VERSION);
+  }
+
+  function cube() {
+    const {gl,program}=setup(right,"webgl2",
+      "#version 300 es\nin vec3 pos; void main(){gl_Position=vec4(.67*(pos.x-pos.z),.40*(2.*pos.y-pos.x-pos.z),-.55*(pos.x+pos.y+pos.z),1.);}",
+      "#version 300 es\nprecision highp float; uniform vec3 tint; out vec4 color; void main(){color=vec4(tint,1.);}",
+      [-.5,-.5,-.5, .5,-.5,-.5, .5,.5,-.5, -.5,.5,-.5,
+       -.5,-.5,.5, .5,-.5,.5, .5,.5,.5, -.5,.5,.5],3);
+    const faces=[[3,2,6,7],[4,5,6,7],[1,2,6,5],[0,1,5,4],[0,1,2,3],[0,3,7,4]];
+    const colors=[[98,226,197],[91,100,225],[255,134,91]];
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+    const indices=faces.flatMap(([a,b,c,d])=>[a,b,c,a,c,d]);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
+    gl.enable(gl.DEPTH_TEST);
+    // The hidden faces are last. Without a working depth buffer they would
+    // replace the visible faces with red pixels.
+    const tint=gl.getUniformLocation(program,"tint");
+    for (let i=0;i<faces.length;i++) {
+      gl.uniform3fv(tint,(colors[i]??[255,0,0]).map(x=>x/255));
+      gl.drawElements(gl.TRIANGLES,6,gl.UNSIGNED_SHORT,i*12);
+    }
+    for (const [i,[x,y]] of [[200,210],[133,120],[267,120]].entries())
+      pixel(gl,x,y,[...colors[i],255]);
+    second.textContent=ko ? "삼각형 12개 · 앞면 3개 확인" : "12 triangles · 3 visible faces verified";
+  }
+  try {
+    triangle();
+    cube();
+    heading.textContent=ko ? "WebGL 1과 2가 모두 동작합니다" : "WebGL 1 and 2 passed";
+    document.title="WebGL passed";
+  } catch (error) {
+    heading.textContent="WebGL failed";
+    footer.textContent=error.message;
+    document.title="WebGL failed · "+error.message.slice(0,96);
+  }
+</script>
+</html>

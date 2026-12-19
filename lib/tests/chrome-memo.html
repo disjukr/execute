@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Preparing memo</title>
+<style>
+  * { box-sizing:border-box }
+  body { background:#f2f3ec; color:#153334; font:17px/1.55 "Segoe UI",Tahoma,"Malgun Gothic",sans-serif }
+  main { width:min(780px,90%); margin:8vh auto }
+  header { display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid #c7d4c8; padding-bottom:20px }
+  b { font: bold 14px Tahoma,sans-serif; color:#24605a; letter-spacing:2px }
+  #mode { font-size:14px; font-weight:bold; background:#d8e5db; border-radius:20px; padding:7px 15px }
+  .cached #mode { background:#c8ef83 }
+  h1 { font-size:34px; letter-spacing:-1px; margin:36px 0 12px }
+  p { color:#406263; margin:0 }
+  form { display:flex; gap:12px; margin:24px 0 }
+  input,button { padding:15px; border:1px solid #adc0ba; font:inherit; border-radius:10px; min-width:0 }
+  input { flex:1 }
+  button { cursor:pointer; background:#075d55; color:#fff; border:none; font-weight:bold; width:116px }
+  button:disabled { cursor:default; background:#788b81 }
+  section { border-radius:14px; background:#fff; padding:26px 28px; border-left:7px solid #8bb16b }
+  output { display:block; font-size:25px; overflow-wrap:anywhere; font-weight:bold; margin-top:6px }
+  footer { padding-top:20px; color:#476062; font-size:14px }
+</style>
+<main>
+  <header><b>EXECUTE / MEMO</b><span id="mode">Service Worker</span></header>
+  <h1>Opening the notebook</h1>
+  <p></p>
+  <form>
+    <input required maxlength="64" autocomplete="off" aria-label="Memo">
+    <button disabled>Save</button>
+  </form>
+  <section><b>INDEXEDDB</b><output>—</output></section>
+  <footer></footer>
+</main>
+<script>
+  const $=selector=>document.querySelector(selector);
+  const ko=navigator.language.startsWith("ko");
+  const text=(en,kr)=>ko ? kr : en;
+  const input=$("input"),button=$("button"),output=$("output");
+  document.documentElement.lang=ko ? "ko" : "en";
+  button.textContent=text("Save","저장");
+  input.placeholder=text("Write a note","한 줄 메모를 입력하세요");
+  input.setAttribute("aria-label",text("Memo","메모"));
+  function fail(error) {
+    document.title="Memo failed · "+error.message.slice(0,90);
+    $("p").textContent=document.title;
+  }
+  function ready(request) {
+    return new Promise((resolve,reject)=>{
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>reject(request.error);
+    });
+  }
+  async function openMemo() {
+    const workers=navigator.serviceWorker;
+    const cached=!!workers.controller;
+    if (!cached) {
+      const controlled=new Promise(resolve=>workers.addEventListener("controllerchange",resolve,{once:true}));
+      await workers.register("/sw.js");
+      await workers.ready;
+      if (!workers.controller) await controlled;
+    }
+    if ((await (await fetch("/control")).text())!=="memo-v1") throw Error("No service worker response");
+    const open=indexedDB.open("execute-memo",1);
+    open.onupgradeneeded=()=>open.result.createObjectStore("notes");
+    const db=await ready(open);
+    const load=()=>ready(db.transaction("notes").objectStore("notes").get("current"));
+    const previous=await load();
+    if (cached) document.body.classList.add("cached");
+    $("#mode").textContent=cached ? text("From cache","캐시에서 열림") : text("Installed","설치 완료");
+    $("h1").textContent=cached ? text("Back in the notebook","다시 열린 메모장") : text("A note for later","한 줄 메모장");
+    $("p").textContent=cached ?
+      text("The service worker opened this page from Cache Storage.","서비스 워커가 캐시에 보관한 페이지를 불러왔습니다.") :
+      text("Save a note, close the guest browser and reopen it without its server.",
+        "메모를 저장하고 안쪽 크롬 창을 닫은 뒤 ‘다시 열기’를 누르면 서버 없이 열립니다.");
+    $("footer").textContent=text("Notes are discarded when you close the outer window.",
+      "바깥 창을 닫으면 메모와 임시 프로필이 모두 사라집니다.");
+    output.textContent=previous ?? text("No note yet","아직 메모가 없습니다.");
+    $("form").onsubmit=async event=>{
+      event.preventDefault();
+      const value=input.value;
+      button.disabled=true;
+      try {
+        const tx=db.transaction("notes","readwrite",{durability:"strict"});
+        tx.objectStore("notes").put(value,"current");
+        await new Promise((resolve,reject)=>{
+          tx.oncomplete=resolve;
+          tx.onabort=()=>reject(tx.error || Error("Write aborted"));
+        });
+        const saved=await load();
+        if (saved!==value) throw Error("Note did not match");
+        output.textContent=saved;
+        input.value="";
+        document.title="Memo saved "+saved;
+      } catch(error) { fail(error); }
+      finally { button.disabled=false; }
+    };
+    button.disabled=false;
+    document.title=cached ? "Memo offline "+(previous??"") : "Memo ready";
+  }
+  openMemo().catch(fail);
+</script>
+</html>

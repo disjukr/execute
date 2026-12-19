@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audio ready</title>
+<style>
+  * { box-sizing: border-box }
+  body { background: #f6f6ef; color: #122f32; font: 17px/1.55 "Malgun Gothic", "Segoe UI", Tahoma, sans-serif }
+  main { max-width: 800px; width: 90%; margin: 7vh auto }
+  header { font: bold 14px Tahoma, sans-serif; color: #18705a; letter-spacing: 1.8px }
+  h1 { margin: 14px 0 20px; font-size: 38px; letter-spacing: -1.2px }
+  canvas { display: block; width: 100%; height: auto; border-radius: 16px; background: #163f45 }
+  dl { display: flex; margin: 24px 0 28px; gap: 20px; flex-wrap: wrap }
+  dl div { flex: 1 0 135px }
+  dt { font-size: 14px; color: #526b66 }
+  dd { font-size: 24px; font-weight: bold; margin: 2px 0 }
+  section { display: flex; align-items: center; flex-wrap: wrap; gap: 18px }
+  button { background: #075d55; color: white; font: inherit; font-weight: bold; border-radius: 8px;
+           padding: 12px 22px; border: none; cursor: pointer }
+  button:disabled { background: #718584 }
+  output { color: #345d57 }
+</style>
+<main>
+  <header>EXECUTE / WINDOWS CHROME</header>
+  <h1>Web Audio 재생 검사</h1>
+  <canvas width="800" height="160" aria-label="시험 신호의 앞부분을 나타낸 파형"></canvas>
+  <dl>
+    <div><dt>출력 장치</dt><dd id="devices">–</dd></div>
+    <div><dt>샘플링 주파수</dt><dd id="rate">–</dd></div>
+    <div><dt>신호 주파수</dt><dd>440 Hz</dd></div>
+    <div><dt>길이</dt><dd>1초</dd></div>
+  </dl>
+  <section>
+    <button type="button">시험음 재생</button>
+    <output>버튼을 누르면 1초 동안 작은 소리가 납니다.</output>
+  </section>
+</main>
+<script>
+  const button = document.querySelector("button");
+  const status = document.querySelector("output");
+  const plot = document.querySelector("canvas").getContext("2d");
+  function draw(samples) {
+    plot.clearRect(0, 0, 800, 160);
+    plot.fillStyle = "#31585b";
+    for (let x = 40; x < 800; x += 40) plot.fillRect(x, 0, 1, 160);
+    for (let y = 40; y < 160; y += 40) plot.fillRect(0, y, 800, 1);
+    plot.strokeStyle = "#c7f775";
+    plot.lineWidth = 3;
+    plot.beginPath();
+    for (let x = 0; x < 800; x++) plot.lineTo(x, 80 - 56 * (samples?.[x] ?? 0));
+    plot.stroke();
+  }
+  draw();
+  button.onclick = async () => {
+    button.disabled = true;
+    status.value = "가상 출력 장치를 확인하고 있습니다.";
+    document.title = "Audio running";
+    let ctx;
+    try {
+      ctx = new AudioContext({sampleRate: 48000});
+      const started = ctx.resume();
+      const offline = new OfflineAudioContext(1, 48000, 48000);
+      const tone = offline.createOscillator();
+      tone.frequency.value = 440;
+      tone.connect(offline.destination);
+      tone.start();
+      const buffer = await offline.startRendering();
+      const samples = buffer.getChannelData(0);
+      if (samples[27] < 0.99 || samples[82] > -0.99) throw Error("Unexpected waveform");
+      draw(samples);
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const outputs = devices.filter(d => d.kind === "audiooutput");
+      document.querySelector("#devices").textContent = outputs.length + "개";
+      document.querySelector("#rate").textContent = ctx.sampleRate.toLocaleString("en-US") + " Hz";
+      await started;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      const level = ctx.createGain();
+      // Schedule ahead so the render thread can receive the whole envelope.
+      const now = ctx.currentTime + 0.25;
+      level.gain.setValueAtTime(0, now);
+      level.gain.linearRampToValueAtTime(0.08, now + 0.03);
+      level.gain.setValueAtTime(0.08, now + 0.96);
+      level.gain.linearRampToValueAtTime(0, now + 1);
+      source.connect(level).connect(ctx.destination);
+      const played = new Promise(resolve => source.onended = resolve);
+      source.start(now);
+      await played;
+      // onended marks the end of rendering. Leave queued output time to
+      // reach the device before AudioContext.close() stops the stream.
+      await new Promise(resolve => setTimeout(resolve, 250));
+      await ctx.close();
+      status.value = "48,000개 샘플을 생성하고 재생을 마쳤습니다.";
+      document.title = "Audio complete";
+    } catch (error) {
+      if (ctx && ctx.state !== "closed") await ctx.close().catch(() => {});
+      status.value = document.title = "Audio failed " + error;
+    } finally {
+      button.disabled = false;
+    }
+  };
+</script>
+</html>

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>Running Execute checks</title>
+<style>
+  body { background: #faf8f3; color: #183b42; font: 18px/1.7 "Malgun Gothic", sans-serif; margin: 44px 9%; }
+  header { font: 16px "Segoe UI", Tahoma, sans-serif; letter-spacing: 1.25px; color: #12715d; }
+  h1 { font-size: 32px; }
+  #steps { list-style: none; margin: 24px 0; padding: 0; counter-reset: step; max-width: 750px; }
+  li { display: flex; align-items: center; padding: 14px 0; border-bottom: 1px solid #daded5; counter-increment: step; }
+  li::before { content: counter(step,decimal-leading-zero); color: #12715d; font: bold 15px Tahoma; margin-right: 24px; }
+  li::after { content: "통과"; padding: 3px 14px; margin-left: auto; background: #e1eedc; border-radius: 20px;
+    color: #17624b; font-size: 14px; font-weight: bold; }
+  canvas { display: block; border-radius: 12px; max-width: 100%; }
+  section { max-width: 750px; background: #16444b; color: white; border-radius: 12px; padding: 24px 30px;
+    box-sizing: border-box; }
+  strong { color: #cdf57e; }
+  #failure { color: #a52728; }
+</style>
+<header>EXECUTE / WINDOWS CHROME</header>
+<h1>로컬 페이지 실행 검사</h1>
+<canvas width="750" height="90"></canvas>
+<ol id="steps"></ol>
+<p id="failure"></p>
+<section hidden><strong></strong> · Chrome에서 모든 검사를 마쳤습니다.</section>
+<script>
+  // This file runs entirely inside the Windows browser. No host-page APIs,
+  // scripts, network connections or other files are needed.
+  function check(name, pass) {
+    if (!pass) throw Error(name);
+    const item = document.createElement("li");
+    item.textContent = name;
+    document.querySelector("#steps").append(item);
+  }
+
+  function request(operation) {
+    return new Promise((resolve, reject) => {
+      operation.onsuccess = () => resolve(operation.result);
+      operation.onerror = () => reject(operation.error);
+    });
+  }
+
+  async function run() {
+    const ctx = document.querySelector("canvas").getContext("2d");
+    const gradient = ctx.createLinearGradient(0, 0, 750, 90);
+    gradient.addColorStop(0, "#16444b");
+    gradient.addColorStop(1, "#388576");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, 750, 90);
+    ctx.fillStyle = "#cdf57e";
+    ctx.font = "bold 24px Tahoma";
+    ctx.fillText("2D Canvas", 28, 54);
+    for (let i = 0; i < 19; i++) {
+      ctx.fillStyle = ["#ebeeeb", "#cbef7c", "#ffd58a"][i % 3];
+      const height = 13 + (i * i * 3) % 45;
+      ctx.fillRect(300 + i * 22, 75 - height, 11, height);
+    }
+    check("Canvas 2D · 픽셀 읽기", ctx.getImageData(305, 67, 1, 1).data.join(",") === "235,238,235,255");
+
+    const url = URL.createObjectURL(new Blob([
+      "onmessage = e => {",
+      "  const context = new OffscreenCanvas(4, 4).getContext('2d');",
+      "  context.fillStyle = '#20735c';",
+      "  context.fillRect(0, 0, 4, 4);",
+      "  postMessage({sum:e.data.reduce((n, x) => n + x, 0), rgba:context.getImageData(1, 1, 1, 1).data});",
+      "}",
+    ], {type:"text/javascript"}));
+    const worker = new Worker(url);
+    try {
+      const result = await new Promise((resolve, reject) => {
+        worker.onmessage = e => resolve(e.data);
+        worker.onerror = e => reject(Error(e.message));
+        worker.postMessage([13, 14, 15]);
+      });
+      check("Web Worker · 메시지 왕복", result.sum === 42);
+      check("OffscreenCanvas · 작업자 스레드에서 그리기", result.rgba.join(",") === "32,115,92,255");
+    } finally {
+      worker.terminate();
+      URL.revokeObjectURL(url);
+    }
+
+    const opening = indexedDB.open("verify", 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore("docs");
+    const db = await request(opening);
+    try {
+      const tx = db.transaction("docs", "readwrite");
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+        tx.objectStore("docs").put({id:42, value:"한글"}, "doc");
+      });
+      const doc = await request(db.transaction("docs").objectStore("docs").get("doc"));
+      check("IndexedDB · 쓰기와 다시 읽기", doc.value === "한글" && doc.id === 42);
+    } finally {
+      db.close();
+    }
+
+    // (module (func (export "f") (result i32) i32.const 42))
+    const wasm = await WebAssembly.instantiate(new Uint8Array([
+      0,97,115,109,1,0,0,0, 1,5,1,96,0,1,127, 3,2,1,0, 7,5,1,1,102,0,0, 10,6,1,4,0,65,42,11,
+    ]));
+    check("WebAssembly · 모듈 실행", wasm.instance.exports.f() === 42);
+    check("JavaScript · Intl 한국어 숫자 형식", new Intl.NumberFormat("ko-KR").format(1234567) === "1,234,567");
+    const bytes = new Uint8Array([0xc7,0xd1,0xb1,0xdb]);
+    check("TextDecoder · EUC-KR 한글 읽기", new TextDecoder("euc-kr",{fatal:true}).decode(bytes)==="한글");
+    const composed = "한글".normalize("NFD");
+    const segments = new Intl.Segmenter("ko-KR",{granularity:"grapheme"}).segment(composed);
+    check("Intl.Segmenter · 자모를 두 음절로 묶기", [...segments].length===2 && composed.normalize("NFC")==="한글");
+    const file = new File(["한글과 그림\n".repeat(4096)], "확인.txt", {type:"text/plain"});
+    const compressed = await new Response(file.stream().pipeThrough(new CompressionStream("gzip"))).blob();
+    const restored = await new Response(compressed.stream().pipeThrough(new DecompressionStream("gzip"))).text();
+    check("CompressionStream · 한글 문서 압축과 복원", compressed.size < file.size && restored===await file.text());
+    const png = await new Promise(resolve => ctx.canvas.toBlob(resolve,"image/png"));
+    const picture = await createImageBitmap(png);
+    const copy = new OffscreenCanvas(picture.width,picture.height).getContext("2d");
+    copy.drawImage(picture,0,0);
+    picture.close();
+    check("ImageBitmap · PNG 저장과 다시 읽기", copy.getImageData(305,67,1,1).data.join(",")==="235,238,235,255");
+    const summary=document.querySelector("section");
+    summary.querySelector("strong").textContent=document.querySelector("#steps").children.length+"개 통과";
+    summary.hidden=false;
+    document.title = "Execute checks passed";
+  }
+
+  run().catch(error => {
+    document.title = "Execute check failed " + error.message;
+    document.querySelector("#failure").textContent = document.title;
+  });
+</script>
