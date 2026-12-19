@@ -337,15 +337,35 @@ static int has_access(uintptr_t va,size_t bytes,unsigned rights) {
     }
     return 1;
 }
-uint8_t *translate(uint64_t va, unsigned access) {
+static inline uint8_t *access_page(uint64_t va,unsigned access,int *section) {
     uint64_t *e=pte(va);
     uint64_t state=e ? __atomic_load_n(e,__ATOMIC_RELAXED) : 0;
     if (!e || ((state>>1)&access)!=access) guest_fault(va,access);
     if (access&WRITE) {
         if (!(state&PTE_DIRTY)) mark_guest_write_watch(va);
-        if (state&PTE_SECTION) section_access((uintptr_t)physical(state)/PAGE,SECTION_NATIVE_WRITE);
+        if (section) *section=!!(state&PTE_SECTION);
+        else if (state&PTE_SECTION) section_access((uintptr_t)physical(state)/PAGE,SECTION_NATIVE_WRITE);
     }
     return (uint8_t *)physical(state)+va%PAGE;
+}
+uint8_t *translate(uint64_t va,unsigned access) {
+    return access_page(va,access,NULL);
+}
+
+/* These operations finish before the pointer can escape. Publish the page
+ * after the store so the broker can consume its bit without losing a write
+ * that races an IPC handoff. Pointers returned by translate stay tracked. */
+static inline void copy_chunk(uintptr_t va,const void *src,size_t size) {
+    int section;
+    uint8_t *out=access_page(va,WRITE,&section);
+    __builtin_memmove(out,src,size);
+    if (section) section_access((uintptr_t)out/PAGE,SECTION_STORED);
+}
+static inline void fill_chunk(uintptr_t va,int value,size_t size) {
+    int section;
+    uint8_t *out=access_page(va,WRITE,&section);
+    __builtin_memset(out,value,size);
+    if (section) section_access((uintptr_t)out/PAGE,SECTION_STORED);
 }
 uint32_t nt_memory_call(unsigned op, uint64_t process, uint64_t ap, uint64_t a3,
                         uint64_t a4, uint64_t a5, uint64_t a6) {
@@ -415,13 +435,13 @@ void guest_read(void *out,uintptr_t va,size_t size) {
 }
 void guest_write(uintptr_t va,const void *in,size_t size) {
     if (size && va<VA_LIMIT && size<=PAGE-va%PAGE) {
-        __builtin_memcpy(translate(va,WRITE),in,size);
+        copy_chunk(va,in,size);
         return;
     }
     validate(va,size,WRITE);
     for (size_t n; size; va+=n,size-=n) {
         n=chunk(va,size);
-        __builtin_memcpy(translate(va,WRITE),in,n);
+        copy_chunk(va,in,n);
         in=(const char *)in+n;
     }
 }
@@ -472,13 +492,13 @@ EXPORT("guestSpan") void *guest_span(uintptr_t address,uintptr_t offset,size_t s
 }
 EXPORT("memset") uintptr_t heap_memset(uintptr_t va,int value,size_t size) {
     if (size && va<VA_LIMIT && size<=PAGE-va%PAGE) {
-        __builtin_memset(translate(va,WRITE),value,size);
+        fill_chunk(va,value,size);
         return va;
     }
     validate(va,size,WRITE);
     for (size_t i=0,n; i<size; i+=n) {
         n=chunk(va+i,size-i);
-        __builtin_memset(translate(va+i,WRITE),value,n);
+        fill_chunk(va+i,value,n);
     }
     return va;
 }
@@ -498,14 +518,14 @@ EXPORT("NtProtectVirtualMemory") unsigned wine_protect(uintptr_t process, uintpt
 EXPORT("memcpy") uintptr_t guest_memcpy(uintptr_t dst, uintptr_t src, size_t size) {
     if (size && size<=PAGE-dst%PAGE && size<=PAGE-src%PAGE) {
         const void *source=translate(src,READ);
-        __builtin_memmove(translate(dst,WRITE),source,size);
+        copy_chunk(dst,source,size);
         return dst;
     }
     validate(dst,size,WRITE);
     validate(src,size,READ);
     for (size_t i=0,n; i<size; i+=n) {
         n=chunk(dst+i,chunk(src+i,size-i));
-        __builtin_memcpy(translate(dst+i,WRITE),vm_host(src+i),n);
+        copy_chunk(dst+i,vm_host(src+i),n);
     }
     return dst;
 }
