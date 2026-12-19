@@ -9,6 +9,15 @@ static void child(void)
     static const WCHAR directory[]=L"C:\\Apps";
     static const WCHAR path[]=L"C:\\Apps\\file-lifetime.dat";
     DWORD value=GetCurrentProcessId(), size=0, copy=0;
+    const WCHAR *command=GetCommandLineW()+1;
+    ULONG_PTR inherited=0;
+    for (unsigned i=0;i<8;i++) inherited=(inherited<<4)|(command[i]-'A');
+    HANDLE reader=(HANDLE)inherited,dup;
+    DWORD flags=0;
+    if (!GetHandleInformation(reader,&flags) || !(flags&HANDLE_FLAG_INHERIT) ||
+        !DuplicateHandle(GetCurrentProcess(),reader,GetCurrentProcess(),&dup,0,FALSE,DUPLICATE_SAME_ACCESS) ||
+        !CloseHandle(reader) || !ReadFile(dup,&copy,4,&size,NULL) || size!=4 || copy!=0x12345678 ||
+        !CloseHandle(dup)) ExitProcess(15);
     HANDLE watch=FindFirstChangeNotificationW(directory,FALSE,FILE_NOTIFY_CHANGE_FILE_NAME);
     if (watch==INVALID_HANDLE_VALUE) ExitProcess(11);
     HANDLE file=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,0,NULL,CREATE_NEW,0,NULL);
@@ -27,13 +36,20 @@ static PROCESS_INFORMATION launch(void)
 {
     STARTUPINFOW si={.cb=sizeof(si)};
     PROCESS_INFORMATION pi;
-    WCHAR command[]=L"!";
-    DWORD code;
-    if (!CreateProcessW(L"C:\\Apps\\file-lifetime.exe",command,NULL,NULL,FALSE,0,NULL,NULL,&si,&pi))
+    WCHAR command[10]=L"!";
+    SECURITY_ATTRIBUTES attrs={sizeof(attrs),NULL,TRUE};
+    static const WCHAR path[]=L"C:\\Apps\\inherited.dat";
+    HANDLE file=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,0,&attrs,CREATE_NEW,0,NULL);
+    DWORD code,bytes,value=0x12345678;
+    if (file==INVALID_HANDLE_VALUE || !WriteFile(file,&value,4,&bytes,NULL) || bytes!=4 ||
+        SetFilePointer(file,0,NULL,FILE_BEGIN)!=0) ExitProcess(27);
+    for (unsigned i=0;i<8;i++) command[i+1]='A'+(((ULONG_PTR)file>>(28-i*4))&15);
+    if (!CreateProcessW(L"C:\\Apps\\file-lifetime.exe",command,NULL,NULL,TRUE,0,NULL,NULL,&si,&pi))
         ExitProcess(21);
     if (WaitForSingleObject(pi.hProcess,15000)!=WAIT_OBJECT_0 ||
         !GetExitCodeProcess(pi.hProcess,&code)) ExitProcess(22);
     if (code!=42) ExitProcess(100+code);
+    if (SetFilePointer(file,0,NULL,FILE_CURRENT)!=4 || !CloseHandle(file) || !DeleteFileW(path)) ExitProcess(28);
     if (!CloseHandle(pi.hThread) || !CloseHandle(pi.hProcess)) ExitProcess(23);
     return pi;
 }

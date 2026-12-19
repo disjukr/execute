@@ -1493,7 +1493,7 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
         }
     }
     if (!name.length) return 0xc0000033;
-    if (attr.root || attr.security || attr.quality || (attr.flags & ~0x40u) ||
+    if (attr.root || attr.security || attr.quality || (attr.flags & ~0x42u) ||
         allocation || ea || ea_size || !disposition || (options & ~0x71u) ||
         (disposition != 1 && (file_attributes & ~0x80u))) return 0xc00000bb;
     if ((options & 0x30u) == 0x30u || ((options & 0x30u) && !(access & 0x100000u)))
@@ -1504,7 +1504,7 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
     if ((options&1) && (options&0x40)) return 0xc000000d;
     if ((options&1) && disposition!=1) return 0xc00000bb;
     int result=file_open(name.address,name.length/2+2,access,share,modes[disposition] |
-            ((options&1)<<8) | ((options&0x30u) ? 0 : 512),&last_error);
+            ((options&1)<<8) | ((options&0x30u) ? 0 : 512) | ((attr.flags&2) ? 2048 : 0),&last_error);
     switch (result) {
     case -2: return 0xc0000034; /* STATUS_OBJECT_NAME_NOT_FOUND */
     case -3: return 0xc000003a; /* STATUS_OBJECT_PATH_NOT_FOUND */
@@ -3855,6 +3855,18 @@ dispatch_service:;
         unsigned mode=stack_argument(40), flags=stack_argument(48), last=0;
         if (flags&0x40000000u) mode|=512; /* FILE_FLAG_OVERLAPPED */
         if (flags&0x02000000u) mode|=1024; /* FILE_FLAG_BACKUP_SEMANTICS */
+        if (regs.gpr[9]) {
+            /* Win64 SECURITY_ATTRIBUTES.bInheritHandle. Only expose grants
+             * already available within this guest process group. */
+            uint32_t inherit;
+            if (!guest_can_access(regs.gpr[9],20,READ)) {
+                set_error(87);
+                regs.gpr[0]=UINT64_MAX;
+                break;
+            }
+            guest_read(&inherit,regs.gpr[9]+16,4);
+            if (inherit) mode|=2048;
+        }
         int result=regs.gpr[1] ? file_open(regs.gpr[1],(slot-2)/2==OPEN_FILE_W,regs.gpr[2],regs.gpr[8],mode,&last) : -87;
         if (result<0 || (mode&255)==2 || (mode&255)==4) set_error(result<0 ? (unsigned)-result : last);
         regs.gpr[0] = result<0 ? UINT64_MAX : (unsigned)result;
