@@ -330,8 +330,9 @@ node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --youtube-
 ```
 
 `--duckduckgo` opens the home page, enters `한글 위키백과` (or `Wikipedia`
-in English), checks the results title, results connection and rendered
-content, then scrolls the results. It also allows the links, external-content
+in English), checks the results title and connection, then waits for at
+least two visible link headings before scrolling. It verifies that both
+the scrollbar and the list move. It also allows the links, external-content
 and icons hosts under duckduckgo.com.
 
 Both YouTube checks wait for the guest play button to highlight, return

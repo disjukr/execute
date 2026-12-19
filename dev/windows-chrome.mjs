@@ -11,6 +11,7 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
+import {resultHeadings} from "./chrome-search.mjs";
 
 const {values} = parseArgs({options:{
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
@@ -341,7 +342,7 @@ function monitorMidi() {
 
 // Runs on the host page. Locate the test button from the guest framebuffer,
 // never from a host DOM mirror of the page that Windows Chrome rendered.
-function sample(video,shader,readTrack) {
+function sample(video,shader,readTrack,readHeadings) {
   if (!window.chromeProbe) return;
   const candidates = [...document.querySelectorAll("main canvas")].filter(c =>
     c.getBoundingClientRect().width >= 600 && c.getBoundingClientRect().height >= 380);
@@ -485,6 +486,7 @@ function sample(video,shader,readTrack) {
   state.found = highlight>50;
   state.versionText = white > 8000 && ink > 260;
   state.edges = edges;
+  if (readHeadings) state.resultHeadings=readHeadings(pixels,width,height);
   if (shader) {
     // Exclude the browser chrome and the changing frame counter.
     const frame=[];
@@ -557,7 +559,8 @@ async function drive(cdp,entry) {
     writeFileSync(join(out,name+".png"),Buffer.from(data,"base64"));
   }
   const sampleExpression="("+sample.toString()+")("+!!video+","+!!values.shader+","+
-    (video ? playbackTrack.toString() : "null")+")";
+    (video ? playbackTrack.toString() : "null")+","+
+    (values.duckduckgo ? resultHeadings.toString() : "null")+")";
   async function readState() {
     const snapshot = await call("Runtime.evaluate",{expression:sampleExpression,returnByValue:true});
     if (snapshot.exceptionDetails) throw Error(snapshot.exceptionDetails.exception?.description);
@@ -622,7 +625,7 @@ async function drive(cdp,entry) {
           const audio=pcm?.rate ? (pcm.nonzero/pcm.rate).toFixed(2)+" s" : undefined;
           const received=transport.stats.reduce((sum,t)=>sum+t.received,0);
           console.log("Waiting for "+name+" at "+(Date.now()-start)+" ms",
-            JSON.stringify({received,edges,thumb,play,progress,audio}));
+            JSON.stringify({received,edges,thumb,play,progress,audio,resultHeadings:state.resultHeadings}));
           await capture(name+"-waiting");
           reportAfter=Date.now()+60000;
         }
@@ -665,7 +668,7 @@ async function drive(cdp,entry) {
       const {printSize,pageSize,archiveSize,illustration}=state;
       checkpoints.push({name,ms,title,rect,popups,thumb,session,processes,reusedPids,active,exit,requests,edges:state.edges,
         printSize,pageSize,archiveSize,illustration,pcm,midi:state.midi,webglPixels:state.webglPixels,downloadSize,found,
-        windows:state.windows,switcher:state.switcher,focused:state.focused});
+        windows:state.windows,switcher:state.switcher,focused:state.focused,resultHeadings:state.resultHeadings});
       console.log(name + " at " + ms + " ms");
       return;
     }
@@ -816,7 +819,8 @@ async function drive(cdp,entry) {
         await sleep(2600);
         await press("Enter","Enter",13);
         const results=s=>s.title?.startsWith(query) && s.title.includes("DuckDuckGo") &&
-          s.requests.includes("TCP links.duckduckgo.com:443") && s.edges>1500 && s.thumb!=null;
+          s.requests.includes("TCP links.duckduckgo.com:443") && s.edges>1500 && s.thumb!=null &&
+          s.resultHeadings?.length>=2;
         await until("02-results",results);
         await scroll("02-results-scroll",results,515);
       }
