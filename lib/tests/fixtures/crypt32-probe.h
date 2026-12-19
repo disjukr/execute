@@ -29,6 +29,12 @@ static void check_cert_store(HMODULE crypt)
     CERT_IMPORT(CertEnumCertificatesInStore);
     CERT_IMPORT(CertFreeCertificateContext);
     CERT_IMPORT(CertCloseStore);
+    CERT_IMPORT(CertCompareCertificateName);
+    CERT_IMPORT(CertCompareIntegerBlob);
+    CERT_IMPORT(CertCompareCertificate);
+    CERT_IMPORT(CertVerifyTimeValidity);
+    CERT_IMPORT(CertVerifyValidityNesting);
+    CERT_IMPORT(CertFindExtension);
     CERT_IMPORT(CertGetCertificateChain);
     CERT_IMPORT(CertFreeCertificateChain);
 #undef CERT_IMPORT
@@ -54,6 +60,39 @@ static void check_cert_store(HMODULE crypt)
         lstrcmpA(cert->pCertInfo->rgExtension[0].pszObjId,"2.5.29.19") ||
         !cert->pCertInfo->rgExtension[0].fCritical) ExitProcess(1503);
 
+    {
+        CERT_INFO *info=cert->pCertInfo, second=*info;
+        BYTE serial[]={4,3,2,1,0}, positive[]={0x80,0}, negative[]={0x80,0xff};
+        CRYPT_INTEGER_BLOB a={1,negative}, b={sizeof(negative),negative};
+        CERT_NAME_BLOB empty={0};
+        if (!pCertCompareCertificateName(X509_ASN_ENCODING,&info->Issuer,&info->Subject) ||
+            !pCertCompareCertificateName(X509_ASN_ENCODING,&empty,&empty) ||
+            pCertCompareCertificateName(X509_ASN_ENCODING,&info->Issuer,&empty) ||
+            !pCertCompareIntegerBlob(&a,&b)) ExitProcess(1512);
+        b.pbData=positive;
+        if (pCertCompareIntegerBlob(&a,&b)) ExitProcess(1513);
+        second.SerialNumber=(CRYPT_INTEGER_BLOB){sizeof(serial),serial};
+        if (!pCertCompareCertificate(X509_ASN_ENCODING,info,&second)) ExitProcess(1514);
+        serial[0]++;
+        if (pCertCompareCertificate(X509_ASN_ENCODING,info,&second)) ExitProcess(1515);
+        serial[0]--;
+        second.Issuer=empty;
+        if (pCertCompareCertificate(X509_ASN_ENCODING,info,&second)) ExitProcess(1516);
+
+        FILETIME early={0}, late={0,0x04000000};
+        if (pCertVerifyTimeValidity(&info->NotBefore,info) ||
+            pCertVerifyTimeValidity(&info->NotAfter,info) ||
+            pCertVerifyTimeValidity(&early,info)!=-1 ||
+            pCertVerifyTimeValidity(&late,info)!=1) ExitProcess(1517);
+        second.NotBefore=early;
+        second.NotAfter=late;
+        if (!pCertVerifyValidityNesting(info,&second) || pCertVerifyValidityNesting(&second,info) ||
+            pCertVerifyTimeValidity(NULL,&second)) ExitProcess(1518);
+
+        if (pCertFindExtension(szOID_BASIC_CONSTRAINTS2,info->cExtension,info->rgExtension)!=info->rgExtension ||
+            pCertFindExtension(szOID_KEY_USAGE,info->cExtension,info->rgExtension) ||
+            pCertFindExtension(szOID_KEY_USAGE,0,NULL)) ExitProcess(1519);
+    }
     if (pCertAddCertificateContextToStore(store,cert,CERT_STORE_ADD_NEW,NULL) ||
         GetLastError()!=CRYPT_E_EXISTS ||
         !pCertAddCertificateContextToStore(store,cert,CERT_STORE_ADD_USE_EXISTING,&other) ||

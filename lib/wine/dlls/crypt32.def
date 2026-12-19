@@ -25,3 +25,9 @@ CryptProtectData @1017
 CryptUnprotectData @1018
 CryptProtectMemory @1019
 CryptUnprotectMemory @1020
+CertCompareCertificateName @1021
+CertCompareIntegerBlob @1022
+CertCompareCertificate @1023
+CertVerifyTimeValidity @1024
+CertVerifyValidityNesting @1025
+CertFindExtension @1026
