@@ -147,6 +147,14 @@ The in-memory filesystem implements this operation and exposes empty directories
 total and free byte counts as `bigint` values. The Windows development host reports the
 volume containing the directory and permits directory creation inside its configured write root.
 
+Use `memoryFileSystem(initial, {capacity: 1024 ** 3})` to give a guest
+1 GiB of writable file storage. All drive letters on the adapter share the
+quota. It counts the logical lengths of files, including initial contents,
+and counts each hard-linked file once. Deleting the last link frees its space.
+The adapter reports the remaining bytes through `diskSpace` and rejects
+oversized writes with `QuotaExceededError` (`ERROR_DISK_FULL` in the guest).
+Without a capacity, the adapter leaves space queries unsupported.
+
 PE32 processes see the logical system directory as `C:\Windows\System32`.
 File operations normally reach `C:\Windows\SysWOW64` in the provider.
 `Sysnative` selects the native directory. Redirection also applies to

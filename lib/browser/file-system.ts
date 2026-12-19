@@ -118,8 +118,19 @@ type ExecuteHardLinkResult = "created" | "missing" | "missingParent" | "exists" 
 type ExecuteRemoveDirectoryResult = "removed" | "missing" | "notEmpty" | "notDirectory" | "denied";
 
 export function memoryFileSystem(initial: Record<string, FileContents> = {},
-                                 options: {watchChanges?: boolean; trackTimes?: boolean} = {}) {
+                                 options: {
+                                   watchChanges?: boolean;
+                                   trackTimes?: boolean;
+                                   /** Shared byte quota for file contents across all drive letters.
+                                    * Hard links count once. Omit to leave space queries unsupported. */
+                                   capacity?: number;
+                                 } = {}) {
   const watches=options.watchChanges ? memoryDirectoryWatch() : undefined;
+  const {capacity}=options;
+  if (capacity!==undefined && (!Number.isSafeInteger(capacity) || capacity<0))
+    throw RangeError("File system capacity must be a nonnegative safe integer");
+  let used=0;
+  const size=(value:FileContents)=>value instanceof Blob ? value.size : value.length;
   type Metadata = ExecuteFileTimes & {attributes?: number; temporary?: boolean};
   type StoredFile = {id: number; contents: FileContents; fields: Metadata; links: number};
   const files = new Map<string, StoredFile>();
@@ -150,6 +161,14 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {},
       if (name[i] === "\\" && (files.has(name.slice(0, i)) || links.has(name.slice(0, i))))
         throw Error("Parent is a file");
     }
+    const file=files.get(name);
+    if (capacity!==undefined) {
+      // Check before creating ancestors or publishing any notifications.
+      const other=used-(file ? size(file.contents) : 0);
+      if (size(contents)>capacity-other)
+        throw new DOMException("Guest file system is full","QuotaExceededError");
+      used=other+size(contents);
+    }
     directories.add(name.slice(0, 3));
     let parent = name.slice(0, 2);
     for (const component of resolved.slice(3).split("\\").slice(0, -1)) {
@@ -160,10 +179,8 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {},
         watches?.publish({kind:"added",path:windowsPath(parent),entryKind:"directory"});
       }
     }
-    const file=files.get(name);
     const now=options.trackTimes ? (11644473600000n+BigInt(Date.now()))*10000n : undefined;
     if (file) {
-      const size=(value:FileContents)=>value instanceof Blob ? value.size : value.length;
       watches?.publish({kind:"changed",path:resolved,entryKind:"file",
         changes:size(contents)===size(file.contents) ? 0x10 : 0x18});
       file.contents=contents;
@@ -185,12 +202,17 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {},
     if (!file) return false;
     files.delete(name);
     entryNames.delete(name);
-    --file.links;
+    if (!--file.links && capacity!==undefined) used-=size(file.contents);
     return true;
   }
   for (const [path, contents] of Object.entries(initial)) store(path, contents);
   return {
     resolveFileLink,
+    ...(capacity!==undefined && {diskSpace(directory:string) {
+      if (!directories.has(key(directory))) return;
+      const free=BigInt(capacity-used);
+      return {available:free,free,total:BigInt(capacity)};
+    }}),
     ...(watches && {async watchDirectory(path:string, options: ExecuteDirectoryWatchOptions) {
       if (!directories.has(key(path))) throw Error("Missing directory");
       return watches.subscribe(path,options);

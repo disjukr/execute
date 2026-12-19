@@ -260,7 +260,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
     const states=keys.map(stateFor);
     states.forEach(state=>{++state.pending;});
     const result=Promise.all(states.map(state=>state.tail)).then(operation)
-      .catch((): Reply=>({status:ACCESS_DENIED}));
+      .catch((error): Reply=>({status:error?.name==="QuotaExceededError" ? 112 : ACCESS_DENIED}));
     const tail=result.then(()=>{});
     states.forEach(state=>{state.tail=tail;});
     return result.finally(()=>{

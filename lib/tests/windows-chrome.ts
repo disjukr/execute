@@ -72,7 +72,9 @@ async function prepare() {
     throw Error("Unexpected site in Shadertoy mode");
   Object.assign(probe,{webgl,shadertoy});
   const app = "C:\\Program Files\\Google\\Chrome\\Application\\";
-  const storage = memoryFileSystem({},{watchChanges:true,trackTimes:true});
+  // Reserve a logical quota for the writable profile and downloads. The
+  // installation and fonts below use zero-length markers backed by the host.
+  const storage = memoryFileSystem({},{watchChanges:true,trackTimes:true,capacity:1024**3});
   const lazy = new WeakMap<Blob, { index: number; size: number; data?: ReturnType<typeof loadInput> }>();
   for (const [index, {path, size}] of files.entries()) {
     const marker = new Blob();
