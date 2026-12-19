@@ -39,6 +39,8 @@ struct execution_cpu {
     struct execution_cpu *next;
     uint64_t flush_start, flush_end;
     unsigned busy;
+    unsigned section_count;
+    uint64_t section_pages[64];
     _Alignas(32) unsigned char storage[KW_CPU_SIZE];
 };
 #define CPU_BYTES ((sizeof(struct execution_cpu) + PAGE-1) & ~(size_t)(PAGE-1))
@@ -1072,6 +1074,30 @@ static struct execution_cpu *acquire_cpu(void) {
 }
 
 extern unsigned execute_x64_run(struct kw_cpu *, struct kw_x64_regs *, uint64_t *tsc_offset);
+__attribute__((import_module("browser"), import_name("cpuEntropy")))
+extern unsigned cpu_entropy(uint64_t *value);
+
+/* Called from the page walker before caching any translation of a section.
+ * Even a private mapping can be shared by a later DuplicateHandle. Drop
+ * these translations before releasing the broker lease so a JIT hit in a
+ * later slice cannot bypass the next acquisition. */
+void execute_section_access(struct kw_cpu *cpu,uint64_t va,uint64_t host,unsigned write)
+{
+    struct execution_cpu *entry=(void *)((char *)cpu-__builtin_offsetof(struct execution_cpu,storage));
+    if (entry->section_count<64) entry->section_pages[entry->section_count++]=va;
+    else entry->section_count=65;
+    section_access(host>>12,write ? SECTION_WRITE : SECTION_READ);
+}
+
+static void release_section_pages(struct execution_cpu *entry,struct kw_cpu *cpu)
+{
+    if (entry->section_count>64) kw_flush_tlb_range(cpu,0,UINT64_C(1)<<48);
+    else for (unsigned i=0;i<entry->section_count;i++) {
+        uint64_t page=entry->section_pages[i];
+        kw_flush_tlb_range(cpu,page,page+PAGE);
+    }
+    section_access(0,SECTION_COMMIT);
+}
 
 __attribute__((import_module("browser"), import_name("surfaceOpen"))) int surface_open(uint64_t title,int w,int h,uint64_t cls,uint64_t menu,int width,unsigned style,unsigned ex,unsigned owner,int x,int y);
 __attribute__((import_module("browser"), import_name("registerClass"))) unsigned register_class(uint64_t name,uint64_t proc,unsigned ansi);
@@ -2799,8 +2825,19 @@ static int step(int allow_breakpoint_dispatch) {
         }
         cpu->budget = 50000;
         cpu->icount = active->icount;
+        entry->section_count=0;
         event = execute_x64_run(cpu,&regs,&active->tsc_offset);
+        if (entry->section_count) release_section_pages(entry,cpu);
         active->icount = cpu->icount;
+        /* RDRAND and RDSEED retire before yielding. Complete the saved
+         * destination and flags while we still own this CPU. */
+        if (event==KW_EV_ENTROPY) {
+            uint64_t value=0;
+            unsigned success=cpu_entropy(&value);
+            kw_x64_complete_entropy(cpu,&regs,value,success);
+            __atomic_store_n(&entry->busy,0,__ATOMIC_RELEASE);
+            return 0;
+        }
         struct kw_event detail = cpu->ev;
         if (event==KW_EV_BREAKPOINT) breakpoint_opcode=detail.insn;
         __atomic_store_n(&entry->busy,0,__ATOMIC_RELEASE);

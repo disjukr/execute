@@ -8,6 +8,9 @@
 #define VA_LIMIT (UINT64_C(1) << 47)
 __attribute__((import_module("browser"), import_name("beginMapping"))) void begin_mapping(void);
 __attribute__((import_module("browser"), import_name("endMapping"))) void end_mapping(void);
+__attribute__((import_module("browser"), import_name("sectionAccess")))
+void section_access(uint32_t page,unsigned operation);
+enum { SECTION_READ, SECTION_WRITE, SECTION_COMMIT, SECTION_NATIVE_WRITE };
 void vm_release_frames(void *memory, size_t bytes);
 void *vm_frames(size_t bytes);
 int vm_prepare_contiguous(uintptr_t va, size_t size);

@@ -94,7 +94,7 @@ void *vm_frames(size_t bytes) {
 static _Alignas(PAGE) uint64_t root[512];
 struct leaf { uint64_t entries[512]; uint8_t protection[512], page_flags[512]; };
 enum { VM_BORROWED=1, VM_RESIDENT=2, VM_PRIVATE_COMMIT=4, VM_WRITE_WATCH=8, VM_LOCKED=16 };
-enum { PTE_DIRTY=0x80 };
+enum { PTE_DIRTY=0x80, PTE_SECTION=0x100 };
 static struct vm_usage usage;
 _Static_assert(sizeof(struct leaf) <= 2*PAGE, "page-table leaf storage");
 uintptr_t vm_root(void) { return (uintptr_t)root; }
@@ -246,6 +246,7 @@ void vm_install(uintptr_t va, unsigned prot, unsigned rights, int committed, int
     }
     account_page(leaf,idx,flags);
     leaf->entries[idx]=frame | (rights ? 0x51 | (rights<<1) : 0) |
+        ((flags&VM_BORROWED) ? PTE_SECTION : 0) |
         ((rights || (flags&VM_WRITE_WATCH)) ? dirty : 0);
     leaf->protection[idx]=prot;
 }
@@ -332,7 +333,10 @@ uint8_t *translate(uint64_t va, unsigned access) {
     uint64_t *e=pte(va);
     uint64_t state=e ? __atomic_load_n(e,__ATOMIC_RELAXED) : 0;
     if (!e || ((state>>1)&access)!=access) guest_fault(va,access);
-    if ((access&WRITE) && !(state&PTE_DIRTY)) mark_guest_write_watch(va);
+    if (access&WRITE) {
+        if (!(state&PTE_DIRTY)) mark_guest_write_watch(va);
+        if (state&PTE_SECTION) section_access((uintptr_t)physical(state)/PAGE,SECTION_NATIVE_WRITE);
+    }
     return (uint8_t *)physical(state)+va%PAGE;
 }
 uint32_t nt_memory_call(unsigned op, uint64_t process, uint64_t ap, uint64_t a3,
@@ -435,6 +439,7 @@ void *guest_linear(uintptr_t va,size_t size,unsigned access) {
         uint64_t state=__atomic_load_n(e,__ATOMIC_RELAXED);
         if ((state&required)!=required) return NULL;
         uintptr_t host=(uintptr_t)physical(state);
+        if ((access&WRITE) && (state&PTE_SECTION)) section_access(host/PAGE,SECTION_NATIVE_WRITE);
         if (at==start) base=host;
         else if (host!=base+(at-start)) return NULL;
     }
@@ -452,8 +457,8 @@ EXPORT("guestSpan") void *guest_span(uintptr_t address,uintptr_t offset,size_t s
     for (size_t n=PAGE-va%PAGE; n<size; n+=PAGE)
         if (vm_host(va+n)!=first+n) guest_fault(va+n,access);
     if (size && (access&WRITE)) {
-        mark_guest_write_watch(va);
-        for (size_t n=PAGE-va%PAGE; n<size; n+=PAGE) mark_guest_write_watch(va+n);
+        translate(va,WRITE);
+        for (size_t n=PAGE-va%PAGE; n<size; n+=PAGE) translate(va+n,WRITE);
     }
     return first;
 }

@@ -173,6 +173,9 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   when no instruction inside can change them. A miss hands back at the
   first instruction with the full budget. Other segments, address and
   page checks, and regions with general helpers keep their usual guards.
+- `0039` reports section PTE fills before an interpreter or JIT access.
+  The host retains a shared section lease for the rest of the CPU slice
+  and drops its section translations before releasing the lease.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
