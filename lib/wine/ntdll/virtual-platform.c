@@ -733,10 +733,9 @@ static struct guest_section *find_named_section(const struct guest_section_name 
     return NULL;
 }
 
-/* Small page-backed launch mappings can be handed to a child in another
+/* Page-backed launch mappings can be handed to a child in another
  * Wasm address space. The broker retains the range only while the source
  * handle or view is live. A final release retires the broker's frame view. */
-#define SECTION_TRANSFER_LIMIT (16u*1024u*1024u)
 /* Caller owns the mapping writer lease and checked the output address. */
 static void register_section_handle(struct guest_section_handle *entry)
 {

@@ -459,9 +459,11 @@ static void check_shared_counter(const WCHAR *argument)
         if (!CreatePipe(&reader,&writer,NULL,0) || !WriteFile(writer,"X",1,&n,NULL) ||
             n!=1 || !CloseHandle(writer)) ExitProcess(630);
         view[1]=(LONG)(ULONG_PTR)reader;
-        section=CreateFileMappingW(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,4096,NULL);
+        /* A compositor surface can exceed 16 MiB. Transfer the complete
+         * section and verify the last page after DUPLICATE_CLOSE_SOURCE. */
+        section=CreateFileMappingW(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,16*1024*1024+4096,NULL);
         if (!section || !(pixels=MapViewOfFile(section,FILE_MAP_WRITE,0,0,0))) ExitProcess(633);
-        pixels[17]=42;
+        pixels[4*1024*1024+17]=42;
         view[3]=(LONG)(ULONG_PTR)section;
     }
     InterlockedIncrement(view);
@@ -483,9 +485,9 @@ static void check_shared_counter(const WCHAR *argument)
             !ReadFile(reader,&ch,1,&n,NULL) || n!=1 || ch!='X' || !CloseHandle(reader)) ExitProcess(631);
         if (!DuplicateHandle(child.hProcess,(HANDLE)(ULONG_PTR)(DWORD)view[3],GetCurrentProcess(),
                              &section,0,FALSE,DUPLICATE_SAME_ACCESS|DUPLICATE_CLOSE_SOURCE) ||
-            !(pixels=MapViewOfFile(section,FILE_MAP_WRITE,0,0,0)) || pixels[17]!=42 ||
+            !(pixels=MapViewOfFile(section,FILE_MAP_WRITE,0,0,0)) || pixels[4*1024*1024+17]!=42 ||
             !CloseHandle(section)) ExitProcess(634);
-        pixels[17]=99;
+        pixels[4*1024*1024+17]=99;
         view[2]=1;
     } else {
         while (!view[2]) {
@@ -494,7 +496,7 @@ static void check_shared_counter(const WCHAR *argument)
         }
         DWORD flags;
         if (GetHandleInformation(section,&flags) || GetLastError()!=ERROR_INVALID_HANDLE ||
-            pixels[17]!=99) ExitProcess(635);
+            pixels[4*1024*1024+17]!=99) ExitProcess(635);
     }
     if (!UnmapViewOfFile((const void *)pixels)) ExitProcess(636);
     for (unsigned i=0;i<100000;i++) InterlockedIncrement(view+1024);
