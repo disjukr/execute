@@ -136,13 +136,29 @@ struct core_window_interop {
     } *vtbl;
 };
 
+static DEVICE_SCALE_FACTOR scale_from_dpi(UINT dpi)
+{
+    return (DEVICE_SCALE_FACTOR)((dpi*100+48)/96);
+}
+
+HRESULT WINAPI GetScaleFactorForMonitor(HMONITOR monitor, DEVICE_SCALE_FACTOR *scale)
+{
+    UINT x, y;
+    if (!scale) return E_POINTER;
+    /* A failed monitor query must still leave a usable resource scale. */
+    *scale=SCALE_100_PERCENT;
+    HRESULT hr=GetDpiForMonitor(monitor,MDT_EFFECTIVE_DPI,&x,&y);
+    if (SUCCEEDED(hr)) *scale=scale_from_dpi(x);
+    return hr;
+}
+
 HRESULT WINAPI GetScaleFactorForWindow(HWND hwnd, DEVICE_SCALE_FACTOR *scale)
 {
     if (!scale) return E_POINTER;
     *scale=SCALE_100_PERCENT;
     UINT dpi=hwnd ? GetDpiForWindow(hwnd) : GetDpiForSystem();
     if (!dpi) return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
-    *scale=(DEVICE_SCALE_FACTOR)((dpi*100+48)/96);
+    *scale=scale_from_dpi(dpi);
     return S_OK;
 }
 

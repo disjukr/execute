@@ -14,6 +14,7 @@ SHGetThreadRef @11
 SHSetThreadRef @12
 GetProcessReference @13
 SetProcessReference @14
+GetScaleFactorForMonitor @15
 IStream_Read=_IStream_Read @19
 IStream_Reset @21
 IStream_Size @22

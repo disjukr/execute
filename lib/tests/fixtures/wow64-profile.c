@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <objidl.h>
 #include <tlhelp32.h>
+#include <shellscalingapi.h>
 
 static void check_toolhelp(void)
 {
@@ -178,11 +179,18 @@ static void check_shell(void)
     HMONITOR (WINAPI *monitor)(POINT,DWORD)=(void *)GetProcAddress(user,"MonitorFromPoint");
     UINT (WINAPI *system_dpi)(void)=(void *)GetProcAddress(user,"GetDpiForSystem");
     HRESULT (WINAPI *dpi)(HMONITOR,UINT,UINT *,UINT *)=(void *)GetProcAddress(core,"GetDpiForMonitor");
+    HRESULT (WINAPI *scale_for_monitor)(HMONITOR,DEVICE_SCALE_FACTOR *)=
+        (void *)GetProcAddress(core,"GetScaleFactorForMonitor");
     IStream *(WINAPI *memory)(const BYTE *,UINT)=(void *)GetProcAddress(core,"SHCreateMemStream");
-    if (!monitor || !system_dpi || !dpi || !memory) ExitProcess(210);
+    if (!monitor || !system_dpi || !dpi || !scale_for_monitor || !memory) ExitProcess(210);
     UINT x=0,y=0;
-    if (dpi(monitor((POINT){0,0},MONITOR_DEFAULTTOPRIMARY),0,&x,&y)!=S_OK ||
-        !x || x!=y || x!=system_dpi()) ExitProcess(211);
+    HMONITOR primary=monitor((POINT){0,0},MONITOR_DEFAULTTOPRIMARY);
+    DEVICE_SCALE_FACTOR scale=SCALE_200_PERCENT;
+    if (dpi(primary,0,&x,&y)!=S_OK || !x || x!=y || x!=system_dpi()) ExitProcess(211);
+    if (scale_for_monitor(primary,&scale)!=S_OK || scale!=(x*100+48)/96 ||
+        scale_for_monitor(primary,NULL)!=E_POINTER) ExitProcess(214);
+    scale=SCALE_200_PERCENT;
+    if (SUCCEEDED(scale_for_monitor(NULL,&scale)) || scale!=SCALE_100_PERCENT) ExitProcess(215);
     const BYTE initial[]={53,92,14};
     IStream *stream=memory(initial,sizeof(initial));
     STATSTG stat;

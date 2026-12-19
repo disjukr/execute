@@ -484,6 +484,11 @@ int start(void)
     if (!monitor || GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &x, &y) != S_OK ||
         x != GetDpiForSystem() || y != x ||
         GetDpiForMonitor(monitor, MDT_RAW_DPI, &x, &y) != HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)) return 22;
+    DEVICE_SCALE_FACTOR scale = SCALE_200_PERCENT;
+    if (GetScaleFactorForMonitor(monitor, &scale) != S_OK || scale != (GetDpiForSystem()*100+48)/96 ||
+        GetScaleFactorForMonitor(monitor, NULL) != E_POINTER) return 130;
+    scale = SCALE_200_PERCENT;
+    if (SUCCEEDED(GetScaleFactorForMonitor(NULL, &scale)) || scale != SCALE_100_PERCENT) return 131;
     UINT event = RegisterWindowMessageW(L"ExecuteMessageProbe.Event");
     if (event < 0xc000 || RegisterWindowMessageW(L"executemessageprobe.event") != event) return 23;
     HACCEL table = LoadAcceleratorsW(NULL, MAKEINTRESOURCEW(17));
