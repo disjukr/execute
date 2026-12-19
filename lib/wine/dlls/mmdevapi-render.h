@@ -83,6 +83,18 @@ static void reap_packets(struct render_stream *s)
         HeapFree(GetProcessHeap(),0,p);
     }
 }
+
+/* The timer owns a packet until the entire WAVEHDR is returned. The
+ * device clock and free space advance inside the packet as well. Extend
+ * WinMM's 32-bit position relative to the last completed header. */
+static UINT unplayed_frames(struct render_stream *s)
+{
+    MMTIME now={TIME_SAMPLES};
+    if (!s->head || waveOutGetPosition(s->device,&now,sizeof(now)) || now.wType!=TIME_SAMPLES)
+        return s->padding;
+    DWORD consumed=now.u.sample-(DWORD)s->position;
+    return consumed<=s->padding ? s->padding-consumed : s->padding;
+}
 static ULONG release_stream(struct render_stream *s)
 {
     ULONG refs=InterlockedDecrement(&s->refs);
@@ -172,7 +184,7 @@ static HRESULT WINAPI padding(IAudioClient *iface,UINT32 *out)
     if (!s->device) return AUDCLNT_E_NOT_INITIALIZED;
     AcquireSRWLockExclusive(&s->lock);
     reap_packets(s);
-    *out=s->padding;
+    *out=unplayed_frames(s);
     ReleaseSRWLockExclusive(&s->lock);
     return S_OK;
 }
@@ -267,7 +279,7 @@ static HRESULT WINAPI get_buffer(IAudioRenderClient *iface,UINT32 frames,BYTE **
     AcquireSRWLockExclusive(&s->lock);
     reap_packets(s);
     if (s->reserved) hr=AUDCLNT_E_OUT_OF_ORDER;
-    else if (frames>s->capacity-s->padding) hr=AUDCLNT_E_BUFFER_TOO_LARGE;
+    else if (frames>s->capacity-unplayed_frames(s)) hr=AUDCLNT_E_BUFFER_TOO_LARGE;
     else if (frames) {
         s->reserved=frames;
         *out=s->buffer;
@@ -330,7 +342,7 @@ static HRESULT WINAPI position(IAudioClock *iface,UINT64 *frames,UINT64 *time)
     struct render_stream *s=CONTAINING_RECORD(iface,struct render_stream,clock);
     AcquireSRWLockExclusive(&s->lock);
     reap_packets(s);
-    *frames=s->position;
+    *frames=s->position+s->padding-unplayed_frames(s);
     if (time) {
         LARGE_INTEGER now,hz;
         QueryPerformanceFrequency(&hz);

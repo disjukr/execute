@@ -59,7 +59,7 @@ void start(void)
         IAudioClient_IsFormatSupported(client,AUDCLNT_SHAREMODE_SHARED,format,&closest)!=S_OK ||
         closest) ExitProcess(11);
     if (IAudioClient_Initialize(client,AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                                0,0,format,NULL) ||
+                                10000000,0,format,NULL) ||
         IAudioClient_Start(client)!=AUDCLNT_E_EVENTHANDLE_NOT_SET) ExitProcess(12);
     pCoTaskMemFree(format);
     HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL);
@@ -92,6 +92,23 @@ void start(void)
         IAudioClient_Stop(client) || IAudioClient_Stop(client)!=S_FALSE ||
         IAudioClient_Reset(client) || IAudioClock_GetPosition(clock,&frames,NULL) || frames)
         ExitProcess(17);
+    /* Freeze in the middle of one long packet. A completion-only clock
+     * reports zero here and the entire buffer remains unavailable. */
+    if (IAudioRenderClient_GetBuffer(render,48000,&buffer) ||
+        IAudioRenderClient_ReleaseBuffer(render,48000,AUDCLNT_BUFFERFLAGS_SILENT) ||
+        IAudioClient_Start(client)) ExitProcess(19);
+    Sleep(40);
+    if (IAudioClient_Stop(client) || IAudioClock_GetPosition(clock,&frames,NULL) ||
+        !frames || frames>=48000 || IAudioClient_GetCurrentPadding(client,&count) ||
+        frames+count!=48000) ExitProcess(20);
+    Sleep(25);
+    UINT64 stopped;
+    if (IAudioClock_GetPosition(clock,&stopped,NULL) || stopped!=frames ||
+        IAudioRenderClient_GetBuffer(render,(UINT32)frames,&buffer) ||
+        IAudioRenderClient_ReleaseBuffer(render,(UINT32)frames,AUDCLNT_BUFFERFLAGS_SILENT) ||
+        IAudioClient_GetCurrentPadding(client,&count) || count!=48000 ||
+        IAudioClient_Reset(client) || IAudioClock_GetPosition(clock,&frames,NULL) || frames)
+        ExitProcess(21);
     IAudioClient_Release(client);
     IAudioClock_Release(clock);
     if (IAudioRenderClient_Release(render)) ExitProcess(18);
