@@ -15,6 +15,33 @@ static int raster_map(struct raster_image *image,unsigned access)
     return guest_can_access((uintptr_t)image->pixels,bytes,access);
 }
 
+/* Copy validated, word-aligned scanlines. A page in one image can end
+ * halfway through a page in the other, and neither mapping has to be
+ * contiguous. Translate once for each span shared by both pages. */
+static void raster_copy_row(uintptr_t dst,uintptr_t src,unsigned width,unsigned alpha)
+{
+    while (width) {
+        unsigned count=(PAGE-src%PAGE)/4;
+        unsigned room=(PAGE-dst%PAGE)/4;
+        if (count>room) count=room;
+        if (count>width) count=width;
+        const unsigned char *in=translate(src,READ);
+        unsigned char *out=translate(dst,WRITE);
+        for (unsigned i=0;i<count;i++) {
+            unsigned bgra;
+            __builtin_memcpy(&bgra,in+4*i,4);
+            unsigned pixel=__builtin_bswap32(bgra)>>8;
+            if (alpha==COPY_ALPHA_OVERLAY && (bgra>>24)!=255)
+                pixel=overlay_pixel(pixel,bgra>>24);
+            else if (alpha) pixel|=0xff000000u;
+            __builtin_memcpy(out+4*i,&pixel,4);
+        }
+        src+=4*count;
+        dst+=4*count;
+        width-=count;
+    }
+}
+
 static int raster_request(unsigned kind,uintptr_t va)
 {
     if (kind==RASTER_MESH) {
@@ -74,20 +101,9 @@ static int raster_request(unsigned kind,uintptr_t va)
             if (!guest_can_access((uintptr_t)q.src+(intptr_t)j*q.src_stride,q.width*4,READ) ||
                 !guest_can_access((uintptr_t)q.dst+(intptr_t)j*q.dst_stride,q.width*4,WRITE)) return 0;
         }
-        for (unsigned j=0;j<q.height;j++) {
-            struct raster_view src={.image.pixels=(void *)((uintptr_t)q.src+(intptr_t)j*q.src_stride)};
-            struct raster_view dst={.image.pixels=(void *)((uintptr_t)q.dst+(intptr_t)j*q.dst_stride)};
-            for (unsigned i=0;i<q.width;i++) {
-                unsigned char *s=raster_pixel(&src,i*4,READ),*d=raster_pixel(&dst,i*4,WRITE);
-                unsigned char b=s[0],g=s[1],r=s[2];
-                if (q.alpha==COPY_ALPHA_OVERLAY) {
-                    unsigned pixel=overlay_pixel(r | (g<<8) | (b<<16),s[3]);
-                    __builtin_memcpy(d,&pixel,4);
-                } else {
-                    d[0]=r; d[1]=g; d[2]=b; d[3]=q.alpha?255:0;
-                }
-            }
-        }
+        for (unsigned j=0;j<q.height;j++)
+            raster_copy_row((uintptr_t)q.dst+(intptr_t)j*q.dst_stride,
+                            (uintptr_t)q.src+(intptr_t)j*q.src_stride,q.width,q.alpha);
         return 1;
     }
     if (kind==RASTER_SOLID) {
