@@ -449,7 +449,7 @@ hold alternative providers selected by the runtime.
 | `coremessaging.dll` | Dispatcher queues for guest UI threads. | `dlls/coremessaging.c` |
 | `rpcrt4.dll` | RPC runtime helpers including UUID conversion. | `dlls` |
 | `sechost.dll`, `secur32.dll` | Security descriptor parsing and account-name queries. | `dlls` |
-| `profapi.dll`, `userenv.dll` | User profile paths, environment and profile type queries. | `dlls` |
+| `profapi.dll`, `userenv.dll` | User profile paths, environment and profile type queries, AppContainer SID derivation. | `dlls` |
 | `psapi.dll`, `wtsapi32.dll` | Guest process and module information and session process enumeration. | `dlls` |
 | `cfgmgr32.dll`, `powrprof.dll` | Device interface queries, power settings and notification registration. | `dlls` |
 | `slc.dll`, `gameux.dll` | Product policy queries and Game Explorer COM interfaces. | `dlls` |

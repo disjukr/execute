@@ -6,3 +6,4 @@ PowerRegisterSuspendResumeNotification @85
 PowerSettingRegisterNotification @105
 PowerSettingUnregisterNotification @107
 PowerUnregisterSuspendResumeNotification @109
+CallNtPowerInformation @110

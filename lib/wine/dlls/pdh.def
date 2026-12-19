@@ -1,0 +1,10 @@
+LIBRARY pdh.dll
+EXPORTS
+; Do not bind a query function to Wine's legacy ordinal 1.
+PdhOpenQueryW @2048
+PdhAddCounterW @2049
+PdhAddEnglishCounterW @2050
+PdhCollectQueryData @2051
+PdhGetFormattedCounterValue @2052
+PdhRemoveCounter @2053
+PdhCloseQuery @2054
