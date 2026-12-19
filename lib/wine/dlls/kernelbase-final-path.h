@@ -52,26 +52,31 @@ UINT WINAPI GetDriveTypeW(const WCHAR *root)
 
 /* The guest has drive roots rather than a mount manager. Give each mounted
  * local drive a stable guest-only volume name, independent of host disks. */
+static const WCHAR guest_volume_name[]=L"\\\\?\\Volume{bc657ab0-7036-4f92-9dd5-e3d220240000}\\";
+
+static void format_volume_name(unsigned drive,WCHAR *name)
+{
+    static const WCHAR hex[]=L"0123456789abcdef";
+    memcpy(name,guest_volume_name,sizeof(guest_volume_name));
+    name[ARRAY_SIZE(guest_volume_name)-5]=hex[drive>>4];
+    name[ARRAY_SIZE(guest_volume_name)-4]=hex[drive&15];
+}
+
 BOOL WINAPI GetVolumeNameForVolumeMountPointW(LPCWSTR root,LPWSTR output,DWORD capacity)
 {
-    WCHAR name[]=L"\\\\?\\Volume{bc657ab0-7036-4f92-9dd5-e3d220240000}\\";
-    static const WCHAR hex[]=L"0123456789abcdef";
     if (!root || !output) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
     if (root[0]=='\\' && root[1]=='\\' && root[2]=='?' && root[3]=='\\') root+=4;
     unsigned n=0;
     while (root[n]) n++;
     if (!n || root[n-1]!='\\') { SetLastError(ERROR_INVALID_NAME); return FALSE; }
-    if (capacity<ARRAY_SIZE(name)) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    if (capacity<ARRAY_SIZE(guest_volume_name)) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
     if (n>3) { SetLastError(ERROR_NOT_A_REPARSE_POINT); return FALSE; }
     UINT type=GetDriveTypeW(root);
     if (n!=3 || !full_path_is_drive(root[0]) || root[1]!=':' || type<=DRIVE_NO_ROOT_DIR || type==DRIVE_REMOTE) {
         SetLastError(ERROR_PATH_NOT_FOUND);
         return FALSE;
     }
-    unsigned drive=full_path_ascii_lower(root[0])-'a'+1;
-    name[ARRAY_SIZE(name)-5]=hex[drive>>4];
-    name[ARRAY_SIZE(name)-4]=hex[drive&15];
-    memcpy(output,name,sizeof(name));
+    format_volume_name(full_path_ascii_lower(root[0])-'a'+1,output);
     return TRUE;
 }
 
@@ -103,15 +108,96 @@ missing:
     return FALSE;
 }
 
-DWORD WINAPI GetLogicalDrives(void)
+static DWORD mounted_drive_mask(BOOL local_only)
 {
     DWORD mask=0;
     WCHAR root[]=L"A:\\";
-    for (;root[0]<='Z';root[0]++)
-        if (GetDriveTypeW(root)>DRIVE_NO_ROOT_DIR) mask|=1u<<(root[0]-'A');
+    for (;root[0]<='Z';root[0]++) {
+        UINT type=GetDriveTypeW(root);
+        if (type>DRIVE_NO_ROOT_DIR && (!local_only || type!=DRIVE_REMOTE)) mask|=1u<<(root[0]-'A');
+    }
+    return mask;
+}
+
+DWORD WINAPI GetLogicalDrives(void)
+{
+    DWORD mask=mounted_drive_mask(FALSE);
     if (!mask) SetLastError(ERROR_NOT_READY);
     return mask;
 }
+
+/* Wine's kernelbase/volume.c keeps a snapshot of mount-manager links in
+ * each search. A bit per local drive is sufficient for the guest links.
+ * File searches and volume searches have separate handle lifetimes. */
+struct volume_search {
+    struct volume_search *next;
+    DWORD remaining;
+};
+static struct volume_search *volume_searches;
+static RTL_CRITICAL_SECTION volume_search_lock={.LockCount=-1};
+
+static struct volume_search **volume_search_slot(HANDLE handle)
+{
+    struct volume_search **slot=&volume_searches;
+    while (*slot && *slot!=handle) slot=&(*slot)->next;
+    return slot;
+}
+
+static BOOL next_volume(HANDLE handle,void *output,DWORD capacity,BOOL wide)
+{
+    DWORD error=ERROR_SUCCESS;
+    WCHAR name[ARRAY_SIZE(guest_volume_name)];
+    EnterCriticalSection(&volume_search_lock);
+    struct volume_search *search=*volume_search_slot(handle);
+    if (!search) error=ERROR_INVALID_HANDLE;
+    else if (!search->remaining) error=ERROR_NO_MORE_FILES;
+    else if (!output) error=ERROR_INVALID_PARAMETER;
+    else if (capacity<ARRAY_SIZE(name)) error=ERROR_FILENAME_EXCED_RANGE;
+    else {
+        format_volume_name(1+__builtin_ctz(search->remaining),name);
+        search->remaining&=search->remaining-1;
+    }
+    LeaveCriticalSection(&volume_search_lock);
+    if (error) { SetLastError(error); return FALSE; }
+    if (wide) memcpy(output,name,sizeof(name));
+    else { /* The volume GUID syntax is entirely ASCII. */
+        for (unsigned i=0;i<ARRAY_SIZE(name);i++) ((char *)output)[i]=(char)name[i];
+    }
+    return TRUE;
+}
+
+BOOL WINAPI FindVolumeClose(HANDLE handle)
+{
+    EnterCriticalSection(&volume_search_lock);
+    struct volume_search **slot=volume_search_slot(handle),*search=*slot;
+    if (search) *slot=search->next;
+    LeaveCriticalSection(&volume_search_lock);
+    if (!search) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    return HeapFree(GetProcessHeap(),0,search);
+}
+
+static HANDLE first_volume(void *output,DWORD capacity,BOOL wide)
+{
+    DWORD mask=mounted_drive_mask(TRUE);
+    if (!mask) { SetLastError(ERROR_NO_MORE_FILES); return INVALID_HANDLE_VALUE; }
+    struct volume_search *search=HeapAlloc(GetProcessHeap(),0,sizeof(*search));
+    if (!search) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return INVALID_HANDLE_VALUE; }
+    search->remaining=mask;
+    EnterCriticalSection(&volume_search_lock);
+    search->next=volume_searches;
+    volume_searches=search;
+    LeaveCriticalSection(&volume_search_lock);
+    if (next_volume(search,output,capacity,wide)) return search;
+    DWORD error=GetLastError();
+    FindVolumeClose(search);
+    SetLastError(error);
+    return INVALID_HANDLE_VALUE;
+}
+
+HANDLE WINAPI FindFirstVolumeW(LPWSTR name,DWORD capacity) { return first_volume(name,capacity,TRUE); }
+HANDLE WINAPI FindFirstVolumeA(LPSTR name,DWORD capacity) { return first_volume(name,capacity,FALSE); }
+BOOL WINAPI FindNextVolumeW(HANDLE search,LPWSTR name,DWORD capacity) { return next_volume(search,name,capacity,TRUE); }
+BOOL WINAPI FindNextVolumeA(HANDLE search,LPSTR name,DWORD capacity) { return next_volume(search,name,capacity,FALSE); }
 
 /* Use the same per-drive numbering as the guest volume GUID above. */
 DWORD WINAPI QueryDosDeviceW(LPCWSTR name,WCHAR *buffer,DWORD capacity)

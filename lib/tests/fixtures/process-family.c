@@ -2,6 +2,7 @@
 #include <tlhelp32.h>
 #include <winver.h>
 #include "process-image.h"
+#include "volume-search.h"
 #include "process-dep.h"
 __declspec(dllimport) int _cputs(const char *);
 
@@ -568,6 +569,7 @@ void start(void)
     check_process_info(&child,STILL_ACTIVE);
     check_startup_memory(child.hProcess);
     check_process_names();
+    check_volume_search();
     check_process_dep();
     HANDLE snapshot=process_snapshot();
     _cputs("parent resuming\n");

@@ -759,6 +759,13 @@ S(lstrcmpW) {return lstrcmpW(P(0),P(1));}
 S(AreFileApisANSI) { return AreFileApisANSI(); }
 S(GetTempPathA) { return GetTempPathA(a[0],P(1)); }
 S(GetLogicalDrives) { return GetLogicalDrives(); }
+S(GetVolumeNameForVolumeMountPointW) { return GetVolumeNameForVolumeMountPointW(P(0),P(1),a[2]); }
+S(GetVolumePathNamesForVolumeNameW) { return GetVolumePathNamesForVolumeNameW(P(0),P(1),a[2],P(3)); }
+S(FindFirstVolumeW) { return HandleToLong(FindFirstVolumeW(P(0),a[1])); }
+S(FindNextVolumeW) { return FindNextVolumeW(H(0),P(1),a[2]); }
+S(FindFirstVolumeA) { return HandleToLong(FindFirstVolumeA(P(0),a[1])); }
+S(FindNextVolumeA) { return FindNextVolumeA(H(0),P(1),a[2]); }
+S(FindVolumeClose) { return FindVolumeClose(H(0)); }
 S(SystemTimeToTzSpecificLocalTime) { return SystemTimeToTzSpecificLocalTime(P(0),P(1),P(2)); }
 S(FindFirstFileExA) { return HandleToLong(FindFirstFileExA(P(0),a[1],P(2),a[3],P(4),a[5])); }
 S(FindFirstFileExW) { return HandleToLong(FindFirstFileExW(P(0),a[1],P(2),a[3],P(4),a[5])); }

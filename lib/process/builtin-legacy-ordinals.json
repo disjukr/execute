@@ -944,7 +944,12 @@
     ["SwitchToFiber","kernelbase.SwitchToFiber"],
     ["QueryProcessCycleTime","kernelbase.QueryProcessCycleTime"],
     ["QueryFullProcessImageNameA","kernelbase.QueryFullProcessImageNameA"],
-    ["SetThreadExecutionState","kernelbase.SetThreadExecutionState"]
+    ["SetThreadExecutionState","kernelbase.SetThreadExecutionState"],
+    ["FindFirstVolumeW","kernelbase.FindFirstVolumeW"],
+    ["FindNextVolumeW","kernelbase.FindNextVolumeW"],
+    ["FindVolumeClose","kernelbase.FindVolumeClose"],
+    ["FindFirstVolumeA","kernelbase.FindFirstVolumeA"],
+    ["FindNextVolumeA","kernelbase.FindNextVolumeA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

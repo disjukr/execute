@@ -4,6 +4,7 @@
 #include <mmsystem.h>
 #include "wow64-static-tls.h"
 #include "process-image.h"
+#include "volume-search.h"
 #include "process-dep.h"
 #include "feature-configuration.h"
 #include "waitable-timer-probe.h"
@@ -119,6 +120,7 @@ static void check_topology(void)
         !QueryProcessCycleTime(GetCurrentProcess(),&process_cycles) ||
         process_cycles<thread_cycles) ExitProcess(681);
     check_process_names();
+    check_volume_search();
     check_process_dep();
     SYSTEM_INFO info;
     GetSystemInfo(&info);

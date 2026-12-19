@@ -1039,3 +1039,8 @@ SwitchToFiber @1105
 QueryProcessCycleTime @1106
 QueryFullProcessImageNameA @1107
 SetThreadExecutionState @1108
+FindFirstVolumeW @1109
+FindNextVolumeW @1110
+FindVolumeClose @1111
+FindFirstVolumeA @1112
+FindNextVolumeA @1113
