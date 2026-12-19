@@ -22,37 +22,37 @@ the original process registration, image handle, and fixture package-data
 binding remain intact. It does not exercise `CoCreateInstance` in combase or
 any native host COM service.
 
-A production COM integration must opt in per invocation: match the original
-Open or Save CLSID, caller apartment, local in-process activation, and a
-configured provider. Activate only around the lookup on the guest thread and
-deactivate on every return; don't leave a process-wide initialization context
-or add registry entries. Pinned Wine consults `TreatAs` before class lookup
-when called through `CoCreateInstanceEx`; the original CLSID gate must precede
-it. Auto-generated activation-context alias GUIDs are not routing keys;
-separate contexts can generate the same aliases.
+The runtime separately supports Open and Save via `CoCreateInstance` when
+the embedding page supplies a `filePicker` provider. It checks for an
+initialized COM apartment, an in-process request and an original Open or
+Save CLSID before `TreatAs` lookup. The provider is scoped to that launch.
+No registry key, host dialog or persistent activation context is installed.
+The Windows Chrome check (`node dev/windows-chrome.mjs --print --save-page`)
+exercises the real COM route, including a helper process with an owner HWND
+belonging to the browser process.
 
 
-The capsule currently delivers only `OnFileOk`. It exposes the candidate
-through `GetResult` during the callback; a veto discards it and reopens the
-guest picker, requiring a separate user selection or cancel. A callback can
-also close the dialog. Folder, selection, type, share, and overwrite events
-are not delivered; the picker itself obtains overwrite confirmation. This
-fixture does not claim complete `IFileDialogEvents` compatibility.
+The capsule delivers `OnTypeChange` for a changed file type on acceptance,
+then `OnFileOk`. It exposes the candidate through `GetResult` during
+`OnFileOk`. A veto discards it and reopens the guest picker for another
+selection or cancel. A callback can also close the dialog. The provider
+obtains overwrite confirmation. Folder, selection, share, live type changes
+before acceptance and overwrite event callbacks remain unsupported.
 
-## Legacy W ABI, explicit fixture only
+## Legacy W ABI
 
-`build-legacy-fixture.js` builds a separate, explicitly supplied AMD64
-`comdlg32.dll` test capsule. It maps `GetOpenFileNameW` and
+`build-legacy-fixture.js` builds the combined AMD64 `comdlg32.dll`. The
+fixture invocation adds the test executables. It maps `GetOpenFileNameW` and
 `GetSaveFileNameW` to the existing guest Open/Save classes and scoped
 workspace picker, and reuses the Wine-adapted `GetFileTitleW` and guest TLS
-`CommDlgExtendedError`. It does not activate either class in a real app or
-change built-in/host DLL precedence, and no default renderer imports it.
+`CommDlgExtendedError`. The browser fixtures use the runtime's regular
+worker path without replacing the dispatch logic.
 
 The narrow caller supplies modern `OPENFILENAMEW`, one filesystem selection
 and an existing-file Open or a Save without speculative file creation. The
 caller suppresses native cwd/MRU/checkbox changes. Initial guest path,
-filter pairs/index, caption and Save extension/overwrite checks are supported;
-the picker does not switch filters interactively. ANSI, multi-select, hooks,
+interactive filter selection, caption and Save extension/overwrite checks
+are supported. ANSI, multi-select, hooks,
 custom templates and custom filters are rejected rather than approximated.
 Cancellation leaves fields untouched and reports zero extended error. On a
 short filename buffer, the first WORD reports the required UTF-16 count,
@@ -80,6 +80,6 @@ Windows Notepad 11.2609.11.0 x64 imports `GetFileTitleW`,
 legacy Open/Save functions. Its binary contains the Open/Save COM CLSIDs and
 interfaces, and imports `CoCreateInstance` through ole32. The matching
 WinAppRuntime.2 package had no static COMDLG32 import in the inspected PE
-inventory; dynamic activation is not proven by this check. This capsule
-deliberately has no PageSetup or Print exports and is not presented as a
-Notepad loader fix.
+inventory. The combined DLL also exports `PageSetupDlgW` and `PrintDlgExW`.
+Run the browser check with `--print` instead of `--legacy` for the print
+metadata fixture. This check leaves the host printer untouched.

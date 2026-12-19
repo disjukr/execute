@@ -1,5 +1,5 @@
 /**
- * Explicit workspace provider for the guest file picker capsule. The caller
+ * Explicit workspace provider for a guest file dialog. The caller
  * owns the modal window and must wait for a real user choice, or cancel when
  * the dialog owner/guest exits. Never delegate to the native host Explorer.
  * An absent provider is E_NOTIMPL, not consent and not a cancellation.
@@ -25,6 +25,8 @@ export type GuestFilePickerResult =
       kind: "selected";
       /** Final absolute path explicitly accepted in the guest picker. */
       path: string;
+      /** The final one-based file type when the user changes the filter. */
+      filterIndex?: number;
       /** Set only after the user explicitly accepted replacing this existing file. */
       overwriteConfirmed?: boolean;
       /** Set only when the workspace verifies this save target allows writing. */

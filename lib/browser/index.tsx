@@ -41,6 +41,7 @@ export {
 } from "./file-system.js";
 
 export type { ExecuteLocale, ExecutePrinter } from "./launch";
+export type { GuestFilePickerProvider, GuestFilePickerRequest, GuestFilePickerResult } from "./file-picker";
 
 export { readRegisteredPackage } from "./registered-package";
 export type { LaunchSpec, ExecuteWindowsPackageData } from "./launch-spec";
@@ -66,6 +67,8 @@ export interface ExecuteDesktopProps {
   d3d9FrameBudgetMs?: number | false;
   locale?: ExecuteLocale;
   fileSystem: ExecuteFileSystem;
+  /** Optional Open/Save UI scoped to the guest filesystem. */
+  filePicker?: import("./file-picker").GuestFilePickerProvider;
   /** Optional Windows registry provider for supported x64 guest calls. */
   registry?: ExecuteRegistry;
   /** Optional ordered package candidates for the guest's named DLL loads. */
@@ -957,6 +960,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       d3d9FrameBudgetMs: props.d3d9FrameBudgetMs,
       locale: props.locale,
       fileSystem,
+      filePicker: props.filePicker,
       updateRecentDocuments: update => updateRecentDocuments(fileSystem, controller.signal, update),
       registry: props.registry,
       network: props.network,

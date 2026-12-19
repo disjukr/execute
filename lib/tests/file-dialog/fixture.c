@@ -76,9 +76,17 @@ void start(void)
         ExitProcess(42);
     }
 
-    if (IFileDialog_SetOptions(common,FOS_ALLOWMULTISELECT)!=E_NOTIMPL ||
+    UINT type_index=9;
+    if (IFileDialog_SetFileTypeIndex(common,0)!=E_FAIL ||
+        IFileDialog_GetFileTypeIndex(common,&type_index)!=S_OK || type_index ||
+        IFileDialog_GetFileTypeIndex(common,NULL)!=E_INVALIDARG ||
+        IFileDialog_SetOptions(common,FOS_ALLOWMULTISELECT)!=E_NOTIMPL ||
         IFileDialog_SetOptions(common,FOS_STRICTFILETYPES|FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST)!=S_OK ||
         IFileDialog_SetFileTypes(common,1,types)!=S_OK ||
+        IFileDialog_SetFileTypeIndex(common,0)!=S_OK ||
+        IFileDialog_GetFileTypeIndex(common,&type_index)!=S_OK || type_index!=1 ||
+        IFileDialog_SetFileTypeIndex(common,2)!=S_OK ||
+        IFileDialog_GetFileTypeIndex(common,&type_index)!=S_OK || type_index!=1 ||
         IFileDialog_SetFileTypeIndex(common,1)!=S_OK ||
         IFileDialog_SetTitle(common,L"Open guest document")!=S_OK ||
         IFileDialog_SetFileName(common,L"suggestion.txt")!=S_OK ||

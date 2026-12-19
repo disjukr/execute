@@ -9,7 +9,8 @@ static const GUID b_clssave={0xc0b4e2f3,0xba21,0x4773,{0x8d,0xba,0x33,0x5e,0xc9,
 static const GUID b_open={0xd57c7288,0xd4ad,0x4768,{0xbe,0x02,0x9d,0x96,0x95,0x32,0xd9,0x60}};
 static const GUID b_save={0x84bccd23,0x5fde,0x4cdb,{0xae,0xa4,0xaf,0x64,0xb8,0x3d,0x78,0xab}};
 static const GUID b_item={0x43826d1e,0xe718,0x42ee,{0xbc,0x55,0xa1,0xe2,0x61,0xc3,0x7b,0xfe}};
-static const COMDLG_FILTERSPEC filter[]={{L"Text documents",L"*.txt;*.md"}};
+static const COMDLG_FILTERSPEC filter[]={{L"Text documents",L"*.txt;*.md"},{L"Plain text",L"*.txt"}};
+static const COMDLG_FILTERSPEC save_filter[]={{L"Plain text",L"*.txt"},{L"Markdown",L"*.md"}};
 
 static void *create(REFCLSID cls,REFIID iid,UINT code)
 {
@@ -34,7 +35,7 @@ static void verify_item(IShellItem *item,LPCWSTR path,UINT code)
     IShellItem_Release(item);
 }
 
-static ULONG refs=1, confirmed;
+static ULONG refs=1, confirmed, type_changes;
 static HRESULT WINAPI event_query(IFileDialogEvents *s,REFIID id,void **out)
 {
     if (!out) return E_POINTER;
@@ -52,12 +53,19 @@ static HRESULT WINAPI event_ok(IFileDialogEvents *s,IFileDialog *d)
 }
 static HRESULT WINAPI event_changing(IFileDialogEvents *s,IFileDialog *d,IShellItem *i) { return E_NOTIMPL; }
 static HRESULT WINAPI event_change(IFileDialogEvents *s,IFileDialog *d) { return E_NOTIMPL; }
+static HRESULT WINAPI type_change(IFileDialogEvents *s,IFileDialog *d)
+{
+    UINT index=0;
+    if (IFileDialog_GetFileTypeIndex(d,&index)!=S_OK || index!=2 || confirmed) ExitProcess(17);
+    ++type_changes;
+    return S_OK;
+}
 static HRESULT WINAPI event_share(IFileDialogEvents *s,IFileDialog *d,IShellItem *i,FDE_SHAREVIOLATION_RESPONSE *r)
 { return E_NOTIMPL; }
 static HRESULT WINAPI event_overwrite(IFileDialogEvents *s,IFileDialog *d,IShellItem *i,FDE_OVERWRITE_RESPONSE *r)
 { return E_NOTIMPL; }
 static IFileDialogEventsVtbl event_vtable={event_query,event_add,event_release,event_ok,event_changing,
-    event_change,event_change,event_share,event_change,event_overwrite};
+    event_change,event_change,event_share,type_change,event_overwrite};
 static IFileDialogEvents event_client={&event_vtable};
 
 void start(void)
@@ -73,7 +81,7 @@ void start(void)
         ExitProcess(3);
     DWORD cookie=0;
     if (IFileOpenDialog_Advise(open,&event_client,&cookie)!=S_OK || !cookie || refs!=2) ExitProcess(15);
-    if (IFileOpenDialog_Show(open,NULL)!=S_OK || confirmed!=2 ||
+    if (IFileOpenDialog_Show(open,NULL)!=S_OK || confirmed!=2 || type_changes!=1 ||
         IFileOpenDialog_GetResult(open,&result)!=S_OK || !result) ExitProcess(4);
     verify_item(result,L"C:\\Workspace\\Projects\\日本어.txt",5);
     if (IFileOpenDialog_Show(open,NULL)!=HRESULT_FROM_WIN32(ERROR_CANCELLED) ||
@@ -86,7 +94,7 @@ void start(void)
         IFileSaveDialog_SetTitle(save,L"Save guest text")!=S_OK ||
         IFileSaveDialog_SetFileName(save,L"Existing.txt")!=S_OK ||
         IFileSaveDialog_SetDefaultExtension(save,L"txt")!=S_OK ||
-        IFileSaveDialog_SetFileTypes(save,ARRAYSIZE(filter),filter)!=S_OK ||
+        IFileSaveDialog_SetFileTypes(save,ARRAYSIZE(save_filter),save_filter)!=S_OK ||
         IFileSaveDialog_SetOptions(save,FOS_FORCEFILESYSTEM|FOS_STRICTFILETYPES|FOS_PATHMUSTEXIST|
                                       FOS_OVERWRITEPROMPT|FOS_NOREADONLYRETURN)!=S_OK)
         ExitProcess(8);
@@ -94,9 +102,10 @@ void start(void)
     if (IFileSaveDialog_Show(save,NULL)!=S_OK ||
         IFileSaveDialog_GetResult(save,&result)!=S_OK || !result) ExitProcess(9);
     verify_item(result,L"C:\\Workspace\\Existing.txt",10);
-    if (IFileSaveDialog_Show(save,NULL)!=S_OK ||
-        IFileSaveDialog_GetResult(save,&result)!=S_OK || !result) ExitProcess(11);
-    verify_item(result,L"C:\\Workspace\\新しい.txt",12);
+    UINT index=0;
+    if (IFileSaveDialog_Show(save,NULL)!=S_OK || IFileSaveDialog_GetFileTypeIndex(save,&index)!=S_OK ||
+        index!=2 || IFileSaveDialog_GetResult(save,&result)!=S_OK || !result) ExitProcess(11);
+    verify_item(result,L"C:\\Workspace\\新しい.md",12);
     IFileSaveDialog_Release(save);
     ExitProcess(42);
 }

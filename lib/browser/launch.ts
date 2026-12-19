@@ -10,6 +10,7 @@ export type { ExecuteLocale } from "./locale";
 import type { ExecuteNetwork } from "./network";
 import { createGuestNetwork } from "./network-host.js";
 import { guestPrint } from "./guest-print.mjs";
+import type { GuestFilePickerProvider } from "./file-picker";
 import { readBytes, type ExecuteFileSystem } from "./file-system";
 import type { RecentDocumentUpdate } from "./recent-documents";
 import { isI386 } from "./pe.js";
@@ -85,6 +86,8 @@ export interface ExecutePrinter {
 interface LaunchOptions {
   openGuestUri?: (uri: string) => boolean | Promise<boolean>;
   printer?: ExecutePrinter;
+  /** Explicitly scoped, guest-only modal file selection for this launch. */
+  filePicker?: GuestFilePickerProvider;
   display: HTMLElement;
   assetsURL?: string | URL;
   locale?: ExecuteLocale;
@@ -119,6 +122,7 @@ export async function runExecutable(
     registry,
     network,
     printer,
+    filePicker,
     dllSearch,
     apiSetSchema,
     signal,
@@ -331,6 +335,7 @@ export async function runExecutable(
       guestRegistry: registry ? guestRegistry(registry, signal) : undefined,
       guestNetwork: network ? createGuestNetwork(network, signal) : undefined,
       guestPrinter: printer ? guestPrint(printer, signal) : undefined,
+      filePicker,
       readFile: (path: string, transfer?: ArrayBuffer[]) => readBytes(fileSystem, path, transfer),
     },
   );

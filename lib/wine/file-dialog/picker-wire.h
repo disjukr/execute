@@ -1,9 +1,8 @@
 #ifndef EXECUTE_FILE_PICKER_WIRE_H
 #define EXECUTE_FILE_PICKER_WIRE_H
 
-/* Private AMD64 GUI request; no capability is installed by this capsule.
- * mode is supplied separately as GuiRequest's integer argument. */
-#define EXECUTE_GUI_FILE_DIALOG_PICK 85
+/* GUI_FILE_DIALOG_PICK in process-services.h takes a mode and an AMD64
+ * exchange. Mode 2 with no exchange queries the launch capability. */
 #define EXECUTE_FILE_PICKER_MAX_FILTERS 32
 #define EXECUTE_FILE_PICKER_MAX_TEXT 1024
 
@@ -14,6 +13,7 @@ enum execute_file_picker_flags {
 };
 
 struct execute_file_picker_exchange {
+    /* filter_index is in/out. The provider may select a different type. */
     DWORD options, filter_count, filter_index, result_capacity;
     LPCWSTR folder, filename, title, default_extension, ok_label, filename_label;
     const COMDLG_FILTERSPEC *filters;

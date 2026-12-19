@@ -108,13 +108,15 @@ static HRESULT WINAPI dlg_set_index(IFileDialog *iface,UINT index)
 {
     struct file_dialog *d=as_dialog(iface);
     if (d->showing) return E_UNEXPECTED;
-    if (!index || index>d->filter_count) return E_INVALIDARG;
-    d->filter_index=index;
+    if (!d->filter_count) return E_FAIL;
+    /* As in Wine's IFileDialog2_fnSetFileTypeIndex, clamp the caller's
+     * requested index to the available one-based list. */
+    d->filter_index=!index ? 1 : index>d->filter_count ? d->filter_count : index;
     return S_OK;
 }
 static HRESULT WINAPI dlg_get_index(IFileDialog *iface,UINT *index)
 {
-    if (!index) return E_POINTER;
+    if (!index) return E_INVALIDARG;
     *index=as_dialog(iface)->filter_index;
     return S_OK;
 }
@@ -148,7 +150,7 @@ static HRESULT WINAPI dlg_unadvise(IFileDialog *iface,DWORD cookie)
     return S_OK;
 }
 
-static HRESULT notify_file_ok(struct file_dialog *d)
+static HRESULT notify_dialog_events(struct file_dialog *d,BOOL type_changed)
 {
     const DWORD last=d->next_cookie;
     DWORD sent=0;
@@ -162,7 +164,9 @@ static HRESULT notify_file_ok(struct file_dialog *d)
         sent=event->cookie;
         IFileDialogEvents *sink=event->sink;
         IFileDialogEvents_AddRef(sink);
-        HRESULT status=IFileDialogEvents_OnFileOk(sink,&d->iface);
+        HRESULT status=S_OK;
+        if (type_changed) IFileDialogEvents_OnTypeChange(sink,&d->iface);
+        else status=IFileDialogEvents_OnFileOk(sink,&d->iface);
         IFileDialogEvents_Release(sink);
         if (status!=S_OK && status!=E_NOTIMPL) { result=status; break; }
     }
@@ -345,18 +349,27 @@ static HRESULT WINAPI dlg_show(IFileDialog *iface,HWND owner)
             optional_text(d->title),optional_text(d->extension),optional_text(d->ok),
             optional_text(d->filename_label),d->filters,selected,0,
         };
-        status=(HRESULT)GuiRequest(owner,EXECUTE_GUI_FILE_DIALOG_PICK,d->mode,(unsigned *)&exchange);
+        status=(HRESULT)GuiRequest(owner,GUI_FILE_DIALOG_PICK,d->mode,(unsigned *)&exchange);
         if (FAILED(status)) break;
         if (status!=S_OK || !canonical_path(selected,path)) {
             status=HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
             break;
+        }
+        if (exchange.filter_index>d->filter_count || (d->filter_count && !exchange.filter_index)) {
+            status=E_INVALIDARG;
+            break;
+        }
+        if (exchange.filter_index!=d->filter_index) {
+            d->filter_index=exchange.filter_index;
+            notify_dialog_events(d,TRUE);
+            if (d->close_requested) { status=d->close_status; break; }
         }
         BOOL folder;
         status=check_selection(d,path,exchange.result_flags,&folder);
         if (status!=S_OK) { if (SUCCEEDED(status)) status=E_FAIL; break; }
         status=make_item(path,folder,&d->result);
         if (status!=S_OK) break;
-        status=notify_file_ok(d);
+        status=notify_dialog_events(d,FALSE);
         if (d->close_requested) { status=d->close_status; break; }
         if (status==S_OK) break;
         /* Callback veto: no committed result. The broker reopens, requiring
