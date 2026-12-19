@@ -44,15 +44,43 @@ export async function resolveSites(url, extra=[], resolve=lookup) {
   return sites;
 }
 
-// Opening a stream returns its read side and a per-connection handle. The
-// write side uses one bounded request at a time. Neither the host name nor
-// the destination address/port is taken from a browser request.
-export function siteTransport(sites, dial = createConnection) {
+// Some public video URLs are assigned a different edge server on every
+// visit. Limit discovery to the media naming scheme, and pin each answer
+// once using exactly the same address checks as a command-line host.
+const videoEdge = /^r{1,2}[0-9]{1,2}---sn-[a-z0-9-]{3,40}[a-z0-9]\.(?:googlevideo\.com|c\.youtube\.com)$/;
+export function siteTransport(initial, dial = createConnection, {youtubeMedia=false, resolve=lookup} = {}) {
+  if (youtubeMedia && initial[0]?.hostname !== "www.youtube.com")
+    throw Error("--youtube-media requires --site https://www.youtube.com/...");
+  const sites = initial.slice();
   const sockets = new Map();
-  const stats = sites.map(({hostname}) => ({hostname,connections:0,received:0,sent:0,refused:0}));
+  const counters = ({hostname}) => ({hostname,connections:0,received:0,sent:0,refused:0});
+  const stats = sites.map(counters);
+  const edges = new Map();
+  function mediaIndex(name) {
+    const known = sites.findIndex(site => site.hostname === name);
+    if (known >= 0) return Promise.resolve(known);
+    if (edges.has(name)) return edges.get(name);
+    // Bound unsuccessful lookups as well as successful ones.
+    if (edges.size >= 24) return Promise.reject(Error("Media host limit"));
+    const pending = resolveSite("https://" + name,resolve).then(site => {
+      stats.push(counters(site));
+      return sites.push(site)-1;
+    });
+    edges.set(name,pending);
+    return pending;
+  }
   function handle(req,res,path) {
     const fail = code => res.writeHead(code).end();
-    const match = /^tests\/peer\/(\d)\/([a-f0-9-]*)$/.exec(path);
+    const prefix = "tests/peer/media/";
+    if (youtubeMedia && req.method === "POST" && path.startsWith(prefix)) {
+      const name = path.slice(prefix.length);
+      if (!videoEdge.test(name)) return fail(404);
+      return mediaIndex(name).then(index => {
+        res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(String(index));
+      }, () => fail(404));
+    }
+    // Only an index into the pinned set can select a TCP destination.
+    const match = /^tests\/peer\/(0|[1-9]\d?)\/([a-f0-9-]*)$/.exec(path);
     const site = match && sites[Number(match[1])];
     if (!site) return fail(404);
     const token = match[2];

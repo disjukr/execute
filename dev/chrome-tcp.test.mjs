@@ -31,9 +31,10 @@ test("reject private and special-use DNS answers",async () => {
     await assert.rejects(resolveSites("https://example.org",[],() => ({address})),/non-public/);
 });
 
-function fixture() {
+function fixture(options) {
   const attempts=[];
-  const sites=[{hostname:"example.org",address:"93.184.216.34"},{hostname:"cdn.example.org",address:"93.184.216.35"}];
+  const sites=[{hostname:options?.youtubeMedia ? "www.youtube.com" : "example.org",address:"93.184.216.34"},
+    {hostname:"cdn.example.org",address:"93.184.216.35"}];
   const transport=siteTransport(sites,options => {
     const sent=[];
     const socket=new Duplex({
@@ -43,7 +44,7 @@ function fixture() {
     socket.setTimeout=() => {};
     attempts.push({options,socket,sent});
     return socket;
-  });
+  },options);
   function request(method,path,body) {
     const req=Readable.from(body ? [body] : []);
     req.method=method;
@@ -59,6 +60,43 @@ function fixture() {
   }
   return {transport,attempts,request};
 }
+
+test("video edge discovery is opt-in, bounded, public and pinned before opening TCP", async () => {
+  const name="rr4---sn-oguelnsr.googlevideo.com";
+  assert.equal(fixture().request("POST","media/"+name).code,404);
+  assert.throws(()=>siteTransport([{hostname:"example.org"}],undefined,{youtubeMedia:true}),/requires/);
+  const resolved=[];
+  const {attempts,request,transport}=fixture({youtubeMedia:true,resolve:async host=>{
+    resolved.push(host);
+    return {address:host.startsWith("rr2-") ? "10.0.0.1" : "93.184.216.37"};
+  }});
+  for (const invalid of ["googlevideo.com","other.googlevideo.com",name+".example.org",name+":443",
+    name+"/",name+"?a",name+"@localhost","rr1---sn-test.youtube.com","0.0.0.0"])
+    assert.equal(request("POST","media/"+invalid).code,404);
+  assert.equal(request("GET","media/"+name).code,404);
+  assert.equal(resolved.length,0);
+  async function lookup(host) {
+    const r=request("POST","media/"+host);
+    const parts=[];
+    for await (const chunk of r) parts.push(chunk);
+    return r.code===200 ? Number(Buffer.concat(parts)) : -1;
+  }
+  assert.deepEqual(await Promise.all([lookup(name),lookup(name)]),[2,2]);
+  assert.deepEqual(resolved,[name]);
+  assert.equal(await lookup("rr2---sn-oguelnsr.c.youtube.com"),-1);
+  assert.equal(await lookup("rr3---sn-ijo3g-bh2e.c.youtube.com"),3);
+  for (let i=0;i<21;i++) assert.equal(await lookup("r1---sn-test"+i+".googlevideo.com"),4+i);
+  assert.equal(await lookup("r1---sn-extra.googlevideo.com"),-1);
+  assert.equal(resolved.length,24);
+  assert.equal(await lookup(name),2);
+  assert.equal(attempts.length,0);
+  request("POST","24/");
+  assert.equal(attempts[0].options.host,"93.184.216.37");
+  assert.equal(transport.stats[24].hostname,"r1---sn-test20.googlevideo.com");
+  assert.equal(request("POST","25/").code,404);
+  assert.equal(request("POST","02/").code,404);
+  transport.close();
+});
 
 test("TCP connections stay bound to the selected port and site through writes and shutdown",async () => {
   const {attempts,request,transport}=fixture();
