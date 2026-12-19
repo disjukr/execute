@@ -3,8 +3,16 @@
  * and local listeners stay in the guest process. */
 #define WINSOCK_API_LINKAGE
 #define FD_SETSIZE 256
+#ifdef _WIN64
+#define WIN32_NO_STATUS
+#endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#ifdef _WIN64
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
+#include <mstcpip.h>
+#endif
 #include <windows.h>
 #include <limits.h>
 #include <ctype.h>
@@ -37,7 +45,12 @@ static DWORD network_call(unsigned op,void *request)
 #define AI_DNS_ONLY 0x10
 #endif
 #ifdef _WIN64
-#define STATUS_SUCCESS 0
+#define NT_SUCCESS(status) ((LONG)(status)>=0)
+#define ERR(...) ((void)0)
+static HANDLE overlapped_event(SOCKET socket,const OVERLAPPED *op)
+{
+    return op->hEvent ? (HANDLE)((UINT_PTR)op->hEvent&~(UINT_PTR)1) : (HANDLE)socket;
+}
 __declspec(dllimport) LONG WINAPI RtlIpv6StringToAddressA(const char *,const char **,IN6_ADDR *);
 #endif
 static char *get_fqdn(void);
@@ -49,6 +62,12 @@ static int dns_only_query(const char *node,const struct addrinfo *hints,struct a
 #define RtlUlongByteSwap __builtin_bswap32
 #define RtlUshortByteSwap __builtin_bswap16
 static unsigned num_startup;
+#ifdef _WIN64
+struct nla_lookup {
+    struct nla_lookup *next;
+};
+static struct nla_lookup *lookups;
+#endif
 static struct retry { DWORD tid, ip, port, tick, debt; } retries[16];
 static SOCKET socket_list[256];
 static const unsigned socket_list_size=ARRAYSIZE(socket_list);
@@ -73,6 +92,9 @@ static int WS2_sendto(SOCKET,WSABUF *,DWORD,DWORD *,DWORD,const struct sockaddr 
 #undef WSACleanup
 #undef WSAStartup
 #undef strcpy
+#ifdef _WIN64
+#include "socket-resolver.h"
+#endif
 
 int WINAPI WSAStartup(WORD version,WSADATA *data)
 {
@@ -88,6 +110,14 @@ int WINAPI WSACleanup(void)
     EnterCriticalSection(&socket_cs);
     int status=wine_WSACleanup();
     if (!num_startup) {
+#ifdef _WIN64
+        abandon_address_queries();
+        while (lookups) {
+            struct nla_lookup *old=lookups;
+            lookups=old->next;
+            HeapFree(GetProcessHeap(),0,old);
+        }
+#endif
         for (unsigned i=0;i<ARRAYSIZE(retries);i++) retries[i].tid=0;
         free_host_entries();
     }
@@ -100,6 +130,55 @@ static int fail(int error)
     WSASetLastError(error);
     return SOCKET_ERROR;
 }
+
+#ifdef _WIN64
+/* The guest has no host network adapters. A Network Location Awareness
+ * query is a valid enumeration over an empty snapshot, even when a custom
+ * transport supplies outbound sockets. Never expose host network names. */
+int WINAPI WSALookupServiceBeginW(WSAQUERYSETW *query,DWORD flags,HANDLE *lookup)
+{
+    if (!query || !lookup || query->dwSize<sizeof(*query)) return fail(WSAEFAULT);
+    if (query->dwNameSpace!=NS_NLA || query->lpNSProviderId) return fail(WSASERVICE_NOT_FOUND);
+    EnterCriticalSection(&socket_cs);
+    int error=0;
+    if (!num_startup) error=WSANOTINITIALISED;
+    else {
+        struct nla_lookup *entry=HeapAlloc(GetProcessHeap(),0,sizeof(*entry));
+        if (!entry) error=WSA_NOT_ENOUGH_MEMORY;
+        else {
+            entry->next=lookups;
+            *lookup=lookups=entry;
+        }
+    }
+    LeaveCriticalSection(&socket_cs);
+    return error ? fail(error) : 0;
+}
+
+static int query_nla(HANDLE handle,BOOL close)
+{
+    EnterCriticalSection(&socket_cs);
+    struct nla_lookup **link=&lookups;
+    while (*link && *link!=handle) link=&(*link)->next;
+    int error=!num_startup ? WSANOTINITIALISED : !*link ? WSA_INVALID_HANDLE : 0;
+    if (!error && close) {
+        struct nla_lookup *entry=*link;
+        *link=entry->next;
+        HeapFree(GetProcessHeap(),0,entry);
+    }
+    LeaveCriticalSection(&socket_cs);
+    return error ? fail(error) : close ? 0 : fail(WSA_E_NO_MORE);
+}
+
+int WINAPI WSALookupServiceNextW(HANDLE handle,DWORD flags,DWORD *size,WSAQUERYSETW *results)
+{
+    if (!size) return fail(WSAEFAULT);
+    return query_nla(handle,FALSE);
+}
+int WINAPI WSALookupServiceEnd(HANDLE handle)
+{
+    return query_nla(handle,TRUE);
+}
+#endif
 
 static int finish(int error)
 {
@@ -124,6 +203,16 @@ struct endpoint {
     int receive_timeout, send_timeout, receive_buffer, send_buffer;
     BOOL nonblocking, listening, shutdown_read, shutdown_write, reset;
     BOOL reuse, exclusive, broadcast, nodelay, keepalive, dont_route, inline_data;
+#ifdef _WIN64
+    ULONG keepalive_ms, interval_ms;
+    BOOL ipv6_only, overlapped;
+    HANDLE event;
+    LONG mask, armed;
+    WSANETWORKEVENTS events;
+    BOOL connect_pending;
+    struct socket_request *io[2];
+    unsigned pending_count;
+#endif
     struct linger linger;
     struct endpoint *peer, *listener, *pending, *next;
     unsigned backlog;
@@ -133,6 +222,11 @@ struct endpoint {
 
 static struct endpoint sockets[ARRAYSIZE(socket_list)];
 static unsigned next_port=49152, next_serial;
+#ifdef _WIN64
+static void cancel_socket_io(struct endpoint *);
+static void service_socket_io(struct endpoint *);
+static int submit_socket_io(struct endpoint *,BOOL,WSABUF *,DWORD,DWORD *,DWORD *,OVERLAPPED *);
+#endif
 
 static int host_request(struct endpoint *s,unsigned op,struct network_request *request)
 {
@@ -160,6 +254,16 @@ static void wake_waiters(void)
 {
     if (network_enabled) network_call(NET_WAKE,NULL);
     for (struct waiter *w=waiters;w;w=w->next) SetEvent(w->event);
+}
+
+static void rearm(struct endpoint *s,LONG events)
+{
+#ifdef _WIN64
+    if (s->mask&events) {
+        s->armed|=s->mask&events;
+        wake_waiters();
+    }
+#endif
 }
 
 /* Take the epoch before inspecting readiness. A packet arriving between
@@ -253,6 +357,9 @@ static struct endpoint *create_endpoint(int type)
 static void close_endpoint(unsigned slot)
 {
     struct endpoint *s=sockets+slot;
+#ifdef _WIN64
+    cancel_socket_io(s);
+#endif
     if (s->host) host_request(s,NET_CLOSE,&(struct network_request){.flags=s->linger.l_onoff && !s->linger.l_linger});
     while (s->pending) close_endpoint(s->pending-sockets);
     if (s->listener) {
@@ -286,6 +393,10 @@ static SOCKET open_endpoint(int af,int type,int protocol,GROUP group,DWORD flags
     struct endpoint *s=create_endpoint(type);
     if (!s) return finish(WSAEMFILE);
     s->local.sin_family=af;
+#ifdef _WIN64
+    s->ipv6_only=af==AF_INET6;
+    s->overlapped=!!(flags&WSA_FLAG_OVERLAPPED);
+#endif
     SOCKET socket=s->socket;
     LeaveCriticalSection(&socket_cs);
     return socket;
@@ -465,6 +576,11 @@ static int queue_connection(struct endpoint *client,const struct sockaddr_in *de
     child->receive_buffer=listener->receive_buffer;
     child->send_buffer=listener->send_buffer;
     child->keepalive=listener->keepalive;
+#ifdef _WIN64
+    child->keepalive_ms=listener->keepalive_ms;
+    child->interval_ms=listener->interval_ms;
+    child->overlapped=listener->overlapped;
+#endif
     child->nodelay=listener->nodelay;
     child->linger=listener->linger;
     *tail=child;
@@ -479,6 +595,7 @@ SOCKET WINAPI accept(SOCKET socket,struct sockaddr *address,int *length)
     struct endpoint *s=acquire(socket);
     if (!s) return INVALID_SOCKET;
     if (!s->listening) return finish(WSAEINVAL);
+    rearm(s,FD_ACCEPT);
     struct timeout timeout=deadline(s->receive_timeout);
     while (!s->pending) {
         int error=wait_endpoint(s,&timeout);
@@ -488,6 +605,10 @@ SOCKET WINAPI accept(SOCKET socket,struct sockaddr *address,int *length)
     if (address && write_address(address,length,&child->remote)) return finish(WSAEFAULT);
     s->pending=child->next;
     child->listener=child->next=NULL;
+#ifdef _WIN64
+    child->event=s->event;
+    child->mask=child->armed=s->mask;
+#endif
     SOCKET result=child->socket;
     LeaveCriticalSection(&socket_cs);
     return result;
@@ -551,11 +672,17 @@ int WINAPI connect(SOCKET socket,const struct sockaddr *address,int length)
     if (!network_enabled || (local && destination(SOCK_STREAM,dest,&source))) {
         error=queue_connection(s,dest);
         s->error=s->nonblocking ? error : 0;
+#ifdef _WIN64
+        s->connect_pending=!!(s->mask&FD_CONNECT);
+#endif
         wake_waiters();
         return finish(s->nonblocking ? WSAEWOULDBLOCK : error);
     }
     if ((error=open_host(s,dest))) return finish(error);
     __builtin_memcpy(&s->remote6,dest,address_size(dest));
+#ifdef _WIN64
+    s->connect_pending=!!(s->mask&FD_CONNECT);
+#endif
     if (s->nonblocking) return finish(WSAEWOULDBLOCK);
     struct timeout timeout=deadline(s->send_timeout);
     for (;;) {
@@ -594,15 +721,55 @@ int WINAPI ioctlsocket(SOCKET socket,LONG cmd,ULONG *value)
     if (!s) return SOCKET_ERROR;
     if (!value) return finish(WSAEFAULT);
     switch ((ULONG)cmd) {
-    case FIONBIO: s->nonblocking=!!*value; break;
+    case FIONBIO:
+#ifdef _WIN64
+        if (!*value && s->mask) return finish(WSAEINVAL);
+#endif
+        s->nonblocking=!!*value;
+        break;
     case FIONREAD: *value=s->queued+(s->host ? host_status(s).length : 0); break;
     default: return finish(WSAEINVAL);
     }
     return finish(0);
 }
 
+#ifdef _WIN64
+int WINAPI WSAIoctl(SOCKET socket,DWORD code,void *in,DWORD in_size,void *out,DWORD out_size,
+                    DWORD *returned,WSAOVERLAPPED *overlapped,LPWSAOVERLAPPED_COMPLETION_ROUTINE routine)
+{
+    if (overlapped || routine) return fail(WSAEOPNOTSUPP);
+    if (!returned) return fail(WSAEFAULT);
+    *returned=0;
+    if (code==FIONBIO || code==FIONREAD) {
+        BOOL read=code==FIONREAD;
+        if ((read ? out_size : in_size)<sizeof(ULONG)) return fail(WSAEFAULT);
+        int result=ioctlsocket(socket,code,read ? out : in);
+        if (read && !result) *returned=sizeof(ULONG);
+        return result;
+    }
+    struct endpoint *s=acquire(socket);
+    if (!s) return SOCKET_ERROR;
+    if (code==SIO_KEEPALIVE_VALS && s->type==SOCK_STREAM) {
+        struct tcp_keepalive keep;
+        if (!in || in_size<sizeof(keep)) return finish(WSAEFAULT);
+        __builtin_memcpy(&keep,in,sizeof(keep));
+        /* Like TCP_NODELAY, this is a guest socket setting. The stream
+         * provider owns the underlying transport and its timing policy. */
+        s->keepalive=!!keep.onoff;
+        s->keepalive_ms=keep.keepalivetime;
+        s->interval_ms=keep.keepaliveinterval;
+        return finish(0);
+    }
+    return finish(WSAEOPNOTSUPP);
+}
+#endif
+
 static int *integer_option(struct endpoint *s,int level,int option)
 {
+#ifdef _WIN64
+    if (level==IPPROTO_IPV6 && s->local.sin_family==AF_INET6 && option==IPV6_V6ONLY)
+        return &s->ipv6_only;
+#endif
     if (level==IPPROTO_TCP && s->type==SOCK_STREAM && option==TCP_NODELAY) return &s->nodelay;
     if (level!=SOL_SOCKET) return NULL;
     switch (option) {
@@ -658,6 +825,12 @@ int WINAPI getsockopt(SOCKET socket,int level,int option,char *value,int *len)
     if (!value || !len || *len<4) return finish(WSAEFAULT);
     const void *from=integer_option(s,level,option);
     BOOL flag;
+#ifdef _WIN64
+    if (s->type==SOCK_STREAM && level==IPPROTO_TCP) {
+        if (option==TCP_KEEPIDLE) { flag=s->keepalive_ms ? s->keepalive_ms/1000 : 7200; from=&flag; }
+        if (option==TCP_KEEPINTVL) { flag=s->interval_ms ? s->interval_ms/1000 : 1; from=&flag; }
+    }
+#endif
     if (level==SOL_SOCKET) switch (option) {
     case SO_DEBUG: flag=FALSE; from=&flag; break;
     case SO_DONTLINGER: flag=!s->linger.l_onoff; from=&flag; break;
@@ -680,6 +853,10 @@ int WINAPI getsockopt(SOCKET socket,int level,int option,char *value,int *len)
 }
 
 #include "socket-io.h"
+#ifdef _WIN64
+#include "socket-events.h"
+#include "socket-overlapped.h"
+#endif
 
 static char *get_fqdn(void)
 {

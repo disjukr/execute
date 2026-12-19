@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 /* The PE32 ABI for IP_ADAPTER_INFO uses 32-bit lease times. */
+#ifndef _WIN64
 #define _USE_32BIT_TIME_T
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -27,8 +29,10 @@ struct adapter
 struct address { char ip[16], mask[16]; };
 
 _Static_assert(sizeof(struct adapter) == 844, "adapter transport layout");
+#ifndef _WIN64
 _Static_assert(sizeof(IP_ADAPTER_INFO) == 640, "PE32 adapter layout");
 _Static_assert(sizeof(FIXED_INFO) == 584, "PE32 fixed info layout");
+#endif
 
 /* Use only guest-visible configuration. A socket resolver need not reveal
  * host DNS servers, and a DHCP server is not necessarily a DNS server. */

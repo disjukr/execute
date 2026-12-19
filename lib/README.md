@@ -157,9 +157,16 @@ process-lifetime key.
 
 `ExecuteDesktop` accepts an optional `network: ExecuteNetwork` prop for both 32-bit and 64-bit guest Winsock. Passing the adapter lets guest programs resolve host names, dial TCP peers and exchange UDP datagrams from the adapter's network, including reachable private and loopback addresses. Only enable it for programs you trust. With no adapter, local guest IPv4 sockets still work and no host network requests are made.
 
-The optional `network.getAdaptersInfo(signal)` callback supplies the IPv4 interfaces visible to 32-bit `GetAdaptersInfo` and `GetAdaptersAddresses`. Only `GetAdaptersAddresses` includes software loopback interfaces supplied by the callback. Only include interface names, addresses and hardware identifiers that you intend to share with the guest. Omitting the callback leaves interface discovery empty, even when Winsock is connected.
+The optional `network.getAdaptersInfo(signal)` callback supplies the IPv4 interfaces visible to `GetAdaptersInfo` and `GetAdaptersAddresses`. Only `GetAdaptersAddresses` includes software loopback interfaces supplied by the callback. Only include interface names, addresses and hardware identifiers that you intend to share with the guest. Omitting the callback leaves interface discovery empty, even when Winsock is connected.
 
-`getaddrinfo` and `gethostbyname` use the supplied resolver. Guest listeners stay process-local. Outbound connections use ephemeral host ports, so the port returned by `getsockname` is local to the guest. The transport supports blocking and nonblocking calls, `select`, and synchronous scatter/gather I/O. TLS and certificate verification remain the responsibility of the guest. The adapter does not provide overlapped socket I/O, host listeners or WinINet requests.
+`getaddrinfo` and `gethostbyname` use the supplied resolver. Guest listeners stay process-local. Outbound connections use ephemeral host ports, so the port returned by `getsockname` is local to the guest. The transport supports blocking and nonblocking calls, `select`, and synchronous scatter/gather I/O. AMD64 TCP streams also support event-based overlapped `WSARecv` and `WSASend`, `WSAGetOverlappedResult` and socket event selection. Socket completion routines and I/O completion ports are unsupported. TLS and certificate verification remain the responsibility of the guest. The adapter does not provide host listeners or WinINet requests.
+
+AMD64 `GetAddrInfoW` and `GetAddrInfoExW` also use this resolver. The extended
+API supports `NS_DNS` and `NS_ALL`, time limits, synchronous results and
+overlapped lookups using a manual-reset event or a completion routine.
+`GetAddrInfoExCancel` completes a pending request with `WSA_E_CANCELLED`.
+An adapter lookup already in progress can finish in the background. Its
+late result is discarded. The guest cannot select other namespace providers.
 
 The bundled AMD64 `crypt32.dll` can decode X.509 certificates into temporary memory stores. Adding a certificate to a store does not establish trust. The bundled provider cannot build or validate Windows certificate chains. Requests that rely on that check can fail even after TCP connects.
 

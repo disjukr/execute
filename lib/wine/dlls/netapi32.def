@@ -1,0 +1,14 @@
+LIBRARY netapi32.dll
+EXPORTS
+DsRoleFreeMemory
+DsRoleGetPrimaryDomainInformation
+NetApiBufferAllocate
+NetApiBufferFree
+NetApiBufferReallocate
+NetApiBufferSize
+NetFreeAadJoinInformation
+NetGetAadJoinInformation
+NetGetJoinInformation
+NetUserGetInfo
+NetWkstaGetInfo
+NetapipBufferAllocate

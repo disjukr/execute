@@ -96,6 +96,7 @@ static int host_send(struct endpoint *s,const struct sockaddr_in *dest,WSABUF *b
             if (error!=WSAEWOULDBLOCK) return error;
         }
         int error=wait_endpoint(s,&timeout);
+        if (error==WSAEWOULDBLOCK) rearm(s,FD_WRITE);
         if (error) return error;
     }
 }
@@ -106,6 +107,10 @@ static int WS2_sendto(SOCKET socket,WSABUF *buffers,DWORD count,DWORD *sent,DWOR
 {
     struct endpoint *s=acquire(socket);
     if (!s) return SOCKET_ERROR;
+#ifdef _WIN64
+    if (overlapped && !completion && !address && s->overlapped && s->type==SOCK_STREAM)
+        return submit_socket_io(s,TRUE,buffers,count,sent,&flags,overlapped);
+#endif
     if (overlapped || completion || (flags&~MSG_DONTROUTE)) return finish(WSAEOPNOTSUPP);
     if (!sent) return finish(WSAEFAULT);
     unsigned size=0;
@@ -148,7 +153,10 @@ static int WS2_sendto(SOCKET socket,WSABUF *buffers,DWORD count,DWORD *sent,DWOR
                 error=enqueue(s->peer,&s->local,buffers,size);
                 break;
             }
-            if ((error=wait_endpoint(s,&timeout))) return finish(error);
+            if ((error=wait_endpoint(s,&timeout))) {
+                if (error==WSAEWOULDBLOCK) rearm(s,FD_WRITE);
+                return finish(error);
+            }
         }
     }
     if (!error) *sent=size;
@@ -196,7 +204,12 @@ static int WS2_recv_base(SOCKET socket,WSABUF *buffers,DWORD count,DWORD *receiv
 {
     struct endpoint *s=acquire(socket);
     if (!s) return SOCKET_ERROR;
+#ifdef _WIN64
+    if (overlapped && !completion && !control && !address && s->overlapped && s->type==SOCK_STREAM)
+        return submit_socket_io(s,FALSE,buffers,count,received,flags,overlapped);
+#endif
     if (overlapped || completion || control) return finish(WSAEOPNOTSUPP);
+    rearm(s,FD_READ);
     if (!received || !flags) return finish(WSAEFAULT);
     if (*flags&~MSG_PEEK) return finish(WSAEOPNOTSUPP);
     unsigned capacity=0;

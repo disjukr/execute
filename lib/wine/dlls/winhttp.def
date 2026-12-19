@@ -1,3 +1,14 @@
 LIBRARY winhttp.dll
 EXPORTS
 WinHttpGetIEProxyConfigForCurrentUser
+WinHttpOpen
+WinHttpCloseHandle
+WinHttpQueryOption
+WinHttpSetTimeouts
+WinHttpSetStatusCallback
+WinHttpGetProxyForUrl
+WinHttpCreateProxyResolver
+WinHttpGetProxyForUrlEx
+WinHttpGetProxyResult
+WinHttpFreeProxyResult
+WinHttpConnect

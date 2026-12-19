@@ -5,6 +5,93 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#ifdef _WIN64
+#include <mstcpip.h>
+/* These Windows 8 entry points are missing from MinGW's ws2tcpip.h. */
+int WSAAPI GetAddrInfoExOverlappedResult(OVERLAPPED *);
+int WSAAPI GetAddrInfoExCancel(HANDLE *);
+static HANDLE resolver_done;
+static DWORD resolver_status;
+static WSAOVERLAPPED *resolver_op;
+static void CALLBACK query_complete(DWORD status,DWORD bytes,WSAOVERLAPPED *op)
+{
+    resolver_status=status;
+    resolver_op=op;
+    SetEvent(resolver_done);
+}
+
+static void check_wide_resolver(void)
+{
+    ADDRINFOW *standard=NULL,hints={.ai_flags=AI_CANONNAME,.ai_socktype=SOCK_STREAM};
+    ADDRINFOEXW *answer=NULL,extended={.ai_family=AF_INET,.ai_socktype=SOCK_STREAM};
+    HANDLE token=NULL;
+    OVERLAPPED op={0};
+    struct timeval deadline={.tv_usec=40000};
+    if (GetAddrInfoW(L"echo.test",L"https",&hints,&standard) || !standard ||
+        !standard->ai_canonname || standard->ai_canonname[0]!='e' ||
+        standard->ai_family!=AF_INET || !standard->ai_next || standard->ai_next->ai_family!=AF_INET6 ||
+        standard->ai_next->ai_next || ((SOCKADDR_IN *)standard->ai_addr)->sin_port!=htons(443))
+        ExitProcess(81);
+    FreeAddrInfoW(standard);
+    if (GetAddrInfoExW(L"127.0.0.1",L"80",NS_ALL,NULL,&extended,&answer,NULL,NULL,NULL,NULL) ||
+        !answer || answer->ai_next || answer->ai_addrlen!=sizeof(SOCKADDR_IN) ||
+        ((SOCKADDR_IN *)answer->ai_addr)->sin_addr.s_addr!=htonl(INADDR_LOOPBACK)) ExitProcess(82);
+    FreeAddrInfoExW(answer);
+
+    resolver_done=CreateEventW(NULL,TRUE,FALSE,NULL);
+    op.hEvent=resolver_done;
+    if (!resolver_done || GetAddrInfoExW(L"echo.test",NULL,NS_DNS,NULL,&extended,&answer,NULL,
+        &op,query_complete,NULL)!=WSAEINVAL) ExitProcess(83);
+    WCHAR name[]=L"echo.test";
+    if (GetAddrInfoExW(name,NULL,NS_DNS,NULL,&extended,&answer,NULL,&op,NULL,&token)!=WSA_IO_PENDING ||
+        WSAGetLastError()!=WSA_IO_PENDING || !token) ExitProcess(84);
+    name[0]='!';
+    if (WaitForSingleObject(resolver_done,3000) || GetAddrInfoExOverlappedResult(&op) ||
+        op.Pointer!=&answer || !answer || answer->ai_next ||
+        ((SOCKADDR_IN *)answer->ai_addr)->sin_addr.s_addr!=inet_addr("192.0.2.8") ||
+        GetAddrInfoExCancel(&token)!=WSA_INVALID_HANDLE) ExitProcess(85);
+    FreeAddrInfoExW(answer);
+
+    ResetEvent(resolver_done);
+    op.hEvent=NULL;
+    if (GetAddrInfoExW(L"echo.test",NULL,NS_DNS,NULL,NULL,&answer,NULL,&op,query_complete,NULL)!=WSA_IO_PENDING ||
+        WaitForSingleObject(resolver_done,3000) || resolver_status || resolver_op!=(WSAOVERLAPPED *)&op ||
+        !answer || !answer->ai_next || op.Pointer!=&answer) ExitProcess(86);
+    FreeAddrInfoExW(answer);
+    op.hEvent=resolver_done;
+    if (GetAddrInfoExW(L"slow.test",NULL,NS_DNS,NULL,NULL,&answer,NULL,&op,NULL,&token)!=WSA_IO_PENDING ||
+        GetAddrInfoExCancel(&token) || WaitForSingleObject(resolver_done,0) ||
+        GetAddrInfoExOverlappedResult(&op)!=WSA_E_CANCELLED || answer ||
+        GetAddrInfoExCancel(&token)!=WSA_INVALID_HANDLE) ExitProcess(87);
+    if (GetAddrInfoExW(L"slow.test",NULL,NS_DNS,NULL,NULL,&answer,&deadline,&op,NULL,&token)!=WSA_IO_PENDING ||
+        WaitForSingleObject(resolver_done,3000) || GetAddrInfoExOverlappedResult(&op)!=WSAETIMEDOUT ||
+        answer || GetAddrInfoExCancel(&token)!=WSA_INVALID_HANDLE) ExitProcess(88);
+    ResetEvent(resolver_done);
+    Sleep(500);
+    if (WaitForSingleObject(resolver_done,0)!=WAIT_TIMEOUT || answer ||
+        GetAddrInfoExOverlappedResult(&op)!=WSAETIMEDOUT) ExitProcess(89);
+    if (GetAddrInfoExW(L"slow.test",NULL,NS_DNS,NULL,NULL,&answer,&deadline,NULL,NULL,NULL)!=WSAETIMEDOUT ||
+        answer) ExitProcess(90);
+    CloseHandle(resolver_done);
+}
+
+static void check_resolver_cleanup(void)
+{
+    ADDRINFOEXW *answer=NULL;
+    HANDLE token=NULL;
+    OVERLAPPED op={.hEvent=CreateEventW(NULL,TRUE,FALSE,NULL)};
+    if (!op.hEvent ||
+        GetAddrInfoExW(L"slow.test",NULL,NS_DNS,NULL,NULL,&answer,NULL,&op,NULL,&token)!=WSA_IO_PENDING)
+        ExitProcess(91);
+    Sleep(30);
+    if (WSACleanup() || WaitForSingleObject(op.hEvent,500)!=WAIT_TIMEOUT ||
+        GetAddrInfoExOverlappedResult(&op)!=WSA_OPERATION_ABORTED || answer ||
+        GetAddrInfoExCancel(&token)!=WSA_INVALID_HANDLE) ExitProcess(92);
+    if (GetAddrInfoExW(L"echo.test",NULL,NS_DNS,NULL,NULL,&answer,NULL,NULL,NULL,NULL)!=WSANOTINITIALISED)
+        ExitProcess(93);
+    CloseHandle(op.hEvent);
+}
+#endif
 
 #ifndef _WIN64
 #include <iphlpapi.h>
@@ -89,6 +176,51 @@ static void check_adapters(void)
 }
 #endif
 
+#ifdef _WIN64
+static void check_events(struct sockaddr_in *dest)
+{
+    SOCKET s=WSASocketW(AF_INET,SOCK_STREAM,IPPROTO_TCP,NULL,0,WSA_FLAG_OVERLAPPED);
+    WSAEVENT event=WSACreateEvent();
+    WSANETWORKEVENTS events;
+    struct tcp_keepalive keep={1,30000,2000};
+    DWORD bytes=1,flags=0;
+    int enabled=0,len=sizeof(enabled);
+    if (s==INVALID_SOCKET || !event ||
+        WSAIoctl(s,SIO_KEEPALIVE_VALS,&keep,sizeof(keep),NULL,0,&bytes,NULL,NULL) || bytes ||
+        getsockopt(s,SOL_SOCKET,SO_KEEPALIVE,(char *)&enabled,&len) || !enabled) ExitProcess(50);
+    if (WSAEventSelect(s,event,FD_CONNECT|FD_CLOSE) ||
+        connect(s,(struct sockaddr *)dest,sizeof(*dest))!=SOCKET_ERROR ||
+        WSAGetLastError()!=WSAEWOULDBLOCK || WaitForSingleObject(event,4000)!=WAIT_OBJECT_0 ||
+        WSAEnumNetworkEvents(s,event,&events) || events.lNetworkEvents!=FD_CONNECT ||
+        events.iErrorCode[FD_CONNECT_BIT]) ExitProcess(51);
+    if (WaitForSingleObject(event,0)!=WAIT_TIMEOUT || WSAEnumNetworkEvents(s,event,&events) ||
+        events.lNetworkEvents || WSAEventSelect(s,NULL,0)) ExitProcess(52);
+    WSAOVERLAPPED rx={.hEvent=WSACreateEvent()},tx={.hEvent=WSACreateEvent()};
+    char data[5];
+    WSABUF recv_buf[]={{3,data},{2,data+3}},send_buf[]={{2,"he"},{3,"llo"}};
+    if (!rx.hEvent || !tx.hEvent || !SetEvent(rx.hEvent) ||
+        WSARecv(s,recv_buf,2,NULL,&flags,&rx,NULL)!=SOCKET_ERROR || WSAGetLastError()!=WSA_IO_PENDING ||
+        WaitForSingleObject(rx.hEvent,0)!=WAIT_TIMEOUT || WSAGetOverlappedResult(s,&rx,&bytes,FALSE,&flags) ||
+        WSAGetLastError()!=WSA_IO_INCOMPLETE) ExitProcess(53);
+    /* A pending receive must have captured both descriptors. */
+    recv_buf[1].buf=NULL;
+    int result=WSASend(s,send_buf,2,NULL,0,&tx,NULL);
+    if ((result && WSAGetLastError()!=WSA_IO_PENDING) ||
+        WaitForSingleObject(tx.hEvent,4000)!=WAIT_OBJECT_0 ||
+        !WSAGetOverlappedResult(s,&tx,&bytes,FALSE,&flags) || bytes!=5 || flags ||
+        shutdown(s,SD_SEND)) ExitProcess(54);
+    if (WaitForSingleObject(rx.hEvent,4000)!=WAIT_OBJECT_0 ||
+        !WSAGetOverlappedResult(s,&rx,&bytes,FALSE,&flags) || bytes!=5 || flags ||
+        data[0]!='h' || data[2]!='l' || data[4]!='o' || closesocket(s)) ExitProcess(55);
+    s=socket(AF_INET,SOCK_STREAM,0);
+    if (s==INVALID_SOCKET || connect(s,(struct sockaddr *)dest,sizeof(*dest)) ||
+        WSARecv(s,recv_buf,1,NULL,&flags,&rx,NULL)!=SOCKET_ERROR || WSAGetLastError()!=WSA_IO_PENDING ||
+        closesocket(s) || WaitForSingleObject(rx.hEvent,4000)!=WAIT_OBJECT_0 ||
+        (LONG)rx.Internal!=(LONG)0xc0000120 || rx.InternalHigh) ExitProcess(56);
+    if (!WSACloseEvent(tx.hEvent) || !WSACloseEvent(rx.hEvent) || !WSACloseEvent(event)) ExitProcess(57);
+}
+#endif
+
 static void check_tcp(struct sockaddr_in *dest)
 {
     SOCKET s=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
@@ -147,7 +279,9 @@ void start(void)
     WSADATA data;
     struct addrinfo hints={.ai_flags=AI_CANONNAME},*info;
     if (WSAStartup(MAKEWORD(2,2),&data)) ExitProcess(1);
-#ifndef _WIN64
+#ifdef _WIN64
+    check_wide_resolver();
+#else
     check_adapters();
     check_addresses();
 #endif
@@ -157,11 +291,18 @@ void start(void)
     struct hostent *host=gethostbyname("echo.test");
     if (!host || !host->h_addr_list[0] || host->h_addr_list[1] ||
         *(ULONG *)host->h_addr_list[0]!=inet_addr("192.0.2.8")) ExitProcess(3);
+#ifdef _WIN64
+    check_events((struct sockaddr_in *)info->ai_addr);
+#endif
     check_tcp((struct sockaddr_in *)info->ai_addr);
     check_udp((struct sockaddr_in6 *)info->ai_next->ai_addr);
     freeaddrinfo(info);
     hints.ai_flags=AI_NUMERICHOST;
     if (getaddrinfo("echo.test",NULL,&hints,&info)!=EAI_NONAME || info) ExitProcess(4);
+#ifdef _WIN64
+    check_resolver_cleanup();
+#else
     if (WSACleanup()) ExitProcess(5);
+#endif
     ExitProcess(42);
 }
