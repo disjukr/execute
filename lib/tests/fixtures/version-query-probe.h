@@ -36,6 +36,19 @@ static void check_version_query(void)
     if (!version) ExitProcess(110);
     BOOL (WINAPI *query)(LPCVOID, LPCWSTR, LPVOID *, PUINT) = (void *)required(version, "VerQueryValueW");
     BOOL (WINAPI *query_a)(LPCVOID, LPCSTR, LPVOID *, PUINT) = (void *)required(version, "VerQueryValueA");
+    DWORD (WINAPI *version_size)(LPCWSTR,DWORD *)=(void *)required(version,"GetFileVersionInfoSizeW");
+    BOOL (WINAPI *read_version)(LPCWSTR,DWORD,DWORD,void *)=(void *)required(version,"GetFileVersionInfoW");
+    DWORD buffer[128],bytes=version_size(L"kernel32.dll",NULL);
+    VS_FIXEDFILEINFO *fixed;
+    WORD *translation;
+    UINT n;
+    if (!bytes || bytes>sizeof(buffer) || !read_version(L"kernel32.dll",0,bytes,buffer) ||
+        !query(buffer,L"\\",(void **)&fixed,&n) || n!=sizeof(*fixed) ||
+        fixed->dwSignature!=VS_FFI_SIGNATURE || fixed->dwFileVersionMS!=(10u<<16) ||
+        HIWORD(fixed->dwFileVersionLS)!=19045 ||
+        !query(buffer,L"\\VarFileInfo\\Translation",(void **)&translation,&n) ||
+        n!=4 || translation[1]!=1200 || version_size(L"D:\\missing\\kernel32.dll",NULL))
+        ExitProcess(534);
     enum { root_size = 92, item_size = 26, resource_size = root_size + item_size };
     static union {
         DWORD align;

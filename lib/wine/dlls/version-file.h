@@ -182,11 +182,71 @@ static HANDLE version_open_file(LPCWSTR name)
     return INVALID_HANDLE_VALUE;
 }
 
+NTSYSAPI NTSTATUS NTAPI RtlGetVersion(RTL_OSVERSIONINFOW *);
+
+/* The loader synthesizes these system images without creating files in
+ * the guest filesystem. Use the same version as the guest PEB, and only
+ * for the mapped system image after the ordinary file lookup failed. */
+static DWORD version_builtin(LPCWSTR name,DWORD size,void *output)
+{
+    DWORD error=GetLastError();
+    if (!name || !*name || (error!=ERROR_FILE_NOT_FOUND && error!=ERROR_PATH_NOT_FOUND)) return 0;
+    WCHAR path[MAX_PATH],system[MAX_PATH];
+    HMODULE module=GetModuleHandleW(name);
+    DWORD length=module ? GetModuleFileNameW(module,path,ARRAYSIZE(path)) : 0;
+    DWORD prefix=GetSystemDirectoryW(system,ARRAYSIZE(system));
+    if (!length || length>=ARRAYSIZE(path)) goto failed;
+    /* The standalone loader registers embedded images by basename. A
+     * directory-qualified path must still match the actual system path. */
+    LPCWSTR base=path;
+    if (prefix && prefix<length && path[prefix]=='\\' && !_wcsnicmp(path,system,prefix))
+        base=path+prefix+1;
+    if ((_wcsicmp(name,path) && _wcsicmp(name,base)) ||
+        (_wcsicmp(base,L"kernel32.dll") && _wcsicmp(base,L"kernelbase.dll") && _wcsicmp(base,L"ntdll.dll")))
+        goto failed;
+    RTL_OSVERSIONINFOW version={.dwOSVersionInfoSize=sizeof(version)};
+    if (RtlGetVersion(&version)) goto failed;
+    struct {
+        WORD length,value_length,type;
+        WCHAR key[17];
+        VS_FIXEDFILEINFO value;
+        struct {
+            WORD length,value_length,type;
+            WCHAR key[13];
+            struct {
+                WORD length,value_length,type;
+                WCHAR key[13];
+                WORD language,codepage;
+            } translation;
+        } var;
+    } root={
+        sizeof(root),sizeof(VS_FIXEDFILEINFO),0,L"VS_VERSION_INFO",{
+            .dwSignature=VS_FFI_SIGNATURE,.dwStrucVersion=VS_FFI_STRUCVERSION,
+            .dwFileVersionMS=MAKELONG(version.dwMinorVersion,version.dwMajorVersion),
+            .dwFileVersionLS=MAKELONG(0,version.dwBuildNumber),
+            .dwFileFlagsMask=VS_FFI_FILEFLAGSMASK,.dwFileOS=VOS_NT_WINDOWS32,.dwFileType=VFT_DLL
+        },
+        {sizeof(root.var),0,1,L"VarFileInfo",{sizeof(root.var.translation),4,0,L"Translation",0x409,1200}}
+    };
+    root.value.dwProductVersionMS=root.value.dwFileVersionMS;
+    root.value.dwProductVersionLS=root.value.dwFileVersionLS;
+    if (output) {
+        BYTE *bytes=output;
+        for (DWORD i=0;i<min(size,sizeof(root));i++) bytes[i]=((const BYTE *)&root)[i];
+        if (size>=sizeof(root)+4) for (DWORD i=0;i<4;i++) bytes[sizeof(root)+i]="FE2X"[i];
+    }
+    SetLastError(ERROR_SUCCESS);
+    return 2*sizeof(root)+4;
+failed:
+    SetLastError(error);
+    return 0;
+}
+
 DWORD WINAPI GetFileVersionInfoSizeExW(DWORD flags,LPCWSTR name,DWORD *legacy)
 {
     if (legacy) *legacy=0;
     HANDLE file=version_open_file(name);
-    if (file==INVALID_HANDLE_VALUE) return 0;
+    if (file==INVALID_HANDLE_VALUE) return version_builtin(name,0,NULL);
     DWORD size;
     ULONGLONG offset;
     struct version_reader reader;
@@ -261,7 +321,7 @@ BOOL WINAPI GetFileVersionInfoExW(DWORD flags,LPCWSTR name,DWORD legacy,DWORD si
 {
     if (!output) { SetLastError(ERROR_INVALID_DATA); return FALSE; }
     HANDLE file=version_open_file(name);
-    if (file==INVALID_HANDLE_VALUE) return FALSE;
+    if (file==INVALID_HANDLE_VALUE) return !!version_builtin(name,size,output);
     BOOL ok=version_load(file,flags,size,output,NULL,NULL);
     DWORD error=GetLastError();
     CloseHandle(file);
