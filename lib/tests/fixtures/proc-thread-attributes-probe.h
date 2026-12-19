@@ -47,4 +47,17 @@ static void check_proc_thread_attributes(void)
     if (!init(list,4,0,&bytes) ||
         !update(list,0,0x2000e,&policy,sizeof(policy),NULL,NULL)) ExitProcess(549);
     drop(list);
+
+    /* CET user shadow stacks are absent on the guest CPU. Explicit OFF
+     * can proceed to image lookup. ON, STRICT and other bits cannot. */
+    for (unsigned mode=1;mode<=4;mode++) {
+        mitigations[1]=(ULONGLONG)mode<<28;
+        if (!init(list,4,0,&bytes) ||
+            !update(list,0,PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,mitigations,sizeof(mitigations),NULL,NULL))
+            ExitProcess(550);
+        if (CreateProcessW(L"C:\\missing.exe",NULL,NULL,NULL,FALSE,EXTENDED_STARTUPINFO_PRESENT,
+                           NULL,NULL,&startup.StartupInfo,&child) ||
+            GetLastError()!=(mode==2 ? ERROR_FILE_NOT_FOUND : ERROR_NOT_SUPPORTED)) ExitProcess(551+mode);
+        drop(list);
+    }
 }

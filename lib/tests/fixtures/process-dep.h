@@ -18,6 +18,12 @@ static void check_process_dep(void)
         flags!=(PROCESS_DEP_ENABLE|PROCESS_DEP_DISABLE_ATL_THUNK_EMULATION)) ExitProcess(211);
     if (!mitigation || !mitigation(self,ProcessDEPPolicy,&dep,sizeof(dep)) ||
         dep.Flags!=flags || !dep.Permanent) ExitProcess(212);
+    ULONG64 mask[2]={0,1};
+    if (!mitigation(self,ProcessMitigationOptionsMask,mask,sizeof(mask[0])) || mask[1]!=1 ||
+        mask[0]!=PROCESS_CREATION_MITIGATION_POLICY_DEP_ENABLE ||
+        !mitigation(self,ProcessMitigationOptionsMask,mask,sizeof(mask)) || mask[1] ||
+        mitigation(self,ProcessMitigationOptionsMask,mask,4) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(214);
     BOOL (WINAPI *set)(DWORD)=(void *)GetProcAddress(kernel,"SetProcessDEPPolicy");
     if (!set || set(flags) || GetLastError()!=(sizeof(void *)==4 ? ERROR_ACCESS_DENIED : ERROR_NOT_SUPPORTED))
         ExitProcess(213);

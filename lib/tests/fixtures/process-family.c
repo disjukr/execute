@@ -19,8 +19,75 @@ static void check_process_info(const PROCESS_INFORMATION *child,DWORD code)
         info.pid!=GetCurrentProcessId() || !info.peb || !info.affinity || info.priority!=8) ExitProcess(186);
     if (query(child->hProcess,0,&info,sizeof(info),&len) || info.exit_code!=code ||
         info.pid!=child->dwProcessId || info.parent!=GetCurrentProcessId()) ExitProcess(187);
+    if (code==STILL_ACTIVE) {
+        HMODULE base=NULL;
+        if (!info.peb || !ReadProcessMemory(child->hProcess,(BYTE *)info.peb+16,&base,sizeof(base),NULL) ||
+            base!=GetModuleHandleW(NULL)) ExitProcess(611);
+        FARPROC entry=GetProcAddress(nt,"NtOpenThread");
+        BYTE signature[8];
+        if (!entry || !ReadProcessMemory(child->hProcess,(void *)entry,signature,sizeof(signature),NULL))
+            ExitProcess(612);
+        for (unsigned i=0;i<sizeof(signature);++i) if (signature[i]!=((BYTE *)entry)[i]) ExitProcess(613);
+        ULONG_PTR attr[]={48,0,0,0,0,0},client[]={child->dwProcessId,child->dwThreadId};
+        HANDLE thread;
+        LONG (WINAPI *open_thread)(HANDLE *,DWORD,void *,void *)=(void *)entry;
+        if (open_thread(&thread,THREAD_QUERY_LIMITED_INFORMATION,attr,client) ||
+            GetThreadId(thread)!=child->dwThreadId || !CloseHandle(thread)) ExitProcess(614);
+        client[0]=GetCurrentProcessId();
+        if (open_thread(&thread,THREAD_QUERY_LIMITED_INFORMATION,attr,client)!=(LONG)0xc000000b)
+            ExitProcess(615);
+        DWORD before,after,handles[128],seen=0;
+        if (!GetProcessHandleCount(self,&before)) ExitProcess(616);
+        HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL);
+        if (!event || !GetProcessHandleCount(self,&after) || after!=before+1 ||
+            query(self,58,handles,sizeof(handles),&len) || len!=after*sizeof(DWORD)) ExitProcess(617);
+        for (unsigned i=0;i<after;++i) seen+=handles[i]==(DWORD)(ULONG_PTR)event;
+        if (seen!=1 || !CloseHandle(event) || !GetProcessHandleCount(self,&after) || after!=before)
+            ExitProcess(618);
+        PROCESS_POWER_THROTTLING_STATE power={1,1,1};
+        if (!SetProcessInformation(child->hProcess,ProcessPowerThrottling,&power,sizeof(power)))
+            ExitProcess(622);
+        if (!GetProcessInformation(self,ProcessPowerThrottling,&power,sizeof(power)) ||
+            power.Version!=1 || power.ControlMask || power.StateMask) ExitProcess(623);
+        if (!GetProcessInformation(child->hProcess,ProcessPowerThrottling,&power,sizeof(power)) ||
+            power.Version!=1 || power.ControlMask!=1 || power.StateMask!=1) ExitProcess(624);
+        HANDLE sem=CreateSemaphoreA(NULL,0,1,"family-event-semaphore");
+        HANDLE alias=OpenSemaphoreA(SYNCHRONIZE,FALSE,"family-event-semaphore");
+        if (!sem || !alias || WaitForSingleObject(alias,0)!=WAIT_TIMEOUT ||
+            !ReleaseSemaphore(sem,1,NULL) || WaitForSingleObject(alias,0)!=WAIT_OBJECT_0 ||
+            !CloseHandle(alias) || !CloseHandle(sem)) ExitProcess(625);
+    }
     ULONG_PTR wow=1;
     if (query(self,26,&wow,sizeof(wow),&len) || len!=sizeof(wow) || wow) ExitProcess(188);
+}
+
+static void check_startup_memory(HANDLE child)
+{
+    /* Exercise both sides of the 64 KiB transfer boundary. */
+    SIZE_T len=65539, copied;
+    BYTE *local=VirtualAlloc(NULL,len,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    BYTE *remote=VirtualAllocEx(child,NULL,0x20000,MEM_RESERVE,PAGE_NOACCESS);
+    MEMORY_BASIC_INFORMATION info;
+    DWORD old;
+    HANDLE reader;
+    if (!local || !remote || VirtualAllocEx(child,remote,len,MEM_COMMIT,PAGE_READWRITE)!=remote)
+        ExitProcess(601);
+    if (VirtualQueryEx(child,remote+1,&info,sizeof(info))!=sizeof(info) ||
+        info.AllocationBase!=remote || info.State!=MEM_COMMIT || info.Protect!=PAGE_READWRITE ||
+        info.RegionSize<len || info.RegionSize>=0x20000) ExitProcess(602);
+    for (SIZE_T i=0;i<len;i++) local[i]=(BYTE)(i*3+1);
+    if (!WriteProcessMemory(child,remote,local,len,&copied) || copied!=len) ExitProcess(603);
+    if (!DuplicateHandle(GetCurrentProcess(),child,GetCurrentProcess(),&reader,PROCESS_VM_READ,FALSE,0))
+        ExitProcess(604);
+    if (WriteProcessMemory(reader,remote,local,1,&copied) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        VirtualProtectEx(reader,remote,len,PAGE_READONLY,&old) || GetLastError()!=ERROR_ACCESS_DENIED)
+        ExitProcess(605);
+    if (!VirtualProtectEx(child,remote,len,PAGE_READONLY,&old) || old!=PAGE_READWRITE) ExitProcess(606);
+    for (SIZE_T i=0;i<len;i++) local[i]=0;
+    if (!ReadProcessMemory(reader,remote,local,len,&copied) || copied!=len) ExitProcess(607);
+    for (SIZE_T i=0;i<len;i++) if (local[i]!=(BYTE)(i*3+1)) ExitProcess(608);
+    if (!CloseHandle(reader) || !VirtualFreeEx(child,remote,0,MEM_RELEASE) ||
+        !VirtualFree(local,0,MEM_RELEASE)) ExitProcess(609);
 }
 
 static void check_startup_apis(void)
@@ -183,6 +250,11 @@ static void check_guest_impersonation(void)
     if (!open_process || !open_thread || !query || !impersonate || !self || !privilege_check || !revert)
         ExitProcess(33);
     HANDLE process,thread;
+    BOOL (WINAPI *anonymous)(HANDLE)=(void *)GetProcAddress(kernel,"ImpersonateAnonymousToken");
+    if (!anonymous || anonymous(NULL) || GetLastError()!=ERROR_INVALID_HANDLE ||
+        !anonymous(GetCurrentThread()) || open_thread(GetCurrentThread(),TOKEN_QUERY,TRUE,&thread) ||
+        GetLastError()!=ERROR_CANT_OPEN_ANONYMOUS || !revert())
+        ExitProcess(3301);
     if (open_thread(GetCurrentThread(),TOKEN_QUERY,TRUE,&thread) || GetLastError()!=ERROR_NO_TOKEN ||
         !open_process(GetCurrentProcess(),TOKEN_QUERY,&process) || impersonate(process) ||
         GetLastError()!=ERROR_ACCESS_DENIED || !CloseHandle(process)) ExitProcess(34);
@@ -357,18 +429,114 @@ static void check_snapshot(HANDLE handle,const PROCESS_INFORMATION *child)
     if (!CloseHandle(handle)) ExitProcess(110);
 }
 
+/* Exercise ordinary loads, the JIT and atomic updates without an event or
+ * pipe between iterations. Each side keeps only its view during the race. */
+static void check_shared_counter(const WCHAR *argument)
+{
+    SECURITY_ATTRIBUTES attrs={sizeof(attrs),NULL,TRUE};
+    STARTUPINFOW si={sizeof(si)};
+    PROCESS_INFORMATION child;
+    HANDLE section;
+    WCHAR cmd[10]=L"%";
+    if (argument) {
+        DWORD value=0;
+        for (unsigned i=0;i<8;i++) value=(value<<4)|(argument[i]-L'A');
+        section=(HANDLE)(ULONG_PTR)value;
+    } else {
+        section=CreateFileMappingW(INVALID_HANDLE_VALUE,&attrs,PAGE_READWRITE,0,8192,NULL);
+        if (!section) ExitProcess(622);
+        for (unsigned i=0;i<8;i++) cmd[i+1]=L'A'+(((ULONG_PTR)section>>(28-4*i))&15);
+    }
+    volatile LONG *view=MapViewOfFile(section,FILE_MAP_WRITE,0,0,0);
+    if (!view) ExitProcess(623);
+    if (!argument && !CreateProcessW(L"family.exe",cmd,NULL,NULL,TRUE,0,NULL,NULL,&si,&child))
+        ExitProcess(624);
+    if (!CloseHandle(section)) ExitProcess(625);
+    volatile LONG *pixels=NULL;
+    if (argument) {
+        HANDLE reader,writer;
+        DWORD n;
+        if (!CreatePipe(&reader,&writer,NULL,0) || !WriteFile(writer,"X",1,&n,NULL) ||
+            n!=1 || !CloseHandle(writer)) ExitProcess(630);
+        view[1]=(LONG)(ULONG_PTR)reader;
+        section=CreateFileMappingW(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,4096,NULL);
+        if (!section || !(pixels=MapViewOfFile(section,FILE_MAP_WRITE,0,0,0))) ExitProcess(633);
+        pixels[17]=42;
+        view[3]=(LONG)(ULONG_PTR)section;
+    }
+    InterlockedIncrement(view);
+    DWORD started=GetTickCount();
+    while (view[0]!=2) {
+        for (unsigned i=0;i<10000 && view[0]!=2;i++) {}
+        if (GetTickCount()-started>5000) ExitProcess(626);
+    }
+    if (!argument) {
+        HANDLE reader;
+        DWORD n,flags,count;
+        ULONG pid;
+        char ch;
+        if (!DuplicateHandle(child.hProcess,(HANDLE)(ULONG_PTR)(DWORD)view[1],GetCurrentProcess(),
+                             &reader,0,FALSE,DUPLICATE_SAME_ACCESS|DUPLICATE_CLOSE_SOURCE) ||
+            !GetNamedPipeInfo(reader,&flags,NULL,NULL,&count) || flags!=PIPE_SERVER_END || count!=1 ||
+            !GetNamedPipeServerProcessId(reader,&pid) || pid!=child.dwProcessId ||
+            !GetNamedPipeClientProcessId(reader,&pid) || pid!=child.dwProcessId ||
+            !ReadFile(reader,&ch,1,&n,NULL) || n!=1 || ch!='X' || !CloseHandle(reader)) ExitProcess(631);
+        if (!DuplicateHandle(child.hProcess,(HANDLE)(ULONG_PTR)(DWORD)view[3],GetCurrentProcess(),
+                             &section,0,FALSE,DUPLICATE_SAME_ACCESS|DUPLICATE_CLOSE_SOURCE) ||
+            !(pixels=MapViewOfFile(section,FILE_MAP_WRITE,0,0,0)) || pixels[17]!=42 ||
+            !CloseHandle(section)) ExitProcess(634);
+        pixels[17]=99;
+        view[2]=1;
+    } else {
+        while (!view[2]) {
+            for (unsigned i=0;i<10000 && !view[2];i++) {}
+            if (GetTickCount()-started>5000) ExitProcess(632);
+        }
+        DWORD flags;
+        if (GetHandleInformation(section,&flags) || GetLastError()!=ERROR_INVALID_HANDLE ||
+            pixels[17]!=99) ExitProcess(635);
+    }
+    if (!UnmapViewOfFile((const void *)pixels)) ExitProcess(636);
+    for (unsigned i=0;i<100000;i++) InterlockedIncrement(view+1024);
+    if (!argument) {
+        DWORD code;
+        if (WaitForSingleObject(child.hProcess,10000) ||
+            !GetExitCodeProcess(child.hProcess,&code) || code!=42 ||
+            !CloseHandle(child.hThread) || !CloseHandle(child.hProcess)) ExitProcess(627);
+        if (view[1024]!=200000) ExitProcess(628);
+    }
+    if (!UnmapViewOfFile((const void *)view)) ExitProcess(629);
+    if (argument) ExitProcess(42);
+}
+
 void start(void)
 {
     STARTUPINFOW si = {sizeof(si)};
     PROCESS_INFORMATION child;
     DWORD code;
     if (GetCommandLineW()[0] == L'@') ExitProcess(GetCurrentProcessId());
+    if (GetCommandLineW()[0] == L'%') check_shared_counter(GetCommandLineW()+1);
     if (GetCommandLineW()[0] == L'"') ExitProcess(GetCurrentThreadId());
     if (GetCommandLineW()[0] == L'^') {
         const WCHAR *expected=L"^\"one two\"";
         const WCHAR *command=GetCommandLineW();
         while (*expected && *command==*expected) { ++command; ++expected; }
         if (*command!=*expected) ExitProcess(564);
+        DWORD flags=3;
+        if (!SetProcessMitigationPolicy(ProcessStrictHandleCheckPolicy,&flags,sizeof(flags))) ExitProcess(619);
+        flags=0;
+        if (SetProcessMitigationPolicy(ProcessStrictHandleCheckPolicy,&flags,sizeof(flags)) ||
+            GetLastError()!=ERROR_ACCESS_DENIED ||
+            !GetProcessMitigationPolicy(GetCurrentProcess(),ProcessStrictHandleCheckPolicy,&flags,sizeof(flags)) ||
+            flags!=3) ExitProcess(620);
+        flags=1;
+        DWORD old;
+        void *data=VirtualAlloc(NULL,4096,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+        if (!data || !SetProcessMitigationPolicy(ProcessDynamicCodePolicy,&flags,sizeof(flags)) ||
+            VirtualProtect(data,4096,PAGE_EXECUTE_READ,&old) ||
+            VirtualProtect((void *)GetModuleHandleW,1,PAGE_READWRITE,&old) ||
+            VirtualAlloc(NULL,4096,MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE) ||
+            !VirtualFree(data,0,MEM_RELEASE)) ExitProcess(621);
         ExitProcess(43);
     }
     if (GetCommandLineW()[0] == L'!') {
@@ -383,6 +551,7 @@ void start(void)
     if (!GetExitCodeProcess(child.hProcess,&code) || code != STILL_ACTIVE ||
         WaitForSingleObject(child.hProcess,5) != WAIT_TIMEOUT) ExitProcess(4);
     check_process_info(&child,STILL_ACTIVE);
+    check_startup_memory(child.hProcess);
     check_process_names();
     check_process_dep();
     HANDLE snapshot=process_snapshot();
@@ -416,6 +585,7 @@ void start(void)
     check_startup_apis();
     check_file_version();
     check_ansi_process_launch();
+    check_shared_counter(NULL);
     _cputs("parent done\n");
     ExitProcess(code);
 }

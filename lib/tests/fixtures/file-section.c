@@ -27,6 +27,54 @@ static void check_positioned_read(HANDLE file,DWORD size)
         !CloseHandle(io.hEvent)) ExitProcess(17);
 }
 
+static void check_file_name(HANDLE file)
+{
+    static const WCHAR expected[]=L"\\Programs\\Family\\section-source.bin";
+    struct { DWORD length; WCHAR name[128]; } data;
+    data.name[2]=0x4321;
+    if (GetFileInformationByHandleEx(file,FileNameInfo,&data,8) || GetLastError()!=ERROR_MORE_DATA ||
+        data.length!=sizeof(expected)-2 || data.name[0]!='\\' || data.name[1]!='P' || data.name[2]!=0x4321)
+        ExitProcess(18);
+    if (!GetFileInformationByHandleEx(file,FileNameInfo,&data,sizeof(data)) || data.length!=sizeof(expected)-2)
+        ExitProcess(19);
+    for (unsigned i=0;i<data.length/2;i++) if (data.name[i]!=expected[i]) ExitProcess(20);
+}
+
+static void check_section_info(HANDLE section,DWORD size)
+{
+    typedef NTSTATUS (NTAPI *query_fn)(HANDLE,ULONG,PVOID,SIZE_T,SIZE_T *);
+    HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    query_fn query=(query_fn)GetProcAddress(ntdll,"NtQuerySection");
+    struct { void *base; DWORD attributes; LARGE_INTEGER size; } info;
+    SIZE_T bytes=0;
+    if (!query || query!=(query_fn)GetProcAddress(ntdll,"ZwQuerySection") ||
+        query(section,0,&info,sizeof(info)-1,&bytes)!=(NTSTATUS)0xc0000004 ||
+        query(section,0,&info,sizeof(info),&bytes) || bytes!=sizeof(info) ||
+        info.base || info.attributes!=SEC_FILE || info.size.QuadPart!=((size+4095)&~4095u))
+        ExitProcess(21);
+    HANDLE self=GetCurrentProcess(),limited,extra;
+    typedef NTSTATUS (NTAPI *query_object_fn)(HANDLE,ULONG,void *,ULONG,ULONG *);
+    query_object_fn object=(query_object_fn)GetProcAddress(ntdll,"NtQueryObject");
+    struct { UNICODE_STRING type; BYTE rest[152]; } type_info;
+    ULONG returned=0;
+    if (!object || object(section,2,&type_info,sizeof(type_info),&returned) || returned!=120 ||
+        type_info.type.Length!=14 || type_info.type.MaximumLength!=16 ||
+        (BYTE *)type_info.type.Buffer!=(BYTE *)&type_info+104) ExitProcess(24);
+    for (unsigned i=0;i<8;i++) if (type_info.type.Buffer[i]!=L"Section"[i]) ExitProcess(25);
+    DWORD flags=0;
+    if (!GetHandleInformation(section,&flags) || flags ||
+        !SetHandleInformation(section,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT) ||
+        !GetHandleInformation(section,&flags) || flags!=HANDLE_FLAG_INHERIT ||
+        !SetHandleInformation(section,HANDLE_FLAG_INHERIT,0)) ExitProcess(23);
+    if (!DuplicateHandle(self,section,self,&limited,SECTION_MAP_READ,FALSE,0) ||
+        query(limited,0,&info,sizeof(info),NULL)!=(NTSTATUS)0xc0000022 ||
+        DuplicateHandle(self,limited,self,&extra,SECTION_QUERY,FALSE,0) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        !SetHandleInformation(limited,HANDLE_FLAG_PROTECT_FROM_CLOSE,HANDLE_FLAG_PROTECT_FROM_CLOSE) ||
+        CloseHandle(limited) || !SetHandleInformation(limited,HANDLE_FLAG_PROTECT_FROM_CLOSE,0) ||
+        !CloseHandle(limited) || query(limited,0,&info,sizeof(info),NULL)!=(NTSTATUS)0xc0000008)
+        ExitProcess(22);
+}
+
 static void check_native_file_open(void)
 {
     typedef NTSTATUS (NTAPI *open_fn)(PHANDLE,ACCESS_MASK,POBJECT_ATTRIBUTES,PIO_STATUS_BLOCK,
@@ -76,6 +124,7 @@ void start(void)
     if (!GetFileInformationByHandleEx(file,FileBasicInfo,&basic,sizeof(basic)) ||
         basic.FileAttributes!=FILE_ATTRIBUTE_NORMAL || basic.CreationTime.QuadPart || basic.LastWriteTime.QuadPart)
         ExitProcess(49);
+    check_file_name(file);
     check_positioned_read(file,file_size);
     LARGE_INTEGER offset={.QuadPart=123},zero={0},position;
     if (file==INVALID_HANDLE_VALUE || !SetFilePointerEx(file,offset,NULL,FILE_BEGIN)) ExitProcess(1);
@@ -83,6 +132,7 @@ void start(void)
     HANDLE section=CreateFileMappingW(file,NULL,PAGE_READONLY,0,0,NULL);
     if (!section || !SetFilePointerEx(file,zero,&position,FILE_CURRENT) || position.QuadPart!=123)
         ExitProcess(2);
+    check_section_info(section,file_size);
     BYTE next;
     DWORD read;
     if (!ReadFile(file,&next,1,&read,NULL) || read!=1 || next!=pattern(123) || !CloseHandle(file))

@@ -411,11 +411,12 @@ unsigned start(void)
         privileges[0]!=1 || privileges[1]!=23 || privileges[2] || (privileges[3]&3)!=3 ||
         NtClose(token) || NtClose(token)!=0xc0000008 ||
         NtQueryInformationToken(token,12,&token_info,4,&used)!=0xc0000008 ||
-        NtOpenProcessToken(current,0x28,&token)!=0xc0000022) return 26;
+        NtOpenProcessToken(current,0x28,&token) || NtClose(token) ||
+        NtOpenProcessToken(current,0x01000008,&token)!=0xc0000022) return 26;
     if (NtOpenProcessToken((void *)1,8,&token)!=0xc0000008) return 27;
     if (NtOpenProcessToken(current,0x02000000,&token) ||
         NtQueryInformationToken(token,12,&token_info,4,&used) || token_info || used!=4 ||
-        NtClose(token) || NtOpenProcessToken(current,0x02000028,&token)!=0xc0000022) return 28;
+        NtClose(token) || NtOpenProcessToken(current,0x03000008,&token)!=0xc0000022) return 28;
     static const uint16_t path[]=L"\\Registry\\Machine\\Software\\ExecuteProbe";
     static const uint16_t security[]=L"\\Registry\\Machine\\Security";
     static const uint16_t value[]=L"Sample";
@@ -554,7 +555,7 @@ unsigned start(void)
         !duplicated || duplicated==current || NtWaitForSingleObject(duplicated,0,&zero)!=0x102 ||
         NtClose(duplicated) || NtClose(duplicated)!=0xc0000008 ||
         NtDuplicateObject(current,current,0,&duplicated,0x00100000,0,0)!=0xc0000008 ||
-        NtDuplicateObject(current,(void *)1,current,&duplicated,0x00100000,0,0)!=0xc00000bb ||
+        NtDuplicateObject(current,(void *)1,current,&duplicated,0x00100000,0,0)!=0xc0000008 ||
         NtDuplicateObject(current,current,current,&duplicated,0x80000000,0,0)!=0xc0000022)
         return 66;
     struct { unsigned status, pad; uintptr_t teb,pid,tid,mask; int priority,base_priority; } thread_info;

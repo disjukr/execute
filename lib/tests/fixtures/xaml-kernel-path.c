@@ -29,6 +29,23 @@ static void check_device_registration(void)
     list_size_fn list_size=(list_size_fn)GetProcAddress(cfg,"CM_Get_Device_Interface_List_SizeW");
     list_fn list=(list_fn)GetProcAddress(cfg,"CM_Get_Device_Interface_ListW");
     if (!register_notification || !unregister_notification || !list_size || !list) ExitProcess(10);
+    __typeof__(&CM_Get_Device_ID_List_SizeW) id_size=(void *)GetProcAddress(cfg,"CM_Get_Device_ID_List_SizeW");
+    __typeof__(&CM_Get_Device_ID_ListW) ids=(void *)GetProcAddress(cfg,"CM_Get_Device_ID_ListW");
+    __typeof__(&CM_Get_Device_ID_List_Size_ExW) extended_size=(void *)GetProcAddress(cfg,"CM_Get_Device_ID_List_Size_ExW");
+    __typeof__(&CM_Get_Device_ID_List_ExW) extended_ids=(void *)GetProcAddress(cfg,"CM_Get_Device_ID_List_ExW");
+    WCHAR devices[2]={'?','!'};
+    ULONG count=123;
+    const ULONG present=CM_GETIDLIST_FILTER_PRESENT|CM_GETIDLIST_FILTER_CLASS;
+    const WCHAR display[]=L"{4d36e968-e325-11ce-bfc1-08002be10318}";
+    if (!id_size || !ids || !extended_size || !extended_ids ||
+        id_size(&count,NULL,0) || count!=1 || ids(NULL,devices,count,0) || devices[0] || devices[1]!='!' ||
+        id_size(&count,NULL,present)!=CR_INVALID_POINTER || count ||
+        id_size(&count,L"bad",present)!=CR_INVALID_DATA || count ||
+        id_size(&count,display,present) || count!=1 || ids(display,devices,0,present)!=CR_INVALID_POINTER ||
+        extended_size(&count,L"PCI",CM_GETIDLIST_FILTER_ENUMERATOR,NULL) || count!=1 ||
+        extended_ids(display,devices,count,present,NULL) || devices[0] || devices[1]!='!' ||
+        extended_ids(NULL,devices,1,0,(HMACHINE)1)!=CR_MACHINE_UNAVAILABLE ||
+        id_size(&count,NULL,0x80000000)!=CR_INVALID_FLAG) ExitProcess(17);
 
     static CM_NOTIFY_FILTER filter={.cbSize=sizeof(filter),.FilterType=CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE,
         .u.DeviceInterface.ClassGuid={0x1024e4c9,0x47c9,0x48d3,{0xb4,0xa8,0xf9,0xdf,0x78,0x52,0x3b,0x53}}};

@@ -2,6 +2,49 @@
 #include <winioctl.h>
 
 #ifdef _WIN64
+static const char *check_writable_section(void)
+{
+    const WCHAR path[]=L"mapped-cache.bin";
+    const DWORD size=65536+37;
+    HANDLE file=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,0,NULL,CREATE_ALWAYS,0,NULL);
+    DWORD count;
+    BYTE first=17, value;
+    if (file==INVALID_HANDLE_VALUE || !WriteFile(file,&first,1,&count,NULL) || count!=1)
+        return "Mapping source failed";
+    HANDLE section=CreateFileMappingW(file,NULL,PAGE_READWRITE,0,size,NULL);
+    LARGE_INTEGER zero={0},position;
+    if (!section || !GetFileSizeEx(file,&position) || position.QuadPart!=size ||
+        !SetFilePointerEx(file,zero,&position,FILE_CURRENT) || position.QuadPart!=1)
+        return "Writable mapping size or cursor failed";
+    BYTE *whole=MapViewOfFile(section,FILE_MAP_WRITE,0,0,0);
+    BYTE *tail=MapViewOfFile(section,FILE_MAP_WRITE,0,65536,37);
+    if (!whole || !tail || whole[0]!=17 || tail[36]) return "Writable mapping contents failed";
+    tail[2]=99;
+    if (whole[65538]!=99 || !FlushViewOfFile(tail+2,1) ||
+        !SetFilePointerEx(file,zero,&position,FILE_CURRENT) || position.QuadPart!=1)
+        return "Writable mapping flush failed";
+    LARGE_INTEGER offset={.QuadPart=65538};
+    if (!SetFilePointerEx(file,offset,NULL,FILE_BEGIN) || !ReadFile(file,&value,1,&count,NULL) ||
+        count!=1 || value!=99) return "Writable mapping readback failed";
+    first=42;
+    if (!SetFilePointerEx(file,zero,NULL,FILE_BEGIN) || !WriteFile(file,&first,1,&count,NULL) ||
+        !CloseHandle(file) || !CloseHandle(section)) return "Writable section close failed";
+    if (CreateFileW(path,GENERIC_READ,0,NULL,OPEN_EXISTING,0,NULL)!=INVALID_HANDLE_VALUE ||
+        GetLastError()!=ERROR_SHARING_VIOLATION) return "Mapping lost file ownership";
+    tail[36]=123;
+    if (!UnmapViewOfFile(tail) || !UnmapViewOfFile(whole)) return "Writable unmap failed";
+    file=CreateFileW(path,GENERIC_READ,0,NULL,OPEN_EXISTING,0,NULL);
+    offset.QuadPart=size-1;
+    if (file==INVALID_HANDLE_VALUE || !ReadFile(file,&value,1,&count,NULL) || count!=1 || value!=42 ||
+        !SetFilePointerEx(file,offset,NULL,FILE_BEGIN) ||
+        !ReadFile(file,&value,1,&count,NULL) || count!=1 || value!=123 ||
+        !GetFileSizeEx(file,&position) || position.QuadPart!=size)
+        return "Writable mapping persistence failed";
+    if (CreateFileMappingW(file,NULL,PAGE_READWRITE,0,0,NULL) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        !CloseHandle(file) || !DeleteFileW(path)) return "Writable mapping rights failed";
+    return NULL;
+}
+
 struct progress_probe { DWORD action,reported; BOOL cancelled; };
 static DWORD CALLBACK copy_progress(LARGE_INTEGER total,LARGE_INTEGER completed,LARGE_INTEGER stream,
                                     LARGE_INTEGER written,DWORD index,DWORD reason,HANDLE input,HANDLE output,
@@ -31,6 +74,10 @@ static void save_command_line(void)
 
 static const char *update(void)
 {
+#ifdef _WIN64
+    const char *error=check_writable_section();
+    if (error) return error;
+#endif
     HANDLE f = CreateFileW(L"save.dat", GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) return "Open failed";
     BOOL exists = GetLastError() == ERROR_ALREADY_EXISTS;

@@ -84,16 +84,15 @@ try {
     window.explicitLoads=[];
   }
   const errorModeFixture = name === 'api-set-error-mode.exe';
-  if (errorModeFixture)
+  if (errorModeFixture || name === 'kernel32-fls.exe')
     files['kernelbase.dll'] = new Uint8Array(await (await fetch(new URL('kernelbase.dll', baseURL))).arrayBuffer());
   if (name === 'file-section.exe') {
     files['kernelbase.dll'] = new Uint8Array(await (await fetch(new URL('kernelbase.dll', baseURL))).arrayBuffer());
     files[directory+'section-source.bin']=Uint8Array.from({length:70001},(_,i)=>i*7+3);
   }
   if (name === 'xaml-kernel-path.exe') {
-    files['kernelbase.dll'] = new Uint8Array(await (await fetch(new URL('kernelbase.dll', baseURL))).arrayBuffer());
-    files['cfgmgr32.dll'] = new Uint8Array(await (await fetch(new URL('cfgmgr32.dll', baseURL))).arrayBuffer());
-    files['userenv.dll'] = new Uint8Array(await (await fetch(new URL('userenv.dll', baseURL))).arrayBuffer());
+    for (const dll of ['kernelbase.dll','cfgmgr32.dll','userenv.dll','bcrypt.dll'])
+      files[dll] = new Uint8Array(await (await fetch(new URL(dll, baseURL))).arrayBuffer());
     files['C:\\other\\startup.bin']=Uint8Array.of(42);
   }
   if (name === 'family.exe') await Promise.all(['kernelbase.dll','sechost.dll','version.dll'].map(async name => {
@@ -310,7 +309,13 @@ try {
           {index:9,type:71,name:'wifi',description:'Wireless',physicalAddress:new Uint8Array(),addresses:[]}
         ];
       },
-      async resolve(host) { return host==='echo.test' ? ['192.0.2.8','fe80::9%3'] : []; },
+      async resolve(host) {
+        if (host==='slow.test') {
+          await new Promise(resolve=>setTimeout(resolve,350));
+          return ['192.0.2.9'];
+        }
+        return host==='echo.test' ? ['192.0.2.8','fe80::9%3'] : [];
+      },
       async connectTcp({ip,port}) {
         await new Promise(resolve=>setTimeout(resolve,10));
         if (ip!=='192.0.2.8' || port!==80) throw Error('refused');

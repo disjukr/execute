@@ -6,6 +6,71 @@ static volatile DWORD calls, callback_tid;
 static volatile uintptr_t callback_arg;
 static const uintptr_t main_value=UINT64_C(0x123456789abc), child_value=UINT64_C(0x23456789abcd);
 
+static __typeof__(&SwitchToFiber) switch_fiber;
+static __typeof__(&IsThreadAFiber) is_fiber;
+static void *parent, *child;
+static DWORD fiber_slot;
+static volatile DWORD phase, cleanups;
+
+static void WINAPI fiber_cleanup(void *value)
+{
+    if (value!=(cleanups ? parent : child)) ExitProcess(31);
+    cleanups++;
+}
+
+static void WINAPI child_fiber(void *arg)
+{
+    NT_TIB *tib=(NT_TIB *)NtCurrentTeb();
+    volatile DWORD marker=0x2468;
+    if (!is_fiber() || tib->FiberData!=child || arg!=&fiber_slot ||
+        (uintptr_t)&marker<(uintptr_t)tib->StackLimit || (uintptr_t)&marker>=(uintptr_t)tib->StackBase ||
+        FlsGetValue(slot) || FlsGetValue(fiber_slot) || !FlsSetValue(fiber_slot,child)) ExitProcess(22);
+    phase=1;
+    switch_fiber(parent);
+    if (marker!=0x2468 || phase!=2 || FlsGetValue(fiber_slot)!=child || cleanups) ExitProcess(24);
+    phase=3;
+    switch_fiber(parent);
+    ExitProcess(25);
+}
+
+static void check_fibers(HMODULE dll)
+{
+    __typeof__(&ConvertThreadToFiberEx) convert=(void *)GetProcAddress(dll,"ConvertThreadToFiberEx");
+    __typeof__(&ConvertFiberToThread) revert=(void *)GetProcAddress(dll,"ConvertFiberToThread");
+    __typeof__(&CreateFiberEx) create=(void *)GetProcAddress(dll,"CreateFiberEx");
+    __typeof__(&DeleteFiber) destroy=(void *)GetProcAddress(dll,"DeleteFiber");
+    is_fiber=(void *)GetProcAddress(dll,"IsThreadAFiber");
+    switch_fiber=(void *)GetProcAddress(dll,"SwitchToFiber");
+    if (!convert || !revert || !create || !destroy || !is_fiber || !switch_fiber ||
+        is_fiber() || revert() || GetLastError()!=ERROR_ALREADY_THREAD) ExitProcess(18);
+    NT_TIB *tib=(NT_TIB *)NtCurrentTeb();
+    void *base=tib->StackBase, *limit=tib->StackLimit;
+    fiber_slot=FlsAlloc(fiber_cleanup);
+    parent=convert(&slot,FIBER_FLAG_FLOAT_SWITCH);
+    if (!parent || !is_fiber() || tib->FiberData!=parent || *(void **)parent!=&slot ||
+        convert(NULL,0) || GetLastError()!=ERROR_ALREADY_FIBER ||
+        fiber_slot==FLS_OUT_OF_INDEXES || !FlsSetValue(fiber_slot,parent)) ExitProcess(19);
+    child=create(0,0x20000,FIBER_FLAG_FLOAT_SWITCH,child_fiber,&fiber_slot);
+    if (!child || child==parent) ExitProcess(21);
+    switch_fiber(child);
+    if (phase!=1 || tib->StackBase!=base || tib->StackLimit!=limit || tib->FiberData!=parent ||
+        FlsGetValue(fiber_slot)!=parent || FlsGetValue(slot)!=(void *)main_value || cleanups) ExitProcess(23);
+    phase=2;
+    switch_fiber(child);
+    if (phase!=3 || cleanups) ExitProcess(26);
+    destroy(child);
+    if (cleanups!=1 || !revert() || is_fiber() || FlsGetValue(fiber_slot)!=parent ||
+        !FlsFree(fiber_slot) || cleanups!=2 || calls) ExitProcess(27);
+}
+
+static __typeof__(&GetThreadGroupAffinity) get_group;
+static DWORD WINAPI local_worker(void *value)
+{
+    GROUP_AFFINITY group;
+    return value==&slot && get_group(GetCurrentThread(),&group) &&
+        !group.Group && group.Mask==1 ? 23 : 1;
+}
+
 static void WINAPI cleanup(void *value)
 {
     callback_arg=(uintptr_t)value;
@@ -53,7 +118,33 @@ void start(void)
     const DWORD tid=GetCurrentThreadId();
     DWORD expected_calls=0;
     if (*GetCommandLineW()!='!') {
+        check_fibers(kernel32);
         DWORD worker_tid=0, code=0;
+        __typeof__(&CreateRemoteThreadEx) start_local=(void *)GetProcAddress(kernel32,"CreateRemoteThreadEx");
+        __typeof__(&InitializeProcThreadAttributeList) init=(void *)GetProcAddress(kernel32,"InitializeProcThreadAttributeList");
+        __typeof__(&UpdateProcThreadAttribute) update=(void *)GetProcAddress(kernel32,"UpdateProcThreadAttribute");
+        __typeof__(&DeleteProcThreadAttributeList) clear=(void *)GetProcAddress(kernel32,"DeleteProcThreadAttributeList");
+        get_group=(void *)GetProcAddress(kernel32,"GetThreadGroupAffinity");
+        if (!start_local || !init || !update || !clear || !get_group ||
+            start_local(NULL,NULL,0,local_worker,&slot,0,NULL,&worker_tid) ||
+            GetLastError()!=ERROR_INVALID_HANDLE || worker_tid) ExitProcess(16);
+        ULONG_PTR buffer[16];
+        SIZE_T bytes=sizeof(buffer);
+        LPPROC_THREAD_ATTRIBUTE_LIST list=(void *)buffer;
+        HANDLE self=GetCurrentProcess();
+        if (!init(list,1,0,&bytes) || !update(list,0,PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,&self,sizeof(self),NULL,NULL) ||
+            start_local(self,NULL,0,local_worker,&slot,0,list,&worker_tid) ||
+            GetLastError()!=ERROR_NOT_SUPPORTED || worker_tid) ExitProcess(28);
+        clear(list);
+        GROUP_AFFINITY group={0};
+        if (!init(list,1,0,&bytes) || !update(list,0,PROC_THREAD_ATTRIBUTE_GROUP_AFFINITY,&group,sizeof(group),NULL,NULL) ||
+            start_local(self,NULL,0,local_worker,&slot,0,list,&worker_tid) ||
+            GetLastError()!=ERROR_INVALID_PARAMETER || worker_tid) ExitProcess(29);
+        group.Mask=1;
+        HANDLE local=start_local(self,NULL,0,local_worker,&slot,0,list,&worker_tid);
+        clear(list);
+        if (!local || !worker_tid || worker_tid==tid || WaitForSingleObject(local,5000)!=WAIT_OBJECT_0 ||
+            !GetExitCodeThread(local,&code) || code!=23 || !CloseHandle(local) || calls) ExitProcess(17);
         const HANDLE thread=CreateThread(NULL,0,fls_worker,NULL,0,&worker_tid);
         if (!thread || worker_tid==tid || WaitForSingleObject(thread,5000)!=WAIT_OBJECT_0 ||
             !GetExitCodeThread(thread,&code) || code!=42 || !CloseHandle(thread)) ExitProcess(6);
