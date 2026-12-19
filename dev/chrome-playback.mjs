@@ -5,6 +5,38 @@ export function playerReady({title,play,focused,popups,picker,edges}) {
   return !!(title?.includes("YouTube") && play && focused && !picker && !popups?.length && edges>3200);
 }
 
+// A loaded watch page can move the player sideways as the sidebar
+// appears. Locate the white triangle on its dark or red button within
+// the central part of the guest player, clear of the toolbar and ads.
+export function playbackButton(pixels,width,height) {
+  if (width<860 || height<454) return;
+  const index=(x,y)=>4*(y*width+x);
+  const white=i=>pixels[i]>219 && pixels[i+1]>219 && pixels[i+2]>219;
+  let left=width,right=0,top=height,bottom=0,count=0;
+  for (let y=295;y<=425;y++) for (let x=287;x<=362;x++) {
+    const i=index(x,y),row=width*4;
+    if (!white(i) || !white(i-28) || !white(i+24) ||
+        !white(i-20-5*row) || !white(i-20+5*row) ||
+        pixels[i-18*4+1]>=150 || pixels[i+18*4+1]>=150 ||
+        pixels[i-12*4-10*row+1]>=150 || pixels[i-12*4+10*row+1]>=150 ||
+        pixels[i+5*4-12*row+1]>=150 || pixels[i+5*4+12*row+1]>=150 ||
+        pixels[i+13*4+1]>=150) continue;
+    left=Math.min(left,x);
+    right=Math.max(right,x);
+    top=Math.min(top,y);
+    bottom=y;
+    count++;
+  }
+  // Refuse to click an ambiguous match.
+  if (count<3 || right-left>6 || bottom-top>5) return;
+  const x=Math.round((left+right)/2),y=Math.round((top+bottom)/2);
+  const hovered=[-18,18].every(dx=>{
+    const i=index(x+dx,y);
+    return pixels[i]>220 && pixels[i+1]<55;
+  });
+  return {x,y,hovered};
+}
+
 export class MissingPicture extends Error {}
 
 // Audio samples come from the guest's stereo 48 kHz mixer. A delayed
@@ -29,7 +61,7 @@ export function playbackMotion(frame,previous,nonzero,before,from,until) {
 }
 
 // Called on the host with the guest window pixels. The 19-second clip
-// has two player widths in the test window. At 0:18 the wide bar can
+// has several layouts in the test window. At 0:18 the wide bar can
 // already contain more red pixels than a fully played narrow bar.
 export function playbackTrack(pixels,width,height) {
   let progress=0,previous;
@@ -47,13 +79,14 @@ export function playbackTrack(pixels,width,height) {
     progress=Math.max(progress,red);
     // Require both central rows to extend to the final pixel of the
     // thumb. A partly filled bar or isolated red pixels cannot qualify.
-    const matches=(left===28 && right===660 || left===36 && right===601) &&
-      right-left+1-red<=12;
+    const span=right-left;
+    const matches=left>=26 && left<=55 && (span===565 || span===581 || span===632) &&
+      span+1-red<=12;
     if (matches && previous===left) {
       const result={progress,trackEnd:{left,right,y}};
       // At 0:18 the thumb can already reach the final pixel. Compare
       // elapsed and total time inside the same rounded player control.
-      // The two 0:19 labels start 39 pixels apart in both layouts. The
+      // The two 0:19 labels start 39 pixels apart in these layouts. The
       // last digit distinguishes 8 from 9 despite subpixel text edges.
       if (left+181>=width || y+34>=height) return result;
       const ink=i=>Math.min(pixels[i],pixels[i+1],pixels[i+2])>=156;

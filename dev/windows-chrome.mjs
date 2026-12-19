@@ -10,7 +10,7 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
-import {MissingPicture,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
+import {MissingPicture,playbackButton,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
 import {resultHeadings,videoSearch} from "./chrome-search.mjs";
 import {streamClockFilter,streamFrame,streamTiming} from "./chrome-stream.mjs";
 
@@ -349,7 +349,7 @@ function monitorMidi() {
 
 // Runs on the host page. Locate the test button from the guest framebuffer,
 // never from a host DOM mirror of the page that Windows Chrome rendered.
-function sample(video,shader,readTrack,readHeadings,readFrame,readVideoSearch) {
+function sample(video,shader,readTrack,readHeadings,readFrame,readVideoSearch,readPlayButton) {
   if (!window.chromeProbe) return;
   const candidates = [...document.querySelectorAll("main canvas")].filter(c =>
     c.getBoundingClientRect().width >= 600 && c.getBoundingClientRect().height >= 380);
@@ -510,15 +510,8 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readVideoSearch) {
     for (let y=217;y<453;y+=12) for (let x=136;x<550;x+=12)
       frame.push(pixels[4*(y*width+x)+1]);
     state.player=frame;
-    // Player dimensions change with the aspect ratio and page layout.
-    for (const [x,y] of [[344,347],[342,338],[316,386],[342,399]]) {
-      const green=(dx,dy)=>pixels[4*((y+dy)*width+x+dx)+1];
-      if (green(0,0)>235 && green(-5,-5)>230 && green(-5,5)>230 &&
-          green(-18,0)<150 && green(18,0)<150 && green(5,-12)<150 && green(5,12)<150) {
-        const hovered=[-18,18].every(dx=>pixels[4*(y*width+x+dx)]>220 && green(dx,0)<55);
-        state.play={x:rect.x+x,y:rect.y+y,hovered};
-      }
-    }
+    const play=readPlayButton(pixels,width,height);
+    if (play) state.play={x:rect.x+play.x,y:rect.y+play.y,hovered:play.hovered};
     Object.assign(state,readTrack(pixels,width,height));
   }
   // Opening DevTools paints a prompt before a page execution context
@@ -571,7 +564,8 @@ async function drive(cdp,entry) {
     (video ? playbackTrack.toString() : "null")+","+
     (values.duckduckgo ? resultHeadings.toString() : "null")+","+
     (streamTest ? streamFrame.toString() : "null")+","+
-    (searchVideo ? videoSearch.toString() : "null")+")";
+    (searchVideo ? videoSearch.toString() : "null")+","+
+    (video ? playbackButton.toString() : "null")+")";
   async function readState() {
     const snapshot = await call("Runtime.evaluate",{expression:sampleExpression,returnByValue:true});
     if (snapshot.exceptionDetails) throw Error(snapshot.exceptionDetails.exception?.description);
@@ -898,10 +892,16 @@ async function drive(cdp,entry) {
         // input before starting the audio clock. Use only the guest pixels.
         for (const [label,hovered] of [["over",true],["out",false],["ready",true]]) {
           if (started(state)) break;
-          const {x,y}=state.play;
+          let {x,y}=state.play;
           const sent=Date.now();
           await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:hovered ? x : state.rect.x+6,y});
-          await until("01-player-"+label,s=>started(s) || (loaded(s) && s.play.hovered===hovered));
+          await until("01-player-"+label,s=>started(s) || (loaded(s) && s.play.hovered===hovered),false,async s=>{
+            if (!hovered || !loaded(s) || (Math.abs(s.play.x-x)<8 && Math.abs(s.play.y-y)<8)) return;
+            // Follow the same control if the sidebar moved it out from
+            // under the pointer while the page was still loading.
+            ({x,y}=s.play);
+            await call("Input.dispatchMouseEvent",{type:"mouseMoved",x,y});
+          });
           checkpoints.at(-1).settledAfterMs=Date.now()-sent;
         }
         let checkPoster;

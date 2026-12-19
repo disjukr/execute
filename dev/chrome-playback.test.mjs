@@ -1,12 +1,39 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {MissingPicture,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
+import {MissingPicture,playbackButton,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
 
 const black=new Array(700).fill(0);
 const pattern=black.map((_,i)=>i%2 ? 170 : 40);
 const shifted=pattern.map(x=>210-x);
 const rate=48000;
+
+test("the play button can move while the recommendations column loads",()=>{
+  const width=1034,height=737;
+  const pixels=new Uint8ClampedArray(width*height*4);
+  function button(x,y,hovered) {
+    for (let j=-22;j<=22;j++) for (let i=-31;i<=31;i++) {
+      const white=i>=-7 && i+2*Math.abs(j)<=10;
+      pixels.set(white ? [255,255,255,255] : hovered ? [255,0,51,255] : [26,26,26,255],
+        4*((y+j)*width+x+i));
+    }
+  }
+  const read=()=>playbackButton(pixels,width,height);
+  pixels.fill(255);
+  assert.equal(read(),undefined);
+  button(714,380,true);
+  assert.equal(read(),undefined);
+  for (const x of [342,326,316]) for (const hovered of [true,false]) {
+    pixels.fill(255);
+    button(x,380,hovered);
+    const hit=read();
+    assert.ok(hit && Math.abs(hit.x-x)<4 && Math.abs(hit.y-380)<3);
+    assert.equal(hit.hovered,hovered);
+    button(x,308,false);
+    assert.equal(read(),undefined);
+  }
+  assert.equal(playbackButton(pixels,550,360),undefined);
+});
 
 test("a focused player needs no scrollbar and must be unobstructed",()=>{
   const site={title:"Me at the zoo - YouTube - Chrome",play:{x:361,y:410,hovered:false},
@@ -94,9 +121,9 @@ test("the final position depends on the rendered player width and chapter gaps",
   assert.equal(playbackTrack(pixels,width,546).trackEnd,undefined);
 });
 
-test("a full YouTube track needs matching elapsed and total digits on both player widths",()=>{
+test("a full YouTube track needs matching elapsed and total digits across player layouts",()=>{
   const width=1034,height=737;
-  for (const [left,right,y] of [[36,601,546],[28,660,584]]) {
+  for (const [left,right,y] of [[36,601,546],[28,660,584],[54,635,546],[38,619,546]]) {
     const pixels=new Uint8ClampedArray(width*height*4);
     const read=()=>playbackTrack(pixels,width,height);
     for (let x=left;x<=right;x++) for (let row=y-1;row<=y;row++)

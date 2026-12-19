@@ -373,9 +373,10 @@ player must also match. A full bar can still read 0:18 / 0:19. In that
 case the launcher saves `02-bar.png` and waits for matching digits.
 The pointer moves to keep the bar visible.
 A change to another video during playback or 20 seconds of non-silent
-output fails the check. The test recognizes two player widths in
-the default layout. Inspect the last screenshot if the site changes its
-controls. The check observes pixels and audio without access to the
+output fails the check. The test locates the play triangle as the sidebar
+settles and recognizes three seek bar lengths in the default layout.
+Inspect the last screenshot if the site changes its controls.
+The check observes pixels and audio without access to the
 guest player's end event. It needs a distinct picture in
 each of three intervals starting at 2, 7 and 12 seconds of non-silent
 audio and ending before 7, 12 and 18 seconds respectively. The
