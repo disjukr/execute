@@ -65,7 +65,42 @@ enum process_service {
     RPC_SECTION_IMPORT = 61,
     RPC_COMPOSITION_TOKEN_ORIGIN = 62,
     RPC_THREAD_SCHEDULING_TARGET = 63,
-    RPC_THREAD_CONTEXT_TARGET = 64
+    RPC_THREAD_CONTEXT_TARGET = 64,
+    RPC_DUP_HANDLE = 65,
+    RPC_SET_THREAD_TOKEN = 66,
+    RPC_GET_THREAD_TOKEN = 67,
+    RPC_CHILD_MEMORY = 68,
+    RPC_PROCESS_HANDLE_COUNT = 69,
+    RPC_PROCESS_POWER = 70,
+    RPC_PROCESS_SUSPEND = 71,
+    RPC_PROCESS_RESUME = 72,
+    RPC_TERMINATE_TARGET = 73,
+    RPC_FILE_OBJECT = 74,
+    RPC_OBJECT_INFO = 75,
+    RPC_PROCESS_DEBUG_PORT = 76,
+    RPC_SECTION_REAP = 77,
+    RPC_PROCESS_VM_QUERY_ID = 78,
+    RPC_GET_THREAD_BOOST = 79,
+    RPC_SET_THREAD_BOOST = 80
+};
+
+/* Fixed layout shared by the wasm32 broker and the wasm64 process. */
+struct guest_object_type {
+    unsigned read,write,execute,all,valid,bytes;
+    unsigned short name[48];
+};
+
+/* The child services these operations while waiting for its initial
+ * resume. Only guest virtual addresses and value bytes cross the broker. */
+enum child_memory_operation {
+    CHILD_ALLOCATE = 1,
+    CHILD_FREE = 2,
+    CHILD_PROTECT = 3,
+    CHILD_QUERY = 4,
+    CHILD_READ = 5,
+    CHILD_WRITE = 6,
+    CHILD_MEMORY_HEADER = 40,
+    CHILD_MEMORY_CHUNK = 65536
 };
 
 enum native_wait_mode {
@@ -170,6 +205,7 @@ enum window_service {
     GUI_CHANGE_FOCUS = 82,
     GUI_IS_CHILD_WINDOW = 83,
     GUI_DWM_CLOAK = 84,
+    GUI_FILE_DIALOG_PICK = 85,
     GUI_SHELL_WATCH = 86,
     GUI_WINDOW_PROPERTY = 87,
     GUI_WINDOW_PROCEDURE = 88,
@@ -268,6 +304,16 @@ enum window_service {
     GUI_WOW64_FS_REDIRECTION = 211,
     GUI_SET_REDRAW = 212,
     GUI_PROCESS_WORKING_SET = 213,
+    GUI_DISPLAY_OBJECT = 214,
+    GUI_DATA_PROTECTION = 215,
+    GUI_GET_WINDOW_REGION = 216,
+    GUI_TOKEN_LABEL = 217,
+    GUI_PROCESS_MEMORY = 218,
+    GUI_PROCESS_HANDLE_COUNT = 219,
+    GUI_PROCESS_HANDLE_TABLE = 220,
+    GUI_PROCESS_MITIGATION = 221,
+    GUI_PROCESS_POWER = 222,
+    GUI_PROCESS_DEBUG_PORT = 223,
     GUI_OPEN_VISIBLE_CHILD_FIXTURE = 89,
     GUI_UPDOWN_FIXTURE_SEND = 90,
     GUI_OWNER_MODAL_FIXTURE = 91,
@@ -279,6 +325,25 @@ enum window_service {
     GUI_GUEST_MESSAGE = 99,
     GUI_GUEST_PRINT = 100,
     GUI_GUEST_RANDOM = 104
+};
+
+/* One interactive station and additional private window stations/desktops.
+ * Only self-relative descriptors cross the guest process boundary. */
+enum display_object_operation {
+    DISPLAY_CREATE_STATION = 1,
+    DISPLAY_CREATE_DESKTOP = 2,
+    DISPLAY_SET_STATION = 3,
+    DISPLAY_CLOSE_STATION = 4,
+    DISPLAY_CLOSE_DESKTOP = 5,
+    DISPLAY_QUERY_NAME = 6,
+    DISPLAY_QUERY_SECURITY = 7,
+    DISPLAY_SET_SECURITY = 8,
+    DISPLAY_SECURITY_LIMIT = 65536
+};
+
+enum guest_data_protection {
+    DATA_PROTECTION_LIMIT = 16777216,
+    DATA_PROTECTION_OVERHEAD = 32
 };
 
 enum guest_network_operation {
@@ -411,6 +476,9 @@ enum guest_clipboard_action {
     GUEST_CLIPBOARD_OWNER = 9,
     GUEST_CLIPBOARD_OPEN_WINDOW = 10,
     GUEST_CLIPBOARD_SEQUENCE = 11,
+    GUEST_CLIPBOARD_ENUM = 12,
+    GUEST_CLIPBOARD_LISTEN = 13,
+    GUEST_CLIPBOARD_UNLISTEN = 14,
     GUEST_CLIPBOARD_LIMIT = 16777216
 };
 enum window_position_action {
@@ -516,6 +584,8 @@ enum {
     GUEST_WINDOW_CAPTION_MAX = 32767,
     GUEST_GUI_THREAD_INFO_WORDS = 11,
     GUEST_KEYBOARD_SNAPSHOT = 257,
+    GUEST_SET_KEYBOARD_SNAPSHOT = 258,
+    GUEST_JOB_CAPACITY = 32776,
     GUEST_ASYNC_KEYBOARD_BASE = 4096,
     GUEST_WINDOW_SIBLING_LIMIT = 32745
 };
