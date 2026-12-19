@@ -513,6 +513,19 @@ of non-silent stereo samples. Inspect the final page title for total
 and dropped frames, waits and chunk count. The interactive test plays
 the tone audibly for the duration of the clip.
 
+The automated streaming checks also observe the focused guest window on
+the host. Each entry in `frames.json` is a source frame number, elapsed
+milliseconds since observation began and cumulative tone cycles submitted
+to Web Audio. A full repaint must still be current at the next host
+animation callback. Repeated numbers and overwritten updates produce no
+new sample. `presentation` on the `01-page` checkpoint reports distinct
+frames, average frame rate from first to last observation, gaps of at
+least half a second, and the difference between tone and picture time.
+Positive values mean the tone was ahead. These numbers describe the
+guest canvas and audio buffers. The monitor and speaker may add latency.
+Chrome's own dropped-frame count in the title covers an earlier stage
+of the pipeline.
+
 `--webgl` opens the bundled graphics test using the Windows version of ANGLE
 and SwiftShader that ships with Chrome. The guest compositor stays in
 software. The fixture reads pixels from a WebGL 1 triangle and a WebGL 2

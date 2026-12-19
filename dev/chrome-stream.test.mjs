@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {streamFrame,streamTiming} from "./chrome-stream.mjs";
+import {runInNewContext} from "node:vm";
+import {monitorStream,streamFrame,streamPresentation,streamTiming} from "./chrome-stream.mjs";
 
 function windowPixels(frame,y=235,width=1036) {
   const height=640,pixels=new Uint8Array(width*height*4).fill(128);
@@ -50,4 +51,60 @@ test("audio alone, stale pictures and delayed frames cannot satisfy a video chec
   assert.equal(read(1440,{...pcm,rate:0}),undefined);
   assert.equal(read(1440,{...pcm,cycles:49*440}),undefined);
   assert.throws(()=>read(1584,{...pcm,cycles:66*440}),/matching guest video frame/);
+});
+
+test("the guest frame observer records only the latest complete repaint at each animation tick",()=>{
+  class HTMLCanvasElement {
+    width=1034;
+    height=737;
+    getContext() { return context; }
+  }
+  const canvas=new HTMLCanvasElement(),document={activeElement:canvas};
+  const context=Object.create({putImageData(image){ return image.data; }});
+  const window={chromeProbe:{pcm:{cycles:0}}};
+  const draws=[],tick=ms=>{
+    window.chromeProbe.pcm.cycles=ms;
+    for (const fn of draws.splice(0)) fn();
+  };
+  runInNewContext("("+monitorStream.toString()+")(frame=>frame)",{
+    HTMLCanvasElement,document,window,performance:{now:()=>window.chromeProbe.pcm.cycles},
+    requestAnimationFrame:fn=>draws.push(fn),
+  });
+  const put=(data,x=0)=>context.putImageData({width:1034,height:737,data},x,0);
+  assert.equal(put(11),11);
+  put(13);
+  assert.equal(draws.length,1);
+  tick(100);
+  put(13);
+  tick(120);
+  put(15);
+  put(undefined);
+  tick(130);
+  put(16,6);
+  tick(140);
+  put(17);
+  document.activeElement=null;
+  tick(170);
+  document.activeElement=canvas;
+  put(19);
+  tick(200);
+  assert.deepEqual(structuredClone(window.stopStreamMonitor()),{
+    draws:7,valid:6,entries:[[13,100,100],[19,200,200]],
+  });
+  assert.equal(Object.hasOwn(context,"putImageData"),false);
+  put(20);
+  assert.equal(draws.length,0);
+});
+
+test("guest window measurements use distinct frames, host time and the tone clock",()=>{
+  const entries=[[0,200,0],[12,900,330],[24,1200,440],[12,1450,660],[48,2200,880]];
+  const trace={draws:10,valid:7,entries};
+  assert.deepEqual(streamPresentation(trace),{
+    draws:10,valid:7,distinct:4,first:0,last:48,durationMs:2000,fps:1.5,
+    halfSecondGaps:2,maxGapMs:750,p95GapMs:700,medianAudioLeadMs:0,p95AudioLeadMs:250,
+  });
+  for (const change of [{entries:[]},{entries:entries.slice(0,1)},{valid:1},{draws:2},
+      {entries:[entries[1],entries[0]]},{entries:[entries[1],[25,1200,30]]},
+      {entries:[[0,200,0],[0,800,12]]},{entries:[entries[0],[2304,500,440]]}])
+    assert.throws(()=>streamPresentation({...trace,...change}),/guest/);
 });

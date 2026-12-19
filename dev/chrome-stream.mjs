@@ -57,3 +57,65 @@ export function streamTiming(frame,pcm,seconds) {
   if (pictureSeconds>=seconds-1 && Math.abs(audioSeconds-pictureSeconds)<=2)
     return {frame,pictureSeconds,audioSeconds};
 }
+
+// Runs only in the muted host for the generated fixture. Observe full
+// repaints of the focused guest window. Multiple updates before the next
+// animation frame count once. This does not measure monitor scan-out.
+export function monitorStream(readFrame) {
+  const entries=[];
+  const canvas=document.activeElement;
+  if (!(canvas instanceof HTMLCanvasElement)) throw Error("Guest video window is not focused");
+  const context=canvas.getContext("2d");
+  const put=context.putImageData,start=performance.now();
+  let draws=0,valid=0,pending,scheduled=false;
+  function sample() {
+    scheduled=false;
+    if (pending===undefined || entries.at(-1)?.[0]===pending || document.activeElement!==canvas) return;
+    entries.push([pending,Math.round(performance.now()-start),window.chromeProbe.pcm.cycles]);
+  }
+  context.putImageData=function(image,...args) {
+    const result=put.call(this,image,...args);
+    pending=undefined;
+    if (image.width!==canvas.width || image.height!==canvas.height ||
+        args.length!==2 || args[0]!==0 || args[1]!==0) return result;
+    draws++;
+    pending=readFrame(image.data,image.width,image.height);
+    if (pending!==undefined) {
+      valid++;
+      if (!scheduled) {
+        scheduled=true;
+        requestAnimationFrame(sample);
+      }
+    }
+    return result;
+  };
+  window.stopStreamMonitor=()=>{
+    delete context.putImageData;
+    return {draws,valid,entries};
+  };
+}
+
+export function streamPresentation({draws,valid,entries}) {
+  const seen=new Set(),gaps=[],lead=[];
+  let lastTime=-1,lastCycles=0;
+  for (const [frame,ms,cycles] of entries) {
+    if (!Number.isSafeInteger(frame) || frame<0 || frame>=2304 ||
+        !Number.isSafeInteger(ms) || ms<0 || ms<lastTime ||
+        !Number.isSafeInteger(cycles) || cycles<lastCycles) throw Error("Invalid guest video sample");
+    if (lastTime!==-1) gaps.push(ms-lastTime);
+    lastTime=ms;
+    lastCycles=cycles;
+    seen.add(frame);
+    lead.push(Math.round(1000*(cycles/440-frame/24)));
+  }
+  if (seen.size<2 || lastTime<=entries[0][1] || !lastCycles || valid<entries.length || draws<valid)
+    throw Error("Missing guest window repaints");
+  gaps.sort((a,b)=>a-b);
+  lead.sort((a,b)=>a-b);
+  const durationMs=lastTime-entries[0][1];
+  const percentile=(a,p)=>a[Math.floor((a.length-1)*p)];
+  return {draws,valid,distinct:seen.size,first:entries[0][0],last:entries.at(-1)[0],durationMs,
+    fps:Math.round((seen.size-1)*100000/durationMs)/100,
+    halfSecondGaps:gaps.filter(ms=>ms>=500).length,maxGapMs:gaps.at(-1),p95GapMs:percentile(gaps,.95),
+    medianAudioLeadMs:percentile(lead,.5),p95AudioLeadMs:percentile(lead,.95)};
+}

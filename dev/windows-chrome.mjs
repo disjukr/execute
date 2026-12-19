@@ -12,7 +12,7 @@ import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,playbackButton,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
 import {resultHeadings,videoSearch} from "./chrome-search.mjs";
-import {streamClockFilter,streamFrame,streamTiming} from "./chrome-stream.mjs";
+import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamTiming} from "./chrome-stream.mjs";
 
 const {values} = parseArgs({options:{
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
@@ -783,6 +783,12 @@ async function drive(cdp,entry) {
       if (values.audio || streamTest) {
         await until("00-audio",s => s.title?.startsWith(streamTest ? "Stream ready" : "Audio ready") && s.button);
         await observeAudio();
+        if (streamTest) {
+          const monitor=await call("Runtime.evaluate",{
+            expression:"("+monitorStream.toString()+")("+streamFrame.toString()+")",
+          });
+          if (monitor.exceptionDetails) throw Error(monitor.exceptionDetails.exception?.description);
+        }
         await click(state.button.x,state.button.y);
         if (streamTest) {
           for (const seconds of [10,60,90]) {
@@ -1002,6 +1008,14 @@ async function drive(cdp,entry) {
         if (audio?.rate!==48000 || audio.frames<48000 || audio.nonzero<47400 || audio.nonzero>47600 ||
             audio.channelError>0.0001 || Math.abs(audio.peak-0.08)>0.002 || Math.abs(audio.cycles-440)>1)
           throw Error("The guest's 440 Hz test tone did not reach the Web Audio mixer intact");
+      }
+      if (streamTest) {
+        const data=await call("Runtime.evaluate",{expression:"stopStreamMonitor()",returnByValue:true});
+        if (data.exceptionDetails) throw Error(data.exceptionDetails.exception?.description);
+        writeFileSync(join(out,"frames.json"),JSON.stringify(data.result.value)+"\n");
+        const presentation=streamPresentation(data.result.value);
+        checkpoints.at(-1).presentation=presentation;
+        console.log("  Guest window",JSON.stringify(presentation));
       }
       if (streamTest && (state.pcm?.rate!==48000 || state.pcm.nonzero<90*48000))
         throw Error("Expected at least 90 seconds of sound from the guest video");
