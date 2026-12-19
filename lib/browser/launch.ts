@@ -98,6 +98,10 @@ interface LaunchOptions {
   fileSystem: ExecuteFileSystem;
   readImage?: typeof readBytes;
   registry?: ExecuteRegistry;
+  /** Optional per-profile, non-extractable AES-GCM-256 CryptoKey for guest
+   * CryptProtectData. Reuse the key when reopening the same virtual profile.
+   * Guest blobs are independent of Windows DPAPI and the host user account. */
+  dataProtectionKey?: CryptoKey;
   network?: ExecuteNetwork;
   dllSearch?: ExecuteDllSearch;
   apiSetSchema?: Uint8Array;
@@ -120,6 +124,7 @@ export async function runExecutable(
     fileSystem,
     readImage = readBytes,
     registry,
+    dataProtectionKey,
     network,
     printer,
     filePicker,
@@ -333,6 +338,7 @@ export async function runExecutable(
       dllSearch,
       apiSetSchema: schema,
       guestRegistry: registry ? guestRegistry(registry, signal) : undefined,
+      dataProtectionKey,
       guestNetwork: network ? createGuestNetwork(network, signal) : undefined,
       guestPrinter: printer ? guestPrint(printer, signal) : undefined,
       filePicker,

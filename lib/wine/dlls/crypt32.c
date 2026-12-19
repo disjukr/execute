@@ -1,5 +1,6 @@
 /* Wine crypt32 base64, certificate decoding and in-memory stores. SPDX-License-Identifier: LGPL-2.1-or-later */
 #define WINIMPM
+#define DPAPI_IMP
 #include <stdint.h>
 #include <stddef.h>
 #include <windows.h>
@@ -16,3 +17,4 @@ __declspec(dllimport) WCHAR WINAPI RtlDowncaseUnicodeChar(WCHAR);
 #include "crypt32-decode.h"
 #include "crypt32-store.h"
 #include "crypt32-query.h"
+#include "crypt32-protect.h"

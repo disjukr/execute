@@ -132,6 +132,27 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
+## Guest data protection
+
+Applications that use `CryptProtectData` and `CryptUnprotectData` can
+receive an isolated profile key through `ExecuteDesktop`. Create it once
+per virtual profile and pass it as the `dataProtectionKey` prop.
+
+```ts
+const dataProtectionKey = await crypto.subtle.generateKey(
+  {name: "AES-GCM", length: 256}, false, ["encrypt", "decrypt"],
+);
+```
+
+Use a fresh key for a disposable filesystem. If you persist the profile,
+retain its non-extractable `CryptoKey` across launches, for example in
+IndexedDB. A new key cannot open previously protected values. All guest
+applications given the same key can unprotect each other's profile data.
+The blob format is specific to Execute. It cannot open data protected
+by the host Windows account. With no profile key these calls return
+`ERROR_NOT_SUPPORTED`. Same-process `CryptProtectMemory` has a separate
+process-lifetime key.
+
 ## Network adapter
 
 `ExecuteDesktop` accepts an optional `network: ExecuteNetwork` prop for both 32-bit and 64-bit guest Winsock. Passing the adapter lets guest programs resolve host names, dial TCP peers and exchange UDP datagrams from the adapter's network, including reachable private and loopback addresses. Only enable it for programs you trust. With no adapter, local guest IPv4 sockets still work and no host network requests are made.

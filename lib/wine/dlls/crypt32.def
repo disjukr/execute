@@ -21,3 +21,7 @@ CertDuplicateCertificateContext @1013
 CertAddCertificateContextToStore @1014
 CertEnumCertificatesInStore @1015
 CertDuplicateStore @1016
+CryptProtectData @1017
+CryptUnprotectData @1018
+CryptProtectMemory @1019
+CryptUnprotectMemory @1020

@@ -71,6 +71,9 @@ export interface ExecuteDesktopProps {
   filePicker?: import("./file-picker").GuestFilePickerProvider;
   /** Optional Windows registry provider for supported x64 guest calls. */
   registry?: ExecuteRegistry;
+  /** Non-extractable AES-GCM-256 key for CryptProtectData in this guest
+   * profile. Keep it with the virtual filesystem across launches. */
+  dataProtectionKey?: CryptoKey;
   /** Optional ordered package candidates for the guest's named DLL loads. */
   dllSearch?: ExecuteDllSearch;
   /** Optional raw v6 .apiset namespace for AMD64 launches; replaces Wine's table. */
@@ -963,6 +966,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       filePicker: props.filePicker,
       updateRecentDocuments: update => updateRecentDocuments(fileSystem, controller.signal, update),
       registry: props.registry,
+      dataProtectionKey: props.dataProtectionKey,
       network: props.network,
       printer: props.printer,
       dllSearch: props.dllSearch,
