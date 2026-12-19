@@ -45,20 +45,20 @@ function fixture(options) {
     attempts.push({options,socket,sent});
     return socket;
   },options);
-  function request(method,path,body) {
+  function request(method,path,body,headers={}) {
     const req=Readable.from(body ? [body] : []);
     req.method=method;
-    req.headers={"content-length":String(body?.length || 0)};
+    req.headers={"content-length":String(body?.length || 0),...headers};
     const res=new PassThrough();
     res.writeHead=function(code,headers) {
       Object.assign(res,{code,headers,headersSent:true});
       return res;
     };
-    res.flushHeaders=() => {};
     transport.handle(req,res,"tests/peer/"+path);
     return res;
   }
-  return {transport,attempts,request};
+  const read=(...ids)=>request("POST","read",undefined,{"x-connections":ids.join(",")});
+  return {transport,attempts,request,read};
 }
 
 test("video edge discovery is opt-in, bounded, public and pinned before opening TCP", async () => {
@@ -99,7 +99,7 @@ test("video edge discovery is opt-in, bounded, public and pinned before opening 
 });
 
 test("TCP connections stay bound to the selected port and site through writes and shutdown",async () => {
-  const {attempts,request,transport}=fixture();
+  const {attempts,request,transport,read}=fixture();
   for (const name of ["","0/other","0/1/","9/","www.example.org/","1/?x","1/.."])
     assert.equal(request("POST",name).code,404);
   assert.equal(attempts.length,0);
@@ -118,9 +118,11 @@ test("TCP connections stay bound to the selected port and site through writes an
   await once(write,"finish");
   assert.equal(write.code,204);
   assert.deepEqual(Buffer.concat(sent),bytes);
-  const data=once(reply,"data");
+  const incoming=read(token);
+  const data=once(incoming,"data");
   socket.push(bytes);
   assert.deepEqual((await data)[0],bytes);
+  assert.equal(incoming.headers["X-Connection"],token);
   const fin=request("POST",path);
   await once(fin,"finish");
   assert.equal(socket.writableEnded,true);
@@ -132,23 +134,64 @@ test("TCP connections stay bound to the selected port and site through writes an
   assert.equal(transport.stats[1].sent,bytes.length);
 });
 
-test("capacity is shared and failed/cancelled reads release sockets",async () => {
+test("capacity is shared and failed or cancelled requests release sockets",async () => {
   const {attempts,request,transport}=fixture();
-  const replies=Array.from({length:4},() => request("POST","0/"));
+  const replies=Array.from({length:16},() => request("POST","0/"));
   assert.equal(request("POST","1/").code,503);
-  assert.equal(attempts.length,4);
+  assert.equal(attempts.length,16);
   const {socket}=attempts[0];
   const closed=once(socket,"close");
   socket.destroy();
   await closed;
   assert.equal(replies[0].code,502);
   const stream=request("POST","1/");
-  assert.equal(attempts.length,5);
-  const last=attempts[4].socket;
-  last.emit("connect");
+  assert.equal(attempts.length,17);
+  const last=attempts[16].socket;
   const aborted=once(last,"close");
   stream.destroy();
   await aborted;
   transport.close();
   assert.ok(attempts.every(a => a.socket.destroyed));
+});
+
+test("multiplexed reads honor backpressure, cancellation, EOF and idle peers",async () => {
+  const {attempts,request,transport,read}=fixture();
+  const ids=Array.from({length:9},(_,i)=>{
+    const response=request("POST","0/");
+    attempts[i].socket.emit("connect");
+    return response.headers["X-Connection"];
+  });
+  const sockets=attempts.map(a=>a.socket);
+  assert.equal(read().code,400);
+  assert.equal(read("other").code,400);
+  assert.equal(read(ids[0],ids[0]).code,400);
+  const aborted=read(...ids);
+  const closed=once(aborted,"close");
+  aborted.destroy();
+  await closed;
+  assert.ok(sockets.every(tcp=>!tcp.listenerCount("readable") && !tcp.destroyed));
+  const idle=read(...ids);
+  await once(idle,"finish");
+  assert.equal(idle.code,204);
+  assert.ok(sockets.every(tcp=>!tcp.listenerCount("readable")));
+  const first=read(...ids);
+  sockets[8].push(Buffer.alloc(65537,1));
+  const data=await once(first,"data");
+  assert.equal(data[0].length,65536);
+  assert.equal(first.headers["X-Connection"],ids[8]);
+  assert.equal(sockets[8].readableLength,1);
+  sockets[0].push(Buffer.from([7]));
+  const second=read(...ids);
+  assert.equal(second.headers["X-Connection"],ids[0]);
+  assert.equal(second.read()[0],7);
+  const tail=read(ids[8]);
+  assert.deepEqual(tail.read(),Buffer.from([1]));
+  const end=read(...ids);
+  sockets[1].push(null);
+  await once(end,"finish");
+  assert.equal(end.code,410);
+  assert.equal(end.headers["X-Connection"],ids[1]);
+  assert.ok(sockets.every(tcp=>!tcp.listenerCount("readable")));
+  assert.equal(transport.stats[0].received,65538);
+  transport.close();
 });

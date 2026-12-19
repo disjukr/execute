@@ -48,6 +48,62 @@ export async function resolveSites(url, extra=[], resolve=lookup) {
 // visit. Limit discovery to the media naming scheme, and pin each answer
 // once using exactly the same address checks as a command-line host.
 const videoEdge = /^r{1,2}[0-9]{1,2}---sn-[a-z0-9-]{3,40}[a-z0-9]\.(?:googlevideo\.com|c\.youtube\.com)$/;
+const capacity = 16;
+
+// A long-lived HTTP response per socket exhausts the browser's HTTP/1.1
+// pool before the guest can write to its peers. Select from just the TCP
+// connections with waiting consumers and return one bounded chunk. The
+// next pull goes to the tail of the queue, so a busy stream cannot starve
+// other peers and a stopped reader naturally applies TCP backpressure.
+function receive(res,sockets,header) {
+  const ids = header?.split(",") ?? [];
+  if (!ids.length || ids.length > capacity || new Set(ids).size !== ids.length ||
+      ids.some(id => !/^[0-9a-f-]{36}$/.test(id))) return res.writeHead(400).end();
+  let timer;
+  const waiting = [];
+  function cleanup() {
+    clearTimeout(timer);
+    for (const [tcp,notify] of waiting) {
+      tcp.off("readable",notify);
+      tcp.off("end",notify);
+      tcp.off("close",notify);
+    }
+    res.off("close",cleanup);
+  }
+  function send(id,code,chunk) {
+    cleanup();
+    if (res.destroyed || res.writableEnded) return;
+    res.writeHead(code,{"X-Connection":id,"Content-Type":"application/octet-stream",
+      "Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"}).end(chunk);
+  }
+  for (const id of ids) {
+    const entry = sockets.get(id);
+    if (!entry) return send(id,410);
+    const {tcp,counts} = entry;
+    function ready() {
+      if (res.destroyed || res.writableEnded) return true;
+      if (tcp.destroyed || tcp.readableEnded) {
+        send(id,tcp.errored ? 502 : 410);
+        return true;
+      }
+      // A final read on an empty readable is what delivers its end event.
+      const chunk = tcp.read(Math.min(tcp.readableLength,65536) || undefined);
+      if (!chunk) return false;
+      counts.received+=chunk.length;
+      send(id,200,chunk);
+      return true;
+    }
+    if (ready()) return;
+    waiting.push([tcp,ready]);
+    tcp.on("readable",ready);
+    tcp.once("end",ready);
+    tcp.once("close",ready);
+  }
+  res.once("close",cleanup);
+  // Pick up newly added readers even when all existing peers are idle.
+  timer = setTimeout(() => send("",204),100);
+}
+
 export function siteTransport(initial, dial = createConnection, {youtubeMedia=false, resolve=lookup} = {}) {
   if (youtubeMedia && initial[0]?.hostname !== "www.youtube.com")
     throw Error("--youtube-media requires --site https://www.youtube.com/...");
@@ -71,6 +127,8 @@ export function siteTransport(initial, dial = createConnection, {youtubeMedia=fa
   }
   function handle(req,res,path) {
     const fail = code => res.writeHead(code).end();
+    if (path === "tests/peer/read" && req.method === "POST")
+      return receive(res,sockets,req.headers["x-connections"]);
     const prefix = "tests/peer/media/";
     if (youtubeMedia && req.method === "POST" && path.startsWith(prefix)) {
       const name = path.slice(prefix.length);
@@ -85,27 +143,21 @@ export function siteTransport(initial, dial = createConnection, {youtubeMedia=fa
     if (!site) return fail(404);
     const token = match[2];
     if (req.method === "POST" && !token) {
-      // Leave room for writes in the host browser's HTTP/1.1 connection pool.
       const counts = stats[Number(match[1])];
-      if (sockets.size >= 4) { counts.refused++; return fail(503); }
+      if (sockets.size >= capacity) { counts.refused++; return fail(503); }
       const id = randomUUID();
       const tcp = dial({host:site.address, port:443, family:4, allowHalfOpen:true});
-      sockets.set(id,{tcp,site});
+      sockets.set(id,{tcp,site,counts});
       tcp.setTimeout(60000, () => tcp.destroy());
       tcp.on("error", () => tcp.destroy());
       tcp.once("close", () => {
         sockets.delete(id);
         if (!res.headersSent) fail(502);
-        else if (!res.writableEnded) res.destroy();
       });
       res.on("close", () => { if (!res.writableEnded) tcp.destroy(); });
       tcp.once("connect", () => {
         counts.connections++;
-        res.writeHead(200,{"X-Connection":id,"Content-Type":"application/octet-stream",
-          "Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"});
-        res.flushHeaders();
-        tcp.on("data",chunk => { counts.received+=chunk.length; });
-        tcp.pipe(res);
+        res.writeHead(200,{"X-Connection":id,"Cache-Control":"no-store"}).end();
       });
       return;
     }
