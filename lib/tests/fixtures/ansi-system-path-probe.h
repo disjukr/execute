@@ -51,5 +51,9 @@ static void check_ansi_system_paths(void)
     real=OpenProcess(SYNCHRONIZE,FALSE,GetCurrentProcessId());
     if (!real || module_name(real,NULL,path,ARRAYSIZE(path)) || GetLastError()!=ERROR_ACCESS_DENIED)
         ExitProcess(558);
+    DWORD capacity=ARRAYSIZE(path);
+    path[0]='!';
+    if (QueryFullProcessImageNameA(real,0,path,&capacity) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        path[0]!='!' || capacity!=ARRAYSIZE(path)) ExitProcess(690);
     CloseHandle(real);
 }

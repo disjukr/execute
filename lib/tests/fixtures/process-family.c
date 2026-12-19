@@ -19,6 +19,19 @@ static void check_process_info(const PROCESS_INFORMATION *child,DWORD code)
         info.pid!=GetCurrentProcessId() || !info.peb || !info.affinity || info.priority!=8) ExitProcess(186);
     if (query(child->hProcess,0,&info,sizeof(info),&len) || info.exit_code!=code ||
         info.pid!=child->dwProcessId || info.parent!=GetCurrentProcessId()) ExitProcess(187);
+    for (DWORD flags=0;flags<=1;flags++) {
+        WCHAR path[MAX_PATH],own[MAX_PATH];
+        DWORD chars=MAX_PATH,own_chars=MAX_PATH;
+        struct image_record { USHORT bytes,capacity; WCHAR *buffer; WCHAR data[MAX_PATH]; } image;
+        if (!QueryFullProcessImageNameW(self,flags,own,&own_chars) ||
+            !QueryFullProcessImageNameW(child->hProcess,flags,path,&chars) || chars!=own_chars ||
+            query(child->hProcess,flags ? 27 : 43,&image,sizeof(image),&len) ||
+            image.bytes!=2*chars || image.capacity!=image.bytes+2 || image.buffer!=image.data ||
+            len!=FIELD_OFFSET(struct image_record,data)+image.capacity) ExitProcess(686);
+        for (DWORD i=0;i<=chars;i++)
+            if (own[i]!=path[i] || path[i]!=image.data[i]) ExitProcess(687);
+        check_ansi_image_name(child->hProcess,flags,path);
+    }
     if (code==STILL_ACTIVE) {
         HMODULE base=NULL;
         if (!info.peb || !ReadProcessMemory(child->hProcess,(BYTE *)info.peb+16,&base,sizeof(base),NULL) ||
@@ -563,8 +576,15 @@ void start(void)
     check_process_info(&child,42);
     check_snapshot(snapshot,&child);
     if (!CloseHandle(child.hProcess) || CloseHandle(child.hProcess) || GetLastError() != ERROR_INVALID_HANDLE) ExitProcess(7);
-    if (!CreateProcessW(L"family.exe",L"!",0,0,FALSE,0,0,0,&si,&child)) ExitProcess(8);
+    if (!CreateProcessW(L"\xd55c\xae00.exe",L"!",0,0,FALSE,0,0,0,&si,&child)) ExitProcess(8);
     if (WaitForSingleObject(child.hThread,INFINITE) || !GetExitCodeProcess(child.hProcess,&code)) ExitProcess(9);
+    static const WCHAR expected[]=L"D:\\Programs\\Family\\\xd55c\xae00.exe";
+    WCHAR full[MAX_PATH];
+    DWORD chars=MAX_PATH;
+    if (!QueryFullProcessImageNameW(child.hProcess,0,full,&chars) ||
+        chars+1!=ARRAYSIZE(expected)) ExitProcess(688);
+    for (DWORD i=0;i<=chars;i++) if (full[i]!=expected[i]) ExitProcess(689);
+    check_ansi_image_name(child.hProcess,0,expected);
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
     PROCESS_INFORMATION other;

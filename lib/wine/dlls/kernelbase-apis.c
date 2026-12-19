@@ -464,10 +464,11 @@ BOOL WINAPI SetProcessDEPPolicy(DWORD flags)
     return set_ntstatus(execute_set_process(GetCurrentProcess(),ProcessExecuteFlags,&options,sizeof(options)));
 }
 
-/* Use the same DOS device map as QueryDosDeviceW. The tail remains in
- * the PEB, so even a long image name needs only a small stack buffer. */
+/* Use the same DOS device map as QueryDosDeviceW. Keep the path tail
+ * in the caller's PEB or the server's temporary image name buffer. */
+enum { IMAGE_PATH_CHARS=USHRT_MAX/sizeof(WCHAR)+1, IMAGE_DEVICE_CHARS=64 };
 struct process_image_name {
-    WCHAR device[64];
+    WCHAR device[IMAGE_DEVICE_CHARS];
     ULONG prefix, length;
     const WCHAR *tail;
 };
@@ -510,6 +511,40 @@ static void copy_process_name(WCHAR *buffer,const struct process_image_name *ima
     if (image->prefix) registry_copy(buffer,image->device,image->prefix*sizeof(WCHAR));
     if (image->length) registry_copy(buffer+image->prefix,image->tail,image->length*sizeof(WCHAR));
     buffer[image->prefix+image->length]=0;
+}
+
+/* A real handle can refer to a suspended or already exited process.
+ * The Wine server retains its launch path and checks query rights. */
+static NTSTATUS lookup_process_image(HANDLE process,BOOL native,struct process_image_name *image,WCHAR **owned)
+{
+    *owned=NULL;
+    if (process==GetCurrentProcess())
+        return process_image_name(image,&NtCurrentTeb()->Peb->ProcessParameters->ImagePathName,native);
+    if (!process || (ULONG_PTR)process>MAXDWORD) return STATUS_INVALID_HANDLE;
+    const DWORD capacity=IMAGE_PATH_CHARS;
+    *owned=HeapAlloc(GetProcessHeap(),0,capacity*sizeof(WCHAR));
+    if (!*owned) return STATUS_NO_MEMORY;
+    DWORD length=GuiRequest((HWND)process,GUI_PROCESS_IMAGE_NAME,capacity,(unsigned *)*owned);
+    if (length&0x80000000) return length;
+    if (length>=capacity) return STATUS_NAME_TOO_LONG;
+    UNICODE_STRING path={length*sizeof(WCHAR),length*sizeof(WCHAR),*owned};
+    return process_image_name(image,&path,native);
+}
+
+static NTSTATUS write_process_string(const struct process_image_name *name,void *out,ULONG size,ULONG *returned)
+{
+    ULONG bytes=(name->prefix+name->length)*sizeof(WCHAR);
+    if (bytes+sizeof(WCHAR)>USHRT_MAX) return STATUS_NAME_TOO_LONG;
+    ULONG needed=sizeof(UNICODE_STRING)+bytes+sizeof(WCHAR);
+    if (returned) *returned=needed;
+    if (size<needed) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!out) return STATUS_ACCESS_VIOLATION;
+    UNICODE_STRING *result=out;
+    result->Length=bytes;
+    result->MaximumLength=bytes+sizeof(WCHAR);
+    result->Buffer=(WCHAR *)(result+1);
+    copy_process_name(result->Buffer,name);
+    return STATUS_SUCCESS;
 }
 
 /* ProcessWindowInformation is a counted title directly after the flags
@@ -577,6 +612,14 @@ NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *
         if (!out) return STATUS_ACCESS_VIOLATION;
         return GuiRequest((HWND)process,GUI_THREAD_TIMES,1,out);
     }
+    if (cls==ProcessImageFileName || cls==ProcessImageFileNameWin32) {
+        struct process_image_name image;
+        WCHAR *owned;
+        NTSTATUS status=lookup_process_image(process,cls==ProcessImageFileName,&image,&owned);
+        if (!status) status=write_process_string(&image,out,size,returned);
+        if (owned) HeapFree(GetProcessHeap(),0,owned);
+        return status;
+    }
     if (process!=GetCurrentProcess()) {
         DWORD saved=GetLastError(),id=GetProcessId(process),error=GetLastError();
         SetLastError(saved);
@@ -626,71 +669,71 @@ NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *
         return STATUS_SUCCESS;
     }
     const RTL_USER_PROCESS_PARAMETERS *params=NtCurrentTeb()->Peb->ProcessParameters;
-    const UNICODE_STRING *text;
-    switch (cls) {
-    case ProcessWindowInformation: text=&params->WindowTitle; break;
-    case ProcessImageFileName:
-    case ProcessImageFileNameWin32: text=&params->ImagePathName; break;
-    case ProcessCommandLineInformation: text=&params->CommandLine; break;
-    default: return STATUS_INVALID_INFO_CLASS;
+    if (cls==ProcessCommandLineInformation) {
+        struct process_image_name command;
+        NTSTATUS status=process_image_name(&command,&params->CommandLine,FALSE);
+        return status ? status : write_process_string(&command,out,size,returned);
     }
+    if (cls!=ProcessWindowInformation) return STATUS_INVALID_INFO_CLASS;
+    const UNICODE_STRING *text=&params->WindowTitle;
     struct window_info { ULONG flags; USHORT length; WCHAR title[1]; };
-    struct process_image_name name;
-    NTSTATUS status=process_image_name(&name,text,cls==ProcessImageFileName);
-    if (status) return status;
-    ULONG bytes=(name.prefix+name.length)*sizeof(WCHAR);
-    if (cls!=ProcessWindowInformation && bytes+sizeof(WCHAR)>USHRT_MAX) return STATUS_NAME_TOO_LONG;
-    ULONG needed=cls==ProcessWindowInformation ? FIELD_OFFSET(struct window_info,title)+text->Length :
-        sizeof(UNICODE_STRING)+bytes+sizeof(WCHAR);
+    ULONG needed=FIELD_OFFSET(struct window_info,title)+text->Length;
     if (returned) *returned=needed;
     if (size<needed) return STATUS_INFO_LENGTH_MISMATCH;
     if (!out) return STATUS_ACCESS_VIOLATION;
-    if (cls==ProcessWindowInformation) {
-        struct window_info *window=out;
-        window->flags=params->dwFlags;
-        window->length=text->Length;
-        if (text->Length) registry_copy(window->title,text->Buffer,text->Length);
-    } else {
-        UNICODE_STRING *result=out;
-        result->Length=bytes;
-        result->MaximumLength=bytes+sizeof(WCHAR);
-        result->Buffer=(WCHAR *)(result+1);
-        copy_process_name(result->Buffer,&name);
-    }
+    struct window_info *window=out;
+    window->flags=params->dwFlags;
+    window->length=text->Length;
+    if (text->Length) registry_copy(window->title,text->Buffer,text->Length);
     return STATUS_SUCCESS;
 }
 
-/* Wine kernelbase/debug.c, QueryFullProcessImageNameW. The guest PEB
- * holds the current process image string. */
+/* Wine kernelbase/debug.c, QueryFullProcessImageNameW. */
 BOOL WINAPI QueryFullProcessImageNameW(HANDLE process,DWORD flags,WCHAR *name,DWORD *size)
 {
-    if (flags & ~PROCESS_NAME_NATIVE) {
+    if ((flags & ~PROCESS_NAME_NATIVE) || !size || !name) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    if (process!=GetCurrentProcess()) {
-        DWORD id=GetProcessId(process);
-        if (!id) return FALSE;
-        if (id!=GetCurrentProcessId()) {
-            SetLastError(ERROR_NOT_SUPPORTED);
-            return FALSE;
+    DWORD error=GetLastError();
+    struct process_image_name image;
+    WCHAR *owned;
+    NTSTATUS status=lookup_process_image(process,flags & PROCESS_NAME_NATIVE,&image,&owned);
+    if (!status) {
+        if (image.prefix+image.length>=*size) status=STATUS_BUFFER_TOO_SMALL;
+        else {
+            copy_process_name(name,&image);
+            *size=image.prefix+image.length;
         }
     }
-    if (!size || !name) {
+    if (owned) HeapFree(GetProcessHeap(),0,owned);
+    SetLastError(status ? RtlNtStatusToDosError(status) : error);
+    return !status;
+}
+
+BOOL WINAPI QueryFullProcessImageNameA(HANDLE process,DWORD flags,char *name,DWORD *size)
+{
+    if ((flags & ~PROCESS_NAME_NATIVE) || !size || !name) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-    struct process_image_name image;
-    NTSTATUS status=process_image_name(&image,&NtCurrentTeb()->Peb->ProcessParameters->ImagePathName,
-                                       flags & PROCESS_NAME_NATIVE);
-    if (status) { SetLastError(RtlNtStatusToDosError(status)); return FALSE; }
-    if (image.prefix+image.length>=*size) {
-        SetLastError(ERROR_INSUFFICIENT_BUFFER);
-        return FALSE;
+    /* Allow for the longest counted guest path plus its device prefix.
+     * The caller's capacity is in bytes and can be as large as MAXDWORD. */
+    DWORD error=GetLastError(),length=IMAGE_PATH_CHARS+IMAGE_DEVICE_CHARS;
+    WCHAR *wide=HeapAlloc(GetProcessHeap(),0,length*sizeof(WCHAR));
+    if (!wide) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+    BOOL ok=QueryFullProcessImageNameW(process,flags,wide,&length);
+    if (ok) {
+        int bytes=WideCharToMultiByte(CP_ACP,0,wide,-1,NULL,0,NULL,NULL);
+        if (!bytes) ok=FALSE;
+        else if ((DWORD)bytes>*size) { SetLastError(ERROR_INSUFFICIENT_BUFFER); ok=FALSE; }
+        else if (!WideCharToMultiByte(CP_ACP,0,wide,-1,name,bytes,NULL,NULL)) ok=FALSE;
+        else *size=bytes-1;
     }
-    *size=image.prefix+image.length;
-    copy_process_name(name,&image);
-    return TRUE;
+    if (!ok) error=GetLastError();
+    HeapFree(GetProcessHeap(),0,wide);
+    SetLastError(error);
+    return ok;
 }
 
 /* For loaded PE images use the same native volume names as

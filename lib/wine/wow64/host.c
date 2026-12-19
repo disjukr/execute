@@ -1237,6 +1237,7 @@ S(TzSpecificLocalTimeToSystemTime) { return TzSpecificLocalTimeToSystemTime(P(0)
 S(SetThreadLocale) { return SetThreadLocale(a[0]); }
 S(GetProcessId) { return GetProcessId(LongToHandle((LONG)a[0])); }
 S(QueryFullProcessImageNameW) { return QueryFullProcessImageNameW(LongToHandle((LONG)a[0]),a[1],P(2),P(3)); }
+S(QueryFullProcessImageNameA) { return QueryFullProcessImageNameA(LongToHandle((LONG)a[0]),a[1],P(2),P(3)); }
 S(QueryDosDeviceW) { return QueryDosDeviceW(P(0),P(1),a[2]); }
 S(IsWow64Process) { return IsWow64Process(LongToHandle((LONG)a[0]),P(1)); }
 S(IsWow64Process2) { return IsWow64Process2(LongToHandle((LONG)a[0]),P(1),P(2)); }

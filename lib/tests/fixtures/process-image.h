@@ -1,3 +1,20 @@
+static void check_ansi_image_name(HANDLE process,DWORD flags,const WCHAR *path)
+{
+    static char output[2048],expected[2048];
+    int bytes=WideCharToMultiByte(CP_ACP,0,path,-1,expected,sizeof(expected),NULL,NULL);
+    if (bytes<2 || bytes>=sizeof(output)) ExitProcess(682);
+    DWORD size=bytes-1;
+    output[0]='!';
+    if (QueryFullProcessImageNameA(process,flags,output,&size) ||
+        GetLastError()!=ERROR_INSUFFICIENT_BUFFER || size!=bytes-1 || output[0]!='!') ExitProcess(683);
+    size=bytes;
+    output[bytes]='!';
+    SetLastError(5555);
+    if (!QueryFullProcessImageNameA(process,flags,output,&size) || GetLastError()!=5555 ||
+        size!=bytes-1 || output[bytes]!='!') ExitProcess(684);
+    for (int i=0;i<bytes;i++) if (output[i]!=expected[i]) ExitProcess(685);
+}
+
 /* Windows returns a counted, terminated string immediately after the
  * ABI-sized UNICODE_STRING, including for a WoW64 caller. */
 static void check_process_names(void)
@@ -30,6 +47,8 @@ static void check_process_names(void)
     if (prefix<8 || prefix+len-2!=count) ExitProcess(193);
     for (DWORD i=2;i<=len;i++)
         if (native[prefix+i-2]!=dos[i]) ExitProcess(194);
+    check_ansi_image_name(self,0,dos);
+    check_ansi_image_name(self,PROCESS_NAME_NATIVE,native);
 
     const ULONG classes[]={27,43,60};
     const WCHAR *expected[]={native,dos,GetCommandLineW()};

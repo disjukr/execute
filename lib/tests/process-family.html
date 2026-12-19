@@ -99,6 +99,7 @@ try {
     files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
   }));
   if (name === 'family.exe') {
+    files[directory+'한글.exe']=file;
     // Put the NT signature at the end of the first 1 KiB read. The
     // following COFF header and resource tree require fresh windows.
     const original = new DataView(file.buffer);

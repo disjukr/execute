@@ -1037,3 +1037,4 @@ CreateFiberEx @1103
 DeleteFiber @1104
 SwitchToFiber @1105
 QueryProcessCycleTime @1106
+QueryFullProcessImageNameA @1107
