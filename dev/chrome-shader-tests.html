@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Preparing shader</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; color: #faf7eb; background: #101421; font: 15px/1.5 "Segoe UI", "Malgun Gothic", sans-serif }
+  main { width: min(88%, 88vh * 1.45, 800px); margin: 4vh auto }
+  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 16px }
+  h1 { font-size: 30px; margin: 0; letter-spacing: -.025em }
+  small { color: #8ae2cd; font: bold 12px Tahoma, sans-serif; letter-spacing: .09em }
+  canvas { display: block; width: 100%; height: auto; background: #192333; margin: 14px 0; border-radius: 10px }
+  button { font: inherit; color: inherit; font-weight: bold; cursor: pointer; background: #29334d; border: 1px solid #485371; border-radius: 6px; padding: 6px 18px }
+  button:hover, button:focus { background: #384764 }
+  output { font-variant-numeric: tabular-nums; color: #bfcbe5 }
+</style>
+<main>
+  <header><h1>Evening orbit</h1><small>GLSL ES 3.00 &nbsp; / &nbsp; WEBGL 2</small></header>
+  <canvas width="320" height="180"></canvas>
+  <footer><output>Compiling…</output><button disabled>Pause</button></footer>
+</main>
+<script type="x-shader/x-fragment" id="fragment">#version 300 es
+precision highp float;
+uniform vec3 iResolution;
+uniform float iTime;
+out vec4 pixel;
+
+const vec3 sun = vec3(-.6, .6, .52915);
+const vec3 center = vec3(0., 1.36, 0.);
+vec3 moon, satellite;
+
+// Analytic ray intersections let the software renderer draw a reflection
+// and a penumbra without running a distance loop for every pixel.
+float hit(vec3 ro, vec3 rd, vec3 c, float radius) {
+  vec3 v = ro-c;
+  float b = dot(v,rd), d = b*b-dot(v,v)+radius*radius;
+  return d>0. && b<0. ? -b-sqrt(d) : 100.;
+}
+vec3 sky(vec3 rd) {
+  float h = clamp(rd.y,0.,1.);
+  vec3 horizon = mix(vec3(1.,.42,.27),vec3(.38,.27,.55),smoothstep(0.,.13,h));
+  vec3 color = mix(horizon,vec3(.012,.05,.20),smoothstep(.04,.36,h));
+  return color + vec3(1.,.42,.13)*pow(max(dot(rd,normalize(vec3(-.52,.12,-1.))),0.),18.);
+}
+float shadow(vec3 p,vec3 c,float r) {
+  vec3 v=c-p;
+  float t=dot(v,sun);
+  return t<=0. ? 1. : .2+.8*smoothstep(r-.12*t,r+.12*t,length(v-sun*t));
+}
+vec3 floorColor(vec3 p) {
+  vec2 uv = .5*abs(fract(p.xz*.82)-.5);
+  float tile = smoothstep(.006,.012,min(uv.x,uv.y));
+  float mask = shadow(p,center,1.)*shadow(p,moon,.38)*shadow(p,satellite,.23);
+  vec3 color=mix(vec3(.42,.48,.70),vec3(.08,.17,.30),tile);
+  color*=mask*(1.-.64*exp(-.46*dot(p.xz,p.xz)));
+  return mix(color,vec3(.88,.39,.32),smoothstep(3.,26.,length(p.xz)));
+}
+vec3 environment(vec3 p,vec3 d) {
+  return d.y<-.001 ? floorColor(p-d*p.y/d.y) : sky(d);
+}
+void mainImage(out vec4 color, in vec2 fragCoord) {
+  vec2 uv = (2.*fragCoord-iResolution.xy)/iResolution.y;
+  float phase = iTime*.88;
+  moon = center + vec3(1.84*cos(phase),.77*sin(phase+.5),1.6*sin(phase));
+  satellite = center + vec3(-2.22*cos(phase),.96*cos(phase+.3),-1.84*sin(phase));
+  vec3 eye=vec3(0.,2.3,6.1);
+  vec3 dir=normalize(vec3(uv.x,uv.y-.37,-2.25));
+  float t=hit(eye,dir,center,1.);
+  vec3 c=center, paint=vec3(.05,.61,.70);
+  float d=hit(eye,dir,moon,.38);
+  if(d<t) { t=d; c=moon; paint=vec3(1.,.26,.09); }
+  d=hit(eye,dir,satellite,.23);
+  if(d<t) { t=d; c=satellite; paint=vec3(1.,.72,.18); }
+  vec3 light;
+  if(t<99.) {
+    vec3 p=eye+t*dir, n=normalize(p-c), r=reflect(dir,n);
+    float rim=pow(max(0.,1.+dot(n,dir)),3.);
+    float shine=pow(max(0.,dot(r,sun)),90.);
+    float band=smoothstep(.58,.88,sin(16.*dot(n,vec3(sin(phase)*.64,.75,cos(phase)*.64))));
+    vec3 enamel=paint*mix(.78,1.32,band)*(.13+.85*max(0.,dot(n,sun)));
+    light=mix(enamel,environment(p,r),.22+.66*rim)+shine*1.8+rim*vec3(.22,.43,.56);
+  } else light=environment(eye,dir);
+  color=vec4(sqrt(max(light,vec3(0.))),1.);
+}
+void main() { mainImage(pixel, gl_FragCoord.xy); }
+</script>
+<script>
+  const canvas=document.querySelector("canvas"), output=document.querySelector("output");
+  const button=document.querySelector("button"), ko=navigator.language.startsWith("ko");
+  if(ko) {
+    document.documentElement.lang="ko";
+    document.querySelector("h1").textContent="해질녘의 궤도";
+    output.textContent="셰이더 컴파일 중…";
+    button.textContent="일시 정지";
+  }
+  function fail(error) {
+    button.disabled=true;
+    output.textContent=String(error);
+    document.title="Shader failed "+error;
+  }
+  try {
+    const gl=canvas.getContext("webgl2",{antialias:false,depth:false});
+    if(!gl) throw Error("WebGL 2 context unavailable");
+    const program=gl.createProgram();
+    function attach(type,source) {
+      const shader=gl.createShader(type);
+      gl.shaderSource(shader,source);
+      gl.compileShader(shader);
+      if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program,shader);
+    }
+    attach(gl.VERTEX_SHADER,"#version 300 es\nvoid main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0.,1.);}");
+    attach(gl.FRAGMENT_SHADER,document.querySelector("#fragment").textContent);
+    gl.linkProgram(program);
+    if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+    gl.useProgram(program);
+    gl.uniform3f(gl.getUniformLocation(program,"iResolution"),canvas.width,canvas.height,1);
+    const time=gl.getUniformLocation(program,"iTime");
+    let first, frame=0, paused=false, previous, elapsed=0;
+    function draw(now) {
+      try {
+        if (paused) return;
+        if (previous!==undefined && now-previous<70) return requestAnimationFrame(draw);
+        if (previous!==undefined) elapsed+=Math.min(.23,(now-previous)/1000);
+        previous=now;
+        gl.uniform1f(time,elapsed);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+        ++frame;
+        if (frame===1 || frame===5) {
+          const rgba=new Uint8Array(canvas.width*canvas.height*4);
+          gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
+          if (gl.isContextLost() || gl.getError()!==gl.NO_ERROR) throw Error("Framebuffer readback failed");
+          let bright=0,dark=0,moving=0;
+          for (let i=0;i<rgba.length;i+=4) {
+            if (rgba[i]>200) bright++;
+            if (rgba[i]<100) dark++;
+            if (first && Math.abs(rgba[i]-first[i])>25) moving++;
+          }
+          if (bright<1000 || dark<1000 || (first && moving<350)) throw Error("Missing colors or animation");
+          if (first) {
+            document.title="Shader passed";
+            button.disabled=false;
+          }
+          first=rgba;
+        }
+        output.textContent=canvas.width+" × "+canvas.height+"　·　iTime "+elapsed.toFixed(2)+" s　·　"+
+          (ko ? frame+" 프레임" : "Frame "+frame);
+        requestAnimationFrame(draw);
+      } catch(error) { fail(error); }
+    }
+    button.onclick=()=>{
+      paused=!paused;
+      button.textContent=paused ? (ko ? "계속 재생" : "Resume") : (ko ? "일시 정지" : "Pause");
+      if (!paused) { previous=undefined; requestAnimationFrame(draw); }
+    };
+    requestAnimationFrame(draw);
+  } catch(error) { fail(error); }
+</script>
+</html>

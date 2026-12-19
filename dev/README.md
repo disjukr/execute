@@ -349,6 +349,8 @@ node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
   --webgl --out build/chrome-webgl
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
+  --shader --out build/chrome-shader
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
   --offline-app --out build/chrome-offline
 node --test dev/chrome-tcp.test.mjs
 ```
@@ -417,6 +419,14 @@ window. The counts are recorded in `webglPixels` in `result.json`.
 Use `--interactive --webgl` to keep the result on screen. This configuration
 is restricted to the bundled test. It rejects custom pages and HTTPS hosts.
 Keep SwiftShader's CPU shader compiler limited to trusted test content.
+
+The offline `--shader` test runs an original animated WebGL 2 fragment
+shader. It supplies `iTime` and `iResolution` to `mainImage` and checks two
+framebuffers inside Windows Chrome. The launcher also compares pixels
+inside the rendered scene, excluding the frame counter. See `motion` in
+`result.json` for the number of samples that changed. Use
+`--interactive --shader` to pause and resume the animation. This local
+check makes no request to Shadertoy.
 
 `--offline-app` installs a small memo application with a service worker
 at a guest-only loopback address. Chrome caches the application shell and

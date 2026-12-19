@@ -15,7 +15,7 @@ const {values} = parseArgs({options:{
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
   devtools:{type:"boolean"}, idle:{type:"string"}, audio:{type:"boolean"}, download:{type:"boolean"},
   bookmark:{type:"boolean"}, print:{type:"boolean"}, "save-page":{type:"boolean"}, upload:{type:"boolean"},
-  midi:{type:"boolean"}, webgl:{type:"boolean"}, windows:{type:"boolean"}, "allow-host":{type:"string",multiple:true},
+  midi:{type:"boolean"}, webgl:{type:"boolean"}, shader:{type:"boolean"}, windows:{type:"boolean"}, "allow-host":{type:"string",multiple:true},
   "offline-app":{type:"boolean"}, "youtube-media":{type:"boolean"}, shadertoy:{type:"boolean"},
   ...Object.fromEntries(["chrome", "runtime", "out", "timeout", "fonts-dir", "html", "pdf", "url", "site", "expect-title", "lang"]
     .map(name => [name, {type:"string"}])),
@@ -38,6 +38,7 @@ if (values.help) {
     "  --audio                                                 Run the local Web Audio output test\n" +
     "  --midi                                                  Play three notes on the virtual MIDI synthesizer\n" +
     "  --webgl                                                 Test WebGL 1 and 2 with the bundled local page\n" +
+    "  --shader                                                Run an animated WebGL 2 fragment shader offline\n" +
     "  --offline-app                                           Reopen a service worker app without its virtual server\n" +
     "  --allow-host NAME                                       Add an exact HTTPS host for --site (repeatable)\n" +
     "  --youtube-media                                         Allow up to 24 video edge hosts for www.youtube.com\n" +
@@ -57,15 +58,15 @@ if (shadertoy) {
       values["allow-host"]?.some(host=>host!=="challenges.cloudflare.com"))
     throw Error("--shadertoy only supports www.shadertoy.com and its verification service");
 }
-const fixtures=["audio","midi","webgl","offline-app"].filter(name=>values[name]);
+const fixtures=["audio","midi","webgl","shader","offline-app"].filter(name=>values[name]);
 if (fixtures.length) {
-  if (fixtures.length>1) throw Error("Choose one of --audio, --midi, --webgl or --offline-app");
+  if (fixtures.length>1) throw Error("Choose one of --audio, --midi, --webgl, --shader or --offline-app");
   const [test]=fixtures;
   if ([values.url,values.html,values.site,values.pdf,values["expect-title"]].some(v=>v!==undefined) || values.scroll)
     throw Error("--"+test+" selects its own local page and completion test");
   if (offlineApp) values.url="http://127.0.0.1:8080/";
   else values.html=join(import.meta.dirname,"chrome-"+test+"-tests.html");
-  if (!interactive) values["expect-title"]={audio:"Audio complete",midi:"MIDI complete",webgl:"WebGL passed","offline-app":"Memo ready"}[test];
+  if (!interactive) values["expect-title"]={audio:"Audio complete",midi:"MIDI complete",webgl:"WebGL passed",shader:"Shader passed","offline-app":"Memo ready"}[test];
 }
 const pages = [values.url,values.html,values.pdf,values.site].filter(v => v !== undefined);
 if (pages.length > 1 || pages.some(v => !v.trim())) throw Error("Choose one of --html, --pdf, --url or --site");
@@ -130,7 +131,7 @@ function include(file, path) {
 include(exe,guestApp + "chrome.exe");
 const swiftshader=["vk_swiftshader.dll","vk_swiftshader_icd.json","vulkan-1.dll","d3dcompiler_47.dll"];
 for (const name of ["chrome_elf.dll","chrome.dll","chrome_wer.dll","icudtl.dat","v8_context_snapshot.bin",
-  ...(values.webgl || shadertoy ? swiftshader : []),
+  ...(values.webgl || values.shader || shadertoy ? swiftshader : []),
   "resources.pak","chrome_100_percent.pak","chrome_200_percent.pak","Locales/en-US.pak",
   "Locales/ko.pak",version + ".manifest"]) {
   const file = join(app,version,name);
@@ -165,7 +166,7 @@ if (youtubeMedia && !site) throw Error("--youtube-media requires --site https://
 const transport = site && siteTransport(sites,undefined,{youtubeMedia});
 if (lang==="ko" && !fonts["malgun.ttf"]) throw Error("Use --fonts-dir with malgun.ttf for --lang ko");
 const manifest = Buffer.from(JSON.stringify({version,files,fonts,url:internal ? home : url,lang,interactive,
-  sites:sites.map(s => s.hostname),webgl:!!values.webgl,offlineApp,youtubeMedia,shadertoy}));
+  sites:sites.map(s => s.hostname),webgl:!!(values.webgl || values.shader),offlineApp,youtubeMedia,shadertoy}));
 const prefix = "/" + randomUUID() + "/";
 const server = createServer((req,res) => {
   if (!req.url.startsWith(prefix) ||
@@ -287,7 +288,7 @@ function monitorMidi() {
 
 // Runs on the host page. Locate the test button from the guest framebuffer,
 // never from a host DOM mirror of the page that Windows Chrome rendered.
-function sample() {
+function sample(shader) {
   if (!window.chromeProbe) return;
   const candidates = [...document.querySelectorAll("main canvas")].filter(c =>
     c.getBoundingClientRect().width >= 600 && c.getBoundingClientRect().height >= 380);
@@ -370,7 +371,7 @@ function sample() {
   let edges=0, highlight=0;
   // Also inspect the final composited window. readPixels alone can pass
   // while the window is still blank or an older frame is being displayed.
-  const shapes=state.webgl ? [0,0,0,0] : undefined;
+  const shapes=state.webgl && !shader ? [0,0,0,0] : undefined;
   const bands = Array(12).fill(0);
   // The vertical scroll thumb is gray on web pages and blue-gray in PDFium.
   // Ignore the two arrow buttons and wait for movement, not just a repaint.
@@ -431,6 +432,13 @@ function sample() {
   state.found = highlight>50;
   state.versionText = white > 8000 && ink > 260;
   state.edges = edges;
+  if (shader) {
+    // Exclude the browser chrome and the changing frame counter.
+    const frame=[];
+    for (let y=215;y<561;y+=12) for (let x=178;x<852;x+=12)
+      frame.push(pixels[4*(y*width+x)]);
+    state.shaderFrame=frame;
+  }
   // Opening DevTools paints a prompt before a page execution context
   // exists. Locate the selected panel's blue underline, then check for
   // dark lettering in the context selector below it (initially disabled).
@@ -477,7 +485,7 @@ async function drive(cdp,entry) {
     writeFileSync(join(out,name+".png"),Buffer.from(data,"base64"));
   }
   async function readState() {
-    const snapshot = await call("Runtime.evaluate",{expression:"("+sample.toString()+")()",returnByValue:true});
+    const snapshot = await call("Runtime.evaluate",{expression:"("+sample.toString()+")("+!!values.shader+")",returnByValue:true});
     if (snapshot.exceptionDetails) throw Error(snapshot.exceptionDetails.exception?.description);
     state = snapshot.result.value;
     if (state?.failure || state?.errors.length)
@@ -527,11 +535,12 @@ async function drive(cdp,entry) {
       if (values.audio && state.title?.startsWith("Audio failed")) throw Error(state.title);
       if (values.midi && state.title?.startsWith("MIDI failed")) throw Error(state.title);
       if (values.webgl && state.title?.startsWith("WebGL failed")) throw Error(state.title);
+      if (values.shader && state.title?.startsWith("Shader failed")) throw Error(state.title);
       if (offlineApp && state.title?.startsWith("Memo failed")) throw Error(state.title);
       if (values.upload && state.title?.startsWith("File check failed")) throw Error(state.title);
       if (!accept(state)) continue;
       await sleep(500);
-      if ((custom && !exiting && name!=="00-start") || name==="08-version" || name==="07-tab" ||
+      if ((custom && !exiting && name!=="00-start" && !values.shader) || name==="08-version" || name==="07-tab" ||
           name.endsWith("-scroll") || name==="01-again") {
         // A new title or a moved scrollbar may appear before the compositor
         // paints all the tiles. Wait for successive frames to agree.
@@ -668,6 +677,17 @@ async function drive(cdp,entry) {
         (!values.webgl || s.webglPixels?.every((n,i)=>n>(i ? 400 : 1800))) &&
         (!site || s.requests.includes("TCP " + site.hostname + ":443"));
       await until(site ? "01-site" : "01-page",s => loaded(s) && (!values.scroll || s.thumb != null));
+      if (values.shader) {
+        const first=state.shaderFrame;
+        const then=Date.now();
+        let moved=0;
+        await until("02-motion",s=>{
+          if (Date.now()-then<1900 || !loaded(s)) return false;
+          moved=s.shaderFrame.filter((v,i)=>Math.abs(v-first[i])>25).length;
+          return moved>first.length/25;
+        });
+        checkpoints.at(-1).motion={moved,samples:first.length};
+      }
       if (offlineApp) {
         if (!state.button || !state.requests.includes("/sw.js") || !state.requests.includes("/shell"))
           throw Error("Missing service worker installation or cached document");
