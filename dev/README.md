@@ -337,7 +337,11 @@ and icons hosts under duckduckgo.com.
 Both YouTube checks click the guest player and look for changes in the
 picture along with non-silent samples sent to the host's muted Web Audio
 mixer at 48 kHz. `--youtube` plays *Me at the zoo* and checks the red seek
-bar near the end of the 19-second clip. `--youtube-long` plays *Big Buck
+bar near the end of the 19-second clip. It needs a distinct picture in
+each of three intervals starting at 2, 7 and 12 seconds of non-silent
+audio and ending before 7, 12 and 18 seconds respectively. The
+`motion.audioSeconds` field records the measured sample count in seconds.
+It can differ from the time on the guest player. `--youtube-long` plays *Big Buck
 Bunny* and requires at least 90 seconds of non-silent output. The latter
 can fail even if the short clip finishes. Both use `--youtube-media` and
 allow i.ytimg.com, yt3.ggpht.com, www.gstatic.com, fonts.gstatic.com

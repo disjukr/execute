@@ -10,6 +10,7 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
+import {playbackMotion} from "./chrome-playback.mjs";
 
 const {values} = parseArgs({options:{
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
@@ -604,8 +605,8 @@ async function drive(cdp,entry) {
       if (values.upload && state.title?.startsWith("File check failed")) throw Error(state.title);
       if (values.stream && state.title?.startsWith("Stream failed")) throw Error(state.title);
       if (!accept(state)) continue;
-      await sleep(500);
-      const moving=video || values.shader || name.startsWith("01-stream-");
+      const moving=(video && name.startsWith("02-")) || values.shader || name.startsWith("01-stream-");
+      if (!moving) await sleep(500);
       if ((custom && !exiting && name!=="00-start" && !moving) || name==="08-version" || name==="07-tab" ||
           name.endsWith("-scroll") || name==="01-again") {
         // A new title or a moved scrollbar may appear before the compositor
@@ -784,16 +785,20 @@ async function drive(cdp,entry) {
         // A poster, controls, a moving spinner or an unrelated sound must
         // not pass. Require both fresh stereo output and new picture data.
         // Use the actual sample count so time spent buffering never counts.
-        for (const seconds of values.youtube ? [2,7,12] : [4,20,45,70,90]) {
+        const targets=values.youtube ? [2,7,12] : [4,20,45,70,90];
+        for (const [index,seconds] of targets.entries()) {
           const previous=state.player;
           const before=state.pcm?.nonzero ?? 0;
-          let moved;
+          const next=targets[index+1] ?? (values.youtube ? 18 : Infinity);
+          let motion;
           await until("02-playing-"+seconds,s=>{
-            if (!watching(s) || s.pcm.nonzero<Math.max(before+48000,seconds*48000)) return false;
-            moved=s.player.filter((v,i)=>Math.abs(v-previous[i])>25).length;
-            return moved>previous.length/6;
+            if (!watching(s)) return false;
+            motion=playbackMotion(s.player,previous,s.pcm.nonzero,before,seconds,next);
+            return !!motion;
           });
-          checkpoints.at(-1).motion={moved,samples:previous.length};
+          checkpoints.at(-1).motion=motion;
+          checkpoints.at(-1).progress=state.progress;
+          console.log("  Guest audio "+motion.audioSeconds.toFixed(2)+" s, "+motion.moved+"/"+motion.samples+" samples changed");
           await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:state.rect.x+392+seconds,y:state.rect.y+353});
         }
         if (values.youtube) {
