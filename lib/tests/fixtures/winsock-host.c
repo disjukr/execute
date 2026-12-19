@@ -221,6 +221,36 @@ static void check_events(struct sockaddr_in *dest)
 }
 #endif
 
+#ifndef SO_RANDOMIZE_PORT
+#define SO_RANDOMIZE_PORT 0x3005
+#endif
+
+static void check_ephemeral_ports(void)
+{
+    SOCKET sockets[3];
+    struct sockaddr_in local[3]={0};
+    for (int i=0;i<3;i++) {
+        SOCKET s=sockets[i]=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
+        int value=-1,size=sizeof(value);
+        if (s==INVALID_SOCKET || getsockopt(s,SOL_SOCKET,SO_RANDOMIZE_PORT,(char *)&value,&size) ||
+            value || size!=sizeof(value)) ExitProcess(111);
+        value=1;
+        if (setsockopt(s,SOL_SOCKET,SO_RANDOMIZE_PORT,(char *)&value,sizeof(value))) ExitProcess(112);
+        value=0;
+        if (getsockopt(s,SOL_SOCKET,SO_RANDOMIZE_PORT,(char *)&value,&size) || value!=1) ExitProcess(113);
+        local[i].sin_family=AF_INET;
+        if (!i) local[i].sin_port=htons(40123);
+        size=sizeof(local[i]);
+        if (bind(s,(struct sockaddr *)&local[i],size) ||
+            getsockname(s,(struct sockaddr *)&local[i],&size) ||
+            (i ? ntohs(local[i].sin_port)<49152 : ntohs(local[i].sin_port)!=40123)) ExitProcess(114);
+        if (!setsockopt(s,SOL_SOCKET,SO_RANDOMIZE_PORT,(char *)&value,sizeof(value)) ||
+            WSAGetLastError()!=WSAEINVAL) ExitProcess(115);
+    }
+    if (local[1].sin_port==local[2].sin_port) ExitProcess(116);
+    for (int i=0;i<3;i++) if (closesocket(sockets[i])) ExitProcess(117);
+}
+
 static void check_tcp(struct sockaddr_in *dest)
 {
     SOCKET s=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
@@ -294,6 +324,7 @@ void start(void)
 #ifdef _WIN64
     check_events((struct sockaddr_in *)info->ai_addr);
 #endif
+    check_ephemeral_ports();
     check_tcp((struct sockaddr_in *)info->ai_addr);
     check_udp((struct sockaddr_in6 *)info->ai_next->ai_addr);
     freeaddrinfo(info);

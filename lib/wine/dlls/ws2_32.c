@@ -21,6 +21,10 @@
 #include <string.h>
 #include "../../process/process-services.h"
 
+#ifndef SO_RANDOMIZE_PORT
+#define SO_RANDOMIZE_PORT 0x3005
+#endif
+
 unsigned GuiRequest(HWND,unsigned,unsigned,void *);
 static BOOL network_enabled;
 
@@ -202,7 +206,7 @@ struct endpoint {
     BOOL host, error_read;
     int receive_timeout, send_timeout, receive_buffer, send_buffer;
     BOOL nonblocking, listening, shutdown_read, shutdown_write, reset;
-    BOOL reuse, exclusive, broadcast, nodelay, keepalive, dont_route, inline_data;
+    BOOL reuse, exclusive, broadcast, nodelay, keepalive, dont_route, inline_data, randomize_port;
 #ifdef _WIN64
     ULONG keepalive_ms, interval_ms;
     BOOL ipv6_only, overlapped;
@@ -457,9 +461,16 @@ static int bind_address(struct endpoint *s,const struct sockaddr_in *address)
         const struct in6_addr *a=&((const struct sockaddr_in6 *)address)->sin6_addr;
         if (!IN6_IS_ADDR_UNSPECIFIED(a)) return WSAEADDRNOTAVAIL;
     } else if (ip!=INADDR_ANY && !loopback(ip)) return WSAEADDRNOTAVAIL;
+    /* Only choose a guest port. The transport owns its host-side socket.
+     * An odd stride visits each of the 2^14 candidates once on collision. */
+    unsigned random=0;
+    if (!address->sin_port && s->randomize_port &&
+        !GuiRequest(NULL,GUI_GUEST_RANDOM,sizeof(random),&random)) return WSAENOBUFS;
     for (unsigned round=0;round<16384;round++) {
         USHORT port=address->sin_port;
-        if (!port) {
+        if (!port && s->randomize_port)
+            port=htons(49152+((random+round*((random>>16)|1))&16383));
+        else if (!port) {
             port=htons(next_port++);
             if (next_port>65535) next_port=49152;
         }
@@ -779,6 +790,7 @@ static int *integer_option(struct endpoint *s,int level,int option)
     case SO_RCVTIMEO: return &s->receive_timeout;
     case SO_REUSEADDR: return &s->reuse;
     case SO_EXCLUSIVEADDRUSE: return &s->exclusive;
+    case SO_RANDOMIZE_PORT: return &s->randomize_port;
     case SO_BROADCAST: return &s->broadcast;
     case SO_KEEPALIVE: return &s->keepalive;
     case SO_DONTROUTE: return &s->dont_route;
@@ -805,6 +817,7 @@ int WINAPI setsockopt(SOCKET socket,int level,int option,const char *value,int l
     if (level==SOL_SOCKET && option==SO_DEBUG) return finish(0);
     int *target=integer_option(s,level,option);
     if (!target) return finish(WSAENOPROTOOPT);
+    if (target==&s->randomize_port && s->local.sin_port) return finish(WSAEINVAL);
     if (target==&s->reuse || target==&s->exclusive) {
         if (s->local.sin_port || (v && (target==&s->reuse ? s->exclusive : s->reuse)))
             return finish(WSAEINVAL);
