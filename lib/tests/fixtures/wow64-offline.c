@@ -19,6 +19,8 @@ void start(void)
     ULONG size=42;
     if (GetAdaptersInfo(NULL,NULL)!=ERROR_INVALID_PARAMETER ||
         GetAdaptersInfo(NULL,&size)!=ERROR_NO_DATA || size!=42) ExitProcess(1);
+    if (GetInterfaceInfo(NULL,NULL)!=ERROR_INVALID_PARAMETER ||
+        GetInterfaceInfo(NULL,&size)!=ERROR_NO_DATA || size!=42) ExitProcess(32);
     if (GetAdaptersAddresses(AF_UNSPEC,0,NULL,NULL,NULL)!=ERROR_INVALID_PARAMETER ||
         GetAdaptersAddresses(AF_UNSPEC,0,NULL,NULL,&size)!=ERROR_NO_DATA ||
         GetAdaptersAddresses(AF_INET,0,NULL,NULL,&size)!=ERROR_NO_DATA || size!=42) ExitProcess(31);

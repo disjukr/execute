@@ -93,8 +93,31 @@ static void check_resolver_cleanup(void)
 }
 #endif
 
-#ifndef _WIN64
 #include <iphlpapi.h>
+
+static void check_interfaces(void)
+{
+    ULONG size=0,needed=FIELD_OFFSET(IP_INTERFACE_INFO,Adapter)+2*sizeof(IP_ADAPTER_INDEX_MAP);
+    if (GetInterfaceInfo(NULL,NULL)!=ERROR_INVALID_PARAMETER ||
+        GetInterfaceInfo(NULL,&size)!=ERROR_INSUFFICIENT_BUFFER || size!=needed) ExitProcess(191);
+    IP_INTERFACE_INFO *info=HeapAlloc(GetProcessHeap(),0,needed+1);
+    if (!info) ExitProcess(192);
+    info->NumAdapters=-1;
+    ((BYTE *)info)[needed]=0xa5;
+    --size;
+    if (GetInterfaceInfo(info,&size)!=ERROR_INSUFFICIENT_BUFFER || size!=needed ||
+        info->NumAdapters!=-1 || GetInterfaceInfo(info,&size) || info->NumAdapters!=2 ||
+        ((BYTE *)info)[needed]!=0xa5) ExitProcess(193);
+    const WCHAR *names[]={L"\\DEVICE\\TCPIP_eth0",L"\\DEVICE\\TCPIP_wifi"};
+    for (unsigned i=0;i<2;i++) {
+        if (info->Adapter[i].Index!=(i ? 9 : 7)) ExitProcess(194);
+        for (unsigned j=0;;j++) {
+            if (info->Adapter[i].Name[j]!=names[i][j]) ExitProcess(195);
+            if (!names[i][j]) break;
+        }
+    }
+    HeapFree(GetProcessHeap(),0,info);
+}
 
 static BOOL is_address(SOCKET_ADDRESS addr,const char *expected)
 {
@@ -174,7 +197,6 @@ static void check_adapters(void)
         inet_addr(wifi->IpAddressList.IpAddress.String)) ExitProcess(48);
     HeapFree(GetProcessHeap(),0,list);
 }
-#endif
 
 #ifdef _WIN64
 static void check_events(struct sockaddr_in *dest)
@@ -311,10 +333,10 @@ void start(void)
     if (WSAStartup(MAKEWORD(2,2),&data)) ExitProcess(1);
 #ifdef _WIN64
     check_wide_resolver();
-#else
+#endif
+    check_interfaces();
     check_adapters();
     check_addresses();
-#endif
     if (getaddrinfo("echo.test","http",&hints,&info) || !info || !info->ai_canonname ||
         info->ai_family!=AF_INET || !info->ai_next || info->ai_next->ai_family!=AF_INET6 ||
         info->ai_next->ai_next) ExitProcess(2);

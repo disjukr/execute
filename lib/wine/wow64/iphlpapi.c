@@ -109,7 +109,7 @@ struct adapter_list
     const struct adapter *entries[256];
 };
 
-/* Both queries share the transport. Validate each variable-length record
+/* The adapter queries share the transport. Validate each variable-length record
  * once, before computing sizes or touching the caller's buffer. */
 static DWORD read_adapters(struct adapter_list *list, unsigned action)
 {
@@ -196,6 +196,44 @@ DWORD WINAPI GetAdaptersInfo(IP_ADAPTER_INFO *info, ULONG *size)
     status = read_adapters(&list, NET_ADAPTERS);
     if (!status) status = fill_adapters(info, size, &list);
     HeapFree(GetProcessHeap(), 0, list.data);
+    return status;
+}
+
+/* Wine's GetInterfaceInfo uses the IPv4 list without software loopback.
+ * Keep the provider's guest name after the TCP/IP device prefix. */
+DWORD WINAPI GetInterfaceInfo(IP_INTERFACE_INFO *info, ULONG *size)
+{
+    static const WCHAR prefix[] = L"\\DEVICE\\TCPIP_";
+    struct adapter_list list;
+    if (!size) return ERROR_INVALID_PARAMETER;
+    DWORD status = read_adapters(&list, NET_ADAPTERS);
+    if (!status)
+    {
+        DWORD needed = FIELD_OFFSET(IP_INTERFACE_INFO, Adapter) + list.count * sizeof(*info->Adapter);
+        if (!info || *size < needed)
+        {
+            *size = needed;
+            status = ERROR_INSUFFICIENT_BUFFER;
+        }
+        else
+        {
+            memset(info, 0, needed);
+            info->NumAdapters = list.count;
+            for (DWORD i = 0; i < list.count; i++)
+            {
+                const struct adapter *entry = list.entries[i];
+                IP_ADAPTER_INDEX_MAP *row = &info->Adapter[i];
+                row->Index = entry->index;
+                memcpy(row->Name, prefix, sizeof(prefix) - sizeof(WCHAR));
+                DWORD offset = _countof(prefix) - 1;
+                for (DWORD j = 0; offset + 1 < _countof(row->Name) && entry->name[j]; j++)
+                    row->Name[offset++] = entry->name[j];
+                if (row->Name[offset - 1] >= 0xd800 && row->Name[offset - 1] <= 0xdbff)
+                    row->Name[offset - 1] = 0;
+            }
+        }
+    }
+    if (list.data) HeapFree(GetProcessHeap(), 0, list.data);
     return status;
 }
 

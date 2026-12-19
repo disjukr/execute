@@ -1,10 +1,11 @@
 LIBRARY iphlpapi.dll
 EXPORTS
-GetAdaptersAddresses
-GetAdaptersInfo
-GetNetworkParams
-GetIfTable2
-FreeMibTable
-if_indextoname
-NotifyAddrChange
-CancelIPChangeNotify
+CancelIPChangeNotify @1
+FreeMibTable @2
+GetAdaptersAddresses @3
+GetAdaptersInfo @4
+GetIfTable2 @5
+GetNetworkParams @6
+NotifyAddrChange @7
+if_indextoname @8
+GetInterfaceInfo @9
