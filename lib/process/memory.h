@@ -32,6 +32,8 @@ void guest_read(void *out, uintptr_t va, size_t size);
 void guest_write(uintptr_t va, const void *in, size_t size);
 enum { READ = 1, WRITE = 2, EXEC = 4 };
 enum { VM_ALLOC, VM_FREE, VM_PROTECT, VM_GUEST_ALLOC };
+extern unsigned guest_dynamic_code_policy;
+unsigned guest_system_images_only(void);
 uintptr_t reserve_startup(uintptr_t va, size_t bytes);
 void map_page(uintptr_t va, unsigned rights);
 void wine_vm_init(uintptr_t start);
@@ -46,6 +48,10 @@ uint32_t guest_flush_view(uintptr_t process,uintptr_t address,uintptr_t length,u
 unsigned wine_vm_offer(uintptr_t address, size_t size, unsigned priority);
 uint32_t query_virtual_memory_basic(uintptr_t address,uintptr_t output,size_t bytes);
 uint32_t query_guest_working_set(uintptr_t output,size_t bytes);
+uint32_t child_virtual_memory_info(uintptr_t address,void *info);
+uint32_t child_memory_call(unsigned operation,uintptr_t process,uintptr_t *addr,size_t *size,
+                           uintptr_t zero_bits,unsigned flags,unsigned protection,unsigned *old);
+uint32_t child_memory_transfer(uint64_t process,unsigned operation,uintptr_t args);
 uintptr_t vm_root(void);
 void invalidate_pages(uint64_t start, uint64_t end);
 __attribute__((import_module("browser"), import_name("fault"), noreturn))
@@ -67,26 +73,43 @@ int guest_can_access(uintptr_t va, size_t size, unsigned rights);
 #define GUEST_TOKEN_TAG UINT64_C(0x20000000)
 #define GUEST_TOKEN_MASK UINT64_C(0x1fffffff)
 #define GUEST_IDENTIFICATION_LEVEL 2
+struct guest_token_state **thread_token_address(void);
+unsigned guest_impersonation_level(void);
 uint32_t open_guest_query_token(uint64_t process, unsigned access, uintptr_t output);
 uint32_t open_guest_thread_token(uint64_t thread, unsigned access, uintptr_t output, unsigned level);
+uint32_t open_initial_thread_token(unsigned access,uintptr_t output,unsigned level,const void *data);
 uint32_t check_guest_sandboxed_token(uint64_t handle, uintptr_t output);
 uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, unsigned capacity, uintptr_t returned);
 uint32_t close_guest_query_token(uint64_t handle);
+uint32_t duplicate_guest_token_handle(uint64_t handle,uintptr_t output,unsigned access,
+                                     unsigned attributes,unsigned options);
 uint32_t validate_guest_process_token(uint64_t handle);
 uint32_t duplicate_guest_token(uint64_t handle, unsigned access, uintptr_t attributes,
                                unsigned type, uintptr_t output);
+uint32_t filter_guest_token(uint64_t handle,unsigned flags,uintptr_t disabled,uintptr_t deleted,
+                            uintptr_t restricted,uintptr_t output);
+uint32_t set_guest_token(uint64_t handle,unsigned kind,uintptr_t input,unsigned length);
+uint32_t guest_token_label(uint64_t handle,unsigned write,uintptr_t values);
+uint32_t adjust_guest_privileges(uint64_t handle,unsigned disable,uintptr_t input,unsigned size,
+                                 uintptr_t previous,uintptr_t returned);
 uint32_t assign_guest_thread_token(uint64_t handle, unsigned *level);
+uint32_t guest_impersonation_data(uint64_t handle,unsigned *level,const void **data);
+uintptr_t allocate_thread_token(unsigned level,unsigned *active_level);
 uint32_t check_guest_token_privileges(uint64_t handle, uintptr_t privileges, uintptr_t result);
 /* File handles occupy the same high range with low bits 01. */
 #define GUEST_SECTION_TAG UINT64_C(0x40000002)
 #define GUEST_SECTION_MASK UINT64_C(0x1ffffffc)
+uint32_t query_guest_section(uint64_t handle, unsigned klass, uintptr_t output, size_t size, uintptr_t returned);
 uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes,
                               uintptr_t maximum, uint32_t protect, uint32_t flags, uint64_t file);
 uint32_t open_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes);
-uint32_t duplicate_guest_section(uint64_t handle, uintptr_t output);
-uint32_t import_guest_section(unsigned process,unsigned handle,uintptr_t output);
+uint32_t duplicate_guest_section(uint64_t handle, uintptr_t output, unsigned access, unsigned attrs, unsigned options);
+uint32_t guest_section_flags(uint64_t handle,unsigned argument,uintptr_t reply);
+uint32_t guest_section_object(uint64_t handle,unsigned klass,unsigned *values);
+uint32_t guest_section_name(uint64_t handle,uint16_t *name,unsigned *chars);
+unsigned broker_section_closures(unsigned *handles);
 uint32_t broker_section(unsigned process,unsigned handle,void *frames,unsigned size,unsigned *info);
-uint32_t validate_guest_event_descriptor(uintptr_t address);
+uint32_t validate_guest_object_descriptor(uintptr_t address, int named);
 uint32_t validate_guest_section_directory(uint64_t root, unsigned creating);
 uint32_t map_guest_section(uint64_t section, uint64_t process, uintptr_t address, uint64_t zero_bits,
                            uint64_t commit, uintptr_t offset, uintptr_t size, uint32_t inherit,

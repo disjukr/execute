@@ -251,3 +251,4 @@ RTL_GATE_RETURN(uint32_t, RtlExpandEnvironmentStrings, (uintptr_t, uintptr_t, ui
 RTL_GATE_RETURN(uint32_t, RtlSetEnvironmentVariable, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
 RTL_GATE_RETURN(uint32_t, RtlQueryEnvironmentVariable_U, (uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8]))
 RTL_GATE_RETURN(uint32_t, RtlExpandEnvironmentStrings_U, (uintptr_t, uintptr_t, uintptr_t, uintptr_t), (regs.gpr[1], regs.gpr[2], regs.gpr[8], regs.gpr[9]))
+RTL_GATE_VOID(RtlFreeActivationContextStack, (uintptr_t), (regs.gpr[1]))

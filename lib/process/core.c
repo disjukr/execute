@@ -53,6 +53,7 @@ struct guest_thread {
     uint32_t pid, tid, return_value;
     uint32_t software_dispatching;
     unsigned impersonation_level;
+    struct guest_token_state *thread_token;
     struct guest_thread *next;
     uint64_t affinity;
     unsigned ideal_processor;
@@ -138,6 +139,7 @@ extern unsigned process_request(unsigned op, unsigned handle, unsigned timeout, 
                                 const void *command, unsigned *values);
 #include "warp-kmt.h"
 #include "composition-input.h"
+#include "child-memory.h"
 
 EXPORT("bindNativeDxgkEnumAdaptersPC") void bind_native_dxgk_enum_adapters_pc(uint64_t pc)
 {
@@ -238,7 +240,7 @@ static int read_native_unicode(uint64_t address, struct native_unicode_arg *out)
     return !out->length || guest_can_access(out->address,out->length,READ);
 }
 __attribute__((import_module("browser"),import_name("openNativeRegistryKey")))
-extern unsigned open_native_registry_key(unsigned root,uint64_t path,unsigned chars,unsigned access,unsigned *handle);
+extern unsigned open_native_registry_key(unsigned root,uint64_t path,unsigned chars,unsigned access,unsigned *result,int create);
 __attribute__((import_module("browser"),import_name("readNativeRegistryValue")))
 extern unsigned read_native_registry_value(unsigned handle,uint64_t name,unsigned chars,
         unsigned info_class,uint64_t buffer,unsigned capacity,unsigned *required);
@@ -248,10 +250,12 @@ __attribute__((import_module("browser"),import_name("writeNativeRegistryValue"))
 extern unsigned write_native_registry_value(unsigned handle,uint64_t name,unsigned chars,
         unsigned type,uint64_t buffer,unsigned size);
 
-static uint32_t open_registry_key(uint64_t output, unsigned access, uint64_t attributes) {
+static uint32_t open_registry_key(uint64_t output, unsigned access, uint64_t attributes,
+                                  int create, uint64_t disposition) {
     struct { uint32_t length, pad; uint64_t root, object; uint32_t attributes, pad2; uint64_t security, quality; } attr;
     struct native_unicode_arg key;
-    if (!guest_can_access(output,8,WRITE) || !guest_can_access(attributes,sizeof(attr),READ)) {
+    if (!guest_can_access(output,8,WRITE) || !guest_can_access(attributes,sizeof(attr),READ) ||
+        (disposition && !guest_can_access(disposition,4,WRITE))) {
         return 0xc0000005;
     }
     guest_read(&attr,attributes,sizeof(attr));
@@ -260,14 +264,16 @@ static uint32_t open_registry_key(uint64_t output, unsigned access, uint64_t att
     }
     if (attr.root && !is_registry_handle(attr.root)) { return 0xc0000008; }
     if (!read_native_unicode(attr.object,&key)) { return 0xc0000005; }
-    unsigned handle=0;
+    unsigned result[2]={0};
     uint32_t status=open_native_registry_key(attr.root & GUEST_REGISTRY_ID_MASK,
-        key.address,key.length/2,access,&handle);
+        key.address,key.length/2,access,result,create);
     if (!status) {
+        unsigned handle=result[0];
         if (!handle || handle>GUEST_REGISTRY_ID_MASK) status=0xc0000008;
         else {
             uint64_t tagged = GUEST_REGISTRY_HANDLE | handle;
             guest_write(output,&tagged,sizeof(tagged));
+            if (disposition) guest_write(disposition,&result[1],sizeof(result[1]));
         }
     }
     return status;
@@ -287,8 +293,8 @@ static uint32_t query_registry_value(uint64_t handle, uint64_t name, unsigned ki
     return status;
 }
 
-static void set_registry_value(void) {
-    uint64_t handle=regs.gpr[10], buffer=stack_argument(40);
+static void set_registry_value(uint64_t handle) {
+    uint64_t buffer=stack_argument(40);
     unsigned size=stack_argument(48);
     struct native_unicode_arg name;
     if (!is_registry_handle(handle)) { regs.gpr[0]=0xc0000008; return; }
@@ -453,6 +459,12 @@ WINE_IMPORT("process_heap_handle") uintptr_t process_heap_handle(void);
 #define CMD_OFFSET (PATH_OFFSET + PAGE)
 #define CWD_OFFSET (CMD_OFFSET + PAGE)
 unsigned worker_tid(void) { return active->tid; }
+struct guest_token_state **thread_token_address(void) { return &active->thread_token; }
+unsigned guest_impersonation_level(void) { return active->impersonation_level; }
+EXPORT("initialThreadToken") uintptr_t initial_thread_token(unsigned level)
+{
+    return allocate_thread_token(level,&active->impersonation_level);
+}
 EXPORT("NtCurrentTeb") uintptr_t guest_teb(void) { return active->teb; }
 EXPORT("imageNameVA") uintptr_t image_name_va(void) { return EXECUTE_STARTUP_BASE+PATH_OFFSET; }
 EXPORT("imageName") void *image_name(void) { return ram+PATH_OFFSET; }
@@ -544,16 +556,41 @@ EXPORT("process_call") unsigned process_call(unsigned op, unsigned handle, unsig
 __attribute__((import_module("browser"),import_name("fileInformation")))
 unsigned browser_file_information(unsigned handle, unsigned operation, uint64_t *value);
 
+static unsigned query_file_name(unsigned handle,uintptr_t iosb,uintptr_t buffer,unsigned size)
+{
+    uint64_t scratch[8193];
+    if (size<8) return 0xc0000004;
+    if (!guest_can_access(iosb,16,WRITE)) return 0xc0000005;
+    unsigned status=browser_file_information(handle,7,scratch);
+    uint64_t result[2]={status,0};
+    if (!status) {
+        unsigned bytes=4+(unsigned)scratch[0];
+        if (bytes>sizeof(scratch)) return 0xc000000d;
+        if (bytes>size) {
+            bytes=size;
+            result[0]=status=0x80000005; /* STATUS_BUFFER_OVERFLOW */
+        }
+        if (!guest_can_access(buffer,bytes,WRITE)) return 0xc0000005;
+        guest_write(buffer,scratch,bytes);
+        result[1]=bytes;
+    }
+    guest_write(iosb,result,sizeof(result));
+    return status;
+}
+
 static unsigned file_information(int setting, uint64_t handle, uintptr_t iosb,
                                  uintptr_t buffer, unsigned size, unsigned info_class)
 {
     unsigned operation;
+    if (!setting && info_class==9) /* FileNameInformation */
+        return handle>UINT32_MAX ? 0xc0000008 : query_file_name(handle,iosb,buffer,size);
     if (info_class == 14) operation = setting ? 2 : 0; /* FilePositionInformation */
     else if (setting && info_class == 20) operation = 1; /* FileEndOfFileInformation */
     else if (!setting && info_class == 4) operation = 6; /* FileBasicInformation */
     else if (!setting && info_class == 5) operation = 4; /* FileStandardInformation */
+    else if (!setting && info_class == 24) operation = 9; /* FilePipeLocalInformation */
     else return 0xc0000003;
-    unsigned bytes = operation == 6 ? 40 : operation == 4 ? 24 : 8;
+    unsigned bytes = operation == 6 || operation == 9 ? 40 : operation == 4 ? 24 : 8;
     if (handle > UINT32_MAX) return 0xc0000008;
     if (size < bytes) return 0xc0000004;
     if (!guest_can_access(iosb,16,WRITE) || !guest_can_access(buffer,bytes,setting ? READ : WRITE))
@@ -579,18 +616,34 @@ static unsigned file_information(int setting, uint64_t handle, uintptr_t iosb,
 __attribute__((import_module("browser"),import_name("nativeSyncObject")))
 extern unsigned request_native_sync(unsigned kind,unsigned root,unsigned access,unsigned flags,unsigned initial,unsigned max,
                                       uintptr_t name,unsigned chars,unsigned *values);
+__attribute__((import_module("browser"),import_name("nativeJob")))
+extern unsigned request_job(unsigned op,unsigned handle,unsigned argument,uintptr_t data,unsigned bytes,uintptr_t used);
 
 /* Wine ntdll/unix/file.c ObjectNameInformation, with the guest's single
  * BaseNamedObjects directory and a 64-bit UNICODE_STRING in guest memory. */
-static unsigned query_sync_name(unsigned handle,uintptr_t out,unsigned length,uintptr_t used)
+#define PIPE_HANDLE(h) (((uint64_t)(h)&~UINT64_C(0x0ffffffc))==0x50000003u)
+#define DISK_HANDLE(h) (((uint64_t)(h)&~UINT64_C(0x0ffffffc))==0x40000001u)
+
+static unsigned query_object_name(unsigned handle,uintptr_t out,unsigned length,uintptr_t used)
 {
     static const uint16_t prefix[]=u"\\BaseNamedObjects\\";
-    const unsigned start=sizeof(prefix)/2-1;
-    uint16_t name[32767];
-    unsigned values[4]={0};
-    unsigned status=request_native_sync(6,handle,0,0,0,0,(uintptr_t)name,0,values);
-    if (status) return status;
-    unsigned chars=values[0];
+    struct { unsigned bytes; uint16_t name[32768]; } __attribute__((aligned(8))) path;
+    unsigned chars,start=0;
+    if (DISK_HANDLE(handle) || PIPE_HANDLE(handle)) {
+        unsigned status=browser_file_information(handle,8,(uint64_t *)&path);
+        if (status) return status;
+        chars=path.bytes/2;
+    } else if ((handle&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG) {
+        unsigned status=guest_section_name(handle,path.name,&chars);
+        if (status) return status;
+        start=sizeof(prefix)/2-1;
+    } else {
+        unsigned values[4]={0};
+        unsigned status=request_native_sync(6,handle,0,0,0,0,(uintptr_t)path.name,0,values);
+        if (status) return status;
+        chars=values[0];
+        start=sizeof(prefix)/2-1;
+    }
     if (chars>32766-start) return 0xc0000106;
     struct native_unicode_arg info={0};
     if (chars) {
@@ -604,9 +657,9 @@ static unsigned query_sync_name(unsigned handle,uintptr_t out,unsigned length,ui
     if (length<required) return 0xc0000004;
     if (!guest_can_access(out,required,WRITE)) return 0xc0000005;
     if (chars) {
-        guest_write(info.address,prefix,2*start);
-        name[chars]=0;
-        guest_write(info.address+2*start,name,2*(chars+1));
+        if (start) guest_write(info.address,prefix,2*start);
+        path.name[chars]=0;
+        guest_write(info.address+2*start,path.name,2*(chars+1));
     }
     guest_write(out,&info,sizeof(info));
     return 0;
@@ -614,11 +667,18 @@ static unsigned query_sync_name(unsigned handle,uintptr_t out,unsigned length,ui
 
 static unsigned query_guest_object(uint64_t handle,unsigned cls,uintptr_t out,unsigned length,uintptr_t used)
 {
+    if (handle>=UINT64_MAX-1) handle=(unsigned)handle;
     if (handle>UINT32_MAX) return 0xc0000008;
-    if (cls==1) return query_sync_name(handle,out,length,used);
+    if (cls==1) return query_object_name(handle,out,length,used);
     if (cls!=0 && cls!=2) return 0xc0000003;
     unsigned values[4]={0};
-    unsigned status=process_request(RPC_DCOMP_QUERY_SHARED,handle,cls,NULL,NULL,values);
+    int section=(handle&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG;
+    int file=PIPE_HANDLE(handle) || DISK_HANDLE(handle);
+    struct guest_object_type type={0};
+    _Static_assert(sizeof(type)==120,"broker object type layout");
+    unsigned status=section ? guest_section_object(handle,cls,values) :
+                    file ? process_request(RPC_FILE_OBJECT,handle,cls,NULL,NULL,values) :
+                           process_request(RPC_OBJECT_INFO,handle,cls,&type,NULL,values);
     if (status) return status;
 
     struct basic_information { unsigned attributes,access,handles,pointers,reserved[10]; };
@@ -628,27 +688,47 @@ static unsigned query_guest_object(uint64_t handle,unsigned cls,uintptr_t out,un
         unsigned objects,handles,usage[4],max_objects,max_handles,max_usage[4],invalid_attributes;
         unsigned read_access,write_access,execute_access,all_access,valid_access;
         unsigned flags,pool_type,paged_pool,nonpaged_pool;
-        uint16_t name[12];
+        uint16_t name[48];
     };
     _Static_assert(sizeof(struct basic_information)==56,"Windows AMD64 OBJECT_BASIC_INFORMATION");
     _Static_assert(offsetof(struct type_information,name)==104,"Windows AMD64 OBJECT_TYPE_INFORMATION");
-    unsigned required=cls==0 ? sizeof(struct basic_information) : sizeof(struct type_information);
+    if (type.bytes>=sizeof(type.name) || (type.bytes&1)) return 0xc000000d;
+    unsigned required=cls==0 ? sizeof(struct basic_information) :
+        offsetof(struct type_information,name)+(section ? sizeof(u"Section") : file ? sizeof(u"File") : type.bytes+2);
     if (used && !guest_can_access(used,4,WRITE)) return 0xc0000005;
     if (length>=required && !guest_can_access(out,required,WRITE)) return 0xc0000005;
     if (used) guest_write(used,&required,4);
     if (length<required) return 0xc0000004;
     if (cls==0) {
-        struct basic_information info={.access=values[0],.handles=values[1],.pointers=values[2]};
+        struct basic_information info={.attributes=values[3],
+            .access=values[0],.handles=values[1],.pointers=values[2]};
         guest_write(out,&info,sizeof(info));
     } else {
         struct type_information info={
-            .length=22,.max_length=24,.buffer=out+offsetof(struct type_information,name),
+            .length=type.bytes,.max_length=type.bytes+2,.buffer=out+offsetof(struct type_information,name),
             .objects=values[0],.handles=values[1],.max_objects=values[2],.max_handles=values[3],
-            .read_access=0x20001,.write_access=0x20002,.execute_access=0x20000,
-            .all_access=0xf0003,.valid_access=0xf0003,
-            .name={'C','o','m','p','o','s','i','t','i','o','n',0}
+            .read_access=type.read,.write_access=type.write,.execute_access=type.execute,
+            .all_access=type.all,.valid_access=type.valid
         };
-        guest_write(out,&info,sizeof(info));
+        if (section) {
+            info.length=14;
+            info.max_length=16;
+            info.read_access=0x20005;
+            info.write_access=0x20002;
+            info.execute_access=0x20008;
+            info.all_access=0xf001f;
+            info.valid_access=0x1f001f;
+            __builtin_memcpy(info.name,u"Section",sizeof(u"Section"));
+        } else if (file) {
+            info.length=8;
+            info.max_length=10;
+            info.read_access=0x120089;
+            info.write_access=0x120116;
+            info.execute_access=0x1200a0;
+            info.all_access=info.valid_access=0x1f01ff;
+            __builtin_memcpy(info.name,u"File",sizeof(u"File"));
+        } else __builtin_memcpy(info.name,type.name,type.bytes);
+        guest_write(out,&info,required);
     }
     return 0;
 }
@@ -659,7 +739,10 @@ uint32_t broker_section(unsigned process,unsigned handle,void *frames,unsigned s
     return process_request(process?RPC_SECTION_IMPORT:RPC_SECTION_PUBLISH,handle,process,
                            frames,(const void *)(uintptr_t)size,info);
 }
-#define PIPE_HANDLE(h) (((uint64_t)(h)&~UINT64_C(0x0ffffffc))==0x50000003u)
+unsigned broker_section_closures(unsigned *handles)
+{
+    return process_request(RPC_SECTION_REAP,0,0,NULL,NULL,handles);
+}
 __attribute__((import_module("browser"),import_name("namedPipe")))
 int named_pipe(unsigned action,unsigned root,uint64_t name,unsigned chars,unsigned access,
                unsigned flags,unsigned inbound,unsigned outbound,unsigned instances,unsigned timeout);
@@ -683,16 +766,60 @@ static uint32_t pipe_result(int value,uint64_t output) {
     }
 }
 
+static unsigned open_guest_client(unsigned thread,uintptr_t output,unsigned access,uintptr_t attributes,
+                                  uintptr_t client)
+{
+    struct { uint64_t length,root,name,flags,descriptor,qos; } attr;
+    struct { uint64_t process,thread; } id;
+    if (!guest_can_access(output,8,WRITE) || !guest_can_access(attributes,sizeof(attr),READ) ||
+        !guest_can_access(client,sizeof(id),READ)) return 0xc0000005;
+    guest_read(&attr,attributes,sizeof(attr));
+    guest_read(&id,client,sizeof(id));
+    if ((unsigned)attr.length!=sizeof(attr) || attr.name || attr.root) return 0xc0000030;
+    if ((unsigned)attr.flags&~0x42u) return 0xc00000bb;
+    if (id.process>UINT32_MAX || (thread ? (!id.thread || id.thread>UINT32_MAX) : !id.process))
+        return 0xc000000b; /* STATUS_INVALID_CID */
+    unsigned flags=attr.flags&2,result[4]={0};
+    unsigned op=thread ? (flags ? RPC_OPEN_INHERITABLE_THREAD : RPC_OPEN_THREAD) :
+                         (flags ? RPC_OPEN_INHERITABLE_PROCESS : RPC_OPEN_PROCESS);
+    unsigned status=process_request(op,thread ? id.thread : id.process,access,NULL,NULL,result);
+    if (status) return status;
+    if (thread && id.process && result[1]!=id.process) {
+        process_request(RPC_NATIVE_OBJECT_CLOSE,result[0],0,NULL,NULL,result);
+        return 0xc000000b;
+    }
+    uint64_t handle=result[0];
+    guest_write(output,&handle,8);
+    return 0;
+}
+
 static unsigned duplicate_guest_object(uint64_t source_process,uint64_t source,uint64_t target_process,
                                       uintptr_t output,unsigned access,unsigned attributes,unsigned options)
 {
-    if (target_process!=UINT64_MAX) return 0xc0000008;
+    if (options&~3u || attributes&~2u) return 0xc00000bb;
+    if ((source_process!=UINT64_MAX && source_process>UINT32_MAX) ||
+        (target_process!=UINT64_MAX && target_process>UINT32_MAX)) return 0xc0000008;
+    if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
+    if (source_process==UINT64_MAX && target_process==UINT64_MAX &&
+        (source&~GUEST_TOKEN_MASK)==GUEST_TOKEN_TAG)
+        return duplicate_guest_token_handle(source,output,access,attributes,options);
+    if (target_process!=UINT64_MAX || DISK_HANDLE(source) ||
+        (source_process!=UINT64_MAX && (PIPE_HANDLE(source) || (source&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG)) ||
+        (source_process==UINT64_MAX && source<=UINT32_MAX &&
+        !PIPE_HANDLE(source) && (source&~GUEST_SECTION_MASK)!=GUEST_SECTION_TAG && options!=2)) {
+        if (source>UINT32_MAX) return 0xc0000008;
+        unsigned values[4]={source_process,access,attributes,options};
+        unsigned status=process_request(RPC_DUP_HANDLE,source,target_process,NULL,NULL,values);
+        uint64_t duplicated=values[0];
+        if (source_process==UINT64_MAX && (options&1) && (source&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG)
+            close_guest_section(source);
+        if (!status) guest_write(output,&duplicated,8);
+        return status;
+    }
     if (source_process!=UINT64_MAX) {
         if (!source_process || source_process>UINT32_MAX || source>UINT32_MAX) return 0xc0000008;
         if (options!=2 || attributes) return 0xc00000bb;
         if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
-        if ((source&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG)
-            return import_guest_section(source_process,source,output);
         unsigned result[4]={0};
         unsigned status=process_request(RPC_DUP_SOURCE_EVENT,source_process,source,NULL,NULL,result);
         uint64_t object=result[0];
@@ -704,11 +831,10 @@ static unsigned duplicate_guest_object(uint64_t source_process,uint64_t source,u
         if (!guest_can_access(output,8,WRITE)) return 0xc0000005;
         return pipe_result(named_pipe(2,source,0,0,access,options|((attributes&2)<<1),0,0,0,0),output);
     }
-    if ((options&~2u) || (attributes&~2u)) return 0xc00000bb;
     if ((source&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG) {
-        if (options!=2 || attributes) return 0xc00000bb;
-        return duplicate_guest_section(source,output);
+        return duplicate_guest_section(source,output,access,attributes,options);
     }
+    if ((options&~2u) || (attributes&~2u)) return 0xc00000bb;
     const unsigned self=source==UINT64_MAX;
     const unsigned thread=source==UINT64_MAX-1;
     if (!self && !thread && (source>UINT32_MAX || options!=2)) return 0xc00000bb;
@@ -794,7 +920,7 @@ static uint32_t native_create_event(uintptr_t output, uint32_t access, uintptr_t
         if (a.name) return native_sync_object(3,output,access,attributes,type==0,!!initial);
         if (a.root || a.qos || ((uint32_t)a.flags & ~2u)) return 0xc00000bb;
         if (a.security) {
-            uint32_t status=validate_guest_event_descriptor(a.security);
+            uint32_t status=validate_guest_object_descriptor(a.security,0);
             if (status) return status;
         }
         if (a.flags & 2) flags|=4;
@@ -892,10 +1018,10 @@ WINE_IMPORT("RtlLeaveCriticalSection") unsigned leave_cs(uintptr_t);
 WINE_IMPORT("RtlInitializeCriticalSectionEx") unsigned rtl_initialize_critical_section_ex(uintptr_t,unsigned,unsigned);
 static unsigned initialize_guest_critical_section_ex(uint64_t target,unsigned spin,unsigned flags)
 {
-    enum { amd64_cs_size = 40, no_debug_info = 0x01000000 };
+    enum { amd64_cs_size = 40, no_debug_info = 0x01000000, force_debug_info = 0x10000000 };
     /* RTL_CRITICAL_SECTION_ALL_FLAG_BITS reserves only the high byte.
      * As on Windows, low bits must not leave the caller's lock uninitialized. */
-    if (flags & 0xff000000u & ~no_debug_info) return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
+    if (flags & 0xff000000u & ~(no_debug_info|force_debug_info)) return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
     if ((target & 7) || !guest_can_access(target,amd64_cs_size,READ|WRITE))
         return 0xc0000005; /* STATUS_ACCESS_VIOLATION */
     return rtl_initialize_critical_section_ex(target,spin,flags);
@@ -924,6 +1050,7 @@ EXPORT("snapshotCurrentDirectory") const uint16_t *snapshot_current_directory(vo
 }
 
 WINE_IMPORT("CreateThread") uintptr_t create_thread(uint64_t,uint64_t,uint64_t,uint64_t,unsigned,uint64_t);
+WINE_IMPORT("CreateRemoteThreadEx") uintptr_t create_self_thread(uintptr_t,uintptr_t,size_t,uintptr_t,uintptr_t,unsigned,uintptr_t,uintptr_t);
 WINE_IMPORT("GetExitCodeThread") int get_thread_code(uint64_t,uint64_t);
 WINE_IMPORT("init_guest_thread") void init_guest_thread(uintptr_t,uintptr_t,uintptr_t,uintptr_t,unsigned,unsigned);
 __attribute__((import_module("browser"),import_name("registerThread")))
@@ -937,9 +1064,10 @@ static void release_thread_memory(struct guest_thread *t)
 
 }
 EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t stack, uintptr_t start, uintptr_t arg,
-                                                     unsigned flags, uintptr_t id, uintptr_t output, uintptr_t teb_out)
+                                                     unsigned flags, uintptr_t id, uintptr_t output, uintptr_t teb_out,
+                                                     uint64_t affinity)
 {
-    if (!start || stack > VA_LIMIT) return 0xc000000d;
+    if (!start || stack > VA_LIMIT || (affinity & ~process_affinity)) return 0xc000000d;
     /* A zero request uses the same default as the guest main thread.
      * A 64 KiB stack overflows in nested WinUI, DirectWrite and FreeType calls. */
     size_t stack_size = stack ? (stack + PAGE-1) & ~(size_t)(PAGE-1) : EXECUTE_GUEST_STACK_SIZE;
@@ -992,7 +1120,7 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t stack, uintptr_t sta
     guest_write(output,&handle,8);
     guest_write(teb_out,&allocation,sizeof(allocation));
     if (id) guest_write(id,&t->tid,4);
-    t->affinity=process_affinity;
+    t->affinity=affinity ? affinity : process_affinity;
     t->ideal_processor=64;
     begin_mapping();
     t->next=main_thread.next;
@@ -1008,6 +1136,7 @@ EXPORT("freeThread") void free_thread(void) {
     struct guest_thread **thread=&main_thread.next;
     while (*thread && *thread!=t) thread=&(*thread)->next;
     if (*thread) *thread=t->next;
+    if (t->thread_token) assign_guest_thread_token(0,&t->impersonation_level);
     release_thread_memory(t);
     vm_release_frames(t,WORKER_BYTES);
     /* No reader can be scanning the list under the mapping writer lock. */
@@ -1139,7 +1268,7 @@ __attribute__((import_module("browser"),import_name("audioBuffer"))) extern unsi
 WINE_IMPORT("RtlSetLastWin32Error") void set_error(unsigned);
 __attribute__((import_module("browser"),import_name("fileOpen"))) int file_open(uint64_t path,int format,unsigned access,unsigned share,unsigned mode,unsigned *last_error);
 
-enum { THREAD_AFFINITY_CLASS=4, THREAD_IDEAL_CLASS=13, THREAD_GROUP_CLASS=30,
+enum { THREAD_AFFINITY_CLASS=4, THREAD_IDEAL_CLASS=13, THREAD_PRIORITY_BOOST_CLASS=14, THREAD_GROUP_CLASS=30,
        THREAD_NAME_INFORMATION_CLASS=38, THREAD_DYNAMIC_CODE_POLICY_CLASS=42 };
 
 /* Thread scheduling is virtual. Resolve real handles through Wine before
@@ -1182,6 +1311,18 @@ static uint32_t query_thread_information(uint64_t handle, unsigned kind, uint64_
 {
     if (kind==29) /* ThreadWow64Context */
         return wow64_thread_context(handle,buffer,size,returned,0);
+    if (kind==THREAD_PRIORITY_BOOST_CLASS) {
+        unsigned values[4],needed=sizeof(uint32_t);
+        if (size!=needed) return 0xc0000004;
+        if (handle>UINT32_MAX && handle!=UINT64_MAX-1) return 0xc0000008;
+        if (!guest_can_access(buffer,needed,WRITE) ||
+            (returned && !guest_can_access(returned,4,WRITE))) return 0xc0000005;
+        unsigned status=process_request(RPC_GET_THREAD_BOOST,handle,0,NULL,NULL,values);
+        if (status) return status;
+        guest_write(buffer,values,needed);
+        if (returned) guest_write(returned,&needed,4);
+        return 0;
+    }
     if (kind==THREAD_DYNAMIC_CODE_POLICY_CLASS) {
         const uint32_t policy=0,required=sizeof(policy);
         if (size!=required) return 0xc0000004; /* STATUS_INFO_LENGTH_MISMATCH */
@@ -1229,6 +1370,14 @@ static uint32_t set_thread_information(uint64_t handle, unsigned kind, uint64_t 
 {
     if (kind==29) /* ThreadWow64Context */
         return wow64_thread_context(handle,buffer,size,0,1);
+    if (kind==THREAD_PRIORITY_BOOST_CLASS) {
+        unsigned values[4],disabled;
+        if (size!=sizeof(disabled)) return 0xc000000d;
+        if (handle>UINT32_MAX && handle!=UINT64_MAX-1) return 0xc0000008;
+        if (!guest_can_access(buffer,size,READ)) return 0xc0000005;
+        guest_read(&disabled,buffer,size);
+        return process_request(RPC_SET_THREAD_BOOST,handle,!!disabled,NULL,NULL,values);
+    }
     if (kind==THREAD_AFFINITY_CLASS || kind==THREAD_GROUP_CLASS || kind==THREAD_IDEAL_CLASS) {
         struct { uint64_t mask, group_and_reserved; } group={0};
         unsigned ideal=64;
@@ -1270,12 +1419,18 @@ static uint32_t set_thread_information(uint64_t handle, unsigned kind, uint64_t 
         if (name.length && !guest_can_access(name.buffer,name.length,READ)) return 0xc0000005;
         return gui_request(handle,GUI_THREAD_DESCRIPTION,0x80000000u|name.length,name.buffer);
     }
-    if (handle!=UINT64_MAX-1) return 0xc0000008;
+    if (handle!=UINT64_MAX-1 && handle>UINT32_MAX) return 0xc0000008;
     if (kind!=5) return 0xc0000003;
     if (size!=sizeof(handle)) return 0xc0000004;
     if (!guest_can_access(buffer,sizeof(handle),READ)) return 0xc0000005;
-    guest_read(&handle,buffer,sizeof(handle));
-    return assign_guest_thread_token(handle,&active->impersonation_level);
+    uint64_t token;
+    guest_read(&token,buffer,sizeof(token));
+    if (handle==UINT64_MAX-1) return assign_guest_thread_token(token,&active->impersonation_level);
+    unsigned level,result[4]={0};
+    const void *data;
+    unsigned status=guest_impersonation_data(token,&level,&data);
+    if (status) return status;
+    return process_request(RPC_SET_THREAD_TOKEN,handle,level,data,NULL,result);
 }
 
 static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attributes,uint64_t iosb,
@@ -1303,8 +1458,15 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
             (units>=15 && !__builtin_memcmp(prefix,u"\\device\\condrv\\",30)) ||
             (units>=9 && !__builtin_memcmp(prefix,u"\\??\\pipe\\",18)) ||
             (units>=18 && !__builtin_memcmp(prefix,u"\\device\\namedpipe\\",36))) {
-            if (attr.root>UINT32_MAX || (attr.flags&~0x42u) || attr.security || attr.quality)
+            if (attr.root>UINT32_MAX || (attr.flags&~0x42u) || attr.quality)
                 return 0xc00000bb;
+            if (attr.security) {
+                /* The broker's named pipe namespace is private to a single
+                 * guest identity. Require a DACL granting it full access. */
+                if (!create_pipe) return 0xc00000bb;
+                uint32_t status=validate_guest_object_descriptor(attr.security,1);
+                if (status) return status;
+            }
             unsigned flags=(attr.flags>>1)&1,instances=0,timeout=0;
             if (create_pipe) {
                 unsigned type=stack_argument(64),read_mode=stack_argument(72),nonblock=stack_argument(80);
@@ -1378,6 +1540,36 @@ static int guest_file_or_console(uint64_t handle)
 {
     return handle<=UINT32_MAX && ((handle & 0xc0000003u)==0x40000001u ||
                                  (handle & 0xe0000003u)==0x40000003u);
+}
+
+/* Synchronous NtWriteFile at the current file position. */
+static uint32_t native_write_file(uint64_t handle, uint64_t iosb, uint64_t data, unsigned length,
+                                  uint64_t offset)
+{
+    if (!guest_file_or_console(handle)) return 0xc0000008;
+    if (!guest_can_access(iosb,16,WRITE) || (length && !guest_can_access(data,length,READ)))
+        return 0xc0000005;
+    if (offset) {
+        int64_t position;
+        if (!guest_can_access(offset,8,READ)) return 0xc0000005;
+        guest_read(&position,offset,8);
+        if (position!=-2) return 0xc00000bb; /* FILE_USE_FILE_POINTER_POSITION */
+    }
+    uint64_t zero=0;
+    guest_write(iosb+8,&zero,8);
+    uint64_t status;
+    switch (file_write(handle,data,length,iosb+8,0,8)) {
+    case 0: status=0; break;
+    case 5: status=0xc0000022; break;
+    case 6: status=0xc0000008; break;
+    case 8: status=0xc0000017; break;
+    case 87: status=0xc000000d; break;
+    case 109: status=0xc000014b; break;
+    case 112: status=0xc000007f; break;
+    default: status=0xc0000001; break;
+    }
+    guest_write(iosb,&status,8);
+    return status;
 }
 
 static uint32_t native_close_handle(uint64_t handle)
@@ -1781,8 +1973,34 @@ WINE_IMPORT("RtlFlsAlloc") extern unsigned fls_alloc(uintptr_t callback, uintptr
 WINE_IMPORT("RtlFlsFree") extern unsigned fls_free(unsigned index);
 WINE_IMPORT("RtlFlsGetValue") extern unsigned fls_get(unsigned index, uintptr_t out);
 WINE_IMPORT("RtlFlsSetValue") extern unsigned fls_set(unsigned index, uintptr_t value);
+WINE_IMPORT("RtlProcessFlsData") extern void fls_process(uintptr_t data, unsigned flags);
 WINE_IMPORT("mapped_load_counted") extern unsigned ldr_load(uintptr_t name, unsigned chars, uintptr_t output, int search);
 WINE_IMPORT("mapped_query_image") extern unsigned query_mapped_image(uintptr_t address, uintptr_t output);
+static unsigned query_guest_virtual_memory(uint64_t process,uintptr_t address,unsigned kind,
+                                          uintptr_t output,size_t size,uintptr_t returned)
+{
+    if (!process) return 0xc0000008;
+    if (process!=UINT64_MAX) {
+        if (process>UINT32_MAX) return 0xc0000008;
+        unsigned values[4]={0};
+        unsigned status=process_request(RPC_PROCESS_VM_QUERY_ID,process,0,NULL,NULL,values);
+        if (status) return status;
+        if (values[0]!=current_pid()) return 0xc00000bb;
+    }
+    /* AMD64 MemoryBasicInformation, MemoryWorkingSetExInformation and
+     * MemoryImageInformation use different return lengths. */
+    if (kind!=0 && kind!=4 && kind!=6) return 0xc0000003;
+    const uint64_t length=kind==0 ? 48 : kind==6 ? 24 : size;
+    if (size<length) return 0xc0000004;
+    if (returned && !guest_can_access(returned,8,WRITE)) return 0xc0000005;
+    unsigned status;
+    if (!kind) status=query_virtual_memory_basic(address,output,size);
+    else if (kind==4) status=query_guest_working_set(output,size);
+    else if (!guest_can_access(output,length,WRITE)) return 0xc0000005;
+    else status=query_mapped_image(address,output);
+    if (!status && returned) guest_write(returned,&length,sizeof(length));
+    return status;
+}
 WINE_IMPORT("mapped_find_procedure") extern unsigned find_procedure(uintptr_t module, uintptr_t name, unsigned length, unsigned ordinal, uintptr_t address);
 WINE_IMPORT("RtlFindActivationContextSectionString") extern unsigned actctx_find_string(unsigned,uintptr_t,unsigned,uintptr_t,uintptr_t);
 WINE_IMPORT("RtlFindActivationContextSectionGuid") extern unsigned actctx_find_guid(unsigned,uintptr_t,unsigned,uintptr_t,uintptr_t);
@@ -2685,7 +2903,44 @@ static unsigned build_guest_hwnd_list(uint32_t first,unsigned count,uint64_t out
     return status;
 }
 enum { EXECUTE_SOFTWARE_STALE_ENTRY = -4096 };
-static void dispatch_guest_breakpoint(void);
+static void dispatch_guest_exception(unsigned code,uintptr_t ip);
+static unsigned strict_handle_policy;
+unsigned guest_dynamic_code_policy;
+static unsigned guest_signature_policy;
+
+/* The portable runtime trusts its own system providers only. There is no
+ * host certificate store or Authenticode assertion for filesystem images. */
+EXPORT("systemImagesOnly") unsigned guest_system_images_only(void)
+{
+    return __atomic_load_n(&guest_signature_policy,__ATOMIC_ACQUIRE);
+}
+
+static unsigned process_mitigation(unsigned set,unsigned policy,uintptr_t buffer)
+{
+    unsigned *state=policy==2 ? &guest_dynamic_code_policy : /* ProcessDynamicCodePolicy */
+                    policy==3 ? &strict_handle_policy : /* ProcessStrictHandleCheckPolicy */
+                    policy==8 ? &guest_signature_policy : NULL; /* ProcessSignaturePolicy */
+    if (!state) return 50;
+    if (!guest_can_access(buffer,4,set ? READ : WRITE)) return 998;
+    unsigned previous=__atomic_load_n(state,__ATOMIC_ACQUIRE);
+    if (set) {
+        unsigned flags;
+        guest_read(&flags,buffer,4);
+        if (policy==3 && flags && flags!=3) return 87;
+        if (policy!=3 && (flags&~1u)) return 50;
+        do {
+            if (previous && flags!=previous) return 5;
+        } while (!__atomic_compare_exchange_n(state,&previous,flags,0,
+                                               __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE));
+    } else guest_write(buffer,&previous,4);
+    return 0;
+}
+
+static void check_invalid_close(unsigned status)
+{
+    if (status==0xc0000008 && (__atomic_load_n(&strict_handle_policy,__ATOMIC_ACQUIRE)&1))
+        dispatch_guest_exception(status,regs.rip);
+}
 
 /* Wine KERNELBASE_lstrlenA/W catch page faults and report an invalid
  * parameter. Check one guest page at a time, including unaligned UTF-16. */
@@ -2742,9 +2997,9 @@ static unsigned transfer_file(unsigned service, uint64_t handle, uint64_t buffer
                               uint64_t transferred, uint64_t overlapped, unsigned word_size)
 {
     int writing=service==WRITE_FILE;
-    int pipe=(handle&~0x0ffffffcULL)==0x50000003;
-    int file=(handle&~0x0ffffffcULL)==0x40000001;
-    int error=overlapped && !pipe && (writing || !file) ? 87 :
+    int pipe=PIPE_HANDLE(handle);
+    int file=DISK_HANDLE(handle);
+    int error=overlapped && !pipe && !file ? 87 :
         (writing ? file_write : file_read)(handle,buffer,count,transferred,overlapped,word_size);
     if (error) set_error(error);
     return !error;
@@ -2815,7 +3070,7 @@ static int step(int allow_breakpoint_dispatch) {
             !guest_can_access(pc,1,EXEC)) return EXECUTE_SOFTWARE_STALE_ENTRY;
     }
     unsigned event;
-    uint64_t breakpoint_opcode=0;
+    uint64_t breakpoint_opcode=0,slot;
     {
         struct execution_cpu *entry = acquire_cpu();
         struct kw_cpu *cpu = (struct kw_cpu *)entry->storage;
@@ -2847,6 +3102,12 @@ static int step(int allow_breakpoint_dispatch) {
             guest_fault(detail.addr,access);
         }
         if (event == KW_EV_SYSCALL && regs.rip) {
+            const uint64_t number=regs.gpr[0]-EXECUTE_NT_SERVICE_BASE;
+            if (software_raise_ntdll_base && !regs.is_compat && number<IMPORT_COUNT && nt_service[number]) {
+                regs.gpr[1]=regs.gpr[10];
+                slot=2+2*number;
+                goto dispatch_service;
+            }
             for (unsigned op=0;op<COMPOSITION_OPERATION_COUNT;op++) if (regs.rip==composition_pc[op]) {
                 regs.gpr[0]=composition_request(op,regs.gpr[10],regs.gpr[2],regs.gpr[8]);
                 return 0;
@@ -3319,12 +3580,12 @@ static int step(int allow_breakpoint_dispatch) {
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_OPEN_KEY]) {
-                regs.gpr[0]=open_registry_key(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
+                regs.gpr[0]=open_registry_key(regs.gpr[10],regs.gpr[2],regs.gpr[8],0,0);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_OPEN_KEY_EX]) {
                 if ((uint32_t)regs.gpr[9]) regs.gpr[0]=0xc00000bb;
-                else regs.gpr[0]=open_registry_key(regs.gpr[10],regs.gpr[2],regs.gpr[8]);
+                else regs.gpr[0]=open_registry_key(regs.gpr[10],regs.gpr[2],regs.gpr[8],0,0);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_PERF_COUNTER]) {
@@ -3339,25 +3600,8 @@ static int step(int allow_breakpoint_dispatch) {
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_QUERY_VIRTUAL_MEMORY]) {
-                uintptr_t output=regs.gpr[9], result_size=stack_argument(48);
-                uint64_t size=24; /* AMD64 MEMORY_IMAGE_INFORMATION */
-                if (regs.gpr[10]!=UINT64_MAX) regs.gpr[0]=0xc0000008;
-                else if (!(uint32_t)regs.gpr[8]) {
-                    size=48; /* AMD64 MEMORY_BASIC_INFORMATION */
-                    if (result_size && !guest_can_access(result_size,8,WRITE)) regs.gpr[0]=0xc0000005;
-                    else {
-                        regs.gpr[0]=query_virtual_memory_basic(regs.gpr[2],output,stack_argument(40));
-                        if (!regs.gpr[0] && result_size) guest_write(result_size,&size,sizeof(size));
-                    }
-                }
-                else if ((uint32_t)regs.gpr[8]!=6) regs.gpr[0]=0xc0000003;
-                else if (stack_argument(40)<size) regs.gpr[0]=0xc0000004;
-                else if (!guest_can_access(output,size,WRITE) ||
-                         (result_size && !guest_can_access(result_size,8,WRITE))) regs.gpr[0]=0xc0000005;
-                else {
-                    regs.gpr[0]=query_mapped_image(regs.gpr[2],output);
-                    if (!regs.gpr[0] && result_size) guest_write(result_size,&size,sizeof(size));
-                }
+                regs.gpr[0]=query_guest_virtual_memory(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                                       stack_argument(40),stack_argument(48));
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_VIRTUAL_PROTECT]) {
@@ -3379,9 +3623,10 @@ static int step(int allow_breakpoint_dispatch) {
                 regs.gpr[0]=query_guest_system_information(regs.gpr[10],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
                 return 0;
             }
-            if (regs.rip == native_syscall_pc[NATIVE_SET_VALUE_KEY]) { set_registry_value(); return 0; }
+            if (regs.rip == native_syscall_pc[NATIVE_SET_VALUE_KEY]) { set_registry_value(regs.gpr[10]); return 0; }
             if (regs.rip == native_syscall_pc[NATIVE_CLOSE]) {
                 regs.gpr[0]=native_close_handle(regs.gpr[10]);
+                check_invalid_close(regs.gpr[0]);
                 return 0;
             }
             if (regs.rip == native_syscall_pc[NATIVE_CREATE_EVENT]) {
@@ -3468,7 +3713,7 @@ static int step(int allow_breakpoint_dispatch) {
         const uint64_t cleanup=regs.rip-1-active->wow_leaf_gate;
         if (cleanup<=20 && !(cleanup&3)) return wow64_leaf_call((unsigned)cleanup);
     }
-    uint64_t slot = regs.rip - 1 - gates;
+    slot = regs.rip - 1 - gates;
     if (slot == 0) {
         active->return_value = (uint32_t)regs.gpr[0];
         return 2;
@@ -3476,9 +3721,10 @@ static int step(int allow_breakpoint_dispatch) {
     if (slot < 2 || slot % 2 || slot > 2*IMPORT_COUNT) {
         if (breakpoint_opcode!=0xcc || regs.is_compat || !allow_breakpoint_dispatch || active->software_dispatching)
             return -KW_EV_BREAKPOINT;
-        dispatch_guest_breakpoint();
+        dispatch_guest_exception(0x80000003u,regs.rip-1);
         return 0;
     }
+dispatch_service:;
     const char *str = (const char *)(uintptr_t)regs.gpr[1];
     unsigned service = (slot-2)/2;
     if (wow64_leaf[service]) {
@@ -3502,7 +3748,15 @@ static int step(int allow_breakpoint_dispatch) {
     case SURFACE_OPEN32:
     case SURFACE_OPEN: regs.gpr[0]=surface_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40), (slot-2)/2 == SURFACE_OPEN32 ? 4 : 8,stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80)); break;
     case GUI_REQUEST:
-        if ((uint32_t)regs.gpr[2]==EXECUTE_FONT_DESIGN)
+        if ((uint32_t)regs.gpr[2]==GUI_PROCESS_MITIGATION)
+            regs.gpr[0]=process_mitigation(regs.gpr[1],regs.gpr[8],regs.gpr[9]);
+        else if ((uint32_t)regs.gpr[2]==GUI_PROCESS_MEMORY)
+            regs.gpr[0]=child_memory_transfer(regs.gpr[1],regs.gpr[8],regs.gpr[9]);
+        else if ((uint32_t)regs.gpr[2]==GUI_TOKEN_LABEL)
+            regs.gpr[0]=guest_token_label(regs.gpr[1],regs.gpr[8],regs.gpr[9]);
+        else if ((uint32_t)regs.gpr[2]==GUI_THREAD_HANDLE && (regs.gpr[1]&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG)
+            regs.gpr[0]=guest_section_flags(regs.gpr[1],regs.gpr[8],regs.gpr[9]);
+        else if ((uint32_t)regs.gpr[2]==EXECUTE_FONT_DESIGN)
             regs.gpr[0]=regs.gpr[8]==1 ? font_glyphs(regs.gpr[9]) : font_design(regs.gpr[9]);
         else if ((uint32_t)regs.gpr[2]==EXECUTE_BULK_REQUEST)
             regs.gpr[0]=bulk_memory(regs.gpr[8],regs.gpr[9]);
@@ -3560,6 +3814,19 @@ static int step(int allow_breakpoint_dispatch) {
     case CREATE_THREAD:
         regs.gpr[0] = create_thread(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),stack_argument(48));
         break;
+    case CREATE_SELF_THREAD:
+    case CREATE_SELF_THREAD_EX:
+        /* Libraries may use the extended API for their own workers. Only
+         * the current guest's pseudo handle is valid, as for NtCreateThreadEx. */
+        if (regs.gpr[1]!=UINTPTR_MAX) {
+            set_last_error(6);
+            regs.gpr[0]=0;
+            break;
+        }
+        regs.gpr[0]=create_self_thread(UINTPTR_MAX,regs.gpr[2],regs.gpr[8],regs.gpr[9],
+            stack_argument(40),stack_argument(48),service==CREATE_SELF_THREAD_EX ? stack_argument(56) : 0,
+            stack_argument(service==CREATE_SELF_THREAD_EX ? 64 : 56));
+        break;
     case GET_THREAD_CODE: regs.gpr[0] = get_thread_code(regs.gpr[1],regs.gpr[2]); break;
     case EXIT_THREAD: active->return_value = (uint32_t)regs.gpr[1]; return 3;
     case CREATE_PROCESS:
@@ -3585,8 +3852,9 @@ static int step(int allow_breakpoint_dispatch) {
     case GET_EXIT_CODE: regs.gpr[0] = get_process_code(regs.gpr[1],regs.gpr[2]); break;
     case OPEN_FILE_A:
     case OPEN_FILE_W: {
-        unsigned mode=stack_argument(40), last=0;
-        if (stack_argument(48)&0x40000000u) mode|=512; /* FILE_FLAG_OVERLAPPED */
+        unsigned mode=stack_argument(40), flags=stack_argument(48), last=0;
+        if (flags&0x40000000u) mode|=512; /* FILE_FLAG_OVERLAPPED */
+        if (flags&0x02000000u) mode|=1024; /* FILE_FLAG_BACKUP_SEMANTICS */
         int result=regs.gpr[1] ? file_open(regs.gpr[1],(slot-2)/2==OPEN_FILE_W,regs.gpr[2],regs.gpr[8],mode,&last) : -87;
         if (result<0 || (mode&255)==2 || (mode&255)==4) set_error(result<0 ? (unsigned)-result : last);
         regs.gpr[0] = result<0 ? UINT64_MAX : (unsigned)result;
@@ -3610,8 +3878,23 @@ static int step(int allow_breakpoint_dispatch) {
             if (status) set_error(wine_error(status));
             regs.gpr[0]=!status;
         } else regs.gpr[0] = close_handle(regs.gpr[1]);
+        if (!regs.gpr[0] && last_error()==6) check_invalid_close(0xc0000008);
         break;
     case REG_OPEN: regs.gpr[0]=registry_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),0,0); break;
+    case NT_SUSPEND_PROCESS:
+    case NT_RESUME_PROCESS: {
+        unsigned values[4]={0};
+        const unsigned op=service==NT_SUSPEND_PROCESS ? RPC_PROCESS_SUSPEND : RPC_PROCESS_RESUME;
+        regs.gpr[0]=process_request(op,regs.gpr[1],0,NULL,NULL,values);
+        break;
+    }
+    case NT_OPEN_THREAD:
+    case NT_OPEN_PROCESS:
+        regs.gpr[0]=open_guest_client(service==NT_OPEN_THREAD,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        break;
+    case NT_OPEN_PROCESS_TOKEN_EX:
+        regs.gpr[0]=(unsigned)regs.gpr[8] ? 0xc00000bb : open_guest_query_token(regs.gpr[1],regs.gpr[2],regs.gpr[9]);
+        break;
     case NT_OPEN_QUERY_TOKEN:
         regs.gpr[0]=open_guest_query_token(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;
@@ -3639,8 +3922,17 @@ static int step(int allow_breakpoint_dispatch) {
         regs.gpr[0]=registry_query(regs.gpr[1],regs.gpr[8],regs.gpr[2],regs.gpr[9],
                                    stack_argument(40),stack_argument(48));
         break;
-    case NT_OPEN_REG_KEY:
-        regs.gpr[0]=open_registry_key(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+    case NT_OPEN_REG_KEY: case NT_OPEN_REG_KEY_EX:
+        regs.gpr[0]=service==NT_OPEN_REG_KEY_EX && (unsigned)regs.gpr[9] ? 0xc00000bb :
+            open_registry_key(regs.gpr[1],regs.gpr[2],regs.gpr[8],0,0);
+        break;
+    case NT_CREATE_REG_KEY:
+        /* The provider supports nonvolatile keys without a class. */
+        regs.gpr[0]=stack_argument(40) || (unsigned)stack_argument(48) ? 0xc00000bb :
+            open_registry_key(regs.gpr[1],regs.gpr[2],regs.gpr[8],1,stack_argument(56));
+        break;
+    case NT_SET_REG_VALUE:
+        set_registry_value(regs.gpr[1]);
         break;
     case NT_QUERY_REG_VALUE:
         regs.gpr[0]=query_registry_value(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
@@ -3813,6 +4105,10 @@ static int step(int allow_breakpoint_dispatch) {
         regs.gpr[0]=native_create_file(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],0,0,
                                      stack_argument(40),stack_argument(48),stack_argument(56),0,0,1);
         break;
+    case NT_WRITE_FILE:
+        regs.gpr[0]=regs.gpr[2] || regs.gpr[8] || regs.gpr[9] || stack_argument(72) ? 0xc00000bb :
+            native_write_file(regs.gpr[1],stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64));
+        break;
     case NT_CREATE_FILE:
         regs.gpr[0]=native_create_file(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),
                                      stack_argument(48),stack_argument(56),stack_argument(64),
@@ -3950,6 +4246,7 @@ static int step(int allow_breakpoint_dispatch) {
         break;
     case NT_CLOSE:
         regs.gpr[0]=native_close_handle(regs.gpr[1]);
+        check_invalid_close(regs.gpr[0]);
         break;
     case NT_CREATE_IO_COMPLETION:
         regs.gpr[0]=create_native_io_object(0,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
@@ -4005,11 +4302,41 @@ static int step(int allow_breakpoint_dispatch) {
         }
         break;
     }
+    case NT_IMPERSONATE_ANONYMOUS:
+        /* Anonymous impersonation has no queryable token. RevertToSelf
+         * clears the encoded level via ThreadImpersonationToken. */
+        if (regs.gpr[1]!=UINT64_MAX-1) {
+            regs.gpr[0]=regs.gpr[1] && regs.gpr[1]<=UINT32_MAX ? 0xc00000bb : 0xc0000008;
+            break;
+        }
+        regs.gpr[0]=assign_guest_thread_token(0,&active->impersonation_level);
+        if (!regs.gpr[0]) active->impersonation_level=1;
+        break;
+    case NT_OPEN_THREAD_TOKEN_EX:
+        if ((unsigned)regs.gpr[9]) { regs.gpr[0]=0xc00000bb; break; }
+        regs.gpr[9]=stack_argument(40);
+        /* fall through */
     case NT_OPEN_THREAD_TOKEN:
-        regs.gpr[0]=open_guest_thread_token(regs.gpr[1],regs.gpr[2],regs.gpr[9],active->impersonation_level);
+        if (regs.gpr[1]<=UINT32_MAX) {
+            unsigned result[4]={0};
+            unsigned char data[PAGE];
+            unsigned status=process_request(RPC_GET_THREAD_TOKEN,regs.gpr[1],0,data,NULL,result);
+            regs.gpr[0]=status ? status : open_initial_thread_token(regs.gpr[2],regs.gpr[9],result[0],data);
+        } else regs.gpr[0]=open_guest_thread_token(regs.gpr[1],regs.gpr[2],regs.gpr[9],active->impersonation_level);
         break;
     case NT_DUP_TOKEN:
         regs.gpr[0]=duplicate_guest_token(regs.gpr[1],regs.gpr[2],regs.gpr[8],stack_argument(40),stack_argument(48));
+        break;
+    case NT_FILTER_TOKEN:
+        regs.gpr[0]=filter_guest_token(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                       stack_argument(40),stack_argument(48));
+        break;
+    case NT_SET_TOKEN:
+        regs.gpr[0]=set_guest_token(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
+        break;
+    case NT_ADJUST_PRIVILEGES:
+        regs.gpr[0]=adjust_guest_privileges(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                            stack_argument(40),stack_argument(48));
         break;
     case NT_PRIVILEGE_CHECK:
         regs.gpr[0]=check_guest_token_privileges(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
@@ -4073,6 +4400,35 @@ static int step(int allow_breakpoint_dispatch) {
         break;
     case NT_OPEN_DIRECTORY:
         regs.gpr[0]=native_open_base_directory(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
+        break;
+    case NT_CREATE_JOB:
+    case NT_OPEN_JOB:
+        regs.gpr[0]=native_sync_object(service==NT_CREATE_JOB ? 7 : 8,regs.gpr[1],regs.gpr[2],regs.gpr[8],0,0);
+        break;
+    case NT_PROCESS_IN_JOB:
+        regs.gpr[0]=request_job(1,regs.gpr[2],regs.gpr[1],0,0,0);
+        break;
+    case NT_ASSIGN_JOB:
+    case NT_TERMINATE_JOB:
+        regs.gpr[0]=request_job(service==NT_ASSIGN_JOB ? 2 : 3,regs.gpr[1],regs.gpr[2],0,0,0);
+        break;
+    case NT_QUERY_JOB:
+    case NT_SET_JOB: {
+        const int query=service==NT_QUERY_JOB;
+        const unsigned size=regs.gpr[9],probe=size>GUEST_JOB_CAPACITY ? GUEST_JOB_CAPACITY : size;
+        uintptr_t used=query ? stack_argument(40) : 0;
+        if ((used && !guest_can_access(used,4,WRITE)) ||
+            (probe && !guest_can_access(regs.gpr[8],probe,query ? WRITE : READ)))
+            regs.gpr[0]=0xc0000005;
+        else regs.gpr[0]=request_job(query ? 4 : 5,regs.gpr[1],regs.gpr[2],regs.gpr[8],size,used);
+        break;
+    }
+    case NT_QUERY_VIRTUAL_MEMORY:
+        regs.gpr[0]=query_guest_virtual_memory(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
+                                               stack_argument(40),stack_argument(48));
+        break;
+    case NT_QUERY_SECTION:
+        regs.gpr[0]=query_guest_section(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40));
         break;
     case NT_CREATE_SECTION:
         regs.gpr[0]=create_guest_section(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],
@@ -4151,6 +4507,7 @@ static int step(int allow_breakpoint_dispatch) {
             ? fls_get(regs.gpr[1],regs.gpr[2]) : 0xc0000005;
         break;
     case FLS_SET: regs.gpr[0] = fls_set(regs.gpr[1],regs.gpr[2]); break;
+    case FLS_PROCESS: fls_process(regs.gpr[1],regs.gpr[2]); break;
     case LDR_LOAD_DLL: {
         struct native_unicode_arg name;
         uint32_t characteristics=0;
@@ -4340,11 +4697,11 @@ static int call_guest_software_filter(uint64_t filter,uintptr_t packet,
     return returned;
 }
 
-/* The AMD64 INT3 has retired in the interpreter. Wine presents the trap
- * address (one byte before the retired RIP) in both Win32 structures. */
-static void dispatch_guest_breakpoint(void)
+/* For a retired AMD64 INT3 the caller supplies the trap address. For an
+ * invalid handle the exception resumes after the failed operation. */
+static void dispatch_guest_exception(unsigned code,uintptr_t ip)
 {
-    enum { breakpoint=0x80000003u, invalid_disposition=0xc0000026u,
+    enum { invalid_disposition=0xc0000026u,
            context_control_integer_segments=0x100007 };
     struct {
         uint64_t home[6];
@@ -4355,19 +4712,18 @@ static void dispatch_guest_breakpoint(void)
         uint8_t unused[0x4d0-0x100];
     } saved={0};
     _Static_assert(sizeof(saved)==0x4d0 && offsetof(__typeof__(saved),rip)==0xf8,
-                   "AMD64 breakpoint CONTEXT");
+                   "AMD64 exception CONTEXT");
     struct guest_thread *thread=active;
-    const uintptr_t ip=regs.rip-1;
     const uintptr_t sp=regs.gpr[4];
     if (thread->software_dispatching || sp<thread->stack_limit+sizeof(saved)+512)
-        exit_process(breakpoint);
+        exit_process(code);
     const uintptr_t context=(sp-sizeof(saved))&~(uintptr_t)15;
     const uintptr_t record=context-sizeof(struct execute_exception_record64);
     const uintptr_t packet=record-sizeof(struct execute_exception_pointers64);
     const uintptr_t scratch=packet-sizeof(struct execute_static_search_result_v1);
     const uintptr_t callback_sp=(scratch&~(uintptr_t)15)-72;
     const struct execute_exception_record64 exception={
-        .code=breakpoint,.address=ip,.argument_count=1
+        .code=code,.address=ip,.argument_count=code==0x80000003u
     };
     const struct execute_exception_pointers64 pointers={record,context};
     saved.flags=context_control_integer_segments;
@@ -4382,7 +4738,7 @@ static void dispatch_guest_breakpoint(void)
     for (unsigned i=0;i<16;i++) saved.gpr[i]=regs.gpr[i];
     saved.rip=ip;
     const uint64_t filter=__atomic_load_n(&guest_software_top_filter,__ATOMIC_ACQUIRE);
-    if (!filter) exit_process(breakpoint);
+    if (!filter) exit_process(code);
     thread->software_dispatching=1;
     begin_mapping();
     struct execute_static_search_result_v1 search;
@@ -4406,8 +4762,8 @@ static void dispatch_guest_breakpoint(void)
     end_mapping();
     int32_t decision=0;
     if (!dispatch || !call_guest_software_filter(filter,packet,callback_sp,proof_version,&decision))
-        exit_process(breakpoint);
-    if (decision==0 || decision==1) exit_process(breakpoint);
+        exit_process(code);
+    if (decision==0 || decision==1) exit_process(code);
     if (decision!=-1) exit_process(invalid_disposition);
     begin_mapping();
     const int readable=guest_can_access(context,sizeof(saved),READ);

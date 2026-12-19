@@ -150,23 +150,110 @@ BOOL WINAPI execute_LookupAccountNameW(LPCWSTR server,LPCWSTR name,PSID sid,DWOR
 
 #include "wine-advapi-acl.inc"
 
+BOOL WINAPI execute_MakeSelfRelativeSD(PSECURITY_DESCRIPTOR input,PSECURITY_DESCRIPTOR output,DWORD *size)
+{
+    return set_ntstatus(guest_RtlMakeSelfRelativeSD(input,output,size));
+}
+
+struct security_display_request {
+    DWORD access,attrs,length,result;
+    void *data;
+    LPCWSTR name;
+};
+
+/* Private desktops retain the self-relative descriptor supplied by the
+ * creator. The interactive station and desktop use the default guest ACL. */
+static DWORD display_security_info(HANDLE handle,SECURITY_INFORMATION info,SECURITY_DESCRIPTOR_RELATIVE *sd)
+{
+    unsigned result[4];
+    if (!GuiRequest((HWND)handle,GUI_USER_OBJECT,READ_CONTROL,result)) return ERROR_INVALID_HANDLE;
+    if (result[0]) return result[0];
+    if (info&SACL_SECURITY_INFORMATION) return ERROR_ACCESS_DENIED;
+    if (info&~(OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION|
+               LABEL_SECURITY_INFORMATION)) return ERROR_NOT_SUPPORTED;
+    if (result[3]) {
+        struct security_display_request request={.length=DISPLAY_SECURITY_LIMIT,.data=sd};
+        DWORD error=GuiRequest((HWND)handle,GUI_DISPLAY_OBJECT,DISPLAY_QUERY_SECURITY,(unsigned *)&request);
+        if (error) return error;
+        if (request.result) {
+            if (request.result<sizeof(*sd) || !(sd->Control&SE_SELF_RELATIVE) ||
+                !RtlValidSecurityDescriptor(sd)) return ERROR_INVALID_SECURITY_DESCR;
+            if (!(info&OWNER_SECURITY_INFORMATION)) sd->Owner=0;
+            if (!(info&GROUP_SECURITY_INFORMATION)) sd->Group=0;
+            if (!(info&DACL_SECURITY_INFORMATION)) { sd->Dacl=0; sd->Control&=~SE_DACL_PRESENT; }
+            if (!(info&LABEL_SECURITY_INFORMATION)) { sd->Sacl=0; sd->Control&=~SE_SACL_PRESENT; }
+            return ERROR_SUCCESS;
+        }
+    }
+    union guest_user_info owner;
+    ULONG size;
+    NTSTATUS status=guest_effective_user(&owner,sizeof(owner),&size);
+    if (status) return RtlNtStatusToDosError(status);
+    PSID user=owner.user.User.Sid;
+    const DWORD length=RtlLengthSid(user);
+    BYTE *base=(BYTE *)sd;
+    DWORD pos=sizeof(*sd);
+    *sd=(SECURITY_DESCRIPTOR_RELATIVE){SECURITY_DESCRIPTOR_REVISION,0,SE_SELF_RELATIVE};
+    if (info&OWNER_SECURITY_INFORMATION) {
+        sd->Owner=pos;
+        memcpy(base+pos,user,length);
+        pos+=length;
+    }
+    if (info&GROUP_SECURITY_INFORMATION) {
+        struct {SID sid; DWORD users;} group={
+            {SID_REVISION,2,SECURITY_NT_AUTHORITY,{SECURITY_BUILTIN_DOMAIN_RID}},DOMAIN_ALIAS_RID_USERS
+        };
+        sd->Group=pos;
+        memcpy(base+pos,&group,sizeof(group));
+        pos+=sizeof(group);
+    }
+    if (info&DACL_SECURITY_INFORMATION) {
+        DWORD access=READ_CONTROL|(result[1] ? WINSTA_READATTRIBUTES|WINSTA_ENUMDESKTOPS :
+                                             DESKTOP_READOBJECTS|DESKTOP_WRITEOBJECTS);
+        ACL *acl=(ACL *)(base+pos);
+        DWORD bytes=sizeof(ACL)+offsetof(ACCESS_ALLOWED_ACE,SidStart)+length;
+        if (!execute_InitializeAcl(acl,bytes,ACL_REVISION) ||
+            !execute_AddAccessAllowedAce(acl,ACL_REVISION,access,user)) return GetLastError();
+        sd->Control|=SE_DACL_PRESENT;
+        sd->Dacl=pos;
+    }
+    return ERROR_SUCCESS;
+}
+
 /* Return pointers into the same LocalAlloc block, so caller ownership
  * matches GetNamedSecurityInfoW even when only the owner is requested. */
-DWORD WINAPI execute_GetNamedSecurityInfoW(LPCWSTR name,SE_OBJECT_TYPE type,SECURITY_INFORMATION info,
-                                          PSID *owner,PSID *group,PACL *dacl,PACL *sacl,
-                                          PSECURITY_DESCRIPTOR *descriptor)
+static DWORD guest_security_info(LPCWSTR name,HANDLE handle,SE_OBJECT_TYPE type,SECURITY_INFORMATION info,
+                                 PSID *owner,PSID *group,PACL *dacl,PACL *sacl,PSECURITY_DESCRIPTOR *descriptor)
 {
-    if (!name || (!descriptor && ((!owner && !group && !dacl && !sacl) ||
+    if (!descriptor && ((!owner && !group && !dacl && !sacl) ||
         ((info&OWNER_SECURITY_INFORMATION) && !owner) || ((info&GROUP_SECURITY_INFORMATION) && !group) ||
-        ((info&DACL_SECURITY_INFORMATION) && !dacl) || ((info&SACL_SECURITY_INFORMATION) && !sacl))))
+        ((info&DACL_SECURITY_INFORMATION) && !dacl) || ((info&SACL_SECURITY_INFORMATION) && !sacl)))
         return ERROR_INVALID_PARAMETER;
-    if (type!=SE_FILE_OBJECT) return ERROR_NOT_SUPPORTED;
-    /* One guest file lookup. The scoped provider exposes only an owner. */
+    if (type!=SE_FILE_OBJECT && (name || (type!=SE_KERNEL_OBJECT && type!=SE_WINDOW_OBJECT)))
+        return ERROR_NOT_SUPPORTED;
     DWORD size=sizeof(SECURITY_DESCRIPTOR_RELATIVE)+SECURITY_MAX_SID_SIZE;
+    if (type==SE_WINDOW_OBJECT) size=DISPLAY_SECURITY_LIMIT;
     SECURITY_DESCRIPTOR_RELATIVE *sd=LocalAlloc(0,size);
     if (!sd) return ERROR_OUTOFMEMORY;
-    if (!execute_GetFileSecurityW(name,info,sd,size,&size)) {
-        DWORD error=GetLastError();
+    DWORD error=ERROR_SUCCESS;
+    if (name) {
+        if (!execute_GetFileSecurityW(name,info,sd,size,&size)) error=GetLastError();
+    } else if (type==SE_WINDOW_OBJECT) error=display_security_info(handle,info,sd);
+    else if (type==SE_KERNEL_OBJECT && info==LABEL_SECURITY_INFORMATION) {
+        unsigned label[2];
+        NTSTATUS status=GuiRequest((HWND)handle,GUI_TOKEN_LABEL,0,label);
+        if (status) error=RtlNtStatusToDosError(status);
+        else {
+            *sd=(SECURITY_DESCRIPTOR_RELATIVE){SECURITY_DESCRIPTOR_REVISION,0,SE_SELF_RELATIVE|SE_SACL_PRESENT};
+            sd->Sacl=sizeof(*sd);
+            ACL *acl=(ACL *)(sd+1);
+            SID sid={SID_REVISION,1,SECURITY_MANDATORY_LABEL_AUTHORITY,{label[0]}};
+            if (!execute_InitializeAcl(acl,size-sizeof(*sd),ACL_REVISION) ||
+                !execute_AddMandatoryAce(acl,ACL_REVISION,0,label[1],&sid)) error=GetLastError();
+        }
+    }
+    else error=RtlNtStatusToDosError(execute_NtQuerySecurityObject(handle,info,sd,size,&size));
+    if (error) {
         LocalFree(sd);
         return error;
     }
@@ -176,6 +263,78 @@ DWORD WINAPI execute_GetNamedSecurityInfoW(LPCWSTR name,SE_OBJECT_TYPE type,SECU
     if (dacl) *dacl=sd->Dacl ? (ACL *)((BYTE *)sd+sd->Dacl) : NULL;
     if (sacl) *sacl=sd->Sacl ? (ACL *)((BYTE *)sd+sd->Sacl) : NULL;
     return ERROR_SUCCESS;
+}
+
+DWORD WINAPI execute_GetNamedSecurityInfoW(LPCWSTR name,SE_OBJECT_TYPE type,SECURITY_INFORMATION info,
+                                          PSID *owner,PSID *group,PACL *dacl,PACL *sacl,
+                                          PSECURITY_DESCRIPTOR *descriptor)
+{
+    if (!name) return ERROR_INVALID_PARAMETER;
+    return guest_security_info(name,NULL,type,info,owner,group,dacl,sacl,descriptor);
+}
+
+DWORD WINAPI execute_GetSecurityInfo(HANDLE handle,SE_OBJECT_TYPE type,SECURITY_INFORMATION info,
+                                    PSID *owner,PSID *group,PACL *dacl,PACL *sacl,
+                                    PSECURITY_DESCRIPTOR *descriptor)
+{
+    if (!handle) return ERROR_INVALID_HANDLE;
+    return guest_security_info(NULL,handle,type,info,owner,group,dacl,sacl,descriptor);
+}
+
+static DWORD mandatory_label(PACL acl,unsigned label[2])
+{
+    if (!acl || !RtlValidAcl(acl) || acl->AceCount!=1) return ERROR_INVALID_ACL;
+    SYSTEM_MANDATORY_LABEL_ACE *ace=(SYSTEM_MANDATORY_LABEL_ACE *)(acl+1);
+    SID *sid=(SID *)&ace->SidStart;
+    if (ace->Header.AceType!=SYSTEM_MANDATORY_LABEL_ACE_TYPE ||
+        ace->Header.AceSize!=offsetof(SYSTEM_MANDATORY_LABEL_ACE,SidStart)+sizeof(*sid) ||
+        (ace->Mask&~SYSTEM_MANDATORY_LABEL_VALID_MASK) || !RtlValidSid(sid) ||
+        sid->SubAuthorityCount!=1)
+        return ERROR_INVALID_ACL;
+    SID expected={SID_REVISION,1,SECURITY_MANDATORY_LABEL_AUTHORITY,{sid->SubAuthority[0]}};
+    if (!RtlEqualSid(sid,&expected)) return ERROR_INVALID_SID;
+    label[0]=sid->SubAuthority[0];
+    label[1]=ace->Mask;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI execute_SetSecurityInfo(HANDLE handle,SE_OBJECT_TYPE type,SECURITY_INFORMATION info,
+                                    PSID owner,PSID group,PACL dacl,PACL sacl)
+{
+    unsigned label[2];
+    if (!handle) return ERROR_INVALID_HANDLE;
+    if (info&SACL_SECURITY_INFORMATION) return ERROR_ACCESS_DENIED;
+    if (info&LABEL_SECURITY_INFORMATION) {
+        DWORD error=mandatory_label(sacl,label);
+        if (error) return error;
+        if (type==SE_KERNEL_OBJECT && info==LABEL_SECURITY_INFORMATION)
+            return RtlNtStatusToDosError(GuiRequest((HWND)handle,GUI_TOKEN_LABEL,1,label));
+    }
+    if (type!=SE_WINDOW_OBJECT || !info || (info&~(LABEL_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION)))
+        return ERROR_NOT_SUPPORTED;
+    if ((info&DACL_SECURITY_INFORMATION) && dacl && !RtlValidAcl(dacl)) return ERROR_INVALID_ACL;
+    SECURITY_DESCRIPTOR_RELATIVE *old=LocalAlloc(0,DISPLAY_SECURITY_LIMIT);
+    if (!old) return ERROR_OUTOFMEMORY;
+    DWORD error=display_security_info(handle,OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION|
+        DACL_SECURITY_INFORMATION|LABEL_SECURITY_INFORMATION,old);
+    if (!error) {
+        BYTE *base=(BYTE *)old;
+        SECURITY_DESCRIPTOR sd={SECURITY_DESCRIPTOR_REVISION,0,old->Control&~SE_SELF_RELATIVE,
+            old->Owner ? base+old->Owner : NULL,old->Group ? base+old->Group : NULL,
+            old->Sacl ? (ACL *)(base+old->Sacl) : NULL,old->Dacl ? (ACL *)(base+old->Dacl) : NULL};
+        if (info&DACL_SECURITY_INFORMATION) { sd.Dacl=dacl; sd.Control|=SE_DACL_PRESENT; }
+        if (info&LABEL_SECURITY_INFORMATION) { sd.Sacl=sacl; sd.Control|=SE_SACL_PRESENT; }
+        struct security_display_request request={.attrs=info,.length=DISPLAY_SECURITY_LIMIT};
+        request.data=LocalAlloc(0,request.length);
+        if (!request.data) error=ERROR_OUTOFMEMORY;
+        else {
+            if (!execute_MakeSelfRelativeSD(&sd,request.data,&request.length)) error=GetLastError();
+            else error=GuiRequest((HWND)handle,GUI_DISPLAY_OBJECT,DISPLAY_SET_SECURITY,(unsigned *)&request);
+            LocalFree(request.data);
+        }
+    }
+    LocalFree(old);
+    return error;
 }
 
 static BOOL privilege_is_local(LPCWSTR server)

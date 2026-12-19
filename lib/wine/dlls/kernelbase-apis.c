@@ -35,6 +35,11 @@
 
 NTSYSAPI NTSTATUS WINAPI NtDeleteValueKey(HANDLE,const UNICODE_STRING *);
 
+/* Predefined hives are resolved by the broker on every operation. No
+ * process-wide cached key survives a change in thread impersonation. */
+LSTATUS WINAPI execute_RegDisablePredefinedCache(void) { return ERROR_SUCCESS; }
+LSTATUS WINAPI execute_RegDisablePredefinedCacheEx(void) { return ERROR_SUCCESS; }
+
 /* Wine falls back to opening the current-user hive when no thread SID
  * is available. The registry broker already scopes HKCU to the guest. */
 LSTATUS WINAPI execute_RegOpenCurrentUser(REGSAM access,PHKEY result)
@@ -502,6 +507,18 @@ static void copy_process_name(WCHAR *buffer,const struct process_image_name *ima
  * inline UNICODE_STRING layout (ntdll/unix/process.c). */
 NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *out,ULONG size,ULONG *returned)
 {
+    if (cls==ProcessDebugPort) {
+        unsigned attached;
+        if (size!=sizeof(DWORD_PTR)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!process_mode_buffer(out,size,TRUE) ||
+            (returned && !process_mode_buffer(returned,sizeof(*returned),TRUE))) return STATUS_ACCESS_VIOLATION;
+        if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return STATUS_INVALID_HANDLE;
+        NTSTATUS status=GuiRequest(NULL,GUI_PROCESS_DEBUG_PORT,(ULONG_PTR)process,&attached);
+        if (status) return status;
+        *(DWORD_PTR *)out=attached ? ~(DWORD_PTR)0 : 0;
+        if (returned) *returned=size;
+        return STATUS_SUCCESS;
+    }
     if (cls==ProcessBasicInformation) {
         PROCESS_BASIC_INFORMATION info={0};
         unsigned fields[4];
@@ -511,19 +528,37 @@ NTSTATUS WINAPI execute_query_process(HANDLE process,PROCESSINFOCLASS cls,void *
         if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return STATUS_INVALID_HANDLE;
         NTSTATUS status=GuiRequest(NULL,GUI_PROCESS_QUERY_ID,(ULONG_PTR)process,fields);
         if (status) return status;
-        /* The guest server owns process identities. A PEB address is local
-         * to a worker's address space and only valid for this process. */
+        /* start_process places the PEB immediately after the initial TEB
+         * at the same guest VA in each independent process address space. */
         info.UniqueProcessId=fields[0];
         info.InheritedFromUniqueProcessId=fields[1];
         info.BasePriority=fields[2];
         info.ExitStatus=fields[3];
-        if (fields[0]==GetCurrentProcessId()) info.PebBaseAddress=NtCurrentTeb()->Peb;
+        if (fields[3]==STILL_ACTIVE || fields[0]==GetCurrentProcessId()) info.PebBaseAddress=NtCurrentTeb()->Peb;
         SYSTEM_INFO system;
         GetSystemInfo(&system);
         info.AffinityMask=system.dwActiveProcessorMask;
         registry_copy(out,&info,sizeof(info));
         if (returned) *returned=sizeof(info);
         return STATUS_SUCCESS;
+    }
+    if (cls==ProcessHandleTable) {
+        if ((size && !process_mode_buffer(out,size,TRUE)) ||
+            (returned && !process_mode_buffer(returned,sizeof(*returned),TRUE))) return STATUS_ACCESS_VIOLATION;
+        if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return STATUS_INVALID_HANDLE;
+        ULONG_PTR args[]={(ULONG_PTR)out,size};
+        NTSTATUS status=GuiRequest(NULL,GUI_PROCESS_HANDLE_TABLE,(ULONG_PTR)process,(unsigned *)args);
+        if (returned && (!status || status==STATUS_INFO_LENGTH_MISMATCH)) *returned=args[1];
+        return status;
+    }
+    if (cls==ProcessHandleCount) {
+        if (size!=sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!process_mode_buffer(out,size,TRUE) ||
+            (returned && !process_mode_buffer(returned,sizeof(*returned),TRUE))) return STATUS_ACCESS_VIOLATION;
+        if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return STATUS_INVALID_HANDLE;
+        NTSTATUS status=GuiRequest(NULL,GUI_PROCESS_HANDLE_COUNT,(ULONG_PTR)process,out);
+        if (!status && returned) *returned=size;
+        return status;
     }
     if (cls==ProcessTimes) {
         if ((ULONG_PTR)process>MAXDWORD && process!=GetCurrentProcess()) return STATUS_INVALID_HANDLE;
@@ -648,6 +683,38 @@ BOOL WINAPI QueryFullProcessImageNameW(HANDLE process,DWORD flags,WCHAR *name,DW
     return TRUE;
 }
 
+/* For loaded PE images use the same native volume names as
+ * QueryFullProcessImageNameW(PROCESS_NAME_NATIVE). Anonymous allocations
+ * and views without a retained file name cannot supply a section name. */
+DWORD WINAPI K32GetMappedFileNameW(HANDLE process,void *address,WCHAR *output,DWORD size)
+{
+    if (!output || !size) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    if (process!=GetCurrentProcess()) {
+        DWORD pid=GetProcessId(process);
+        if (!pid) return 0;
+        if (pid!=GetCurrentProcessId()) { SetLastError(ERROR_NOT_SUPPORTED); return 0; }
+    }
+    void *base=NULL;
+    if (!address || !RtlPcToFileHeader(address,&base)) {
+        SetLastError(ERROR_FILE_INVALID);
+        return 0;
+    }
+    WCHAR path[MAX_PATH];
+    DWORD chars=GetModuleFileNameW(base,path,ARRAY_SIZE(path));
+    if (!chars || chars>=ARRAY_SIZE(path)) return 0;
+    UNICODE_STRING name={chars*sizeof(WCHAR),sizeof(path),path};
+    struct process_image_name image;
+    if (!set_ntstatus(process_image_name(&image,&name,TRUE))) return 0;
+    DWORD length=image.prefix+image.length;
+    if (length>=size) {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        image.prefix=min(image.prefix,size-1);
+        image.length=size-1-image.prefix;
+    }
+    copy_process_name(output,&image);
+    return length;
+}
+
 DWORD WINAPI K32GetModuleFileNameExW(HANDLE process,HMODULE module,WCHAR *output,DWORD size)
 {
     if (!size) return 0;
@@ -711,6 +778,23 @@ static BOOL local_data_range(const void *base,SIZE_T size,BOOL write)
     return TRUE;
 }
 
+/* Execute already materializes file views and committed pages in Wasm.
+ * There is no disk page-in to schedule for a valid prefetch hint. */
+NTSTATUS WINAPI execute_NtSetInformationVirtualMemory(HANDLE process,VIRTUAL_MEMORY_INFORMATION_CLASS kind,
+    ULONG_PTR count,PMEMORY_RANGE_ENTRY ranges,void *data,ULONG size)
+{
+    if (kind!=VmPrefetchInformation) return STATUS_NOT_SUPPORTED;
+    if (!data) return STATUS_INVALID_PARAMETER_5;
+    if (size!=sizeof(ULONG)) return STATUS_INVALID_PARAMETER_6;
+    if (!count) return STATUS_INVALID_PARAMETER_3;
+    if (process!=GetCurrentProcess()) return STATUS_NOT_SUPPORTED;
+    if (count>~(SIZE_T)0/sizeof(*ranges) || !local_data_range(ranges,count*sizeof(*ranges),FALSE) ||
+        !local_data_range(data,size,FALSE)) return STATUS_ACCESS_VIOLATION;
+    if (*(const ULONG *)data) return STATUS_INVALID_PARAMETER_5;
+    for (ULONG_PTR i=0;i<count;i++) if (!ranges[i].NumberOfBytes) return STATUS_INVALID_PARAMETER_4;
+    return STATUS_SUCCESS;
+}
+
 /* The server creates objects with its default security and does not
  * persist custom descriptors. Reject updates without changing access. */
 static NTSTATUS guest_set_object_security(HANDLE handle,SECURITY_INFORMATION info,PSECURITY_DESCRIPTOR sd)
@@ -731,20 +815,37 @@ static NTSTATUS guest_set_object_security(HANDLE handle,SECURITY_INFORMATION inf
     return STATUS_NOT_SUPPORTED;
 }
 
+static NTSTATUS child_memory_copy(HANDLE process,unsigned op,const void *address,void *local,
+                                  SIZE_T size,SIZE_T *copied)
+{
+    if (copied && !local_data_range(copied,sizeof(*copied),TRUE)) return STATUS_ACCESS_VIOLATION;
+    ULONG_PTR args[]={(ULONG_PTR)address,(ULONG_PTR)local,size};
+    NTSTATUS status=process ? GuiRequest((HWND)process,GUI_PROCESS_MEMORY,op,(unsigned *)args) : STATUS_INVALID_HANDLE;
+    if (copied) *copied=status ? 0 : size;
+    return status;
+}
+
 static NTSTATUS guest_read_memory(HANDLE process,const void *source,void *dest,SIZE_T size,SIZE_T *copied)
 {
     NTSTATUS status=STATUS_SUCCESS;
+    if (process!=GetCurrentProcess()) return child_memory_copy(process,CHILD_READ,source,dest,size,copied);
     if (copied && !local_data_range(copied,sizeof(*copied),TRUE)) return STATUS_ACCESS_VIOLATION;
-    if (process!=GetCurrentProcess()) status=process ? STATUS_NOT_SUPPORTED : STATUS_INVALID_HANDLE;
-    else if (!local_data_range(dest,size,TRUE)) status=STATUS_ACCESS_VIOLATION;
+    if (!local_data_range(dest,size,TRUE)) status=STATUS_ACCESS_VIOLATION;
     else if (!local_data_range(source,size,FALSE)) status=STATUS_PARTIAL_COPY;
     else message_move(dest,source,size);
     if (copied) *copied=status ? 0 : size;
     return status;
 }
 
+NTSTATUS WINAPI execute_NtReadVirtualMemory(HANDLE process,const void *source,void *dest,SIZE_T size,SIZE_T *copied)
+{
+    return guest_read_memory(process,source,dest,size,copied);
+}
+
 BOOL WINAPI WriteProcessMemory(HANDLE process,void *dest,const void *source,SIZE_T size,SIZE_T *copied)
 {
+    if (process!=GetCurrentProcess())
+        return set_ntstatus(child_memory_copy(process,CHILD_WRITE,dest,(void *)source,size,copied));
     return set_ntstatus(guest_read_memory(process,source,dest,size,copied));
 }
 
@@ -1016,22 +1117,6 @@ NTSTATUS CDECL execute_RtlInitializeSidEx(PSID sid,SID_IDENTIFIER_AUTHORITY *aut
 }
 
 static const WCHAR *guest_volume_chr(const WCHAR *,WCHAR);
-/* The process server does not assign jobs. A null job asks about the
- * process's own job, while an explicit job requires a real job handle. */
-static NTSTATUS guest_is_process_in_job(HANDLE process,HANDLE job)
-{
-    if (job) return STATUS_INVALID_HANDLE;
-    if (process!=GetCurrentProcess() && !GetProcessId(process))
-        return GetLastError()==ERROR_ACCESS_DENIED ? STATUS_ACCESS_DENIED : STATUS_INVALID_HANDLE;
-    return STATUS_PROCESS_NOT_IN_JOB;
-}
-
-BOOL WINAPI QueryInformationJobObject(HANDLE job,JOBOBJECTINFOCLASS kind,void *data,DWORD size,DWORD *used)
-{
-    SetLastError(job ? ERROR_INVALID_HANDLE : ERROR_ACCESS_DENIED);
-    return FALSE;
-}
-
 BOOL WINAPI GetDiskFreeSpaceW(const WCHAR *root,DWORD *sectors,DWORD *bytes,DWORD *free,DWORD *total)
 {
     ULARGE_INTEGER available,capacity;
@@ -1047,16 +1132,6 @@ BOOL WINAPI GetDiskFreeSpaceW(const WCHAR *root,DWORD *sectors,DWORD *bytes,DWOR
 /* A standalone guest may have no registry, even when the process
  * environment supplies a computer name. Use the token's account domain. */
 static BOOL guest_computer_name(COMPUTER_NAME_FORMAT type,WCHAR *name,DWORD *len);
-/* OpenProcessToken and OpenThreadToken already reject TOKEN_ADJUST_PRIVILEGES.
- * Keep the NT error contract for the Wine privilege helper as well. */
-static NTSTATUS guest_token_adjust(HANDLE token,BOOLEAN disable,TOKEN_PRIVILEGES *state,
-                                   ULONG size,TOKEN_PRIVILEGES *previous,ULONG *needed)
-{
-    TOKEN_TYPE type;
-    ULONG length;
-    NTSTATUS status=NtQueryInformationToken(token,TokenType,&type,sizeof(type),&length);
-    return status ? status : STATUS_ACCESS_DENIED;
-}
 
 #include "evntprov.h"
 __declspec(dllimport) ULONG WINAPI EtwEventWriteFull(REGHANDLE,PCEVENT_DESCRIPTOR,USHORT,LPCGUID,LPCGUID,ULONG,
@@ -1085,6 +1160,7 @@ static void default_input_exe(void)
 #include "kernelbase-token-access.h"
 #include "kernelbase-advapi.h"
 #include "kernelbase-account.h"
+#include "kernelbase-container.h"
 #undef NtWaitForMultipleObjects
 #undef NtOpenEvent
 #undef NtFreeVirtualMemory

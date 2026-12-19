@@ -10,6 +10,11 @@ __attribute__((import_module("browser"), import_name("guiRequest")))
 unsigned gui_request(unsigned,unsigned,unsigned,uint64_t);
 #include "wine-virtual.inc"
 
+uint32_t child_virtual_memory_info(uintptr_t address,void *info)
+{
+    return fill_basic_memory_info((const void *)address,info);
+}
+
 uint32_t query_virtual_memory_basic(uintptr_t address,uintptr_t output,size_t bytes)
 {
     MEMORY_BASIC_INFORMATION info={0};
@@ -533,338 +538,17 @@ uint32_t connect_guest_base_server(uintptr_t peb, unsigned server, uintptr_t inp
     return STATUS_SUCCESS;
 }
 
-/* Handles share Wine's local guest identity. Encoded level zero denotes a
- * primary token, and the impersonation levels start at one. */
-static const unsigned guest_primary_access=TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_ASSIGN_PRIMARY;
-static const unsigned guest_impersonation_access=TOKEN_QUERY|TOKEN_DUPLICATE|TOKEN_IMPERSONATE;
-struct guest_query_token {
-    struct guest_query_token *next;
-    uint64_t handle;
-    unsigned access;
-    unsigned level;
-};
-static struct guest_query_token *guest_query_tokens;
-static uint64_t token_serial;
+#include "guest-token.h"
 
-static const struct guest_query_token *find_guest_token(uint64_t handle)
-{
-    const struct guest_query_token *token=guest_query_tokens;
-    while (token && token->handle!=handle) token=token->next;
-    return token;
-}
-
-static NTSTATUS open_token_locked(unsigned access, unsigned available, uintptr_t output, unsigned level)
-{
-    /* MAXIMUM_ALLOWED selects the available rights on this guest object.
-     * Explicit requests for additional rights must still fail. */
-    if (access & ~(MAXIMUM_ALLOWED|available)) return STATUS_ACCESS_DENIED;
-    if (access & MAXIMUM_ALLOWED) access=available;
-    if (!guest_can_access(output,8,WRITE)) return STATUS_ACCESS_VIOLATION;
-    struct guest_query_token *token=token_serial<GUEST_TOKEN_MASK ? vm_frames(PAGE) : NULL;
-    if (!token) return STATUS_NO_MEMORY;
-    uint64_t handle=GUEST_TOKEN_TAG|++token_serial;
-    *token=(struct guest_query_token){guest_query_tokens,handle,access,level};
-    guest_query_tokens=token;
-    guest_write(output,&handle,8);
-    return STATUS_SUCCESS;
-}
-
-uint32_t open_guest_query_token(uint64_t process, unsigned access, uintptr_t output)
-{
-    if (process!=UINT64_MAX) return STATUS_INVALID_HANDLE;
-    begin_mapping();
-    const NTSTATUS status=open_token_locked(access,guest_primary_access,output,0);
-    end_mapping();
-    return status;
-}
-
-uint32_t open_guest_thread_token(uint64_t thread, unsigned access, uintptr_t output, unsigned level)
-{
-    if (thread!=UINT64_MAX-1) return STATUS_INVALID_HANDLE;
-    if (!level) return STATUS_NO_TOKEN;
-    if (level==SecurityAnonymous+1) return STATUS_CANT_OPEN_ANONYMOUS;
-    begin_mapping();
-    const unsigned available=level==SecurityIdentification+1 ? TOKEN_QUERY : guest_impersonation_access;
-    const NTSTATUS status=open_token_locked(access,available,output,level);
-    end_mapping();
-    return status;
-}
-
-uint32_t duplicate_guest_token(uint64_t handle, unsigned access, uintptr_t attributes,
-                               unsigned type, uintptr_t output)
-{
-    if (type!=TokenPrimary && type!=TokenImpersonation) return STATUS_INVALID_PARAMETER;
-    begin_mapping();
-    NTSTATUS status;
-    const struct guest_query_token *source=find_guest_token(handle);
-    if (!source) { status=STATUS_INVALID_HANDLE; goto done; }
-    if (!(source->access&TOKEN_DUPLICATE)) { status=STATUS_ACCESS_DENIED; goto done; }
-    unsigned level=source->level ? source->level-1 : SecurityImpersonation;
-    if (attributes) {
-        OBJECT_ATTRIBUTES attr;
-        status=STATUS_ACCESS_VIOLATION;
-        if (!guest_can_access(attributes,sizeof(attr),READ)) goto done;
-        guest_read(&attr,attributes,sizeof(attr));
-        status=STATUS_INVALID_PARAMETER;
-        if (attr.Length!=sizeof(attr) || attr.RootDirectory || attr.ObjectName ||
-            attr.Attributes || attr.SecurityDescriptor) goto done;
-        if (attr.SecurityQualityOfService) {
-            SECURITY_QUALITY_OF_SERVICE qos;
-            const uintptr_t address=(uintptr_t)attr.SecurityQualityOfService;
-            status=STATUS_ACCESS_VIOLATION;
-            if (!guest_can_access(address,sizeof(qos),READ)) goto done;
-            guest_read(&qos,address,sizeof(qos));
-            status=STATUS_INVALID_PARAMETER;
-            if (qos.Length!=sizeof(qos) || qos.ContextTrackingMode>SECURITY_DYNAMIC_TRACKING) goto done;
-            level=qos.ImpersonationLevel;
-        }
-    }
-    status=STATUS_BAD_IMPERSONATION_LEVEL;
-    if (level<SecurityIdentification || level>SecurityImpersonation || (source->level && (level>=source->level ||
-        (type==TokenPrimary && source->level<=SecurityIdentification+1)))) goto done;
-    const unsigned available=type==TokenPrimary ? guest_primary_access : guest_impersonation_access;
-    status=open_token_locked(access ? access : source->access&available,available,output,
-                             type==TokenPrimary ? 0 : level+1);
-done:
-    end_mapping();
-    return status;
-}
-
-uint32_t assign_guest_thread_token(uint64_t handle, unsigned *level)
-{
-    if (!handle) { *level=0; return STATUS_SUCCESS; }
-    begin_mapping();
-    const struct guest_query_token *source=find_guest_token(handle);
-    NTSTATUS status=STATUS_INVALID_HANDLE;
-    if (source) {
-        if (!(source->access&TOKEN_IMPERSONATE)) status=STATUS_ACCESS_DENIED;
-        else if (!source->level) status=STATUS_BAD_TOKEN_TYPE;
-        else { *level=source->level; status=STATUS_SUCCESS; }
-    }
-    end_mapping();
-    return status;
-}
-
-static NTSTATUS guest_token_copy(uintptr_t output, unsigned capacity, uintptr_t returned,
-                                const void *data, ULONG needed)
-{
-    if (returned && !guest_can_access(returned,4,WRITE)) return STATUS_ACCESS_VIOLATION;
-    if (capacity>=needed && !guest_can_access(output,needed,WRITE)) return STATUS_ACCESS_VIOLATION;
-    if (returned) guest_write(returned,&needed,4);
-    if (capacity<needed) return STATUS_BUFFER_TOO_SMALL;
-    guest_write(output,data,needed);
-    return STATUS_SUCCESS;
-}
-
-/* The virtual desktop runs as a non-elevated interactive user. */
-static NTSTATUS guest_token_integrity(uintptr_t output, unsigned capacity, uintptr_t returned)
-{
-    struct {
-        SID_AND_ATTRIBUTES label;
-        SID sid;
-    } info={0};
-    info.label.Sid=(void *)(output+offsetof(typeof(info),sid));
-    info.label.Attributes=SE_GROUP_INTEGRITY|SE_GROUP_INTEGRITY_ENABLED;
-    info.sid=(SID){SID_REVISION,1,SECURITY_MANDATORY_LABEL_AUTHORITY,{SECURITY_MANDATORY_MEDIUM_RID}};
-    return guest_token_copy(output,capacity,returned,&info,offsetof(typeof(info),sid)+sizeof(SID));
-}
-
-static NTSTATUS guest_token_user(BOOL owner, uintptr_t output, unsigned capacity, uintptr_t returned)
-{
-    /* local_user_sid from Wine's server/token.c, also the guest registry SID. */
-    struct { SID sid; DWORD subauthorities[4]; } user_sid={
-        {SID_REVISION,5,SECURITY_NT_AUTHORITY,{SECURITY_NT_NON_UNIQUE}}, {0,0,0,1000}
-    };
-    if (owner) {
-        struct { TOKEN_OWNER owner; typeof(user_sid) sid; } info={
-            {(void *)(output+sizeof(TOKEN_OWNER))},user_sid
-        };
-        return guest_token_copy(output,capacity,returned,&info,sizeof(TOKEN_OWNER)+sizeof(user_sid));
-    }
-    struct { TOKEN_USER user; typeof(user_sid) sid; } info={
-        {{(void *)(output+sizeof(TOKEN_USER)),0}},user_sid
-    };
-    return guest_token_copy(output,capacity,returned,&info,sizeof(TOKEN_USER)+sizeof(user_sid));
-}
-
-/* Group pointers in TOKEN_GROUPS must address the caller's copy, not the
- * Wasm stack. The desktop guest is an ordinary interactive user. */
-static NTSTATUS guest_token_groups(uintptr_t output, unsigned capacity, uintptr_t returned)
-{
-    struct {
-        DWORD count;
-        SID_AND_ATTRIBUTES groups[3];
-        SID everyone, interactive;
-        struct { SID sid; DWORD users; } builtin;
-    } info = {0};
-    const ULONG needed = sizeof(info);
-    if (returned && !guest_can_access(returned,4,WRITE)) return STATUS_ACCESS_VIOLATION;
-    if (returned) guest_write(returned,&needed,4);
-    if (capacity < needed) return STATUS_BUFFER_TOO_SMALL;
-    if (!guest_can_access(output,needed,WRITE)) return STATUS_ACCESS_VIOLATION;
-    info.count = 3;
-    info.everyone = (SID){SID_REVISION,1,SECURITY_WORLD_SID_AUTHORITY,{SECURITY_WORLD_RID}};
-    info.interactive = (SID){SID_REVISION,1,SECURITY_NT_AUTHORITY,{SECURITY_INTERACTIVE_RID}};
-    info.builtin.sid = (SID){SID_REVISION,2,SECURITY_NT_AUTHORITY,{SECURITY_BUILTIN_DOMAIN_RID}};
-    info.builtin.users = DOMAIN_ALIAS_RID_USERS;
-    info.groups[0].Sid = (void *)(output + offsetof(typeof(info),everyone));
-    info.groups[1].Sid = (void *)(output + offsetof(typeof(info),interactive));
-    info.groups[2].Sid = (void *)(output + offsetof(typeof(info),builtin));
-    for (unsigned i=0; i<info.count; ++i)
-        info.groups[i].Attributes = SE_GROUP_MANDATORY | SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_ENABLED;
-    guest_write(output,&info,needed);
-    return STATUS_SUCCESS;
-}
-
-static NTSTATUS guest_token_query_access(uint64_t handle, unsigned kind, unsigned *level)
-{
-    /* The guest uses the same user SID for the primary token and its
-     * impersonation tokens. Identity queries on the effective token need
-     * no intermediate handle or duplicate token allocation. */
-    if (handle==(uint64_t)-6 && (kind==TokenIsSandboxed || kind==TokenUser || kind==TokenOwner))
-        return STATUS_SUCCESS;
-    if (handle==(uint64_t)-4) return STATUS_SUCCESS;
-    const struct guest_query_token *token=find_guest_token(handle);
-    if (!token) return STATUS_INVALID_HANDLE;
-    if (level) *level=token->level;
-    return token->access&TOKEN_QUERY ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
-}
-
-/* Wine enables SeChangeNotifyPrivilege. The browser guest can traverse its
- * scoped namespace and has no administrative or host-wide privileges. */
-static const TOKEN_PRIVILEGES guest_privileges={1,{{{23,0},SE_PRIVILEGE_ENABLED|SE_PRIVILEGE_ENABLED_BY_DEFAULT}}};
-
-uint32_t check_guest_token_privileges(uint64_t handle, uintptr_t privileges, uintptr_t result)
-{
-    begin_mapping();
-    NTSTATUS status=guest_token_query_access(handle,TokenPrivileges,NULL);
-    if (status) goto done;
-    const size_t header_size=offsetof(PRIVILEGE_SET,Privilege);
-    struct { DWORD count, control; } request;
-    status=STATUS_ACCESS_VIOLATION;
-    if (!guest_can_access(privileges,header_size,READ) ||
-        !guest_can_access(result,sizeof(BOOLEAN),WRITE)) goto done;
-    guest_read(&request,privileges,header_size);
-    status=STATUS_INVALID_PARAMETER;
-    if (request.count>256 || (request.control&~PRIVILEGE_SET_ALL_NECESSARY)) goto done;
-    status=STATUS_ACCESS_VIOLATION;
-    const uintptr_t entries=privileges+header_size;
-    if (request.count && !guest_can_access(entries,request.count*sizeof(LUID_AND_ATTRIBUTES),READ|WRITE)) goto done;
-    unsigned enabled=0;
-    for (unsigned i=0;i<request.count;++i) {
-        const uintptr_t entry=entries+i*sizeof(LUID_AND_ATTRIBUTES);
-        LUID_AND_ATTRIBUTES privilege;
-        guest_read(&privilege,entry,sizeof(privilege));
-        if (privilege.Luid.LowPart==guest_privileges.Privileges[0].Luid.LowPart && !privilege.Luid.HighPart) {
-            privilege.Attributes|=SE_PRIVILEGE_USED_FOR_ACCESS;
-            guest_write(entry,&privilege,sizeof(privilege));
-            ++enabled;
-        }
-    }
-    const BOOLEAN allowed=request.control&PRIVILEGE_SET_ALL_NECESSARY ? enabled==request.count : enabled!=0;
-    guest_write(result,&allowed,sizeof(allowed));
-    status=STATUS_SUCCESS;
-done:
-    end_mapping();
-    return status;
-}
-
-uint32_t check_guest_sandboxed_token(uint64_t handle, uintptr_t output)
-{
-    begin_mapping();
-    NTSTATUS status=STATUS_ACCESS_VIOLATION;
-    if (guest_can_access(output,1,WRITE)) {
-        const BOOLEAN sandboxed=FALSE;
-        guest_write(output,&sandboxed,sizeof(sandboxed));
-        status=guest_token_query_access(handle ? handle : (uint64_t)-6,TokenIsSandboxed,NULL);
-    }
-    end_mapping();
-    return status;
-}
-
-uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, unsigned capacity, uintptr_t returned)
-{
-    begin_mapping();
-    unsigned level=0;
-    NTSTATUS status=guest_token_query_access(handle,kind,&level);
-    if (!status) {
-        status=STATUS_NOT_SUPPORTED;
-        if (kind==TokenElevation || kind==TokenElevationType) {
-            /* The guest desktop uses an ordinary account with no linked admin token. */
-            const DWORD value=kind==TokenElevation ? 0 : TokenElevationTypeDefault;
-            status=guest_token_copy(output,capacity,returned,&value,sizeof(value));
-        }
-        else if (kind==TokenGroups) status=guest_token_groups(output,capacity,returned);
-        else if (kind==TokenRestrictedSids) {
-            /* Neither primary nor derived guest tokens carry restricting SIDs. */
-            const TOKEN_GROUPS groups={0};
-            status=guest_token_copy(output,capacity,returned,&groups,offsetof(TOKEN_GROUPS,Groups));
-        }
-        else if (kind==TokenIntegrityLevel) status=guest_token_integrity(output,capacity,returned);
-        else if (kind==TokenUser || kind==TokenOwner) status=guest_token_user(kind==TokenOwner,output,capacity,returned);
-        else if (kind==TokenPrivileges) status=guest_token_copy(output,capacity,returned,&guest_privileges,sizeof(guest_privileges));
-        else if (kind==TokenType) {
-            const TOKEN_TYPE type=level ? TokenImpersonation : TokenPrimary;
-            status=guest_token_copy(output,capacity,returned,&type,sizeof(type));
-        } else if (kind==TokenImpersonationLevel) {
-            if (level) {
-                --level;
-                status=guest_token_copy(output,capacity,returned,&level,sizeof(level));
-            } else status=STATUS_INVALID_PARAMETER;
-        }
-        else if (kind==TokenSessionId || kind==TokenIsAppContainer || kind==TokenHasRestrictions ||
-            kind==TokenPrivateNameSpace ||
-            kind==TokenBnoIsolation || kind==TokenIsSandboxed) {
-            const ULONG needed=kind==TokenBnoIsolation ? 16 : 4;
-            /* No nested BNO isolation inside this isolated guest server. */
-            const uint64_t metadata[2]={0,0};
-            status=STATUS_ACCESS_VIOLATION;
-            if ((!returned || guest_can_access(returned,4,WRITE)) &&
-                (capacity<needed || guest_can_access(output,needed,WRITE))) {
-                if (returned) guest_write(returned,&needed,4);
-                status=STATUS_BUFFER_TOO_SMALL;
-                if (capacity>=needed) {
-                    guest_write(output,metadata,needed);
-                    status=STATUS_SUCCESS;
-                }
-            }
-        }
-    }
-    end_mapping();
-    return status;
-}
-
-__attribute__((export_name("validate_guest_process_token")))
-uint32_t validate_guest_process_token(uint64_t handle)
-{
-    begin_mapping();
-    const struct guest_query_token *token=find_guest_token(handle);
-    const NTSTATUS status=!token ? STATUS_INVALID_HANDLE :
-        (!token->level && (token->access&guest_primary_access)==guest_primary_access ?
-         STATUS_SUCCESS : STATUS_ACCESS_DENIED);
-    end_mapping();
-    return status;
-}
-
-uint32_t close_guest_query_token(uint64_t handle)
-{
-    begin_mapping();
-    struct guest_query_token **slot=&guest_query_tokens;
-    while (*slot && (*slot)->handle!=handle) slot=&(*slot)->next;
-    struct guest_query_token *token=*slot;
-    if (token) {
-        *slot=token->next;
-        vm_release_frames(token,PAGE);
-    }
-    end_mapping();
-    return token ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
-}
 /* Section names and handles are local to this guest process. A name is
  * removed when its last handle closes; mapped views still own the frames. */
 __attribute__((import_module("browser"),import_name("fileInformation")))
 extern unsigned browser_file_information(unsigned handle,unsigned operation,uint64_t *value);
 __attribute__((import_module("browser"),import_name("fileReadSection")))
-extern unsigned browser_read_file_section(unsigned handle,void *frames,uint64_t length);
+extern unsigned browser_read_file_section(unsigned handle,void *frames,uint64_t length,unsigned executable);
+enum file_mapping_operation { FILE_MAP_BEGIN, FILE_MAP_SYNC, FILE_MAP_DETACH, FILE_MAP_RELEASE };
+__attribute__((import_module("browser"),import_name("fileMapping")))
+extern unsigned browser_file_mapping(unsigned handle,unsigned operation,void *frames,size_t length,size_t offset);
 
 struct guest_section {
     struct guest_section *next;
@@ -873,25 +557,32 @@ struct guest_section {
     size_t image_size, headers, file_length;
     BOOL no_execute;
     uintptr_t heap_base, heap_size;
-    unsigned protection, chars;
+    unsigned protection, attributes, chars, mapping;
     WCHAR name[MAX_PATH];
 };
+enum { HANDLE_FLAG_INHERIT=1, HANDLE_FLAG_PROTECT_FROM_CLOSE=2 };
 struct guest_section_handle {
     struct guest_section_handle *next;
     struct guest_section *section;
     uint64_t handle;
-    unsigned access;
+    unsigned access,flags;
 };
 struct guest_section_view {
     struct guest_section_view *next;
     struct guest_section *section;
     struct file_view *view;
     BOOL dib_owned;
+    size_t offset;
 };
 static struct guest_section *guest_sections;
 static struct guest_section_handle *guest_section_handles;
 static struct guest_section_view *guest_section_views;
 static uint64_t section_serial;
+/* The broker reserves the upper half for handles delivered by another
+ * process, without requiring the recipient to be running at that time. */
+#define REMOTE_SECTION_BIT 0x10000000u
+#define LOCAL_SECTION_LIMIT ((REMOTE_SECTION_BIT-1)>>2)
+static unsigned section_objects,section_handles,max_section_objects,max_section_handles;
 
 struct guest_section_name {
     WCHAR text[MAX_PATH];
@@ -948,11 +639,11 @@ static NTSTATUS guest_object_acl(uintptr_t address,BOOL mandatory,BOOL reopen)
     return allowed ? STATUS_SUCCESS : STATUS_ACCESS_DENIED;
 }
 
-/* The creator receives a handle to a new anonymous event. It has no
+/* The creator receives a handle to a new anonymous object. It has no
  * name to reopen with different rights. Validate the supplied ACLs,
  * including absolute SECURITY_ATTRIBUTES from native callers. Named
  * sections must additionally allow re-opening by the guest identity. */
-static NTSTATUS object_descriptor(uintptr_t address,BOOL reopen)
+uint32_t validate_guest_object_descriptor(uintptr_t address,int reopen)
 {
     SECURITY_DESCRIPTOR_RELATIVE sd;
     if (!guest_can_access(address,sizeof(sd),READ)) return STATUS_ACCESS_VIOLATION;
@@ -980,11 +671,6 @@ static NTSTATUS object_descriptor(uintptr_t address,BOOL reopen)
     return guest_object_acl(dacl,FALSE,reopen);
 }
 
-uint32_t validate_guest_event_descriptor(uintptr_t address)
-{
-    return object_descriptor(address,FALSE);
-}
-
 /* As for the compact named synchronization objects, the only namespace
  * rooted in a handle is the guest's validated BaseNamedObjects directory. */
 static NTSTATUS read_section_name(uintptr_t attributes,BOOL creating,struct guest_section_name *name)
@@ -997,7 +683,7 @@ static NTSTATUS read_section_name(uintptr_t attributes,BOOL creating,struct gues
     if (attr.Length!=sizeof(attr)) return STATUS_INVALID_PARAMETER;
     if (attr.SecurityDescriptor) {
         if (!creating) return STATUS_NOT_SUPPORTED;
-        NTSTATUS status=object_descriptor((uintptr_t)attr.SecurityDescriptor,TRUE);
+        NTSTATUS status=validate_guest_object_descriptor((uintptr_t)attr.SecurityDescriptor,attr.ObjectName!=NULL);
         if (status) return status;
     }
     if (attr.SecurityQualityOfService ||
@@ -1049,22 +735,40 @@ static struct guest_section *find_named_section(const struct guest_section_name 
 
 /* Small page-backed launch mappings can be handed to a child in another
  * Wasm address space. The broker retains the range only while the source
- * handle is live. The receiving process gets a point-in-time copy. */
+ * handle or view is live. A final release retires the broker's frame view. */
 #define SECTION_TRANSFER_LIMIT (16u*1024u*1024u)
 /* Caller owns the mapping writer lease and checked the output address. */
-static NTSTATUS publish_section_handle(struct guest_section *section,unsigned access,uintptr_t output)
+static void register_section_handle(struct guest_section_handle *entry)
 {
-    struct guest_section_handle *entry=section_serial<(GUEST_SECTION_MASK>>2) ? vm_frames(PAGE) : NULL;
+    struct guest_section *section=entry->section;
+    if (!section->mapping && !section->image_size && section->size<=SECTION_TRANSFER_LIMIT) {
+        unsigned info[4]={entry->access,section->protection,section->attributes,entry->flags};
+        broker_section(0,entry->handle,section->frames,section->size,info);
+    }
+}
+
+static NTSTATUS install_section_handle(struct guest_section *section,unsigned access,unsigned flags,uint64_t handle)
+{
+    struct guest_section_handle *entry=vm_frames(PAGE);
     if (!entry) return STATUS_NO_MEMORY;
-    uint64_t handle=GUEST_SECTION_TAG | (++section_serial << 2);
-    *entry=(struct guest_section_handle){guest_section_handles,section,handle,access};
+    *entry=(struct guest_section_handle){guest_section_handles,section,handle,access,flags};
+    uint64_t serial=(handle&GUEST_SECTION_MASK)>>2;
+    if (serial<=LOCAL_SECTION_LIMIT && serial>section_serial) section_serial=serial;
     guest_section_handles=entry;
+    if (!section->handles && ++section_objects>max_section_objects) max_section_objects=section_objects;
+    if (++section_handles>max_section_handles) max_section_handles=section_handles;
     ++section->handles;
     ++section->refs;
-    if (!section->image_size && section->size<=SECTION_TRANSFER_LIMIT) {
-        unsigned info[4]={access,section->protection};
-        broker_section(0,handle,section->frames,section->size,info);
-    }
+    register_section_handle(entry);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS publish_section_handle(struct guest_section *section,unsigned access,unsigned attrs,uintptr_t output)
+{
+    if (section_serial>=LOCAL_SECTION_LIMIT) return STATUS_NO_MEMORY;
+    uint64_t handle=GUEST_SECTION_TAG | ((section_serial+1)<<2);
+    NTSTATUS status=install_section_handle(section,access,(attrs&OBJ_INHERIT) ? HANDLE_FLAG_INHERIT : 0,handle);
+    if (status) return status;
     guest_write(output,&handle,sizeof(handle));
     return STATUS_SUCCESS;
 }
@@ -1072,6 +776,11 @@ static NTSTATUS publish_section_handle(struct guest_section *section,unsigned ac
 void release_guest_section(struct guest_section *section)
 {
     if (--section->refs) return;
+    if (section->mapping) browser_file_mapping(section->mapping,FILE_MAP_RELEASE,NULL,0,0);
+    else if (section->frames && !section->image_size && section->size<=SECTION_TRANSFER_LIMIT) {
+        unsigned info[4]={0};
+        broker_section(0,0,section->frames,section->size,info);
+    }
     if (section->frames) vm_release_frames(section->frames,section->size);
     vm_release_frames(section,PAGE);
 }
@@ -1090,7 +799,7 @@ static NTSTATUS attach_section_view(struct guest_section *section, uintptr_t *ba
         if (vm_attach_frames(address,(char *)section->frames+offset,size)) {
             set_view_page_vprot(view,view->base,size,prot|VPROT_COMMITTED);
             ++section->refs;
-            *link=(struct guest_section_view){guest_section_views,section,view,dib_owned};
+            *link=(struct guest_section_view){guest_section_views,section,view,dib_owned,offset};
             guest_section_views=link;
             *base=address;
             return STATUS_SUCCESS;
@@ -1102,42 +811,151 @@ static NTSTATUS attach_section_view(struct guest_section *section, uintptr_t *ba
     return status;
 }
 
-static struct guest_section_handle *find_guest_section(uint64_t handle)
+static struct guest_section_handle *lookup_guest_section(uint64_t handle)
 {
     struct guest_section_handle *entry=guest_section_handles;
     while (entry && entry->handle!=handle) entry=entry->next;
     return entry;
 }
 
-uint32_t duplicate_guest_section(uint64_t handle, uintptr_t output)
+static uint32_t copy_guest_section(unsigned handle);
+static uint32_t remove_section_handle(uint64_t handle,BOOL notify);
+
+/* DUPLICATE_CLOSE_SOURCE can be requested by a different guest process.
+ * Only the owner edits this table. Release the handle reference without
+ * disturbing mappings that outlive it, including a pending duplicate. */
+static void reap_section_handles(void)
+{
+    unsigned handles[4];
+    if (!broker_section_closures(NULL)) return;
+    begin_mapping();
+    while (broker_section_closures(handles))
+        for (unsigned i=0;i<4 && handles[i];i++) remove_section_handle(handles[i],FALSE);
+    end_mapping();
+}
+
+static struct guest_section_handle *find_guest_section(uint64_t handle)
+{
+    reap_section_handles();
+    struct guest_section_handle *entry=lookup_guest_section(handle);
+    if (!entry && (handle&~GUEST_SECTION_MASK)==GUEST_SECTION_TAG && (handle&REMOTE_SECTION_BIT)) {
+        begin_mapping();
+        if (!lookup_guest_section(handle)) copy_guest_section(handle);
+        end_mapping();
+        entry=lookup_guest_section(handle);
+    }
+    return entry;
+}
+
+uint32_t guest_section_name(uint64_t handle,uint16_t *name,unsigned *chars)
+{
+    struct guest_section_handle *entry=find_guest_section(handle);
+    if (!entry) return STATUS_INVALID_HANDLE;
+    *chars=entry->section->chars;
+    memcpy(name,entry->section->name,*chars*sizeof(WCHAR));
+    return STATUS_SUCCESS;
+}
+
+uint32_t guest_section_object(uint64_t handle,unsigned klass,unsigned *values)
+{
+    struct guest_section_handle *entry=find_guest_section(handle);
+    if (!entry) return STATUS_INVALID_HANDLE;
+    if (klass==ObjectBasicInformation) {
+        values[0]=entry->access;
+        values[1]=entry->section->handles;
+        values[2]=entry->section->refs;
+        values[3]=(entry->flags&HANDLE_FLAG_INHERIT ? OBJ_INHERIT : 0) |
+                  (entry->flags&HANDLE_FLAG_PROTECT_FROM_CLOSE ? OBJ_PROTECT_CLOSE : 0);
+    } else {
+        values[0]=section_objects;
+        values[1]=section_handles;
+        values[2]=max_section_objects;
+        values[3]=max_section_handles;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* Wine ntdll/unix/virtual.c NtQuerySection, using the local section
+ * table in place of get_mapping_info. Handles can have reduced rights. */
+uint32_t query_guest_section(uint64_t handle,unsigned klass,uintptr_t output,size_t size,uintptr_t returned)
+{
+    if (klass!=SectionBasicInformation && klass!=SectionImageInformation) return STATUS_NOT_IMPLEMENTED;
+    size_t required=klass==SectionBasicInformation ? sizeof(SECTION_BASIC_INFORMATION) : sizeof(SECTION_IMAGE_INFORMATION);
+    if (size<required) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!guest_can_access(output,required,WRITE) ||
+        (returned && !guest_can_access(returned,sizeof(required),WRITE))) return STATUS_ACCESS_VIOLATION;
+    struct guest_section_handle *entry=find_guest_section(handle);
+    if (!entry) return STATUS_INVALID_HANDLE;
+    if (!(entry->access&SECTION_QUERY)) return STATUS_ACCESS_DENIED;
+    struct guest_section *section=entry->section;
+    if (klass==SectionImageInformation)
+        return section->image_size ? STATUS_NOT_IMPLEMENTED : STATUS_SECTION_NOT_IMAGE;
+    SECTION_BASIC_INFORMATION info={0};
+    info.Attributes=section->attributes;
+    info.Size.QuadPart=section->image_size ? section->image_size : section->size;
+    guest_write(output,&info,required);
+    if (returned) guest_write(returned,&required,sizeof(required));
+    return STATUS_SUCCESS;
+}
+
+uint32_t guest_section_flags(uint64_t handle,unsigned argument,uintptr_t reply)
+{
+    unsigned op,mask=argument&3;
+    if (!guest_can_access(reply,4,READ) || !guest_can_access(reply+4,4,WRITE)) return STATUS_ACCESS_VIOLATION;
+    guest_read(&op,reply,4);
+    if (op!=RPC_GET_HANDLE_FLAGS) return STATUS_OBJECT_TYPE_MISMATCH;
+    if (mask) begin_mapping();
+    NTSTATUS status=STATUS_INVALID_HANDLE;
+    struct guest_section_handle *entry=find_guest_section(handle);
+    if (entry) {
+        if (!guest_can_access(reply+4,4,WRITE)) status=STATUS_ACCESS_VIOLATION;
+        else {
+            guest_write(reply+4,&entry->flags,4);
+            if (mask) {
+                entry->flags=(entry->flags&~mask)|((argument>>16)&mask);
+                register_section_handle(entry);
+            }
+            status=STATUS_SUCCESS;
+        }
+    }
+    if (mask) end_mapping();
+    return status;
+}
+
+uint32_t duplicate_guest_section(uint64_t handle, uintptr_t output, unsigned access,unsigned attrs,unsigned options)
 {
     begin_mapping();
     struct guest_section_handle *entry=find_guest_section(handle);
     NTSTATUS status;
     if (!guest_can_access(output,8,WRITE)) status=STATUS_ACCESS_VIOLATION;
     else if (!entry) status=STATUS_INVALID_HANDLE;
-    else status=publish_section_handle(entry->section,entry->access,output);
+    else if (!(options & DUPLICATE_SAME_ACCESS) && (access & ~entry->access)) status=STATUS_ACCESS_DENIED;
+    else status=publish_section_handle(entry->section,
+                                      (options & DUPLICATE_SAME_ACCESS) ? entry->access : access,attrs,output);
+    if (options&DUPLICATE_CLOSE_SOURCE) close_guest_section(handle);
     end_mapping();
     return status;
 }
 
-uint32_t import_guest_section(unsigned process,unsigned handle,uintptr_t output)
+static uint32_t copy_guest_section(unsigned handle)
 {
     unsigned info[4]={0};
     begin_mapping();
-    NTSTATUS status=broker_section(process,handle,NULL,0,info);
+    NTSTATUS status=broker_section(UINT32_MAX,handle,NULL,0,info);
     if (status) goto done;
-    unsigned size=info[0];
+    /* The broker packs handle flags into the low bits of a page-aligned size. */
+    unsigned size=info[0]&~3u,flags=info[0]&3u;
     if (!size || size>SECTION_TRANSFER_LIMIT || (size&(PAGE-1))) { status=STATUS_INVALID_PARAMETER; goto done; }
-    if (!guest_can_access(output,8,WRITE)) { status=STATUS_ACCESS_VIOLATION; goto done; }
+    if (lookup_guest_section(handle)) { status=STATUS_OBJECT_NAME_COLLISION; goto done; }
     struct guest_section *section=vm_frames(PAGE);
     if (!section) { status=STATUS_NO_MEMORY; goto done; }
     void *frames=vm_frames(size);
     if (!frames) { vm_release_frames(section,PAGE); status=STATUS_NO_MEMORY; goto done; }
-    status=broker_section(process,handle,frames,size,info);
+    status=broker_section(UINT32_MAX,handle,frames,size,info);
     if (!status) {
-        *section=(struct guest_section){.frames=frames,.size=size,.protection=info[2]};
-        status=publish_section_handle(section,info[1],output);
+        *section=(struct guest_section){.frames=frames,.size=size,.protection=info[2],.attributes=info[3]};
+        status=install_section_handle(section,info[1],flags,handle);
+        if (status) broker_section(0,0,frames,size,info);
     }
     if (status) {
         vm_release_frames(frames,size);
@@ -1148,8 +966,18 @@ done:
     return status;
 }
 
+/* The broker populated the child's own namespace from its inheritance list.
+ * Preserve numeric IDs even when that list is sparse or out of order. */
+__attribute__((export_name("inheritSection"))) unsigned inherit_section(unsigned handle,unsigned flags)
+{
+    if ((handle&~GUEST_SECTION_MASK)!=GUEST_SECTION_TAG || !(flags&HANDLE_FLAG_INHERIT) ||
+        (flags&~(HANDLE_FLAG_INHERIT|HANDLE_FLAG_PROTECT_FROM_CLOSE))) return STATUS_INVALID_PARAMETER;
+    return copy_guest_section(handle);
+}
+
 uint32_t open_guest_section(uintptr_t output,uint32_t access,uintptr_t attributes)
 {
+    reap_section_handles();
     if (access & ~(SECTION_ALL_ACCESS|MAXIMUM_ALLOWED)) return STATUS_ACCESS_DENIED;
     if (access&MAXIMUM_ALLOWED) access=SECTION_ALL_ACCESS;
     struct guest_section_name name;
@@ -1159,7 +987,7 @@ uint32_t open_guest_section(uintptr_t output,uint32_t access,uintptr_t attribute
     struct guest_section *section=find_named_section(&name);
     if (!guest_can_access(output,8,WRITE)) status=STATUS_ACCESS_VIOLATION;
     else if (!section) status=STATUS_OBJECT_NAME_NOT_FOUND;
-    else status=publish_section_handle(section,access,output);
+    else status=publish_section_handle(section,access,name.flags,output);
     end_mapping();
     return status;
 }
@@ -1207,8 +1035,9 @@ static uint32_t create_section_impl(uintptr_t output, uint32_t access, uintptr_t
 {
     BOOL image=flags==SEC_IMAGE || flags==SEC_IMAGE_NO_EXECUTE;
     if (image) {
-        if (!file || protect!=PAGE_READONLY) return STATUS_INVALID_PARAMETER;
-    } else if (flags!=SEC_COMMIT || (protect!=PAGE_READONLY && (file || protect!=PAGE_READWRITE)))
+        if (!file || (protect!=PAGE_READONLY && !(flags==SEC_IMAGE && protect==PAGE_EXECUTE)))
+            return STATUS_INVALID_PARAMETER;
+    } else if (flags!=SEC_COMMIT || (protect!=PAGE_READONLY && protect!=PAGE_READWRITE))
         return STATUS_NOT_SUPPORTED;
     if (access & ~SECTION_ALL_ACCESS) return STATUS_ACCESS_DENIED;
     if (!guest_can_access(output,8,WRITE) ||
@@ -1224,7 +1053,7 @@ static uint32_t create_section_impl(uintptr_t output, uint32_t access, uintptr_t
         if (status) return status;
         if (!length) length=file_size;
         if (!length) return STATUS_MAPPED_FILE_SIZE_ZERO;
-        if (length>file_size) return STATUS_SECTION_TOO_BIG;
+        if (length>file_size && protect!=PAGE_READWRITE) return STATUS_SECTION_TOO_BIG;
     }
     if (!length || length>=VA_LIMIT) return STATUS_INVALID_PARAMETER;
     size_t size=ROUND_SIZE(0,length,page_mask);
@@ -1237,13 +1066,13 @@ static uint32_t create_section_impl(uintptr_t output, uint32_t access, uintptr_t
     if (section) {
         status=STATUS_OBJECT_NAME_COLLISION;
         if (name.flags&OBJ_OPENIF) {
-            status=publish_section_handle(section,access,output);
+            status=publish_section_handle(section,access,name.flags,output);
             if (!status) status=STATUS_OBJECT_NAME_EXISTS;
         }
         end_mapping();
         return status;
     }
-    section=section_serial < (GUEST_SECTION_MASK >> 2) ? vm_frames(PAGE) : NULL;
+    section=section_serial < LOCAL_SECTION_LIMIT ? vm_frames(PAGE) : NULL;
     void *frames=section ? vm_frames(size) : NULL;
     if (!frames) {
         if (section) vm_release_frames(section,PAGE);
@@ -1251,28 +1080,38 @@ static uint32_t create_section_impl(uintptr_t output, uint32_t access, uintptr_t
         return STATUS_NO_MEMORY;
     }
     section->image_size=0;
+    section->mapping=0;
     section->no_execute=flags==SEC_IMAGE_NO_EXECUTE;
     if (file) {
         /* Host reads release the worker's reader lease. Keep the allocated
          * frames private until the copy has succeeded and the writer can
          * publish both the section handle and its output atomically. */
         end_mapping();
-        status=browser_read_file_section((unsigned)file,frames,length);
+        if (protect==PAGE_READWRITE) {
+            unsigned result=browser_file_mapping((unsigned)file,FILE_MAP_BEGIN,frames,length,0);
+            if (result>=0x80000000u) status=result;
+            else if (!result) status=STATUS_INVALID_HANDLE;
+            else {
+                section->mapping=result;
+                section->file_length=length;
+            }
+        } else status=browser_read_file_section((unsigned)file,frames,length,flags==SEC_IMAGE && protect==PAGE_EXECUTE);
         begin_mapping();
         if (!status && image) status=section_image_layout(section,frames,length);
         if (!status && !guest_can_access(output,8,WRITE)) status=STATUS_ACCESS_VIOLATION;
-        if (!status && section_serial>=(GUEST_SECTION_MASK>>2)) status=STATUS_NO_MEMORY;
+        if (!status && section_serial>=LOCAL_SECTION_LIMIT) status=STATUS_NO_MEMORY;
         if (!status) {
             struct guest_section *existing=find_named_section(&name);
             if (existing) {
                 status=STATUS_OBJECT_NAME_COLLISION;
                 if (name.flags&OBJ_OPENIF) {
-                    status=publish_section_handle(existing,access,output);
+                    status=publish_section_handle(existing,access,name.flags,output);
                     if (!status) status=STATUS_OBJECT_NAME_EXISTS;
                 }
             }
         }
         if (status) {
+            if (section->mapping) browser_file_mapping(section->mapping,FILE_MAP_RELEASE,NULL,0,0);
             vm_release_frames(frames,size);
             vm_release_frames(section,PAGE);
             end_mapping();
@@ -1284,9 +1123,11 @@ static uint32_t create_section_impl(uintptr_t output, uint32_t access, uintptr_t
     section->refs=section->handles=0;
     section->heap_base=section->heap_size=0;
     section->protection=protect;
+    section->attributes=file ? SEC_FILE|(flags&SEC_IMAGE) : flags;
     section->chars=name.chars;
-    status=publish_section_handle(section,access,output);
+    status=publish_section_handle(section,access,name.flags,output);
     if (status) {
+        if (section->mapping) browser_file_mapping(section->mapping,FILE_MAP_RELEASE,NULL,0,0);
         vm_release_frames(frames,size);
         vm_release_frames(section,PAGE);
     } else if (owner) {
@@ -1304,6 +1145,7 @@ static uint32_t create_section_impl(uintptr_t output, uint32_t access, uintptr_t
 uint32_t create_guest_section(uintptr_t output, uint32_t access, uintptr_t attributes,
                               uintptr_t maximum, uint32_t protect, uint32_t flags, uint64_t file)
 {
+    reap_section_handles();
     return create_section_impl(output,access,attributes,maximum,protect,flags,file,0,NULL);
 }
 
@@ -1347,6 +1189,7 @@ uint32_t map_guest_section(uint64_t handle, uint64_t process, uintptr_t address,
     }
     struct guest_section *section=entry->section;
     if (section->image_size) {
+        if (!section->no_execute && guest_system_images_only()) { status=STATUS_INVALID_IMAGE_HASH; goto done; }
         if (!(entry->access&SECTION_MAP_READ)) { status=STATUS_ACCESS_DENIED; goto done; }
         if (offset || size>section->image_size || commit>section->image_size) {
             status=STATUS_INVALID_VIEW_SIZE;
@@ -1475,6 +1318,11 @@ static NTSTATUS detach_section_view(uintptr_t address, BOOL dib_owned)
     if (!link) return STATUS_NOT_MAPPED_VIEW;
     if (link->section->heap_base==(uintptr_t)link->view->base) return STATUS_ACCESS_DENIED;
     *slot=link->next;
+    if (link->section->mapping) {
+        struct guest_section *section=link->section;
+        size_t length=min(section->file_length-link->offset,link->view->size);
+        browser_file_mapping(section->mapping,FILE_MAP_DETACH,(char *)section->frames+link->offset,length,link->offset);
+    }
     delete_view(link->view); /* reset_page_vprot releases private pages or detaches shared frames. */
     release_guest_section(link->section);
     vm_release_frames(link,PAGE);
@@ -1522,20 +1370,22 @@ void unmap_guest_dib_section_view(uintptr_t base)
     end_mapping();
 }
 
-uint32_t close_guest_section(uint64_t handle)
+static uint32_t remove_section_handle(uint64_t handle,BOOL notify)
 {
-    begin_mapping();
     struct guest_section_handle **slot=&guest_section_handles;
     while (*slot && (*slot)->handle!=handle) slot=&(*slot)->next;
     struct guest_section_handle *entry=*slot;
+    if (notify && entry && (entry->flags&HANDLE_FLAG_PROTECT_FROM_CLOSE)) return STATUS_HANDLE_NOT_CLOSABLE;
     if (entry) {
         struct guest_section *section=entry->section;
-        if (!section->image_size && section->size<=SECTION_TRANSFER_LIMIT) {
+        if (notify && !section->mapping && !section->image_size && section->size<=SECTION_TRANSFER_LIMIT) {
             unsigned info[4]={0};
             broker_section(0,handle,NULL,0,info);
         }
         *slot=entry->next;
-        if (!--section->handles && section->chars) {
+        --section_handles;
+        if (!--section->handles) --section_objects;
+        if (!section->handles && section->chars) {
             struct guest_section **named=&guest_sections;
             while (*named!=section) named=&(*named)->next;
             *named=section->next;
@@ -1548,8 +1398,16 @@ uint32_t close_guest_section(uint64_t handle)
         release_guest_section(section);
         vm_release_frames(entry,PAGE);
     }
-    end_mapping();
     return entry ? STATUS_SUCCESS : STATUS_INVALID_HANDLE;
+}
+
+uint32_t close_guest_section(uint64_t handle)
+{
+    begin_mapping();
+    find_guest_section(handle);
+    const NTSTATUS status=remove_section_handle(handle,TRUE);
+    end_mapping();
+    return status;
 }
 __attribute__((export_name("mapLocaleNls"))) uintptr_t map_locale_nls(unsigned bytes)
 {
@@ -1639,9 +1497,29 @@ __attribute__((export_name("discardWineNormalization"))) void discard_wine_norma
     discard_guest_data_view(address);
 }
 
+/* Protect the guest's existing code as well as new allocations. The loader
+ * maps PE images separately. Anonymous sections cannot map executable views. */
+static BOOL dynamic_code_change(uintptr_t address,size_t size,unsigned prot)
+{
+    if (!__atomic_load_n(&guest_dynamic_code_policy,__ATOMIC_ACQUIRE)) return FALSE;
+    if (prot&(PAGE_EXECUTE|PAGE_EXECUTE_READ|PAGE_EXECUTE_READWRITE|PAGE_EXECUTE_WRITECOPY))
+        return TRUE;
+    if (!(prot&(PAGE_READWRITE|PAGE_WRITECOPY)) || !address || !size ||
+        address>=VA_LIMIT || size>VA_LIMIT-address) return FALSE;
+    BOOL found=FALSE;
+    begin_mapping();
+    if (find_view((void *)address,size))
+        for (uintptr_t p=address & ~(uintptr_t)(PAGE-1);p<address+size;p+=PAGE)
+            if (get_page_vprot((void *)p)&VPROT_EXEC) { found=TRUE; break; }
+    end_mapping();
+    return found;
+}
+
 uint32_t wine_vm_call(unsigned op, uintptr_t process, uintptr_t *addr, size_t *size,
                       uintptr_t zero_bits, unsigned flags, unsigned prot, unsigned *old)
 {
+    if ((op==VM_PROTECT || op==VM_ALLOC) && process==UINTPTR_MAX && dynamic_code_change(*addr,*size,prot))
+        return STATUS_DYNAMIC_CODE_BLOCKED;
     if (op == VM_PROTECT && (*addr & ~(uintptr_t)(PAGE - 1)) == EXECUTE_SHARED_USER_DATA &&
         prot != PAGE_READONLY) return STATUS_INVALID_PAGE_PROTECTION;
     if (op==VM_GUEST_ALLOC) {
@@ -1798,11 +1676,26 @@ uint32_t guest_flush_view(uintptr_t process,uintptr_t address,uintptr_t length,u
     const struct file_view *view=find_view((void *)addr,size ? size : 1);
     if (!view) return STATUS_NOT_MAPPED_VIEW;
     if (is_view_valloc(view)) return STATUS_NOT_MAPPED_DATA;
-    /* File sections are read-only. Pagefile sections already share their
-     * frames, so the mapping writer lease is the full coherence barrier. */
     if (!size) size=view->size-(addr-(uintptr_t)view->base);
     size=(size+(addr&page_mask)+page_mask)&~(size_t)page_mask;
     addr&=~(uintptr_t)page_mask;
+    for (struct guest_section_view *link=guest_section_views;link;link=link->next) {
+        if (link->view!=view || !link->section->mapping) continue;
+        struct guest_section *section=link->section;
+        size_t offset=link->offset+addr-(uintptr_t)view->base;
+        size_t count=min(size,section->file_length-offset);
+        /* Pin the frames across the provider wait. Another thread can close
+         * the handle and detach the view while the mapping lease is free. */
+        ++section->refs;
+        end_mapping();
+        NTSTATUS status=browser_file_mapping(section->mapping,FILE_MAP_SYNC,(char *)section->frames+offset,count,offset);
+        begin_mapping();
+        release_guest_section(section);
+        if (status) return status;
+        if (!guest_can_access(address,sizeof(addr),WRITE) || !guest_can_access(length,sizeof(size),WRITE) ||
+            (iosb && !guest_can_access(iosb,sizeof(IO_STATUS_BLOCK),WRITE))) return STATUS_ACCESS_VIOLATION;
+        break;
+    }
     guest_write(address,&addr,sizeof(addr));
     guest_write(length,&size,sizeof(size));
     if (iosb) {
@@ -1933,7 +1826,7 @@ static NTSTATUS attach_image_section(struct guest_section *section,uintptr_t *ba
         status=populate_image(view,section->headers,&file);
         if (!status) {
             ++section->refs;
-            *link=(struct guest_section_view){guest_section_views,section,view,FALSE};
+            *link=(struct guest_section_view){guest_section_views,section,view,FALSE,0};
             guest_section_views=link;
             *base=(uintptr_t)view->base;
             return STATUS_SUCCESS;

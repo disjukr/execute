@@ -30,7 +30,12 @@ NTSTATUS WINAPI NtUnmapViewOfSection(HANDLE process, void *addr) { return STATUS
 extern void end_process(DWORD status) __attribute__((noreturn));
 NTSTATUS WINAPI NtTerminateProcess(HANDLE process, LONG status)
 {
-    if (process && process != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+    if (process && process != NtCurrentProcess()) {
+        unsigned self;
+        NTSTATUS ret=process_call(RPC_TERMINATE_TARGET,HandleToULong(process),status,NULL,NULL,&self);
+        if (ret || !self) return ret;
+        process=NtCurrentProcess();
+    }
     unsigned code;
     NTSTATUS ret = process_call(RPC_PROCESS_TERMINATE, HandleToULong(process), status, NULL, NULL, &code);
     if (ret || !process) return ret;

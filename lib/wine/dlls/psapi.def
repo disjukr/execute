@@ -3,9 +3,12 @@ EXPORTS
 EnumProcessModules=kernelbase.K32EnumProcessModules @5
 EnumProcessModulesEx=kernelbase.K32EnumProcessModulesEx @6
 EnumProcesses=kernelbase.K32EnumProcesses @7
+GetMappedFileNameW=kernelbase.K32GetMappedFileNameW @13
 GetModuleBaseNameA=kernelbase.K32GetModuleBaseNameA @14
 GetModuleBaseNameW=kernelbase.K32GetModuleBaseNameW @15
 GetModuleFileNameExA=kernelbase.K32GetModuleFileNameExA @16
 GetModuleFileNameExW=kernelbase.K32GetModuleFileNameExW @17
 GetModuleInformation=kernelbase.K32GetModuleInformation @18
+GetPerformanceInfo=kernelbase.K32GetPerformanceInfo @19
 GetProcessMemoryInfo=kernelbase.K32GetProcessMemoryInfo @22
+QueryWorkingSetEx=kernelbase.K32QueryWorkingSetEx @27

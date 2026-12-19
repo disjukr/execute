@@ -24,6 +24,7 @@ __declspec(dllimport) NTSTATUS WINAPI RtlWaitOnAddress(const void *,const void *
 enum { TEB_LAST_ERROR_VALUE = 0x68 };
 DWORD WINAPI GetLastError(void) { return __readgsdword(TEB_LAST_ERROR_VALUE); }
 void WINAPI SetLastError(DWORD code) { __writegsdword(TEB_LAST_ERROR_VALUE,code); }
+
 static void resource_error(DWORD code) { SetLastError(code); }
 #include "current-directory.h"
 #include "kernelbase-error-mode.h"
@@ -134,6 +135,22 @@ void WINAPI InitOnceInitialize(PINIT_ONCE once)
     once->Ptr=NULL;
 }
 
+static BOOL process_mitigation(BOOL set,PROCESS_MITIGATION_POLICY policy,void *buffer,SIZE_T length)
+{
+    if (!buffer || length!=sizeof(DWORD)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    DWORD error=GuiRequest((HWND)(ULONG_PTR)set,GUI_PROCESS_MITIGATION,policy,(unsigned *)buffer);
+    if (error) SetLastError(error);
+    return !error;
+}
+
+BOOL WINAPI SetProcessMitigationPolicy(PROCESS_MITIGATION_POLICY policy,void *buffer,SIZE_T length)
+{
+    return process_mitigation(TRUE,policy,buffer,length);
+}
+
 BOOL WINAPI GetProcessMitigationPolicy(HANDLE process,PROCESS_MITIGATION_POLICY policy,
                                        void *buffer,SIZE_T length)
 {
@@ -141,10 +158,18 @@ BOOL WINAPI GetProcessMitigationPolicy(HANDLE process,PROCESS_MITIGATION_POLICY 
         SetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
     }
-    if (policy!=ProcessDEPPolicy) {
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return FALSE;
+    if (policy==ProcessMitigationOptionsMask) {
+        /* Guest instruction fetch enforces DEP on every process. The mask
+         * describes creation policies that this runtime can honor. */
+        const ULONG64 mask[2]={PROCESS_CREATION_MITIGATION_POLICY_DEP_ENABLE,0};
+        if (!buffer || (length!=sizeof(mask[0]) && length!=sizeof(mask))) {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+        memcpy(buffer,mask,length);
+        return TRUE;
     }
+    if (policy!=ProcessDEPPolicy) return process_mitigation(FALSE,policy,buffer,length);
     if (!buffer || length!=sizeof(PROCESS_MITIGATION_DEP_POLICY)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -237,6 +262,37 @@ BOOL WINAPI MoveFileExW(LPCWSTR source,LPCWSTR destination,DWORD flags)
     DWORD status=GuiRequest(NULL,GUI_FILE_MOVE,!!(flags&MOVEFILE_REPLACE_EXISTING),(unsigned *)paths);
     if (status) SetLastError(status);
     return !status;
+}
+
+/* Apply Wine's attribute and exclusive-open checks before replacing either
+ * name. The guest file provider can rename over a closed target directly. */
+BOOL WINAPI ReplaceFileW(LPCWSTR replaced,LPCWSTR replacement,LPCWSTR backup,DWORD flags,
+                         void *exclude,void *reserved)
+{
+    if (!replaced || !replacement || exclude || reserved) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (flags&~(REPLACEFILE_IGNORE_MERGE_ERRORS|REPLACEFILE_IGNORE_ACL_ERRORS)) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    DWORD attrs=GetFileAttributesW(replaced);
+    if (attrs==INVALID_FILE_ATTRIBUTES) return FALSE;
+    if (attrs&(FILE_ATTRIBUTE_READONLY|FILE_ATTRIBUTE_DIRECTORY)) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    HANDLE file=CreateFileW(replacement,GENERIC_READ|GENERIC_WRITE,0,NULL,OPEN_EXISTING,0,NULL);
+    if (file==INVALID_HANDLE_VALUE) return FALSE;
+    CloseHandle(file);
+    if (!backup) return MoveFileExW(replacement,replaced,MOVEFILE_REPLACE_EXISTING);
+    if (!MoveFileExW(replaced,backup,MOVEFILE_REPLACE_EXISTING)) return FALSE;
+    if (MoveFileExW(replacement,replaced,0)) return TRUE;
+    DWORD error=GetLastError();
+    MoveFileExW(backup,replaced,0);
+    SetLastError(error);
+    return FALSE;
 }
 
 /* Wine CreateHardLinkW sets FileLinkInformation on the existing file. The
@@ -454,17 +510,27 @@ static BOOL is_pipe_handle(HANDLE file)
 {
     return ((ULONG_PTR)file & ~(ULONG_PTR)0x0ffffffc)==0x50000003;
 }
-BOOL WINAPI SetHandleInformation(HANDLE file,DWORD mask,DWORD flags)
+
+static BOOL pipe_process_id(HANDLE file,ULONG *pid,BOOL server)
 {
-    if (is_pipe_handle(file)) {
-        DWORD args[]={HandleToULong(file),mask,flags};
-        return pipe_operation(1,args);
+    if (!pid || !is_pipe_handle(file)) {
+        SetLastError(!pid ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE);
+        return FALSE;
     }
-    DWORD current;
-    if (!GetHandleInformation(file,&current)) return FALSE;
-    if ((current&mask)==(flags&mask)) return TRUE;
-    SetLastError(ERROR_NOT_SUPPORTED);
-    return FALSE;
+    DWORD args[]={HandleToULong(file),server};
+    if (!pipe_operation(14,args)) return FALSE;
+    *pid=args[0];
+    return TRUE;
+}
+
+BOOL WINAPI GetNamedPipeClientProcessId(HANDLE file,ULONG *pid)
+{
+    return pipe_process_id(file,pid,FALSE);
+}
+
+BOOL WINAPI GetNamedPipeServerProcessId(HANDLE file,ULONG *pid)
+{
+    return pipe_process_id(file,pid,TRUE);
 }
 
 DWORD WINAPI GetFileType(HANDLE file)
@@ -695,16 +761,17 @@ BOOL WINAPI GetFileInformationByHandleEx(HANDLE file,FILE_INFO_BY_HANDLE_CLASS k
     DWORD required;
     switch (kind) {
     case FileBasicInfo: required=sizeof(FILE_BASIC_INFO); break;
+    case FileNameInfo: required=sizeof(FILE_NAME_INFO); break;
     case FileAttributeTagInfo: required=sizeof(FILE_ATTRIBUTE_TAG_INFO); break;
     case FileIdInfo: required=sizeof(FILE_ID_INFO); break;
     case FileStandardInfo: required=sizeof(FILE_STANDARD_INFO); break;
     default: SetLastError(ERROR_NOT_SUPPORTED); return FALSE;
     }
     if (!output || size<required) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
-    if (kind==FileStandardInfo || kind==FileBasicInfo) {
+    if (kind==FileStandardInfo || kind==FileBasicInfo || kind==FileNameInfo) {
         ULONG_PTR io[2];
         const NTSTATUS status=NtQueryInformationFile(file,io,output,size,
-            kind==FileBasicInfo ? guest_file_basic_information : guest_file_standard_information);
+            kind==FileNameInfo ? 9 : kind==FileBasicInfo ? guest_file_basic_information : guest_file_standard_information);
         if (status<0) SetLastError(RtlNtStatusToDosErrorNoTeb(status));
         return status>=0;
     }
@@ -878,7 +945,12 @@ SIZE_T WINAPI VirtualQueryEx(HANDLE process,LPCVOID address,MEMORY_BASIC_INFORMA
     if (process!=GetCurrentProcess()) {
         DWORD id=GetProcessId(process);
         if (!id) return 0;
-        if (id!=GetCurrentProcessId()) { SetLastError(ERROR_NOT_SUPPORTED); return 0; }
+        if (id!=GetCurrentProcessId()) {
+            ULONG_PTR args[]={(ULONG_PTR)address,(ULONG_PTR)info,size};
+            NTSTATUS status=GuiRequest((HWND)process,GUI_PROCESS_MEMORY,CHILD_QUERY,(unsigned *)args);
+            if (status<0) { SetLastError(RtlNtStatusToDosErrorNoTeb(status)); return 0; }
+            return sizeof(*info);
+        }
     }
     return VirtualQuery(address,info,size);
 }
@@ -955,6 +1027,19 @@ BOOL WINAPI SetFileTime(HANDLE file,const FILETIME *creation,const FILETIME *acc
     DWORD status=GuiRequest(NULL,GUI_FILE_SET_METADATA,2,(unsigned *)&query);
     if (status) SetLastError(status);
     return !status;
+}
+
+/* The virtual desktop has no independent suspend clock. Both interrupt
+ * times use the same monotonic origin as GetTickCount64, in 100 ns units. */
+void WINAPI QueryInterruptTimePrecise(ULONGLONG *time)
+{
+    if (!GuiRequest(NULL,GUI_PRECISE_SYSTEM_TIME,1,(unsigned *)time))
+        *time=ExecuteGuestGetTickCount64()*10000;
+}
+
+void WINAPI QueryUnbiasedInterruptTimePrecise(ULONGLONG *time)
+{
+    QueryInterruptTimePrecise(time);
 }
 
 void WINAPI GetSystemTimePreciseAsFileTime(FILETIME *time)
@@ -1143,6 +1228,33 @@ static BOOL set_ntstatus(NTSTATUS status)
 
 #include "kernelbase-thread-information.h"
 
+static BOOL process_power_information(HANDLE process,PROCESS_INFORMATION_CLASS type,void *buffer,DWORD size,BOOL set)
+{
+    if (type!=ProcessPowerThrottling) return set_ntstatus(STATUS_NOT_SUPPORTED);
+    if (!buffer || size!=sizeof(PROCESS_POWER_THROTTLING_STATE)) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    if (process!=GetCurrentProcess() && (ULONG_PTR)process>MAXDWORD) return set_ntstatus(STATUS_INVALID_HANDLE);
+    PROCESS_POWER_THROTTLING_STATE *state=buffer;
+    unsigned data=0;
+    if (set) {
+        if (state->Version!=1 || (state->ControlMask&~5u) || (state->StateMask&~state->ControlMask))
+            return set_ntstatus(STATUS_INVALID_PARAMETER);
+        data=0x10000|state->ControlMask|(state->StateMask<<8);
+    }
+    NTSTATUS status=GuiRequest((HWND)process,GUI_PROCESS_POWER,data,&data);
+    if (!status && !set) *state=(PROCESS_POWER_THROTTLING_STATE){1,data&5,(data>>8)&5};
+    return set_ntstatus(status);
+}
+
+BOOL WINAPI GetProcessInformation(HANDLE process,PROCESS_INFORMATION_CLASS type,void *buffer,DWORD size)
+{
+    return process_power_information(process,type,buffer,size,FALSE);
+}
+
+BOOL WINAPI SetProcessInformation(HANDLE process,PROCESS_INFORMATION_CLASS type,void *buffer,DWORD size)
+{
+    return process_power_information(process,type,buffer,size,TRUE);
+}
+
 static NTSTATUS thread_handle_request(HANDLE handle, DWORD operation, DWORD argument, DWORD *result)
 {
     if ((ULONG_PTR)handle>MAXDWORD && handle!=GetCurrentThread() && handle!=GetCurrentProcess())
@@ -1174,6 +1286,16 @@ INT WINAPI GetThreadPriority(HANDLE thread)
 BOOL WINAPI SetThreadPriority(HANDLE thread, INT priority)
 {
     return set_ntstatus(thread_handle_request(thread,RPC_SET_THREAD_PRIORITY,priority,NULL));
+}
+
+BOOL WINAPI SetHandleInformation(HANDLE file,DWORD mask,DWORD flags)
+{
+    if (is_pipe_handle(file)) {
+        DWORD args[]={HandleToULong(file),mask,flags};
+        return pipe_operation(1,args);
+    }
+    mask&=HANDLE_FLAG_INHERIT|HANDLE_FLAG_PROTECT_FROM_CLOSE;
+    return set_ntstatus(thread_handle_request(file,RPC_GET_HANDLE_FLAGS,MAKELONG(mask,flags&mask),NULL));
 }
 
 BOOL WINAPI GetHandleInformation(HANDLE handle, DWORD *flags)

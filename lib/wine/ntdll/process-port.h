@@ -96,11 +96,23 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE *ph,HANDLE *th,ACCESS_MASK pa,ACCESS_
     OBJECT_ATTRIBUTES *po,OBJECT_ATTRIBUTES *to,ULONG flags,ULONG tflags,RTL_USER_PROCESS_PARAMETERS *params,
     PS_CREATE_INFO *info,PS_ATTRIBUTE_LIST *attrs)
 {
-    BOOL primary_identity=FALSE;
+    ULONG_PTR primary_token=0,job=0;
+    DWORD64 child_policy=0;
     const HANDLE *handles=NULL;
     SIZE_T count=0;
     for (SIZE_T i=0; offsetof(PS_ATTRIBUTE_LIST,Attributes[i+1]) <= attrs->TotalLength; ++i) {
         const PS_ATTRIBUTE *attr=&attrs->Attributes[i];
+        if (attr->Attribute==PS_ATTRIBUTE_JOB_LIST) {
+            if (job || !attr->ValuePtr || attr->Size!=sizeof(HANDLE)) return STATUS_INVALID_PARAMETER;
+            memcpy(&job,attr->ValuePtr,sizeof(job));
+            if (!job || job>0xffffffffu) return STATUS_INVALID_HANDLE;
+        }
+        if (attr->Attribute==PS_ATTRIBUTE_CHILD_PROCESS_POLICY) {
+            if (child_policy || !attr->ValuePtr || (attr->Size!=4 && attr->Size!=8))
+                return STATUS_INVALID_PARAMETER;
+            memcpy(&child_policy,attr->ValuePtr,attr->Size);
+            if (child_policy&~(DWORD64)PROCESS_CREATION_CHILD_PROCESS_RESTRICTED) return STATUS_NOT_SUPPORTED;
+        }
         if (attr->Attribute==PS_ATTRIBUTE_HANDLE_LIST) {
             if (handles || !attr->ValuePtr || attr->Size%sizeof(HANDLE) || attr->Size>1024*sizeof(HANDLE))
                 return STATUS_INVALID_PARAMETER;
@@ -111,7 +123,7 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE *ph,HANDLE *th,ACCESS_MASK pa,ACCESS_
         if (attr->Size!=sizeof(HANDLE)) return STATUS_INVALID_PARAMETER;
         NTSTATUS status=validate_guest_process_token(attr->Value);
         if (status) return status;
-        primary_identity=TRUE;
+        primary_token=attr->Value;
     }
     unsigned ids[4];
     /* Marshal normalized Wine parameters before the caller releases them.
@@ -120,9 +132,10 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE *ph,HANDLE *th,ACCESS_MASK pa,ACCESS_
         (ULONG_PTR)params->CommandLine.Buffer,(ULONG_PTR)params->CurrentDirectory.DosPath.Buffer,
         (ULONG_PTR)params->Environment,params->EnvironmentSize,
         (ULONG_PTR)params->hStdInput,(ULONG_PTR)params->hStdOutput,(ULONG_PTR)params->hStdError,
-        (ULONG_PTR)params->ConsoleHandle,(ULONG_PTR)handles,count,!!(flags & PROCESS_CREATE_FLAGS_INHERIT_HANDLES)
+        (ULONG_PTR)params->ConsoleHandle,(ULONG_PTR)handles,count,!!(flags & PROCESS_CREATE_FLAGS_INHERIT_HANDLES),
+        !!(flags & PROCESS_CREATE_FLAGS_BREAKAWAY),job,child_policy,primary_token
     };
-    NTSTATUS status = process_call(RPC_PROCESS_CREATE,primary_identity,1,params->ImagePathName.Buffer,
+    NTSTATUS status = process_call(RPC_PROCESS_CREATE,!!primary_token,1,params->ImagePathName.Buffer,
                                    (const WCHAR *)startup,ids);
     if (status) return status;
     *ph = ULongToHandle(ids[0]);
@@ -137,7 +150,7 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE *ph,HANDLE *th,ACCESS_MASK pa,ACCESS_
     return STATUS_SUCCESS;
 }
 
-extern NTSTATUS new_guest_thread(SIZE_T, PRTL_THREAD_START_ROUTINE, void *, DWORD, ULONG *, HANDLE *, TEB **);
+extern NTSTATUS new_guest_thread(SIZE_T, PRTL_THREAD_START_ROUTINE, void *, DWORD, ULONG *, HANDLE *, TEB **, KAFFINITY);
 NTSTATUS WINAPI NtCreateThreadEx(HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr, HANDLE process,
                                  PRTL_THREAD_START_ROUTINE start, void *arg, ULONG flags, ULONG_PTR zero_bits,
                                  SIZE_T commit, SIZE_T reserve, PS_ATTRIBUTE_LIST *attrs)
@@ -146,7 +159,18 @@ NTSTATUS WINAPI NtCreateThreadEx(HANDLE *handle, ACCESS_MASK access, OBJECT_ATTR
         (attr && (attr->Attributes || attr->SecurityDescriptor))) return STATUS_NOT_SUPPORTED;
     ULONG tid;
     TEB *teb;
-    NTSTATUS status = new_guest_thread(max(commit,reserve),start,arg,flags,&tid,handle,&teb);
+    KAFFINITY mask=0;
+    /* The guest has a single processor group. Pass its affinity to the
+       scheduler before the thread can be resumed or observed. */
+    for (SIZE_T i=0; offsetof(PS_ATTRIBUTE_LIST,Attributes[i+1]) <= attrs->TotalLength; ++i) {
+        const PS_ATTRIBUTE *in=&attrs->Attributes[i];
+        if (in->Attribute!=PS_ATTRIBUTE_GROUP_AFFINITY) continue;
+        const GROUP_AFFINITY *group=in->ValuePtr;
+        if (!group || in->Size!=sizeof(*group) || group->Group || !group->Mask ||
+            group->Reserved[0] || group->Reserved[1] || group->Reserved[2]) return STATUS_INVALID_PARAMETER;
+        mask=group->Mask;
+    }
+    NTSTATUS status = new_guest_thread(max(commit,reserve),start,arg,flags,&tid,handle,&teb,mask);
     if (status) return status;
     for (SIZE_T i=0; offsetof(PS_ATTRIBUTE_LIST,Attributes[i+1]) <= attrs->TotalLength; ++i) {
         PS_ATTRIBUTE *out = &attrs->Attributes[i];

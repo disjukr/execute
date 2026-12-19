@@ -1,26 +1,4 @@
-/* SPDX-License-Identifier: LGPL-2.1-or-later
- * Guest tokens are immutable and never carry TOKEN_ADJUST_* rights.
- * Preserve invalid-handle errors before returning access denied. */
-static BOOL deny_token_adjustment(HANDLE token)
-{
-    TOKEN_TYPE type;
-    DWORD size;
-    if (execute_GetTokenInformation(token,TokenType,&type,sizeof(type),&size))
-        SetLastError(ERROR_ACCESS_DENIED);
-    return FALSE;
-}
-
-BOOL WINAPI execute_SetTokenInformation(HANDLE token,TOKEN_INFORMATION_CLASS cls,void *info,DWORD length)
-{
-    return deny_token_adjustment(token);
-}
-
-BOOL WINAPI execute_AdjustTokenPrivileges(HANDLE token,BOOL disable,TOKEN_PRIVILEGES *new_state,
-                                         DWORD size,TOKEN_PRIVILEGES *previous,DWORD *needed)
-{
-    return deny_token_adjustment(token);
-}
-
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
 /* Check ordinary allow/deny ACEs in their stored order. No host identity
  * or privilege elevation is available to the guest. */
 BOOL WINAPI execute_AccessCheck(PSECURITY_DESCRIPTOR sd,HANDLE token,DWORD access,GENERIC_MAPPING *mapping,
@@ -54,12 +32,18 @@ BOOL WINAPI execute_AccessCheck(PSECURITY_DESCRIPTOR sd,HANDLE token,DWORD acces
     }
     union { TOKEN_USER user; BYTE data[sizeof(TOKEN_USER)+SECURITY_MAX_SID_SIZE]; } identity;
     union { TOKEN_GROUPS groups; BYTE data[512]; } members;
+    union { TOKEN_GROUPS groups; BYTE data[2048]; } restricted;
     if (!execute_GetTokenInformation(token,TokenUser,&identity,sizeof(identity),&n) ||
-        !execute_GetTokenInformation(token,TokenGroups,&members,sizeof(members),&n)) return FALSE;
-    DWORD permit=RtlEqualSid(owner,identity.user.User.Sid) ? READ_CONTROL|WRITE_DAC : 0,deny=0;
-    if (!present || !acl) permit|=mapping->GenericAll|access;
-    else {
-        if (!RtlValidAcl(acl)) { SetLastError(ERROR_INVALID_ACL); return FALSE; }
+        !execute_GetTokenInformation(token,TokenGroups,&members,sizeof(members),&n) ||
+        !execute_GetTokenInformation(token,TokenRestrictedSids,&restricted,sizeof(restricted),&n)) return FALSE;
+    DWORD permit=mapping->GenericAll|access;
+    if (present && acl && !RtlValidAcl(acl)) { SetLastError(ERROR_INVALID_ACL); return FALSE; }
+    /* A restricting SID must independently authorize each granted right.
+     * A deny-only SID remains eligible for deny ACEs on the first pass. */
+    for (unsigned pass=0;present && acl && pass<(restricted.groups.GroupCount ? 2u : 1u);pass++) {
+        TOKEN_GROUPS *groups=pass ? &restricted.groups : &members.groups;
+        DWORD allow=(!pass && !(identity.user.User.Attributes&SE_GROUP_USE_FOR_DENY_ONLY) &&
+                     RtlEqualSid(owner,identity.user.User.Sid)) ? READ_CONTROL|WRITE_DAC : 0,deny=0;
         BYTE *next=(BYTE *)(acl+1);
         for (UINT i=0;i<acl->AceCount;++i) {
             ACCESS_ALLOWED_ACE *ace=(ACCESS_ALLOWED_ACE *)next;
@@ -74,15 +58,21 @@ BOOL WINAPI execute_AccessCheck(PSECURITY_DESCRIPTOR sd,HANDLE token,DWORD acces
                 SetLastError(ERROR_INVALID_ACL);
                 return FALSE;
             }
-            BOOL match=RtlEqualSid(sid,identity.user.User.Sid);
-            for (UINT j=0;!match && j<members.groups.GroupCount;j++) {
-                SID_AND_ATTRIBUTES entry=members.groups.Groups[j];
-                if ((entry.Attributes&SE_GROUP_ENABLED) && RtlEqualSid(sid,entry.Sid)) match=TRUE;
+            BOOL denying=ace->Header.AceType==ACCESS_DENIED_ACE_TYPE;
+            BOOL match=!pass && (denying || !(identity.user.User.Attributes&SE_GROUP_USE_FOR_DENY_ONLY)) &&
+                       RtlEqualSid(sid,identity.user.User.Sid);
+            for (UINT j=0;!match && j<groups->GroupCount;j++) {
+                SID_AND_ATTRIBUTES entry=groups->Groups[j];
+                if ((entry.Attributes&(SE_GROUP_ENABLED|(denying ? SE_GROUP_USE_FOR_DENY_ONLY : 0))) &&
+                    RtlEqualSid(sid,entry.Sid)) match=TRUE;
             }
             if (!match) continue;
-            if (ace->Header.AceType==ACCESS_DENIED_ACE_TYPE) deny|=ace->Mask&~permit;
-            else permit|=ace->Mask&~deny;
+            DWORD mask=ace->Mask;
+            execute_MapGenericMask(&mask,mapping);
+            if (denying) deny|=mask&~allow;
+            else allow|=mask&~deny;
         }
+        permit=pass ? permit&allow : allow;
     }
     permit&=~(ACCESS_SYSTEM_SECURITY|MAXIMUM_ALLOWED);
     privileges->PrivilegeCount=privileges->Control=0;

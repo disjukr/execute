@@ -697,6 +697,7 @@ void init_guest_thread(TEB *teb, PEB *peb, void *bottom, void *top, unsigned pid
     teb->Tib.Self = &teb->Tib;
     teb->Tib.StackBase = top;
     teb->Tib.StackLimit = bottom;
+    teb->DeallocationStack = bottom;
     /* Wine's init_teb initializes the scratch string used by ANSI wrappers. */
     teb->StaticUnicodeString.Buffer = teb->StaticUnicodeBuffer;
     teb->StaticUnicodeString.MaximumLength = sizeof(teb->StaticUnicodeBuffer);
