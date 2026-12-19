@@ -15,6 +15,7 @@ __declspec(dllimport) WCHAR WINAPI RtlDowncaseUnicodeChar(WCHAR);
 #include "wine-crypt32.inc"
 #include "wine-base64.inc"
 #include "crypt32-decode.h"
+#include "crypt32-name.h"
 #include "crypt32-usage.h"
 #include "crypt32-store.h"
 #include "crypt32-query.h"

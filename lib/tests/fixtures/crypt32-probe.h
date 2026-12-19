@@ -35,6 +35,11 @@ static __attribute__((noinline)) void check_cert_store(HMODULE crypt)
     CERT_IMPORT(CertVerifyTimeValidity);
     CERT_IMPORT(CertVerifyValidityNesting);
     CERT_IMPORT(CertFindExtension);
+    CERT_IMPORT(CertFindRDNAttr);
+    CERT_IMPORT(CertNameToStrW);
+    CERT_IMPORT(CertNameToStrA);
+    CERT_IMPORT(CertRDNValueToStrW);
+    CERT_IMPORT(CertRDNValueToStrA);
     CERT_IMPORT(CertGetIntendedKeyUsage);
     CERT_IMPORT(CertGetEnhancedKeyUsage);
     CERT_IMPORT(CertGetCertificateChain);
@@ -94,6 +99,41 @@ static __attribute__((noinline)) void check_cert_store(HMODULE crypt)
         if (pCertFindExtension(szOID_BASIC_CONSTRAINTS2,info->cExtension,info->rgExtension)!=info->rgExtension ||
             pCertFindExtension(szOID_KEY_USAGE,info->cExtension,info->rgExtension) ||
             pCertFindExtension(szOID_KEY_USAGE,0,NULL)) ExitProcess(1519);
+    }
+    {
+        WCHAR name[40], short_name[40];
+        char ansi[40];
+        /* O=A,B and a Korean common name, encoded as UTF-8. */
+        BYTE data[]={
+            0x30,0x1f,0x31,0x0c,0x30,0x0a,0x06,0x03,0x55,0x04,0x0a,0x13,3,'A',',','B',
+            0x31,0x0f,0x30,0x0d,0x06,0x03,0x55,0x04,0x03,0x0c,6,0xed,0x95,0x9c,0xea,0xb8,0x80,
+        };
+        CERT_NAME_BLOB blob={sizeof(data),data};
+        if (pCertNameToStrW(X509_ASN_ENCODING,&cert->pCertInfo->Subject,CERT_X500_NAME_STR,NULL,0)!=16 ||
+            pCertNameToStrW(X509_ASN_ENCODING,&cert->pCertInfo->Subject,CERT_X500_NAME_STR,name,40)!=16 ||
+            lstrcmpW(name,L"CN=Execute Test") ||
+            pCertNameToStrA(X509_ASN_ENCODING,&cert->pCertInfo->Issuer,CERT_OID_NAME_STR,ansi,40)!=21 ||
+            lstrcmpA(ansi,"2.5.4.3=Execute Test")) ExitProcess(1530);
+        DWORD flags=CERT_X500_NAME_STR|CERT_NAME_STR_REVERSE_FLAG|CERT_NAME_STR_SEMICOLON_FLAG;
+        DWORD count=pCertNameToStrW(X509_ASN_ENCODING,&blob,flags,name,40);
+        if (count!=15 || lstrcmpW(name,L"CN=\xd55c\xae00; O=\"A,B\"") ||
+            pCertNameToStrW(X509_ASN_ENCODING,&blob,flags,NULL,0)!=count) ExitProcess(1531);
+        for (DWORD n=1;n<=count;n++)
+        {
+            short_name[n-1]=short_name[n]=0x5555;
+            if (pCertNameToStrW(X509_ASN_ENCODING,&blob,flags,short_name,n)!=n ||
+                short_name[n-1] || short_name[n]!=0x5555) ExitProcess(1532);
+            for (DWORD i=0;i<n-1;i++) if (short_name[i]!=name[i]) ExitProcess(1533);
+        }
+        blob.cbData--;
+        if (pCertNameToStrW(X509_ASN_ENCODING,&blob,flags,name,40)!=1 || name[0]) ExitProcess(1534);
+        CERT_RDN_ATTR attr={szOID_COMMON_NAME,CERT_RDN_PRINTABLE_STRING,{3,data+13}};
+        CERT_RDN rdn={1,&attr};
+        CERT_NAME_INFO info={1,&rdn};
+        if (pCertFindRDNAttr(szOID_COMMON_NAME,&info)!=&attr || pCertFindRDNAttr(szOID_ORGANIZATION_NAME,&info) ||
+            pCertRDNValueToStrW(attr.dwValueType,&attr.Value,name,40)!=4 || lstrcmpW(name,L"A,B") ||
+            pCertRDNValueToStrA(attr.dwValueType,&attr.Value,ansi,40)!=4 || lstrcmpA(ansi,"A,B") ||
+            pCertRDNValueToStrW(attr.dwValueType,&attr.Value,name,3)!=1 || name[0]) ExitProcess(1535);
     }
     {
         BYTE raw[]={0x03,0x03,0x07,0xa0,0x80};

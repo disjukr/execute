@@ -33,3 +33,8 @@ CertVerifyValidityNesting @1025
 CertFindExtension @1026
 CertGetIntendedKeyUsage @1027
 CertGetEnhancedKeyUsage @1028
+CertFindRDNAttr @1029
+CertRDNValueToStrA @1030
+CertRDNValueToStrW @1031
+CertNameToStrA @1032
+CertNameToStrW @1033
