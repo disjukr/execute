@@ -61,3 +61,4 @@ midiInAddBuffer @58
 midiInStart @59
 midiInStop @60
 midiInReset @61
+waveOutGetPosition @62

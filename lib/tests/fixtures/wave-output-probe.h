@@ -10,6 +10,7 @@ static void check_wave_output(HMODULE mm)
     LOAD_WAVE(waveOutWrite);
     LOAD_WAVE(waveOutPause);
     LOAD_WAVE(waveOutRestart);
+    LOAD_WAVE(waveOutGetPosition);
     LOAD_WAVE(waveOutReset);
     LOAD_WAVE(waveOutUnprepareHeader);
     LOAD_WAVE(waveOutClose);
@@ -23,18 +24,36 @@ static void check_wave_output(HMODULE mm)
         pwaveOutOpen(&wave,WAVE_MAPPER,&format,(DWORD_PTR)event,0,CALLBACK_EVENT) ||
         WaitForSingleObject(event,0)!=WAIT_OBJECT_0) ExitProcess(289);
     WAVEHDR header={(LPSTR)silence,1600};
+    MMTIME position={TIME_SAMPLES};
+    if (pwaveOutGetPosition(wave,NULL,sizeof(position))!=MMSYSERR_INVALPARAM ||
+        pwaveOutGetPosition(wave,&position,sizeof(position)-1)!=MMSYSERR_ERROR ||
+        pwaveOutGetPosition(wave,&position,sizeof(position)) || position.u.sample) ExitProcess(293);
     if (pwaveOutPause(wave) || pwaveOutPause(wave) ||
         pwaveOutPrepareHeader(wave,&header,sizeof(header)) ||
         pwaveOutWrite(wave,&header,sizeof(header)) ||
         WaitForSingleObject(event,100)!=WAIT_TIMEOUT || !(header.dwFlags&WHDR_INQUEUE) ||
+        pwaveOutGetPosition(wave,&position,sizeof(position)) || position.u.sample ||
         pwaveOutClose(wave)!=WAVERR_STILLPLAYING) ExitProcess(290);
     if (pwaveOutRestart(wave) || pwaveOutRestart(wave) ||
         WaitForSingleObject(event,5000)!=WAIT_OBJECT_0 ||
-        header.dwFlags!=(WHDR_PREPARED|WHDR_DONE)) ExitProcess(291);
+        header.dwFlags!=(WHDR_PREPARED|WHDR_DONE) ||
+        pwaveOutGetPosition(wave,&position,sizeof(position)) || position.u.sample!=400) ExitProcess(291);
+    position.wType=TIME_SMPTE;
+    if (pwaveOutGetPosition(wave,&position,sizeof(position)) || position.wType!=TIME_BYTES ||
+        position.u.cb!=1600) ExitProcess(294);
     header.dwBufferLength=sizeof(silence);
-    if (pwaveOutWrite(wave,&header,sizeof(header)) || pwaveOutPause(wave) ||
+    if (pwaveOutWrite(wave,&header,sizeof(header))) ExitProcess(295);
+    Sleep(30);
+    position.wType=TIME_SAMPLES;
+    if (pwaveOutPause(wave) || pwaveOutGetPosition(wave,&position,sizeof(position)) ||
+        position.u.sample<=400 || position.u.sample>=8400) ExitProcess(296);
+    DWORD stopped=position.u.sample;
+    Sleep(25);
+    if (pwaveOutGetPosition(wave,&position,sizeof(position)) || position.u.sample!=stopped ||
         pwaveOutReset(wave) || WaitForSingleObject(event,0)!=WAIT_OBJECT_0 ||
+        pwaveOutGetPosition(wave,&position,sizeof(position)) || position.u.sample ||
         pwaveOutUnprepareHeader(wave,&header,sizeof(header)) || header.dwFlags!=WHDR_DONE ||
         pwaveOutClose(wave) || WaitForSingleObject(event,0)!=WAIT_OBJECT_0 ||
+        pwaveOutGetPosition(wave,&position,sizeof(position))!=MMSYSERR_INVALHANDLE ||
         pwaveOutRestart(wave)!=MMSYSERR_INVALHANDLE || !CloseHandle(event)) ExitProcess(292);
 }

@@ -13,6 +13,8 @@ struct wave_output {
     WAVEFORMATEX format;
     WAVEHDR *head,*tail;
     DWORD started,due,fraction,paused_at;
+    DWORD start_fraction,completed;
+    ULONGLONG queued;
     BOOL paused;
 };
 static struct wave_output *wave_outputs;
@@ -38,6 +40,7 @@ static MMRESULT prepare_wave_header(BOOL render,BOOL prepare,HWAVE handle,WAVEHD
     LeaveCriticalSection(&WINMM_cs);
     return result;
 }
+static MMRESULT wave_position(HWAVEOUT handle,MMTIME *time);
 #include "wine-wave.inc"
 
 static void wave_notify(struct wave_callback cb,UINT msg,WAVEHDR *h)
@@ -92,12 +95,48 @@ static void wave_end_time(struct wave_output *d)
     DWORD rate=d->format.nSamplesPerSec,n=d->head->dwBufferLength/d->format.nBlockAlign;
     DWORD rem=(n%rate)*1000+d->fraction;
     d->started=d->due;
+    d->start_fraction=d->fraction;
     d->due+=(n/rate)*1000+rem/rate;
     d->fraction=rem%rate;
 }
+
+/* Count frames already played even if the timer thread has not returned
+ * their headers. The preceding header can end partway into a millisecond.
+ * Subtract that fraction before rounding down to a sample boundary. */
+static ULONGLONG played_in_queue(const struct wave_output *d,DWORD now)
+{
+    DWORD elapsed=now-d->started,rate=d->format.nSamplesPerSec;
+    if (!d->head || (LONG)elapsed<=0) return 0;
+    DWORD seconds=elapsed/1000,rem=(elapsed%1000)*rate;
+    if (rem<d->start_fraction) {
+        if (!seconds) return 0;
+        seconds--;
+        rem+=1000*rate;
+    }
+    ULONGLONG frames=(ULONGLONG)seconds*rate+(rem-d->start_fraction)/1000;
+    return frames<d->queued ? frames : d->queued;
+}
+
+static MMRESULT wave_position(HWAVEOUT handle,MMTIME *time)
+{
+    MMRESULT result=MMSYSERR_INVALHANDLE;
+    EnterCriticalSection(&WINMM_cs);
+    const struct wave_output *d=find_wave(handle);
+    if (d) {
+        DWORD now=d->paused ? d->paused_at : DisplayAudio(8,NULL);
+        DWORD frames=d->completed+(DWORD)played_in_queue(d,now);
+        result=WINMM_FramesToMMTime(time,frames,d->format.nSamplesPerSec,d->format.nAvgBytesPerSec);
+    }
+    LeaveCriticalSection(&WINMM_cs);
+    return result;
+}
+
 static WAVEHDR *wave_done(struct wave_output *d)
 {
     WAVEHDR *h=d->head;
+    DWORD frames=h->dwBufferLength/d->format.nBlockAlign;
+    d->queued-=frames;
+    d->completed+=frames;
     d->head=h->lpNext;
     if (!d->head) d->tail=NULL;
     h->lpNext=NULL;
@@ -159,6 +198,7 @@ MMRESULT WINAPI waveOutWrite(HWAVEOUT handle,WAVEHDR *h,UINT size)
         else {
             h->lpNext=NULL;
             h->dwFlags=(h->dwFlags&~WHDR_DONE)|WHDR_INQUEUE;
+            d->queued+=h->dwBufferLength/d->format.nBlockAlign;
             if (d->tail) d->tail->lpNext=h;
             else {
                 d->head=h;
@@ -196,8 +236,7 @@ MMRESULT WINAPI waveOutRestart(HWAVEOUT handle)
         /* The application must keep queued headers valid until WOM_DONE.
          * Resubmit just the unplayed frames, including headers added while
          * paused. The timer worker still owns all completion callbacks. */
-        DWORD elapsed=d->paused_at-d->started,rate=d->format.nSamplesPerSec;
-        DWORD skip=(elapsed/1000)*rate+(elapsed%1000)*rate/1000;
+        ULONGLONG skip=played_in_queue(d,d->paused_at);
         for (WAVEHDR *h=d->head;h;h=h->lpNext) {
             DWORD frames=h->dwBufferLength/d->format.nBlockAlign;
             if (skip>=frames) { skip-=frames; continue; }
@@ -232,6 +271,8 @@ MMRESULT WINAPI waveOutReset(HWAVEOUT handle)
     wave_packet(d,NULL,0);
     WAVEHDR *head=d->head;
     d->head=d->tail=NULL;
+    d->completed=0;
+    d->queued=0;
     d->paused=FALSE;
     if (timer_wake) SetEvent(timer_wake);
     LeaveCriticalSection(&WINMM_cs);

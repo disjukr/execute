@@ -78,6 +78,8 @@ static void waveform(void)
     /* The timer worker must service guest timers while the device has
      * headers queued and while it is parked between submissions. */
     HANDLE wake=CreateEventW(NULL,FALSE,FALSE,NULL);
+    MMTIME position={TIME_SAMPLES};
+    if (waveOutGetPosition(wave,&position,sizeof(position)) || position.u.sample) ExitProcess(26);
     if (!wake || !timeSetEvent(15,0,(LPTIMECALLBACK)wake,0,TIME_CALLBACK_EVENT_SET) ||
         waveOutClose(wave)!=WAVERR_STILLPLAYING ||
         WaitForSingleObject(wake,5000)!=WAIT_OBJECT_0 || finished || waveOutRestart(wave) ||
@@ -85,12 +87,16 @@ static void waveform(void)
     if (!timeSetEvent(15,0,(LPTIMECALLBACK)wake,0,TIME_CALLBACK_EVENT_SET) ||
         WaitForSingleObject(wake,5000)!=WAIT_OBJECT_0) ExitProcess(24);
     CloseHandle(wake);
+    if (waveOutGetPosition(wave,&position,sizeof(position)) || position.u.sample!=1600) ExitProcess(27);
+    position.wType=TIME_BYTES;
+    if (waveOutGetPosition(wave,&position,sizeof(position)) || position.u.cb!=6400) ExitProcess(28);
     for (unsigned n=0;n<2;n++) {
         WAVEHDR *h=&headers[n];
         h->dwBufferLength=sizeof(pcm_data);
         if (waveOutWrite(wave,h,sizeof(*h)) || h->dwFlags!=(WHDR_INQUEUE|WHDR_PREPARED)) ExitProcess(19);
     }
     if (waveOutReset(wave) || finished!=4 || waveOutReset(wave) || finished!=4) ExitProcess(20);
+    if (waveOutGetPosition(wave,&position,sizeof(position)) || position.u.cb) ExitProcess(29);
     for (unsigned n=0;n<2;n++)
         if (waveOutUnprepareHeader(wave,&headers[n],sizeof(WAVEHDR)) || headers[n].dwFlags!=WHDR_DONE)
             ExitProcess(21);
