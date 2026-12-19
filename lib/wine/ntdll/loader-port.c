@@ -266,7 +266,11 @@ static NTSTATUS mapped_tls_slot(LDR_DATA_TABLE_ENTRY *entry)
 static NTSTATUS start_guest_tls(void)
 {
     NTSTATUS status = alloc_thread_tls();
-    if (!status) InsertTailList( &tls_threads, &NtCurrentTeb()->TlsLinks );
+    if (!status) {
+        RtlAcquireSRWLockExclusive(&dynamic_tls_lock);
+        InsertTailList( &tls_threads, &NtCurrentTeb()->TlsLinks );
+        RtlReleaseSRWLockExclusive(&dynamic_tls_lock);
+    }
     return status;
 }
 
@@ -502,9 +506,9 @@ FARPROC mapped_get_proc_address(HMODULE handle, const char *name)
     return proc;
 }
 
-/* Win32 dynamic TLS slots are separate from PE image TLS. Use the standard
- * guest PEB bitmaps and TEB slots, and the loader lock which already protects
- * the list of live guest TEBs and their teardown. */
+/* Dynamic TLS access must not enter the loader lock. Application code
+ * holding a lock that a DLL thread-attach callback takes may call TlsGetValue.
+ * Only TlsFree needs to touch slots in other threads. */
 static RTL_BITMAP guest_tls_bitmap,guest_tls_expansion_bitmap;
 
 static RTL_BITMAP *dynamic_tls_bitmap(PEB *peb,unsigned *index)
@@ -534,7 +538,7 @@ ULONG mapped_tls_alloc(void)
 {
     TEB *teb=NtCurrentTeb();
     unsigned index=1,limit=TLS_MINIMUM_AVAILABLE+teb->Peb->TlsExpansionBitmap->SizeOfBitMap;
-    RtlEnterCriticalSection(&loader_section);
+    RtlAcquireSRWLockExclusive(&dynamic_tls_lock);
     for (;index<limit && dynamic_tls_allocated(teb->Peb,index);++index) {}
     if (index<limit) {
         void **slot=dynamic_tls_slot(teb,index,TRUE);
@@ -545,7 +549,7 @@ ULONG mapped_tls_alloc(void)
             *slot=NULL;
         } else index=limit;
     }
-    RtlLeaveCriticalSection(&loader_section);
+    RtlReleaseSRWLockExclusive(&dynamic_tls_lock);
     if (index==limit) {RtlSetLastWin32Error(ERROR_NOT_ENOUGH_MEMORY);return ~0u;}
     return index;
 }
@@ -554,7 +558,7 @@ NTSTATUS mapped_tls_free(unsigned index)
 {
     TEB *teb=NtCurrentTeb();
     NTSTATUS status=STATUS_INVALID_PARAMETER;
-    RtlEnterCriticalSection(&loader_section);
+    RtlAcquireSRWLockExclusive(&dynamic_tls_lock);
     if (index && dynamic_tls_allocated(teb->Peb,index)) {
         unsigned bit=index;
         RTL_BITMAP *map=dynamic_tls_bitmap(teb->Peb,&bit);
@@ -565,7 +569,7 @@ NTSTATUS mapped_tls_free(unsigned index)
         }
         status=STATUS_SUCCESS;
     }
-    RtlLeaveCriticalSection(&loader_section);
+    RtlReleaseSRWLockExclusive(&dynamic_tls_lock);
     if (status) RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
     return status;
 }
@@ -574,13 +578,13 @@ void *mapped_tls_get(unsigned index)
 {
     TEB *teb=NtCurrentTeb();
     void *value=NULL;
-    RtlEnterCriticalSection(&loader_section);
+    RtlAcquireSRWLockShared(&dynamic_tls_lock);
     BOOL valid=index && dynamic_tls_allocated(teb->Peb,index);
     if (valid) {
         void **slot=dynamic_tls_slot(teb,index,FALSE);
         if (slot) value=*slot;
     }
-    RtlLeaveCriticalSection(&loader_section);
+    RtlReleaseSRWLockShared(&dynamic_tls_lock);
     RtlSetLastWin32Error(valid ? ERROR_SUCCESS : ERROR_INVALID_PARAMETER);
     return value;
 }
@@ -589,13 +593,13 @@ NTSTATUS mapped_tls_set(unsigned index,void *value)
 {
     TEB *teb=NtCurrentTeb();
     NTSTATUS status=STATUS_INVALID_PARAMETER;
-    RtlEnterCriticalSection(&loader_section);
+    RtlAcquireSRWLockShared(&dynamic_tls_lock);
     if (index && dynamic_tls_allocated(teb->Peb,index)) {
         void **slot=dynamic_tls_slot(teb,index,TRUE);
         if (slot) {*slot=value;status=STATUS_SUCCESS;}
         else status=STATUS_NO_MEMORY;
     }
-    RtlLeaveCriticalSection(&loader_section);
+    RtlReleaseSRWLockShared(&dynamic_tls_lock);
     if (status) RtlSetLastWin32Error(RtlNtStatusToDosErrorNoTeb(status));
     return status;
 }
