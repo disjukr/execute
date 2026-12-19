@@ -25,7 +25,7 @@
   <section>
     <video playsinline></video>
     <dl>
-      <dt>미디어 형식</dt><dd>H.264 · AAC</dd>
+      <dt>미디어 형식</dt><dd id="format"></dd>
       <dt>재생 시간</dt><dd id="timer">0 / 96초</dd>
       <dt>표시한 프레임</dt><dd id="shown">0</dd>
       <dt>실제 경과 시간</dt><dd id="elapsed">0초</dd>
@@ -37,9 +37,10 @@
   const video=document.querySelector("video");
   const output=document.querySelector("output");
   const button=document.querySelector("button");
-  const bytes=Uint8Array.fromBase64("FRAGMENTED_MP4");
+  const sources=STREAM_SOURCES;
+  document.getElementById("format").textContent=sources.length===2 ? "VP9 · Opus" : "H.264 · AAC";
   const media=new MediaSource();
-  let start, parts=0, waits=0, offset=0, failed=false;
+  let start, parts=0, waits=0, ready=0, finished=0, failed=false;
 
   function fail(reason) {
     failed=true;
@@ -69,37 +70,47 @@
     if (failed) return;
     update();
     const {totalVideoFrames:total,droppedVideoFrames:dropped}=video.getVideoPlaybackQuality();
-    if (video.currentTime<95 || total<2280 || total-dropped<480 || offset!==bytes.length)
+    if (video.currentTime<95 || total<2280 || total-dropped<480 || finished!==sources.length)
       return fail("Incomplete playback");
     output.value="재생 완료 · 조각 "+parts+"개 · 전체 프레임 "+total+"개 · 대기 "+waits+"회";
     document.title="Stream complete "+total+" frames "+dropped+" dropped "+waits+" waits "+parts+" parts";
   };
+  function appendTrack({mime,base64}) {
+    const bytes=Uint8Array.fromBase64(base64);
+    const buffer=media.addSourceBuffer(mime);
+    // Split across container boundaries. The audio buffer has a lower
+    // bit rate, so use smaller chunks for it to keep both tracks active.
+    const size=mime.startsWith("audio/") ? 49152 : 262144;
+    let offset=0,first=true;
+    function append() {
+      if (failed) return;
+      try {
+        if (offset===bytes.length) {
+          if (++finished===sources.length) media.endOfStream();
+          return;
+        }
+        const end=Math.min(offset+size,bytes.length);
+        buffer.appendBuffer(bytes.subarray(offset,end));
+        parts++;
+        offset=end;
+      } catch (e) { fail(e.message); }
+    }
+    buffer.onerror=()=>fail("SourceBuffer error "+mime);
+    buffer.onupdateend=()=>{
+      if (failed) return;
+      if (first && ++ready===sources.length) {
+        document.title="Stream ready";
+        output.value="Media Source Extensions · 640 × 360 · 24 fps";
+        button.disabled=false;
+      }
+      first=false;
+      setTimeout(append,120);
+    };
+    append();
+  }
   media.onsourceopen=()=>{
     try {
-      const buffer=media.addSourceBuffer('video/mp4; codecs="avc1.4d401f,mp4a.40.2"');
-      // Split across MP4 box boundaries, just as data might arrive from
-      // a network reader. Wait for the decoder to accept each append.
-      function append() {
-        if (failed) return;
-        try {
-          if (offset===bytes.length) return media.endOfStream();
-          const end=Math.min(offset+262144,bytes.length);
-          buffer.appendBuffer(bytes.subarray(offset,end));
-          parts++;
-          offset=end;
-        } catch (e) { fail(e.message); }
-      }
-      buffer.onerror=()=>fail("SourceBuffer error");
-      buffer.onupdateend=()=>{
-        if (failed) return;
-        if (parts===1) {
-          document.title="Stream ready";
-          output.value="Media Source Extensions · 640 × 360 · 24 fps";
-          button.disabled=false;
-        }
-        setTimeout(append,120);
-      };
-      append();
+      for (const source of sources) appendTrack(source);
     } catch (e) { fail(e.message); }
   };
   video.src=URL.createObjectURL(media);

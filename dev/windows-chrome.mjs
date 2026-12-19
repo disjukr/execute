@@ -18,7 +18,7 @@ const {values} = parseArgs({options:{
   bookmark:{type:"boolean"}, print:{type:"boolean"}, "save-page":{type:"boolean"}, upload:{type:"boolean"},
   midi:{type:"boolean"}, webgl:{type:"boolean"}, shader:{type:"boolean"}, windows:{type:"boolean"}, "allow-host":{type:"string",multiple:true},
   "offline-app":{type:"boolean"}, "youtube-media":{type:"boolean"}, shadertoy:{type:"boolean"},
-  duckduckgo:{type:"boolean"}, youtube:{type:"boolean"}, "youtube-long":{type:"boolean"}, stream:{type:"boolean"},
+  duckduckgo:{type:"boolean"}, youtube:{type:"boolean"}, "youtube-long":{type:"boolean"}, stream:{type:"boolean"}, "webm-stream":{type:"boolean"},
   ...Object.fromEntries(["chrome", "runtime", "out", "timeout", "fonts-dir", "html", "pdf", "url", "site", "expect-title", "lang"]
     .map(name => [name, {type:"string"}])),
 }});
@@ -38,6 +38,7 @@ if (values.help) {
     "  --print                                                 Save a PDF and reopen it through the guest file picker\n" +
     "  --save-page                                             Save HTML and MHTML, then reopen the archive\n" +
     "  --audio                                                 Run the local Web Audio output test\n" +
+    "  --webm-stream                                           Play separate VP9 and Opus streams offline (needs FFmpeg)\n" +
     "  --stream                                                Play 96 seconds of fragmented MP4 offline (needs FFmpeg)\n" +
     "  --midi                                                  Play three notes on the virtual MIDI synthesizer\n" +
     "  --webgl                                                 Test WebGL 1 and 2 with the bundled local page\n" +
@@ -81,12 +82,13 @@ if (shadertoy) {
       values["allow-host"]?.some(host=>host!=="challenges.cloudflare.com"))
     throw Error("--shadertoy only supports www.shadertoy.com and its verification service");
 }
-const fixtures=["audio","stream","midi","webgl","shader","offline-app"].filter(name=>values[name]);
+const streamTest=values.stream || values["webm-stream"];
+const fixtures=["audio","stream","webm-stream","midi","webgl","shader","offline-app"].filter(name=>values[name]);
 if (fixtures.length) {
-  if (fixtures.length>1) throw Error("Choose one of --audio, --stream, --midi, --webgl, --shader or --offline-app");
-  const [test]=fixtures;
+  if (fixtures.length>1) throw Error("Choose one of --audio, --stream, --webm-stream, --midi, --webgl, --shader or --offline-app");
+  const test=streamTest ? "stream" : fixtures[0];
   if ([values.url,values.html,values.site,values.pdf,values["expect-title"]].some(v=>v!==undefined) || values.scroll)
-    throw Error("--"+test+" selects its own local page and completion test");
+    throw Error("--"+fixtures[0]+" selects its own local page and completion test");
   if (offlineApp) values.url="http://127.0.0.1:8080/";
   else values.html=join(import.meta.dirname,"chrome-"+test+"-tests.html");
   if (!interactive) values["expect-title"]={audio:"Audio complete",stream:"Stream complete",midi:"MIDI complete",
@@ -174,18 +176,30 @@ if (values["fonts-dir"]) {
     include(source, "C:\\Windows\\Fonts\\" + file);
   }
 }
-if (values.stream) {
-  // Only the synthetic color pattern and test tone enter the guest.
-  // Keep both the fragmented MP4 and its containing page in memory.
-  const mp4=execFileSync("ffmpeg",[
-    "-nostdin","-v","error","-f","lavfi","-i","testsrc2=size=640x360:rate=24",
-    "-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","96",
-    "-c:v","libx264","-pix_fmt","yuv420p","-profile:v","main","-level","3.1",
-    "-preset","veryfast","-b:v","480k","-maxrate","480k","-bufsize","960k","-g","48",
-    "-sc_threshold","0","-bf","0","-threads","4","-movflags","+frag_keyframe+empty_moov+default_base_moof",
-    "-c:a","aac","-ac","2","-af","volume=0.65","-b:a","96k","-f","mp4","pipe:1",
-  ],{windowsHide:true,maxBuffer:16*1024*1024});
-  const html=Buffer.from(readFileSync(values.html,"utf8").replace("FRAGMENTED_MP4",mp4.toString("base64")));
+if (streamTest) {
+  // Keep the synthetic color pattern and test tone in memory. The WebM
+  // test drives two independent SourceBuffers on the same media timeline.
+  const videoInput=["-f","lavfi","-i","testsrc2=size=640x360:rate=24"];
+  const audioInput=["-f","lavfi","-i","sine=frequency=440:sample_rate=48000"];
+  const picture=["-pix_fmt","yuv420p","-threads","4","-b:v","480k","-g","48"];
+  const sound=["-ac","2","-af","volume=0.65","-b:a","96k"];
+  function generate(mime,format,args) {
+    const data=execFileSync("ffmpeg",["-nostdin","-v","error",...args,"-t","96","-f",format,"pipe:1"],
+      {windowsHide:true,maxBuffer:16*1024*1024});
+    return {mime,base64:data.toString("base64")};
+  }
+  const sources=values["webm-stream"] ? [
+    generate('video/webm; codecs="vp9"',"webm",[...videoInput,"-c:v","libvpx-vp9",...picture,
+      "-deadline","realtime","-cpu-used","6","-row-mt","1","-cluster_time_limit","2000"]),
+    generate('audio/webm; codecs="opus"',"webm",[...audioInput,"-c:a","libopus",...sound,
+      "-cluster_time_limit","2000"]),
+  ] : [
+    generate('video/mp4; codecs="avc1.4d401f,mp4a.40.2"',"mp4",[...videoInput,...audioInput,
+      "-c:v","libx264",...picture,"-profile:v","main","-level","3.1","-preset","veryfast",
+      "-maxrate","480k","-bufsize","960k","-sc_threshold","0","-bf","0",
+      "-movflags","+frag_keyframe+empty_moov+default_base_moof","-c:a","aac",...sound]),
+  ];
+  const html=Buffer.from(readFileSync(values.html,"utf8").replace("STREAM_SOURCES",JSON.stringify(sources)));
   routes.set("tests/chrome-inputs/"+files.length,html);
   files.push({path:"C:\\Test\\page.html",size:html.length});
 } else if (values.html) include(resolve(values.html),"C:\\Test\\page.html");
@@ -598,7 +612,7 @@ async function drive(cdp,entry) {
       if (values.shader && state.title?.startsWith("Shader failed")) throw Error(state.title);
       if (offlineApp && state.title?.startsWith("Memo failed")) throw Error(state.title);
       if (values.upload && state.title?.startsWith("File check failed")) throw Error(state.title);
-      if (values.stream && state.title?.startsWith("Stream failed")) throw Error(state.title);
+      if (streamTest && state.title?.startsWith("Stream failed")) throw Error(state.title);
       if (!accept(state)) {
         if ((publicTest || shadertoy) && !exiting && Date.now()>=reportAfter) {
           // Don't wait for a 15-minute timeout to see which guest pixels
@@ -743,12 +757,12 @@ async function drive(cdp,entry) {
         await until("01-permission",s=>s.midiAllow);
         await click(state.midiAllow.x,state.midiAllow.y);
       }
-      if (values.audio || values.stream) {
-        await until("00-audio",s => s.title?.startsWith(values.stream ? "Stream ready" : "Audio ready") && s.button);
+      if (values.audio || streamTest) {
+        await until("00-audio",s => s.title?.startsWith(streamTest ? "Stream ready" : "Audio ready") && s.button);
         const monitor=await call("Runtime.evaluate",{expression:"("+monitorTone.toString()+")()"});
         if (monitor.exceptionDetails) throw Error("Could not observe Web Audio output");
         await click(state.button.x,state.button.y);
-        if (values.stream) {
+        if (streamTest) {
           for (const seconds of [10,60,90]) {
             await until("01-stream-"+seconds,s => s.title?.startsWith("Stream playing ") &&
               Number(s.title.split(" ")[2])>=seconds && s.pcm?.nonzero>(seconds-3)*48000);
@@ -885,7 +899,7 @@ async function drive(cdp,entry) {
             audio.channelError>0.0001 || Math.abs(audio.peak-0.08)>0.002 || Math.abs(audio.cycles-440)>1)
           throw Error("The guest's 440 Hz test tone did not reach the Web Audio mixer intact");
       }
-      if (values.stream && (state.pcm?.rate!==48000 || state.pcm.nonzero<90*48000))
+      if (streamTest && (state.pcm?.rate!==48000 || state.pcm.nonzero<90*48000))
         throw Error("Expected at least 90 seconds of sound from the guest video");
       if (values.scroll) await scroll("02-scroll",loaded,1600);
       await click(state.rect.x+state.rect.width-23,state.rect.y+19);

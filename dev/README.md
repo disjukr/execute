@@ -462,16 +462,20 @@ It checks the colors and timestamps of decoded frames in sequence.
 Both tests use synthetic input without reading a camera or microphone.
 
 To measure continuous playback independently of a public video service,
-run the optional offline streaming test with FFmpeg on the host PATH.
-It needs the lavfi test sources, libx264 and the AAC encoder.
+run the optional offline streaming tests with FFmpeg on the host PATH.
+Both use lavfi test sources. The MP4 test needs libx264 and the AAC
+encoder. The WebM test needs libvpx-vp9 and libopus.
 
 ```powershell
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --stream --out build/chrome-stream
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --webm-stream --out build/chrome-webm
 ```
 
 FFmpeg generates a 96-second, 640 × 360, 24 fps color pattern and a low
-440 Hz tone in memory. Windows Chrome appends the fragmented MP4 to a
-Media Source buffer in 256 KiB chunks. The automated test checks progress
+440 Hz tone in memory. With `--stream`, Windows Chrome appends fragmented
+MP4 to a Media Source buffer in 256 KiB chunks. With `--webm-stream`, it
+appends VP9 video and Opus audio to two independent buffers in 256 KiB
+and 48 KiB chunks respectively. Both tests check progress
 at 10, 60 and 90 seconds, the end event, at least 480 displayed frames
 and at least 90 seconds of non-silent stereo samples. Inspect the final
 page title in `result.json` for total and dropped frames, waits and chunk
