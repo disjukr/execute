@@ -1,4 +1,5 @@
 #include <ws2tcpip.h>
+#include "winsock-catalog.h"
 
 static void check_address_info(void)
 {
@@ -206,6 +207,11 @@ static void check_sockets(void)
 
 static void check_winsock(void)
 {
+    DWORD catalog_size=0;
+    int catalog_error=0;
+    if (WSAEnumProtocolsW(NULL,NULL,&catalog_size)!=SOCKET_ERROR || WSAGetLastError()!=WSANOTINITIALISED ||
+        WSCEnumProtocols(NULL,NULL,&catalog_size,&catalog_error)!=SOCKET_ERROR || catalog_error!=WSAENOBUFS ||
+        catalog_size!=2*sizeof(WSAPROTOCOL_INFOW)) ExitProcess(170);
     if (socket(AF_INET,SOCK_STREAM,0)!=INVALID_SOCKET || WSAGetLastError()!=WSANOTINITIALISED)
         ExitProcess(21);
     struct { WSADATA data; DWORD end; } state;
@@ -215,6 +221,7 @@ static void check_winsock(void)
         WSAStartup(0x301,&state.data) || state.data.wVersion!=0x101 ||
         state.data.lpVendorInfo!=(void *)0xbeef || state.end!=42) ExitProcess(2);
     if (WSAStartup(0x202,&state.data) || state.data.wVersion!=0x202 || WSACleanup()) ExitProcess(3);
+    check_socket_catalog(1);
     check_address_info();
     if (htons(0x1234)!=0x3412 || ntohl(0x56781234)!=0x34127856) ExitProcess(4);
     if (inet_addr("127.0.0.1")!=htonl(INADDR_LOOPBACK) || inet_addr("0177.1")!=htonl(INADDR_LOOPBACK) ||

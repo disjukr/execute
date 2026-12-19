@@ -5,6 +5,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include "winsock-catalog.h"
 #ifdef _WIN64
 #include <mstcpip.h>
 /* These Windows 8 entry points are missing from MinGW's ws2tcpip.h. */
@@ -331,6 +332,7 @@ void start(void)
     WSADATA data;
     struct addrinfo hints={.ai_flags=AI_CANONNAME},*info;
     if (WSAStartup(MAKEWORD(2,2),&data)) ExitProcess(1);
+    check_socket_catalog(2);
 #ifdef _WIN64
     check_wide_resolver();
 #endif

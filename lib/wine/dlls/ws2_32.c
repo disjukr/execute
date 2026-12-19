@@ -385,10 +385,25 @@ static void close_endpoint(unsigned slot)
     wake_waiters();
 }
 
-static SOCKET open_endpoint(int af,int type,int protocol,GROUP group,DWORD flags)
+#include "socket-protocols.h"
+
+static SOCKET open_endpoint(int af,int type,int protocol,GROUP group,DWORD flags,
+                            const GUID *provider,DWORD catalog_id)
 {
     EnterCriticalSection(&socket_cs);
     if (!num_startup) return finish(WSANOTINITIALISED);
+    if (provider) {
+        const WSAPROTOCOL_INFOW *entry=NULL;
+        for (unsigned i=0;i<ARRAYSIZE(supported_protocols);i++)
+            if (supported_protocols[i].dwCatalogEntryId==catalog_id &&
+                same_provider(provider,&supported_protocols[i].ProviderId)) entry=&supported_protocols[i];
+        if (!entry) return finish(WSAEINVAL);
+        if (!af || af==FROM_PROTOCOL_INFO) af=entry->iAddressFamily;
+        if (!type || type==FROM_PROTOCOL_INFO) type=entry->iSocketType;
+        if (!protocol || protocol==FROM_PROTOCOL_INFO) protocol=entry->iProtocol;
+        if (af!=entry->iAddressFamily || type!=entry->iSocketType || protocol!=entry->iProtocol)
+            return finish(WSAEINVAL);
+    }
     if (af!=AF_INET && !(network_enabled && af==AF_INET6)) return finish(WSAEAFNOSUPPORT);
     if (type!=SOCK_STREAM && type!=SOCK_DGRAM) return finish(WSAESOCKTNOSUPPORT);
     if (protocol && protocol!=(type==SOCK_STREAM ? IPPROTO_TCP : IPPROTO_UDP))
@@ -408,14 +423,14 @@ static SOCKET open_endpoint(int af,int type,int protocol,GROUP group,DWORD flags
 
 SOCKET WINAPI WSASocketW(int af,int type,int protocol,WSAPROTOCOL_INFOW *info,GROUP group,DWORD flags)
 {
-    if (info) return fail(WSAEOPNOTSUPP);
-    return open_endpoint(af,type,protocol,group,flags);
+    return open_endpoint(af,type,protocol,group,flags,info ? &info->ProviderId : NULL,
+                         info ? info->dwCatalogEntryId : 0);
 }
 
 SOCKET WINAPI WSASocketA(int af,int type,int protocol,WSAPROTOCOL_INFOA *info,GROUP group,DWORD flags)
 {
-    if (info) return fail(WSAEOPNOTSUPP);
-    return open_endpoint(af,type,protocol,group,flags);
+    return open_endpoint(af,type,protocol,group,flags,info ? &info->ProviderId : NULL,
+                         info ? info->dwCatalogEntryId : 0);
 }
 
 int WINAPI closesocket(SOCKET socket)
@@ -849,6 +864,8 @@ int WINAPI getsockopt(SOCKET socket,int level,int option,char *value,int *len)
     case SO_DONTLINGER: flag=!s->linger.l_onoff; from=&flag; break;
     case SO_ACCEPTCONN: from=&s->listening; break;
     case SO_TYPE: from=&s->type; break;
+    case SO_PROTOCOL_INFOA:
+    case SO_PROTOCOL_INFOW: return finish(socket_protocol_info(s,value,len,option==SO_PROTOCOL_INFOW));
     case SO_ERROR:
         if (s->host && !s->error_read) {
             s->error=host_status(s).error;
