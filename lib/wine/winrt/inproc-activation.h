@@ -185,6 +185,17 @@ HRESULT WINAPI CoCreateInstance(REFCLSID id, IUnknown *outer, DWORD context, REF
         return outer ? CLASS_E_NOAGGREGATION :
             GlobalInterfaceTable_CreateInstance(NULL,NULL,iid,object);
 
+#if defined(_WIN64) && defined(EXECUTE_WINRT_RUNTIME_CATALOG)
+    /* Only an explicit provider grants the guest picker. Match the
+     * original class on the calling apartment before any TreatAs lookup.
+     * Do not create registry keys or keep an activation context active. */
+    static const CLSID file_open={0xdc1c5a9c,0xe88a,0x4dde,{0xa5,0xa1,0x60,0xf8,0x2a,0x20,0xae,0xf7}};
+    static const CLSID file_save={0xc0b4e2f3,0xba21,0x4773,{0x8d,0xba,0x33,0x5e,0xc9,0x46,0xeb,0x8b}};
+    if ((agile_same_guid(id,&file_open) || agile_same_guid(id,&file_save)) &&
+        GuiRequest(NULL,GUI_FILE_DIALOG_PICK,2,NULL)==1)
+        return create_in_apartment(L"comdlg32.dll",id,outer,iid,object);
+#endif
+
     HMODULE advapi = GetModuleHandleW(L"advapi32.dll");
     if (!advapi) advapi = LoadLibraryW(L"advapi32.dll");
     if (!advapi) return REGDB_E_CLASSNOTREG;

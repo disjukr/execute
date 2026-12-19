@@ -17,6 +17,7 @@
 #include <stddef.h>
 
 #ifdef EXECUTE_WINRT_RUNTIME_CATALOG
+#include "../../process/process-services.h"
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #include "../../process/bulk.h"
 #endif
@@ -155,10 +156,6 @@ static const IID ui_settings_weak_source={0x38,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 #include "wine-ui-settings.inc"
 #undef IID_IWeakReferenceSource
 #undef IID_IWeakReference
-#ifdef EXECUTE_WINRT_RUNTIME_CATALOG
-#include "../../process/process-services.h"
-unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
-#endif
 #include "core-application.h"
 #undef free
 #undef calloc
