@@ -159,7 +159,13 @@ DWORD print_printer_get_info(const struct print_printer_provider *provider, stru
     if (find_handle(provider, handle) == PRINT_PRINTER_MAX_OPEN) return ERROR_INVALID_HANDLE;
     if (!needed) return ERROR_INVALID_PARAMETER;
     if (level != 4) return ERROR_INVALID_LEVEL;
-    const size_t words = name_length(provider->profile.name) + 1;
+    return print_printer_info_4(&provider->profile, bytes, capacity, needed);
+}
+
+DWORD print_printer_info_4(const struct print_printer_profile *profile, void *bytes, DWORD capacity, DWORD *needed)
+{
+    if (!profile || !needed || !valid_name(profile->name)) return ERROR_INVALID_PARAMETER;
+    const size_t words = name_length(profile->name) + 1;
     const DWORD size = (DWORD)(sizeof(PRINTER_INFO_4W) + words * sizeof(WCHAR));
     const DWORD status = buffer_check(bytes, capacity, needed, size, _Alignof(PRINTER_INFO_4W));
     if (status != ERROR_SUCCESS) return status;
@@ -169,7 +175,7 @@ DWORD print_printer_get_info(const struct print_printer_provider *provider, stru
     info.pPrinterName = (WCHAR *)((BYTE *)bytes + sizeof(info));
     info.Attributes = PRINTER_ATTRIBUTE_LOCAL;
     copy_bytes(bytes, &info, sizeof(info));
-    copy_bytes(info.pPrinterName, provider->profile.name, words * sizeof(WCHAR));
+    copy_bytes(info.pPrinterName, profile->name, words * sizeof(WCHAR));
     return ERROR_SUCCESS;
 }
 

@@ -1,7 +1,12 @@
 LIBRARY winspool.drv
 EXPORTS
-OpenPrinterW
-ClosePrinter
-GetPrinterDriverW
-ExecuteGetPrinterProfile
-GetDefaultPrinterW
+; Keep auto-numbered names away from Wine's reserved 201-232 range.
+GetDefaultPrinterW @203
+OpenPrinterW @512
+ClosePrinter @513
+GetPrinterDriverW @514
+ExecuteGetPrinterProfile @515
+GetPrinterW=print_winspool_get_info @516
+EnumPrintersW @517
+DocumentPropertiesW @518
+DeviceCapabilitiesW=print_winspool_capabilities @519

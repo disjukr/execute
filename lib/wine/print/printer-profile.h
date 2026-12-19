@@ -57,6 +57,7 @@ DWORD print_printer_get_metrics(const struct print_printer_provider *provider, s
  * 'needed' and output storage must not alias the provider or each other. */
 DWORD print_printer_get_info(const struct print_printer_provider *provider, struct print_printer_handle handle,
                             DWORD level, void *bytes, DWORD capacity, DWORD *needed);
+DWORD print_printer_info_4(const struct print_printer_profile *profile, void *bytes, DWORD capacity, DWORD *needed);
 DWORD print_printer_get_driver(const struct print_printer_provider *provider, struct print_printer_handle handle,
                               DWORD level, void *bytes, DWORD capacity, DWORD *needed);
 DWORD print_printer_get_devmode(const struct print_printer_provider *provider, struct print_printer_handle handle,

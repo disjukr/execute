@@ -1,9 +1,8 @@
 #include "printer-profile.h"
 #include <winternl.h>
 
-/* Private guest bridge. Do not build into a default DLL set. A trusted guest
- * embedding provides the profile explicitly; the public Winspool ABI has
- * no path to configure or register a printer. */
+/* The embedding provides a virtual profile explicitly. The public
+ * Winspool ABI has no path to configure or register a printer. */
 #if !defined(_WIN64)
 #error "The opt-in printer ABI fixture currently supports AMD64 only"
 #endif
@@ -72,16 +71,34 @@ static BOOL equal_name(const WCHAR *a, const WCHAR *b, size_t max)
     return TRUE;
 }
 
+/* A virtual printer exposes exactly one configuration. Only accept input
+ * settings that the backing page surface can actually reproduce. */
+static DWORD validate_mode(const DEVMODEW *mode)
+{
+    const struct print_printer_profile *p=&provider.profile;
+    if (!mode) return ERROR_SUCCESS;
+    if (mode->dmSize!=sizeof(*mode) || mode->dmDriverExtra) return ERROR_INVALID_DATA;
+    const DWORD fields=mode->dmFields;
+    if ((fields & ~(DM_ORIENTATION|DM_PAPERWIDTH|DM_PAPERLENGTH|DM_PRINTQUALITY|DM_YRESOLUTION)) ||
+        ((fields&DM_ORIENTATION) && mode->dmOrientation!=DMORIENT_PORTRAIT) ||
+        ((fields&DM_PAPERWIDTH) && mode->dmPaperWidth!=p->width_tenth_mm) ||
+        ((fields&DM_PAPERLENGTH) && mode->dmPaperLength!=p->length_tenth_mm) ||
+        ((fields&DM_PRINTQUALITY) && mode->dmPrintQuality!=p->x_dpi) ||
+        ((fields&DM_YRESOLUTION) && mode->dmYResolution!=p->y_dpi))
+        return ERROR_NOT_SUPPORTED;
+    return ERROR_SUCCESS;
+}
+
 static DWORD open_local(LPWSTR name, LPHANDLE result, LPPRINTER_DEFAULTSW defaults)
 {
     if (!provider.active || !provider.profile.device_id ||
         !equal_name(name, provider.profile.name, CCHDEVICENAME)) return ERROR_INVALID_PRINTER_NAME;
 
-    /* This provider only reads metadata; explicit administrative access or
-     * datatype/DEVMODE operations cannot be silently widened or ignored. */
     if (defaults) {
         if (defaults->DesiredAccess & ~(PRINTER_ACCESS_USE | READ_CONTROL)) return ERROR_ACCESS_DENIED;
-        if (defaults->pDatatype || defaults->pDevMode) return ERROR_NOT_SUPPORTED;
+        if (defaults->pDatatype) return ERROR_NOT_SUPPORTED;
+        DWORD status=validate_mode(defaults->pDevMode);
+        if (status) return status;
     }
 
     if (!next_handle) return ERROR_TOO_MANY_OPEN_FILES;
@@ -124,6 +141,19 @@ BOOL WINAPI ExecuteGetPrinterProfile(HANDLE printer, struct print_printer_profil
     if (!status) *profile = provider.profile;
     RtlLeaveCriticalSection(&lock);
     return finish(status);
+}
+
+DWORD print_winspool_devmode(HANDLE printer, LPCWSTR name, const DEVMODEW *input, DEVMODEW *output)
+{
+    RtlEnterCriticalSection(&lock);
+    struct handle_slot *slot=lookup(printer);
+    DWORD status=ERROR_SUCCESS;
+    if (!slot) status=ERROR_INVALID_HANDLE;
+    else if (name && !equal_name(name,provider.profile.name,CCHDEVICENAME)) status=ERROR_INVALID_PRINTER_NAME;
+    else status=validate_mode(input);
+    if (!status) status=print_printer_get_devmode(&provider,slot->handle,output);
+    RtlLeaveCriticalSection(&lock);
+    return status;
 }
 
 BOOL WINAPI print_winspool_close(HANDLE printer)
