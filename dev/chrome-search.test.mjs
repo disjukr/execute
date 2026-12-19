@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {resultHeadings} from "./chrome-search.mjs";
+import {resultHeadings,videoSearch} from "./chrome-search.mjs";
 
 function page() {
   const width=1035,height=738;
@@ -10,7 +10,7 @@ function page() {
     for (let y=top;y<top+rows;y++) for (let x=left;x<left+length;x+=stride)
       pixels.set(color,4*(width*y+x));
   }
-  return {line,read:()=>resultHeadings(pixels,width,height)};
+  return {line,read:()=>resultHeadings(pixels,width,height),video:()=>videoSearch(pixels,width,height)};
 }
 
 test("navigation, autocomplete and sidebars do not count as search results",()=>{
@@ -31,4 +31,32 @@ test("separate link headings survive wrapping and visited link colors",()=>{
   assert.deepEqual(read(),[303]);
   line(62,470,300,20,6,[108,0,162]);
   assert.deepEqual(read(),[303,473]);
+});
+
+test("YouTube waits for a painted search button, focus and input",()=>{
+  const {line,video}=page();
+  line(72,104,29,20,1,[255,0,34]);
+  assert.deepEqual(video(),{ready:false,focused:false,typed:false});
+  line(682,107,11,9,1,[10,10,10]);
+  assert.equal(video().ready,true);
+  for (const y of [95,134]) line(285,y,235,1,1,[20,90,210]);
+  assert.equal(video().focused,true);
+  line(282,104,81,12,3,[40,40,40]);
+  assert.equal(video().typed,true);
+});
+
+test("only an active Find match in the first video title row qualifies",()=>{
+  const {line,video}=page(), orange=[255,150,50];
+  line(824,92,1,25,1,[211,227,253]);
+  assert.equal(video().find,true);
+  line(555,105,110,20,1,orange);
+  line(555,294,110,20,1,orange);
+  line(140,207,110,20,1,orange);
+  line(556,203,24,22,1,orange);
+  assert.equal(video().match,undefined);
+  line(556,203,108,22,1,orange);
+  line(562,205,96,17,3,[30,30,30]);
+  assert.deepEqual(video().match,{x:610,y:214});
+  line(556,243,108,22,1,orange);
+  assert.equal(video().match,undefined);
 });

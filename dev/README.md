@@ -314,11 +314,11 @@ one HTTP read across sockets waiting for data, reads up to 64 KiB at a
 time and leaves idle sockets out of the host browser's HTTP connection
 pool. The guest still performs the TLS handshake and validates certificates.
 The per-host transfer counts distinguish connection capacity refusals,
-60-second idle timeouts and TCP errors. The two YouTube playback checks
+60-second idle timeouts and TCP errors. The YouTube playback checks
 save a copy of the media host counters at each checkpoint and include
 current values in the minute-by-minute progress messages.
 
-For a watch URL under `https://www.youtube.com/`, `--youtube-media` lets the
+For URLs under `https://www.youtube.com/`, `--youtube-media` lets the
 guest resolve up to 24 video edge names of the form
 `rrN---sn-….googlevideo.com` or `rrN---sn-….c.youtube.com`. Each name is
 checked for a public address and pinned for the session. This option does
@@ -330,6 +330,7 @@ Use a separate output folder for each run.
 ```powershell
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --duckduckgo --out build/duckduckgo
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --youtube --out build/youtube
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --youtube-search --out build/youtube-search
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --youtube-long --out build/youtube-long
 ```
 
@@ -339,13 +340,25 @@ least two visible link headings before scrolling. It verifies that both
 the scrollbar and the list move. It also allows the links, external-content
 and icons hosts under duckduckgo.com.
 
-Both YouTube checks wait for the guest play button to highlight, return
+`--youtube-search` starts on the YouTube home page. It waits for the
+logo, search button and input focus before entering `jawed zoo`. On
+the results page it uses Chrome's Find box to locate *Me at the zoo*
+in the first title row. It opens the highlighted result in a new tab
+with Ctrl+Shift+click. The screenshots and `search` fields record each
+step. The player must then pass the same checks as `--youtube`.
+Interactive mode opens the home page for manual use.
+
+Opening a search result can start playback immediately. The launcher
+observes the muted guest audio from just before the click and records
+`playbackStart` as `result` if the clip starts on its own. When a click
+is needed, the test waits for the guest play button to highlight, return
 to its original color and highlight again as the pointer moves. A poster
 can appear before the page responds to input. Each of the three
 `01-player-*` checkpoints records the time from sending the pointer event
 through capture of the settled image in `settledAfterMs`.
 
-The test clicks the button and looks for changes in the picture along
+After clicking, the launcher records `playbackStart` as `button`.
+In both cases the test looks for changes in the picture along
 with non-silent samples sent to the host's muted Web Audio mixer at 48 kHz.
 If no sound has arrived after a minute, the test checks
 for a stationary poster, a highlighted play button and a silent sample
@@ -353,9 +366,11 @@ count that has stopped changing for at least ten seconds. In this case
 it clicks once more, saves `01-retry.png` and records `playRetryMs`
 and `silentFrames` on the `01-player-ready` checkpoint.
 
-`--youtube` plays *Me at the zoo* and requires at least
+`--youtube` and `--youtube-search` play *Me at the zoo* and require at least
 18 seconds of non-silent output plus a red seek bar filled to its final
-position in the guest window. The test recognizes two player widths in
+position in the guest window. The pointer moves to keep the bar visible.
+A change to another video during playback or 20 seconds of non-silent
+output fails the check. The test recognizes two player widths in
 the default layout. Inspect the last screenshot if the site changes its
 controls. The check observes pixels and audio without access to the
 guest player's end event. It needs a distinct picture in
@@ -364,7 +379,7 @@ audio and ending before 7, 12 and 18 seconds respectively. The
 `motion.audioSeconds` field records the measured sample count in seconds.
 It can differ from the time on the guest player. `--youtube-long` plays *Big Buck
 Bunny* and requires at least 90 seconds of non-silent output. The latter
-can fail even if the short clip finishes. Both use `--youtube-media` and
+can fail even if the short clip finishes. All three use `--youtube-media` and
 allow i.ytimg.com, yt3.ggpht.com, www.gstatic.com, fonts.gstatic.com
 and fonts.googleapis.com. A missed picture interval fails the check.
 The launcher saves an `02-missed-*.png` screenshot and continues observing

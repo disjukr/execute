@@ -11,7 +11,7 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
-import {resultHeadings} from "./chrome-search.mjs";
+import {resultHeadings,videoSearch} from "./chrome-search.mjs";
 import {streamClockFilter,streamFrame,streamTiming} from "./chrome-stream.mjs";
 
 const {values} = parseArgs({options:{
@@ -20,7 +20,8 @@ const {values} = parseArgs({options:{
   bookmark:{type:"boolean"}, print:{type:"boolean"}, "save-page":{type:"boolean"}, upload:{type:"boolean"},
   midi:{type:"boolean"}, webgl:{type:"boolean"}, shader:{type:"boolean"}, windows:{type:"boolean"}, "allow-host":{type:"string",multiple:true},
   "offline-app":{type:"boolean"}, "youtube-media":{type:"boolean"}, shadertoy:{type:"boolean"},
-  duckduckgo:{type:"boolean"}, youtube:{type:"boolean"}, "youtube-long":{type:"boolean"}, stream:{type:"boolean"}, "webm-stream":{type:"boolean"},
+  duckduckgo:{type:"boolean"}, youtube:{type:"boolean"}, "youtube-long":{type:"boolean"},
+  "youtube-search":{type:"boolean"}, stream:{type:"boolean"}, "webm-stream":{type:"boolean"},
   ...Object.fromEntries(["chrome", "runtime", "out", "timeout", "fonts-dir", "html", "pdf", "url", "site", "expect-title", "lang"]
     .map(name => [name, {type:"string"}])),
 }});
@@ -49,6 +50,7 @@ if (values.help) {
     "  --allow-host NAME                                       Add an exact HTTPS host for --site (repeatable)\n" +
     "  --duckduckgo                                            Open DuckDuckGo or verify a search and scroll\n" +
     "  --youtube                                               Play Me at the zoo and check for the end of the clip\n" +
+    "  --youtube-search                                        Search the home page for Me at the zoo and play the result\n" +
     "  --youtube-long                                          Check sustained playback of Big Buck Bunny\n" +
     "  --youtube-media                                         Allow up to 24 video edge hosts for www.youtube.com\n" +
     "  --shadertoy                                             Use Windows ANGLE in the guest for www.shadertoy.com");
@@ -61,22 +63,26 @@ if (!["en-US","ko"].includes(lang)) throw Error("Use --lang en-US or --lang ko")
 if (interactive && (values.out || values.timeout)) throw Error("Use --out and --timeout in automated mode");
 const offlineApp=!!values["offline-app"];
 const shadertoy=!!values.shadertoy;
-const video=values.youtube || values["youtube-long"];
+const searchVideo=values["youtube-search"];
+const shortVideo=values.youtube || searchVideo;
+const video=shortVideo || values["youtube-long"];
 const publicTest=values.duckduckgo || video;
 if (publicTest) {
-  if ((values.duckduckgo && video) || (values.youtube && values["youtube-long"]) || shadertoy || values.site!==undefined ||
+  if ([values.duckduckgo,values.youtube,searchVideo,values["youtube-long"]].filter(Boolean).length>1 ||
+      shadertoy || values.site!==undefined ||
       values["allow-host"] || values["youtube-media"] || values["expect-title"]!==undefined || values.scroll)
     throw Error("Choose one public test without additional sites, hosts, --expect-title or --scroll");
   if (values.duckduckgo) {
     values.site="https://duckduckgo.com/";
     values["allow-host"]=["links.duckduckgo.com","external-content.duckduckgo.com","icons.duckduckgo.com"];
   } else {
-    values.site="https://www.youtube.com/watch?v="+(values.youtube ? "jNQXAC9IVRw" : "aqz-KE-bpKQ");
+    values.site=searchVideo ? "https://www.youtube.com/" :
+      "https://www.youtube.com/watch?v="+(values.youtube ? "jNQXAC9IVRw" : "aqz-KE-bpKQ");
     values["youtube-media"]=true;
     values["allow-host"]=["i.ytimg.com","yt3.ggpht.com","www.gstatic.com","fonts.gstatic.com","fonts.googleapis.com"];
   }
   if (!interactive) values["expect-title"]=values.duckduckgo ? "DuckDuckGo" :
-    values.youtube ? "Me at the zoo" : "Big Buck Bunny";
+    shortVideo ? "Me at the zoo" : "Big Buck Bunny";
 }
 if (shadertoy) {
   values.site ??= "https://www.shadertoy.com/";
@@ -343,7 +349,7 @@ function monitorMidi() {
 
 // Runs on the host page. Locate the test button from the guest framebuffer,
 // never from a host DOM mirror of the page that Windows Chrome rendered.
-function sample(video,shader,readTrack,readHeadings,readFrame) {
+function sample(video,shader,readTrack,readHeadings,readFrame,readVideoSearch) {
   if (!window.chromeProbe) return;
   const candidates = [...document.querySelectorAll("main canvas")].filter(c =>
     c.getBoundingClientRect().width >= 600 && c.getBoundingClientRect().height >= 380);
@@ -488,6 +494,7 @@ function sample(video,shader,readTrack,readHeadings,readFrame) {
   state.versionText = white > 8000 && ink > 260;
   state.edges = edges;
   if (readHeadings) state.resultHeadings=readHeadings(pixels,width,height);
+  if (readVideoSearch) state.search=readVideoSearch(pixels,width,height);
   if (readFrame) state.streamFrame=readFrame(pixels,width,height);
   if (shader) {
     // Exclude the browser chrome and the changing frame counter.
@@ -563,7 +570,8 @@ async function drive(cdp,entry) {
   const sampleExpression="("+sample.toString()+")("+!!video+","+!!values.shader+","+
     (video ? playbackTrack.toString() : "null")+","+
     (values.duckduckgo ? resultHeadings.toString() : "null")+","+
-    (streamTest ? streamFrame.toString() : "null")+")";
+    (streamTest ? streamFrame.toString() : "null")+","+
+    (searchVideo ? videoSearch.toString() : "null")+")";
   async function readState() {
     const snapshot = await call("Runtime.evaluate",{expression:sampleExpression,returnByValue:true});
     if (snapshot.exceptionDetails) throw Error(snapshot.exceptionDetails.exception?.description);
@@ -572,6 +580,10 @@ async function drive(cdp,entry) {
       throw Error(state.failure || state.errors.join("\n"));
     if (state?.exit != null && state.exit !== 0) throw Error("Guest exited with " + state.exit);
     return state;
+  }
+  async function observeAudio() {
+    const monitor=await call("Runtime.evaluate",{expression:"("+monitorTone.toString()+")()"});
+    if (monitor.exceptionDetails) throw Error("Could not observe the muted audio stream");
   }
   async function verifyDownload() {
     const result=await call("Runtime.evaluate",{expression:"verifyDownload()",awaitPromise:true,returnByValue:true});
@@ -620,6 +632,12 @@ async function drive(cdp,entry) {
       if (offlineApp && state.title?.startsWith("Memo failed")) throw Error(state.title);
       if (values.upload && state.title?.startsWith("File check failed")) throw Error(state.title);
       if (streamTest && state.title?.startsWith("Stream failed")) throw Error(state.title);
+      // A search result can autoplay. Don't wait for, or count, a
+      // recommended video if we missed the end of the selected clip.
+      if (shortVideo && !exiting && (state.pcm?.nonzero>=20*48000 ||
+          (name.startsWith("02-") && state.title?.includes(" - YouTube") &&
+           !state.title.startsWith(values["expect-title"]))))
+        throw Error("The player advanced past the selected video");
       if (!accept(state)) {
         if ((publicTest || shadertoy) && !exiting && Date.now()>=reportAfter) {
           // Don't wait for a 15-minute timeout to see which guest pixels
@@ -628,7 +646,7 @@ async function drive(cdp,entry) {
           const audio=pcm?.rate ? (pcm.nonzero/pcm.rate).toFixed(2)+" s" : undefined;
           const received=transport.stats.reduce((sum,t)=>sum+t.received,0);
           console.log("Waiting for "+name+" at "+(Date.now()-start)+" ms",
-            JSON.stringify({received,edges,thumb,play,progress,audio,resultHeadings:state.resultHeadings,
+            JSON.stringify({received,edges,thumb,play,progress,audio,search:state.search,resultHeadings:state.resultHeadings,
               media:video ? transport.mediaSnapshot() : undefined}));
           await capture(name+"-waiting");
           reportAfter=Date.now()+60000;
@@ -636,7 +654,8 @@ async function drive(cdp,entry) {
         if (pending) await pending(state);
         continue;
       }
-      const moving=(video && name.startsWith("02-")) || values.shader || name.startsWith("01-stream-");
+      const moving=(video && name.startsWith("02-")) || (searchVideo && name.startsWith("01-")) ||
+        values.shader || name.startsWith("01-stream-");
       if (!moving) await sleep(500);
       if ((custom && !exiting && name!=="00-start" && !moving) || name==="08-version" || name==="07-tab" ||
           name.endsWith("-scroll") || name==="01-again") {
@@ -672,7 +691,7 @@ async function drive(cdp,entry) {
       const {printSize,pageSize,archiveSize,illustration}=state;
       checkpoints.push({name,ms,title,rect,popups,thumb,session,processes,reusedPids,active,exit,requests,edges:state.edges,
         printSize,pageSize,archiveSize,illustration,pcm,midi:state.midi,webglPixels:state.webglPixels,downloadSize,found,
-        windows:state.windows,switcher:state.switcher,focused:state.focused,resultHeadings:state.resultHeadings,
+        windows:state.windows,switcher:state.switcher,focused:state.focused,search:state.search,resultHeadings:state.resultHeadings,
         media:video ? transport.mediaSnapshot() : undefined});
       console.log(name + " at " + ms + " ms");
       return;
@@ -722,7 +741,8 @@ async function drive(cdp,entry) {
         await key("rawKeyDown","Shift","ShiftLeft",16,8);
         await press(":","Semicolon",186,8);
         await key("keyUp","Shift","ShiftLeft",16);
-      } else if (letter==="/") await press("/","Slash",191);
+      } else if (letter===" ") await press(" ","Space",32);
+      else if (letter==="/") await press("/","Slash",191);
       else if (letter===".") await press(".","Period",190);
       else if (letter==="=") await press("=","Equal",187);
       else if (letter==="-") await press("-","Minus",189);
@@ -768,8 +788,7 @@ async function drive(cdp,entry) {
       }
       if (values.audio || streamTest) {
         await until("00-audio",s => s.title?.startsWith(streamTest ? "Stream ready" : "Audio ready") && s.button);
-        const monitor=await call("Runtime.evaluate",{expression:"("+monitorTone.toString()+")()"});
-        if (monitor.exceptionDetails) throw Error("Could not observe Web Audio output");
+        await observeAudio();
         await click(state.button.x,state.button.y);
         if (streamTest) {
           for (const seconds of [10,60,90]) {
@@ -787,12 +806,47 @@ async function drive(cdp,entry) {
           }
         }
       }
+      if (searchVideo) {
+        const query="jawed zoo";
+        const pageReady=s=>s.focused && !s.popups?.length && !s.picker &&
+          s.requests.includes("TCP www.youtube.com:443");
+        await until("00-home",s=>pageReady(s) && s.title?.startsWith("YouTube - ") &&
+          s.search?.ready && s.edges>330);
+        await click(state.rect.x+377,state.rect.y+116);
+        await until("00-focused",s=>pageReady(s) && s.search?.focused);
+        await call("Input.insertText",{text:query});
+        await until("00-query",s=>pageReady(s) && s.search?.focused && s.search.typed);
+        await press("Enter","Enter",13);
+        const results=s=>s.title?.startsWith(query+" - YouTube") && s.thumb!=null &&
+          s.edges>1500 && s.requests.includes("TCP i.ytimg.com:443");
+        await until("00-results",s=>pageReady(s) && results(s));
+        await control("f");
+        await until("00-find",s=>results(s) && s.search?.find);
+        await typeText(values["expect-title"].toLowerCase());
+        await until("00-title",s=>results(s) && s.search?.find && s.search?.match);
+        const {x,y}=state.search.match;
+        await press("Escape","Escape",27);
+        await until("00-result",s=>pageReady(s) && results(s) && !s.search?.match && !s.search?.find);
+        // Ctrl+Shift+click opens the matched link in a foreground tab.
+        // This user gesture can start the video immediately. Observe the
+        // muted guest mixer before leaving the silent results page.
+        await observeAudio();
+        await key("rawKeyDown","Control","ControlLeft",17,2);
+        await key("rawKeyDown","Shift","ShiftLeft",16,10);
+        await click(state.rect.x+x,state.rect.y+y,"left",10);
+        await key("keyUp","Shift","ShiftLeft",16,2);
+        await key("keyUp","Control","ControlLeft",17);
+        await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:state.rect.x+8,y:state.rect.y+107});
+      }
       const loaded = s => s.title?.startsWith(values["expect-title"]) && s.edges > (site ? 320 : 5) &&
         (!values.duckduckgo || (s.edges>1200 && s.thumb!=null)) &&
         (!video || playerReady(s)) &&
         (!values.webgl || s.webglPixels?.every((n,i)=>n>(i ? 400 : 1800))) &&
         (!site || s.requests.includes("TCP " + site.hostname + ":443"));
-      await until(site ? "01-site" : "01-page",s => loaded(s) && (!values.scroll || s.thumb != null));
+      const watching=s=>s.title?.startsWith(values["expect-title"]) && s.title.includes("YouTube") &&
+        s.pcm?.rate===48000 && transport.stats.some(t=>t.hostname.endsWith(".googlevideo.com") && t.received>65536);
+      const started=s=>searchVideo && s.pcm?.nonzero>0 && watching(s);
+      await until(site ? "01-site" : "01-page",s=>started(s) || (loaded(s) && (!values.scroll || s.thumb!=null)));
       if (values.shader) {
         const changed=(a,b)=>a.filter((v,i)=>Math.abs(v-b[i])>25).length;
         async function moving(name,work,switched=false) {
@@ -843,35 +897,39 @@ async function drive(cdp,entry) {
         // out the rest of the page. Wait for an actual response to pointer
         // input before starting the audio clock. Use only the guest pixels.
         for (const [label,hovered] of [["over",true],["out",false],["ready",true]]) {
+          if (started(state)) break;
           const {x,y}=state.play;
           const sent=Date.now();
           await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:hovered ? x : state.rect.x+6,y});
-          await until("01-player-"+label,s=>loaded(s) && s.play.hovered===hovered);
+          await until("01-player-"+label,s=>started(s) || (loaded(s) && s.play.hovered===hovered));
           checkpoints.at(-1).settledAfterMs=Date.now()-sent;
         }
-        const monitor=await call("Runtime.evaluate",{expression:"("+monitorTone.toString()+")()"});
-        if (monitor.exceptionDetails) throw Error("Could not observe the muted audio stream");
-        const {x,y}=state.play;
-        await click(x,y);
-        const retry=retryUnplayedVideo(state,Date.now());
-        async function checkPoster(s) {
-          if (!retry(s,Date.now())) return;
-          await capture("01-retry");
-          checkpoints.at(-1).playRetryMs=Date.now()-start;
-          checkpoints.at(-1).silentFrames=s.pcm.frames;
-          console.log("  Unchanged play button without audio, clicking once more");
+        let checkPoster;
+        if (started(state)) {
+          checkpoints.at(-1).playbackStart="result";
+        } else {
+          if (!searchVideo) await observeAudio();
+          const {x,y}=state.play;
           await click(x,y);
+          checkpoints.at(-1).playbackStart="button";
+          const retry=retryUnplayedVideo(state,Date.now());
+          checkPoster=async s=>{
+            if (!retry(s,Date.now())) return;
+            await capture("01-retry");
+            checkpoints.at(-1).playRetryMs=Date.now()-start;
+            checkpoints.at(-1).silentFrames=s.pcm.frames;
+            console.log("  Unchanged play button without audio, clicking once more");
+            await click(x,y);
+          };
         }
-        const watching=s=>s.title?.startsWith(values["expect-title"]) && s.title.includes("YouTube") &&
-          s.pcm?.rate===48000 && transport.stats.some(t=>t.hostname.endsWith(".googlevideo.com") && t.received>65536);
         // A poster, controls, a moving spinner or an unrelated sound must
         // not pass. Require both fresh stereo output and new picture data.
         // Use the actual sample count so time spent buffering never counts.
-        const targets=values.youtube ? [2,7,12] : [4,20,45,70,90];
+        const targets=shortVideo ? [2,7,12] : [4,20,45,70,90];
         for (const [index,seconds] of targets.entries()) {
           const previous=state.player;
           const before=state.pcm?.nonzero ?? 0;
-          const next=targets[index+1] ?? (values.youtube ? 18 : Infinity);
+          const next=targets[index+1] ?? (shortVideo ? 18 : Infinity);
           let motion;
           try {
             await until("02-playing-"+seconds,s=>{
@@ -894,8 +952,15 @@ async function drive(cdp,entry) {
           }
           await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:state.rect.x+392+seconds,y:state.rect.y+353});
         }
-        if (values.youtube) {
-          await until("02-ended",s=>watching(s) && s.pcm.nonzero>=18*48000 && s.trackEnd);
+        if (shortVideo) {
+          // Keep the progress bar visible without clicking the player.
+          let moved=Date.now(),offset=0;
+          await until("02-ended",s=>watching(s) && s.pcm.nonzero>=18*48000 && s.trackEnd,false,async s=>{
+            if (!watching(s) || !s.rect || Date.now()-moved<1400) return;
+            moved=Date.now();
+            offset=8-offset;
+            await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:s.rect.x+392+offset,y:s.rect.y+353});
+          });
           checkpoints.at(-1).progress=state.progress;
           checkpoints.at(-1).trackEnd=state.trackEnd;
         }
@@ -1125,10 +1190,10 @@ async function drive(cdp,entry) {
   } catch (error) {
     await capture("failure").catch(() => {});
     if (publicTest || shadertoy) {
-      const {title,progress,pcm,active,exit,play,edges,thumb,focused}=state ?? {};
+      const {title,progress,pcm,active,exit,play,edges,thumb,focused,search}=state ?? {};
       writeFileSync(join(out,"failure.json"),JSON.stringify({
         version,checkpoints,missedPictures,transfers:transport?.stats,
-        last:{ms:Date.now()-start,title,progress,pcm,active,exit,play,edges,thumb,focused},
+        last:{ms:Date.now()-start,title,progress,pcm,active,exit,play,edges,thumb,focused,search},
       },null,2)+"\n");
     }
     throw error;
