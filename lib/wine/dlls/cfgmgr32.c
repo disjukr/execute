@@ -1,8 +1,11 @@
 #define _CFGMGR32_
 #include <windows.h>
+#include <winternl.h>
 #include <cfgmgr32.h>
 
 #define TRACE(...) ((void)0)
+NTSYSAPI NTSTATUS WINAPI RtlGUIDFromString(const UNICODE_STRING *,GUID *);
+static LSTATUS guid_from_string(const WCHAR *,GUID *);
 
 struct device_notification
 {
@@ -74,6 +77,49 @@ CONFIGRET WINAPI CM_Unregister_Notification(HCMNOTIFICATION handle)
     if (!entry) return CR_FAILURE;
     HeapFree(GetProcessHeap(),0,entry);
     return CR_SUCCESS;
+}
+
+/* Neither the host's PCI devices nor its display drivers are installed
+ * in the guest. Keep this enumeration consistent with SetupAPI and the
+ * interface list below. Even an empty MULTI_SZ has a final NUL. */
+static CONFIGRET validate_id_list(const WCHAR *filter, ULONG flags)
+{
+    GUID guid;
+    switch (flags & ~(CM_GETIDLIST_DONOTGENERATE | CM_GETIDLIST_FILTER_PRESENT)) {
+    case 0: return CR_SUCCESS;
+    case CM_GETIDLIST_FILTER_ENUMERATOR:
+    case CM_GETIDLIST_FILTER_SERVICE:
+        return filter ? CR_SUCCESS : CR_INVALID_POINTER;
+    case CM_GETIDLIST_FILTER_CLASS:
+        if (!filter) return CR_INVALID_POINTER;
+        return guid_from_string(filter,&guid) ? CR_INVALID_DATA : CR_SUCCESS;
+    case CM_GETIDLIST_FILTER_EJECTRELATIONS:
+    case CM_GETIDLIST_FILTER_REMOVALRELATIONS:
+    case CM_GETIDLIST_FILTER_POWERRELATIONS:
+    case CM_GETIDLIST_FILTER_BUSRELATIONS:
+    case CM_GETIDLIST_FILTER_TRANSPORTRELATIONS:
+        return filter ? CR_NO_SUCH_DEVNODE : CR_INVALID_POINTER;
+    default: return CR_INVALID_FLAG;
+    }
+}
+
+CONFIGRET WINAPI CM_Get_Device_ID_List_Size_ExW(ULONG *len, const WCHAR *filter, ULONG flags, HMACHINE machine)
+{
+    if (machine) return CR_MACHINE_UNAVAILABLE;
+    if (!len) return CR_INVALID_POINTER;
+    if (flags & ~CM_GETIDLIST_FILTER_BITS) return CR_INVALID_FLAG;
+    CONFIGRET status=validate_id_list(filter,flags);
+    *len=status ? 0 : 1;
+    return status;
+}
+
+CONFIGRET WINAPI CM_Get_Device_ID_List_ExW(const WCHAR *filter,WCHAR *buffer,ULONG len,ULONG flags,HMACHINE machine)
+{
+    if (machine) return CR_MACHINE_UNAVAILABLE;
+    if (!buffer || !len) return CR_INVALID_POINTER;
+    if (flags & ~CM_GETIDLIST_FILTER_BITS) return CR_INVALID_FLAG;
+    buffer[0]=0;
+    return validate_id_list(filter,flags);
 }
 
 /* The guest display backend does not publish PnP interface links. */
