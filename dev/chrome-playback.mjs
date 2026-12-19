@@ -5,6 +5,8 @@ export function playerReady({title,play,focused,popups,picker,edges}) {
   return !!(title?.includes("YouTube") && play && focused && !picker && !popups?.length && edges>3200);
 }
 
+export class MissingPicture extends Error {}
+
 // Audio samples come from the guest's stereo 48 kHz mixer. A delayed
 // compositor can show the first moving picture near the end of a clip.
 // Never count those late frames as evidence of an earlier interval.
@@ -12,7 +14,7 @@ export function playbackMotion(frame,previous,nonzero,before,from,until) {
   const rate=48000;
   if (!Number.isSafeInteger(nonzero) || !Number.isSafeInteger(before)) return;
   if (nonzero>=until*rate)
-    throw Error("Missing a moving picture between "+from+" and "+until+" seconds of guest audio");
+    throw new MissingPicture("Missing a moving picture between "+from+" and "+until+" seconds of guest audio");
   if (nonzero<Math.max(before+rate,from*rate)) return;
   if (!frame?.length || frame.length!==previous?.length) return;
   let moved=0,detail=0;

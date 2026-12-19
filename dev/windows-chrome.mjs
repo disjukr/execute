@@ -10,7 +10,7 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
-import {playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
+import {MissingPicture,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
 
 const {values} = parseArgs({options:{
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
@@ -549,6 +549,7 @@ async function drive(cdp,entry) {
   const {sessionId} = await cdp("Target.attachToTarget",{targetId,flatten:true});
   const call = (method,params) => cdp(method,params,sessionId);
   const checkpoints = [];
+  const missedPictures=[];
   let state;
   async function capture(name) {
     if (interactive) return;
@@ -854,14 +855,25 @@ async function drive(cdp,entry) {
           const before=state.pcm?.nonzero ?? 0;
           const next=targets[index+1] ?? (values.youtube ? 18 : Infinity);
           let motion;
-          await until("02-playing-"+seconds,s=>{
-            if (!watching(s)) return false;
-            motion=playbackMotion(s.player,previous,s.pcm.nonzero,before,seconds,next);
-            return !!motion;
-          },false,index===0 ? checkPoster : undefined);
-          checkpoints.at(-1).motion=motion;
-          checkpoints.at(-1).progress=state.progress;
-          console.log("  Guest audio "+motion.audioSeconds.toFixed(2)+" s, "+motion.moved+"/"+motion.samples+" samples changed");
+          try {
+            await until("02-playing-"+seconds,s=>{
+              if (!watching(s)) return false;
+              motion=playbackMotion(s.player,previous,s.pcm.nonzero,before,seconds,next);
+              return !!motion;
+            },false,index===0 ? checkPoster : undefined);
+            checkpoints.at(-1).motion=motion;
+            checkpoints.at(-1).progress=state.progress;
+            console.log("  Guest audio "+motion.audioSeconds.toFixed(2)+" s, "+motion.moved+"/"+motion.samples+" samples changed");
+          } catch (error) {
+            if (!(error instanceof MissingPicture)) throw error;
+            // Keep observing later intervals and the end of the clip.
+            // Late pictures can never turn a missed interval into a pass.
+            const name="02-missed-"+seconds;
+            missedPictures.push({name,from:seconds,until:next,ms:Date.now()-start,pcm:state.pcm,
+              progress:state.progress,message:error.message});
+            console.warn(error.message);
+            await capture(name);
+          }
           await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:state.rect.x+392+seconds,y:state.rect.y+353});
         }
         if (values.youtube) {
@@ -869,6 +881,7 @@ async function drive(cdp,entry) {
           checkpoints.at(-1).progress=state.progress;
           checkpoints.at(-1).trackEnd=state.trackEnd;
         }
+        if (missedPictures.length) throw new MissingPicture(missedPictures.map(p=>p.message).join("\n"));
       }
       if (offlineApp) {
         if (!state.button || !state.requests.includes("/sw.js") || !state.requests.includes("/shell"))
@@ -1096,7 +1109,7 @@ async function drive(cdp,entry) {
     if (publicTest || shadertoy) {
       const {title,progress,pcm,active,exit,play,edges,thumb,focused}=state ?? {};
       writeFileSync(join(out,"failure.json"),JSON.stringify({
-        version,checkpoints,transfers:transport?.stats,
+        version,checkpoints,missedPictures,transfers:transport?.stats,
         last:{ms:Date.now()-start,title,progress,pcm,active,exit,play,edges,thumb,focused},
       },null,2)+"\n");
     }

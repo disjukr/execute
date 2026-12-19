@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
+import {MissingPicture,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
 
 const black=new Array(700).fill(0);
 const pattern=black.map((_,i)=>i%2 ? 170 : 40);
@@ -30,6 +30,7 @@ test("playback requires fresh audio, visible detail and new pixels",()=>{
 });
 
 test("late pictures cannot fill a missed interval",()=>{
+  assert.throws(()=>playbackMotion(pattern,black,7*rate,0,2,7),MissingPicture);
   assert.throws(()=>playbackMotion(pattern,black,16*rate,0,2,7),/between 2 and 7/);
   assert.throws(()=>playbackMotion(shifted,pattern,12*rate,4*rate,7,12),/between 7 and 12/);
   assert.throws(()=>playbackMotion(black,shifted,18*rate,7*rate,12,18),/between 12 and 18/);

@@ -361,7 +361,10 @@ It can differ from the time on the guest player. `--youtube-long` plays *Big Buc
 Bunny* and requires at least 90 seconds of non-silent output. The latter
 can fail even if the short clip finishes. Both use `--youtube-media` and
 allow i.ytimg.com, yt3.ggpht.com, www.gstatic.com, fonts.gstatic.com
-and fonts.googleapis.com.
+and fonts.googleapis.com. A missed picture interval fails the check.
+The launcher saves an `02-missed-*.png` screenshot and continues observing
+the later intervals to distinguish delayed playback from a frozen player.
+The `missedPictures` array in `failure.json` records the gaps.
 
 These checks depend on live content and the current desktop page layout.
 They default to a 900-second timeout. For manual testing, replace `--out`
