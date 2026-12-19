@@ -1,7 +1,7 @@
 /* Exercise a TLS client's temporary certificate store without a network,
  * machine roots or private keys. The expired self-signed P-256 certificate
  * (CN=Execute Test, serial 01020304) is only a decoding fixture. */
-static void check_cert_store(HMODULE crypt)
+static __attribute__((noinline)) void check_cert_store(HMODULE crypt)
 {
     static const WCHAR base64[] =
         L"MIIBLjCB1qADAgECAgQBAgMEMAoGCCqGSM49BAMCMBcxFTATBgNVBAMTDEV4ZWN1dGUgVGVz"
@@ -35,6 +35,8 @@ static void check_cert_store(HMODULE crypt)
     CERT_IMPORT(CertVerifyTimeValidity);
     CERT_IMPORT(CertVerifyValidityNesting);
     CERT_IMPORT(CertFindExtension);
+    CERT_IMPORT(CertGetIntendedKeyUsage);
+    CERT_IMPORT(CertGetEnhancedKeyUsage);
     CERT_IMPORT(CertGetCertificateChain);
     CERT_IMPORT(CertFreeCertificateChain);
 #undef CERT_IMPORT
@@ -92,6 +94,58 @@ static void check_cert_store(HMODULE crypt)
         if (pCertFindExtension(szOID_BASIC_CONSTRAINTS2,info->cExtension,info->rgExtension)!=info->rgExtension ||
             pCertFindExtension(szOID_KEY_USAGE,info->cExtension,info->rgExtension) ||
             pCertFindExtension(szOID_KEY_USAGE,0,NULL)) ExitProcess(1519);
+    }
+    {
+        BYTE raw[]={0x03,0x03,0x07,0xa0,0x80};
+        BYTE ids[]={0x30,0x14,0x06,0x08,0x2b,6,1,5,5,7,3,1,0x06,0x08,0x2b,6,1,5,5,7,3,2};
+        BYTE none[]={0x30,0}, bits[4]={1,2,3,4};
+        CERT_EXTENSION ext[]={
+            {szOID_KEY_USAGE,TRUE,{sizeof(raw),raw}},
+            {szOID_ENHANCED_KEY_USAGE,FALSE,{sizeof(ids),ids}},
+        };
+        CERT_INFO local=*cert->pCertInfo;
+        CERT_CONTEXT context=*cert;
+        context.pCertInfo=&local;
+        union { CERT_ENHKEY_USAGE usage; BYTE data[180]; } buffer;
+        DWORD n=sizeof(buffer);
+
+        if (pCertGetIntendedKeyUsage(X509_ASN_ENCODING,&local,bits,sizeof(bits)) ||
+            bits[0] || bits[1] || bits[2] || bits[3]) ExitProcess(1520);
+        if (!pCertGetEnhancedKeyUsage(cert,0,&buffer.usage,&n) || GetLastError()!=CRYPT_E_NOT_FOUND ||
+            n!=sizeof(buffer.usage) || buffer.usage.cUsageIdentifier ||
+            pCertGetEnhancedKeyUsage(cert,CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG,NULL,&n) ||
+            GetLastError()!=CRYPT_E_NOT_FOUND) ExitProcess(1521);
+        local.cExtension=2;
+        local.rgExtension=ext;
+        if (!pCertGetIntendedKeyUsage(X509_ASN_ENCODING,&local,bits,sizeof(bits)) ||
+            bits[0]!=0xa0 || bits[1]!=0x80 || bits[2] || bits[3]) ExitProcess(1522);
+        bits[1]=1;
+        if (!pCertGetIntendedKeyUsage(X509_ASN_ENCODING,&local,bits,1) ||
+            bits[0]!=0xa0 || bits[1]!=1 ||
+            pCertGetIntendedKeyUsage(X509_ASN_ENCODING,&local,NULL,0)) ExitProcess(1523);
+
+        n=0;
+        if (!pCertGetEnhancedKeyUsage(&context,0,NULL,&n) || GetLastError() ||
+            n<=sizeof(buffer.usage) || n>sizeof(buffer)) ExitProcess(1524);
+        DWORD expected=n--;
+        buffer.usage.cUsageIdentifier=42;
+        if (pCertGetEnhancedKeyUsage(&context,0,&buffer.usage,&n) || GetLastError()!=ERROR_MORE_DATA ||
+            n!=expected || buffer.usage.cUsageIdentifier!=42) ExitProcess(1525);
+        if (!pCertGetEnhancedKeyUsage(&context,CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG,&buffer.usage,&n) ||
+            GetLastError() || n!=expected || buffer.usage.cUsageIdentifier!=2 ||
+            lstrcmpA(buffer.usage.rgpszUsageIdentifier[0],szOID_PKIX_KP_SERVER_AUTH) ||
+            lstrcmpA(buffer.usage.rgpszUsageIdentifier[1],szOID_PKIX_KP_CLIENT_AUTH)) ExitProcess(1526);
+        if (pCertGetEnhancedKeyUsage(&context,CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG,NULL,&n) ||
+            GetLastError()!=CRYPT_E_NOT_FOUND) ExitProcess(1527);
+
+        ext[1].Value=(CRYPT_OBJID_BLOB){sizeof(none),none};
+        if (!pCertGetEnhancedKeyUsage(&context,0,&buffer.usage,&n) || GetLastError() ||
+            buffer.usage.cUsageIdentifier || n!=sizeof(buffer.usage)) ExitProcess(1528);
+        raw[2]=8;
+        ext[1].Value=(CRYPT_OBJID_BLOB){sizeof(ids)-1,ids};
+        if (pCertGetIntendedKeyUsage(X509_ASN_ENCODING,&local,bits,sizeof(bits)) ||
+            pCertGetEnhancedKeyUsage(&context,0,NULL,&n) || GetLastError()!=CRYPT_E_ASN1_CORRUPT)
+            ExitProcess(1529);
     }
     if (pCertAddCertificateContextToStore(store,cert,CERT_STORE_ADD_NEW,NULL) ||
         GetLastError()!=CRYPT_E_EXISTS ||
