@@ -99,6 +99,9 @@ __declspec(dllimport) HDC DisplayWindowDC(HWND);
 __declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
 __declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
 __declspec(dllimport) HWND WINAPI ExecuteWindowFromDC(HDC);
+#ifdef _WIN64
+__declspec(dllimport) void *WINAPI ExecuteWindowDCPixels(HWND,HDC,int,int);
+#endif
 HWND WINAPI WindowFromDC(HDC dc) { return ExecuteWindowFromDC(dc); }
 __declspec(dllimport) void *DisplayBits(HDC);
 __declspec(dllimport) HMENU DisplayFreeDC(HDC);
@@ -330,6 +333,15 @@ HWND ChangeGuestFocus(HWND hwnd);
 HWND WINAPI SetFocus(HWND hwnd) { return ChangeGuestFocus(hwnd); }
 #endif
 BOOL WINAPI GetKeyboardState(BYTE *state) { return ReadGuestKeyboardState(state); }
+BOOL WINAPI SetKeyboardState(BYTE *state)
+{
+    if (!state || GuiRequest(NULL,GUI_KEYBOARD_STATE,GUEST_SET_KEYBOARD_SNAPSHOT,(unsigned *)state))
+    {
+        SetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+    return TRUE;
+}
 #endif
 
 DWORD WINAPI InSendMessageEx(PVOID reserved)
@@ -348,6 +360,9 @@ HWINSTA WINAPI GetProcessWindowStation(void)
     SetLastError(error);
     return NULL;
 }
+#ifdef _WIN64
+#include "user32-desktop.h"
+#endif
 BOOL WINAPI GetUserObjectInformationW(HANDLE handle,int index,void *info,DWORD size,DWORD *needed)
 {
     unsigned reply[4];
@@ -356,7 +371,10 @@ BOOL WINAPI GetUserObjectInformationW(HANDLE handle,int index,void *info,DWORD s
         SetLastError(ERROR_INVALID_HANDLE);
         return FALSE;
     }
-    BOOL station=reply[1],input=TRUE;
+    BOOL station=reply[1],input=!reply[3];
+#ifdef _WIN64
+    WCHAR private_name[GUEST_USER_ATOM_NAME_MAX+1];
+#endif
     USEROBJECTFLAGS flags={FALSE,FALSE,reply[2]};
     const void *data;
     DWORD bytes;
@@ -366,6 +384,17 @@ BOOL WINAPI GetUserObjectInformationW(HANDLE handle,int index,void *info,DWORD s
         bytes=sizeof(flags);
         break;
     case UOI_NAME:
+#ifdef _WIN64
+        if (reply[3]) {
+            struct display_request request={.length=sizeof(private_name)-sizeof(WCHAR),.data=private_name};
+            DWORD error=GuiRequest((HWND)handle,GUI_DISPLAY_OBJECT,DISPLAY_QUERY_NAME,(unsigned *)&request);
+            if (error) { SetLastError(error); return FALSE; }
+            private_name[request.result/sizeof(WCHAR)]=0;
+            data=private_name;
+            bytes=request.result+sizeof(WCHAR);
+            break;
+        }
+#endif
         data=station ? L"WinSta0" : L"Default";
         bytes=station ? sizeof(L"WinSta0") : sizeof(L"Default");
         break;
@@ -905,9 +934,18 @@ LRESULT WINAPI SendMessageW(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam)
 int WINAPI GetSystemMetrics(int index)
 {
     switch (index) {
+    /* The desktop has a single monitor at (0,0). Keep the virtual screen
+     * in step with the primary display when its host surface resizes. */
+    case SM_XVIRTUALSCREEN:
+    case SM_YVIRTUALSCREEN: return 0;
+    case SM_CMONITORS:
+    case SM_SAMEDISPLAYFORMAT: return 1;
+    case SM_CXVIRTUALSCREEN:
     case SM_CXSCREEN:
+        return GuiRequest(NULL,GUI_SCREEN_DIMENSION,0,NULL);
+    case SM_CYVIRTUALSCREEN:
     case SM_CYSCREEN:
-        return GuiRequest(NULL,GUI_SCREEN_DIMENSION,index==SM_CYSCREEN,NULL);
+        return GuiRequest(NULL,GUI_SCREEN_DIMENSION,1,NULL);
     case SM_CXEDGE:
     case SM_CYEDGE: return 2;
     /* Logical non-client metrics for application layout. The desktop's
@@ -928,6 +966,12 @@ int WINAPI GetSystemMetricsForDpi(int index,UINT dpi)
         return 0;
     }
     switch (index) {
+    case SM_XVIRTUALSCREEN:
+    case SM_YVIRTUALSCREEN:
+    case SM_CXVIRTUALSCREEN:
+    case SM_CYVIRTUALSCREEN:
+    case SM_CMONITORS:
+    case SM_SAMEDISPLAYFORMAT:
     case SM_CXSCREEN:
     case SM_CYSCREEN:
     case SM_CXEDGE:
@@ -1444,6 +1488,35 @@ int WINAPI SetWindowRgn(HWND hwnd,HRGN region,BOOL redraw)
     if (region) DeleteObject(region);
     return TRUE;
 }
+int WINAPI GetWindowRgn(HWND hwnd,HRGN region)
+{
+    if (!region) { SetLastError(ERROR_INVALID_HANDLE); return ERROR; }
+    RGNDATA *data=HeapAlloc(GetProcessHeap(),0,FIELD_OFFSET(RGNDATA,Buffer)+GUEST_WINDOW_REGION_LIMIT*sizeof(RECT));
+    if (!data) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return ERROR; }
+    unsigned *payload=(unsigned *)data->Buffer-1;
+    DWORD status=GuiRequest(hwnd,GUI_GET_WINDOW_REGION,0,payload);
+    int kind=ERROR;
+    if (status) SetLastError(status);
+    else if (*payload) {
+        DWORD count=*payload;
+        RECT *rects=(RECT *)data->Buffer;
+        if (count==1) {
+            if (SetRectRgn(region,rects->left,rects->top,rects->right,rects->bottom))
+                kind=IsRectEmpty(rects) ? NULLREGION : SIMPLEREGION;
+        } else {
+            RECT bounds=rects[0];
+            for (DWORD i=1;i<count;i++) UnionRect(&bounds,&bounds,rects+i);
+            data->rdh=(RGNDATAHEADER){sizeof(data->rdh),RDH_RECTANGLES,count,count*sizeof(RECT),bounds};
+            HRGN source=ExtCreateRegion(NULL,FIELD_OFFSET(RGNDATA,Buffer)+count*sizeof(RECT),data);
+            if (source) {
+                kind=CombineRgn(region,source,NULL,RGN_COPY);
+                DeleteObject(source);
+            }
+        }
+    }
+    HeapFree(GetProcessHeap(),0,data);
+    return kind;
+}
 static BOOL register_icon_pixels(const BYTE *pixels,DWORD size,const BYTE *entry,HICON icon,BOOL owned)
 {
     const UINT_PTR bits=(UINT_PTR)pixels;
@@ -1896,8 +1969,38 @@ BOOL WINAPI ShowWindow(HWND hwnd,INT command)
     }
     if (show!=visible) {
         proc(hwnd,WM_SHOWWINDOW,show,0);
+#ifdef _WIN64
+        /* Wine's show_window runs a position transaction after WM_SHOWWINDOW.
+         * A hidden parent defers the notifications until the tree is shown. */
+        HWND parent=(style&WS_CHILD) ? GetParent(hwnd) : NULL;
+        BOOL position=!parent || IsWindowVisible(parent);
+        WINDOWPOS pos={.hwnd=hwnd,.hwndInsertAfter=HWND_TOP,
+                       .flags=SWP_NOMOVE|SWP_NOSIZE|(show ? SWP_SHOWWINDOW : SWP_HIDEWINDOW)};
+        if (position) {
+            RECT r;
+            if (!GetWindowRect(hwnd,&r)) return visible;
+            POINT origin={r.left,r.top};
+            if (parent && !ScreenToClient(parent,&origin)) return visible;
+            pos.x=origin.x;
+            pos.y=origin.y;
+            pos.cx=r.right-r.left;
+            pos.cy=r.bottom-r.top;
+            if (parent || command==SW_SHOWNOACTIVATE) pos.flags|=SWP_NOZORDER;
+            if (parent || !activate) pos.flags|=SWP_NOACTIVATE;
+            notify_window(hwnd,WM_WINDOWPOSCHANGING,0,(LPARAM)&pos);
+            if (pos.hwnd!=hwnd || !(pos.flags&(show ? SWP_SHOWWINDOW : SWP_HIDEWINDOW))) return visible;
+            if (pos.flags&SWP_NOACTIVATE) activate=FALSE;
+        }
+#endif
         unsigned layout[4]={0};
         if (!IsWindow(hwnd) || !GuiRequest(hwnd,show ? GUI_SHOW : GUI_HIDE,0,show ? layout : NULL)) return visible;
+#ifdef _WIN64
+        if (position) {
+            pos.flags|=SWP_NOMOVE|SWP_NOSIZE|WINDOW_POSITION_NOCLIENTMOVE|WINDOW_POSITION_NOCLIENTSIZE;
+            notify_window(hwnd,WM_WINDOWPOSCHANGED,0,(LPARAM)&pos);
+            if (!IsWindow(hwnd)) return visible;
+        }
+#endif
         /* Deliver the first client size after WM_SHOWWINDOW. Captioned
          * windows can finish constructing their child islands during show. */
         if (show && layout[0]) {
@@ -3242,9 +3345,16 @@ LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 #include "user32-paint.h"
 HDC WINAPI GetDC(HWND hwnd)
 {
-    if (!hwnd) return ExecuteBorrowWindowDC(NULL);
+    if (!hwnd || hwnd==GetDesktopWindow()) return ExecuteBorrowWindowDC(NULL);
     DWORD pid=0;
     DWORD tid=GetWindowThreadProcessId(hwnd,&pid);
+#if defined(_WIN64) && !defined(EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE)
+    if (tid && pid!=GetCurrentProcessId()) {
+        HDC dc=ExecuteBorrowWindowDC(hwnd);
+        if (!dc) SetLastError(ERROR_ACCESS_DENIED);
+        return dc;
+    }
+#endif
     if (!tid || pid!=GetCurrentProcessId()) {
         SetLastError(tid ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_WINDOW_HANDLE);
         return NULL;
@@ -3266,6 +3376,7 @@ HDC WINAPI GetDCEx(HWND hwnd,HRGN region,DWORD flags)
         return NULL;
     }
     if (!(flags&(DCX_CACHE|DCX_WINDOW)) && !clipping) return GetDC(hwnd);
+    if (hwnd && hwnd==GetDesktopWindow()) hwnd=NULL;
     HDC dc=ExecuteBorrowWindowDC(hwnd);
     if (!dc) return NULL;
     if (hwnd && (flags&DCX_WINDOW)) {
@@ -3288,7 +3399,7 @@ HDC WINAPI GetWindowDC(HWND hwnd) { return GetDCEx(hwnd,NULL,DCX_WINDOW|DCX_CACH
 INT WINAPI ReleaseDC(HWND hwnd,HDC hdc)
 {
     if (!hdc) return 0;
-    if (!hwnd) return ExecuteReturnWindowDC(NULL,hdc);
+    if (!hwnd || hwnd==GetDesktopWindow()) return ExecuteReturnWindowDC(NULL,hdc);
     HDC owner=DisplayWindowDC(hwnd);
     if (hdc==owner && !(GetClassLongPtrW(hwnd,GCL_STYLE)&CS_OWNDC)) return 0;
 #ifndef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
@@ -3296,7 +3407,11 @@ INT WINAPI ReleaseDC(HWND hwnd,HDC hdc)
      * thread may destroy or resize the window as soon as we release it. */
     RECT client;
     if (ExecuteWindowFromDC(hdc)==hwnd && IsWindowVisible(hwnd) && GetClientRect(hwnd,&client)) {
+#ifdef _WIN64
+        void *pixels=ExecuteWindowDCPixels(hwnd,hdc,client.right,client.bottom);
+#else
         void *pixels=DisplayBits(hdc);
+#endif
         if (pixels) SurfacePresent(hwnd,pixels,(SIZE_T)client.right*client.bottom*4);
     }
 #endif

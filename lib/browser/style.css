@@ -869,8 +869,13 @@
 .execute-window[data-dwm-extension="sheet"] {
   border-color: transparent;
 }
+.execute-window[data-popup-glass] > canvas {
+  background: transparent;
+  backdrop-filter: none;
+}
 /* An unframed layered window supplies its own outline, including any
  * shadow. Keep its transparent pixels clear of the desktop backplate. */
+.execute-window[data-popup-glass],
 .execute-window[data-layered-pixels]:has(> .execute-caption[hidden]) {
   --dwm-client-backplate: transparent;
   --client-corner: 0px;

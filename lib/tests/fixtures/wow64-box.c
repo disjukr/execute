@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "desktop-dc-probe.h"
 
 static unsigned disabled,restored,canceled;
 static LRESULT CALLBACK owner_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
@@ -16,9 +17,10 @@ void start(void)
     ULONG (WINAPI *generation)(void)=(void *)GetProcAddress(gdi,"GdiEntry13");
     ULONG (WINAPI *alias)(void)=(void *)GetProcAddress(gdi,"DdQueryDisplaySettingsUniqueness");
     if (!gdi || !generation || !alias || !generation() || generation()!=alias()) ExitProcess(18);
+    check_desktop_dc(gdi);
     FreeLibrary(gdi);
     HDC screen=GetDC(NULL);
-    if (!screen || WindowFromDC(screen) || GetDeviceCaps(screen,LOGPIXELSX)!=GetDpiForSystem() ||
+    if (!screen || WindowFromDC(screen)!=GetDesktopWindow() || GetDeviceCaps(screen,LOGPIXELSX)!=GetDpiForSystem() ||
         GetDeviceCaps(screen,HORZRES)!=GetSystemMetrics(SM_CXSCREEN) ||
         !ReleaseDC(NULL,screen) || ReleaseDC(NULL,screen)) ExitProcess(20);
     HWINSTA station=GetProcessWindowStation();

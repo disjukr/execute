@@ -25,6 +25,8 @@ static HWINEVENTHOOK event_hook;
 static DWORD event_owner,event_sender;
 static unsigned event_count;
 static unsigned lifecycle_count;
+static HWND visibility_window;
+static unsigned visibility_changes;
 static unsigned class_erasures;
 static void (WINAPI *notify_event)(DWORD,HWND,LONG,LONG);
 static BOOL (WINAPI *unhook_event)(HWINEVENTHOOK);
@@ -40,6 +42,8 @@ static void check_thread_handles(void)
     HANDLE (WINAPI *open)(DWORD,BOOL,DWORD)=(void *)GetProcAddress(kernel,"OpenThread");
     INT (WINAPI *get)(HANDLE)=(void *)GetProcAddress(kernel,"GetThreadPriority");
     BOOL (WINAPI *set)(HANDLE,INT)=(void *)GetProcAddress(kernel,"SetThreadPriority");
+    BOOL (WINAPI *get_boost)(HANDLE,BOOL *)=(void *)GetProcAddress(kernel,"GetThreadPriorityBoost");
+    BOOL (WINAPI *set_boost)(HANDLE,BOOL)=(void *)GetProcAddress(kernel,"SetThreadPriorityBoost");
     BOOL (WINAPI *flags)(HANDLE,DWORD *)=(void *)GetProcAddress(kernel,"GetHandleInformation");
     DWORD id,info=0;
     HANDLE thread=CreateThread(NULL,0,thread_priority_probe,NULL,CREATE_SUSPENDED,&id);
@@ -48,6 +52,13 @@ static void check_thread_handles(void)
     HANDLE write=open(THREAD_SET_INFORMATION,FALSE,id);
     if (!read || !write || !flags(read,&info) || info!=HANDLE_FLAG_INHERIT ||
         !flags(write,&info) || info || get(read)!=THREAD_PRIORITY_NORMAL) ExitProcess(179);
+    BOOL disabled=TRUE;
+    if (!get_boost || !set_boost || !get_boost(read,&disabled) || disabled ||
+        set_boost(read,TRUE) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        get_boost(write,&disabled) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        !set_boost(write,TRUE) || !get_boost(thread,&disabled) || !disabled ||
+        !get_boost(GetCurrentThread(),&disabled) || disabled ||
+        !set_boost(thread,FALSE) || !get_boost(read,&disabled) || disabled) ExitProcess(1791);
     if (set(read,THREAD_PRIORITY_ABOVE_NORMAL) || GetLastError()!=ERROR_ACCESS_DENIED ||
         get(write)!=THREAD_PRIORITY_ERROR_RETURN || GetLastError()!=ERROR_ACCESS_DENIED ||
         !set(write,THREAD_PRIORITY_ABOVE_NORMAL) || get(read)!=THREAD_PRIORITY_ABOVE_NORMAL ||
@@ -67,6 +78,8 @@ static DWORD WINAPI release_thread_module(void *module)
     return 1;
 }
 
+#include "wave-output-probe.h"
+
 static void check_multimedia_clock(void)
 {
     HMODULE mm=LoadLibraryW(L"winmm.dll");
@@ -84,6 +97,7 @@ static void check_multimedia_clock(void)
     DWORD first=ticks();
     if (system_time(&value,sizeof(value)) || value.wType!=TIME_MS ||
         (DWORD)(value.u.ms-first)>(DWORD)(ticks()-first)) ExitProcess(287);
+    check_wave_output(mm);
     FreeLibrary(mm);
 }
 
@@ -196,14 +210,25 @@ static void check_events(HWND owner,ATOM atom)
     if (!event_hook) ExitProcess(81);
     event_window=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Event lifecycle",WS_POPUP,3,3,20,20,
         NULL,NULL,NULL,NULL);
+    visibility_window=event_window;
     if (!event_window || ShowWindow(event_window,SW_SHOWNOACTIVATE) || !IsWindowVisible(event_window) ||
-        !ShowWindow(event_window,SW_HIDE) || !DestroyWindow(event_window) || lifecycle_count) ExitProcess(82);
+        !ShowWindow(event_window,SW_HIDE) || visibility_changes!=4 || !DestroyWindow(event_window) ||
+        lifecycle_count) ExitProcess(82);
+    visibility_window=NULL;
     PeekMessageW(&msg,NULL,0,0,PM_NOREMOVE);
     if (lifecycle_count!=4 || !unhook_event(event_hook)) ExitProcess(83);
 }
 
 static LRESULT CALLBACK owner_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if (hwnd==visibility_window && (msg==WM_WINDOWPOSCHANGING || msg==WM_WINDOWPOSCHANGED)) {
+        const WINDOWPOS *pos=(const WINDOWPOS *)lp;
+        BOOL showing=visibility_changes<2, changed=msg==WM_WINDOWPOSCHANGED;
+        if ((visibility_changes&1)!=changed || pos->hwnd!=hwnd ||
+            (pos->flags&(SWP_SHOWWINDOW|SWP_HIDEWINDOW))!=(showing ? SWP_SHOWWINDOW : SWP_HIDEWINDOW) ||
+            !!IsWindowVisible(hwnd)!=(changed==showing)) ExitProcess(820);
+        visibility_changes++;
+    }
     if (msg==WM_ENABLE) {
         if (!!wp!=!!(transitions&1)) ExitProcess(61);
         transitions++;
@@ -464,6 +489,8 @@ void start(void)
         high.lfFont.lfHeight!=2*low.lfFont.lfHeight ||
         !metrics(SPI_GETNONCLIENTMETRICS,0,&frame,0,96) || frame.iBorderWidth!=1 ||
         frame.lfCaptionFont.lfWeight!=FW_BOLD || frame.iPaddedBorderWidth!=12345 ||
+        frame.lfMessageFont.lfWeight!=FW_NORMAL || frame.lfMessageFont.lfHeight!=-11 ||
+        frame.lfMessageFont.lfWidth || frame.lfMessageFont.lfCharSet!=DEFAULT_CHARSET ||
         metrics(SPI_GETWORKAREA,0,&frame,0,96)) ExitProcess(67);
     INT (WINAPI *box)(HWND,LPCWSTR,LPCWSTR,UINT)=
         (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"MessageBoxW");

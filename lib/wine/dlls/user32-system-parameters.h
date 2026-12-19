@@ -1,10 +1,12 @@
 /* Wine win32u/sysparams.c default twip values and supported DPI queries.
- * Use the compact desktop's logical system font and menu/caption geometry. */
+ * Use the compact desktop's GUI font and menu/caption geometry. */
 #ifdef _WIN64
 __declspec(dllimport) void WINAPI copy_system_parameter(void *, const void *, SIZE_T) __asm__("RtlCopyMemory");
 static int GuestSystemFont(LOGFONTW *font)
 {
-    return GetObjectW(GetStockObject(SYSTEM_FONT),sizeof(*font),font);
+    int size=GetObjectW(GetStockObject(DEFAULT_GUI_FONT),sizeof(*font),font);
+    if (size==sizeof(*font)) font->lfCharSet=DEFAULT_CHARSET;
+    return size;
 }
 #else
 int GuestSystemFont(LOGFONTW *);

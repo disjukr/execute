@@ -133,6 +133,38 @@ BOOL WINAPI GetPointerDevices(UINT32 *count,POINTER_DEVICE_INFO *devices)
     return TRUE;
 }
 
+BOOL WINAPI RegisterPointerDeviceNotifications(HWND hwnd,BOOL notify_range)
+{
+    /* The fixed mouse-only device set never generates arrival or range
+     * events. Keep each subscription for the lifetime of its window. */
+    if (!IsWindow(hwnd)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
+    if (GetWindowThreadProcessId(hwnd,NULL)!=GetCurrentThreadId()) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    return SetPropW(hwnd,L"Execute.PointerDeviceNotifications",(HANDLE)(UINT_PTR)(1+!!notify_range));
+}
+
+BOOL WINAPI GetPointerDevice(HANDLE device,POINTER_DEVICE_INFO *info)
+{
+    /* GetPointerDevices exposes no HID devices on the guest desktop. */
+    SetLastError(device && info ? ERROR_INVALID_HANDLE : ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
+BOOL WINAPI CloseTouchInputHandle(HTOUCHINPUT handle)
+{
+    /* WM_TOUCH handles cannot originate on this desktop. */
+    SetLastError(ERROR_INVALID_HANDLE);
+    return FALSE;
+}
+
+/* Wine user32/input.c, DefRawInputProc. */
+LRESULT WINAPI DefRawInputProc(RAWINPUT **data,INT count,UINT header_size)
+{
+    return header_size==sizeof(RAWINPUTHEADER) ? 0 : -1;
+}
+
 BOOL WINAPI GetPointerDeviceRects(HANDLE device,RECT *device_rect,RECT *display_rect)
 {
     if (device!=INVALID_HANDLE_VALUE || !device_rect || !display_rect) {

@@ -215,6 +215,24 @@ static int start_display(void)
 static struct rectangle requested_window_region[GUEST_WINDOW_REGION_LIMIT];
 EXPORT("windowRegionBuffer") uintptr_t window_region_buffer(void) { return (uintptr_t)requested_window_region; }
 
+EXPORT("getWindowRegion") unsigned get_guest_window_region(unsigned tid,unsigned hwnd)
+{
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    current=get_ptid_entry(tid);
+    if (!current || !w || !w->thread || w->handle!=hwnd || w->desktop!=display_desktop || w->in_destroy)
+        return ERROR_INVALID_WINDOW_HANDLE;
+    result[0]=0;
+    if (!w->win_region) return 0;
+    data_size_t bytes;
+    clear_error();
+    struct rectangle *rects=get_region_data(w->win_region,sizeof(requested_window_region),&bytes);
+    if (!rects) return ERROR_NOT_ENOUGH_MEMORY;
+    memcpy(requested_window_region,rects,bytes);
+    free(rects);
+    result[0]=bytes/sizeof(*rects);
+    return 0;
+}
+
 EXPORT("setWindowRegion") unsigned set_guest_window_region(unsigned tid,unsigned hwnd,unsigned count,unsigned redraw)
 {
     struct thread *thread=get_ptid_entry(tid);
@@ -248,6 +266,7 @@ _Static_assert(GUEST_USER_ATOM_NAME_MAX==MAX_ATOM_LEN,"Wine USER atom name lengt
 static WCHAR user_atom_name[MAX_ATOM_LEN+1];
 static unsigned char retained_user_atoms[ARRAY_SIZE(atoms.atoms)/8];
 EXPORT("userAtomNameBuffer") WCHAR *user_atom_name_buffer(void) { return user_atom_name; }
+#include "gui-desktop.h"
 /* Window properties share Wine's global table. Process-local string atoms
  * have an independent lifetime and namespace, even for identical strings. */
 struct local_atoms {
@@ -610,7 +629,7 @@ EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t 
     if (!current || !display_desktop || !p || p->handle!=parent || !(style&WS_CHILD) ||
         (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT|WS_EX_CLIENTEDGE|
                                   WS_EX_LAYOUTRTL|WS_EX_NOINHERITLAYOUT|WS_EX_NOREDIRECTIONBITMAP|
-                                  WS_EX_LAYERED)) ||
+                                  WS_EX_LAYERED|WS_EX_TRANSPARENT)) ||
         width>4096 || height>4096 || length>MAX_ATOM_LEN ||
         x<INT_MIN+4096 || y<INT_MIN+4096 || x>INT_MAX-4096 || y>INT_MAX-4096)
         return 0;
@@ -1466,20 +1485,22 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         }
         if (!process->winstation && display_winstation)
             process->winstation=alloc_handle_no_access_check(process,display_winstation,
-                WINSTA_READATTRIBUTES|WINSTA_ENUMDESKTOPS,0);
+                READ_CONTROL|WINSTA_READATTRIBUTES|WINSTA_ENUMDESKTOPS,0);
         result[0]=process->winstation ? ERROR_SUCCESS : ERROR_NOT_ENOUGH_MEMORY;
         result[1]=process->winstation;
         return 1;
     }
     if (op==GUI_USER_OBJECT) {
-        if (!current || arg) return 0;
-        struct object *obj=get_handle_obj(current->process,hwnd,0,NULL);
+        if (!current || (arg&~READ_CONTROL)) return 0;
+        struct object *obj=get_handle_obj(current->process,hwnd,arg,NULL);
         result[0]=ERROR_INVALID_HANDLE;
+        if (!obj && get_error()==STATUS_ACCESS_DENIED) result[0]=ERROR_ACCESS_DENIED;
         if (obj) {
-            if (obj->ops==&desktop_ops || obj->ops==&winstation_ops) {
+            if (obj->ops==&desktop_ops || obj->ops==&winstation_ops || obj->ops==&private_display_ops) {
                 result[0]=ERROR_SUCCESS;
-                result[1]=obj->ops==&winstation_ops;
-                result[2]=result[1] ? display_winstation->flags : 0;
+                result[1]=station_object(obj);
+                result[2]=obj->ops==&winstation_ops ? display_winstation->flags : 0;
+                result[3]=obj->ops==&private_display_ops;
             }
             release_object(obj);
         }
@@ -1516,7 +1537,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (!handle) {
             if (!process->desktop && start_display())
                 process->desktop=alloc_handle_no_access_check(process,display_desktop,
-                    DESKTOP_READOBJECTS|DESKTOP_WRITEOBJECTS,0);
+                    READ_CONTROL|DESKTOP_READOBJECTS|DESKTOP_WRITEOBJECTS,0);
             handle=process->desktop;
         }
         result[0]=handle ? ERROR_SUCCESS : ERROR_NOT_ENOUGH_MEMORY;
@@ -1932,16 +1953,19 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (op==GUI_DWM_CORNER_PREFERENCE) w->dwm_corner=arg;
         return 1;
     }
-    /* A process may paint a window on a separate render thread. Return
-     * the surface extent and redirection state in one consistent snapshot.
-     * Painting does not imply ownership of its message queue. */
+    /* A helper may contribute opaque pixels to a visible top-level window
+     * of its direct parent. It gets a private, initially empty DC, never a
+     * view of the owner's drawing memory or access to its message queue. */
     if (op==GUI_CLIENT_RECT) {
-        if (!current || !w || !w->thread || w->thread->process!=current->process ||
-            w->desktop!=display_desktop) return 0;
+        if (!current || !w || !w->thread || w->desktop!=display_desktop) return 0;
+        const BOOL foreign=w->thread->process!=current->process;
+        if (foreign && (arg!=1 || current->process->parent_id!=w->thread->process->id ||
+            w->in_destroy || (w->shared->info.style.ws & (WS_VISIBLE|WS_CHILD))!=WS_VISIBLE ||
+            (w->shared->info.style.ex & (WS_EX_LAYERED|WS_EX_NOREDIRECTIONBITMAP)))) return 0;
         result[0]=w->client_rect.right-w->client_rect.left;
         result[1]=w->client_rect.bottom-w->client_rect.top;
         result[2]=w->shared->info.style.ex;
-        result[3]=w->is_layered ? w->layered_flags : 0;
+        result[3]=foreign ? 0x80000000u : w->is_layered ? w->layered_flags : 0;
         return 1;
     }
     /* Wine get_window_layered_info distinguishes constant alpha from
@@ -2274,7 +2298,7 @@ static void pointer_client_origin(const struct window *w,int64_t *x,int64_t *y)
     }
 }
 
-static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned buttons)
+static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned buttons,int delta)
 {
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
     if (!w || !w->thread || w->thread->id!=tid) return 0;
@@ -2293,12 +2317,14 @@ static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned bu
         hwnd=w->handle;
     }
     int64_t left=(int64_t)x+w->frame_left, top=(int64_t)y+w->frame_top;
-    if (!captured && buttons!=MOUSEEVENTF_LEFTUP && w->win_region &&
+    if (!captured && !(buttons&(MOUSEEVENTF_LEFTUP|MOUSEEVENTF_RIGHTUP|MOUSEEVENTF_MIDDLEUP|MOUSEEVENTF_XUP)) &&
+        w->win_region &&
         (left<INT_MIN || left>INT_MAX || top<INT_MIN || top>INT_MAX ||
          !point_in_region(w->win_region,left,top))) return 0;
     current=w->thread;
     struct send_hardware_message_request req={.win=hwnd,.input.type=INPUT_MOUSE};
     req.input.mouse.x=x; req.input.mouse.y=y;
+    req.input.mouse.data=(unsigned short)delta;
     /* Keep the event's physical point even when an earlier queued motion
      * causes a captured window to move before this message is retrieved. */
     req.input.mouse.info=((uint64_t)(unsigned)screen_y<<32)|(unsigned)screen_x;
@@ -2307,7 +2333,8 @@ static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned bu
     clear_error();
     req_send_hardware_message(&req,&reply);
     if (get_error()) return 0;
-    if (buttons==MOUSEEVENTF_LEFTDOWN) update_foreground_grant(w->thread->process->id);
+    if (buttons&(MOUSEEVENTF_LEFTDOWN|MOUSEEVENTF_RIGHTDOWN|MOUSEEVENTF_MIDDLEDOWN|MOUSEEVENTF_XDOWN))
+        update_foreground_grant(w->thread->process->id);
     /* The browser sends canvas/client coordinates for message dispatch.
      * A desktop-position query instead uses the accepted surface origin. */
     result[0]=(unsigned)screen_x;
@@ -2315,9 +2342,18 @@ static int send_pointer_input(unsigned tid,unsigned hwnd,int x,int y,unsigned bu
     return 1;
 }
 
-EXPORT("pointerInput") int pointer_input(unsigned tid,unsigned hwnd,int x,int y,int down)
+EXPORT("pointerInput") int pointer_input(unsigned tid,unsigned hwnd,int x,int y,int down,unsigned button)
 {
-    return send_pointer_input(tid,hwnd,x,y,down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP);
+    /* DOM MouseEvent.button uses 0/1/2 for left/middle/right. */
+    static const unsigned flags[][2]={
+        {MOUSEEVENTF_LEFTUP,MOUSEEVENTF_LEFTDOWN},
+        {MOUSEEVENTF_MIDDLEUP,MOUSEEVENTF_MIDDLEDOWN},
+        {MOUSEEVENTF_RIGHTUP,MOUSEEVENTF_RIGHTDOWN},
+        {MOUSEEVENTF_XUP,MOUSEEVENTF_XDOWN},
+        {MOUSEEVENTF_XUP,MOUSEEVENTF_XDOWN},
+    };
+    if (button>=sizeof(flags)/sizeof(*flags)) return 0;
+    return send_pointer_input(tid,hwnd,x,y,flags[button][!!down],button>=3 ? button-2 : 0);
 }
 
 EXPORT("pointerMotion") int pointer_motion(unsigned tid,unsigned hwnd,int x,int y)
@@ -2327,7 +2363,17 @@ EXPORT("pointerMotion") int pointer_motion(unsigned tid,unsigned hwnd,int x,int 
         return 0;
     if ((x<0 || y<0 || x>=w->client_rect.right || y>=w->client_rect.bottom) && !pointer_capture_target(w))
         return 0;
-    return send_pointer_input(tid,hwnd,x,y,0);
+    return send_pointer_input(tid,hwnd,x,y,0,0);
+}
+
+EXPORT("pointerWheel") int pointer_wheel(unsigned tid,unsigned hwnd,int x,int y,unsigned horizontal,int delta)
+{
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    if (!w || !w->thread || w->thread->id!=tid || !is_visible(w) || w->in_destroy || w->dwm_cloaked ||
+        horizontal>1 || !delta || delta<-32768 || delta>32767) return 0;
+    if ((x<0 || y<0 || x>=w->client_rect.right || y>=w->client_rect.bottom) && !pointer_capture_target(w))
+        return 0;
+    return send_pointer_input(tid,hwnd,x,y,horizontal ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL,delta);
 }
 
 EXPORT("postMouseTracking") int post_mouse_tracking(unsigned tid,unsigned hwnd,unsigned msg,
@@ -2373,7 +2419,7 @@ EXPORT("upDownFixtureClick") int updown_fixture_click(unsigned tid,unsigned hwnd
     /* The genuine full DOM click has already happened. Queue paired native
      * button events before the guest may run its possibly destructive down
      * callback; no browser or guest pointer capture is fabricated. */
-    if (!pointer_input(tid,hwnd,dx,dy,1) || !pointer_input(tid,hwnd,ux,uy,0)) return 0;
+    if (!pointer_input(tid,hwnd,dx,dy,1,0) || !pointer_input(tid,hwnd,ux,uy,0,0)) return 0;
     result[0]=up_x;
     result[1]=up_y;
     return 1;
@@ -2390,7 +2436,7 @@ EXPORT("childPositionFixtureClick") int child_position_fixture_click(unsigned ti
     if (!w || !edit_atom || w->atom!=edit_atom ||
         !updown_fixture_click_position(w,dx,dy,&down_x,&down_y) ||
         !updown_fixture_click_position(w,ux,uy,&up_x,&up_y)) return 0;
-    if (!pointer_input(tid,hwnd,dx,dy,1) || !pointer_input(tid,hwnd,ux,uy,0)) return 0;
+    if (!pointer_input(tid,hwnd,dx,dy,1,0) || !pointer_input(tid,hwnd,ux,uy,0,0)) return 0;
     result[0]=up_x;
     result[1]=up_y;
     return 1;
@@ -2669,6 +2715,11 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
         }
         if (reply.msg>=WM_MOUSEFIRST && reply.msg<=WM_MOUSELAST) {
             reply.lparam=MAKELONG(reply.x,reply.y);
+            /* Unlike mouse motion and buttons, wheel messages carry the
+             * screen position in lParam even when dispatched to a child. */
+            if ((reply.msg==WM_MOUSEWHEEL || reply.msg==WM_MOUSEHWHEEL) &&
+                hardware_reply.source.device==IMDT_MOUSE && hardware_reply.source.origin==IMO_HARDWARE)
+                reply.lparam=MAKELONG(hardware_reply.info,(uint64_t)hardware_reply.info>>32);
             if (identify_mouse && hardware_reply.source.device==IMDT_MOUSE && hardware_reply.source.origin==IMO_HARDWARE) {
                 struct window *w=get_user_object(reply.win,NTUSER_OBJ_WINDOW);
                 if (w && w->thread==current) {
@@ -2875,6 +2926,23 @@ EXPORT("readKeyboardSnapshot") const void *read_keyboard_snapshot(unsigned tid)
 {
     struct thread_input *input=keyboard_queue(tid);
     return input ? (const void *)input->shared->keystate : NULL;
+}
+static unsigned char keyboard_request[256];
+EXPORT("keyboardRequest") void *keyboard_request_buffer(void) { return keyboard_request; }
+EXPORT("setKeyboardSnapshot") unsigned set_keyboard_snapshot(unsigned tid)
+{
+    if (!keyboard_queue(tid)) return STATUS_INVALID_HANDLE;
+    current=get_ptid_entry(tid);
+    void *saved_data=current->req_data;
+    unsigned saved_size=current->req.request_header.request_size;
+    current->req_data=keyboard_request;
+    current->req.request_header.request_size=sizeof(keyboard_request);
+    clear_error();
+    req_set_key_state(&(struct set_key_state_request){.async=0},NULL);
+    current->req_data=saved_data;
+    current->req.request_header.request_size=saved_size;
+    transport_keys_changed();
+    return get_error();
 }
 EXPORT("queryQueueKey") unsigned query_queue_key(unsigned tid,unsigned key)
 {

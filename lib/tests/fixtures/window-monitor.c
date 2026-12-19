@@ -171,7 +171,10 @@ void WINAPI start(void)
     if (GetMonitorInfoW((HMONITOR)0x1234,&info) || GetLastError()!=ERROR_INVALID_MONITOR_HANDLE ||
         info.dwFlags!=272 || info.rcWork.top!=171) ExitProcess(10);
     if (GetMonitorInfoW(monitor,NULL) || GetLastError()!=ERROR_NOACCESS ||
-        GetSystemMetrics(SM_CXSCREEN)!=640 || GetSystemMetrics(SM_CYSCREEN)!=480) ExitProcess(11);
+        GetSystemMetrics(SM_CXSCREEN)!=640 || GetSystemMetrics(SM_CYSCREEN)!=480 ||
+        GetSystemMetrics(SM_XVIRTUALSCREEN) || GetSystemMetrics(SM_YVIRTUALSCREEN) ||
+        GetSystemMetrics(SM_CXVIRTUALSCREEN)!=640 || GetSystemMetrics(SM_CYVIRTUALSCREEN)!=480 ||
+        GetSystemMetrics(SM_CMONITORS)!=1 || !GetSystemMetrics(SM_SAMEDISPLAYFORMAT)) ExitProcess(11);
 
     if (mode==L'R') {
         WNDCLASSEXW wc={.cbSize=sizeof(wc),.style=CS_HREDRAW|CS_VREDRAW|CS_DBLCLKS|CS_OWNDC,
@@ -193,7 +196,8 @@ void WINAPI start(void)
             !at(0,0,MONITOR_DEFAULTTONULL,monitor) ||
             !at(319,239,MONITOR_DEFAULTTONULL,monitor) || !at(320,239,MONITOR_DEFAULTTONULL,NULL) ||
             !at(319,240,MONITOR_DEFAULTTONULL,NULL) || !at(639,479,MONITOR_DEFAULTTONEAREST,monitor) ||
-            GetSystemMetrics(SM_CXSCREEN)!=320 || GetSystemMetrics(SM_CYSCREEN)!=240) ExitProcess(14);
+            GetSystemMetrics(SM_CXSCREEN)!=320 || GetSystemMetrics(SM_CYSCREEN)!=240 ||
+            GetSystemMetrics(SM_CXVIRTUALSCREEN)!=320 || GetSystemMetrics(SM_CYVIRTUALSCREEN)!=240) ExitProcess(14);
         _cputs("guest monitor resized snapshot ready");
         if (!await_display(monitor,640,480,2,generation,initial+2) ||
             generation()!=initial+2 || config_generation()!=initial+2)
