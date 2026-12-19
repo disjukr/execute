@@ -4,6 +4,36 @@ import assert from "node:assert/strict";
 import {once} from "node:events";
 import {Duplex, PassThrough, Readable} from "node:stream";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
+import {siteReaders} from "../lib/tests/chrome-tcp.ts";
+
+test("continuous reads do not wait for an idle peer on every chunk",async () => {
+  const batches=[];
+  const readers=siteReaders(async (path,{headers})=>{
+    assert.equal(path,"peer/read");
+    const ids=headers["X-Connections"].split(",");
+    batches.push(ids);
+    if (!ids.includes("video")) return new Response(null,{status:204});
+    return new Response(Uint8Array.of(batches.length),{headers:{"X-Connection":"video"}});
+  });
+  function stream(id) {
+    return new ReadableStream({
+      pull(controller){ return readers.pull(id,controller); },
+      cancel(){ readers.cancel(id,true); },
+    }).getReader();
+  }
+  const video=stream("video"),idle=stream("idle");
+  try {
+    for(let i=1;i<=16;i++) {
+      const {value}=await video.read();
+      assert.equal(value[0],i);
+    }
+    // Replenishing video credit must still put other peers first.
+    assert.deepEqual(batches[1],["idle","video"]);
+  } finally {
+    await video.cancel();
+    await idle.cancel();
+  }
+});
 
 test("site mode is opt-in and resolves each allowed hostname once",async () => {
   const lookedUp=[];

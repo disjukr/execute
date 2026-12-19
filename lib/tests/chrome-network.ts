@@ -1,6 +1,7 @@
 // All requests travel through the guest's normal DNS, TCP and HTTP stack.
 // The default test peer lives entirely in memory.
 import type { ExecuteNetwork, TcpConnection } from "../browser/network";
+import { siteConnection, siteReaders } from "./chrome-tcp";
 import page from "./chrome-site.html?raw";
 import graphic from "./chrome-graphic.svg?raw";
 import icon from "./chrome-icon.svg?raw";
@@ -91,85 +92,6 @@ function connection(signal: AbortSignal, onRequest: (path: string) => void, peer
       close, abort:close,
     }),
   };
-}
-
-// Share one HTTP read across public TCP sockets. A pending pull represents
-// one chunk of credit. Reads on another socket may proceed even while a
-// server is idle or a consumer is busy decrypting its previous chunk.
-function siteReaders() {
-  type Reader = (bytes?: Uint8Array | null, error?: unknown) => void;
-  const pending = new Map<string,Reader>();
-  let reading = false;
-  async function pump() {
-    if (reading) return;
-    reading = true;
-    try {
-      while (pending.size) {
-        const response = await fetch("peer/read", { method:"POST", headers:{"X-Connections":[...pending.keys()].join(",")} });
-        if (response.status===204) continue;
-        const id = response.headers.get("X-Connection");
-        if (!id) throw Error("Missing TCP socket on read");
-        const bytes = response.status===200 ? new Uint8Array(await response.arrayBuffer()) : null;
-        const notify = pending.get(id);
-        pending.delete(id);
-        notify?.(bytes, response.status===200 || response.status===410 ? undefined : Error("TCP read failed"));
-      }
-    } catch (error) {
-      for (const notify of pending.values()) notify(null,error);
-      pending.clear();
-    } finally {
-      reading = false;
-    }
-  }
-  return {
-    pull(id: string,controller: ReadableStreamDefaultController<Uint8Array>) {
-      return new Promise<void>(resolve => {
-        pending.set(id,(bytes,error)=>{
-          if (error) controller.error(error);
-          else if (bytes) controller.enqueue(bytes);
-          else if (bytes===null) controller.close();
-          resolve();
-        });
-        void pump();
-      });
-    },
-    cancel(id: string,streamCancelled: boolean) {
-      const notify=pending.get(id);
-      pending.delete(id);
-      notify?.(streamCancelled ? undefined : null);
-    },
-  };
-}
-
-async function siteConnection(index: number, signal: AbortSignal, readers: ReturnType<typeof siteReaders>): Promise<TcpConnection> {
-  const base = "peer/" + index + "/";
-  const response = await fetch(base, { method:"POST", signal });
-  const id = response.headers.get("X-Connection") ?? "";
-  if (!response.ok || !id) throw Error("Connection refused (" + response.status + ")");
-  const path = base + id;
-  let closed = false;
-  function close() {
-    if (closed) return;
-    closed = true;
-    readers.cancel(id,false);
-    signal.removeEventListener("abort",close);
-    fetch(path, { method:"DELETE" }).catch(() => {});
-  }
-  if (signal.aborted) { close(); signal.throwIfAborted(); }
-  signal.addEventListener("abort",close,{once:true});
-  async function write(bytes: Uint8Array) {
-    const result = await fetch(path, { method:"POST", signal, body:new Uint8Array(bytes) });
-    if (!result.ok) throw Error("Connection lost");
-  }
-  const readable = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      if (closed) return controller.close();
-      return readers.pull(id,controller);
-    },
-    cancel() { readers.cancel(id,true); close(); },
-  });
-  return { readable, close,
-    writable:new WritableStream({write, close:() => write(new Uint8Array()), abort:close}) };
 }
 
 export function testNetwork(onRequest: (path: string) => void, initial: string[] = [], app?: "install" | "offline",
