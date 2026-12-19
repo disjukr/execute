@@ -653,7 +653,8 @@ static void check_position(HMODULE self)
         place.rcNormalPosition.left!=18 || place.rcNormalPosition.bottom!=211 ||
         !ShowWindow(h,SW_MINIMIZE) || !placement(h,&place) ||
         place.showCmd!=SW_SHOWMINIMIZED || !show_async(h,SW_RESTORE) ||
-        !placement(h,&place) || place.showCmd!=SW_SHOWNORMAL) ExitProcess(185);
+        !placement(h,&place) || place.showCmd!=SW_SHOWNORMAL ||
+        GetForegroundWindow()!=h || GetFocus()!=h) ExitProcess(185);
     if (!ShowWindow(h,SW_MAXIMIZE) || !placement(h,&place) || place.showCmd!=SW_SHOWMAXIMIZED ||
         place.rcNormalPosition.right!=248 || !ShowWindow(h,SW_RESTORE) ||
         !placement(h,&place) || place.showCmd!=SW_SHOWNORMAL || place.rcNormalPosition.left!=18)

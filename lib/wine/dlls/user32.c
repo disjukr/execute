@@ -1922,6 +1922,12 @@ static BOOL set_iconic(HWND hwnd,BOOL iconic)
         RECT r;
         if (GetClientRect(hwnd,&r))
             SendMessageW(hwnd,WM_SIZE,(next&WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,MAKELPARAM(r.right,r.bottom));
+        /* Minimizing keeps WS_VISIBLE, so a restore skips the activation
+         * in the normal hide/show path. WM_SIZE may destroy the window,
+         * minimize it again, or give a child focus. */
+        if (IsWindow(hwnd) && IsWindowVisible(hwnd) && !IsIconic(hwnd) &&
+            IsWindowEnabled(hwnd) && GetActiveWindow()!=hwnd)
+            focus_window(hwnd,FALSE);
     }
     return TRUE;
 }

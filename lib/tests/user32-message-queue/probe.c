@@ -595,9 +595,11 @@ int start(void)
     SendMessageW(hwnd,WM_SYSCOMMAND,SC_MINIMIZE,0);
     if (!IsIconic(hwnd) || !GetWindowPlacement(hwnd,&placement) || placement.flags ||
         placement.showCmd!=SW_SHOWMINIMIZED || !IsWindowVisible(hwnd)) return 121;
+    if (GetActiveWindow()==hwnd || GetFocus()==hwnd) return 132;
     SendMessageW(hwnd,WM_SYSCOMMAND,SC_RESTORE,0);
     if (IsIconic(hwnd) || IsZoomed(hwnd) || !GetWindowRect(hwnd,&window) ||
         window.left!=30 || window.top!=40 || window.right!=260 || window.bottom!=220) return 122;
+    if (GetActiveWindow()!=hwnd || GetFocus()!=hwnd) return 133;
     const int scroll_status=check_scroll(hwnd);
     if (scroll_status) return scroll_status;
     const int system_menu_status=check_system_menu(hwnd);
