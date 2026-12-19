@@ -17,6 +17,7 @@ const {values} = parseArgs({options:{
   bookmark:{type:"boolean"}, print:{type:"boolean"}, "save-page":{type:"boolean"}, upload:{type:"boolean"},
   midi:{type:"boolean"}, webgl:{type:"boolean"}, shader:{type:"boolean"}, windows:{type:"boolean"}, "allow-host":{type:"string",multiple:true},
   "offline-app":{type:"boolean"}, "youtube-media":{type:"boolean"}, shadertoy:{type:"boolean"},
+  duckduckgo:{type:"boolean"}, youtube:{type:"boolean"}, "youtube-long":{type:"boolean"},
   ...Object.fromEntries(["chrome", "runtime", "out", "timeout", "fonts-dir", "html", "pdf", "url", "site", "expect-title", "lang"]
     .map(name => [name, {type:"string"}])),
 }});
@@ -41,6 +42,9 @@ if (values.help) {
     "  --shader                                                Run an animated WebGL 2 fragment shader offline\n" +
     "  --offline-app                                           Reopen a service worker app without its virtual server\n" +
     "  --allow-host NAME                                       Add an exact HTTPS host for --site (repeatable)\n" +
+    "  --duckduckgo                                            Open DuckDuckGo or verify a search and scroll\n" +
+    "  --youtube                                               Play Me at the zoo and check for the end of the clip\n" +
+    "  --youtube-long                                          Check sustained playback of Big Buck Bunny\n" +
     "  --youtube-media                                         Allow up to 24 video edge hosts for www.youtube.com\n" +
     "  --shadertoy                                             Use Windows ANGLE in the guest for www.shadertoy.com");
   process.exit(0);
@@ -52,6 +56,23 @@ if (!["en-US","ko"].includes(lang)) throw Error("Use --lang en-US or --lang ko")
 if (interactive && (values.out || values.timeout)) throw Error("Use --out and --timeout in automated mode");
 const offlineApp=!!values["offline-app"];
 const shadertoy=!!values.shadertoy;
+const video=values.youtube || values["youtube-long"];
+const publicTest=values.duckduckgo || video;
+if (publicTest) {
+  if ((values.duckduckgo && video) || (values.youtube && values["youtube-long"]) || shadertoy || values.site!==undefined ||
+      values["allow-host"] || values["youtube-media"] || values["expect-title"]!==undefined || values.scroll)
+    throw Error("Choose one public test without additional sites, hosts, --expect-title or --scroll");
+  if (values.duckduckgo) {
+    values.site="https://duckduckgo.com/";
+    values["allow-host"]=["links.duckduckgo.com","external-content.duckduckgo.com","icons.duckduckgo.com"];
+  } else {
+    values.site="https://www.youtube.com/watch?v="+(values.youtube ? "jNQXAC9IVRw" : "aqz-KE-bpKQ");
+    values["youtube-media"]=true;
+    values["allow-host"]=["i.ytimg.com","yt3.ggpht.com","www.gstatic.com","fonts.gstatic.com","fonts.googleapis.com"];
+  }
+  if (!interactive) values["expect-title"]=values.duckduckgo ? "DuckDuckGo" :
+    values.youtube ? "Me at the zoo" : "Big Buck Bunny";
+}
 if (shadertoy) {
   values.site ??= "https://www.shadertoy.com/";
   if (new URL(values.site).hostname !== "www.shadertoy.com" ||
@@ -81,7 +102,7 @@ if (values["expect-title"] !== undefined && (!custom || interactive))
 if (values.scroll && !values["expect-title"]) throw Error("Use --scroll with --expect-title");
 const idle = Number(values.idle ?? 0);
 if (!Number.isSafeInteger(idle) || idle<0) throw Error("Expected a non-negative number of seconds for --idle");
-const timeout = Number(values.timeout ?? (idle + (values.devtools ? 420 : 240) +
+const timeout = Number(values.timeout ?? (idle + (publicTest ? 900 : values.devtools ? 420 : 240) +
   (values.print ? 240 : 0) + (values["save-page"] ? 150 : 0) + (values.upload ? 60 : 0) + (values.windows ? 90 : 0)));
 if (!Number.isFinite(timeout) || timeout <= 0) throw Error("Invalid --timeout");
 const out = resolve(values.out ?? "build/windows-chrome");
@@ -288,7 +309,7 @@ function monitorMidi() {
 
 // Runs on the host page. Locate the test button from the guest framebuffer,
 // never from a host DOM mirror of the page that Windows Chrome rendered.
-function sample(shader) {
+function sample(video,shader) {
   if (!window.chromeProbe) return;
   const candidates = [...document.querySelectorAll("main canvas")].filter(c =>
     c.getBoundingClientRect().width >= 600 && c.getBoundingClientRect().height >= 380);
@@ -439,6 +460,32 @@ function sample(shader) {
       frame.push(pixels[4*(y*width+x)]);
     state.shaderFrame=frame;
   }
+  if (video) {
+    // Sample only the middle of the player, excluding its controls,
+    // watermark, title, sidebar and the browser's progress indicator.
+    const frame=[];
+    for (let y=217;y<453;y+=12) for (let x=136;x<550;x+=12)
+      frame.push(pixels[4*(y*width+x)+1]);
+    state.player=frame;
+    // Player dimensions change with the aspect ratio and page layout.
+    for (const [x,y] of [[344,347],[342,338],[316,386],[342,399]]) {
+      const green=(dx,dy)=>pixels[4*((y+dy)*width+x+dx)+1];
+      if (green(0,0)>235 && green(-5,-5)>230 && green(-5,5)>230 &&
+          green(-18,0)<150 && green(18,0)<150 && green(5,-12)<150 && green(5,12)<150)
+        state.play={x:rect.x+x,y:rect.y+y};
+    }
+    let progress=0;
+    for (let y=451;y<598;y++) {
+      let red=0;
+      for (let x=25;x<670;x++) {
+        const i=4*(y*width+x);
+        // The last part of the bar fades from red to pink.
+        if (pixels[i]>222 && pixels[i+1]<70 && pixels[i+2]<164) red++;
+      }
+      progress=Math.max(progress,red);
+    }
+    state.progress=progress;
+  }
   // Opening DevTools paints a prompt before a page execution context
   // exists. Locate the selected panel's blue underline, then check for
   // dark lettering in the context selector below it (initially disabled).
@@ -485,7 +532,7 @@ async function drive(cdp,entry) {
     writeFileSync(join(out,name+".png"),Buffer.from(data,"base64"));
   }
   async function readState() {
-    const snapshot = await call("Runtime.evaluate",{expression:"("+sample.toString()+")("+!!values.shader+")",returnByValue:true});
+    const snapshot = await call("Runtime.evaluate",{expression:"("+sample.toString()+")("+!!video+","+!!values.shader+")",returnByValue:true});
     if (snapshot.exceptionDetails) throw Error(snapshot.exceptionDetails.exception?.description);
     state = snapshot.result.value;
     if (state?.failure || state?.errors.length)
@@ -540,7 +587,7 @@ async function drive(cdp,entry) {
       if (values.upload && state.title?.startsWith("File check failed")) throw Error(state.title);
       if (!accept(state)) continue;
       await sleep(500);
-      if ((custom && !exiting && name!=="00-start" && !values.shader) || name==="08-version" || name==="07-tab" ||
+      if ((custom && !exiting && name!=="00-start" && !video && !values.shader) || name==="08-version" || name==="07-tab" ||
           name.endsWith("-scroll") || name==="01-again") {
         // A new title or a moved scrollbar may appear before the compositor
         // paints all the tiles. Wait for successive frames to agree.
@@ -572,7 +619,7 @@ async function drive(cdp,entry) {
       const ms = Date.now()-start;
       const {title,rect,popups,thumb,session,processes,reusedPids,active,exit,requests,pcm,downloadSize,found} = state;
       const {printSize,pageSize,archiveSize,illustration}=state;
-      checkpoints.push({name,ms,title,rect,popups,thumb,session,processes,reusedPids,active,exit,requests,
+      checkpoints.push({name,ms,title,rect,popups,thumb,session,processes,reusedPids,active,exit,requests,edges:state.edges,
         printSize,pageSize,archiveSize,illustration,pcm,midi:state.midi,webglPixels:state.webglPixels,downloadSize,found,
         windows:state.windows,switcher:state.switcher,focused:state.focused});
       console.log(name + " at " + ms + " ms");
@@ -674,6 +721,8 @@ async function drive(cdp,entry) {
         await click(state.button.x,state.button.y);
       }
       const loaded = s => s.title?.startsWith(values["expect-title"]) && s.edges > (site ? 320 : 5) &&
+        (!values.duckduckgo || (s.edges>1200 && s.thumb!=null)) &&
+        (!video || (s.play && s.thumb!=null && s.edges>3200)) &&
         (!values.webgl || s.webglPixels?.every((n,i)=>n>(i ? 400 : 1800))) &&
         (!site || s.requests.includes("TCP " + site.hostname + ":443"));
       await until(site ? "01-site" : "01-page",s => loaded(s) && (!values.scroll || s.thumb != null));
@@ -687,6 +736,46 @@ async function drive(cdp,entry) {
           return moved>first.length/25;
         });
         checkpoints.at(-1).motion={moved,samples:first.length};
+      }
+      if (values.duckduckgo) {
+        const query=lang==="ko" ? "한글 위키백과" : "Wikipedia";
+        await click(state.rect.x+377,state.rect.y+146);
+        await sleep(800);
+        await call("Input.insertText",{text:query});
+        await sleep(2600);
+        await press("Enter","Enter",13);
+        const results=s=>s.title?.startsWith(query) && s.title.includes("DuckDuckGo") &&
+          s.requests.includes("TCP links.duckduckgo.com:443") && s.edges>1500 && s.thumb!=null;
+        await until("02-results",results);
+        await scroll("02-results-scroll",results,515);
+      }
+      if (video) {
+        const monitor=await call("Runtime.evaluate",{expression:"("+monitorTone.toString()+")()"});
+        if (monitor.exceptionDetails) throw Error("Could not observe the muted audio stream");
+        const {x,y}=state.play;
+        await click(x,y);
+        const watching=s=>s.title?.startsWith(values["expect-title"]) && s.title.includes("YouTube") &&
+          s.pcm?.rate===48000 && transport.stats.some(t=>t.hostname.endsWith(".googlevideo.com") && t.received>65536);
+        // A poster, controls, a moving spinner or an unrelated sound must
+        // not pass. Require both fresh stereo output and new picture data.
+        // Use the actual sample count so time spent buffering never counts.
+        for (const seconds of values.youtube ? [2,7,12] : [4,20,45,70,90]) {
+          const previous=state.player;
+          const before=state.pcm?.nonzero ?? 0;
+          let moved;
+          await until("02-playing-"+seconds,s=>{
+            if (!watching(s) || s.pcm.nonzero<Math.max(before+48000,seconds*48000)) return false;
+            moved=s.player.filter((v,i)=>Math.abs(v-previous[i])>25).length;
+            return moved>previous.length/6;
+          });
+          checkpoints.at(-1).motion={moved,samples:previous.length};
+          await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:state.rect.x+392+seconds,y:state.rect.y+353});
+        }
+        if (values.youtube) {
+          // The full-width player has a 627 px track with small chapter gaps.
+          await until("02-ended",s=>watching(s) && s.pcm.nonzero>=18*48000 && s.progress>=608);
+          checkpoints.at(-1).progress=state.progress;
+        }
       }
       if (offlineApp) {
         if (!state.button || !state.requests.includes("/sw.js") || !state.requests.includes("/shell"))
@@ -909,6 +998,12 @@ async function drive(cdp,entry) {
     console.log("Windows Chrome " + version + " passed. Screenshots and results in " + out);
   } catch (error) {
     await capture("failure").catch(() => {});
+    if (publicTest) {
+      const {title,progress,pcm,active,exit}=state ?? {};
+      writeFileSync(join(out,"failure.json"),JSON.stringify({
+        version,checkpoints,transfers:transport?.stats,last:{title,progress,pcm,active,exit},
+      },null,2)+"\n");
+    }
     throw error;
   }
 }

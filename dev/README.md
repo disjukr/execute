@@ -320,6 +320,33 @@ guest resolve up to 24 video edge names of the form
 checked for a public address and pinned for the session. This option does
 not enable other Google services.
 
+These optional checks open public pages with fresh, signed-out profiles.
+Use a separate output folder for each run.
+
+```powershell
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --duckduckgo --out build/duckduckgo
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --youtube --out build/youtube
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --youtube-long --out build/youtube-long
+```
+
+`--duckduckgo` opens the home page, enters `한글 위키백과` (or `Wikipedia`
+in English), checks the results title, results connection and rendered
+content, then scrolls the results. It also allows the links, external-content
+and icons hosts under duckduckgo.com.
+
+Both YouTube checks click the guest player and look for changes in the
+picture along with non-silent samples sent to the host's muted Web Audio
+mixer at 48 kHz. `--youtube` plays *Me at the zoo* and checks the red seek
+bar near the end of the 19-second clip. `--youtube-long` plays *Big Buck
+Bunny* and requires at least 90 seconds of non-silent output. The latter
+can fail even if the short clip finishes. Both use `--youtube-media` and
+allow i.ytimg.com, yt3.ggpht.com, www.gstatic.com, fonts.gstatic.com
+and fonts.googleapis.com.
+
+These checks depend on live content and the current desktop page layout.
+They default to a 900-second timeout. For manual testing, replace `--out`
+and its argument with `--interactive` and operate the guest window yourself.
+
 ```powershell
 node dev/windows-chrome.mjs --interactive --lang ko --fonts-dir "$env:WINDIR\Fonts" `
   --shadertoy --allow-host challenges.cloudflare.com
