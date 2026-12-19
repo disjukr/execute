@@ -9,9 +9,16 @@ import { builtinExports } from "../lib/process/builtins-pe.js";
 
 const {values, positionals} = parseArgs({allowPositionals:true, options:{
   assets:{type:"string"}, provider:{type:"string",multiple:true}, registry:{type:"boolean"}, i386:{type:"boolean"},
-  "all-exports":{type:"boolean"}, "comctl32-v6":{type:"boolean"},
+  "all-exports":{type:"boolean"}, "by-dll":{type:"boolean"}, "all-wine":{type:"boolean"},
+  "comctl32-v6":{type:"boolean"},
 }});
-if (!positionals.length && !values["all-exports"]) throw Error("Usage: node dev/audit-wine-imports.mjs [--i386] [--assets DIR] [--provider DLL]... [--comctl32-v6] [--all-exports] [IMAGE...]");
+const summary=values["by-dll"] || (values["all-wine"] && !values["all-exports"]);
+if (!positionals.length && !values["all-exports"] && !summary)
+  throw Error("Usage: node dev/audit-wine-imports.mjs [--i386] [--assets DIR] [--provider DLL]... [--comctl32-v6] [--all-exports] [--by-dll] [--all-wine] [IMAGE...]");
+if (((summary && values["all-exports"]) || values["all-wine"]) && positionals.length)
+  throw Error("Summarize Wine exports and application imports separately");
+if (values["all-wine"] && values["comctl32-v6"])
+  throw Error("--all-wine already includes separate comctl32 and comctl32_v6 specifications");
 const root=resolve(import.meta.dirname,".."), wine=join(root,"vendor/wine/dlls");
 const assets=values.assets ?? join(root,"lib/dist/assets");
 
@@ -92,6 +99,10 @@ if (x86) {
     catalog.set(dll,{source:"bundle",...image(join(assets,dll))});
   for (const dll of amd64DeferredLibraries)
     if (existsSync(join(assets,dll))) catalog.set(dll,{source:"bundle",...image(join(assets,dll))});
+  // The optional App SDK dispatcher adds this library at launch. Include it
+  // in the full inventory without assuming an arbitrary app opted into it.
+  if ((values["all-exports"] || !positionals.length) && existsSync(join(assets,"coremessaging.dll")))
+    catalog.set("coremessaging.dll",{source:"bundle",...image(join(assets,"coremessaging.dll"))});
   const pinned=JSON.parse(readFileSync(join(root,"lib/process/builtin-legacy-ordinals.json"),"utf8"));
   // Registry capability affects calls, never whether the AMD64 DLL exports resolve.
   for (const name of ["ntdll","kernel32","msvcrt","advapi32"]) {
@@ -147,22 +158,50 @@ function forwardCandidates(module, row) {
   if (explicit) return [[explicit[1].toLowerCase() + ".dll", explicit[2]]];
   return row.importName ? importProviders(module, row.importName) : [];
 }
-console.log("image\tkind\timport_dll\thost_dll\tsymbol\tprovided_by\twine_route\twine_spec\twine_target\tforward_candidates\texported_targets\tordinal_conflict");
+const groups=new Map();
+const callable=new Set(["stdcall","cdecl","varargs","thiscall","fastcall"]);
+if (!summary)
+  console.log("image\tkind\timport_dll\thost_dll\tsymbol\tprovided_by\twine_route\twine_spec\twine_target\tforward_candidates\texported_targets\tordinal_conflict");
 function report(importer,kind,dll,module,symbol,row) {
   const entry=catalog.get(module);
-  const candidates = forwardCandidates(module, row);
-  const present = candidates.filter(([dll, name]) => catalog.get(dll)?.exports.has(name) &&
-    !catalog.get(dll).stops?.has(name));
-  const format = pairs => pairs.map(([dll, name]) => dll + "!" + name).join(",");
   const names = row && entry?.ordinalNames.get(Number(row.ordinal));
   const conflict = row?.name !== "@" && names && !names.has(row.name) ? [...names].join(",") : "";
   const resolved = entry?.exports.has(symbol) && !(symbol.startsWith("#") && conflict && entry.source !== "provider");
   const source=!resolved ? "missing" : entry.stops?.has(symbol) ? "stop" : entry.source;
+  if (summary) {
+    // Wine declares data and unimplemented stubs alongside callable entries.
+    // For an application, count every required symbol, even a Wine stub or an
+    // undocumented import. The same host+symbol can recur in many PE images.
+    if (kind!=="wine-export" && source==="provider") return;
+    if (!groups.has(module)) groups.set(module,new Map());
+    if (kind==="wine-export" && !callable.has(row.type)) return;
+    groups.get(module).set(symbol,source);
+    return;
+  }
+  const candidates = forwardCandidates(module, row);
+  const present = candidates.filter(([dll, name]) => catalog.get(dll)?.exports.has(name) &&
+    !catalog.get(dll).stops?.has(name));
+  const format = pairs => pairs.map(([dll, name]) => dll + "!" + name).join(",");
   console.log([importer,kind,dll,module,symbol,source,
     row?.route??"no-spec-entry",row?.location??"",row?.target??"",format(candidates),format(present),conflict].join("\t"));
 }
-if (values["all-exports"]) {
-  for (const dll of catalog.keys()) {
+if (values["all-exports"] || !positionals.length) {
+  const modules=new Set(values["all-wine"] ? [] : catalog.keys());
+  if (values["all-wine"]) {
+    // Use Wine's build name. Some PE modules keep a suffix such as .drv
+    // in the directory name. Skip 16-bit modules and kernel-mode drivers.
+    for (const item of readdirSync(wine,{withFileTypes:true})) {
+      const dir=join(wine,item.name);
+      if (!item.isDirectory() || !existsSync(join(dir,item.name+".spec"))) continue;
+      const file=join(dir,"Makefile.in");
+      if (!existsSync(file)) continue;
+      const module=/^MODULE\s*=\s*(\S+)/m.exec(readFileSync(file,"utf8"))?.[1];
+      if (module && /\.(?:dll|drv|acm|cpl|ocx|ax|ds)$/i.test(module))
+        modules.add(module.toLowerCase());
+    }
+  }
+  for (const dll of modules) {
+    if (summary && values["all-wine"]) groups.set(dll,new Map());
     const seen=new Set();
     for (const [symbol,row] of spec(dll)) {
       if (seen.has(row)) continue;
@@ -178,4 +217,22 @@ for (const file of positionals) {
     const module=x86 ? dll : host(dll,importer);
     report(importer,kind,dll,module,symbol,spec(module).get(symbol));
   }
+}
+if (summary) {
+  console.log("architecture\thost_dll\tprovided\ttotal\tpercent\tmissing\tstop");
+  function print(dll,provided,total,missing,stop) {
+    console.log([x86?"x86":"x64",dll,provided,total,total?(100*provided/total).toFixed(2):"",missing,stop].join("\t"));
+  }
+  let provided=0,total=0,missing=0,stop=0;
+  for (const dll of [...groups.keys()].sort()) {
+    const entries=[...groups.get(dll).values()];
+    const m=entries.filter(s=>s==="missing").length, t=entries.filter(s=>s==="stop").length;
+    const n=entries.length-m-t;
+    print(dll,n,entries.length,m,t);
+    provided+=n;
+    total+=entries.length;
+    missing+=m;
+    stop+=t;
+  }
+  print("TOTAL",provided,total,missing,stop);
 }

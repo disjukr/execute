@@ -235,6 +235,33 @@ to list the Wine spec entries for the bundled and embedded DLLs. The output is
 tab-separated. AMD64 Advapi32 exports resolve in every launch. Registry access
 still depends on the launch's registry provider.
 
+For per-DLL counts, use `--by-dll` with the same source revision and
+runtime assets. With no input images, the denominator is the callable
+Wine spec entries for each module in the selected runtime catalog.
+Each named entry is counted once even if it also has an ordinal. Data and
+Wine stubs are excluded. Forwarders and partial implementations count as
+provided. This measures the exported API surface. Test the behavior needed
+by each application separately.
+
+```powershell
+node dev/audit-wine-imports.mjs --by-dll --assets build/windows-chrome-runtime/assets
+node dev/audit-wine-imports.mjs --by-dll --i386 --assets build/windows-chrome-runtime/assets
+node dev/audit-wine-imports.mjs --by-dll --all-wine --assets build/windows-chrome-runtime/assets
+```
+
+Use `--all-wine` to include modules with no Execute implementation. It
+uses the user-mode modules under `vendor/wine/dlls` with a matching spec
+and a Makefile declaring a DLL, DRV, ACM, CPL, OCX, AX or DS module. It
+lists the two versions of Common Controls separately. Rows with no
+callable entries show zero for both counts and no percentage. Add
+`--i386` for the 32-bit inventory. To inspect individual symbols, use
+`--all-wine --all-exports` without `--by-dll`.
+
+With input images, `--by-dll` counts distinct imported symbols per resolved
+host DLL across all the images, including delay imports. It skips symbols
+supplied by explicit external providers. The ungrouped report lists the
+individual symbols and their import modes.
+
 To inspect an application, pass its EXE and any dependency images as positional
 arguments. Add `--provider path/to/example.dll` for each external DLL available
 to the guest. A provider also needs to be a positional argument to audit its
