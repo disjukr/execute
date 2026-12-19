@@ -124,6 +124,29 @@ static WCHAR *locale_format_buffer(const WCHAR *format,SIZE_T *capacity)
     return result;
 }
 
+/* Wine formats the digits backwards and may put the sign and symbol on
+ * either side. Reserve room for a separator after every input digit and
+ * the (up to four character) negative sign, spaces and parentheses. */
+static WCHAR *locale_number_buffer(SIZE_T length, SIZE_T digits, SIZE_T decimal,
+                                    SIZE_T separator, SIZE_T symbol, WCHAR **end)
+{
+    if (length>INT_MAX || digits>INT_MAX || decimal>INT_MAX || separator>INT_MAX || symbol>INT_MAX)
+        goto overflow;
+    const SIZE_T margin=symbol+8;
+    const SIZE_T capacity=(length+1)*(separator+1)+decimal+digits+2*margin+1;
+    if (capacity>INT_MAX) goto overflow;
+    WCHAR *buffer=HeapAlloc(GetProcessHeap(),0,capacity*sizeof(WCHAR));
+    if (!buffer) {
+        SetLastError(ERROR_OUTOFMEMORY);
+        return NULL;
+    }
+    *end=buffer+capacity-margin;
+    return buffer;
+overflow:
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return NULL;
+}
+
 #include "wine-kernelbase-locale-functions.inc"
 
 static const NLS_LOCALE_DATA *guest_default_locale(LCID lcid)
