@@ -91,3 +91,157 @@ DWORD WINAPI CertNameToStrW(DWORD encoding, PCERT_NAME_BLOB blob, DWORD flags, L
     if (text.dest) text.dest[text.used]=0;
     return text.used+1;
 }
+
+/* Search the name attributes in display order. A friendly name can only
+ * come from a stored property. Our memory stores have no such override. */
+static BOOL read_name_attribute(DWORD encoding, const CERT_NAME_BLOB *name, DWORD type,
+                                LPCSTR oid, struct cert_text *text, BOOL first)
+{
+    static const LPCSTR display[]={szOID_COMMON_NAME,szOID_ORGANIZATIONAL_UNIT_NAME,
+                                  szOID_ORGANIZATION_NAME,szOID_RSA_emailAddr};
+    CERT_NAME_INFO *info=decode_rdn_name(encoding,name);
+    CERT_RDN_ATTR *attr=NULL;
+    if (!info) return FALSE;
+    if (first)
+    {
+        for (DWORD i=0;!attr && i<info->cRDN;i++)
+            if (info->rgRDN[i].cRDNAttr) attr=info->rgRDN[i].rgRDNAttr;
+    }
+    else if (oid) attr=CertFindRDNAttr(oid,info);
+    else
+    {
+        if (type==CERT_NAME_ATTR_TYPE) attr=CertFindRDNAttr(szOID_RSA_emailAddr,info);
+        for (DWORD i=0;!attr && i<ARRAY_SIZE(display);i++) attr=CertFindRDNAttr(display[i],info);
+    }
+    if (attr)
+        text->used=rdn_value_to_strW(attr->dwValueType,&attr->Value,text->dest,
+                                     text->dest ? text->limit+1 : 0,TRUE)-1;
+    BOOL found=attr!=NULL;
+    LocalFree(info);
+    return found;
+}
+
+/* GeneralName.otherName containing szOID_NT_PRINCIPAL_NAME and an
+ * explicitly tagged UTF8String. Ignore other naming schemes. */
+static BOOL append_principal_name(struct cert_text *text, const BYTE *data, DWORD size)
+{
+    static const BYTE oid[]={6,10,0x2b,6,1,4,1,0x82,0x37,20,2,3};
+    DWORD n,h;
+    WCHAR *wide;
+    int count;
+    if (size<=sizeof(oid) || memcmp(data,oid,sizeof(oid))) return FALSE;
+    data+=sizeof(oid);
+    size-=sizeof(oid);
+    if (!cert_der_header(data,size,&h,&n) || data[0]!=0xa0 || h+n!=size) return FALSE;
+    data+=h;
+    size=n;
+    if (!cert_der_header(data,size,&h,&n) || data[0]!=ASN_UTF8STRING || h+n!=size || !n) return FALSE;
+    data+=h;
+    for (DWORD i=0;i<n;i++) if (!data[i]) return FALSE;
+    if (!(wide=CryptMemAlloc(n*sizeof(*wide)))) return FALSE;
+    count=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(const char *)data,n,wide,n);
+    for (int i=0;i<count && text->used<text->limit;i++) append_name_char(text,wide[i]);
+    CryptMemFree(wide);
+    return count>0;
+}
+
+/* GeneralNames uses tags [1] and [2] for email and DNS, unlike the
+ * implicit unique IDs in the certificate itself. Skip unrelated choices
+ * by their DER length and never expose an embedded NUL as a shorter name. */
+static BOOL read_alternate_names(CERT_INFO *info, BOOL issuer, DWORD type, BOOL all,
+                                 struct cert_text *text, CERT_NAME_BLOB *directory)
+{
+    static const LPCSTR oids[][2]={
+        {szOID_SUBJECT_ALT_NAME2,szOID_SUBJECT_ALT_NAME},
+        {szOID_ISSUER_ALT_NAME2,szOID_ISSUER_ALT_NAME},
+    };
+    CERT_EXTENSION *ext=NULL;
+    DWORD h,len,size;
+    BYTE *p;
+    BOOL found=FALSE;
+    CERT_NAME_BLOB alternate={0};
+    for (DWORD i=0;!ext && i<2;i++) ext=CertFindExtension(oids[!!issuer][i],info->cExtension,info->rgExtension);
+    if (!ext || !(p=ext->Value.pbData) || ext->Value.cbData>MAX_ENCODED_LEN ||
+        !cert_der_header(p,ext->Value.cbData,&h,&size) || *p!=ASN_SEQUENCE || h+size!=ext->Value.cbData)
+        return FALSE;
+    p+=h;
+    while (size)
+    {
+        BYTE tag=*p;
+        if (!cert_der_header(p,size,&h,&len)) return FALSE;
+        size-=h+len;
+        p+=h;
+        if (tag==0xa4 && !alternate.pbData) alternate=(CERT_NAME_BLOB){len,p};
+        if (type==CERT_NAME_UPN_TYPE && tag==0xa0 && !found)
+            found=append_principal_name(text,p,len);
+        if ((tag==0x82 && type==CERT_NAME_DNS_TYPE) ||
+            (tag==0x86 && type==CERT_NAME_URL_TYPE) ||
+            (tag==0x81 && (type==CERT_NAME_EMAIL_TYPE || type==CERT_NAME_SIMPLE_DISPLAY_TYPE)))
+        {
+            if (!len) return FALSE;
+            for (DWORD i=0;i<len;i++) if (!p[i] || p[i]>127) return FALSE;
+            if (!found || all)
+            {
+                for (DWORD i=0;i<len && text->used<text->limit;i++) append_name_char(text,p[i]);
+                if (all) append_name_char(text,0);
+                found=TRUE;
+            }
+        }
+        p+=len;
+    }
+    *directory=alternate;
+    return found;
+}
+
+DWORD WINAPI CertGetNameStringW(PCCERT_CONTEXT cert, DWORD type, DWORD flags, void *parameter,
+                                 LPWSTR dest, DWORD capacity)
+{
+    struct cert_text text={capacity ? dest : NULL,dest && capacity ? capacity-1 : MAXDWORD,0};
+    BOOL issuer=!!(flags & CERT_NAME_ISSUER_FLAG),all=!!(flags & CERT_NAME_SEARCH_ALL_NAMES_FLAG);
+    CERT_NAME_BLOB *name,directory={0};
+    CERT_INFO *info;
+    DWORD encoding;
+    if (!cert || !(info=cert->pCertInfo) || (all && type!=CERT_NAME_DNS_TYPE)) goto done;
+    name=issuer ? &info->Issuer : &info->Subject;
+    encoding=cert->dwCertEncodingType;
+    if (type==CERT_NAME_FRIENDLY_DISPLAY_TYPE) type=CERT_NAME_SIMPLE_DISPLAY_TYPE;
+    if (type==CERT_NAME_ATTR_TYPE || type==CERT_NAME_SIMPLE_DISPLAY_TYPE)
+    {
+        LPCSTR oid=type==CERT_NAME_ATTR_TYPE ? parameter : NULL;
+        if (read_name_attribute(encoding,name,type,oid,&text,FALSE)) goto done;
+        if (read_alternate_names(info,issuer,type,all,&text,&directory)) goto done;
+        text.used=0;
+        if (directory.pbData && read_name_attribute(encoding,&directory,type,oid,&text,FALSE)) goto done;
+        if (type==CERT_NAME_SIMPLE_DISPLAY_TYPE) read_name_attribute(encoding,name,type,NULL,&text,TRUE);
+    }
+    else if (type==CERT_NAME_RDN_TYPE)
+    {
+        if (name->cbData<=2)
+        {
+            read_alternate_names(info,issuer,type,all,&text,&directory);
+            if (directory.pbData) name=&directory;
+        }
+        return CertNameToStrW(encoding,name,parameter ? *(DWORD *)parameter : 0,dest,capacity);
+    }
+    else if (type==CERT_NAME_DNS_TYPE || type==CERT_NAME_EMAIL_TYPE ||
+             type==CERT_NAME_URL_TYPE || type==CERT_NAME_UPN_TYPE)
+    {
+        if (!read_alternate_names(info,issuer,type,all,&text,&directory))
+        {
+            text.used=0;
+            if (type==CERT_NAME_DNS_TYPE || type==CERT_NAME_EMAIL_TYPE)
+            {
+                LPCSTR oid=type==CERT_NAME_DNS_TYPE ? szOID_COMMON_NAME : szOID_RSA_emailAddr;
+                if (read_name_attribute(encoding,name,type,oid,&text,FALSE) && all)
+                    append_name_char(&text,0);
+            }
+        }
+    }
+done:
+    if (text.dest)
+    {
+        if (all && text.used) text.dest[text.used-1]=0;
+        text.dest[text.used]=0;
+    }
+    return text.used+1;
+}

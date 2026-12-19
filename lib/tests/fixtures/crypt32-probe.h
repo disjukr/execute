@@ -37,6 +37,8 @@ static __attribute__((noinline)) void check_cert_store(HMODULE crypt)
     CERT_IMPORT(CertFindExtension);
     CERT_IMPORT(CertFindRDNAttr);
     CERT_IMPORT(CertNameToStrW);
+    CERT_IMPORT(CertGetNameStringW);
+    CERT_IMPORT(CertGetNameStringA);
     CERT_IMPORT(CertNameToStrA);
     CERT_IMPORT(CertRDNValueToStrW);
     CERT_IMPORT(CertRDNValueToStrA);
@@ -134,6 +136,67 @@ static __attribute__((noinline)) void check_cert_store(HMODULE crypt)
             pCertRDNValueToStrW(attr.dwValueType,&attr.Value,name,40)!=4 || lstrcmpW(name,L"A,B") ||
             pCertRDNValueToStrA(attr.dwValueType,&attr.Value,ansi,40)!=4 || lstrcmpA(ansi,"A,B") ||
             pCertRDNValueToStrW(attr.dwValueType,&attr.Value,name,3)!=1 || name[0]) ExitProcess(1535);
+    }
+    {
+        CERT_CONTEXT context=*cert;
+        CERT_INFO local=*cert->pCertInfo;
+        WCHAR name[42];
+        char ansi[42];
+        DWORD all=CERT_NAME_SEARCH_ALL_NAMES_FLAG, format=CERT_X500_NAME_STR;
+        BYTE names[]={
+            0x30,0x39,
+            0x82,3,'a','.','b',0x87,4,127,0,0,1,0x82,3,'c','.','d',
+            0x81,3,'a','@','b',0x86,9,'h','t','t','p','s',':','/','/','b',
+            0xa0,23,6,10,0x2b,6,1,4,1,0x82,0x37,20,2,3,0xa0,9,0x0c,7,0xed,0x95,0x9c,'@','b','.','c',
+        };
+        BYTE issuer[]={0x30,5,0x82,3,'e','.','f'};
+        BYTE other[]={0x30,18,0xa4,16,0x30,14,0x31,12,0x30,10,6,3,0x55,4,3,0x13,3,'G','H','I'};
+        CERT_EXTENSION ext[]={
+            {szOID_SUBJECT_ALT_NAME2,FALSE,{sizeof(names),names}},
+            {szOID_ISSUER_ALT_NAME2,FALSE,{sizeof(issuer),issuer}},
+        };
+        if (pCertGetNameStringW(cert,CERT_NAME_SIMPLE_DISPLAY_TYPE,0,NULL,NULL,0)!=13 ||
+            pCertGetNameStringW(cert,CERT_NAME_FRIENDLY_DISPLAY_TYPE,0,NULL,name,42)!=13 ||
+            lstrcmpW(name,L"Execute Test") ||
+            pCertGetNameStringA(cert,CERT_NAME_ATTR_TYPE,0,szOID_COMMON_NAME,ansi,42)!=13 ||
+            lstrcmpA(ansi,"Execute Test") ||
+            pCertGetNameStringW(cert,CERT_NAME_RDN_TYPE,0,&format,name,42)!=16 ||
+            lstrcmpW(name,L"CN=Execute Test")) ExitProcess(1540);
+        name[13]=1;
+        if (pCertGetNameStringW(cert,CERT_NAME_DNS_TYPE,all,NULL,name,42)!=14 ||
+            lstrcmpW(name,L"Execute Test") || name[13] ||
+            pCertGetNameStringW(cert,CERT_NAME_DNS_TYPE,0,NULL,name,4)!=4 ||
+            lstrcmpW(name,L"Exe") ||
+            pCertGetNameStringW(cert,CERT_NAME_EMAIL_TYPE,0,NULL,name,42)!=1 || name[0]) ExitProcess(1541);
+        context.pCertInfo=&local;
+        local.cExtension=2;
+        local.rgExtension=ext;
+        name[8]=1;
+        if (pCertGetNameStringW(&context,CERT_NAME_DNS_TYPE,all,NULL,NULL,0)!=9 ||
+            pCertGetNameStringW(&context,CERT_NAME_DNS_TYPE,all,NULL,name,42)!=9 ||
+            lstrcmpW(name,L"a.b") || lstrcmpW(name+4,L"c.d") || name[8] ||
+            pCertGetNameStringW(&context,CERT_NAME_DNS_TYPE,CERT_NAME_ISSUER_FLAG,NULL,name,42)!=4 ||
+            lstrcmpW(name,L"e.f")) ExitProcess(1542);
+        for (DWORD n=1;n<=9;n++)
+        {
+            name[n-1]=name[n]=0x5555;
+            if (pCertGetNameStringW(&context,CERT_NAME_DNS_TYPE,all,NULL,name,n)!=n ||
+                name[n-1] || (n>1 && name[n-2]) || name[n]!=0x5555) ExitProcess(1543);
+        }
+        if (pCertGetNameStringW(&context,CERT_NAME_EMAIL_TYPE,0,NULL,name,42)!=4 ||
+            lstrcmpW(name,L"a@b") || pCertGetNameStringW(&context,CERT_NAME_URL_TYPE,0,NULL,name,42)!=10 ||
+            lstrcmpW(name,L"https://b") || pCertGetNameStringW(&context,CERT_NAME_UPN_TYPE,0,NULL,name,42)!=6 ||
+            lstrcmpW(name,L"\xd55c@b.c") ||
+            pCertGetNameStringW(&context,CERT_NAME_URL_TYPE,all,NULL,name,42)!=1 || name[0]) ExitProcess(1544);
+        local.Subject=(CERT_NAME_BLOB){0};
+        names[5]=0;
+        if (pCertGetNameStringW(&context,CERT_NAME_DNS_TYPE,all,NULL,name,42)!=1 || name[0]) ExitProcess(1545);
+        ext[0].Value=(CRYPT_OBJID_BLOB){sizeof(other),other};
+        if (pCertGetNameStringW(&context,CERT_NAME_RDN_TYPE,0,&format,name,42)!=7 || lstrcmpW(name,L"CN=GHI") ||
+            pCertGetNameStringW(&context,CERT_NAME_ATTR_TYPE,0,szOID_COMMON_NAME,name,42)!=4 ||
+            lstrcmpW(name,L"GHI")) ExitProcess(1546);
+        ext[0].Value.cbData--;
+        if (pCertGetNameStringW(&context,CERT_NAME_RDN_TYPE,0,&format,name,42)!=1 || name[0]) ExitProcess(1547);
     }
     {
         BYTE raw[]={0x03,0x03,0x07,0xa0,0x80};

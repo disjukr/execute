@@ -40,6 +40,16 @@ static int oid_format(char *buffer, size_t capacity, const char *format, ...)
 #undef sprintf
 #undef snprintf
 
+/* Return the bounded payload of a single DER element. The caller knows
+ * whether a context-specific tag denotes a bit string or a GeneralName. */
+static BOOL cert_der_header(const BYTE *p, DWORD remaining, DWORD *header, DWORD *length)
+{
+    if (remaining<2 || !p[0] || p[1]==0x80 || !CRYPT_GetLen(p,remaining,length)) return FALSE;
+    *header=1+GET_LEN_BYTES(p[1]);
+    if (*header>remaining || *length>remaining-*header) return FALSE;
+    return *header==2 || (*length>=128 && p[2]);
+}
+
 /* The decoder also handles indefinite BER lengths for other object types.
  * Certificate input here must be a single bounded DER sequence. Check each
  * constructed value against its parent before Wine's two allocation passes. */
@@ -49,10 +59,7 @@ static BOOL cert_der_items(const BYTE *p, DWORD remaining, unsigned depth)
     {
         DWORD length, header;
         BYTE tag = *p;
-        if (remaining < 2 || !tag || p[1] == 0x80 || !CRYPT_GetLen(p, remaining, &length)) return FALSE;
-        header = 1 + GET_LEN_BYTES(p[1]);
-        if (header > remaining || length > remaining - header) return FALSE;
-        if (header > 2 && (length < 128 || !p[2])) return FALSE;
+        if (!cert_der_header(p, remaining, &header, &length)) return FALSE;
         p += header;
         if (tag & ASN_CONSTRUCTOR)
         {

@@ -38,3 +38,5 @@ CertRDNValueToStrA @1030
 CertRDNValueToStrW @1031
 CertNameToStrA @1032
 CertNameToStrW @1033
+CertGetNameStringA @1034
+CertGetNameStringW @1035
