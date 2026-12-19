@@ -74,6 +74,8 @@ static void *stream_recalloc(void *ptr, size_t count, size_t size)
 #define free stream_free
 #define _recalloc stream_recalloc
 #define FIXME(...) ((void)0)
+#define OS_WIN32SORGREATER OS_WINDOWS
+#define OS_WIN2000ORGREATER_ALT 4
 #include "wine-shcore.inc"
 #undef FIXME
 #include "wine-shcore-memory-stream.inc"

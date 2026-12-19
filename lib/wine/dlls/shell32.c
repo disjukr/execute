@@ -633,6 +633,7 @@ HRESULT WINAPI SHCoCreateInstance(LPCWSTR text,const CLSID *clsid,IUnknown *oute
 }
 #include "shell-items.h"
 #ifdef _WIN64
+#include "shell-move.h"
 #include "shell-storage-folder.h"
 #endif
 #include "shell-fileinfo-metadata.h"
@@ -834,7 +835,33 @@ UINT WINAPI DragQueryFileA(HDROP drop, UINT index, LPSTR path, UINT capacity)
 }
 #ifdef _WIN64
 #include "shell-item-array.h"
+#include "shell-window-properties.h"
 #include "shell-recent.h"
+/* Wine shell32/assoc.c reads the guest's UserChoice registry values.
+ * Build its two bounded subkey names without pulling in a CRT formatter. */
+static const GUID shell_association_registration={0x4e530b0a,0xe611,0x4c77,{0xa3,0xac,0x90,0x31,0xd0,0x22,0x28,0x1b}};
+static BOOL shell_association_path(WCHAR *path,ASSOCIATIONTYPE type,LPCWSTR query)
+{
+    const WCHAR *prefix=type==AT_URLPROTOCOL ? L"UrlAssociations\\" :
+                        type==AT_MIMETYPE ? L"MIMEAssociations\\" : NULL;
+    const WCHAR suffix[]=L"\\UserChoice";
+    if (!prefix || !*query) return FALSE;
+    const WCHAR *parts[]={prefix,query,suffix};
+    unsigned n=0;
+    for (unsigned i=0;i<3;i++) for (const WCHAR *p=parts[i];*p;p++) {
+        if (n>=MAX_PATH-1) return FALSE;
+        path[n++]=*p;
+    }
+    path[n]=0;
+    return TRUE;
+}
+#define TRACE(...) ((void)0)
+#define WARN(...) ((void)0)
+#define FIXME(...) ((void)0)
+#include "wine-association-registration.inc"
+#undef TRACE
+#undef WARN
+#undef FIXME
 #ifdef EXECUTE_STORAGE_RECENT_DIAGNOSTIC
 #include "../shell-associations/storage-recent.h"
 #endif

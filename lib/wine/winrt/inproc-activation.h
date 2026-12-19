@@ -221,6 +221,11 @@ HRESULT WINAPI CoCreateInstance(REFCLSID id, IUnknown *outer, DWORD context, REF
         static const CLSID explorer={0x9a5ea990,0x3034,0x4d6f,{0x91,0x28,0x01,0xf3,0xc6,0x10,0x22,0xbc}};
         if (agile_same_guid(&clsid,&explorer))
             return create_in_apartment(L"gameux.dll",&clsid,outer,iid,object);
+#ifdef _WIN64
+        static const CLSID file_operation={0x3ad05575,0x8857,0x4850,{0x92,0x77,0x11,0xb8,0x5b,0xdb,0x8e,0x09}};
+        if (agile_same_guid(&clsid,&file_operation))
+            return create_in_apartment(L"shell32.dll",&clsid,outer,iid,object);
+#endif
         return context & (CLSCTX_INPROC_HANDLER | CLSCTX_LOCAL_SERVER | CLSCTX_REMOTE_SERVER) ?
             E_NOTIMPL : REGDB_E_CLASSNOTREG;
     }

@@ -1,5 +1,6 @@
 LIBRARY shlwapi.dll
 EXPORTS
+IsOS=shcore.IsOS @437
 PathFindExtensionW @1
 PathIsFileSpecW @2
 SHCreateMemStream=shcore.SHCreateMemStream @12

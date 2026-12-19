@@ -21,6 +21,7 @@ IStream_Write=_IStream_Write @23
 IUnknown_AtomicRelease @25
 IUnknown_QueryService @27
 IUnknown_Set @28
+IsOS @29
 SHGetValueW @61
 SHSetValueW @81
 SHRegGetValueFromHKCUHKLM @122

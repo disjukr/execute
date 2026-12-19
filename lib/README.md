@@ -421,7 +421,7 @@ hold alternative providers selected by the runtime.
 | `bcp47langs.dll`, `elscore.dll`, `icu.dll` | Language tags and fallback, script recognition and Unicode processing. | `dlls`, `icu` |
 | `uiautomationcore.dll` | Accessibility provider for guest windows. | `dlls` |
 | `winspool.drv` | User-mode queries for the default printer and printer driver profile. | `print` |
-| `shell32.dll`, `shlwapi.dll`, `shcore.dll` | Shell folders and items, paths and URLs, streams and display helpers. | `dlls` |
+| `shell32.dll`, `shlwapi.dll`, `shcore.dll` | Shell folders and items, queued same-volume file moves via `IFileOperation`, paths and URLs, streams and display helpers. | `dlls` |
 | `propsys.dll` | Property keys, property stores and PROPVARIANT operations. | `property-system` |
 | `ole32.dll`, `combase.dll`, `wintypes.dll` | COM apartments, WinRT activation, object lifetime and runtime type names. | `winrt` |
 | `oleaut32.dll`, `atl.dll` | Automation strings, VARIANTs, SAFEARRAYs and COM pointer helpers. | `dlls` |
