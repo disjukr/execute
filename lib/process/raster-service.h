@@ -67,7 +67,7 @@ static int raster_request(unsigned kind,uintptr_t va)
         if (!guest_can_access(va,sizeof(q),READ)) return 0;
         guest_read(&q,va,sizeof(q));
         if (!q.width || !q.height || q.width>16384 || q.height>16384 ||
-            q.width*q.height>16777216 || q.alpha>1 ||
+            q.width*q.height>16777216 || q.alpha>COPY_ALPHA_OVERLAY ||
             (((uintptr_t)q.src|(uintptr_t)q.dst|q.src_stride|q.dst_stride)&3)) return 0;
         /* A later row can be unmapped. Validate all rows before writing. */
         for (unsigned j=0;j<q.height;j++) {
@@ -80,7 +80,12 @@ static int raster_request(unsigned kind,uintptr_t va)
             for (unsigned i=0;i<q.width;i++) {
                 unsigned char *s=raster_pixel(&src,i*4,READ),*d=raster_pixel(&dst,i*4,WRITE);
                 unsigned char b=s[0],g=s[1],r=s[2];
-                d[0]=r; d[1]=g; d[2]=b; d[3]=q.alpha?255:0;
+                if (q.alpha==COPY_ALPHA_OVERLAY) {
+                    unsigned pixel=overlay_pixel(r | (g<<8) | (b<<16),s[3]);
+                    __builtin_memcpy(d,&pixel,4);
+                } else {
+                    d[0]=r; d[1]=g; d[2]=b; d[3]=q.alpha?255:0;
+                }
             }
         }
         return 1;

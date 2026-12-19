@@ -160,6 +160,38 @@ done:
     return result;
 }
 
+/* For DIB_RGB_COLORS the target bitmap owns its palette. A scratch DC keeps
+ * the caller's clip, mapping and object selection out of the upload. Wine's
+ * set_di_bits counts startscan from the bottom even for top-down sources. */
+INT WINAPI SetDIBits(HDC hdc,HBITMAP bitmap,UINT start,UINT scans,const void *bits,
+                     const BITMAPINFO *info,UINT usage)
+{
+    struct upload_dib dib;
+    if (!bits || !bitmap || !read_upload_dib(info,usage,&dib)) {
+        RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (start>=dib.height || !scans || scans>INT_MAX) return 0;
+    if (!dib.top_down) scans=min(scans,dib.height-start);
+    unsigned rows=min(scans,dib.height);
+    HDC memory=CreateCompatibleDC(NULL);
+    if (!memory) return 0;
+    HGDIOBJ old=SelectObject(memory,bitmap);
+    BOOL ok=FALSE;
+    if (old) {
+        DC *dc=get_dc_ptr(memory);
+        if (dc) {
+            blit_span dst={0,(INT)dib.height-(INT)start-(INT)scans,dib.width,rows};
+            blit_span src={0,0,dib.width,rows};
+            ok=draw_uploaded_dib(dc,&dib,bits,rows,&dst,&src,SRCCOPY,FALSE);
+            release_dc_ptr(dc);
+        }
+        SelectObject(memory,old);
+    }
+    DeleteDC(memory);
+    return ok ? scans : 0;
+}
+
 INT WINAPI SetDIBitsToDevice(HDC hdc,INT x,INT y,DWORD width,DWORD height,INT sx,INT sy,
                              UINT start,UINT scans,const void *bits,const BITMAPINFO *info,UINT usage)
 {

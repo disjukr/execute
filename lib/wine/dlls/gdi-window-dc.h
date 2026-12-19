@@ -4,7 +4,11 @@ HDC WINAPI ExecuteBorrowWindowDC(HWND hwnd)
 {
     if (!hwnd) return create_display_metrics_dc(TRUE);
     DC *owner=get_dc_ptr(find_window_dc(hwnd,FALSE));
-    if (!owner) return NULL;
+    if (!owner) {
+        unsigned rect[4];
+        if (!GuiRequest(hwnd,GUI_CLIENT_RECT,1,rect) || !(rect[3]&0x80000000u)) return NULL;
+        return create_display_dc(hwnd,rect[0],rect[1],NULL,1,TRUE);
+    }
     browser_device *surface=(browser_device *)owner->physDev;
     if (!surface->window_backing) {
         struct window_dc_backing *backing=calloc(1,sizeof(*backing));
@@ -39,13 +43,35 @@ HDC WINAPI ExecuteBorrowWindowDC(HWND hwnd)
     return handle;
 }
 
+ULONG_PTR WindowQuery(HWND,UINT,ULONG_PTR);
 HWND WINAPI ExecuteWindowFromDC(HDC hdc)
 {
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return NULL;
-    HWND hwnd=dc->physDev!=&dc->nulldrv && !as_printer_device(dc) ? ((browser_device *)dc->physDev)->hwnd : NULL;
+    browser_device *view=dc->physDev!=&dc->nulldrv && !as_printer_device(dc) ? (browser_device *)dc->physDev : NULL;
+    HWND hwnd=view ? view->hwnd : NULL;
+    /* GetDC(NULL) borrows the desktop DC. CreateDC(L"DISPLAY") only
+     * shares its metrics and has no associated window. Don't hold the
+     * GDI lock while asking USER for the session's desktop. */
+    BOOL desktop=view && view->display_metrics_only && view->borrowed_window_dc;
     release_dc_ptr(dc);
-    return hwnd;
+    return desktop ? (HWND)WindowQuery(NULL,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_DESKTOP) : hwnd;
+}
+
+/* A resize can invalidate a borrowed DC's extent before ReleaseDC. Avoid
+ * copying a new, possibly larger client rectangle out of an old buffer. */
+void *WINAPI ExecuteWindowDCPixels(HWND hwnd,HDC hdc,int width,int height)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return NULL;
+    browser_device *view=dc->physDev!=&dc->nulldrv && !as_printer_device(dc) ?
+        (browser_device *)dc->physDev : NULL;
+    void *bits=NULL;
+    if (view && view->hwnd==hwnd && view->tid==GetCurrentThreadId() &&
+        dc->device_rect.right==width && dc->device_rect.bottom==height)
+        bits=view->dib.bits.ptr;
+    release_dc_ptr(dc);
+    return bits;
 }
 
 /* Pixel format belongs to the window, including across GetDC/ReleaseDC. */

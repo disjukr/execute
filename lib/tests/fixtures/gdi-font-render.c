@@ -15,6 +15,7 @@ static void check_ui_fonts(void)
         LOGFONTW request={.lfHeight=14,.lfWeight=bold ? FW_BOLD : FW_NORMAL,
                           .lfCharSet=DEFAULT_CHARSET,.lfFaceName=L"Segoe UI"};
         WCHAR name[LF_FACESIZE];
+        char ansi[LF_FACESIZE];
         LOGFONTW logical;
         SIZE size;
         TEXTMETRICW tm;
@@ -29,6 +30,10 @@ static void check_ui_fonts(void)
 #else
             GetTextFaceW(dc,LF_FACESIZE,name)!=7 || name[0]!='T' || name[5]!='a' || name[6] ||
 #endif
+            GetTextFaceA(dc,0,NULL)!=GetTextFaceW(dc,0,NULL) ||
+            GetTextFaceA(dc,LF_FACESIZE,ansi)!=GetTextFaceW(dc,0,NULL)-1 ||
+            ansi[0]!=(char)name[0] ||
+            GetTextFaceA(dc,2,ansi)!=1 || ansi[1] ||
             SelectObject(dc,saved)!=font ||
             !DeleteObject(font)) ExitProcess(44+bold);
     }

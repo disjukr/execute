@@ -25,6 +25,16 @@ struct raster_mesh {
     float scale[4];
 };
 #define RASTER_MESH_LIMIT 192
+enum { COPY_ALPHA_ZERO, COPY_ALPHA_OPAQUE, COPY_ALPHA_OVERLAY };
+/* An empty foreign DC holds zero where no one painted. Keep an explicit
+ * clear distinct from those pixels, even when updating an existing shadow.
+ * Transparent white cannot occur in premultiplied BGRA. */
+static inline unsigned overlay_pixel(unsigned rgb, unsigned a)
+{
+    if (!a && !rgb) return 0x00ffffffu;
+    if ((rgb&255)>a || ((rgb>>8)&255)>a || (rgb>>16)>a) a=255;
+    return rgb | (a<<24);
+}
 struct raster_copy {
     unsigned char *dst,*src;
     int dst_stride,src_stride;

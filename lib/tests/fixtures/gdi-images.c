@@ -2,9 +2,38 @@
 
 #define CHECK(test,n) do { if (!(test)) ExitProcess(n); } while (0)
 
+/* Shared DIB pixels must remain mapped until the last DC releases the
+ * bitmap, even if the section handle has already been closed. */
+static void check_section_bitmap(void)
+{
+    const DWORD offset=65536+12;
+    HANDLE section=CreateFileMappingW(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,offset+64,NULL);
+    DWORD *view=MapViewOfFile(section,FILE_MAP_WRITE,0,0,0);
+    BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=4,
+        .biHeight=-4,.biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};
+    DWORD *pixels;
+    CHECK(section && view && !CreateDIBSection(NULL,&info,DIB_RGB_COLORS,(void **)&pixels,section,1),61);
+    HBITMAP bitmap=CreateDIBSection(NULL,&info,DIB_RGB_COLORS,(void **)&pixels,section,offset);
+    DIBSECTION data;
+    CHECK(bitmap && pixels && GetObjectW(bitmap,sizeof(data),&data)==sizeof(data) &&
+          data.dshSection==section && data.dsOffset==offset && data.dsBm.bmBits==pixels,62);
+    HDC dc=CreateCompatibleDC(NULL);
+    HGDIOBJ old=SelectObject(dc,bitmap);
+    CHECK(dc && old && CloseHandle(section),63);
+    pixels[0]=0x00123456;
+    CHECK(view[offset/4]==0x00123456,64);
+    view[offset/4+1]=0x00563412;
+    CHECK(GetPixel(dc,1,0)==RGB(0x56,0x34,0x12) && DeleteObject(bitmap),65);
+    CHECK(pixels[1]==0x00563412 && SelectObject(dc,old)==bitmap,66);
+    MEMORY_BASIC_INFORMATION memory;
+    CHECK(VirtualQuery(pixels,&memory,sizeof(memory)) && memory.State==MEM_FREE &&
+          view[offset/4]==0x00123456 && UnmapViewOfFile(view) && DeleteDC(dc),67);
+}
+
 /* Positive height exercises a bottom-up source. The destination is top-down. */
 void start(void)
 {
+    check_section_bitmap();
     HDC src=CreateCompatibleDC(NULL),dst=CreateCompatibleDC(NULL);
     BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=4,
         .biHeight=4,.biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};

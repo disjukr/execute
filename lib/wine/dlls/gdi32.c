@@ -55,12 +55,14 @@ static BOOL store_brush_pattern(const LOGBRUSH *,struct brush_pattern *);
 static void free_brush_pattern(struct brush_pattern *pattern) { free(pattern->info); }
 static HBRUSH white_brush,black_brush,hollow_brush,dc_brush;
 static HBRUSH create_hollow_brush(void);
-static HPEN black_pen,white_pen,null_pen;
-static HFONT system_font;
-static HFONT get_system_font(void);
+static HPEN black_pen,white_pen,null_pen,dc_pen;
+static HFONT system_font,default_gui_font;
+static HFONT get_stock_font(BOOL gui);
+static HFONT get_system_font(void) { return get_stock_font(FALSE); }
 HGDIOBJ WINAPI GetStockObject(int index)
 {
     if (index==SYSTEM_FONT) return get_system_font();
+    if (index==DEFAULT_GUI_FONT) return get_stock_font(TRUE);
     if (index==WHITE_BRUSH || index==BLACK_BRUSH || index==HOLLOW_BRUSH || index==DC_BRUSH) {
         pthread_mutex_lock(&gdi_lock);
         HBRUSH *slot=index==WHITE_BRUSH ? &white_brush : index==BLACK_BRUSH ? &black_brush :
@@ -75,6 +77,7 @@ HGDIOBJ WINAPI GetStockObject(int index)
     COLORREF color=RGB(0,0,0);
     switch (index) {
     case BLACK_PEN: stock=&black_pen; break;
+    case DC_PEN: stock=&dc_pen; break;
     case WHITE_PEN: stock=&white_pen; color=RGB(255,255,255); break;
     case NULL_PEN: stock=&null_pen; break;
     default: return NULL;
@@ -97,6 +100,7 @@ struct cosmetic_pen {
     COLORREF color;
     BOOL invisible;
     BOOL alternate;
+    BOOL geometric;
 };
 struct dib_bitmap {
     struct gdi_obj_header header;
@@ -104,6 +108,8 @@ struct dib_bitmap {
     UINT stride,bpp,colors_used,colors_important;
     BOOL dib_section;
     BYTE *external_bits;
+    HANDLE section;
+    DWORD offset;
     HDC memory_dc;
     RGBQUAD colors[256];
     BYTE bits[];
@@ -124,6 +130,7 @@ struct window_dc_backing {
 };
 typedef struct browser_device {
     struct gdi_physdev dev;
+    volatile LONG cancel_epoch;
     dib_info dib;
     HBITMAP bitmap;
     INT dpi_scale;
@@ -237,25 +244,30 @@ HFONT WINAPI CreateFontIndirectW(const LOGFONTW *request)
     if (!handle) free(font);
     return handle;
 }
-static HFONT get_system_font(void)
+static HFONT get_stock_font(BOOL gui)
 {
-    /* Logical descriptor from Wine win32u/gdiobj.c's ANSI, 96-DPI profile.
-     * Compact GDI does not yet realize or rasterize the requested face. */
+    /* Wine win32u/gdiobj.c's ANSI, 96-DPI stock descriptors. Use the
+     * character height of the GUI font for non-client text metrics. */
     static const LOGFONTW request={
         .lfHeight=16,.lfWidth=7,.lfWeight=FW_BOLD,.lfCharSet=ANSI_CHARSET,
         .lfPitchAndFamily=VARIABLE_PITCH|FF_SWISS,.lfFaceName=L"System",
     };
+    static const LOGFONTW ui={
+        .lfHeight=-11,.lfWeight=FW_NORMAL,.lfCharSet=ANSI_CHARSET,
+        .lfPitchAndFamily=VARIABLE_PITCH|FF_SWISS,.lfFaceName=L"MS Shell Dlg",
+    };
+    HFONT *slot=gui ? &default_gui_font : &system_font;
     pthread_mutex_lock(&gdi_lock);
-    if (!system_font) {
-        HFONT handle=CreateFontIndirectW(&request);
+    if (!*slot) {
+        HFONT handle=CreateFontIndirectW(gui ? &ui : &request);
         struct logical_font *font=GDI_GetObjPtr(handle,NTGDI_OBJ_FONT);
         if (font) {
             font->header.system=TRUE;
-            system_font=handle;
+            *slot=handle;
             GDI_ReleaseObj(handle);
         }
     }
-    HFONT handle=system_font;
+    HFONT handle=*slot;
     pthread_mutex_unlock(&gdi_lock);
     return handle;
 }
@@ -1359,6 +1371,11 @@ static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
         deleted = object != NULL;
         if (object) {
             if (type==NTGDI_OBJ_BRUSH) free_brush_pattern(&((BRUSHOBJ *)object)->pattern);
+            if (type==NTGDI_OBJ_BITMAP) {
+                struct dib_bitmap *bitmap=object;
+                if (bitmap->section)
+                    UnmapViewOfFile(bitmap->external_bits-(bitmap->offset&0xffff));
+            }
             free(object);
         }
     }
@@ -1380,9 +1397,11 @@ HBRUSH WINAPI ExecuteSystemColorBrush(UINT index,COLORREF color)
     pthread_mutex_unlock(&gdi_lock);
     return brush;
 }
+#include "gdi-path.h"
 #include "gdi-dc-state.h"
 static void free_dc_ptr(DC *dc)
 {
+    discard_path(dc);
     if (dc->attr->emf) EMFDC_DeleteDC(dc->attr);
     while (dc->saved_dc) {
         DC *saved=dc->saved_dc;
@@ -1418,7 +1437,7 @@ static BOOL scaled_backing_dimensions(INT *width,INT *height,INT scale)
     *height*=scale;
     return TRUE;
 }
-static HDC create_display_dc(HWND hwnd,INT width,INT height,HMENU menu,INT scale)
+static HDC create_display_dc(HWND hwnd,INT width,INT height,HMENU menu,INT scale,BOOL borrowed)
 {
     if (!scaled_backing_dimensions(&width,&height,scale)) return NULL;
     DC *dc=alloc_dc_ptr(NTGDI_OBJ_DC);
@@ -1441,17 +1460,20 @@ static HDC create_display_dc(HWND hwnd,INT width,INT height,HMENU menu,INT scale
     device->hwnd=hwnd;
     device->menu=menu;
     device->tid=GetCurrentThreadId();
-    pthread_mutex_lock(&gdi_lock);
-    device->next=devices;
-    devices=device;
-    pthread_mutex_unlock(&gdi_lock);
+    device->borrowed_window_dc=borrowed;
+    if (!borrowed) {
+        pthread_mutex_lock(&gdi_lock);
+        device->next=devices;
+        devices=device;
+        pthread_mutex_unlock(&gdi_lock);
+    }
     HDC handle=dc->hSelf;
     release_dc_ptr(dc);
     return handle;
 }
 HDC DisplayDC(HWND hwnd,int width,int height,HMENU menu)
 {
-    return create_display_dc(hwnd,width,height,menu,1);
+    return create_display_dc(hwnd,width,height,menu,1,FALSE);
 }
 /* Named display drivers bypass the spooler, as in Wine gdi32/dc.c. */
 static BOOL device_name_is(LPCWSTR name, LPCWSTR token)
@@ -1546,7 +1568,7 @@ HDC WINAPI CreateFixtureScaledBackingDC(INT width,INT height,INT scale)
 {
     /* Tests opt in to a real physically scaled guest backing. No production
      * export or browser-to-guest scale control is added by this fixture. */
-    return create_display_dc(NULL,width,height,NULL,scale);
+    return create_display_dc(NULL,width,height,NULL,scale,FALSE);
 }
 #endif
 /* Windows' GDI32FULL entry special-cases NULL to identity (1); a
@@ -1947,9 +1969,8 @@ BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
 /* Adapt Wine win32u/painting.c and dibdrv_PaintRgn to the compact MM_TEXT
  * window or selected DIB. Intersect the region with Wine's application clip
  * before rasterizing, so holes remain holes and each pixel is visited once. */
-static BOOL paint_region(DC *dc, HRGN handle, HBRUSH brush_handle, BOOL invert)
+static BOOL paint_device_region(DC *dc, HRGN handle, HBRUSH brush_handle, BOOL invert, INT rop)
 {
-    if (!identity_mapping(dc)) return FALSE;
     paint_target target;
     if (!get_paint_target(dc,&target)) return FALSE;
 
@@ -1989,7 +2010,7 @@ static BOOL paint_region(DC *dc, HRGN handle, HBRUSH brush_handle, BOOL invert)
             RECT piece;
             if (intersect_rect(&piece,&visible->rects[i],&dc->device_rect)) {
                 if (invert) paint_target_rect(&target,&piece,and,xor);
-                else paint_brush_rect(&target,&piece,&brush,R2_COPYPEN);
+                else paint_brush_rect(&target,&piece,&brush,rop);
             }
         }
     }
@@ -1998,6 +2019,11 @@ static BOOL paint_region(DC *dc, HRGN handle, HBRUSH brush_handle, BOOL invert)
     if (brush.handle) GDI_ReleaseObj(brush.handle);
     release_paint_target(&target);
     return ok;
+}
+
+static BOOL paint_region(DC *dc, HRGN handle, HBRUSH brush, BOOL invert)
+{
+    return identity_mapping(dc) && paint_device_region(dc,handle,brush,invert,R2_COPYPEN);
 }
 
 BOOL WINAPI NtGdiFillRgn(HDC hdc, HRGN region, HBRUSH brush)
@@ -2053,16 +2079,29 @@ BOOL WINAPI NtGdiFrameRgn(HDC hdc, HRGN region, HBRUSH brush, INT width, INT hei
     return ok;
 }
 
-static HBITMAP allocate_bitmap(int width,int height,UINT bpp,BOOL dib_section,
+static HBITMAP allocate_bitmap_storage(int width,int height,UINT bpp,BOOL dib_section,
                                UINT colors_used,UINT colors_important,const RGBQUAD *palette,
-                               UINT palette_entries,void **bits)
+                               UINT palette_entries,void **bits,HANDLE section,DWORD offset)
 {
     if (width<=0 || width>16384 || !height || height < -16384 || height>16384 ||
         (bpp!=1 && bpp!=8 && bpp!=32) || (bpp<=8 && (!palette || colors_used>(1u<<bpp) || palette_entries>(1u<<bpp))))
         return NULL;
     UINT stride=((width*bpp+31)/32)*4;
-    struct dib_bitmap *b=calloc(1,sizeof(*b)+(SIZE_T)stride*(height<0 ? -height : height));
+    SIZE_T bytes=(SIZE_T)stride*(height<0 ? -height : height);
+    struct dib_bitmap *b=calloc(1,sizeof(*b)+(section ? 0 : bytes));
     if (!b) return NULL;
+    /* Like Wine's NtGdiCreateDIBSection, align the view to the Windows
+     * allocation granularity and keep the pixel pointer DWORD-aligned.
+     * The view outlives the caller's handle, including deferred deletes. */
+    DWORD delta=offset&0xffff;
+    BYTE *view=NULL;
+    if (section) {
+        view=MapViewOfFile(section,FILE_MAP_WRITE,0,offset-delta,bytes+delta);
+        if (!view) { free(b); return NULL; }
+        b->section=section;
+        b->offset=offset;
+        b->external_bits=view+delta;
+    }
     b->width=width;
     b->height=height;
     b->stride=stride;
@@ -2073,12 +2112,20 @@ static HBITMAP allocate_bitmap(int width,int height,UINT bpp,BOOL dib_section,
     if (bpp<=8)
         for (unsigned i=0;i<palette_entries;i++) b->colors[i]=palette[i];
     HBITMAP handle=alloc_gdi_handle(&b->header,NTGDI_OBJ_BITMAP,NULL);
-    if (!handle) {free(b);return NULL;}
-    if (bits) *bits=b->bits;
+    if (!handle) { if (view) UnmapViewOfFile(view); free(b); return NULL; }
+    if (bits) *bits=bitmap_bits(b);
     return handle;
+}
+static HBITMAP allocate_bitmap(int width,int height,UINT bpp,BOOL dib_section,
+                               UINT colors_used,UINT colors_important,const RGBQUAD *palette,
+                               UINT palette_entries,void **bits)
+{
+    return allocate_bitmap_storage(width,height,bpp,dib_section,colors_used,colors_important,palette,
+                                   palette_entries,bits,NULL,0);
 }
 #include "gdi-printer-page-fixture.h"
 #include "gdi-print-job.h"
+#include "gdi-device-queries.h"
 static HBITMAP get_default_bitmap(void)
 {
     pthread_mutex_lock(&gdi_lock);
@@ -2141,15 +2188,19 @@ static HBITMAP create_dib_section(const BITMAPINFO *info,UINT usage,void **bits,
     *bits=NULL;
     if (!info || scale<=0) return NULL;
     const BITMAPINFOHEADER *h=&info->bmiHeader;
-    if (mapping || offset || usage!=DIB_RGB_COLORS || h->biSize!=sizeof(*h) ||
-        h->biPlanes!=1 || h->biCompression!=BI_RGB) return NULL;
+    if ((offset&3) || (!mapping && offset) || usage!=DIB_RGB_COLORS || h->biSize!=sizeof(*h) ||
+        h->biPlanes!=1 || h->biCompression!=BI_RGB) {
+        RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
     INT64 width=(INT64)h->biWidth*scale,height=(INT64)h->biHeight*scale;
     if (scale>1 && (width>INT_MAX || width < -INT_MAX || height>INT_MAX || height < -INT_MAX)) {
         RtlSetLastWin32Error(ERROR_ARITHMETIC_OVERFLOW);
         return NULL;
     }
-    return allocate_bitmap((INT)width,(INT)height,h->biBitCount,TRUE,h->biClrUsed,
-                           h->biClrImportant,info->bmiColors,h->biClrUsed ? h->biClrUsed : h->biBitCount==1 ? 2 : 256,bits);
+    return allocate_bitmap_storage((INT)width,(INT)height,h->biBitCount,TRUE,h->biClrUsed,
+                           h->biClrImportant,info->bmiColors,h->biClrUsed ? h->biClrUsed : h->biBitCount==1 ? 2 : 256,
+                           bits,mapping,offset);
 }
 HBITMAP WINAPI CreateDIBSection(HDC hdc,const BITMAPINFO *info,UINT usage,void **bits,HANDLE mapping,DWORD offset)
 {
@@ -2230,6 +2281,7 @@ static INT get_bitmap_object(HGDIOBJ handle,int bytes,void *out)
         if (bitmap->dib_section && bytes>=(int)sizeof(DIBSECTION)) {
             DIBSECTION section={
                 .dsBm=info,
+                .dshSection=bitmap->section,.dsOffset=bitmap->offset,
                 .dsBmih={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=info.bmWidth,.biHeight=info.bmHeight,
                          .biPlanes=1,.biBitCount=info.bmBitsPixel,.biCompression=BI_RGB,
                          .biSizeImage=(DWORD)info.bmWidthBytes*info.bmHeight,
@@ -2384,15 +2436,16 @@ BOOL WINAPI DeleteObject(HGDIOBJ obj)
     }
     return obj && obj!=stock_bitmap && obj!=white_brush && obj!=black_brush &&
            obj!=hollow_brush && obj!=dc_brush && obj!=black_pen &&
-           obj!=white_pen && obj!=null_pen && NtGdiDeleteObjectApp(obj);
+           obj!=white_pen && obj!=null_pen && obj!=dc_pen && NtGdiDeleteObjectApp(obj);
 }
 static HPEN create_cosmetic_pen(int style,COLORREF color)
 {
     struct cosmetic_pen *pen=calloc(1,sizeof(*pen));
     if (!pen) return NULL;
     pen->color=color;
-    pen->invisible=style==PS_NULL;
-    pen->alternate=style==PS_ALTERNATE;
+    pen->invisible=(style&PS_STYLE_MASK)==PS_NULL;
+    pen->alternate=(style&PS_STYLE_MASK)==PS_ALTERNATE;
+    pen->geometric=(style&PS_TYPE_MASK)==PS_GEOMETRIC;
     HPEN handle=alloc_gdi_handle(&pen->header,NTGDI_OBJ_PEN,NULL);
     if (!handle) free(pen);
     return handle;
@@ -2422,7 +2475,7 @@ HPEN WINAPI ExtCreatePen(DWORD style,DWORD width,const LOGBRUSH *brush,DWORD cou
         RtlSetLastWin32Error(ERROR_NOT_SUPPORTED);
         return NULL;
     }
-    return create_cosmetic_pen(style&PS_STYLE_MASK,brush->lbColor);
+    return create_cosmetic_pen(style,brush->lbColor);
 }
 HPEN WINAPI ExecuteCreateFocusPen(void)
 {
@@ -2950,6 +3003,12 @@ BOOL WINAPI MoveToEx(HDC hdc,int x,int y,POINT *previous)
 {
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
+    if (dc->path_open) {
+        POINT device;
+        if (!map_point(dc,(POINT){x,y},&device,FALSE)) { release_dc_ptr(dc); return FALSE; }
+        dc->path->pos=device;
+        dc->path->newStroke=TRUE;
+    }
     if (previous) *previous=dc->attr->cur_pos;
     dc->attr->cur_pos=(POINT){x,y};
     release_dc_ptr(dc);
@@ -3013,7 +3072,7 @@ static void stroke_cosmetic_line(DC *dc,const paint_target *target,const WINEREG
 /* Match Wine's cosmetic pen_lines: each segment includes its initial point
  * and excludes its end. Disconnected polylines never bridge groups. Hold the
  * same clip, pen and bitmap realization for the entire call. */
-static BOOL stroke_paths(HDC hdc,const POINT *points,const DWORD *counts,DWORD groups,BOOL from_position)
+static BOOL stroke_paths(HDC hdc,const POINT *points,const DWORD *counts,DWORD groups,BOOL from_position,BOOL device_points)
 {
     if (!points || !counts || !groups) return FALSE;
     DWORD total=0;
@@ -3023,6 +3082,15 @@ static BOOL stroke_paths(HDC hdc,const POINT *points,const DWORD *counts,DWORD g
     }
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
+    if (dc->path_open) {
+        BOOL saved=TRUE;
+        for (DWORD i=0;i<groups && saved;i++) {
+            saved=record_path(dc,points,counts[i],PT_LINETO,from_position);
+            points+=counts[i];
+        }
+        release_dc_ptr(dc);
+        return saved;
+    }
     BOOL ok=FALSE;
     struct cosmetic_pen *pen=GDI_GetObjPtr(dc->hPen,NTGDI_OBJ_PEN);
     if (pen) {
@@ -3032,8 +3100,9 @@ static BOOL stroke_paths(HDC hdc,const POINT *points,const DWORD *counts,DWORD g
             DWORD pixel;
             HRGN handle=dc->hClipRgn;
             WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
-            ok=(!handle || clip) && resolve_paint_color(&target,pen->color,&pixel);
-            BOOL mapped=!identity_mapping(dc);
+            COLORREF color=dc->hPen==dc_pen ? dc->attr->pen_color : pen->color;
+            ok=(!handle || clip) && resolve_paint_color(&target,color,&pixel);
+            BOOL mapped=!device_points && !identity_mapping(dc);
             POINT ignored;
             if (ok && mapped) {
                 if (from_position) ok=map_point(dc,dc->attr->cur_pos,&ignored,FALSE);
@@ -3068,13 +3137,13 @@ BOOL WINAPI LineTo(HDC hdc,int x,int y)
 {
     const POINT end={x,y};
     const DWORD count=1;
-    return stroke_paths(hdc,&end,&count,1,TRUE);
+    return stroke_paths(hdc,&end,&count,1,TRUE,FALSE);
 }
 BOOL WINAPI Polyline(HDC hdc,const POINT *points,int count)
 {
     if (count<2) return FALSE;
     const DWORD n=count;
-    return stroke_paths(hdc,points,&n,1,FALSE);
+    return stroke_paths(hdc,points,&n,1,FALSE,FALSE);
 }
 static int bounded_face_length(const char *s,int n)
 {
@@ -3127,24 +3196,94 @@ BOOL WINAPI ExtTextOutA(HDC hdc,INT x,INT y,UINT flags,const RECT *rect,
     return ok;
 }
 
-BOOL WINAPI PolyBezier(HDC hdc,const POINT *points,DWORD count)
+static BOOL bezier_to(HDC hdc,const POINT *points,DWORD count,BOOL from_position)
 {
-    if (!points || count<4 || count>INT_MAX/256 || (count-1)%3) return FALSE;
+    if (!points || count>INT_MAX/256 || count<(from_position?3:4) || (count-!from_position)%3) return FALSE;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    if (dc->path_open) {
+        BOOL ok=record_path(dc,points,count,PT_BEZIERTO,from_position);
+        release_dc_ptr(dc);
+        return ok;
+    }
+    POINT current=dc->attr->cur_pos;
+    release_dc_ptr(dc);
+    POINT *curve=NULL;
+    if (from_position) {
+        if (!(curve=malloc((count+1)*sizeof(POINT)))) return FALSE;
+        curve[0]=current;
+        region_memcpy(curve+1,points,count*sizeof(POINT));
+        points=curve;
+        count++;
+    }
     INT n=0;
     POINT *lines=GDI_Bezier(points,count,&n);
+    if (curve) free(curve);
     if (!lines) return FALSE;
-    BOOL ok=Polyline(hdc,lines,n);
+    BOOL ok=from_position ? PolylineTo(hdc,lines+1,n-1) : Polyline(hdc,lines,n);
     free(lines);
     return ok;
 }
+BOOL WINAPI PolyBezier(HDC hdc,const POINT *points,DWORD count)
+{
+    return bezier_to(hdc,points,count,FALSE);
+}
+BOOL WINAPI PolyBezierTo(HDC hdc,const POINT *points,DWORD count)
+{
+    return bezier_to(hdc,points,count,TRUE);
+}
 BOOL WINAPI PolylineTo(HDC hdc,const POINT *points,DWORD count)
 {
-    return stroke_paths(hdc,points,&count,1,TRUE);
+    return stroke_paths(hdc,points,&count,1,TRUE,FALSE);
 }
 BOOL WINAPI PolyPolyline(HDC hdc,const POINT *points,const DWORD *counts,DWORD groups)
 {
-    return stroke_paths(hdc,points,counts,groups,FALSE);
+    return stroke_paths(hdc,points,counts,groups,FALSE,FALSE);
 }
+
+static BOOL render_path(HDC hdc,BOOL stroke,BOOL fill)
+{
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    LONG epoch=dc_cancel_epoch(dc);
+    struct gdi_path *path=flatten_dc_path(dc);
+    if (!path) { release_dc_ptr(dc); return FALSE; }
+    discard_path(dc);
+    BOOL ok=epoch==dc_cancel_epoch(dc);
+    if (ok && fill && path->count) {
+        HRGN region=path_to_region(path,dc->attr->poly_fill_mode);
+        ok=region && paint_device_region(dc,region,dc->hBrush,FALSE,dc->attr->rop_mode);
+        if (region) NtGdiDeleteObjectApp(region);
+    }
+    /* The points were mapped when the caller recorded them. A subsequent
+     * change in mapping or viewport must not transform them a second time. */
+    if (stroke && ok && path->count) {
+        POINT *points=malloc((path->count+1)*sizeof(*points));
+        if (!points) ok=FALSE;
+        for (INT start=0;ok && start<path->count;) {
+            if (epoch!=dc_cancel_epoch(dc)) { ok=FALSE; break; }
+            INT end=start+1;
+            while (end<path->count && path->flags[end]!=PT_MOVETO) ++end;
+            DWORD count=end-start;
+            region_memcpy(points,path->points+start,count*sizeof(*points));
+            if (path->flags[end-1]&PT_CLOSEFIGURE) points[count++]=points[0];
+            if (count>1) ok=stroke_paths(hdc,points,&count,1,FALSE,TRUE);
+            start=end;
+        }
+        if (points) free(points);
+    }
+    free_gdi_path(path);
+    if (epoch!=dc_cancel_epoch(dc)) {
+        RtlSetLastWin32Error(ERROR_CANCELLED);
+        ok=FALSE;
+    }
+    release_dc_ptr(dc);
+    return ok;
+}
+BOOL WINAPI FillPath(HDC hdc) { return render_path(hdc,FALSE,TRUE); }
+BOOL WINAPI StrokePath(HDC hdc) { return render_path(hdc,TRUE,FALSE); }
+BOOL WINAPI StrokeAndFillPath(HDC hdc) { return render_path(hdc,TRUE,TRUE); }
+#include "gdi-widen-path.h"
 
 /* Adapt Wine dibdrv_Rectangle for the compact MM_TEXT cosmetic surface.
  * The right/bottom edge is exclusive; the fill and outline never overlap. */
@@ -3152,6 +3291,11 @@ BOOL WINAPI Rectangle(HDC hdc,int left,int top,int right,int bottom)
 {
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
+    if (dc->path_open) {
+        BOOL ok=pathdrv_Rectangle(dc,left,top,right,bottom);
+        release_dc_ptr(dc);
+        return ok;
+    }
     RECT box={left,top,right,bottom};
     BOOL ok=map_rectangle(dc,&box,FALSE);
     if (!ok || clip_rect_empty(&box) || dc->attr->rop_mode==R2_NOP) goto done;
@@ -3164,7 +3308,8 @@ BOOL WINAPI Rectangle(HDC hdc,int left,int top,int right,int bottom)
         WINEREGION *clip=handle ? GDI_GetObjPtr(handle,NTGDI_OBJ_REGION) : NULL;
         DWORD outline;
         raster_brush brush;
-        ok=(!handle || clip) && (pen->invisible || resolve_paint_color(&target,pen->color,&outline)) &&
+        COLORREF color=dc->hPen==dc_pen ? dc->attr->pen_color : pen->color;
+        ok=(!handle || clip) && (pen->invisible || resolve_paint_color(&target,color,&outline)) &&
             prepare_brush(&target,dc->hBrush,dc,&brush);
         if (ok) {
             box.right--;
@@ -3333,6 +3478,12 @@ static BOOL copy_dib(DC *dst,const RECT *source_bounds,const paint_target *targe
     if (clip_handle && !clip) return FALSE;
 
     enum copy_format dst_format=copy_format(target);
+    /* A foreign common DC has a write-only, initially empty backing.
+     * Preserve DIB alpha for the compositor to resolve against the owner's
+     * DWM settings. Ordinary display DCs still receive opaque GDI paint. */
+    const browser_device *device=(const browser_device *)dst->physDev;
+    BOOL overlay=source_copy && src_format==COPY_BGRX && dst_format==COPY_WINDOW_RGBA &&
+        device->borrowed_window_dc && !device->window_backing;
     BOOL raw=src_format==dst_format &&
              (src_format!=COPY_INDEX8 || copy_same_palette(source->color_table,target->dib.color_table));
     int src_bytes=src_format==COPY_INDEX8 ? 1 : 4;
@@ -3375,7 +3526,7 @@ static BOOL copy_dib(DC *dst,const RECT *source_bounds,const paint_target *targe
         RECT piece;
         while (next_clip_rect(clip,&index,&dst_area,&piece)) {
             /* Preserve the Wine clip and overlap snapshot. Only the pixel
-             * conversion between BGRX and opaque window RGBA moves to Wasm. */
+             * conversion between BGRX and window RGBA moves to Wasm. */
             if (source_copy && !raw && forwards && !scaled && src_bytes==4 && dst_bytes==4 &&
                 (INT64)sx+piece.left-x>=src_area.left && (INT64)sx+piece.right-x<=src_area.right &&
                 (INT64)sy+piece.top-y>=src_area.top && (INT64)sy+piece.bottom-y<=src_area.bottom) {
@@ -3383,7 +3534,8 @@ static BOOL copy_dib(DC *dst,const RECT *source_bounds,const paint_target *targe
                 int row=(int)((INT64)sy+piece.top-y)-origin_y;
                 struct raster_copy copy={copy_scanline(&target->dib,piece.top)+4*piece.left,
                     copy_scanline(&samples,row)+4*col,target->dib.stride,samples.stride,
-                    piece.right-piece.left,piece.bottom-piece.top,dst_format==COPY_WINDOW_RGBA};
+                    piece.right-piece.left,piece.bottom-piece.top,
+                    overlay ? COPY_ALPHA_OVERLAY : dst_format==COPY_WINDOW_RGBA ? COPY_ALPHA_OPAQUE : COPY_ALPHA_ZERO};
                 if (GuiRequest(NULL,EXECUTE_RASTER_REQUEST,RASTER_COPY,(unsigned *)&copy)) continue;
             }
             for (int j=piece.top;j<piece.bottom;j++) {
@@ -3416,7 +3568,8 @@ static BOOL copy_dib(DC *dst,const RECT *source_bounds,const paint_target *targe
                         else {
                             COLORREF color=src_format==COPY_WINDOW_RGBA ? pixel&0xffffffu
                                 : colorref_to_pixel_888(&samples,pixel);
-                            pixel=copy_rgb_to_target(color,dst_format,&target->dib);
+                            pixel=overlay ? overlay_pixel(color&0xffffffu,pixel>>24)
+                                          : copy_rgb_to_target(color,dst_format,&target->dib);
                         }
                     }
                     if (!source_copy) {

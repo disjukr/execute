@@ -485,6 +485,70 @@ static void verify_strokes(UINT bpp)
             SelectObject(dc,default_pen)==silent && !DeleteObject(silent),131);
     require(SelectObject(dc,old)==bitmap && DeleteObject(bitmap) && DeleteDC(dc),132);
 }
+static void verify_paths(void)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    void *bits=NULL;
+    HBITMAP bitmap=create_copy_bitmap(dc,16,-16,32,0,&bits);
+    HGDIOBJ old=SelectObject(dc,bitmap);
+    HPEN previous=SelectObject(dc,GetStockObject(DC_PEN));
+    HBRUSH brush=CreateSolidBrush(RGB(20,128,110)),oldbrush=SelectObject(dc,brush);
+    COLORREF ink=RGB(31,68,183);
+    POINT pts[40],pos;
+    BYTE flags[40];
+    FLOAT limit=0;
+    require(dc && bits && old && previous && oldbrush && !EndPath(dc) &&
+            GetLastError()==ERROR_CAN_NOT_COMPLETE && SetDCPenColor(dc,ink)==0 &&
+            GetDCPenColor(dc)==ink && SetArcDirection(dc,AD_CLOCKWISE)==AD_COUNTERCLOCKWISE &&
+            GetArcDirection(dc)==AD_CLOCKWISE && SetMiterLimit(dc,4,&limit) && limit==10,301);
+    require(BeginPath(dc) && MoveToEx(dc,2,2,NULL) && LineTo(dc,10,2) &&
+            SaveDC(dc)==1 && LineTo(dc,15,1) && SetMiterLimit(dc,9,NULL) &&
+            EndPath(dc) && GetPath(dc,NULL,NULL,0)==3 && RestoreDC(dc,-1) &&
+            GetMiterLimit(dc,&limit) && limit==4 && GetPath(dc,NULL,NULL,0)==-1 &&
+            LineTo(dc,10,10) && LineTo(dc,2,10) && CloseFigure(dc) && EndPath(dc),302);
+    require(GetPath(dc,pts,flags,3)==-1 && GetPath(dc,pts,flags,4)==4 &&
+            pts[1].x==10 && pts[1].y==2 && flags[0]==PT_MOVETO &&
+            flags[3]==(PT_LINETO|PT_CLOSEFIGURE) && GetPixel(dc,2,2)==0,303);
+    require(SetViewportOrgEx(dc,3,3,NULL) && StrokeAndFillPath(dc) &&
+            SetViewportOrgEx(dc,0,0,NULL) && GetPath(dc,NULL,NULL,0)==-1 &&
+            GetPixel(dc,2,2)==ink && GetPixel(dc,2,8)==ink && GetPixel(dc,10,6)==ink &&
+            GetPixel(dc,5,5)==RGB(20,128,110) && GetPixel(dc,11,6)==0,304);
+    const POINT curve[3]={{1,12},{14,12},{14,1}};
+    require(BeginPath(dc) && MoveToEx(dc,1,1,NULL) && PolyBezierTo(dc,curve,3) &&
+            GetCurrentPositionEx(dc,&pos) && pos.x==14 && pos.y==1 && EndPath(dc) &&
+            GetPath(dc,pts,flags,40)==4 && flags[2]==PT_BEZIERTO &&
+            FlattenPath(dc) && GetPath(dc,pts,flags,40)>3 && flags[1]==PT_LINETO &&
+            StrokePath(dc) && GetPixel(dc,1,1)==ink,305);
+    require(BeginPath(dc) && Rectangle(dc,3,3,14,14) && EndPath(dc) &&
+            SelectClipPath(dc,RGN_COPY) && PtVisible(dc,5,5) && !PtVisible(dc,2,2) &&
+            SelectClipRgn(dc,NULL) && BeginPath(dc) && Rectangle(dc,5,5,12,12) && EndPath(dc),306);
+    HRGN region=PathToRegion(dc);
+    require(region && PtInRegion(region,6,6) && !PtInRegion(region,4,6) && DeleteObject(region),307);
+    LOGBRUSH stroke={BS_SOLID,ink,0};
+    HPEN geometric=ExtCreatePen(PS_GEOMETRIC|PS_SOLID,1,&stroke,0,NULL);
+    const POINT lines[]={{1,2},{13,5},{12,13},{7,1},{3,14},{14,9},{4,4},{0,4},{0,15},{15,0}};
+    require(BeginPath(dc) && Polyline(dc,lines,ARRAYSIZE(lines)) && EndPath(dc) &&
+            !WidenPath(dc) && GetLastError()==ERROR_CAN_NOT_COMPLETE &&
+            geometric && SelectObject(dc,geometric)==GetStockObject(DC_PEN) &&
+            WidenPath(dc) && PatBlt(dc,0,0,16,16,BLACKNESS) && CancelDC(dc),310);
+    region=PathToRegion(dc);
+    require(region && Polyline(dc,lines,ARRAYSIZE(lines)),311);
+    for (int y=0;y<16;y++) for (int x=0;x<16;x++)
+        require(!!PtInRegion(region,x,y)==(GetPixel(dc,x,y)==ink),312);
+    require(DeleteObject(region) && SelectObject(dc,GetStockObject(DC_PEN))==geometric &&
+            DeleteObject(geometric),313);
+    WCHAR filename[MAX_PATH];
+    DWORD length=0;
+    require(!GetICMProfileW(dc,&length,NULL) && length>1 && length<=MAX_PATH &&
+            GetLastError()==ERROR_INSUFFICIENT_BUFFER && GetICMProfileW(dc,&length,filename) &&
+            filename[length-1]==0 && !CancelDC(NULL),314);
+    require(BeginPath(dc) && MoveToEx(dc,0,0,NULL),308);
+    for (int i=1;i<38;i++) require(LineTo(dc,i,i%4),308);
+    require(EndPath(dc) && GetPath(dc,pts,flags,40)==38 && pts[37].x==37 && flags[37]==PT_LINETO &&
+            AbortPath(dc) && !StrokePath(dc) && SelectObject(dc,oldbrush)==brush && DeleteObject(brush) &&
+            SelectObject(dc,previous)==GetStockObject(DC_PEN) && SelectObject(dc,old)==bitmap &&
+            DeleteObject(bitmap) && DeleteDC(dc),309);
+}
 static void verify_polylines(UINT bpp)
 {
     HDC dc=CreateCompatibleDC(NULL);
@@ -855,6 +919,18 @@ static void verify_dib_upload(void)
 
     static const BYTE rgb24[]={255,0,0,255,255,255,0,0, 0,0,255,0,255,0,0,0};
     BITMAPINFO source={{sizeof(BITMAPINFOHEADER),2,2,1,24,BI_RGB}};
+    void *upload=NULL;
+    HBITMAP standalone=create_copy_bitmap(dc,2,-2,32,0,&upload);
+    DWORD *data=upload;
+    require(standalone && SetDIBits(dc,standalone,0,2,rgb24,&source,DIB_RGB_COLORS)==2 &&
+            data[0]==0xff0000 && data[1]==0x00ff00 && data[2]==0x0000ff && data[3]==0xffffff,471);
+    source.bmiHeader.biHeight=-2;
+    require(SetDIBits(dc,standalone,0,2,rgb24,&source,DIB_RGB_COLORS)==2 &&
+            data[0]==0x0000ff && data[1]==0xffffff && data[2]==0xff0000 && data[3]==0x00ff00,472);
+    source.bmiHeader.biHeight=2;
+    require(SetDIBits(dc,standalone,1,1,rgb24+8,&source,DIB_RGB_COLORS)==1 &&
+            data[0]==0xff0000 && data[1]==0x00ff00 && data[2]==0xff0000 && data[3]==0x00ff00 &&
+            !SetDIBits(dc,standalone,2,1,rgb24,&source,DIB_RGB_COLORS) && DeleteObject(standalone),473);
     require(StretchDIBits(dc,0,0,4,4,0,0,2,2,rgb24,&source,DIB_RGB_COLORS,SRCCOPY)==2 &&
             pixels[0]==0xff0000 && pixels[3]==0x00ff00 && pixels[18]==0x0000ff && pixels[21]==0xffffff,462);
     require(SetDIBitsToDevice(dc,4,0,2,2,0,0,1,1,rgb24+8,&source,DIB_RGB_COLORS)==1 &&
@@ -1125,6 +1201,7 @@ void start(void)
     verify_strokes(32);
     verify_polylines(8);
     verify_polylines(32);
+    verify_paths();
     verify_rectangles();
     verify_compatible_bitmaps();
     verify_mapping();

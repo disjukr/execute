@@ -65,6 +65,18 @@ static void check_text_format(IDWriteFactory *factory)
         IDWriteTextFormat_GetLocaleNameLength(format) || IDWriteTextFormat_Release(format))
         ExitProcess(45);
 }
+static INT CALLBACK count_ansi(const LOGFONTA *lf,const TEXTMETRICA *tm,DWORD type,LPARAM arg)
+{
+    const ENUMLOGFONTEXA *log=(const ENUMLOGFONTEXA *)lf;
+    const NEWTEXTMETRICEXA *metrics=(const NEWTEXTMETRICEXA *)tm;
+    if (type!=TRUETYPE_FONTTYPE || lf->lfCharSet!=HANGEUL_CHARSET || !lf->lfFaceName[0] ||
+        log->elfScript[0]!='H' || log->elfStyle[0]!='R' || tm->tmAscent!=29 ||
+        tm->tmCharSet!=lf->lfCharSet || metrics->ntmTm.ntmSizeEM!=1000 ||
+        !(metrics->ntmFontSig.fsCsb[0]&(1u<<19))) ExitProcess(103);
+    ++*(UINT *)arg;
+    return 9;
+}
+
 static INT CALLBACK count_face(const LOGFONTW *lf,const TEXTMETRICW *tm,DWORD type,LPARAM arg)
 {
     struct enum_test *test=(struct enum_test *)arg;
@@ -146,6 +158,10 @@ void start(void)
     IDWriteFactory6_Release(analysis_factory);
     IDWriteFontSet2_Release(fonts);
     LOGFONTW filter={.lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"테스트 sans"};
+    LOGFONTA ansi_filter={.lfCharSet=HANGEUL_CHARSET};
+    UINT ansi_calls=0;
+    if (EnumFontFamiliesExA(one,&ansi_filter,count_ansi,(LPARAM)&ansi_calls,0)!=9 ||
+        ansi_calls!=1) ExitProcess(104);
     if (EnumFontFamiliesExW(one,&filter,count_face,(LPARAM)&enumeration,0)!=7 ||
         enumeration.callbacks!=1 || enumeration.charsets!=2) ExitProcess(33);
     enumeration=(struct enum_test){.result=0};
