@@ -368,7 +368,10 @@ and `silentFrames` on the `01-player-ready` checkpoint.
 
 `--youtube` and `--youtube-search` play *Me at the zoo* and require at least
 18 seconds of non-silent output plus a red seek bar filled to its final
-position in the guest window. The pointer moves to keep the bar visible.
+position in the guest window. The elapsed time and duration on the
+player must also match. A full bar can still read 0:18 / 0:19. In that
+case the launcher saves `02-bar.png` and waits for matching digits.
+The pointer moves to keep the bar visible.
 A change to another video during playback or 20 seconds of non-silent
 output fails the check. The test recognizes two player widths in
 the default layout. Inspect the last screenshot if the site changes its

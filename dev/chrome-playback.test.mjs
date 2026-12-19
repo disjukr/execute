@@ -93,3 +93,39 @@ test("the final position depends on the rendered player width and chapter gaps",
   assert.deepEqual(read(),{progress:566,trackEnd:{left:36,right:601,y:546}});
   assert.equal(playbackTrack(pixels,width,546).trackEnd,undefined);
 });
+
+test("a full YouTube track needs matching elapsed and total digits on both player widths",()=>{
+  const width=1034,height=737;
+  for (const [left,right,y] of [[36,601,546],[28,660,584]]) {
+    const pixels=new Uint8ClampedArray(width*height*4);
+    const read=()=>playbackTrack(pixels,width,height);
+    for (let x=left;x<=right;x++) for (let row=y-1;row<=y;row++)
+      pixels.set([255,0,110,255],4*(row*width+x));
+    const dot=(x,row,on)=>pixels.set(on ? [243,243,243,255] : [45,45,45,255],
+      4*((y+25+row)*width+left+x));
+    function clock(x,eight) {
+      for (let row=0;row<10;row++) {
+        for (let col=0;col<7;col++) {
+          dot(x+116+col,row,!col || col===6 || !row || row===9);
+          dot(x+134+col,row,!row || row===4 || row===9 || col>4 || (col<2 && (eight || row<4)));
+        }
+        dot(x+124,row,row===2 || row===3 || row===8 || row===9);
+        dot(x+130,row,true);
+        dot(x+129,row,row<3);
+      }
+    }
+    assert.ok(read().trackEnd);
+    assert.equal(read().clockMatch,undefined);
+    clock(39,false);
+    assert.equal(read().clockMatch,undefined);
+    clock(0,true); // 0:18 / 0:19, the thumb has already reached the edge.
+    assert.equal(read().clockMatch,undefined);
+    clock(0,false);
+    assert.equal(read().clockMatch.units,0);
+    dot(134,8,true);
+    assert.equal(read().clockMatch.units,1);
+    assert.equal(playbackTrack(pixels,width,y+34).clockMatch,undefined);
+    for (let i=0;i<10;i++) for (let j=115;j<=181;j++) dot(j,i,true);
+    assert.equal(read().clockMatch,undefined);
+  }
+});

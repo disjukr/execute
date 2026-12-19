@@ -954,8 +954,14 @@ async function drive(cdp,entry) {
         }
         if (shortVideo) {
           // Keep the progress bar visible without clicking the player.
-          let moved=Date.now(),offset=0;
-          await until("02-ended",s=>watching(s) && s.pcm.nonzero>=18*48000 && s.trackEnd,false,async s=>{
+          let moved=Date.now(),offset=0,full;
+          const fullTrack=s=>watching(s) && s.pcm.nonzero>=18*48000 && s.trackEnd;
+          await until("02-ended",s=>fullTrack(s) && s.clockMatch,false,async s=>{
+            if (fullTrack(s) && !full) {
+              full={ms:Date.now()-start,trackEnd:s.trackEnd,nonzero:s.pcm.nonzero};
+              console.log("  The bar filled before the clocks matched at "+full.ms+" ms");
+              await capture("02-bar");
+            }
             if (!watching(s) || !s.rect || Date.now()-moved<1400) return;
             moved=Date.now();
             offset=8-offset;
@@ -963,6 +969,8 @@ async function drive(cdp,entry) {
           });
           checkpoints.at(-1).progress=state.progress;
           checkpoints.at(-1).trackEnd=state.trackEnd;
+          checkpoints.at(-1).clockMatch=state.clockMatch;
+          if (full) checkpoints.at(-1).barBeforeClock=full;
         }
         if (missedPictures.length) throw new MissingPicture(missedPictures.map(p=>p.message).join("\n"));
       }
@@ -1190,10 +1198,10 @@ async function drive(cdp,entry) {
   } catch (error) {
     await capture("failure").catch(() => {});
     if (publicTest || shadertoy) {
-      const {title,progress,pcm,active,exit,play,edges,thumb,focused,search}=state ?? {};
+      const {title,progress,pcm,active,exit,play,edges,thumb,focused,search,trackEnd,clockMatch}=state ?? {};
       writeFileSync(join(out,"failure.json"),JSON.stringify({
         version,checkpoints,missedPictures,transfers:transport?.stats,
-        last:{ms:Date.now()-start,title,progress,pcm,active,exit,play,edges,thumb,focused,search},
+        last:{ms:Date.now()-start,title,progress,pcm,active,exit,play,edges,thumb,focused,search,trackEnd,clockMatch},
       },null,2)+"\n");
     }
     throw error;

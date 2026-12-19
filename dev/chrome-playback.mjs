@@ -49,7 +49,31 @@ export function playbackTrack(pixels,width,height) {
     // thumb. A partly filled bar or isolated red pixels cannot qualify.
     const matches=(left===28 && right===660 || left===36 && right===601) &&
       right-left+1-red<=12;
-    if (matches && previous===left) return {progress,trackEnd:{left,right,y}};
+    if (matches && previous===left) {
+      const result={progress,trackEnd:{left,right,y}};
+      // At 0:18 the thumb can already reach the final pixel. Compare
+      // elapsed and total time inside the same rounded player control.
+      // The two 0:19 labels start 39 pixels apart in both layouts. The
+      // last digit distinguishes 8 from 9 despite subpixel text edges.
+      if (left+181>=width || y+34>=height) return result;
+      const ink=i=>Math.min(pixels[i],pixels[i+1],pixels[i+2])>=156;
+      let elapsed=0,duration=0,difference=0,units=0,last=0;
+      for (let dy=25;dy<=34;dy++) for (let dx=115;dx<=142;dx++) {
+        const i=4*((y+dy)*width+left+dx),a=ink(i),b=ink(i+39*4);
+        if (a) elapsed++;
+        if (b) duration++;
+        if (a!==b) difference++;
+        if (dx>=133) {
+          if (a!==b) units++;
+          if (b) last++;
+        }
+      }
+      // Reject a hidden control, a blank field or a uniformly bright image.
+      if (elapsed>=68 && duration>=68 && elapsed<=124 && duration<=124 &&
+          last>=24 && last<=48 && difference<=37 && units<=7)
+        result.clockMatch={elapsed,duration,difference,units};
+      return result;
+    }
     previous=matches ? left : undefined;
   }
   return {progress};
