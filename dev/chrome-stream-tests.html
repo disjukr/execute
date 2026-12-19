@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Preparing stream</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin:0; background:#f6f6ef; color:#122f32; font:17px/1.55 "Malgun Gothic", "Segoe UI", sans-serif }
+  main { width:90%; max-width:800px; margin:38px auto }
+  header { font:bold 14px Tahoma, sans-serif; color:#18705a; letter-spacing:1.8px }
+  h1 { margin:12px 0 20px; font-size:32px; letter-spacing:-1px }
+  section, footer { display:flex; align-items:center; gap:22px }
+  video { width:70%; aspect-ratio:16/9; object-fit:contain; border-radius:14px; background:#163f45 }
+  dl { margin:0 }
+  dt { font-size:14px; color:#526b66 }
+  dd { font-size:22px; font-weight:bold; margin:3px 0 13px }
+  footer { margin-top:20px }
+  button { font:inherit; font-weight:bold; background:#075d55; color:white; border:0; border-radius:9px; padding:12px 19px }
+  button:disabled { background:#718584 }
+  output { color:#345d57 }
+</style>
+<main>
+  <header>EXECUTE / WINDOWS CHROME</header>
+  <h1>오프라인 동영상 재생</h1>
+  <section>
+    <video playsinline></video>
+    <dl>
+      <dt>미디어 형식</dt><dd>H.264 · AAC</dd>
+      <dt>재생 시간</dt><dd id="timer">0 / 96초</dd>
+      <dt>표시한 프레임</dt><dd id="shown">0</dd>
+      <dt>실제 경과 시간</dt><dd id="elapsed">0초</dd>
+    </dl>
+  </section>
+  <footer><button disabled>재생 시작</button><output>동영상 준비 중…</output></footer>
+</main>
+<script>
+  const video=document.querySelector("video");
+  const output=document.querySelector("output");
+  const button=document.querySelector("button");
+  const bytes=Uint8Array.fromBase64("FRAGMENTED_MP4");
+  const media=new MediaSource();
+  let start, parts=0, waits=0, offset=0, failed=false;
+
+  function fail(reason) {
+    failed=true;
+    document.title="Stream failed "+reason;
+    output.value=reason;
+    button.disabled=true;
+  }
+  function update() {
+    if (start===undefined || failed) return;
+    const time=Math.floor(video.currentTime);
+    const q=video.getVideoPlaybackQuality();
+    document.getElementById("timer").textContent=time+" / 96초";
+    document.getElementById("shown").textContent=(q.totalVideoFrames-q.droppedVideoFrames).toLocaleString();
+    document.getElementById("elapsed").textContent=((performance.now()-start)/1000).toFixed(1)+"초";
+    if (!video.ended) document.title="Stream playing "+Math.floor(time/10)*10;
+  }
+  button.onclick=async () => {
+    start=performance.now();
+    button.disabled=true;
+    output.value="재생 중…";
+    try { await video.play(); } catch (e) { fail(e.message); }
+  };
+  video.onwaiting=()=>{ if (start!==undefined) waits++; };
+  video.ontimeupdate=update;
+  video.onerror=()=>fail(video.error?.message || "Video error");
+  video.onended=()=>{
+    if (failed) return;
+    update();
+    const {totalVideoFrames:total,droppedVideoFrames:dropped}=video.getVideoPlaybackQuality();
+    if (video.currentTime<95 || total<2280 || total-dropped<480 || offset!==bytes.length)
+      return fail("Incomplete playback");
+    output.value="재생 완료 · 조각 "+parts+"개 · 전체 프레임 "+total+"개 · 대기 "+waits+"회";
+    document.title="Stream complete "+total+" frames "+dropped+" dropped "+waits+" waits "+parts+" parts";
+  };
+  media.onsourceopen=()=>{
+    try {
+      const buffer=media.addSourceBuffer('video/mp4; codecs="avc1.4d401f,mp4a.40.2"');
+      // Split across MP4 box boundaries, just as data might arrive from
+      // a network reader. Wait for the decoder to accept each append.
+      function append() {
+        if (failed) return;
+        try {
+          if (offset===bytes.length) return media.endOfStream();
+          const end=Math.min(offset+262144,bytes.length);
+          buffer.appendBuffer(bytes.subarray(offset,end));
+          parts++;
+          offset=end;
+        } catch (e) { fail(e.message); }
+      }
+      buffer.onerror=()=>fail("SourceBuffer error");
+      buffer.onupdateend=()=>{
+        if (failed) return;
+        if (parts===1) {
+          document.title="Stream ready";
+          output.value="Media Source Extensions · 640 × 360 · 24 fps";
+          button.disabled=false;
+        }
+        setTimeout(append,120);
+      };
+      append();
+    } catch (e) { fail(e.message); }
+  };
+  video.src=URL.createObjectURL(media);
+</script>

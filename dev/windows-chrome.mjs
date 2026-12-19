@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The host only runs its own browser. The input PE and data files go to Execute.
-import {spawn} from "node:child_process";
+import {execFileSync,spawn} from "node:child_process";
 import {randomUUID} from "node:crypto";
 import {createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, rmSync, writeFileSync} from "node:fs";
@@ -17,7 +17,7 @@ const {values} = parseArgs({options:{
   bookmark:{type:"boolean"}, print:{type:"boolean"}, "save-page":{type:"boolean"}, upload:{type:"boolean"},
   midi:{type:"boolean"}, webgl:{type:"boolean"}, shader:{type:"boolean"}, windows:{type:"boolean"}, "allow-host":{type:"string",multiple:true},
   "offline-app":{type:"boolean"}, "youtube-media":{type:"boolean"}, shadertoy:{type:"boolean"},
-  duckduckgo:{type:"boolean"}, youtube:{type:"boolean"}, "youtube-long":{type:"boolean"},
+  duckduckgo:{type:"boolean"}, youtube:{type:"boolean"}, "youtube-long":{type:"boolean"}, stream:{type:"boolean"},
   ...Object.fromEntries(["chrome", "runtime", "out", "timeout", "fonts-dir", "html", "pdf", "url", "site", "expect-title", "lang"]
     .map(name => [name, {type:"string"}])),
 }});
@@ -37,6 +37,7 @@ if (values.help) {
     "  --print                                                 Save a PDF and reopen it through the guest file picker\n" +
     "  --save-page                                             Save HTML and MHTML, then reopen the archive\n" +
     "  --audio                                                 Run the local Web Audio output test\n" +
+    "  --stream                                                Play 96 seconds of fragmented MP4 offline (needs FFmpeg)\n" +
     "  --midi                                                  Play three notes on the virtual MIDI synthesizer\n" +
     "  --webgl                                                 Test WebGL 1 and 2 with the bundled local page\n" +
     "  --shader                                                Run an animated WebGL 2 fragment shader offline\n" +
@@ -79,15 +80,16 @@ if (shadertoy) {
       values["allow-host"]?.some(host=>host!=="challenges.cloudflare.com"))
     throw Error("--shadertoy only supports www.shadertoy.com and its verification service");
 }
-const fixtures=["audio","midi","webgl","shader","offline-app"].filter(name=>values[name]);
+const fixtures=["audio","stream","midi","webgl","shader","offline-app"].filter(name=>values[name]);
 if (fixtures.length) {
-  if (fixtures.length>1) throw Error("Choose one of --audio, --midi, --webgl, --shader or --offline-app");
+  if (fixtures.length>1) throw Error("Choose one of --audio, --stream, --midi, --webgl, --shader or --offline-app");
   const [test]=fixtures;
   if ([values.url,values.html,values.site,values.pdf,values["expect-title"]].some(v=>v!==undefined) || values.scroll)
     throw Error("--"+test+" selects its own local page and completion test");
   if (offlineApp) values.url="http://127.0.0.1:8080/";
   else values.html=join(import.meta.dirname,"chrome-"+test+"-tests.html");
-  if (!interactive) values["expect-title"]={audio:"Audio complete",midi:"MIDI complete",webgl:"WebGL passed",shader:"Shader passed","offline-app":"Memo ready"}[test];
+  if (!interactive) values["expect-title"]={audio:"Audio complete",stream:"Stream complete",midi:"MIDI complete",
+    webgl:"WebGL passed",shader:"Shader passed","offline-app":"Memo ready"}[test];
 }
 const pages = [values.url,values.html,values.pdf,values.site].filter(v => v !== undefined);
 if (pages.length > 1 || pages.some(v => !v.trim())) throw Error("Choose one of --html, --pdf, --url or --site");
@@ -171,7 +173,21 @@ if (values["fonts-dir"]) {
     include(source, "C:\\Windows\\Fonts\\" + file);
   }
 }
-if (values.html) include(resolve(values.html),"C:\\Test\\page.html");
+if (values.stream) {
+  // Only the synthetic color pattern and test tone enter the guest.
+  // Keep both the fragmented MP4 and its containing page in memory.
+  const mp4=execFileSync("ffmpeg",[
+    "-nostdin","-v","error","-f","lavfi","-i","testsrc2=size=640x360:rate=24",
+    "-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","96",
+    "-c:v","libx264","-pix_fmt","yuv420p","-profile:v","main","-level","3.1",
+    "-preset","veryfast","-b:v","480k","-maxrate","480k","-bufsize","960k","-g","48",
+    "-sc_threshold","0","-bf","0","-threads","4","-movflags","+frag_keyframe+empty_moov+default_base_moof",
+    "-c:a","aac","-ac","2","-af","volume=0.65","-b:a","96k","-f","mp4","pipe:1",
+  ],{windowsHide:true,maxBuffer:16*1024*1024});
+  const html=Buffer.from(readFileSync(values.html,"utf8").replace("FRAGMENTED_MP4",mp4.toString("base64")));
+  routes.set("tests/chrome-inputs/"+files.length,html);
+  files.push({path:"C:\\Test\\page.html",size:html.length});
+} else if (values.html) include(resolve(values.html),"C:\\Test\\page.html");
 if (values.pdf) include(resolve(values.pdf),"C:\\Test\\document.pdf");
 routes.set(page,join(runtime,page));
 for (const dir of ["assets","assets/d3d11","assets/directwrite","demo"]) {
@@ -209,6 +225,7 @@ const server = createServer((req,res) => {
     "X-Content-Type-Options":"nosniff",
   });
   if (index) return res.end(manifest);
+  if (Buffer.isBuffer(file)) return res.end(file);
   const stream = createReadStream(file);
   stream.on("error", () => res.destroy());
   res.on("close", () => stream.destroy());
@@ -585,9 +602,11 @@ async function drive(cdp,entry) {
       if (values.shader && state.title?.startsWith("Shader failed")) throw Error(state.title);
       if (offlineApp && state.title?.startsWith("Memo failed")) throw Error(state.title);
       if (values.upload && state.title?.startsWith("File check failed")) throw Error(state.title);
+      if (values.stream && state.title?.startsWith("Stream failed")) throw Error(state.title);
       if (!accept(state)) continue;
       await sleep(500);
-      if ((custom && !exiting && name!=="00-start" && !video && !values.shader) || name==="08-version" || name==="07-tab" ||
+      const moving=video || values.shader || name.startsWith("01-stream-");
+      if ((custom && !exiting && name!=="00-start" && !moving) || name==="08-version" || name==="07-tab" ||
           name.endsWith("-scroll") || name==="01-again") {
         // A new title or a moved scrollbar may appear before the compositor
         // paints all the tiles. Wait for successive frames to agree.
@@ -714,11 +733,17 @@ async function drive(cdp,entry) {
         await until("01-permission",s=>s.midiAllow);
         await click(state.midiAllow.x,state.midiAllow.y);
       }
-      if (values.audio) {
-        await until("00-audio",s => s.title?.startsWith("Audio ready") && s.button);
+      if (values.audio || values.stream) {
+        await until("00-audio",s => s.title?.startsWith(values.stream ? "Stream ready" : "Audio ready") && s.button);
         const monitor=await call("Runtime.evaluate",{expression:"("+monitorTone.toString()+")()"});
         if (monitor.exceptionDetails) throw Error("Could not observe Web Audio output");
         await click(state.button.x,state.button.y);
+        if (values.stream) {
+          for (const seconds of [10,60,90]) {
+            await until("01-stream-"+seconds,s => s.title?.startsWith("Stream playing ") &&
+              Number(s.title.split(" ")[2])>=seconds && s.pcm?.nonzero>(seconds-3)*48000);
+          }
+        }
       }
       const loaded = s => s.title?.startsWith(values["expect-title"]) && s.edges > (site ? 320 : 5) &&
         (!values.duckduckgo || (s.edges>1200 && s.thumb!=null)) &&
@@ -806,6 +831,8 @@ async function drive(cdp,entry) {
             audio.channelError>0.0001 || Math.abs(audio.peak-0.08)>0.002 || Math.abs(audio.cycles-440)>1)
           throw Error("The guest's 440 Hz test tone did not reach the Web Audio mixer intact");
       }
+      if (values.stream && (state.pcm?.rate!==48000 || state.pcm.nonzero<90*48000))
+        throw Error("Expected at least 90 seconds of sound from the guest video");
       if (values.scroll) await scroll("02-scroll",loaded,1600);
       await click(state.rect.x+state.rect.width-23,state.rect.y+19);
       await until("03-close",closed,true);
