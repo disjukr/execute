@@ -2,6 +2,7 @@
 #define EXECUTE_RASTER_KERNEL
 #include "raster.h"
 #undef EXECUTE_RASTER_KERNEL
+#include <wasm_simd128.h>
 
 /* Requests are guest data. Snapshot each descriptor once and validate the
  * full image before touching pixels. A declined operation leaves the PE
@@ -13,6 +14,37 @@ static int raster_map(struct raster_image *image,unsigned access)
     size_t bytes=image->width*image->height*(image->mode==RASTER_ALPHA?1:4);
     if (image->mode!=RASTER_ALPHA && ((uintptr_t)image->pixels&3)) return 0;
     return guest_can_access((uintptr_t)image->pixels,bytes,access);
+}
+
+/* A vector stays inside both translated pages. The caller retains the
+ * scalar order for forward overlaps so a forward copy can read pixels
+ * it has just written. */
+__attribute__((target("simd128")))
+static void raster_copy_vectors(unsigned char *dst,const unsigned char *src,unsigned count,unsigned alpha)
+{
+    const v128_t zero=wasm_i32x4_splat(0);
+    if (alpha!=COPY_ALPHA_OVERLAY) {
+        const v128_t fill=wasm_i32x4_splat(alpha ? -1 : 0);
+        for (unsigned i=0;i<count;i+=4) {
+            v128_t v=wasm_v128_load(src+4*i);
+            wasm_v128_store(dst+4*i,wasm_i8x16_shuffle(v,fill,2,1,0,16,6,5,4,16,10,9,8,16,14,13,12,16));
+        }
+        return;
+    }
+    const v128_t opaque=wasm_i32x4_splat(0xff000000u);
+    for (unsigned i=0;i<count;i+=4) {
+        v128_t v=wasm_v128_load(src+4*i);
+        v=wasm_i8x16_shuffle(v,v,2,1,0,3,6,5,4,7,10,9,8,11,14,13,12,15);
+        if (wasm_v128_any_true(wasm_v128_andnot(opaque,v))) {
+            /* Match overlay_pixel. Preserve premultiplied colors, make
+             * invalid ones opaque and encode an explicit clear as white. */
+            v128_t a=wasm_i8x16_shuffle(v,v,3,3,3,3,7,7,7,7,11,11,11,11,15,15,15,15);
+            v128_t invalid=wasm_i32x4_ne(wasm_u8x16_gt(v,a),zero);
+            v128_t clear=wasm_i32x4_eq(v,zero);
+            v=wasm_v128_or(v,wasm_v128_bitselect(invalid,clear,opaque));
+        }
+        wasm_v128_store(dst+4*i,v);
+    }
 }
 
 /* Copy validated, word-aligned scanlines. A page in one image can end
@@ -27,7 +59,12 @@ static void raster_copy_row(uintptr_t dst,uintptr_t src,unsigned width,unsigned 
         if (count>width) count=width;
         const unsigned char *in=translate(src,READ);
         unsigned char *out=translate(dst,WRITE);
-        for (unsigned i=0;i<count;i++) {
+        unsigned i=0;
+        if (count>=4 && ((uintptr_t)out<=(uintptr_t)in || (uintptr_t)out-(uintptr_t)in>=count*4)) {
+            i=count&~3u;
+            raster_copy_vectors(out,in,i,alpha);
+        }
+        for (;i<count;i++) {
             unsigned bgra;
             __builtin_memcpy(&bgra,in+4*i,4);
             unsigned pixel=__builtin_bswap32(bgra)>>8;
