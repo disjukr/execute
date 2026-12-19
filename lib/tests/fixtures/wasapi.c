@@ -1,0 +1,102 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+#define INITGUID
+#define COBJMACROS
+#include <windows.h>
+#include <ole2.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <mmsystem.h>
+#include "midi-output-probe.h"
+
+void start(void)
+{
+    HMODULE ole=LoadLibraryW(L"ole32.dll");
+#define LOAD_COM(name) __typeof__(&name) p##name=(void *)GetProcAddress(ole,#name); if (!p##name) ExitProcess(1)
+    LOAD_COM(CoInitializeEx);
+    LOAD_COM(CoUninitialize);
+    LOAD_COM(CoCreateInstance);
+    LOAD_COM(CoTaskMemFree);
+    if (FAILED(pCoInitializeEx(NULL,COINIT_MULTITHREADED))) ExitProcess(2);
+    IMMDeviceEnumerator *enumerator;
+    if (pCoCreateInstance(&CLSID_MMDeviceEnumerator,NULL,CLSCTX_INPROC_SERVER,
+                          &IID_IMMDeviceEnumerator,(void **)&enumerator)) ExitProcess(3);
+    IMMDeviceCollection *collection;
+    IMMDevice *device;
+    UINT count;
+    if (IMMDeviceEnumerator_EnumAudioEndpoints(enumerator,eCapture,DEVICE_STATE_ACTIVE,&collection) ||
+        IMMDeviceCollection_GetCount(collection,&count) || count ||
+        SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator,eCapture,eConsole,&device)))
+        ExitProcess(4);
+    IMMDeviceCollection_Release(collection);
+    if (IMMDeviceEnumerator_EnumAudioEndpoints(enumerator,eRender,DEVICE_STATE_ACTIVE,&collection) ||
+        IMMDeviceCollection_GetCount(collection,&count) || count!=1 ||
+        IMMDeviceCollection_Item(collection,0,&device)) ExitProcess(5);
+    IMMDeviceCollection_Release(collection);
+    LPWSTR id;
+    if (IMMDevice_GetId(device,&id) || !id || !*id) ExitProcess(6);
+    IMMDevice_Release(device);
+    if (IMMDeviceEnumerator_GetDevice(enumerator,id,&device)) ExitProcess(7);
+    pCoTaskMemFree(id);
+    IPropertyStore *store;
+    PROPVARIANT value;
+    if (IMMDevice_OpenPropertyStore(device,STGM_READ,&store) ||
+        IPropertyStore_GetValue(store,&PKEY_Device_FriendlyName,&value) ||
+        value.vt!=VT_LPWSTR || !*value.pwszVal) ExitProcess(8);
+    pCoTaskMemFree(value.pwszVal);
+    IPropertyStore_Release(store);
+    IMMDevice_Release(device);
+    if (IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator,eRender,eMultimedia,&device)) ExitProcess(9);
+    IMMDeviceEnumerator_Release(enumerator);
+    IAudioClient *client;
+    if (IMMDevice_Activate(device,&IID_IAudioClient,CLSCTX_INPROC_SERVER,NULL,(void **)&client))
+        ExitProcess(10);
+    IMMDevice_Release(device);
+    WAVEFORMATEX *format,*closest;
+    if (IAudioClient_GetBufferSize(client,&count)!=AUDCLNT_E_NOT_INITIALIZED ||
+        IAudioClient_GetMixFormat(client,&format) || format->nChannels!=2 ||
+        format->wBitsPerSample!=32 || format->nSamplesPerSec!=48000 ||
+        IAudioClient_IsFormatSupported(client,AUDCLNT_SHAREMODE_SHARED,format,&closest)!=S_OK ||
+        closest) ExitProcess(11);
+    if (IAudioClient_Initialize(client,AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                                0,0,format,NULL) ||
+        IAudioClient_Start(client)!=AUDCLNT_E_EVENTHANDLE_NOT_SET) ExitProcess(12);
+    pCoTaskMemFree(format);
+    HANDLE event=CreateEventW(NULL,FALSE,FALSE,NULL);
+    IAudioRenderClient *render;
+    IAudioClock *clock;
+    if (!event || IAudioClient_SetEventHandle(client,event) ||
+        IAudioClient_GetService(client,&IID_IAudioRenderClient,(void **)&render) ||
+        IAudioClient_GetService(client,&IID_IAudioClock,(void **)&clock) ||
+        IAudioClient_GetBufferSize(client,&count) || count<480) ExitProcess(13);
+    BYTE *buffer,*other;
+    if (IAudioRenderClient_GetBuffer(render,count+1,&buffer)!=AUDCLNT_E_BUFFER_TOO_LARGE ||
+        IAudioRenderClient_GetBuffer(render,480,&buffer) ||
+        IAudioRenderClient_GetBuffer(render,1,&other)!=AUDCLNT_E_OUT_OF_ORDER ||
+        IAudioClient_Reset(client)!=AUDCLNT_E_BUFFER_OPERATION_PENDING) ExitProcess(14);
+    for (UINT i=0;i<480;i++) {
+        ((float *)buffer)[2*i]=0.25f;
+        ((float *)buffer)[2*i+1]=-0.5f;
+    }
+    if (IAudioRenderClient_ReleaseBuffer(render,480,0) ||
+        IAudioClient_GetCurrentPadding(client,&count) || count!=480 ||
+        IAudioClient_Start(client) || IAudioClient_Reset(client)!=AUDCLNT_E_NOT_STOPPED) ExitProcess(15);
+    DWORD begin=GetTickCount();
+    do {
+        if ((DWORD)(GetTickCount()-begin)>3000 || WaitForSingleObject(event,3000)!=WAIT_OBJECT_0 ||
+            IAudioClient_GetCurrentPadding(client,&count)) ExitProcess(16);
+    } while (count);
+    UINT64 hz,frames,qpc;
+    if (IAudioClock_GetFrequency(clock,&hz) || hz!=48000 ||
+        IAudioClock_GetPosition(clock,&frames,&qpc) || frames!=480 || !qpc ||
+        IAudioClient_Stop(client) || IAudioClient_Stop(client)!=S_FALSE ||
+        IAudioClient_Reset(client) || IAudioClock_GetPosition(clock,&frames,NULL) || frames)
+        ExitProcess(17);
+    IAudioClient_Release(client);
+    IAudioClock_Release(clock);
+    if (IAudioRenderClient_Release(render)) ExitProcess(18);
+    CloseHandle(event);
+    check_midi_output();
+    pCoUninitialize();
+    ExitProcess(42);
+}

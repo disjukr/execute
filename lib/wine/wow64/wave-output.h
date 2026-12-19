@@ -12,7 +12,8 @@ struct wave_output {
     struct wave_callback cb;
     WAVEFORMATEX format;
     WAVEHDR *head,*tail;
-    DWORD due,fraction;
+    DWORD started,due,fraction,paused_at;
+    BOOL paused;
 };
 static struct wave_output *wave_outputs;
 static UINT next_wave_id;
@@ -37,7 +38,7 @@ static MMRESULT prepare_wave_header(BOOL render,BOOL prepare,HWAVE handle,WAVEHD
     LeaveCriticalSection(&WINMM_cs);
     return result;
 }
-#include "wine-wave32.inc"
+#include "wine-wave.inc"
 
 static void wave_notify(struct wave_callback cb,UINT msg,WAVEHDR *h)
 {
@@ -75,7 +76,7 @@ MMRESULT WINAPI waveOutOpen(LPHWAVEOUT out,UINT id,LPCWAVEFORMATEX format,DWORD_
     d->format=(WAVEFORMATEX){WAVE_FORMAT_PCM,format->nChannels,format->nSamplesPerSec,
         format->nAvgBytesPerSec,format->nBlockAlign,format->wBitsPerSample,0};
     EnterCriticalSection(&WINMM_cs);
-    do { *out=(HWAVEOUT)++next_wave_id; } while (!*out || find_wave(*out));
+    do { *out=(HWAVEOUT)(UINT_PTR)++next_wave_id; } while (!*out || find_wave(*out));
     struct wave_callback cb={*out,flags,callback,user};
     d->cb=cb;
     d->next=wave_outputs;
@@ -90,6 +91,7 @@ static void wave_end_time(struct wave_output *d)
     /* Preserve fractions of a millisecond across adjacent headers. */
     DWORD rate=d->format.nSamplesPerSec,n=d->head->dwBufferLength/d->format.nBlockAlign;
     DWORD rem=(n%rate)*1000+d->fraction;
+    d->started=d->due;
     d->due+=(n/rate)*1000+rem/rate;
     d->fraction=rem%rate;
 }
@@ -112,7 +114,7 @@ static int complete_wave_headers(void)
     int delay=INT_MAX;
     DWORD now=DisplayAudio(8,NULL);
     for (struct wave_output *d=wave_outputs;d;d=d->next) {
-        if (!d->head) continue;
+        if (d->paused || !d->head) continue;
         int delta=d->due-now;
         if (delta>0) {
             if (delta<delay) delay=delta;
@@ -129,6 +131,18 @@ static int complete_wave_headers(void)
     return delay;
 }
 
+/* Keep both pointer fields at guest width, as for DirectSound. */
+static BOOL wave_packet(struct wave_output *d,WAVEHDR *h,DWORD offset)
+{
+    struct {
+        HWAVEOUT device;
+        const char *data;
+        DWORD size,rate,channels,bits,position,pan,volume;
+    } packet={d->cb.handle,h ? h->lpData+offset : NULL,h ? h->dwBufferLength-offset : 0,
+              d->format.nSamplesPerSec,d->format.nChannels,d->format.wBitsPerSample,0,0,0};
+    return DisplayAudio((h ? 6 : 7) | (sizeof(void *)==8 ? 0x100 : 0),&packet);
+}
+
 MMRESULT WINAPI waveOutWrite(HWAVEOUT handle,WAVEHDR *h,UINT size)
 {
     EnterCriticalSection(&WINMM_cs);
@@ -141,20 +155,65 @@ MMRESULT WINAPI waveOutWrite(HWAVEOUT handle,WAVEHDR *h,UINT size)
     else if ((h->dwFlags&WHDR_BEGINLOOP) && h->dwLoops>1) mr=MMSYSERR_NOTSUPPORTED;
     else if (!d->head && !start_timer_thread()) mr=MMSYSERR_NOMEM;
     else {
-        DWORD words[9]={(DWORD)handle,(DWORD)h->lpData,h->dwBufferLength,d->format.nSamplesPerSec,
-                        d->format.nChannels,d->format.wBitsPerSample};
-        if (!DisplayAudio(6,words)) mr=MMSYSERR_NODRIVER;
+        if (h->dwBufferLength>0x10000000 || (!d->paused && !wave_packet(d,h,0))) mr=MMSYSERR_NODRIVER;
         else {
             h->lpNext=NULL;
             h->dwFlags=(h->dwFlags&~WHDR_DONE)|WHDR_INQUEUE;
             if (d->tail) d->tail->lpNext=h;
             else {
                 d->head=h;
-                d->due=DisplayAudio(8,NULL);
+                d->due=d->paused ? d->paused_at : DisplayAudio(8,NULL);
                 d->fraction=0;
                 wave_end_time(d);
             }
             d->tail=h;
+        }
+    }
+    LeaveCriticalSection(&WINMM_cs);
+    return mr;
+}
+
+MMRESULT WINAPI waveOutPause(HWAVEOUT handle)
+{
+    EnterCriticalSection(&WINMM_cs);
+    struct wave_output *d=find_wave(handle);
+    if (d && !d->paused) {
+        d->paused=TRUE;
+        d->paused_at=DisplayAudio(8,NULL);
+        if (d->head) wave_packet(d,NULL,0);
+    }
+    LeaveCriticalSection(&WINMM_cs);
+    return d ? MMSYSERR_NOERROR : MMSYSERR_INVALHANDLE;
+}
+
+MMRESULT WINAPI waveOutRestart(HWAVEOUT handle)
+{
+    MMRESULT mr=MMSYSERR_NOERROR;
+    EnterCriticalSection(&WINMM_cs);
+    struct wave_output *d=find_wave(handle);
+    if (!d) mr=MMSYSERR_INVALHANDLE;
+    else if (d->paused) {
+        /* The application must keep queued headers valid until WOM_DONE.
+         * Resubmit just the unplayed frames, including headers added while
+         * paused. The timer worker still owns all completion callbacks. */
+        DWORD elapsed=d->paused_at-d->started,rate=d->format.nSamplesPerSec;
+        DWORD skip=(elapsed/1000)*rate+(elapsed%1000)*rate/1000;
+        for (WAVEHDR *h=d->head;h;h=h->lpNext) {
+            DWORD frames=h->dwBufferLength/d->format.nBlockAlign;
+            if (skip>=frames) { skip-=frames; continue; }
+            if (!wave_packet(d,h,skip*d->format.nBlockAlign)) {
+                wave_packet(d,NULL,0);
+                mr=MMSYSERR_NODRIVER;
+                break;
+            }
+            skip=0;
+        }
+        if (!mr) {
+            DWORD paused=DisplayAudio(8,NULL)-d->paused_at;
+            d->started+=paused;
+            d->due+=paused;
+            d->paused=FALSE;
+            if (timer_wake) SetEvent(timer_wake);
         }
     }
     LeaveCriticalSection(&WINMM_cs);
@@ -170,10 +229,10 @@ MMRESULT WINAPI waveOutReset(HWAVEOUT handle)
         return MMSYSERR_INVALHANDLE;
     }
     struct wave_callback cb=d->cb;
-    DWORD words[9]={(DWORD)handle};
-    DisplayAudio(7,words);
+    wave_packet(d,NULL,0);
     WAVEHDR *head=d->head;
     d->head=d->tail=NULL;
+    d->paused=FALSE;
     if (timer_wake) SetEvent(timer_wake);
     LeaveCriticalSection(&WINMM_cs);
     while (head) {

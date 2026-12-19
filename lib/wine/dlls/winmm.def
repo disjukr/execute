@@ -1,9 +1,63 @@
 LIBRARY winmm.dll
 EXPORTS
-PlaySoundW
-sndPlaySoundW
-timeGetTime
-timeGetSystemTime
-timeGetDevCaps
-timeBeginPeriod
-timeEndPeriod
+PlaySoundW @1
+; The legacy three-argument entry at #2 takes an ANSI name. Wine leaves
+; #3 and #4 unimplemented.
+PlaySoundA @2
+timeGetDevCaps @5
+timeGetSystemTime @6
+timeGetTime @7
+timeSetEvent @8
+timeKillEvent @9
+DriverCallback @10
+waveOutGetNumDevs @11
+waveOutGetDevCapsA @12
+waveOutGetDevCapsW @13
+waveOutMessage @14
+waveOutOpen @15
+waveOutPrepareHeader @16
+waveOutWrite @17
+waveOutReset @18
+waveOutUnprepareHeader @19
+waveOutClose @20
+waveInGetNumDevs @21
+waveInGetDevCapsA @22
+waveInGetDevCapsW @23
+waveInMessage @24
+waveInOpen @25
+waveInPrepareHeader @26
+waveInUnprepareHeader @27
+waveInAddBuffer @28
+waveInStart @29
+waveInStop @30
+waveInReset @31
+waveInClose @32
+waveOutPause @33
+waveOutRestart @34
+PlaySound=PlaySoundA @35
+sndPlaySoundW @36
+timeBeginPeriod @37
+timeEndPeriod @38
+sndPlaySoundA @39
+midiOutGetNumDevs @40
+midiOutGetDevCapsW @41
+midiOutGetDevCapsA @42
+midiOutOpen @43
+midiOutClose @44
+midiOutShortMsg @45
+midiOutPrepareHeader @46
+midiOutUnprepareHeader @47
+midiOutLongMsg @48
+midiOutReset @49
+midiOutGetID @50
+midiInGetNumDevs @51
+midiInGetDevCapsW @52
+midiInGetDevCapsA @53
+midiInOpen @54
+midiInClose @55
+midiInPrepareHeader @56
+midiInUnprepareHeader @57
+midiInAddBuffer @58
+midiInStart @59
+midiInStop @60
+midiInReset @61

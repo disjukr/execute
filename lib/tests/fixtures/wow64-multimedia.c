@@ -61,6 +61,7 @@ static void waveform(void)
     arrived=CreateEventW(NULL,FALSE,FALSE,NULL);
     if (!arrived || waveOutOpen(&wave,WAVE_MAPPER,&f,(DWORD_PTR)wave_callback,0xabcd1234,CALLBACK_FUNCTION) ||
         !wave || !opened || closed) ExitProcess(16);
+    if (waveOutPause(wave)) ExitProcess(25);
     pcm_data[1]=64;
     pcm_data[3]=128;
     for (unsigned n=0;n<2;n++) {
@@ -79,7 +80,7 @@ static void waveform(void)
     HANDLE wake=CreateEventW(NULL,FALSE,FALSE,NULL);
     if (!wake || !timeSetEvent(15,0,(LPTIMECALLBACK)wake,0,TIME_CALLBACK_EVENT_SET) ||
         waveOutClose(wave)!=WAVERR_STILLPLAYING ||
-        WaitForSingleObject(wake,5000)!=WAIT_OBJECT_0 ||
+        WaitForSingleObject(wake,5000)!=WAIT_OBJECT_0 || finished || waveOutRestart(wave) ||
         WaitForSingleObject(arrived,5000)!=WAIT_OBJECT_0 || finished!=2) ExitProcess(18);
     if (!timeSetEvent(15,0,(LPTIMECALLBACK)wake,0,TIME_CALLBACK_EVENT_SET) ||
         WaitForSingleObject(wake,5000)!=WAIT_OBJECT_0) ExitProcess(24);

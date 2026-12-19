@@ -8,7 +8,7 @@ static BOOL start_timer_thread(void);
 static int complete_wave_headers(void);
 DWORD GuestAudioWait(HANDLE,DWORD);
 #define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
-#include "wine-mm-timer32.inc"
+#include "wine-mm-timer.inc"
 #undef ARRAY_SIZE
 
 static DWORD WINAPI timer_thread(void *module)

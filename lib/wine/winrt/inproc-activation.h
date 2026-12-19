@@ -222,6 +222,9 @@ HRESULT WINAPI CoCreateInstance(REFCLSID id, IUnknown *outer, DWORD context, REF
         if (agile_same_guid(&clsid,&explorer))
             return create_in_apartment(L"gameux.dll",&clsid,outer,iid,object);
 #ifdef _WIN64
+        static const CLSID audio={0xbcde0395,0xe52f,0x467c,{0x8e,0x3d,0xc4,0x57,0x92,0x91,0x69,0x2e}};
+        if (agile_same_guid(&clsid,&audio))
+            return create_in_apartment(L"mmdevapi.dll",&clsid,outer,iid,object);
         static const CLSID file_operation={0x3ad05575,0x8857,0x4850,{0x92,0x77,0x11,0xb8,0x5b,0xdb,0x8e,0x09}};
         if (agile_same_guid(&clsid,&file_operation))
             return create_in_apartment(L"shell32.dll",&clsid,outer,iid,object);

@@ -261,6 +261,19 @@ are copied into a shared ring and mixed by an AudioWorklet. Serve the runtime
 JavaScript files with a JavaScript MIME type, including `pcm-loop.js`. When
 the browser disallows worklets, Execute falls back to buffer sources.
 
+The x64 runtime offers one virtual WASAPI render endpoint through
+`IMMDeviceEnumerator`. Shared-mode `IAudioClient` streams accept 48 kHz
+stereo PCM16 or float32. `IAudioRenderClient` queues PCM with WinMM.
+`IAudioClock` tracks completed buffers. Event callbacks and polling are
+supported. The render endpoint does not provide exclusive access, loopback
+or a microphone. Output timing depends on browser worker scheduling.
+
+WinMM also provides a virtual MIDI output on x64. Short messages and
+prepared long messages (up to 64 KiB) are copied to the Web Audio
+synthesizer used by PE32 programs. The driver supports `MOM_OPEN`,
+`MOM_DONE` and `MOM_CLOSE` notifications. The guest has no MIDI inputs
+or direct access to hardware MIDI ports.
+
 When a PE32 program imports both the bundled D3D9 device and a matching
 Microsoft D3DX9 redistributable (SDK versions 24 through 31), Execute can
 decode full DXT1, DXT3 and DXT5 surfaces into BGRA using Wine's block decoder
@@ -439,7 +452,8 @@ hold alternative providers selected by the runtime.
 | `iertutil.dll`, `urlmon.dll` | URI handling and MIME type detection. | `dlls/urlmon-build.js` |
 | `setupapi.dll` | Enumerates the guest device namespace shared with Configuration Manager. | `dlls` |
 | `winhttp.dll` | Reads per-user proxy settings from the guest registry. No HTTP transport. | `dlls` |
-| `winmm.dll` | Waveform playback, time queries and timer resolution. | `dlls` |
+| `mmdevapi.dll` | Shared-mode WASAPI rendering, device enumeration, properties and audio clock. | `dlls` |
+| `winmm.dll` | Waveform playback, pause and restart, MIDI output, multimedia timers, time queries and timer resolution. | `dlls`, `wow64` |
 | `dinput8.dll`, `xinput1_3.dll`, `xinput1_4.dll`, `xinput9_1_0.dll` | DirectInput and XInput interfaces for guest input devices. | `dlls` |
 | `dsound.dll` | DirectSound software buffers and PCM playback through the browser audio output. | `dlls` |
 | `ddraw.dll`, `d3d8.dll`, `d3d9.dll`, `opengl32.dll` | DirectDraw, legacy Direct3D and OpenGL entry points backed by the browser graphics implementation. | `d3d9` |

@@ -1,0 +1,5 @@
+LIBRARY mmdevapi.dll
+EXPORTS
+; Wine reserves ordinals 2 through 17 for unrelated APIs.
+DllGetClassObject @2048
+DllCanUnloadNow @2049

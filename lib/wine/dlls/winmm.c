@@ -4,7 +4,11 @@
 #define _WINMM_
 #include <windows.h>
 #include <mmsystem.h>
+#include <mmddk.h>
+#include <mmreg.h>
+#include <limits.h>
 #include <stdint.h>
+#include <stddef.h>
 #include "../../process/process-services.h"
 
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
@@ -97,10 +101,18 @@ static BOOL play_alias(LPCWSTR name,DWORD flags)
     return play_file(path,flags);
 }
 
-static BOOL MULTIMEDIA_PlaySound(LPCWSTR name,HMODULE module,DWORD flags,BOOL unicode)
+static BOOL MULTIMEDIA_PlaySound(const void *sound,HMODULE module,DWORD flags,BOOL unicode)
 {
+    LPCWSTR name=sound;
     if (!name || (flags&SND_PURGE)) return GuiRequest(NULL,GUI_WAVE_SOUND,2,NULL);
     if ((flags&SND_LOOP) && !(flags&SND_ASYNC)) return FALSE;
+    /* Only named resources, aliases and filenames need conversion. */
+    WCHAR wide[MAX_PATH];
+    if (!unicode && !IS_INTRESOURCE(name) && (flags&SND_ALIAS_ID)!=SND_ALIAS_ID &&
+        (!(flags&SND_MEMORY) || (flags&SND_RESOURCE)==SND_RESOURCE)) {
+        if (!MultiByteToWideChar(CP_ACP,0,sound,-1,wide,ARRAYSIZE(wide))) return FALSE;
+        name=wide;
+    }
     if ((flags&SND_RESOURCE)==SND_RESOURCE) {
         HRSRC resource=FindResourceW(module,name,L"WAVE");
         HGLOBAL handle=resource ? LoadResource(module,resource) : NULL;
@@ -119,3 +131,17 @@ static BOOL MULTIMEDIA_PlaySound(LPCWSTR name,HMODULE module,DWORD flags,BOOL un
 #define WARN(...) ((void)0)
 #include "wine-mm-limits.inc"
 #include "wine-functions.inc"
+
+unsigned DisplayAudio(unsigned,void *);
+NTSYSAPI NTSTATUS WINAPI NtWaitForSingleObject(HANDLE,BOOLEAN,LARGE_INTEGER *);
+DWORD GuestAudioWait(HANDLE handle,DWORD milliseconds)
+{
+    LARGE_INTEGER end;
+    GetSystemTimeAsFileTime((FILETIME *)&end);
+    end.QuadPart+=(LONGLONG)milliseconds*10000;
+    return NtWaitForSingleObject(handle,FALSE,&end);
+}
+#include "../wow64/wave.h"
+#include "../wow64/mm-timer.h"
+#include "../wow64/wave-output.h"
+#include "midi-output.h"
