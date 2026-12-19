@@ -30,7 +30,7 @@ test("late pictures cannot fill a missed interval",()=>{
 test("one retry is possible only on a stationary, unplayed and focused poster",()=>{
   const initial={title:"Test",player:pattern,play:{x:342,y:338}};
   const hovered={...initial,play:{...initial.play,hovered:true},focused:true,popups:[],
-    pcm:{frames:0},progress:0,player:pattern.map((v,i)=>i<18 ? 0 : v)};
+    pcm:{frames:0,nonzero:0},progress:0,player:pattern.map((v,i)=>i<18 ? 0 : v)};
   const retry=retryUnplayedVideo(initial,1000);
   assert.equal(retry(hovered,40000),false);
   assert.equal(retry(hovered,60999),false);
@@ -44,7 +44,14 @@ test("one retry is possible only on a stationary, unplayed and focused poster",(
     assert.equal(fresh(hovered,60200),false);
     assert.equal(fresh(hovered,70200),true);
   }
-  for (const change of [{pcm:{frames:1}},{title:"Other"}]) {
+  const silent=retryUnplayedVideo(initial,0);
+  for (let i=1;i<=62;i++)
+    assert.equal(silent({...hovered,pcm:{nonzero:0,frames:i*960}},i*1000),false);
+  const primed={...hovered,pcm:{nonzero:0,frames:59520}};
+  assert.equal(silent(primed,71999),false);
+  assert.equal(silent(primed,72000),true);
+  assert.equal(silent(primed,120000),false);
+  for (const change of [{pcm:{frames:1,nonzero:1}},{title:"Other"}]) {
     const fresh=retryUnplayedVideo(initial,0);
     assert.equal(fresh({...hovered,...change},1),false);
     assert.equal(fresh(hovered,60000),false);

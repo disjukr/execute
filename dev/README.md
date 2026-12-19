@@ -336,10 +336,11 @@ and icons hosts under duckduckgo.com.
 
 Both YouTube checks click the guest player and look for changes in the
 picture along with non-silent samples sent to the host's muted Web Audio
-mixer at 48 kHz. If no audio frames have arrived after a minute and the
-same play button remains highlighted on an unchanged poster, the test
-clicks it once more. It saves `01-retry.png` and records `playRetryMs` on
-the first checkpoint when this happens.
+mixer at 48 kHz. If no sound has arrived after a minute, the test checks
+for a stationary poster, a highlighted play button and a silent sample
+count that has stopped changing for at least ten seconds. In this case
+it clicks once more, saves `01-retry.png` and records `playRetryMs`
+and `silentFrames` on the first checkpoint.
 
 `--youtube` plays *Me at the zoo* and requires at least
 18 seconds of non-silent output plus a red seek bar filled to its final

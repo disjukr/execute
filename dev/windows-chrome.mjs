@@ -782,6 +782,7 @@ async function drive(cdp,entry) {
           if (!retry(s,Date.now())) return;
           await capture("01-retry");
           checkpoints.at(-1).playRetryMs=Date.now()-start;
+          checkpoints.at(-1).silentFrames=s.pcm.frames;
           console.log("  Unchanged play button without audio, clicking once more");
           await click(x,y);
         }

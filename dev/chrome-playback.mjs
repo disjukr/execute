@@ -48,22 +48,24 @@ export function playbackTrack(pixels,width,height) {
 }
 
 // A busy page can paint the play overlay and react to hover before it
-// handles a click. Never click again once media or a different page has
-// appeared. Wait for the hovered poster itself to remain stationary.
+// handles a click. Audio initialization can send a short silent buffer.
+// Require the silent counter and hovered poster to stop changing together.
 export function retryUnplayedVideo({title,play,player},start) {
-  let previous,stillSince,done=false;
+  let previous,frames,stillSince,done=false;
   return (state,now)=>{
     if (done) return false;
-    if (state.pcm?.frames || state.title!==title) done=true;
+    if (state.pcm?.nonzero>0 || state.title!==title) done=true;
     if (done || !state.focused || state.popups?.length || state.picker ||
-        state.pcm?.frames!==0 || state.progress!==0 || !state.play?.hovered ||
+        state.pcm?.nonzero!==0 || !Number.isSafeInteger(state.pcm.frames) ||
+        state.progress!==0 || !state.play?.hovered ||
         state.play.x!==play.x || state.play.y!==play.y || state.player?.length!==player.length ||
         state.player.filter((value,i)=>Math.abs(value-player[i])>25).length>player.length/12) {
       previous=undefined;
       return false;
     }
-    if (!previous || state.player.some((value,i)=>value!==previous[i])) {
+    if (!previous || state.pcm.frames!==frames || state.player.some((value,i)=>value!==previous[i])) {
       previous=state.player;
+      frames=state.pcm.frames;
       stillSince=now;
     }
     if (now-start<60000 || now-stillSince<10000) return false;
