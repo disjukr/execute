@@ -1228,6 +1228,14 @@ static BOOL set_ntstatus(NTSTATUS status)
 
 #include "kernelbase-thread-information.h"
 
+EXECUTION_STATE WINAPI SetThreadExecutionState(EXECUTION_STATE flags)
+{
+    unsigned previous;
+    if (!flags) return set_ntstatus(STATUS_INVALID_PARAMETER);
+    if (!set_ntstatus(GuiRequest(NULL,GUI_EXECUTION_STATE,flags,&previous))) return 0;
+    return previous;
+}
+
 static BOOL process_power_information(HANDLE process,PROCESS_INFORMATION_CLASS type,void *buffer,DWORD size,BOOL set)
 {
     if (type!=ProcessPowerThrottling) return set_ntstatus(STATUS_NOT_SUPPORTED);

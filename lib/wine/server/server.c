@@ -1564,6 +1564,28 @@ EXPORT("call") unsigned call(unsigned tid, unsigned op, unsigned handle, unsigne
         release_object(target);
         break;
     }
+    case RPC_EXECUTION_STATE: {
+        /* A zero argument queries the virtual desktop. A terminated thread
+         * can outlive its requests while another process owns its handle. */
+        if (!timeout) {
+            struct thread *thread;
+            result[0]=ES_USER_PRESENT;
+            if (active_power_objects[PowerRequestDisplayRequired]) result[0]|=ES_DISPLAY_REQUIRED;
+            if (active_power_objects[PowerRequestSystemRequired]) result[0]|=ES_SYSTEM_REQUIRED;
+            LIST_FOR_EACH_ENTRY(thread,&thread_list,struct thread,entry)
+                if (thread->state!=TERMINATED)
+                    result[0]|=thread->guest_execution_state & (ES_SYSTEM_REQUIRED|ES_DISPLAY_REQUIRED);
+            break;
+        }
+        const unsigned away_mode=0x40; /* ES_AWAYMODE_REQUIRED */
+        if ((timeout&~(ES_SYSTEM_REQUIRED|ES_DISPLAY_REQUIRED|ES_CONTINUOUS|away_mode)) ||
+            ((timeout&away_mode) && !(timeout&ES_CONTINUOUS))) return STATUS_INVALID_PARAMETER;
+        result[0]=current->guest_execution_state|ES_CONTINUOUS;
+        /* One-time activity only resets an idle timer. This virtual desktop
+         * never sleeps and does not control the host's display or timers. */
+        if (timeout&ES_CONTINUOUS) current->guest_execution_state=timeout&~ES_CONTINUOUS;
+        break;
+    }
     case RPC_PROCESS_POWER: {
         struct process *target=get_process_from_handle(handle,timeout ? PROCESS_SET_INFORMATION :
                                                                        PROCESS_QUERY_LIMITED_INFORMATION);

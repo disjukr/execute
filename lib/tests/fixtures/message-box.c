@@ -8,6 +8,7 @@
 #include "thread-dynamic-policy-probe.h"
 #include "threadpool-cleanup-probe.h"
 #include "thread-times-probe.h"
+#include "execution-state-probe.h"
 #include "thread-description-probe.h"
 #include "thread-suspend-probe.h"
 #include "ansi-system-path-probe.h"
@@ -393,6 +394,7 @@ void start(void)
     check_thread_dynamic_code_policy();
     check_threadpool_cleanup();
     check_thread_times();
+    check_execution_state();
     check_thread_description();
     check_ansi_system_paths();
     check_process_priority();

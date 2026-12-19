@@ -3,9 +3,12 @@
  * transitions. Track the lifetime of subscriptions per guest process. */
 #include <windows.h>
 #include <powersetting.h>
+#include "../../process/process-services.h"
 #include "power-notifications.h"
 #define FIXME(...) ((void)0)
 #include "wine-functions.inc"
+
+unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 
 /* Wine ntdll/unix/system.c NtPowerInformation for the fixed guest
  * desktop. The embedding supplies neither battery nor host CPU telemetry.
@@ -28,8 +31,7 @@ LONG WINAPI CallNtPowerInformation(POWER_INFORMATION_LEVEL level,void *input,ULO
         return 0;
     case SystemExecutionState:
         if (out_size<sizeof(ULONG)) return too_small;
-        *(ULONG *)output=ES_USER_PRESENT;
-        return 0;
+        return GuiRequest(NULL,GUI_EXECUTION_STATE,0,output);
     case ProcessorInformation: {
         struct cpu_power { DWORD number,max_mhz,current_mhz,limit,max_idle,idle; } *cpu=output;
         SYSTEM_INFO info;

@@ -112,6 +112,8 @@ static void check_topology(void)
     DWORD64 (WINAPI *features)(DWORD64)=(void *)GetProcAddress(native,"RtlGetEnabledExtendedFeatures");
     ULONG (WINAPI *service_session)(void)=(void *)GetProcAddress(native,"RtlGetCurrentServiceSessionId");
     if (!service_session || service_session()) ExitProcess(59);
+    if (SetThreadExecutionState(ES_CONTINUOUS|ES_DISPLAY_REQUIRED)!=ES_CONTINUOUS ||
+        SetThreadExecutionState(ES_CONTINUOUS)!=(ES_CONTINUOUS|ES_DISPLAY_REQUIRED)) ExitProcess(682);
     ULONG64 thread_cycles=0,process_cycles=0;
     if (!QueryThreadCycleTime(GetCurrentThread(),&thread_cycles) || !thread_cycles ||
         !QueryProcessCycleTime(GetCurrentProcess(),&process_cycles) ||

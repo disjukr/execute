@@ -1,9 +1,13 @@
 /* A power request lives in the normal Wine handle table. There is no
  * physical power policy or host resource attached to this object. */
+/* Count objects with pending requests, independently of how many handles
+ * to a given object have been duplicated or how many times it was set. */
+static unsigned active_power_objects[4];
+
 struct guest_power_request {
     struct object object;
     DWORD flags,resource,substitutions;
-    unsigned counts[4];
+    unsigned counts[ARRAY_SIZE(active_power_objects)];
     WCHAR *reason;
 };
 
@@ -16,6 +20,8 @@ static struct type_descr power_request_type={
 static void destroy_power_request(struct object *object)
 {
     struct guest_power_request *request=(struct guest_power_request *)object;
+    for (unsigned type=0;type<ARRAY_SIZE(active_power_objects);++type)
+        if (request->counts[type]) --active_power_objects[type];
     free(request->reason);
 }
 
@@ -52,7 +58,7 @@ EXPORT("changePowerRequest") unsigned change_power_request(unsigned tid,unsigned
 {
     current=get_ptid_entry(tid);
     if (!current) return STATUS_INVALID_CID;
-    if (type>=ARRAY_SIZE(((struct guest_power_request *)0)->counts) || (action!=1 && action!=2))
+    if (type>=ARRAY_SIZE(active_power_objects) || (action!=1 && action!=2))
         return STATUS_INVALID_PARAMETER;
     clear_error();
     struct guest_power_request *request=(void *)get_handle_obj(current->process,handle,1,&power_request_ops);
@@ -61,9 +67,9 @@ EXPORT("changePowerRequest") unsigned change_power_request(unsigned tid,unsigned
     unsigned status=STATUS_SUCCESS;
     if (action==1) {
         if (*count==UINT_MAX) status=STATUS_INTEGER_OVERFLOW;
-        else ++*count;
+        else if (!(*count)++) ++active_power_objects[type];
     } else if (!*count) status=STATUS_INVALID_PARAMETER;
-    else --*count;
+    else if (!--*count) --active_power_objects[type];
     release_object(request);
     return status;
 }

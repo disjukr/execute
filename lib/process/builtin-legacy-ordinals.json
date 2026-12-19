@@ -943,7 +943,8 @@
     ["DeleteFiber","kernelbase.DeleteFiber"],
     ["SwitchToFiber","kernelbase.SwitchToFiber"],
     ["QueryProcessCycleTime","kernelbase.QueryProcessCycleTime"],
-    ["QueryFullProcessImageNameA","kernelbase.QueryFullProcessImageNameA"]
+    ["QueryFullProcessImageNameA","kernelbase.QueryFullProcessImageNameA"],
+    ["SetThreadExecutionState","kernelbase.SetThreadExecutionState"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
