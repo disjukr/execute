@@ -19,3 +19,30 @@ export function playbackMotion(frame,previous,nonzero,before,from,until) {
   if (Math.min(moved,detail)<=frame.length/6) return;
   return {moved,samples:frame.length,audioSeconds:nonzero/rate};
 }
+
+// Called on the host with the guest window pixels. The 19-second clip
+// has two player widths in the test window. At 0:18 the wide bar can
+// already contain more red pixels than a fully played narrow bar.
+export function playbackTrack(pixels,width,height) {
+  let progress=0,previous;
+  for (let y=451;y<Math.min(height,598);y++) {
+    let red=0,left=-1,right=-1;
+    for (let x=25;x<Math.min(width,670);x++) {
+      const i=4*(y*width+x);
+      // The red track fades to pink. Short gaps separate the chapters.
+      if (pixels[i]>222 && pixels[i+1]<70 && pixels[i+2]<164) {
+        if (!red) left=x;
+        red++;
+        right=x;
+      }
+    }
+    progress=Math.max(progress,red);
+    // Require both central rows to extend to the final pixel of the
+    // thumb. A partly filled bar or isolated red pixels cannot qualify.
+    const matches=(left===28 && right===660 || left===36 && right===601) &&
+      right-left+1-red<=12;
+    if (matches && previous===left) return {progress,trackEnd:{left,right,y}};
+    previous=matches ? left : undefined;
+  }
+  return {progress};
+}

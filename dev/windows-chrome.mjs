@@ -10,7 +10,7 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
-import {playbackMotion} from "./chrome-playback.mjs";
+import {playbackMotion,playbackTrack} from "./chrome-playback.mjs";
 
 const {values} = parseArgs({options:{
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
@@ -327,7 +327,7 @@ function monitorMidi() {
 
 // Runs on the host page. Locate the test button from the guest framebuffer,
 // never from a host DOM mirror of the page that Windows Chrome rendered.
-function sample(video,shader) {
+function sample(video,shader,readTrack) {
   if (!window.chromeProbe) return;
   const candidates = [...document.querySelectorAll("main canvas")].filter(c =>
     c.getBoundingClientRect().width >= 600 && c.getBoundingClientRect().height >= 380);
@@ -492,17 +492,7 @@ function sample(video,shader) {
           green(-18,0)<150 && green(18,0)<150 && green(5,-12)<150 && green(5,12)<150)
         state.play={x:rect.x+x,y:rect.y+y};
     }
-    let progress=0;
-    for (let y=451;y<598;y++) {
-      let red=0;
-      for (let x=25;x<670;x++) {
-        const i=4*(y*width+x);
-        // The last part of the bar fades from red to pink.
-        if (pixels[i]>222 && pixels[i+1]<70 && pixels[i+2]<164) red++;
-      }
-      progress=Math.max(progress,red);
-    }
-    state.progress=progress;
+    Object.assign(state,readTrack(pixels,width,height));
   }
   // Opening DevTools paints a prompt before a page execution context
   // exists. Locate the selected panel's blue underline, then check for
@@ -549,8 +539,10 @@ async function drive(cdp,entry) {
     const {data} = await call("Page.captureScreenshot",{format:"png"});
     writeFileSync(join(out,name+".png"),Buffer.from(data,"base64"));
   }
+  const sampleExpression="("+sample.toString()+")("+!!video+","+!!values.shader+","+
+    (video ? playbackTrack.toString() : "null")+")";
   async function readState() {
-    const snapshot = await call("Runtime.evaluate",{expression:"("+sample.toString()+")("+!!video+","+!!values.shader+")",returnByValue:true});
+    const snapshot = await call("Runtime.evaluate",{expression:sampleExpression,returnByValue:true});
     if (snapshot.exceptionDetails) throw Error(snapshot.exceptionDetails.exception?.description);
     state = snapshot.result.value;
     if (state?.failure || state?.errors.length)
@@ -802,9 +794,9 @@ async function drive(cdp,entry) {
           await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:state.rect.x+392+seconds,y:state.rect.y+353});
         }
         if (values.youtube) {
-          // The full-width player has a 627 px track with small chapter gaps.
-          await until("02-ended",s=>watching(s) && s.pcm.nonzero>=18*48000 && s.progress>=608);
+          await until("02-ended",s=>watching(s) && s.pcm.nonzero>=18*48000 && s.trackEnd);
           checkpoints.at(-1).progress=state.progress;
+          checkpoints.at(-1).trackEnd=state.trackEnd;
         }
       }
       if (offlineApp) {
