@@ -14,26 +14,27 @@ static BOOL console_error(DWORD status)
 
 /* Guard the process parameter update with the same PEB lock used by
  * the Wine standard handle and current directory APIs. */
-static BOOL change_console(BOOL allocate)
+static BOOL change_console(unsigned operation,DWORD target)
 {
     BYTE *peb=RtlGetCurrentPeb();
     BYTE *params=*(BYTE **)(peb+GUEST_PEB_PROCESS_PARAMETERS);
     RTL_CRITICAL_SECTION *lock=*(RTL_CRITICAL_SECTION **)(peb+GUEST_PEB_FAST_LOCK);
     HANDLE handles[4]={0};
     if (!params || !lock || RtlEnterCriticalSection(lock)) return console_error(ERROR_INVALID_HANDLE);
-    DWORD error=GuiRequest(NULL,GUI_CONSOLE_ATTACH,allocate,(unsigned *)handles);
+    DWORD error=GuiRequest((HWND)(ULONG_PTR)target,GUI_CONSOLE_ATTACH,operation,(unsigned *)handles);
     if (!error) {
         *(HANDLE *)(params+0x10)=handles[0]; /* ConsoleHandle */
         HANDLE *std=(HANDLE *)(params+0x20);
         for (int i=0;i<3;i++)
-            if (allocate || is_console_output(std[i])) std[i]=handles[i+1];
+            if (operation || is_console_output(std[i])) std[i]=handles[i+1];
     }
     RtlLeaveCriticalSection(lock);
     return !error || console_error(error);
 }
 
-BOOL WINAPI AllocConsole(void) { return change_console(TRUE); }
-BOOL WINAPI FreeConsole(void) { return change_console(FALSE); }
+BOOL WINAPI AllocConsole(void) { return change_console(1,0); }
+BOOL WINAPI FreeConsole(void) { return change_console(0,0); }
+BOOL WINAPI AttachConsole(DWORD pid) { return change_console(2,pid); }
 
 /* The browser copies only the declared buffers between guest address
  * spaces. The same transport carries a server IOCTL or a client API. */

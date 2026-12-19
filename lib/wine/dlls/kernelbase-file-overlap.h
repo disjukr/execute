@@ -4,7 +4,8 @@ unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 static NTSTATUS guest_bind_completion(HANDLE file,IO_STATUS_BLOCK *io,FILE_COMPLETION_INFORMATION *info,
                                       ULONG size,FILE_INFORMATION_CLASS kind)
 {
-    if ((HandleToULong(file)&0xf0000003u)!=0x50000003u)
+    DWORD device=HandleToULong(file)&0xf0000003u;
+    if (device!=0x50000003u && device!=0x40000001u)
         return GetFileType(file)==FILE_TYPE_UNKNOWN ? STATUS_INVALID_HANDLE : STATUS_INVALID_PARAMETER;
     struct { DWORD handle,port; ULONG_PTR key; } args={
         HandleToULong(file),HandleToULong(info->CompletionPort),info->CompletionKey};
@@ -17,7 +18,8 @@ static NTSTATUS guest_completion_modes(HANDLE file,IO_STATUS_BLOCK *io,
     FILE_IO_COMPLETION_NOTIFICATION_INFORMATION *info,ULONG size,FILE_INFORMATION_CLASS kind)
 {
     if (info->Flags&~3u) return STATUS_INVALID_PARAMETER;
-    if ((HandleToULong(file)&0xf0000003u)!=0x50000003u)
+    DWORD device=HandleToULong(file)&0xf0000003u;
+    if (device!=0x50000003u && device!=0x40000001u)
         return GetFileType(file)==FILE_TYPE_UNKNOWN ? STATUS_INVALID_HANDLE : STATUS_INVALID_PARAMETER;
     unsigned args[]={HandleToULong(file),info->Flags};
     DWORD error=GuiRequest(NULL,GUI_PIPE,12,args);
@@ -39,6 +41,31 @@ static NTSTATUS guest_remove_completion(HANDLE port,ULONG_PTR *key,ULONG_PTR *va
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS guest_notify_directory(HANDLE file,HANDLE event,LPOVERLAPPED_COMPLETION_ROUTINE routine,
+    void *context,IO_STATUS_BLOCK *ios,void *buffer,DWORD length,DWORD filter,BOOL recursive)
+{
+    if (routine) return STATUS_NOT_SUPPORTED;
+    if ((HandleToULong(file)&0xf0000003u)!=0x40000001u) return STATUS_INVALID_HANDLE;
+    if (!buffer || !length || !filter || (filter&~0x17fu)) return STATUS_INVALID_PARAMETER;
+    if ((ULONG_PTR)buffer&3) return STATUS_DATATYPE_MISALIGNMENT;
+    struct {
+        DWORD filter,recursive,length,pad;
+        void *data;
+        IO_STATUS_BLOCK *io;
+        HANDLE event;
+    } request={filter,!!recursive,length,0,buffer,ios,event};
+    DWORD error=GuiRequest((HWND)file,GUI_FIND_DIRECTORY_CHANGES,2,(unsigned *)&request);
+    switch (error) {
+    case 0: return STATUS_PENDING;
+    case ERROR_INVALID_HANDLE: return STATUS_INVALID_HANDLE;
+    case ERROR_ACCESS_DENIED: return STATUS_ACCESS_DENIED;
+    case ERROR_NOT_SUPPORTED: return STATUS_NOT_SUPPORTED;
+    case ERROR_OPERATION_ABORTED: return STATUS_CANCELLED;
+    case ERROR_DIRECTORY: return STATUS_NOT_A_DIRECTORY;
+    default: return STATUS_INVALID_PARAMETER;
+    }
+}
+
 static NTSTATUS guest_cancel_file_io(HANDLE file,IO_STATUS_BLOCK *requested,IO_STATUS_BLOCK *result)
 {
     if ((HandleToULong(file)&0xf0000003u)==0x50000003u) {
@@ -47,8 +74,9 @@ static NTSTATUS guest_cancel_file_io(HANDLE file,IO_STATUS_BLOCK *requested,IO_S
         return !error ? STATUS_SUCCESS : error==1168 ? STATUS_NOT_FOUND : STATUS_INVALID_HANDLE;
     }
     if (GetFileType(file)==FILE_TYPE_UNKNOWN) return STATUS_INVALID_HANDLE;
-    /* Guest files complete synchronously. No pending write can race this
-       check, and an unrelated completion packet does not belong to a file. */
+    if ((HandleToULong(file)&0xf0000003u)==0x40000001u &&
+        !GuiRequest((HWND)file,GUI_FIND_DIRECTORY_CHANGES,3,(unsigned *)&requested)) return STATUS_SUCCESS;
+    /* Ordinary disk reads and writes complete synchronously. */
     return STATUS_NOT_FOUND;
 }
 
@@ -58,6 +86,8 @@ static NTSTATUS guest_cancel_thread_io(HANDLE file,IO_STATUS_BLOCK *result)
         unsigned handle=HandleToULong(file);
         if (GuiRequest(NULL,GUI_PIPE,10,&handle)) return STATUS_INVALID_HANDLE;
     } else if (GetFileType(file)==FILE_TYPE_UNKNOWN) return STATUS_INVALID_HANDLE;
+    else if ((HandleToULong(file)&0xf0000003u)==0x40000001u)
+        GuiRequest((HWND)file,GUI_FIND_DIRECTORY_CHANGES,4,NULL);
     result->Status=STATUS_SUCCESS;
     result->Information=0;
     return STATUS_SUCCESS;

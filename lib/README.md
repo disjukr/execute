@@ -83,6 +83,31 @@ file position that the host can reclaim.
 A range read returns a fresh transferable `ArrayBuffer` of at most `count` bytes, shortened at EOF.
 Both return `undefined` for a missing file and reject access failures. The adapter must apply the same path and access rules as `readFile`.
 
+AMD64 writable file mappings use the adapter's `readFile` and `writeFile`.
+They can extend a file with zeroes. Views of the same section share memory
+within a process. `FlushViewOfFile` writes back the changed range and
+unmapping a view also requests writeback. These operations leave the file
+cursor alone. A writable mapping retains its file share reservation after
+the source handle closes. Separate file mappings do not provide live cache
+coherence or cross-process writeback. Call `FlushViewOfFile` to check the
+adapter's result before unmapping.
+
+The optional `filePicker` prop supplies an AMD64 Open/Save dialog for the
+guest filesystem. It receives a `GuestFilePickerRequest` and an `AbortSignal`.
+Show the user only the allowed virtual files. Treat initial directories,
+file names and filter labels as untrusted application input. Return
+`{kind:"cancel"}` if the user cancels or the owner goes away. After a choice
+return `{kind:"selected", path}` with an absolute guest path and, if changed,
+the one-based `filterIndex`. Set `writable` only after checking the destination
+and `overwriteConfirmed` only after the user explicitly approves replacement.
+The application writes the selected file. The provider defaults to absent.
+
+For guest `CryptProtectData` and `CryptUnprotectData`, pass a non-extractable
+AES-GCM-256 `CryptoKey` with encrypt and decrypt usage as `dataProtectionKey`.
+Reuse the same key only for launches sharing a virtual profile. The blob
+format belongs to Execute and is incompatible with Windows DPAPI. Discarding
+the key makes previously protected data unreadable.
+
 For packaged Windows apps, pass the host's registered package name and ordered
 search paths to `readRegisteredPackage(fs, exe, fullName, paths, { registry, signal })`
 and set the return value as the shortcut's `packageData`. Only use this for an
@@ -100,6 +125,21 @@ framework helper can fall back to the current account’s registered runtimes.
 An ordinary file launch does not trigger package discovery.
 
 Paths are absolute Windows drive paths. Implement case-insensitive lookup. The EXE starts in its containing directory unless `cwd` is supplied, and can use synchronous `CreateFileA/W`, `ReadFile`, `WriteFile`, and `CloseHandle`. Reuse the same `memoryFileSystem()` instance to retain changes between launches. To retain changes after a page reload, provide a persistent adapter. Windows file sharing checks apply to launches sharing the same adapter in this page.
+
+AMD64 applications can associate an overlapped disk handle with an I/O
+completion port. Disk transfers finish inline and publish their byte count
+before posting to the port. Duplicated handles share the association and
+the completion flags. A low bit set on the event suppresses that request's
+completion packet.
+
+Use `memoryFileSystem(initial, {trackTimes:true, watchChanges:true})` for
+guest drives that need write timestamps and directory notifications.
+Both options default to false. An application can open an existing
+directory with `FILE_FLAG_BACKUP_SEMANTICS` and `FILE_LIST_DIRECTORY`
+and call `ReadDirectoryChangesW`. The broker uses the adapter's
+`watchDirectory` subscription, including between reads. See
+[directory notification tests](tests/directory-watch.md) for the
+supported events and completion modes.
 
 AMD64 guests can create directories through the optional `createDirectory(path)` provider.
 The in-memory filesystem implements this operation and exposes empty directories through
