@@ -430,6 +430,15 @@ BOOL WINAPI SetConsoleTitleW(LPCWSTR title)
     return console_request(NULL,0x02000015,&unicode,1,title,wide_length(title)*2,NULL,0,NULL);
 }
 
+BOOL WINAPI GetConsoleDisplayMode(DWORD *flags)
+{
+    DWORD mode=0;
+    if (!flags) return console_error(ERROR_INVALID_ACCESS);
+    if (!console_call(NULL,0x03000011,&mode,sizeof(mode))) return FALSE;
+    *flags=mode;
+    return TRUE;
+}
+
 HWND WINAPI GetConsoleWindow(void)
 {
     HWND hwnd=NULL;

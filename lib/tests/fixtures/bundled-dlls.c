@@ -602,6 +602,7 @@ static void check_console_lifetime(HMODULE kernel)
     BOOL (WINAPI *alloc)(void)=(void *)required(kernel,"AllocConsole");
     BOOL (WINAPI *release)(void)=(void *)required(kernel,"FreeConsole");
     BOOL (WINAPI *get)(HANDLE,DWORD *)=(void *)required(kernel,"GetConsoleMode");
+    BOOL (WINAPI *display)(DWORD *)=(void *)required(kernel,"GetConsoleDisplayMode");
     BOOL (WINAPI *set)(HANDLE,DWORD)=(void *)required(kernel,"SetConsoleMode");
     BOOL (WINAPI *set_title)(const WCHAR *)=(void *)required(kernel,"SetConsoleTitleW");
     DWORD (WINAPI *get_title)(WCHAR *,DWORD)=(void *)required(kernel,"GetConsoleTitleW");
@@ -641,7 +642,11 @@ static void check_console_lifetime(HMODULE kernel)
     if (write_rect(out,&cell,size,(COORD){-1,0},&area) || GetLastError()!=ERROR_INVALID_PARAMETER ||
         read_rect(out,&cell,size,origin,&area) || GetLastError()!=ERROR_NOT_SUPPORTED || area.Right || area.Bottom ||
         write_rect(out,&cell,size,origin,&area) || GetLastError()!=ERROR_NOT_SUPPORTED) ExitProcess(2170);
+    mode=~0u;
+    if (display(NULL) || GetLastError()!=ERROR_INVALID_ACCESS || !display(&mode) || mode) ExitProcess(42194);
     if (!release() || get(out,&mode) || !release()) ExitProcess(2167);
+    mode=~0u;
+    if (display(&mode) || GetLastError()!=ERROR_INVALID_HANDLE || mode!=~0u) ExitProcess(42195);
     for (int i=0;i<3;i++) SetStdHandle(STD_INPUT_HANDLE-i,save[i]);
 }
 

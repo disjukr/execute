@@ -944,6 +944,7 @@ S(SetErrorMode) { return SetErrorMode(a[0]); }
 S(AllocConsole) { return AllocConsole(); }
 S(FreeConsole) { return FreeConsole(); }
 S(WriteConsoleW) { return WriteConsoleW(H(0),P(1),a[2],P(3),P(4)); }
+S(GetConsoleDisplayMode) { return GetConsoleDisplayMode(P(0)); }
 S(GetConsoleMode) { return GetConsoleMode(H(0),P(1)); }
 S(SetConsoleMode) { return SetConsoleMode(H(0),a[1]); }
 S(GetConsoleTitleW) { return GetConsoleTitleW(P(0),a[1]); }

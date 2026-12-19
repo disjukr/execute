@@ -86,12 +86,15 @@ void start(void)
     WCHAR title[8];
     if (!output || !SetConsoleMode(output,ENABLE_PROCESSED_OUTPUT) ||
         !GetConsoleMode(output,&mode) || mode!=ENABLE_PROCESSED_OUTPUT ||
+        !GetConsoleDisplayMode(&mode) || mode ||
         !SetConsoleTitleW(L"guest") || GetConsoleTitleW(title,8)!=5 ||
         title[0]!='g' || title[4]!='t' || title[5]) ExitProcess(17);
     DWORD written=0;
     if (!WriteConsoleA(output,"abc",3,&written,NULL) || written!=3 ||
         !WriteConsoleW(output,L"\x03b1\n",2,&written,NULL) || written!=2) ExitProcess(19);
     if (!FreeConsole() || GetConsoleMode(output,&mode) || !FreeConsole()) ExitProcess(18);
+    mode=~0u;
+    if (GetConsoleDisplayMode(&mode) || GetLastError()!=ERROR_INVALID_HANDLE || mode!=~0u) ExitProcess(22);
     if (WriteConsoleA(NULL,"x",1,&written,NULL) || written || GetLastError()!=ERROR_INVALID_HANDLE)
         ExitProcess(20);
     TerminateProcess(GetCurrentProcess(),42);
