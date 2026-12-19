@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {playbackMotion,playbackTrack} from "./chrome-playback.mjs";
+import {playbackMotion,playbackTrack,retryUnplayedVideo} from "./chrome-playback.mjs";
 
 const black=new Array(700).fill(0);
 const pattern=black.map((_,i)=>i%2 ? 170 : 40);
@@ -25,6 +25,31 @@ test("late pictures cannot fill a missed interval",()=>{
   assert.throws(()=>playbackMotion(shifted,pattern,12*rate,4*rate,7,12),/between 7 and 12/);
   assert.throws(()=>playbackMotion(black,shifted,18*rate,7*rate,12,18),/between 12 and 18/);
   assert.equal(playbackMotion(shifted,pattern,90*rate,70*rate,90,Infinity).audioSeconds,90);
+});
+
+test("one retry is possible only on a stationary, unplayed and focused poster",()=>{
+  const initial={title:"Test",player:pattern,play:{x:342,y:338}};
+  const hovered={...initial,play:{...initial.play,hovered:true},focused:true,popups:[],
+    pcm:{frames:0},progress:0,player:pattern.map((v,i)=>i<18 ? 0 : v)};
+  const retry=retryUnplayedVideo(initial,1000);
+  assert.equal(retry(hovered,40000),false);
+  assert.equal(retry(hovered,60999),false);
+  assert.equal(retry(hovered,61000),true);
+  assert.equal(retry(hovered,121000),false);
+  for (const change of [{play:initial.play},{play:{...hovered.play,x:343}},{focused:false},
+      {popups:[{}]},{picker:{}},{progress:7},{player:shifted},{player:null}]) {
+    const fresh=retryUnplayedVideo(initial,0);
+    assert.equal(fresh(hovered,30000),false);
+    assert.equal(fresh({...hovered,...change},60100),false);
+    assert.equal(fresh(hovered,60200),false);
+    assert.equal(fresh(hovered,70200),true);
+  }
+  for (const change of [{pcm:{frames:1}},{title:"Other"}]) {
+    const fresh=retryUnplayedVideo(initial,0);
+    assert.equal(fresh({...hovered,...change},1),false);
+    assert.equal(fresh(hovered,60000),false);
+    assert.equal(fresh(hovered,120000),false);
+  }
 });
 
 test("the final position depends on the rendered player width and chapter gaps",()=>{

@@ -10,7 +10,7 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
-import {playbackMotion,playbackTrack} from "./chrome-playback.mjs";
+import {playbackMotion,playbackTrack,retryUnplayedVideo} from "./chrome-playback.mjs";
 
 const {values} = parseArgs({options:{
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
@@ -489,8 +489,10 @@ function sample(video,shader,readTrack) {
     for (const [x,y] of [[344,347],[342,338],[316,386],[342,399]]) {
       const green=(dx,dy)=>pixels[4*((y+dy)*width+x+dx)+1];
       if (green(0,0)>235 && green(-5,-5)>230 && green(-5,5)>230 &&
-          green(-18,0)<150 && green(18,0)<150 && green(5,-12)<150 && green(5,12)<150)
-        state.play={x:rect.x+x,y:rect.y+y};
+          green(-18,0)<150 && green(18,0)<150 && green(5,-12)<150 && green(5,12)<150) {
+        const hovered=[-18,18].every(dx=>pixels[4*(y*width+x+dx)]>220 && green(dx,0)<55);
+        state.play={x:rect.x+x,y:rect.y+y,hovered};
+      }
     }
     Object.assign(state,readTrack(pixels,width,height));
   }
@@ -581,7 +583,7 @@ async function drive(cdp,entry) {
     await until("01-selected-"+kind,s => s.picker?.selected==="Execute ready."+kind && s.picker.choose);
     await click(state.picker.choose.x,state.picker.choose.y);
   }
-  async function until(name,accept,exiting=false) {
+  async function until(name,accept,exiting=false,pending) {
     let seen;
     while ((Date.now()-start)/1000 < timeout) {
       await sleep(name==="01-idle" ? 1000 : 300);
@@ -596,7 +598,10 @@ async function drive(cdp,entry) {
       if (offlineApp && state.title?.startsWith("Memo failed")) throw Error(state.title);
       if (values.upload && state.title?.startsWith("File check failed")) throw Error(state.title);
       if (values.stream && state.title?.startsWith("Stream failed")) throw Error(state.title);
-      if (!accept(state)) continue;
+      if (!accept(state)) {
+        if (pending) await pending(state);
+        continue;
+      }
       const moving=(video && name.startsWith("02-")) || values.shader || name.startsWith("01-stream-");
       if (!moving) await sleep(500);
       if ((custom && !exiting && name!=="00-start" && !moving) || name==="08-version" || name==="07-tab" ||
@@ -772,6 +777,14 @@ async function drive(cdp,entry) {
         if (monitor.exceptionDetails) throw Error("Could not observe the muted audio stream");
         const {x,y}=state.play;
         await click(x,y);
+        const retry=retryUnplayedVideo(state,Date.now());
+        async function checkPoster(s) {
+          if (!retry(s,Date.now())) return;
+          await capture("01-retry");
+          checkpoints.at(-1).playRetryMs=Date.now()-start;
+          console.log("  Unchanged play button without audio, clicking once more");
+          await click(x,y);
+        }
         const watching=s=>s.title?.startsWith(values["expect-title"]) && s.title.includes("YouTube") &&
           s.pcm?.rate===48000 && transport.stats.some(t=>t.hostname.endsWith(".googlevideo.com") && t.received>65536);
         // A poster, controls, a moving spinner or an unrelated sound must
@@ -787,7 +800,7 @@ async function drive(cdp,entry) {
             if (!watching(s)) return false;
             motion=playbackMotion(s.player,previous,s.pcm.nonzero,before,seconds,next);
             return !!motion;
-          });
+          },false,index===0 ? checkPoster : undefined);
           checkpoints.at(-1).motion=motion;
           checkpoints.at(-1).progress=state.progress;
           console.log("  Guest audio "+motion.audioSeconds.toFixed(2)+" s, "+motion.moved+"/"+motion.samples+" samples changed");

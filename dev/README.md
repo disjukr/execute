@@ -336,7 +336,12 @@ and icons hosts under duckduckgo.com.
 
 Both YouTube checks click the guest player and look for changes in the
 picture along with non-silent samples sent to the host's muted Web Audio
-mixer at 48 kHz. `--youtube` plays *Me at the zoo* and requires at least
+mixer at 48 kHz. If no audio frames have arrived after a minute and the
+same play button remains highlighted on an unchanged poster, the test
+clicks it once more. It saves `01-retry.png` and records `playRetryMs` on
+the first checkpoint when this happens.
+
+`--youtube` plays *Me at the zoo* and requires at least
 18 seconds of non-silent output plus a red seek bar filled to its final
 position in the guest window. The test recognizes two player widths in
 the default layout. Inspect the last screenshot if the site changes its
