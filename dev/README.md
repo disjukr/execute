@@ -478,13 +478,17 @@ Use `--interactive --webgl` to keep the result on screen. This configuration
 is restricted to the bundled test. It rejects custom pages and HTTPS hosts.
 Keep SwiftShader's CPU shader compiler limited to trusted test content.
 
-The offline `--shader` test runs an original animated WebGL 2 fragment
-shader. It supplies `iTime` and `iResolution` to `mainImage` and checks two
-framebuffers inside Windows Chrome. The launcher also compares pixels
-inside the rendered scene, excluding the frame counter. See `motion` in
-`result.json` for the number of samples that changed. Use
-`--interactive --shader` to pause and resume the animation. This local
-check makes no request to Shadertoy.
+The offline `--shader` test runs two original WebGL 2 works. *Evening
+orbit* uses analytic ray intersections. *Aurora tide* renders a sky into
+a texture and samples it through `iChannel0` to draw the sky and its
+reflection. Both use `iTime` and `iResolution` in `mainImage` and check
+readbacks inside Windows Chrome. The launcher compares pixels inside
+the displayed scene, excluding the frame counter. It switches works,
+pauses for at least 1.5 seconds, resumes and returns to the first scene.
+See `motion` and `stillMs` in `result.json` for the measurements.
+Use `--interactive --shader` to try the buttons or use the left and
+right arrow keys and the space bar. This test makes no request to
+Shadertoy.
 
 `--offline-app` installs a small memo application with a service worker
 at a guest-only loopback address. Chrome caches the application shell and

@@ -41,7 +41,7 @@ if (values.help) {
     "  --stream                                                Play 96 seconds of fragmented MP4 offline (needs FFmpeg)\n" +
     "  --midi                                                  Play three notes on the virtual MIDI synthesizer\n" +
     "  --webgl                                                 Test WebGL 1 and 2 with the bundled local page\n" +
-    "  --shader                                                Run an animated WebGL 2 fragment shader offline\n" +
+    "  --shader                                                Switch, pause and resume two WebGL 2 works offline\n" +
     "  --offline-app                                           Reopen a service worker app without its virtual server\n" +
     "  --allow-host NAME                                       Add an exact HTTPS host for --site (repeatable)\n" +
     "  --duckduckgo                                            Open DuckDuckGo or verify a search and scroll\n" +
@@ -750,15 +750,36 @@ async function drive(cdp,entry) {
         (!site || s.requests.includes("TCP " + site.hostname + ":443"));
       await until(site ? "01-site" : "01-page",s => loaded(s) && (!values.scroll || s.thumb != null));
       if (values.shader) {
-        const first=state.shaderFrame;
-        const then=Date.now();
-        let moved=0;
-        await until("02-motion",s=>{
-          if (Date.now()-then<1900 || !loaded(s)) return false;
-          moved=s.shaderFrame.filter((v,i)=>Math.abs(v-first[i])>25).length;
-          return moved>first.length/25;
+        const changed=(a,b)=>a.filter((v,i)=>Math.abs(v-b[i])>25).length;
+        async function moving(name,work,switched=false) {
+          const first=state.shaderFrame,then=Date.now();
+          let moved=0;
+          await until(name,s=>{
+            if (!s.title?.startsWith("Shader passed "+work) || !loaded(s) || Date.now()-then<1900) return false;
+            moved=changed(s.shaderFrame,first);
+            return moved>first.length/(switched ? 2 : 25);
+          });
+          checkpoints.at(-1).motion={moved,samples:first.length};
+        }
+        await moving("02-motion",1);
+        await press("ArrowRight","ArrowRight",39);
+        await moving("02-tide",2,true);
+        await moving("02-tide-motion",2);
+        await press(" ","Space",32);
+        let still,since;
+        await until("02-paused",s=>{
+          if (!s.title?.startsWith("Shader paused 2") || !s.shaderFrame) return false;
+          if (!still || changed(s.shaderFrame,still)) {
+            still=s.shaderFrame;
+            since=Date.now();
+          }
+          return Date.now()-since>=1500;
         });
-        checkpoints.at(-1).motion={moved,samples:first.length};
+        checkpoints.at(-1).stillMs=Date.now()-since;
+        await press(" ","Space",32);
+        await moving("02-resumed",2);
+        await press("ArrowLeft","ArrowLeft",37);
+        await moving("02-return",1,true);
       }
       if (values.duckduckgo) {
         const query=lang==="ko" ? "한글 위키백과" : "Wikipedia";

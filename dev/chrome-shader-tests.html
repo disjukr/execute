@@ -13,12 +13,19 @@
   canvas { display: block; width: 100%; height: auto; background: #192333; margin: 14px 0; border-radius: 10px }
   button { font: inherit; color: inherit; font-weight: bold; cursor: pointer; background: #29334d; border: 1px solid #485371; border-radius: 6px; padding: 6px 18px }
   button:hover, button:focus { background: #384764 }
+  button:disabled { cursor: wait; opacity: .55 }
+  #next { color: #102d32; background: #8ae2cd; border-color: transparent }
+  #next:hover, #next:focus { background: #acfbe8 }
+  nav { display: flex; gap: 8px }
   output { font-variant-numeric: tabular-nums; color: #bfcbe5 }
 </style>
 <main>
-  <header><h1>Evening orbit</h1><small>GLSL ES 3.00 &nbsp; / &nbsp; WEBGL 2</small></header>
+  <header><h1>Evening orbit</h1><small>GLSL ES 3.00 &nbsp; / &nbsp; WEBGL 2 &nbsp; / &nbsp; <span>01</span> OF 02</small></header>
   <canvas width="320" height="180"></canvas>
-  <footer><output>Compiling…</output><button disabled>Pause</button></footer>
+  <footer><output>Compiling…</output><nav>
+    <button id="toggle" disabled>Pause</button>
+    <button id="next" disabled>Next work →</button>
+  </nav></footer>
 </main>
 <script type="x-shader/x-fragment" id="fragment">#version 300 es
 precision highp float;
@@ -85,76 +92,198 @@ void mainImage(out vec4 color, in vec2 fragCoord) {
 }
 void main() { mainImage(pixel, gl_FragCoord.xy); }
 </script>
+<script type="x-shader/x-fragment" id="sky">#version 300 es
+precision highp float;
+uniform vec3 iResolution;
+uniform float iTime;
+out vec4 pixel;
+
+float hash(vec2 p) {
+  vec3 v=fract(p.xyx*vec3(.1031,.1030,.0973));
+  v+=dot(v,v.yzx+33.33);
+  return fract((v.x+v.y)*v.z);
+}
+void mainImage(out vec4 color,in vec2 fragCoord) {
+  vec2 uv=fragCoord/iResolution.xy;
+  float x=uv.x, y=uv.y, t=iTime*.78;
+  vec3 night=mix(vec3(.13,.19,.39),vec3(.012,.025,.084),smoothstep(0.,.73,y));
+  vec2 star=uv*vec2(98.,36.);
+  float light=hash(floor(star));
+  night+=max(0.,light-.91)*9.*(1.-smoothstep(.02,.22,length(fract(star)-.5)));
+  vec2 lunar=(uv-vec2(.79,.73))*vec2(2.86,1.);
+  night+=vec3(1.,.89,.57)*(.26*exp(-10.*length(lunar))+1.-smoothstep(.069,.076,length(lunar)));
+  // Thin luminous folds in two drifting curtains.
+  float a=sin(6.*x+t)+.5*cos(19.*x-t)+.13*sin(43.*x+2.*t);
+  for(int i=0;i<2;i++) {
+    float p=float(i);
+    float h=y-.32-.17*p-.113*a-.115*sin(8.*x-.82*t+3.*p);
+    float ray=.75+.16*cos(159.*x+a*3.+t)+.09*sin(258.*x-t*2.);
+    float curtain=smoothstep(-.095,.012,h)*exp(-max(h,0.)*(5.4+2.*p));
+    vec3 hue=mix(vec3(.06,1.,.75),vec3(1.,.19,.74),.5+.5*sin(6.*x+2.*p-t));
+    night+=hue*ray*curtain+vec3(.33,.69,.62)*exp(-abs(h)*55.);
+  }
+  float hills=.05+.055*sin(19.*x)+.046*sin(30.*x+1.)+.025*cos(57.*x)+.006*sin(164.*x);
+  vec3 ridge=mix(vec3(.012,.023,.073),vec3(.09,.12,.22),y);
+  color=vec4(mix(ridge,night,smoothstep(hills,hills+.008,y)),1.);
+}
+void main() { mainImage(pixel, gl_FragCoord.xy); }
+</script>
+<script type="x-shader/x-fragment" id="water">#version 300 es
+precision highp float;
+uniform vec3 iResolution;
+uniform float iTime;
+uniform sampler2D iChannel0;
+out vec4 pixel;
+
+void mainImage(out vec4 color,in vec2 fragCoord) {
+  vec2 uv=fragCoord/iResolution.xy;
+  float v=(uv.y-.38)/.62;
+  vec3 scene;
+  if(v>=0.) {
+    scene=texture(iChannel0,vec2(uv.x,v)).rgb;
+  } else {
+    float d=-v, t=iTime*1.8;
+    float crest=sin(28./(d+.12)+t+3.*sin(18.*uv.x+t));
+    float ripple=crest+.4*cos(147.*d-21.*uv.x-t);
+    vec2 ref=vec2(uv.x+.022*d*crest,d+ripple*(.012+.114*d));
+    scene=texture(iChannel0,ref).rgb*vec3(.63,.78,.94);
+    scene*=.82+.18*crest;
+    scene+=vec3(.15,.34,.51)*smoothstep(1.,1.4,ripple)*d;
+  }
+  color=vec4(scene,1.);
+}
+void main() { mainImage(pixel, gl_FragCoord.xy); }
+</script>
 <script>
   const canvas=document.querySelector("canvas"), output=document.querySelector("output");
-  const button=document.querySelector("button"), ko=navigator.language.startsWith("ko");
-  if(ko) {
-    document.documentElement.lang="ko";
-    document.querySelector("h1").textContent="해질녘의 궤도";
-    output.textContent="셰이더 컴파일 중…";
-    button.textContent="일시 정지";
-  }
+  const button=document.querySelector("#toggle"), next=document.querySelector("#next");
+  const ko=navigator.language.startsWith("ko");
+  const names=ko ? ["해질녘의 궤도","오로라의 물결"] : ["Evening orbit","Aurora tide"];
+  if(ko) document.documentElement.lang="ko";
   function fail(error) {
-    button.disabled=true;
+    button.disabled=next.disabled=true;
     output.textContent=String(error);
     document.title="Shader failed "+error;
   }
   try {
     const gl=canvas.getContext("webgl2",{antialias:false,depth:false});
     if(!gl) throw Error("WebGL 2 context unavailable");
-    const program=gl.createProgram();
-    function attach(type,source) {
+    function attach(program,type,source) {
       const shader=gl.createShader(type);
       gl.shaderSource(shader,source);
       gl.compileShader(shader);
       if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
       gl.attachShader(program,shader);
+      gl.deleteShader(shader);
     }
-    attach(gl.VERTEX_SHADER,"#version 300 es\nvoid main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0.,1.);}");
-    attach(gl.FRAGMENT_SHADER,document.querySelector("#fragment").textContent);
-    gl.linkProgram(program);
-    if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
-    gl.useProgram(program);
-    gl.uniform3f(gl.getUniformLocation(program,"iResolution"),canvas.width,canvas.height,1);
-    const time=gl.getUniformLocation(program,"iTime");
-    let first, frame=0, paused=false, previous, elapsed=0;
+    function pass(id) {
+      const program=gl.createProgram();
+      attach(program,gl.VERTEX_SHADER,"#version 300 es\nvoid main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0.,1.);}");
+      attach(program,gl.FRAGMENT_SHADER,document.getElementById(id).textContent);
+      gl.linkProgram(program);
+      if(!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+      gl.useProgram(program);
+      gl.uniform3f(gl.getUniformLocation(program,"iResolution"),canvas.width,canvas.height,1);
+      const time=gl.getUniformLocation(program,"iTime");
+      if (id==="water") gl.uniform1i(gl.getUniformLocation(program,"iChannel0"),0);
+      return seconds=>{
+        gl.useProgram(program);
+        gl.uniform1f(time,seconds);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+      };
+    }
+    function aurora() {
+      const sky=pass("sky"), water=pass("water");
+      const texture=gl.createTexture(), target=gl.createFramebuffer();
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D,texture);
+      gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,canvas.width,canvas.height);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,target);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texture,0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)
+        throw Error("Incomplete texture framebuffer");
+      return seconds=>{
+        gl.bindTexture(gl.TEXTURE_2D,null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER,target);
+        sky(seconds);
+        gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+        gl.bindTexture(gl.TEXTURE_2D,texture);
+        water(seconds);
+      };
+    }
+    const works=[pass("fragment")];
+    let first, frame, paused, previous, elapsed, animation, work;
+    function select(index) {
+      cancelAnimationFrame(animation);
+      work=index;
+      button.disabled=next.disabled=true;
+      paused=false;
+      previous=first=undefined;
+      elapsed=frame=0;
+      document.querySelector("h1").textContent=names[index];
+      document.querySelector("header span").textContent=index ? "02" : "01";
+      document.title="Preparing shader "+(index+1);
+      output.textContent=ko ? "셰이더 컴파일 중…" : "Compiling…";
+      button.textContent=ko ? "일시 정지" : "Pause";
+      next.textContent=index ? (ko ? "← 이전 작품" : "← Previous work") : (ko ? "다음 작품 →" : "Next work →");
+      animation=requestAnimationFrame(draw);
+    }
     function draw(now) {
       try {
         if (paused) return;
-        if (previous!==undefined && now-previous<70) return requestAnimationFrame(draw);
+        if (previous!==undefined && now-previous<70) {
+          animation=requestAnimationFrame(draw);
+          return;
+        }
         if (previous!==undefined) elapsed+=Math.min(.23,(now-previous)/1000);
         previous=now;
-        gl.uniform1f(time,elapsed);
-        gl.drawArrays(gl.TRIANGLES,0,3);
+        works[work]??=aurora();
+        works[work](elapsed);
         ++frame;
         if (frame===1 || frame===5) {
           const rgba=new Uint8Array(canvas.width*canvas.height*4);
           gl.readPixels(0,0,canvas.width,canvas.height,gl.RGBA,gl.UNSIGNED_BYTE,rgba);
           if (gl.isContextLost() || gl.getError()!==gl.NO_ERROR) throw Error("Framebuffer readback failed");
           let bright=0,dark=0,moving=0;
-          for (let i=0;i<rgba.length;i+=4) {
+          // Inspect red in the sunset and green in the aurora.
+          const channel=work===0 ? 0 : 1;
+          for (let i=channel;i<rgba.length;i+=4) {
             if (rgba[i]>200) bright++;
             if (rgba[i]<100) dark++;
             if (first && Math.abs(rgba[i]-first[i])>25) moving++;
           }
           if (bright<1000 || dark<1000 || (first && moving<350)) throw Error("Missing colors or animation");
           if (first) {
-            document.title="Shader passed";
-            button.disabled=false;
+            document.title="Shader passed "+(work+1);
+            button.disabled=next.disabled=false;
           }
           first=rgba;
         }
         output.textContent=canvas.width+" × "+canvas.height+"　·　iTime "+elapsed.toFixed(2)+" s　·　"+
           (ko ? frame+" 프레임" : "Frame "+frame);
-        requestAnimationFrame(draw);
+        animation=requestAnimationFrame(draw);
       } catch(error) { fail(error); }
     }
     button.onclick=()=>{
       paused=!paused;
       button.textContent=paused ? (ko ? "계속 재생" : "Resume") : (ko ? "일시 정지" : "Pause");
-      if (!paused) { previous=undefined; requestAnimationFrame(draw); }
+      document.title=(paused ? "Shader paused " : "Shader passed ")+(work+1);
+      if (paused) cancelAnimationFrame(animation);
+      else { previous=undefined; animation=requestAnimationFrame(draw); }
     };
-    requestAnimationFrame(draw);
+    next.onclick=()=>select(1-work);
+    document.addEventListener("keydown",event=>{
+      if (event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.key==="ArrowRight" || event.key==="ArrowLeft") next.click();
+      else if (event.code==="Space" && event.target.tagName!=="BUTTON") button.click();
+      else return;
+      event.preventDefault();
+    });
+    select(0);
   } catch(error) { fail(error); }
 </script>
 </html>
