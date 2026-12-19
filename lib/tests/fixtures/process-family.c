@@ -29,11 +29,12 @@ static void check_startup_apis(void)
     BOOL (WINAPI *get_version)(OSVERSIONINFOW *)=(void *)GetProcAddress(kernel,"GetVersionExW");
     void (WINAPI *init_once)(PINIT_ONCE)=(void *)GetProcAddress(kernel,"InitOnceInitialize");
     void (WINAPI *debug)(LPCSTR)=(void *)GetProcAddress(kernel,"OutputDebugStringA");
+    void (WINAPI *debug_w)(LPCWSTR)=(void *)GetProcAddress(kernel,"OutputDebugStringW");
     BOOL (WINAPI *wow)(HANDLE,BOOL *)=(void *)GetProcAddress(kernel,"IsWow64Process");
     BOOL (WINAPI *machines)(HANDLE,USHORT *,USHORT *)=(void *)GetProcAddress(kernel,"IsWow64Process2");
     BOOL (WINAPI *disable)(void **)=(void *)GetProcAddress(kernel,"Wow64DisableWow64FsRedirection");
     BOOL (WINAPI *revert)(void *)=(void *)GetProcAddress(kernel,"Wow64RevertWow64FsRedirection");
-    if (!get_version || !init_once || !debug || !wow || !machines || !disable || !revert) ExitProcess(18);
+    if (!get_version || !init_once || !debug || !debug_w || !wow || !machines || !disable || !revert) ExitProcess(18);
     OSVERSIONINFOW version;
     version.dwOSVersionInfoSize=sizeof(version);
     if (!get_version(&version) || version.dwMajorVersion<6 || version.dwPlatformId!=VER_PLATFORM_WIN32_NT)
@@ -59,6 +60,12 @@ static void check_startup_apis(void)
         revert(cookie) || GetLastError()!=ERROR_INVALID_FUNCTION) ExitProcess(23);
     SetLastError(123);
     debug("Guest AMD64 startup debug output");
+    if (GetLastError()!=123) ExitProcess(24);
+    /* Verbose application logs can exceed the host's message cap. */
+    static WCHAR long_line[32770];
+    for (unsigned i=0;i<32769;i++) long_line[i]=0x4141;
+    debug((const char *)long_line);
+    debug_w(long_line);
     if (GetLastError()!=123) ExitProcess(24);
 }
 
