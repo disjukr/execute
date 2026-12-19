@@ -62,6 +62,12 @@ function collect(tid, access, gates) {
       entry[0]++;
       entry[1] += performance.now()-start;
     },
+    networkWait(state,index,epoch,timeout) {
+      this.flush();
+      const start=performance.now();
+      try { return Atomics.wait(state,index,epoch,timeout); }
+      finally { this.wait("network",start); }
+    },
     sample(pc, location) {
       const active = access();
       // Sample a guest PC at the end of each emulation slice. A long
@@ -102,9 +108,13 @@ export async function instrumentWorkers(source, destination) {
     ["if (!pending.size) return;", "if (!pending.size) return; const started=performance.now(); let count=0, removed=0;"],
     ["core.jitTable.set(slot,f);", "core.jitTable.set(slot,f); if(f) count++; else removed++;"],
     ["pending.clear();", "pending.clear(); profile.install(count,removed,started);"],
-    ["const active=timing.pause();","const active=timing.pause(); profile.flush(); const begin=performance.now();"],
+    ["Atomics.store(mailbox,0,0);","profile.flush(); const begin=performance.now(); Atomics.store(mailbox,0,0);"],
     ["const status = mailbox[1]", "profile.request(message,mailbox,begin); const status = mailbox[1]"],
-    ["  close();","  profile.flush(true); close();"],
+    ["audioRequest(message);","const audioStart=performance.now(); audioRequest(message);"],
+    ["const status=Atomics.load(audioStatus,0);",
+     "const status=Atomics.load(audioStatus,0); profile.wait('openAL',audioStart);"],
+    ["Atomics.wait(data.networkState,", "profile.networkWait(data.networkState,"],
+    ["\n  close();","\n  profile.flush(true); close();"],
   ]);
   await patch("run.js",[
     ["const result=core.step();","const result=core.step(); if (!result) options.timing?.profile.service(core.pc());"],
@@ -117,8 +127,9 @@ export async function instrumentWorkers(source, destination) {
      "options.timing?.profile.wait('futex',start); if (active) options.timing.resume();"],
   ]);
   await patch("threads.js",[
-    ["Atomics.wait(this.state,index,expected);",
-     "const start=performance.now(); Atomics.wait(this.state,index,expected); this.timing?.profile.wait('mapping',start);"],
+    ["Atomics.wait(state,index,expected);",
+     "const start=performance.now(); Atomics.wait(state,index,expected); "+
+     "this.timing?.profile.wait(state===this.state ? 'mapping' : 'suspend',start);"],
   ]);
 }
 

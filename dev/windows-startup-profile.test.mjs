@@ -72,4 +72,25 @@ test("private profiling counts completed heap service returns separately from wa
   collector.flush(true);
   assert.deepEqual(events.at(-2).services,{HEAP_ALLOC:1});
   assert.deepEqual(events.at(-1).services,{});
+  // An import failure closes the worker before the collector exists.
+  // Only the normal exit may flush it.
+  const messages=[];
+  const run=new Function("importScripts","postMessage","close","let onmessage;\n"+worker+"\nreturn onmessage;")(
+    ()=>{throw Error("test import failure");},m=>messages.push(m),()=>messages.push("closed"));
+  await run({data:{}});
+  assert.equal(messages[0].kind,"exit");
+  assert.equal(messages[1],"closed");
+
+  const state=new Int32Array(new SharedArrayBuffer(4));
+  assert.equal(collector.networkWait(state,0,1,0),"not-equal");
+  assert.equal(collector.networkWait(state,0,0,0),"timed-out");
+  const source=await readFile(join(dest,"execute-runtime","threads.js"),"utf8");
+  const Execution=new Function(source+"\nreturn ProcessExecution;")();
+  const thread=new Execution(7,{profile:collector,pause:()=>false});
+  thread.state=state;
+  thread.wait(0,1);
+  thread.wait(0,1,new Int32Array(new SharedArrayBuffer(4)));
+  collector.flush(true);
+  assert.deepEqual(Object.fromEntries(Object.entries(events.at(-1).calls).map(([k,[n]])=>[k,n])),
+    {network:2,mapping:1,suspend:1});
 });
