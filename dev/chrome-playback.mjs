@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// A loaded player can have a dark scrollbar, or none at all. Only the
+// separate scroll tests need to locate a thumb in the guest window.
+export function playerReady({title,play,focused,popups,picker,edges}) {
+  return !!(title?.includes("YouTube") && play && focused && !picker && !popups?.length && edges>3200);
+}
+
 // Audio samples come from the guest's stereo 48 kHz mixer. A delayed
 // compositor can show the first moving picture near the end of a clip.
 // Never count those late frames as evidence of an earlier interval.

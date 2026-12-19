@@ -334,13 +334,19 @@ in English), checks the results title, results connection and rendered
 content, then scrolls the results. It also allows the links, external-content
 and icons hosts under duckduckgo.com.
 
-Both YouTube checks click the guest player and look for changes in the
-picture along with non-silent samples sent to the host's muted Web Audio
-mixer at 48 kHz. If no sound has arrived after a minute, the test checks
+Both YouTube checks wait for the guest play button to highlight, return
+to its original color and highlight again as the pointer moves. A poster
+can appear before the page responds to input. Each of the three
+`01-player-*` checkpoints records the time from sending the pointer event
+through capture of the settled image in `settledAfterMs`.
+
+The test clicks the button and looks for changes in the picture along
+with non-silent samples sent to the host's muted Web Audio mixer at 48 kHz.
+If no sound has arrived after a minute, the test checks
 for a stationary poster, a highlighted play button and a silent sample
 count that has stopped changing for at least ten seconds. In this case
 it clicks once more, saves `01-retry.png` and records `playRetryMs`
-and `silentFrames` on the first checkpoint.
+and `silentFrames` on the `01-player-ready` checkpoint.
 
 `--youtube` plays *Me at the zoo* and requires at least
 18 seconds of non-silent output plus a red seek bar filled to its final
@@ -360,6 +366,10 @@ and fonts.googleapis.com.
 These checks depend on live content and the current desktop page layout.
 They default to a 900-second timeout. For manual testing, replace `--out`
 and its argument with `--interactive` and operate the guest window yourself.
+When a step is pending for a minute, the automated site checks record
+the transfer and display counters and save a `*-waiting.png` screenshot.
+They update that image once per minute until the step finishes. On failure,
+`failure.json` contains the last observations and completed checkpoints.
 
 ```powershell
 node dev/windows-chrome.mjs --interactive --lang ko --fonts-dir "$env:WINDIR\Fonts" `

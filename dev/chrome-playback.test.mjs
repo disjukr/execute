@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {playbackMotion,playbackTrack,retryUnplayedVideo} from "./chrome-playback.mjs";
+import {playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
 
 const black=new Array(700).fill(0);
 const pattern=black.map((_,i)=>i%2 ? 170 : 40);
 const shifted=pattern.map(x=>210-x);
 const rate=48000;
+
+test("a focused player needs no scrollbar and must be unobstructed",()=>{
+  const site={title:"Me at the zoo - YouTube - Chrome",play:{x:361,y:410,hovered:false},
+    focused:true,edges:4422,popups:[]};
+  assert.ok(playerReady(site));
+  assert.ok(playerReady({...site,thumb:105,play:{...site.play,hovered:true}}));
+  for (const change of [{title:"Loading"},{play:null},{edges:200},{popups:[{}]},{picker:{}},{focused:false}])
+    assert.equal(playerReady({...site,...change}),false);
+});
 
 test("playback requires fresh audio, visible detail and new pixels",()=>{
   const picture=(frame,n=7*rate)=>playbackMotion(frame,pattern,n,3*rate,7,12);

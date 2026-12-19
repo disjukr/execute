@@ -10,7 +10,7 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
-import {playbackMotion,playbackTrack,retryUnplayedVideo} from "./chrome-playback.mjs";
+import {playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
 
 const {values} = parseArgs({options:{
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
@@ -417,7 +417,7 @@ function sample(video,shader,readTrack) {
   for (let y=99,run=0;y<height-15;y++) {
     const i=4*(y*width+width-8);
     const v=pixels[i];
-    const gray=v>=90 && v<=198 && pixels[i+1]===v && pixels[i+2]===v;
+    const gray=v>=82 && v<=198 && pixels[i+1]===v && pixels[i+2]===v;
     const pdfGray=v===154 && pixels[i+1]===160 && pixels[i+2]===166;
     run = gray || pdfGray ? run+1 : 0;
     if (run===9) { state.thumb=y-run+1; break; }
@@ -585,6 +585,7 @@ async function drive(cdp,entry) {
   }
   async function until(name,accept,exiting=false,pending) {
     let seen;
+    let reportAfter=Date.now()+60000;
     while ((Date.now()-start)/1000 < timeout) {
       await sleep(name==="01-idle" ? 1000 : 300);
       if (!await readState()) continue;
@@ -599,6 +600,17 @@ async function drive(cdp,entry) {
       if (values.upload && state.title?.startsWith("File check failed")) throw Error(state.title);
       if (values.stream && state.title?.startsWith("Stream failed")) throw Error(state.title);
       if (!accept(state)) {
+        if ((publicTest || shadertoy) && !exiting && Date.now()>=reportAfter) {
+          // Don't wait for a 15-minute timeout to see which guest pixels
+          // and audio samples are missing. Keep one image per pending step.
+          const {pcm,play,progress,thumb,edges}=state;
+          const audio=pcm?.rate ? (pcm.nonzero/pcm.rate).toFixed(2)+" s" : undefined;
+          const received=transport.stats.reduce((sum,t)=>sum+t.received,0);
+          console.log("Waiting for "+name+" at "+(Date.now()-start)+" ms",
+            JSON.stringify({received,edges,thumb,play,progress,audio}));
+          await capture(name+"-waiting");
+          reportAfter=Date.now()+60000;
+        }
         if (pending) await pending(state);
         continue;
       }
@@ -745,7 +757,7 @@ async function drive(cdp,entry) {
       }
       const loaded = s => s.title?.startsWith(values["expect-title"]) && s.edges > (site ? 320 : 5) &&
         (!values.duckduckgo || (s.edges>1200 && s.thumb!=null)) &&
-        (!video || (s.play && s.thumb!=null && s.edges>3200)) &&
+        (!video || playerReady(s)) &&
         (!values.webgl || s.webglPixels?.every((n,i)=>n>(i ? 400 : 1800))) &&
         (!site || s.requests.includes("TCP " + site.hostname + ":443"));
       await until(site ? "01-site" : "01-page",s => loaded(s) && (!values.scroll || s.thumb != null));
@@ -794,6 +806,16 @@ async function drive(cdp,entry) {
         await scroll("02-results-scroll",results,515);
       }
       if (video) {
+        // The player can paint a poster while Chrome is still busy laying
+        // out the rest of the page. Wait for an actual response to pointer
+        // input before starting the audio clock. Use only the guest pixels.
+        for (const [label,hovered] of [["over",true],["out",false],["ready",true]]) {
+          const {x,y}=state.play;
+          const sent=Date.now();
+          await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:hovered ? x : state.rect.x+6,y});
+          await until("01-player-"+label,s=>loaded(s) && s.play.hovered===hovered);
+          checkpoints.at(-1).settledAfterMs=Date.now()-sent;
+        }
         const monitor=await call("Runtime.evaluate",{expression:"("+monitorTone.toString()+")()"});
         if (monitor.exceptionDetails) throw Error("Could not observe the muted audio stream");
         const {x,y}=state.play;
@@ -1057,10 +1079,11 @@ async function drive(cdp,entry) {
     console.log("Windows Chrome " + version + " passed. Screenshots and results in " + out);
   } catch (error) {
     await capture("failure").catch(() => {});
-    if (publicTest) {
-      const {title,progress,pcm,active,exit}=state ?? {};
+    if (publicTest || shadertoy) {
+      const {title,progress,pcm,active,exit,play,edges,thumb,focused}=state ?? {};
       writeFileSync(join(out,"failure.json"),JSON.stringify({
-        version,checkpoints,transfers:transport?.stats,last:{title,progress,pcm,active,exit},
+        version,checkpoints,transfers:transport?.stats,
+        last:{ms:Date.now()-start,title,progress,pcm,active,exit,play,edges,thumb,focused},
       },null,2)+"\n");
     }
     throw error;
