@@ -71,6 +71,9 @@ try {
     mode.has("wow64-png") ? "wow64-png.exe" :
     mode.has("gdiplus-png") ? "gdiplus-png.exe" :
     mode.has("message-box") ? "message-box.exe" :
+    mode.has("wasapi") ? "wasapi.exe" :
+    mode.has("shell-move") ? "shell-move.exe" :
+    mode.has("file-lifetime") ? "file-lifetime.exe" :
     mode.has("pointer-devices") ? "pointer-devices.exe" : "bundled-dlls.exe";
   if (mode.has("pointer-devices") || mode.has("wow64-profile") || filename.endsWith("-emf.exe") ||
       filename.endsWith("-fonts.exe") || filename === "bundled-dlls.exe")
@@ -120,7 +123,8 @@ try {
       "C:\\Windows\\SysWOW64\\only32.dat": new Uint8Array(3),
       "C:\\Windows\\System32\\only64.dat": new Uint8Array(4),
     } : {}),
-    "C:\\Apps\\Gpu-A.dat": new Uint8Array(3), "C:\\Apps\\Gpu-B.dat": new Uint8Array(4)});
+    "C:\\Apps\\Gpu-A.dat": new Uint8Array(3), "C:\\Apps\\Gpu-B.dat": new Uint8Array(4)},
+    {watchChanges:true});
   const checkPrinting = mode.has("print");
   const printChunks = [];
   let opened = 0, closed = 0, aborted = 0;
@@ -151,14 +155,26 @@ try {
     mode.get("pointer-devices") === "thread" ? ["--thread-pointer"] : webgl ? ["G"] : [];
   let rootPid, rootExit, output = "";
   const decoder = new TextDecoder();
+  let receivedPCM = false;
+  if (mode.has("wasapi")) {
+    const start=AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start=function(...args) {
+      const b=this.buffer;
+      if (b?.length===480 && b.sampleRate===48000 && b.numberOfChannels===2 &&
+          b.getChannelData(0)[0]===0.25 && b.getChannelData(1)[0]===-0.5) receivedPCM=true;
+      return start.apply(this,args);
+    };
+  }
   const exit = await runExecutable({path,args}, {
     assetsURL: "../assets/", display: document.querySelector("main"),
     fileSystem: files, printer,
+    isMuted: () => mode.has("wasapi"),
     onOutput(chunk) { output += decoder.decode(chunk, {stream: true}); },
     registry: {
       hasKey: key => hasMimeKey(key) || hasClassKey(key),
       readValue(key, name) {
         const text = hasMimeKey(key) && name === "Content Type" ? mimeType :
+          hasMimeKey(key) && name === "" ? "Execute.Test" :
           hasClassKey(key) && name === "" ? '"comdlg32.dll"' :
           hasClassKey(key) && name === "ThreadingModel" ? "Apartment" : undefined;
         if (text !== undefined) {
@@ -174,6 +190,8 @@ try {
     },
   });
   if (rootExit !== exit) throw Error("Process close event did not report the guest exit code");
+  if (mode.has("wasapi") && exit===42 && !receivedPCM)
+    throw Error("The stereo test signal did not reach the Web Audio mixer");
   if (exit === 42 && checkFullscreen) checkFullscreen();
   if (filename === "bundled-dlls.exe" && exit === 42 && !output.includes("UCRT puts probe\n\n"))
     throw Error("UCRT puts did not deliver both lines to guest stdout");

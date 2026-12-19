@@ -1,6 +1,7 @@
 import { runExecutable } from "../browser/launch";
 import { memoryFileSystem } from "../browser/file-system";
 import type { ExecuteRegistry, RegistryKey } from "../browser/registry";
+import { profileRegistry } from "./chrome-profile";
 
 const expected = /^(?:Software\\ExecuteRegistryFixture)(?:\\Nested)?$/i;
 const sortPath = /^System\\CurrentControlSet\\Control\\Nls\\Sorting\\Ids$/i;
@@ -96,14 +97,15 @@ export async function launchWithRegistry(query: URLSearchParams) {
   const name = query.has("x86") ? "registry32.exe" : "registry.exe";
   const path = "C:\\" + name;
   const exe = await fetch("./" + name).then(response => response.blob());
-  return runExecutable({ path, args: query.has("absent") ? ["absent"] : policyRules ? ["rules"] : [] }, {
+  const mode = ["absent","container","rules"].find(name => query.has(name));
+  return runExecutable({ path, args: mode ? [mode] : [] }, {
     display: document.querySelector<HTMLElement>("#desktop")!,
     assetsURL: "../assets/",
     fileSystem: memoryFileSystem({
       [path]: exe, "C:\\test.msstyles": exe,
       "C:\\fixture.ini": new Blob(["[main]\r\nname=Test\r\n"]),
     }),
-    registry: query.has("absent") ? undefined : registry,
+    registry: mode==="absent" ? undefined : mode==="container" ? profileRegistry({}) : registry,
     signal: new AbortController().signal,
     onShellEvent() {},
   });
@@ -113,7 +115,7 @@ const result = document.querySelector<HTMLOutputElement>("#result")!;
 try {
   const query = new URLSearchParams(location.search);
   const exit = await launchWithRegistry(query);
-  if (exit===42 && !query.has("absent") && !query.has("x86") &&
+  if (exit===42 && !query.has("absent") && !query.has("x86") && !query.has("container") &&
       (sortReads.get("")!==1 || sortReads.get("en-us")!==1))
     throw Error("Sort lookup counts: "+JSON.stringify(Object.fromEntries(sortReads)));
   result.value = "Exit code " + exit;

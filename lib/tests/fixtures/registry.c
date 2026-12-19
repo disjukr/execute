@@ -10,6 +10,26 @@ static BOOL has_argument(const WCHAR *expected)
     return !*last && !*expected;
 }
 
+static void check_package_registry(void)
+{
+    HMODULE env=LoadLibraryW(L"userenv.dll"),base=GetModuleHandleW(L"kernelbase.dll");
+    HRESULT (WINAPI *derive)(PCWSTR,PSID *)=(void *)GetProcAddress(env,"DeriveAppContainerSidFromAppContainerName");
+    HRESULT (WINAPI *add)(PSID,PCWSTR,PCWSTR)=(void *)GetProcAddress(base,"AppContainerRegisterSid");
+    HRESULT (WINAPI *remove_sid)(PSID)=(void *)GetProcAddress(base,"AppContainerUnregisterSid");
+    HRESULT (WINAPI *lookup)(PSID,PWSTR *)=(void *)GetProcAddress(base,"AppContainerLookupMoniker");
+    void (WINAPI *release)(void *)=(void *)GetProcAddress(base,"AppContainerFreeMemory");
+    static const WCHAR name[]=L"Execute.Test_1234";
+    PSID sid=NULL;
+    PWSTR found=NULL;
+    if (!derive || !add || !remove_sid || !lookup || !release || derive(name,&sid)!=S_OK) ExitProcess(101);
+    if (SUCCEEDED(lookup(sid,&found)) || found || add(sid,name,L"Execute")!=S_OK) ExitProcess(102);
+    if (add(sid,L"execute.test_1234",L"Other")!=HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) ExitProcess(103);
+    if (lookup(sid,&found)!=S_OK || !found || lstrcmpW(found,name)) ExitProcess(104);
+    release(found);
+    if (remove_sid(sid)!=S_OK || SUCCEEDED(lookup(sid,&found)) || found) ExitProcess(105);
+    if (add(sid,name,L"Again")!=S_OK || remove_sid(sid)!=S_OK || FreeSid(sid)) ExitProcess(106);
+}
+
 static void check_animation_style(void)
 {
     HMODULE theme=LoadLibraryW(L"uxtheme.dll");
@@ -247,6 +267,10 @@ void start(void)
     check_policy_notifications();
     ExitProcess(42);
 #else
+    if (has_argument(L"container")) {
+        check_package_registry();
+        ExitProcess(42);
+    }
     HKEY key = NULL, nested = NULL;
     DWORD type = 0, bytes = 0, data = 0;
     LSTATUS err;

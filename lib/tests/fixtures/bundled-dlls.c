@@ -1,5 +1,6 @@
 #define COBJMACROS
 #include <windows.h>
+#include "desktop-dc-probe.h"
 #include "native-environment.h"
 #include <winternl.h>
 #include <commctrl.h>
@@ -9,6 +10,7 @@
 #include <rpc.h>
 #include <wincrypt.h>
 #include <psapi.h>
+#include <shobjidl.h>
 
 static BOOL CALLBACK resource_name_callback(HMODULE mod,LPCWSTR type,LPWSTR name,LONG_PTR param)
 {
@@ -201,6 +203,7 @@ void check_d3d8_readback(HWND window);
 #include "avl-table-probe.h"
 #include "generic-table-probe.h"
 #include "service-sid-probe.h"
+#include "package-sid-probe.h"
 #include "local-memory-probe.h"
 #include "nt-directory-probe.h"
 #include "rtl-heap-probe.h"
@@ -743,6 +746,27 @@ static void check_locale_enumeration(HMODULE kernel)
         lstrcmpW(text,L"13:02:05") ||
         format_time(L"ko-KR",0,&stamp,L"HH:mm:ss",text,8) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER)
         ExitProcess(42187);
+    int (WINAPI *number_ex)(LPCWSTR,DWORD,LPCWSTR,const NUMBERFMTW *,LPWSTR,int)=
+        (void *)required(kernel,"GetNumberFormatEx");
+    int (WINAPI *currency_ex)(LPCWSTR,DWORD,LPCWSTR,const CURRENCYFMTW *,LPWSTR,int)=
+        (void *)required(kernel,"GetCurrencyFormatEx");
+    int (WINAPI *number_w)(LCID,DWORD,LPCWSTR,const NUMBERFMTW *,LPWSTR,int)=
+        (void *)required(kernel,"GetNumberFormatW");
+    int (WINAPI *currency_w)(LCID,DWORD,LPCWSTR,const CURRENCYFMTW *,LPWSTR,int)=
+        (void *)required(kernel,"GetCurrencyFormatW");
+    NUMBERFMTW numeric={2,1,3,L".",L",",1};
+    CURRENCYFMTW currency={2,1,3,L".",L",",1,3,L"USD"};
+    if (number_ex(L"en-US",0,L"-12345.678",&numeric,NULL,0)!=ARRAYSIZE(L"-12,345.68") ||
+        !number_w(0x409,0,L"-12345.678",&numeric,text,ARRAYSIZE(text)) || lstrcmpW(text,L"-12,345.68") ||
+        !currency_ex(L"en-US",0,L"12345.675",&currency,text,ARRAYSIZE(text)) || lstrcmpW(text,L"12,345.68 USD") ||
+        !currency_w(0x409,LOCALE_NOUSEROVERRIDE,L"1234",NULL,text,ARRAYSIZE(text)) || lstrcmpW(text,L"$1,234.00") ||
+        number_ex(L"ko-KR",0,L"bad",NULL,text,ARRAYSIZE(text)) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        currency_ex(L"en-US",0,L"1",&currency,text,3) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER)
+        ExitProcess(42670);
+    WCHAR long_number[301];
+    for (UINT i=0;i<300;i++) long_number[i]='2';
+    long_number[300]=0;
+    if (number_ex(L"ko-KR",0,long_number,&numeric,NULL,0)!=403) ExitProcess(42671);
     void (WINAPI *init)(CONDITION_VARIABLE *)=(void *)required(kernel,"InitializeConditionVariable");
     DWORD (WINAPI *temp_path)(DWORD,WCHAR *)=(void *)required(kernel,"GetTempPath2W");
     CONDITION_VARIABLE cv={(void *)1};
@@ -835,10 +859,71 @@ static void check_completion_port(HMODULE kernel)
     if (ReadFile(input,buffer,3,NULL,&io) || GetLastError()!=ERROR_IO_PENDING ||
         !WriteFile(output,"X",1,&count,NULL) || WaitForSingleObject(event,5000)!=0 ||
         buffer[0]!='X' || take(port,&count,&token,&done,0) || GetLastError()!=WAIT_TIMEOUT) ExitProcess(2215);
+    static const WCHAR path[]=L"C:\\Apps\\completion.dat";
+    HANDLE disk=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,3,NULL,CREATE_ALWAYS,0,NULL),copy;
+    if (disk==INVALID_HANDLE_VALUE || create(disk,port,key,0) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !CloseHandle(disk)) ExitProcess(42401);
+    disk=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,3,NULL,OPEN_EXISTING,FILE_FLAG_OVERLAPPED,NULL);
+    io.hEvent=event;
+    if (disk==INVALID_HANDLE_VALUE || create(disk,port,key,0)!=port ||
+        !WriteFile(disk,"xyz",3,&count,&io) || count!=3 || io.Internal || io.InternalHigh!=3 ||
+        !take(port,&count,&token,&done,5000) || done!=&io || count!=3 || token!=key ||
+        !DuplicateHandle(GetCurrentProcess(),disk,GetCurrentProcess(),&copy,0,FALSE,DUPLICATE_SAME_ACCESS) ||
+        !CloseHandle(disk) || create(copy,port,99,0) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(42402);
+    io.Offset=1;
+    if (!ReadFile(copy,buffer,3,&count,&io) || count!=2 || buffer[0]!='y' || buffer[1]!='z' ||
+        !take(port,&count,&token,&done,5000) || count!=2 || token!=key || done!=&io) ExitProcess(42403);
+    io.hEvent=(HANDLE)((ULONG_PTR)event|1);
+    if (!ResetEvent(event) || !ReadFile(copy,buffer,1,&count,&io) || WaitForSingleObject(event,0)!=0 ||
+        take(port,&count,&token,&done,0) || GetLastError()!=WAIT_TIMEOUT) ExitProcess(42404);
+    io.hEvent=event;
+    if (!SetFileCompletionNotificationModes(copy,FILE_SKIP_COMPLETION_PORT_ON_SUCCESS) ||
+        !ResetEvent(event) || !ReadFile(copy,buffer,1,&count,&io) || WaitForSingleObject(event,0)!=0 ||
+        take(port,&count,&token,&done,0) || GetLastError()!=WAIT_TIMEOUT || !CloseHandle(copy)) ExitProcess(42405);
     CloseHandle(event);
     CloseHandle(input);
     CloseHandle(output);
     CloseHandle(port);
+}
+
+static void check_directory_packets(HMODULE kernel)
+{
+    HANDLE (WINAPI *create)(HANDLE,HANDLE,ULONG_PTR,DWORD)=(void *)required(kernel,"CreateIoCompletionPort");
+    BOOL (WINAPI *take)(HANDLE,DWORD *,ULONG_PTR *,OVERLAPPED **,DWORD)=(void *)required(kernel,"GetQueuedCompletionStatus");
+    BOOL (WINAPI *notify)(HANDLE,void *,DWORD,BOOL,DWORD,DWORD *,OVERLAPPED *,LPOVERLAPPED_COMPLETION_ROUTINE)=
+        (void *)required(kernel,"ReadDirectoryChangesW");
+    BOOL (WINAPI *cancel)(HANDLE,OVERLAPPED *)=(void *)required(kernel,"CancelIoEx");
+    BOOL (WINAPI *move)(LPCWSTR,LPCWSTR)=(void *)required(kernel,"MoveFileW");
+    HANDLE folder=CreateFileW(L"C:\\Apps",FILE_LIST_DIRECTORY,7,NULL,OPEN_EXISTING,
+                              FILE_FLAG_OVERLAPPED|FILE_FLAG_BACKUP_SEMANTICS,NULL);
+    HANDLE port=create(folder,NULL,77,1),event=CreateEventW(NULL,TRUE,FALSE,NULL);
+    OVERLAPPED io={.hEvent=event},*done=NULL;
+    DWORD data[96],count,filter=FILE_NOTIFY_CHANGE_FILE_NAME;
+    ULONG_PTR key;
+    FILE_NOTIFY_INFORMATION *record=(void *)data;
+    static const WCHAR path[]=L"C:\\Apps\\packet.txt",target[]=L"C:\\Apps\\new.txt";
+    if (folder==INVALID_HANDLE_VALUE || !port || !event ||
+        !notify(folder,data,sizeof(data),TRUE,filter,NULL,&io,NULL) || io.Internal!=0x103) ExitProcess(42411);
+    HANDLE file=CreateFileW(path,GENERIC_WRITE,3,NULL,CREATE_NEW,0,NULL);
+    if (file==INVALID_HANDLE_VALUE || !CloseHandle(file) ||
+        !take(port,&count,&key,&done,5000) || key!=77 || done!=&io || io.Internal ||
+        count!=io.InternalHigh || count<32 || record->NextEntryOffset ||
+        record->Action!=FILE_ACTION_ADDED || record->FileNameLength!=20 ||
+        record->FileName[0]!='p' || record->FileName[9]!='t' || WaitForSingleObject(event,0)!=0)
+        ExitProcess(42412);
+    /* The rename happens while the guest is between read requests. */
+    if (!move(path,target) || !notify(folder,data,sizeof(data),TRUE,filter,NULL,&io,NULL) ||
+        !take(port,&count,&key,&done,5000) || key!=77 || done!=&io || count<58 ||
+        record->Action!=FILE_ACTION_RENAMED_OLD_NAME || record->NextEntryOffset!=32) ExitProcess(42413);
+    record=(void *)((BYTE *)data+record->NextEntryOffset);
+    if (record->NextEntryOffset || record->Action!=FILE_ACTION_RENAMED_NEW_NAME ||
+        record->FileNameLength!=14 || record->FileName[0]!='n') ExitProcess(42414);
+    if (!notify(folder,data,sizeof(data),TRUE,filter,NULL,&io,NULL) ||
+        !cancel(folder,&io) || take(port,&count,&key,&done,5000) ||
+        GetLastError()!=ERROR_OPERATION_ABORTED || key!=77 || count || done!=&io)
+        ExitProcess(42415);
+    if (!CloseHandle(folder) || !CloseHandle(port) || !CloseHandle(event) || !DeleteFileW(target))
+        ExitProcess(42416);
 }
 
 static void check_profile_file(HMODULE kernel)
@@ -857,6 +942,27 @@ static void check_profile_file(HMODULE kernel)
     if (!write(L"Console",L"Width",NULL,path) || number(L"Console",L"Width",7,path)!=7 ||
         !write(L"Console",NULL,NULL,path) || read(L"Console",L"Font",NULL,value,12,path))
         ExitProcess(2223);
+}
+
+static void check_file_association(void)
+{
+    HMODULE shell=LoadLibraryW(L"shell32.dll");
+    HRESULT (WINAPI *create)(REFIID,void **)=(void *)required(shell,"SHCreateAssociationRegistration");
+    void (WINAPI *release)(void *)=(void *)required(shell,"SHFree");
+    static const GUID iid={0x4e530b0a,0xe611,0x4c77,{0xa3,0xac,0x90,0x31,0xd0,0x22,0x28,0x1b}};
+    IApplicationAssociationRegistration *registration;
+    WCHAR *name;
+    if (create(&iid,(void **)&registration)!=S_OK ||
+        IApplicationAssociationRegistration_QueryCurrentDefault(registration,L".execmime",
+            AT_FILEEXTENSION,AL_EFFECTIVE,&name)!=S_OK || !name || lstrcmpW(name,L"Execute.Test"))
+        ExitProcess(42520);
+    release(name);
+    if (IApplicationAssociationRegistration_QueryCurrentDefault(registration,L"https",AT_URLPROTOCOL,
+            AL_EFFECTIVE,&name)!=HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION) || name ||
+        IApplicationAssociationRegistration_QueryCurrentDefault(registration,L"missing-dot",AT_FILEEXTENSION,
+            AL_EFFECTIVE,&name)!=E_INVALIDARG || IApplicationAssociationRegistration_Release(registration))
+        ExitProcess(42521);
+    FreeLibrary(shell);
 }
 
 static void check_localized_names(HMODULE kernel)
@@ -1397,9 +1503,70 @@ static void check_system_helpers(HMODULE kernel)
         !cancel(wait,INVALID_HANDLE_VALUE) || !CloseHandle(source) || !CloseHandle(done)) ExitProcess(2245);
 }
 
+static void check_restricted_token(HMODULE adv)
+{
+#define TOKEN_API(name) __typeof__(&name) p##name=(void *)required(adv,#name)
+    TOKEN_API(OpenProcessToken);
+    TOKEN_API(DuplicateTokenEx);
+    TOKEN_API(CreateRestrictedToken);
+    TOKEN_API(GetTokenInformation);
+    TOKEN_API(SetTokenInformation);
+    TOKEN_API(AdjustTokenPrivileges);
+    TOKEN_API(IsTokenRestricted);
+    TOKEN_API(AccessCheck);
+    TOKEN_API(InitializeAcl);
+    TOKEN_API(AddAccessAllowedAce);
+#undef TOKEN_API
+    SID world={SID_REVISION,1,SECURITY_WORLD_SID_AUTHORITY,{SECURITY_WORLD_RID}};
+    SID code={SID_REVISION,1,SECURITY_NT_AUTHORITY,{SECURITY_RESTRICTED_CODE_RID}};
+    SID low={SID_REVISION,1,SECURITY_MANDATORY_LABEL_AUTHORITY,{SECURITY_MANDATORY_LOW_RID}};
+    SID_AND_ATTRIBUTES deny_only={&world,0},restricting={&code,0};
+    LUID_AND_ATTRIBUTES remove={{23,0},0};
+    TOKEN_MANDATORY_LABEL label={{&low,SE_GROUP_INTEGRITY}};
+    TOKEN_PRIVILEGES privileges={1,{{{23,0},SE_PRIVILEGE_ENABLED}}};
+    DWORD used,granted;
+    HANDLE original,filtered,copy,impersonation;
+    if (!pOpenProcessToken(GetCurrentProcess(),TOKEN_ALL_ACCESS,&original) ||
+        !pCreateRestrictedToken(original,0,1,&deny_only,1,&remove,1,&restricting,&filtered) ||
+        !pIsTokenRestricted(filtered) || pIsTokenRestricted(original) ||
+        !pAdjustTokenPrivileges(filtered,FALSE,&privileges,0,NULL,NULL) || GetLastError()!=ERROR_NOT_ALL_ASSIGNED ||
+        !pGetTokenInformation(filtered,TokenPrivileges,&privileges,sizeof(privileges),&used) ||
+        privileges.PrivilegeCount || used!=sizeof(DWORD) ||
+        !pGetTokenInformation(original,TokenPrivileges,&privileges,sizeof(privileges),&used) ||
+        privileges.PrivilegeCount!=1) ExitProcess(2291);
+    if (!DuplicateHandle(GetCurrentProcess(),filtered,GetCurrentProcess(),&copy,TOKEN_QUERY,FALSE,0) ||
+        pSetTokenInformation(copy,TokenIntegrityLevel,&label,sizeof(label)) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        !pSetTokenInformation(filtered,TokenIntegrityLevel,&label,sizeof(label)) ||
+        !pDuplicateTokenEx(filtered,TOKEN_QUERY,NULL,SecurityImpersonation,TokenImpersonation,&impersonation) ||
+        !CloseHandle(filtered)) ExitProcess(2292);
+    struct { TOKEN_MANDATORY_LABEL label; SID sid; } result;
+    if (!pGetTokenInformation(copy,TokenIntegrityLevel,&result,sizeof(result),&used) ||
+        result.sid.SubAuthority[0]!=SECURITY_MANDATORY_LOW_RID ||
+        !pGetTokenInformation(original,TokenIntegrityLevel,&result,sizeof(result),&used) ||
+        result.sid.SubAuthority[0]!=SECURITY_MANDATORY_MEDIUM_RID) ExitProcess(2293);
+    union { TOKEN_USER user; BYTE bytes[128]; } owner;
+    union { ACL acl; BYTE bytes[256]; } access;
+    if (!pGetTokenInformation(original,TokenUser,&owner,sizeof(owner),&used)) ExitProcess(2294);
+    SECURITY_DESCRIPTOR descriptor={SECURITY_DESCRIPTOR_REVISION,0,SE_DACL_PRESENT,
+                                    owner.user.User.Sid,&world,NULL,&access.acl};
+    GENERIC_MAPPING mapping={1,2,4,7};
+    PRIVILEGE_SET set;
+    BOOL allowed;
+    used=sizeof(set);
+    if (!pInitializeAcl(&access.acl,sizeof(access),ACL_REVISION) ||
+        !pAddAccessAllowedAce(&access.acl,ACL_REVISION,GENERIC_READ,&world) ||
+        !pAddAccessAllowedAce(&access.acl,ACL_REVISION,GENERIC_READ,&code) ||
+        !pAccessCheck(&descriptor,impersonation,1,&mapping,&set,&used,&granted,&allowed) || allowed || granted ||
+        !pAddAccessAllowedAce(&access.acl,ACL_REVISION,GENERIC_ALL,owner.user.User.Sid) ||
+        !pAccessCheck(&descriptor,impersonation,1,&mapping,&set,&used,&granted,&allowed) || !allowed || granted!=1 ||
+        !pAccessCheck(&descriptor,impersonation,2,&mapping,&set,&used,&granted,&allowed) || allowed || granted ||
+        !CloseHandle(impersonation) || !CloseHandle(copy) || !CloseHandle(original)) ExitProcess(2295);
+}
+
 static void check_shell_queries(HMODULE kernel)
 {
     HMODULE adv=LoadLibraryW(L"advapi32.dll"),user=LoadLibraryW(L"user32.dll");
+    check_restricted_token(adv);
     BOOL (WINAPI *member)(HANDLE,PSID,BOOL *)=(void *)required(adv,"CheckTokenMembership");
     BOOL (WINAPI *open)(HANDLE,DWORD,HANDLE *)=(void *)required(adv,"OpenProcessToken");
     BOOL (WINAPI *duplicate)(HANDLE,DWORD,SECURITY_ATTRIBUTES *,SECURITY_IMPERSONATION_LEVEL,TOKEN_TYPE,HANDLE *)=
@@ -1476,7 +1643,7 @@ static void check_native_waits(HMODULE kernel)
     BYTE bytes[128];
     ACL *acl=(ACL *)bytes;
     BOOLEAN previous;
-    if ((DWORD)adjust(10,TRUE,FALSE,&previous)!=0xc0000022 || as_self(SecurityImpersonation) || !revert() ||
+    if ((DWORD)adjust(10,TRUE,FALSE,&previous)!=0xc0000061 || as_self(SecurityImpersonation) || !revert() ||
         !init(acl,sizeof(bytes),ACL_REVISION) || !deny(acl,ACL_REVISION,GENERIC_WRITE,&world) ||
         acl->AceCount!=1 || ((ACE_HEADER *)(acl+1))->AceType!=ACCESS_DENIED_ACE_TYPE) ExitProcess(2274);
     FreeLibrary(adv);
@@ -1763,8 +1930,10 @@ static void check_wine_imports(void)
     check_guest_apc(kernel32);
     check_thread_context(kernel32);
     check_profile_file(kernel32);
+    check_file_association();
     check_localized_names(kernel32);
     check_completion_port(kernel32);
+    check_directory_packets(kernel32);
     check_named_pipes(kernel32);
     check_console_lifetime(kernel32);
     check_native_environment();
@@ -1927,6 +2096,7 @@ void start(void)
     check_avl_table();
     check_generic_table();
     check_service_sid();
+    check_package_sid();
     check_local_memory();
     check_directory_query();
     check_guest_session();
@@ -2061,6 +2231,7 @@ void start(void)
         check_ddraw_readback(hwnd);
         check_d3d8_readback(hwnd);
         HMODULE gdi=GetModuleHandleW(L"gdi32.dll");
+        check_desktop_dc(gdi);
         int (WINAPI *choose)(HDC,const PIXELFORMATDESCRIPTOR *)=(void *)required(gdi,"ChoosePixelFormat");
         int (WINAPI *format)(HDC)=(void *)required(gdi,"GetPixelFormat");
         BOOL (WINAPI *set)(HDC,int,const PIXELFORMATDESCRIPTOR *)=(void *)required(gdi,"SetPixelFormat");
