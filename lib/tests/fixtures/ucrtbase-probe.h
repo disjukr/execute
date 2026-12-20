@@ -491,6 +491,18 @@ static void check_ucrtbase_native_compiler_descriptors(HMODULE module)
 static void check_ucrtbase_dwm_imports(HMODULE module)
 {
     short (*classify)(float)=(void *)GetProcAddress(module,"_o__fdclass");
+    short (*ftest)(float *)=(void *)GetProcAddress(module,"_fdtest");
+    short (*dtest)(double *)=(void *)GetProcAddress(module,"_dtest");
+    float f=-1.5f;
+    float (*exp2_f)(float)=(void *)GetProcAddress(module,"exp2f");
+    float (*log2_f)(float)=(void *)GetProcAddress(module,"log2f");
+    float (*hypot_f)(float,float)=(void *)GetProcAddress(module,"_hypotf");
+    double (*trunc_d)(double)=(void *)GetProcAddress(module,"trunc");
+    REQUIRE(exp2_f && log2_f && hypot_f && trunc_d && exp2_f(-2)==0.25f &&
+        log2_f(8)==3 && hypot_f(3,4)==5 && trunc_d(-2.9)==-2,1681);
+    double d=-0.0;
+    REQUIRE(ftest && dtest && ftest(&f)==-1 && dtest(&d)==0 &&
+        f==-1.5f && (FARPROC)dtest==GetProcAddress(module,"_ldtest"), 1680);
     int (*compare)(const WCHAR *,const WCHAR *,void *)=(void *)GetProcAddress(module,"_o__wcsicmp_l");
     int (*print_line)(const char *)=(void *)GetProcAddress(module,"puts");
     void *(*stream)(unsigned)=(void *)GetProcAddress(module,"__acrt_iob_func");
