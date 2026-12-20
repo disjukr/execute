@@ -529,7 +529,8 @@ hold alternative providers selected by the runtime.
 | `iertutil.dll`, `urlmon.dll` | URI handling and MIME type detection. | `dlls/urlmon-build.js` |
 | `setupapi.dll` | Enumerates the guest device namespace shared with Configuration Manager. | `dlls` |
 | `winhttp.dll` | Reads per-user proxy settings from the guest registry. No HTTP transport. | `dlls` |
-| `wininet.dll` | Local WinINet sessions, HTTP handles, options and callbacks. HTTP sends report disconnected. | `dlls` |
+| `wininet.dll` | URL parsing, local WinINet sessions, HTTP handles, options and callbacks. HTTP sends report disconnected. | `dlls` |
+| `wintrust.dll` | File policy and embedded certificate checks. A signature alone does not establish trust. | `dlls` |
 | `mfplat.dll` | Media Foundation clock, frame rate conversions, aligned memory buffers and shared subranges. | `dlls/mfplat.c` |
 | `mmdevapi.dll` | Shared-mode WASAPI rendering, device enumeration, properties and audio clock. | `dlls` |
 | `winmm.dll` | Waveform playback, pause and restart, MIDI output, multimedia timers, time queries and timer resolution. | `dlls`, `wow64` |

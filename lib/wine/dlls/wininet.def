@@ -23,3 +23,6 @@ HttpSendRequestW
 InternetReadFile
 HttpQueryInfoA
 HttpQueryInfoW
+InternetCrackUrlA
+InternetCrackUrlW
+InternetCanonicalizeUrlW

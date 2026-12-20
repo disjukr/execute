@@ -3,6 +3,10 @@
  * network interface or socket provider to establish a route through. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#ifdef _WIN64
+#include <shlwapi.h>
+#include <wctype.h>
+#endif
 #include <stdint.h>
 #undef DECLSPEC_IMPORT
 #define DECLSPEC_IMPORT
@@ -229,3 +233,15 @@ BOOL WINAPI InternetSetOptionA(HINTERNET h,DWORD option,void *buffer,DWORD size)
 #undef InternetSetStatusCallback
 INTERNET_STATUS_CALLBACK WINAPI InternetSetStatusCallback(HINTERNET h,INTERNET_STATUS_CALLBACK cb)
 { return InternetSetStatusCallbackA(h,cb); }
+
+#ifdef _WIN64
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof((a)[0]))
+#define wcsnicmp _wcsnicmp
+static WCHAR *find_character(const WCHAR *str,WCHAR ch,size_t length)
+{
+    for (size_t i=0;i<length;i++) if (str[i]==ch) return (WCHAR *)(str+i);
+    return NULL;
+}
+#define wmemchr find_character
+#include "wine-wininet-url.inc"
+#endif
