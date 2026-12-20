@@ -81,10 +81,17 @@ static INT_PTR CALLBACK resource_dialog_proc(HWND hwnd, UINT msg, WPARAM wp, LPA
     return FALSE;
 }
 
-static UINT label_clicks,label_colors;
+static UINT label_clicks,label_colors,button_clicks;
+static HWND last_button;
 
 static INT_PTR CALLBACK controls_dialog_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if (msg==WM_COMMAND && LOWORD(wp)>=213 && LOWORD(wp)<=215 && HIWORD(wp)==BN_CLICKED) {
+        if (!lp || GetDlgItem(hwnd,LOWORD(wp))!=(HWND)lp || GetCapture()) ExitProcess(25020);
+        button_clicks++;
+        last_button=(HWND)lp;
+        return TRUE;
+    }
     if (msg==WM_CTLCOLORSTATIC && GetDlgCtrlID((HWND)lp)==211) {
         label_colors++;
         return (INT_PTR)GetSysColorBrush(COLOR_WINDOW);
@@ -137,6 +144,39 @@ static void check_control_labels(HWND dialog,HMODULE gdi)
     if (select(dc,original)!=bitmap || !destroy_object(bitmap) || !destroy_dc(dc)) ExitProcess(25016);
 }
 
+static void check_control_buttons(HWND dialog)
+{
+    HWND push=GetDlgItem(dialog,213);
+    HWND check=GetDlgItem(dialog,214);
+    HWND tri=GetDlgItem(dialog,215);
+    if (!push || !check || !tri || !SendMessageW(push,WM_GETFONT,0,0) ||
+        SendMessageW(push,WM_GETDLGCODE,0,0)!=(DLGC_BUTTON|DLGC_DEFPUSHBUTTON) ||
+        SendMessageW(check,WM_GETDLGCODE,0,0)!=DLGC_BUTTON) ExitProcess(25021);
+    SendMessageW(push,BM_SETSTYLE,BS_PUSHBUTTON,TRUE);
+    if (SendMessageW(push,WM_GETDLGCODE,0,0)!=(DLGC_BUTTON|DLGC_UNDEFPUSHBUTTON)) ExitProcess(25022);
+    SendMessageW(push,BM_CLICK,0,0);
+    if (button_clicks!=1 || last_button!=push || GetCapture() ||
+        (SendMessageW(push,BM_GETSTATE,0,0)&BST_PUSHED)) ExitProcess(25023);
+    SendMessageW(check,BM_CLICK,0,0);
+    if (button_clicks!=2 || last_button!=check || SendMessageW(check,BM_GETCHECK,0,0)!=BST_CHECKED)
+        ExitProcess(25024);
+    SendMessageW(check,WM_LBUTTONDOWN,0,MAKELPARAM(2,2));
+    if (GetCapture()!=check || !(SendMessageW(check,BM_GETSTATE,0,0)&BST_PUSHED)) ExitProcess(25025);
+    SendMessageW(check,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(-1,-1));
+    SendMessageW(check,WM_LBUTTONUP,0,MAKELPARAM(-1,-1));
+    if (button_clicks!=2 || GetCapture() || SendMessageW(check,BM_GETCHECK,0,0)!=BST_CHECKED)
+        ExitProcess(25026);
+    SendMessageW(check,WM_KEYDOWN,VK_SPACE,0);
+    SendMessageW(check,WM_KEYUP,VK_SPACE,0);
+    if (button_clicks!=3 || last_button!=check || SendMessageW(check,BM_GETCHECK,0,0)) ExitProcess(25027);
+    for (UINT i=1;i<=3;i++) {
+        SendMessageW(tri,BM_CLICK,0,0);
+        if (last_button!=tri || SendMessageW(tri,BM_GETCHECK,0,0)!=i%3) ExitProcess(25028);
+    }
+    SendMessageW(check,BM_SETCHECK,BST_INDETERMINATE,0);
+    if (SendMessageW(check,BM_GETCHECK,0,0)!=BST_CHECKED || button_clicks!=6) ExitProcess(25029);
+}
+
 static void check_dialog_resources(void)
 {
     HMODULE user=GetModuleHandleW(L"user32.dll"), gdi=GetModuleHandleW(L"gdi32.dll"), exe=GetModuleHandleW(NULL);
@@ -155,6 +195,7 @@ static void check_dialog_resources(void)
     HWND controls=create(exe,MAKEINTRESOURCEW(210),NULL,controls_dialog_proc,0);
     if (!controls) ExitProcess(25010);
     check_control_labels(controls,gdi);
+    check_control_buttons(controls);
     if (!DestroyWindow(controls)) ExitProcess(25017);
     WNDCLASSW cls={.lpfnWndProc=resource_control_proc,.lpszClassName=L"Execute Resource Control"};
     ATOM atom=RegisterClassW(&cls);

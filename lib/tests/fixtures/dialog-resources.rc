@@ -28,6 +28,9 @@ FONT 12, "테스트 Sans", 400, 0, 0
 BEGIN
     CONTROL "&Ai", 211, "Static", 0x50000100, 5, 5, 80, 16
     LTEXT "Ai", 212, 5, 25, 80, 14
+    DEFPUSHBUTTON "Ai", 213, 5, 45, 32, 16
+    AUTOCHECKBOX "Ai", 214, 40, 45, 32, 16
+    AUTO3STATE "Ai", 215, 75, 45, 32, 16
 END
 
 ResourceModal DIALOG 6, 8, 80, 40

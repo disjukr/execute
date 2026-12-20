@@ -179,20 +179,33 @@ static LRESULT CALLBACK static_control_proc(HWND hwnd, UINT msg, WPARAM wp, LPAR
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 
+#include "user32-button.h"
+
 static LPCWSTR production_control_class(LPCWSTR name)
 {
     static CRITICAL_SECTION lock={.LockCount=-1};
-    static ATOM atom;
-    if (IS_INTRESOURCE(name) || CompareStringOrdinal(name,-1,L"Static",-1,TRUE)!=CSTR_EQUAL)
-        return production_edit_class(name);
-    EnterCriticalSection(&lock);
-    if (!atom) {
-        const WNDCLASSEXW info={.cbSize=sizeof(info),.style=CS_DBLCLKS|CS_PARENTDC|CS_GLOBALCLASS,
-            .cbWndExtra=sizeof(LONG_PTR),.lpfnWndProc=static_control_proc,
-            .hInstance=GetModuleHandleW(L"user32.dll"),.lpszClassName=L"Static"};
-        atom=register_class_ex_w(&info);
+    static struct {
+        LPCWSTR name;
+        WNDPROC proc;
+        int extra;
+        ATOM atom;
+    } controls[]={
+        {L"Static",static_control_proc,sizeof(LONG_PTR)},
+        {L"Button",button_control_proc,2*sizeof(LONG_PTR)},
+    };
+    if (IS_INTRESOURCE(name)) return name;
+    for (UINT i=0;i<ARRAYSIZE(controls);i++) {
+        if (CompareStringOrdinal(name,-1,controls[i].name,-1,TRUE)!=CSTR_EQUAL) continue;
+        EnterCriticalSection(&lock);
+        if (!controls[i].atom) {
+            const WNDCLASSEXW info={.cbSize=sizeof(info),.style=CS_DBLCLKS|CS_PARENTDC|CS_GLOBALCLASS,
+                .cbWndExtra=controls[i].extra,.lpfnWndProc=controls[i].proc,
+                .hInstance=GetModuleHandleW(L"user32.dll"),.lpszClassName=controls[i].name};
+            controls[i].atom=register_class_ex_w(&info);
+        }
+        ATOM result=controls[i].atom;
+        LeaveCriticalSection(&lock);
+        return result ? MAKEINTRESOURCEW(result) : name;
     }
-    ATOM result=atom;
-    LeaveCriticalSection(&lock);
-    return result ? MAKEINTRESOURCEW(result) : name;
+    return production_edit_class(name);
 }
