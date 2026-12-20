@@ -9,6 +9,7 @@ try {
   const baseURL = new URL('../assets/', location.href);
   const sharedCode = location.search === '?shared-code';
   const name = location.search === '?tls-delay' ? 'static-tls-delay.exe'
+    : location.search === '?vulkan-requirements' ? 'vulkan-requirements.exe'
     : location.search === '?tls' ? 'static-tls.exe'
     : location.search === '?char-next' ? 'user32-char-next.exe'
     : location.search === '?char-next32' ? 'user32-char-next32.exe'
@@ -129,6 +130,10 @@ try {
     files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
   }));
   const dragFixture = name === 'shell-drag-accept.exe';
+  const vulkanFixture = name === 'vulkan-requirements.exe';
+  if (vulkanFixture) await Promise.all(['vulkan-1.dll','user32.dll','gdi32.dll','kernelbase.dll','ucrtbase.dll'].map(async name => {
+    files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
+  }));
   if (name.startsWith('user32-char-') || name.startsWith('wow64-') || name.startsWith('winsock-')) {
     const extra=name.endsWith('32.exe') || name.startsWith('wow64-') ?
       ['wow64host.exe','user32.dll','gdi32.dll','kernelbase.dll','i386-user32.dll','i386-kernel32.dll','i386-ntdll.dll','i386-gdi32.dll'] :
@@ -352,6 +357,7 @@ try {
     path, output, {
       guestNetwork,
       runtimeD3D9:name==='wow64-d3d9.exe',
+      runtimeVulkan:vulkanFixture,
       dllSearch:location.search==='?wow64-imports-host' ? {filesystemFirst:['OLEAUT32.dll']} : undefined,
       directoryWatchHost:watchHost,
       directoryWatchPort:watchChannel?.port2,
