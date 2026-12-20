@@ -991,6 +991,30 @@ static void check_file_association(void)
     FreeLibrary(shell);
 }
 
+static void check_explicit_app_id(void)
+{
+    HMODULE shell=LoadLibraryW(L"shell32.dll");
+    HRESULT (WINAPI *set)(PCWSTR)=(void *)required(shell,"SetCurrentProcessExplicitAppUserModelID");
+    HRESULT (WINAPI *get)(PWSTR *)=(void *)required(shell,"GetCurrentProcessExplicitAppUserModelID");
+    void (WINAPI *release)(void *)=(void *)required(LoadLibraryW(L"combase.dll"),"CoTaskMemFree");
+    PWSTR value=(PWSTR)1;
+    WCHAR name[129]=L"Example.Editor";
+    if (get(&value)!=E_FAIL || value || set(name)!=S_OK) ExitProcess(42710);
+    name[0]='X';
+    if (get(&value)!=S_OK || !value || lstrcmpW(value,L"Example.Editor")) ExitProcess(42711);
+    for (unsigned i=0;i<127;++i) name[i]=L'a';
+    name[127]=0;
+    if (set(name)!=S_OK || lstrcmpW(value,L"Example.Editor")) ExitProcess(42712);
+    release(value);
+    name[127]='b';
+    name[128]=0;
+    if (set(name)!=E_INVALIDARG || get(&value)!=S_OK || !value) ExitProcess(42713);
+    name[127]=0;
+    if (lstrcmpW(value,name)) ExitProcess(42714);
+    release(value);
+    if (set(L"")!=S_OK || get(&value)!=E_FAIL || value) ExitProcess(42715);
+}
+
 static void check_localized_names(HMODULE kernel)
 {
     HMODULE shell=LoadLibraryW(L"shell32.dll");
@@ -2064,6 +2088,7 @@ static void check_wine_imports(void)
     check_thread_context(kernel32);
     check_profile_file(kernel32);
     check_file_association();
+    check_explicit_app_id();
     check_localized_names(kernel32);
     check_completion_port(kernel32);
     check_directory_packets(kernel32);

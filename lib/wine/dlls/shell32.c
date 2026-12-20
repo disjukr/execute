@@ -206,6 +206,43 @@ HRESULT WINAPI SHGetMalloc(IMalloc **out)
     return get ? get(MEMCTX_TASK,out) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
 }
 
+/* The explicit AppUserModelID belongs to the process. The 128 UTF-16
+ * slots include the terminator. An empty ID clears the previous value. */
+static SRWLOCK app_id_lock;
+static WCHAR explicit_app_id[128];
+
+HRESULT WINAPI SetCurrentProcessExplicitAppUserModelID(PCWSTR name)
+{
+    if (!name) return E_INVALIDARG;
+    unsigned n=0;
+    while (n<ARRAYSIZE(explicit_app_id) && name[n]) ++n;
+    if (n==ARRAYSIZE(explicit_app_id)) return E_INVALIDARG;
+    AcquireSRWLockExclusive(&app_id_lock);
+    for (unsigned i=0;i<=n;++i) explicit_app_id[i]=name[i];
+    ReleaseSRWLockExclusive(&app_id_lock);
+    return S_OK;
+}
+
+HRESULT WINAPI GetCurrentProcessExplicitAppUserModelID(PWSTR *out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    WCHAR name[ARRAYSIZE(explicit_app_id)];
+    AcquireSRWLockShared(&app_id_lock);
+    shell_strcpy(name,explicit_app_id);
+    ReleaseSRWLockShared(&app_id_lock);
+    if (!name[0]) return E_FAIL;
+
+    IMalloc *allocator;
+    HRESULT hr=SHGetMalloc(&allocator);
+    if (FAILED(hr)) return hr;
+    PWSTR copy=IMalloc_Alloc(allocator,(shell_strlen(name)+1)*sizeof(WCHAR));
+    IMalloc_Release(allocator);
+    if (!copy) return E_OUTOFMEMORY;
+    *out=shell_strcpy(copy,name);
+    return S_OK;
+}
+
 void *WINAPI SHAlloc(SIZE_T size)
 {
     task_alloc_fn alloc;
