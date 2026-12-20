@@ -7,6 +7,9 @@
 #include <softpub.h>
 #include "pe-certificate.h"
 
+#define TRACE(...) ((void)0)
+#include "wine-wintrust.inc"
+
 static LONG verify_file(const GUID *action,WINTRUST_DATA *data)
 {
     static const GUID generic=WINTRUST_ACTION_GENERIC_VERIFY_V2;

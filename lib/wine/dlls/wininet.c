@@ -91,12 +91,85 @@ static void *clear_bytes(void *ptr,int value,size_t count)
 #undef free
 #undef memset
 
+#ifdef _WIN64
+#include "wine-wininet-headers.inc"
+#endif
 typedef struct {
     object_header_t hdr;
     object_header_t *parent;
+#ifdef _WIN64
+    CRITICAL_SECTION headers_section;
+    HTTPHEADERW *custHeaders;
+    DWORD nCustHeaders;
+#endif
 } offline_object;
+#ifdef _WIN64
+typedef offline_object http_request_t;
+#define wcsdup _wcsdup
+#define wcsicmp _wcsicmp
+#include "wine-wininet-request.inc"
+#ifndef ERROR_INTERNET_SEC_CERT_WEAK_SIGNATURE
+#define ERROR_INTERNET_SEC_CERT_WEAK_SIGNATURE (INTERNET_ERROR_BASE + 62)
+#endif
+
+/* Wine dialogs.c policy for a desktop without an interactive WinINet
+ * credential/certificate prompt. An offline request has no HTTP status. */
+DWORD WINAPI InternetErrorDlg(HWND window,HINTERNET handle,DWORD error,DWORD flags,void **data)
+{
+    BOOL silent=flags&FLAGS_ERROR_UI_FLAGS_NO_UI;
+    BOOL filter=flags&FLAGS_ERROR_UI_FILTER_FOR_ERRORS;
+    if (!window && !silent) return ERROR_INVALID_HANDLE;
+    if (handle) {
+        object_header_t *obj=get_handle_object(handle);
+        if (!obj) return ERROR_INVALID_HANDLE;
+        BOOL request=obj->htype==WH_HHTTPREQ;
+        WININET_Release(obj);
+        if (!request) return ERROR_SUCCESS;
+    }
+    switch (error) {
+    case ERROR_SUCCESS:
+        if (!filter) return ERROR_SUCCESS;
+        /* fall through */
+    case ERROR_INTERNET_INCORRECT_PASSWORD:
+        return handle ? ERROR_SUCCESS : ERROR_INVALID_PARAMETER;
+    case ERROR_INTERNET_CLIENT_AUTH_CERT_NEEDED:
+    case ERROR_INTERNET_INSERT_CDROM:
+        return handle ? ERROR_CANCELLED : ERROR_INVALID_PARAMETER;
+    case ERROR_HTTP_COOKIE_NEEDS_CONFIRMATION:
+        return silent ? ERROR_HTTP_COOKIE_DECLINED : ERROR_CANCELLED;
+    case ERROR_INTERNET_HTTPS_TO_HTTP_ON_REDIR:
+    case ERROR_INTERNET_CHG_POST_IS_NON_SECURE:
+        return silent ? ERROR_SUCCESS : ERROR_CANCELLED;
+    case ERROR_INTERNET_HTTP_TO_HTTPS_ON_REDIR:
+    case ERROR_INTERNET_POST_IS_NON_SECURE:
+        return ERROR_SUCCESS;
+    case ERROR_INTERNET_SEC_CERT_ERRORS:
+    case ERROR_INTERNET_SEC_CERT_CN_INVALID:
+    case ERROR_INTERNET_SEC_CERT_DATE_INVALID:
+    case ERROR_INTERNET_INVALID_CA:
+    case ERROR_INTERNET_SEC_CERT_REV_FAILED:
+    case ERROR_INTERNET_SEC_CERT_WEAK_SIGNATURE:
+    case ERROR_HTTP_REDIRECT_NEEDS_CONFIRMATION:
+    case ERROR_INTERNET_BAD_AUTO_PROXY_SCRIPT:
+    case ERROR_INTERNET_UNABLE_TO_DOWNLOAD_SCRIPT:
+    case ERROR_INTERNET_MIXED_SECURITY:
+    case ERROR_INTERNET_HTTPS_HTTP_SUBMIT_REDIR:
+        return ERROR_CANCELLED;
+    default:
+        return filter ? ERROR_SUCCESS : ERROR_CANCELLED;
+    }
+}
+#endif
 static void destroy_object(object_header_t *obj)
 {
+#ifdef _WIN64
+    if (obj->htype==WH_HHTTPREQ) {
+        http_request_t *req=(http_request_t *)obj;
+        while (req->nCustHeaders) HTTP_DeleteCustomHeader(req,req->nCustHeaders-1);
+        free(req->custHeaders);
+        DeleteCriticalSection(&req->headers_section);
+    }
+#endif
     object_header_t *parent=((offline_object *)obj)->parent;
     if (parent) WININET_Release(parent);
 }
@@ -119,8 +192,21 @@ static DWORD read_response(object_header_t *obj,void *buffer,DWORD size,DWORD *r
     *read=0;
     return obj->htype==WH_HHTTPREQ ? ERROR_INTERNET_INCORRECT_HANDLE_STATE : ERROR_INTERNET_INCORRECT_HANDLE_TYPE;
 }
+static DWORD write_body(object_header_t *obj,const void *buffer,DWORD size,DWORD *written)
+{
+    if (!written) return ERROR_INVALID_PARAMETER;
+    *written=0;
+    return obj->htype==WH_HHTTPREQ ? ERROR_INTERNET_INCORRECT_HANDLE_STATE : ERROR_INVALID_HANDLE;
+}
+static DWORD available(object_header_t *obj,DWORD *bytes,DWORD flags,DWORD_PTR context)
+{
+    if (!bytes) return ERROR_INVALID_PARAMETER;
+    *bytes=0;
+    return obj->htype==WH_HHTTPREQ ? ERROR_INTERNET_INCORRECT_HANDLE_STATE : ERROR_INTERNET_INCORRECT_HANDLE_TYPE;
+}
 static const object_vtbl_t offline_vtbl={
     .Destroy=destroy_object,.QueryOption=query_option,.SetOption=INET_SetOption,.ReadFile=read_response,
+    .WriteFile=write_body,.QueryDataAvailable=available,
 };
 
 static HINTERNET open_child(HINTERNET handle,WH_TYPE parent_type,WH_TYPE type,DWORD flags,DWORD_PTR context)
@@ -142,6 +228,9 @@ static HINTERNET open_child(HINTERNET handle,WH_TYPE parent_type,WH_TYPE type,DW
     }
     obj->parent=parent;
     obj->hdr.htype=type;
+#ifdef _WIN64
+    if (type==WH_HHTTPREQ) InitializeCriticalSection(&obj->headers_section);
+#endif
     obj->hdr.dwContext=context;
     obj->hdr.dwFlags=flags;
     list_add_head(&parent->children,&obj->hdr.entry);
@@ -207,6 +296,15 @@ BOOL WINAPI HttpSendRequestA(HINTERNET h,LPCSTR headers,DWORD count,void *body,D
 { return no_response(h,ERROR_INTERNET_DISCONNECTED); }
 BOOL WINAPI HttpSendRequestW(HINTERNET h,LPCWSTR headers,DWORD count,void *body,DWORD size)
 { return no_response(h,ERROR_INTERNET_DISCONNECTED); }
+/* No upload stream is opened when transport setup fails. */
+BOOL WINAPI HttpSendRequestExW(HINTERNET h,INTERNET_BUFFERSW *in,INTERNET_BUFFERSW *out,
+                               DWORD flags,DWORD_PTR context)
+{ return no_response(h,ERROR_INTERNET_DISCONNECTED); }
+BOOL WINAPI HttpEndRequestW(HINTERNET h,INTERNET_BUFFERSW *out,DWORD flags,DWORD_PTR context)
+{
+    if (out) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    return no_response(h,ERROR_INTERNET_INCORRECT_HANDLE_STATE);
+}
 BOOL WINAPI HttpQueryInfoA(HINTERNET h,DWORD level,void *buffer,DWORD *size,DWORD *index)
 { return no_response(h,ERROR_HTTP_HEADER_NOT_FOUND); }
 BOOL WINAPI HttpQueryInfoW(HINTERNET h,DWORD level,void *buffer,DWORD *size,DWORD *index)

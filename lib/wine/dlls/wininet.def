@@ -26,3 +26,9 @@ HttpQueryInfoW
 InternetCrackUrlA
 InternetCrackUrlW
 InternetCanonicalizeUrlW
+InternetWriteFile
+InternetQueryDataAvailable
+HttpSendRequestExW
+HttpEndRequestW
+HttpAddRequestHeadersW
+InternetErrorDlg
