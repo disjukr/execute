@@ -12,6 +12,7 @@ void start(void)
     HMODULE second=LoadLibraryExW(L"kernelbase.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (second!=core || !FreeLibrary(second)) ExitProcess(5);
     switch (*GetCommandLineA()) {
+        case 'a':
         case 'd':
         case 'D':
         case 't':
