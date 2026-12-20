@@ -340,6 +340,29 @@ static void check_legacy_runtime(void)
         ExitProcess(218);
 }
 
+static void check_crt_stream_table(void)
+{
+    HMODULE crt=LoadLibraryW(L"ucrtbase.dll");
+    int (CDECL *get_max)(void)=(void *)required(crt,"_getmaxstdio");
+    int (CDECL *set_max)(int)=(void *)required(crt,"_setmaxstdio");
+    int (CDECL *open_file)(void **,const char *,const char *)=(void *)required(crt,"fopen_s");
+    int (CDECL *close_file)(void *)=(void *)required(crt,"fclose");
+    int (CDECL *temp)(char *,SIZE_T)=(void *)required(crt,"_mktemp_s");
+    int (CDECL *access_file)(const char *,int)=(void *)required(crt,"_access");
+    int (CDECL *unlink_file)(const char *)=(void *)required(crt,"_unlink");
+    char path[]="C:\\test-XXXXXX";
+    char next[]="C:\\test-XXXXXX";
+    void *file=NULL,*other=NULL;
+    int before=get_max();
+    if (before!=512 || set_max(8192)!=8192 || get_max()!=8192 || set_max(4)!=4 ||
+        temp(path,sizeof(path)) || access_file(path,0)!=-1 ||
+        open_file(&file,path,"w+b") || !file || access_file(path,0)) ExitProcess(1741);
+    if (temp(next,sizeof(next)) || !lstrcmpA(path,next) || !open_file(&other,next,"wb") ||
+        other || access_file(next,0)!=-1 || close_file(file)) ExitProcess(1742);
+    if (open_file(&other,path,"rb") || !other || close_file(other) || set_max(3)!=3 ||
+        unlink_file(path) || set_max(before)!=before) ExitProcess(1743);
+}
+
 static void check_crt_calendar(void)
 {
     HMODULE crt=LoadLibraryW(L"ucrtbase.dll");
@@ -2678,6 +2701,7 @@ void start(void)
     check_crt_locales();
     check_crt_file_position();
     check_crt_calendar();
+    check_crt_stream_table();
     check_shell_ansi_paths();
     check_association();
     check_legacy_runtime();

@@ -82,6 +82,8 @@ static BOOL crt_random(void *output,ULONG bytes)
     return GuiRequest(NULL,GUI_GUEST_RANDOM,bytes,output)!=0;
 }
 #define RtlGenRandom crt_random
+struct compact_file;
+int CDECL fflush(struct compact_file *);
 #define strerror_s execute_strerror_s
 #include "wine-functions.inc"
 #undef strerror_s

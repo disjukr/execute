@@ -168,6 +168,12 @@ compact_file *CDECL _wpopen(const WCHAR *command,const WCHAR *mode)
         return NULL;
     }
     compact_file *stream=crt_lock_descriptor(fd);
+    if (!crt_reserve_stream(stream)) {
+        crt_unlock_descriptor(stream);
+        _close(fd);
+        CloseHandle(pi.hProcess);
+        return NULL;
+    }
     stream->mode=read ? crt_can_read : crt_can_write;
     stream->descriptor_only=FALSE;
     stream->child=pi.hProcess;

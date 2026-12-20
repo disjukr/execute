@@ -31,6 +31,7 @@ typedef struct compact_file {
     unsigned lookahead;
     BOOL standard;
     BOOL descriptor_only;
+    int stream_slot;
     HANDLE child;
 } compact_file;
 #undef LEGACY_FILE_FIELDS
@@ -42,6 +43,63 @@ enum { crt_idle, crt_reading, crt_writing };
 static CRITICAL_SECTION crt_file_list_lock={.LockCount=-1};
 static compact_file *crt_files;
 static unsigned crt_next_fd=3;
+
+/* The UCRT stream table starts at 512 and accepts _setmaxstdio values
+ * from 3 (stdin, stdout, stderr) to 8192. Descriptors, Win32 handles
+ * and other processes have independent namespaces. */
+enum { crt_first_stream=3, crt_ucrt_streams=8192 };
+static BYTE crt_streams[crt_ucrt_streams];
+static int crt_stream_limit=512;
+
+int CDECL _getmaxstdio(void)
+{
+    EnterCriticalSection(&crt_file_list_lock);
+    int result=crt_stream_limit;
+    LeaveCriticalSection(&crt_file_list_lock);
+    return result;
+}
+
+int CDECL _setmaxstdio(int count)
+{
+    if (!MSVCRT_CHECK_PMT(count>=crt_first_stream && count<=crt_ucrt_streams)) return -1;
+    EnterCriticalSection(&crt_file_list_lock);
+    for (int i=count;i<crt_stream_limit;i++) {
+        if (crt_streams[i]) {
+            LeaveCriticalSection(&crt_file_list_lock);
+            *_errno()=EBUSY;
+            return -1;
+        }
+    }
+    crt_stream_limit=count;
+    LeaveCriticalSection(&crt_file_list_lock);
+    return count;
+}
+
+static BOOL crt_reserve_stream(compact_file *file)
+{
+    EnterCriticalSection(&crt_file_list_lock);
+    for (int i=crt_first_stream;i<crt_stream_limit;i++) {
+        if (!crt_streams[i]) {
+            crt_streams[i]=1;
+            file->stream_slot=i;
+            LeaveCriticalSection(&crt_file_list_lock);
+            return TRUE;
+        }
+    }
+    LeaveCriticalSection(&crt_file_list_lock);
+    *_errno()=EMFILE;
+    return FALSE;
+}
+
+static void crt_release_stream(compact_file *file)
+{
+    if (!file->stream_slot) return;
+    EnterCriticalSection(&crt_file_list_lock);
+    crt_streams[file->stream_slot]=0;
+    file->stream_slot=0;
+    LeaveCriticalSection(&crt_file_list_lock);
+}
+
 static compact_file crt_standard[3]={
     {._file=0,.lock={.LockCount=-1},.mode=crt_can_read,.standard=TRUE},
     {._file=1,.lock={.LockCount=-1},.mode=crt_can_write,.standard=TRUE},
@@ -883,10 +941,12 @@ compact_file *CDECL _wfsopen(const WCHAR *filename,const WCHAR *mode,int share)
     compact_file *file=malloc(sizeof(*file));
     if (!file) return NULL;
     *file=candidate;
+    if (!crt_reserve_stream(file)) { free(file); return NULL; }
     file->handle=CreateFileW(filename,access,sharing,NULL,disposition,FILE_ATTRIBUTE_NORMAL,NULL);
     if (file->handle==INVALID_HANDLE_VALUE || (file->append && !crt_file_position(file,0,FILE_END,NULL))) {
         msvcrt_set_errno(GetLastError());
         if (file->handle!=INVALID_HANDLE_VALUE) CloseHandle(file->handle);
+        crt_release_stream(file);
         free(file);
         return NULL;
     }
@@ -894,6 +954,7 @@ compact_file *CDECL _wfsopen(const WCHAR *filename,const WCHAR *mode,int share)
     if (crt_next_fd>INT_MAX) {
         LeaveCriticalSection(&crt_file_list_lock);
         CloseHandle(file->handle);
+        crt_release_stream(file);
         free(file);
         *_errno()=EMFILE;
         return NULL;
@@ -954,6 +1015,7 @@ int CDECL fclose(compact_file *file)
     struct compact_file **link=&crt_files;
     while (*link && *link!=file) link=&(*link)->next;
     if (*link) *link=file->next;
+    crt_release_stream(file);
     _lock_file(file);
     LeaveCriticalSection(&crt_file_list_lock);
     HANDLE handle=crt_file_handle(file);
