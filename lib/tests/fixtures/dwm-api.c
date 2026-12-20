@@ -134,6 +134,35 @@ static void report_words(char tag, const DWORD *values, int count)
     _cputs(line);
 }
 
+__declspec(dllimport) BOOL WINAPI ExecuteDrawArgb(HDC,INT,INT,INT,INT,const BYTE *,INT,INT,INT,BOOL);
+
+/* A black glass background and opaque black ink have identical RGB. Use
+ * 13 pixels to exercise both the SIMD copy and its single-pixel tail. */
+static LRESULT CALLBACK glass_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if (msg!=WM_PAINT) return DefWindowProcW(hwnd,msg,wp,lp);
+    PAINTSTRUCT ps;
+    HDC dc=BeginPaint(hwnd,&ps), mem=CreateCompatibleDC(dc);
+    BITMAPINFO info={.bmiHeader={sizeof(BITMAPINFOHEADER),13,-1,1,32,BI_RGB}};
+    DWORD *pixels;
+    HBITMAP image=CreateDIBSection(dc,&info,DIB_RGB_COLORS,(void **)&pixels,NULL,0);
+    if (!dc || !mem || !image || !pixels) ExitProcess(37);
+    HGDIOBJ old=SelectObject(mem,image);
+    HBITMAP scratch=CreateCompatibleBitmap(dc,1,1);
+    const DWORD shadow=0x44000000;
+    pixels[0]=0;
+    pixels[1]=0xff000000;
+    pixels[2]=0x1a000000;
+    pixels[3]=0x00112233;
+    pixels[12]=0x55000000;
+    if (!old || !PatBlt(dc,0,0,13,2,BLACKNESS) || !BitBlt(dc,0,0,13,1,mem,0,0,SRCCOPY) ||
+        GetPixel(dc,3,0)!=RGB(0x11,0x22,0x33) || !scratch || SelectObject(mem,scratch)!=image ||
+        !PatBlt(mem,0,0,1,1,BLACKNESS) || !ExecuteDrawArgb(mem,0,0,1,1,(const BYTE *)&shadow,4,1,1,FALSE) ||
+        !BitBlt(dc,12,1,1,1,mem,0,0,SRCCOPY) || SelectObject(mem,old)!=scratch || !DeleteObject(scratch) ||
+        !DeleteObject(image) || !DeleteDC(mem) || !EndPaint(hwnd,&ps)) ExitProcess(38);
+    return 0;
+}
+
 static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 {
     static unsigned stage;
@@ -240,6 +269,14 @@ void start(void)
         set(target, DWMWA_BORDER_COLOR, RGB(49, 66, 83)) != S_OK ||
         set(target, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND) != S_OK ||
         extend(target, 20, 6, 34, 12) != S_OK) ExitProcess(12);
+    HWND group=CreateWindowExW(0,cls.lpszClassName,L"Nested samples",WS_VISIBLE|WS_CHILD,
+                               60,18,13,30,target,NULL,NULL,NULL);
+    cls.lpfnWndProc=glass_proc;
+    cls.lpszClassName=L"GlassSample";
+    if (!group || !RegisterClassW(&cls) ||
+        !CreateWindowExW(0,cls.lpszClassName,L"Margin",WS_VISIBLE|WS_CHILD,0,2,13,2,group,NULL,NULL,NULL) ||
+        !CreateWindowExW(0,cls.lpszClassName,L"Center",WS_VISIBLE|WS_CHILD,0,24,13,2,group,NULL,NULL,NULL))
+        ExitProcess(39);
     verify_colorization();
     verify_menu();
     verify_window_accent(hidden,target);

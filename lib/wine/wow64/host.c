@@ -1592,6 +1592,7 @@ __declspec(dllimport) HMENU DisplayMenu(HDC);
 S(DisplayMenu) {return ptr32(DisplayMenu(H(0)));}
 S(DisplayDC) { return ptr32(DisplayDC(H(0),a[1],a[2],H(3))); }
 S(DisplayWindowDC) { return ptr32(DisplayWindowDC(H(0))); }
+__declspec(dllimport) HDC WINAPI ExecuteBeginWindowPaint(HWND,UINT *);
 __declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
 __declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
 __declspec(dllimport) HWND WINAPI ExecuteWindowFromDC(HDC);
@@ -1601,6 +1602,7 @@ S(ExecuteGdiHandleCount)
     if (!count) { SetLastError(ERROR_CALL_NOT_IMPLEMENTED); return 0; }
     return count();
 }
+S(ExecuteBeginWindowPaint) { return ptr32(ExecuteBeginWindowPaint(H(0),P(1))); }
 S(ExecuteBorrowWindowDC) { return ptr32(ExecuteBorrowWindowDC(H(0))); }
 S(ExecuteReturnWindowDC) { return ExecuteReturnWindowDC(H(0),H(1)); }
 S(ExecuteWindowFromDC) { return ptr32(ExecuteWindowFromDC(H(0))); }

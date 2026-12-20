@@ -1,3 +1,17 @@
+/* The server resolves child glass with the paint geometry. A compatible
+ * memory DC created via GetDC on the same window sees the same state. */
+HDC WINAPI ExecuteBeginWindowPaint(HWND hwnd,UINT *state)
+{
+    HDC hdc=DisplayWindowDC(hwnd);
+    if (!hdc || !state || !GuiRequest(hwnd,GUI_BEGIN_PAINT,0,state)) return NULL;
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return NULL;
+    browser_device *device=(browser_device *)dc->physDev;
+    InterlockedExchange(&device->window_backing->glass_child,!!(state[3]&GUEST_PAINT_GLASS_CHILD));
+    release_dc_ptr(dc);
+    return hdc;
+}
+
 /* A common client DC has its own default GDI state. The browser raster is
  * shared with the window's painting DC and remains valid across releases. */
 HDC WINAPI ExecuteBorrowWindowDC(HWND hwnd)

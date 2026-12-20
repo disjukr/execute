@@ -1384,6 +1384,30 @@ EXPORT("registerRawInput") unsigned register_raw_input(unsigned tid,unsigned mou
     return 0;
 }
 
+/* A non-layered child draws on its top-level window's redirected surface.
+ * Accumulate client origins in the same coordinates as the DWM margins,
+ * independent of the density of the DC's backing store. */
+static bool dwm_glass_child(const struct window *w,const int *margins)
+{
+    if (!(w->shared->info.style.ws&WS_CHILD)) return false;
+    int64_t x=0,y=0;
+    const struct window *p=w;
+    while (p && (p->shared->info.style.ws&WS_CHILD)) {
+        if (!p->frame_recorded || (p->shared->info.style.ex&WS_EX_LAYERED)) return false;
+        x+=(int64_t)p->window_rect.left+p->frame_left;
+        y+=(int64_t)p->window_rect.top+p->frame_top;
+        p=p->parent;
+    }
+    if (!p || p==display_desktop->top_window || !p->frame_recorded) return false;
+    const int *m=margins ? margins : p->dwm_margins;
+    if (!(m[0]|m[1]|m[2]|m[3])) return false;
+    if (m[0]<0 || m[1]<0 || m[2]<0 || m[3]<0 || (int64_t)m[0]+m[1]>=p->client_rect.right ||
+        (int64_t)m[2]+m[3]>=p->client_rect.bottom) return true;
+    /* A client spanning glass and opaque content keeps the normal DC. */
+    return (m[0] && x+w->client_rect.right<=m[0]) || (m[1] && x>=p->client_rect.right-m[1]) ||
+           (m[2] && y+w->client_rect.bottom<=m[2]) || (m[3] && y>=p->client_rect.bottom-m[3]);
+}
+
 EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned op,unsigned arg)
 {
     current=get_ptid_entry(tid);
@@ -2204,7 +2228,8 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         return 1;
     }
     case GUI_BEGIN_PAINT:
-        result[3]=!w->update_region;
+        result[3]=(w->update_region ? 0 : GUEST_PAINT_EMPTY) |
+                  (dwm_glass_child(w,NULL) ? GUEST_PAINT_GLASS_CHILD : 0);
         validate_whole_window(w);
         result[0]=w->client_rect.right;
         result[1]=w->client_rect.bottom;
@@ -2308,6 +2333,26 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     }
     return 0;
 }
+EXPORT("extendDwmFrame") int extend_dwm_frame(unsigned tid,unsigned hwnd,int left,int right,int top,int bottom)
+{
+    if (!window_command(tid,hwnd,GUI_DWM_EXTEND_FRAME,0)) return 0;
+    struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
+    const int margins[]={left,right,top,bottom};
+    if (!memcmp(w->dwm_margins,margins,sizeof(margins))) return 1;
+    /* Repaint descendants that enter or leave the extension. */
+    for (struct window *c=get_first_child(w);c;c=next_descendant(w,c)) {
+        if (c->in_destroy || !is_visible(c) || dwm_glass_child(c,NULL)==dwm_glass_child(c,margins)) continue;
+        struct region *update=create_empty_region();
+        if (update) {
+            set_region_rect(update,&c->client_rect);
+            set_update_region(c,update);
+            c->erase_background=true;
+        }
+    }
+    memcpy(w->dwm_margins,margins,sizeof(margins));
+    return 1;
+}
+
 /* Native drivers report an HWND for a pointer surface; keyboard events have
  * no target HWND. Wine routes them through the desktop foreground input. */
 static struct window *pointer_capture_target(const struct window *source)

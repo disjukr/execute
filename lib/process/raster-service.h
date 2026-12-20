@@ -23,7 +23,7 @@ __attribute__((target("simd128")))
 static void raster_copy_vectors(unsigned char *dst,const unsigned char *src,unsigned count,unsigned alpha)
 {
     const v128_t zero=wasm_i32x4_splat(0);
-    if (alpha!=COPY_ALPHA_OVERLAY) {
+    if (alpha==COPY_ALPHA_ZERO || alpha==COPY_ALPHA_OPAQUE) {
         const v128_t fill=wasm_i32x4_splat(alpha ? -1 : 0);
         for (unsigned i=0;i<count;i+=4) {
             v128_t v=wasm_v128_load(src+4*i);
@@ -35,7 +35,12 @@ static void raster_copy_vectors(unsigned char *dst,const unsigned char *src,unsi
     for (unsigned i=0;i<count;i+=4) {
         v128_t v=wasm_v128_load(src+4*i);
         v=wasm_i8x16_shuffle(v,v,2,1,0,3,6,5,4,7,10,9,8,11,14,13,12,15);
-        if (wasm_v128_any_true(wasm_v128_andnot(opaque,v))) {
+        if (alpha==COPY_ALPHA_GLASS) {
+            /* Match glass_pixel for explicit alpha, black erasure and GDI RGB. */
+            v128_t color=wasm_i32x4_ne(v,zero);
+            v128_t no_alpha=wasm_i32x4_eq(wasm_v128_and(v,opaque),zero);
+            v=wasm_v128_or(v,wasm_v128_and(wasm_v128_and(color,no_alpha),opaque));
+        } else if (wasm_v128_any_true(wasm_v128_andnot(opaque,v))) {
             /* Match overlay_pixel. Preserve premultiplied colors, make
              * invalid ones opaque and encode an explicit clear as white. */
             v128_t a=wasm_i8x16_shuffle(v,v,3,3,3,3,7,7,7,7,11,11,11,11,15,15,15,15);
@@ -68,7 +73,8 @@ static void raster_copy_row(uintptr_t dst,uintptr_t src,unsigned width,unsigned 
             unsigned bgra;
             __builtin_memcpy(&bgra,in+4*i,4);
             unsigned pixel=__builtin_bswap32(bgra)>>8;
-            if (alpha==COPY_ALPHA_OVERLAY && (bgra>>24)!=255)
+            if (alpha==COPY_ALPHA_GLASS) pixel=glass_pixel(pixel,bgra>>24);
+            else if (alpha==COPY_ALPHA_OVERLAY && (bgra>>24)!=255)
                 pixel=overlay_pixel(pixel,bgra>>24);
             else if (alpha) pixel|=0xff000000u;
             __builtin_memcpy(out+4*i,&pixel,4);
@@ -131,7 +137,7 @@ static int raster_request(unsigned kind,uintptr_t va)
         if (!guest_can_access(va,sizeof(q),READ)) return 0;
         guest_read(&q,va,sizeof(q));
         if (!q.width || !q.height || q.width>16384 || q.height>16384 ||
-            q.width*q.height>16777216 || q.alpha>COPY_ALPHA_OVERLAY ||
+            q.width*q.height>16777216 || q.alpha>COPY_ALPHA_GLASS ||
             (((uintptr_t)q.src|(uintptr_t)q.dst|q.src_stride|q.dst_stride)&3)) return 0;
         /* A later row can be unmapped. Validate all rows before writing. */
         for (unsigned j=0;j<q.height;j++) {

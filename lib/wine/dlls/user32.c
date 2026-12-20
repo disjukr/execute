@@ -96,6 +96,7 @@ void SurfacePresent(HWND,void *,SIZE_T);
 #else
 __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);
 __declspec(dllimport) HDC DisplayWindowDC(HWND);
+__declspec(dllimport) HDC WINAPI ExecuteBeginWindowPaint(HWND,UINT *);
 __declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
 __declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
 __declspec(dllimport) HWND WINAPI ExecuteWindowFromDC(HDC);
@@ -3637,17 +3638,19 @@ BOOL WINAPI UpdateWindow(HWND hwnd)
 }
 HDC WINAPI BeginPaint(HWND hwnd,PAINTSTRUCT *ps)
 {
-    HDC display_dc=DisplayWindowDC(hwnd);
-#ifdef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
-    if (!wine_gdi_window_paintable(display_dc)) return NULL;
-#endif
-    if (!display_dc || !ps) return NULL;
+    if (!ps) return NULL;
     unsigned r[4];
-    if (!GuiRequest(hwnd,GUI_BEGIN_PAINT,0,r)) return NULL;
+#ifdef EXECUTE_USER32_WINE_GDI_WINDOW_FIXTURE
+    HDC display_dc=DisplayWindowDC(hwnd);
+    if (!wine_gdi_window_paintable(display_dc) || !GuiRequest(hwnd,GUI_BEGIN_PAINT,0,r)) return NULL;
+#else
+    HDC display_dc=ExecuteBeginWindowPaint(hwnd,r);
+    if (!display_dc) return NULL;
+#endif
     *ps=(PAINTSTRUCT){.hdc=display_dc,.rcPaint={0,0,r[0],r[1]}};
     /* An internal WM_PAINT does not invalidate the client. Its empty DC
      * must not replace a frame already presented to the same window. */
-    if (r[3]) ps->rcPaint=(RECT){0};
+    if (r[3]&GUEST_PAINT_EMPTY) ps->rcPaint=(RECT){0};
 #ifdef _WIN64
     if (r[2]==1) {
         WNDPROC proc=window_procedure(hwnd);

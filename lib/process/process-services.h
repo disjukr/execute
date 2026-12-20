@@ -415,6 +415,10 @@ enum guest_invalidate_flags {
     GUEST_INTERNAL_PAINT = 4,
     GUEST_NO_INTERNAL_PAINT = 8
 };
+enum guest_begin_paint_flags {
+    GUEST_PAINT_EMPTY = 1,
+    GUEST_PAINT_GLASS_CHILD = 2
+};
 enum guest_update_rect {
     UPDATE_RECT_QUERY = 0,
     UPDATE_RECT_INVALIDATE = 1,
