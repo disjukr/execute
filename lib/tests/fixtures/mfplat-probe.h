@@ -31,12 +31,12 @@ static __attribute__((noinline)) void check_media_timing(void)
             ExitProcess(1602);
     }
     LARGE_INTEGER frequency,before,after;
-    if (!QueryPerformanceFrequency(&frequency) || !frequency.QuadPart || !QueryPerformanceCounter(&before))
+    /* Execute exposes microseconds. Check against the bounding counter
+     * samples independently of the DLL's quotient and remainder path. */
+    if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart!=1000000 || !QueryPerformanceCounter(&before))
         ExitProcess(1603);
     LONGLONG a=clock_time(),b=clock_time();
-    if (!QueryPerformanceCounter(&after) || a>b ||
-        a<before.QuadPart/frequency.QuadPart*10000000 + before.QuadPart%frequency.QuadPart*10000000/frequency.QuadPart ||
-        b>after.QuadPart/frequency.QuadPart*10000000 + after.QuadPart%frequency.QuadPart*10000000/frequency.QuadPart)
+    if (!QueryPerformanceCounter(&after) || a>b || a<before.QuadPart*10 || b>after.QuadPart*10)
         ExitProcess(1604);
     FreeLibrary(lib);
 }

@@ -203,6 +203,7 @@ export async function runExecutable(
         "dsound",
         "openal32",
         "winmm",
+        "mfplat",
         "shell32",
         "ole32",
         "combase",

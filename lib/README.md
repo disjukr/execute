@@ -538,6 +538,7 @@ hold alternative providers selected by the runtime.
 | `i386-ole32.dll`, `i386-combase.dll`, `i386-rpcrt4.dll` | 32-bit COM apartments, UUIDs, WinRT strings and in-process activation. Process registrations take priority. Unpackaged apps can also resolve DLL servers from the guest's 32-bit registry view. | `wow64`, `winrt` |
 | `i386-dwrite.dll` | 32-bit Wine DirectWrite, including FreeType font parsing and glyph outlines. | `dlls/dwrite` |
 | `i386-d3d9.dll`, `i386-dinput8.dll` | 32-bit Direct3D 9 rendering and DirectInput. | `d3d9`, `dlls` |
+| `i386-mfplat.dll` | Media Foundation clock, frame rate conversions, memory buffers and shared subranges. | `dlls/mfplat.c`, `wow64` |
 | `i386-dsound.dll`, `i386-winmm.dll`, `i386-openal32.dll` | DirectSound, waveform and MIDI playback, timers and OpenAL voices. | `dlls`, `wow64` |
 | `ws2_32.dll`, `wsock32.dll` | Local IPv4 sockets, waits and legacy Winsock calls. An optional host adapter provides DNS, outbound TCP and UDP. | `dlls` |
 | `i386-wkscli.dll`, `i386-netutils.dll` | Local workstation details from the guest computer name and OS version, and process-heap buffers used by NetAPI. Remote workstation queries are unsupported. | `wow64` |

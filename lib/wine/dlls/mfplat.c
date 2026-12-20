@@ -8,6 +8,12 @@
 #include <mfidl.h>
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define TRACE(...) ((void)0)
+#ifdef __i386__
+/* The PE32 compiler emits helper calls for 64-bit frame durations. */
+#include "udivmoddi4.c"
+#include "udivdi3.c"
+#include "umoddi3.c"
+#endif
 #include "wine-mf-timing.inc"
 
 /* One allocation for the COM object and its aligned bytes. A subrange
