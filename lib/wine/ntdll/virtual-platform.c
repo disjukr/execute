@@ -230,6 +230,19 @@ int map_shared_user_data(unsigned processors, unsigned physical_pages, const uns
     __builtin_memcpy(data->NtSystemRoot, system_root, sizeof(system_root));
     data->ImageNumberLow = IMAGE_FILE_MACHINE_I386;
     data->ImageNumberHigh = IMAGE_FILE_MACHINE_AMD64;
+    /* Match RtlGetVersion and the PEB even for readers that access the
+     * read-only shared page directly, before the first DLL attaches. */
+    static const RTL_OSVERSIONINFOEXW version =
+#include "wine-shared-version.inc"
+    ;
+    data->NtMajorVersion = version.dwMajorVersion;
+    data->NtMinorVersion = version.dwMinorVersion;
+    data->NtBuildNumber = version.dwBuildNumber;
+    data->NtProductType = version.wProductType;
+    data->ProductTypeIsValid = TRUE;
+    /* On a Windows desktop the shared mask includes Terminal Services
+     * even when OSVERSIONINFOEX only reports SINGLEUSERTS. */
+    data->SuiteMask = version.wSuiteMask | VER_SUITE_TERMINAL;
     data->NativeProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
     data->ActiveProcessorCount = processors;
     data->NumberOfPhysicalPages = physical_pages;

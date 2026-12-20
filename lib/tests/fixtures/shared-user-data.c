@@ -2,6 +2,13 @@
 
 __declspec(dllimport) void ExitProcess(unsigned code);
 __declspec(dllimport) unsigned NtProtectVirtualMemory(void *, void **, uint64_t *, unsigned, unsigned *);
+struct version_info {
+    uint32_t size,major,minor,build,platform;
+    uint16_t text[128],pack_major,pack_minor,suite;
+    uint8_t product_type,reserved;
+};
+__declspec(dllimport) unsigned RtlGetVersion(struct version_info *);
+__declspec(dllimport) unsigned RtlGetSuiteMask(void);
 
 void start(void)
 {
@@ -13,6 +20,16 @@ void start(void)
         *(const volatile uint16_t *)(shared + 0x30) != 'C') ExitProcess(2);
     /* Native ntdll uses this field as the divisor for its spin budget. */
     if (*(const volatile uint16_t *)(shared + 0x2d6) != 10) ExitProcess(4);
+    struct version_info info;
+    info.size=sizeof(info);
+    if (RtlGetVersion(&info) || !info.major || !info.build ||
+        *(const volatile uint32_t *)(shared+0x260)!=info.build ||
+        *(const volatile uint32_t *)(shared+0x26c)!=info.major ||
+        *(const volatile uint32_t *)(shared+0x270)!=info.minor ||
+        *(const volatile uint32_t *)(shared+0x264)!=info.product_type || shared[0x268]!=1)
+        ExitProcess(5);
+    if (RtlGetSuiteMask()!=(info.suite|0x10) ||
+        *(const volatile uint32_t *)(shared+0x2d0)!=RtlGetSuiteMask()) ExitProcess(6);
     void *page = (void *)shared;
     uint64_t size = 4096;
     unsigned old;
