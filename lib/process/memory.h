@@ -5,7 +5,6 @@
 #include "layout.h"
 #include "vm-usage.h"
 #define PAGE ((unsigned)EXECUTE_PAGE_SIZE)
-#define STARTUP_SIZE EXECUTE_STARTUP_SIZE
 #define VA_LIMIT (UINT64_C(1) << 47)
 __attribute__((import_module("browser"), import_name("beginMapping"))) void begin_mapping(void);
 __attribute__((import_module("browser"), import_name("endMapping"))) void end_mapping(void);

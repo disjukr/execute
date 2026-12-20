@@ -150,7 +150,7 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE *ph,HANDLE *th,ACCESS_MASK pa,ACCESS_
     return STATUS_SUCCESS;
 }
 
-extern NTSTATUS new_guest_thread(SIZE_T, PRTL_THREAD_START_ROUTINE, void *, DWORD, ULONG *, HANDLE *, TEB **, KAFFINITY);
+extern NTSTATUS new_guest_thread(SIZE_T, SIZE_T, PRTL_THREAD_START_ROUTINE, void *, DWORD, ULONG *, HANDLE *, TEB **, KAFFINITY);
 NTSTATUS WINAPI NtCreateThreadEx(HANDLE *handle, ACCESS_MASK access, OBJECT_ATTRIBUTES *attr, HANDLE process,
                                  PRTL_THREAD_START_ROUTINE start, void *arg, ULONG flags, ULONG_PTR zero_bits,
                                  SIZE_T commit, SIZE_T reserve, PS_ATTRIBUTE_LIST *attrs)
@@ -170,7 +170,7 @@ NTSTATUS WINAPI NtCreateThreadEx(HANDLE *handle, ACCESS_MASK access, OBJECT_ATTR
             group->Reserved[0] || group->Reserved[1] || group->Reserved[2]) return STATUS_INVALID_PARAMETER;
         mask=group->Mask;
     }
-    NTSTATUS status = new_guest_thread(max(commit,reserve),start,arg,flags,&tid,handle,&teb,mask);
+    NTSTATUS status = new_guest_thread(reserve,commit,start,arg,flags,&tid,handle,&teb,mask);
     if (status) return status;
     for (SIZE_T i=0; offsetof(PS_ATTRIBUTE_LIST,Attributes[i+1]) <= attrs->TotalLength; ++i) {
         PS_ATTRIBUTE *out = &attrs->Attributes[i];

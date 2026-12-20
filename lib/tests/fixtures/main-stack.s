@@ -27,6 +27,22 @@ bad:
     subq $0x28, %rsp
     callq ExitProcess
 
+.globl large
+large:
+    # /STACK:8388608. Verify both the TEB and memory below the old 1 MiB limit.
+    movq %gs:8, %rax
+    subq %gs:16, %rax
+    cmpq $0x800000, %rax
+    jne bad
+    movq %rsp, %rax
+    movl $512, %edx
+large_probe:
+    subq $4096, %rax
+    movb $0, (%rax)
+    decl %edx
+    jne large_probe
+    jmp start
+
 .globl guard
 guard:
     # The page below StackLimit must still reject writes.

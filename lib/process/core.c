@@ -381,14 +381,30 @@ __attribute__((import_module("browser"), import_name("consoleWrite")))
 void console_write(const uint8_t *bytes, uint32_t length);
 
 
-EXPORT("init") void init(uint64_t image_base, uint64_t entry_pc, uint32_t pid, uint32_t tid) {
+/* Use the executable's PE32+ stack defaults for the main thread and any
+ * new thread without an explicit reservation. As for other guest mappings,
+ * materialize the stack at allocation time, leaving its guard inaccessible. */
+static size_t image_stack_reserve, image_stack_commit;
+static size_t stack_reservation(size_t reserve, size_t commit) {
+    if (reserve>VA_LIMIT || commit>VA_LIMIT) return 0;
+    if (!reserve) reserve=EXECUTE_DEFAULT_STACK_RESERVE;
+    commit=(commit+PAGE-1)&~(size_t)(PAGE-1);
+    if (commit>=reserve) return (commit+0xfffff)&~(size_t)0xfffff;
+    return (reserve+0xffff)&~(size_t)0xffff;
+}
+
+EXPORT("init") unsigned init(uint64_t image_base, uint64_t entry_pc, uint32_t pid, uint32_t tid,
+                             size_t reserve, size_t commit) {
     cpu_list = &first_cpu;
     struct kw_cpu *cpu = (struct kw_cpu *)first_cpu.storage;
     set_current_thread(&main_thread);
     active->pid = pid;
     active->tid = tid;
-    active->stack_top = EXECUTE_STARTUP_BASE + STARTUP_SIZE;
-    active->stack_limit = active->stack_top - EXECUTE_GUEST_STACK_SIZE;
+    image_stack_reserve = stack_reservation(reserve,commit);
+    image_stack_commit = commit;
+    active->stack_limit = EXECUTE_STARTUP_BASE + EXECUTE_GUEST_STACK_OFFSET;
+    if (!image_stack_reserve || image_stack_reserve>VA_LIMIT-active->stack_limit) return 0xc0000017;
+    active->stack_top = active->stack_limit + image_stack_reserve;
     // The first Worker initializes this process and its zero-filled RAM.
     if (image_base < 65536 || image_base % 65536 || image_base >= (1ull << 47) || entry_pc < image_base || entry_pc >= VA_LIMIT)
         __builtin_trap();
@@ -396,8 +412,9 @@ EXPORT("init") void init(uint64_t image_base, uint64_t entry_pc, uint32_t pid, u
     gates = EXECUTE_STARTUP_BASE + EXECUTE_GATE_OFFSET;
     kw_cpu_init(cpu);
     wine_vm_init(65536);
-    if (!reserve_startup(EXECUTE_STARTUP_BASE, STARTUP_SIZE) ||
-        !vm_prepare_contiguous(EXECUTE_STARTUP_BASE, STARTUP_SIZE)) __builtin_trap();
+    if (!reserve_startup(EXECUTE_STARTUP_BASE, EXECUTE_GUEST_STACK_OFFSET + image_stack_reserve) ||
+        !vm_prepare_contiguous(EXECUTE_STARTUP_BASE, EXECUTE_GUEST_STACK_OFFSET) ||
+        !vm_prepare(active->stack_limit,image_stack_reserve)) return 0xc0000017;
     ram = vm_host(EXECUTE_STARTUP_BASE);
     kw_set_pgd(cpu, vm_root());
     kw_x64_load_segment(&regs, 1, 0x33);
@@ -409,6 +426,7 @@ EXPORT("init") void init(uint64_t image_base, uint64_t entry_pc, uint32_t pid, u
     init_x87(&regs);
     regs.rip = entry_pc;
     regs.gpr[4] = active->stack_top - 40; // Win64 return PC and shadow space
+    return 0;
 }
 /* Page table changes hold the mapping writer lease. Accumulate the affected
  * half-open span on every existing CPU, including idle ones. A new CPU has
@@ -475,9 +493,9 @@ EXPORT("commandBuffer") void *command_buffer(void) {
     for (unsigned p=0; p<EXECUTE_GATE_OFFSET; p+=PAGE)
         if (p != EXECUTE_WINE_DATA_GUARD) map_page(EXECUTE_STARTUP_BASE + p, READ|WRITE);
     map_page(EXECUTE_STARTUP_BASE + EXECUTE_GATE_OFFSET,READ|EXEC);
-    for (unsigned p=EXECUTE_GUEST_STACK_OFFSET; p<STARTUP_SIZE; p+=PAGE)
-        map_page(EXECUTE_STARTUP_BASE + p,READ|WRITE);
-    *(uint64_t *)&ram[STARTUP_SIZE-40] = gates;
+    for (uintptr_t p=active->stack_limit; p<active->stack_top; p+=PAGE)
+        map_page(p,READ|WRITE);
+    *(uint64_t *)vm_host(active->stack_top-40) = gates;
     ram[EXECUTE_GATE_OFFSET] = 0xcc;
     for (unsigned i = 0; i < IMPORT_COUNT; ++i) {
         unsigned slot = EXECUTE_GATE_OFFSET + 2 + 2*i;
@@ -510,13 +528,13 @@ EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_
     active->teb = EXECUTE_STARTUP_BASE;
     prepare_wine(EXECUTE_STARTUP_BASE+EXECUTE_WINE_DATA_OFFSET, gates);
     regs.gs_base = guest_teb();
-    return start_process(base,active->stack_top,EXECUTE_GUEST_STACK_SIZE,EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors,api_set_schema,startup);
+    return start_process(base,active->stack_top,image_stack_reserve,EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors,api_set_schema,startup);
 }
 EXPORT("enter") void enter(uint64_t pc, uint64_t instance, unsigned dll) {
     active->seh_root_entry = !dll && active==&main_thread ? pc : 0;
     regs.rip = pc;
     regs.gpr[4] = active->stack_top - 40;
-    *(uint64_t *)&ram[STARTUP_SIZE-40] = gates;
+    *(uint64_t *)vm_host(active->stack_top-40) = gates;
     regs.gpr[1] = dll ? instance : current_peb();
     regs.gpr[2] = dll;
     regs.gpr[8] = dll ? current_peb() : 0;
@@ -1070,14 +1088,14 @@ static void release_thread_memory(struct guest_thread *t)
     if (wine_vm_call(VM_FREE,UINTPTR_MAX,&addr,&size,0,0x8000,0,NULL)) __builtin_trap();
 
 }
-EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t stack, uintptr_t start, uintptr_t arg,
+EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t reserve, size_t commit, uintptr_t start, uintptr_t arg,
                                                      unsigned flags, uintptr_t id, uintptr_t output, uintptr_t teb_out,
                                                      uint64_t affinity)
 {
-    if (!start || stack > VA_LIMIT || (affinity & ~process_affinity)) return 0xc000000d;
-    /* A zero request uses the same default as the guest main thread.
-     * A 64 KiB stack overflows in nested WinUI, DirectWrite and FreeType calls. */
-    size_t stack_size = stack ? (stack + PAGE-1) & ~(size_t)(PAGE-1) : EXECUTE_GUEST_STACK_SIZE;
+    if (!start || (affinity & ~process_affinity)) return 0xc000000d;
+    size_t stack_size=stack_reservation(reserve ? reserve : image_stack_reserve,
+                                        commit ? commit : image_stack_commit);
+    if (!stack_size) return 0xc000000d;
     /* TEB, Wine shadow stack, and x64 stack use separate regions of this reservation. */
     size_t size = 0x4000 + 32768 + PAGE + stack_size;
     uintptr_t allocation = 0;
