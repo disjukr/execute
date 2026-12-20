@@ -33,10 +33,15 @@ static void check_resource_icon(HDC dc,HBITMAP bitmap)
     src.color[0]=0x21;
     CHECK(!CreateIconFromResourceEx(bits,sizeof(src),TRUE,0x30000,0,0,0),131);
     src.color[0]=0x01;
-    HICON icon=CreateIconFromResourceEx(bits,sizeof(src),TRUE,0x30000,4,2,0);
-    src.palette[0]=src.mask[0]=0;
+    HICON standard=CreateIconFromResource(bits,sizeof(src),TRUE,0x30000);
     ICONINFO copy;
     BITMAP object;
+    CHECK(standard && GetIconInfo(standard,&copy) && copy.fIcon &&
+        GetObjectW(copy.hbmColor,sizeof(object),&object)==sizeof(object) &&
+        object.bmWidth==32 && object.bmHeight==32 && object.bmBitsPixel==32,138);
+    CHECK(DeleteObject(copy.hbmColor) && DeleteObject(copy.hbmMask) && DestroyIcon(standard),139);
+    HICON icon=CreateIconFromResourceEx(bits,sizeof(src),TRUE,0x30000,4,2,0);
+    src.palette[0]=src.mask[0]=0;
     CHECK(icon && GetIconInfo(icon,&copy) && copy.fIcon &&
         GetObjectW(copy.hbmColor,sizeof(object),&object)==sizeof(object) &&
         object.bmWidth==4 && object.bmHeight==2 && object.bmBitsPixel==32,132);
