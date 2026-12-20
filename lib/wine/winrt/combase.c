@@ -175,6 +175,7 @@ static const IID ui_settings_weak_source={0x38,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 #include "initialize-spy.h"
 #include "ole-clipboard.h"
 #include "ole-drop.h"
+#include "ole-drag.h"
 #endif
 
 #include "apartment-api.h"

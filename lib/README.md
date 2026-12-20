@@ -507,7 +507,7 @@ hold alternative providers selected by the runtime.
 | `winspool.drv` | User-mode queries for the default printer and printer driver profile. | `print` |
 | `shell32.dll`, `shlwapi.dll`, `shcore.dll` | Shell folders and items, queued same-volume file moves via `IFileOperation`, paths and URLs, streams and display helpers. | `dlls` |
 | `propsys.dll` | Property keys, property stores and PROPVARIANT operations. | `property-system` |
-| `ole32.dll`, `combase.dll`, `wintypes.dll` | COM apartments, WinRT activation, object lifetime and runtime type names. | `winrt` |
+| `ole32.dll`, `combase.dll`, `wintypes.dll` | COM apartments, WinRT activation, object lifetime and runtime type names. OLE supports Unicode clipboard snapshots and same-thread drag sources and targets. | `winrt` |
 | `oleaut32.dll`, `atl.dll` | Automation strings, VARIANTs, SAFEARRAYs and COM pointer helpers. | `dlls` |
 | `oleacc.dll` | Window and client accessibility objects, class proxies with edit text support, in-process WM_GETOBJECT results and Wine's AccPropServices class factory. The property annotation methods remain unimplemented in Wine. | `dlls` |
 | `coremessaging.dll` | Dispatcher queues for guest UI threads. | `dlls/coremessaging.c` |
