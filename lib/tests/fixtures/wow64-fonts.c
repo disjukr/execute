@@ -330,6 +330,9 @@ static void check_plus(void)
 
 void start(void)
 {
+    if (!IsCharAlphaW(L'한') || IsCharAlphaW(L'5') || !IsCharAlphaNumericW(L'５') ||
+        !IsCharLowerW(L'é') || IsCharLowerW(L'É') || !IsCharUpperW(L'Ж') ||
+        IsCharUpperW(L'ж')) ExitProcess(223);
     check_gdi();
     check_plus();
     ExitProcess(42);

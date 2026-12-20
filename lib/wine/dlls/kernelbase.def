@@ -1063,3 +1063,6 @@ GetNumaNodeProcessorMask @1129
 AreAllAccessesGranted=execute_AreAllAccessesGranted @1130
 AreAnyAccessesGranted=execute_AreAnyAccessesGranted @1131
 IsCharAlphaNumericW @1132
+IsCharAlphaW @1133
+IsCharLowerW @1134
+IsCharUpperW @1135

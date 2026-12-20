@@ -24,9 +24,16 @@ static void check_script_types(DWORD sentinel)
     CHECK(scripts && alnum && alnum('Q') && alnum('7') && !alnum('!') &&
         (GetACP()!=1252 || alnum((CHAR)0xe9)),11);
     BOOL (WINAPI *alnum_w)(WCHAR)=(void *)GetProcAddress(base,"IsCharAlphaNumericW");
+    BOOL (WINAPI *alpha_w)(WCHAR)=(void *)GetProcAddress(base,"IsCharAlphaW");
+    BOOL (WINAPI *lower_w)(WCHAR)=(void *)GetProcAddress(base,"IsCharLowerW");
+    BOOL (WINAPI *upper_w)(WCHAR)=(void *)GetProcAddress(base,"IsCharUpperW");
     SetLastError(sentinel);
     CHECK(alnum_w && alnum_w(L'한') && alnum_w(L'５') && !alnum_w(L'_') &&
         !alnum_w(0xd800) && !alnum_w(0) && GetLastError()==sentinel,18);
+    CHECK(alpha_w && alpha_w(L'한') && alpha_w(L'Ж') && !alpha_w(L'５') &&
+        lower_w && lower_w(L'é') && !lower_w(L'É') && !lower_w(L'한') &&
+        upper_w && upper_w(L'Ж') && !upper_w(L'ж') && !upper_w(L'5') &&
+        GetLastError()==sentinel,19);
     WCHAR tags[32]=L"sentinel";
     SetLastError(sentinel);
     CHECK(scripts(0,L"a\x0416",2,NULL,0)==11 &&

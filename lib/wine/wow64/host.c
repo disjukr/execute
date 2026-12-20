@@ -1352,6 +1352,10 @@ S(CompareStringA) { return CompareStringA(a[0],a[1],P(2),a[3],P(4),a[5]); }
 S(CompareStringW) { return CompareStringW(a[0],a[1],P(2),a[3],P(4),a[5]); }
 S(CompareStringOrdinal) { return CompareStringOrdinal(P(0),a[1],P(2),a[3],a[4]); }
 S(GetStringTypeW) { return GetStringTypeW(a[0],P(1),a[2],P(3)); }
+S(IsCharAlphaW) { return IsCharAlphaW((WCHAR)a[0]); }
+S(IsCharAlphaNumericW) { return IsCharAlphaNumericW((WCHAR)a[0]); }
+S(IsCharLowerW) { return IsCharLowerW((WCHAR)a[0]); }
+S(IsCharUpperW) { return IsCharUpperW((WCHAR)a[0]); }
 S(GetDateFormatA) { return GetDateFormatA(a[0],a[1],P(2),P(3),P(4),a[5]); }
 S(GetTimeFormatA) { return GetTimeFormatA(a[0],a[1],P(2),P(3),P(4),a[5]); }
 S(GetConsoleCP) { return GetConsoleCP(); }
