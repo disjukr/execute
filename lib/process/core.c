@@ -574,6 +574,9 @@ EXPORT("process_call") unsigned process_call(unsigned op, unsigned handle, unsig
 __attribute__((import_module("browser"),import_name("fileInformation")))
 unsigned browser_file_information(unsigned handle, unsigned operation, uint64_t *value);
 
+#define PIPE_HANDLE(h) (((uint64_t)(h)&~UINT64_C(0x0ffffffc))==0x50000003u)
+#define DISK_HANDLE(h) (((uint64_t)(h)&~UINT64_C(0x0ffffffc))==0x40000001u)
+
 /* FileNameInformation and FileAllInformation have the same counted name
  * tail. Return the fixed fields and full name length even for a caller that
  * supplied only the minimum struct (as libuv does for stat). */
@@ -609,6 +612,22 @@ static unsigned file_information(int setting, uint64_t handle, uintptr_t iosb,
     unsigned operation;
     if (!setting && (info_class==9 || info_class==18))
         return handle>UINT32_MAX ? 0xc0000008 : query_file_name(handle,iosb,buffer,size,info_class==18);
+    /* FileAccessInformation is per handle. FileModeInformation belongs to
+     * the open file object, including the particular end of a pipe. */
+    if (!setting && (info_class==8 || info_class==16)) {
+        unsigned values[4]={0};
+        if (size<4) return 0xc0000004;
+        if (!guest_can_access(iosb,16,WRITE) || !guest_can_access(buffer,4,WRITE))
+            return 0xc0000005;
+        if (!PIPE_HANDLE(handle) && !DISK_HANDLE(handle)) return 0xc0000008;
+        unsigned status=process_request(RPC_FILE_OBJECT,handle,info_class,NULL,NULL,values);
+        if (status) return status;
+        uint64_t bytes=4;
+        guest_write(buffer,values,4);
+        guest_write(iosb,&status,4);
+        guest_write(iosb+8,&bytes,8);
+        return 0;
+    }
     if (info_class == 14) operation = setting ? 2 : 0; /* FilePositionInformation */
     else if (setting && info_class == 20) operation = 1; /* FileEndOfFileInformation */
     else if (!setting && info_class == 4) operation = 6; /* FileBasicInformation */
@@ -646,9 +665,6 @@ extern unsigned request_job(unsigned op,unsigned handle,unsigned argument,uintpt
 
 /* Wine ntdll/unix/file.c ObjectNameInformation, with the guest's single
  * BaseNamedObjects directory and a 64-bit UNICODE_STRING in guest memory. */
-#define PIPE_HANDLE(h) (((uint64_t)(h)&~UINT64_C(0x0ffffffc))==0x50000003u)
-#define DISK_HANDLE(h) (((uint64_t)(h)&~UINT64_C(0x0ffffffc))==0x40000001u)
-
 static unsigned query_object_name(unsigned handle,uintptr_t out,unsigned length,uintptr_t used)
 {
     static const uint16_t prefix[]=u"\\BaseNamedObjects\\";
@@ -1492,7 +1508,7 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
                 uint32_t status=validate_guest_object_descriptor(attr.security,1);
                 if (status) return status;
             }
-            unsigned flags=(attr.flags>>1)&1,instances=0,timeout=0;
+            unsigned flags=((attr.flags>>1)&1) | ((options&0x103e)<<16),instances=0,timeout=0;
             if (create_pipe) {
                 unsigned type=stack_argument(64),read_mode=stack_argument(72),nonblock=stack_argument(80);
                 instances=stack_argument(88);
@@ -1529,7 +1545,8 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
     if ((options&1) && (options&0x40)) return 0xc000000d;
     if ((options&1) && disposition!=1) return 0xc00000bb;
     int result=file_open(name.address,name.length/2+2,access,share,modes[disposition] |
-            ((options&1)<<8) | ((options&0x30u) ? 0 : 512) | ((attr.flags&2) ? 2048 : 0),&last_error);
+            ((options&1)<<8) | ((options&0x30u) ? 0 : 512) | ((attr.flags&2) ? 2048 : 0) |
+            ((options&0x103e)<<16),&last_error);
     switch (result) {
     case -2: return 0xc0000034; /* STATUS_OBJECT_NAME_NOT_FOUND */
     case -3: return 0xc000003a; /* STATUS_OBJECT_PATH_NOT_FOUND */
@@ -3878,7 +3895,13 @@ dispatch_service:;
     case OPEN_FILE_A:
     case OPEN_FILE_W: {
         unsigned mode=stack_argument(40), flags=stack_argument(48), last=0;
+        /* The upper word carries the NT mode reported by NtQueryInformationFile. */
         if (flags&0x40000000u) mode|=512; /* FILE_FLAG_OVERLAPPED */
+        else mode|=0x20u<<16;
+        if (flags&0x80000000u) mode|=2u<<16; /* FILE_FLAG_WRITE_THROUGH */
+        if (flags&0x08000000u) mode|=4u<<16; /* FILE_FLAG_SEQUENTIAL_SCAN */
+        if (flags&0x20000000u) mode|=8u<<16; /* FILE_FLAG_NO_BUFFERING */
+        if (flags&0x04000000u) mode|=0x1000u<<16; /* FILE_FLAG_DELETE_ON_CLOSE */
         if (flags&0x02000000u) mode|=1024; /* FILE_FLAG_BACKUP_SEMANTICS */
         if (regs.gpr[9]) {
             /* Win64 SECURITY_ATTRIBUTES.bInheritHandle. Only expose grants
@@ -3892,7 +3915,10 @@ dispatch_service:;
             guest_read(&inherit,regs.gpr[9]+16,4);
             if (inherit) mode|=2048;
         }
-        int result=regs.gpr[1] ? file_open(regs.gpr[1],(slot-2)/2==OPEN_FILE_W,regs.gpr[2],regs.gpr[8],mode,&last) : -87;
+        /* Win32 CreateFile adds SYNCHRONIZE and FILE_READ_ATTRIBUTES to
+         * the requested access before it issues the NT open. */
+        unsigned access=(unsigned)regs.gpr[2]|0x100080;
+        int result=regs.gpr[1] ? file_open(regs.gpr[1],(slot-2)/2==OPEN_FILE_W,access,regs.gpr[8],mode,&last) : -87;
         if (result<0 || (mode&255)==2 || (mode&255)==4) set_error(result<0 ? (unsigned)-result : last);
         regs.gpr[0] = result<0 ? UINT64_MAX : (unsigned)result;
         break;

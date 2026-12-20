@@ -26,6 +26,7 @@ type Request =
       directoryOnly?: boolean;
       allowDirectory?: boolean;
       asynchronous?: boolean;
+      fileMode?: number;
       inherit?: boolean;
       path: string;
       access: number;
@@ -118,6 +119,7 @@ interface OpenFile {
   openedPath: string;
   offset: number;
   asynchronous: boolean;
+  fileMode: number;
   access: number;
   share: number;
   locks?: RangeLock[];
@@ -558,6 +560,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
             directory:directory ? {index:0} : undefined,
             offset: 0,
             asynchronous: !!q.asynchronous,
+            fileMode: q.fileMode ?? (q.asynchronous ? 0 : 0x20),
             access,
             share: q.share,
           };
@@ -622,6 +625,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           return {status:0};
         }
         if (q.op==="fileObject") {
+          if (q.kind===16) return {status:0,values:[file.fileMode]};
           if (q.kind===2) {
             const objects=new Set(handles.values());
             return {status:0,values:[objects.size,handles.size,objects.size,handles.size]};
@@ -740,7 +744,7 @@ export function guestFiles(fs: ExecuteFileSystem) {
           // FileAllInformation also reports the grant's access mask and
           // the shared file position after reclaimCursor above.
           return {status:0,values:[access,file.offset>>>0,Math.floor(file.offset/0x100000000),
-            file.asynchronous ? 0 : 0x20]};
+            file.fileMode]};
         }
         if (q.op === "fileClose") {
           if (grant.flags&2) return {status:ACCESS_DENIED};

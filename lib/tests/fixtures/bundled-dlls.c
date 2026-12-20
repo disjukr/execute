@@ -808,6 +808,20 @@ static void check_locale_enumeration(HMODULE kernel)
         ExitProcess(42190);
 }
 
+static void check_file_access_mode(HANDLE handle,DWORD access,DWORD mode)
+{
+    NTSTATUS (NTAPI *query)(HANDLE,PIO_STATUS_BLOCK,void *,ULONG,ULONG)=
+        (void *)required(GetModuleHandleW(L"ntdll.dll"),"NtQueryInformationFile");
+    for (DWORD kind=8;kind<=16;kind+=8) {
+        IO_STATUS_BLOCK io={.Status=123,.Information=456};
+        DWORD data[2]={0xcdcdcdcd,0xabababab};
+        if ((DWORD)query(handle,&io,data,3,kind)!=0xc0000004 ||
+            io.Status!=123 || io.Information!=456 || data[0]!=0xcdcdcdcd) ExitProcess(42663);
+        if (query(handle,&io,data,sizeof(data),kind) || io.Status || io.Information!=4 ||
+            data[0]!=(kind==8 ? access : mode) || data[1]!=0xabababab) ExitProcess(42664+kind);
+    }
+}
+
 static void check_named_pipes(HMODULE kernel)
 {
     HANDLE (WINAPI *create)(LPCWSTR,DWORD,DWORD,DWORD,DWORD,DWORD,DWORD,SECURITY_ATTRIBUTES *)=
@@ -831,6 +845,8 @@ static void check_named_pipes(HMODULE kernel)
     DWORD n;
     if (client==INVALID_HANDLE_VALUE || WaitForSingleObject(io.hEvent,5000)!=0 ||
         !result(server,&io,&n,FALSE) || !mode(client,&flags,NULL,NULL)) ExitProcess(2192);
+    check_file_access_mode(server,FILE_GENERIC_READ|FILE_GENERIC_WRITE,0);
+    check_file_access_mode(client,FILE_GENERIC_READ|FILE_GENERIC_WRITE,0x20);
     char buf[5];
     HMODULE adv=LoadLibraryW(L"advapi32.dll");
     BOOL (WINAPI *impersonate)(HANDLE)=(void *)required(adv,"ImpersonateNamedPipeClient");
@@ -879,6 +895,8 @@ static void check_completion_port(HMODULE kernel)
         GetLastError()!=WAIT_TIMEOUT || done) ExitProcess(2211);
     if (!pair(&input,&output,NULL,0) || create(input,port,key,0)!=port ||
         create(input,port,32,0) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(2212);
+    check_file_access_mode(input,FILE_GENERIC_READ|FILE_WRITE_ATTRIBUTES,0x20);
+    check_file_access_mode(output,FILE_GENERIC_WRITE|FILE_READ_ATTRIBUTES,0x20);
     char buffer[3];
     if (ReadFile(input,buffer,3,NULL,&io) || GetLastError()!=ERROR_IO_PENDING ||
         !WriteFile(output,"abc",3,&count,NULL) || !take(port,&count,&token,&done,5000) ||
@@ -2079,6 +2097,7 @@ static void check_file_all_information(HMODULE nt,HANDLE h,BOOL directory)
         if (data.d[19]!=(directory ? (FILE_READ_ATTRIBUTES|SYNCHRONIZE) : FILE_GENERIC_READ) ||
             data.q[10]!=(directory ? 0 : 2)) ExitProcess(42644);
     }
+    check_file_access_mode(h,data.d[19],data.d[22]);
     if (query(h,&io,&data,sizeof(data),18) || io.Status || io.Information!=100+length ||
         data.d[24]!=length) ExitProcess(42645);
     for (unsigned i=0;i<length/sizeof(WCHAR);++i)
