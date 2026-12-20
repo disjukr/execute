@@ -1062,3 +1062,4 @@ GetLargePageMinimum @1128
 GetNumaNodeProcessorMask @1129
 AreAllAccessesGranted=execute_AreAllAccessesGranted @1130
 AreAnyAccessesGranted=execute_AreAnyAccessesGranted @1131
+IsCharAlphaNumericW @1132

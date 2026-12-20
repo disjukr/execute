@@ -23,6 +23,10 @@ static void check_script_types(DWORD sentinel)
     BOOL (WINAPI *alnum)(CHAR)=(void *)GetProcAddress(base,"IsCharAlphaNumericA");
     CHECK(scripts && alnum && alnum('Q') && alnum('7') && !alnum('!') &&
         (GetACP()!=1252 || alnum((CHAR)0xe9)),11);
+    BOOL (WINAPI *alnum_w)(WCHAR)=(void *)GetProcAddress(base,"IsCharAlphaNumericW");
+    SetLastError(sentinel);
+    CHECK(alnum_w && alnum_w(L'한') && alnum_w(L'５') && !alnum_w(L'_') &&
+        !alnum_w(0xd800) && !alnum_w(0) && GetLastError()==sentinel,18);
     WCHAR tags[32]=L"sentinel";
     SetLastError(sentinel);
     CHECK(scripts(0,L"a\x0416",2,NULL,0)==11 &&
