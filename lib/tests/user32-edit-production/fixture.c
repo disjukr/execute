@@ -4,14 +4,63 @@
 
 static UINT changed, focused;
 static WCHAR long_text[64001], copy[64001];
+static HWND numeric_child;
+static BOOL saw_text;
 
 static LRESULT CALLBACK owner_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 {
+    if (hwnd==numeric_child && message==WM_GETTEXT) {
+        CHECK(wp==47 && lp,90);
+        WCHAR *text=(WCHAR *)lp;
+        text[0]=L'7'; text[1]=0;
+        return 1;
+    }
+    if (hwnd==numeric_child && message==WM_SETTEXT) {
+        const WCHAR *text=(const WCHAR *)lp;
+        saw_text=text && text[0]==L'-' && text[1]==L'9' && !text[2];
+        return FALSE;
+    }
     if (message==WM_COMMAND && LOWORD(wp)==73) {
         if (HIWORD(wp)==EN_CHANGE) ++changed;
         if (HIWORD(wp)==EN_SETFOCUS) ++focused;
     }
     return DefWindowProcW(hwnd,message,wp,lp);
+}
+
+static void dialog_integers(HWND frame,LPCWSTR class_name)
+{
+    /* Observed on native Windows with a Unicode Edit and a custom child.
+     * A decimal prefix can be returned even if conversion was incomplete. */
+    static const struct { const WCHAR *text; BOOL sign; UINT value; BOOL ok; } cases[]={
+        {L"",TRUE,0,FALSE}, {L"0",TRUE,0,TRUE}, {L"  -42",TRUE,(UINT)-42,TRUE},
+        {L"-1",FALSE,0,FALSE}, {L"+1",TRUE,0,FALSE}, {L"\t2",TRUE,0,FALSE},
+        {L"42!",FALSE,42,FALSE}, {L"42 ",TRUE,42,FALSE}, {L"0019",FALSE,19,TRUE},
+        {L"4294967295",FALSE,0xffffffffu,TRUE}, {L"4294967296",FALSE,0,FALSE},
+        {L"2147483647",TRUE,0x7fffffff,TRUE}, {L"2147483648",TRUE,0,FALSE},
+        {L"-2147483648",TRUE,0x80000000u,FALSE}, {L"-2147483649",TRUE,0,FALSE},
+        {L"\x2212\xff14\xff12",TRUE,(UINT)-42,TRUE}, {L"\x661\x662\x663",FALSE,123,TRUE},
+        {L"00000000000000000000000000000000000000000000123",TRUE,12,TRUE},
+    };
+    HWND edit=CreateWindowExW(0,L"Edit",L"",WS_CHILD,0,0,100,20,frame,(HMENU)75,NULL,NULL);
+    CHECK(edit,61);
+    for (UINT i=0;i<ARRAYSIZE(cases);i++) {
+        BOOL ok=77;
+        CHECK(SetWindowTextW(edit,cases[i].text),62);
+        CHECK(GetDlgItemInt(frame,75,&ok,cases[i].sign)==cases[i].value && ok==cases[i].ok,63+i);
+    }
+    BOOL ok=TRUE;
+    CHECK(SetDlgItemInt(frame,75,0xffffffffu,FALSE) && GetDlgItemInt(frame,75,NULL,FALSE)==0xffffffffu,81);
+    CHECK(SetDlgItemInt(frame,75,(UINT)-73,TRUE) && GetDlgItemInt(frame,75,&ok,TRUE)==(UINT)-73 && ok,82);
+    WCHAR text[12];
+    CHECK(SetDlgItemInt(frame,75,0x80000000u,TRUE) && GetWindowTextW(edit,text,12)==2 &&
+        text[0]==L'-' && text[1]==L'0' && !text[2],83);
+    CHECK(DestroyWindow(edit),84);
+    CHECK(!GetDlgItemInt(frame,75,&ok,FALSE) && !ok && GetLastError()==ERROR_CONTROL_ID_NOT_FOUND,85);
+    CHECK(!SetDlgItemInt(frame,75,1,TRUE) && GetLastError()==ERROR_CONTROL_ID_NOT_FOUND,86);
+    numeric_child=CreateWindowExW(0,class_name,NULL,WS_CHILD,0,0,50,20,frame,(HMENU)76,NULL,NULL);
+    CHECK(numeric_child && GetDlgItemInt(frame,76,&ok,TRUE)==7 && ok,87);
+    CHECK(SetDlgItemInt(frame,76,(UINT)-9,TRUE) && saw_text && DestroyWindow(numeric_child),88);
+    numeric_child=NULL;
 }
 
 void WINAPI start(void)
@@ -21,6 +70,7 @@ void WINAPI start(void)
     HWND frame=CreateWindowExW(0,cls.lpszClassName,L"Edit probe",WS_POPUP|WS_VISIBLE,
         12,14,420,240,NULL,NULL,NULL,NULL);
     CHECK(frame,11);
+    dialog_integers(frame,cls.lpszClassName);
     MSG posted;
     CHECK(PostMessageW(frame,WM_APP+1,73,9) && WaitMessage() &&
         PeekMessageW(&posted,frame,WM_APP+1,WM_APP+1,PM_REMOVE) &&

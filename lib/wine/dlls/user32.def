@@ -481,3 +481,5 @@ GetMenuState @441
 GetComboBoxInfo @442
 VkKeyScanA @444
 VkKeyScanExA @445
+GetDlgItemInt @446
+SetDlgItemInt @447

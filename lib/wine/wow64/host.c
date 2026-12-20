@@ -1341,6 +1341,7 @@ S(GetUserDefaultLangID) { return GetUserDefaultLangID(); }
 S(IsValidLocale) { return IsValidLocale(a[0],a[1]); }
 S(LCMapStringA) { return LCMapStringA(a[0],a[1],P(2),a[3],P(4),a[5]); }
 S(LCMapStringW) { return LCMapStringW(a[0],a[1],P(2),a[3],P(4),a[5]); }
+S(FoldStringW) { return FoldStringW(a[0],P(1),a[2],P(3),a[4]); }
 /* NLSVERSIONINFO(EX) has no pointers. The last parameter is a guest
  * LPARAM, not a callback or a pointer to a 64-bit buffer. */
 S(FindNLSStringEx) { return FindNLSStringEx(P(0),a[1],P(2),a[3],P(4),a[5],P(6),P(7),P(8),(LONG)a[9]); }

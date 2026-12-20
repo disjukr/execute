@@ -3308,6 +3308,7 @@ static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wpar
 #include "wine-user32-dialog-text.inc"
 #undef SendDlgItemMessageW
 #endif
+#include "user32-dialog-int.h"
 
 /* Wine user32/uitools.c uses an alternate cosmetic pen and R2_NOT. */
 BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
