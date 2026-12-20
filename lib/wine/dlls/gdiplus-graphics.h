@@ -16,6 +16,11 @@ static INT matrix_round(REAL x)
 }
 #define SetRect(r,l,t,x,y) (*(r)=(RECT){l,t,x,y})
 #include "wine-gdiplus-graphics.inc"
+
+HPALETTE WINGDIPAPI GdipCreateHalftonePalette(void)
+{
+    return CreateHalftonePalette(NULL);
+}
 #undef SetRect
 
 GpStatus WINGDIPAPI GdipCreateRegion(GpRegion **out)

@@ -1748,6 +1748,11 @@ S(GdiAlphaBlend) {
 S(DeleteDC) {return DeleteDC(H(0));}
 S(DeleteObject) {return DeleteObject(H(0));}
 S(GetStockObject) {return ptr32(GetStockObject(a[0]));}
+S(CreatePalette) { return ptr32(CreatePalette(P(0))); }
+S(CreateHalftonePalette) { return ptr32(CreateHalftonePalette(H(0))); }
+S(GetPaletteEntries) { return GetPaletteEntries(H(0),a[1],a[2],P(3)); }
+S(SelectPalette) { return ptr32(SelectPalette(H(0),H(1),a[2])); }
+S(RealizePalette) { return RealizePalette(H(0)); }
 S(GetDeviceCaps) {return GetDeviceCaps(H(0),a[1]);}
 ULONG WINAPI DdQueryDisplaySettingsUniqueness(void);
 S(GdiEntry13) { return DdQueryDisplaySettingsUniqueness(); }

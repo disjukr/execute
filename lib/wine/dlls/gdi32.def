@@ -426,6 +426,11 @@ GetICMProfileW @439
 WidenPath @440
 CreateDIBitmap @441
 UnrealizeObject @442
+CreatePalette @443
+CreateHalftonePalette @444
+GetPaletteEntries @445
+SelectPalette @446
+RealizePalette @447
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
 GdiAlphaBlend @1523
 GdiGradientFill @1585

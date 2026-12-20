@@ -57,10 +57,13 @@ static HBRUSH white_brush,black_brush,hollow_brush,dc_brush;
 static HBRUSH create_hollow_brush(void);
 static HPEN black_pen,white_pen,null_pen,dc_pen;
 static HFONT system_font,default_gui_font;
+static HPALETTE default_palette;
+static HPALETTE get_default_palette(void);
 static HFONT get_stock_font(BOOL gui);
 static HFONT get_system_font(void) { return get_stock_font(FALSE); }
 HGDIOBJ WINAPI GetStockObject(int index)
 {
+    if (index==DEFAULT_PALETTE) return get_default_palette();
     if (index==SYSTEM_FONT) return get_system_font();
     if (index==DEFAULT_GUI_FONT) return get_stock_font(TRUE);
     if (index==WHITE_BRUSH || index==BLACK_BRUSH || index==HOLLOW_BRUSH || index==DC_BRUSH) {
@@ -229,6 +232,8 @@ static void *region_memcpy(void *dst, const void *src, SIZE_T size)
     __movsb(dst, src, size);
     return dst;
 }
+#include "gdi-palette.h"
+
 /* Logical HFONT objects are independent of physical font discovery. Adapted
  * from Wine gdi32/text.c and win32u/font.c (NtGdiHfontCreate/FONT_GetObjectW).
  * Do not perform a font lookup here: even an absent face is a valid request. */
@@ -1419,9 +1424,10 @@ static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
     UINT type=entry ? entry->ExtType << NTGDI_HANDLE_TYPE_SHIFT : 0;
     if (type==NTGDI_OBJ_ENHMETAFILE) deleted=DeleteEnhMetaFile(handle);
     else if (type==NTGDI_OBJ_METAFILE) deleted=DeleteMetaFile(handle);
+    else if (type==NTGDI_OBJ_PAL && handle==default_palette) deleted=TRUE;
     else if ((type==NTGDI_OBJ_FONT || type==NTGDI_OBJ_BRUSH) && entry_obj(entry)->system) deleted=TRUE;
     else if ((type==NTGDI_OBJ_BITMAP || type==NTGDI_OBJ_BRUSH || type==NTGDI_OBJ_PEN ||
-              type==NTGDI_OBJ_FONT) && entry_obj(entry)->selcount) {
+              type==NTGDI_OBJ_FONT || type==NTGDI_OBJ_PAL) && entry_obj(entry)->selcount) {
         /* Wine defers removal until the DC releases its selection. */
         entry_obj(entry)->deleted=TRUE;
         deleted=TRUE;
@@ -1472,6 +1478,7 @@ static void free_dc_ptr(DC *dc)
     GDI_dec_ref_count(dc->hBrush);
     GDI_dec_ref_count(dc->hPen);
     GDI_dec_ref_count(dc->hFont);
+    release_palette(dc->hPalette);
     if (dc->physDev!=&dc->nulldrv) {
         browser_device *device=(browser_device *)dc->physDev;
         if (device->bitmap) GDI_dec_ref_count(device->bitmap);
@@ -2359,12 +2366,14 @@ static INT get_bitmap_object(HGDIOBJ handle,int bytes,void *out)
 }
 INT WINAPI GetObjectW(HGDIOBJ handle,int bytes,void *out)
 {
+    if (get_object_type(handle)==NTGDI_OBJ_PAL) return get_palette_object(handle,bytes,out);
     BOOL is_font;
     INT result=get_logical_font(handle,bytes,out,&is_font);
     return is_font ? result : get_bitmap_object(handle,bytes,out);
 }
 INT WINAPI GetObjectA(HGDIOBJ handle,int bytes,void *out)
 {
+    if (get_object_type(handle)==NTGDI_OBJ_PAL) return get_palette_object(handle,bytes,out);
     /* ANSI font conversion is not part of the logical Unicode font path.
      * Keep the existing BITMAP/DIBSECTION behavior; never return LOGFONTW. */
     return get_bitmap_object(handle,bytes,out);

@@ -16,6 +16,7 @@ static void free_dc_state(DC *saved)
     GDI_dec_ref_count(saved->hBrush);
     GDI_dec_ref_count(saved->hPen);
     GDI_dec_ref_count(saved->hFont);
+    release_palette(saved->hPalette);
     free_dc_attr(saved->attr);
     free(saved);
 }
@@ -27,6 +28,7 @@ static BOOL save_device_state(DC *saved,DC *dc)
     GDI_inc_ref_count(saved->hBrush);
     GDI_inc_ref_count(saved->hPen);
     GDI_inc_ref_count(saved->hFont);
+    retain_palette(saved->hPalette);
     if (dc->path) {
         if (!(saved->path=copy_gdi_path(dc->path))) return FALSE;
         saved->path_open=dc->path_open;
@@ -55,6 +57,7 @@ static void restore_device_state(DC *dc,DC *saved)
         dc->attr->vis_rect=dc->device_rect=saved->attr->vis_rect;
     }
     if (dc->hBrush!=saved->hBrush) SelectObject(dc->hSelf,saved->hBrush);
+    if (dc->hPalette!=saved->hPalette) SelectPalette(dc->hSelf,saved->hPalette,FALSE);
     if (dc->hFont!=saved->hFont) SelectObject(dc->hSelf,saved->hFont);
     if (dc->hPen!=saved->hPen) SelectObject(dc->hSelf,saved->hPen);
 }

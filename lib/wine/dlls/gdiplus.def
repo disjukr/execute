@@ -47,6 +47,7 @@ GdipCreateFromHWND @85
 GdipCreateFromHWNDICM @86
 GdipCreateHBITMAPFromBitmap @87
 GdipCreateHICONFromBitmap @88
+GdipCreateHalftonePalette @89
 GdipCreateImageAttributes @91
 GdipCreateMatrix2 @98
 GdipCreateMatrix @101

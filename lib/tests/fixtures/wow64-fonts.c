@@ -73,6 +73,30 @@ static void check_gdi(void)
     DeleteDC(dc);
 }
 
+static void check_palette(HPALETTE halftone)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    HPALETTE stock=GetStockObject(DEFAULT_PALETTE);
+    PALETTEENTRY entries[2]={{0},{1,2,3,4}};
+    WORD count=0;
+    if (!dc || !stock || !halftone || GetObjectType(halftone)!=OBJ_PAL ||
+        GetCurrentObject(dc,OBJ_PAL)!=stock || GetPaletteEntries(stock,0,0,NULL)!=20 ||
+        GetObjectW(halftone,sizeof(count),&count)!=sizeof(count) || count!=256 ||
+        GetPaletteEntries(halftone,255,2,entries)!=1 || entries[0].peRed!=255 ||
+        entries[0].peBlue!=255 || entries[0].peGreen!=255 || entries[1].peRed!=1 ||
+        GetPaletteEntries(halftone,~0u,2,entries)) ExitProcess(213);
+    LOGPALETTE src={0x300,1,{{10,20,30,0}}};
+    HPALETTE custom=CreatePalette(&src);
+    src.palPalEntry[0].peGreen=0;
+    if (!custom || GetPaletteEntries(custom,0,~0u,entries)!=1 || entries[0].peGreen!=20 ||
+        SelectPalette(dc,halftone,FALSE)!=stock || !SaveDC(dc) ||
+        SelectPalette(dc,custom,TRUE)!=halftone || SelectPalette(dc,NULL,TRUE) ||
+        GetCurrentObject(dc,OBJ_PAL)!=custom || RealizePalette(dc)) ExitProcess(214);
+    if (!DeleteObject(halftone) || !RestoreDC(dc,-1) || GetCurrentObject(dc,OBJ_PAL)!=halftone ||
+        GetPaletteEntries(halftone,0,0,NULL)!=256 || SelectPalette(dc,stock,TRUE)!=halftone ||
+        GetPaletteEntries(halftone,0,0,NULL) || !DeleteObject(custom) || !DeleteDC(dc)) ExitProcess(215);
+}
+
 static void check_plus(void)
 {
     HMODULE dll=LoadLibraryW(L"gdiplus.dll");
@@ -132,6 +156,7 @@ static void check_plus(void)
     LOAD(GdipDeleteGraphics,void *);
 #undef LOAD
     void (WINAPI *shutdown)(ULONG_PTR)=(void *)GetProcAddress(dll,"GdiplusShutdown");
+    HPALETTE (WINAPI *halftone)(void)=(void *)GetProcAddress(dll,"GdipCreateHalftonePalette");
     ULONG_PTR token;
     void *collection,*again,*list[2],*family=NULL;
     WCHAR name[LF_FACESIZE];
@@ -139,6 +164,8 @@ static void check_plus(void)
     UINT16 em=0;
     BOOL style=FALSE;
     if (!shutdown || GdiplusStartup(&token,&input,NULL)) ExitProcess(197);
+    if (!halftone) ExitProcess(216);
+    check_palette(halftone());
     /* A name lookup can precede enumeration. Height uses the face's design
      * units and the requested DPI, including after the family is released. */
     void *font;
