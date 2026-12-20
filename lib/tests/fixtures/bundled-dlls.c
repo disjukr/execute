@@ -47,6 +47,30 @@ static void check_resource_enumeration(void)
         GetLastError()!=ERROR_RESOURCE_TYPE_NOT_FOUND) ExitProcess(912);
 }
 
+static void check_drive_and_capture(void)
+{
+    HMODULE network=LoadLibraryW(L"mpr.dll"),cap=LoadLibraryW(L"avicap32.dll");
+    DWORD (WINAPI *connection)(LPCSTR,LPSTR,DWORD *)=(void *)GetProcAddress(network,"WNetGetConnectionA");
+    DWORD (WINAPI *user)(LPCWSTR,LPWSTR,DWORD *)=(void *)GetProcAddress(network,"WNetGetUserW");
+    HWND (WINAPI *create)(LPCSTR,DWORD,int,int,int,int,HWND,int)=
+        (void *)GetProcAddress(cap,"capCreateCaptureWindowA");
+    BOOL (WINAPI *describe)(WORD,LPWSTR,int,LPWSTR,int)=(void *)GetProcAddress(cap,"capGetDriverDescriptionW");
+    DWORD n=32;
+    char remote[32]="local";
+    WCHAR name[257];
+    if (!network || !cap || !connection || !user || !create || !describe ||
+        connection("C:",remote,&n)!=ERROR_NOT_CONNECTED || GetLastError()!=ERROR_NOT_CONNECTED ||
+        n!=32 || remote[0]!='l' || connection("..",remote,&n)!=ERROR_BAD_DEVICE) ExitProcess(1723);
+    n=257;
+    if (user(NULL,name,&n) || !name[0] || !n) ExitProcess(1724);
+    if (describe(0,name,257,NULL,0)) ExitProcess(1725);
+    HWND hwnd=create("Probe",WS_POPUP,0,0,80,20,NULL,0);
+    if (!hwnd || GetWindowTextW(hwnd,name,257)!=5 || lstrcmpW(name,L"Probe") || !DestroyWindow(hwnd))
+        ExitProcess(1726);
+    FreeLibrary(network);
+    FreeLibrary(cap);
+}
+
 static void check_storage_provider(void)
 {
     HMODULE lib=LoadLibraryW(L"ncrypt.dll");
@@ -2393,6 +2417,7 @@ static void check_wine_imports(void)
     check_utf8_conversion();
     check_kernelbase_services();
     check_storage_provider();
+    check_drive_and_capture();
     check_process_parameters();
     check_qi_search();
     check_native_memory();

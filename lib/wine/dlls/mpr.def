@@ -1,0 +1,6 @@
+LIBRARY mpr.dll
+EXPORTS
+WNetGetConnectionA
+WNetGetConnectionW
+WNetGetUserA
+WNetGetUserW
