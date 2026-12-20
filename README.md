@@ -9,6 +9,11 @@ Use `pnpm dev:chrome --offline` for the local test page. See the
 [Windows Chrome walkthrough](dev/README.md#windows-chrome) for setup, site
 options and tests for navigation, text input and relaunch.
 
+Run [the Windows apps desktop](dev/README.md#windows-apps) with
+`pnpm dev:apps` to try local copies of SumatraPDF, Bandizip, BandiView
+and Blender on sample files. BandiView conversion and Blender CPU rendering
+have separate command-line tests.
+
 https://github.com/user-attachments/assets/9b88da64-a7f0-4c3b-80fa-9eb5494e5006
 
 ## Runtime architecture

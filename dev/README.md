@@ -228,6 +228,49 @@ To include the API-set heap allocation case on Windows, set
 Other platforms include the case by default. Set the variable to `1` to skip it
 on any platform.
 
+## Windows apps
+
+On Windows, run `pnpm dev:apps` from the repository root, then open the
+printed loopback link in desktop Chrome. The first run builds the runtime
+in `build/windows-apps-runtime`. Double-click an icon in Execute or select
+a startup action with `--open`.
+
+```powershell
+pnpm dev:apps
+pnpm dev:apps --open sumatra --sumatra "D:\Tools\SumatraPDF.exe"
+pnpm dev:apps --open bandizip
+pnpm dev:apps --open convert
+pnpm dev:apps --open render
+```
+
+The launcher detects the usual Program Files locations and the latest
+installed Blender version. It also checks the SumatraPDF folder under
+LocalAppData and `build/windows-apps-input/SumatraPDF.exe` for a portable
+copy. Use `--sumatra`, `--bandizip`, `--bandiview` or `--blender` with the
+executable path to select another installation. Keep adjacent DLLs and data
+folders intact. Only detected apps appear. No app installers are downloaded.
+
+| Startup action | What to try |
+| --- | --- |
+| `sumatra` | Open `pages.pdf`, press Ctrl+F and search for `Execute`. Page Down and Home move between the three pages. |
+| `bandizip` | Open `sample.zip`, test the archive and extract `자료\한글.txt`. Its contents are `Execute 42`. Use `메모.txt` to create a new archive. |
+| `bandiview` | Open `sample.png` in BandiView. The tested 7.25 GUI currently reports initialization error 3. |
+| `convert` | Run `bv.exe conv` and preview the JPEG produced from the PNG test card. |
+| `blender` | Start Blender with factory settings and offline mode. The tested 5.2 GUI currently requires an OpenGL 4.3 driver. |
+| `render` | Run Blender in the background, save and reopen `first.blend`, then render a 96×96 PNG with Cycles on the CPU. This can take a few minutes. |
+
+Right-click empty desktop space to run the two command-line tests in
+separate tabs. Their result previews come from the files written by the
+guest. The file picker opens at `C:\Samples`. Each tab gets a fresh guest
+disk and registry. Reloading discards edits. No guest network transport or
+host write access is provided. Keep the link private because it serves
+local program files and selected Windows fonts.
+
+Stop with Ctrl+C. Use `pnpm dev:apps --rebuild` after runtime changes, or
+pass `--runtime <directory>` to reuse a build made with `--with-tests`.
+Run `node --test dev/windows-apps.test.mjs` to check app discovery, samples,
+the lazy filesystem and the local HTTP routes without installed apps.
+
 ## Windows Chrome
 
 The launcher in `dev/windows-chrome.mjs` runs an installed Windows x64

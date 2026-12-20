@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {mkdirSync,mkdtempSync,realpathSync,rmSync,symlinkSync,unlinkSync,writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {dirname,join} from "node:path";
+import {request} from "node:http";
+import {TextWriter,Uint8ArrayReader,ZipReader} from "@zip.js/zip.js";
+import {installedFiles} from "../lib/tests/installed-files.ts";
+import {appInputs,appServer,samplePDF} from "./windows-apps.mjs";
+
+function setup(t) {
+  const temp=realpathSync(tmpdir());
+  const root=mkdtempSync(join(temp,"execute-apps-"));
+  t.after(()=>{
+    assert.equal(dirname(realpathSync(root)),temp);
+    rmSync(root,{recursive:true});
+  });
+  const file=(name,value=name)=>{
+    const path=join(root,name);
+    mkdirSync(dirname(path),{recursive:true});
+    writeFileSync(path,value);
+    return path;
+  };
+  return {file,root};
+}
+
+test("only selected program data, fonts and generated samples are mapped",async t=>{
+  const {file,root}=setup(t);
+  const paths={
+    sumatra:file("portable/SumatraPDF.exe"),bandizip:file("archiver/Bandizip.exe"),
+    bandiview:file("viewer/BandiView.exe"),blender:file("render/blender.exe"),
+  };
+  for (const f of ["portable/history.txt","portable/unknown.dll","archiver/private.txt","viewer/Updater.exe",
+    "render/5.2/scripts/__pycache__/thing.pyc","render/notes.txt","fonts/private.ttf"]) file(f);
+  for (const f of ["archiver/ark.x64.dll","archiver/langs/ko.txt","viewer/bv.exe","viewer/config.ini",
+    "render/blender.shared/runtime.dll","render/5.2/scripts/a.py","fonts/malgun.ttf"]) file(f);
+  const {manifest,inputs}=await appInputs({...paths,open:"convert"},{fonts:join(root,"fonts")});
+  const files=manifest.files.map(f=>f.path);
+  assert.equal(manifest.shortcuts.length,4);
+  assert.equal(manifest.open,"convert");
+  assert.equal(files.length,14);
+  assert.equal(files.some(f=>/private|history|unknown|Updater|pyc|notes/i.test(f)),false);
+  assert.equal(JSON.stringify(manifest).includes(JSON.stringify(root).slice(1,-1)),false);
+  assert.equal(manifest.fonts["malgun.ttf"],"Malgun Gothic");
+  const zip=inputs[files.indexOf("C:\\Samples\\sample.zip")];
+  const reader=new ZipReader(new Uint8ArrayReader(zip),{useWebWorkers:false});
+  try {
+    const [entry]=await reader.getEntries();
+    assert.equal(entry.filename,"자료/한글.txt");
+    assert.equal(await entry.getData(new TextWriter(),{checkSignature:true}),"Execute 42");
+  } finally {await reader.close();}
+  await assert.rejects(appInputs({sumatra:paths.sumatra,open:"render"},{}),/Unavailable/);
+  await assert.rejects(appInputs({sumatra:paths.bandizip},{}),/Expected SumatraPDF/);
+  await assert.rejects(appInputs({},{}),/No local apps/);
+});
+
+test("the searchable PDF has three pages and its xref offsets point at the objects",()=>{
+  const pdf=samplePDF().toString("ascii");
+  assert.equal(pdf.match(/\/Type \/Page\b/g).length,3);
+  assert.equal(pdf.match(/Execute \/ 0[123]/g).length,3);
+  const offset=Number(pdf.match(/startxref\n(\d+)/)[1]);
+  const [marker,range,free,...entries]=pdf.slice(offset).split("\n");
+  assert.deepEqual([marker,range,free],["xref","0 10","0000000000 65535 f "]);
+  for (let i=0;i<9;i++) assert.ok(pdf.startsWith((i+1)+" 0 obj",Number(entries[i].slice(0,10))));
+});
+
+test("the guest fetches each source once and keeps edits, moves and deletions local",async()=>{
+  let loads=0;
+  const path="C:\\Sample\\one.txt",link="C:\\Sample\\two.txt",moved="C:\\Sample\\three.txt";
+  const {storage,fileSystem}=installedFiles([{path,size:5}],async(i,size)=>{
+    assert.deepEqual([i,size],[0,5]);
+    loads++;
+    return new Blob(["hello"]);
+  });
+  assert.equal(fileSystem.stat(path).size,5);
+  assert.equal(loads,0);
+  assert.equal(storage.createHardLink(link,path),"created");
+  assert.equal(storage.moveFile(path,moved,false),"moved");
+  const [a,b]=await Promise.all([fileSystem.readFile(link),fileSystem.readFile(moved)]);
+  assert.equal(a,b);
+  assert.equal(await a.text(),"hello");
+  assert.equal(loads,1);
+  storage.writeFile(link,new Blob(["new"]));
+  assert.equal(fileSystem.stat(moved).size,3);
+  assert.equal(await fileSystem.readFile(moved).text(),"new");
+  storage.removeFile(moved);
+  assert.equal(fileSystem.readFile(moved),undefined);
+  assert.equal(loads,1);
+});
+
+test("loopback server only serves registered routes under its private prefix",async t=>{
+  const {file,root}=setup(t);
+  const exe=file("portable/SumatraPDF.exe","input");
+  file("tests/windows-apps.html","page");
+  file("tests/unrelated.exe");
+  file("demo/ui.js"); file("assets/process.wasm");
+  const data=await appInputs({sumatra:exe},{});
+  const {server,entry}=appServer(root,data);
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const port=server.address().port;
+  const get=(path,options={})=>new Promise((resolve,reject)=>{
+    request({hostname:"127.0.0.1",port,path,...options},res=>{
+      const chunks=[];
+      res.on("data",chunk=>chunks.push(chunk));
+      res.on("end",()=>resolve({status:res.statusCode,body:Buffer.concat(chunks).toString(),headers:res.headers}));
+    }).on("error",reject).end();
+  });
+  const base=entry.slice(0,entry.indexOf("tests/"));
+  const page=await get(entry);
+  assert.equal(page.body,"page");
+  assert.equal(page.headers["cross-origin-opener-policy"],"same-origin");
+  assert.equal(page.headers["cross-origin-embedder-policy"],"require-corp");
+  assert.equal((await get(base+"demo/ui.js")).headers["content-type"],"text/javascript");
+  assert.equal((await get(base+"assets/process.wasm")).headers["content-type"],"application/wasm");
+  assert.equal((await get(base+"tests/app-inputs/0")).body,"input");
+  for (const route of ["tests/unrelated.exe","tests/app-inputs/-1","tests/app-inputs/00",
+    "tests/app-inputs/0?path=other","assets/../portable/SumatraPDF.exe","demo/%2e%2e/tests/unrelated.exe"])
+    assert.equal((await get(base+route)).status,404);
+  assert.equal((await get("/tests/app-inputs")).status,404);
+  assert.equal((await get(entry,{headers:{host:"example.org"}})).status,404);
+  assert.equal((await get(entry,{method:"POST"})).status,404);
+  const target=file("other/SumatraPDF.exe","unrelated");
+  unlinkSync(exe);
+  rmSync(dirname(exe),{recursive:true});
+  symlinkSync(dirname(target),dirname(exe),process.platform==="win32"?"junction":"dir");
+  try {assert.equal((await get(base+"tests/app-inputs/0")).status,404);}
+  finally {unlinkSync(dirname(exe));}
+});

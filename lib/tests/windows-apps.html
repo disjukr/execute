@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>Execute · Windows 앱</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./workspace-picker.css">
+<style>
+  html, body, #desktop { height: 100%; margin: 0 }
+  body { background: #1e3542; color: white; font: 15px/1.5 system-ui, sans-serif }
+  output { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    box-sizing: border-box; width: max-content; max-width: 90vw; max-height: 86vh; overflow: auto;
+    padding: 20px 28px; background: #12242e; border-radius: 12px; box-shadow: 0 15px 48px #08192455;
+    text-align: center; overflow-wrap: anywhere; white-space: pre-wrap }
+  output img { display: block; margin: 16px auto; max-width: min(65vw, 640px); max-height: 55vh }
+  output a { color: #bddeff }
+  output button { display: block; margin: 16px auto 0; padding: 8px 18px; border: 0;
+    background: #c5f274; color: #12242e; border-radius: 7px; cursor: pointer; font: inherit }
+  #desktop:has(.execute-window:not([hidden])) ~ output[data-starting] { display: none }
+  output[data-starting] { pointer-events: none }
+</style>
+<div id="desktop"></div>
+<output>앱 목록을 불러오는 중…</output>
+<script type="module" src="./windows-apps.tsx"></script>
+</html>
