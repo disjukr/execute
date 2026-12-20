@@ -86,6 +86,16 @@ static __declspec(noinline) void check_child_paint(HWND parent)
     ShowWindow(field,SW_HIDE);
     CHECK(SetWindowTextW(parent,L"child-hidden"),148);
     expect_child_click(parent);
+    /* The browser click focused the Static canvas. Hiding that child
+     * must leave the parent able to receive the next keyboard event. */
+    ShowWindow(cover,SW_HIDE);
+    CHECK(SetWindowTextW(parent,L"child-keyboard"),150);
+    MSG msg;
+    do {
+        CHECK(GetMessageW(&msg,NULL,0,0)>0,151);
+        DispatchMessageW(&msg);
+    } while (msg.message!=WM_KEYDOWN);
+    CHECK(msg.hwnd==parent && msg.wParam==VK_F8,152);
     CHECK(DestroyWindow(cover) && DestroyWindow(field) && DestroyWindow(clipped),149);
 }
 
