@@ -320,6 +320,17 @@ DWORD WINAPI execute_SetSecurityInfo(HANDLE handle,SE_OBJECT_TYPE type,SECURITY_
     unsigned label[2];
     if (!handle) return ERROR_INVALID_HANDLE;
     if (info&SACL_SECURITY_INFORMATION) return ERROR_ACCESS_DENIED;
+    if (type==SE_FILE_OBJECT) {
+        SECURITY_DESCRIPTOR sd={SECURITY_DESCRIPTOR_REVISION,0,0};
+        if (info&OWNER_SECURITY_INFORMATION) sd.Owner=owner;
+        if (info&GROUP_SECURITY_INFORMATION) sd.Group=group;
+        if (info&DACL_SECURITY_INFORMATION) {
+            if (dacl && !RtlValidAcl(dacl)) return ERROR_INVALID_ACL;
+            sd.Control|=SE_DACL_PRESENT;
+            sd.Dacl=dacl;
+        }
+        return RtlNtStatusToDosError(guest_set_object_security(handle,info,&sd));
+    }
     if (info&LABEL_SECURITY_INFORMATION) {
         DWORD error=mandatory_label(sacl,label);
         if (error) return error;
@@ -352,6 +363,10 @@ DWORD WINAPI execute_SetSecurityInfo(HANDLE handle,SE_OBJECT_TYPE type,SECURITY_
     LocalFree(old);
     return error;
 }
+
+/* Use the same Wine file open and handle-based checks as SetFileSecurityW.
+ * A provider without writable ACLs must report that to the application. */
+#include "wine-set-named-security.inc"
 
 static BOOL privilege_is_local(LPCWSTR server)
 {

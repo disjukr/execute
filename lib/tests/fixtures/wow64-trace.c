@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <aclapi.h>
 #include <evntprov.h>
 #include <sddl.h>
 
@@ -74,6 +75,13 @@ static void tokens(void)
     if (!ImpersonateSelf(SecurityImpersonation) || !RevertToSelf() ||
         GetFileSecurityW(NULL,OWNER_SECURITY_INFORMATION,NULL,0,&size) ||
         GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(50);
+    WCHAR path[MAX_PATH];
+    struct { PACL acl; DWORD after; PSECURITY_DESCRIPTOR descriptor; DWORD end; } named={NULL,42,NULL,43};
+    if (!GetModuleFileNameW(NULL,path,MAX_PATH) ||
+        GetNamedSecurityInfoW(path,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,NULL,NULL,&named.acl,NULL,&named.descriptor) ||
+        named.after!=42 || named.end!=43 || !named.descriptor || !named.acl || !named.acl->AceCount ||
+        SetNamedSecurityInfoW(path,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,NULL,NULL,named.acl,NULL)!=ERROR_NOT_SUPPORTED ||
+        LocalFree(named.descriptor)) ExitProcess(52);
     if (!SetThreadToken(NULL,copy.token) ||
         !OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,FALSE,&current.token) ||
         current.sentinel!=44 || !RevertToSelf()) ExitProcess(23);

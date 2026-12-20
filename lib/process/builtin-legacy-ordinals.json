@@ -1767,6 +1767,7 @@
     ["SystemFunction036","bcrypt.ExecuteRtlGenRandom"],
     ["GetSecurityDescriptorLength","kernelbase.GetSecurityDescriptorLength"],
     ["AreAllAccessesGranted","kernelbase.AreAllAccessesGranted"],
-    ["AreAnyAccessesGranted","kernelbase.AreAnyAccessesGranted"]
+    ["AreAnyAccessesGranted","kernelbase.AreAnyAccessesGranted"],
+    ["SetNamedSecurityInfoW","kernelbase.SetNamedSecurityInfoW"]
   ]
 }

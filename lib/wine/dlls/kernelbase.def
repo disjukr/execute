@@ -1066,3 +1066,4 @@ IsCharAlphaNumericW @1132
 IsCharAlphaW @1133
 IsCharLowerW @1134
 IsCharUpperW @1135
+SetNamedSecurityInfoW=execute_SetNamedSecurityInfoW @1136

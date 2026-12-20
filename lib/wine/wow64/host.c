@@ -1,5 +1,6 @@
 /* Browser platform for the Wine wow64cpu transition and wow64win service table. */
 #include <windows.h>
+#include <aclapi.h>
 #include <winternl.h>
 #include <appmodel.h>
 #include <evntprov.h>

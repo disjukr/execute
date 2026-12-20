@@ -190,6 +190,23 @@ S(ImpersonateSelf) { return ImpersonateSelf(a[0]); }
 S(AreAllAccessesGranted) { return AreAllAccessesGranted(a[0],a[1]); }
 S(AreAnyAccessesGranted) { return AreAnyAccessesGranted(a[0],a[1]); }
 S(GetFileSecurityW) { return GetFileSecurityW(P(0),a[1],P(2),a[3],P(4)); }
+S(GetNamedSecurityInfoW) {
+    PSID owner=NULL,group=NULL;
+    PACL dacl=NULL,sacl=NULL;
+    PSECURITY_DESCRIPTOR sd=NULL;
+    DWORD error=GetNamedSecurityInfoW(P(0),a[1],a[2],a[3]?&owner:NULL,a[4]?&group:NULL,
+        a[5]?&dacl:NULL,a[6]?&sacl:NULL,a[7]?&sd:NULL);
+    if (error) return error;
+    if (a[3]) *(DWORD *)P(3)=ptr32(owner);
+    if (a[4]) *(DWORD *)P(4)=ptr32(group);
+    if (a[5]) *(DWORD *)P(5)=ptr32(dacl);
+    if (a[6]) *(DWORD *)P(6)=ptr32(sacl);
+    if (a[7]) *(DWORD *)P(7)=ptr32(sd);
+    return ERROR_SUCCESS;
+}
+S(SetNamedSecurityInfoW) {
+    return SetNamedSecurityInfoW(P(0),a[1],a[2],P(3),P(4),P(5),P(6));
+}
 S(AccessCheck) {
     SECURITY_DESCRIPTOR absolute;
     return AccessCheck(descriptor32(&absolute,P(0)),H(1),a[2],P(3),P(4),P(5),P(6),P(7));

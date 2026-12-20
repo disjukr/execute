@@ -2124,6 +2124,7 @@ static __attribute__((noinline)) void check_file_access(HMODULE adv,HANDLE restr
 #define FILE_API(name) __typeof__(&name) p##name=(void *)required(adv,#name)
     FILE_API(GetFileSecurityW);
     FILE_API(GetNamedSecurityInfoW);
+    FILE_API(SetNamedSecurityInfoW);
     FILE_API(GetSecurityInfo);
     FILE_API(ImpersonateSelf);
     FILE_API(OpenThreadToken);
@@ -2181,6 +2182,10 @@ static __attribute__((noinline)) void check_file_access(HMODULE adv,HANDLE restr
         pGetSecurityInfo(file,SE_FILE_OBJECT,fields,&owner,&group,&dacl,NULL,&sd) ||
         !dacl || !dacl->AceCount || !pEqualSid(group,buffer.bytes+buffer.sd.Group) ||
         !pEqualSid(owner,buffer.bytes+buffer.sd.Owner) || LocalFree(sd) || !CloseHandle(file)) ExitProcess(2375);
+    if (pSetNamedSecurityInfoW(NULL,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,NULL,NULL,NULL,NULL)!=ERROR_INVALID_PARAMETER ||
+        pSetNamedSecurityInfoW(path,SE_SERVICE,DACL_SECURITY_INFORMATION,NULL,NULL,NULL,NULL)!=ERROR_NOT_SUPPORTED ||
+        pSetNamedSecurityInfoW(path,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,NULL,NULL,
+            (PACL)(buffer.bytes+buffer.sd.Dacl),NULL)!=ERROR_NOT_SUPPORTED) ExitProcess(2377);
     if (!pGetFileSecurityW(path,DACL_SECURITY_INFORMATION,&buffer,sizeof(buffer),&used) ||
         buffer.sd.Owner || buffer.sd.Group || !buffer.sd.Dacl ||
         pGetFileSecurityW(path,SACL_SECURITY_INFORMATION,&buffer,sizeof(buffer),&used)) ExitProcess(2376);
