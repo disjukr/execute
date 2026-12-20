@@ -21,6 +21,11 @@ void WINAPI start(void)
     HWND frame=CreateWindowExW(0,cls.lpszClassName,L"Edit probe",WS_POPUP|WS_VISIBLE,
         12,14,420,240,NULL,NULL,NULL,NULL);
     CHECK(frame,11);
+    HWND upper=CreateWindowExW(0,L"Edit",L"",WS_CHILD|ES_UPPERCASE,
+        0,0,50,18,frame,(HMENU)72,NULL,NULL);
+    CHECK(upper,43);
+    SendMessageW(upper,WM_CHAR,L'a',0);
+    CHECK(GetWindowTextW(upper,copy,2)==1 && copy[0]==L'A' && DestroyWindow(upper),44);
     HWND editor=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",NULL,
         WS_CHILD|WS_BORDER|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|ES_MULTILINE|ES_AUTOVSCROLL,
         3,4,360,140,frame,(HMENU)73,NULL,NULL);

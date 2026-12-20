@@ -26,7 +26,7 @@ void start(void)
     if (!RegisterClassW(&cls)) ExitProcess(102);
     HWND parent=CreateWindowExW(0,name,name,WS_POPUP|WS_CAPTION,10,15,200,100,NULL,NULL,NULL,NULL);
     if (!parent) ExitProcess(108);
-    HWND child=CreateWindowExW(0,name,L"Text",WS_CHILD|WS_VISIBLE,5,6,80,24,parent,NULL,NULL,NULL);
+    HWND child=CreateWindowExW(0,L"Edit",L"Text",WS_CHILD|WS_VISIBLE,5,6,80,24,parent,NULL,NULL,NULL);
     WCHAR actual[ARRAYSIZE(name)];
     if (!child) ExitProcess(109);
     if (RealGetWindowClassW(parent,actual,ARRAYSIZE(actual))!=ARRAYSIZE(name)-1 ||

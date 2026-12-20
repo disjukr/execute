@@ -36,6 +36,7 @@ static RTL_CRITICAL_SECTION edit_class_lock={.LockCount=-1};
 static ATOM production_edit_atom;
 static HFONT edit_default_font;
 __declspec(dllimport) WCHAR NTAPI RtlDowncaseUnicodeChar(WCHAR);
+__declspec(dllimport) WCHAR NTAPI RtlUpcaseUnicodeChar(WCHAR);
 
 static EDITSTATE *edit_state(HWND hwnd)
 {
@@ -615,7 +616,7 @@ static LRESULT edit_dispatch(HWND hwnd, EDITSTATE *es, UINT message, WPARAM wp, 
         WCHAR ch=(WCHAR)wp;
         if (wp<=0xffff && ch>=0x20 && ch!=0x7f && !(es->style&ES_READONLY) &&
             (!(es->style&ES_NUMBER) || (ch>=L'0' && ch<=L'9'))) {
-            if (es->style&ES_UPPERCASE) ch=(WCHAR)(ULONG_PTR)CharUpperW((LPWSTR)(ULONG_PTR)ch);
+            if (es->style&ES_UPPERCASE) ch=RtlUpcaseUnicodeChar(ch);
             if (es->style&ES_LOWERCASE) ch=RtlDowncaseUnicodeChar(ch);
             edit_replace_selection(es,&ch,1,TRUE);
         }

@@ -2261,7 +2261,7 @@ failure:
 }
 #endif
 
-#if defined(_WIN64) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
+#ifndef EXECUTE_USER32_EDIT_FIXTURE
 #include "user32-edit.h"
 #endif
 
@@ -2369,7 +2369,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
         return create_visible_child_fixture(cs,name,unicode,0);
 #endif
     const BOOL child=(cs->style&WS_CHILD) && !message_only;
-#if defined(_WIN64) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
+#ifndef EXECUTE_USER32_EDIT_FIXTURE
     if (child && unicode) name=production_edit_class(name);
 #endif
     if (child && (!unicode || !cs->hwndParent || (cs->style&WS_POPUP))) {
@@ -3088,7 +3088,7 @@ static INT copy_caption(HWND hwnd,WNDPROC proc,BOOL source_ansi,BOOL output_ansi
 {
     if (out && cap<=0) return 0;
     INT maximum=source_ansi ? 4*GUEST_WINDOW_CAPTION_MAX : GUEST_WINDOW_CAPTION_MAX;
-#if defined(_WIN64) && !defined(EXECUTE_USER32_EDIT_FIXTURE)
+#ifndef EXECUTE_USER32_EDIT_FIXTURE
     if (proc && edit_state(hwnd)) maximum=INT_MAX-1;
 #endif
     if (source_ansi==output_ansi) {
@@ -3105,7 +3105,7 @@ static INT copy_caption(HWND hwnd,WNDPROC proc,BOOL source_ansi,BOOL output_ansi
     if (size>maximum) size=maximum;
     const INT unit=source_ansi ? 1 : sizeof(WCHAR);
     const INT capacity=(INT)size+1;
-    void *buffer=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,unit*capacity);
+    void *buffer=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,(SIZE_T)unit*capacity);
     if (!buffer) return 0;
     LRESULT read=proc ? proc(hwnd,WM_GETTEXT,capacity,(LPARAM)buffer)
                       : ReadWindowCaption(hwnd,buffer,capacity);
