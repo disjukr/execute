@@ -21,6 +21,10 @@ void WINAPI start(void)
     HWND frame=CreateWindowExW(0,cls.lpszClassName,L"Edit probe",WS_POPUP|WS_VISIBLE,
         12,14,420,240,NULL,NULL,NULL,NULL);
     CHECK(frame,11);
+    MSG posted;
+    CHECK(PostMessageW(frame,WM_APP+1,73,9) && WaitMessage() &&
+        PeekMessageW(&posted,frame,WM_APP+1,WM_APP+1,PM_REMOVE) &&
+        posted.wParam==73 && posted.lParam==9,56);
     WNDCLASSW edit,button;
     CHECK(GetClassInfoW(GetModuleHandleW(NULL),L"EDIT",&edit) && edit.lpfnWndProc &&
         (edit.style&CS_GLOBALCLASS) && edit.cbWndExtra==(sizeof(void *)==4 ? 6 : 8),51);

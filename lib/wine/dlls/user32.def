@@ -70,6 +70,7 @@ GetClipboardOwner @403
 GetOpenClipboardWindow @404
 GetClipboardSequenceNumber @405
 CreateIconFromResourceEx @429
+WaitMessage @430
 DrawFocusRect @147
 ; AMD64 only
 CharUpperW @8

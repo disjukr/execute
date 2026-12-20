@@ -1423,6 +1423,13 @@ BOOL WINAPI IsGUIThread(BOOL convert)
     return GuiRequest(NULL,GUI_QUERY_GUI_THREAD,!!convert,result) && result[0];
 }
 
+/* Wine win32u/message.c NtUserWaitMessage waits for new queue input.
+ * Do not consume the message or wake repeatedly on an already peeked item. */
+BOOL WINAPI WaitMessage(void)
+{
+    return MsgWaitForMultipleObjectsEx(0,NULL,INFINITE,QS_ALLINPUT,0)!=WAIT_FAILED;
+}
+
 DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD count,const HANDLE *handles,DWORD timeout,DWORD mask,DWORD flags)
 {
     if (count>=MAXIMUM_WAIT_OBJECTS || (count && !handles) ||
