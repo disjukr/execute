@@ -146,10 +146,11 @@ BOOL WINAPI DestroyAcceleratorTable(HACCEL handle)
     return TRUE;
 }
 
-/* Wine's win32u/menu.c also locates, opens, and tests menu entries before
- * sending a command. Do not substitute a raw callback for those cases. */
-static WNDPROC plain_accelerator_target(HWND hwnd)
+/* Match only same-thread Unicode windows with a dispatchable procedure.
+ * System commands require a separate WM_SYSCOMMAND path. */
+static WNDPROC accelerator_target(HWND hwnd,HMENU *menu)
 {
+    *menu=NULL;
 #ifndef _WIN64
     if (!IsWindow(hwnd)) return NULL;
     LONG style=GetWindowLongW(hwnd,GWL_STYLE);
@@ -162,12 +163,14 @@ static WNDPROC plain_accelerator_target(HWND hwnd)
     if (!caption_target(hwnd,&proc,&ansi,TRUE) || ansi) return NULL;
 
     const LONG style=GetWindowLongW(hwnd,GWL_STYLE);
-    if (style & (WS_CHILD | WS_DISABLED | WS_MINIMIZE | WS_SYSMENU) ||
+    if (style & (WS_CHILD | WS_DISABLED | WS_MINIMIZE) ||
         !(style & WS_VISIBLE) || GetAncestor(hwnd,GA_ROOT)!=hwnd)
         return NULL;
 
     const HDC dc=DisplayWindowDC(hwnd);
-    if (!dc || DisplayMenu(dc)) return NULL;
+    if (!dc) return NULL;
+    *menu=DisplayMenu(dc);
+    if (!*menu && (style & WS_SYSMENU)) return NULL;
 
     GUITHREADINFO thread={sizeof(thread)};
     if (!GetGUIThreadInfo(GetCurrentThreadId(),&thread) || thread.hwndCapture ||
@@ -177,6 +180,36 @@ static WNDPROC plain_accelerator_target(HWND hwnd)
 #endif
 }
 
+#ifdef _WIN64
+/* Index the popup in its immediate parent, including nested submenus.
+ * Do not keep a pointer to a menu entry across application callbacks. */
+static HMENU accelerator_item(HMENU handle,WORD command,UINT *position,UINT depth)
+{
+    if (!handle || depth>30 || !HeapValidate(GetProcessHeap(),0,handle)) return NULL;
+    const struct display_menu *menu=(const void *)handle;
+    UINT index=0;
+    for (const struct display_menu_item *item=menu->first;item;item=item->next,++index) {
+        if (!item->submenu) {
+            if (item->id==command && !(item->flags&MF_SEPARATOR)) return handle;
+            continue;
+        }
+        HMENU child=accelerator_item(item->submenu,command,position,depth+1);
+        if (child) {
+            if (child==item->submenu) *position=index;
+            return child;
+        }
+    }
+    return NULL;
+}
+
+static BOOL accelerator_menu_current(HWND hwnd,WNDPROC proc,HMENU menu)
+{
+    HMENU current;
+    return accelerator_target(hwnd,&current)==proc && current==menu &&
+           HeapValidate(GetProcessHeap(),0,menu);
+}
+#endif
+
 INT WINAPI TranslateAcceleratorW(HWND hwnd,HACCEL handle,LPMSG msg)
 {
     if (!hwnd || !msg) return 0;
@@ -184,7 +217,8 @@ INT WINAPI TranslateAcceleratorW(HWND hwnd,HACCEL handle,LPMSG msg)
     const WPARAM key=msg->wParam;
     if ((message!=WM_KEYDOWN && message!=WM_SYSKEYDOWN) || key>UINT16_MAX) return 0;
 
-    const WNDPROC proc=plain_accelerator_target(hwnd);
+    HMENU menu;
+    const WNDPROC proc=accelerator_target(hwnd,&menu);
     if (!proc) return 0;
 
     struct accelerator_table *table=acquire_accelerator(handle);
@@ -210,6 +244,24 @@ INT WINAPI TranslateAcceleratorW(HWND hwnd,HACCEL handle,LPMSG msg)
     /* WndProc can re-enter this API or destroy its own table/window. */
     release_accelerator(table);
     if (!match) return 0;
+#ifdef _WIN64
+    if (menu) {
+        UINT position=0;
+        if (command>=0xf000 || !accelerator_item(menu,command,&position,0)) return 0;
+        /* Like Wine, initialize the menu and then test the current item.
+         * An accelerator for a disabled command is consumed without firing. */
+        proc(hwnd,WM_INITMENU,(WPARAM)menu,0);
+        if (!accelerator_menu_current(hwnd,proc,menu)) return 1;
+        HMENU popup=accelerator_item(menu,command,&position,0);
+        if (!popup) return 1;
+        if (popup!=menu) {
+            proc(hwnd,WM_INITMENUPOPUP,(WPARAM)popup,MAKELPARAM(position,FALSE));
+            if (!accelerator_menu_current(hwnd,proc,menu)) return 1;
+        }
+        const struct display_menu_item *item=find_item(menu,command,MF_BYCOMMAND);
+        if (!item || (item->flags&(MF_SEPARATOR|MF_DISABLED|MF_GRAYED))) return 1;
+    }
+#endif
     proc(hwnd,WM_COMMAND,MAKEWPARAM(command,1),0);
     return 1;
 }

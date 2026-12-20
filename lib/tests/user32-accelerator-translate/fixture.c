@@ -1,7 +1,10 @@
 #include <windows.h>
 
 static HACCEL table, probe_table;
-static HWND plain;
+static HWND plain,carry;
+static HMENU menu,popup;
+static DWORD init_menu,init_popup,menu_commands;
+static BOOL allow_command;
 static DWORD forwarded;
 static WORD command_seen;
 static INT press;
@@ -13,6 +16,23 @@ __declspec(dllimport) int __cdecl _cputs(const char *);
 static LRESULT CALLBACK wndproc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam)
 {
     if (message==WM_NCCREATE) return TRUE;
+    if (hwnd==carry && message==WM_INITMENU) {
+        require((HMENU)wparam==menu && !lparam && init_menu==init_popup,51);
+        ++init_menu;
+        return 0;
+    }
+    if (hwnd==carry && message==WM_INITMENUPOPUP) {
+        require((HMENU)wparam==popup && lparam==1 && init_menu==init_popup+1,52);
+        ++init_popup;
+        require(EnableMenuItem(popup,101,allow_command ? MF_ENABLED : MF_GRAYED)!=-1,53);
+        return 0;
+    }
+    if (hwnd==carry && message==WM_COMMAND) {
+        require(allow_command && init_popup && init_menu==init_popup &&
+                wparam==MAKEWPARAM(101,1) && !lparam,54);
+        ++menu_commands;
+        return 0;
+    }
     if (message==WM_COMMAND) {
         require(hwnd==plain && HIWORD(wparam)==1 && !lparam && !command_seen,20);
         command_seen=LOWORD(wparam);
@@ -75,15 +95,22 @@ void WINAPI start(void)
     require(RegisterClassW(&cls),3);
     const DWORD base=WS_POPUP | WS_CAPTION;
     plain=window(L"Accel plain",base|WS_VISIBLE,NULL);
-    const HMENU menu=CreatePopupMenu();
-    require(plain && menu && AppendMenuW(menu,MF_STRING|MF_DISABLED,101,L"Disabled target"),4);
-    const HWND carry=window(L"Accel has menu",base|WS_VISIBLE,menu);
+    menu=CreatePopupMenu();
+    popup=CreatePopupMenu();
+    require(plain && menu && popup && AppendMenuW(popup,MF_STRING,101,L"Target") &&
+            AppendMenuW(menu,MF_STRING,110,L"Other") &&
+            AppendMenuW(menu,MF_POPUP,(UINT_PTR)popup,L"File"),4);
+    carry=window(L"Accel has menu",base|WS_VISIBLE|WS_SYSMENU,menu);
     const HWND system=window(L"Accel system menu",base|WS_VISIBLE|WS_SYSMENU,NULL);
     const HWND disabled=window(L"Accel disabled",base|WS_VISIBLE|WS_DISABLED,NULL);
     const HWND hidden=window(L"Accel hidden",base,NULL);
     const HWND stale=window(L"Accel disposable",base,NULL);
     require(carry && system && disabled && hidden && stale && DestroyWindow(stale),5);
-    require(!TranslateAcceleratorW(carry,table,&sample) &&
+    require(TranslateAcceleratorW(carry,table,&sample) && init_popup==1 && !menu_commands,55);
+    allow_command=TRUE;
+    require(TranslateAcceleratorW(carry,table,&sample) && init_popup==2 && menu_commands==1,56);
+    allow_command=FALSE;
+    require(TranslateAcceleratorW(carry,table,&sample) && init_popup==3 && menu_commands==1 &&
             !TranslateAcceleratorW(system,table,&sample) &&
             !TranslateAcceleratorW(disabled,table,&sample) &&
             !TranslateAcceleratorW(hidden,table,&sample) &&
@@ -129,7 +156,8 @@ void WINAPI start(void)
                 30+press);
         /* This actual queued hardware message must not bypass a disabled
          * menu item even while another valid target can accept the shortcut. */
-        require(!TranslateAcceleratorW(carry,table,&message),12);
+        require(TranslateAcceleratorW(carry,table,&message)==(commands[press]==101) &&
+                menu_commands==1,12);
         const INT result=TranslateAcceleratorW(plain,table,&message);
         require(result==(commands[press]!=0) && command_seen==commands[press],40+press);
         command_seen=0;

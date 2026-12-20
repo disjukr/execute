@@ -1,9 +1,12 @@
 # Compact AMD64 virtual-key accelerator commands
 
 This probes the limited `TranslateAcceleratorW` route for a live, visible,
-enabled, plain Unicode top-level window on the caller's own guest thread.
+enabled Unicode top-level window on the caller's own guest thread.
 Expected key/modifier checks and the synchronous `WM_COMMAND` payload follow
-the pinned Wine 11.23 `win32u/menu.c` non-menu virtual-key branch.
+the pinned Wine 11.23 `win32u/menu.c` virtual-key handling. The menu probe checks
+`WM_INITMENU` and `WM_INITMENUPOPUP` order and changes the selected item's
+state inside the popup callback. A disabled command consumes the accelerator
+without sending `WM_COMMAND`.
 
 ```sh
 node lib/tests/user32-accelerator-translate/build.mjs /tmp/execute-accelerator-translate-fixture
@@ -16,7 +19,7 @@ missing USER32 export with `--expect-missing-export`. Headless Chromium
 activates the fixture window and uses CDP keyboard events through the real
 browser display, Wine server queue and AMD64 process worker. The guest checks
 modifier state and message type, exact modifier combinations, key-up
-nonmatches, first-entry precedence and synchronous delivery; its callback
+nonmatches, first-entry precedence and synchronous delivery. Its callback
 destroys the source table and window. The negative cases include a live
 disabled menu item, system menu, disabled and hidden windows, stale and
 destroying HWNDs, wrong process/thread, character messages, and an invalid
