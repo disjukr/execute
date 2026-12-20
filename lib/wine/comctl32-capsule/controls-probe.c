@@ -5,8 +5,10 @@ static HRESULT CALLBACK unsupported(HWND hwnd, UINT code, WPARAM wp, LPARAM lp, 
 { return E_NOTIMPL; }
 
 static int activations,double_clicks,returns,list_changes,list_reads,tree_changes,tree_deletes;
+static int toolbar_commands;
 static LRESULT CALLBACK control_owner(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if (msg==WM_COMMAND && LOWORD(wp)==700) ++toolbar_commands;
     if (msg==WM_NOTIFY) {
         NMHDR *hdr=(NMHDR *)lp;
         if (hdr->code==TVN_SELCHANGEDW) ++tree_changes;
@@ -28,6 +30,126 @@ static LRESULT CALLBACK control_owner(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
         return 0;
     }
     return DefWindowProcW(hwnd,msg,wp,lp);
+}
+
+static void paint_child(HWND child,COLORREF color)
+{
+    RECT rect;
+    HDC dc=GetDC(child);
+    HBRUSH brush=CreateSolidBrush(color);
+    CHECK(dc && brush && GetClientRect(child,&rect) && FillRect(dc,&rect,brush) &&
+          DeleteObject(brush) && ReleaseDC(child,dc),145);
+}
+
+static void expect_child_click(HWND target)
+{
+    MSG msg;
+    while (GetMessageW(&msg,NULL,0,0)>0) {
+        if (msg.message==WM_LBUTTONDOWN) {
+            CHECK(msg.hwnd==target,146);
+            return;
+        }
+        DispatchMessageW(&msg);
+    }
+    ExitProcess(147);
+}
+
+static __declspec(noinline) void check_child_paint(HWND parent)
+{
+    /* A non-notifying Static receives HTTRANSPARENT. Keep its Z position
+     * above both controls and exercise a real browser click through it. */
+    HWND cover=CreateWindowExW(0,WC_STATICW,L"cover",WS_VISIBLE|WS_CHILD,
+                                10,10,100,40,parent,NULL,NULL,NULL);
+    HWND field=CreateWindowExW(0,L"crt-control-check",L"",WS_VISIBLE|WS_CHILD,
+                                0,0,1,1,parent,NULL,NULL,NULL);
+    HWND clipped=CreateWindowExW(0,L"crt-control-check",L"",WS_VISIBLE|WS_CHILD|WS_CLIPSIBLINGS,
+                                  0,0,1,1,parent,NULL,NULL,NULL);
+    HDWP batch=BeginDeferWindowPos(1);
+    CHECK(cover && field && clipped && batch &&
+          (batch=DeferWindowPos(batch,field,NULL,20,20,30,20,SWP_NOZORDER)) &&
+          (batch=DeferWindowPos(batch,clipped,NULL,60,20,30,20,SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOOWNERZORDER)) &&
+          EndDeferWindowPos(batch),142);
+    HDC dc=GetDC(field);
+    RECT rect={0};
+    WCHAR label[]=L"Find:";
+    HGDIOBJ old=SelectObject(dc,GetStockObject(DEFAULT_GUI_FONT));
+    CHECK(dc && old && DrawTextExW(dc,label,5,&rect,DT_CALCRECT|DT_NOCLIP|DT_EDITCONTROL,NULL)>0 &&
+          rect.right>0 && rect.bottom>0 && SelectObject(dc,old) && ReleaseDC(field,dc),143);
+    UpdateWindow(cover);
+    UpdateWindow(field);
+    UpdateWindow(clipped);
+    paint_child(cover,RGB(255,0,0));
+    paint_child(clipped,RGB(0,0,255));
+    paint_child(field,RGB(0,255,0));
+    CHECK(SetWindowTextW(parent,L"child-painted"),144);
+    expect_child_click(field);
+    ShowWindow(field,SW_HIDE);
+    CHECK(SetWindowTextW(parent,L"child-hidden"),148);
+    expect_child_click(parent);
+    CHECK(DestroyWindow(cover) && DestroyWindow(field) && DestroyWindow(clipped),149);
+}
+
+static __declspec(noinline) void check_bars(HWND parent)
+{
+    HWND band=CreateWindowExW(WS_EX_TOOLWINDOW,REBARCLASSNAMEW,NULL,
+        WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN|RBS_VARHEIGHT|CCS_NODIVIDER|CCS_NOPARENTALIGN,
+        0,0,480,32,parent,(HMENU)40,NULL,NULL);
+    HWND bar=CreateWindowExW(0,TOOLBARCLASSNAMEW,NULL,
+        WS_CHILD|WS_VISIBLE|WS_CLIPSIBLINGS|TBSTYLE_FLAT|CCS_NODIVIDER|CCS_NOPARENTALIGN,
+        0,0,480,32,band,(HMENU)41,NULL,NULL);
+    CHECK(band && bar && GetParent(bar)==band,130);
+    const BITMAPINFO info={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=32,
+        .biHeight=-16,.biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};
+    HANDLE mapping=CreateFileMappingW(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,32*16*4,NULL);
+    DWORD *pixels=NULL;
+    HBITMAP bitmap=CreateDIBSection(NULL,&info,DIB_RGB_COLORS,(void **)&pixels,mapping,0);
+    HIMAGELIST icons=ImageList_Create(16,16,ILC_COLOR32,2,0);
+    CHECK(mapping && bitmap && pixels && icons,131);
+    /* The first tile is XRGB. The second is straight-alpha BGRA and has
+     * nonzero RGB under a transparent pixel. Both must be copied by Add. */
+    pixels[0]=0x000000ff;
+    pixels[16]=0x80ff0000;
+    pixels[17]=0x00ffffff;
+    CHECK(ImageList_Add(icons,bitmap,NULL)==0 && ImageList_GetImageCount(icons)==2,132);
+    pixels[0]=pixels[16]=0;
+    CHECK(DeleteObject(bitmap) && CloseHandle(mapping),133);
+    HDC dc=GetDC(parent);
+    RECT area={0,0,32,16};
+    CHECK(dc && FillRect(dc,&area,(HBRUSH)(COLOR_WINDOW+1)) &&
+          ImageList_Draw(icons,0,dc,0,0,ILD_NORMAL) && GetPixel(dc,0,0)==RGB(0,0,255) &&
+          ImageList_Draw(icons,1,dc,16,0,ILD_NORMAL) && GetPixel(dc,16,0)==RGB(255,127,127) &&
+          GetPixel(dc,17,0)==RGB(255,255,255),134);
+    CHECK(ImageList_Remove(icons,0) && ImageList_Draw(icons,0,dc,0,0,ILD_NORMAL) &&
+          GetPixel(dc,0,0)==RGB(128,0,127) /* blue background */ && ReleaseDC(parent,dc),135);
+
+    TBBUTTON buttons[]={
+        {.iBitmap=0,.idCommand=700,.fsState=TBSTATE_ENABLED,.iString=-1},
+        {.iBitmap=8,.fsStyle=BTNS_SEP,.iString=-1},
+        {.iBitmap=0,.idCommand=701,.fsState=TBSTATE_ENABLED,.iString=-1}
+    };
+    SendMessageW(bar,TB_BUTTONSTRUCTSIZE,sizeof(TBBUTTON),0);
+    SendMessageW(bar,TB_SETPARENT,(WPARAM)parent,0);
+    CHECK(!SendMessageW(bar,TB_SETIMAGELIST,0,(LPARAM)icons) &&
+          (HIMAGELIST)SendMessageW(bar,TB_GETIMAGELIST,0,0)==icons &&
+          SendMessageW(bar,TB_ADDBUTTONSW,1,(LPARAM)buttons) &&
+          SendMessageW(bar,TB_ADDBUTTONSW,2,(LPARAM)(buttons+1)) &&
+          SendMessageW(bar,TB_BUTTONCOUNT,0,0)==3 && SendMessageW(bar,TB_COMMANDTOINDEX,701,0)==2,136);
+    REBARBANDINFOW rb={.cbSize=sizeof(rb),.fMask=RBBIM_STYLE|RBBIM_CHILD|RBBIM_CHILDSIZE,
+        .fStyle=RBBS_FIXEDSIZE,.hwndChild=bar,.cxMinChild=120,.cyMinChild=24};
+    CHECK(SendMessageW(band,RB_INSERTBANDW,-1,(LPARAM)&rb) &&
+          SendMessageW(band,RB_GETBANDCOUNT,0,0)==1 && SendMessageW(band,RB_GETBARHEIGHT,0,0)>=24,137);
+    RECT rect;
+    CHECK(SendMessageW(bar,TB_GETRECT,700,(LPARAM)&rect) && rect.right>rect.left && rect.bottom>rect.top,138);
+    LPARAM point=MAKELPARAM((rect.left+rect.right)/2,(rect.top+rect.bottom)/2);
+    SendMessageW(bar,WM_LBUTTONDOWN,MK_LBUTTON,point);
+    SendMessageW(bar,WM_LBUTTONUP,0,point);
+    CHECK(toolbar_commands==1 && SendMessageW(bar,TB_ENABLEBUTTON,700,FALSE) &&
+          !SendMessageW(bar,TB_ISBUTTONENABLED,700,0),139);
+    SendMessageW(bar,WM_LBUTTONDOWN,MK_LBUTTON,point);
+    SendMessageW(bar,WM_LBUTTONUP,0,point);
+    CHECK(toolbar_commands==1 && SendMessageW(bar,TB_DELETEBUTTON,1,0) &&
+          SendMessageW(bar,TB_COMMANDTOINDEX,701,0)==1 && !SendMessageW(bar,TB_DELETEBUTTON,2,0),140);
+    CHECK(DestroyWindow(band) && ImageList_Destroy(icons),141);
 }
 
 static __declspec(noinline) void check_progress(HWND parent)
@@ -168,6 +290,8 @@ void WINAPI start(void)
     check_list(parent);
     check_progress(parent);
     check_tree(parent);
+    check_bars(parent);
+    check_child_paint(parent);
     HWND status=CreateStatusWindowW(WS_CHILD|WS_VISIBLE,L"Ready",parent,33);
     CHECK(status, 12);
     CHECK(GetParent(status)==parent, 13);

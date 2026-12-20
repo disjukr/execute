@@ -36,6 +36,11 @@ static BOOL edit_images(HIMAGELIST handle,INT index,INT width,INT height)
                 }
                 INT first=(index-strip->first)*list->width;
                 INT end=strip->count*list->width;
+#ifdef COMCTL_ICON_REPLACE
+                if (strip->alpha)
+                    for (INT i=index-strip->first;i<strip->count;++i)
+                        strip->alpha[i]=strip->alpha[i+1];
+#endif
                 for (INT y=0;y<list->height;++y) {
                     DWORD *row=strip->pixels+(SIZE_T)y*strip->stride;
                     for (INT x=first;x<end;++x) row[x]=row[x+list->width];
@@ -97,7 +102,7 @@ HICON WINAPI ImageList_GetIcon(HIMAGELIST handle,INT index,UINT flags)
     if (!dib) goto done;
     *(BITMAPINFOHEADER *)dib=(BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER),w,h*2,1,32,BI_RGB,w*h*4};
     BYTE *color=dib+sizeof(BITMAPINFOHEADER), *mask=color+w*h*4;
-    BOOL alpha=strip->icon;
+    BOOL alpha=has_alpha(strip,index);
 #ifdef COMCTL_ALPHA_PAIR
     alpha|=strip->private_alpha_pixels!=NULL;
 #endif

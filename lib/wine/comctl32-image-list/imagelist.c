@@ -21,6 +21,7 @@ struct image_strip {
     INT stride;
 #ifdef COMCTL_ICON_REPLACE
     BOOL icon;
+    BYTE *alpha;
 #endif
 #ifdef COMCTL_ALPHA_PAIR
     DWORD *private_alpha_pixels;

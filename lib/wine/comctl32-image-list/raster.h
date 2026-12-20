@@ -12,6 +12,29 @@ static void release_held(struct image_list *list)
 
 #ifdef COMCTL_ICON_REPLACE
 #include "replace-icon.h"
+
+/* Like Wine's imagelist.c, detect alpha on each image independently.
+ * Preserve legacy all-zero XRGB tiles. The compact compositor takes
+ * premultiplied colors, so convert the owned copy once, after BitBlt. */
+static BOOL prepare_alpha(DWORD *pixels,INT stride,INT width,INT height)
+{
+    BOOL alpha=FALSE;
+    for (INT y=0;y<height && !alpha;++y)
+        for (INT x=0;x<width;++x)
+            if (pixels[(SIZE_T)y*stride+x]>>24) { alpha=TRUE; break; }
+    if (!alpha) return FALSE;
+    for (INT y=0;y<height;++y) {
+        BYTE *row=(BYTE *)(pixels+(SIZE_T)y*stride);
+        for (INT x=0;x<width;++x,row+=4)
+            for (UINT c=0;c<3;++c) row[c]=row[c]*row[3]/255;
+    }
+    return TRUE;
+}
+
+static BOOL has_alpha(const struct image_strip *strip,INT index)
+{
+    return strip->icon || (strip->alpha && strip->alpha[index-strip->first]);
+}
 #endif
 
 static BOOL valid_source(const struct image_list *list,HBITMAP image,DIBSECTION *section)
@@ -19,8 +42,7 @@ static BOOL valid_source(const struct image_list *list,HBITMAP image,DIBSECTION 
     if (GetObjectW(image,sizeof(*section),section)!=sizeof(*section)) return FALSE;
     const BITMAP *bm=&section->dsBm;
     return bm->bmWidth>0 && bm->bmWidth%list->width==0 && bm->bmHeight==list->height &&
-        bm->bmPlanes==1 && bm->bmBitsPixel==32 && section->dsBmih.biCompression==BI_RGB &&
-        !section->dshSection;
+        bm->bmPlanes==1 && bm->bmBitsPixel==32 && section->dsBmih.biCompression==BI_RGB;
 }
 
 INT WINAPI ImageList_Add(HIMAGELIST handle,HBITMAP image,HBITMAP mask)
@@ -43,7 +65,11 @@ INT WINAPI ImageList_Add(HIMAGELIST handle,HBITMAP image,HBITMAP mask)
     input=CreateCompatibleDC(NULL);
     /* The caller's BITMAP::bmBits is borrowed and never dereferenced. */
     if (!input || !SelectObject(input,image)) goto done;
-    strip=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*strip));
+    SIZE_T bytes=sizeof(*strip);
+#ifdef COMCTL_ICON_REPLACE
+    bytes+=count;
+#endif
+    strip=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,bytes);
     if (!strip) goto done;
     strip->dc=CreateCompatibleDC(NULL);
     if (!strip->dc) goto done;
@@ -53,7 +79,13 @@ INT WINAPI ImageList_Add(HIMAGELIST handle,HBITMAP image,HBITMAP mask)
     strip->bitmap=CreateDIBSection(strip->dc,&info,DIB_RGB_COLORS,(void **)&owned_pixels,NULL,0);
     if (!strip->bitmap || !owned_pixels || !SelectObject(strip->dc,strip->bitmap) ||
         !BitBlt(strip->dc,0,0,width,list->height,input,0,0,SRCCOPY)) goto done;
+#ifdef COMCTL_ICON_REPLACE
+    strip->alpha=(BYTE *)(strip+1);
+    for (INT i=0;i<count;++i)
+        strip->alpha[i]=prepare_alpha(owned_pixels+i*list->width,width,list->width,list->height);
+#else
     for (size_t i=0;i<texels;++i) if (owned_pixels[i]&0xff000000u) goto done;
+#endif
     strip->pixels=owned_pixels;
     strip->stride=width;
 
@@ -95,7 +127,7 @@ static BOOL draw_image(HIMAGELIST handle,INT index,HDC destination,INT x,INT y,I
                 if (strip->private_alpha_pixels) break;
 #endif
 #ifdef COMCTL_ICON_REPLACE
-                alpha |= strip->icon;
+                alpha |= has_alpha(strip,index);
 #endif
                 source=strip->dc;
                 image_x=(index-strip->first)*list->width;
