@@ -14,13 +14,16 @@ void start(void)
     switch (*GetCommandLineA()) {
         case 'd':
         case 'D':
+        case 't':
         case 'u': {
             HMODULE dll=LoadLibraryW(L"desktop-plugin.dll");
             if (!dll) ExitProcess(GetLastError()==ERROR_PROC_NOT_FOUND ? 40 : 41);
-            int (WINAPI *probe)(BOOL)=(void *)GetProcAddress(dll,"probe");
+            int (WINAPI *probe)(char)=(void *)GetProcAddress(dll,"probe");
             if (!probe || GetProcAddress(GetModuleHandleA("kernel32.dll"),"FatalAppExitA"))
                 ExitProcess(6);
-            ExitProcess(probe(*GetCommandLineA()=='D'));
+            HMODULE automation=GetModuleHandleA("oleaut32.dll");
+            if (!automation || GetProcAddress(automation,MAKEINTRESOURCEA(161))) ExitProcess(7);
+            ExitProcess(probe(*GetCommandLineA()));
         }
         case 'v': vkEnumerateInstanceVersion(NULL); break;
         case 'o': DirectSoundCreate8(NULL,NULL,NULL); break;
