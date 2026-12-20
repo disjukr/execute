@@ -83,9 +83,40 @@ static INT_PTR CALLBACK resource_dialog_proc(HWND hwnd, UINT msg, WPARAM wp, LPA
 
 static UINT label_clicks,label_colors,button_clicks;
 static HWND last_button;
+static UINT combo_measures,combo_selections,combo_comparisons,combo_deletions,combo_draws;
 
 static INT_PTR CALLBACK controls_dialog_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if (msg==WM_MEASUREITEM && wp==217) {
+        MEASUREITEMSTRUCT *m=(MEASUREITEMSTRUCT *)lp;
+        if (m->CtlType!=ODT_COMBOBOX || m->CtlID!=217) ExitProcess(25031);
+        m->itemHeight=m->itemID==(UINT)-1 ? 19 : 17;
+        combo_measures++;
+        return TRUE;
+    }
+    if (msg==WM_COMMAND && LOWORD(wp)==216 && HIWORD(wp)==CBN_SELCHANGE) {
+        combo_selections++;
+        return TRUE;
+    }
+    if (msg==WM_COMPAREITEM && wp==217) {
+        COMPAREITEMSTRUCT *cmp=(COMPAREITEMSTRUCT *)lp;
+        if (cmp->CtlType!=ODT_COMBOBOX || !cmp->hwndItem || cmp->CtlID!=217) ExitProcess(25032);
+        combo_comparisons++;
+        return (cmp->itemData1>cmp->itemData2)-(cmp->itemData1<cmp->itemData2);
+    }
+    if (msg==WM_DELETEITEM && wp==217) {
+        DELETEITEMSTRUCT *d=(DELETEITEMSTRUCT *)lp;
+        if (d->CtlType!=ODT_COMBOBOX || !d->hwndItem || d->CtlID!=217) ExitProcess(25033);
+        combo_deletions++;
+        return TRUE;
+    }
+    if (msg==WM_DRAWITEM && wp==217) {
+        DRAWITEMSTRUCT *d=(DRAWITEMSTRUCT *)lp;
+        if (d->CtlType!=ODT_COMBOBOX || !d->hDC || !d->hwndItem || d->CtlID!=217) ExitProcess(25034);
+        if ((d->itemState&ODS_COMBOBOXEDIT) && d->itemID==0 && d->itemData==0x100000002ull)
+            combo_draws++;
+        return TRUE;
+    }
     if (msg==WM_COMMAND && LOWORD(wp)>=213 && LOWORD(wp)<=215 && HIWORD(wp)==BN_CLICKED) {
         if (!lp || GetDlgItem(hwnd,LOWORD(wp))!=(HWND)lp || GetCapture()) ExitProcess(25020);
         button_clicks++;
@@ -177,6 +208,50 @@ static void check_control_buttons(HWND dialog)
     if (SendMessageW(check,BM_GETCHECK,0,0)!=BST_CHECKED || button_clicks!=6) ExitProcess(25029);
 }
 
+static void check_control_combos(HWND dialog)
+{
+    HWND box=GetDlgItem(dialog,216),custom=GetDlgItem(dialog,217);
+    WCHAR buffer[12];
+    if (!box || !custom || combo_measures!=2 || SendMessageW(custom,CB_GETITEMHEIGHT,-1,0)!=19 ||
+        SendMessageW(custom,CB_GETITEMHEIGHT,0,0)!=17) ExitProcess(25035);
+    if (SendMessageW(box,CB_GETCURSEL,0,0)!=CB_ERR ||
+        SendMessageW(box,CB_ADDSTRING,0,(LPARAM)L"한글")!=0 ||
+        SendMessageW(box,CB_ADDSTRING,0,(LPARAM)L"Ai")!=0 ||
+        SendMessageW(box,CB_INSERTSTRING,1,(LPARAM)L"A")!=1 ||
+        SendMessageW(box,CB_GETCOUNT,0,0)!=3 || SendMessageW(box,CB_GETLBTEXTLEN,2,0)!=2 ||
+        SendMessageW(box,CB_GETLBTEXT,2,(LPARAM)buffer)!=2 || buffer[0]!=L'한' || buffer[1]!=L'글' || buffer[2])
+        ExitProcess(25036);
+    if (SendMessageW(box,CB_SETITEMDATA,2,0x100000001ull) ||
+        SendMessageW(box,CB_GETITEMDATA,2,0)!=0x100000001ull ||
+        SendMessageW(box,CB_GETITEMDATA,3,0)!=CB_ERR ||
+        SendMessageW(box,CB_FINDSTRINGEXACT,-1,(LPARAM)L"a")!=1 ||
+        SendMessageW(box,CB_SELECTSTRING,-1,(LPARAM)L"a")!=0 ||
+        GetWindowTextW(box,buffer,ARRAYSIZE(buffer))!=2 || buffer[0]!=L'A' || buffer[1]!=L'i' || buffer[2] ||
+        combo_selections) ExitProcess(25037);
+    SendMessageW(box,WM_KEYDOWN,VK_END,0);
+    if (SendMessageW(box,CB_GETCURSEL,0,0)!=2 || combo_selections!=1 ||
+        SendMessageW(box,CB_DELETESTRING,0,0)!=2 || SendMessageW(box,CB_GETCURSEL,0,0)!=1)
+        ExitProcess(25038);
+    if (SendMessageW(custom,CB_ADDSTRING,0,0x100000003ull) ||
+        SendMessageW(custom,CB_ADDSTRING,0,0x100000002ull) || !combo_comparisons ||
+        SendMessageW(custom,CB_GETITEMDATA,1,0)!=0x100000003ull || SendMessageW(custom,CB_SETCURSEL,0,0))
+        ExitProcess(25039);
+    HDC dc=GetDC(custom);
+    SendMessageW(custom,WM_PRINTCLIENT,(WPARAM)dc,PRF_CLIENT);
+    if (!dc || !ReleaseDC(custom,dc) || !combo_draws) ExitProcess(25040);
+    SendMessageW(custom,CB_RESETCONTENT,0,0);
+    if (combo_deletions!=2 || SendMessageW(custom,CB_GETCOUNT,0,0) ||
+        SendMessageW(custom,CB_GETCURSEL,0,0)!=CB_ERR) ExitProcess(25041);
+    SendMessageW(box,CB_SHOWDROPDOWN,TRUE,0);
+    if (!SendMessageW(box,CB_GETDROPPEDSTATE,0,0)) ExitProcess(25042);
+    if (GetCapture()!=box) ExitProcess(25045);
+    SendMessageW(box,WM_KEYDOWN,VK_UP,0);
+    if (SendMessageW(box,CB_GETCURSEL,0,0)) ExitProcess(25043);
+    SendMessageW(box,WM_KEYDOWN,VK_ESCAPE,0);
+    if (SendMessageW(box,CB_GETDROPPEDSTATE,0,0) || GetCapture() ||
+        SendMessageW(box,CB_GETCURSEL,0,0)!=1) ExitProcess(25044);
+}
+
 static void check_dialog_resources(void)
 {
     HMODULE user=GetModuleHandleW(L"user32.dll"), gdi=GetModuleHandleW(L"gdi32.dll"), exe=GetModuleHandleW(NULL);
@@ -196,6 +271,7 @@ static void check_dialog_resources(void)
     if (!controls) ExitProcess(25010);
     check_control_labels(controls,gdi);
     check_control_buttons(controls);
+    check_control_combos(controls);
     if (!DestroyWindow(controls)) ExitProcess(25017);
     WNDCLASSW cls={.lpfnWndProc=resource_control_proc,.lpszClassName=L"Execute Resource Control"};
     ATOM atom=RegisterClassW(&cls);
