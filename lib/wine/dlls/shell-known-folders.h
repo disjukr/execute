@@ -39,6 +39,7 @@ static const struct shell_known_folder shell_known_folders[] = {
     {&FOLDERID_LocalAppDataLow, USER_SHELL_FOLDERS, L"{A520A1A4-1780-4FF6-BD18-167343C5AF16}", L"USERPROFILE", L"AppData\\LocalLow"},
     {&FOLDERID_RoamingAppData, USER_SHELL_FOLDERS, L"AppData", L"USERPROFILE", L"AppData\\Roaming"},
     {&FOLDERID_Windows, CURRENT_VERSION, NULL, L"SystemRoot"},
+    {&FOLDERID_Fonts, CURRENT_VERSION, NULL, L"SystemRoot", L"Fonts"},
     {&FOLDERID_System, CURRENT_VERSION, NULL, L"SystemRoot", L"System32"},
     {&FOLDERID_SystemX86, CURRENT_VERSION, NULL, L"SystemRoot", L"SysWOW64"},
     {&FOLDERID_ProgramData, MACHINE_SHELL_FOLDERS, L"Common AppData", L"ProgramData"},

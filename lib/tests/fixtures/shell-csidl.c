@@ -17,6 +17,8 @@ void start(void)
     while (*command) ++command;
     BOOL configured=command[-1]==L'1';
     WCHAR path[MAX_PATH];
+    if (SHGetFolderPathW(NULL,CSIDL_FONTS|CSIDL_FLAG_DONT_VERIFY,NULL,SHGFP_TYPE_CURRENT,path)!=S_OK ||
+        !path_eq(path,L"C:\\windows\\Fonts")) ExitProcess(14);
     path[0]=L'X';
     if (SHGetSpecialFolderPathW(NULL,path,CSIDL_DRIVES,FALSE) || path[0]) ExitProcess(1);
     if (SHGetSpecialFolderPathW(NULL,NULL,CSIDL_APPDATA,FALSE)) ExitProcess(2);

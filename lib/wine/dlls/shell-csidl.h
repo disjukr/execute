@@ -17,6 +17,7 @@ static const GUID *shell_csidl_folder(int csidl)
     case CSIDL_LOCAL_APPDATA: return &FOLDERID_LocalAppData;
     case CSIDL_COMMON_APPDATA: return &FOLDERID_ProgramData;
     case CSIDL_WINDOWS: return &FOLDERID_Windows;
+    case CSIDL_FONTS: return &FOLDERID_Fonts;
     case CSIDL_SYSTEM: return &FOLDERID_System;
     case CSIDL_SYSTEMX86: return &FOLDERID_SystemX86;
     case CSIDL_PROGRAM_FILES: return &FOLDERID_ProgramFiles;

@@ -44,6 +44,7 @@ void start(void)
 
     const DWORD no_stat = KF_FLAG_DONT_VERIFY;
     check(&FOLDERID_Windows,no_stat,NULL,S_OK,L"C:\\windows",2);
+    check(&FOLDERID_Fonts,no_stat,NULL,S_OK,L"C:\\windows\\Fonts",37);
     check(&FOLDERID_System,no_stat|KF_FLAG_DEFAULT_PATH|KF_FLAG_NOT_PARENT_RELATIVE,NULL,
           S_OK,L"C:\\windows\\System32",3);
     check(&FOLDERID_AppsFolder,no_stat,NULL,HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND),NULL,4);
