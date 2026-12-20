@@ -130,6 +130,11 @@ void start(void)
         sys.info.lpMaximumApplicationAddress!=(void *)0x7ffeffff ||
         !sys.info.dwNumberOfProcessors || sys.info.dwNumberOfProcessors>32 ||
         sys.sentinel!=0xabcdef01) ExitProcess(2);
+    WCHAR architecture[8];
+    if (GetEnvironmentVariableW(L"PROCESSOR_ARCHITECTURE",architecture,ARRAYSIZE(architecture))!=3 ||
+        lstrcmpW(architecture,L"x86") ||
+        GetEnvironmentVariableW(L"PROCESSOR_ARCHITEW6432",architecture,ARRAYSIZE(architecture))!=5 ||
+        lstrcmpW(architecture,L"AMD64")) ExitProcess(94);
     MEMORYSTATUSEX mem;
     mem.dwLength=sizeof(mem);
     if (!GlobalMemoryStatusEx(&mem) || !mem.ullTotalPhys) ExitProcess(3);

@@ -483,7 +483,9 @@ uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigne
     {
         SYSTEM_CPU_INFORMATION cpu = {0};
         cpu.ProcessorArchitecture = shared->NativeProcessorArchitecture;
-        cpu.ProcessorLevel = 6; /* AMD64 guest CPU family */
+        /* CPUID leaf 1 EAX = 000a0671 in unkernel. */
+        cpu.ProcessorLevel = 6;
+        cpu.ProcessorRevision = 0xa701;
         cpu.MaximumProcessors = processors;
         guest_write(buffer, &cpu, sizeof(cpu));
         if (length) guest_write(length, &needed, sizeof(needed));

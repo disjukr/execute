@@ -342,7 +342,13 @@ void start(void)
     if (!query) ExitProcess(115);
     query(&system);
     if (system.wProcessorArchitecture!=PROCESSOR_ARCHITECTURE_AMD64 || !system.dwNumberOfProcessors ||
+        system.wProcessorLevel!=6 || system.wProcessorRevision!=0xa701 ||
         system.dwPageSize!=4096 || system.dwAllocationGranularity!=65536) ExitProcess(116);
+    WCHAR processors[12];
+    if (!GetEnvironmentVariableW(L"NUMBER_OF_PROCESSORS",processors,ARRAYSIZE(processors))) ExitProcess(117);
+    DWORD count=0;
+    for (const WCHAR *p=processors;*p;p++) count=count*10+(*p-'0');
+    if (count!=system.dwNumberOfProcessors) ExitProcess(117);
     if (!allocate_luid || allocate_luid(NULL) || GetLastError()!=ERROR_NOACCESS ||
         !nt_luid || nt_luid!=zw_luid || (DWORD)nt_luid(NULL)!=0xc0000005 ||
         !allocate_luid(&first) || nt_luid(&second) || zw_luid(&third) ||

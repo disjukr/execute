@@ -230,6 +230,9 @@ the native `REG_*` type code. An empty value name selects a key's default value.
 
 The initial process has `SystemDrive=C:`, `SystemRoot=C:\windows` and
 `windir=C:\windows` even when the registry provider has no user profile.
+The processor environment variables describe the virtual CPU and the
+guest's logical processor count. An initial x86 guest also sees
+`PROCESSOR_ARCHITEW6432=AMD64`.
 The shell resolves both `FOLDERID_Fonts` and `CSIDL_FONTS` to the guest's
 `C:\windows\Fonts` directory. Supply font files through the file system.
 An explicit child process environment is passed through unchanged.

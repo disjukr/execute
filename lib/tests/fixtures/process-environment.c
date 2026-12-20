@@ -10,14 +10,17 @@ static BOOL same(const WCHAR *lhs, const WCHAR *rhs)
 
 static BOOL default_environment(const WCHAR *env)
 {
-    static const WCHAR drive[] = L"SystemDrive=C:";
-    static const WCHAR root[] = L"SystemRoot=C:\\windows";
-    static const WCHAR windir[] = L"windir=C:\\windows";
-    if (!same(env, drive)) return FALSE;
-    env += ARRAYSIZE(drive);
-    if (!same(env, root)) return FALSE;
-    env += ARRAYSIZE(root);
-    return same(env, windir) && !env[ARRAYSIZE(windir)];
+    static const WCHAR *const entries[] = {
+        L"SystemDrive=C:", L"SystemRoot=C:\\windows", L"windir=C:\\windows",
+        L"NUMBER_OF_PROCESSORS=1", L"PROCESSOR_ARCHITECTURE=AMD64",
+        L"PROCESSOR_IDENTIFIER=Intel64 Family 6 Model 167 Stepping 1, GenuineIntel",
+        L"PROCESSOR_LEVEL=6", L"PROCESSOR_REVISION=a701",
+    };
+    for (UINT i=0;i<ARRAYSIZE(entries);i++) {
+        if (!same(env,entries[i])) return FALSE;
+        while (*env++) {}
+    }
+    return !*env;
 }
 
 static void check_search_path(void)
