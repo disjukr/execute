@@ -72,9 +72,12 @@ static HRESULT legacy_prepare(IFileDialog *dialog,const OPENFILENAMEW *ofn,BOOL 
     if (ofn->Flags&OFN_DONTADDTORECENT) options|=FOS_DONTADDTORECENT;
     if (!saving) options|=FOS_FILEMUSTEXIST;
     else {
-        options|=FOS_NOTESTFILECREATE;
+        /* The scoped provider can validate write access without creating a
+         * temporary file. Require its affirmative answer for ordinary Save. */
+        if (ofn->Flags&OFN_NOTESTFILECREATE) options|=FOS_NOTESTFILECREATE;
+        if (!(ofn->Flags&OFN_NOTESTFILECREATE) || (ofn->Flags&OFN_NOREADONLYRETURN))
+            options|=FOS_NOREADONLYRETURN;
         if (ofn->Flags&OFN_OVERWRITEPROMPT) options|=FOS_OVERWRITEPROMPT;
-        if (ofn->Flags&OFN_NOREADONLYRETURN) options|=FOS_NOREADONLYRETURN;
     }
     HRESULT hr=IFileDialog_SetOptions(dialog,options);
     if (SUCCEEDED(hr)) hr=legacy_filters(dialog,ofn->lpstrFilter,ofn->nFilterIndex);
@@ -217,8 +220,8 @@ static BOOL legacy_show(OPENFILENAMEW *ofn,BOOL saving)
     const DWORD common=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT|OFN_HIDEREADONLY|OFN_PATHMUSTEXIST;
     const DWORD supported=common|(saving ? OFN_OVERWRITEPROMPT|OFN_NOREADONLYRETURN|OFN_NOTESTFILECREATE
                                         : OFN_FILEMUSTEXIST|OFN_ALLOWMULTISELECT);
-    const DWORD required=OFN_HIDEREADONLY|(saving ? OFN_NOTESTFILECREATE : OFN_FILEMUSTEXIST)|
-        (saving || !(ofn->Flags&OFN_EXPLORER) ? OFN_NOCHANGEDIR|OFN_DONTADDTORECENT : 0);
+    const DWORD required=OFN_HIDEREADONLY|(saving ? 0 : OFN_FILEMUSTEXIST)|
+        (!saving && !(ofn->Flags&OFN_EXPLORER) ? OFN_NOCHANGEDIR|OFN_DONTADDTORECENT : 0);
     if (ofn->FlagsEx || ofn->lpstrCustomFilter || (ofn->Flags&~(supported|OFN_EXTENSIONDIFFERENT)) ||
         ((ofn->Flags&OFN_ALLOWMULTISELECT) && !(ofn->Flags&OFN_EXPLORER)) ||
         (ofn->Flags&required)!=required || (!saving && ofn->lpstrDefExt && *ofn->lpstrDefExt))

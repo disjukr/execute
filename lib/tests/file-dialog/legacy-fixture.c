@@ -127,5 +127,24 @@ void start(void)
 #ifdef LEGACY_BROWSER
     check(GetCurrentDirectoryW(ARRAYSIZE(path),path)==ARRAYSIZE(root)-1 && equal(path,root),24);
 #endif
+
+    /* Common Save As flags without OFN_NOTESTFILECREATE. The provider checks
+     * its guest workspace for write access before committing the name. */
+    static WCHAR copy[MAX_PATH]=L"\x65b0\x3057\x3044";
+    dialog.lpstrFile=copy;
+    dialog.nMaxFile=ARRAYSIZE(copy);
+    dialog.lpstrTitle=L"Save a guest copy";
+    dialog.lpstrDefExt=L"md";
+    dialog.nFilterIndex=2;
+    dialog.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_HIDEREADONLY;
+#ifndef LEGACY_BROWSER
+    dialog.Flags|=OFN_NOCHANGEDIR|OFN_DONTADDTORECENT;
+    check(!GetSaveFileNameW(&dialog) && CommDlgExtendedError()==CDERR_DIALOGFAILURE &&
+          equal(copy,L"\x65b0\x3057\x3044") && !dialog.nFileExtension,26);
+#endif
+    check(GetSaveFileNameW(&dialog) && !CommDlgExtendedError() &&
+          equal(copy,L"C:\\Workspace\\\x65b0\x3057\x3044.md") &&
+          equal(title,L"\x65b0\x3057\x3044.md") && dialog.nFileOffset==13 &&
+          dialog.nFileExtension==17 && !(dialog.Flags&OFN_EXTENSIONDIFFERENT),27);
     ExitProcess(42);
 }
