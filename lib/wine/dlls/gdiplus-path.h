@@ -192,16 +192,88 @@ static void path_row(const GpPath *path, INT *edges, INT span, REAL origin, REAL
     }
 }
 
+static GpMatrix path_device_transform(const GpGraphics *g)
+{
+    const REAL *m=g->worldtrans.matrix;
+    REAL sx=units_to_pixels(g->scale,g->unit,g->xres,g->printer_display);
+    REAL sy=units_to_pixels(g->scale,g->unit,g->yres,g->printer_display);
+    return (GpMatrix){{m[0]*sx,m[1]*sy,m[2]*sx,m[3]*sy,m[4]*sx,m[5]*sy}};
+}
+
+/* Integer scan lines include their lower edge. Map each edge to the
+ * first covered pixel after flattening in device coordinates. Pass all
+ * figures to Wine at once so holes and winding are preserved. */
+static GpStatus path_region(GpPath *source,GpMatrix *device,HRGN *out)
+{
+    GpPath *path;
+    GpStatus status=GdipClonePath(source,&path);
+    if (status!=Ok) return status;
+    status=GdipFlattenPath(path,device,0.25f);
+    if (status==Ok) {
+        const GpPathData *data=&path->pathdata;
+        if (data->Count<3) *out=CreateRectRgn(0,0,0,0);
+        else {
+            POINT *points=calloc(data->Count,sizeof(*points));
+            INT *counts=calloc(data->Count,sizeof(*counts));
+            if (!points || !counts) status=OutOfMemory;
+            INT figures=0;
+            for (INT i=0;status==Ok && i<data->Count;i++) {
+                REAL x=data->Points[i].X,y=data->Points[i].Y;
+                /* GDI region coordinates are signed 27-bit values. */
+                if (!(x>=-0x4000000 && x<0x4000000 && y>=-0x4000000 && y<0x4000000)) {
+                    status=ValueOverflow;
+                    break;
+                }
+                if (!i || (data->Types[i]&PathPointTypePathTypeMask)==PathPointTypeStart) figures++;
+                counts[figures-1]++;
+                points[i]=(POINT){(INT)x+(x>(INT)x),(INT)y+(y>(INT)y)};
+            }
+            if (status==Ok)
+                *out=CreatePolyPolygonRgn(points,counts,figures,path->fill==FillModeAlternate ? ALTERNATE : WINDING);
+            free(counts);
+            free(points);
+        }
+        if (status==Ok && !*out) status=OutOfMemory;
+    }
+    GdipDeletePath(path);
+    return status;
+}
+
+GpStatus WINGDIPAPI GdipGetRegionHRgn(GpRegion *region,GpGraphics *graphics,HRGN *out)
+{
+    if (!region || !out) return InvalidParameter;
+    GpMatrix device;
+    if (graphics) device=path_device_transform(graphics);
+    if (region->path) return path_region(region->path,graphics ? &device : NULL,out);
+    if (!region->handle) { *out=NULL; return Ok; }
+    BOOL identity=TRUE;
+    if (graphics) GdipIsMatrixIdentity(&device,&identity);
+    if (identity) {
+        *out=CreateRectRgn(0,0,0,0);
+        if (!*out) return OutOfMemory;
+        if (CombineRgn(*out,region->handle,NULL,RGN_COPY)!=ERROR) return Ok;
+        DeleteObject(*out);
+        *out=NULL;
+        return GenericError;
+    }
+    DWORD size=GetRegionData(region->handle,0,NULL);
+    if (!size) return GenericError;
+    RGNDATA *bands=malloc(size);
+    if (!bands) return OutOfMemory;
+    const REAL *m=device.matrix;
+    XFORM transform={m[0],m[1],m[2],m[3],m[4],m[5]};
+    *out=GetRegionData(region->handle,size,bands) ? ExtCreateRegion(&transform,size,bands) : NULL;
+    free(bands);
+    return *out ? Ok : GenericError;
+}
+
 static GpStatus render_path(GpGraphics *g, GpBrush *brush, GpPen *pen, GpPath *source)
 {
     if (!g || !brush || !source) return InvalidParameter;
     if (g->busy) return ObjectBusy;
     if (brush->bt != BrushTypeSolidColor) return NotImplemented;
     if (source->pathdata.Count < 2) return Ok;
-    const REAL *m = g->worldtrans.matrix;
-    REAL sx = units_to_pixels(g->scale,g->unit,g->xres,g->printer_display);
-    REAL sy = units_to_pixels(g->scale,g->unit,g->yres,g->printer_display);
-    GpMatrix device = {{m[0]*sx,m[1]*sy,m[2]*sx,m[3]*sy,m[4]*sx,m[5]*sy}};
+    GpMatrix device=path_device_transform(g);
     GpPath *path;
     GpStatus status = GdipClonePath(source,&path);
     if (status != Ok) return status;

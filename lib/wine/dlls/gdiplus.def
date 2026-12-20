@@ -61,6 +61,7 @@ GdipCreatePen1 @114
 GdipCreatePen2 @115
 GdipCreateRegion @116
 GdipCreateRegionHrgn @117
+GdipCreateRegionPath @118
 GdipCreateSolidFill @122
 GdipCreateStringFormat @124
 GdipDeleteBrush @130
@@ -175,6 +176,7 @@ GdipGetPixelOffsetMode @355
 GdipGetPointCount @356
 GdipGetRegionBounds @362
 GdipGetRegionBoundsI @363
+GdipGetRegionHRgn @366
 GdipGetRenderingOrigin @370
 GdipGetSmoothingMode @371
 GdipGetSolidFillColor @372
@@ -210,6 +212,7 @@ GdipSaveGraphics @476
 GdipSaveImageToFile @477
 GdipScaleMatrix @480
 GdipScaleWorldTransform @484
+GdipSetClipPath @491
 GdipSetClipRectI @493
 GdipSetClipRegion @494
 GdipSetCompositingMode @495

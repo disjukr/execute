@@ -97,12 +97,64 @@ static void check_palette(HPALETTE halftone)
         GetPaletteEntries(halftone,0,0,NULL) || !DeleteObject(custom) || !DeleteDC(dc)) ExitProcess(215);
 }
 
+#define LOAD(name,...) int (WINAPI *name)(__VA_ARGS__)=(void *)GetProcAddress(dll,#name); if (!name) ExitProcess(196)
+static void check_path_regions(HMODULE dll,void *graphics)
+{
+    LOAD(GdipCreatePath,int,void **);
+    LOAD(GdipDeletePath,void *);
+    LOAD(GdipAddPathRectangle,void *,float,float,float,float);
+    LOAD(GdipCreateRegionPath,void *,void **);
+    LOAD(GdipGetRegionBounds,void *,void *,float *);
+    LOAD(GdipGetRegionHRgn,void *,void *,HRGN *);
+    LOAD(GdipIsInfiniteRegion,void *,void *,BOOL *);
+    LOAD(GdipCloneRegion,void *,void **);
+    LOAD(GdipDeleteRegion,void *);
+    LOAD(GdipSetClipPath,void *,void *,int);
+    LOAD(GdipGetClipBoundsI,void *,int *);
+    LOAD(GdipResetClip,void *);
+    LOAD(GdipCreateMatrix2,float,float,float,float,float,float,void **);
+    LOAD(GdipDeleteMatrix,void *);
+    LOAD(GdipSetWorldTransform,void *,void *);
+    LOAD(GdipResetWorldTransform,void *);
+    HRGN handle;
+    RECT r;
+    void *path,*region,*copy,*matrix;
+    BOOL infinite;
+    if (GdipCreateRegionPath(NULL,&region)!=2 || GdipCreatePath(0,&path) ||
+        GdipCreateRegionPath(path,NULL)!=2 || GdipCreateRegionPath(path,&region) ||
+        GdipIsInfiniteRegion(region,graphics,&infinite) || infinite ||
+        GdipGetRegionHRgn(region,NULL,&handle) || !handle || GetRgnBox(handle,&r)!=NULLREGION ||
+        !DeleteObject(handle) || GdipDeleteRegion(region) || GdipDeletePath(path)) ExitProcess(230);
+    for (int fill=0;fill<2;fill++) {
+        int clip[4];
+        if (GdipCreatePath(fill,&path) || GdipAddPathRectangle(path,1,2,11,12) ||
+            GdipAddPathRectangle(path,4,5,5,6) || GdipCreateRegionPath(path,&region) ||
+            GdipSetClipPath(graphics,path,0) || GdipDeletePath(path) ||
+            GdipGetClipBoundsI(graphics,clip) || clip[0]!=1 || clip[1]!=2 || clip[2]!=11 || clip[3]!=12 ||
+            GdipResetClip(graphics) || GdipCloneRegion(region,&copy) || GdipDeleteRegion(region) ||
+            GdipGetRegionHRgn(copy,NULL,&handle) || GdipDeleteRegion(copy) ||
+            !PtInRegion(handle,1,2) || !!PtInRegion(handle,5,7)!=fill ||
+            PtInRegion(handle,12,14) || !DeleteObject(handle)) ExitProcess(231);
+    }
+    float bounds[4];
+    if (GdipCreatePath(0,&path) || GdipAddPathRectangle(path,1.25f,2.25f,11,12) ||
+        GdipCreateRegionPath(path,&region) || GdipDeletePath(path) ||
+        GdipGetRegionBounds(region,graphics,bounds) || bounds[0]!=1.25f || bounds[1]!=2.25f ||
+        bounds[2]!=11 || bounds[3]!=12 || GdipGetRegionHRgn(region,NULL,&handle) ||
+        GetRgnBox(handle,&r)!=SIMPLEREGION || r.left!=2 || r.top!=3 || r.right!=13 || r.bottom!=15 ||
+        !DeleteObject(handle)) ExitProcess(232);
+    if (GdipCreateMatrix2(4,0,0,4,2,3,&matrix) || GdipSetWorldTransform(graphics,matrix) ||
+        GdipDeleteMatrix(matrix) || GdipGetRegionHRgn(region,graphics,&handle) ||
+        GdipDeleteRegion(region) || GdipResetWorldTransform(graphics) ||
+        GetRgnBox(handle,&r)!=SIMPLEREGION || r.left!=7 || r.top!=12 || r.right!=51 || r.bottom!=60 ||
+        !DeleteObject(handle)) ExitProcess(233);
+}
+
 static void check_plus(void)
 {
     HMODULE dll=LoadLibraryW(L"gdiplus.dll");
     if (!dll) ExitProcess(195);
     struct input { UINT version; void *callback; BOOL background,codecs; } input={1};
-#define LOAD(name,...) int (WINAPI *name)(__VA_ARGS__)=(void *)GetProcAddress(dll,#name); if (!name) ExitProcess(196)
     LOAD(GdiplusStartup,ULONG_PTR *,struct input *,void *);
     LOAD(GdipNewInstalledFontCollection,void **);
     LOAD(GdipGetFontCollectionFamilyCount,void *,int *);
@@ -266,6 +318,7 @@ static void check_plus(void)
         GdipEndContainer(graphics,nested) || GdipGetClipBoundsI(graphics,bounds) ||
         bounds[0]!=2 || bounds[1]!=3 || bounds[2]!=14 || bounds[3]!=16 ||
         GdipDeleteRegion(clip) || GdipResetClip(graphics)) ExitProcess(218);
+    check_path_regions(dll,graphics);
     void *format,*clone;
     int attr;
     if (GdipCreateStringFormat(0,0,&format) || GdipSetStringFormatTrimming(format,3) ||

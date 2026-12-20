@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Guest HDCs and memory-backed Wine bitmaps. A null HRGN is an infinite clip. */
-struct GpRegion { HRGN handle; };
+/* A region owns its source path or its GDI bands. Keep the path's fractional
+ * coordinates until a device transform and a pixel grid are known. */
+struct GpRegion { HRGN handle; GpPath *path; };
 
 static const REAL mm_per_inch = 25.4, point_per_inch = 72.0;
 static const REAL inch_per_mm = 1.0 / 25.4, inch_per_point = 1.0 / 72.0;
@@ -44,10 +46,25 @@ GpStatus WINGDIPAPI GdipCreateRegionHrgn(HRGN handle,GpRegion **out)
     (*out)->handle=copy;
     return Ok;
 }
+GpStatus WINGDIPAPI GdipCreateRegionPath(GpPath *path,GpRegion **out)
+{
+    if (!path || !out) return InvalidParameter;
+    GpStatus status=GdipCreateRegion(out);
+    if (status!=Ok) return status;
+    status=GdipClonePath(path,&(*out)->path);
+    if (status!=Ok) { free(*out); *out=NULL; }
+    return status;
+}
+static void clear_region(GpRegion *region)
+{
+    if (region->handle) DeleteObject(region->handle);
+    if (region->path) GdipDeletePath(region->path);
+    *region=(GpRegion){0};
+}
 GpStatus WINGDIPAPI GdipDeleteRegion(GpRegion *region)
 {
     if (!region) return InvalidParameter;
-    if (region->handle) DeleteObject(region->handle);
+    clear_region(region);
     free(region);
     return Ok;
 }
@@ -55,6 +72,7 @@ GpStatus WINGDIPAPI GdipDeleteRegion(GpRegion *region)
 GpStatus WINGDIPAPI GdipCloneRegion(GpRegion *region,GpRegion **out)
 {
     if (!region || !out) return InvalidParameter;
+    if (region->path) return GdipCreateRegionPath(region->path,out);
     return region->handle ? GdipCreateRegionHrgn(region->handle,out) : GdipCreateRegion(out);
 }
 
@@ -65,8 +83,8 @@ GpStatus WINGDIPAPI GdipGetClip(GpGraphics *g,GpRegion *region)
     GpRegion *copy;
     GpStatus status=GdipCloneRegion(g->clip,&copy);
     if (status!=Ok) return status;
-    if (region->handle) DeleteObject(region->handle);
-    region->handle=copy->handle;
+    clear_region(region);
+    *region=*copy;
     free(copy);
     return Ok;
 }
@@ -74,6 +92,7 @@ GpStatus WINGDIPAPI GdipGetClip(GpGraphics *g,GpRegion *region)
 GpStatus WINGDIPAPI GdipGetRegionBounds(GpRegion *region,GpGraphics *g,GpRectF *bounds)
 {
     if (!region || !g || !bounds) return InvalidParameter;
+    if (region->path) return GdipGetPathWorldBounds(region->path,bounds,NULL,NULL);
     if (!region->handle) {
         *bounds=(GpRectF){-(1<<22),-(1<<22),1<<23,1<<23};
         return Ok;
@@ -90,16 +109,13 @@ GpStatus WINGDIPAPI GdipResetClip(GpGraphics *g)
 {
     if (!g) return InvalidParameter;
     if (g->busy) return ObjectBusy;
-    if (g->clip->handle) DeleteObject(g->clip->handle);
-    g->clip->handle=NULL;
+    clear_region(g->clip);
     return Ok;
 }
 
-GpStatus WINGDIPAPI GdipSetClipRegion(GpGraphics *g,GpRegion *region,CombineMode mode)
+static GpStatus combine_clip(GpGraphics *g,HRGN source,CombineMode mode)
 {
-    if (!g || !region || (unsigned)mode>CombineModeComplement) return InvalidParameter;
-    if (g->busy) return ObjectBusy;
-    HRGN old=g->clip->handle,source=region->handle;
+    HRGN old=g->clip->handle;
     if (mode==CombineModeReplace && !source) return GdipResetClip(g);
     if (mode==CombineModeIntersect && !source) return Ok;
     if (mode==CombineModeUnion && (!source || !old)) return GdipResetClip(g);
@@ -117,12 +133,28 @@ GpStatus WINGDIPAPI GdipSetClipRegion(GpGraphics *g,GpRegion *region,CombineMode
     if (old) DeleteObject(old);
     return Ok;
 }
+GpStatus WINGDIPAPI GdipSetClipRegion(GpGraphics *g,GpRegion *region,CombineMode mode)
+{
+    if (!g || !region || (unsigned)mode>CombineModeComplement) return InvalidParameter;
+    if (g->busy) return ObjectBusy;
+    HRGN source;
+    GpStatus status=GdipGetRegionHRgn(region,g,&source);
+    if (status!=Ok) return status;
+    status=combine_clip(g,source,mode);
+    if (source) DeleteObject(source);
+    return status;
+}
+GpStatus WINGDIPAPI GdipSetClipPath(GpGraphics *g,GpPath *path,CombineMode mode)
+{
+    GpRegion region={.path=path};
+    return path ? GdipSetClipRegion(g,&region,mode) : InvalidParameter;
+}
 GpStatus WINGDIPAPI GdipSetClipRectI(GpGraphics *g,INT x,INT y,INT width,INT height,CombineMode mode)
 {
     INT right,bottom;
     if (!g || __builtin_add_overflow(x,width,&right) || __builtin_add_overflow(y,height,&bottom))
         return InvalidParameter;
-    GpRegion rect={CreateRectRgn(x,y,right,bottom)};
+    GpRegion rect={.handle=CreateRectRgn(x,y,right,bottom)};
     if (!rect.handle) return OutOfMemory;
     GpStatus status=GdipSetClipRegion(g,&rect,mode);
     DeleteObject(rect.handle);
