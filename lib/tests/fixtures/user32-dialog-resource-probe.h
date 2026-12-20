@@ -252,6 +252,26 @@ static void check_control_combos(HWND dialog)
         SendMessageW(box,CB_GETCURSEL,0,0)!=1) ExitProcess(25044);
 }
 
+static void check_direct_status_window(HWND dialog)
+{
+    HWND bar=CreateWindowExW(0,L"MSCTLS_STATUSBAR32",L"",WS_CHILD,0,0,120,20,dialog,
+        (HMENU)(UINT_PTR)218,GetModuleHandleW(NULL),NULL);
+    int parts[2]={40,-1};
+    WCHAR text[8];
+    if (!bar || !SendMessageW(bar,SB_SETPARTS,2,(LPARAM)parts) ||
+        !SendMessageW(bar,SB_SETTEXTW,1,(LPARAM)L"한글") ||
+        SendMessageW(bar,SB_GETTEXTW,1,(LPARAM)text)!=2 ||
+        text[0]!=L'한' || text[1]!=L'글' || text[2] || !DestroyWindow(bar))
+        ExitProcess(25051);
+    HMODULE common=GetModuleHandleW(L"comctl32.dll");
+    BOOLEAN (WINAPI *register_name)(LPCWSTR)=(void *)required(common,"RegisterClassNameW");
+    HWND (WINAPI *create)(LONG,LPCWSTR,HWND,UINT)=(void *)required(common,"CreateStatusWindowW");
+    if (register_name(L"UnknownControl") || register_name(NULL) || !register_name(STATUSCLASSNAMEW))
+        ExitProcess(25052);
+    bar=create(WS_CHILD,L"Ai",dialog,219);
+    if (!bar || SendMessageW(bar,SB_GETTEXTLENGTHW,0,0)!=2 || !DestroyWindow(bar)) ExitProcess(25053);
+}
+
 static void check_dialog_resources(void)
 {
     HMODULE user=GetModuleHandleW(L"user32.dll"), gdi=GetModuleHandleW(L"gdi32.dll"), exe=GetModuleHandleW(NULL);
@@ -272,6 +292,7 @@ static void check_dialog_resources(void)
     check_control_labels(controls,gdi);
     check_control_buttons(controls);
     check_control_combos(controls);
+    check_direct_status_window(controls);
     if (!DestroyWindow(controls)) ExitProcess(25017);
     WNDCLASSW cls={.lpfnWndProc=resource_control_proc,.lpszClassName=L"Execute Resource Control"};
     ATOM atom=RegisterClassW(&cls);

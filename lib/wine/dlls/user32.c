@@ -1184,9 +1184,8 @@ static ATOM register_window_class(LPCWSTR name,WNDPROC proc,HICON small,HICON la
 }
 #include "user32-class-resources.h"
 
-#ifndef _WIN64
 #define wcsicmp(a,b) (CompareStringOrdinal(a,-1,b,-1,TRUE)-CSTR_EQUAL)
-#include "wine-control-classes32.inc"
+#include "wine-control-classes.inc"
 #undef wcsicmp
 
 static void load_control_class(LPCWSTR name)
@@ -1199,7 +1198,6 @@ static void load_control_class(LPCWSTR name)
         if (register_name) register_name(name);
     }
 }
-#endif
 
 BOOL WINAPI UnregisterClassW(LPCWSTR name,HINSTANCE instance)
 {
@@ -1242,7 +1240,10 @@ static ATOM register_class(const WNDCLASSEXW *wc,BOOL ansi)
         remember_class_resources(res,atom);
         if (wc->hCursor) set_class_cursor(atom,wc->hCursor);
     }
-    else HeapFree(GetProcessHeap(),0,res);
+    else {
+        HeapFree(GetProcessHeap(),0,res);
+        if (find_class_resources(wc->lpszClassName)) SetLastError(ERROR_CLASS_ALREADY_EXISTS);
+    }
     return atom;
 }
 static ATOM WINAPI register_class_ex_w(const WNDCLASSEXW *wc)
@@ -2349,9 +2350,7 @@ static BOOL finish_child_creation(HWND hwnd,DWORD style)
 
 static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL unicode)
 {
-#ifndef _WIN64
     load_control_class(name);
-#endif
     BOOL message_only=cs->hwndParent==HWND_MESSAGE;
 #ifdef EXECUTE_USER32_EDIT_FIXTURE
     if (edit_fixture_name(name)) {

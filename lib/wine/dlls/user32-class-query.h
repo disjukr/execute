@@ -17,9 +17,8 @@ BOOL WINAPI GetClassInfoExW(HINSTANCE instance,LPCWSTR name,WNDCLASSEXW *info)
         else production_control_class(name);
 #endif
     }
-#else
-    load_control_class(name);
 #endif
+    load_control_class(name);
     const struct guest_class_resources *res=find_class_resources(lookup);
     WNDCLASSEXW wc;
     if (res) wc=read_class_info(res);

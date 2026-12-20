@@ -245,8 +245,19 @@ static LRESULT CALLBACK status_proc(HWND window, UINT message, WPARAM wparam, LP
 
 static BOOL register_status_class(void)
 {
-    WNDCLASSW cls = {.lpfnWndProc = status_proc, .lpszClassName = STATUSCLASSNAMEW};
+    WNDCLASSW cls = {.style = CS_GLOBALCLASS, .lpfnWndProc = status_proc,
+                     .hInstance = GetModuleHandleW(L"comctl32.dll"), .lpszClassName = STATUSCLASSNAMEW};
     return RegisterClassW(&cls) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+}
+
+/* Wine USER32 also asks for a class when an application creates its status
+ * bar directly, without going through CreateStatusWindowW. */
+BOOLEAN WINAPI RegisterClassNameW(LPCWSTR name)
+{
+    if (IS_INTRESOURCE(name) ||
+        CompareStringOrdinal(name, -1, STATUSCLASSNAMEW, -1, TRUE) != CSTR_EQUAL)
+        return FALSE;
+    return register_status_class();
 }
 
 #include "create-status-window.inc"
