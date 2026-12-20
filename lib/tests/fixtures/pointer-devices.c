@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <imm.h>
 static unsigned promoted,legacy,btns,raw_buttons,raw_keys;
+static unsigned clicks;
 static POINT press;
 static LRESULT WINAPI proc(HWND window,UINT id,WPARAM w,LPARAM l)
 {
@@ -64,6 +65,9 @@ static LRESULT WINAPI proc(HWND window,UINT id,WPARAM w,LPARAM l)
             raw_keys|=raw.data.keyboard.Flags&RI_KEY_BREAK ? 2 : 1;
         } else ExitProcess(63);
     }
+    if (id==WM_LBUTTONDOWN) clicks=clicks*10+1;
+    if (id==WM_LBUTTONUP) clicks=clicks*10+2;
+    if (id==WM_LBUTTONDBLCLK) clicks=clicks*10+3;
     if (id==WM_LBUTTONDOWN) {
         /* A mouse press can be the first composition query, before any
          * keyboard event. Exercise the import inside the window procedure. */
@@ -143,6 +147,7 @@ void start(void)
     }
     HINSTANCE inst=GetModuleHandleW(NULL);
     WNDCLASSW class={.lpfnWndProc=proc,.hInstance=inst,.lpszClassName=L"MousePromotion"};
+    if (thread) class.style=CS_DBLCLKS;
     if (!RegisterClassW(&class)) ExitProcess(4);
     HWND window=CreateWindowExW(0,class.lpszClassName,L"Pointer source",WS_OVERLAPPEDWINDOW,
                          15,15,220,150,NULL,NULL,inst,NULL);
@@ -167,7 +172,8 @@ void start(void)
         !PeekMessageW(&msg,window,WM_MOUSEMOVE,WM_MOUSEMOVE,PM_REMOVE) || promoted) ExitProcess(6);
     ShowWindow(window,SW_SHOW);
     while ((btns!=3 || legacy!=3 || raw_keys!=3 || raw_buttons!=3) && GetMessageW(&msg,NULL,0,0)>0) DispatchMessageW(&msg);
-    if (promoted<2 || btns!=3 || legacy!=3) ExitProcess(8);
+    if (promoted<4 || btns!=3 || legacy!=3) ExitProcess(8);
+    if (clicks!=(thread ? 1232 : 1212)) ExitProcess(72);
     if (raw_keys!=3 || raw_buttons!=3) ExitProcess(67);
     registrations[0].dwFlags=registrations[1].dwFlags=RIDEV_REMOVE;
     if (RegisterRawInputDevices(registrations,2,sizeof(*registrations))) ExitProcess(68);

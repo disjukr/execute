@@ -962,6 +962,14 @@ int WINAPI GetSystemMetrics(int index)
         return GuiRequest(NULL,GUI_SCREEN_DIMENSION,1,NULL);
     case SM_CXEDGE:
     case SM_CYEDGE: return 2;
+    case SM_CXDOUBLECLK:
+    case SM_CYDOUBLECLK: return 4;
+    case SM_CXVSCROLL:
+    case SM_CYVSCROLL:
+    case SM_CXHSCROLL:
+    case SM_CYHSCROLL:
+    case SM_CXHTHUMB:
+    case SM_CYVTHUMB: return 17;
     /* Logical non-client metrics for application layout. The desktop's
      * own caption row also includes space for the resize/drag region. */
     case SM_CXPADDEDBORDER: return GUEST_FRAME_PADDING;
@@ -990,7 +998,15 @@ int WINAPI GetSystemMetricsForDpi(int index,UINT dpi)
     case SM_CYSCREEN:
     case SM_CXEDGE:
     case SM_CYEDGE:
+    case SM_CXDOUBLECLK:
+    case SM_CYDOUBLECLK:
         return GetSystemMetrics(index);
+    case SM_CXVSCROLL:
+    case SM_CYVSCROLL:
+    case SM_CXHSCROLL:
+    case SM_CYHSCROLL:
+    case SM_CXHTHUMB:
+    case SM_CYVTHUMB:
     case SM_CXPADDEDBORDER:
     case SM_CXFRAME:
     case SM_CYFRAME:
@@ -2602,6 +2618,39 @@ DWORD WINAPI GetMessagePos(void)
 
 static BOOL destroy_guest_window(HWND hwnd,BOOL orphan);
 
+/* Wine win32u/message.c pairs button presses on the same target within
+ * the double-click rectangle. Keep the last removed press with the other
+ * per-thread message state so PM_NOREMOVE can inspect it repeatedly. */
+static LONG click_target_tls,click_data_tls,click_point_tls;
+static void translate_double_click(MSG *msg,BOOL remove)
+{
+    UINT m=msg->message;
+    const BOOL nonclient=m>=WM_NCMOUSEMOVE && m<=WM_NCXBUTTONDBLCLK;
+    if (nonclient) m+=WM_MOUSEMOVE-WM_NCMOUSEMOVE;
+    if (m!=WM_LBUTTONDOWN && m!=WM_RBUTTONDOWN && m!=WM_MBUTTONDOWN && m!=WM_XBUTTONDOWN) return;
+
+    UINT64 target=(UINT64)(UINT_PTR)msg->hwnd<<32|msg->message;
+    const UINT64 data=(UINT64)(UINT)msg->wParam<<32|msg->time;
+    const UINT64 point=(UINT64)(UINT)msg->pt.y<<32|(UINT)msg->pt.x;
+    if (target==message_value(&click_target_tls)) {
+        const UINT64 last=message_value(&click_data_tls),xy=message_value(&click_point_tls);
+        const INT64 dx=(INT64)msg->pt.x-(INT)xy,dy=(INT64)msg->pt.y-(INT)(xy>>32);
+        const INT w=GetSystemMetrics(SM_CXDOUBLECLK)/2,h=GetSystemMetrics(SM_CYDOUBLECLK)/2;
+        if ((UINT)(last>>32)==(UINT)msg->wParam && dx>-w && dx<w && dy>-h && dy<h &&
+            (nonclient || (GetClassLongPtrW(msg->hwnd,GCL_STYLE)&CS_DBLCLKS)) &&
+            msg->time-(DWORD)last<GetDoubleClickTime()) {
+            msg->message+=WM_LBUTTONDBLCLK-WM_LBUTTONDOWN;
+            target=0;
+        }
+    }
+    if (remove) {
+        store_message_value(&click_target_tls,target);
+        store_message_value(&click_data_tls,data);
+        store_message_value(&click_point_tls,point);
+    }
+}
+
+
 /* Wine win32u/message.c process_mouse_message. The server has already
  * resolved the DOM target and supplied the client's coordinates in lParam
  * and the corresponding desktop position in MSG.pt. A captured mouse
@@ -2670,6 +2719,7 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
 #ifdef _WIN64
                 if ((received==3 || received==6) && (flags&PM_REMOVE) && msg->message>=WM_MOUSEFIRST)
                     dispatch_mouse_pointer(msg);
+                if (received==3) translate_double_click(msg,flags&PM_REMOVE);
 #endif
                 remember_message_state(msg);
                 invoke_guest_hook_type(WH_GETMESSAGE,HC_ACTION,flags&PM_REMOVE,(LPARAM)msg);
