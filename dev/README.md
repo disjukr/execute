@@ -232,7 +232,7 @@ on any platform.
 
 On Windows, run `pnpm dev:apps` from the repository root, then open the
 printed loopback link in desktop Chrome. The first run builds the runtime
-in `build/windows-apps-runtime`. Double-click an icon in Execute or select
+in `build/windows-dev`. Double-click an icon in Execute or select
 a startup action with `--open`.
 
 ```powershell
@@ -266,8 +266,11 @@ disk and registry. Reloading discards edits. No guest network transport or
 host write access is provided. Keep the link private because it serves
 local program files and selected Windows fonts.
 
-Stop with Ctrl+C. Use `pnpm dev:apps --rebuild` after runtime changes, or
-pass `--runtime <directory>` to reuse a build made with `--with-tests`.
+Stop with Ctrl+C. The two launchers share the test build in
+`build/windows-dev`. Starting either command after changing Execute sources
+builds a new copy, so an open server keeps using its original files. Use
+`--rebuild` to force a fresh build after toolchain or local vendor edits,
+or `--runtime <directory>` to select a specific `--with-tests` build.
 Run `node --test dev/windows-apps.test.mjs` to check app discovery, samples,
 the lazy filesystem and the local HTTP routes without installed apps.
 
@@ -312,10 +315,10 @@ YouTube and Shadertoy tests use [pinned HTTPS hosts](#optional-https).
 
 The command serves the browser test on loopback without launching another
 native browser. It uses Korean and fonts from `%WINDIR%\Fonts` by default.
-Pass `--lang en-US` for English. The first run builds the test runtime in
-`build/windows-chrome-web` if missing. After changing the runtime, use
-`pnpm dev:chrome --rebuild`. Stop the server with Ctrl+C. Each start prints
-a new link.
+Pass `--lang en-US` for English. The first run builds the same test runtime as
+`pnpm dev:apps`. Restart after editing Execute to pick up the changes, or use
+`pnpm dev:chrome --rebuild` to force a build. Stop the server with Ctrl+C.
+Each start prints a new link.
 
 ### Open a separate app window
 

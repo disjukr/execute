@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
 import {test} from "node:test";
-import {mkdirSync,mkdtempSync,realpathSync,rmSync,symlinkSync,unlinkSync,writeFileSync} from "node:fs";
+import {mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,symlinkSync,unlinkSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {dirname,join} from "node:path";
 import {request} from "node:http";
 import {TextWriter,Uint8ArrayReader,ZipReader} from "@zip.js/zip.js";
 import {installedFiles} from "../lib/tests/installed-files.ts";
 import {appInputs,appServer,samplePDF} from "./windows-apps.mjs";
+import {windowsTestRuntime} from "./windows-test-runtime.mjs";
 
 function setup(t) {
   const temp=realpathSync(tmpdir());
@@ -24,6 +26,33 @@ function setup(t) {
   };
   return {file,root};
 }
+
+test("Chrome and apps reuse a complete runtime without overwriting live sessions",t=>{
+  const {file,root}=setup(t);
+  execFileSync("git",["init","-q"],{cwd:root,windowsHide:true});
+  file("lib/build.js",`
+    const fs=require("node:fs"),path=require("node:path");
+    const output=process.argv[3];
+    for (const folder of ["tests","assets"]) fs.mkdirSync(path.join(output,folder));
+    for (const name of ["assets/process.wasm","assets/run.js","tests/windows-apps.html","tests/windows-chrome.html"])
+      fs.copyFileSync("lib/source.c",path.join(output,name));
+  `);
+  const start=(force=false)=>windowsTestRuntime(force,root);
+  file("lib/source.c","first");
+  const first=start();
+  file("build/example.log","local");
+  assert.equal(start(),first);
+  file("lib/source.c","other");
+  const second=start();
+  assert.notEqual(second,first);
+  assert.equal(readFileSync(join(first,"assets/run.js"),"utf8"),"first");
+  assert.equal(readFileSync(join(second,"assets/run.js"),"utf8"),"other");
+  const fresh=start(true);
+  assert.notEqual(fresh,second);
+  assert.equal(start(),fresh);
+  unlinkSync(join(fresh,"tests/windows-chrome.html"));
+  assert.notEqual(start(),fresh);
+});
 
 test("only selected program data, fonts and generated samples are mapped",async t=>{
   const {file,root}=setup(t);

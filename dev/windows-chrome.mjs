@@ -9,6 +9,7 @@ import {tmpdir} from "node:os";
 import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
+import {windowsTestRuntime} from "./windows-test-runtime.mjs";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
 import {resultHeadings,browserSearch} from "./chrome-search.mjs";
@@ -139,9 +140,6 @@ const timeout = Number(values.timeout ?? (idle + (publicTest ? 900 : values.devt
 if (!Number.isFinite(timeout) || timeout <= 0) throw Error("Invalid --timeout");
 const out = resolve(values.out ?? "build/windows-chrome");
 const page = "tests/windows-chrome.html";
-const chromeRuntime = serve ? "build/windows-chrome-web" : "build/windows-chrome-runtime";
-const runtime = resolve(values.runtime ??
-  (serve || existsSync(join(chromeRuntime,page)) ? chromeRuntime : "build/windows-tests"));
 const standard = join(process.env.ProgramFiles ?? "C:/Program Files", "Google/Chrome/Application/chrome.exe");
 const host = process.env.CHROME || process.env.EXECUTE_TEST_CHROME ||
   (process.platform === "win32" ? standard : "google-chrome");
@@ -243,10 +241,9 @@ if (streamTest) {
 } else if (values.html) include(resolve(values.html),"C:\\Test\\page.html");
 if (values.pdf) include(resolve(values.pdf),"C:\\Test\\document.pdf");
 if (lang==="ko" && !fonts["malgun.ttf"]) throw Error("Use --fonts-dir with malgun.ttf for --lang ko");
-if (serve && values.runtime === undefined && (values.rebuild || !existsSync(join(runtime,page)))) {
-  console.log("Building the Windows Chrome test runtime…");
-  execFileSync(process.execPath,[join(import.meta.dirname,"../lib/build.js"),"--with-tests",runtime],{stdio:"inherit"});
-}
+const chromeRuntime="build/windows-chrome-runtime";
+const runtime=values.runtime!==undefined ? resolve(values.runtime) : serve ? windowsTestRuntime(values.rebuild) :
+  resolve(existsSync(join(chromeRuntime,page)) ? chromeRuntime : "build/windows-tests");
 if (!existsSync(join(runtime,page))) throw Error("Build the test runtime with node lib/build.js --with-tests " + runtime);
 routes.set(page,join(runtime,page));
 for (const dir of ["assets","assets/d3d11","assets/directwrite","demo"]) {

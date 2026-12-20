@@ -1,6 +1,6 @@
 // Run installed applications inside Execute. The HTTP interface only serves
 // named runtime assets and numbered immutable inputs from the installation.
-import {execFileSync} from "node:child_process";
+import {windowsTestRuntime} from "./windows-test-runtime.mjs";
 import {randomUUID} from "node:crypto";
 import {createReadStream,existsSync,lstatSync,readdirSync,realpathSync} from "node:fs";
 import {createServer} from "node:http";
@@ -173,9 +173,7 @@ if (import.meta.main) {
   } else {
     if (values.runtime && values.rebuild) throw Error("Choose --runtime or --rebuild, not both.");
     const data=await appInputs(values);
-    const runtime=resolve(values.runtime??"build/windows-apps-runtime");
-    if (!values.runtime && (values.rebuild || !existsSync(join(runtime,page))))
-      execFileSync(process.execPath,[join(import.meta.dirname,"../lib/build.js"),"--with-tests",runtime],{stdio:"inherit"});
+    const runtime=values.runtime!==undefined ? resolve(values.runtime) : windowsTestRuntime(values.rebuild);
     if (!existsSync(join(runtime,page))) throw Error("Missing app test page. Build the runtime with --with-tests.");
     const {server,entry}=appServer(realpathSync(runtime),data);
     server.listen(0,"127.0.0.1",()=>{

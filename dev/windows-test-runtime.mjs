@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import {execFileSync} from "node:child_process";
+import {createHash} from "node:crypto";
+import {existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync} from "node:fs";
+import {basename, join, resolve} from "node:path";
+
+// Both local launchers use the same --with-tests build. Include edits and
+// untracked source files, but never the output trees or installed programs.
+function sourceKey(root) {
+  const git=(...args)=>execFileSync("git",args,{cwd:root,encoding:"utf8",windowsHide:true});
+  const hash=createHash("sha256");
+  hash.update(git("ls-files","--stage","-z","--","vendor/wine","vendor/unkernel","vendor/freetype"));
+  const inputs=git("ls-files","--cached","--others","--exclude-standard","-z","--",
+    "lib","package.json","pnpm-lock.yaml","pnpm-workspace.yaml");
+  for (const file of inputs.split("\0").filter(Boolean).sort()) {
+    const path=join(root,file);
+    if (!lstatSync(path,{throwIfNoEntry:false})?.isFile()) continue;
+    const bytes=readFileSync(path);
+    hash.update(file+"\0"+bytes.length+"\0").update(bytes);
+  }
+  return hash.digest("hex");
+}
+
+function complete(dir) {
+  return ["assets/process.wasm","assets/run.js","tests/windows-apps.html","tests/windows-chrome.html"]
+    .every(name=>existsSync(join(dir,name)));
+}
+
+export function windowsTestRuntime(rebuild=false,root=resolve(import.meta.dirname,"..")) {
+  const cache=join(root,"build/windows-dev");
+  const current=join(cache,"current");
+  const key=sourceKey(root);
+  if (!rebuild && existsSync(current)) {
+    const [version,name]=readFileSync(current,"utf8").split("\n");
+    if (version===key && /^runtime-[a-zA-Z0-9]+$/.test(name) && complete(join(cache,name)))
+      return join(cache,name);
+  }
+  // Servers may still be serving an earlier build. Only publish a fresh
+  // directory after the compiler and fixtures have both finished.
+  console.log("Building the Execute Windows test runtime…");
+  mkdirSync(cache,{recursive:true});
+  const runtime=mkdtempSync(join(cache,"runtime-"));
+  execFileSync(process.execPath,[join(root,"lib/build.js"),"--with-tests",runtime],
+    {stdio:"inherit",cwd:root,windowsHide:true});
+  if (!complete(runtime)) throw Error("Incomplete Windows test runtime in "+runtime);
+  if (sourceKey(root)===key) {
+    const pending=join(runtime,"current");
+    writeFileSync(pending,key+"\n"+basename(runtime));
+    renameSync(pending,current);
+  }
+  return runtime;
+}
