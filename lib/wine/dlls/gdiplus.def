@@ -134,6 +134,8 @@ GdipGetImageVerticalResolution @284
 GdipGetImageWidth @285
 GdipGetInterpolationMode @286
 GdipGetLineSpacing @295
+GdipGetLogFontA @298
+GdipGetLogFontW @299
 GdipGetMatrixElements @300
 GdipGetPageScale @308
 GdipGetPageUnit @309

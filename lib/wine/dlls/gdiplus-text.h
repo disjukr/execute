@@ -27,6 +27,16 @@ static void set_family_metrics(GpFontFamily *family,const NEWTEXTMETRICW *metric
 
 #include "wine-gdiplus-fonts.inc"
 
+/* Both guest ABIs provide x87 FPATAN without a CRT dependency. */
+static REAL gdiplus_atan2(REAL y, REAL x)
+{
+    REAL angle;
+    __asm__ volatile("flds %1; flds %2; fpatan; fstps %0"
+                     : "=m"(angle) : "m"(y), "m"(x) : "st", "st(1)");
+    return angle;
+}
+#include "wine-gdiplus-logfont.inc"
+
 static BOOL browser_family_metrics(GpFontFamily *family);
 
 GpStatus WINGDIPAPI GdipCreateFontFamilyFromName(GDIPCONST WCHAR *name,
@@ -90,6 +100,7 @@ GpStatus WINGDIPAPI GdipCreateFontFromLogfontW(HDC hdc,GDIPCONST LOGFONTW *lf,Gp
         (lf->lfStrikeOut ? FontStyleStrikeout : 0);
     REAL size=lf->lfHeight;
     status=GdipCreateFont(family,size ? (size<0 ? -size : size) : 12,style,UnitPixel,out);
+    if (status==Ok) (*out)->otm.otmTextMetrics.tmCharSet=lf->lfCharSet;
     GdipDeleteFontFamily(family);
     return status;
 }

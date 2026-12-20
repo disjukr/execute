@@ -89,6 +89,12 @@ static void check_plus(void)
     LOAD(GdipGetEmHeight,void *,int,UINT16 *);
     LOAD(GdipGetLineSpacing,void *,int,UINT16 *);
     LOAD(GdipCreateFont,void *,float,int,int,void **);
+    LOAD(GdipGetLogFontW,void *,void *,LOGFONTW *);
+    LOAD(GdipGetLogFontA,void *,void *,LOGFONTA *);
+    LOAD(GdipCreateMatrix2,float,float,float,float,float,float,void **);
+    LOAD(GdipSetWorldTransform,void *,void *);
+    LOAD(GdipResetWorldTransform,void *);
+    LOAD(GdipDeleteMatrix,void *);
     LOAD(GdipGetFontHeight,void *,void *,float *);
     LOAD(GdipGetFontHeightGivenDPI,void *,float,float *);
     LOAD(GdipDeleteFont,void *);
@@ -166,6 +172,18 @@ static void check_plus(void)
         GdipSetTextRenderingHint(graphics,4) || GdipGetTextRenderingHint(graphics,&hint) || hint!=4 ||
         GdipGetFontHeight(font,graphics,&height) ||
         !(height>spacing*0.016f-0.01f && height<spacing*0.016f+0.01f)) ExitProcess(200);
+    LOGFONTW lf;
+    LOGFONTA ansi;
+    void *matrix;
+    if (GdipGetLogFontW(font,NULL,&lf)!=2 || GdipGetLogFontW(font,graphics,NULL)!=2 ||
+        GdipGetLogFontW(font,graphics,&lf) || !same(lf.lfFaceName,L"테스트 Sans") ||
+        lf.lfHeight!=-16 || lf.lfWeight!=FW_REGULAR || lf.lfEscapement ||
+        GdipGetLogFontA(font,graphics,&ansi) || ansi.lfHeight!=-16 || !ansi.lfFaceName[0])
+        ExitProcess(211);
+    if (GdipCreateMatrix2(0,1,-2,0,10,20,&matrix) || GdipSetWorldTransform(graphics,matrix) ||
+        GdipDeleteMatrix(matrix) || GdipGetLogFontW(font,graphics,&lf) ||
+        lf.lfHeight!=-32 || lf.lfEscapement!=2700 || lf.lfOrientation!=2700 ||
+        GdipResetWorldTransform(graphics)) ExitProcess(212);
     int mode,x,y;
     void *solid,*pen;
     DWORD color;
