@@ -252,5 +252,6 @@ GdipTransformPath @587
 GdipTranslateMatrix @594
 GdipTranslateWorldTransform @600
 GdipWidenPath @604
+GdipWindingModeOutline @605
 GdiplusShutdown=GdiplusShutdown_wrapper @608
 GdiplusStartup @609

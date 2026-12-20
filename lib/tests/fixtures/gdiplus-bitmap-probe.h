@@ -1,5 +1,58 @@
 #include <gdiplus.h>
 
+static void check_gdiplus_outline(HMODULE graphics)
+{
+#define GDIP_PROC(name) __typeof__(&name) p##name = (void *)required(graphics,#name)
+    GDIP_PROC(GdipCreatePath);
+    GDIP_PROC(GdipAddPathRectangle);
+    GDIP_PROC(GdipGetPointCount);
+    GDIP_PROC(GdipGetPathFillMode);
+    GDIP_PROC(GdipGetPathPoints);
+    GDIP_PROC(GdipGetPathTypes);
+    GDIP_PROC(GdipWindingModeOutline);
+    GDIP_PROC(GdipDeletePath);
+    GDIP_PROC(GdipCreateMatrix2);
+    GDIP_PROC(GdipDeleteMatrix);
+#undef GDIP_PROC
+    GpPath *path;
+    GpMatrix *matrix;
+    GpFillMode fill;
+    INT count;
+    GpPointF points[8];
+    BYTE types[8];
+    /* Native GDI+ outlines the nonzero winding region and switches to
+     * alternate fill. The optional transform applies to the result. */
+    const GpPointF expected[8]={{12.25f,-.5f},{15.25f,-.5f},{15.25f,1},{20,1},
+                              {20,8},{14,8},{14,3.5f},{12.25f,3.5f}};
+    if (pGdipWindingModeOutline!=(void *)required(graphics,MAKEINTRESOURCEA(605)) ||
+        pGdipWindingModeOutline(NULL,NULL,.2f)!=InvalidParameter ||
+        pGdipCreatePath(FillModeWinding,&path)!=Ok ||
+        pGdipWindingModeOutline(path,NULL,.2f)!=Ok ||
+        pGdipGetPathFillMode(path,&fill)!=Ok || fill!=FillModeWinding ||
+        pGdipAddPathRectangle(path,1.25f,2.5f,3,4)!=Ok ||
+        pGdipAddPathRectangle(path,3,4,6,7)!=Ok ||
+        pGdipCreateMatrix2(1,0,0,1,11,-3,&matrix)!=Ok ||
+        pGdipWindingModeOutline(path,matrix,.2f)!=Ok ||
+        pGdipGetPathFillMode(path,&fill)!=Ok || fill!=FillModeAlternate ||
+        pGdipGetPointCount(path,&count)!=Ok || count!=8 ||
+        pGdipGetPathPoints(path,points,count)!=Ok ||
+        pGdipGetPathTypes(path,types,count)!=Ok) ExitProcess(906);
+    for (INT i=0;i<count;i++)
+        if (points[i].X!=expected[i].X || points[i].Y!=expected[i].Y ||
+            types[i]!=(i==0 ? PathPointTypeStart : PathPointTypeLine |
+                       (i==count-1 ? PathPointTypeCloseSubpath : 0))) ExitProcess(907);
+    if (pGdipDeleteMatrix(matrix)!=Ok || pGdipDeletePath(path)!=Ok ||
+        pGdipCreatePath(FillModeAlternate,&path)!=Ok ||
+        pGdipAddPathRectangle(path,0,0,10,10)!=Ok ||
+        pGdipAddPathRectangle(path,1,1,5,5)!=Ok ||
+        pGdipAddPathRectangle(path,10,10,3,3)!=Ok ||
+        pGdipWindingModeOutline(path,NULL,.2f)!=Ok ||
+        pGdipGetPointCount(path,&count)!=Ok || count!=8 ||
+        pGdipGetPathTypes(path,types,count)!=Ok || !(types[3]&PathPointTypeCloseSubpath) ||
+        types[4]!=PathPointTypeStart || !(types[7]&PathPointTypeCloseSubpath) ||
+        pGdipDeletePath(path)!=Ok) ExitProcess(908);
+}
+
 static void check_gdiplus_bitmap(void)
 {
     HMODULE graphics = LoadLibraryW(L"gdiplus.dll");
@@ -23,6 +76,7 @@ static void check_gdiplus_bitmap(void)
         notifications.NotificationHook(&notification_token) != Ok)
         ExitProcess(144);
     notifications.NotificationUnhook(notification_token);
+    check_gdiplus_outline(graphics);
     GpStringFormat *format;
     INT flags;
     if (typographic(&format) != Ok || !format || format_flags(format, &flags) != Ok ||

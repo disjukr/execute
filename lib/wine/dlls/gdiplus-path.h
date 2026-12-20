@@ -37,6 +37,139 @@ static REAL path_hypot(REAL x, REAL y)
 
 #include "wine-gdiplus-path.inc"
 
+/* The pinned Wine implementation of GdipWindingModeOutline is a stub.
+ * For rectilinear figures sweep the supporting lines in both directions.
+ * Keep a segment precisely where the nonzero winding test differs between
+ * its two sides. This removes interior edges of overlapping rectangles
+ * without rounding the coordinates to an integer GDI region. */
+struct outline_edge
+{
+    REAL position,low,high;
+    INT direction;
+};
+
+static GpStatus outline_segments(GpPath *segments, const struct outline_edge *lines, INT line_count,
+                                 const struct outline_edge *cross, INT cross_count, BOOL vertical)
+{
+    for (INT i = 0; i < line_count; ++i)
+    {
+        REAL y = lines[i].position, last = 0;
+        if (i && lines[i-1].position == y) continue;
+        INT above = 0, below = 0;
+        for (INT j = 0; j < cross_count; ++j)
+        {
+            const struct outline_edge *e = cross + j;
+            if (y < e->low || y > e->high) continue;
+            REAL x = e->position;
+            if (x != last && !above != !below)
+            {
+                /* Direct the boundary with the interior on the right. */
+                BOOL reverse = vertical ? !!below : !!above;
+                GpPointF a = vertical ? (GpPointF){y,last} : (GpPointF){last,y};
+                GpPointF b = vertical ? (GpPointF){y,x} : (GpPointF){x,y};
+                if (!lengthen_path(segments,2)) return OutOfMemory;
+                INT n = segments->pathdata.Count;
+                segments->pathdata.Points[n] = reverse ? b : a;
+                segments->pathdata.Points[n+1] = reverse ? a : b;
+                segments->pathdata.Types[n] = vertical + 2 * reverse;
+                segments->pathdata.Count += 2;
+            }
+            if (y > e->low) above += e->direction;
+            if (y < e->high) below += e->direction;
+            last = x;
+        }
+    }
+    return Ok;
+}
+
+static BOOL outline_same_point(GpPointF a, GpPointF b)
+{
+    return a.X == b.X && a.Y == b.Y;
+}
+
+static GpStatus outline_figures(GpPath *result, GpPathData *segments)
+{
+    if (!lengthen_path(result,segments->Count / 2)) return OutOfMemory;
+    for (INT i = 0; i < segments->Count; i += 2)
+    {
+        if (segments->Types[i] == 0xff) continue;
+        for (INT j = i;;)
+        {
+            INT n = result->pathdata.Count++;
+            result->pathdata.Points[n] = segments->Points[j];
+            result->pathdata.Types[n] = j == i ? PathPointTypeStart : PathPointTypeLine;
+            GpPointF end = segments->Points[j+1];
+            INT direction = segments->Types[j];
+            segments->Types[j] = 0xff;
+            if (outline_same_point(end,segments->Points[i]))
+            {
+                result->pathdata.Types[n] |= PathPointTypeCloseSubpath;
+                break;
+            }
+            /* At a touching corner turn right to keep figures separate. */
+            j = -1;
+            for (INT k = i + 2; k < segments->Count; k += 2)
+            {
+                if (segments->Types[k] == 0xff || !outline_same_point(end,segments->Points[k])) continue;
+                j = k;
+                if (segments->Types[k] == ((direction + 1) & 3)) break;
+            }
+            if (j < 0) return InvalidParameter;
+        }
+    }
+    return Ok;
+}
+
+GpStatus WINGDIPAPI GdipWindingModeOutline(GpPath *path, GpMatrix *matrix, REAL flatness)
+{
+    if (!path) return InvalidParameter;
+    const GpPathData *data = &path->pathdata;
+    if (!data->Count) return Ok;
+    if (data->Count < 3) return InvalidParameter;
+    if ((SIZE_T)data->Count > SIZE_MAX / (2 * sizeof(struct outline_edge))) return OutOfMemory;
+    struct outline_edge *edges = malloc(2 * sizeof(*edges) * data->Count);
+    if (!edges) return OutOfMemory;
+    struct outline_edge *axis[] = {edges, edges + data->Count};
+    INT count[2] = {0,0};
+    GpPath segments = {0}, result = {.fill = FillModeAlternate, .newfigure = TRUE};
+    GpStatus status = NotImplemented;
+    for (INT i = 0, start = 0; i < data->Count; ++i)
+    {
+        BYTE type = data->Types[i] & PathPointTypePathTypeMask;
+        if (type == PathPointTypeStart) start = i;
+        else if (type != PathPointTypeLine) goto done;
+        BOOL end = i + 1 == data->Count ||
+            (data->Types[i+1] & PathPointTypePathTypeMask) == PathPointTypeStart;
+        GpPointF a = data->Points[i], b = data->Points[end ? start : i + 1];
+        if (!__builtin_isfinite(a.X) || !__builtin_isfinite(a.Y)) { status = InvalidParameter; goto done; }
+        if (outline_same_point(a,b)) continue;
+        BOOL horizontal = a.Y == b.Y;
+        if (!horizontal && a.X != b.X) goto done;
+        REAL position = horizontal ? a.Y : a.X, from = horizontal ? a.X : a.Y, to = horizontal ? b.X : b.Y;
+        struct outline_edge *line = axis[horizontal];
+        INT j = count[horizontal]++;
+        while (j && line[j-1].position > position) { line[j] = line[j-1]; --j; }
+        line[j] = (struct outline_edge){position,min(from,to),max(from,to),from < to ? 1 : -1};
+    }
+    status = outline_segments(&segments,axis[1],count[1],axis[0],count[0],FALSE);
+    if (status == Ok) status = outline_segments(&segments,axis[0],count[0],axis[1],count[1],TRUE);
+    if (status == Ok) status = outline_figures(&result,&segments.pathdata);
+    if (status == Ok && matrix) status = GdipTransformPath(&result,matrix);
+    if (status == Ok)
+    {
+        GpPath old = *path;
+        *path = result;
+        result = old;
+    }
+done:
+    free(edges);
+    free(segments.pathdata.Points);
+    free(segments.pathdata.Types);
+    free(result.pathdata.Points);
+    free(result.pathdata.Types);
+    return status;
+}
+
 /* Record signed intersections once per sample row. The crossing at the
  * left boundary includes edges outside the clip. Both fill rules then
  * need just one prefix sum, including where outlines overlap. */
