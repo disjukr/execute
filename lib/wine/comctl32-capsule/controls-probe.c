@@ -231,9 +231,11 @@ static __declspec(noinline) void check_list(HWND parent)
 
 static __declspec(noinline) void check_tree(HWND parent)
 {
-    HWND tree=CreateWindowExW(0,WC_TREEVIEWW,NULL,WS_CHILD|WS_VISIBLE|TVS_HASBUTTONS|TVS_LINESATROOT,
+    const DWORD ex_style=WS_EX_STATICEDGE|WS_EX_NOPARENTNOTIFY;
+    HWND tree=CreateWindowExW(ex_style,WC_TREEVIEWW,NULL,
+                              WS_CHILD|WS_VISIBLE|WS_BORDER|TVS_HASBUTTONS|TVS_LINESATROOT,
                               0,0,200,160,parent,(HMENU)37,0,0);
-    CHECK(tree,100);
+    CHECK(tree && (GetWindowLongW(tree,GWL_EXSTYLE)&ex_style)==ex_style,100);
     TVINSERTSTRUCTW add={.hParent=TVI_ROOT,.hInsertAfter=TVI_LAST};
     add.item.mask=TVIF_TEXT|TVIF_PARAM;
     add.item.pszText=L"Folder";

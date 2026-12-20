@@ -629,7 +629,7 @@ EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t 
     if (!current || !display_desktop || !p || p->handle!=parent || !(style&WS_CHILD) ||
         (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT|WS_EX_CLIENTEDGE|WS_EX_TOOLWINDOW|
                                   WS_EX_LAYOUTRTL|WS_EX_NOINHERITLAYOUT|WS_EX_NOREDIRECTIONBITMAP|
-                                  WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOPMOST)) ||
+                                  WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOPMOST|WS_EX_STATICEDGE)) ||
         width>4096 || height>4096 || length>MAX_ATOM_LEN ||
         x<INT_MIN+4096 || y<INT_MIN+4096 || x>INT_MAX-4096 || y>INT_MAX-4096)
         return 0;
