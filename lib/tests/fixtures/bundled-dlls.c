@@ -1860,6 +1860,41 @@ static void check_event_descriptors(HMODULE kernel)
 
 #include "feature-configuration.h"
 
+static void check_extended_file_paths(void)
+{
+    static const WCHAR file[]=L"\\\\?\\C:\\Apps\\Gpu-A.dat";
+    DWORD attr=GetFileAttributesW(L"C:\\Apps\\Gpu-A.dat");
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    if (attr==INVALID_FILE_ATTRIBUTES || GetFileAttributesW(file)!=attr ||
+        !GetFileAttributesExW(file,GetFileExInfoStandard,&info) || info.dwFileAttributes!=attr)
+        ExitProcess(42610);
+    static const WCHAR *const names[]={
+        file, L"C:\\Apps\\..\\Apps\\Gpu-A.dat", L"C:\\Apps\\Gpu-A.dat. ",
+        L"\\\\?\\C:\\Apps\\"
+    };
+    for (unsigned i=0;i<_countof(names);++i) {
+        HANDLE h=CreateFileW(names[i],FILE_READ_ATTRIBUTES,7,NULL,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,NULL);
+        if (h==INVALID_HANDLE_VALUE || !CloseHandle(h) ||
+            GetFileAttributesW(names[i])==INVALID_FILE_ATTRIBUTES) ExitProcess(42611+i);
+    }
+    static const struct { const WCHAR *path; DWORD error; } bad[]={
+        {L"\\\\?\\C:\\Apps\\..\\Apps\\Gpu-A.dat",ERROR_INVALID_NAME},
+        {L"\\\\?\\C:\\Apps\\.\\Gpu-A.dat",ERROR_PATH_NOT_FOUND},
+        {L"\\\\?\\C:\\Apps\\\\Gpu-A.dat",ERROR_INVALID_NAME},
+        {L"\\\\?\\C:\\Apps/Gpu-A.dat",ERROR_INVALID_NAME},
+        {L"\\\\?\\C:\\Apps\\Gpu-A.dat.",ERROR_FILE_NOT_FOUND},
+        {L"\\\\?\\C:\\Apps\\Gpu-A.dat ",ERROR_FILE_NOT_FOUND},
+        {L"\\\\?\\C:\\Apps\\NUL",ERROR_FILE_NOT_FOUND},
+        {L"\\\\?\\C:\\Apps\\Gpu-A.dat\\",ERROR_DIRECTORY}
+    };
+    for (unsigned i=0;i<_countof(bad);++i) {
+        if (CreateFileW(bad[i].path,FILE_READ_ATTRIBUTES,7,NULL,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,NULL)
+            !=INVALID_HANDLE_VALUE || GetLastError()!=bad[i].error) ExitProcess(42620+i);
+        if (GetFileAttributesW(bad[i].path)!=INVALID_FILE_ATTRIBUTES ||
+            GetLastError()!=bad[i].error) ExitProcess(42630+i);
+    }
+}
+
 static void check_directory_metadata(HMODULE kernel)
 {
     HMODULE nt=GetModuleHandleW(L"ntdll.dll");
@@ -1928,6 +1963,7 @@ static void check_wine_imports(void)
         (FARPROC)wer_unregister!=required(base,"WerUnregisterMemoryBlock") ||
         wer_register(&list,sizeof(list))!=E_NOTIMPL || wer_unregister(&list)!=E_NOTIMPL) ExitProcess(577);
     check_thread_affinity(kernel32);
+    check_extended_file_paths();
     check_directory_metadata(kernel32);
     check_feature_configuration();
     check_event_descriptors(kernel32);

@@ -23,6 +23,7 @@ type Request =
   | {
       op: "fileOpen";
       directory?: boolean;
+      directoryOnly?: boolean;
       allowDirectory?: boolean;
       asynchronous?: boolean;
       inherit?: boolean;
@@ -458,7 +459,13 @@ export function guestFiles(fs: ExecuteFileSystem) {
           }
           // FILE_FLAG_BACKUP_SEMANTICS permits directory handles. Unlike
           // NT FILE_DIRECTORY_FILE, it still accepts ordinary files.
-          const directory=q.directory || (q.allowDirectory && (await fs.stat?.(path))?.kind==="directory");
+          if (q.directoryOnly) {
+            const info=await fs.stat?.(path);
+            if (!info) return {status:fs.stat ? FILE_NOT_FOUND : 50};
+            if (info.kind!=="directory") return {status:267}; // ERROR_DIRECTORY
+            if (!q.directory && !q.allowDirectory) return {status:3};
+          }
+          const directory=q.directory || q.directoryOnly || (q.allowDirectory && (await fs.stat?.(path))?.kind==="directory");
           if (directory) {
             if (q.mode!==OPEN_EXISTING || write) return {status:ACCESS_DENIED};
             const info=await fs.stat?.(path);

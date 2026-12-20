@@ -976,11 +976,19 @@ BOOL WINAPI GetDiskFreeSpaceExW(LPCWSTR name,PULARGE_INTEGER available,PULARGE_I
 static DWORD query_file_attributes(LPCWSTR name, WIN32_FILE_ATTRIBUTE_DATA *info)
 {
     if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return INVALID_FILE_ATTRIBUTES; }
-    WCHAR path[MAX_PATH];
-    DWORD length=GetFullPathNameW(name,MAX_PATH,path,NULL);
-    if (!length) return INVALID_FILE_ATTRIBUTES;
-    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return INVALID_FILE_ATTRIBUTES; }
-    /* Query the same guest filesystem as CreateFileW. */
+    /* GetFullPathNameW collapses dot components even in an extended path.
+     * File APIs must instead pass that spelling directly to the filesystem. */
+    WCHAR absolute[MAX_PATH];
+    LPCWSTR path=name;
+    if (!(name[0]=='\\' && name[1]=='\\' && name[2]=='?' && name[3]=='\\')) {
+        DWORD length=GetFullPathNameW(name,MAX_PATH,absolute,NULL);
+        if (!length) return INVALID_FILE_ATTRIBUTES;
+        if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return INVALID_FILE_ATTRIBUTES; }
+        path=absolute;
+    } else if (full_path_length(name)>=full_path_limit) {
+        SetLastError(ERROR_FILENAME_EXCED_RANGE);
+        return INVALID_FILE_ATTRIBUTES;
+    }
     struct { const WCHAR *path; WIN32_FILE_ATTRIBUTE_DATA *out; } query={path,info};
     HRESULT attributes=(HRESULT)GuiRequest(NULL,GUI_SHELL_STAT,info ? 5 : 4,
                                             info ? (unsigned *)&query : (unsigned *)path);
