@@ -2190,21 +2190,24 @@ BOOL WINAPI NtGdiFrameRgn(HDC hdc, HRGN region, HBRUSH brush, INT width, INT hei
     return ok;
 }
 
+#include "gdi-bitmap-layout.h"
+
 static HBITMAP allocate_bitmap_storage(int width,int height,UINT bpp,BOOL dib_section,
                                UINT colors_used,UINT colors_important,const RGBQUAD *palette,
                                UINT palette_entries,void **bits,HANDLE section,DWORD offset)
 {
-    if (width<=0 || width>16384 || !height || height < -16384 || height>16384 ||
+    UINT stride;
+    if (!bitmap_layout(width,height,bpp,&stride) ||
         (bpp!=1 && bpp!=8 && bpp!=32) || (bpp<=8 && (!palette || colors_used>(1u<<bpp) || palette_entries>(1u<<bpp))))
         return NULL;
-    UINT stride=((width*bpp+31)/32)*4;
     SIZE_T bytes=(SIZE_T)stride*(height<0 ? -height : height);
+    DWORD delta=offset&0xffff;
+    if (bytes>~(SIZE_T)0-(section ? delta : sizeof(struct dib_bitmap))) return NULL;
     struct dib_bitmap *b=calloc(1,sizeof(*b)+(section ? 0 : bytes));
     if (!b) return NULL;
     /* Like Wine's NtGdiCreateDIBSection, align the view to the Windows
      * allocation granularity and keep the pixel pointer DWORD-aligned.
      * The view outlives the caller's handle, including deferred deletes. */
-    DWORD delta=offset&0xffff;
     BYTE *view=NULL;
     if (section) {
         view=MapViewOfFile(section,FILE_MAP_WRITE,0,offset-delta,bytes+delta);
@@ -2257,13 +2260,13 @@ static HBITMAP get_default_bitmap(void)
  * Keep the compact DIB's DWORD pitch and bottom-up storage private. */
 static UINT ddb_stride(UINT width,UINT bpp)
 {
-    return ((width*bpp+15)/16)*2;
+    return (((UINT64)width*bpp+15)/16)*2;
 }
 
 HBITMAP WINAPI CreateBitmap(INT width,INT height,UINT planes,UINT bpp,const void *pixels)
 {
     if (!width || !height) return get_default_bitmap();
-    if (width < -16384 || width>16384 || height < -16384 || height>16384 ||
+    if (width==INT_MIN || height==INT_MIN ||
         planes!=1 || !bpp || bpp>32) {
         RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
         return NULL;
@@ -2456,7 +2459,9 @@ INT WINAPI GetDIBits(HDC hdc,HBITMAP handle,UINT first,UINT lines,void *bits,BIT
             (header->biCompression!=BI_RGB && !(fields && depth==32)) ||
             (lines && header->biPlanes!=1) || (depth!=24 && depth!=32 && !((depth==1 || depth==8) && bmp->bpp==depth)))
             goto done;
-        unsigned pixel_bytes=depth/8, row_bytes=(width*depth+7)/8, stride=(row_bytes+3)&~3u;
+        unsigned stride;
+        if (!bitmap_layout(width,height,depth,&stride)) goto done;
+        unsigned pixel_bytes=depth/8, row_bytes=((UINT64)width*depth+7)/8;
         if (transfer) {
             UINT count=min(lines,height-first);
             UINT_PTR output=(UINT_PTR)bits, backing=(UINT_PTR)bitmap_bits(bmp);
@@ -2772,7 +2777,7 @@ static RECT copy_visible_rect(const RECT *limit,int x,int y,int width,int height
 }
 static BYTE *copy_scanline(const dib_info *dib,int y)
 {
-    return (BYTE *)dib->bits.ptr+(INT_PTR)y*dib->stride;
+    return (BYTE *)dib->bits.ptr+(INT64)y*dib->stride;
 }
 
 #include "gdi-compact-alpha.h"

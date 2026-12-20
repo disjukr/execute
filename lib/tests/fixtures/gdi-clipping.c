@@ -644,6 +644,51 @@ static void verify_rectangles(void)
             DeleteObject(pen) && DeleteObject(brush) && SelectObject(dc,stock)==bitmap &&
             DeleteObject(bitmap) && DeleteDC(dc),145);
 }
+static void verify_long_bitmaps(void)
+{
+    enum { width=65539 };
+    HDC display=DisplayDC((HWND)3,width,2,(HMENU)7);
+    HBITMAP ddb=CreateCompatibleBitmap(display,width,3);
+    BITMAP bm;
+    require(display && ddb && GetObjectW(ddb,sizeof(bm),&bm)==sizeof(bm) &&
+            bm.bmWidth==width && bm.bmHeight==3 && bm.bmWidthBytes==width*4 &&
+            DeleteObject(ddb),270);
+    ddb=CreateBitmap(1,width,1,32,NULL);
+    require(ddb && GetObjectW(ddb,sizeof(bm),&bm)==sizeof(bm) &&
+            bm.bmWidth==1 && bm.bmHeight==width && DeleteObject(ddb),271);
+
+    /* Exercise the paletted display fast path across multiple source blocks. */
+    void *bits=NULL;
+    HBITMAP dib=create_copy_bitmap(display,width,-2,8,0,&bits);
+    HDC src=CreateCompatibleDC(display);
+    HGDIOBJ saved=SelectObject(src,dib);
+    require(dib && bits && src && saved,272);
+    BYTE *row=bits;
+    row[0]=12;
+    row[16384]=29;
+    row[width-1]=77;
+    row[((width+3)&~3)+width-1]=139;
+    require(BitBlt(display,0,0,width,2,src,0,0,SRCCOPY) &&
+            GetPixel(display,0,0)==RGB(12,0x40,0x90) &&
+            GetPixel(display,16384,0)==RGB(29,0x40,0x90) &&
+            GetPixel(display,width-1,0)==RGB(77,0x40,0x90) &&
+            GetPixel(display,width-1,1)==RGB(139,0x40,0x90),273);
+    require(SelectObject(src,saved)==dib && DeleteObject(dib) && DeleteDC(src),274);
+
+    BITMAPINFO info={.bmiHeader={sizeof(BITMAPINFOHEADER),width,-1,1,32,BI_RGB}};
+    dib=CreateDIBSection(display,&info,DIB_RGB_COLORS,&bits,NULL,0);
+    require(dib && bits,275);
+    ((DWORD *)bits)[width-1]=0x123456;
+    require(StretchDIBits(display,0,0,width,1,0,0,width,1,bits,&info,DIB_RGB_COLORS,SRCCOPY)==1 &&
+            GetPixel(display,width-1,0)==RGB(0x12,0x34,0x56) && DeleteObject(dib),276);
+    /* A wrapped scanline or image extent must fail before allocation. */
+    info.bmiHeader.biWidth=INT_MAX/4+1;
+    require(!CreateDIBSection(display,&info,DIB_RGB_COLORS,&bits,NULL,0) && !bits,277);
+    info.bmiHeader.biWidth=65536;
+    info.bmiHeader.biHeight=-16384;
+    require(!CreateDIBSection(display,&info,DIB_RGB_COLORS,&bits,NULL,0) && !bits &&
+            DisplayFreeDC(display)==(HMENU)7,278);
+}
 static void verify_compatible_bitmaps(void)
 {
     HDC window=DisplayDC((HWND)2,8,8,NULL), dc=CreateCompatibleDC(window);
@@ -654,7 +699,7 @@ static void verify_compatible_bitmaps(void)
     section.dsBmih.biSize=0xdecaf;
     require(window && dc && ddb && stock && !CreateCompatibleDC((HDC)ddb) &&
             CreateCompatibleBitmap(dc,0,2)==stock &&
-            !CreateCompatibleBitmap((HDC)ddb,3,2) && !CreateCompatibleBitmap(window,16385,3) &&
+            !CreateCompatibleBitmap((HDC)ddb,3,2) && !CreateCompatibleBitmap(window,INT_MAX,3) &&
             !CreateCompatibleBitmap(window,(-2147483647-1),3) &&
             GetObjectW(stock,sizeof(bm),&bm)==sizeof(bm) &&
             bm.bmWidth==1 && bm.bmHeight==1 && bm.bmBitsPixel==1 && !bm.bmBits,146);
@@ -1251,6 +1296,7 @@ void start(void)
     verify_paths();
     verify_rectangles();
     verify_compatible_bitmaps();
+    verify_long_bitmaps();
     verify_mapping();
     verify_mapped_blits();
     verify_scan_deletion(8);

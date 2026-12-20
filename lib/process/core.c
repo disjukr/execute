@@ -4617,23 +4617,31 @@ dispatch_service:;
     case DISPLAY_INDEXED: {
         struct { uintptr_t dst,src,palette; int w,h,dst_stride,src_stride,sw,sh; } copy;
         guest_read(&copy,regs.gpr[1],sizeof(copy));
-        if(copy.w<=0 || copy.h<=0 || copy.w>16384 || copy.h>16384 || copy.sw<=0 || copy.sh<=0 || copy.sw>16384 || copy.sh>16384) break;
+        if (copy.w<=0 || copy.h<=0 || copy.sw<=0 || copy.sh<=0) break;
         uint32_t palette[256],pixels[256];
         uint8_t indexes[16384];
         guest_read(palette,copy.palette,sizeof(palette));
         int previous=-1;
+        unsigned first=0,count=0;
         for(int row=0;row<copy.h;row++) {
-            int sy=row*copy.sh/copy.h;
-            if(sy!=previous)guest_read(indexes,copy.src+(int64_t)sy*copy.src_stride,copy.sw);
+            int sy=(int64_t)row*copy.sh/copy.h;
+            if(sy!=previous) count=0;
             previous=sy;
-            for(int x=0;x<copy.w;x+=256) {
+            for(unsigned x=0;x<(unsigned)copy.w;x+=256) {
                 unsigned n=copy.w-x<256 ? copy.w-x : 256;
-                if(copy.sw==copy.w) {
-                    for(unsigned i=0;i<n;i++)pixels[i]=palette[indexes[x+i]];
-                } else {
-                    for(unsigned i=0;i<n;i++)pixels[i]=palette[indexes[(x+i)*copy.sw/copy.w]];
+                for (unsigned i=0;i<n;i++) {
+                    unsigned sx=copy.sw==copy.w ? x+i : (uint64_t)(x+i)*copy.sw/copy.w;
+                    /* The scratch row is a cache, not a limit on the bitmap.
+                     * Start at the next sampled column on wide downscales. */
+                    if (sx-first>=count) {
+                        first=sx;
+                        count=copy.sw-first;
+                        if (count>sizeof(indexes)) count=sizeof(indexes);
+                        guest_read(indexes,copy.src+(int64_t)sy*copy.src_stride+first,count);
+                    }
+                    pixels[i]=palette[indexes[sx-first]];
                 }
-                guest_write(copy.dst+4*x,pixels,4*n);
+                guest_write(copy.dst+4ull*x,pixels,4*n);
             }
             copy.dst+=copy.dst_stride;
         }

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Called from GDI32 on both architectures. Copy the stream before invoking
  * guest code so callbacks can reenter GDI without holding a handle lock. */
+#include "gdi-bitmap-layout.h"
 #include "wine-metafile-enum.inc"
 #undef WIDTH
 #undef HEIGHT
@@ -14,15 +15,14 @@ static BOOL emf_bitmap(const ENHMETARECORD *record,UINT base,UINT bmi,UINT bmi_s
         bmi_size<sizeof(BITMAPINFOHEADER) || bmi_size>record->nSize-bmi || bits_size>record->nSize-bits)
         return FALSE;
     const BITMAPINFOHEADER *h=(const BITMAPINFOHEADER *)((const BYTE *)record+bmi);
-    if (h->biSize<sizeof(*h) || h->biSize>bmi_size || h->biWidth<1 || h->biWidth>16384 ||
-        !h->biHeight || h->biHeight < -16384 || h->biHeight>16384 || h->biPlanes!=1 ||
-        !h->biBitCount || h->biBitCount>32) return FALSE;
+    UINT stride;
+    if (h->biSize<sizeof(*h) || h->biSize>bmi_size || h->biPlanes!=1 ||
+        !bitmap_layout(h->biWidth,h->biHeight,h->biBitCount,&stride)) return FALSE;
     UINT extra=0;
     if (h->biBitCount<=8) extra=(h->biClrUsed ? h->biClrUsed : (1u<<h->biBitCount));
     if (h->biCompression==BI_BITFIELDS && h->biSize==sizeof(*h)) extra=3;
     UINT height=h->biHeight<0 ? -h->biHeight : h->biHeight;
     if (scans==MAXDWORD) scans=height;
-    UINT stride=((h->biWidth*h->biBitCount+31)/32)*4;
     return extra<=(bmi_size-h->biSize)/4 && scans<=height && scans<=bits_size/stride;
 }
 

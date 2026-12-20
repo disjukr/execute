@@ -13,8 +13,9 @@ static BOOL read_upload_dib(const BITMAPINFO *info,UINT usage,struct upload_dib 
 {
     if (!info || usage!=DIB_RGB_COLORS) return FALSE;
     const BITMAPINFOHEADER *h=&info->bmiHeader;
-    if (h->biSize<sizeof(*h) || h->biPlanes!=1 || h->biWidth<=0 || h->biWidth>16384 ||
-        !h->biHeight || h->biHeight < -16384 || h->biHeight>16384) return FALSE;
+    UINT stride;
+    if (h->biSize<sizeof(*h) || h->biPlanes!=1 ||
+        !bitmap_layout(h->biWidth,h->biHeight,h->biBitCount,&stride)) return FALSE;
     unsigned depth=h->biBitCount;
     if (depth!=1 && depth!=4 && depth!=8 && depth!=16 && depth!=24 && depth!=32) return FALSE;
     BOOL bitfields=h->biCompression==BI_BITFIELDS;
@@ -22,7 +23,7 @@ static BOOL read_upload_dib(const BITMAPINFO *info,UINT usage,struct upload_dib 
     if (bitfields && h->biSize!=sizeof(*h) && h->biSize<sizeof(*h)+3*sizeof(DWORD)) return FALSE;
     *dib=(struct upload_dib){
         .width=h->biWidth,.height=h->biHeight<0 ? -h->biHeight : h->biHeight,
-        .depth=depth,.stride=((h->biWidth*depth+31)/32)*4,
+        .depth=depth,.stride=stride,
         .top_down=h->biHeight<0,.bitfields=bitfields,
         .table=(const RGBQUAD *)((const BYTE *)info+h->biSize),
         .masks={0x7c00,0x03e0,0x001f},
@@ -77,7 +78,9 @@ static BOOL draw_uploaded_dib(DC *dc,const struct upload_dib *dib,const void *bi
         (brush.hatch && brush.hatch_transparent))) goto done;
 
     BOOL indexed=dib->depth<=8;
+    if (!indexed && dib->width>INT_MAX/4) goto done;
     unsigned stride=dib->width*(indexed ? 1 : 4);
+    if (rows>~(SIZE_T)0/stride) goto done;
     if (!(storage=malloc((SIZE_T)stride*rows))) goto done;
     RGBQUAD colors[256];
     if (indexed) __stosb((BYTE *)colors,0,sizeof(colors));
@@ -265,8 +268,9 @@ INT WINAPI SetDIBitsToDevice(HDC hdc,INT x,INT y,DWORD width,DWORD height,INT sx
 BOOL WINAPI ExecuteDrawArgb(HDC hdc,INT x,INT y,INT width,INT height,
                              const BYTE *pixels,INT stride,INT sw,INT sh,BOOL alpha_bitmap)
 {
-    if (!pixels || sw<=0 || sh<=0 || sw>16384 || sh>16384 ||
-        (stride<0 ? -(INT64)stride : stride)<sw*4 || width<=0 || height<=0) return FALSE;
+    UINT64 pitch=stride<0 ? -(INT64)stride : stride;
+    if (!pixels || sw<=0 || sh<=0 || sw>INT_MAX/4 || pitch<sw*4 ||
+        pitch*(sh-1)+(UINT64)sw*4>~(SIZE_T)0 || width<=0 || height<=0) return FALSE;
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return FALSE;
     BOOL ok=FALSE;
@@ -286,7 +290,7 @@ BOOL WINAPI ExecuteDrawArgb(HDC hdc,INT x,INT y,INT width,INT height,
         for (int j=piece.top;j<piece.bottom;++j) {
             INT row=blit_sample(j,dst.y,dst.h,dst.reverse_y,0,sh,FALSE,TRUE,FALSE);
             if ((unsigned)row>=sh) continue;
-            const BYTE *in=pixels+(INT_PTR)row*stride;
+            const BYTE *in=pixels+(INT64)row*stride;
             BYTE *out=copy_scanline(&target.dib,j);
             for (int i=piece.left;i<piece.right;++i) {
                 INT col=blit_sample(i,dst.x,dst.w,dst.reverse_x,0,sw,FALSE,TRUE,TRUE);

@@ -26,7 +26,7 @@ static LONG create_warp_memory_dc(struct warp_create_memory_dc *desc)
     if (!input.memory || !input.device_dc || !input.width || !input.height) return invalid;
     if (input.format!=D3DDDIFMT_A8R8G8B8 && input.format!=D3DDDIFMT_X8R8G8B8)
         return unsupported;
-    if (input.width>16384 || input.height>16384 || input.pitch>INT_MAX ||
+    if (input.width>INT_MAX/4 || input.height>INT_MAX || input.pitch>INT_MAX ||
         input.pitch<input.width*4 || input.height>UINT_MAX/input.pitch ||
         (((ULONG_PTR)input.memory | input.pitch)&3) ||
         !kmt_accessible(input.memory,(SIZE_T)input.height*input.pitch,TRUE)) return invalid;
