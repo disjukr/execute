@@ -15,6 +15,7 @@ import {resultHeadings,browserSearch} from "./chrome-search.mjs";
 import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamRanges,streamTiming} from "./chrome-stream.mjs";
 
 const {values} = parseArgs({options:{
+  serve:{type:"boolean"}, rebuild:{type:"boolean"},
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
   devtools:{type:"boolean"}, idle:{type:"string"}, audio:{type:"boolean"}, download:{type:"boolean"},
   bookmark:{type:"boolean"}, print:{type:"boolean"}, "save-page":{type:"boolean"}, upload:{type:"boolean"},
@@ -28,6 +29,7 @@ const {values} = parseArgs({options:{
 if (values.help) {
   console.log("node dev/windows-chrome.mjs [--chrome PATH] [--runtime DIR] [--fonts-dir DIR]\n" +
     "  --interactive                                           Open a disposable desktop\n" +
+    "  --serve [--rebuild]                                     Print a local URL for an interactive guest in your browser\n" +
     "  --html FILE | --pdf FILE | --url URL | --site HTTPS_URL Choose a different start page\n" +
     "  --expect-title TEXT [--scroll]                          Test the selected page instead of opening it interactively\n" +
     "  --lang en-US|ko                                         Guest browser language (default en-US)\n" +
@@ -58,7 +60,10 @@ if (values.help) {
     "  --shadertoy                                             Use Windows ANGLE in the guest for www.shadertoy.com");
   process.exit(0);
 }
-const interactive = !!values.interactive;
+const serve = !!values.serve;
+const interactive = !!values.interactive || serve;
+if (values.rebuild && (!serve || values.runtime !== undefined))
+  throw Error("--rebuild requires --serve without a custom --runtime");
 if (values.upload) values.download=true;
 const lang = values.lang ?? "en-US";
 if (!["en-US","ko"].includes(lang)) throw Error("Use --lang en-US or --lang ko");
@@ -126,15 +131,14 @@ const timeout = Number(values.timeout ?? (idle + (publicTest ? 900 : values.devt
   (values.print ? 240 : 0) + (values["save-page"] ? 150 : 0) + (values.upload ? 60 : 0) + (values.windows ? 90 : 0)));
 if (!Number.isFinite(timeout) || timeout <= 0) throw Error("Invalid --timeout");
 const out = resolve(values.out ?? "build/windows-chrome");
+const page = "tests/windows-chrome.html";
+const chromeRuntime = "build/windows-chrome-runtime";
 const runtime = resolve(values.runtime ??
-  (existsSync("build/windows-chrome-runtime/tests/windows-chrome.html") ?
-    "build/windows-chrome-runtime" : "build/windows-tests"));
+  (serve || existsSync(join(chromeRuntime,page)) ? chromeRuntime : "build/windows-tests"));
 const standard = join(process.env.ProgramFiles ?? "C:/Program Files", "Google/Chrome/Application/chrome.exe");
 const host = process.env.CHROME || process.env.EXECUTE_TEST_CHROME ||
   (process.platform === "win32" ? standard : "google-chrome");
 const exe = resolve(values.chrome ?? standard);
-const page = "tests/windows-chrome.html";
-if (!existsSync(join(runtime,page))) throw Error("Build the test runtime with node lib/build.js --with-tests " + runtime);
 const input = readFileSync(exe);
 const pe = input.length >= 64 ? input.readUInt32LE(60) : 0;
 if (input.toString("ascii",0,2) !== "MZ" || pe + 26 > input.length ||
@@ -160,6 +164,8 @@ if (!/^(?:https?:\/\/|file:\/\/\/|chrome:\/\/|about:blank)/i.test(url)) throw Er
 // Windows Chrome can discard chrome:// command-line URLs and start on a
 // new tab. Enter an explicitly selected internal page via its omnibox.
 const internal = /^chrome:\/\//i.test(url);
+if (serve && internal)
+  throw Error("Enter chrome:// URLs in the guest address bar after opening the local link");
 
 const routes = new Map();
 const files = [];
@@ -182,10 +188,11 @@ for (const name of ["chrome_elf.dll","chrome.dll","chrome_wer.dll","icudtl.dat",
 const fonts = {"tahoma.ttf":"Tahoma", "tahomabd.ttf":"Tahoma Bold", "courier.ttf":"Courier", "symbol.ttf":"Symbol"};
 for (const file of Object.keys(fonts))
   include(resolve(import.meta.dirname,"../vendor/wine/fonts",file),"C:\\Windows\\Fonts\\" + file);
-if (values["fonts-dir"]) {
+const fontsDir = values["fonts-dir"] ?? (serve && process.env.WINDIR && join(process.env.WINDIR,"Fonts"));
+if (fontsDir) {
   for (const [file, family] of Object.entries({"segoeui.ttf":"Segoe UI", "segoeuib.ttf":"Segoe UI Bold",
     "malgun.ttf":"Malgun Gothic","malgunbd.ttf":"Malgun Gothic Bold"})) {
-    const source = resolve(values["fonts-dir"],file);
+    const source = resolve(fontsDir,file);
     if (!existsSync(source)) continue;
     fonts[file] = family;
     include(source, "C:\\Windows\\Fonts\\" + file);
@@ -227,6 +234,12 @@ if (streamTest) {
   }
 } else if (values.html) include(resolve(values.html),"C:\\Test\\page.html");
 if (values.pdf) include(resolve(values.pdf),"C:\\Test\\document.pdf");
+if (lang==="ko" && !fonts["malgun.ttf"]) throw Error("Use --fonts-dir with malgun.ttf for --lang ko");
+if (serve && values.runtime === undefined && (values.rebuild || !existsSync(join(runtime,page)))) {
+  console.log("Building the Windows Chrome test runtime…");
+  execFileSync(process.execPath,[join(import.meta.dirname,"../lib/build.js"),"--with-tests",runtime],{stdio:"inherit"});
+}
+if (!existsSync(join(runtime,page))) throw Error("Build the test runtime with node lib/build.js --with-tests " + runtime);
 routes.set(page,join(runtime,page));
 for (const dir of ["assets","assets/d3d11","assets/directwrite","demo"]) {
   for (const entry of readdirSync(join(runtime,dir),{withFileTypes:true})) {
@@ -239,7 +252,6 @@ const [site] = sites;
 const youtubeMedia = !!values["youtube-media"];
 if (youtubeMedia && !site) throw Error("--youtube-media requires --site https://www.youtube.com/...");
 const transport = site && siteTransport(sites,undefined,{youtubeMedia});
-if (lang==="ko" && !fonts["malgun.ttf"]) throw Error("Use --fonts-dir with malgun.ttf for --lang ko");
 const manifest = Buffer.from(JSON.stringify({version,files,fonts,url:internal ? home : url,lang,interactive,
   streamTracks:streamHttp ? trackSizes.length : undefined,
   sites:sites.map(s => s.hostname),webgl:!!(values.webgl || values.shader),offlineApp,youtubeMedia,shadertoy}));
@@ -1272,14 +1284,16 @@ async function drive(cdp,entry) {
 }
 
 const root = resolve(tmpdir());
-const profile = mkdtempSync(join(root,"execute-chrome-"));
-let child, cdp, stopped;
-try {
-  await new Promise((resolve,reject) => {
-    server.once("error",reject);
-    server.listen(0,"127.0.0.1",resolve);
-  });
-  const entry = "http://127.0.0.1:" + server.address().port + prefix + page;
+let profile, child, cdp, stopped;
+async function start(entry) {
+  if (serve) {
+    console.log("Windows Chrome " + version + " in Execute");
+    console.log("Open this link on this machine. Press Ctrl+C to stop the server.");
+    console.log(entry);
+    console.log("Guest HTTPS hosts: " + (sites.map(site=>site.hostname).join(", ") || "none (offline)"));
+    return new Promise(resolve => process.once("SIGINT", resolve));
+  }
+  profile = mkdtempSync(join(root,"execute-chrome-"));
   console.log("Starting Windows Chrome " + version + " in Execute");
   const args = ["--user-data-dir="+profile,"--no-first-run","--no-default-browser-check",
     "--disable-default-apps","--disable-background-networking","--disable-component-update",
@@ -1302,6 +1316,13 @@ try {
     await drive(cdp,entry);
   }
   if (interactive) await stopped;
+}
+try {
+  await new Promise((resolve,reject) => {
+    server.once("error",reject);
+    server.listen(0,"127.0.0.1",resolve);
+  });
+  await start("http://127.0.0.1:" + server.address().port + prefix + page);
 } finally {
   if (child?.pid && child.exitCode === null && !child.signalCode) {
     if (cdp) await cdp("Browser.close").catch(() => {});
@@ -1313,6 +1334,6 @@ try {
   transport?.close();
   server.closeAllConnections();
   server.close();
-  if (dirname(profile) === root && basename(profile).startsWith("execute-chrome-"))
+  if (profile && dirname(profile) === root && basename(profile).startsWith("execute-chrome-"))
     rmSync(profile,{recursive:true,force:true,maxRetries:5,retryDelay:150});
 }

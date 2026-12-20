@@ -237,8 +237,38 @@ matches it to the adjacent versioned directory. Keep the installation
 intact, including `Locales`, the V8 snapshot, resource packs and DLLs.
 Chrome binaries and Windows fonts stay local.
 
-From the repository root, after installing the build tools and dependencies,
-build the test runtime once and start the interactive desktop.
+### Open a local link
+
+On Windows, install the build tools and dependencies described at the top
+of this page. From the repository root, run one of these commands and open
+the printed `http://127.0.0.1:…` link in desktop Chrome on the same machine.
+
+```powershell
+pnpm dev:chrome
+pnpm dev:chrome --duckduckgo
+pnpm dev:chrome --youtube-search
+pnpm dev:chrome --shadertoy --allow-host challenges.cloudflare.com
+```
+
+The first command opens the offline test page. Type a name, click **Say
+hello**, then **Next page**. The other commands start on DuckDuckGo,
+YouTube or Shadertoy with the [HTTPS rules](#optional-https) for that site.
+Use the address bar inside the guest to navigate. The outer browser handles
+its own shortcuts. Each tab gets a new virtual profile, even while your
+usual Windows Chrome is running. Reloading the outer tab clears the guest
+profile and downloads. Use test data and keep the local link private.
+
+The command serves the browser test on loopback without launching another
+native browser. It uses Korean and fonts from `%WINDIR%\Fonts` by default.
+Pass `--lang en-US` for English. The first run builds the test runtime in
+`build/windows-chrome-runtime` if missing. After changing the runtime, use
+`pnpm dev:chrome --rebuild`. Stop the server with Ctrl+C. Each start prints
+a new link.
+
+### Open a separate app window
+
+To use a disposable native browser window, build the test runtime once
+and start the interactive desktop.
 
 ```powershell
 node lib/build.js --with-tests build/windows-chrome-runtime

@@ -2,8 +2,10 @@
 
 Execute runs x86 and x86-64 Windows executables in the browser with Wine 11.23, kwemu, and WebAssembly. The runtime is available as [@disjukr/execute](lib/README.md).
 
-The [Windows Chrome walkthrough](dev/README.md#windows-chrome) runs a local
-x64 installation inside Execute and tests navigation, text input and relaunch.
+On Windows, run `pnpm dev:chrome` and open the printed local link to try your
+installed x64 Chrome inside Execute with a fresh in-memory profile. See the
+[Windows Chrome walkthrough](dev/README.md#windows-chrome) for setup, site
+options and tests for navigation, text input and relaunch.
 
 https://github.com/user-attachments/assets/9b88da64-a7f0-4c3b-80fa-9eb5494e5006
 

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import assert from "node:assert/strict";
+import {spawn} from "node:child_process";
+import {once} from "node:events";
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {createInterface} from "node:readline";
+import {test} from "node:test";
+
+test("serve a private interactive Chrome link without launching a host browser", {timeout:15000}, async t => {
+  const dir=mkdtempSync(join(tmpdir(),"execute-serve-"));
+  const version="1.2.3.4";
+  const exe=join(dir,"chrome.exe");
+  // Only the PE signature, AMD64 machine and fixed file version are read.
+  const pe=Buffer.alloc(128);
+  pe.write("MZ");
+  pe.writeUInt32LE(64,60);
+  pe.write("PE",64);
+  pe.writeUInt16LE(0x8664,68);
+  pe.write("bd04effe000001000200010004000300",96,"hex");
+  writeFileSync(exe,pe);
+  for (const folder of ["Fonts","assets/d3d11","assets/directwrite","demo","tests",version+"/Locales"])
+    mkdirSync(join(dir,folder),{recursive:true});
+  for (const file of ["chrome_elf.dll","chrome.dll","chrome_wer.dll","icudtl.dat","v8_context_snapshot.bin",
+    "resources.pak","chrome_100_percent.pak","chrome_200_percent.pak","Locales/en-US.pak",
+    "Locales/ko.pak",version+".manifest"]) writeFileSync(join(dir,version,file),"");
+  writeFileSync(join(dir,"Fonts/malgun.ttf"),"font");
+  writeFileSync(join(dir,"tests/windows-chrome.html"),"desktop");
+  writeFileSync(join(dir,"private.txt"),"unrelated");
+  const child=spawn(process.execPath,[join(import.meta.dirname,"windows-chrome.mjs"),
+    "--serve","--chrome",exe,"--runtime",dir,"--lang","ko"],{
+    windowsHide:true, env:{...process.env,WINDIR:dir,CHROME:join(dir,"no-browser")},
+    stdio:["ignore","pipe","inherit"],
+  });
+  const closed=once(child,"close");
+  t.after(async () => {
+    child.kill();
+    await closed;
+    rmSync(dir,{recursive:true,force:true});
+  });
+  let entry;
+  for await (const line of createInterface({input:child.stdout})) {
+    if (line.startsWith("http://")) { entry=new URL(line); break; }
+  }
+  assert.equal(entry?.hostname,"127.0.0.1");
+  const page=await fetch(entry);
+  assert.equal(await page.text(),"desktop");
+  assert.equal(page.headers.get("cross-origin-opener-policy"),"same-origin");
+  assert.equal(page.headers.get("cross-origin-embedder-policy"),"require-corp");
+  const manifest=await (await fetch(new URL("chrome-inputs",entry))).json();
+  assert.equal(manifest.interactive,true);
+  assert.equal(manifest.version,version);
+  assert.equal(manifest.lang,"ko");
+  assert.equal(manifest.fonts["malgun.ttf"],"Malgun Gothic");
+  assert.deepEqual(manifest.sites,[]);
+  assert.equal(manifest.url,"http://execute.test:8080/");
+  assert.equal((await fetch(new URL("/tests/chrome-inputs",entry))).status,404);
+  assert.equal((await fetch(new URL("../private.txt",entry))).status,404);
+});
