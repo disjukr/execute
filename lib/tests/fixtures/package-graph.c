@@ -140,6 +140,8 @@ void start(void)
     for (unsigned app=0;app<2;++app) {
         LONG (WINAPI *name)(HANDLE,UINT32 *,WCHAR *)=(void *)GetProcAddress(base,
             app ? "GetApplicationUserModelId" : "GetPackageFamilyName");
+        if (!app && (void *)name!=GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"GetPackageFamilyName"))
+            ExitProcess(88);
         WCHAR result[128];
         UINT32 n=0;
         if (!name || name(NULL,&n,NULL)!=ERROR_INVALID_HANDLE ||

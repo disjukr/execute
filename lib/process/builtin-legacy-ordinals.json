@@ -954,7 +954,8 @@
     ["GetConsoleDisplayMode","kernelbase.GetConsoleDisplayMode"],
     ["GetPackagesByPackageFamily","kernelbase.GetPackagesByPackageFamily"],
     ["IsValidLanguageGroup","kernelbase.IsValidLanguageGroup"],
-    ["EnumSystemCodePagesW","kernelbase.EnumSystemCodePagesW"]
+    ["EnumSystemCodePagesW","kernelbase.EnumSystemCodePagesW"],
+    ["GetPackageFamilyName","kernelbase.GetPackageFamilyName"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
