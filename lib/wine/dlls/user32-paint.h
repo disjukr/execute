@@ -16,6 +16,55 @@ BOOL WINAPI ValidateRect(HWND hwnd,const RECT *area)
         UPDATE_RECT_VALIDATE|(area ? UPDATE_RECT_HAS_RECT : 0),(unsigned *)&bounds);
 }
 
+/* The update region belongs to USER, while the caller's HRGN belongs to
+ * GDI. Apply its bands through the same client-coordinate region operations
+ * as InvalidateRect and ValidateRect, preserving holes and disjoint pieces. */
+static BOOL update_window_region(HWND hwnd,HRGN region,BOOL invalidate,BOOL erase)
+{
+    if (!hwnd || !IsWindow(hwnd)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    /* Windows treats both NULL and the whole-window HRGN sentinel as full. */
+    if ((UINT_PTR)region<=1)
+        return invalidate ? InvalidateRect(hwnd,NULL,erase) : ValidateRect(hwnd,NULL);
+
+    RECT bounds;
+    switch (GetRgnBox(region,&bounds)) {
+    case ERROR:
+        /* An invalid region leaves the update region unchanged on Windows. */
+        SetLastError(ERROR_INVALID_HANDLE);
+        return TRUE;
+    case NULLREGION:
+        return TRUE;
+    case SIMPLEREGION:
+        return invalidate ? InvalidateRect(hwnd,&bounds,erase) : ValidateRect(hwnd,&bounds);
+    }
+    DWORD size=GetRegionData(region,0,NULL);
+    if (!size) return FALSE;
+    RGNDATA *data=HeapAlloc(GetProcessHeap(),0,size);
+    if (!data) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    BOOL ok=!!GetRegionData(region,size,data);
+    const RECT *rects=(const RECT *)data->Buffer;
+    for (DWORD i=0;ok && i<data->rdh.nCount;i++)
+        ok=invalidate ? InvalidateRect(hwnd,rects+i,erase) : ValidateRect(hwnd,rects+i);
+    HeapFree(GetProcessHeap(),0,data);
+    return ok;
+}
+
+BOOL WINAPI InvalidateRgn(HWND hwnd,HRGN region,BOOL erase)
+{
+    return update_window_region(hwnd,region,TRUE,erase);
+}
+
+BOOL WINAPI ValidateRgn(HWND hwnd,HRGN region)
+{
+    return update_window_region(hwnd,region,FALSE,FALSE);
+}
+
 BOOL WINAPI GetUpdateRect(HWND hwnd,RECT *area,BOOL erase)
 {
     RECT bounds={0};

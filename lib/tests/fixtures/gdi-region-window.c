@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "user32-update-region-probe.h"
 
 __declspec(dllimport) INT WINAPI GetDCDpiScaleValue(HDC);
 
@@ -312,10 +313,12 @@ void start(void)
     WNDCLASSW cls={0};
     cls.lpfnWndProc=paint_window;
     cls.lpszClassName=L"RegionPaintFixture";
-    if (!RegisterClassW(&cls) ||
-        !CreateWindowExW(0,cls.lpszClassName,L"Region Paint",
-                         WS_OVERLAPPEDWINDOW|WS_VISIBLE,20,20,180,90,
-                         NULL,NULL,NULL,NULL)) ExitProcess(4);
+    if (!RegisterClassW(&cls)) ExitProcess(4);
+    HWND hwnd=CreateWindowExW(0,cls.lpszClassName,L"Region Paint",
+                              WS_OVERLAPPEDWINDOW|WS_VISIBLE,20,20,180,90,
+                              NULL,NULL,NULL,NULL);
+    if (!hwnd) ExitProcess(4);
+    check_update_regions(hwnd);
     MSG msg;
     while (GetMessageW(&msg,NULL,0,0)>0) DispatchMessageW(&msg);
     ExitProcess(5);

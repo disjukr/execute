@@ -487,3 +487,5 @@ IsCharAlphaNumericW=kernelbase.IsCharAlphaNumericW @448
 IsCharAlphaW=kernelbase.IsCharAlphaW @449
 IsCharLowerW=kernelbase.IsCharLowerW @450
 IsCharUpperW=kernelbase.IsCharUpperW @451
+InvalidateRgn @452
+ValidateRgn @453

@@ -4,6 +4,7 @@
 #include <wtsapi32.h>
 #include <wintrust.h>
 #include <softpub.h>
+#include "user32-update-region-probe.h"
 
 static FARPROC required(HMODULE module,const char *name)
 {
@@ -843,6 +844,7 @@ static void check_frame_and_scroll(HWND hwnd)
         !ShowScrollBar(hwnd,SB_VERT,FALSE)) ExitProcess(476);
     RECT dirty={4,5,20,24},current;
     ShowWindow(hwnd,SW_SHOWNOACTIVATE);
+    check_update_regions(hwnd);
     if (!ValidateRect(hwnd,NULL) || !InvalidateRect(hwnd,&dirty,FALSE) ||
         !GetUpdateRect(hwnd,&current,FALSE) || !EqualRect(&dirty,&current) ||
         !ValidateRect(hwnd,&dirty) || GetUpdateRect(hwnd,NULL,FALSE) ||
