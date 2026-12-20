@@ -494,3 +494,6 @@ RegisterTouchWindow @455
 UnregisterTouchWindow @456
 IsTouchWindow @457
 GetTouchInputInfo @458
+CreateCursor @459
+LoadCursorFromFileW @460
+LoadCursorFromFileA @461

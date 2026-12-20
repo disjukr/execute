@@ -10,6 +10,7 @@ try {
   const sharedCode = location.search === '?shared-code';
   const name = location.search === '?tls-delay' ? 'static-tls-delay.exe'
     : location.search === '?vulkan-requirements' ? 'vulkan-requirements.exe'
+    : location.search === '?custom-cursor' ? 'custom-cursor.exe'
     : location.search === '?tls' ? 'static-tls.exe'
     : location.search === '?char-next' ? 'user32-char-next.exe'
     : location.search === '?char-next32' ? 'user32-char-next32.exe'
@@ -66,6 +67,15 @@ try {
   const directory = "D:\\Programs\\Family\\";
   const path = directory + name;
   const files = {[path]:file};
+  if (name==='custom-cursor.exe') {
+    const bytes=new Uint8Array(22+40+64+16),view=new DataView(bytes.buffer);
+    bytes.set([0,0,2,0,1,0,4,4,0,0,1,0,2,0,120,0,0,0,22,0,0,0]);
+    bytes.set([40,0,0,0,4,0,0,0,8,0,0,0,1,0,32,0],22);
+    for (let i=0;i<16;i++) view.setUint32(62+i*4,0xffd03020,true);
+    files[directory+'화살표.cur']=bytes;
+    files[directory+'arrow.cur']=bytes.slice();
+    files[directory+'broken.cur']=bytes.slice(0,-1);
+  }
   if (name==='wow64-modal.exe') {
     files['D:\\Resources\\'+name]=file;
     files['D:\\Resources\\font.ttf']=new Uint8Array(await (await fetch('execute-metrics.ttf')).arrayBuffer());
@@ -165,7 +175,7 @@ try {
   const propertyFixture = name.startsWith('window-properties-');
   const fontRenderFixture=name==='gdi-font-render-window.exe';
   const monitorFixture = name.startsWith('window-monitor-');
-  const browserFixture = name==='wow64-d3d9.exe' || name==='wow64-modal.exe' || name==='wow64-box.exe' || name==='dialog-control-text.exe' || fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
+  const browserFixture = name==='wow64-d3d9.exe' || name==='wow64-modal.exe' || name==='wow64-box.exe' || name==='dialog-control-text.exe' || fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || ['custom-cursor.exe', 'dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
   if (['?window-properties-pinned','?window-monitor-pinned'].includes(location.search)) {
     const overlay=await Promise.all(['guestrt-ntdll.dll','guestrt-win32u.dll'].map(async name=>{
       const response=await fetch(name);

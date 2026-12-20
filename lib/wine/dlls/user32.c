@@ -1191,12 +1191,12 @@ static void set_class_icons(ATOM atom,HICON small,HICON large)
     GuiRequest(NULL,GUI_CLASS_ICON,atom,fields);
 }
 #ifdef _WIN64
-static UINT system_cursor_id(HCURSOR);
+static UINT cursor_shape(HCURSOR);
 #endif
 static void set_class_cursor(ATOM atom,HCURSOR cursor)
 {
 #ifdef _WIN64
-    UINT shape=system_cursor_id(cursor);
+    UINT shape=cursor_shape(cursor);
 #else
     UINT shape=IS_INTRESOURCE(cursor) ? (UINT_PTR)cursor : 0;
 #endif
@@ -1302,9 +1302,11 @@ static UINT system_cursor_id(HCURSOR cursor)
     return 0;
 }
 
+#include "user32-cursor.h"
 HCURSOR WINAPI LoadCursorW(HINSTANCE module,LPCWSTR name)
 {
-    if (module || !IS_INTRESOURCE(name)) {
+    if (module) return LoadImageW(module,name,IMAGE_CURSOR,0,0,LR_SHARED|LR_DEFAULTSIZE);
+    if (!IS_INTRESOURCE(name)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
     }
@@ -1316,24 +1318,26 @@ HCURSOR WINAPI LoadCursorW(HINSTANCE module,LPCWSTR name)
 
 HCURSOR WINAPI SetCursor(HCURSOR cursor)
 {
-    const UINT id=system_cursor_id(cursor);
+    const UINT id=cursor_shape(cursor);
     if (cursor && !id) {
         SetLastError(ERROR_INVALID_CURSOR_HANDLE);
         return NULL;
     }
     const UINT previous=GuiRequest(NULL,GUI_SET_CURSOR_SHAPE,id,NULL);
-    return previous ? (HCURSOR)(UINT_PTR)(SYSTEM_CURSOR_TAG|previous) : NULL;
+    if (previous==UINT_MAX) { SetLastError(ERROR_INVALID_CURSOR_HANDLE);return NULL; }
+    return cursor_handle(previous);
 }
 
 HCURSOR WINAPI GetCursor(void)
 {
     const UINT id=GuiRequest(NULL,GUI_SET_CURSOR_SHAPE,UINT_MAX,NULL);
-    return id ? (HCURSOR)(UINT_PTR)(SYSTEM_CURSOR_TAG|id) : NULL;
+    return cursor_handle(id);
 }
 
 BOOL WINAPI DestroyCursor(HCURSOR cursor)
 {
-    return system_cursor_id(cursor) && cursor!=GetCursor();
+    UINT shape=cursor_shape(cursor);
+    return shape>0xffff ? destroy_cursor(shape) : shape && cursor!=GetCursor();
 }
 
 ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
@@ -1344,7 +1348,7 @@ ATOM WINAPI RegisterClassExW(const WNDCLASSEXW *wc)
     }
     /* The ordinary server registers process-local class names and WndProcs.
      * Its compact raster redraws the client on resize along either axis. */
-    const UINT cursor=system_cursor_id(wc->hCursor);
+    const UINT cursor=cursor_shape(wc->hCursor);
     if ((wc->style&~(CS_HREDRAW|CS_VREDRAW|CS_DBLCLKS|CS_OWNDC)) || wc->cbClsExtra || !valid_window_extra(wc->cbWndExtra) ||
         (wc->hCursor && !cursor)) {
         SetLastError(ERROR_NOT_SUPPORTED);
@@ -1578,6 +1582,9 @@ static BOOL register_icon_pixels(const BYTE *pixels,DWORD size,const BYTE *entry
     if (registered) remember_compact_icon(icon,entry,(const BYTE *)bits,size);
     return registered;
 }
+#ifdef _WIN64
+#include "user32-cursor-file.h"
+#endif
 #include "user32-icon-info.h"
 static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,HICON icon,BOOL owned)
 {
@@ -1627,9 +1634,13 @@ HICON WINAPI LoadIconA(HINSTANCE mod,LPCSTR name)
 HANDLE WINAPI LoadImageW(HINSTANCE module,LPCWSTR name,UINT type,INT width,INT height,UINT flags)
 {
     if (type==IMAGE_BITMAP) return load_bitmap(module,name,width,height,flags);
+#ifdef _WIN64
+    if (type==IMAGE_CURSOR) return load_cursor_image(module,name,width,height,flags);
+#else
     if (!module && type==IMAGE_CURSOR && !width && !height &&
         (flags&LR_SHARED) && !(flags&~(LR_SHARED|LR_DEFAULTSIZE)))
         return LoadCursorW(NULL,name);
+#endif
     if (!module || type!=IMAGE_ICON || width<0 || height<0 ||
         (flags&~(LR_SHARED|LR_DEFAULTSIZE))) {
         SetLastError(ERROR_NOT_SUPPORTED);
@@ -1675,7 +1686,7 @@ HANDLE WINAPI LoadImageW(HINSTANCE module,LPCWSTR name,UINT type,INT width,INT h
 BOOL WINAPI DestroyIcon(HICON icon)
 {
 #ifdef _WIN64
-    if (system_cursor_id((HCURSOR)icon)) return DestroyCursor((HCURSOR)icon);
+    if (cursor_shape((HCURSOR)icon)) return DestroyCursor((HCURSOR)icon);
 #endif
     if (!icon) return FALSE;
     const UINT64 handle=(UINT_PTR)icon;
@@ -1734,7 +1745,7 @@ BOOL WINAPI GetCursorInfo(CURSORINFO *info)
     if (!GuiRequest(NULL,GUI_CURSOR_POSITION,1,words)) return FALSE;
     info->ptScreenPos=(POINT){words[0],words[1]};
 #ifdef _WIN64
-    info->hCursor=words[2] ? (HCURSOR)(UINT_PTR)(SYSTEM_CURSOR_TAG|words[2]) : NULL;
+    info->hCursor=cursor_handle(words[2]);
 #else
     /* A WOW64 resource cursor can also be a guest HRSRC. */
     info->hCursor=GetCursor();

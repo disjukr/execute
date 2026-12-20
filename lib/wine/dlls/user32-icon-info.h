@@ -69,6 +69,10 @@ invalid:
 HICON WINAPI CreateIconFromResourceEx(BYTE *bits,DWORD size,BOOL icon,DWORD version,
                                       INT width,INT height,UINT flags)
 {
+#ifdef _WIN64
+    if (!icon && version!=0x20000 && !(flags&~(LR_DEFAULTSIZE|LR_SHARED|LR_COLOR)))
+        return cursor_resource(bits,size,width,height,flags,NULL);
+#endif
     if (!icon || version==0x20000 || (flags & ~(LR_DEFAULTSIZE|LR_SHARED|LR_COLOR))) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
@@ -84,6 +88,9 @@ HICON WINAPI CreateIconFromResourceEx(BYTE *bits,DWORD size,BOOL icon,DWORD vers
 
 HICON WINAPI CreateIconIndirect(ICONINFO *info)
 {
+#ifdef _WIN64
+    if (info && !info->fIcon) return (HICON)cursor_from_bitmaps(info);
+#endif
     BITMAP color,mask;
     if (!info || !info->fIcon || !info->hbmColor || !info->hbmMask ||
         !GetObjectW(info->hbmColor,sizeof(color),&color) ||
@@ -147,6 +154,9 @@ static BOOL copy_icon_planes(const BYTE *data,UINT length,ICONINFO *out)
 BOOL WINAPI GetIconInfo(HICON icon,ICONINFO *out)
 {
     if (!out) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+#ifdef _WIN64
+    if (cursor_shape((HCURSOR)icon)>0xffff) return cursor_info((HCURSOR)icon,out);
+#endif
     UINT length;
     BYTE *data=copy_compact_icon(icon,&length);
     if (!data) return FALSE;
