@@ -3,6 +3,8 @@ EXPORTS
     DllGetClassObject=ExecuteGetFileDialogClassObject
     GetOpenFileNameW=ExecuteLegacyGetOpenFileNameW
     GetSaveFileNameW=ExecuteLegacyGetSaveFileNameW
+    ChooseColorW
+    ChooseColorA
     CommDlgExtendedError
     GetFileTitleW
     PageSetupDlgW=ExecutePageSetupDlgW

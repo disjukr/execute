@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: LGPL-2.1-or-later */
+#include "colordlg.h"
+
+/* The dialog procedure paints the swatches, plane, lightness and preview
+ * into the client DC. Numeric fields are regular Windows edit controls. */
+10 DIALOGEX 0, 0, 309, 192
+STYLE 0x80c808c0
+CAPTION "Color"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Basic colors", 740, 7, 5, 136, 11
+    LTEXT "Custom colors", 741, 7, 105, 136, 11
+    PUSHBUTTON "&Define Custom Colors >>", COLOR_MIX, 7, 151, 141, 15
+    DEFPUSHBUTTON "OK", 1, 7, 170, 45, 15
+    PUSHBUTTON "Cancel", 2, 55, 170, 45, 15
+    PUSHBUTTON "&Help", 1038, 103, 170, 45, 15
+    LTEXT "Color", 742, 158, 152, 34, 11
+    LTEXT "Hue", COLOR_HUEACCEL, 198, 124, 24, 11
+    EDITTEXT COLOR_HUE, 223, 122, 22, 13, 0x50812000
+    LTEXT "Sat", COLOR_SATACCEL, 198, 139, 24, 11
+    EDITTEXT COLOR_SAT, 223, 137, 22, 13, 0x50812000
+    LTEXT "Lum", COLOR_LUMACCEL, 198, 154, 24, 11
+    EDITTEXT COLOR_LUM, 223, 152, 22, 13, 0x50812000
+    LTEXT "Red", COLOR_REDACCEL, 249, 124, 29, 11
+    EDITTEXT COLOR_RED, 280, 122, 22, 13, 0x50812000
+    LTEXT "Green", COLOR_GREENACCEL, 249, 139, 29, 11
+    EDITTEXT COLOR_GREEN, 280, 137, 22, 13, 0x50812000
+    LTEXT "Blue", COLOR_BLUEACCEL, 249, 154, 29, 11
+    EDITTEXT COLOR_BLUE, 280, 152, 22, 13, 0x50812000
+    PUSHBUTTON "&Add to Custom Colors", COLOR_ADD, 158, 170, 144, 15
+END

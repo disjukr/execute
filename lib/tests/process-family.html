@@ -11,6 +11,7 @@ try {
   const name = location.search === '?tls-delay' ? 'static-tls-delay.exe'
     : location.search === '?vulkan-requirements' ? 'vulkan-requirements.exe'
     : location.search === '?custom-cursor' ? 'custom-cursor.exe'
+    : location.search === '?choose-color' ? 'choose-color.exe'
     : location.search === '?menu-geometry' ? 'menu-geometry.exe'
     : location.search === '?wow64-menu-geometry' ? 'wow64-menu-geometry.exe'
     : location.search === '?tls' ? 'static-tls.exe'
@@ -177,7 +178,7 @@ try {
   const propertyFixture = name.startsWith('window-properties-');
   const fontRenderFixture=name==='gdi-font-render-window.exe';
   const monitorFixture = name.startsWith('window-monitor-');
-  const browserFixture = name==='wow64-d3d9.exe' || name==='wow64-modal.exe' || name==='wow64-box.exe' || name==='dialog-control-text.exe' || fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || name.endsWith('menu-geometry.exe') || ['custom-cursor.exe', 'dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
+  const browserFixture = name==='wow64-d3d9.exe' || name==='wow64-modal.exe' || name==='wow64-box.exe' || name==='dialog-control-text.exe' || fontRenderFixture || monitorFixture || propertyFixture || wineInputFixture || dragFixture || shellChangeFixture || siblingFixture || name.endsWith('menu-geometry.exe') || ['choose-color.exe', 'custom-cursor.exe', 'dwm-browser.exe', 'dcomp-browser.exe', 'gdi-region-window.exe', 'window-style-compact.exe', 'window-identity-compact.exe', 'window-geometry-compact.exe', 'clipboard-formats-compact.exe'].includes(name);
   if (['?window-properties-pinned','?window-monitor-pinned'].includes(location.search)) {
     const overlay=await Promise.all(['guestrt-ntdll.dll','guestrt-win32u.dll'].map(async name=>{
       const response=await fetch(name);
@@ -201,6 +202,7 @@ try {
   if (browserFixture || fontFixture) {
     const dlls = fontFixture ? ['kernelbase.dll','gdi32.dll'] : ['kernelbase.dll', 'user32.dll', 'gdi32.dll', 'dwmapi.dll', 'dcomp.dll'];
     if (fontMetricsFixture) dlls.push('dwrite.dll');
+    if (name==='choose-color.exe') dlls.push('comdlg32.dll','shlwapi.dll','version.dll');
     if (dragFixture || shellChangeFixture || monitorFixture) dlls.push('shell32.dll');
     await Promise.all(dlls.map(async name => {
       files[name] = new Uint8Array(await (await fetch(new URL(name, baseURL))).arrayBuffer());
