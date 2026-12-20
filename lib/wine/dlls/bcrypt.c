@@ -73,6 +73,11 @@ static BOOL guest_random(BYTE *buffer,ULONG count)
     }
     return TRUE;
 }
+/* Advapi32's SystemFunction036 takes a 32-bit count and returns BOOLEAN. */
+BOOLEAN WINAPI ExecuteRtlGenRandom(void *buffer,ULONG count)
+{
+    return guest_random(buffer,count);
+}
 #define RtlGenRandom(buffer,count) guest_random(buffer,count)
 #include "wine-bcrypt-hash.inc"
 

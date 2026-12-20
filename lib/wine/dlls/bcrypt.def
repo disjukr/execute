@@ -10,3 +10,4 @@ ExecuteCreateServiceSid=RtlCreateServiceSid
 BCryptGenRandom
 BCryptGetProperty
 BCryptGetFipsAlgorithmMode
+ExecuteRtlGenRandom

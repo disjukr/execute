@@ -1781,6 +1781,17 @@ static void check_shell_queries(HMODULE kernel)
     LONG (WINAPI *fips)(BOOLEAN *)=(void *)required(bcrypt,"BCryptGetFipsAlgorithmMode");
     BOOLEAN enabled=TRUE;
     if ((DWORD)fips(NULL)!=0xc000000d || fips(&enabled) || enabled) ExitProcess(2266);
+    BOOLEAN (WINAPI *random)(void *,ULONG)=(void *)required(adv,"SystemFunction036");
+    static BYTE bytes[65536+34];
+    bytes[0]=bytes[sizeof(bytes)-1]=0x5a;
+    if (!random(NULL,0) || !random(bytes+1,sizeof(bytes)-2) ||
+        bytes[0]!=0x5a || bytes[sizeof(bytes)-1]!=0x5a) ExitProcess(42681);
+    BOOL first=FALSE,last=FALSE;
+    for (unsigned i=1;i<=32;i++) {
+        if (bytes[i]) first=TRUE;
+        if (bytes[65536+i]) last=TRUE;
+    }
+    if (!first || !last) ExitProcess(42682);
     FreeLibrary(bcrypt);
     FreeLibrary(user);
     FreeLibrary(adv);

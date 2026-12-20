@@ -1746,6 +1746,7 @@
     ["SetSecurityInfo","kernelbase.SetSecurityInfo"],
     ["RegDisablePredefinedCache","kernelbase.RegDisablePredefinedCache"],
     ["RegDisablePredefinedCacheEx","kernelbase.RegDisablePredefinedCacheEx"],
-    ["ImpersonateAnonymousToken","kernelbase.ImpersonateAnonymousToken"]
+    ["ImpersonateAnonymousToken","kernelbase.ImpersonateAnonymousToken"],
+    ["SystemFunction036","bcrypt.ExecuteRtlGenRandom"]
   ]
 }
