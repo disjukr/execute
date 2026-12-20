@@ -1949,6 +1949,35 @@ static void check_extended_file_paths(void)
         if (GetFileAttributesW(bad[i].path)!=INVALID_FILE_ATTRIBUTES ||
             GetLastError()!=bad[i].error) ExitProcess(42630+i);
     }
+
+    static const WCHAR folder[]=L"\\\\?\\C:\\Apps\\Extended";
+    static const WCHAR src[]=L"\\\\?\\C:\\Apps\\Extended\\a";
+    static const WCHAR dst[]=L"\\\\?\\C:\\Apps\\Extended\\b";
+    static const WCHAR link[]=L"\\\\?\\C:\\Apps\\Extended\\link";
+    if (!CreateDirectoryW(L"\\\\?\\C:\\Apps\\Extended\\",NULL) ||
+        GetFileAttributesW(folder)!=GetFileAttributesW(L"C:\\Apps\\Extended")) ExitProcess(42700);
+    HANDLE h=CreateFileW(src,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
+    if (h==INVALID_HANDLE_VALUE || !CloseHandle(h)) ExitProcess(42701);
+    if (DeleteFileW(L"\\\\?\\C:\\Apps\\Extended\\a.") || GetLastError()!=ERROR_FILE_NOT_FOUND ||
+        SetFileAttributesW(L"\\\\?\\C:\\Apps\\Extended\\a ",FILE_ATTRIBUTE_HIDDEN) ||
+        MoveFileExW(L"\\\\?\\C:\\Apps\\Extended\\.\\a",dst,0) ||
+        MoveFileExW(src,L"\\\\?\\C:\\Apps\\Extended\\b.",0) ||
+        GetFileAttributesW(src)==INVALID_FILE_ATTRIBUTES) ExitProcess(42702);
+    WCHAR longer[285]=L"\\\\?\\C:\\Apps\\Extended\\";
+    unsigned count=0;
+    while (longer[count]) ++count;
+    for (unsigned i=0;i<248;i++) longer[count++]=L'x';
+    longer[count]=0;
+    if (count<=MAX_PATH || !MoveFileExW(src,longer,0) ||
+        GetFileAttributesW(longer)==INVALID_FILE_ATTRIBUTES || !MoveFileExW(longer,src,0))
+        ExitProcess(42705);
+    if (!SetFileAttributesW(src,FILE_ATTRIBUTE_HIDDEN) ||
+        !(GetFileAttributesW(L"C:\\Apps\\Extended\\a")&FILE_ATTRIBUTE_HIDDEN) ||
+        !MoveFileExW(src,dst,0) || GetFileAttributesW(src)!=INVALID_FILE_ATTRIBUTES ||
+        !CreateHardLinkW(link,dst,NULL) || !DeleteFileW(dst) ||
+        GetFileAttributesW(link)==INVALID_FILE_ATTRIBUTES || !DeleteFileW(link)) ExitProcess(42703);
+    if (RemoveDirectoryW(L"\\\\?\\C:\\Apps\\Extended.") || !RemoveDirectoryW(folder))
+        ExitProcess(42704);
 }
 
 static void check_file_all_information(HMODULE nt,HANDLE h,BOOL directory)

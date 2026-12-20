@@ -185,15 +185,44 @@ BOOL WINAPI GetProcessMitigationPolicy(HANDLE process,PROCESS_MITIGATION_POLICY 
     return TRUE;
 }
 
+/* GetFullPathNameW has its own lexical rules. In file operations the
+ * extended prefix suppresses those rules, including trimming dots/spaces.
+ * The provider validates the original spelling before touching any file. */
+static BOOL file_name_length(LPCWSTR name,DWORD *length)
+{
+    DWORD n=0;
+    while (n<full_path_limit && name[n]) ++n;
+    if (n==full_path_limit) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    if (length) *length=n;
+    return TRUE;
+}
+
+static LPCWSTR file_operation_path(LPCWSTR name,WCHAR *absolute,DWORD *length)
+{
+    if (name[0]=='\\' && name[1]=='\\' && name[2]=='?' && name[3]=='\\')
+        return file_name_length(name,length) ? name : NULL;
+    DWORD n=GetFullPathNameW(name,MAX_PATH,absolute,NULL);
+    if (!n) return NULL;
+    if (n>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return NULL; }
+    if (length) *length=n;
+    return absolute;
+}
+
+static BOOL file_operation_pair(LPCWSTR first,LPCWSTR second,WCHAR absolute[2][MAX_PATH],LPCWSTR paths[2])
+{
+    paths[0]=file_operation_path(first,absolute[0],NULL);
+    if (!paths[0]) return FALSE;
+    paths[1]=file_operation_path(second,absolute[1],NULL);
+    return !!paths[1];
+}
+
 BOOL WINAPI CreateDirectoryW(LPCWSTR name,LPSECURITY_ATTRIBUTES security)
 {
     if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }
     if (security && security->lpSecurityDescriptor) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
-    WCHAR path[MAX_PATH];
-    DWORD length=GetFullPathNameW(name,MAX_PATH,path,NULL);
-    if (!length) return FALSE;
-    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
-    while (length>3 && path[length-1]==L'\\') path[--length]=0;
+    WCHAR absolute[MAX_PATH];
+    LPCWSTR path=file_operation_path(name,absolute,NULL);
+    if (!path) return FALSE;
     DWORD status=GuiRequest(NULL,GUI_CREATE_DIRECTORY,0,(unsigned *)path);
     if (status) SetLastError(status);
     return !status;
@@ -203,12 +232,11 @@ BOOL WINAPI CreateDirectoryW(LPCWSTR name,LPSECURITY_ATTRIBUTES security)
  * notification handle. Its manual-reset event is rearmed by FindNext. */
 HANDLE WINAPI FindFirstChangeNotificationW(LPCWSTR name,BOOL subtree,DWORD filter)
 {
-    struct { DWORD filter, subtree; WCHAR path[MAX_PATH]; } request;
+    struct { DWORD filter, subtree; LPCWSTR path; } request;
     if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return INVALID_HANDLE_VALUE; }
-    DWORD length=GetFullPathNameW(name,MAX_PATH,request.path,NULL);
-    if (!length) return INVALID_HANDLE_VALUE;
-    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return INVALID_HANDLE_VALUE; }
-    while (length>3 && request.path[length-1]==L'\\') request.path[--length]=0;
+    WCHAR absolute[MAX_PATH];
+    request.path=file_operation_path(name,absolute,NULL);
+    if (!request.path) return INVALID_HANDLE_VALUE;
     request.filter=filter;
     request.subtree=!!subtree;
     HANDLE event=CreateEventW(NULL,TRUE,FALSE,NULL);
@@ -231,10 +259,10 @@ BOOL WINAPI FindNextChangeNotification(HANDLE event)
 BOOL WINAPI DeleteFileW(LPCWSTR name)
 {
     if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }
-    WCHAR path[MAX_PATH];
-    const DWORD length=GetFullPathNameW(name,MAX_PATH,path,NULL);
-    if (!length) return FALSE;
-    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    WCHAR absolute[MAX_PATH];
+    DWORD length;
+    LPCWSTR path=file_operation_path(name,absolute,&length);
+    if (!path) return FALSE;
     if (path[length-1]==L'\\') { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }
     const DWORD status=GuiRequest(NULL,GUI_FILE_DELETE,0,(unsigned *)path);
     if (status) SetLastError(status);
@@ -251,15 +279,9 @@ BOOL WINAPI MoveFileExW(LPCWSTR source,LPCWSTR destination,DWORD flags)
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
-    WCHAR paths[2][MAX_PATH];
-    DWORD from=GetFullPathNameW(source,MAX_PATH,paths[0],NULL);
-    if (!from) return FALSE;
-    DWORD to=GetFullPathNameW(destination,MAX_PATH,paths[1],NULL);
-    if (!to) return FALSE;
-    if (from>=MAX_PATH || to>=MAX_PATH) {
-        SetLastError(ERROR_FILENAME_EXCED_RANGE);
-        return FALSE;
-    }
+    WCHAR absolute[2][MAX_PATH];
+    LPCWSTR paths[2];
+    if (!file_operation_pair(source,destination,absolute,paths)) return FALSE;
     DWORD status=GuiRequest(NULL,GUI_FILE_MOVE,!!(flags&MOVEFILE_REPLACE_EXISTING),(unsigned *)paths);
     if (status) SetLastError(status);
     return !status;
@@ -302,15 +324,9 @@ BOOL WINAPI CreateHardLinkW(LPCWSTR name,LPCWSTR existing,LPSECURITY_ATTRIBUTES 
 {
     if (!name || !*name || !existing || !*existing) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
     if (security) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
-    WCHAR paths[2][MAX_PATH];
-    DWORD link_length=GetFullPathNameW(name,MAX_PATH,paths[0],NULL);
-    if (!link_length) return FALSE;
-    DWORD target_length=GetFullPathNameW(existing,MAX_PATH,paths[1],NULL);
-    if (!target_length) return FALSE;
-    if (link_length>=MAX_PATH || target_length>=MAX_PATH) {
-        SetLastError(ERROR_FILENAME_EXCED_RANGE);
-        return FALSE;
-    }
+    WCHAR absolute[2][MAX_PATH];
+    LPCWSTR paths[2];
+    if (!file_operation_pair(name,existing,absolute,paths)) return FALSE;
     DWORD status=GuiRequest(NULL,GUI_FILE_HARD_LINK,0,(unsigned *)paths);
     if (status) SetLastError(status);
     return !status;
@@ -319,15 +335,18 @@ BOOL WINAPI CreateHardLinkW(LPCWSTR name,LPCWSTR existing,LPSECURITY_ATTRIBUTES 
 BOOL WINAPI RemoveDirectoryW(LPCWSTR name)
 {
     if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }
-    WCHAR path[MAX_PATH],cwd[MAX_PATH];
-    DWORD length=GetFullPathNameW(name,MAX_PATH,path,NULL);
-    if (!length) return FALSE;
-    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
-    while (length>3 && path[length-1]==L'\\') path[--length]=0;
+    WCHAR absolute[MAX_PATH];
+    DWORD length;
+    LPCWSTR path=file_operation_path(name,absolute,&length);
+    if (!path) return FALSE;
+    WCHAR cwd[MAX_PATH];
     DWORD current=GetCurrentDirectoryW(MAX_PATH,cwd);
     if (current && current<MAX_PATH) {
+        LPCWSTR compare=path;
+        if (extended_drive_path(compare)) { compare+=4; length-=4; }
+        if (length>3 && compare[length-1]==L'\\') --length;
         while (current>3 && cwd[current-1]==L'\\') --current;
-        if (CompareStringOrdinal(path,length,cwd,current,TRUE)==CSTR_EQUAL) {
+        if (CompareStringOrdinal(compare,length,cwd,current,TRUE)==CSTR_EQUAL) {
             SetLastError(ERROR_CURRENT_DIRECTORY);
             return FALSE;
         }
@@ -466,15 +485,10 @@ BOOLEAN WINAPI CreateSymbolicLinkW(LPCWSTR link,LPCWSTR target,DWORD flags)
         return FALSE;
     }
     if (flags&SYMBOLIC_LINK_FLAG_DIRECTORY) { SetLastError(ERROR_NOT_SUPPORTED); return FALSE; }
-    WCHAR paths[2][MAX_PATH];
-    DWORD length=GetFullPathNameW(link,MAX_PATH,paths[0],NULL);
-    if (!length) return FALSE;
-    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    WCHAR absolute[MAX_PATH];
     /* A relative target belongs to the link directory, even after a rename. */
-    unsigned i=0;
-    while (i<MAX_PATH && target[i]) { paths[1][i]=target[i]; ++i; }
-    if (i==MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
-    paths[1][i]=0;
+    LPCWSTR paths[2]={file_operation_path(link,absolute,NULL),target};
+    if (!paths[0] || !file_name_length(target,NULL)) return FALSE;
     DWORD status=GuiRequest(NULL,GUI_FILE_LINK,0,(unsigned *)paths);
     if (status) SetLastError(status);
     return !status;
@@ -959,12 +973,11 @@ SIZE_T WINAPI VirtualQueryEx(HANDLE process,LPCVOID address,MEMORY_BASIC_INFORMA
 BOOL WINAPI GetDiskFreeSpaceExW(LPCWSTR name,PULARGE_INTEGER available,PULARGE_INTEGER total,
                                 PULARGE_INTEGER free_bytes)
 {
-    WCHAR path[MAX_PATH];
+    WCHAR absolute[MAX_PATH];
     /* Wine open_device_root uses the current drive root for a NULL name. */
-    DWORD length=GetFullPathNameW(name ? name : L"\\",MAX_PATH,path,NULL);
-    if (!length) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }
-    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
-    while (length>3 && path[length-1]==L'\\') path[--length]=0;
+    if (name && !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }
+    LPCWSTR path=file_operation_path(name ? name : L"\\",absolute,NULL);
+    if (!path) return FALSE;
     struct { const WCHAR *path; ULONGLONG available,total,free_bytes; } query={path,0,0,0};
     DWORD status=GuiRequest(NULL,GUI_DISK_SPACE,0,(unsigned *)&query);
     if (status) { SetLastError(status); return FALSE; }
@@ -977,19 +990,9 @@ BOOL WINAPI GetDiskFreeSpaceExW(LPCWSTR name,PULARGE_INTEGER available,PULARGE_I
 static DWORD query_file_attributes(LPCWSTR name, WIN32_FILE_ATTRIBUTE_DATA *info)
 {
     if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return INVALID_FILE_ATTRIBUTES; }
-    /* GetFullPathNameW collapses dot components even in an extended path.
-     * File APIs must instead pass that spelling directly to the filesystem. */
     WCHAR absolute[MAX_PATH];
-    LPCWSTR path=name;
-    if (!(name[0]=='\\' && name[1]=='\\' && name[2]=='?' && name[3]=='\\')) {
-        DWORD length=GetFullPathNameW(name,MAX_PATH,absolute,NULL);
-        if (!length) return INVALID_FILE_ATTRIBUTES;
-        if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return INVALID_FILE_ATTRIBUTES; }
-        path=absolute;
-    } else if (full_path_length(name)>=full_path_limit) {
-        SetLastError(ERROR_FILENAME_EXCED_RANGE);
-        return INVALID_FILE_ATTRIBUTES;
-    }
+    LPCWSTR path=file_operation_path(name,absolute,NULL);
+    if (!path) return INVALID_FILE_ATTRIBUTES;
     struct { const WCHAR *path; WIN32_FILE_ATTRIBUTE_DATA *out; } query={path,info};
     HRESULT attributes=(HRESULT)GuiRequest(NULL,GUI_SHELL_STAT,info ? 5 : 4,
                                             info ? (unsigned *)&query : (unsigned *)path);
@@ -1015,10 +1018,9 @@ BOOL WINAPI GetFileAttributesExW(LPCWSTR name, GET_FILEEX_INFO_LEVELS level, voi
 BOOL WINAPI SetFileAttributesW(LPCWSTR name,DWORD attributes)
 {
     if (!name || !*name) { SetLastError(ERROR_PATH_NOT_FOUND); return FALSE; }
-    WCHAR path[MAX_PATH];
-    DWORD length=GetFullPathNameW(name,MAX_PATH,path,NULL);
-    if (!length) return FALSE;
-    if (length>=MAX_PATH) { SetLastError(ERROR_FILENAME_EXCED_RANGE); return FALSE; }
+    WCHAR absolute[MAX_PATH];
+    LPCWSTR path=file_operation_path(name,absolute,NULL);
+    if (!path) return FALSE;
     struct { DWORD attributes; const WCHAR *path; } query={attributes,path};
     DWORD status=GuiRequest(NULL,GUI_FILE_SET_METADATA,1,(unsigned *)&query);
     if (status) SetLastError(status);
