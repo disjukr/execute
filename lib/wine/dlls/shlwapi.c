@@ -84,7 +84,89 @@ static char *path_last_separator(char *path)
     return last;
 }
 
+/* Wine shlwapi/ordinal.c uses the 0..240 HLS scale. */
+#define GET_RGB(h) ((ConvertHue(h, wMid1, wMid2) * 255 + 120) / 240)
 #include "wine-functions.inc"
+#undef GET_RGB
+
+/* Wine's ColorAdjustLuma currently skips the adjustment. In scaled mode
+ * native SHLWAPI interpolates toward 241 for positive changes. For negative
+ * changes the multiplication precedes division, including at -1. */
+COLORREF WINAPI ColorAdjustLuma(COLORREF rgb,int amount,BOOL scale)
+{
+    WORD hue,light,saturation;
+    if (!amount) return rgb;
+    ColorRGBToHLS(rgb,&hue,&light,&saturation);
+    if (scale) {
+        if (amount>0) light+=(241-light)*(LONGLONG)amount/1000;
+        else light=(1000LL+amount)*light/1000;
+    } else {
+        int value=light+240LL*amount/1000;
+        light=max(0,min(240,value));
+    }
+    return ColorHLSToRGB(hue,light,saturation);
+}
+/* PathCompactPathW takes a MAX_PATH buffer. As in Wine's shlwapi/path.c,
+ * prefer the filename with a shortened directory. Measure with the actual
+ * selected font, including the fallback for a name that also needs clipping. */
+static BOOL compact_path(HDC dc,WCHAR *path,UINT width)
+{
+    SIZE full,dots,tail;
+    SIZE_T length=wcslen(path);
+    if (!length) return TRUE;
+    if (length>INT_MAX || !GetTextExtentPoint32W(dc,path,length,&full)) return FALSE;
+    if ((UINT)full.cx<=width) return TRUE;
+    if (!GetTextExtentPoint32W(dc,L"...",3,&dots)) return FALSE;
+
+    WCHAR *file=PathFindFileNameW(path);
+    WCHAR *suffix=file==path ? path : file-1;
+    UINT before=suffix-path,after=length-before;
+    UINT available=width,limit=max(length,MAX_PATH-1);
+    BOOL trailing=TRUE;
+    if (file!=path) {
+        if (!GetTextExtentPoint32W(dc,suffix,after,&tail)) return FALSE;
+        if ((ULONGLONG)(UINT)dots.cx+(UINT)tail.cx<=width) {
+            available-=tail.cx;
+            trailing=FALSE;
+        } else {
+            available=width>=(UINT)dots.cx ? width-dots.cx : 0;
+            before=0;
+        }
+    }
+
+    /* Windows keeps the name and appends the ellipsis when even the
+     * minimum abbreviation ("..." or "...\...") cannot fit. */
+    if (available>=(UINT)dots.cx) {
+        INT fit;
+        SIZE size;
+        if (!GetTextExtentExPointW(dc,trailing ? suffix : path,trailing ? after : before,
+                                   available-dots.cx,&fit,NULL,&size)) return FALSE;
+        if (!trailing) before=fit;
+        else if (file==path || fit) after=fit;
+    }
+    if (file==path) {
+        path[min(after,limit-3)]=0;
+        wcscat(path,L"...");
+        return TRUE;
+    }
+    after=min(after,limit-(trailing ? 6 : 3));
+    before=min(before,limit-3-after);
+    memmove(path+before+3,suffix,after*sizeof(WCHAR));
+    path[before]=path[before+1]=path[before+2]='.';
+    path[before+3+after]=0;
+    if (trailing) wcscat(path,L"...");
+    return TRUE;
+}
+
+BOOL WINAPI PathCompactPathW(HDC dc,LPWSTR path,UINT width)
+{
+    if (!path) return FALSE;
+    HDC screen=dc ? NULL : GetDC(NULL);
+    BOOL ok=(dc || screen) && compact_path(dc ? dc : screen,path,width);
+    if (screen) ReleaseDC(NULL,screen);
+    return ok;
+}
+
 #define ERR(...) ((void)0)
 #include "wine-shell-key.inc"
 #undef ERR

@@ -172,3 +172,9 @@ StrRetToStrA @1093
 StrRetToStrW @1094
 StrRetToBufA @1095
 StrRetToBufW @1096
+ColorRGBToHLS @1097
+ColorHLSToRGB @1098
+ColorAdjustLuma @1099
+PathFindExtensionA @1100
+StrRStrIW @1101
+PathCompactPathW @1102

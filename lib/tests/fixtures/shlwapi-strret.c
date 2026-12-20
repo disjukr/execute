@@ -11,9 +11,44 @@ static BOOL equal(const WCHAR *a, const WCHAR *b)
     return *a==*b;
 }
 
+static void check_colors(HMODULE sh)
+{
+    void (WINAPI *hls)(COLORREF,WORD *,WORD *,WORD *)=(void *)GetProcAddress(sh,"ColorRGBToHLS");
+    COLORREF (WINAPI *rgb)(WORD,WORD,WORD)=(void *)GetProcAddress(sh,"ColorHLSToRGB");
+    COLORREF (WINAPI *adjust)(COLORREF,int,BOOL)=(void *)GetProcAddress(sh,"ColorAdjustLuma");
+    CHECK(hls && rgb && adjust,80);
+    WORD h=0,l=0,s=0;
+    COLORREF source=RGB(84,96,128);
+    hls(source,&h,&l,&s);
+    CHECK(h==149 && l==100 && s==50 && rgb(h,l,s)==RGB(84,97,129),81);
+    hls(RGB(128,128,128),&h,NULL,&s);
+    CHECK(h==160 && s==0 && rgb(h,120,s)==RGB(127,127,127),82);
+    CHECK(adjust(source,0,TRUE)==source && adjust(source,1,FALSE)==RGB(84,97,129),83);
+    CHECK(adjust(source,-1,TRUE)==0x806053 && adjust(source,-500,TRUE)==0x40312b &&
+          adjust(source,500,TRUE)==0xc5ada5 && adjust(source,130,TRUE)==0x987263,84);
+    CHECK(adjust(source,-130,FALSE)==0x58433a && adjust(source,130,FALSE)==0xa48173 &&
+          adjust(source,1000,FALSE)==0xffffff && adjust(source,-1000,FALSE)==0,85);
+    CHECK(adjust(RGB(255,0,0),1000,TRUE)==RGB(255,1,1),86);
+}
+
+static void check_path_strings(HMODULE sh)
+{
+    LPSTR (WINAPI *extension)(LPCSTR)=(void *)GetProcAddress(sh,"PathFindExtensionA");
+    LPWSTR (WINAPI *reverse)(LPCWSTR,LPCWSTR,LPCWSTR)=(void *)GetProcAddress(sh,"StrRStrIW");
+    const char path[]="D:\\docs.v2\\novel.tar.gz",none[]="a.b c";
+    const WCHAR text[]=L"View view VIEW";
+    CHECK(extension && reverse,87);
+    CHECK(!extension(NULL) && extension(path)==path+sizeof(path)-4 &&
+          extension(none)==none+sizeof(none)-1,88);
+    CHECK(reverse(text,NULL,L"vIEw")==text+10 && reverse(text,text+6,L"VIEW")==text+5 &&
+          reverse(text,text+5,L"VIEW")==text && !reverse(text,NULL,L""),89);
+}
+
 void start(void)
 {
     HMODULE sh=LoadLibraryW(L"shlwapi.dll");
+    check_colors(sh);
+    check_path_strings(sh);
     HMODULE ole=LoadLibraryW(L"ole32.dll");
     HRESULT (WINAPI *get)(DWORD,IMalloc **)=(void *)GetProcAddress(ole,"CoGetMalloc");
     HRESULT (WINAPI *dup_a)(LPCSTR,LPWSTR *)=(void *)GetProcAddress(sh,"SHStrDupA");

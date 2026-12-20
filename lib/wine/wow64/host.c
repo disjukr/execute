@@ -346,6 +346,12 @@ S(VerQueryValueW) {
 #define SHELL_INT(name,...) S(name) { SHELL_FN(name); return fn ? fn(__VA_ARGS__) : 0; }
 #define SHELL_HR(name,...) S(name) { SHELL_FN(name); return fn ? fn(__VA_ARGS__) : HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND); }
 #define SHELL_VOID(name,...) S(name) { SHELL_FN(name); if (fn) fn(__VA_ARGS__); return 0; }
+SHELL_VOID(ColorRGBToHLS,a[0],P(1),P(2),P(3))
+SHELL_INT(ColorHLSToRGB,a[0],a[1],a[2])
+SHELL_INT(ColorAdjustLuma,a[0],(int)a[1],a[2])
+SHELL_PTR(PathFindExtensionA,P(0))
+SHELL_PTR(StrRStrIW,P(0),P(1),P(2))
+SHELL_INT(PathCompactPathW,P(0),P(1),a[2])
 SHELL_INT(PathAppendW,P(0),P(1))
 SHELL_INT(PathIsFileSpecW,P(0))
 SHELL_PTR(PathFindNextComponentW,P(0))
