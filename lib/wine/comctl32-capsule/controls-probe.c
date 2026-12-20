@@ -4,11 +4,13 @@
 static HRESULT CALLBACK unsupported(HWND hwnd, UINT code, WPARAM wp, LPARAM lp, LONG_PTR data)
 { return E_NOTIMPL; }
 
-static int list_changes,list_reads;
+static int list_changes,list_reads,tree_changes,tree_deletes;
 static LRESULT CALLBACK control_owner(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
     if (msg==WM_NOTIFY) {
         NMHDR *hdr=(NMHDR *)lp;
+        if (hdr->code==TVN_SELCHANGEDW) ++tree_changes;
+        if (hdr->code==TVN_DELETEITEMW) ++tree_deletes;
         if (hdr->code==LVN_ITEMCHANGED) ++list_changes;
         if (hdr->code==LVN_GETDISPINFOW) {
             LVITEMW *item=&((NMLVDISPINFOW *)lp)->item;
@@ -64,6 +66,42 @@ static __declspec(noinline) void check_list(HWND parent)
     CHECK(DestroyWindow(list),95);
 }
 
+static __declspec(noinline) void check_tree(HWND parent)
+{
+    HWND tree=CreateWindowExW(0,WC_TREEVIEWW,NULL,WS_CHILD|WS_VISIBLE|TVS_HASBUTTONS|TVS_LINESATROOT,
+                              0,0,200,160,parent,(HMENU)37,0,0);
+    CHECK(tree,100);
+    TVINSERTSTRUCTW add={.hParent=TVI_ROOT,.hInsertAfter=TVI_LAST};
+    add.item.mask=TVIF_TEXT|TVIF_PARAM;
+    add.item.pszText=L"Folder";
+    add.item.lParam=0x1234;
+    HTREEITEM root=(HTREEITEM)SendMessageW(tree,TVM_INSERTITEMW,0,(LPARAM)&add);
+    CHECK(root && (HTREEITEM)SendMessageW(tree,TVM_GETNEXTITEM,TVGN_ROOT,0)==root,101);
+    add.hParent=root;
+    add.item.pszText=L"\xd55c\xae00.txt";
+    add.item.lParam=0x432100005678LL;
+    HTREEITEM child=(HTREEITEM)SendMessageW(tree,TVM_INSERTITEMW,0,(LPARAM)&add);
+    CHECK(child && SendMessageW(tree,TVM_GETCOUNT,0,0)==2 &&
+          (HTREEITEM)SendMessageW(tree,TVM_GETNEXTITEM,TVGN_CHILD,(LPARAM)root)==child &&
+          (HTREEITEM)SendMessageW(tree,TVM_GETNEXTITEM,TVGN_PARENT,(LPARAM)child)==root,102);
+    WCHAR label[32];
+    TVITEMW item={.mask=TVIF_TEXT|TVIF_PARAM,.hItem=child,.pszText=label,.cchTextMax=32};
+    CHECK(SendMessageW(tree,TVM_GETITEMW,0,(LPARAM)&item) && item.lParam==add.item.lParam &&
+          label[0]==0xd55c && label[1]==0xae00,103);
+    CHECK(!SendMessageW(tree,TVM_GETNEXTITEM,TVGN_NEXTVISIBLE,(LPARAM)root) &&
+          SendMessageW(tree,TVM_EXPAND,TVE_EXPAND,(LPARAM)root) &&
+          (HTREEITEM)SendMessageW(tree,TVM_GETNEXTITEM,TVGN_NEXTVISIBLE,(LPARAM)root)==child,104);
+    CHECK(SendMessageW(tree,TVM_SELECTITEM,TVGN_CARET,(LPARAM)child) && tree_changes==1 &&
+          (HTREEITEM)SendMessageW(tree,TVM_GETNEXTITEM,TVGN_CARET,0)==child,105);
+    union { RECT rect; HTREEITEM handle; } r={.handle=child};
+    CHECK(SendMessageW(tree,TVM_GETITEMRECT,0,(LPARAM)&r) && r.rect.top>0,106);
+    TVHITTESTINFO hit={.pt={90,r.rect.top+2}};
+    CHECK((HTREEITEM)SendMessageW(tree,TVM_HITTEST,0,(LPARAM)&hit)==child && hit.hItem==child,107);
+    CHECK(SendMessageW(tree,TVM_DELETEITEM,0,(LPARAM)root) && !SendMessageW(tree,TVM_GETCOUNT,0,0) &&
+          !SendMessageW(tree,TVM_GETITEMW,0,(LPARAM)&item) && tree_deletes==2,108);
+    CHECK(DestroyWindow(tree),109);
+}
+
 static void check_tabs(HWND parent)
 {
     HWND tabs=CreateWindowExW(0,WC_TABCONTROLW,NULL,WS_CHILD|WS_VISIBLE|TCS_FIXEDWIDTH,
@@ -99,6 +137,7 @@ void WINAPI start(void)
     CHECK(parent, 11);
     check_tabs(parent);
     check_list(parent);
+    check_tree(parent);
     HWND status=CreateStatusWindowW(WS_CHILD|WS_VISIBLE,L"Ready",parent,33);
     CHECK(status, 12);
     CHECK(GetParent(status)==parent, 13);

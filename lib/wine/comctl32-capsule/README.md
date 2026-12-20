@@ -1,6 +1,7 @@
 # Opt-in same-module COMCTL diagnostics
 
-The default AMD64 COMCTL32 includes SysTabControl32, a docked Unicode status control,
+The default AMD64 COMCTL32 includes SysTabControl32, SysListView32, SysHeader32,
+SysTreeView32, a docked Unicode status control,
 resource-backed 32-bit icon replacement for 16/32-pixel image lists, and
 TaskDialogIndirect by name and ordinal 345. Task dialogs support common and
 custom buttons, string-table resources, stock error/warning/information icons,
@@ -12,6 +13,11 @@ Icon alpha drawing targets the compact window DC at its native scale.
 Tab item management, layout, hit testing, selection, notifications and input
 come from Wine's tab.c. The compact GDI paint path supports classic tabs
 and owner drawing. Theme rendering and TCM_REMOVEIMAGE are unavailable.
+
+Report lists support stored rows and owner-data callbacks, column headers,
+selection and keyboard navigation. Trees support item hierarchies, expansion,
+selection and display callbacks. These controls use classic GDI rendering.
+Icon-view layout, grouping, label editing and themed rendering remain incomplete.
 
 Run the browser regression against a current test-enabled runtime with
 `CHROME=chromium node lib/wine/comctl32-capsule/verify-controls.mjs BUILD`.
