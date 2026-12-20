@@ -17,16 +17,30 @@ const sampleRoot="C:\\Samples\\";
 // Keep this PDF searchable. The three pages have different colors and
 // numbers, and a repeated word for testing Find Next and Find Previous.
 export function samplePDF() {
-  const objects=["<< /Type /Catalog /Pages 2 0 R >>",
+  const objects=["<< /Type /Catalog /Pages 2 0 R /PageMode /UseOutlines /Outlines 10 0 R >>",
     "<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R] /Count 3 >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
-  for (const [i,color] of ["0.06 0.30 0.65","0.02 0.45 0.35","0.70 0.23 0.15"].entries()) {
+  const pages=[
+    ["0.06 0.30 0.65","Page one","Navigate","Pick a page in the outline on the left.","Press F12 to hide or show the outline."],
+    ["0.02 0.45 0.35","Page two","Search","Press Ctrl+F and type the word in the heading.","Press F3 to jump to the next match."],
+    ["0.70 0.23 0.15","Page three","Zoom","Press Ctrl and + to zoom in.","Press Ctrl+0 to fit the whole page."],
+  ];
+  for (const [i,[color,number,title,first,second]] of pages.entries()) {
     const text="q "+color+" rg 36 456 348 100 re f Q\n"+
       "BT /F 32 Tf 1 1 1 rg 54 495 Td (Execute / 0"+(i+1)+") Tj ET\n"+
-      "BT /F 15 Tf 0.12 0.17 0.24 rg 36 406 Td (Page "+["one","two","three"][i]+". Find the heading on every page.) Tj ET\n";
+      "BT /F 12 Tf "+color+" rg 36 412 Td ("+number+") Tj ET\n"+
+      "BT /F 22 Tf 0.12 0.17 0.24 rg 36 376 Td ("+title+") Tj ET\n"+
+      "BT /F 14 Tf 0.12 0.17 0.24 rg 36 342 Td ("+first+") Tj 0 -23 Td ("+second+") Tj ET\n";
     objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 595] "+
       "/Resources << /Font << /F 3 0 R >> >> /Contents "+(5+i*2)+" 0 R >>",
       "<< /Length "+text.length+" >>\nstream\n"+text+"endstream");
+  }
+  objects.push("<< /Type /Outlines /First 11 0 R /Last 11 0 R /Count 4 >>",
+    "<< /Title (PDF guide) /Parent 10 0 R /First 12 0 R /Last 14 0 R /Count 3 /Dest [4 0 R /Fit] >>");
+  for (const [i,[,,title]] of pages.entries()) {
+    const prev=i ? " /Prev "+(11+i)+" 0 R" : "";
+    const next=i+1<pages.length ? " /Next "+(13+i)+" 0 R" : "";
+    objects.push("<< /Title ("+title+") /Parent 11 0 R"+prev+next+" /Dest ["+(4+2*i)+" 0 R /Fit] >>");
   }
   let pdf="%PDF-1.4\n",xref="xref\n0 "+(objects.length+1)+"\n0000000000 65535 f \n";
   for (const [i,body] of objects.entries()) {

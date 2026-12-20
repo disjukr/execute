@@ -55,14 +55,18 @@ test("only selected program data, fonts and generated samples are mapped",async 
   await assert.rejects(appInputs({},{}),/No local apps/);
 });
 
-test("the searchable PDF has three pages and its xref offsets point at the objects",()=>{
+test("the searchable PDF has a collapsible outline linking all three pages and valid xref offsets",()=>{
   const pdf=samplePDF().toString("ascii");
   assert.equal(pdf.match(/\/Type \/Page\b/g).length,3);
   assert.equal(pdf.match(/Execute \/ 0[123]/g).length,3);
   const offset=Number(pdf.match(/startxref\n(\d+)/)[1]);
   const [marker,range,free,...entries]=pdf.slice(offset).split("\n");
-  assert.deepEqual([marker,range,free],["xref","0 10","0000000000 65535 f "]);
-  for (let i=0;i<9;i++) assert.ok(pdf.startsWith((i+1)+" 0 obj",Number(entries[i].slice(0,10))));
+  assert.deepEqual([marker,range,free],["xref","0 15","0000000000 65535 f "]);
+  for (let i=0;i<14;i++) assert.ok(pdf.startsWith((i+1)+" 0 obj",Number(entries[i].slice(0,10))));
+  assert.match(pdf,/\/PageMode \/UseOutlines \/Outlines 10 0 R/);
+  assert.deepEqual(Array.from(pdf.matchAll(/\/Parent 11 0 R.*?\/Dest \[(\d+) 0 R \/Fit\]/g),m=>m[1]),["4","6","8"]);
+  for (const [,size,commands] of pdf.matchAll(/\/Length (\d+) >>\nstream\n([\s\S]*?)endstream/g))
+    assert.equal(commands.length,Number(size));
 });
 
 test("the guest fetches each source once and keeps edits, moves and deletions local",async()=>{
