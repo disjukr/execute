@@ -3,10 +3,13 @@
  * desktop's style as resources, never as executable guest code. The rest of
  * the compact desktop still draws classic controls. */
 enum animation_class { THEME_ANIMATIONS, THEME_TIMING, THEME_CLASSES };
+/* Native OpenThemeDataForDpi accepts 0 through 480 inclusive. Zero shares
+ * the default handle even when the desktop itself is running at 96 DPI. */
+enum { THEME_MAX_DPI=480, THEME_SLOTS=(THEME_MAX_DPI+1)*THEME_CLASSES };
 static struct {
     HTHEME handle;
     ULONG refs;
-} animation_handles[THEME_CLASSES];
+} animation_handles[THEME_SLOTS];
 static ULONG_PTR animation_serial;
 static SRWLOCK animation_lock=SRWLOCK_INIT;
 static INIT_ONCE animation_once=INIT_ONCE_STATIC_INIT;
@@ -38,9 +41,10 @@ static BOOL CALLBACK load_animations(INIT_ONCE *once,void *arg,void **context)
     return copy!=NULL;
 }
 
-HTHEME WINAPI OpenThemeData(HWND window,LPCWSTR classes)
+HTHEME WINAPI OpenThemeDataForDpi(HWND window,LPCWSTR classes,UINT dpi)
 {
     if (!classes) { SetLastError(E_POINTER); return NULL; }
+    if (dpi>THEME_MAX_DPI) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
     UINT type;
     if (CompareStringOrdinal(classes,-1,L"Animations",-1,TRUE)==CSTR_EQUAL) type=THEME_ANIMATIONS;
     else if (CompareStringOrdinal(classes,-1,L"TimingFunction",-1,TRUE)==CSTR_EQUAL) type=THEME_TIMING;
@@ -49,23 +53,32 @@ HTHEME WINAPI OpenThemeData(HWND window,LPCWSTR classes)
         SetLastError(E_PROP_ID_UNSUPPORTED);
         return NULL;
     }
+    const UINT slot=dpi*THEME_CLASSES+type;
     AcquireSRWLockExclusive(&animation_lock);
-    if (!animation_handles[type].refs)
-        animation_handles[type].handle=(HTHEME)((++animation_serial<<16)|type);
-    HTHEME result=animation_handles[type].handle;
-    animation_handles[type].refs++;
+    if (!animation_handles[slot].refs) {
+        if (!(++animation_serial<<16)) ++animation_serial;
+        animation_handles[slot].handle=(HTHEME)((animation_serial<<16)|slot);
+    }
+    HTHEME result=animation_handles[slot].handle;
+    animation_handles[slot].refs++;
     ReleaseSRWLockExclusive(&animation_lock);
+    SetLastError(ERROR_SUCCESS);
     return result;
+}
+
+HTHEME WINAPI OpenThemeData(HWND window,LPCWSTR classes)
+{
+    return OpenThemeDataForDpi(window,classes,0);
 }
 
 HRESULT WINAPI CloseThemeData(HTHEME theme)
 {
-    UINT type=LOWORD((ULONG_PTR)theme);
-    if (!theme || type>=THEME_CLASSES) return E_HANDLE;
+    UINT slot=LOWORD((ULONG_PTR)theme);
+    if (!theme || slot>=THEME_SLOTS) return E_HANDLE;
     HRESULT hr=E_HANDLE;
     AcquireSRWLockExclusive(&animation_lock);
-    if (animation_handles[type].handle==theme) {
-        if (!--animation_handles[type].refs) animation_handles[type].handle=NULL;
+    if (animation_handles[slot].handle==theme) {
+        if (!--animation_handles[slot].refs) animation_handles[slot].handle=NULL;
         hr=S_OK;
     }
     ReleaseSRWLockExclusive(&animation_lock);
@@ -75,13 +88,13 @@ HRESULT WINAPI CloseThemeData(HTHEME theme)
 static HRESULT check_animation(HTHEME theme,UINT expected,void *out,DWORD size)
 {
     if (!theme) return E_INVALIDARG;
-    UINT type=LOWORD((ULONG_PTR)theme);
+    UINT slot=LOWORD((ULONG_PTR)theme);
     AcquireSRWLockShared(&animation_lock);
-    BOOL valid=type<THEME_CLASSES && animation_handles[type].handle==theme;
+    BOOL valid=slot<THEME_SLOTS && animation_handles[slot].handle==theme;
     ReleaseSRWLockShared(&animation_lock);
     if (!valid) return E_HANDLE;
     if (!out && size) return E_INVALIDARG;
-    if (type!=expected) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    if (slot%THEME_CLASSES!=expected) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
     return S_OK;
 }
 

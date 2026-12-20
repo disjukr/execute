@@ -16,7 +16,7 @@
 static HRESULT control_property(HTHEME theme)
 {
     if (!theme) return E_HANDLE;
-    UINT type=LOWORD((ULONG_PTR)theme);
+    UINT type=LOWORD((ULONG_PTR)theme)%THEME_CLASSES;
     HRESULT hr=check_animation(theme,type,NULL,0);
     return FAILED(hr) ? hr : E_PROP_ID_UNSUPPORTED;
 }
@@ -81,7 +81,21 @@ static DWORD preference(LPCWSTR name, DWORD fallback)
     return RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
             name,RRF_RT_REG_DWORD,NULL,&n,&size) ? fallback : n;
 }
-BOOLEAN WINAPI ShouldAppsUseDarkMode(void) { return !preference(L"AppsUseLightTheme",1); }
+/* The ordinal sets a process-local preference and returns the previous
+ * value. It never changes the user's system theme. */
+static LONG preferred_app_mode;
+int WINAPI SetPreferredAppMode(int mode)
+{
+    return InterlockedExchange(&preferred_app_mode,mode);
+}
+BOOLEAN WINAPI ShouldAppsUseDarkMode(void)
+{
+    switch (InterlockedCompareExchange(&preferred_app_mode,0,0)) {
+    case 2: return TRUE;  /* ForceDark */
+    case 3: return FALSE; /* ForceLight */
+    default: return !preference(L"AppsUseLightTheme",1);
+    }
+}
 BOOLEAN WINAPI ShouldSystemUseDarkMode(void) { return !preference(L"SystemUsesLightTheme",1); }
 
 void WINAPI RefreshImmersiveColorPolicyState(void)

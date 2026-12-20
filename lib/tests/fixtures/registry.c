@@ -34,6 +34,9 @@ static void check_animation_style(void)
 {
     HMODULE theme=LoadLibraryW(L"uxtheme.dll");
     HANDLE (WINAPI *open)(HWND,LPCWSTR)=(void *)GetProcAddress(theme,"OpenThemeData");
+    HANDLE (WINAPI *open_dpi)(HWND,LPCWSTR,UINT)=(void *)GetProcAddress(theme,"OpenThemeDataForDpi");
+    int (WINAPI *prefer)(int)=(void *)GetProcAddress(theme,MAKEINTRESOURCEA(135));
+    BOOLEAN (WINAPI *dark)(void)=(void *)GetProcAddress(theme,MAKEINTRESOURCEA(132));
     HRESULT (WINAPI *close)(HANDLE)=(void *)GetProcAddress(theme,"CloseThemeData");
     HRESULT (WINAPI *timing)(HANDLE,int,void *,DWORD,DWORD *)=(void *)GetProcAddress(theme,"GetThemeTimingFunction");
     HRESULT (WINAPI *property)(HANDLE,int,int,int,void *,DWORD,DWORD *)=
@@ -41,8 +44,17 @@ static void check_animation_style(void)
     HRESULT (WINAPI *transform)(HANDLE,int,int,DWORD,void *,DWORD,DWORD *)=
         (void *)GetProcAddress(theme,"GetThemeAnimationTransform");
     if (!open || !close || !timing || !property || !transform) ExitProcess(80);
+    if (!open_dpi || !prefer || !dark) ExitProcess(141);
+    int previous=prefer(2);
+    if (!dark() || prefer(3)!=2 || dark() || prefer(previous)!=3) ExitProcess(142);
     HANDLE a=open(NULL,L"Animations"),b=open(NULL,L"ANIMATIONS"),t=open(NULL,L"timingfunction");
+    HANDLE zero=open_dpi(NULL,L"Animations",0),scaled=open_dpi(NULL,L"Animations",480);
+    HANDLE copy=open_dpi(NULL,L"Animations",480);
+    if (!scaled || scaled==a || copy!=scaled || zero!=a || close(zero)!=S_OK || close(scaled)!=S_OK ||
+        open_dpi(NULL,L"Animations",481) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(143);
     DWORD bytes=0,data[16]={0};
+    if (property(copy,9,3,1,data,4,&bytes)!=S_OK || data[0]!=2 || close(copy)!=S_OK ||
+        close(copy)!=E_HANDLE) ExitProcess(144);
     if (!a || a!=b || !t || t==a || close(a)!=S_OK ||
         property(b,9,3,1,NULL,0,&bytes)!=HRESULT_FROM_WIN32(ERROR_MORE_DATA) || bytes!=4 ||
         property(b,9,3,1,data,4,&bytes)!=S_OK || data[0]!=2 ||

@@ -2,6 +2,7 @@ LIBRARY uxtheme.dll
 EXPORTS
 GetThemeSysFont @20
 OpenThemeData @21
+OpenThemeDataForDpi
 CloseThemeData @22
 DrawThemeTextEx @23
 GetThemeTimingFunction @24
@@ -16,6 +17,7 @@ GetIsImmersiveColorUsingHighContrast @106 NONAME
 GetUserColorPreference @120
 GetColorFromPreference @121
 ShouldAppsUseDarkMode @132 NONAME
+SetPreferredAppMode @135 NONAME
 ShouldSystemUseDarkMode @138 NONAME
 IsThemeActive
 SetWindowTheme
