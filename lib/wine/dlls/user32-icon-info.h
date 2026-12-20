@@ -18,33 +18,35 @@ static BYTE *normalize_icon_dib(const BYTE *bits,DWORD size,INT width,INT height
     format_copy(&hdr,bits,sizeof(hdr));
     const UINT bpp=hdr.biBitCount;
     if (hdr.biSize!=sizeof(hdr) || hdr.biPlanes!=1 || hdr.biCompression!=BI_RGB ||
-        hdr.biWidth<1 || hdr.biWidth>256 || hdr.biHeight<2 || hdr.biHeight>512 || (hdr.biHeight&1) ||
+        hdr.biWidth<1 || hdr.biHeight<2 || (hdr.biHeight&1) ||
         (bpp!=1 && bpp!=4 && bpp!=8 && bpp!=24 && bpp!=32)) goto invalid;
     const UINT sw=hdr.biWidth,sh=hdr.biHeight/2;
     const UINT max_colors=bpp<=8 ? 1u<<bpp : 0;
     const UINT colors=hdr.biClrUsed ? hdr.biClrUsed : max_colors;
     if (colors>max_colors) goto invalid;
-    const UINT stride=((sw*bpp+31)/32)*4,mask_stride=icon_mask_stride(sw);
-    const UINT offset=sizeof(hdr)+colors*4,mask_offset=offset+stride*sh;
-    if (size<mask_offset+mask_stride*sh && !(bpp==32 && size==mask_offset)) goto invalid;
+    const UINT64 row_bytes=(((UINT64)sw*bpp+31)/32)*4;
+    const UINT offset=sizeof(hdr)+colors*4,mask_stride=icon_mask_stride(sw);
+    if (offset+row_bytes*sh>size) goto invalid;
+    const UINT stride=row_bytes,mask_offset=offset+stride*sh;
+    if (size-mask_offset<(UINT64)mask_stride*sh && !(bpp==32 && size==mask_offset)) goto invalid;
     if (!width) width=flags&LR_DEFAULTSIZE ? 32 : sw;
     if (!height) height=flags&LR_DEFAULTSIZE ? 32 : sh;
-    if (width<1 || width>256 || height<1 || height>256) goto invalid;
+    const UINT length=icon_dib_length(width,height);
+    if (!length) goto invalid;
 
     const UINT w=width,h=height,bytes=w*h*4,mask_out=icon_mask_stride(w);
-    const UINT length=sizeof(hdr)+bytes+mask_out*h;
     BYTE *dib=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,length);
     if (!dib) return NULL;
     *(BITMAPINFOHEADER *)dib=(BITMAPINFOHEADER){sizeof(hdr),w,h*2,1,32,BI_RGB,bytes};
     BYTE *rgba=dib+sizeof(hdr),*and_bits=rgba+bytes;
     for (UINT y=0;y<h;y++) {
-        const UINT sy=sh-1-(h-1-y)*sh/h;
+        const UINT sy=sh-1-(UINT64)(h-1-y)*sh/h;
         const BYTE *row=bits+offset+sy*stride;
         for (UINT x=0;x<w;x++) {
-            const UINT sx=x*sw/w;
+            const UINT sx=(UINT64)x*sw/w;
             const BYTE *pixel;
             if (colors) {
-                const UINT idx=(row[sx*bpp/8]>>(8-bpp-(sx*bpp%8)))&(max_colors-1);
+                const UINT idx=(row[(UINT64)sx*bpp/8]>>(8-bpp-(sx*bpp%8)))&(max_colors-1);
                 if (idx>=colors) {
                     HeapFree(GetProcessHeap(),0,dib);
                     goto invalid;
@@ -95,13 +97,13 @@ HICON WINAPI CreateIconIndirect(ICONINFO *info)
     if (!info || !info->fIcon || !info->hbmColor || !info->hbmMask ||
         !GetObjectW(info->hbmColor,sizeof(color),&color) ||
         !GetObjectW(info->hbmMask,sizeof(mask),&mask) ||
-        color.bmWidth<1 || color.bmWidth>256 || color.bmHeight<1 || color.bmHeight>256 ||
+        !icon_dib_length(color.bmWidth,color.bmHeight) ||
         color.bmWidth!=mask.bmWidth || color.bmHeight!=mask.bmHeight || mask.bmBitsPixel!=1) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     const UINT w=color.bmWidth,h=color.bmHeight,bytes=w*h*4;
-    const UINT length=sizeof(BITMAPINFOHEADER)+bytes+((w+31)/32)*4*h;
+    const UINT length=icon_dib_length(w,h);
     BITMAPINFO rgb={.bmiHeader={sizeof(BITMAPINFOHEADER),w,h,1,32,BI_RGB,bytes}};
     struct { BITMAPINFOHEADER header; RGBQUAD palette[2]; } mono={
         .header={sizeof(BITMAPINFOHEADER),w,h,1,1,BI_RGB}};
@@ -124,17 +126,14 @@ HICON WINAPI CreateIconIndirect(ICONINFO *info)
  * User32 owns the original. The caller owns both GetIconInfo bitmaps. */
 static BOOL copy_icon_planes(const BYTE *data,UINT length,ICONINFO *out)
 {
-    if (length<62) { SetLastError(ERROR_INVALID_CURSOR_HANDLE); return FALSE; }
-    const UINT w=icon_dimension(data[6]),h=icon_dimension(data[7]);
-    const UINT size=w*h*4,mask_bytes=icon_mask_stride(w)*h;
-    BITMAPINFO color={0};
-    for (unsigned i=0;i<40;i++) ((BYTE *)&color)[i]=data[22+i];
-    if (color.bmiHeader.biSize!=40 || color.bmiHeader.biWidth!=(LONG)w ||
-        color.bmiHeader.biHeight!=(LONG)(2*h) || color.bmiHeader.biBitCount!=32 ||
-        color.bmiHeader.biCompression!=BI_RGB || length!=62+size+mask_bytes) {
+    UINT w,h;
+    if (length<22 || !icon_dib_dimensions(data+22,length-22,&w,&h)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
+    const UINT size=w*h*4,mask_bytes=icon_mask_stride(w)*h;
+    BITMAPINFO color={0};
+    format_copy(&color,data+22,40);
     color.bmiHeader.biHeight=h;
     color.bmiHeader.biSizeImage=size;
     struct { BITMAPINFOHEADER hdr; RGBQUAD palette[2]; } mask={

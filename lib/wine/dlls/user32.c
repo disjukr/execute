@@ -1571,37 +1571,53 @@ int WINAPI GetWindowRgn(HWND hwnd,HRGN region)
     HeapFree(GetProcessHeap(),0,data);
     return kind;
 }
-static BOOL register_icon_pixels(const BYTE *pixels,DWORD size,const BYTE *entry,HICON icon,BOOL owned)
-{
-    const UINT_PTR bits=(UINT_PTR)pixels;
-    if (!bits || size<8) return FALSE;
-    const UINT64 handle=(UINT_PTR)icon;
-    unsigned fields[]={(unsigned)handle,(unsigned)(handle>>32),(unsigned)bits,(unsigned)((UINT64)bits>>32),
-        size,*(const DWORD *)entry,*(const DWORD *)(entry+4)};
-    BOOL registered=GuiRequest(NULL,GUI_ICON_RESOURCE,owned,fields);
-    if (registered) remember_compact_icon(icon,entry,(const BYTE *)bits,size);
-    return registered;
-}
+static BOOL register_icon_pixels(const BYTE *pixels,DWORD size,const BYTE *entry,HICON icon,BOOL owned);
 #ifdef _WIN64
 #include "user32-cursor-file.h"
 #endif
 #include "user32-icon-info.h"
-static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,HICON icon,BOOL owned)
+
+static BOOL register_icon_pixels(const BYTE *pixels,DWORD size,const BYTE *entry,HICON icon,BOOL owned)
+{
+    if (!pixels || size<8) return FALSE;
+    UINT w,h,bytes=size;
+    BOOL planes=icon_dib_dimensions(pixels,size,&w,&h);
+    BYTE *preview=NULL,header[8];
+    format_copy(header,entry,8);
+    /* Only the browser's presentation ICO needs byte-sized dimensions. */
+    if (planes && (w>256 || h>256)) {
+        UINT edge=w>h ? w : h;
+        UINT cx=(UINT64)w*256/edge,cy=(UINT64)h*256/edge;
+        header[0]=cx ? cx : 1;
+        header[1]=cy ? cy : 1;
+        preview=normalize_icon_dib(pixels,size,icon_dimension(header[0]),icon_dimension(header[1]),0,&bytes);
+        if (!preview) return FALSE;
+    }
+    const UINT64 bits=(UINT_PTR)(preview ? preview : pixels),handle=(UINT_PTR)icon;
+    unsigned fields[]={(unsigned)handle,(unsigned)(handle>>32),(unsigned)bits,(unsigned)(bits>>32),bytes,0,0};
+    format_copy(fields+5,header,8);
+    BOOL registered=GuiRequest(NULL,GUI_ICON_RESOURCE,owned,fields);
+    if (preview) HeapFree(GetProcessHeap(),0,preview);
+    if (registered && planes) remember_compact_icon(icon,entry,pixels,size);
+    return registered;
+}
+
+static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,HICON icon,BOOL owned,
+                                UINT width,UINT height)
 {
     const BYTE *bits=LockResource(LoadResource(module,image));
     const DWORD size=SizeofResource(module,image);
-    /* Resource groups may point to paletted icons. Keep an ordinary 32-bit
-     * DIB with an AND plane for class copies, GetIconInfo and DrawIconEx. */
-    const BITMAPINFOHEADER *hdr=(const BITMAPINFOHEADER *)bits;
-    if (hdr && size>=sizeof(*hdr) && hdr->biSize==sizeof(*hdr) && hdr->biCompression==BI_RGB) {
-        const UINT w=icon_dimension(entry[0]),h=icon_dimension(entry[1]);
-        const UINT bpp=hdr->biBitCount;
-        if (bpp==1 || bpp==4 || bpp==8 || bpp==24 ||
-            (bpp==32 && size!=sizeof(*hdr)+(w*4+icon_mask_stride(w))*h)) {
-            UINT length;
-            BYTE *dib=normalize_icon_dib(bits,size,w,h,0,&length);
+    if (!bits || size<8) return FALSE;
+    BITMAPINFOHEADER hdr;
+    if (size>=sizeof(hdr)) {
+        format_copy(&hdr,bits,sizeof(hdr));
+        if (hdr.biSize==sizeof(hdr) && hdr.biCompression==BI_RGB) {
+            UINT length,w,h;
+            const BYTE normalized[8]={(BYTE)width,(BYTE)height,0,0,1,0,32,0};
+            if (icon_dib_dimensions(bits,size,&w,&h) && w==width && h==height)
+                return register_icon_pixels(bits,size,normalized,icon,owned);
+            BYTE *dib=normalize_icon_dib(bits,size,width,height,0,&length);
             if (!dib) return FALSE;
-            const BYTE normalized[8]={entry[0],entry[1],0,0,1,0,32,0};
             BOOL result=register_icon_pixels(dib,length,normalized,icon,owned);
             HeapFree(GetProcessHeap(),0,dib);
             return result;
@@ -1609,28 +1625,85 @@ static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,H
     }
     return register_icon_pixels(bits,size,entry,icon,owned);
 }
-static HICON resource_icon(HINSTANCE module,HRSRC group)
+
+struct shared_icon {
+    struct shared_icon *next;
+    HRSRC group;
+    INT width,height;
+};
+static struct shared_icon *shared_icons;
+static RTL_CRITICAL_SECTION shared_icons_lock={.LockCount=-1};
+
+/* Wine user32/cursoricon.c finds the closest size, then the closest depth
+ * among entries with the same horizontal and vertical differences. */
+static HICON load_group_icon(HINSTANCE module,HRSRC group,INT width,INT height,UINT flags)
 {
     if (!group) return NULL;
     const BYTE *dir=LockResource(LoadResource(module,group));
-    DWORD size=SizeofResource(module,group);
-    if (!dir || size<20 || *(const WORD *)(dir+4)==0) return NULL;
-    const BYTE *entry=dir+6;
-    HRSRC image=FindResourceW(module,MAKEINTRESOURCEW(*(const WORD *)(entry+12)),MAKEINTRESOURCEW(3));
-    if (image) register_icon_image(module,image,entry,(HICON)group,FALSE);
-    return (HICON)group;
+    const DWORD size=SizeofResource(module,group);
+    if (!dir || size<20 || *(const WORD *)dir || *(const WORD *)(dir+2)!=1) return NULL;
+    const UINT count=*(const WORD *)(dir+4);
+    if (!count || count>(size-6)/14) return NULL;
+    if (flags&LR_DEFAULTSIZE) {
+        if (!width) width=GetSystemMetrics(SM_CXICON);
+        if (!height) height=GetSystemMetrics(SM_CYICON);
+    }
+    const BOOL owned=!(flags&LR_SHARED);
+    if (!owned) {
+        EnterCriticalSection(&shared_icons_lock);
+        for (struct shared_icon *it=shared_icons;it;it=it->next) {
+            if (it->group==group && (!width || it->width==width) && (!height || it->height==height)) {
+                LeaveCriticalSection(&shared_icons_lock);
+                return (HICON)it;
+            }
+        }
+    }
+    if (!width && !height) {
+        width=icon_dimension(dir[6]);
+        height=icon_dimension(dir[7]);
+    }
+    const BYTE *best=NULL;
+    UINT dx=0,dy=0,depth_diff=0;
+    for (UINT i=0;i<count;i++) {
+        const BYTE *entry=dir+6+i*14;
+        INT x=width-(INT)icon_dimension(entry[0]),y=height-(INT)icon_dimension(entry[1]);
+        UINT ax=x<0 ? -x : x,ay=y<0 ? -y : y;
+        const UINT bits=*(const WORD *)(entry+6);
+        const UINT difference=bits<=32 ? 32-bits : bits-32;
+        if (best && ax+ay>=dx+dy && (ax!=dx || ay!=dy || difference>=depth_diff)) continue;
+        dx=ax;
+        dy=ay;
+        depth_diff=difference;
+        best=entry;
+    }
+    if (!width) width=icon_dimension(best[0]);
+    if (!height) height=icon_dimension(best[1]);
+    HRSRC image=FindResourceW(module,MAKEINTRESOURCEW(*(const WORD *)(best+12)),MAKEINTRESOURCEW(3));
+    HICON icon=image ? HeapAlloc(GetProcessHeap(),0,owned ? 1 : sizeof(struct shared_icon)) : NULL;
+    if (icon && !register_icon_image(module,image,best,icon,owned,width,height)) {
+        HeapFree(GetProcessHeap(),0,icon);
+        icon=NULL;
+    }
+    if (!owned) {
+        if (icon) {
+            struct shared_icon *item=(struct shared_icon *)icon;
+            *item=(struct shared_icon){shared_icons,group,width,height};
+            shared_icons=item;
+        }
+        LeaveCriticalSection(&shared_icons_lock);
+    }
+    return icon;
 }
+
 HICON WINAPI LoadIconW(HINSTANCE mod,LPCWSTR name)
 {
-    return mod ? resource_icon(mod,FindResourceW(mod,name,MAKEINTRESOURCEW(14))) : (HICON)name;
+    return mod ? load_group_icon(mod,FindResourceW(mod,name,MAKEINTRESOURCEW(14)),0,0,LR_SHARED|LR_DEFAULTSIZE) : (HICON)name;
 }
 HICON WINAPI LoadIconA(HINSTANCE mod,LPCSTR name)
 {
-    return mod ? resource_icon(mod,FindResourceA(mod,name,MAKEINTRESOURCEA(14))) : (HICON)name;
+    return mod ? load_group_icon(mod,FindResourceA(mod,name,MAKEINTRESOURCEA(14)),0,0,LR_SHARED|LR_DEFAULTSIZE) : (HICON)name;
 }
 #include "user32-bitmap.h"
-/* Wine cursoricon.c selects a group resource image by size and bit depth.
- * Compact icons retain the decoded browser asset at a resource's native size. */
 HANDLE WINAPI LoadImageW(HINSTANCE module,LPCWSTR name,UINT type,INT width,INT height,UINT flags)
 {
     if (type==IMAGE_BITMAP) return load_bitmap(module,name,width,height,flags);
@@ -1647,42 +1720,8 @@ HANDLE WINAPI LoadImageW(HINSTANCE module,LPCWSTR name,UINT type,INT width,INT h
         return NULL;
     }
     HRSRC group=FindResourceW(module,name,MAKEINTRESOURCEW(14));
-    if (!group) return NULL;
-    const BYTE *dir=LockResource(LoadResource(module,group));
-    const DWORD size=SizeofResource(module,group);
-    if (!dir || size<20 || *(const WORD *)dir || *(const WORD *)(dir+2)!=1) return NULL;
-    const UINT count=*(const WORD *)(dir+4);
-    if (!count || count>(size-6)/14) return NULL;
-    if (flags&LR_DEFAULTSIZE) {
-        if (!width) width=32;
-        if (!height) height=32;
-    }
-    if (!width) width=dir[6] ? dir[6] : 256;
-    if (!height) height=dir[7] ? dir[7] : 256;
-    const BYTE *best=NULL;
-    INT depth_diff=INT_MAX;
-    for (UINT i=0;i<count;i++) {
-        const BYTE *entry=dir+6+i*14;
-        if (width!=(entry[0] ? entry[0] : 256) || height!=(entry[1] ? entry[1] : 256)) continue;
-        const INT bits=*(const WORD *)(entry+6);
-        const INT difference=bits<=32 ? 32-bits : bits-32;
-        if (difference>=depth_diff) continue;
-        depth_diff=difference;
-        best=entry;
-    }
-    if (!best) {
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return NULL;
-    }
-    HRSRC image=FindResourceW(module,MAKEINTRESOURCEW(*(const WORD *)(best+12)),MAKEINTRESOURCEW(3));
-    if (!image) return NULL;
-    const BOOL owned=!(flags&LR_SHARED);
-    HICON icon=owned ? HeapAlloc(GetProcessHeap(),0,1) : (HICON)image;
-    if (!icon || register_icon_image(module,image,best,icon,owned)) return icon;
-    if (owned) HeapFree(GetProcessHeap(),0,icon);
-    return NULL;
+    return load_group_icon(module,group,width,height,flags);
 }
-
 BOOL WINAPI DestroyIcon(HICON icon)
 {
 #ifdef _WIN64
@@ -1714,10 +1753,16 @@ HANDLE WINAPI CopyImage(HANDLE image,UINT type,INT width,INT height,UINT flags)
     UINT size;
     BYTE *buffer=copy_compact_icon(image,&size);
     if (!buffer) return NULL;
-    if (!width) width=(flags&LR_DEFAULTSIZE) ? 32 : icon_dimension(buffer[6]);
-    if (!height) height=(flags&LR_DEFAULTSIZE) ? 32 : icon_dimension(buffer[7]);
+    UINT w,h;
+    if (size<22 || !icon_dib_dimensions(buffer+22,size-22,&w,&h)) {
+        HeapFree(GetProcessHeap(),0,buffer);
+        SetLastError(ERROR_INVALID_CURSOR_HANDLE);
+        return NULL;
+    }
+    if (!width) width=(flags&LR_DEFAULTSIZE) ? 32 : w;
+    if (!height) height=(flags&LR_DEFAULTSIZE) ? 32 : h;
     HICON copy=NULL;
-    if (width==icon_dimension(buffer[6]) && height==icon_dimension(buffer[7])) {
+    if (width==w && height==h) {
         copy=HeapAlloc(GetProcessHeap(),0,1);
         if (copy && !register_icon_pixels(buffer+22,size-22,buffer+6,copy,TRUE)) {
             HeapFree(GetProcessHeap(),0,copy);

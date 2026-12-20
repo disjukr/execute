@@ -1,4 +1,4 @@
-/* The broker retains the presentation asset. Keep the bounded resource payload
+/* The broker retains the presentation asset. Keep the original pixel planes
  * in the owning guest for operations that make a private GDI copy of an icon. */
 struct compact_icon {
     struct compact_icon *next;
@@ -20,10 +20,31 @@ static struct compact_icon **find_compact_icon(HICON handle)
 static UINT icon_dimension(BYTE size) { return size ? size : 256; }
 static UINT icon_mask_stride(UINT width) { return ((width+31)/32)*4; }
 
+/* The directory byte only represents 1..256. The two DIB planes may be
+ * larger after loading or copying at a caller-specified size. */
+static UINT icon_dib_length(UINT w,UINT h)
+{
+    if (!w || !h || w>INT_MAX/4 || h>INT_MAX/2) return 0;
+    UINT64 bytes=40+(UINT64)(w*4+icon_mask_stride(w))*h;
+    if (bytes>MAXDWORD-22 || bytes>SIZE_MAX-sizeof(struct compact_icon)-22) return 0;
+    return bytes;
+}
+
+static BOOL icon_dib_dimensions(const BYTE *dib,UINT size,UINT *width,UINT *height)
+{
+    BITMAPINFOHEADER hdr;
+    if (size<sizeof(hdr)) return FALSE;
+    format_copy(&hdr,dib,sizeof(hdr));
+    if (hdr.biSize!=sizeof(hdr) || hdr.biBitCount!=32 || hdr.biPlanes!=1 ||
+        hdr.biCompression!=BI_RGB || (hdr.biHeight&1) ||
+        size!=icon_dib_length(hdr.biWidth,hdr.biHeight/2)) return FALSE;
+    *width=hdr.biWidth;
+    *height=hdr.biHeight/2;
+    return TRUE;
+}
+
 static void remember_compact_icon(HICON handle, const BYTE *entry, const BYTE *dib, UINT size)
 {
-    UINT width=icon_dimension(entry[0]),height=icon_dimension(entry[1]);
-    if (size!=40+(width*4+icon_mask_stride(width))*height) return;
     struct compact_icon *record = HeapAlloc(GetProcessHeap(), 0, sizeof(*record) + 22 + size);
     if (!record) return;
     record->handle = handle;

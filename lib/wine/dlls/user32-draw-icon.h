@@ -9,11 +9,8 @@ BOOL WINAPI DrawIconEx(HDC target,INT x,INT y,HICON icon,INT width,INT height,UI
     UINT length;
     BYTE *ico=copy_compact_icon(icon,&length);
     if (!ico) return FALSE;
-    const UINT w=icon_dimension(ico[6]),h=icon_dimension(ico[7]);
-    BITMAPINFOHEADER source;
-    for (UINT i=0;i<sizeof(source);i++) ((BYTE *)&source)[i]=ico[22+i];
-    if (length!=62+(w*4+icon_mask_stride(w))*h || source.biSize!=40 || source.biBitCount!=32 || source.biPlanes!=1 ||
-        source.biWidth!=(LONG)w || source.biHeight!=(LONG)(h*2) || source.biCompression!=BI_RGB) {
+    UINT w,h;
+    if (length<22 || !icon_dib_dimensions(ico+22,length-22,&w,&h)) {
         HeapFree(GetProcessHeap(),0,ico);
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;

@@ -89,6 +89,25 @@ static void check_paletted_icon(HDC dc)
     CHECK(PatBlt(dc,0,0,4,2,WHITENESS) && DrawIconEx(dc,0,0,image,4,2,0,NULL,DI_NORMAL) &&
           GetPixel(dc,1,0)==RGB(255,0,0) && GetPixel(dc,3,0)==RGB(0,0,255) &&
           GetPixel(dc,3,1)==RGB(255,255,255) && DestroyIcon(image),148);
+
+    HICON large=LoadImageW(module,MAKEINTRESOURCEW(105),IMAGE_ICON,32,32,LR_SHARED);
+    CHECK(large && large!=shared &&
+          LoadImageW(module,MAKEINTRESOURCEW(105),IMAGE_ICON,32,32,LR_SHARED)==large &&
+          LoadImageW(module,MAKEINTRESOURCEW(105),IMAGE_ICON,2,2,LR_SHARED)==shared,149);
+    BITMAP bm;
+    CHECK(GetIconInfo(large,&planes) && GetObjectW(planes.hbmColor,sizeof(bm),&bm) &&
+          bm.bmWidth==32 && bm.bmHeight==32 &&
+          DeleteObject(planes.hbmColor) && DeleteObject(planes.hbmMask),150);
+    HICON scaled=LoadImageW(module,MAKEINTRESOURCEW(105),IMAGE_ICON,512,258,0);
+    HICON copy=CopyImage(scaled,IMAGE_ICON,0,0,0);
+    CHECK(scaled && copy && copy!=scaled && DestroyIcon(scaled) && GetIconInfo(copy,&planes),151);
+    CHECK(GetObjectW(planes.hbmColor,sizeof(bm),&bm) && bm.bmWidth==512 && bm.bmHeight==258 &&
+          GetObjectW(planes.hbmMask,sizeof(bm),&bm) && bm.bmWidth==512 && bm.bmHeight==258 &&
+          DeleteObject(planes.hbmColor) && DeleteObject(planes.hbmMask),152);
+    CHECK(PatBlt(dc,0,0,4,2,WHITENESS) && DrawIconEx(dc,0,0,copy,4,2,0,NULL,DI_NORMAL) &&
+          GetPixel(dc,1,0)==RGB(255,0,0) && GetPixel(dc,3,0)==RGB(0,0,255) &&
+          GetPixel(dc,3,1)==RGB(255,255,255) && DestroyIcon(copy),153);
+    CHECK(!CopyImage(large,IMAGE_ICON,65536,65536,0) && !CopyImage(large,IMAGE_ICON,INT_MAX,2,0),154);
 }
 
 void start(void)
