@@ -32,7 +32,14 @@ static struct wm_char_mapping_data *get_wmchar_data(BOOL create)
     return (void *)(__readfsdword(0x18)+0x44);
 }
 #include "wine-user32-ansi.inc"
-BOOL WINAPI GetKeyboardState(BYTE *out) {return out && GuiRequest(NULL,GUI_KEYBOARD_STATE,0,(unsigned *)out);}
+BOOL WINAPI GetKeyboardState(BYTE *out)
+{
+    if (!out) { SetLastError(ERROR_NOACCESS); return FALSE; }
+    unsigned status=GuiRequest(NULL,GUI_KEYBOARD_STATE,GUEST_KEYBOARD_SNAPSHOT,(unsigned *)out);
+    if (!status) return TRUE;
+    SetLastError(RtlNtStatusToDosError(status));
+    return FALSE;
+}
 BOOL WINAPI GetClientRect(HWND h,RECT *r) {
     return r && GuiRequest(h,GUI_READ_WINDOW_GEOMETRY,WINDOW_GEOMETRY_CLIENT_RECT,(unsigned *)r);
 }

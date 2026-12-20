@@ -81,6 +81,7 @@ IsWindow @81
 GetWindowThreadProcessId @72
 GetDesktopWindow @39
 GetGUIThreadInfo @48
+AttachThreadInput
 GetKeyboardState @50
 GetKeyState @49
 SetFocus @105

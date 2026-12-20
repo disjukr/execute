@@ -162,6 +162,7 @@ static void release_display_window(struct window *w)
     w->thread->desktop_users--;
     release_object(w);
 }
+static void release_input_attachments(struct msg_queue *queue);
 static void gui_thread_cleanup(struct thread *thread)
 {
     if (thread->process->running_threads==1 && foreground_grantee==thread->process->id)
@@ -172,7 +173,11 @@ static void gui_thread_cleanup(struct thread *thread)
     struct window *w;
     while ((w=next_user_handle(&handle,NTUSER_OBJ_WINDOW)))
         if (w->thread==thread) release_display_window(w);
-    if (thread->queue) { release_object(thread->queue); thread->queue=NULL; }
+    if (thread->queue) {
+        release_input_attachments(thread->queue);
+        release_object(thread->queue);
+        thread->queue=NULL;
+    }
 }
 /* Wine keeps the message-only tree under a second, invisible desktop
  * window. Both roots have a real HWND and neither has a GUI thread. */
@@ -212,6 +217,7 @@ static int start_display(void)
     return 1;
 }
 
+#include "gui-thread-input.h"
 static struct rectangle requested_window_region[GUEST_WINDOW_REGION_LIMIT];
 EXPORT("windowRegionBuffer") uintptr_t window_region_buffer(void) { return (uintptr_t)requested_window_region; }
 

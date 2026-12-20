@@ -333,6 +333,7 @@ HWND ChangeGuestFocus(HWND hwnd);
 HWND WINAPI SetFocus(HWND hwnd) { return ChangeGuestFocus(hwnd); }
 #endif
 BOOL WINAPI GetKeyboardState(BYTE *state) { return ReadGuestKeyboardState(state); }
+#endif
 BOOL WINAPI SetKeyboardState(BYTE *state)
 {
     if (!state || GuiRequest(NULL,GUI_KEYBOARD_STATE,GUEST_SET_KEYBOARD_SNAPSHOT,(unsigned *)state))
@@ -342,7 +343,6 @@ BOOL WINAPI SetKeyboardState(BYTE *state)
     }
     return TRUE;
 }
-#endif
 
 DWORD WINAPI InSendMessageEx(PVOID reserved)
 {
@@ -440,6 +440,15 @@ BOOL WINAPI SetThreadDesktop(HDESK desktop)
     SetLastError(error);
     return FALSE;
 }
+BOOL WINAPI AttachThreadInput(DWORD from,DWORD to,BOOL attach)
+{
+    unsigned ids[]={from,to};
+    unsigned status=GuiRequest(NULL,GUI_ATTACH_THREAD_INPUT,!!attach,ids);
+    if (!status) return TRUE;
+    SetLastError(RtlNtStatusToDosError(status));
+    return FALSE;
+}
+
 BOOL WINAPI GetGUIThreadInfo(DWORD tid,GUITHREADINFO *info)
 {
 #ifdef _WIN64

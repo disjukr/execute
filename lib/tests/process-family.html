@@ -13,6 +13,8 @@ try {
     : location.search === '?custom-cursor' ? 'custom-cursor.exe'
     : location.search === '?choose-color' ? 'choose-color.exe'
     : location.search === '?menu-geometry' ? 'menu-geometry.exe'
+    : location.search === '?thread-input' ? 'thread-input.exe'
+    : location.search === '?wow64-thread-input' ? 'wow64-thread-input.exe'
     : location.search === '?wow64-menu-geometry' ? 'wow64-menu-geometry.exe'
     : location.search === '?tls' ? 'static-tls.exe'
     : location.search === '?char-next' ? 'user32-char-next.exe'
@@ -147,7 +149,7 @@ try {
   if (vulkanFixture) await Promise.all(['vulkan-1.dll','user32.dll','gdi32.dll','kernelbase.dll','ucrtbase.dll'].map(async name => {
     files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
   }));
-  if (name.startsWith('user32-char-') || name.startsWith('wow64-') || name.startsWith('winsock-')) {
+  if (name.startsWith('user32-char-') || name.startsWith('wow64-') || name.startsWith('winsock-') || name==='thread-input.exe') {
     const extra=name.endsWith('32.exe') || name.startsWith('wow64-') ?
       ['wow64host.exe','user32.dll','gdi32.dll','kernelbase.dll','i386-user32.dll','i386-kernel32.dll','i386-ntdll.dll','i386-gdi32.dll'] :
       ['user32.dll','kernelbase.dll','gdi32.dll'];
