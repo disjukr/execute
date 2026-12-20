@@ -227,6 +227,7 @@ static BOOL register_status_class(void)
 BOOL register_tab_class(void);
 BOOL register_list_class(void);
 BOOL register_tree_class(void);
+BOOL register_progress_class(void);
 
 BOOLEAN WINAPI RegisterClassNameW(LPCWSTR name)
 {
@@ -234,6 +235,7 @@ BOOLEAN WINAPI RegisterClassNameW(LPCWSTR name)
     if (CompareStringOrdinal(name, -1, STATUSCLASSNAMEW, -1, TRUE) == CSTR_EQUAL) return register_status_class();
     if (CompareStringOrdinal(name, -1, WC_TABCONTROLW, -1, TRUE) == CSTR_EQUAL) return register_tab_class();
     if (CompareStringOrdinal(name, -1, WC_LISTVIEWW, -1, TRUE) == CSTR_EQUAL) return register_list_class();
+    if (CompareStringOrdinal(name, -1, PROGRESS_CLASSW, -1, TRUE) == CSTR_EQUAL) return register_progress_class();
     if (CompareStringOrdinal(name, -1, WC_TREEVIEWW, -1, TRUE) == CSTR_EQUAL) return register_tree_class();
     return FALSE;
 }

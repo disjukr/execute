@@ -30,6 +30,23 @@ static LRESULT CALLBACK control_owner(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 
+static __declspec(noinline) void check_progress(HWND parent)
+{
+    HWND bar=CreateWindowExW(0,PROGRESS_CLASSW,L"",WS_CHILD|WS_VISIBLE|PBS_SMOOTH,
+                             0,0,260,20,parent,(HMENU)37,0,0);
+    PBRANGE range;
+    CHECK(bar && SendMessageW(bar,PBM_GETRANGE,FALSE,(LPARAM)&range)==100 &&
+          !range.iLow && range.iHigh==100 && SendMessageW(bar,PBM_GETSTEP,0,0)==10,120);
+    CHECK(SendMessageW(bar,PBM_SETRANGE32,0,100000)==MAKELONG(0,100) &&
+          !SendMessageW(bar,PBM_SETPOS,99995,0) && SendMessageW(bar,PBM_STEPIT,0,0)==99995 &&
+          SendMessageW(bar,PBM_GETPOS,0,0)==5,121);
+    CHECK(SendMessageW(bar,PBM_DELTAPOS,-30,0)==5 && !SendMessageW(bar,PBM_GETPOS,0,0) &&
+          SendMessageW(bar,PBM_SETSTATE,PBST_ERROR,0)==PBST_NORMAL &&
+          SendMessageW(bar,PBM_GETSTATE,0,0)==PBST_ERROR,122);
+    SendMessageW(bar,PBM_SETBARCOLOR,0,RGB(0,255,45));
+    CHECK(SendMessageW(bar,PBM_GETBARCOLOR,0,0)==RGB(0,255,45) && DestroyWindow(bar),123);
+}
+
 static __declspec(noinline) void check_list(HWND parent)
 {
     HWND list=CreateWindowExW(0,WC_LISTVIEWW,NULL,WS_CHILD|WS_VISIBLE|LVS_REPORT,
@@ -149,6 +166,7 @@ void WINAPI start(void)
     CHECK(parent, 11);
     check_tabs(parent);
     check_list(parent);
+    check_progress(parent);
     check_tree(parent);
     HWND status=CreateStatusWindowW(WS_CHILD|WS_VISIBLE,L"Ready",parent,33);
     CHECK(status, 12);

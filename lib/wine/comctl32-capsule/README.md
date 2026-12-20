@@ -1,7 +1,7 @@
 # Opt-in same-module COMCTL diagnostics
 
 The default AMD64 COMCTL32 includes SysTabControl32, SysListView32, SysHeader32,
-SysTreeView32, a docked Unicode status control,
+SysTreeView32, msctls_progress32, a docked Unicode status control,
 resource-backed 32-bit icon replacement for 16/32-pixel image lists, and
 TaskDialogIndirect by name and ordinal 345. Task dialogs support common and
 custom buttons, string-table resources, stock error/warning/information icons,
@@ -14,6 +14,8 @@ Tab item management, layout, hit testing, selection, notifications and input
 come from Wine's tab.c. The compact GDI paint path supports classic tabs
 and owner drawing. Theme rendering and TCM_REMOVEIMAGE are unavailable.
 
+Progress bars use Wine's classic GDI renderer, including range, step,
+colors, state and marquee timers.
 Report lists support stored rows and owner-data callbacks, column headers,
 selection and keyboard navigation. Trees support item hierarchies, expansion,
 selection and display callbacks. These controls use classic GDI rendering.
