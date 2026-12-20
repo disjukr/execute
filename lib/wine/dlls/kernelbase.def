@@ -1049,3 +1049,4 @@ GetConsoleDisplayMode @1115
 GetPackagesByPackageFamily @1116
 IsValidLanguageGroup @1117
 EnumSystemCodePagesW @1118
+RegDeleteKeyValueW=execute_RegDeleteKeyValueW @1119

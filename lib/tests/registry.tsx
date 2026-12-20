@@ -88,6 +88,22 @@ const registry: ExecuteRegistry = {
     return "deleted";
   },
 };
+function registryWithValueDeletion(): ExecuteRegistry {
+  let deleted=false;
+  return {
+    ...registry,
+    readValue(key,name,signal) {
+      if (name==="Counter" && deleted) return;
+      return registry.readValue(key,name,signal);
+    },
+    deleteValue(key,name,signal) {
+      if (!validKey(key,signal) || !/\\Nested$/i.test(key.path) || name!=="Counter" || deleted)
+        return false;
+      deleted=true;
+      return true;
+    },
+  };
+}
 export async function launchWithRegistry(query: URLSearchParams) {
   policyRules=query.has("rules");
   nestedExists=true;
@@ -97,7 +113,7 @@ export async function launchWithRegistry(query: URLSearchParams) {
   const name = query.has("x86") ? "registry32.exe" : "registry.exe";
   const path = "C:\\" + name;
   const exe = await fetch("./" + name).then(response => response.blob());
-  const mode = ["absent","container","rules"].find(name => query.has(name));
+  const mode = ["absent","container","rules","delete-value"].find(name => query.has(name));
   return runExecutable({ path, args: mode ? [mode] : [] }, {
     display: document.querySelector<HTMLElement>("#desktop")!,
     assetsURL: "../assets/",
@@ -105,7 +121,8 @@ export async function launchWithRegistry(query: URLSearchParams) {
       [path]: exe, "C:\\test.msstyles": exe,
       "C:\\fixture.ini": new Blob(["[main]\r\nname=Test\r\n"]),
     }),
-    registry: mode==="absent" ? undefined : mode==="container" ? profileRegistry({}) : registry,
+    registry: mode==="absent" ? undefined : mode==="container" ? profileRegistry({}) :
+      mode==="delete-value" ? registryWithValueDeletion() : registry,
     signal: new AbortController().signal,
     onShellEvent() {},
   });
@@ -116,6 +133,7 @@ try {
   const query = new URLSearchParams(location.search);
   const exit = await launchWithRegistry(query);
   if (exit===42 && !query.has("absent") && !query.has("x86") && !query.has("container") &&
+      !query.has("delete-value") &&
       (sortReads.get("")!==1 || sortReads.get("en-us")!==1))
     throw Error("Sort lookup counts: "+JSON.stringify(Object.fromEntries(sortReads)));
   result.value = "Exit code " + exit;

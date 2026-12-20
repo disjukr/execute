@@ -318,6 +318,20 @@ void start(void)
         written.dwHighDateTime!=0x0012345) ExitProcess(25);
     check_registry_resource(nested);
     check_animation_style();
+    if (has_argument(L"delete-value")) {
+        LSTATUS (WINAPI *delete_value)(HKEY,LPCWSTR,LPCWSTR)=
+            (void *)GetProcAddress(GetModuleHandleW(L"kernelbase.dll"),"RegDeleteKeyValueW");
+        HKEY writable;
+        if (!delete_value || delete_value(nested,NULL,L"Counter")!=ERROR_ACCESS_DENIED ||
+            RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",0,
+                          KEY_SET_VALUE|KEY_WOW64_32KEY,&writable)) ExitProcess(81);
+        if (delete_value(writable,L"Nested",L"Counter") ||
+            delete_value(writable,L"Nested",L"Counter")!=ERROR_FILE_NOT_FOUND ||
+            RegQueryValueExW(nested,L"Counter",NULL,&type,NULL,&bytes)!=ERROR_FILE_NOT_FOUND ||
+            RegCloseKey(writable)) ExitProcess(82);
+        if (RegCloseKey(nested) || RegCloseKey(key)) ExitProcess(83);
+        ExitProcess(42);
+    }
     if (RegDeleteKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture",
         KEY_WOW64_32KEY,0)!=ERROR_KEY_HAS_CHILDREN) ExitProcess(26);
     if (RegDeleteKeyExW(HKEY_LOCAL_MACHINE,L"Software\\ExecuteRegistryFixture\\Nested",

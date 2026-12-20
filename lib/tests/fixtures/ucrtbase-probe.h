@@ -288,7 +288,7 @@ static void check_ucrtbase_startup(HMODULE module)
         GetProcAddress(module,"_o_rand")==GetProcAddress(module,"rand"), 202);
     /* The system text renderer imports these private CRT aliases. */
     static const char *const text_aliases[]={
-        "_o__ultow_s","_o_atan2f","_o_cosf","_o_expf","_o_iswalpha","_o_sinf","_o_strerror","_o_tanf"
+        "_o__ultow_s","_o_atan2f","_o_cosf","_o_expf","_o_iswalpha","_o_iswpunct","_o_sinf","_o_strerror","_o_tanf"
     };
     for (unsigned i=0;i<sizeof(text_aliases)/sizeof(*text_aliases);++i) {
         const char *name=text_aliases[i];

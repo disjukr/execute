@@ -671,3 +671,4 @@ _read @1584
 _close @1585
 _open_osfhandle @1586
 _o__write=_write @1587
+_o_iswpunct=iswpunct @1588
