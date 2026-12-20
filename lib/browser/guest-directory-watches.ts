@@ -12,14 +12,13 @@ type Watch = {
   recursive:boolean;
   abort:AbortController;
   queue:ExecuteDirectoryWatchEvent[];
-  queuedUnits:number;
   ready?:Complete;
   reader?:Complete;
   iterator?:AsyncIterator<ExecuteDirectoryWatchEvent>;
   terminal?:"ended" | "failed";
   closed:boolean;
 };
-const eventLimit=64, pathUnitLimit=65536, watchLimit=64, turnBudget=32;
+const turnBudget=32;
 const rescan={kind:"rescan"} as const;
 export function isWatchId(value:unknown): value is number {
   return typeof value==="number" && Number.isSafeInteger(value) && value>0 && value<=0xffffffff;
@@ -62,9 +61,6 @@ function scoped(w:Watch, raw:unknown): ExecuteDirectoryWatchEvent | undefined {
     if (path) return {kind:value.kind,path,...extra};
   }
 }
-function units(event:ExecuteDirectoryWatchEvent) {
-  return event.kind==="rescan" ? 0 : event.kind==="renamed" ? event.from.length+event.to.length : event.path.length;
-}
 function enqueue(w:Watch, event:ExecuteDirectoryWatchEvent) {
   if (w.queue[0]?.kind==="rescan") return;
   const last=w.queue.at(-1);
@@ -75,19 +71,12 @@ function enqueue(w:Watch, event:ExecuteDirectoryWatchEvent) {
       last.changes=(last.changes ?? 0x10)|(event.changes ?? 0x10);
     return;
   }
-  const cost=units(event);
-  if (event.kind==="rescan" || w.queue.length===eventLimit || w.queuedUnits+cost>pathUnitLimit) {
-    w.queue=[rescan];
-    w.queuedUnits=0;
-  } else {
-    w.queue.push(event);
-    w.queuedUnits+=cost;
-  }
+  if (event.kind==="rescan") w.queue=[rescan];
+  else w.queue.push(event);
 }
 function drain(w:Watch): DirectoryWatchReply {
   const events=w.queue;
   w.queue=[];
-  w.queuedUnits=0;
   return {status:"ok",events};
 }
 function returnIterator(iterator:Watch["iterator"]) {
@@ -99,13 +88,12 @@ export function guestDirectoryWatches(fs:ExecuteFileSystem) {
   const watches=new Map<number,Map<number,Watch>>();
   // IDs on this channel identify process lifetimes, even if Wine reuses a PID.
   const exited=new Set<number>();
-  let disposed=false, count=0;
+  let disposed=false;
 
   function remove(pid:number,id:number,w:Watch) {
     const owned=watches.get(pid);
     if (owned?.get(id)!==w) return;
     owned.delete(id);
-    --count;
     if (!owned.size) watches.delete(pid);
   }
   function stop(pid:number,id:number,w:Watch,status:"canceled" | "failed" | "ended") {
@@ -116,7 +104,6 @@ export function guestDirectoryWatches(fs:ExecuteFileSystem) {
     const {ready,reader,iterator}=w;
     w.ready=w.reader=w.iterator=undefined;
     w.queue=[];
-    w.queuedUnits=0;
     ready?.({status});
     reader?.({status});
     returnIterator(iterator);
@@ -172,7 +159,6 @@ export function guestDirectoryWatches(fs:ExecuteFileSystem) {
       else {
         w.terminal="failed";
         w.queue=[];
-        w.queuedUnits=0;
         w.abort.abort();
         returnIterator(w.iterator);
         w.iterator=undefined;
@@ -189,14 +175,12 @@ export function guestDirectoryWatches(fs:ExecuteFileSystem) {
       if (!fs.watchDirectory) return {status:"unsupported"};
       const path=watchPath(q.path);
       if (!path || (q.recursive!==undefined && q.recursive!==true) || existing) return {status:"invalid"};
-      if (count===watchLimit) return {status:"busy"};
       const owned=watches.get(pid) ?? new Map<number,Watch>();
       const prefix=path.endsWith("\\") ? path : path+"\\";
       const w:Watch={path,prefix,recursive:q.recursive===true,abort:new AbortController(),
-        queue:[],queuedUnits:0,closed:false};
+        queue:[],closed:false};
       owned.set(q.id,w);
       watches.set(pid,owned);
-      ++count;
       return new Promise(resolve=>{
         w.ready=resolve;
         void pump(pid,q.id,w);

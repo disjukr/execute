@@ -55,7 +55,7 @@ function valid(q:Request) {
   const {io,count,filter}=q;
   const word=(field:BigUint64Array)=>field instanceof BigUint64Array &&
     field.length===1 && field.buffer instanceof SharedArrayBuffer;
-  return Number.isInteger(count) && count>0 && count<=16*1024*1024 &&
+  return Number.isInteger(count) && count>0 && count<=0xffffffff &&
     Number.isInteger(filter) && filter>0 && filter<=0x17f && !(filter&~0x17f) &&
     typeof q.recursive==="boolean" && io && typeof io.address==="bigint" &&
     io.address>0n && word(io.status) && word(io.information) &&
@@ -107,7 +107,7 @@ export function directoryReadBroker(client:ReturnType<typeof createDirectoryWatc
         if (w.queue[0]===rescan) continue;
         const packet=encode(w,change);
         if (!packet) continue;
-        if (!packet.length || w.queue.length>=1024) {
+        if (!packet.length) {
           w.queue=[rescan];
           w.size=0;
         } else {

@@ -130,9 +130,9 @@ export function createDirectoryWatchClient(port:MessagePort) {
             finish(true);
             throw new DirectoryWatchError(reply.status==="ok" ? "failed" : reply.status);
           }
-          events=reply.events;
+          events=reply.events.reverse();
         }
-        return {done:false,value:events.shift()!};
+        return {done:false,value:events.pop()!};
       }
       const iterator:AsyncIterableIterator<ExecuteDirectoryWatchEvent>={
         [Symbol.asyncIterator]() { return this; },

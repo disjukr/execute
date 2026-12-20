@@ -14,8 +14,7 @@ export function memoryDirectoryWatch() {
     signal.throwIfAborted();
     const root=windowsPath(path).toLowerCase();
     const prefix=root.endsWith("\\") ? root : root+"\\";
-    const queue:Event[]=[];
-    let units=0;
+    let queue:Event[]=[];
     let resume:(()=>void)|undefined;
     function inside(path:string) {
       return path.toLowerCase().startsWith(prefix) &&
@@ -30,12 +29,7 @@ export function memoryDirectoryWatch() {
           {kind:"removed",path:event.from,entryKind:event.entryKind} :
           {kind:"added",path:event.to,entryKind:event.entryKind};
       } else if (event.kind!=="rescan" && !inside(event.path)) return;
-      units+=event.kind==="renamed" ? event.from.length+event.to.length :
-        event.kind==="rescan" ? 0 : event.path.length;
-      if (queue.length>=64 || units>65536 || event.kind==="rescan") {
-        queue.length=units=0;
-        event={kind:"rescan"};
-      }
+      if (event.kind==="rescan") queue=[];
       queue.push(event);
       resume?.();
     }
@@ -55,10 +49,12 @@ export function memoryDirectoryWatch() {
             resume=undefined;
             continue;
           }
-          const event=queue.shift()!;
-          units-=event.kind==="renamed" ? event.from.length+event.to.length :
-            event.kind==="rescan" ? 0 : event.path.length;
-          yield event;
+          const batch=queue;
+          queue=[];
+          for (const event of batch) {
+            if (signal.aborted) return;
+            yield event;
+          }
         }
       } finally { close(); }
     })();

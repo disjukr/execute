@@ -3,7 +3,7 @@ import type { ExecuteDirectoryWatchEvent } from "./file-system.ts";
 
 const invalidHandle=6, invalidParameter=87, operationAborted=995;
 const watchedEvents=0x1|0x2|0x4|0x8|0x10|0x800|0x1000|0x2000|0x20000;
-const updatedDir=0x1000, maxPath=259, maxWatches=64, maxReadyPackets=8;
+const updatedDir=0x1000, maxPath=259;
 type Owner = {pid:number; tid:number; hwnd:number};
 type Notification = {event:number; paths:string[]; folder:boolean};
 type Watch = Owner & {
@@ -42,21 +42,13 @@ function notification(path:string, change:ExecuteDirectoryWatchEvent):Notificati
 
 export function shellWatchBroker(port:MessagePort, server:WatchServer, client=createDirectoryWatchClient(port)) {
   const watches=new Map<number,Watch>();
-  // Also retains *metadata only* for an already-posted message that was
-  // canceled before it could be dequeued. Repeated open/close cannot
-  // flood the USER queue with more than maxWatches outstanding messages.
+  // A canceled message keeps its cookie until USER dequeues or purges it.
   const posted=new Map<number,{watch:Watch; payload?:Notification}>();
   // Only packets removed from the real owning window's queue can be locked.
   const delivered=new Map<number,Watch>();
   let nextWatch=0, nextPacket=0x7fffffff;
-  const waitingForQueue=new Set<()=>void>();
   const owns=(w:Watch)=>watches.get(w.id)===w && !w.abort.signal.aborted && server.alive(w);
 
-  function space() {
-    if (posted.size>=maxWatches) return;
-    for (const resume of waitingForQueue) resume();
-    waitingForQueue.clear();
-  }
   function close(w:Watch) {
     if (watches.get(w.id)!==w) return;
     watches.delete(w.id);
@@ -76,18 +68,11 @@ export function shellWatchBroker(port:MessagePort, server:WatchServer, client=cr
         if (!owns(w)) return;
         const payload=notification(w.path,change);
         if (!(w.mask&payload.event)) continue;
-        while (owns(w) && posted.size>=maxWatches)
-          await new Promise<void>(resolve=>{
-            const wake=()=>{ waitingForQueue.delete(wake);w.abort.signal.removeEventListener("abort",wake);resolve(); };
-            w.abort.signal.addEventListener("abort",wake,{once:true});
-            waitingForQueue.add(wake);
-          });
         if (!owns(w) || nextPacket===0xffffffff) return;
         const cookie=++nextPacket;
         if (!server.post(w,w.message,cookie)) return;
         posted.set(cookie,{watch:w,payload});
         w.packet=cookie;
-        // The provider has its own bounded queue with explicit rescan on loss.
         // Do not manufacture additional USER messages before this dequeue.
         await new Promise<void>(resolve=>w.resume=resolve);
       }
@@ -101,7 +86,7 @@ export function shellWatchBroker(port:MessagePort, server:WatchServer, client=cr
         !Number.isInteger(options.message) || options.message<0x400 || options.message>0xffff ||
         !Number.isInteger(options.mask) || !(options.mask&watchedEvents) ||
         typeof options.recursive!=="boolean") return {status:invalidParameter};
-    if (watches.size>=maxWatches || nextWatch===0x7fffffff) return {status:170};
+    if (nextWatch===0x7fffffff) return {status:170};
     const w:Watch={...owner,...options,id:++nextWatch,abort:new AbortController(),
       ready:Promise.resolve(operationAborted),packet:0,outstanding:new Map()};
     watches.set(w.id,w);
@@ -133,14 +118,8 @@ export function shellWatchBroker(port:MessagePort, server:WatchServer, client=cr
     const w=item?.watch;
     if (!w || w.pid!==owner.pid || w.tid!==owner.tid || w.hwnd!==owner.hwnd || w.message!==message) return;
     posted.delete(cookie);
-    space();
     w.packet=0;
     if (item.payload && owns(w)) {
-      if (w.outstanding.size>=maxReadyPackets) {
-        const oldest=w.outstanding.keys().next().value!;
-        w.outstanding.delete(oldest);
-        delivered.delete(oldest);
-      }
       w.outstanding.set(cookie,item.payload);
       delivered.set(cookie,w);
     }
@@ -162,7 +141,6 @@ export function shellWatchBroker(port:MessagePort, server:WatchServer, client=cr
     for (const w of watches.values()) if (owned(w)) close(w);
     // USER purges posted messages when their HWND/thread/process is gone.
     for (const [cookie,item] of posted) if (owned(item.watch)) posted.delete(cookie);
-    space();
   }
   return {open,ready,unsubscribe,dequeue,read,release};
 }

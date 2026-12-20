@@ -6,8 +6,10 @@ and do not contact a native filesystem or external network.
 
 The host adapter receives explicit absolute drive paths and resolves
 `watchDirectory` only when its baseline is installed. A private
-`MessagePort` transfers scoped, bounded notification batches between
-the host and the owning broker.
+`MessagePort` transfers scoped notification batches between the host
+and the owning broker. The first directory read sets the per-handle buffer
+size. If the records exceed that byte count or the provider reports a loss,
+the reader receives a zero-byte completion and can rescan.
 The broker must assign process identity and release the owner's
 subscriptions on exit. The port owner tears it down on session exit.
 Only an explicit request starts a watch. The shell, Win32 change
