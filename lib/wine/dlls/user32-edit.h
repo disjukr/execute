@@ -721,6 +721,9 @@ static LPCWSTR production_edit_class(LPCWSTR name)
     EnterCriticalSection(&edit_class_lock);
     if (!production_edit_atom) {
         const WNDCLASSEXW info={.cbSize=sizeof(info),.lpfnWndProc=production_edit_proc,
+            .style=CS_DBLCLKS|CS_PARENTDC|CS_GLOBALCLASS,
+            /* Wine win32u/class.c keeps the legacy 6-byte Edit layout on PE32. */
+            .cbWndExtra=sizeof(void *)==4 ? 6 : 8,
             .hInstance=GetModuleHandleW(L"user32.dll"),.lpszClassName=L"Edit"};
         production_edit_atom=register_class_ex_w(&info);
     }

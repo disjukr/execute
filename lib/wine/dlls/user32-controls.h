@@ -180,8 +180,10 @@ static LRESULT CALLBACK static_control_proc(HWND hwnd, UINT msg, WPARAM wp, LPAR
 }
 
 #include "user32-button.h"
+#ifdef _WIN64
 #include "user32-combo.h"
 #include "user32-scroll-control.h"
+#endif
 
 static LPCWSTR production_control_class(LPCWSTR name)
 {
@@ -194,8 +196,10 @@ static LPCWSTR production_control_class(LPCWSTR name)
     } controls[]={
         {L"Static",static_control_proc,sizeof(LONG_PTR)},
         {L"Button",button_control_proc,2*sizeof(LONG_PTR)},
+#ifdef _WIN64
         {L"ComboBox",combo_control_proc,0},
         {L"ScrollBar",scroll_control_proc,0},
+#endif
     };
     if (IS_INTRESOURCE(name)) return name;
     for (UINT i=0;i<ARRAYSIZE(controls);i++) {

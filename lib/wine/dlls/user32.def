@@ -70,6 +70,7 @@ GetClipboardOwner @403
 GetOpenClipboardWindow @404
 GetClipboardSequenceNumber @405
 CreateIconFromResourceEx @429
+DrawFocusRect @147
 ; AMD64 only
 CharUpperW @8
 CharUpperBuffW @7
@@ -163,7 +164,6 @@ GetDCEx
 GetWindowDC
 CreateIconIndirect
 ReleaseDC @146
-DrawFocusRect @147
 LoadImageW @148
 LoadImageA
 LoadBitmapA

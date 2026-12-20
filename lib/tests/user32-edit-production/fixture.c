@@ -21,6 +21,19 @@ void WINAPI start(void)
     HWND frame=CreateWindowExW(0,cls.lpszClassName,L"Edit probe",WS_POPUP|WS_VISIBLE,
         12,14,420,240,NULL,NULL,NULL,NULL);
     CHECK(frame,11);
+    WNDCLASSW edit,button;
+    CHECK(GetClassInfoW(GetModuleHandleW(NULL),L"EDIT",&edit) && edit.lpfnWndProc &&
+        (edit.style&CS_GLOBALCLASS) && edit.cbWndExtra==(sizeof(void *)==4 ? 6 : 8),51);
+    CHECK(GetClassInfoW(NULL,L"Button",&button) && button.lpfnWndProc &&
+        button.lpfnWndProc!=edit.lpfnWndProc,52);
+    HWND check=CreateWindowExW(0,L"Button",L"check",WS_CHILD|BS_CHECKBOX,
+        0,0,50,18,frame,(HMENU)70,NULL,NULL);
+    CHECK(check && SendMessageW(check,WM_GETDLGCODE,0,0)==DLGC_BUTTON,53);
+    SendMessageW(check,BM_SETCHECK,BST_CHECKED,0);
+    CHECK(SendMessageW(check,BM_GETCHECK,0,0)==BST_CHECKED && DestroyWindow(check),54);
+    HWND label=CreateWindowExW(0,L"Static",L"name",WS_CHILD|SS_LEFT,
+        0,0,50,18,frame,(HMENU)71,NULL,NULL);
+    CHECK(label && SendMessageW(label,WM_GETDLGCODE,0,0)==DLGC_STATIC && DestroyWindow(label),55);
     HWND upper=CreateWindowExW(0,L"Edit",L"",WS_CHILD|ES_UPPERCASE,
         0,0,50,18,frame,(HMENU)72,NULL,NULL);
     CHECK(upper,43);

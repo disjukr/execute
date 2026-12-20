@@ -2280,9 +2280,7 @@ failure:
 
 #ifndef EXECUTE_USER32_EDIT_FIXTURE
 #include "user32-edit.h"
-#ifdef _WIN64
 #include "user32-controls.h"
-#endif
 #endif
 
 static BOOL default_window_coordinate(INT value)
@@ -2388,11 +2386,7 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
 #endif
     const BOOL child=(cs->style&WS_CHILD) && !message_only;
 #ifndef EXECUTE_USER32_EDIT_FIXTURE
-#ifdef _WIN64
     if (child && unicode) name=production_control_class(name);
-#else
-    if (child && unicode) name=production_edit_class(name);
-#endif
 #endif
     if (child && (!unicode || !cs->hwndParent || (cs->style&WS_POPUP))) {
         SetLastError(!cs->hwndParent ? ERROR_INVALID_WINDOW_HANDLE : ERROR_NOT_SUPPORTED);
@@ -3296,13 +3290,14 @@ static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wpar
 #define SendDlgItemMessageW dlg_item_text_message
 #include "wine-user32-dialog-text.inc"
 #undef SendDlgItemMessageW
-__declspec(dllimport) HPEN WINAPI ExecuteCreateFocusPen(void);
+#endif
 
 /* Wine user32/uitools.c uses an alternate cosmetic pen and R2_NOT. */
 BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
 {
     if (!rect) return FALSE;
-    HPEN pen=ExecuteCreateFocusPen();
+    const LOGBRUSH brush={BS_SOLID,0,0};
+    HPEN pen=ExtCreatePen(PS_COSMETIC|PS_ALTERNATE,1,&brush,0,NULL);
     if (!pen) return FALSE;
     HBRUSH old_brush=SelectObject(dc,GetStockObject(NULL_BRUSH));
     HPEN old_pen=old_brush ? SelectObject(dc,pen) : NULL;
@@ -3319,6 +3314,7 @@ BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
     DeleteObject(pen);
     return painted;
 }
+#ifdef _WIN64
 #include "user32-frame-track.h"
 #endif
 #include "user32-draw-text.h"

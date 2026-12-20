@@ -7,16 +7,16 @@ BOOL WINAPI GetClassInfoExW(HINSTANCE instance,LPCWSTR name,WNDCLASSEXW *info)
     if (!instance) instance=builtin;
     LPCWSTR lookup=name;
 #ifdef _WIN64
-    if (instance==builtin && name) {
-        if ((UINT_PTR)name==32770 || (!IS_INTRESOURCE(name) &&
-            CompareStringOrdinal(name,-1,L"#32770",-1,TRUE)==CSTR_EQUAL)) {
-            ATOM atom=dialog_class_atom();
-            if (IS_INTRESOURCE(name) && atom) lookup=MAKEINTRESOURCEW(atom);
-        }
-#ifndef EXECUTE_USER32_EDIT_FIXTURE
-        else production_control_class(name);
-#endif
+    if (instance==builtin && name && ((UINT_PTR)name==32770 || (!IS_INTRESOURCE(name) &&
+        CompareStringOrdinal(name,-1,L"#32770",-1,TRUE)==CSTR_EQUAL))) {
+        ATOM atom=dialog_class_atom();
+        if (IS_INTRESOURCE(name) && atom) lookup=MAKEINTRESOURCEW(atom);
     }
+#endif
+#ifndef EXECUTE_USER32_EDIT_FIXTURE
+    /* A superclass can query a built-in before the first child is created,
+     * with either a NULL module or the application's own instance. */
+    if (!find_class_resources(lookup)) production_control_class(name);
 #endif
     load_control_class(name);
     const struct guest_class_resources *res=find_class_resources(lookup);
