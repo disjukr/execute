@@ -54,13 +54,19 @@ struct raster_solid {
     unsigned alpha,replace,opaque;
 };
 #ifdef EXECUTE_RASTER_KERNEL
+/* Bounds are evaluated in signed pixel coordinates. The largest float
+ * below 2^31 still leaves room for the exclusive right/bottom edge. */
+static int raster_position(float x,float y)
+{
+    return x>=-2147483648.f && x<2147483648.f && y>=-2147483648.f && y<2147483648.f;
+}
 static int raster_transform(struct raster_colored *v,const float *p,const float *scale,
                             const struct raster_image *target)
 {
     if (!(p[2]>0)) return 0;
     float x=(1+p[0]*scale[0]/p[2]+scale[2])*target->width*.5f;
     float y=(1-p[1]*scale[1]/p[2]-scale[3])*target->height*.5f;
-    if (!(x>=-65536 && x<=65536 && y>=-65536 && y<=65536)) return 0;
+    if (!raster_position(x,y)) return 0;
     v->p=(struct raster_vertex){x,y,p[6],p[7]};
     __builtin_memcpy(v->color,p+3,4);
     return 1;
@@ -77,7 +83,7 @@ struct raster_view {
     uintptr_t page;
     unsigned char *host;
 };
-static unsigned char *raster_pixel(struct raster_view *view,unsigned offset,unsigned access)
+static unsigned char *raster_pixel(struct raster_view *view,size_t offset,unsigned access)
 {
     uintptr_t va=(uintptr_t)view->image.pixels+offset;
     if (!view->host || view->page!=va/PAGE) {
@@ -90,19 +96,21 @@ static unsigned char *raster_pixel(struct raster_view *view,unsigned offset,unsi
 struct raster_view {struct raster_image image;};
 #define raster_pixel(view,offset,access) ((view)->image.pixels+(offset))
 #endif
-static float mask_alpha(struct raster_view *s,int x,int y)
+static float mask_alpha(struct raster_view *s,long long x,long long y)
 {
     x=raster_max(0,raster_min(x,(int)s->image.width-1));
     y=raster_max(0,raster_min(y,(int)s->image.height-1));
-    unsigned pos=y*s->image.width+x;
+    size_t pos=(size_t)y*s->image.width+x;
     return *raster_pixel(s,s->image.mode==RASTER_ALPHA?pos:pos*4+3,READ)/255.f;
 }
 static float mask_sample(struct raster_view *s,float u,float v,int linear)
 {
-    float x=raster_min(1.f,raster_max(0.f,u))*s->image.width,y=raster_min(1.f,raster_max(0.f,v))*s->image.height;
-    if (!linear) return mask_alpha(s,(int)x,(int)y);
+    float x=raster_min(raster_max(u,0.f),1.f)*s->image.width;
+    float y=raster_min(raster_max(v,0.f),1.f)*s->image.height;
+    /* Rounding the last column to float may yield 2^31 before clamping. */
+    if (!linear) return mask_alpha(s,(long long)x,(long long)y);
     x-=.5f; y-=.5f;
-    int i=x<0?-1:(int)x,j=y<0?-1:(int)y;
+    long long i=x<0?-1:(long long)x,j=y<0?-1:(long long)y;
     float fx=x-i,fy=y-j;
     return (1-fy)*((1-fx)*mask_alpha(s,i,j)+fx*mask_alpha(s,i+1,j))+
         fy*((1-fx)*mask_alpha(s,i,j+1)+fx*mask_alpha(s,i+1,j+1));
@@ -123,7 +131,7 @@ static void indexed_triangle(struct raster_colored *v,struct raster_clip clip,st
         if (!indexed_inside(i,b,c) || !indexed_inside(j,c,a) || !indexed_inside(k,a,b)) continue;
         i/=area;j/=area;k/=area;
         float alpha=mask?mask_sample(mask,i*a.u+j*b.u+k*c.u,i*a.v+j*b.v+k*c.v,linear):1;
-        unsigned char *p=raster_pixel(dst,4*(y*dst->image.width+x),READ|WRITE);
+        unsigned char *p=raster_pixel(dst,4*((size_t)y*dst->image.width+x),READ|WRITE);
         float inv=1-alpha*(i*v[0].color[3]+j*v[1].color[3]+k*v[2].color[3])/255;
         for (unsigned m=0;m<4;m++) {
             unsigned t=dst->image.mode==RASTER_BGRA && m<3?2-m:m;
