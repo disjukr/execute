@@ -1578,7 +1578,9 @@
     ["RtlProcessFlsData","code"],
     ["RtlFreeActivationContextStack","code"],
     ["LdrLockLoaderLock","code"],
-    ["LdrUnlockLoaderLock","code"]
+    ["LdrUnlockLoaderLock","code"],
+    ["NtReadFile","code"],
+    ["ZwReadFile","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

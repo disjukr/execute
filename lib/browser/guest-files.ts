@@ -33,7 +33,7 @@ type Request =
       share: number;
       mode: number;
     }
-  | { op: "fileBeginRead"; handle: number; count: number; offset?: number; seek?: boolean; executable?: boolean;
+  | { op: "fileBeginRead"; handle: number; count: number; native?: boolean; offset?: number; seek?: boolean; executable?: boolean;
       readAhead?: { cursor: BigInt64Array; bytes: Uint8Array }; position?: BigInt64Array }
   | { op: "fileWrite"; handle: number; bytes: Uint8Array; offset?: number }
   | { op: "fileClose"; handle: number }
@@ -659,6 +659,11 @@ export function guestFiles(fs: ExecuteFileSystem) {
           if (!(access & FILE_READ_DATA)) return {status:ACCESS_DENIED};
           if (q.op==="fileWatchInfo") return {status:0,directory:file.path};
           return queryDirectory(fs,file.path,file.directory,q);
+        }
+        if (q.op==="fileBeginRead" && q.native) {
+          if (!(access & FILE_READ_DATA)) return {status:ACCESS_DENIED};
+          if (file.directory) return {status:1}; // STATUS_INVALID_DEVICE_REQUEST
+          if (file.asynchronous) return {status:50};
         }
         if (file.directory && q.op!=="fileClose" && q.op!=="fileFinalPath" &&
             q.op!=="fileHandleStat" && !(q.op==="fileGetSize" && q.withLinkCount))

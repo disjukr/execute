@@ -582,6 +582,49 @@ static void check_thread_affinity(HMODULE kernel)
         !GetExitCodeThread(worker,&code) || code!=(mask==2) || !CloseHandle(worker)) ExitProcess(2163);
 }
 
+static void check_native_read(void)
+{
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    typedef NTSTATUS (NTAPI *Read)(HANDLE,HANDLE,void *,void *,PIO_STATUS_BLOCK,void *,ULONG,LARGE_INTEGER *,ULONG *);
+    Read read=(Read)required(nt,"NtReadFile"),zw=(Read)required(nt,"ZwReadFile");
+    static const WCHAR path[]=L"\\\\?\\C:\\Apps\\native-read.txt";
+    HANDLE h=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,7,NULL,CREATE_NEW,0,NULL);
+    HANDLE event=CreateEventW(NULL,TRUE,FALSE,NULL);
+    IO_STATUS_BLOCK io;
+    LARGE_INTEGER pos={.QuadPart=1};
+    DWORD n;
+    char data[4]={0};
+    if (h==INVALID_HANDLE_VALUE || !event || !WriteFile(h,"abcdef",6,&n,NULL) || n!=6 ||
+        read(h,event,NULL,NULL,&io,data,2,&pos,NULL) || io.Status || io.Information!=2 ||
+        data[0]!='b' || data[1]!='c' || WaitForSingleObject(event,0)!=0 ||
+        SetFilePointer(h,0,NULL,FILE_CURRENT)!=3) ExitProcess(42651);
+    pos.QuadPart=-2; /* FILE_USE_FILE_POINTER_POSITION */
+    if (zw(h,NULL,NULL,NULL,&io,data,1,&pos,NULL) || io.Information!=1 || data[0]!='d' ||
+        read(h,NULL,NULL,NULL,&io,data,4,NULL,NULL) || io.Information!=2 || data[0]!='e' || data[1]!='f' ||
+        read(h,NULL,NULL,NULL,&io,data,1,NULL,NULL)!=(NTSTATUS)0xc0000011 ||
+        io.Status!=(NTSTATUS)0xc0000011 || io.Information) ExitProcess(42652);
+    pos.QuadPart=2;
+    if (read(h,NULL,NULL,NULL,&io,NULL,0,&pos,NULL) || io.Status || io.Information ||
+        SetFilePointer(h,0,NULL,FILE_CURRENT)!=6) ExitProcess(42653);
+    pos.QuadPart=-1;
+    io.Status=123;
+    io.Information=456;
+    if (read(h,NULL,NULL,NULL,&io,data,1,&pos,NULL)!=(NTSTATUS)0xc000000d ||
+        io.Status!=123 || io.Information!=456 || !CloseHandle(h) || !ResetEvent(event)) ExitProcess(42654);
+    h=CreateFileW(path,GENERIC_WRITE,7,NULL,OPEN_EXISTING,0,NULL);
+    if (h==INVALID_HANDLE_VALUE || read(h,event,NULL,NULL,&io,data,1,NULL,NULL)!=(NTSTATUS)0xc0000022 ||
+        io.Status!=123 || io.Information!=456 || WaitForSingleObject(event,0)!=WAIT_TIMEOUT ||
+        !CloseHandle(event) || !CloseHandle(h) || !DeleteFileW(path)) ExitProcess(42655);
+    h=CreateFileW(L"NUL",GENERIC_READ,7,NULL,OPEN_EXISTING,0,NULL);
+    if (h==INVALID_HANDLE_VALUE || read(h,NULL,NULL,NULL,&io,data,0,NULL,NULL)!=(NTSTATUS)0xc0000011 ||
+        io.Status!=(NTSTATUS)0xc0000011 || io.Information || !CloseHandle(h)) ExitProcess(42656);
+    HANDLE writer;
+    if (!CreatePipe(&h,&writer,NULL,0) || !WriteFile(writer,"xyz",3,&n,NULL) || n!=3 ||
+        read(h,NULL,NULL,NULL,&io,data,4,NULL,NULL) || io.Information!=3 ||
+        data[0]!='x' || data[1]!='y' || data[2]!='z' ||
+        !CloseHandle(writer) || !CloseHandle(h)) ExitProcess(42657);
+}
+
 static void check_null_device(void)
 {
     SECURITY_ATTRIBUTES attrs={sizeof(attrs),NULL,TRUE};
@@ -2230,6 +2273,7 @@ static void check_wine_imports(void)
     check_directory_packets(kernel32);
     check_named_pipes(kernel32);
     check_null_device();
+    check_native_read();
     check_console_lifetime(kernel32);
     check_native_environment();
     check_runtime_environment(kernel32);

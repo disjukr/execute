@@ -1584,6 +1584,27 @@ static int guest_file_or_console(uint64_t handle)
                                  (handle & 0xe0000003u)==0x40000003u);
 }
 
+__attribute__((import_module("browser"),import_name("nativeReadFile")))
+uint32_t browser_read_file(unsigned handle,uint64_t dest,unsigned count,uint64_t iosb,int64_t position,unsigned event);
+
+/* Synchronous NtReadFile. The provider performs the seek and read in one
+ * request, so another reader cannot move the file pointer between them. */
+static uint32_t native_read_file(uint64_t handle, uint64_t event, uint64_t iosb,
+                                 uint64_t data, unsigned length, uint64_t offset)
+{
+    int64_t position=-2; /* FILE_USE_FILE_POINTER_POSITION */
+    if (!guest_file_or_console(handle)) return 0xc0000008;
+    if (!guest_can_access(iosb,16,WRITE) || (length && !guest_can_access(data,length,WRITE)))
+        return 0xc0000005;
+    if (offset) {
+        if (!guest_can_access(offset,8,READ)) return 0xc0000005;
+        guest_read(&position,offset,8);
+        if (position<0 && position!=-2) return 0xc000000d;
+    }
+    if (event>UINT32_MAX) return 0xc0000008;
+    return browser_read_file(handle,data,length,iosb,position,event);
+}
+
 /* Synchronous NtWriteFile at the current file position. */
 static uint32_t native_write_file(uint64_t handle, uint64_t iosb, uint64_t data, unsigned length,
                                   uint64_t offset)
@@ -4167,6 +4188,10 @@ dispatch_service:;
     case NT_CREATE_PIPE:
         regs.gpr[0]=native_create_file(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],0,0,
                                      stack_argument(40),stack_argument(48),stack_argument(56),0,0,1);
+        break;
+    case NT_READ_FILE:
+        regs.gpr[0]=regs.gpr[8] || regs.gpr[9] || stack_argument(72) ? 0xc00000bb :
+            native_read_file(regs.gpr[1],regs.gpr[2],stack_argument(40),stack_argument(48),stack_argument(56),stack_argument(64));
         break;
     case NT_WRITE_FILE:
         regs.gpr[0]=regs.gpr[2] || regs.gpr[8] || regs.gpr[9] || stack_argument(72) ? 0xc00000bb :
