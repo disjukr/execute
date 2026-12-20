@@ -1573,7 +1573,9 @@
     ["NtImpersonateAnonymousToken","code"],
     ["ZwImpersonateAnonymousToken","code"],
     ["RtlProcessFlsData","code"],
-    ["RtlFreeActivationContextStack","code"]
+    ["RtlFreeActivationContextStack","code"],
+    ["LdrLockLoaderLock","code"],
+    ["LdrUnlockLoaderLock","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
