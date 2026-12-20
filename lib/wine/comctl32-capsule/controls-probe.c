@@ -4,13 +4,21 @@
 static HRESULT CALLBACK unsupported(HWND hwnd, UINT code, WPARAM wp, LPARAM lp, LONG_PTR data)
 { return E_NOTIMPL; }
 
-static int list_changes,list_reads,tree_changes,tree_deletes;
+static int activations,double_clicks,returns,list_changes,list_reads,tree_changes,tree_deletes;
 static LRESULT CALLBACK control_owner(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
     if (msg==WM_NOTIFY) {
         NMHDR *hdr=(NMHDR *)lp;
         if (hdr->code==TVN_SELCHANGEDW) ++tree_changes;
         if (hdr->code==TVN_DELETEITEMW) ++tree_deletes;
+        if (hdr->code==NM_DBLCLK) ++double_clicks;
+        if (hdr->code==NM_RETURN) ++returns;
+        if (hdr->code==LVN_ITEMACTIVATE) {
+            NMITEMACTIVATE *item=(NMITEMACTIVATE *)lp;
+            CHECK(item->iItem==0 && item->lParam==0x100002233LL && item->uChanged==LVIF_STATE &&
+                  (item->uNewState&LVIS_ACTIVATING) && double_clicks+returns==activations+1,110);
+            ++activations;
+        }
         if (hdr->code==LVN_ITEMCHANGED) ++list_changes;
         if (hdr->code==LVN_GETDISPINFOW) {
             LVITEMW *item=&((NMLVDISPINFOW *)lp)->item;
@@ -53,6 +61,10 @@ static __declspec(noinline) void check_list(HWND parent)
     CHECK(SendMessageW(list,LVM_GETITEMRECT,0,(LPARAM)&r) && r.top>0 && r.bottom>r.top,89);
     LVHITTESTINFO hit={.pt={154,r.top+1}};
     CHECK(SendMessageW(list,LVM_SUBITEMHITTEST,0,(LPARAM)&hit)==0 && hit.iSubItem==1,90);
+    SendMessageW(list,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(40,r.top+1));
+    CHECK(double_clicks==1 && activations==1,111);
+    SendMessageW(list,WM_KEYDOWN,VK_RETURN,1);
+    CHECK(returns==1 && activations==2,112);
     CHECK(SendMessageW(list,LVM_DELETEALLITEMS,0,0) && !SendMessageW(list,LVM_GETITEMCOUNT,0,0) &&
           DestroyWindow(list),91);
 

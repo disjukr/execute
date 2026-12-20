@@ -85,6 +85,20 @@ static LPARAM data_at(struct list *s,int index)
     return r ? r->data : 0;
 }
 
+/* Wine sends a click notification before the activation notification.
+ * The owner can remove the row or even destroy the control in between. */
+static void activate_row(struct list *s,int index,int sub,POINT pt)
+{
+    if (s->destroyed || index<0 || index>=s->count) return;
+    NMITEMACTIVATE item={.iItem=index,.iSubItem=sub,.ptAction=pt,.lParam=data_at(s,index),
+                         .uOldState=state_at(s,index),.uChanged=LVIF_STATE};
+    item.uNewState=item.uOldState|LVIS_ACTIVATING;
+    if (GetKeyState(VK_CONTROL)<0) item.uKeyFlags|=LVKF_CONTROL;
+    if (GetKeyState(VK_SHIFT)<0) item.uKeyFlags|=LVKF_SHIFT;
+    if (GetKeyState(VK_MENU)<0) item.uKeyFlags|=LVKF_ALT;
+    notify_owner(s->hwnd,&item.hdr,LVN_ITEMACTIVATE);
+}
+
 static BOOL set_state(struct list *s,int i,UINT value,UINT mask)
 {
     if (i==-1) {
@@ -479,8 +493,12 @@ static LRESULT list_message(struct list *s,UINT msg,WPARAM wp,LPARAM lp)
         if (msg==WM_LBUTTONDOWN) {
             SetFocus(hwnd);
             if (!s->destroyed) select_row(s,index);
-        } else send_click(hwnd,msg==WM_RBUTTONUP ? NM_RCLICK : msg==WM_LBUTTONDBLCLK ? NM_DBLCLK : NM_CLICK,
-                          index,hit.iSubItem,hit.pt);
+        } else if (msg==WM_LBUTTONDBLCLK) {
+            NMHDR hdr={0};
+            notify_owner(hwnd,&hdr,NM_RELEASEDCAPTURE);
+            if (!s->destroyed) send_click(hwnd,NM_DBLCLK,index,hit.iSubItem,hit.pt);
+            activate_row(s,index,hit.iSubItem,hit.pt);
+        } else send_click(hwnd,msg==WM_RBUTTONUP ? NM_RCLICK : NM_CLICK,index,hit.iSubItem,hit.pt);
         return 0;
     }
     case WM_KEYDOWN: {
@@ -494,7 +512,9 @@ static LRESULT list_message(struct list *s,UINT msg,WPARAM wp,LPARAM lp)
         else if (wp==VK_PRIOR) next-=visible_rows(s);
         else if (wp==VK_NEXT) next+=visible_rows(s);
         else if (wp==VK_RETURN) {
-            send_click(hwnd,LVN_ITEMACTIVATE,s->focus,0,(POINT){-1,-1});
+            NMHDR hdr={0};
+            notify_owner(hwnd,&hdr,NM_RETURN);
+            activate_row(s,s->focus,0,(POINT){-1,-1});
             return 0;
         } else break;
         select_row(s,max(0,min(s->count-1,next)));
