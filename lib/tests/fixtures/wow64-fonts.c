@@ -167,6 +167,17 @@ static void check_plus(void)
     LOAD(GdipRestoreGraphics,void *,UINT);
     LOAD(GdipBeginContainer2,void *,UINT *);
     LOAD(GdipEndContainer,void *,UINT);
+    LOAD(GdipCreateStringFormat,int,LANGID,void **);
+    LOAD(GdipCloneStringFormat,void *,void **);
+    LOAD(GdipDeleteStringFormat,void *);
+    LOAD(GdipSetStringFormatAlign,void *,int);
+    LOAD(GdipGetStringFormatAlign,void *,int *);
+    LOAD(GdipSetStringFormatLineAlign,void *,int);
+    LOAD(GdipGetStringFormatLineAlign,void *,int *);
+    LOAD(GdipSetStringFormatHotkeyPrefix,void *,int);
+    LOAD(GdipGetStringFormatHotkeyPrefix,void *,int *);
+    LOAD(GdipSetStringFormatTrimming,void *,int);
+    LOAD(GdipGetStringFormatTrimming,void *,int *);
     LOAD(GdipDeleteGraphics,void *);
 #undef LOAD
     void (WINAPI *shutdown)(ULONG_PTR)=(void *)GetProcAddress(dll,"GdiplusShutdown");
@@ -243,6 +254,17 @@ static void check_plus(void)
         GdipEndContainer(graphics,nested) || GdipGetClipBoundsI(graphics,bounds) ||
         bounds[0]!=2 || bounds[1]!=3 || bounds[2]!=14 || bounds[3]!=16 ||
         GdipDeleteRegion(clip) || GdipResetClip(graphics)) ExitProcess(218);
+    void *format,*clone;
+    int attr;
+    if (GdipCreateStringFormat(0,0,&format) || GdipSetStringFormatTrimming(format,3) ||
+        GdipSetStringFormatAlign(format,1) || GdipSetStringFormatLineAlign(format,2) ||
+        GdipSetStringFormatHotkeyPrefix(format,1) || GdipCloneStringFormat(format,&clone) ||
+        GdipSetStringFormatTrimming(format,0) || GdipDeleteStringFormat(format) ||
+        GdipGetStringFormatTrimming(clone,&attr) || attr!=3 ||
+        GdipGetStringFormatAlign(clone,&attr) || attr!=1 ||
+        GdipGetStringFormatLineAlign(clone,&attr) || attr!=2 ||
+        GdipGetStringFormatHotkeyPrefix(clone,&attr) || attr!=1 ||
+        GdipDeleteStringFormat(clone)) ExitProcess(219);
     int mode,x,y;
     void *solid,*pen;
     DWORD color;

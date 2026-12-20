@@ -27,6 +27,7 @@ GdipCloneImage @50
 GdipCloneMatrix @52
 GdipClonePath @53
 GdipCloneRegion @55
+GdipCloneStringFormat @56
 GdipClosePathFigure @57
 GdipClosePathFigures @58
 GdipCreateBitmapFromFile @66
@@ -174,7 +175,11 @@ GdipGetRegionBoundsI @363
 GdipGetRenderingOrigin @370
 GdipGetSmoothingMode @371
 GdipGetSolidFillColor @372
+GdipGetStringFormatAlign @373
 GdipGetStringFormatFlags @375
+GdipGetStringFormatHotkeyPrefix @376
+GdipGetStringFormatLineAlign @377
+GdipGetStringFormatTrimming @381
 GdipGetTextContrast @382
 GdipGetTextRenderingHint @383
 GdipGetWorldTransform @389
@@ -234,6 +239,7 @@ GdipSetStringFormatAlign @567
 GdipSetStringFormatFlags @569
 GdipSetStringFormatHotkeyPrefix @570
 GdipSetStringFormatLineAlign @571
+GdipSetStringFormatTrimming @574
 GdipSetTextContrast @575
 GdipSetTextRenderingHint @576
 GdipSetWorldTransform @579
