@@ -1018,6 +1018,8 @@ void start(void)
     if (!MoveWindow(child,11,12,29,19,FALSE)) ExitProcess(484);
     if (!GetWindowRect(child,&child_rect) || child_rect.left!=11 || child_rect.top!=12 ||
         child_rect.right!=40 || child_rect.bottom!=31) ExitProcess(485);
+    if (EnableWindow(child,FALSE) || !EnableWindow(child,TRUE) ||
+        !IsWindowEnabled(child) || IsWindowVisible(child)) ExitProcess(521);
     ShowWindow(child,SW_SHOWNOACTIVATE);
     ShowWindow(child,SW_HIDE);
     if (IsWindowVisible(child)) ExitProcess(480);
