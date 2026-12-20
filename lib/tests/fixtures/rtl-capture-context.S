@@ -18,11 +18,27 @@ capture:
     pushq %r14
     pushq %r15
     subq $56, %rsp
-    /* A compiler-generated large-frame prologue consumes RAX unchanged. */
-    movq $0x2100, %rax
+    /* Probe past the entire guard range. The caller's RSP excludes the
+       return address. An exact page boundary must not grow an extra page. */
+    movq %gs:16, %rbx
+    subq $0x10000, %rbx
+    movq %rsp, %rax
+    subq %rbx, %rax
+    movq %rax, %r8
+    movq %rsp, %rdx
     call *__imp___chkstk(%rip)
-    cmpq $0x2100, %rax
+    cmpq %r8, %rax
+    jne 2f
+    cmpq %rdx, %rsp
+    jne 2f
+    cmpq %gs:16, %rbx
+    jne 2f
+    incq %rax
+    call *__imp___chkstk(%rip)
+    subq $4096, %rbx
+    cmpq %gs:16, %rbx
     je 1f
+2:
     int3
 1:
     stmxcsr 32(%rsp)
