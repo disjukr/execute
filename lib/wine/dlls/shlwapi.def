@@ -150,3 +150,8 @@ SHGetValueW=shcore.SHGetValueW @1071
 SHQueryInfoKeyW=shcore.SHQueryInfoKeyW @1072
 SHQueryValueExW=shcore.SHQueryValueExW @1073
 SHSetValueW=shcore.SHSetValueW @1074
+AssocQueryKeyW @1075
+AssocQueryKeyA @1076
+AssocQueryStringW @1077
+AssocQueryStringA @1078
+StrCmpLogicalW @1079

@@ -38,7 +38,17 @@ static void assoc_version_path(WCHAR *out,SIZE_T count,const WCHAR *format,WORD 
 #define swprintf assoc_version_path
 #define IQueryAssociations_AddRef(p) ((p)->lpVtbl->AddRef(p))
 #define IQueryAssociations_QueryInterface(p,iid,out) ((p)->lpVtbl->QueryInterface(p,iid,out))
+#define IQueryAssociations_Init(p,flags,assoc,key,hwnd) ((p)->lpVtbl->Init(p,flags,assoc,key,hwnd))
+#define IQueryAssociations_GetString(p,flags,str,extra,out,len) ((p)->lpVtbl->GetString(p,flags,str,extra,out,len))
+#define IQueryAssociations_GetKey(p,flags,key,extra,out) ((p)->lpVtbl->GetKey(p,flags,key,extra,out))
+#define IQueryAssociations_Release(p) ((p)->lpVtbl->Release(p))
+#define SHLWAPI_DEF_ASSOCF (ASSOCF_INIT_BYEXENAME|ASSOCF_INIT_DEFAULTTOSTAR|ASSOCF_INIT_DEFAULTTOFOLDER)
 #include "wine-query-associations.inc"
+#undef SHLWAPI_DEF_ASSOCF
+#undef IQueryAssociations_Release
+#undef IQueryAssociations_GetKey
+#undef IQueryAssociations_GetString
+#undef IQueryAssociations_Init
 #undef IQueryAssociations_QueryInterface
 #undef IQueryAssociations_AddRef
 #undef swprintf

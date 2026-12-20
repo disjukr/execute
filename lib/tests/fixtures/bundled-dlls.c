@@ -310,6 +310,16 @@ static void check_association(void)
     if (query->lpVtbl->GetString(query,0,ASSOCSTR_CONTENTTYPE,NULL,mime,&size)!=S_OK ||
         !mime_equal(mime,L"application/x-execute-probe") || query->lpVtbl->Release(query))
         ExitProcess(216);
+    HRESULT (WINAPI *assoc)(ASSOCF,ASSOCSTR,LPCWSTR,LPCWSTR,WCHAR *,DWORD *)=
+        (void *)GetProcAddress(shell,"AssocQueryStringW");
+    int (WINAPI *logical)(LPCWSTR,LPCWSTR)=(void *)GetProcAddress(shell,"StrCmpLogicalW");
+    size=ARRAYSIZE(mime);
+    mime[0]=0;
+    if (!assoc || assoc(0,ASSOCSTR_CONTENTTYPE,L".execmime",NULL,mime,&size)!=S_OK ||
+        !mime_equal(mime,L"application/x-execute-probe") ||
+        assoc(0,ASSOCSTR_CONTENTTYPE,L".execmime",NULL,NULL,NULL)!=E_UNEXPECTED) ExitProcess(2161);
+    if (!logical || logical(L"File2.txt",L"file10.txt")>=0 ||
+        logical(L"File10",L"file2")<=0 || logical(L"ABC",L"abc")) ExitProcess(2162);
 }
 
 #include "els-language-probe.h"
