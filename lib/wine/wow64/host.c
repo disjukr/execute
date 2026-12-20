@@ -1276,6 +1276,7 @@ S(GetDiskFreeSpaceW) { return GetDiskFreeSpaceW(P(0),P(1),P(2),P(3),P(4)); }
 S(GetDiskFreeSpaceA) { return GetDiskFreeSpaceA(P(0),P(1),P(2),P(3),P(4)); }
 S(LocalFileTimeToFileTime) { return LocalFileTimeToFileTime(P(0),P(1)); }
 S(DosDateTimeToFileTime) { return DosDateTimeToFileTime(a[0],a[1],P(2)); }
+S(FileTimeToDosDateTime) { return FileTimeToDosDateTime(P(0),P(1),P(2)); }
 S(TzSpecificLocalTimeToSystemTime) { return TzSpecificLocalTimeToSystemTime(P(0),P(1),P(2)); }
 S(SetThreadLocale) { return SetThreadLocale(a[0]); }
 S(GetProcessId) { return GetProcessId(LongToHandle((LONG)a[0])); }

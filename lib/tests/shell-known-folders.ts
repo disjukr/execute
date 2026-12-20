@@ -23,6 +23,9 @@ const files: ExecuteFileSystem = memoryFileSystem({
 const userFolders = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
 if (browse) {
   files.writeFile!("D:\\資料\\메모.txt",new Uint8Array([42]));
+  files.setFileTimes!("D:\\資料\\메모.txt",{
+    creationTime:0x01dbf032abcdeabcn,lastAccessTime:0x01dbf04322334455n,lastWriteTime:0x01dbf065beef7654n,
+  });
   files.createDirectory!("D:\\資料\\Subfolder");
 } else delete files.stat; // Each mode supplies only the provider capabilities under test.
 const profile = "D:\\Profiles\\测试";

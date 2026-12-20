@@ -84,6 +84,52 @@ static void create_folders(void)
     ILFree(desktop);
 }
 
+static void expect_description(IShellFolder *folder,PCUITEMID_CHILD child,DWORD type,UINT err)
+{
+    SHDESCRIPTIONID desc;
+    if (SHGetDataFromIDListW(folder,child,SHGDFIL_DESCRIPTIONID,&desc,sizeof(desc))!=S_OK ||
+        desc.dwDescriptionId!=type) ExitProcess(err);
+    DWORD partial=0xffffffff;
+    if (SHGetDataFromIDListW(folder,child,SHGDFIL_DESCRIPTIONID,&partial,1)!=S_OK ||
+        partial!=(0xffffff00|type)) ExitProcess(err);
+}
+
+static void check_find_data(IShellFolder *folder,PCUITEMID_CHILD child)
+{
+    WIN32_FIND_DATAW data;
+    HMODULE shell=GetModuleHandleW(L"shell32.dll");
+    if (!GetProcAddress(shell,"SHGetDataFromIDListW") ||
+        GetProcAddress(shell,(LPCSTR)492)!=GetProcAddress(shell,"SHGetDataFromIDListW")) ExitProcess(48);
+    expect_description(folder,child,SHDID_FS_FILE,49);
+    static const BYTE legacy[]={40,0,0x32,0,5,0,0,0,0,0,0,0,0x20,0,
+        'L','o','n','g','F','i','l','e','.','t','x','t',0,
+        'L','O','N','G','F','I','~','1','.','T','X','T',0,0,0};
+    if (SHGetDataFromIDListW(folder,(PCUITEMID_CHILD)legacy,SHGDFIL_FINDDATA,&data,sizeof(data))!=S_OK ||
+        !same(data.cFileName,L"LongFile.txt") || !same(data.cAlternateFileName,L"LONGFI~1.TXT") ||
+        data.dwFileAttributes!=FILE_ATTRIBUTE_ARCHIVE || data.nFileSizeLow!=5) ExitProcess(62);
+    data.dwFileAttributes=0xabababab;
+    if (SHGetDataFromIDListW(folder,child,SHGDFIL_FINDDATA,&data,1)!=DISP_E_BUFFERTOOSMALL ||
+        data.dwFileAttributes!=0xababab00 ||
+        SHGetDataFromIDListW(folder,child,42,&data,sizeof(data))!=E_INVALIDARG ||
+        data.dwFileAttributes || SHGetDataFromIDListW(folder,child,SHGDFIL_NETRESOURCE,&data,sizeof(data))!=E_FAIL)
+        ExitProcess(50);
+    PIDLIST_RELATIVE parsed=parse(folder,L"메모.txt",SFGAO_FILESYSTEM,SFGAO_FILESYSTEM,51);
+    HANDLE file=CreateFileW(L"D:\\資料\\메모.txt",GENERIC_WRITE,0,NULL,CREATE_ALWAYS,0,NULL);
+    if (file==INVALID_HANDLE_VALUE || !CloseHandle(file)) ExitProcess(52);
+    /* Enumerated and parsed PIDLs both describe the pre-truncation file. */
+    for (int i=0;i<2;++i) {
+        if (SHGetDataFromIDListW(folder,i ? parsed : child,SHGDFIL_FINDDATA,&data,sizeof(data))!=S_OK ||
+            !same(data.cFileName,L"메모.txt") || data.cAlternateFileName[0] ||
+            !data.dwFileAttributes || (data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) ||
+            data.nFileSizeLow!=1 || data.nFileSizeHigh) ExitProcess(53+i);
+        if (data.ftCreationTime.dwLowDateTime!=0xabdd4e00 || data.ftCreationTime.dwHighDateTime!=0x01dbf032 ||
+            data.ftLastAccessTime.dwLowDateTime!=0x231ade00 || data.ftLastAccessTime.dwHighDateTime!=0x01dbf043 ||
+            data.ftLastWriteTime.dwLowDateTime!=0xbeef7654 || data.ftLastWriteTime.dwHighDateTime!=0x01dbf065)
+            ExitProcess(55+i);
+    }
+    ILFree(parsed);
+}
+
 /* Traverse the same relative PIDLs used by a shell tree. The browser
  * fixture provides two RAM drives with a single child on D:. */
 static void browse_drives(IShellFolder *pc)
@@ -101,6 +147,9 @@ static void browse_drives(IShellFolder *pc)
         ExitProcess(31);
     expect_name(pc,ids[0],SHGDN_FORPARSING,L"C:\\",32);
     expect_name(pc,ids[1],SHGDN_FORPARSING,L"D:\\",33);
+    expect_description(pc,ids[1],SHDID_COMPUTER_RAMDISK,57);
+    WIN32_FIND_DATAW data;
+    if (SHGetDataFromIDListW(pc,ids[1],SHGDFIL_FINDDATA,&data,sizeof(data))!=E_FAIL) ExitProcess(58);
     IShellFolder *drive=NULL,*folder=NULL;
     if (IShellFolder_BindToObject(pc,copy,NULL,&folder_id,(void **)&drive)!=S_OK || !drive)
         ExitProcess(34);
@@ -110,6 +159,9 @@ static void browse_drives(IShellFolder *pc)
         IEnumIDList_Next(list,2,ids,&count)!=S_FALSE || count!=1 || IEnumIDList_Release(list))
         ExitProcess(35);
     expect_name(drive,ids[0],SHGDN_NORMAL,L"資料",36);
+    expect_description(drive,ids[0],SHDID_FS_DIRECTORY,59);
+    if (SHGetDataFromIDListW(drive,ids[0],SHGDFIL_FINDDATA,&data,sizeof(data))!=S_OK ||
+        !(data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) || !same(data.cFileName,L"資料")) ExitProcess(60);
     if (IShellFolder_BindToObject(drive,ids[0],NULL,&folder_id,(void **)&folder)!=S_OK ||
         IShellFolder_Release(drive)) ExitProcess(37);
     ILFree(ids[0]);
@@ -117,6 +169,7 @@ static void browse_drives(IShellFolder *pc)
         IEnumIDList_Next(list,2,ids,&count)!=S_FALSE || count!=1 || IEnumIDList_Release(list))
         ExitProcess(38);
     expect_name(folder,ids[0],SHGDN_FORPARSING,L"D:\\資料\\메모.txt",39);
+    check_find_data(folder,ids[0]);
     ILFree(ids[0]);
     if (IShellFolder_Release(folder)) ExitProcess(40);
     create_folders();
@@ -142,6 +195,7 @@ void start(void)
     if (SHGetDesktopFolder(NULL)!=E_INVALIDARG ||
         SHGetDesktopFolder(&root)!=S_OK || !root || SHGetDesktopFolder(&second)!=S_OK ||
         root!=second || IShellFolder_Release(second)!=2) ExitProcess(2);
+    expect_description(root,(PCUITEMID_CHILD)computer,SHDID_ROOT_REGITEM,61);
     if (IShellFolder_QueryInterface(root,&folder2_id,(void **)&details)!=S_OK ||
         (void *)details!=(void *)root ||
         IShellFolder_QueryInterface(root,&persist_id,(void **)&persist)!=S_OK ||

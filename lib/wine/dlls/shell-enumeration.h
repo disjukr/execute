@@ -162,7 +162,9 @@ static HRESULT shell_children_scan(struct shell_children *children,LPCWSTR path,
         LPCWSTR end=name+shell_path_length(name);
         if (!shell_valid_component(name,end) || shell_exec_device(name,end)) continue;
         /* The enumerator returns a single child, relative to this folder. */
-        PITEMID_CHILD child=(PITEMID_CHILD)shell_item_encode(name,0,folder,FALSE);
+        WIN32_FILE_ATTRIBUTE_DATA info={attr,entry.ftCreationTime,entry.ftLastAccessTime,
+                                       entry.ftLastWriteTime,entry.nFileSizeHigh,entry.nFileSizeLow};
+        PITEMID_CHILD child=(PITEMID_CHILD)shell_item_encode(name,0,folder,FALSE,&info);
         status=shell_children_append(children,child);
         if (FAILED(status)) break;
     } while (FindNextFileW(scan,&entry));

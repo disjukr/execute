@@ -329,6 +329,12 @@ void WINAPI SHFree(void *memory)
 
 /* Wine shell32/pidl.h filesystem items: prefer the Unicode long-name
  * extension, and never re-interpret virtual namespace data as a path. */
+static UINT shell_pidl_file_extension(const BYTE *item,UINT count)
+{
+    UINT ext=pidl_word(item+count-sizeof(WORD));
+    return !(ext&1) && ext>=16 && ext+24<=count && pidl_word(item+ext)==count-ext ? ext : 0;
+}
+
 static BOOL shell_pidl_component(const BYTE *item, WCHAR path[MAX_PATH], UINT *length)
 {
     WORD count = pidl_word(item);
@@ -336,9 +342,8 @@ static BOOL shell_pidl_component(const BYTE *item, WCHAR path[MAX_PATH], UINT *l
         return FALSE;
 
     UINT start = *length;
-    UINT extension = pidl_word(item + count - sizeof(WORD));
-    if (!(extension & 1) && extension >= 16 && extension + 24 <= count &&
-        pidl_word(item + extension) == count - extension) {
+    UINT extension = shell_pidl_file_extension(item,count);
+    if (extension) {
         UINT i = extension + 20; /* FileStructW.wszName. */
         for (; i + sizeof(WORD) <= count - sizeof(WORD); i += sizeof(WORD)) {
             WCHAR c = pidl_word(item + i);
@@ -730,6 +735,7 @@ BOOL WINAPI PathIsTemporaryW(const WCHAR *path)
 #endif
 
 #include "shell-directory.h"
+#include "shell-idlist-data.h"
 
 /* Wine shell32/shellole.c's HDROP APIs operate on movable global memory,
  * not host file names or handles. Bound every walk by GlobalSize so a

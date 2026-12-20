@@ -89,14 +89,27 @@ static HRESULT shell_item_stat(LPCWSTR path, BOOL *folder)
     return S_OK;
 }
 
-static HRESULT shell_item_resolve_path(LPCWSTR input, WCHAR path[MAX_PATH], BOOL *folder)
+static HRESULT shell_item_resolve_info(LPCWSTR input, WCHAR path[MAX_PATH], BOOL *folder,
+                                       WIN32_FILE_ATTRIBUTE_DATA *info)
 {
     if (!input || !*input) return E_INVALIDARG;
     if (!shell_exec_path(input,path,FALSE)) return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
     UINT length = shell_path_length(path);
     if (length > 3 && path[length-1] == L'\\') path[--length] = 0;
     if (path[0]>=L'a' && path[0]<=L'z') path[0] -= L'a'-L'A';
-    return shell_item_stat(path,folder);
+    if (!info) return shell_item_stat(path,folder);
+    /* Fixed-width pointers for both guest ABIs. Return the same scoped
+     * stat as shell_item_stat, including its metadata for the new PIDL. */
+    ULONGLONG query[]={(ULONG_PTR)path,(ULONG_PTR)info};
+    HRESULT result=(HRESULT)GuiRequest(NULL,GUI_SHELL_STAT,7,(unsigned *)query);
+    if (FAILED(result)) return result;
+    *folder=!!(info->dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY);
+    return S_OK;
+}
+
+static HRESULT shell_item_resolve_path(LPCWSTR input, WCHAR path[MAX_PATH], BOOL *folder)
+{
+    return shell_item_resolve_info(input,path,folder,NULL);
 }
 
 /* Resolve a known parent plus a relative filesystem name without a shell
@@ -127,9 +140,26 @@ static void shell_item_write_word(BYTE *data, WORD value)
     data[1] = value >> 8;
 }
 
-/* Wine's FileStruct/Unicode extension layout. Leave unknown timestamps and
- * sizes unset rather than make up metadata; attributes record only type. */
-static PIDLIST_RELATIVE shell_item_encode(LPCWSTR components, WCHAR letter, BOOL folder, BOOL from_desktop)
+static void shell_item_store_time(BYTE *data,const FILETIME *time)
+{
+    FILETIME local;
+    WORD date,clock;
+    if (!(time->dwLowDateTime|time->dwHighDateTime) ||
+        !FileTimeToLocalFileTime(time,&local) || !FileTimeToDosDateTime(&local,&date,&clock)) return;
+    shell_item_write_word(data,date);
+    shell_item_write_word(data+2,clock);
+}
+
+/* FileStruct only has a DWORD size and a DOS modification timestamp.
+ * Preserve the other bits after FileStructW's NUL-terminated name so
+ * cloning the ID also preserves the original Win32 find data. */
+struct shell_item_extra { DWORD size_high; FILETIME written; };
+
+/* Wine's FileStruct/Unicode extension layout. Reserve identical space in
+ * every component so a parent PIDL has the same size on its own and as a
+ * prefix. Only the final component carries the scan or stat result. */
+static PIDLIST_RELATIVE shell_item_encode(LPCWSTR components, WCHAR letter, BOOL folder, BOOL from_desktop,
+                                         const WIN32_FILE_ATTRIBUTE_DATA *info)
 {
     const SIZE_T prefix=from_desktop ? sizeof(shell_computer_item) : 0;
     SIZE_T total = prefix + (letter ? 25 : 0) + sizeof(WORD);
@@ -140,7 +170,7 @@ static PIDLIST_RELATIVE shell_item_encode(LPCWSTR components, WCHAR letter, BOOL
         int ansi=WideCharToMultiByte(CP_ACP,0,start,chars,NULL,0,NULL,NULL);
         if (!ansi) return NULL;
         UINT ext = 14 + ((ansi+2) & ~1);
-        total += ext+20+2*(chars+1)+sizeof(WORD);
+        total += ext+20+2*(chars+1)+sizeof(struct shell_item_extra)+sizeof(WORD);
     }
     BYTE *result=shell_item_task_alloc(total);
     if (!result) return NULL;
@@ -161,15 +191,25 @@ static PIDLIST_RELATIVE shell_item_encode(LPCWSTR components, WCHAR letter, BOOL
         int chars=end-start;
         int ansi=WideCharToMultiByte(CP_ACP,0,start,chars,NULL,0,NULL,NULL);
         UINT ext=14+((ansi+2)&~1);
-        UINT size=ext+20+2*(chars+1)+sizeof(WORD);
+        UINT size=ext+20+2*(chars+1)+sizeof(struct shell_item_extra)+sizeof(WORD);
         if (!ansi || WideCharToMultiByte(CP_ACP,0,start,chars,(char *)item+14,ansi,NULL,NULL)!=ansi) {
             shell_item_task_free(result);
             return NULL;
         }
         BOOL is_dir=*end || folder;
+        if (!*end && info) {
+            shell_item_write_word(item+4,LOWORD(info->nFileSizeLow));
+            shell_item_write_word(item+6,HIWORD(info->nFileSizeLow));
+            shell_item_write_word(item+12,(WORD)info->dwFileAttributes);
+            shell_item_store_time(item+8,&info->ftLastWriteTime);
+            shell_item_store_time(item+ext+8,&info->ftCreationTime);
+            shell_item_store_time(item+ext+12,&info->ftLastAccessTime);
+            struct shell_item_extra extra={info->nFileSizeHigh,info->ftLastWriteTime};
+            BYTE *tail=item+size-sizeof(WORD)-sizeof(extra);
+            for (UINT i=0;i<sizeof(extra);++i) tail[i]=((const BYTE *)&extra)[i];
+        } else if (is_dir) shell_item_write_word(item+12,FILE_ATTRIBUTE_DIRECTORY);
         shell_item_write_word(item,size);
         item[2]=is_dir ? 0x31 : 0x32;
-        if (is_dir) shell_item_write_word(item+12,FILE_ATTRIBUTE_DIRECTORY);
         shell_item_write_word(item+ext,size-ext);
         for (int i=0;i<chars;++i) shell_item_write_word(item+ext+20+2*i,start[i]);
         shell_item_write_word(item+size-sizeof(WORD),ext);
@@ -180,7 +220,7 @@ static PIDLIST_RELATIVE shell_item_encode(LPCWSTR components, WCHAR letter, BOOL
 
 static PIDLIST_ABSOLUTE shell_item_path_pidl_ex(LPCWSTR path, BOOL folder, BOOL from_desktop)
 {
-    return (PIDLIST_ABSOLUTE)shell_item_encode(path+3,path[0],folder,from_desktop);
+    return (PIDLIST_ABSOLUTE)shell_item_encode(path+3,path[0],folder,from_desktop,NULL);
 }
 
 static PIDLIST_ABSOLUTE shell_item_path_pidl(LPCWSTR path,BOOL folder)
@@ -215,9 +255,10 @@ static HRESULT shell_parse_path(LPCWSTR name,IBindCtx *context,PIDLIST_ABSOLUTE 
     if (context) return E_NOTIMPL;
     BOOL folder;
     WCHAR path[MAX_PATH];
-    HRESULT status=shell_item_resolve_path(name,path,&folder);
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    HRESULT status=shell_item_resolve_info(name,path,&folder,&info);
     if (FAILED(status)) return status;
-    *pidl=shell_item_path_pidl_ex(path,folder,from_desktop);
+    *pidl=(PIDLIST_ABSOLUTE)shell_item_encode(path+3,path[0],folder,from_desktop,&info);
     if (!*pidl) return E_OUTOFMEMORY;
     if (attributes) *attributes=shell_item_attributes(folder)&requested;
     return S_OK;
