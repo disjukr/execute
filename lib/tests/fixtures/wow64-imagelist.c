@@ -19,6 +19,36 @@ static void check_bitmaps(HDC dc)
     CHECK(DeleteObject(bitmap),126);
 }
 
+static void check_resource_icon(HDC dc,HBITMAP bitmap)
+{
+    /* Two 4-bit pixels and a 1-bit AND mask, both with DWORD padding. */
+    struct {
+        BITMAPINFOHEADER header;
+        DWORD palette[2];
+        BYTE color[4],mask[4];
+    } src={{sizeof(BITMAPINFOHEADER),2,2,1,4,BI_RGB,0,0,0,2},
+           {0xff0000,0x0000ff},{0x01},{0x40}};
+    BYTE *bits=(BYTE *)&src;
+    CHECK(!CreateIconFromResourceEx(bits,sizeof(src)-1,TRUE,0x30000,0,0,0),130);
+    src.color[0]=0x21;
+    CHECK(!CreateIconFromResourceEx(bits,sizeof(src),TRUE,0x30000,0,0,0),131);
+    src.color[0]=0x01;
+    HICON icon=CreateIconFromResourceEx(bits,sizeof(src),TRUE,0x30000,4,2,0);
+    src.palette[0]=src.mask[0]=0;
+    ICONINFO copy;
+    BITMAP object;
+    CHECK(icon && GetIconInfo(icon,&copy) && copy.fIcon &&
+        GetObjectW(copy.hbmColor,sizeof(object),&object)==sizeof(object) &&
+        object.bmWidth==4 && object.bmHeight==2 && object.bmBitsPixel==32,132);
+    HGDIOBJ old=SelectObject(dc,copy.hbmColor);
+    CHECK(old && GetPixel(dc,0,0)==RGB(255,0,0) && GetPixel(dc,3,1)==RGB(0,0,255),133);
+    CHECK(SelectObject(dc,bitmap)==copy.hbmColor && DeleteObject(copy.hbmColor) &&
+        DeleteObject(copy.hbmMask),134);
+    CHECK(PatBlt(dc,0,0,4,2,WHITENESS) && DrawIconEx(dc,0,0,icon,0,0,0,NULL,DI_NORMAL),135);
+    CHECK(GetPixel(dc,1,0)==RGB(255,0,0) && GetPixel(dc,2,1)==RGB(255,255,255),136);
+    CHECK(DestroyIcon(icon) && SelectObject(dc,old)==bitmap,137);
+}
+
 void start(void)
 {
     HDC dc=CreateCompatibleDC(NULL);
@@ -27,6 +57,7 @@ void start(void)
     HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,(void **)&pixels,NULL,0);
     CHECK(dc && bitmap,101);
     check_bitmaps(dc);
+    check_resource_icon(dc,bitmap);
     for (int i=0;i<12;i++) pixels[i]=(i%6<3) ? 0xffff0000 : 0xff0000ff;
     HBITMAP mask=CreateBitmap(6,2,1,1,NULL);
     ICONINFO src={TRUE,0,0,mask,bitmap},copy;

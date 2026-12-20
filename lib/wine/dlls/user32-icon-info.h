@@ -1,3 +1,77 @@
+static HICON create_icon_pixels(const BYTE *dib,UINT length,UINT w,UINT h)
+{
+    const BYTE entry[8]={(BYTE)w,(BYTE)h,0,0,1,0,32,0};
+    HICON icon=HeapAlloc(GetProcessHeap(),0,1);
+    if (icon && !register_icon_pixels(dib,length,entry,icon,TRUE)) {
+        HeapFree(GetProcessHeap(),0,icon);
+        return NULL;
+    }
+    return icon;
+}
+
+/* RT_ICON contains a bottom-up color DIB followed by a monochrome AND
+ * mask. Normalize both planes to the form used by CreateIconIndirect. */
+HICON WINAPI CreateIconFromResourceEx(BYTE *bits,DWORD size,BOOL icon,DWORD version,
+                                      INT width,INT height,UINT flags)
+{
+    BITMAPINFOHEADER hdr;
+    if (!icon || version==0x20000 || (flags & ~(LR_DEFAULTSIZE|LR_SHARED|LR_COLOR))) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    if (!bits || size<sizeof(hdr)) goto invalid;
+    format_copy(&hdr,bits,sizeof(hdr));
+    const UINT bpp=hdr.biBitCount;
+    if (hdr.biSize!=sizeof(hdr) || hdr.biPlanes!=1 || hdr.biCompression!=BI_RGB ||
+        hdr.biWidth<1 || hdr.biWidth>256 || hdr.biHeight<2 || hdr.biHeight>512 || (hdr.biHeight&1) ||
+        (bpp!=1 && bpp!=4 && bpp!=8 && bpp!=24 && bpp!=32)) goto invalid;
+    const UINT sw=hdr.biWidth,sh=hdr.biHeight/2;
+    const UINT max_colors=bpp<=8 ? 1u<<bpp : 0;
+    const UINT colors=hdr.biClrUsed ? hdr.biClrUsed : max_colors;
+    if (colors>max_colors) goto invalid;
+    const UINT stride=((sw*bpp+31)/32)*4,mask_stride=icon_mask_stride(sw);
+    const UINT offset=sizeof(hdr)+colors*4,mask_offset=offset+stride*sh;
+    if (size<mask_offset+mask_stride*sh && !(bpp==32 && size==mask_offset)) goto invalid;
+    if (!width) width=flags&LR_DEFAULTSIZE ? 32 : sw;
+    if (!height) height=flags&LR_DEFAULTSIZE ? 32 : sh;
+    if (width<1 || width>256 || height<1 || height>256) goto invalid;
+
+    const UINT w=width,h=height,bytes=w*h*4,mask_out=icon_mask_stride(w);
+    const UINT length=sizeof(hdr)+bytes+mask_out*h;
+    BYTE *dib=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,length);
+    if (!dib) return NULL;
+    *(BITMAPINFOHEADER *)dib=(BITMAPINFOHEADER){sizeof(hdr),w,h*2,1,32,BI_RGB,bytes};
+    BYTE *rgba=dib+sizeof(hdr),*and_bits=rgba+bytes;
+    for (UINT y=0;y<h;y++) {
+        const UINT sy=sh-1-(h-1-y)*sh/h;
+        const BYTE *row=bits+offset+sy*stride;
+        for (UINT x=0;x<w;x++) {
+            const UINT sx=x*sw/w;
+            const BYTE *pixel;
+            if (colors) {
+                const UINT idx=(row[sx*bpp/8]>>(8-bpp-(sx*bpp%8)))&(max_colors-1);
+                if (idx>=colors) {
+                    HeapFree(GetProcessHeap(),0,dib);
+                    goto invalid;
+                }
+                pixel=bits+sizeof(hdr)+idx*4;
+            } else pixel=row+sx*(bpp/8);
+            BYTE *out=rgba+(y*w+x)*4;
+            for (UINT i=0;i<3;i++) out[i]=pixel[i];
+            if (bpp==32) out[3]=pixel[3];
+            if (size>mask_offset && (bits[mask_offset+sy*mask_stride+sx/8] & (0x80>>(sx&7))))
+                and_bits[y*mask_out+x/8]|=0x80>>(x&7);
+        }
+    }
+    HICON result=create_icon_pixels(dib,length,w,h);
+    HeapFree(GetProcessHeap(),0,dib);
+    return result;
+
+invalid:
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return NULL;
+}
+
 HICON WINAPI CreateIconIndirect(ICONINFO *info)
 {
     BITMAP color,mask;
@@ -20,14 +94,9 @@ HICON WINAPI CreateIconIndirect(ICONINFO *info)
     BYTE *dib=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,length);
     if (dib && GetDIBits(dc,info->hbmColor,0,h,dib+40,&rgb,DIB_RGB_COLORS)==h &&
         GetDIBits(dc,info->hbmMask,0,h,dib+40+bytes,(BITMAPINFO *)&mono,DIB_RGB_COLORS)==h) {
-        const BYTE entry[8]={(BYTE)w,(BYTE)h,0,0,1,0,32,0};
         rgb.bmiHeader.biHeight=h*2;
         *(BITMAPINFOHEADER *)dib=rgb.bmiHeader;
-        icon=HeapAlloc(GetProcessHeap(),0,1);
-        if (icon && !register_icon_pixels(dib,length,entry,icon,TRUE)) {
-            HeapFree(GetProcessHeap(),0,icon);
-            icon=NULL;
-        }
+        icon=create_icon_pixels(dib,length,w,h);
     }
     if (dib) HeapFree(GetProcessHeap(),0,dib);
     DeleteDC(dc);

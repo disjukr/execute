@@ -69,6 +69,7 @@ GetClipboardViewer @402
 GetClipboardOwner @403
 GetOpenClipboardWindow @404
 GetClipboardSequenceNumber @405
+CreateIconFromResourceEx @429
 ; AMD64 only
 CharUpperW @8
 CharUpperBuffW @7
