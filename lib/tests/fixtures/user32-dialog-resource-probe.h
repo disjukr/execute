@@ -317,6 +317,16 @@ static void check_scroll_control(HWND dialog)
     info.nPage=500;
     if (SetScrollInfo(bar,SB_CTL,&info,FALSE) || IsWindowEnabled(bar) ||
         !GetScrollInfo(bar,SB_CTL,&info) || info.nPage!=110) ExitProcess(25068);
+    RECT rect;
+    if (!SetWindowPos(bar,HWND_TOP,12,30,18,131,0) || (GetWindowLongW(bar,GWL_STYLE)&WS_VISIBLE) ||
+        !GetClientRect(bar,&rect) || rect.right!=18 || rect.bottom!=131 ||
+        !SetWindowPos(bar,HWND_BOTTOM,0,0,20,138,SWP_NOMOVE) || (GetWindowLongW(bar,GWL_STYLE)&WS_VISIBLE))
+        ExitProcess(25070);
+    ShowWindow(bar,SW_SHOWNA);
+    if (!(GetWindowLongW(bar,GWL_STYLE)&WS_VISIBLE) || !MoveWindow(bar,4,7,21,154,FALSE) ||
+        !GetClientRect(bar,&rect) || rect.right!=21 || rect.bottom!=154 ||
+        !SetWindowPos(bar,HWND_TOP,20,12,24,122,0) || !(GetWindowLongW(bar,GWL_STYLE)&WS_VISIBLE))
+        ExitProcess(25071);
     if (!SetScrollRange(bar,SB_CTL,0,1000,FALSE) || !IsWindowEnabled(bar) || !DestroyWindow(bar))
         ExitProcess(25069);
 }

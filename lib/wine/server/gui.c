@@ -761,21 +761,24 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
         w->in_destroy || w->dwm_cloaked || w->shared->ansi || modal_input_blocked(w) ||
         (w->shared->info.style.ws&WS_MINIMIZE) ||
         ((w->shared->info.style.ex&WS_EX_LAYERED) && !(w->shared->info.style.ws&WS_CHILD)) ||
-        action>WINDOW_POSITION_COMMIT_FRAME) return 0;
+        action>WINDOW_POSITION_COMMIT_BOTTOM) return 0;
     const bool frame=action==WINDOW_POSITION_VALIDATE_FRAME || action==WINDOW_POSITION_COMMIT_FRAME;
     const unsigned style=w->shared->info.style.ws;
+    const bool top_only=action==WINDOW_POSITION_VALIDATE_TOP || action==WINDOW_POSITION_COMMIT_TOP;
+    const bool bottom_only=action==WINDOW_POSITION_VALIDATE_BOTTOM || action==WINDOW_POSITION_COMMIT_BOTTOM;
     const bool show_top=action==WINDOW_POSITION_VALIDATE_SHOW_TOP ||
         action==WINDOW_POSITION_COMMIT_SHOW_TOP;
     const bool show_bottom=action==WINDOW_POSITION_VALIDATE_SHOW_BOTTOM ||
         action==WINDOW_POSITION_COMMIT_SHOW_BOTTOM;
     const bool hide_bottom=action==WINDOW_POSITION_VALIDATE_HIDE_BOTTOM ||
         action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM;
+    const bool reorder=top_only || bottom_only || hide_bottom || show_top || show_bottom;
     if (style&WS_CHILD) {
         if (w->parent!=display_desktop->top_window &&
             (!w->parent->thread || w->parent->thread->process!=current->process || w->parent->in_destroy)) return 0;
-        if (!frame && !hide_bottom && !show_top && !show_bottom && action>WINDOW_POSITION_COMMIT) return 0;
+        if (!frame && !reorder && action>WINDOW_POSITION_COMMIT) return 0;
     } else if (w->parent!=display_desktop->top_window) return 0;
-    if ((hide_bottom || show_top || show_bottom) && (!is_child(w) || !w->is_linked)) return 0;
+    if (reorder && (!is_child(w) || !w->is_linked)) return 0;
     const bool maximize=action==WINDOW_POSITION_VALIDATE_MAXIMIZE || action==WINDOW_POSITION_MAXIMIZE;
     const bool restore=action==WINDOW_POSITION_VALIDATE_RESTORE || action==WINDOW_POSITION_RESTORE;
     if (restore!=!!(style&WS_MAXIMIZE) ||
@@ -796,7 +799,8 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
     if (client_width<minimum || client_width>4096 || client_height<minimum || client_height>4096) return 0;
     if (action==WINDOW_POSITION_COMMIT || action==WINDOW_POSITION_MAXIMIZE || action==WINDOW_POSITION_RESTORE ||
         action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM || action==WINDOW_POSITION_COMMIT_SHOW_TOP ||
-        action==WINDOW_POSITION_COMMIT_SHOW_BOTTOM || action==WINDOW_POSITION_COMMIT_FRAME) {
+        action==WINDOW_POSITION_COMMIT_SHOW_BOTTOM || action==WINDOW_POSITION_COMMIT_FRAME ||
+        action==WINDOW_POSITION_COMMIT_TOP || action==WINDOW_POSITION_COMMIT_BOTTOM) {
         if (frame) {
             w->frame_left=left; w->frame_top=top;
             w->frame_right=right; w->frame_bottom=bottom;
@@ -804,7 +808,9 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
         if (maximize) w->normal_placement=w->window_rect;
         w->window_rect=(struct rectangle){x,y,x+width,y+height};
         w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,client_width,client_height};
-        if (show_top || show_bottom) {
+        if (top_only || bottom_only) {
+            link_window(w,top_only ? WINPTR_TOP : WINPTR_BOTTOM);
+        } else if (show_top || show_bottom) {
             link_window(w,show_top ? WINPTR_TOP : WINPTR_BOTTOM);
             SHARED_WRITE_BEGIN(w->shared,window_shm_t) {
                 shared->info.style.ws|=WS_VISIBLE;
