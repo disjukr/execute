@@ -964,7 +964,15 @@
     ["lstrcat","code"],
     ["lstrcatA","code"],
     ["lstrcatW","code"],
-    ["GetComputerNameA","kernelbase.GetComputerNameA"]
+    ["GetComputerNameA","kernelbase.GetComputerNameA"],
+    ["GetDriveTypeA","kernelbase.GetDriveTypeA"],
+    ["IsNormalizedString","kernelbase.IsNormalizedString"],
+    ["FileTimeToDosDateTime","kernelbase.FileTimeToDosDateTime"],
+    ["OpenFileMappingA","kernelbase.OpenFileMappingA"],
+    ["GetLargePageMinimum","kernelbase.GetLargePageMinimum"],
+    ["GetNumaNodeProcessorMask","kernelbase.GetNumaNodeProcessorMask"],
+    ["GetLogicalDriveStringsW","kernelbase.GetLogicalDriveStringsW"],
+    ["OpenMutexW","kernelbase.OpenMutexW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

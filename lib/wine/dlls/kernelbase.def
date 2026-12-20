@@ -1054,3 +1054,9 @@ CreateNamedPipeA @1120
 WaitNamedPipeA @1121
 GetSecurityDescriptorLength=ntdll.RtlLengthSecurityDescriptor @1122
 GetComputerNameA @1123
+GetDriveTypeA @1124
+IsNormalizedString @1125
+FileTimeToDosDateTime @1126
+OpenFileMappingA @1127
+GetLargePageMinimum @1128
+GetNumaNodeProcessorMask @1129

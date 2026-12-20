@@ -61,6 +61,16 @@ static void check_kernelbase_services(void)
         get_locale()!=0x407 || !set_locale(original)) ExitProcess(312);
     if (normalize(NormalizationC,L"e\x0301",-1,text,4)!=2 || text[0]!=0xe9 || text[1])
         ExitProcess(313);
+    BOOL (WINAPI *normalized)(NORM_FORM,LPCWSTR,INT)=(void *)GetProcAddress(kernel,"IsNormalizedString");
+    if (!normalized || !normalized(NormalizationC,text,-1) || normalized(NormalizationC,L"e\x0301",2) ||
+        !normalized(NormalizationD,L"e\x0301",2) || normalized(NormalizationD,text,1)) ExitProcess(3131);
+    UINT (WINAPI *drive)(LPCSTR)=(void *)GetProcAddress(kernel,"GetDriveTypeA");
+    if (!drive || drive("C:\\")!=DRIVE_FIXED || drive("bad")!=DRIVE_NO_ROOT_DIR) ExitProcess(3132);
+    BOOL (WINAPI *dos_time)(const FILETIME *,WORD *,WORD *)=(void *)GetProcAddress(kernel,"FileTimeToDosDateTime");
+    ULARGE_INTEGER epoch={.QuadPart=119600064010000000ULL}; /* 1980-01-01 00:00:01 */
+    FILETIME time={epoch.LowPart,epoch.HighPart};
+    WORD date=0,clock=0;
+    if (!dos_time || !dos_time(&time,&date,&clock) || date!=0x21 || clock!=1) ExitProcess(3133);
     if (open_event(SYNCHRONIZE,FALSE,"ExecuteAbsentEvent") || move(NULL,NULL))
         ExitProcess(314);
     BOOL (WINAPI *lock)(HANDLE,DWORD,DWORD,DWORD,DWORD)=(void *)GetProcAddress(kernel,"LockFile");
