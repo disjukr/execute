@@ -135,15 +135,25 @@ void start(void)
     invalid(L"",marker,FALSE,32);
     invalid(L"   ",marker,TRUE,33);
     invalid(L"\\\\server",ERROR_NOT_SUPPORTED,TRUE,34);
-    invalid(L"\\\\.\\unix\\etc",ERROR_NOT_SUPPORTED,TRUE,35);
-    invalid(L"\\\\?\\GLOBALROOT\\Device\\Thing",ERROR_NOT_SUPPORTED,TRUE,36);
-    invalid(L"\\??\\C:\\path",ERROR_NOT_SUPPORTED,TRUE,37);
-    invalid(L"\\\\?\\UNC\\server\\share\\..\\leaf",ERROR_NOT_SUPPORTED,TRUE,38);
+    /* Native GetFullPathNameW normalizes device strings without opening them. */
+    result(L"\\\\.\\unix\\etc",L"\\\\.\\unix\\etc",L"etc",35);
+    result(L"\\\\?\\GLOBALROOT\\Device\\Thing",L"\\\\?\\GLOBALROOT\\Device\\Thing",L"Thing",36);
+    result(L"\\??\\C:\\path",mode==L'D' ? L"D:\\??\\C:\\path" : L"C:\\??\\C:\\path",L"path",37);
+    result(L"\\\\?\\UNC\\server\\share\\..\\leaf",L"\\\\?\\UNC\\server\\leaf",L"leaf",38);
     invalid(L"C:\\folder\\AUX.txt",ERROR_NOT_SUPPORTED,TRUE,39);
     invalid(L"1:leaf",ERROR_INVALID_NAME,TRUE,40);
-    invalid(L"\\\\?\\C:\\dir/leaf",ERROR_NOT_SUPPORTED,TRUE,41);
+    result(L"\\\\?\\C:\\dir/leaf",L"\\\\?\\C:\\dir\\leaf",L"leaf",41);
     invalid(L"C:\\Folder\\COM¹.txt",ERROR_NOT_SUPPORTED,TRUE,43);
-    invalid(L"//?/C:/leaf",ERROR_NOT_SUPPORTED,TRUE,44);
+    result(L"//?/C:/leaf",L"\\\\?\\C:\\leaf",L"leaf",44);
+    result(L"\\\\?\\C:\\tmp\\a\\..\\b.",L"\\\\?\\C:\\tmp\\b",L"b",85);
+    result(L"\\\\?\\C:\\tmp\\..",L"\\\\?\\C:",L"C:",86);
+    result(L"\\\\?\\C:\\..\\foo",L"\\\\?\\foo",L"foo",87);
+    result(L"\\\\?\\C:\\tmp\\NUL",L"\\\\?\\C:\\tmp\\NUL",L"NUL",88);
+    result(L"\\\\?\\C:\\..",L"\\\\?\\",NULL,89);
+    result(L"\\\\?",L"\\\\?\\",NULL,90);
+    result(L"\\\\.",L"\\\\.\\",NULL,91);
+    result(L"\\\\.\\pipe\\..\\leaf",L"\\\\.\\leaf",L"leaf",92);
+    result(L"\\\\?\\UNC\\host\\share\\a\\\\./b. ",L"\\\\?\\UNC\\host\\share\\a\\b",L"b",93);
     alias_and_limits();
     if(command[1]==L'E') {
         HMODULE kb=GetModuleHandleW(L"kernelbase.dll");

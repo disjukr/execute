@@ -12,10 +12,12 @@ a symbolic link, maps a host path, or invokes Wine's Unix path branch.
 The guest current drive/directory and any other-drive environment entry
 are read under one existing guest PEB lock. Supported paths include
 standard drive absolute and relative paths, ordinary complete UNC shares,
-and canonical extended drive/share spellings with the tested unambiguous
-tails. Incomplete roots, DOS device names, NT/device namespaces, ambiguous
-extended UNC parents, unsupported per-drive values, and non-drive guest
-CWDs do not acquire inferred meanings. A nonempty unsupported call clears
+and local device paths. For both `\\?\` and `\\.\`, Windows collapses
+separators and dot components up to the four-character prefix. This
+calculation grants no file access. Device I/O and extended-path opens have
+their own rules. Incomplete ordinary UNC roots, legacy DOS device names,
+unsupported per-drive values, and non-drive guest CWDs remain outside
+this test's supported scope. A nonempty unsupported call clears
 the optional file-part pointer and leaves the output buffer untouched.
 
 The C probe checks UTF-16 units, NUL, bounded lengths, ordinary relative

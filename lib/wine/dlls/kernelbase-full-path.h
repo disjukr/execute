@@ -65,22 +65,6 @@ static BOOL full_path_unc_mark(const WCHAR *p,UINT n,UINT start,UINT *mark)
     *mark=i;
     return TRUE;
 }
-static BOOL full_path_extended_tail(const WCHAR *in,UINT n,UINT start,BOOL allow_single_dot)
-{
-    for (UINT i=start;i<n;) {
-        UINT first=i;
-        while(i<n&&in[i]!=L'\\') {
-            if(in[i]==L'/') return FALSE; /* no alternate namespace spelling */
-            ++i;
-        }
-        UINT count=i-first;
-        if ((count==1&&in[first]==L'.'&&!allow_single_dot) ||
-            (count==2&&in[first]==L'.'&&in[first+1]==L'.')) return FALSE;
-        if (!allow_single_dot && count && (in[i-1]==L'.'||in[i-1]==L' ')) return FALSE;
-        if(i<n) ++i;
-    }
-    return TRUE;
-}
 /* Take the CWD and per-drive environment value under the same guest PEB
  * lock. The stock guest environment getter takes this lock reentrantly;
  * neither operation does I/O or consults an external provider. */
@@ -128,20 +112,17 @@ static DWORD full_path_derive(const WCHAR *input,UINT n,WCHAR *out)
     enum full_path_type type=full_path_dos_type(input);
     UINT mark=0,source=0,prefix=0;
     WCHAR cwd[GUEST_CWD_CAPACITY];
-    if (n>=4&&input[0]==L'\\'&&input[1]==L'?'&&input[2]==L'?'&&input[3]==L'\\')
-        return ERROR_NOT_SUPPORTED;
-    if (type==RtlPathTypeLocalDevice && n>=9 && (input[2]==L'.'||input[2]==L'?') &&
-        full_path_matches_ascii(input+4,4,L"pipe") && input[8]==L'\\') {
-        mark=9; /* Keep the local NPFS device root during DOS normalization. */
-    } else if (type==RtlPathTypeLocalDevice||type==RtlPathTypeRootLocalDevice) {
-        if (n<7||input[0]!=L'\\'||input[1]!=L'\\'||input[2]!=L'?'||input[3]!=L'\\')
-            return ERROR_NOT_SUPPORTED;
-        if (full_path_is_drive(input[4])&&input[5]==L':'&&input[6]==L'\\') {
-            if(!full_path_extended_tail(input,n,7,TRUE)) return ERROR_NOT_SUPPORTED;
-            mark=7; /* The tested extended-drive subset never walks past the drive root. */
-        } else if (n>8&&full_path_matches_ascii(input+4,3,L"unc")&&input[7]==L'\\') {
-            if(!full_path_unc_mark(input,n,8,&mark)||!full_path_extended_tail(input,n,8,FALSE)) return ERROR_NOT_SUPPORTED;
-        } else return ERROR_NOT_SUPPORTED;
+    if (type==RtlPathTypeLocalDevice || type==RtlPathTypeRootLocalDevice) {
+        /* GetFullPathNameW is lexical even in the local device namespace.
+         * Collapse to the four-character prefix. A following drive or UNC
+         * share is an ordinary component here. This does not open a device. */
+        mark=4;
+        if (type==RtlPathTypeRootLocalDevice) {
+            out[0]=out[1]=out[3]=L'\\';
+            out[2]=input[2];
+            out[4]=0;
+            return ERROR_SUCCESS;
+        }
     } else if (type==RtlPathTypeUncAbsolute) {
         if (!full_path_unc_mark(input,n,2,&mark)) return ERROR_NOT_SUPPORTED;
     } else {
