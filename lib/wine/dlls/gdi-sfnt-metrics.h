@@ -398,20 +398,4 @@ static INT sfnt_glyph_advance(const struct gdi_face_design *face,UINT scale,UINT
     return scale_face_int(sfnt_u16(face->advances.bytes+4*index),scale,65536);
 }
 
-/* GDI measures rounded advances per mapped glyph. Missing glyphs are
- * deliberately unsupported here until a guest fallback driver exists. */
-static BOOL sfnt_text_advance(const struct gdi_face_design *face,UINT scale,
-                              const WCHAR *text,INT count,LONG *result)
-{
-    INT width=0;
-    for (INT i=0;i<count;i++) {
-        UINT glyph=sfnt_next_glyph(face,text,count,&i);
-        if (!glyph) return FALSE;
-        INT advance=sfnt_glyph_advance(face,scale,glyph);
-        if (advance>INT_MAX-width) return FALSE;
-        width+=advance;
-    }
-    *result=width;
-    return TRUE;
-}
 #undef SFNT_TAG

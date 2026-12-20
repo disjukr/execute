@@ -7,6 +7,46 @@ static BYTE font_bytes[4096];
 static HFONT face;
 static HANDLE resource;
 
+#if !defined(EXECUTE_GDI_TEXT_WINDOW) && !defined(EXECUTE_GDI_INSTALLED_FONTS)
+/* The guest filesystem supplies our Hangul fixture in the installed-font
+ * slot. Mixed text must keep the selected UI face and its Latin advances. */
+static void check_linked_text(void)
+{
+    LOGFONTW request={.lfHeight=-20,.lfWeight=FW_NORMAL,
+                      .lfCharSet=DEFAULT_CHARSET,.lfFaceName=L"Segoe UI"};
+    BITMAPINFO info={.bmiHeader={
+        .biSize=sizeof(BITMAPINFOHEADER),.biWidth=64,.biHeight=-40,
+        .biPlanes=1,.biBitCount=32,.biCompression=BI_RGB,
+    }};
+    HDC dc=CreateCompatibleDC(NULL);
+    void *bits=NULL;
+    HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,NULL,0);
+    HFONT font=CreateFontIndirectW(&request);
+    HGDIOBJ old_bitmap=SelectObject(dc,bitmap),old_font=SelectObject(dc,font);
+    SIZE latin,hangul,both,measured;
+    INT fit,widths[2];
+    WCHAR family[LF_FACESIZE];
+    if (!dc || !bits || !old_font || !old_bitmap ||
+        !GetTextExtentPoint32W(dc,L"A",1,&latin) ||
+        !GetTextExtentPoint32W(dc,L"한",1,&hangul) || !hangul.cx ||
+        !GetTextExtentPoint32W(dc,L"A한",2,&both) ||
+        both.cx!=latin.cx+hangul.cx || both.cy!=latin.cy ||
+        !GetTextExtentExPointW(dc,L"A한",2,latin.cx,&fit,widths,&measured) ||
+        fit!=1 || widths[0]!=latin.cx || measured.cx!=both.cx || measured.cy!=both.cy ||
+        !TextOutW(dc,0,0,L"A한",2) || GetTextFaceW(dc,LF_FACESIZE,family)!=7 ||
+        family[0]!='T' || family[5]!='a') ExitProcess(71);
+    const DWORD *pixels=bits;
+    UINT white=0,ink=0;
+    if (both.cx>64 || both.cy>40) ExitProcess(72);
+    for (int y=0;y<both.cy;++y) for (int x=latin.cx;x<both.cx;++x) {
+        if ((pixels[y*64+x]&0xffffff)==0xffffff) ++white;
+        else ++ink;
+    }
+    if (!white || !ink || SelectObject(dc,old_font)!=font || SelectObject(dc,old_bitmap)!=bitmap ||
+        !DeleteObject(font) || !DeleteObject(bitmap) || !DeleteDC(dc)) ExitProcess(73);
+}
+#endif
+
 static void check_ui_fonts(void)
 {
     HDC dc=CreateCompatibleDC(NULL);
@@ -270,6 +310,9 @@ static LRESULT CALLBACK window_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 void start(void)
 {
     check_ui_fonts();
+#if !defined(EXECUTE_GDI_TEXT_WINDOW) && !defined(EXECUTE_GDI_INSTALLED_FONTS)
+    check_linked_text();
+#endif
 #ifdef EXECUTE_GDI_INSTALLED_FONTS
     ExitProcess(42);
 #endif

@@ -39,6 +39,8 @@ static BOOL installed_font_path(const LOGFONTW *request,UINT length,WCHAR path[M
                 bold ? L"segoeuib.ttf" : L"segoeui.ttf";
         else if (!request->lfItalic && !RtlCompareUnicodeStrings(request->lfFaceName,length,L"Tahoma",6,TRUE))
             name=bold ? L"tahomabd.ttf" : L"tahoma.ttf";
+        else if (!request->lfItalic && !RtlCompareUnicodeStrings(request->lfFaceName,length,L"Malgun Gothic",13,TRUE))
+            name=bold ? L"malgunbd.ttf" : L"malgun.ttf";
         else return FALSE;
     }
     n=0;

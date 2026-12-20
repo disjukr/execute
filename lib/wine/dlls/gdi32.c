@@ -834,22 +834,51 @@ LONG WINAPI GdiGetCharDimensions(HDC hdc,TEXTMETRICW *metrics,LONG *height)
     return width;
 }
 
+/* Keep the selected face for its own glyphs. A Korean UI can also have a
+ * Latin-only dialog font. Link missing precomposed Hangul to an installed
+ * guest face, using the same design size and advances for paint and layout.
+ * Raw glyph indices still address the selected face exclusively. */
+struct linked_text_face {
+    struct registered_font_resource *resource;
+    UINT scale;
+};
+
+static UINT text_glyph(const browser_device *device,struct linked_text_face *link,
+                       const WCHAR *text,INT count,INT *index,BOOL *linked)
+{
+    WCHAR ch=text[*index];
+    UINT glyph=sfnt_next_glyph(&device->selected_face->face,text,count,index);
+    *linked=FALSE;
+    if (glyph || ch<0xac00 || ch>0xd7a3) return glyph;
+    if (!link->resource) {
+        const TEXTMETRICW *tm=&device->selected_metrics;
+        LOGFONTW request={.lfHeight=tm->tmInternalLeading-tm->tmHeight,
+            .lfWeight=tm->tmWeight>=FW_SEMIBOLD ? FW_BOLD : FW_NORMAL,
+            .lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"Malgun Gothic"};
+        TEXTMETRICW ignored;
+        pthread_mutex_lock(&gdi_lock);
+        link->resource=realize_gdi_face(&request,&ignored,&link->scale);
+        if (!link->resource && request.lfWeight!=FW_NORMAL) {
+            request.lfWeight=FW_NORMAL;
+            link->resource=realize_gdi_face(&request,&ignored,&link->scale);
+        }
+        pthread_mutex_unlock(&gdi_lock);
+        if (!link->resource) return 0;
+    }
+    *linked=TRUE;
+    return sfnt_next_glyph(&link->resource->face,text,count,index);
+}
+
+static INT text_advance(const browser_device *device,const struct linked_text_face *link,BOOL linked,UINT glyph)
+{
+    if (linked) return sfnt_glyph_advance(&link->resource->face,link->scale,glyph);
+    return sfnt_glyph_advance(&device->selected_face->face,device->selected_scale,glyph);
+}
+
+
 BOOL WINAPI GetTextExtentPoint32W(HDC hdc,const WCHAR *text,INT count,SIZE *output)
 {
-    if (!output || count<0 || (count && !text) ||
-        (SIZE_T)count>(~(ULONG_PTR)0-(ULONG_PTR)text)/sizeof(*text)) return FALSE;
-    DC *dc=get_dc_ptr(hdc);
-    if (!dc) return FALSE;
-    const browser_device *device=(const browser_device *)dc->physDev;
-    SIZE size={0};
-    BOOL result=!count;
-    if (count && dc->physDev!=&dc->nulldrv && device->selected_face && dc->attr->map_mode==MM_TEXT) {
-        size.cy=device->selected_metrics.tmHeight;
-        result=sfnt_text_advance(&device->selected_face->face,device->selected_scale,text,count,&size.cx);
-    }
-    if (result) *output=size;
-    release_dc_ptr(dc);
-    return result;
+    return GetTextExtentExPointW(hdc,text,count,0,NULL,NULL,output);
 }
 
 /* This compact driver shares the ordinal advances used by TextOutW. It
@@ -858,7 +887,6 @@ BOOL WINAPI GetTextExtentPoint32W(HDC hdc,const WCHAR *text,INT count,SIZE *outp
 BOOL WINAPI GetTextExtentExPointW(HDC hdc,const WCHAR *text,INT count,INT max_extent,
                                 INT *fit,INT *extents,SIZE *output)
 {
-    if (!fit && !extents) return GetTextExtentPoint32W(hdc,text,count,output);
     if (!output || count<0 || (count && !text) ||
         (SIZE_T)count>(~(ULONG_PTR)0-(ULONG_PTR)text)/sizeof(*text) ||
         (extents && (SIZE_T)count>(~(ULONG_PTR)0-(ULONG_PTR)extents)/sizeof(*extents)))
@@ -874,14 +902,16 @@ BOOL WINAPI GetTextExtentExPointW(HDC hdc,const WCHAR *text,INT count,INT max_ex
     if (count && dc->physDev!=&dc->nulldrv && device->selected_face && dc->attr->map_mode==MM_TEXT) {
         if (extents && count>ARRAYSIZE(stack)) pending=malloc((SIZE_T)count*sizeof(*pending));
         if (!extents || pending) {
-            const struct gdi_face_design *face=&device->selected_face->face;
+            struct linked_text_face link={0};
             size.cy=device->selected_metrics.tmHeight;
             valid=TRUE;
             for (INT i=0;i<count;i++) {
                 INT scalar_index=i;
-                UINT glyph=sfnt_next_glyph(face,text,count,&scalar_index);
-                if (!glyph || scalar_index!=i) { valid=FALSE; break; }
-                INT advance=sfnt_glyph_advance(face,device->selected_scale,glyph);
+                BOOL linked;
+                UINT glyph=text_glyph(device,&link,text,count,&scalar_index,&linked);
+                if (!glyph || ((fit || extents) && scalar_index!=i)) { valid=FALSE; break; }
+                i=scalar_index;
+                INT advance=text_advance(device,&link,linked,glyph);
                 if (advance>INT_MAX-size.cx) { valid=FALSE; break; }
                 size.cx+=advance;
                 /* The W form treats a negative signed maximum as an
@@ -891,6 +921,7 @@ BOOL WINAPI GetTextExtentExPointW(HDC hdc,const WCHAR *text,INT count,INT max_ex
                     fitted++;
                 }
             }
+            release_gdi_face(link.resource);
         }
     }
     if (valid) {
@@ -2867,7 +2898,7 @@ static void paint_text_background(const paint_target *target,const WINEREGION *c
             paint_target_rect(target,&piece,0,color);
 }
 
-struct placed_glyph { struct outline_path path; POINT offset; UINT glyph; };
+struct placed_glyph { struct outline_path path; POINT offset; UINT glyph; BOOL linked; };
 static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR *text,UINT count,
                      const INT *dx)
 {
@@ -2898,6 +2929,7 @@ static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR
     struct placed_glyph *run=count ? calloc(count,sizeof(*run)) : NULL;
     if (count && !run) { release_dc_ptr(dc); return FALSE; }
     BOOL ok=FALSE;
+    struct linked_text_face link={0};
     INT glyph_count=0;
     INT64 width=0,rise=0;
     /* Wine NtGdiExtTextOutW consumes (dx,dy) per input unit, with a
@@ -2906,13 +2938,15 @@ static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR
     for (INT i=0;i<(INT)count;i++) {
         INT first=i;
         UINT glyph;
+        BOOL linked=FALSE;
         if (flags&ETO_GLYPH_INDEX) {
             glyph=text[i];
             if (glyph>=face->glyph_count) goto done;
-        } else if (!(glyph=sfnt_next_glyph(face,text,count,&i))) goto done;
+        } else if (!(glyph=text_glyph(device,&link,text,count,&i,&linked))) goto done;
+        run[glyph_count].linked=linked;
         run[glyph_count].glyph=glyph;
         run[glyph_count++].offset=(POINT){(LONG)width,(LONG)-rise};
-        if (!dx) width+=sfnt_glyph_advance(face,device->selected_scale,glyph);
+        if (!dx) width+=text_advance(device,&link,linked,glyph);
         else for (SIZE_T j=first;j<=(UINT)i;j++) {
             width+=dx[j*stride];
             if (stride==2) rise+=dx[j*stride+1];
@@ -2937,7 +2971,8 @@ static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR
     if ((count && !map_point(dc,(POINT){x,y},&origin,FALSE)) ||
         ((explicit_fill || explicit_clip) && !map_rectangle(dc,&effect,FALSE))) goto done;
     for (INT i=0;i<glyph_count;i++) {
-        if (!sfnt_glyph_outline(face,run[i].glyph,device->selected_scale,
+        if (!sfnt_glyph_outline(run[i].linked ? &link.resource->face : face,
+                                run[i].glyph,run[i].linked ? link.scale : device->selected_scale,
                                 (double)origin.x+run[i].offset.x,
                                 (double)origin.y+metrics->tmAscent+run[i].offset.y,
                                 &run[i].path)) goto done;
@@ -2972,6 +3007,7 @@ static BOOL text_out(HDC hdc,int x,int y,UINT flags,const RECT *rect,const WCHAR
     if (clip) GDI_ReleaseObj(clip_handle);
     release_paint_target(&target);
 done:
+    release_gdi_face(link.resource);
     for (INT i=0;i<glyph_count;i++) if (run[i].path.lines) free(run[i].path.lines);
     if (run) free(run);
     release_dc_ptr(dc);
