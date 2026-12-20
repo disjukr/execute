@@ -145,3 +145,8 @@ PathMatchSpecExW=kernelbase.PathMatchSpecExW @1066
 PathMatchSpecA=kernelbase.PathMatchSpecA @1067
 PathMatchSpecExA=kernelbase.PathMatchSpecExA @1068
 PathFileExistsA=kernelbase.PathFileExistsA @1069
+PathIsDirectoryW @1070
+SHGetValueW=shcore.SHGetValueW @1071
+SHQueryInfoKeyW=shcore.SHQueryInfoKeyW @1072
+SHQueryValueExW=shcore.SHQueryValueExW @1073
+SHSetValueW=shcore.SHSetValueW @1074
