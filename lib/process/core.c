@@ -1539,7 +1539,7 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
     }
     if (!name.length) return 0xc0000033;
     if (attr.root || attr.security || attr.quality || (attr.flags & ~0x42u) ||
-        allocation || ea || ea_size || !disposition || (options & ~0x71u) ||
+        allocation || ea || ea_size || !disposition || (options & ~0x4071u) ||
         (disposition != 1 && (file_attributes & ~0x80u))) return 0xc00000bb;
     if ((options & 0x30u) == 0x30u || ((options & 0x30u) && !(access & 0x100000u)))
         return 0xc000000d;
@@ -1548,8 +1548,12 @@ static uint32_t native_create_file(uint64_t output,unsigned access,uint64_t attr
     unsigned last_error=0;
     if ((options&1) && (options&0x40)) return 0xc000000d;
     if ((options&1) && disposition!=1) return 0xc00000bb;
+    /* FILE_OPEN_FOR_BACKUP_INTENT is the native counterpart to
+     * FILE_FLAG_BACKUP_SEMANTICS. A file or directory may be opened
+     * with the requested access under the provider's normal checks. */
+    const unsigned allow_directory=(options&0x4041)==0x4000 ? 1024 : 0;
     int result=file_open(name.address,name.length/2+2,access,share,modes[disposition] |
-            ((options&1)<<8) | ((options&0x30u) ? 0 : 512) | ((attr.flags&2) ? 2048 : 0) |
+            ((options&1)<<8) | ((options&0x30u) ? 0 : 512) | allow_directory | ((attr.flags&2) ? 2048 : 0) |
             ((options&0x103e)<<16),&last_error);
     switch (result) {
     case -2: return 0xc0000034; /* STATUS_OBJECT_NAME_NOT_FOUND */

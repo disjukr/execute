@@ -2184,6 +2184,8 @@ static __attribute__((noinline)) void check_file_access(HMODULE adv,HANDLE restr
         !pEqualSid(owner,buffer.bytes+buffer.sd.Owner) || LocalFree(sd) || !CloseHandle(file)) ExitProcess(2375);
     if (pSetNamedSecurityInfoW(NULL,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,NULL,NULL,NULL,NULL)!=ERROR_INVALID_PARAMETER ||
         pSetNamedSecurityInfoW(path,SE_SERVICE,DACL_SECURITY_INFORMATION,NULL,NULL,NULL,NULL)!=ERROR_NOT_SUPPORTED ||
+        pSetNamedSecurityInfoW(L"missing-acl-test-file",SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,
+            NULL,NULL,(PACL)(buffer.bytes+buffer.sd.Dacl),NULL)!=ERROR_FILE_NOT_FOUND ||
         pSetNamedSecurityInfoW(path,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,NULL,NULL,
             (PACL)(buffer.bytes+buffer.sd.Dacl),NULL)!=ERROR_NOT_SUPPORTED) ExitProcess(2377);
     if (!pGetFileSecurityW(path,DACL_SECURITY_INFORMATION,&buffer,sizeof(buffer),&used) ||
