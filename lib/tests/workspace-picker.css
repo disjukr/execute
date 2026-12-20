@@ -1,0 +1,28 @@
+dialog[data-guest-picker] {
+  max-width: calc(100% - 48px); width: 460px; box-sizing: border-box; background: white;
+  font: 14px/1.5 "Segoe UI","Malgun Gothic",sans-serif; color: #172431;
+  border: 0; border-radius: 18px; padding: 24px; box-shadow: 0 12px 60px #0d27454d;
+}
+[data-guest-picker]::backdrop { background: #15284466 }
+[data-guest-picker] h2 { margin: 0; font-size: 19px; overflow-wrap: anywhere }
+[data-guest-picker] h2::before { content: "Execute · Temporary drive"; color: #526780;
+  font-size: 12px; font-weight: 600; display: block; margin-bottom: 3px }
+:lang(ko) [data-guest-picker] h2::before { content: "Execute · 임시 드라이브" }
+[data-guest-picker] p { margin: 8px 0; overflow-wrap: anywhere }
+[data-guest-picker] [data-folder] { display: inline-block; width: calc(100% - 75px); color: #445466 }
+[data-guest-picker] ul { height: min(20vh,130px); padding: 6px; list-style: none; overflow: auto;
+  border: 1px solid #ccd4de; border-radius: 8px; margin: 8px 0 14px }
+[data-guest-picker] ul:empty::after { content: "This folder is empty"; display: block; padding: 10px; color: #617183 }
+:lang(ko) [data-guest-picker] ul:empty::after { content: "표시할 파일이 없습니다" }
+[data-guest-picker] :is(input,select) { box-sizing: border-box; width: 100%; font: inherit; padding: 7px 9px;
+  margin-top: 4px; border: 1px solid #66768a; border-radius: 6px }
+[data-guest-picker] button { padding: 7px 16px; font: inherit; border: 0; background: #e8eff9;
+  border-radius: 20px; margin-right: 4px; color: #114e9e; cursor: pointer }
+[data-guest-picker] [data-entry] { text-align: left; border-radius: 5px; background: white; width: 100%; overflow-wrap: anywhere }
+[data-guest-picker] [data-entry-kind=directory]::after { content: "  ›" }
+[data-guest-picker] [data-entry]:is(:hover,[aria-pressed=true]) { background: #d5e4ff }
+[data-guest-picker] [data-choose], [data-guest-picker] [data-replace] { background: #0b57d0; color: white }
+[data-guest-picker] button:disabled { opacity: .52; cursor: default }
+[data-guest-picker] [data-error] { color: #b3261e }
+[data-guest-picker] [data-filter] { color: #34485a; background: white; margin: 10px 0 16px }
+[data-guest-picker] [data-overwrite]:not([hidden]) ~ button { display: none }

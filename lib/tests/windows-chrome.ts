@@ -1,9 +1,7 @@
 // Private launcher for a local installation. Program data is copied into an
 // isolated virtual drive. No host profile or host registry handles are used.
-import { memoryFileSystem } from "../browser/file-system";
+import { installedFiles, workspacePicker } from "./installed-files";
 import { runExecutable } from "../browser/launch";
-import { createWorkspacePicker } from "../wine/file-dialog/workspace-picker.js";
-import type { GuestFilePickerProvider } from "../browser/file-picker";
 import { profileRegistry } from "./chrome-profile";
 import { chromeWindows } from "./chrome-windows";
 import { downloadContent, testNetwork } from "./chrome-network";
@@ -86,15 +84,7 @@ async function prepare() {
   } : undefined;
   Object.assign(probe,{webgl,shadertoy});
   const app = "C:\\Program Files\\Google\\Chrome\\Application\\";
-  // Reserve a logical quota for the writable profile and downloads. The
-  // installation and fonts below use zero-length markers backed by the host.
-  const storage = memoryFileSystem({},{watchChanges:true,trackTimes:true,capacity:1024**3});
-  const lazy = new WeakMap<Blob, { index: number; size: number; data?: ReturnType<typeof loadInput> }>();
-  for (const [index, {path, size}] of files.entries()) {
-    const marker = new Blob();
-    storage.writeFile(path, marker);
-    lazy.set(marker, {index, size});
-  }
+  const {storage,fileSystem}=installedFiles(files,loadInput);
   for (const directory of ["Test","Temp","Users","Users\\User","Users\\User\\Downloads","Users\\User\\Documents","Users\\User\\AppData",
     "Users\\User\\AppData\\Local","Users\\User\\AppData\\Local\\Temp"])
     storage.createDirectory("C:\\" + directory);
@@ -150,22 +140,6 @@ async function prepare() {
     const {roots} = JSON.parse(data) as {roots: Record<string, {children: {url?:string}[]}>};
     return Object.values(roots).some(folder => folder.children.some(entry => entry.url === url));
   }});
-  const fileSystem = {
-    ...storage,
-    stat(path: string, fields?: Parameters<typeof storage.stat>[1]) {
-      const info = storage.stat(path, fields);
-      if (info?.kind !== "file") return info;
-      const file = storage.readFile(path);
-      const entry = file instanceof Blob && lazy.get(file);
-      return entry ? {...info, size:entry.size} : info;
-    },
-    readFile(path: string) {
-      const file = storage.readFile(path);
-      const entry = file instanceof Blob && lazy.get(file);
-      if (!entry) return file;
-      return entry.data ??= loadInput(entry.index,entry.size,path);
-    },
-  };
   const args = [
     "--user-data-dir=C:\\Test\\Profile", "--no-first-run", "--no-default-browser-check",
     "--disable-background-networking", "--disable-component-update",
@@ -179,18 +153,7 @@ async function prepare() {
   ];
   const registry=profileRegistry(fonts);
   document.documentElement.lang=lang;
-  const pick=createWorkspacePicker({
-    root:downloads,
-    list(folder:string) {
-      return storage.listDirectory(folder)?.map(name => ({name,kind:storage.stat(folder+"\\"+name)?.kind}));
-    },
-    stat:(path:string) => storage.stat(path)?.kind,
-    canWrite:(path:string) => storage.stat(path)?.kind!=="directory",
-  });
-  // Ignore a guest application's suggested folder outside this workspace.
-  // No native file picker or host filesystem handle is available here.
-  const filePicker: GuestFilePickerProvider = (request,signal) =>
-    pick({...request,folder:downloads},signal) as ReturnType<GuestFilePickerProvider>;
+  const filePicker=workspacePicker(storage,downloads);
   const dataProtectionKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   const shortcut={path:app + "chrome.exe", args, d3d11Preview:false};
   const providers={assetsURL:"../assets/",locale:"ko_KR" as const,fileSystem,filePicker,registry,dataProtectionKey};
