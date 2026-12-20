@@ -367,7 +367,10 @@ function monitorMidi() {
 // never from a host DOM mirror of the page that Windows Chrome rendered.
 function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPlayButton,readError) {
   if (!window.chromeProbe) return;
-  const candidates = [...document.querySelectorAll("main canvas")].filter(c =>
+  // Chrome's renderer has a child HWND covering the page. It belongs to
+  // its browser frame and stays present after a popup has been dismissed.
+  const topLevel = [...document.querySelectorAll("main .execute-window > canvas")];
+  const candidates = topLevel.filter(c =>
     c.getBoundingClientRect().width >= 600 && c.getBoundingClientRect().height >= 380);
   const frames=candidates.filter(c=>c.closest("[data-browser-window]"));
   const canvas = frames.includes(document.activeElement) ? document.activeElement :
@@ -401,7 +404,7 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPla
   state.title = canvas.getAttribute("aria-label");
   state.rect = {x:rect.x, y:rect.y, width:rect.width, height:rect.height};
   state.popups = [];
-  for (const popup of document.querySelectorAll("main canvas")) {
+  for (const popup of topLevel) {
     if (popup===canvas || !popup.width || !popup.height) continue;
     const r=popup.getBoundingClientRect();
     if (r.width<=110 || r.height<=50) continue;
