@@ -192,6 +192,33 @@ INT WINAPI SetDIBits(HDC hdc,HBITMAP bitmap,UINT start,UINT scans,const void *bi
     return ok ? scans : 0;
 }
 
+/* Wine gdi32/objects.c and win32u/dib.c use the requested dimensions
+ * for allocation. With CBM_INIT the separate info describes the source. */
+HBITMAP WINAPI CreateDIBitmap(HDC hdc,const BITMAPINFOHEADER *header,DWORD init,const void *bits,
+                             const BITMAPINFO *info,UINT usage)
+{
+    if (!header) return NULL;
+    INT width,height;
+    if (header->biSize==sizeof(BITMAPCOREHEADER)) {
+        const BITMAPCOREHEADER *core=(const BITMAPCOREHEADER *)header;
+        width=core->bcWidth;
+        height=core->bcHeight;
+    } else if (header->biSize>=sizeof(*header)) {
+        if (header->biCompression==BI_JPEG || header->biCompression==BI_PNG) return NULL;
+        width=header->biWidth;
+        height=header->biHeight;
+    } else return NULL;
+    if (!width || !height) return get_default_bitmap();
+    if (width<0 || height==INT_MIN || usage>DIB_PAL_COLORS+1) return NULL;
+    if (height<0) height=-height;
+    HBITMAP bitmap=hdc ? CreateCompatibleBitmap(hdc,width,height) : CreateBitmap(width,height,1,1,NULL);
+    if (bitmap && (init&CBM_INIT) && !SetDIBits(hdc,bitmap,0,height,bits,info,usage)) {
+        DeleteObject(bitmap);
+        return NULL;
+    }
+    return bitmap;
+}
+
 INT WINAPI SetDIBitsToDevice(HDC hdc,INT x,INT y,DWORD width,DWORD height,INT sx,INT sy,
                              UINT start,UINT scans,const void *bits,const BITMAPINFO *info,UINT usage)
 {

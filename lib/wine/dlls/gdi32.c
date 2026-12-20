@@ -1382,6 +1382,11 @@ BOOL WINAPI RectVisible(HDC hdc, const RECT *rect)
     return result;
 }
 
+BOOL WINAPI UnrealizeObject(HGDIOBJ handle)
+{
+    return NtGdiUnrealizeObject(handle);
+}
+
 static BOOL NtGdiDeleteObjectApp(HGDIOBJ handle)
 {
     pthread_mutex_lock(&gdi_lock);

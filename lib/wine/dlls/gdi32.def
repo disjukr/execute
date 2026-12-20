@@ -424,6 +424,8 @@ CancelDC @437
 ExtEscape @438
 GetICMProfileW @439
 WidenPath @440
+CreateDIBitmap @441
+UnrealizeObject @442
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
 GdiAlphaBlend @1523
 GdiGradientFill @1585

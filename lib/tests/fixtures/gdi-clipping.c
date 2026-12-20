@@ -919,6 +919,24 @@ static void verify_dib_upload(void)
 
     static const BYTE rgb24[]={255,0,0,255,255,255,0,0, 0,0,255,0,255,0,0,0};
     BITMAPINFO source={{sizeof(BITMAPINFOHEADER),2,2,1,24,BI_RGB}};
+    HBITMAP initialized=CreateDIBitmap(dc,&source.bmiHeader,CBM_INIT,rgb24,&source,DIB_RGB_COLORS);
+    require(initialized && SelectObject(dc,initialized)==image &&
+            GetPixel(dc,0,0)==RGB(255,0,0) && GetPixel(dc,0,1)==RGB(0,0,255) &&
+            SelectObject(dc,image)==initialized && DeleteObject(initialized),486);
+    BITMAPINFOHEADER header=source.bmiHeader;
+    header.biHeight=-2;
+    HBITMAP empty=CreateDIBitmap(dc,&header,0,NULL,NULL,DIB_RGB_COLORS);
+    BITMAP desc;
+    require(empty && GetObjectW(empty,sizeof(desc),&desc)==sizeof(desc) &&
+            desc.bmWidth==2 && desc.bmHeight==2 && DeleteObject(empty),487);
+    header.biHeight=INT_MIN;
+    require(!CreateDIBitmap(dc,&header,0,NULL,NULL,DIB_RGB_COLORS) &&
+            !CreateDIBitmap(dc,&source.bmiHeader,CBM_INIT,NULL,&source,DIB_RGB_COLORS) &&
+            !CreateDIBitmap(dc,NULL,0,NULL,NULL,DIB_RGB_COLORS),488);
+    HBRUSH brush=CreateSolidBrush(RGB(20,30,40));
+    require(brush && UnrealizeObject(brush) && DeleteObject(brush) &&
+            !UnrealizeObject(brush) && !UnrealizeObject(NULL),489);
+
     void *upload=NULL;
     HBITMAP standalone=create_copy_bitmap(dc,2,-2,32,0,&upload);
     DWORD *data=upload;
