@@ -17,7 +17,7 @@ PTP_POOL WINAPI CreateThreadpool(PVOID reserved)
         return NULL;
     }
     list_init(&pool->work);
-    pool->max_workers=MAX_TIMER_WORKERS;
+    pool->max_workers=DEFAULT_MAX_WORKERS;
     pool->references=1;
     timer_lock();
     list_add_tail(&live_pools,&pool->live_entry);
@@ -43,7 +43,7 @@ void WINAPI SetThreadpoolThreadMaximum(PTP_POOL handle,DWORD maximum)
     timer_lock();
     struct callback_pool *pool=find_pool(handle);
     if (pool) {
-        pool->max_workers=maximum ? min(maximum,MAX_TIMER_WORKERS) : 1;
+        pool->max_workers=maximum ? maximum : 1;
         pool->min_workers=min(pool->min_workers,pool->max_workers);
         RtlWakeAllConditionVariable(&pool->work_available);
     }
@@ -52,10 +52,6 @@ void WINAPI SetThreadpoolThreadMaximum(PTP_POOL handle,DWORD maximum)
 
 BOOL WINAPI SetThreadpoolThreadMinimum(PTP_POOL handle,DWORD minimum)
 {
-    if (minimum>MAX_TIMER_WORKERS) {
-        SetLastError(ERROR_MAX_THRDS_REACHED);
-        return FALSE;
-    }
     timer_lock();
     struct callback_pool *pool=find_pool(handle);
     if (!pool) {

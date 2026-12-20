@@ -67,6 +67,9 @@ static void check_threadpool_pool(void)
     close_work(one);
     close_work(two);
     close_work(separate);
+    /* Like Windows, a minimum may raise an explicitly smaller maximum. */
+    set_max(independent,1);
+    if (!set_min(independent,33) || !set_min(independent,0)) ExitProcess(201);
     close_pool(independent);
     CloseHandle(first[0]);
     CloseHandle(first[1]);

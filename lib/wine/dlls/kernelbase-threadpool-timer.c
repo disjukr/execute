@@ -27,7 +27,9 @@ unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 
 #define TRACE(...) ((void)0)
 #define assert(expression) do { if (!(expression)) __builtin_trap(); } while (0)
-enum { TP_OBJECT_TYPE_TIMER, TP_OBJECT_TYPE_SIMPLE, TP_OBJECT_TYPE_WAIT, TP_OBJECT_TYPE_WORK, MAX_TIMER_WORKERS=32 };
+enum { TP_OBJECT_TYPE_TIMER, TP_OBJECT_TYPE_SIMPLE, TP_OBJECT_TYPE_WAIT, TP_OBJECT_TYPE_WORK };
+/* Windows starts each pool with a maximum of 500 workers. Applications can change it. */
+enum { DEFAULT_MAX_WORKERS=500 };
 
 struct cleanup_group {
     struct list members;
@@ -108,7 +110,7 @@ static struct {
 } timerqueue={.abs_timers=LIST_INIT(timerqueue.abs_timers),.rel_timers=LIST_INIT(timerqueue.rel_timers),
     .live_timers=LIST_INIT(timerqueue.live_timers)};
 
-static struct callback_pool default_pool={.work=LIST_INIT(default_pool.work),.max_workers=MAX_TIMER_WORKERS};
+static struct callback_pool default_pool={.work=LIST_INIT(default_pool.work),.max_workers=DEFAULT_MAX_WORKERS};
 static struct list live_pools=LIST_INIT(live_pools);
 
 static void timer_lock(void) { RtlAcquireSRWLockExclusive(&timerqueue.lock); }
