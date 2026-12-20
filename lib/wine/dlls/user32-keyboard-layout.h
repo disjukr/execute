@@ -54,6 +54,14 @@ BOOL WINAPI GetKeyboardLayoutNameW(WCHAR *name)
     return TRUE;
 }
 
+BOOL WINAPI GetKeyboardLayoutNameA(char *name)
+{
+    WCHAR id[KL_NAMELENGTH];
+    if (!name) { SetLastError(ERROR_NOACCESS); return FALSE; }
+    if (!GetKeyboardLayoutNameW(id)) return FALSE;
+    return WideCharToMultiByte(CP_ACP,0,id,-1,name,KL_NAMELENGTH,NULL,NULL)!=0;
+}
+
 HKL WINAPI ActivateKeyboardLayout(HKL layout,UINT flags)
 {
     const HKL fallback=locale_keyboard_layout();

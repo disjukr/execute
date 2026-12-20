@@ -991,6 +991,17 @@ static void check_file_association(void)
     FreeLibrary(shell);
 }
 
+static void check_layout_id(void)
+{
+    WCHAR wide[KL_NAMELENGTH];
+    char ansi[KL_NAMELENGTH+1];
+    ansi[KL_NAMELENGTH]='!';
+    if (!GetKeyboardLayoutNameW(wide) || !GetKeyboardLayoutNameA(ansi) ||
+        ansi[KL_NAMELENGTH]!='!' || ansi[KL_NAMELENGTH-1]) ExitProcess(42740);
+    for (unsigned i=0;i<KL_NAMELENGTH;++i)
+        if ((BYTE)ansi[i]!=wide[i]) ExitProcess(42741);
+}
+
 static void check_menu_item_info(void)
 {
     HMENU menu=CreatePopupMenu(),child=CreatePopupMenu();
@@ -2166,6 +2177,7 @@ static void check_wine_imports(void)
     check_thread_context(kernel32);
     check_profile_file(kernel32);
     check_file_association();
+    check_layout_id();
     check_menu_item_info();
     check_host_name();
     check_explicit_app_id();
