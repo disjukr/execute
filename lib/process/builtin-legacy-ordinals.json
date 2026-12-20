@@ -972,7 +972,9 @@
     ["GetLargePageMinimum","kernelbase.GetLargePageMinimum"],
     ["GetNumaNodeProcessorMask","kernelbase.GetNumaNodeProcessorMask"],
     ["GetLogicalDriveStringsW","kernelbase.GetLogicalDriveStringsW"],
-    ["OpenMutexW","kernelbase.OpenMutexW"]
+    ["OpenMutexW","kernelbase.OpenMutexW"],
+    ["FindFirstStreamW","kernelbase.FindFirstStreamW"],
+    ["FindNextStreamW","kernelbase.FindNextStreamW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

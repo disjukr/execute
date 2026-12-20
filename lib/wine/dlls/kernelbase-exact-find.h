@@ -3,7 +3,7 @@
 struct exact_search {
     struct exact_search *next;
     HANDLE directory;
-    BOOL directories;
+    BOOL directories,stream;
     DWORD capacity,cursor,used;
     BYTE buffer[];
 };
@@ -185,10 +185,53 @@ BOOL WINAPI FindNextFileW(HANDLE handle,WIN32_FIND_DATAW *data)
     if (!data) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
     EnterCriticalSection(&exact_search_lock);
     struct exact_search *search=*exact_search_slot(handle);
-    DWORD error=search ? find_batch(search,NULL,data) : ERROR_INVALID_HANDLE;
+    DWORD error=search && !search->stream ? find_batch(search,NULL,data) : ERROR_INVALID_HANDLE;
     LeaveCriticalSection(&exact_search_lock);
     if (error) SetLastError(error);
     return !error;
+}
+
+/* The guest filesystem stores one unnamed data stream per regular file.
+ * Directories have no such stream. Like a Win32 stream search, the returned
+ * snapshot remains valid even if the file is renamed or removed. */
+HANDLE WINAPI FindFirstStreamW(LPCWSTR name,STREAM_INFO_LEVELS level,void *buffer,DWORD flags)
+{
+    if (level!=FindStreamInfoStandard || flags || !buffer || !name || !*name) {
+        SetLastError(name && !*name ? ERROR_PATH_NOT_FOUND : ERROR_INVALID_PARAMETER);
+        return INVALID_HANDLE_VALUE;
+    }
+    DWORD previous=GetLastError();
+    WIN32_FILE_ATTRIBUTE_DATA attrs;
+    if (!GetFileAttributesExW(name,GetFileExInfoStandard,&attrs)) return INVALID_HANDLE_VALUE;
+    if (attrs.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) {
+        SetLastError(ERROR_HANDLE_EOF);
+        return INVALID_HANDLE_VALUE;
+    }
+    struct exact_search *search=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*search));
+    if (!search) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return INVALID_HANDLE_VALUE;
+    }
+    search->stream=TRUE;
+    WIN32_FIND_STREAM_DATA *data=buffer;
+    data->StreamSize.HighPart=attrs.nFileSizeHigh;
+    data->StreamSize.LowPart=attrs.nFileSizeLow;
+    static const WCHAR stream[]=L"::$DATA";
+    for (UINT i=0;i<ARRAYSIZE(stream);i++) data->cStreamName[i]=stream[i];
+    HANDLE handle=publish_search(search);
+    SetLastError(previous);
+    return handle;
+}
+
+BOOL WINAPI FindNextStreamW(HANDLE handle,void *buffer)
+{
+    if (!buffer) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    EnterCriticalSection(&exact_search_lock);
+    struct exact_search *search=*exact_search_slot(handle);
+    DWORD error=search && search->stream ? ERROR_HANDLE_EOF : ERROR_INVALID_HANDLE;
+    LeaveCriticalSection(&exact_search_lock);
+    SetLastError(error);
+    return FALSE;
 }
 
 BOOL WINAPI FindClose(HANDLE handle)

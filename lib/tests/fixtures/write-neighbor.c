@@ -72,6 +72,27 @@ static void save_command_line(void)
     CloseHandle(file);
 }
 
+static BOOL check_stream(void)
+{
+    HMODULE module=GetModuleHandleW(L"kernel32.dll");
+    HANDLE (WINAPI *first)(LPCWSTR,STREAM_INFO_LEVELS,void *,DWORD)=
+        (void *)GetProcAddress(module,"FindFirstStreamW");
+    BOOL (WINAPI *next)(HANDLE,void *)=(void *)GetProcAddress(module,"FindNextStreamW");
+    BOOL (WINAPI *close)(HANDLE)=(void *)GetProcAddress(module,"FindClose");
+    WIN32_FIND_STREAM_DATA item;
+    if (!first || !next || !close) return FALSE;
+    if (first(L"save.dat",FindStreamInfoStandard,&item,1)!=INVALID_HANDLE_VALUE ||
+        GetLastError()!=ERROR_INVALID_PARAMETER) return FALSE;
+    SetLastError(0xabcd);
+    HANDLE stream=first(L"save.dat",FindStreamInfoStandard,&item,0);
+    if (stream==INVALID_HANDLE_VALUE || GetLastError()!=0xabcd || item.StreamSize.QuadPart!=4)
+        return FALSE;
+    static const WCHAR expected[]=L"::$DATA";
+    for (unsigned i=0;i<ARRAYSIZE(expected);i++) if (item.cStreamName[i]!=expected[i]) return FALSE;
+    return !next(stream,&item) && GetLastError()==ERROR_HANDLE_EOF && item.StreamSize.QuadPart==4 &&
+           close(stream) && !next(stream,&item) && GetLastError()==ERROR_INVALID_HANDLE;
+}
+
 static const char *update(void)
 {
 #ifdef _WIN64
@@ -101,6 +122,7 @@ static const char *update(void)
             !WriteFile(f, data+2, 2, &count, NULL) || count != 2) return "Write failed";
     }
     if (!CloseHandle(f)) return "Close failed";
+    if (!check_stream()) return "Data stream enumeration failed";
 #ifdef _WIN64
     HMODULE kb = LoadLibraryW(L"kernelbase.dll");
     BOOL (WINAPI *mkdir_guest)(LPCWSTR,LPSECURITY_ATTRIBUTES) =

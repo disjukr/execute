@@ -788,6 +788,8 @@ S(FindFirstFileExA) { return HandleToLong(FindFirstFileExA(P(0),a[1],P(2),a[3],P
 S(FindFirstFileExW) { return HandleToLong(FindFirstFileExW(P(0),a[1],P(2),a[3],P(4),a[5])); }
 S(FindFirstFileW) { return HandleToLong(FindFirstFileW(P(0),P(1))); }
 S(FindNextFileW) { return FindNextFileW(H(0),P(1)); }
+S(FindFirstStreamW) { return HandleToLong(FindFirstStreamW(P(0),a[1],P(2),a[3])); }
+S(FindNextStreamW) { return FindNextStreamW(H(0),P(1)); }
 S(FindClose) { return FindClose(H(0)); }
 S(GetFileTime) { return GetFileTime(H(0),P(1),P(2),P(3)); }
 S(SetFileTime) { return SetFileTime(H(0),P(1),P(2),P(3)); }
