@@ -4,7 +4,6 @@
 #include "kwvk.h"
 
 unsigned GuiRequest(HWND, unsigned, unsigned, const void *);
-#define VK_LIMIT (64u << 20)
 enum vk_message { OPEN = 1, SEND, RECEIVE, CLOSE };
 struct vk_packet {
     uint32_t id, reply, length, binary_length;
@@ -101,7 +100,7 @@ void link_close(struct kw_link *l)
 
 static struct kw_reply *receive(struct kw_link *l, uint32_t id, uint32_t size)
 {
-    if (size < 8 || size > VK_LIMIT) return NULL;
+    if (size < 8) return NULL;
     uint32_t *frame = malloc(size);
     struct vk_packet packet = {l->fd, id, size, 0, frame};
     struct kw_reply *rep = NULL;
@@ -140,7 +139,10 @@ static uint32_t send_frame(struct kw_link *l, HWND hwnd, struct jb *msg, const v
         --msg->n;
         jb_printf(msg, ",\"r\":%u}", id);
     }
-    if (msg->n > VK_LIMIT || size > VK_LIMIT || msg->n + size + 11 > VK_LIMIT) goto failed;
+    /* The transport returns the complete frame length as a DWORD. Include
+     * the two header words and pad only the JSON portion to a word. */
+    if (msg->n > UINT32_MAX || size > UINT32_MAX ||
+        8 + ((msg->n + 3) & ~(size_t)3) + size > UINT32_MAX) goto failed;
     struct vk_packet packet = {l->fd, id, (uint32_t)msg->n, (uint32_t)size, msg->p, bin};
     unsigned result = GuiRequest(hwnd, 0xffff0120u, SEND, &packet);
     if (want) {

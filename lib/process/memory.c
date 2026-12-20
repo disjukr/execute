@@ -399,6 +399,9 @@ int guest_can_access(uintptr_t va,size_t size,unsigned rights) {
 EXPORT("guestCanRead") int guest_can_read(uintptr_t va,size_t size) {
     return guest_can_access(va,size,READ);
 }
+EXPORT("guestCanWrite") int guest_can_write(uintptr_t va,size_t size) {
+    return guest_can_access(va,size,WRITE);
+}
 /* All pages must meet both masks. The static unwinder holds map exclusion. */
 EXPORT("executeUnwindGuestRange")
 int execute_unwind_guest_range(uintptr_t va,size_t size,unsigned want,unsigned deny)
