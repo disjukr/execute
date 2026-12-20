@@ -906,8 +906,9 @@ static void check_window_tree(HINSTANCE self)
     HWND hidden=CreateWindowExW(0,(LPCWSTR)(UINT_PTR)atom,L"",WS_CHILD|WS_CLIPSIBLINGS,0,0,INT_MAX,21,
                                GetDesktopWindow(),(HMENU)59,self,NULL);
     RECT bounds;
+    /* Windows clamps this child window's INT_MAX width to an unsigned WORD. */
     if (!atom || !hidden || !GetClientRect(hidden,&bounds) || bounds.bottom!=21 ||
-        bounds.right<=0 || bounds.right>32767 || GetDlgCtrlID(hidden)!=59 || !DestroyWindow(hidden))
+        bounds.right!=65535 || GetDlgCtrlID(hidden)!=59 || !DestroyWindow(hidden))
         ExitProcess(478);
     WNDCLASSW wc={.lpfnWndProc=tree_proc,.cbWndExtra=9,.lpszClassName=L"WindowTree",.hInstance=self};
     if (!RegisterClassW(&wc)) ExitProcess(432);
