@@ -525,11 +525,62 @@ static void check_shared_counter(const WCHAR *argument)
     if (argument) ExitProcess(42);
 }
 
+/* Explicit handle lists and Unicode environment blocks have independent
+ * lengths. Check data beyond both former transport boundaries in the child. */
+static void check_large_startup(const WCHAR *argument)
+{
+    if (argument) {
+        WCHAR marker[2];
+        DWORD handle=0;
+        for (unsigned i=0;i<8;i++) handle=(handle<<4)|(argument[i]-L'A');
+        if (GetEnvironmentVariableW(L"ZTEST",marker,2)!=1 || marker[0]!=L'x') ExitProcess(693);
+        if (!SetEvent((HANDLE)(ULONG_PTR)handle)) ExitProcess(694);
+        ExitProcess(42);
+    }
+    static HANDLE handles[1025];
+    static WCHAR environment[64*8192+16];
+    for (unsigned i=0;i<64;i++) {
+        WCHAR *entry=environment+i*8192;
+        entry[0]=L'A';
+        entry[1]=L'0'+i/10;
+        entry[2]=L'0'+i%10;
+        entry[3]=L'=';
+        for (unsigned j=4;j<8191;j++) entry[j]=L'x';
+    }
+    for (unsigned i=0;i<7;i++) environment[64*8192+i]=L"ZTEST=x"[i];
+    SECURITY_ATTRIBUTES attributes={sizeof(attributes),NULL,TRUE};
+    for (unsigned i=0;i<ARRAYSIZE(handles);i++)
+        if (!(handles[i]=CreateEventW(&attributes,FALSE,FALSE,NULL))) ExitProcess(695);
+    HANDLE last=handles[ARRAYSIZE(handles)-1];
+    WCHAR cmd[10]=L"$";
+    for (unsigned i=0;i<8;i++) cmd[i+1]=L'A'+(((ULONG_PTR)last>>(28-4*i))&15);
+    STARTUPINFOEXW startup={0};
+    startup.StartupInfo.cb=sizeof(startup);
+    PROCESS_INFORMATION child;
+    ULONG_PTR storage[32];
+    SIZE_T bytes=sizeof(storage);
+    startup.lpAttributeList=(void *)storage;
+    if (!InitializeProcThreadAttributeList(startup.lpAttributeList,1,0,&bytes) ||
+        !UpdateProcThreadAttribute(startup.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                   handles,sizeof(handles),NULL,NULL)) ExitProcess(696);
+    if (!CreateProcessW(L"family.exe",cmd,NULL,NULL,TRUE,EXTENDED_STARTUPINFO_PRESENT|CREATE_UNICODE_ENVIRONMENT,
+                        environment,NULL,&startup.StartupInfo,&child)) ExitProcess(697);
+    DeleteProcThreadAttributeList(startup.lpAttributeList);
+    DWORD code;
+    if (WaitForSingleObject(child.hProcess,INFINITE) || !GetExitCodeProcess(child.hProcess,&code)) ExitProcess(698);
+    if (code!=42) ExitProcess(code);
+    if (WaitForSingleObject(last,0)) ExitProcess(699);
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+    for (unsigned i=0;i<ARRAYSIZE(handles);i++) CloseHandle(handles[i]);
+}
+
 void start(void)
 {
     STARTUPINFOW si = {sizeof(si)};
     PROCESS_INFORMATION child;
     DWORD code;
+    if (GetCommandLineW()[0] == L'$') check_large_startup(GetCommandLineW()+1);
     if (GetCommandLineW()[0] == L'@') ExitProcess(GetCurrentProcessId());
     if (GetCommandLineW()[0] == L'%') check_shared_counter(GetCommandLineW()+1);
     if (GetCommandLineW()[0] == L'"') ExitProcess(GetCurrentThreadId());
@@ -609,6 +660,7 @@ void start(void)
     check_startup_apis();
     check_file_version();
     check_ansi_process_launch();
+    check_large_startup(NULL);
     check_shared_counter(NULL);
     for (int i=0;i<2;i++) {
         DWORD result;

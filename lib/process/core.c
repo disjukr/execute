@@ -505,8 +505,8 @@ EXPORT("commandBuffer") void *command_buffer(void) {
     return ram+CMD_OFFSET;
 }
 EXPORT("mapStartupBlock") uintptr_t map_startup_block(unsigned bytes) {
-    if (bytes < 28 || bytes > 1024 * 1024) return 0;
-    size_t size = (bytes + PAGE - 1) & ~(size_t)(PAGE - 1);
+    if (bytes < 28) return 0;
+    size_t size = ((size_t)bytes + PAGE - 1) & ~(size_t)(PAGE - 1);
     uintptr_t va = reserve_startup(0, size);
     if (!va || !vm_prepare_contiguous(va, size)) return 0;
     // Only the host startup code copies the snapshot through the Wasm view;

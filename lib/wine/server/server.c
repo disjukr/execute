@@ -203,8 +203,19 @@ static void init_guest_process(struct guest_process *p)
 }
 
 static unsigned result[16];
-static obj_handle_t inherited_handles[1024];
-EXPORT("inheritBuffer") void *inherit_buffer(void) { return inherited_handles; }
+static obj_handle_t *inherited_handles;
+static unsigned inherited_capacity;
+EXPORT("inheritBuffer") void *inherit_buffer(unsigned count)
+{
+    if (count>UINT_MAX/sizeof(*inherited_handles)) return NULL;
+    if (count>inherited_capacity) {
+        obj_handle_t *buffer=realloc(inherited_handles,count*sizeof(*buffer));
+        if (!buffer) return NULL;
+        inherited_handles=buffer;
+        inherited_capacity=count;
+    }
+    return inherited_handles;
+}
 static obj_handle_t active_handles[1024];
 EXPORT("activeHandles") const obj_handle_t *active_handle_buffer(void) { return active_handles; }
 #include "wine-server.inc"
@@ -264,7 +275,7 @@ static int job_full(struct job *,struct process *);
 EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine,unsigned image_length,
                                  unsigned inherit,unsigned count,unsigned breakaway,unsigned requested_job)
 {
-    if (count>1024 || (count && !inherit)) return STATUS_INVALID_PARAMETER;
+    if (count>inherited_capacity || (count && !inherit)) return STATUS_INVALID_PARAMETER;
     if (!machine) machine=native_machine;
     if (machine!=native_machine && machine!=IMAGE_FILE_MACHINE_I386) return STATUS_INVALID_PARAMETER;
     if ((image_length&1) || image_length>sizeof(process_image_name_buffer)) return STATUS_INVALID_PARAMETER;

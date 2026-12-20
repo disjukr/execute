@@ -114,7 +114,7 @@ NTSTATUS WINAPI NtCreateUserProcess(HANDLE *ph,HANDLE *th,ACCESS_MASK pa,ACCESS_
             if (child_policy&~(DWORD64)PROCESS_CREATION_CHILD_PROCESS_RESTRICTED) return STATUS_NOT_SUPPORTED;
         }
         if (attr->Attribute==PS_ATTRIBUTE_HANDLE_LIST) {
-            if (handles || !attr->ValuePtr || attr->Size%sizeof(HANDLE) || attr->Size>1024*sizeof(HANDLE))
+            if (handles || !attr->ValuePtr || attr->Size%sizeof(HANDLE))
                 return STATUS_INVALID_PARAMETER;
             handles=attr->ValuePtr;
             count=attr->Size/sizeof(HANDLE);
