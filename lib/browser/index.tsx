@@ -142,6 +142,7 @@ type MenuState = Point & {
   items: MenuItem[];
   done?: (id: number) => void;
   owner?: { group: number; tid: number };
+  returnFocus?: HTMLElement;
 };
 
 function appName(path: string) {
@@ -365,11 +366,32 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     for (const group of groups) group.abort();
     for (const url of urls) URL.revokeObjectURL(url);
   });
+  function inPopup(node: EventTarget | null) {
+    return node instanceof Element && node.closest(".execute-popup")?.parentElement === root;
+  }
   function dismiss(id = 0) {
     const old = currentMenu;
+    if (!old) return;
+    const target = old.returnFocus;
+    const menuFocused = inPopup(document.activeElement);
     currentMenu = null;
     setMenu(null);
-    old?.done?.(id);
+    // Return keystrokes to the same guest control without taking focus from
+    // a window the user has already activated outside the menu.
+    if (!disposed && menuFocused && target && focused?.element.contains(target)) {
+      target.focus({ preventScroll: true });
+    }
+    old.done?.(id);
+  }
+  function showMenu(next: MenuState) {
+    currentMenu = next;
+    setMenu(next);
+    requestAnimationFrame(() => {
+      if (currentMenu !== next) return;
+      const popup = root.querySelector<HTMLElement>(".execute-popup");
+      (popup?.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? popup)
+        ?.focus({ preventScroll: true });
+    });
   }
   function openMenu(
     x: number,
@@ -381,24 +403,19 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     hidePreview();
     dismiss();
     const box = root.getBoundingClientRect();
-    currentMenu = {
+    const input = document.activeElement;
+    showMenu({
       items,
       done,
       owner,
+      returnFocus: owner && focused?.group === owner.group && focused.tid === owner.tid &&
+        input instanceof HTMLElement && focused.element.contains(input) ? input : undefined,
       x: clamp(x - box.left, box.width - 205),
       y: clamp(
         y - box.top,
         box.height - Math.min(box.height, items.length * 34 + 14),
       ),
-    };
-    setMenu(currentMenu);
-    requestAnimationFrame(() =>
-      root
-        .querySelector<HTMLButtonElement>(
-          ".execute-popup button:not(:disabled)",
-        )
-        ?.focus(),
-    );
+    });
   }
   function position(el: HTMLElement, x: number, y: number) {
     el.style.left =
@@ -573,9 +590,9 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     window.addEventListener(
       "focus",
       () => {
-        const w = windows().find((w) =>
-          w.element.contains(document.activeElement),
-        );
+        const active = document.activeElement;
+        const control = inPopup(active) ? currentMenu?.returnFocus ?? null : active;
+        const w = windows().find((w) => w.element.contains(control));
         if (w && !w.element.hidden) focusWindow(w);
       },
       { signal: focusListeners.signal },
@@ -743,6 +760,9 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
         w.caption.prepend(createAppIcon(w.captionURL ?? icon.src));
         w.element.addEventListener("focusin", () => focusWindow(w));
         w.element.addEventListener("focusout", (event) => {
+          // TrackPopupMenu moves DOM focus, but the owner remains active.
+          if (currentMenu?.returnFocus && w.element.contains(currentMenu.returnFocus) &&
+              inPopup(event.relatedTarget)) return;
           if (
             focused === w &&
             !w.element.contains(event.relatedTarget as Node | null)
@@ -1010,8 +1030,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
         disabled={!!((item.flags ?? 0) & 3)}
         onClick={() => {
           if (currentMenu && item.children?.length) {
-            currentMenu = { ...currentMenu, items: item.children };
-            setMenu(currentMenu);
+            showMenu({ ...currentMenu, items: item.children });
             return;
           }
           dismiss(item.id);
@@ -1045,6 +1064,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
           e.stopPropagation();
         }
         if (e.key === "Escape" && currentMenu) {
+          e.preventDefault();
           e.stopPropagation();
           dismiss();
         }
@@ -1289,6 +1309,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
         <div
           class="execute-popup"
           role="menu"
+          tabindex={-1}
           style={{ left: menu()!.x + "px", top: menu()!.y + "px" }}
           onKeyDown={(e) => {
             if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;

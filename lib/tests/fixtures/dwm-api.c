@@ -180,6 +180,15 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
     }
     if (message == WM_KEYDOWN) {
         switch (wp) {
+        case 'F': {
+            HMENU menu=CreatePopupMenu(), recent=CreatePopupMenu();
+            if (!menu || !recent || !AppendMenuW(recent,MF_DISABLED,71,L"Unavailable") ||
+                !AppendMenuW(recent,MF_STRING,72,L"&Open") ||
+                !AppendMenuW(menu,MF_POPUP,(UINT_PTR)recent,L"&Recent")) ExitProcess(40);
+            UINT command=TrackPopupMenu(menu,TPM_RETURNCMD,80,140,0,hwnd,NULL);
+            if ((command && command!=72) || !DestroyMenu(menu)) ExitProcess(41);
+            return 0;
+        }
         case 'K':
         case 'M': {
             DWORD flags=0xffffffff;
