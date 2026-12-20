@@ -415,6 +415,15 @@ static void check_ucrtbase_native_compiler_imports(HMODULE module)
     REQUIRE((control_fp(0x200,0x300)&0x300)==0x200, 193);
     __asm__ volatile("stmxcsr %0":"=m"(new_csr));
     REQUIRE((new_csr&0x6000)==0x4000, 194);
+    int (*get_round)(void)=(void *)GetProcAddress(module,"fegetround");
+    int (*set_round)(int)=(void *)GetProcAddress(module,"fesetround");
+    int (*float_rounds)(void)=(void *)GetProcAddress(module,"__fpe_flt_rounds");
+    int (*set_control)(unsigned *,unsigned,unsigned)=(void *)GetProcAddress(module,"_controlfp_s");
+    unsigned current=0;
+    REQUIRE(get_round && set_round && float_rounds && set_control && get_round()==0x200 &&
+        float_rounds()==2 && set_round(1) && get_round()==0x200, 1670);
+    REQUIRE(!set_round(0x100) && float_rounds()==3 && !set_round(0x300) && !float_rounds() &&
+        !set_control(&current,0,0x300) && !(current&0x300) && float_rounds()==1, 1671);
     __asm__ volatile("ldmxcsr %0"::"m"(csr));
     char text[8]="cup";
     REQUIRE(!compare_memory("TeST","test",4) && compare_memory("A","z",1)<0 &&

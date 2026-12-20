@@ -771,3 +771,8 @@ _fstat32 @1684
 _fstat32i64 @1685
 _fstat64 @1686
 _fstat64i32 @1687
+_set_controlfp @1688
+_controlfp_s @1689
+__fpe_flt_rounds @1690
+fegetround @1691
+fesetround @1692
