@@ -16,6 +16,21 @@ void start(void)
 {
     int argc;
     LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+    if (argv && argc==1) {
+        static WCHAR path[4096];
+        DWORD length=GetModuleFileNameW(NULL,path,ARRAYSIZE(path));
+        if (length<=2048 || length>=ARRAYSIZE(path) || !same(argv[0],path)) ExitProcess(57);
+        if (LocalFree(argv)) ExitProcess(58);
+        ExitProcess(42);
+    }
+    if (argv && argc==2) {
+        const int length=32766-(ARRAYSIZE(child_path)-1)-3;
+        if (!same(argv[0],child_path) || GetCommandLineW()[32766] ||
+            argv[1][length-1]!=L'한' || argv[1][length]) ExitProcess(54);
+        for (int i=0;i<length-1;i++) if (argv[1][i]!='x') ExitProcess(55);
+        if (LocalFree(argv)) ExitProcess(56);
+        ExitProcess(42);
+    }
     if (!argv || argc!=6 || !same(argv[0],child_path) || !same(argv[1],L"one two") ||
         !same(argv[2],L"a\\b") || !same(argv[3],L"embedded\"quote") || *argv[4] || !same(argv[5],L"&literal")) ExitProcess(51);
     if (LocalFree(argv)) ExitProcess(52);
@@ -66,7 +81,7 @@ void start(void)
         !rejected(child_path,L"open",NULL,SEE_MASK_WAITFORINPUTIDLE,SW_SHOWDEFAULT,ERROR_NOT_SUPPORTED,SE_ERR_NOASSOC) ||
         !rejected(child_path,L"open",NULL,0,SW_HIDE,ERROR_NOT_SUPPORTED,SE_ERR_NOASSOC)) ExitProcess(4);
 
-    static WCHAR too_long[2048];
+    static WCHAR too_long[32768];
     for (unsigned i=0;i<ARRAYSIZE(too_long)-1;++i) too_long[i]=L'x';
     info.cbSize=sizeof(info);
     info.fMask=SEE_MASK_NOCLOSEPROCESS;
@@ -74,6 +89,10 @@ void start(void)
     info.lpParameters=too_long;
     info.nShow=SW_SHOWDEFAULT;
     if (ShellExecuteExW(&info) || GetLastError()!=ERROR_FILENAME_EXCED_RANGE || info.hProcess) ExitProcess(5);
+    STARTUPINFOW si={.cb=sizeof(si)};
+    PROCESS_INFORMATION process;
+    if (CreateProcessW(child_path,too_long,NULL,NULL,FALSE,0,NULL,NULL,&si,&process) ||
+        GetLastError()!=ERROR_FILENAME_EXCED_RANGE) ExitProcess(10);
 
     if ((UINT_PTR)ShellExecuteW(NULL,NULL,L"C:\\Guest Apps\\missing.exe",NULL,NULL,SW_SHOWNORMAL)!=SE_ERR_FNF ||
         GetLastError()!=ERROR_FILE_NOT_FOUND) ExitProcess(6);
@@ -81,6 +100,15 @@ void start(void)
     LPCWSTR mode = GetCommandLineW();
     while (*mode) ++mode;
     if (mode[-1] == L'0') ExitProcess(42);
+
+    const int length=32766-(ARRAYSIZE(child_path)-1)-3;
+    too_long[length-1]=L'한';
+    too_long[length]=0;
+    DWORD code;
+    if (!ShellExecuteExW(&info) || !info.hProcess ||
+        WaitForSingleObject(info.hProcess,INFINITE)!=WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(info.hProcess,&code) || code!=42 || !CloseHandle(info.hProcess))
+        ExitProcess(11);
 
     info.lpFile=L"\"C:\\Guest Apps\\child payload.exe\"";
     info.lpParameters=arguments;
@@ -90,7 +118,6 @@ void start(void)
     SetLastError(0x4321);
     if (!ShellExecuteExW(&info) || GetLastError()!=0x4321 || !info.hProcess ||
         (UINT_PTR)info.hInstApp!=33 || WaitForSingleObject(info.hProcess,INFINITE)!=WAIT_OBJECT_0) ExitProcess(7);
-    DWORD code;
     if (!GetExitCodeProcess(info.hProcess,&code) || code!=42 || !CloseHandle(info.hProcess)) ExitProcess(8);
     if ((UINT_PTR)ShellExecuteW(NULL,NULL,child_path,arguments,NULL,SW_SHOWNORMAL)!=33) ExitProcess(9);
     ExitProcess(42);

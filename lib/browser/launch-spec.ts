@@ -1,5 +1,10 @@
 import { windowsPath } from "./windows-path.ts";
 
+// The NT loader prepends \??\ to drive paths. MaximumLength in a
+// UNICODE_STRING includes the terminator and fits in a USHORT of bytes.
+const maxStringUnits=0xffff>>>1;
+const imageCapacity=maxStringUnits-4;
+
 type ResourceProperties = readonly ({ readonly kind: number; readonly bytes: string } | null)[];
 
 export interface ExecuteWindowsPackageData {
@@ -103,7 +108,7 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
   const match = packageFullNamePattern.exec(packageFullName);
   if (!match || (match[1] + "_" + match[2]).toLowerCase() !== packageFamilyName.toLowerCase())
     throw new Error("Mismatched registered Windows package identities.");
-  if (packageDrivePath(input.executablePath, 2048).toLowerCase() !== executablePath.toLowerCase())
+  if (packageDrivePath(input.executablePath, imageCapacity).toLowerCase() !== executablePath.toLowerCase())
     throw new Error("Windows package data belongs to a different executable.");
   if (applicationUserModelId !== undefined) {
     const [family, relative, extra] = applicationUserModelId.split("!");
@@ -163,7 +168,7 @@ function preparePackageData(input: ExecuteWindowsPackageData, executablePath: st
 
 export function prepareLaunch({ path, args = [], cwd, packageData }: LaunchSpec) {
   path = windowsPath(path);
-  if (path.length >= 2048 || path.includes('"') || path.length === 3)
+  if (path.length >= imageCapacity || path.includes('"') || path.length === 3)
     throw new Error("Invalid guest executable path.");
   if (cwd !== undefined) {
     cwd = windowsPath(cwd);
@@ -176,8 +181,8 @@ export function prepareLaunch({ path, args = [], cwd, packageData }: LaunchSpec)
   if (args.some((arg) => arg.includes("\0")))
     throw new Error("Launch arguments cannot contain NUL.");
   const commandLine = [path, ...args].map(quoteArgument).join(" ");
-  if (commandLine.length >= 2048)
-    throw new Error("The Windows command line exceeds 2,047 UTF-16 code units.");
+  if (commandLine.length >= maxStringUnits)
+    throw new Error("The Windows command line exceeds 32,766 UTF-16 code units before the terminator.");
   return {
     path, cwd, commandLine,
     packageData: packageData ? preparePackageData(packageData, path) : undefined,

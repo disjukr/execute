@@ -12,13 +12,19 @@ C_ASSERT(GUEST_CWD_CAPACITY==MAX_PATH);
 
 WINE_MODREF *register_image(HMODULE base, const WCHAR *path, BOOL package_image)
 {
-    WCHAR name[264] = L"\\??\\";
+    WCHAR local[MAX_PATH+4],*name=local;
     size_t n = wcslen(path);
-    if (n >= ARRAY_SIZE(name) - 4) return NULL;
+    /* alloc_module consumes a prefixed NT name, then copies the DOS path
+     * into the loader entry. Count both the prefix and the terminator. */
+    if (n+5>0xffff/sizeof(WCHAR)) return NULL;
+    if (n+5>ARRAY_SIZE(local) && !(name=RtlAllocateHeap(GetProcessHeap(),0,(n+5)*sizeof(WCHAR))))
+        return NULL;
+    memcpy(name, L"\\??\\", 4*sizeof(WCHAR));
     memcpy(name + 4, path, (n + 1) * sizeof(WCHAR));
     UNICODE_STRING nt_name;
     RtlInitUnicodeString(&nt_name, name);
     WINE_MODREF *module = alloc_module(base, &nt_name, FALSE);
+    if (name!=local) RtlFreeHeap(GetProcessHeap(),0,name);
     if (module) module->package_image = package_image;
     return module;
 }

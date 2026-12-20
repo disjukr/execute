@@ -136,12 +136,12 @@ BOOL WINAPI ShellExecuteExW(SHELLEXECUTEINFOW *info)
     if (!shell_exec_directory(info->lpDirectory,executable))
         return shell_exec_fail(info,ERROR_NOT_SUPPORTED);
 
-    /* The current guest process bridge has a NUL-terminated 2048 WCHAR
-     * command buffer. Reject rather than truncate or split raw parameters. */
+    /* CreateProcessW counts the executable quotes, space and terminator
+     * in its 32,767 UTF-16 code units. */
     UINT parameters = 0;
     if (info->lpParameters)
         while (info->lpParameters[parameters])
-            if (++parameters + length + 3 >= 2048)
+            if (++parameters + length + 3 >= 32767)
                 return shell_exec_fail(info,ERROR_FILENAME_EXCED_RANGE);
 
     UINT command_length = length + 2 + (parameters ? parameters + 1 : 0);

@@ -482,6 +482,19 @@ WINE_IMPORT("process_heap_handle") uintptr_t process_heap_handle(void);
 #define PATH_OFFSET (48*1024)
 #define CMD_OFFSET (PATH_OFFSET + PAGE)
 #define CWD_OFFSET (CMD_OFFSET + PAGE)
+/* UNICODE_STRING stores its capacity in bytes in a USHORT, including the
+ * terminator. Keep short strings inline and grow staging space only for a
+ * process that needs it. Wine copies the strings into process parameters. */
+#define STARTUP_TEXT_UNITS (UINT16_MAX/sizeof(uint16_t))
+static uintptr_t extended_path,extended_command;
+uintptr_t map_startup_block(unsigned bytes);
+static void *startup_text(unsigned units,uintptr_t *extended,unsigned offset)
+{
+    if (units>STARTUP_TEXT_UNITS) return NULL;
+    if (!*extended && units<=PAGE/sizeof(uint16_t)) return ram+offset;
+    if (!*extended) *extended=map_startup_block(STARTUP_TEXT_UNITS*sizeof(uint16_t));
+    return *extended ? vm_host(*extended) : NULL;
+}
 unsigned worker_tid(void) { return active->tid; }
 struct guest_token_state **thread_token_address(void) { return &active->thread_token; }
 unsigned guest_impersonation_level(void) { return active->impersonation_level; }
@@ -490,10 +503,10 @@ EXPORT("initialThreadToken") uintptr_t initial_thread_token(unsigned level)
     return allocate_thread_token(level,&active->impersonation_level);
 }
 EXPORT("NtCurrentTeb") uintptr_t guest_teb(void) { return active->teb; }
-EXPORT("imageNameVA") uintptr_t image_name_va(void) { return EXECUTE_STARTUP_BASE+PATH_OFFSET; }
-EXPORT("imageName") void *image_name(void) { return ram+PATH_OFFSET; }
+EXPORT("imageNameVA") uintptr_t image_name_va(void) { return extended_path ? extended_path : EXECUTE_STARTUP_BASE+PATH_OFFSET; }
+EXPORT("imageName") void *image_name(unsigned units) { return startup_text(units,&extended_path,PATH_OFFSET); }
 EXPORT("cwdBuffer") void *cwd_buffer(void) { return ram+CWD_OFFSET; }
-EXPORT("commandBuffer") void *command_buffer(void) {
+EXPORT("commandBuffer") void *command_buffer(unsigned units) {
 
     // Keep the Wine shadow stack, executable gates, and x64 stack separate.
     for (unsigned p=0; p<EXECUTE_GATE_OFFSET; p+=PAGE)
@@ -506,7 +519,7 @@ EXPORT("commandBuffer") void *command_buffer(void) {
         ram[slot] = 0xcc;
         ram[slot+1] = 0xc3;
     }
-    return ram+CMD_OFFSET;
+    return startup_text(units,&extended_command,CMD_OFFSET);
 }
 EXPORT("mapStartupBlock") uintptr_t map_startup_block(unsigned bytes) {
     if (bytes < 28) return 0;
@@ -533,7 +546,8 @@ EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_
     prepare_wine(EXECUTE_STARTUP_BASE+EXECUTE_WINE_DATA_OFFSET, gates);
     regs.gs_base = guest_teb();
     return start_process(base,active->stack_top,active->stack_bottom,active->stack_limit,
-                         EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors,api_set_schema,startup);
+                         image_name_va(),extended_command ? extended_command : EXECUTE_STARTUP_BASE+CMD_OFFSET,
+                         EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors,api_set_schema,startup);
 }
 EXPORT("enter") void enter(uint64_t pc, uint64_t instance, unsigned dll) {
     active->seh_root_entry = !dll && active==&main_thread ? pc : 0;
