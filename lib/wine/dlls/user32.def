@@ -500,3 +500,4 @@ LoadCursorFromFileW @460
 LoadCursorFromFileA @461
 GetMenuBarInfo @462
 GetMenuItemRect @463
+SetWindowsHookExA @464

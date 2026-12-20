@@ -50,9 +50,9 @@ static void check_user32_message_hooks(void)
     if (!hook_probe_window) ExitProcess(187);
     const DWORD tid=GetCurrentThreadId();
     hook_probe_tail=SetWindowsHookExW(WH_GETMESSAGE,hook_probe_on_tail,NULL,tid);
-    hook_probe_head=SetWindowsHookExW(WH_GETMESSAGE,hook_probe_on_head,NULL,tid);
+    hook_probe_head=SetWindowsHookExA(WH_GETMESSAGE,hook_probe_on_head,NULL,tid);
     hook_probe_before=SetWindowsHookExW(WH_CALLWNDPROC,hook_probe_on_before,NULL,tid);
-    hook_probe_after=SetWindowsHookExW(WH_CALLWNDPROCRET,hook_probe_on_after,NULL,tid);
+    hook_probe_after=SetWindowsHookExA(WH_CALLWNDPROCRET,hook_probe_on_after,NULL,tid);
     if (!hook_probe_tail || !hook_probe_head || !hook_probe_before || !hook_probe_after || !PostMessageW(hook_probe_window,WM_APP,2,0)) ExitProcess(188);
     MSG message;
     if (!PeekMessageW(&message,hook_probe_window,WM_APP,WM_APP,PM_REMOVE) || message.wParam!=100 ||

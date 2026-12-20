@@ -124,6 +124,13 @@ HHOOK WINAPI SetWindowsHookExW(INT type,HOOKPROC callback,HINSTANCE module,DWORD
     return hook->handle;
 }
 
+/* Wine's ANSI/Unicode hook conversion applies to HCBT_CREATEWND. The
+ * supported message hooks share the same payload and per-thread chain. */
+HHOOK WINAPI SetWindowsHookExA(INT type,HOOKPROC callback,HINSTANCE module,DWORD tid)
+{
+    return SetWindowsHookExW(type,callback,module,tid);
+}
+
 LRESULT WINAPI CallNextHookEx(HHOOK handle,INT code,WPARAM wparam,LPARAM lparam)
 {
     (void)handle;

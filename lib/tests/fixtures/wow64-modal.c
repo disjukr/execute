@@ -240,7 +240,8 @@ static void check_queue(void)
 {
     check_raw_devices();
     HHOOK hook=SetWindowsHookExW(WH_GETMESSAGE,check_message,NULL,GetCurrentThreadId());
-    if (!hook) ExitProcess(45);
+    HHOOK ansi=SetWindowsHookExA(WH_GETMESSAGE,check_message,NULL,GetCurrentThreadId());
+    if (!hook || !ansi) ExitProcess(45);
     MSG msg;
     HWND thread=(HWND)(INT_PTR)-1;
     if (PeekMessageA(&msg,NULL,0,0,PM_NOREMOVE) ||
@@ -257,7 +258,8 @@ static void check_queue(void)
     DispatchMessageW(&msg);
     if (fired!=id || GetMessageW(&msg,thread,0,0)!=TRUE || msg.message!=WM_APP+7 ||
         msg.wParam!=15 || msg.lParam!=-11) ExitProcess(22);
-    if (observed!=1 || !UnhookWindowsHookEx(hook) || UnhookWindowsHookEx(hook)) ExitProcess(46);
+    if (observed!=2 || !UnhookWindowsHookEx(ansi) || !UnhookWindowsHookEx(hook) ||
+        UnhookWindowsHookEx(hook)) ExitProcess(46);
     fired=0;
     id=SetTimer(NULL,0,10,timer_proc);
     if (!id || GetMessageA(&msg,NULL,0,0)!=TRUE || msg.message!=WM_TIMER || !KillTimer(NULL,id))
