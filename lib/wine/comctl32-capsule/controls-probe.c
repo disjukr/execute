@@ -3,12 +3,41 @@
 #define CHECK(test, n) if (!(test)) ExitProcess(n)
 static HRESULT CALLBACK unsupported(HWND hwnd, UINT code, WPARAM wp, LPARAM lp, LONG_PTR data)
 { return E_NOTIMPL; }
+
+static void check_tabs(HWND parent)
+{
+    HWND tabs=CreateWindowExW(0,WC_TABCONTROLW,NULL,WS_CHILD|WS_VISIBLE|TCS_FIXEDWIDTH,
+                              0,0,450,42,parent,(HMENU)34,0,0);
+    CHECK(tabs && !SendMessageW(tabs,TCM_GETITEMCOUNT,0,0), 60);
+    CHECK(SendMessageW(tabs,TCM_GETCURSEL,0,0)==-1 && SendMessageW(tabs,TCM_GETCURFOCUS,0,0)==-1, 61);
+    SendMessageW(tabs,TCM_SETITEMSIZE,0,MAKELPARAM(110,24));
+    TCITEMW entry={.mask=TCIF_TEXT|TCIF_PARAM,.pszText=L"\xd55c\xae00",.lParam=0x123456789LL};
+    CHECK(SendMessageW(tabs,TCM_INSERTITEMW,0,(LPARAM)&entry)==0 && SendMessageW(tabs,TCM_GETCURSEL,0,0)==0, 62);
+    TCITEMA first={.mask=TCIF_TEXT,.pszText="first"};
+    CHECK(SendMessageW(tabs,TCM_INSERTITEMA,0,(LPARAM)&first)==0 && SendMessageW(tabs,TCM_GETCURSEL,0,0)==1, 63);
+    WCHAR text[3];
+    entry.pszText=text;
+    entry.cchTextMax=3;
+    entry.lParam=0;
+    CHECK(SendMessageW(tabs,TCM_GETITEMW,1,(LPARAM)&entry) && text[0]==0xd55c && text[1]==0xae00 &&
+          !text[2] && entry.lParam==0x123456789LL, 64);
+    RECT rect;
+    CHECK(SendMessageW(tabs,TCM_GETITEMRECT,1,(LPARAM)&rect) && rect.right>rect.left && rect.bottom>rect.top, 65);
+    TCHITTESTINFO hit={.pt={(rect.left+rect.right)/2,(rect.top+rect.bottom)/2}};
+    CHECK(SendMessageW(tabs,TCM_HITTEST,0,(LPARAM)&hit)==1 && (hit.flags&TCHT_ONITEM), 66);
+    CHECK(SendMessageW(tabs,TCM_SETCURSEL,0,0)==1 && SendMessageW(tabs,TCM_SETCURSEL,3,0)==-1, 67);
+    CHECK(SendMessageW(tabs,TCM_DELETEITEM,0,0) && SendMessageW(tabs,TCM_GETCURSEL,0,0)==-1, 68);
+    CHECK(SendMessageW(tabs,TCM_DELETEALLITEMS,0,0) && !SendMessageW(tabs,TCM_GETITEMCOUNT,0,0), 69);
+    CHECK(DestroyWindow(tabs), 70);
+}
+
 void WINAPI start(void)
 {
     WNDCLASSW wc = {.lpfnWndProc=DefWindowProcW, .lpszClassName=L"crt-control-check"};
     CHECK(RegisterClassW(&wc), 10);
     HWND parent=CreateWindowExW(0,wc.lpszClassName,L"owner",WS_POPUP|WS_VISIBLE,12,12,480,260,0,0,0,0);
     CHECK(parent, 11);
+    check_tabs(parent);
     HWND status=CreateStatusWindowW(WS_CHILD|WS_VISIBLE,L"Ready",parent,33);
     CHECK(status, 12);
     CHECK(GetParent(status)==parent, 13);

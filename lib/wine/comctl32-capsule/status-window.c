@@ -252,12 +252,14 @@ static BOOL register_status_class(void)
 
 /* Wine USER32 also asks for a class when an application creates its status
  * bar directly, without going through CreateStatusWindowW. */
+BOOL register_tab_class(void);
+
 BOOLEAN WINAPI RegisterClassNameW(LPCWSTR name)
 {
-    if (IS_INTRESOURCE(name) ||
-        CompareStringOrdinal(name, -1, STATUSCLASSNAMEW, -1, TRUE) != CSTR_EQUAL)
-        return FALSE;
-    return register_status_class();
+    if (IS_INTRESOURCE(name)) return FALSE;
+    if (CompareStringOrdinal(name, -1, STATUSCLASSNAMEW, -1, TRUE) == CSTR_EQUAL) return register_status_class();
+    if (CompareStringOrdinal(name, -1, WC_TABCONTROLW, -1, TRUE) == CSTR_EQUAL) return register_tab_class();
+    return FALSE;
 }
 
 #include "create-status-window.inc"

@@ -1,6 +1,6 @@
 # Opt-in same-module COMCTL diagnostics
 
-The default AMD64 COMCTL32 also includes a docked Unicode status control,
+The default AMD64 COMCTL32 includes SysTabControl32, a docked Unicode status control,
 resource-backed 32-bit icon replacement for 16/32-pixel image lists, and
 TaskDialogIndirect by name and ordinal 345. Task dialogs support common and
 custom buttons, string-table resources, stock error/warning/information icons,
@@ -9,6 +9,9 @@ cancellation. Configurations that need a task-dialog HWND, radio buttons
 or callbacks report unsupported. The status control
 supports Unicode text and parts. Its GDI labels use the available guest font.
 Icon alpha drawing targets the compact window DC at its native scale.
+Tab item management, layout, hit testing, selection, notifications and input
+come from Wine's tab.c. The compact GDI paint path supports classic tabs
+and owner drawing. Theme rendering and TCM_REMOVEIMAGE are unavailable.
 
 Run the browser regression against a current test-enabled runtime with
 `CHROME=chromium node lib/wine/comctl32-capsule/verify-controls.mjs BUILD`.
