@@ -86,6 +86,9 @@ void start(void)
           RemovePropW(b,marker)==(HANDLE)(UINT_PTR)0x4321,5);
     CHECK(SetWindowSubclass(a,first,10,1) && SetWindowSubclass(a,second,20,b_ref) &&
           SetWindowSubclass(a,first,10,a_ref) && !RemoveWindowSubclass(a,first,11),6);
+    DWORD_PTR data=0;
+    CHECK(GetWindowSubclass(a,first,10,&data) && data==a_ref &&
+          GetWindowSubclass(a,second,20,NULL) && !GetWindowSubclass(a,second,10,&data) && !data,26);
 
     HANDLE peer=CreateThread(NULL,0,sibling,a,0,NULL);
     DWORD exit=0;

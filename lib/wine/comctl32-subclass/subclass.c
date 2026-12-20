@@ -154,6 +154,22 @@ fail:
     return FALSE;
 }
 
+BOOL WINAPI GetWindowSubclass(HWND window,SUBCLASSPROC proc,UINT_PTR id,DWORD_PTR *data)
+{
+    const DWORD tid=GetCurrentThreadId();
+    struct subclass *state=find_subclass(window,tid);
+    if (state && GetPropW(window,property)==state) {
+        for (const struct callback *item=state->head;item;item=item->next) {
+            if (!item->removed && item->proc==proc && item->id==id) {
+                if (data) *data=item->data;
+                return TRUE;
+            }
+        }
+    }
+    if (data) *data=0;
+    return FALSE;
+}
+
 BOOL WINAPI RemoveWindowSubclass(HWND window,SUBCLASSPROC proc,UINT_PTR id)
 {
     const DWORD tid=GetCurrentThreadId();

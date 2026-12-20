@@ -1,5 +1,6 @@
 LIBRARY comctl32.dll
 EXPORTS
     SetWindowSubclass @410
+    GetWindowSubclass @411
     RemoveWindowSubclass @412
     DefSubclassProc @413
