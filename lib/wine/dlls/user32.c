@@ -2263,6 +2263,9 @@ failure:
 
 #ifndef EXECUTE_USER32_EDIT_FIXTURE
 #include "user32-edit.h"
+#ifdef _WIN64
+#include "user32-controls.h"
+#endif
 #endif
 
 static BOOL default_window_coordinate(INT value)
@@ -2370,7 +2373,11 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
 #endif
     const BOOL child=(cs->style&WS_CHILD) && !message_only;
 #ifndef EXECUTE_USER32_EDIT_FIXTURE
+#ifdef _WIN64
+    if (child && unicode) name=production_control_class(name);
+#else
     if (child && unicode) name=production_edit_class(name);
+#endif
 #endif
     if (child && (!unicode || !cs->hwndParent || (cs->style&WS_POPUP))) {
         SetLastError(!cs->hwndParent ? ERROR_INVALID_WINDOW_HANDLE : ERROR_NOT_SUPPORTED);

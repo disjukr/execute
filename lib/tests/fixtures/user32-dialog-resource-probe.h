@@ -81,6 +81,62 @@ static INT_PTR CALLBACK resource_dialog_proc(HWND hwnd, UINT msg, WPARAM wp, LPA
     return FALSE;
 }
 
+static UINT label_clicks,label_colors;
+
+static INT_PTR CALLBACK controls_dialog_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if (msg==WM_CTLCOLORSTATIC && GetDlgCtrlID((HWND)lp)==211) {
+        label_colors++;
+        return (INT_PTR)GetSysColorBrush(COLOR_WINDOW);
+    }
+    if (msg==WM_COMMAND && wp==MAKEWPARAM(211,STN_CLICKED) && (HWND)lp==GetDlgItem(hwnd,211)) {
+        label_clicks++;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void check_control_labels(HWND dialog,HMODULE gdi)
+{
+    HWND label=GetDlgItem(dialog,211);
+    HWND other=GetDlgItem(dialog,212);
+    WCHAR text[16];
+    if (!label || !other || SendMessageW(label,WM_GETDLGCODE,0,0)!=DLGC_STATIC ||
+        SendMessageW(label,WM_NCHITTEST,0,0)!=HTCLIENT || SendMessageW(other,WM_NCHITTEST,0,0)!=HTTRANSPARENT ||
+        !SendMessageW(label,WM_GETFONT,0,0) || GetWindowTextW(label,text,ARRAYSIZE(text))!=3 ||
+        text[0]!='&' || text[1]!='A' || text[2]!='i') ExitProcess(25011);
+    SendMessageW(label,WM_LBUTTONDOWN,0,0);
+    SendMessageW(other,WM_LBUTTONDOWN,0,0);
+    if (label_clicks!=1 || !SetWindowTextW(label,L"Ai 한글") ||
+        GetWindowTextW(label,text,ARRAYSIZE(text))!=5 || text[3]!=L'한' || text[4]!=L'글')
+        ExitProcess(25012);
+
+    HDC (WINAPI *create_dc)(HDC)=(void *)required(gdi,"CreateCompatibleDC");
+    HBITMAP (WINAPI *dib)(HDC,const BITMAPINFO *,UINT,void **,HANDLE,DWORD)=(void *)required(gdi,"CreateDIBSection");
+    HGDIOBJ (WINAPI *select)(HDC,HGDIOBJ)=(void *)required(gdi,"SelectObject");
+    BOOL (WINAPI *destroy_dc)(HDC)=(void *)required(gdi,"DeleteDC");
+    BOOL (WINAPI *destroy_object)(HGDIOBJ)=(void *)required(gdi,"DeleteObject");
+    HDC dc=create_dc(NULL);
+    BITMAPINFO bmp={.bmiHeader={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=96,.biHeight=-24,
+        .biPlanes=1,.biBitCount=32,.biCompression=BI_RGB}};
+    DWORD *pixels=NULL;
+    HBITMAP bitmap=dib(dc,&bmp,DIB_RGB_COLORS,(void **)&pixels,NULL,0);
+    HGDIOBJ original=select(dc,bitmap);
+    if (!pixels || !original) ExitProcess(25013);
+    for (int i=0;i<96*24;i++) pixels[i]=0xff00ff;
+    label_colors=0;
+    SendMessageW(label,WM_PRINTCLIENT,(WPARAM)dc,PRF_CLIENT);
+    DWORD ink=0,background=0;
+    for (int i=0;i<96*24;i++) {
+        DWORD value=pixels[i]&0xffffff;
+        if (value==0xffffff) background++;
+        else if (value!=0xff00ff) ink++;
+    }
+    if (!label_colors || !background) ExitProcess(25014);
+    if (!ink) ExitProcess(25015);
+    if (select(dc,original)!=bitmap || !destroy_object(bitmap) || !destroy_dc(dc)) ExitProcess(25016);
+}
+
 static void check_dialog_resources(void)
 {
     HMODULE user=GetModuleHandleW(L"user32.dll"), gdi=GetModuleHandleW(L"gdi32.dll"), exe=GetModuleHandleW(NULL);
@@ -96,6 +152,10 @@ static void check_dialog_resources(void)
     HANDLE font=resource ? add_font(LockResource(LoadResource(exe,resource)),SizeofResource(exe,resource),
         NULL,&face_count) : NULL;
     if (!font || face_count!=1) ExitProcess(225);
+    HWND controls=create(exe,MAKEINTRESOURCEW(210),NULL,controls_dialog_proc,0);
+    if (!controls) ExitProcess(25010);
+    check_control_labels(controls,gdi);
+    if (!DestroyWindow(controls)) ExitProcess(25017);
     WNDCLASSW cls={.lpfnWndProc=resource_control_proc,.lpszClassName=L"Execute Resource Control"};
     ATOM atom=RegisterClassW(&cls);
     resource_owner=CreateWindowExW(0,MAKEINTRESOURCEW(atom),L"Modal owner",WS_POPUP,8,12,100,100,

@@ -12,7 +12,10 @@ BOOL WINAPI GetClassInfoExW(HINSTANCE instance,LPCWSTR name,WNDCLASSEXW *info)
             CompareStringOrdinal(name,-1,L"#32770",-1,TRUE)==CSTR_EQUAL)) {
             ATOM atom=dialog_class_atom();
             if (IS_INTRESOURCE(name) && atom) lookup=MAKEINTRESOURCEW(atom);
-        } else production_edit_class(name);
+        }
+#ifndef EXECUTE_USER32_EDIT_FIXTURE
+        else production_control_class(name);
+#endif
     }
 #else
     load_control_class(name);

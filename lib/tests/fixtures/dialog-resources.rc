@@ -21,6 +21,15 @@ BEGIN
     CONTROL "Resource control", 205, "Execute Resource Control", 0x50010000, 5, 7, 38, 12
 END
 
+210 DIALOGEX 6, 8, 170, 100
+STYLE 0x80c80040
+CAPTION "Standard controls"
+FONT 12, "테스트 Sans", 400, 0, 0
+BEGIN
+    CONTROL "&Ai", 211, "Static", 0x50000100, 5, 5, 80, 16
+    LTEXT "Ai", 212, 5, 25, 80, 14
+END
+
 ResourceModal DIALOG 6, 8, 80, 40
 STYLE 0x80c80040
 CAPTION "Resource modal dialog"
