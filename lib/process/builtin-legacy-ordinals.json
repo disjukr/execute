@@ -957,7 +957,14 @@
     ["EnumSystemCodePagesW","kernelbase.EnumSystemCodePagesW"],
     ["GetPackageFamilyName","kernelbase.GetPackageFamilyName"],
     ["CreateNamedPipeA","kernelbase.CreateNamedPipeA"],
-    ["WaitNamedPipeA","kernelbase.WaitNamedPipeA"]
+    ["WaitNamedPipeA","kernelbase.WaitNamedPipeA"],
+    ["lstrcpy","code"],
+    ["lstrcpyA","code"],
+    ["lstrcpyW","code"],
+    ["lstrcat","code"],
+    ["lstrcatA","code"],
+    ["lstrcatW","code"],
+    ["GetComputerNameA","kernelbase.GetComputerNameA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

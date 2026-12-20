@@ -1141,6 +1141,12 @@ static void check_host_name(void)
     if (hostname(name,size)!=SOCKET_ERROR || last_error()!=WSAEFAULT || name[0]!='!' ||
         hostname(NULL,size+1)!=SOCKET_ERROR || last_error()!=WSAEFAULT) ExitProcess(42721);
     if (hostname(name,size+1) || lstrcmpW(name,expected) || cleanup()) ExitProcess(42722);
+    char ansi[256];
+    size=0;
+    if (GetComputerNameA(NULL,&size) || GetLastError()!=ERROR_BUFFER_OVERFLOW ||
+        size<2 || size>sizeof(ansi)) ExitProcess(42723);
+    DWORD capacity=size;
+    if (!GetComputerNameA(ansi,&size) || size+1!=capacity || ansi[size]) ExitProcess(42724);
 }
 
 static void check_explicit_app_id(void)

@@ -3019,9 +3019,9 @@ static void check_invalid_close(unsigned status)
 
 /* Wine KERNELBASE_lstrlenA/W catch page faults and report an invalid
  * parameter. Check one guest page at a time, including unaligned UTF-16. */
-static unsigned guest_lstrlen(uintptr_t address, unsigned unit)
+static size_t guest_string_bytes(uintptr_t address, unsigned unit)
 {
-    unsigned length = 0;
+    uintptr_t start=address;
     for (;;) {
         unsigned char data[256];
         unsigned bytes = 4096 - (address & 4095);
@@ -3032,10 +3032,35 @@ static unsigned guest_lstrlen(uintptr_t address, unsigned unit)
         guest_read(data,address,bytes);
         unsigned i = 0;
         while (i < bytes && (data[i] || (unit == 2 && data[i+1]))) i += unit;
-        length += i / unit;
-        if (i < bytes) return length;
+        if (i < bytes) return address-start+i+unit; /* include terminator, zero means fault */
         address += bytes;
     }
+}
+
+/* Wine kernel32/virtual.c catches invalid pointers. Keep memmove semantics
+ * across discontiguous guest pages, including overlapping lstrcpyA. */
+static uintptr_t guest_lstrcopy(uintptr_t dst,uintptr_t src,unsigned unit,int append)
+{
+    uintptr_t out=dst;
+    if (append) {
+        size_t prefix=guest_string_bytes(dst,unit);
+        if (!prefix) return 0;
+        out+=prefix-unit;
+    }
+    size_t bytes=guest_string_bytes(src,unit);
+    if (!bytes) return 0;
+    if (!guest_can_access(out,bytes,WRITE)) { set_last_error(87); return 0; }
+    unsigned char buffer[256];
+    int backwards=out>src && out-src<bytes;
+    for (size_t copied=0;copied<bytes;) {
+        size_t n=bytes-copied;
+        if (n>sizeof(buffer)) n=sizeof(buffer);
+        size_t offset=backwards ? bytes-copied-n : copied;
+        guest_read(buffer,src+offset,n);
+        guest_write(out+offset,buffer,n);
+        copied+=n;
+    }
+    return dst;
 }
 
 /* Both guest ABIs call the same Wine functions. Keep this group limited to
@@ -3050,8 +3075,16 @@ static uint64_t wine_leaf(unsigned service, uint64_t a, uint64_t b, uint64_t c, 
     case BAD_READ_PTR: return b && !guest_can_access(a,b,READ);
     case BAD_WRITE_PTR: return b && !guest_can_access(a,b,READ|WRITE);
     case BAD_CODE_PTR: return !guest_can_access(a,1,READ);
-    case LSTRLEN_A: return guest_lstrlen(a,1);
-    case LSTRLEN_W: return guest_lstrlen(a,2);
+    case LSTRLEN_A:
+    case LSTRLEN_W: {
+        unsigned unit=service==LSTRLEN_W ? 2 : 1;
+        size_t bytes=guest_string_bytes(a,unit);
+        return bytes ? (unsigned)(bytes/unit-1) : 0;
+    }
+    case LSTRCPY_A: return guest_lstrcopy(a,b,1,0);
+    case LSTRCPY_W: return guest_lstrcopy(a,b,2,0);
+    case LSTRCAT_A: return guest_lstrcopy(a,b,1,1);
+    case LSTRCAT_W: return guest_lstrcopy(a,b,2,1);
     case GET_HEAP: return process_heap_handle();
     case HEAP_ALLOC: return heap_alloc(a,b,c);
     case HEAP_REALLOC: return heap_realloc(a,b,c,d);
