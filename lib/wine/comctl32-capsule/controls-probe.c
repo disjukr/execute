@@ -6,6 +6,8 @@ static HRESULT CALLBACK unsupported(HWND hwnd, UINT code, WPARAM wp, LPARAM lp, 
 
 static int activations,double_clicks,returns,list_changes,list_reads,tree_changes,tree_deletes;
 static int toolbar_commands;
+static int edit_starts,edit_ends,edit_mode;
+static WCHAR edited;
 static LRESULT CALLBACK control_owner(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
     if (msg==WM_COMMAND && LOWORD(wp)==700) ++toolbar_commands;
@@ -22,6 +24,21 @@ static LRESULT CALLBACK control_owner(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
             ++activations;
         }
         if (hdr->code==LVN_ITEMCHANGED) ++list_changes;
+        if (hdr->code==LVN_BEGINLABELEDITW || hdr->code==LVN_ENDLABELEDITW) {
+            LVITEMW *item=&((NMLVDISPINFOW *)hdr)->item;
+            CHECK(item->iItem==0 && item->lParam==0x100002233LL &&
+                  SendMessageW(hdr->hwndFrom,LVM_GETEDITCONTROL,0,0),165);
+            if (hdr->code==LVN_BEGINLABELEDITW) {
+                CHECK(item->mask==LVIF_PARAM && !item->pszText,166);
+                ++edit_starts;
+                return edit_mode==1;
+            }
+            CHECK(!item->pszText || (item->mask==LVIF_TEXT && item->cchTextMax==MAX_PATH),167);
+            ++edit_ends;
+            edited=item->pszText ? item->pszText[0] : 0;
+            if (edit_mode==3) DestroyWindow(hdr->hwndFrom);
+            return edit_mode!=2;
+        }
         if (hdr->code==LVN_GETDISPINFOW) {
             LVITEMW *item=&((NMLVDISPINFOW *)lp)->item;
             if (item->mask&LVIF_TEXT) item->pszText=item->iItem==2 ? L"third" : L"other";
@@ -239,6 +256,43 @@ static __declspec(noinline) void check_list(HWND parent)
     CHECK(DestroyWindow(list),95);
 }
 
+static __declspec(noinline) void check_label_edit(HWND parent)
+{
+    HWND list=CreateWindowExW(0,WC_LISTVIEWW,NULL,WS_CHILD|WS_VISIBLE|LVS_REPORT|LVS_EDITLABELS,
+                              0,0,360,110,parent,(HMENU)37,0,0);
+    LVITEMW item={.mask=LVIF_TEXT|LVIF_PARAM,.lParam=0x100002233LL,.pszText=L"test"};
+    CHECK(list && !SendMessageW(list,LVM_EDITLABELW,0,0) &&
+          !SendMessageW(list,LVM_INSERTITEMW,0,(LPARAM)&item),168);
+    edit_mode=1;
+    CHECK(!SendMessageW(list,LVM_EDITLABELW,0,0) && edit_starts==1 && !edit_ends &&
+          !SendMessageW(list,LVM_GETEDITCONTROL,0,0),169);
+    WCHAR label[32];
+    item.pszText=label;
+    item.cchTextMax=32;
+    for (int step=0;step<6;++step) {
+        edit_mode=step==1 ? 2 : step==5 ? 3 : 0;
+        HWND edit=(HWND)SendMessageW(list,step==2 ? LVM_EDITLABELA : LVM_EDITLABELW,0,0);
+        CHECK(edit && GetParent(edit)==list && GetFocus()==edit &&
+              SendMessageW(edit,EM_GETLIMITTEXT,0,0)==MAX_PATH-1,170);
+        if (!step) CHECK(SendMessageW(edit,EM_GETSEL,0,0)==MAKELONG(0,4),171);
+        SendMessageW(edit,WM_CHAR,0xd55c+step,1);
+        if (step==4) {
+            CHECK(SendMessageW(list,LVM_DELETEITEM,0,0) && !edited && edit_ends==5 &&
+                  !SendMessageW(list,LVM_GETEDITCONTROL,0,0),177);
+            item.pszText=L"again";
+            CHECK(!SendMessageW(list,LVM_INSERTITEMW,0,(LPARAM)&item),178);
+            continue;
+        }
+        if (step==3) { CHECK(SendMessageW(list,LVM_CANCELEDITLABEL,0,0),172); }
+        else SendMessageW(edit,WM_KEYDOWN,step ? VK_RETURN : VK_ESCAPE,1);
+        CHECK(edit_ends==step+1 && (step ? edited==0xd55c+step : !edited),173);
+        if (step==5) break; /* owner destroyed the list in LVN_ENDLABELEDIT */
+        CHECK(!SendMessageW(list,LVM_GETEDITCONTROL,0,0) && GetFocus()==list &&
+              SendMessageW(list,LVM_GETITEMTEXTW,0,(LPARAM)&item)==(step<2 ? 4 : 1) &&
+              label[0]==(step<2 ? 't' : 0xd55c+step),174);
+    }
+}
+
 static __declspec(noinline) void check_tree(HWND parent)
 {
     const DWORD ex_style=WS_EX_STATICEDGE|WS_EX_NOPARENTNOTIFY;
@@ -357,6 +411,7 @@ void WINAPI start(void)
     CHECK(parent, 11);
     check_tabs(parent);
     check_list(parent);
+    check_label_edit(parent);
     check_progress(parent);
     check_tree(parent);
     check_bars(parent);

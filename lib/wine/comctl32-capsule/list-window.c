@@ -15,7 +15,10 @@ struct column {
     LPARAM data;
 };
 struct list {
-    HWND hwnd,header;
+    HWND hwnd,header,edit;
+    INT edit_index;
+    LPARAM edit_data;
+    BOOL edit_busy,edit_changed;
     struct control_font face;
     ArrayPtr items,columns;
     INT count,ncols,top,height,mark,focus,hot,refs;
@@ -27,6 +30,7 @@ struct list {
 };
 
 static struct list *get_list(HWND w) { return (void *)GetWindowLongPtrW(w,0); }
+static void release_list(struct list *s);
 static struct list_item *row(struct list *s,INT i) { return execute_DPA_GetPtr(s->items,i); }
 static struct column *column(struct list *s,INT i) { return execute_DPA_GetPtr(s->columns,i); }
 static int head_height(struct list *s)
@@ -195,6 +199,7 @@ static int insert_row(struct list *s,LVITEMW *item,BOOL wide)
         return -1;
     }
     ++s->count;
+    if (s->edit && s->edit_index>=index) ++s->edit_index;
     if (s->focus>=index) ++s->focus;
     if (s->mark>=index) ++s->mark;
     if (item->mask&LVIF_STATE) set_state(s,index,item->state,item->stateMask);
@@ -300,6 +305,101 @@ static void select_row(struct list *s,int i)
     }
 }
 
+/* The owner can query and subclass the edit in both notifications. It can
+ * also repopulate the list or destroy either window before returning. */
+static BOOL end_label_edit(struct list *s,BOOL save,BOOL restore_focus)
+{
+    HWND edit=s->edit;
+    if (!edit || s->edit_busy) return FALSE;
+    s->edit_busy=TRUE;
+    int i=s->edit_index;
+    if (i>=0 && i<s->count) {
+        struct list_item *r=row(s,i);
+        NMLVDISPINFOW n={.item={.iItem=i,.lParam=s->edit_data}};
+        WCHAR text[MAX_PATH];
+        text[0]=0;
+        char ansi[MAX_PATH];
+        BOOL wide=s->unicode;
+        if (save && s->edit_changed) {
+            SendMessageW(edit,WM_GETTEXT,MAX_PATH,(LPARAM)text);
+            if (!wide) get_label(text,(WCHAR *)ansi,MAX_PATH,FALSE);
+            n.item.mask=LVIF_TEXT;
+            n.item.pszText=wide ? text : (WCHAR *)ansi;
+            n.item.cchTextMax=MAX_PATH;
+        }
+        if (!s->destroyed && s->edit==edit &&
+            notify_owner(s->hwnd,&n.hdr,wide ? LVN_ENDLABELEDITW : LVN_ENDLABELEDITA) &&
+            !s->destroyed && s->edit==edit && s->edit_index==i && r && row(s,i)==r &&
+            n.item.pszText && (!r->n || r->cells[0].label!=LPSTR_TEXTCALLBACKW))
+            set_cell(r,&(LVITEMW){.mask=LVIF_TEXT,.pszText=n.item.pszText},wide);
+    }
+    if (s->edit==edit) {
+        s->edit=NULL;
+        if (restore_focus && !s->destroyed && GetFocus()==edit) SetFocus(s->hwnd);
+        if (IsWindow(edit)) DestroyWindow(edit);
+    }
+    s->edit_busy=FALSE;
+    invalidate_list(s);
+    return TRUE;
+}
+
+static LRESULT CALLBACK label_proc(HWND edit,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR id,DWORD_PTR data)
+{
+    struct list *s=get_list((HWND)data);
+    if (s && s->edit==edit) {
+        if (msg==WM_GETDLGCODE) return DefSubclassProc(edit,msg,wp,lp)|DLGC_WANTALLKEYS;
+        if (msg==WM_KEYDOWN && (wp==VK_RETURN || wp==VK_ESCAPE)) {
+            ++s->refs;
+            end_label_edit(s,wp==VK_RETURN,TRUE);
+            release_list(s);
+            return 0;
+        }
+        if (msg==WM_NCDESTROY) s->edit=NULL;
+    }
+    return DefSubclassProc(edit,msg,wp,lp);
+}
+
+static HWND begin_label_edit(struct list *s,int i)
+{
+    if (!(s->style&LVS_EDITLABELS) || s->edit_busy) return NULL;
+    if (s->edit) end_label_edit(s,TRUE,TRUE);
+    if (s->destroyed || i<0 || i>=s->count) return NULL;
+    s->edit_busy=TRUE;
+    select_row(s,i);
+    RECT r;
+    WCHAR text[MAX_PATH];
+    LVITEMW item={.mask=LVIF_TEXT|LVIF_PARAM,.iItem=i,.pszText=text,.cchTextMax=MAX_PATH};
+    if (s->destroyed || !read_cell(s,&item,TRUE) || !item_rect(s,i,0,&r)) goto done;
+    HWND edit=CreateWindowExW(0,L"Edit",text,WS_CHILD|WS_BORDER|ES_AUTOHSCROLL,
+        r.left+1,r.top,max(1,r.right-r.left-2),r.bottom-r.top,s->hwnd,NULL,GetModuleHandleW(L"comctl32.dll"),NULL);
+    if (!edit) goto done;
+    if (s->destroyed || !SetWindowSubclass(edit,label_proc,1,(DWORD_PTR)s->hwnd)) {
+        DestroyWindow(edit);
+        goto done;
+    }
+    s->edit=edit;
+    s->edit_index=i;
+    s->edit_data=item.lParam;
+    s->edit_changed=FALSE;
+    /* Windows common controls v6 expose a MAX_PATH buffer including the
+     * terminator and set EM_GETLIMITTEXT to MAX_PATH-1. */
+    SendMessageW(edit,EM_LIMITTEXT,MAX_PATH-1,0);
+    SendMessageW(edit,WM_SETFONT,(WPARAM)s->face.font,FALSE);
+    NMLVDISPINFOW n={.item={.mask=LVIF_PARAM,.iItem=i,.lParam=item.lParam}};
+    if (notify_owner(s->hwnd,&n.hdr,s->unicode ? LVN_BEGINLABELEDITW : LVN_BEGINLABELEDITA) ||
+        s->destroyed || s->edit_index<0 || s->edit!=edit) {
+        if (s->edit==edit) { s->edit=NULL; DestroyWindow(edit); }
+        goto done;
+    }
+    ShowWindow(edit,SW_SHOWNOACTIVATE);
+    SendMessageW(edit,EM_SETSEL,0,-1);
+    SetFocus(edit);
+done:
+    s->edit_busy=FALSE;
+    invalidate_list(s);
+    return s->edit;
+}
+
 static void draw_list(struct list *s,HDC dc)
 {
     RECT client;
@@ -348,6 +448,7 @@ static void draw_list(struct list *s,HDC dc)
             r.left+=4;
             r.right-=4;
             if (!j) r.left+=view_icon(dc,s->images[LVSIL_SMALL],item.iImage,&r);
+            if (!j && s->edit && s->edit_index==i) continue;
             if (r.right>r.left && label[0]) DrawTextW(dc,label,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|
                 DT_END_ELLIPSIS|((fmt&LVCFMT_RIGHT)?DT_RIGHT:(fmt&LVCFMT_CENTER)?DT_CENTER:DT_LEFT));
         }
@@ -454,6 +555,19 @@ static LRESULT list_message(struct list *s,UINT msg,WPARAM wp,LPARAM lp)
         --s->refs;
         return 0;
     case WM_GETDLGCODE: return DLGC_WANTARROWS|DLGC_WANTCHARS;
+    case WM_COMMAND:
+        if (s->edit && (HWND)lp==s->edit) {
+            if (HIWORD(wp)==EN_CHANGE) s->edit_changed=TRUE;
+            if (HIWORD(wp)==EN_KILLFOCUS) end_label_edit(s,TRUE,FALSE);
+            return 0;
+        }
+        break;
+    case LVM_EDITLABELA:
+    case LVM_EDITLABELW: return (LRESULT)begin_label_edit(s,i);
+    case LVM_GETEDITCONTROL: return (LRESULT)s->edit;
+    /* As in Windows v6 and Wine, this message submits the current text.
+     * Only Escape explicitly discards a change. */
+    case LVM_CANCELEDITLABEL: return end_label_edit(s,TRUE,TRUE);
     case WM_SIZE: update_header(s); return 0;
     case WM_SETREDRAW:
         s->redraw=!!wp;
@@ -527,6 +641,11 @@ static LRESULT list_message(struct list *s,UINT msg,WPARAM wp,LPARAM lp)
         if (i<0) return FALSE;
         if (!(s->style&LVS_OWNERDATA)) return TRUE;
         if (i!=s->count) {
+            if (s->edit && s->edit_index>=i) {
+                end_label_edit(s,FALSE,TRUE);
+                if (s->destroyed) return FALSE;
+                s->edit_index=-1;
+            }
             UINT *next=i ? view_alloc((SIZE_T)i*sizeof(*next)) : NULL;
             if (i && !next) return FALSE;
             for (int j=0;j<min(i,s->count);++j) next[j]=s->states[j];
@@ -568,6 +687,12 @@ static LRESULT list_message(struct list *s,UINT msg,WPARAM wp,LPARAM lp)
     }
     case LVM_DELETEITEM: {
         if (i<0 || i>=s->count) return FALSE;
+        if (s->edit && s->edit_index==i) {
+            struct list_item *original=row(s,i);
+            end_label_edit(s,FALSE,TRUE);
+            if (s->destroyed || i>=s->count || row(s,i)!=original) return FALSE;
+            s->edit_index=-1;
+        } else if (s->edit && s->edit_index>i) --s->edit_index;
         NMLISTVIEW n={.iItem=i,.lParam=data_at(s,i)};
         if (s->style&LVS_OWNERDATA) {
             for (int j=i+1;j<s->count;++j) s->states[j-1]=s->states[j];
@@ -580,6 +705,9 @@ static LRESULT list_message(struct list *s,UINT msg,WPARAM wp,LPARAM lp)
         return TRUE;
     }
     case LVM_DELETEALLITEMS: {
+        if (s->edit) end_label_edit(s,FALSE,TRUE);
+        if (s->destroyed) return FALSE;
+        s->edit_index=-1;
         NMLISTVIEW all={.iItem=-1};
         if (s->count && !notify_owner(hwnd,&all.hdr,LVN_DELETEALLITEMS) && !(s->style&LVS_OWNERDATA)) {
             for (int j=s->count-1;j>=0 && !s->destroyed;--j) {
@@ -712,6 +840,12 @@ static LRESULT CALLBACK list_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
     if (!s) return DefWindowProcW(hwnd,msg,wp,lp);
     ++s->refs;
     LRESULT result=list_message(s,msg,wp,lp);
+    release_list(s);
+    return result;
+}
+
+static void release_list(struct list *s)
+{
     if (!--s->refs) {
         clear_rows(s);
         for (int i=0;i<s->ncols;++i) free_column(column(s,i));
@@ -720,7 +854,6 @@ static LRESULT CALLBACK list_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
         release_control_font(&s->face);
         view_free(s);
     }
-    return result;
 }
 
 BOOL register_list_class(void) { return register_view(WC_LISTVIEWW,list_proc); }
