@@ -17,8 +17,8 @@ static void check_directory_query(void)
         io.bytes!=30 || data[0] || data[2]!=18 || ((WCHAR *)(data+3))[4]!='A') ExitProcess(603);
     if (next(handle,NULL,NULL,NULL,&io,data,sizeof(data),12,TRUE,NULL,FALSE) ||
         ((WCHAR *)(data+3))[4]!='B' ||
-        next(handle,NULL,NULL,NULL,&io,data,sizeof(data),12,TRUE,NULL,FALSE)!=(LONG)0x8000001a ||
-        io.bytes) ExitProcess(604);
+        next(handle,NULL,NULL,NULL,&io,data,sizeof(data),12,TRUE,NULL,FALSE)!=(LONG)0x80000006 ||
+        io.status!=0x80000006 || io.bytes) ExitProcess(604);
     if (query(handle,NULL,NULL,NULL,&io,data,sizeof(data),3,FALSE,NULL,TRUE) ||
         data[0]!=112 || data[15]!=18 || data[10]!=3 || data[28] || data[38]!=4 ||
         io.bytes!=224) ExitProcess(605);
