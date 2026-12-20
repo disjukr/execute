@@ -751,3 +751,10 @@ _chdir @1664
 _rmdir @1665
 _getcwd @1666
 _fullpath @1667
+_putenv @1668
+_wputenv @1669
+_putenv_s @1670
+_wputenv_s @1671
+_wgetenv_s @1672
+__p__environ @1673
+__p__wenviron @1674

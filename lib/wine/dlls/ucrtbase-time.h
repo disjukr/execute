@@ -44,8 +44,7 @@ static void crt_copy_zone_name(char *dst,const char *src,size_t capacity)
 
 static char *crt_zone_env(char *out,DWORD capacity)
 {
-    /* The compact CRT has no writable private environment. Read the TZ
-       setting from the same guest process environment used at launch. */
+    /* _putenv and _wputenv mirror updates to the process environment. */
     WCHAR wide[128];
     DWORD size=GetEnvironmentVariableW(L"TZ",wide,ARRAY_SIZE(wide));
     if (!size || size>=ARRAY_SIZE(wide) || size>=capacity) return NULL;

@@ -340,6 +340,39 @@ static void check_legacy_runtime(void)
         ExitProcess(218);
 }
 
+static void check_crt_environment(void)
+{
+    HMODULE crt=LoadLibraryW(L"ucrtbase.dll");
+    int (CDECL *init_a)(void)=(void *)required(crt,"_initialize_narrow_environment");
+    int (CDECL *init_w)(void)=(void *)required(crt,"_initialize_wide_environment");
+    char **(CDECL *initial)(void)=(void *)required(crt,"_get_initial_narrow_environment");
+    char ***(CDECL *current)(void)=(void *)required(crt,"__p__environ");
+    char *(CDECL *read_a)(const char *)=(void *)required(crt,"getenv");
+    WCHAR *(CDECL *read_w)(const WCHAR *)=(void *)required(crt,"_wgetenv");
+    int (CDECL *copy_w)(SIZE_T *,WCHAR *,SIZE_T,const WCHAR *)=(void *)required(crt,"_wgetenv_s");
+    int (CDECL *write_a)(const char *,const char *)=(void *)required(crt,"_putenv_s");
+    int (CDECL *write_w)(const WCHAR *,const WCHAR *)=(void *)required(crt,"_wputenv_s");
+    int (CDECL *put)(const char *)=(void *)required(crt,"_putenv");
+    WCHAR value[32];
+    SIZE_T size=0;
+    const WCHAR name[]=L"EXECUTE_ENV_TEST";
+    if (init_a() || init_w() || !initial() || !current() || !*current()) ExitProcess(1760);
+    char **before=initial();
+    if (write_w(name,L"one=two") || initial()!=before || *current()==before ||
+        !read_a("execute_env_test") || lstrcmpA(read_a("execute_env_test"),"one=two") ||
+        GetEnvironmentVariableW(name,value,ARRAYSIZE(value))!=7 || !mime_equal(value,L"one=two"))
+        ExitProcess(1761);
+    if (put("EXECUTE_ENV_TEST=three") || !mime_equal(read_w(name),L"three") ||
+        copy_w(&size,NULL,0,name) || size!=6 || copy_w(&size,value,ARRAYSIZE(value),name) ||
+        size!=6 || !mime_equal(value,L"three")) ExitProcess(1762);
+    if (write_w(name,L"\xd55c\xae00") || !mime_equal(read_w(name),L"\xd55c\xae00") ||
+        GetEnvironmentVariableW(name,value,ARRAYSIZE(value))!=2 || !mime_equal(value,L"\xd55c\xae00"))
+        ExitProcess(1763);
+    if (write_a("EXECUTE_ENV_TEST","") || read_a("EXECUTE_ENV_TEST") || read_w(name) ||
+        GetEnvironmentVariableW(name,value,ARRAYSIZE(value)) || GetLastError()!=ERROR_ENVVAR_NOT_FOUND ||
+        copy_w(&size,value,ARRAYSIZE(value),name) || size || value[0]) ExitProcess(1764);
+}
+
 static void check_crt_stream_table(void)
 {
     HMODULE crt=LoadLibraryW(L"ucrtbase.dll");
@@ -2785,6 +2818,7 @@ void start(void)
     check_production_child_windows();
     check_dialog_resources();
     check_ucrtbase();
+    check_crt_environment();
     check_wait_address();
     check_win32_sync();
     check_write_watch();
