@@ -499,10 +499,12 @@ hold alternative providers selected by the runtime.
 | `sechost.dll`, `secur32.dll` | Security descriptor parsing and account-name queries. | `dlls` |
 | `profapi.dll`, `userenv.dll` | User profile paths, environment and profile type queries, AppContainer SID derivation. | `dlls` |
 | `psapi.dll`, `wtsapi32.dll` | Guest process and module information and session process enumeration. | `dlls` |
+| `pdh.dll` | Performance counter queries, sample collection and formatted values. | `dlls/pdh.c` |
 | `cfgmgr32.dll`, `powrprof.dll` | Device interface queries, power settings and notification registration. | `dlls` |
 | `slc.dll`, `gameux.dll` | Product policy queries and Game Explorer COM interfaces. | `dlls` |
 | `version.dll`, `cabinet.dll` | Version resources and Cabinet archive inspection and decompression. | `dlls` |
 | `bcrypt.dll`, `cryptsp.dll` | Cryptographic primitives and hash contexts. | `dlls` |
+| `bcryptprimitives.dll` | ProcessPrng uses the guest BCrypt random number provider. | `dlls/bcryptprimitives.c` |
 | `crypt32.dll` | Binary and text conversions, X.509 decoding and temporary certificate stores. | `dlls/crypt32.c` |
 | `iertutil.dll`, `urlmon.dll` | URI handling and MIME type detection. | `dlls/urlmon-build.js` |
 | `setupapi.dll` | Enumerates the guest device namespace shared with Configuration Manager. | `dlls` |
@@ -520,6 +522,7 @@ hold alternative providers selected by the runtime.
 | `wow64host.exe` | AMD64 guest bootstrap that loads the x86 executable and handles 32/64-bit transitions. | `wow64/host.c` |
 | `i386-ntdll.dll` | 32-bit native system and process queries, RTL bitmap operations, critical sections and exception handling. | `wow64/ntdll.c`, `wow64/system-information.h` |
 | `i386-kernel32.dll`, `i386-advapi32.dll` | 32-bit module, thread, memory, file and registry interfaces. | `wow64` |
+| `i386-kernelbase.dll` | Forwards 32-bit KernelBase entry points to Kernel32 and Advapi32. | `wow64/build.js` |
 | `i386-msvcrt.dll` | 32-bit C runtime, including allocation, conversions and exception unwinding. | `wow64/msvcrt.c` |
 | `i386-user32.dll`, `i386-gdi32.dll` | 32-bit window messages, controls and drawing. | `wow64` |
 | `i386-comctl32.dll` | Window subclass callbacks and image lists for 32-bit controls. | `comctl32-subclass`, `wow64/imagelist-build.js` |
@@ -541,6 +544,8 @@ hold alternative providers selected by the runtime.
 | `i386-mfplat.dll` | Media Foundation clock, frame rate conversions, memory buffers and shared subranges. | `dlls/mfplat.c`, `wow64` |
 | `i386-dsound.dll`, `i386-winmm.dll`, `i386-openal32.dll` | DirectSound, waveform and MIDI playback, timers and OpenAL voices. | `dlls`, `wow64` |
 | `ws2_32.dll`, `wsock32.dll` | Local IPv4 sockets, waits and legacy Winsock calls. An optional host adapter provides DNS, outbound TCP and UDP. | `dlls` |
+| `iphlpapi.dll` | Guest network interfaces, adapter addresses and network parameters. | `dlls/iphlpapi.c` |
+| `netapi32.dll` | Guest user, workstation and workgroup queries and NetAPI buffer management. | `dlls/netapi32.c`, `wow64` |
 | `i386-wkscli.dll`, `i386-netutils.dll` | Local workstation details from the guest computer name and OS version, and process-heap buffers used by NetAPI. Remote workstation queries are unsupported. | `wow64` |
 | `i386-iphlpapi.dll`, `i386-ws2_32.dll`, `i386-wininet.dll` | Adapter discovery, 32-bit Winsock with the same optional host networking, and local WinINet handles. | `wow64` |
 
