@@ -2,18 +2,78 @@
 #include <windows.h>
 #include <ole2.h>
 
-// 2x1 RGBA pixels 0xfff01044 and 0x8000ff00.
+// 2x1 RGBA pixels 0xfff01044 and 0x8000ff00 with gAMA and cHRM chunks.
 static const BYTE png[]={
     137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,
     0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,
-    138,0,0,0,17,73,68,65,84,120,156,99,248,32,224,242,
+    138,
+    0,0,0,4,103,65,77,65,0,0,177,143,11,252,97,5,
+    0,0,0,32,99,72,82,77,0,0,122,38,0,0,128,132,
+    0,0,250,0,0,0,128,232,0,0,117,48,0,0,234,96,
+    0,0,58,152,0,0,23,112,156,186,81,60,
+    0,0,0,17,73,68,65,84,120,156,99,248,32,224,242,
     159,225,63,67,3,0,18,9,3,195,163,92,218,34,0,0,
     0,0,73,69,78,68,174,66,96,130
 };
 
+#define LOAD(name,...) int (WINAPI *name)(__VA_ARGS__)=(void *)GetProcAddress(g,#name); if (!name) ExitProcess(172)
+
+static void check_properties(HMODULE g,void *bitmap)
+{
+    struct property { DWORD id,length; WORD type; void *value; };
+    LOAD(GdipGetPropertyCount,void *,UINT *);
+    LOAD(GdipGetPropertyIdList,void *,UINT,DWORD *);
+    LOAD(GdipGetPropertySize,void *,UINT *,UINT *);
+    LOAD(GdipGetPropertyItemSize,void *,DWORD,UINT *);
+    LOAD(GdipGetPropertyItem,void *,DWORD,UINT,struct property *);
+    LOAD(GdipGetAllPropertyItems,void *,UINT,UINT,struct property *);
+    struct { struct property item; ULONG data[2]; } gamma;
+    struct { struct property items[3]; ULONG data[18]; } all;
+    UINT size=0x1234,count;
+    DWORD ids[3];
+    /* No EXIF orientation. A missing tag must leave the size untouched. */
+    if (GdipGetPropertyItemSize(NULL,0x112,&size)!=2 ||
+        GdipGetPropertyItemSize(bitmap,0x112,&size)!=19 || size!=0x1234 ||
+        GdipGetPropertyItem(bitmap,0x112,sizeof(gamma),&gamma.item)!=19) ExitProcess(180);
+    if (GdipGetPropertyItemSize(bitmap,0x301,&size) || size!=sizeof(gamma) ||
+        GdipGetPropertyItem(bitmap,0x301,size-1,&gamma.item)!=2 ||
+        GdipGetPropertyItem(bitmap,0x301,size,&gamma.item) || gamma.item.value!=gamma.data ||
+        gamma.item.id!=0x301 || gamma.item.length!=8 || gamma.item.type!=5 ||
+        gamma.data[0]!=100000 || gamma.data[1]!=45455) ExitProcess(181);
+    if (GdipGetPropertyCount(bitmap,&count) || count!=3 ||
+        GdipGetPropertyIdList(bitmap,2,ids)!=2 || GdipGetPropertyIdList(bitmap,3,ids) ||
+        ids[0]!=0x301 || ids[1]!=0x13e || ids[2]!=0x13f ||
+        GdipGetPropertySize(bitmap,&size,&count) || count!=3 || size!=sizeof(all) ||
+        GdipGetAllPropertyItems(bitmap,size,count,all.items) || all.items[0].value!=all.data ||
+        all.items[1].value!=all.data+2 || all.items[2].value!=all.data+6 ||
+        all.data[2]!=31270 || all.data[3]!=100000 || all.data[16]!=6000 ||
+        all.data[17]!=100000) ExitProcess(182);
+}
+
+static void check_matrices(HMODULE g)
+{
+    LOAD(GdipCreateMatrix2,float,float,float,float,float,float,void **);
+    LOAD(GdipRotateMatrix,void *,float,int);
+    LOAD(GdipIsMatrixInvertible,void *,BOOL *);
+    LOAD(GdipInvertMatrix,void *);
+    LOAD(GdipTransformMatrixPointsI,void *,POINT *,int);
+    LOAD(GdipDeleteMatrix,void *);
+    void *matrix;
+    BOOL invertible;
+    POINT p={2,1};
+    if (GdipCreateMatrix2(1,0,0,1,7,2,&matrix) || GdipRotateMatrix(matrix,90,2)!=2 ||
+        GdipRotateMatrix(matrix,90,0) || GdipTransformMatrixPointsI(matrix,NULL,1)!=2 ||
+        GdipTransformMatrixPointsI(matrix,&p,INT_MAX)!=2 ||
+        GdipTransformMatrixPointsI(matrix,&p,1) || p.x!=6 || p.y!=4 ||
+        GdipIsMatrixInvertible(matrix,&invertible) || !invertible || GdipInvertMatrix(matrix) ||
+        GdipTransformMatrixPointsI(matrix,&p,1) || p.x!=2 || p.y!=1 ||
+        GdipDeleteMatrix(matrix)) ExitProcess(183);
+    if (GdipCreateMatrix2(1,1,2,2,0,0,&matrix) || GdipIsMatrixInvertible(matrix,&invertible) ||
+        invertible || GdipInvertMatrix(matrix)!=2 || GdipDeleteMatrix(matrix)) ExitProcess(184);
+}
+
 static void check_paths(HMODULE g)
 {
-#define LOAD(name,...) int (WINAPI *name)(__VA_ARGS__)=(void *)GetProcAddress(g,#name); if (!name) ExitProcess(172)
     LOAD(GdipCreateBitmapFromScan0,int,int,int,int,void *,void **);
     LOAD(GdipGetImageGraphicsContext,void *,void **);
     LOAD(GdipCreatePen1,DWORD,float,int,void **);
@@ -103,6 +163,7 @@ void start(void)
     if (!create || !load || !file || !pixel || !dispose || !size || !format ||
         !iconFrom || !iconTo || !destroyIcon) ExitProcess(151);
     check_paths(g);
+    check_matrices(g);
     HICON icon;
     void *copy;
 
@@ -112,6 +173,7 @@ void start(void)
     if (create(NULL,TRUE,&stream) || IStream_Write(stream,png,sizeof(png),&n) || n!=sizeof(png)) ExitProcess(152);
     if (load(stream,&bitmap) || !bitmap) ExitProcess(153);
     IStream_Release(stream);
+    check_properties(g,bitmap);
     float width,height;
     GUID codec;
     DWORD color;

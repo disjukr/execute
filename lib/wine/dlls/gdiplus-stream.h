@@ -1,6 +1,19 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Keep IStream calls in the caller's ABI. Decode into the same owned GDI+
  * bitmap as Scan0 and release the encoded bytes before returning. */
+static void gdip_png_properties(GpBitmap *bitmap,png_controlp png)
+{
+    /* libpng has already validated these chunks. Wine stores the resulting
+     * rational values with the bitmap after the decoder goes away. */
+    png_fixed_point gamma,c[8];
+    if (png_get_gAMA_fixed(png->png_ptr,png->info_ptr,&gamma))
+        png_read_gamma(&gamma,bitmap);
+    if (png_get_cHRM_fixed(png->png_ptr,png->info_ptr,&c[0],&c[1],&c[2],&c[3],&c[4],&c[5],&c[6],&c[7])) {
+        png_read_whitepoint(c,bitmap);
+        png_read_chromaticity(c,bitmap);
+    }
+}
+
 static GpStatus gdip_decode_image(const BYTE *bytes,SIZE_T size,GpImage **out)
 {
     if (size>=sizeof(BITMAPFILEHEADER) && bytes[0]=='B' && bytes[1]=='M') {
@@ -21,6 +34,7 @@ static GpStatus gdip_decode_image(const BYTE *bytes,SIZE_T size,GpImage **out)
     if (image.width<=INT_MAX && image.height<=INT_MAX)
         status=GdipCreateBitmapFromScan0(image.width,image.height,0,PixelFormat32bppARGB,NULL,&bitmap);
     if (status==Ok) {
+        gdip_png_properties(bitmap,image.opaque);
         if (png_image_finish_read(&image,NULL,bitmap->bits,bitmap->stride,NULL)) {
             bitmap->image.format=ImageFormatPNG;
             *out=&bitmap->image;

@@ -35,6 +35,8 @@ static REAL path_hypot(REAL x, REAL y)
     return __builtin_elementwise_sqrt((double)x * x + (double)y * y);
 }
 
+__declspec(dllimport) double __cdecl cos(double);
+__declspec(dllimport) double __cdecl sin(double);
 #include "wine-gdiplus-path.inc"
 
 /* The pinned Wine implementation of GdipWindingModeOutline is a stub.
