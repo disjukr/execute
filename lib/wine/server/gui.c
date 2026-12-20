@@ -629,7 +629,7 @@ EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t 
     if (!current || !display_desktop || !p || p->handle!=parent || !(style&WS_CHILD) ||
         (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT|WS_EX_CLIENTEDGE|WS_EX_TOOLWINDOW|
                                   WS_EX_LAYOUTRTL|WS_EX_NOINHERITLAYOUT|WS_EX_NOREDIRECTIONBITMAP|
-                                  WS_EX_LAYERED|WS_EX_TRANSPARENT)) ||
+                                  WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOPMOST)) ||
         width>4096 || height>4096 || length>MAX_ATOM_LEN ||
         x<INT_MIN+4096 || y<INT_MIN+4096 || x>INT_MAX-4096 || y>INT_MAX-4096)
         return 0;
@@ -659,8 +659,15 @@ EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t 
     w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,width,height};
     w->window_rect=(struct rectangle){x,y,x+(int)width,y+(int)height};
     w->has_surface_geometry=true;
-    /* NtUserCreateWindowEx inserts WS_CHILD below existing siblings. */
-    link_window(w,(style&WS_CHILD) ? WINPTR_BOTTOM : WINPTR_TOP);
+    /* A newly created child goes below its siblings even with WS_EX_TOPMOST.
+     * Windows keeps that bit on the child. Wine's HWND_BOTTOM positioning
+     * clears it, so restore it for this initial link only. */
+    link_window(w,WINPTR_BOTTOM);
+    if (ex&WS_EX_TOPMOST) {
+        SHARED_WRITE_BEGIN(w->shared,window_shm_t) {
+            shared->info.style.ex|=WS_EX_TOPMOST;
+        } SHARED_WRITE_END;
+    }
     /* The desktop has an HWND but no parent canvas. Use the same display
      * parent as SetParent(child, NULL), preserving the Wine window tree. */
     result[0]=p==display_desktop->top_window ? 0 : parent;

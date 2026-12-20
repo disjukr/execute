@@ -60,7 +60,7 @@ static __declspec(noinline) void check_child_paint(HWND parent)
      * above both controls and exercise a real browser click through it. */
     HWND cover=CreateWindowExW(0,WC_STATICW,L"cover",WS_VISIBLE|WS_CHILD,
                                 10,10,100,40,parent,NULL,NULL,NULL);
-    HWND field=CreateWindowExW(0,L"crt-control-check",L"",WS_VISIBLE|WS_CHILD,
+    HWND field=CreateWindowExW(WS_EX_TOPMOST,L"crt-control-check",L"",WS_VISIBLE|WS_CHILD,
                                 0,0,1,1,parent,NULL,NULL,NULL);
     HWND clipped=CreateWindowExW(0,L"crt-control-check",L"",WS_VISIBLE|WS_CHILD|WS_CLIPSIBLINGS,
                                   0,0,1,1,parent,NULL,NULL,NULL);
@@ -69,6 +69,8 @@ static __declspec(noinline) void check_child_paint(HWND parent)
           (batch=DeferWindowPos(batch,field,NULL,20,20,30,20,SWP_NOZORDER)) &&
           (batch=DeferWindowPos(batch,clipped,NULL,60,20,30,20,SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOOWNERZORDER)) &&
           EndDeferWindowPos(batch),142);
+    CHECK((GetWindowLongW(field,GWL_EXSTYLE)&WS_EX_TOPMOST) && GetWindow(cover,GW_HWNDNEXT)==field &&
+          GetWindow(field,GW_HWNDNEXT)==clipped,153);
     HDC dc=GetDC(field);
     RECT rect={0};
     WCHAR label[]=L"Find:";
