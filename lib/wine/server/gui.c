@@ -627,7 +627,7 @@ EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t 
     const unsigned allowed=WS_CHILD|WS_VISIBLE|WS_DISABLED|WS_TABSTOP|WS_GROUP|WS_BORDER|WS_VSCROLL|WS_HSCROLL|
         WS_CLIPSIBLINGS|WS_CLIPCHILDREN|0xffff;
     if (!current || !display_desktop || !p || p->handle!=parent || !(style&WS_CHILD) ||
-        (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT|WS_EX_CLIENTEDGE|
+        (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT|WS_EX_CLIENTEDGE|WS_EX_TOOLWINDOW|
                                   WS_EX_LAYOUTRTL|WS_EX_NOINHERITLAYOUT|WS_EX_NOREDIRECTIONBITMAP|
                                   WS_EX_LAYERED|WS_EX_TRANSPARENT)) ||
         width>4096 || height>4096 || length>MAX_ATOM_LEN ||

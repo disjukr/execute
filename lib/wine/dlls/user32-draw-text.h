@@ -27,7 +27,14 @@ INT WINAPI DrawTextExW(HDC dc,LPWSTR text,INT count,LPRECT rect,UINT flags,LPDRA
     const UINT supported=DT_SINGLELINE|DT_CENTER|DT_RIGHT|DT_VCENTER|DT_BOTTOM|
         DT_NOCLIP|DT_EXTERNALLEADING|DT_CALCRECT|DT_NOPREFIX|
         DT_END_ELLIPSIS|DT_WORD_ELLIPSIS;
-    if (!(flags&DT_SINGLELINE) || (flags&~supported)) return unsupported_draw_text();
+    /* A measured string with no line breaks or wrapping also fits this
+     * path. Wine's DT_EDITCONTROL line-clipping rule doesn't apply to
+     * DT_CALCRECT. Vertical alignment requires an explicit single line. */
+    if (flags&DT_CALCRECT) {
+        flags&=~DT_EDITCONTROL;
+        if (!(flags&DT_SINGLELINE)) flags&=~(DT_VCENTER|DT_BOTTOM);
+    }
+    if (!(flags&(DT_SINGLELINE|DT_CALCRECT)) || (flags&~supported)) return unsupported_draw_text();
     if (!text || !rect || count < -1 || (params && params->cbSize!=sizeof(*params))) return 0;
 
     TEXTMETRICW metrics;

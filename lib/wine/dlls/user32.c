@@ -2664,7 +2664,18 @@ static void hit_test_mouse_message(MSG *msg)
     WNDPROC proc=window_procedure(msg->hwnd);
     if (!proc) return;
     const LPARAM xy=MAKELPARAM(msg->pt.x,msg->pt.y);
-    const LRESULT hit=CallWindowProcW(proc,msg->hwnd,WM_NCHITTEST,0,xy);
+    LRESULT hit=CallWindowProcW(proc,msg->hwnd,WM_NCHITTEST,0,xy);
+    /* The DOM initially targets the topmost canvas. HTTRANSPARENT passes
+     * the event through to the next window in this thread's hit order. */
+    if (hit==HTTRANSPARENT) {
+        HWND target=WindowFromPoint(msg->pt);
+        POINT client=msg->pt;
+        if (!target || target==msg->hwnd || GetWindowThreadProcessId(target,NULL)!=GetCurrentThreadId() ||
+            !ScreenToClient(target,&client)) return;
+        msg->hwnd=target;
+        msg->lParam=MAKELPARAM(client.x,client.y);
+        hit=SendMessageW(target,WM_NCHITTEST,0,xy);
+    }
     if (hit>HTCLIENT && hit<=HTHELP) {
         msg->message+=WM_NCMOUSEMOVE-WM_MOUSEMOVE;
         msg->wParam=hit;

@@ -48,8 +48,10 @@ HDWP WINAPI DeferWindowPos(HDWP handle,HWND hwnd,HWND after,INT x,INT y,INT cx,I
 {
     const DWORD tid=GetWindowThreadProcessId(hwnd,NULL);
     if (!tid) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return NULL; }
-    if (tid!=GetCurrentThreadId() || (flags&WINDOW_POSITION_REQUIRED)!=WINDOW_POSITION_REQUIRED ||
-        (flags&~WINDOW_POSITION_ALLOWED)) {
+    /* A child position does not activate its top-level parent. Accept the
+     * same no-z-order child moves that SetWindowPos can commit. */
+    if (tid!=GetCurrentThreadId() || !(flags&SWP_NOZORDER) || (flags&~WINDOW_POSITION_ALLOWED) ||
+        (!(flags&SWP_NOACTIVATE) && (GetWindowLongW(hwnd,GWL_STYLE)&(WS_CHILD|WS_POPUP))!=WS_CHILD)) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
     }
