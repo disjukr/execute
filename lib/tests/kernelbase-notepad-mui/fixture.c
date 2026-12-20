@@ -9,7 +9,9 @@ void WINAPI start(void)
         ExitProcess(42);
     }
     if (GetCommandLineW()[0]==L'F') {
-        CHECK(LoadStringW(NULL,4,text,ARRAYSIZE(text))==5 && text[0]==0xc81c && text[4]==0xc74c,73);
+        for (int i=0;i<12;i++)
+            CHECK(LoadStringW(NULL,4,text,ARRAYSIZE(text))==5 && text[0]==0xc81c && text[4]==0xc74c,73);
+        CHECK(!FindResourceExW(NULL,RT_STRING,MAKEINTRESOURCEW(1),0x0409),74);
         ExitProcess(42);
     }
     CHECK(LoadStringW(NULL,4,text,ARRAYSIZE(text))==8 && text[0]==L'U' && text[7]==L'd',10);

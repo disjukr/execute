@@ -5,7 +5,7 @@
 struct mui_satellite {
     struct mui_satellite *next;
     HMODULE owner;
-    WCHAR path[MAX_PATH];
+    WCHAR path[MAX_PATH],fallback_for[MAX_PATH];
     const struct mui_resource *metadata;
     BYTE *file;
     DWORD file_size;
@@ -166,11 +166,17 @@ static BOOL mui_satellite_path(HMODULE module, const WCHAR *locale, WCHAR path[M
     return TRUE;
 }
 
-static struct mui_satellite *mui_read_satellite(const WCHAR *path, const WCHAR *locale, const struct mui_resource *neutral)
+static struct mui_satellite *mui_read_satellite(const WCHAR *path, const WCHAR *locale,
+                                                const struct mui_resource *neutral, WCHAR *missing)
 {
     enum { limit=4*1024*1024 };
     HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,0,NULL);
-    if (file==INVALID_HANDLE_VALUE) return NULL;
+    if (file==INVALID_HANDLE_VALUE) {
+        DWORD error=GetLastError();
+        if (missing && !*missing && (error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND))
+            memcpy(missing,path,(wide_length(path)+1)*sizeof(WCHAR));
+        return NULL;
+    }
     DWORD capacity=16384, total=0;
     struct mui_satellite *view=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*view)+capacity);
     BOOL complete=FALSE;
@@ -211,34 +217,45 @@ static struct mui_satellite *mui_read_satellite(const WCHAR *path, const WCHAR *
     return view;
 }
 
-static struct mui_satellite *mui_find_satellite(HMODULE module, const WCHAR *path, const struct mui_resource *neutral)
+static struct mui_satellite *mui_find_satellite(HMODULE module, const WCHAR *path,
+                                                const struct mui_resource *neutral, const WCHAR *missing)
 {
+    struct mui_satellite *fallback=NULL;
     /* A DLL base can be reused after unload. Check the file and version too. */
-    for (struct mui_satellite *view=mui_satellites;view;view=view->next)
-        if (view->owner==module && mui_same_checksums(neutral,view->metadata) &&
-            CompareStringOrdinal(path,-1,view->path,-1,TRUE)==CSTR_EQUAL) return view;
-    return NULL;
+    for (struct mui_satellite *view=mui_satellites;view;view=view->next) {
+        if (view->owner!=module || !mui_same_checksums(neutral,view->metadata)) continue;
+        if (CompareStringOrdinal(path,-1,view->path,-1,TRUE)==CSTR_EQUAL) return view;
+        if (missing && !*missing && *view->fallback_for &&
+            CompareStringOrdinal(path,-1,view->fallback_for,-1,TRUE)==CSTR_EQUAL) fallback=view;
+    }
+    return fallback;
 }
 
-static struct mui_satellite *mui_get_satellite(HMODULE module, const WCHAR *locale, const struct mui_resource *neutral)
+static struct mui_satellite *mui_get_satellite(HMODULE module, const WCHAR *locale,
+                                               const struct mui_resource *neutral, WCHAR *missing)
 {
     WCHAR path[MAX_PATH];
     if (!mui_satellite_path(module,locale,path)) return NULL;
     EnterCriticalSection(&mui_lock);
-    struct mui_satellite *view=mui_find_satellite(module,path,neutral);
-    LeaveCriticalSection(&mui_lock);
-    if (view) return view;
-    struct mui_satellite *loaded=mui_read_satellite(path,locale,neutral);
-    if (!loaded) return NULL;
-    loaded->owner=module;
-    EnterCriticalSection(&mui_lock);
-    view=mui_find_satellite(module,path,neutral);
+    struct mui_satellite *loaded=NULL, *view=mui_find_satellite(module,path,neutral,missing);
     if (!view) {
-        view=loaded;
-        loaded=NULL;
-        view->next=mui_satellites;
-        mui_satellites=view;
+        LeaveCriticalSection(&mui_lock);
+        loaded=mui_read_satellite(path,locale,neutral,missing);
+        if (!loaded) return NULL;
+        loaded->owner=module;
+        EnterCriticalSection(&mui_lock);
+        view=mui_find_satellite(module,path,neutral,missing);
+        if (!view) {
+            view=loaded;
+            loaded=NULL;
+            view->next=mui_satellites;
+            mui_satellites=view;
+        }
     }
+    /* Remember an absent preferred path only on a validated fallback.
+     * Explicit language requests still probe the requested satellite. */
+    if (missing && *missing)
+        memcpy(view->fallback_for,missing,(wide_length(missing)+1)*sizeof(WCHAR));
     LeaveCriticalSection(&mui_lock);
     if (loaded) HeapFree(GetProcessHeap(),0,loaded);
     return view;
@@ -256,11 +273,13 @@ static const void *mui_find_resource(HMODULE module, const LDR_RESOURCE_INFO *in
     const BOOL explicit_language=PRIMARYLANGID(info->Language)!=LANG_NEUTRAL;
     const BOOL named=kernelbase_mui_locale_name(info->Language,locale,ARRAY_SIZE(locale));
     const WCHAR *fallback=neutral->fallback_location==2 ? mui_language(neutral,TRUE) : NULL;
+    WCHAR missing[MAX_PATH]={0};
     const WCHAR *paths[]={named ? locale : NULL,explicit_language ? NULL : fallback};
     for (UINT i=0;i<ARRAY_SIZE(paths);++i) {
         if (!paths[i] || (i && paths[0] &&
             CompareStringOrdinal(paths[0],-1,paths[i],-1,TRUE)==CSTR_EQUAL)) continue;
-        const struct mui_satellite *view=mui_get_satellite(module,paths[i],neutral);
+        const struct mui_satellite *view=mui_get_satellite(module,paths[i],neutral,
+            paths[0] && paths[1] ? missing : NULL);
         if (!view) continue;
         /* Metadata already associates the fallback file with its locale. */
         LDR_RESOURCE_INFO query=*info;
