@@ -708,13 +708,13 @@ NTSTATUS relocate_image(HMODULE base)
     return perform_relocations(base, nt, nt->OptionalHeader.SizeOfImage);
 }
 
-void init_guest_thread(TEB *teb, PEB *peb, void *bottom, void *top, unsigned pid, unsigned tid)
+void init_guest_thread(TEB *teb, PEB *peb, void *bottom, void *limit, void *top, unsigned pid, unsigned tid)
 {
     C_ASSERT(sizeof(TEB) <= 0x4000);
     teb->Peb = peb;
     teb->Tib.Self = &teb->Tib;
     teb->Tib.StackBase = top;
-    teb->Tib.StackLimit = bottom;
+    teb->Tib.StackLimit = limit;
     teb->DeallocationStack = bottom;
     /* Wine's init_teb initializes the scratch string used by ANSI wrappers. */
     teb->StaticUnicodeString.Buffer = teb->StaticUnicodeBuffer;
@@ -727,12 +727,12 @@ void init_guest_thread(TEB *teb, PEB *peb, void *bottom, void *top, unsigned pid
     teb->RealClientId = teb->ClientId;
 }
 
-BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *path, WCHAR *command, WCHAR *directory, unsigned pid, unsigned tid, unsigned processors, void *api_set_schema, const HANDLE *startup)
+BOOL start_process(HMODULE image, void *stack_top, void *stack_bottom, void *stack_limit, WCHAR *path, WCHAR *command, WCHAR *directory, unsigned pid, unsigned tid, unsigned processors, void *api_set_schema, const HANDLE *startup)
 {
     TEB *teb = NtCurrentTeb();
     PEB *peb = (PEB *)(teb + 1);
     C_ASSERT(sizeof(TEB) + sizeof(PEB) < 48 * 1024);
-    init_guest_thread(teb,peb,(BYTE *)stack_top - stack_size,stack_top,pid,tid);
+    init_guest_thread(teb,peb,stack_bottom,stack_limit,stack_top,pid,tid);
     peb->NumberOfProcessors = processors;
     peb->ImageBaseAddress = image;
     unsigned int i;

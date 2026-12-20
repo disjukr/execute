@@ -525,6 +525,40 @@ static void check_shared_counter(const WCHAR *argument)
     if (argument) ExitProcess(42);
 }
 
+/* Reserving stack address space must not require equivalent physical RAM. */
+static DWORD WINAPI probe_stack(void *context)
+{
+    ULONG_PTR bottom,top;
+    MEMORY_BASIC_INFORMATION info;
+    volatile NT_TIB *tib=(NT_TIB *)NtCurrentTeb();
+    GetCurrentThreadStackLimits(&bottom,&top);
+    if (top-bottom!=(32ull<<30) || (ULONG_PTR)tib->StackBase!=top) return 700;
+    *(ULONG_PTR *)context=bottom;
+    if (!VirtualQuery((void *)bottom,&info,sizeof(info)) || info.State!=MEM_RESERVE ||
+        (ULONG_PTR)info.AllocationBase!=bottom || info.Type!=MEM_PRIVATE) return 701;
+    for (unsigned pages=1;pages<=3;pages++) {
+        ULONG_PTR limit=(ULONG_PTR)tib->StackLimit;
+        if (!VirtualQuery((void *)(limit-1),&info,sizeof(info)) || info.State!=MEM_COMMIT ||
+            info.Protect!=(PAGE_READWRITE|PAGE_GUARD) || (ULONG_PTR)info.AllocationBase!=bottom) return 702;
+        ULONG_PTR low=limit-pages*4096;
+        *(volatile BYTE *)low=42;
+        if ((ULONG_PTR)tib->StackLimit!=low || *(volatile BYTE *)low!=42) return 703;
+    }
+    return 42;
+}
+
+static void check_stack_reservation(void)
+{
+    ULONG_PTR bottom=0;
+    MEMORY_BASIC_INFORMATION info;
+    HANDLE thread=CreateThread(NULL,32ull<<30,probe_stack,&bottom,STACK_SIZE_PARAM_IS_A_RESERVATION,NULL);
+    DWORD code;
+    if (!thread || WaitForSingleObject(thread,INFINITE) || !GetExitCodeThread(thread,&code) ||
+        !CloseHandle(thread)) ExitProcess(704);
+    if (code!=42) ExitProcess(code);
+    if (!VirtualQuery((void *)bottom,&info,sizeof(info)) || info.State!=MEM_FREE) ExitProcess(705);
+}
+
 /* Explicit handle lists and Unicode environment blocks have independent
  * lengths. Check data beyond both former transport boundaries in the child. */
 static void check_large_startup(const WCHAR *argument)
@@ -660,6 +694,7 @@ void start(void)
     check_startup_apis();
     check_file_version();
     check_ansi_process_launch();
+    check_stack_reservation();
     check_large_startup(NULL);
     check_shared_counter(NULL);
     for (int i=0;i<2;i++) {

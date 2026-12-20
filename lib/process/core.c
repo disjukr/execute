@@ -49,7 +49,9 @@ static struct execution_cpu *cpu_list;
 
 struct guest_thread {
     struct kw_x64_regs context;
-    uint64_t teb, stack_top, stack_limit, seh_root_entry;
+    uint64_t teb, stack_top;
+    uintptr_t stack_bottom, stack_limit;
+    uint64_t seh_root_entry;
     uint32_t pid, tid, return_value;
     uint32_t software_dispatching;
     unsigned impersonation_level;
@@ -402,9 +404,7 @@ EXPORT("init") unsigned init(uint64_t image_base, uint64_t entry_pc, uint32_t pi
     active->tid = tid;
     image_stack_reserve = stack_reservation(reserve,commit);
     image_stack_commit = commit;
-    active->stack_limit = EXECUTE_STARTUP_BASE + EXECUTE_GUEST_STACK_OFFSET;
-    if (!image_stack_reserve || image_stack_reserve>VA_LIMIT-active->stack_limit) return 0xc0000017;
-    active->stack_top = active->stack_limit + image_stack_reserve;
+    if (!image_stack_reserve) return 0xc0000017;
     // The first Worker initializes this process and its zero-filled RAM.
     if (image_base < 65536 || image_base % 65536 || image_base >= (1ull << 47) || entry_pc < image_base || entry_pc >= VA_LIMIT)
         __builtin_trap();
@@ -412,9 +412,12 @@ EXPORT("init") unsigned init(uint64_t image_base, uint64_t entry_pc, uint32_t pi
     gates = EXECUTE_STARTUP_BASE + EXECUTE_GATE_OFFSET;
     kw_cpu_init(cpu);
     wine_vm_init(65536);
-    if (!reserve_startup(EXECUTE_STARTUP_BASE, EXECUTE_GUEST_STACK_OFFSET + image_stack_reserve) ||
-        !vm_prepare_contiguous(EXECUTE_STARTUP_BASE, EXECUTE_GUEST_STACK_OFFSET) ||
-        !vm_prepare(active->stack_limit,image_stack_reserve)) return 0xc0000017;
+    if (!reserve_startup(EXECUTE_STARTUP_BASE, EXECUTE_GUEST_STACK_OFFSET) ||
+        !vm_prepare_contiguous(EXECUTE_STARTUP_BASE, EXECUTE_GUEST_STACK_OFFSET)) return 0xc0000017;
+    active->stack_bottom=0;
+    if (allocate_guest_stack(&active->stack_bottom,image_stack_reserve,image_stack_commit,&active->stack_limit))
+        return 0xc0000017;
+    active->stack_top=active->stack_bottom+image_stack_reserve;
     ram = vm_host(EXECUTE_STARTUP_BASE);
     kw_set_pgd(cpu, vm_root());
     kw_x64_load_segment(&regs, 1, 0x33);
@@ -462,7 +465,7 @@ EXPORT("guest_console_write") int guest_console_write(uintptr_t va, unsigned len
     return 1;
 }
 
-WINE_IMPORT("start_process") int start_process(uintptr_t image, uintptr_t stack, size_t size,
+WINE_IMPORT("start_process") int start_process(uintptr_t image, uintptr_t stack, uintptr_t bottom, uintptr_t limit,
                                               uintptr_t path, uintptr_t command, uintptr_t cwd, unsigned pid, unsigned tid, unsigned processors,
                                               uintptr_t api_set_schema,uintptr_t startup);
 WINE_IMPORT("RtlGetCurrentPeb") uintptr_t current_peb(void);
@@ -493,8 +496,6 @@ EXPORT("commandBuffer") void *command_buffer(void) {
     for (unsigned p=0; p<EXECUTE_GATE_OFFSET; p+=PAGE)
         if (p != EXECUTE_WINE_DATA_GUARD) map_page(EXECUTE_STARTUP_BASE + p, READ|WRITE);
     map_page(EXECUTE_STARTUP_BASE + EXECUTE_GATE_OFFSET,READ|EXEC);
-    for (uintptr_t p=active->stack_limit; p<active->stack_top; p+=PAGE)
-        map_page(p,READ|WRITE);
     *(uint64_t *)vm_host(active->stack_top-40) = gates;
     ram[EXECUTE_GATE_OFFSET] = 0xcc;
     for (unsigned i = 0; i < IMPORT_COUNT; ++i) {
@@ -528,7 +529,8 @@ EXPORT("begin") int begin(unsigned processors, uintptr_t api_set_schema, uint32_
     active->teb = EXECUTE_STARTUP_BASE;
     prepare_wine(EXECUTE_STARTUP_BASE+EXECUTE_WINE_DATA_OFFSET, gates);
     regs.gs_base = guest_teb();
-    return start_process(base,active->stack_top,image_stack_reserve,EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors,api_set_schema,startup);
+    return start_process(base,active->stack_top,active->stack_bottom,active->stack_limit,
+                         EXECUTE_STARTUP_BASE+PATH_OFFSET,EXECUTE_STARTUP_BASE+CMD_OFFSET,EXECUTE_STARTUP_BASE+CWD_OFFSET,active->pid,active->tid,processors,api_set_schema,startup);
 }
 EXPORT("enter") void enter(uint64_t pc, uint64_t instance, unsigned dll) {
     active->seh_root_entry = !dll && active==&main_thread ? pc : 0;
@@ -1093,7 +1095,7 @@ EXPORT("snapshotCurrentDirectory") const uint16_t *snapshot_current_directory(vo
 WINE_IMPORT("CreateThread") uintptr_t create_thread(uint64_t,uint64_t,uint64_t,uint64_t,unsigned,uint64_t);
 WINE_IMPORT("CreateRemoteThreadEx") uintptr_t create_self_thread(uintptr_t,uintptr_t,size_t,uintptr_t,uintptr_t,unsigned,uintptr_t,uintptr_t);
 WINE_IMPORT("GetExitCodeThread") int get_thread_code(uint64_t,uint64_t);
-WINE_IMPORT("init_guest_thread") void init_guest_thread(uintptr_t,uintptr_t,uintptr_t,uintptr_t,unsigned,unsigned);
+WINE_IMPORT("init_guest_thread") void init_guest_thread(uintptr_t,uintptr_t,uintptr_t,uintptr_t,uintptr_t,unsigned,unsigned);
 __attribute__((import_module("browser"),import_name("registerThread")))
 extern void register_thread(struct guest_thread *state,unsigned tid,uintptr_t native_stack,uintptr_t wine_stack);
 
@@ -1102,18 +1104,22 @@ static void release_thread_memory(struct guest_thread *t)
     size_t size = 0;
     uintptr_t addr = t->teb;
     if (wine_vm_call(VM_FREE,UINTPTR_MAX,&addr,&size,0,0x8000,0,NULL)) __builtin_trap();
-
+    if (t->stack_bottom) {
+        size=0;
+        addr=t->stack_bottom;
+        if (wine_vm_call(VM_FREE,UINTPTR_MAX,&addr,&size,0,0x8000,0,NULL)) __builtin_trap();
+    }
 }
 EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t reserve, size_t commit, uintptr_t start, uintptr_t arg,
                                                      unsigned flags, uintptr_t id, uintptr_t output, uintptr_t teb_out,
                                                      uint64_t affinity)
 {
     if (!start || (affinity & ~process_affinity)) return 0xc000000d;
-    size_t stack_size=stack_reservation(reserve ? reserve : image_stack_reserve,
-                                        commit ? commit : image_stack_commit);
+    if (!commit) commit=image_stack_commit;
+    size_t stack_size=stack_reservation(reserve ? reserve : image_stack_reserve,commit);
     if (!stack_size) return 0xc000000d;
-    /* TEB, Wine shadow stack, and x64 stack use separate regions of this reservation. */
-    size_t size = 0x4000 + 32768 + PAGE + stack_size;
+    /* The TEB and Wine shadow stack have their own allocation. */
+    size_t size = 0x4000 + 32768;
     uintptr_t allocation = 0;
     unsigned status = wine_vm_call(VM_ALLOC,UINTPTR_MAX,&allocation,&size,0,0x3000,4,NULL);
     if (status) return status;
@@ -1127,10 +1133,7 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t reserve, size_t comm
     }
     struct guest_thread *t = &worker->state;
     t->teb = allocation;
-    uintptr_t guard = allocation + 0x4000 + 32768;
-    size_t guard_size = PAGE;
-    unsigned old;
-    status = wine_vm_call(VM_PROTECT,UINTPTR_MAX,&guard,&guard_size,0,0,1,&old);
+    status=allocate_guest_stack(&t->stack_bottom,stack_size,commit,&t->stack_limit);
     unsigned ids[4] = {0};
     if (!status) status = process_request(RPC_THREAD_CREATE, flags, 0, NULL,NULL,ids);
     if (status) {
@@ -1142,9 +1145,8 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t reserve, size_t comm
     }
     t->pid = active->pid;
     t->tid = ids[1];
-    t->stack_top = allocation + size;
-    t->stack_limit = guard+PAGE;
-    init_guest_thread(allocation,current_peb(),guard+PAGE,t->stack_top,t->pid,t->tid);
+    t->stack_top=t->stack_bottom+stack_size;
+    init_guest_thread(allocation,current_peb(),t->stack_bottom,t->stack_limit,t->stack_top,t->pid,t->tid);
     kw_x64_load_segment(&t->context,1,0x33);
     kw_x64_load_segment(&t->context,2,0x2b);
     kw_x64_load_segment(&t->context,0,0x2b);
@@ -1167,7 +1169,7 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t reserve, size_t comm
     t->next=main_thread.next;
     main_thread.next=t;
     end_mapping();
-    register_thread(t,t->tid,(uintptr_t)(worker->native_stack+sizeof(worker->native_stack)),guard);
+    register_thread(t,t->tid,(uintptr_t)(worker->native_stack+sizeof(worker->native_stack)),allocation+size);
     return 0;
 }
 /* The Worker holds the mapping writer lock until this call has returned on
@@ -3172,6 +3174,11 @@ static int step(int allow_breakpoint_dispatch) {
         if (event == KW_EV_FAULT) {
             const unsigned access=1u << detail.access;
             if (access==WRITE && mark_guest_write_watch(detail.addr)) return 0;
+            if (access!=EXEC && detail.addr>=active->stack_bottom && detail.addr<active->stack_limit) {
+                uint32_t status=grow_guest_stack(active->teb,active->stack_bottom,&active->stack_limit,detail.addr);
+                if (!status) return 0;
+                guest_memory_fault(detail.addr,access,status);
+            }
             guest_fault(detail.addr,access);
         }
         if (event == KW_EV_SYSCALL && regs.rip) {

@@ -1,7 +1,14 @@
 .text
 .globl start
 start:
-    # A legal 28 KiB frame used to land a write in the Wine-data guard.
+    # Probe the pages of a 28 KiB frame before adjusting RSP.
+    movq %rsp, %rax
+    movl $7, %edx
+frame_probe:
+    subq $4096, %rax
+    movb $0, (%rax)
+    decl %edx
+    jne frame_probe
     subq $0x7120, %rsp
     movq $42, (%rsp)
     # Probe another 96 KiB, like a native app entering a larger frame.
@@ -31,7 +38,8 @@ bad:
 large:
     # /STACK:8388608. Verify both the TEB and memory below the old 1 MiB limit.
     movq %gs:8, %rax
-    subq %gs:16, %rax
+    # DeallocationStack gives the bottom of the full reservation.
+    subq %gs:0x1478, %rax
     cmpq $0x800000, %rax
     jne bad
     movq %rsp, %rax
@@ -41,13 +49,29 @@ large_probe:
     movb $0, (%rax)
     decl %edx
     jne large_probe
+    cmpq %gs:16, %rax
+    jb bad
     jmp start
+
+.globl overflow
+overflow:
+    movq %gs:16, %rax
+overflow_probe:
+    subq $4096, %rax
+    movb $0, (%rax)
+    jmp overflow_probe
 
 .globl guard
 guard:
-    # The page below StackLimit must still reject writes.
+    # The top guard becomes accessible and StackLimit moves by one page.
     movq %gs:16, %rax
     movb $0, -8(%rax)
+    subq $4096, %rax
+    cmpq %gs:16, %rax
+    jne bad
+    # Jumping past the guard into an uncommitted page still faults.
+    movq %gs:0x1478, %rax
+    movb $0, (%rax)
     movl $1, %ecx
     subq $0x28, %rsp
     callq ExitProcess

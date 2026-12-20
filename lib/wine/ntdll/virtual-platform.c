@@ -135,6 +135,72 @@ uintptr_t reserve_startup(uintptr_t addr, size_t size)
     return reserve_view(addr, size, SEC_FILE);
 }
 
+/* An AMD64 stack has a private reservation, a committed suffix and a
+ * moving PAGE_GUARD range. The TEB reports the low address of the
+ * accessible suffix and keeps the allocation base separately. */
+static uintptr_t stack_guard_base(uintptr_t base,uintptr_t limit,size_t guarantee)
+{
+    size_t bytes=max(2*PAGE,guarantee)+PAGE;
+    return limit-base>bytes ? limit-bytes : base;
+}
+
+uint32_t allocate_guest_stack(uintptr_t *bottom,size_t reserve,size_t commit,uintptr_t *limit)
+{
+    struct file_view *view;
+    const BYTE writable=VPROT_READ|VPROT_WRITE|VPROT_COMMITTED;
+    commit=ROUND_SIZE(0,max(commit,(size_t)PAGE),page_mask);
+    if (commit>reserve || reserve>=VA_LIMIT) return STATUS_NO_MEMORY;
+    begin_mapping();
+    NTSTATUS status=map_view(&view,(void *)*bottom,reserve,MEM_RESERVE|(*bottom ? 0 : MEM_TOP_DOWN),
+                             VPROT_READ|VPROT_WRITE,0,0,granularity_mask);
+    if (!status) {
+        uintptr_t base=(uintptr_t)view->base, top=base+reserve, start=top-commit;
+        uintptr_t guard=stack_guard_base(base,start,0);
+        if (vm_prepare(guard,top-guard)) {
+            set_view_page_vprot(view,(void *)start,commit,writable);
+            set_view_page_vprot(view,(void *)guard,start-guard,writable|VPROT_GUARD);
+            *bottom=base;
+            *limit=start;
+        } else {
+            delete_view(view);
+            status=STATUS_NO_MEMORY;
+        }
+    }
+    end_mapping();
+    return status;
+}
+
+uint32_t grow_guest_stack(uintptr_t teb,uintptr_t bottom,uintptr_t *limit,uintptr_t address)
+{
+    const BYTE writable=VPROT_READ|VPROT_WRITE|VPROT_COMMITTED;
+    const uintptr_t start=address&~page_mask;
+    NTSTATUS status=STATUS_ACCESS_VIOLATION;
+    begin_mapping();
+    const struct file_view *view=find_view((void *)start,PAGE);
+    const uintptr_t field=teb+offsetof(TEB,Tib.StackLimit);
+    if (!view || (uintptr_t)view->base!=bottom ||
+        get_page_vprot((void *)start)!=(writable|VPROT_GUARD) ||
+        !guest_can_access(field,sizeof(*limit),READ|WRITE)) goto done;
+    uintptr_t current;
+    guest_read(&current,field,sizeof(current));
+    if (current!=*limit) goto done; /* A different fiber owns the TEB. */
+    ULONG guarantee=0;
+    const uintptr_t guaranteed=teb+offsetof(TEB,GuaranteedStackBytes);
+    if (guest_can_access(guaranteed,sizeof(guarantee),READ))
+        guest_read(&guarantee,guaranteed,sizeof(guarantee));
+    uintptr_t guard=stack_guard_base(bottom,start,ROUND_SIZE(0,(size_t)guarantee,page_mask));
+    status=STATUS_STACK_OVERFLOW;
+    if (guard==bottom || !vm_prepare(guard,*limit-guard)) goto done;
+    set_view_page_vprot(view,(void *)guard,start-guard,writable|VPROT_GUARD);
+    set_view_page_vprot(view,(void *)start,*limit-start,writable);
+    *limit=start;
+    guest_write(field,limit,sizeof(*limit));
+    status=STATUS_SUCCESS;
+done:
+    end_mapping();
+    return status;
+}
+
 void map_page(uintptr_t va, unsigned rights)
 {
     void *addr = (void *)va;

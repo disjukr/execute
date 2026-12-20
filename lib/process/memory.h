@@ -34,6 +34,8 @@ enum { VM_ALLOC, VM_FREE, VM_PROTECT, VM_GUEST_ALLOC };
 extern unsigned guest_dynamic_code_policy;
 unsigned guest_system_images_only(void);
 uintptr_t reserve_startup(uintptr_t va, size_t bytes);
+uint32_t allocate_guest_stack(uintptr_t *bottom,size_t reserve,size_t commit,uintptr_t *limit);
+uint32_t grow_guest_stack(uintptr_t teb,uintptr_t bottom,uintptr_t *limit,uintptr_t address);
 void map_page(uintptr_t va, unsigned rights);
 void wine_vm_init(uintptr_t start);
 int map_shared_user_data(unsigned processors, unsigned physical_pages, const unsigned locales[3]);
@@ -54,7 +56,11 @@ uint32_t child_memory_transfer(uint64_t process,unsigned operation,uintptr_t arg
 uintptr_t vm_root(void);
 void invalidate_pages(uint64_t start, uint64_t end);
 __attribute__((import_module("browser"), import_name("fault"), noreturn))
-void guest_fault(uint64_t address, unsigned access);
+void guest_memory_fault(uint64_t address,unsigned access,uint32_t status);
+static inline void guest_fault(uint64_t address,unsigned access)
+{
+    guest_memory_fault(address,access,0xc0000005);
+}
 uint8_t *translate(uint64_t va, unsigned access);
 uint32_t nt_memory_call(unsigned op, uint64_t process, uint64_t addr_ptr, uint64_t arg3,
                         uint64_t arg4, uint64_t arg5, uint64_t arg6);
