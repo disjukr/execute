@@ -191,11 +191,12 @@ function drag(
 }
 const clamp = (v: number, max: number) => Math.max(0, Math.min(v, max));
 
+const WS_EX_NOACTIVATE = 0x08000000;
+
 function hasTaskbarEntry(w: DesktopWindow) {
   const WS_CHILD = 0x40000000,
     WS_EX_TOOLWINDOW = 0x80,
-    WS_EX_APPWINDOW = 0x40000,
-    WS_EX_NOACTIVATE = 0x08000000;
+    WS_EX_APPWINDOW = 0x40000;
   if (w.guestHidden() || w.dwmCloaked() || w.owner === 0xfffffffd || w.style & WS_CHILD)
     return false;
   return (
@@ -593,6 +594,12 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     if (!w.element.isConnected || w.element.inert || w.dwmCloaked()) return;
     if (w.element.hidden || w.taskbarMotion?.id === "minimize")
       moveWindowToTaskbar(w, false);
+    // A drop-down list must appear above its owner while keyboard focus
+    // stays on the control. Activating it sends WM_KILLFOCUS to the combo.
+    if (w.exStyle & WS_EX_NOACTIVATE) {
+      w.element.style.zIndex = String(++z);
+      return;
+    }
     focusClient(w);
     focusWindow(w);
   }

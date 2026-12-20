@@ -21,8 +21,10 @@ void start(void)
     HWND main = open_window(L"Main", 0, NULL);
     open_window(L"Owned", 0, main);
     open_window(L"Tool", WS_EX_TOOLWINDOW, NULL);
-    open_window(L"No activate", WS_EX_NOACTIVATE, NULL);
     open_window(L"Explicit task", WS_EX_APPWINDOW, main);
+    HWND popup = open_window(L"No activate", WS_EX_NOACTIVATE, NULL);
+    ShowWindow(popup, SW_HIDE);
+    ShowWindow(popup, SW_SHOWNOACTIVATE);
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) DispatchMessageW(&msg);
     ExitProcess(0);
