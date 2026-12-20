@@ -1,0 +1,9 @@
+LIBRARY dbghelp.dll
+EXPORTS
+ImageNtHeader=ntdll.RtlImageNtHeader
+ImageRvaToSection=ntdll.RtlImageRvaToSection
+ImageRvaToVa=ntdll.RtlImageRvaToVa
+ImageDirectoryEntryToData
+ImageDirectoryEntryToDataEx
+SymGetOptions
+SymSetOptions
