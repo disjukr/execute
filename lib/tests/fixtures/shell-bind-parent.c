@@ -90,8 +90,10 @@ void start(void)
         ExitProcess(22);
     name(folder,(PCUITEMID_CHILD)grand_id,SHGDN_FORPARSING|SHGDN_INFOLDER,nested_name,23);
     ILFree(grand_id);
-    IEnumIDList *unsupported=(void *)1;
-    if (IShellFolder_EnumObjects(nested,NULL,SHCONTF_FOLDERS,&unsupported)!=E_NOTIMPL || unsupported ||
+    IEnumIDList *empty=NULL;
+    PITEMID_CHILD empty_child=(void *)1;
+    if (IShellFolder_EnumObjects(nested,NULL,0,&empty)!=S_OK || !empty ||
+        IEnumIDList_Next(empty,1,&empty_child,NULL)!=S_FALSE || empty_child || IEnumIDList_Release(empty) ||
         IShellFolder_Release(nested)!=0 || IShellFolder_Release(folder)!=0) ExitProcess(21);
     ExitProcess(42);
 }

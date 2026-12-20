@@ -181,6 +181,15 @@ static DWORD shell_folder_path(const struct shell_known_folder *folder, DWORD fl
     return 0;
 }
 
+static BOOL shell_valid_component(LPCWSTR component,LPCWSTR end)
+{
+    if (end==component || end[-1]==L'.' || end[-1]==L' ') return FALSE;
+    for (LPCWSTR p=component;p<end;++p)
+        if (*p<L' ' || *p==L'\\' || *p==L'/' || *p==L':' || *p==L'*' ||
+            *p==L'?' || *p==L'"' || *p==L'<' || *p==L'>' || *p==L'|') return FALSE;
+    return TRUE;
+}
+
 static BOOL shell_absolute_path(LPCWSTR path)
 {
     if (!((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) ||
@@ -188,12 +197,8 @@ static BOOL shell_absolute_path(LPCWSTR path)
     /* Return only drive paths the workspace can interpret. */
     for (LPCWSTR component = path + 3; *component;) {
         LPCWSTR end = component;
-        while (*end && *end != L'\\') {
-            if (*end < L' ' || *end == L'/' || *end == L':' || *end == L'*' ||
-                *end == L'?' || *end == L'"' || *end == L'<' || *end == L'>' || *end == L'|') return FALSE;
-            ++end;
-        }
-        if (end == component || end[-1] == L'.' || end[-1] == L' ') return FALSE;
+        while (*end && *end != L'\\') ++end;
+        if (!shell_valid_component(component,end)) return FALSE;
         component = *end ? end + 1 : end;
     }
     return TRUE;

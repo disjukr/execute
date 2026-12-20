@@ -9,7 +9,8 @@ const extensionSettings = mode === "extension-settings" || mode === "extension-s
 const folderItem = mode === "known-folder-item" || mode === "known-folder-item-unavailable";
 const folderPidl = mode === "known-folder-pidl" || mode === "known-folder-pidl-unavailable";
 const cloneSpecial = mode === "clone-special" || mode === "clone-special-unavailable";
-const desktopFolder = mode === "desktop-folder" || mode === "desktop-folder-unavailable";
+const browse = mode === "desktop-browse";
+const desktopFolder = browse || mode === "desktop-folder" || mode === "desktop-folder-unavailable";
 const filename = zones ? "urlmon-security.exe" : desktopFolder ? "shell-desktop-folder.exe" : cloneSpecial ? "shell-clone-special.exe" : drive ? "shell-drive-type.exe" : extensionSettings ? "shell-settings.exe" :
   folderItem ? "shell-known-folder-item.exe" : folderPidl ? "shell-known-folder-pidl.exe" : "shell-known-folders.exe";
 const path = "C:\\" + filename;
@@ -19,7 +20,10 @@ const files: ExecuteFileSystem = memoryFileSystem({
   [path]: await fetch("./" + filename).then(response => response.blob()),
 });
 const userFolders = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
-delete files.stat; // Each mode supplies only the provider capabilities under test.
+if (browse) {
+  files.writeFile!("D:\\資料\\메모.txt",new Uint8Array([42]));
+  files.createDirectory!("D:\\資料\\Subfolder");
+} else delete files.stat; // Each mode supplies only the provider capabilities under test.
 const profile = "D:\\Profiles\\测试";
 const cloneRoot="E:\\Workspaces\\共有\\";
 const cloneRegistry: ExecuteRegistry = {
@@ -201,7 +205,7 @@ const packageData = packageMode ? {
   roamingFolder: "D:\\PackageData\\测试\\RoamingState",
 } : undefined;
 try {
-  const args = desktopFolder ? [mode === "desktop-folder" ? "1" : "0"] :
+  const args = desktopFolder ? [browse ? "2" : mode === "desktop-folder" ? "1" : "0"] :
     cloneSpecial ? [mode === "clone-special" ? "2" : "0"] :
     extensionSettings ? [mode === "extension-settings" ? "1" : "0"] :
     folderItem ? [mode === "known-folder-item" ? "1" : "0"] :

@@ -1,6 +1,4 @@
-/* Filesystem IShellFolder subset for SHBindToParent. Wine pidl.c delegates
- * to the desktop namespace, which Execute does not have. Bind a real
- * filesystem parent without pretending to author a desktop/shell view. */
+/* IShellFolder and IPersistFolder2 for This PC and its filesystem descendants. */
 static const IID shell_ishellfolder={0x000214e6,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const IID shell_ipersistfolder={0x000214ea,0,0,{0xc0,0,0,0,0,0,0,0x46}};
 static const IID shell_ipersistfolder2={0x1ac3d9f0,0x175c,0x11d1,{0x95,0xbe,0x00,0x60,0x97,0x97,0xea,0x4f}};
@@ -10,6 +8,7 @@ struct shell_fs_folder {
     IShellFolder iface;
     IPersistFolder2 persist;
     LONG refs;
+    BOOL computer;
     WCHAR path[MAX_PATH];
 #ifdef EXECUTE_SHELL_RECENT_STATES
     IUnknown *volatile recent_visual;
@@ -70,7 +69,8 @@ static ULONG WINAPI shell_folder_persist_drop(IPersistFolder2 *iface)
 static HRESULT WINAPI shell_folder_persist_class(IPersistFolder2 *iface,CLSID *out)
 {
     if (!out) return E_POINTER;
-    *out=shell_fs_folder_class;
+    *out=shell_folder_object(shell_folder_from_persist(iface))->computer ?
+        shell_computer_class : shell_fs_folder_class;
     return S_OK;
 }
 static HRESULT WINAPI shell_folder_persist_init(IPersistFolder2 *iface,PCIDLIST_ABSOLUTE pidl)
@@ -78,7 +78,8 @@ static HRESULT WINAPI shell_folder_persist_init(IPersistFolder2 *iface,PCIDLIST_
 static HRESULT WINAPI shell_folder_persist_current(IPersistFolder2 *iface,PIDLIST_ABSOLUTE *out)
 {
     if (!out) return E_POINTER;
-    *out=shell_item_path_pidl(shell_folder_object(shell_folder_from_persist(iface))->path,TRUE);
+    struct shell_fs_folder *folder=shell_folder_object(shell_folder_from_persist(iface));
+    *out=folder->computer ? shell_computer_pidl() : shell_item_path_pidl(folder->path,TRUE);
     return *out ? S_OK : E_OUTOFMEMORY;
 }
 static IPersistFolder2Vtbl shell_folder_persist_vtbl={
@@ -92,6 +93,9 @@ static BOOL shell_folder_join(IShellFolder *iface,LPCWSTR suffix,WCHAR path[MAX_
 }
 static HRESULT shell_folder_child_path(IShellFolder *iface,PCUIDLIST_RELATIVE child,WCHAR path[MAX_PATH])
 {
+    if (shell_folder_object(iface)->computer)
+        return shell_pidl_identity((const BYTE *)child,path)==PIDL_DRIVE_PATH ?
+            S_OK : HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     WCHAR relative[MAX_PATH];
     if (shell_pidl_identity((const BYTE *)child,relative)!=PIDL_RELATIVE_PATH ||
         !shell_folder_join(iface,relative+3,path)) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
@@ -130,6 +134,12 @@ static HRESULT shell_folder_parse_at(LPCWSTR root,IBindCtx *ctx,LPWSTR name,
 static HRESULT WINAPI shell_folder_parse(IShellFolder *iface,HWND owner,IBindCtx *ctx,LPWSTR name,
                                          ULONG *eaten,PIDLIST_RELATIVE *out,ULONG *attributes)
 {
+    if (shell_folder_object(iface)->computer) {
+        if (eaten) *eaten=0;
+        HRESULT status=SHParseDisplayName(name,ctx,(PIDLIST_ABSOLUTE *)out,attributes ? *attributes : 0,attributes);
+        if (eaten && SUCCEEDED(status)) *eaten=shell_path_length(name);
+        return status;
+    }
     return shell_folder_parse_at(shell_folder_object(iface)->path,ctx,name,eaten,out,attributes);
 }
 
@@ -159,10 +169,11 @@ static HRESULT WINAPI shell_folder_attributes(IShellFolder *iface,UINT count,PCU
                                                SFGAOF *attributes)
 {
     if (!attributes) return E_POINTER;
-    SFGAOF common=*attributes & ~SFGAO_VALIDATE;
+    SFGAOF common=(*attributes ? *attributes : ~(SFGAOF)0) & ~SFGAO_VALIDATE;
     *attributes=0;
     if (count && !ids) return E_INVALIDARG;
-    if (!count) common&=shell_item_attributes(TRUE);
+    if (!count) common&=shell_folder_object(iface)->computer ?
+        SFGAO_FOLDER|SFGAO_FILESYSANCESTOR|SFGAO_HASSUBFOLDER : shell_item_attributes(TRUE);
     for (UINT i=0;i<count;++i) {
         WCHAR path[MAX_PATH];
         HRESULT status=shell_folder_child_path(iface,(PCUIDLIST_RELATIVE)ids[i],path);
@@ -191,7 +202,7 @@ static HRESULT WINAPI shell_folder_name(IShellFolder *iface,PCUITEMID_CHILD chil
             name=path+shell_path_length(shell_folder_object(iface)->path);
             if (*name==L'\\') ++name;
         }
-    } else {
+    } else if (path[3]) {
         for (LPCWSTR p=path;*p;++p) if (*p==L'\\') name=p+1;
     }
     UINT length=shell_path_length(name);
@@ -203,7 +214,11 @@ static HRESULT WINAPI shell_folder_name(IShellFolder *iface,PCUITEMID_CHILD chil
 }
 
 static HRESULT WINAPI shell_folder_enum(IShellFolder *i,HWND w,SHCONTF f,IEnumIDList **out)
-{ if (out) *out=NULL; return out ? E_NOTIMPL : E_POINTER; }
+{
+    struct shell_fs_folder *folder=shell_folder_object(i);
+    return folder->computer ? shell_enumerate(SHELL_COMPUTER,NULL,f,out) :
+                              shell_enumerate(SHELL_DIRECTORY,folder->path,f,out);
+}
 static HRESULT WINAPI shell_folder_storage(IShellFolder *i,PCUIDLIST_RELATIVE p,IBindCtx *b,REFIID r,void **out)
 { if (out) *out=NULL; return out ? E_NOTIMPL : E_POINTER; }
 static HRESULT WINAPI shell_folder_view(IShellFolder *i,HWND w,REFIID r,void **out)
@@ -310,10 +325,13 @@ static HRESULT shell_folder_make(LPCWSTR path,REFIID id,void **out)
 {
     if (!id) return E_INVALIDARG;
     if (!shell_folder_iid(id)) return E_NOINTERFACE;
-    BOOL dir;
-    HRESULT status=shell_item_stat(path,&dir);
-    if (FAILED(status)) return status;
-    if (!dir) return HRESULT_FROM_WIN32(ERROR_DIRECTORY);
+    HRESULT status;
+    if (path) {
+        BOOL dir;
+        status=shell_item_stat(path,&dir);
+        if (FAILED(status)) return status;
+        if (!dir) return HRESULT_FROM_WIN32(ERROR_DIRECTORY);
+    }
     struct shell_fs_folder *obj=HeapAlloc(GetProcessHeap(),0,sizeof(*obj));
     if (!obj) return E_OUTOFMEMORY;
     obj->iface.lpVtbl=&shell_fs_folder_vtbl;
@@ -322,6 +340,8 @@ static HRESULT shell_folder_make(LPCWSTR path,REFIID id,void **out)
 #ifdef EXECUTE_SHELL_RECENT_STATES
     obj->recent_visual=NULL;
 #endif
+    obj->computer=!path;
+    if (!path) path=L"";
     UINT len=shell_path_length(path);
     for (UINT i=0;i<=len;++i) obj->path[i]=path[i];
     status=shell_folder_query(&obj->iface,id,out);

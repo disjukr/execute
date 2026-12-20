@@ -53,6 +53,43 @@ static PIDLIST_RELATIVE parse(IShellFolder *folder,LPWSTR name,ULONG want,ULONG 
     return pidl;
 }
 
+/* Traverse the same relative PIDLs used by a shell tree. The browser
+ * fixture provides two RAM drives with a single child on D:. */
+static void browse_drives(IShellFolder *pc)
+{
+    IEnumIDList *drives=NULL,*other=NULL;
+    PITEMID_CHILD ids[3]={NULL,NULL,NULL},copy=NULL;
+    ULONG count=77;
+    if (IShellFolder_EnumObjects(pc,NULL,SHCONTF_FOLDERS,&drives)!=S_OK ||
+        IEnumIDList_Next(drives,2,ids,NULL)!=E_INVALIDARG ||
+        IEnumIDList_Skip(drives,1)!=S_OK || IEnumIDList_Clone(drives,&other)!=S_OK ||
+        IEnumIDList_Reset(drives)!=S_OK || IEnumIDList_Next(drives,3,ids,&count)!=S_FALSE ||
+        count!=2 || !ids[0] || !ids[1] || ids[2] || IEnumIDList_Release(drives)) ExitProcess(30);
+    if (IEnumIDList_Next(other,1,&copy,NULL)!=S_OK || !copy || copy==ids[1] ||
+        !ILIsEqual(copy,ids[1]) || IEnumIDList_Skip(other,1)!=S_FALSE || IEnumIDList_Release(other))
+        ExitProcess(31);
+    expect_name(pc,ids[0],SHGDN_FORPARSING,L"C:\\",32);
+    expect_name(pc,ids[1],SHGDN_FORPARSING,L"D:\\",33);
+    IShellFolder *drive=NULL,*folder=NULL;
+    if (IShellFolder_BindToObject(pc,copy,NULL,&folder_id,(void **)&drive)!=S_OK || !drive)
+        ExitProcess(34);
+    ILFree(ids[0]); ILFree(ids[1]); ILFree(copy);
+    IEnumIDList *list=NULL;
+    if (IShellFolder_EnumObjects(drive,NULL,SHCONTF_FOLDERS|SHCONTF_ENABLE_ASYNC,&list)!=S_OK ||
+        IEnumIDList_Next(list,2,ids,&count)!=S_FALSE || count!=1 || IEnumIDList_Release(list))
+        ExitProcess(35);
+    expect_name(drive,ids[0],SHGDN_NORMAL,L"資料",36);
+    if (IShellFolder_BindToObject(drive,ids[0],NULL,&folder_id,(void **)&folder)!=S_OK ||
+        IShellFolder_Release(drive)) ExitProcess(37);
+    ILFree(ids[0]);
+    if (IShellFolder_EnumObjects(folder,NULL,SHCONTF_NONFOLDERS,&list)!=S_OK ||
+        IEnumIDList_Next(list,2,ids,&count)!=S_FALSE || count!=1 || IEnumIDList_Release(list))
+        ExitProcess(38);
+    expect_name(folder,ids[0],SHGDN_FORPARSING,L"D:\\資料\\메모.txt",39);
+    ILFree(ids[0]);
+    if (IShellFolder_Release(folder)) ExitProcess(40);
+}
+
 void start(void)
 {
     const WCHAR *mode=GetCommandLineW();
@@ -105,24 +142,34 @@ void start(void)
         IShellFolder2_GetDetailsOf(details,NULL,0,&cell)!=E_NOTIMPL || cell.str.pOleStr)
         ExitProcess(6);
 
-    IEnumIDList *list=(void *)1;
-    if (IShellFolder_EnumObjects(root,NULL,SHCONTF_FOLDERS,&list)!=E_NOTIMPL || list ||
-        IShellFolder_BindToObject(root,(PCUIDLIST_RELATIVE)computer,NULL,&folder_id,&none)!=E_NOTIMPL || none ||
+    IShellFolder *pc=NULL;
+    if (IShellFolder_EnumObjects(root,NULL,SHCONTF_FOLDERS,NULL)!=E_POINTER ||
+        IShellFolder_BindToObject(root,(PCUIDLIST_RELATIVE)computer,NULL,&folder_id,(void **)&pc)!=S_OK || !pc ||
         IShellFolder_CreateViewObject(root,NULL,&arbitrary,&none)!=E_NOTIMPL || none)
         ExitProcess(7);
+    if (!scoped) {
+        IEnumIDList *list=NULL;
+        PITEMID_CHILD child=NULL;
+        if (IShellFolder_EnumObjects(root,NULL,SHCONTF_FOLDERS,&list)!=S_OK ||
+            IEnumIDList_Next(list,1,&child,NULL)!=S_OK || !child ||
+            !equal(child,computer,sizeof(computer)) || IEnumIDList_Release(list)) ExitProcess(23);
+        ILFree(child);
+    }
+    if (mode[-1]==L'2') browse_drives(pc);
+    if (IShellFolder_Release(pc)) ExitProcess(24);
     WCHAR escape[]=L"..\\Outside";
     PIDLIST_RELATIVE rejected=(void *)1;
     ULONG seen=99; attrs=SFGAO_FOLDER;
     if (IShellFolder_ParseDisplayName(root,NULL,NULL,escape,&seen,&rejected,&attrs)!=E_INVALIDARG ||
         rejected || seen || attrs) ExitProcess(8);
-    if (!scoped) {
+    if (!scoped && mode[-1]!=L'2') {
         STRRET result;
         attrs=SFGAO_FOLDER;
         if (IShellFolder_ParseDisplayName(root,NULL,NULL,(LPWSTR)directory,&seen,&rejected,&attrs)!=E_NOTIMPL ||
             rejected || seen || attrs ||
             SUCCEEDED(IShellFolder_GetDisplayNameOf(root,(PCUITEMID_CHILD)a,SHGDN_FORPARSING,&result)) ||
             result.pOleStr) ExitProcess(9);
-    } else {
+    } else if (scoped) {
         PIDLIST_RELATIVE dir=parse(root,(LPWSTR)directory,SFGAO_FOLDER|SFGAO_FILESYSTEM,
                                   SFGAO_FOLDER|SFGAO_FILESYSTEM,10);
         IShellFolder *child=NULL;

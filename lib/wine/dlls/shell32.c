@@ -673,8 +673,9 @@ HRESULT WINAPI SHCoCreateInstance(LPCWSTR text,const CLSID *clsid,IUnknown *oute
 #include "shell-move.h"
 #include "shell-storage-folder.h"
 #endif
-#include "shell-fileinfo-metadata.h"
 #include "shell-pidl-equal.h"
+#include "shell-enumeration.h"
+#include "shell-fileinfo-metadata.h"
 #include "shell-fs-folder.h"
 #include "shell-desktop-folder.h"
 #include "shell-item-with-parent.h"

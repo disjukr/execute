@@ -101,13 +101,15 @@ static int display_checks(void)
                               sentinel_attributes,sentinel_attributes,L"문서.v2");
     ILFree(pidl);
     if (!physical) return 35;
-    if (!failure(file,combined,ERROR_NOT_SUPPORTED,TRUE) ||
-        !failure(L"C:\\Attrs\\.hidden",display,ERROR_NOT_SUPPORTED,TRUE) ||
-        !failure(L"C:\\",display,ERROR_NOT_SUPPORTED,TRUE)) return 36;
+    if (!shown(file,combined,SFGAO_FILESYSTEM,SFGAO_FILESYSTEM,L"테스트.ExE") ||
+        !shown(L"C:\\Attrs\\.hidden",display,sentinel_attributes,sentinel_attributes,L".hidden") ||
+        !shown(L"C:\\",display,sentinel_attributes,sentinel_attributes,L"C:\\")) return 36;
     if (!failure(L"C:\\Attrs\\Missing",combined,ERROR_FILE_NOT_FOUND,TRUE) ||
         !failure(L"C:\\Attrs\\Denied",display,ERROR_ACCESS_DENIED,TRUE)) return 37;
     WORD desktop=0;
-    if (!failure((LPCWSTR)&desktop,display|SHGFI_PIDL,ERROR_NOT_SUPPORTED,TRUE) ||
+    SHFILEINFOW virtual_info;
+    if (!SHGetFileInfoW((LPCWSTR)&desktop,0,&virtual_info,sizeof(virtual_info),display|SHGFI_PIDL) ||
+        !virtual_info.szDisplayName[0] ||
         !failure(L"C:\\Attrs\\NUL",display,ERROR_INVALID_NAME,TRUE) ||
         !failure(extensionless,display|SHGFI_ATTR_SPECIFIED,ERROR_NOT_SUPPORTED,FALSE) ||
         !failure(extensionless,display|SHGFI_USEFILEATTRIBUTES,ERROR_NOT_SUPPORTED,FALSE)) return 38;
@@ -122,8 +124,7 @@ int start(void)
 {
     const UINT attrs=SHGFI_ATTRIBUTES, mask=attrs|SHGFI_ATTR_SPECIFIED;
     const WCHAR mode=*GetCommandLineW();
-    if (mode==L'O') return failure(file,attrs,ERROR_NOT_SUPPORTED,FALSE) ? 42 : 1;
-    if (mode==L'M') return failure(file,SHGFI_DISPLAYNAME,ERROR_NOT_SUPPORTED,FALSE) ? 42 : 3;
+    if (mode==L'H') return shown(file,SHGFI_DISPLAYNAME,sentinel_attributes,sentinel_attributes,L"테스트") ? 42 : 1;
     if (mode==L'Q') return failure(file,SHGFI_DISPLAYNAME,ERROR_NOT_SUPPORTED,TRUE) ? 42 : 4;
     if (mode==L'D') return display_checks();
     if (mode==L'A') return failure(file,attrs,ERROR_NOT_SUPPORTED,TRUE) ? 42 : 2;
@@ -146,7 +147,7 @@ int start(void)
     if (SHGetFileInfoW(file,0,&b.info,sizeof(b.info)-1,attrs) ||
         GetLastError()!=ERROR_INVALID_PARAMETER || !outputs(&b,sentinel_attributes,FALSE)) return 18;
     WORD desktop=0;
-    if (!failure((LPCWSTR)&desktop,attrs|SHGFI_PIDL,ERROR_NOT_SUPPORTED,TRUE)) return 19;
+    if (!success((LPCWSTR)&desktop,mask|SHGFI_PIDL,SFGAO_FOLDER|SFGAO_FILESYSTEM,SFGAO_FOLDER)) return 19;
 
     PIDLIST_ABSOLUTE pidl=NULL;
     if (SHParseDisplayName(folder,NULL,&pidl,0,NULL)!=S_OK || !pidl) return 20;

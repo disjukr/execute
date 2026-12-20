@@ -111,6 +111,8 @@ static HRESULT WINAPI shell_desktop_bind(IShellFolder2 *iface,PCUIDLIST_RELATIVE
     if (!child || !id) return E_INVALIDARG;
     if (bind) return E_NOTIMPL;
     WCHAR path[MAX_PATH];
+    if (shell_pidl_identity((const BYTE *)child,path)==PIDL_COMPUTER)
+        return shell_folder_make(NULL,id,out);
     HRESULT status=shell_desktop_child_path(child,path);
     return FAILED(status) ? status : shell_folder_make(path,id,out);
 }
@@ -122,11 +124,14 @@ static HRESULT WINAPI shell_desktop_compare(IShellFolder2 *iface,LPARAM flags,PC
     if (!a || !b) return E_INVALIDARG;
     BOOL root_a=!pidl_word((const BYTE *)a),root_b=!pidl_word((const BYTE *)b);
     WCHAR first[MAX_PATH], second[MAX_PATH];
-    HRESULT status=root_a ? S_OK : shell_desktop_child_path(a,first);
-    if (FAILED(status)) return status;
-    status=root_b ? S_OK : shell_desktop_child_path(b,second);
-    if (FAILED(status)) return status;
     if (root_a || root_b) return (USHORT)(root_a==root_b ? 0 : root_a ? -1 : 1);
+    BOOL computer_a=shell_pidl_identity((const BYTE *)a,first)==PIDL_COMPUTER;
+    BOOL computer_b=shell_pidl_identity((const BYTE *)b,second)==PIDL_COMPUTER;
+    if (computer_a || computer_b) return (USHORT)(computer_a==computer_b ? 0 : computer_a ? -1 : 1);
+    HRESULT status=shell_desktop_child_path(a,first);
+    if (FAILED(status)) return status;
+    status=shell_desktop_child_path(b,second);
+    if (FAILED(status)) return status;
     LONG order=RtlCompareUnicodeStrings(first,shell_path_length(first),second,shell_path_length(second),TRUE);
     return (USHORT)(order<0 ? -1 : order>0);
 }
@@ -145,6 +150,10 @@ static HRESULT WINAPI shell_desktop_attributes(IShellFolder2 *iface,UINT count,P
             continue;
         }
         WCHAR path[MAX_PATH];
+        if (shell_pidl_identity((const BYTE *)children[i],path)==PIDL_COMPUTER) {
+            common&=SFGAO_FOLDER|SFGAO_FILESYSANCESTOR|SFGAO_HASSUBFOLDER;
+            continue;
+        }
         HRESULT status=shell_desktop_child_path((PCUIDLIST_RELATIVE)children[i],path);
         BOOL folder;
         if (SUCCEEDED(status)) status=shell_item_stat(path,&folder);
@@ -165,10 +174,13 @@ static HRESULT WINAPI shell_desktop_name(IShellFolder2 *iface,PCUITEMID_CHILD ch
         return E_NOTIMPL;
     WCHAR path[MAX_PATH];
     const WCHAR *name=path;
-    if (!pidl_word((const BYTE *)child)) {
-        if (flags!=SHGDN_FORPARSING) return E_NOTIMPL; /* Localized label isn't available. */
+    LPCWSTR label=shell_virtual_label((const BYTE *)child);
+    if (label && !(flags&SHGDN_FORPARSING)) name=label;
+    else if (!pidl_word((const BYTE *)child)) {
         HRESULT status=shell_desktop_directory(path);
         if (FAILED(status)) return status;
+    } else if (label) {
+        name=L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
     } else {
         WCHAR identity[MAX_PATH];
         enum pidl_identity kind=shell_pidl_identity((const BYTE *)child,identity);
@@ -190,7 +202,12 @@ static HRESULT WINAPI shell_desktop_name(IShellFolder2 *iface,PCUITEMID_CHILD ch
 }
 
 static HRESULT WINAPI shell_desktop_enum(IShellFolder2 *i,HWND w,SHCONTF f,IEnumIDList **out)
-{ if (out) *out=NULL; return out ? E_NOTIMPL : E_POINTER; }
+{
+    if (!out) return E_POINTER;
+    WCHAR path[MAX_PATH];
+    BOOL physical=(f&(SHCONTF_FOLDERS|SHCONTF_NONFOLDERS)) && SUCCEEDED(shell_desktop_directory(path));
+    return shell_enumerate(SHELL_DESKTOP,physical ? path : NULL,f,out);
+}
 static HRESULT WINAPI shell_desktop_storage(IShellFolder2 *i,PCUIDLIST_RELATIVE p,IBindCtx *b,REFIID r,void **out)
 { if (out) *out=NULL; return out ? E_NOTIMPL : E_POINTER; }
 static HRESULT WINAPI shell_desktop_view(IShellFolder2 *i,HWND w,REFIID r,void **out)

@@ -147,11 +147,11 @@ static void shell_item_write_word(BYTE *data, WORD value)
 
 /* Wine's FileStruct/Unicode extension layout. Leave unknown timestamps and
  * sizes unset rather than make up metadata; attributes record only type. */
-static PIDLIST_ABSOLUTE shell_item_path_pidl_ex(LPCWSTR path, BOOL folder, BOOL from_desktop)
+static PIDLIST_RELATIVE shell_item_encode(LPCWSTR components, WCHAR letter, BOOL folder, BOOL from_desktop)
 {
     const SIZE_T prefix=from_desktop ? sizeof(shell_computer_item) : 0;
-    SIZE_T total = prefix + 25 + sizeof(WORD);
-    for (LPCWSTR start=path+3, end; *start; start=*end ? end+1 : end) {
+    SIZE_T total = prefix + (letter ? 25 : 0) + sizeof(WORD);
+    for (LPCWSTR start=components, end; *start; start=*end ? end+1 : end) {
         end=start;
         while (*end && *end!=L'\\') ++end;
         int chars=end-start;
@@ -164,15 +164,16 @@ static PIDLIST_ABSOLUTE shell_item_path_pidl_ex(LPCWSTR path, BOOL folder, BOOL 
     if (!result) return NULL;
     for (SIZE_T i=0;i<total;++i) result[i]=0;
     for (SIZE_T i=0;i<prefix;++i) result[i]=shell_computer_item[i];
-    BYTE *drive=result+prefix;
-    drive[0]=25;
-    drive[2]=0x23; /* PT_DRIVE */
-    drive[3]=(BYTE)path[0];
-    drive[4]=':';
-    drive[5]='\\';
-
-    BYTE *item=drive+25;
-    for (LPCWSTR start=path+3, end; *start; start=*end ? end+1 : end) {
+    BYTE *item=result+prefix;
+    if (letter) {
+        item[0]=25;
+        item[2]=0x23; /* PT_DRIVE */
+        item[3]=(BYTE)letter;
+        item[4]=':';
+        item[5]='\\';
+        item+=25;
+    }
+    for (LPCWSTR start=components, end; *start; start=*end ? end+1 : end) {
         end=start;
         while (*end && *end!=L'\\') ++end;
         int chars=end-start;
@@ -192,7 +193,12 @@ static PIDLIST_ABSOLUTE shell_item_path_pidl_ex(LPCWSTR path, BOOL folder, BOOL 
         shell_item_write_word(item+size-sizeof(WORD),ext);
         item+=size;
     }
-    return (PIDLIST_ABSOLUTE)result;
+    return (PIDLIST_RELATIVE)result;
+}
+
+static PIDLIST_ABSOLUTE shell_item_path_pidl_ex(LPCWSTR path, BOOL folder, BOOL from_desktop)
+{
+    return (PIDLIST_ABSOLUTE)shell_item_encode(path+3,path[0],folder,from_desktop);
 }
 
 static PIDLIST_ABSOLUTE shell_item_path_pidl(LPCWSTR path,BOOL folder)
