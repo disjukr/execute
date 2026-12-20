@@ -302,6 +302,43 @@ LONGLONG CDECL _lseeki64(int fd,LONGLONG offset,int origin)
     return position;
 }
 
+/* _lseek has a signed 32-bit offset even on Win64. As in Wine, use
+ * the same kernel position and text lookahead as its 64-bit counterpart. */
+LONG CDECL _lseek(int fd,LONG offset,int origin)
+{
+    return (LONG)_lseeki64(fd,offset,origin);
+}
+
+int CDECL _isatty(int fd)
+{
+    compact_file *file=crt_lock_descriptor(fd);
+    if (!file) return 0;
+    HANDLE handle=crt_file_handle(file);
+    int tty=handle && handle!=INVALID_HANDLE_VALUE && GetFileType(handle)==FILE_TYPE_CHAR;
+    crt_unlock_descriptor(file);
+    return tty;
+}
+
+int CDECL _commit(int fd)
+{
+    compact_file *file=crt_lock_descriptor(fd);
+    if (!file) return -1;
+    int status=0;
+    HANDLE handle=crt_file_handle(file);
+    if (!handle || handle==INVALID_HANDLE_VALUE) {
+        *_errno()=EBADF;
+        status=-1;
+    } else if (!FlushFileBuffers(handle)) {
+        DWORD error=GetLastError();
+        if (error!=ERROR_INVALID_HANDLE) {
+            msvcrt_set_errno(error);
+            status=-1;
+        }
+    }
+    crt_unlock_descriptor(file);
+    return status;
+}
+
 LONGLONG CDECL _filelengthi64(int fd)
 {
     compact_file *file=crt_lock_descriptor(fd);
@@ -564,6 +601,11 @@ int CDECL fputc(int ch,compact_file *file)
     return fwrite(&byte,1,1,file)==1 ? byte : CRT_EOF;
 }
 
+int CDECL putchar(int c)
+{
+    return fputc(c,__acrt_iob_func(1));
+}
+
 int CDECL fputs(const char *str,compact_file *file)
 {
     if (!MSVCRT_CHECK_PMT(file && str)) return CRT_EOF;
@@ -710,14 +752,19 @@ static LONGLONG crt_file_tell(compact_file *file)
     return position;
 }
 
-LONG CDECL ftell(compact_file *file)
+LONGLONG CDECL _ftelli64(compact_file *file)
 {
     file=crt_stream(file);
     if (!MSVCRT_CHECK_PMT(file)) return -1;
     _lock_file(file);
     LONGLONG position=crt_file_tell(file);
     _unlock_file(file);
-    return (LONG)position;
+    return position;
+}
+
+LONG CDECL ftell(compact_file *file)
+{
+    return (LONG)_ftelli64(file);
 }
 
 int CDECL _fseeki64(compact_file *file,LONGLONG offset,int whence)
@@ -747,6 +794,26 @@ int CDECL _fseeki64(compact_file *file,LONGLONG offset,int whence)
 int CDECL fseek(compact_file *file,LONG offset,int whence)
 {
     return _fseeki64(file,offset,whence);
+}
+
+void CDECL clearerr(compact_file *file)
+{
+    file=crt_stream(file);
+    if (!MSVCRT_CHECK_PMT(file)) return;
+    _lock_file(file);
+    file->_flag&=~(crt_file_error|crt_file_eof);
+    file->text_eof=FALSE;
+    _unlock_file(file);
+}
+
+void CDECL rewind(compact_file *file)
+{
+    file=crt_stream(file);
+    if (!MSVCRT_CHECK_PMT(file)) return;
+    _lock_file(file);
+    _fseeki64(file,0,FILE_BEGIN);
+    clearerr(file);
+    _unlock_file(file);
 }
 
 int CDECL fgetpos(compact_file *file,LONGLONG *position)
@@ -841,13 +908,29 @@ compact_file *CDECL _wfsopen(const WCHAR *filename,const WCHAR *mode,int share)
 compact_file *CDECL _fsopen(const char *filename,const char *mode,int share)
 {
     if (!MSVCRT_CHECK_PMT(filename && mode)) return NULL;
-    WCHAR path[MAX_PATH],wide_mode[32];
-    if (!MultiByteToWideChar(CP_ACP,0,filename,-1,path,ARRAY_SIZE(path)) ||
-        !MultiByteToWideChar(CP_ACP,0,mode,-1,wide_mode,ARRAY_SIZE(wide_mode))) {
+    int np=MultiByteToWideChar(CP_ACP,0,filename,-1,NULL,0);
+    int nm=MultiByteToWideChar(CP_ACP,0,mode,-1,NULL,0);
+    if (!np || !nm) {
         msvcrt_set_errno(GetLastError());
         return NULL;
     }
-    return _wfsopen(path,wide_mode,share);
+    WCHAR *path=malloc(((SIZE_T)np+nm)*sizeof(*path));
+    if (!path) return NULL;
+    WCHAR *wide_mode=path+np;
+    compact_file *result=NULL;
+    if (MultiByteToWideChar(CP_ACP,0,filename,-1,path,np) &&
+        MultiByteToWideChar(CP_ACP,0,mode,-1,wide_mode,nm))
+        result=_wfsopen(path,wide_mode,share);
+    else msvcrt_set_errno(GetLastError());
+    free(path);
+    return result;
+}
+
+int CDECL fopen_s(compact_file **out,const char *filename,const char *mode)
+{
+    if (!MSVCRT_CHECK_PMT(out && filename && mode)) return EINVAL;
+    *out=_fsopen(filename,mode,_SH_DENYNO);
+    return *out ? 0 : *_errno();
 }
 
 /* Wine msvcrt/file.c uses the non-denying sharing mode for _wfopen. */

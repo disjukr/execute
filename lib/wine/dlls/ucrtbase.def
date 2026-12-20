@@ -704,3 +704,16 @@ fabs @1617
 rint @1618
 expm1 @1619
 expm1f @1620
+_lseek @1621
+_isatty @1622
+_commit @1623
+_ftelli64 @1624
+getc=fgetc @1625
+putc=fputc @1626
+putchar @1627
+clearerr @1628
+rewind @1629
+fopen_s @1630
+_getpid=kernel32.GetCurrentProcessId @1631
+strtoumax=_strtoui64 @1632
+atoll=_atoi64 @1633

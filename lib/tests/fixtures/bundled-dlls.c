@@ -340,6 +340,32 @@ static void check_legacy_runtime(void)
         ExitProcess(218);
 }
 
+static void check_crt_file_position(void)
+{
+    HMODULE crt=LoadLibraryW(L"ucrtbase.dll");
+    int (CDECL *open_file)(void **,const char *,const char *)=(void *)required(crt,"fopen_s");
+    int (CDECL *close_file)(void *)=(void *)required(crt,"fclose");
+    int (CDECL *descriptor)(void *)=(void *)required(crt,"_fileno");
+    int (CDECL *get)(void *)=(void *)required(crt,"getc");
+    int (CDECL *put)(int,void *)=(void *)required(crt,"putc");
+    int (CDECL *flush)(void *)=(void *)required(crt,"fflush");
+    long (CDECL *seek)(int,long,int)=(void *)required(crt,"_lseek");
+    LONGLONG (CDECL *position)(void *)=(void *)required(crt,"_ftelli64");
+    void (CDECL *rewind_stream)(void *)=(void *)required(crt,"rewind");
+    int (CDECL *tty)(int)=(void *)required(crt,"_isatty");
+    int (CDECL *pid)(void)=(void *)required(crt,"_getpid");
+    const WCHAR *path=L"C:\\fixture-stream-position.bin";
+    void *file=NULL;
+    if (pid()!=(int)GetCurrentProcessId() || open_file(&file,"C:\\fixture-stream-position.bin","w+b") ||
+        !file || put('a',file)!='a' || put('b',file)!='b' || position(file)!=2 || flush(file)) ExitProcess(1732);
+    int fd=descriptor(file);
+    if (fd<0 || tty(fd) || seek(fd,0,FILE_CURRENT)!=2 || seek(fd,1,FILE_BEGIN)!=1 ||
+        position(file)!=1) ExitProcess(1733);
+    rewind_stream(file);
+    if (get(file)!='a' || position(file)!=1 || get(file)!='b' || get(file)!=-1 || close_file(file) ||
+        seek(fd,0,FILE_CURRENT)!=-1 || !DeleteFileW(path)) ExitProcess(1734);
+}
+
 static void check_crt_locales(void)
 {
     HMODULE crt=LoadLibraryW(L"ucrtbase.dll");
@@ -2608,6 +2634,7 @@ void start(void)
     check_proc_thread_attributes();
     check_urlmon_mime();
     check_crt_locales();
+    check_crt_file_position();
     check_association();
     check_legacy_runtime();
     check_language_detection();
