@@ -8,6 +8,18 @@ static BOOL same(const WCHAR *lhs, const WCHAR *rhs)
     return *lhs == *rhs;
 }
 
+static BOOL default_environment(const WCHAR *env)
+{
+    static const WCHAR drive[] = L"SystemDrive=C:";
+    static const WCHAR root[] = L"SystemRoot=C:\\windows";
+    static const WCHAR windir[] = L"windir=C:\\windows";
+    if (!same(env, drive)) return FALSE;
+    env += ARRAYSIZE(drive);
+    if (!same(env, root)) return FALSE;
+    env += ARRAYSIZE(root);
+    return same(env, windir) && !env[ARRAYSIZE(windir)];
+}
+
 static void check_search_path(void)
 {
     static WCHAR path[4096];
@@ -58,14 +70,17 @@ void start(void)
     if (ExpandEnvironmentStringsW(pattern, buf, expanded_size) != expanded_size || !same(buf, expanded))
         ExitProcess(7);
 
+    if (GetEnvironmentVariableW(L"WINDIR", buf, ARRAYSIZE(buf)) != root_size - 1 || !same(buf, root))
+        ExitProcess(19);
+    if (GetEnvironmentVariableW(L"SystemDrive", buf, ARRAYSIZE(buf)) != 2 || !same(buf, L"C:"))
+        ExitProcess(20);
+
     WCHAR *snapshot = GetEnvironmentStringsW();
     WCHAR *other = GetEnvironmentStringsW();
-    static const WCHAR expected_env[] = L"SystemRoot=C:\\windows";
-    if (!snapshot || !other || other == snapshot || !same(snapshot, expected_env) ||
-        snapshot[sizeof(expected_env) / sizeof(expected_env[0])] != 0)
+    if (!snapshot || !other || other == snapshot || !default_environment(snapshot))
         ExitProcess(8);
     snapshot[0] = 'X';
-    if (!same(other, expected_env) || !FreeEnvironmentStringsW(snapshot) || !FreeEnvironmentStringsW(other))
+    if (!default_environment(other) || !FreeEnvironmentStringsW(snapshot) || !FreeEnvironmentStringsW(other))
         ExitProcess(9);
     if (GetEnvironmentVariableW(L"SystemRoot", buf, root_size) != root_size - 1 || !same(root, buf))
         ExitProcess(10);

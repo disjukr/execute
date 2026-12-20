@@ -200,7 +200,9 @@ void start(void)
         wcscmp(wcstok_s(copy,L",",&next),L"one") || wcscmp(wcstok_s(NULL,L",",&next),L"two"))
         ExitProcess(18);
     free(copy);
-    if (!getenv("SystemRoot") || !*getenv("SYSTEMROOT") || getenv("Missing_Env_0x42")) ExitProcess(19);
+    if (!getenv("SystemRoot") || !*getenv("SYSTEMROOT") || getenv("Missing_Env_0x42") ||
+        !getenv("windir") || strcmp(getenv("WINDIR"),getenv("SystemRoot")) ||
+        !getenv("SYSTEMDRIVE") || strcmp(getenv("SystemDrive"),"C:")) ExitProcess(19);
     if (floorf(-1.25f)!=-2 || powf(2,3)!=8) ExitProcess(20);
     check_jump(0);
     check_jump(42);

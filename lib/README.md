@@ -228,6 +228,12 @@ may be async; accesses receive an abort signal, a named hive, a relative key
 path, and the 32-bit or 64-bit view. Return raw Windows value bytes alongside
 the native `REG_*` type code. An empty value name selects a key's default value.
 
+The initial process has `SystemDrive=C:`, `SystemRoot=C:\windows` and
+`windir=C:\windows` even when the registry provider has no user profile.
+The shell resolves both `FOLDERID_Fonts` and `CSIDL_FONTS` to the guest's
+`C:\windows\Fonts` directory. Supply font files through the file system.
+An explicit child process environment is passed through unchanged.
+
 AMD64 guests can load Advapi32 and use its text detection independently of the
 registry provider. Registry operations need an explicitly supplied provider and
 are limited to its keys, allowed access, and supported operations. Value payloads

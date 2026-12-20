@@ -742,7 +742,9 @@ BOOL start_process(HMODULE image, void *stack_top, SIZE_T stack_size, WCHAR *pat
         cwd.MaximumLength = cwd.Length;
     }
     if (cwd.Length >= MAX_PATH * sizeof(WCHAR)) goto fail;
-    WCHAR env[] = L"SystemRoot=C:\\windows\0";
+    /* System paths are available even without a connected user profile.
+     * A child with an explicit environment keeps its caller's block. */
+    WCHAR env[] = L"SystemDrive=C:\0SystemRoot=C:\\windows\0windir=C:\\windows\0";
     if (RtlCreateProcessParametersEx(&params, &name, NULL, &cwd, &cmd, startup ? (WCHAR *)(startup+4) : env,
             NULL, NULL, NULL, NULL, PROCESS_PARAMS_FLAG_NORMALIZED)) goto fail;
 
