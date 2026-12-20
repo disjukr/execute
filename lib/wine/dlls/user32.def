@@ -72,6 +72,7 @@ GetClipboardSequenceNumber @405
 CreateIconFromResourceEx @429
 WaitMessage @430
 DrawFocusRect @147
+GetNextDlgGroupItem @443
 ; AMD64 only
 CharUpperW @8
 CharUpperBuffW @7

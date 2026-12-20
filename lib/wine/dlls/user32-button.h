@@ -7,8 +7,6 @@ static BOOL button_radio_type(UINT type)
     return type==BS_RADIOBUTTON || type==BS_AUTORADIOBUTTON;
 }
 
-static HWND dialog_next_group(HWND,HWND,BOOL);
-
 /* Wine's BUTTON_CheckAutoRadioButton limits automatic changes to this
  * dialog group. Manual BM_SETCHECK still affects only its own control. */
 static void button_select_radio(HWND hwnd)
@@ -18,7 +16,7 @@ static void button_select_radio(HWND hwnd)
         if (SendMessageW(sibling,WM_GETDLGCODE,0,0)==(DLGC_BUTTON|DLGC_RADIOBUTTON))
             SendMessageW(sibling,BM_SETCHECK,sibling==hwnd,0);
         if (!IsWindow(hwnd) || !IsWindow(sibling)) break;
-        sibling=dialog_next_group(parent,sibling,FALSE);
+        sibling=GetNextDlgGroupItem(parent,sibling,FALSE);
         /* BM_CLICK may also be sent to a hidden control, which the
          * dialog iterator will skip when wrapping around the group. */
         if (sibling==first) break;

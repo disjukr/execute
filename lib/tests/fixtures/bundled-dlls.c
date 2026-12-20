@@ -523,6 +523,8 @@ static void check_dialog_controls(void)
     if (!SendMessageW(buttons[1],BM_GETCHECK,0,0)) ExitProcess(1753);
     if (GetWindow(buttons[0],GW_HWNDNEXT)!=buttons[1]) ExitProcess(1757);
     if (GetWindow(buttons[1],GW_HWNDPREV)!=buttons[0]) ExitProcess(1758);
+    if (GetNextDlgGroupItem(root,buttons[1],FALSE)!=buttons[0] ||
+        GetNextDlgGroupItem(root,buttons[0],TRUE)!=buttons[1]) ExitProcess(1759);
     if (SendMessageW(buttons[0],BM_GETCHECK,0,0)) ExitProcess(1750);
     if (!SendMessageW(buttons[2],BM_GETCHECK,0,0)) ExitProcess(1754);
     if (!(GetWindowLongW(buttons[1],GWL_STYLE)&WS_TABSTOP)) ExitProcess(1755);

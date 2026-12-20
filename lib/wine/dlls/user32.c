@@ -744,12 +744,13 @@ BOOL WINAPI IsChild(HWND parent,HWND child)
     if ((UINT_PTR)parent>UINT32_MAX) return FALSE;
     return GuiRequest(parent,GUI_IS_CHILD_WINDOW,(unsigned)(UINT_PTR)child,NULL);
 }
-#ifdef _WIN64
 static HWND WIN_GetFullHandle(HWND hwnd)
 {
     if ((UINT_PTR)hwnd>>16) return hwnd;
     return (HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_FULL_HANDLE);
 }
+#include "wine-user32-dialog-group.inc"
+#ifdef _WIN64
 #include "wine-user32-amd64.inc"
 #include "user32-default-case.h"
 #endif
