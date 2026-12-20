@@ -32,3 +32,12 @@ GetBufferedPaintBits @33
 GetBufferedPaintDC @34
 GetBufferedPaintTargetDC @35
 GetBufferedPaintTargetRect @36
+BeginBufferedAnimation
+BufferedPaintRenderAnimation
+BufferedPaintStopAllAnimations
+EndBufferedAnimation
+DrawThemeParentBackground
+GetThemeBackgroundContentRect
+GetThemeFont
+GetThemePartSize
+GetThemeTransitionDuration

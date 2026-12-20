@@ -2,6 +2,16 @@
 
 static void check_buffered_paint(HMODULE theme,HWND window)
 {
+    HRESULT (WINAPI *transition)(HTHEME,int,int,int,int,DWORD *)=
+        (void *)GetProcAddress(theme,"GetThemeTransitionDuration");
+    HRESULT (WINAPI *content)(HTHEME,HDC,int,int,const RECT *,RECT *)=
+        (void *)GetProcAddress(theme,"GetThemeBackgroundContentRect");
+    DWORD duration=100;
+    RECT output={1,2,3,4};
+    if (!transition || !content || transition(NULL,0,0,1,0,&duration)!=E_INVALIDARG ||
+        transition(NULL,0,1,2,0,&duration)!=E_HANDLE || duration!=100 ||
+        content(NULL,NULL,0,0,&output,&output)!=E_HANDLE || output.left!=1 || output.bottom!=4)
+        ExitProcess(302);
     HPAINTBUFFER (WINAPI *begin)(HDC,const RECT *,BP_BUFFERFORMAT,BP_PAINTPARAMS *,HDC *) =
         (void *)GetProcAddress(theme,"BeginBufferedPaint");
     HRESULT (WINAPI *end)(HPAINTBUFFER,BOOL)=(void *)GetProcAddress(theme,"EndBufferedPaint");

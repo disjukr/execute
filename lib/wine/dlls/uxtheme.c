@@ -11,6 +11,41 @@
 
 #include "uxtheme-animation.h"
 
+/* Only AMAP handles can be opened on the classic desktop. They have no
+ * control properties. Preserve output buffers on a failed lookup. */
+static HRESULT control_property(HTHEME theme)
+{
+    if (!theme) return E_HANDLE;
+    UINT type=LOWORD((ULONG_PTR)theme);
+    HRESULT hr=check_animation(theme,type,NULL,0);
+    return FAILED(hr) ? hr : E_PROP_ID_UNSUPPORTED;
+}
+
+HRESULT WINAPI GetThemeBackgroundContentRect(HTHEME theme,HDC dc,int part,int state,
+                                             const RECT *bounds,RECT *content)
+{
+    return control_property(theme);
+}
+
+HRESULT WINAPI GetThemePartSize(HTHEME theme,HDC dc,int part,int state,RECT *bounds,
+                                enum THEMESIZE mode,SIZE *size)
+{
+    return control_property(theme);
+}
+
+HRESULT WINAPI GetThemeFont(HTHEME theme,HDC dc,int part,int state,int property,LOGFONTW *font)
+{
+    return control_property(theme);
+}
+
+HRESULT WINAPI GetThemeTransitionDuration(HTHEME theme,int part,int from,int to,int property,DWORD *duration)
+{
+    if (!duration || from<1 || to<1) return E_INVALIDARG;
+    HRESULT hr=control_property(theme);
+    if (hr==E_PROP_ID_UNSUPPORTED) *duration=0;
+    return hr;
+}
+
 HRESULT WINAPI DrawThemeTextEx(HTHEME theme,HDC dc,int part,int state,LPCWSTR text,int count,DWORD flags,
     RECT *bounds,const DTTOPTS *options)
 {
