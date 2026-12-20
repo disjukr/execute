@@ -11,10 +11,13 @@ static CRITICAL_SECTION startup_lock = {NULL, -1, 0, NULL, NULL, 0};
 WCHAR *MSVCRT__wcmdln;
 char *MSVCRT__acmdln;
 
+static ULONGLONG crt_load_time;
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 {
     if (reason == DLL_PROCESS_ATTACH)
     {
+        crt_load_time=GetTickCount64();
         MSVCRT__wcmdln = GetCommandLineW();
         char *command = GetCommandLineA();
         if (command) MSVCRT__acmdln = _strdup(command);

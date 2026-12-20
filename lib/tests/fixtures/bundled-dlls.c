@@ -340,6 +340,26 @@ static void check_legacy_runtime(void)
         ExitProcess(218);
 }
 
+static void check_crt_calendar(void)
+{
+    HMODULE crt=LoadLibraryW(L"ucrtbase.dll");
+    struct guest_tm { int sec,min,hour,day,month,year,weekday,yearday,dst; };
+    struct guest_tm *(CDECL *utc)(const LONGLONG *)=(void *)required(crt,"_gmtime64");
+    LONGLONG (CDECL *stamp)(struct guest_tm *)=(void *)required(crt,"_mkgmtime64");
+    int (CDECL *convert)(struct guest_tm *,const LONGLONG *)=(void *)required(crt,"_gmtime64_s");
+    size_t (CDECL *format)(char *,size_t,const char *,const struct guest_tm *)=(void *)required(crt,"strftime");
+    struct guest_tm copy;
+    const LONGLONG leap=951827696,negative=-43201;
+    struct guest_tm *value=utc(&leap);
+    char date[20];
+    if (!value || value->sec!=56 || value->min!=34 || value->hour!=12 || value->year!=100 ||
+        value->month!=1 || value->day!=29 || value->yearday!=59 || value->weekday!=2 || value->dst ||
+        format(date,sizeof(date),"%Y-%m-%d %H:%M:%S",value)!=19 ||
+        lstrcmpA(date,"2000-02-29 12:34:56")) ExitProcess(1735);
+    if (convert(&copy,&leap) || stamp(&copy)!=leap || !convert(&copy,&negative) ||
+        copy.year!=-1 || copy.sec!=-1 || utc(&negative)) ExitProcess(1736);
+}
+
 static void check_crt_file_position(void)
 {
     HMODULE crt=LoadLibraryW(L"ucrtbase.dll");
@@ -2635,6 +2655,7 @@ void start(void)
     check_urlmon_mime();
     check_crt_locales();
     check_crt_file_position();
+    check_crt_calendar();
     check_association();
     check_legacy_runtime();
     check_language_detection();

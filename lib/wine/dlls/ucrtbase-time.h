@@ -1,5 +1,9 @@
 /* Wine calendar formatting in the compact C locale. */
 #include <time.h>
+#include <sys/timeb.h>
+#ifndef TIME_UTC
+#define TIME_UTC 1
+#endif
 #include "wine-ucrt-epoch-time.inc"
 #define STRFTIME_CHAR WCHAR
 #define STRFTIME_TD(td,name) ((td)->wstr.names.name)
@@ -119,4 +123,15 @@ size_t CDECL _Strftime(char *buffer,size_t count,const char *format,
     free(wide_format);
     free(wide_result);
     return length;
+}
+
+size_t CDECL strftime(char *buffer,size_t count,const char *format,const struct tm *value)
+{
+    return _Strftime(buffer,count,format,value,NULL);
+}
+
+clock_t CDECL clock(void)
+{
+    ULONGLONG elapsed=GetTickCount64()-crt_load_time;
+    return elapsed>LONG_MAX ? (clock_t)-1 : (clock_t)elapsed;
 }
