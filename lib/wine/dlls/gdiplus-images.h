@@ -75,6 +75,61 @@ static BOOL gp_draw_opaque(HDC dc,INT x,INT y,INT w,INT h,const GpBitmap *bitmap
     return result!=0 && result!=GDI_ERROR;
 }
 
+/* Map the clipped device span back to source pixels. The source is packed
+ * ARGB, including any image attribute adjustments. Stage one scanline so
+ * offscreen or highly magnified destinations need no full-sized bitmap. */
+static GpStatus gp_draw_transformed(GpGraphics *g,HDC dc,GpMatrix device,
+        INT x,INT y,INT w,INT h,BYTE *src,INT sw,INT sh,const GpImageAttributes *attrs)
+{
+    static const GpImageAttributes defaults={.wrap=WrapModeClamp};
+    GpPointF corners[]={{x,y},{(REAL)x+w,y},{x,(REAL)y+h},{(REAL)x+w,(REAL)y+h}};
+    RECT clip;
+    INT kind=GetClipBox(dc,&clip);
+    if (kind==ERROR) return GenericError;
+    if (kind==NULLREGION) return Ok;
+    if (GdipTransformMatrixPoints(&device,corners,4)!=Ok) return InvalidParameter;
+    RECT bounds={INT_MAX,INT_MAX,INT_MIN,INT_MIN};
+    for (int i=0;i<4;++i) {
+        if (!__builtin_isfinite(corners[i].X) || !__builtin_isfinite(corners[i].Y)) return InvalidParameter;
+        INT dx=matrix_round(corners[i].X),dy=matrix_round(corners[i].Y);
+        bounds.left=min(bounds.left,dx);
+        bounds.right=max(bounds.right,dx);
+        bounds.top=min(bounds.top,dy);
+        bounds.bottom=max(bounds.bottom,dy);
+    }
+    INT left=max(clip.left,bounds.left),right=min(clip.right,bounds.right);
+    INT top=max(clip.top,bounds.top),bottom=min(clip.bottom,bounds.bottom);
+    if (left>=right || top>=bottom) return Ok;
+    if (GdipInvertMatrix(&device)!=Ok) return InvalidParameter;
+    if ((INT64)right-left>INT_MAX/4) return OutOfMemory;
+    INT width=right-left;
+    ARGB *row=malloc(width*sizeof(*row));
+    if (!row) return OutOfMemory;
+    const REAL *m=device.matrix;
+    const double rx=(double)sw/w,ry=(double)sh/h;
+    const GpRect source={0,0,sw,sh};
+    const double center=g->interpolation==InterpolationModeNearestNeighbor &&
+        (g->pixeloffset==PixelOffsetModeHalf || g->pixeloffset==PixelOffsetModeHighQuality) ? 0 : 0.5;
+    GpStatus status=Ok;
+    for (INT j=top;j<bottom;++j) {
+        double u=((left+0.5)*m[0]+(j+0.5)*m[2]+m[4]-x)*rx;
+        double v=((left+0.5)*m[1]+(j+0.5)*m[3]+m[5]-y)*ry;
+        for (INT i=0;i<width;++i,u+=m[0]*rx,v+=m[1]*ry) {
+            if (u>=0 && u<sw && v>=0 && v<sh) {
+                GpPointF point={(REAL)(u-center),(REAL)(v-center)};
+                row[i]=resample_bitmap_pixel(&source,src,sw,sh,&point,attrs ? attrs : &defaults,
+                    g->interpolation,g->pixeloffset);
+            } else row[i]=0;
+        }
+        if (!ExecuteDrawArgb(dc,left,j,width,1,(const BYTE *)row,width*4,width,1,gp_alpha_target(g))) {
+            status=GenericError;
+            break;
+        }
+    }
+    free(row);
+    return status;
+}
+
 GpStatus WINGDIPAPI GdipDrawImageRectRectI(GpGraphics *g,GpImage *image,
         INT x,INT y,INT w,INT h,INT sx,INT sy,INT sw,INT sh,GpUnit unit,
         GDIPCONST GpImageAttributes *attrs,DrawImageAbort callback,void *ctx)
@@ -84,15 +139,20 @@ GpStatus WINGDIPAPI GdipDrawImageRectRectI(GpGraphics *g,GpImage *image,
     if (image->type!=ImageTypeBitmap || unit!=UnitPixel) return NotImplemented;
     if (!w || !h || !sw || !sh) return Ok;
     GpBitmap *b=(GpBitmap *)image;
-    if (w<0 || h<0 || sw<0 || sh<0 || sx<0 || sy<0 || sx>b->width-sw || sy>b->height-sh)
+    if (sw<0 || sh<0 || sx<0 || sy<0 || sx>b->width-sw || sy>b->height-sh)
         return NotImplemented;
     if (callback && callback(ctx)) return Aborted;
     if (!image_lock(image)) return ObjectBusy;
     HDC dc;
     GpStatus status;
+    GpMatrix device=gp_device_transform(g);
+    BOOL identity;
+    GdipIsMatrixIdentity(&device,&identity);
+    BOOL transform=!identity || w<0 || h<0;
+    BOOL color=attrs && (attrs->colormatrices[ColorAdjustTypeBitmap].enabled ||
+                         attrs->colormatrices[ColorAdjustTypeDefault].enabled);
     BYTE *pixels=NULL;
-    if (attrs && (attrs->colormatrices[ColorAdjustTypeBitmap].enabled ||
-                  attrs->colormatrices[ColorAdjustTypeDefault].enabled)) {
+    if (color || (transform && (b->format!=PixelFormat32bppARGB || b->stride!=(INT64)sw*4))) {
         const INT bpp=PIXELFORMATBPP(b->format);
         if (bpp<8) { status=NotImplemented; goto done; }
         if (sw>INT_MAX/4/sh || !(pixels=malloc((SIZE_T)sw*sh*4))) {
@@ -102,10 +162,17 @@ GpStatus WINGDIPAPI GdipDrawImageRectRectI(GpGraphics *g,GpImage *image,
         status=convert_pixels(sw,sh,sw*4,pixels,PixelFormat32bppARGB,NULL,b->stride,
             b->bits+(INT_PTR)sy*b->stride+(INT_PTR)sx*(bpp/8),b->format,b->image.palette);
         if (status!=Ok) goto done;
-        apply_color_matrix(attrs,pixels,sw,sh,sw*4,ColorAdjustTypeBitmap,PixelFormat32bppARGB);
+        if (color) apply_color_matrix(attrs,pixels,sw,sh,sw*4,ColorAdjustTypeBitmap,PixelFormat32bppARGB);
     }
     status=gp_begin(g,&dc);
     if (status==Ok) {
+        if (transform) {
+            BYTE *src=pixels ? pixels : b->bits+(INT_PTR)sy*b->stride+sx*4;
+            status=gp_draw_transformed(g,dc,device,x,y,w,h,src,sw,sh,attrs);
+            GpStatus release=gp_end(g,dc,status==Ok);
+            if (status==Ok) status=release;
+            goto done;
+        }
         BOOL ok=FALSE;
         if (pixels)
             ok=ExecuteDrawArgb(dc,x,y,w,h,pixels,sw*4,sw,sh,gp_alpha_target(g));

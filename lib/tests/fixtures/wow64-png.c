@@ -72,6 +72,45 @@ static void check_matrices(HMODULE g)
         invertible || GdipInvertMatrix(matrix)!=2 || GdipDeleteMatrix(matrix)) ExitProcess(184);
 }
 
+static void check_image_transform(HMODULE g,void *src)
+{
+    LOAD(GdipCreateMatrix2,float,float,float,float,float,float,void **);
+    LOAD(GdipSetMatrixElements,void *,float,float,float,float,float,float);
+    LOAD(GdipSetWorldTransform,void *,void *);
+    LOAD(GdipResetWorldTransform,void *);
+    LOAD(GdipSetInterpolationMode,void *,int);
+    LOAD(GdipCreateBitmapFromScan0,int,int,int,int,void *,void **);
+    LOAD(GdipGetImageGraphicsContext,void *,void **);
+    LOAD(GdipDrawImageRectI,void *,void *,int,int,int,int);
+    LOAD(GdipBitmapGetPixel,void *,int,int,DWORD *);
+    LOAD(GdipDeleteGraphics,void *);
+    LOAD(GdipDeleteMatrix,void *);
+    LOAD(GdipDisposeImage,void *);
+    void *matrix,*dst,*dc;
+    DWORD color;
+    /* A clockwise turn around the translated origin must preserve both
+     * alpha values and leave the adjacent transparent column alone. */
+    if (GdipCreateBitmapFromScan0(4,4,0,0x26200a,NULL,&dst) ||
+        GdipGetImageGraphicsContext(dst,&dc) || GdipCreateMatrix2(0,1,-1,0,2,1,&matrix) ||
+        GdipSetWorldTransform(dc,matrix) || GdipDrawImageRectI(dc,src,0,0,2,1) ||
+        GdipBitmapGetPixel(dst,1,1,&color) || color!=0xfff01044 ||
+        GdipBitmapGetPixel(dst,1,2,&color) || color!=0x8000ff00 ||
+        GdipBitmapGetPixel(dst,0,1,&color) || color) ExitProcess(185);
+    /* Scale across the left clip edge and mirror on a separate row. */
+    if (GdipSetInterpolationMode(dc,5) || GdipSetMatrixElements(matrix,2,0,0,1,-1,3) ||
+        GdipSetWorldTransform(dc,matrix) || GdipDrawImageRectI(dc,src,0,0,2,1) ||
+        GdipBitmapGetPixel(dst,0,3,&color) || color!=0xfff01044 ||
+        GdipBitmapGetPixel(dst,2,3,&color) || color!=0x8000ff00 ||
+        GdipBitmapGetPixel(dst,3,3,&color) || color ||
+        GdipResetWorldTransform(dc) || GdipDrawImageRectI(dc,src,4,0,-2,1) ||
+        GdipBitmapGetPixel(dst,2,0,&color) || color!=0x8000ff00 ||
+        GdipBitmapGetPixel(dst,3,0,&color) || color!=0xfff01044) ExitProcess(186);
+    if (GdipSetMatrixElements(matrix,1000000,0,0,1000000,0,0) ||
+        GdipSetWorldTransform(dc,matrix) || GdipDrawImageRectI(dc,src,0,0,2,1) ||
+        GdipBitmapGetPixel(dst,3,3,&color) || color!=0xfff01044 ||
+        GdipDeleteGraphics(dc) || GdipDeleteMatrix(matrix) || GdipDisposeImage(dst)) ExitProcess(187);
+}
+
 static void check_paths(HMODULE g)
 {
     LOAD(GdipCreateBitmapFromScan0,int,int,int,int,void *,void **);
@@ -174,6 +213,7 @@ void start(void)
     if (load(stream,&bitmap) || !bitmap) ExitProcess(153);
     IStream_Release(stream);
     check_properties(g,bitmap);
+    check_image_transform(g,bitmap);
     float width,height;
     GUID codec;
     DWORD color;

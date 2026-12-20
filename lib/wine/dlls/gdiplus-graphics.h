@@ -16,8 +16,20 @@ static INT matrix_round(REAL x)
     REAL y=x+0.5f;
     return (INT)y-(y<(INT)y);
 }
+/* Device sampling only passes coordinates within one pixel of a validated
+ * ARGB bitmap. The largest row or column fits the signed byte layout. */
+static INT gp_sample_floor(REAL x) { INT n=(INT)x; return n-(n>x); }
+static INT gp_sample_ceil(REAL x) { return -gp_sample_floor(-x); }
 #define SetRect(r,l,t,x,y) (*(r)=(RECT){l,t,x,y})
 #include "wine-gdiplus-graphics.inc"
+
+static GpMatrix gp_device_transform(const GpGraphics *g)
+{
+    const REAL *m=g->worldtrans.matrix;
+    REAL sx=units_to_pixels(g->scale,g->unit,g->xres,g->printer_display);
+    REAL sy=units_to_pixels(g->scale,g->unit,g->yres,g->printer_display);
+    return (GpMatrix){{m[0]*sx,m[1]*sy,m[2]*sx,m[3]*sy,m[4]*sx,m[5]*sy}};
+}
 
 HPALETTE WINGDIPAPI GdipCreateHalftonePalette(void)
 {

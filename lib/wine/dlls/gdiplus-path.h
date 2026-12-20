@@ -194,14 +194,6 @@ static void path_row(const GpPath *path, INT *edges, INT span, REAL origin, REAL
     }
 }
 
-static GpMatrix path_device_transform(const GpGraphics *g)
-{
-    const REAL *m=g->worldtrans.matrix;
-    REAL sx=units_to_pixels(g->scale,g->unit,g->xres,g->printer_display);
-    REAL sy=units_to_pixels(g->scale,g->unit,g->yres,g->printer_display);
-    return (GpMatrix){{m[0]*sx,m[1]*sy,m[2]*sx,m[3]*sy,m[4]*sx,m[5]*sy}};
-}
-
 /* Integer scan lines include their lower edge. Map each edge to the
  * first covered pixel after flattening in device coordinates. Pass all
  * figures to Wine at once so holes and winding are preserved. */
@@ -245,7 +237,7 @@ GpStatus WINGDIPAPI GdipGetRegionHRgn(GpRegion *region,GpGraphics *graphics,HRGN
 {
     if (!region || !out) return InvalidParameter;
     GpMatrix device;
-    if (graphics) device=path_device_transform(graphics);
+    if (graphics) device=gp_device_transform(graphics);
     if (region->path) return path_region(region->path,graphics ? &device : NULL,out);
     if (!region->handle) { *out=NULL; return Ok; }
     BOOL identity=TRUE;
@@ -275,7 +267,7 @@ static GpStatus render_path(GpGraphics *g, GpBrush *brush, GpPen *pen, GpPath *s
     if (g->busy) return ObjectBusy;
     if (brush->bt != BrushTypeSolidColor) return NotImplemented;
     if (source->pathdata.Count < 2) return Ok;
-    GpMatrix device=path_device_transform(g);
+    GpMatrix device=gp_device_transform(g);
     GpPath *path;
     GpStatus status = GdipClonePath(source,&path);
     if (status != Ok) return status;
