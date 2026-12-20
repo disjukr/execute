@@ -129,8 +129,7 @@ static void check_raw_messages(LPCWSTR name,ATOM unicode,ATOM ansi)
         out[0]!=L'X' || out[1]!=L'Y' || gets!=before_gets+4)
         ExitProcess(55);
 
-    if (SendDlgItemMessageW(dialog,CONTROL_ID,WM_APP+1,0,0) || custom ||
-        GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED)
+    if (SendDlgItemMessageW(dialog,CONTROL_ID,WM_APP+1,0,0)!=123 || custom!=1)
         ExitProcess(56);
     if (SendDlgItemMessageW(dialog,CONTROL_ID+1,WM_GETTEXT,4,(LPARAM)out) ||
         out[0]!=L'X' || out[1]!=L'Y' || GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED ||

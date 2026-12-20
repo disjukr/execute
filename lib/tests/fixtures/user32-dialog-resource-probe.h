@@ -234,7 +234,10 @@ static void check_control_combos(HWND dialog)
         SendMessageW(box,CB_GETCOUNT,0,0)!=3 || SendMessageW(box,CB_GETLBTEXTLEN,2,0)!=2 ||
         SendMessageW(box,CB_GETLBTEXT,2,(LPARAM)buffer)!=2 || buffer[0]!=L'한' || buffer[1]!=L'글' || buffer[2])
         ExitProcess(25036);
-    if (SendMessageW(box,CB_SETITEMDATA,2,0x100000001ull) ||
+    if (SendDlgItemMessageW(dialog,216,CB_SELECTSTRING,-1,(LPARAM)L"absent")!=CB_ERR ||
+        SendDlgItemMessageW(dialog,216,CB_SETCURSEL,2,0)!=2 ||
+        SendMessageW(box,CB_GETCURSEL,0,0)!=2 ||
+        SendDlgItemMessageW(dialog,216,CB_SETITEMDATA,2,0x100000001ull) ||
         SendMessageW(box,CB_GETITEMDATA,2,0)!=0x100000001ull ||
         SendMessageW(box,CB_GETITEMDATA,3,0)!=CB_ERR ||
         SendMessageW(box,CB_FINDSTRINGEXACT,-1,(LPARAM)L"a")!=1 ||

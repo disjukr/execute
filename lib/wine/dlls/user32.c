@@ -3218,33 +3218,19 @@ INT WINAPI InternalGetWindowText(HWND hwnd,LPWSTR text,INT capacity)
     return capacity>0 ? ReadWindowCaption(hwnd,text,capacity) : 0;
 }
 
-/* Use Wine's synchronous child dispatch for the supported text and button
- * messages. The same-thread Unicode path does not need marshaling. */
+/* Wine dispatches to the actual child including any application subclass.
+ * Same-thread Unicode calls can forward control-specific messages directly. */
 LRESULT WINAPI SendDlgItemMessageW(HWND dialog,INT id,UINT message,WPARAM wparam,LPARAM lparam)
 {
     const HWND child=GetDlgItem(dialog,id);
-#if !defined(EXECUTE_USER32_EDIT_FIXTURE)
-    if (child && edit_state(child)) return SendMessageW(child,message,wparam,lparam);
-#endif
-    if (message==BM_SETCHECK || message==BM_GETCHECK) {
-        return child ? SendMessageW(child,message,wparam,lparam) : 0;
-    }
-    if (!is_caption_message(message)) {
-        SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-        return 0;
-    }
     WNDPROC proc;
     BOOL ansi;
-    /* Messages go to the actual subclass, without a stored caption or
-     * probing its length. The target must share the caller's GUI thread. */
     if (!child || !caption_target(child,&proc,&ansi,TRUE)) return 0;
     if (ansi) {
-        /* A SendMessage-compatible ANSI message thunk is not implemented
-         * for this path. Do not probe WM_GETTEXTLENGTH or infer its text. */
         SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
         return 0;
     }
-    return proc(child,message,wparam,lparam);
+    return send_hooked_window_message(proc,child,message,wparam,lparam);
 }
 static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wparam,LPARAM lparam)
 {
