@@ -582,6 +582,26 @@ static void check_thread_affinity(HMODULE kernel)
         !GetExitCodeThread(worker,&code) || code!=(mask==2) || !CloseHandle(worker)) ExitProcess(2163);
 }
 
+static void check_null_device(void)
+{
+    SECURITY_ATTRIBUTES attrs={sizeof(attrs),NULL,TRUE};
+    HANDLE h=CreateFileW(L"nul",GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                         &attrs,OPEN_EXISTING,0,NULL);
+    DWORD flags=0,n=0;
+    BYTE byte=42;
+    if (h==INVALID_HANDLE_VALUE || GetFileType(h)!=FILE_TYPE_CHAR ||
+        !GetHandleInformation(h,&flags) || !(flags&HANDLE_FLAG_INHERIT)) ExitProcess(42201);
+    if (!WriteFile(h,"abc",3,&n,NULL) || n!=3 || !ReadFile(h,&byte,1,&n,NULL) || n || byte!=42 ||
+        FlushFileBuffers(h) || GetLastError()!=ERROR_INVALID_FUNCTION) ExitProcess(42202);
+    HANDLE copy;
+    if (!DuplicateHandle(GetCurrentProcess(),h,GetCurrentProcess(),&copy,0,FALSE,DUPLICATE_SAME_ACCESS) ||
+        !CloseHandle(h) || !WriteFile(copy,&byte,1,&n,NULL) || n!=1 || !CloseHandle(copy))
+        ExitProcess(42203);
+    h=CreateFileA("\\\\.\\NUL",GENERIC_READ,0,NULL,OPEN_EXISTING,0,NULL);
+    if (h==INVALID_HANDLE_VALUE || WriteFile(h,&byte,1,&n,NULL) ||
+        GetLastError()!=ERROR_ACCESS_DENIED || !CloseHandle(h)) ExitProcess(42204);
+}
+
 static void check_console_lifetime(HMODULE kernel)
 {
     BOOL (WINAPI *get_name)(DWORD,WCHAR *)=(void *)required(kernel,"GetConsoleInputExeNameW");
@@ -1941,6 +1961,7 @@ static void check_wine_imports(void)
     check_completion_port(kernel32);
     check_directory_packets(kernel32);
     check_named_pipes(kernel32);
+    check_null_device();
     check_console_lifetime(kernel32);
     check_native_environment();
     check_runtime_environment(kernel32);
