@@ -16,6 +16,8 @@
 typedef struct compact_edit_state {
     HWND hwnd;
     DWORD style, ex_style;
+    HLOCAL buffer;
+    BOOL app_owned;
     WCHAR *text, *undo;
     UINT length, capacity, buffer_limit;
     UINT selection_start, selection_end;
@@ -62,12 +64,31 @@ static BOOL edit_reserve(EDITSTATE *es, UINT length)
     UINT required=length+1;
     while (current<required && current<INT_MAX/2) current*=2;
     if (current<required) current=required;
-    WCHAR *text=es->text ? HeapReAlloc(GetProcessHeap(),0,es->text,(SIZE_T)current*sizeof(WCHAR)) :
-                           HeapAlloc(GetProcessHeap(),0,(SIZE_T)current*sizeof(WCHAR));
-    if (!text) return FALSE;
-    es->text=text;
+    SIZE_T bytes=(SIZE_T)current*sizeof(WCHAR);
+    if (es->buffer) {
+        LocalUnlock(es->buffer);
+        HLOCAL grown=LocalReAlloc(es->buffer,bytes,LMEM_MOVEABLE|LMEM_ZEROINIT);
+        if (grown) es->buffer=grown;
+        es->text=LocalLock(es->buffer);
+        if (!grown || !es->text) return FALSE;
+    } else {
+        es->buffer=LocalAlloc(LMEM_MOVEABLE|LMEM_ZEROINIT,bytes);
+        if (!es->buffer || !(es->text=LocalLock(es->buffer))) return FALSE;
+    }
     es->capacity=current;
     return TRUE;
+}
+
+static void edit_unlock(EDITSTATE *es)
+{
+    if (es->text) LocalUnlock(es->buffer);
+    es->text=NULL;
+}
+
+static void edit_free_buffer(EDITSTATE *es)
+{
+    edit_unlock(es);
+    if (es->buffer && !es->app_owned) LocalFree(es->buffer);
 }
 
 static void edit_clear_undo(EDITSTATE *es)
@@ -464,38 +485,9 @@ static BOOL edit_keydown(EDITSTATE *es, UINT key)
     return TRUE;
 }
 
-static LRESULT CALLBACK production_edit_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
+static LRESULT edit_dispatch(HWND hwnd, EDITSTATE *es, UINT message, WPARAM wp, LPARAM lp)
 {
-    EDITSTATE *es=edit_state(hwnd);
-    if (message==WM_NCCREATE) {
-        const CREATESTRUCTW *create=(const void *)lp;
-        if (!create || !create->hwndParent || !(create->style&WS_CHILD) ||
-            !IsWindowUnicode(hwnd) || (create->style&ES_PASSWORD)) return FALSE;
-        es=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*es));
-        if (!es) return FALSE;
-        es->hwnd=hwnd;
-        es->style=create->style;
-        es->ex_style=create->dwExStyle;
-        es->buffer_limit=30000;
-        UINT length=edit_length(create->lpszName);
-        if (!edit_reserve(es,length) || !SetPropW(hwnd,edit_property,es)) {
-            if (es->text) HeapFree(GetProcessHeap(),0,es->text);
-            HeapFree(GetProcessHeap(),0,es);
-            return FALSE;
-        }
-        for (UINT i=0;i<length;++i) es->text[i]=create->lpszName[i];
-        es->text[length]=0;
-        es->length=length;
-        return TRUE;
-    }
-    if (!es) return DefWindowProcW(hwnd,message,wp,lp);
     switch (message) {
-    case WM_NCDESTROY:
-        RemovePropW(hwnd,edit_property);
-        edit_clear_undo(es);
-        HeapFree(GetProcessHeap(),0,es->text);
-        HeapFree(GetProcessHeap(),0,es);
-        return DefWindowProcW(hwnd,message,wp,lp);
     case WM_GETTEXTLENGTH: return es->length;
     case WM_GETTEXT: {
         if (!wp || !lp) return 0;
@@ -631,6 +623,94 @@ static LRESULT CALLBACK production_edit_proc(HWND hwnd, UINT message, WPARAM wp,
     }
     }
     return DefWindowProcW(hwnd,message,wp,lp);
+}
+
+/* Like Wine's Unicode Edit, expose the movable local allocation itself.
+ * EM_GETHANDLE transfers ownership to the application. The control must
+ * remain usable while the caller reallocates or replaces that handle. */
+static void edit_set_handle(EDITSTATE *es,HLOCAL handle)
+{
+    if (!handle || !(es->style&ES_MULTILINE)) return;
+    SIZE_T capacity=LocalSize(handle)/sizeof(WCHAR);
+    if (!capacity || capacity>INT_MAX) return;
+    WCHAR *text=LocalLock(handle);
+    if (!text) return;
+    UINT length=0;
+    while (length<capacity && text[length]) ++length;
+    if (length==capacity) {
+        LocalUnlock(handle);
+        return;
+    }
+    BOOL nested=es->text!=NULL;
+    edit_unlock(es);
+    if (es->buffer!=handle && !es->app_owned) LocalFree(es->buffer);
+    es->buffer=handle;
+    es->app_owned=FALSE;
+    es->text=text;
+    es->length=length;
+    es->capacity=(UINT)capacity;
+    es->selection_start=es->selection_end=es->first_line=0;
+    es->modified=FALSE;
+    edit_clear_undo(es);
+    if (!nested) edit_unlock(es);
+    InvalidateRect(es->hwnd,NULL,TRUE);
+}
+
+static LRESULT CALLBACK production_edit_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
+{
+    EDITSTATE *es=edit_state(hwnd);
+    if (message==WM_NCCREATE) {
+        const CREATESTRUCTW *create=(const void *)lp;
+        if (!create || !create->hwndParent || !(create->style&WS_CHILD) ||
+            !IsWindowUnicode(hwnd) || (create->style&ES_PASSWORD)) return FALSE;
+        es=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*es));
+        if (!es) return FALSE;
+        es->hwnd=hwnd;
+        es->style=create->style;
+        es->ex_style=create->dwExStyle;
+        es->buffer_limit=30000;
+        UINT length=edit_length(create->lpszName);
+        if (!edit_reserve(es,length) || !SetPropW(hwnd,edit_property,es)) {
+            edit_free_buffer(es);
+            HeapFree(GetProcessHeap(),0,es);
+            return FALSE;
+        }
+        for (UINT i=0;i<length;++i) es->text[i]=create->lpszName[i];
+        es->text[length]=0;
+        es->length=length;
+        edit_unlock(es);
+        return TRUE;
+    }
+    if (!es) return DefWindowProcW(hwnd,message,wp,lp);
+    switch (message) {
+    case WM_NCDESTROY:
+        RemovePropW(hwnd,edit_property);
+        edit_clear_undo(es);
+        edit_free_buffer(es);
+        HeapFree(GetProcessHeap(),0,es);
+        return DefWindowProcW(hwnd,message,wp,lp);
+    case EM_GETHANDLE:
+        if (!(es->style&ES_MULTILINE)) return 0;
+        es->app_owned=TRUE;
+        return (LRESULT)es->buffer;
+    case EM_SETHANDLE:
+        edit_set_handle(es,(HLOCAL)wp);
+        return 0;
+    }
+    /* Nested callbacks share the outer lock. Never retain the address
+     * across a return to a caller which may use LocalReAlloc. */
+    if (es->text) return edit_dispatch(hwnd,es,message,wp,lp);
+    if (!(es->text=LocalLock(es->buffer))) return 0;
+    if (es->app_owned) {
+        es->capacity=(UINT)min(LocalSize(es->buffer)/sizeof(WCHAR),INT_MAX);
+        if (!es->capacity || es->length>=es->capacity) {
+            edit_unlock(es);
+            return 0;
+        }
+    }
+    LRESULT result=edit_dispatch(hwnd,es,message,wp,lp);
+    if (edit_state(hwnd)==es) edit_unlock(es);
+    return result;
 }
 
 static LPCWSTR production_edit_class(LPCWSTR name)

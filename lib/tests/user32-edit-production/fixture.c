@@ -35,6 +35,31 @@ void WINAPI start(void)
     CHECK(GetWindowTextLengthW(editor)==64000 && GetWindowTextW(editor,copy,64001)==64000,15);
     CHECK(copy[63999]==L'x' && !copy[64000],16);
 
+    /* A multiline editor can give its current buffer to the application.
+     * Replace it with a resized local block as file editors do on open. */
+    HLOCAL buffer=(HLOCAL)SendMessageW(editor,EM_GETHANDLE,0,0);
+    CHECK(buffer && LocalSize(buffer)>=64001*sizeof(WCHAR),32);
+    WCHAR *text=LocalLock(buffer);
+    CHECK(text && text[63999]==L'x' && !text[64000],33);
+    CHECK(!LocalUnlock(buffer),34);
+    buffer=LocalReAlloc(buffer,4*sizeof(WCHAR),LMEM_MOVEABLE);
+    CHECK(buffer && (text=LocalLock(buffer)),35);
+    text[0]=0xd55c; text[1]=L'\n'; text[2]=L'B'; text[3]=0;
+    LocalUnlock(buffer);
+    SendMessageW(editor,EM_SETHANDLE,(WPARAM)buffer,0);
+    CHECK(GetWindowTextW(editor,copy,16)==3 && copy[0]==0xd55c && copy[2]==L'B',36);
+    CHECK(!SendMessageW(editor,EM_GETMODIFY,0,0) && !SendMessageW(editor,EM_GETSEL,0,0),37);
+    SendMessageW(editor,EM_SETSEL,3,3);
+    SendMessageW(editor,EM_REPLACESEL,TRUE,(LPARAM)L" longer");
+    CHECK((HLOCAL)SendMessageW(editor,EM_GETHANDLE,0,0)==buffer,38);
+    text=LocalLock(buffer);
+    CHECK(text && text[3]==L' ' && text[9]==L'r' && !text[10],39);
+    LocalUnlock(buffer);
+    HLOCAL empty=LocalAlloc(LMEM_MOVEABLE|LMEM_ZEROINIT,32);
+    CHECK(empty && !LocalFree(buffer),40);
+    SendMessageW(editor,EM_SETHANDLE,(WPARAM)empty,0);
+    CHECK(!GetWindowTextLengthW(editor) && !SendMessageW(editor,EM_CANUNDO,0,0),41);
+
     CHECK(SetWindowTextW(editor,L"alpha\r\n\x03b2" L"eta"),17);
     CHECK(SendMessageW(editor,EM_GETLINECOUNT,0,0)==2 && SendMessageW(editor,EM_LINEINDEX,1,0)==7,18);
     WCHAR line[16]={16};
