@@ -410,6 +410,28 @@ static void check_crt_locales(void)
     release(NULL);
 }
 
+static void check_shell_ansi_paths(void)
+{
+    HMODULE sh=LoadLibraryW(L"shlwapi.dll");
+    BOOL (WINAPI *append)(char *,const char *)=(void *)required(sh,"PathAppendA");
+    BOOL (WINAPI *remove)(char *)=(void *)required(sh,"PathRemoveFileSpecA");
+    void (WINAPI *strip)(char *)=(void *)required(sh,"PathStripPathA");
+    char *(WINAPI *find)(const char *)=(void *)required(sh,"PathFindFileNameA");
+    BOOL (WINAPI *unc)(const char *)=(void *)required(sh,"PathIsUNCA");
+    char path[MAX_PATH]="C:\\work\\run.dll";
+    if (!remove(path) || lstrcmpA(path,"C:\\work") || !append(path,"..\\data\\sample.dll") ||
+        lstrcmpA(path,"C:\\data\\sample.dll") || find(path)!=path+8 || unc(path) || !unc("\\\\server\\share"))
+        ExitProcess(1737);
+    strip(path);
+    if (lstrcmpA(path,"sample.dll") || !remove(path) || *path || remove(path)) ExitProcess(1738);
+    char root[]="C:\\";
+    if (remove(root) || lstrcmpA(root,"C:\\")) ExitProcess(1739);
+    if (GetACP()==932) {
+        char name[]="C:\\\x83\x5c\\x.dll";
+        if (!remove(name) || name[3]!=(char)0x83 || name[4]!=0x5c || name[5]) ExitProcess(1740);
+    }
+}
+
 static void check_association(void)
 {
     static const GUID cls={0xa07034fd,0x6caa,0x4954,{0xac,0x3f,0x97,0xa2,0x72,0x16,0xf9,0x8a}};
@@ -2656,6 +2678,7 @@ void start(void)
     check_crt_locales();
     check_crt_file_position();
     check_crt_calendar();
+    check_shell_ansi_paths();
     check_association();
     check_legacy_runtime();
     check_language_detection();

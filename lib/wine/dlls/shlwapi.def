@@ -160,3 +160,9 @@ StrFormatByteSizeW @1081
 StrFormatByteSizeEx @1082
 StrFormatByteSize64A @1083
 StrFormatByteSizeA @1084
+PathIsUNCA @1085
+PathFindFileNameA @1086
+PathRemoveFileSpecA @1087
+PathStripPathA @1088
+PathCombineA @1089
+PathAppendA @1090

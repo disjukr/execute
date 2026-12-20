@@ -71,6 +71,19 @@ static int url_alnum(WCHAR ch)
 NTSYSAPI WCHAR WINAPI RtlUpcaseUnicodeChar(WCHAR);
 #define towupper RtlUpcaseUnicodeChar
 #define GetThreadLocale GetUserDefaultLCID
+/* Track runs of path separators while advancing by whole ANSI characters.
+ * A byte 0x5c at the end of a DBCS character is part of the file name. */
+static char *path_last_separator(char *path)
+{
+    char *prev=NULL,*last=NULL;
+    while (*path) {
+        if (*path=='\\') last=prev && *prev=='\\' ? prev : path;
+        prev=path;
+        path=CharNextA(path);
+    }
+    return last;
+}
+
 #include "wine-functions.inc"
 #define ERR(...) ((void)0)
 #include "wine-shell-key.inc"
