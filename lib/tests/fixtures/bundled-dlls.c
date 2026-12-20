@@ -1125,7 +1125,7 @@ static void check_menu_item_info(void)
         !DestroyMenu(menu)) ExitProcess(42735);
 }
 
-static void check_host_name(void)
+static __declspec(noinline) void check_host_name(void)
 {
     HMODULE module=LoadLibraryW(L"ws2_32.dll");
     int (WINAPI *startup)(WORD,WSADATA *)=(void *)required(module,"WSAStartup");
