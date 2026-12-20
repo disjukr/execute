@@ -25,6 +25,8 @@ export type GuestFilePickerResult =
       kind: "selected";
       /** Final absolute path explicitly accepted in the guest picker. */
       path: string;
+      /** Other selected files in the same folder for FOS_ALLOWMULTISELECT. */
+      additionalPaths?: readonly string[];
       /** The final one-based file type when the user changes the filter. */
       filterIndex?: number;
       /** Set only after the user explicitly accepted replacing this existing file. */

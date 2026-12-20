@@ -48,12 +48,18 @@ workspace picker, and reuses the Wine-adapted `GetFileTitleW` and guest TLS
 `CommDlgExtendedError`. The browser fixtures use the runtime's regular
 worker path without replacing the dispatch logic.
 
-The narrow caller supplies modern `OPENFILENAMEW`, one filesystem selection
-and an existing-file Open or a Save without speculative file creation. The
-caller suppresses native cwd/MRU/checkbox changes. Initial guest path,
-interactive filter selection, caption and Save extension/overwrite checks
-are supported. ANSI, multi-select, hooks,
-custom templates and custom filters are rejected rather than approximated.
+The caller supplies modern `OPENFILENAMEW` for an existing-file Open or a
+Save without speculative file creation. Explorer Open supports Ctrl and
+Shift selection of files from one guest folder. The result holds a full
+path for one file or a folder followed by file names for several files.
+Both formats end with two NULs when `OFN_ALLOWMULTISELECT` is set.
+Explorer Open can update the guest current directory and the desktop's
+recent documents unless the caller suppresses those updates. Save and
+older Open dialogs still require both flags to suppress updates. The
+caller must hide the read-only checkbox. Initial guest path, interactive
+filter selection, caption and Save extension/overwrite checks are
+supported. ANSI, old-style multi-select, hooks, custom templates and
+custom filters are rejected.
 Cancellation leaves fields untouched and reports zero extended error. On a
 short filename buffer, the first WORD reports the required UTF-16 count,
 including the terminator, without committing offsets or title. Short titles

@@ -4,6 +4,7 @@
 
 static const WCHAR root[]=L"C:\\Workspace";
 static const WCHAR selected[]=L"C:\\Workspace\\\x65e5\x672c.txt";
+static const WCHAR multiple[]=L"C:\\Workspace\0Existing.txt\0\x65e5\x672c.txt\0";
 static const WCHAR save[]=L"C:\\Workspace\\Notes.md";
 static const WCHAR filters[]=L"Text\0*.txt\0Notes\0*.md\0";
 static const DWORD common=OFN_EXPLORER|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT|OFN_HIDEREADONLY;
@@ -40,10 +41,10 @@ void start(void)
     dialog.nFileExtension=0x8888;
     check(!GetOpenFileNameW(&dialog) && CommDlgExtendedError()==CDERR_STRUCTSIZE,10);
     dialog.lStructSize=sizeof(dialog);
-    dialog.Flags|=OFN_ALLOWMULTISELECT;
+    dialog.Flags=(dialog.Flags|OFN_ALLOWMULTISELECT)&~OFN_EXPLORER; /* Old-style short names. */
     check(!GetOpenFileNameW(&dialog) && CommDlgExtendedError()==CDERR_DIALOGFAILURE &&
           equal(path,L"unchanged") && dialog.nFileOffset==0x7777,11);
-    dialog.Flags&=~OFN_ALLOWMULTISELECT;
+    dialog.Flags=common|OFN_FILEMUSTEXIST;
 
     /* First actual picker attempt is canceled; no output or extended error. */
     check(!GetOpenFileNameW(&dialog) && CommDlgExtendedError()==0 &&
@@ -88,5 +89,43 @@ void start(void)
           equal(path,save) && equal(title,L"Not") && dialog.nFilterIndex==2 &&
           (dialog.Flags&OFN_EXTENSIONDIFFERENT) && dialog.nFileOffset==13 &&
           dialog.nFileExtension==19,18);
+
+    static WCHAR group[4096];
+    dialog.lpstrFile=group;
+    dialog.nMaxFile=ARRAYSIZE(group);
+    dialog.nMaxFileTitle=ARRAYSIZE(title);
+    dialog.lpstrTitle=L"Open several guest files";
+    dialog.lpstrDefExt=NULL;
+    dialog.nFilterIndex=1;
+    dialog.Flags=common|OFN_FILEMUSTEXIST|OFN_ALLOWMULTISELECT;
+    group[ARRAYSIZE(selected)]=0x7777;
+    check(GetOpenFileNameW(&dialog) && !CommDlgExtendedError() && equal(group,selected) &&
+          !group[ARRAYSIZE(selected)] && equal(title,L"\x65e5\x672c.txt") &&
+          dialog.nFileOffset==13 && dialog.nFileExtension==16,20);
+
+    dialog.lpstrFile=tiny;
+    dialog.nMaxFile=ARRAYSIZE(tiny);
+    tiny[0]=0;
+    check(!GetOpenFileNameW(&dialog) && CommDlgExtendedError()==FNERR_BUFFERTOOSMALL &&
+          tiny[0]==ARRAYSIZE(multiple) && !tiny[1] && dialog.nFileOffset==13 &&
+          dialog.nFileExtension==16 && equal(title,L"\x65e5\x672c.txt"),21);
+
+    group[0]=0;
+    group[ARRAYSIZE(multiple)-1]=0x7777;
+    dialog.lpstrFile=group;
+    dialog.nMaxFile=ARRAYSIZE(group);
+#ifdef LEGACY_BROWSER
+    dialog.Flags&=~(OFN_NOCHANGEDIR|OFN_DONTADDTORECENT);
+#else
+    /* An invalid second item cannot commit a valid first item. */
+    check(!GetOpenFileNameW(&dialog) && CommDlgExtendedError()==FNERR_INVALIDFILENAME &&
+          !group[0] && dialog.nFileExtension==16,25);
+#endif
+    check(GetOpenFileNameW(&dialog) && !CommDlgExtendedError() && dialog.nFilterIndex==1 &&
+          dialog.nFileOffset==13 && !dialog.nFileExtension && equal(title,L"\x65e5\x672c.txt"),22);
+    for (UINT i=0;i<ARRAYSIZE(multiple);++i) check(group[i]==multiple[i],23);
+#ifdef LEGACY_BROWSER
+    check(GetCurrentDirectoryW(ARRAYSIZE(path),path)==ARRAYSIZE(root)-1 && equal(path,root),24);
+#endif
     ExitProcess(42);
 }

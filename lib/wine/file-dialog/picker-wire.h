@@ -13,7 +13,8 @@ enum execute_file_picker_flags {
 };
 
 struct execute_file_picker_exchange {
-    /* filter_index is in/out. The provider may select a different type. */
+    /* filter_index is in/out. For Explorer multiselect, result_capacity
+     * returns the UTF-16 count including both terminating nulls. */
     DWORD options, filter_count, filter_index, result_capacity;
     LPCWSTR folder, filename, title, default_extension, ok_label, filename_label;
     const COMDLG_FILTERSPEC *filters;
