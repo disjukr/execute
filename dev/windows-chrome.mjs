@@ -15,7 +15,7 @@ import {resultHeadings,browserSearch} from "./chrome-search.mjs";
 import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamRanges,streamTiming} from "./chrome-stream.mjs";
 
 const {values} = parseArgs({options:{
-  serve:{type:"boolean"}, rebuild:{type:"boolean"},
+  serve:{type:"boolean"}, rebuild:{type:"boolean"}, offline:{type:"boolean"},
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
   devtools:{type:"boolean"}, idle:{type:"string"}, audio:{type:"boolean"}, download:{type:"boolean"},
   bookmark:{type:"boolean"}, print:{type:"boolean"}, "save-page":{type:"boolean"}, upload:{type:"boolean"},
@@ -29,7 +29,8 @@ const {values} = parseArgs({options:{
 if (values.help) {
   console.log("node dev/windows-chrome.mjs [--chrome PATH] [--runtime DIR] [--fonts-dir DIR]\n" +
     "  --interactive                                           Open a disposable desktop\n" +
-    "  --serve [--rebuild]                                     Print a local URL for an interactive guest in your browser\n" +
+    "  --serve [--rebuild]                                     Open a local Execute desktop with public web browsing\n" +
+    "  --offline                                               Use the local test page without external networking\n" +
     "  --html FILE | --pdf FILE | --url URL | --site HTTPS_URL Choose a different start page\n" +
     "  --expect-title TEXT [--scroll]                          Test the selected page instead of opening it interactively\n" +
     "  --lang en-US|ko                                         Guest browser language (default en-US)\n" +
@@ -76,6 +77,8 @@ const video=shortVideo || values["youtube-long"];
 const wiki=values["duckduckgo-wiki"];
 const duck=values.duckduckgo || wiki;
 const publicTest=duck || video;
+if (values.offline && (!serve || publicTest || shadertoy || values.site || values["allow-host"] || values["youtube-media"]))
+  throw Error("Use --offline with --serve without a public site or host list");
 if (publicTest) {
   if ([values.duckduckgo,wiki,values.youtube,searchVideo,values["youtube-long"]].filter(Boolean).length>1 ||
       shadertoy || values.site!==undefined ||
@@ -117,6 +120,10 @@ if (fixtures.length) {
 const pages = [values.url,values.html,values.pdf,values.site].filter(v => v !== undefined);
 if (pages.length > 1 || pages.some(v => !v.trim())) throw Error("Choose one of --html, --pdf, --url or --site");
 const custom = pages.length === 1;
+// Only the manual browser gets general web access. Explicit host lists,
+// local files and automated fixtures keep their original network policy.
+const publicWeb = serve && !values.offline && !fixtures.length && !values.html && !values.pdf &&
+  (!values.site || !!values.duckduckgo) && !shadertoy;
 if ((values.restart || values.devtools || values.bookmark || values.download || values.print ||
      values.windows || values["save-page"] || values.idle!==undefined) && (interactive || custom))
   throw Error("Use --restart, --devtools, --windows, --bookmark, --download, --upload, --save-page, --print and --idle with the default offline test");
@@ -132,7 +139,7 @@ const timeout = Number(values.timeout ?? (idle + (publicTest ? 900 : values.devt
 if (!Number.isFinite(timeout) || timeout <= 0) throw Error("Invalid --timeout");
 const out = resolve(values.out ?? "build/windows-chrome");
 const page = "tests/windows-chrome.html";
-const chromeRuntime = "build/windows-chrome-runtime";
+const chromeRuntime = serve ? "build/windows-chrome-web" : "build/windows-chrome-runtime";
 const runtime = resolve(values.runtime ??
   (serve || existsSync(join(chromeRuntime,page)) ? chromeRuntime : "build/windows-tests"));
 const standard = join(process.env.ProgramFiles ?? "C:/Program Files", "Google/Chrome/Application/chrome.exe");
@@ -159,7 +166,8 @@ if (!version) throw Error("No matching version directory with chrome.dll next to
 const guestApp = "C:\\Program Files\\Google\\Chrome\\Application\\";
 const home = "http://execute.test:8080/";
 const url = streamHttp ? "http://execute.test:8080/player" : values.html ? "file:///C:/Test/page.html" :
-  values.pdf ? "file:///C:/Test/document.pdf" : values.site ?? values.url ?? home;
+  values.pdf ? "file:///C:/Test/document.pdf" : values.site ?? values.url ??
+  (publicWeb ? "https://duckduckgo.com/" : home);
 if (!/^(?:https?:\/\/|file:\/\/\/|chrome:\/\/|about:blank)/i.test(url)) throw Error("Expected a guest URL");
 // Windows Chrome can discard chrome:// command-line URLs and start on a
 // new tab. Enter an explicitly selected internal page via its omnibox.
@@ -247,12 +255,12 @@ for (const dir of ["assets","assets/d3d11","assets/directwrite","demo"]) {
       routes.set(dir + "/" + entry.name,join(runtime,dir,entry.name));
   }
 }
-const sites = await resolveSites(values.site,values["allow-host"]);
+const sites = publicWeb && values.duckduckgo ? [] : await resolveSites(values.site,values["allow-host"]);
 const [site] = sites;
 const youtubeMedia = !!values["youtube-media"];
 if (youtubeMedia && !site) throw Error("--youtube-media requires --site https://www.youtube.com/...");
-const transport = site && siteTransport(sites,undefined,{youtubeMedia});
-const manifest = Buffer.from(JSON.stringify({version,files,fonts,url:internal ? home : url,lang,interactive,
+const transport = (publicWeb || site) && siteTransport(sites,undefined,{youtubeMedia,publicWeb});
+const manifest = Buffer.from(JSON.stringify({version,files,fonts,url:internal ? home : url,lang,interactive,desktop:serve,publicWeb,
   streamTracks:streamHttp ? trackSizes.length : undefined,
   sites:sites.map(s => s.hostname),webgl:!!(values.webgl || values.shader),offlineApp,youtubeMedia,shadertoy}));
 const prefix = "/" + randomUUID() + "/";
@@ -1290,7 +1298,8 @@ async function start(entry) {
     console.log("Windows Chrome " + version + " in Execute");
     console.log("Open this link on this machine. Press Ctrl+C to stop the server.");
     console.log(entry);
-    console.log("Guest HTTPS hosts: " + (sites.map(site=>site.hostname).join(", ") || "none (offline)"));
+    console.log(publicWeb ? "Guest web access: public IPv4 over HTTP and HTTPS" :
+      sites.length ? "Guest HTTPS hosts: " + sites.map(site=>site.hostname).join(", ") : "Guest networking: offline");
     return new Promise(resolve => process.once("SIGINT", resolve));
   }
   profile = mkdtempSync(join(root,"execute-chrome-"));

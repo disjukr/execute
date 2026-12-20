@@ -3,7 +3,9 @@
 Execute runs x86 and x86-64 Windows executables in the browser with Wine 11.23, kwemu, and WebAssembly. The runtime is available as [@disjukr/execute](lib/README.md).
 
 On Windows, run `pnpm dev:chrome` and open the printed local link to try your
-installed x64 Chrome inside Execute with a fresh in-memory profile. See the
+installed x64 Chrome on Execute's virtual desktop with a fresh in-memory
+profile. It opens DuckDuckGo with public web access.
+Use `pnpm dev:chrome --offline` for the local test page. See the
 [Windows Chrome walkthrough](dev/README.md#windows-chrome) for setup, site
 options and tests for navigation, text input and relaunch.
 

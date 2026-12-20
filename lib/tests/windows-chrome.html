@@ -2,10 +2,11 @@
 <meta charset="utf-8">
 <title>Execute · Windows Chrome</title>
 <style>
-  html, body, main { height: 100%; margin: 0 }
+  html, body, body > main, #desktop { height: 100%; margin: 0 }
   body { background: #1e3542; color: white; font: 16px/1.5 system-ui, sans-serif }
-  main { position: relative; overflow: hidden; isolation: isolate }
-  main > .execute-window:not([data-browser-window]) { z-index: 2147483647 }
+  body > main { position: relative; overflow: hidden; isolation: isolate }
+  body > main > .execute-window:not([data-browser-window]) { z-index: 2147483647 }
+  #desktop:has(.execute-window:not([hidden])) ~ output[data-starting] { display: none }
   #windows:not([hidden]) { display: flex; gap: 6px; position: fixed; bottom: 6px; left: 50%;
     transform: translateX(-50%); max-width: 92vw; padding: 5px; background: #132934; border-radius: 12px;
     box-shadow: 0 3px 14px #07192455; overflow-x: auto }

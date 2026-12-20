@@ -245,30 +245,40 @@ the printed `http://127.0.0.1:…` link in desktop Chrome on the same machine.
 
 ```powershell
 pnpm dev:chrome
-pnpm dev:chrome --duckduckgo
+pnpm dev:chrome --url https://ko.wikipedia.org/
+pnpm dev:chrome --offline
 pnpm dev:chrome --youtube-search
 pnpm dev:chrome --shadertoy --allow-host challenges.cloudflare.com
 ```
 
-The first command opens the offline test page. Type a name, click **Say
-hello**, then **Next page**. The other commands start on DuckDuckGo,
-YouTube or Shadertoy with the [HTTPS rules](#optional-https) for that site.
-Use the address bar inside the guest to navigate. The outer browser handles
-its own shortcuts. Each tab gets a new virtual profile, even while your
-usual Windows Chrome is running. Reloading the outer tab clears the guest
-profile and downloads. Use test data and keep the local link private.
+The first command launches Windows Chrome on the Execute desktop and opens
+DuckDuckGo. Click the guest address bar to navigate. The outer browser handles
+its own shortcuts. Drag a corner to resize Chrome or maximize it to follow the
+desktop size. Reopen Chrome with its desktop shortcut. Each outer tab gets a
+separate virtual profile, even while your usual Windows Chrome is running.
+Reloading the outer tab clears the guest profile and downloads. Use test data
+and keep the local link private.
+
+The default, `--duckduckgo` and `--url` modes allow web browsing. The local
+server resolves public DNS names to IPv4, pins each answer for the session
+and connects on TCP ports 80 and 443. Chrome handles HTTP and TLS in the guest.
+Local, private and special-use addresses, IPv6 and UDP are unavailable.
+Use `--offline` for the local test page. Type a name, click **Say hello**,
+then **Next page**. Local file fixtures stay offline. Explicit `--site`,
+YouTube and Shadertoy tests use [pinned HTTPS hosts](#optional-https).
 
 The command serves the browser test on loopback without launching another
 native browser. It uses Korean and fonts from `%WINDIR%\Fonts` by default.
 Pass `--lang en-US` for English. The first run builds the test runtime in
-`build/windows-chrome-runtime` if missing. After changing the runtime, use
+`build/windows-chrome-web` if missing. After changing the runtime, use
 `pnpm dev:chrome --rebuild`. Stop the server with Ctrl+C. Each start prints
 a new link.
 
 ### Open a separate app window
 
-To use a disposable native browser window, build the test runtime once
-and start the interactive desktop.
+For the automation harness in a disposable native browser window, build
+the test runtime once and start the interactive driver. This path manages
+the guest windows directly to observe process events and canvas coordinates.
 
 ```powershell
 node lib/build.js --with-tests build/windows-chrome-runtime
@@ -319,8 +329,8 @@ ANGLE and SwiftShader inside the emulated guest.
 
 ### Optional HTTPS
 
-The default setup gives the guest no route to the public Internet. To
-visit a public HTTPS site, pass `--site`. Add each extra resource host
+The automated and `--interactive` drivers start offline. To visit a public
+HTTPS site with a fixed set of hosts, pass `--site`. Add each extra resource host
 explicitly. For example, this opens the Korean Wikipedia article on Hangul.
 
 ```powershell

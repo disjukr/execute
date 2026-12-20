@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Optional TCP transport for user-selected HTTPS hosts. Windows Chrome
+// Optional TCP transport for web browsing and pinned HTTPS tests. Windows Chrome
 // performs the TLS handshake, certificate verification and HTTP parsing.
 import {randomUUID} from "node:crypto";
 import {lookup} from "node:dns/promises";
@@ -104,50 +104,55 @@ function receive(res,sockets,header) {
   timer = setTimeout(() => send("",204),100);
 }
 
-export function siteTransport(initial, dial = createConnection, {youtubeMedia=false, resolve=lookup} = {}) {
+export function siteTransport(initial, dial = createConnection, {youtubeMedia=false, publicWeb=false, resolve=lookup} = {}) {
+  if (publicWeb && (initial.length || youtubeMedia))
+    throw Error("Public browsing cannot be mixed with pinned hosts");
   if (youtubeMedia && initial[0]?.hostname !== "www.youtube.com")
     throw Error("--youtube-media requires --site https://www.youtube.com/...");
   const sites = initial.slice();
   const sockets = new Map();
   const counters = ({hostname}) => ({hostname,connections:0,received:0,sent:0,refused:0,idleTimeouts:0,errors:0});
   const stats = sites.map(counters);
-  const edges = new Map();
-  function mediaIndex(name) {
+  const lookups = new Map();
+  function siteIndex(name) {
     const known = sites.findIndex(site => site.hostname === name);
     if (known >= 0) return Promise.resolve(known);
-    if (edges.has(name)) return edges.get(name);
+    if (lookups.has(name)) return lookups.get(name);
     // Bound unsuccessful lookups as well as successful ones.
-    if (edges.size >= 24) return Promise.reject(Error("Media host limit"));
+    if (youtubeMedia && lookups.size >= 24) return Promise.reject(Error("Media host limit"));
     const pending = resolveSite("https://" + name,resolve).then(site => {
       stats.push(counters(site));
       return sites.push(site)-1;
     });
-    edges.set(name,pending);
+    lookups.set(name,pending);
+    if (publicWeb) pending.catch(() => lookups.delete(name));
     return pending;
   }
   function handle(req,res,path) {
     const fail = code => res.writeHead(code).end();
     if (path === "tests/peer/read" && req.method === "POST")
       return receive(res,sockets,req.headers["x-connections"]);
-    const prefix = "tests/peer/media/";
-    if (youtubeMedia && req.method === "POST" && path.startsWith(prefix)) {
+    const prefix = publicWeb ? "tests/peer/resolve/" : "tests/peer/media/";
+    if ((publicWeb || youtubeMedia) && req.method === "POST" && path.startsWith(prefix)) {
       const name = path.slice(prefix.length);
-      if (!videoEdge.test(name)) return fail(404);
-      return mediaIndex(name).then(index => {
-        res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(String(index));
+      if (publicWeb ? !/^[a-z0-9.-]+$/.test(name) : !videoEdge.test(name)) return fail(404);
+      return siteIndex(name).then(index => {
+        const reply = publicWeb ? {index,address:sites[index].address} : index;
+        res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"}).end(JSON.stringify(reply));
       }, () => fail(404));
     }
     // Only an index into the pinned set can select a TCP destination.
-    const match = /^tests\/peer\/(0|[1-9]\d?)\/([a-f0-9-]*)$/.exec(path);
+    const match = /^tests\/peer\/(0|[1-9]\d*)\/(http\/)?([a-f0-9-]*)$/.exec(path);
     const site = match && sites[Number(match[1])];
-    if (!site) return fail(404);
-    const token = match[2];
+    if (!site || (match[2] && !publicWeb)) return fail(404);
+    const port = match[2] ? 80 : 443;
+    const token = match[3];
     if (req.method === "POST" && !token) {
       const counts = stats[Number(match[1])];
-      if (sockets.size >= capacity) { counts.refused++; return fail(503); }
+      if (!publicWeb && sockets.size >= capacity) { counts.refused++; return fail(503); }
       const id = randomUUID();
-      const tcp = dial({host:site.address, port:443, family:4, allowHalfOpen:true});
-      sockets.set(id,{tcp,site,counts});
+      const tcp = dial({host:site.address, port, family:4, allowHalfOpen:true});
+      sockets.set(id,{tcp,site,port,counts});
       tcp.setTimeout(60000, () => {
         if (!tcp.destroyed) counts.idleTimeouts++;
         tcp.destroy();
@@ -165,7 +170,7 @@ export function siteTransport(initial, dial = createConnection, {youtubeMedia=fa
       return;
     }
     const entry = sockets.get(token);
-    if (!entry || entry.site !== site || entry.tcp.destroyed) return fail(404);
+    if (!entry || entry.site !== site || entry.port !== port || entry.tcp.destroyed) return fail(404);
     const {tcp} = entry;
     if (req.method === "DELETE") {
       tcp.destroy();

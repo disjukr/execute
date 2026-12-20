@@ -17,6 +17,8 @@ type Inputs = {
   lang: string;
   sites: string[];
   interactive: boolean;
+  desktop: boolean;
+  publicWeb: boolean;
   webgl: boolean;
   offlineApp: boolean;
   youtubeMedia: boolean;
@@ -65,7 +67,7 @@ async function loadInput(index:number, size:number, path:string) {
 async function prepare() {
   const response = await fetch("chrome-inputs");
   if (!response.ok) throw Error("Use dev/windows-chrome.mjs to provide a local Chrome installation.");
-  const { files, fonts, version, url, lang, sites, interactive, webgl, offlineApp, youtubeMedia, shadertoy, streamTracks }: Inputs = await response.json();
+  const { files, fonts, version, url, lang, sites, interactive, desktop, publicWeb, webgl, offlineApp, youtubeMedia, shadertoy, streamTracks }: Inputs = await response.json();
   if (webgl && (sites.length || url!=="file:///C:/Test/page.html"))
     throw Error("--webgl is only available for the offline WebGL test");
   if (shadertoy && (new URL(url).origin!=="https://www.shadertoy.com" || sites[0]!=="www.shadertoy.com" ||
@@ -190,15 +192,22 @@ async function prepare() {
   const filePicker: GuestFilePickerProvider = (request,signal) =>
     pick({...request,folder:downloads},signal) as ReturnType<GuestFilePickerProvider>;
   const dataProtectionKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+  const shortcut={path:app + "chrome.exe", args, d3d11Preview:false};
+  const providers={assetsURL:"../assets/",locale:"ko_KR" as const,fileSystem,filePicker,registry,dataProtectionKey};
+  const network=()=>testNetwork(path => {
+    if (probe.requests.length < 256) probe.requests.push(path);
+  }, sites,offlineApp ? (probe.session===1 ? "install" : "offline") : undefined,youtubeMedia,stream,publicWeb);
+  if (desktop) {
+    const {mountDesktop}=await import("./chrome-desktop");
+    probe.session++;
+    mountDesktop(display,status,version,{...providers,network:network(),
+      shortcuts:[{...shortcut,label:"Google Chrome"}],autoRun:shortcut});
+    return;
+  }
   const pids=new Set<number>();
   const updateWindows=chromeWindows(document.getElementById("windows")!,lang);
-  const launch = (drained: () => void) => runExecutable({path:app + "chrome.exe", args, d3d11Preview:false}, {
-    display, assetsURL:"../assets/", locale:"ko_KR", fileSystem, filePicker,
-    registry, signal:controller.signal, isMuted:() => !interactive,
-    dataProtectionKey,
-    network:testNetwork(path => {
-      if (probe.requests.length < 256) probe.requests.push(path);
-    }, sites,offlineApp ? (probe.session===1 ? "install" : "offline") : undefined,youtubeMedia,stream),
+  const launch = (drained: () => void) => runExecutable(shortcut, {
+    ...providers,display,signal:controller.signal,isMuted:() => !interactive,network:network(),
     onShellEvent(event,send) {
       updateWindows(event,send);
       if (event.kind === "drained") drained();
@@ -218,10 +227,12 @@ async function prepare() {
   return {launch,version,lang,pids};
 }
 
-try {
+async function main() {
   // Keep the same ephemeral guest drive, registry and data protection key
   // across relaunches. Closing the host page discards all three.
-  const {launch,version,lang,pids}=await prepare();
+  const session=await prepare();
+  if (!session) return;
+  const {launch,version,lang,pids}=session;
   while (!controller.signal.aborted) {
     probe.exit=undefined;
     pids.clear();
@@ -244,8 +255,9 @@ try {
     status.append(button);
     await new Promise<void>(resolve => button.addEventListener("click",() => resolve(),{once:true}));
   }
-} catch (error) {
+}
+await main().catch(error => {
   probe.failure = String(error);
   status.textContent = probe.failure;
   status.hidden = false;
-}
+});

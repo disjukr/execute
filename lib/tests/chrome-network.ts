@@ -97,11 +97,14 @@ function connection(signal: AbortSignal, onRequest: (path: string) => void, peer
 }
 
 export function testNetwork(onRequest: (path: string) => void, initial: string[] = [], app?: "install" | "offline",
-  youtubeMedia=false, stream?: StreamFixture): ExecuteNetwork {
+  youtubeMedia=false, stream?: StreamFixture, publicWeb=false): ExecuteNetwork {
   const sites=initial.slice();
   const readers=siteReaders();
   if ((app || stream) && sites.length) throw Error("The offline test cannot connect to public sites");
   if (app && stream) throw Error("Choose one test peer");
+  if (publicWeb && (app || stream || sites.length || youtubeMedia))
+    throw Error("Public browsing requires a separate network");
+  const webPeers=new Map<string,number>();
   const addresses = sites.map((_,index) => "192.0.2." + (16 + index));
   return {
     async getAdaptersInfo() {
@@ -109,9 +112,18 @@ export function testNetwork(onRequest: (path: string) => void, initial: string[]
         physicalAddress: Uint8Array.of(2,0,0,0,0,1), gateway: "192.0.2.1",
         addresses: [{ ip: "192.0.2.8", mask: "255.255.255.0" }] }];
     },
-    async resolve(host, {family}) {
+    async resolve(host, {family,signal}) {
       if (family === 6) return [];
       const name = host.toLowerCase();
+      if (publicWeb && name!=="execute.test" && name!=="images.execute.test") {
+        const reply=await fetch("peer/resolve/"+encodeURIComponent(name),{method:"POST",signal});
+        if (!reply.ok) return [];
+        const {index,address}=await reply.json();
+        if (!Number.isSafeInteger(index) || index<0 || typeof address!=="string") return [];
+        webPeers.set(address,index);
+        onRequest("DNS "+name);
+        return [address];
+      }
       let index = sites.indexOf(name);
       if (index < 0 && youtubeMedia && /\.(googlevideo\.com|c\.youtube\.com)$/.test(name)) {
         const reply = await fetch("peer/media/" + encodeURIComponent(name), {method:"POST"});
@@ -142,6 +154,12 @@ export function testNetwork(onRequest: (path: string) => void, initial: string[]
       if (stream) {
         if (peer.ip===ip && peer.port===8080) return connection(signal,onRequest,"main",stream);
         throw Error("Connection refused");
+      }
+      const webIndex=webPeers.get(peer.ip);
+      if (webIndex!==undefined && (peer.port===80 || peer.port===443)) {
+        const socket=await siteConnection(webIndex,signal,readers,peer.port);
+        onRequest("TCP "+peer.ip+":"+peer.port);
+        return socket;
       }
       const index = addresses.indexOf(peer.ip);
       if (index >= 0 && peer.port === 443) {

@@ -8,7 +8,11 @@ import {join} from "node:path";
 import {createInterface} from "node:readline";
 import {test} from "node:test";
 
-test("serve a private interactive Chrome link without launching a host browser", {timeout:15000}, async t => {
+for (const [mode,options,url,publicWeb] of [
+  ["web",[],"https://duckduckgo.com/",true],
+  ["custom page",["--url","https://example.org/"],"https://example.org/",true],
+  ["offline",["--offline"],"http://execute.test:8080/",false],
+]) test("serve a private Chrome desktop without launching a host browser, "+mode, {timeout:15000}, async t => {
   const dir=mkdtempSync(join(tmpdir(),"execute-serve-"));
   const version="1.2.3.4";
   const exe=join(dir,"chrome.exe");
@@ -29,7 +33,7 @@ test("serve a private interactive Chrome link without launching a host browser",
   writeFileSync(join(dir,"tests/windows-chrome.html"),"desktop");
   writeFileSync(join(dir,"private.txt"),"unrelated");
   const child=spawn(process.execPath,[join(import.meta.dirname,"windows-chrome.mjs"),
-    "--serve","--chrome",exe,"--runtime",dir,"--lang","ko"],{
+    "--serve","--chrome",exe,"--runtime",dir,"--lang","ko",...options],{
     windowsHide:true, env:{...process.env,WINDIR:dir,CHROME:join(dir,"no-browser")},
     stdio:["ignore","pipe","inherit"],
   });
@@ -50,11 +54,16 @@ test("serve a private interactive Chrome link without launching a host browser",
   assert.equal(page.headers.get("cross-origin-embedder-policy"),"require-corp");
   const manifest=await (await fetch(new URL("chrome-inputs",entry))).json();
   assert.equal(manifest.interactive,true);
+  assert.equal(manifest.desktop,true);
+  assert.equal(manifest.publicWeb,publicWeb);
   assert.equal(manifest.version,version);
   assert.equal(manifest.lang,"ko");
   assert.equal(manifest.fonts["malgun.ttf"],"Malgun Gothic");
   assert.deepEqual(manifest.sites,[]);
-  assert.equal(manifest.url,"http://execute.test:8080/");
+  assert.equal(manifest.url,url);
+  // A cross-origin caller cannot use a leaked peer route.
+  const peer=new URL("peer/resolve/example.org",entry);
+  assert.equal((await fetch(peer,{method:"POST",headers:{origin:"https://example.org"}})).status,404);
   assert.equal((await fetch(new URL("/tests/chrome-inputs",entry))).status,404);
   assert.equal((await fetch(new URL("../private.txt",entry))).status,404);
 });

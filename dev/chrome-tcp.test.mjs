@@ -35,6 +35,26 @@ test("continuous reads do not wait for an idle peer on every chunk",async () => 
   }
 });
 
+test("an idle read batch cannot starve later browser connections", async () => {
+  const batches=[];
+  const readers=siteReaders(async (path,{headers})=>{
+    const ids=headers["X-Connections"].split(",");
+    batches.push(ids);
+    assert.ok(ids.length<=16);
+    if (batches.length>4) throw Error("No progress");
+    if (!ids.includes("20")) return new Response(null,{status:204});
+    return new Response(Uint8Array.of(42),{headers:{"X-Connection":"20"}});
+  });
+  const pulls=Array.from({length:21},(_,i)=>readers.pull(String(i),{
+    enqueue(bytes) { assert.equal(i,20); assert.equal(bytes[0],42); },
+    error(e) { throw e; },
+  }));
+  await pulls[20];
+  for (let i=0;i<20;i++) readers.cancel(String(i),true);
+  await Promise.all(pulls);
+  assert.ok(batches.some(ids=>ids.includes("20")));
+});
+
 test("site mode is opt-in and resolves each allowed hostname once",async () => {
   const lookedUp=[];
   async function resolve(name,options) {
@@ -65,7 +85,7 @@ function fixture(options) {
   const attempts=[];
   const sites=[{hostname:options?.youtubeMedia ? "www.youtube.com" : "example.org",address:"93.184.216.34"},
     {hostname:"cdn.example.org",address:"93.184.216.35"}];
-  const transport=siteTransport(sites,options => {
+  const transport=siteTransport(options?.publicWeb ? [] : sites,options => {
     const sent=[];
     const socket=new Duplex({
       read(){},
@@ -93,6 +113,46 @@ function fixture(options) {
   const read=(...ids)=>request("POST","read",undefined,{"x-connections":ids.join(",")});
   return {transport,attempts,request,read};
 }
+
+test("web browsing pins public DNS answers and binds sockets to HTTP or HTTPS",async () => {
+  assert.equal(fixture().request("POST","resolve/example.org").code,404);
+  assert.equal(fixture().request("POST","0/http/").code,404);
+  assert.throws(()=>siteTransport([{}],undefined,{publicWeb:true}),/pinned/);
+  const resolved=[];
+  const {transport,attempts,request}=fixture({publicWeb:true,resolve:async name=>{
+    resolved.push(name);
+    return {address:name==="private.example.org" ? "192.168.0.1" : "93.184.216.37"};
+  }});
+  const lookup=async name=>{
+    const r=request("POST","resolve/"+name);
+    const parts=[];
+    for await (const chunk of r) parts.push(chunk);
+    return r.code===200 ? JSON.parse(Buffer.concat(parts)) : r.code;
+  };
+  assert.equal(request("POST","0/").code,404);
+  assert.equal(request("GET","resolve/example.org").code,404);
+  for (const invalid of ["localhost","a.local","127.0.0.1","0x7f000001","name@example.org",
+    "example.org:443","example.org/","example.org%2F","example.org?x","example.org#x"])
+    assert.equal(await lookup(invalid),404);
+  assert.deepEqual(resolved,[]);
+  assert.equal(await lookup("private.example.org"),404);
+  const site={index:0,address:"93.184.216.37"};
+  assert.deepEqual(await Promise.all([lookup("example.org"),lookup("example.org")]),[site,site]);
+  assert.deepEqual(await lookup("example.org"),site);
+  assert.deepEqual(resolved,["private.example.org","example.org"]);
+  assert.equal(request("POST","0/8080/").code,404);
+  assert.equal(attempts.length,0);
+  for (const [path,port,other] of [["0/",443,"0/http/"],["0/http/",80,"0/"]]) {
+    const r=request("POST",path);
+    const {socket,options}=attempts.at(-1);
+    assert.deepEqual(options,{host:site.address,port,family:4,allowHalfOpen:true});
+    socket.emit("connect");
+    const id=r.headers["X-Connection"];
+    assert.equal(request("DELETE",other+id).code,404);
+    assert.equal(request("DELETE",path+id).code,204);
+  }
+  transport.close();
+});
 
 test("video edge discovery is opt-in, bounded, public and pinned before opening TCP", async () => {
   const name="rr4---sn-oguelnsr.googlevideo.com";

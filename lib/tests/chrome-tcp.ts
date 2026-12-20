@@ -13,7 +13,15 @@ export function siteReaders(request: typeof fetch = fetch) {
     reading = true;
     try {
       while (pending.size) {
-        const response = await request("peer/read", { method:"POST", headers:{"X-Connections":[...pending.keys()].join(",")} });
+        // Keep the header small even when many tabs have idle connections.
+        // Rotate each batch so a group of idle sockets cannot starve a page.
+        const ids = [...pending.keys()].slice(0,16);
+        if (pending.size>ids.length) for (const id of ids) {
+          const reader=pending.get(id)!;
+          pending.delete(id);
+          pending.set(id,reader);
+        }
+        const response = await request("peer/read", { method:"POST", headers:{"X-Connections":ids.join(",")} });
         if (response.status===204) continue;
         const id = response.headers.get("X-Connection");
         if (!id) throw Error("Missing TCP socket on read");
@@ -53,8 +61,9 @@ export function siteReaders(request: typeof fetch = fetch) {
   };
 }
 
-export async function siteConnection(index: number, signal: AbortSignal, readers: ReturnType<typeof siteReaders>): Promise<TcpConnection> {
-  const base = "peer/" + index + "/";
+export async function siteConnection(index: number, signal: AbortSignal, readers: ReturnType<typeof siteReaders>, port=443): Promise<TcpConnection> {
+  if (port!==443 && port!==80) throw Error("Unsupported web port");
+  const base = "peer/" + index + (port===80 ? "/http/" : "/");
   const response = await fetch(base, { method:"POST", signal });
   const id = response.headers.get("X-Connection") ?? "";
   if (!response.ok || !id) throw Error("Connection refused (" + response.status + ")");
