@@ -74,6 +74,7 @@ GetStretchBltMode @58
 SetStretchBltMode @116
 BitBlt @3
 DisplayMenu @27
+DisplaySetMenu @1005
 CreateRectRgn=NtGdiCreateRectRgn @17
 NtGdiCreateRectRgn @73
 CreateRoundRectRgn=NtGdiCreateRoundRectRgn @19

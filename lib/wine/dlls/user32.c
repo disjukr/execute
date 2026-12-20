@@ -107,6 +107,7 @@ __declspec(dllimport) void *DisplayBits(HDC);
 __declspec(dllimport) HMENU DisplayFreeDC(HDC);
 #ifdef _WIN64
 __declspec(dllimport) HMENU DisplayMenu(HDC);
+__declspec(dllimport) BOOL DisplaySetMenu(HDC,HMENU);
 #endif
 #endif
 
@@ -3866,6 +3867,21 @@ BOOL WINAPI ShowWindowAsync(HWND hwnd,int command)
 #include "user32-display-paths.h"
 #endif
 #include "user32-menu-items.h"
+
+#ifdef _WIN64
+BOOL WINAPI SetMenu(HWND hwnd,HMENU menu)
+{
+    if (!IsWindow(hwnd)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
+    if (GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_CHILD) return FALSE;
+    if (menu && !checked_menu(menu)) return FALSE;
+    HDC dc=DisplayWindowDC(hwnd);
+    if (!dc || !DisplaySetMenu(dc,menu)) return FALSE;
+    /* The detached menu belongs to the application. Only the current menu
+     * is released when the window DC is destroyed. */
+    GuiRequest(hwnd,GUI_MENU_ITEM_STATE,0,(unsigned *)menu);
+    return TRUE;
+}
+#endif
 
 static BOOL change_pointer_capture(HWND hwnd,HWND *previous)
 {

@@ -144,6 +144,13 @@ static HMENU DisplayMenu(HDC dc)
     const struct wine_gdi_window *w=wine_gdi_window_by_dc(dc);
     return w ? w->menu : NULL;
 }
+static BOOL DisplaySetMenu(HDC dc,HMENU menu)
+{
+    struct wine_gdi_window *w=wine_gdi_window_by_dc(dc);
+    if (!w) return FALSE;
+    w->menu=menu;
+    return TRUE;
+}
 static void *wine_gdi_window_rgba(HDC dc,const RECT *box)
 {
     struct wine_gdi_window *w=wine_gdi_window_by_dc(dc);

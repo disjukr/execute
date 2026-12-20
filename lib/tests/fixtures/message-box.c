@@ -481,6 +481,13 @@ void start(void)
         ExitProcess(102);
     check_classic_theme_animation(theme);
     check_buffered_paint(theme,owner);
+    HMENU first_menu=CreateMenu(),second_menu=CreateMenu();
+    if (!first_menu || !second_menu || !AppendMenuW(first_menu,MF_STRING,10,L"First") ||
+        !AppendMenuW(second_menu,MF_STRING,20,L"Second") ||
+        !SetMenu(owner,first_menu) || GetMenu(owner)!=first_menu ||
+        !SetMenu(owner,second_menu) || GetMenu(owner)!=second_menu ||
+        GetMenuItemID(first_menu,0)!=10 || !DestroyMenu(first_menu) ||
+        !SetMenu(owner,NULL) || GetMenu(owner) || !DestroyMenu(second_menu)) ExitProcess(303);
     BOOL (WINAPI *metrics)(UINT,UINT,void *,UINT,UINT)=
         (void *)GetProcAddress(GetModuleHandleW(L"user32.dll"),"SystemParametersInfoForDpi");
     static ICONMETRICSW low={.cbSize=sizeof(low)}, high={.cbSize=sizeof(high)};

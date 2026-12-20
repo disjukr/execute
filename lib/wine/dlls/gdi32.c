@@ -3876,6 +3876,22 @@ HMENU DisplayMenu(HDC h) {
     DC *dc=get_dc_ptr(h); if(!dc)return NULL;
     HMENU m=((browser_device *)dc->physDev)->menu; release_dc_ptr(dc);return m;
 }
+BOOL DisplaySetMenu(HDC h,HMENU menu)
+{
+    DC *dc=get_dc_ptr(h);
+    if (!dc) return FALSE;
+    BOOL found=FALSE;
+    pthread_mutex_lock(&gdi_lock);
+    for (browser_device *d=devices;d;d=d->next)
+        if (&d->dev==dc->physDev) {
+            d->menu=menu;
+            found=TRUE;
+            break;
+        }
+    pthread_mutex_unlock(&gdi_lock);
+    release_dc_ptr(dc);
+    return found;
+}
 
 #include "gdi-uniscribe.h"
 #include "gdi-character-placement.h"
