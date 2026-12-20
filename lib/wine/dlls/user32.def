@@ -469,3 +469,4 @@ SetDialogControlDpiChangeBehavior @428
 GetMenuItemInfoW @431
 GetKeyboardLayoutNameA @432
 SetMenu @433
+GetKeyNameTextW @434

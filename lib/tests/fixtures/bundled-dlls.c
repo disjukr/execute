@@ -1092,6 +1092,10 @@ static void check_layout_id(void)
         ansi[KL_NAMELENGTH]!='!' || ansi[KL_NAMELENGTH-1]) ExitProcess(42740);
     for (unsigned i=0;i<KL_NAMELENGTH;++i)
         if ((BYTE)ansi[i]!=wide[i]) ExitProcess(42741);
+    if (GetKeyNameTextW(0x001e0000,wide,KL_NAMELENGTH)!=1 || wide[0]!='A' || wide[1] ||
+        GetKeyNameTextW(0x001c0000,wide,KL_NAMELENGTH)!=5 || lstrcmpW(wide,L"Enter") ||
+        GetKeyNameTextW(0x011c0000,wide,4)!=3 || lstrcmpW(wide,L"Num") ||
+        GetKeyNameTextW(0x001e0000,wide,1) || wide[0]) ExitProcess(42742);
 }
 
 static void check_menu_item_info(void)
