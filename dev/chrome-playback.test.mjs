@@ -1,7 +1,39 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {MissingPicture,playbackButton,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
+import {MissingPicture,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
+
+test("a playback error needs the exclamation, surrounding ring and adjacent message",()=>{
+  const width=1034,height=737,pixels=new Uint8ClampedArray(width*height*4);
+  const paint=(x,y,value)=>pixels.fill(value,4*(y*width+x),4*(y*width+x)+3);
+  const read=()=>playbackError(pixels,width,height);
+  pixels.fill(40);
+  assert.equal(read(),false);
+  for (let j=-40;j<=40;j++) for (let i=-40;i<=40;i++) {
+    const r=i*i+j*j;
+    if (r>=32**2 && r<=40**2) paint(113+i,338+j,191);
+  }
+  assert.equal(read(),false);
+  for (let y=316;y<360;y++) for (let x=178;x<470;x+=4) paint(x,y,238);
+  assert.equal(read(),false);
+  for (let y=-20;y<20;y++) for (let x=-4;x<=4;x++)
+    if (y<4 || y>=12) paint(113+x,338+y,191);
+  assert.equal(read(),true);
+  for (let y=316;y<360;y++) for (let x=178;x<470;x+=4) paint(x,y,40);
+  assert.equal(read(),false);
+  assert.equal(playbackError(pixels,840,height),false);
+});
+
+test("the player error must persist for three seconds without new audio",()=>{
+  const failed=watchPlaybackError();
+  const sample=(ms,nonzero,playerError=true)=>failed({pcm:{nonzero},playerError},ms);
+  assert.equal(sample(200,77),false);
+  assert.equal(sample(3400,88),false);
+  assert.equal(sample(4400,88,false),false);
+  assert.equal(sample(6900,88),false);
+  assert.equal(sample(9899,88),false);
+  assert.equal(sample(9900,88),true);
+});
 
 const black=new Array(700).fill(0);
 const pattern=black.map((_,i)=>i%2 ? 170 : 40);

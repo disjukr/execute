@@ -37,6 +37,44 @@ export function playbackButton(pixels,width,height) {
   return {x,y,hovered};
 }
 
+// A YouTube playback error can replace a moving picture. Check the gray
+// exclamation ring and the adjacent message on the dark player panel.
+// A spinner, pause overlay or blank player has no such combination.
+export function playbackError(pixels,width,height) {
+  if (width<860 || height<454) return false;
+  const gray=(x,y,v)=>{
+    const i=4*(y*width+x);
+    return Math.abs(pixels[i]-v)<7 && pixels[i]===pixels[i+1] && pixels[i]===pixels[i+2];
+  };
+  for (let y=284;y<=392;y+=2) for (let x=62;x<=164;x+=2) {
+    if (!gray(x,y,191) || !gray(x,y-16,191) || !gray(x,y+16,191) ||
+        !gray(x,y+8,40) || !gray(x-20,y,40) || !gray(x+20,y,40) ||
+        !gray(x-36,y,191) || !gray(x+36,y,191) ||
+        !gray(x,y-36,191) || !gray(x,y+36,191) ||
+        !gray(x-25,y-25,191) || !gray(x+25,y-25,191) ||
+        !gray(x-25,y+25,191) || !gray(x+25,y+25,191)) continue;
+    let ink=0,background=0;
+    for (let j=y-49;j<=y+49;j+=2) for (let i=x+60;i<x+392;i+=2) {
+      if (gray(i,j,238)) ink++;
+      if (gray(i,j,40)) background++;
+    }
+    if (ink>120 && background>5800) return true;
+  }
+  return false;
+}
+
+// Require repeated observations with no fresh sound. Ignore a transient
+// repaint and do not allow error text to serve as evidence of motion.
+export function watchPlaybackError() {
+  let pending;
+  return (state,now)=>{
+    if (!state.playerError) { pending=undefined; return false; }
+    const samples=state.pcm?.nonzero;
+    if (!pending || samples!==pending.samples) pending={since:now,samples};
+    return now-pending.since>=3000;
+  };
+}
+
 export class MissingPicture extends Error {}
 
 // Audio samples come from the guest's stereo 48 kHz mixer. A delayed

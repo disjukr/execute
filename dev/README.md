@@ -389,6 +389,9 @@ and fonts.googleapis.com. A missed picture interval fails the check.
 The launcher saves an `02-missed-*.png` screenshot and continues observing
 the later intervals to distinguish delayed playback from a frozen player.
 The `missedPictures` array in `failure.json` records the gaps.
+The launcher also checks for YouTube's error icon next to a message.
+When that panel persists for three seconds without fresh audio, it stops
+the check and saves `last.playerError` and the screenshot in the output.
 
 These checks depend on live content and the current desktop page layout.
 They default to a 900-second timeout. For manual testing, replace `--out`

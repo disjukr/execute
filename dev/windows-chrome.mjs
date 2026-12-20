@@ -10,7 +10,7 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
-import {MissingPicture,playbackButton,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo} from "./chrome-playback.mjs";
+import {MissingPicture,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
 import {resultHeadings,videoSearch} from "./chrome-search.mjs";
 import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamRanges,streamTiming} from "./chrome-stream.mjs";
 
@@ -361,7 +361,7 @@ function monitorMidi() {
 
 // Runs on the host page. Locate the test button from the guest framebuffer,
 // never from a host DOM mirror of the page that Windows Chrome rendered.
-function sample(video,shader,readTrack,readHeadings,readFrame,readVideoSearch,readPlayButton) {
+function sample(video,shader,readTrack,readHeadings,readFrame,readVideoSearch,readPlayButton,readError) {
   if (!window.chromeProbe) return;
   const candidates = [...document.querySelectorAll("main canvas")].filter(c =>
     c.getBoundingClientRect().width >= 600 && c.getBoundingClientRect().height >= 380);
@@ -522,6 +522,7 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readVideoSearch,re
     for (let y=217;y<453;y+=12) for (let x=136;x<550;x+=12)
       frame.push(pixels[4*(y*width+x)+1]);
     state.player=frame;
+    if (readError(pixels,width,height)) state.playerError=true;
     const play=readPlayButton(pixels,width,height);
     if (play) state.play={x:rect.x+play.x,y:rect.y+play.y,hovered:play.hovered};
     Object.assign(state,readTrack(pixels,width,height));
@@ -577,7 +578,8 @@ async function drive(cdp,entry) {
     (values.duckduckgo ? resultHeadings.toString() : "null")+","+
     (streamTest ? streamFrame.toString() : "null")+","+
     (searchVideo ? videoSearch.toString() : "null")+","+
-    (video ? playbackButton.toString() : "null")+")";
+    (video ? playbackButton.toString() : "null")+","+
+    (video ? playbackError.toString() : "null")+")";
   async function readState() {
     const snapshot = await call("Runtime.evaluate",{expression:sampleExpression,returnByValue:true});
     if (snapshot.exceptionDetails) throw Error(snapshot.exceptionDetails.exception?.description);
@@ -622,6 +624,7 @@ async function drive(cdp,entry) {
     await until("01-selected-"+kind,s => s.picker?.selected==="Execute ready."+kind && s.picker.choose);
     await click(state.picker.choose.x,state.picker.choose.y);
   }
+  const failedPlayback=watchPlaybackError();
   async function until(name,accept,exiting=false,pending) {
     let seen;
     let reportAfter=Date.now()+60000;
@@ -638,6 +641,10 @@ async function drive(cdp,entry) {
       if (offlineApp && state.title?.startsWith("Memo failed")) throw Error(state.title);
       if (values.upload && state.title?.startsWith("File check failed")) throw Error(state.title);
       if (streamTest && state.title?.startsWith("Stream failed")) throw Error(state.title);
+      if (video && !exiting && state.title?.startsWith(values["expect-title"])) {
+        if (failedPlayback(state,Date.now())) throw Error("YouTube displayed a playback error during "+name);
+        if (state.playerError) continue;
+      }
       // A search result can autoplay. Don't wait for, or count, a
       // recommended video if we missed the end of the selected clip.
       if (shortVideo && !exiting && (state.pcm?.nonzero>=20*48000 ||
@@ -1232,7 +1239,8 @@ async function drive(cdp,entry) {
       const {title,progress,pcm,active,exit,play,edges,thumb,focused,search,trackEnd,clockMatch}=state ?? {};
       writeFileSync(join(out,"failure.json"),JSON.stringify({
         version,checkpoints,missedPictures,transfers:transport?.stats,
-        last:{ms:Date.now()-start,title,progress,pcm,active,exit,play,edges,thumb,focused,search,trackEnd,clockMatch},
+        last:{ms:Date.now()-start,title,progress,pcm,active,exit,play,edges,thumb,focused,search,trackEnd,clockMatch,
+          playerError:state?.playerError},
       },null,2)+"\n");
     }
     throw error;
