@@ -2940,11 +2940,19 @@ static LRESULT dispatch_message(const MSG *msg,BOOL ansi)
 #endif
         unsigned size=(unsigned)msg->lParam;
         const unsigned resize=msg->wParam==SIZE_MAXIMIZED ? GUI_RESIZE_MAXIMIZED : GUI_RESIZE;
-        if (!DisplayResizeDC(DisplayWindowDC(msg->hwnd),LOWORD(size),HIWORD(size)) ||
+        RECT previous,outer;
+        if (!GetWindowRect(msg->hwnd,&previous) ||
+            !DisplayResizeDC(DisplayWindowDC(msg->hwnd),LOWORD(size),HIWORD(size)) ||
             !GuiRequest(msg->hwnd,resize,size,NULL)) return 0;
         set_resize_state(msg);
-        WNDPROC target=window_procedure(msg->hwnd);
-        if (target) target(msg->hwnd,WM_SIZE,msg->wParam,size);
+        /* A desktop resize is a position change too. Custom frames lay out
+         * their child windows here, before DefWindowProc sends WM_SIZE. */
+        if (!GetWindowRect(msg->hwnd,&outer)) return 0;
+        WINDOWPOS changed={msg->hwnd,NULL,outer.left,outer.top,outer.right-outer.left,
+                           outer.bottom-outer.top,SWP_NOACTIVATE|SWP_NOZORDER};
+        if (previous.left==outer.left && previous.top==outer.top)
+            changed.flags|=SWP_NOMOVE|WINDOW_POSITION_NOCLIENTMOVE;
+        SendMessageW(msg->hwnd,WM_WINDOWPOSCHANGED,0,(LPARAM)&changed);
         return InvalidateRect(msg->hwnd,NULL,FALSE);
 #else
         set_resize_state(msg);

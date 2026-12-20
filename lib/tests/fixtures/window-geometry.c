@@ -32,8 +32,22 @@ static BOOL matches(RECT r,LONG l,LONG t,LONG rr,LONG b)
 }
 static BOOL point_matches(POINT p,LONG x,LONG y) { return p.x==x && p.y==y; }
 static BOOL full_client;
+static HWND resizing;
+static unsigned resize_step;
 static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
+    if (hwnd==resizing && msg==WM_WINDOWPOSCHANGED) {
+        const WINDOWPOS *pos=(const WINDOWPOS *)l;
+        RECT client;
+        if (resize_step++ || pos->hwnd!=hwnd || pos->x!=-17 || pos->y!=26 || pos->cx!=158 ||
+            pos->cy!=124 || (pos->flags&SWP_NOSIZE) || !(pos->flags&SWP_NOMOVE) ||
+            !CLIENT_RECT(hwnd,&client) || !matches(client,0,0,142,85)) ExitProcess(17);
+        return DefWindowProcW(hwnd,msg,w,l);
+    }
+    if (hwnd==resizing && msg==WM_SIZE) {
+        if (resize_step++!=1 || w!=SIZE_RESTORED || l!=MAKELPARAM(142,85)) ExitProcess(18);
+        return 0;
+    }
     if (msg==WM_NCCALCSIZE && !full_client) return DefWindowProcW(hwnd,msg,w,l);
     if (msg==WM_NCCREATE) {
         /* The server's outer frame must exist before user callbacks. */
@@ -79,7 +93,10 @@ void start(void)
     /* Drive the existing process-group resize path, including DIB resize and
      * the server's accepted new client extent. No host OS window is used. */
     MSG resize={.hwnd=win,.message=0x80000001,.wParam=SIZE_RESTORED,.lParam=MAKELPARAM(142,85)};
+    resizing=win;
     DispatchMessageW(&resize);
+    resizing=NULL;
+    if (resize_step!=2) ExitProcess(19);
     if (!CLIENT_RECT(win,&out) || !matches(out,0,0,142,85) ||
         !WINDOW_RECT(win,&out) || !matches(out,-17,26,141,150)) ExitProcess(8);
 
