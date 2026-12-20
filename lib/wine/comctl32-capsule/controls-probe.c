@@ -232,10 +232,30 @@ static __declspec(noinline) void check_list(HWND parent)
 static __declspec(noinline) void check_tree(HWND parent)
 {
     const DWORD ex_style=WS_EX_STATICEDGE|WS_EX_NOPARENTNOTIFY;
-    HWND tree=CreateWindowExW(ex_style,WC_TREEVIEWW,NULL,
+    RECT outer,client;
+    POINT origin={0};
+    HWND plain=CreateWindowExW(ex_style,L"crt-control-check",NULL,WS_VISIBLE|WS_CHILD,
+                               4,6,50,40,parent,NULL,NULL,NULL);
+    CHECK(plain && GetClientRect(plain,&client) && client.right==48 && client.bottom==38 &&
+          ClientToScreen(plain,&origin) && ScreenToClient(parent,&origin) &&
+          origin.x==5 && origin.y==7 && DestroyWindow(plain),154);
+    HWND tree=CreateWindowExW(ex_style,WC_TREEVIEWW,L"outline",
                               WS_CHILD|WS_VISIBLE|WS_BORDER|TVS_HASBUTTONS|TVS_LINESATROOT,
-                              0,0,200,160,parent,(HMENU)37,0,0);
+                              0,0,0,0,parent,(HMENU)37,0,0);
     CHECK(tree && (GetWindowLongW(tree,GWL_EXSTYLE)&ex_style)==ex_style,100);
+    origin=(POINT){0};
+    CHECK(GetWindowRect(tree,&outer) && outer.left==outer.right && outer.top==outer.bottom &&
+          GetClientRect(tree,&client) && !client.right && !client.bottom &&
+          ClientToScreen(tree,&origin) && ScreenToClient(parent,&origin) &&
+          origin.x==2 && origin.y==2,155);
+    origin=(POINT){0};
+    CHECK(SetWindowPos(tree,NULL,6,8,200,160,SWP_NOZORDER|SWP_NOACTIVATE) &&
+          GetWindowRect(tree,&outer) && outer.right-outer.left==200 && outer.bottom-outer.top==160 &&
+          GetClientRect(tree,&client) && client.right==196 && client.bottom==156 &&
+          ClientToScreen(tree,&origin) && ScreenToClient(parent,&origin) &&
+          origin.x==8 && origin.y==10,156);
+    CHECK(SetWindowTextW(parent,L"tree-insets"),157);
+    expect_child_click(tree);
     TVINSERTSTRUCTW add={.hParent=TVI_ROOT,.hInsertAfter=TVI_LAST};
     add.item.mask=TVIF_TEXT|TVIF_PARAM;
     add.item.pszText=L"Folder";

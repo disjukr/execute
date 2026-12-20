@@ -7,7 +7,7 @@ static LRESULT default_nc_calc_size(HWND hwnd,RECT *rect)
 {
     if (!rect) return 0;
     const DWORD style=GetWindowLongW(hwnd,GWL_STYLE);
-    const int border=GUEST_FRAME_BORDER(style);
+    const int border=GUEST_FRAME_BORDER(style)+GUEST_CHILD_STATIC_EDGE(style,GetWindowLongW(hwnd,GWL_EXSTYLE));
     rect->left+=border; rect->right-=border;
     rect->top+=border; rect->bottom-=border;
     rect->top+=GUEST_CAPTION_INSET(style);
@@ -28,7 +28,8 @@ static BOOL calculate_frame(HWND hwnd,WNDPROC proc,const RECT *outer,const WINDO
     RECT old;
     POINT origin={0};
     if (!GetClientRect(hwnd,&old) || !ClientToScreen(hwnd,&origin)) return FALSE;
-    const BOOL child=(GetWindowLongW(hwnd,GWL_STYLE)&(WS_CHILD|WS_POPUP))==WS_CHILD;
+    const DWORD style=GetWindowLongW(hwnd,GWL_STYLE);
+    const BOOL child=(style&(WS_CHILD|WS_POPUP))==WS_CHILD;
     if (child && pos && !ScreenToClient(GetParent(hwnd),&origin)) return FALSE;
     const RECT next={geometry[0],geometry[1],geometry[0]+geometry[2],geometry[1]+geometry[3]};
     WINDOWPOS copy;
@@ -40,8 +41,14 @@ static BOOL calculate_frame(HWND hwnd,WNDPROC proc,const RECT *outer,const WINDO
         CallWindowProcW(proc,hwnd,WM_NCCALCSIZE,TRUE,(LPARAM)&params);
     } else CallWindowProcW(proc,hwnd,WM_NCCALCSIZE,FALSE,(LPARAM)&params.rgrc[0]);
     const RECT client=params.rgrc[0];
-    if (client.left<next.left || client.top<next.top || client.right>next.right ||
-        client.bottom>next.bottom || client.right<client.left || client.bottom<client.top) {
+    /* A placeholder control can be smaller than its nonclient edges.
+     * Windows preserves the client origin and both insets even at 0 x 0. */
+    const int edge=child && (client.left==client.right || client.top==client.bottom)
+        ? GUEST_CHILD_STATIC_EDGE(style,GetWindowLongW(hwnd,GWL_EXSTYLE)) : 0;
+    const BOOL narrow=edge && client.left==next.left+edge && client.right==client.left && geometry[2]<2*edge;
+    const BOOL short_height=edge && client.top==next.top+edge && client.bottom==client.top && geometry[3]<2*edge;
+    if (client.left<next.left || client.top<next.top || (client.right>next.right && !narrow) ||
+        (client.bottom>next.bottom && !short_height) || client.right<client.left || client.bottom<client.top) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
@@ -49,8 +56,8 @@ static BOOL calculate_frame(HWND hwnd,WNDPROC proc,const RECT *outer,const WINDO
     *client_resize=client.right-client.left!=old.right || client.bottom-client.top!=old.bottom;
     geometry[4]=client.left-next.left;
     geometry[5]=client.top-next.top;
-    geometry[6]=next.right-client.right;
-    geometry[7]=next.bottom-client.bottom;
+    geometry[6]=narrow ? edge : next.right-client.right;
+    geometry[7]=short_height ? edge : next.bottom-client.bottom;
     return TRUE;
 }
 

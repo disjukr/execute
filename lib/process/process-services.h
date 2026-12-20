@@ -609,6 +609,7 @@ enum {
 /* A sizing frame includes the invisible padded border on each edge.
  * Compact fixed-frame dialogs keep the desktop caption row. */
 #define GUEST_FRAME_BORDER(style) (((style)&WS_THICKFRAME) ? GUEST_FRAME_THICKNESS+GUEST_FRAME_PADDING : 0)
+#define GUEST_CHILD_STATIC_EDGE(style,ex) (((style)&WS_CHILD) && ((ex)&WS_EX_STATICEDGE) ? 1+!!((style)&WS_BORDER) : 0)
 #define GUEST_CAPTION_INSET(style) (((style)&WS_CAPTION)!=WS_CAPTION ? 0 : \
                                     ((style)&WS_THICKFRAME) ? GUEST_FRAME_CAPTION : GUEST_FIXED_CAPTION)
 /* Wine MAKE_NTUSER_DPI_CONTEXT(DPI_AWARENESS_UNAWARE, 1, 96, 0). */

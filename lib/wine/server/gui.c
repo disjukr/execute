@@ -808,16 +808,18 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
         ((maximize || restore) && !(style&WS_MAXIMIZEBOX))) return 0;
     if (x<SHRT_MIN || x>SHRT_MAX || y<SHRT_MIN || y>SHRT_MAX ||
         width<0 || width>USHRT_MAX || height<0 || height>USHRT_MAX) return 0;
-    if (frame) {
-        /* WM_NCCALCSIZE runs in the application. Check every edge before
-         * subtracting or updating the shared window and client geometry. */
-        if ((unsigned)left>(unsigned)width || (unsigned)right>(unsigned)width ||
-            (unsigned)top>(unsigned)height || (unsigned)bottom>(unsigned)height) return 0;
-    } else {
+    if (!frame) {
         left=w->frame_left; top=w->frame_top; right=w->frame_right; bottom=w->frame_bottom;
     }
-    const int client_width=width-left-right;
-    const int client_height=height-top-bottom;
+    /* Preserve a static edge when the client collapses to zero. All other
+     * WM_NCCALCSIZE insets must fit inside the supplied outer rectangle. */
+    const int edge=GUEST_CHILD_STATIC_EDGE(style,w->shared->info.style.ex);
+    const bool narrow=edge && left==edge && right==edge && width<2*edge;
+    const bool short_height=edge && top==edge && bottom==edge && height<2*edge;
+    if ((!narrow && ((unsigned)left>(unsigned)width || (unsigned)right>(unsigned)width)) ||
+        (!short_height && ((unsigned)top>(unsigned)height || (unsigned)bottom>(unsigned)height))) return 0;
+    const int client_width=narrow ? 0 : width-left-right;
+    const int client_height=short_height ? 0 : height-top-bottom;
     if (client_width<0 || client_width>USHRT_MAX || client_height<0 || client_height>USHRT_MAX) return 0;
     if (action==WINDOW_POSITION_COMMIT || action==WINDOW_POSITION_MAXIMIZE || action==WINDOW_POSITION_RESTORE ||
         action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM || action==WINDOW_POSITION_COMMIT_SHOW_TOP ||
