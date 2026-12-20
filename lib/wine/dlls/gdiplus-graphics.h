@@ -52,6 +52,40 @@ GpStatus WINGDIPAPI GdipDeleteRegion(GpRegion *region)
     return Ok;
 }
 
+GpStatus WINGDIPAPI GdipCloneRegion(GpRegion *region,GpRegion **out)
+{
+    if (!region || !out) return InvalidParameter;
+    return region->handle ? GdipCreateRegionHrgn(region->handle,out) : GdipCreateRegion(out);
+}
+
+GpStatus WINGDIPAPI GdipGetClip(GpGraphics *g,GpRegion *region)
+{
+    if (!g || !region) return InvalidParameter;
+    if (g->busy) return ObjectBusy;
+    GpRegion *copy;
+    GpStatus status=GdipCloneRegion(g->clip,&copy);
+    if (status!=Ok) return status;
+    if (region->handle) DeleteObject(region->handle);
+    region->handle=copy->handle;
+    free(copy);
+    return Ok;
+}
+
+GpStatus WINGDIPAPI GdipGetRegionBounds(GpRegion *region,GpGraphics *g,GpRectF *bounds)
+{
+    if (!region || !g || !bounds) return InvalidParameter;
+    if (!region->handle) {
+        *bounds=(GpRectF){-(1<<22),-(1<<22),1<<23,1<<23};
+        return Ok;
+    }
+    RECT r;
+    if (GetRgnBox(region->handle,&r)==ERROR) return GenericError;
+    *bounds=(GpRectF){r.left,r.top,(REAL)r.right-r.left,(REAL)r.bottom-r.top};
+    return Ok;
+}
+
+#include "wine-gdiplus-state.inc"
+
 GpStatus WINGDIPAPI GdipResetClip(GpGraphics *g)
 {
     if (!g) return InvalidParameter;
@@ -99,6 +133,11 @@ GpStatus WINGDIPAPI GdipDeleteGraphics(GpGraphics *g)
 {
     if (!g) return InvalidParameter;
     if (g->busy) return ObjectBusy;
+    GraphicsContainerItem *state,*next;
+    LIST_FOR_EACH_ENTRY_SAFE(state,next,&g->containers,GraphicsContainerItem,entry) {
+        list_remove(&state->entry);
+        delete_container(state);
+    }
     if (g->gdi_clip) DeleteObject(g->gdi_clip);
     if (g->temp_hdc) DeleteDC(g->temp_hdc);
     if (g->temp_hbitmap) DeleteObject(g->temp_hbitmap);

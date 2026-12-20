@@ -116,6 +116,7 @@ static void check_plus(void)
     LOAD(GdipGetLogFontW,void *,void *,LOGFONTW *);
     LOAD(GdipGetLogFontA,void *,void *,LOGFONTA *);
     LOAD(GdipCreateMatrix2,float,float,float,float,float,float,void **);
+    LOAD(GdipIsMatrixIdentity,void *,BOOL *);
     LOAD(GdipSetWorldTransform,void *,void *);
     LOAD(GdipResetWorldTransform,void *);
     LOAD(GdipDeleteMatrix,void *);
@@ -153,6 +154,19 @@ static void check_plus(void)
     LOAD(GdipDeletePen,void *);
     LOAD(GdipSetTextRenderingHint,void *,int);
     LOAD(GdipGetTextRenderingHint,void *,int *);
+    LOAD(GdipCreateRegion,void **);
+    LOAD(GdipDeleteRegion,void *);
+    LOAD(GdipIsInfiniteRegion,void *,void *,BOOL *);
+    LOAD(GdipIsEmptyRegion,void *,void *,BOOL *);
+    LOAD(GdipGetRegionBoundsI,void *,void *,INT *);
+    LOAD(GdipGetClip,void *,void *);
+    LOAD(GdipGetClipBoundsI,void *,INT *);
+    LOAD(GdipSetClipRectI,void *,INT,INT,INT,INT,int);
+    LOAD(GdipResetClip,void *);
+    LOAD(GdipSaveGraphics,void *,UINT *);
+    LOAD(GdipRestoreGraphics,void *,UINT);
+    LOAD(GdipBeginContainer2,void *,UINT *);
+    LOAD(GdipEndContainer,void *,UINT);
     LOAD(GdipDeleteGraphics,void *);
 #undef LOAD
     void (WINAPI *shutdown)(ULONG_PTR)=(void *)GetProcAddress(dll,"GdiplusShutdown");
@@ -207,10 +221,28 @@ static void check_plus(void)
         lf.lfHeight!=-16 || lf.lfWeight!=FW_REGULAR || lf.lfEscapement ||
         GdipGetLogFontA(font,graphics,&ansi) || ansi.lfHeight!=-16 || !ansi.lfFaceName[0])
         ExitProcess(211);
-    if (GdipCreateMatrix2(0,1,-2,0,10,20,&matrix) || GdipSetWorldTransform(graphics,matrix) ||
+    BOOL identity;
+    if (GdipCreateMatrix2(0,1,-2,0,10,20,&matrix) || GdipIsMatrixIdentity(matrix,&identity) ||
+        identity || GdipSetWorldTransform(graphics,matrix) ||
         GdipDeleteMatrix(matrix) || GdipGetLogFontW(font,graphics,&lf) ||
         lf.lfHeight!=-32 || lf.lfEscapement!=2700 || lf.lfOrientation!=2700 ||
         GdipResetWorldTransform(graphics)) ExitProcess(212);
+    void *clip;
+    UINT saved,nested;
+    INT bounds[4];
+    BOOL infinite,empty;
+    if (GdipCreateRegion(&clip) || GdipGetClip(graphics,clip) ||
+        GdipIsInfiniteRegion(clip,graphics,&infinite) || !infinite ||
+        GdipSetClipRectI(graphics,2,3,14,16,0) || GdipSaveGraphics(graphics,&saved) || !saved ||
+        GdipGetClip(graphics,clip) || GdipIsEmptyRegion(clip,graphics,&empty) || empty ||
+        GdipResetClip(graphics) || GdipGetRegionBoundsI(clip,graphics,bounds) ||
+        bounds[0]!=2 || bounds[1]!=3 || bounds[2]!=14 || bounds[3]!=16) ExitProcess(217);
+    if (GdipBeginContainer2(graphics,&nested) || nested==saved ||
+        GdipSetTextRenderingHint(graphics,2) || GdipSetClipRectI(graphics,0,0,4,2,0) ||
+        GdipRestoreGraphics(graphics,saved) || GdipGetTextRenderingHint(graphics,&hint) || hint!=4 ||
+        GdipEndContainer(graphics,nested) || GdipGetClipBoundsI(graphics,bounds) ||
+        bounds[0]!=2 || bounds[1]!=3 || bounds[2]!=14 || bounds[3]!=16 ||
+        GdipDeleteRegion(clip) || GdipResetClip(graphics)) ExitProcess(218);
     int mode,x,y;
     void *solid,*pen;
     DWORD color;

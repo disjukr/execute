@@ -15,6 +15,7 @@ GdipAddPathRectangleI @29
 GdipAddPathRectangles @30
 GdipAddPathRectanglesI @31
 GdipAlloc @34
+GdipBeginContainer2 @35
 GdipBitmapGetPixel @38
 GdipBitmapLockBits @39
 GdipBitmapSetPixel @40
@@ -25,6 +26,7 @@ GdipCloneFontFamily @49
 GdipCloneImage @50
 GdipCloneMatrix @52
 GdipClonePath @53
+GdipCloneRegion @55
 GdipClosePathFigure @57
 GdipClosePathFigures @58
 GdipCreateBitmapFromFile @66
@@ -91,6 +93,7 @@ GdipDrawRectangleI @187
 GdipDrawRectangles @188
 GdipDrawRectanglesI @189
 GdipDrawString @190
+GdipEndContainer @192
 GdipFillPath @211
 GdipFillPolygon2 @214
 GdipFillPolygon2I @215
@@ -104,6 +107,9 @@ GdipFlattenPath @223
 GdipFree @225
 GdipGetCellAscent @232
 GdipGetCellDescent @233
+GdipGetClip @234
+GdipGetClipBounds @235
+GdipGetClipBoundsI @236
 GdipGetCompositingMode @237
 GdipGetCompositingQuality @238
 GdipGetDC @245
@@ -163,6 +169,8 @@ GdipGetPenUnit @353
 GdipGetPenWidth @354
 GdipGetPixelOffsetMode @355
 GdipGetPointCount @356
+GdipGetRegionBounds @362
+GdipGetRegionBoundsI @363
 GdipGetRenderingOrigin @370
 GdipGetSmoothingMode @371
 GdipGetSolidFillColor @372
@@ -172,6 +180,10 @@ GdipGetTextRenderingHint @383
 GdipGetWorldTransform @389
 GdipImageForceValidation @391
 GdipImageRotateFlip @395
+GdipIsEmptyRegion @399
+GdipIsInfiniteRegion @401
+GdipIsMatrixEqual @402
+GdipIsMatrixIdentity @403
 GdipIsStyleAvailable @407
 GdipLoadImageFromFile @419
 GdipLoadImageFromFileICM @420
@@ -185,6 +197,8 @@ GdipReleaseDC @455
 GdipResetClip @457
 GdipResetPath @461
 GdipResetWorldTransform @465
+GdipRestoreGraphics @466
+GdipSaveGraphics @476
 GdipSaveImageToFile @477
 GdipScaleMatrix @480
 GdipScaleWorldTransform @484
