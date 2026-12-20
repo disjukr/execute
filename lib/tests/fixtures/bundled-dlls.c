@@ -991,6 +991,37 @@ static void check_file_association(void)
     FreeLibrary(shell);
 }
 
+static void check_menu_item_info(void)
+{
+    HMENU menu=CreatePopupMenu(),child=CreatePopupMenu();
+    MENUITEMINFOW entry={sizeof(entry),MIIM_ID|MIIM_STRING|MIIM_STATE|MIIM_DATA,0,MFS_CHECKED,72};
+    entry.dwTypeData=L"&Hello";
+    entry.dwItemData=0x1234567887654321ULL;
+    if (!menu || !child || !InsertMenuItemW(child,0,TRUE,&entry) ||
+        !AppendMenuW(menu,MF_POPUP,(UINT_PTR)child,L"Options") ||
+        !AppendMenuW(menu,MF_SEPARATOR,0,NULL)) ExitProcess(42730);
+    MENUITEMINFOW info={sizeof(info),MIIM_ID|MIIM_SUBMENU|MIIM_STRING|MIIM_FTYPE};
+    if (!GetMenuItemInfoW(menu,0,TRUE,&info) || info.cch!=7 || info.hSubMenu!=child ||
+        info.fType!=MFT_STRING) ExitProcess(42731);
+    WCHAR text[6]={0,0,0,0,'!',0};
+    info.fMask=MIIM_STRING|MIIM_ID|MIIM_STATE|MIIM_DATA;
+    info.cch=4;
+    info.dwTypeData=text;
+    if (!GetMenuItemInfoW(menu,72,FALSE,&info) || info.cch!=3 || info.hSubMenu ||
+        info.wID!=72 || info.dwItemData!=entry.dwItemData || info.fState!=MFS_CHECKED ||
+        lstrcmpW(text,L"&He") || text[4]!='!') ExitProcess(42732);
+    info.cbSize=sizeof(info)-sizeof(info.hbmpItem);
+    info.fMask=MIIM_TYPE|MIIM_STATE;
+    if (!GetMenuItemInfoW(menu,1,TRUE,&info) || info.fType!=MFT_SEPARATOR ||
+        info.dwTypeData || info.cch || info.fState!=MFS_DISABLED) ExitProcess(42733);
+    info.fMask=MIIM_TYPE|MIIM_STRING;
+    if (GetMenuItemInfoW(menu,0,TRUE,&info) || GetLastError()!=ERROR_INVALID_PARAMETER)
+        ExitProcess(42734);
+    info.fMask=MIIM_ID;
+    if (GetMenuItemInfoW(menu,76,FALSE,&info) || GetLastError()!=ERROR_MENU_ITEM_NOT_FOUND ||
+        !DestroyMenu(menu)) ExitProcess(42735);
+}
+
 static void check_host_name(void)
 {
     HMODULE module=LoadLibraryW(L"ws2_32.dll");
@@ -2135,6 +2166,7 @@ static void check_wine_imports(void)
     check_thread_context(kernel32);
     check_profile_file(kernel32);
     check_file_association();
+    check_menu_item_info();
     check_host_name();
     check_explicit_app_id();
     check_localized_names(kernel32);

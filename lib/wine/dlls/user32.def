@@ -466,3 +466,4 @@ RemoveClipboardFormatListener @425
 MapDialogRect @426
 GetDialogControlDpiChangeBehavior @427
 SetDialogControlDpiChangeBehavior @428
+GetMenuItemInfoW @431

@@ -111,12 +111,53 @@ static void copy_menu_info(void *out,const void *in,SIZE_T size)
 {
     for (SIZE_T i=0;i<size;++i) ((BYTE *)out)[i]=((const BYTE *)in)[i];
 }
+/* Wine's GetMenuItemInfoW handles both MENUITEMINFO structure sizes.
+ * The guest menu owns the text, so return a counted copy, never its pointer. */
+static BOOL read_menu_item_info(const struct display_menu_item *item,MENUITEMINFOW *info)
+{
+    if (!item) { SetLastError(ERROR_MENU_ITEM_NOT_FOUND); return FALSE; }
+    UINT mask=info->fMask;
+    if ((mask&MIIM_TYPE) && (mask&(MIIM_STRING|MIIM_FTYPE|MIIM_BITMAP))) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (mask&(MIIM_TYPE|MIIM_FTYPE))
+        info->fType=item->flags&(MFT_SEPARATOR|MFT_MENUBREAK|MFT_MENUBARBREAK|MFT_RADIOCHECK|
+                                 MFT_RIGHTJUSTIFY|MFT_RIGHTORDER);
+    if (mask&MIIM_STATE) {
+        info->fState=item->flags&(MFS_DISABLED|MFS_CHECKED|MFS_HILITE|MFS_DEFAULT);
+        if (item->flags&MFT_SEPARATOR) info->fState|=MFS_DISABLED;
+    }
+    if (mask&MIIM_ID) info->wID=item->id;
+    if (mask&MIIM_DATA) info->dwItemData=item->data;
+    if (mask&MIIM_CHECKMARKS) info->hbmpChecked=info->hbmpUnchecked=NULL;
+    if (mask&(MIIM_TYPE|MIIM_BITMAP)) info->hbmpItem=NULL;
+    info->hSubMenu=mask&MIIM_SUBMENU ? item->submenu : NULL;
+    if ((mask&MIIM_TYPE) && (item->flags&MFT_SEPARATOR)) {
+        info->dwTypeData=NULL;
+        info->cch=0;
+    } else if (mask&(MIIM_TYPE|MIIM_STRING)) {
+        UINT len=item->text ? menu_strlen(item->text) : 0;
+        if (info->dwTypeData && info->cch) {
+            if (len>=info->cch) len=info->cch-1;
+            for (UINT i=0;i<len;++i) info->dwTypeData[i]=item->text[i];
+            info->dwTypeData[len]=0;
+        }
+        info->cch=len;
+    }
+    return TRUE;
+}
+
+#define NtUserGetMenuItemInfoW 2
+#define NtUserInsertMenuItem 1
+#define NtUserSetMenuItemInfo 0
 static BOOL apply_menu_item_info(HMENU handle,UINT item,UINT flags,UINT operation,MENUITEMINFOW *info,void *unused)
 {
     const UINT type=MFT_SEPARATOR|MFT_MENUBREAK|MFT_MENUBARBREAK|MFT_RADIOCHECK|MFT_RIGHTJUSTIFY|MFT_RIGHTORDER;
     const UINT state=MFS_DISABLED|MFS_CHECKED|MFS_HILITE|MFS_DEFAULT;
     struct display_menu *menu=checked_menu(handle);
     if (!menu) return FALSE;
+    if (operation==NtUserGetMenuItemInfoW) return read_menu_item_info(find_item(handle,item,flags),info);
     struct display_menu_item *entry=operation ? NULL : find_item(handle,item,flags);
     if (!operation && !entry) {
         SetLastError(ERROR_MENU_ITEM_NOT_FOUND);
@@ -179,9 +220,8 @@ static BOOL apply_menu_item_info(HMENU handle,UINT item,UINT flags,UINT operatio
 #define IS_STRING_ITEM(type) (!(type & (MFT_SEPARATOR|MFT_BITMAP|MFT_OWNERDRAW)))
 #define NtUserThunkedMenuItemInfo apply_menu_item_info
 #undef InsertMenuItemW
-#define NtUserInsertMenuItem 1
-#define NtUserSetMenuItemInfo 0
 #include "wine-user32-menu-items.inc"
+#undef NtUserGetMenuItemInfoW
 #undef NtUserInsertMenuItem
 #undef NtUserSetMenuItemInfo
 #undef NtUserThunkedMenuItemInfo
