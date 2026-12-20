@@ -20,7 +20,15 @@ static void check_port(void)
         queue.item[0].Internal || queue.item[0].dwNumberOfBytesTransferred!=21 ||
         queue.item[1].lpCompletionKey!=0x80000001 || queue.item[1].lpOverlapped!=&first ||
         queue.item[1].Internal || queue.item[1].dwNumberOfBytesTransferred!=42 ||
-        queue.guard!=19 || !CloseHandle(port)) ExitProcess(191);
+        queue.guard!=19) ExitProcess(191);
+    static OVERLAPPED_ENTRY many[129];
+    for (DWORD i=0;i<128;i++)
+        if (!PostQueuedCompletionStatus(port,i,0x80000000+i,&first)) ExitProcess(192);
+    if (!GetQueuedCompletionStatusEx(port,many,129,&count,1000,FALSE) || count!=128) ExitProcess(193);
+    for (DWORD i=0;i<count;i++)
+        if (many[i].lpCompletionKey!=0x80000000+i || many[i].lpOverlapped!=&first ||
+            many[i].dwNumberOfBytesTransferred!=i) ExitProcess(194);
+    if (!CloseHandle(port)) ExitProcess(195);
 }
 
 void start(void)

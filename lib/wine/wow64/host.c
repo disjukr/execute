@@ -667,18 +667,25 @@ S(GetQueuedCompletionStatus) {
     return ok;
 }
 S(GetQueuedCompletionStatusEx) {
-    /* The native completion queue returns at most 64 records in one call.
-     * lpOverlapped is an opaque cookie, never dereference it as a native structure. */
+    /* Translate in batches. lpOverlapped is an opaque 32-bit cookie. */
     OVERLAPPED_ENTRY entries[64];
     struct entry32 { ULONG key,overlapped,status,bytes; } *out=P(1);
-    DWORD count=0;
+    DWORD total=0,previous=GetLastError();
     if (!out || !a[2] || !a[3]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
-    BOOL ok=GetQueuedCompletionStatusEx(H(0),entries,min(a[2],64),&count,a[4],a[5]);
-    for (DWORD i=0;i<count;i++)
-        out[i]=(struct entry32){(ULONG)entries[i].lpCompletionKey,PtrToUlong(entries[i].lpOverlapped),
-                                (ULONG)entries[i].Internal,entries[i].dwNumberOfBytesTransferred};
-    *(ULONG *)P(3)=count;
-    return ok;
+    do {
+        DWORD count=0,batch=min(a[2]-total,ARRAYSIZE(entries));
+        if (!GetQueuedCompletionStatusEx(H(0),entries,batch,&count,total ? 0 : a[4],total ? FALSE : a[5])) {
+            if (total) SetLastError(previous);
+            break;
+        }
+        for (DWORD i=0;i<count;i++)
+            out[total+i]=(struct entry32){(ULONG)entries[i].lpCompletionKey,PtrToUlong(entries[i].lpOverlapped),
+                                          (ULONG)entries[i].Internal,entries[i].dwNumberOfBytesTransferred};
+        total+=count;
+        if (count<batch) break;
+    } while (total<a[2]);
+    *(ULONG *)P(3)=total;
+    return total!=0;
 }
 S(OutputDebugStringW) { OutputDebugStringW(P(0)); return 0; }
 S(OutputDebugStringA) { OutputDebugStringA(P(0)); return 0; }

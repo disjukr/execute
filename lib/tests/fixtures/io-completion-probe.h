@@ -172,6 +172,12 @@ static void check_io_completion(void)
         records[0].status!=(LONG)0xc0000022 || records[0].information!=0x1234000011112222ull ||
         records[1].key!=4 || records[1].value!=5 || records[1].status || records[1].information!=6)
         ExitProcess(144);
+    static struct completion_record batch[131];
+    for (ULONG i=0;i<130;i++)
+        if (post_completion(port,i,i+1,0,i+2)) ExitProcess(146);
+    if (remove(port,batch,131,&removed,&timeout,FALSE) || removed!=130) ExitProcess(147);
+    for (ULONG i=0;i<removed;i++)
+        if (batch[i].key!=i || batch[i].value!=i+1 || batch[i].information!=i+2) ExitProcess(148);
     HANDLE thread=CreateThread(NULL,0,deliver_completion,port,0,NULL);
     timeout.QuadPart=-30000000;
     if (!thread || remove(port,records,3,&removed,&timeout,TRUE) || removed!=1 ||

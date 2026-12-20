@@ -1690,12 +1690,22 @@ static uint32_t remove_native_io_completion(uint64_t handle,uintptr_t output,uns
         if (!guest_can_access(timeout,8,READ)) return 0xc0000005;
         guest_read(&deadline,timeout,8);
     }
-    if (count>64) count=64;
+    /* Only the first request may block or deliver an APC. Continue polling
+     * full transport batches without changing the caller's timeout. */
     unsigned removed=0;
-    uint32_t status=native_io_completion(3,handle,0,alertable,0,0,0,deadline,entries,count,&removed);
-    if (!status && removed && removed<=count) guest_write(output,entries,removed*sizeof(entries[0]));
+    uint32_t status;
+    do {
+        unsigned batch=count-removed,received=0;
+        if (batch>sizeof(entries)/sizeof(*entries)) batch=sizeof(entries)/sizeof(*entries);
+        status=native_io_completion(3,handle,0,removed ? 0 : alertable,0,0,0,removed ? 0 : deadline,
+                                    entries,batch,&received);
+        if (status || !received || received>batch) break;
+        guest_write(output+removed*sizeof(*entries),entries,received*sizeof(*entries));
+        removed+=received;
+        if (received<batch) break;
+    } while (removed<count);
     guest_write(written,&removed,4);
-    return dispatch_wait_apcs(status);
+    return removed ? 0 : dispatch_wait_apcs(status);
 }
 
 static uint32_t associate_native_wait_packet(uint64_t handle,uint64_t port,uint64_t target,
