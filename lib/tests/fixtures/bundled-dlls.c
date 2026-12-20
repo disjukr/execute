@@ -2090,6 +2090,7 @@ void start(void)
 {
     check_ucrtbase_exception_mode();
     check_media_timing();
+    check_media_buffers();
     check_user32_message_queue();
     check_nt_resource_search();
     check_d3dkmt_share_capability();

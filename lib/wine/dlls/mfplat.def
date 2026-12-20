@@ -3,3 +3,6 @@ EXPORTS
 MFGetSystemTime @1000
 MFFrameRateToAverageTimePerFrame @1001
 MFAverageTimePerFrameToFrameRate @1002
+MFCreateMemoryBuffer @1003
+MFCreateAlignedMemoryBuffer @1004
+MFCreateMediaBufferWrapper @1005

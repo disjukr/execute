@@ -507,7 +507,7 @@ hold alternative providers selected by the runtime.
 | `iertutil.dll`, `urlmon.dll` | URI handling and MIME type detection. | `dlls/urlmon-build.js` |
 | `setupapi.dll` | Enumerates the guest device namespace shared with Configuration Manager. | `dlls` |
 | `winhttp.dll` | Reads per-user proxy settings from the guest registry. No HTTP transport. | `dlls` |
-| `mfplat.dll` | Media Foundation performance clock and frame rate conversions. | `dlls/mfplat.c` |
+| `mfplat.dll` | Media Foundation clock, frame rate conversions, aligned memory buffers and shared subranges. | `dlls/mfplat.c` |
 | `mmdevapi.dll` | Shared-mode WASAPI rendering, device enumeration, properties and audio clock. | `dlls` |
 | `winmm.dll` | Waveform playback, pause and restart, MIDI output, multimedia timers, time queries and timer resolution. | `dlls`, `wow64` |
 | `dinput8.dll`, `xinput1_3.dll`, `xinput1_4.dll`, `xinput9_1_0.dll` | DirectInput and XInput interfaces for guest input devices. | `dlls` |
