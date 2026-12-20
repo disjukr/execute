@@ -4,7 +4,14 @@ void start(void)
 {
     ACTCTXW spec={.cbSize=sizeof(spec),.dwFlags=ACTCTX_FLAG_HMODULE_VALID|ACTCTX_FLAG_RESOURCE_NAME_VALID,
                   .hModule=GetModuleHandleW(NULL),.lpResourceName=MAKEINTRESOURCEW(1)};
-    HANDLE context=CreateActCtxW(&spec);
+    ACTCTXA ansi={.cbSize=sizeof(ansi),.dwFlags=spec.dwFlags|ACTCTX_FLAG_APPLICATION_NAME_VALID,
+                  .hModule=spec.hModule,.lpResourceName=MAKEINTRESOURCEA(1),.lpApplicationName="sample.exe"};
+    HANDLE context=CreateActCtxA(&ansi);
+    if (context==INVALID_HANDLE_VALUE) ExitProcess(22);
+    ReleaseActCtx(context);
+    ansi.cbSize=FIELD_OFFSET(ACTCTXA,hModule);
+    if (CreateActCtxA(&ansi)!=INVALID_HANDLE_VALUE || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(23);
+    context=CreateActCtxW(&spec);
     if (context==INVALID_HANDLE_VALUE) ExitProcess(11);
     struct { ULONG_PTR cookie; DWORD sentinel; } stack={0,41};
     SetLastError(5555);

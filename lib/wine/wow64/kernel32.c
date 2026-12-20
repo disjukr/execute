@@ -8,6 +8,7 @@
 /* Process-local KERNEL32 front end. PEB32 and TEB32 are installed by wow64host. */
 static HMODULE main_image(void) { return *(HMODULE *)(__readfsdword(0x30)+8); }
 #include "locale-enumeration.h"
+#include "wine-actctx32.inc"
 
 static char *command;
 char * WINAPI PortGetCommandLineA(void)
