@@ -36,6 +36,7 @@ DWORD WINAPI GetCurrentDirectoryW(DWORD capacity,LPWSTR output)
     return result;
 }
 #include "kernelbase-full-path.h"
+#include "../extended-drive.h"
 int guest_search_path_type(const WCHAR *path) { return full_path_dos_type(path); }
 BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
 {
@@ -1529,14 +1530,15 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
         SetLastError(ERROR_FILENAME_EXCED_RANGE);
         return NULL;
     }
-    if ((flags&LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) &&
+    BOOL extended=extended_drive_path(name);
+    if ((flags&LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR) && !extended &&
         (length<4 || name[1]!=':' || (name[2]!='\\' && name[2]!='/') ||
          (unsigned)((name[0]|32)-'a')>25)) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     unsigned capacity = length + 1;
-    if (flags == LOAD_WITH_ALTERED_SEARCH_PATH)
+    if (flags == LOAD_WITH_ALTERED_SEARCH_PATH && !extended)
     {
         /* A bare name supplies no directory to substitute. Only a fully
          * qualified DOS path can establish an alternate search directory. */
@@ -1560,7 +1562,7 @@ HMODULE WINAPI LoadLibraryExW(LPCWSTR name, HANDLE reserved, DWORD flags)
     if (resources) {
         WCHAR trimmed[MAX_PATH];
         unsigned start=0;
-        if ((flags&LOAD_LIBRARY_SEARCH_SYSTEM32) &&
+        if ((flags&LOAD_LIBRARY_SEARCH_SYSTEM32) && !extended &&
             !(length>2 && name[1]==':' && (name[2]=='\\' || name[2]=='/'))) {
             static const WCHAR system_dir[]=L"C:\\Windows\\System32\\";
             for (unsigned i=0;i<length;i++)

@@ -1,5 +1,6 @@
 /* Compiled after Wine loader.c, with all memory operands in guest VA space. */
 #include "wine-command.inc"
+#include "../extended-drive.h"
 #include "wine-api-set.inc"
 #include "../../process/cwd-layout.h"
 #include "../../process/layout.h"
@@ -206,13 +207,21 @@ static unsigned prefix_system_dll(WCHAR *path, unsigned length)
 
 static WINE_MODREF *find_absolute_module(const WCHAR *path)
 {
-    WCHAR wide[MAX_PATH + 4] = L"\\??\\";
+    WCHAR wide[MAX_PATH + 8] = L"\\??\\";
     size_t length = wcslen(path);
     if (length >= MAX_PATH) return NULL;
     memcpy(wide+4,path,(length+1)*sizeof(WCHAR));
     UNICODE_STRING nt_name;
     RtlInitUnicodeString(&nt_name,wide);
     WINE_MODREF *wm = find_fullname_module(&nt_name);
+    /* FullDllName retains the spelling of the first load. Both DOS forms
+     * still identify the same image, including during recursive fixup. */
+    if (!wm) {
+        memcpy(wide+4,L"\\\\?\\",4*sizeof(WCHAR));
+        memcpy(wide+8,path,(length+1)*sizeof(WCHAR));
+        RtlInitUnicodeString(&nt_name,wide);
+        wm = find_fullname_module(&nt_name);
+    }
     /* A bundled desktop module may be registered under just its basename.
      * A System32 lookup must not load a second copy of the runtime. Only
      * match a bare registration, never a private DLL with the same leaf. */
@@ -283,8 +292,10 @@ enum mapped_module_mode { MAPPED_LOAD, MAPPED_FIND_INTERNAL, MAPPED_FIND_PUBLIC 
 static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODULE *handle,
                                  enum mapped_module_mode mode, enum search_policy search)
 {
-    WCHAR wide[MAX_PATH + 4] = L"\\??\\";
+    WCHAR wide[MAX_PATH + 4] = L"\\\\?\\";
     WCHAR *normalized = wide + 4;
+    BOOL extended = extended_drive_path(name);
+    if (extended) name += 4;
     size_t n = 0;
     BOOL has_extension = FALSE, explicit = FALSE;
     while (n + 1 < MAX_PATH && name[n])
@@ -308,6 +319,13 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
     }
     if (!n) return STATUS_DLL_NOT_FOUND;
     normalized[n] = 0;
+    /* The Windows DLL loader performs a full-path lookup even for extended
+     * names. Keep its search directory independent of the display prefix. */
+    if (extended) {
+        collapse_path(normalized,3);
+        n = wcslen(normalized);
+        if (n <= 3 || normalized[n-1] == '\\') return STATUS_DLL_NOT_FOUND;
+    }
 
     if (!explicit)
     {
@@ -365,7 +383,7 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
     NTSTATUS status = STATUS_SUCCESS;
     if (wm) {
         if (wm->ldr.LoadCount != -1) ++wm->ldr.LoadCount;
-    } else if (!(wm = map_library(normalized, search>=SEARCH_DLL_LOAD_DIR ? search : search==SEARCH_DEFAULT_DIRS ? 2 : 1,
+    } else if (!(wm = map_library(extended ? wide : normalized, search>=SEARCH_DLL_LOAD_DIR ? search : search==SEARCH_DEFAULT_DIRS ? 2 : 1,
                                   importer ? importer->ldr.FullDllName.Buffer : NULL, NULL))) {
         status = STATUS_DLL_NOT_FOUND;
     }

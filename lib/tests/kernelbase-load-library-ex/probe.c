@@ -169,10 +169,18 @@ void Start(void)
               ERROR_INVALID_PARAMETER,STATUS_OBJECT_NAME_NOT_FOUND)) ExitProcess(43);
     if (GetModuleHandleW(L"altered-support.dll")) ExitProcess(44);
     prev();
-    HMODULE altered=LoadLibraryExW(L"D:\\Altered\\altered.dll",NULL,LOAD_WITH_ALTERED_SEARCH_PATH);
+    /* The first load determines the spelling recorded by GetModuleFileName.
+     * Win32 resolves dot components here even with an extended drive prefix. */
+    const WCHAR extended[]=L"\\\\?\\D:\\Altered\\altered.dll";
+    HMODULE altered=LoadLibraryExW(L"\\\\?\\D:\\Other\\..\\Altered\\.\\altered.dll",NULL,
+                                   LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!altered || GetLastError()!=SENTINEL || RtlGetLastNtStatus()!=STATUS_OBJECT_NAME_NOT_FOUND ||
-        !path_is(altered,L"D:\\Altered\\altered.dll") || observe(altered,"Observe")!=10490)
+        !path_is(altered,extended) || observe(altered,"Observe")!=10490)
         ExitProcess(45);
+    if (GetModuleHandleW(extended)!=altered || GetModuleHandleW(L"D:\\Altered\\altered.dll")!=altered ||
+        LoadLibraryExW(extended,NULL,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR)!=altered ||
+        LoadLibraryW(L"D:\\Altered\\altered.dll")!=altered || !path_is(altered,extended))
+        ExitProcess(46);
 
     prev();
     HMODULE app=LoadLibraryExW(L"Variant   ",NULL,LOAD_WITH_ALTERED_SEARCH_PATH);
@@ -181,6 +189,8 @@ void Start(void)
         ExitProcess(4);
     if (LoadLibraryExW(L"variant.dll",NULL,LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)!=app ||
         LoadLibraryExW(L"C:\\Fixture\\variant.dll",NULL,0)!=app ||
+        LoadLibraryExW(L"\\\\?\\C:\\Fixture\\variant.dll",NULL,LOAD_WITH_ALTERED_SEARCH_PATH)!=app ||
+        !path_is(app,L"C:\\Fixture\\variant.dll") ||
         LoadLibraryExW(L"variant.dll ",NULL,0)!=app || observe(app,"Observe")!=10110) ExitProcess(5);
     HMODULE apphelper=LoadLibraryExW(L"support.dll",NULL,0);
     if (!apphelper || !path_is(apphelper,L"C:\\Fixture\\support.dll") ||
