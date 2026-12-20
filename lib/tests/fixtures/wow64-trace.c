@@ -67,6 +67,13 @@ static void tokens(void)
     TOKEN_TYPE type;
     if (!GetTokenInformation(copy.token,TokenType,&type,sizeof(type),&size) ||
         size!=sizeof(type) || type!=TokenImpersonation) ExitProcess(32);
+    TOKEN_PRIMARY_GROUP *primary=(TOKEN_PRIMARY_GROUP *)storage.bytes;
+    if (!GetTokenInformation(copy.token,TokenPrimaryGroup,primary,sizeof(storage.bytes),&size) ||
+        primary->PrimaryGroup!=primary+1 || !IsValidSid(primary->PrimaryGroup) ||
+        size!=sizeof(*primary)+GetLengthSid(primary->PrimaryGroup) || storage.after!=42) ExitProcess(49);
+    if (!ImpersonateSelf(SecurityImpersonation) || !RevertToSelf() ||
+        GetFileSecurityW(NULL,OWNER_SECURITY_INFORMATION,NULL,0,&size) ||
+        GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(50);
     if (!SetThreadToken(NULL,copy.token) ||
         !OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,FALSE,&current.token) ||
         current.sentinel!=44 || !RevertToSelf()) ExitProcess(23);
@@ -121,6 +128,18 @@ void start(void)
         !SetSecurityDescriptorDacl(&sd.desc,TRUE,acl,FALSE) ||
         !GetSecurityDescriptorDacl(&sd.desc,&present,&out,&def) || !present || def || out!=acl ||
         sd.desc.Dacl!=acl || sd.end!=0xfeedface) ExitProcess(6);
+    HANDLE token;
+    PRIVILEGE_SET privileges;
+    GENERIC_MAPPING mapping={1,2,4,7};
+    DWORD used=sizeof(privileges),granted;
+    BOOL allowed;
+    sd.desc.Owner=sd.desc.Group=user.sid;
+    if (!ImpersonateSelf(SecurityImpersonation) ||
+        !OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,FALSE,&token) || !RevertToSelf() ||
+        !AccessCheck(&sd.desc,token,1,&mapping,&privileges,&used,&granted,&allowed) ||
+        !allowed || granted!=1 || !AreAllAccessesGranted(granted,1) ||
+        AreAllAccessesGranted(granted,3) || !AreAnyAccessesGranted(granted,3) ||
+        AreAnyAccessesGranted(granted,2) || sd.end!=0xfeedface || !CloseHandle(token)) ExitProcess(51);
     if (!DeleteAce(acl,0) || acl->AceCount || FreeSid(user.sid)) ExitProcess(7);
     ExitProcess(42);
 }

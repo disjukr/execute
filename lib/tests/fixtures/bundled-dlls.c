@@ -2119,6 +2119,73 @@ static void check_system_helpers(HMODULE kernel)
         !cancel(wait,INVALID_HANDLE_VALUE) || !CloseHandle(source) || !CloseHandle(done)) ExitProcess(2245);
 }
 
+static __attribute__((noinline)) void check_file_access(HMODULE adv,HANDLE restricted)
+{
+#define FILE_API(name) __typeof__(&name) p##name=(void *)required(adv,#name)
+    FILE_API(GetFileSecurityW);
+    FILE_API(GetNamedSecurityInfoW);
+    FILE_API(GetSecurityInfo);
+    FILE_API(ImpersonateSelf);
+    FILE_API(OpenThreadToken);
+    FILE_API(RevertToSelf);
+    FILE_API(GetTokenInformation);
+    FILE_API(EqualSid);
+    FILE_API(AccessCheck);
+    FILE_API(AreAllAccessesGranted);
+    FILE_API(AreAnyAccessesGranted);
+#undef FILE_API
+    const DWORD fields=OWNER_SECURITY_INFORMATION|GROUP_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION;
+    WCHAR path[MAX_PATH];
+    DWORD needed=0,used;
+    union { SECURITY_DESCRIPTOR_RELATIVE sd; BYTE bytes[512]; } buffer;
+    if (!GetModuleFileNameW(NULL,path,MAX_PATH) ||
+        pGetFileSecurityW(path,fields,NULL,0,&needed) || GetLastError()!=ERROR_INSUFFICIENT_BUFFER ||
+        needed<=sizeof(buffer.sd) || needed>=sizeof(buffer)) ExitProcess(2370);
+    buffer.bytes[0]=buffer.bytes[needed-1]=buffer.bytes[needed]=0x5a;
+    if (pGetFileSecurityW(path,fields,&buffer,needed-1,&used) || used!=needed ||
+        GetLastError()!=ERROR_INSUFFICIENT_BUFFER || buffer.bytes[0]!=0x5a ||
+        buffer.bytes[needed-1]!=0x5a || !pGetFileSecurityW(path,fields,&buffer,needed,&used) ||
+        used!=needed || buffer.bytes[needed]!=0x5a ||
+        (buffer.sd.Control&(SE_SELF_RELATIVE|SE_DACL_PRESENT))!=(SE_SELF_RELATIVE|SE_DACL_PRESENT) ||
+        !buffer.sd.Owner || !buffer.sd.Group || !buffer.sd.Dacl || buffer.sd.Sacl) ExitProcess(2371);
+
+    HANDLE token;
+    union { TOKEN_PRIMARY_GROUP group; BYTE bytes[128]; } primary;
+    if (!pImpersonateSelf(SecurityImpersonation) ||
+        !pOpenThreadToken(GetCurrentThread(),TOKEN_QUERY,FALSE,&token) || !pRevertToSelf() ||
+        !pGetTokenInformation(token,TokenPrimaryGroup,&primary,sizeof(primary),&used) ||
+        !pEqualSid(primary.group.PrimaryGroup,buffer.bytes+buffer.sd.Group)) ExitProcess(2372);
+    GENERIC_MAPPING mapping={FILE_GENERIC_READ,FILE_GENERIC_WRITE,FILE_GENERIC_EXECUTE,FILE_ALL_ACCESS};
+    PRIVILEGE_SET set;
+    DWORD granted;
+    BOOL allowed;
+    used=sizeof(set);
+    if (!pAccessCheck(&buffer,token,FILE_GENERIC_WRITE,&mapping,&set,&used,&granted,&allowed) ||
+        !allowed || granted!=FILE_GENERIC_WRITE || !CloseHandle(token) ||
+        !pAreAllAccessesGranted(granted,FILE_GENERIC_WRITE) ||
+        pAreAllAccessesGranted(granted,FILE_WRITE_DATA|FILE_READ_DATA) ||
+        !pAreAnyAccessesGranted(granted,FILE_WRITE_DATA|FILE_READ_DATA) ||
+        pAreAnyAccessesGranted(granted,FILE_READ_DATA) ||
+        !pAreAllAccessesGranted(0,0) || pAreAnyAccessesGranted(0,0) ||
+        !pAccessCheck(&buffer,restricted,FILE_GENERIC_WRITE,&mapping,&set,&used,&granted,&allowed) ||
+        allowed || granted || GetLastError()!=ERROR_ACCESS_DENIED) ExitProcess(2373);
+
+    PSID owner,group;
+    PACL dacl;
+    PSECURITY_DESCRIPTOR sd;
+    if (pGetNamedSecurityInfoW(path,SE_FILE_OBJECT,fields,&owner,&group,&dacl,NULL,&sd) ||
+        !dacl || !dacl->AceCount || !pEqualSid(owner,buffer.bytes+buffer.sd.Owner) ||
+        !pEqualSid(group,buffer.bytes+buffer.sd.Group) || LocalFree(sd)) ExitProcess(2374);
+    HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
+    if (file==INVALID_HANDLE_VALUE ||
+        pGetSecurityInfo(file,SE_FILE_OBJECT,fields,&owner,&group,&dacl,NULL,&sd) ||
+        !dacl || !dacl->AceCount || !pEqualSid(group,buffer.bytes+buffer.sd.Group) ||
+        !pEqualSid(owner,buffer.bytes+buffer.sd.Owner) || LocalFree(sd) || !CloseHandle(file)) ExitProcess(2375);
+    if (!pGetFileSecurityW(path,DACL_SECURITY_INFORMATION,&buffer,sizeof(buffer),&used) ||
+        buffer.sd.Owner || buffer.sd.Group || !buffer.sd.Dacl ||
+        pGetFileSecurityW(path,SACL_SECURITY_INFORMATION,&buffer,sizeof(buffer),&used)) ExitProcess(2376);
+}
+
 static void check_restricted_token(HMODULE adv)
 {
 #define TOKEN_API(name) __typeof__(&name) p##name=(void *)required(adv,#name)
@@ -2168,6 +2235,7 @@ static void check_restricted_token(HMODULE adv)
     GENERIC_MAPPING mapping={1,2,4,7};
     PRIVILEGE_SET set;
     BOOL allowed;
+    check_file_access(adv,impersonation);
     used=sizeof(set);
     if (!pInitializeAcl(&access.acl,sizeof(access),ACL_REVISION) ||
         !pAddAccessAllowedAce(&access.acl,ACL_REVISION,GENERIC_READ,&world) ||

@@ -1060,3 +1060,5 @@ FileTimeToDosDateTime @1126
 OpenFileMappingA @1127
 GetLargePageMinimum @1128
 GetNumaNodeProcessorMask @1129
+AreAllAccessesGranted=execute_AreAllAccessesGranted @1130
+AreAnyAccessesGranted=execute_AreAnyAccessesGranted @1131

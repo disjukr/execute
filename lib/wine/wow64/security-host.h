@@ -186,6 +186,14 @@ S(SetThreadToken) {
     return SetThreadToken(a[0] ? &thread : NULL,H(1));
 }
 S(RevertToSelf) { return RevertToSelf(); }
+S(ImpersonateSelf) { return ImpersonateSelf(a[0]); }
+S(AreAllAccessesGranted) { return AreAllAccessesGranted(a[0],a[1]); }
+S(AreAnyAccessesGranted) { return AreAnyAccessesGranted(a[0],a[1]); }
+S(GetFileSecurityW) { return GetFileSecurityW(P(0),a[1],P(2),a[3],P(4)); }
+S(AccessCheck) {
+    SECURITY_DESCRIPTOR absolute;
+    return AccessCheck(descriptor32(&absolute,P(0)),H(1),a[2],P(3),P(4),P(5),P(6),P(7));
+}
 S(DuplicateToken) {
     HANDLE token;
     if (!a[2]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }

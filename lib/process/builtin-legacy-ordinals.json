@@ -1765,6 +1765,8 @@
     ["RegDisablePredefinedCacheEx","kernelbase.RegDisablePredefinedCacheEx"],
     ["ImpersonateAnonymousToken","kernelbase.ImpersonateAnonymousToken"],
     ["SystemFunction036","bcrypt.ExecuteRtlGenRandom"],
-    ["GetSecurityDescriptorLength","kernelbase.GetSecurityDescriptorLength"]
+    ["GetSecurityDescriptorLength","kernelbase.GetSecurityDescriptorLength"],
+    ["AreAllAccessesGranted","kernelbase.AreAllAccessesGranted"],
+    ["AreAnyAccessesGranted","kernelbase.AreAnyAccessesGranted"]
   ]
 }

@@ -488,14 +488,16 @@ static NTSTATUS guest_token_integrity(const struct guest_token_data *data,uintpt
     return guest_token_copy(output,capacity,returned,&info,offsetof(typeof(info),sid)+sizeof(SID));
 }
 
-static NTSTATUS guest_token_user(const struct guest_token_data *data,BOOL owner,uintptr_t output,
+static NTSTATUS guest_token_identity(const struct guest_token_data *data,unsigned kind,uintptr_t output,
                                  unsigned capacity,uintptr_t returned)
 {
-    const struct guest_sid *sid=&guest_account_sids[0];
+    /* The virtual account belongs to BUILTIN\Users. TokenOwner and
+     * TokenPrimaryGroup each have a single pointer before the copied SID. */
+    const struct guest_sid *sid=&guest_account_sids[kind==TokenPrimaryGroup ? 3 : 0];
     struct { TOKEN_USER user; struct guest_sid sid; } info={0};
-    unsigned size=owner ? sizeof(TOKEN_OWNER) : sizeof(TOKEN_USER);
+    unsigned size=kind==TokenUser ? sizeof(TOKEN_USER) : sizeof(TOKEN_OWNER);
     info.user.User.Sid=(void *)(output+size);
-    if (!owner && (data->deny_only&1)) info.user.User.Attributes=SE_GROUP_USE_FOR_DENY_ONLY;
+    if (kind==TokenUser && (data->deny_only&1)) info.user.User.Attributes=SE_GROUP_USE_FOR_DENY_ONLY;
     __builtin_memcpy((BYTE *)&info+size,sid,guest_sid_size(sid));
     return guest_token_copy(output,capacity,returned,&info,size+guest_sid_size(sid));
 }
@@ -618,8 +620,8 @@ uint32_t query_guest_token(uint64_t handle, unsigned kind, uintptr_t output, uns
         else if (kind==TokenGroups || kind==TokenRestrictedSids || kind==TokenLogonSid)
             status=guest_token_groups(data,kind,output,capacity,returned);
         else if (kind==TokenIntegrityLevel) status=guest_token_integrity(data,output,capacity,returned);
-        else if (kind==TokenUser || kind==TokenOwner)
-            status=guest_token_user(data,kind==TokenOwner,output,capacity,returned);
+        else if (kind==TokenUser || kind==TokenOwner || kind==TokenPrimaryGroup)
+            status=guest_token_identity(data,kind,output,capacity,returned);
         else if (kind==TokenDefaultDacl) status=guest_token_default_dacl(data,output,capacity,returned);
         else if (kind==TokenPrivileges) {
             const TOKEN_PRIVILEGES privileges={!(data->privilege&SE_PRIVILEGE_REMOVED),{{{23,0},data->privilege}}};

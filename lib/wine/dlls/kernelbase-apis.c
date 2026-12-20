@@ -1059,16 +1059,21 @@ NTSTATUS WINAPI ExecuteGuestWaitMultiple(DWORD,const HANDLE *,WAIT_TYPE,BOOLEAN,
 #define NtWaitForMultipleObjects ExecuteGuestWaitMultiple
 /* The token broker exposes explicit guest handles. Query the thread first,
  * and fall back to the process only when there is no thread token. */
-static NTSTATUS guest_effective_user(void *buffer,ULONG size,ULONG *needed)
+static NTSTATUS guest_effective_info(TOKEN_INFORMATION_CLASS kind,void *buffer,ULONG size,ULONG *needed)
 {
     HANDLE token;
     NTSTATUS status=NtOpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&token);
     if (status==STATUS_NO_TOKEN)
         status=NtOpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token);
     if (status) return status;
-    status=NtQueryInformationToken(token,TokenUser,buffer,size,needed);
+    status=NtQueryInformationToken(token,kind,buffer,size,needed);
     NtClose(token);
     return status;
+}
+
+static NTSTATUS guest_effective_user(void *buffer,ULONG size,ULONG *needed)
+{
+    return guest_effective_info(TokenUser,buffer,size,needed);
 }
 
 static unsigned guest_sid_field(WCHAR *out,DWORD number)
@@ -1081,26 +1086,54 @@ static unsigned guest_sid_field(WCHAR *out,DWORD number)
     return n+1;
 }
 
-/* The filesystem providers expose an owner but no stored ACLs or extended
- * attributes. Share that model across the Win32 and NT interfaces. */
-static NTSTATUS guest_owner_descriptor(SECURITY_INFORMATION requested,PSECURITY_DESCRIPTOR descriptor,
-                                       ULONG capacity,ULONG *needed)
+/* The virtual filesystem has a single owning guest account and no stored
+ * ACLs. Use an owner ACE, not a NULL DACL, so AccessCheck also evaluates
+ * restricted tokens. The filesystem provider still decides every real I/O. */
+#define GUEST_FILE_SD_SIZE (sizeof(SECURITY_DESCRIPTOR_RELATIVE)+3*SECURITY_MAX_SID_SIZE+ \
+                            sizeof(ACL)+FIELD_OFFSET(ACCESS_ALLOWED_ACE,SidStart))
+static NTSTATUS guest_object_descriptor(BOOL file,SECURITY_INFORMATION requested,
+                                        PSECURITY_DESCRIPTOR descriptor,ULONG capacity,ULONG *needed)
 {
-    if (requested & ~OWNER_SECURITY_INFORMATION) return STATUS_NOT_SUPPORTED;
+    SECURITY_INFORMATION supported=OWNER_SECURITY_INFORMATION;
+    if (file) supported|=GROUP_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION;
+    if (requested & ~supported) return STATUS_NOT_SUPPORTED;
     union { TOKEN_USER user; BYTE data[sizeof(TOKEN_USER)+SECURITY_MAX_SID_SIZE]; } owner;
-    ULONG size=0;
-    if (requested & OWNER_SECURITY_INFORMATION) {
-        NTSTATUS status=guest_effective_user(&owner,sizeof(owner),&size);
-        if (status) return status;
-        size=RtlLengthSid(owner.user.User.Sid);
-    }
+    union { TOKEN_PRIMARY_GROUP group; BYTE data[sizeof(TOKEN_PRIMARY_GROUP)+SECURITY_MAX_SID_SIZE]; } group;
+    ULONG size=sizeof(SECURITY_DESCRIPTOR_RELATIVE),len,owner_len=0,group_len=0,acl_len=0;
     SECURITY_DESCRIPTOR_RELATIVE sd={SECURITY_DESCRIPTOR_REVISION,0,SE_SELF_RELATIVE};
-    *needed=sizeof(sd)+size;
-    if (capacity<*needed) return STATUS_BUFFER_TOO_SMALL;
+    if (requested & (OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION)) {
+        NTSTATUS status=guest_effective_user(&owner,sizeof(owner),&len);
+        if (status) return status;
+        owner_len=RtlLengthSid(owner.user.User.Sid);
+        if (requested & OWNER_SECURITY_INFORMATION) {
+            sd.Owner=size;
+            size+=owner_len;
+        }
+    }
+    if (requested & GROUP_SECURITY_INFORMATION) {
+        NTSTATUS status=guest_effective_info(TokenPrimaryGroup,&group,sizeof(group),&len);
+        if (status) return status;
+        group_len=RtlLengthSid(group.group.PrimaryGroup);
+        sd.Group=size;
+        size+=group_len;
+    }
+    if (requested & DACL_SECURITY_INFORMATION) {
+        sd.Control|=SE_DACL_PRESENT;
+        sd.Dacl=size;
+        acl_len=sizeof(ACL)+FIELD_OFFSET(ACCESS_ALLOWED_ACE,SidStart)+owner_len;
+        size+=acl_len;
+    }
+    *needed=size;
+    if (capacity<size) return STATUS_BUFFER_TOO_SMALL;
     if (!descriptor) return STATUS_INVALID_PARAMETER;
-    if (size) {
-        sd.Owner=sizeof(sd);
-        memcpy((BYTE *)descriptor+sd.Owner,owner.user.User.Sid,size);
+    if (sd.Owner) memcpy((BYTE *)descriptor+sd.Owner,owner.user.User.Sid,owner_len);
+    if (sd.Group) memcpy((BYTE *)descriptor+sd.Group,group.group.PrimaryGroup,group_len);
+    if (sd.Dacl) {
+        ACL *acl=(ACL *)((BYTE *)descriptor+sd.Dacl);
+        NTSTATUS status=RtlCreateAcl(acl,acl_len,ACL_REVISION);
+        if (status) return status;
+        status=RtlAddAccessAllowedAce(acl,ACL_REVISION,FILE_ALL_ACCESS,owner.user.User.Sid);
+        if (status) return status;
     }
     memcpy(descriptor,&sd,sizeof(sd));
     return STATUS_SUCCESS;
@@ -1111,7 +1144,7 @@ BOOL WINAPI execute_GetFileSecurityW(LPCWSTR path,SECURITY_INFORMATION requested
 {
     if (!path || !needed) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
     if (GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES) return FALSE;
-    return set_ntstatus(guest_owner_descriptor(requested,descriptor,capacity,needed));
+    return set_ntstatus(guest_object_descriptor(TRUE,requested,descriptor,capacity,needed));
 }
 
 NTSTATUS WINAPI execute_NtQuerySecurityObject(HANDLE handle,SECURITY_INFORMATION requested,
@@ -1122,7 +1155,13 @@ NTSTATUS WINAPI execute_NtQuerySecurityObject(HANDLE handle,SECURITY_INFORMATION
     if (handle!=GetCurrentProcess() && handle!=GetCurrentThread() && !GetHandleInformation(handle,&flags))
         return STATUS_INVALID_HANDLE;
     if (size && !local_data_range(descriptor,size,TRUE)) return STATUS_ACCESS_VIOLATION;
-    return guest_owner_descriptor(requested,descriptor,size,needed);
+    BOOL file=FALSE;
+    if (requested & (GROUP_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION)) {
+        IO_STATUS_BLOCK io;
+        FILE_STANDARD_INFORMATION info;
+        file=!NtQueryInformationFile(handle,&io,&info,sizeof(info),FileStandardInformation);
+    }
+    return guest_object_descriptor(file,requested,descriptor,size,needed);
 }
 
 NTSTATUS WINAPI execute_NtQuerySecurityAttributesToken(HANDLE token,const UNICODE_STRING *names,ULONG count,
@@ -1347,7 +1386,7 @@ LSTATUS WINAPI execute_RegGetKeySecurity(HKEY key,SECURITY_INFORMATION requested
     if (!size) return ERROR_INVALID_PARAMETER;
     LSTATUS error=registry_security_key(key);
     if (error) return error;
-    return RtlNtStatusToDosError(guest_owner_descriptor(requested,descriptor,*size,size));
+    return RtlNtStatusToDosError(guest_object_descriptor(FALSE,requested,descriptor,*size,size));
 }
 
 LSTATUS WINAPI execute_RegSetKeySecurity(HKEY key,SECURITY_INFORMATION requested,
