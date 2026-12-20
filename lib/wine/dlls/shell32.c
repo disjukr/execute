@@ -63,6 +63,44 @@ static LONG shell_set_window_long(HWND hwnd, INT offset, LONG value)
 #undef lstrlenW
 #include "shell-file-operation.h"
 
+/* The Execute desktop reserves the strip below rcWork for its taskbar.
+ * Use the same live monitor snapshot as USER32, including on WoW64.
+ * A standalone display has no shell bar or reserved pixels. */
+ULONG_PTR GuestMonitor(ULONG_PTR first,ULONG_PTR second,UINT operation);
+UINT_PTR WINAPI SHAppBarMessage(DWORD message,APPBARDATA *data)
+{
+    switch (message) {
+    case ABM_GETSTATE:
+    case ABM_GETAUTOHIDEBAR:
+#ifdef ABM_GETAUTOHIDEBAREX
+    case ABM_GETAUTOHIDEBAREX:
+#endif
+        /* No auto-hide or legacy always-on-top state on this desktop. */
+        return 0;
+    case ABM_GETTASKBARPOS: {
+        if (!data) return FALSE;
+        RECT origin={0};
+        MONITORINFO info={.cbSize=sizeof(info)};
+        ULONG_PTR primary=GuestMonitor((ULONG_PTR)&origin,MONITOR_DEFAULTTOPRIMARY,GUEST_MONITOR_FROM_RECT);
+        if (!primary || !GuestMonitor(primary,(ULONG_PTR)&info,GUEST_MONITOR_GET_INFO) ||
+            info.rcWork.bottom>=info.rcMonitor.bottom) return FALSE;
+        data->uEdge=ABE_BOTTOM;
+        data->rc=info.rcMonitor;
+        data->rc.top=info.rcWork.bottom;
+        SetLastError(ERROR_SUCCESS);
+        return TRUE;
+    }
+    case ABM_QUERYPOS:
+        /* Windows leaves the proposed rectangle unchanged for a query
+         * without a registered appbar. Never claim to reserve it. */
+        if (!data) return FALSE;
+        SetLastError(ERROR_SUCCESS);
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
 struct notification {
     unsigned id, flags, callback, version, iconLow, iconHigh;
     WCHAR tip[128];

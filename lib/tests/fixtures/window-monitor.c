@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <limits.h>
 #include "user32-display-path-probe.h"
+#include "appbar-probe.h"
 
 __declspec(dllimport) int _cputs(const char *);
 
@@ -59,7 +60,7 @@ static BOOL await_display(HMONITOR monitor,LONG width,LONG height,unsigned seque
         if (!GetMonitorInfoW(monitor,&info)) return FALSE;
         if (generation()==expected && rect_is(&info.rcMonitor,0,0,width,height) &&
             rect_is(&info.rcWork,0,0,width,height-48) && displays==sequence && posts==sequence &&
-            resolution==MAKELPARAM(width,height)) return TRUE;
+            resolution==MAKELPARAM(width,height)) return check_appbar(&info);
         Sleep(1);
     }
     return FALSE;
@@ -157,6 +158,7 @@ void WINAPI start(void)
     MONITORINFO info={.cbSize=sizeof(info)};
     if (!GetMonitorInfoW(monitor,&info) || info.cbSize!=sizeof(info) || info.dwFlags!=MONITORINFOF_PRIMARY ||
         !rect_is(&info.rcMonitor,0,0,640,480) || !rect_is(&info.rcWork,0,0,640,work_height)) ExitProcess(7);
+    if (mode==L'R' && !check_appbar(&info)) ExitProcess(41);
     MONITORINFOEXW ex={.cbSize=sizeof(ex)};
     if (!GetMonitorInfoW(monitor,(MONITORINFO*)&ex) || !ex_device_name(ex.szDevice) ||
         !rect_is(&ex.rcMonitor,0,0,640,480) || !rect_is(&ex.rcWork,0,0,640,work_height)) ExitProcess(8);

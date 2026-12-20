@@ -1,5 +1,6 @@
 #include <windows.h>
 #include "desktop-dc-probe.h"
+#include "appbar-probe.h"
 
 static unsigned disabled,restored,canceled;
 static LRESULT CALLBACK owner_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
@@ -76,6 +77,7 @@ void start(void)
         ansi.left!=wide.left || ansi.top!=wide.top || ansi.right!=wide.right || ansi.bottom!=wide.bottom ||
         ansi.right!=info.rcWork.right || ansi.bottom!=info.rcWork.bottom ||
         ansi.right<=ansi.left || ansi.bottom<=ansi.top || ansi.bottom>GetSystemMetrics(SM_CYSCREEN)) ExitProcess(8);
+    if (!check_appbar(&info)) ExitProcess(26);
     struct { HIGHCONTRASTW contrast; DWORD guard; } hc={{sizeof(HIGHCONTRASTW),1,(WCHAR *)1},42};
     NONCLIENTMETRICSA metrics;
     metrics.cbSize=sizeof(metrics);

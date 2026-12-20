@@ -95,4 +95,5 @@ SHGetPropertyStoreForWindow @2106
 SHCreateAssociationRegistration @2107
 SetCurrentProcessExplicitAppUserModelID @2109
 GetCurrentProcessExplicitAppUserModelID @2110
+SHAppBarMessage @2111
 ShellPathRelation850 @850 NONAME

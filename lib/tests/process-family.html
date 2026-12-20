@@ -135,6 +135,7 @@ try {
       ['user32.dll','kernelbase.dll','gdi32.dll'];
     if (wowImports) extra.push('i386-version.dll');
     if (name==='wow64-process.exe') extra.push('i386-shell32.dll','i386-advapi32.dll','shell32.dll');
+    if (name==='wow64-box.exe') extra.push('i386-shell32.dll','i386-advapi32.dll');
     if (name==='wow64-network.exe') extra.push('i386-ws2_32.dll','i386-msvcrt.dll','i386-iphlpapi.dll','i386-advapi32.dll');
     if (name.startsWith('winsock-')) extra.push('ws2_32.dll','wsock32.dll','ucrtbase.dll');
     if (name==='winsock-host.exe') extra.push('iphlpapi.dll','msvcrt.dll','advapi32.dll');
@@ -183,7 +184,7 @@ try {
   if (browserFixture || fontFixture) {
     const dlls = fontFixture ? ['kernelbase.dll','gdi32.dll'] : ['kernelbase.dll', 'user32.dll', 'gdi32.dll', 'dwmapi.dll', 'dcomp.dll'];
     if (fontMetricsFixture) dlls.push('dwrite.dll');
-    if (dragFixture || shellChangeFixture) dlls.push('shell32.dll');
+    if (dragFixture || shellChangeFixture || monitorFixture) dlls.push('shell32.dll');
     await Promise.all(dlls.map(async name => {
       files[name] = new Uint8Array(await (await fetch(new URL(name, baseURL))).arrayBuffer());
     }));
