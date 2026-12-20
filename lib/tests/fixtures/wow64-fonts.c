@@ -109,6 +109,9 @@ static void check_plus(void)
     LOAD(GdipGetFontCollectionFamilyList,void *,int,void **,int *);
     LOAD(GdipGetFamilyName,void *,WCHAR *,LANGID);
     LOAD(GdipCreateFontFamilyFromName,const WCHAR *,void *,void **);
+    LOAD(GdipGetGenericFontFamilyMonospace,void **);
+    LOAD(GdipGetGenericFontFamilySansSerif,void **);
+    LOAD(GdipGetGenericFontFamilySerif,void **);
     LOAD(GdipDeleteFontFamily,void *);
     LOAD(GdipGetEmHeight,void *,int,UINT16 *);
     LOAD(GdipGetLineSpacing,void *,int,UINT16 *);
@@ -192,6 +195,14 @@ static void check_plus(void)
     if (!shutdown || GdiplusStartup(&token,&input,NULL)) ExitProcess(197);
     if (!halftone) ExitProcess(216);
     check_palette(halftone());
+    int (WINAPI *generic[])(void **)={GdipGetGenericFontFamilyMonospace,
+        GdipGetGenericFontFamilySansSerif,GdipGetGenericFontFamilySerif};
+    const WCHAR *names[]={L"Courier New",L"Microsoft Sans Serif",L"Times New Roman"};
+    for (int i=0;i<3;++i) {
+        if (generic[i](NULL)!=2 || generic[i](&family) ||
+            GdipGetFamilyName(family,name,0) || !same(name,names[i]) ||
+            GdipGetEmHeight(family,0,&em) || !em || GdipDeleteFontFamily(family)) ExitProcess(229);
+    }
     /* A name lookup can precede enumeration. Height uses the face's design
      * units and the requested DPI, including after the family is released. */
     void *font;

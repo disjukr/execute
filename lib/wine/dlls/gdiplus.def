@@ -126,6 +126,9 @@ GdipGetFontHeightGivenDPI @256
 GdipGetFontSize @257
 GdipGetFontStyle @258
 GdipGetFontUnit @259
+GdipGetGenericFontFamilyMonospace @260
+GdipGetGenericFontFamilySansSerif @261
+GdipGetGenericFontFamilySerif @262
 GdipGetImageBounds @268
 GdipGetImageDimension @271
 GdipGetImageEncoders @272
