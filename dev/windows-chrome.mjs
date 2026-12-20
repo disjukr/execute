@@ -11,7 +11,7 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
-import {resultHeadings,videoSearch} from "./chrome-search.mjs";
+import {resultHeadings,browserSearch} from "./chrome-search.mjs";
 import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamRanges,streamTiming} from "./chrome-stream.mjs";
 
 const {values} = parseArgs({options:{
@@ -20,7 +20,7 @@ const {values} = parseArgs({options:{
   bookmark:{type:"boolean"}, print:{type:"boolean"}, "save-page":{type:"boolean"}, upload:{type:"boolean"},
   midi:{type:"boolean"}, webgl:{type:"boolean"}, shader:{type:"boolean"}, windows:{type:"boolean"}, "allow-host":{type:"string",multiple:true},
   "offline-app":{type:"boolean"}, "youtube-media":{type:"boolean"}, shadertoy:{type:"boolean"},
-  duckduckgo:{type:"boolean"}, youtube:{type:"boolean"}, "youtube-long":{type:"boolean"},
+  duckduckgo:{type:"boolean"}, "duckduckgo-wiki":{type:"boolean"}, youtube:{type:"boolean"}, "youtube-long":{type:"boolean"},
   "youtube-search":{type:"boolean"}, stream:{type:"boolean"}, "webm-stream":{type:"boolean"}, "stream-http":{type:"boolean"},
   ...Object.fromEntries(["chrome", "runtime", "out", "timeout", "fonts-dir", "html", "pdf", "url", "site", "expect-title", "lang"]
     .map(name => [name, {type:"string"}])),
@@ -50,6 +50,7 @@ if (values.help) {
     "  --offline-app                                           Reopen a service worker app without its virtual server\n" +
     "  --allow-host NAME                                       Add an exact HTTPS host for --site (repeatable)\n" +
     "  --duckduckgo                                            Open DuckDuckGo or verify a search and scroll\n" +
+    "  --duckduckgo-wiki                                       Open a result on Korean Wikipedia and return to DuckDuckGo\n" +
     "  --youtube                                               Play Me at the zoo and check for the end of the clip\n" +
     "  --youtube-search                                        Search the home page for Me at the zoo and play the result\n" +
     "  --youtube-long                                          Check sustained playback of Big Buck Bunny\n" +
@@ -67,22 +68,25 @@ const shadertoy=!!values.shadertoy;
 const searchVideo=values["youtube-search"];
 const shortVideo=values.youtube || searchVideo;
 const video=shortVideo || values["youtube-long"];
-const publicTest=values.duckduckgo || video;
+const wiki=values["duckduckgo-wiki"];
+const duck=values.duckduckgo || wiki;
+const publicTest=duck || video;
 if (publicTest) {
-  if ([values.duckduckgo,values.youtube,searchVideo,values["youtube-long"]].filter(Boolean).length>1 ||
+  if ([values.duckduckgo,wiki,values.youtube,searchVideo,values["youtube-long"]].filter(Boolean).length>1 ||
       shadertoy || values.site!==undefined ||
       values["allow-host"] || values["youtube-media"] || values["expect-title"]!==undefined || values.scroll)
     throw Error("Choose one public test without additional sites, hosts, --expect-title or --scroll");
-  if (values.duckduckgo) {
+  if (duck) {
     values.site="https://duckduckgo.com/";
     values["allow-host"]=["links.duckduckgo.com","external-content.duckduckgo.com","icons.duckduckgo.com"];
+    if (wiki) values["allow-host"].push("ko.wikipedia.org","upload.wikimedia.org","thumb.wikimedia.org");
   } else {
     values.site=searchVideo ? "https://www.youtube.com/" :
       "https://www.youtube.com/watch?v="+(values.youtube ? "jNQXAC9IVRw" : "aqz-KE-bpKQ");
     values["youtube-media"]=true;
     values["allow-host"]=["i.ytimg.com","yt3.ggpht.com","www.gstatic.com","fonts.gstatic.com","fonts.googleapis.com"];
   }
-  if (!interactive) values["expect-title"]=values.duckduckgo ? "DuckDuckGo" :
+  if (!interactive) values["expect-title"]=duck ? "DuckDuckGo" :
     shortVideo ? "Me at the zoo" : "Big Buck Bunny";
 }
 if (shadertoy) {
@@ -361,7 +365,7 @@ function monitorMidi() {
 
 // Runs on the host page. Locate the test button from the guest framebuffer,
 // never from a host DOM mirror of the page that Windows Chrome rendered.
-function sample(video,shader,readTrack,readHeadings,readFrame,readVideoSearch,readPlayButton,readError) {
+function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPlayButton,readError) {
   if (!window.chromeProbe) return;
   const candidates = [...document.querySelectorAll("main canvas")].filter(c =>
     c.getBoundingClientRect().width >= 600 && c.getBoundingClientRect().height >= 380);
@@ -506,7 +510,7 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readVideoSearch,re
   state.versionText = white > 8000 && ink > 260;
   state.edges = edges;
   if (readHeadings) state.resultHeadings=readHeadings(pixels,width,height);
-  if (readVideoSearch) state.search=readVideoSearch(pixels,width,height);
+  if (readSearch) state.search=readSearch(pixels,width,height,state.resultHeadings);
   if (readFrame) state.streamFrame=readFrame(pixels,width,height);
   if (shader) {
     // Exclude the browser chrome and the changing frame counter.
@@ -575,9 +579,9 @@ async function drive(cdp,entry) {
   }
   const sampleExpression="("+sample.toString()+")("+!!video+","+!!values.shader+","+
     (video ? playbackTrack.toString() : "null")+","+
-    (values.duckduckgo ? resultHeadings.toString() : "null")+","+
+    (duck ? resultHeadings.toString() : "null")+","+
     (streamTest ? streamFrame.toString() : "null")+","+
-    (searchVideo ? videoSearch.toString() : "null")+","+
+    (searchVideo || wiki ? browserSearch.toString() : "null")+","+
     (video ? playbackButton.toString() : "null")+","+
     (video ? playbackError.toString() : "null")+")";
   async function readState() {
@@ -679,7 +683,7 @@ async function drive(cdp,entry) {
         // A stable heading can precede the fonts and images. Give secondary
         // hosts a chance to connect, then wait for a pause in TCP traffic.
         // A streaming page or an unused --allow-host must still finish.
-        const online=name==="01-site";
+        const online=name==="01-site" || name==="02-article";
         const minimum=online ? (sites.length>1 ? 12000 : 3000) : 1500;
         const limit=online ? (sites.length>1 ? 40000 : 15000) : minimum+5000;
         let received=0,changed=first;
@@ -858,7 +862,7 @@ async function drive(cdp,entry) {
         await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:state.rect.x+8,y:state.rect.y+107});
       }
       const loaded = s => s.title?.startsWith(values["expect-title"]) && s.edges > (site ? 320 : 5) &&
-        (!values.duckduckgo || (s.edges>1200 && s.thumb!=null)) &&
+        (!duck || (s.edges>1200 && s.thumb!=null)) &&
         (!video || playerReady(s)) &&
         (!values.webgl || s.webglPixels?.every((n,i)=>n>(i ? 400 : 1800))) &&
         (!site || s.requests.includes("TCP " + site.hostname + ":443"));
@@ -898,8 +902,8 @@ async function drive(cdp,entry) {
         await press("ArrowLeft","ArrowLeft",37);
         await moving("02-return",1,true);
       }
-      if (values.duckduckgo) {
-        const query=lang==="ko" ? "한글 위키백과" : "Wikipedia";
+      if (duck) {
+        const query=wiki || lang==="ko" ? "한글 위키백과" : "Wikipedia";
         await click(state.rect.x+377,state.rect.y+146);
         await sleep(800);
         await call("Input.insertText",{text:query});
@@ -909,6 +913,23 @@ async function drive(cdp,entry) {
           s.requests.includes("TCP links.duckduckgo.com:443") && s.edges>1500 && s.thumb!=null &&
           s.resultHeadings?.length>=2;
         await until("02-results",results);
+        if (wiki) {
+          await control("f");
+          await until("02-find",s=>results(s) && s.search?.find);
+          await typeText("ko.wikipedia.org");
+          await until("02-domain",s=>results(s) && s.search?.find && s.search.match);
+          const {x,y}=state.search.match;
+          await press("Escape","Escape",27);
+          await until("02-link",s=>results(s) && !s.search?.find && !s.search?.match &&
+            s.focused && !s.popups.length && !s.picker && s.resultHeadings.includes(y-7));
+          await click(state.rect.x+x,state.rect.y+y);
+          const article=s=>s.title?.includes(" - 위키백과, 우리 모두의 백과사전") &&
+            s.requests.includes("TCP ko.wikipedia.org:443") && s.edges>2400 && s.thumb!=null;
+          await until("02-article",s=>article(s) && s.search?.article);
+          await scroll("02-article-scroll",article,610);
+          await click(state.rect.x+23,state.rect.y+63);
+          await until("02-back",results);
+        }
         await scroll("02-results-scroll",results,515);
       }
       if (video) {

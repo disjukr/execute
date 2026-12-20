@@ -329,6 +329,7 @@ Use a separate output folder for each run.
 
 ```powershell
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --duckduckgo --out build/duckduckgo
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --duckduckgo-wiki --out build/duckduckgo-wiki
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --youtube --out build/youtube
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --youtube-search --out build/youtube-search
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" --youtube-long --out build/youtube-long
@@ -339,6 +340,14 @@ in English), checks the results title and connection, then waits for at
 least two visible link headings before scrolling. It verifies that both
 the scrollbar and the list move. It also allows the links, external-content
 and icons hosts under duckduckgo.com.
+
+`--duckduckgo-wiki` always searches for `한글 위키백과`. It finds
+`ko.wikipedia.org` in the results with Chrome's Find box, opens the
+link below the match and checks the article title, connection, header
+and body. It scrolls only after the result list has been replaced.
+It then uses Back and checks that the search results scroll
+again. This option also allows ko.wikipedia.org, upload.wikimedia.org
+and thumb.wikimedia.org for the article and its images.
 
 `--youtube-search` starts on the YouTube home page. It waits for the
 logo, search button and input focus before entering `jawed zoo`. On

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {resultHeadings,videoSearch} from "./chrome-search.mjs";
+import {resultHeadings,browserSearch} from "./chrome-search.mjs";
 
 function page() {
   const width=1035,height=738;
@@ -10,7 +10,8 @@ function page() {
     for (let y=top;y<top+rows;y++) for (let x=left;x<left+length;x+=stride)
       pixels.set(color,4*(width*y+x));
   }
-  return {line,read:()=>resultHeadings(pixels,width,height),video:()=>videoSearch(pixels,width,height)};
+  return {line,read:()=>resultHeadings(pixels,width,height),video:()=>browserSearch(pixels,width,height),
+    wiki:()=>browserSearch(pixels,width,height,resultHeadings(pixels,width,height))};
 }
 
 test("navigation, autocomplete and sidebars do not count as search results",()=>{
@@ -26,11 +27,42 @@ test("navigation, autocomplete and sidebars do not count as search results",()=>
 
 test("separate link headings survive wrapping and visited link colors",()=>{
   const {line,read}=page();
+  line(82,261,220,17,6,[51,103,209]); // Selected URL after closing Find.
   line(62,300,320,20,4);
   line(62,327,180,20,4);
   assert.deepEqual(read(),[303]);
   line(62,470,300,20,6,[108,0,162]);
   assert.deepEqual(read(),[303,473]);
+});
+
+test("a Wikipedia result needs a matching domain and its own visible title",()=>{
+  const {line,wiki}=page(),orange=[255,150,50];
+  line(824,92,1,25,1,[211,227,253]);
+  line(125,261,100,17,1,orange);
+  line(42,466,355,20,4);
+  assert.deepEqual(wiki(),{find:true});
+  line(42,294,355,20,4);
+  assert.deepEqual(wiki().match,{x:120,y:304});
+  line(125,431,100,17,1,orange);
+  assert.equal(wiki().match,undefined);
+  for (const [x,y,w,h] of [[125,261,34,17],[360,261,102,17],[125,205,102,17],[125,261,102,28]]) {
+    const other=page();
+    other.line(42,294,355,20,4);
+    other.line(x,y,w,h,1,orange);
+    assert.equal(other.wiki().match,undefined);
+  }
+});
+
+test("Wikipedia navigation waits for the article header and body to replace the results",()=>{
+  const {line,wiki}=page();
+  line(50,294,355,20,4);
+  line(50,510,260,20,4);
+  assert.equal(wiki().article,undefined);
+  line(794,111,170,9,2,[51,102,204]);
+  line(24,220,968,1,1,[162,169,177]);
+  assert.equal(wiki().article,undefined);
+  line(38,270,232,13,4,[30,30,30]);
+  assert.equal(wiki().article,true);
 });
 
 test("YouTube waits for a painted search button, focus and input",()=>{
