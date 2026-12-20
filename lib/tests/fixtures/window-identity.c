@@ -311,7 +311,7 @@ static void check_pinned_window_lists(WCHAR *cmd)
     ULONG count=0;
     if ((ULONG)NtUserBuildHwndList(NULL,parent,TRUE,TRUE,0,0,NULL,&count)!=0xc0000023 || count!=4 ||
         NtUserBuildHwndList(NULL,parent,TRUE,TRUE,0,4,list,&count) ||
-        count!=4 || list[0]!=branch || list[1]!=leaf || list[2]!=older || list[3]!=HWND_BOTTOM)
+        count!=4 || list[0]!=older || list[1]!=branch || list[2]!=leaf || list[3]!=HWND_BOTTOM)
         ExitProcess(104);
     if ((ULONG)NtUserBuildHwndList(NULL,stale,TRUE,TRUE,0,17,list,&count)!=0xc0000008 ||
         NtUserBuildHwndList(NULL,leaf,TRUE,TRUE,0,17,list,&count) || count!=1 || list[0]!=HWND_BOTTOM)
@@ -373,8 +373,8 @@ static void check_enum_browser(void)
     WNDCLASSW cls={.lpszClassName=enum_class,.lpfnWndProc=wndproc};
     if (!(enum_atom=RegisterClassW(&cls))) ExitProcess(113);
     HWND parent=enum_window(WS_POPUP,NULL), popup=enum_window(WS_POPUP,parent);
-    HWND keep=enum_window(WS_CHILD,parent), remove=enum_window(WS_CHILD,parent);
     HWND branch=enum_window(WS_CHILD,parent), leaf=enum_window(WS_CHILD,branch);
+    HWND remove=enum_window(WS_CHILD,parent), keep=enum_window(WS_CHILD,parent);
     if (!parent || !popup || !keep || !remove || !branch || !leaf) ExitProcess(114);
 
     if (!EnumWindows(record_window,(LPARAM)&walk) || walk.count!=2 ||
@@ -396,7 +396,7 @@ static void check_enum_browser(void)
         ExitProcess(119);
     walk.count=0; walk.remove=NULL;
     if (!EnumChildWindows(parent,record_window,(LPARAM)&walk) || walk.count!=4 ||
-        walk.list[0]!=walk.replacement || walk.list[1]!=branch || walk.list[2]!=leaf || walk.list[3]!=keep)
+        walk.list[0]!=branch || walk.list[1]!=leaf || walk.list[2]!=keep || walk.list[3]!=walk.replacement)
         ExitProcess(120);
     walk.count=0;
     if (EnumChildWindows(leaf,record_window,(LPARAM)&walk) || walk.count ||
@@ -457,16 +457,16 @@ static void check_tab_browser(void)
     HWND owned=enum_window(WS_POPUP|WS_VISIBLE,dialog);
     HWND stale=tab_child(dialog,0,0);
     if (!dialog || !owned || !GuiRequest(stale,GUI_RELEASE_WINDOW,0,NULL)) ExitProcess(129);
-    HWND last=tab_child(dialog,WS_VISIBLE|WS_TABSTOP,0);
+    HWND first=tab_child(dialog,WS_VISIBLE|WS_TABSTOP,0);
     HWND opaque=tab_child(dialog,WS_VISIBLE,0);
     tab_child(opaque,WS_TABSTOP|WS_VISIBLE,0); /* not a WS_EX_CONTROLPARENT */
     HWND branch=tab_child(dialog,WS_VISIBLE,WS_EX_CONTROLPARENT);
-    HWND b=tab_child(branch,WS_TABSTOP|WS_VISIBLE,0);
     HWND a=tab_child(branch,WS_TABSTOP|WS_VISIBLE,0);
+    HWND b=tab_child(branch,WS_TABSTOP|WS_VISIBLE,0);
     tab_child(dialog,WS_VISIBLE,0);
     tab_child(dialog,WS_TABSTOP,0);
     tab_child(dialog,WS_TABSTOP|WS_VISIBLE|WS_DISABLED,0);
-    HWND first=tab_child(dialog,WS_TABSTOP|WS_VISIBLE,0);
+    HWND last=tab_child(dialog,WS_TABSTOP|WS_VISIBLE,0);
     check_tab_order(dialog,first,branch,a,b,last,owned,stale);
 }
 #endif
@@ -600,10 +600,10 @@ static void with_server_windows(WCHAR *cmd)
         VISIBLE(hidden) || VISIBLE(hidden_child) || VISIBLE(stale)) ExitProcess(7);
     if (ENABLED(disabled) || !ENABLED(popup) || !ENABLED(hidden) || ENABLED(stale)) ExitProcess(8);
     if (WINDOW(owner,GW_ENABLEDPOPUP)!=popup || WINDOW(child,GW_ENABLEDPOPUP) ||
-        WINDOW(owner,GW_CHILD)!=sibling || WINDOW(child,GW_HWNDFIRST)!=sibling ||
-        WINDOW(sibling,GW_HWNDLAST)!=child || WINDOW(sibling,GW_HWNDNEXT)!=child ||
-        WINDOW(child,GW_HWNDPREV)!=sibling || WINDOW(sibling,GW_HWNDPREV) ||
-        WINDOW(child,GW_HWNDNEXT) || WINDOW(hidden,GW_CHILD)!=hidden_child)
+        WINDOW(owner,GW_CHILD)!=child || WINDOW(sibling,GW_HWNDFIRST)!=child ||
+        WINDOW(child,GW_HWNDLAST)!=sibling || WINDOW(child,GW_HWNDNEXT)!=sibling ||
+        WINDOW(sibling,GW_HWNDPREV)!=child || WINDOW(child,GW_HWNDPREV) ||
+        WINDOW(sibling,GW_HWNDNEXT) || WINDOW(hidden,GW_CHILD)!=hidden_child)
         ExitProcess(9);
     if (WINDOW(stale,GW_OWNER) || GetLastError()!=ERROR_INVALID_HANDLE ||
         WINDOW(owner,~0u) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(10);

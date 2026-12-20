@@ -45,14 +45,14 @@ static void check_production_child_windows(void)
     const WCHAR *class_id = MAKEINTRESOURCEW(atom);
     child_probe_root = CreateWindowExW(0, class_id, name, WS_POPUP | WS_CAPTION, 60, 70, 120, 120,
         NULL, NULL, NULL, NULL);
+    HWND temporary = CreateWindowExW(0, class_id, name, WS_CHILD, 16, 19, 20, 20, child_probe_root,
+        (HMENU)(UINT_PTR)0x203, NULL, NULL);
     child_probe_child = CreateWindowExW(WS_EX_CONTROLPARENT, class_id, name,
         WS_CHILD | WS_VISIBLE | WS_TABSTOP, 12, 15, 38, 40, child_probe_root,
         (HMENU)(UINT_PTR)0x201, NULL, NULL);
     child_probe_leaf = CreateWindowExW(WS_EX_NOPARENTNOTIFY, class_id, name,
         WS_CHILD | WS_VISIBLE | WS_TABSTOP, 3, 4, 20, 20, child_probe_child,
         (HMENU)(UINT_PTR)0x202, NULL, NULL);
-    HWND temporary = CreateWindowExW(0, class_id, name, WS_CHILD, 16, 19, 20, 20, child_probe_root,
-        (HMENU)(UINT_PTR)0x203, NULL, NULL);
     WCHAR actual[ARRAYSIZE(name)];
     POINT hit={18,21};
     if (RealGetWindowClassW(child_probe_leaf,actual,ARRAYSIZE(actual))!=ARRAYSIZE(name)-1 ||

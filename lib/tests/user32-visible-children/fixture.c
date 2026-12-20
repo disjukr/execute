@@ -67,11 +67,11 @@ DWORD WINAPI start(void)
     DWORD thread_code=0;
     CHECK(thread && WaitForSingleObject(thread,INFINITE)==WAIT_OBJECT_0 &&
           GetExitCodeThread(thread,&thread_code) && CloseHandle(thread) && thread_code==42 &&
-          GetWindow(root,GW_CHILD)==b && !CreateWindowExW(0,cls,L"Forged parent",
+          GetWindow(root,GW_CHILD)==a && !CreateWindowExW(0,cls,L"Forged parent",
               WS_CHILD|WS_VISIBLE,0,0,10,10,(HWND)(UINT_PTR)LOWORD(root),0,0,0),46);
     CHECK(IsWindowVisible(root) && IsWindowVisible(a) && IsWindowVisible(b) && IsWindowVisible(c) &&
           !IsWindowVisible(hroot) && !IsWindowVisible(hidden),43);
-    CHECK(GetWindow(root,GW_CHILD)==b && GetWindow(b,GW_HWNDNEXT)==a &&
+    CHECK(GetWindow(root,GW_CHILD)==a && GetWindow(a,GW_HWNDNEXT)==b &&
           GetWindow(a,GW_CHILD)==c && GetAncestor(c,GA_ROOT)==root &&
           GetParent(hidden)==hroot,44);
     RECT box;
@@ -89,7 +89,7 @@ DWORD WINAPI start(void)
           DestroyWindow(hroot) && !IsWindow(hidden) && seen_nc==6 && !errors && count==12,49);
     CHECK(!CreateWindowExW(0,cls,L"Stale parent",WS_CHILD|WS_VISIBLE,
                           0,0,10,10,root,0,0,0),51);
-    const unsigned expected[]={11,31,21,41,32,42,22,12,51,61,62,52};
+    const unsigned expected[]={11,21,41,31,42,22,32,12,51,61,62,52};
     for (unsigned i=0;i<12;++i) CHECK(order[i]==expected[i],50);
     _cputs("all-children-closed");
     return 42;

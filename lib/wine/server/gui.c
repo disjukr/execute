@@ -659,7 +659,8 @@ EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t 
     w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,width,height};
     w->window_rect=(struct rectangle){x,y,x+(int)width,y+(int)height};
     w->has_surface_geometry=true;
-    link_window(w,WINPTR_TOP);
+    /* NtUserCreateWindowEx inserts WS_CHILD below existing siblings. */
+    link_window(w,(style&WS_CHILD) ? WINPTR_BOTTOM : WINPTR_TOP);
     /* The desktop has an HWND but no parent canvas. Use the same display
      * parent as SetParent(child, NULL), preserving the Wine window tree. */
     result[0]=p==display_desktop->top_window ? 0 : parent;
@@ -725,7 +726,8 @@ EXPORT("openVisibleChildFixture") unsigned open_visible_child_fixture(unsigned t
     w->client_rect=w->surface_rect=w->visible_rect=(struct rectangle){0,0,width,height};
     w->window_rect=(struct rectangle){x,y,x+(int)width,y+(int)height};
     w->has_surface_geometry=true;
-    link_window(w,WINPTR_TOP);
+    /* NtUserCreateWindowEx inserts WS_CHILD below existing siblings. */
+    link_window(w,(style&WS_CHILD) ? WINPTR_BOTTOM : WINPTR_TOP);
     return w->handle;
 }
 
@@ -2096,7 +2098,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         current->req.request_header.request_size=0;
         struct window *child=get_user_object(reply.handle,NTUSER_OBJ_WINDOW);
         if(!child)return 0;
-        link_window(child,WINPTR_TOP);
+        link_window(child,WINPTR_BOTTOM);
         result[0]=reply.handle;
         return 1;
     }
