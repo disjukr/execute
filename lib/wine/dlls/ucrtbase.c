@@ -114,6 +114,7 @@ typedef struct {
 #include "ucrtbase-time.h"
 #include "ucrtbase-file.h"
 #include "ucrtbase-stat.h"
+#include "wine-ucrt-open.inc"
 
 typedef void (CDECL *_purecall_handler)(void);
 static _purecall_handler purecall_handler;

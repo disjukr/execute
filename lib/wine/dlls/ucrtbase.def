@@ -776,3 +776,16 @@ _controlfp_s @1689
 __fpe_flt_rounds @1690
 fegetround @1691
 fesetround @1692
+_open @1693
+_wopen @1694
+_sopen @1695
+_wsopen @1696
+_sopen_s @1697
+_wsopen_s @1698
+_sopen_dispatch @1699
+_wsopen_dispatch @1700
+_creat @1701
+_wcreat @1702
+_umask @1703
+__sys_errlist @1704
+_filelengthi64 @1705

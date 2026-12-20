@@ -13,6 +13,8 @@
 #include <psapi.h>
 #include <shobjidl.h>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <share.h>
 
 static BOOL CALLBACK resource_name_callback(HMODULE mod,LPCWSTR type,LPWSTR name,LONG_PTR param)
 {
@@ -372,6 +374,35 @@ static void check_crt_environment(void)
     if (write_a("EXECUTE_ENV_TEST","") || read_a("EXECUTE_ENV_TEST") || read_w(name) ||
         GetEnvironmentVariableW(name,value,ARRAYSIZE(value)) || GetLastError()!=ERROR_ENVVAR_NOT_FOUND ||
         copy_w(&size,value,ARRAYSIZE(value),name) || size || value[0]) ExitProcess(1764);
+}
+
+static void check_crt_open(void)
+{
+    HMODULE crt=LoadLibraryW(L"ucrtbase.dll");
+    int (CDECL *open_w)(const WCHAR *,int,...)=(void *)required(crt,"_wopen");
+    int (CDECL *open_a)(const char *,int,...)=(void *)required(crt,"_open");
+    int (CDECL *create)(int *,const char *,int,int,int)=(void *)required(crt,"_sopen_s");
+    int (CDECL *put)(int,const void *,UINT)=(void *)required(crt,"_write");
+    int (CDECL *get)(int,void *,UINT)=(void *)required(crt,"_read");
+    int (CDECL *close_fd)(int)=(void *)required(crt,"_close");
+    LONGLONG (CDECL *length)(int)=(void *)required(crt,"_filelengthi64");
+    char **(CDECL *errors)(void)=(void *)required(crt,"__sys_errlist");
+    int *(CDECL *error_count)(void)=(void *)required(crt,"__sys_nerr");
+    const WCHAR path[]=L"C:\\test-crt-open.bin";
+    int fd=-1;
+    if (!errors() || *error_count()<=2 || !errors()[2] || !*errors()[2] ||
+        open_w(path,_O_RDONLY|_O_BINARY)!=-1 ||
+        open_w(path,_O_WRONLY|_O_TRUNC|_O_BINARY)!=-1) ExitProcess(1770);
+    if (create(&fd,"C:\\test-crt-open.bin",_O_CREAT|_O_EXCL|_O_RDWR|_O_BINARY|_O_NOINHERIT,
+            _SH_DENYNO,_S_IREAD|_S_IWRITE) || fd<0 || put(fd,"a\nb",3)!=3 ||
+        length(fd)!=3 || close_fd(fd)) ExitProcess(1771);
+    if (open_w(path,_O_CREAT|_O_EXCL|_O_WRONLY,_S_IREAD|_S_IWRITE)!=-1 ||
+        (fd=open_w(path,_O_WRONLY|_O_APPEND|_O_TEXT))<0 || put(fd,"\n",1)!=1 ||
+        close_fd(fd)) ExitProcess(1772);
+    char bytes[8]={0};
+    if ((fd=open_a("C:\\test-crt-open.bin",_O_RDONLY|_O_BINARY))<0 || length(fd)!=5 ||
+        get(fd,bytes,7)!=5 || lstrcmpA(bytes,"a\nb\r\n") || close_fd(fd) ||
+        !DeleteFileW(path)) ExitProcess(1773);
 }
 
 static void check_crt_stream_table(void)
@@ -2802,6 +2833,7 @@ void start(void)
     check_crt_file_position();
     check_crt_calendar();
     check_crt_stream_table();
+    check_crt_open();
     check_shell_ansi_paths();
     check_dialog_controls();
     check_association();
