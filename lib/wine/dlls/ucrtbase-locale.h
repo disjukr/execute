@@ -56,6 +56,7 @@ typedef struct {
 #define _wcsupr_s_l crt_wcsupr_s_l
 #define _wcsupr_l crt_wcsupr_l
 #define _strnicmp_l crt_strnicmp_l
+#define _stricmp_l crt_stricmp_l
 #define _strtoi64_l crt_strtoi64_l
 #define _strtoui64_l crt_strtoui64_l
 #define _strtol_l crt_strtol_l
@@ -98,13 +99,13 @@ typedef struct {
 } execute_crt_locinfo;
 typedef execute_crt_locinfo *execute_crt_locinfo_ptr;
 
-typedef struct {
+typedef struct crt_locale_handle {
     pthreadlocinfo locinfo;
 } *execute_crt_locale;
 
 #include "crt-locale-selection.h"
 
-static pthreadlocinfo get_locinfo(void)
+static pthreadlocinfo crt_locale_table(BOOL utf8)
 {
     static execute_crt_locinfo c_locale = {
         .pctype = MSVCRT__ctype + 1,
@@ -124,8 +125,73 @@ static pthreadlocinfo get_locinfo(void)
         .lc_name = {NULL,english,english,english,english,english},
         .lc_time_curr = &cloc_time_data,
     };
-    return using_utf8_locale() ? &utf8_locale : &c_locale;
+    return utf8 ? &utf8_locale : &c_locale;
 }
+
+static pthreadlocinfo get_locinfo(void)
+{
+    return crt_locale_table(using_utf8_locale());
+}
+
+#ifdef _WIN64
+/* The exposed CRT locale contains a private descriptor. Its tables are
+ * shared with setlocale and remain valid if the thread changes its locale. */
+struct owned_locale {
+    struct crt_locale_handle handle;
+    execute_crt_locinfo info;
+};
+
+static execute_crt_locale make_locale(int category,BOOL utf8)
+{
+    struct owned_locale *obj=malloc(sizeof(*obj));
+    if (!obj) return NULL;
+    pthreadlocinfo table=crt_locale_table(utf8);
+    obj->handle.locinfo=&obj->info;
+    obj->info=*crt_locale_table(category==LC_ALL && utf8);
+    if (category!=LC_ALL) {
+        obj->info.lc_name[category]=table->lc_name[category];
+        if (category==LC_CTYPE) {
+            obj->info.lc_codepage=table->lc_codepage;
+            obj->info.mb_cur_max=table->mb_cur_max;
+        }
+        if (category==LC_COLLATE) obj->info.lc_collate_cp=table->lc_collate_cp;
+    }
+    return &obj->handle;
+}
+
+execute_crt_locale CDECL crt_create_locale(int category,const char *name)
+{
+    if (!name || category<LC_MIN || category>LC_MAX) return NULL;
+    BOOL utf8=!(name[0]=='C' && !name[1]);
+    if (utf8 && *name && _stricmp(name,"en-US.UTF8") && _stricmp(name,"en-US.UTF-8") &&
+        _stricmp(name,".UTF8") && _stricmp(name,".UTF-8")) return NULL;
+    return make_locale(category,utf8);
+}
+
+execute_crt_locale CDECL crt_wcreate_locale(int category,const WCHAR *name)
+{
+    if (!name) return NULL;
+    int n=WideCharToMultiByte(CP_UTF8,0,name,-1,NULL,0,NULL,NULL);
+    if (!n) return NULL;
+    char *utf8=malloc(n);
+    if (!utf8) return NULL;
+    execute_crt_locale obj=NULL;
+    if (WideCharToMultiByte(CP_UTF8,0,name,-1,utf8,n,NULL,NULL))
+        obj=crt_create_locale(category,utf8);
+    free(utf8);
+    return obj;
+}
+
+execute_crt_locale CDECL crt_get_current_locale(void)
+{
+    return make_locale(LC_ALL,using_utf8_locale());
+}
+
+void CDECL crt_free_locale(execute_crt_locale locale)
+{
+    free(locale);
+}
+#endif
 
 /* Wine's _ismbblead_l uses the low byte and the lead-byte ranges from
  * GetCPInfo. Use the guest's ANSI code page until a UTF-8 locale is selected. */

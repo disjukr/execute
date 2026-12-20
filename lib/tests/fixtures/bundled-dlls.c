@@ -340,6 +340,30 @@ static void check_legacy_runtime(void)
         ExitProcess(218);
 }
 
+static void check_crt_locales(void)
+{
+    HMODULE crt=LoadLibraryW(L"ucrtbase.dll");
+    char *(CDECL *select_locale)(int,const char *)=(void *)required(crt,"setlocale");
+    void *(CDECL *create)(int,const char *)=(void *)required(crt,"_create_locale");
+    void *(CDECL *snapshot)(void)=(void *)required(crt,"_get_current_locale");
+    void *(CDECL *wcreate)(int,const WCHAR *)=(void *)required(crt,"_wcreate_locale");
+    void (CDECL *release)(void *)=(void *)required(crt,"_free_locale");
+    double (CDECL *number)(const char *,char **,void *)=(void *)required(crt,"_strtod_l");
+    int (CDECL *compare)(const char *,const char *,void *)=(void *)required(crt,"_stricmp_l");
+    SIZE_T (CDECL *span)(const char *,const char *)=(void *)required(crt,"strspn");
+    double (CDECL *length)(double,double)=(void *)required(crt,"hypot");
+    char *end=NULL,*before=select_locale(0,NULL);
+    void *c=create(0,"C"),*utf8=wcreate(0,L".UTF-8"),*copy=snapshot();
+    if (!c || !utf8 || !copy || c==utf8 || c==copy || create(-1,"C") ||
+        create(0,"NoLocale") || select_locale(0,NULL)!=before) ExitProcess(1730);
+    if (number("-1.25foo",&end,c)!=-1.25 || !end || *end!='f' ||
+        compare("TeSt","test",utf8) || span("abacus","ba")!=3 || length(3,4)!=5) ExitProcess(1731);
+    release(copy);
+    release(c);
+    release(utf8);
+    release(NULL);
+}
+
 static void check_association(void)
 {
     static const GUID cls={0xa07034fd,0x6caa,0x4954,{0xac,0x3f,0x97,0xa2,0x72,0x16,0xf9,0x8a}};
@@ -2583,6 +2607,7 @@ void start(void)
     check_private_rtl_heap();
     check_proc_thread_attributes();
     check_urlmon_mime();
+    check_crt_locales();
     check_association();
     check_legacy_runtime();
     check_language_detection();
