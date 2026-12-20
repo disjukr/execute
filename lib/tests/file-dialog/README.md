@@ -10,6 +10,7 @@ node lib/tests/file-dialog/check.mjs build/lib build/file-dialog
 node lib/tests/file-dialog/check-activation.mjs build/lib build/file-dialog
 node lib/tests/file-dialog/check-events.mjs build/lib build/file-dialog
 CHROME=/path/to/chromium node lib/tests/file-dialog/check-browser.mjs build/lib build/file-dialog
+CHROME=/path/to/chromium node lib/tests/file-dialog/check-browser.mjs build/lib build/file-dialog --browse
 ```
 
 The activation fixture adds an explicit resource #2; resource #1 still supplies

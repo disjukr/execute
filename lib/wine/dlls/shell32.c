@@ -213,6 +213,19 @@ BOOL WINAPI ILRemoveLastID(PUIDLIST_RELATIVE pidl)
 
 #include "shell-task-memory.h"
 
+static WCHAR *shell_acp_string(LPCSTR text)
+{
+    if (!text) return NULL;
+    int count=MultiByteToWideChar(CP_ACP,0,text,-1,NULL,0);
+    if (!count || (SIZE_T)count>(SIZE_T)-1/sizeof(WCHAR)) return NULL;
+    WCHAR *wide=shell_item_task_alloc((SIZE_T)count*sizeof(*wide));
+    if (wide && !MultiByteToWideChar(CP_ACP,0,text,-1,wide,count)) {
+        shell_item_task_free(wide);
+        return NULL;
+    }
+    return wide;
+}
+
 /* Wine shellole.c delegates SHGetMalloc to CoGetMalloc(MEMCTX_TASK).
  * Keep COMBASE lazy for programs using only SHFOLDER or icon routines.
  * The allocator's vtable belongs to the calling process and ABI. */
@@ -902,6 +915,7 @@ UINT WINAPI DragQueryFileA(HDROP drop, UINT index, LPSTR path, UINT capacity)
 }
 #ifdef _WIN64
 #include "shell-item-array.h"
+#include "shell-browse.h"
 #include "shell-window-properties.h"
 #include "shell-recent.h"
 /* Wine shell32/assoc.c reads the guest's UserChoice registry values.

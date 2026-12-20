@@ -6,7 +6,7 @@
 #define EXECUTE_FILE_PICKER_MAX_FILTERS 32
 #define EXECUTE_FILE_PICKER_MAX_TEXT 1024
 
-enum execute_file_picker_mode { EXECUTE_PICK_OPEN, EXECUTE_PICK_SAVE };
+enum execute_file_picker_mode { EXECUTE_PICK_OPEN, EXECUTE_PICK_SAVE, EXECUTE_PICK_QUERY, EXECUTE_PICK_BROWSE };
 enum execute_file_picker_flags {
     EXECUTE_PICK_OVERWRITE_CONFIRMED = 1,
     EXECUTE_PICK_WRITABLE = 2,
@@ -22,6 +22,14 @@ struct execute_file_picker_exchange {
     DWORD result_flags;
 };
 
+/* SHBrowseForFolder distinguishes an initial selection from the root of
+ * the allowed subtree. Older file-dialog capsules use the prefix only. */
+struct execute_folder_picker_exchange {
+    struct execute_file_picker_exchange picker;
+    LPCWSTR root;
+};
+
+C_ASSERT(FIELD_OFFSET(struct execute_folder_picker_exchange, root) == 88);
 C_ASSERT(FIELD_OFFSET(struct execute_file_picker_exchange, folder) == 16);
 C_ASSERT(FIELD_OFFSET(struct execute_file_picker_exchange, filters) == 64);
 C_ASSERT(FIELD_OFFSET(struct execute_file_picker_exchange, result) == 72);

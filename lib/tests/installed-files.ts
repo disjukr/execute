@@ -46,5 +46,10 @@ export function workspacePicker(storage: ReturnType<typeof memoryFileSystem>,roo
     stat:(path:string) => storage.stat(path)?.kind,
     canWrite:(path:string) => storage.stat(path)?.kind!=="directory",
   });
-  return (request,signal) => pick({...request,folder:root},signal) as ReturnType<GuestFilePickerProvider>;
+  return (request,signal) => {
+    const scope=root.toLowerCase(),start=request.folder?.toLowerCase();
+    const folder=request.folder && start && (start===scope || start.startsWith(scope.endsWith("\\") ? scope : scope+"\\")) &&
+      storage.stat(request.folder)?.kind==="directory" ? request.folder : undefined;
+    return pick({...request,folder},signal) as ReturnType<GuestFilePickerProvider>;
+  };
 }

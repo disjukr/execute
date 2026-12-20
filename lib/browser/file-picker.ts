@@ -8,6 +8,8 @@ export type GuestFilePickerRequest = Readonly<{
   mode: "open" | "save";
   owner: number;
   options: number;
+  /** A folder browser may further restrict navigation within the provider's workspace. */
+  root?: string;
   folder?: string;
   filename?: string;
   title?: string;
