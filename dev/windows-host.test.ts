@@ -55,6 +55,7 @@ test("package runtime uses Wine's host without changing shared API-set values", 
 
 for (const [name,provider,guest] of [
   ["ext-ms-win-gdi-internal-uap-init-l1-1-0","gdi32full.dll","gdi32.dll"],
+  ["ext-ms-win-usp10-l1-1-0","gdi32full.dll","gdi32.dll"],
   ["ext-ms-win-shell32-shellfolders-l1-1-1","windows.storage.dll","shell32.dll"],
 ]) test(`${name} uses ${guest} and preserves importer overrides`, () => {
   const original = Buffer.alloc(248);
