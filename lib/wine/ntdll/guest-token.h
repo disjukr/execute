@@ -3,29 +3,13 @@
  * primary token, and the impersonation levels start at one. */
 /* The local account has one privilege, SeChangeNotifyPrivilege. Updating an
  * access token cannot introduce a privilege or a SID into this account. */
-#define TOKEN_RESTRICT_LIMIT 20
-struct guest_sid { SID sid; DWORD tail[SID_MAX_SUB_AUTHORITIES-1]; };
-struct guest_token_data {
-    LUID id,modified;
-    unsigned object_label[2];
-    unsigned integrity,mandatory,deny_only,filtered,privilege,restricted_count;
-    struct guest_sid restricted[TOKEN_RESTRICT_LIMIT];
-    unsigned dacl_bytes;
-    _Alignas(4) BYTE dacl[2048];
-};
+#include "../guest-token-data.h"
 struct guest_token_state { unsigned refs; struct guest_token_data data; };
 _Static_assert(sizeof(struct guest_token_state)<=PAGE,"guest token object");
 static struct guest_token_state guest_primary={
     .refs=1,.data={.integrity=SECURITY_MANDATORY_MEDIUM_RID,.mandatory=TOKEN_MANDATORY_POLICY_NO_WRITEUP,
                    .object_label={SECURITY_MANDATORY_MEDIUM_RID,SYSTEM_MANDATORY_LABEL_NO_WRITE_UP},
                    .privilege=SE_PRIVILEGE_ENABLED|SE_PRIVILEGE_ENABLED_BY_DEFAULT}
-};
-static const struct guest_sid guest_account_sids[]={
-    {{SID_REVISION,5,SECURITY_NT_AUTHORITY,{SECURITY_NT_NON_UNIQUE}},{0,0,0,1000}},
-    {{SID_REVISION,1,SECURITY_WORLD_SID_AUTHORITY,{SECURITY_WORLD_RID}}},
-    {{SID_REVISION,1,SECURITY_NT_AUTHORITY,{SECURITY_INTERACTIVE_RID}}},
-    {{SID_REVISION,2,SECURITY_NT_AUTHORITY,{SECURITY_BUILTIN_DOMAIN_RID}},{DOMAIN_ALIAS_RID_USERS}},
-    {{SID_REVISION,3,SECURITY_NT_AUTHORITY,{SECURITY_LOGON_IDS_RID}},{0,1}}
 };
 extern unsigned worker_tid(void);
 static unsigned next_token_luid;
@@ -708,6 +692,12 @@ uint32_t validate_guest_process_token(uint64_t handle)
 __attribute__((export_name("tokenDataSize"))) unsigned token_data_size(void)
 {
     return sizeof(struct guest_token_data);
+}
+
+__attribute__((export_name("effectiveToken"))) uintptr_t effective_token(void)
+{
+    const struct guest_token_data *data;
+    return guest_token_query_access((uint64_t)-6,NULL,&data) ? 0 : (uintptr_t)data;
 }
 
 __attribute__((export_name("launchToken"))) uintptr_t launch_token(uint64_t handle)

@@ -208,12 +208,28 @@ static DWORD display_security_info(HANDLE handle,SECURITY_INFORMATION info,SECUR
         pos+=sizeof(group);
     }
     if (info&DACL_SECURITY_INFORMATION) {
-        DWORD access=READ_CONTROL|(result[1] ? WINSTA_READATTRIBUTES|WINSTA_ENUMDESKTOPS :
-                                             DESKTOP_READOBJECTS|DESKTOP_WRITEOBJECTS);
+        /* The session's logon SID, not just its account SID, participates in
+         * both display DACLs. Copies of the station DACL also carry an
+         * inherit-only ACE for desktops created on that station. */
+        union { TOKEN_GROUPS groups; BYTE data[sizeof(TOKEN_GROUPS)+SECURITY_MAX_SID_SIZE]; } logon;
+        status=NtQueryInformationToken((HANDLE)(LONG_PTR)-4,TokenLogonSid,&logon,sizeof(logon),&size);
+        if (status) return RtlNtStatusToDosError(status);
+        if (logon.groups.GroupCount!=1) return ERROR_INVALID_SID;
+        PSID session=logon.groups.Groups[0].Sid;
+        const DWORD header=offsetof(ACCESS_ALLOWED_ACE,SidStart);
+        DWORD bytes=sizeof(ACL)+header+RtlLengthSid(session);
+        if (result[1]) bytes+=header+RtlLengthSid(session)+header+length;
         ACL *acl=(ACL *)(base+pos);
-        DWORD bytes=sizeof(ACL)+offsetof(ACCESS_ALLOWED_ACE,SidStart)+length;
-        if (!execute_InitializeAcl(acl,bytes,ACL_REVISION) ||
-            !execute_AddAccessAllowedAce(acl,ACL_REVISION,access,user)) return GetLastError();
+        if (!execute_InitializeAcl(acl,bytes,ACL_REVISION)) return GetLastError();
+        if (result[1]) {
+            if (!execute_AddAccessAllowedAceEx(acl,ACL_REVISION,OBJECT_INHERIT_ACE|CONTAINER_INHERIT_ACE|
+                    INHERIT_ONLY_ACE,GENERIC_ALL|GENERIC_READ|GENERIC_WRITE|GENERIC_EXECUTE,session) ||
+                !execute_AddAccessAllowedAceEx(acl,ACL_REVISION,NO_PROPAGATE_INHERIT_ACE,
+                    STANDARD_RIGHTS_REQUIRED|WINSTA_ALL_ACCESS,session) ||
+                !execute_AddAccessAllowedAce(acl,ACL_REVISION,WINSTA_ACCESSCLIPBOARD|WINSTA_ACCESSGLOBALATOMS,user))
+                return GetLastError();
+        } else if (!execute_AddAccessAllowedAce(acl,ACL_REVISION,STANDARD_RIGHTS_REQUIRED|0x1ff,session))
+            return GetLastError();
         sd->Control|=SE_DACL_PRESENT;
         sd->Dacl=pos;
     }

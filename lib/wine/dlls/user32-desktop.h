@@ -37,13 +37,13 @@ BOOL WINAPI SetWindowDisplayAffinity(HWND hwnd,DWORD affinity)
     return TRUE;
 }
 
-static HANDLE create_display_object(unsigned action,LPCWSTR name,DWORD access,SECURITY_ATTRIBUTES *sa)
+static HANDLE create_display_object(unsigned action,LPCWSTR name,DWORD access,SECURITY_ATTRIBUTES *sa,DWORD flags)
 {
     if (!name || !*name || lstrlenW(name)>GUEST_USER_ATOM_NAME_MAX) {
         SetLastError(ERROR_INVALID_NAME);
         return NULL;
     }
-    struct display_request request={.access=access,.attrs=sa && sa->bInheritHandle ? 2 : 0,.name=name};
+    struct display_request request={.access=access,.attrs=flags|(sa && sa->bInheritHandle ? 2 : 0),.name=name};
     if (sa && sa->lpSecurityDescriptor) {
         if (!IsValidSecurityDescriptor(sa->lpSecurityDescriptor)) {
             SetLastError(ERROR_INVALID_SECURITY_DESCR);
@@ -71,10 +71,9 @@ static HANDLE create_display_object(unsigned action,LPCWSTR name,DWORD access,SE
 
 HWINSTA WINAPI CreateWindowStationW(LPCWSTR name,DWORD flags,ACCESS_MASK access,SECURITY_ATTRIBUTES *sa)
 {
-    if (flags&~1u) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
     /* The interactive guest has one local account and one logon session. */
     if (!name || !*name) name=L"Service-0x0-3e8$";
-    return (HWINSTA)create_display_object(DISPLAY_CREATE_STATION,name,access,sa);
+    return (HWINSTA)create_display_object(DISPLAY_CREATE_STATION,name,access,sa,flags&1); /* CWF_CREATE_ONLY */
 }
 
 HDESK WINAPI CreateDesktopW(LPCWSTR name,LPCWSTR device,DEVMODEW *mode,DWORD flags,
@@ -82,7 +81,7 @@ HDESK WINAPI CreateDesktopW(LPCWSTR name,LPCWSTR device,DEVMODEW *mode,DWORD fla
 {
     if (device || mode || flags) { SetLastError(ERROR_NOT_SUPPORTED); return NULL; }
     if (!GetProcessWindowStation()) return NULL;
-    return (HDESK)create_display_object(DISPLAY_CREATE_DESKTOP,name,access,sa);
+    return (HDESK)create_display_object(DISPLAY_CREATE_DESKTOP,name,access,sa,0);
 }
 
 static BOOL change_display_object(HANDLE handle,unsigned action)

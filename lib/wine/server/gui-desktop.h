@@ -35,6 +35,8 @@ static int station_object(const struct object *object)
            (object->ops==&private_display_ops && !((const struct private_display *)object)->station);
 }
 
+#include "display-access.h"
+
 static unsigned create_private_display(unsigned action,unsigned access,unsigned attrs,unsigned chars,unsigned bytes)
 {
     struct process *process=current->process;
@@ -46,11 +48,13 @@ static unsigned create_private_display(unsigned action,unsigned access,unsigned 
         if (!station) return get_error()==STATUS_ACCESS_DENIED ? ERROR_ACCESS_DENIED : ERROR_INVALID_HANDLE;
         if (!station_object(station)) { release_object(station); return ERROR_INVALID_HANDLE; }
     } else if (chars==7 && mutant_name_equal(user_atom_name,L"WinSta0",7,1)) return ERROR_ACCESS_DENIED;
+    const GENERIC_MAPPING *map=station ? &desktop_mapping : &station_mapping;
+    access=display_map_access(map,access);
     for (struct private_display *p=private_displays;p;p=p->next)
         if (p->station==station && p->chars==chars && mutant_name_equal(user_atom_name,p->name,chars,1)) {
             if (station) release_object(station);
-            /* Never grant a second handle without checking the stored ACL. */
-            return ERROR_ALREADY_EXISTS;
+            if (!station && (attrs&1)) return ERROR_ALREADY_EXISTS; /* CWF_CREATE_ONLY */
+            return reopen_display(p,map,access,attrs);
         }
     struct private_display *entry=alloc_object(&private_display_ops);
     if (!entry) {
@@ -69,9 +73,7 @@ static unsigned create_private_display(unsigned action,unsigned access,unsigned 
     }
     entry->chars=chars;
     memcpy(entry->name,user_atom_name,chars*sizeof(WCHAR));
-    if (access&(GENERIC_ALL|MAXIMUM_ALLOWED))
-        access=(access&~(GENERIC_ALL|MAXIMUM_ALLOWED))|STANDARD_RIGHTS_REQUIRED|
-               (station ? 0x1ff : WINSTA_ALL_ACCESS);
+    if (access&MAXIMUM_ALLOWED) access=map->GenericAll;
     result[0]=alloc_handle_no_access_check(process,entry,access,attrs&OBJ_INHERIT);
     release_object(entry);
     return result[0] ? ERROR_SUCCESS : ERROR_NOT_ENOUGH_MEMORY;

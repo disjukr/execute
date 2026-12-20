@@ -1112,6 +1112,37 @@ static void check_range_locks(HMODULE kernel)
     CloseHandle(first);
 }
 
+static void check_display_reopen(HMODULE user)
+{
+    HWINSTA (WINAPI *create)(LPCWSTR,DWORD,ACCESS_MASK,SECURITY_ATTRIBUTES *)=
+        (void *)required(user,"CreateWindowStationW");
+    BOOL (WINAPI *close)(HWINSTA)=(void *)required(user,"CloseWindowStation");
+    HDESK (WINAPI *desk)(LPCWSTR,LPCWSTR,DEVMODEW *,DWORD,ACCESS_MASK,SECURITY_ATTRIBUTES *)=
+        (void *)required(user,"CreateDesktopW");
+    BOOL (WINAPI *close_desk)(HDESK)=(void *)required(user,"CloseDesktop");
+    BOOL (WINAPI *set)(HWINSTA)=(void *)required(user,"SetProcessWindowStation");
+    HWINSTA original=GetProcessWindowStation();
+    HWINSTA first=create(NULL,0,GENERIC_READ|WINSTA_CREATEDESKTOP,NULL);
+    HWINSTA second=create(L"",0,GENERIC_READ|WINSTA_CREATEDESKTOP,NULL);
+    if (!first || !second || first==second || !original || !close(first)) ExitProcess(42650);
+    if (create(NULL,1,GENERIC_READ,NULL) || GetLastError()!=ERROR_ALREADY_EXISTS) ExitProcess(42651);
+    if (!set(second)) ExitProcess(42652);
+    HDESK a=desk(L"TestDisplay",NULL,NULL,0,GENERIC_ALL,NULL);
+    HDESK b=desk(L"testDISPLAY",NULL,NULL,0,GENERIC_READ,NULL);
+    if (!a || !b || a==b || !close_desk(a) || !close_desk(b) || !set(original) || !close(second))
+        ExitProcess(42653);
+
+    /* A new security descriptor is ignored on reopen. An empty DACL on
+       the existing object denies access even with a NULL descriptor. */
+    ACL empty={.AclRevision=ACL_REVISION,.AclSize=sizeof(empty)};
+    SECURITY_DESCRIPTOR sd={.Revision=SECURITY_DESCRIPTOR_REVISION,
+                            .Control=SE_DACL_PRESENT,.Dacl=&empty};
+    SECURITY_ATTRIBUTES security={sizeof(security),&sd,FALSE};
+    first=create(NULL,1,GENERIC_ALL,&security);
+    if (!first || create(NULL,0,WINSTA_READATTRIBUTES,NULL) || GetLastError()!=ERROR_ACCESS_DENIED ||
+        !close(first)) ExitProcess(42654);
+}
+
 static void check_user_objects(HMODULE kernel)
 {
     HMODULE user=GetModuleHandleW(L"user32.dll");
@@ -1136,6 +1167,7 @@ static void check_user_objects(HMODULE kernel)
         info(GetCurrentProcess(),UOI_NAME,name,sizeof(name),NULL) || GetLastError()!=ERROR_INVALID_HANDLE ||
         sending() || sending_ex(NULL)!=ISMEX_NOSEND)
         ExitProcess(2181);
+    check_display_reopen(user);
 }
 
 #include <winsafer.h>
