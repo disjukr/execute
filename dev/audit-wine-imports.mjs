@@ -9,12 +9,13 @@ import { builtinExports } from "../lib/process/builtins-pe.js";
 
 const {values, positionals} = parseArgs({allowPositionals:true, options:{
   assets:{type:"string"}, provider:{type:"string",multiple:true}, registry:{type:"boolean"}, i386:{type:"boolean"},
+  d3d11:{type:"boolean"},
   "all-exports":{type:"boolean"}, "by-dll":{type:"boolean"}, "all-wine":{type:"boolean"},
   "comctl32-v6":{type:"boolean"},
 }});
 const summary=values["by-dll"] || (values["all-wine"] && !values["all-exports"]);
 if (!positionals.length && !values["all-exports"] && !summary)
-  throw Error("Usage: node dev/audit-wine-imports.mjs [--i386] [--assets DIR] [--provider DLL]... [--comctl32-v6] [--all-exports] [--by-dll] [--all-wine] [IMAGE...]");
+  throw Error("Usage: node dev/audit-wine-imports.mjs [--i386 | --d3d11] [--assets DIR] [--provider DLL]... [--comctl32-v6] [--all-exports] [--by-dll] [--all-wine] [IMAGE...]");
 if (((summary && values["all-exports"]) || values["all-wine"]) && positionals.length)
   throw Error("Summarize Wine exports and application imports separately");
 if (values["all-wine"] && values["comctl32-v6"])
@@ -90,6 +91,7 @@ function image(file) {
 
 const catalog=new Map();
 if (x86) {
+  if (values.d3d11) throw Error("The d3d11 directory contains AMD64 images. Use --d3d11 for the 64-bit inventory.");
   for (const file of readdirSync(assets).filter(n=>/^i386-.+\.dll$/i.test(n)).sort()) {
     const dll=file.slice(5).toLowerCase();
     catalog.set(dll,{source:"bundle",...image(join(assets,file))});
@@ -99,6 +101,13 @@ if (x86) {
     catalog.set(dll,{source:"bundle",...image(join(assets,dll))});
   for (const dll of amd64DeferredLibraries)
     if (existsSync(join(assets,dll))) catalog.set(dll,{source:"bundle",...image(join(assets,dll))});
+  // launch.ts replaces the graphics providers after a successful adapter
+  // selection. The broker also resolves D3D12 lazily from this directory.
+  if (values.d3d11) {
+    for (const dll of ["dxgi.dll","dcomp.dll","d3d10.dll","d3d11.dll","d2d1.dll","d3d12.dll"])
+      catalog.set(dll,{source:"bundle",...image(join(assets,"d3d11",dll))});
+    catalog.set("dwrite.dll",{source:"bundle",...image(join(assets,"directwrite","dwrite.dll"))});
+  }
   // The optional App SDK dispatcher adds this library at launch. Include it
   // in the full inventory without assuming an arbitrary app opted into it.
   if ((values["all-exports"] || !positionals.length) && existsSync(join(assets,"coremessaging.dll")))

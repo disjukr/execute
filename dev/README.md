@@ -722,6 +722,11 @@ arguments. Add `--provider path/to/example.dll` for each external DLL available
 to the guest. A provider also needs to be a positional argument to audit its
 own imports. Use `--assets DIR` to select a different runtime asset build.
 
+Add `--d3d11` when auditing an AMD64 desktop session with a WebGPU adapter.
+This selects the graphics providers used by that session, including Direct2D,
+the full DirectWrite build and the deferred D3D12 library. Leave it off for
+the default inventory without adapter selection.
+
 Add `--i386` for a 32-bit program. This checks the PE32 images named
 `i386-*.dll` in the requested asset directory. The report marks legacy UD2
 exports as `stop`. Missing functions still count as `missing` when Execute
