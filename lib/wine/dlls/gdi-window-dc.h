@@ -10,13 +10,6 @@ HDC WINAPI ExecuteBorrowWindowDC(HWND hwnd)
         return create_display_dc(hwnd,rect[0],rect[1],NULL,1,TRUE);
     }
     browser_device *surface=(browser_device *)owner->physDev;
-    if (!surface->window_backing) {
-        struct window_dc_backing *backing=calloc(1,sizeof(*backing));
-        if (!backing) { release_dc_ptr(owner); return NULL; }
-        backing->refs=1;
-        backing->pixels=surface->dib.bits.ptr;
-        surface->window_backing=backing;
-    }
     DC *dc=alloc_dc_ptr(NTGDI_OBJ_DC);
     if (!dc) { release_dc_ptr(owner); return NULL; }
     browser_device *view=calloc(1,sizeof(*view));
@@ -28,15 +21,13 @@ HDC WINAPI ExecuteBorrowWindowDC(HWND hwnd)
     }
     view->dev=(struct gdi_physdev){&null_driver,dc->physDev,dc->hSelf};
     view->dpi_scale=surface->dpi_scale;
-    view->dib.stride=surface->dib.stride;
-    view->dib.bits.ptr=surface->window_backing->pixels;
     view->hwnd=hwnd;
     view->tid=GetCurrentThreadId();
     view->window_backing=surface->window_backing;
     view->borrowed_window_dc=TRUE;
     InterlockedIncrement(&view->window_backing->refs);
-    dc->attr->vis_rect=dc->device_rect=owner->device_rect;
     dc->physDev=&view->dev;
+    refresh_window_dc(dc); /* The owner DC is still acquired. */
     const HDC handle=dc->hSelf;
     release_dc_ptr(dc);
     release_dc_ptr(owner);

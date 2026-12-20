@@ -7,6 +7,10 @@ __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);
 __declspec(dllimport) void *DisplayBits(HDC);
 __declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
 __declspec(dllimport) HMENU DisplayFreeDC(HDC);
+__declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
+__declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
+__declspec(dllimport) void *WINAPI ExecuteWindowDCPixels(HWND,HDC,int,int);
+__declspec(dllimport) DWORD WINAPI ExecuteGdiHandleCount(void);
 
 static void require(BOOL ok, unsigned code)
 {
@@ -1140,6 +1144,31 @@ static void verify_dc_dpi_scale(void)
             GetDCDpiScaleValue(related)==1 && DeleteDC(related) &&
             GetDCDpiScaleValue(related)==0,244);
 }
+static void verify_borrowed_dc_resize(void)
+{
+    HWND hwnd=(HWND)3;
+    DWORD handles=ExecuteGdiHandleCount();
+    HDC owner=DisplayDC(hwnd,2,3,(HMENU)4);
+    HDC first=ExecuteBorrowWindowDC(hwnd),second=ExecuteBorrowWindowDC(hwnd);
+    COLORREF red=RGB(255,0,0),green=RGB(0,255,0);
+    require(owner && first && second && first!=second &&
+            SetPixelV(first,1,2,red) && GetPixel(second,1,2)==red &&
+            SetTextColor(first,red)!=CLR_INVALID,245);
+    /* A presenter may still be reading its previous raster when the owner
+     * resizes. Pin it through the resize and use a second DC to draw. */
+    DWORD *pinned=ExecuteWindowDCPixels(hwnd,second,2,3);
+    require(pinned && !DisplayResizeDC(owner,0,1) && GetPixel(owner,1,2)==red &&
+            DisplayResizeDC(owner,7,5) && !ExecuteWindowDCPixels(hwnd,first,2,3) &&
+            PtVisible(first,6,4) && !PtVisible(first,7,4) && GetTextColor(first)==red &&
+            SetPixelV(first,6,4,green) && GetPixel(owner,6,4)==green &&
+            pinned[5]==0xff0000ffu,246);
+    require(GetPixel(second,6,4)==green && DisplayResizeDC(owner,1,1) &&
+            !PtVisible(second,1,0) && !PtVisible(first,0,1) &&
+            SetPixelV(owner,0,0,red) && GetPixel(first,0,0)==red,247);
+    require(ExecuteReturnWindowDC(hwnd,first) && !ExecuteReturnWindowDC(hwnd,first) &&
+            DisplayFreeDC(owner)==(HMENU)4 && ExecuteReturnWindowDC(hwnd,second) &&
+            ExecuteGdiHandleCount()==handles,248);
+}
 void start(void)
 {
     RECT box;
@@ -1231,6 +1260,7 @@ void start(void)
     verify_dib_upload();
     verify_background_mode();
     verify_dc_dpi_scale();
+    verify_borrowed_dc_resize();
     verify_graphics_mode();
     require(SelectObject(src,prev)==bitmap && DeleteObject(bitmap) && DeleteDC(src) &&
             SelectObject(dst,original)==brush && DeleteObject(brush) && DeleteObject(copy),18);

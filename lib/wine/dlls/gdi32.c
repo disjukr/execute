@@ -129,9 +129,14 @@ static void *gdi_memset(void *dst,int value,SIZE_T size)
 struct registered_font_resource;
 /* Independent 16.16 pixel scales per design unit. */
 struct sfnt_scale { UINT x,y; };
+struct window_dc_raster {
+    LONG refs;
+    INT width,height;
+    DWORD pixels[];
+};
 struct window_dc_backing {
     LONG refs;
-    void *pixels;
+    struct window_dc_raster *current;
 };
 typedef struct browser_device {
     struct gdi_physdev dev;
@@ -148,11 +153,39 @@ typedef struct browser_device {
     HMENU menu;
     DWORD tid;
     struct window_dc_backing *window_backing;
+    struct window_dc_raster *borrowed_raster;
     BOOL borrowed_window_dc;
     INT pixel_format;
     struct browser_device *next;
 } browser_device;
 static browser_device *devices;
+
+static void release_window_raster(struct window_dc_raster *raster)
+{
+    if (raster && !InterlockedDecrement(&raster->refs)) free(raster);
+}
+
+/* The shared backing holds the current raster. A common DC pins its own
+ * reference so a resize on the window thread cannot invalidate pixels
+ * during a GDI operation or presentation on another thread. Wine acquires
+ * the outermost DC reference under gdi_lock. Refresh only at that point,
+ * leaving the DC's selected objects, mapping and application clip intact. */
+static void refresh_window_dc(DC *dc)
+{
+    if (dc->physDev==&dc->nulldrv) return;
+    browser_device *view=(browser_device *)dc->physDev;
+    if (!view->window_backing) return;
+    struct window_dc_raster *raster=view->window_backing->current;
+    if (view->borrowed_window_dc) {
+        if (view->borrowed_raster==raster) return;
+        InterlockedIncrement(&raster->refs);
+        release_window_raster(view->borrowed_raster);
+        view->borrowed_raster=raster;
+    } else if (view->dib.bits.ptr==raster->pixels) return;
+    view->dib.bits.ptr=raster->pixels;
+    view->dib.stride=raster->width*4;
+    dc->attr->vis_rect=dc->device_rect=(RECT){0,0,raster->width,raster->height};
+}
 
 /* Window ownership stays on the GUI thread. Only common DCs may
  * borrow a backing store from another thread in the same process. */
@@ -1484,8 +1517,9 @@ static void free_dc_ptr(DC *dc)
         if (device->bitmap) GDI_dec_ref_count(device->bitmap);
         release_gdi_face(device->selected_face);
         if (device->window_backing) {
+            release_window_raster(device->borrowed_raster);
             if (!InterlockedDecrement(&device->window_backing->refs)) {
-                free(device->window_backing->pixels);
+                release_window_raster(device->window_backing->current);
                 free(device->window_backing);
             }
         } else free(device->dib.bits.ptr);
@@ -1502,6 +1536,22 @@ static BOOL scaled_backing_dimensions(INT *width,INT *height,INT scale)
         *width>4096/scale || *height>4096/scale) return FALSE;
     *width*=scale;
     *height*=scale;
+    return TRUE;
+}
+static BOOL resize_window_raster(DC *dc,INT width,INT height)
+{
+    browser_device *device=(browser_device *)dc->physDev;
+    struct window_dc_raster *raster=calloc(1,sizeof(*raster)+(SIZE_T)width*height*sizeof(DWORD));
+    if (!raster) return FALSE;
+    raster->refs=1;
+    raster->width=width;
+    raster->height=height;
+    pthread_mutex_lock(&gdi_lock);
+    struct window_dc_raster *old=device->window_backing->current;
+    device->window_backing->current=raster;
+    refresh_window_dc(dc);
+    pthread_mutex_unlock(&gdi_lock);
+    release_window_raster(old);
     return TRUE;
 }
 static HDC create_display_dc(HWND hwnd,INT width,INT height,HMENU menu,INT scale,BOOL borrowed)
@@ -1521,14 +1571,20 @@ static HDC create_display_dc(HWND hwnd,INT width,INT height,HMENU menu,INT scale
     /* Only the guest backing provider chooses this virtualization. A
      * canvas HiDPI presentation or application map mode does not. */
     device->dpi_scale=scale;
-    device->dib.stride=width*4;
-    device->dib.bits.ptr=calloc((SIZE_T)width*height,4);
-    if(!device->dib.bits.ptr){free_dc_ptr(dc);return NULL;}
     device->hwnd=hwnd;
     device->menu=menu;
     device->tid=GetCurrentThreadId();
     device->borrowed_window_dc=borrowed;
-    if (!borrowed) {
+    if (borrowed) {
+        /* A window in a different process has no local backing to share. */
+        device->dib.stride=width*4;
+        device->dib.bits.ptr=calloc((SIZE_T)width*height,4);
+        if (!device->dib.bits.ptr) { free_dc_ptr(dc); return NULL; }
+    } else {
+        device->window_backing=calloc(1,sizeof(*device->window_backing));
+        if (!device->window_backing) { free_dc_ptr(dc); return NULL; }
+        device->window_backing->refs=1;
+        if (!resize_window_raster(dc,width,height)) { free_dc_ptr(dc); return NULL; }
         pthread_mutex_lock(&gdi_lock);
         device->next=devices;
         devices=device;
@@ -1655,27 +1711,12 @@ BOOL DisplayResizeDC(HDC hdc,int width,int height)
 {
     DC *dc=get_dc_ptr(hdc);
     if(!dc)return FALSE;
-    browser_device *dev=(browser_device *)dc->physDev;
-    if (dev->display_metrics_only) { release_dc_ptr(dc); return FALSE; }
-    if (as_printer_device(dc)) { release_dc_ptr(dc); return FALSE; }
-    if (dev->window_backing && dev->window_backing->refs!=1) {
-        release_dc_ptr(dc);
-        return FALSE;
-    }
-    if (!scaled_backing_dimensions(&width,&height,dev->dpi_scale)) {
-        release_dc_ptr(dc);
-        return FALSE;
-    }
-    void *pixels=calloc((SIZE_T)width*height,4);
-    if(pixels) {
-        free(dev->dib.bits.ptr);
-        dev->dib.bits.ptr=pixels;
-        if (dev->window_backing) dev->window_backing->pixels=pixels;
-        dev->dib.stride=width*4;
-        dc->attr->vis_rect=dc->device_rect=(RECT){0,0,width,height};
-    }
+    browser_device *dev=dc->physDev==&dc->nulldrv ? NULL : (browser_device *)dc->physDev;
+    BOOL resized=dev && dev->window_backing && !dev->borrowed_window_dc &&
+        scaled_backing_dimensions(&width,&height,dev->dpi_scale) &&
+        resize_window_raster(dc,width,height);
     release_dc_ptr(dc);
-    return pixels!=NULL;
+    return resized;
 }
 HMENU DisplayFreeDC(HDC hdc)
 {
