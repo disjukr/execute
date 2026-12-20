@@ -200,3 +200,44 @@ HINSTANCE WINAPI ShellExecuteW(HWND owner, LPCWSTR verb, LPCWSTR file, LPCWSTR p
     ShellExecuteExW(&info);
     return info.hInstApp;
 }
+
+/* Wine shlexec.c converts the ANSI fields using the process code page,
+ * then forwards to the same shell execution backend. */
+BOOL WINAPI ShellExecuteExA(SHELLEXECUTEINFOA *info)
+{
+    if (!info || info->cbSize!=sizeof(*info)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    DWORD error=GetLastError();
+    WCHAR *verb=shell_acp_string(info->lpVerb),*file=shell_acp_string(info->lpFile);
+    WCHAR *parameters=shell_acp_string(info->lpParameters),*directory=shell_acp_string(info->lpDirectory);
+    SHELLEXECUTEINFOW wide={.cbSize=sizeof(wide),.fMask=info->fMask,.hwnd=info->hwnd,
+        .lpVerb=verb,.lpFile=file,.lpParameters=parameters,.lpDirectory=directory,.nShow=info->nShow};
+    BOOL ok;
+    if ((info->lpVerb && !verb) || (info->lpFile && !file) ||
+        (info->lpParameters && !parameters) || (info->lpDirectory && !directory)) {
+        ok=shell_exec_fail(&wide,ERROR_NOT_ENOUGH_MEMORY);
+    } else {
+        SetLastError(error);
+        ok=ShellExecuteExW(&wide);
+    }
+    error=GetLastError();
+    info->hInstApp=wide.hInstApp;
+    if (info->fMask&SEE_MASK_NOCLOSEPROCESS) info->hProcess=wide.hProcess;
+    shell_item_task_free(directory);
+    shell_item_task_free(parameters);
+    shell_item_task_free(file);
+    shell_item_task_free(verb);
+    SetLastError(error);
+    return ok;
+}
+
+HINSTANCE WINAPI ShellExecuteA(HWND owner,LPCSTR verb,LPCSTR file,LPCSTR parameters,
+                               LPCSTR directory,INT show)
+{
+    SHELLEXECUTEINFOA info={.cbSize=sizeof(info),.fMask=SEE_MASK_FLAG_NO_UI,.hwnd=owner,
+        .lpVerb=verb,.lpFile=file,.lpParameters=parameters,.lpDirectory=directory,.nShow=show};
+    ShellExecuteExA(&info);
+    return info.hInstApp;
+}

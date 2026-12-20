@@ -36,5 +36,11 @@ void start(void)
         GetLastError()!=ERROR_NOT_SUPPORTED) ExitProcess(7);
     if (CreateProcessW(IMAGE,NULL,NULL,NULL,FALSE,EXTENDED_STARTUPINFO_PRESENT,NULL,NULL,&si,&data.pi) ||
         GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(8);
+    SHELLEXECUTEINFOA ansi={.cbSize=sizeof(ansi),.fMask=SEE_MASK_NOCLOSEPROCESS|SEE_MASK_FLAG_NO_UI,
+        .lpVerb="open",.lpFile="D:\\Programs\\Family\\wow64-process.exe",
+        .lpParameters="one \"two three\"",.nShow=SW_SHOWNORMAL};
+    if (!ShellExecuteExA(&ansi) || (UINT_PTR)ansi.hInstApp<=32 || wait_child(ansi.hProcess)!=112) ExitProcess(9);
+    if ((UINT_PTR)ShellExecuteA(NULL,"invalid",ansi.lpFile,NULL,NULL,SW_SHOWNORMAL)!=SE_ERR_NOASSOC ||
+        GetLastError()!=ERROR_NOT_SUPPORTED) ExitProcess(10);
     ExitProcess(42);
 }

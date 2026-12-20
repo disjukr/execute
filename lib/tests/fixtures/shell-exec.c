@@ -96,6 +96,14 @@ void start(void)
 
     if ((UINT_PTR)ShellExecuteW(NULL,NULL,L"C:\\Guest Apps\\missing.exe",NULL,NULL,SW_SHOWNORMAL)!=SE_ERR_FNF ||
         GetLastError()!=ERROR_FILE_NOT_FOUND) ExitProcess(6);
+    SHELLEXECUTEINFOA ansi={.cbSize=sizeof(ansi)-1,.fMask=SEE_MASK_NOCLOSEPROCESS,
+        .lpVerb="Open",.lpFile="C:\\Guest Apps\\child payload.exe",.lpDirectory="C:\\Guest Apps",
+        .lpParameters="\"one two\" a\\b \"embedded\\\"quote\" \"\" &literal",.nShow=SW_SHOWNORMAL,
+        .hProcess=(HANDLE)(UINT_PTR)1};
+    if (ShellExecuteExA(&ansi) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        ansi.hProcess!=(HANDLE)(UINT_PTR)1) ExitProcess(12);
+    if ((UINT_PTR)ShellExecuteA(NULL,"print",ansi.lpFile,NULL,NULL,SW_SHOWNORMAL)!=SE_ERR_NOASSOC ||
+        GetLastError()!=ERROR_NOT_SUPPORTED) ExitProcess(13);
 
     LPCWSTR mode = GetCommandLineW();
     while (*mode) ++mode;
@@ -119,6 +127,12 @@ void start(void)
     if (!ShellExecuteExW(&info) || GetLastError()!=0x4321 || !info.hProcess ||
         (UINT_PTR)info.hInstApp!=33 || WaitForSingleObject(info.hProcess,INFINITE)!=WAIT_OBJECT_0) ExitProcess(7);
     if (!GetExitCodeProcess(info.hProcess,&code) || code!=42 || !CloseHandle(info.hProcess)) ExitProcess(8);
+    ansi.cbSize=sizeof(ansi);
+    SetLastError(0x1234);
+    if (!ShellExecuteExA(&ansi) || GetLastError()!=0x1234 || (UINT_PTR)ansi.hInstApp!=33 ||
+        !ansi.hProcess || WaitForSingleObject(ansi.hProcess,INFINITE)!=WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(ansi.hProcess,&code) || code!=42 || !CloseHandle(ansi.hProcess))
+        ExitProcess(14);
     if ((UINT_PTR)ShellExecuteW(NULL,NULL,child_path,arguments,NULL,SW_SHOWNORMAL)!=33) ExitProcess(9);
     ExitProcess(42);
 }
