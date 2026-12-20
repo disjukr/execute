@@ -60,8 +60,8 @@ Current Execute ingredients:
 - `enter_guest_callback` currently constructs a guest frame with a synthetic
   return gate, calls on the owner thread, and restores the saved emulated state
   on normal return. Its browser-side fault is a terminal diagnostic, not an
-  exception delivery/continuation API. Its existing short instruction budget
-  is not enough justification to compute or resume an exception landing.
+  exception delivery/continuation API. The callback's ordinary return path
+  does not compute or resume an exception landing.
 - Wine's current `LdrResolveDelayLoadedAPI` port already passes the DLL name
   and the distinct ordinal/name values to the foreground guest system
   callback. It is now a proven ingress for the fixture, not proof of unwind.

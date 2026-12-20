@@ -4811,10 +4811,8 @@ static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, 
     regs.gpr[2] = arg2;
     regs.gpr[8] = arg3;
     regs.gpr[9] = arg4;
-    /* Service calls end a slice early. Count retired guest instructions
-     * so API-heavy DLL initializers get the same budget as other callbacks. */
-    const uint64_t started=active->icount;
-    while (active->icount-started < 50000000) {
+    /* A CPU slice is a scheduling boundary, not a callback lifetime. */
+    for (;;) {
         int result=step(0);
         if (result==2) {
             uint64_t value=regs.gpr[0];
@@ -4824,7 +4822,6 @@ static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, 
         }
         if (result) callback_fault(-result,pc,regs.rip);
     }
-    callback_fault(0,pc,regs.rip);
 }
 
 WINE_IMPORT("execute_seh_filter_owned_v1")
@@ -4848,7 +4845,7 @@ static int software_stack_contains(const struct guest_thread *thread,uintptr_t v
 }
 
 /* Only normal return is supported. A filter cannot resume an exception
- * through this bounded call. Existing CLR/GUI/FLS callbacks are untouched. */
+ * through this call. Existing CLR/GUI/FLS callbacks are untouched. */
 static int call_guest_software_filter(uint64_t filter,uintptr_t packet,
     uintptr_t callback_rsp,uint64_t proof_version,int32_t *decision)
 {
@@ -4861,7 +4858,7 @@ static int call_guest_software_filter(uint64_t filter,uintptr_t packet,
     regs.rip=filter;
     regs.gpr[4]=callback_rsp;
     regs.gpr[1]=packet;
-    for (unsigned i=0;i<256;++i) {
+    for (;;) {
         const int action=step(1);
         if (action==2) {
             *decision=(int32_t)regs.gpr[0];

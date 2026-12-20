@@ -39,7 +39,12 @@ static LONG WINAPI filter(EXCEPTION_POINTERS *p)
         REQUIRE(UnhandledExceptionFilter(p)==EXCEPTION_CONTINUE_SEARCH && calls==1,192);
         return EXCEPTION_EXECUTE_HANDLER;
     }
-    if (mode==L'I') return 7; /* Raw LONG decision, not a terminal error. */
+    if (mode==L'I') {
+        /* Run longer than 256 CPU slices before returning the raw LONG. */
+        unsigned count=6500001;
+        __asm__ volatile ("1: decl %0; jnz 1b" : "+r"(count) : : "cc");
+        return count ? 0 : 7;
+    }
     if (mode==L'C') return EXCEPTION_CONTINUE_EXECUTION;
     if (mode==L'S') return EXCEPTION_CONTINUE_SEARCH; /* Direct Wine fallback is 1. */
     return EXCEPTION_EXECUTE_HANDLER;

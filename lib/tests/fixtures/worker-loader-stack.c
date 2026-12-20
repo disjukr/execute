@@ -8,7 +8,12 @@ BOOL WINAPI DllMain(HINSTANCE image,DWORD reason,void *reserved)
     DWORD size=GetModuleFileNameW(image,path,ARRAYSIZE(path));
     if (size<6 || size==ARRAYSIZE(path)) return FALSE;
     const unsigned index=(path[size-6]-L'0')*10+path[size-5]-L'0';
-    if (index==39) return TRUE;
+    if (index==39) {
+        /* A valid entry point can run past 50 million guest instructions. */
+        unsigned count=25000001;
+        __asm__ volatile ("1: decl %0; jnz 1b" : "+r"(count) : : "cc");
+        return count==0;
+    }
     path[size-6]=L'0'+(index+1)/10;
     path[size-5]=L'0'+(index+1)%10;
     return LoadLibraryW(path)!=NULL;
