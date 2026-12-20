@@ -758,3 +758,16 @@ _wputenv_s @1671
 _wgetenv_s @1672
 __p__environ @1673
 __p__wenviron @1674
+_getdrive @1675
+_stat32 @1676
+_stat32i64 @1677
+_stat64 @1678
+_stat64i32 @1679
+_wstat32 @1680
+_wstat32i64 @1681
+_wstat64 @1682
+_wstat64i32 @1683
+_fstat32 @1684
+_fstat32i64 @1685
+_fstat64 @1686
+_fstat64i32 @1687

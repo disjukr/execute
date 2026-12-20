@@ -12,6 +12,7 @@
 #include <ncrypt.h>
 #include <psapi.h>
 #include <shobjidl.h>
+#include <sys/stat.h>
 
 static BOOL CALLBACK resource_name_callback(HMODULE mod,LPCWSTR type,LPWSTR name,LONG_PTR param)
 {
@@ -437,9 +438,27 @@ static void check_crt_file_position(void)
     int fd=descriptor(file);
     if (fd<0 || tty(fd) || seek(fd,0,FILE_CURRENT)!=2 || seek(fd,1,FILE_BEGIN)!=1 ||
         position(file)!=1) ExitProcess(1733);
+    int (CDECL *stat_w)(const WCHAR *,struct _stat64 *)=(void *)required(crt,"_wstat64");
+    int (CDECL *stat_a)(const char *,struct _stat32i64 *)=(void *)required(crt,"_stat32i64");
+    int (CDECL *stat_fd)(int,struct _stat64 *)=(void *)required(crt,"_fstat64");
+    int (CDECL *drive)(void)=(void *)required(crt,"_getdrive");
+    struct _stat64 by_path,by_handle;
+    struct _stat32i64 by_name;
+    if (stat_w(path,&by_path) || by_path.st_dev!=2 || by_path.st_nlink!=1 ||
+        (by_path.st_mode&_S_IFMT)!=_S_IFREG || by_path.st_size!=2) ExitProcess(1765);
+    if (stat_fd(fd,&by_handle) || by_handle.st_size!=by_path.st_size ||
+        by_handle.st_mode!=by_path.st_mode || by_handle.st_nlink!=by_path.st_nlink ||
+        by_handle.st_mtime!=by_path.st_mtime || by_handle.st_ctime!=by_path.st_ctime ||
+        position(file)!=1) ExitProcess(1766);
+    if (stat_a("C:\\fixture-stream-position.bin",&by_name) || by_name.st_size!=by_path.st_size ||
+        by_name.st_mode!=by_path.st_mode || by_name.st_mtime!=(LONG)by_path.st_mtime ||
+        drive()!=3 || stat_w(L"C:",&by_path)!=-1) ExitProcess(1767);
+    if (stat_w(L"C:\\",&by_path) || (by_path.st_mode&_S_IFMT)!=_S_IFDIR ||
+        !(by_path.st_mode&_S_IEXEC) || stat_fd(-1,&by_handle)!=-1) ExitProcess(1768);
     rewind_stream(file);
     if (get(file)!='a' || position(file)!=1 || get(file)!='b' || get(file)!=-1 || close_file(file) ||
         seek(fd,0,FILE_CURRENT)!=-1 || !DeleteFileW(path)) ExitProcess(1734);
+    if (stat_w(path,&by_path)!=-1 || stat_fd(fd,&by_handle)!=-1) ExitProcess(1769);
 }
 
 static void check_crt_locales(void)
