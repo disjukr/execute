@@ -1723,14 +1723,29 @@ BOOL WINAPI IsDBCSLeadByte(BYTE byte)
 __declspec(dllimport) NTSTATUS WINAPI RtlUTF8ToUnicodeN(WCHAR *,DWORD,DWORD *,const char *,DWORD);
 #include "wine-kernelbase-codepage.inc"
 
+/* Wine kernelbase/locale.c resolves CP_THREAD_ACP from the calling thread,
+ * including changes made with SetThreadLocale after the process starts. */
+static UINT resolve_codepage(UINT page)
+{
+    if (page==CP_THREAD_ACP) {
+        DWORD ansi=0;
+        LCID locale=GetThreadLocale();
+        if (locale!=GetSystemDefaultLCID() &&
+            GetLocaleInfoW(locale,LOCALE_IDEFAULTANSICODEPAGE|LOCALE_RETURN_NUMBER,
+                           (WCHAR *)&ansi,sizeof(ansi)/sizeof(WCHAR)) && ansi) return ansi;
+        return GetACP();
+    }
+    if (page==CP_ACP) return GetACP();
+    if (page==CP_OEMCP) return GetOEMCP();
+    return page;
+}
+
 static const CPTABLEINFO *get_codepage_table(UINT codepage)
 {
     static const CPTABLEINFO utf7={.CodePage=CP_UTF7,.MaximumCharacterSize=5,.DefaultChar='?'};
     static const CPTABLEINFO utf8={.CodePage=CP_UTF8,.MaximumCharacterSize=4,.DefaultChar='?'};
+    codepage=resolve_codepage(codepage);
     switch (codepage) {
-    case CP_ACP:
-    case CP_THREAD_ACP: codepage=GetACP(); break;
-    case CP_OEMCP: codepage=GetOEMCP(); break;
     case CP_MACCP: codepage=10000; break; /* Guest's en-US system locale. */
     case CP_UTF7: return &utf7;
     case CP_UTF8: return &utf8;
@@ -1742,8 +1757,9 @@ static const CPTABLEINFO *get_codepage_table(UINT codepage)
 
 int WINAPI MultiByteToWideChar(UINT cp,DWORD flags,LPCCH src,int len,LPWSTR dst,int capacity)
 {
-    if (cp==CP_OEMCP) cp=GetOEMCP();
-    if ((cp!=CP_ACP && cp!=ANSI_CP && cp!=1252 && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 || (capacity && !dst)) {
+    cp=resolve_codepage(cp);
+    USHORT *table=conversion_table(cp);
+    if ((!table && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 || (capacity && !dst)) {
         resource_error(ERROR_INVALID_PARAMETER); return 0;
     }
     if (flags & ~(MB_ERR_INVALID_CHARS | (cp==CP_UTF8 ? 0 : MB_PRECOMPOSED))) {
@@ -1752,15 +1768,18 @@ int WINAPI MultiByteToWideChar(UINT cp,DWORD flags,LPCCH src,int len,LPWSTR dst,
     if (len==-1) { len=1; while (src[len-1]) ++len; }
     if (cp==CP_UTF8) return mbstowcs_utf8(flags,src,len,dst,capacity);
     CPTABLEINFO info;
-    init_codepage_table(cp==1252 ? western_table : ansi_table,&info);
+    init_codepage_table(table,&info);
     if ((flags&MB_ERR_INVALID_CHARS) && check_invalid_chars(&info,(const BYTE *)src,len)) {
         resource_error(ERROR_NO_UNICODE_TRANSLATION);
         return 0;
     }
     unsigned need=cp_mbstowcs_size(&info,src,len);
     if (!capacity) return need;
+    /* Windows writes the decoded prefix even when only the terminating
+     * null does not fit. cp_mbstowcs stops at a character boundary. */
+    int written=cp_mbstowcs(&info,dst,capacity,src,len);
     if ((unsigned)capacity<need) { resource_error(ERROR_INSUFFICIENT_BUFFER); return 0; }
-    return cp_mbstowcs(&info,dst,capacity,src,len);
+    return written;
 }
 static LPWSTR resource_name(const void *name,BOOL ansi)
 {
@@ -1935,8 +1954,9 @@ void *memcpy(void *dst,const void *src,size_t n)
 int WINAPI WideCharToMultiByte(UINT cp,DWORD flags,LPCWCH src,int len,LPSTR dst,int capacity,
                                LPCCH fallback,LPBOOL used)
 {
-    if (cp==CP_OEMCP) cp=GetOEMCP();
-    if ((cp && cp!=ANSI_CP && cp!=1252 && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 ||
+    cp=resolve_codepage(cp);
+    USHORT *table=conversion_table(cp);
+    if ((!table && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 ||
         (capacity && !dst) || (cp==CP_UTF8 && (fallback || used))) {
         resource_error(ERROR_INVALID_PARAMETER); return 0;
     }
@@ -1946,7 +1966,7 @@ int WINAPI WideCharToMultiByte(UINT cp,DWORD flags,LPCWCH src,int len,LPSTR dst,
     if (len==-1) len=wide_length(src)+1;
     if (cp==CP_UTF8) return wcstombs_utf8(flags,src,len,dst,capacity,NULL,NULL);
     CPTABLEINFO info;
-    init_codepage_table(cp==1252 ? western_table : ansi_table,&info);
+    init_codepage_table(table,&info);
     return wcstombs_codepage(&info,flags,src,len,dst,capacity,fallback,used);
 }
 

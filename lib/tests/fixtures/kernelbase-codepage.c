@@ -47,14 +47,26 @@ void start(void)
     CPINFO info;
     if (GetACP()!=page || GetOEMCP()!=page || !GetCPInfo(CP_OEMCP,&info) ||
         info.MaxCharSize!=2) ExitProcess(2);
-    const UINT pages[]={CP_ACP,CP_OEMCP,page};
+    const UINT pages[]={CP_ACP,CP_OEMCP,page,CP_THREAD_ACP};
     for (unsigned i=0;i<ARRAYSIZE(pages);++i) {
+        WCHAR expected=pages[i]==CP_THREAD_ACP && user!=lcid ? 0x3042 : ch;
+        WORD code=pages[i]==CP_THREAD_ACP && user!=lcid ? 0x82a0 : encoded;
         char bytes[2];
         WCHAR decoded=0;
-        if (WideCharToMultiByte(pages[i],0,&ch,1,bytes,2,NULL,NULL)!=2 ||
-            (BYTE)bytes[0]!=(encoded>>8) || (BYTE)bytes[1]!=(encoded&255)) ExitProcess(3);
+        if (WideCharToMultiByte(pages[i],0,&expected,1,bytes,2,NULL,NULL)!=2 ||
+            (BYTE)bytes[0]!=(code>>8) || (BYTE)bytes[1]!=(code&255)) ExitProcess(3);
         if (MultiByteToWideChar(pages[i],MB_ERR_INVALID_CHARS,bytes,2,&decoded,1)!=1 ||
-            decoded!=ch) ExitProcess(4);
+            decoded!=expected) ExitProcess(4);
     }
+    WCHAR short_buffer[4]={'-','-','-','-'};
+    if (MultiByteToWideChar(CP_THREAD_ACP,0,"abc",-1,short_buffer,3) ||
+        GetLastError()!=ERROR_INSUFFICIENT_BUFFER || short_buffer[0]!='a' || short_buffer[1]!='b' ||
+        short_buffer[2]!='c' || short_buffer[3]!='-') ExitProcess(12);
+    char western[2];
+    WCHAR euro[2];
+    if (!SetThreadLocale(0x407) || !GetCPInfo(CP_THREAD_ACP,&info) || info.MaxCharSize!=1 ||
+        MultiByteToWideChar(CP_THREAD_ACP,0,"\x80",-1,euro,2)!=2 || euro[0]!=0x20ac || euro[1] ||
+        WideCharToMultiByte(CP_THREAD_ACP,0,euro,-1,western,2,NULL,NULL)!=2 ||
+        (BYTE)western[0]!=0x80 || western[1] || GetACP()!=page || !SetThreadLocale(user)) ExitProcess(11);
     ExitProcess(42);
 }
