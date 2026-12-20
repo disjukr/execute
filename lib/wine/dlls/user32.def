@@ -470,3 +470,10 @@ GetMenuItemInfoW @431
 GetKeyboardLayoutNameA @432
 SetMenu @433
 GetKeyNameTextW @434
+GetMenuStringW @435
+InsertMenuW @436
+ModifyMenuW @437
+CheckMenuRadioItem @438
+DrawMenuBar @439
+IsMenu @440
+GetMenuState @441

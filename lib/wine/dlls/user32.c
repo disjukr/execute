@@ -3881,6 +3881,14 @@ BOOL WINAPI SetMenu(HWND hwnd,HMENU menu)
     GuiRequest(hwnd,GUI_MENU_ITEM_STATE,0,(unsigned *)menu);
     return TRUE;
 }
+
+BOOL WINAPI DrawMenuBar(HWND hwnd)
+{
+    if (!IsWindow(hwnd)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
+    if (GetWindowLongPtrW(hwnd,GWL_STYLE)&WS_CHILD) return FALSE;
+    GuiRequest(hwnd,GUI_MENU_ITEM_STATE,0,(unsigned *)GetMenu(hwnd));
+    return TRUE;
+}
 #endif
 
 static BOOL change_pointer_capture(HWND hwnd,HWND *previous)

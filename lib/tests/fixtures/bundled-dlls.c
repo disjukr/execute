@@ -1134,6 +1134,27 @@ static void check_menu_item_info(void)
     info.fMask=MIIM_TYPE|MIIM_STRING;
     if (GetMenuItemInfoW(menu,0,TRUE,&info) || GetLastError()!=ERROR_INVALID_PARAMETER)
         ExitProcess(42734);
+    if (!IsMenu(menu) || !InsertMenuW(child,0,MF_BYPOSITION,71,L"\xd55c\xae00") ||
+        GetMenuStringW(menu,71,NULL,0,MF_BYCOMMAND)!=2 ||
+        GetMenuStringW(child,0,text,2,MF_BYPOSITION)!=1 || text[0]!=0xd55c || text[1] ||
+        !ModifyMenuW(menu,71,MF_BYCOMMAND,71,L"First") ||
+        GetMenuStringW(menu,71,text,6,MF_BYCOMMAND)!=5 || lstrcmpW(text,L"First")) ExitProcess(42736);
+    if (!CheckMenuRadioItem(menu,71,72,71,MF_BYCOMMAND) ||
+        !(GetMenuState(child,0,MF_BYPOSITION)&MF_CHECKED) ||
+        (GetMenuState(menu,72,MF_BYCOMMAND)&MF_CHECKED) ||
+        !CheckMenuRadioItem(child,0,1,1,MF_BYPOSITION) ||
+        (GetMenuState(child,71,MF_BYCOMMAND)&MF_CHECKED) ||
+        GetMenuState(menu,0,MF_BYPOSITION)!=(MF_POPUP|(2<<8))) ExitProcess(42737);
+    info.cbSize=sizeof(info);
+    info.fMask=MIIM_FTYPE|MIIM_STATE;
+    if (!GetMenuItemInfoW(child,71,FALSE,&info) || !(info.fType&MFT_RADIOCHECK) ||
+        (info.fState&MFS_CHECKED) || !GetMenuItemInfoW(child,72,FALSE,&info) ||
+        !(info.fType&MFT_RADIOCHECK) || !(info.fState&MFS_CHECKED)) ExitProcess(42738);
+    if (!AppendMenuW(child,MF_OWNERDRAW,73,(LPCWSTR)(UINT_PTR)0x1234567812345678ULL))
+        ExitProcess(42739);
+    info.fMask=MIIM_DATA|MIIM_FTYPE;
+    if (!GetMenuItemInfoW(child,73,FALSE,&info) || info.fType!=MFT_OWNERDRAW ||
+        info.dwItemData!=0x1234567812345678ULL) ExitProcess(42743);
     info.fMask=MIIM_ID;
     if (GetMenuItemInfoW(menu,76,FALSE,&info) || GetLastError()!=ERROR_MENU_ITEM_NOT_FOUND ||
         !DestroyMenu(menu)) ExitProcess(42735);
