@@ -107,7 +107,7 @@ uint32_t guest_section_flags(uint64_t handle,unsigned argument,uintptr_t reply);
 uint32_t guest_section_object(uint64_t handle,unsigned klass,unsigned *values);
 uint32_t guest_section_name(uint64_t handle,uint16_t *name,unsigned *chars);
 unsigned broker_section_closures(unsigned *handles);
-uint32_t broker_section(unsigned process,unsigned handle,void *frames,unsigned size,unsigned *info);
+uint32_t broker_section(unsigned process,unsigned handle,void *frames,size_t size,unsigned *info);
 uint32_t validate_guest_object_descriptor(uintptr_t address, int named);
 uint32_t validate_guest_section_directory(uint64_t root, unsigned creating);
 uint32_t map_guest_section(uint64_t section, uint64_t process, uintptr_t address, uint64_t zero_bits,

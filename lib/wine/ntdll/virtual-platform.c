@@ -740,7 +740,7 @@ static struct guest_section *find_named_section(const struct guest_section_name 
 static void register_section_handle(struct guest_section_handle *entry)
 {
     struct guest_section *section=entry->section;
-    if (!section->mapping && !section->image_size && section->size<=SECTION_TRANSFER_LIMIT) {
+    if (!section->mapping && !section->image_size) {
         unsigned info[4]={entry->access,section->protection,section->attributes,entry->flags};
         broker_section(0,entry->handle,section->frames,section->size,info);
     }
@@ -776,7 +776,7 @@ void release_guest_section(struct guest_section *section)
 {
     if (--section->refs) return;
     if (section->mapping) browser_file_mapping(section->mapping,FILE_MAP_RELEASE,NULL,0,0);
-    else if (section->frames && !section->image_size && section->size<=SECTION_TRANSFER_LIMIT) {
+    else if (section->frames && !section->image_size) {
         unsigned info[4]={0};
         broker_section(0,0,section->frames,section->size,info);
     }
@@ -942,9 +942,8 @@ static uint32_t copy_guest_section(unsigned handle)
     begin_mapping();
     NTSTATUS status=broker_section(UINT32_MAX,handle,NULL,0,info);
     if (status) goto done;
-    /* The broker packs handle flags into the low bits of a page-aligned size. */
-    unsigned size=info[0]&~3u,flags=info[0]&3u;
-    if (!size || size>SECTION_TRANSFER_LIMIT || (size&(PAGE-1))) { status=STATUS_INVALID_PARAMETER; goto done; }
+    size_t size=info[0]|((uint64_t)info[1]<<32);
+    if (!size || size>=VA_LIMIT || (size&(PAGE-1))) { status=STATUS_INVALID_PARAMETER; goto done; }
     if (lookup_guest_section(handle)) { status=STATUS_OBJECT_NAME_COLLISION; goto done; }
     struct guest_section *section=vm_frames(PAGE);
     if (!section) { status=STATUS_NO_MEMORY; goto done; }
@@ -953,7 +952,7 @@ static uint32_t copy_guest_section(unsigned handle)
     status=broker_section(UINT32_MAX,handle,frames,size,info);
     if (!status) {
         *section=(struct guest_section){.frames=frames,.size=size,.protection=info[2],.attributes=info[3]};
-        status=install_section_handle(section,info[1],flags,handle);
+        status=install_section_handle(section,info[1],info[0]&3u,handle);
         if (status) broker_section(0,0,frames,size,info);
     }
     if (status) {
@@ -1377,7 +1376,7 @@ static uint32_t remove_section_handle(uint64_t handle,BOOL notify)
     if (notify && entry && (entry->flags&HANDLE_FLAG_PROTECT_FROM_CLOSE)) return STATUS_HANDLE_NOT_CLOSABLE;
     if (entry) {
         struct guest_section *section=entry->section;
-        if (notify && !section->mapping && !section->image_size && section->size<=SECTION_TRANSFER_LIMIT) {
+        if (notify && !section->mapping && !section->image_size) {
             unsigned info[4]={0};
             broker_section(0,handle,NULL,0,info);
         }

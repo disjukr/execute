@@ -85,12 +85,6 @@ enum process_service {
     RPC_EXECUTION_STATE = 81
 };
 
-/* A single page-backed IPC region can hold a 4096 x 4096 BGRA frame.
- * Enforce the same byte limit when publishing and importing a handle. */
-enum {
-    SECTION_TRANSFER_LIMIT = 67108864
-};
-
 /* Fixed layout shared by the wasm32 broker and the wasm64 process. */
 struct guest_object_type {
     unsigned read,write,execute,all,valid,bytes;

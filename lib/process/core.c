@@ -775,7 +775,7 @@ static unsigned query_guest_object(uint64_t handle,unsigned cls,uintptr_t out,un
 }
 /* Only the browser broker sees a Wasm view of the section. A guest
  * supplies a process handle and a section handle, never frame addresses. */
-uint32_t broker_section(unsigned process,unsigned handle,void *frames,unsigned size,unsigned *info)
+uint32_t broker_section(unsigned process,unsigned handle,void *frames,size_t size,unsigned *info)
 {
     return process_request(process?RPC_SECTION_IMPORT:RPC_SECTION_PUBLISH,handle,process,
                            frames,(const void *)(uintptr_t)size,info);
