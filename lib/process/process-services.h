@@ -487,6 +487,8 @@ enum guest_clipboard_action {
     GUEST_CLIPBOARD_ENUM = 12,
     GUEST_CLIPBOARD_LISTEN = 13,
     GUEST_CLIPBOARD_UNLISTEN = 14,
+    GUEST_CLIPBOARD_DELAY = 15,
+    GUEST_CLIPBOARD_RENDERED = 16,
     GUEST_CLIPBOARD_LIMIT = 16777216
 };
 enum window_position_action {

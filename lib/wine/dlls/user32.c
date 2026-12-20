@@ -3029,7 +3029,11 @@ static LRESULT send_window_timed(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam,
     }
     DWORD pid=0,tid=GetWindowThreadProcessId(hwnd,&pid);
     if (!tid) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return 0; }
-    if (pid!=GetCurrentProcessId()) { SetLastError(ERROR_ACCESS_DENIED); return 0; }
+    if (pid!=GetCurrentProcessId() &&
+        !(msg==WM_RENDERFORMAT && wparam==CF_UNICODETEXT && !lparam && timeout<=5000)) {
+        SetLastError(ERROR_ACCESS_DENIED);
+        return 0;
+    }
     if (tid!=GetCurrentThreadId()) {
         unsigned args[]={msg,(UINT)wparam,(UINT)((UINT64)wparam>>32),(UINT)lparam,(UINT)((UINT64)(UINT_PTR)lparam>>32),timeout};
         unsigned status=GuiRequest(hwnd,GUI_GUEST_MESSAGE,GUEST_MESSAGE_SEND,args);
@@ -3742,6 +3746,7 @@ static BOOL notify_guest_destroy_tree(HWND hwnd,BOOL orphan)
 #endif
     const WNDPROC proc=window_procedure(hwnd);
     if (!proc) return FALSE;
+    if (state[1]) proc(hwnd,WM_RENDERALLFORMATS,0,0);
     proc(hwnd,WM_DESTROY,0,0);
 
     const DWORD tid=GetCurrentThreadId();

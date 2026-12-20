@@ -1,4 +1,4 @@
-/* Wine server clipboard state on the Execute window station. Only immediate
+/* Wine server clipboard state on the Execute window station. Only
  * Unicode text is transported. The embedding owns any native clipboard. */
 static struct clipboard guest_clipboard;
 static BYTE *clipboard_transfer;
@@ -18,6 +18,7 @@ EXPORT("clipboardBuffer") BYTE *clipboard_buffer(unsigned size)
 
 static void close_guest_clipboard(void)
 {
+    guest_clipboard.rendering=0;
     guest_clipboard.open_thread=NULL;
     guest_clipboard.open_win=0;
     if (guest_clipboard.seqno!=guest_clipboard.open_seqno) notify_listeners(&guest_clipboard);
@@ -27,8 +28,18 @@ static void release_clipboard_window(user_handle_t window)
 {
     remove_listener(&guest_clipboard,window);
     if (guest_clipboard.open_win==window) close_guest_clipboard();
-    if (guest_clipboard.owner==window) guest_clipboard.owner=0;
+    if (guest_clipboard.owner==window) {
+        guest_clipboard.rendering=0;
+        release_clipboard(&guest_clipboard);
+    }
     if (guest_clipboard.viewer==window) guest_clipboard.viewer=0;
+}
+
+static bool has_delayed_text(user_handle_t hwnd)
+{
+    if (!hwnd || guest_clipboard.owner!=hwnd) return false;
+    struct clip_format *entry=get_format(&guest_clipboard,CF_UNICODETEXT);
+    return entry && !entry->data;
 }
 
 EXPORT("clipboardCommand") unsigned clipboard_command(unsigned tid,unsigned action,user_handle_t hwnd,
@@ -51,7 +62,9 @@ EXPORT("clipboardCommand") unsigned clipboard_command(unsigned tid,unsigned acti
     }
     if (action==GUEST_CLIPBOARD_OPEN) {
         struct window *w=hwnd ? get_user_object(hwnd,NTUSER_OBJ_WINDOW) : NULL;
-        if (hwnd && (!w || w->handle!=hwnd || w->in_destroy || w->desktop!=display_desktop))
+        /* WM_RENDERALLFORMATS can open the clipboard during owner teardown. */
+        if (hwnd && (!w || w->handle!=hwnd || w->desktop!=display_desktop ||
+            (w->in_destroy && (w->thread!=current || !has_delayed_text(hwnd)))))
             return ERROR_INVALID_WINDOW_HANDLE;
         if (clip->open_thread && (clip->open_thread!=current || clip->open_win!=hwnd))
             return ERROR_ACCESS_DENIED;
@@ -70,7 +83,14 @@ EXPORT("clipboardCommand") unsigned clipboard_command(unsigned tid,unsigned acti
     case GUEST_CLIPBOARD_OPEN_WINDOW: result[0]=clip->open_win; return 0;
     case GUEST_CLIPBOARD_SEQUENCE: result[0]=clip->seqno; return 0;
     }
-    if (clip->open_thread!=current) return ERROR_CLIPBOARD_NOT_OPEN;
+    /* The consumer holds the clipboard open during WM_RENDERFORMAT.
+     * Only the registered owner thread can supply that pending data. */
+    bool rendering=false;
+    if (action==GUEST_CLIPBOARD_SET && clip->rendering && format==CF_UNICODETEXT && has_delayed_text(clip->owner)) {
+        struct window *owner=get_user_object(clip->owner,NTUSER_OBJ_WINDOW);
+        rendering=owner && owner->handle==clip->owner && owner->thread==current;
+    }
+    if (clip->open_thread!=current && !rendering) return ERROR_CLIPBOARD_NOT_OPEN;
     if (action==GUEST_CLIPBOARD_ENUM) {
         struct list *ptr=list_head(&clip->formats);
         if (format) {
@@ -86,6 +106,7 @@ EXPORT("clipboardCommand") unsigned clipboard_command(unsigned tid,unsigned acti
         return 0;
     }
     if (action==GUEST_CLIPBOARD_EMPTY) {
+        clip->rendering=0;
         free_clipboard_formats(clip);
         clip->owner=clip->open_win;
         clip->seqno++;
@@ -93,8 +114,23 @@ EXPORT("clipboardCommand") unsigned clipboard_command(unsigned tid,unsigned acti
     }
     if (format!=CF_UNICODETEXT) return ERROR_NOT_SUPPORTED;
     struct clip_format *entry=get_format(clip,format);
+    if (action==GUEST_CLIPBOARD_DELAY) {
+        if (!clip->owner || clip->owner!=clip->open_win || clip->rendering) return ERROR_ACCESS_DENIED;
+        struct window *owner=get_user_object(clip->owner,NTUSER_OBJ_WINDOW);
+        if (!owner || owner->handle!=clip->owner || owner->thread!=current || owner->in_destroy)
+            return ERROR_ACCESS_DENIED;
+        if (!entry && !(entry=add_format(clip,format))) return ERROR_NOT_ENOUGH_MEMORY;
+        free(entry->data);
+        entry->data=NULL;
+        entry->size=0;
+        entry->seqno=++clip->seqno;
+        result[0]=0;
+        result[1]=entry->seqno;
+        return 0;
+    }
     if (action==GUEST_CLIPBOARD_SET) {
-        if (!clip->owner || clip->owner!=clip->open_win) return ERROR_ACCESS_DENIED;
+        if (!rendering && (!clip->owner || clip->owner!=clip->open_win || clip->rendering))
+            return ERROR_ACCESS_DENIED;
         if (size<sizeof(WCHAR) || size%sizeof(WCHAR) || size>clipboard_capacity)
             return ERROR_INVALID_PARAMETER;
         const WCHAR *text=(const WCHAR *)clipboard_transfer;
@@ -111,12 +147,24 @@ EXPORT("clipboardCommand") unsigned clipboard_command(unsigned tid,unsigned acti
         free(entry->data);
         entry->data=bytes;
         entry->size=size;
-        entry->seqno=++clip->seqno;
+        if (!rendering) entry->seqno=++clip->seqno;
         result[0]=entry->size;
         result[1]=entry->seqno;
         return 0;
     }
-    if (action!=GUEST_CLIPBOARD_SIZE && action!=GUEST_CLIPBOARD_GET) return ERROR_INVALID_PARAMETER;
+    if (action==GUEST_CLIPBOARD_RENDERED) {
+        if (!clip->rendering) return ERROR_NOT_FOUND;
+        clip->rendering=0;
+    } else if (action==GUEST_CLIPBOARD_SIZE) {
+        /* A zero size cannot be a valid, terminated CF_UNICODETEXT buffer.
+         * Let the client request one render and refuse recursive reads. */
+        if (entry && !entry->data && clip->owner && !clip->rendering) {
+            clip->rendering=1;
+            result[0]=0;
+            result[1]=entry->seqno;
+            return 0;
+        }
+    } else if (action!=GUEST_CLIPBOARD_GET) return ERROR_INVALID_PARAMETER;
     if (!entry || !entry->data) return ERROR_NOT_FOUND;
     if (action==GUEST_CLIPBOARD_GET && size<entry->size) return ERROR_INSUFFICIENT_BUFFER;
     result[0]=entry->size;

@@ -96,8 +96,16 @@ int WINAPI GetPriorityClipboardFormat(UINT *formats,int count)
 
 HANDLE WINAPI SetClipboardData(UINT format,HANDLE handle)
 {
-    if (format!=CF_UNICODETEXT || !handle) {
+    if (format!=CF_UNICODETEXT) {
         SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    if (!handle) {
+        struct clipboard_request request={.format=format};
+        if (request_clipboard(NULL,GUEST_CLIPBOARD_DELAY,&request)) {
+            release_clipboard_memory(NULL,request.sequence);
+            SetLastError(ERROR_SUCCESS);
+        }
         return NULL;
     }
     const SIZE_T size=GlobalSize(handle);
@@ -123,6 +131,13 @@ HANDLE WINAPI GetClipboardData(UINT format)
 {
     struct clipboard_request request={.format=format};
     if (!request_clipboard(NULL,GUEST_CLIPBOARD_SIZE,&request)) return NULL;
+    if (!request.size) {
+        /* Wine win32u/clipboard.c asks the owning HWND to supply delayed
+         * data without opening the clipboard again. Retry exactly once. */
+        HWND owner=GetClipboardOwner();
+        if (owner) SendMessageTimeoutW(owner,WM_RENDERFORMAT,format,0,SMTO_ABORTIFHUNG,5000,NULL);
+        if (!request_clipboard(NULL,GUEST_CLIPBOARD_RENDERED,&request)) return NULL;
+    }
     if (clipboard_memory && clipboard_sequence==request.sequence) return clipboard_memory;
     HGLOBAL handle=GlobalAlloc(GMEM_MOVEABLE,request.size);
     if (!handle) return NULL;

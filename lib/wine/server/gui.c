@@ -2007,6 +2007,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
             return 0;
         w->in_destroy=true;
         result[0]=w->thread->queue && w->thread->queue->input->shared->capture==hwnd;
+        result[1]=has_delayed_text(hwnd);
         queue_win_event(hwnd,EVENT_OBJECT_DESTROY,OBJID_WINDOW,0);
         return 1;
     case GUI_RELEASE_WINDOW: {
@@ -2777,7 +2778,13 @@ EXPORT("sendGuestWindow") unsigned send_guest_window(unsigned tid,unsigned hwnd,
     if (!current || (message>0xffff && message!=GUEST_SET_WINDOW_POS_MESSAGE)) return STATUS_INVALID_PARAMETER;
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
     if (!w || !w->thread || w->thread==current) return ERROR_INVALID_WINDOW_HANDLE;
-    if (w->thread->process!=current->process) return ERROR_ACCESS_DENIED;
+    if (w->thread->process!=current->process) {
+        /* The one cross-process request carries only a format number.
+         * Never allow an arbitrary window, pointer, or unbounded wait. */
+        if (message!=WM_RENDERFORMAT || wp!=CF_UNICODETEXT || lp || timeout>5000 ||
+            w->handle!=hwnd || w->in_destroy || guest_clipboard.open_thread!=current ||
+            !guest_clipboard.rendering || !has_delayed_text(hwnd)) return ERROR_ACCESS_DENIED;
+    }
     if (w->shared->ansi) return ERROR_NOT_SUPPORTED;
     clear_error();
     if (!init_thread_queue(current)) return STATUS_NO_MEMORY;

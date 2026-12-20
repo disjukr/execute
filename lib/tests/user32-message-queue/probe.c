@@ -49,6 +49,64 @@ static DWORD WINAPI verify_clipboard_locked(void *unused)
     return !OpenClipboard(NULL) && GetLastError()==ERROR_ACCESS_DENIED ? 7 : 8;
 }
 
+static unsigned render_attempts,render_all;
+static BOOL supply_text,render_failed;
+
+static BOOL publish_clipboard(void)
+{
+    HGLOBAL data=GlobalAlloc(GMEM_MOVEABLE,sizeof(clipboard_text));
+    WCHAR *text=data ? GlobalLock(data) : NULL;
+    if (!text) return FALSE;
+    for (UINT i=0;i<ARRAYSIZE(clipboard_text);i++) text[i]=clipboard_text[i];
+    GlobalUnlock(data);
+    return SetClipboardData(CF_UNICODETEXT,data)==data;
+}
+
+static BOOL offer_clipboard(HWND hwnd)
+{
+    if (!OpenClipboard(hwnd) || !EmptyClipboard()) return FALSE;
+    SetLastError(123);
+    if (SetClipboardData(CF_UNICODETEXT,NULL) || GetLastError() || !CloseClipboard()) return FALSE;
+    return GetClipboardOwner()==hwnd && IsClipboardFormatAvailable(CF_UNICODETEXT);
+}
+
+static int check_delayed_clipboard(HWND hwnd)
+{
+    if (!offer_clipboard(hwnd) || render_attempts) return 106;
+    const DWORD before=GetClipboardSequenceNumber();
+    if (!OpenClipboard(NULL) || GetClipboardData(CF_UNICODETEXT) || render_attempts!=1 ||
+        !CloseClipboard() || render_failed) return 107;
+    supply_text=TRUE;
+    if (clipboard_peer()!=70 || render_attempts!=2 || render_failed ||
+        GetClipboardSequenceNumber()!=before || clipboard_peer()!=70 || render_attempts!=2) return 108;
+
+    /* A different process opens the clipboard. Pump sent messages on the
+     * owner thread until the reader has received its text. */
+    if (!offer_clipboard(hwnd)) return 109;
+    WCHAR command[]=L"peer";
+    STARTUPINFOW startup={.cb=sizeof(startup)};
+    PROCESS_INFORMATION process={0};
+    if (!CreateProcessW(L"C:\\Fixture\\message-probe.exe",command,NULL,NULL,FALSE,0,NULL,NULL,&startup,&process))
+        return 110;
+    for (unsigned i=0;i<500 && WaitForSingleObject(process.hProcess,10)==WAIT_TIMEOUT;i++) {
+        MSG msg;
+        PeekMessageW(&msg,NULL,0,0,PM_NOREMOVE|PM_QS_SENDMESSAGE);
+    }
+    DWORD code=0;
+    if (!GetExitCodeProcess(process.hProcess,&code) || code!=70 || !CloseHandle(process.hProcess) ||
+        !CloseHandle(process.hThread) || render_attempts!=3 || render_failed) return 111;
+
+    for (int provide=0;provide<=1;provide++) {
+        HWND owner=CreateWindowExW(0,L"ExecuteMessageProbe",L"",WS_POPUP,0,0,1,1,
+                                    HWND_MESSAGE,NULL,NULL,NULL);
+        supply_text=provide;
+        if (!owner || !offer_clipboard(owner) || !DestroyWindow(owner) || GetClipboardOwner() ||
+            render_failed || render_all!=provide+1 || !!IsClipboardFormatAvailable(CF_UNICODETEXT)!=provide)
+            return 112+provide;
+    }
+    return clipboard_peer()==70 ? 0 : 114;
+}
+
 static int check_clipboard(HWND hwnd)
 {
     if (!OpenClipboard(hwnd) || !EmptyClipboard() || IsClipboardFormatAvailable(CF_UNICODETEXT)) return 62;
@@ -129,6 +187,18 @@ static int check_client_frame(void)
 static UINT custom_hit,enter_move,exit_move;
 static LRESULT WINAPI probe_window(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
+    if (message==WM_RENDERFORMAT) {
+        ++render_attempts;
+        if (wparam!=CF_UNICODETEXT || lparam || render_attempts>3 ||
+            GetClipboardData(CF_UNICODETEXT) || (supply_text && !publish_clipboard())) render_failed=TRUE;
+        return 0;
+    }
+    if (message==WM_RENDERALLFORMATS) {
+        ++render_all;
+        if (supply_text && (!OpenClipboard(hwnd) || GetClipboardOwner()!=hwnd ||
+            !publish_clipboard() || !CloseClipboard())) render_failed=TRUE;
+        return 0;
+    }
     if (message==WM_CREATE) {
         CREATESTRUCTW *create=(CREATESTRUCTW *)lparam;
         SetWindowLongPtrW(hwnd,GWLP_USERDATA,(LONG_PTR)create->lpCreateParams);
@@ -472,6 +542,8 @@ int start(void)
     if (GetWindowDpiAwarenessContext(hwnd)!=thread_dpi || GetDpiForWindow(hwnd)!=96 ||
         SetThreadDpiAwarenessContext(previous)!=thread_dpi ||
         GetThreadDpiAwarenessContext()!=baseline || GetWindowDpiAwarenessContext(hwnd)!=thread_dpi) return 61;
+    const int delayed_status=check_delayed_clipboard(hwnd);
+    if (delayed_status) return delayed_status;
     const int clipboard_status=check_clipboard(hwnd);
     if (clipboard_status) return clipboard_status;
     if (GetMenu(hwnd) != menu || GetSubMenu(menu, 0) != submenu || GetSubMenu(menu, 1)) return 19;
