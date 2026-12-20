@@ -967,7 +967,7 @@ static void check_directory_packets(HMODULE kernel)
         record->FileName[0]!='p' || record->FileName[9]!='t' || WaitForSingleObject(event,0)!=0)
         ExitProcess(42412);
     /* The rename happens while the guest is between read requests. */
-    if (!move(path,target) || !notify(folder,data,sizeof(data),TRUE,filter,NULL,&io,NULL) ||
+    if (!move(path,target) || !notify(folder,data,sizeof(data),FALSE,FILE_NOTIFY_CHANGE_DIR_NAME,NULL,&io,NULL) ||
         !take(port,&count,&key,&done,5000) || key!=77 || done!=&io || count<58 ||
         record->Action!=FILE_ACTION_RENAMED_OLD_NAME || record->NextEntryOffset!=32) ExitProcess(42413);
     record=(void *)((BYTE *)data+record->NextEntryOffset);

@@ -15,7 +15,7 @@ interface Completion {
 }
 type Pending={tid:number; event:number; count:number; io:Io};
 type Watch={
-  pid:number; handle:number; prefix:string; filter:number; recursive:boolean;
+  pid:number; handle:number; prefix:string; filter:number;
   abort:AbortController; capacity:number; size:number; queue:Uint8Array[];
   pending?:Pending; failed?:boolean;
 };
@@ -145,7 +145,8 @@ export function directoryReadBroker(client:ReturnType<typeof createDirectoryWatc
     const key=id(pid,handle);
     let w=watches.get(key);
     if (w?.failed) return 995;
-    if (w && (w.pending || w.recursive!==recursive || w.filter!==filter)) return 87;
+    // NTFS keeps the filter and subtree scope of the first read on this handle.
+    if (w?.pending) return 87;
     const event=io.event ? events.acquire(pid,tid,io.event) : 0;
     if (io.event && !event) return 6;
     const pending={tid,event,io,count};
@@ -156,7 +157,7 @@ export function directoryReadBroker(client:ReturnType<typeof createDirectoryWatc
     }
     const abort=new AbortController();
     const prefix=path.endsWith("\\") ? path : path+"\\";
-    w={pid,handle,prefix,filter,recursive,abort,capacity:count,size:0,queue:[],pending};
+    w={pid,handle,prefix,filter,abort,capacity:count,size:0,queue:[],pending};
     watches.set(key,w);
     try {
       const changes=await client.watchDirectory(pid,path,{signal:abort.signal,...(recursive?{recursive:true as const}:{})});
