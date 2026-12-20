@@ -2403,21 +2403,21 @@ static BOOL resolve_default_coordinates(CREATESTRUCTW *cs)
         if (width_default) cs->cx=cs->cy=0;
         return TRUE;
     }
-    if (!width_default && !height_default) return TRUE;
-    unsigned work[2];
-    if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_WORK,work)) return FALSE;
-
     const BOOL position_default=default_window_coordinate(cs->x);
+    if (!width_default && !height_default && !position_default) return TRUE;
     LONGLONG x=position_default ? 0 : cs->x;
     LONGLONG y=position_default ? 0 : cs->y;
 #ifdef _WIN64
     STARTUPINFOW startup;
     GetStartupInfoW(&startup);
     if (position_default && (startup.dwFlags&STARTF_USEPOSITION)) {
-        x=(INT)startup.dwX;
-        y=(INT)startup.dwY;
+        cs->x=x=(INT)startup.dwX;
+        cs->y=y=(INT)startup.dwY;
     }
 #endif
+    if (!width_default && !height_default) return TRUE;
+    unsigned work[2];
+    if (!GuiRequest(NULL,GUI_SCREEN_DIMENSION,SCREEN_DIMENSION_WORK,work)) return FALSE;
     if (position_default) {
         cs->x=(INT)x;
         cs->y=(INT)y;
@@ -2523,11 +2523,14 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     const int border=GUEST_FRAME_BORDER(style);
     const int width=max(0,window_extent(cs->cx)-2*border);
     const int height=max(0,window_extent(cs->cy)-2*border-GUEST_CAPTION_INSET(style)-(menu ? GUEST_FRAME_MENU : 0));
+    /* Keep CW_USEDEFAULT through SurfaceOpen. The server resolves the guest
+     * origin, and the desktop measures the frame when first shown. */
     const BOOL default_pos=default_window_coordinate(cs->x);
     /* CREATESTRUCT retains WS_VISIBLE, the actual child gains it at show. */
     const DWORD initial_style=child ? style&~WS_VISIBLE : style;
     HWND hwnd=(HWND)(UINT_PTR)SurfaceOpen(title,width,height,name,cs->hMenu,initial_style,cs->dwExStyle,cs->hwndParent,
-        default_pos ? 0 : window_coordinate(cs->x),default_pos ? 0 : window_coordinate(cs->y));
+        default_pos ? CW_USEDEFAULT : window_coordinate(cs->x),default_pos ? 0 : window_coordinate(cs->y));
+    if (default_pos) cs->x=cs->y=0;
     if (converted) HeapFree(GetProcessHeap(),0,converted);
     if (!hwnd) {
 #ifdef _WIN64
