@@ -189,6 +189,7 @@ static FARPROC required(HMODULE module,const char *name)
 
 #include "cabinet-probe.h"
 #include "crypt32-probe.h"
+#include "mfplat-probe.h"
 #include "xinput-probe.h"
 #include "device-discovery.h"
 #include "usp10-probe.h"
@@ -2088,6 +2089,7 @@ static void check_wine_imports(void)
 void start(void)
 {
     check_ucrtbase_exception_mode();
+    check_media_timing();
     check_user32_message_queue();
     check_nt_resource_search();
     check_d3dkmt_share_capability();
