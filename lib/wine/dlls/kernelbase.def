@@ -1052,3 +1052,4 @@ EnumSystemCodePagesW @1118
 RegDeleteKeyValueW=execute_RegDeleteKeyValueW @1119
 CreateNamedPipeA @1120
 WaitNamedPipeA @1121
+GetSecurityDescriptorLength=ntdll.RtlLengthSecurityDescriptor @1122

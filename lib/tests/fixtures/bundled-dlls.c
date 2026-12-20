@@ -1590,6 +1590,9 @@ static void check_nt_metadata(void)
         size<=sizeof(SECURITY_DESCRIPTOR_RELATIVE) || size>sizeof(bytes) ||
         owner(GetCurrentProcess(),OWNER_SECURITY_INFORMATION,bytes,sizeof(bytes),&size) ||
         ((SECURITY_DESCRIPTOR_RELATIVE *)bytes)->Owner!=sizeof(SECURITY_DESCRIPTOR_RELATIVE)) ExitProcess(2233);
+    DWORD (WINAPI *length)(PSECURITY_DESCRIPTOR)=(void *)required(adv,"GetSecurityDescriptorLength");
+    SECURITY_DESCRIPTOR absolute={.Revision=SECURITY_DESCRIPTOR_REVISION};
+    if (length(bytes)!=size || length(&absolute)!=sizeof(absolute)) ExitProcess(42683);
     if (!GetModuleFileNameW(NULL,image,ARRAYSIZE(image)) ||
         set_file(L"no-such-guest-file.bin",OWNER_SECURITY_INFORMATION,bytes)) ExitProcess(2234);
     HANDLE file=CreateFileW(image,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);
