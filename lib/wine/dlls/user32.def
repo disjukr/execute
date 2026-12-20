@@ -479,3 +479,5 @@ DrawMenuBar @439
 IsMenu @440
 GetMenuState @441
 GetComboBoxInfo @442
+VkKeyScanA @444
+VkKeyScanExA @445

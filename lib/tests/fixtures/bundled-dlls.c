@@ -1441,6 +1441,9 @@ static void check_layout_id(void)
         GetKeyNameTextW(0x001c0000,wide,KL_NAMELENGTH)!=5 || lstrcmpW(wide,L"Enter") ||
         GetKeyNameTextW(0x011c0000,wide,4)!=3 || lstrcmpW(wide,L"Num") ||
         GetKeyNameTextW(0x001e0000,wide,1) || wide[0]) ExitProcess(42742);
+    if (VkKeyScanA('a')!='A' || VkKeyScanA('A')!=MAKEWORD('A',1) ||
+        VkKeyScanExA('@',GetKeyboardLayout(0))!=MAKEWORD('2',1) ||
+        VkKeyScanExA(' ',NULL)!=VK_SPACE) ExitProcess(42743);
 }
 
 static void check_menu_item_info(void)
