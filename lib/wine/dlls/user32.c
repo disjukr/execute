@@ -1814,7 +1814,7 @@ static void notify_activation(HWND hwnd,const unsigned result[4],BOOL mouse)
 static void focus_window(HWND hwnd,BOOL mouse)
 {
     unsigned result[4];
-    if (GuiRequest(hwnd,GUI_ACTIVATE,0,result)) notify_activation(hwnd,result,mouse);
+    if (GuiRequest(hwnd,GUI_ACTIVATE,mouse,result)) notify_activation(hwnd,result,mouse);
 }
 static void send_activation(HWND hwnd,BOOL active,BOOL foreground,HWND other)
 {
