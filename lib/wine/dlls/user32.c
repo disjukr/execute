@@ -3775,11 +3775,21 @@ void WINAPI ExecuteSetWindowDragDropCleanup(window_cleanup_fn cleanup)
 }
 #endif
 
+static void return_child_focus(HWND hwnd)
+{
+    if (GetFocus()!=hwnd || !(GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD)) return;
+    HWND parent=GetAncestor(hwnd,GA_PARENT);
+    SetFocus(parent==GetDesktopWindow() ? NULL : parent);
+}
+
 static BOOL notify_guest_destroy_tree(HWND hwnd,BOOL orphan)
 {
     unsigned state[4]={0};
     if (!GuiRequest(hwnd,GUI_BEGIN_WINDOW_DESTROY,orphan,state)) return FALSE;
     if (state[0]) ReleaseCapture();
+    /* DestroyWindow moves focus to a child's parent before WM_DESTROY.
+     * WM_KILLFOCUS can redirect it to a surviving sibling. */
+    return_child_focus(hwnd);
 #ifdef EXECUTE_USER32_OWNER_MODAL_FIXTURE
     /* Pinned Wine destroys owned popups before the owner's destroy message.
      * The diagnostic asks the server for its tracked edge, not broad guest
@@ -3799,6 +3809,9 @@ static BOOL notify_guest_destroy_tree(HWND hwnd,BOOL orphan)
     for (HWND child=GetWindow(hwnd,GW_CHILD); child; child=GetWindow(child,GW_HWNDNEXT))
         if (GetWindowThreadProcessId(child,NULL)==tid && !IsWindowInDestroy(child) &&
             !notify_guest_destroy_tree(child,FALSE)) return FALSE;
+    /* A focused descendant can give this window focus during recursion.
+     * Move it up once more before retiring the child handles. */
+    return_child_focus(hwnd);
     return TRUE;
 }
 static BOOL retire_guest_destroy_tree(HWND hwnd)

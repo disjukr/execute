@@ -99,6 +99,16 @@ static __declspec(noinline) void check_child_paint(HWND parent)
     } while (msg.message!=WM_KEYDOWN);
     CHECK(msg.hwnd==parent && msg.wParam==VK_F8,152);
     CHECK(DestroyWindow(cover) && DestroyWindow(field) && DestroyWindow(clipped),149);
+
+    /* A child may still have a focused descendant when it is destroyed.
+     * The focus moves up through both windows before the handles retire. */
+    HWND container=CreateWindowExW(0,L"crt-control-check",NULL,WS_CHILD|WS_VISIBLE,
+                                    0,0,100,80,parent,NULL,NULL,NULL);
+    HWND nested=CreateWindowExW(0,L"crt-control-check",NULL,WS_CHILD|WS_VISIBLE,
+                                 0,0,80,20,container,NULL,NULL,NULL);
+    CHECK(container && nested,175);
+    SetFocus(nested);
+    CHECK(GetFocus()==nested && DestroyWindow(container) && GetFocus()==parent,176);
 }
 
 static __declspec(noinline) void check_bars(HWND parent)
