@@ -525,6 +525,7 @@ hold alternative providers selected by the runtime.
 | `version.dll`, `cabinet.dll` | Version resources and Cabinet archive inspection and decompression. | `dlls` |
 | `bcrypt.dll`, `cryptsp.dll` | Cryptographic primitives and hash contexts. | `dlls` |
 | `bcryptprimitives.dll` | ProcessPrng uses the guest BCrypt random number provider. | `dlls/bcryptprimitives.c` |
+| `ncrypt.dll` | Key storage provider handles and provider property queries and updates. | `dlls/ncrypt.c` |
 | `crypt32.dll` | Binary and text conversions, X.509 decoding and temporary certificate stores. | `dlls/crypt32.c` |
 | `iertutil.dll`, `urlmon.dll` | URI handling and MIME type detection. | `dlls/urlmon-build.js` |
 | `setupapi.dll` | Enumerates the guest device namespace shared with Configuration Manager. | `dlls` |
@@ -567,7 +568,9 @@ hold alternative providers selected by the runtime.
 | `i386-oleacc.dll` | Standard window and client accessibility objects, class proxies and one-use in-process WM_GETOBJECT results. | `dlls/oleacc.c`, `wow64` |
 | `i386-mfplat.dll` | Media Foundation clock, frame rate conversions, memory buffers and shared subranges. | `dlls/mfplat.c`, `wow64` |
 | `i386-dsound.dll`, `i386-winmm.dll`, `i386-openal32.dll` | DirectSound, waveform and MIDI playback, timers and OpenAL voices. | `dlls`, `wow64` |
+| `avicap32.dll` | Video capture window creation and guest driver discovery. | `dlls/avicap32.c` |
 | `ws2_32.dll`, `wsock32.dll` | Local IPv4 sockets, waits and legacy Winsock calls. An optional host adapter provides DNS, outbound TCP and UDP. | `dlls` |
+| `mpr.dll` | Network drive mapping and guest user queries. | `dlls/mpr.c` |
 | `iphlpapi.dll` | Guest network interfaces, adapter addresses and network parameters. | `dlls/iphlpapi.c` |
 | `netapi32.dll` | Guest user, workstation and workgroup queries and NetAPI buffer management. | `dlls/netapi32.c`, `wow64` |
 | `i386-wkscli.dll`, `i386-netutils.dll` | Local workstation details from the guest computer name and OS version, and process-heap buffers used by NetAPI. Remote workstation queries are unsupported. | `wow64` |
