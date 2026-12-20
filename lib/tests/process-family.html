@@ -95,11 +95,13 @@ try {
       files[dll] = new Uint8Array(await (await fetch(new URL(dll, baseURL))).arrayBuffer());
     files['C:\\other\\startup.bin']=Uint8Array.of(42);
   }
-  if (name === 'family.exe') await Promise.all(['kernelbase.dll','sechost.dll','version.dll'].map(async name => {
+  if (name === 'family.exe') await Promise.all(['kernelbase.dll','sechost.dll','version.dll','user32.dll','gdi32.dll'].map(async name => {
     files[name]=new Uint8Array(await (await fetch(new URL(name,baseURL))).arrayBuffer());
   }));
   if (name === 'family.exe') {
     files[directory+'한글.exe']=file;
+    // Only supply the guest PE. The broker should load its WoW64 runtime.
+    files[directory+'child32.exe']=new Uint8Array(await (await fetch('user32-char-next32.exe')).arrayBuffer());
     // Put the NT signature at the end of the first 1 KiB read. The
     // following COFF header and resource tree require fresh windows.
     const original = new DataView(file.buffer);

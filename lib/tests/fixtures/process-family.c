@@ -610,6 +610,12 @@ void start(void)
     check_file_version();
     check_ansi_process_launch();
     check_shared_counter(NULL);
+    for (int i=0;i<2;i++) {
+        DWORD result;
+        if (!CreateProcessW(L"child32.exe",NULL,NULL,NULL,FALSE,0,NULL,NULL,&si,&child) ||
+            WaitForSingleObject(child.hProcess,INFINITE) || !GetExitCodeProcess(child.hProcess,&result) ||
+            result!=42 || !CloseHandle(child.hThread) || !CloseHandle(child.hProcess)) ExitProcess(692);
+    }
     _cputs("parent done\n");
     ExitProcess(code);
 }

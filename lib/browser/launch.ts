@@ -16,6 +16,7 @@ import { readBytes, type ExecuteFileSystem } from "./file-system";
 import type { RecentDocumentUpdate } from "./recent-documents";
 import { isI386 } from "./pe.js";
 import { amd64Libraries } from "./amd64-libraries.js";
+import { wow64Libraries } from "./wow64-libraries.js";
 import { createCompositionGpu } from "./graphics/composition-webgpu.js";
 import { renderCompositionEffect } from "./graphics/composition-effects.js";
 import { GraphicsError } from "./graphics/contract.js";
@@ -194,54 +195,7 @@ export async function runExecutable(
     dllSearch = withAppSdkDispatcher(packageData, registry, dllSearch, signal);
     if (dllSearch?.useAppSdkDispatcher) libraries.push("coremessaging.dll");
   } else {
-    libraries.push(
-      "wow64host.exe",
-      ...[
-        "kernel32",
-        "kernelbase",
-        "ntdll",
-        "user32",
-        "gdi32",
-        "dsound",
-        "openal32",
-        "winmm",
-        "mfplat",
-        "shell32",
-        "ole32",
-        "combase",
-        "comctl32",
-        "oleaut32",
-        "oleacc",
-        "rpcrt4",
-        "advapi32",
-        "shfolder",
-        "shcore",
-        "shlwapi",
-        "iphlpapi",
-        "netutils",
-        "wkscli",
-        "version",
-        "wtsapi32",
-        "psapi",
-        "cryptsp",
-        "crypt32",
-        "bcrypt",
-        "dinput8",
-        "d3d9",
-        "dwrite",
-        "urlmon",
-        "uxtheme",
-        "imm32",
-        "msctf",
-        "dwmapi",
-        "wintrust",
-        "gdiplus",
-        "uiautomationcore",
-        "ws2_32",
-        "wininet",
-        "msvcrt",
-      ].map((name) => "i386-" + name + ".dll"),
-    );
+    libraries.push(...wow64Libraries);
   }
   // A desktop program may resolve its graphics libraries at runtime. Select
   // the same provider for imported and delay-loaded DLLs, regardless of package.
