@@ -25,9 +25,45 @@ static void check_automation(void)
     CHECK(!IUnknown_QueryInterface(a,&marshal_id,(void **)&marshal),154);
     CHECK(!IMarshal_GetMarshalSizeMax(marshal,&unknown_id,a,MSHCTX_INPROC,NULL,MSHLFLAGS_NORMAL,&size) && size==28,155);
     IMarshal_Release(marshal);
+
+    HMODULE dll=LoadLibraryW(L"ole32.dll");
+    LOAD(CoGetMarshalSizeMax);
+    LOAD(CoMarshalInterThreadInterfaceInStream);
+    LOAD(CoGetInterfaceAndReleaseStream);
+    IStream *stream;
+    CHECK(!pCoGetMarshalSizeMax(&size,&unknown_id,a,MSHCTX_INPROC,NULL,MSHLFLAGS_NORMAL) && size==48+28,156);
+    CHECK(!pCoMarshalInterThreadInterfaceInStream(&unknown_id,a,&stream),157);
+    CHECK(!pCoGetInterfaceAndReleaseStream(stream,&unknown_id,(void **)&again) && again==a,158);
+    IUnknown_Release(again);
+    FreeLibrary(dll);
     IUnknown_Release(a);
     IUnknown_Release(b);
     FreeLibrary(uia);
+}
+
+static void check_local_table(void)
+{
+    static const IID stream_id = {12, 0, 0, {0xc0,0,0,0,0,0,0,0x46}};
+    HMODULE dll=LoadLibraryW(L"combase.dll");
+    LOAD(CreateStreamOnHGlobal);
+    LOAD(CoMarshalInterface);
+    LOAD(CoUnmarshalInterface);
+    LOAD(CoReleaseMarshalData);
+    IStream *object,*wire,*received;
+    LARGE_INTEGER zero={0};
+    CHECK(!pCreateStreamOnHGlobal(NULL,TRUE,&object) && !pCreateStreamOnHGlobal(NULL,TRUE,&wire),159);
+    CHECK(!pCoMarshalInterface(wire,&stream_id,(IUnknown *)object,MSHCTX_LOCAL,NULL,MSHLFLAGS_TABLESTRONG),160);
+    for (unsigned i=0;i<2;i++) {
+        CHECK(!IStream_Seek(wire,zero,STREAM_SEEK_SET,NULL) &&
+              !pCoUnmarshalInterface(wire,&stream_id,(void **)&received) && received==object,161);
+        IStream_Release(received);
+    }
+    CHECK(!IStream_Seek(wire,zero,STREAM_SEEK_SET,NULL) && !pCoReleaseMarshalData(wire),162);
+    received=object;
+    CHECK(!IStream_Seek(wire,zero,STREAM_SEEK_SET,NULL) &&
+          pCoUnmarshalInterface(wire,&stream_id,(void **)&received)==RPC_E_INVALID_OBJREF && !received,163);
+    CHECK(!IStream_Release(object) && !IStream_Release(wire),164);
+    FreeLibrary(dll);
 }
 
 void start(void)
@@ -101,6 +137,7 @@ void start(void)
     IRunningObjectTable_Release(other);
     IRunningObjectTable_Release(rot);
     check_automation();
+    check_local_table();
     pCoUninitialize();
     ExitProcess(42);
 }

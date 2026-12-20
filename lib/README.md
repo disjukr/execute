@@ -548,7 +548,7 @@ hold alternative providers selected by the runtime.
 | `i386-wintrust.dll` | Checks for an embedded PE certificate. Reports unsupported trust verification when it cannot validate the signature and certificate chain. | `dlls/wintrust.c`, `dlls/pe-certificate.h` |
 | `i386-crypt32.dll` | Base64 conversion, certificate decoding and in-memory certificate stores for 32-bit callers. | `dlls`, `wow64` |
 | `i386-cryptsp.dll` | 32-bit CryptoAPI verification contexts, hashing, random bytes, signature verification and key operations using the Wine provider. | `wow64`, `dlls/cryptsp.c` |
-| `i386-ole32.dll`, `i386-combase.dll`, `i386-rpcrt4.dll` | 32-bit COM apartments, UUIDs, WinRT strings and in-process activation. Process registrations take priority. Unpackaged apps can also resolve DLL servers from the guest's 32-bit registry view. | `wow64`, `winrt` |
+| `i386-ole32.dll`, `i386-combase.dll`, `i386-rpcrt4.dll` | 32-bit COM apartments, UUIDs, WinRT strings, in-process activation and interface marshaling for agile objects and local strong table references. Process registrations take priority. Unpackaged apps can also resolve DLL servers from the guest's 32-bit registry view. | `wow64`, `winrt` |
 | `i386-dwrite.dll` | 32-bit Wine DirectWrite, including FreeType font parsing and glyph outlines. | `dlls/dwrite` |
 | `i386-d3d9.dll`, `i386-dinput8.dll` | 32-bit Direct3D 9 rendering and DirectInput. | `d3d9`, `dlls` |
 | `i386-mfplat.dll` | Media Foundation clock, frame rate conversions, memory buffers and shared subranges. | `dlls/mfplat.c`, `wow64` |
