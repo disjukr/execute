@@ -1,6 +1,7 @@
 #include <windows.h>
 #include "desktop-dc-probe.h"
 #include "appbar-probe.h"
+#include "touch-window-probe.h"
 
 static unsigned disabled,restored,canceled;
 static LRESULT CALLBACK owner_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
@@ -104,6 +105,7 @@ void start(void)
     if (!RegisterClassW(&wc)) ExitProcess(21);
     HWND owner=CreateWindowExW(WS_EX_LAYERED,wc.lpszClassName,L"",WS_POPUP,0,0,2,2,NULL,NULL,wc.hInstance,NULL);
     if (!owner) ExitProcess(22);
+    check_touch_registration(owner);
     if (MessageBoxA(owner,"Continue?","WoW64 question",MB_YESNO|MB_DEFBUTTON2)!=IDNO)
         ExitProcess(4);
     if (canceled!=1 || disabled!=1 || restored!=1 || !IsWindowEnabled(owner)) ExitProcess(23);

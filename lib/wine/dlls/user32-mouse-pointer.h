@@ -152,13 +152,6 @@ BOOL WINAPI GetPointerDevice(HANDLE device,POINTER_DEVICE_INFO *info)
     return FALSE;
 }
 
-BOOL WINAPI CloseTouchInputHandle(HTOUCHINPUT handle)
-{
-    /* WM_TOUCH handles cannot originate on this desktop. */
-    SetLastError(ERROR_INVALID_HANDLE);
-    return FALSE;
-}
-
 /* Wine user32/input.c, DefRawInputProc. */
 LRESULT WINAPI DefRawInputProc(RAWINPUT **data,INT count,UINT header_size)
 {

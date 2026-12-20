@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <imm.h>
+#include "touch-window-probe.h"
 static unsigned promoted,legacy,btns,raw_buttons,raw_keys;
 static unsigned clicks;
 static POINT press;
@@ -152,6 +153,7 @@ void start(void)
     HWND window=CreateWindowExW(0,class.lpszClassName,L"Pointer source",WS_OVERLAPPEDWINDOW,
                          15,15,220,150,NULL,NULL,inst,NULL);
     if (!window) ExitProcess(5);
+    check_touch_registration(window);
     RECT bounds={12,21,72,118},queried;
     POINT point;
     if (!ClipCursor(&bounds) || !SetCursorPos(80,17) || !GetCursorPos(&point) ||

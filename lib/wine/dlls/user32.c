@@ -2571,6 +2571,7 @@ static BOOL activate_mouse_window(HWND hwnd)
     return mode!=MA_ACTIVATEANDEAT && mode!=MA_NOACTIVATEANDEAT;
 }
 #include "user32-raw-input.h"
+#include "user32-touch.h"
 #ifdef _WIN64
 #include "user32-mouse-pointer.h"
 #include "user32-device-notify.h"

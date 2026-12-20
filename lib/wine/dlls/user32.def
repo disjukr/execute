@@ -490,3 +490,7 @@ IsCharLowerW=kernelbase.IsCharLowerW @450
 IsCharUpperW=kernelbase.IsCharUpperW @451
 InvalidateRgn @452
 ValidateRgn @453
+RegisterTouchWindow @455
+UnregisterTouchWindow @456
+IsTouchWindow @457
+GetTouchInputInfo @458
