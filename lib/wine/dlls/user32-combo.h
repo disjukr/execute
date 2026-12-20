@@ -1,4 +1,4 @@
-/* The dropdown-list subset of Wine's Unicode combo.c and listbox.c.
+/* The editable dropdown and dropdown-list subset of Wine's Unicode combo.c and listbox.c.
  * The list retains a separate item-data word even for string items.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
 struct combo_entry {
@@ -7,7 +7,8 @@ struct combo_entry {
 };
 
 struct combo_state {
-    HWND hwnd,owner,list;
+    HWND hwnd,owner,list,edit;
+    UINT updating;
     UINT id,style,refs,serial;
     HFONT font;
     int count,capacity,current,top,hover,original;
@@ -36,6 +37,16 @@ static void combo_dispose(struct combo_state *c, int index, struct combo_entry e
         SendMessageW(c->owner,WM_DELETEITEM,c->id,(LPARAM)&dis);
     }
     if (entry.text) HeapFree(GetProcessHeap(),0,entry.text);
+}
+
+static void combo_edit_text(struct combo_state *c,LPCWSTR text)
+{
+    if (!c->edit || c->dead) return;
+    ++c->updating;
+    SendMessageW(c->edit,WM_SETTEXT,0,(LPARAM)text);
+    --c->updating;
+    if (!c->dead && c->edit && GetFocus()==c->edit)
+        SendMessageW(c->edit,EM_SETSEL,0,-1);
 }
 
 static void combo_reset(struct combo_state *c)
@@ -136,13 +147,15 @@ static int combo_remove(struct combo_state *c,int index)
     struct combo_entry entry=c->entries[index];
     c->count--;
     for (int i=index;i<c->count;i++) c->entries[i]=c->entries[i+1];
-    if (c->current==index) c->current=-1;
+    BOOL clear=c->current==index;
+    if (clear) c->current=-1;
     else if (c->current>index) c->current--;
     if (c->original==index) c->original=-1;
     else if (c->original>index) c->original--;
     c->hover=c->current;
     c->top=min(c->top,max(0,c->count-1));
     c->serial++;
+    if (clear) combo_edit_text(c,L"");
     combo_dispose(c,index,entry);
     combo_redraw(c);
     return c->count;
@@ -163,6 +176,8 @@ static int combo_select(struct combo_state *c,int index,BOOL notify)
     if (index < -1 || index>=c->count) return CB_ERR;
     BOOL changed=c->current!=index;
     c->current=c->hover=index;
+    if (c->strings) combo_edit_text(c,index<0 ? L"" : c->entries[index].text);
+    if (c->dead) return CB_ERR;
     if (c->dropped) combo_ensure_visible(c,index);
     combo_redraw(c);
     if (changed && notify) {
@@ -269,7 +284,7 @@ static void combo_paint(struct combo_state *c,HWND hwnd,HDC dc)
         }
         rect.right=arrow.left;
         InflateRect(&rect,-2,-2);
-        combo_paint_item(c,dc,rect,c->current,TRUE);
+        if (!c->edit) combo_paint_item(c,dc,rect,c->current,TRUE);
     } else {
         for (int i=c->top;i<c->count && rect.top<rect.bottom;i++) {
             RECT row=rect;
@@ -326,6 +341,86 @@ static ATOM combo_list_class(void)
     return result;
 }
 
+static BOOL combo_ensure_list(struct combo_state *c)
+{
+    if (c->list && IsWindow(c->list)) return TRUE;
+    ATOM atom=combo_list_class();
+    if (!atom) return FALSE;
+    c->list=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,MAKEINTRESOURCEW(atom),L"",WS_POPUP,
+        0,0,1,1,GetAncestor(c->hwnd,GA_ROOT),NULL,GetModuleHandleW(L"user32.dll"),c->hwnd);
+    return c->list && !c->dead;
+}
+
+static BOOL combo_rects(HWND hwnd,RECT *field,RECT *button)
+{
+    RECT client;
+    if (!GetClientRect(hwnd,&client)) return FALSE;
+    InflateRect(&client,-1,-1);
+    *button=client;
+    button->left=max(client.left,client.right-GetSystemMetrics(SM_CXVSCROLL));
+    client.right=button->left;
+    InflateRect(&client,-2,-2);
+    *field=client;
+    return TRUE;
+}
+
+BOOL WINAPI GetComboBoxInfo(HWND hwnd,COMBOBOXINFO *info)
+{
+    struct combo_state *c=GetPropW(hwnd,combo_property);
+    if (!c || !info || info->cbSize<sizeof(*info)) return FALSE;
+    c->refs++;
+    BOOL ok=combo_ensure_list(c) && combo_rects(hwnd,&info->rcItem,&info->rcButton);
+    if (ok) {
+        info->stateButton=c->dropped ? STATE_SYSTEM_PRESSED : 0;
+        if (info->rcButton.right<=info->rcButton.left) info->stateButton|=STATE_SYSTEM_INVISIBLE;
+        info->hwndCombo=hwnd;
+        info->hwndItem=c->edit;
+        info->hwndList=c->list;
+    }
+    combo_release(c);
+    return ok;
+}
+
+static void combo_edit_layout(struct combo_state *c)
+{
+    RECT field,button;
+    if (c->edit && combo_rects(c->hwnd,&field,&button))
+        SetWindowPos(c->edit,NULL,field.left,field.top,max(1,field.right-field.left),
+            max(1,field.bottom-field.top),SWP_NOZORDER|SWP_NOACTIVATE);
+}
+
+static LRESULT CALLBACK combo_edit_proc(HWND edit,UINT msg,WPARAM wp,LPARAM lp)
+{
+    HWND parent=GetParent(edit);
+    struct combo_state *c=GetPropW(parent,combo_property);
+    if (c && c->edit==edit) {
+        if ((msg==WM_SYSKEYDOWN && (wp==VK_UP || wp==VK_DOWN)) ||
+            (msg==WM_KEYDOWN && (wp==VK_UP || wp==VK_DOWN || wp==VK_F4 || wp==VK_NEXT ||
+              wp==VK_PRIOR || (c->dropped && (wp==VK_RETURN || wp==VK_ESCAPE)))))
+            return SendMessageW(parent,msg,wp,lp);
+        if (msg==WM_GETDLGCODE && c->dropped && (wp==VK_ESCAPE || wp==VK_RETURN))
+            return DLGC_WANTMESSAGE;
+        if (msg==WM_NCDESTROY) c->edit=NULL;
+    }
+    return production_edit_proc(edit,msg,wp,lp);
+}
+
+static BOOL combo_create_edit(struct combo_state *c)
+{
+    DWORD style=WS_VISIBLE|WS_CHILD|WS_CLIPSIBLINGS;
+    if (c->style&CBS_AUTOHSCROLL) style|=ES_AUTOHSCROLL;
+    if (c->style&CBS_LOWERCASE) style|=ES_LOWERCASE;
+    if (c->style&CBS_UPPERCASE) style|=ES_UPPERCASE;
+    if (c->style&WS_DISABLED) style|=WS_DISABLED;
+    HWND edit=CreateWindowExW(WS_EX_NOPARENTNOTIFY,L"Edit",L"",style,0,0,1,1,c->hwnd,(HMENU)1001,
+                              GetModuleHandleW(L"user32.dll"),NULL);
+    if (!edit || c->dead) return FALSE;
+    c->edit=edit;
+    if (!SetWindowLongPtrW(edit,GWLP_WNDPROC,(LONG_PTR)combo_edit_proc)) return FALSE;
+    combo_edit_layout(c);
+    return !c->dead;
+}
+
 static void combo_open(struct combo_state *c)
 {
     if (c->dropped || c->closing || c->dead || !IsWindowEnabled(c->hwnd)) return;
@@ -342,13 +437,7 @@ static void combo_open(struct combo_state *c)
     int y=rect.bottom;
     if (y+height>GetSystemMetrics(SM_CYSCREEN) && rect.top>=height) y=rect.top-height;
     combo_ensure_visible(c,c->current);
-    if (!c->list || !IsWindow(c->list)) {
-        ATOM atom=combo_list_class();
-        if (!atom) goto fail;
-        c->list=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,MAKEINTRESOURCEW(atom),L"",WS_POPUP,
-            rect.left,y,width,height,GetAncestor(c->hwnd,GA_ROOT),NULL,GetModuleHandleW(L"user32.dll"),c->hwnd);
-        if (!c->list) goto fail;
-    }
+    if (!combo_ensure_list(c)) goto fail;
     if (!SetWindowPos(c->list,NULL,rect.left,y,width,height,SWP_NOACTIVATE|SWP_NOZORDER)) goto fail;
     ShowWindow(c->list,SW_SHOWNOACTIVATE);
     SetCapture(c->hwnd);
@@ -363,7 +452,9 @@ static void combo_close(struct combo_state *c,BOOL commit)
 {
     if (!c->dropped || c->closing || c->dead) return;
     c->closing=TRUE;
-    if (!commit) combo_select(c,c->original,FALSE);
+    if (!commit) {
+        if (c->current!=c->original) combo_select(c,c->original,FALSE);
+    }
     else if (c->hover>=0) combo_select(c,c->hover,TRUE);
     combo_notify(c,commit ? CBN_SELENDOK : CBN_SELENDCANCEL);
     c->dropped=FALSE;
@@ -391,6 +482,7 @@ static LRESULT combo_dispatch(struct combo_state *c,UINT msg,WPARAM wp,LPARAM lp
     switch (msg) {
     case WM_CREATE:
         combo_measure(c);
+        if (!c->dead && (c->style&3)==CBS_DROPDOWN && !combo_create_edit(c)) return -1;
         return c->dead ? -1 : 0;
     case WM_NCDESTROY:
         RemovePropW(hwnd,combo_property);
@@ -402,13 +494,30 @@ static LRESULT combo_dispatch(struct combo_state *c,UINT msg,WPARAM wp,LPARAM lp
     case WM_GETDLGCODE:
         return DLGC_WANTARROWS|DLGC_WANTCHARS|
             (c->dropped && (wp==VK_ESCAPE || wp==VK_RETURN) ? DLGC_WANTMESSAGE : 0);
+    case WM_SIZE: combo_edit_layout(c); break;
+    case WM_COMMAND:
+        if (c->edit && (HWND)lp==c->edit && !c->updating) {
+            switch (HIWORD(wp)) {
+            case EN_UPDATE: combo_notify(c,CBN_EDITUPDATE); break;
+            case EN_CHANGE:
+                c->current=c->hover=-1;
+                combo_notify(c,CBN_EDITCHANGE);
+                break;
+            case EN_SETFOCUS: combo_notify(c,CBN_SETFOCUS); break;
+            case EN_KILLFOCUS: combo_close(c,FALSE); combo_notify(c,CBN_KILLFOCUS); break;
+            case EN_ERRSPACE: combo_notify(c,CBN_ERRSPACE); break;
+            }
+        }
+        return 0;
     case WM_GETFONT: return (LRESULT)c->font;
     case WM_SETFONT:
         c->font=(HFONT)wp;
+        if (c->edit) SendMessageW(c->edit,msg,wp,lp);
         if (!c->owner_draw) combo_measure(c);
         if (LOWORD(lp)) combo_redraw(c);
         return 0;
     case WM_GETTEXT: case WM_GETTEXTLENGTH: {
+        if (c->edit) return SendMessageW(c->edit,msg,wp,lp);
         LPCWSTR text=c->current>=0 && c->strings ? c->entries[c->current].text : L"";
         int length=lstrlenW(text);
         if (msg==WM_GETTEXTLENGTH) return length;
@@ -418,7 +527,20 @@ static LRESULT combo_dispatch(struct combo_state *c,UINT msg,WPARAM wp,LPARAM lp
         ((WCHAR *)lp)[length]=0;
         return length;
     }
-    case WM_SETTEXT: return CB_ERR;
+    case WM_SETTEXT:
+        if (!c->edit) return CB_ERR;
+        ++c->updating;
+        LRESULT written=SendMessageW(c->edit,msg,wp,lp);
+        --c->updating;
+        return written;
+    case CB_GETCOMBOBOXINFO: return GetComboBoxInfo(hwnd,(COMBOBOXINFO *)lp);
+    case CB_GETEDITSEL: return c->edit ? SendMessageW(c->edit,EM_GETSEL,wp,lp) : CB_ERR;
+    case CB_SETEDITSEL:
+        return c->edit ? SendMessageW(c->edit,EM_SETSEL,(int)(short)LOWORD(lp),(int)(short)HIWORD(lp)) : CB_ERR;
+    case CB_LIMITTEXT: return c->edit ? SendMessageW(c->edit,EM_LIMITTEXT,wp,lp) : TRUE;
+    case WM_CUT: case WM_COPY: case WM_PASTE: case WM_CLEAR: case WM_UNDO:
+        if (c->edit) return SendMessageW(c->edit,msg,wp,lp);
+        break;
     case WM_WINDOWPOSCHANGING: {
         WINDOWPOS *pos=(void *)lp;
         if (pos && !(pos->flags&SWP_NOSIZE) && pos->cy!=c->height+6) {
@@ -435,6 +557,7 @@ static LRESULT combo_dispatch(struct combo_state *c,UINT msg,WPARAM wp,LPARAM lp
     case CB_DELETESTRING: return combo_remove(c,index);
     case CB_RESETCONTENT:
         combo_reset(c);
+        combo_edit_text(c,L"");
         combo_redraw(c);
         return 0;
     case CB_GETCOUNT: return c->count;
@@ -500,10 +623,16 @@ static LRESULT combo_dispatch(struct combo_state *c,UINT msg,WPARAM wp,LPARAM lp
         return TRUE;
     }
     case WM_SETFOCUS:
+        if (c->edit) {
+            SetFocus(c->edit);
+            if (!c->dead && c->edit) SendMessageW(c->edit,EM_SETSEL,0,-1);
+            return 0;
+        }
         combo_redraw(c);
         combo_notify(c,CBN_SETFOCUS);
         return 0;
     case WM_KILLFOCUS:
+        if (c->edit && (HWND)wp==c->edit) return 0;
         combo_close(c,FALSE);
         combo_redraw(c);
         combo_notify(c,CBN_KILLFOCUS);
@@ -512,6 +641,7 @@ static LRESULT combo_dispatch(struct combo_state *c,UINT msg,WPARAM wp,LPARAM lp
         if (c->dropped && (HWND)lp!=hwnd && (lp || !c->selecting)) combo_close(c,FALSE);
         return 0;
     case WM_ENABLE:
+        if (c->edit) EnableWindow(c->edit,wp);
         if (!wp) combo_close(c,FALSE);
         combo_redraw(c);
         return 0;
@@ -557,6 +687,7 @@ static LRESULT combo_dispatch(struct combo_state *c,UINT msg,WPARAM wp,LPARAM lp
         return 0;
     }
     case WM_CHAR:
+        if (c->edit) return SendMessageW(c->edit,msg,wp,lp);
         if (c->strings && wp>=32 && wp<0x10000) {
             WCHAR prefix[2]={(WCHAR)wp,0};
             int i=combo_find(c,c->current,(LPARAM)prefix,FALSE);
@@ -581,7 +712,7 @@ static LRESULT CALLBACK combo_control_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM l
 {
     if (msg==WM_NCCREATE) {
         CREATESTRUCTW *cs=(void *)lp;
-        if ((cs->style&CBS_DROPDOWNLIST)!=CBS_DROPDOWNLIST || (cs->style&CBS_OWNERDRAWVARIABLE)) {
+        if ((cs->style&3)<CBS_DROPDOWN || (cs->style&CBS_OWNERDRAWVARIABLE)) {
             SetLastError(ERROR_NOT_SUPPORTED);
             return FALSE;
         }

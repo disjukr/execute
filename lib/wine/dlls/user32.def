@@ -477,3 +477,4 @@ CheckMenuRadioItem @438
 DrawMenuBar @439
 IsMenu @440
 GetMenuState @441
+GetComboBoxInfo @442

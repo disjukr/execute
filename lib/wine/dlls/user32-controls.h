@@ -112,6 +112,23 @@ static void static_paint(HWND hwnd, HDC dc, DWORD style)
         else if (style&SS_CENTERIMAGE) flags|=DT_VCENTER|DT_SINGLELINE;
         else if (type!=SS_LEFTNOWORDWRAP) flags|=DT_WORDBREAK;
         control_draw_caption(hwnd,dc,rect,flags);
+    } else if (type>=SS_ETCHEDHORZ && type<=SS_ETCHEDFRAME) {
+        /* Wine uses EDGE_ETCHED with BF_TOP, BF_LEFT or BF_RECT. */
+        RECT edge=rect;
+        HBRUSH shadow=GetSysColorBrush(COLOR_3DSHADOW);
+        HBRUSH light=GetSysColorBrush(COLOR_3DHIGHLIGHT);
+        if (type==SS_ETCHEDFRAME) {
+            FrameRect(dc,&edge,shadow);
+            InflateRect(&edge,-1,-1);
+            if (edge.right>edge.left && edge.bottom>edge.top) FrameRect(dc,&edge,light);
+        } else {
+            BOOL horizontal=type==SS_ETCHEDHORZ;
+            if (horizontal) edge.bottom=edge.top+1;
+            else edge.right=edge.left+1;
+            FillRect(dc,&edge,shadow);
+            OffsetRect(&edge,!horizontal,horizontal);
+            FillRect(dc,&edge,light);
+        }
     } else if (type==SS_OWNERDRAW) {
         DRAWITEMSTRUCT draw={.CtlType=ODT_STATIC,.CtlID=GetDlgCtrlID(hwnd),.itemAction=ODA_DRAWENTIRE,
             .itemState=(style&WS_DISABLED) ? ODS_DISABLED : 0,.hwndItem=hwnd,.hDC=dc,.rcItem=rect};
@@ -133,7 +150,8 @@ static LRESULT CALLBACK static_control_proc(HWND hwnd, UINT msg, WPARAM wp, LPAR
     UINT type=style&SS_TYPEMASK;
     switch (msg) {
     case WM_NCCREATE:
-        if (!static_text_style(type) && type!=SS_OWNERDRAW && !(type>=SS_BLACKRECT && type<=SS_WHITEFRAME)) {
+        if (!static_text_style(type) && type!=SS_OWNERDRAW && !(type>=SS_BLACKRECT && type<=SS_WHITEFRAME) &&
+            !(type>=SS_ETCHEDHORZ && type<=SS_ETCHEDFRAME)) {
             SetLastError(ERROR_NOT_SUPPORTED);
             return FALSE;
         }

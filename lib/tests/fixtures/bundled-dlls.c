@@ -433,6 +433,52 @@ static void check_crt_locales(void)
     release(NULL);
 }
 
+static void check_dialog_controls(void)
+{
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    BOOL (WINAPI *info)(HWND,PCOMBOBOXINFO)=(void *)required(user,"GetComboBoxInfo");
+    WNDCLASSW wc={.lpszClassName=L"DialogControls",.lpfnWndProc=DefWindowProcW};
+    if (!RegisterClassW(&wc)) ExitProcess(1752);
+    HWND root=CreateWindowExW(0,wc.lpszClassName,L"Controls",WS_POPUP|WS_VISIBLE,0,0,340,160,NULL,NULL,NULL,NULL);
+    if (!root) ExitProcess(1744);
+    DWORD child=WS_CHILD|WS_VISIBLE;
+    HWND combo=CreateWindowExW(0,L"ComboBox",NULL,child|CBS_DROPDOWN|CBS_AUTOHSCROLL,
+                               0,0,310,160,root,(HMENU)170,NULL,NULL);
+    COMBOBOXINFO parts={.cbSize=sizeof(parts)};
+    if (!combo || !info(combo,&parts) || parts.hwndCombo!=combo || !parts.hwndItem ||
+        !parts.hwndList || GetParent(parts.hwndItem)!=combo ||
+        parts.rcItem.right>parts.rcButton.left) ExitProcess(1745);
+    WCHAR text[32];
+    if (SendMessageW(combo,CB_ADDSTRING,0,(LPARAM)L"Path") ||
+        SendMessageW(combo,CB_SETCURSEL,0,0) || GetWindowTextW(parts.hwndItem,text,32)!=4 ||
+        lstrcmpW(text,L"Path") || !SetWindowTextW(combo,L"Text") ||
+        GetWindowTextW(combo,text,32)!=4 || lstrcmpW(text,L"Text")) ExitProcess(1746);
+    SendMessageW(combo,CB_SETEDITSEL,0,MAKELPARAM(1,3));
+    if (SendMessageW(combo,CB_GETEDITSEL,0,0)!=MAKELONG(1,3)) ExitProcess(1747);
+    SendMessageW(parts.hwndItem,WM_CHAR,'a',0);
+    if (GetWindowTextW(combo,text,32)!=3 || lstrcmpW(text,L"Tat") ||
+        SendMessageW(combo,CB_GETCURSEL,0,0)!=CB_ERR) ExitProcess(1748);
+    HWND buttons[3];
+    for (int i=0;i<3;++i) {
+        buttons[i]=CreateWindowExW(0,L"Button",L"Radio",child|BS_AUTORADIOBUTTON|(i!=1 ? WS_GROUP : 0),
+                                   i*90,40,86,22,root,(HMENU)(UINT_PTR)(171+i),NULL,NULL);
+        if (!buttons[i] || SendMessageW(buttons[i],WM_GETDLGCODE,0,0)!=(DLGC_BUTTON|DLGC_RADIOBUTTON))
+            ExitProcess(1749);
+    }
+    SendMessageW(buttons[0],BM_SETCHECK,BST_CHECKED,0);
+    SendMessageW(buttons[2],BM_SETCHECK,BST_CHECKED,0);
+    SendMessageW(buttons[1],BM_CLICK,0,0);
+    if (!SendMessageW(buttons[1],BM_GETCHECK,0,0)) ExitProcess(1753);
+    if (GetWindow(buttons[0],GW_HWNDNEXT)!=buttons[1]) ExitProcess(1757);
+    if (GetWindow(buttons[1],GW_HWNDPREV)!=buttons[0]) ExitProcess(1758);
+    if (SendMessageW(buttons[0],BM_GETCHECK,0,0)) ExitProcess(1750);
+    if (!SendMessageW(buttons[2],BM_GETCHECK,0,0)) ExitProcess(1754);
+    if (!(GetWindowLongW(buttons[1],GWL_STYLE)&WS_TABSTOP)) ExitProcess(1755);
+    if (!CreateWindowExW(0,L"Static",L"",child|SS_ETCHEDHORZ,0,70,300,2,root,NULL,NULL,NULL))
+        ExitProcess(1756);
+    if (!DestroyWindow(root)) ExitProcess(1751);
+}
+
 static void check_shell_ansi_paths(void)
 {
     HMODULE sh=LoadLibraryW(L"shlwapi.dll");
@@ -2703,6 +2749,7 @@ void start(void)
     check_crt_calendar();
     check_crt_stream_table();
     check_shell_ansi_paths();
+    check_dialog_controls();
     check_association();
     check_legacy_runtime();
     check_language_detection();

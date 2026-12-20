@@ -322,21 +322,29 @@ static void edit_paste(EDITSTATE *es)
     }
 }
 
+/* A borderless, single-line edit (including the child of a combo)
+ * already receives its text rectangle. Use the same origin for input. */
+static BOOL edit_inset(const EDITSTATE *es)
+{
+    return (es->style&(WS_BORDER|ES_MULTILINE)) || (es->ex_style&WS_EX_CLIENTEDGE);
+}
+
 static UINT edit_hit(const EDITSTATE *es, INT x, INT y)
 {
     const HDC dc=DisplayWindowDC(es->hwnd);
     INT height=0;
     const HGDIOBJ saved=dc ? edit_select_font(dc,es,&height) : NULL;
     if (!saved) return es->selection_end;
-    UINT line=es->first_line+(y>2 ? (y-2)/height : 0);
+    if (edit_inset(es)) { x-=3; y-=2; }
+    UINT line=es->first_line+(y>0 ? y/height : 0);
     UINT left=edit_line_index(es,line);
     if (left==UINT_MAX) left=es->length;
     UINT index=left,end=edit_line_end(es,left);
     INT previous=0;
-    while (index<end && x>3) {
+    while (index<end && x>0) {
         UINT right=edit_right(es,index);
         INT next=edit_extent(dc,es,left,right);
-        if (x-3<previous+(next-previous)/2) break;
+        if (x<previous+(next-previous)/2) break;
         previous=next;
         index=right;
     }
@@ -349,14 +357,12 @@ static LRESULT edit_paint(HWND hwnd, const EDITSTATE *es)
     PAINTSTRUCT paint;
     HDC dc=BeginPaint(hwnd,&paint);
     if (!dc) return 0;
-    RECT rect=paint.rcPaint;
+    RECT rect;
+    if (!GetClientRect(hwnd,&rect)) rect=paint.rcPaint;
     FillRect(dc,&rect,GetSysColorBrush(COLOR_WINDOW));
     if ((es->style&WS_BORDER) || (es->ex_style&WS_EX_CLIENTEDGE))
         FrameRect(dc,&rect,GetSysColorBrush(COLOR_WINDOWFRAME));
-    rect.left+=3;
-    rect.top+=2;
-    rect.right-=3;
-    rect.bottom-=2;
+    if (edit_inset(es)) InflateRect(&rect,-3,-2);
     INT height=0;
     HGDIOBJ old=edit_select_font(dc,es,&height);
     if (old && rect.left<rect.right && rect.top<rect.bottom) {

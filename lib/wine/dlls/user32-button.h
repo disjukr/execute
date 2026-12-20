@@ -1,10 +1,50 @@
-/* Unicode push buttons, check boxes and owner-drawn buttons. Messages follow
+/* Unicode push buttons, radio buttons, check boxes and owner-drawn buttons. Messages follow
  * Wine dlls/user32/button.c. SPDX-License-Identifier: LGPL-2.1-or-later */
 enum { BUTTON_FONT=0, BUTTON_STATE=sizeof(LONG_PTR), BUTTON_PRESSED=0x40 };
 
+static BOOL button_radio_type(UINT type)
+{
+    return type==BS_RADIOBUTTON || type==BS_AUTORADIOBUTTON;
+}
+
+static HWND dialog_next_group(HWND,HWND,BOOL);
+
+/* Wine's BUTTON_CheckAutoRadioButton limits automatic changes to this
+ * dialog group. Manual BM_SETCHECK still affects only its own control. */
+static void button_select_radio(HWND hwnd)
+{
+    HWND parent=GetParent(hwnd),sibling=hwnd,first=NULL;
+    do {
+        if (SendMessageW(sibling,WM_GETDLGCODE,0,0)==(DLGC_BUTTON|DLGC_RADIOBUTTON))
+            SendMessageW(sibling,BM_SETCHECK,sibling==hwnd,0);
+        if (!IsWindow(hwnd) || !IsWindow(sibling)) break;
+        sibling=dialog_next_group(parent,sibling,FALSE);
+        /* BM_CLICK may also be sent to a hidden control, which the
+         * dialog iterator will skip when wrapping around the group. */
+        if (sibling==first) break;
+        if (!first) first=sibling;
+    } while (sibling && sibling!=hwnd);
+}
+
+static void button_radio_disc(HDC dc,RECT box,int color)
+{
+    int diameter=box.right-box.left;
+    for (int y=0;y<diameter;y++) {
+        int dy=diameter-1-2*y,offset=0;
+        while (offset<diameter/2) {
+            int dx=diameter-1-2*offset;
+            if (dx*dx+dy*dy<=diameter*diameter) break;
+            ++offset;
+        }
+        RECT line={box.left+offset,box.top+y,box.right-offset,box.top+y+1};
+        FillRect(dc,&line,GetSysColorBrush(color));
+    }
+}
+
 static BOOL button_check_type(UINT type)
 {
-    return type==BS_CHECKBOX || type==BS_AUTOCHECKBOX || type==BS_3STATE || type==BS_AUTO3STATE;
+    return button_radio_type(type) || type==BS_CHECKBOX || type==BS_AUTOCHECKBOX ||
+           type==BS_3STATE || type==BS_AUTO3STATE;
 }
 
 static BOOL button_supports_type(UINT type)
@@ -68,9 +108,20 @@ static void button_paint(HWND hwnd, HDC dc, DWORD style)
         int x=style&BS_LEFTTEXT ? rect.right-size : 0;
         int y=(rect.bottom-size)/2;
         RECT box={x,y,x+size,y+size};
-        FillRect(dc,&box,GetSysColorBrush(pressed || (style&WS_DISABLED) ? COLOR_BTNFACE : COLOR_WINDOW));
-        control_bevel(dc,box,TRUE);
-        if (size>=8 && (state&3)) {
+        int background=pressed || (style&WS_DISABLED) ? COLOR_BTNFACE : COLOR_WINDOW;
+        if (button_radio_type(type)) {
+            button_radio_disc(dc,box,COLOR_3DDKSHADOW);
+            InflateRect(&box,-1,-1);
+            button_radio_disc(dc,box,background);
+            if (size>=8 && (state&BST_CHECKED)) {
+                InflateRect(&box,-size/4,-size/4);
+                button_radio_disc(dc,box,style&WS_DISABLED ? COLOR_GRAYTEXT : COLOR_BTNTEXT);
+            }
+        } else {
+            FillRect(dc,&box,GetSysColorBrush(background));
+            control_bevel(dc,box,TRUE);
+        }
+        if (!button_radio_type(type) && size>=8 && (state&3)) {
             HBRUSH mark=GetSysColorBrush(style&WS_DISABLED ? COLOR_GRAYTEXT : COLOR_BTNTEXT);
             if ((state&3)==BST_INDETERMINATE) {
                 RECT dash={x+2,y+size/2-1,x+size-2,y+size/2+2};
@@ -117,6 +168,7 @@ static LRESULT CALLBACK button_control_proc(HWND hwnd, UINT msg, WPARAM wp, LPAR
         }
         break;
     case WM_GETDLGCODE:
+        if (button_radio_type(type)) return DLGC_BUTTON|DLGC_RADIOBUTTON;
         if (type==BS_PUSHBUTTON) return DLGC_BUTTON|DLGC_UNDEFPUSHBUTTON;
         if (type==BS_DEFPUSHBUTTON) return DLGC_BUTTON|DLGC_DEFPUSHBUTTON;
         return DLGC_BUTTON;
@@ -134,7 +186,8 @@ static LRESULT CALLBACK button_control_proc(HWND hwnd, UINT msg, WPARAM wp, LPAR
     case BM_GETSTATE: return GetWindowLongW(hwnd,BUTTON_STATE);
     case BM_SETCHECK: {
         UINT limit=(type==BS_AUTO3STATE || type==BS_3STATE) ? 2 : button_check_type(type);
-        button_change_state(hwnd,3,(UINT)min(wp,limit));
+        if (button_radio_type(type)) SetWindowLongW(hwnd,GWL_STYLE,wp ? style|WS_TABSTOP : style&~WS_TABSTOP);
+        if (IsWindow(hwnd)) button_change_state(hwnd,3,(UINT)min(wp,limit));
         return 0;
     }
     case BM_SETSTATE:
@@ -180,6 +233,7 @@ static LRESULT CALLBACK button_control_proc(HWND hwnd, UINT msg, WPARAM wp, LPAR
         POINT pt={(short)LOWORD(lp),(short)HIWORD(lp)};
         BOOL click=(state&BST_PUSHED) && (msg==WM_KEYUP || (GetClientRect(hwnd,&rect) && PtInRect(&rect,pt)));
         if (click) {
+            if (type==BS_AUTORADIOBUTTON) button_select_radio(hwnd);
             if (type==BS_AUTOCHECKBOX) SendMessageW(hwnd,BM_SETCHECK,!(state&BST_CHECKED),0);
             if (type==BS_AUTO3STATE) SendMessageW(hwnd,BM_SETCHECK,((state&3)+1)%3,0);
         }
