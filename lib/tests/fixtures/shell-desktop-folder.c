@@ -53,6 +53,37 @@ static PIDLIST_RELATIVE parse(IShellFolder *folder,LPWSTR name,ULONG want,ULONG 
     return pidl;
 }
 
+static void create_folders(void)
+{
+    HMODULE shell=GetModuleHandleW(L"shell32.dll");
+    PIDLIST_ABSOLUTE (WINAPI *parse_wide)(LPCWSTR)=(void *)GetProcAddress(shell,(LPCSTR)190);
+    PIDLIST_ABSOLUTE (WINAPI *parse_nt)(LPCWSTR)=(void *)GetProcAddress(shell,(LPCSTR)157);
+    if (!shell || !parse_wide || !parse_nt ||
+        (FARPROC)parse_wide!=GetProcAddress(shell,"ILCreateFromPathW") ||
+        (FARPROC)parse_nt!=GetProcAddress(shell,"ILCreateFromPath") ||
+        GetProcAddress(shell,(LPCSTR)165)!=GetProcAddress(shell,"SHCreateDirectory") ||
+        GetProcAddress(shell,(LPCSTR)340)!=GetProcAddress(shell,"SHCreateDirectoryExW")) ExitProcess(41);
+    static const WCHAR nested[]=L"D:\\資料\\저장\\하위";
+    static const WCHAR file[]=L"D:\\資料\\메모.txt";
+    if (SHCreateDirectoryExW(NULL,L"relative\\test",NULL)!=ERROR_BAD_PATHNAME ||
+        GetLastError()!=ERROR_BAD_PATHNAME || parse_wide(nested)) ExitProcess(43);
+    if (SHCreateDirectoryExW(NULL,nested,NULL)!=ERROR_SUCCESS || GetLastError() ||
+        SHCreateDirectory(NULL,nested)!=ERROR_ALREADY_EXISTS ||
+        GetLastError()!=ERROR_ALREADY_EXISTS) ExitProcess(44);
+    if (SHCreateDirectory(NULL,file)!=ERROR_ALREADY_EXISTS ||
+        SHCreateDirectory(NULL,L"D:\\資料\\메모.txt\\child")!=ERROR_PATH_NOT_FOUND) ExitProcess(45);
+    if (SHCreateDirectory(NULL,L"D:\\資料\\New\\Nested\\")!=ERROR_SUCCESS ||
+        SHCreateDirectory(NULL,L"D:\\資料\\New\\Nested")!=ERROR_ALREADY_EXISTS) ExitProcess(46);
+    PIDLIST_ABSOLUTE a=parse_wide(nested),b=parse_nt(file),desktop=parse_wide(L"");
+    WCHAR path[MAX_PATH];
+    if (!a || !b || !desktop || ILGetSize(desktop)!=sizeof(WORD) ||
+        !SHGetPathFromIDListW(a,path) || !same(path,nested) ||
+        !SHGetPathFromIDListW(b,path) || !same(path,file)) ExitProcess(47);
+    ILFree(a);
+    ILFree(b);
+    ILFree(desktop);
+}
+
 /* Traverse the same relative PIDLs used by a shell tree. The browser
  * fixture provides two RAM drives with a single child on D:. */
 static void browse_drives(IShellFolder *pc)
@@ -88,6 +119,7 @@ static void browse_drives(IShellFolder *pc)
     expect_name(folder,ids[0],SHGDN_FORPARSING,L"D:\\資料\\메모.txt",39);
     ILFree(ids[0]);
     if (IShellFolder_Release(folder)) ExitProcess(40);
+    create_folders();
 }
 
 void start(void)

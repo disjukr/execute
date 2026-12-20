@@ -9,9 +9,10 @@ const extensionSettings = mode === "extension-settings" || mode === "extension-s
 const folderItem = mode === "known-folder-item" || mode === "known-folder-item-unavailable";
 const folderPidl = mode === "known-folder-pidl" || mode === "known-folder-pidl-unavailable";
 const cloneSpecial = mode === "clone-special" || mode === "clone-special-unavailable";
-const browse = mode === "desktop-browse";
+const browse = mode === "desktop-browse" || mode === "desktop-browse32";
+const desktopProgram = mode === "desktop-browse32" ? "shell-desktop-folder32.exe" : "shell-desktop-folder.exe";
 const desktopFolder = browse || mode === "desktop-folder" || mode === "desktop-folder-unavailable";
-const filename = zones ? "urlmon-security.exe" : desktopFolder ? "shell-desktop-folder.exe" : cloneSpecial ? "shell-clone-special.exe" : drive ? "shell-drive-type.exe" : extensionSettings ? "shell-settings.exe" :
+const filename = zones ? "urlmon-security.exe" : desktopFolder ? desktopProgram : cloneSpecial ? "shell-clone-special.exe" : drive ? "shell-drive-type.exe" : extensionSettings ? "shell-settings.exe" :
   folderItem ? "shell-known-folder-item.exe" : folderPidl ? "shell-known-folder-pidl.exe" : "shell-known-folders.exe";
 const path = "C:\\" + filename;
 const result = document.querySelector<HTMLElement>("#result")!;

@@ -27,6 +27,8 @@ SHILCreateFromPath @28
 ILGetSize @152
 ILGetNext @153
 ILFree @155
+ILCreateFromPath @157
+ILCreateFromPathW @190
 SHFree @195
 SHAlloc @196
 DriveType @64
@@ -35,6 +37,8 @@ SHGetSetSettings @68
 SHCloneSpecialIDList @89
 SHRestricted @100
 SHSimpleIDListFromPath @162
+SHCreateDirectory @165
+SHCreateDirectoryExW @340
 ReadCabinetState @654
 SHChangeNotify @2077
 PathIsTemporaryW @714 NONAME
