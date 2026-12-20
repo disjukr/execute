@@ -17,34 +17,51 @@ typedef struct {
 #undef isspace
 #undef isxdigit
 #undef iswascii
-#undef iswcntrl
-#undef iswpunct
-#undef _iswcntrl_l
-#undef _iswpunct_l
-#define _iswcntrl_l crt_iswcntrl_l
-#define _iswpunct_l crt_iswpunct_l
 #undef iswctype
-#undef iswupper
-#undef iswdigit
-#undef iswalpha
-#undef iswspace
 #undef iswalnum
+#undef iswalpha
+#undef iswblank
+#undef iswcntrl
+#undef iswdigit
+#undef iswgraph
+#undef iswlower
+#undef iswprint
+#undef iswpunct
+#undef iswspace
+#undef iswupper
 #undef iswxdigit
 #undef tolower
 #undef toupper
 #undef __isascii
 #undef _isspace_l
-#undef _iswdigit_l
+#undef _iswctype_l
+#undef _iswalnum_l
 #undef _iswalpha_l
+#undef _iswblank_l
+#undef _iswcntrl_l
+#undef _iswdigit_l
+#undef _iswgraph_l
+#undef _iswlower_l
+#undef _iswprint_l
+#undef _iswpunct_l
 #undef _iswspace_l
 #undef _iswupper_l
+#undef _iswxdigit_l
 #define _isctype_l crt_isctype_l
 #define _isspace_l crt_isspace_l
 #define _iswctype_l crt_iswctype_l
+#define _iswalnum_l crt_iswalnum_l
 #define _iswalpha_l crt_iswalpha_l
+#define _iswblank_l crt_iswblank_l
+#define _iswcntrl_l crt_iswcntrl_l
 #define _iswdigit_l crt_iswdigit_l
+#define _iswgraph_l crt_iswgraph_l
+#define _iswlower_l crt_iswlower_l
+#define _iswprint_l crt_iswprint_l
+#define _iswpunct_l crt_iswpunct_l
 #define _iswspace_l crt_iswspace_l
 #define _iswupper_l crt_iswupper_l
+#define _iswxdigit_l crt_iswxdigit_l
 #define _tolower_l crt_tolower_l
 #define _memicmp_l crt_memicmp_l
 #define _mbscmp_l crt_mbscmp_l
@@ -95,6 +112,7 @@ typedef struct {
     unsigned int lc_collate_cp;
     unsigned int mb_cur_max;
     WCHAR *lc_name[LC_MAX+1];
+    LCID lc_handle[LC_MAX+1];
     __lc_time_data *lc_time_curr;
 } execute_crt_locinfo;
 typedef execute_crt_locinfo *execute_crt_locinfo_ptr;
@@ -123,6 +141,8 @@ static pthreadlocinfo crt_locale_table(BOOL utf8)
         .lc_collate_cp = CP_UTF8,
         .mb_cur_max = 4,
         .lc_name = {NULL,english,english,english,english,english},
+        /* Wine's wide case conversions select LCMapStringW by LC_CTYPE. */
+        .lc_handle = {[LC_CTYPE]=MAKELCID(MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US),SORT_DEFAULT)},
         .lc_time_curr = &cloc_time_data,
     };
     return utf8 ? &utf8_locale : &c_locale;
@@ -150,6 +170,7 @@ static execute_crt_locale make_locale(int category,BOOL utf8)
     obj->info=*crt_locale_table(category==LC_ALL && utf8);
     if (category!=LC_ALL) {
         obj->info.lc_name[category]=table->lc_name[category];
+        obj->info.lc_handle[category]=table->lc_handle[category];
         if (category==LC_CTYPE) {
             obj->info.lc_codepage=table->lc_codepage;
             obj->info.mb_cur_max=table->mb_cur_max;
@@ -200,9 +221,16 @@ int CDECL _ismbblead(unsigned c)
     return !using_utf8_locale() && IsDBCSLeadByte((BYTE)c);
 }
 
-static int _tolower_l(int c, execute_crt_locale locale)
+/* The supported C and en-US.UTF8 locales share their single-byte case
+ * mappings. High UTF-8 bytes do not denote individual characters. */
+int CDECL crt_tolower_l(int c, execute_crt_locale locale)
 {
     return tolower(c);
+}
+
+int CDECL crt_toupper_l(int c, execute_crt_locale locale)
+{
+    return toupper(c);
 }
 
 static WORD *const MSVCRT__pwctype = MSVCRT__wctype + 1;
