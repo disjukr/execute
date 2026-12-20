@@ -77,6 +77,38 @@ static INT CALLBACK count_ansi(const LOGFONTA *lf,const TEXTMETRICA *tm,DWORD ty
     return 9;
 }
 
+static void check_enumerated_font(const LOGFONTW *lf)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    if (!dc || lf->lfWidth!=14) ExitProcess(108);
+    /* Character Map turns the LOGFONT from the callback straight into an
+     * HFONT, then queries the selected face's Unicode mapping table. */
+    LOGFONTW request=*lf;
+    const LONG widths[]={lf->lfWidth,lf->lfWidth*2,-lf->lfWidth*2,INT_MIN};
+    for (UINT i=0;i<ARRAYSIZE(widths);i++) {
+        request.lfWidth=widths[i];
+        BOOL wide=i==1 || i==2;
+        HFONT font=CreateFontIndirectW(&request);
+        HFONT saved=SelectObject(dc,font);
+        TEXTMETRICW metric;
+        SIZE extent;
+        ABC abc;
+        INT advance;
+        BYTE header[4];
+        if (!font || !saved || GetFontData(dc,0x70616d63,0,NULL,0)!=210 ||
+            GetFontData(dc,0x70616d63,0,header,sizeof(header))!=sizeof(header) ||
+            header[0] || header[1] || header[2] || header[3]!=3) ExitProcess(109);
+        if (!GetTextMetricsW(dc,&metric) || metric.tmHeight!=37 ||
+            metric.tmAveCharWidth!=(wide ? 28 : 14) || metric.tmMaxCharWidth!=(wide ? 34 : 17) ||
+            !GetCharWidth32W(dc,'A','A',&advance) || advance!=(wide ? 35 : 17) ||
+            !GetCharABCWidthsW(dc,'A','A',&abc) || abc.abcA+(INT)abc.abcB+abc.abcC!=advance ||
+            !GetTextExtentPoint32W(dc,L"A한",2,&extent) || extent.cy!=37 ||
+            extent.cx!=(wide ? 73 : 36)) ExitProcess(110);
+        if (SelectObject(dc,saved)!=font || !DeleteObject(font)) ExitProcess(111);
+    }
+    if (!DeleteDC(dc)) ExitProcess(112);
+}
+
 static INT CALLBACK count_face(const LOGFONTW *lf,const TEXTMETRICW *tm,DWORD type,LPARAM arg)
 {
     struct enum_test *test=(struct enum_test *)arg;
@@ -94,6 +126,7 @@ static INT CALLBACK count_face(const LOGFONTW *lf,const TEXTMETRICW *tm,DWORD ty
         !(metric->ntmTm.ntmFlags&NTM_REGULAR) ||
         !(metric->ntmFontSig.fsCsb[0]&(1u<<19)) || !(metric->ntmFontSig.fsCsb[0]&1))
         ExitProcess(30);
+    if (!test->callbacks && !test->remove) check_enumerated_font(lf);
     test->charsets|=korean ? 2 : 1;
     if (!test->callbacks++ && test->remove) {
         struct enum_test nested={.result=7};

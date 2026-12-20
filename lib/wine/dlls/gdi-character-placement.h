@@ -27,7 +27,7 @@ static int *kern_string(HDC hdc,const WCHAR *text,int count,int *total)
                     if (key<current) high=mid;
                     else if (key>current) low=mid+1;
                     else {
-                        values[i-1]=scale_face_int(sfnt_i16(pair+4),device->selected_scale,65536);
+                        values[i-1]=scale_face_int(sfnt_i16(pair+4),device->selected_scale.x,65536);
                         *total=(int)((UINT)*total+values[i-1]);
                         break;
                     }

@@ -124,6 +124,8 @@ static void *gdi_memset(void *dst,int value,SIZE_T size)
     return dst;
 }
 struct registered_font_resource;
+/* Independent 16.16 pixel scales per design unit. */
+struct sfnt_scale { UINT x,y; };
 struct window_dc_backing {
     LONG refs;
     void *pixels;
@@ -137,7 +139,7 @@ typedef struct browser_device {
     BOOL display_metrics_only;
     TEXTMETRICW selected_metrics;
     struct registered_font_resource *selected_face;
-    UINT selected_scale;
+    struct sfnt_scale selected_scale;
     BYTE selected_quality;
     HWND hwnd;
     HMENU menu;
@@ -692,14 +694,35 @@ static struct registered_font_resource *ui_face(const LOGFONTW *request,UINT len
     return font;
 }
 
+static BOOL selected_font_metrics(const struct gdi_face_design *face,const LOGFONTW *request,
+                                  BYTE charset,TEXTMETRICW *tm,struct sfnt_scale *scale)
+{
+    if (!sfnt_text_metrics(face,request,charset,tm,&scale->y)) return FALSE;
+    scale->x=scale->y;
+    /* Wine win32u/font.c scales the natural average width of the strike.
+     * EnumFontFamiliesEx also supplies this field in each LOGFONT. */
+    UINT width=request->lfWidth<0 ? 0u-(UINT)request->lfWidth : (UINT)request->lfWidth;
+    if (request->lfHeight && width && width<=(UINT)tm->tmHeight*100) {
+        UINT average_width=tm->tmAveCharWidth;
+        ULONGLONG x=((ULONGLONG)scale->y*width+average_width/2)/average_width;
+        ULONGLONG maximum=((ULONGLONG)tm->tmMaxCharWidth*width+average_width/2)/average_width;
+        if (x && x<=INT_MAX && maximum<=INT_MAX) {
+            scale->x=(UINT)x;
+            tm->tmAveCharWidth=width;
+            tm->tmMaxCharWidth=(INT)maximum;
+        }
+    }
+    return TRUE;
+}
+
 /* Called while holding the GDI registry/selection lock. */
 static struct registered_font_resource *realize_gdi_face(const LOGFONTW *request,
-                                                     TEXTMETRICW *metrics,UINT *scale)
+                                                     TEXTMETRICW *metrics,struct sfnt_scale *scale)
 {
     /* Prefer exact registered faces over the built-in UI fallback. */
     UINT length=face_name_length(request->lfFaceName);
-    if (!length || length==LF_FACESIZE || request->lfEscapement || request->lfOrientation ||
-        request->lfWidth) return NULL;
+    if (!length || length==LF_FACESIZE || request->lfEscapement || request->lfOrientation)
+        return NULL;
     UINT weight=request->lfWeight ? request->lfWeight : FW_NORMAL;
     for (struct registered_font_resource *res=registered_fonts;res;res=res->next) {
         const struct gdi_face_design *face=&res->face;
@@ -710,7 +733,7 @@ static struct registered_font_resource *realize_gdi_face(const LOGFONTW *request
         if (charset==DEFAULT_CHARSET) charset=(face->charsets&1) ? ANSI_CHARSET : HANGEUL_CHARSET;
         if (((charset==ANSI_CHARSET && (face->charsets&1)) ||
              (charset==HANGEUL_CHARSET && (face->charsets&2))) &&
-            sfnt_text_metrics(face,request,charset,metrics,scale)) {
+            selected_font_metrics(face,request,charset,metrics,scale)) {
             res->references++;
             return res;
         }
@@ -721,13 +744,13 @@ static struct registered_font_resource *realize_gdi_face(const LOGFONTW *request
         if (charset==DEFAULT_CHARSET) charset=(installed->face.charsets&1) ? ANSI_CHARSET : HANGEUL_CHARSET;
         if (((charset==ANSI_CHARSET && (installed->face.charsets&1)) ||
              (charset==HANGEUL_CHARSET && (installed->face.charsets&2))) &&
-            sfnt_text_metrics(&installed->face,request,charset,metrics,scale)) {
+            selected_font_metrics(&installed->face,request,charset,metrics,scale)) {
             installed->references++;
             return installed;
         }
     }
     struct registered_font_resource *fallback=ui_face(request,length);
-    if (fallback && sfnt_text_metrics(&fallback->face,request,ANSI_CHARSET,metrics,scale)) {
+    if (fallback && selected_font_metrics(&fallback->face,request,ANSI_CHARSET,metrics,scale)) {
         fallback->references++;
         return fallback;
     }
@@ -822,7 +845,7 @@ LONG WINAPI GdiGetCharDimensions(HDC hdc,TEXTMETRICW *metrics,LONG *height)
         INT64 pixels=0;
         for (UINT i=0;i<ARRAYSIZE(alphabet)-1;i++) {
             UINT glyph=sfnt_glyph_index(face,alphabet[i]);
-            pixels+=sfnt_glyph_advance(face,device->selected_scale,glyph);
+            pixels+=sfnt_glyph_advance(face,device->selected_scale.x,glyph);
         }
         if (pixels>=0 && pixels<=INT_MAX) {
             width=(pixels/26+1)/2;
@@ -840,7 +863,7 @@ LONG WINAPI GdiGetCharDimensions(HDC hdc,TEXTMETRICW *metrics,LONG *height)
  * Raw glyph indices still address the selected face exclusively. */
 struct linked_text_face {
     struct registered_font_resource *resource;
-    UINT scale;
+    struct sfnt_scale scale;
 };
 
 static UINT text_glyph(const browser_device *device,struct linked_text_face *link,
@@ -853,6 +876,7 @@ static UINT text_glyph(const browser_device *device,struct linked_text_face *lin
     if (!link->resource) {
         const TEXTMETRICW *tm=&device->selected_metrics;
         LOGFONTW request={.lfHeight=tm->tmInternalLeading-tm->tmHeight,
+            .lfWidth=device->selected_scale.x!=device->selected_scale.y ? tm->tmAveCharWidth : 0,
             .lfWeight=tm->tmWeight>=FW_SEMIBOLD ? FW_BOLD : FW_NORMAL,
             .lfCharSet=HANGEUL_CHARSET,.lfFaceName=L"Malgun Gothic"};
         TEXTMETRICW ignored;
@@ -871,8 +895,8 @@ static UINT text_glyph(const browser_device *device,struct linked_text_face *lin
 
 static INT text_advance(const browser_device *device,const struct linked_text_face *link,BOOL linked,UINT glyph)
 {
-    if (linked) return sfnt_glyph_advance(&link->resource->face,link->scale,glyph);
-    return sfnt_glyph_advance(&device->selected_face->face,device->selected_scale,glyph);
+    if (linked) return sfnt_glyph_advance(&link->resource->face,link->scale.x,glyph);
+    return sfnt_glyph_advance(&device->selected_face->face,device->selected_scale.x,glyph);
 }
 
 

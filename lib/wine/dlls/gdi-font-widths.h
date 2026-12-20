@@ -9,7 +9,7 @@ static BOOL character_metrics(HDC hdc,UINT first,UINT last,INT *widths,ABC *abc,
     BOOL ok=dc->physDev!=&dc->nulldrv && device->selected_face && dc->attr->map_mode==MM_TEXT;
     if (ok) {
         const struct gdi_face_design *face=&device->selected_face->face;
-        UINT scale=device->selected_scale;
+        UINT scale=device->selected_scale.x;
         for (UINT c=first;c<=last;++c) {
             UINT glyph=indexed ? (indices ? indices[c-first] : c) : sfnt_glyph_index(face,c);
             if (glyph>=face->glyph_count) glyph=0;
@@ -201,7 +201,7 @@ UINT WINAPI GetOutlineTextMetricsW(HDC hdc,UINT capacity,OUTLINETEXTMETRICW *out
     const struct registered_font_resource *resource=device->selected_face;
     const struct gdi_face_design *face=&resource->face;
     struct sfnt_view file={resource->bytes,resource->byte_size};
-    UINT count=sfnt_u16(file.bytes+4),scale=device->selected_scale;
+    UINT count=sfnt_u16(file.bytes+4);
     const BYTE *head=sfnt_table(file,count,0x68656164).bytes;
     const BYTE *hhea=sfnt_table(file,count,0x68686561).bytes;
     const BYTE *post=sfnt_table(file,count,0x706f7374).bytes;
@@ -230,7 +230,8 @@ UINT WINAPI GetOutlineTextMetricsW(HDC hdc,UINT capacity,OUTLINETEXTMETRICW *out
     m->otmsCharSlopeRun=sfnt_i16(hhea+20);
     m->otmItalicAngle=(LONG)sfnt_u32(post+4)/65536*10;
     m->otmEMSquare=face->em;
-#define OTM_SCALE(p) scale_face_int(sfnt_i16(p),scale,65536)
+#define OTM_SCALE(p) scale_face_int(sfnt_i16(p),device->selected_scale.y,65536)
+#define OTM_SCALE_X(p) scale_face_int(sfnt_i16(p),device->selected_scale.x,65536)
     m->otmAscent=OTM_SCALE(os+68);
     m->otmDescent=OTM_SCALE(os+70);
     m->otmLineGap=OTM_SCALE(os+72);
@@ -238,19 +239,20 @@ UINT WINAPI GetOutlineTextMetricsW(HDC hdc,UINT capacity,OUTLINETEXTMETRICW *out
         m->otmsXHeight=OTM_SCALE(os+86);
         m->otmsCapEmHeight=OTM_SCALE(os+88);
     }
-    m->otmrcFontBox=(RECT){OTM_SCALE(head+36),OTM_SCALE(head+42),OTM_SCALE(head+40),OTM_SCALE(head+38)};
+    m->otmrcFontBox=(RECT){OTM_SCALE_X(head+36),OTM_SCALE(head+42),OTM_SCALE_X(head+40),OTM_SCALE(head+38)};
     m->otmMacAscent=OTM_SCALE(hhea+4);
     m->otmMacDescent=OTM_SCALE(hhea+6);
     m->otmMacLineGap=OTM_SCALE(hhea+8);
     m->otmusMinimumPPEM=sfnt_u16(head+46);
-    m->otmptSubscriptSize=(POINT){OTM_SCALE(os+10),OTM_SCALE(os+12)};
-    m->otmptSubscriptOffset=(POINT){OTM_SCALE(os+14),OTM_SCALE(os+16)};
-    m->otmptSuperscriptSize=(POINT){OTM_SCALE(os+18),OTM_SCALE(os+20)};
-    m->otmptSuperscriptOffset=(POINT){OTM_SCALE(os+22),OTM_SCALE(os+24)};
+    m->otmptSubscriptSize=(POINT){OTM_SCALE_X(os+10),OTM_SCALE(os+12)};
+    m->otmptSubscriptOffset=(POINT){OTM_SCALE_X(os+14),OTM_SCALE(os+16)};
+    m->otmptSuperscriptSize=(POINT){OTM_SCALE_X(os+18),OTM_SCALE(os+20)};
+    m->otmptSuperscriptOffset=(POINT){OTM_SCALE_X(os+22),OTM_SCALE(os+24)};
     m->otmsStrikeoutSize=OTM_SCALE(os+26);
     m->otmsStrikeoutPosition=OTM_SCALE(os+28);
     m->otmsUnderscorePosition=OTM_SCALE(post+8);
     m->otmsUnderscoreSize=OTM_SCALE(post+10);
+#undef OTM_SCALE_X
 #undef OTM_SCALE
     release_dc_ptr(dc);
     if (out) {

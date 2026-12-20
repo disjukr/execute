@@ -48,14 +48,14 @@ static BOOL outline_quad(struct outline_path *out,struct outline_xy a,struct out
     return outline_quad(out,a,ab,split,left-1) && outline_quad(out,split,bc,c,left-1);
 }
 
-static struct outline_xy outline_position(const struct outline_point *p,double scale,
+static struct outline_xy outline_position(const struct outline_point *p,struct sfnt_scale scale,
                                           double x,double baseline)
 {
-    return (struct outline_xy){x+p->x*scale,baseline-p->y*scale};
+    return (struct outline_xy){x+(double)p->x*scale.x/65536,baseline-(double)p->y*scale.y/65536};
 }
 
 static BOOL outline_contour(struct outline_path *out,const struct outline_point *points,UINT count,
-                            double scale,double x,double baseline)
+                            struct sfnt_scale scale,double x,double baseline)
 {
     const struct outline_point *first=points,*last=points+count-1;
     struct outline_xy begin,first_xy=outline_position(first,scale,x,baseline),
@@ -111,7 +111,7 @@ static BOOL outline_axis(const BYTE **source,const BYTE *end,struct outline_poin
     return TRUE;
 }
 
-static BOOL sfnt_face_outline(const struct gdi_face_design *face,UINT glyph,UINT em_scale,
+static BOOL sfnt_face_outline(const struct gdi_face_design *face,UINT glyph,struct sfnt_scale em_scale,
                               double x,double baseline,struct outline_path *path,BOOL allow_composite)
 {
     struct sfnt_view view;
@@ -127,11 +127,11 @@ static BOOL sfnt_face_outline(const struct gdi_face_design *face,UINT glyph,UINT
         path->edge_limit=4096;
         for (UINT i=0;i<count;i++) {
             const struct sfnt_component *part=parts+i;
-            double dx=(double)part->dx*em_scale/65536;
-            double dy=(double)part->dy*em_scale/65536;
+            double dx=(double)part->dx*em_scale.x/65536;
+            double dy=(double)part->dy*em_scale.y/65536;
             if (part->flags&SFNT_ROUND_OFFSET) {
-                dx=scale_face_int(part->dx,em_scale,65536);
-                dy=scale_face_int(part->dy,em_scale,65536);
+                dx=scale_face_int(part->dx,em_scale.x,65536);
+                dy=scale_face_int(part->dy,em_scale.y,65536);
             }
             /* Coordinates are in design units with the Y axis pointing up. */
             if (!sfnt_face_outline(face,part->glyph,em_scale,x+dx,baseline-dy,path,FALSE)) return FALSE;
@@ -171,7 +171,7 @@ static BOOL sfnt_face_outline(const struct gdi_face_design *face,UINT glyph,UINT
     UINT first=0;
     for (INT c=0;c<contours;c++) {
         UINT last=1+sfnt_u16(ends+2*c);
-        if (!outline_contour(path,points+first,last-first,(double)em_scale/65536,x,baseline))
+        if (!outline_contour(path,points+first,last-first,em_scale,x,baseline))
             goto done;
         first=last;
     }
@@ -181,7 +181,7 @@ done:
     return ok;
 }
 
-static BOOL sfnt_glyph_outline(const struct gdi_face_design *face,UINT glyph,UINT em_scale,
+static BOOL sfnt_glyph_outline(const struct gdi_face_design *face,UINT glyph,struct sfnt_scale em_scale,
                                double x,double baseline,struct outline_path *path)
 {
     return sfnt_face_outline(face,glyph,em_scale,x,baseline,path,TRUE);
