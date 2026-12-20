@@ -88,10 +88,29 @@ void WINAPI start(void)
     CHECK(SendMessageW(editor,EM_GETLINE,1,(LPARAM)line)==4 && line[0]==0x03b2,19);
     SendMessageW(editor,EM_SETSEL,0,5);
     SendMessageW(editor,WM_COPY,0,0);
+    /* Password controls expose their text to the owner, but both copy and
+     * cut must leave the previous clipboard ("alpha") untouched. */
+    HWND secret=CreateWindowExW(0,L"Edit",L"Wi42",WS_CHILD|WS_VISIBLE|ES_PASSWORD|ES_NOHIDESEL,
+        8,180,130,24,frame,(HMENU)74,NULL,NULL);
+    CHECK(secret && SendMessageW(secret,EM_GETPASSWORDCHAR,0,0)==L'*',57);
+    CHECK(SendMessageW(secret,EM_SETPASSWORDCHAR,0,0) && !(GetWindowLongW(secret,GWL_STYLE)&ES_PASSWORD) &&
+        !SendMessageW(secret,EM_GETPASSWORDCHAR,0,0),58);
+    CHECK(SendMessageW(secret,EM_SETPASSWORDCHAR,L'#',0) && (GetWindowLongW(secret,GWL_STYLE)&ES_PASSWORD) &&
+        SendMessageW(secret,EM_GETPASSWORDCHAR,0,0)==L'#',59);
+    SendMessageW(secret,EM_SETSEL,1,3);
+    SendMessageW(secret,WM_COPY,0,0);
+    SendMessageW(secret,WM_CUT,0,0);
+    CHECK(GetWindowTextW(secret,copy,16)==4 && copy[0]==L'W' && copy[1]==L'i' &&
+        copy[2]==L'4' && copy[3]==L'2',60);
+    HWND reference=CreateWindowExW(0,L"Edit",L"####",WS_CHILD|WS_VISIBLE|ES_NOHIDESEL,
+        150,180,131,24,frame,(HMENU)75,NULL,NULL);
+    CHECK(reference,61);
+    SendMessageW(reference,EM_SETSEL,1,3);
     SendMessageW(editor,EM_SETSEL,(WPARAM)-1,0);
     SendMessageW(editor,EM_SETSEL,11,11);
     SendMessageW(editor,WM_PASTE,0,0);
-    CHECK(GetWindowTextLengthW(editor)==16 && SendMessageW(editor,EM_CANUNDO,0,0),20);
+    CHECK(GetWindowTextW(editor,copy,32)==16 && copy[11]==L'a' && copy[15]==L'a' &&
+        SendMessageW(editor,EM_CANUNDO,0,0),20);
     CHECK(SendMessageW(editor,EM_UNDO,0,0) && GetWindowTextLengthW(editor)==11,21);
     CHECK(SendMessageW(editor,EM_SETREADONLY,TRUE,0),22);
     SendMessageW(editor,WM_CHAR,L'Z',0);

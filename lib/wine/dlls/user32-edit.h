@@ -24,6 +24,7 @@ typedef struct compact_edit_state {
     UINT undo_first, undo_last, undo_length;
     UINT first_line;
     HFONT font;
+    WCHAR password_char;
     BOOL modified, dragging;
 } EDITSTATE;
 
@@ -180,10 +181,20 @@ static HGDIOBJ edit_select_font(HDC dc, const EDITSTATE *es, INT *height)
     return old;
 }
 
-static INT edit_extent(HDC dc, const EDITSTATE *es, UINT start, UINT end)
+/* Use the same glyphs for hit testing, the caret and both paint passes.
+ * If the mask allocation fails, leave the field blank. */
+static WCHAR *edit_display_text(const EDITSTATE *es)
+{
+    if (!es->password_char || !es->length) return es->text;
+    WCHAR *mask=HeapAlloc(GetProcessHeap(),0,(SIZE_T)es->length*sizeof(*mask));
+    if (mask) for (UINT i=0;i<es->length;++i) mask[i]=es->password_char;
+    return mask;
+}
+
+static INT edit_extent(HDC dc, const WCHAR *text, UINT start, UINT end)
 {
     SIZE size={0};
-    if (end>start) GetTextExtentPoint32W(dc,es->text+start,end-start,&size);
+    if (end>start) GetTextExtentPoint32W(dc,text+start,end-start,&size);
     return size.cx;
 }
 
@@ -341,13 +352,15 @@ static UINT edit_hit(const EDITSTATE *es, INT x, INT y)
     if (left==UINT_MAX) left=es->length;
     UINT index=left,end=edit_line_end(es,left);
     INT previous=0;
-    while (index<end && x>0) {
+    WCHAR *text=edit_display_text(es);
+    while (text && index<end && x>0) {
         UINT right=edit_right(es,index);
-        INT next=edit_extent(dc,es,left,right);
+        INT next=edit_extent(dc,text,left,right);
         if (x<previous+(next-previous)/2) break;
         previous=next;
         index=right;
     }
+    if (text && text!=es->text) HeapFree(GetProcessHeap(),0,text);
     SelectObject(dc,saved);
     return index;
 }
@@ -369,27 +382,28 @@ static LRESULT edit_paint(HWND hwnd, const EDITSTATE *es)
         BOOL focused=GetFocus()==hwnd;
         UINT first=min(es->selection_start,es->selection_end),last=max(es->selection_start,es->selection_end);
         UINT start=edit_line_index(es,es->first_line);
+        WCHAR *text=edit_display_text(es);
         INT mode=SetBkMode(dc,TRANSPARENT);
         COLORREF color=SetTextColor(dc,GetSysColor(COLOR_WINDOWTEXT));
         for (INT y=rect.top;start<=es->length && y<rect.bottom;y+=height) {
             UINT end=edit_line_end(es,start);
             INT x=rect.left;
-            if (!(es->style&ES_PASSWORD)) {
-                if (end>start) ExtTextOutW(dc,x,y,ETO_CLIPPED,&rect,es->text+start,end-start,NULL);
+            if (text) {
+                if (end>start) ExtTextOutW(dc,x,y,ETO_CLIPPED,&rect,text+start,end-start,NULL);
                 if ((focused || es->style&ES_NOHIDESEL) && first!=last && first<=end && last>start) {
                     UINT left=max(first,start),right=min(last,end);
-                    INT from=x+edit_extent(dc,es,start,left),to=x+edit_extent(dc,es,start,right);
+                    INT from=x+edit_extent(dc,text,start,left),to=x+edit_extent(dc,text,start,right);
                     if (last>end && end<es->length) to+=4;
                     RECT selected={from,y,to,y+height},clip;
                     if (IntersectRect(&clip,&selected,&rect)) {
                         FillRect(dc,&clip,GetSysColorBrush(COLOR_HIGHLIGHT));
                         SetTextColor(dc,GetSysColor(COLOR_HIGHLIGHTTEXT));
-                        if (right>left) ExtTextOutW(dc,from,y,ETO_CLIPPED,&clip,es->text+left,right-left,NULL);
+                        if (right>left) ExtTextOutW(dc,from,y,ETO_CLIPPED,&clip,text+left,right-left,NULL);
                         SetTextColor(dc,GetSysColor(COLOR_WINDOWTEXT));
                     }
                 }
                 if (focused && es->selection_end>=start && es->selection_end<=end) {
-                    INT caret=x+edit_extent(dc,es,start,es->selection_end);
+                    INT caret=x+edit_extent(dc,text,start,es->selection_end);
                     RECT insertion={caret,y,caret+1,y+height},clip;
                     if (IntersectRect(&clip,&insertion,&rect))
                         FillRect(dc,&clip,GetSysColorBrush(COLOR_WINDOWTEXT));
@@ -398,6 +412,7 @@ static LRESULT edit_paint(HWND hwnd, const EDITSTATE *es)
             if (end==es->length || !(es->style&ES_MULTILINE)) break;
             start=edit_right(es,end);
         }
+        if (text && text!=es->text) HeapFree(GetProcessHeap(),0,text);
         SetTextColor(dc,color);
         if (mode) SetBkMode(dc,mode);
         SelectObject(dc,old);
@@ -524,6 +539,18 @@ static LRESULT edit_dispatch(HWND hwnd, EDITSTATE *es, UINT message, WPARAM wp, 
     case EM_GETMODIFY: return es->modified;
     case EM_SETMODIFY: es->modified=!!wp; return 0;
     case EM_GETLIMITTEXT: return es->buffer_limit;
+    case EM_GETPASSWORDCHAR: return es->password_char;
+    case EM_SETPASSWORDCHAR: {
+        WCHAR ch=(WCHAR)wp;
+        if (es->password_char==ch) return TRUE;
+        LONG style=GetWindowLongW(hwnd,GWL_STYLE);
+        es->password_char=ch;
+        if (ch) es->style|=ES_PASSWORD;
+        else es->style&=~ES_PASSWORD;
+        SetWindowLongW(hwnd,GWL_STYLE,ch ? style|ES_PASSWORD : style&~ES_PASSWORD);
+        InvalidateRect(hwnd,NULL,TRUE);
+        return TRUE;
+    }
     case EM_LIMITTEXT: EDIT_EM_SetLimitText(es,(UINT)wp); return 0;
     case EM_SETREADONLY:
         if (wp) es->style|=ES_READONLY;
@@ -669,11 +696,13 @@ static LRESULT CALLBACK production_edit_proc(HWND hwnd, UINT message, WPARAM wp,
     if (message==WM_NCCREATE) {
         const CREATESTRUCTW *create=(const void *)lp;
         if (!create || !create->hwndParent || !(create->style&WS_CHILD) ||
-            !IsWindowUnicode(hwnd) || (create->style&ES_PASSWORD)) return FALSE;
+            !IsWindowUnicode(hwnd)) return FALSE;
         es=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(*es));
         if (!es) return FALSE;
         es->hwnd=hwnd;
         es->style=create->style;
+        if (es->style&ES_MULTILINE) es->style&=~ES_PASSWORD;
+        else if (es->style&ES_PASSWORD) es->password_char=L'*';
         es->ex_style=create->dwExStyle;
         es->buffer_limit=30000;
         UINT length=edit_length(create->lpszName);
