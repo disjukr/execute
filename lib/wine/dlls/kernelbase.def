@@ -1047,3 +1047,5 @@ FindNextVolumeA @1113
 GetFinalPathNameByHandleA @1114
 GetConsoleDisplayMode @1115
 GetPackagesByPackageFamily @1116
+IsValidLanguageGroup @1117
+EnumSystemCodePagesW @1118

@@ -1,8 +1,29 @@
 #include <windows.h>
 
+static unsigned callbacks;
+static BOOL CALLBACK accept_page(WCHAR *name)
+{
+    static const WCHAR *expected[]={L"949",L"1252"};
+    if (callbacks>=ARRAYSIZE(expected) || lstrcmpW(name,expected[callbacks])) ExitProcess(7);
+    callbacks++;
+    return callbacks<ARRAYSIZE(expected);
+}
+
+static void check_nls_registry(void)
+{
+    if (!IsValidLanguageGroup(10,LGRPID_INSTALLED) || IsValidLanguageGroup(3,LGRPID_INSTALLED) ||
+        !IsValidLanguageGroup(3,LGRPID_SUPPORTED) || IsValidLanguageGroup(0xff,LGRPID_SUPPORTED))
+        ExitProcess(8);
+    if (EnumSystemCodePagesW(NULL,CP_SUPPORTED) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        EnumSystemCodePagesW(accept_page,0x8000) || GetLastError()!=ERROR_INVALID_FLAGS) ExitProcess(9);
+    if (!EnumSystemCodePagesW(accept_page,CP_SUPPORTED) || callbacks!=2) ExitProcess(10);
+    ExitProcess(42);
+}
+
 void start(void)
 {
     const WCHAR *arg=GetCommandLineW();
+    if (*arg=='!') check_nls_registry();
     UINT page=0;
     for (;*arg>=L'0' && *arg<=L'9';++arg) page=page*10+*arg-L'0';
     WCHAR ch;

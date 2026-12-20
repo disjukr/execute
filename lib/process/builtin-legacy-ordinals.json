@@ -952,7 +952,9 @@
     ["FindNextVolumeA","kernelbase.FindNextVolumeA"],
     ["GetFinalPathNameByHandleA","kernelbase.GetFinalPathNameByHandleA"],
     ["GetConsoleDisplayMode","kernelbase.GetConsoleDisplayMode"],
-    ["GetPackagesByPackageFamily","kernelbase.GetPackagesByPackageFamily"]
+    ["GetPackagesByPackageFamily","kernelbase.GetPackagesByPackageFamily"],
+    ["IsValidLanguageGroup","kernelbase.IsValidLanguageGroup"],
+    ["EnumSystemCodePagesW","kernelbase.EnumSystemCodePagesW"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

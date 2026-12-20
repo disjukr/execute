@@ -1212,6 +1212,56 @@ static void default_input_exe(void)
 #include "wine-kernelbase-apis.inc"
 #include "kernelbase-token-access.h"
 #include "kernelbase-advapi.h"
+
+/* Wine kernelbase/locale.c keeps an NLS key open. In Execute the connected
+ * registry belongs to the launch. Open just the requested subkey per call. */
+BOOL WINAPI IsValidLanguageGroup(LGRPID id,DWORD flags)
+{
+    WCHAR name[10],value[10];
+    UNICODE_STRING key_name={0,sizeof(name),name};
+    if (RtlIntegerToUnicodeString(id,16,&key_name)) return FALSE;
+    HKEY key;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"SYSTEM\\CurrentControlSet\\Control\\Nls\\Language Groups",
+                      0,KEY_QUERY_VALUE,&key)) return FALSE;
+    DWORD type,bytes=sizeof(value);
+    LSTATUS status=RegQueryValueExW(key,name,NULL,&type,(BYTE *)value,&bytes);
+    RegCloseKey(key);
+    if (status || type!=REG_SZ) return FALSE;
+    if (flags&LGRPID_SUPPORTED) return TRUE;
+    UNICODE_STRING text={bytes,sizeof(value),value};
+    ULONG installed;
+    return !RtlUnicodeStringToInteger(&text,10,&installed) && installed!=0;
+}
+
+BOOL WINAPI EnumSystemCodePagesW(CODEPAGE_ENUMPROCW proc,DWORD flags)
+{
+    if (!proc) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (flags!=CP_INSTALLED && flags!=CP_SUPPORTED) { SetLastError(ERROR_INVALID_FLAGS); return FALSE; }
+    HKEY key;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"SYSTEM\\CurrentControlSet\\Control\\Nls\\CodePage",
+                      0,KEY_QUERY_VALUE,&key)) { SetLastError(ERROR_BADDB); return FALSE; }
+    LSTATUS status;
+    for (DWORD index=0;;index++) {
+        WCHAR name[12];
+        DWORD length=ARRAY_SIZE(name),type;
+        status=execute_RegEnumValueW(key,index,name,&length,NULL,&type,NULL,NULL);
+        if (status==ERROR_MORE_DATA) continue;
+        if (status) break;
+        if (type!=REG_SZ || !length) continue;
+        /* Exclude ACP, OEMCP and other non-numeric configuration entries. */
+        DWORD i=0;
+        while (i<length && name[i]>='0' && name[i]<='9') i++;
+        if (i!=length) continue;
+        UNICODE_STRING text={length*sizeof(WCHAR),sizeof(name),name};
+        ULONG page;
+        if (RtlUnicodeStringToInteger(&text,10,&page) || !page) continue;
+        if (!proc(name)) break;
+    }
+    RegCloseKey(key);
+    if (status && status!=ERROR_NO_MORE_ITEMS) { SetLastError(ERROR_BADDB); return FALSE; }
+    return TRUE;
+}
+
 #include "kernelbase-account.h"
 #include "kernelbase-container.h"
 #undef NtWaitForMultipleObjects
