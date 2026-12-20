@@ -64,8 +64,11 @@ static void layout_test(HDC dc, TEXTMETRICW tm,BOOL single_line)
         require(DrawTextExW(dc,mixed,2,&bounds,DT_SINGLELINE|DT_CALCRECT|DT_EXTERNALLEADING,&params)
                 ==tm.tmHeight+tm.tmExternalLeading && bounds.bottom==11+tm.tmHeight+tm.tmExternalLeading,30);
 
+        bounds=(RECT){7,11,147,60};
+        require(DrawTextExW(dc,mixed,-1,&bounds,DT_SINGLELINE|DT_END_ELLIPSIS|DT_CALCRECT,&params)==tm.tmHeight &&
+                params.uiLengthDrawn==2 && bounds.right==7+mixed_extent.cx && bounds.bottom==11+tm.tmHeight,38);
         const UINT unsupported[]={DT_CALCRECT,DT_SINGLELINE|DT_WORDBREAK,DT_SINGLELINE|DT_EXPANDTABS,
-            DT_SINGLELINE|DT_END_ELLIPSIS,DT_SINGLELINE|DT_MODIFYSTRING,DT_SINGLELINE|DT_RTLREADING};
+            DT_SINGLELINE|DT_PATH_ELLIPSIS,DT_SINGLELINE|DT_MODIFYSTRING,DT_SINGLELINE|DT_RTLREADING};
         for (unsigned i=0;i<sizeof(unsupported)/sizeof(*unsupported);++i) {
             bounds=(RECT){7,11,147,60};
             params.uiLengthDrawn=0x12345678;

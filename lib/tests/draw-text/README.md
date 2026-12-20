@@ -25,14 +25,15 @@ that profile.
 ## Verified single-line profile
 
 The compact AMD64 implementation supports `DT_SINGLELINE` with `DT_CALCRECT`,
-`DT_NOCLIP`, `DT_NOPREFIX`, `DT_EXTERNALLEADING`, horizontal alignment
+`DT_NOCLIP`, `DT_NOPREFIX`, `DT_EXTERNALLEADING`, `DT_END_ELLIPSIS`,
+`DT_WORD_ELLIPSIS`, horizontal alignment
 and vertical alignment, on an already selected supported GDI TrueType
 face in MM_TEXT. Margins apply to both measurements and drawing.
 Printable ASCII and precomposed Hangul syllables use the compact GDI
 provider's shared ordinal metrics and outline rasterization. This is not
 general language shaping, kerning, or font fallback. Embedded controls,
 mnemonics without `DT_NOPREFIX`, combining marks, supplementary or
-bidirectional text, multiline, tab, ellipsis, wrapping, or text
+bidirectional text, multiline, tab, path ellipsis, wrapping, or text
 modification flags fail explicitly.
 
 - `DT_CALCRECT` with a selected face: measured single-line Latin/Korean
@@ -51,7 +52,7 @@ modification flags fail explicitly.
 
 Fixture exit groups: 1–7 font/DC/DIB setup, 8–13 initial/future layout and ABI
 validation, 14–25 actual rendered ink and clipping, 26 resource release,
-28–37 single-line measurement, unsupported modes and aligned raster.
+28–38 single-line measurement, unsupported modes and aligned raster.
 
 ## Dependencies and remaining coverage
 

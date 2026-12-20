@@ -25,7 +25,8 @@ static BOOL draw_text_long(LONGLONG n)
 INT WINAPI DrawTextExW(HDC dc,LPWSTR text,INT count,LPRECT rect,UINT flags,LPDRAWTEXTPARAMS params)
 {
     const UINT supported=DT_SINGLELINE|DT_CENTER|DT_RIGHT|DT_VCENTER|DT_BOTTOM|
-        DT_NOCLIP|DT_EXTERNALLEADING|DT_CALCRECT|DT_NOPREFIX;
+        DT_NOCLIP|DT_EXTERNALLEADING|DT_CALCRECT|DT_NOPREFIX|
+        DT_END_ELLIPSIS|DT_WORD_ELLIPSIS;
     if (!(flags&DT_SINGLELINE) || (flags&~supported)) return unsupported_draw_text();
     if (!text || !rect || count < -1 || (params && params->cbSize!=sizeof(*params))) return 0;
 
@@ -74,6 +75,28 @@ INT WINAPI DrawTextExW(HDC dc,LPWSTR text,INT count,LPRECT rect,UINT flags,LPDRA
     if (!GetTextExtentExPointW(dc,text,count,(INT)width,&fit,NULL,&size))
         return unsupported_draw_text();
 
+    /* Like Wine's TEXT_Ellipsify, retain the three dots even when the
+     * clipping rectangle is too narrow for them. Measure the actual
+     * replacement before positioning a centered or right-aligned line. */
+    WCHAR *shortened=NULL;
+    const INT processed=count;
+    INT result=0;
+    if ((flags&(DT_END_ELLIPSIS|DT_WORD_ELLIPSIS)) && size.cx>width && count) {
+        if (width<0) fit=0;
+        if (fit>INT_MAX-3 || (SIZE_T)fit>SIZE_MAX/sizeof(WCHAR)-3) return 0;
+        shortened=HeapAlloc(GetProcessHeap(),0,((SIZE_T)fit+3)*sizeof(WCHAR));
+        if (!shortened) return 0;
+        for (INT i=0;i<fit;++i) shortened[i]=text[i];
+        text=shortened;
+        for (;;) {
+            text[fit]=text[fit+1]=text[fit+2]=L'.';
+            count=fit+3;
+            if (!GetTextExtentExPointW(dc,text,count,(INT)width,NULL,NULL,&size)) goto done;
+            if (!fit || size.cx<=width) break;
+            --fit;
+        }
+    }
+
     LONGLONG x=(LONGLONG)rect->left+left_margin,y=rect->top;
     if (flags&DT_CENTER) x=((LONGLONG)rect->left+left_margin+rect->right-right_margin-size.cx)/2;
     else if (flags&DT_RIGHT) x=(LONGLONG)rect->right-size.cx-right_margin;
@@ -81,15 +104,18 @@ INT WINAPI DrawTextExW(HDC dc,LPWSTR text,INT count,LPRECT rect,UINT flags,LPDRA
     else if (flags&DT_BOTTOM) y=(LONGLONG)rect->bottom-size.cy;
 
     const LONGLONG bottom=y+lh,height=bottom-rect->top;
-    if (!draw_text_long(x) || !draw_text_long(y) || !draw_text_long(bottom) || !draw_text_long(height)) return 0;
+    if (!draw_text_long(x) || !draw_text_long(y) || !draw_text_long(bottom) || !draw_text_long(height)) goto done;
     if (flags&DT_CALCRECT) {
         const LONGLONG right=(LONGLONG)rect->left+size.cx+left_margin+right_margin;
-        if (!draw_text_long(right)) return 0;
+        if (!draw_text_long(right)) goto done;
         rect->right=(LONG)right;
         rect->bottom=(LONG)bottom;
     } else if (count && !ExtTextOutW(dc,(INT)x,(INT)y,(flags&DT_NOCLIP) ? 0 : ETO_CLIPPED,rect,text,count,NULL))
-        return 0;
+        goto done;
 
-    if (params) params->uiLengthDrawn=count;
-    return height ? (INT)height : 1;
+    if (params) params->uiLengthDrawn=processed;
+    result=height ? (INT)height : 1;
+done:
+    if (shortened) HeapFree(GetProcessHeap(),0,shortened);
+    return result;
 }
