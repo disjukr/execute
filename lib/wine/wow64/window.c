@@ -4,8 +4,14 @@
 #include "../../process/process-services.h"
 #include <intrin.h>
 
-/* The freestanding USER32 link has no CRT. Variable-size copies in Wine's
- * message and input paths can still lower to a compiler memcpy call. */
+/* The freestanding USER32 link has no CRT. Wine's message and menu
+ * operations can lower to compiler-generated memory calls. */
+void *memset(void *dst,int value,size_t n)
+{
+    __stosb(dst,(unsigned char)value,n);
+    return dst;
+}
+
 void *memcpy(void *dst,const void *src,size_t n)
 {
     __movsb(dst,src,n);
