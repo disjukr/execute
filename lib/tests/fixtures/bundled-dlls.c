@@ -991,6 +991,24 @@ static void check_file_association(void)
     FreeLibrary(shell);
 }
 
+static void check_host_name(void)
+{
+    HMODULE module=LoadLibraryW(L"ws2_32.dll");
+    int (WINAPI *startup)(WORD,WSADATA *)=(void *)required(module,"WSAStartup");
+    int (WINAPI *cleanup)(void)=(void *)required(module,"WSACleanup");
+    int (WINAPI *hostname)(WCHAR *,int)=(void *)required(module,"GetHostNameW");
+    int (WINAPI *last_error)(void)=(void *)required(module,"WSAGetLastError");
+    WSADATA wsa;
+    WCHAR name[256],expected[256];
+    DWORD size=ARRAYSIZE(expected);
+    if (startup(MAKEWORD(2,2),&wsa) ||
+        !GetComputerNameExW(ComputerNameDnsHostname,expected,&size) || !size) ExitProcess(42720);
+    name[0]='!';
+    if (hostname(name,size)!=SOCKET_ERROR || last_error()!=WSAEFAULT || name[0]!='!' ||
+        hostname(NULL,size+1)!=SOCKET_ERROR || last_error()!=WSAEFAULT) ExitProcess(42721);
+    if (hostname(name,size+1) || lstrcmpW(name,expected) || cleanup()) ExitProcess(42722);
+}
+
 static void check_explicit_app_id(void)
 {
     HMODULE shell=LoadLibraryW(L"shell32.dll");
@@ -2117,6 +2135,7 @@ static void check_wine_imports(void)
     check_thread_context(kernel32);
     check_profile_file(kernel32);
     check_file_association();
+    check_host_name();
     check_explicit_app_id();
     check_localized_names(kernel32);
     check_completion_port(kernel32);

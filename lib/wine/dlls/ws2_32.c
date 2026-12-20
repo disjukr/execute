@@ -1057,15 +1057,26 @@ struct hostent *WINAPI gethostbyname(const char *name)
     return &entry->host;
 }
 
-int WINAPI gethostname(char *name,int len)
+int WINAPI GetHostNameW(WCHAR *name,int len)
 {
     EnterCriticalSection(&socket_cs);
     if (!num_startup) return finish(WSANOTINITIALISED);
     LeaveCriticalSection(&socket_cs);
     if (!name || len<=0) return fail(WSAEFAULT);
-    WCHAR wide[MAX_COMPUTERNAME_LENGTH+1];
-    DWORD chars=MAX_COMPUTERNAME_LENGTH+1;
-    if (!GetComputerNameW(wide,&chars)) return fail(WSAENETDOWN);
-    if (!WideCharToMultiByte(CP_ACP,0,wide,-1,name,len,NULL,NULL)) return fail(WSAEFAULT);
+    /* Query the guest DNS host label. Windows leaves the caller's buffer
+     * untouched if there isn't room for the terminating wide character. */
+    WCHAR wide[256];
+    DWORD chars=ARRAYSIZE(wide);
+    if (!GetComputerNameExW(ComputerNameDnsHostname,wide,&chars)) return fail(WSAENETDOWN);
+    if ((DWORD)len<=chars) return fail(WSAEFAULT);
+    memcpy(name,wide,(chars+1)*sizeof(WCHAR));
+    return 0;
+}
+
+int WINAPI gethostname(char *name,int len)
+{
+    WCHAR wide[256];
+    if (GetHostNameW(wide,ARRAYSIZE(wide))) return SOCKET_ERROR;
+    if (!name || len<=0 || !WideCharToMultiByte(CP_ACP,0,wide,-1,name,len,NULL,NULL)) return fail(WSAEFAULT);
     return 0;
 }
