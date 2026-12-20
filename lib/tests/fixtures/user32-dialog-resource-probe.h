@@ -109,6 +109,7 @@ static INT_PTR CALLBACK controls_dialog_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM
     }
     if (msg==WM_COMMAND && LOWORD(wp)==216 && HIWORD(wp)==CBN_SELCHANGE) {
         combo_selections++;
+        if (GetCapture()==(HWND)lp) ReleaseCapture();
         return TRUE;
     }
     if (msg==WM_COMPAREITEM && wp==217) {
@@ -262,10 +263,16 @@ static void check_control_combos(HWND dialog)
     if (!SendMessageW(box,CB_GETDROPPEDSTATE,0,0)) ExitProcess(25042);
     if (GetCapture()!=box) ExitProcess(25045);
     SendMessageW(box,WM_KEYDOWN,VK_UP,0);
-    if (SendMessageW(box,CB_GETCURSEL,0,0)) ExitProcess(25043);
+    if (SendMessageW(box,CB_GETCURSEL,0,0) || GetCapture()!=box ||
+        !SendMessageW(box,CB_GETDROPPEDSTATE,0,0)) ExitProcess(25043);
     SendMessageW(box,WM_KEYDOWN,VK_ESCAPE,0);
     if (SendMessageW(box,CB_GETDROPPEDSTATE,0,0) || GetCapture() ||
         SendMessageW(box,CB_GETCURSEL,0,0)!=1) ExitProcess(25044);
+    SendMessageW(box,CB_SHOWDROPDOWN,TRUE,0);
+    SendMessageW(box,WM_KEYDOWN,VK_UP,0);
+    SendMessageW(box,WM_KEYDOWN,VK_RETURN,0);
+    if (SendMessageW(box,CB_GETDROPPEDSTATE,0,0) || GetCapture() ||
+        SendMessageW(box,CB_GETCURSEL,0,0)) ExitProcess(25046);
 }
 
 static void check_direct_status_window(HWND dialog)

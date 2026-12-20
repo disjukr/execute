@@ -12,7 +12,7 @@ struct combo_state {
     HFONT font;
     int count,capacity,current,top,hover,original;
     int height,row,drop_height,drop_width,visible;
-    BOOL strings,owner_draw,dead,dropped,closing;
+    BOOL strings,owner_draw,dead,dropped,closing,selecting;
     struct combo_entry *entries;
 };
 
@@ -156,6 +156,8 @@ static void combo_ensure_visible(struct combo_state *c,int index)
     else if (index>=c->top+visible) c->top=index-visible+1;
 }
 
+static void combo_close(struct combo_state *c,BOOL commit);
+
 static int combo_select(struct combo_state *c,int index,BOOL notify)
 {
     if (index < -1 || index>=c->count) return CB_ERR;
@@ -163,7 +165,20 @@ static int combo_select(struct combo_state *c,int index,BOOL notify)
     c->current=c->hover=index;
     if (c->dropped) combo_ensure_visible(c,index);
     combo_redraw(c);
-    if (changed && notify) combo_notify(c,CBN_SELCHANGE);
+    if (changed && notify) {
+        /* A parent may release capture while updating sibling controls in
+         * response to a keyboard selection. Finish the notification before
+         * deciding whether the list still owns the interaction. */
+        BOOL previous=c->selecting;
+        c->selecting=TRUE;
+        combo_notify(c,CBN_SELCHANGE);
+        c->selecting=previous;
+        if (!previous && !c->dead && c->dropped && !c->closing) {
+            HWND capture=GetCapture();
+            if (!capture) SetCapture(c->hwnd);
+            else if (capture!=c->hwnd) combo_close(c,FALSE);
+        }
+    }
     return index;
 }
 
@@ -494,7 +509,7 @@ static LRESULT combo_dispatch(struct combo_state *c,UINT msg,WPARAM wp,LPARAM lp
         combo_notify(c,CBN_KILLFOCUS);
         return 0;
     case WM_CAPTURECHANGED:
-        if (c->dropped && (HWND)lp!=hwnd) combo_close(c,FALSE);
+        if (c->dropped && (HWND)lp!=hwnd && (lp || !c->selecting)) combo_close(c,FALSE);
         return 0;
     case WM_ENABLE:
         if (!wp) combo_close(c,FALSE);
