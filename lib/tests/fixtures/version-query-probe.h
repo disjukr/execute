@@ -14,6 +14,14 @@ static void check_native_version(void)
         native.wServicePackMajor || native.wServicePackMinor ||
         native.wSuiteMask!=VER_SUITE_SINGLEUSERTS || native.wProductType!=VER_NT_WORKSTATION)
         ExitProcess(530);
+    void (WINAPI *numbers)(DWORD *,DWORD *,DWORD *)=(void *)required(ntdll,"RtlGetNtVersionNumbers");
+    DWORD major=0,minor=~0u,build=0;
+    SetLastError(531);
+    numbers(NULL,NULL,NULL);
+    numbers(&major,&minor,NULL);
+    numbers(NULL,NULL,&build);
+    if (GetLastError()!=531 || major!=native.dwMajorVersion || minor!=native.dwMinorVersion ||
+        build!=(0xf0000000u|native.dwBuildNumber)) ExitProcess(1776);
     const BYTE *peb=(const BYTE *)(ULONG_PTR)__readgsqword(0x60);
     const DWORD *version=(const DWORD *)(peb+0x118);
     if (version[0]!=native.dwMajorVersion || version[1]!=native.dwMinorVersion ||

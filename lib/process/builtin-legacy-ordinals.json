@@ -1595,7 +1595,8 @@
     ["LdrLockLoaderLock","code"],
     ["LdrUnlockLoaderLock","code"],
     ["NtReadFile","code"],
-    ["ZwReadFile","code"]
+    ["ZwReadFile","code"],
+    ["RtlGetNtVersionNumbers","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

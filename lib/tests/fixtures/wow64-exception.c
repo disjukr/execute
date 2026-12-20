@@ -98,6 +98,13 @@ static __attribute__((noinline)) void check_stack(void)
     /* VER_MAJORVERSION uses the second three-bit condition. */
     if (!version || !verify || version(&info) || !info.dwMajorVersion ||
         verify(&info,VER_MAJORVERSION,VER_EQUAL<<3)) ExitProcess(16);
+    void (WINAPI *numbers)(DWORD *,DWORD *,DWORD *)=(void *)GetProcAddress(ntdll,"RtlGetNtVersionNumbers");
+    DWORD major=0,minor=~0u,build=0;
+    if (!numbers) ExitProcess(33);
+    numbers(NULL,NULL,NULL);
+    numbers(&major,&minor,&build);
+    if (major!=info.dwMajorVersion || minor!=info.dwMinorVersion ||
+        build!=(0xf0000000u|info.dwBuildNumber)) ExitProcess(34);
     info.dwMajorVersion++;
     if (verify(&info,VER_MAJORVERSION,VER_EQUAL<<3)!=(LONG)0xc0000059) ExitProcess(17);
     void *frames[9];

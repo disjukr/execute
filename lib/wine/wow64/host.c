@@ -1221,6 +1221,12 @@ S(RtlGetVersion)
     NTSTATUS (WINAPI *get)(OSVERSIONINFOW *)=(void *)native_export(L"ntdll.dll","RtlGetVersion");
     return get ? get(P(0)) : (NTSTATUS)0xc000007a;
 }
+S(RtlGetNtVersionNumbers)
+{
+    void (WINAPI *get)(DWORD *,DWORD *,DWORD *)=(void *)native_export(L"ntdll.dll","RtlGetNtVersionNumbers");
+    if (get) get(P(0),P(1),P(2));
+    return 0;
+}
 S(RtlVerifyVersionInfo)
 {
     NTSTATUS (WINAPI *verify)(OSVERSIONINFOEXW *,DWORD,DWORDLONG)=
