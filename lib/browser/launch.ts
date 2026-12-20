@@ -211,6 +211,7 @@ export async function runExecutable(
         "combase",
         "comctl32",
         "oleaut32",
+        "oleacc",
         "rpcrt4",
         "advapi32",
         "shfolder",

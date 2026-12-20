@@ -266,13 +266,11 @@ INT WINAPI GetClassNameW(HWND hwnd,LPWSTR output,INT capacity)
 {
     return GetUserClassName(hwnd,output,capacity);
 }
-#ifdef _WIN64
 UINT WINAPI RealGetWindowClassW(HWND hwnd,LPWSTR output,UINT capacity)
 {
     /* Registered guest classes have a single unversioned name. */
     return GetUserClassName(hwnd,output,min(capacity,GUEST_USER_ATOM_NAME_MAX+1));
 }
-#endif
 INT WINAPI GetClassNameA(HWND hwnd,LPSTR output,INT capacity)
 {
     WCHAR wide[GUEST_USER_ATOM_NAME_MAX+1];
@@ -440,12 +438,28 @@ BOOL WINAPI SetThreadDesktop(HDESK desktop)
     SetLastError(error);
     return FALSE;
 }
-#ifdef _WIN64
 BOOL WINAPI GetGUIThreadInfo(DWORD tid,GUITHREADINFO *info)
 {
+#ifdef _WIN64
     return QueryGuiThreadInfo(tid,info);
-}
+#else
+    /* In the 32-bit ABI the six HWNDs are single words, matching the
+     * server snapshot exactly after cbSize. Only commit a complete reply. */
+    unsigned reply[GUEST_GUI_THREAD_INFO_WORDS];
+    _Static_assert(sizeof(*info)==sizeof(DWORD)+sizeof(reply),"i386 GUITHREADINFO layout");
+    if (!info || info->cbSize!=sizeof(*info)) {
+        SetLastError(info ? ERROR_INVALID_PARAMETER : ERROR_NOACCESS);
+        return FALSE;
+    }
+    unsigned status=GuiRequest(NULL,GUI_QUERY_THREAD_INFO,tid,reply);
+    if (status) {
+        SetLastError(RtlNtStatusToDosError(status));
+        return FALSE;
+    }
+    format_copy(&info->flags,reply,sizeof(reply));
+    return TRUE;
 #endif
+}
 
 static BOOL caret_request(HWND hwnd,unsigned op,int x,int y,POINT *position)
 {
