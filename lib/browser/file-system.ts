@@ -246,11 +246,12 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {},
       watches?.publish({kind:"added",path:windowsPath(path),entryKind:"file"});
       return "created";
     },
-    stat(path: string, _fields?: {temporary?: true; driveType?: true; securityZone?: true}): ExecuteFileStat | undefined {
+    stat(path: string, fields?: {temporary?: true; driveType?: true; securityZone?: true}): ExecuteFileStat | undefined {
       const name = key(resolveFileLink(path)), file = files.get(name);
       if (file) return {kind: "file", size: file.contents instanceof Blob ? file.contents.size : file.contents.length,
         ...file.fields, ...(file.links>1 ? {hardLinkCount:file.links} : {})};
-      if (directories.has(name)) return {kind: "directory", ...directoryMetadata.get(name)};
+      if (directories.has(name)) return {kind: "directory", ...directoryMetadata.get(name),
+        ...(fields?.driveType && name.length===3 && {driveType:"ramdisk" as const})};
     },
     listDirectory(path: string): string[] | undefined {
       const name = key(path);
