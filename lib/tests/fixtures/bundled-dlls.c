@@ -9,6 +9,7 @@
 #include <dxgi.h>
 #include <rpc.h>
 #include <wincrypt.h>
+#include <ncrypt.h>
 #include <psapi.h>
 #include <shobjidl.h>
 
@@ -44,6 +45,35 @@ static void check_resource_enumeration(void)
         EnumResourceTypesW(NULL,stop_resource_callback,(LONG_PTR)&stops) || stops!=1 ||
         EnumResourceNamesW(NULL,L"DOESNOTEXIST",resource_name_callback,(LONG_PTR)&seen) ||
         GetLastError()!=ERROR_RESOURCE_TYPE_NOT_FOUND) ExitProcess(912);
+}
+
+static void check_storage_provider(void)
+{
+    HMODULE lib=LoadLibraryW(L"ncrypt.dll");
+    SECURITY_STATUS (WINAPI *open_provider)(NCRYPT_PROV_HANDLE *,LPCWSTR,DWORD)=
+        (void *)GetProcAddress(lib,"NCryptOpenStorageProvider");
+    SECURITY_STATUS (WINAPI *get)(NCRYPT_HANDLE,LPCWSTR,BYTE *,DWORD,DWORD *,DWORD)=
+        (void *)GetProcAddress(lib,"NCryptGetProperty");
+    SECURITY_STATUS (WINAPI *set)(NCRYPT_HANDLE,LPCWSTR,BYTE *,DWORD,DWORD)=
+        (void *)GetProcAddress(lib,"NCryptSetProperty");
+    SECURITY_STATUS (WINAPI *release)(NCRYPT_HANDLE)=(void *)GetProcAddress(lib,"NCryptFreeObject");
+    NCRYPT_PROV_HANDLE a=0,b=0;
+    WCHAR name[64];
+    DWORD needed,flags=0;
+    BYTE sample[]={42,17,0},out[3]={0};
+    if (!lib || !open_provider || !get || !set || !release ||
+        open_provider(&a,NULL,0) || !a || open_provider(&b,MS_KEY_STORAGE_PROVIDER,0) || !b || a==b)
+        ExitProcess(1720);
+    if (get(a,NCRYPT_NAME_PROPERTY,NULL,0,&needed,0) || needed!=sizeof(MS_KEY_STORAGE_PROVIDER) ||
+        get(a,NCRYPT_NAME_PROPERTY,(BYTE *)name,1,&needed,0)!=NTE_BUFFER_TOO_SMALL ||
+        get(a,NCRYPT_NAME_PROPERTY,(BYTE *)name,sizeof(name),&needed,0) ||
+        lstrcmpW(name,MS_KEY_STORAGE_PROVIDER) ||
+        get(b,NCRYPT_IMPL_TYPE_PROPERTY,(BYTE *)&flags,sizeof(flags),&needed,0) ||
+        flags!=NCRYPT_IMPL_SOFTWARE_FLAG) ExitProcess(1721);
+    if (set(a,L"Test",sample,sizeof(sample),0) || !get(b,L"Test",out,sizeof(out),&needed,0) ||
+        get(a,L"Test",out,sizeof(out),&needed,0) || needed!=3 || out[0]!=42 || out[1]!=17 ||
+        out[2] || release(a) || release(a)!=NTE_INVALID_HANDLE || release(b)) ExitProcess(1722);
+    FreeLibrary(lib);
 }
 
 static void check_kernelbase_services(void)
@@ -2362,6 +2392,7 @@ static void check_wine_imports(void)
     check_ui_languages(base);
     check_utf8_conversion();
     check_kernelbase_services();
+    check_storage_provider();
     check_process_parameters();
     check_qi_search();
     check_native_memory();
