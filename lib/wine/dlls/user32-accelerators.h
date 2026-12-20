@@ -1,7 +1,6 @@
 /* Compact USER accelerator objects.
  * The API behavior follows Wine win32u/menu.c's NtUser{Create,Copy,Destroy}AcceleratorTable.
- * Use a process-private table instead of exporting a Wine USER handle service.
- * Menu initialization and system-menu dispatch are not supplied here. */
+ * Use a process-private table instead of exporting a Wine USER handle service. */
 enum { ACCELERATOR_COUNT_MAX=32767 }; /* Win32 CreateAcceleratorTableW */
 #ifdef _WIN64
 #define ACCELERATOR_SERIAL_BITS 31
@@ -146,8 +145,7 @@ BOOL WINAPI DestroyAcceleratorTable(HACCEL handle)
     return TRUE;
 }
 
-/* Match only same-thread Unicode windows with a dispatchable procedure.
- * System commands require a separate WM_SYSCOMMAND path. */
+/* Match only same-thread Unicode windows with a dispatchable procedure. */
 static WNDPROC accelerator_target(HWND hwnd,HMENU *menu)
 {
     *menu=NULL;
@@ -170,7 +168,6 @@ static WNDPROC accelerator_target(HWND hwnd,HMENU *menu)
     const HDC dc=DisplayWindowDC(hwnd);
     if (!dc) return NULL;
     *menu=DisplayMenu(dc);
-    if (!*menu && (style & WS_SYSMENU)) return NULL;
 
     GUITHREADINFO thread={sizeof(thread)};
     if (!GetGUIThreadInfo(GetCurrentThreadId(),&thread) || thread.hwndCapture ||
@@ -202,10 +199,11 @@ static HMENU accelerator_item(HMENU handle,WORD command,UINT *position,UINT dept
     return NULL;
 }
 
-static BOOL accelerator_menu_current(HWND hwnd,WNDPROC proc,HMENU menu)
+static BOOL accelerator_menu_current(HWND hwnd,WNDPROC proc,HMENU menu,BOOL system)
 {
     HMENU current;
-    return accelerator_target(hwnd,&current)==proc && current==menu &&
+    return accelerator_target(hwnd,&current)==proc &&
+           (system ? lookup_system_menu(hwnd) : current)==menu &&
            HeapValidate(GetProcessHeap(),0,menu);
 }
 #endif
@@ -215,7 +213,8 @@ INT WINAPI TranslateAcceleratorW(HWND hwnd,HACCEL handle,LPMSG msg)
     if (!hwnd || !msg) return 0;
     const UINT message=msg->message;
     const WPARAM key=msg->wParam;
-    if ((message!=WM_KEYDOWN && message!=WM_SYSKEYDOWN) || key>UINT16_MAX) return 0;
+    const BOOL character=message==WM_CHAR || message==WM_SYSCHAR;
+    if ((!character && message!=WM_KEYDOWN && message!=WM_SYSKEYDOWN) || key>UINT16_MAX) return 0;
 
     HMENU menu;
     const WNDPROC proc=accelerator_target(hwnd,&menu);
@@ -234,32 +233,43 @@ INT WINAPI TranslateAcceleratorW(HWND hwnd,HACCEL handle,LPMSG msg)
     WORD command=0;
     for (INT i=0;i<table->count;++i) {
         const ACCEL *item=&table->items[i];
-        if (item->key==vk && (item->fVirt & FVIRTKEY) &&
-            (item->fVirt & (FCONTROL | FSHIFT | FALT))==modifiers) {
-            match=TRUE;
-            command=item->cmd;
-            break;
-        }
+        if (item->key!=vk) continue;
+        if (character) {
+            if ((item->fVirt&FVIRTKEY) || ((item->fVirt^modifiers)&FALT)) continue;
+        } else if (item->fVirt&FVIRTKEY) {
+            if ((item->fVirt&(FCONTROL|FSHIFT|FALT))!=modifiers) continue;
+        } else if (!(item->fVirt&FALT) || (msg->lParam&0x21000000)!=0x20000000) continue;
+        match=TRUE;
+        command=item->cmd;
+        break;
     }
     /* WndProc can re-enter this API or destroy its own table/window. */
     release_accelerator(table);
     if (!match) return 0;
 #ifdef _WIN64
-    if (menu) {
-        UINT position=0;
-        if (command>=0xf000 || !accelerator_item(menu,command,&position,0)) return 0;
+    /* Wine looks in the system menu first. Shortcuts with no corresponding
+     * menu item still send WM_COMMAND, including on a WS_SYSMENU frame. */
+    UINT position=0;
+    HMENU sys=command>=0xf000 ? GetSystemMenu(hwnd,FALSE) : lookup_system_menu(hwnd);
+    BOOL system=accelerator_item(sys,command,&position,0)!=NULL;
+    if (system) menu=sys;
+    if (system || accelerator_item(menu,command,&position,0)) {
         /* Like Wine, initialize the menu and then test the current item.
          * An accelerator for a disabled command is consumed without firing. */
         proc(hwnd,WM_INITMENU,(WPARAM)menu,0);
-        if (!accelerator_menu_current(hwnd,proc,menu)) return 1;
+        if (!accelerator_menu_current(hwnd,proc,menu,system)) return 1;
         HMENU popup=accelerator_item(menu,command,&position,0);
         if (!popup) return 1;
         if (popup!=menu) {
-            proc(hwnd,WM_INITMENUPOPUP,(WPARAM)popup,MAKELPARAM(position,FALSE));
-            if (!accelerator_menu_current(hwnd,proc,menu)) return 1;
+            proc(hwnd,WM_INITMENUPOPUP,(WPARAM)popup,MAKELPARAM(position,system));
+            if (!accelerator_menu_current(hwnd,proc,menu,system)) return 1;
         }
         const struct display_menu_item *item=find_item(menu,command,MF_BYCOMMAND);
         if (!item || (item->flags&(MF_SEPARATOR|MF_DISABLED|MF_GRAYED))) return 1;
+        if (system) {
+            proc(hwnd,WM_SYSCOMMAND,command,0x10000);
+            return 1;
+        }
     }
 #endif
     proc(hwnd,WM_COMMAND,MAKEWPARAM(command,1),0);
