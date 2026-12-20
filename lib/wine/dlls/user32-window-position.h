@@ -44,7 +44,8 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
     }
     WNDPROC proc=window_procedure(hwnd);
     if (!proc) return FALSE;
-    WINDOWPOS pos={hwnd,after,x,y,cx,cy,flags};
+    WINDOWPOS pos={hwnd,after,window_coordinate(x),window_coordinate(y),
+                   window_extent(cx),window_extent(cy),flags};
     if (!(flags&SWP_NOSENDCHANGING)) CallWindowProcW(proc,hwnd,WM_WINDOWPOSCHANGING,0,(LPARAM)&pos);
     if (pos.hwnd!=hwnd || !position_flags_supported(hwnd,pos.hwndInsertAfter,pos.flags)) {
         SetLastError(ERROR_NOT_SUPPORTED);
@@ -60,7 +61,9 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
         outer=(RECT){first.x,first.y,last.x,last.y};
     }
     if (pos.flags&SWP_NOMOVE) { pos.x=outer.left; pos.y=outer.top; }
+    else { pos.x=window_coordinate(pos.x); pos.y=window_coordinate(pos.y); }
     if (pos.flags&SWP_NOSIZE) { pos.cx=outer.right-outer.left; pos.cy=outer.bottom-outer.top; }
+    else { pos.cx=window_extent(pos.cx); pos.cy=window_extent(pos.cy); }
     const BOOL move=pos.x!=outer.left || pos.y!=outer.top;
     const BOOL resize=pos.cx!=outer.right-outer.left || pos.cy!=outer.bottom-outer.top;
     const BOOL hide=hide_at_bottom(pos.hwndInsertAfter,pos.flags);
@@ -79,11 +82,6 @@ static BOOL set_window_position(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,U
         (resize && !(style&WS_CHILD) && pos.cx>0 && pos.cy>0);
     unsigned commit[8]={pos.x,pos.y,pos.cx,pos.cy},geometry[8];
     if (frame) {
-        if (pos.x<SHRT_MIN || pos.x>SHRT_MAX || pos.y<SHRT_MIN || pos.y>SHRT_MAX ||
-            (UINT)pos.cx>8192 || (UINT)pos.cy>8192) {
-            SetLastError(ERROR_NOT_SUPPORTED);
-            return FALSE;
-        }
         proc=window_procedure(hwnd);
         if (!proc || !calculate_frame(hwnd,proc,&outer,&pos,commit,&client_move,&client_resize)) return FALSE;
     }
@@ -145,12 +143,8 @@ BOOL WINAPI SetWindowPos(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,UINT fla
         !(flags&~WINDOW_POSITION_ALLOWED) && !(flags&SWP_ASYNCWINDOWPOS)) {
         if (flags&SWP_NOMOVE) x=y=0;
         if (flags&SWP_NOSIZE) cx=cy=0;
-        if (x<SHRT_MIN || x>SHRT_MAX || y<SHRT_MIN || y>SHRT_MAX ||
-            (UINT)cx>USHRT_MAX || (UINT)cy>USHRT_MAX) {
-            SetLastError(ERROR_INVALID_PARAMETER);
-            return FALSE;
-        }
-        UINT64 geometry=(UINT64)(WORD)x | (UINT64)(WORD)y<<16 | (UINT64)cx<<32 | (UINT64)cy<<48;
+        UINT64 geometry=(UINT64)(WORD)window_coordinate(x) | (UINT64)(WORD)window_coordinate(y)<<16 |
+                        (UINT64)window_extent(cx)<<32 | (UINT64)window_extent(cy)<<48;
         return SendMessageW(hwnd,GUEST_SET_WINDOW_POS_MESSAGE,flags,geometry)!=0;
     }
     return set_window_position(hwnd,after,x,y,cx,cy,flags);

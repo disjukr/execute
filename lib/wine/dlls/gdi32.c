@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <winspool.h>
 #include <limits.h>
+#include <stdint.h>
 #include "wine/list.h"
 #include "wine-gdi-types.h"
 #include "../../process/process-services.h"
@@ -1532,11 +1533,13 @@ static void free_dc_ptr(DC *dc)
 #include "gdi-printer-hdc-fixture.h"
 static BOOL scaled_backing_dimensions(INT *width,INT *height,INT scale)
 {
+    /* dib.stride is signed. Check its representation and the actual
+     * allocation size, including the header, on both guest ABIs. */
     if (scale<=0 || *width<=0 || *height<=0 ||
-        *width>4096/scale || *height>4096/scale) return FALSE;
+        *width>INT_MAX/4/scale || *height>INT_MAX/scale) return FALSE;
     *width*=scale;
     *height*=scale;
-    return TRUE;
+    return (SIZE_T)*height<=(SIZE_MAX-sizeof(struct window_dc_raster))/sizeof(DWORD)/(SIZE_T)*width;
 }
 static BOOL resize_window_raster(DC *dc,INT width,INT height)
 {

@@ -583,7 +583,7 @@ EXPORT("threadDpiContext") unsigned guest_thread_dpi_context(unsigned tid,unsign
 EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned height,unsigned length,atom_t atom,unsigned style,unsigned ex,user_handle_t owner,int x,int y)
 {
     current=get_ptid_entry(tid);
-    if (!current || !width || !height || width>4096 || height>4096 || length>MAX_ATOM_LEN || !start_display()) return 0;
+    if (!current || width>USHRT_MAX || height>USHRT_MAX || length>MAX_ATOM_LEN || !start_display()) return 0;
     user_handle_t parent=0;
     if (owner==(user_handle_t)-3) { /* HWND_MESSAGE */
         if (!display_desktop->msg_window &&
@@ -608,13 +608,25 @@ EXPORT("openWindow") unsigned open_window(unsigned tid,unsigned width,unsigned h
     /* The virtual desktop's default location is its origin. Browser shell
      * presentation can center those windows without inventing guest coords. */
     if (x==INT_MIN || x==0x8000) x=y=0;
-    if (x < INT_MIN + 4096 || x > INT_MAX - 8192) x = 0;
-    if (y < INT_MIN + 4096 || y > INT_MAX - 8192) y = 0;
+    x=max(SHRT_MIN,min(x,SHRT_MAX));
+    y=max(SHRT_MIN,min(y,SHRT_MAX));
     w->window_rect = (struct rectangle){x, y, x + (int)width, y + (int)height};
     w->has_surface_geometry=true;
     link_window(w,WINPTR_TOP);
     return w->handle;
 }
+/* Windows permits 50 windows on a path below the desktop, including
+ * the top-level window. SetParent counts the entire moved subtree. */
+#define MAX_WINDOW_DEPTH 50
+static bool fits_window_depth(struct window *w,unsigned ancestors)
+{
+    if (ancestors>=MAX_WINDOW_DEPTH) return false;
+    struct window *child;
+    LIST_FOR_EACH_ENTRY(child,&w->children,struct window,entry)
+        if (!fits_window_depth(child,ancestors+1)) return false;
+    return true;
+}
+
 /* Ordinary canvas-backed child windows use the server's parent relation
  * and store hMenu as a control ID. The compact renderer owns only the
  * undecorated client surface. */
@@ -624,19 +636,21 @@ EXPORT("openChildWindow") unsigned open_child_window(unsigned tid,user_handle_t 
 {
     current=get_ptid_entry(tid);
     struct window *p=get_user_object(parent,NTUSER_OBJ_WINDOW);
+    result[0]=0;
     const unsigned allowed=WS_CHILD|WS_VISIBLE|WS_DISABLED|WS_TABSTOP|WS_GROUP|WS_BORDER|WS_VSCROLL|WS_HSCROLL|
         WS_CLIPSIBLINGS|WS_CLIPCHILDREN|0xffff;
     if (!current || !display_desktop || !p || p->handle!=parent || !(style&WS_CHILD) ||
         (style&~allowed) || (ex&~(WS_EX_NOPARENTNOTIFY|WS_EX_CONTROLPARENT|WS_EX_CLIENTEDGE|WS_EX_TOOLWINDOW|
                                   WS_EX_LAYOUTRTL|WS_EX_NOINHERITLAYOUT|WS_EX_NOREDIRECTIONBITMAP|
                                   WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOPMOST|WS_EX_STATICEDGE)) ||
-        width>4096 || height>4096 || length>MAX_ATOM_LEN ||
-        x<INT_MIN+4096 || y<INT_MIN+4096 || x>INT_MAX-4096 || y>INT_MAX-4096)
+        width>USHRT_MAX || height>USHRT_MAX || length>MAX_ATOM_LEN ||
+        x<SHRT_MIN || y<SHRT_MIN || x>SHRT_MAX || y>SHRT_MAX)
         return 0;
     unsigned depth=0;
     for (struct window *w=p; w!=display_desktop->top_window; w=w->parent) {
-        if (!w || ++depth>64 || w->thread!=current || w->in_destroy ||
+        if (!w || w->thread!=current || w->in_destroy ||
             !w->has_surface_geometry || !w->frame_recorded) return 0;
+        if (++depth>=MAX_WINDOW_DEPTH) { result[0]=ERROR_INVALID_PARAMETER; return 0; }
     }
     struct {struct window_info info; WCHAR name[MAX_ATOM_LEN];} data={0};
     data.info.style=(struct window_style){.ws=style,.ex=ex};
@@ -793,7 +807,7 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
     if (restore!=!!(style&WS_MAXIMIZE) ||
         ((maximize || restore) && !(style&WS_MAXIMIZEBOX))) return 0;
     if (x<SHRT_MIN || x>SHRT_MAX || y<SHRT_MIN || y>SHRT_MAX ||
-        width<0 || width>8192 || height<0 || height>8192) return 0;
+        width<0 || width>USHRT_MAX || height<0 || height>USHRT_MAX) return 0;
     if (frame) {
         /* WM_NCCALCSIZE runs in the application. Check every edge before
          * subtracting or updating the shared window and client geometry. */
@@ -804,8 +818,7 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
     }
     const int client_width=width-left-right;
     const int client_height=height-top-bottom;
-    const int minimum=(style&WS_CHILD) ? 0 : 1;
-    if (client_width<minimum || client_width>4096 || client_height<minimum || client_height>4096) return 0;
+    if (client_width<0 || client_width>USHRT_MAX || client_height<0 || client_height>USHRT_MAX) return 0;
     if (action==WINDOW_POSITION_COMMIT || action==WINDOW_POSITION_MAXIMIZE || action==WINDOW_POSITION_RESTORE ||
         action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM || action==WINDOW_POSITION_COMMIT_SHOW_TOP ||
         action==WINDOW_POSITION_COMMIT_SHOW_BOTTOM || action==WINDOW_POSITION_COMMIT_FRAME ||
@@ -1410,21 +1423,22 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
             (parent->shared->info.style.ex&WS_EX_LAYOUTRTL))) return 1;
         if (w->parent==display_desktop->top_window && !can_reparent_top_level(w)) return 1;
         int64_t dx=0,dy=0;
-        unsigned depth=0;
         for (struct window *p=w->parent;p && p!=display_desktop->top_window;p=p->parent) {
-            if (++depth>8 || !p->frame_recorded || !p->thread ||
+            if (!p->frame_recorded || !p->thread ||
                 p->thread->process!=current->process || p->in_destroy) return 1;
             dx+=(int64_t)p->window_rect.left+p->frame_left;
             dy+=(int64_t)p->window_rect.top+p->frame_top;
         }
-        depth=0;
+        unsigned depth=0;
         for (struct window *p=parent;p && p!=display_desktop->top_window;p=p->parent) {
             if (p==w) { result[0]=ERROR_INVALID_PARAMETER; return 1; }
-            if (++depth>8 || !p->frame_recorded || !p->thread ||
+            if (!p->frame_recorded || !p->thread ||
                 p->thread->process!=current->process || p->in_destroy) return 1;
+            depth++;
             dx-=(int64_t)p->window_rect.left+p->frame_left;
             dy-=(int64_t)p->window_rect.top+p->frame_top;
         }
+        if (!fits_window_depth(w,depth)) { result[0]=ERROR_INVALID_PARAMETER; return 1; }
         const struct rectangle old=w->window_rect;
         if (old.left+dx<INT_MIN || old.top+dy<INT_MIN || old.right+dx>INT_MAX || old.bottom+dy>INT_MAX)
             return 1;
@@ -1749,9 +1763,8 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
             !w->frame_recorded) return 0;
         const struct rectangle own=w->window_rect;
         int64_t dx=0,dy=0;
-        unsigned depth=0;
         for (struct window *p=w->parent; p && p!=display_desktop->top_window; p=p->parent) {
-            if (++depth>8 || !p->frame_recorded) return 0;
+            if (!p->frame_recorded) return 0;
             dx+=(int64_t)p->window_rect.left+p->frame_left;
             dy+=(int64_t)p->window_rect.top+p->frame_top;
         }
@@ -2141,7 +2154,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     case GUI_RESIZE:
     case GUI_RESIZE_MAXIMIZED: {
         unsigned width=LOWORD(arg), height=HIWORD(arg);
-        if (!width || !height || width>4096 || height>4096) return 0;
+        if (!width || !height) return 0;
         const bool maximized=!!(w->shared->info.style.ws&WS_MAXIMIZE);
         if (op==GUI_RESIZE_MAXIMIZED) {
             if (!maximized) w->normal_placement=w->window_rect;
@@ -2411,7 +2424,7 @@ static bool updown_fixture_click_position(const struct window *w,int x,int y,int
 {
     int64_t relative_x=x,relative_y=y;
     struct thread *owner=w->thread;
-    for (unsigned depth=0; w && w!=display_desktop->top_window && depth<10; ++depth) {
+    while (w && w!=display_desktop->top_window) {
         if (w->thread!=owner || !w->has_surface_geometry || !w->frame_recorded || w->in_destroy ||
             !(w->shared->info.style.ws&WS_VISIBLE) || relative_x<0 || relative_y<0 ||
             relative_x>=w->client_rect.right-w->client_rect.left ||
@@ -2606,7 +2619,7 @@ static struct window *edit_packet_focus(unsigned tid,unsigned source,atom_t atom
     bool ansi=true;
     const client_ptr_t proc=get_class_wndproc(w->class,&ansi);
     if (!proc || ansi || w->shared->info.wndproc!=proc) return NULL;
-    for (unsigned depth=0;parent && depth<=8;parent=parent->parent,depth++) {
+    for (;parent;parent=parent->parent) {
         if (parent->thread!=w->thread || parent->in_destroy ||
             (parent->shared->info.style.ws&(WS_VISIBLE|WS_DISABLED))!=WS_VISIBLE) return NULL;
         if (parent==origin) return parent->handle==input->shared->active ? w : NULL;

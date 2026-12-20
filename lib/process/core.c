@@ -1273,7 +1273,7 @@ static void release_section_pages(struct execution_cpu *entry,struct kw_cpu *cpu
     section_access(0,SECTION_COMMIT);
 }
 
-__attribute__((import_module("browser"), import_name("surfaceOpen"))) int surface_open(uint64_t title,int w,int h,uint64_t cls,uint64_t menu,int width,unsigned style,unsigned ex,unsigned owner,int x,int y);
+__attribute__((import_module("browser"), import_name("surfaceOpen"))) unsigned surface_open(uint64_t title,int w,int h,uint64_t cls,uint64_t menu,int width,unsigned style,unsigned ex,unsigned owner,int x,int y,unsigned *error);
 __attribute__((import_module("browser"), import_name("registerClass"))) unsigned register_class(uint64_t name,uint64_t proc,unsigned ansi);
 __attribute__((import_module("browser"), import_name("windowUserData")))
 unsigned window_user_data(unsigned hwnd,unsigned write,uint64_t candidate,uint64_t *out);
@@ -3861,7 +3861,14 @@ dispatch_service:;
         kw_x64_load_segment(&regs,4,0x63);
         break;
     case SURFACE_OPEN32:
-    case SURFACE_OPEN: regs.gpr[0]=surface_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40), (slot-2)/2 == SURFACE_OPEN32 ? 4 : 8,stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80)); break;
+    case SURFACE_OPEN: {
+        unsigned error=0;
+        regs.gpr[0]=surface_open(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),
+            (slot-2)/2 == SURFACE_OPEN32 ? 4 : 8,stack_argument(48),stack_argument(56),stack_argument(64),
+            stack_argument(72),stack_argument(80),&error);
+        if (error) set_last_error(error);
+        break;
+    }
     case GUI_REQUEST:
         if ((uint32_t)regs.gpr[2]==GUI_PROCESS_MITIGATION)
             regs.gpr[0]=process_mitigation(regs.gpr[1],regs.gpr[8],regs.gpr[9]);

@@ -34,8 +34,17 @@ static BOOL point_matches(POINT p,LONG x,LONG y) { return p.x==x && p.y==y; }
 static BOOL full_client;
 static HWND resizing;
 static unsigned resize_step;
+static HWND measuring;
+static int requested_width,create_width;
+static LPARAM measured_size;
 static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
+    if (msg==WM_CREATE) create_width=((CREATESTRUCTW *)l)->cx;
+    if (hwnd==measuring) {
+        if (msg==WM_WINDOWPOSCHANGING) requested_width=((WINDOWPOS *)l)->cx;
+        if (msg==WM_WINDOWPOSCHANGED) return DefWindowProcW(hwnd,msg,w,l);
+        if (msg==WM_SIZE) measured_size=l;
+    }
     if (hwnd==resizing && msg==WM_WINDOWPOSCHANGED) {
         const WINDOWPOS *pos=(const WINDOWPOS *)l;
         RECT client;
@@ -59,11 +68,49 @@ static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
     }
     return 0;
 }
+static HWND child(LPCWSTR name,HWND parent)
+{
+    return CreateWindowExW(WS_EX_NOPARENTNOTIFY,name,L"",WS_CHILD,1,1,8,8,parent,NULL,NULL,NULL);
+}
+
+static void check_geometry_limits(LPCWSTR name)
+{
+    /* Keep the other axis short while exercising the full WM_SIZE range. */
+    HWND root=CreateWindowExW(0,name,L"",WS_POPUP,0,0,4097,8,NULL,NULL,NULL,NULL);
+    RECT rect;
+    if (!root || !CLIENT_RECT(root,&rect) || !matches(rect,0,0,4097,8)) ExitProcess(19);
+    measuring=root;
+    if (!MoveWindow(root,40000,-40000,8193,8,TRUE) || !WINDOW_RECT(root,&rect) ||
+        !matches(rect,32767,-32768,32767+8193,-32768+8) || measured_size!=MAKELPARAM(8193,8)) ExitProcess(20);
+    if (!MoveWindow(root,0,0,65536,8,TRUE) || requested_width!=65535 ||
+        measured_size!=MAKELPARAM(65535,8) || !CLIENT_RECT(root,&rect) || !matches(rect,0,0,65535,8))
+        ExitProcess(21);
+    if (!MoveWindow(root,0,0,-1,8,TRUE) || requested_width || measured_size!=MAKELPARAM(0,8) ||
+        !CLIENT_RECT(root,&rect) || !matches(rect,0,0,0,8) || !MoveWindow(root,0,0,120,100,TRUE)) ExitProcess(22);
+    measuring=CreateWindowExW(WS_EX_NOPARENTNOTIFY,name,L"",WS_CHILD,0,0,65536,4,root,NULL,NULL,NULL);
+    if (!measuring || create_width!=65536 || !CLIENT_RECT(measuring,&rect) || !matches(rect,0,0,65535,4) ||
+        !MoveWindow(measuring,0,0,40960,4,TRUE) || measured_size!=MAKELPARAM(40960,4) ||
+        !DestroyWindow(measuring)) ExitProcess(23);
+    measuring=NULL;
+    HWND chain[50];
+    chain[0]=root;
+    for (int i=1;i<50;++i) {
+        chain[i]=child(name,chain[i-1]);
+        if (!chain[i] || !WINDOW_RECT(chain[i],&rect) || !matches(rect,i,i,i+8,i+8)) ExitProcess(24);
+    }
+    if (child(name,chain[49]) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(25);
+    HWND branch=child(name,root),leaf=child(name,branch);
+    if (!branch || !leaf || SetParent(branch,chain[48]) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        GetParent(branch)!=root || SetParent(branch,chain[47])!=root || GetParent(branch)!=chain[47] ||
+        !WINDOW_RECT(leaf,&rect) || !matches(rect,2,2,10,10)) ExitProcess(26);
+    if (!DestroyWindow(root) || IsWindow(leaf) || IsWindow(chain[49])) ExitProcess(27);
+}
 void start(void)
 {
     static const WCHAR name[]=L"WindowGeometryFixture";
     WNDCLASSW cls={.lpszClassName=name,.lpfnWndProc=proc};
     if (!RegisterClassW(&cls)) ExitProcess(2);
+    check_geometry_limits(name);
     HWND win=CreateWindowExW(0,name,name,WS_OVERLAPPEDWINDOW|WS_VISIBLE,-17,26,240,160,NULL,NULL,NULL,NULL);
     HWND other=CreateWindowExW(0,name,name,WS_POPUP|WS_VISIBLE,64,-30,33,45,NULL,NULL,NULL,NULL);
     RECT out;

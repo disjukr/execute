@@ -1797,6 +1797,12 @@ static WNDPROC window_procedure(HWND hwnd)
 #ifdef EXECUTE_USER32_CHILD_POSITION_FIXTURE
 #include "user32-child-position-fixture.h"
 #endif
+/* Windows clips positions to signed words and dimensions to unsigned
+ * words before WM_WINDOWPOSCHANGING. Creation still passes the caller's
+ * values in CREATESTRUCT, including out-of-range dimensions. */
+static INT window_coordinate(INT value) { return max(SHRT_MIN,min(SHRT_MAX,value)); }
+static INT window_extent(INT value) { return max(0,min(USHRT_MAX,value)); }
+
 #include "user32-client-frame.h"
 #ifdef _WIN64
 #include "user32-window-position.h"
@@ -2110,8 +2116,9 @@ BOOL WINAPI GetWindowPlacement(HWND hwnd,WINDOWPLACEMENT *placement)
  * when it entirely misses the work area. Execute has one zero-origin output. */
 static BOOL fit_window_placement(RECT *rect,INT *width,INT *height,RECT *work)
 {
-    const LONGLONG cx=(LONGLONG)rect->right-rect->left,cy=(LONGLONG)rect->bottom-rect->top;
-    if (cx<1 || cx>8192 || cy<1 || cy>8192) return FALSE;
+    const LONGLONG cx=min((LONGLONG)rect->right-rect->left,USHRT_MAX);
+    const LONGLONG cy=min((LONGLONG)rect->bottom-rect->top,USHRT_MAX);
+    if (cx<1 || cy<1) return FALSE;
     MONITORINFO monitor={.cbSize=sizeof(monitor)};
     HMONITOR handle=MonitorFromRect(rect,MONITOR_DEFAULTTONEAREST);
     if (!handle || !GetMonitorInfoW(handle,&monitor)) return FALSE;
@@ -2120,8 +2127,10 @@ static BOOL fit_window_placement(RECT *rect,INT *width,INT *height,RECT *work)
     else if (rect->left>=monitor.rcWork.right) rect->left=monitor.rcWork.right-cx;
     if (rect->bottom<=monitor.rcWork.top) rect->top=monitor.rcWork.top;
     else if (rect->top>=monitor.rcWork.bottom) rect->top=monitor.rcWork.bottom-cy;
-    *width=cx;
-    *height=cy;
+    rect->left=window_coordinate(rect->left);
+    rect->top=window_coordinate(rect->top);
+    *width=(INT)cx;
+    *height=(INT)cy;
     return TRUE;
 }
 
@@ -2307,13 +2316,6 @@ static BOOL resolve_default_coordinates(CREATESTRUCTW *cs)
     if (cs->style&(WS_CHILD|WS_POPUP)) {
         if (default_window_coordinate(cs->x)) cs->x=cs->y=0;
         if (width_default) cs->cx=cs->cy=0;
-        if (cs->style&WS_CHILD) {
-            /* Parents can supply provisional extents and arrange the
-             * control later. Bound creation to the desktop's supported
-             * surface size just as for an overlapped default size. */
-            cs->cx=max(0,min(4096,cs->cx));
-            cs->cy=max(0,min(4096,cs->cy));
-        }
         return TRUE;
     }
     if (!width_default && !height_default) return TRUE;
@@ -2343,9 +2345,8 @@ static BOOL resolve_default_coordinates(CREATESTRUCTW *cs)
         height=startup.dwYSize;
     }
 #endif
-    /* The surface and backing store both accept at most 4096 per axis. */
-    if (width_default) cs->cx=(INT)max(1,min(width,4096));
-    cs->cy=(INT)max(1,min(height,4096));
+    if (width_default) cs->cx=(INT)max(1,min(width,USHRT_MAX));
+    cs->cy=(INT)max(1,min(height,USHRT_MAX));
     return TRUE;
 }
 
@@ -2435,21 +2436,13 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
 #endif
     const BOOL menu=!child && cs->hMenu && (style&WS_CAPTION);
     const int border=GUEST_FRAME_BORDER(style);
-    const int outer_width=cs->cx,outer_height=cs->cy;
-    cs->cx-=2*border;
-    cs->cy-=2*border+GUEST_CAPTION_INSET(style);
-    if(menu) cs->cy-=GUEST_FRAME_MENU;
-    if (child) {
-        cs->cx=max(0,cs->cx);
-        cs->cy=max(0,cs->cy);
-    }
-    if (message_only || (!child && !(style&WS_VISIBLE))) {
-        if(cs->cx<=0)cs->cx=1;
-        if(cs->cy<=0)cs->cy=1;
-    }
+    const int width=max(0,window_extent(cs->cx)-2*border);
+    const int height=max(0,window_extent(cs->cy)-2*border-GUEST_CAPTION_INSET(style)-(menu ? GUEST_FRAME_MENU : 0));
+    const BOOL default_pos=default_window_coordinate(cs->x);
     /* CREATESTRUCT retains WS_VISIBLE, the actual child gains it at show. */
     const DWORD initial_style=child ? style&~WS_VISIBLE : style;
-    HWND hwnd=(HWND)(UINT_PTR)SurfaceOpen(title,cs->cx,cs->cy,name,cs->hMenu,initial_style,cs->dwExStyle,cs->hwndParent,cs->x,cs->y);
+    HWND hwnd=(HWND)(UINT_PTR)SurfaceOpen(title,width,height,name,cs->hMenu,initial_style,cs->dwExStyle,cs->hwndParent,
+        default_pos ? 0 : window_coordinate(cs->x),default_pos ? 0 : window_coordinate(cs->y));
     if (converted) HeapFree(GetProcessHeap(),0,converted);
     if (!hwnd) {
 #ifdef _WIN64
@@ -2466,13 +2459,9 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
     }
     GuiRequest(hwnd,GUI_WINDOW_STYLE,initial_style,NULL);
     if(message_only || !style) GuiRequest(hwnd,GUI_HIDE,0,NULL);
-    /* A placeholder child can be empty until the parent arranges it.
+    /* A placeholder window can be empty until the caller arranges it.
      * Only GDI storage needs a pixel. USER and the DOM keep the exact rect. */
-    HDC dc=DisplayDC(hwnd,max(1,cs->cx),max(1,cs->cy),child ? NULL : cs->hMenu);
-    if (child) {
-        cs->cx=outer_width;
-        cs->cy=outer_height;
-    }
+    HDC dc=DisplayDC(hwnd,max(1,width),max(1,height),child ? NULL : cs->hMenu);
     WNDPROC proc=window_procedure(hwnd);
 #ifdef _WIN64
     if (!dc || !proc || !allocate_window_extra(hwnd,name)) goto fail;
