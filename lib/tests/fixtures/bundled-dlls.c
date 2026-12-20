@@ -320,6 +320,15 @@ static void check_association(void)
         assoc(0,ASSOCSTR_CONTENTTYPE,L".execmime",NULL,NULL,NULL)!=E_UNEXPECTED) ExitProcess(2161);
     if (!logical || logical(L"File2.txt",L"file10.txt")>=0 ||
         logical(L"File10",L"file2")<=0 || logical(L"ABC",L"abc")) ExitProcess(2162);
+    WCHAR *(WINAPI *bytes)(LONGLONG,WCHAR *,UINT)=(void *)GetProcAddress(shell,"StrFormatByteSizeW");
+    HRESULT (WINAPI *bytes_ex)(LONGLONG,int,WCHAR *,UINT)=(void *)GetProcAddress(shell,"StrFormatByteSizeEx");
+    if (!bytes || !bytes_ex || bytes(1536,mime,64)!=mime || !mime_equal(mime,L"1.50 KB") ||
+        bytes(10239,mime,64)!=mime || !mime_equal(mime,L"9.99 KB") ||
+        bytes_ex(10239,1,mime,64)!=S_OK || !mime_equal(mime,L"10.00 KB") ||
+        bytes_ex(1024,0,mime,64)!=E_INVALIDARG || bytes_ex(0,2,mime,0)!=E_INVALIDARG) ExitProcess(2163);
+    mime[4]='!';
+    if (bytes(42,mime,4)!=mime || mime[0]!='4' || mime[1]!='2' || mime[2]!=' ' ||
+        mime[3] || mime[4]!='!') ExitProcess(2164);
 }
 
 #include "els-language-probe.h"

@@ -155,3 +155,8 @@ AssocQueryKeyA @1076
 AssocQueryStringW @1077
 AssocQueryStringA @1078
 StrCmpLogicalW @1079
+StrCatBuffW @1080
+StrFormatByteSizeW @1081
+StrFormatByteSizeEx @1082
+StrFormatByteSize64A @1083
+StrFormatByteSizeA @1084

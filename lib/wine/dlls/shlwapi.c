@@ -16,7 +16,9 @@
 #define StrCmpICW sdk_StrCmpICW
 #define SHAnsiToUnicode sdk_SHAnsiToUnicode
 #define SHUnicodeToAnsi sdk_SHUnicodeToAnsi
+#define StrFormatByteSizeEx sdk_StrFormatByteSizeEx
 #include <shlwapi.h>
+#undef StrFormatByteSizeEx
 #undef SHUnicodeToAnsi
 #undef SHAnsiToUnicode
 #undef StrChrNW
@@ -101,3 +103,22 @@ static const WCHAR *url_find_char(const WCHAR *str, WCHAR ch, size_t count)
 
 #include "wine-shlwapi-network-path.inc"
 #include "shlwapi-assoc.h"
+
+/* IDS_BYTES_FORMAT from Wine's shlwapi.rc and the guest UI translations. */
+static LPCWSTR byte_format(void)
+{
+    switch (GetUserDefaultUILanguage()) {
+    case 0x0412: return L"%d 바이트";
+    case 0x0411: return L"%d バイト";
+    case 0x0804: return L"%d 字节";
+    case 0x0404: return L"%d 位元組";
+    default: return L"%d bytes";
+    }
+}
+
+/* The non-negative scaled byte counts fit in an integer. */
+#define floor(value) ((LONGLONG)(value))
+#define round(value) ((LONGLONG)((value)+0.5))
+#include "wine-shlwapi-byte-size.inc"
+#undef floor
+#undef round
