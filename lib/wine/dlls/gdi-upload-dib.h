@@ -275,7 +275,8 @@ BOOL WINAPI ExecuteDrawArgb(HDC hdc,INT x,INT y,INT width,INT height,
     if (!map_blit_span(dc,x,y,width,height,&dst) || !get_paint_target(dc,&target)) goto done;
     HRGN clip_handle=dc->hClipRgn;
     WINEREGION *clip=clip_handle ? GDI_GetObjPtr(clip_handle,NTGDI_OBJ_REGION) : NULL;
-    if ((clip_handle && !clip) || target.dib.bit_count!=32) goto cleanup;
+    /* Window surfaces are always RGBA. Only a selected DIB has a bit depth. */
+    if ((clip_handle && !clip) || (target.bitmap && target.dib.bit_count!=32)) goto cleanup;
     BOOL window=copy_format(&target)==COPY_WINDOW_RGBA;
     RECT area=copy_visible_rect(&dc->device_rect,dst.x,dst.y,dst.w,dst.h);
     RECT piece;

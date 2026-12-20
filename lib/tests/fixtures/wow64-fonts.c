@@ -141,6 +141,7 @@ static void check_plus(void)
     LOAD(GdipGetSmoothingMode,void *,int *);
     LOAD(GdipSetRenderingOrigin,void *,int,int);
     LOAD(GdipGetRenderingOrigin,void *,int *,int *);
+    LOAD(GdipDrawString,void *,const WCHAR *,int,void *,const float *,void *,void *);
     LOAD(GdipCreateSolidFill,DWORD,void **);
     LOAD(GdipSetSolidFillColor,void *,DWORD);
     LOAD(GdipGetSolidFillColor,void *,DWORD *);
@@ -284,6 +285,25 @@ static void check_plus(void)
         GdipGetPenColor(pen,&color) || color!=0xff184260 ||
         GdipSetPenWidth(pen,2) || GdipGetPenWidth(pen,&scale) || scale!=2 || GdipDeletePen(pen) ||
         GdipDeleteFont(font) || GdipDeleteGraphics(graphics) || !DeleteDC(dc)) ExitProcess(207);
+    /* An ordinary window has an RGBA backing, not a selected BGRA bitmap.
+     * Drawing a red string must light the red channel of at least one pixel. */
+    WNDCLASSW cls={.lpfnWndProc=DefWindowProcW,.lpszClassName=L"Text surface"};
+    if (!RegisterClassW(&cls)) ExitProcess(220);
+    HWND window=CreateWindowExW(0,cls.lpszClassName,L"DrawString",WS_POPUP,
+        0,0,96,32,NULL,NULL,NULL,NULL);
+    const float box[]={0,0,96,32};
+    if (!window || !(dc=GetDC(window)) || !PatBlt(dc,0,0,96,32,BLACKNESS) ||
+        GdipCreateFromHDC(dc,&graphics) || GdipCreateFontFamilyFromName(L"Arial",NULL,&family) ||
+        GdipCreateFont(family,16,0,2,&font) || GdipDeleteFontFamily(family) ||
+        GdipCreateSolidFill(0xffff0000,&solid) ||
+        GdipDrawString(graphics,L"Submit",-1,font,box,NULL,solid)) ExitProcess(221);
+    BOOL red=FALSE;
+    for (int y=0;y<32 && !red;y++) for (int x=0;x<96;x++) {
+        COLORREF pixel=GetPixel(dc,x,y);
+        if (GetRValue(pixel)>64 && !GetBValue(pixel) && !GetGValue(pixel)) { red=TRUE; break; }
+    }
+    if (!red || GdipDeleteBrush(solid) || GdipDeleteFont(font) || GdipDeleteGraphics(graphics) ||
+        !ReleaseDC(window,dc) || !DestroyWindow(window)) ExitProcess(222);
     /* HWND graphics borrow a DC for each pass. Both screen constructors
      * must release that DC even when another acquisition follows. */
     for (int icm=0;icm<2;icm++) {
