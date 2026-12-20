@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <errno.h>
 #include <locale.h>
 
 __declspec(dllimport) unsigned __int64 __cdecl _wcstoui64(const WCHAR *,WCHAR **,int);
@@ -45,6 +46,52 @@ static void check_wide_ctype(void)
     release(utf8);
 }
 
+static void check_multibyte(void)
+{
+    HMODULE crt=GetModuleHandleW(L"ucrtbase.dll");
+    char *(__cdecl *select_locale)(int,const char *)=(void *)GetProcAddress(crt,"setlocale");
+    int *(__cdecl *error)(void)=(void *)GetProcAddress(crt,"_errno");
+    int (__cdecl *convert)(WCHAR *,const char *,size_t,void *)=(void *)GetProcAddress(crt,"_mbtowc_l");
+    size_t (__cdecl *length)(const char *,size_t,UINT64 *)=(void *)GetProcAddress(crt,"mbrlen");
+    size_t (__cdecl *decode)(WCHAR *,const char **,size_t,UINT64 *)=(void *)GetProcAddress(crt,"mbsrtowcs");
+    size_t (__cdecl *encode)(char *,const WCHAR **,size_t,UINT64 *)=(void *)GetProcAddress(crt,"wcsrtombs");
+    int (__cdecl *single)(size_t *,char *,size_t,WCHAR,UINT64 *)=(void *)GetProcAddress(crt,"wcrtomb_s");
+    CHECK(select_locale && error && convert && length && decode && encode && single,70);
+
+    const char utf8[]="A\xed\x95\x9c!", *p=utf8;
+    const WCHAR wide[]=L"A한!", *w=wide;
+    WCHAR text[8];
+    char bytes[16];
+    UINT64 state=0;
+    size_t written;
+    CHECK(select_locale(LC_ALL,"C") && convert(text,utf8+1,3,NULL)==1 && *text==0xed,71);
+    CHECK(encode(bytes,&w,3,&state)==(size_t)-1 && w==wide+1 && *error()==EILSEQ,72);
+    w=wide;
+    CHECK(select_locale(LC_ALL,"en-US.UTF-8") && convert(text,p+1,3,NULL)==3 && *text==L'한',73);
+    CHECK(length(p+1,1,&state)==(size_t)-2 && state==0x200030000000dULL,74);
+    CHECK(length(p+2,2,&state)==2 && !state,75);
+    CHECK(decode(NULL,&p,0,&state)==3 && p==utf8,76);
+    CHECK(decode(text,&p,2,&state)==2 && p==utf8+4 && text[0]=='A' && text[1]==L'한',77);
+    CHECK(decode(text,&p,2,&state)==1 && !p && text[0]=='!' && !text[1],78);
+    CHECK(encode(NULL,&w,0,&state)==5 && w==wide,79);
+    CHECK(encode(bytes,&w,3,&state)==1 && w==wide+1 && bytes[0]=='A',80);
+    CHECK(encode(bytes,&w,5,&state)==4 && !w && bytes[3]=='!' && !bytes[4],81);
+    CHECK(!single(&written,bytes,sizeof(bytes),L'한',&state) && written==3 &&
+          (BYTE)bytes[0]==0xed && (BYTE)bytes[1]==0x95 && (BYTE)bytes[2]==0x9c,82);
+
+    const char pair[]="\xf0\x9f\x98\x84";
+    p=pair;
+    CHECK(decode(text,&p,1,&state)==0 && p==pair,83);
+    CHECK(decode(text,&p,3,&state)==2 && !p && text[0]==0xd83d && text[1]==0xde04 && !text[2],84);
+    CHECK(convert(text,pair,4,NULL)==4 && text[0]==0xfffd,85);
+    p="\xed\xa0\x80";
+    CHECK(decode(text,&p,3,&state)==(size_t)-1 && *error()==EILSEQ && !state,86);
+    CHECK(!single(NULL,bytes,sizeof(bytes),L'A',&state) && bytes[0]=='A',88);
+    CHECK(!single(&written,bytes,sizeof(bytes),0xd83d,&state) &&
+          written==(size_t)-1 && *error()==EILSEQ && bytes[0]=='A',89);
+    CHECK(select_locale(LC_ALL,"C"),87);
+}
+
 void start(void)
 {
     const WCHAR hex[]=L" 0xffffffffffffffff!";
@@ -55,5 +102,6 @@ void start(void)
     CHECK(_wcstoui64(negative,&end,10)==~1ull && end==negative+2 && !*end,11);
     CHECK(!_wcstoui64(invalid,&end,10) && end==invalid,12);
     check_wide_ctype();
+    check_multibyte();
     ExitProcess(42);
 }

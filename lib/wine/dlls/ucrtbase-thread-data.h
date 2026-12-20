@@ -1,3 +1,4 @@
+#include "crt-multibyte-state.h"
 typedef void (CDECL *terminate_function)(void);
 typedef struct {
     int thread_errno;
@@ -17,6 +18,7 @@ typedef struct {
     struct tm *time_buffer;
     int handler4_try_level;
     int utf8_locale;
+    crt_mbstate mbrtowc_state, mbrlen_state, mbsrtowcs_state;
 } thread_data_t;
 
 thread_data_t *msvcrt_get_thread_data(void);

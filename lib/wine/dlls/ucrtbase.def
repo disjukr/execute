@@ -875,3 +875,8 @@ llroundl=llround @1788
 _o_llround=llround @1789
 _o_llroundf=llroundf @1790
 _o_llroundl=llround @1791
+_mbtowc_l=crt_mbtowc_l @1792
+mbrlen @1793
+mbsrtowcs @1794
+wcsrtombs @1795
+wcrtomb_s @1796

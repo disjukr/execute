@@ -45,3 +45,25 @@ int CDECL mbtowc(WCHAR *dst,const char *src,size_t count)
 {
     return _mbtowc_l(dst,src,count,NULL);
 }
+
+int CDECL wcrtomb_s(size_t *written,char *dst,size_t count,WCHAR ch,mbstate_t *state)
+{
+    if (state) *state=(mbstate_t){0};
+    if (!dst) {
+        if (!MSVCRT_CHECK_PMT(!count)) return EINVAL;
+        if (written) *written=1;
+        return 0;
+    }
+    char bytes[MB_LEN_MAX];
+    int len;
+    int error=_wctomb_s_l(&len,bytes,sizeof(bytes),ch,NULL);
+    if (!error) {
+        if ((size_t)len>count) { *_errno()=error=ERANGE; len=-1; }
+        else memcpy(dst,bytes,len);
+    }
+    if (written) *written=len;
+    /* In a UTF-8 locale UCRT reports an isolated surrogate through
+     * errno and the output count, leaving the function result at zero. */
+    if (error==EILSEQ && get_locinfo()->lc_codepage==CP_UTF8) return 0;
+    return error;
+}

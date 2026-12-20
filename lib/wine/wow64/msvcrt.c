@@ -20,6 +20,7 @@ typedef long __msvcrt_long;
 typedef unsigned long __msvcrt_ulong;
 typedef struct { char *name; char mangled[1]; } type_info140;
 #include "../dlls/ucrtbase-heap.h"
+#include "../dlls/crt-multibyte-state.h"
 #include "../dlls/ucrtbase-math.h"
 
 #define TRACE(...) ((void)0)
@@ -63,6 +64,7 @@ typedef struct {
     _invalid_parameter_handler invalid_parameter_handler;
     unsigned int random_seed,locale_flags;
     BOOL utf8_locale;
+    crt_mbstate mbrtowc_state, mbrlen_state, mbsrtowcs_state;
 } thread_data_t;
 static thread_data_t fallback_data={.random_seed=1};
 static thread_data_t *msvcrt_get_thread_data(void)
@@ -142,6 +144,7 @@ static _invalid_parameter_handler invalid_parameter_handler;
 #define MSVCRT_CHECK_PMT(expr) MSVCRT_CHECK_PMT_ERR(expr,EINVAL)
 #include "wine-msvcrt32-checked.inc"
 double CDECL frexp(double,int *);
+#include "../dlls/ucrtbase-convert.h"
 #include "../dlls/ucrtbase-printf.h"
 #undef _MSVCR_VER
 #define _MSVCR_VER 0

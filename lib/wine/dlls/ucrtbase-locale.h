@@ -3,12 +3,6 @@
 #include <ctype.h>
 #include <locale.h>
 
-/* UCRT's mbstate_t layout for the two public conversion APIs. */
-typedef struct {
-    ULONG character;
-    USHORT byte, state;
-} mbstate_t;
-
 #undef isalpha
 #undef isalnum
 #undef isupper
@@ -247,7 +241,9 @@ float CDECL roundf(float);
 double CDECL round(double);
 double CDECL rint(double);
 #define MAX_LOCALE_LENGTH 256
+typedef crt_mbstate mbstate_t;
 #ifdef _WIN64
+#include "ucrtbase-convert.h"
 #include "wine-ucrt-locale.inc"
 #else
 #include "wine-msvcrt32-locale.inc"
