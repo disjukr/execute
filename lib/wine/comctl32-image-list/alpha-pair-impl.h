@@ -45,6 +45,8 @@ static struct image_strip *allocate_owned_alpha_strip(UINT edge,UINT count)
     HGDIOBJ previous=SelectObject(strip->dc,strip->bitmap);
     if (!previous || previous==HGDI_ERROR) {free_strip(strip);return NULL;}
     strip->private_alpha_pixels=pixels;
+    strip->pixels=pixels;
+    strip->stride=edge*count;
     return strip;
 }
 

@@ -17,6 +17,8 @@ struct image_strip {
     HDC dc;
     HBITMAP bitmap;
     INT first,count;
+    DWORD *pixels;
+    INT stride;
 #ifdef COMCTL_ICON_REPLACE
     BOOL icon;
 #endif
@@ -295,6 +297,7 @@ static HRESULT WINAPI get_count_com(IImageList *iface,INT *count)
 #endif
 #ifdef COMCTL_RASTER
 #include "raster.h"
+#include "image-edit.h"
 #ifdef COMCTL_ALPHA_PAIR
 #include "alpha-pair-impl.h"
 #endif
@@ -313,14 +316,18 @@ UNSUPPORTED(replace_icon_com,(IImageList *list,INT i,HICON icon,INT *index))
 UNSUPPORTED(not_set_overlay,(IImageList *list,INT i,INT overlay))
 UNSUPPORTED(not_replace,(IImageList *list,INT i,HBITMAP image,HBITMAP mask))
 UNSUPPORTED(not_add_masked,(IImageList *list,HBITMAP image,COLORREF mask,INT *index))
-UNSUPPORTED(not_remove,(IImageList *list,INT i))
-UNSUPPORTED(not_get_icon,(IImageList *list,INT i,UINT flags,HICON *out))
+#ifndef COMCTL_RASTER
+UNSUPPORTED(remove_com,(IImageList *list,INT i))
+UNSUPPORTED(set_size_com,(IImageList *list,INT cx,INT cy))
+#endif
+#ifndef COMCTL_ICON_REPLACE
+UNSUPPORTED(get_icon_com,(IImageList *list,INT i,UINT flags,HICON *out))
+#endif
 UNSUPPORTED(not_get_info,(IImageList *list,INT i,IMAGEINFO *out))
 UNSUPPORTED(not_copy,(IImageList *list,INT dst,IUnknown *src,INT src_index,UINT flags))
 UNSUPPORTED(not_merge,(IImageList *list,INT i,IUnknown *other,INT j,INT dx,INT dy,REFIID iid,void **out))
 UNSUPPORTED(not_clone,(IImageList *list,REFIID iid,void **out))
 UNSUPPORTED(not_get_rect,(IImageList *list,INT i,RECT *out))
-UNSUPPORTED(not_set_size,(IImageList *list,INT cx,INT cy))
 UNSUPPORTED(not_set_count,(IImageList *list,UINT count))
 static HRESULT WINAPI set_bk(IImageList *list,COLORREF color,COLORREF *out)
 {
@@ -345,9 +352,9 @@ UNSUPPORTED(not_get_overlay,(IImageList *list,INT i,INT *index))
 static const IImageListVtbl list_vtable={
     .QueryInterface=query_list,.AddRef=add_list,.Release=release_list,
     .Add=add_com,.ReplaceIcon=replace_icon_com,.SetOverlayImage=not_set_overlay,
-    .Replace=not_replace,.AddMasked=not_add_masked,.Draw=draw_com,.Remove=not_remove,
-    .GetIcon=not_get_icon,.GetImageInfo=not_get_info,.Copy=not_copy,.Merge=not_merge,
-    .Clone=not_clone,.GetImageRect=not_get_rect,.GetIconSize=get_size_com,.SetIconSize=not_set_size,
+    .Replace=not_replace,.AddMasked=not_add_masked,.Draw=draw_com,.Remove=remove_com,
+    .GetIcon=get_icon_com,.GetImageInfo=not_get_info,.Copy=not_copy,.Merge=not_merge,
+    .Clone=not_clone,.GetImageRect=not_get_rect,.GetIconSize=get_size_com,.SetIconSize=set_size_com,
     .GetImageCount=get_count_com,.SetImageCount=not_set_count,.SetBkColor=set_bk,
     .GetBkColor=get_bk,.BeginDrag=not_begin_drag,.EndDrag=not_end_drag,.DragEnter=not_drag_enter,
     .DragLeave=not_drag_leave,.DragMove=not_drag_move,.SetDragCursorImage=not_set_drag_image,

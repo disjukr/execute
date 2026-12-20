@@ -40,6 +40,8 @@ INT WINAPI ImageList_ReplaceIcon(HIMAGELIST handle, INT index, HICON icon)
     strip->first = result;
     strip->count = 1;
     strip->icon = TRUE;
+    strip->pixels = (DWORD *)pixels;
+    strip->stride = edge;
     struct image_strip **link = &list->first;
     for (; *link; link = &(*link)->next) {
         if ((*link)->icon && (*link)->first == result) {

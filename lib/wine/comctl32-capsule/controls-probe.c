@@ -70,6 +70,16 @@ void WINAPI start(void)
     CHECK(dc && FillRect(dc,&paint,(HBRUSH)(COLOR_WINDOW+1)), 36);
     CHECK(ImageList_Draw(list,0,dc,0,0,ILD_NORMAL), 37);
     CHECK(ImageList_Draw(list,1,dc,16,0,ILD_NORMAL), 38);
+    HICON copy=ImageList_GetIcon(list,1,ILD_TRANSPARENT);
+    CHECK(copy && !ImageList_GetIcon(list,2,ILD_NORMAL), 71);
+    CHECK(ImageList_Remove(list,0) && ImageList_GetImageCount(list)==1 &&
+          ImageList_Draw(list,0,dc,0,0,ILD_NORMAL) && !ImageList_Remove(list,1), 72);
+    int width,height;
+    CHECK(ImageList_SetIconSize(list,16,16) && !ImageList_GetImageCount(list) &&
+          ImageList_ReplaceIcon(list,-1,copy)==0 && DestroyIcon(copy), 73);
+    CHECK(ImageList_Remove(list,-1) && !ImageList_GetImageCount(list) &&
+          ImageList_SetIconSize(list,32,24) && ImageList_GetIconSize(list,&width,&height) &&
+          width==32 && height==24, 74);
     CHECK(ReleaseDC(parent,dc) && ImageList_Destroy(list), 39);
 
     TASKDIALOG_BUTTON custom={902,L"Choose this"};

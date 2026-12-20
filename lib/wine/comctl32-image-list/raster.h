@@ -54,6 +54,8 @@ INT WINAPI ImageList_Add(HIMAGELIST handle,HBITMAP image,HBITMAP mask)
     if (!strip->bitmap || !owned_pixels || !SelectObject(strip->dc,strip->bitmap) ||
         !BitBlt(strip->dc,0,0,width,list->height,input,0,0,SRCCOPY)) goto done;
     for (size_t i=0;i<texels;++i) if (owned_pixels[i]&0xff000000u) goto done;
+    strip->pixels=owned_pixels;
+    strip->stride=width;
 
     RtlEnterCriticalSection(&registry_lock);
     if (count<=INT_MAX-list->count) {
