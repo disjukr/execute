@@ -955,7 +955,9 @@
     ["GetPackagesByPackageFamily","kernelbase.GetPackagesByPackageFamily"],
     ["IsValidLanguageGroup","kernelbase.IsValidLanguageGroup"],
     ["EnumSystemCodePagesW","kernelbase.EnumSystemCodePagesW"],
-    ["GetPackageFamilyName","kernelbase.GetPackageFamilyName"]
+    ["GetPackageFamilyName","kernelbase.GetPackageFamilyName"],
+    ["CreateNamedPipeA","kernelbase.CreateNamedPipeA"],
+    ["WaitNamedPipeA","kernelbase.WaitNamedPipeA"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

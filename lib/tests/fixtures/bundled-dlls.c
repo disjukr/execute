@@ -850,6 +850,17 @@ static void check_named_pipes(HMODULE kernel)
         GetLastError()!=ERROR_OPERATION_ABORTED) ExitProcess(2195);
     CloseHandle(io.hEvent);
     CloseHandle(server);
+
+    HANDLE (WINAPI *create_a)(LPCSTR,DWORD,DWORD,DWORD,DWORD,DWORD,DWORD,SECURITY_ATTRIBUTES *)=
+        (void *)required(kernel,"CreateNamedPipeA");
+    BOOL (WINAPI *wait_a)(LPCSTR,DWORD)=(void *)required(kernel,"WaitNamedPipeA");
+    static const char ansi[]="\\\\.\\pipe\\execute-bundled-pipe";
+    server=create_a(ansi,PIPE_ACCESS_DUPLEX,PIPE_TYPE_BYTE,1,256,256,50,NULL);
+    if (server==INVALID_HANDLE_VALUE || !wait_a(ansi,1000) || !wait(path,1000)) ExitProcess(42661);
+    client=CreateFileW(path,GENERIC_READ|GENERIC_WRITE,0,NULL,OPEN_EXISTING,0,NULL);
+    if (client==INVALID_HANDLE_VALUE || !WriteFile(client,"ok",2,&n,NULL) || n!=2 ||
+        !ReadFile(server,buf,2,&n,NULL) || n!=2 || buf[0]!='o' || buf[1]!='k' ||
+        !CloseHandle(client) || !CloseHandle(server)) ExitProcess(42662);
 }
 
 static void check_completion_port(HMODULE kernel)
