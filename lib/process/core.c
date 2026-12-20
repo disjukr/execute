@@ -73,9 +73,13 @@ static uint64_t process_affinity;
 
 /* C-created register files start zeroed, unlike the kwemu Zig defaults.
  * The x87 two-bit tags are all empty (11), not all valid (00), at startup. */
-static void init_x87(struct kw_x64_regs *context) {
+static void init_fp_state(struct kw_x64_regs *context) {
     context->fpu_cw = 0x037f;
     context->fpu_tw = 0xffff;
+    context->mxcsr = 0x1f80;
+    /* Match kwemu's x86-64-v3 reset state. XGETBV(0) exposes x87, XMM
+     * and YMM state to code checking OS support after CPUID.OSXSAVE. */
+    context->xcr0 = 0x7;
 }
 
 struct worker_thread {
@@ -425,8 +429,7 @@ EXPORT("init") unsigned init(uint64_t image_base, uint64_t entry_pc, uint32_t pi
     kw_x64_load_segment(&regs, 0, 0x2b);
     kw_x64_load_segment(&regs, 3, 0x2b);
     regs.rflags = 0x202;
-    regs.mxcsr = 0x1f80;
-    init_x87(&regs);
+    init_fp_state(&regs);
     regs.rip = entry_pc;
     regs.gpr[4] = active->stack_top - 40; // Win64 return PC and shadow space
     return 0;
@@ -1153,8 +1156,7 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t reserve, size_t comm
     kw_x64_load_segment(&t->context,3,0x2b);
     t->context.gs_base = allocation;
     t->context.rflags = 0x202;
-    t->context.mxcsr = 0x1f80;
-    init_x87(&t->context);
+    init_fp_state(&t->context);
     t->context.rip = start;
     t->context.gpr[1] = arg;
     t->context.gpr[4] = t->stack_top-40;

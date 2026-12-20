@@ -343,6 +343,22 @@ static void check_legacy_runtime(void)
         ExitProcess(218);
 }
 
+static DWORD WINAPI check_extended_state(void *unused)
+{
+    DWORD lo,hi;
+    __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+    return !hi && lo==7;
+}
+
+static void check_thread_cpu_state(void)
+{
+    if (!check_extended_state(NULL)) ExitProcess(1776);
+    DWORD status=0;
+    HANDLE thread=CreateThread(NULL,0,check_extended_state,NULL,0,NULL);
+    if (!thread || WaitForSingleObject(thread,INFINITE)!=WAIT_OBJECT_0 ||
+        !GetExitCodeThread(thread,&status) || status!=1 || !CloseHandle(thread)) ExitProcess(1777);
+}
+
 static void check_crt_environment(void)
 {
     HMODULE crt=LoadLibraryW(L"ucrtbase.dll");
@@ -2834,6 +2850,7 @@ void start(void)
     check_crt_calendar();
     check_crt_stream_table();
     check_crt_open();
+    check_thread_cpu_state();
     check_shell_ansi_paths();
     check_dialog_controls();
     check_association();
