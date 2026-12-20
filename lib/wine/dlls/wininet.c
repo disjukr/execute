@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
-/* WinINet on the offline PE32 desktop. There is no dialler, host
+/* WinINet on the offline desktop. There is no dialler, host
  * network interface or socket provider to establish a route through. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>

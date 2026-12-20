@@ -1,0 +1,25 @@
+LIBRARY wininet.dll
+EXPORTS
+InternetCheckConnectionA
+InternetCheckConnectionW
+InternetAttemptConnect
+InternetGetConnectedState
+InternetOpenA
+InternetOpenW
+InternetCloseHandle
+InternetConnectA
+InternetConnectW
+InternetSetStatusCallback
+InternetSetStatusCallbackA
+InternetSetStatusCallbackW
+InternetSetOptionA
+InternetSetOptionW
+InternetQueryOptionA
+InternetQueryOptionW
+HttpOpenRequestA
+HttpOpenRequestW
+HttpSendRequestA
+HttpSendRequestW
+InternetReadFile
+HttpQueryInfoA
+HttpQueryInfoW
