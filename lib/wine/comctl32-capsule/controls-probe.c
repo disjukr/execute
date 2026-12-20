@@ -4,6 +4,66 @@
 static HRESULT CALLBACK unsupported(HWND hwnd, UINT code, WPARAM wp, LPARAM lp, LONG_PTR data)
 { return E_NOTIMPL; }
 
+static int list_changes,list_reads;
+static LRESULT CALLBACK control_owner(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    if (msg==WM_NOTIFY) {
+        NMHDR *hdr=(NMHDR *)lp;
+        if (hdr->code==LVN_ITEMCHANGED) ++list_changes;
+        if (hdr->code==LVN_GETDISPINFOW) {
+            LVITEMW *item=&((NMLVDISPINFOW *)lp)->item;
+            if (item->mask&LVIF_TEXT) item->pszText=item->iItem==2 ? L"third" : L"other";
+            ++list_reads;
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd,msg,wp,lp);
+}
+
+static __declspec(noinline) void check_list(HWND parent)
+{
+    HWND list=CreateWindowExW(0,WC_LISTVIEWW,NULL,WS_CHILD|WS_VISIBLE|LVS_REPORT,
+                              0,0,450,200,parent,(HMENU)35,0,0);
+    CHECK(list,80);
+    LVCOLUMNW col={.mask=LVCF_TEXT|LVCF_WIDTH,.pszText=L"Name",.cx=145};
+    CHECK(SendMessageW(list,LVM_INSERTCOLUMNW,0,(LPARAM)&col)==0,81);
+    col.pszText=L"Size";
+    CHECK(SendMessageW(list,LVM_INSERTCOLUMNW,1,(LPARAM)&col)==1,82);
+    HWND head=(HWND)SendMessageW(list,LVM_GETHEADER,0,0);
+    CHECK(head && GetParent(head)==list && SendMessageW(head,HDM_GETITEMCOUNT,0,0)==2,83);
+    LVITEMW row={.mask=LVIF_TEXT|LVIF_PARAM,.pszText=L"\xd55c\xae00.txt",.lParam=0x100002233LL};
+    CHECK(SendMessageW(list,LVM_INSERTITEMW,0,(LPARAM)&row)==0 && SendMessageW(list,LVM_GETITEMCOUNT,0,0)==1,84);
+    row.iSubItem=1;
+    row.pszText=L"5";
+    CHECK(SendMessageW(list,LVM_SETITEMTEXTW,0,(LPARAM)&row),85);
+    WCHAR label[32];
+    row.pszText=label;
+    row.cchTextMax=32;
+    CHECK(SendMessageW(list,LVM_GETITEMTEXTW,0,(LPARAM)&row)==1 && label[0]=='5' && !label[1],86);
+    row.iSubItem=0;
+    row.lParam=0;
+    CHECK(SendMessageW(list,LVM_GETITEMW,0,(LPARAM)&row) && row.lParam==0x100002233LL && label[0]==0xd55c,87);
+    row.stateMask=row.state=LVIS_SELECTED|LVIS_FOCUSED;
+    CHECK(SendMessageW(list,LVM_SETITEMSTATE,0,(LPARAM)&row) && list_changes==1 &&
+          SendMessageW(list,LVM_GETSELECTEDCOUNT,0,0)==1 &&
+          SendMessageW(list,LVM_GETNEXTITEM,-1,LVNI_SELECTED)==0,88);
+    RECT r={0};
+    CHECK(SendMessageW(list,LVM_GETITEMRECT,0,(LPARAM)&r) && r.top>0 && r.bottom>r.top,89);
+    LVHITTESTINFO hit={.pt={154,r.top+1}};
+    CHECK(SendMessageW(list,LVM_SUBITEMHITTEST,0,(LPARAM)&hit)==0 && hit.iSubItem==1,90);
+    CHECK(SendMessageW(list,LVM_DELETEALLITEMS,0,0) && !SendMessageW(list,LVM_GETITEMCOUNT,0,0) &&
+          DestroyWindow(list),91);
+
+    list=CreateWindowExW(0,WC_LISTVIEWW,NULL,WS_CHILD|LVS_REPORT|LVS_OWNERDATA,
+                         0,0,400,120,parent,(HMENU)36,0,0);
+    CHECK(list && SendMessageW(list,LVM_SETITEMCOUNT,4,0),92);
+    CHECK(SendMessageW(list,LVM_GETITEMTEXTW,2,(LPARAM)&row)==5 && label[0]=='t' && list_reads,93);
+    CHECK(SendMessageW(list,LVM_SETITEMSTATE,3,(LPARAM)&row) &&
+          SendMessageW(list,LVM_GETNEXTITEM,-1,LVNI_SELECTED)==3 &&
+          SendMessageW(list,LVM_SETITEMCOUNT,2,0) && !SendMessageW(list,LVM_GETSELECTEDCOUNT,0,0),94);
+    CHECK(DestroyWindow(list),95);
+}
+
 static void check_tabs(HWND parent)
 {
     HWND tabs=CreateWindowExW(0,WC_TABCONTROLW,NULL,WS_CHILD|WS_VISIBLE|TCS_FIXEDWIDTH,
@@ -33,11 +93,12 @@ static void check_tabs(HWND parent)
 
 void WINAPI start(void)
 {
-    WNDCLASSW wc = {.lpfnWndProc=DefWindowProcW, .lpszClassName=L"crt-control-check"};
+    WNDCLASSW wc = {.lpfnWndProc=control_owner, .lpszClassName=L"crt-control-check"};
     CHECK(RegisterClassW(&wc), 10);
     HWND parent=CreateWindowExW(0,wc.lpszClassName,L"owner",WS_POPUP|WS_VISIBLE,12,12,480,260,0,0,0,0);
     CHECK(parent, 11);
     check_tabs(parent);
+    check_list(parent);
     HWND status=CreateStatusWindowW(WS_CHILD|WS_VISIBLE,L"Ready",parent,33);
     CHECK(status, 12);
     CHECK(GetParent(status)==parent, 13);

@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <commctrl.h>
+#include "control-font.h"
 
 enum { STATUS_HEIGHT = 22, STATUS_TOP = 2, STATUS_GAP = 2, STATUS_GRIP = 18 };
 
@@ -8,41 +9,13 @@ struct status_window {
     BOOL simple;
     BOOL positioning;
     INT parent_width, parent_height;
-    HFONT font;
-    HFONT default_font;
-    HANDLE registration;
+    struct control_font face;
     INT edges[256];
     WCHAR *text[257];
     UINT type[257];
 };
 
 static const WCHAR state_property[] = L"ExecuteStatusWindow";
-
-/* The stock System font is only a logical descriptor in compact GDI. Use
- * the same embedded face as the edit control when no usable font was set. */
-static HGDIOBJ select_status_font(HDC dc, struct status_window *state)
-{
-    if (state->font) {
-        HGDIOBJ old = SelectObject(dc, state->font);
-        if (old && old != HGDI_ERROR) {
-            TEXTMETRICW metrics;
-            if (GetTextMetricsW(dc, &metrics)) return old;
-            SelectObject(dc, old);
-        }
-    }
-    if (!state->default_font) {
-        HMODULE user = GetModuleHandleW(L"user32.dll");
-        HRSRC resource = FindResourceW(user, MAKEINTRESOURCEW(17201), MAKEINTRESOURCEW(10));
-        DWORD installed = 0;
-        if (resource && !state->registration)
-            state->registration = AddFontMemResourceEx(LockResource(LoadResource(user, resource)),
-                                                       SizeofResource(user, resource), NULL, &installed);
-        LOGFONTW request = {.lfHeight = -12, .lfWeight = FW_NORMAL,
-                            .lfCharSet = DEFAULT_CHARSET, .lfFaceName = L"Tahoma"};
-        state->default_font = CreateFontIndirectW(&request);
-    }
-    return state->default_font ? SelectObject(dc, state->default_font) : NULL;
-}
 
 static BOOL part_rect(HWND window, struct status_window *state, UINT index, RECT *rect)
 {
@@ -123,8 +96,7 @@ static LRESULT CALLBACK status_proc(HWND window, UINT message, WPARAM wparam, LP
     switch (message) {
     case WM_NCDESTROY:
         RemovePropW(window, state_property);
-        if (state->default_font) DeleteObject(state->default_font);
-        if (state->registration) RemoveFontMemResourceEx(state->registration);
+        release_control_font(&state->face);
         for (UINT i = 0; i <= 256; ++i) set_text(state, i, 0, NULL);
         HeapFree(GetProcessHeap(), 0, state);
         break;
@@ -132,11 +104,11 @@ static LRESULT CALLBACK status_proc(HWND window, UINT message, WPARAM wparam, LP
         dock_status(window, state);
         return 0;
     case WM_SETFONT:
-        state->font = (HFONT)wparam;
+        state->face.font = (HFONT)wparam;
         if (LOWORD(lparam)) InvalidateRect(window, NULL, FALSE);
         return 0;
     case WM_GETFONT:
-        return (LRESULT)state->font;
+        return (LRESULT)state->face.font;
     case WM_SETTEXT:
         if (!set_text(state, 0, 0, (const WCHAR *)lparam)) return FALSE;
         InvalidateRect(window, NULL, FALSE);
@@ -201,7 +173,7 @@ static LRESULT CALLBACK status_proc(HWND window, UINT message, WPARAM wparam, LP
         if (!dc) return 0;
         RECT client;
         if (GetClientRect(window, &client)) {
-            HGDIOBJ old_font = select_status_font(dc, state);
+            HGDIOBJ old_font = select_control_font(dc, &state->face);
             INT old_mode = SetBkMode(dc, TRANSPARENT);
             HBRUSH face = CreateSolidBrush(RGB(240,240,240));
             HBRUSH line = CreateSolidBrush(RGB(215,215,215));
@@ -253,12 +225,14 @@ static BOOL register_status_class(void)
 /* Wine USER32 also asks for a class when an application creates its status
  * bar directly, without going through CreateStatusWindowW. */
 BOOL register_tab_class(void);
+BOOL register_list_class(void);
 
 BOOLEAN WINAPI RegisterClassNameW(LPCWSTR name)
 {
     if (IS_INTRESOURCE(name)) return FALSE;
     if (CompareStringOrdinal(name, -1, STATUSCLASSNAMEW, -1, TRUE) == CSTR_EQUAL) return register_status_class();
     if (CompareStringOrdinal(name, -1, WC_TABCONTROLW, -1, TRUE) == CSTR_EQUAL) return register_tab_class();
+    if (CompareStringOrdinal(name, -1, WC_LISTVIEWW, -1, TRUE) == CSTR_EQUAL) return register_list_class();
     return FALSE;
 }
 
