@@ -5,6 +5,7 @@ import { readFolderFile } from "../../src/folder-storage";
 
 const query = new URLSearchParams(location.search);
 const search = query.get("search");
+const privateAssembly = search?.startsWith("private");
 const bundled = query.get("bundled");
 const stack = query.get("stack");
 const shared = query.get("shared");
@@ -16,6 +17,7 @@ const executable = stack ? (stack === "worker" ? "worker-loader-stack.exe" :
   : shared ? (shared === "write" ? "shared-user-data-write.exe" : "shared-user-data.exe")
   : bundled ? (bundled === "default-user" ? "gui-basics.exe" : "dll-precedence.exe")
   : apiSet ? `api-set-${apiOverride}${apiSet}.exe`
+  : privateAssembly ? "private-assembly.exe"
   : search ? "dll-search.exe"
   : query.has("dll") ? "delay-host.exe"
   : query.has("crt") ? "delay-import-crt.exe" : "delay-import.exe";
@@ -99,7 +101,22 @@ if (search) {
   for (const [folder, value] of [["cwd", 67], ["apps", 65], ["package", 80]] as const) {
     files.writeFile("C:\\" + folder + "\\neighbor.dat", new Uint8Array([value]));
   }
-  if (search !== "none") {
+  if (privateAssembly) {
+    const subdir = "C:\\apps\\1.2.3.4\\";
+    const version = search === "private-mismatch" ? "2.0.0.0" : "1.2.3.4";
+    const manifest = `<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+      <assemblyIdentity type="win32" name="1.2.3.4" version="${version}" processorArchitecture="amd64"/>
+      <file name="delay-parent.dll"/>
+      <file name="Delay-Target.DLL"/>
+      <file name="..\\dynamic-target.dll"/>
+    </assembly>`;
+    files.writeFile(subdir + "1.2.3.4.manifest", new Blob([manifest]));
+    files.writeFile(subdir + "delay-parent.dll", parent);
+    files.writeFile(subdir + "delay-target.dll", packaged);
+    // Presence in the assembly directory does not declare a redirect.
+    files.writeFile(subdir + "dynamic-target.dll", packaged);
+    if (search === "private-shadow") files.writeFile("C:\\apps\\1.2.3.4.dll", regular);
+  } else if (search !== "none") {
     dllSearch = {
       async packageCandidates(request) {
         requested.push(request);

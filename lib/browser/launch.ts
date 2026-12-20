@@ -1,4 +1,5 @@
 import { withAppSdkDispatcher } from "./package-dispatcher";
+import { withPrivateAssemblies } from "./private-assemblies.ts";
 import { attachDirectoryWatchHost } from "./directory-watch-transport.ts";
 import { guestApiSet } from "./api-set-schema.js";
 import type { ExecuteDllSearch } from "./dll-search";
@@ -172,6 +173,7 @@ export async function runExecutable(
   if (!image) throw Error("Executable not found: " + path);
   const {locale} = regionalSettings;
   const x86 = isI386(image);
+  dllSearch = withPrivateAssemblies(path, image, x86, fileSystem, dllSearch, signal);
   const libraries = x86 ? [
     "kernelbase.dll",
     "user32.dll",

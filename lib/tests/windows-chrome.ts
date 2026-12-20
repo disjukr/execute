@@ -195,7 +195,6 @@ async function prepare() {
   const launch = (drained: () => void) => runExecutable({path:app + "chrome.exe", args, d3d11Preview:false}, {
     display, assetsURL:"../assets/", locale:"ko_KR", fileSystem, filePicker,
     registry, signal:controller.signal, isMuted:() => !interactive,
-    dllSearch:{packageCandidates:({name}) => [app + version + "\\" + name]},
     dataProtectionKey,
     network:testNetwork(path => {
       if (probe.requests.length < 256) probe.requests.push(path);

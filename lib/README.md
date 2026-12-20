@@ -396,8 +396,18 @@ lookups, not explicit paths or ordinary file I/O.
 
 For a DLL name in the compatibility bundle, Execute uses its own DLL without
 calling the package hook or reading the guest filesystem. For unbundled names,
-Execute checks the package candidates, the executable directory, the guest
-system DLL directory (`System32` or `SysWOW64`), then the working directory.
+Execute checks the package candidates, private assembly redirects, the executable
+directory, the guest system DLL directory (`System32` or `SysWOW64`), then the
+working directory.
+
+Execute reads direct, language-neutral private assembly references from the
+executable's embedded manifest (resource 24, ID 1). It looks for `Name.manifest`
+beside the executable and in the `Name` subdirectory. A matching `Name.dll`
+takes precedence and stops this standalone manifest search. Only declared
+DLL basenames in an assembly with a matching identity, version and architecture
+are redirected. The lookup uses the guest file system and lasts for one
+launch, including children running the same executable. It does not implement
+WinSxS, policy redirects, signed dependencies or nested assemblies.
 An embedding can explicitly opt specific DLL basenames into the old order via
 `dllSearch.filesystemFirst`; a missing file then falls back to the bundle.
 A System32 path also matches a bundled module already registered by basename.
