@@ -12,6 +12,7 @@ struct guest_dialog_info {
     BOOL ansi, modal, ended, restore_owner, use_default_focus;
     INT_PTR result;
     HFONT font, owned_font;
+    INT unit_x, unit_y;
     BYTE *owned_template;
     UINT default_id;
     ULONG_PTR extra[3];
@@ -36,6 +37,53 @@ static struct guest_dialog_info *dialog_lookup(HWND hwnd)
     if (info) InterlockedIncrement(&info->refs);
     LeaveCriticalSection(&guest_dialog_lock);
     return info;
+}
+
+/* Wine user32/dialog.c uses the font metrics captured at creation. */
+BOOL WINAPI MapDialogRect(HWND hwnd, RECT *rect)
+{
+    if (!rect) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    struct guest_dialog_info *info=dialog_lookup(hwnd);
+    if (!info) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
+    rect->left=MulDiv(rect->left,info->unit_x,4);
+    rect->right=MulDiv(rect->right,info->unit_x,4);
+    rect->top=MulDiv(rect->top,info->unit_y,8);
+    rect->bottom=MulDiv(rect->bottom,info->unit_y,8);
+    dialog_release(info);
+    return TRUE;
+}
+
+/* A control may set these flags before it belongs to a dialog. The guest
+ * has one desktop DPI, so changing the policy does not itself resize it. */
+static const WCHAR dialog_control_dpi[]=L"Execute.DialogControlDpiChangeBehavior";
+static BOOL dialog_control_access(HWND hwnd)
+{
+    DWORD pid;
+    if (!GetWindowThreadProcessId(hwnd,&pid)) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    if (pid!=GetCurrentProcessId()) { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }
+    return TRUE;
+}
+
+DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS WINAPI GetDialogControlDpiChangeBehavior(HWND hwnd)
+{
+    if (!dialog_control_access(hwnd)) return DCDC_DEFAULT;
+    return (DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS)(UINT_PTR)GetPropW(hwnd,dialog_control_dpi);
+}
+
+BOOL WINAPI SetDialogControlDpiChangeBehavior(HWND hwnd, DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS mask,
+                                             DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS values)
+{
+    if (!dialog_control_access(hwnd)) return FALSE;
+    EnterCriticalSection(&guest_dialog_lock);
+    UINT old=(UINT_PTR)GetPropW(hwnd,dialog_control_dpi);
+    UINT next=(old & ~mask) | (values & mask);
+    BOOL ok=TRUE;
+    if (next!=old) {
+        if (next) ok=SetPropW(hwnd,dialog_control_dpi,(HANDLE)(UINT_PTR)next);
+        else ok=RemovePropW(hwnd,dialog_control_dpi)!=NULL;
+    }
+    LeaveCriticalSection(&guest_dialog_lock);
+    return ok;
 }
 
 static BOOL has_guest_dialog(HWND hwnd)
@@ -303,12 +351,12 @@ static HWND dialog_create_template(HINSTANCE module, const BYTE *bytes, DWORD si
     info->ansi=ansi;
     info->modal=modal;
     info->extra[1]=(ULONG_PTR)callback;
-    INT unit_x,unit_y;
-    if (!dialog_font_units(info,&resource,&unit_x,&unit_y)) {
+    if (!dialog_font_units(info,&resource,&info->unit_x,&info->unit_y)) {
         dialog_release(info);
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
     }
+    INT unit_x=info->unit_x,unit_y=info->unit_y;
     DWORD style=resource.style|DS_3DLOOK,ex=resource.ex;
     if (style&DS_CONTROL) style&=~(WS_CAPTION|WS_SYSMENU);
     if ((style&DS_CONTROL) || !(style&WS_CHILD)) ex|=WS_EX_CONTROLPARENT;

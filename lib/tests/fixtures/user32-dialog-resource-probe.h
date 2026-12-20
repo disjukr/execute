@@ -21,6 +21,36 @@ static LRESULT CALLBACK resource_control_proc(HWND hwnd, UINT msg, WPARAM wp, LP
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 
+static void check_dialog_scaling(HWND hwnd, HWND control)
+{
+    HMODULE user=GetModuleHandleW(L"user32.dll");
+    BOOL (WINAPI *map)(HWND,RECT *)=(void *)required(user,"MapDialogRect");
+    typedef DIALOG_CONTROL_DPI_CHANGE_BEHAVIORS policy;
+    policy (WINAPI *get)(HWND)=(void *)required(user,"GetDialogControlDpiChangeBehavior");
+    BOOL (WINAPI *set)(HWND,policy,policy)=(void *)required(user,"SetDialogControlDpiChangeBehavior");
+    RECT rect={5,7,38,12}, child;
+    if (!map(hwnd,&rect) || !GetWindowRect(control,&child) ||
+        child.right-child.left!=rect.right || child.bottom-child.top!=rect.bottom) ExitProcess(25001);
+    POINT origin={child.left,child.top};
+    if (!ScreenToClient(hwnd,&origin) || origin.x!=rect.left || origin.y!=rect.top) ExitProcess(25002);
+    RECT signed_units={-4,-8,4,8};
+    if (!map(hwnd,&signed_units) || signed_units.right<=0 || signed_units.bottom<=0 ||
+        signed_units.left!=-signed_units.right || signed_units.top!=-signed_units.bottom ||
+        map(control,&rect)) ExitProcess(25003);
+
+    if (get(control)!=DCDC_DEFAULT ||
+        !set(control,DCDC_DISABLE_FONT_UPDATE,DCDC_DISABLE_FONT_UPDATE|DCDC_DISABLE_RELAYOUT) ||
+        get(control)!=DCDC_DISABLE_FONT_UPDATE ||
+        !set(control,DCDC_DISABLE_RELAYOUT,DCDC_DISABLE_RELAYOUT) ||
+        get(control)!=(DCDC_DISABLE_FONT_UPDATE|DCDC_DISABLE_RELAYOUT) ||
+        !set(control,DCDC_DISABLE_FONT_UPDATE,DCDC_DEFAULT) || get(control)!=DCDC_DISABLE_RELAYOUT ||
+        get(hwnd)!=DCDC_DEFAULT || !set(control,DCDC_DISABLE_RELAYOUT,DCDC_DEFAULT) ||
+        get(control)!=DCDC_DEFAULT) ExitProcess(25004);
+    SetLastError(0);
+    if (set(NULL,DCDC_DISABLE_RELAYOUT,DCDC_DEFAULT) || GetLastError()!=ERROR_INVALID_HANDLE)
+        ExitProcess(25005);
+}
+
 static INT_PTR CALLBACK resource_dialog_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg==WM_INITDIALOG) {
@@ -31,6 +61,7 @@ static INT_PTR CALLBACK resource_dialog_proc(HWND hwnd, UINT msg, WPARAM wp, LPA
             !GetWindowLongPtrW(hwnd,DWLP_DLGPROC) || IsWindowVisible(hwnd) ||
             IsWindowEnabled(resource_owner)!=(lp==1))
             ExitProcess(220);
+        check_dialog_scaling(hwnd,control);
         if (SetWindowLongPtrW(hwnd,DWLP_USER,lp) || GetWindowLongPtrW(hwnd,DWLP_USER)!=lp)
             ExitProcess(221);
         if (lp==2 && !resource_end_dialog(hwnd,dialog_resource_result)) ExitProcess(222);
