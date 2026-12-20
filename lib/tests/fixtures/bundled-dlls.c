@@ -582,6 +582,26 @@ static void check_thread_affinity(HMODULE kernel)
         !GetExitCodeThread(worker,&code) || code!=(mask==2) || !CloseHandle(worker)) ExitProcess(2163);
 }
 
+static void check_large_pipe(void)
+{
+    HANDLE reader,writer;
+    DWORD count=16*1024*1024+1,inbound,outbound,read,available;
+    BYTE *bytes=VirtualAlloc(NULL,count,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+    if (!bytes || !CreatePipe(&reader,&writer,NULL,count) ||
+        !GetNamedPipeInfo(reader,NULL,&outbound,&inbound,NULL) || inbound!=count || outbound!=count)
+        ExitProcess(42658);
+    bytes[0]=7;
+    bytes[count-1]=91;
+    if (!WriteFile(writer,bytes,count,&read,NULL) || read!=count) ExitProcess(42659);
+    bytes[count-1]=0;
+    if (!PeekNamedPipe(reader,bytes,count,&read,&available,NULL) ||
+        read!=count || available!=count || bytes[count-1]!=91) ExitProcess(42660);
+    bytes[0]=bytes[count-1]=0;
+    if (!ReadFile(reader,bytes,count,&read,NULL) || read!=count || bytes[0]!=7 || bytes[count-1]!=91)
+        ExitProcess(42661);
+    if (!CloseHandle(writer) || !CloseHandle(reader) || !VirtualFree(bytes,0,MEM_RELEASE)) ExitProcess(42662);
+}
+
 static void check_native_read(void)
 {
     HMODULE nt=GetModuleHandleW(L"ntdll.dll");
@@ -2274,6 +2294,7 @@ static void check_wine_imports(void)
     check_named_pipes(kernel32);
     check_null_device();
     check_native_read();
+    check_large_pipe();
     check_console_lifetime(kernel32);
     check_native_environment();
     check_runtime_environment(kernel32);
