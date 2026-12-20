@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Keep IStream calls in the caller's ABI. Decode into the same owned GDI+
  * bitmap as Scan0 and release the encoded bytes before returning. */
-static GpStatus gdip_decode_image(const BYTE *bytes,ULONG size,GpImage **out)
+static GpStatus gdip_decode_image(const BYTE *bytes,SIZE_T size,GpImage **out)
 {
     if (size>=sizeof(BITMAPFILEHEADER) && bytes[0]=='B' && bytes[1]=='M') {
         BITMAPFILEHEADER file;
@@ -18,7 +18,7 @@ static GpStatus gdip_decode_image(const BYTE *bytes,ULONG size,GpImage **out)
     image.format=PNG_FORMAT_BGRA;
     GpBitmap *bitmap=NULL;
     GpStatus status=OutOfMemory;
-    if (image.width<=16384 && image.height<=16384 && (UINT64)image.width*image.height<=16777216)
+    if (image.width<=INT_MAX && image.height<=INT_MAX)
         status=GdipCreateBitmapFromScan0(image.width,image.height,0,PixelFormat32bppARGB,NULL,&bitmap);
     if (status==Ok) {
         if (png_image_finish_read(&image,NULL,bitmap->bits,bitmap->stride,NULL)) {
@@ -36,12 +36,13 @@ static GpStatus gdip_decode_image(const BYTE *bytes,ULONG size,GpImage **out)
 static GpStatus gdip_read_image(IStream *stream,HANDLE file,ULONGLONG length,GpImage **out)
 {
     if (!length) return UnknownImageFormat;
-    if (length>0x10000000) return OutOfMemory;
+    if (length>SIZE_MAX) return OutOfMemory;
     BYTE *buffer=gdip_alloc((SIZE_T)length);
     if (!buffer) return OutOfMemory;
-    ULONG pos=0;
+    SIZE_T pos=0;
     while (pos<length) {
-        ULONG read=0,request=(ULONG)length-pos;
+        /* ReadFile and IStream::Read use a per-call ULONG even on Win64. */
+        ULONG read=0,request=length-pos>MAXDWORD ? MAXDWORD : (ULONG)(length-pos);
         if (stream) {
             if (FAILED(stream->lpVtbl->Read(stream,buffer+pos,request,&read))) break;
         } else if (!ReadFile(file,buffer+pos,request,&read,NULL)) break;

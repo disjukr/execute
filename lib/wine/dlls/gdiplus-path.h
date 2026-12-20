@@ -301,7 +301,9 @@ static GpStatus render_path(GpGraphics *g, GpBrush *brush, GpPen *pen, GpPath *s
     for (INT i = 0; i < path->pathdata.Count; i++)
     {
         REAL x = path->pathdata.Points[i].X, y = path->pathdata.Points[i].Y;
-        if (!(x > -0x1000000 && y > -0x1000000 && x < 0x1000000 && y < 0x1000000))
+        /* Leave room for the two-pixel raster bounds below. */
+        if (!((double)x >= INT_MIN+1 && (double)y >= INT_MIN+1 &&
+              (double)x <= INT_MAX-2 && (double)y <= INT_MAX-2))
         {
             status = InvalidParameter;
             goto done;
@@ -332,9 +334,15 @@ static GpStatus render_path(GpGraphics *g, GpBrush *brush, GpPen *pen, GpPath *s
     const ARGB color = ((GpSolidFill *)brush)->color;
     const INT samples = g->smoothing == SmoothingModeAntiAlias || g->smoothing == SmoothingModeHighQuality ? 4 : 1;
     const REAL shift = g->pixeloffset == PixelOffsetModeHalf || g->pixeloffset == PixelOffsetModeHighQuality ? 0.5f : 0;
-    const INT w = x1 - x0, rows = min(16,y1 - y0);
-    ARGB *pixels = w <= 16384 ? malloc(w * rows * sizeof(*pixels)) : NULL;
-    INT *edges = pixels ? malloc(w * samples * sizeof(*edges)) : NULL;
+    if ((INT64)x1-x0 > INT_MAX/4)
+    {
+        gp_end(g,dc,FALSE);
+        status = OutOfMemory;
+        goto done;
+    }
+    const INT w = x1 - x0, rows = min(16,(INT64)y1 - y0);
+    ARGB *pixels = calloc(w,rows * sizeof(*pixels));
+    INT *edges = pixels ? calloc(w,samples * sizeof(*edges)) : NULL;
     if (!edges)
     {
         free(pixels);
@@ -344,14 +352,14 @@ static GpStatus render_path(GpGraphics *g, GpBrush *brush, GpPen *pen, GpPath *s
     }
     REAL offset = shift + 0.5f / samples - 0.5f;
     BOOL ok = TRUE;
-    for (INT y = y0; y < y1 && ok; y += rows)
+    for (INT y = y0; y < y1 && ok;)
     {
-        INT h = min(rows,y1 - y);
+        INT h = min(rows,(INT64)y1 - y);
         BOOL any = FALSE;
-        memset(pixels,0,w * h * sizeof(*pixels));
+        memset(pixels,0,(SIZE_T)w * h * sizeof(*pixels));
         for (INT j = 0; j < h; j++)
         {
-            ARGB *row = pixels + j * w;
+            ARGB *row = pixels + (SIZE_T)j * w;
             for (INT v = 0; v < samples; v++)
             {
                 INT winding = 0;
@@ -370,6 +378,7 @@ static GpStatus render_path(GpGraphics *g, GpBrush *brush, GpPen *pen, GpPath *s
             }
         }
         if (any) ok = ExecuteDrawArgb(dc,x0,y,w,h,(const BYTE *)pixels,w * 4,w,h,gp_alpha_target(g));
+        y+=h;
     }
     free(edges);
     free(pixels);

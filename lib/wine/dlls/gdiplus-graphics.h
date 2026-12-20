@@ -183,7 +183,9 @@ static GpStatus bitmap_dc(GpGraphics *g,HDC *out)
     if (!g->image || g->image_type!=ImageTypeBitmap) return InvalidParameter;
     GpBitmap *b=(GpBitmap *)g->image;
     if (b->lockmode) return ObjectBusy;
-    if (b->width>16384 || b->height>16384 || (UINT64)b->width*b->height>16777216) return OutOfMemory;
+    /* The temporary ARGB DIB needs a signed byte stride and a DWORD image
+     * size, independently of the source bitmap's native pixel format. */
+    if (b->width>INT_MAX/4 || (UINT64)b->width*b->height>MAXDWORD/4) return OutOfMemory;
     if (!g->temp_hdc) {
         BITMAPINFO info={.bmiHeader={sizeof(BITMAPINFOHEADER),b->width,-b->height,1,32,BI_RGB}};
         HDC dc=CreateCompatibleDC(NULL);

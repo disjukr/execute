@@ -73,6 +73,17 @@ static void check_paths(HMODULE g)
         GdipGetPointCount(path,&count) || count<5 ||
         GdipDeletePath(path) || GdipDeleteBrush(brush) || GdipDeletePen(pen) ||
         GdipDeleteGraphics(graphics) || GdipDisposeImage(bitmap)) ExitProcess(178);
+    /* Long, narrow images must survive both the temporary bitmap DC and
+     * a single filled path spanning the whole row. */
+    enum { width=32771 };
+    if (GdipCreateBitmapFromScan0(width,2,0,0x26200a,NULL,&bitmap) ||
+        GdipGetImageGraphicsContext(bitmap,&graphics) ||
+        GdipCreateSolidFill(0xffab1234,&brush) || GdipCreatePath(0,&path) ||
+        GdipAddPathRectangleI(path,0,0,width,1) || GdipFillPath(graphics,brush,path) ||
+        GdipBitmapGetPixel(bitmap,width-1,0,&color) || color!=0xffab1234 ||
+        GdipBitmapGetPixel(bitmap,width-1,1,&color) || color ||
+        GdipDeletePath(path) || GdipDeleteBrush(brush) ||
+        GdipDeleteGraphics(graphics) || GdipDisposeImage(bitmap)) ExitProcess(179);
 }
 
 void start(void)

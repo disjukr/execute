@@ -10,17 +10,17 @@ static GpStatus gdip_load_dib(const void *data,SIZE_T size,SIZE_T offset,GpBitma
         h.biHeight==INT_MIN || h.biPlanes!=1) return InvalidParameter;
     if (h.biCompression!=BI_RGB || (h.biBitCount!=24 && h.biBitCount!=32)) return NotImplemented;
     UINT width=h.biWidth,height=h.biHeight<0?-h.biHeight:h.biHeight;
-    if ((UINT64)width*height>16777216 || width>16384 || height>16384) return OutOfMemory;
-    UINT stride=((width*h.biBitCount+31)/32)*4;
-    SIZE_T header=h.biSize+(SIZE_T)h.biClrUsed*sizeof(RGBQUAD);
+    UINT64 stride=(((UINT64)width*h.biBitCount+31)/32)*4;
+    UINT64 header=h.biSize+(UINT64)h.biClrUsed*sizeof(RGBQUAD);
+    if (header>size) return InvalidParameter;
     if (!offset) offset=header;
-    if (offset<header || offset>size || stride*height>size-offset) return InvalidParameter;
+    if (offset<header || offset>size || stride>(size-offset)/height) return InvalidParameter;
     GpStatus status=GdipCreateBitmapFromScan0(width,height,0,
         h.biBitCount==24?PixelFormat24bppRGB:PixelFormat32bppRGB,NULL,out);
     if (status!=Ok) return status;
     const BYTE *pixels=(const BYTE *)data+offset;
     for (UINT y=0;y<height;++y)
-        memcpy((*out)->bits+y*(*out)->stride,pixels+(h.biHeight<0?y:height-1-y)*stride,stride);
+        memcpy((*out)->bits+(SIZE_T)y*(*out)->stride,pixels+(h.biHeight<0?y:height-1-y)*stride,stride);
     return Ok;
 }
 
