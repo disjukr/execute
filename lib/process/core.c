@@ -4800,6 +4800,12 @@ static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, 
     uint32_t prior_return = active->return_value;
     regs.rip = pc;
     regs.gpr[4] = ((saved.gpr[4]-32) & ~(uint64_t)15) - 40;
+    /* The callback trampoline pushes a return address without retiring an
+     * emulated CALL. Commit the guard page just as the CPU fault path would. */
+    if (regs.gpr[4]>=active->stack_bottom && regs.gpr[4]<active->stack_limit) {
+        uint32_t status=grow_guest_stack(active->teb,active->stack_bottom,&active->stack_limit,regs.gpr[4]);
+        if (status) guest_memory_fault(regs.gpr[4],WRITE,status);
+    }
     guest_write(regs.gpr[4],&gates,8);
     regs.gpr[1] = arg1;
     regs.gpr[2] = arg2;
