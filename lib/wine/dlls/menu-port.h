@@ -13,6 +13,7 @@ struct display_menu {
     HWND system_owner;
     MENUINFO info;
     struct display_menu *self;
+    struct display_menu *system_peer;
 };
 static BOOL publish_system_menu(struct display_menu *menu);
 static void clear_system_menu(struct display_menu *menu);
@@ -35,6 +36,18 @@ static BOOL NtUserDestroyMenu(HMENU handle)
 {
     struct display_menu *menu=(void *)handle;
     if (!menu) return FALSE;
+    /* GetMenuBarInfo exposes the one-entry parent of GetSystemMenu.
+     * Either handle can be destroyed, including after RemoveMenu. */
+    struct display_menu *peer=menu->system_peer;
+    if (peer) {
+        peer->system_peer=menu->system_peer=NULL;
+        if (menu->system_owner) {
+            for (struct display_menu_item *entry=peer->first;entry;entry=entry->next)
+                if (entry->submenu==handle) entry->submenu=NULL;
+            NtUserDestroyMenu((HMENU)peer);
+        }
+    }
+    clear_system_menu(menu);
     struct display_menu_item *item=menu->first;
     while (item) {
         struct display_menu_item *next=item->next;
@@ -48,7 +61,6 @@ static BOOL NtUserDestroyMenu(HMENU handle)
 BOOL WINAPI DestroyMenu(HMENU menu)
 {
     if (!menu || !HeapValidate(GetProcessHeap(),0,menu)) return FALSE;
-    clear_system_menu((struct display_menu *)menu);
     return NtUserDestroyMenu(menu);
 }
 static BOOL append_resource_item(HMENU menu,UINT pos,BOOL by_pos,const MENUITEMINFOW *m)

@@ -554,8 +554,8 @@
 .execute-window nav {
   user-select: none;
   display: flex;
-  gap: 1px;
-  padding: 1px 4px;
+  /* GUEST_FRAME_MENU in the guest's client area calculation. */
+  height: 19px;
 }
 .execute-window nav details {
   position: relative;
@@ -595,6 +595,12 @@
   padding: 5px 9px;
   text-align: left;
   border-radius: 4px;
+}
+.execute-window > nav > details > summary,
+.execute-window > nav > button {
+  padding: 0 7px;
+  line-height: 19px;
+  white-space: nowrap;
 }
 .execute-window nav button:hover,
 .execute-popup button:hover {

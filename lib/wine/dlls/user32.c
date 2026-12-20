@@ -3933,6 +3933,7 @@ BOOL WINAPI ShowWindowAsync(HWND hwnd,int command)
 #include "user32-display-paths.h"
 #endif
 #include "user32-menu-items.h"
+#include "user32-menu-geometry.h"
 
 #ifdef _WIN64
 BOOL WINAPI SetMenu(HWND hwnd,HMENU menu)
