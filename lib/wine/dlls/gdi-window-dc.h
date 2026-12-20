@@ -41,6 +41,7 @@ HDC WINAPI ExecuteBorrowWindowDC(HWND hwnd)
     view->borrowed_window_dc=TRUE;
     InterlockedIncrement(&view->window_backing->refs);
     dc->physDev=&view->dev;
+    init_device_font(dc);
     refresh_window_dc(dc); /* The owner DC is still acquired. */
     const HDC handle=dc->hSelf;
     release_dc_ptr(dc);

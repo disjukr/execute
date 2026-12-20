@@ -706,7 +706,7 @@ UINT16 WINAPI ExecuteFontGlyphIndex(const struct registered_font_resource *font,
  * The logical HFONT is unchanged, GetTextFaceW reports the realized face. */
 static struct registered_font_resource *ui_face(const LOGFONTW *request,UINT length)
 {
-    static const WCHAR *const names[]={L"Tahoma",L"MS Shell Dlg",L"MS Shell Dlg 2",L"Segoe UI",L"Microsoft Sans Serif"};
+    static const WCHAR *const names[]={L"System",L"Tahoma",L"MS Shell Dlg",L"MS Shell Dlg 2",L"Segoe UI",L"Microsoft Sans Serif"};
     static struct registered_font_resource *cache[2];
     BOOL bold=request->lfWeight>=FW_SEMIBOLD;
     if (request->lfItalic || (request->lfCharSet!=DEFAULT_CHARSET && request->lfCharSet!=ANSI_CHARSET))
@@ -795,6 +795,27 @@ static struct registered_font_resource *realize_gdi_face(const LOGFONTW *request
         return fallback;
     }
     return NULL;
+}
+
+/* Keep the initial SYSTEM_FONT and subsequent SelectObject calls on the
+ * same realization path. The font object is locked by the caller. */
+static void select_device_font(DC *dc,const LOGFONTW *request)
+{
+    if (dc->physDev==&dc->nulldrv) return;
+    browser_device *device=(browser_device *)dc->physDev;
+    struct registered_font_resource *prior=device->selected_face;
+    device->selected_face=realize_gdi_face(request,&device->selected_metrics,&device->selected_scale);
+    device->selected_quality=request->lfQuality;
+    release_gdi_face(prior);
+}
+
+static void init_device_font(DC *dc)
+{
+    struct logical_font *font=GDI_GetObjPtr(dc->hFont,NTGDI_OBJ_FONT);
+    if (font) {
+        select_device_font(dc,&font->logfont);
+        GDI_ReleaseObj(dc->hFont);
+    }
 }
 
 #include "gdi-font-widths.h"
@@ -1572,6 +1593,7 @@ static HDC create_display_dc(HWND hwnd,INT width,INT height,HMENU menu,INT scale
     dc->attr->vis_rect=dc->device_rect=(RECT){0,0,width,height};
     device->dev=(struct gdi_physdev){&null_driver,dc->physDev,dc->hSelf};
     dc->physDev=&device->dev;
+    init_device_font(dc);
     /* Only the guest backing provider chooses this virtualization. A
      * canvas HiDPI presentation or application map mode does not. */
     device->dpi_scale=scale;
@@ -1642,6 +1664,7 @@ static HDC create_display_metrics_dc(BOOL borrowed)
     metrics->dpi_scale=1;
     metrics->tid=GetCurrentThreadId();
     dc->physDev=&metrics->dev;
+    init_device_font(dc);
     HDC hdc=dc->hSelf;
     release_dc_ptr(dc);
     return hdc;
@@ -2631,14 +2654,7 @@ HGDIOBJ WINAPI SelectObject(HDC h,HGDIOBJ obj)
         if (dc) {
             previous=dc->hFont;
             dc->hFont=GDI_inc_ref_count(obj);
-            if (dc->physDev!=&dc->nulldrv) {
-                browser_device *device=(browser_device *)dc->physDev;
-                struct registered_font_resource *prior=device->selected_face;
-                device->selected_face=realize_gdi_face(&font->logfont,&device->selected_metrics,
-                                                      &device->selected_scale);
-                device->selected_quality=font->logfont.lfQuality;
-                release_gdi_face(prior);
-            }
+            select_device_font(dc,&font->logfont);
             GDI_dec_ref_count(previous);
             release_dc_ptr(dc);
         }
@@ -2690,7 +2706,7 @@ INT WINAPI GetTextFaceW(HDC hdc, INT count, WCHAR *name)
     browser_device *device = (browser_device *)dc->physDev;
     struct logical_font *logical = NULL;
     const WCHAR *face = NULL;
-    if (dc->physDev != &dc->nulldrv && device->selected_face)
+    if (dc->hFont != system_font && dc->physDev != &dc->nulldrv && device->selected_face)
         face = device->selected_face->face.family;
     else if ((logical = GDI_GetObjPtr(dc->hFont, NTGDI_OBJ_FONT)))
         face = logical->logfont.lfFaceName;

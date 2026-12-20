@@ -216,7 +216,7 @@ void start(void)
         ExitProcess(28);
     if (!GetTextMetricsW(one,&tm) || !GetTextMetricsW(two,&tm) ||
         SelectObject(one,first)!=first || GetTextMetricsW(one,&tm) ||
-        SelectObject(two,system)!=first || GetTextMetricsW(two,&tm))
+        SelectObject(two,system)!=first || !GetTextMetricsW(two,&tm) || tm.tmHeight<=0)
         ExitProcess(29);
     static const UINT32 points[]={0x41,0x42,0xd55c,0x1f600,0x1f601,0x110000};
     UINT32 run[96];
