@@ -274,7 +274,13 @@ export function guestRegistry(provider: ExecuteRegistry, signal: AbortSignal) {
         const allowed = 0x20019 | (provider.writeValue ? 0x6 : 0) | (provider.createKey ? 0x4 : 0)
           | (provider.deleteValue ? 0x2 : 0)
           | (provider.deleteKey ? 0x10000 : 0);
-        const access = keyAccess(req.access, opened?.access ?? allowed);
+        const requested = keyAccess(req.access, opened?.access ?? allowed);
+        // KEY_ALL_ACCESS and GENERIC_ALL include ACL and link rights that the
+        // registry bridge does not implement. Map the aggregate to its concrete
+        // operations only when the provider supports every mutation. Explicit
+        // requests for unsupported rights and parent restrictions still apply.
+        const access = requested === 0xf003f && provider.writeValue && provider.deleteValue &&
+          provider.createKey && provider.deleteKey ? allowed : requested;
         if (flags === 0x300 || (opened && flags && (flags === 0x200 ? 32 : 64) !== base.view))
           return failure(87);
         const path = subkeyPath(req.path);

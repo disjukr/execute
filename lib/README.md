@@ -247,6 +247,10 @@ Providers that enforce key visibility in `readValue` can set
 `readValueChecksKey: true`. This lets locale and shell settings read a value
 by its full path in one request. Each lookup still reads the current value.
 Applications opening keys keep their ordinary handle and access checks.
+With all four mutation methods available, `KEY_ALL_ACCESS` and `GENERIC_ALL`
+request the full set of supported key and value operations. Explicit ACL and
+registry link permissions remain unsupported. A read-only parent handle
+cannot be used to acquire full access to a subkey.
 
 Remote providers may also implement `enumerateValues` and `enumerateKeys`.
 After a single lookup, the next consecutive index on the same open handle
