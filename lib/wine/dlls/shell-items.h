@@ -9,24 +9,6 @@ static const GUID shell_ipersistidlist = {0x1079acfc,0x29bd,0x11d3,{0x8e,0x0d,0x
 static const GUID shell_ishellitem = {0x43826d1e,0xe718,0x42ee,{0xbc,0x55,0xa1,0xe2,0x61,0xc3,0x7b,0xfe}};
 static const GUID shell_item_class = {0x9ac9fbe1,0xe0a2,0x4ad6,{0xb4,0xee,0xe2,0x12,0x01,0x3e,0xa9,0x17}};
 
-static void *shell_item_task_alloc(SIZE_T bytes)
-{
-    task_alloc_fn alloc;
-    task_free_fn release;
-    shell_allocator(&alloc,&release);
-    return alloc && release ? alloc(bytes) : HeapAlloc(GetProcessHeap(),0,bytes);
-}
-
-static void shell_item_task_free(void *value)
-{
-    if (!value) return;
-    task_alloc_fn alloc;
-    task_free_fn release;
-    shell_allocator(&alloc,&release);
-    if (alloc && release) release(value);
-    else HeapFree(GetProcessHeap(),0,value);
-}
-
 /* Wine pidl.c asks the filesystem Shell folder for its parsing name.
  * Decode Execute's supported filesystem SHITEMID layout directly instead:
  * the file may have been removed since the caller acquired the PIDL. A

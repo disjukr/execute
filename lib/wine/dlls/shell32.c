@@ -173,24 +173,7 @@ BOOL WINAPI ILRemoveLastID(PUIDLIST_RELATIVE pidl)
     return TRUE;
 }
 
-/* Wine uses the COM task allocator for shell memory. Use the loaded guest
- * COM allocator when available; the standalone port otherwise uses the
- * same process heap as Wine's default IMalloc without an allocator spy. */
-typedef void *(WINAPI *task_alloc_fn)(SIZE_T);
-typedef void (WINAPI *task_free_fn)(void *);
-
-static void shell_allocator(task_alloc_fn *alloc, task_free_fn *release)
-{
-    *alloc = NULL;
-    *release = NULL;
-    DWORD error = GetLastError();
-    HMODULE combase = GetModuleHandleW(L"combase.dll");
-    if (combase) {
-        *alloc = (task_alloc_fn)GetProcAddress(combase, "CoTaskMemAlloc");
-        *release = (task_free_fn)GetProcAddress(combase, "CoTaskMemFree");
-    }
-    SetLastError(error);
-}
+#include "shell-task-memory.h"
 
 /* Wine shellole.c delegates SHGetMalloc to CoGetMalloc(MEMCTX_TASK).
  * Keep COMBASE lazy for programs using only SHFOLDER or icon routines.
