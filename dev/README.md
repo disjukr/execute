@@ -237,6 +237,7 @@ a startup action with `--open`.
 
 ```powershell
 pnpm dev:apps
+pnpm dev:apps --open file
 pnpm dev:apps --open sumatra --sumatra "D:\Tools\SumatraPDF.exe"
 pnpm dev:apps --open bandizip
 pnpm dev:apps --open convert
@@ -252,7 +253,8 @@ folders intact. Only detected apps appear. No app installers are downloaded.
 
 | Startup action | What to try |
 | --- | --- |
-| `sumatra` | Open `pages.pdf`, press Ctrl+F and search for `Execute`. Page Down and Home move between the three pages. |
+| `file` | Choose a local file and an installed app or command-line task. The extension suggests a task and you can change it. |
+| `sumatra` | Open `pages.pdf`, search for `three` with Ctrl+F and use Page Down or Home. Ctrl+O opens the guest file picker. |
 | `bandizip` | Open `sample.zip`, test the archive and extract `자료\한글.txt`. Its contents are `Execute 42`. Use `메모.txt` to create a new archive. |
 | `bandiview` | Open `sample.png` in BandiView. The tested 7.25 GUI currently reports initialization error 3. |
 | `convert` | Run `bv.exe conv` and preview the JPEG produced from the PNG test card. |
@@ -260,8 +262,18 @@ folders intact. Only detected apps appear. No app installers are downloaded.
 | `render` | Run Blender in the background, save and reopen `first.blend`, then render a 96×96 PNG with Cycles on the CPU. This can take a few minutes. |
 
 Right-click empty desktop space to run the two command-line tests in
-separate tabs. Their result previews come from the files written by the
-guest. The file picker opens at `C:\Samples`. Each tab gets a fresh guest
+separate tabs or choose **내 파일로 앱 실행…**. The latter is also available at
+`#file`. Only the selected file is copied into `C:\Samples\입력` in the
+new tab. Its contents stay in the browser. You can test a PDF, rename
+an entry in a ZIP with F2, convert an image with BandiView's CLI, or
+render a local .blend scene with Blender's CLI. The render test uses
+the same single-sample 96×96 CPU settings for the selected scene and
+keeps Blender's automatic script execution disabled.
+
+The result panel offers downloads for the converted JPEG or rendered PNG
+and the saved .blend file. To retrieve a modified archive or another guest
+file, right-click the desktop and choose **가상 디스크 파일 다운로드…**.
+The file picker opens at `C:\Samples`. Each tab gets a fresh guest
 disk and registry. Reloading discards edits. No guest network transport or
 host write access is provided. Keep the link private because it serves
 local program files and selected Windows fonts.

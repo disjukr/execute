@@ -4,40 +4,85 @@ import { createSignal } from "solid-js";
 import { ExecuteDesktop, type DesktopShortcut } from "../browser/index";
 import { profileRegistry } from "./chrome-profile";
 import { installedFiles, workspacePicker } from "./installed-files";
+import { canonicalGuestPath } from "../wine/file-dialog/workspace-picker.js";
 import "../browser/style.css";
 
 type App = "sumatra" | "bandizip" | "bandiview" | "blender";
+type Task = App | "convert" | "render";
 type Inputs = {
   files: {path:string;size:number}[];
   fonts: Record<string,string>;
   shortcuts: (DesktopShortcut & {app:App})[];
-  open?: App | "convert" | "render";
+  open?: Task | "file";
 };
 const status=document.querySelector("output")!;
 const root="C:\\Samples\\";
 
-function report(message:string, preview?:{name:string;image:Blob}) {
+function clearDownloads() {
+  for (const link of status.querySelectorAll<HTMLAnchorElement>("a[download]")) URL.revokeObjectURL(link.href);
+}
+
+function report(message:string, files:{name:string;data:Blob|Uint8Array;preview?:string}[]=[]) {
+  clearDownloads();
   delete status.dataset.starting;
   status.textContent=message;
-  if (preview) {
-    const image=new Image();
-    image.alt=message;
+  for (const {name,data,preview} of files) {
+    const blob=new Blob([data instanceof Blob ? data : new Uint8Array(data)],
+      {type:preview ?? "application/octet-stream"});
     const save=document.createElement("a");
-    image.src=URL.createObjectURL(preview.image);
-    save.download=preview.name;
-    save.href=image.src;
-    save.textContent=preview.name+" 다운로드";
-    status.append(image,save);
+    save.href=URL.createObjectURL(blob);
+    save.download=name;
+    save.textContent=name+" 다운로드 · "+blob.size.toLocaleString("ko")+"바이트";
+    if (preview) {
+      const image=new Image();
+      image.alt=message;
+      image.src=save.href;
+      status.append(image);
+    }
+    status.append(save);
   }
   const close=document.createElement("button");
   close.textContent="닫기";
   close.onclick=()=>{
     status.hidden=true;
-    const image=status.querySelector("img");
-    if (image) URL.revokeObjectURL(image.src);
+    clearDownloads();
+    status.textContent="";
   };
   status.append(close);
   status.hidden=false;
+}
+
+// A local File goes straight to the tab's writable overlay. The development
+// server never receives its contents or a path to its containing directory.
+async function chooseFile(available:readonly Task[]) {
+  const dialog=document.querySelector<HTMLDialogElement>("#open-file")!;
+  const file=dialog.querySelector("input")!;
+  const select=dialog.querySelector("select")!;
+  dialog.querySelector<HTMLButtonElement>('button[value="cancel"]')!.onclick=()=>dialog.close("cancel");
+  const tasks: [Task,string,RegExp][]=[
+    ["sumatra","SumatraPDF로 열기",/\.(pdf|epub|mobi|djvu|xps|cbz|cbr)$/i],
+    ["bandizip","반디집으로 열기",/\.(zip|7z|rar|tar|gz|bz2|xz|iso|egg|alz)$/i],
+    ["convert","반디뷰 CLI로 JPEG 변환",/\.(png|bmp|jpeg|jpg|webp|avif|gif|tiff?)$/i],
+    ["render","Blender CLI로 Cycles CPU 렌더링",/\.blend$/i],
+    ["bandiview","반디뷰로 열기",/./],
+    ["blender","Blender로 열기",/\.blend$/i],
+  ];
+  const choices=tasks.filter(([key])=>available.includes(key));
+  for (const [key,label] of choices) select.add(new Option(label,key));
+  let manual=false;
+  select.onchange=()=>{manual=true;};
+  file.onchange=()=>{
+    if (manual || !file.files?.length) return;
+    const name=file.files[0].name;
+    const match=choices.find(([, ,pattern])=>pattern.test(name));
+    if (match) select.value=match[0];
+  };
+  status.hidden=true;
+  const closed=new Promise<void>(resolve=>dialog.addEventListener("close",()=>resolve(),{once:true}));
+  dialog.showModal();
+  await closed;
+  if (dialog.returnValue==="open" && file.files?.length)
+    return {mode:select.value as Task,file:file.files[0]};
 }
 
 // A deterministic PNG test card with white, black and primary color regions.
@@ -66,6 +111,7 @@ const cycleTest=[
   "scene.render.resolution_x=96",
   "scene.render.resolution_y=96",
   "scene.render.resolution_percentage=100",
+  "scene.render.image_settings.file_format='PNG'",
   "bpy.ops.wm.save_as_mainfile(filepath=r'C:\\Samples\\first.blend')",
   "bpy.ops.wm.open_mainfile(filepath=r'C:\\Samples\\first.blend')",
   "scene=bpy.context.scene",
@@ -94,20 +140,51 @@ async function mount() {
   const app=(key:App)=>shortcuts.find(s=>s.app===key);
   const converter=files.find(f=>/\\bv\.exe$/i.test(f.path));
   const blender=app("blender");
+  let mode=location.hash.slice(1) || open;
+  let input:string|undefined;
+  if (mode==="file") {
+    const tasks:Task[]=shortcuts.map(s=>s.app);
+    if (converter) tasks.push("convert");
+    if (blender) tasks.push("render");
+    const selection=await chooseFile(tasks);
+    mode=selection?.mode;
+    if (selection) {
+      if (selection.file.name.includes("\\")) throw Error("Windows 파일 이름에 역슬래시를 넣을 수 없습니다.");
+      const dir=root+"입력";
+      input=canonicalGuestPath(dir+"\\"+selection.file.name);
+      storage.createDirectory(dir);
+      storage.writeFile(input,selection.file);
+    }
+  }
+  const sceneArgs=input ? [input] : [];
   const jobs={
     convert:converter && {path:converter.path,label:"반디뷰 CLI · JPEG 변환",cwd:root,
-      args:["conv",root+"sample.png",root+"converted.jpg"],out:"converted.jpg"},
+      args:["conv",input ?? root+"sample.png",root+"converted.jpg"],out:"converted.jpg"},
     render:blender && {...blender,label:"Blender CLI · 저장 및 다시 열기, Cycles CPU 렌더링",
-      args:["--background",...blender.args!,"--python-exit-code","27","--python-expr",cycleTest],out:"first.png"},
+      args:["--background",...blender.args!,...sceneArgs,"--python-exit-code","27","--python-expr",cycleTest],out:"first.png"},
   };
-  const mode=location.hash.slice(1) || open;
   const job=mode==="convert" || mode==="render" ? jobs[mode] : undefined;
-  const autoRun=job ?? shortcuts.find(s=>s.app===mode);
+  const selected=shortcuts.find(s=>s.app===mode);
+  const autoRun=job ?? (selected && input ? {...selected,
+    args:selected.app==="blender" ? [...selected.args!,input] : [input]} : selected);
   if (mode && !autoRun) throw Error("실행할 앱을 찾을 수 없습니다. "+mode);
   const desktopMenuItems=Object.entries(jobs).flatMap(([key,test])=>test ? [{
     label:test.label,
     onSelect:()=>{ window.open("#"+key,"_blank","noopener"); },
   }] : []);
+  desktopMenuItems.push(
+    {label:"내 파일로 앱 실행…",onSelect:()=>{ window.open("#file","_blank","noopener"); }},
+    {label:"가상 디스크 파일 다운로드…",onSelect:async()=>{
+      try {
+        const result=await filePicker({mode:"open",title:"다운로드할 파일 선택",okLabel:"선택",
+          owner:0,options:0,filterIndex:0,filters:[]},new AbortController().signal);
+        if (result.kind==="cancel") return;
+        const data=await fileSystem.readFile(result.path);
+        if (!data) return report("파일을 읽을 수 없습니다. "+result.path);
+        report(result.path,[{name:result.path.split("\\").pop()!,data}]);
+      } catch (error) { report(String(error)); }
+    }},
+  );
   // A background test has one root process. Offer regular shortcuts after
   // it completes so an unrelated app exit cannot finish the test.
   const [pending,setPending]=createSignal(!!job);
@@ -117,7 +194,7 @@ async function mount() {
   status.textContent=autoRun?.label+" 시작 중…";
   render(()=><ExecuteDesktop assetsURL="../assets/" locale="ko_KR"
     fileSystem={fileSystem} registry={registry} filePicker={filePicker}
-    shortcuts={pending() ? [] : shortcuts} desktopMenuItems={desktopMenuItems} autoRun={autoRun}
+    shortcuts={pending() ? [] : shortcuts} desktopMenuItems={pending() ? [] : desktopMenuItems} autoRun={autoRun}
     onError={error=>{ setPending(false); report(error.message); }}
     onOutput={bytes=>{
       const line=decoder.decode(bytes,{stream:true}).trim();
@@ -133,13 +210,15 @@ async function mount() {
         if (status.hasAttribute("data-starting")) status.hidden=true;
         return;
       }
-      if (job===jobs.render && !storage.stat(root+"first.blend")?.size)
+      const scene=job===jobs.render ? storage.readFile(root+"first.blend") : undefined;
+      if (job===jobs.render && (!scene || !storage.stat(root+"first.blend")?.size))
         return report("Blender 장면 파일이 없습니다. first.blend");
       const data=storage.readFile(root+job.out);
       if (!data) return report("결과 파일이 없습니다. "+job.out);
-      const image=new Blob([data instanceof Blob ? data : new Uint8Array(data)],
-        {type:job===jobs.render ? "image/png" : "image/jpeg"});
-      report(job.label+" 완료\n"+root+job.out+" · "+image.size.toLocaleString("ko")+"바이트",{name:job.out,image});
+      report(job.label+" 완료\n"+root+job.out,[
+        {name:job.out,data,preview:scene ? "image/png" : "image/jpeg"},
+        ...(scene ? [{name:"first.blend",data:scene}] : []),
+      ]);
     }}
   />,document.getElementById("desktop")!);
 }

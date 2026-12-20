@@ -111,7 +111,7 @@ export async function appInputs(options={},locations=defaults()) {
   if (!shortcuts.length) throw Error("No local apps found. Use --help to select a Windows installation.");
   const open=options.open;
   const target=({render:"blender",convert:"bandiview"})[open]??open;
-  if (open && !shortcuts.some(s=>s.app===target)) throw Error("Unavailable --open target: "+open);
+  if (open && open!=="file" && !shortcuts.some(s=>s.app===target)) throw Error("Unavailable --open target: "+open);
   if (open==="convert" && !files.some(f=>/\\bv\.exe$/i.test(f.path))) throw Error("Missing bv.exe beside BandiView.exe");
   const fonts={};
   for (const [file,family] of Object.entries({"tahoma.ttf":"Tahoma","tahomabd.ttf":"Tahoma Bold",
@@ -168,7 +168,7 @@ if (import.meta.main) {
     open:{type:"string"},runtime:{type:"string"},rebuild:{type:"boolean"},help:{type:"boolean"},
   }});
   if (values.help) {
-    console.log("pnpm dev:apps [--open sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--rebuild]\n"+
+    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--rebuild]\n"+
       "Override a detected program using --sumatra EXE, --bandizip EXE, --bandiview EXE, --blender EXE.");
   } else {
     if (values.runtime && values.rebuild) throw Error("Choose --runtime or --rebuild, not both.");

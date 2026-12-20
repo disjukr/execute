@@ -7,18 +7,40 @@
 <style>
   html, body, #desktop { height: 100%; margin: 0 }
   body { background: #1e3542; color: white; font: 15px/1.5 system-ui, sans-serif }
-  output { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  output, #open-file { color: white; border: 0; margin: 0;
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
     box-sizing: border-box; width: max-content; max-width: 90vw; max-height: 86vh; overflow: auto;
     padding: 20px 28px; background: #12242e; border-radius: 12px; box-shadow: 0 15px 48px #08192455;
     text-align: center; overflow-wrap: anywhere; white-space: pre-wrap }
   output img { display: block; margin: 16px auto; max-width: min(65vw, 640px); max-height: 55vh }
-  output a { color: #bddeff }
-  output button { display: block; margin: 16px auto 0; padding: 8px 18px; border: 0;
+  output a { display: block; margin-top: 6px; color: #bddeff }
+  output button, #open-file button { display: block; margin: 16px auto 0; padding: 8px 18px; border: 0;
     background: #c5f274; color: #12242e; border-radius: 7px; cursor: pointer; font: inherit }
+  #open-file { width: min(420px,90vw); text-align: left; white-space: normal }
+  #open-file h1 { font-size: 20px; margin: 4px 0 14px }
+  #open-file p { font-size: 14px; color: #b6cdd9 }
+  #open-file label, #open-file input, #open-file select { display: block; margin-top: 10px }
+  #open-file input, #open-file select { font: inherit; max-width: 100% }
+  #open-file select { width: 100%; padding: 7px }
+  #open-file footer { display: flex; justify-content: end; gap: 12px; margin-top: 24px }
+  #open-file button { margin: 0 }
+  #open-file button[value="cancel"] { background: #304855; color: white }
   #desktop:has(.execute-window:not([hidden])) ~ output[data-starting] { display: none }
   output[data-starting] { pointer-events: none }
 </style>
 <div id="desktop"></div>
+<dialog id="open-file" aria-labelledby="file-title">
+  <form method="dialog">
+    <h1 id="file-title">내 파일로 실행</h1>
+    <p>선택한 파일 하나만 이 탭의 가상 디스크에 복사합니다. 원본은 바뀌지 않습니다.</p>
+    <label>파일<input type="file" required></label>
+    <label>실행할 작업<select required></select></label>
+    <footer>
+      <button type="button" value="cancel">취소</button>
+      <button value="open">실행</button>
+    </footer>
+  </form>
+</dialog>
 <output>앱 목록을 불러오는 중…</output>
 <script type="module" src="./windows-apps.tsx"></script>
 </html>

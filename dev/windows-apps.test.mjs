@@ -69,6 +69,11 @@ test("only selected program data, fonts and generated samples are mapped",async 
   assert.equal(manifest.shortcuts.length,4);
   assert.equal(manifest.open,"convert");
   assert.equal(files.length,14);
+  const local=await appInputs({sumatra:paths.sumatra,open:"file"},{});
+  assert.equal(local.manifest.open,"file");
+  assert.deepEqual(local.manifest.files.map(f=>f.path),
+    ["C:\\Program Files\\SumatraPDF\\SumatraPDF.exe","C:\\Samples\\sample.zip",
+      "C:\\Samples\\pages.pdf","C:\\Samples\\메모.txt"]);
   assert.equal(files.some(f=>/private|history|unknown|Updater|pyc|notes/i.test(f)),false);
   assert.equal(JSON.stringify(manifest).includes(JSON.stringify(root).slice(1,-1)),false);
   assert.equal(manifest.fonts["malgun.ttf"],"Malgun Gothic");
