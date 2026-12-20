@@ -3,7 +3,11 @@
 #define DPAPI_IMP
 #include <stdint.h>
 #include <stddef.h>
+#define WIN32_NO_STATUS
 #include <windows.h>
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
+#include <bcrypt.h>
 #include <wincrypt.h>
 #include <wintrust.h>
 __declspec(dllimport) WCHAR WINAPI RtlDowncaseUnicodeChar(WCHAR);
@@ -18,5 +22,6 @@ __declspec(dllimport) WCHAR WINAPI RtlDowncaseUnicodeChar(WCHAR);
 #include "crypt32-name.h"
 #include "crypt32-usage.h"
 #include "crypt32-store.h"
+#include "crypt32-property.h"
 #include "crypt32-query.h"
 #include "crypt32-protect.h"

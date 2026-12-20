@@ -40,3 +40,5 @@ CertNameToStrA @1032
 CertNameToStrW @1033
 CertGetNameStringA @1034
 CertGetNameStringW @1035
+CryptHashCertificate2 @1036
+CertGetCertificateContextProperty @1037

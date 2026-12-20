@@ -1,6 +1,9 @@
 /* Exercise a TLS client's temporary certificate store without a network,
  * machine roots or private keys. The expired self-signed P-256 certificate
  * (CN=Execute Test, serial 01020304) is only a decoding fixture. */
+#ifndef CERT_SHA256_HASH_PROP_ID
+#define CERT_SHA256_HASH_PROP_ID 107
+#endif
 static __attribute__((noinline)) void check_cert_store(HMODULE crypt)
 {
     static const WCHAR base64[] =
@@ -22,6 +25,9 @@ static __attribute__((noinline)) void check_cert_store(HMODULE crypt)
 #define CERT_IMPORT(name) __typeof__(&name) p##name=(void *)required(crypt,#name)
     CERT_IMPORT(CryptStringToBinaryW);
     CERT_IMPORT(CertOpenStore);
+    CERT_IMPORT(CertCreateCertificateContext);
+    CERT_IMPORT(CertGetCertificateContextProperty);
+    CERT_IMPORT(CryptHashCertificate2);
     CERT_IMPORT(CertDuplicateStore);
     CERT_IMPORT(CertAddEncodedCertificateToStore);
     CERT_IMPORT(CertAddCertificateContextToStore);
@@ -68,6 +74,88 @@ static __attribute__((noinline)) void check_cert_store(HMODULE crypt)
         cert->pCertInfo->cExtension!=1 ||
         lstrcmpA(cert->pCertInfo->rgExtension[0].pszObjId,"2.5.29.19") ||
         !cert->pCertInfo->rgExtension[0].fCritical) ExitProcess(1503);
+    {
+        /* Windows Crypt32 values for this exact certificate. */
+        static const struct { DWORD id, count; BYTE bytes[32]; } expected[]={
+            {CERT_SHA1_HASH_PROP_ID,20,
+                {0xde,0x9b,0xc9,0x54,0x04,0xd6,0xfe,0xa6,0x7f,0x81,0x04,0xb8,0x20,0x92,0xbf,0x87,
+                 0xef,0x74,0x85,0x9c}},
+            {CERT_MD5_HASH_PROP_ID,16,
+                {0x9a,0xc8,0x63,0xd0,0xa5,0xfc,0x47,0xca,0x23,0x2e,0xdf,0xb3,0xda,0x76,0x05,0x97}},
+            {CERT_ACCESS_STATE_PROP_ID,4,
+                {0x00,0x00,0x00,0x00}},
+            {CERT_SIGNATURE_HASH_PROP_ID,32,
+                {0x12,0xc7,0xfe,0x90,0x6b,0x21,0x7e,0x3e,0xf0,0x25,0x75,0x08,0xcc,0x6c,0xa4,0x6c,
+                 0x14,0xd3,0xa0,0xac,0x1a,0xa6,0xe2,0x18,0x35,0x4f,0x5a,0x6d,0xa2,0x9e,0xe3,0x10}},
+            {CERT_KEY_IDENTIFIER_PROP_ID,20,
+                {0xbc,0x50,0x9e,0xbc,0xa3,0xbb,0x79,0x64,0xaf,0x0a,0xb4,0xf8,0x98,0xf0,0x00,0xcc,
+                 0x60,0x2e,0xac,0xa6}},
+            {CERT_SUBJECT_PUBLIC_KEY_MD5_HASH_PROP_ID,16,
+                {0xce,0x24,0xe6,0x0d,0x6d,0x49,0x50,0x3b,0x78,0xb5,0x12,0xcb,0x56,0xca,0x7c,0xc4}},
+            {CERT_ISSUER_SERIAL_NUMBER_MD5_HASH_PROP_ID,16,
+                {0x72,0xbf,0x8f,0xb4,0xcd,0x0e,0x46,0x4b,0x0d,0xa2,0xf7,0x50,0xa5,0x00,0x5f,0xc7}},
+            {CERT_SUBJECT_NAME_MD5_HASH_PROP_ID,16,
+                {0x6b,0x75,0x6a,0x3b,0xc9,0x85,0xc8,0x50,0xd3,0x61,0x80,0x15,0x33,0x48,0x90,0x54}},
+            {CERT_SIGN_HASH_CNG_ALG_PROP_ID,26,
+                {0x45,0x00,0x43,0x00,0x44,0x00,0x53,0x00,0x41,0x00,0x2f,0x00,0x53,0x00,0x48,0x00,
+                 0x41,0x00,0x32,0x00,0x35,0x00,0x36,0x00,0x00,0x00}},
+            {CERT_SHA256_HASH_PROP_ID,32,
+                {0xdc,0xad,0x3c,0x37,0x86,0x68,0xe8,0xc0,0x0c,0xab,0x63,0x7c,0xd0,0x74,0x78,0xbd,
+                 0x33,0xb4,0x2c,0x21,0x1d,0x3b,0xa6,0x06,0xbb,0xb1,0xe5,0x46,0x7b,0x8d,0x0b,0x47}},
+        };
+        BYTE data[36];
+        DWORD n;
+        for (DWORD i=0;i<sizeof(expected)/sizeof(*expected);i++)
+        {
+            DWORD id=expected[i].id;
+            n=0;
+            if (!pCertGetCertificateContextProperty(cert,id,NULL,&n) || n!=expected[i].count)
+                ExitProcess(1550+i);
+            data[0]=data[n]=0xaf;
+            n--;
+            if (pCertGetCertificateContextProperty(cert,id,data,&n) || GetLastError()!=ERROR_MORE_DATA ||
+                n!=expected[i].count || data[0]!=0xaf ||
+                !pCertGetCertificateContextProperty(cert,id,data,&n) || n!=expected[i].count || data[n]!=0xaf)
+                ExitProcess(1560+i);
+            for (DWORD j=0;j<n;j++) if (data[j]!=expected[i].bytes[j]) ExitProcess(1570+i);
+        }
+        if (pCertGetCertificateContextProperty(cert,0,NULL,&n) || GetLastError()!=E_INVALIDARG ||
+            pCertGetCertificateContextProperty(cert,CERT_FRIENDLY_NAME_PROP_ID,NULL,&n) ||
+            GetLastError()!=CRYPT_E_NOT_FOUND ||
+            pCertGetCertificateContextProperty(cert,CERT_SHA1_HASH_PROP_ID,NULL,NULL) ||
+            GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(1580);
+        n=0;
+        if (!pCryptHashCertificate2(L"SHA256",0,NULL,cert->pbCertEncoded,size,NULL,&n) || n!=32)
+            ExitProcess(1581);
+        n--;
+        data[0]=data[32]=0xfd;
+        if (pCryptHashCertificate2(L"SHA256",0,NULL,cert->pbCertEncoded,size,data,&n) ||
+            GetLastError()!=ERROR_MORE_DATA || n!=32 || data[0]!=0xfd ||
+            !pCryptHashCertificate2(L"SHA256",0,NULL,cert->pbCertEncoded,size,data,&n) ||
+            n!=32 || data[32]!=0xfd) ExitProcess(1582);
+        for (DWORD i=0;i<n;i++) if (data[i]!=expected[9].bytes[i]) ExitProcess(1583);
+    }
+    {
+        /* A supplied Subject Key Identifier takes precedence over the
+         * value computed from the encoded public key. */
+        static const BYTE ski[]={6,3,0x55,0x1d,14,4,5,4,3,0x11,0x22,0x33};
+        const CERT_EXTENSION *ext=cert->pCertInfo->rgExtension;
+        BYTE encoded[sizeof(der)], id[4]={0,0,0,0xaa};
+        DWORD offset=0,n=sizeof(id);
+        for (DWORD i=0;i<size;i++) encoded[i]=cert->pbCertEncoded[i];
+        while (offset+sizeof(ski)<=size && !(encoded[offset]==6 && encoded[offset+1]==3 &&
+            encoded[offset+2]==0x55 && encoded[offset+3]==0x1d && encoded[offset+4]==19)) ++offset;
+        if (offset+sizeof(ski)>size || ext->Value.cbData!=2) ExitProcess(1584);
+        for (DWORD i=0;i<sizeof(ski);i++) encoded[offset+i]=ski[i];
+        PCCERT_CONTEXT local=pCertCreateCertificateContext(X509_ASN_ENCODING,encoded,size);
+        if (!local || !pCertGetCertificateContextProperty(local,CERT_KEY_IDENTIFIER_PROP_ID,id,&n) ||
+            n!=3 || id[0]!=0x11 || id[1]!=0x22 || id[2]!=0x33 || id[3]!=0xaa ||
+            !pCertFreeCertificateContext(local)) ExitProcess(1585);
+        encoded[offset+8]=4; /* Inner OCTET STRING exceeds the extension value. */
+        local=pCertCreateCertificateContext(X509_ASN_ENCODING,encoded,size);
+        if (!local || pCertGetCertificateContextProperty(local,CERT_KEY_IDENTIFIER_PROP_ID,id,&n) ||
+            GetLastError()!=CRYPT_E_ASN1_CORRUPT || !pCertFreeCertificateContext(local)) ExitProcess(1586);
+    }
 
     {
         CERT_INFO *info=cert->pCertInfo, second=*info;
