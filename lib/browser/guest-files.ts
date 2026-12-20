@@ -737,7 +737,10 @@ export function guestFiles(fs: ExecuteFileSystem) {
           if (id===undefined) identity.files.set(key,id=identity.next++);
           data.setUint32(44,Number(id>>32n),true);
           data.setUint32(48,Number(id&0xffffffffn),true);
-          return {status:0};
+          // FileAllInformation also reports the grant's access mask and
+          // the shared file position after reclaimCursor above.
+          return {status:0,values:[access,file.offset>>>0,Math.floor(file.offset/0x100000000),
+            file.asynchronous ? 0 : 0x20]};
         }
         if (q.op === "fileClose") {
           if (grant.flags&2) return {status:ACCESS_DENIED};

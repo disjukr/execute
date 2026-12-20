@@ -1895,6 +1895,40 @@ static void check_extended_file_paths(void)
     }
 }
 
+static void check_file_all_information(HMODULE nt,HANDLE h,BOOL directory)
+{
+    NTSTATUS (NTAPI *query)(HANDLE,PIO_STATUS_BLOCK,void *,ULONG,ULONG)=
+        (void *)required(nt,"NtQueryInformationFile");
+    IO_STATUS_BLOCK io={.Status=123,.Information=456};
+    union { BYTE bytes[256]; DWORD d[64]; ULONGLONG q[32]; } data={0};
+    static const WCHAR file_name[]=L"\\Apps\\Gpu-A.dat",dir_name[]=L"\\Apps";
+    const WCHAR *name=directory ? dir_name : file_name;
+    const DWORD length=(directory ? sizeof(dir_name) : sizeof(file_name))-sizeof(WCHAR);
+    BY_HANDLE_FILE_INFORMATION attributes;
+    if (!GetFileInformationByHandle(h,&attributes)) ExitProcess(42640);
+    if ((DWORD)query(h,&io,&data,103,18)!=0xc0000004 ||
+        io.Status!=123 || io.Information!=456) ExitProcess(42641);
+    /* Even when the caller only provides sizeof(FILE_ALL_INFORMATION),
+       NTFS returns the prefix and the length of the complete counted name. */
+    for (DWORD n=104;n<=105;++n) {
+        data.bytes[104]=0xaf;
+        if ((DWORD)query(h,&io,&data,n,18)!=0x80000005 ||
+            (DWORD)io.Status!=0x80000005 || io.Information!=104 ||
+            data.d[24]!=length || data.bytes[104]!=0xaf ||
+            data.d[25]!=((DWORD)name[1]<<16|name[0])) ExitProcess(42642);
+        if (data.d[8]!=attributes.dwFileAttributes || data.d[12]!=attributes.nFileSizeLow ||
+            data.d[13]!=attributes.nFileSizeHigh || data.d[14]!=attributes.nNumberOfLinks ||
+            data.bytes[60] || data.bytes[61]!=directory || data.d[16]!=attributes.nFileIndexLow ||
+            data.d[17]!=attributes.nFileIndexHigh || data.d[18] || data.d[22]!=0x20) ExitProcess(42643);
+        if (data.d[19]!=(directory ? (FILE_READ_ATTRIBUTES|SYNCHRONIZE) : FILE_GENERIC_READ) ||
+            data.q[10]!=(directory ? 0 : 2)) ExitProcess(42644);
+    }
+    if (query(h,&io,&data,sizeof(data),18) || io.Status || io.Information!=100+length ||
+        data.d[24]!=length) ExitProcess(42645);
+    for (unsigned i=0;i<length/sizeof(WCHAR);++i)
+        if (((WCHAR *)(data.bytes+100))[i]!=name[i]) ExitProcess(42646);
+}
+
 static void check_directory_metadata(HMODULE kernel)
 {
     HMODULE nt=GetModuleHandleW(L"ntdll.dll");
@@ -1919,6 +1953,11 @@ static void check_directory_metadata(HMODULE kernel)
     if (GetFileType(directory)!=FILE_TYPE_DISK || !standard(directory,FileStandardInfo,&info,sizeof(info)) ||
         !info.Directory || info.DeletePending || !info.NumberOfLinks || info.AllocationSize.QuadPart ||
         info.EndOfFile.QuadPart) ExitProcess(866);
+    check_file_all_information(nt,directory,TRUE);
+    HANDLE file=CreateFileW(L"C:\\Apps\\Gpu-A.dat",GENERIC_READ,7,NULL,OPEN_EXISTING,0,NULL);
+    if (file==INVALID_HANDLE_VALUE || SetFilePointer(file,2,NULL,FILE_BEGIN)!=2) ExitProcess(42647);
+    check_file_all_information(nt,file,FALSE);
+    if (!CloseHandle(file)) ExitProcess(42648);
     if (!attrs(directory,&metadata) || !(metadata.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) ||
         metadata.nFileSizeLow || metadata.nFileSizeHigh || !CloseHandle(directory)) ExitProcess(867);
     if (!volume(L"C:\\",label,32,&serial,&component,&flags,fs,32) ||

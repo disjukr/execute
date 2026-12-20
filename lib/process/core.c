@@ -556,18 +556,25 @@ EXPORT("process_call") unsigned process_call(unsigned op, unsigned handle, unsig
 __attribute__((import_module("browser"),import_name("fileInformation")))
 unsigned browser_file_information(unsigned handle, unsigned operation, uint64_t *value);
 
-static unsigned query_file_name(unsigned handle,uintptr_t iosb,uintptr_t buffer,unsigned size)
+/* FileNameInformation and FileAllInformation have the same counted name
+ * tail. Return the fixed fields and full name length even for a caller that
+ * supplied only the minimum struct (as libuv does for stat). */
+static unsigned query_file_name(unsigned handle,uintptr_t iosb,uintptr_t buffer,unsigned size,int all)
 {
-    uint64_t scratch[8193];
-    if (size<8) return 0xc0000004;
+    enum { prefix=96 }; /* FIELD_OFFSET(FILE_ALL_INFORMATION, NameInformation) */
+    uint64_t scratch[prefix/8+8193];
+    unsigned offset=all ? prefix : 0;
+    if (size<offset+8) return 0xc0000004;
     if (!guest_can_access(iosb,16,WRITE)) return 0xc0000005;
-    unsigned status=browser_file_information(handle,7,scratch);
+    unsigned status=all ? browser_file_information(handle,10,scratch) : 0;
+    if (!status) status=browser_file_information(handle,7,scratch+offset/8);
     uint64_t result[2]={status,0};
     if (!status) {
-        unsigned bytes=4+(unsigned)scratch[0];
-        if (bytes>sizeof(scratch)) return 0xc000000d;
+        unsigned length=(unsigned)scratch[offset/8];
+        if (length>sizeof(scratch)-offset-4) return 0xc000000d;
+        unsigned bytes=offset+4+length;
         if (bytes>size) {
-            bytes=size;
+            bytes=size&~1u;
             result[0]=status=0x80000005; /* STATUS_BUFFER_OVERFLOW */
         }
         if (!guest_can_access(buffer,bytes,WRITE)) return 0xc0000005;
@@ -582,8 +589,8 @@ static unsigned file_information(int setting, uint64_t handle, uintptr_t iosb,
                                  uintptr_t buffer, unsigned size, unsigned info_class)
 {
     unsigned operation;
-    if (!setting && info_class==9) /* FileNameInformation */
-        return handle>UINT32_MAX ? 0xc0000008 : query_file_name(handle,iosb,buffer,size);
+    if (!setting && (info_class==9 || info_class==18))
+        return handle>UINT32_MAX ? 0xc0000008 : query_file_name(handle,iosb,buffer,size,info_class==18);
     if (info_class == 14) operation = setting ? 2 : 0; /* FilePositionInformation */
     else if (setting && info_class == 20) operation = 1; /* FileEndOfFileInformation */
     else if (!setting && info_class == 4) operation = 6; /* FileBasicInformation */
