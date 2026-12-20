@@ -102,6 +102,9 @@ void start(void)
     CHECK(InitCommonControlsEx(&init),202);
     const HMODULE ctl=GetModuleHandleW(L"comctl32.dll"),shell=GetModuleHandleW(L"shell32.dll");
     CHECK(ctl && shell,30);
+    void (WINAPI *legacy_init)(void)=(void *)GetProcAddress(ctl,(const char *)17);
+    CHECK(legacy_init && (FARPROC)legacy_init==GetProcAddress(ctl,"InitCommonControls"),203);
+    legacy_init();
     CHECK(GetProcAddress(shell,(const char *)71) &&
           GetProcAddress(shell,(const char *)71)==GetProcAddress(shell,"Shell_GetImageLists"),31);
     CHECK(GetProcAddress(ctl,(const char *)410) && GetProcAddress(ctl,(const char *)412) &&

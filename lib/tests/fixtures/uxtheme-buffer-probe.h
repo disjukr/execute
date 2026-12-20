@@ -6,8 +6,11 @@ static void check_buffered_paint(HMODULE theme,HWND window)
         (void *)GetProcAddress(theme,"GetThemeTransitionDuration");
     HRESULT (WINAPI *content)(HTHEME,HDC,int,int,const RECT *,RECT *)=
         (void *)GetProcAddress(theme,"GetThemeBackgroundContentRect");
+    HRESULT (WINAPI *draw)(HTHEME,HDC,int,int,LPCWSTR,int,DWORD,DWORD,const RECT *)=
+        (void *)GetProcAddress(theme,"DrawThemeText");
     DWORD duration=100;
     RECT output={1,2,3,4};
+    if (!draw || draw(NULL,NULL,0,0,L"Test",4,0,DTT_GRAYED,&output)!=E_HANDLE) ExitProcess(304);
     if (!transition || !content || transition(NULL,0,0,1,0,&duration)!=E_INVALIDARG ||
         transition(NULL,0,1,2,0,&duration)!=E_HANDLE || duration!=100 ||
         content(NULL,NULL,0,0,&output,&output)!=E_HANDLE || output.left!=1 || output.bottom!=4)

@@ -41,3 +41,4 @@ GetThemeBackgroundContentRect
 GetThemeFont
 GetThemePartSize
 GetThemeTransitionDuration
+DrawThemeText
