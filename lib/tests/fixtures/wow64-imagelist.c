@@ -54,6 +54,43 @@ static void check_resource_icon(HDC dc,HBITMAP bitmap)
     CHECK(DestroyIcon(icon) && SelectObject(dc,old)==bitmap,137);
 }
 
+static void check_icon_sizes(HDC dc,HICON icon)
+{
+    CHECK(GetSystemMetrics(SM_CXICON)==32 && GetSystemMetrics(SM_CYICON)==32 &&
+          GetSystemMetrics(SM_CXSMICON)==16 && GetSystemMetrics(SM_CYSMICON)==16 &&
+          GetSystemMetrics(SM_CXCURSOR)==32 && GetSystemMetrics(SM_CYCURSOR)==32,141);
+    HICON small=CopyImage(icon,IMAGE_ICON,16,16,0);
+    ICONINFO copy;
+    BITMAP bm;
+    CHECK(small && small!=icon && GetIconInfo(small,&copy) &&
+          GetObjectW(copy.hbmColor,sizeof(bm),&bm)==sizeof(bm) && bm.bmWidth==16 && bm.bmHeight==16 &&
+          GetObjectW(copy.hbmMask,sizeof(bm),&bm)==sizeof(bm) && bm.bmWidth==16 && bm.bmHeight==16,142);
+    CHECK(DeleteObject(copy.hbmColor) && DeleteObject(copy.hbmMask) && DestroyIcon(small),143);
+
+    BITMAPINFO info={.bmiHeader={sizeof(BITMAPINFOHEADER),5001,-1,1,32,BI_RGB}};
+    void *pixels;
+    HBITMAP wide=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,NULL,0);
+    HGDIOBJ old=SelectObject(dc,wide);
+    CHECK(wide && old && DrawIconEx(dc,0,0,icon,5001,1,0,NULL,DI_NORMAL) &&
+          GetPixel(dc,0,0)==RGB(255,0,0) && GetPixel(dc,5000,0)==RGB(0,0,255),144);
+    CHECK(!DrawIconEx(dc,0,0,icon,MAXLONG,1,0,NULL,DI_NORMAL) &&
+          !DrawIconEx(dc,0,0,icon,65536,65536,0,NULL,DI_NORMAL),145);
+    CHECK(SelectObject(dc,old)==wide && DeleteObject(wide),146);
+}
+
+static void check_paletted_icon(HDC dc)
+{
+    HINSTANCE module=GetModuleHandleW(NULL);
+    HICON shared=LoadImageW(module,MAKEINTRESOURCEW(105),IMAGE_ICON,2,2,LR_SHARED);
+    HICON image=LoadImageW(module,MAKEINTRESOURCEW(105),IMAGE_ICON,2,2,0);
+    ICONINFO planes;
+    CHECK(shared && image && image!=shared && GetIconInfo(shared,&planes) &&
+          DeleteObject(planes.hbmColor) && DeleteObject(planes.hbmMask),147);
+    CHECK(PatBlt(dc,0,0,4,2,WHITENESS) && DrawIconEx(dc,0,0,image,4,2,0,NULL,DI_NORMAL) &&
+          GetPixel(dc,1,0)==RGB(255,0,0) && GetPixel(dc,3,0)==RGB(0,0,255) &&
+          GetPixel(dc,3,1)==RGB(255,255,255) && DestroyIcon(image),148);
+}
+
 void start(void)
 {
     HDC dc=CreateCompatibleDC(NULL);
@@ -73,8 +110,10 @@ void start(void)
         object.bmWidth==6 && object.bmHeight==2 && copy.hbmColor!=bitmap &&
         copy.hbmMask!=mask && copy.xHotspot==3 && copy.yHotspot==1,103);
     CHECK(DeleteObject(copy.hbmColor) && DeleteObject(copy.hbmMask) && DeleteObject(mask),104);
+    check_icon_sizes(dc,icon);
     HGDIOBJ old=SelectObject(dc,bitmap);
     CHECK(old && GetNearestColor(dc,RGB(10,20,30))==RGB(10,20,30),105);
+    check_paletted_icon(dc);
     CHECK(PatBlt(dc,0,0,6,2,BLACKNESS) && DrawIconEx(dc,0,0,icon,6,2,0,NULL,DI_NORMAL),106);
     CHECK(GetPixel(dc,0,0)==RGB(255,0,0) && GetPixel(dc,5,1)==RGB(0,0,255),107);
     CHECK(DestroyIcon(icon) && SelectObject(dc,old)==bitmap,108);

@@ -314,6 +314,31 @@ static void check_tabs(HWND parent)
     CHECK(DestroyWindow(tabs), 70);
 }
 
+static void check_class_icons(HICON icon)
+{
+    HINSTANCE module=GetModuleHandleW(NULL);
+    WNDCLASSW wc={.hInstance=module,.lpfnWndProc=DefWindowProcW,.lpszClassName=L"class-icons",.hIcon=icon};
+    WNDCLASSEXW info={.cbSize=sizeof(info)};
+    CHECK(RegisterClassW(&wc) && GetClassInfoExW(module,wc.lpszClassName,&info),158);
+    HWND hwnd=CreateWindowExW(0,wc.lpszClassName,NULL,WS_POPUP,0,0,160,120,NULL,NULL,module,NULL);
+    HICON small=(HICON)GetClassLongPtrW(hwnd,GCLP_HICONSM);
+    ICONINFO planes;
+    CHECK(hwnd && small && small!=icon && info.hIconSm==small && info.hIcon==icon &&
+          GetIconInfo(small,&planes) && DeleteObject(planes.hbmColor) && DeleteObject(planes.hbmMask),159);
+    /* An implicit icon is owned by the class and is never returned as the
+     * old explicit value when the caller supplies its own small icon. */
+    CHECK(!SetClassLongPtrW(hwnd,GCLP_HICONSM,(LONG_PTR)icon) &&
+          (HICON)GetClassLongPtrW(hwnd,GCLP_HICONSM)==icon && !GetIconInfo(small,&planes),160);
+    CHECK((HICON)SetClassLongPtrW(hwnd,GCLP_HICONSM,0)==icon &&
+          (small=(HICON)GetClassLongPtrW(hwnd,GCLP_HICONSM)) && small!=icon,161);
+    CHECK((HICON)SetClassLongPtrW(hwnd,GCLP_HICON,0)==icon &&
+          !GetClassLongPtrW(hwnd,GCLP_HICONSM) && !GetIconInfo(small,&planes),162);
+    CHECK(!SetClassLongPtrW(hwnd,GCLP_HICON,(LONG_PTR)icon) &&
+          (small=(HICON)GetClassLongPtrW(hwnd,GCLP_HICONSM)) && small!=icon,163);
+    CHECK(DestroyWindow(hwnd) && UnregisterClassW(wc.lpszClassName,module) &&
+          !GetIconInfo(small,&planes),164);
+}
+
 void WINAPI start(void)
 {
     WNDCLASSW wc = {.lpfnWndProc=control_owner, .lpszClassName=L"crt-control-check"};
@@ -347,6 +372,7 @@ void WINAPI start(void)
 
     HICON icon=LoadImageW(GetModuleHandleW(NULL),MAKEINTRESOURCEW(101),IMAGE_ICON,16,16,0);
     CHECK(icon, 30);
+    check_class_icons(icon);
     HIMAGELIST list=ImageList_Create(16,16,ILC_COLOR32,2,1);
     CHECK(list, 31);
     CHECK(ImageList_ReplaceIcon(list,-1,icon)==0, 32);

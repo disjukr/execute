@@ -4,6 +4,7 @@ struct guest_class_resources {
     struct guest_class_resources *next;
     ATOM atom;
     WNDCLASSEXW info;
+    HICON implicit_icon;
     WCHAR name[];
 };
 
@@ -61,9 +62,23 @@ static struct guest_class_resources *allocate_class_resources(const WNDCLASSEXW 
     return res;
 }
 
+/* Like Wine's class->icon_internal, the generated icon is class-owned.
+ * GCLP_HICONSM reads it, but SetClassLongPtr returns the former explicit
+ * handle only. Preserve the caller's last error if no copy can be made. */
+static HICON small_class_icon(const WNDCLASSEXW *info)
+{
+    if (!info->hIcon || info->hIconSm) return NULL;
+    DWORD error=GetLastError();
+    HICON icon=CopyImage(info->hIcon,IMAGE_ICON,GetSystemMetrics(SM_CXSMICON),
+                         GetSystemMetrics(SM_CYSMICON),0);
+    SetLastError(error);
+    return icon;
+}
+
 static void remember_class_resources(struct guest_class_resources *res,ATOM atom)
 {
     res->atom=atom;
+    res->implicit_icon=small_class_icon(&res->info);
     lock_class_resources();
     res->next=class_resource_list;
     class_resource_list=res;
@@ -92,6 +107,7 @@ static WNDCLASSEXW read_class_info(const struct guest_class_resources *res)
 {
     read_lock_class_resources();
     WNDCLASSEXW info=res->info;
+    if (!info.hIconSm) info.hIconSm=res->implicit_icon;
     read_unlock_class_resources();
     return info;
 }
@@ -261,6 +277,7 @@ static ULONG_PTR set_class_long(HWND hwnd,INT offset,LONG_PTR value,BOOL ansi)
     }
     WNDCLASSEXW *wc=&res->info;
     ULONG_PTR old=0;
+    HICON retired=NULL;
     lock_class_resources();
     switch (offset) {
     case GCL_STYLE:
@@ -286,6 +303,9 @@ static ULONG_PTR set_class_long(HWND hwnd,INT offset,LONG_PTR value,BOOL ansi)
         HICON *icon=offset==GCLP_HICON ? &wc->hIcon : &wc->hIconSm;
         old=(ULONG_PTR)*icon;
         *icon=(HICON)value;
+        if (res->implicit_icon!=wc->hIcon && res->implicit_icon!=wc->hIconSm)
+            retired=res->implicit_icon;
+        res->implicit_icon=small_class_icon(wc);
         set_class_icons(res->atom,wc->hIconSm,wc->hIcon);
         break;
     }
@@ -302,6 +322,7 @@ static ULONG_PTR set_class_long(HWND hwnd,INT offset,LONG_PTR value,BOOL ansi)
         break;
     }
     unlock_class_resources();
+    if (retired) DestroyIcon(retired);
     return ansi ? ansi_class_value(offset,old) : old;
 }
 

@@ -1,3 +1,4 @@
 101 BITMAP "palette-strip.bmp"
 102 BITMAP "short-strip.bmp"
 103 BITMAP "alpha-strip.bmp"
+105 ICON "palette-icon.ico"

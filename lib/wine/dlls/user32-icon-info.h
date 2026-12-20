@@ -11,14 +11,9 @@ static HICON create_icon_pixels(const BYTE *dib,UINT length,UINT w,UINT h)
 
 /* RT_ICON contains a bottom-up color DIB followed by a monochrome AND
  * mask. Normalize both planes to the form used by CreateIconIndirect. */
-HICON WINAPI CreateIconFromResourceEx(BYTE *bits,DWORD size,BOOL icon,DWORD version,
-                                      INT width,INT height,UINT flags)
+static BYTE *normalize_icon_dib(const BYTE *bits,DWORD size,INT width,INT height,UINT flags,UINT *out_size)
 {
     BITMAPINFOHEADER hdr;
-    if (!icon || version==0x20000 || (flags & ~(LR_DEFAULTSIZE|LR_SHARED|LR_COLOR))) {
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return NULL;
-    }
     if (!bits || size<sizeof(hdr)) goto invalid;
     format_copy(&hdr,bits,sizeof(hdr));
     const UINT bpp=hdr.biBitCount;
@@ -63,13 +58,28 @@ HICON WINAPI CreateIconFromResourceEx(BYTE *bits,DWORD size,BOOL icon,DWORD vers
                 and_bits[y*mask_out+x/8]|=0x80>>(x&7);
         }
     }
-    HICON result=create_icon_pixels(dib,length,w,h);
-    HeapFree(GetProcessHeap(),0,dib);
-    return result;
+    *out_size=length;
+    return dib;
 
 invalid:
     SetLastError(ERROR_INVALID_PARAMETER);
     return NULL;
+}
+
+HICON WINAPI CreateIconFromResourceEx(BYTE *bits,DWORD size,BOOL icon,DWORD version,
+                                      INT width,INT height,UINT flags)
+{
+    if (!icon || version==0x20000 || (flags & ~(LR_DEFAULTSIZE|LR_SHARED|LR_COLOR))) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    UINT length;
+    BYTE *dib=normalize_icon_dib(bits,size,width,height,flags,&length);
+    if (!dib) return NULL;
+    const BITMAPINFOHEADER *hdr=(const BITMAPINFOHEADER *)dib;
+    HICON result=create_icon_pixels(dib,length,hdr->biWidth,hdr->biHeight/2);
+    HeapFree(GetProcessHeap(),0,dib);
+    return result;
 }
 
 HICON WINAPI CreateIconIndirect(ICONINFO *info)

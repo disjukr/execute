@@ -966,6 +966,13 @@ int WINAPI GetSystemMetrics(int index)
     case SM_CYEDGE: return 2;
     case SM_CXDOUBLECLK:
     case SM_CYDOUBLECLK: return 4;
+    case SM_CXICON:
+    case SM_CYICON:
+    case SM_CXSMICON:
+    case SM_CYSMICON:
+    case SM_CXCURSOR:
+    case SM_CYCURSOR:
+        return GetSystemMetricsForDpi(index,GUEST_DESKTOP_DPI);
     case SM_CXVSCROLL:
     case SM_CYVSCROLL:
     case SM_CXHSCROLL:
@@ -1234,8 +1241,10 @@ BOOL WINAPI UnregisterClassW(LPCWSTR name,HINSTANCE instance)
     struct guest_class_resources **link=&class_resource_list;
     while (*link && *link!=res) link=&(*link)->next;
     /* Readers can retain class-owned names across callbacks. */
+    HICON small=*link ? (*link)->implicit_icon : NULL;
     if (*link) *link=(*link)->next;
     unlock_class_resources();
+    if (small) DestroyIcon(small);
     return TRUE;
 }
 
@@ -1568,9 +1577,29 @@ static BOOL register_icon_pixels(const BYTE *pixels,DWORD size,const BYTE *entry
     if (registered) remember_compact_icon(icon,entry,(const BYTE *)bits,size);
     return registered;
 }
+#include "user32-icon-info.h"
 static BOOL register_icon_image(HINSTANCE module,HRSRC image,const BYTE *entry,HICON icon,BOOL owned)
 {
-    return register_icon_pixels(LockResource(LoadResource(module,image)),SizeofResource(module,image),entry,icon,owned);
+    const BYTE *bits=LockResource(LoadResource(module,image));
+    const DWORD size=SizeofResource(module,image);
+    /* Resource groups may point to paletted icons. Keep an ordinary 32-bit
+     * DIB with an AND plane for class copies, GetIconInfo and DrawIconEx. */
+    const BITMAPINFOHEADER *hdr=(const BITMAPINFOHEADER *)bits;
+    if (hdr && size>=sizeof(*hdr) && hdr->biSize==sizeof(*hdr) && hdr->biCompression==BI_RGB) {
+        const UINT w=icon_dimension(entry[0]),h=icon_dimension(entry[1]);
+        const UINT bpp=hdr->biBitCount;
+        if (bpp==1 || bpp==4 || bpp==8 || bpp==24 ||
+            (bpp==32 && size!=sizeof(*hdr)+(w*4+icon_mask_stride(w))*h)) {
+            UINT length;
+            BYTE *dib=normalize_icon_dib(bits,size,w,h,0,&length);
+            if (!dib) return FALSE;
+            const BYTE normalized[8]={entry[0],entry[1],0,0,1,0,32,0};
+            BOOL result=register_icon_pixels(dib,length,normalized,icon,owned);
+            HeapFree(GetProcessHeap(),0,dib);
+            return result;
+        }
+    }
+    return register_icon_pixels(bits,size,entry,icon,owned);
 }
 static HICON resource_icon(HINSTANCE module,HRSRC group)
 {
@@ -1660,8 +1689,8 @@ BOOL WINAPI DestroyIcon(HICON icon)
 
 HANDLE WINAPI CopyImage(HANDLE image,UINT type,INT width,INT height,UINT flags)
 {
-    /* Wine makes an independent icon even with LR_COPYRETURNORG. Native-size
-     * compact images already retain the two planes needed by that copy path. */
+    /* Wine makes an independent icon even with LR_COPYRETURNORG. A size
+     * change scales both the color DIB and its monochrome AND plane. */
     if (type!=IMAGE_ICON || (flags&~(LR_COPYRETURNORG|LR_COPYDELETEORG|LR_DEFAULTSIZE))) {
         SetLastError(ERROR_NOT_SUPPORTED);
         return NULL;
@@ -1682,12 +1711,11 @@ HANDLE WINAPI CopyImage(HANDLE image,UINT type,INT width,INT height,UINT flags)
             HeapFree(GetProcessHeap(),0,copy);
             copy=NULL;
         }
-    } else SetLastError(ERROR_NOT_SUPPORTED);
+    } else copy=CreateIconFromResourceEx(buffer+22,size-22,TRUE,0x30000,width,height,0);
     HeapFree(GetProcessHeap(),0,buffer);
     if (copy && (flags&LR_COPYDELETEORG)) DestroyIcon(image);
     return copy;
 }
-#include "user32-icon-info.h"
 INT WINAPI ShowCursor(BOOL show)
 {
     return (INT)GuiRequest(NULL,GUI_SHOW_CURSOR,!!show,NULL);

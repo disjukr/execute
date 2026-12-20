@@ -20,7 +20,8 @@ BOOL WINAPI DrawIconEx(HDC target,INT x,INT y,HICON icon,INT width,INT height,UI
     }
     if (!width) width=flags&DI_DEFAULTSIZE ? 32 : w;
     if (!height) height=flags&DI_DEFAULTSIZE ? 32 : h;
-    if (width<1 || height<1 || width>4096 || height>4096) {
+    /* GDI stores the DIB stride as a signed int and its size as a DWORD. */
+    if (width<1 || height<1 || width>INT_MAX/4 || (UINT64)width*height>MAXDWORD/4) {
         HeapFree(GetProcessHeap(),0,ico);
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -40,9 +41,9 @@ BOOL WINAPI DrawIconEx(HDC target,INT x,INT y,HICON icon,INT width,INT height,UI
     BOOL result=FALSE;
     if (previous && previous!=HGDI_ERROR) {
         for (INT row=0;row<height;row++) for (INT col=0;col<width;col++) {
-            UINT sx=col*w/width,sy=h-1-row*h/height;
+            UINT sx=(UINT64)col*w/width,sy=h-1-(UINT64)row*h/height;
             const BYTE *in=pixels+(sy*w+sx)*4;
-            BYTE *out=dib+(row*width+col)*4;
+            BYTE *out=dib+((SIZE_T)row*width+col)*4;
             out[3]=has_alpha ? in[3] : mask[sy*icon_mask_stride(w)+sx/8]&(0x80>>(sx&7)) ? 0 : 255;
             for (UINT c=0;c<3;c++) out[c]=(in[c]*out[3]+127)/255;
         }
