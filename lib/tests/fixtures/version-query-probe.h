@@ -14,6 +14,16 @@ static void check_native_version(void)
         native.wServicePackMajor || native.wServicePackMinor ||
         native.wSuiteMask!=VER_SUITE_SINGLEUSERTS || native.wProductType!=VER_NT_WORKSTATION)
         ExitProcess(530);
+    const BYTE *peb=(const BYTE *)(ULONG_PTR)__readgsqword(0x60);
+    const DWORD *version=(const DWORD *)(peb+0x118);
+    if (version[0]!=native.dwMajorVersion || version[1]!=native.dwMinorVersion ||
+        LOWORD(version[2])!=native.dwBuildNumber || version[3]!=native.dwPlatformId)
+        ExitProcess(1774);
+    const PEB_LDR_DATA *loader=((const PEB *)peb)->Ldr;
+    const LIST_ENTRY *first=loader->InMemoryOrderModuleList.Flink;
+    if (CONTAINING_RECORD(first,LDR_DATA_TABLE_ENTRY,InMemoryOrderLinks)->DllBase!=GetModuleHandleW(NULL) ||
+        CONTAINING_RECORD(first->Flink,LDR_DATA_TABLE_ENTRY,InMemoryOrderLinks)->DllBase!=ntdll)
+        ExitProcess(1775);
     OSVERSIONINFOEXW base;
     base.dwOSVersionInfoSize=sizeof(OSVERSIONINFOW);
     base.wServicePackMajor=0x1234;
