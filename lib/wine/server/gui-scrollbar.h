@@ -1,10 +1,7 @@
 /* Range, page, position and visibility rules from Wine win32u/scroll.c.
  * The browser paints the supported top-level bars and reports line/page hits.
  * SPDX-License-Identifier: LGPL-2.1-or-later */
-struct guest_scrollbar {
-    int min,max,pos,page;
-    unsigned disabled;
-};
+#include "../scroll-range.h"
 
 static struct window *scroll_window(unsigned tid,unsigned hwnd,unsigned bar)
 {
@@ -22,11 +19,6 @@ static bool init_scrollbars(struct window *w)
     if (!w->scrollbars) return false;
     w->scrollbars[0].max=w->scrollbars[1].max=100;
     return true;
-}
-
-static int scrollbar_last_pos(const struct guest_scrollbar *s)
-{
-    return s->max-(s->page>1 ? s->page-1 : 0);
 }
 
 EXPORT("getScrollState") unsigned get_scroll_state(unsigned tid,unsigned hwnd,unsigned bar)
@@ -56,19 +48,8 @@ EXPORT("setScrollState") unsigned set_scroll_state(unsigned tid,unsigned hwnd,un
     if (!init_scrollbars(w)) return ERROR_NOT_ENOUGH_MEMORY;
     struct guest_scrollbar *s=&w->scrollbars[bar];
     const struct guest_scrollbar previous=*s;
-    if (mask&SIF_RANGE) {
-        if (min>max || (int64_t)max-min>INT_MAX) min=max=0;
-        s->min=min;
-        s->max=max;
-    }
-    if (mask&SIF_PAGE) s->page=page;
-    if (mask&SIF_POS) s->pos=pos;
-    if (s->page<0) s->page=0;
-    const int64_t range=(int64_t)s->max-s->min+1;
-    if (s->page>range) s->page=range;
+    update_scroll_range(s,mask,min,max,page,pos);
     const int last=scrollbar_last_pos(s);
-    if (s->pos<s->min) s->pos=s->min;
-    else if (s->pos>last) s->pos=last;
 
     const unsigned bit=bar==SB_HORZ ? WS_HSCROLL : WS_VSCROLL;
     const bool visible=!!(w->shared->info.style.ws&bit);

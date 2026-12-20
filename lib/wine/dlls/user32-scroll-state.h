@@ -40,11 +40,17 @@ static BOOL request_scroll_state(HWND hwnd,INT bar,SCROLLINFO *info,BOOL write,B
 
 BOOL WINAPI GetScrollInfo(HWND hwnd,INT bar,SCROLLINFO *info)
 {
+#ifdef _WIN64
+    if (bar==SB_CTL) return SendMessageW(hwnd,SBM_GETSCROLLINFO,0,(LPARAM)info);
+#endif
     return request_scroll_state(hwnd,bar,info,FALSE,FALSE,NULL);
 }
 
 INT WINAPI SetScrollInfo(HWND hwnd,INT bar,const SCROLLINFO *info,BOOL redraw)
 {
+#ifdef _WIN64
+    if (bar==SB_CTL) return SendMessageW(hwnd,SBM_SETSCROLLINFO,redraw,(LPARAM)info);
+#endif
     INT result=0;
     request_scroll_state(hwnd,bar,(SCROLLINFO *)info,TRUE,redraw,&result);
     return result;
@@ -101,10 +107,19 @@ static BOOL control_window_scrollbars(HWND hwnd,UINT bar,unsigned action,unsigne
 
 BOOL WINAPI ShowScrollBar(HWND hwnd,INT bar,BOOL show)
 {
+#ifdef _WIN64
+    if (bar==SB_CTL) {
+        ShowWindow(hwnd,show ? SW_SHOWNA : SW_HIDE);
+        return TRUE;
+    }
+#endif
     return control_window_scrollbars(hwnd,bar,SCROLL_STATE_SHOW,!!show);
 }
 
 BOOL WINAPI EnableScrollBar(HWND hwnd,UINT bar,UINT flags)
 {
+#ifdef _WIN64
+    if (bar==SB_CTL) return SendMessageW(hwnd,SBM_ENABLE_ARROWS,flags,0);
+#endif
     return control_window_scrollbars(hwnd,bar,SCROLL_STATE_ENABLE,flags&ESB_DISABLE_BOTH);
 }

@@ -83,10 +83,23 @@ static INT_PTR CALLBACK resource_dialog_proc(HWND hwnd, UINT msg, WPARAM wp, LPA
 
 static UINT label_clicks,label_colors,button_clicks;
 static HWND last_button;
+static UINT control_track,control_lines,control_ends;
 static UINT combo_measures,combo_selections,combo_comparisons,combo_deletions,combo_draws;
 
 static INT_PTR CALLBACK controls_dialog_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 {
+    if (msg==WM_VSCROLL && lp && GetDlgCtrlID((HWND)lp)==220) {
+        HWND bar=(HWND)lp;
+        if (LOWORD(wp)==SB_THUMBTRACK) {
+            SCROLLINFO info={.cbSize=sizeof(info),.fMask=SIF_TRACKPOS};
+            if (!GetScrollInfo(bar,SB_CTL,&info) || info.nTrackPos!=HIWORD(wp)) ExitProcess(25061);
+            control_track=info.nTrackPos;
+        }
+        if (LOWORD(wp)==SB_THUMBPOSITION) SetScrollPos(bar,SB_CTL,HIWORD(wp),TRUE);
+        if (LOWORD(wp)==SB_LINEDOWN) control_lines++;
+        if (LOWORD(wp)==SB_ENDSCROLL) control_ends++;
+        return TRUE;
+    }
     if (msg==WM_MEASUREITEM && wp==217) {
         MEASUREITEMSTRUCT *m=(MEASUREITEMSTRUCT *)lp;
         if (m->CtlType!=ODT_COMBOBOX || m->CtlID!=217) ExitProcess(25031);
@@ -272,6 +285,39 @@ static void check_direct_status_window(HWND dialog)
     if (!bar || SendMessageW(bar,SB_GETTEXTLENGTHW,0,0)!=2 || !DestroyWindow(bar)) ExitProcess(25053);
 }
 
+static void check_scroll_control(HWND dialog)
+{
+    HWND bar=CreateWindowExW(0,L"SCROLLBAR",NULL,WS_CHILD|SBS_VERT,3,2,16,140,dialog,
+        (HMENU)(UINT_PTR)220,GetModuleHandleW(NULL),NULL);
+    SCROLLINFO info={.cbSize=sizeof(info),.fMask=SIF_ALL,.nMin=-10,.nMax=100,.nPage=15,.nPos=120};
+    if (!bar || SendMessageW(bar,WM_GETDLGCODE,0,0)!=DLGC_WANTARROWS ||
+        SetScrollInfo(bar,SB_CTL,&info,FALSE)!=86 || !GetScrollInfo(bar,SB_CTL,&info) ||
+        info.nMin!=-10 || info.nMax!=100 || info.nPage!=15 || info.nPos!=86 || info.nTrackPos!=86)
+        ExitProcess(25062);
+    int first=0,last=0;
+    if (SetScrollPos(bar,SB_CTL,-50,TRUE)!=86 || GetScrollPos(bar,SB_CTL)!=-10 ||
+        SendMessageW(bar,SBM_SETPOS,12,FALSE)!=-10 || SendMessageW(bar,SBM_GETPOS,0,0)!=12 ||
+        !GetScrollRange(bar,SB_CTL,&first,&last) || first!=-10 || last!=100) ExitProcess(25063);
+    info=(SCROLLINFO){.cbSize=sizeof(info),.fMask=SIF_ALL,.nMax=109,.nPage=10};
+    if (SetScrollInfo(bar,SB_CTL,&info,TRUE)!=0) ExitProcess(25064);
+    SendMessageW(bar,WM_KEYDOWN,VK_DOWN,0);
+    SendMessageW(bar,WM_KEYUP,VK_DOWN,0);
+    SendMessageW(bar,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(8,135));
+    SendMessageW(bar,WM_LBUTTONUP,0,MAKELPARAM(8,135));
+    if (control_lines!=2 || control_ends!=2 || GetCapture()) ExitProcess(25065);
+    SendMessageW(bar,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(8,18));
+    SendMessageW(bar,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(8,123));
+    if (GetCapture()!=bar || control_track!=100 || GetScrollPos(bar,SB_CTL)!=0) ExitProcess(25066);
+    SendMessageW(bar,WM_LBUTTONUP,0,MAKELPARAM(8,123));
+    if (GetCapture() || GetScrollPos(bar,SB_CTL)!=100 || control_ends!=3) ExitProcess(25067);
+    info.fMask=SIF_PAGE|SIF_DISABLENOSCROLL;
+    info.nPage=500;
+    if (SetScrollInfo(bar,SB_CTL,&info,FALSE) || IsWindowEnabled(bar) ||
+        !GetScrollInfo(bar,SB_CTL,&info) || info.nPage!=110) ExitProcess(25068);
+    if (!SetScrollRange(bar,SB_CTL,0,1000,FALSE) || !IsWindowEnabled(bar) || !DestroyWindow(bar))
+        ExitProcess(25069);
+}
+
 static void check_dialog_resources(void)
 {
     HMODULE user=GetModuleHandleW(L"user32.dll"), gdi=GetModuleHandleW(L"gdi32.dll"), exe=GetModuleHandleW(NULL);
@@ -293,6 +339,7 @@ static void check_dialog_resources(void)
     check_control_buttons(controls);
     check_control_combos(controls);
     check_direct_status_window(controls);
+    check_scroll_control(controls);
     if (!DestroyWindow(controls)) ExitProcess(25017);
     WNDCLASSW cls={.lpfnWndProc=resource_control_proc,.lpszClassName=L"Execute Resource Control"};
     ATOM atom=RegisterClassW(&cls);
