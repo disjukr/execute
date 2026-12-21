@@ -1,3 +1,5 @@
+import { render } from "@solidjs/web";
+import { ShellButton } from "../browser/shell-button";
 import { runExecutable } from "../browser/launch";
 import { memoryFileSystem, readBytes } from "../browser/file-system.js";
 import "../browser/style.css";
@@ -35,4 +37,13 @@ async function fixture() {
   }
   return "42";
 }
+const shell = document.querySelector<HTMLElement>("#shell")!;
+let clicks = 0;
+function clicked() { shell.dataset.clicks = String(++clicks); }
+render(() => <>
+  <ShellButton label="Normal" onClick={clicked}>{""}</ShellButton>
+  <ShellButton label="Disabled" onClick={clicked} disabled>{""}</ShellButton>
+  <ShellButton label="Default" onClick={clicked} primary>{""}</ShellButton>
+  <ShellButton onClick={clicked}>Cancel</ShellButton>
+</>, shell);
 fixture().then(value => result.value = value, error => result.value = String(error));
