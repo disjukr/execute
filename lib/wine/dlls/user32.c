@@ -3085,6 +3085,9 @@ HBRUSH WINAPI GetSysColorBrush(int index)
 {
     return (unsigned)index<ARRAY_SIZE(system_colors) ? ExecuteSystemColorBrush(index,system_colors[index]) : NULL;
 }
+#define SYSCOLOR_GetPen(index) CreatePen(PS_SOLID,1,GetSysColor(index))
+#include "wine-user32-edges.inc"
+#undef SYSCOLOR_GetPen
 #ifdef _WIN64
 #define RegisterClassExW register_class_ex_w
 #define is_window IsWindow
