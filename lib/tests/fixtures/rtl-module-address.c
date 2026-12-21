@@ -41,6 +41,28 @@ static int bootstrap_order(void *nt, void *base, void *kernel)
     return phase == 3;
 }
 
+static int check_nt_aliases(BYTE *nt)
+{
+    const ULONG pe=*(const ULONG *)(nt+0x3c);
+    const BYTE *exports=nt+*(const ULONG *)(nt+pe+24+112);
+    const ULONG count=*(const ULONG *)(exports+24);
+    const ULONG *names=(const ULONG *)(nt+*(const ULONG *)(exports+32));
+    unsigned pairs=0;
+    for (ULONG i=0;i<count;i++) {
+        const char *name=(const char *)(nt+names[i]);
+        if (name[0]!='N' || name[1]!='t' || name[2]<'A' || name[2]>'Z') continue;
+        char zw[128]={'Z','w'};
+        for (unsigned j=2;;j++) {
+            if (j==sizeof(zw)) return 0;
+            if (!(zw[j]=name[j])) break;
+        }
+        void *target=GetProcAddress(nt,name);
+        if (!target || GetProcAddress(nt,zw)!=target) return 0;
+        pairs++;
+    }
+    return pairs>=120;
+}
+
 static int maps_to(void *pc, void *expected)
 {
     void *base = (void *)0xfeed;
@@ -74,6 +96,7 @@ void start(void)
         !in_system_directory(base, L"kernelbase.dll") ||
         !in_system_directory(kernel, L"kernel32.dll")) ExitProcess(12);
     if (!bootstrap_order(nt, base, kernel)) ExitProcess(13);
+    if (!check_nt_aliases(nt)) ExitProcess(14);
     void *heap = GetProcAddress(kernel, "GetProcessHeap");
     void *lookup = GetProcAddress(nt, "RtlPcToFileHeader");
     if (!heap || !lookup || !maps_to(heap, kernel) || !maps_to(lookup, nt))
