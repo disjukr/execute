@@ -8,6 +8,7 @@
 static const GUID open_class={0xdc1c5a9c,0xe88a,0x4dde,{0xa5,0xa1,0x60,0xf8,0x2a,0x20,0xae,0xf7}};
 static const GUID save_class={0xc0b4e2f3,0xba21,0x4773,{0x8d,0xba,0x33,0x5e,0xc9,0x46,0xeb,0x8b}};
 static const GUID file_dialog={0x42f85136,0xdb7e,0x439c,{0x85,0xf1,0xe4,0x07,0x5d,0x13,0x5f,0xc8}};
+static const GUID open_iid={0xd57c7288,0xd4ad,0x4768,{0xbe,0x02,0x9d,0x96,0x95,0x32,0xd9,0x60}};
 static const COMDLG_FILTERSPEC types[]={
     {L"Text documents (*.txt)",L"*.txt"},{L"All files (*.*)",L"*.*"}
 };
@@ -52,6 +53,45 @@ static void pick(HWND window,BOOL save,BOOL folders,LPCWSTR expected,UINT code)
     IFileDialog_Release(dialog);
 }
 
+static void multiple(HWND window)
+{
+    IFileOpenDialog *open=NULL;
+    CHECK(CoCreateInstance(&open_class,NULL,CLSCTX_INPROC_SERVER,&open_iid,(void **)&open)==S_OK,60);
+    FILEOPENDIALOGOPTIONS options;
+    CHECK(IFileOpenDialog_GetOptions(open,&options)==S_OK,61);
+    CHECK(IFileOpenDialog_SetOptions(open,options|FOS_ALLOWMULTISELECT)==S_OK,62);
+    CHECK(IFileOpenDialog_Show(open,window)==S_OK,63);
+    IShellItem *item=NULL,*items[3]={0};
+    CHECK(IFileOpenDialog_GetResult(open,&item)==E_UNEXPECTED && !item,64);
+    IShellItemArray *array;
+    CHECK(IFileOpenDialog_GetResults(open,&array)==S_OK,65);
+    IFileOpenDialog_Release(open);
+    DWORD count=0;
+    CHECK(IShellItemArray_GetCount(array,&count)==S_OK && count==3,66);
+    CHECK(IShellItemArray_GetItemAt(array,2,&item)==S_OK,67);
+    IEnumShellItems *list,*clone;
+    CHECK(IShellItemArray_EnumItems(array,&list)==S_OK,68);
+    IShellItemArray_Release(array);
+    CHECK(IEnumShellItems_Skip(list,1)==S_OK && IEnumShellItems_Clone(list,&clone)==S_OK,69);
+    CHECK(IEnumShellItems_Reset(list)==S_OK && IEnumShellItems_Next(list,3,items,&count)==S_OK && count==3,70);
+    CHECK(items[2]==item && IEnumShellItems_Skip(list,1)==S_FALSE,71);
+    IShellItem_Release(item);
+    for (UINT i=0;i<3;i++) {
+        WCHAR *name;
+        CHECK(IShellItem_GetDisplayName(items[i],SIGDN_FILESYSPATH,&name)==S_OK,72);
+        const WCHAR prefix[]=L"C:\\Sample\\Pictures\\";
+        for (UINT j=0;j<ARRAYSIZE(prefix)-1;j++) CHECK(name[j]==prefix[j],73);
+        CHECK(name[ARRAYSIZE(prefix)-1]==L'1'+i,74);
+        CoTaskMemFree(name);
+        IShellItem_Release(items[i]);
+    }
+    CHECK(IEnumShellItems_Next(clone,3,items,&count)==S_FALSE && count==2,75);
+    IShellItem_Release(items[0]);
+    IShellItem_Release(items[1]);
+    IEnumShellItems_Release(clone);
+    IEnumShellItems_Release(list);
+}
+
 static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
     return DefWindowProcW(hwnd,msg,w,l);
@@ -68,6 +108,7 @@ void start(void)
     pick(owner,FALSE,FALSE,L"C:\\Sample\\Example.csv",10);
     pick(owner,TRUE,FALSE,L"C:\\Sample\\Notes.txt",20);
     pick(owner,FALSE,TRUE,L"C:\\Sample\\Documents",30);
+    multiple(owner);
     pick(owner,FALSE,FALSE,NULL,50);
     DestroyWindow(owner);
     CoUninitialize();

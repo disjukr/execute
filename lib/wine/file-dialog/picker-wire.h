@@ -6,7 +6,8 @@
 #define EXECUTE_FILE_PICKER_MAX_FILTERS 32
 #define EXECUTE_FILE_PICKER_MAX_TEXT 1024
 
-enum execute_file_picker_mode { EXECUTE_PICK_OPEN, EXECUTE_PICK_SAVE, EXECUTE_PICK_QUERY, EXECUTE_PICK_BROWSE };
+enum execute_file_picker_mode { EXECUTE_PICK_OPEN, EXECUTE_PICK_SAVE, EXECUTE_PICK_QUERY, EXECUTE_PICK_BROWSE,
+    EXECUTE_DIALOG_OPEN, EXECUTE_DIALOG_SAVE };
 enum execute_file_picker_flags {
     EXECUTE_PICK_OVERWRITE_CONFIRMED = 1,
     EXECUTE_PICK_WRITABLE = 2,
@@ -28,6 +29,16 @@ struct execute_folder_picker_exchange {
     struct execute_file_picker_exchange picker;
     LPCWSTR root;
 };
+
+/* Extended COM exchange. The guest can request an exact-sized result
+ * buffer after the user has made a selection, bypassing OPENFILENAME. */
+enum execute_dialog_action { EXECUTE_DIALOG_SHOW, EXECUTE_DIALOG_RESIZE };
+struct execute_dialog_exchange {
+    struct execute_file_picker_exchange picker;
+    DWORD action;
+    DWORD event;
+};
+C_ASSERT(FIELD_OFFSET(struct execute_dialog_exchange, action) == 88);
 
 C_ASSERT(FIELD_OFFSET(struct execute_folder_picker_exchange, root) == 88);
 C_ASSERT(FIELD_OFFSET(struct execute_file_picker_exchange, folder) == 16);

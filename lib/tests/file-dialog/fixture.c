@@ -80,7 +80,7 @@ void start(void)
     if (IFileDialog_SetFileTypeIndex(common,0)!=E_FAIL ||
         IFileDialog_GetFileTypeIndex(common,&type_index)!=S_OK || type_index ||
         IFileDialog_GetFileTypeIndex(common,NULL)!=E_INVALIDARG ||
-        IFileDialog_SetOptions(common,FOS_ALLOWMULTISELECT)!=E_NOTIMPL ||
+        IFileDialog_SetOptions(common,FOS_ALLOWMULTISELECT)!=S_OK ||
         IFileDialog_SetOptions(common,FOS_STRICTFILETYPES|FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST)!=S_OK ||
         IFileDialog_SetFileTypes(common,1,types)!=S_OK ||
         IFileDialog_SetFileTypeIndex(common,0)!=S_OK ||

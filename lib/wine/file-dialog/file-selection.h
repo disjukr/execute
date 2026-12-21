@@ -91,7 +91,8 @@ static HRESULT make_item(LPCWSTR path,BOOL folder,IShellItem **out)
     *out=&item->iface;
     return S_OK;
 }
-struct selected_enum { IEnumShellItems iface; LONG refs; BOOL consumed; IShellItem *item; };
+struct selected_array { IShellItemArray iface; LONG refs; DWORD count; IShellItem *items[]; };
+struct selected_enum { IEnumShellItems iface; LONG refs; ULONG index; struct selected_array *array; };
 static struct selected_enum *as_enum(IEnumShellItems *iface)
 {
     return CONTAINING_RECORD(iface,struct selected_enum,iface);
@@ -101,7 +102,7 @@ static ULONG WINAPI enum_drop(IEnumShellItems *iface)
 {
     struct selected_enum *e=as_enum(iface);
     ULONG refs=InterlockedDecrement(&e->refs);
-    if (!refs) { IShellItem_Release(e->item);HeapFree(GetProcessHeap(),0,e); }
+    if (!refs) { IShellItemArray_Release(&e->array->iface);HeapFree(GetProcessHeap(),0,e); }
     return refs;
 }
 static HRESULT WINAPI enum_query(IEnumShellItems *iface,REFIID id,void **out)
@@ -116,28 +117,30 @@ static HRESULT WINAPI enum_next(IEnumShellItems *iface,ULONG count,IShellItem **
     if (fetched) *fetched=0;
     if (!count) return S_OK;
     if (!out || (count>1 && !fetched)) return E_POINTER;
-    if (as_enum(iface)->consumed) return S_FALSE;
-    *out=as_enum(iface)->item;
-    IShellItem_AddRef(*out);
-    if (fetched) *fetched=1;
-    as_enum(iface)->consumed=TRUE;
-    return count==1 ? S_OK : S_FALSE;
+    struct selected_enum *e=as_enum(iface);
+    ULONG n=min(count,e->array->count-e->index);
+    for (ULONG i=0;i<n;i++) {
+        out[i]=e->array->items[e->index++];
+        IShellItem_AddRef(out[i]);
+    }
+    if (fetched) *fetched=n;
+    return n==count ? S_OK : S_FALSE;
 }
 static HRESULT WINAPI enum_skip(IEnumShellItems *iface,ULONG count)
 {
-    if (!count) return S_OK;
-    if (as_enum(iface)->consumed) return S_FALSE;
-    as_enum(iface)->consumed=TRUE;
-    return count==1 ? S_OK : S_FALSE;
+    struct selected_enum *e=as_enum(iface);
+    ULONG n=min(count,e->array->count-e->index);
+    e->index+=n;
+    return n==count ? S_OK : S_FALSE;
 }
-static HRESULT WINAPI enum_reset(IEnumShellItems *iface) { as_enum(iface)->consumed=FALSE;return S_OK; }
-static HRESULT make_enum(IShellItem *item,BOOL consumed,IEnumShellItems **out);
+static HRESULT WINAPI enum_reset(IEnumShellItems *iface) { as_enum(iface)->index=0;return S_OK; }
+static HRESULT make_enum(struct selected_array *array,ULONG index,IEnumShellItems **out);
 static HRESULT WINAPI enum_clone(IEnumShellItems *iface,IEnumShellItems **out)
 {
-    return make_enum(as_enum(iface)->item,as_enum(iface)->consumed,out);
+    return make_enum(as_enum(iface)->array,as_enum(iface)->index,out);
 }
 static IEnumShellItemsVtbl enum_vtable={enum_query,enum_add,enum_drop,enum_next,enum_skip,enum_reset,enum_clone};
-static HRESULT make_enum(IShellItem *item,BOOL consumed,IEnumShellItems **out)
+static HRESULT make_enum(struct selected_array *array,ULONG index,IEnumShellItems **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
@@ -145,13 +148,12 @@ static HRESULT make_enum(IShellItem *item,BOOL consumed,IEnumShellItems **out)
     if (!e) return E_OUTOFMEMORY;
     e->iface.lpVtbl=&enum_vtable;
     e->refs=1;
-    e->consumed=consumed;
-    e->item=item;
-    IShellItem_AddRef(item);
+    e->index=index;
+    e->array=array;
+    IShellItemArray_AddRef(&array->iface);
     *out=&e->iface;
     return S_OK;
 }
-struct selected_array { IShellItemArray iface; LONG refs; IShellItem *item; };
 static struct selected_array *as_array(IShellItemArray *iface)
 {
     return CONTAINING_RECORD(iface,struct selected_array,iface);
@@ -161,7 +163,10 @@ static ULONG WINAPI array_drop(IShellItemArray *iface)
 {
     struct selected_array *a=as_array(iface);
     ULONG refs=InterlockedDecrement(&a->refs);
-    if (!refs) { IShellItem_Release(a->item);HeapFree(GetProcessHeap(),0,a); }
+    if (!refs) {
+        for (DWORD i=0;i<a->count;i++) IShellItem_Release(a->items[i]);
+        HeapFree(GetProcessHeap(),0,a);
+    }
     return refs;
 }
 static HRESULT WINAPI array_query(IShellItemArray *iface,REFIID id,void **out)
@@ -187,40 +192,46 @@ static HRESULT WINAPI array_attrs(IShellItemArray *iface,SIATTRIBFLAGS flags,SFG
 {
     if (!out) return E_POINTER;
     if (flags!=SIATTRIBFLAGS_AND && flags!=SIATTRIBFLAGS_OR) { *out=0;return E_NOTIMPL; }
-    return IShellItem_GetAttributes(as_array(iface)->item,mask,out);
+    struct selected_array *a=as_array(iface);
+    SFGAOF attrs=flags==SIATTRIBFLAGS_AND ? mask : 0;
+    for (DWORD i=0;i<a->count;i++) {
+        SFGAOF value=0;
+        HRESULT hr=IShellItem_GetAttributes(a->items[i],mask,&value);
+        if (FAILED(hr)) return hr;
+        if (flags==SIATTRIBFLAGS_AND) attrs&=value;
+        else attrs|=value;
+    }
+    *out=attrs;
+    return attrs==mask ? S_OK : S_FALSE;
 }
 static HRESULT WINAPI array_count(IShellItemArray *iface,DWORD *out)
 {
     if (!out) return E_POINTER;
-    *out=1;
+    *out=as_array(iface)->count;
     return S_OK;
 }
 static HRESULT WINAPI array_item(IShellItemArray *iface,DWORD index,IShellItem **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
-    if (index) return E_FAIL;
-    *out=as_array(iface)->item;
+    if (index>=as_array(iface)->count) return E_FAIL;
+    *out=as_array(iface)->items[index];
     IShellItem_AddRef(*out);
     return S_OK;
 }
 static HRESULT WINAPI array_enum(IShellItemArray *iface,IEnumShellItems **out)
 {
-    return make_enum(as_array(iface)->item,FALSE,out);
+    return make_enum(as_array(iface),0,out);
 }
 static IShellItemArrayVtbl array_vtable={
     array_query,array_add,array_drop,array_bind,array_store,array_desc,array_attrs,array_count,array_item,array_enum
 };
-static HRESULT make_array(IShellItem *item,IShellItemArray **out)
+static struct selected_array *make_array(DWORD capacity)
 {
-    if (!out) return E_POINTER;
-    *out=NULL;
-    struct selected_array *a=HeapAlloc(GetProcessHeap(),0,sizeof(*a));
-    if (!a) return E_OUTOFMEMORY;
+    struct selected_array *a=HeapAlloc(GetProcessHeap(),0,sizeof(*a)+(SIZE_T)capacity*sizeof(*a->items));
+    if (!a) return NULL;
     a->iface.lpVtbl=&array_vtable;
     a->refs=1;
-    a->item=item;
-    IShellItem_AddRef(item);
-    *out=&a->iface;
-    return S_OK;
+    a->count=0;
+    return a;
 }

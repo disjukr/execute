@@ -51,6 +51,10 @@ async function desktop(run: boolean, view?: 32 | 64) {
   }, {watchChanges:true,trackTimes:true});
   fileSystem.createDirectory(root+"\\Documents");
   fileSystem.createDirectory(root+"\\Pictures");
+  // The three paths together exceed MAX_PATH. The COM dialog owns its
+  // return storage independently of the caller's OPENFILENAME buffers.
+  if (run) for (let i=1;i<=3;i++)
+    fileSystem.writeFile(root+"\\Pictures\\"+i+"-한국어-"+"sample ".repeat(12)+".txt",new Uint8Array([i]));
   fileSystem.writeFile(root+"\\Documents\\한글.txt",new Uint8Array([1,2,3]));
   const dll = "C:\\Apps\\shell-menu-handler.dll";
   if (view) {
