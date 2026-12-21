@@ -43,6 +43,11 @@ void start(void)
         MFEnumDeviceSources(attrs,&sources,&count)!=S_OK || sources || count) ExitProcess(3);
     IMFAttributes_Release(attrs);
     IMFMediaType_Release(type);
+    /* The non-graphical test runtime has no hardware session. */
+    MFT_REGISTER_TYPE_INFO in={MFMediaType_Video,MFVideoFormat_NV12};
+    MFT_REGISTER_TYPE_INFO out={MFMediaType_Video,MFVideoFormat_H264};
+    if (MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER,MFT_ENUM_FLAG_HARDWARE,&in,&out,
+            &sources,&count)!=S_OK || sources || count) ExitProcess(11);
     if (MFCreateSample(&sample)!=S_OK ||
         IMFSample_GetSampleTime(sample,&time)!=MF_E_NO_SAMPLE_TIMESTAMP ||
         IMFSample_SetSampleTime(sample,12345678901LL)!=S_OK ||
