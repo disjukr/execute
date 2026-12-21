@@ -203,7 +203,8 @@ static HRESULT shader_child_create(ID3D11Device *device,UINT command,UINT stage,
         const void *bytes,SIZE_T size,struct fixture_shader_child **out)
 {
     if (!bytes || !size) return E_INVALIDARG;
-    if (size>65536) return DXGI_ERROR_UNSUPPORTED;
+    /* Both the DXBC header and the graphics transfer use a DWORD length. */
+    if (size>UINT32_MAX) return E_INVALIDARG;
     struct fixture_shader_child *child=out ? heap_alloc(sizeof(*child)) : NULL;
     if (out && !child) return E_OUTOFMEMORY;
     BOOL local=FALSE;

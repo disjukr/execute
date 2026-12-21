@@ -59,7 +59,7 @@ static BOOL atlas_instructions(const UINT *p,UINT count,BOOL vertex,struct atlas
 
 static BOOL atlas_shader(const UINT *p,UINT size,BOOL vertex,struct atlas_program *program)
 {
-    if (!p || size<32 || size>65536 || (size&3) || p[0]!=0x43425844 || p[6]!=size ||
+    if (!p || size<32 || (size&3) || p[0]!=0x43425844 || p[6]!=size ||
         p[7]>(size-32)/4) return FALSE;
     for (UINT i=0;i<p[7];i++) {
         UINT offset=p[8+i];
@@ -76,7 +76,7 @@ static BOOL atlas_shader(const UINT *p,UINT size,BOOL vertex,struct atlas_progra
  * Validate chunk extents and stage before retaining any guest bytes. */
 static BOOL downlevel_shader(const UINT *p,UINT size,BOOL vertex)
 {
-    if (!p || size<32 || size>65536 || (size&3) || p[0]!=0x43425844 || p[6]!=size ||
+    if (!p || size<32 || (size&3) || p[0]!=0x43425844 || p[6]!=size ||
         p[7]>(size-32)/4) return FALSE;
     UINT seen=0;
     for (UINT j=0;j<p[7];j++) {
