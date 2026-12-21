@@ -396,6 +396,22 @@ static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
     DestroyWindow(hwnd);
 }
 
+/* Keep a live parent target while a second process creates its own device.
+ * Exit with a live buffer as happens when a GPU helper is restarted. */
+static void check_child(void)
+{
+    WCHAR path[MAX_PATH],args[]=L"interop.exe --child";
+    STARTUPINFOW si={.cb=sizeof(si)};
+    PROCESS_INFORMATION pi;
+    DWORD code;
+    CHECK(GetModuleFileNameW(NULL,path,MAX_PATH));
+    CHECK(CreateProcessW(path,args,NULL,NULL,FALSE,0,NULL,NULL,&si,&pi));
+    CloseHandle(pi.hThread);
+    CHECK(WaitForSingleObject(pi.hProcess,INFINITE)==WAIT_OBJECT_0);
+    CHECK(GetExitCodeProcess(pi.hProcess,&code) && code==42);
+    CloseHandle(pi.hProcess);
+}
+
 void start(void)
 {
     HMODULE dll=LoadLibraryA("d3d10.dll");
@@ -404,6 +420,22 @@ void start(void)
     ID3D10Device *ten=(void *)1;
     CHECK(create && create(NULL,D3D10_DRIVER_TYPE_HARDWARE,NULL,0,0,&ten)==E_INVALIDARG && !ten);
     CHECK(create(NULL,D3D10_DRIVER_TYPE_HARDWARE,NULL,0,D3D10_SDK_VERSION,&ten)==S_OK && ten);
+    for (WCHAR *p=GetCommandLineW();*p;p++) {
+        const WCHAR *flag=L" --child";
+        unsigned i=0;
+        while (flag[i] && flag[i]==p[i]) i++;
+        if (flag[i] || p[i]) continue;
+        D3D10_TEXTURE2D_DESC desc={8,5,1,1,DXGI_FORMAT_B8G8R8A8_UNORM,{1,0},
+            D3D10_USAGE_DEFAULT,D3D10_BIND_RENDER_TARGET};
+        ID3D10Texture2D *tex;
+        ID3D10RenderTargetView *view;
+        const FLOAT green[4]={0,1,0,1};
+        CHECK(ID3D10Device_CreateTexture2D(ten,&desc,NULL,&tex)==S_OK);
+        CHECK(ID3D10Device_CreateRenderTargetView(ten,(ID3D10Resource *)tex,NULL,&view)==S_OK);
+        ID3D10Device_ClearRenderTargetView(ten,view,green);
+        CHECK(ID3D10Device_GetDeviceRemovedReason(ten)==S_OK);
+        ExitProcess(42);
+    }
     ID3D11Device *eleven;
     CHECK(ID3D10Device_QueryInterface(ten,&IID_ID3D11Device,(void **)&eleven)==S_OK);
     CHECK(ID3D11Device_GetFeatureLevel(eleven)==D3D_FEATURE_LEVEL_10_0);
@@ -467,6 +499,9 @@ void start(void)
     const FLOAT red[4]={1,0,0,1};
     ID3D10Device_ClearRenderTargetView(ten,view,red);
     ID3D10RenderTargetView_Release(view);
+    check_child();
+    check_child();
+    CHECK(ID3D10Device_GetDeviceRemovedReason(ten)==S_OK);
     D3D10_TEXTURE2D_DESC sd={8,5,1,1,DXGI_FORMAT_B8G8R8A8_UNORM,{1,0},D3D10_USAGE_STAGING,0,D3D10_CPU_ACCESS_READ};
     ID3D10Texture2D *stage;
     CHECK(ID3D10Device_CreateTexture2D(ten,&sd,NULL,&stage)==S_OK);
