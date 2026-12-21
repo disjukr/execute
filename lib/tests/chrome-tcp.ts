@@ -1,44 +1,62 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import type { TcpConnection } from "../browser/network";
 
-// Share one HTTP read across public TCP sockets. A pending pull represents
-// one chunk of credit. Reads on another socket may proceed even while a
-// server is idle or a consumer is busy decrypting its previous chunk.
+// Multiplex pulls so idle TCP sockets do not consume the HTTP/1 connection
+// pool. Allow a second batch when fresh readers join an outstanding poll.
+// Each stream grants credit for one chunk at a time.
 export function siteReaders(request: typeof fetch = fetch) {
   type Reader = (bytes?: Uint8Array | null, error?: unknown) => void;
   const pending = new Map<string,Reader>();
-  let reading = false;
-  async function pump() {
-    if (reading) return;
-    reading = true;
+  const reading = new Set<string>();
+  let active = 0, scheduled = false;
+  function schedule() {
+    if (scheduled || active>=2 || !pending.size) return;
+    scheduled = true;
+    queueMicrotask(()=>{
+      scheduled = false;
+      const ids:string[]=[];
+      for (const id of pending.keys()) {
+        if (!reading.has(id)) ids.push(id);
+        if (ids.length===16) break;
+      }
+      if (!ids.length) return;
+      for (const id of ids) reading.add(id);
+      active++;
+      void read(ids);
+      if (ids.length===16) schedule();
+    });
+  }
+  async function read(ids:string[]) {
     try {
-      while (pending.size) {
-        // Keep the header small even when many tabs have idle connections.
-        // Rotate each batch so a group of idle sockets cannot starve a page.
-        const ids = [...pending.keys()].slice(0,16);
-        if (pending.size>ids.length) for (const id of ids) {
-          const reader=pending.get(id)!;
+      const response = await request("peer/read", { method:"POST", headers:{"X-Connections":ids.join(",")} });
+      if (response.status===204) {
+        // Rotate idle batches when the browser has many open connections.
+        for (const id of ids) {
+          const reader = pending.get(id);
+          if (!reader) continue;
           pending.delete(id);
           pending.set(id,reader);
         }
-        const response = await request("peer/read", { method:"POST", headers:{"X-Connections":ids.join(",")} });
-        if (response.status===204) continue;
-        const id = response.headers.get("X-Connection");
-        if (!id) throw Error("Missing TCP socket on read");
-        const bytes = response.status===200 ? new Uint8Array(await response.arrayBuffer()) : null;
+        return;
+      }
+      const id = response.headers.get("X-Connection");
+      if (!id || !ids.includes(id)) throw Error("Unexpected TCP socket on read");
+      const bytes = response.status===200 ? new Uint8Array(await response.arrayBuffer()) : null;
+      const notify = pending.get(id);
+      pending.delete(id);
+      notify?.(bytes, response.status===200 || response.status===410 ? undefined : Error("TCP read failed"));
+    } catch (error) {
+      for (const id of ids) {
         const notify = pending.get(id);
         pending.delete(id);
-        notify?.(bytes, response.status===200 || response.status===410 ? undefined : Error("TCP read failed"));
-        // A waiting stream renews its pull in a microtask after notify
-        // resolves. Let it join the tail of the next batch. Otherwise the
-        // next POST can wait the full idle timeout between every two chunks.
-        await Promise.resolve();
+        notify?.(null,error);
       }
-    } catch (error) {
-      for (const notify of pending.values()) notify(null,error);
-      pending.clear();
     } finally {
-      reading = false;
+      for (const id of ids) reading.delete(id);
+      active--;
+      // Give an active stream's next pull a chance to join the same batch.
+      await Promise.resolve();
+      schedule();
     }
   }
   return {
@@ -50,7 +68,7 @@ export function siteReaders(request: typeof fetch = fetch) {
           else if (bytes===null) controller.close();
           resolve();
         });
-        void pump();
+        schedule();
       });
     },
     cancel(id: string,streamCancelled: boolean) {

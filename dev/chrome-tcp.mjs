@@ -36,12 +36,14 @@ export async function resolveSites(url, extra=[], resolve=lookup) {
   if (extra.length > 8 || extra.some(name => !/^[a-z0-9.-]+$/i.test(name)))
     throw Error("Specify at most eight additional DNS names with --allow-host");
   const urls = [url, ...extra.map(name => "https://" + name.toLowerCase())];
-  const sites = [];
+  const candidates = new Map();
   for (const candidate of urls) {
-    if (!sites.some(site => site.hostname === new URL(candidate).hostname))
-      sites.push(await resolveSite(candidate,resolve));
+    const name = new URL(candidate).hostname;
+    if (!candidates.has(name)) candidates.set(name,candidate);
   }
-  return sites;
+  // Resolve independent hosts together. Keep the index assigned to each
+  // distinct destination stable even if DNS replies arrive out of order.
+  return Promise.all([...candidates.values()].map(candidate=>resolveSite(candidate,resolve)));
 }
 
 // Some public video URLs are assigned a different edge server on every

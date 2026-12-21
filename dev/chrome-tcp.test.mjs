@@ -6,6 +6,50 @@ import {Duplex, PassThrough, Readable} from "node:stream";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {siteReaders} from "../lib/tests/chrome-tcp.ts";
 
+test("a new stream can read through an outstanding idle poll without spending credit twice",async()=>{
+  const first=Promise.withResolvers(),idle=Promise.withResolvers();
+  const batches=[];
+  const readers=siteReaders(async(path,{headers})=>{
+    const ids=headers["X-Connections"].split(",");
+    batches.push(ids);
+    if (batches.length===1) { first.resolve(); return idle.promise; }
+    assert.deepEqual(ids,["media"]);
+    return new Response(Uint8Array.of(11),{headers:{"X-Connection":"media"}});
+  });
+  const received=[];
+  const pull=id=>readers.pull(id,{
+    enqueue(bytes){ received.push([id,bytes[0]]); },
+    error(error){ throw error; },
+  });
+  const old=pull("idle");
+  await first.promise;
+  await pull("media");
+  assert.deepEqual(received,[["media",11]]);
+  idle.resolve(new Response(Uint8Array.of(22),{headers:{"X-Connection":"idle"}}));
+  await old;
+  assert.deepEqual(received,[["media",11],["idle",22]]);
+  assert.deepEqual(batches,[["idle"],["media"]]);
+});
+
+test("a failed read cannot deliver a chunk to another batch or cancel it",async()=>{
+  const first=Promise.withResolvers(),idle=Promise.withResolvers();
+  const readers=siteReaders(async(path,{headers})=>{
+    if (headers["X-Connections"]==="first") { first.resolve(); return idle.promise; }
+    return new Response(Uint8Array.of(42),{headers:{"X-Connection":"first"}});
+  });
+  const errors=[];
+  const old=readers.pull("first",{error:e=>errors.push(e)});
+  await first.promise;
+  await readers.pull("second",{error:e=>errors.push(e)});
+  assert.equal(errors.length,1);
+  assert.match(errors[0].message,/Unexpected TCP socket/);
+  readers.cancel("first",true);
+  idle.resolve(new Response(Uint8Array.of(23),{headers:{"X-Connection":"first"}}));
+  await old;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(errors.length,1);
+});
+
 test("continuous reads do not wait for an idle peer on every chunk",async () => {
   const batches=[];
   const readers=siteReaders(async (path,{headers})=>{
@@ -73,6 +117,18 @@ test("site mode is opt-in and resolves each allowed hostname once",async () => {
   const sites=await resolveSites("https://example.org:443/a",["example.org","IMGS.example.org"],resolve);
   assert.deepEqual(lookedUp,["example.org","imgs.example.org"]);
   assert.deepEqual(sites.map(s => s.hostname),lookedUp);
+});
+
+test("pinned names resolve concurrently and keep their original indices",async()=>{
+  const main=Promise.withResolvers(),resolved=[];
+  const sites=resolveSites("https://example.org",["static.example.org","example.org"],async name=>{
+    resolved.push(name);
+    if (name==="example.org") return main.promise;
+    return {address:"93.184.216.35"};
+  });
+  assert.deepEqual(resolved,["example.org","static.example.org"]);
+  main.resolve({address:"93.184.216.34"});
+  assert.deepEqual((await sites).map(s=>s.address),["93.184.216.34","93.184.216.35"]);
 });
 
 test("reject private and special-use DNS answers",async () => {
