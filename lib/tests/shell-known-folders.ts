@@ -32,6 +32,7 @@ const profile = "D:\\Profiles\\测试";
 const cloneRoot="E:\\Workspaces\\共有\\";
 const cloneRegistry: ExecuteRegistry = {
   hasKey(key) {
+    if (key.path==="Volatile Environment") return false;
     if (key.hive!=="HKEY_CURRENT_USER" || key.path!==userFolders) throw Error("Unexpected CSIDL key");
     return true;
   },
@@ -60,6 +61,7 @@ if (mode === "clone-special") {
 const desktopFolderPath="E:\\Workspace\\Desktop";
 const desktopFolderRegistry: ExecuteRegistry={
   hasKey(key) {
+    if (key.path==="Volatile Environment") return false;
     if (key.path!==userFolders || key.hive!=="HKEY_CURRENT_USER") throw Error("Unexpected Desktop registry lookup");
     return true;
   },
@@ -106,6 +108,7 @@ const registry: ExecuteRegistry = {
 let settingsOpens=0, settingsReads=0;
 const settings: ExecuteRegistry = {
   hasKey(key) {
+    if (key.path==="Volatile Environment") return false;
     verified.push("open:"+key.path);
     if (key.hive !== "HKEY_CURRENT_USER" || key.view !== 64 ||
         key.path !== "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced")
@@ -147,6 +150,7 @@ const publicProfileKey="Software\\Microsoft\\Windows NT\\CurrentVersion\\Profile
 const publicFolder="E:\\共有\\Public";
 const pidlRegistry: ExecuteRegistry = {
   hasKey(key) {
+    if (key.path==="Volatile Environment") return false;
     verified.push("open:"+key.path);
     if (key.hive!=="HKEY_LOCAL_MACHINE" || key.view!==64 || key.path!==publicProfileKey)
       throw Error("Unexpected folder PIDL registry key");

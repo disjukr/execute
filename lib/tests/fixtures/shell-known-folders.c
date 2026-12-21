@@ -35,6 +35,15 @@ void start(void)
     LPCWSTR command = GetCommandLineW();
     while (*command) ++command;
     const WCHAR mode = command[-1];
+    /* The root gets a profile without a custom DLL search provider. The
+     * child inherits its environment independently of package identity. */
+    if (mode == L'6' || mode == L'7') {
+        WCHAR value[MAX_PATH];
+        if (!GetEnvironmentVariableW(L"USERPROFILE",value,MAX_PATH) ||
+            !same(value,L"D:\\Profiles\\测试")) ExitProcess(60);
+        if (!GetEnvironmentVariableW(L"LOCALAPPDATA",value,MAX_PATH) ||
+            !same(value,L"D:\\Profiles\\测试\\Cache")) ExitProcess(61);
+    }
     if (mode == L'2') {
         HMODULE combase = LoadLibraryW(L"combase.dll");
         release = (release_fn)GetProcAddress(combase,"CoTaskMemFree");
