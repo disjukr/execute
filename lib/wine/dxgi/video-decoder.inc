@@ -178,6 +178,7 @@ static HRESULT WINAPI video_context_SubmitDecoderBuffers1(ID3D11VideoContext1 *p
 }
 #include "video-nal.inc"
 #include "video-avc.inc"
+#include "video-hevc.inc"
 static HRESULT video_decode(struct video_decoder *d)
 {
     struct video_buffer *params=&d->buffers[VIDEO_PICTURE];
@@ -186,6 +187,9 @@ static HRESULT video_decode(struct video_decoder *d)
     if (!params->used || !r.length) return E_INVALIDARG;
     if (d->codec==VIDEO_AVC) {
         HRESULT hr=avc_decode(d,&r);
+        if (FAILED(hr)) return hr;
+    } else if (d->codec==VIDEO_HEVC) {
+        HRESULT hr=hevc_decode(d,&r);
         if (FAILED(hr)) return hr;
     } else if (d->codec==VIDEO_VP9) {
         if (params->used<sizeof(DXVA_PicParams_VP9)) return E_INVALIDARG;
