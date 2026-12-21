@@ -437,6 +437,7 @@ Polygon @449
 PolyPolygon @450
 RoundRect @451
 Ellipse @452
+AngleArc @453
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
 GdiAlphaBlend @1523
 GdiGradientFill @1585

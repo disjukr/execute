@@ -105,8 +105,26 @@ static void test_wmf(void)
     if (!mf || EnumMetaFile(NULL,mf,enum_wmf,(LPARAM)&count) || count!=1 || !DeleteMetaFile(mf)) ExitProcess(26);
 }
 
+static void check_shapes(void)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    HBITMAP bitmap=CreateBitmap(16,16,1,32,NULL);
+    HGDIOBJ old=SelectObject(dc,bitmap);
+    const POINT vertices[]={{1,1},{14,1},{14,14},{1,14}};
+    const INT count=4;
+    POINT pos;
+    if (!old || !Polygon(dc,vertices,count) || !PolyPolygon(dc,vertices,&count,1) ||
+        !RoundRect(dc,1,2,14,12,6,8) || !Ellipse(dc,1,2,14,12) ||
+        GetPixel(dc,7,6)!=RGB(255,255,255)) ExitProcess(34);
+    /* WoW64 must forward both FLOAT arguments as their original IEEE bits. */
+    if (!MoveToEx(dc,3,4,NULL) || !AngleArc(dc,7,7,5,45.5f,-135.5f) ||
+        !GetCurrentPositionEx(dc,&pos) || pos.x!=7 || pos.y!=12) ExitProcess(35);
+    if (SelectObject(dc,old)!=bitmap || !DeleteObject(bitmap) || !DeleteDC(dc)) ExitProcess(36);
+}
+
 void start(void)
 {
+    check_shapes();
     RECT frame={-20,30,1200,3000};
     const BYTE data[]={1,2,3,4,5};
     HDC dc=CreateEnhMetaFileA(NULL,NULL,&frame,"test\0drawing\0\0");

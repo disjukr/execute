@@ -107,3 +107,91 @@ BOOL WINAPI Ellipse(HDC hdc,INT left,INT top,INT right,INT bottom)
 {
     return rounded_shape(hdc,left,top,right,bottom,0,0,TRUE);
 }
+
+/* Wine's libm objects call the CRT domain handler on non-finite inputs.
+ * GDI validates the angles itself and never invokes an application's CRT. */
+double __cdecl math_error(int type,const char *name,double x,double y,double result) { return result; }
+double __cdecl sin(double);
+double __cdecl cos(double);
+double __cdecl floor(double);
+double __cdecl fabs(double);
+double __cdecl fmod(double,double);
+
+struct angle_arc { DC *dc; double x,y,radius; };
+static BOOL arc_point(const struct angle_arc *arc,double x,double y,POINT *point)
+{
+    DC *dc=arc->dc;
+    return world_coordinates(dc,arc->x+arc->radius*x,arc->y+arc->radius*y,point,FALSE) &&
+           (!(dc->attr->layout&LAYOUT_RTL) || mirror_point(dc,point));
+}
+#include "wine-gdi-arc.inc"
+
+static const double radians_per_degree=3.14159265358979323846/180.0;
+
+/* Each subarc starts where the preceding one ended. A partial quadrant
+ * uses one cubic; longer arcs split at the quadrant boundaries, including
+ * the terminal one when the end falls exactly on an axis. */
+static BOOL append_arc(struct gdi_path *path,const struct angle_arc *arc,
+                       double start,double sweep,BYTE first)
+{
+    double end=start+sweep;
+    if (fabs(sweep)>=90) {
+        double step=sweep>0 ? 90 : -90;
+        for (double edge=(floor(start/step)+1)*step;sweep>0 ? edge<=end : edge>=end;edge+=step) {
+            if (!PATH_DoArcPart(path,arc,-start*radians_per_degree,-edge*radians_per_degree,first)) return FALSE;
+            first=0;
+            start=edge;
+        }
+    }
+    return PATH_DoArcPart(path,arc,-start*radians_per_degree,-end*radians_per_degree,first);
+}
+
+BOOL WINAPI AngleArc(HDC hdc,INT x,INT y,DWORD radius,FLOAT start_angle,FLOAT sweep_angle)
+{
+    if (radius>INT_MAX || !__builtin_isfinite(start_angle) || !__builtin_isfinite(sweep_angle)) {
+        RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    DC *dc=get_dc_ptr(hdc);
+    if (!dc) return FALSE;
+    BOOL ok=FALSE;
+    struct gdi_path *path=dc->path_open ? dc->path : alloc_gdi_path(0);
+    if (!path) goto done;
+    if (!dc->path_open && !map_point(dc,dc->attr->cur_pos,&path->pos,FALSE)) goto done;
+    const struct angle_arc arc={dc,x,y,radius};
+    const double start=fmod(start_angle,360.0),sweep=fmod(sweep_angle,360.0);
+    const double turns=floor(fabs(sweep_angle)/360.0);
+    const double angle=(start+sweep)*radians_per_degree;
+    POINT end;
+    if (!world_round(x+radius*cos(angle),&end.x) || !world_round(y-radius*sin(angle),&end.y)) goto done;
+    /* A revolution needs at least four cubic segments in the INT path. */
+    if (turns>(INT_MAX-path->count)/12) { RtlSetLastWin32Error(ERROR_NOT_ENOUGH_MEMORY); goto done; }
+    INT saved=path->count;
+    BOOL new_stroke=path->newStroke;
+    ok=start_new_stroke(path) && append_arc(path,&arc,start,sweep,PT_LINETO);
+    /* Windows records complete turns as the return to the starting angle
+     * followed by the remaining partial arc, preserving repeated points. */
+    for (INT i=0;ok && i<(INT)turns;i++)
+        ok=append_arc(path,&arc,start+sweep,(sweep_angle<0 ? -360 : 360)-sweep,0) &&
+           append_arc(path,&arc,start,sweep,0);
+    if (!ok) {
+        path->count=saved;
+        path->newStroke=new_stroke;
+        goto done;
+    }
+    if (dc->path_open) update_current_pos(path);
+    else {
+        struct gdi_path *flat=PATH_FlattenPath(path);
+        ok=FALSE;
+        if (flat) {
+            DWORD count=flat->count;
+            ok=stroke_paths(hdc,flat->points,&count,1,STROKE_DEVICE_POINTS);
+            free_gdi_path(flat);
+        }
+    }
+    if (ok) dc->attr->cur_pos=end;
+done:
+    if (path && !dc->path_open) free_gdi_path(path);
+    release_dc_ptr(dc);
+    return ok;
+}

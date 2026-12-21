@@ -1784,6 +1784,10 @@ S(PolyPolygon) { return PolyPolygon(H(0),P(1),P(2),a[3]); }
 S(Rectangle) { return Rectangle(H(0),a[1],a[2],a[3],a[4]); }
 S(RoundRect) { return RoundRect(H(0),a[1],a[2],a[3],a[4],a[5],a[6]); }
 S(Ellipse) { return Ellipse(H(0),a[1],a[2],a[3],a[4]); }
+S(AngleArc) {
+    union { DWORD bits; FLOAT angle; } start={a[4]},sweep={a[5]};
+    return AngleArc(H(0),a[1],a[2],a[3],start.angle,sweep.angle);
+}
 S(GetStretchBltMode) { return GetStretchBltMode(H(0)); }
 S(SetStretchBltMode) { return SetStretchBltMode(H(0),a[1]); }
 S(GdiAlphaBlend) {

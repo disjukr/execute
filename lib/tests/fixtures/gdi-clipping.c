@@ -530,6 +530,23 @@ static void verify_closed_figures(void)
     require(BeginPath(dc) && Ellipse(dc,1,2,14,12) && EndPath(dc) &&
             GetPath(dc,path,type,16)==13 && path[0].x==13 && path[0].y==7 &&
             type[0]==PT_MOVETO && type[12]==(PT_BEZIERTO|PT_CLOSEFIGURE) && AbortPath(dc),368);
+    SetLastError(0);
+    require(!AngleArc(dc,7,7,0x80000000u,0,90) && GetLastError()==ERROR_INVALID_PARAMETER &&
+            GetCurrentPositionEx(dc,&pos) && pos.x==3 && pos.y==4,370);
+    require(PatBlt(dc,0,0,16,16,BLACKNESS) && AngleArc(dc,7,7,5,0,90) &&
+            GetCurrentPositionEx(dc,&pos) && pos.x==7 && pos.y==2 &&
+            GetPixel(dc,3,4)==edge && GetPixel(dc,12,7)==edge &&
+            GetPixel(dc,7,2)==0 && GetPixel(dc,7,7)==0,371);
+    require(MoveToEx(dc,3,4,NULL) && BeginPath(dc) && AngleArc(dc,7,7,5,0,-90) &&
+            EndPath(dc) && GetPath(dc,path,type,16)==8 &&
+            type[0]==PT_MOVETO && path[0].x==3 && path[0].y==4 &&
+            type[1]==PT_LINETO && path[1].x==12 && path[1].y==7 &&
+            type[2]==PT_BEZIERTO && path[2].x==12 && path[2].y==10 &&
+            type[7]==PT_BEZIERTO && path[7].x==7 && path[7].y==12 &&
+            GetCurrentPositionEx(dc,&pos) && pos.x==7 && pos.y==12 && AbortPath(dc),372);
+    require(BeginPath(dc) && AngleArc(dc,7,7,5,0,450) && EndPath(dc) &&
+            GetPath(dc,NULL,NULL,0)==26 && GetCurrentPositionEx(dc,&pos) &&
+            pos.x==7 && pos.y==2 && AbortPath(dc),373);
     require(SelectObject(dc,brush) && SelectObject(dc,old)==pen && SelectObject(dc,previous)==bitmap &&
             DeleteObject(bitmap) && DeleteObject(pen) && DeleteDC(dc),369);
 }

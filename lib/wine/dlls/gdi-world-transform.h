@@ -52,11 +52,11 @@ static BOOL world_round(double value,LONG *output)
     *output=rounded-(rounded>value);
     return TRUE;
 }
-static BOOL world_point(const DC *dc,POINT input,POINT *output,BOOL inverse)
+static BOOL world_coordinates(const DC *dc,double x,double y,POINT *output,BOOL inverse)
 {
     const DC_ATTR *a=dc->attr;
     const XFORM *xf=&dc->xformWorld2Wnd;
-    double x=input.x,y=input.y,sx=(double)a->vport_ext.cx/a->wnd_ext.cx;
+    double sx=(double)a->vport_ext.cx/a->wnd_ext.cx;
     double sy=(double)a->vport_ext.cy/a->wnd_ext.cy;
     double u,v;
     if (inverse) {
@@ -71,6 +71,10 @@ static BOOL world_point(const DC *dc,POINT input,POINT *output,BOOL inverse)
         v=(x*xf->eM12+y*xf->eM22+xf->eDy-a->wnd_org.y)*sy+a->vport_org.y;
     }
     return world_round(u,&output->x) && world_round(v,&output->y);
+}
+static BOOL world_point(const DC *dc,POINT input,POINT *output,BOOL inverse)
+{
+    return world_coordinates(dc,input.x,input.y,output,inverse);
 }
 
 COLORREF WINAPI SetDCBrushColor(HDC hdc,COLORREF color)
