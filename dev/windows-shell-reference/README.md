@@ -26,3 +26,23 @@ After capturing an Aero NormalColor reference, run
 push button drawing model against all six states on each of the three
 backgrounds. The resulting `comparison.png` alternates native and modeled
 rows. This comparison excludes text rasterization and transient animation.
+
+## Common file dialogs
+
+Run `node dev/windows-shell-reference/dialog.mjs` on Windows to create an
+isolated sample folder and measure Open, Save As and Pick Folders at the
+current monitor DPI. The test places its own modal dialogs offscreen,
+verifies the folder identity, prints only the client area, masks the tree
+containing pinned locations, and cancels each dialog. A fresh client GUID
+and FOS_DONTADDTORECENT keep the selection separate from recent files.
+The script writes `geometry.txt` and three local images to the printed
+`build/shell-reference/dialog-*` directory. The address bar can include
+part of the checkout path. Do not ship or commit the images.
+
+On build 26300 at 96 DPI in ko-KR the observed client is 944 × 501.
+Navigation occupies 55 px and the command bar 31 px. The 160 px tree
+is followed by the details view, with a 25 px header and 21 px rows.
+Open reserves 83 px for its footer. Save As uses 100 px for the two
+stacked fields and 59 px for actions. The default positive and cancel
+buttons are 88 × 26, with a 12 px gap and 17 px right/bottom margins.
+The focus starts on the name field using 12 px Malgun Gothic.
