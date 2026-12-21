@@ -893,6 +893,17 @@
 .execute-window:not([data-active]) .execute-caption {
   color: var(--dwm-text, #69737d);
 }
+/* The explicit DWMWA_TEXT_COLOR is an inline property on the same frame.
+ * When it is reset, use the caption's default foreground again. */
+.execute-window[data-dwm-caption-tone="dark"] {
+  --dwm-text: white;
+}
+.execute-window[data-dwm-caption-tone="light"] {
+  --dwm-text: black;
+}
+.execute-window[data-dwm-caption-tone]:not([data-active]) {
+  --dwm-text: var(--dwm-inactive-text);
+}
 /* Cloaking affects presentation, not the guest's HWND visibility or the
  * underlying raster that can still serve as a composition source. */
 .execute-window[data-dwm-cloaked] {
@@ -917,6 +928,9 @@
   .execute-window[data-dwm-dark] > .execute-caption button:not(:last-child):hover {
     background: #3a404b;
   }
+}
+.execute-window[data-dwm-caption-tone] > .execute-caption button:not(:last-child):hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
 }
 .execute-window:not([data-active]) nav {
   color: #69737d;

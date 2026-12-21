@@ -233,6 +233,11 @@ static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
         case 'D':
             if (set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, 2) != S_OK) ExitProcess(16);
             return 0;
+        case 'G':
+        case 'H':
+            if (set(hwnd, DWMWA_CAPTION_COLOR, wp=='G' ? RGB(24,24,24) : RGB(244,244,244)) != S_OK ||
+                set(hwnd, DWMWA_TEXT_COLOR, DWMWA_COLOR_DEFAULT) != S_OK) ExitProcess(23);
+            return 0;
         case 'C':
             if (set(hwnd, DWMWA_CAPTION_COLOR, RGB(24, 70, 100)) != S_OK ||
                 set(hwnd, DWMWA_TEXT_COLOR, RGB(250, 230, 210)) != S_OK) ExitProcess(17);
