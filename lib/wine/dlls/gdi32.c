@@ -110,6 +110,7 @@ struct dib_bitmap {
     struct gdi_obj_header header;
     LONG width,height;
     UINT stride,bpp,colors_used,colors_important;
+    DWORD compression;
     BOOL dib_section;
     BYTE *external_bits;
     HANDLE section;
@@ -2265,7 +2266,7 @@ BOOL WINAPI NtGdiFrameRgn(HDC hdc, HRGN region, HBRUSH brush, INT width, INT hei
 
 static HBITMAP allocate_bitmap_storage(int width,int height,UINT bpp,BOOL dib_section,
                                UINT colors_used,UINT colors_important,const RGBQUAD *palette,
-                               UINT palette_entries,void **bits,HANDLE section,DWORD offset)
+                               UINT palette_entries,void **bits,HANDLE section,DWORD offset,DWORD compression)
 {
     UINT stride;
     if (!bitmap_layout(width,height,bpp,&stride) ||
@@ -2292,6 +2293,7 @@ static HBITMAP allocate_bitmap_storage(int width,int height,UINT bpp,BOOL dib_se
     b->stride=stride;
     b->bpp=bpp;
     b->dib_section=dib_section;
+    b->compression=compression;
     b->colors_used=bpp<=8 && !colors_used ? 1u<<bpp : colors_used;
     b->colors_important=colors_important;
     if (bpp<=8)
@@ -2306,7 +2308,7 @@ static HBITMAP allocate_bitmap(int width,int height,UINT bpp,BOOL dib_section,
                                UINT palette_entries,void **bits)
 {
     return allocate_bitmap_storage(width,height,bpp,dib_section,colors_used,colors_important,palette,
-                                   palette_entries,bits,NULL,0);
+                                   palette_entries,bits,NULL,0,BI_RGB);
 }
 #include "gdi-printer-page-fixture.h"
 #include "gdi-print-job.h"
@@ -2373,10 +2375,24 @@ static HBITMAP create_dib_section(const BITMAPINFO *info,UINT usage,void **bits,
     *bits=NULL;
     if (!info || scale<=0) return NULL;
     const BITMAPINFOHEADER *h=&info->bmiHeader;
-    if ((offset&3) || (!mapping && offset) || usage!=DIB_RGB_COLORS || h->biSize!=sizeof(*h) ||
-        h->biPlanes!=1 || h->biCompression!=BI_RGB) {
+    BOOL fields=h->biCompression==BI_BITFIELDS;
+    if ((offset&3) || (!mapping && offset) || usage!=DIB_RGB_COLORS || h->biSize<sizeof(*h) ||
+        h->biPlanes!=1 || (h->biCompression!=BI_RGB && !fields)) {
         RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
         return NULL;
+    }
+    if (fields) {
+        /* V4 and V5 embed the same three RGB masks that follow a
+         * BITMAPINFOHEADER. The shared GDI raster stores B,G,R,A bytes. */
+        if (h->biBitCount!=32 || (h->biSize!=sizeof(*h) && h->biSize<sizeof(*h)+3*sizeof(DWORD))) {
+            RtlSetLastWin32Error(ERROR_INVALID_PARAMETER);
+            return NULL;
+        }
+        const DWORD *masks=(const DWORD *)(h+1);
+        if (masks[0]!=0x00ff0000 || masks[1]!=0x0000ff00 || masks[2]!=0x000000ff) {
+            RtlSetLastWin32Error(ERROR_NOT_SUPPORTED);
+            return NULL;
+        }
     }
     INT64 width=(INT64)h->biWidth*scale,height=(INT64)h->biHeight*scale;
     if (scale>1 && (width>INT_MAX || width < -INT_MAX || height>INT_MAX || height < -INT_MAX)) {
@@ -2384,8 +2400,9 @@ static HBITMAP create_dib_section(const BITMAPINFO *info,UINT usage,void **bits,
         return NULL;
     }
     return allocate_bitmap_storage((INT)width,(INT)height,h->biBitCount,TRUE,h->biClrUsed,
-                           h->biClrImportant,info->bmiColors,h->biClrUsed ? h->biClrUsed : h->biBitCount==1 ? 2 : 256,
-                           bits,mapping,offset);
+                           h->biClrImportant,(const RGBQUAD *)((const BYTE *)info+h->biSize),
+                           h->biClrUsed ? h->biClrUsed : h->biBitCount==1 ? 2 : 256,
+                           bits,mapping,offset,h->biCompression);
 }
 HBITMAP WINAPI CreateDIBSection(HDC hdc,const BITMAPINFO *info,UINT usage,void **bits,HANDLE mapping,DWORD offset)
 {
@@ -2420,8 +2437,8 @@ HBITMAP WINAPI CreateCompatibleBitmap(HDC hdc,int width,int height)
                 /* Like Wine's NtGdiCreateCompatibleBitmap, the dimensions
                  * come from the request; the selected DIB supplies the
                  * format and the current palette, not its pixel contents. */
-                result=allocate_bitmap(width,height,source->bpp,TRUE,source->colors_used,
-                                       source->colors_important,source->colors,256,NULL);
+                result=allocate_bitmap_storage(width,height,source->bpp,TRUE,source->colors_used,
+                                       source->colors_important,source->colors,256,NULL,NULL,0,source->compression);
             } else if (source->bpp==32) {
                 result=allocate_bitmap(width<0 ? -width : width,height<0 ? -height : height,
                                        32,FALSE,0,0,NULL,0,NULL);
@@ -2468,10 +2485,15 @@ static INT get_bitmap_object(HGDIOBJ handle,int bytes,void *out)
                 .dsBm=info,
                 .dshSection=bitmap->section,.dsOffset=bitmap->offset,
                 .dsBmih={.biSize=sizeof(BITMAPINFOHEADER),.biWidth=info.bmWidth,.biHeight=info.bmHeight,
-                         .biPlanes=1,.biBitCount=info.bmBitsPixel,.biCompression=BI_RGB,
+                         .biPlanes=1,.biBitCount=info.bmBitsPixel,.biCompression=bitmap->compression,
                          .biSizeImage=(DWORD)info.bmWidthBytes*info.bmHeight,
                          .biClrUsed=bitmap->colors_used,.biClrImportant=bitmap->colors_important},
             };
+            if (bitmap->compression==BI_BITFIELDS) {
+                section.dsBitfields[0]=0x00ff0000;
+                section.dsBitfields[1]=0x0000ff00;
+                section.dsBitfields[2]=0x000000ff;
+            }
             region_memcpy(out,&section,sizeof(section));
             result=sizeof(section);
         } else {

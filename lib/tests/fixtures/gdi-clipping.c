@@ -1214,8 +1214,49 @@ static void verify_borrowed_dc_resize(void)
             DisplayFreeDC(owner)==(HMENU)4 && ExecuteReturnWindowDC(hwnd,second) &&
             ExecuteGdiHandleCount()==handles,248);
 }
+static void check_extended_dib_headers(void)
+{
+    HDC memory=CreateCompatibleDC(NULL);
+    BITMAPV5HEADER v5={.bV5Width=2,.bV5Height=-2,.bV5Planes=1,.bV5BitCount=32,
+        .bV5Compression=BI_BITFIELDS,.bV5RedMask=0xff0000,.bV5GreenMask=0xff00,
+        .bV5BlueMask=0xff,.bV5AlphaMask=0xff000000};
+    const DWORD sizes[]={sizeof(BITMAPINFOHEADER),sizeof(BITMAPV4HEADER),sizeof(BITMAPV5HEADER)};
+    for (unsigned i=0;i<sizeof(sizes)/sizeof(sizes[0]);i++) {
+        v5.bV5Size=sizes[i];
+        DWORD *pixels=NULL;
+        HBITMAP bitmap=CreateDIBSection(memory,(BITMAPINFO *)&v5,DIB_RGB_COLORS,(void **)&pixels,NULL,0);
+        require(bitmap && pixels,211);
+        pixels[1]=0x807f2030;
+        HGDIOBJ old=SelectObject(memory,bitmap);
+        DIBSECTION section;
+        require(old && GetPixel(memory,1,0)==RGB(0x7f,0x20,0x30) &&
+                GetObjectW(bitmap,sizeof(section),&section)==sizeof(section) &&
+                section.dsBm.bmBits==pixels && section.dsBmih.biSize==sizeof(BITMAPINFOHEADER) &&
+                section.dsBmih.biHeight==2 && section.dsBmih.biCompression==BI_BITFIELDS &&
+                section.dsBitfields[0]==0xff0000 && section.dsBitfields[1]==0xff00 &&
+                section.dsBitfields[2]==0xff,212);
+        HBITMAP other=CreateCompatibleBitmap(memory,3,4);
+        require(other && GetObjectW(other,sizeof(section),&section)==sizeof(section) &&
+                section.dsBmih.biCompression==BI_BITFIELDS && section.dsBitfields[1]==0xff00,213);
+        require(SelectObject(memory,old)==bitmap && DeleteObject(bitmap) && DeleteObject(other),214);
+    }
+    static const struct { BITMAPV5HEADER header; RGBQUAD table[2]; } palette={
+        .header={.bV5Size=sizeof(BITMAPV5HEADER),.bV5Width=4,.bV5Height=1,
+                 .bV5Planes=1,.bV5BitCount=8,.bV5ClrUsed=2},
+        .table={{0},{7,8,9,0}},
+    };
+    BYTE *bytes;
+    HBITMAP indexed=CreateDIBSection(memory,(BITMAPINFO *)&palette,DIB_RGB_COLORS,(void **)&bytes,NULL,0);
+    require(indexed && bytes,215);
+    HGDIOBJ old=SelectObject(memory,indexed);
+    bytes[0]=1;
+    require(old && GetPixel(memory,0,0)==RGB(9,8,7),216);
+    require(SelectObject(memory,old)==indexed && DeleteObject(indexed) && DeleteDC(memory),217);
+}
+
 void start(void)
 {
+    check_extended_dib_headers();
     RECT box;
     HRGN a=CreateRectRgn(1,1,4,4), b=CreateRectRgn(5,4,8,7), copy=CreateRectRgn(0,0,0,0);
     HDC dst=DisplayDC((HWND)1,8,8,0), src=CreateCompatibleDC(NULL);

@@ -49,6 +49,21 @@ static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 
 void start(void)
 {
+    static const BITMAPV5HEADER header={
+        .bV5Size=sizeof(BITMAPV5HEADER),.bV5Width=4,.bV5Height=4,.bV5Planes=1,.bV5BitCount=32,
+        .bV5Compression=BI_BITFIELDS,.bV5RedMask=0xff0000,.bV5GreenMask=0xff00,
+        .bV5BlueMask=0xff,.bV5AlphaMask=0xff000000,
+    };
+    DWORD *pixels=NULL;
+    ICONINFO cursor={.xHotspot=1,.yHotspot=2,
+        .hbmMask=CreateBitmap(4,4,1,1,NULL),
+        .hbmColor=CreateDIBSection(NULL,(const BITMAPINFO *)&header,DIB_RGB_COLORS,(void **)&pixels,NULL,0)};
+    if (!cursor.hbmMask || !cursor.hbmColor || !pixels) ExitProcess(12);
+    pixels[3]=0xff572abb;
+    HCURSOR rgba=(HCURSOR)CreateIconIndirect(&cursor);
+    if (!rgba || !DeleteObject(cursor.hbmMask) || !DeleteObject(cursor.hbmColor) ||
+        !planes(rgba,1,2,4,4,TRUE) || !DestroyCursor(rgba)) ExitProcess(13);
+
     static BYTE a[34*4],b[34*4];
     HCURSOR wide=CreateCursor(NULL,9,2,257,4,a,b);
     if (!planes(wide,9,2,257,4,FALSE) || !DestroyCursor(wide)) ExitProcess(1);
