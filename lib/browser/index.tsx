@@ -49,7 +49,8 @@ export {
 } from "./file-system.js";
 
 export type { ExecuteLocale, ExecutePrinter } from "./launch";
-export type { GuestFilePickerProvider, GuestFilePickerRequest, GuestFilePickerResult } from "./file-picker";
+export type { GuestFilePickerProvider, GuestFilePickerRequest, GuestFilePickerResult,
+  GuestFilePickerEvent, GuestFilePickerNotify } from "./file-picker";
 
 export { readRegisteredPackage } from "./registered-package";
 export type { LaunchSpec, ExecuteWindowsPackageData } from "./launch-spec";

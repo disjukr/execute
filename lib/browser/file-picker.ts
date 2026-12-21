@@ -37,7 +37,20 @@ export type GuestFilePickerResult =
       writable?: boolean;
     }>;
 
+export type GuestFilePickerEvent =
+  | Readonly<{type: "typeChange"; filterIndex: number}>
+  | Readonly<{type: "folderChanging" | "folderChange" | "overwrite"; path: string}>
+  | Readonly<{type: "selectionChange"; paths: readonly string[]}>
+  | Readonly<{type: "fileOk"; selection: Extract<GuestFilePickerResult, {kind:"selected"}>}>;
+
+/** Present only for dialogs with guest COM subscribers. Await decisions
+ * about navigation and acceptance before changing the corresponding view. */
+export type GuestFilePickerNotify = (
+  event: GuestFilePickerEvent,
+) => Promise<"default" | "accept" | "refuse" | "close">;
+
 export type GuestFilePickerProvider = (
   request: GuestFilePickerRequest,
   signal: AbortSignal,
+  notify?: GuestFilePickerNotify,
 ) => Promise<GuestFilePickerResult>;

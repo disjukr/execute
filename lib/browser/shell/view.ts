@@ -1,5 +1,5 @@
 import { createMemo, createSignal, onCleanup } from "solid-js";
-import type { GuestFilePickerRequest } from "../file-picker.ts";
+import type { GuestFilePickerNotify, GuestFilePickerRequest } from "../file-picker.ts";
 import { matchFilter } from "./names.js";
 import { FOS } from "./selection.ts";
 import type { Place } from "./places.ts";
@@ -18,6 +18,7 @@ export interface FolderOptions {
   workspace: Workspace;
   places: () => readonly Place[];
   request?: GuestFilePickerRequest;
+  notify?: GuestFilePickerNotify;
   ko: boolean;
   changed: (selection: ShellItem[], moved?: boolean) => void;
   problem: (error: unknown) => void;
@@ -26,7 +27,7 @@ export interface FolderOptions {
 export type FolderView = ReturnType<typeof createFolderView>;
 
 /** The same view state is used by a dialog and by each Explorer tab. */
-export function createFolderView({workspace, places, request, ko, changed, problem}: FolderOptions) {
+export function createFolderView({workspace, places, request, notify, ko, changed, problem}: FolderOptions) {
   const lookup = createMemo(() => new Map(places().map(place => [place.path.toLowerCase(),place])));
   const place = (path: string) => lookup().get(path.toLowerCase());
   const label = (path: string) => place(path)?.title ?? (path.length === 3
@@ -139,9 +140,13 @@ export function createFolderView({workspace, places, request, ko, changed, probl
     setBusy(true);
     try {
       const next = workspace.path(value, folder() || undefined);
+      const moving = !samePath(next, folder());
+      if (moving && notify) {
+        const decision = await notify({type:"folderChanging",path:next});
+        if (signal.aborted || decision === "refuse" || decision === "close") return false;
+      }
       const items = await workspace.list(next,signal);
       if (signal.aborted) return false;
-      const moving = !samePath(next, folder());
       const wanted = options.select ?? (moving ? [] : Array.from(selected()));
       const ids = new Set(wanted.map(path => path.toLowerCase()));
       const found = items.filter(item => ids.has(item.path.toLowerCase()));
@@ -157,6 +162,10 @@ export function createFolderView({workspace, places, request, ko, changed, probl
       }
       setFolder(next);
       setEntries(items);
+      if (moving && notify) {
+        await notify({type:"folderChange",path:next});
+        if (signal.aborted) return false;
+      }
       setEditing(options.edit && found.length === 1 ? found[0] : undefined);
       if (moving || options.select || found.length !== ids.size) {
         anchor = found[0]?.path ?? "";

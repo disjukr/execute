@@ -20,6 +20,7 @@ static BOOL same(LPCWSTR a,LPCWSTR b)
     return TRUE;
 }
 
+#include "shell-dialog-events.h"
 static void pick(HWND window,BOOL save,BOOL folders,LPCWSTR expected,UINT code)
 {
     IFileDialog *dialog=NULL;
@@ -34,7 +35,7 @@ static void pick(HWND window,BOOL save,BOOL folders,LPCWSTR expected,UINT code)
         CHECK(IFileDialog_SetDefaultExtension(dialog,L"txt")==S_OK,code+2);
         CHECK(IFileDialog_SetFileName(dialog,L"Notes.txt")==S_OK,code+3);
     }
-    HRESULT hr=IFileDialog_Show(dialog,window);
+    HRESULT hr=save ? show_events(dialog,window,FALSE,FALSE) : IFileDialog_Show(dialog,window);
     if (!expected) CHECK(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED),code+4);
     else {
         CHECK(hr==S_OK,code+4);
@@ -60,7 +61,8 @@ static void multiple(HWND window)
     FILEOPENDIALOGOPTIONS options;
     CHECK(IFileOpenDialog_GetOptions(open,&options)==S_OK,61);
     CHECK(IFileOpenDialog_SetOptions(open,options|FOS_ALLOWMULTISELECT)==S_OK,62);
-    CHECK(IFileOpenDialog_Show(open,window)==S_OK,63);
+    CHECK(IFileOpenDialog_SetFileTypes(open,ARRAYSIZE(types),types)==S_OK,63);
+    CHECK(show_events((IFileDialog *)open,window,TRUE,FALSE)==S_OK,63);
     IShellItem *item=NULL,*items[3]={0};
     CHECK(IFileOpenDialog_GetResult(open,&item)==E_UNEXPECTED && !item,64);
     IShellItemArray *array;
@@ -109,6 +111,11 @@ void start(void)
     pick(owner,TRUE,FALSE,L"C:\\Sample\\Notes.txt",20);
     pick(owner,FALSE,TRUE,L"C:\\Sample\\Documents",30);
     multiple(owner);
+    IFileDialog *close;
+    CHECK(CoCreateInstance(&open_class,NULL,CLSCTX_INPROC_SERVER,&file_dialog,(void **)&close)==S_OK,76);
+    CHECK(IFileDialog_SetFileTypes(close,ARRAYSIZE(types),types)==S_OK,77);
+    CHECK(show_events(close,owner,FALSE,TRUE)==E_ABORT,78);
+    IFileDialog_Release(close);
     pick(owner,FALSE,FALSE,NULL,50);
     DestroyWindow(owner);
     CoUninitialize();

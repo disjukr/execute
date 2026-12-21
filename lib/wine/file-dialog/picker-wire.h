@@ -32,7 +32,14 @@ struct execute_folder_picker_exchange {
 
 /* Extended COM exchange. The guest can request an exact-sized result
  * buffer after the user has made a selection, bypassing OPENFILENAME. */
-enum execute_dialog_action { EXECUTE_DIALOG_SHOW, EXECUTE_DIALOG_RESIZE };
+enum execute_dialog_action {
+    EXECUTE_DIALOG_SHOW, EXECUTE_DIALOG_RESIZE, EXECUTE_DIALOG_SUBSCRIBE,
+    EXECUTE_DIALOG_DEFAULT, EXECUTE_DIALOG_ACCEPT, EXECUTE_DIALOG_REFUSE, EXECUTE_DIALOG_CLOSE,
+};
+enum execute_dialog_event {
+    EXECUTE_DIALOG_DONE, EXECUTE_DIALOG_TYPE, EXECUTE_DIALOG_CHANGING, EXECUTE_DIALOG_FOLDER,
+    EXECUTE_DIALOG_SELECTION, EXECUTE_DIALOG_OVERWRITE, EXECUTE_DIALOG_OK,
+};
 struct execute_dialog_exchange {
     struct execute_file_picker_exchange picker;
     DWORD action;

@@ -33,7 +33,7 @@ interface PaneProps {
 }
 
 export function FolderPane(props: PaneProps) {
-  const {win, tab, host} = props, {request, workspace, ko} = win;
+  const {win, tab, host} = props, {request, workspace, notify, ko} = win;
   const t = localeText(ko), save = request?.mode === "save";
   const [menu, setMenu] = createSignal<Popup | undefined>(undefined);
   const [prompt, setPrompt] = createSignal<Prompt | undefined>(undefined);
@@ -50,12 +50,21 @@ export function FolderPane(props: PaneProps) {
   win.signal.addEventListener("abort",abort,{once:true,signal});
   onCleanup(abort);
   let typed = true;
-  const view = createFolderView({workspace, places:win.places, request, ko, problem, changed(items,moved) {
+  const view = createFolderView({workspace, places:win.places, request, notify, ko, problem, changed(items,moved) {
     if (moved) {
       tab.current = view.folder();
       if (!save && !typed) setFilename("");
     }
     if (!request) return;
+    if (notify) {
+      const paths = items.map(item => item.path);
+      if (!paths.length && view.folders && view.folder()) paths.push(view.folder());
+      if (!paths.length && save && moved && view.history().stack.length === 1 && request.filename) {
+        try { paths.push(workspace.child(view.folder(),leaf(request.filename))); }
+        catch { /* An application can suggest an incomplete name. */ }
+      }
+      void notify({type:"selectionChange",paths});
+    }
     const matching = items.filter(item => (item.kind === "directory") === view.folders);
     if (matching.length) {
       setFilename(selectionText(matching));
@@ -109,6 +118,8 @@ export function FolderPane(props: PaneProps) {
   }
   async function start() {
     try {
+      if (notify && request?.filterIndex) await notify({type:"typeChange",filterIndex:request.filterIndex});
+      if (signal.aborted) return;
       const suggested = request?.folder || tab.path || win.start;
       const folder = initial?.folder ?? await workspace.start(suggested);
       if (signal.aborted) return;
@@ -146,6 +157,7 @@ export function FolderPane(props: PaneProps) {
       const base = old && name.toLowerCase().endsWith("." + old.toLowerCase()) ? name.slice(0,-1-old.length) : name;
       setFilename(withExtension(base,request,index));
     }
+    if (index !== view.filterIndex()) void notify?.({type:"typeChange",filterIndex:index});
     view.changeFilter(index);
   }
   async function accept(path?: string, confirmed?: string) {
@@ -154,9 +166,15 @@ export function FolderPane(props: PaneProps) {
     try {
       const first = view.selection()[0];
       const text = path ?? (first?.kind === "directory" && !view.folders ? first.path : filename());
-      const result = await selectPaths(workspace,request,{folder:view.folder(), text,
+      let result = await selectPaths(workspace,request,{folder:view.folder(), text,
         index:view.filterIndex(), confirmed},signal);
       if (signal.aborted) return;
+      if (result.kind === "overwrite" && notify) {
+        const decision = await notify({type:"overwrite",path:result.path});
+        if (signal.aborted || decision === "refuse" || decision === "close") return;
+        if (decision === "accept") result = await selectPaths(workspace,request,{folder:view.folder(),
+          text:result.path, index:view.filterIndex(), confirmed:result.path},signal);
+      }
       if (result.kind === "navigate") {
         await view.navigate(result.path);
         focusList();
@@ -167,7 +185,12 @@ export function FolderPane(props: PaneProps) {
         message({title:t("Confirm Save As","다른 이름으로 저장 확인"),
           text:t(name + " already exists.\nDo you want to replace it?",name + " 파일이 이미 있습니다.\n바꾸시겠습니까?"),
           yes:t("Yes","예(Y)"), no:t("No","아니요(N)"), run:() => void accept(result.path,result.path)});
-      } else if (result.kind === "selected") win.close(result);
+      } else if (result.kind === "selected") {
+        const decision = await notify?.({type:"fileOk",selection:result});
+        if (signal.aborted || decision === "close") return;
+        if (decision === "refuse") chooseInput();
+        else win.close(result);
+      }
     } catch (error) { problem(error); }
     finally { setAccepting(false); }
   }

@@ -8,11 +8,12 @@ struct file_dialog {
     IFileDialog iface;
     LONG refs;
     DWORD mode, options, filter_count, filter_index;
-    BOOL showing, notifying, close_requested;
+    BOOL showing, notifying, close_requested, live;
     HRESULT close_status;
     DWORD next_cookie;
     struct dialog_event *events;
-    struct selected_array *result;
+    struct selected_array *result, *selection;
+    WCHAR current_folder[MAX_PATH];
     COMDLG_FILTERSPEC *filters;
     WCHAR folder[MAX_PATH], start_folder[MAX_PATH], filename[MAX_PATH], extension[MAX_PATH];
     WCHAR title[EXECUTE_FILE_PICKER_MAX_TEXT], ok[EXECUTE_FILE_PICKER_MAX_TEXT],
@@ -41,6 +42,7 @@ static ULONG WINAPI dlg_drop(IFileDialog *iface)
     ULONG refs=InterlockedDecrement(&d->refs);
     if (!refs) {
         if (d->result) IShellItemArray_Release(&d->result->iface);
+        if (d->selection) IShellItemArray_Release(&d->selection->iface);
         while (d->events) {
             struct dialog_event *event=d->events;
             d->events=event->next;
@@ -150,7 +152,7 @@ static HRESULT WINAPI dlg_unadvise(IFileDialog *iface,DWORD cookie)
     return S_OK;
 }
 
-static HRESULT notify_dialog_events(struct file_dialog *d,BOOL type_changed)
+static HRESULT notify_dialog_events(struct file_dialog *d,DWORD kind,IShellItem *item,FDE_OVERWRITE_RESPONSE *choice)
 {
     const DWORD last=d->next_cookie;
     DWORD sent=0;
@@ -165,10 +167,32 @@ static HRESULT notify_dialog_events(struct file_dialog *d,BOOL type_changed)
         IFileDialogEvents *sink=event->sink;
         IFileDialogEvents_AddRef(sink);
         HRESULT status=S_OK;
-        if (type_changed) IFileDialogEvents_OnTypeChange(sink,&d->iface);
-        else status=IFileDialogEvents_OnFileOk(sink,&d->iface);
+        switch (kind) {
+            case EXECUTE_DIALOG_TYPE:
+                IFileDialogEvents_OnTypeChange(sink,&d->iface);
+                break;
+            case EXECUTE_DIALOG_CHANGING:
+                status=IFileDialogEvents_OnFolderChanging(sink,&d->iface,item);
+                break;
+            case EXECUTE_DIALOG_FOLDER:
+                IFileDialogEvents_OnFolderChange(sink,&d->iface);
+                break;
+            case EXECUTE_DIALOG_SELECTION:
+                IFileDialogEvents_OnSelectionChange(sink,&d->iface);
+                break;
+            case EXECUTE_DIALOG_OVERWRITE: {
+                FDE_OVERWRITE_RESPONSE response=FDEOR_DEFAULT;
+                status=IFileDialogEvents_OnOverwrite(sink,&d->iface,item,&response);
+                if (status==S_OK && (response==FDEOR_ACCEPT || response==FDEOR_REFUSE)) *choice=response;
+                break;
+            }
+            case EXECUTE_DIALOG_OK:
+                status=IFileDialogEvents_OnFileOk(sink,&d->iface);
+                break;
+        }
         IFileDialogEvents_Release(sink);
         if (status!=S_OK && status!=E_NOTIMPL) { result=status; break; }
+        if (choice && *choice==FDEOR_REFUSE) break;
     }
     d->notifying=FALSE;
     return result;
@@ -218,6 +242,12 @@ static HRESULT WINAPI dlg_set_folder(IFileDialog *iface,IShellItem *item)
 static HRESULT WINAPI dlg_get_folder(IFileDialog *iface,IShellItem **item)
 {
     struct file_dialog *d=as_dialog(iface);
+    if (d->showing && d->live) {
+        if (!item) return E_POINTER;
+        *item=NULL;
+        if (!*d->current_folder) return E_FAIL;
+        return make_item(d->current_folder,TRUE,item);
+    }
     WCHAR parent[MAX_PATH];
     if (d->result && parent_path(as_item(d->result->items[0])->path,parent)) return make_item(parent,TRUE,item);
     return make_item(*d->folder ? d->folder : d->start_folder,TRUE,item);
@@ -231,6 +261,16 @@ static HRESULT WINAPI dlg_get_result(IFileDialog *iface,IShellItem **out)
     IShellItem_AddRef(*out);
     return S_OK;
 }
+static HRESULT WINAPI dlg_current(IFileDialog *iface,IShellItem **out)
+{
+    if (!out) return E_POINTER;
+    struct file_dialog *d=as_dialog(iface);
+    struct selected_array *a=d->selection ? d->selection : d->result;
+    *out=a ? a->items[0] : NULL;
+    if (!*out) return E_FAIL;
+    IShellItem_AddRef(*out);
+    return S_OK;
+}
 static HRESULT WINAPI dlg_set_filename(IFileDialog *iface,LPCWSTR text)
 {
     struct file_dialog *d=as_dialog(iface);
@@ -239,7 +279,8 @@ static HRESULT WINAPI dlg_set_filename(IFileDialog *iface,LPCWSTR text)
 static HRESULT WINAPI dlg_get_filename(IFileDialog *iface,LPWSTR *out)
 {
     struct file_dialog *d=as_dialog(iface);
-    return result_string(d->result ? leaf_name(as_item(d->result->items[0])->path) : d->filename,out);
+    const struct selected_array *a=d->result ? d->result : d->selection;
+    return result_string(a ? leaf_name(as_item(a->items[0])->path) : d->filename,out);
 }
 static HRESULT WINAPI dlg_title(IFileDialog *iface,LPCWSTR text)
 {
@@ -368,56 +409,147 @@ static HRESULT dialog_items(struct file_dialog *d,LPCWSTR paths,DWORD chars,DWOR
     return status;
 }
 
+static void set_current(struct file_dialog *d,struct selected_array *items)
+{
+    if (items) IShellItemArray_AddRef(&items->iface);
+    if (d->selection) IShellItemArray_Release(&d->selection->iface);
+    d->selection=items;
+}
+
+/* All event sinks run on the calling STA. Yield only data to the host.
+ * Returning a decision from one event waits for the next on the same view. */
+static HRESULT dialog_event(struct file_dialog *d,struct execute_dialog_exchange *packet)
+{
+    struct execute_file_picker_exchange *p=&packet->picker;
+    const DWORD kind=packet->event;
+    const DWORD chars=p->result_capacity;
+    packet->action=EXECUTE_DIALOG_DEFAULT;
+    if (kind==EXECUTE_DIALOG_TYPE) {
+        d->filter_index=p->filter_index;
+        return notify_dialog_events(d,kind,NULL,NULL);
+    }
+    if (kind==EXECUTE_DIALOG_SELECTION) {
+        struct selected_array *selected=NULL;
+        if (*p->result) {
+            HRESULT hr=dialog_items(d,p->result,chars,0,FALSE,&selected);
+            if (FAILED(hr)) return hr;
+        }
+        set_current(d,selected);
+        if (selected) IShellItemArray_Release(&selected->iface);
+        return notify_dialog_events(d,kind,NULL,NULL);
+    }
+    if (kind==EXECUTE_DIALOG_OK) {
+        drop_result(d);
+        HRESULT hr=dialog_items(d,p->result,chars,p->result_flags,TRUE,&d->result);
+        if (FAILED(hr)) return hr;
+        set_current(d,d->result);
+        hr=notify_dialog_events(d,kind,NULL,NULL);
+        if (hr!=S_OK) drop_result(d);
+        packet->action=hr==S_OK ? EXECUTE_DIALOG_ACCEPT : EXECUTE_DIALOG_REFUSE;
+        return S_OK;
+    }
+    WCHAR path[MAX_PATH];
+    if (!canonical_path(p->result,path)) return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    if (kind==EXECUTE_DIALOG_FOLDER) {
+        set_current(d,NULL);
+        copy_string(path,d->current_folder,ARRAYSIZE(d->current_folder));
+        if (d->options&FOS_PICKFOLDERS) {
+            HRESULT hr=dialog_items(d,path,wlength(path)+1,0,FALSE,&d->selection);
+            if (FAILED(hr)) return hr;
+        }
+        return notify_dialog_events(d,kind,NULL,NULL);
+    }
+    if (kind!=EXECUTE_DIALOG_CHANGING && kind!=EXECUTE_DIALOG_OVERWRITE) return E_INVALIDARG;
+    IShellItem *item=NULL;
+    HRESULT hr=make_item(path,kind==EXECUTE_DIALOG_CHANGING,&item);
+    if (FAILED(hr)) return hr;
+    FDE_OVERWRITE_RESPONSE choice=FDEOR_DEFAULT;
+    hr=notify_dialog_events(d,kind,item,&choice);
+    IShellItem_Release(item);
+    if (hr!=S_OK || choice==FDEOR_REFUSE) packet->action=EXECUTE_DIALOG_REFUSE;
+    else if (choice==FDEOR_ACCEPT) packet->action=EXECUTE_DIALOG_ACCEPT;
+    return S_OK;
+}
+
 static HRESULT WINAPI dlg_show(IFileDialog *iface,HWND owner)
 {
     struct file_dialog *d=as_dialog(iface);
     if (d->showing) return E_UNEXPECTED;
     drop_result(d);
-    WCHAR first[MAX_PATH],retry_folder[MAX_PATH],retry_name[MAX_PATH];
+    WCHAR first[MAX_PATH], retry_folder[MAX_PATH], retry_name[MAX_PATH];
     LPCWSTR start=optional_text(*d->folder ? d->folder : d->start_folder);
     LPCWSTR filename=optional_text(d->filename);
     dlg_add(iface); /* Keep the dialog alive through reentrant guest events. */
     d->showing=TRUE;
     d->close_requested=FALSE;
+    d->live=d->events!=NULL;
+    *d->current_folder=0;
     HRESULT status;
     const BOOL multi=!!(d->options&FOS_ALLOWMULTISELECT);
+    const DWORD mode=(d->live || multi) ? EXECUTE_DIALOG_OPEN+d->mode : d->mode;
+    DWORD action=d->live ? EXECUTE_DIALOG_SUBSCRIBE : EXECUTE_DIALOG_SHOW;
+    struct execute_dialog_exchange packet;
+    LPWSTR buffer=first;
+    DWORD capacity=ARRAYSIZE(first);
     for (;;) {
-        struct execute_dialog_exchange packet={.picker={
-            d->options,d->filter_count,d->filter_index,ARRAYSIZE(first),start,filename,
+        packet=(struct execute_dialog_exchange){.action=action,.picker={
+            d->options,d->filter_count,d->filter_index,capacity,start,filename,
             optional_text(d->title),optional_text(d->extension),optional_text(d->ok),
-            optional_text(d->filename_label),d->filters,first,0,
+            optional_text(d->filename_label),d->filters,buffer,0,
         }};
         struct execute_file_picker_exchange *p=&packet.picker;
-        first[0]=0;
-        status=(HRESULT)GuiRequest(owner,GUI_FILE_DIALOG_PICK,multi ? EXECUTE_DIALOG_OPEN : d->mode,(unsigned *)&packet);
-        /* Copy a long selection exactly once, without asking the user twice. */
+        buffer[0]=0;
+        status=(HRESULT)GuiRequest(owner,GUI_FILE_DIALOG_PICK,mode,(unsigned *)&packet);
         if (multi && status==HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)) {
-            if (p->result_capacity<=ARRAYSIZE(first)) { status=E_INVALIDARG;break; }
-            p->result=HeapAlloc(GetProcessHeap(),0,(SIZE_T)p->result_capacity*sizeof(WCHAR));
-            if (!p->result) { status=E_OUTOFMEMORY;break; }
-            packet.action=EXECUTE_DIALOG_RESIZE;
-            status=(HRESULT)GuiRequest(owner,GUI_FILE_DIALOG_PICK,EXECUTE_DIALOG_OPEN,(unsigned *)&packet);
+            if (p->result_capacity<=capacity) { status=E_INVALIDARG;break; }
+            LPWSTR larger=HeapAlloc(GetProcessHeap(),0,(SIZE_T)p->result_capacity*sizeof(WCHAR));
+            if (!larger) { status=E_OUTOFMEMORY;break; }
+            if (buffer!=first) HeapFree(GetProcessHeap(),0,buffer);
+            buffer=larger;
+            capacity=p->result_capacity;
+            action=EXECUTE_DIALOG_RESIZE;
+            continue;
         }
-        if (status==S_OK && (p->filter_index>d->filter_count || (d->filter_count && !p->filter_index)))
+        if (status!=S_OK) break;
+        if (p->filter_index>d->filter_count || (d->filter_count && !p->filter_index)) {
             status=E_INVALIDARG;
-        if (status==S_OK && p->filter_index!=d->filter_index) {
-            d->filter_index=p->filter_index;
-            notify_dialog_events(d,TRUE);
+            break;
         }
-        if (status==S_OK && !d->close_requested)
-            status=dialog_items(d,p->result,multi ? p->result_capacity : wlength(p->result)+1,
-                    p->result_flags,TRUE,&d->result);
-        if (p->result!=first) HeapFree(GetProcessHeap(),0,p->result);
-        if (status==S_OK && !d->close_requested) status=notify_dialog_events(d,FALSE);
-        if (d->close_requested) { status=d->close_status;break; }
-        if (status==S_OK || !d->result) break;
+        if (!multi) p->result_capacity=wlength(buffer)+1;
+        if (packet.event) {
+            status=dialog_event(d,&packet);
+            if (FAILED(status) || d->close_requested) break;
+            action=packet.action;
+            continue;
+        }
+        /* A live provider has already returned the decision from OnFileOk.
+         * A one-shot provider may only return a candidate, so notify here. */
+        if (d->result) break;
+        if (p->filter_index!=d->filter_index) {
+            d->filter_index=p->filter_index;
+            notify_dialog_events(d,EXECUTE_DIALOG_TYPE,NULL,NULL);
+            if (d->close_requested) break;
+        }
+        status=dialog_items(d,buffer,p->result_capacity,p->result_flags,TRUE,&d->result);
+        if (FAILED(status)) break;
+        status=notify_dialog_events(d,EXECUTE_DIALOG_OK,NULL,NULL);
+        if (d->close_requested || status==S_OK) break;
         LPCWSTR path=as_item(d->result->items[0])->path;
         if (parent_path(path,retry_folder)) start=retry_folder;
         copy_string(leaf_name(path),retry_name,ARRAYSIZE(retry_name));
         filename=retry_name;
         drop_result(d);
+        action=d->live ? EXECUTE_DIALOG_SUBSCRIBE : EXECUTE_DIALOG_SHOW;
     }
+    if (d->live && (packet.event || status==E_OUTOFMEMORY)) {
+        packet.action=EXECUTE_DIALOG_CLOSE;
+        packet.picker.result_capacity=capacity;
+        GuiRequest(owner,GUI_FILE_DIALOG_PICK,mode,(unsigned *)&packet);
+    }
+    if (d->close_requested) status=d->close_status;
+    if (buffer!=first) HeapFree(GetProcessHeap(),0,buffer);
     if (status!=S_OK) drop_result(d);
+    set_current(d,NULL);
     d->showing=FALSE;
     dlg_drop(iface);
     return status;
@@ -429,6 +561,15 @@ static HRESULT WINAPI open_results(IFileOpenDialog *iface,IShellItemArray **out)
     struct selected_array *array=as_open(iface)->result;
     *out=array ? &array->iface : NULL;
     if (!array) return E_FAIL;
+    IShellItemArray_AddRef(*out);
+    return S_OK;
+}
+static HRESULT WINAPI open_selected(IFileOpenDialog *iface,IShellItemArray **out)
+{
+    if (!out) return E_POINTER;
+    struct selected_array *array=as_open(iface)->selection;
+    if (!array) return open_results(iface,out);
+    *out=&array->iface;
     IShellItemArray_AddRef(*out);
     return S_OK;
 }
@@ -457,7 +598,7 @@ static HRESULT WINAPI save_apply(IFileSaveDialog *iface,IShellItem *item,IProper
 
 #define FILE_DIALOG_COMMON { \
     dlg_query,dlg_add,dlg_drop,dlg_show,dlg_filters,dlg_set_index,dlg_get_index,dlg_advise,dlg_unadvise, \
-    dlg_set_options,dlg_get_options,dlg_default_folder,dlg_set_folder,dlg_get_folder,dlg_get_result, \
+    dlg_set_options,dlg_get_options,dlg_default_folder,dlg_set_folder,dlg_get_folder,dlg_current, \
     dlg_set_filename,dlg_get_filename,dlg_title,dlg_ok,dlg_label,dlg_get_result,dlg_add_place, \
     dlg_extension,dlg_close,dlg_guid,dlg_clear,dlg_filter_object \
 }
@@ -478,7 +619,7 @@ C_ASSERT(FIELD_OFFSET(IFileOpenDialogVtbl,GetResults)==sizeof(IFileDialogVtbl));
 C_ASSERT(FIELD_OFFSET(IFileSaveDialogVtbl,SetSaveAsItem)==sizeof(IFileDialogVtbl));
 C_ASSERT(sizeof(struct open_vtable)==sizeof(IFileOpenDialogVtbl));
 C_ASSERT(sizeof(struct save_vtable)==sizeof(IFileSaveDialogVtbl));
-static struct open_vtable open_vtable={FILE_DIALOG_COMMON,open_results,open_results};
+static struct open_vtable open_vtable={FILE_DIALOG_COMMON,open_results,open_selected};
 static struct save_vtable save_vtable={FILE_DIALOG_COMMON,save_set_item,save_set_properties,save_collect,save_get_properties,save_apply};
 #undef FILE_DIALOG_COMMON
 

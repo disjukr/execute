@@ -141,6 +141,13 @@ same directory in `additionalPaths`. Set `writable` only after checking the dest
 and `overwriteConfirmed` only after the user explicitly approves replacement.
 The application writes the selected file.
 
+Dialogs with guest `IFileDialogEvents` subscribers pass a third argument,
+`notify`. Await `folderChanging` before navigating and `fileOk` before
+returning the selection. Keep the dialog open on `"refuse"` and stop on
+`"close"` or abort. Report `folderChange`, `selectionChange` and `typeChange`
+as the view changes. For an existing save target, send `overwrite` first.
+The built-in desktop dialog handles these events on the caller's COM thread.
+
 For guest `CryptProtectData` and `CryptUnprotectData`, pass a non-extractable
 AES-GCM-256 `CryptoKey` with encrypt and decrypt usage as `dataProtectionKey`.
 Reuse the same key only for launches sharing a virtual profile. The blob

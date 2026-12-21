@@ -3,7 +3,7 @@ import type { ExtensionProvider } from "./extensions";
 import type { ExecuteRegistry } from "../registry";
 import { folderPlaces, type Place } from "./places";
 import type { ExecuteFileReveal, ExecuteFileSystem } from "../file-system";
-import type { GuestFilePickerProvider, GuestFilePickerRequest, GuestFilePickerResult } from "../file-picker";
+import type { GuestFilePickerNotify, GuestFilePickerProvider, GuestFilePickerRequest, GuestFilePickerResult } from "../file-picker";
 import { canBrowse, parent, samePath, ShellError, Workspace, type ExecuteFileShell, type ShellItem } from "./workspace";
 
 export interface FileWindow {
@@ -12,6 +12,7 @@ export interface FileWindow {
   places: () => readonly Place[];
   ko: boolean;
   request?: GuestFilePickerRequest;
+  notify?: GuestFilePickerNotify;
   group?: number;
   signal: AbortSignal;
   element?: HTMLDialogElement;
@@ -93,6 +94,7 @@ export function createFileShell(env: ShellEnvironment) {
   onCleanup(closeAll);
 
   function create(options: {
+    notify?: GuestFilePickerNotify;
     request?: GuestFilePickerRequest; group?: number; signal?: AbortSignal; start?: string;
     initial?: ExecuteFileReveal; ready?: (success: boolean) => void; finish?: (value: GuestFilePickerResult) => void;
   }) {
@@ -122,7 +124,7 @@ export function createFileShell(env: ShellEnvironment) {
     }
     const win: FileWindow = {
       id: ++uid, visible, show, title, setTitle, workspace, places, ko:env.ko(),
-      group, request, start:options.start, initial:options.initial, signal:controller.signal,
+      group, request, notify:options.notify, start:options.start, initial:options.initial, signal:controller.signal,
       ready:success => options.ready?.(success),
       async open(path) {
         const entry = await workspace.item(path);
@@ -156,8 +158,8 @@ export function createFileShell(env: ShellEnvironment) {
     return win;
   }
   function picker(group: number, start?: string): GuestFilePickerProvider {
-    return (request,signal) => new Promise((finish,reject) => {
-      try { create({request, signal, group, finish, start}); }
+    return (request,signal,notify) => new Promise((finish,reject) => {
+      try { create({request, signal, notify, group, finish, start}); }
       catch (error) {
         if (error instanceof ShellError) finish({kind:"cancel"});
         else reject(error);
