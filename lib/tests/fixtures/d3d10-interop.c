@@ -4,7 +4,7 @@
 #include <windows.h>
 #include <d3d10.h>
 #include <d3d11_1.h>
-#include <dxgi1_2.h>
+#include <dxgi1_4.h>
 
 #define CHECK(expr) do { if (!(expr)) ExitProcess(1000+__LINE__); } while (0)
 
@@ -361,6 +361,79 @@ static void check_remote_swapchain(HWND hwnd)
     ID3D11Device_Release(dev);
 }
 
+/* The MinGW dcomp.h interfaces use C++ overloads. Keep the C probe limited
+ * to the SDK prefixes it calls. */
+struct dc_device { const struct {
+    IUnknownVtbl unknown;
+    HRESULT (WINAPI *commit)(void *);
+    void *wait,*statistics;
+    HRESULT (WINAPI *create_target)(void *,HWND,BOOL,void **);
+    HRESULT (WINAPI *create_visual)(void *,void **);
+} *vt; };
+struct dc_target { const struct {
+    IUnknownVtbl unknown;
+    HRESULT (WINAPI *set_root)(void *,void *);
+} *vt; };
+struct dc_visual { const struct {
+    IUnknownVtbl unknown;
+    void *offset[4],*transform[2],*parent,*effect,*interpolation,*border,*clip[2];
+    HRESULT (WINAPI *set_content)(void *,IUnknown *);
+} *vt; };
+
+static void check_composition(IDXGIDevice *dxgi,ID3D11Device *device,ID3D11DeviceContext *ctx,HWND hwnd)
+{
+    static const IID device_iid={0xc37ea93a,0xe7aa,0x450d,{0xb1,0x6f,0x97,0x46,0xcb,4,7,0xf3}};
+    HMODULE module=LoadLibraryW(L"dcomp.dll");
+    HRESULT (WINAPI *create)(IDXGIDevice *,REFIID,void **)=(void *)GetProcAddress(module,"DCompositionCreateDevice");
+    struct dc_device *dc;
+    struct dc_target *target;
+    struct dc_visual *visual;
+    CHECK(create && create(dxgi,&device_iid,(void **)&dc)==S_OK);
+    CHECK(dc->vt->create_target(dc,hwnd,TRUE,(void **)&target)==S_OK);
+    CHECK(dc->vt->create_visual(dc,(void **)&visual)==S_OK);
+    CHECK(target->vt->set_root(target,visual)==S_OK);
+    IDXGIFactory2 *f;
+    __typeof__(&CreateDXGIFactory1) create_factory=(void *)GetProcAddress(GetModuleHandleW(L"dxgi.dll"),"CreateDXGIFactory1");
+    CHECK(create_factory && create_factory(&IID_IDXGIFactory2,(void **)&f)==S_OK);
+    DXGI_SWAP_CHAIN_DESC1 desc={.Width=96,.Height=64,.Format=DXGI_FORMAT_B8G8R8A8_UNORM,
+        .SampleDesc={1,0},.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_SHADER_INPUT,
+        .BufferCount=2,.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,.AlphaMode=DXGI_ALPHA_MODE_IGNORE};
+    IDXGISwapChain1 *chain;
+    IDXGISwapChain3 *flip;
+    CHECK(IDXGIFactory2_CreateSwapChainForComposition(f,(IUnknown *)device,&desc,NULL,&chain)==S_OK);
+    CHECK(IDXGISwapChain1_QueryInterface(chain,&IID_IDXGISwapChain3,(void **)&flip)==S_OK);
+    IDXGISwapChain1_Release(chain);
+    UINT support;
+    CHECK(IDXGISwapChain3_CheckColorSpaceSupport(flip,DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,&support)==S_OK &&
+        (support&DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT));
+    CHECK(IDXGISwapChain3_SetColorSpace1(flip,DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)==S_OK);
+    ID3D11Texture2D *buffer;
+    ID3D11RenderTargetView *view;
+    CHECK(IDXGISwapChain3_GetBuffer(flip,0,&IID_ID3D11Texture2D,(void **)&buffer)==S_OK);
+    D3D11_TEXTURE2D_DESC texture;
+    ID3D11Texture2D_GetDesc(buffer,&texture);
+    CHECK((texture.BindFlags&D3D11_BIND_SHADER_RESOURCE) && (texture.BindFlags&D3D11_BIND_RENDER_TARGET));
+    CHECK(ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)buffer,NULL,&view)==S_OK);
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,view,((FLOAT[4]){1,0,0,1}));
+    ID3D11RenderTargetView_Release(view);
+    ID3D11Texture2D_Release(buffer);
+    CHECK(IDXGISwapChain3_Present(flip,0,DXGI_PRESENT_TEST)==S_OK && !IDXGISwapChain3_GetCurrentBackBufferIndex(flip));
+    CHECK(IDXGISwapChain3_Present1(flip,0,0,NULL)==S_OK && IDXGISwapChain3_GetCurrentBackBufferIndex(flip)==1);
+    CHECK(visual->vt->set_content(visual,(IUnknown *)flip)==S_OK);
+    CHECK(dc->vt->commit(dc)==S_OK);
+    CHECK(IDXGISwapChain3_ResizeBuffers1(flip,0,100,80,DXGI_FORMAT_UNKNOWN,0,NULL,NULL)==S_OK);
+    CHECK(!IDXGISwapChain3_GetCurrentBackBufferIndex(flip));
+    CHECK(IDXGISwapChain3_Release(flip)>0);
+    CHECK(dc->vt->commit(dc)==S_OK);
+    CHECK(visual->vt->set_content(visual,NULL)==S_OK);
+    CHECK(dc->vt->commit(dc)==S_OK);
+    IUnknown_Release((IUnknown *)visual);
+    IUnknown_Release((IUnknown *)target);
+    IUnknown_Release((IUnknown *)dc);
+    IDXGIFactory2_Release(f);
+    FreeLibrary(module);
+}
+
 static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
 {
     WNDCLASSW wc={.lpfnWndProc=DefWindowProcW,.lpszClassName=L"ExecuteDxgiResize"};
@@ -375,6 +448,7 @@ static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
     CHECK(ID3D11Device_QueryInterface(device,&IID_IDXGIDevice,(void **)&dxgi)==S_OK);
     CHECK(IDXGIDevice_GetAdapter(dxgi,&adapter)==S_OK);
     CHECK(IDXGIAdapter_GetParent(adapter,&IID_IDXGIFactory,(void **)&factory)==S_OK);
+    check_composition(dxgi,device,ctx,hwnd);
     DXGI_SWAP_CHAIN_DESC desc={.BufferDesc={.Format=DXGI_FORMAT_R8G8B8A8_UNORM},.SampleDesc={1,0},
         .BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT,.BufferCount=2,.OutputWindow=hwnd,
         .Windowed=TRUE,.SwapEffect=DXGI_SWAP_EFFECT_DISCARD};

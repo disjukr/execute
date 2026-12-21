@@ -136,6 +136,7 @@ struct source {
     device *dev;
     HWND hwnd;
     HANDLE surface;
+    IUnknown *swapchain;
 };
 struct gaussian {
     vtbl vt;
@@ -249,6 +250,7 @@ static ULONG WINAPI source_release(source *s)
     ULONG refs=--s->refs;
     if (!refs) {
         if (s->surface) CloseHandle(s->surface);
+        if (s->swapchain) IUnknown_Release(s->swapchain);
         drop(s->dev);
         dispose(s);
     }
@@ -733,6 +735,10 @@ static HRESULT WINAPI gaussian_border(gaussian *effect, unsigned mode)
     if (!mode) return S_OK; /* D2D1_BORDER_MODE_SOFT */
     return mode==1 ? E_NOTIMPL : E_INVALIDARG;
 }
+#ifdef EXECUTE_TEST_DCOMP_D3D11_RTV
+__declspec(dllimport) HANDLE WINAPI ExecuteDxgiCompositionSurface(IUnknown *);
+static HRESULT WINAPI create_handle_surface(device_iface *,HANDLE,void **);
+#endif
 static HRESULT WINAPI visual_set_content(visual *v, source *s)
 {
 #ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
@@ -748,6 +754,19 @@ static HRESULT WINAPI visual_set_content(visual *v, source *s)
         s=NULL;
     }
 #endif
+    BOOL owned=FALSE;
+#ifdef EXECUTE_TEST_DCOMP_D3D11_RTV
+    if (s && s->vt!=source_vt) {
+        IUnknown *content=(IUnknown *)s;
+        HANDLE handle=ExecuteDxgiCompositionSurface(content);
+        if (!handle) return E_INVALIDARG;
+        HRESULT hr=create_handle_surface(&v->dev->v1,handle,(void **)&s);
+        if (FAILED(hr)) return hr;
+        IUnknown_AddRef(content);
+        s->swapchain=content;
+        owned=TRUE;
+    }
+#endif
     if (s && (s->vt!=source_vt || s->dev!=v->dev)) return E_INVALIDARG;
 #ifndef EXECUTE_TEST_DCOMP_BROWSER_TEXTURE
     if (raster) raster_retain(raster);
@@ -758,7 +777,7 @@ static HRESULT WINAPI visual_set_content(visual *v, source *s)
     if (v->browser_raster) browser_raster_release(v->browser_raster);
     v->browser_raster=raster;
 #endif
-    if (s) source_addref(s);
+    if (s && !owned) source_addref(s);
     if (v->content) source_release(v->content);
     v->content=s;
     return S_OK;

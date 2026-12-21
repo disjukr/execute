@@ -8,26 +8,27 @@ struct composition_chain {
     struct window_swapchain base;
     DXGI_SWAP_CHAIN_DESC1 desc;
     HANDLE surface, ready;
-    UINT snapshot, latency;
+    UINT snapshot, latency, back_buffer;
     DXGI_MATRIX_3X2_F matrix;
     DXGI_RGBA background;
 };
 
-static struct composition_chain *composition_chain_impl(IDXGISwapChain2 *iface)
+static struct composition_chain *composition_chain_impl(IDXGISwapChain3 *iface)
 {
     return (struct composition_chain *)window_swapchain_impl((IDXGISwapChain *)iface);
 }
-static HRESULT WINAPI composition_query(IDXGISwapChain2 *iface,REFIID iid,void **out)
+static HRESULT WINAPI composition_query(IDXGISwapChain3 *iface,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
-    if (IsEqualGUID(iid,&IID_IDXGISwapChain1) || IsEqualGUID(iid,&IID_IDXGISwapChain2)) {
+    if (IsEqualGUID(iid,&IID_IDXGISwapChain1) || IsEqualGUID(iid,&IID_IDXGISwapChain2) ||
+        IsEqualGUID(iid,&IID_IDXGISwapChain3)) {
         *out=iface;
-        IDXGISwapChain2_AddRef(iface);
+        IDXGISwapChain3_AddRef(iface);
         return S_OK;
     }
     return window_swapchain_QueryInterface((IDXGISwapChain *)iface,iid,out);
 }
-static ULONG WINAPI composition_release(IDXGISwapChain2 *iface)
+static ULONG WINAPI composition_release(IDXGISwapChain3 *iface)
 {
     struct composition_chain *chain=composition_chain_impl(iface);
     struct window_swapchain *base=&chain->base;
@@ -47,7 +48,7 @@ static ULONG WINAPI composition_release(IDXGISwapChain2 *iface)
     }
     return refs;
 }
-static HRESULT WINAPI composition_present(IDXGISwapChain2 *iface,UINT sync,UINT flags)
+static HRESULT WINAPI composition_present(IDXGISwapChain3 *iface,UINT sync,UINT flags)
 {
     struct composition_chain *chain=composition_chain_impl(iface);
     struct window_swapchain *base=&chain->base;
@@ -65,6 +66,7 @@ static HRESULT WINAPI composition_present(IDXGISwapChain2 *iface,UINT sync,UINT 
             if (SUCCEEDED(hr)) {
                 const UINT previous=chain->snapshot;
                 chain->snapshot=snapshot;
+                chain->back_buffer=(chain->back_buffer+1)%chain->desc.BufferCount;
                 InterlockedIncrement(&base->presents);
                 if (previous) ExecuteDxgiDropSnapshot(previous);
             } else ExecuteDxgiDropSnapshot(snapshot);
@@ -74,14 +76,14 @@ static HRESULT WINAPI composition_present(IDXGISwapChain2 *iface,UINT sync,UINT 
     if (chain->ready) SetEvent(chain->ready);
     return hr;
 }
-static HRESULT WINAPI composition_present1(IDXGISwapChain2 *iface,UINT sync,UINT flags,const DXGI_PRESENT_PARAMETERS *p)
+static HRESULT WINAPI composition_present1(IDXGISwapChain3 *iface,UINT sync,UINT flags,const DXGI_PRESENT_PARAMETERS *p)
 {
     if (p && ((p->DirtyRectsCount && !p->pDirtyRects) || !!p->pScrollRect!=!!p->pScrollOffset))
         return DXGI_ERROR_INVALID_CALL;
     if (p && p->pScrollRect) return DXGI_ERROR_UNSUPPORTED;
     return composition_present(iface,sync,flags);
 }
-static HRESULT WINAPI composition_resize(IDXGISwapChain2 *iface,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags)
+static HRESULT WINAPI composition_resize(IDXGISwapChain3 *iface,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags)
 {
     struct composition_chain *chain=composition_chain_impl(iface);
     struct window_swapchain *base=&chain->base;
@@ -93,7 +95,8 @@ static HRESULT WINAPI composition_resize(IDXGISwapChain2 *iface,UINT count,UINT 
         return DXGI_ERROR_UNSUPPORTED;
     ID3D11Texture2D *texture=NULL;
     const D3D11_TEXTURE2D_DESC desc={width,height,1,1,chain->desc.Format,chain->desc.SampleDesc,
-        D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET,0,0};
+        D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET|
+        (chain->desc.BufferUsage&DXGI_USAGE_SHADER_INPUT ? D3D11_BIND_SHADER_RESOURCE : 0),0,0};
     HRESULT hr=ID3D11Device_CreateTexture2D(&device_impl(base->device)->d3d_iface,&desc,NULL,&texture);
     if (FAILED(hr)) return hr;
     if (base->texture) ID3D11Texture2D_Release(base->texture);
@@ -101,67 +104,68 @@ static HRESULT WINAPI composition_resize(IDXGISwapChain2 *iface,UINT count,UINT 
     base->desc.BufferDesc.Width=chain->desc.Width=width;
     base->desc.BufferDesc.Height=chain->desc.Height=height;
     base->desc.BufferCount=chain->desc.BufferCount=count;
+    chain->back_buffer=0;
     return S_OK;
 }
-static HRESULT WINAPI composition_desc(IDXGISwapChain2 *iface,DXGI_SWAP_CHAIN_DESC1 *desc)
+static HRESULT WINAPI composition_desc(IDXGISwapChain3 *iface,DXGI_SWAP_CHAIN_DESC1 *desc)
 {
     if (!desc) return E_INVALIDARG;
     *desc=composition_chain_impl(iface)->desc;
     return S_OK;
 }
-static HRESULT WINAPI composition_fullscreen(IDXGISwapChain2 *iface,DXGI_SWAP_CHAIN_FULLSCREEN_DESC *desc)
+static HRESULT WINAPI composition_fullscreen(IDXGISwapChain3 *iface,DXGI_SWAP_CHAIN_FULLSCREEN_DESC *desc)
 {
     if (!desc) return E_INVALIDARG;
     *desc=(DXGI_SWAP_CHAIN_FULLSCREEN_DESC){.Windowed=TRUE};
     return S_OK;
 }
-static HRESULT WINAPI composition_hwnd(IDXGISwapChain2 *iface,HWND *out)
+static HRESULT WINAPI composition_hwnd(IDXGISwapChain3 *iface,HWND *out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
     return DXGI_ERROR_INVALID_CALL;
 }
-static HRESULT WINAPI composition_core_window(IDXGISwapChain2 *iface,REFIID iid,void **out)
+static HRESULT WINAPI composition_core_window(IDXGISwapChain3 *iface,REFIID iid,void **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
     return DXGI_ERROR_INVALID_CALL;
 }
-static BOOL WINAPI composition_mono(IDXGISwapChain2 *iface) { return FALSE; }
-static HRESULT WINAPI composition_output(IDXGISwapChain2 *iface,IDXGIOutput **out)
+static BOOL WINAPI composition_mono(IDXGISwapChain3 *iface) { return FALSE; }
+static HRESULT WINAPI composition_output(IDXGISwapChain3 *iface,IDXGIOutput **out)
 {
     if (!out) return E_POINTER;
     *out=NULL;
     return S_OK;
 }
-static HRESULT WINAPI composition_set_color(IDXGISwapChain2 *iface,const DXGI_RGBA *color)
+static HRESULT WINAPI composition_set_color(IDXGISwapChain3 *iface,const DXGI_RGBA *color)
 {
     if (!color) return E_INVALIDARG;
     composition_chain_impl(iface)->background=*color;
     return S_OK;
 }
-static HRESULT WINAPI composition_get_color(IDXGISwapChain2 *iface,DXGI_RGBA *color)
+static HRESULT WINAPI composition_get_color(IDXGISwapChain3 *iface,DXGI_RGBA *color)
 {
     if (!color) return E_INVALIDARG;
     *color=composition_chain_impl(iface)->background;
     return S_OK;
 }
-static HRESULT WINAPI composition_set_rotation(IDXGISwapChain2 *iface,DXGI_MODE_ROTATION rotation)
+static HRESULT WINAPI composition_set_rotation(IDXGISwapChain3 *iface,DXGI_MODE_ROTATION rotation)
 {
     return rotation==DXGI_MODE_ROTATION_IDENTITY ? S_OK : DXGI_ERROR_UNSUPPORTED;
 }
-static HRESULT WINAPI composition_get_rotation(IDXGISwapChain2 *iface,DXGI_MODE_ROTATION *rotation)
+static HRESULT WINAPI composition_get_rotation(IDXGISwapChain3 *iface,DXGI_MODE_ROTATION *rotation)
 {
     if (!rotation) return E_INVALIDARG;
     *rotation=DXGI_MODE_ROTATION_IDENTITY;
     return S_OK;
 }
-static HRESULT WINAPI composition_set_size(IDXGISwapChain2 *iface,UINT width,UINT height)
+static HRESULT WINAPI composition_set_size(IDXGISwapChain3 *iface,UINT width,UINT height)
 {
     const DXGI_SWAP_CHAIN_DESC1 *desc=&composition_chain_impl(iface)->desc;
     return width==desc->Width && height==desc->Height ? S_OK : DXGI_ERROR_UNSUPPORTED;
 }
-static HRESULT WINAPI composition_get_size(IDXGISwapChain2 *iface,UINT *width,UINT *height)
+static HRESULT WINAPI composition_get_size(IDXGISwapChain3 *iface,UINT *width,UINT *height)
 {
     if (!width || !height) return E_INVALIDARG;
     const DXGI_SWAP_CHAIN_DESC1 *desc=&composition_chain_impl(iface)->desc;
@@ -169,14 +173,14 @@ static HRESULT WINAPI composition_get_size(IDXGISwapChain2 *iface,UINT *width,UI
     *height=desc->Height;
     return S_OK;
 }
-static HRESULT WINAPI composition_set_latency(IDXGISwapChain2 *iface,UINT latency)
+static HRESULT WINAPI composition_set_latency(IDXGISwapChain3 *iface,UINT latency)
 {
     struct composition_chain *chain=composition_chain_impl(iface);
     if (!chain->ready || !latency || latency>16) return DXGI_ERROR_INVALID_CALL;
     chain->latency=latency;
     return S_OK;
 }
-static HRESULT WINAPI composition_get_latency(IDXGISwapChain2 *iface,UINT *latency)
+static HRESULT WINAPI composition_get_latency(IDXGISwapChain3 *iface,UINT *latency)
 {
     if (!latency) return E_INVALIDARG;
     struct composition_chain *chain=composition_chain_impl(iface);
@@ -184,13 +188,13 @@ static HRESULT WINAPI composition_get_latency(IDXGISwapChain2 *iface,UINT *laten
     *latency=chain->latency;
     return S_OK;
 }
-static HANDLE WINAPI composition_waitable(IDXGISwapChain2 *iface)
+static HANDLE WINAPI composition_waitable(IDXGISwapChain3 *iface)
 {
     HANDLE ready=composition_chain_impl(iface)->ready,copy=NULL;
     if (ready) DuplicateHandle((HANDLE)-1,ready,(HANDLE)-1,&copy,0,FALSE,DUPLICATE_SAME_ACCESS);
     return copy;
 }
-static HRESULT WINAPI composition_set_matrix(IDXGISwapChain2 *iface,const DXGI_MATRIX_3X2_F *matrix)
+static HRESULT WINAPI composition_set_matrix(IDXGISwapChain3 *iface,const DXGI_MATRIX_3X2_F *matrix)
 {
     if (!matrix || matrix->_12 || matrix->_21 || !__builtin_isfinite(matrix->_11) ||
         !__builtin_isfinite(matrix->_22) || !__builtin_isfinite(matrix->_31) ||
@@ -198,15 +202,37 @@ static HRESULT WINAPI composition_set_matrix(IDXGISwapChain2 *iface,const DXGI_M
     composition_chain_impl(iface)->matrix=*matrix;
     return S_OK;
 }
-static HRESULT WINAPI composition_get_matrix(IDXGISwapChain2 *iface,DXGI_MATRIX_3X2_F *matrix)
+static HRESULT WINAPI composition_get_matrix(IDXGISwapChain3 *iface,DXGI_MATRIX_3X2_F *matrix)
 {
     if (!matrix) return E_INVALIDARG;
     *matrix=composition_chain_impl(iface)->matrix;
     return S_OK;
 }
 
-#define BASE_METHOD(name) (__typeof__(((IDXGISwapChain2Vtbl *)0)->name))window_swapchain_##name
-static const IDXGISwapChain2Vtbl composition_chain_vtbl={
+static UINT WINAPI composition_back_buffer(IDXGISwapChain3 *iface)
+{
+    return composition_chain_impl(iface)->back_buffer;
+}
+static HRESULT WINAPI composition_color_support(IDXGISwapChain3 *iface,DXGI_COLOR_SPACE_TYPE color,UINT *support)
+{
+    if (!support) return E_INVALIDARG;
+    *support=color==DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT : 0;
+    return S_OK;
+}
+static HRESULT WINAPI composition_color_space(IDXGISwapChain3 *iface,DXGI_COLOR_SPACE_TYPE color)
+{
+    /* BGRA8 composition targets use the native SDR color space. */
+    return color==DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 ? S_OK : E_INVALIDARG;
+}
+static HRESULT WINAPI composition_resize1(IDXGISwapChain3 *iface,UINT count,UINT width,UINT height,
+        DXGI_FORMAT format,UINT flags,const UINT *nodes,IUnknown *const *queues)
+{
+    if (nodes || queues) return DXGI_ERROR_INVALID_CALL;
+    return composition_resize(iface,count,width,height,format,flags);
+}
+
+#define BASE_METHOD(name) (__typeof__(((IDXGISwapChain3Vtbl *)0)->name))window_swapchain_##name
+static const IDXGISwapChain3Vtbl composition_chain_vtbl={
     composition_query,BASE_METHOD(AddRef),composition_release,
     BASE_METHOD(SetPrivateData),BASE_METHOD(SetPrivateDataInterface),BASE_METHOD(GetPrivateData),
     BASE_METHOD(GetParent),BASE_METHOD(GetDevice),composition_present,BASE_METHOD(GetBuffer),
@@ -216,9 +242,18 @@ static const IDXGISwapChain2Vtbl composition_chain_vtbl={
     composition_desc,composition_fullscreen,composition_hwnd,composition_core_window,
     composition_present1,composition_mono,composition_output,composition_set_color,composition_get_color,
     composition_set_rotation,composition_get_rotation,composition_set_size,composition_get_size,
-    composition_set_latency,composition_get_latency,composition_waitable,composition_set_matrix,composition_get_matrix
+    composition_set_latency,composition_get_latency,composition_waitable,composition_set_matrix,composition_get_matrix,
+    composition_back_buffer,composition_color_support,composition_color_space,composition_resize1
 };
 #undef BASE_METHOD
+
+/* Private DLL boundary. The caller holds an IUnknown reference while
+ * duplicating the surface handle into its own DirectComposition visual. */
+HANDLE WINAPI ExecuteDxgiCompositionSurface(IUnknown *content)
+{
+    if (!content || content->lpVtbl!=(const IUnknownVtbl *)&composition_chain_vtbl) return NULL;
+    return composition_chain_impl((IDXGISwapChain3 *)content)->surface;
+}
 
 static IDXGIFactory1 *media_factory(IDXGIFactoryMedia *iface)
 {
@@ -246,7 +281,8 @@ static HRESULT WINAPI factory_media_create(IDXGIFactoryMedia *iface,IUnknown *un
         !GuiRequest(handle,GUI_DCOMP_SURFACE_KEY,2,reply) || reply[0])
         return DXGI_ERROR_INVALID_CALL;
     if (output || desc->Stereo || desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
-        desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM || desc->BufferUsage!=DXGI_USAGE_RENDER_TARGET_OUTPUT ||
+        desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM ||
+        (desc->BufferUsage&~DXGI_USAGE_SHADER_INPUT)!=DXGI_USAGE_RENDER_TARGET_OUTPUT ||
         (desc->SwapEffect!=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL && desc->SwapEffect!=DXGI_SWAP_EFFECT_FLIP_DISCARD) ||
         (desc->AlphaMode!=DXGI_ALPHA_MODE_PREMULTIPLIED && desc->AlphaMode!=DXGI_ALPHA_MODE_IGNORE) ||
         (desc->Flags&~DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
@@ -275,10 +311,10 @@ static HRESULT WINAPI factory_media_create(IDXGIFactoryMedia *iface,IUnknown *un
     if (DuplicateHandle((HANDLE)-1,handle,(HANDLE)-1,&chain->surface,0,FALSE,DUPLICATE_SAME_ACCESS)) {
         if (!(desc->Flags&DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) ||
             (chain->ready=CreateEventW(NULL,FALSE,TRUE,NULL)))
-            hr=composition_resize((IDXGISwapChain2 *)chain,desc->BufferCount,desc->Width,desc->Height,desc->Format,desc->Flags);
+            hr=composition_resize((IDXGISwapChain3 *)chain,desc->BufferCount,desc->Width,desc->Height,desc->Format,desc->Flags);
         else hr=E_OUTOFMEMORY;
     }
-    if (FAILED(hr)) composition_release((IDXGISwapChain2 *)chain);
+    if (FAILED(hr)) composition_release((IDXGISwapChain3 *)chain);
     else *out=(IDXGISwapChain1 *)chain;
     return hr;
 }

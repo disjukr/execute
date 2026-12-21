@@ -458,7 +458,24 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_swapchain_core(IDXGIFactory4 *ifac
 static HRESULT STDMETHODCALLTYPE dxgi_factory_swapchain_composition(IDXGIFactory4 *iface,IUnknown *device,
         const DXGI_SWAP_CHAIN_DESC1 *desc,IDXGIOutput *output,IDXGISwapChain1 **out)
 {
+#ifdef EXECUTE_DXGI_MEDIA
+    if (!out) return E_POINTER;
+    *out=NULL;
+    if (!device || !desc || !desc->Width || !desc->Height || desc->Scaling!=DXGI_SCALING_STRETCH)
+        return DXGI_ERROR_INVALID_CALL;
+    /* Unlike the media entry point the surface belongs to this chain.
+     * The visual keeps a read handle and the chain publishes to the same
+     * server-side composition object on each Present. */
+    HANDLE handle=NULL;
+    LONG status=GuiRequest(NULL,GUI_DCOMP_CREATE_SURFACE,3,&handle);
+    if (status<0) return HRESULT_FROM_NT(status);
+    IDXGIFactoryMedia *media=&impl_from_IDXGIFactory1((IDXGIFactory1 *)iface)->media;
+    HRESULT hr=IDXGIFactoryMedia_CreateSwapChainForCompositionSurfaceHandle(media,device,handle,desc,output,out);
+    CloseHandle(handle);
+    return hr;
+#else
     return dxgi_factory_no_swapchain(out);
+#endif
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_factory_shared_luid(IDXGIFactory4 *iface,HANDLE resource,LUID *luid)
