@@ -4,7 +4,8 @@
 import {compilePair} from "./pair.js";
 import {translateSm4} from "/graphics/sm4.js";
 import {integerPrograms} from "./integer.js";
-import {checkWords} from "./readback.js";
+import {checkSamples,checkWords} from "./readback.js";
+import {sampleProgram} from "./modules.js";
 const expected=[255,0,0,255], clear=[17,34,68,255];
 const assert=(test,msg)=>{if(!test) throw Error(msg);};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -105,6 +106,12 @@ window.run=(async()=>{
       const ps=translateSm4("pixel",bytes);
       await checkWords(device,vertex,ps.wgsl,name,expected);
       words++;
+    }
+    for (const [z,mask,side,expected] of [
+      [0.25,5,"cw",[0,128,0,128]],[0.25,10,"ccw",[128,0,0,128]],[0.75,15,"cw",[0,0,0,0]],
+    ]) {
+      const ps=translateSm4("pixel",sampleProgram(z,mask));
+      await checkSamples(device,vertex,ps.wgsl,side,expected);
     }
     return {
       adapter:{architecture:adapter.info?.architecture,software:adapter.info?.isFallbackAdapter},

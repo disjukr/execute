@@ -592,7 +592,7 @@ hold alternative providers selected by the runtime.
 | `shell-watch-broker.js` | Forward directory changes from the supplied file system. | `browser/shell-watch-broker.ts` |
 | `gdiplus-text.js` | Measure and draw text for GDI+. | `browser/gdiplus-text.js` |
 | `pcm-loop.js` | Play live DirectSound buffer updates on the browser audio thread. | `browser/pcm-loop.js` |
-| `d3d9-broker.js`, `d3d11/dxbc-worker.js`, `d3d11/sm4.js`, `vulkan.js` | Process draw commands and translate shaders for browser graphics APIs. | `browser/graphics`, `wine/dxgi`, `wine/vulkan` |
+| `d3d9-broker.js`, `d3d11/dxbc-worker.js`, `d3d11/sm4.js`, `d3d11/sm4-io.js`, `vulkan.js` | Process draw commands and translate shaders for browser graphics APIs. | `browser/graphics`, `wine/dxgi`, `wine/vulkan` |
 | `webaudio-tinysynth.min.js` | Render MIDI in Web Audio. Copied from the webaudio-tinysynth dependency in pnpm-lock.yaml. | `build.js` |
 | `directwrite/FTL.TXT` | FreeType license for the font provider. | `wine/dlls/dwrite` |
 <!-- /runtime-files -->

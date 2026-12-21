@@ -20,6 +20,8 @@ node lib/tests/fixtures/dxbc-webgpu/check.mjs --stages
   `COLOR` signatures link by register and produce green in target 0 and red
   in target 1. Instruction checks write to `rgba32uint` attachments and
   compare all four raw words, including both results of paired arithmetic.
+  A 4x MSAA pass checks sample indices, coverage masks, front faces and
+  depth writes against resolved pixels.
 - `--workers` sends DXBC to a compiler worker. Only a private port can
   publish the result to the WebGPU renderer. The page checks all pixels of
   the four transferred snapshots and the renderer's copy and readback counts.

@@ -314,7 +314,7 @@ static HRESULT WINAPI d3d_device_CreateInputLayout(ID3D11Device *device,
     if (out) *out=NULL;
     if (!elements || !code || !size) return E_INVALIDARG;
 #ifdef EXECUTE_ATLAS_DRAW
-    if (!count || count>16)
+    if (!count || count>D3D11_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT)
 #else
     if (count!=1)
 #endif
