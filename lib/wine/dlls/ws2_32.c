@@ -45,6 +45,7 @@ static DWORD network_call(unsigned op,void *request)
 }
 
 #define TRACE(...) ((void)0)
+#define FIXME(...) ((void)0)
 #define TRACE_ON(...) 0
 #define ERR_(channel) TRACE
 #ifndef AI_DNS_ONLY

@@ -82,7 +82,8 @@ static void check_tcp(void)
         listen(server,2) || ioctlsocket(server,FIONBIO,&n) || accept(server,NULL,NULL)!=INVALID_SOCKET ||
         WSAGetLastError()!=WSAEWOULDBLOCK) ExitProcess(37);
     if (ioctlsocket(client,FIONBIO,&n) ||
-        connect(client,(struct sockaddr *)&dest,len)!=SOCKET_ERROR || WSAGetLastError()!=WSAEWOULDBLOCK)
+        WSAConnect(client,(struct sockaddr *)&dest,len,NULL,NULL,NULL,NULL)!=SOCKET_ERROR ||
+        WSAGetLastError()!=WSAEWOULDBLOCK)
         ExitProcess(38);
     fd_set reads,writes;
     FD_ZERO(&reads);
