@@ -123,6 +123,8 @@ struct visual {
 #endif
     gaussian *blur;
     effect_group *effect;
+    float opacity;
+    BOOL visible;
     unsigned opacity_mode;
     unsigned interpolation,border_mode;
     rectangle_clip *clip;
@@ -195,6 +197,8 @@ static const IID notification_iid = {0x6b556968,0x2d25,0x11e2,{0x99,0xf6,0x8b,0x
 static const IID target_iid = {0xeacdd04c,0x117e,0x4e17,{0x88,0xf4,0xd1,0xb1,0x2b,0x0e,0x3d,0x89}};
 static const IID visual_iid = {0x4d93059d,0x097b,0x4651,{0x9a,0x60,0xf0,0xf2,0x51,0x16,0xe2,0xf3}};
 static const IID visual2_iid = {0xe8de1639,0x4331,0x4b26,{0xbc,0x5f,0x6a,0x32,0x1d,0x34,0x7a,0x85}};
+static const IID visual_debug_iid = {0xfed2b808,0x5eb4,0x43a0,{0xae,0xa3,0x35,0xf6,0x52,0x80,0xf9,0x1b}};
+static const IID visual3_iid = {0x2775f462,0xb6c1,0x4015,{0xb0,0xbe,0xb3,0xe7,0xd6,0xa4,0x97,0x6d}};
 
 static int same_iid(REFIID a, REFIID b)
 {
@@ -388,14 +392,13 @@ static HRESULT WINAPI visual_query(visual *v, REFIID iid, void **out)
     if (!out) return E_POINTER;
     *out=NULL;
     if (same_iid(iid,&visual_private_iid)) *out=&v->priv;
-    else if (same_iid(iid,&unknown_iid) || same_iid(iid,&visual_iid) || same_iid(iid,&visual2_iid)) *out=v;
+    else if (same_iid(iid,&unknown_iid) || same_iid(iid,&visual_iid) || same_iid(iid,&visual2_iid) ||
+             same_iid(iid,&visual_debug_iid) || same_iid(iid,&visual3_iid)) *out=v;
     else if (v->dev->projection) {
         static const IID partners[]={
             {0xfe93b735,0xe574,0x4a5d,{0xa2,0x1a,0xf7,0x05,0xc2,0x19,0x45,0xfa}},
             {0xf2011fdf,0x3a34,0x4ec6,{0xae,0x59,0x2d,0xdd,0x1b,0xc9,0xb6,0xa1}},
-            {0xc12a8aa7,0x363a,0x4145,{0x9c,0xc4,0xb0,0x11,0xda,0x24,0x7d,0x4e}},
-            {0xe8de1639,0x4331,0x4b26,{0xbc,0x5f,0x6a,0x32,0x1d,0x34,0x7a,0x85}},
-            {0xfed2b808,0x5eb4,0x43a0,{0xae,0xa3,0x35,0xf6,0x52,0x80,0xf9,0x1b}}
+            {0xc12a8aa7,0x363a,0x4145,{0x9c,0xc4,0xb0,0x11,0xda,0x24,0x7d,0x4e}}
         };
         for (UINT i=0;i<ARRAYSIZE(partners);i++) {
             if (same_iid(iid,&partners[i])) {
@@ -682,6 +685,36 @@ static HRESULT WINAPI visual_opacity_mode(visual *v, unsigned mode)
     v->opacity_mode=mode==UINT_MAX ? OPACITY_INHERIT : mode;
     return S_OK;
 }
+static HRESULT WINAPI visual_opacity(visual *v, float opacity)
+{
+    if (!finite_float(opacity)) return E_INVALIDARG;
+    v->opacity=opacity<0 ? 0 : opacity>1 ? 1 : opacity;
+    return S_OK;
+}
+static HRESULT WINAPI visual_visible(visual *v, BOOL visible)
+{
+    v->visible=!!visible;
+    return S_OK;
+}
+static HRESULT WINAPI visual_depth(visual *v, unsigned mode)
+{
+    if (!mode || mode==UINT_MAX) return S_OK; /* tree order */
+    return mode==1 || mode==3 ? E_NOTIMPL : E_INVALIDARG;
+}
+static HRESULT WINAPI visual_z(visual *v, float z)
+{
+    if (!finite_float(z)) return E_INVALIDARG;
+    return z ? E_NOTIMPL : S_OK;
+}
+static HRESULT WINAPI visual_matrix_3d(visual *v, const float *m)
+{
+    if (!m) return E_INVALIDARG;
+    for (unsigned i=0;i<16;i++) if (!finite_float(m[i])) return E_INVALIDARG;
+    if (m[2] || m[3] || m[6] || m[7] || m[8] || m[9] || m[10]!=1 || m[11] || m[14] || m[15]!=1)
+        return E_NOTIMPL;
+    const struct affine matrix={{m[0],m[1],m[4],m[5],m[12],m[13]}};
+    return visual_matrix(v,&matrix);
+}
 static HRESULT WINAPI visual_backface_visibility(visual *v, unsigned visibility)
 {
     /* The desktop compositor draws both faces. Inheritance resolves to
@@ -789,7 +822,9 @@ static HRESULT WINAPI visual_insert(visual *v, visual *child, BOOL above, visual
     for (visual *p=v;p;p=p->parent) if (child==p) return E_INVALIDARG;
     visual *previous;
     if (reference) previous=above ? reference : reference->prev;
-    else if (above) {
+    /* With no reference, "above" means above no siblings (bottom).
+     * The list is traversed back to front when composing a frame. */
+    else if (!above) {
         previous=v->children;
         while (previous && previous->next) previous=previous->next;
     } else previous=NULL;
@@ -929,6 +964,8 @@ static HRESULT WINAPI create_visual(device_iface *iface, visual **out)
     v->vt=visual_vt;
     v->priv=(visual_private){visual_private_vt,v};
     v->refs=1;
+    v->opacity=1;
+    v->visible=TRUE;
     v->opacity_mode=OPACITY_INHERIT;
     v->interpolation=UINT_MAX;
     v->border_mode=UINT_MAX;
@@ -1384,7 +1421,11 @@ static const void *const visual_vt[] = {
     not_implemented, /* composite mode */
     visual_opacity_mode,visual_backface_visibility,
     not_implemented,visual_disable_diagnostics,not_implemented,visual_disable_diagnostics,
-    [26 ... 41]=not_implemented,visual_set_interaction,visual_transparent,
+    /* IDCompositionVisual3 inherits the four IDCompositionVisualDebug slots.
+     * The SDK emits animated overloads before their constant counterparts. */
+    visual_depth,not_implemented,visual_z,not_implemented,visual_opacity,
+    visual_transform,visual_matrix_3d,visual_visible,
+    [34 ... 41]=not_implemented,visual_set_interaction,visual_transparent,
     not_implemented,visual_collection,not_implemented,visual_snap
 };
 static const void *const matrix_vt[] = {

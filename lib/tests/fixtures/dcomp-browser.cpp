@@ -40,6 +40,21 @@ static void prepare_rounded_clip();
 static IDCompositionEffectGroup *opacity_effect;
 static void prepare_opacity();
 
+// MinGW's dcomp.h ends at VisualDebug. Spell the Visual3 overloads in
+// Windows ABI order, independently of the compiler's C++ overload order.
+struct Visual3 : IDCompositionVisualDebug {
+    virtual HRESULT WINAPI SetDepthMode(UINT)=0;
+    virtual HRESULT WINAPI AnimateZ(IDCompositionAnimation *)=0;
+    virtual HRESULT WINAPI SetOffsetZ(float)=0;
+    virtual HRESULT WINAPI AnimateOpacity(IDCompositionAnimation *)=0;
+    virtual HRESULT WINAPI SetOpacity(float)=0;
+    virtual HRESULT WINAPI TransformObject(IDCompositionTransform3D *)=0;
+    virtual HRESULT WINAPI TransformMatrix(const D2D_MATRIX_4X4_F &)=0;
+    virtual HRESULT WINAPI SetVisible(BOOL)=0;
+};
+static const IID visual3_iid={0x2775f462,0xb6c1,0x4015,{0xb0,0xbe,0xb3,0xe7,0xd6,0xa4,0x97,0x6d}};
+static Visual3 *opacity_visual;
+
 static void require(bool check, unsigned error) { if (!check) ExitProcess(error); }
 extern "C" __declspec(dllimport) int _cputs(const char *);
 
@@ -195,17 +210,36 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("share-producer-committed\n");
             return 0;
         case '8': {
+            if (opacity_target) {
+                IDCompositionVisualDebug *debug;
+                require(SUCCEEDED(opacity_root->QueryInterface(visual3_iid,(void **)&opacity_visual)) &&
+                    SUCCEEDED(opacity_visual->QueryInterface(__uuidof(IDCompositionVisualDebug),(void **)&debug)) &&
+                    debug==opacity_visual && SUCCEEDED(opacity_visual->SetOpacity(0.5f)),211);
+                debug->Release();
+                _cputs("visual-opacity-staged\n");
+                return 0;
+            }
             const D2D_MATRIX_3X2_F rotate={0,1,-1,0,32,-10};
             require(SUCCEEDED(consumer_visual->SetTransform(rotate)) && SUCCEEDED(device->Commit()),125);
             _cputs("share-consumer-rotated\n");
             return 0;
         }
         case '9':
+            if (opacity_target) {
+                require(SUCCEEDED(device->Commit()),212);
+                _cputs("visual-opacity-committed\n");
+                return 0;
+            }
             require(SUCCEEDED(consumer_visual->SetTransform(static_cast<IDCompositionTransform *>(nullptr))) &&
                 SUCCEEDED(device->Commit()),126);
             _cputs("share-consumer-reset\n");
             return 0;
         case 'V':
+            if (opacity_target) {
+                require(SUCCEEDED(opacity_visual->SetVisible(FALSE)) && SUCCEEDED(device->Commit()),213);
+                _cputs("visual-hidden\n");
+                return 0;
+            }
             tint_lower=TRUE;
             InvalidateRect(lower_hwnd,nullptr,FALSE);
             _cputs("share-source-invalidated\n");
@@ -242,6 +276,13 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("share-producer-released\n");
             return 0;
         case 'L':
+            if (opacity_target) {
+                require(SUCCEEDED(opacity_visual->SetVisible(TRUE)) && SUCCEEDED(opacity_visual->SetOpacity(1.0f)) &&
+                    SUCCEEDED(device->Commit()),214);
+                opacity_visual->Release();
+                _cputs("visual-visible\n");
+                return 0;
+            }
             require(consumer_target->Release()==0 && consumer_visual->Release()==0,62);
             _cputs("share-consumer-released\n");
             return 0;
@@ -382,6 +423,12 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             return 0;
         }
         case '1':
+            if (!clip_target) {
+                require(SUCCEEDED(root->RemoveVisual(upper)) && SUCCEEDED(root->AddVisual(upper,TRUE,nullptr)) &&
+                    SUCCEEDED(device->Commit()),220);
+                _cputs("insert-bottom\n");
+                return 0;
+            }
             require(clip_target->Release()==0 && clip_root->Release()==0 &&
                 clip_branch->Release()==0 && clip_leaf->Release()==0,102);
             prepare_affine();
@@ -389,6 +436,12 @@ static LRESULT CALLBACK procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l)
             _cputs("affine-identity\n");
             return 0;
         case '2': {
+            if (!affine_object) {
+                require(SUCCEEDED(root->RemoveVisual(upper)) && SUCCEEDED(root->AddVisual(upper,FALSE,nullptr)) &&
+                    SUCCEEDED(device->Commit()),221);
+                _cputs("insert-top\n");
+                return 0;
+            }
             const union {UINT32 bits;float value;} nan={0x7fc00000};
             require(SUCCEEDED(affine_object->SetMatrixElement(2,0,5.0f)) &&
                 affine_object->SetMatrixElement(-1,0,5.0f)==E_INVALIDARG &&

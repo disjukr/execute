@@ -42,9 +42,9 @@ static HRESULT WINAPI children_count(visual_private *self,INT *out)
     return S_OK;
 }
 static HRESULT WINAPI children_top(visual_private *self,IUnknown *child)
-{ return visual_insert(self->owner,visual_child(child),TRUE,NULL); }
-static HRESULT WINAPI children_bottom(visual_private *self,IUnknown *child)
 { return visual_insert(self->owner,visual_child(child),FALSE,NULL); }
+static HRESULT WINAPI children_bottom(visual_private *self,IUnknown *child)
+{ return visual_insert(self->owner,visual_child(child),TRUE,NULL); }
 static HRESULT WINAPI children_above(visual_private *self,IUnknown *child,IUnknown *sibling)
 {
     visual *reference=visual_child(sibling);

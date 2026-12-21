@@ -59,7 +59,8 @@ static void projection_visual_dispose(struct projected_visual *p)
 }
 static float projection_opacity(const visual *v)
 {
-    float opacity=v->effect ? v->effect->opacity : 1;
+    float opacity=v->visible ? v->opacity : 0;
+    if (v->effect) opacity*=v->effect->opacity;
     if (v->projection) opacity*=v->projection->visible ? v->projection->opacity : 0;
     return opacity;
 }
