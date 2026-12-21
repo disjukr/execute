@@ -1760,8 +1760,6 @@ HANDLE WINAPI CreateMemoryResourceNotification(MEMORY_RESOURCE_NOTIFICATION_TYPE
     return CreateEventW(NULL,TRUE,ready,NULL);
 }
 
-#include "kernelbase-vectored.h"
-
 // Follow Wine's VirtualAllocFromApp protection check before guest allocation.
 void *WINAPI VirtualAllocFromApp(void *addr, SIZE_T size, DWORD type, DWORD protect)
 {

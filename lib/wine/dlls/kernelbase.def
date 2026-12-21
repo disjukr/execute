@@ -596,8 +596,8 @@ EventEnabled=ntdll.EtwEventEnabled @660
 EventProviderEnabled=ntdll.EtwEventProviderEnabled @661
 GetLogicalProcessorInformation @662
 CreateMemoryResourceNotification @663
-AddVectoredExceptionHandler @664
-RemoveVectoredExceptionHandler @665
+AddVectoredExceptionHandler=ntdll.RtlAddVectoredExceptionHandler @664
+RemoveVectoredExceptionHandler=ntdll.RtlRemoveVectoredExceptionHandler @665
 IsValidLocaleName @666
 VirtualAllocFromApp @667
 RegisterWaitForSingleObject @668
@@ -1080,3 +1080,5 @@ AppPolicyGetProcessTerminationMethod @1144
 AppPolicyGetMediaFoundationCodecLoading @1145
 AppPolicyGetShowDeveloperDiagnostic @1146
 UnmapViewOfFileEx @1147
+AddVectoredContinueHandler=ntdll.RtlAddVectoredContinueHandler @1148
+RemoveVectoredContinueHandler=ntdll.RtlRemoveVectoredContinueHandler @1149

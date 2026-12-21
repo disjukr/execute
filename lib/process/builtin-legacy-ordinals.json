@@ -981,7 +981,9 @@
     ["AppPolicyGetProcessTerminationMethod","kernelbase.AppPolicyGetProcessTerminationMethod"],
     ["AppPolicyGetMediaFoundationCodecLoading","kernelbase.AppPolicyGetMediaFoundationCodecLoading"],
     ["AppPolicyGetShowDeveloperDiagnostic","kernelbase.AppPolicyGetShowDeveloperDiagnostic"],
-    ["UnmapViewOfFileEx","kernelbase.UnmapViewOfFileEx"]
+    ["UnmapViewOfFileEx","kernelbase.UnmapViewOfFileEx"],
+    ["AddVectoredContinueHandler","kernelbase.AddVectoredContinueHandler"],
+    ["RemoveVectoredContinueHandler","kernelbase.RemoveVectoredContinueHandler"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1686,7 +1688,11 @@
     ["ZwUnlockVirtualMemory","code"],
     ["ZwWaitForMultipleObjects","code"],
     ["ZwWaitForSingleObject","code"],
-    ["ZwWriteFile","code"]
+    ["ZwWriteFile","code"],
+    ["RtlAddVectoredExceptionHandler","code"],
+    ["RtlRemoveVectoredExceptionHandler","code"],
+    ["RtlAddVectoredContinueHandler","code"],
+    ["RtlRemoveVectoredContinueHandler","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],
