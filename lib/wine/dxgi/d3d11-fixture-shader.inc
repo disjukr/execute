@@ -43,8 +43,12 @@ static struct shader_uniforms shader_uniforms(const UINT *p,UINT size)
                 /* LD, RESINFO and the four sample forms place t# after the
                  * address or mip operand. AOFFIMMI precedes the destination. */
                 const BOOL sampled=op>=69;
-                const UINT extra=code[j]>>31;
-                if (extra && (op==61 || (code[j+1]&~0x1ffe00u)!=1)) break;
+                /* Extended opcode tokens form a chain. In SM5 the resource
+                 * dimension and return type can both precede the operands.
+                 * The compiler validates their contents, we need their span. */
+                UINT extra=0;
+                while (extra<len && (code[j+extra]>>31)) extra++;
+                if (extra+3>=len) break;
                 const UINT uv=code[j+3+extra];
                 const UINT size=((uv>>12)&255)==4 ? ((uv&3)==1 ? 1 : 4) : (uv>>20)&3;
                 const UINT at=4+extra+(uv>>31)+size;
