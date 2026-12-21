@@ -1983,6 +1983,11 @@ static void check_psapi(HMODULE kernel)
 static void check_legacy_crt(void)
 {
     HMODULE legacy=LoadLibraryW(L"msvcrt.dll");
+    HMODULE ucrt=LoadLibraryW(L"ucrtbase.dll");
+    long *(__cdecl *zone)(void)=(void *)required(ucrt,"__timezone");
+    int *(__cdecl *day)(void)=(void *)required(ucrt,"__daylight");
+    if (zone()!=(long *)required(legacy,"_timezone") ||
+        day()!=(int *)required(legacy,"_daylight")) ExitProcess(2228);
     int (__cdecl *next)(void)=(void *)required(legacy,"rand");
     void (__cdecl *seed)(unsigned)=(void *)required(legacy,"srand");
     seed(1);

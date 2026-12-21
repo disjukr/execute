@@ -885,3 +885,12 @@ _wcsxfrm_l=crt_wcsxfrm_l @1798
 _strcoll_l=crt_strcoll_l @1799
 _strxfrm_l=crt_strxfrm_l @1800
 _strftime_l=crt_strftime_l @1801
+_timezone=MSVCRT___timezone @1802 DATA
+_daylight=MSVCRT___daylight @1803 DATA
+_tzname=MSVCRT__tzname @1804 DATA
+_vscprintf @1805
+_vsnprintf_s @1806
+printf @1807
+; Windows long and int share the 32-bit signed ABI, including both fields
+; of the 8-byte result returned in RAX.
+ldiv=div @1808

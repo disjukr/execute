@@ -1065,6 +1065,15 @@ int CDECL __stdio_common_vfprintf(UINT64 options,compact_file *file,const char *
 
 #include "wine-ucrt-legacy-file.inc"
 
+int CDECL printf(const char *format,...)
+{
+    va_list args;
+    va_start(args,format);
+    int written=__stdio_common_vfprintf(0,__acrt_iob_func(1),format,NULL,args);
+    va_end(args);
+    return written;
+}
+
 int CDECL _write(int fd,const void *buffer,unsigned bytes)
 {
     if (!MSVCRT_CHECK_PMT((!bytes || buffer) && bytes<=INT_MAX)) return -1;

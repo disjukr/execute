@@ -29,6 +29,17 @@ static BOOL n_format_enabled;
 #undef PRINTF_WIDE
 #include "wine-ucrt-printf-functions.inc"
 
+int CDECL _vscprintf(const char *format,va_list args)
+{
+    return __stdio_common_vsprintf(_CRT_INTERNAL_PRINTF_STANDARD_SNPRINTF_BEHAVIOR,
+        NULL,0,format,NULL,args);
+}
+
+int CDECL _vsnprintf_s(char *out,size_t size,size_t count,const char *format,va_list args)
+{
+    return __stdio_common_vsnprintf_s(0,out,size,count,format,NULL,args);
+}
+
 int CDECL _vscwprintf(const WCHAR *format,va_list args)
 {
     return __stdio_common_vswprintf(_CRT_INTERNAL_PRINTF_LEGACY_WIDE_SPECIFIERS,
