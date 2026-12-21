@@ -3231,6 +3231,9 @@ static int wow64_leaf_call(unsigned cleanup)
     return 0;
 }
 
+static int deliver_memory_fault(uint64_t address,unsigned access);
+static void unhandled_memory_fault(void);
+
 static int step(int allow_breakpoint_dispatch) {
     mapping_checkpoint();
     if (active->software_entry_pc) {
@@ -3276,6 +3279,8 @@ static int step(int allow_breakpoint_dispatch) {
                 if (!status) return 0;
                 guest_memory_fault(detail.addr,access,status);
             }
+            if (allow_breakpoint_dispatch && !regs.is_compat && !active->software_dispatching &&
+                deliver_memory_fault(detail.addr,access)) return 0;
             guest_fault(detail.addr,access);
         }
         if (event == KW_EV_SYSCALL && regs.rip) {
@@ -3898,6 +3903,9 @@ static int step(int allow_breakpoint_dispatch) {
     }
 
     if (event != KW_EV_BREAKPOINT) return -(int)event;
+    if (!regs.is_compat && breakpoint_opcode==0xcc && software_raise_ntdll_base &&
+        regs.rip==software_raise_ntdll_base+EXECUTE_UNHANDLED_MEMORY_FAULT_RVA)
+        unhandled_memory_fault();
     if (regs.is_compat && breakpoint_opcode==0xcc && active->wow_leaf_gate) {
         const uint64_t cleanup=regs.rip-1-active->wow_leaf_gate;
         if (cleanup<=20 && !(cleanup&3)) return wow64_leaf_call((unsigned)cleanup);
@@ -4948,22 +4956,89 @@ static int call_guest_software_filter(uint64_t filter,uintptr_t packet,
     return returned;
 }
 
+struct amd64_guest_context {
+    uint64_t home[6];
+    uint32_t flags,mxcsr;
+    uint16_t cs,ds,es,fs,gs,ss;
+    uint32_t eflags;
+    uint64_t debug[6],gpr[16],rip;
+    uint8_t extended[0x4d0-0x100];
+};
+_Static_assert(sizeof(struct amd64_guest_context)==0x4d0 &&
+               offsetof(struct amd64_guest_context,rip)==0xf8,"AMD64 exception CONTEXT");
+
+static void save_exception_context(struct amd64_guest_context *saved,uintptr_t ip)
+{
+    saved->flags=0x100007; /* CONTEXT_CONTROL | INTEGER | SEGMENTS */
+    saved->mxcsr=regs.mxcsr;
+    saved->cs=regs.cs;
+    saved->ds=regs.ds;
+    saved->es=regs.es;
+    saved->fs=regs.fs;
+    saved->gs=regs.gs;
+    saved->ss=regs.ss;
+    saved->eflags=regs.rflags;
+    for (unsigned i=0;i<16;i++) saved->gpr[i]=regs.gpr[i];
+    saved->rip=ip;
+}
+
+struct memory_fault_frame {
+    struct amd64_guest_context context;
+    uint8_t context_ex[0x20];
+    struct execute_exception_record64 record;
+    uint64_t align;
+    struct { uint64_t rip,cs,eflags,rsp,ss; } machine;
+    uint64_t align2;
+};
+_Static_assert(offsetof(struct memory_fault_frame,record)==0x4f0 &&
+               offsetof(struct memory_fault_frame,machine)==0x590 &&
+               sizeof(struct memory_fault_frame)==0x5c0,"AMD64 exception dispatcher frame");
+
+/* The interrupted thread continues at a private entry in the bundled
+ * ntdll. No host callback is active across a guest unwind or suspension. */
+static int deliver_memory_fault(uint64_t address,unsigned access)
+{
+    const uint64_t entry=software_raise_ntdll_base+EXECUTE_DISPATCH_MEMORY_FAULT_RVA;
+    uintptr_t sp=regs.gpr[4];
+    if (!software_raise_ntdll_base || !active->teb || sp>active->stack_top ||
+        sp<active->stack_bottom+sizeof(struct memory_fault_frame)+16 ||
+        !guest_can_access(entry,1,EXEC)) return 0;
+    sp=(sp-sizeof(struct memory_fault_frame))&~(uintptr_t)15;
+    if (sp<active->stack_limit &&
+        grow_guest_stack(active->teb,active->stack_bottom,&active->stack_limit,sp)) return 0;
+    if (!guest_can_access(sp,sizeof(struct memory_fault_frame),READ|WRITE)) return 0;
+    struct memory_fault_frame frame={
+        .record={.code=0xc0000005u,.address=regs.rip,.argument_count=2,
+                 .arguments={access==EXEC ? 8u : access==WRITE, address}},
+        .machine={regs.rip,regs.cs,regs.rflags,regs.gpr[4],regs.ss}
+    };
+    save_exception_context(&frame.context,regs.rip);
+    frame.context.flags|=8; /* The guest entry saves CONTEXT_FLOATING_POINT. */
+    guest_write(sp,&frame,sizeof(frame));
+    regs.gpr[4]=sp;
+    regs.rip=entry;
+    return 1;
+}
+
+/* On an exhausted search retain the original fault diagnostic. */
+static void unhandled_memory_fault(void)
+{
+    const uintptr_t sp=regs.gpr[4];
+    if (!software_stack_contains(active,sp,sizeof(struct memory_fault_frame)) ||
+        !guest_can_access(sp,sizeof(struct memory_fault_frame),READ)) return;
+    struct execute_exception_record64 record;
+    guest_read(&record,sp+offsetof(struct memory_fault_frame,record),sizeof(record));
+    if (record.code!=0xc0000005u || record.argument_count!=2) return;
+    regs.rip=record.address;
+    guest_fault(record.arguments[1],record.arguments[0]==8 ? EXEC : record.arguments[0] ? WRITE : READ);
+}
+
 /* For a retired AMD64 INT3 the caller supplies the trap address. For an
  * invalid handle the exception resumes after the failed operation. */
 static void dispatch_guest_exception(unsigned code,uintptr_t ip)
 {
-    enum { invalid_disposition=0xc0000026u,
-           context_control_integer_segments=0x100007 };
-    struct {
-        uint64_t home[6];
-        uint32_t flags,mxcsr;
-        uint16_t cs,ds,es,fs,gs,ss;
-        uint32_t eflags;
-        uint64_t debug[6],gpr[16],rip;
-        uint8_t unused[0x4d0-0x100];
-    } saved={0};
-    _Static_assert(sizeof(saved)==0x4d0 && offsetof(__typeof__(saved),rip)==0xf8,
-                   "AMD64 exception CONTEXT");
+    enum { invalid_disposition=0xc0000026u, context_control_integer_segments=0x100007 };
+    struct amd64_guest_context saved={0};
     struct guest_thread *thread=active;
     const uintptr_t sp=regs.gpr[4];
     if (thread->software_dispatching || sp<thread->stack_limit+sizeof(saved)+512)
@@ -4977,17 +5052,7 @@ static void dispatch_guest_exception(unsigned code,uintptr_t ip)
         .code=code,.address=ip,.argument_count=code==0x80000003u
     };
     const struct execute_exception_pointers64 pointers={record,context};
-    saved.flags=context_control_integer_segments;
-    saved.mxcsr=regs.mxcsr;
-    saved.cs=regs.cs;
-    saved.ds=regs.ds;
-    saved.es=regs.es;
-    saved.fs=regs.fs;
-    saved.gs=regs.gs;
-    saved.ss=regs.ss;
-    saved.eflags=regs.rflags;
-    for (unsigned i=0;i<16;i++) saved.gpr[i]=regs.gpr[i];
-    saved.rip=ip;
+    save_exception_context(&saved,ip);
     const uint64_t filter=__atomic_load_n(&guest_software_top_filter,__ATOMIC_ACQUIRE);
     if (!filter) exit_process(code);
     thread->software_dispatching=1;

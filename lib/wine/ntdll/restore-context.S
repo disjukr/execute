@@ -25,3 +25,31 @@ restore_guest_context:
     popfq
     movq 0x80(%rcx), %rcx
     ret
+
+/* Match Wine's AMD64 KiUserExceptionDispatcher. RtlUnwindEx must traverse
+ * the dispatcher itself to reach the interrupted frame on a target unwind.
+ * The first four CONTEXT home slots are the call's shadow space. */
+.globl ExecuteDispatchMemoryFault
+.seh_proc ExecuteDispatchMemoryFault
+ExecuteDispatchMemoryFault:
+    .seh_pushframe
+    .seh_stackalloc 0x590
+    .seh_savereg %rbx,0x90
+    .seh_savereg %rbp,0xa0
+    .seh_savereg %rsi,0xa8
+    .seh_savereg %rdi,0xb0
+    .seh_savereg %r12,0xd8
+    .seh_savereg %r13,0xe0
+    .seh_savereg %r14,0xe8
+    .seh_savereg %r15,0xf0
+    .seh_endprologue
+    fxsave64 0x100(%rsp)
+    cld
+    movq %rsp,%rdx
+    leaq 0x4f0(%rsp),%rcx
+    call execute_dispatch_guest_raise
+    int3
+.globl ExecuteUnhandledMemoryFault
+ExecuteUnhandledMemoryFault:
+    ud2
+.seh_endproc
