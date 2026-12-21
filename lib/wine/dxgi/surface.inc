@@ -72,6 +72,8 @@ struct fixture_context {
     BOOL has_viewport;
 #ifdef EXECUTE_ATLAS_DRAW
     struct fixture_buffer *index,*constants[STAGE_COUNT][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT];
+    struct fixture_buffer *stream_output[D3D11_SO_BUFFER_SLOT_COUNT];
+    UINT stream_offset[D3D11_SO_BUFFER_SLOT_COUNT];
     UINT index_offset,sample_mask;
     DXGI_FORMAT index_format;
     D3D11_RENDER_TARGET_BLEND_DESC blend;

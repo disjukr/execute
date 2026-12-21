@@ -31,8 +31,8 @@ static void buffer_destroy(struct fixture_buffer *buffer)
 {
 #ifdef EXECUTE_ATLAS_DRAW
     if (buffer->stream) gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=buffer->stream});
-    if (buffer->vertices) heap_free(buffer->vertices);
-    else
+    heap_free(buffer->vertices);
+    if (buffer->resource)
 #endif
         gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=buffer->resource});
     wined3d_private_store_cleanup(&buffer->private_store);
@@ -124,24 +124,29 @@ static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BU
     if (!desc || !desc->ByteWidth || (desc->Usage==D3D11_USAGE_IMMUTABLE && (!data || !data->pSysMem)))
         return E_INVALIDARG;
     /* Mutable geometry and constant buffers retain contents for UpdateSubresource and Map. */
-    BOOL local=FALSE;
+    BOOL local=FALSE,staging=FALSE;
     BOOL vertex=desc->BindFlags==D3D11_BIND_VERTEX_BUFFER;
 #ifdef EXECUTE_ATLAS_DRAW
-    local=desc->Usage==D3D11_USAGE_DYNAMIC && desc->CPUAccessFlags==D3D11_CPU_ACCESS_WRITE;
+    staging=desc->Usage==D3D11_USAGE_STAGING;
+    if (staging && (desc->BindFlags || !desc->CPUAccessFlags ||
+        (desc->CPUAccessFlags&~(D3D11_CPU_ACCESS_READ|D3D11_CPU_ACCESS_WRITE)))) return E_INVALIDARG;
+    local=staging || (desc->Usage==D3D11_USAGE_DYNAMIC && desc->CPUAccessFlags==D3D11_CPU_ACCESS_WRITE);
     BOOL constant=desc->BindFlags==D3D11_BIND_CONSTANT_BUFFER;
     if (constant && ((desc->ByteWidth&15) || desc->ByteWidth>65536)) return E_INVALIDARG;
     BOOL index=desc->BindFlags==D3D11_BIND_INDEX_BUFFER;
     if (!desc->CPUAccessFlags && (desc->Usage==D3D11_USAGE_DEFAULT ||
         (desc->Usage==D3D11_USAGE_IMMUTABLE && (constant || index || desc->ByteWidth>65536))))
         local=TRUE;
-    if (local && !vertex && !constant && desc->BindFlags!=D3D11_BIND_INDEX_BUFFER)
+    BOOL output=desc->Usage==D3D11_USAGE_DEFAULT &&
+        (desc->BindFlags & ~D3D11_BIND_VERTEX_BUFFER)==D3D11_BIND_STREAM_OUTPUT;
+    if (local && !staging && !vertex && !constant && !index && !output)
         return DXGI_ERROR_UNSUPPORTED;
     if (local && data && !data->pSysMem) return E_INVALIDARG;
 #endif
     if ((!local && (desc->Usage!=D3D11_USAGE_IMMUTABLE || desc->CPUAccessFlags)) ||
             (!vertex && !local) || desc->MiscFlags || desc->StructureByteStride ||
-            (desc->ByteWidth&(local && desc->BindFlags==D3D11_BIND_INDEX_BUFFER ? 1 : 3)) ||
-            desc->ByteWidth>(local ? 4194304u : 65536u))
+            (!staging && (desc->ByteWidth&(local && desc->BindFlags==D3D11_BIND_INDEX_BUFFER ? 1 : 3))) ||
+            (!local && desc->ByteWidth>65536u))
         return DXGI_ERROR_UNSUPPORTED;
     if (!out) return S_FALSE; /* shape validation, no submission or data read */
     struct fixture_buffer *buffer=heap_alloc(sizeof(*buffer));
@@ -151,18 +156,24 @@ static HRESULT WINAPI d3d_device_CreateBuffer(ID3D11Device *iface,const D3D11_BU
 #ifdef EXECUTE_ATLAS_DRAW
     buffer->mapped=FALSE;
     buffer->stream=buffer->submissions=0;
-    buffer->vertices=local ? heap_alloc(desc->ByteWidth) : NULL;
-    if (local && !buffer->vertices) { heap_free(buffer);return E_OUTOFMEMORY; }
-    if (local && data) memcpy(buffer->vertices,data->pSysMem,desc->ByteWidth);
-    else if (local) memset(buffer->vertices,0,desc->ByteWidth);
+    /* CopyResource can also read from an immutable GPU vertex buffer. */
+    buffer->vertices=heap_alloc(desc->ByteWidth);
+    if (!buffer->vertices) { heap_free(buffer);return E_OUTOFMEMORY; }
 #endif
     const UINT resource=local ? 0 : gfx_call((struct gfx_request){.command=GFX_ALLOCATE_VERTEX_BUFFER,
         .bytes=desc->ByteWidth,.address=(UINT64)(UINT_PTR)data->pSysMem});
     if (!local && (!resource || resource>0x7fffffffu))
     {
+#ifdef EXECUTE_ATLAS_DRAW
+        heap_free(buffer->vertices);
+#endif
         heap_free(buffer);
         return resource==0xc0000005 ? E_INVALIDARG : resource ? bridge_status(resource) : E_FAIL;
     }
+#ifdef EXECUTE_ATLAS_DRAW
+    if (data) memcpy(buffer->vertices,data->pSysMem,desc->ByteWidth);
+    else memset(buffer->vertices,0,desc->ByteWidth);
+#endif
     buffer->iface.lpVtbl=&d3d_buffer_vtbl;
     D10_INIT(buffer->ten,Buffer);
     buffer->device=iface;
@@ -191,17 +202,44 @@ static struct fixture_buffer *dynamic_buffer(ID3D11DeviceContext *ctx,ID3D11Reso
 static BOOL update_buffer(ID3D11DeviceContext *ctx,ID3D11Resource *resource,
         const D3D11_BOX *box,const void *data)
 {
+    UINT old=0;
     wined3d_mutex_lock();
     struct fixture_buffer *b=dynamic_buffer(ctx,resource);
     if (b && data && !b->mapped && b->desc.Usage==D3D11_USAGE_DEFAULT) {
         UINT start=box?box->left:0,end=box?box->right:b->desc.ByteWidth;
         if (start<end && end<=b->desc.ByteWidth &&
             (!box || (b->desc.BindFlags!=D3D11_BIND_CONSTANT_BUFFER && !box->top &&
-                box->bottom==1 && !box->front && box->back==1)))
+                box->bottom==1 && !box->front && box->back==1))) {
             memcpy((BYTE *)b->vertices+start,data,end-start);
+            old=b->stream;
+            b->stream=0;
+        }
     }
     wined3d_mutex_unlock();
+    if (old) gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=old});
     return !!b;
+}
+/* Buffer regions use byte offsets. A partial copy also invalidates the
+ * cached GPU stream so the next draw sees updated bytes. */
+static BOOL copy_buffer(ID3D11DeviceContext *ctx,ID3D11Resource *destination,UINT offset,
+        ID3D11Resource *source,const D3D11_BOX *box,BOOL entire)
+{
+    UINT old=0;
+    wined3d_mutex_lock();
+    struct fixture_buffer *dst=dynamic_buffer(ctx,destination),*src=dynamic_buffer(ctx,source);
+    if (dst && src && dst!=src && !dst->mapped && !src->mapped && dst->desc.Usage!=D3D11_USAGE_IMMUTABLE) {
+        UINT start=box ? box->left : 0,end=box ? box->right : src->desc.ByteWidth;
+        if (start<end && end<=src->desc.ByteWidth && offset<=dst->desc.ByteWidth &&
+            end-start<=dst->desc.ByteWidth-offset && (!entire || src->desc.ByteWidth==dst->desc.ByteWidth) &&
+            (!box || (!box->top && !box->front && box->bottom==1 && box->back==1))) {
+            memcpy(dst->vertices+offset,src->vertices+start,end-start);
+            old=dst->stream;
+            dst->stream=0;
+        }
+    }
+    wined3d_mutex_unlock();
+    if (old) gfx_call((struct gfx_request){.command=GFX_DESTROY,.resource=old});
+    return !!dst || !!src;
 }
 static HRESULT map_vertices(ID3D11DeviceContext *ctx,ID3D11Resource *resource,D3D11_MAP mode,
         D3D11_MAPPED_SUBRESOURCE *out)
@@ -209,8 +247,13 @@ static HRESULT map_vertices(ID3D11DeviceContext *ctx,ID3D11Resource *resource,D3
     HRESULT hr=E_INVALIDARG;
     wined3d_mutex_lock();
     struct fixture_buffer *b=dynamic_buffer(ctx,resource);
-    if (b && b->desc.Usage==D3D11_USAGE_DYNAMIC && !b->mapped && !b->submissions &&
-        (mode!=D3D11_MAP_WRITE_NO_OVERWRITE || b->desc.BindFlags!=D3D11_BIND_CONSTANT_BUFFER)) {
+    const UINT access=mode==D3D11_MAP_READ ? D3D11_CPU_ACCESS_READ :
+        mode==D3D11_MAP_WRITE ? D3D11_CPU_ACCESS_WRITE :
+        mode==D3D11_MAP_READ_WRITE ? D3D11_CPU_ACCESS_READ|D3D11_CPU_ACCESS_WRITE : 0;
+    if (b && !b->mapped && !b->submissions && (
+        (b->desc.Usage==D3D11_USAGE_STAGING && access && (b->desc.CPUAccessFlags&access)==access) ||
+        (b->desc.Usage==D3D11_USAGE_DYNAMIC && (mode==D3D11_MAP_WRITE_DISCARD ||
+         (mode==D3D11_MAP_WRITE_NO_OVERWRITE && b->desc.BindFlags!=D3D11_BIND_CONSTANT_BUFFER))))) {
         b->mapped=TRUE;
         if (mode==D3D11_MAP_WRITE_DISCARD) memset(b->vertices,0,b->desc.ByteWidth);
         *out=(D3D11_MAPPED_SUBRESOURCE){b->vertices,b->desc.ByteWidth,b->desc.ByteWidth};

@@ -7,7 +7,7 @@ static struct fixture_buffer *find_vertex_locked(struct fixture_context *context
         const ID3D11Buffer *candidate,UINT offset)
 {
     for (struct fixture_buffer *buffer=context->device->vertex_buffers;buffer;buffer=buffer->next)
-        if (candidate==&buffer->iface && buffer->refs && buffer->desc.BindFlags==D3D11_BIND_VERTEX_BUFFER &&
+        if (candidate==&buffer->iface && buffer->refs && (buffer->desc.BindFlags&D3D11_BIND_VERTEX_BUFFER) &&
                 offset<=buffer->desc.ByteWidth && buffer->desc.ByteWidth-offset>=(VERTEX_SLOTS==1 ? 48 : 4))
             return buffer;
     return NULL;
@@ -33,6 +33,10 @@ static void WINAPI d3d_context_IASetVertexBuffers(ID3D11DeviceContext *iface,UIN
         }
         next[j].stride=strides[j];
         next[j].offset=offsets[j];
+#ifdef EXECUTE_ATLAS_DRAW
+        for (UINT k=0;k<D3D11_SO_BUFFER_SLOT_COUNT;k++)
+            if (context->stream_output[k]==next[j].buffer) next[j]=(struct vertex_binding){0};
+#endif
     }
     /* Pin the whole new range first. A buffer can change slots or be
      * referenced from more than one slot in a single call. */
@@ -194,6 +198,7 @@ static void clear_bound_io(struct fixture_context *context)
 #ifdef EXECUTE_ATLAS_DRAW
     ID3D11Buffer *empty[CONSTANT_SLOTS]={0};
     d3d_context_IASetIndexBuffer(&context->iface,NULL,DXGI_FORMAT_UNKNOWN,0);
+    d3d_context_SOSetTargets(&context->iface,0,NULL,NULL);
     d3d_context_OMSetBlendState(&context->iface,NULL,NULL,UINT_MAX);
     d3d_context_OMSetDepthStencilState(&context->iface,NULL,0);
     d3d_context_RSSetState(&context->iface,NULL);

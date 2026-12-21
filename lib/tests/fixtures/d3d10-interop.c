@@ -396,6 +396,51 @@ static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
     DestroyWindow(hwnd);
 }
 
+static void check_buffer_copies(ID3D11Device *dev,ID3D11DeviceContext *ctx)
+{
+    D3D11_BUFFER_DESC desc={24,D3D11_USAGE_STAGING,0,D3D11_CPU_ACCESS_READ|D3D11_CPU_ACCESS_WRITE};
+    ID3D11Buffer *stage,*vertices,*output,*bound[2];
+    D3D11_MAPPED_SUBRESOURCE map;
+    CHECK(ID3D11Device_CreateBuffer(dev,&desc,NULL,&stage)==S_OK);
+    CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_WRITE_DISCARD,0,&map)==E_INVALIDARG);
+    CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_WRITE,0,&map)==S_OK);
+    CHECK(map.RowPitch==24 && map.DepthPitch==24);
+    for (UINT j=0;j<24;j++) ((BYTE *)map.pData)[j]=(BYTE)(42+j);
+    ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+    desc.Usage=D3D11_USAGE_DEFAULT;
+    desc.BindFlags=D3D11_BIND_VERTEX_BUFFER;
+    desc.CPUAccessFlags=0;
+    CHECK(ID3D11Device_CreateBuffer(dev,&desc,NULL,&vertices)==S_OK);
+    ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)vertices,(ID3D11Resource *)stage);
+    D3D11_BOX range={3,0,0,10,1,1};
+    ID3D11DeviceContext_CopySubresourceRegion(ctx,(ID3D11Resource *)stage,0,14,0,0,(ID3D11Resource *)vertices,0,&range);
+    CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ_WRITE,0,&map)==S_OK);
+    for (UINT j=0;j<24;j++) CHECK(((BYTE *)map.pData)[j]==42+(j>=14 && j<21 ? j-11 : j));
+    ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+    ID3D11Buffer_Release(stage);
+    ID3D11Buffer_Release(vertices);
+    desc.BindFlags=D3D11_BIND_STREAM_OUTPUT|D3D11_BIND_VERTEX_BUFFER;
+    CHECK(ID3D11Device_CreateBuffer(dev,&desc,NULL,&output)==S_OK);
+    UINT offset=4,stride=8;
+    ID3D11DeviceContext_IASetVertexBuffers(ctx,0,1,&output,&stride,&offset);
+    ID3D11DeviceContext_IAGetVertexBuffers(ctx,0,1,bound,NULL,NULL);
+    CHECK(bound[0]==output);
+    ID3D11Buffer_Release(bound[0]);
+    ID3D11DeviceContext_SOSetTargets(ctx,1,&output,&offset);
+    ID3D11DeviceContext_IAGetVertexBuffers(ctx,0,1,bound,NULL,NULL);
+    CHECK(!bound[0]);
+    ID3D11DeviceContext_IASetVertexBuffers(ctx,0,1,&output,&stride,&offset);
+    ID3D11DeviceContext_IAGetVertexBuffers(ctx,0,1,bound,NULL,NULL);
+    CHECK(!bound[0]);
+    ID3D11Buffer_Release(output);
+    ID3D11DeviceContext_SOGetTargets(ctx,2,bound);
+    CHECK(bound[0]==output && !bound[1]);
+    ID3D11DeviceContext_SOSetTargets(ctx,0,NULL,NULL);
+    CHECK(ID3D11Buffer_Release(bound[0])==0);
+    ID3D11DeviceContext_SOGetTargets(ctx,2,bound);
+    CHECK(!bound[0] && !bound[1]);
+}
+
 static void check_framebuffer(void)
 {
     HMODULE dll=LoadLibraryW(L"d3d11.dll");
@@ -406,6 +451,7 @@ static void check_framebuffer(void)
     CHECK(create && create(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
         levels,3,D3D11_SDK_VERSION,&dev,&level,&ctx)==S_OK);
     CHECK(level==D3D_FEATURE_LEVEL_10_1 && ID3D11Device_GetFeatureLevel(dev)==level);
+    check_buffer_copies(dev,ctx);
     UINT quality;
     D3D11_TEXTURE2D_DESC desc={400,300,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,
         D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,D3D11_RESOURCE_MISC_GENERATE_MIPS},actual;

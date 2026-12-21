@@ -501,6 +501,7 @@ static void WINAPI d3d_context_CopyResource(ID3D11DeviceContext *iface,
         ID3D11Resource *destination,ID3D11Resource *source)
 {
 #ifdef EXECUTE_ATLAS_DRAW
+    if (copy_buffer(iface,destination,0,source,NULL,TRUE)) return;
     if (is_volume(destination) || is_volume(source)) {
         copy_volume(iface,destination,0,0,0,0,source,0,NULL,TRUE);
         return;
@@ -514,6 +515,8 @@ static void WINAPI d3d_context_CopySubresourceRegion(ID3D11DeviceContext *iface,
         ID3D11Resource *source,UINT src_subresource,const D3D11_BOX *box)
 {
 #ifdef EXECUTE_ATLAS_DRAW
+    if (!dst_subresource && !src_subresource && !dst_y && !dst_z &&
+        copy_buffer(iface,destination,dst_x,source,box,FALSE)) return;
     if (is_volume(destination) || is_volume(source)) {
         copy_volume(iface,destination,dst_subresource,dst_x,dst_y,dst_z,source,src_subresource,box,FALSE);
         return;
@@ -567,9 +570,12 @@ static HRESULT WINAPI d3d_context_Map(ID3D11DeviceContext *iface,ID3D11Resource 
 #ifdef EXECUTE_ATLAS_DRAW
     if (is_volume(resource))
         return map_volume(iface,d3d_volume_impl((ID3D11Texture3D *)resource),index,mode,flags,mapped);
-    if (!index && !flags && (mode==D3D11_MAP_WRITE_DISCARD || mode==D3D11_MAP_WRITE_NO_OVERWRITE)) {
-        HRESULT hr=map_vertices(iface,resource,mode,mapped);
-        if (SUCCEEDED(hr) || mode!=D3D11_MAP_WRITE_DISCARD) return hr;
+    if (resource && resource->lpVtbl==(const ID3D11ResourceVtbl *)&d3d_buffer_vtbl) {
+        if (index || (flags&~D3D11_MAP_FLAG_DO_NOT_WAIT)) return E_INVALIDARG;
+        return map_vertices(iface,resource,mode,mapped);
+    }
+    if (!index && !flags && mode==D3D11_MAP_WRITE_DISCARD) {
+        HRESULT hr=E_INVALIDARG;
         struct browser_surface *s=retain_cpu_texture(iface,resource);
         if (!s) return E_INVALIDARG;
         if (s->texture_desc.Usage==D3D11_USAGE_DYNAMIC) {
