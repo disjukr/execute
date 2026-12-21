@@ -1,4 +1,5 @@
-export type ShellIconName = "explorer" | "folder" | "computer" | "drive" | "home" | "text" | "file" | "image" | "archive";
+import type { PlaceIcon } from "./places.ts";
+export type ShellIconName = PlaceIcon | "explorer" | "folder" | "computer" | "drive" | "home" | "text" | "file" | "image" | "archive";
 
 /** Image URLs indexed by physical pixel size. The desktop never reads host
  * resources itself. An embedder can provide any subset of icons or sizes. */

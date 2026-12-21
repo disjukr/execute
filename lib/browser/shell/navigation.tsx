@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onSettled } from "solid-js
 import { FolderIcon, Mark, type MarkName } from "./icons";
 import { localeText } from "./labels";
 import type { FolderView } from "./view";
-import { leaf, samePath, within } from "./workspace";
+import { samePath, within } from "./workspace";
 
 interface NavigationProps {
   view: FolderView;
@@ -61,7 +61,7 @@ export function Navigation(props: NavigationProps & {
     props.locations(button,chain().map(path => ({path, run:() => void view.navigate(path), active:path === view.folder()})));
   }
   props.register(edit, () => { search.focus(); search.select(); });
-  createEffect(() => view.folder(), () => {
+  createEffect(() => [view.folder(),view.places()], () => {
     setAddress(false);
     requestAnimationFrame(fit);
   });
@@ -78,14 +78,14 @@ export function Navigation(props: NavigationProps & {
       {!props.picker && <Tool title={t("Refresh (F5)","새로 고침(F5)")} icon="refresh" run={() => void view.refresh()} />}
     </div>
     <div class="es-address" onClick={e => { if (!e.target.closest("button,input")) edit(); }}>
-      <FolderIcon />
+      {view.folder().length === 3 ? <Mark name="drive"/> : <FolderIcon place={view.place(view.folder())?.icon} />}
       <div class="es-crumbs" ref={crumbs} hidden={address()}>
         {start() > 0 && <button class="es-ancestors" type="button" onClick={e => openChain(e.currentTarget)}
           title={t("Parent folders","상위 폴더")}>«</button>}
         <For each={chain()}>{path => <button type="button" title={path}
           class="es-crumb" data-clipped={chain().indexOf(path) < start()}
           onClick={() => void view.navigate(path)}>
-          <span>{leaf(path)}</span><Mark name="next" size={10} />
+          <span>{view.label(path)}</span><Mark name="next" size={10} />
         </button>}</For>
       </div>
       <input class="es-path-input" ref={input} hidden={!address()} aria-label={t("Address","주소")} spellcheck={false}
@@ -127,7 +127,7 @@ function TreeItem(props: NavigationProps & { path: string; level: number }) {
   const [manual,setManual] = createSignal<boolean | undefined>(undefined);
   const [children,setChildren] = createSignal<string[]>([]);
   const selected = () => samePath(view.folder(),path);
-  const expanded = () => manual() ?? (level === 0 || within(path,view.folder()) && !selected());
+  const expanded = () => manual() ?? (!view.place(view.folder()) && (level === 0 || within(path,view.folder()) && !selected()));
   createEffect(() => within(path,view.folder()), active => { if (active) setManual(undefined); });
   createEffect(() => expanded() && (selected() ? view.entries() : true), items => {
     if (!items) return;
@@ -141,13 +141,13 @@ function TreeItem(props: NavigationProps & { path: string; level: number }) {
     return () => ctrl.abort();
   });
   return <>
-    <div role="treeitem" aria-level={level+1} aria-selected={selected() ? "true" : "false"}
+    <div role="treeitem" aria-level={level+1} aria-selected={selected() && !view.place(path) ? "true" : "false"}
       aria-expanded={expanded() ? "true" : "false"} style={{"padding-left":(level*14+5)+"px"}}>
       <button type="button" class="es-expander" aria-label={expanded() ? "−" : "+"}
         onClick={() => setManual(!expanded())}><Mark name={expanded() ? "down" : "next"} size={11}/></button>
       <button class="es-tree-folder" type="button" title={path} onClick={() => void view.navigate(path)}>
-        {path.length === 3 ? <Mark name="drive"/> : <FolderIcon/>}
-        <span>{path.length === 3 ? (props.ko ? "로컬 디스크" : "Local Disk") + " ("+path.slice(0,2)+")" : leaf(path)}</span>
+        {path.length === 3 ? <Mark name="drive"/> : <FolderIcon place={view.place(path)?.icon}/>}
+        <span>{view.label(path)}</span>
       </button>
     </div>
     {expanded() && <For each={children()}>{child => <TreeItem {...props} path={child} level={level+1}/>}</For>}
@@ -167,6 +167,14 @@ export function Tree(props: NavigationProps) {
       const path = view.history().stack[0];
       if (path) void view.navigate(path);
     }}><Mark name="home"/>{t("Home","홈")}</button>
+    <For each={view.places()}>{place =>
+      <div role="treeitem" aria-level={1} aria-selected={samePath(place.path,view.folder()) ? "true" : "false"}
+        class="es-place" data-place={place.icon}>
+        <button class="es-tree-folder" type="button" title={place.path} onClick={() => void view.navigate(place.path)}>
+          <FolderIcon place={place.icon}/><span>{place.title}</span>
+        </button>
+      </div>}
+    </For>
     <div class="es-pc"><Mark name="computer"/>{t("This PC","내 PC")}</div>
     <For each={roots()}>{path => <TreeItem {...props} path={path} level={0}/>}</For>
   </nav>;

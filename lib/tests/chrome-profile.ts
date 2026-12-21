@@ -10,7 +10,7 @@ export function profileRegistry(fonts: Record<string, string>,
   storage?: ReturnType<typeof installedFiles>["storage"]): ExecuteRegistry {
   const profile="C:\\Users\\User";
   const folders={
-    Desktop:"Desktop", Personal:"Documents",
+    Desktop:"Desktop", Personal:"Documents", "My Pictures":"Pictures", "My Music":"Music", "My Video":"Videos",
     "{374DE290-123F-4565-9164-39C4925E467B}":"Downloads",
     AppData:"AppData\\Roaming", "Local AppData":"AppData\\Local",
   };

@@ -50,7 +50,7 @@ export function FolderPane(props: PaneProps) {
   win.signal.addEventListener("abort",abort,{once:true,signal});
   onCleanup(abort);
   let typed = true;
-  const view = createFolderView({workspace, request, ko, problem, changed(items,moved) {
+  const view = createFolderView({workspace, places:win.places, request, ko, problem, changed(items,moved) {
     if (moved) {
       tab.current = view.folder();
       if (!save && !typed) setFilename("");
@@ -136,8 +136,8 @@ export function FolderPane(props: PaneProps) {
   createEffect(() => view.folder(), path => {
     setMenu(undefined);
     tab.current = path;
-    if (path) tab.setTitle(leaf(path));
   });
+  createEffect(view.title, title => { if (title) tab.setTitle(title); });
   function changeType(index: number) {
     if (!request) return;
     if (save) {
@@ -339,7 +339,7 @@ export function FolderPane(props: PaneProps) {
             menu={contextMenu}/>
           {details() && <aside class="es-details">
             <Show when={active()} keyed fallback={<strong>{view.title()}</strong>}>{item => <>
-              <FileIcon item={item} large/><strong>{item.name}</strong>
+              <FileIcon item={item} place={view.place(item.path)?.icon} large/><strong>{view.displayName(item)}</strong>
               {typeName(t,item)}<br/>{formatSize(item.size,ko)}<br/>{formatDate(item.lastWriteTime,ko)}
             </>}</Show>
           </aside>}

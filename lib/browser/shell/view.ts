@@ -2,6 +2,7 @@ import { createMemo, createSignal, onCleanup } from "solid-js";
 import type { GuestFilePickerRequest } from "../file-picker.ts";
 import { matchFilter } from "./names.js";
 import { FOS } from "./selection.ts";
+import type { Place } from "./places.ts";
 import { leaf, samePath, ShellError, type ShellItem, type Workspace } from "./workspace.ts";
 
 export type Column = "name" | "date" | "kind" | "size";
@@ -15,6 +16,7 @@ export function extension(name: string) {
 
 export interface FolderOptions {
   workspace: Workspace;
+  places: () => readonly Place[];
   request?: GuestFilePickerRequest;
   ko: boolean;
   changed: (selection: ShellItem[], moved?: boolean) => void;
@@ -24,7 +26,12 @@ export interface FolderOptions {
 export type FolderView = ReturnType<typeof createFolderView>;
 
 /** The same view state is used by a dialog and by each Explorer tab. */
-export function createFolderView({workspace, request, ko, changed, problem}: FolderOptions) {
+export function createFolderView({workspace, places, request, ko, changed, problem}: FolderOptions) {
+  const lookup = createMemo(() => new Map(places().map(place => [place.path.toLowerCase(),place])));
+  const place = (path: string) => lookup().get(path.toLowerCase());
+  const label = (path: string) => place(path)?.title ?? (path.length === 3
+    ? (ko ? "로컬 디스크" : "Local Disk") + " (" + path.slice(0,2) + ")" : leaf(path));
+  const displayName = (item: ShellItem) => item.kind === "directory" ? label(item.path) : item.name;
   const multiple = !request || request.mode === "open" && !!(request.options & FOS.allowMultiSelect);
   const folders = !!(request && request.options & FOS.pickFolders);
   const [folder, setFolder] = createSignal("");
@@ -53,14 +60,15 @@ export function createFolderView({workspace, request, ko, changed, problem}: Fol
       if (!showHidden && ((item.attributes ?? 0) & 2)) return false;
       if (item.kind === "file" && (folders || filter && !matchFilter(item.name, filter))) return false;
       if (!query) return true;
-      return /[*?]/.test(query) ? matchFilter(item.name, query) : item.name.toLowerCase().includes(query);
+      return /[*?]/.test(query) ? matchFilter(item.name, query) :
+        item.name.toLowerCase().includes(query) || displayName(item).toLowerCase().includes(query);
     });
     return visible.sort((a, b) => {
       if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
       const order = column === "date" ? Number((a.lastWriteTime ?? 0n) - (b.lastWriteTime ?? 0n))
         : column === "size" ? (a.size ?? 0) - (b.size ?? 0)
         : column === "kind" ? collator.compare(extension(a.name), extension(b.name)) : 0;
-      return (order || collator.compare(a.name, b.name)) * (descending ? -1 : 1);
+      return (order || collator.compare(displayName(a), displayName(b))) * (descending ? -1 : 1);
     });
   });
   const selection = createMemo(() => {
@@ -223,7 +231,7 @@ export function createFolderView({workspace, request, ko, changed, problem}: Fol
 
   return {
     workspace, folder, entries, rows, history, busy, navigate, refresh, travel, up,
-    title: () => folder() ? leaf(folder()) : "",
+    places, place, label, displayName, title: () => folder() ? label(folder()) : "",
     sort, orderBy, search, searchFor, hidden, toggleHidden() { setHidden(value => !value); clear(); },
     filterIndex, changeFilter, layout, setLayout, folders, multiple,
     select, selected, selection, selectAll, clear, cursor, setCursor,

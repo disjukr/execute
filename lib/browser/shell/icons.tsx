@@ -4,6 +4,7 @@ import explorer from "./explorer.svg?inline";
 import folder from "./folder.svg?inline";
 import { stockIcon, type ExecuteShellIcons, type ShellIconName } from "./stock-icons";
 import type { ShellItem } from "./workspace";
+import type { PlaceIcon } from "./places";
 import { extension } from "./view";
 
 type Source = { ratio: () => number; url: (name: ShellIconName, size: number) => string | undefined };
@@ -83,17 +84,17 @@ export function Mark(props: { name: MarkName; size?: number }) {
     ? <StockImage name={props.name} size={props.size}>{glyph()}</StockImage> : glyph()}</>;
 }
 
-export function FolderIcon(props: { explorer?: boolean; large?: boolean } = {}) {
+export function FolderIcon(props: { explorer?: boolean; large?: boolean; place?: PlaceIcon } = {}) {
   const {ratio} = useContext(IconSource);
   // A separate SVG view keeps the one-pixel folder rim and optical margins
   // of larger sizes. Browsers can retain a cached 2x srcset after zooming out.
   const variant = () => props.large || ratio() > 1 ? "#large" : "";
-  return <StockImage name={props.explorer ? "explorer" : "folder"} size={props.explorer ? 24 : props.large ? 56 : 16}>
+  return <StockImage name={props.explorer ? "explorer" : props.place ?? "folder"} size={props.explorer ? 24 : props.large ? 56 : 16}>
     <img class="es-file-icon" src={(props.explorer ? explorer : folder) + variant()} alt="" draggable={false}/>
   </StockImage>;
 }
 
-export function FileIcon(props: { item: ShellItem; src?: string; large?: boolean }) {
+export function FileIcon(props: { item: ShellItem; src?: string; large?: boolean; place?: PlaceIcon }) {
   const ext = () => extension(props.item.name);
   const color = () => {
     switch (ext()) {
@@ -113,7 +114,7 @@ export function FileIcon(props: { item: ShellItem; src?: string; large?: boolean
       default: return "file";
     }
   }
-  return props.item.kind === "directory" ? <FolderIcon large={props.large} /> :
+  return props.item.kind === "directory" ? <FolderIcon large={props.large} place={props.place} /> :
     <>{props.src ? <img class="es-file-icon" src={props.src} alt="" /> :
       <StockImage name={stock()} size={props.large ? 56 : 16}>
       <svg class="es-file-icon" aria-hidden="true" viewBox="0 0 16 16" fill="#fff" stroke={color()}>

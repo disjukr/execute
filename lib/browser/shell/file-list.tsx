@@ -175,8 +175,8 @@ export function FileList(props: ListProps) {
           props.menu(e.clientX,e.clientY,item,e.shiftKey);
         }}>
         <div role="gridcell" class="es-name" title={item.name}>
-          <FileIcon item={item} large={view.layout() === "icons"} src={props.icon?.(item)} />
-          {view.editing() === item ? <NameEditor view={view} item={item} /> : <span>{item.name}</span>}
+          <FileIcon item={item} place={view.place(item.path)?.icon} large={view.layout() === "icons"} src={props.icon?.(item)} />
+          {view.editing() === item ? <NameEditor view={view} item={item} /> : <span>{view.displayName(item)}</span>}
         </div>
         <div role="gridcell">{formatDate(item.lastWriteTime, props.ko)}</div>
         <div role="gridcell">{typeName(t,item)}</div>

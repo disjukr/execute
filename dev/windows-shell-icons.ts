@@ -28,6 +28,8 @@ export async function windowsShellIcons(): Promise<ExecuteShellIcons> {
   // RT_GROUP_ICON can have a string name, so don't assume a numeric ID.
   await read("explorer.exe", {explorer:null});
   await read("SystemResources/shell32.dll.mun", {file:1, folder:4, drive:9, home:51380});
-  await read("SystemResources/imageres.dll.mun", {computer:109, text:102, image:70, archive:174});
+  // Known-folder resources selected by Explorer's FolderDescriptions.
+  await read("SystemResources/imageres.dll.mun", {computer:109, text:102, image:70, archive:174,
+    desktop:183, downloads:184, documents:112, pictures:113, music:108, videos:189});
   return icons;
 }

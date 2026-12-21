@@ -374,6 +374,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
   const shellIcons = createIconSource(() => props.fileShell ? props.fileShell.icons : undefined);
   const files = createFileShell({
     fs: () => props.fileSystem, config: () => props.fileShell, ko: korean,
+    registry: () => props.registry,
     raise: () => ++z, blur: () => focusWindow(null),
     owner: (group, hwnd) => windows().find(w => w.group === group && w.hwnd === hwnd)?.element,
     launch(path) {

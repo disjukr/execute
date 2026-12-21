@@ -1,5 +1,7 @@
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import type { ExtensionProvider } from "./extensions";
+import type { ExecuteRegistry } from "../registry";
+import { folderPlaces, type Place } from "./places";
 import type { ExecuteFileReveal, ExecuteFileSystem } from "../file-system";
 import type { GuestFilePickerProvider, GuestFilePickerRequest, GuestFilePickerResult } from "../file-picker";
 import { canBrowse, parent, samePath, ShellError, Workspace, type ExecuteFileShell, type ShellItem } from "./workspace";
@@ -7,6 +9,7 @@ import { canBrowse, parent, samePath, ShellError, Workspace, type ExecuteFileShe
 export interface FileWindow {
   id: number;
   workspace: Workspace;
+  places: () => readonly Place[];
   ko: boolean;
   request?: GuestFilePickerRequest;
   group?: number;
@@ -25,6 +28,7 @@ export interface FileWindow {
 
 interface ShellEnvironment {
   fs: () => ExecuteFileSystem;
+  registry: () => ExecuteRegistry | undefined;
   config: () => ExecuteFileShell | false | undefined;
   ko: () => boolean;
   raise: () => number;
@@ -101,6 +105,11 @@ export function createFileShell(env: ShellEnvironment) {
     const {request, group} = options;
     const workspace = new Workspace(fs, config, request?.root);
     const controller = new AbortController();
+    const [places,setPlaces] = createSignal<readonly Place[]>([]);
+    const registry = env.registry();
+    if (registry) void folderPlaces(workspace,registry,env.ko(),controller.signal).then(entries => {
+      if (!controller.signal.aborted && registry === env.registry()) setPlaces(entries);
+    }).catch(error => { if (!controller.signal.aborted) console.error(error); });
     const owner = request?.owner && group !== undefined ? env.owner(group,request.owner) : undefined;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     const [visible, show] = createSignal(true);
@@ -112,7 +121,7 @@ export function createFileShell(env: ShellEnvironment) {
       owner.inert = true;
     }
     const win: FileWindow = {
-      id: ++uid, visible, show, title, setTitle, workspace, ko:env.ko(),
+      id: ++uid, visible, show, title, setTitle, workspace, places, ko:env.ko(),
       group, request, start:options.start, initial:options.initial, signal:controller.signal,
       ready:success => options.ready?.(success),
       async open(path) {

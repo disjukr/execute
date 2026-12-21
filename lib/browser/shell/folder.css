@@ -75,6 +75,8 @@
 .es-shell .es-tree .es-expander { width: 18px; color: #666; }
 .es-shell .es-tree .es-tree-folder { flex: 1; min-width: 0; gap: 5px; justify-content: flex-start; }
 .es-tree-folder > span { overflow: hidden; text-overflow: ellipsis; }
+.es-tree .es-place { padding-left: 22px; }
+.es-tree .es-home + .es-place { margin-top: 8px; }
 .es-shell .es-tree .es-home, .es-shell .es-tree .es-pc {
   display: flex;
   width: 100%;
