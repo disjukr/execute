@@ -298,6 +298,7 @@ resources together. The executable and demos stay outside Git.
 pnpm dev:godot
 pnpm dev:godot --play
 pnpm dev:godot --project build/godot/projects/3d/csg --play
+pnpm dev:godot --project build/godot/projects/3d/csg --play --method forward_plus
 pnpm dev:godot --exe D:/Godot/Godot.exe --project D:/demo
 pnpm dev:godot --manager
 ```
@@ -310,8 +311,10 @@ the game from the same virtual disk. In CSG, click **Next** to change the
 Boolean operation on the shapes. `--manager` starts the project manager
 with an empty project list.
 
-The launcher requests Vulkan with the Mobile renderer. Use
-`--method forward_plus` to try Forward+. To select the same backend for
+The launcher requests Vulkan with the Mobile renderer. The Forward+
+example exercises clustered lighting, shadows and subgroup operations
+and needs a WebGPU adapter with the `subgroups` feature.
+To select the same backend for
 the game launched from the editor, the launcher supplies a guest-only
 `C:\Project\override.cfg` unless the project already has one.
 The launcher excludes symbolic links, version control directories and the
