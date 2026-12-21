@@ -200,14 +200,20 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
         if (desc->Format==DXGI_FORMAT_BC3_TYPELESS) typed.Format=DXGI_FORMAT_BC3_UNORM;
         if (desc->Format==DXGI_FORMAT_R8G8B8A8_TYPELESS) typed.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
         if (desc->Format==DXGI_FORMAT_B8G8R8A8_TYPELESS) typed.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
-        if (desc->BindFlags==D3D11_BIND_DEPTH_STENCIL) {
+        if ((desc->BindFlags&~D3D11_BIND_SHADER_RESOURCE)==D3D11_BIND_DEPTH_STENCIL) {
             if (desc->Format==DXGI_FORMAT_R32G8X24_TYPELESS) typed.Format=DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
             if (desc->Format==DXGI_FORMAT_R24G8_TYPELESS) typed.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;
             if (desc->Format==DXGI_FORMAT_R32_TYPELESS) typed.Format=DXGI_FORMAT_D32_FLOAT;
+            /* The backing attachment has a typed DSV format. Only the
+             * typeless resource can also be bound through a depth SRV. */
+            if (typed.Format!=desc->Format) typed.BindFlags=D3D11_BIND_DEPTH_STENCIL;
         }
         if (typed.Format!=desc->Format) {
             hr=d3d_device_CreateTexture2D(iface,&typed,initial,out);
-            if (hr==S_OK) d3d_texture_impl(*out)->texture_desc.Format=desc->Format;
+            if (hr==S_OK) {
+                d3d_texture_impl(*out)->texture_desc.Format=desc->Format;
+                d3d_texture_impl(*out)->texture_desc.BindFlags=desc->BindFlags;
+            }
             return hr;
         }
     }

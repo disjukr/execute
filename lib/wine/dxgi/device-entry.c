@@ -21,10 +21,11 @@ HRESULT WINAPI D3D11CreateDeviceAndSwapChain(IDXGIAdapter *adapter, D3D_DRIVER_T
     if ((!adapter && driver!=D3D_DRIVER_TYPE_HARDWARE) || software ||
         (flags & ~(D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_PREVENT_ALTERING_LAYER_SETTINGS_FROM_REGISTRY |
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS))) return DXGI_ERROR_UNSUPPORTED;
-    D3D_FEATURE_LEVEL chosen=D3D_FEATURE_LEVEL_10_0;
+    D3D_FEATURE_LEVEL chosen=D3D_FEATURE_LEVEL_10_1;
     if (count) {
         UINT i=0;
-        while (i<count && levels[i]!=D3D_FEATURE_LEVEL_10_0 && levels[i]!=D3D_FEATURE_LEVEL_9_3) ++i;
+        while (i<count && levels[i]!=D3D_FEATURE_LEVEL_10_1 &&
+                levels[i]!=D3D_FEATURE_LEVEL_10_0 && levels[i]!=D3D_FEATURE_LEVEL_9_3) ++i;
         if (i==count) return DXGI_ERROR_UNSUPPORTED;
         chosen=levels[i];
     }

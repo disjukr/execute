@@ -72,6 +72,16 @@ static HRESULT WINAPI d3d_device_CheckFormatSupport(ID3D11Device *i,DXGI_FORMAT 
     if (!support) return E_INVALIDARG;
     *support=0;
 #ifdef EXECUTE_ATLAS_DRAW
+    if (format==DXGI_FORMAT_D24_UNORM_S8_UINT || format==DXGI_FORMAT_D32_FLOAT ||
+        format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT) {
+        *support=D3D11_FORMAT_SUPPORT_TEXTURE2D|D3D11_FORMAT_SUPPORT_DEPTH_STENCIL;
+        return S_OK;
+    }
+    if (format==DXGI_FORMAT_R24G8_TYPELESS || format==DXGI_FORMAT_R32_TYPELESS ||
+        format==DXGI_FORMAT_R32G8X24_TYPELESS) {
+        *support=D3D11_FORMAT_SUPPORT_TEXTURE2D;
+        return S_OK;
+    }
     if (format==DXGI_FORMAT_R8_UNORM || format==DXGI_FORMAT_R8G8_UNORM || format==DXGI_FORMAT_R16_FLOAT ||
         format==DXGI_FORMAT_R16G16_FLOAT || format==DXGI_FORMAT_R16G16B16A16_FLOAT) {
         *support=D3D11_FORMAT_SUPPORT_TEXTURE3D|D3D11_FORMAT_SUPPORT_MIP|
@@ -102,6 +112,21 @@ static HRESULT WINAPI d3d_device_CheckFormatSupport(ID3D11Device *i,DXGI_FORMAT 
 #endif
     return E_FAIL;
 }
+#ifdef EXECUTE_ATLAS_DRAW
+static HRESULT WINAPI d3d_device_CheckMultisampleQualityLevels(ID3D11Device *device,
+        DXGI_FORMAT format,UINT samples,UINT *levels)
+{
+    UINT support;
+    if (!levels) return E_INVALIDARG;
+    *levels=0;
+    if (!samples || samples>D3D11_MAX_MULTISAMPLE_SAMPLE_COUNT) return E_INVALIDARG;
+    /* Single-sample attachments have one standard quality level. Do not
+     * expose multisampling until both resolves and MS views are available. */
+    if (samples==1 && SUCCEEDED(d3d_device_CheckFormatSupport(device,format,&support)) &&
+        (support&D3D11_FORMAT_SUPPORT_TEXTURE2D)) *levels=1;
+    return S_OK;
+}
+#endif
 static HRESULT WINAPI d3d_device_CheckFeatureSupport(ID3D11Device *i,D3D11_FEATURE feature,void *data,UINT bytes)
 {
     if (!data) return E_INVALIDARG;

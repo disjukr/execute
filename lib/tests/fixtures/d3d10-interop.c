@@ -396,6 +396,56 @@ static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
     DestroyWindow(hwnd);
 }
 
+static void check_framebuffer(void)
+{
+    HMODULE dll=LoadLibraryW(L"d3d11.dll");
+    __typeof__(&D3D11CreateDevice) create=(void *)GetProcAddress(dll,"D3D11CreateDevice");
+    D3D_FEATURE_LEVEL levels[]={D3D_FEATURE_LEVEL_11_0,D3D_FEATURE_LEVEL_10_1,D3D_FEATURE_LEVEL_10_0},level;
+    ID3D11Device *dev;
+    ID3D11DeviceContext *ctx;
+    CHECK(create && create(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        levels,3,D3D11_SDK_VERSION,&dev,&level,&ctx)==S_OK);
+    CHECK(level==D3D_FEATURE_LEVEL_10_1 && ID3D11Device_GetFeatureLevel(dev)==level);
+    UINT quality;
+    D3D11_TEXTURE2D_DESC desc={400,300,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,
+        D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,D3D11_RESOURCE_MISC_GENERATE_MIPS},actual;
+    CHECK(ID3D11Device_CheckMultisampleQualityLevels(dev,desc.Format,1,&quality)==S_OK && quality==1);
+    CHECK(ID3D11Device_CheckMultisampleQualityLevels(dev,desc.Format,4,&quality)==S_OK && !quality);
+    ID3D11Texture2D *color,*depth;
+    ID3D11ShaderResourceView *src;
+    ID3D11RenderTargetView *rtv;
+    ID3D11DepthStencilView *dsv;
+    CHECK(ID3D11Device_CreateTexture2D(dev,&desc,NULL,&color)==S_OK);
+    ID3D11Texture2D_GetDesc(color,&actual);
+    CHECK(actual.MiscFlags==D3D11_RESOURCE_MISC_GENERATE_MIPS && actual.MipLevels==1);
+    CHECK(ID3D11Device_CreateShaderResourceView(dev,(ID3D11Resource *)color,NULL,&src)==S_OK);
+    ID3D11DeviceContext_GenerateMips(ctx,src);
+    ID3D11ShaderResourceView_Release(src);
+    CHECK(ID3D11Device_CreateRenderTargetView(dev,(ID3D11Resource *)color,NULL,&rtv)==S_OK);
+    desc.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
+    desc.Format=DXGI_FORMAT_R24G8_TYPELESS;
+    desc.MiscFlags=0;
+    CHECK(ID3D11Device_CreateTexture2D(dev,&desc,NULL,&depth)==S_OK);
+    ID3D11Texture2D_GetDesc(depth,&actual);
+    CHECK(actual.Format==desc.Format && actual.BindFlags==desc.BindFlags);
+    D3D11_DEPTH_STENCIL_VIEW_DESC view={DXGI_FORMAT_D24_UNORM_S8_UINT,D3D11_DSV_DIMENSION_TEXTURE2D};
+    D3D11_SHADER_RESOURCE_VIEW_DESC sample={.Format=DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+        .ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D,.Texture2D={0,1}};
+    CHECK(ID3D11Device_CreateDepthStencilView(dev,(ID3D11Resource *)depth,&view,&dsv)==S_OK);
+    CHECK(FAILED(ID3D11Device_CreateShaderResourceView(dev,(ID3D11Resource *)depth,NULL,&src)));
+    CHECK(ID3D11Device_CreateShaderResourceView(dev,(ID3D11Resource *)depth,&sample,&src)==S_OK);
+    ID3D11ShaderResourceView_Release(src);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx,1,&rtv,dsv);
+    ID3D11DeviceContext_ClearDepthStencilView(ctx,dsv,D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,1,0);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx,0,NULL,NULL);
+    ID3D11DepthStencilView_Release(dsv);
+    ID3D11Texture2D_Release(depth);
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11Texture2D_Release(color);
+    ID3D11DeviceContext_Release(ctx);
+    ID3D11Device_Release(dev);
+}
+
 /* Keep a live parent target while a second process creates its own device.
  * Exit with a live buffer as happens when a GPU helper is restarted. */
 static void check_child(void)
@@ -437,6 +487,7 @@ void start(void)
         ExitProcess(42);
     }
     ID3D11Device *eleven;
+    check_framebuffer();
     CHECK(ID3D10Device_QueryInterface(ten,&IID_ID3D11Device,(void **)&eleven)==S_OK);
     CHECK(ID3D11Device_GetFeatureLevel(eleven)==D3D_FEATURE_LEVEL_10_0);
     IUnknown *a,*b;

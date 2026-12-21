@@ -89,6 +89,9 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     if (!initial && render_target) max_edge=GRAPHICS_RENDER_TARGET_MAX_EDGE;
 #endif
     const BOOL sampled_chain=sampled && desc->Usage!=D3D11_USAGE_DYNAMIC;
+    /* GENERATE_MIPS permits a one-level render target. GenerateMips has
+     * no lower levels to write, and GetDesc must still expose the flag. */
+    const BOOL single_level_mips=mips==1 && desc->MiscFlags==D3D11_RESOURCE_MISC_GENERATE_MIPS;
     if ((desc->MiscFlags&D3D11_RESOURCE_MISC_TEXTURECUBE) && (desc->Width!=desc->Height || desc->ArraySize%6))
         return E_INVALIDARG;
     if (desc->Width>max_edge || desc->Height>max_edge ||
@@ -99,7 +102,7 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
         (desc->Usage!=D3D11_USAGE_DEFAULT && !(sampled &&
             (desc->Usage==D3D11_USAGE_IMMUTABLE || desc->Usage==D3D11_USAGE_DYNAMIC))) ||
         (desc->CPUAccessFlags && desc->Usage!=D3D11_USAGE_DYNAMIC) ||
-        (desc->MiscFlags && !(sampled_chain && desc->MiscFlags==D3D11_RESOURCE_MISC_TEXTURECUBE)) ||
+        (desc->MiscFlags && !single_level_mips && !(sampled_chain && desc->MiscFlags==D3D11_RESOURCE_MISC_TEXTURECUBE)) ||
 #ifdef EXECUTE_D3D11_RTV_FIXTURE
         (desc->BindFlags && !render_target && !sampled)
 #else

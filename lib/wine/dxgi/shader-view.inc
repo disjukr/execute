@@ -119,7 +119,11 @@ static HRESULT WINAPI d3d_device_CreateShaderResourceView(ID3D11Device *i,ID3D11
             layers>1 ? D3D11_SRV_DIMENSION_TEXTURE2DARRAY : D3D11_SRV_DIMENSION_TEXTURE2D,
         .Texture2DArray={0,levels,0,layers}};
     if (view.Format==DXGI_FORMAT_UNKNOWN) view.Format=s->texture_desc.Format;
-    if (view.Format!=s->desc.Format || !levels) return E_INVALIDARG;
+    DXGI_FORMAT sample_format=s->desc.Format;
+    if (s->texture_desc.Format==DXGI_FORMAT_R24G8_TYPELESS) sample_format=DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+    if (s->texture_desc.Format==DXGI_FORMAT_R32G8X24_TYPELESS) sample_format=DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+    if (s->texture_desc.Format==DXGI_FORMAT_R32_TYPELESS) sample_format=DXGI_FORMAT_R32_FLOAT;
+    if (view.Format!=sample_format || !levels) return E_INVALIDARG;
     if (view.Texture2D.MipLevels==UINT_MAX) view.Texture2D.MipLevels=levels;
     if (view.Texture2D.MostDetailedMip || view.Texture2D.MipLevels!=levels) return DXGI_ERROR_UNSUPPORTED;
     switch (view.ViewDimension) {
