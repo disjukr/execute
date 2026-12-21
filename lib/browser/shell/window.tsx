@@ -23,6 +23,13 @@ export function ShellWindow(props: { host: FileShellHost; win: FileWindow }) {
   let frame!: HTMLDialogElement;
   const caption = () => request ? title : current().title();
   createEffect(caption, name => { win.setTitle(name); });
+  // Closing a tab removes the focused grid. Focus its replacement as soon
+  // as Solid has switched panes, before another key can land on the body.
+  function focusTab() {
+    if (!request && host.active() === win && frame?.isConnected)
+      frame.querySelector<HTMLElement>(".es-tab:not([hidden]) .es-list")?.focus({preventScroll:true});
+  }
+  createEffect(current, focusTab);
   function newTab(folder?: string) {
     if (request || current().modal?.()) return;
     const next = tab(folder);
@@ -31,8 +38,8 @@ export function ShellWindow(props: { host: FileShellHost; win: FileWindow }) {
   }
   function selectTab(page: FileTab) {
     if (current().modal?.()) return;
-    setCurrent(page);
-    requestAnimationFrame(() => frame.querySelector<HTMLElement>(".es-tab:not([hidden]) .es-list")?.focus());
+    if (current() === page) focusTab();
+    else setCurrent(page);
   }
   function closeTab(page: FileTab) {
     if (current().modal?.()) return;
