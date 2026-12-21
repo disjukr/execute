@@ -28,6 +28,7 @@ function clearDownloads() {
 function report(message:string, files:{name:string;data:Blob|Uint8Array;preview?:string}[]=[]) {
   clearDownloads();
   delete status.dataset.starting;
+  delete status.dataset.loading;
   status.textContent=message;
   for (const {name,data,preview} of files) {
     const blob=new Blob([data instanceof Blob ? data : new Uint8Array(data)],
@@ -122,64 +123,68 @@ const cycleTest=[
   "bpy.ops.render.render(write_still=True)",
 ].join("; ");
 
-// This diagnostic has no file import, download, external URL handler or
-// Winsock provider. All programs and writes stay on the guest drive.
-function mountIsolatedBlender(fileSystem: ReturnType<typeof installedFiles>["fileSystem"],
-  registry:ReturnType<typeof profileRegistry>, shortcut:DesktopShortcut) {
-  document.title="Blender · Execute";
-  document.getElementById("open-file")?.remove();
+// A titled window can be blank for several minutes. Watch a thumbnail of
+// the editor until the workspace is drawn, without reading back the guest's
+// rendering context. A game can legitimately present a solid colour.
+function showStartup(label:string, waitForEditor:boolean) {
   const start=performance.now();
-  status.dataset.loadingBlender="";
+  const sample=waitForEditor ? new OffscreenCanvas(32,18).getContext("2d",{willReadFrequently:true}) : null;
+  const elapsed=document.createElement("span");
+  elapsed.setAttribute("aria-hidden","true");
+  status.replaceChildren(label+" · ",elapsed,"\n시작에 몇 분이 걸릴 수 있습니다. 새로 고치면 가상 디스크의 변경 사항이 사라집니다.");
+  status.dataset.loading="";
+  status.hidden=false;
   const finish=()=>{
     clearInterval(timer);
-    delete status.dataset.loadingBlender;
+    if (!status.contains(elapsed)) return;
+    delete status.dataset.loading;
     status.hidden=true;
   };
   const update=()=>{
-    // Blender presents a solid clear color several minutes before drawing
-    // its workspace. Stop sampling as soon as the center row has detail.
-    const canvas=document.querySelector<HTMLCanvasElement>("#desktop .execute-window:not([hidden]) canvas");
-    const row=canvas && canvas.width && canvas.height ?
-      canvas.getContext("2d")?.getImageData(0,canvas.height>>1,canvas.width,1) : null;
-    if (row && new Uint32Array(row.data.buffer).some((pixel,_,pixels)=>pixel!==pixels[0])) {
-      finish();
-      return;
-    }
+    if (!status.contains(elapsed)) return finish();
     const seconds=Math.floor((performance.now()-start)/1000);
-    status.textContent="Blender 시작 중 · "+Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0")+
-      "\n소프트웨어 OpenGL 초기화에 몇 분이 걸릴 수 있습니다."+
-      "\n오프라인 테스트입니다. 탭을 닫거나 새로 고치면 저장한 파일도 사라집니다.";
+    elapsed.textContent=Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+    const frame=document.querySelector("#desktop .execute-window:not([hidden])");
+    const canvas=frame?.querySelector("canvas");
+    if (!canvas?.width || !canvas.height) return;
+    if (!sample) return finish();
+    // Godot can set the project title while the splash is still visible.
+    // Sample the toolbar and side panel area outside the centred logo.
+    if (!frame?.querySelector(".execute-title")?.textContent) return;
+    sample.globalCompositeOperation="copy";
+    sample.drawImage(canvas,0,0,Math.max(1,canvas.width/8),canvas.height,0,0,32,18);
+    const pixels=new Uint32Array(sample.getImageData(0,0,32,18).data.buffer);
+    if (pixels.some(pixel=>pixel!==pixels[0])) finish();
   };
   const timer=window.setInterval(update,1000);
   update();
-  render(()=><ExecuteDesktop assetsURL="../assets/" locale="ko_KR"
-    fileSystem={fileSystem} registry={registry} shortcuts={[shortcut]} autoRun={shortcut}
-    dllSearch={{filesystemFirst:["opengl32.dll"]}}
-    onError={error=>{finish();report(error.message);}}
-    onExit={code=>{finish();if(code) report("종료 코드 0x"+(code>>>0).toString(16));}}
-  />,document.getElementById("desktop")!);
+  return finish;
 }
 
-function mountVulkan(fileSystem: ReturnType<typeof installedFiles>["fileSystem"],
-  registry:ReturnType<typeof profileRegistry>, shortcut:DesktopShortcut, prepare?:LaunchSpec) {
+// No host file picker, downloads or external network provider. All writes
+// stay on the guest drive, including the editor's imported resources.
+function mountIsolated(fileSystem: ReturnType<typeof installedFiles>["fileSystem"],
+  registry:ReturnType<typeof profileRegistry>, shortcut:Inputs["shortcuts"][number],
+  backend:"opengl"|"vulkan", prepare?:LaunchSpec) {
   document.title=shortcut.label+" · Execute";
   document.getElementById("open-file")?.remove();
   const desktop=document.getElementById("desktop")!;
-  status.dataset.starting="";
-  status.textContent=(prepare ? shortcut.label+" 프로젝트 리소스를 가져오는 중" : shortcut.label+" 시작 중 · Vulkan")+
-    "\n첫 실행에 몇 분이 걸릴 수 있습니다. 새로 고치면 가상 디스크의 변경 사항이 사라집니다.";
+  const label=prepare ? shortcut.label+" 프로젝트 리소스를 가져오는 중" :
+    shortcut.label+" 시작 중 · "+(backend==="opengl" ? "소프트웨어 OpenGL" : "Vulkan");
+  const finish=showStartup(label,shortcut.app==="blender" || !!shortcut.args?.includes("--editor"));
   // Only Godot itself imports the resources. Reuse its writable disk when
   // starting the game, without exporting the generated files to the host.
   const dispose=render(()=><ExecuteDesktop assetsURL="../assets/" locale="ko_KR"
     fileSystem={fileSystem} registry={registry} shortcuts={prepare?[]:[shortcut]} autoRun={prepare??shortcut}
-    onError={error=>report(error.message)}
+    dllSearch={backend==="opengl" ? {filesystemFirst:["opengl32.dll"]} : undefined}
+    onError={error=>{finish();report(error.message);}}
     onExit={code=>{
+      finish();
       if (code) return report("종료 코드 0x"+(code>>>0).toString(16));
       if (prepare) window.setTimeout(()=>{
         dispose();
-        mountVulkan(fileSystem,registry,shortcut);
+        mountIsolated(fileSystem,registry,shortcut,backend);
       },0);
-      else status.hidden=true;
     }}
   />,desktop);
 }
@@ -198,8 +203,7 @@ async function mount() {
   for (const folder of ["Temp","Windows"])
     storage.createDirectory("C:\\"+folder);
   const registry=profileRegistry(fonts,storage);
-  if (isolated==="opengl") return mountIsolatedBlender(fileSystem,registry,shortcuts[0]!);
-  if (isolated==="vulkan") return mountVulkan(fileSystem,registry,shortcuts[0]!,prepare);
+  if (isolated) return mountIsolated(fileSystem,registry,shortcuts[0]!,isolated,prepare);
   storage.writeFile(root+"sample.png",await samplePNG());
   const filePicker=workspacePicker(storage,root.slice(0,-1));
   const app=(key:App)=>shortcuts.find(s=>s.app===key);

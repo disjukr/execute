@@ -297,25 +297,30 @@ resources together. The executable and demos stay outside Git.
 ```sh
 pnpm dev:godot
 pnpm dev:godot --play
+pnpm dev:godot --project build/godot/projects/3d/csg --method forward_plus
 pnpm dev:godot --project build/godot/projects/3d/csg --play
 pnpm dev:godot --project build/godot/projects/3d/csg --play --method forward_plus
 pnpm dev:godot --exe D:/Godot/Godot.exe --project D:/demo
 pnpm dev:godot --manager
 ```
 
-Open the printed local URL and allow several minutes for startup. The
-default opens Pong in the editor. Click **Run Project** (or press F5
-with the guest focused) and use W and S to move the left paddle.
+Open the printed local URL. The default opens Pong in the editor. Pong
+took about 7–11 minutes to open on the test PC. A timer stays
+visible while the editor window is blank. Select **2D** to see the court.
+Click **Run Project** (or press F5 with the guest focused) and use W
+and S to move the left paddle. Close the game to return to the editor
+and check the Vulkan device in **Output**.
 `--play` imports the project with Godot's headless importer, then launches
-the game from the same virtual disk. In CSG, click **Next** to change the
-Boolean operation on the shapes. `--manager` starts the project manager
-with an empty project list.
+the game from the same virtual disk. In CSG, use **Next** or the arrow
+keys to switch between shapes. Drag to orbit the camera and use the
+wheel to zoom. `--manager` starts the project manager with an empty
+project list.
 
 The launcher requests Vulkan with the Mobile renderer. The Forward+
 example exercises clustered lighting, shadows and subgroup operations
 and needs a WebGPU adapter with the `subgroups` feature.
-To select the same backend for
-the game launched from the editor, the launcher supplies a guest-only
+To select the same backend for the game launched from the editor,
+the launcher supplies a guest-only
 `C:\Project\override.cfg` unless the project already has one.
 The launcher excludes symbolic links, version control directories and the
 host's `.godot` cache. Keep the URL private since it serves the executable
@@ -329,7 +334,7 @@ Stop the server with Ctrl+C.
 Use the Windows x64 installation in `%ProgramFiles%\Blender Foundation\Blender 5.2`.
 For Vulkan, open the printed URL in a WebGPU browser. This runs the
 installed Blender with `--gpu-backend vulkan` on Execute's Win64 driver.
-The first Quick Setup window took about four minutes on the test PC.
+The first Quick Setup window took about 4–8 minutes on the test PC.
 Dismiss Quick Setup and the splash screen, then try the viewport controls
 below. No extra driver DLLs are needed.
 

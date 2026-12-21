@@ -27,7 +27,9 @@
   #open-file button[value="cancel"] { background: #304855; color: white }
   #desktop:has(.execute-window:not([hidden])) ~ output[data-starting] { display: none }
   output[data-starting] { pointer-events: none }
-  output[data-loading-blender] { pointer-events: none; z-index: 1000; line-height: 1.75 }
+  output[data-loading] { pointer-events: none; z-index: 1000; line-height: 1.75;
+    top: auto; bottom: 68px; transform: translateX(-50%); padding: 12px 20px; font-size: 14px }
+  output[data-loading] span { font-variant-numeric: tabular-nums }
 </style>
 <div id="desktop"></div>
 <dialog id="open-file" aria-labelledby="file-title">
