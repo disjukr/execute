@@ -180,6 +180,13 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   code pages. Targets keep their full address and execution mode. Every
   first hop to another page checks the execute translation, published
   code mark and live bytes, just as in the PE32 path.
+- `0041` predicts which way to check first after a run releases its
+  block references. Lookups still hold the set lock and validate every
+  hit. The dispatcher reuses the result of the shared heat update when
+  deciding whether to try a compiled block.
+- `0042` checks long instruction spans 16 bytes at a time with Wasm
+  SIMD. The last comparison ends at the last decoded byte, including
+  for unaligned blocks ending at a page boundary.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared

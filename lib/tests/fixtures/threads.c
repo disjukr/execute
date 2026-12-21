@@ -104,6 +104,10 @@ static void check_many_threads(void)
 __declspec(dllimport) LONG NTAPI NtAllocateVirtualMemory(HANDLE,void **,ULONG_PTR,SIZE_T *,ULONG,ULONG);
 static unsigned char *code_page = (void *)0x25000000000ull;
 static LONG arrived, phase, checked;
+static unsigned char *vector_block(unsigned index)
+{
+    return code_page + 8192 - 36 - index * 64;
+}
 static DWORD WINAPI shared_code(void *arg)
 {
     DWORD seed = (DWORD)(ULONG_PTR)arg;
@@ -122,6 +126,10 @@ static DWORD WINAPI shared_code(void *arg)
             indirect(value, code_page + 12800) != i + 1) ExitProcess(39);
     }
     if (word_change() != 18 || tail_change() != 18) ExitProcess(39);
+    for (unsigned i=0; i<3; ++i) {
+        DWORD (*volatile call)(void) = (void *)vector_block(i);
+        for (unsigned n=0; n<2048; ++n) if (call() != 7) ExitProcess(39);
+    }
     if (cross_page() != 33) ExitProcess(39);
     volatile DWORD sum = seed;
     for (DWORD i=0; i<250000; ++i) sum += i;
@@ -134,6 +142,10 @@ static DWORD WINAPI shared_code(void *arg)
             indirect(value, code_page + 288) != i + 9) return 2;
     }
     if (word_change() != 30 || tail_change() != 0x10012) return 2;
+    for (unsigned i=0; i<3; ++i) {
+        DWORD (*volatile call)(void) = (void *)vector_block(i);
+        if (call() != (i ? i+7 : 0x1000007)) return 2;
+    }
     if (cross_page() != 289) return 2;
     return sum;
 }
@@ -170,6 +182,16 @@ static void check_shared_code(void)
     code_page[1] = 17;
     code_page[4095] = 33;
     code_page[5] = code_page[4099] = 0xc3;
+    // Unaligned 36-byte blocks. The first RET ends exactly at a page
+    // boundary. Change one immediate per block in a different span.
+    for (unsigned i=0; i<3; ++i) {
+        unsigned char *block=vector_block(i);
+        for (unsigned j=0; j<7; ++j) {
+            block[5*j]=j ? 0x05 : 0xb8; // mov eax,1 then six add eax,1
+            block[5*j+1]=1;
+        }
+        block[35]=0xc3;
+    }
     for (DWORD i=0; i<8; ++i) {
         workers[i] = CreateThread(NULL,0,shared_code,(void *)(ULONG_PTR)i,0,NULL);
         if (!workers[i]) ExitProcess(37);
@@ -183,6 +205,9 @@ static void check_shared_code(void)
     code_page[288 + 6] = 9;
     code_page[12800 + 6] = 7;
     code_page[4096] = 1; // change only the second page of the crossing instruction
+    vector_block(0)[34]=1; // tail after the second 16-byte chunk
+    vector_block(1)[16]=2;
+    vector_block(2)[1]=3;
     InterlockedExchange(&phase,2);
     for (DWORD i=0; i<8; ++i) {
         DWORD result;
