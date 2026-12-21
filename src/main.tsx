@@ -115,6 +115,7 @@ function App() {
       <main>
         <ExecuteDesktop
           fileSystem={library.fileSystem}
+          fileShell={{initialFolder: library.desktop}}
           shortcuts={entries().shortcuts}
           locale={locale}
           muted={!sound()}

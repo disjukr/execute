@@ -1,6 +1,7 @@
-import type { DesktopShortcut, ExecuteFileSystem } from "@disjukr/execute";
-import { unpack } from "./imports";
-import { executables, type LinkedFolder, folderStorage, folderStorageLock, readFolderFile, removeStoredFolder, writeFolderFile } from "./folder-storage";
+import type { DesktopShortcut, ExecuteFileSystem, ExecuteFileStat } from "@disjukr/execute";
+import { partsOf, unpack } from "./imports";
+import { executables, type LinkedFolder, folderStorage, folderStorageLock, listFolder, statFolderEntry,
+  readFolderFile, removeStoredFolder, writeFolderFile } from "./folder-storage";
 
 interface Package {
   id: number;
@@ -9,7 +10,8 @@ interface Package {
   handle?: LinkedFolder;
   labels?: Record<string, string>;
 }
-const root = "C:\\users\\root\\Desktop\\Import-";
+export const desktop = "C:\\users\\root\\Desktop";
+const root = desktop + "\\Import-";
 const folder = (id: number) => root + id + "\\";
 const database = new Promise<IDBDatabase>((resolve, reject) => {
   const request = indexedDB.open("wine-preview-attachments", 2);
@@ -158,7 +160,79 @@ async function packageFor(id: number): Promise<Package | undefined> {
   return result((await database).transaction("packages").objectStore("packages").get(id));
 }
 
+async function location(path: string) {
+  const match = path.toLowerCase().startsWith(root.toLowerCase()) &&
+    /^([1-9]\d*)(?:\\(.+))?$/.exec(path.slice(root.length));
+  if (!match) return;
+  const pkg = await packageFor(Number(match[1]));
+  if (!pkg) return null;
+  if (pkg.handle && await pkg.handle.queryPermission({mode:"readwrite"}) !== "granted")
+    throw new DOMException("Reconnect this folder to browse its contents.", "NotAllowedError");
+  const handle = pkg.handle ?? (pkg.directory ?
+    await (await folderStorage()).getDirectoryHandle(pkg.directory) : undefined);
+  return {handle, pkg, relative:match[2] ?? ""};
+}
+
+function childKeys(path: string) {
+  const prefix = path.toLowerCase().replace(/\\?$/, "\\");
+  const range = IDBKeyRange.bound(prefix, prefix.slice(0,-1) + "]", true, true);
+  return {prefix, range};
+}
+
+const desktopPaths = ["C:\\", "C:\\users", "C:\\users\\root", desktop];
+async function stat(path: string): Promise<ExecuteFileStat | undefined> {
+  const key = path.toLowerCase();
+  if (desktopPaths.some(dir => dir.toLowerCase() === key)) return {kind:"directory"};
+  const entry = await location(path);
+  if (entry === null) return;
+  if (entry?.handle) return statFolderEntry(entry.handle, entry.relative);
+  if (entry && !entry.relative) return {kind:"directory"};
+  const store = (await database).transaction("contents").objectStore("contents");
+  // Do not deserialize an archive's file bodies just to enumerate a folder.
+  const [exact, child] = await Promise.all([result(store.getKey(key)),result(store.getKey(childKeys(path).range))]);
+  if (exact !== undefined) return {kind:"file"};
+  if (child !== undefined) return {kind:"directory"};
+}
+
 export const fileSystem: ExecuteFileSystem = {
+  stat,
+  async listDirectory(path) {
+    const entry = await location(path);
+    if (entry === null) return;
+    if (entry?.handle) return listFolder(entry.handle,entry.relative);
+    const {prefix,range} = childKeys(path);
+    const db = await database;
+    const keys = await result(db.transaction("contents").objectStore("contents").getAllKeys(range));
+    const names = new Map<string,string>();
+    const add = (relative: string) => {
+      const name = relative.split("\\",1)[0];
+      if (name) names.set(name.toLowerCase(), name);
+    };
+    for (const key of keys) if (typeof key === "string") add(key.slice(prefix.length));
+    const at = desktopPaths.findIndex(dir => dir.toLowerCase() === path.toLowerCase());
+    if (at >= 0 && at+1 < desktopPaths.length) add(desktopPaths[at+1].slice(prefix.length));
+    if (at === desktopPaths.length-1) {
+      const packages: Package[] = await result(db.transaction("packages").objectStore("packages").getAll());
+      for (const pkg of packages) {
+        if (pkg.handle && await pkg.handle.queryPermission({mode:"readwrite"}) !== "granted") continue;
+        add("Import-" + pkg.id);
+      }
+    }
+    if (entry) {
+      for (const app of entry.pkg.apps) {
+        const full = folder(entry.pkg.id)+app;
+        if (full.toLowerCase().startsWith(prefix)) add(full.slice(prefix.length));
+      }
+    }
+    if (names.size || at >= 0 || entry?.relative === "") return [...names.values()];
+  },
+  async canWriteFile(path) {
+    const split = Math.max(3,path.lastIndexOf("\\"));
+    const name = path.slice(path.lastIndexOf("\\")+1);
+    if (!name || partsOf(name).length !== 1 || (await stat(path))?.kind === "directory") return false;
+    if (path.toLowerCase().startsWith(root.toLowerCase()) && await location(path) === null) return false;
+    return (await stat(path.slice(0,split)))?.kind === "directory";
+  },
   async readFile(path) {
     const item = importedPath(path);
     if (item) {

@@ -48,6 +48,10 @@ function missing(error: unknown) {
   return error instanceof DOMException && error.name === "NotFoundError";
 }
 
+function wrongKind(error: unknown) {
+  return error instanceof DOMException && error.name === "TypeMismatchError";
+}
+
 // Guest paths are case-insensitive even on case-sensitive host volumes.
 async function actualName(directory: FileSystemDirectoryHandle, name: string) {
   const key = name.toLowerCase();
@@ -57,11 +61,7 @@ async function actualName(directory: FileSystemDirectoryHandle, name: string) {
   return undefined;
 }
 
-function fileHandle(directory: FileSystemDirectoryHandle, path: string, create: true): Promise<FileSystemFileHandle>;
-function fileHandle(directory: FileSystemDirectoryHandle, path: string, create: false): Promise<FileSystemFileHandle | undefined>;
-async function fileHandle(directory: FileSystemDirectoryHandle, path: string, create: boolean) {
-  const parts = partsOf(path);
-  const name = parts.pop()!;
+async function descend(directory: FileSystemDirectoryHandle, parts: string[]) {
   for (const part of parts) {
     try {
       directory = await directory.getDirectoryHandle(part);
@@ -70,6 +70,47 @@ async function fileHandle(directory: FileSystemDirectoryHandle, path: string, cr
       directory = await directory.getDirectoryHandle((await actualName(directory, part)) ?? part);
     }
   }
+  return directory;
+}
+
+export async function listFolder(directory: FileSystemDirectoryHandle, path: string) {
+  try {
+    const handle = await descend(directory, path ? partsOf(path) : []);
+    const result = [];
+    for await (const name of handle.keys()) {
+      try { if (partsOf(name).length === 1) result.push(name); } catch { /* Not a DOS name. */ }
+    }
+    return result;
+  } catch (error) {
+    if (missing(error) || wrongKind(error)) return;
+    throw error;
+  }
+}
+
+export async function statFolderEntry(directory: FileSystemDirectoryHandle, path: string) {
+  if (!path) return {kind:"directory" as const};
+  try {
+    const file = await readFolderFile(directory,path);
+    if (file) return {kind:"file" as const, size:file.size,
+      lastWriteTime:(11644473600000n + BigInt(file.lastModified))*10000n};
+  } catch (error) {
+    if (!wrongKind(error)) throw error;
+    // A parent component might have been a file. Verify the whole chain.
+  }
+  try {
+    await descend(directory,partsOf(path));
+    return {kind:"directory" as const};
+  } catch (error) {
+    if (!missing(error) && !wrongKind(error) && !(error instanceof TypeError)) throw error;
+  }
+}
+
+function fileHandle(directory: FileSystemDirectoryHandle, path: string, create: true): Promise<FileSystemFileHandle>;
+function fileHandle(directory: FileSystemDirectoryHandle, path: string, create: false): Promise<FileSystemFileHandle | undefined>;
+async function fileHandle(base: FileSystemDirectoryHandle, path: string, create: boolean) {
+  const parts = partsOf(path);
+  const name = parts.pop()!;
+  const directory = await descend(base, parts);
   try {
     return await directory.getFileHandle(name);
   } catch (error) {
