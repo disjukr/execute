@@ -86,6 +86,8 @@ export interface ExecuteFileSystem {
     ExecuteMoveFileResult | Promise<ExecuteMoveFileResult>;
   /** Move a directory and all descendants atomically without replacing an existing entry. */
   moveDirectory?(source: string, destination: string): ExecuteMoveFileResult | Promise<ExecuteMoveFileResult>;
+  /** Copy one regular file. Never overwrite a concurrently created destination. */
+  copyFile?(source: string, destination: string): ExecuteMoveFileResult | Promise<ExecuteMoveFileResult>;
   /** Create a file link inside the guest volume. Relative targets use the link's directory. */
   createFileLink?(path: string, target: string): "created" | "exists" | "missingParent" | "denied";
   /** Add a directory entry for the same regular file on the same guest volume. */
@@ -312,6 +314,19 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {},
       directoryMetadata.delete(name);
       watches?.publish({kind:"removed",path:windowsPath(path),entryKind:"directory"});
       return "removed";
+    },
+    copyFile(source: string, destination: string): ExecuteMoveFileResult {
+      const from = key(resolveFileLink(source)), to = key(destination);
+      const file = files.get(from);
+      if (!file) return "missing";
+      if (entryNames.has(to) || directories.has(to)) return "exists";
+      if (!directories.has(to.slice(0, Math.max(3, to.lastIndexOf("\\"))))) return "missingParent";
+      const data = file.contents;
+      store(destination, data instanceof Blob ? data : data.slice());
+      const copy = files.get(to)!;
+      copy.fields.attributes = file.fields.attributes;
+      copy.fields.lastWriteTime = file.fields.lastWriteTime;
+      return "moved";
     },
     moveDirectory(source: string, destination: string): ExecuteMoveFileResult {
       const from = key(source), to = key(destination);
