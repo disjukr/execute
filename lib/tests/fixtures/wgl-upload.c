@@ -17,6 +17,7 @@ __declspec(dllexport) BOOL WINAPI wglSwapBuffers(HDC dc)
 }
 #else
 __declspec(dllimport) HDC DisplayDC(HWND,int,int,HMENU);
+__declspec(dllimport) BOOL DisplayResizeDC(HDC,int,int);
 __declspec(dllimport) HMENU DisplayFreeDC(HDC);
 __declspec(dllimport) HDC WINAPI ExecuteBorrowWindowDC(HWND);
 __declspec(dllimport) BOOL WINAPI ExecuteReturnWindowDC(HWND,HDC);
@@ -28,7 +29,10 @@ void start(void)
         GetPixel(owner,0,0)!=RGB(255,64,1)) ExitProcess(11);
     if (!SwapBuffers(owner) || SwapBuffers(owner)) ExitProcess(12);
     HDC borrowed=ExecuteBorrowWindowDC(hwnd);
-    if (!borrowed || !SwapBuffers(borrowed) || !ExecuteReturnWindowDC(hwnd,borrowed)) ExitProcess(13);
+    if (!borrowed || !SwapBuffers(borrowed)) ExitProcess(13);
+    /* Simulate a frame change after the WGL driver has cached the DC. */
+    if (!DisplayResizeDC(owner,1,2) || !SwapBuffers(borrowed) ||
+        GetPixel(owner,0,0)!=RGB(255,64,5) || !ExecuteReturnWindowDC(hwnd,borrowed)) ExitProcess(14);
     DisplayFreeDC(owner);
     ExitProcess(42);
 }
