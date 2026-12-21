@@ -5,7 +5,6 @@
 /* A browser worker may miss a scheduling turn while graphics or other
  * guest processes are busy. Keep enough shared-mode packets in flight. */
 #define PERIOD_MS 20
-#define PERIOD_FRAMES (RENDER_RATE/1000*PERIOD_MS)
 
 static const GUID pcm_subtype={WAVE_FORMAT_PCM,0,0x10,{0x80,0,0,0xaa,0,0x38,0x9b,0x71}};
 static const GUID float_subtype={WAVE_FORMAT_IEEE_FLOAT,0,0x10,{0x80,0,0,0xaa,0,0x38,0x9b,0x71}};
@@ -22,12 +21,16 @@ static HRESULT WINAPI mix_format(IAudioClient *iface,WAVEFORMATEX **out)
     return S_OK;
 }
 
-static BOOL render_supported(const WAVEFORMATEX *format)
+static BOOL render_supported(const WAVEFORMATEX *format,DWORD flags)
 {
-    unsigned bits=format->wBitsPerSample;
-    if (format->nChannels!=2 || format->nSamplesPerSec!=RENDER_RATE ||
+    unsigned bits=format->wBitsPerSample,rate=format->nSamplesPerSec;
+    /* WinMM and the browser mixer play each stream at its source rate.
+     * IsFormatSupported still describes the endpoint's native mix rate. */
+    if (rate!=RENDER_RATE && !(flags&(AUDCLNT_STREAMFLAGS_RATEADJUST|AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM)))
+        return FALSE;
+    if (format->nChannels!=2 || !rate ||
         (bits!=16 && bits!=32) || format->nBlockAlign!=bits/4 ||
-        format->nAvgBytesPerSec!=RENDER_RATE*format->nBlockAlign) return FALSE;
+        format->nAvgBytesPerSec!=rate*format->nBlockAlign) return FALSE;
     if (format->wFormatTag!=WAVE_FORMAT_EXTENSIBLE)
         return format->wFormatTag==(bits==16 ? WAVE_FORMAT_PCM : WAVE_FORMAT_IEEE_FLOAT);
     const WAVEFORMATEXTENSIBLE *ext=(const WAVEFORMATEXTENSIBLE *)format;
@@ -43,7 +46,7 @@ static HRESULT WINAPI supported(IAudioClient *iface,AUDCLNT_SHAREMODE mode,
     if (mode==AUDCLNT_SHAREMODE_EXCLUSIVE) return AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED;
     if (mode!=AUDCLNT_SHAREMODE_SHARED) return E_INVALIDARG;
     if (!closest) return E_POINTER;
-    if (render_supported(format)) return S_OK;
+    if (render_supported(format,0)) return S_OK;
     HRESULT hr=mix_format(iface,closest);
     return FAILED(hr) ? hr : S_FALSE;
 }
@@ -64,7 +67,7 @@ struct render_stream {
     HANDLE event;
     UINT timer;
     BYTE *buffer;
-    UINT capacity,padding,reserved;
+    UINT rate,capacity,padding,reserved;
     UINT64 position;
     struct render_packet *head,*tail;
 };
@@ -137,16 +140,22 @@ static HRESULT WINAPI initialize(IAudioClient *iface,AUDCLNT_SHAREMODE mode,DWOR
     if (mode==AUDCLNT_SHAREMODE_EXCLUSIVE) return AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED;
     if (mode!=AUDCLNT_SHAREMODE_SHARED || duration<0 || duration>20000000 || period<0) return E_INVALIDARG;
     if (flags&AUDCLNT_STREAMFLAGS_LOOPBACK) return AUDCLNT_E_WRONG_ENDPOINT_TYPE;
-    if (!render_supported(format)) return AUDCLNT_E_UNSUPPORTED_FORMAT;
+    if (!render_supported(format,flags)) return AUDCLNT_E_UNSUPPORTED_FORMAT;
     struct render_stream *s=stream(iface);
     HRESULT hr=S_OK;
     AcquireSRWLockExclusive(&s->lock);
     if (s->device) { hr=AUDCLNT_E_ALREADY_INITIALIZED; goto done; }
-    UINT frames=(UINT)((duration*RENDER_RATE+9999999)/10000000);
-    if (frames<4*PERIOD_FRAMES) frames=4*PERIOD_FRAMES;
+    UINT rate=format->nSamplesPerSec;
+    WAVEFORMATEX pcm={WAVE_FORMAT_PCM,2,rate,rate*4,4,16,0};
+    if (waveOutOpen(NULL,WAVE_MAPPER,&pcm,0,0,WAVE_FORMAT_QUERY)) {
+        hr=AUDCLNT_E_UNSUPPORTED_FORMAT;
+        goto done;
+    }
+    UINT frames=(UINT)((duration*rate+9999999)/10000000);
+    UINT minimum=(4*PERIOD_MS*rate+999)/1000;
+    if (frames<minimum) frames=minimum;
     BYTE *data=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,frames*format->nBlockAlign);
     if (!data) { hr=E_OUTOFMEMORY; goto done; }
-    WAVEFORMATEX pcm={WAVE_FORMAT_PCM,2,RENDER_RATE,RENDER_RATE*4,4,16,0};
     HWAVEOUT device=NULL;
     if (waveOutOpen(&device,WAVE_MAPPER,&pcm,0,0,CALLBACK_NULL) || waveOutPause(device)) {
         if (device) waveOutClose(device);
@@ -156,6 +165,7 @@ static HRESULT WINAPI initialize(IAudioClient *iface,AUDCLNT_SHAREMODE mode,DWOR
     }
     s->floating=format->wBitsPerSample==32;
     s->event_driven=(flags&AUDCLNT_STREAMFLAGS_EVENTCALLBACK)!=0;
+    s->rate=rate;
     s->capacity=frames;
     s->buffer=data;
     s->device=device;
@@ -333,7 +343,7 @@ done:
 static HRESULT WINAPI frequency(IAudioClock *iface,UINT64 *out)
 {
     if (!out) return E_POINTER;
-    *out=RENDER_RATE;
+    *out=CONTAINING_RECORD(iface,struct render_stream,clock)->rate;
     return S_OK;
 }
 static HRESULT WINAPI position(IAudioClock *iface,UINT64 *frames,UINT64 *time)

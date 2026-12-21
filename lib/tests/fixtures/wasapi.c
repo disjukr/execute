@@ -51,6 +51,9 @@ void start(void)
     IAudioClient *client;
     if (IMMDevice_Activate(device,&IID_IAudioClient,CLSCTX_INPROC_SERVER,NULL,(void **)&client))
         ExitProcess(10);
+    IAudioClient *adjust;
+    if (IMMDevice_Activate(device,&IID_IAudioClient,CLSCTX_INPROC_SERVER,NULL,(void **)&adjust))
+        ExitProcess(23);
     IMMDevice_Release(device);
     WAVEFORMATEX *format,*closest;
     if (IAudioClient_GetBufferSize(client,&count)!=AUDCLNT_E_NOT_INITIALIZED ||
@@ -58,6 +61,20 @@ void start(void)
         format->wBitsPerSample!=32 || format->nSamplesPerSec!=48000 ||
         IAudioClient_IsFormatSupported(client,AUDCLNT_SHAREMODE_SHARED,format,&closest)!=S_OK ||
         closest) ExitProcess(11);
+    WAVEFORMATEXTENSIBLE source=*(WAVEFORMATEXTENSIBLE *)format;
+    source.Format.nSamplesPerSec=44100;
+    source.Format.nAvgBytesPerSec=44100*source.Format.nBlockAlign;
+    IAudioClock *adjusted_clock;
+    UINT64 adjusted_hz;
+    if (IAudioClient_Initialize(adjust,AUDCLNT_SHAREMODE_SHARED,0,10000000,0,&source.Format,NULL)
+            !=AUDCLNT_E_UNSUPPORTED_FORMAT ||
+        IAudioClient_Initialize(adjust,AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_RATEADJUST,
+                                10000000,0,&source.Format,NULL) ||
+        IAudioClient_GetBufferSize(adjust,&count) || count!=44100 ||
+        IAudioClient_GetService(adjust,&IID_IAudioClock,(void **)&adjusted_clock) ||
+        IAudioClock_GetFrequency(adjusted_clock,&adjusted_hz) || adjusted_hz!=44100) ExitProcess(22);
+    IAudioClock_Release(adjusted_clock);
+    IAudioClient_Release(adjust);
     if (IAudioClient_Initialize(client,AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
                                 10000000,0,format,NULL) ||
         IAudioClient_Start(client)!=AUDCLNT_E_EVENTHANDLE_NOT_SET) ExitProcess(12);
