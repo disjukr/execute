@@ -381,7 +381,13 @@ static NTSTATUS mapped_load_wide(const WCHAR *name, WINE_MODREF *importer, HMODU
         return STATUS_NOT_SUPPORTED;
     if (search==SEARCH_SYSTEM)
     {
-        if (explicit || !(n=prefix_system_dll(normalized,n))) return STATUS_NOT_SUPPORTED;
+        /* LOAD_LIBRARY_SEARCH_SYSTEM32 controls the directory search, including
+         * imports of an explicitly named DLL. A fully qualified root module
+         * requires no search and must retain its own absolute path. */
+        if (explicit) {
+            if (n<3 || (unsigned)((normalized[0]|32)-'a')>25 ||
+                normalized[1]!=':' || normalized[2]!='\\') return STATUS_NOT_SUPPORTED;
+        } else if (!(n=prefix_system_dll(normalized,n))) return STATUS_DLL_NOT_FOUND;
         explicit = TRUE;
     }
 

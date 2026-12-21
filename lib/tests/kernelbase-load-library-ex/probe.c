@@ -197,7 +197,7 @@ void Start(void)
         observe(apphelper,"HelperValue")!=10) ExitProcess(6);
 
     prev();
-    HMODULE sys=LoadLibraryExW(L"VARIANT.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE sys=LoadLibraryExW(L"C:\\Windows\\System32\\VARIANT.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!sys || app==sys || GetLastError()!=SENTINEL || RtlGetLastNtStatus()!=STATUS_OBJECT_NAME_NOT_FOUND ||
         !path_is(sys,L"C:\\Windows\\System32\\variant.dll") || observe(sys,"Observe")!=10220)
         ExitProcess(7);
@@ -206,7 +206,10 @@ void Start(void)
     HMODULE syshelper=LoadLibraryExW(L"support.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!syshelper || apphelper==syshelper || !path_is(syshelper,L"C:\\Windows\\System32\\support.dll") ||
         observe(syshelper,"HelperValue")!=20) ExitProcess(9);
-    if (!deny(L"C:\\Fixture\\variant.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32,ERROR_NOT_SUPPORTED,STATUS_NOT_SUPPORTED))
+    if (LoadLibraryExW(L"C:\\Fixture\\variant.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32)!=app ||
+        LoadLibraryExW(L"C:\\Windows\\System32\\variant.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32)!=sys ||
+        LoadLibraryExW(L"\\\\?\\C:\\Windows\\System32\\support.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32)!=syshelper ||
+        !deny(L"subdir\\variant.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32,ERROR_NOT_SUPPORTED,STATUS_NOT_SUPPORTED))
         ExitProcess(10);
 
     HMODULE only=LoadLibraryExW(L"useronly.dll",NULL,0);

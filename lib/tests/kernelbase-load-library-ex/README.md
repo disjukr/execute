@@ -8,6 +8,8 @@ An explicit `LoadLibraryExW` search mask overrides it. The default-directories
 mask includes all three groups. A fully qualified path with
 `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` puts the loaded DLL's directory first
 when resolving its dependencies.
+With `LOAD_LIBRARY_SEARCH_SYSTEM32`, a fully qualified drive path selects
+that file directly. Its unqualified dependencies still use System32.
 
 Each added directory has a separate cookie, including repeated additions
 of the same path. Removing the final cookie excludes that directory from
