@@ -71,6 +71,27 @@ struct inline_geometry {
     const BYTE *vertices,*indices;
     UINT vertex_bytes,index_bytes,low;
 };
+/* A dynamic buffer may contain a few vertices per attribute, appended to
+ * a much larger ring via WRITE_NO_OVERWRITE. Transfer one immutable span
+ * for all aliases. Keep FirstVertex unchanged for SV_VertexID. */
+static UINT compact_vertices(struct inline_geometry *out,const struct vertex_binding *streams,
+        UINT slots,UINT first,UINT count)
+{
+    const struct fixture_buffer *b=streams[0].buffer;
+    if (!b || !b->vertices || b->mapped || b->stream || b->desc.Usage!=D3D11_USAGE_DYNAMIC) return 0;
+    UINT low=b->desc.ByteWidth,high=0;
+    for (UINT i=0;i<slots;i++) {
+        UINT offset=streams[i].offset,stride=streams[i].stride;
+        if (streams[i].buffer!=b || !stride || offset>b->desc.ByteWidth || ((offset|stride)&3) ||
+            (UINT64)first+count>(b->desc.ByteWidth-offset)/stride) return 0;
+        low=min(low,offset);
+        high=max(high,offset+(first+count)*stride);
+    }
+    /* Larger spans use the regular persistent buffer path. */
+    if (high<=low || high-low>65536) return 0;
+    *out=(struct inline_geometry){.vertices=b->vertices+low,.vertex_bytes=high-low,.low=low};
+    return (high-low+15)&~15u;
+}
 
 static UINT compact_geometry(struct inline_geometry *out,const struct vertex_binding *binding,
         const struct fixture_buffer *indices,UINT start,UINT step,UINT first,UINT count,INT base,BOOL strip)
@@ -276,8 +297,13 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
         }
     }
     struct inline_geometry geometry;
-    const UINT extra_bytes=indexed && stream_count==1 && !instance_first ?
-        compact_geometry(&geometry,streams,indices,context->index_offset,step,first,count,base,primitive&1) : 0;
+    UINT extra_bytes=0;
+    if (indexed && stream_count==1 && !instance_first)
+        extra_bytes=compact_geometry(&geometry,streams,indices,context->index_offset,step,first,count,base,primitive&1);
+    else if (!indexed && !generated && !layout->instance_slots) {
+        extra_bytes=compact_vertices(&geometry,streams,stream_count,first,count);
+        if (extra_bytes) state|=1u<<28;
+    }
     UINT *packet=size+extra_bytes<=sizeof(storage) ? storage : heap_alloc(size+extra_bytes);
     if (!packet || !snapshot_uniforms(packet+header,&vs->uniforms,context->constants[STAGE_VS]) ||
         !snapshot_uniforms(packet+header+vsize/4,&ps->uniforms,context->constants[STAGE_PS])) {
@@ -375,7 +401,19 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
         packet[instance_offset+2]=packet[instance_offset+3]=0;
     }
     request.command=indexed ? GFX_DRAW_INDEXED : GFX_DRAW_GEOMETRY;
-    if (extra_bytes) {
+    if (extra_bytes && !indexed) {
+        BYTE *dst=(BYTE *)packet+size;
+        packet[3]=geometry.vertex_bytes;
+        packet[4]-=geometry.low;
+        for (UINT j=1;j<stream_count;j++) {
+            UINT *extra=packet+fixed+4*(j-1);
+            extra[0]=extra[3]=0;
+            extra[1]=streams[j].offset-geometry.low;
+            extra[2]=streams[j].stride;
+        }
+        memcpy(dst,geometry.vertices,geometry.vertex_bytes);
+        memset(dst+geometry.vertex_bytes,0,extra_bytes-geometry.vertex_bytes);
+    } else if (extra_bytes) {
         /* The two stream tokens carry byte lengths for an inline draw.
          * Rebase only the binding. The index bytes remain unchanged. */
         BYTE *dst=(BYTE *)packet+size;
