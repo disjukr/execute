@@ -176,18 +176,23 @@ static HRESULT WINAPI video_context_SubmitDecoderBuffers1(ID3D11VideoContext1 *p
     }
     return S_OK;
 }
+#include "video-nal.inc"
+#include "video-avc.inc"
 static HRESULT video_decode(struct video_decoder *d)
 {
     struct video_buffer *params=&d->buffers[VIDEO_PICTURE];
     struct video_stream *stream=d->stream;
     struct video_request r={.handle=stream->handle,.data=d->packet,.length=d->length,.timestamp=++stream->serial};
     if (!params->used || !r.length) return E_INVALIDARG;
-    if (d->codec==VIDEO_VP9) {
+    if (d->codec==VIDEO_AVC) {
+        HRESULT hr=avc_decode(d,&r);
+        if (FAILED(hr)) return hr;
+    } else if (d->codec==VIDEO_VP9) {
         if (params->used<sizeof(DXVA_PicParams_VP9)) return E_INVALIDARG;
         const DXVA_PicParams_VP9 *pic=(void *)(params->data+params->offset);
         if (!pic->frame_type) r.flags=VIDEO_KEY_FRAME;
+        if (!video_request(VIDEO_DECODE,&r)) return E_FAIL;
     } else return E_NOTIMPL;
-    if (!video_request(VIDEO_DECODE,&r)) return E_FAIL;
     struct video_planes *planes=d->target->surface->video;
     struct video_slice *slice=&planes->slice[d->target->desc.Texture2D.ArraySlice];
     EnterCriticalSection(&planes->lock);
