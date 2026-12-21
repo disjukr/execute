@@ -500,6 +500,42 @@ static void check_buffer_copies(ID3D11Device *dev,ID3D11DeviceContext *ctx)
     CHECK(!bound[0] && !bound[1]);
 }
 
+static void check_queries(ID3D11Device *dev,ID3D11DeviceContext *ctx)
+{
+    D3D11_QUERY_DESC desc={D3D11_QUERY_TIMESTAMP_DISJOINT,0};
+    ID3D11Query *clock,*time,*event;
+    CHECK(ID3D11Device_CreateQuery(dev,&desc,NULL)==S_FALSE);
+    CHECK(ID3D11Device_CreateQuery(dev,&desc,&clock)==S_OK);
+    desc.Query=D3D11_QUERY_TIMESTAMP;
+    CHECK(ID3D11Device_CreateQuery(dev,&desc,&time)==S_OK);
+    desc.Query=D3D11_QUERY_EVENT;
+    CHECK(ID3D11Device_CreateQuery(dev,&desc,&event)==S_OK);
+    CHECK(ID3D11Query_GetDataSize(time)==8 && ID3D11Query_GetDataSize(event)==sizeof(BOOL));
+    ID3D11DeviceContext_Begin(ctx,(ID3D11Asynchronous *)clock);
+    CHECK(ID3D11DeviceContext_GetData(ctx,(ID3D11Asynchronous *)clock,NULL,0,0)==S_FALSE);
+    ID3D11DeviceContext_End(ctx,(ID3D11Asynchronous *)time);
+    ID3D11DeviceContext_End(ctx,(ID3D11Asynchronous *)clock);
+    ID3D11DeviceContext_End(ctx,(ID3D11Asynchronous *)event);
+    BOOL ready=FALSE;
+    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT data;
+    UINT64 tick,again;
+    HRESULT hr;
+    do hr=ID3D11DeviceContext_GetData(ctx,(ID3D11Asynchronous *)event,&ready,sizeof(ready),0);
+    while (hr==S_FALSE);
+    CHECK(hr==S_OK && ready);
+    do hr=ID3D11DeviceContext_GetData(ctx,(ID3D11Asynchronous *)clock,&data,sizeof(data),0);
+    while (hr==S_FALSE);
+    CHECK(hr==S_OK && (data.Disjoint || data.Frequency==1000000000));
+    do hr=ID3D11DeviceContext_GetData(ctx,(ID3D11Asynchronous *)time,&tick,sizeof(tick),D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    while (hr==S_FALSE);
+    CHECK(hr==S_OK && (data.Disjoint || tick));
+    CHECK(ID3D11DeviceContext_GetData(ctx,(ID3D11Asynchronous *)time,&again,sizeof(again),0)==S_OK && again==tick);
+    CHECK(ID3D11DeviceContext_GetData(ctx,(ID3D11Asynchronous *)time,&again,4,0)==E_INVALIDARG);
+    ID3D11Query_Release(time);
+    ID3D11Query_Release(clock);
+    ID3D11Query_Release(event);
+}
+
 static void check_framebuffer(void)
 {
     HMODULE dll=LoadLibraryW(L"d3d11.dll");
@@ -511,6 +547,7 @@ static void check_framebuffer(void)
         levels,3,D3D11_SDK_VERSION,&dev,&level,&ctx)==S_OK);
     CHECK(level==D3D_FEATURE_LEVEL_10_1 && ID3D11Device_GetFeatureLevel(dev)==level);
     check_buffer_copies(dev,ctx);
+    check_queries(dev,ctx);
     UINT quality;
     D3D11_TEXTURE2D_DESC desc={400,300,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,
         D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,D3D11_RESOURCE_MISC_GENERATE_MIPS},actual;

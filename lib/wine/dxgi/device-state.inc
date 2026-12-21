@@ -113,6 +113,7 @@ static HRESULT WINAPI d3d_device_CheckFormatSupport(ID3D11Device *i,DXGI_FORMAT 
     return E_FAIL;
 }
 #ifdef EXECUTE_ATLAS_DRAW
+#include "d3d11-query.inc"
 static HRESULT WINAPI d3d_device_CheckMultisampleQualityLevels(ID3D11Device *device,
         DXGI_FORMAT format,UINT samples,UINT *levels)
 {
