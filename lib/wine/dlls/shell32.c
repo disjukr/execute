@@ -913,6 +913,7 @@ UINT WINAPI DragQueryFileA(HDROP drop, UINT index, LPSTR path, UINT capacity)
 {
     return drag_query_file(drop, index, path, capacity, FALSE);
 }
+#include "shell-data-object.h"
 #ifdef _WIN64
 #include "shell-item-array.h"
 #include "shell-browse.h"

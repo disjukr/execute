@@ -101,4 +101,5 @@ SHBrowseForFolderA @2113
 SHBrowseForFolder=SHBrowseForFolderA @2114
 ShellExecuteExA @2115
 ShellExecuteA @2116
+SHCreateDataObject @2117
 ShellPathRelation850 @850 NONAME
