@@ -146,7 +146,10 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
             if (layout->vertex_slots&(1u<<i)) streams[stream_count++]=context->vertices[i];
     }
 #endif
-    if (!stream_count) streams[stream_count++]=context->vertices[0];
+    /* A vertex shader using only system IDs has no input layout. Ignore
+     * stale IA bindings. The host checks the shader's actual signature. */
+    const BOOL generated=!layout && !indexed;
+    if (!stream_count) streams[stream_count++]=generated ? (struct vertex_binding){0} : context->vertices[0];
     struct fixture_buffer *vertex=streams[0].buffer;
     const UINT offset=streams[0].offset;
     const UINT stride=streams[0].stride;
@@ -194,20 +197,23 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
         d3d_fixture_unsupported();
     }
 #endif
-    if (!vertex || !view || !vs || !ps || !layout ||
+    if (!view || !vs || !ps ||
 #ifdef EXECUTE_ATLAS_DRAW
-            !vs->resource || !ps->resource || !layout->resource || !stride || (stride&3u) ||
+            !vs->resource || !ps->resource ||
+            (!generated && (!vertex || !layout || !layout->resource || !stride || (stride&3u))) ||
 #else
+            !vertex || !layout ||
             context->topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST ||
             stride!=16 || context->viewport.Width!=surface->desc.Width ||
             context->viewport.Height!=surface->desc.Height ||
 #endif
-            (offset&3u) || (!indexed && (first>available || count>available-first)))
+            (offset&3u) || (!indexed && !generated && (first>available || count>available-first)))
     {
         wined3d_mutex_unlock();
         d3d_fixture_unsupported();
     }
-    const UINT tokens[]={vs->resource,ps->resource,layout->resource,vertex->resource,offset,first,count};
+    const UINT tokens[]={vs->resource,ps->resource,layout ? layout->resource : 0,
+        vertex ? vertex->resource : 0,offset,first,count};
     _Static_assert(sizeof(tokens)==28,"triangle fixture tokens");
     struct gfx_request request={.command=GFX_DRAW_TRIANGLE,.resource=surface->resource,
         .bytes=sizeof(tokens),.address=(UINT64)(UINT_PTR)tokens};
@@ -272,7 +278,7 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     packet[9]=state;
     packet[10]=vsize;
     packet[11]=psize;
-    for (UINT j=0;!extra_bytes && j<stream_count;j++) {
+    for (UINT j=0;!generated && !extra_bytes && j<stream_count;j++) {
         const struct vertex_binding *b=streams+j;
         UINT resource=b->buffer ? stream_snapshot_locked(b->buffer) : 0;
         if (!resource) {
@@ -317,7 +323,7 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
         }
         if (output_state) output[6]=output[7]=0;
     }
-    for (UINT j=0;j<stream_count;j++) {
+    for (UINT j=0;!generated && j<stream_count;j++) {
         if (j) buffer_retain_locked(streams[j].buffer);
         ++streams[j].buffer->submissions;
     }
@@ -369,11 +375,11 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     request.address=(UINT_PTR)packet;
     if (depth) target_retain_locked(depth);
 #endif
-    buffer_retain_locked(vertex);
+    if (vertex) buffer_retain_locked(vertex);
     target_retain_locked(view);
     shader_retain_locked(vs);
     shader_retain_locked(ps);
-    shader_retain_locked(layout);
+    if (layout) shader_retain_locked(layout);
     wined3d_mutex_unlock();
     UINT status=0xc000000d;
     if (!InterlockedCompareExchange(&surface->busy,2,0))
@@ -388,7 +394,7 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     for (UINT j=0;j<pairs;j++) if (textures[j]) IDXGISurface_Release(&textures[j]->iface);
     wined3d_mutex_lock();
     if (indexed) --indices->submissions;
-    for (UINT j=0;j<stream_count;j++) --streams[j].buffer->submissions;
+    for (UINT j=0;!generated && j<stream_count;j++) --streams[j].buffer->submissions;
     wined3d_mutex_unlock();
     for (UINT j=1;j<stream_count;j++) d3d_buffer_Release(&streams[j].buffer->iface);
     if (indexed) {
@@ -397,8 +403,8 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     }
 #endif
     d3d_target_Release(&view->iface);
-    d3d_buffer_Release(&vertex->iface);
-    shader_release(layout);
+    if (vertex) d3d_buffer_Release(&vertex->iface);
+    if (layout) shader_release(layout);
     shader_release(ps);
     shader_release(vs);
     /* A real loss is observable via GetDeviceRemovedReason; a D3D11 void
