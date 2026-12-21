@@ -135,9 +135,9 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     case D3D11_PRIMITIVE_TOPOLOGY_POINTLIST: primitive=4; break;
     default: wined3d_mutex_unlock(); d3d_fixture_unsupported();
     }
-    /* Every supported attachment is single-sampled. */
+    const BOOL multisampled=surface && surface->desc.SampleDesc.Count==4;
     const D3D11_VIEWPORT viewport=context->viewport;
-    if (!count || !viewport.Width || !viewport.Height || !(context->sample_mask&1)) {
+    if (!count || !viewport.Width || !viewport.Height || !(context->sample_mask&(multisampled ? 15 : 1))) {
         wined3d_mutex_unlock();
         return;
     }
@@ -239,6 +239,7 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     const BOOL output_state=!indexed && (context->scissoring || blend.BlendEnable ||
         blend.RenderTargetWriteMask!=D3D11_COLOR_WRITE_ENABLE_ALL);
     if (output_state) state|=1<<22;
+    if (multisampled) state|=(context->sample_mask&15)<<23;
     const UINT fixed=indexed ? 24 : output_state ? 20 : 12;
     const UINT texture_offset=fixed+4*(stream_count-1);
     const UINT stencil_offset=texture_offset+4*pairs;

@@ -537,9 +537,9 @@ static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC
         (desc->Format==DXGI_FORMAT_D24_UNORM_S8_UINT || desc->Format==DXGI_FORMAT_D32_FLOAT ||
          desc->Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT) ? GFX_ALLOCATE_DEPTH :
         render_target ? GFX_ALLOCATE_TARGET : GFX_ALLOCATE,.width=desc->Width,.height=desc->Height,
-        /* Sampled resources use bits 8..15 and 16..23 for the maximum
-         * mip and layer indices. Other allocations leave both at zero. */
-        .pitch=((layers-1)<<16) | ((levels-1)<<8) |
+        /* Sampled resources encode mip and layer indices, render and
+         * depth attachments carry the 4x sample flag in bit 24. */
+        .pitch=((desc->SampleDesc.Count==4)<<24) | ((layers-1)<<16) | ((levels-1)<<8) |
             (desc->Format==DXGI_FORMAT_A8_UNORM ? DXGI_FORMAT_R8G8B8A8_UNORM :
              desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM || desc->Format==DXGI_FORMAT_D32_FLOAT ||
              desc->Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT || srgb_color(desc->Format) ||

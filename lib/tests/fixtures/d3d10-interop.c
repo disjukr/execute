@@ -545,14 +545,16 @@ static void check_framebuffer(void)
     ID3D11DeviceContext *ctx;
     CHECK(create && create(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
         levels,3,D3D11_SDK_VERSION,&dev,&level,&ctx)==S_OK);
-    CHECK(level==D3D_FEATURE_LEVEL_10_1 && ID3D11Device_GetFeatureLevel(dev)==level);
+    CHECK(level==D3D_FEATURE_LEVEL_11_0 && ID3D11Device_GetFeatureLevel(dev)==level);
     check_buffer_copies(dev,ctx);
     check_queries(dev,ctx);
     UINT quality;
     D3D11_TEXTURE2D_DESC desc={400,300,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,
         D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,D3D11_RESOURCE_MISC_GENERATE_MIPS},actual;
     CHECK(ID3D11Device_CheckMultisampleQualityLevels(dev,desc.Format,1,&quality)==S_OK && quality==1);
-    CHECK(ID3D11Device_CheckMultisampleQualityLevels(dev,desc.Format,4,&quality)==S_OK && !quality);
+    CHECK(ID3D11Device_CheckMultisampleQualityLevels(dev,desc.Format,2,&quality)==S_OK && !quality);
+    CHECK(ID3D11Device_CheckMultisampleQualityLevels(dev,desc.Format,4,&quality)==S_OK && quality==1);
+    CHECK(ID3D11Device_CheckMultisampleQualityLevels(dev,desc.Format,8,&quality)==S_OK && !quality);
     ID3D11Texture2D *color,*depth;
     ID3D11ShaderResourceView *src;
     ID3D11RenderTargetView *rtv;
@@ -565,7 +567,33 @@ static void check_framebuffer(void)
     ID3D11ShaderResourceView_Release(src);
     CHECK(ID3D11Device_CreateRenderTargetView(dev,(ID3D11Resource *)color,NULL,&rtv)==S_OK);
     const FLOAT blue[]={0,0,1,1};
-    ID3D11DeviceContext_ClearRenderTargetView(ctx,rtv,blue);
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,rtv,((FLOAT[4]){1,0,0,1}));
+    D3D11_TEXTURE2D_DESC ms=desc;
+    ms.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ms.SampleDesc.Count=4;
+    ms.MiscFlags=0;
+    ID3D11Texture2D *multisample;
+    ID3D11RenderTargetView *msrt;
+    D3D11_RENDER_TARGET_VIEW_DESC msview={.Format=ms.Format,.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D};
+    CHECK(ID3D11Device_CreateTexture2D(dev,&ms,NULL,&multisample)==S_OK);
+    CHECK(ID3D11Device_CreateRenderTargetView(dev,(ID3D11Resource *)multisample,&msview,&msrt)==E_INVALIDARG);
+    CHECK(ID3D11Device_CreateRenderTargetView(dev,(ID3D11Resource *)multisample,NULL,&msrt)==S_OK);
+    ID3D11RenderTargetView_GetDesc(msrt,&msview);
+    CHECK(msview.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS);
+    ms.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;
+    ms.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+    CHECK(ID3D11Device_CreateTexture2D(dev,&ms,NULL,&depth)==S_OK);
+    CHECK(ID3D11Device_CreateDepthStencilView(dev,(ID3D11Resource *)depth,NULL,&dsv)==S_OK);
+    D3D11_DEPTH_STENCIL_VIEW_DESC msdepth;
+    ID3D11DepthStencilView_GetDesc(dsv,&msdepth);
+    CHECK(msdepth.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2DMS);
+    ID3D11DeviceContext_ClearDepthStencilView(ctx,dsv,D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,1,0);
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,msrt,blue);
+    ID3D11DeviceContext_ResolveSubresource(ctx,(ID3D11Resource *)color,0,(ID3D11Resource *)multisample,0,desc.Format);
+    ID3D11DepthStencilView_Release(dsv);
+    ID3D11Texture2D_Release(depth);
+    ID3D11RenderTargetView_Release(msrt);
+    ID3D11Texture2D_Release(multisample);
     D3D11_TEXTURE2D_DESC staging={1,1,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},
         D3D11_USAGE_STAGING,0,D3D11_CPU_ACCESS_READ};
     ID3D11Texture2D *pixel;

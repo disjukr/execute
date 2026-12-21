@@ -16,8 +16,10 @@ static HRESULT WINAPI d3d_device_CreateDepthStencilView(ID3D11Device *iface,ID3D
         surface->desc.Format!=DXGI_FORMAT_D32_FLOAT && surface->desc.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT) ||
         ((!desc || !desc->Format) && surface->desc.Format!=surface->texture_desc.Format) ||
         !(surface->texture_desc.BindFlags&D3D11_BIND_DEPTH_STENCIL)) return E_INVALIDARG;
-    if (desc && ((desc->Format && desc->Format!=surface->desc.Format) ||
-        desc->ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D || desc->Texture2D.MipSlice || desc->Flags))
+    const BOOL ms=surface->desc.SampleDesc.Count>1;
+    if (desc && ((desc->Format && desc->Format!=surface->desc.Format) || desc->Flags ||
+        desc->ViewDimension!=(ms ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D) ||
+        (!ms && desc->Texture2D.MipSlice)))
         return E_INVALIDARG;
     if (!out) return S_FALSE;
     struct fixture_target *view;
@@ -62,7 +64,8 @@ static void WINAPI d3d_dsv_GetResource(ID3D11DepthStencilView *iface,ID3D11Resou
 static void WINAPI d3d_dsv_GetDesc(ID3D11DepthStencilView *iface,D3D11_DEPTH_STENCIL_VIEW_DESC *out)
 {
     if (out) *out=(D3D11_DEPTH_STENCIL_VIEW_DESC){.Format=dsv_impl(iface)->surface->desc.Format,
-        .ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D};
+        .ViewDimension=dsv_impl(iface)->surface->desc.SampleDesc.Count>1 ?
+            D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D};
 }
 static void WINAPI d3d_context_ClearDepthStencilView(ID3D11DeviceContext *iface,ID3D11DepthStencilView *view,
         UINT flags,FLOAT depth,UINT8 stencil)

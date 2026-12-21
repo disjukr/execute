@@ -419,7 +419,7 @@ struct fixture_copy_region { UINT src_x,src_y,width,height,dst_x,dst_y; };
 _Static_assert(sizeof(struct fixture_copy_region)==24,"test graphics v2 copy box");
 
 static void d3d_context_copy(ID3D11DeviceContext *iface,ID3D11Resource *destination,
-        UINT dst_x,UINT dst_y,ID3D11Resource *source,const D3D11_BOX *box,BOOL full_resource)
+        UINT dst_x,UINT dst_y,ID3D11Resource *source,const D3D11_BOX *box,BOOL full_resource,DXGI_FORMAT resolve)
 {
     if (!source || !destination || destination==source) return;
     struct browser_device *device=d3d_context_impl(iface)->device;
@@ -436,7 +436,10 @@ static void d3d_context_copy(ID3D11DeviceContext *iface,ID3D11Resource *destinat
                 (target || (s->texture_desc.BindFlags==D3D11_BIND_SHADER_RESOURCE &&
                             s->texture_desc.Usage==D3D11_USAGE_DEFAULT))) dst=s;
         }
-    if (!src || !dst || src->desc.Format!=dst->desc.Format || (src->readback && !src->staging) || (full_resource &&
+    if (!src || !dst || src->desc.Format!=dst->desc.Format || (src->readback && !src->staging) ||
+        dst->desc.SampleDesc.Count!=1 || (resolve ? src->desc.SampleDesc.Count!=4 ||
+            resolve!=src->desc.Format || dst->texture_desc.Usage!=D3D11_USAGE_DEFAULT : src->desc.SampleDesc.Count!=1) ||
+        (full_resource &&
         (src->desc.Width!=dst->desc.Width || src->desc.Height!=dst->desc.Height)) ||
         !retain_copy_surface_locked(src))
     {
@@ -507,8 +510,19 @@ static void WINAPI d3d_context_CopyResource(ID3D11DeviceContext *iface,
         return;
     }
 #endif
-    d3d_context_copy(iface,destination,0,0,source,NULL,TRUE);
+    d3d_context_copy(iface,destination,0,0,source,NULL,TRUE,DXGI_FORMAT_UNKNOWN);
 }
+
+#ifdef EXECUTE_ATLAS_DRAW
+static void WINAPI d3d_context_ResolveSubresource(ID3D11DeviceContext *iface,
+        ID3D11Resource *dst,UINT dst_index,ID3D11Resource *src,UINT src_index,DXGI_FORMAT format)
+{
+    /* Each MS render pass resolves into a private single-sample texture.
+     * Make that result visible to the destination only on this call. */
+    if (!dst_index && !src_index && format!=DXGI_FORMAT_UNKNOWN)
+        d3d_context_copy(iface,dst,0,0,src,NULL,TRUE,format);
+}
+#endif
 
 static void WINAPI d3d_context_CopySubresourceRegion(ID3D11DeviceContext *iface,
         ID3D11Resource *destination,UINT dst_subresource,UINT dst_x,UINT dst_y,UINT dst_z,
@@ -523,7 +537,7 @@ static void WINAPI d3d_context_CopySubresourceRegion(ID3D11DeviceContext *iface,
     }
 #endif
     if (dst_subresource || src_subresource || dst_z) return;
-    d3d_context_copy(iface,destination,dst_x,dst_y,source,box,FALSE);
+    d3d_context_copy(iface,destination,dst_x,dst_y,source,box,FALSE,DXGI_FORMAT_UNKNOWN);
 }
 
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_DRAW_FIXTURE)

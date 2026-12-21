@@ -74,7 +74,8 @@ static HRESULT WINAPI d3d_device_CheckFormatSupport(ID3D11Device *i,DXGI_FORMAT 
 #ifdef EXECUTE_ATLAS_DRAW
     if (format==DXGI_FORMAT_D24_UNORM_S8_UINT || format==DXGI_FORMAT_D32_FLOAT ||
         format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT) {
-        *support=D3D11_FORMAT_SUPPORT_TEXTURE2D|D3D11_FORMAT_SUPPORT_DEPTH_STENCIL;
+        *support=D3D11_FORMAT_SUPPORT_TEXTURE2D|D3D11_FORMAT_SUPPORT_DEPTH_STENCIL|
+            D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET;
         return S_OK;
     }
     if (format==DXGI_FORMAT_R24G8_TYPELESS || format==DXGI_FORMAT_R32_TYPELESS ||
@@ -90,19 +91,22 @@ static HRESULT WINAPI d3d_device_CheckFormatSupport(ID3D11Device *i,DXGI_FORMAT 
         return S_OK;
     }
     if (bc_block_size(format) || srgb_color(format)) {
-        *support=D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_TEXTURE3D |
+        *support=D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_TEXTURE3D | D3D11_FORMAT_SUPPORT_TEXTURECUBE |
             D3D11_FORMAT_SUPPORT_SHADER_SAMPLE | D3D11_FORMAT_SUPPORT_SHADER_LOAD | D3D11_FORMAT_SUPPORT_MIP;
         return S_OK;
     }
     if (format==DXGI_FORMAT_BC1_TYPELESS || format==DXGI_FORMAT_BC2_TYPELESS || format==DXGI_FORMAT_BC3_TYPELESS ||
         format==DXGI_FORMAT_R8G8B8A8_TYPELESS || format==DXGI_FORMAT_B8G8R8A8_TYPELESS) {
-        *support=D3D11_FORMAT_SUPPORT_TEXTURE2D;
+        *support=D3D11_FORMAT_SUPPORT_TEXTURE2D|D3D11_FORMAT_SUPPORT_TEXTURECUBE;
         return S_OK;
     }
     if (format==DXGI_FORMAT_B8G8R8A8_UNORM || format==DXGI_FORMAT_B8G8R8X8_UNORM ||
         format==DXGI_FORMAT_R8G8B8A8_UNORM || format==DXGI_FORMAT_A8_UNORM) {
         *support=D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE |
             D3D11_FORMAT_SUPPORT_RENDER_TARGET | D3D11_FORMAT_SUPPORT_BLENDABLE;
+        if (format==DXGI_FORMAT_R8G8B8A8_UNORM || format==DXGI_FORMAT_B8G8R8A8_UNORM)
+            *support|=D3D11_FORMAT_SUPPORT_TEXTURECUBE | D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET |
+                D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE;
         /* MIP_AUTOGEN applies across advertised dimensions. Keep it off
          * for formats also exposing 2D until 2D targets support mip chains. */
         if (volume_pixel_size(format)) *support|=D3D11_FORMAT_SUPPORT_TEXTURE3D|
@@ -121,10 +125,10 @@ static HRESULT WINAPI d3d_device_CheckMultisampleQualityLevels(ID3D11Device *dev
     if (!levels) return E_INVALIDARG;
     *levels=0;
     if (!samples || samples>D3D11_MAX_MULTISAMPLE_SAMPLE_COUNT) return E_INVALIDARG;
-    /* Single-sample attachments have one standard quality level. Do not
-     * expose multisampling until both resolves and MS views are available. */
-    if (samples==1 && SUCCEEDED(d3d_device_CheckFormatSupport(device,format,&support)) &&
-        (support&D3D11_FORMAT_SUPPORT_TEXTURE2D)) *levels=1;
+    /* WebGPU provides a single standard sample pattern for 4x attachments. */
+    if (SUCCEEDED(d3d_device_CheckFormatSupport(device,format,&support)) &&
+        ((samples==1 && (support&D3D11_FORMAT_SUPPORT_TEXTURE2D)) ||
+         (samples==4 && (support&D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET)))) *levels=1;
     return S_OK;
 }
 #endif

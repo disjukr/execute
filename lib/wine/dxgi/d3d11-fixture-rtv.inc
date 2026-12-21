@@ -139,7 +139,8 @@ static HRESULT create_target_view(struct browser_surface *surface,ID3D11Resource
 #endif
     view->surface=surface; /* same resource held below, transitively retaining its device */
     view->resource=resource;
-    view->desc=(D3D11_RENDER_TARGET_VIEW_DESC){surface->desc.Format,D3D11_RTV_DIMENSION_TEXTURE2D,{0}};
+    view->desc=(D3D11_RENDER_TARGET_VIEW_DESC){surface->desc.Format,
+        surface->desc.SampleDesc.Count>1 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D,{0}};
     view->refs=1;
     wined3d_private_store_init(&view->private_store);
 #ifdef EXECUTE_D3D11_IO_FIXTURE
@@ -198,8 +199,10 @@ static HRESULT WINAPI d3d_device_CreateRenderTargetView(ID3D11Device *iface,ID3D
     if (surface->device!=d3d_device_impl(iface) || !(surface->texture_desc.BindFlags&D3D11_BIND_RENDER_TARGET))
         return E_INVALIDARG;
     DXGI_FORMAT format=desc && desc->Format ? desc->Format : surface->texture_desc.Format;
-    if (format!=surface->desc.Format || (desc && (desc->ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D ||
-            desc->Texture2D.MipSlice))) return E_INVALIDARG;
+    const BOOL ms=surface->desc.SampleDesc.Count>1;
+    if (format!=surface->desc.Format || (desc && (desc->ViewDimension!=
+            (ms ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D) ||
+            (!ms && desc->Texture2D.MipSlice)))) return E_INVALIDARG;
     if (!out) return S_FALSE;
     struct fixture_target *view;
     HRESULT hr=create_target_view(surface,resource,&view);

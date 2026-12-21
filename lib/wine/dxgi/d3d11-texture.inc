@@ -60,8 +60,18 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
         desc->Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT) {
         if (initial || desc->BindFlags!=D3D11_BIND_DEPTH_STENCIL || desc->Usage!=D3D11_USAGE_DEFAULT ||
             desc->Width>GRAPHICS_RENDER_TARGET_MAX_EDGE || desc->Height>GRAPHICS_RENDER_TARGET_MAX_EDGE ||
-            mips!=1 || desc->ArraySize!=1 || desc->SampleDesc.Count!=1 || desc->SampleDesc.Quality ||
+            mips!=1 || desc->ArraySize!=1 || (desc->SampleDesc.Count!=1 && desc->SampleDesc.Count!=4) ||
+            desc->SampleDesc.Quality ||
             desc->CPUAccessFlags || desc->MiscFlags) return DXGI_ERROR_UNSUPPORTED;
+        *span=0;
+        return S_OK;
+    }
+    if (desc->SampleDesc.Count==4) {
+        if ((desc->Format!=DXGI_FORMAT_R8G8B8A8_UNORM && desc->Format!=DXGI_FORMAT_B8G8R8A8_UNORM) ||
+            desc->BindFlags!=D3D11_BIND_RENDER_TARGET || desc->Usage!=D3D11_USAGE_DEFAULT ||
+            desc->Width>GRAPHICS_RENDER_TARGET_MAX_EDGE || desc->Height>GRAPHICS_RENDER_TARGET_MAX_EDGE ||
+            desc->ArraySize!=1 || desc->SampleDesc.Quality || desc->CPUAccessFlags || desc->MiscFlags)
+            return DXGI_ERROR_UNSUPPORTED;
         *span=0;
         return S_OK;
     }
