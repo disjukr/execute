@@ -336,6 +336,9 @@ the printed `http://127.0.0.1:…` link in desktop Chrome on the same machine.
 pnpm dev:chrome
 pnpm dev:chrome --url https://ko.wikipedia.org/
 pnpm dev:chrome --offline
+pnpm dev:chrome --webgl
+pnpm dev:chrome --shader
+pnpm dev:chrome --disable-gpu
 pnpm dev:chrome --youtube-search
 pnpm dev:chrome --shadertoy --allow-host challenges.cloudflare.com
 ```
@@ -411,10 +414,11 @@ drive, registry and data protection key. Closing the outer window discards
 the session. The guest has a fresh profile under `C:\Test\Profile` and a
 guest-only clipboard. Use test data. The compatibility layer implements a
 subset of Windows security, graphics and system services. It does not
-provide the isolation guarantees of native Windows. The default guest uses
-CPU rendering with hardware acceleration and WebGL disabled. The offline
-WebGL test and the explicit Shadertoy configuration below use Windows
-ANGLE and SwiftShader inside the emulated guest.
+provide the isolation guarantees of native Windows. Chrome uses Windows
+ANGLE with D3D11 by default. Execute translates its shaders to WGSL and
+submits them to the outer browser's WebGPU device. GPU composition uses
+an HWND swap chain with DirectComposition disabled. The host needs WebGPU
+for this mode. Use `--disable-gpu` for software composition without WebGL.
 
 ### Optional HTTPS
 
@@ -547,8 +551,7 @@ node dev/windows-chrome.mjs --interactive --lang ko --fonts-dir "$env:WINDIR\Fon
 `--shadertoy` selects the Shadertoy homepage. Add `--site` with a public
 work URL on `www.shadertoy.com` to open that work directly. The only extra
 hostname available in this mode is the site's verification service.
-Use this mode only for content you trust. SwiftShader compiles shaders
-on the guest CPU and can be slow. The launcher leaves any site verification
+Use this mode only for content you trust. The launcher leaves any site verification
 to the user. Reaching a verification page does not establish that a shader
 can be viewed.
 
@@ -677,15 +680,16 @@ guest canvas and audio buffers. The monitor and speaker may add latency.
 Chrome's own dropped-frame count in the title covers an earlier stage
 of the pipeline.
 
-`--webgl` opens the bundled graphics test using the Windows version of ANGLE
-and SwiftShader that ships with Chrome. The guest compositor stays in
-software. The fixture reads pixels from a WebGL 1 triangle and a WebGL 2
+`--webgl` opens the bundled graphics test with the same D3D11 path used by
+the desktop. The fixture reads pixels from a WebGL 1 triangle and a WebGL 2
 cube whose hidden faces are drawn last to test depth. The launcher also
 counts samples of the triangle and each visible face in the final guest
 window. The counts are recorded in `webglPixels` in `result.json`.
 Use `--interactive --webgl` to keep the result on screen. This configuration
 is restricted to the bundled test. It rejects custom pages and HTTPS hosts.
-Keep SwiftShader's CPU shader compiler limited to trusted test content.
+For comparison, add `--swiftshader` to `--webgl`, `--shader` or `--shadertoy`
+to run Chrome's CPU shader compiler and software compositor. Keep this
+option limited to trusted test content.
 
 The offline `--shader` test runs two original WebGL 2 works. *Evening
 orbit* uses analytic ray intersections. *Aurora tide* renders a sky into

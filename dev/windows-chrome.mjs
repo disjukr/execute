@@ -17,6 +17,7 @@ import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamRan
 
 const {values} = parseArgs({options:{
   serve:{type:"boolean"}, rebuild:{type:"boolean"}, offline:{type:"boolean"},
+  gpu:{type:"boolean"}, "disable-gpu":{type:"boolean"}, swiftshader:{type:"boolean"},
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
   devtools:{type:"boolean"}, idle:{type:"string"}, audio:{type:"boolean"}, download:{type:"boolean"},
   bookmark:{type:"boolean"}, print:{type:"boolean"}, "save-page":{type:"boolean"}, upload:{type:"boolean"},
@@ -32,6 +33,9 @@ if (values.help) {
     "  --interactive                                           Open a disposable desktop\n" +
     "  --serve [--rebuild]                                     Open a local Execute desktop with public web browsing\n" +
     "  --offline                                               Use the local test page without external networking\n" +
+    "  --gpu                                                   Use Windows ANGLE with Execute D3D11 and WebGPU (default)\n" +
+    "  --disable-gpu                                           Run with software compositing and WebGL disabled\n" +
+    "  --swiftshader                                           Use the bundled CPU rasterizer for WebGL tests\n" +
     "  --html FILE | --pdf FILE | --url URL | --site HTTPS_URL Choose a different start page\n" +
     "  --expect-title TEXT [--scroll]                          Test the selected page instead of opening it interactively\n" +
     "  --lang en-US|ko                                         Guest browser language (default en-US)\n" +
@@ -72,6 +76,13 @@ if (!["en-US","ko"].includes(lang)) throw Error("Use --lang en-US or --lang ko")
 if (interactive && (values.out || values.timeout)) throw Error("Use --out and --timeout in automated mode");
 const offlineApp=!!values["offline-app"];
 const shadertoy=!!values.shadertoy;
+if ([values.gpu,values["disable-gpu"],values.swiftshader].filter(Boolean).length>1)
+  throw Error("Choose one of --gpu, --disable-gpu or --swiftshader");
+const graphics=values["disable-gpu"] ? "disabled" : values.swiftshader ? "swiftshader" : "d3d11";
+if (values.swiftshader && !(values.webgl || values.shader || shadertoy))
+  throw Error("--swiftshader requires --webgl, --shader or --shadertoy");
+if (graphics==="disabled" && (values.webgl || values.shader || shadertoy))
+  throw Error("WebGL tests require --gpu or --swiftshader");
 const searchVideo=values["youtube-search"];
 const shortVideo=values.youtube || searchVideo;
 const video=shortVideo || values["youtube-long"];
@@ -182,9 +193,10 @@ function include(file, path) {
   files.push({path, size:stat.size});
 }
 include(exe,guestApp + "chrome.exe");
-const swiftshader=["vk_swiftshader.dll","vk_swiftshader_icd.json","vulkan-1.dll","d3dcompiler_47.dll"];
+const graphicsFiles=graphics==="disabled" ? [] : ["d3dcompiler_47.dll"];
+if (graphics==="swiftshader") graphicsFiles.push("vk_swiftshader.dll","vk_swiftshader_icd.json","vulkan-1.dll");
 for (const name of ["chrome_elf.dll","chrome.dll","chrome_wer.dll","icudtl.dat","v8_context_snapshot.bin",
-  ...(values.webgl || values.shader || shadertoy ? swiftshader : []),
+  ...graphicsFiles,
   "resources.pak","chrome_100_percent.pak","chrome_200_percent.pak","Locales/en-US.pak",
   "Locales/ko.pak",version + ".manifest"]) {
   const file = join(app,version,name);
@@ -258,7 +270,7 @@ const youtubeMedia = !!values["youtube-media"];
 if (youtubeMedia && !site) throw Error("--youtube-media requires --site https://www.youtube.com/...");
 const transport = (publicWeb || site) && siteTransport(sites,undefined,{youtubeMedia,publicWeb});
 const manifest = Buffer.from(JSON.stringify({version,files,fonts,url:internal ? home : url,lang,interactive,desktop:serve,publicWeb,
-  streamTracks:streamHttp ? trackSizes.length : undefined,
+  graphics,streamTracks:streamHttp ? trackSizes.length : undefined,
   sites:sites.map(s => s.hostname),webgl:!!(values.webgl || values.shader),offlineApp,youtubeMedia,shadertoy}));
 const prefix = "/" + randomUUID() + "/";
 const server = createServer((req,res) => {

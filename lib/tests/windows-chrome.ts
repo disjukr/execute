@@ -17,6 +17,7 @@ type Inputs = {
   interactive: boolean;
   desktop: boolean;
   publicWeb: boolean;
+  graphics: "d3d11" | "swiftshader" | "disabled";
   webgl: boolean;
   offlineApp: boolean;
   youtubeMedia: boolean;
@@ -65,7 +66,7 @@ async function loadInput(index:number, size:number, path:string) {
 async function prepare() {
   const response = await fetch("chrome-inputs");
   if (!response.ok) throw Error("Use dev/windows-chrome.mjs to provide a local Chrome installation.");
-  const { files, fonts, version, url, lang, sites, interactive, desktop, publicWeb, webgl, offlineApp, youtubeMedia, shadertoy, streamTracks }: Inputs = await response.json();
+  const { files, fonts, version, url, lang, sites, interactive, desktop, publicWeb, graphics, webgl, offlineApp, youtubeMedia, shadertoy, streamTracks }: Inputs = await response.json();
   if (webgl && (sites.length || url!=="file:///C:/Test/page.html"))
     throw Error("--webgl is only available for the offline WebGL test");
   if (shadertoy && (new URL(url).origin!=="https://www.shadertoy.com" || sites[0]!=="www.shadertoy.com" ||
@@ -82,7 +83,7 @@ async function prepare() {
     player:await streamInput("player"),
     tracks:await Promise.all(Array.from({length:streamTracks},(_,i)=>streamInput(String(i)))),
   } : undefined;
-  Object.assign(probe,{webgl,shadertoy});
+  Object.assign(probe,{webgl,shadertoy,graphics});
   const app = "C:\\Program Files\\Google\\Chrome\\Application\\";
   const {storage,fileSystem}=installedFiles(files,loadInput);
   for (const directory of ["Test","Temp"])
@@ -142,9 +143,10 @@ async function prepare() {
   const args = [
     "--user-data-dir=C:\\Test\\Profile", "--no-first-run", "--no-default-browser-check",
     "--disable-background-networking", "--disable-component-update",
-    // Use the installed Windows ANGLE and SwiftShader binaries in the
-    // guest. Keep Chromium's desktop compositor in software.
-    ...(webgl || shadertoy ? ["--disable-gpu-compositing","--use-gl=angle","--use-angle=swiftshader"] :
+    // Use ANGLE's DXGI window swapchain for the GPU compositor until
+    // DirectComposition can present Chrome's shared overlay surfaces.
+    ...(graphics==="d3d11" ? ["--use-gl=angle","--use-angle=d3d11","--disable-direct-composition"] :
+      graphics==="swiftshader" ? ["--disable-gpu-compositing","--use-gl=angle","--use-angle=swiftshader"] :
       ["--disable-gpu","--use-gl=disabled","--disable-software-rasterizer","--disable-webgl"]),
     // Each spare Windows process needs its own emulated address space.
     "--disable-features=PreloadTopChromeWebUI,SpareRendererForSitePerProcess",
@@ -154,7 +156,7 @@ async function prepare() {
   document.documentElement.lang=lang;
   const filePicker=workspacePicker(storage,downloads);
   const dataProtectionKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
-  const shortcut={path:app + "chrome.exe", args, d3d11Preview:false};
+  const shortcut={path:app + "chrome.exe", args, d3d11Preview:graphics==="d3d11"};
   const providers={assetsURL:"../assets/",locale:"ko_KR" as const,fileSystem,filePicker,registry,dataProtectionKey};
   const network=()=>testNetwork(path => {
     if (probe.requests.length < 256) probe.requests.push(path);

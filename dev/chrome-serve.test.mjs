@@ -12,6 +12,7 @@ for (const [mode,options,url,publicWeb] of [
   ["web",[],"https://duckduckgo.com/",true],
   ["custom page",["--url","https://example.org/"],"https://example.org/",true],
   ["offline",["--offline"],"http://execute.test:8080/",false],
+  ["CPU",["--offline","--disable-gpu"],"http://execute.test:8080/",false],
 ]) test("serve a private Chrome desktop without launching a host browser, "+mode, {timeout:15000}, async t => {
   const dir=mkdtempSync(join(tmpdir(),"execute-serve-"));
   const version="1.2.3.4";
@@ -28,7 +29,7 @@ for (const [mode,options,url,publicWeb] of [
     mkdirSync(join(dir,folder),{recursive:true});
   for (const file of ["chrome_elf.dll","chrome.dll","chrome_wer.dll","icudtl.dat","v8_context_snapshot.bin",
     "resources.pak","chrome_100_percent.pak","chrome_200_percent.pak","Locales/en-US.pak",
-    "Locales/ko.pak",version+".manifest"]) writeFileSync(join(dir,version,file),"");
+    "Locales/ko.pak","d3dcompiler_47.dll",version+".manifest"]) writeFileSync(join(dir,version,file),"");
   writeFileSync(join(dir,"Fonts/malgun.ttf"),"font");
   writeFileSync(join(dir,"tests/windows-chrome.html"),"desktop");
   writeFileSync(join(dir,"private.txt"),"unrelated");
@@ -55,6 +56,9 @@ for (const [mode,options,url,publicWeb] of [
   const manifest=await (await fetch(new URL("chrome-inputs",entry))).json();
   assert.equal(manifest.interactive,true);
   assert.equal(manifest.desktop,true);
+  assert.equal(manifest.graphics,mode==="CPU" ? "disabled" : "d3d11");
+  assert.equal(manifest.files.some(f=>f.path.endsWith("d3dcompiler_47.dll")),mode!=="CPU");
+  assert.equal(manifest.files.some(f=>f.path.endsWith("vk_swiftshader.dll")),false);
   assert.equal(manifest.publicWeb,publicWeb);
   assert.equal(manifest.version,version);
   assert.equal(manifest.lang,"ko");
