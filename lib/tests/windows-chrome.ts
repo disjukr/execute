@@ -165,7 +165,7 @@ async function prepare() {
   if (desktop) {
     const {mountDesktop}=await import("./chrome-desktop");
     probe.session++;
-    mountDesktop(display,status,version,{...providers,network:network(), filePicker:undefined, fileShell:{root:downloads,icons},
+    mountDesktop(display,status,version,{...providers,network:network(), filePicker:undefined, fileShell:{initialFolder:downloads,icons},
       shortcuts:[{...shortcut,label:"Google Chrome"}],autoRun:shortcut});
     return;
   }
