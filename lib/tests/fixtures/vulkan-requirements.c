@@ -32,6 +32,10 @@ void start(void)
     PROC(vkGetImageMemoryRequirements);
     PROC(vkGetDeviceImageMemoryRequirements);
     PROC(vkGetDeviceImageSparseMemoryRequirements);
+    PROC(vkGetPhysicalDeviceProperties);
+    PROC(vkCreatePipelineCache);
+    PROC(vkGetPipelineCacheData);
+    PROC(vkDestroyPipelineCache);
     VkInstance instance;
     VkInstanceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     if (vkCreateInstance(&ci,NULL,&instance)!=VK_SUCCESS) ExitProcess(3);
@@ -47,6 +51,26 @@ void start(void)
     if (vkCreateDevice(adapter,&create,NULL,&device)!=VK_SUCCESS) ExitProcess(5);
     if (!vkGetDeviceProcAddr(device,"vkGetDeviceImageMemoryRequirements") ||
         !vkGetDeviceProcAddr(device,"vkGetDeviceBufferMemoryRequirements")) ExitProcess(6);
+
+    VkPipelineCacheCreateInfo cacheInfo={.sType=VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    VkPipelineCache cache;
+    size_t size;
+    VkPipelineCacheHeaderVersionOne header={0};
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(adapter,&props);
+    if (vkCreatePipelineCache(device,&cacheInfo,NULL,&cache)!=VK_SUCCESS ||
+        vkGetPipelineCacheData(device,cache,&size,NULL)!=VK_SUCCESS || size!=sizeof(header)) ExitProcess(25);
+    size--;
+    if (vkGetPipelineCacheData(device,cache,&size,&header)!=VK_INCOMPLETE ||
+        size || header.headerSize) ExitProcess(26);
+    size=sizeof(header);
+    if (vkGetPipelineCacheData(device,cache,&size,&header)!=VK_SUCCESS ||
+        size!=sizeof(header) || header.headerSize!=size ||
+        header.headerVersion!=VK_PIPELINE_CACHE_HEADER_VERSION_ONE ||
+        header.vendorID!=props.vendorID || header.deviceID!=props.deviceID) ExitProcess(27);
+    for (int i=0;i<VK_UUID_SIZE;i++)
+        if (header.pipelineCacheUUID[i]!=props.pipelineCacheUUID[i]) ExitProcess(28);
+    vkDestroyPipelineCache(device,cache,NULL);
 
     VkMemoryDedicatedRequirements dedicated={.sType=VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
     VkMemoryRequirements2 planned={.sType=VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2,.pNext=&dedicated};
