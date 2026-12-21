@@ -17,6 +17,7 @@ __declspec(dllimport) NTSTATUS WINAPI NtAllocateVirtualMemory(HANDLE,void **,ULO
 __declspec(dllimport) NTSTATUS WINAPI NtFreeVirtualMemory(HANDLE,void **,SIZE_T *,ULONG);
 __declspec(dllimport) NTSTATUS WINAPI NtProtectVirtualMemory(HANDLE,void **,SIZE_T *,ULONG,ULONG *);
 __declspec(dllimport) NTSTATUS WINAPI NtUnmapViewOfSection(HANDLE,void *);
+__declspec(dllimport) NTSTATUS WINAPI NtUnmapViewOfSectionEx(HANDLE,void *,ULONG);
 __declspec(dllimport) NTSTATUS WINAPI NtGetWriteWatch(HANDLE,ULONG,void *,SIZE_T,void **,ULONG_PTR *,ULONG *);
 __declspec(dllimport) NTSTATUS WINAPI NtResetWriteWatch(HANDLE,void *,SIZE_T);
 #include "module-requests.h"
@@ -114,6 +115,9 @@ S(NtProtectVirtualMemory) {
 }
 S(NtUnmapViewOfSection) {
     return NtUnmapViewOfSection(LongToHandle((LONG)a[0]),P(1));
+}
+S(NtUnmapViewOfSectionEx) {
+    return NtUnmapViewOfSectionEx(LongToHandle((LONG)a[0]),P(1),a[2]);
 }
 S(NtQuerySystemTime) { return NtQuerySystemTime(P(0)); }
 S(NtResetWriteWatch) { return NtResetWriteWatch(LongToHandle((LONG)a[0]),P(1),a[2]); }
@@ -749,6 +753,7 @@ S(SearchPathW) {
     return len;
 }
 S(UnmapViewOfFile) {return UnmapViewOfFile(P(0));}
+S(UnmapViewOfFileEx) {return UnmapViewOfFileEx(P(0),a[1]);}
 S(FindFirstFileA) {return HandleToLong(FindFirstFileA(P(0),P(1)));}
 S(FindNextFileA) {return FindNextFileA(H(0),P(1));}
 S(GetCurrentDirectoryA) {

@@ -119,7 +119,7 @@ uint32_t validate_guest_section_directory(uint64_t root, unsigned creating);
 uint32_t map_guest_section(uint64_t section, uint64_t process, uintptr_t address, uint64_t zero_bits,
                            uint64_t commit, uintptr_t offset, uintptr_t size, uint32_t inherit,
                            uint32_t flags, uint32_t protect);
-uint32_t unmap_guest_section(uint64_t process, uintptr_t address);
+uint32_t unmap_guest_section(uint64_t process, uintptr_t address, uint32_t flags);
 uint32_t close_guest_section(uint64_t handle);
 struct guest_section;
 uint32_t create_composition_section(uintptr_t output, uint64_t length, struct guest_section **owner);

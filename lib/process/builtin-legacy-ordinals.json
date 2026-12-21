@@ -980,7 +980,8 @@
     ["AppPolicyGetThreadInitializationType","kernelbase.AppPolicyGetThreadInitializationType"],
     ["AppPolicyGetProcessTerminationMethod","kernelbase.AppPolicyGetProcessTerminationMethod"],
     ["AppPolicyGetMediaFoundationCodecLoading","kernelbase.AppPolicyGetMediaFoundationCodecLoading"],
-    ["AppPolicyGetShowDeveloperDiagnostic","kernelbase.AppPolicyGetShowDeveloperDiagnostic"]
+    ["AppPolicyGetShowDeveloperDiagnostic","kernelbase.AppPolicyGetShowDeveloperDiagnostic"],
+    ["UnmapViewOfFileEx","kernelbase.UnmapViewOfFileEx"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],
@@ -1604,7 +1605,9 @@
     ["LdrUnlockLoaderLock","code"],
     ["NtReadFile","code"],
     ["ZwReadFile","code"],
-    ["RtlGetNtVersionNumbers","code"]
+    ["RtlGetNtVersionNumbers","code"],
+    ["NtUnmapViewOfSectionEx","code"],
+    ["ZwUnmapViewOfSectionEx","code"]
   ],
   "advapi32": [
     ["RegCloseKey","code"],

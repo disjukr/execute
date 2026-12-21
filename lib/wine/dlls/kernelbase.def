@@ -1079,3 +1079,4 @@ AppPolicyGetThreadInitializationType @1143
 AppPolicyGetProcessTerminationMethod @1144
 AppPolicyGetMediaFoundationCodecLoading @1145
 AppPolicyGetShowDeveloperDiagnostic @1146
+UnmapViewOfFileEx @1147

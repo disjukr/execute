@@ -1384,7 +1384,7 @@ static BOOL overlaps_borrowed_heap(uintptr_t address,size_t size)
 
 /* The caller owns a heap's borrowed view and can unmap it again once the
  * heap is destroyed. A selected bitmap likewise retains its DIB view. */
-static NTSTATUS detach_section_view(uintptr_t address, BOOL dib_owned)
+static NTSTATUS detach_section_view(uintptr_t address, BOOL dib_owned, ULONG flags)
 {
     struct guest_section_view **slot=&guest_section_views;
     for (; *slot; slot=&(*slot)->next) {
@@ -1395,6 +1395,9 @@ static NTSTATUS detach_section_view(uintptr_t address, BOOL dib_owned)
     }
     struct guest_section_view *link=*slot;
     if (!link) return STATUS_NOT_MAPPED_VIEW;
+    /* Existing section views are ordinary mappings. Only a view that
+     * replaced a placeholder can be converted back to one. */
+    if (flags & MEM_PRESERVE_PLACEHOLDER) return STATUS_INVALID_PARAMETER_2;
     if (link->section->heap_base==(uintptr_t)link->view->base) return STATUS_ACCESS_DENIED;
     *slot=link->next;
     if (link->section->mapping) {
@@ -1408,11 +1411,13 @@ static NTSTATUS detach_section_view(uintptr_t address, BOOL dib_owned)
     return STATUS_SUCCESS;
 }
 
-uint32_t unmap_guest_section(uint64_t process, uintptr_t address)
+uint32_t unmap_guest_section(uint64_t process, uintptr_t address, uint32_t flags)
 {
+    if (flags & ~(MEM_UNMAP_WITH_TRANSIENT_BOOST | MEM_PRESERVE_PLACEHOLDER))
+        return STATUS_INVALID_PARAMETER_3;
     if (process!=UINT64_MAX) return STATUS_INVALID_HANDLE;
     begin_mapping();
-    NTSTATUS status=detach_section_view(address,FALSE);
+    NTSTATUS status=detach_section_view(address,FALSE,flags);
     end_mapping();
     return status;
 }
@@ -1445,7 +1450,7 @@ done:
 void unmap_guest_dib_section_view(uintptr_t base)
 {
     begin_mapping();
-    detach_section_view(base,TRUE);
+    detach_section_view(base,TRUE,0);
     end_mapping();
 }
 

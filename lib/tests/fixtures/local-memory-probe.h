@@ -23,8 +23,25 @@ static void check_compiler_files(void)
     if (!section || !mapped) ExitProcess(613);
     *mapped=0x1234abcd;
     DWORD *readback=view(section,FILE_MAP_READ,0,0,4096,NULL);
-    if (!readback || *readback!=*mapped || !UnmapViewOfFile(mapped) ||
-        !UnmapViewOfFile(readback) || !CloseHandle(section)) ExitProcess(614);
+    if (!readback || *readback!=*mapped) ExitProcess(614);
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    BOOL (WINAPI *unmap)(void *,ULONG)=(void *)required(kernel,"UnmapViewOfFileEx");
+    LONG (WINAPI *unmap_nt)(HANDLE,void *,ULONG)=(void *)required(nt,"NtUnmapViewOfSectionEx");
+    HANDLE self=GetCurrentProcess();
+    if ((void *)unmap!=required(base,"UnmapViewOfFileEx") ||
+        (void *)unmap_nt!=required(nt,"ZwUnmapViewOfSectionEx") ||
+        unmap_nt(NULL,NULL,4)!=(LONG)0xc00000f1 ||
+        unmap_nt(NULL,NULL,1)!=(LONG)0xc0000008 ||
+        unmap_nt(self,NULL,2)!=(LONG)0xc0000019 ||
+        unmap_nt(self,mapped+1,3)!=(LONG)0xc00000f0 ||
+        unmap(mapped,2) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        unmap(readback,4) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        *readback!=0x1234abcd || *mapped!=*readback) ExitProcess(1601);
+    SetLastError(0xabcd);
+    if (!unmap(mapped+1,1) || GetLastError()!=0xabcd ||
+        unmap(mapped,0) || GetLastError()!=ERROR_INVALID_ADDRESS ||
+        *readback!=0x1234abcd || unmap_nt(self,readback+1,0) ||
+        !CloseHandle(section)) ExitProcess(1602);
 }
 
 static void check_named_mutex(void)

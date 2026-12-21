@@ -164,6 +164,15 @@ static void check_nt_memory(void)
     base=MapViewOfFile(section,FILE_MAP_READ,0,0,0);
     if (!base || !CloseHandle(section) || unmap(self,base+4099) ||
         unmap(self,base)!=(LONG)0xc0000019) ExitProcess(33);
+    LONG (WINAPI *unmap_nt)(HANDLE,void *,ULONG)=(void *)GetProcAddress(nt,"ZwUnmapViewOfSectionEx");
+    BOOL (WINAPI *unmap_ex)(void *,ULONG)=(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"UnmapViewOfFileEx");
+    section=CreateFileMappingW(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,8192,NULL);
+    base=MapViewOfFile(section,FILE_MAP_READ,0,0,0);
+    if (!base || !CloseHandle(section) || !unmap_nt || !unmap_ex ||
+        unmap_nt(self,base,2)!=(LONG)0xc00000f0 ||
+        unmap_ex(base,4) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+        !unmap_ex(base+4099,1) || unmap_nt(self,base,0)!=(LONG)0xc0000019)
+        ExitProcess(34);
 }
 
 static void check_nt_write_watch(void)
