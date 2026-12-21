@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {MissingPicture,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
+import {MissingPicture,monitorTone,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
 
 test("a playback error needs the exclamation, surrounding ring and adjacent message",()=>{
   const width=1034,height=737,pixels=new Uint8ClampedArray(width*height*4);
@@ -67,10 +67,39 @@ test("the play button can move while the recommendations column loads",()=>{
   assert.equal(playbackButton(pixels,550,360),undefined);
 });
 
+test("record host time only for non-silent stereo packets",async()=>{
+  const {runInNewContext}=await import("node:vm");
+  let now=123;
+  class AudioBufferSourceNode {
+    start() { return true; }
+  }
+  const window={chromeProbe:{}},node=new AudioBufferSourceNode();
+  runInNewContext("("+monitorTone.toString()+")(100)",{AudioBufferSourceNode,window,Date:{now:()=>now}});
+  const send=value=>{
+    node.buffer={numberOfChannels:2,sampleRate:48000,length:2,getChannelData:()=>[value,0]};
+    assert.equal(node.start(),true);
+  };
+  const {pcm}=window.chromeProbe;
+  send(0);
+  assert.equal(pcm.firstSoundMs,undefined);
+  send(0.5);
+  now=260;
+  send(-0.5);
+  now=300;
+  send(0);
+  assert.equal(pcm.firstSoundMs,23);
+  assert.equal(pcm.lastSoundMs,160);
+  assert.equal(pcm.nonzero,2);
+});
+
 test("a focused player needs no scrollbar and must be unobstructed",()=>{
   const site={title:"Me at the zoo - YouTube - Chrome",play:{x:361,y:410,hovered:false},
     focused:true,edges:4422,popups:[]};
   assert.ok(playerReady(site));
+  const poster={...site,edges:730};
+  assert.equal(playerReady(poster,[{received:3200}]),false);
+  assert.equal(playerReady(poster,[{received:92120}]),true);
+  assert.equal(playerReady({...poster,focused:false},[{received:92120}]),false);
   assert.ok(playerReady({...site,thumb:105,play:{...site.play,hovered:true}}));
   for (const change of [{title:"Loading"},{play:null},{edges:200},{popups:[{}]},{picker:{}},{focused:false}])
     assert.equal(playerReady({...site,...change}),false);

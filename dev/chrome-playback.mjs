@@ -1,8 +1,41 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// The automated audio test uses a muted, disposable host. Observe buffer
+// playback on this page only, without reading any system audio.
+export function monitorTone(origin) {
+  const pcm=window.chromeProbe.pcm={rate:0,frames:0,nonzero:0,peak:0,cycles:0,channelError:0};
+  const start=AudioBufferSourceNode.prototype.start;
+  let previous=0;
+  AudioBufferSourceNode.prototype.start=function(...args) {
+    const result=start.apply(this,args);
+    if (this.buffer?.numberOfChannels===2 && this.buffer.sampleRate===48000) {
+      const previousCount=pcm.nonzero;
+      pcm.rate=this.buffer.sampleRate;
+      pcm.frames+=this.buffer.length;
+      const left=this.buffer.getChannelData(0),right=this.buffer.getChannelData(1);
+      for (let i=0;i<left.length;i++) {
+        const value=left[i];
+        pcm.channelError=Math.max(pcm.channelError,Math.abs(value-right[i]));
+        if (Math.abs(value)>0.001) pcm.nonzero++;
+        if (previous<=0 && value>0) pcm.cycles++;
+        pcm.peak=Math.max(pcm.peak,Math.abs(value));
+        previous=value;
+      }
+      if (pcm.nonzero>previousCount) {
+        pcm.lastSoundMs=Date.now()-origin;
+        pcm.firstSoundMs??=pcm.lastSoundMs;
+      }
+    }
+    return result;
+  };
+}
+
 // A loaded player can have a dark scrollbar, or none at all. Only the
 // separate scroll tests need to locate a thumb in the guest window.
-export function playerReady({title,play,focused,popups,picker,edges}) {
-  return !!(title?.includes("YouTube") && play && focused && !picker && !popups?.length && edges>3200);
+export function playerReady({title,play,focused,popups,picker,edges},media=[]) {
+  // The player can be interactive while the recommendations are still
+  // blank. A media transfer lets us try hovering as soon as it paints.
+  const ready=edges>3200 || (edges>320 && media.some(t=>t.received>65536));
+  return !!(title?.includes("YouTube") && play && focused && !picker && !popups?.length && ready);
 }
 
 // A loaded watch page can move the player sideways as the sidebar

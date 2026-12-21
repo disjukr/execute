@@ -11,7 +11,7 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {windowsTestRuntime} from "./windows-test-runtime.mjs";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
-import {MissingPicture,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
+import {MissingPicture,monitorTone,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
 import {resultHeadings,browserSearch} from "./chrome-search.mjs";
 import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamRanges,streamTiming} from "./chrome-stream.mjs";
 
@@ -358,31 +358,6 @@ function devtools(child) {
   return send;
 }
 
-// The automated audio test uses a muted, disposable host. Observe buffer
-// playback on this page only, without reading any system audio.
-function monitorTone() {
-  const pcm=window.chromeProbe.pcm={rate:0,frames:0,nonzero:0,peak:0,cycles:0,channelError:0};
-  const start=AudioBufferSourceNode.prototype.start;
-  let previous=0;
-  AudioBufferSourceNode.prototype.start=function(...args) {
-    const result=start.apply(this,args);
-    if (this.buffer?.numberOfChannels===2 && this.buffer.sampleRate===48000) {
-      pcm.rate=this.buffer.sampleRate;
-      pcm.frames+=this.buffer.length;
-      const left=this.buffer.getChannelData(0),right=this.buffer.getChannelData(1);
-      for (let i=0;i<left.length;i++) {
-        const value=left[i];
-        pcm.channelError=Math.max(pcm.channelError,Math.abs(value-right[i]));
-        if (Math.abs(value)>0.001) pcm.nonzero++;
-        if (previous<=0 && value>0) pcm.cycles++;
-        pcm.peak=Math.max(pcm.peak,Math.abs(value));
-        previous=value;
-      }
-    }
-    return result;
-  };
-}
-
 // Observe the bytes delivered to the software synth on the muted host page.
 // The synth lives in its own frame and is instantiated on the first note.
 function monitorMidi() {
@@ -685,7 +660,7 @@ async function drive(cdp,entry) {
     return state;
   }
   async function observeAudio() {
-    const monitor=await call("Runtime.evaluate",{expression:"("+monitorTone.toString()+")()"});
+    const monitor=await call("Runtime.evaluate",{expression:"("+monitorTone.toString()+")("+start+")"});
     if (monitor.exceptionDetails) throw Error("Could not observe the muted audio stream");
   }
   async function verifyDownload() {
@@ -763,7 +738,7 @@ async function drive(cdp,entry) {
         if (pending) await pending(state);
         continue;
       }
-      const moving=(video && name.startsWith("02-")) || (searchVideo && name.startsWith("01-")) ||
+      const moving=(video && (name.startsWith("01-") || name.startsWith("02-"))) ||
         values.shader || name.startsWith("01-stream-");
       if (!moving) await sleep(500);
       if ((custom && !exiting && name!=="00-start" && !moving) || name==="08-version" || name==="07-tab" ||
@@ -958,7 +933,7 @@ async function drive(cdp,entry) {
       }
       const loaded = s => s.title?.startsWith(values["expect-title"]) && s.edges > (site ? 320 : 5) &&
         (!duck || (s.edges>1200 && s.thumb!=null)) &&
-        (!video || playerReady(s)) &&
+        (!video || playerReady(s,transport.mediaSnapshot())) &&
         (!values.webgl || s.webglPixels?.every((n,i)=>n>(i ? 400 : 1800))) &&
         (!values.webcodecs || s.webcodecsPixels?.every(n=>n>500)) &&
         (!site || s.requests.includes("TCP " + site.hostname + ":443"));
@@ -1032,8 +1007,7 @@ async function drive(cdp,entry) {
         // The player can paint a poster while Chrome is still busy laying
         // out the rest of the page. Wait for an actual response to pointer
         // input before starting the audio clock. Use only the guest pixels.
-        for (const [label,hovered] of [["over",true],["out",false],["ready",true]]) {
-          if (started(state)) break;
+        async function hoverPlayer(label,hovered) {
           let {x,y}=state.play;
           const sent=Date.now();
           await call("Input.dispatchMouseEvent",{type:"mouseMoved",x:hovered ? x : state.rect.x+6,y});
@@ -1046,12 +1020,15 @@ async function drive(cdp,entry) {
           });
           checkpoints.at(-1).settledAfterMs=Date.now()-sent;
         }
+        if (!started(state) && state.play.hovered) await hoverPlayer("out",false);
+        if (!started(state)) await hoverPlayer("ready",true);
         let checkPoster;
         if (started(state)) {
           checkpoints.at(-1).playbackStart="result";
         } else {
           if (!searchVideo) await observeAudio();
           const {x,y}=state.play;
+          checkpoints.at(-1).playClickMs=Date.now()-start;
           await click(x,y);
           checkpoints.at(-1).playbackStart="button";
           const retry=retryUnplayedVideo(state,Date.now());

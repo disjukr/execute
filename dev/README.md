@@ -495,11 +495,18 @@ Interactive mode opens the home page for manual use.
 Opening a search result can start playback immediately. The launcher
 observes the muted guest audio from just before the click and records
 `playbackStart` as `result` if the clip starts on its own. When a click
-is needed, the test waits for the guest play button to highlight, return
-to its original color and highlight again as the pointer moves. A poster
-can appear before the page responds to input. Each of the three
-`01-player-*` checkpoints records the time from sending the pointer event
-through capture of the settled image in `settledAfterMs`.
+is needed, the test moves the pointer onto the guest play button and
+waits for it to highlight. If already highlighted, it first moves away
+and checks that the button changes back. The player can respond before
+the sidebar finishes loading. The test starts checking as soon as a
+poster and media traffic are visible, or the full page has appeared.
+`01-player-ready` records the time from sending the pointer event
+through capture of the highlight in `settledAfterMs`.
+
+`playClickMs` records the initial play click. `pcm.firstSoundMs` and
+`pcm.lastSoundMs` record when the host received the first and most recent
+non-silent stereo buffers at each checkpoint. All three times are in
+milliseconds since the test started. They exclude speaker latency.
 
 After clicking, the launcher records `playbackStart` as `button`.
 In both cases the test looks for changes in the picture along
