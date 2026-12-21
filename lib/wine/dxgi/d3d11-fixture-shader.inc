@@ -81,7 +81,7 @@ struct fixture_shader_child {
     union { ID3D10VertexShader vs; ID3D10PixelShader ps; ID3D10InputLayout layout; } ten;
     struct atlas_program program;
     struct shader_uniforms uniforms;
-    UINT vertex_slots;
+    UINT vertex_slots,instance_slots;
     void *bytecode;
     UINT bytecode_size;
     struct vertex_layout layout;
@@ -229,10 +229,15 @@ static HRESULT shader_child_create(ID3D11Device *device,UINT command,UINT stage,
         child->program=program;
         child->uniforms=command==GFX_CREATE_SHADER ? shader_uniforms(code,(UINT)size) : (struct shader_uniforms){0};
         child->vertex_slots=0;
+        child->instance_slots=0;
         if (command==GFX_CREATE_LAYOUT) {
             const D3D11_INPUT_ELEMENT_DESC *elements=(void *)(UINT_PTR)pair[1];
-            for (UINT i=0;i<pair[2];i++)
-                if (elements[i].InputSlot<VERTEX_SLOTS) child->vertex_slots|=1u<<elements[i].InputSlot;
+            for (UINT i=0;i<pair[2];i++) {
+                if (elements[i].InputSlot>=VERTEX_SLOTS) continue;
+                const UINT bit=1u<<elements[i].InputSlot;
+                child->vertex_slots|=bit;
+                if (elements[i].InputSlotClass==D3D11_INPUT_PER_INSTANCE_DATA) child->instance_slots|=bit;
+            }
         }
         child->layout=layout;
         child->bytecode=NULL;

@@ -100,9 +100,10 @@ static UINT compact_geometry(struct inline_geometry *out,const struct vertex_bin
 }
 #endif
 
-static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL indexed,INT base)
+static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOOL indexed,INT base,
+        UINT instances,UINT first_instance)
 {
-    if (!count) return;
+    if (!count || !instances) return;
 #ifndef EXECUTE_ATLAS_DRAW
     if (count%3) d3d_fixture_unsupported();
 #endif
@@ -149,6 +150,10 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     /* A vertex shader using only system IDs has no input layout. Ignore
      * stale IA bindings. The host checks the shader's actual signature. */
     const BOOL generated=!layout && !indexed;
+#ifdef EXECUTE_ATLAS_DRAW
+    const BOOL instance_first=layout && (layout->instance_slots&(layout->vertex_slots&-layout->vertex_slots));
+    const BOOL instanced=instances!=1 || first_instance;
+#endif
     if (!stream_count) streams[stream_count++]=generated ? (struct vertex_binding){0} : context->vertices[0];
     struct fixture_buffer *vertex=streams[0].buffer;
     const UINT offset=streams[0].offset;
@@ -207,7 +212,11 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
             stride!=16 || context->viewport.Width!=surface->desc.Width ||
             context->viewport.Height!=surface->desc.Height ||
 #endif
-            (offset&3u) || (!indexed && !generated && (first>available || count>available-first)))
+            (offset&3u) || (!indexed && !generated &&
+#ifdef EXECUTE_ATLAS_DRAW
+            !instance_first &&
+#endif
+            (first>available || count>available-first)))
     {
         wined3d_mutex_unlock();
         d3d_fixture_unsupported();
@@ -248,7 +257,9 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     set_target_slices(&request,view);
     const BOOL custom_viewport=viewport.TopLeftX || viewport.TopLeftY || viewport.MinDepth ||
         viewport.MaxDepth!=1 || viewport.Width!=extent.right || viewport.Height!=extent.bottom;
-    const UINT header=viewport_offset+(custom_viewport ? 8 : 0);
+    const UINT instance_offset=viewport_offset+(custom_viewport ? 8 : 0);
+    const UINT header=instance_offset+(instanced ? 4 : 0);
+    if (instanced) state|=1u<<27;
     state|=((stream_count-1)<<8)|(pairs<<12)|(stencil ? 1<<17 : 0)|(custom_viewport ? 1<<18 : 0);
     UINT size=header*sizeof(UINT)+vsize+psize;
     D3D11_RECT clip={0,0,extent.right,extent.bottom};
@@ -264,7 +275,7 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
         }
     }
     struct inline_geometry geometry;
-    const UINT extra_bytes=indexed && stream_count==1 ?
+    const UINT extra_bytes=indexed && stream_count==1 && !instance_first ?
         compact_geometry(&geometry,streams,indices,context->index_offset,step,first,count,base,primitive&1) : 0;
     UINT *packet=size+extra_bytes<=sizeof(storage) ? storage : heap_alloc(size+extra_bytes);
     if (!packet || !snapshot_uniforms(packet+header,&vs->uniforms,context->constants[STAGE_VS]) ||
@@ -357,6 +368,11 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
         memcpy(packet+viewport_offset,&viewport,sizeof(viewport));
         packet[viewport_offset+6]=packet[viewport_offset+7]=0;
     }
+    if (instanced) {
+        packet[instance_offset]=instances;
+        packet[instance_offset+1]=first_instance;
+        packet[instance_offset+2]=packet[instance_offset+3]=0;
+    }
     request.command=indexed ? GFX_DRAW_INDEXED : GFX_DRAW_GEOMETRY;
     if (extra_bytes) {
         /* The two stream tokens carry byte lengths for an inline draw.
@@ -413,11 +429,21 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
 }
 static void WINAPI d3d_context_Draw(ID3D11DeviceContext *iface,UINT count,UINT first)
 {
-    draw_primitives(iface,count,first,FALSE,0);
+    draw_primitives(iface,count,first,FALSE,0,1,0);
 }
 #ifdef EXECUTE_ATLAS_DRAW
 static void WINAPI d3d_context_DrawIndexed(ID3D11DeviceContext *iface,UINT count,UINT first,INT base)
 {
-    draw_primitives(iface,count,first,TRUE,base);
+    draw_primitives(iface,count,first,TRUE,base,1,0);
+}
+static void WINAPI d3d_context_DrawInstanced(ID3D11DeviceContext *iface,UINT count,UINT instances,
+        UINT first,UINT first_instance)
+{
+    draw_primitives(iface,count,first,FALSE,0,instances,first_instance);
+}
+static void WINAPI d3d_context_DrawIndexedInstanced(ID3D11DeviceContext *iface,UINT count,UINT instances,
+        UINT first,INT base,UINT first_instance)
+{
+    draw_primitives(iface,count,first,TRUE,base,instances,first_instance);
 }
 #endif
