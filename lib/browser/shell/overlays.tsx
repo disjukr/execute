@@ -1,4 +1,4 @@
-import { createSignal, For, onSettled } from "solid-js";
+import { For, onSettled } from "solid-js";
 import { ShellButton } from "../shell-button";
 import type { Text } from "./labels";
 import { Mark, type MarkName } from "./icons";
@@ -39,14 +39,12 @@ export function CommandMenu(props: { menu: Popup; hide: () => void }) {
   const menu = props.menu;
   let element!: HTMLDivElement;
   const buttons = () => Array.from(element.querySelectorAll<HTMLButtonElement>("button:enabled"));
-  const [ready, setReady] = createSignal(false);
   const previous = document.activeElement;
   onSettled(() => {
     const bounds = element.parentElement!.getBoundingClientRect();
     element.style.left = Math.max(1, Math.min(menu.x-bounds.left, bounds.width-element.offsetWidth-2)) + "px";
     element.style.top = Math.max(1, Math.min(menu.y-bounds.top, bounds.height-element.offsetHeight-2)) + "px";
-    setReady(true);
-    requestAnimationFrame(() => buttons()[0]?.focus({preventScroll:true}));
+    buttons()[0]?.focus({preventScroll:true});
     const events = new AbortController();
     const close = (e: Event) => { if (!element.contains(e.target as Node)) props.hide(); };
     document.addEventListener("pointerdown", close, {capture:true,signal:events.signal});
@@ -60,7 +58,7 @@ export function CommandMenu(props: { menu: Popup; hide: () => void }) {
     props.hide();
     if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true});
   }
-  return <div class="es-popup" ref={element} role="menu" data-ready={ready()} onKeyDown={e => {
+  return <div class="es-popup" ref={element} role="menu" onKeyDown={e => {
     e.stopPropagation();
     if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); dismiss(); return; }
     if (!["ArrowUp","ArrowDown","Home","End"].includes(e.key)) return;

@@ -148,7 +148,6 @@
   box-shadow: 0 6px 18px #0002;
   overflow: auto;
 }
-.es-popup:not([data-ready]) { visibility: hidden; }
 .es-shell .es-popup hr { width: 100%; border: 0; border-top: 1px solid #0001; margin: 4px 0; }
 .es-shell .es-popup > button:where(:not(.execute-shell-button)) {
   color: inherit;
