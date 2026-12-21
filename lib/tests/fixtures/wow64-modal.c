@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "stock-window-probe.h"
 #include <commctrl.h>
 #include <shlobj.h>
 #include <wtsapi32.h>
@@ -983,6 +984,7 @@ static void check_menu_and_text(void)
 
 void start(void)
 {
+    check_stock_windows();
     HMODULE self=GetModuleHandleW(NULL);
     check_resources();
     check_font_callbacks();

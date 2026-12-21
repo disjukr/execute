@@ -604,6 +604,7 @@ enum {
     GUEST_ASYNC_KEYBOARD_BASE = 4096,
     GUEST_WINDOW_SIBLING_LIMIT = 32745
 };
+enum { GUEST_FRAME_HAS_MENU=1, GUEST_FRAME_ANSI_CONTROL=2 };
 /* A fixed 96-DPI guest frame, not the browser's CSS decorations. */
 enum {
     GUEST_DESKTOP_DPI = 96,

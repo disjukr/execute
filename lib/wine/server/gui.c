@@ -451,6 +451,7 @@ EXPORT("windowProcedure") unsigned window_procedure(unsigned tid,user_handle_t h
             w->class->ansi=action==WINDOW_PROCEDURE_CLASS_A;
         } SHARED_WRITE_END;
     } else if (action==WINDOW_PROCEDURE_SWAP) {
+        w->ansi_control=false;
         SHARED_WRITE_BEGIN(w->shared,window_shm_t) {
             shared->info.wndproc=candidate;
         } SHARED_WRITE_END;
@@ -1754,7 +1755,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     if (op==GUI_QUERY_WINDOW_RELATION && (arg==WINDOW_QUERY_UNICODE || arg==WINDOW_QUERY_HUNG)) {
         result[0]=result[1]=result[2]=result[3]=0;
         if (!current || !w || w->desktop!=display_desktop) return 1;
-        if (arg==WINDOW_QUERY_UNICODE) result[1]=w->shared->info.wndproc && !w->shared->ansi;
+        if (arg==WINDOW_QUERY_UNICODE) result[1]=w->shared->info.wndproc && !w->shared->ansi && !w->ansi_control;
         else if (w->thread && w->thread->queue) result[1]=is_queue_hung(w->thread->queue);
         return 1;
     }
@@ -2160,12 +2161,15 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         post_message(hwnd,0x80000001,op==GUI_REQUEST_MAXIMIZE ? SIZE_MAXIMIZED : SIZE_RESTORED,arg);
         return 1;
     case GUI_RECORD_WINDOW_FRAME: {
-        if (!w->has_surface_geometry || arg>1) return 0;
+        if (!w->has_surface_geometry || (arg&~(GUEST_FRAME_HAS_MENU|GUEST_FRAME_ANSI_CONTROL))) return 0;
+        /* An ANSI control uses a Unicode implementation behind the thunk.
+         * Keep the public encoding separate from the internal procedure. */
+        w->ansi_control=!!(arg&GUEST_FRAME_ANSI_CONTROL);
         const unsigned style=w->shared->info.style.ws;
         const int border=GUEST_FRAME_BORDER(style);
         w->frame_left=w->frame_right=w->frame_bottom=border;
         w->frame_top=border+GUEST_CAPTION_INSET(style)
-            +(arg && (style&WS_CAPTION) ? GUEST_FRAME_MENU : 0);
+            +((arg&GUEST_FRAME_HAS_MENU) && (style&WS_CAPTION) ? GUEST_FRAME_MENU : 0);
         w->window_rect.right=w->window_rect.left+w->client_rect.right+w->frame_left+w->frame_right;
         w->window_rect.bottom=w->window_rect.top+w->client_rect.bottom+w->frame_top+w->frame_bottom;
         if (!w->frame_recorded && !(style&(WS_VISIBLE|WS_CHILD)) && (style&WS_CAPTION)==WS_CAPTION)

@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "stock-window-probe.h"
 #ifdef TEST_WINE_WIN32U
 #include "win32u-services.h"
 __declspec(dllimport) ULONG_PTR WINAPI NtUserCallHwndParam(HWND,ULONG_PTR,DWORD);
@@ -107,6 +108,7 @@ static void check_geometry_limits(LPCWSTR name)
 }
 void start(void)
 {
+    check_stock_windows();
     static const WCHAR name[]=L"WindowGeometryFixture";
     WNDCLASSW cls={.lpszClassName=name,.lpfnWndProc=proc};
     if (!RegisterClassW(&cls)) ExitProcess(2);

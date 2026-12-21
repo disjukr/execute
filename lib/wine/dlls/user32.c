@@ -2466,9 +2466,8 @@ static BOOL finish_child_creation(HWND hwnd,DWORD style)
     return IsWindow(hwnd);
 }
 
-static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL unicode)
+static HWND create_window_impl(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL unicode,BOOL ansi_control)
 {
-    load_control_class(name);
     BOOL message_only=cs->hwndParent==HWND_MESSAGE;
 #ifdef EXECUTE_USER32_EDIT_FIXTURE
     if (edit_fixture_name(name)) {
@@ -2489,9 +2488,6 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
         return create_visible_child_fixture(cs,name,unicode,0);
 #endif
     const BOOL child=(cs->style&WS_CHILD) && !message_only;
-#ifndef EXECUTE_USER32_EDIT_FIXTURE
-    if (child && unicode) name=production_control_class(name);
-#endif
     if (child && (!unicode || !cs->hwndParent || (cs->style&WS_POPUP))) {
         SetLastError(!cs->hwndParent ? ERROR_INVALID_WINDOW_HANDLE : ERROR_NOT_SUPPORTED);
         return NULL;
@@ -2547,7 +2543,8 @@ static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL uni
 #endif
         return NULL;
     }
-    if (!GuiRequest(hwnd,GUI_RECORD_WINDOW_FRAME,menu,NULL)) {
+    unsigned frame=(menu ? GUEST_FRAME_HAS_MENU : 0) | (ansi_control ? GUEST_FRAME_ANSI_CONTROL : 0);
+    if (!GuiRequest(hwnd,GUI_RECORD_WINDOW_FRAME,frame,NULL)) {
         GuiRequest(hwnd,GUI_RELEASE_WINDOW,0,NULL);
 #ifdef _WIN64
         if (inherited_menu) DestroyMenu(inherited_menu);
@@ -2604,6 +2601,45 @@ fail:
     if (!child && (cs->style&WS_VISIBLE) && !GetFocus()) focus_window(hwnd,FALSE);
     return GuiRequest(hwnd,GUI_INVALIDATE,0,NULL) ? hwnd : NULL;
 #endif
+}
+static WCHAR *caption_to_wide(LPCSTR text);
+
+static HWND create_window(CREATESTRUCTW *cs,LPCWSTR name,HINSTANCE inst,BOOL unicode)
+{
+    load_control_class(name);
+#ifndef EXECUTE_USER32_EDIT_FIXTURE
+    /* A predefined class can also provide a top-level window. Only
+     * register it on demand when the app has not supplied its own class. */
+    if (cs->hwndParent!=HWND_MESSAGE) {
+        LPCWSTR class_name=name;
+        const struct guest_class_resources *res=find_class_resources(name);
+        if (!res) name=production_control_class(name);
+        if (!unicode) {
+            if (!res) res=find_class_resources(name);
+            WNDPROC proc=res ? read_class_info(res).lpfnWndProc : NULL;
+            /* The built-in controls keep Unicode text internally. Convert
+             * the ANSI CREATESTRUCT for WM_NCCREATE and WM_CREATE only. */
+            if (proc==static_control_proc || proc==button_control_proc || proc==production_edit_proc
+#ifdef _WIN64
+                || proc==combo_control_proc
+#endif
+               ) {
+                CREATESTRUCTW wide=*cs;
+                WCHAR *title=NULL;
+                if (!IS_INTRESOURCE(cs->lpszName)) {
+                    title=caption_to_wide((LPCSTR)cs->lpszName);
+                    if (!title) return NULL;
+                    wide.lpszName=title;
+                }
+                wide.lpszClass=class_name;
+                HWND hwnd=create_window_impl(&wide,name,inst,TRUE,TRUE);
+                if (title) HeapFree(GetProcessHeap(),0,title);
+                return hwnd;
+            }
+        }
+    }
+#endif
+    return create_window_impl(cs,name,inst,unicode,FALSE);
 }
 static const struct { HWND (*create_window)(CREATESTRUCTW *,LPCWSTR,HINSTANCE,BOOL); } wow_handlers={create_window};
 
