@@ -48,14 +48,22 @@ void start(void)
     float priority=1;
     VkDeviceQueueCreateInfo queue={.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueCount=1,.pQueuePriorities=&priority};
-    VkPhysicalDeviceDynamicRenderingFeatures rendering={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES};
+    VkPhysicalDeviceProvokingVertexFeaturesEXT provoking={
+        .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT};
+    VkPhysicalDeviceDynamicRenderingFeatures rendering={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES,
+        .pNext=&provoking};
     VkPhysicalDeviceBufferDeviceAddressFeatures address={
         .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES,.pNext=&rendering};
     VkPhysicalDeviceFeatures2 features={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,.pNext=&address};
     vkGetPhysicalDeviceFeatures2(adapter,&features);
     if (!address.bufferDeviceAddress || !rendering.dynamicRendering || !features.features.logicOp) ExitProcess(48);
-    VkPhysicalDeviceFeatures enabled={.logicOp=VK_TRUE};
+    if (!features.features.geometryShader || !features.features.multiViewport ||
+        !features.features.vertexPipelineStoresAndAtomics || !provoking.provokingVertexLast) ExitProcess(49);
+    VkPhysicalDeviceFeatures enabled={.logicOp=VK_TRUE,.geometryShader=VK_TRUE,.multiViewport=VK_TRUE,
+        .vertexPipelineStoresAndAtomics=VK_TRUE};
+    const char *extension=VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME;
     VkDeviceCreateInfo create={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.pNext=&address,
+        .enabledExtensionCount=1,.ppEnabledExtensionNames=&extension,
         .queueCreateInfoCount=1,.pQueueCreateInfos=&queue,.pEnabledFeatures=&enabled};
     VkDevice device;
     if (vkCreateDevice(adapter,&create,NULL,&device)!=VK_SUCCESS) ExitProcess(5);

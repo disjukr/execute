@@ -39,6 +39,12 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     PROC(vkBindBufferMemory);
     PROC(vkMapMemory);
     PROC(vkCreatePipelineLayout);
+    PROC(vkCreateDescriptorSetLayout);
+    PROC(vkCreateDescriptorPool);
+    PROC(vkAllocateDescriptorSets);
+    PROC(vkUpdateDescriptorSets);
+    PROC(vkDestroyDescriptorPool);
+    PROC(vkDestroyDescriptorSetLayout);
     PROC(vkCreateGraphicsPipelines);
     PROC(vkCreateCommandPool);
     PROC(vkAllocateCommandBuffers);
@@ -46,8 +52,12 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     PROC(vkCmdBeginRendering);
     PROC(vkCmdBindPipeline);
     PROC(vkCmdBindVertexBuffers);
+    PROC(vkCmdBindIndexBuffer);
+    PROC(vkCmdBindDescriptorSets);
+    PROC(vkCmdSetViewport);
     PROC(vkCmdSetScissor);
     PROC(vkCmdDraw);
+    PROC(vkCmdDrawIndexed);
     PROC(vkCmdEndRendering);
     PROC(vkCmdPipelineBarrier);
     PROC(vkCmdCopyImageToBuffer);
@@ -81,7 +91,7 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     if (vkBindImageMemory(device,image,pixels,0) || vkCreateImageView(device,&viewInfo,NULL,&view)) ExitProcess(53);
 
     VkBufferCreateInfo bufferInfo={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=READ+W*H*4,
-        .usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+        .usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT};
     VkBuffer buffer;
     if (vkCreateBuffer(device,&bufferInfo,NULL,&buffer)) ExitProcess(54);
     vkGetBufferMemoryRequirements(device,buffer,&req);
@@ -92,6 +102,9 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
         vkMapMemory(device,host,0,req.size,0,(void **)&mapped)) ExitProcess(55);
     static const float vertices[]={-1,-1,0,1, 3,-1,0,1, -1,3,0,1};
     for (uint32_t i=0;i<12;i++) ((float *)mapped)[i]=vertices[i];
+    /* firstIndex=1 skips the unused 16-bit prefix. */
+    mapped[16]=0x0000ffff;
+    mapped[17]=0x00020001;
 
     VkPipelineLayoutCreateInfo plan={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     VkPipelineLayout layout;
@@ -131,6 +144,63 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     VkPipeline pipeline;
     if (vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,NULL,&pipeline)) ExitProcess(57);
 
+    /* The second pipeline must run vertex atomics once per vertex, even
+     * though the geometry stage and two viewports amplify its output. */
+    VkBuffer counter;
+    bufferInfo.size=4;
+    bufferInfo.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    if (vkCreateBuffer(device,&bufferInfo,NULL,&counter)) ExitProcess(63);
+    vkGetBufferMemoryRequirements(device,counter,&req);
+    VkDeviceMemory counts=allocation(library,device,adapter,req,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    uint32_t *total;
+    if (vkBindBufferMemory(device,counter,counts,0) || vkMapMemory(device,counts,0,req.size,0,(void **)&total))
+        ExitProcess(64);
+    *total=7;
+    VkDescriptorSetLayoutBinding slot={0,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT};
+    VkDescriptorSetLayoutCreateInfo descriptorInfo={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount=1,.pBindings=&slot};
+    VkDescriptorSetLayout setLayout;
+    VkDescriptorPoolSize poolSize={VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1};
+    VkDescriptorPoolCreateInfo descPool={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .maxSets=1,.poolSizeCount=1,.pPoolSizes=&poolSize};
+    VkDescriptorPool descriptors;
+    if (vkCreateDescriptorSetLayout(device,&descriptorInfo,NULL,&setLayout) ||
+        vkCreateDescriptorPool(device,&descPool,NULL,&descriptors)) ExitProcess(65);
+    VkDescriptorSetAllocateInfo allocationInfo={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool=descriptors,.descriptorSetCount=1,.pSetLayouts=&setLayout};
+    VkDescriptorSet set;
+    if (vkAllocateDescriptorSets(device,&allocationInfo,&set)) ExitProcess(66);
+    VkDescriptorBufferInfo countData={counter,0,4};
+    VkWriteDescriptorSet update={.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=set,
+        .descriptorCount=1,.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&countData};
+    vkUpdateDescriptorSets(device,1,&update,0,NULL);
+    plan.setLayoutCount=1;
+    plan.pSetLayouts=&setLayout;
+    if (vkCreatePipelineLayout(device,&plan,NULL,&info.layout)) ExitProcess(67);
+    VkPipelineShaderStageCreateInfo expanded[]={
+        {.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_GEOMETRY_BIT,.pName="main",
+         .module=shader_module(library,device,splitGeometry,sizeof(splitGeometry))},
+        {.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_FRAGMENT_BIT,.pName="main",
+         .module=shader_module(library,device,flatFragment,sizeof(flatFragment))},
+        {.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_VERTEX_BIT,.pName="main",
+         .module=shader_module(library,device,countingVertex,sizeof(countingVertex))},
+    };
+    VkPipelineRasterizationProvokingVertexStateCreateInfoEXT last={
+        .sType=VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT,
+        .provokingVertexMode=VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT};
+    rs.pNext=&last;
+    VkDynamicState varying[]={VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+    dynamic.dynamicStateCount=2;
+    dynamic.pDynamicStates=varying;
+    vp.viewportCount=vp.scissorCount=2;
+    vp.pViewports=NULL;
+    info.stageCount=3;
+    info.pStages=expanded;
+    cb.logicOpEnable=VK_FALSE;
+    VkPipeline geometry;
+    if (vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,NULL,&geometry)) ExitProcess(68);
+
     VkCommandPoolCreateInfo poolInfo={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     VkCommandPool pool;
     if (vkCreateCommandPool(device,&poolInfo,NULL,&pool)) ExitProcess(58);
@@ -162,6 +232,15 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     rect.offset.x=W/2;
     vkCmdSetScissor(cmd,0,1,&rect);
     vkCmdDraw(cmd,3,1,0,0);
+    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,geometry);
+    vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,info.layout,0,1,&set,0,NULL);
+    VkViewport views[]={{0,0,W/2,H,0,1},{W/2,H,W/2,-H,0,1}};
+    VkRect2D clips[]={{{0,H/2},{W/2,H/2}},{{W/2,H/2},{W/2,H/2}}};
+    vkCmdSetViewport(cmd,0,1,&views[0]);
+    vkCmdSetViewport(cmd,1,1,&views[1]);
+    vkCmdSetScissor(cmd,0,2,clips);
+    vkCmdBindIndexBuffer(cmd,buffer,64,VK_INDEX_TYPE_UINT16);
+    vkCmdDrawIndexed(cmd,3,1,1,0,0);
     vkCmdEndRendering(cmd);
     barrier.oldLayout=barrier.newLayout;
     barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -177,12 +256,25 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd};
     if (vkEndCommandBuffer(cmd) || vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE) || vkQueueWaitIdle(queue))
         ExitProcess(60);
+    if (*total!=10) ExitProcess(69);
     for (unsigned y=0;y<H;y++) for (unsigned x=0;x<W;x++) {
         uint32_t want=x<W/2?0x0000ffff:0xffffff00; /* magenta XOR cyan, then cyan */
+        if (y>=H/2) {
+            want=x<W/2?0xff00ff00:0xffff0000; /* last vertex of each strip */
+            if (mapped[READ/4+y*W+x]!=want) ExitProcess(x<W/2?70:71);
+        }
         if (mapped[READ/4+y*W+x]!=want) ExitProcess(x<W/2?61:62);
     }
     vkDestroyCommandPool(device,pool,NULL);
     vkDestroyPipeline(device,pipeline,NULL);
+    vkDestroyPipeline(device,geometry,NULL);
+    for (unsigned i=0;i<3;i++) vkDestroyShaderModule(device,expanded[i].module,NULL);
+    vkDestroyDescriptorPool(device,descriptors,NULL);
+    vkDestroyPipelineLayout(device,info.layout,NULL);
+    vkDestroyDescriptorSetLayout(device,setLayout,NULL);
+    vkUnmapMemory(device,counts);
+    vkDestroyBuffer(device,counter,NULL);
+    vkFreeMemory(device,counts,NULL);
     for (unsigned i=0;i<2;i++) vkDestroyShaderModule(device,stages[i].module,NULL);
     vkDestroyPipelineLayout(device,layout,NULL);
     vkUnmapMemory(device,host);
