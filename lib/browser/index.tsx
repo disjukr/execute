@@ -660,6 +660,30 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     focusClient(w);
     focusWindow(w);
   }
+  function restoreAfterClose(w: DesktopWindow, hadFocus = false) {
+    // Removing a frame without a closing animation can fire focusout before
+    // the shell receives the event. An explicit owner may already have focus.
+    if (focused ? focused !== w : !hadFocus) return;
+    focusWindow(null);
+    // Finish retiring all surfaces of an exiting process before choosing the
+    // next window. A guest's own activation or a focused shell control wins.
+    queueMicrotask(() => {
+      if (disposed || focused || currentMenu || !document.hasFocus()) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && !w.element.contains(active)) return;
+      let next: DesktopWindow | undefined;
+      for (const candidate of windows()) {
+        const frame = candidate.element;
+        if (
+          candidate === w || !frame.isConnected || frame.hidden || frame.inert ||
+          candidate.guestHidden() || candidate.dwmCloaked() ||
+          candidate.taskbarMotion?.id === "minimize" || (candidate.exStyle & WS_EX_NOACTIVATE)
+        ) continue;
+        if (!next || +frame.style.zIndex > +next.element.style.zIndex) next = candidate;
+      }
+      if (next) activateVisible(next);
+    });
+  }
   function minimizeWindow(w: DesktopWindow) {
     if (!w.element.hidden && w.taskbarMotion?.id !== "minimize")
       moveWindowToTaskbar(w, true);
@@ -934,7 +958,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       if (e.kind === "surfaceHidden" && win) {
         if (peeked === win) peek();
         win.setGuestHidden(true);
-        if (focused === win) focusWindow(null);
+        restoreAfterClose(win, e.hadFocus);
       }
       if (
         e.kind === "surfaceClosed" ||
@@ -947,7 +971,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
             (e.kind === "processClosed" && match(w)) ||
             (e.kind === "surfaceClosed" && w === win)
           ) {
-            if (focused === w) focusWindow(null);
+            restoreAfterClose(w, e.kind === "surfaceClosed" && e.hadFocus);
             if (w.captionURL) {
               URL.revokeObjectURL(w.captionURL);
               urls.delete(w.captionURL);
