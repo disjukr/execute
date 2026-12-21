@@ -112,18 +112,27 @@ static DWORD WINAPI shared_code(void *arg)
     DWORD (*volatile tail_change)(void) = (void *)(code_page + 99);
     DWORD (*volatile branch)(ULONGLONG) = (void *)(code_page + 256);
     DWORD (*cross_page)(void) = (void *)(code_page + 4094);
+    DWORD (*volatile direct)(ULONGLONG) = (void *)(code_page + 8704);
+    DWORD (*volatile indirect)(ULONGLONG, void *) = (void *)(code_page + 8736);
     InterlockedIncrement(&arrived);
     while (!InterlockedCompareExchange(&phase,0,0)) {}
-    for (unsigned i=0; i<100000; ++i)
-        if (same_page() != 17 || branch(((ULONGLONG)i << 32) | seed) != i + 1) ExitProcess(39);
+    for (unsigned i=0; i<100000; ++i) {
+        ULONGLONG value = ((ULONGLONG)i << 32) | seed;
+        if (same_page() != 17 || branch(value) != i + 1 || direct(value) != i + 1 ||
+            indirect(value, code_page + 12800) != i + 1) ExitProcess(39);
+    }
     if (word_change() != 18 || tail_change() != 18) ExitProcess(39);
     if (cross_page() != 33) ExitProcess(39);
     volatile DWORD sum = seed;
     for (DWORD i=0; i<250000; ++i) sum += i;
     InterlockedIncrement(&checked);
     while (InterlockedCompareExchange(&phase,0,0) == 1) {}
-    for (unsigned i=0; i<100000; ++i)
-        if (same_page() != 29 || branch(((ULONGLONG)i << 32) | seed) != i + 9) return 2;
+    for (unsigned i=0; i<100000; ++i) {
+        ULONGLONG value = ((ULONGLONG)i << 32) | seed;
+        if (same_page() != 29 || branch(value) != i + 9 || direct(value) != i + 7 ||
+            indirect(value, code_page + 12800) != i + 7 ||
+            indirect(value, code_page + 288) != i + 9) return 2;
+    }
     if (word_change() != 30 || tail_change() != 0x10012) return 2;
     if (cross_page() != 289) return 2;
     return sum;
@@ -132,7 +141,7 @@ static DWORD WINAPI shared_code(void *arg)
 static void check_shared_code(void)
 {
     HANDLE workers[8];
-    SIZE_T size = 8192;
+    SIZE_T size = 16384;
     if (NtAllocateVirtualMemory((HANDLE)(LONG_PTR)-1,(void **)&code_page,0,&size,
                                 MEM_COMMIT|MEM_RESERVE,PAGE_EXECUTE_READWRITE)) ExitProcess(36);
     // Two unaligned 11-byte blocks. Change just one byte in the first
@@ -150,6 +159,13 @@ static void check_shared_code(void)
     static const unsigned char dest[] = {0x48,0xc1,0xe8,32, 0x83,0xc0,1, 0xc3}; // shr rax,32; add eax,1; ret
     for (unsigned i=0; i<sizeof(jump); ++i) code_page[256+i]=jump[i];
     for (unsigned i=0; i<sizeof(dest); ++i) code_page[288+i]=dest[i];
+    // Page three stays unchanged. Warm two paths into page four, then
+    // modify only their target and also give JMP RDX an unexpected target.
+    static const unsigned char direct[] = {0x48,0x89,0xc8, 0xe9,0xf8,0x0f,0,0}; // mov rax,rcx; jmp +4088
+    static const unsigned char indirect[] = {0x48,0x89,0xc8, 0xff,0xe2}; // mov rax,rcx; jmp rdx
+    for (unsigned i=0; i<sizeof(direct); ++i) code_page[8704+i]=direct[i];
+    for (unsigned i=0; i<sizeof(indirect); ++i) code_page[8736+i]=indirect[i];
+    for (unsigned i=0; i<sizeof(dest); ++i) code_page[12800+i]=dest[i];
     code_page[0] = code_page[4094] = 0xb8; // mov eax,imm32; ret
     code_page[1] = 17;
     code_page[4095] = 33;
@@ -165,6 +181,7 @@ static void check_shared_code(void)
     code_page[67 + 1] = 29;
     code_page[99 + 8] = 1;
     code_page[288 + 6] = 9;
+    code_page[12800 + 6] = 7;
     code_page[4096] = 1; // change only the second page of the crossing instruction
     InterlockedExchange(&phase,2);
     for (DWORD i=0; i<8; ++i) {
