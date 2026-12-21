@@ -50,7 +50,8 @@ export async function resolveSites(url, extra=[], resolve=lookup) {
 // visit. Limit discovery to the media naming scheme, and pin each answer
 // once using exactly the same address checks as a command-line host.
 const videoEdge = /^r{1,2}[0-9]{1,2}---sn-[a-z0-9-]{3,40}[a-z0-9]\.(?:googlevideo\.com|c\.youtube\.com)$/;
-const capacity = 16;
+const readBatchSize = 16;
+const abandonedSocketMs = 60000;
 
 // A long-lived HTTP response per socket exhausts the browser's HTTP/1.1
 // pool before the guest can write to its peers. Select from just the TCP
@@ -59,7 +60,7 @@ const capacity = 16;
 // other peers and a stopped reader naturally applies TCP backpressure.
 function receive(res,sockets,header) {
   const ids = header?.split(",") ?? [];
-  if (!ids.length || ids.length > capacity || new Set(ids).size !== ids.length ||
+  if (!ids.length || ids.length > readBatchSize || new Set(ids).size !== ids.length ||
       ids.some(id => !/^[0-9a-f-]{36}$/.test(id))) return res.writeHead(400).end();
   let timer;
   const waiting = [];
@@ -82,6 +83,10 @@ function receive(res,sockets,header) {
     const entry = sockets.get(id);
     if (!entry) return send(id,410);
     const {tcp,counts} = entry;
+    // An outstanding pull still owns the connection. The remote peer may
+    // have nothing to send for a long time while a video plays from cache.
+    // Refresh the abandoned-tab timer even on a poll with no payload.
+    tcp.setTimeout(abandonedSocketMs);
     function ready() {
       if (res.destroyed || res.writableEnded) return true;
       if (tcp.destroyed || tcp.readableEnded) {
@@ -151,15 +156,18 @@ export function siteTransport(initial, dial = createConnection, {youtubeMedia=fa
     const token = match[3];
     if (req.method === "POST" && !token) {
       const counts = stats[Number(match[1])];
-      if (!publicWeb && sockets.size >= capacity) { counts.refused++; return fail(503); }
       const id = randomUUID();
-      const tcp = dial({host:site.address, port, family:4, allowHalfOpen:true});
+      const tcp = dial({host:site.address, port, family:4, allowHalfOpen:true, noDelay:true});
       sockets.set(id,{tcp,site,port,counts});
-      tcp.setTimeout(60000, () => {
+      tcp.setTimeout(abandonedSocketMs, () => {
         if (!tcp.destroyed) counts.idleTimeouts++;
         tcp.destroy();
       });
-      tcp.on("error", () => { counts.errors++; tcp.destroy(); });
+      tcp.on("error", error => {
+        if (error.code==="ECONNREFUSED") counts.refused++;
+        counts.errors++;
+        tcp.destroy();
+      });
       tcp.once("close", () => {
         sockets.delete(id);
         if (!res.headersSent) fail(502);

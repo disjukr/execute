@@ -149,7 +149,8 @@ function fixture(options) {
     });
     socket.setTimeout=(ms,callback) => {
       assert.equal(ms,60000);
-      socket.once("timeout",callback);
+      if (callback) socket.once("timeout",callback);
+      else socket.refreshes=(socket.refreshes ?? 0)+1;
     };
     attempts.push({options,socket,sent});
     return socket;
@@ -201,7 +202,7 @@ test("web browsing pins public DNS answers and binds sockets to HTTP or HTTPS",a
   for (const [path,port,other] of [["0/",443,"0/http/"],["0/http/",80,"0/"]]) {
     const r=request("POST",path);
     const {socket,options}=attempts.at(-1);
-    assert.deepEqual(options,{host:site.address,port,family:4,allowHalfOpen:true});
+    assert.deepEqual(options,{host:site.address,port,family:4,allowHalfOpen:true,noDelay:true});
     socket.emit("connect");
     const id=r.headers["X-Connection"];
     assert.equal(request("DELETE",other+id).code,404);
@@ -254,7 +255,7 @@ test("TCP connections stay bound to the selected port and site through writes an
   assert.equal(attempts.length,0);
   const reply=request("POST","1/");
   const {options,socket,sent}=attempts[0];
-  assert.deepEqual(options,{host:"93.184.216.35",port:443,family:4,allowHalfOpen:true});
+  assert.deepEqual(options,{host:"93.184.216.35",port:443,family:4,allowHalfOpen:true,noDelay:true});
   socket.emit("connect");
   assert.equal(reply.code,200);
   const token=reply.headers["X-Connection"];
@@ -294,7 +295,8 @@ test("media checkpoints separate idle closures, transport errors and client shut
     const req=request("POST","2/");
     const {socket}=attempts.at(-1);
     socket.emit("connect");
-    if (event) socket.emit(event);
+    if (event==="error") socket.emit("error",Object.assign(Error("refused"),{code:"ECONNREFUSED"}));
+    else if (event) socket.emit(event);
     else request("DELETE","2/"+req.headers["X-Connection"]);
     assert.ok(socket.destroyed);
   }
@@ -305,23 +307,26 @@ test("media checkpoints separate idle closures, transport errors and client shut
   assert.equal(after.connections,3);
   assert.equal(after.idleTimeouts,1);
   assert.equal(after.errors,1);
+  assert.equal(after.refused,1);
   assert.equal(transport.stats[0].errors,0);
   transport.close();
 });
 
-test("capacity is shared and failed or cancelled requests release sockets",async () => {
+test("read batch size does not restrict live sockets and aborts release their own connections",async () => {
   const {attempts,request,transport}=fixture();
   const replies=Array.from({length:16},() => request("POST","0/"));
-  assert.equal(request("POST","1/").code,503);
-  assert.equal(attempts.length,16);
+  const extra=request("POST","1/");
+  assert.equal(attempts.length,17);
+  attempts[16].socket.emit("connect");
+  assert.equal(extra.code,200);
   const {socket}=attempts[0];
   const closed=once(socket,"close");
   socket.destroy();
   await closed;
   assert.equal(replies[0].code,502);
   const stream=request("POST","1/");
-  assert.equal(attempts.length,17);
-  const last=attempts[16].socket;
+  assert.equal(attempts.length,18);
+  const last=attempts[17].socket;
   const aborted=once(last,"close");
   stream.destroy();
   await aborted;
@@ -348,6 +353,7 @@ test("multiplexed reads honor backpressure, cancellation, EOF and idle peers",as
   const idle=read(...ids);
   await once(idle,"finish");
   assert.equal(idle.code,204);
+  assert.ok(sockets.every(tcp=>tcp.refreshes===2));
   assert.ok(sockets.every(tcp=>!tcp.listenerCount("readable")));
   const first=read(...ids);
   sockets[8].push(Buffer.alloc(65537,1));

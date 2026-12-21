@@ -444,12 +444,12 @@ unlisted hosts and additional resources may fail. Use trusted test sites
 and avoid sensitive logins. The launcher does not change the default
 network policy of other Execute applications.
 
-The loopback server handles up to 16 active TCP connections. It shares
-one HTTP read across sockets waiting for data, reads up to 64 KiB at a
-time and leaves idle sockets out of the host browser's HTTP connection
-pool. The guest still performs the TLS handshake and validates certificates.
-The per-host transfer counts distinguish connection capacity refusals,
-60-second idle timeouts and TCP errors. The YouTube playback checks
+The loopback server polls up to two batches of 16 sockets at once. Larger
+sets rotate between polls. Each response carries up to 64 KiB, leaving
+room in the host browser's HTTP connection pool for writes. Small writes
+go directly to TCP. The guest performs TLS and validates certificates.
+Read polls keep quiet connections alive while buffered media plays.
+Per-host counters record refused connections, abandoned sockets and TCP errors. The YouTube playback checks
 save a copy of the media host counters at each checkpoint and include
 current values in the minute-by-minute progress messages.
 
