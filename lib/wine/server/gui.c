@@ -1425,12 +1425,20 @@ EXPORT("registerRawInput") unsigned register_raw_input(unsigned tid,unsigned mou
     return 0;
 }
 
-/* A non-layered child draws on its top-level window's redirected surface.
+/* A frameless popup with full frame extension owns the alpha of its
+ * redirected surface, including the clear behind its child windows.
+ * A non-layered child draws on its top-level window's redirected surface.
  * Accumulate client origins in the same coordinates as the DWM margins,
  * independent of the density of the DC's backing store. */
-static bool dwm_glass_child(const struct window *w,const int *margins)
+static bool dwm_glass_dc(const struct window *w,const int *margins)
 {
-    if (!(w->shared->info.style.ws&WS_CHILD)) return false;
+    const unsigned style=w->shared->info.style.ws;
+    if (!(style&WS_CHILD)) {
+        const int *m=margins ? margins : w->dwm_margins;
+        return (style&WS_POPUP) && !(style&(WS_CAPTION|WS_THICKFRAME)) &&
+               !(w->shared->info.style.ex&WS_EX_LAYERED) &&
+               (m[0]<0 || m[1]<0 || m[2]<0 || m[3]<0);
+    }
     int64_t x=0,y=0;
     const struct window *p=w;
     while (p && (p->shared->info.style.ws&WS_CHILD)) {
@@ -2262,7 +2270,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
     }
     case GUI_BEGIN_PAINT:
         result[3]=(w->update_region ? 0 : GUEST_PAINT_EMPTY) |
-                  (dwm_glass_child(w,NULL) ? GUEST_PAINT_GLASS_CHILD : 0);
+                  (dwm_glass_dc(w,NULL) ? GUEST_PAINT_GLASS : 0);
         validate_whole_window(w);
         result[0]=w->client_rect.right;
         result[1]=w->client_rect.bottom;
@@ -2372,9 +2380,9 @@ EXPORT("extendDwmFrame") int extend_dwm_frame(unsigned tid,unsigned hwnd,int lef
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
     const int margins[]={left,right,top,bottom};
     if (!memcmp(w->dwm_margins,margins,sizeof(margins))) return 1;
-    /* Repaint descendants that enter or leave the extension. */
-    for (struct window *c=get_first_child(w);c;c=next_descendant(w,c)) {
-        if (c->in_destroy || !is_visible(c) || dwm_glass_child(c,NULL)==dwm_glass_child(c,margins)) continue;
+    /* Repaint windows that enter or leave the extension. */
+    for (struct window *c=w;c;c=next_descendant(w,c)) {
+        if (c->in_destroy || !is_visible(c) || dwm_glass_dc(c,NULL)==dwm_glass_dc(c,margins)) continue;
         struct region *update=create_empty_region();
         if (update) {
             set_region_rect(update,&c->client_rect);

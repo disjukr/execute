@@ -166,9 +166,10 @@ static LRESULT CALLBACK glass_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
 static LRESULT CALLBACK frame_proc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 {
     static unsigned stage;
+    if (hwnd==captionless && message==WM_PAINT) return glass_proc(hwnd,message,wp,lp);
     if (message == WM_LBUTTONUP && hwnd==target) {
         if (++stage == 1) {
-            if (extend(hwnd, -1, 0, 0, 0) != S_OK) ExitProcess(14);
+            if (extend(hwnd, -1, 0, 0, 0) != S_OK || extend(captionless,0,0,0,0)!=S_OK) ExitProcess(14);
             return 0;
         }
         if (extend(hwnd, 0, 0, 0, 0) != S_OK) ExitProcess(15);
@@ -282,7 +283,8 @@ void start(void)
         set(target, DWMWA_TEXT_COLOR, RGB(254, 220, 186)) != S_OK ||
         set(target, DWMWA_BORDER_COLOR, RGB(49, 66, 83)) != S_OK ||
         set(target, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND) != S_OK ||
-        extend(target, 20, 6, 34, 12) != S_OK) ExitProcess(12);
+        extend(target, 20, 6, 34, 12) != S_OK ||
+        extend(captionless,-1,-1,-1,-1)!=S_OK) ExitProcess(12);
     HWND group=CreateWindowExW(0,cls.lpszClassName,L"Nested samples",WS_VISIBLE|WS_CHILD,
                                60,18,13,30,target,NULL,NULL,NULL);
     cls.lpfnWndProc=glass_proc;

@@ -1,4 +1,4 @@
-/* The server resolves child glass with the paint geometry. A compatible
+/* The server resolves DWM glass with the paint geometry. A compatible
  * memory DC created via GetDC on the same window sees the same state. */
 HDC WINAPI ExecuteBeginWindowPaint(HWND hwnd,UINT *state)
 {
@@ -7,7 +7,7 @@ HDC WINAPI ExecuteBeginWindowPaint(HWND hwnd,UINT *state)
     DC *dc=get_dc_ptr(hdc);
     if (!dc) return NULL;
     browser_device *device=(browser_device *)dc->physDev;
-    InterlockedExchange(&device->window_backing->glass_child,!!(state[3]&GUEST_PAINT_GLASS_CHILD));
+    InterlockedExchange(&device->window_backing->glass_dc,!!(state[3]&GUEST_PAINT_GLASS));
     release_dc_ptr(dc);
     return hdc;
 }

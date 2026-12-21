@@ -422,7 +422,7 @@ enum guest_invalidate_flags {
 };
 enum guest_begin_paint_flags {
     GUEST_PAINT_EMPTY = 1,
-    GUEST_PAINT_GLASS_CHILD = 2
+    GUEST_PAINT_GLASS = 2
 };
 enum guest_update_rect {
     UPDATE_RECT_QUERY = 0,

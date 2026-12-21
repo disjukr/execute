@@ -286,8 +286,8 @@ BOOL WINAPI ExecuteDrawArgb(HDC hdc,INT x,INT y,INT width,INT height,
     /* Window surfaces are always RGBA. Only a selected DIB has a bit depth. */
     if ((clip_handle && !clip) || (target.bitmap && target.dib.bit_count!=32)) goto cleanup;
     BOOL window=copy_format(&target)==COPY_WINDOW_RGBA;
-    /* Preserve GDI+ alpha while double-buffering a glass child into a DDB. */
-    if (target.bitmap && target.glass_child) alpha_bitmap=TRUE;
+    /* Preserve GDI+ alpha while double-buffering a glass surface into a DDB. */
+    if (target.bitmap && target.glass_dc) alpha_bitmap=TRUE;
     RECT area=copy_visible_rect(&dc->device_rect,dst.x,dst.y,dst.w,dst.h);
     RECT piece;
     unsigned index=0;

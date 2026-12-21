@@ -138,7 +138,7 @@ struct window_dc_raster {
 };
 struct window_dc_backing {
     LONG refs;
-    volatile LONG glass_child;
+    volatile LONG glass_dc;
     volatile LONG upload_serial;
     struct window_dc_raster *current;
 };
@@ -1918,7 +1918,7 @@ BOOL WINAPI SetBrushOrgEx(HDC hdc,int x,int y,POINT *previous)
 typedef struct {
     dib_info dib;
     HBITMAP bitmap;
-    BOOL glass_child;
+    BOOL glass_dc;
 } paint_target;
 
 /* Window pixels are RGBA; selected DIB pixels use native Windows storage.
@@ -1930,7 +1930,7 @@ static BOOL get_paint_target(DC *dc,paint_target *target)
     struct printer_device *printer=as_printer_device(dc);
     if (printer && (printer->base.tid!=GetCurrentThreadId() || !device->bitmap)) return FALSE;
     target->bitmap=NULL;
-    target->glass_child=device->window_backing && device->window_backing->glass_child;
+    target->glass_dc=device->window_backing && device->window_backing->glass_dc;
     if (device->display_metrics_only) return FALSE;
     if (device->hwnd) {
         target->dib=device->dib;
@@ -1944,7 +1944,7 @@ static BOOL get_paint_target(DC *dc,paint_target *target)
         return FALSE; /* The compact drawing primitives require byte-addressable pixels. */
     }
     target->bitmap=handle;
-    if (bitmap->dib_section) target->glass_child=FALSE;
+    if (bitmap->dib_section) target->glass_dc=FALSE;
     target->dib=(dib_info){
         .stride=bitmap->height<0 ? (int)bitmap->stride : -(int)bitmap->stride,
         .bit_count=bitmap->bpp, .color_table_size=bitmap->bpp==8 ? 256 : 0,
@@ -2138,7 +2138,7 @@ BOOL WINAPI PatBlt(HDC hdc,int x,int y,int w,int h,DWORD rop)
             unsigned next=0;
             RECT piece;
             while (ok && next_clip_rect(clip,&next,&mapped,&piece)) {
-                if (!target.bitmap && target.glass_child && (rop==BLACKNESS ||
+                if (!target.bitmap && target.glass_dc && (rop==BLACKNESS ||
                     (rop==PATCOPY && !brush.hollow && !brush.width && !(brush.solid&0xffffff))))
                     paint_target_rect(&target,&piece,0,0);
                 else if (use_brush) paint_brush_rect(&target,&piece,&brush,rop==PATINVERT ? R2_XORPEN : R2_COPYPEN);
@@ -2608,13 +2608,13 @@ done:
 }
 HDC WINAPI CreateCompatibleDC(HDC parent)
 {
-    BOOL glass_child=FALSE;
+    BOOL glass_dc=FALSE;
     if (parent) {
         DC *from=get_dc_ptr(parent);
         if (!from) return NULL;
         if (from->physDev!=&from->nulldrv && !as_printer_device(from)) {
             browser_device *view=(browser_device *)from->physDev;
-            glass_child=view->window_backing && view->window_backing->glass_child;
+            glass_dc=view->window_backing && view->window_backing->glass_dc;
         }
         release_dc_ptr(from);
     }
@@ -2624,7 +2624,7 @@ HDC WINAPI CreateCompatibleDC(HDC parent)
     if (!h) return NULL;
     DC *dc=get_dc_ptr(h);
     ((browser_device *)dc->physDev)->bitmap=GDI_inc_ref_count(stock);
-    ((browser_device *)dc->physDev)->window_backing->glass_child=glass_child;
+    ((browser_device *)dc->physDev)->window_backing->glass_dc=glass_dc;
     release_dc_ptr(dc);
     return h;
 }
@@ -3705,7 +3705,7 @@ static BOOL copy_dib(DC *dst,const RECT *source_bounds,const paint_target *targe
      * Preserve DIB alpha for the compositor to resolve against the owner's
      * DWM settings. Ordinary display DCs still receive opaque GDI paint. */
     const browser_device *device=(const browser_device *)dst->physDev;
-    BOOL glass=source_copy && src_format==COPY_BGRX && dst_format==COPY_WINDOW_RGBA && target->glass_child;
+    BOOL glass=source_copy && src_format==COPY_BGRX && dst_format==COPY_WINDOW_RGBA && target->glass_dc;
     BOOL overlay=source_copy && src_format==COPY_BGRX && dst_format==COPY_WINDOW_RGBA &&
         device->borrowed_window_dc && !device->window_backing;
     BOOL raw=src_format==dst_format &&
