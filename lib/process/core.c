@@ -2214,6 +2214,19 @@ uint64_t execute_exchange_guest_software_filter(uint64_t);
 uint32_t execute_guest_software_terminal(uintptr_t,uintptr_t,unsigned);
 int32_t execute_direct_unhandled_filter(uintptr_t);
 
+/* GUI thunks below the current stack pointer do not retire a guest
+ * instruction. If their temporary packet straddles the guard page, take
+ * the same stack-growth path as a callback push. The caller still checks
+ * access, including on alternate stacks and at the reservation boundary. */
+static uint64_t gui_stack_packet(size_t size)
+{
+    const uint64_t sp=regs.gpr[4], scratch=(sp-size)&~UINT64_C(15);
+    if (sp<=active->stack_top && sp>=active->stack_limit &&
+        scratch>=active->stack_bottom && scratch<active->stack_limit &&
+        grow_guest_stack(active->teb,active->stack_bottom,&active->stack_limit,scratch)) return 0;
+    return scratch;
+}
+
 /* The broker owns both window fields. Only a procedure replacement needs
  * executable memory. User data is a pointer-sized value, never a guest PC. */
 static uint64_t window_procedure_long(uint64_t hwnd,uint64_t candidate,unsigned op,int for_send)
@@ -2223,7 +2236,7 @@ static uint64_t window_procedure_long(uint64_t hwnd,uint64_t candidate,unsigned 
         return 0;
     }
     if (!op) candidate=0;
-    const uint64_t scratch=(regs.gpr[4]-8)&~UINT64_C(15);
+    const uint64_t scratch=gui_stack_packet(8);
     uint64_t old=0;
     unsigned status=0;
     begin_mapping();
@@ -2252,7 +2265,7 @@ static unsigned prepare_updown_fixture_send(uint64_t hwnd,uint32_t msg,uint64_t 
     struct {uint64_t wp,lp,proc;} args;
     struct {uint64_t source,id,proc;} packet={0};
     unsigned status=0xc000000d, action=UPDOWN_FIXTURE_SEND_SCALAR;
-    const uint64_t scratch=(regs.gpr[4]-sizeof(packet))&~UINT64_C(15);
+    const uint64_t scratch=gui_stack_packet(sizeof(packet));
     begin_mapping();
     if (!hwnd || hwnd>UINT32_MAX) { status=0xc0000008; goto done; }
     if (!guest_can_access(in,sizeof(args),READ|WRITE) ||
@@ -2314,7 +2327,7 @@ static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint64_t value,int
 
     /* Win64 has no red zone. Reserve 16 aligned bytes below the caller's RSP;
      * the callback entry allocates its own frame strictly below this block. */
-    uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+    uint64_t scratch=gui_stack_packet(16);
     uint32_t words[4];
     if (!guest_can_access(scratch,sizeof(words),WRITE|READ)) {
         set_last_error(998); /* ERROR_NOACCESS */
@@ -2362,7 +2375,7 @@ static uint64_t window_style_long(uint32_t hwnd,int32_t index,uint64_t value,int
 }
 
 static uint32_t input_window(unsigned query) {
-    const uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+    const uint64_t scratch=gui_stack_packet(16);
     uint32_t words[4];
     if (!guest_can_access(scratch,sizeof(words),WRITE|READ) ||
         !gui_request(0,GUI_QUERY_INPUT_WINDOW,query,scratch)) return 0;
@@ -2379,7 +2392,7 @@ static uint64_t guest_focus_callback(uint32_t hwnd,unsigned stage,uint64_t scrat
 }
 static uint32_t change_guest_focus(uint32_t hwnd)
 {
-    const uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+    const uint64_t scratch=gui_stack_packet(16);
     uint32_t words[4];
     if (!guest_can_access(scratch,sizeof(words),WRITE|READ)) {
         set_last_error(998);
@@ -2413,7 +2426,7 @@ static uint32_t window_query(uint32_t hwnd,unsigned op,uint64_t arg) {
         set_last_error(87);
         return 0;
     }
-    uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+    uint64_t scratch=gui_stack_packet(16);
     uint32_t words[4];
     if (!guest_can_access(scratch,sizeof(words),WRITE|READ)) {
         set_last_error(998); /* ERROR_NOACCESS */
@@ -2441,7 +2454,7 @@ static uint32_t window_query(uint32_t hwnd,unsigned op,uint64_t arg) {
 
 static int read_window_geometry(uint32_t hwnd,unsigned kind,uint32_t words[4])
 {
-    uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+    uint64_t scratch=gui_stack_packet(16);
     if (!guest_can_access(scratch,4*sizeof(*words),WRITE|READ)) {
         set_last_error(998); /* ERROR_NOACCESS */
         return 0;
@@ -2641,7 +2654,7 @@ static unsigned read_dpi(uint64_t identity,unsigned op)
         set_last_error(87);
         return 0;
     }
-    uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+    uint64_t scratch=gui_stack_packet(16);
     uint32_t words[4];
     if (!guest_can_access(scratch,sizeof(words),WRITE|READ)) {
         set_last_error(998);
@@ -2734,7 +2747,7 @@ static uint64_t guest_window_property(uint64_t hwnd,uint64_t key,uint64_t value,
             return 0;
         }
     }
-    const uint64_t scratch=(regs.gpr[4]-sizeof(request))&~UINT64_C(15);
+    const uint64_t scratch=gui_stack_packet(sizeof(request));
     const unsigned bytes=16+request.chars*2;
     if (!guest_can_access(scratch,bytes,WRITE|READ)) {
         set_last_error(998);
@@ -2754,7 +2767,7 @@ static uint64_t guest_window_property(uint64_t hwnd,uint64_t key,uint64_t value,
 
 static int read_screen_snapshot(int32_t size[2],unsigned query)
 {
-    const uint64_t scratch=(regs.gpr[4]-8)&~UINT64_C(15);
+    const uint64_t scratch=gui_stack_packet(8);
     if (!guest_can_access(scratch,8,READ|WRITE)) {
         set_last_error(998);
         return 0;
@@ -2828,7 +2841,7 @@ static unsigned read_window_caption(uint32_t hwnd,uint64_t output,int32_t capaci
 {
     if (capacity<0) return 0;
     if (!capacity) {
-        const uint64_t scratch=(regs.gpr[4]-16)&~UINT64_C(15);
+        const uint64_t scratch=gui_stack_packet(16);
         uint32_t words[4];
         if (!guest_can_access(scratch,sizeof(words),WRITE|READ)) return 0;
         if (!gui_request(hwnd,GUI_READ_WINDOW_CAPTION,0,scratch)) {
@@ -2906,7 +2919,7 @@ static unsigned query_gui_thread_info(uint32_t tid,uint64_t output)
     } info={0};
     _Static_assert(sizeof(info)==72 && offsetof(struct gui_thread_info64,caret_rect)==56,
                    "AMD64 GUITHREADINFO ABI");
-    const uint64_t scratch=(regs.gpr[4]-48)&~UINT64_C(15);
+    const uint64_t scratch=gui_stack_packet(48);
     uint32_t words[GUEST_GUI_THREAD_INFO_WORDS];
     if (!guest_can_access(output,4,READ)) {
         set_last_error(998);
@@ -2986,7 +2999,7 @@ static unsigned build_guest_hwnd_list(uint32_t first,unsigned count,uint64_t out
         uint32_t capacity,required;
     } io={.buffer=output,.capacity=count};
     if (io.capacity>GUEST_WINDOW_SIBLING_LIMIT) io.capacity=GUEST_WINDOW_SIBLING_LIMIT;
-    const uint64_t scratch=(regs.gpr[4]-sizeof(io))&~UINT64_C(15);
+    const uint64_t scratch=gui_stack_packet(sizeof(io));
     if (!guest_can_access(size,4,WRITE) ||
         (io.capacity && !guest_can_access(output,io.capacity*8,WRITE)) ||
         !guest_can_access(scratch,sizeof(io),WRITE|READ)) return 0xc0000005;
