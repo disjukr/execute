@@ -256,7 +256,7 @@ folders intact. Only detected apps appear. No app installers are downloaded.
 | `bandizip` | Open `sample.zip`, test the archive and extract `자료\한글.txt`. Its contents are `Execute 42`. Use `메모.txt` to create a new archive. |
 | `bandiview` | Open `sample.png` in BandiView. The tested 7.25 GUI currently reports initialization error 3. |
 | `convert` | Run `bv.exe conv` and preview the JPEG produced from the PNG test card. |
-| `blender` | Start Blender with factory settings and offline mode. For the 5.2 GUI with software OpenGL, use [the isolated Blender desktop](#isolated-blender-desktop). |
+| `blender` | Start Blender with factory settings and offline mode. For the 5.2 GUI with Vulkan or software OpenGL, use [the isolated Blender desktop](#isolated-blender-desktop). |
 | `render` | Run Blender in the background, save and reopen `first.blend`, then render a 96×96 PNG with Cycles on the CPU. This can take a few minutes. |
 
 Right-click empty desktop space to run the two command-line tests in
@@ -284,11 +284,58 @@ or `--runtime <directory>` to select a specific `--with-tests` build.
 Run `node --test dev/windows-apps.test.mjs` to check app discovery, samples,
 the lazy filesystem and the local HTTP routes without installed apps.
 
+## Godot on Vulkan
+
+Use a WebGPU browser on Windows and the standard (GDScript)
+[Godot 4.5.1 Win64 editor](https://github.com/godotengine/godot/releases/tag/4.5.1-stable).
+Extract `Godot_v4.5.1-stable_win64.exe` into `build/godot/`. Copy the
+`2d/pong` and `3d/csg` directories from the
+[official demos](https://github.com/godotengine/godot-demo-projects/tree/52e30044658448149b04e8f69b475eebbfbd8f6e)
+under `build/godot/projects/`. Keep each project's `project.godot` and
+resources together. The executable and demos stay outside Git.
+
+```sh
+pnpm dev:godot
+pnpm dev:godot --play
+pnpm dev:godot --project build/godot/projects/3d/csg --play
+pnpm dev:godot --exe D:/Godot/Godot.exe --project D:/demo
+pnpm dev:godot --manager
+```
+
+Open the printed local URL and allow several minutes for startup. The
+default opens Pong in the editor. Click **Run Project** (or press F5
+with the guest focused) and use W and S to move the left paddle.
+`--play` imports the project with Godot's headless importer, then launches
+the game from the same virtual disk. In CSG, click **Next** to change the
+Boolean operation on the shapes. `--manager` starts the project manager
+with an empty project list.
+
+The launcher requests Vulkan with the Mobile renderer. Use
+`--method forward_plus` to try Forward+. To select the same backend for
+the game launched from the editor, the launcher supplies a guest-only
+`C:\Project\override.cfg` unless the project already has one.
+The launcher excludes symbolic links, version control directories and the
+host's `.godot` cache. Keep the URL private since it serves the executable
+and files in the selected project. Guest processes can communicate over
+session-local TCP. There is no external network provider or host write
+access. Reloading the tab loses all edits and imported data.
+Stop the server with Ctrl+C.
+
 ## Isolated Blender desktop
 
 Use the Windows x64 installation in `%ProgramFiles%\Blender Foundation\Blender 5.2`.
-From a local copy of `pal1000/mesa-dist-win`'s
-`mesa3d-26.3.2-release-mingw.7z`, put just `x64/opengl32.dll` and
+For Vulkan, open the printed URL in a WebGPU browser. This runs the
+installed Blender with `--gpu-backend vulkan` on Execute's Win64 driver.
+The first Quick Setup window took about four minutes on the test PC.
+Dismiss Quick Setup and the splash screen, then try the viewport controls
+below. No extra driver DLLs are needed.
+
+```sh
+pnpm dev:blender --vulkan
+```
+
+For the default software OpenGL path, use a local copy of `pal1000/mesa-dist-win`'s
+`mesa3d-26.3.2-release-mingw.7z`. Put just `x64/opengl32.dll` and
 `x64/libgallium_wgl.dll` in `build/mesa3d-26.3.2/x64/` under the repository,
 or point `--mesa` at their directory. Leave the installed Blender and
 Windows directories untouched. The launcher verifies both files by SHA-256
@@ -309,7 +356,7 @@ G, X, 2, Enter to move the cube. Try Ctrl+Z, Tab to enter Edit Mode, S,
 Z, 2, Enter and Tab to stretch its mesh. Wait for the redraw between
 operations. Ctrl+S and Ctrl+O save and reopen a scene on the guest disk.
 
-This desktop has no guest network, host file picker or file downloads.
+This desktop has no external network access, host file picker or file downloads.
 Blender starts in offline mode with automatic script execution disabled.
 **Closing or reloading the tab discards saved files.** Use the separate
 Windows apps desktop for CPU rendering of a local scene or downloading

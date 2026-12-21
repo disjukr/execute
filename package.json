@@ -10,6 +10,7 @@
     "dev:chrome": "node dev/windows-chrome.mjs --serve --lang ko",
     "dev:apps": "node dev/windows-apps.mjs",
     "dev:blender": "node dev/windows-blender.mjs",
+    "dev:godot": "node dev/windows-godot.mjs",
     "dev:windows-host": "pnpm build:runtime && vite --config dev/vite.config.ts --mode windows-host",
     "test:windows-host": "node --test dev/windows-host.test.ts",
     "check": "tsc --noEmit",

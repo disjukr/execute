@@ -65,7 +65,7 @@ function defaults() {
   };
 }
 
-function walk(root,accept,visit,sub="") {
+export function walk(root,accept,visit,sub="") {
   for (const item of readdirSync(join(root,sub),{withFileTypes:true})) {
     const path=sub ? sub+"/"+item.name : item.name;
     if (item.isSymbolicLink() || !accept(path,item.isDirectory())) continue;
@@ -150,7 +150,7 @@ export function appServer(runtime,{inputs,manifest}) {
         if (!lstatSync(file).isFile() || realpathSync(file)!==file) return res.writeHead(404).end();
       } catch { return res.writeHead(404).end(); }
     }
-    if (manifest.isolatedBlender) {
+    if (manifest.isolated) {
       res.setHeader("Content-Security-Policy","default-src 'self'; connect-src 'self'; "+
         "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; "+
         "img-src 'self' blob: data:; font-src 'self' blob:; object-src 'none'; base-uri 'none'; "+

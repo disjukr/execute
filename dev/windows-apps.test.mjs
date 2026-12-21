@@ -11,6 +11,7 @@ import {installedFiles} from "../lib/tests/installed-files.ts";
 import {profileRegistry} from "../lib/tests/chrome-profile.ts";
 import {appInputs,appServer,samplePDF} from "./windows-apps.mjs";
 import {blenderInputs,mesaFiles} from "./windows-blender.mjs";
+import {godotInputs} from "./windows-godot.mjs";
 import {windowsTestRuntime} from "./windows-test-runtime.mjs";
 
 function setup(t) {
@@ -28,6 +29,44 @@ function setup(t) {
   };
   return {file,root};
 }
+
+test("Vulkan shortcuts load only the requested Windows app and guest project",async t=>{
+  const {file,root}=setup(t);
+  const exe=file("Godot/bin.exe");
+  file("Godot/editor_data/recent");
+  const project=join(root,"Demo");
+  file("Demo/project.godot");
+  file("Demo/한글/icon.png.import");
+  file("Demo/.godot/imported/host-cache");
+  file("Demo/.git/HEAD");
+  const {inputs,manifest}=godotInputs({exe,project});
+  assert.equal(manifest.isolated,"vulkan");
+  assert.deepEqual(manifest.files.map(f=>f.path).sort(),[
+    "C:\\Godot\\Godot.exe","C:\\Godot\\_sc_","C:\\Project\\override.cfg",
+    "C:\\Project\\project.godot","C:\\Project\\한글\\icon.png.import",
+  ]);
+  assert.equal(inputs[0],exe);
+  assert.match(inputs.at(-1).toString(),/renderer\/rendering_method="mobile"/);
+  const override=file("Demo/override.cfg");
+  const existing=godotInputs({exe,project,method:"forward_plus"});
+  assert.equal(existing.inputs.length,inputs.length);
+  assert.ok(existing.inputs.includes(override));
+  assert.equal(manifest.prepare,undefined);
+  assert.ok(manifest.shortcuts[0].args.includes("--editor"));
+  const {manifest:play}=godotInputs({exe,project,play:true,method:"forward_plus"});
+  assert.deepEqual(play.prepare.args,["--headless","--path","C:\\Project","--import"]);
+  assert.equal(play.prepare.path,play.shortcuts[0].path);
+  assert.deepEqual(play.shortcuts[0].args,["--rendering-driver","vulkan","--rendering-method",
+    "forward_plus","--single-window","--path","C:\\Project"]);
+  assert.equal(godotInputs({exe,manager:true}).inputs.length,2);
+  assert.throws(()=>godotInputs({exe,project:root}),/Missing project.godot/);
+  assert.throws(()=>godotInputs({exe,project,method:"gl_compatibility"}),/--method/);
+  file("Blender Foundation/Blender 5.2/blender.exe");
+  const blender=await blenderInputs(undefined,root);
+  assert.equal(blender.manifest.isolated,"vulkan");
+  assert.ok(!blender.manifest.files.some(f=>/opengl32|gallium/i.test(f.path)));
+  assert.deepEqual(blender.manifest.shortcuts[0].args.slice(-2),["--gpu-backend","vulkan"]);
+});
 
 test("Chrome and apps reuse a complete runtime without overwriting live sessions",t=>{
   const {file,root}=setup(t);
@@ -162,7 +201,7 @@ test("isolated Blender restricts the guest page and its workers to local assets"
   file("tests/windows-apps.html");
   file("assets/process-worker.js");
   file("demo/demo.js");
-  const {server,entry}=appServer(root,{inputs:[],manifest:{isolatedBlender:true}});
+  const {server,entry}=appServer(root,{inputs:[],manifest:{isolated:"opengl"}});
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   t.after(()=>{server.closeAllConnections();server.close();});
   const url=new URL(entry,"http://127.0.0.1:"+server.address().port);

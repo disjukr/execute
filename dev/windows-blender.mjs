@@ -28,7 +28,7 @@ export function mesaFiles(directory) {
 }
 
 export async function blenderInputs(mesa,programs=process.env.ProgramFiles??"C:/Program Files") {
-  const libraries=mesaFiles(mesa);
+  const libraries=mesa ? mesaFiles(mesa) : [];
   const folder=join(programs,"Blender Foundation","Blender 5.2");
   const data=await appInputs({open:"blender"},{blender:[folder]});
   const {manifest,inputs}=data;
@@ -42,24 +42,25 @@ export async function blenderInputs(mesa,programs=process.env.ProgramFiles??"C:/
     manifest.files.push({path,size:data.length});
   }
   shortcut.cwd=base;
-  shortcut.args.push("--gpu-backend","opengl");
-  manifest.isolatedBlender=true;
+  manifest.isolated=mesa ? "opengl" : "vulkan";
+  shortcut.args.push("--gpu-backend",manifest.isolated);
   return data;
 }
 
 if (import.meta.main) {
   const {values}=parseArgs({options:{
-    mesa:{type:"string",default:"build/mesa3d-26.3.2/x64"},
+    mesa:{type:"string"},vulkan:{type:"boolean"},
     rebuild:{type:"boolean"},help:{type:"boolean"},
   }});
   if (values.help) {
-    console.log("pnpm dev:blender [--mesa PATH_TO_X64] [--rebuild]\n"+
-      "Requires Blender 5.2 and the x64 DLLs from mesa3d-26.3.2-release-mingw.7z.");
+    console.log("pnpm dev:blender [--vulkan | --mesa PATH_TO_X64] [--rebuild]\n"+
+      "Requires Blender 5.2. The default OpenGL backend uses the x64 DLLs from mesa3d-26.3.2-release-mingw.7z.");
   } else {
-    const data=await blenderInputs(values.mesa);
+    if (values.vulkan && values.mesa!==undefined) throw Error("Choose one graphics backend.");
+    const data=await blenderInputs(values.vulkan ? undefined : values.mesa || "build/mesa3d-26.3.2/x64");
     const {server,entry}=appServer(realpathSync(windowsTestRuntime(values.rebuild)),data);
     server.listen(0,"127.0.0.1",()=>{
-      console.log("Blender 5.2 · isolated guest · offline software OpenGL");
+      console.log("Blender 5.2 · isolated guest · offline "+(values.vulkan?"Vulkan":"software OpenGL"));
       console.log("http://127.0.0.1:"+server.address().port+entry);
       console.log("Startup can take several minutes. Reloading discards guest files. Close with Ctrl+C.");
     });
