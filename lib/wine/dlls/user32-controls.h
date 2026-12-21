@@ -61,7 +61,7 @@ static void control_draw_caption(HWND hwnd, HDC dc, RECT rect, UINT flags)
             if (flags&DT_CENTER) x+=(width-size.cx)/2;
             else if (flags&DT_RIGHT) x+=width-size.cx;
             ExtTextOutW(dc,x,y,ETO_CLIPPED,&rect,text+start,end-start,NULL);
-            if (mnemonic>=start && mnemonic<end) {
+            if (!(flags&DT_HIDEPREFIX) && mnemonic>=start && mnemonic<end) {
                 SIZE prefix={0},letter;
                 if ((mnemonic==start || GetTextExtentPoint32W(dc,text+start,mnemonic-start,&prefix)) &&
                     GetTextExtentPoint32W(dc,text+mnemonic,1,&letter)) {
@@ -197,6 +197,7 @@ static LRESULT CALLBACK static_control_proc(HWND hwnd, UINT msg, WPARAM wp, LPAR
     return DefWindowProcW(hwnd,msg,wp,lp);
 }
 
+#include "user32-theme.h"
 #include "user32-button.h"
 #ifdef _WIN64
 #include "user32-combo.h"

@@ -1,6 +1,10 @@
 /* Unicode push buttons, radio buttons, check boxes and owner-drawn buttons. Messages follow
  * Wine dlls/user32/button.c. SPDX-License-Identifier: LGPL-2.1-or-later */
-enum { BUTTON_FONT=0, BUTTON_STATE=sizeof(LONG_PTR), BUTTON_PRESSED=0x40 };
+enum {
+    BUTTON_FONT=0, BUTTON_STATE=sizeof(LONG_PTR),
+    BUTTON_PRESSED=0x20, BUTTON_MOUSE=0x40, BUTTON_HOT=0x200,
+    BUTTON_VERSIONED=0x10000
+};
 
 static BOOL button_radio_type(UINT type)
 {
@@ -135,21 +139,27 @@ static void button_paint(HWND hwnd, HDC dc, DWORD style)
         if (style&BS_LEFTTEXT) rect.right-=size+3;
         else rect.left+=size+3;
     } else {
-        if (type==BS_DEFPUSHBUTTON) {
-            FrameRect(dc,&rect,GetSysColorBrush(COLOR_WINDOWFRAME));
-            InflateRect(&rect,-1,-1);
+        int visual=style&WS_DISABLED ? PBS_DISABLED : pressed ? PBS_PRESSED :
+            state&BUTTON_HOT ? PBS_HOT : type==BS_DEFPUSHBUTTON ? PBS_DEFAULTED : PBS_NORMAL;
+        if (!(state&BUTTON_VERSIONED) || !control_paint_theme(hwnd,dc,BP_PUSHBUTTON,visual,&rect)) {
+            if (type==BS_DEFPUSHBUTTON) {
+                FrameRect(dc,&rect,GetSysColorBrush(COLOR_WINDOWFRAME));
+                InflateRect(&rect,-1,-1);
+            }
+            control_bevel(dc,rect,pressed);
+            InflateRect(&rect,-3,-3);
+            if (pressed) OffsetRect(&rect,1,1);
         }
-        control_bevel(dc,rect,pressed);
-        InflateRect(&rect,-3,-3);
-        if (pressed) OffsetRect(&rect,1,1);
     }
     UINT flags=style&BS_MULTILINE ? DT_WORDBREAK : DT_SINGLELINE;
     UINT align=style&BS_CENTER;
     if (align==BS_RIGHT) flags|=DT_RIGHT;
     else if (align==BS_CENTER || (!align && !check)) flags|=DT_CENTER;
     if ((style&BS_VCENTER)!=BS_TOP && !(style&BS_MULTILINE)) flags|=DT_VCENTER;
+    UINT ui=(UINT)SendMessageW(hwnd,WM_QUERYUISTATE,0,0);
+    if (ui&UISF_HIDEACCEL) flags|=DT_HIDEPREFIX;
     control_draw_caption(hwnd,dc,rect,flags);
-    if (state&BST_FOCUS) DrawFocusRect(dc,&rect);
+    if ((state&BST_FOCUS) && !(ui&UISF_HIDEFOCUS)) DrawFocusRect(dc,&rect);
 done:
     RestoreDC(dc,saved);
 }
@@ -165,6 +175,23 @@ static LRESULT CALLBACK button_control_proc(HWND hwnd, UINT msg, WPARAM wp, LPAR
             return FALSE;
         }
         break;
+    case WM_CREATE:
+        if (versioned_control(L"Button")) {
+            SetWindowLongW(hwnd,BUTTON_STATE,BUTTON_VERSIONED);
+            control_open_theme(hwnd,L"Button");
+        }
+        break;
+    case WM_NCDESTROY:
+        if (GetWindowLongW(hwnd,BUTTON_STATE)&BUTTON_VERSIONED) control_close_theme(hwnd);
+        break;
+    case WM_THEMECHANGED:
+        if (GetWindowLongW(hwnd,BUTTON_STATE)&BUTTON_VERSIONED) {
+            control_close_theme(hwnd);
+            control_open_theme(hwnd,L"Button");
+            button_change_state(hwnd,BUTTON_HOT,0);
+            InvalidateRect(hwnd,NULL,TRUE);
+        }
+        return 0;
     case WM_GETDLGCODE:
         if (button_radio_type(type)) return DLGC_BUTTON|DLGC_RADIOBUTTON;
         if (type==BS_PUSHBUTTON) return DLGC_BUTTON|DLGC_UNDEFPUSHBUTTON;
@@ -181,7 +208,7 @@ static LRESULT CALLBACK button_control_proc(HWND hwnd, UINT msg, WPARAM wp, LPAR
         return result;
     }
     case BM_GETCHECK: return GetWindowLongW(hwnd,BUTTON_STATE)&3;
-    case BM_GETSTATE: return GetWindowLongW(hwnd,BUTTON_STATE);
+    case BM_GETSTATE: return GetWindowLongW(hwnd,BUTTON_STATE)&~BUTTON_VERSIONED;
     case BM_SETCHECK: {
         UINT limit=(type==BS_AUTO3STATE || type==BS_3STATE) ? 2 : button_check_type(type);
         if (button_radio_type(type)) SetWindowLongW(hwnd,GWL_STYLE,wp ? style|WS_TABSTOP : style&~WS_TABSTOP);
@@ -211,22 +238,31 @@ static LRESULT CALLBACK button_control_proc(HWND hwnd, UINT msg, WPARAM wp, LPAR
         if (msg==WM_KEYDOWN && wp!=VK_SPACE) break;
         SetCapture(hwnd);
         if (!IsWindow(hwnd)) return 0;
-        button_change_state(hwnd,BUTTON_PRESSED,BUTTON_PRESSED);
+        button_change_state(hwnd,BUTTON_PRESSED|BUTTON_MOUSE,
+                            BUTTON_PRESSED|(msg==WM_KEYDOWN ? 0 : BUTTON_MOUSE));
         if (msg!=WM_KEYDOWN) SetFocus(hwnd);
         if (IsWindow(hwnd)) SendMessageW(hwnd,BM_SETSTATE,TRUE,0);
         return 0;
     case WM_MOUSEMOVE:
+        if ((GetWindowLongW(hwnd,BUTTON_STATE)&(BUTTON_VERSIONED|BUTTON_HOT))==BUTTON_VERSIONED) {
+            TRACKMOUSEEVENT tracking={sizeof(tracking),TME_LEAVE,hwnd,HOVER_DEFAULT};
+            TrackMouseEvent(&tracking);
+            button_change_state(hwnd,BUTTON_HOT,BUTTON_HOT);
+        }
         if ((wp&MK_LBUTTON) && GetCapture()==hwnd) {
             RECT rect;
             POINT pt={(short)LOWORD(lp),(short)HIWORD(lp)};
             if (GetClientRect(hwnd,&rect)) SendMessageW(hwnd,BM_SETSTATE,PtInRect(&rect,pt),0);
         }
         return 0;
+    case WM_MOUSELEAVE:
+        button_change_state(hwnd,BUTTON_HOT,0);
+        return 0;
     case WM_KEYUP: case WM_LBUTTONUP: {
         if (msg==WM_KEYUP && wp!=VK_SPACE) break;
         UINT state=GetWindowLongW(hwnd,BUTTON_STATE);
         if (!(state&BUTTON_PRESSED)) return 0;
-        button_change_state(hwnd,BUTTON_PRESSED|BST_PUSHED,0);
+        button_change_state(hwnd,BUTTON_PRESSED|BUTTON_MOUSE|BST_PUSHED,0);
         RECT rect;
         POINT pt={(short)LOWORD(lp),(short)HIWORD(lp)};
         BOOL click=(state&BST_PUSHED) && (msg==WM_KEYUP || (GetClientRect(hwnd,&rect) && PtInRect(&rect,pt)));
@@ -241,7 +277,7 @@ static LRESULT CALLBACK button_control_proc(HWND hwnd, UINT msg, WPARAM wp, LPAR
     }
     case WM_CAPTURECHANGED:
         if (GetWindowLongW(hwnd,BUTTON_STATE)&BUTTON_PRESSED)
-            button_change_state(hwnd,BUTTON_PRESSED|BST_PUSHED,0);
+            button_change_state(hwnd,BUTTON_PRESSED|BUTTON_MOUSE|BST_PUSHED,0);
         return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS:
         button_change_state(hwnd,BST_FOCUS,msg==WM_SETFOCUS ? BST_FOCUS : 0);
