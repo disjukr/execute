@@ -735,7 +735,7 @@ static HRESULT WINAPI gaussian_border(gaussian *effect, unsigned mode)
     if (!mode) return S_OK; /* D2D1_BORDER_MODE_SOFT */
     return mode==1 ? E_NOTIMPL : E_INVALIDARG;
 }
-#ifdef EXECUTE_TEST_DCOMP_D3D11_RTV
+#ifdef EXECUTE_DCOMP_SWAPCHAIN
 __declspec(dllimport) HANDLE WINAPI ExecuteDxgiCompositionSurface(IUnknown *);
 static HRESULT WINAPI create_handle_surface(device_iface *,HANDLE,void **);
 #endif
@@ -755,7 +755,7 @@ static HRESULT WINAPI visual_set_content(visual *v, source *s)
     }
 #endif
     BOOL owned=FALSE;
-#ifdef EXECUTE_TEST_DCOMP_D3D11_RTV
+#ifdef EXECUTE_DCOMP_SWAPCHAIN
     if (s && s->vt!=source_vt) {
         IUnknown *content=(IUnknown *)s;
         HANDLE handle=ExecuteDxgiCompositionSurface(content);
