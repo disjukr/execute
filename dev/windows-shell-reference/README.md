@@ -39,6 +39,11 @@ The script writes `geometry.txt` and three local images to the printed
 `build/shell-reference/dialog-*` directory. The address bar can include
 part of the checkout path. Do not ship or commit the images.
 
+The `event` lines in `geometry.txt` record the callback order, active file
+type, HRESULTs for item queries and the selected and accepted item counts.
+The sink returns `S_FALSE` from `OnFileOk`. Compare the queries at `ok` and
+`veto` in the same open window. No selected document is opened or saved.
+
 On build 26300 at 96 DPI in ko-KR the observed client is 944 × 501.
 Navigation occupies 55 px and the command bar 31 px. The 160 px tree
 is followed by the details view, with a 25 px header and 21 px rows.

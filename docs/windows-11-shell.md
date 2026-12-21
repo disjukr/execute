@@ -4,31 +4,26 @@ Use a native reference window, a guest HWND and a Solid control for each
 shared interaction. Compare each surface to its native counterpart. Explorer
 and the common file dialog can use different styles for the same action.
 
-## First slice
+## Checking the implementation
 
-1. Run a small native fixture with a themed push button, an unthemed one
-   and an owner-drawn one. Capture a matching Open dialog. Record OS build,
-   locale, activation context, theme, DPI, font and client bounds. Use a
-   disposable directory with known file names. Keep machine-specific
-   captures and symbols under the ignored build directory.
-2. Record normal, hover, pressed, keyboard focus, default and disabled
-   states. Capture mouse and keyboard transitions, focus order, hit bounds
-   and click notifications. Measure scaled boundaries at 96 and 144 DPI.
-3. Store measured metrics and colors by theme class, part, state and
-   variant in one versioned data source. Generate typed Solid values and
-   native tables from it. Keep logical dimensions separate from observed
-   pixel rounding. Document the measurement source and ambiguous values.
-4. Implement theme handle lifetime, part availability, metric queries and
-   clipped background and text drawing together. Check actual device
-   context pixels and return values. Preserve the classic paint route for
-   unthemed controls and application drawing for owner-drawn controls.
-5. Render the same states in Solid. Compare geometry and pixel differences
-   against both native references, with separate reporting for text edges.
-   Repeat with keyboard navigation, resizing and high contrast.
-6. Use the button in a Solid Open dialog backed by the guest file system.
-   Keep explicit picker providers and cancellation on owner destruction.
-   Handle selection, folder changes and acceptance vetoes through a live
-   dialog session. Verify with a guest application.
+* Use the [Windows reference tools](../dev/windows-shell-reference/README.md)
+  to capture themed and classic push buttons, dialog layouts and callback
+  sequences. The capture and comparison commands keep binary resources and
+  machine-specific images in the local build directory.
+* [windows-theme.js](../lib/browser/windows-theme.js) holds the light theme's
+  measured push button data. The Solid button reads it directly and
+  [windows-theme-build.js](../lib/wine/dlls/windows-theme-build.js) generates
+  tables for guest drawing. Compare edges and fills separately from text
+  rasterization. A matching button background does not establish parity for
+  a different theme class, DPI, font or high contrast setting.
+* Run `node --test lib/tests/windows-shell/*.test.mjs` for guest path, filter,
+  selection, registration, icon and event rules. After a build with tests,
+  run `node lib/tests/desktop.mjs <runtime>` for actual pointer and keyboard
+  input, guest HWNDs, Explorer, modal dialogs and extension commands.
+* Run `pnpm dev:chrome` for a manual test. Ctrl+O and Ctrl+S in the guest
+  use the desktop's file shell. The Explorer taskbar button opens the same
+  guest drive. Use a dedicated test folder. A browser page requesting a
+  directory still needs a selection and the browser's consent step.
 
 ## Runtime boundaries
 
@@ -40,18 +35,24 @@ and the common file dialog can use different styles for the same action.
 | comctl32 | Versioned common controls, list and tree views, headers, custom draw and notifications |
 | shell32 | Item identity, PIDLs, folder binding, icons, associations and commands |
 
-Check direct drawing paths as well as theme calls. The current
-[user32 button](../lib/wine/dlls/user32-button.h) draws its own edges.
-The [theme entry points](../lib/wine/dlls/uxtheme.c) currently report
-inactive styles and reject background drawing. Changing activation alone
-can cause applications to choose an incomplete rendering path.
+[user32](../lib/wine/dlls/user32-theme.h) checks class redirection while
+the caller's activation context is active. The [button](../lib/wine/dlls/user32-button.h)
+uses the measured themed path when applicable and retains classic and
+owner-drawn behavior. Check direct [uxtheme calls](../lib/wine/dlls/uxtheme-button.h)
+separately. Property hints and sampled pixels can differ.
 
-Preserve shell item identity for virtual folders without file paths.
-Run registered extensions inside the guest with the appropriate bitness,
-COM apartment, message pump and object lifetime. Send menu descriptions
-and scoped command IDs to Solid. Keep callbacks, owner drawing and custom
-HWND views in the guest. Test extension activation, cancellation and
-cleanup separately from ordinary file operations.
+[Solid folder views](../lib/browser/shell/folder-pane.tsx) handle Explorer
+and the common Open, Save As and Pick Folders dialogs. The caller's guest
+COM apartment owns its event subscribers. It can veto navigation or file
+acceptance while the same dialog remains open. Cancellation and owner
+destruction end the session. The built-in views operate on guest paths.
+An embedding application can supply its own picker and icon providers.
+
+For a trusted installation, enable `fileShell.contextMenuHandlers` with
+the guest bitness. `IShellExtInit` receives guest data objects and
+`IContextMenu` supplies standard items and nested menus. Solid returns a
+scoped command ID to the guest that created the menu. Owner drawing, custom
+extension windows and dynamic menu messages are outside this interface.
 
 For every newly measured behavior, identify affected guest APIs and Solid
 components, record any intentional differences, and add regression cases
