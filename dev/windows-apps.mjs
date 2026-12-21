@@ -149,6 +149,13 @@ export function appServer(runtime,{inputs,manifest}) {
         if (!lstatSync(file).isFile() || realpathSync(file)!==file) return res.writeHead(404).end();
       } catch { return res.writeHead(404).end(); }
     }
+    if (manifest.isolatedBlender) {
+      res.setHeader("Content-Security-Policy","default-src 'self'; connect-src 'self'; "+
+        "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; "+
+        "img-src 'self' blob: data:; font-src 'self' blob:; object-src 'none'; base-uri 'none'; "+
+        "frame-ancestors 'none'; form-action 'none'");
+      res.setHeader("Permissions-Policy","clipboard-read=(), clipboard-write=(), camera=(), microphone=()");
+    }
     res.writeHead(200,{"Cross-Origin-Opener-Policy":"same-origin","Cross-Origin-Embedder-Policy":"require-corp",
       "Cross-Origin-Resource-Policy":"same-origin","Referrer-Policy":"no-referrer","Cache-Control":"no-store",
       "X-Content-Type-Options":"nosniff","Content-Type":route==="tests/app-inputs"?"application/json":

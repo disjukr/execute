@@ -12,7 +12,9 @@ options and tests for navigation, text input and relaunch.
 Run [the Windows apps desktop](dev/README.md#windows-apps) with
 `pnpm dev:apps` to try local copies of SumatraPDF, Bandizip, BandiView
 and Blender on sample files. BandiView conversion and Blender CPU rendering
-have separate command-line tests.
+have separate command-line tests. To edit a scene in Blender 5.2, see
+[the isolated Blender desktop](dev/README.md#isolated-blender-desktop)
+and run `pnpm dev:blender` with a local copy of the supported Mesa DLLs.
 
 https://github.com/user-attachments/assets/9b88da64-a7f0-4c3b-80fa-9eb5494e5006
 

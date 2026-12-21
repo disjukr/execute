@@ -85,8 +85,7 @@ async function prepare() {
   Object.assign(probe,{webgl,shadertoy});
   const app = "C:\\Program Files\\Google\\Chrome\\Application\\";
   const {storage,fileSystem}=installedFiles(files,loadInput);
-  for (const directory of ["Test","Temp","Users","Users\\User","Users\\User\\Downloads","Users\\User\\Documents","Users\\User\\AppData",
-    "Users\\User\\AppData\\Local","Users\\User\\AppData\\Local\\Temp"])
+  for (const directory of ["Test","Temp"])
     storage.createDirectory("C:\\" + directory);
   // Observe the final filename and compare its contents with the HTTP fixture.
   // Neither the profile nor the Downloads directory is backed by the host.
@@ -151,7 +150,7 @@ async function prepare() {
     "--disable-features=PreloadTopChromeWebUI,SpareRendererForSitePerProcess",
     "--lang=" + lang, url,
   ];
-  const registry=profileRegistry(fonts);
+  const registry=profileRegistry(fonts,storage);
   document.documentElement.lang=lang;
   const filePicker=workspacePicker(storage,downloads);
   const dataProtectionKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);

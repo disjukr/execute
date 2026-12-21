@@ -1,11 +1,25 @@
 import type { ExecuteRegistry, RegistryKey, RegistryValue } from "../browser/registry";
+import type { installedFiles } from "./installed-files";
 
 type Value = RegistryValue & { name: string };
 type Key = { name: string; children: Map<string, Key>; values: Map<string, Value> };
 
 // Each launch gets a new in-memory registry, including an explicit inventory
 // of the only fonts copied to its C: drive.
-export function profileRegistry(fonts: Record<string, string>): ExecuteRegistry {
+export function profileRegistry(fonts: Record<string, string>,
+  storage?: ReturnType<typeof installedFiles>["storage"]): ExecuteRegistry {
+  const profile="C:\\Users\\User";
+  const folders={
+    Desktop:"Desktop", Personal:"Documents",
+    "{374DE290-123F-4565-9164-39C4925E467B}":"Downloads",
+    AppData:"AppData\\Roaming", "Local AppData":"AppData\\Local",
+  };
+  if (storage) {
+    storage.createDirectory("C:\\Users");
+    storage.createDirectory(profile);
+    for (const path of ["AppData",...Object.values(folders),"AppData\\Local\\Temp"])
+      storage.createDirectory(profile+"\\"+path);
+  }
   const roots = new Map<string, Key>();
   function lookup(key: RegistryKey, create = false) {
     const root = key.hive + key.view;
@@ -34,8 +48,10 @@ export function profileRegistry(fonts: Record<string, string>): ExecuteRegistry 
     for (const [file, family] of Object.entries(fonts))
       setString("HKEY_LOCAL_MACHINE", "Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
         family + " (TrueType)", file);
-    setString("HKEY_CURRENT_USER", "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
-      "{374DE290-123F-4565-9164-39C4925E467B}", "C:\\Users\\User\\Downloads");
+    setString("HKEY_CURRENT_USER","Volatile Environment","USERPROFILE",profile);
+    for (const [name,path] of Object.entries(folders))
+      setString("HKEY_CURRENT_USER","Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
+        name,profile+"\\"+path);
   }
   return {
     hasKey: key => !!lookup(key),

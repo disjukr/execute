@@ -27,6 +27,7 @@
   #open-file button[value="cancel"] { background: #304855; color: white }
   #desktop:has(.execute-window:not([hidden])) ~ output[data-starting] { display: none }
   output[data-starting] { pointer-events: none }
+  output[data-loading-blender] { pointer-events: none; z-index: 1000; line-height: 1.75 }
 </style>
 <div id="desktop"></div>
 <dialog id="open-file" aria-labelledby="file-title">

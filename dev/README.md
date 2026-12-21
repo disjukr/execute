@@ -258,7 +258,7 @@ folders intact. Only detected apps appear. No app installers are downloaded.
 | `bandizip` | Open `sample.zip`, test the archive and extract `자료\한글.txt`. Its contents are `Execute 42`. Use `메모.txt` to create a new archive. |
 | `bandiview` | Open `sample.png` in BandiView. The tested 7.25 GUI currently reports initialization error 3. |
 | `convert` | Run `bv.exe conv` and preview the JPEG produced from the PNG test card. |
-| `blender` | Start Blender with factory settings and offline mode. The tested 5.2 GUI currently requires an OpenGL 4.3 driver. |
+| `blender` | Start Blender with factory settings and offline mode. For the 5.2 GUI with software OpenGL, use [the isolated Blender desktop](#isolated-blender-desktop). |
 | `render` | Run Blender in the background, save and reopen `first.blend`, then render a 96×96 PNG with Cycles on the CPU. This can take a few minutes. |
 
 Right-click empty desktop space to run the two command-line tests in
@@ -278,13 +278,44 @@ disk and registry. Reloading discards edits. No guest network transport or
 host write access is provided. Keep the link private because it serves
 local program files and selected Windows fonts.
 
-Stop with Ctrl+C. The two launchers share the test build in
-`build/windows-dev`. Starting either command after changing Execute sources
+Stop with Ctrl+C. The Windows launchers share the test build in
+`build/windows-dev`. Starting a launcher after changing Execute sources
 builds a new copy, so an open server keeps using its original files. Use
 `--rebuild` to force a fresh build after toolchain or local vendor edits,
 or `--runtime <directory>` to select a specific `--with-tests` build.
 Run `node --test dev/windows-apps.test.mjs` to check app discovery, samples,
 the lazy filesystem and the local HTTP routes without installed apps.
+
+## Isolated Blender desktop
+
+Use the Windows x64 installation in `%ProgramFiles%\Blender Foundation\Blender 5.2`.
+From a local copy of `pal1000/mesa-dist-win`'s
+`mesa3d-26.3.2-release-mingw.7z`, put just `x64/opengl32.dll` and
+`x64/libgallium_wgl.dll` in `build/mesa3d-26.3.2/x64/` under the repository,
+or point `--mesa` at their directory. Leave the installed Blender and
+Windows directories untouched. The launcher verifies both files by SHA-256
+and serves the verified bytes only to the local test page. The project
+does not fetch or distribute the drivers.
+
+```sh
+pnpm dev:blender
+pnpm dev:blender --mesa D:/mesa/x64 --rebuild
+```
+
+Open the printed loopback URL in a desktop browser. Keep the link private
+because it serves local program files. The guest starts automatically.
+Software OpenGL took about seven minutes to display the first scene on
+the test PC. The startup timer continues while the window is blank.
+Click outside Quick Setup, move the pointer over the viewport and press
+G, X, 2, Enter to move the cube. Try Ctrl+Z, Tab to enter Edit Mode, S,
+Z, 2, Enter and Tab to stretch its mesh. Wait for the redraw between
+operations. Ctrl+S and Ctrl+O save and reopen a scene on the guest disk.
+
+This desktop has no guest network, host file picker or file downloads.
+Blender starts in offline mode with automatic script execution disabled.
+**Closing or reloading the tab discards saved files.** Use the separate
+Windows apps desktop for CPU rendering of a local scene or downloading
+the CLI test output. Stop the server with Ctrl+C.
 
 ## Windows Chrome
 

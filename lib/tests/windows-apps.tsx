@@ -14,6 +14,7 @@ type Inputs = {
   fonts: Record<string,string>;
   shortcuts: (DesktopShortcut & {app:App})[];
   open?: Task | "file";
+  isolatedBlender?: boolean;
 };
 const status=document.querySelector("output")!;
 const root="C:\\Samples\\";
@@ -119,10 +120,48 @@ const cycleTest=[
   "bpy.ops.render.render(write_still=True)",
 ].join("; ");
 
+// This diagnostic has no file import, download, external URL handler or
+// Winsock provider. All programs and writes stay on the guest drive.
+function mountIsolatedBlender(fileSystem: ReturnType<typeof installedFiles>["fileSystem"],
+  registry:ReturnType<typeof profileRegistry>, shortcut:DesktopShortcut) {
+  document.title="Blender · Execute";
+  document.getElementById("open-file")?.remove();
+  const start=performance.now();
+  status.dataset.loadingBlender="";
+  const finish=()=>{
+    clearInterval(timer);
+    delete status.dataset.loadingBlender;
+    status.hidden=true;
+  };
+  const update=()=>{
+    // Blender presents a solid clear color several minutes before drawing
+    // its workspace. Stop sampling as soon as the center row has detail.
+    const canvas=document.querySelector<HTMLCanvasElement>("#desktop .execute-window:not([hidden]) canvas");
+    const row=canvas && canvas.width && canvas.height ?
+      canvas.getContext("2d")?.getImageData(0,canvas.height>>1,canvas.width,1) : null;
+    if (row && new Uint32Array(row.data.buffer).some((pixel,_,pixels)=>pixel!==pixels[0])) {
+      finish();
+      return;
+    }
+    const seconds=Math.floor((performance.now()-start)/1000);
+    status.textContent="Blender 시작 중 · "+Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0")+
+      "\n소프트웨어 OpenGL 초기화에 몇 분이 걸릴 수 있습니다."+
+      "\n오프라인 테스트입니다. 탭을 닫거나 새로 고치면 저장한 파일도 사라집니다.";
+  };
+  const timer=window.setInterval(update,1000);
+  update();
+  render(()=><ExecuteDesktop assetsURL="../assets/" locale="ko_KR"
+    fileSystem={fileSystem} registry={registry} shortcuts={[shortcut]} autoRun={shortcut}
+    dllSearch={{filesystemFirst:["opengl32.dll"]}}
+    onError={error=>{finish();report(error.message);}}
+    onExit={code=>{finish();if(code) report("종료 코드 0x"+(code>>>0).toString(16));}}
+  />,document.getElementById("desktop")!);
+}
+
 async function mount() {
   const response=await fetch("app-inputs");
   if (!response.ok) throw Error("pnpm dev:apps 명령에서 출력된 주소를 열어 주세요.");
-  const {files,shortcuts,fonts,open}:Inputs=await response.json();
+  const {files,shortcuts,fonts,open,isolatedBlender}:Inputs=await response.json();
   const {storage,fileSystem}=installedFiles(files,async(index,size,path)=>{
     const r=await fetch("app-inputs/"+index);
     if (!r.ok) throw Error("파일을 읽을 수 없습니다. "+path);
@@ -130,12 +169,11 @@ async function mount() {
     if (blob.size!==size) throw Error("파일 크기가 바뀌었습니다. "+path);
     return blob;
   });
-  for (const folder of ["Temp","Windows","Users","Users\\User","Users\\User\\Desktop",
-    "Users\\User\\Documents","Users\\User\\Downloads","Users\\User\\AppData",
-    "Users\\User\\AppData\\Roaming","Users\\User\\AppData\\Local","Users\\User\\AppData\\Local\\Temp"])
+  for (const folder of ["Temp","Windows"])
     storage.createDirectory("C:\\"+folder);
+  const registry=profileRegistry(fonts,storage);
+  if (isolatedBlender) return mountIsolatedBlender(fileSystem,registry,shortcuts[0]!);
   storage.writeFile(root+"sample.png",await samplePNG());
-  const registry=profileRegistry(fonts);
   const filePicker=workspacePicker(storage,root.slice(0,-1));
   const app=(key:App)=>shortcuts.find(s=>s.app===key);
   const converter=files.find(f=>/\\bv\.exe$/i.test(f.path));

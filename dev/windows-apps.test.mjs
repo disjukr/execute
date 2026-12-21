@@ -8,7 +8,9 @@ import {dirname,join} from "node:path";
 import {request} from "node:http";
 import {TextWriter,Uint8ArrayReader,ZipReader} from "@zip.js/zip.js";
 import {installedFiles} from "../lib/tests/installed-files.ts";
+import {profileRegistry} from "../lib/tests/chrome-profile.ts";
 import {appInputs,appServer,samplePDF} from "./windows-apps.mjs";
+import {blenderInputs,mesaFiles} from "./windows-blender.mjs";
 import {windowsTestRuntime} from "./windows-test-runtime.mjs";
 
 function setup(t) {
@@ -125,6 +127,54 @@ test("the guest fetches each source once and keeps edits, moves and deletions lo
   storage.removeFile(moved);
   assert.equal(fileSystem.readFile(moved),undefined);
   assert.equal(loads,1);
+});
+
+test("guest profile registry points to writable local folders in both views",()=>{
+  const {storage}=installedFiles([{path:"C:\\Program Files\\app.exe",size:1}],
+    async()=>assert.fail("unexpected program read"));
+  const registry=profileRegistry({},storage);
+  for (const view of [32,64]) {
+    const path="Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
+    const key={path,view,hive:"HKEY_CURRENT_USER"};
+    for (const [name,suffix] of [["AppData","Roaming"],["Local AppData","Local"]]) {
+      const {type,bytes}=registry.readValue(key,name);
+      assert.equal(type,1);
+      const directory="C:\\Users\\User\\AppData\\"+suffix;
+      assert.equal(Buffer.from(bytes).toString("utf16le"),directory+"\0");
+      assert.equal(storage.stat(directory).kind,"directory");
+      const file=directory+"\\prefs-"+view;
+      storage.writeFile(file,new Blob(["ok"]));
+      assert.equal(storage.stat(file).size,2);
+    }
+  }
+});
+
+test("the isolated Blender launcher rejects missing and modified Mesa inputs",async t=>{
+  const {root,file}=setup(t);
+  file("Blender Foundation/Blender 5.2/blender.exe","test guest");
+  assert.throws(()=>mesaFiles(root),/Expected a local Mesa/);
+  file("opengl32.dll","different graphics driver");
+  await assert.rejects(blenderInputs(root,root),/Unexpected SHA-256.*opengl32/);
+});
+
+test("isolated Blender restricts the guest page and its workers to local assets",async t=>{
+  const {root,file}=setup(t);
+  file("tests/windows-apps.html");
+  file("assets/process-worker.js");
+  file("demo/demo.js");
+  const {server,entry}=appServer(root,{inputs:[],manifest:{isolatedBlender:true}});
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const url=new URL(entry,"http://127.0.0.1:"+server.address().port);
+  for (const path of [url,new URL("../assets/process-worker.js",url)]) {
+    const res=await fetch(path);
+    assert.equal(res.status,200);
+    const csp=res.headers.get("content-security-policy");
+    assert.match(csp,/connect-src 'self';/);
+    assert.match(csp,/frame-ancestors 'none';/);
+    assert.match(res.headers.get("permissions-policy"),/clipboard-read=\(\)/);
+    await res.arrayBuffer();
+  }
 });
 
 test("loopback server only serves registered routes under its private prefix",async t=>{
