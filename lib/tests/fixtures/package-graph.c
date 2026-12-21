@@ -67,9 +67,33 @@ static void check_package_claims(BOOL packaged,PCWSTR expected)
         ExitProcess(35);
 }
 
+static void check_desktop_policy(HMODULE base)
+{
+    static const struct { const char *name; DWORD value; } rows[]={
+        {"AppPolicyGetThreadInitializationType",0},
+        {"AppPolicyGetProcessTerminationMethod",0},
+        {"AppPolicyGetMediaFoundationCodecLoading",0},
+        {"AppPolicyGetShowDeveloperDiagnostic",1},
+        {"AppPolicyGetWindowingModel",2},
+    };
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");
+    for (unsigned i=0;i<sizeof(rows)/sizeof(rows[0]);i++) {
+        LONG (WINAPI *get)(HANDLE,DWORD *)=(void *)GetProcAddress(base,rows[i].name);
+        if (!get || (void *)get!=(void *)GetProcAddress(kernel,rows[i].name)) ExitProcess(70);
+        DWORD v=77;
+        SetLastError(0x314);
+        if (get((HANDLE)-4,&v) || v!=rows[i].value || GetLastError()!=0x314) ExitProcess(71);
+        v=77;
+        if (get(NULL,&v)!=ERROR_INVALID_PARAMETER || v!=77 ||
+            get((HANDLE)-4,NULL)!=ERROR_INVALID_PARAMETER) ExitProcess(72);
+        if (get((HANDLE)12345,&v)!=(LONG)0xc0000008 || v) ExitProcess(73);
+    }
+}
+
 void start(void)
 {
     HMODULE base=LoadLibraryW(L"kernelbase.dll");
+    check_desktop_policy(base);
     LONG (WINAPI *id)(UINT32 *,BYTE *)=(void *)GetProcAddress(base,"GetCurrentPackageId");
     LONG (WINAPI *info)(UINT32,UINT32 *,BYTE *,UINT32 *)=(void *)GetProcAddress(base,"GetCurrentPackageInfo");
     LONG (WINAPI *info2)(UINT32,UINT32,UINT32 *,BYTE *,UINT32 *)=(void *)GetProcAddress(base,"GetCurrentPackageInfo2");

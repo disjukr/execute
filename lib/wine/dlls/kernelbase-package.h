@@ -225,6 +225,15 @@ LONG WINAPI GetPackageStatusForUser(HANDLE token,PCWSTR full_name,DWORD *flags)
     return status;
 }
 
+static NTSTATUS package_claim_token(HANDLE token);
+static LONG check_policy_token(HANDLE token,void *policy)
+{
+    if (!token || !policy) return ERROR_INVALID_PARAMETER;
+    NTSTATUS status=package_claim_token(token);
+    if (status) *(DWORD *)policy=0;
+    return status;
+}
+
 #define lstrlenW wide_length
 #define wcsnicmp package_compare_insensitive
 #define wcschr package_find

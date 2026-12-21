@@ -976,7 +976,11 @@
     ["FindFirstStreamW","kernelbase.FindFirstStreamW"],
     ["FindNextStreamW","kernelbase.FindNextStreamW"],
     ["FlsGetValue2","code"],
-    ["TlsGetValue2","code"]
+    ["TlsGetValue2","code"],
+    ["AppPolicyGetThreadInitializationType","kernelbase.AppPolicyGetThreadInitializationType"],
+    ["AppPolicyGetProcessTerminationMethod","kernelbase.AppPolicyGetProcessTerminationMethod"],
+    ["AppPolicyGetMediaFoundationCodecLoading","kernelbase.AppPolicyGetMediaFoundationCodecLoading"],
+    ["AppPolicyGetShowDeveloperDiagnostic","kernelbase.AppPolicyGetShowDeveloperDiagnostic"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

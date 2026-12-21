@@ -1075,3 +1075,7 @@ TlsAlloc=kernel32.TlsAlloc @1139
 TlsFree=kernel32.TlsFree @1140
 TlsSetValue=kernel32.TlsSetValue @1141
 TlsGetValue=kernel32.TlsGetValue @1142
+AppPolicyGetThreadInitializationType @1143
+AppPolicyGetProcessTerminationMethod @1144
+AppPolicyGetMediaFoundationCodecLoading @1145
+AppPolicyGetShowDeveloperDiagnostic @1146
