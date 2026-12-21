@@ -1,6 +1,78 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * Bitmaps and GDI+ graphics have independent lifetimes. Copy the DIB while
  * the resource is live and keep Wine's stride and pixel format conventions. */
+
+/* The raster loaders currently decode the image eagerly. Windows reports a
+ * single frame for an in-memory bitmap, even for a different dimension GUID.
+ * A decoder-backed image would need a real frame switch. */
+GpStatus WINGDIPAPI GdipImageGetFrameCount(GpImage *image,GDIPCONST GUID *dimension,UINT *count)
+{
+    if (!image || !count) return InvalidParameter;
+    *count=image->frame_count;
+    return Ok;
+}
+
+GpStatus WINGDIPAPI GdipImageSelectActiveFrame(GpImage *image,GDIPCONST GUID *dimension,UINT frame)
+{
+    if (!image || !dimension) return InvalidParameter;
+    if (!image_lock(image)) return ObjectBusy;
+    GpStatus status=image->current_frame==frame || (!image->decoder && image->frame_count==1) ?
+        Ok : NotImplemented;
+    image_unlock(image);
+    return status;
+}
+
+/* Wine's cached PropertyItem array is followed by its packed values. Resize
+ * it as one allocation so a failed replacement leaves all old data valid. */
+static GpStatus update_property(GpImage *image,PROPID id,const PropertyItem *item)
+{
+    if (!image || (item && item->length && !item->value)) return InvalidParameter;
+    if (image->type!=ImageTypeBitmap || ((GpBitmap *)image)->metadata_reader) return NotImplemented;
+    if (!image_lock(image)) return ObjectBusy;
+    GpBitmap *b=(GpBitmap *)image;
+    UINT index=0;
+    while (index<b->prop_count && b->prop_item[index].id!=id) index++;
+    if (!item && index==b->prop_count) {
+        image_unlock(image);
+        return GenericError;
+    }
+    UINT count=b->prop_count;
+    if (!item) count--;
+    else if (index==count) count++;
+    UINT64 bytes=(UINT64)count*sizeof(PropertyItem)+(item ? item->length : 0);
+    for (UINT i=0;i<b->prop_count;i++)
+        if (i!=index) bytes+=b->prop_item[i].length;
+    /* GdipGetPropertySize has a UINT result on both architectures. */
+    PropertyItem *next=bytes && bytes<=UINT_MAX ? malloc((SIZE_T)bytes) : NULL;
+    if (bytes && !next) {
+        image_unlock(image);
+        return OutOfMemory;
+    }
+    BYTE *value=next ? (BYTE *)(next+count) : NULL;
+    for (UINT i=0;i<count;i++) {
+        UINT source=!item && i>=index ? i+1 : i;
+        next[i]=item && i==index ? *item : b->prop_item[source];
+        if (next[i].length) memcpy(value,next[i].value,next[i].length);
+        next[i].value=value;
+        value+=next[i].length;
+    }
+    free(b->prop_item);
+    b->prop_item=next;
+    b->prop_count=count;
+    image_unlock(image);
+    return Ok;
+}
+
+GpStatus WINGDIPAPI GdipSetPropertyItem(GpImage *image,GDIPCONST PropertyItem *item)
+{
+    return item ? update_property(image,item->id,item) : InvalidParameter;
+}
+
+GpStatus WINGDIPAPI GdipRemovePropertyItem(GpImage *image,PROPID id)
+{
+    return update_property(image,id,NULL);
+}
+
 static GpStatus gdip_load_dib(const void *data,SIZE_T size,SIZE_T offset,GpBitmap **out)
 {
     if (!data || !out || size<sizeof(BITMAPINFOHEADER)) return InvalidParameter;

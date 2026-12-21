@@ -1,4 +1,5 @@
 #include <gdiplus.h>
+#include "gdiplus-image-probe.h"
 
 static void check_gdiplus_outline(HMODULE graphics)
 {
@@ -77,6 +78,7 @@ static void check_gdiplus_bitmap(void)
         ExitProcess(144);
     notifications.NotificationUnhook(notification_token);
     check_gdiplus_outline(graphics);
+    check_gdiplus_images(graphics);
     GpStringFormat *format;
     INT flags;
     if (typographic(&format) != Ok || !format || format_flags(format, &flags) != Ok ||

@@ -21,6 +21,7 @@ GdipBitmapLockBits @39
 GdipBitmapSetPixel @40
 GdipBitmapSetResolution @41
 GdipBitmapUnlockBits @42
+GdipCloneBitmapAreaI @45
 GdipCloneBrush @46
 GdipCloneFontFamily @49
 GdipCloneImage @50
@@ -33,6 +34,7 @@ GdipClosePathFigures @58
 GdipCreateBitmapFromFile @66
 GdipCreateBitmapFromFileICM @67
 GdipCreateBitmapFromGdiDib @68
+GdipCreateBitmapFromGraphics @69
 GdipCreateBitmapFromHBITMAP @70
 GdipCreateBitmapFromHICON @71
 GdipCreateBitmapFromResource @72
@@ -195,7 +197,11 @@ GdipGetTextContrast @382
 GdipGetTextRenderingHint @383
 GdipGetWorldTransform @389
 GdipImageForceValidation @391
+GdipImageGetFrameCount @392
+GdipImageGetFrameDimensionsCount @393
+GdipImageGetFrameDimensionsList @394
 GdipImageRotateFlip @395
+GdipImageSelectActiveFrame @396
 GdipInvertMatrix @397
 GdipIsEmptyRegion @399
 GdipIsInfiniteRegion @401
@@ -212,11 +218,13 @@ GdipMultiplyMatrix @427
 GdipMultiplyWorldTransform @431
 GdipNewInstalledFontCollection @432
 GdipReleaseDC @455
+GdipRemovePropertyItem @456
 GdipResetClip @457
 GdipResetPath @461
 GdipResetWorldTransform @465
 GdipRestoreGraphics @466
 GdipRotateMatrix @469
+GdipRotateWorldTransform @473
 GdipSaveGraphics @476
 GdipSaveImageToFile @477
 GdipScaleMatrix @480
@@ -247,6 +255,7 @@ GdipSetPenMode @557
 GdipSetPenStartCap @558
 GdipSetPenWidth @561
 GdipSetPixelOffsetMode @562
+GdipSetPropertyItem @563
 GdipSetRenderingOrigin @564
 GdipSetSmoothingMode @565
 GdipSetSolidFillColor @566
