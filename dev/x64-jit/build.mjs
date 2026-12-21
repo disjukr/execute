@@ -25,6 +25,7 @@ try {
     "src/rust", "gen", "lib/softfloat", "lib/zstd", "LICENSE", "LICENSE.MIT",
   ], repo);
   runCommand(["tar", "-xf", "../v64.tar"], v64);
+  copyFileSync(join(here, "rust-toolchain.toml"), join(v64, "rust-toolchain.toml"));
   appendFileSync(join(v64, "src/rust/lib.rs"), "\n" + readText(join(here, "v64.rs")));
   runCommand([process.execPath, "gen/generate_interpreter.js", "--all"], v64);
   const cc = [zig, "cc", "-target", "wasm32-freestanding", "-c", "-O3", "-nostdlib",
@@ -65,7 +66,7 @@ try {
     unkernel: version("git", "-C", "vendor/unkernel", "rev-parse", "HEAD"),
     v64: pin,
     zig: version(zig, "version"),
-    rust: version("rustc", "--version"),
+    rust: outputOf(["rustc", "--version"], v64).trim(),
     binaryen: version("wasm-opt", "--version"),
     wabt: version("wat2wasm", "--version"),
   };

@@ -320,9 +320,13 @@ stay there. The worker validates each draw immediately, checks WebGL driver
 errors at least every 32 fixed-function draws and drains pending errors
 before resource changes and presentation. The UI thread checks the window
 and client size before displaying each completed frame. Vulkan applications
-load the Win64 Vulkan driver, the WebGPU renderer and its Naga translator
-on demand. The driver supports a subset of
-Vulkan and presents Win32 swap chains to the owning process's windows.
+load the Win64 Vulkan driver, the WebGPU renderer and Execute's SPIR-V translator
+on demand. The driver supports a subset of Vulkan and presents Win32 swap
+chains to the owning process's windows. `browser/graphics/spirv` translates
+binary SPIR-V directly to WGSL in JavaScript. Translation specializes the
+selected entry point, recovers structured control flow and reflects the
+bindings consumed by each stage. Unsupported instructions report the opcode
+and shader module at pipeline creation.
 Interactive file selection requires a workspace picker.
 
 On AMD64, the Direct3D 11 runtime translates supported DXBC shaders to WGSL
@@ -634,7 +638,7 @@ hold alternative providers selected by the runtime.
 | --- | --- | --- |
 | `process.wasm`, `process-server.wasm` | Emulate the guest CPU with kwemu, dispatch Wine system calls and share guest objects and synchronization across workers. | `process`, `kwemu`, `wine/server` |
 | `d3d9-dxt.wasm` | Decode compressed texture blocks. | `wine/d3d9` |
-| `kwvk-naga.wasm` | Translate SPIR-V shaders for WebGPU with Naga. | `wine/vulkan` |
+| `vulkan.js` | Translate SPIR-V to WGSL, reflect pipeline bindings and render with WebGPU. | `browser/graphics/spirv`, `browser/graphics/vulkan-runtime.js` |
 | `run.js`, `process-worker.js`, `server-worker.js`, `threads.js`, `process-services.js` | Load PE files, start workers and route requests between guest code and the browser. | `browser`, `build.js` |
 | `amd64-imports.js`, `wow64-imports.js`, `api-set-schema.js`, `pe.js` | Resolve DLL imports, API sets and PE architecture. | `wine/spec.js`, `wine/wow64`, `browser` |
 | `shell-watch-broker.js` | Forward directory changes from the supplied file system. | `browser/shell-watch-broker.ts` |
@@ -685,4 +689,4 @@ to check one file against the corresponding entry.
 
 ## License
 
-Original Execute code is MIT-licensed. The distributed `process.wasm` is GPL-3.0-only and `process-server.wasm` is LGPL-2.1-or-later. The Vulkan guest DLL and SPIR-V translator use unkernel's GPL-2.0-or-later code. The package includes component notices and license texts in `dist/licenses/`.
+Original Execute code is MIT-licensed. The distributed `process.wasm` is GPL-3.0-only and `process-server.wasm` is LGPL-2.1-or-later. The Vulkan guest DLL uses unkernel's GPL-2.0-or-later driver. The WebGPU renderer uses its MIT-licensed JavaScript sources and Execute's SPIR-V translator. The package includes component notices and license texts in `dist/licenses/`.

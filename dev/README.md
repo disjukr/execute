@@ -1,10 +1,8 @@
 # Test against the local Windows host
 
 On the Windows machine, use a normal user shell with the project's Node,
-pnpm and build tools. Install Rust with rustup for source builds. The
-repository toolchain file selects the Rust version and the
-`wasm32-unknown-unknown` target used by unkernel's Vulkan translator. The
-first build fetches the crates in `vendor/unkernel/vk/naga/Cargo.lock`.
+pnpm and build tools. The Vulkan shader translator builds with the browser
+runtime using the same JavaScript toolchain.
 
 ```powershell
 pnpm install
@@ -1060,7 +1058,7 @@ with `--api dx7`, `ddraw2d`, `dx8`, `dx9`, `dx10`, `dx11`, `dx12`, `gl` or `vk`.
 DirectDraw, D3D7 through D3D9 and WGL share the WebGL2 path. D3D10 through
 D3D12 share the WebGPU runtime. Supply `--compiler-dir` for those three
 benchmarks to compile the application's HLSL. Vulkan loads the unkernel
-ICD and translates SPIR-V to WGSL with the bundled Naga Wasm module.
+ICD and translates SPIR-V to WGSL using Execute's shader translator.
 
 Use `--api gui` with the same compiler directory to test AIO's default
 interactive shell. The automated test maximizes the window, selects each

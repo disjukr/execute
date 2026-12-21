@@ -7,8 +7,9 @@ runtime nor the input checkouts.
 
 ## Run from the repository root
 
-Use the normal Execute build tools (Node with Memory64, Zig, Rust with
-`wasm32-unknown-unknown`, Binaryen, WABT, Git and tar). Supply a local
+In addition to Node with Memory64, Zig, Binaryen, WABT, Git and tar,
+this standalone benchmark needs Rust with `wasm32-unknown-unknown`.
+Its toolchain is pinned in this directory. Supply a local
 [v64 checkout](https://github.com/speedyHKjournalist/v64) containing commit
 `0937c5bde65f49e890de740040a76f2d5d80faea`. The build uses a Git archive
 of this revision and the same pinned unkernel sources and patches as Execute.

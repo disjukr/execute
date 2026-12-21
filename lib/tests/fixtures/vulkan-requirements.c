@@ -5,6 +5,7 @@
 #include <wine/vulkan.h>
 
 #define PROC(name) PFN_##name name=(void *)GetProcAddress(library,#name); if (!name) ExitProcess(2)
+#include "vulkan-compute.h"
 
 static BOOL matches(VkMemoryRequirements planned,VkMemoryRequirements actual)
 {
@@ -105,6 +106,7 @@ void start(void)
     vkGetDeviceImageSparseMemoryRequirements(device,&i,&count,NULL);
     if (count) ExitProcess(11);
     vkDestroyImage(device,image,NULL);
+    check_compute(library,device,adapter);
     vkDestroyDevice(device,NULL);
     vkDestroyInstance(instance,NULL);
     ExitProcess(42);
