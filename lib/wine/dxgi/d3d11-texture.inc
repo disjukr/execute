@@ -83,10 +83,10 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     valid_color |= desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM && desc->BindFlags==D3D11_BIND_RENDER_TARGET;
     BOOL render_target=desc->BindFlags==D3D11_BIND_RENDER_TARGET;
 #ifdef EXECUTE_DXGI_RUNTIME
+    max_edge=GRAPHICS_RENDER_TARGET_MAX_EDGE;
     render_target |= desc->BindFlags==(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE);
     sampled=desc->BindFlags==D3D11_BIND_SHADER_RESOURCE;
     if (sampled) {
-        max_edge=GRAPHICS_RENDER_TARGET_MAX_EDGE;
         valid_color |= (desc->Format==DXGI_FORMAT_A8_UNORM || srgb_color(desc->Format)) &&
                        desc->Usage!=D3D11_USAGE_DYNAMIC;
         if (bc_block_size(desc->Format) && desc->Usage!=D3D11_USAGE_DYNAMIC) {
@@ -105,8 +105,7 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
     if ((desc->MiscFlags&D3D11_RESOURCE_MISC_TEXTURECUBE) && (desc->Width!=desc->Height || desc->ArraySize%6))
         return E_INVALIDARG;
     if (desc->Width>max_edge || desc->Height>max_edge ||
-        (!sampled_chain && (mips!=1 || desc->ArraySize!=1)) || desc->ArraySize>256 ||
-        (UINT64)desc->Width*desc->Height*desc->ArraySize>16777216 ||
+        (!sampled_chain && (mips!=1 || desc->ArraySize!=1)) || desc->ArraySize>GRAPHICS_TEXTURE_MAX_LAYERS ||
         !valid_color || desc->SampleDesc.Count!=1 ||
         desc->SampleDesc.Quality ||
         (desc->Usage!=D3D11_USAGE_DEFAULT && !(sampled &&
@@ -129,7 +128,7 @@ static HRESULT validate_texture2d_leaf(const D3D11_TEXTURE2D_DESC *desc,
             const UINT stride=block ? ((w+3)/4)*block : w*pixel,rows=block ? (h+3)/4 : h;
             if (!initial[i].pSysMem || initial[i].SysMemPitch<stride) return E_INVALIDARG;
             const UINT64 size=(UINT64)(rows-1)*initial[i].SysMemPitch+stride;
-            if (size>(sampled ? (UINT64)max_edge*max_edge*4 : 65536)) return E_INVALIDARG;
+            if (size>(UINT64)max_edge*max_edge*4) return E_INVALIDARG;
             if (!i) *span=(UINT)size;
         }
     }

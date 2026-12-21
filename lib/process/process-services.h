@@ -703,7 +703,10 @@ enum {
     DCOMP_RASTER_MAX_EDGE = 128, /* opt-in providers */
     DCOMP_INLINE_RASTER_MAX_EDGE = 2048,
     DCOMP_MAX_PIXEL_SLOTS = 1048576, /* 16 MiB per commit */
-    GRAPHICS_RENDER_TARGET_MAX_EDGE = 2048,
+    /* D3D11 feature level 11.0. The backing device can impose lower limits. */
+    GRAPHICS_RENDER_TARGET_MAX_EDGE = 16384,
+    GRAPHICS_TEXTURE_MAX_LAYERS = 2048,
+    GRAPHICS_TEXTURE_MAX_MIPS = 15,
     GRAPHICS_FORMAT_RGBA = 28 /* DXGI_FORMAT_R8G8B8A8_UNORM */
 };
 #endif

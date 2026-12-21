@@ -13,10 +13,11 @@ static void WINAPI d3d_context_RSSetViewports(ID3D11DeviceContext *iface,UINT co
     if (count>1 || (count && !viewports)) return;
     D3D11_VIEWPORT v=count ? *viewports : (D3D11_VIEWPORT){0};
 #ifdef EXECUTE_ATLAS_DRAW
-    /* The level 10 device can place a viewport partially outside a target.
-     * Check the supported coordinates independently of the current bindings. */
-    if (!(v.TopLeftX>=-16384 && v.TopLeftY>=-16384 && v.Width>=0 && v.Height>=0 &&
-          v.Width<=8192 && v.Height<=8192 && v.TopLeftX+v.Width<=16383 && v.TopLeftY+v.Height<=16383 &&
+    /* The viewport may extend beyond the current attachment. */
+    const BOOL level11=d3d_context_impl(iface)->device->feature_level>=D3D_FEATURE_LEVEL_11_0;
+    const INT edge=level11 ? 16384 : 8192, limit=edge*2;
+    if (!(v.TopLeftX>=-limit && v.TopLeftY>=-limit && v.Width>=0 && v.Height>=0 &&
+          v.Width<=edge && v.Height<=edge && v.TopLeftX+v.Width<=limit-1 && v.TopLeftY+v.Height<=limit-1 &&
           v.MinDepth>=0 && v.MinDepth<=v.MaxDepth && v.MaxDepth<=1)) return;
 #else
     if (count && (v.TopLeftX!=0 || v.TopLeftY!=0 || v.MinDepth!=0 || v.MaxDepth!=1 ||

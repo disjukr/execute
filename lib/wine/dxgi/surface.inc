@@ -742,7 +742,8 @@ HRESULT WINAPI ExecuteDxgiFreezeSurfaceWithAlpha(IDXGIDevice *device,IDXGISurfac
     {
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
         if (found->atlas || (found->uploaded && found->scratch && found->desc.Format==DXGI_FORMAT_R8G8B8A8_UNORM)) {
-            UINT width=found->desc.Width,height=found->desc.Height,pitch=width*4,rows=(65536-16)/pitch;
+            UINT width=found->desc.Width,height=found->desc.Height,pitch=width*4,rows=65536/pitch;
+            if (!rows) { hr=DXGI_ERROR_UNSUPPORTED; goto done; }
             UINT *packet=heap_alloc(16+min(rows,height)*pitch);
             if (!packet) { hr=E_OUTOFMEMORY; goto done; }
             for (UINT y=0;y<height;y+=rows) {

@@ -685,6 +685,31 @@ static void check_video(ID3D11Device *dev,ID3D11DeviceContext *ctx)
     ID3D11VideoDevice_Release(video);
 }
 
+static void check_large_target(ID3D11Device *dev,ID3D11DeviceContext *ctx)
+{
+    D3D11_TEXTURE2D_DESC desc={3840,2160,1,1,DXGI_FORMAT_B8G8R8A8_UNORM,{1,0},
+        D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,0};
+    ID3D11Texture2D *target,*small;
+    ID3D11RenderTargetView *view;
+    CHECK(ID3D11Device_CreateTexture2D(dev,&desc,NULL,&target)==S_OK);
+    CHECK(ID3D11Device_CreateRenderTargetView(dev,(ID3D11Resource *)target,NULL,&view)==S_OK);
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,view,((FLOAT[4]){0,1,0,1}));
+    desc.Width=desc.Height=1;
+    desc.Usage=D3D11_USAGE_STAGING;
+    desc.BindFlags=0;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    CHECK(ID3D11Device_CreateTexture2D(dev,&desc,NULL,&small)==S_OK);
+    const D3D11_BOX corner={3839,2159,0,3840,2160,1};
+    ID3D11DeviceContext_CopySubresourceRegion(ctx,(ID3D11Resource *)small,0,0,0,0,(ID3D11Resource *)target,0,&corner);
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)small,0,D3D11_MAP_READ,0,&mapped)==S_OK);
+    CHECK(*(UINT *)mapped.pData==0xff00ff00);
+    ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)small,0);
+    ID3D11Texture2D_Release(small);
+    ID3D11RenderTargetView_Release(view);
+    ID3D11Texture2D_Release(target);
+}
+
 static void check_framebuffer(void)
 {
     HMODULE dll=LoadLibraryW(L"d3d11.dll");
@@ -698,6 +723,7 @@ static void check_framebuffer(void)
     check_buffer_copies(dev,ctx);
     check_queries(dev,ctx);
     check_video(dev,ctx);
+    check_large_target(dev,ctx);
     UINT quality;
     D3D11_TEXTURE2D_DESC desc={400,300,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,
         D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,D3D11_RESOURCE_MISC_GENERATE_MIPS},actual;

@@ -249,7 +249,9 @@ Even the minimum [feature level 9_1] needs runtime conformance coverage
 across typed usage and format combinations, shader and input layouts,
 buffer and resource bindings, fixed depth/blend/raster state and samplers.
 The private RTV fixture supports allocation, clear and same-format GPU copy of
-single-mip, single-sample BGRA8 and RGBA8 render targets up to 2048 by 2048.
+single-mip, single-sample BGRA8 and RGBA8 render targets within the device
+limits. The D3D11 runtime requests up to 16384 pixels per edge and 2048
+array layers, subject to the adapter's advertised limits.
 CPU uploads and readback use the 128-by-128 path. The fixture's presentation
 and draw pipeline still uses BGRA8.
 

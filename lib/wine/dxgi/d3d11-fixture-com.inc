@@ -203,6 +203,9 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
 #ifdef EXECUTE_D3D11_READBACK_FIXTURE
 #ifdef EXECUTE_DXGI_RUNTIME
 #ifdef EXECUTE_ATLAS_DRAW
+    if (desc && d3d_device_GetFeatureLevel(iface)<D3D_FEATURE_LEVEL_11_0 &&
+        (desc->Width>D3D10_REQ_TEXTURE2D_U_OR_V_DIMENSION || desc->Height>D3D10_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+         desc->ArraySize>D3D10_REQ_TEXTURE2D_ARRAY_AXIS_DIMENSION)) return E_INVALIDARG;
     if (desc && desc->Format==DXGI_FORMAT_NV12)
         return video_texture_create(iface,desc,initial,out);
     /* Keep the resource format for GetDesc and default view validation.
@@ -322,7 +325,9 @@ static BOOL upload_texture_rows(struct browser_surface *surface,UINT index,UINT 
         if (size<=(UINT64)GRAPHICS_RENDER_TARGET_MAX_EDGE*GRAPHICS_RENDER_TARGET_MAX_EDGE*4)
             return SUCCEEDED(upload_texture_level(surface,index,width,height,src,row_pitch));
     }
-    const UINT rows=(65536-16)/pitch;
+    /* One row at the D3D11 texture limit occupies the entire payload.
+     * The region header has its own 16 bytes. */
+    const UINT rows=65536/pitch;
     if (!rows) return FALSE;
     UINT *packet=heap_alloc(16+min(rows,row_count)*pitch);
     if (!packet) return FALSE;
