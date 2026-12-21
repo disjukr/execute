@@ -3,6 +3,21 @@ EXPORTS
 GetThemeSysFont @20
 OpenThemeData @21
 OpenThemeDataForDpi
+OpenThemeDataEx
+GetWindowTheme
+GetThemeAppProperties
+SetThemeAppProperties
+IsThemePartDefined
+IsThemeBackgroundPartiallyTransparent
+GetThemeBackgroundExtent
+GetThemeMargins
+GetThemeColor
+GetThemeInt
+GetThemeEnumValue
+GetThemePropertyOrigin
+DrawThemeBackgroundEx
+GetThemeTextExtent
+GetThemeTextMetrics
 CloseThemeData @22
 DrawThemeTextEx @23
 GetThemeTimingFunction @24

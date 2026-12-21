@@ -309,7 +309,7 @@ static int check_brush(void)
     const COLORREF top_right=GetPixel(dc,7,2), beside=GetPixel(dc,6,2), inside=GetPixel(dc,5,4);
     const HGDIOBJ old_pen=GetCurrentObject(dc,OBJ_PEN),old_brush=GetCurrentObject(dc,OBJ_BRUSH);
     const INT rop=GetROP2(dc),bk_mode=GetBkMode(dc);
-    if (!DrawFocusRect(dc,&focus) || GetPixel(dc,7,2)!=(top_right^0xffffff) ||
+    if (!DrawFocusRect(dc,&focus) || GetPixel(dc,7,2)!=(top_right^0xf0f0f0) ||
         GetPixel(dc,6,2)!=beside || GetPixel(dc,5,4)!=inside ||
         GetCurrentObject(dc,OBJ_PEN)!=old_pen || GetCurrentObject(dc,OBJ_BRUSH)!=old_brush ||
         GetROP2(dc)!=rop || GetBkMode(dc)!=bk_mode ||

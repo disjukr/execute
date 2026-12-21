@@ -3082,12 +3082,10 @@ static BOOL NtUserGetMessage(MSG *msg,HWND filter,UINT first,UINT last)
     if (!msg || !read_guest_message(msg,filter,first,last,PM_REMOVE,GUEST_MESSAGE_GET)) return -1;
     return msg->message!=WM_QUIT;
 }
-/* Execute's guest desktop uses Wine's initial system colors. */
+/* Keep both brush handles and raw COLORREFs on the shell palette. */
 static const COLORREF system_colors[]={
 #define COLOR_ALTERNATEBTNFACE 25
-#define RGB_ENTRY(index,color,key) [index]=color
-#include "wine-user32-colors.inc"
-#undef RGB_ENTRY
+#include "windows-colors.inc"
 #undef COLOR_ALTERNATEBTNFACE
 };
 COLORREF WINAPI GetSysColor(int index)
@@ -3531,18 +3529,19 @@ static LRESULT dlg_item_text_message(HWND dialog,INT id,UINT message,WPARAM wpar
 #endif
 #include "user32-dialog-int.h"
 
-/* Wine user32/uitools.c uses an alternate cosmetic pen and R2_NOT. */
+/* Windows 11 XORs the alternate pixels with 0xf0, even when the DC's
+ * background color is white. Drawing twice must restore the exact bytes. */
 BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
 {
     if (!rect) return FALSE;
-    const LOGBRUSH brush={BS_SOLID,0,0};
+    const LOGBRUSH brush={BS_SOLID,RGB(240,240,240),0};
     HPEN pen=ExtCreatePen(PS_COSMETIC|PS_ALTERNATE,1,&brush,0,NULL);
     if (!pen) return FALSE;
     HBRUSH old_brush=SelectObject(dc,GetStockObject(NULL_BRUSH));
     HPEN old_pen=old_brush ? SelectObject(dc,pen) : NULL;
     BOOL painted=FALSE;
     if (old_pen) {
-        const INT rop=SetROP2(dc,R2_NOT);
+        const INT rop=SetROP2(dc,R2_XORPEN);
         const INT background=SetBkMode(dc,TRANSPARENT);
         if (rop && background) painted=Rectangle(dc,rect->left,rect->top,rect->right,rect->bottom);
         if (background) SetBkMode(dc,background);
@@ -3564,6 +3563,37 @@ BOOL WINAPI DrawFocusRect(HDC dc,const RECT *rect)
 #undef TRACE_
 LRESULT WINAPI DefWindowProcW(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
+    if (msg==WM_QUERYUISTATE) return (ULONG_PTR)GetPropW(hwnd,L"ui_state");
+    if (msg==WM_CHANGEUISTATE || msg==WM_UPDATEUISTATE) {
+        if (msg==WM_CHANGEUISTATE) {
+            if (GetWindowLongW(hwnd,GWL_STYLE)&WS_CHILD) {
+                HWND parent=GetParent(hwnd);
+                if (parent) return SendMessageW(parent,msg,w,l);
+            }
+            return SendMessageW(hwnd,WM_UPDATEUISTATE,w,l);
+        }
+        UINT previous=(UINT)(ULONG_PTR)GetPropW(hwnd,L"ui_state");
+        UINT mask=HIWORD(w)&(UISF_HIDEFOCUS|UISF_HIDEACCEL|UISF_ACTIVE);
+        UINT flags;
+        switch (LOWORD(w)) {
+        case UIS_SET: flags=previous|mask; break;
+        case UIS_CLEAR: flags=previous&~mask; break;
+        case UIS_INITIALIZE: flags=UISF_HIDEFOCUS|UISF_HIDEACCEL; break;
+        default: return 0;
+        }
+        if (flags!=previous) {
+            if (flags) SetPropW(hwnd,L"ui_state",(HANDLE)(ULONG_PTR)flags);
+            else RemovePropW(hwnd,L"ui_state");
+            InvalidateRect(hwnd,NULL,FALSE);
+        }
+        HWND *children=list_window_children(hwnd);
+        if (children) {
+            for (UINT i=0;children[i];i++)
+                if (GetParent(children[i])==hwnd) SendMessageW(children[i],msg,w,l);
+            HeapFree(GetProcessHeap(),0,children);
+        }
+        return 0;
+    }
     /* Wine user32/defwnd.c: deliver an unconsumed IME result to Unicode controls. */
     if (msg==WM_IME_CHAR) { PostMessageW(hwnd,WM_CHAR,w,l); return 0; }
 #ifdef _WIN64

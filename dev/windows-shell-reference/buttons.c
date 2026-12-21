@@ -257,9 +257,22 @@ static void control_samples(HWND parent)
         SendMessageW(button,BM_SETSTYLE,BS_DEFPUSHBUTTON,FALSE);
         print_control(s,button,"default");
         SendMessageW(button,BM_SETSTYLE,BS_PUSHBUTTON,FALSE);
-        SetFocus(button);
+        HWND previous=SetFocus(button);
+        printf("activation previous=%d parent=%d visible=%d\n",previous!=NULL,GetActiveWindow()==parent,IsWindowVisible(parent));
         SendMessageW(button,WM_UPDATEUISTATE,MAKEWPARAM(UIS_CLEAR,UISF_HIDEFOCUS|UISF_HIDEACCEL),0);
         print_control(s,button,"focus");
+        SendMessageW(button,WM_MOUSEMOVE,0,MAKELPARAM(7,9));
+        print_control(s,button,"focus-hot");
+        SendMessageW(button,WM_MOUSELEAVE,0,0);
+        RECT focus={3,3,s.width-3,s.height-3};
+        clear(s,0xfdfdfd);
+        DrawFocusRect(s.dc,&focus);
+        save(s,"focus-rect");
+        clear(s,0xfdfdfd);
+        COLORREF previous_bg=SetBkColor(s.dc,GetSysColor(COLOR_BTNFACE));
+        DrawFocusRect(s.dc,&focus);
+        save(s,"focus-rect-face");
+        SetBkColor(s.dc,previous_bg);
         SetWindowTextW(button,L"&Open");
         print_control(s,button,"focus-text");
         SendMessageW(button,WM_KEYDOWN,VK_SPACE,0);
@@ -309,6 +322,10 @@ int main(void)
     putchar(' ');
     logtext(size);
     putchar('\n');
+    for (int index=0;index<=COLOR_MENUBAR;index++) {
+        COLORREF value=GetSysColor(index);
+        printf("systemColor %d %02x%02x%02x\n",index,GetRValue(value),GetGValue(value),GetBValue(value));
+    }
     for (int dpi=96;dpi<=192;dpi+=24) theme_samples(parent,dpi);
     contracts(parent);
     control_samples(parent);
