@@ -162,7 +162,7 @@ export function FileList(props: ListProps) {
       }}</For>
     </div>}
     <div class="es-items" role="rowgroup" style={{"padding-top":range().offset+"px", "padding-bottom":range().end+"px"}}>
-      {view.editing() === "new" && <div class="es-new"><FolderIcon /><NameEditor view={view}/></div>}
+      {view.editing() === "new" && <div class="es-new"><FolderIcon large={view.layout() === "icons"}/><NameEditor view={view}/></div>}
       <For each={range().rows}>{item => <div class="es-row" role="row" data-entry={item.name}
         data-kind={item.kind} data-cursor={item.path === view.cursor() ? "true" : undefined} aria-selected={view.selected().has(item.path) ? "true" : "false"}
         onClick={e => { grid.focus({preventScroll:true}); view.select(item,e); }}
@@ -175,7 +175,7 @@ export function FileList(props: ListProps) {
           props.menu(e.clientX,e.clientY,item);
         }}>
         <div role="gridcell" class="es-name" title={item.name}>
-          <FileIcon item={item} src={props.icon?.(item)} />
+          <FileIcon item={item} large={view.layout() === "icons"} src={props.icon?.(item)} />
           {view.editing() === item ? <NameEditor view={view} item={item} /> : <span>{item.name}</span>}
         </div>
         <div role="gridcell">{formatDate(item.lastWriteTime, props.ko)}</div>

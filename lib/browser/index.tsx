@@ -23,6 +23,8 @@ import { executableIcon } from "./executable-icon";
 import { createFileShell } from "./shell/host";
 import { ExplorerTask, ShellWindow } from "./shell/window";
 import { parent, samePath, type ExecuteFileShell } from "./shell/workspace";
+import { IconSource, createIconSource } from "./shell/icons";
+export type { ExecuteShellIcons } from "./shell/stock-icons";
 export type { ExecuteFileShell } from "./shell/workspace";
 
 import type { JSX } from "@solidjs/web";
@@ -368,6 +370,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     disposed = false;
   const korean = () => props.locale === "ko_KR" ||
     (!props.locale && document.documentElement.lang.toLowerCase().startsWith("ko"));
+  const shellIcons = createIconSource(() => props.fileShell ? props.fileShell.icons : undefined);
   const files = createFileShell({
     fs: () => props.fileSystem, config: () => props.fileShell, ko: korean,
     raise: () => ++z, blur: () => focusWindow(null),
@@ -1167,12 +1170,14 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
             </div>
           )}
         </For>
-        <For each={files.windows()}>{win => <ShellWindow host={files} win={win}/>}</For>
+        <IconSource value={shellIcons}>
+          <For each={files.windows()}>{win => <ShellWindow host={files} win={win}/>}</For>
+        </IconSource>
       </main>
       <footer class="execute-taskbar">
         <div class="execute-tasks">
           {props.taskbarStart}
-          {files.enabled() && <ExplorerTask host={files} ko={korean()}/>}
+          {files.enabled() && <IconSource value={shellIcons}><ExplorerTask host={files} ko={korean()}/></IconSource>}
           <For each={taskSlots()}>
             {(slot) => {
               const app = slot.app;

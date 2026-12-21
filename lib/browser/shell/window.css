@@ -168,7 +168,7 @@
   place-items: center;
   padding: 4px;
 }
-.es-task-button .es-file-icon { width: 27px; height: 27px; }
+.es-task-button .es-file-icon { width: 24px; height: 24px; }
 .execute-taskbar .es-task-button[data-active] { --task-button-fill: #fff9; }
 .es-task-button[data-running]::after {
   content: "";

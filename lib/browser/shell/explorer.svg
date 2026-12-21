@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <view id="large" viewBox="24 0 24 24"/>
+  <defs>
+    <linearGradient id="tab" x2="0" y2="1">
+      <stop stop-color="#e09f00"/>
+      <stop offset=".12" stop-color="#e09f00"/>
+      <stop offset=".2" stop-color="#b47f00"/>
+    </linearGradient>
+    <linearGradient id="cover" x1="0" y1="0" x2=".78" y2="1">
+      <stop stop-color="#ffdc71"/>
+      <stop offset=".62" stop-color="#ffcc3c"/>
+      <stop offset="1" stop-color="#f5b405"/>
+    </linearGradient>
+    <linearGradient id="bevel" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".38"/>
+      <stop offset=".18" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="pocket" x1="0" y1="0" x2="1" y2=".74">
+      <stop stop-color="#1599e4"/>
+      <stop offset="1" stop-color="#0163b5"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-50%" width="160%" height="190%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation=".85"/>
+    </filter>
+    <path id="face" d="M0 7Q0 6 1 6H7Q7.6 6 8.2 5.5T9.5 5H23Q24 5 24 6V22Q24 23 23 23H1Q0 23 0 22Z"/>
+    <path id="drawer" d="M4 23V18.5A2.5 2.5 0 0 1 6.5 16H17.5A2.5 2.5 0 0 1 20 18.5V23Z"/>
+    <path id="large-face" d="M0 13Q0 11 2 11H15Q16.4 11 18 9.5T21 8H46Q48 8 48 10V44Q48 46 46 46H2Q0 46 0 44Z"/>
+    <clipPath id="bottom"><rect width="24" height="23"/></clipPath>
+  </defs>
+  <path fill="url(#tab)" d="M0 3Q0 2 1 2H7.6Q8 2 8.4 2.4L10 4H23Q24 4 24 5V19H0Z"/>
+  <use href="#face" fill="url(#cover)"/>
+  <use href="#face" fill="url(#bevel)"/>
+  <g clip-path="url(#bottom)">
+    <use href="#drawer" transform="translate(.2 -.2)" stroke="#633d00" stroke-width=".7" fill="#633d00" opacity=".51" filter="url(#shadow)"/>
+  </g>
+  <use href="#drawer" fill="url(#pocket)"/>
+  <rect x="7" y="19" width="10" height="1" rx=".5" fill="#114a8b"/>
+  <g transform="translate(24 0)">
+    <g transform="scale(.5)">
+      <path fill="url(#tab)" d="M0 5Q0 3 2 3H15.5Q17 3 18 4L21 7H46Q48 7 48 9V39H0Z"/>
+      <use href="#large-face" fill="url(#cover)"/>
+      <use href="#large-face" fill="url(#bevel)"/>
+    </g>
+    <g clip-path="url(#bottom)">
+      <use href="#drawer" transform="translate(.2 -.2)" stroke="#633d00" stroke-width=".5" fill="#633d00" opacity=".38" filter="url(#shadow)"/>
+    </g>
+    <use href="#drawer" fill="url(#pocket)"/>
+    <rect x="7" y="19" width="10" height="1" rx=".5" fill="#114a8b"/>
+  </g>
+</svg>

@@ -1,5 +1,46 @@
+import { createContext, createSignal, onSettled, useContext } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import explorer from "./explorer.svg?inline";
+import folder from "./folder.svg?inline";
+import { stockIcon, type ExecuteShellIcons, type ShellIconName } from "./stock-icons";
 import type { ShellItem } from "./workspace";
 import { extension } from "./view";
+
+type Source = { ratio: () => number; url: (name: ShellIconName, size: number) => string | undefined };
+
+export function createIconSource(icons: () => ExecuteShellIcons | undefined): Source {
+  const [ratio, setRatio] = createSignal(devicePixelRatio);
+  onSettled(() => {
+    let resolution: MediaQueryList, scale: number;
+    function update() {
+      if (scale === devicePixelRatio) return;
+      resolution?.removeEventListener("change",update);
+      setRatio(scale = devicePixelRatio);
+      resolution = matchMedia("(resolution: " + scale + "dppx)");
+      resolution.addEventListener("change",update);
+    }
+    update();
+    window.addEventListener("resize",update);
+    return () => {
+      resolution.removeEventListener("change",update);
+      window.removeEventListener("resize",update);
+    };
+  });
+  return {ratio, url: (name, size) => stockIcon(icons(),name,Math.round(size * ratio()))};
+}
+export const IconSource = createContext<Source>({
+  ratio: () => 1, url: () => undefined,
+});
+
+function StockImage(props: {name: ShellIconName; size?: number; children: JSX.Element}) {
+  const icon = useContext(IconSource);
+  const [failed, setFailed] = createSignal<string>();
+  const url = () => icon.url(props.name, props.size ?? 16);
+  return <>{url() && url() !== failed()
+    ? <img class="es-file-icon" data-stock-icon={props.name} src={url()} alt="" draggable={false}
+        onError={e => setFailed(e.currentTarget.getAttribute("src") ?? undefined)}/>
+    : props.children}</>;
+}
 
 const marks = {
   back: "M17 10H3m6-6-6 6 6 6",
@@ -34,29 +75,25 @@ const marks = {
 
 export type MarkName = keyof typeof marks;
 export function Mark(props: { name: MarkName; size?: number }) {
-  return <svg aria-hidden="true" width={props.size ?? 16} height={props.size ?? 16} viewBox="0 0 20 20"
+  const glyph = () => <svg aria-hidden="true" width={props.size ?? 16} height={props.size ?? 16} viewBox="0 0 20 20"
     fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
     <path d={marks[props.name]} />
   </svg>;
+  return <>{props.name === "home" || props.name === "computer" || props.name === "drive"
+    ? <StockImage name={props.name} size={props.size}>{glyph()}</StockImage> : glyph()}</>;
 }
 
-export function FolderIcon(props: { explorer?: boolean } = {}) {
-  return <svg class="es-file-icon" aria-hidden="true" viewBox="0 0 32 32">
-    <path fill="#ed9a10" d="M0 7q0-3 3-3h9l4 4h13q3 0 3 3v13q0 4-4 4H4q-4 0-4-4Z" />
-    <path fill="#ffb516" d="M1 7q0-2 2-2h8l4 4H1Z" />
-    <path fill="#fff3d7" d="M2 11h28v14H2Z" />
-    <path fill="#ffca40" d="M0 15h13l4-4h15v14q0 3-3 3H3q-3 0-3-3Z" />
-    <path fill="#ffb519" d="M0 23h32v2q0 3-3 3H3q-3 0-3-3Z" />
-    <path fill="#ffdb66" d="M0 15h13l4-4h15v2H18l-4 4H0Z" />
-    {props.explorer && <>
-      <path fill="#157bd4" d="M4 20h24v7q0 3-3 3H7q-3 0-3-3Z" />
-      <path fill="#1153b0" d="M4 23h24v4q0 3-3 3H7q-3 0-3-3Z" />
-      <path stroke="#f4f7fe" stroke-width="2" d="M11 22v1q0 3 5 3t5-3v-1" fill="none"/>
-    </>}
-  </svg>;
+export function FolderIcon(props: { explorer?: boolean; large?: boolean } = {}) {
+  const {ratio} = useContext(IconSource);
+  // A separate SVG view keeps the one-pixel folder rim and optical margins
+  // of larger sizes. Browsers can retain a cached 2x srcset after zooming out.
+  const variant = () => props.large || ratio() > 1 ? "#large" : "";
+  return <StockImage name={props.explorer ? "explorer" : "folder"} size={props.explorer ? 24 : props.large ? 56 : 16}>
+    <img class="es-file-icon" src={(props.explorer ? explorer : folder) + variant()} alt="" draggable={false}/>
+  </StockImage>;
 }
 
-export function FileIcon(props: { item: ShellItem; src?: string }) {
+export function FileIcon(props: { item: ShellItem; src?: string; large?: boolean }) {
   const ext = () => extension(props.item.name);
   const color = () => {
     switch (ext()) {
@@ -68,11 +105,20 @@ export function FileIcon(props: { item: ShellItem; src?: string }) {
       default: return "#8797a7";
     }
   };
-  return props.item.kind === "directory" ? <FolderIcon /> :
+  function stock() {
+    switch (ext()) {
+      case "txt": case "log": return "text";
+      case "jpg": case "png": case "bmp": case "gif": case "webp": return "image";
+      case "zip": return "archive";
+      default: return "file";
+    }
+  }
+  return props.item.kind === "directory" ? <FolderIcon large={props.large} /> :
     <>{props.src ? <img class="es-file-icon" src={props.src} alt="" /> :
+      <StockImage name={stock()} size={props.large ? 56 : 16}>
       <svg class="es-file-icon" aria-hidden="true" viewBox="0 0 16 16" fill="#fff" stroke={color()}>
         <path d="M2.5.5h7l4 4v11h-11Z" />
         <path d="M9.5.5v4h4" fill="none" />
         <path d="M4 3.5h4m-4 3h8m-8 2h8m-8 2h8m-8 2h6" />
-      </svg>}</>;
+      </svg></StockImage>}</>;
 }

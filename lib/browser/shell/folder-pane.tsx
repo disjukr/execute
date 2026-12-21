@@ -327,7 +327,7 @@ export function FolderPane(props: PaneProps) {
             menu={(x,y,item) => queueMicrotask(() => setMenu({x,y,items:actions(item)}))}/>
           {details() && <aside class="es-details">
             <Show when={active()} keyed fallback={<strong>{view.title()}</strong>}>{item => <>
-              <FileIcon item={item}/><strong>{item.name}</strong>
+              <FileIcon item={item} large/><strong>{item.name}</strong>
               {typeName(t,item)}<br/>{formatSize(item.size,ko)}<br/>{formatDate(item.lastWriteTime,ko)}
             </>}</Show>
           </aside>}

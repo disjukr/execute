@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <view id="large" viewBox="16 0 16 16"/>
+  <defs>
+    <linearGradient id="back" x2=".5" y2="1">
+      <stop stop-color="#f9b600"/>
+      <stop offset="1" stop-color="#e4a520"/>
+    </linearGradient>
+    <linearGradient id="front" x2=".68" y2="1">
+      <stop stop-color="#ffeaac"/>
+      <stop offset=".7" stop-color="#ffd76b"/>
+      <stop offset="1" stop-color="#ffcc40"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".34"/>
+      <stop offset=".32" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <path id="large-cover" d="M0 3.3Q0 2 1.3 2H9Q10 2 11 1T13 0H26.8Q28 0 28 1.2V15.6Q28 17 26.6 17H1.4Q0 17 0 15.6Z"/>
+    <path id="cover" d="M0 6Q0 5 1 5H6.5Q7.1 5 7.65 4.5T9 4H14.5Q16 4 16 5.5V11.5Q16 13 14.5 13H1.5Q0 13 0 11.5Z"/>
+  </defs>
+  <path fill="url(#back)" d="M0 2.5Q0 1 1.5 1H5.8Q6.5 1 7.1 1.65L8.4 3H14.5Q16 3 16 4.5V12.5Q16 14 14.5 14H1.5Q0 14 0 12.5Z"/>
+  <use href="#cover" fill="url(#front)"/>
+  <use href="#cover" fill="url(#rim)"/>
+  <g transform="translate(17 2) scale(.5)">
+    <path fill="url(#back)" d="M0 1.4Q0 0 1.4 0H9Q10 0 10.8.8L13 3H26.6Q28 3 28 4.4V20.6Q28 22 26.6 22H1.4Q0 22 0 20.6Z"/>
+    <use href="#large-cover" y="4" fill="url(#front)"/>
+    <use href="#large-cover" y="4" fill="url(#rim)"/>
+  </g>
+</svg>

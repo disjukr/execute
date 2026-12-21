@@ -1,5 +1,6 @@
 import type { ExecuteFileStat, ExecuteFileSystem } from "../file-system.ts";
 import { windowsPath } from "../windows-path.ts";
+import type { ExecuteShellIcons } from "./stock-icons.ts";
 import { validLeaf } from "./names.js";
 
 export interface ExecuteFileShell {
@@ -8,6 +9,8 @@ export interface ExecuteFileShell {
   root?: string;
   /** Starting location when an application has no usable suggestion. */
   initialFolder?: string;
+  /** Optional shell artwork for this desktop. Missing icons use the built-in drawings. */
+  icons?: ExecuteShellIcons;
   /** Open a document in its guest application. Resolve false for unhandled files. */
   openFile?: (path: string) => boolean | Promise<boolean>;
 }
