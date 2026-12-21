@@ -1362,7 +1362,10 @@ extern "C" void start(void)
         ExitProcess(304);
     }
 #endif
-    if (mode==L'!') { (void)d3d->GetFeatureLevel(); ExitProcess(140); }
+    if (mode==L'!') {
+        require(d3d->GetFeatureLevel()==D3D_FEATURE_LEVEL_10_0,140);
+        ExitProcess(42);
+    }
     if (mode==L'~') {
         D3D11_TEXTURE2D_DESC desc=typed_desc();
         ID3D11Texture2D *texture=nullptr;

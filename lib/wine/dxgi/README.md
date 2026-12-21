@@ -156,9 +156,8 @@ latency before moving more work into WebAssembly or WebGPU.
 The Windows Calculator dev host loads the installed Direct3D, DXGI and
 DirectComposition libraries with the guest WARP driver. That path exercises
 the guest kernel interfaces independently of these WebGPU fixtures.
-See the [Iridia experiment](../../tests/fixtures/iridia-webgpu/README.md)
-for the pinned DXBC-to-WGSL build and pixel tests. It remains a separate
-artifact. Review toolchain pins and license notices before distribution.
+See the [DXBC checks](../../tests/fixtures/dxbc-webgpu/README.md)
+for the browser translator and WebGPU pixel tests.
 
 ### Private SDK D3D11 aggregate
 
@@ -179,10 +178,10 @@ profile, full-surface `UpdateSubresource`, and true device/resource/context
 ownership. The dedicated DComp fixture can obtain the actual
 `ID3D11Texture2D` in BeginDraw and submit through its immediate context;
 it is the existing attested renderer resource and is snapped only when
-EndDraw freezes it. Unimplemented HRESULT methods return E_NOTIMPL. An
-unimplemented method with no error channel, such as GetFeatureLevel or
-Draw, terminates only the opt-in guest with an explicit diagnostic exit
-instead of returning a fabricated feature profile or silently succeeding.
+EndDraw freezes it. The standalone test device returns
+10_0 from GetFeatureLevel. Unimplemented HRESULT methods return E_NOTIMPL.
+A call to the fixture's unsupported no-result methods terminates the
+opt-in guest with a diagnostic exit code.
 Invalid pitch and non-D3D11 resources likewise never get to the Worker.
 
 There is still no public `D3D11CreateDevice`, default exposure, D3D11
@@ -292,7 +291,7 @@ The separate `d3d11ShaderFixture` build exposes the real seven-slot SDK
 DeviceChild ABI for vertex shaders, pixel shaders, and input layouts on
 its explicit device only. It accepts one full-DXBC vertex input profile,
 `POSITION0` float4 at slot/offset zero and no instances, and the standalone
-resource-free shader subset verified by the Iridia stage fixture.
+resource-free shader subset verified by the DXBC stage fixture.
 Class linkage and unsupported input profiles are not implemented.
 
 The existing v2 fixture bridge adds command 13 (shader stage selector,

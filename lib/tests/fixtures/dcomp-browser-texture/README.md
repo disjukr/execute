@@ -41,10 +41,9 @@ parent ownership, private data held across interfaces, and real GPU
 resource destruction at final release. The exact public-shaped fixture
 path is DComp Device3 → BeginDraw(ID3D11Texture2D) → GetDevice →
 GetImmediateContext → UpdateSubresource → EndDraw → Commit, with the same
-before/after pixels and actual renderer-loss test. Separate negative
-processes verify fail-stop exits for a nonexistent feature-level contract,
-invalid pitch, and submitting a DXGI-only resource as a D3D11 resource
-without writing a frame. The private attach, optional DComp branch, and
+before/after pixels and actual renderer-loss test. Separate processes check
+the fixture's default feature level (10_0) and verify that invalid pitch
+and a DXGI-only resource passed to D3D11 fail before writing a frame. The private attach, optional DComp branch, and
 fixture command are not part of regular Execute launch.
 
 The `--rtv-fixture` variant further enables the real BGRA8 render-target
@@ -55,7 +54,8 @@ interface is released. Clear pixels come from a WebGPU render
 attachment on the same renderer and are frozen across later clears,
 with no CPU readback in the renderer. The regression also covers
 wrong profiles, stale/foreign GPU handles, disabled gates, invalid
-guest color reads, NaN colors, and device loss.
+guest color reads, NaN colors, RGBA clears, BC1 render-target rejection
+and device loss.
 
 The COM and RTV variants also check the native removal HRESULT: live is
 `S_OK`; losing the actual renderer changes it to
@@ -72,8 +72,7 @@ Final release, generation reuse, a foreign renderer device, and actual
 device loss each prevent further use of the stale handle. No guest
 shader pipeline or public D3D11 feature level is enabled.
 
-Use `--shader-fixture /tmp/iridia-stages.wasm` after building the local
-`iridia-webgpu --stages` compiler to verify native SDK VS/PS/layout
+Use `--shader-fixture` to verify native SDK VS/PS/layout
 DeviceChildren. Passing NULL output validates but leaves module counts
 unchanged, including when modules already exist. Native identity, private
 data, wrong/truncated bytecode, invalid guest ranges and semantic pointers,
@@ -81,7 +80,7 @@ unsupported class linkage, wrong layout, reuse across matching VS
 signatures, final release, and actual GPU device loss are checked. This
 mode validates real GPU module/pipeline creation, not a public Draw path.
 
-Use `--binding-fixture /tmp/iridia-stages.wasm` to additionally verify
+Use `--binding-fixture` to additionally verify
 actual SDK IA/VS/PS bindings. It checks null unbind, repeated binding,
 typed owner rejection, replacement and readback after dropping all
 caller references, and `ClearState`. The browser validates compatible
@@ -113,12 +112,12 @@ triangle is submitted by native SDK Draw in this test.
 
 ### Actual SDK Draw through WebGPU
 
-`--draw-fixture /path/to/stages-bounded.wasm` combines the two binding
+`--draw-fixture` combines the two binding
 fixtures. Its AMD64 PE invokes SDK `Draw(6,1)` with a previously initialized
 BGRA8 attachment, full-target viewport, immutable slot-zero float4 positions with
 a 16-byte binding offset,
-triangle-list topology, and pinned Wine DXBC shaders compiled by the optional
-Iridia Worker. The WebGPU pass loads the existing red attachment, replaces
+triangle-list topology, and pinned Wine DXBC shaders compiled by the built-in
+DXBC worker. The WebGPU pass loads the existing red attachment, replaces
 only the two triangle interiors' covered pixels with [0,64,128,255], and stores the
 attachment. DComp freezes that producer, stages a subsequent yellow clear
 on the original resource, then presents the frozen pixels only on Commit.
@@ -134,5 +133,5 @@ three vertices within the immutable buffer. The byte binding offset and the
 start vertex address separate skip vertices; overflow is refused before GPU
 submission. There is no culling, custom
 rasterizer, depth/stencil, blending, resource-bindings or public D3D11 feature
-level. The separately built Iridia Wasm is not included or shipped. Headless
+level. Headless
 SwiftShader shows correctness of WebGPU submission, not physical-GPU speed.

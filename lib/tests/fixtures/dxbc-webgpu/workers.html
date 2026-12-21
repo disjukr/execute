@@ -1,8 +1,8 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Isolated Iridia compiler and WebGPU renderer Workers</title>
+<title>DXBC compiler and WebGPU renderer Workers</title>
 <script type="module">
-import {maxShaderBytes, size} from "./worker-contract.js";
+import {size} from "./worker-contract.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const assert = (truth, message) => { if (!truth) throw Error(message); };
@@ -64,8 +64,7 @@ const error = (reply, pattern) => {
 };
 
 window.run = (async () => {
-  const [wasm, depthVs, depthPs, mrtVs, mrtPs] = await Promise.all([
-    bytes("/compiler.wasm"),
+  const [depthVs, depthPs, mrtVs, mrtPs] = await Promise.all([
     ...["depth-vs", "uniform-ps", "mrt-vs", "mrt-ps"].map(name => bytes("/" + name + ".dxbc")),
   ]);
   const compiler = workerClient("./compiler-worker.js");
@@ -79,23 +78,19 @@ window.run = (async () => {
   };
 
   try {
-    const bad = wasm.slice(0);
-    new Uint8Array(bad)[bad.byteLength - 1] ^= 1;
-    const wrongDigest = error(await compiler.request({op: "initialize", wasm: bad, port: negativeChannel.port1},
-      [bad, negativeChannel.port1]), /SHA-256 mismatch/);
+    const badChannel = error(await compiler.request({op: "initialize", port: null}), /Invalid compiler/);
     const notReady = error(await compile(depthVs, depthPs, "depth"), /not initialized/);
 
     const {adapter, error: unavailable} = await renderer.request({op: "initialize", port: channel.port1},
       [channel.port1]);
     assert(adapter, unavailable ?? "Renderer did not expose adapter");
-    const prepare = compiler.request({op: "initialize", wasm, port: channel.port2}, [wasm, channel.port2]);
-    const queue = compile(depthVs, depthPs, "depth");
-    assert((await prepare).ok, "Pinned compiler was not initialized");
-    const queueFull = error(await queue, /queue is full/);
-
-    const tooLarge = error(await compile(new ArrayBuffer(maxShaderBytes + 1), depthPs, "depth"), /size/);
-    const malformed = error(await compile(depthVs.slice(0, 32), depthPs, "depth"), /vertex DXBC/);
-    const wrongStage = error(await compile(depthPs, depthVs, "depth"), /wrong stage/);
+    const prepared = await compiler.request({op: "initialize", port: channel.port2}, [channel.port2]);
+    assert(prepared.ok, "Compiler was not initialized");
+    const duplicateInit = error(await compiler.request({op: "initialize", port: negativeChannel.port1},
+      [negativeChannel.port1]), /Invalid compiler/);
+    const empty = error(await compile(new ArrayBuffer(0), depthPs, "depth"), /Invalid DXBC/);
+    const malformed = error(await compile(depthVs.slice(0, 32), depthPs, "depth"), /DXBC/);
+    const wrongStage = error(await compile(depthPs, depthVs, "depth"), /stage or version/);
     const wrongPlan = error(await compile(depthVs, depthPs, "mrt"), /binding plan/);
     const direct = error(await renderer.request({op: "install", compiler: "fake", plan: "depth",
       translation: {vertex: "test-only forgery"}}), /Unsupported renderer request/);
@@ -126,7 +121,7 @@ window.run = (async () => {
     const afterDispose = error(await renderer.request({op: "draw", plan: "mrt", z: null}), /disposed/);
 
     return {adapter, near: near.pixels, far: far.pixels, mrt: mrt.pixels, counts: mrt.counts,
-      negatives: {wrongDigest, notReady, queueFull, tooLarge, malformed, wrongStage, wrongPlan,
+      negatives: {badChannel, notReady, duplicateInit, empty, malformed, wrongStage, wrongPlan,
         direct, preInstall, compileBusy, duplicate, invalid, afterDispose}};
   } finally {
     compiler.stop();

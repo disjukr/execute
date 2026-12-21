@@ -597,10 +597,9 @@ hold alternative providers selected by the runtime.
 | `directwrite/FTL.TXT` | FreeType license for the font provider. | `wine/dlls/dwrite` |
 <!-- /runtime-files -->
 
-The optional Iridia shader compiler is supplied separately by the hosting
-site. If present, the DXBC worker checks its SHA-256 against the list in
-`lib/browser/graphics/dxbc-worker.js` before use. It is outside the npm
-archive and its checksum list.
+The DXBC worker loads the bundled SM4/5 translator and returns WGSL and
+shader reflection. See the [WebGPU checks](tests/fixtures/dxbc-webgpu/README.md)
+for pixel comparisons and shader module tests.
 
 ### Verify a release
 

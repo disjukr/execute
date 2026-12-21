@@ -181,9 +181,9 @@ $SdkLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
 ./dev/fixtures/check-browser-d3d11.ps1 -SdkLib $SdkLib -Cases clear,draw,composition,text
 ```
 
-The draw probe uses the built-in SM4 translator. The optional
-[Iridia compiler](../../lib/tests/fixtures/iridia-webgpu/README.md) for
-other shader profiles is excluded from normal builds and releases.
+The draw probe uses the built-in SM4/5 translator. The
+[DXBC checks](../../lib/tests/fixtures/dxbc-webgpu/README.md) also verify
+register matching, independent constant buffers and integer output bits.
 
 - **clear** creates a device via D3D11CreateDevice and verifies all 21 BGRA
   pixels through CopyResource and a staging Map.

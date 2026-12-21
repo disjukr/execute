@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {readFileSync,writeFileSync} from 'node:fs';
-import {pinnedWineDxbc} from '../../lib/tests/fixtures/iridia-webgpu/wine-dxbc.mjs';
+import {pinnedWineDxbc} from '../../lib/tests/fixtures/dxbc-webgpu/wine-dxbc.mjs';
 
 const source=new URL('../../vendor/wine/dlls/d3d11/tests/d3d11.c',import.meta.url);
 const dxbc=pinnedWineDxbc(readFileSync(source,'utf8'));

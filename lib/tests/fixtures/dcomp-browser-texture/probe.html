@@ -58,9 +58,8 @@ try {
   const plain=await runProcessGroup(module,files,exe,()=>{},{...baseOptions,commandLine:"#"});
   if (plain!==42 || display.querySelector("canvas")) throw Error("Disabled path failed: "+plain);
   const stageSetup=shader ? await import("/graphics/sdk-stage-client.js") : null;
-  const shaderWasm=shader ? (await get("/iridia-stages.wasm")).buffer : null;
   const worker=new Worker(rendererPath,{type:"module"});
-  const stageFixture=stageSetup ? await stageSetup.startSdkStageFixture(worker,shaderWasm) : null;
+  const stageFixture=stageSetup ? await stageSetup.startSdkStageFixture(worker) : null;
   const client=await connectGraphicsRenderer(worker);
   const device=await client.createDevice({backend:"webgpu"});
   if (draw!==!!device.drawFixtureTriangles) throw Error("Unexpected availability of fixture Draw");
@@ -139,10 +138,13 @@ try {
       const ordinary=await device.createTexture2D({width:2,height:2,format:"bgra8unorm"});
       if (await rejection(device.clearTexture2D(ordinary,[1,0,1,1]))!=="unsupported" ||
           await rejection(device.clearTexture2D(target,[NaN,0,1,1]))!=="invalid-input" ||
-          await rejection(device.createTexture2D({...desc,format:"rgba8unorm"}))!=="unsupported") {
+          await rejection(device.createTexture2D({...desc,width:4,height:4,format:"bc1-rgba-unorm"}))!=="unsupported") {
         throw Error("Rejected target flags, formats or colors were admitted");
       }
       await device.destroyTexture(ordinary);
+      const rgba=await device.createTexture2D({...desc,format:"rgba8unorm"});
+      await device.clearTexture2D(rgba,[0,1,0,1]);
+      await device.destroyTexture(rgba);
       return true;
     };
     window.clearLostTarget=()=>rejection(device.clearTexture2D(target,[1,0,1,1]));
