@@ -696,7 +696,7 @@ to run Chrome's CPU shader compiler and software compositor. Keep this
 option limited to trusted test content.
 
 `--webcodecs` runs an offline round trip inside Windows Chrome. For each
-available H.264, VP9 and HEVC Main pair, the guest encodes 12 moving NV12 frames,
+available H.264, VP9, HEVC Main and AV1 Main pair, the guest encodes 12 moving NV12 frames,
 decodes the key and delta packets, checks timestamps and YUV samples,
 and reads the rendered colors back from a canvas. The 30 fps label
 describes the timestamps of the test input. This is a correctness test.

@@ -38,6 +38,7 @@ static const struct video_profile video_profiles[]={
     {VIDEO_AVC,&D3D11_DECODER_PROFILE_H264_VLD_NOFGT,2},
     {VIDEO_VP9,&D3D11_DECODER_PROFILE_VP9_VLD_PROFILE0,1},
     {VIDEO_HEVC,&D3D11_DECODER_PROFILE_HEVC_VLD_MAIN,1},
+    {VIDEO_AV1,&DXVA_ModeAV1_VLD_Profile0,1},
 };
 #define VIDEO_PROFILE_COUNT (sizeof(video_profiles)/sizeof(*video_profiles))
 static BOOL video_supported(UINT codec,UINT w,UINT h)

@@ -72,6 +72,7 @@ for (const [mode,options,url,publicWeb] of [
     const fixture=await (await fetch(new URL("chrome-inputs/"+index,entry))).text();
     assert.match(fixture,/new VideoEncoder/);
     assert.match(fixture,/new VideoDecoder/);
+    assert.match(fixture,/av01\.0\.05M\.08/);
     assert.match(fixture,/prefer-hardware/);
   }
   // A cross-origin caller cannot use a leaked peer route.

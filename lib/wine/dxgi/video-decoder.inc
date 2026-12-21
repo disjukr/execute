@@ -11,6 +11,8 @@ struct video_buffer {
     UINT size,offset,used;
     BOOL locked;
 };
+struct av1_state;
+static void av1_free(struct av1_state *);
 struct video_decoder {
     VIDEO_CHILD_FIELDS(ID3D11VideoDecoder);
     D3D11_VIDEO_DECODER_DESC desc;
@@ -21,12 +23,14 @@ struct video_decoder {
     UINT codec;
     BYTE *packet;
     UINT length,capacity;
+    struct av1_state *av1;
 };
 static void video_decoder_cleanup(struct video_decoder *d)
 {
     if (d->target) ID3D11VideoDecoderOutputView_Release(&d->target->iface);
     for (UINT i=0;i<VIDEO_BUFFERS;i++) heap_free(d->buffers[i].data);
     heap_free(d->packet);
+    av1_free(d->av1);
     video_stream_release(d->stream);
 }
 VIDEO_CHILD(video_decoder,ID3D11VideoDecoder,FALSE)
@@ -179,6 +183,7 @@ static HRESULT WINAPI video_context_SubmitDecoderBuffers1(ID3D11VideoContext1 *p
 #include "video-nal.inc"
 #include "video-avc.inc"
 #include "video-hevc.inc"
+#include "video-av1.inc"
 static HRESULT video_decode(struct video_decoder *d)
 {
     struct video_buffer *params=&d->buffers[VIDEO_PICTURE];
@@ -190,6 +195,9 @@ static HRESULT video_decode(struct video_decoder *d)
         if (FAILED(hr)) return hr;
     } else if (d->codec==VIDEO_HEVC) {
         HRESULT hr=hevc_decode(d,&r);
+        if (FAILED(hr)) return hr;
+    } else if (d->codec==VIDEO_AV1) {
+        HRESULT hr=av1_decode(d,&r);
         if (FAILED(hr)) return hr;
     } else if (d->codec==VIDEO_VP9) {
         if (params->used<sizeof(DXVA_PicParams_VP9)) return E_INVALIDARG;
