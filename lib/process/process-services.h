@@ -368,7 +368,12 @@ enum guest_network_operation {
     NET_SHUTDOWN = 11,
     NET_CLOSE = 12,
     NET_ADAPTERS = 13,
-    NET_ADAPTER_ADDRESSES = 14
+    NET_ADAPTER_ADDRESSES = 14,
+    NET_LOCAL_AVAILABLE = 15,
+    NET_LOCAL_LISTEN = 16,
+    NET_LOCAL_CONNECT = 17,
+    NET_LOCAL_ACCEPT = 18,
+    NET_LOCAL_CAPACITY = 19
 };
 
 enum caret_operation {

@@ -17,7 +17,7 @@ static void signal_socket(struct endpoint *s)
 {
     if (!s->armed) return;
     if (s->listening) {
-        if (s->pending) record_event(s,FD_ACCEPT_BIT,0);
+        if (accept_pending(s)) record_event(s,FD_ACCEPT_BIT,0);
         return;
     }
     struct network_request status={0};

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * Local endpoints and optional outbound Winsock transport. Port ownership
- * and local listeners stay in the guest process. */
+ * Local endpoints and optional outbound Winsock transport. The session
+ * broker connects loopback listeners across guest processes. */
 #define WINSOCK_API_LINKAGE
 #define FD_SETSIZE 256
 #ifdef _WIN64
@@ -28,7 +28,7 @@
 #endif
 
 unsigned GuiRequest(HWND,unsigned,unsigned,void *);
-static BOOL network_enabled;
+static BOOL network_enabled, local_enabled;
 
 struct network_request {
     DWORD serial,slot,flags,length,error,family;
@@ -123,7 +123,10 @@ int WINAPI WSAStartup(WORD version,WSADATA *data)
 {
     EnterCriticalSection(&socket_cs);
     int status=wine_WSAStartup(version,data);
-    if (!status && num_startup==1) network_enabled=!!network_call(NET_AVAILABLE,NULL);
+    if (!status && num_startup==1) {
+        network_enabled=!!network_call(NET_AVAILABLE,NULL);
+        local_enabled=network_call(NET_LOCAL_AVAILABLE,NULL)==1;
+    }
     LeaveCriticalSection(&socket_cs);
     return status;
 }
@@ -167,7 +170,7 @@ struct endpoint {
     int type, error;
     union { struct sockaddr_in local; struct sockaddr_in6 local6; };
     union { struct sockaddr_in remote; struct sockaddr_in6 remote6; };
-    BOOL host, error_read;
+    BOOL host, registered, error_read;
     int receive_timeout, send_timeout, receive_buffer, send_buffer;
     BOOL nonblocking, listening, shutdown_read, shutdown_write, reset;
     BOOL reuse, exclusive, broadcast, nodelay, keepalive, dont_route, inline_data, randomize_port;
@@ -220,7 +223,7 @@ static struct waiter *waiters;
 
 static void wake_waiters(void)
 {
-    if (network_enabled) network_call(NET_WAKE,NULL);
+    if (network_enabled || local_enabled) network_call(NET_WAKE,NULL);
     for (struct waiter *w=waiters;w;w=w->next) SetEvent(w->event);
 }
 
@@ -241,7 +244,7 @@ struct timeout { DWORD start, duration, epoch; };
 static struct timeout deadline(DWORD duration)
 {
     return (struct timeout){duration ? GetTickCount() : 0,duration ? duration : INFINITE,
-                            network_enabled ? network_call(NET_EPOCH,NULL) : 0};
+                            network_enabled || local_enabled ? network_call(NET_EPOCH,NULL) : 0};
 }
 
 static int wait_for_change(struct timeout *timeout)
@@ -252,7 +255,7 @@ static int wait_for_change(struct timeout *timeout)
         if (elapsed>=remaining) return WSAETIMEDOUT;
         remaining-=elapsed;
     }
-    if (network_enabled) {
+    if (network_enabled || local_enabled) {
         DWORD wait[]={timeout->epoch,remaining};
         LeaveCriticalSection(&socket_cs);
         int error=network_call(NET_WAIT,wait);
@@ -328,7 +331,8 @@ static void close_endpoint(unsigned slot)
 #ifdef _WIN64
     cancel_socket_io(s);
 #endif
-    if (s->host) host_request(s,NET_CLOSE,&(struct network_request){.flags=s->linger.l_onoff && !s->linger.l_linger});
+    if (s->host || s->registered)
+        host_request(s,NET_CLOSE,&(struct network_request){.flags=s->linger.l_onoff && !s->linger.l_linger});
     while (s->pending) close_endpoint(s->pending-sockets);
     if (s->listener) {
         struct endpoint **p=&s->listener->pending;
@@ -506,8 +510,15 @@ int WINAPI listen(SOCKET socket,int backlog)
     if (s->type!=SOCK_STREAM || s->local.sin_family!=AF_INET) return finish(WSAEOPNOTSUPP);
     if (!s->local.sin_port) return finish(WSAEINVAL);
     if (s->remote.sin_port) return finish(WSAEISCONN);
+    unsigned count=backlog<0 || (unsigned)backlog>socket_list_size ? socket_list_size : backlog ? backlog : 1;
+    if (local_enabled) {
+        struct network_request req={.length=count,.error=s->receive_buffer,.address=s->local6};
+        int error=host_request(s,NET_LOCAL_LISTEN,&req);
+        if (error) return finish(error);
+        s->registered=TRUE;
+    }
     s->listening=TRUE;
-    s->backlog=backlog<0 || (unsigned)backlog>socket_list_size ? socket_list_size : backlog ? backlog : 1;
+    s->backlog=count;
     return finish(0);
 }
 
@@ -542,6 +553,28 @@ static struct endpoint *destination(int type,const struct sockaddr_in *dest,cons
     return NULL;
 }
 
+static void inherit_socket(struct endpoint *child,const struct endpoint *listener)
+{
+    child->nonblocking=listener->nonblocking;
+    child->receive_timeout=listener->receive_timeout;
+    child->send_timeout=listener->send_timeout;
+    child->receive_buffer=listener->receive_buffer;
+    child->send_buffer=listener->send_buffer;
+    child->keepalive=listener->keepalive;
+#ifdef _WIN64
+    child->keepalive_ms=listener->keepalive_ms;
+    child->interval_ms=listener->interval_ms;
+    child->overlapped=listener->overlapped;
+#endif
+    child->nodelay=listener->nodelay;
+    child->linger=listener->linger;
+}
+
+static BOOL accept_pending(struct endpoint *s)
+{
+    return s->pending || (s->registered && (host_status(s).flags&READABLE));
+}
+
 static int queue_connection(struct endpoint *client,const struct sockaddr_in *dest)
 {
     struct sockaddr_in source=local_address(client);
@@ -560,19 +593,7 @@ static int queue_connection(struct endpoint *client,const struct sockaddr_in *de
     child->listener=listener;
     child->local=*dest;
     child->remote=source;
-    child->nonblocking=listener->nonblocking;
-    child->receive_timeout=listener->receive_timeout;
-    child->send_timeout=listener->send_timeout;
-    child->receive_buffer=listener->receive_buffer;
-    child->send_buffer=listener->send_buffer;
-    child->keepalive=listener->keepalive;
-#ifdef _WIN64
-    child->keepalive_ms=listener->keepalive_ms;
-    child->interval_ms=listener->interval_ms;
-    child->overlapped=listener->overlapped;
-#endif
-    child->nodelay=listener->nodelay;
-    child->linger=listener->linger;
+    inherit_socket(child,listener);
     *tail=child;
     client->peer=child;
     client->local=source;
@@ -587,11 +608,27 @@ SOCKET WINAPI accept(SOCKET socket,struct sockaddr *address,int *length)
     if (!s->listening) return finish(WSAEINVAL);
     rearm(s,FD_ACCEPT);
     struct timeout timeout=deadline(s->receive_timeout);
-    while (!s->pending) {
+    while (!accept_pending(s)) {
         int error=wait_endpoint(s,&timeout);
         if (error) return finish(error);
     }
     struct endpoint *child=s->pending;
+    if (!child) {
+        if (address && (!length || *length<(int)sizeof(struct sockaddr_in))) return finish(WSAEFAULT);
+        struct sockaddr_in pair[2];
+        child=create_endpoint(SOCK_STREAM);
+        if (!child) return finish(WSAENOBUFS);
+        struct network_request req={.flags=s-sockets,.length=s->serial,.data=(UINT_PTR)pair};
+        int error=host_request(child,NET_LOCAL_ACCEPT,&req);
+        if (error) {
+            close_endpoint(child-sockets);
+            return finish(error);
+        }
+        inherit_socket(child,s);
+        child->host=child->registered=TRUE;
+        child->local=pair[0];
+        child->remote=pair[1];
+    }
     if (address && write_address(address,length,&child->remote)) return finish(WSAEFAULT);
     s->pending=child->next;
     child->listener=child->next=NULL;
@@ -658,9 +695,27 @@ int WINAPI connect(SOCKET socket,const struct sockaddr *address,int length)
         if (s->host) return finish(host_request(s,NET_SET_PEER,&(struct network_request){.address=s->remote6}));
         return finish(0);
     }
-    struct sockaddr_in source=local_address(s);
-    if (!network_enabled || (local && destination(SOCK_STREAM,dest,&source))) {
-        error=queue_connection(s,dest);
+    if (local) {
+        struct sockaddr_in source=local_address(s);
+        if (destination(SOCK_STREAM,dest,&source)) {
+            error=queue_connection(s,dest);
+        } else {
+            error=WSAEADDRNOTAVAIL;
+            if (local_enabled) {
+                struct network_request req={.flags=source.sin_addr.s_addr,.length=source.sin_port,.error=s->receive_buffer};
+                __builtin_memcpy(&req.address,dest,sizeof(*dest));
+                error=host_request(s,NET_LOCAL_CONNECT,&req);
+            }
+            if (error==WSAEADDRNOTAVAIL) {
+                if (network_enabled) goto outbound;
+                error=WSAECONNREFUSED;
+            }
+            if (!error) {
+                s->host=s->registered=TRUE;
+                s->local=source;
+                s->remote=*dest;
+            }
+        }
         s->error=s->nonblocking ? error : 0;
 #ifdef _WIN64
         s->connect_pending=!!(s->mask&FD_CONNECT);
@@ -668,6 +723,7 @@ int WINAPI connect(SOCKET socket,const struct sockaddr *address,int length)
         wake_waiters();
         return finish(s->nonblocking ? WSAEWOULDBLOCK : error);
     }
+outbound:
     if ((error=open_host(s,dest))) return finish(error);
     __builtin_memcpy(&s->remote6,dest,address_size(dest));
 #ifdef _WIN64
@@ -804,6 +860,10 @@ int WINAPI setsockopt(SOCKET socket,int level,int option,const char *value,int l
     if (target==&s->send_buffer || target==&s->receive_buffer ||
         target==&s->send_timeout || target==&s->receive_timeout) {
         if (v<0) return finish(WSAEINVAL);
+        if (target==&s->receive_buffer && s->registered) {
+            int error=host_request(s,NET_LOCAL_CAPACITY,&(struct network_request){.error=v});
+            if (error) return finish(error);
+        }
         *target=v;
         if (target==&s->receive_buffer) wake_waiters();
     } else *target=!!v;

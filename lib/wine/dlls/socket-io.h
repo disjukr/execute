@@ -264,7 +264,7 @@ static BOOL ready(struct endpoint *s,unsigned set)
     }
     switch (set) {
     case 0: /* readable */
-        if (s->listening) return !!s->pending;
+        if (s->listening) return accept_pending(s);
         return s->head || (s->type==SOCK_STREAM && s->remote.sin_port &&
                            (!s->peer || s->peer->shutdown_write));
     case 1: /* writable, including a completed nonblocking connect */
