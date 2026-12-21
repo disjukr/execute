@@ -22,8 +22,16 @@ export function streamClockFilter() {
 // Runs in the outer browser. The guest centers an 800 px page with
 // a 560 px video at its left edge. The heading height varies by font.
 export function streamFrame(rgba,width,height) {
-  if (width<800) return;
-  const x0=Math.round((width-800)/2)+175;
+  if (width<800 || height<=175) return;
+  let x0=Math.round((width-800)/2)+175,top=165;
+  // GPU composition has no ImageData. Read just the marker's search
+  // rectangle, once per animation frame, from the finished window.
+  if (typeof rgba==="function") {
+    height=Math.min(height-top,160);
+    rgba=rgba(x0,top,211,height);
+    width=211;
+    x0=top=0;
+  }
   function bit(x,y) {
     const i=4*(y*width+x),j=i+10*width*4;
     const white=k=>rgba[k]>190 && rgba[k+1]>190 && rgba[k+2]>190;
@@ -31,7 +39,7 @@ export function streamFrame(rgba,width,height) {
     if (white(i) && black(j)) return 1;
     if (black(i) && white(j)) return 0;
   }
-  for (let y=165;y<Math.min(315,height-10);y++) {
+  for (let y=top;y<Math.min(top+150,height-10);y++) {
     if (bit(x0,y)!==1 || bit(x0+14,y)!==0 ||
         bit(x0+196,y)!==0 || bit(x0+210,y)!==1) continue;
     let frame=0;
@@ -80,38 +88,73 @@ export function streamRanges(sizes,requests,minute) {
 }
 
 // Runs only in the muted host for the generated fixture. Observe full
-// repaints of the focused guest window. Multiple updates before the next
-// animation frame count once. This does not measure monitor scan-out.
-export function monitorStream(readFrame) {
+// repaints of the focused guest window and its DirectComposition children.
+// Multiple updates before the next animation frame count once. This does
+// not measure monitor scan-out.
+export function monitorStream(readFrame,windowPixels) {
   const entries=[];
   const canvas=document.activeElement;
   if (!(canvas instanceof HTMLCanvasElement)) throw Error("Guest video window is not focused");
-  const context=canvas.getContext("2d");
-  const put=context.putImageData,start=performance.now();
-  let draws=0,valid=0,pending,scheduled=false;
+  const root=canvas.parentElement,contexts=new Set(),start=performance.now();
+  let draws=0,valid=0,pending,scheduled=false,stopped=false;
   function sample() {
     scheduled=false;
-    if (pending===undefined || entries.at(-1)?.[0]===pending || document.activeElement!==canvas) return;
+    if (stopped || document.activeElement!==canvas) return;
+    if (pending===canvas) {
+      pending=readFrame((...area)=>windowPixels(canvas,...area),canvas.width,canvas.height);
+      if (pending!==undefined) valid++;
+    }
+    if (pending===undefined || entries.at(-1)?.[0]===pending) return;
     entries.push([pending,Math.round(performance.now()-start),window.chromeProbe.pcm.cycles]);
   }
-  context.putImageData=function(image,...args) {
-    const result=put.call(this,image,...args);
+  function repaint(target,image,args,software) {
     pending=undefined;
-    if (image.width!==canvas.width || image.height!==canvas.height ||
-        args.length!==2 || args[0]!==0 || args[1]!==0) return result;
+    if (image.width!==target.width || image.height!==target.height ||
+        args.length!==2 || args[0]!==0 || args[1]!==0) return;
     draws++;
-    pending=readFrame(image.data,image.width,image.height);
-    if (pending!==undefined) {
+    // A DIB covering the whole window is already in host memory.
+    // For layered windows sample only the final, composited clock.
+    if (software && target===canvas && contexts.size===1) {
+      pending=readFrame(image.data,image.width,image.height);
+      if (pending===undefined) return;
       valid++;
-      if (!scheduled) {
-        scheduled=true;
-        requestAnimationFrame(sample);
-      }
+    } else pending=canvas;
+    if (!scheduled) {
+      scheduled=true;
+      requestAnimationFrame(sample);
     }
-    return result;
-  };
-  window.stopStreamMonitor=()=>{
+  }
+  function detach(context) {
+    delete context.drawImage;
     delete context.putImageData;
+    contexts.delete(context);
+  }
+  function attach() {
+    for (const context of contexts) if (!root.contains(context.canvas)) detach(context);
+    for (const target of root.querySelectorAll("canvas")) {
+      const context=target.getContext("2d");
+      if (!context || contexts.has(context)) continue;
+      contexts.add(context);
+      const {putImageData,drawImage}=context;
+      context.putImageData=function(image,...args) {
+        const result=putImageData.call(this,image,...args);
+        repaint(target,image,args,true);
+        return result;
+      };
+      context.drawImage=function(image,...args) {
+        const result=drawImage.call(this,image,...args);
+        repaint(target,image,args,false);
+        return result;
+      };
+    }
+  }
+  const observer=new MutationObserver(attach);
+  observer.observe(root,{childList:true,subtree:true});
+  attach();
+  window.stopStreamMonitor=()=>{
+    stopped=true;
+    observer.disconnect();
+    for (const context of contexts) detach(context);
     return {draws,valid,entries};
   };
 }

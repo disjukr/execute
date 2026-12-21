@@ -62,12 +62,14 @@ test("the guest frame observer records only the latest complete repaint at each 
   const canvas=new HTMLCanvasElement(),document={activeElement:canvas};
   const context=Object.create({putImageData(image){ return image.data; }});
   const window={chromeProbe:{pcm:{cycles:0}}};
+  canvas.parentElement={querySelectorAll:()=>[canvas]};
   const draws=[],tick=ms=>{
     window.chromeProbe.pcm.cycles=ms;
     for (const fn of draws.splice(0)) fn();
   };
   runInNewContext("("+monitorStream.toString()+")(frame=>frame)",{
-    HTMLCanvasElement,document,window,performance:{now:()=>window.chromeProbe.pcm.cycles},
+    HTMLCanvasElement,document,window,MutationObserver:class { observe(){} disconnect(){} },
+    performance:{now:()=>window.chromeProbe.pcm.cycles},
     requestAnimationFrame:fn=>draws.push(fn),
   });
   const put=(data,x=0)=>context.putImageData({width:1034,height:737,data},x,0);
@@ -94,6 +96,82 @@ test("the guest frame observer records only the latest complete repaint at each 
   assert.equal(Object.hasOwn(context,"putImageData"),false);
   put(20);
   assert.equal(draws.length,0);
+});
+
+test("sample the composited clock once per tick, even after a software repaint",()=>{
+  const width=1034,height=737;
+  let pixels,reads=0,now=0;
+  const context=Object.create({
+    drawImage(source){ pixels=source.pixels; },
+    putImageData(image){ pixels=image.data; },
+    getImageData(x,y,w,h) {
+      reads++;
+      assert.deepEqual([x,y,w,h],[292,165,211,160]);
+      const data=new Uint8Array(w*h*4);
+      for (let i=0;i<h;i++) {
+        const offset=4*((y+i)*width+x);
+        data.set(pixels.subarray(offset,offset+4*w),i*w*4);
+      }
+      return {data};
+    },
+  });
+  class HTMLCanvasElement {
+    get width(){ return width; }
+    get height(){ return height; }
+    getContext(){ return context; }
+  }
+  const canvas=new HTMLCanvasElement(),document={activeElement:canvas};
+  const window={chromeProbe:{pcm:{cycles:12}}};
+  let refresh,disconnected=false;
+  const child=Object.create(Object.getPrototypeOf(context));
+  const target={width:881,height:449,getContext:()=>child};
+  const targets=[canvas];
+  context.canvas=canvas;
+  child.canvas=target;
+  canvas.parentElement={querySelectorAll:()=>targets,contains:t=>targets.includes(t)};
+  class MutationObserver {
+    constructor(listener) { refresh=listener; }
+    observe(){}
+    disconnect(){ disconnected=true; }
+  }
+  const samples=[],tick=()=>{
+    now+=20;
+    for (const fn of samples.splice(0)) fn();
+  };
+  runInNewContext("("+monitorStream.toString()+")(readFrame,windowPixels)",{
+    MutationObserver,windowPixels:(root,...area)=>context.getImageData(...area).data,
+    readFrame:streamFrame,HTMLCanvasElement,document,window,performance:{now:()=>now},
+    requestAnimationFrame:fn=>samples.push(fn),
+  });
+  const draw=(n,x=0)=>context.drawImage({width,height,pixels:windowPixels(n,292,width).pixels},x,0);
+  draw(1,3);
+  tick();
+  draw(2);
+  draw(3);
+  tick();
+  draw(4);
+  context.putImageData({width,height,data:windowPixels(5,211,width).pixels},0,0);
+  tick();
+  draw(6);
+  document.activeElement=null;
+  tick();
+  document.activeElement=canvas;
+  targets.push(target);
+  refresh();
+  child.drawImage({width:881,height:449,pixels:windowPixels(7,281,width).pixels},0,0);
+  tick();
+  targets.pop();
+  refresh();
+  assert.equal(Object.hasOwn(child,"drawImage"),false);
+  draw(8);
+  const result=window.stopStreamMonitor();
+  tick();
+  assert.equal(disconnected,true);
+  assert.equal(reads,2);
+  assert.deepEqual(structuredClone(result),{
+    draws:7,valid:3,entries:[[3,40,12],[5,60,12],[7,100,12]],
+  });
+  assert.equal(Object.hasOwn(context,"drawImage"),false);
 });
 
 test("guest window measurements use distinct frames, host time and the tone clock",()=>{

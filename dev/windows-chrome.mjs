@@ -413,9 +413,39 @@ function monitorMidi() {
   observer.observe(document.body,{childList:true});
 }
 
+// DirectComposition draws into a separate child HWND. Sample the visible
+// canvas tree in sibling order, clipping nested children to their parent.
+function windowPixels(root,left=0,top=0,w=root.width,h=root.height) {
+  const {width,height}=root, bounds=root.getBoundingClientRect();
+  const ctx=new OffscreenCanvas(w,h).getContext("2d");
+  ctx.translate(-left,-top);
+  ctx.drawImage(root,0,0);
+  if (bounds.width && bounds.height) {
+    ctx.scale(width/bounds.width,height/bounds.height);
+    drawChildren(root);
+  }
+  return ctx.getImageData(0,0,w,h).data;
+  function drawChildren(parent) {
+    for (const child of parent.parentElement.querySelectorAll(
+      ":scope > .execute-child-clip > .execute-child:not([hidden]) > canvas")) {
+      const box=child.getBoundingClientRect();
+      if (!box.width || !box.height || !child.width || !child.height) continue;
+      const x=box.left-bounds.left,y=box.top-bounds.top;
+      ctx.save();
+      ctx.globalAlpha*=Number(getComputedStyle(child.parentElement).opacity);
+      ctx.beginPath();
+      ctx.rect(x,y,box.width,box.height);
+      ctx.clip();
+      ctx.drawImage(child,x,y,box.width,box.height);
+      drawChildren(child);
+      ctx.restore();
+    }
+  }
+}
+
 // Runs on the host page. Locate the test button from the guest framebuffer,
 // never from a host DOM mirror of the page that Windows Chrome rendered.
-function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPlayButton,readError,webcodecs) {
+function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPlayButton,readError,webcodecs,windowPixels) {
   if (!window.chromeProbe) return;
   // Chrome's renderer has a child HWND covering the page. It belongs to
   // its browser frame and stays present after a popup has been dismissed.
@@ -434,34 +464,6 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPla
   const button = document.querySelector("output button")?.getBoundingClientRect();
   if (button?.width) state.reopen = {x:button.x+button.width/2,y:button.y+button.height/2};
   if (!canvas) return state;
-  // DirectComposition draws into a separate child HWND. Sample the visible
-  // canvas tree in sibling order, clipping nested children to their parent.
-  function windowPixels(root) {
-    const {width,height}=root, bounds=root.getBoundingClientRect();
-    const ctx=new OffscreenCanvas(width,height).getContext("2d");
-    ctx.drawImage(root,0,0);
-    if (bounds.width && bounds.height) {
-      ctx.scale(width/bounds.width,height/bounds.height);
-      drawChildren(root);
-    }
-    return ctx.getImageData(0,0,width,height).data;
-    function drawChildren(parent) {
-      for (const child of parent.parentElement.querySelectorAll(
-        ":scope > .execute-child-clip > .execute-child:not([hidden]) > canvas")) {
-        const box=child.getBoundingClientRect();
-        if (!box.width || !box.height || !child.width || !child.height) continue;
-        const x=box.left-bounds.left,y=box.top-bounds.top;
-        ctx.save();
-        ctx.globalAlpha*=Number(getComputedStyle(child.parentElement).opacity);
-        ctx.beginPath();
-        ctx.rect(x,y,box.width,box.height);
-        ctx.clip();
-        ctx.drawImage(child,x,y,box.width,box.height);
-        drawChildren(child);
-        ctx.restore();
-      }
-    }
-  }
   const dialog=document.querySelector("dialog[data-guest-picker][open]");
   if (dialog) {
     const center=selector=>{
@@ -672,7 +674,7 @@ async function drive(cdp,entry) {
     (streamTest ? streamFrame.toString() : "null")+","+
     (searchVideo || wiki ? browserSearch.toString() : "null")+","+
     (video ? playbackButton.toString() : "null")+","+
-    (video ? playbackError.toString() : "null")+","+!!values.webcodecs+")";
+    (video ? playbackError.toString() : "null")+","+!!values.webcodecs+","+windowPixels.toString()+")";
   async function readState() {
     const snapshot = await call("Runtime.evaluate",{expression:sampleExpression,returnByValue:true});
     if (snapshot.exceptionDetails) throw Error(snapshot.exceptionDetails.exception?.description);
@@ -901,7 +903,7 @@ async function drive(cdp,entry) {
         await observeAudio();
         if (streamTest) {
           const monitor=await call("Runtime.evaluate",{
-            expression:"("+monitorStream.toString()+")("+streamFrame.toString()+")",
+            expression:"("+monitorStream.toString()+")("+streamFrame.toString()+","+windowPixels.toString()+")",
           });
           if (monitor.exceptionDetails) throw Error(monitor.exceptionDetails.exception?.description);
         }

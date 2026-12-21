@@ -674,9 +674,10 @@ the tone audibly for the duration of the clip.
 The automated streaming checks also observe the focused guest window on
 the host. Each entry in `frames.json` is a source frame number, elapsed
 milliseconds since observation began and cumulative tone cycles submitted
-to Web Audio. A full repaint must still be current at the next host
-animation callback. Repeated numbers and overwritten updates produce no
-new sample. `presentation` on the `01-page` checkpoint reports distinct
+to Web Audio. For GPU composition the observer reads only the clock area,
+including visible child windows in paint order. A full repaint must still
+be current at the next host animation callback. Repeated numbers and
+overwritten updates produce no new sample. `presentation` on the `01-page` checkpoint reports distinct
 frames, average frame rate from first to last observation, gaps of at
 least half a second, and the difference between tone and picture time.
 Positive values mean the tone was ahead. These numbers describe the
