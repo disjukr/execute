@@ -3660,6 +3660,24 @@ static BOOL CALLBACK paint_pending_child(HWND hwnd,LPARAM result)
     return *ok;
 }
 
+/* Take the sibling snapshot before sending WM_WINDOWPOSCHANGING to any
+ * child. Wine's NtUserScrollWindowEx selects children by the scroll
+ * rectangle, independently of the DC clip rectangle. */
+static void scroll_children(HWND hwnd,int dx,int dy,const RECT *scroll)
+{
+    if (!dx && !dy) return;
+    HWND *list=list_window_children(hwnd);
+    if (!list) return;
+    for (ULONG i=0;list[i];i++) {
+        RECT r,intersection;
+        if (!child_rect(hwnd,list[i],&r) ||
+            (scroll && !IntersectRect(&intersection,&r,scroll))) continue;
+        SetWindowPos(list[i],NULL,(LONG)((DWORD)r.left+dx),(LONG)((DWORD)r.top+dy),0,0,
+                     SWP_NOZORDER|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOREDRAW);
+    }
+    HeapFree(GetProcessHeap(),0,list);
+}
+
 /* Compact window-DC subset of Wine win32u/dce.c NtUserScrollWindowEx.
  * The guest paint queue invalidates the full client, even when the
  * uncovered region returned to the caller is smaller. */
@@ -3668,14 +3686,10 @@ int WINAPI ScrollWindowEx(HWND hwnd,int dx,int dy,const RECT *scroll,const RECT 
 {
     RECT client,area,moved,dest;
     if (!GetClientRect(hwnd,&client)) return ERROR;
-    if ((flags&SW_SCROLLCHILDREN) && GetWindow(hwnd,GW_CHILD)) {
-        SetLastError(ERROR_NOT_SUPPORTED);
-        return ERROR;
-    }
     if (clip) IntersectRect(&client,&client,clip);
     if (scroll) IntersectRect(&area,&client,scroll);
     else area=client;
-    if ((!dx && !dy) || IsRectEmpty(&area)) {
+    if ((!dx && !dy) || IsRectEmpty(&area) || !IsWindowVisible(hwnd)) {
         if (bounds) SetRectEmpty(bounds);
         if (update && !SetRectRgn(update,0,0,0,0)) return ERROR;
         return NULLREGION;
@@ -3703,7 +3717,22 @@ int WINAPI ScrollWindowEx(HWND hwnd,int dx,int dy,const RECT *scroll,const RECT 
 done:
     if (copied) DeleteObject(copied);
     if (dirty) DeleteObject(dirty);
+    if (result!=ERROR && (flags&SW_SCROLLCHILDREN)) scroll_children(hwnd,dx,dy,scroll);
     return result;
+}
+
+BOOL WINAPI ScrollWindow(HWND hwnd,int dx,int dy,const RECT *scroll,const RECT *clip)
+{
+    /* The legacy API scrolls children only for an implicit client area,
+     * including when there is no visible surface to copy. */
+    if (!scroll && !IsWindowVisible(hwnd)) {
+        RECT client;
+        if (!GetClientRect(hwnd,&client)) return FALSE;
+        scroll_children(hwnd,dx,dy,NULL);
+        return TRUE;
+    }
+    UINT flags=SW_INVALIDATE|SW_ERASE|(scroll ? 0 : SW_SCROLLCHILDREN);
+    return ScrollWindowEx(hwnd,dx,dy,scroll,clip,NULL,NULL,flags)!=ERROR;
 }
 
 BOOL WINAPI RedrawWindow(HWND hwnd,const RECT *rect,HRGN region,UINT flags)

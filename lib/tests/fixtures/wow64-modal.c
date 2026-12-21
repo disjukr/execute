@@ -6,6 +6,7 @@
 #include <wintrust.h>
 #include <softpub.h>
 #include "user32-update-region-probe.h"
+#include "user32-scroll-probe.h"
 
 static FARPROC required(HMODULE module,const char *name)
 {
@@ -645,6 +646,7 @@ static void check_position(HMODULE self)
     if (ShowWindow(ruler,SW_SHOW) || !ShowWindow(ruler,SW_SHOW) || GetFocus()!=editor ||
         GetForegroundWindow()!=h || SendMessageW(ruler,WM_MOUSEACTIVATE,(WPARAM)h,
         MAKELPARAM(HTCLIENT,WM_LBUTTONDOWN))!=MA_NOACTIVATE) ExitProcess(512);
+    check_scroll_children(h,editor,ruler);
     if (!ShowWindow(editor,SW_HIDE) || GetFocus()!=h || GetForegroundWindow()!=h ||
         !DestroyWindow(ruler) || !DestroyWindow(editor)) ExitProcess(513);
     BOOL (WINAPI *placement)(HWND,WINDOWPLACEMENT *)=(void *)GetProcAddress(user,"GetWindowPlacement");

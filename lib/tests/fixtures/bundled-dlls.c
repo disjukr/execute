@@ -1,6 +1,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include "desktop-dc-probe.h"
+#include "user32-scroll-probe.h"
 #include "native-environment.h"
 #include <winternl.h>
 #include <commctrl.h>
@@ -577,6 +578,7 @@ static void check_dialog_controls(void)
     if (!(GetWindowLongW(buttons[1],GWL_STYLE)&WS_TABSTOP)) ExitProcess(1755);
     if (!CreateWindowExW(0,L"Static",L"",child|SS_ETCHEDHORZ,0,70,300,2,root,NULL,NULL,NULL))
         ExitProcess(1756);
+    check_scroll_children(root,buttons[0],buttons[1]);
     if (!DestroyWindow(root)) ExitProcess(1751);
 }
 
