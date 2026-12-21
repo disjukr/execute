@@ -1001,6 +1001,31 @@ static struct window *parent_or_owner(const struct window *win)
     return NULL;
 }
 
+static bool can_restore_activation(const struct window *w,const struct window *old)
+{
+    return w && w!=old && w->thread==old->thread && w->parent==old->parent &&
+           w->frame_recorded && !w->in_destroy && !w->dwm_cloaked &&
+           !(w->shared->info.style.ws&WS_CHILD) && !(w->shared->info.style.ex&WS_EX_NOACTIVATE) &&
+           is_visible(w) && window_input_enabled(w);
+}
+
+/* A window shown with SW_SHOWNOACTIVATE can sit directly below the
+ * closing frame without ever having had the keyboard. Prefer the popup
+ * owner, then the most recently active surviving frame on this thread. */
+static user_handle_t activation_target(struct window *old)
+{
+    if (old->parent!=display_desktop->top_window || old->thread!=current) return 0;
+    if (old->shared->info.style.ws&WS_POPUP) {
+        struct window *owner=parent_or_owner(old);
+        if (can_restore_activation(owner,old)) return owner->handle;
+    }
+    struct window *w,*best=NULL;
+    LIST_FOR_EACH_ENTRY(w,&old->parent->children,struct window,entry)
+        if (w->activation_order && (!best || w->activation_order>best->activation_order) &&
+            can_restore_activation(w,old)) best=w;
+    return best ? best->handle : 0;
+}
+
 static unsigned query_window_relation(struct window *win,unsigned relation)
 {
     struct window *related=NULL;
@@ -1035,6 +1060,8 @@ static unsigned query_window_relation(struct window *win,unsigned relation)
     }
     case WINDOW_QUERY_LAST_ACTIVE_POPUP:
         return get_user_object(win->last_active,NTUSER_OBJ_WINDOW) ? win->last_active : win->handle;
+    case WINDOW_QUERY_ACTIVATION_TARGET:
+        return activation_target(win);
     case WINDOW_QUERY_VISIBLE:
         return window_chain_visible(win);
     case WINDOW_QUERY_ENABLED:

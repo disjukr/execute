@@ -709,6 +709,30 @@ static void check_message_caption(HWND hwnd)
     if (!DestroyWindow(win)) ExitProcess(47);
 }
 #endif
+#ifndef TEST_WINE_WIN32U
+static HWND restore_target,closing_window;
+static void check_restored_activation(HWND main,const WCHAR *name)
+{
+    /* The intermediate window is visible but has never received input. */
+    HWND middle=CreateWindowExW(0,name,name,WS_OVERLAPPEDWINDOW,8,8,80,60,NULL,NULL,NULL,NULL);
+    HWND top=CreateWindowExW(0,name,name,WS_OVERLAPPEDWINDOW,12,12,80,60,NULL,NULL,NULL,NULL);
+    if (!middle || !top || ShowWindow(middle,SW_SHOWNOACTIVATE) || ACTIVE()!=main) ExitProcess(150);
+    for (int close=0;close<2;close++) {
+        if (ShowWindow(top,SW_SHOW) || ACTIVE()!=top || FOCUS()!=top) ExitProcess(151);
+        begin_focus_trace();
+        if (close) {
+            restore_target=main;
+            closing_window=top;
+            if (!DestroyWindow(top) || closing_window) ExitProcess(152);
+        } else if (!ShowWindow(top,SW_HIDE)) ExitProcess(153);
+        end_focus_trace();
+        if (ACTIVE()!=main || FOCUS()!=main || focus_events!=2) ExitProcess(154);
+        check_focus_event(0,top,WM_KILLFOCUS,main,main);
+        check_focus_event(1,main,WM_SETFOCUS,top,main);
+    }
+    if (!DestroyWindow(middle) || FOCUS()!=main) ExitProcess(155);
+}
+#endif
 static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
 {
     if (msg==WM_KILLFOCUS || msg==WM_SETFOCUS) return FocusProbeProc(hwnd,msg,w,l);
@@ -718,6 +742,10 @@ static LRESULT CALLBACK wndproc(HWND hwnd,UINT msg,WPARAM w,LPARAM l)
         return TRUE;
     }
 #ifndef TEST_WINE_WIN32U
+    if (msg==WM_DESTROY && hwnd==closing_window) {
+        if (ACTIVE()!=restore_target || FOCUS()!=restore_target || focus_events!=2) ExitProcess(156);
+        closing_window=NULL;
+    }
     if (msg==WM_SETTEXT) {
         if (l && same_name((const WCHAR *)l,L"refuse")) return FALSE;
         sets++;
@@ -932,5 +960,8 @@ void start(void)
     if (!DestroyWindow(popup) || WINDOW(owner,GW_ENABLEDPOPUP)) ExitProcess(15);
     DWORD pid=456;
     if (THREAD(popup,&pid) || pid!=456 || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE) ExitProcess(16);
+#ifndef TEST_WINE_WIN32U
+    check_restored_activation(owner,name);
+#endif
     ExitProcess(42);
 }

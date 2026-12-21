@@ -2072,6 +2072,12 @@ HWND WINAPI SetActiveWindow(HWND hwnd)
     return previous;
 }
 
+static void activate_other_window(HWND hwnd)
+{
+    const HWND next=(HWND)WindowQuery(hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_ACTIVATION_TARGET);
+    if (next) SetActiveWindow(next);
+}
+
 static BOOL minimize_command(UINT command)
 {
     return command==SW_MINIMIZE || command==SW_SHOWMINIMIZED || command==SW_SHOWMINNOACTIVE;
@@ -2187,7 +2193,10 @@ BOOL WINAPI ShowWindow(HWND hwnd,INT command)
             if (!IsWindow(hwnd)) return visible;
         }
         if (!show) {
-            if (GetActiveWindow()==hwnd) GuiRequest(hwnd,GUI_HOST_DEACTIVATE,0,NULL);
+            if (GetActiveWindow()==hwnd) {
+                activate_other_window(hwnd);
+                if (GetActiveWindow()==hwnd) GuiRequest(hwnd,GUI_HOST_DEACTIVATE,0,NULL);
+            }
             else if (GetFocus()==hwnd) {
                 HWND parent=GetAncestor(hwnd,GA_PARENT);
                 SetFocus(parent==GetDesktopWindow() ? NULL : parent);
@@ -3955,6 +3964,7 @@ static BOOL notify_guest_destroy_tree(HWND hwnd,BOOL orphan)
     /* DestroyWindow moves focus to a child's parent before WM_DESTROY.
      * WM_KILLFOCUS can redirect it to a surviving sibling. */
     return_child_focus(hwnd);
+    if (!orphan && GetActiveWindow()==hwnd) activate_other_window(hwnd);
 #ifdef EXECUTE_USER32_OWNER_MODAL_FIXTURE
     /* Pinned Wine destroys owned popups before the owner's destroy message.
      * The diagnostic asks the server for its tracked edge, not broad guest
