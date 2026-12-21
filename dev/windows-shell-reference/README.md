@@ -20,3 +20,9 @@ white and RGB f0f0f0 backgrounds. Keep these machine-local outputs out of
 the package. Record independently measured colors, geometry and behavior
 in the implementation. Don't make runtime drawing depend on access to a
 Windows installation.
+
+After capturing an Aero NormalColor reference, run
+`node dev/windows-shell-reference/compare.mjs`. It checks the shared
+push button drawing model against all six states on each of the three
+backgrounds. The resulting `comparison.png` alternates native and modeled
+rows. This comparison excludes text rasterization and transient animation.
