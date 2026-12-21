@@ -417,9 +417,10 @@ guest-only clipboard. Use test data. The compatibility layer implements a
 subset of Windows security, graphics and system services. It does not
 provide the isolation guarantees of native Windows. Chrome uses Windows
 ANGLE with D3D11 by default. Execute translates its shaders to WGSL and
-submits them to the outer browser's WebGPU device. GPU composition uses
-an HWND swap chain with DirectComposition disabled. The host needs WebGPU
-for this mode. Use `--disable-gpu` for software composition without WebGL.
+submits them to the outer browser's WebGPU device. DirectComposition
+presents the GPU process's DXGI swap chain in a child of the browser
+window. The host needs WebGPU for this mode. Use `--disable-gpu` for
+software composition without WebGL.
 
 ### Optional HTTPS
 

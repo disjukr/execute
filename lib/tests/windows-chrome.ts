@@ -143,9 +143,8 @@ async function prepare() {
   const args = [
     "--user-data-dir=C:\\Test\\Profile", "--no-first-run", "--no-default-browser-check",
     "--disable-background-networking", "--disable-component-update",
-    // Use ANGLE's DXGI window swapchain for the GPU compositor until
-    // DirectComposition can present Chrome's shared overlay surfaces.
-    ...(graphics==="d3d11" ? ["--use-gl=angle","--use-angle=d3d11","--disable-direct-composition"] :
+    // Use ANGLE's D3D11 backend for GPU compositing and WebGL.
+    ...(graphics==="d3d11" ? ["--use-gl=angle","--use-angle=d3d11"] :
       graphics==="swiftshader" ? ["--disable-gpu-compositing","--use-gl=angle","--use-angle=swiftshader"] :
       ["--disable-gpu","--use-gl=disabled","--disable-software-rasterizer","--disable-webgl"]),
     // Each spare Windows process needs its own emulated address space.

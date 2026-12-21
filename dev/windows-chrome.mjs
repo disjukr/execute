@@ -434,6 +434,34 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPla
   const button = document.querySelector("output button")?.getBoundingClientRect();
   if (button?.width) state.reopen = {x:button.x+button.width/2,y:button.y+button.height/2};
   if (!canvas) return state;
+  // DirectComposition draws into a separate child HWND. Sample the visible
+  // canvas tree in sibling order, clipping nested children to their parent.
+  function windowPixels(root) {
+    const {width,height}=root, bounds=root.getBoundingClientRect();
+    const ctx=new OffscreenCanvas(width,height).getContext("2d");
+    ctx.drawImage(root,0,0);
+    if (bounds.width && bounds.height) {
+      ctx.scale(width/bounds.width,height/bounds.height);
+      drawChildren(root);
+    }
+    return ctx.getImageData(0,0,width,height).data;
+    function drawChildren(parent) {
+      for (const child of parent.parentElement.querySelectorAll(
+        ":scope > .execute-child-clip > .execute-child:not([hidden]) > canvas")) {
+        const box=child.getBoundingClientRect();
+        if (!box.width || !box.height || !child.width || !child.height) continue;
+        const x=box.left-bounds.left,y=box.top-bounds.top;
+        ctx.save();
+        ctx.globalAlpha*=Number(getComputedStyle(child.parentElement).opacity);
+        ctx.beginPath();
+        ctx.rect(x,y,box.width,box.height);
+        ctx.clip();
+        ctx.drawImage(child,x,y,box.width,box.height);
+        drawChildren(child);
+        ctx.restore();
+      }
+    }
+  }
   const dialog=document.querySelector("dialog[data-guest-picker][open]");
   if (dialog) {
     const center=selector=>{
@@ -460,9 +488,7 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPla
     if (r.width<=110 || r.height<=50) continue;
     // A popup window can be shown before its first paint. Check that it
     // contains both opaque content and a real translucent shadow.
-    const ctx=new OffscreenCanvas(popup.width,popup.height).getContext("2d");
-    ctx.drawImage(popup,0,0);
-    const rgba=ctx.getImageData(0,0,popup.width,popup.height).data;
+    const rgba=windowPixels(popup);
     let solid=0, shadow=0;
     for (let i=3;i<rgba.length;i+=4) {
       if (rgba[i]===255) solid++;
@@ -490,15 +516,14 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPla
       }
     }
   }
-  const copy = new OffscreenCanvas(width,height).getContext("2d");
-  copy.drawImage(canvas,0,0);
-  const pixels = copy.getImageData(0,0,width,height).data;
+  const pixels = windowPixels(canvas);
   let x0=width,y0=height,x1=0,y1=0, teal=0,blue=0, ink=0,white=0;
   let right=0,top=height,bottom=0;
   let downloadX=0,downloadY=0,cyan=0;
   let uploadX=0,uploadY=0,periwinkle=0;
   let printX=0,printY=0,printBlue=0,paperGray=0,orange=0,sky=0,pdfToolbar=0;
   let edges=0, highlight=0;
+  let linkHover=0;
   // Also inspect the final composited window. readPixels alone can pass
   // while the window is still blank or an older frame is being displayed.
   const shapes=state.webgl && !shader ? [0,0,0,0] : undefined;
@@ -547,6 +572,7 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPla
     if (rgb===0xff7c51) orange++;
     if (rgb===0xb4d8fa) sky++;
     if (rgb === 0xff9632) highlight++;
+    if (rgb === 0xb6e8d5) linkHover++;
     if (rgb === 0xcbe6e6) { downloadX+=x; downloadY+=y; cyan++; }
     if (rgb === 0xdce7fb) { uploadX+=x; uploadY+=y; periwinkle++; }
     if (rgb === 0xe1e9df) {
@@ -560,6 +586,7 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPla
   if (cyan>100) state.download = {x:rect.x+downloadX*rect.width/(cyan*width),y:rect.y+downloadY*rect.height/(cyan*height)};
   if (periwinkle>100) state.upload = {x:rect.x+uploadX*rect.width/(periwinkle*width),y:rect.y+uploadY*rect.height/(periwinkle*height)};
   if (right>150) state.link = {x:rect.x+(right-62)*rect.width/width,y:rect.y+(top+bottom)*rect.height/(2*height)};
+  if (state.link && linkHover>50) state.linkHovered=true;
   state.clicked = blue>160;
   // The PDF viewer creates its toolbar before it paints the document.
   // Require the orange cursor and blue mountains from the original SVG.
@@ -1239,7 +1266,10 @@ async function drive(cdp,entry) {
     await until("03-context",s => restored(s) && s.popups.some(p =>
       p.width>200 && p.height>250 && p.solid>20000 && p.shadow>500));
     await press("Escape","Escape",27);
-    await until("03-dismiss",s => restored(s) && !s.popups.length);
+    await until("03-dismiss",s => restored(s) && s.focused && !s.popups.length);
+    // Check the guest page is handling input after the menu loop exits.
+    await call("Input.dispatchMouseEvent",{type:"mouseMoved",...state.link});
+    await until("03-hover",s => restored(s) && s.linkHovered);
     await click(state.link.x,state.link.y);
     await until("04-page",s => s.title?.startsWith("Execute page two") && s.thumb != null &&
       s.requests.includes("/next") && s.requests.slice(s.requests.indexOf("/next")).includes("/status"));
