@@ -39,6 +39,9 @@ static inline char *kw_strdup(const char *s)
 int kw_vsnprintf(char *, size_t, const char *, va_list);
 int kw_snprintf(char *, size_t, const char *, ...);
 uint64_t kw_physical_memory(void);
+struct kw_link;
+struct jb;
+void kw_submit_now(struct kw_link *, struct jb *);
 void *memmem(const void *, size_t, const void *, size_t);
 static inline int posix_memalign(void **p, size_t align, size_t n)
 {

@@ -74,9 +74,26 @@ void kw_log(const char *fmt, ...)
 
 #include "kw-protocol.inc"
 
+/* A Win32 request crosses two worker boundaries. Coalesce consecutive
+ * one-way resource messages on the link while holding send_mu. A full
+ * staging page flushes immediately. Larger packets go directly as before. */
+struct win_link {
+    struct kw_link link;
+    uint32_t used;
+    unsigned char pending[4096];
+};
+static int flush_frames(struct win_link *w)
+{
+    if (!w->used) return 1;
+    static char batch[] = "{\"op\":\"batch\"}";
+    struct vk_packet packet = {w->link.fd, 0, sizeof(batch)-1, w->used, batch, w->pending};
+    w->used = 0;
+    return GuiRequest(NULL, 0xffff0120u, SEND, &packet) == 1;
+}
+
 struct kw_link *link_open(void)
 {
-    struct kw_link *l = calloc(1, sizeof *l);
+    struct kw_link *l = calloc(1, sizeof(struct win_link));
     if (!l) return NULL;
     l->fd = GuiRequest(NULL, 0xffff0120u, OPEN, NULL);
     if (l->fd <= 0) {
@@ -89,6 +106,7 @@ struct kw_link *link_open(void)
 void link_close(struct kw_link *l)
 {
     struct vk_packet packet = {l->fd};
+    if (!l->dead) flush_frames((struct win_link *)l);
     GuiRequest(NULL, 0xffff0120u, CLOSE, &packet);
     while (l->done) {
         struct kw_reply *next = l->done->next;
@@ -127,12 +145,14 @@ done:
     return rep;
 }
 
-static uint32_t send_frame(struct kw_link *l, HWND hwnd, struct jb *msg, const void *bin, size_t size, int want)
+enum delivery { DEFER_RESOURCE, SEND_NOW, GET_REPLY };
+static uint32_t send_frame(struct kw_link *l, HWND hwnd, struct jb *msg, const void *bin, size_t size, enum delivery mode)
 {
+    struct win_link *w = (struct win_link *)l;
     pthread_mutex_lock(&l->send_mu);
     uint32_t id = 0;
     if (l->dead) goto done;
-    if (want) {
+    if (mode == GET_REPLY) {
         if (!l->next_r) ++l->next_r;
         id = l->next_r++;
         if (!msg->n || msg->p[msg->n - 1] != '}') goto failed;
@@ -143,9 +163,23 @@ static uint32_t send_frame(struct kw_link *l, HWND hwnd, struct jb *msg, const v
      * the two header words and pad only the JSON portion to a word. */
     if (msg->n > UINT32_MAX || size > UINT32_MAX ||
         8 + ((msg->n + 3) & ~(size_t)3) + size > UINT32_MAX) goto failed;
+    const size_t padded = (msg->n + 3) & ~(size_t)3, bytes = 8 + padded + size;
+    if (mode == DEFER_RESOURCE && bytes <= sizeof(w->pending)) {
+        if (bytes > sizeof(w->pending) - w->used && !flush_frames(w)) goto failed;
+        unsigned char *dst = w->pending + w->used;
+        uint32_t header[] = {(uint32_t)bytes - 8, (uint32_t)msg->n};
+        memcpy(dst, header, 8);
+        memcpy(dst + 8, msg->p, msg->n);
+        if (padded != msg->n) memset(dst + 8 + msg->n, 0, padded - msg->n);
+        if (size) memcpy(dst + 8 + padded, bin, size);
+        w->used += bytes;
+        if (w->used == sizeof(w->pending) && !flush_frames(w)) goto failed;
+        goto done;
+    }
+    if (!flush_frames(w)) goto failed;
     struct vk_packet packet = {l->fd, id, (uint32_t)msg->n, (uint32_t)size, msg->p, bin};
     unsigned result = GuiRequest(hwnd, 0xffff0120u, SEND, &packet);
-    if (want) {
+    if (mode == GET_REPLY) {
         struct kw_reply *rep = receive(l, id, result);
         if (!rep) goto failed;
         pthread_mutex_lock(&l->mu);
@@ -163,7 +197,13 @@ done:
 
 uint32_t link_send(struct kw_link *l, struct jb *b, const void *bin, size_t n, int want)
 {
-    return send_frame(l, NULL, b, bin, n, want);
+    return send_frame(l, NULL, b, bin, n, want ? GET_REPLY : DEFER_RESOURCE);
+}
+void kw_submit_now(struct kw_link *l, struct jb *b)
+{
+    /* A queue submission must make progress even without a fence or a
+     * subsequent host call. Do not delay it until the next resource. */
+    send_frame(l, NULL, b, NULL, 0, SEND_NOW);
 }
 struct kw_reply *link_wait(struct kw_link *l, uint32_t r)
 {
@@ -190,5 +230,5 @@ struct kw_reply *link_call(struct kw_link *l, struct jb *b, const void *bin, siz
 }
 struct kw_reply *kw_present(struct kw_link *l, HWND hwnd, struct jb *b)
 {
-    return link_wait(l, send_frame(l, hwnd, b, NULL, 0, 1));
+    return link_wait(l, send_frame(l, hwnd, b, NULL, 0, GET_REPLY));
 }
