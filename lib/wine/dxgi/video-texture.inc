@@ -6,7 +6,11 @@ struct video_stream {
     UINT handle;
     INT64 serial;
     UINT width,height;
+    struct av1_state *av1;
 };
+static struct av1_state *av1_create(void);
+static void av1_free(struct av1_state *);
+static BOOL av1_access(struct video_stream *,INT64,BOOL);
 struct video_slice {
     struct video_stream *stream;
     INT64 serial;
@@ -22,6 +26,7 @@ struct video_planes {
 static void video_stream_release(struct video_stream *stream)
 {
     if (stream && !InterlockedDecrement(&stream->refs)) {
+        av1_free(stream->av1);
         video_close(stream->handle);
         heap_free(stream);
     }
@@ -29,8 +34,9 @@ static void video_stream_release(struct video_stream *stream)
 static void video_discard(struct video_slice *slice)
 {
     if (!slice->stream) return;
-    video_request(VIDEO_DROP_FRAME,&(struct video_request){
-        .handle=slice->stream->handle,.timestamp=slice->serial});
+    if (av1_access(slice->stream,slice->serial,TRUE))
+        video_request(VIDEO_DROP_FRAME,&(struct video_request){
+            .handle=slice->stream->handle,.timestamp=slice->serial});
     video_stream_release(slice->stream);
     slice->stream=NULL;
 }
@@ -71,6 +77,7 @@ static BYTE *video_pixels(struct browser_surface *s,UINT index,BOOL discard)
     }
     if (slice->stream) {
         struct video_stream *stream=slice->stream;
+        if (!av1_access(stream,slice->serial,FALSE)) return NULL;
         UINT n=stream->width*stream->height/2*3;
         BYTE *data=s->span==n ? slice->data : heap_alloc(n);
         if (!data) return NULL;

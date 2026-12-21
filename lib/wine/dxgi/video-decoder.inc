@@ -11,8 +11,6 @@ struct video_buffer {
     UINT size,offset,used;
     BOOL locked;
 };
-struct av1_state;
-static void av1_free(struct av1_state *);
 struct video_decoder {
     VIDEO_CHILD_FIELDS(ID3D11VideoDecoder);
     D3D11_VIDEO_DECODER_DESC desc;
@@ -23,14 +21,12 @@ struct video_decoder {
     UINT codec;
     BYTE *packet;
     UINT length,capacity;
-    struct av1_state *av1;
 };
 static void video_decoder_cleanup(struct video_decoder *d)
 {
     if (d->target) ID3D11VideoDecoderOutputView_Release(&d->target->iface);
     for (UINT i=0;i<VIDEO_BUFFERS;i++) heap_free(d->buffers[i].data);
     heap_free(d->packet);
-    av1_free(d->av1);
     video_stream_release(d->stream);
 }
 VIDEO_CHILD(video_decoder,ID3D11VideoDecoder,FALSE)
@@ -54,6 +50,10 @@ static HRESULT WINAPI video_device_CreateVideoDecoder(ID3D11VideoDevice1 *p,
         return E_OUTOFMEMORY;
     }
     *d->stream=(struct video_stream){.refs=1,.width=r.width,.height=r.height};
+    if (d->codec==VIDEO_AV1 && !(d->stream->av1=av1_create())) {
+        video_decoder_Release(&d->iface);
+        return E_OUTOFMEMORY;
+    }
     if (!(d->stream->handle=video_request(VIDEO_OPEN_DECODER,&r))) {
         video_decoder_Release(&d->iface);
         return DXGI_ERROR_UNSUPPORTED;
@@ -197,7 +197,9 @@ static HRESULT video_decode(struct video_decoder *d)
         HRESULT hr=hevc_decode(d,&r);
         if (FAILED(hr)) return hr;
     } else if (d->codec==VIDEO_AV1) {
+        EnterCriticalSection(&stream->av1->lock);
         HRESULT hr=av1_decode(d,&r);
+        LeaveCriticalSection(&stream->av1->lock);
         if (FAILED(hr)) return hr;
     } else if (d->codec==VIDEO_VP9) {
         if (params->used<sizeof(DXVA_PicParams_VP9)) return E_INVALIDARG;

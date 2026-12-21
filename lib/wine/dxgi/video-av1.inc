@@ -6,14 +6,45 @@ struct av1_reference {
     INT motion[7][6];
 };
 struct av1_state {
+    CRITICAL_SECTION lock;
     struct av1_reference refs[8],pending;
-    BYTE *packet;
-    UINT length,refresh_bit;
+    struct video_request packet;
+    UINT refresh_bit;
+    BOOL submitted,discarded;
 };
+static struct av1_state *av1_create(void)
+{
+    struct av1_state *s=heap_alloc(sizeof(*s));
+    if (!s) return NULL;
+    memset(s,0,sizeof(*s));
+    for (UINT i=0;i<8;i++) s->refs[i].texture=255;
+    InitializeCriticalSection(&s->lock);
+    return s;
+}
 static void av1_free(struct av1_state *s)
 {
-    if (s) heap_free(s->packet);
+    if (!s) return;
+    DeleteCriticalSection(&s->lock);
+    heap_free(s->packet.data);
     heap_free(s);
+}
+
+/* A texture can be sampled or read before the next picture arrives, or
+ * after the D3D decoder has been released. Only the last picture can be
+ * pending. A read submits it immediately, without evicting a reference. */
+static BOOL av1_access(struct video_stream *stream,INT64 serial,BOOL discard)
+{
+    struct av1_state *s=stream->av1;
+    if (!s) return TRUE;
+    BOOL available=TRUE;
+    EnterCriticalSection(&s->lock);
+    if (s->packet.data && s->packet.timestamp==serial && !s->submitted) {
+        if (discard) s->discarded=TRUE;
+        else s->submitted=!!video_request(VIDEO_DECODE,&s->packet);
+        available=s->submitted;
+    }
+    LeaveCriticalSection(&s->lock);
+    return available;
 }
 
 /* AV1 uses MSB-first literals without Annex B emulation prevention. */
@@ -346,32 +377,36 @@ static UINT av1_live(const struct av1_state *s,const DXVA_PicParams_AV1 *p,BYTE 
     }
     return mask;
 }
-static HRESULT av1_resolve(struct av1_state *s,const DXVA_PicParams_AV1 *p,struct video_request *r)
+static HRESULT av1_resolve(struct video_stream *stream,const DXVA_PicParams_AV1 *p)
 {
-    /* With eight distinct live references there is no safe eviction yet.
-     * The surface was decoded with a zero refresh mask. If it is retained,
-     * the next map identifies the vacated slot. Re-submit the same tiles
-     * with that one bit set and discard the duplicate presentation. */
-    if (!s->packet) return S_OK;
-    BYTE map[8];
-    UINT mask=av1_live(s,p,map);
-    HRESULT hr=S_OK;
+    /* Wait for the next texture map when all eight references are live.
+     * It identifies the vacated slot and whether this picture was retained.
+     * Re-decode only if an early read has forced a zero refresh mask. */
+    struct av1_state *s=stream->av1;
+    if (!s->packet.data) return S_OK;
     BOOL kept=FALSE;
-    for (UINT i=0;i<8;i++) if (p->RefFrameMapTextureIndex[i]==s->pending.texture) kept=TRUE;
-    if (p->format.frame_type && kept) {
+    if (p->format.frame_type) for (UINT i=0;i<8;i++)
+        if (p->RefFrameMapTextureIndex[i]==s->pending.texture) kept=TRUE;
+    UINT index=0;
+    if (kept) {
+        BYTE map[8];
+        UINT mask=av1_live(s,p,map);
         if (mask==255) return E_INVALIDARG;
-        UINT index=0;
         while (mask&(1u<<index)) index++;
         UINT bit=s->refresh_bit+7-index;
-        s->packet[bit/8]|=128>>(bit%8);
-        struct video_request replay={.handle=r->handle,.timestamp=r->timestamp,.data=s->packet,.length=s->length};
-        if (video_request(VIDEO_DECODE,&replay)) {
-            video_request(VIDEO_DROP_FRAME,&replay);
-            s->refs[index]=s->pending;
-        } else hr=E_FAIL;
+        ((BYTE *)s->packet.data)[bit/8]|=128>>(bit%8);
     }
-    heap_free(s->packet);
-    s->packet=NULL;
+    HRESULT hr=S_OK;
+    if (kept || (!s->submitted && !s->discarded)) {
+        if (s->submitted) s->packet.timestamp=++stream->serial;
+        if (!video_request(VIDEO_DECODE,&s->packet)) hr=E_FAIL;
+        else {
+            if (s->submitted || s->discarded) video_request(VIDEO_DROP_FRAME,&s->packet);
+            if (kept) s->refs[index]=s->pending;
+        }
+    }
+    heap_free(s->packet.data);
+    s->packet.data=NULL;
     return hr;
 }
 static void av1_frame(struct nal_writer *w,const DXVA_PicParams_AV1 *p,
@@ -471,17 +506,9 @@ static HRESULT av1_decode(struct video_decoder *d,struct video_request *r)
             tile[i].DataSize>UINT_MAX-length) return E_INVALIDARG;
         length+=tile[i].DataSize;
     }
-    if (!d->av1) {
-        if (!(d->av1=heap_alloc(sizeof(*d->av1)))) return E_OUTOFMEMORY;
-        memset(d->av1,0,sizeof(*d->av1));
-        for (UINT i=0;i<8;i++) d->av1->refs[i].texture=255;
-    }
-    struct av1_state *s=d->av1;
-    if (s->packet) {
-        HRESULT hr=av1_resolve(s,p,r);
-        if (FAILED(hr)) return hr;
-        r->timestamp=++d->stream->serial;
-    }
+    struct av1_state *s=d->stream->av1;
+    HRESULT hr=av1_resolve(d->stream,p);
+    if (FAILED(hr)) return hr;
     struct nal_writer h={0},w={0};
     av1_obu(&w,2,0); /* temporal delimiter */
     if (!p->format.frame_type) {
@@ -520,19 +547,22 @@ static HRESULT av1_decode(struct video_decoder *d,struct video_request *r)
     struct video_request q=*r;
     q.data=packet;
     q.length=length;
-    if (!video_request(VIDEO_DECODE,&q)) { heap_free(packet); return E_FAIL; }
     struct av1_reference current={.texture=p->CurrPicTextureIndex,.hint=p->order_hint};
     for (UINT i=0;i<7;i++) {
         if (p->frame_refs[i].wmtype) memcpy(current.motion[i],p->frame_refs[i].wmmat,sizeof(current.motion[i]));
         else current.motion[i][2]=current.motion[i][5]=65536;
     }
     if (refresh) {
-        for (UINT i=0;i<8;i++) if (refresh&(1u<<i)) s->refs[i]=current;
+        if (!video_request(VIDEO_DECODE,&q)) { heap_free(packet); return E_FAIL; }
+        for (UINT i=0;i<8;i++) {
+            if (refresh&(1u<<i)) s->refs[i]=current;
+            else if (s->refs[i].texture==current.texture) s->refs[i].texture=255;
+        }
         heap_free(packet);
     } else {
         s->pending=current;
-        s->packet=packet;
-        s->length=length;
+        s->packet=q;
+        s->submitted=s->discarded=FALSE;
         s->refresh_bit=bit;
     }
     return S_OK;

@@ -123,6 +123,7 @@ static struct browser_surface *srv_sample_locked(struct shader_view *v)
     if (!v->plane->uploaded || v->revision!=slice->revision) {
         struct video_stream *stream=slice->stream;
         BOOL done=stream && stream->width==s->desc.Width && stream->height==s->desc.Height &&
+            av1_access(stream,slice->serial,FALSE) &&
             video_request(VIDEO_UPLOAD_PLANE,&(struct video_request){.handle=stream->handle,
                 .timestamp=slice->serial,.flags=uv,.resource=v->plane->resource});
         if (!done) {
