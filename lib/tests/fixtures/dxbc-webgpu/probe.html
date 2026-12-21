@@ -2,6 +2,7 @@
 <meta charset="utf-8"><title>DXBC to WebGPU pixel checks</title>
 <script type="module">
 import {compilePair} from "./pair.js";
+import {linkPixelOutputs} from "/graphics/sm4-io.js";
 import {translateSm4} from "/graphics/sm4.js";
 import {integerPrograms} from "./integer.js";
 import {checkSamples,checkWords} from "./readback.js";
@@ -20,12 +21,12 @@ async function shader(device,source,label){
   assert(!errors.length,label+" shader rejected: "+errors.map(x=>x.message).join("; "));
   return module;
 }
-async function pipeline(device,pair,label,{vertexBuffers=[],depth=false,targets=1}={}){
+async function pipeline(device,pair,label,{vertexBuffers=[],depth=false,targets=1,blend}={}){
   const vertex=await shader(device,pair.vertex,label+" VS");
   const fragment=await shader(device,pair.fragment,label+" PS");
   return await device.createRenderPipelineAsync({
     layout:"auto",vertex:{module:vertex,entryPoint:"main",buffers:vertexBuffers},
-    fragment:{module:fragment,entryPoint:"main",targets:Array.from({length:targets},()=>({format:"rgba8unorm"}))},
+    fragment:{module:fragment,entryPoint:"main",targets:Array.from({length:targets},()=>({format:"rgba8unorm",blend}))},
     primitive:{topology:"triangle-list"},
     ...(depth ? {depthStencil:{format:"depth24plus",depthWriteEnabled:true,depthCompare:"less"}} : {}),
   });
@@ -80,7 +81,8 @@ window.run=(async()=>{
   assert(navigator.gpu,"WebGPU unavailable");
   const adapter=await navigator.gpu.requestAdapter();
   assert(adapter,"WebGPU adapter unavailable");
-  const device=await adapter.requestDevice();
+  const dual=adapter.features.has("dual-source-blending");
+  const device=await adapter.requestDevice({requiredFeatures:dual ? ["dual-source-blending"] : []});
   try {
     const geom=device.createBuffer({size:48,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});
     const vertexB0=device.createBuffer({size:16,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
@@ -100,6 +102,15 @@ window.run=(async()=>{
     const pair=compilePair(mrtVs,mrtPs);
     const mrtPipe=await pipeline(device,pair,"Wine reordered MRT",{targets:2});
     const mrt=await draw(device,mrtPipe,{targets:2});
+    let blended;
+    if (dual) {
+      const blend={color:{srcFactor:"src1",dstFactor:"one-minus-src1"},
+        alpha:{srcFactor:"src1-alpha",dstFactor:"one-minus-src1-alpha"}};
+      const fragment=linkPixelOutputs(translateSm4("pixel",mrtPs),blend);
+      const dualPipe=await pipeline(device,{...pair,fragment},"dual source blend",{blend});
+      blended=await draw(device,dualPipe);
+      assert(same(blended,[[0,34,68,255]]),"dual source readback mismatch "+JSON.stringify(blended));
+    }
     const indexed=await pipeline(device,compilePair(mrtVs,relativeProgram()),"relative constants");
     const data=new Float32Array([0,0,0,0, 0,1,1,1, 1,0,1,0, 1,1,1,1]);
     new Uint32Array(data.buffer).set([0,2,0xffffffff,0]);
@@ -123,7 +134,7 @@ window.run=(async()=>{
     }
     return {
       adapter:{architecture:adapter.info?.architecture,software:adapter.info?.isFallbackAdapter},
-      near,far,malformed,wrongStage,mrt,words,
+      near,far,malformed,wrongStage,mrt,blended,words,
     };
   } finally { device.destroy(); }
 })();
