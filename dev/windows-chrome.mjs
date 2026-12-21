@@ -21,7 +21,7 @@ const {values} = parseArgs({options:{
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
   devtools:{type:"boolean"}, idle:{type:"string"}, audio:{type:"boolean"}, download:{type:"boolean"},
   bookmark:{type:"boolean"}, print:{type:"boolean"}, "save-page":{type:"boolean"}, upload:{type:"boolean"},
-  midi:{type:"boolean"}, webgl:{type:"boolean"}, shader:{type:"boolean"}, windows:{type:"boolean"}, "allow-host":{type:"string",multiple:true},
+  midi:{type:"boolean"}, webgl:{type:"boolean"}, webcodecs:{type:"boolean"}, shader:{type:"boolean"}, windows:{type:"boolean"}, "allow-host":{type:"string",multiple:true},
   "offline-app":{type:"boolean"}, "youtube-media":{type:"boolean"}, shadertoy:{type:"boolean"},
   duckduckgo:{type:"boolean"}, "duckduckgo-wiki":{type:"boolean"}, youtube:{type:"boolean"}, "youtube-long":{type:"boolean"},
   "youtube-search":{type:"boolean"}, stream:{type:"boolean"}, "webm-stream":{type:"boolean"}, "stream-http":{type:"boolean"},
@@ -54,6 +54,7 @@ if (values.help) {
     "  --stream                                                Play 96 seconds of fragmented MP4 offline (needs FFmpeg)\n" +
     "  --midi                                                  Play three notes on the virtual MIDI synthesizer\n" +
     "  --webgl                                                 Test WebGL 1 and 2 with the bundled local page\n" +
+    "  --webcodecs                                             Check hardware video encode, decode and canvas output\n" +
     "  --shader                                                Switch, pause and resume two WebGL 2 works offline\n" +
     "  --offline-app                                           Reopen a service worker app without its virtual server\n" +
     "  --allow-host NAME                                       Add an exact HTTPS host for --site (repeatable)\n" +
@@ -79,6 +80,7 @@ const shadertoy=!!values.shadertoy;
 if ([values.gpu,values["disable-gpu"],values.swiftshader].filter(Boolean).length>1)
   throw Error("Choose one of --gpu, --disable-gpu or --swiftshader");
 const graphics=values["disable-gpu"] ? "disabled" : values.swiftshader ? "swiftshader" : "d3d11";
+if (values.webcodecs && graphics!=="d3d11") throw Error("--webcodecs requires the D3D11 graphics path");
 if (values.swiftshader && !(values.webgl || values.shader || shadertoy))
   throw Error("--swiftshader requires --webgl, --shader or --shadertoy");
 if (graphics==="disabled" && (values.webgl || values.shader || shadertoy))
@@ -118,16 +120,16 @@ if (shadertoy) {
 const streamTest=values.stream || values["webm-stream"];
 const streamHttp=values["stream-http"];
 if (streamHttp && !streamTest) throw Error("--stream-http requires --stream or --webm-stream");
-const fixtures=["audio","stream","webm-stream","midi","webgl","shader","offline-app"].filter(name=>values[name]);
+const fixtures=["audio","stream","webm-stream","midi","webgl","webcodecs","shader","offline-app"].filter(name=>values[name]);
 if (fixtures.length) {
-  if (fixtures.length>1) throw Error("Choose one of --audio, --stream, --webm-stream, --midi, --webgl, --shader or --offline-app");
+  if (fixtures.length>1) throw Error("Choose one of --audio, --stream, --webm-stream, --midi, --webgl, --webcodecs, --shader or --offline-app");
   const test=streamTest ? "stream" : fixtures[0];
   if ([values.url,values.html,values.site,values.pdf,values["expect-title"]].some(v=>v!==undefined) || values.scroll)
     throw Error("--"+fixtures[0]+" selects its own local page and completion test");
   if (offlineApp) values.url="http://127.0.0.1:8080/";
   else values.html=join(import.meta.dirname,"chrome-"+test+"-tests.html");
   if (!interactive) values["expect-title"]={audio:"Audio complete",stream:"Stream complete",midi:"MIDI complete",
-    webgl:"WebGL passed",shader:"Shader passed","offline-app":"Memo ready"}[test];
+    webgl:"WebGL passed",webcodecs:"WebCodecs passed",shader:"Shader passed","offline-app":"Memo ready"}[test];
 }
 const pages = [values.url,values.html,values.pdf,values.site].filter(v => v !== undefined);
 if (pages.length > 1 || pages.some(v => !v.trim())) throw Error("Choose one of --html, --pdf, --url or --site");
@@ -304,6 +306,7 @@ const server = createServer((req,res) => {
 // browser is instrumented. All input to Windows is sent to the visible canvas.
 function devtools(child) {
   const pending = new Map();
+  const players = new Map();
   let seq = 0, buffer = "", closed = false;
   function stop() {
     closed = true;
@@ -320,10 +323,26 @@ function devtools(child) {
     while ((end = buffer.indexOf("\0")) >= 0) {
       const message = JSON.parse(buffer.slice(0,end));
       buffer = buffer.slice(end+1);
+      // The host WebCodecs objects live in Execute's server Worker. Keep
+      // only the codec backend properties for the bundled offline test.
+      if (values.webcodecs && message.method==="Target.attachedToTarget" && message.params.targetInfo.type==="worker") {
+        send("Media.enable",{},message.params.sessionId).catch(()=>{});
+      }
+      if (values.webcodecs && message.method==="Media.playerPropertiesChanged") {
+        const {playerId,properties}=message.params;
+        const record=players.get(playerId) ?? {};
+        for (const {name,value} of properties) {
+          if (name==="kVideoEncoderName") record.encoder=value;
+          if (name==="kVideoDecoderName") record.decoder=value;
+          if (name==="kIsPlatformVideoEncoder") record.platformEncoder=value==="true";
+          if (name==="kIsPlatformVideoDecoder") record.platformDecoder=value==="true";
+        }
+        if (Object.keys(record).length) players.set(playerId,record);
+      }
       pending.get(message.id)?.(message.result, message.error);
     }
   });
-  return (method,params = {},sessionId) => new Promise((resolve,reject) => {
+  const send = (method,params = {},sessionId) => new Promise((resolve,reject) => {
     if (closed) return reject(Error("Host Chrome closed"));
     const id = ++seq;
     const timer = setTimeout(() => { pending.delete(id); reject(Error("Timed out on " + method)); },15000);
@@ -335,6 +354,8 @@ function devtools(child) {
     });
     input.write(JSON.stringify({id,method,params,sessionId}) + "\0");
   });
+  send.accelerators=()=>[...players.values()];
+  return send;
 }
 
 // The automated audio test uses a muted, disposable host. Observe buffer
@@ -394,7 +415,7 @@ function monitorMidi() {
 
 // Runs on the host page. Locate the test button from the guest framebuffer,
 // never from a host DOM mirror of the page that Windows Chrome rendered.
-function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPlayButton,readError) {
+function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPlayButton,readError,webcodecs) {
   if (!window.chromeProbe) return;
   // Chrome's renderer has a child HWND covering the page. It belongs to
   // its browser frame and stays present after a popup has been dismissed.
@@ -481,6 +502,7 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPla
   // Also inspect the final composited window. readPixels alone can pass
   // while the window is still blank or an older frame is being displayed.
   const shapes=state.webgl && !shader ? [0,0,0,0] : undefined;
+  const colors=webcodecs ? [0,0,0,0] : undefined;
   const bands = Array(12).fill(0);
   // The vertical scroll thumb is gray on web pages and blue-gray in PDFium.
   // Ignore the two arrow buttons and wait for movement, not just a repaint.
@@ -498,6 +520,13 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPla
     if (y>115 && x>12 && x<width-22) {
       if (Math.abs(pixels[i+1]-pixels[i-11])>45) edges++;
       bands[Math.floor(y*bands.length/height)] += pixels[i+1];
+      if (colors) {
+        const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+        if (r>220 && g>95 && g<170 && b<95) colors[0]++;
+        if (r<70 && g>150 && b>155) colors[1]++;
+        if (r>100 && r<190 && g>55 && g<145 && b>195) colors[2]++;
+        if (r>125 && r<215 && g>205 && b<140) colors[3]++;
+      }
       if (shapes) {
         if (x<width/2 && pixels[i+2]===204 && pixels[i+1]>=95 && pixels[i+1]<=210 && pixels[i]>=70) shapes[0]++;
         if (x>width/2 && rgb===0x62e2c5) shapes[1]++;
@@ -583,6 +612,7 @@ function sample(video,shader,readTrack,readHeadings,readFrame,readSearch,readPla
   }
   state.bands = bands;
   if (shapes) state.webglPixels=shapes;
+  if (colors) state.webcodecsPixels=colors;
   return state;
 }
 
@@ -615,7 +645,7 @@ async function drive(cdp,entry) {
     (streamTest ? streamFrame.toString() : "null")+","+
     (searchVideo || wiki ? browserSearch.toString() : "null")+","+
     (video ? playbackButton.toString() : "null")+","+
-    (video ? playbackError.toString() : "null")+")";
+    (video ? playbackError.toString() : "null")+","+!!values.webcodecs+")";
   async function readState() {
     const snapshot = await call("Runtime.evaluate",{expression:sampleExpression,returnByValue:true});
     if (snapshot.exceptionDetails) throw Error(snapshot.exceptionDetails.exception?.description);
@@ -673,6 +703,7 @@ async function drive(cdp,entry) {
       if (values.audio && state.title?.startsWith("Audio failed")) throw Error(state.title);
       if (values.midi && state.title?.startsWith("MIDI failed")) throw Error(state.title);
       if (values.webgl && state.title?.startsWith("WebGL failed")) throw Error(state.title);
+      if (values.webcodecs && state.title?.startsWith("WebCodecs failed")) throw Error(state.title);
       if (values.shader && state.title?.startsWith("Shader failed")) throw Error(state.title);
       if (offlineApp && state.title?.startsWith("Memo failed")) throw Error(state.title);
       if (values.upload && state.title?.startsWith("File check failed")) throw Error(state.title);
@@ -739,7 +770,8 @@ async function drive(cdp,entry) {
       const {title,rect,popups,thumb,session,processes,reusedPids,active,exit,requests,pcm,downloadSize,found} = state;
       const {printSize,pageSize,archiveSize,illustration}=state;
       checkpoints.push({name,ms,title,rect,popups,thumb,session,processes,reusedPids,active,exit,requests,edges:state.edges,
-        printSize,pageSize,archiveSize,illustration,pcm,midi:state.midi,webglPixels:state.webglPixels,downloadSize,found,
+        printSize,pageSize,archiveSize,illustration,pcm,midi:state.midi,webglPixels:state.webglPixels,
+        webcodecsPixels:state.webcodecsPixels,downloadSize,found,
         windows:state.windows,switcher:state.switcher,focused:state.focused,search:state.search,resultHeadings:state.resultHeadings,
         media:video ? transport.mediaSnapshot() : undefined});
       console.log(name + " at " + ms + " ms");
@@ -814,6 +846,8 @@ async function drive(cdp,entry) {
   }
   if (!interactive) mkdirSync(out,{recursive:true});
   try {
+    if (values.webcodecs && !interactive)
+      await call("Target.setAutoAttach",{autoAttach:true,waitForDebuggerOnStart:false,flatten:true});
     if (!interactive) await call("Page.navigate",{url:entry});
     const closed = s => s.exit===0 && s.active===0 && s.reopen;
     const ready = s => s.title?.startsWith("Execute ready") && s.button && s.link &&
@@ -897,6 +931,7 @@ async function drive(cdp,entry) {
         (!duck || (s.edges>1200 && s.thumb!=null)) &&
         (!video || playerReady(s)) &&
         (!values.webgl || s.webglPixels?.every((n,i)=>n>(i ? 400 : 1800))) &&
+        (!values.webcodecs || s.webcodecsPixels?.every(n=>n>500)) &&
         (!site || s.requests.includes("TCP " + site.hostname + ":443"));
       const watching=s=>s.title?.startsWith(values["expect-title"]) && s.title.includes("YouTube") &&
         s.pcm?.rate===48000 && transport.stats.some(t=>t.hostname.endsWith(".googlevideo.com") && t.received>65536);
@@ -1099,7 +1134,16 @@ async function drive(cdp,entry) {
       if (values.scroll) await scroll("02-scroll",loaded,1600);
       await click(state.rect.x+state.rect.width-23,state.rect.y+19);
       await until("03-close",closed,true);
-      writeFileSync(join(out,"result.json"),JSON.stringify({version,checkpoints,transfers:transport?.stats},null,2)+"\n");
+      const accelerators=values.webcodecs ? cdp.accelerators() : undefined;
+      writeFileSync(join(out,"result.json"),JSON.stringify({version,checkpoints,accelerators,transfers:transport?.stats},null,2)+"\n");
+      if (accelerators) {
+        console.log("Host video backends",accelerators);
+        const pairs=checkpoints.find(c=>c.name==="01-page").title.split(" + ").length;
+        if (accelerators.filter(p=>p.encoder && p.platformEncoder).length<pairs ||
+            accelerators.filter(p=>p.decoder && p.platformDecoder).length<pairs ||
+            accelerators.some(p=>p.platformEncoder===false || p.platformDecoder===false))
+          throw Error("Host Chrome did not confirm platform acceleration for every WebCodecs pair");
+      }
       console.log("Loaded " + (site?.hostname ?? url) + " in Windows Chrome " + version);
       return;
     }

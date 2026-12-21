@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebCodecs</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #111722; color: #eff4fe; font: 15px/1.5 "Malgun Gothic", "Segoe UI", sans-serif }
+  main { margin: 0 auto; max-width: 980px; padding: 36px 32px 28px }
+  header, footer, figcaption { display: flex; align-items: center; justify-content: space-between; gap: 14px }
+  small { font: bold 12px Tahoma, sans-serif; color: #72dbda; letter-spacing: 2px }
+  h1 { margin: 6px 0 2px; font-size: 30px; letter-spacing: -1px }
+  p { margin: 10px 0 24px; color: #b8c5d7 }
+  section { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,330px),1fr)); gap: 20px }
+  figure { margin: 0; border-radius: 14px; background: #1e2736; overflow: hidden }
+  canvas { display: block; width: 100%; aspect-ratio: 16/9; background: #263143 }
+  figcaption { padding: 14px 18px }
+  strong { font: bold 19px "Segoe UI", sans-serif }
+  output { color: #a2b6cf; font-variant-numeric: tabular-nums }
+  [data-state="pass"] { color: #83e2b4 }
+  [data-state="fail"] { color: #ffa394 }
+  footer { margin-top: 26px; border-top: 1px solid #364457; padding-top: 18px }
+  button { color: #dbe8fa; background: #27364a; border: 1px solid #425570; border-radius: 8px; padding: 9px 15px; font: inherit; cursor: pointer }
+  button:disabled { opacity: .4; cursor: wait }
+</style>
+<main>
+  <header>
+    <div><small>EXECUTE &nbsp; / &nbsp; WEBCODECS</small><h1>영상 가속 테스트</h1></div>
+    <button type="button" disabled>다시 실행</button>
+  </header>
+  <p>각 코덱으로 움직이는 색상표를 압축하고 다시 풉니다. 시간, 밝기, 색상과 캔버스에 그려진 픽셀을 검사합니다.</p>
+  <section></section>
+  <footer><span role="status">장치 확인 중</span><output>640 × 360 &nbsp; · &nbsp; 30 fps &nbsp; · &nbsp; NV12</output></footer>
+</main>
+<script type="module">
+const width=640,height=360,size=width*height,count=12;
+const palette=[[147,85,183],[148,147,59],[119,181,143],[200,72,105]];
+const hardwareAcceleration="prefer-hardware";
+const status=document.querySelector('[role="status"]'),button=document.querySelector("button");
+const ko=navigator.language.startsWith("ko");
+if (!ko) {
+  document.documentElement.lang="en";
+  document.querySelector("h1").textContent="Video acceleration";
+  document.querySelector("p").textContent="Encode and decode a moving pattern. Check timestamps, luma, chroma and canvas pixels.";
+  button.textContent="Run again";
+  status.textContent="Checking devices";
+}
+const tests=[["H.264","avc1.42001f"],["VP9","vp09.00.31.08"]].map(([name,codec])=>{
+  const card=document.createElement("figure");
+  card.innerHTML='<canvas width="640" height="360"></canvas><figcaption><strong></strong><output></output></figcaption>';
+  card.querySelector("strong").textContent=name;
+  document.querySelector("section").append(card);
+  return {name,codec,out:card.querySelector("output"),ctx:card.querySelector("canvas").getContext("2d")};
+});
+const timestamp=i=>Math.round(i*1e6/30);
+const luma=(y,i)=>y-22+2*i;
+function input(i) {
+  const bytes=new Uint8Array(size*3/2);
+  for (let j=0;j<4;j++) {
+    const [y,u,v]=palette[j],left=j*width/4;
+    for (let row=0;row<height;row++) {
+      const x=row*width+left;
+      bytes.fill(luma(y,i),x,x+width/4);
+    }
+    for (let row=0;row<height/2;row++) {
+      const x=size+row*width+left;
+      for (let n=x;n<x+width/4;n+=2) { bytes[n]=u;bytes[n+1]=v }
+    }
+  }
+  const marker=24+i*48;
+  for (let row=height-84;row<height-20;row++) {
+    bytes.fill(32,row*width,(row+1)*width);
+    bytes.fill(235,row*width+marker,row*width+marker+64);
+  }
+  bytes.fill(128,size+(height-84)/2*width,size+(height-20)/2*width);
+  return new VideoFrame(bytes,{format:"NV12",codedWidth:width,codedHeight:height,
+    timestamp:timestamp(i),duration:timestamp(i+1)-timestamp(i),
+    colorSpace:{primaries:"bt709",transfer:"bt709",matrix:"bt709",fullRange:false}});
+}
+function near(got,want,delta,label) {
+  if (!(Math.abs(got-want)<=delta)) throw Error(label+" "+got+" / "+want);
+}
+async function verify(ctx,f,i) {
+  if (f.timestamp!==timestamp(i) || f.format!=="NV12" || f.displayWidth!==width || f.displayHeight!==height)
+    throw Error("frame "+i+" "+f.format+" "+f.timestamp);
+  const data=new Uint8Array(f.allocationSize());
+  const [y,uv]=await f.copyTo(data);
+  const row=128;
+  ctx.drawImage(f,0,0);
+  const rgba=ctx.getImageData(0,row,width,1).data;
+  for (let j=0;j<4;j++) {
+    const x=80+160*j,[base,u,v]=palette[j],value=luma(base,i);
+    near(data[y.offset+row*y.stride+x],value,5,"Y");
+    near(data[uv.offset+row/2*uv.stride+x],u,5,"Cb");
+    near(data[uv.offset+row/2*uv.stride+x+1],v,5,"Cr");
+    const a=1.164*(value-16),b=u-128,c=v-128;
+    const rgb=[a+1.793*c,a-.213*b-.533*c,a+2.112*b];
+    rgb.forEach((channel,k)=>near(rgba[4*x+k],Math.max(0,Math.min(255,channel)),16,"RGB"[k]));
+    near(rgba[4*x+3],255,0,"alpha");
+  }
+  near(data[y.offset+(height-52)*y.stride+56+i*48],235,6,"motion");
+}
+async function run({codec,ctx,out}) {
+  const config={codec,width,height,hardwareAcceleration,bitrate:2500000,framerate:30,
+    latencyMode:"realtime",...(codec.startsWith("avc")?{avc:{format:"annexb"}}:{})};
+  const playback={codec,codedWidth:width,codedHeight:height,hardwareAcceleration,optimizeForLatency:true};
+  const enc=await VideoEncoder.isConfigSupported(config),dec=await VideoDecoder.isConfigSupported(playback);
+  if (!enc.supported || !dec.supported) {
+    out.value=ko?(!enc.supported?"인코딩":"디코딩")+" 미지원":
+      (!enc.supported?"Encoder":"Decoder")+" unavailable";
+    return false;
+  }
+  const chunks=[];
+  let decoderConfig,decoder,issue,received=0,verified=0,pending=Promise.resolve();
+  const error=e=>{ issue??=e };
+  const encoder=new VideoEncoder({error,output(chunk,meta){
+    chunks.push(chunk);
+    decoderConfig??=meta.decoderConfig;
+  }});
+  try {
+    out.value=ko?"인코딩 중":"Encoding";
+    encoder.configure(config);
+    for (let i=0;i<count;i++) {
+      const f=input(i);
+      try { encoder.encode(f,{keyFrame:i%6===0}) } finally { f.close() }
+    }
+    await encoder.flush();
+    if (issue) throw issue;
+    if (chunks.length!==count || chunks.some((c,i)=>c.timestamp!==timestamp(i) || !c.byteLength ||
+        (i%6===0 && c.type!=="key")) || !chunks.some(c=>c.type==="delta")) throw Error("encoded packets");
+    encoder.close();
+    decoder=new VideoDecoder({error,output(f) {
+      const i=received++;
+      pending=pending.then(async()=>{
+        try {
+          if (issue) return;
+          await verify(ctx,f,i);
+          out.value=(ko?"검사 중 ":"Checking ")+(++verified)+" / "+count;
+        } catch (e) { error(e) } finally { f.close() }
+      });
+    }});
+    decoder.configure({...decoderConfig,...playback});
+    for (const chunk of chunks) decoder.decode(chunk);
+    await decoder.flush();
+    await pending;
+    if (issue) throw issue;
+    if (verified!==count) throw Error("decoded frames "+verified);
+    out.dataset.state="pass";
+    out.value=ko?"인코딩 "+count+" · 디코딩 "+verified+" · 통과":
+      count+" encoded · "+verified+" decoded · passed";
+    return true;
+  } finally {
+    if (encoder.state!=="closed") encoder.close();
+    if (decoder && decoder.state!=="closed") decoder.close();
+    await pending;
+  }
+}
+async function check() {
+  button.disabled=true;
+  status.dataset.state="";
+  const passed=[],failed=[];
+  for (const {ctx,out} of tests) { ctx.clearRect(0,0,width,height);out.value=ko?"대기":"Waiting";out.dataset.state="" }
+  for (const test of tests) {
+    status.textContent=ko?test.name+" 검사 중":"Checking "+test.name;
+    document.title="WebCodecs "+test.name;
+    try { if (await run(test)) passed.push(test.name) }
+    catch (e) {
+      test.out.dataset.state="fail";
+      test.out.value=ko?"실패":"Failed";
+      failed.push(test.name+" "+e.message);
+    }
+  }
+  const ok=!failed.length && passed.length>0;
+  status.dataset.state=ok?"pass":"fail";
+  status.textContent=ok?passed.join(", ")+" · "+passed.length*count+(ko?"프레임 검증 완료":" frames verified"):
+    failed.join(" / ") || (ko?"가속 인코딩과 디코딩이 모두 가능한 코덱이 없습니다.":"No accelerated encoder and decoder pair available.");
+  document.title=ok?"WebCodecs passed "+passed.join(" + "):"WebCodecs failed "+status.textContent;
+  button.disabled=false;
+}
+button.addEventListener("click",check);
+check();
+</script>
+</html>

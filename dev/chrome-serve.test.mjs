@@ -12,6 +12,7 @@ for (const [mode,options,url,publicWeb] of [
   ["web",[],"https://duckduckgo.com/",true],
   ["custom page",["--url","https://example.org/"],"https://example.org/",true],
   ["offline",["--offline"],"http://execute.test:8080/",false],
+  ["WebCodecs",["--webcodecs"],"file:///C:/Test/page.html",false],
   ["CPU",["--offline","--disable-gpu"],"http://execute.test:8080/",false],
 ]) test("serve a private Chrome desktop without launching a host browser, "+mode, {timeout:15000}, async t => {
   const dir=mkdtempSync(join(tmpdir(),"execute-serve-"));
@@ -65,6 +66,14 @@ for (const [mode,options,url,publicWeb] of [
   assert.equal(manifest.fonts["malgun.ttf"],"Malgun Gothic");
   assert.deepEqual(manifest.sites,[]);
   assert.equal(manifest.url,url);
+  if (mode==="WebCodecs") {
+    const index=manifest.files.findIndex(f=>f.path==="C:\\Test\\page.html");
+    assert.ok(index>=0);
+    const fixture=await (await fetch(new URL("chrome-inputs/"+index,entry))).text();
+    assert.match(fixture,/new VideoEncoder/);
+    assert.match(fixture,/new VideoDecoder/);
+    assert.match(fixture,/prefer-hardware/);
+  }
   // A cross-origin caller cannot use a leaked peer route.
   const peer=new URL("peer/resolve/example.org",entry);
   assert.equal((await fetch(peer,{method:"POST",headers:{origin:"https://example.org"}})).status,404);

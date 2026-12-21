@@ -337,6 +337,7 @@ pnpm dev:chrome
 pnpm dev:chrome --url https://ko.wikipedia.org/
 pnpm dev:chrome --offline
 pnpm dev:chrome --webgl
+pnpm dev:chrome --webcodecs
 pnpm dev:chrome --shader
 pnpm dev:chrome --disable-gpu
 pnpm dev:chrome --youtube-search
@@ -571,6 +572,8 @@ node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
   --webgl --out build/chrome-webgl
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
+  --webcodecs --out build/chrome-webcodecs
+node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
   --shader --out build/chrome-shader
 node dev/windows-chrome.mjs --lang ko --fonts-dir "$env:WINDIR\Fonts" `
   --offline-app --out build/chrome-offline
@@ -690,6 +693,21 @@ is restricted to the bundled test. It rejects custom pages and HTTPS hosts.
 For comparison, add `--swiftshader` to `--webgl`, `--shader` or `--shadertoy`
 to run Chrome's CPU shader compiler and software compositor. Keep this
 option limited to trusted test content.
+
+`--webcodecs` runs an offline round trip inside Windows Chrome. For each
+available H.264 and VP9 pair, the guest encodes 12 moving NV12 frames,
+decodes the key and delta packets, checks timestamps and YUV samples,
+and reads the rendered colors back from a canvas. The 30 fps label
+describes the timestamps of the test input. This is a correctness test.
+Use `pnpm dev:chrome --webcodecs` to open it on the Execute desktop.
+
+The automated command also checks the color bars in the final guest window
+and listens to host Chrome's Media diagnostics for the worker using the
+platform codecs. See `accelerators` and `checkpoints[].webcodecsPixels` in
+`result.json`. A missing hardware pair is shown as unavailable. The test
+requires at least one working pair and fails if an advertised pair fails
+or the host cannot confirm platform acceleration. The host needs WebGPU
+and hardware WebCodecs support. Frame transfers still involve copies.
 
 The offline `--shader` test runs two original WebGL 2 works. *Evening
 orbit* uses analytic ray intersections. *Aurora tide* renders a sky into
