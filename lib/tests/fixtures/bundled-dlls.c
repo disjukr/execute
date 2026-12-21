@@ -51,6 +51,25 @@ static void check_resource_enumeration(void)
         GetLastError()!=ERROR_RESOURCE_TYPE_NOT_FOUND) ExitProcess(912);
 }
 
+static void check_multimedia_thread(void)
+{
+    HMODULE lib=LoadLibraryW(L"avrt.dll");
+    HANDLE (WINAPI *join)(LPCWSTR,DWORD *)=(void *)GetProcAddress(lib,"AvSetMmThreadCharacteristicsW");
+    BOOL (WINAPI *priority)(HANDLE,int)=(void *)GetProcAddress(lib,"AvSetMmThreadPriority");
+    BOOL (WINAPI *revert)(HANDLE)=(void *)GetProcAddress(lib,"AvRevertMmThreadCharacteristics");
+    DWORD index=0;
+    int previous=GetThreadPriority(GetCurrentThread());
+    if (!lib || !join || !priority || !revert || join(L"unknown",&index) ||
+        GetLastError()!=ERROR_INVALID_TASK_NAME) ExitProcess(1781);
+    HANDLE task=join(L"Pro Audio",&index);
+    if (!task || !index || !priority(task,1) || GetThreadPriority(GetCurrentThread())!=1 ||
+        !revert(task) || GetThreadPriority(GetCurrentThread())!=previous || revert(task) ||
+        GetLastError()!=ERROR_INVALID_HANDLE) ExitProcess(1782);
+    task=join(L"Pro Audio",&index);
+    if (!task || !revert(task)) ExitProcess(1783);
+    FreeLibrary(lib);
+}
+
 static void check_drive_and_capture(void)
 {
     HMODULE network=LoadLibraryW(L"mpr.dll"),cap=LoadLibraryW(L"avicap32.dll");
@@ -2760,6 +2779,7 @@ static void check_wine_imports(void)
     check_kernelbase_services();
     check_storage_provider();
     check_drive_and_capture();
+    check_multimedia_thread();
     check_process_parameters();
     check_qi_search();
     check_native_memory();

@@ -620,6 +620,7 @@ hold alternative providers selected by the runtime.
 | `i386-mfplat.dll` | Media Foundation clock, frame rate conversions, memory buffers and shared subranges. | `dlls/mfplat.c`, `wow64` |
 | `i386-dsound.dll`, `i386-winmm.dll`, `i386-openal32.dll` | DirectSound, waveform and MIDI playback, timers and OpenAL voices. | `dlls`, `wow64` |
 | `avicap32.dll` | Video capture window creation and guest driver discovery. | `dlls/avicap32.c` |
+| `avrt.dll` | Multimedia thread registration and relative priority on guest threads. | `dlls/avrt.c` |
 | `ws2_32.dll`, `wsock32.dll` | Local IPv4 sockets, waits and legacy Winsock calls. An optional host adapter provides DNS, outbound TCP and UDP. | `dlls` |
 | `mpr.dll` | Network drive mapping and guest user queries. | `dlls/mpr.c` |
 | `iphlpapi.dll` | Guest network interfaces, adapter addresses and network parameters. | `dlls/iphlpapi.c` |
