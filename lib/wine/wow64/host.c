@@ -1779,7 +1779,11 @@ S(LineTo) { return LineTo(H(0),a[1],a[2]); }
 S(Polyline) { return Polyline(H(0),P(1),a[2]); }
 S(PolylineTo) { return PolylineTo(H(0),P(1),a[2]); }
 S(PolyPolyline) { return PolyPolyline(H(0),P(1),P(2),a[3]); }
+S(Polygon) { return Polygon(H(0),P(1),a[2]); }
+S(PolyPolygon) { return PolyPolygon(H(0),P(1),P(2),a[3]); }
 S(Rectangle) { return Rectangle(H(0),a[1],a[2],a[3],a[4]); }
+S(RoundRect) { return RoundRect(H(0),a[1],a[2],a[3],a[4],a[5],a[6]); }
+S(Ellipse) { return Ellipse(H(0),a[1],a[2],a[3],a[4]); }
 S(GetStretchBltMode) { return GetStretchBltMode(H(0)); }
 S(SetStretchBltMode) { return SetStretchBltMode(H(0),a[1]); }
 S(GdiAlphaBlend) {

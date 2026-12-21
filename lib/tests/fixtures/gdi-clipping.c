@@ -489,6 +489,51 @@ static void verify_strokes(UINT bpp)
             SelectObject(dc,default_pen)==silent && !DeleteObject(silent),131);
     require(SelectObject(dc,old)==bitmap && DeleteObject(bitmap) && DeleteDC(dc),132);
 }
+static void verify_closed_figures(void)
+{
+    HDC dc=CreateCompatibleDC(NULL);
+    void *bits=NULL;
+    HBITMAP bitmap=create_copy_bitmap(dc,16,-16,32,0,&bits);
+    HGDIOBJ previous=SelectObject(dc,bitmap);
+    HPEN pen=CreatePen(PS_SOLID,1,RGB(255,0,0)),old=SelectObject(dc,pen);
+    HBRUSH brush=SelectObject(dc,GetStockObject(WHITE_BRUSH));
+    const COLORREF edge=RGB(255,0,0),white=RGB(255,255,255);
+    const POINT points[]={{1,2},{10,2},{7,12},{3,11},{1,3},{6,2},{7,6},{12,4},{12,8}};
+    const INT counts[]={5,4},bad[]={2,1},overflow[]={INT_MAX,2};
+    POINT pos,path[16];
+    BYTE type[16];
+
+    require(dc && bits && bitmap && previous && old && brush && MoveToEx(dc,3,4,NULL) &&
+            !Polygon(dc,points,1) && !PolyPolygon(dc,points,counts,0) &&
+            !PolyPolygon(dc,points,bad,2) && !PolyPolygon(dc,points,overflow,2),361);
+    require(Polygon(dc,points,5) && GetPixel(dc,1,2)==edge && GetPixel(dc,5,4)==white &&
+            GetPixel(dc,7,12)==edge && GetPixel(dc,11,7)==0,362);
+    const POINT rings[]={{1,1},{14,1},{14,14},{1,14},{5,5},{10,5},{10,10},{5,10}};
+    const INT ring_counts[]={4,4};
+    require(PatBlt(dc,0,0,16,16,BLACKNESS) && PolyPolygon(dc,rings,ring_counts,2) &&
+            GetPixel(dc,3,3)==white && GetPixel(dc,5,7)==edge && GetPixel(dc,7,7)==0 &&
+            SetPolyFillMode(dc,WINDING)==ALTERNATE && PolyPolygon(dc,rings,ring_counts,2) &&
+            GetPixel(dc,7,7)==white,363);
+    require(PatBlt(dc,0,0,16,16,BLACKNESS) && RoundRect(dc,1,2,14,12,6,8) &&
+            GetPixel(dc,1,2)==0 && GetPixel(dc,3,2)==edge && GetPixel(dc,4,3)==white &&
+            GetPixel(dc,1,7)==edge && GetPixel(dc,12,10)==edge && GetPixel(dc,13,11)==0,364);
+    require(PatBlt(dc,0,0,16,16,BLACKNESS) && Ellipse(dc,1,2,14,12) &&
+            GetPixel(dc,3,2)==0 && GetPixel(dc,6,2)==edge && GetPixel(dc,7,3)==white &&
+            GetPixel(dc,1,7)==edge && GetPixel(dc,7,11)==edge && GetPixel(dc,14,7)==0 &&
+            GetCurrentPositionEx(dc,&pos) && pos.x==3 && pos.y==4,365);
+    require(BeginPath(dc) && PolyPolygon(dc,points,counts,2) && EndPath(dc) &&
+            GetPath(dc,path,type,16)==9 && type[0]==PT_MOVETO && type[4]==(PT_LINETO|PT_CLOSEFIGURE) &&
+            type[5]==PT_MOVETO && type[8]==(PT_LINETO|PT_CLOSEFIGURE) && AbortPath(dc),366);
+    require(BeginPath(dc) && RoundRect(dc,1,2,14,12,6,8) && EndPath(dc) &&
+            GetPath(dc,path,type,16)==16 && path[0].x==13 && path[0].y==6 &&
+            type[4]==PT_LINETO && type[15]==(PT_BEZIERTO|PT_CLOSEFIGURE) && AbortPath(dc),367);
+    require(BeginPath(dc) && Ellipse(dc,1,2,14,12) && EndPath(dc) &&
+            GetPath(dc,path,type,16)==13 && path[0].x==13 && path[0].y==7 &&
+            type[0]==PT_MOVETO && type[12]==(PT_BEZIERTO|PT_CLOSEFIGURE) && AbortPath(dc),368);
+    require(SelectObject(dc,brush) && SelectObject(dc,old)==pen && SelectObject(dc,previous)==bitmap &&
+            DeleteObject(bitmap) && DeleteObject(pen) && DeleteDC(dc),369);
+}
+
 static void verify_paths(void)
 {
     HDC dc=CreateCompatibleDC(NULL);
@@ -1334,6 +1379,7 @@ void start(void)
     verify_strokes(32);
     verify_polylines(8);
     verify_polylines(32);
+    verify_closed_figures();
     verify_paths();
     verify_rectangles();
     verify_compatible_bitmaps();

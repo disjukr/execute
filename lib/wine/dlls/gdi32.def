@@ -433,6 +433,10 @@ GetPaletteEntries @445
 SelectPalette @446
 RealizePalette @447
 ExecuteBeginWindowPaint @448
+Polygon @449
+PolyPolygon @450
+RoundRect @451
+Ellipse @452
 ExecuteQueryDisplayConfigurationGeneration=DdQueryDisplaySettingsUniqueness @1004 NONAME
 GdiAlphaBlend @1523
 GdiGradientFill @1585

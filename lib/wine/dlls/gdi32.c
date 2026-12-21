@@ -1521,6 +1521,10 @@ HBRUSH WINAPI ExecuteSystemColorBrush(UINT index,COLORREF color)
     pthread_mutex_unlock(&gdi_lock);
     return brush;
 }
+static UINT axis_distance(INT a,INT b)
+{
+    return a>b ? (UINT)a-b : (UINT)b-a;
+}
 #include "gdi-path.h"
 #include "gdi-dc-state.h"
 static void free_dc_ptr(DC *dc)
@@ -3287,8 +3291,11 @@ static void stroke_cosmetic_line(DC *dc,const paint_target *target,const WINEREG
 /* Match Wine's cosmetic pen_lines: each segment includes its initial point
  * and excludes its end. Disconnected polylines never bridge groups. Hold the
  * same clip, pen and bitmap realization for the entire call. */
-static BOOL stroke_paths(HDC hdc,const POINT *points,const DWORD *counts,DWORD groups,BOOL from_position,BOOL device_points)
+enum stroke_flags { STROKE_FROM_POSITION=1, STROKE_DEVICE_POINTS=2, STROKE_CLOSED=4 };
+
+static BOOL stroke_paths(HDC hdc,const POINT *points,const DWORD *counts,DWORD groups,UINT flags)
 {
+    BOOL from_position=flags&STROKE_FROM_POSITION,device_points=flags&STROKE_DEVICE_POINTS;
     if (!points || !counts || !groups) return FALSE;
     DWORD total=0;
     for (DWORD i=0;i<groups;i++) {
@@ -3301,6 +3308,7 @@ static BOOL stroke_paths(HDC hdc,const POINT *points,const DWORD *counts,DWORD g
         BOOL saved=TRUE;
         for (DWORD i=0;i<groups && saved;i++) {
             saved=record_path(dc,points,counts[i],PT_LINETO,from_position);
+            if (saved && (flags&STROKE_CLOSED)) close_figure(dc->path);
             points+=counts[i];
         }
         release_dc_ptr(dc);
@@ -3330,8 +3338,9 @@ static BOOL stroke_paths(HDC hdc,const POINT *points,const DWORD *counts,DWORD g
                     POINT previous=from_position ? dc->attr->cur_pos : group[0];
                     BOOL gap=FALSE;
                     if (mapped) map_point(dc,previous,&previous,FALSE);
-                    for (DWORD j=from_position ? 0 : 1;j<counts[i];j++) {
-                        POINT endpoint=group[j];
+                    DWORD end=counts[i]+!!(flags&STROKE_CLOSED);
+                    for (DWORD j=from_position ? 0 : 1;j<end;j++) {
+                        POINT endpoint=group[j==counts[i] ? 0 : j];
                         if (mapped) map_point(dc,endpoint,&endpoint,FALSE);
                         stroke_cosmetic_line(dc,&target,clip,mode,previous,endpoint,pixel,pen->alternate ? &gap : NULL);
                         previous=endpoint;
@@ -3352,13 +3361,13 @@ BOOL WINAPI LineTo(HDC hdc,int x,int y)
 {
     const POINT end={x,y};
     const DWORD count=1;
-    return stroke_paths(hdc,&end,&count,1,TRUE,FALSE);
+    return stroke_paths(hdc,&end,&count,1,STROKE_FROM_POSITION);
 }
 BOOL WINAPI Polyline(HDC hdc,const POINT *points,int count)
 {
     if (count<2) return FALSE;
     const DWORD n=count;
-    return stroke_paths(hdc,points,&n,1,FALSE,FALSE);
+    return stroke_paths(hdc,points,&n,1,0);
 }
 static int bounded_face_length(const char *s,int n)
 {
@@ -3449,11 +3458,11 @@ BOOL WINAPI PolyBezierTo(HDC hdc,const POINT *points,DWORD count)
 }
 BOOL WINAPI PolylineTo(HDC hdc,const POINT *points,DWORD count)
 {
-    return stroke_paths(hdc,points,&count,1,TRUE,FALSE);
+    return stroke_paths(hdc,points,&count,1,STROKE_FROM_POSITION);
 }
 BOOL WINAPI PolyPolyline(HDC hdc,const POINT *points,const DWORD *counts,DWORD groups)
 {
-    return stroke_paths(hdc,points,counts,groups,FALSE,FALSE);
+    return stroke_paths(hdc,points,counts,groups,0);
 }
 
 static BOOL render_path(HDC hdc,BOOL stroke,BOOL fill)
@@ -3473,19 +3482,16 @@ static BOOL render_path(HDC hdc,BOOL stroke,BOOL fill)
     /* The points were mapped when the caller recorded them. A subsequent
      * change in mapping or viewport must not transform them a second time. */
     if (stroke && ok && path->count) {
-        POINT *points=malloc((path->count+1)*sizeof(*points));
-        if (!points) ok=FALSE;
         for (INT start=0;ok && start<path->count;) {
             if (epoch!=dc_cancel_epoch(dc)) { ok=FALSE; break; }
             INT end=start+1;
             while (end<path->count && path->flags[end]!=PT_MOVETO) ++end;
             DWORD count=end-start;
-            region_memcpy(points,path->points+start,count*sizeof(*points));
-            if (path->flags[end-1]&PT_CLOSEFIGURE) points[count++]=points[0];
-            if (count>1) ok=stroke_paths(hdc,points,&count,1,FALSE,TRUE);
+            UINT flags=STROKE_DEVICE_POINTS;
+            if (path->flags[end-1]&PT_CLOSEFIGURE) flags|=STROKE_CLOSED;
+            if (count>1) ok=stroke_paths(hdc,path->points+start,&count,1,flags);
             start=end;
         }
-        if (points) free(points);
     }
     free_gdi_path(path);
     if (epoch!=dc_cancel_epoch(dc)) {
@@ -3559,6 +3565,8 @@ done:
     release_dc_ptr(dc);
     return ok;
 }
+
+#include "gdi-shapes.h"
 
 typedef struct {
     int x,y,w,h;
