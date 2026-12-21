@@ -217,8 +217,11 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
         {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=set,.dstBinding=2,.descriptorCount=1,
          .descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,.pImageInfo=&storage}};
     vkUpdateDescriptorSets(device,3,updates,0,NULL);
-    plan.setLayoutCount=1;
-    plan.pSetLayouts=&setLayout;
+    /* Use six sets so the sampled image in set 5 and storage buffer in
+     * set 0 must survive a layout wider than WebGPU's four groups. */
+    VkDescriptorSetLayout setLayouts[]={setLayout,setLayout,setLayout,setLayout,setLayout,setLayout};
+    plan.setLayoutCount=ARRAYSIZE(setLayouts);
+    plan.pSetLayouts=setLayouts;
     if (vkCreatePipelineLayout(device,&plan,NULL,&info.layout)) ExitProcess(67);
     VkComputePipelineCreateInfo sampleInfo={.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .layout=info.layout,.stage={.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -337,6 +340,7 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
                          0,0,NULL,0,NULL,1,&barrier);
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,sample);
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,info.layout,0,1,&set,0,NULL);
+    vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,info.layout,5,1,&set,0,NULL);
     vkCmdDispatch(cmd,1,1,1);
     /* The third dimension and the unaligned row width must survive both
      * the atomic writes and a tightly packed copy back to host memory. */
