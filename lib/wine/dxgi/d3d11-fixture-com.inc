@@ -436,7 +436,7 @@ static void d3d_context_copy(ID3D11DeviceContext *iface,ID3D11Resource *destinat
                 (target || (s->texture_desc.BindFlags==D3D11_BIND_SHADER_RESOURCE &&
                             s->texture_desc.Usage==D3D11_USAGE_DEFAULT))) dst=s;
         }
-    if (!src || !dst || src->desc.Format!=dst->desc.Format || (src->readback && !src->staging) || (dst->readback && !full_resource) || (full_resource &&
+    if (!src || !dst || src->desc.Format!=dst->desc.Format || (src->readback && !src->staging) || (full_resource &&
         (src->desc.Width!=dst->desc.Width || src->desc.Height!=dst->desc.Height)) ||
         !retain_copy_surface_locked(src))
     {

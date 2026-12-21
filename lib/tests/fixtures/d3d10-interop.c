@@ -468,6 +468,20 @@ static void check_framebuffer(void)
     ID3D11DeviceContext_GenerateMips(ctx,src);
     ID3D11ShaderResourceView_Release(src);
     CHECK(ID3D11Device_CreateRenderTargetView(dev,(ID3D11Resource *)color,NULL,&rtv)==S_OK);
+    const FLOAT blue[]={0,0,1,1};
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,rtv,blue);
+    D3D11_TEXTURE2D_DESC staging={1,1,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},
+        D3D11_USAGE_STAGING,0,D3D11_CPU_ACCESS_READ};
+    ID3D11Texture2D *pixel;
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    CHECK(ID3D11Device_CreateTexture2D(dev,&staging,NULL,&pixel)==S_OK);
+    D3D11_BOX center={200,150,0,201,151,1};
+    ID3D11DeviceContext_CopySubresourceRegion(ctx,(ID3D11Resource *)pixel,0,0,0,0,
+        (ID3D11Resource *)color,0,&center);
+    CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)pixel,0,D3D11_MAP_READ,0,&mapped)==S_OK);
+    CHECK(*(UINT *)mapped.pData==0xffff0000 && mapped.RowPitch>=4);
+    ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)pixel,0);
+    ID3D11Texture2D_Release(pixel);
     desc.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
     desc.Format=DXGI_FORMAT_R24G8_TYPELESS;
     desc.MiscFlags=0;
