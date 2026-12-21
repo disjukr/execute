@@ -97,6 +97,21 @@ the real browser canvas with the public DXGI objects, including the retained
 worker texture after their release. The supplied runtime must match the
 current private gate table. Set `EXECUTE_WEBGPU_SOFTWARE=1` for SwiftShader.
 
+## D3D11 composition swap chains
+
+The browser D3D11 runtime implements partial `Present1` on flip-sequential
+composition chains. The [DXGI presentation parameters](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_2/ns-dxgi1_2-dxgi_present_parameters)
+describe the new pixels and the scroll destination. Before publication,
+GPU copies fill gaps in the dirty rectangles from the last presented
+buffer, subtracting the scroll offset inside the destination. Dirty pixels
+take precedence. Full frames and the first present after a resize have
+no gaps to restore. [Flip-discard](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/ne-dxgi-dxgi_swap_effect)
+does not accept partial presentation.
+
+The `d3d10-interop` guest checks overlapping rectangles, scroll direction,
+test-only presents and two- and three-buffer rotation by reading back the
+presented texture. Run the desktop suite with `EXECUTE_TEST_WEBGPU=1`.
+
 ## Isolated composition snapshot handoff
 
 `--composition` on the surface fixture opens a real guest HWND and paints its

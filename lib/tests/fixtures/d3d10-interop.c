@@ -386,6 +386,43 @@ struct dc_visual { const struct {
     HRESULT (WINAPI *set_content)(void *,IUnknown *);
 } *vt; };
 
+/* A flip recycles an older allocation. Only declared damage may replace
+ * the last frame, even when the unwritten buffer contents are unrelated. */
+static void check_damage(IDXGISwapChain3 *flip,ID3D11DeviceContext *ctx,ID3D11RenderTargetView *view,
+        ID3D11Texture2D *previous,ID3D11Texture2D *stage)
+{
+    RECT parts[]={{39,5,73,34},{8,18,55,51},{11,24,20,31}};
+    DXGI_PRESENT_PARAMETERS damage={3,parts};
+    for (UINT frame=0;frame<2;frame++) {
+        RECT scroll={5,8,64,62},pixel={11,29,15,33};
+        POINT offset={-7,6};
+        DXGI_PRESENT_PARAMETERS moved={1,&pixel,&scroll,&offset};
+        if (frame) ID3D11DeviceContext_ClearRenderTargetView(ctx,view,((FLOAT[4]){0,0,1,1}));
+        CHECK(IDXGISwapChain3_Present1(flip,0,0,frame ? &moved : &damage)==S_OK);
+        D3D11_MAPPED_SUBRESOURCE data;
+        ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)stage,(ID3D11Resource *)previous);
+        CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ,0,&data)==S_OK);
+        for (int y=0;y<64;y++) for (int x=0;x<96;x++) {
+            BOOL scrolled=frame && x>=5 && x<64 && y>=8 && y<62;
+            int sx=x+(scrolled ? 7 : 0),sy=y-(scrolled ? 6 : 0);
+            BOOL green=(sx>=39 && sx<73 && sy>=5 && sy<34) || (sx>=8 && sx<55 && sy>=18 && sy<51);
+            BOOL blue=frame && x>=11 && x<15 && y>=29 && y<33;
+            UINT *row=(UINT *)((BYTE *)data.pData+y*data.RowPitch);
+            CHECK(row[x]==(blue ? 0xff0000ff : green ? 0xff00ff00 : 0xffff0000));
+        }
+        ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+    }
+    parts[2].bottom=65;
+    CHECK(IDXGISwapChain3_Present1(flip,0,0,&damage)==DXGI_ERROR_INVALID_CALL);
+    parts[2].bottom=31;
+    POINT bad={INT_MIN,0};
+    damage.pScrollRect=parts;
+    CHECK(IDXGISwapChain3_Present1(flip,0,0,&damage)==DXGI_ERROR_INVALID_CALL);
+    damage.pScrollOffset=&bad;
+    CHECK(IDXGISwapChain3_Present1(flip,0,0,&damage)==DXGI_ERROR_INVALID_CALL);
+    CHECK(IDXGISwapChain3_GetCurrentBackBufferIndex(flip)==1);
+}
+
 static void check_composition(IDXGIDevice *dxgi,ID3D11Device *device,ID3D11DeviceContext *ctx,HWND hwnd)
 {
     static const IID device_iid={0xc37ea93a,0xe7aa,0x450d,{0xb1,0x6f,0x97,0x46,0xcb,4,7,0xf3}};
@@ -429,6 +466,10 @@ static void check_composition(IDXGIDevice *dxgi,ID3D11Device *device,ID3D11Devic
     CHECK(IDXGISwapChain3_GetBuffer(flip,2,&IID_ID3D11Texture2D,(void **)&previous)==DXGI_ERROR_INVALID_CALL);
     CHECK(IDXGISwapChain3_GetBuffer(flip,1,&IID_ID3D11Texture2D,(void **)&previous)==S_OK && previous!=buffer);
     ID3D11DeviceContext_ClearRenderTargetView(ctx,view,((FLOAT[4]){0,1,0,1}));
+    RECT strip={5,0,10,64};
+    DXGI_PRESENT_PARAMETERS partial={1,&strip};
+    CHECK(IDXGISwapChain3_Present1(flip,0,DXGI_PRESENT_TEST,&partial)==S_OK);
+    CHECK(IDXGISwapChain3_GetCurrentBackBufferIndex(flip)==1);
     texture.Usage=D3D11_USAGE_STAGING;
     texture.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     texture.BindFlags=0;
@@ -440,18 +481,49 @@ static void check_composition(IDXGIDevice *dxgi,ID3D11Device *device,ID3D11Devic
         CHECK(*(UINT *)data.pData==(i ? 0xffff0000 : 0xff00ff00));
         ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
     }
+    check_damage(flip,ctx,view,previous,stage);
     ID3D11Texture2D_Release(stage);
     ID3D11Texture2D_Release(previous);
     ID3D11RenderTargetView_Release(view);
     ID3D11Texture2D_Release(buffer);
     CHECK(visual->vt->set_content(visual,(IUnknown *)flip)==S_OK);
     CHECK(dc->vt->commit(dc)==S_OK);
-    CHECK(IDXGISwapChain3_ResizeBuffers1(flip,0,100,80,DXGI_FORMAT_UNKNOWN,desc.Flags,NULL,NULL)==S_OK);
+    CHECK(IDXGISwapChain3_ResizeBuffers1(flip,3,100,80,DXGI_FORMAT_UNKNOWN,desc.Flags,NULL,NULL)==S_OK);
     CHECK(!IDXGISwapChain3_GetCurrentBackBufferIndex(flip));
+    CHECK(IDXGISwapChain3_GetBuffer(flip,0,&IID_ID3D11Texture2D,(void **)&buffer)==S_OK);
+    CHECK(ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)buffer,NULL,&view)==S_OK);
+    /* Resizing invalidates the old history. The subsequent flips use the
+     * most recently presented frame regardless of the recycled buffer. */
+    for (UINT i=0;i<4;i++) {
+        ID3D11DeviceContext_ClearRenderTargetView(ctx,view,((FLOAT[4]){i==0,i==1,i==2,1}));
+        strip.left=5*(i+1);
+        strip.right=strip.left+5;
+        CHECK(IDXGISwapChain3_Present1(flip,0,0,&partial)==S_OK);
+        CHECK(IDXGISwapChain3_GetCurrentBackBufferIndex(flip)==(i+1)%3);
+    }
+    texture.Width=100;
+    texture.Height=80;
+    CHECK(ID3D11Device_CreateTexture2D(device,&texture,NULL,&stage)==S_OK);
+    CHECK(IDXGISwapChain3_GetBuffer(flip,1,&IID_ID3D11Texture2D,(void **)&previous)==S_OK);
+    ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)stage,(ID3D11Resource *)previous);
+    D3D11_MAPPED_SUBRESOURCE frame;
+    CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ,0,&frame)==S_OK);
+    const UINT *row=frame.pData;
+    CHECK(row[5]==0xffff0000 && row[10]==0xff00ff00 && row[15]==0xff0000ff && row[20]==0xff000000);
+    ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+    ID3D11Texture2D_Release(previous);
+    ID3D11Texture2D_Release(stage);
+    ID3D11RenderTargetView_Release(view);
+    ID3D11Texture2D_Release(buffer);
     CHECK(IDXGISwapChain3_Release(flip)>0);
     CHECK(dc->vt->commit(dc)==S_OK);
     CHECK(visual->vt->set_content(visual,NULL)==S_OK);
     CHECK(dc->vt->commit(dc)==S_OK);
+    desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    CHECK(IDXGIFactory2_CreateSwapChainForComposition(f,(IUnknown *)device,&desc,NULL,&chain)==S_OK);
+    CHECK(IDXGISwapChain1_Present1(chain,0,DXGI_PRESENT_TEST,&partial)==DXGI_ERROR_INVALID_CALL);
+    CHECK(IDXGISwapChain1_Present1(chain,0,DXGI_PRESENT_TEST,NULL)==S_OK);
+    IDXGISwapChain1_Release(chain);
     struct dc_surface *layer;
     CHECK(dc->vt->create_surface(dc,96,64,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_ALPHA_MODE_PREMULTIPLIED,
         (void **)&layer)==S_OK);

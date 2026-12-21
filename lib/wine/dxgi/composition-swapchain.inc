@@ -9,6 +9,7 @@ struct composition_chain {
     ID3D11Texture2D *history[DXGI_MAX_SWAP_CHAIN_BUFFERS-1];
     HANDLE surface, ready;
     UINT snapshot, latency, back_buffer;
+    BOOL has_history;
     DXGI_MATRIX_3X2_F matrix;
     DXGI_RGBA background;
 };
@@ -77,10 +78,96 @@ static void composition_flip(struct composition_chain *chain)
         front->resource=resource;
         front->uploaded=uploaded;
     }
+    chain->has_history=TRUE;
     chain->back_buffer=(chain->back_buffer+1)%chain->desc.BufferCount;
     wined3d_mutex_unlock();
 }
-static HRESULT WINAPI composition_present(IDXGISwapChain3 *iface,UINT sync,UINT flags)
+static BOOL composition_in_bounds(const RECT *r,LONG width,LONG height)
+{
+    return r->left>=0 && r->top>=0 && r->left<r->right && r->top<r->bottom &&
+            r->right<=width && r->bottom<=height;
+}
+
+static HRESULT composition_copy_gap(const struct browser_surface *src,struct browser_surface *dst,
+        LONG left,LONG top,LONG right,LONG bottom,const DXGI_PRESENT_PARAMETERS *p)
+{
+    /* The scroll rectangle is in destination coordinates. Split at its
+     * edges so that dirty pixels always win, including inside the scroll. */
+    const RECT *scroll=p->pScrollRect;
+    while (left<right) {
+        LONG end=right,dx=0,dy=0;
+        if (scroll && top>=scroll->top && top<scroll->bottom) {
+            if (left<scroll->left) end=min(right,scroll->left);
+            else if (left<scroll->right) {
+                end=min(right,scroll->right);
+                dx=p->pScrollOffset->x;
+                dy=p->pScrollOffset->y;
+            }
+        }
+        const struct fixture_copy_region region={left-dx,top-dy,end-left,bottom-top,left,top};
+        HRESULT hr=bridge_status(gfx_call((struct gfx_request){.command=GFX_COPY_REGION,
+            .resource=dst->resource,.width=src->resource,.bytes=sizeof(region),.address=(UINT_PTR)&region}));
+        if (FAILED(hr)) return hr;
+        left=end;
+    }
+    return S_OK;
+}
+
+static HRESULT composition_restore(struct composition_chain *chain,const DXGI_PRESENT_PARAMETERS *p)
+{
+    const LONG width=chain->desc.Width,height=chain->desc.Height;
+    const RECT *scroll=p->pScrollRect;
+    const UINT count=p->DirtyRectsCount;
+    struct browser_surface *src=d3d_texture_impl(chain->history[0]);
+    struct browser_surface *dst=d3d_texture_impl(chain->base.texture);
+    HRESULT hr=DXGI_ERROR_INVALID_CALL;
+    if (InterlockedCompareExchange(&src->busy,2,0)) return hr;
+    if (InterlockedCompareExchange(&dst->busy,2,0)) {
+        InterlockedExchange(&src->busy,0);
+        return hr;
+    }
+    if (!src->uploaded || !dst->uploaded) goto done;
+
+    /* Across each horizontal band the union of dirty spans is constant.
+     * Walk those spans from left to right and copy only the gaps from
+     * the last present. Never sample the recycled allocation as history. */
+    RECT *rects=p->pDirtyRects;
+    if (count>1) {
+        rects=heap_alloc(sizeof(*rects)*(SIZE_T)count);
+        if (!rects) { hr=E_OUTOFMEMORY; goto done; }
+        for (UINT i=0;i<count;i++) {
+            UINT j=i;
+            while (j && rects[j-1].left>p->pDirtyRects[i].left) {
+                rects[j]=rects[j-1];
+                j--;
+            }
+            rects[j]=p->pDirtyRects[i];
+        }
+    }
+    hr=S_OK;
+    for (LONG top=0,bottom;top<height && SUCCEEDED(hr);top=bottom) {
+        bottom=height;
+        if (scroll && top<scroll->bottom) bottom=top<scroll->top ? scroll->top : scroll->bottom;
+        for (UINT i=0;i<count;i++) {
+            if (rects[i].top>top) bottom=min(bottom,rects[i].top);
+            else if (rects[i].bottom>top) bottom=min(bottom,rects[i].bottom);
+        }
+        LONG x=0;
+        for (UINT i=0;i<count && SUCCEEDED(hr);i++) {
+            if (top<rects[i].top || top>=rects[i].bottom) continue;
+            if (x<rects[i].left) hr=composition_copy_gap(src,dst,x,top,rects[i].left,bottom,p);
+            x=max(x,rects[i].right);
+        }
+        if (x<width && SUCCEEDED(hr)) hr=composition_copy_gap(src,dst,x,top,width,bottom,p);
+    }
+    if (count>1) heap_free(rects);
+done:
+    InterlockedExchange(&dst->busy,0);
+    InterlockedExchange(&src->busy,0);
+    return hr;
+}
+
+static HRESULT WINAPI composition_present1(IDXGISwapChain3 *iface,UINT sync,UINT flags,const DXGI_PRESENT_PARAMETERS *p)
 {
     struct composition_chain *chain=composition_chain_impl(iface);
     struct window_swapchain *base=&chain->base;
@@ -90,7 +177,30 @@ static HRESULT WINAPI composition_present(IDXGISwapChain3 *iface,UINT sync,UINT 
     if (!sync && (chain->desc.Flags&DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)) allowed|=DXGI_PRESENT_ALLOW_TEARING;
     if (sync>4 || flags&~allowed)
         return DXGI_ERROR_INVALID_CALL;
+    BOOL restore=FALSE;
+    if (p) {
+        const LONG width=chain->desc.Width,height=chain->desc.Height;
+        const RECT *scroll=p->pScrollRect;
+        const POINT *delta=p->pScrollOffset;
+        if ((p->DirtyRectsCount && !p->pDirtyRects) || !!scroll!=!!delta ||
+            (chain->desc.SwapEffect==DXGI_SWAP_EFFECT_FLIP_DISCARD && (p->DirtyRectsCount || scroll)))
+            return DXGI_ERROR_INVALID_CALL;
+        if (scroll && (!composition_in_bounds(scroll,width,height) ||
+            delta->x<scroll->right-width || delta->x>scroll->left ||
+            delta->y<scroll->bottom-height || delta->y>scroll->top))
+            return DXGI_ERROR_INVALID_CALL;
+        restore=chain->has_history && p->DirtyRectsCount;
+        for (UINT i=0;i<p->DirtyRectsCount;i++) {
+            const RECT *r=&p->pDirtyRects[i];
+            if (!composition_in_bounds(r,width,height)) return DXGI_ERROR_INVALID_CALL;
+            if (!r->left && !r->top && r->right==width && r->bottom==height) restore=FALSE;
+        }
+    }
     if (flags&DXGI_PRESENT_TEST) return S_OK;
+    if (restore) {
+        HRESULT result=composition_restore(chain,p);
+        if (FAILED(result)) return result;
+    }
     HRESULT hr=ID3D11Texture2D_QueryInterface(base->texture,&IID_IDXGISurface,(void **)&surface);
     if (SUCCEEDED(hr)) {
         hr=ExecuteDxgiFreezeSurfaceWithAlpha(base->device,surface,chain->desc.AlphaMode==DXGI_ALPHA_MODE_IGNORE,&snapshot);
@@ -110,12 +220,9 @@ static HRESULT WINAPI composition_present(IDXGISwapChain3 *iface,UINT sync,UINT 
     if (chain->ready) SetEvent(chain->ready);
     return hr;
 }
-static HRESULT WINAPI composition_present1(IDXGISwapChain3 *iface,UINT sync,UINT flags,const DXGI_PRESENT_PARAMETERS *p)
+static HRESULT WINAPI composition_present(IDXGISwapChain3 *iface,UINT sync,UINT flags)
 {
-    if (p && ((p->DirtyRectsCount && !p->pDirtyRects) || !!p->pScrollRect!=!!p->pScrollOffset))
-        return DXGI_ERROR_INVALID_CALL;
-    if (p && p->pScrollRect) return DXGI_ERROR_UNSUPPORTED;
-    return composition_present(iface,sync,flags);
+    return composition_present1(iface,sync,flags,NULL);
 }
 static HRESULT WINAPI composition_resize(IDXGISwapChain3 *iface,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags)
 {
@@ -149,6 +256,7 @@ static HRESULT WINAPI composition_resize(IDXGISwapChain3 *iface,UINT count,UINT 
     base->desc.BufferDesc.Height=chain->desc.Height=height;
     base->desc.BufferCount=chain->desc.BufferCount=count;
     chain->back_buffer=0;
+    chain->has_history=FALSE;
     wined3d_mutex_unlock();
     for (UINT i=0;i<DXGI_MAX_SWAP_CHAIN_BUFFERS;i++)
         if (buffers[i]) ID3D11Texture2D_Release(buffers[i]);
