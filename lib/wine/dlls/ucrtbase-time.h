@@ -129,6 +129,12 @@ size_t CDECL strftime(char *buffer,size_t count,const char *format,const struct 
     return _Strftime(buffer,count,format,value,NULL);
 }
 
+size_t CDECL crt_strftime_l(char *buffer,size_t count,const char *format,
+                           const struct tm *value,_locale_t locale)
+{
+    return _Strftime(buffer,count,format,value,locale ? locale->locinfo->lc_time_curr : NULL);
+}
+
 clock_t CDECL clock(void)
 {
     ULONGLONG elapsed=GetTickCount64()-crt_load_time;

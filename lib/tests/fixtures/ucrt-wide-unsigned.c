@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <errno.h>
 #include <locale.h>
+#include <time.h>
 
 __declspec(dllimport) unsigned __int64 __cdecl _wcstoui64(const WCHAR *,WCHAR **,int);
 
@@ -92,6 +93,40 @@ static void check_multibyte(void)
     CHECK(select_locale(LC_ALL,"C"),87);
 }
 
+static void check_collation(void)
+{
+    HMODULE crt=GetModuleHandleW(L"ucrtbase.dll");
+    void *(__cdecl *create)(int,const char *)=(void *)GetProcAddress(crt,"_create_locale");
+    void (__cdecl *release)(void *)=(void *)GetProcAddress(crt,"_free_locale");
+    int (__cdecl *compare)(const char *,const char *,void *)=(void *)GetProcAddress(crt,"_strcoll_l");
+    int (__cdecl *wide_compare)(const WCHAR *,const WCHAR *,void *)=(void *)GetProcAddress(crt,"_wcscoll_l");
+    size_t (__cdecl *transform)(char *,const char *,size_t,void *)=(void *)GetProcAddress(crt,"_strxfrm_l");
+    size_t (__cdecl *wide_transform)(WCHAR *,const WCHAR *,size_t,void *)=(void *)GetProcAddress(crt,"_wcsxfrm_l");
+    size_t (__cdecl *format)(char *,size_t,const char *,const struct tm *,void *)=(void *)GetProcAddress(crt,"_strftime_l");
+    int *(__cdecl *error)(void)=(void *)GetProcAddress(crt,"_errno");
+    CHECK(create && release && compare && wide_compare && transform && wide_transform && format && error,90);
+    void *c=create(LC_ALL,"C"), *utf8=create(LC_ALL,"en-US.UTF-8");
+    CHECK(c && utf8 && compare("abc","ABC",c)>0 && wide_compare(L"abc",L"ABC",c)>0,91);
+    char key[80];
+    WCHAR wide[80];
+    CHECK(transform(NULL,"xy",0,c)==2 && transform(key,"xy",1,c)==2 && *key=='x',92);
+    CHECK(wide_transform(wide,L"xy",4,c)==2 && wide[1]=='y' && !wide[2],93);
+    const char word[]="A\xed\x95\x9c";
+    size_t n=transform(NULL,word,0,utf8);
+    CHECK(n>0 && n<80 && wide_transform(NULL,L"A한",0,utf8)==n,94);
+    CHECK(transform(key,word,sizeof(key),utf8)==n && wide_transform(wide,L"A한",80,utf8)==n,95);
+    for (size_t j=0;j<=n;++j) CHECK((BYTE)key[j]==wide[j],96);
+    CHECK(!key[n] && !compare(word,word,utf8) && compare("a","b",utf8)<0,97);
+    CHECK(transform(key,word,n,utf8)==n && !*key && *error()==ERANGE,99);
+    *error()=0;
+    CHECK(wide_transform(wide,L"A한",n,utf8)==n && !*wide && *error()==ERANGE,100);
+    struct tm date={.tm_year=126,.tm_mon=11,.tm_mday=20};
+    CHECK(format(key,sizeof(key),"%Y-%m-%d",&date,utf8)==10 && key[3]=='6' && key[5]=='1' &&
+          key[6]=='2' && key[8]=='2' && key[9]=='0' && !key[10],98);
+    release(utf8);
+    release(c);
+}
+
 void start(void)
 {
     const WCHAR hex[]=L" 0xffffffffffffffff!";
@@ -103,5 +138,6 @@ void start(void)
     CHECK(!_wcstoui64(invalid,&end,10) && end==invalid,12);
     check_wide_ctype();
     check_multibyte();
+    check_collation();
     ExitProcess(42);
 }

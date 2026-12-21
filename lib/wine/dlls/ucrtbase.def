@@ -880,3 +880,8 @@ mbrlen @1793
 mbsrtowcs @1794
 wcsrtombs @1795
 wcrtomb_s @1796
+_wcscoll_l=crt_wcscoll_l @1797
+_wcsxfrm_l=crt_wcsxfrm_l @1798
+_strcoll_l=crt_strcoll_l @1799
+_strxfrm_l=crt_strxfrm_l @1800
+_strftime_l=crt_strftime_l @1801

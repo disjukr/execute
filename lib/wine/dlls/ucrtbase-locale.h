@@ -87,6 +87,10 @@
 #define _atol_l crt_atol_l
 #define _atoi_l crt_atoi_l
 #define _mbstowcs_l crt_mbstowcs_l
+#define _strcoll_l crt_strcoll_l
+#define _wcscoll_l crt_wcscoll_l
+#define _strxfrm_l crt_strxfrm_l
+#define _wcsxfrm_l crt_wcsxfrm_l
 #define _mbstowcs_s_l crt_mbstowcs_s_l
 #define _locale_t execute_crt_locale
 #define pthreadlocinfo execute_crt_locinfo_ptr
@@ -135,8 +139,10 @@ static pthreadlocinfo crt_locale_table(BOOL utf8)
         .lc_collate_cp = CP_UTF8,
         .mb_cur_max = 4,
         .lc_name = {NULL,english,english,english,english,english},
-        /* Wine's wide case conversions select LCMapStringW by LC_CTYPE. */
-        .lc_handle = {[LC_CTYPE]=MAKELCID(MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US),SORT_DEFAULT)},
+        .lc_handle = {
+            [LC_CTYPE]=MAKELCID(MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US),SORT_DEFAULT),
+            [LC_COLLATE]=MAKELCID(MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US),SORT_DEFAULT),
+        },
         .lc_time_curr = &cloc_time_data,
     };
     return utf8 ? &utf8_locale : &c_locale;
@@ -245,6 +251,7 @@ typedef crt_mbstate mbstate_t;
 #ifdef _WIN64
 #include "ucrtbase-convert.h"
 #include "wine-ucrt-locale.inc"
+#include "ucrtbase-collate.h"
 #else
 #include "wine-msvcrt32-locale.inc"
 #endif
