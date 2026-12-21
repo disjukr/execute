@@ -8,6 +8,7 @@ static void check_compute(HMODULE library,VkDevice device,VkPhysicalDevice adapt
     PROC(vkGetBufferMemoryRequirements);
     PROC(vkAllocateMemory);
     PROC(vkBindBufferMemory);
+    PROC(vkGetBufferDeviceAddress);
     PROC(vkMapMemory);
     PROC(vkUnmapMemory);
     PROC(vkCreateDescriptorSetLayout);
@@ -38,14 +39,16 @@ static void check_compute(HMODULE library,VkDevice device,VkPhysicalDevice adapt
     PROC(vkFreeMemory);
 
     VkBufferCreateInfo info={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size=8*sizeof(uint32_t),.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
+        .size=8*sizeof(uint32_t),.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT};
     VkBuffer buffer;
     if (vkCreateBuffer(device,&info,NULL,&buffer)) ExitProcess(30);
     VkPhysicalDeviceMemoryProperties props;
     VkMemoryRequirements req;
     vkGetPhysicalDeviceMemoryProperties(adapter,&props);
     vkGetBufferMemoryRequirements(device,buffer,&req);
-    VkMemoryAllocateInfo alloc={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=req.size};
+    VkMemoryAllocateFlagsInfo addressFlags={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
+        .flags=VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
+    VkMemoryAllocateInfo alloc={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.pNext=&addressFlags,.allocationSize=req.size};
     unsigned flags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     while (alloc.memoryTypeIndex<props.memoryTypeCount &&
           (!(req.memoryTypeBits&(1u<<alloc.memoryTypeIndex)) ||
@@ -116,13 +119,45 @@ static void check_compute(HMODULE library,VkDevice device,VkPhysicalDevice adapt
             vkQueueWaitIdle(queue)) ExitProcess(40);
         for (int i=0;i<8;i++) if (mapped[i]!=28+8*value) ExitProcess(41);
     }
-    vkDestroyCommandPool(device,commands,NULL);
     vkDestroyPipeline(device,pipeline,NULL);
     vkDestroyShaderModule(device,pipelineInfo.stage.module,NULL);
     vkDestroyDescriptorPool(device,pool,NULL);
     vkDestroyPipelineLayout(device,layout,NULL);
     vkDestroyDescriptorSetLayout(device,layouts[3],NULL);
     vkDestroyDescriptorSetLayout(device,layouts[0],NULL);
+
+    VkBufferDeviceAddressInfo query={.sType=VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,.buffer=buffer};
+    VkDeviceAddress base=vkGetBufferDeviceAddress(device,&query), addresses[]={base,base+16};
+    if (!base || base!=vkGetBufferDeviceAddress(device,&query)) ExitProcess(43);
+    for (uint32_t i=0;i<8;i++) mapped[i]=100+5*i;
+    static const uint32_t addressCode[]={
+#include "spirv-address.inc"
+    };
+    shader.pCode=addressCode;
+    shader.codeSize=sizeof(addressCode);
+    plan.setLayoutCount=0;
+    range.offset=0;
+    range.size=sizeof(addresses);
+    if (vkCreatePipelineLayout(device,&plan,NULL,&pipelineInfo.layout) ||
+        vkCreateShaderModule(device,&shader,NULL,&pipelineInfo.stage.module) ||
+        vkCreateComputePipelines(device,VK_NULL_HANDLE,1,&pipelineInfo,NULL,&pipeline)) ExitProcess(44);
+    VkCommandBufferAllocateInfo allocate={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+        .commandPool=commands,.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY,.commandBufferCount=1};
+    VkCommandBuffer command;
+    VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    if (vkAllocateCommandBuffers(device,&allocate,&command) || vkBeginCommandBuffer(command,&begin))
+        ExitProcess(45);
+    vkCmdBindPipeline(command,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
+    vkCmdPushConstants(command,pipelineInfo.layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(addresses),addresses);
+    vkCmdDispatch(command,1,1,1);
+    VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&command};
+    if (vkEndCommandBuffer(command) || vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE) ||
+        vkQueueWaitIdle(queue)) ExitProcess(46);
+    for (uint32_t i=0;i<4;i++) if (mapped[i]!=100+i*5 || mapped[i+4]!=100+i*6) ExitProcess(47);
+    vkDestroyCommandPool(device,commands,NULL);
+    vkDestroyPipeline(device,pipeline,NULL);
+    vkDestroyShaderModule(device,pipelineInfo.stage.module,NULL);
+    vkDestroyPipelineLayout(device,pipelineInfo.layout,NULL);
     vkUnmapMemory(device,memory);
     vkDestroyBuffer(device,buffer,NULL);
     vkFreeMemory(device,memory,NULL);

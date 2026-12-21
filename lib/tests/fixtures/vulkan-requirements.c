@@ -34,6 +34,7 @@ void start(void)
     PROC(vkGetDeviceImageMemoryRequirements);
     PROC(vkGetDeviceImageSparseMemoryRequirements);
     PROC(vkGetPhysicalDeviceProperties);
+    PROC(vkGetPhysicalDeviceFeatures2);
     PROC(vkCreatePipelineCache);
     PROC(vkGetPipelineCacheData);
     PROC(vkDestroyPipelineCache);
@@ -46,7 +47,12 @@ void start(void)
     float priority=1;
     VkDeviceQueueCreateInfo queue={.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueCount=1,.pQueuePriorities=&priority};
-    VkDeviceCreateInfo create={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+    VkPhysicalDeviceBufferDeviceAddressFeatures address={
+        .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
+    VkPhysicalDeviceFeatures2 features={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,.pNext=&address};
+    vkGetPhysicalDeviceFeatures2(adapter,&features);
+    if (!address.bufferDeviceAddress) ExitProcess(48);
+    VkDeviceCreateInfo create={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.pNext=&address,
         .queueCreateInfoCount=1,.pQueueCreateInfos=&queue};
     VkDevice device;
     if (vkCreateDevice(adapter,&create,NULL,&device)!=VK_SUCCESS) ExitProcess(5);
