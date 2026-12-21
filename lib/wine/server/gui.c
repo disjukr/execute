@@ -2872,8 +2872,34 @@ static unsigned wait_queue_mask(unsigned tid,unsigned mask)
     return status;
 }
 
+/* A GUI process becomes input-idle once any thread reaches a message
+ * wait. An empty PeekMessage or a kernel object wait is not sufficient.
+ * Wine's process_killed / process_destroy own the event reference. */
+static struct event *process_idle_event(struct process *process)
+{
+    if (!process->idle_event) {
+        const struct event_init_data init={.manual_reset=1};
+        struct object *event=alloc_object(&event_ops);
+        if (!event) return NULL;
+        if (!event_init(event,&init)) {
+            release_object(event);
+            return NULL;
+        }
+        process->idle_event=(struct event *)event;
+    }
+    return process->idle_event;
+}
+
+static void signal_input_idle(struct thread *thread)
+{
+    if (!thread || thread->process->image_info.subsystem!=IMAGE_SUBSYSTEM_WINDOWS_GUI) return;
+    struct event *idle=process_idle_event(thread->process);
+    if (idle) set_event(idle);
+}
+
 EXPORT("waitMessage") unsigned wait_message(unsigned tid)
 {
+    signal_input_idle(get_ptid_entry(tid));
     return wait_queue_mask(tid,QS_ALLINPUT);
 }
 
@@ -2929,8 +2955,8 @@ EXPORT("waitGuestReply") unsigned wait_guest_reply(unsigned tid)
 static obj_handle_t message_wait_handles[MAXIMUM_WAIT_OBJECTS-1];
 EXPORT("messageWaitHandles") uintptr_t message_wait_buffer(void) { return (uintptr_t)message_wait_handles; }
 
-EXPORT("waitMessageObjects") unsigned wait_message_objects(unsigned tid,unsigned count,unsigned timeout,
-                                                           unsigned mask,unsigned flags)
+static unsigned wait_on_message_queue(unsigned tid,unsigned count,unsigned timeout,
+                                      unsigned mask,unsigned flags,bool input_idle)
 {
     current=get_ptid_entry(tid);
     if (!current || count>=MAXIMUM_WAIT_OBJECTS || flags&~(MWMO_WAITALL|MWMO_ALERTABLE|MWMO_INPUTAVAILABLE))
@@ -2940,6 +2966,7 @@ EXPORT("waitMessageObjects") unsigned wait_message_objects(unsigned tid,unsigned
         return get_error() ? get_error() : STATUS_NO_MEMORY;
     obj_handle_t queue=alloc_handle_no_access_check(current->process,current->queue,SYNCHRONIZE,0);
     if (!queue) return get_error();
+    if (input_idle) signal_input_idle(current);
     struct set_queue_mask_reply reply={0};
     req_set_queue_mask(&(struct set_queue_mask_request){
         .wake_mask=flags&MWMO_INPUTAVAILABLE ? mask : 0,
@@ -2953,6 +2980,41 @@ EXPORT("waitMessageObjects") unsigned wait_message_objects(unsigned tid,unsigned
               SELECT_INTERRUPTIBLE|(flags&MWMO_ALERTABLE ? SELECT_ALERTABLE : 0),deadline);
     const unsigned status=get_error();
     close_handle(current->process,queue);
+    return status;
+}
+
+EXPORT("waitMessageObjects") unsigned wait_message_objects(unsigned tid,unsigned count,unsigned timeout,
+                                                           unsigned mask,unsigned flags)
+{
+    return wait_on_message_queue(tid,count,timeout,mask,flags,true);
+}
+
+EXPORT("waitInputIdle") unsigned wait_input_idle(unsigned tid,obj_handle_t handle,unsigned timeout)
+{
+    current=get_ptid_entry(tid);
+    if (!current || handle==~1u) return STATUS_INVALID_PARAMETER;
+    clear_error();
+    struct process *p=get_process_from_handle(handle,PROCESS_QUERY_LIMITED_INFORMATION);
+    if (!p) return STATUS_INVALID_HANDLE;
+    unsigned status;
+    if (!p->running_threads) status=STATUS_PROCESS_IS_TERMINATING;
+    else if (p->image_info.subsystem!=IMAGE_SUBSYSTEM_WINDOWS_GUI) status=ERROR_NOT_GUI_PROCESS;
+    else {
+        /* Wait for exit as well as the manual-reset idle event. The caller
+         * may have query rights only, so use temporary synchronization
+         * handles. Processing sent messages here must not signal *our* idle. */
+        struct event *idle=process_idle_event(p);
+        obj_handle_t exit_handle=idle ? alloc_handle_no_access_check(current->process,p,SYNCHRONIZE,0) : 0;
+        obj_handle_t ready=exit_handle ? alloc_handle_no_access_check(current->process,idle,SYNCHRONIZE,0) : 0;
+        if (ready) {
+            message_wait_handles[0]=exit_handle;
+            message_wait_handles[1]=ready;
+            status=wait_on_message_queue(tid,2,timeout,QS_SENDMESSAGE,MWMO_INPUTAVAILABLE,false);
+            close_handle(current->process,ready);
+        } else status=get_error();
+        if (exit_handle) close_handle(current->process,exit_handle);
+    }
+    release_object(p);
     return status;
 }
 

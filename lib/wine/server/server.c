@@ -273,7 +273,8 @@ EXPORT("queryProcessImageName") unsigned query_process_image_name(unsigned tid,u
 /* One live host Worker holds one reference to its initial thread. */
 static int job_full(struct job *,struct process *);
 EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine,unsigned image_length,
-                                 unsigned inherit,unsigned count,unsigned breakaway,unsigned requested_job)
+                                 unsigned inherit,unsigned count,unsigned breakaway,unsigned requested_job,
+                                 unsigned subsystem)
 {
     if (count>inherited_capacity || (count && !inherit)) return STATUS_INVALID_PARAMETER;
     if (!machine) machine=native_machine;
@@ -330,6 +331,7 @@ EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine,unsigned i
         }
         struct process *p=get_ptid_entry(child.pid);
         if (job) add_job_process(job,p);
+        p->image_info.subsystem=subsystem;
         p->image=image;
         p->imagelen=image_length;
         result[0]=child.handle; result[1]=initial.handle; result[2]=child.pid; result[3]=initial.tid; result[4]=child.info;
@@ -345,6 +347,7 @@ EXPORT("create") unsigned create(unsigned parent_tid,unsigned machine,unsigned i
     p->image=image;
     p->imagelen=image_length;
     p->machine=machine;
+    p->image_info.subsystem=subsystem;
     struct thread *t = create_thread(-1,p,NULL);
     if (t) {
         add_process_thread(p,t);

@@ -1516,6 +1516,30 @@ DWORD WINAPI MsgWaitForMultipleObjectsEx(DWORD count,const HANDLE *handles,DWORD
     return WAIT_FAILED;
 }
 
+DWORD WINAPI WaitForInputIdle(HANDLE process,DWORD timeout)
+{
+    const DWORD error=GetLastError();
+    const ULONGLONG start=GetTickCount64();
+    DWORD remaining=timeout;
+    for (;;) {
+        unsigned status=GuiRequest((HWND)process,GUI_WAIT_INPUT_IDLE,remaining,NULL);
+        if (status==WAIT_OBJECT_0 || status==WAIT_OBJECT_0+1) return 0;
+        if (status==WAIT_TIMEOUT) return WAIT_TIMEOUT;
+        if (status!=WAIT_OBJECT_0+2) {
+            if (status==0xc000010a) SetLastError(error); /* already terminated */
+            else SetLastError(status>=0xc0000000 ? RtlNtStatusToDosError(status) : status);
+            return WAIT_FAILED;
+        }
+        MSG msg;
+        PeekMessageW(&msg,NULL,0,0,PM_QS_SENDMESSAGE);
+        if (timeout!=INFINITE) {
+            const ULONGLONG elapsed=GetTickCount64()-start;
+            if (elapsed>=timeout) return WAIT_TIMEOUT;
+            remaining=timeout-(DWORD)elapsed;
+        }
+    }
+}
+
 #include "user32-layered-window.h"
 BOOL WINAPI GetLayeredWindowAttributes(HWND hwnd,COLORREF *key,BYTE *alpha,DWORD *flags)
 {

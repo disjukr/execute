@@ -34,6 +34,7 @@ static void next_step(void)
 
 void start(void)
 {
+    CHECK(WaitForInputIdle(GetCurrentProcess(),0)==WAIT_FAILED && GetLastError()==ERROR_NOT_GUI_PROCESS,10);
     DWORD self=GetCurrentThreadId(),other,code;
     request=CreateEventW(NULL,FALSE,FALSE,NULL);
     reply=CreateEventW(NULL,FALSE,FALSE,NULL);

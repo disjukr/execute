@@ -512,3 +512,4 @@ GetMenuBarInfo @462
 GetMenuItemRect @463
 SetWindowsHookExA @464
 ScrollWindow @465
+WaitForInputIdle @476
