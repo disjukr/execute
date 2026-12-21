@@ -435,9 +435,9 @@ node dev/windows-chrome.mjs --interactive --lang ko --fonts-dir "$env:WINDIR\Fon
 ```
 
 The launcher resolves each name once and permits TCP to that IPv4 address
-on port 443 for the session. It excludes local and special-use addresses
-and accepts up to eight additional names. This is a destination IP and port
-restriction. It cannot restrict URL paths or distinguish sites sharing the
+on port 443 for the session. It excludes local and special-use addresses.
+The restriction covers destination IP addresses and ports. It cannot
+restrict URL paths or distinguish sites sharing the
 same IP. TLS runs inside the guest. The host passes encrypted bytes through
 a loopback server scoped to the launcher. Other hosts, UDP, redirects to
 unlisted hosts and additional resources may fail. Use trusted test sites
@@ -454,10 +454,11 @@ save a copy of the media host counters at each checkpoint and include
 current values in the minute-by-minute progress messages.
 
 For URLs under `https://www.youtube.com/`, `--youtube-media` lets the
-guest resolve up to 24 video edge names of the form
+guest resolve video edge names of the form
 `rrN---sn-….googlevideo.com` or `rrN---sn-….c.youtube.com`. Each name is
-checked for a public address and pinned for the session. This option does
-not enable other Google services.
+checked for a public address and pinned for the session. Concurrent
+lookups share a request. Chrome can retry a failed lookup and each
+retry goes through the same checks. Other Google services stay disabled.
 
 These optional checks open public pages with fresh, signed-out profiles.
 Use a separate output folder for each run.

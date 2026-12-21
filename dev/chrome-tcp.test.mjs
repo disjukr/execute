@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {once} from "node:events";
 import {Duplex, PassThrough, Readable} from "node:stream";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
-import {siteReaders} from "../lib/tests/chrome-tcp.ts";
+import {pinnedSites, siteReaders} from "../lib/tests/chrome-tcp.ts";
 
 test("a new stream can read through an outstanding idle poll without spending credit twice",async()=>{
   const first=Promise.withResolvers(),idle=Promise.withResolvers();
@@ -211,13 +211,36 @@ test("web browsing pins public DNS answers and binds sockets to HTTP or HTTPS",a
   transport.close();
 });
 
-test("video edge discovery is opt-in, bounded, public and pinned before opening TCP", async () => {
+test("guest DNS keeps distinct pinned peers across subnets and out-of-order replies",async()=>{
+  const names=Array.from({length:300},(_,i)=>"s"+i+".example.org");
+  const sites=await resolveSites("https://www.example.org",names,async()=>({address:"93.184.216.37"}));
+  const pins=pinnedSites(sites.map(s=>s.hostname));
+  assert.equal(pins.resolve("www.example.org"),"192.0.2.16");
+  assert.equal(pins.resolve(names[237]),"192.0.2.254");
+  assert.equal(pins.resolve(names[238]),"10.0.0.1");
+  for (const [index,{hostname:name}] of sites.entries())
+    assert.deepEqual(pins.peer(pins.resolve(name)),{index,name});
+  assert.equal(pins.peer("192.0.2.255"),undefined);
+  assert.equal(pins.peer("10.0.1.1"),undefined);
+  const a=pins.add("a.example.org",302),b=pins.add("b.example.org",301);
+  assert.deepEqual(pins.peer(a),{index:302,name:"a.example.org"});
+  assert.deepEqual(pins.peer(b),{index:301,name:"b.example.org"});
+  assert.equal(pins.add("b.example.org",301),b);
+  assert.equal(pins.add("b.example.org",304),undefined);
+  assert.equal(pins.add("other.example.org",302),undefined);
+  assert.equal(pins.add("other.example.org",NaN),undefined);
+});
+
+test("video edge discovery is opt-in, public and pinned before opening TCP", async () => {
   const name="rr4---sn-oguelnsr.googlevideo.com";
   assert.equal(fixture().request("POST","media/"+name).code,404);
   assert.throws(()=>siteTransport([{hostname:"example.org"}],undefined,{youtubeMedia:true}),/requires/);
   const resolved=[];
+  const flaky="r1---sn-extra.googlevideo.com";
+  let retries=0;
   const {attempts,request,transport}=fixture({youtubeMedia:true,resolve:async host=>{
     resolved.push(host);
+    if (host===flaky && ++retries===1) throw Error("Temporary DNS failure");
     return {address:host.startsWith("rr2-") ? "10.0.0.1" : "93.184.216.37"};
   }});
   for (const invalid of ["googlevideo.com","other.googlevideo.com",name+".example.org",name+":443",
@@ -235,15 +258,18 @@ test("video edge discovery is opt-in, bounded, public and pinned before opening 
   assert.deepEqual(resolved,[name]);
   assert.equal(await lookup("rr2---sn-oguelnsr.c.youtube.com"),-1);
   assert.equal(await lookup("rr3---sn-ijo3g-bh2e.c.youtube.com"),3);
-  for (let i=0;i<21;i++) assert.equal(await lookup("r1---sn-test"+i+".googlevideo.com"),4+i);
-  assert.equal(await lookup("r1---sn-extra.googlevideo.com"),-1);
-  assert.equal(resolved.length,24);
+  for (let i=0;i<40;i++) assert.equal(await lookup("r1---sn-test"+i+".googlevideo.com"),4+i);
+  assert.deepEqual(await Promise.all([lookup(flaky),lookup(flaky)]),[-1,-1]);
+  assert.equal(await lookup(flaky),44);
+  assert.equal(await lookup(flaky),44);
+  assert.equal(retries,2);
+  assert.equal(resolved.length,45);
   assert.equal(await lookup(name),2);
   assert.equal(attempts.length,0);
   request("POST","24/");
   assert.equal(attempts[0].options.host,"93.184.216.37");
   assert.equal(transport.stats[24].hostname,"r1---sn-test20.googlevideo.com");
-  assert.equal(request("POST","25/").code,404);
+  assert.equal(request("POST","45/").code,404);
   assert.equal(request("POST","02/").code,404);
   transport.close();
 });

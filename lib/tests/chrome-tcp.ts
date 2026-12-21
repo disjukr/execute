@@ -1,6 +1,29 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import type { TcpConnection } from "../browser/network";
 
+// Only guest DNS sees these aliases. The transport accepts a pinned site
+// index, never the synthetic address. Preserve the existing LAN addresses
+// and use the private 10/8 range for sessions that outgrow that subnet.
+export function pinnedSites(initial: string[]) {
+  const first=16,lanSize=255-first;
+  const names=new Map<string,string>(),indices=new Map<number,string>();
+  const peers=new Map<string,{name:string,index:number}>();
+  function add(name:string,index:number) {
+    if (!Number.isSafeInteger(index) || index<0) return;
+    if (indices.has(index)) return indices.get(index)===name ? names.get(name) : undefined;
+    if (names.has(name)) return;
+    const n=peers.size,host=n-lanSize+1;
+    if (host>=0xffffff) return; // The next address would be the 10/8 broadcast.
+    const address=n<lanSize ? "192.0.2."+(first+n) : "10."+(host>>>16)+"."+((host>>>8)&255)+"."+(host&255);
+    indices.set(index,name);
+    names.set(name,address);
+    peers.set(address,{name,index});
+    return address;
+  }
+  initial.forEach(add);
+  return {add,resolve:(name:string)=>names.get(name),peer:(ip:string)=>peers.get(ip)};
+}
+
 // Multiplex pulls so idle TCP sockets do not consume the HTTP/1 connection
 // pool. Allow a second batch when fresh readers join an outstanding poll.
 // Each stream grants credit for one chunk at a time.

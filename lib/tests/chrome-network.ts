@@ -1,7 +1,7 @@
 // All requests travel through the guest's normal DNS, TCP and HTTP stack.
 // The default test peer lives entirely in memory.
 import type { ExecuteNetwork, TcpConnection } from "../browser/network";
-import { siteConnection, siteReaders } from "./chrome-tcp";
+import { pinnedSites, siteConnection, siteReaders } from "./chrome-tcp";
 import { streamResponse, type StreamFixture } from "./chrome-stream";
 import page from "./chrome-site.html?raw";
 import graphic from "./chrome-graphic.svg?raw";
@@ -98,14 +98,13 @@ function connection(signal: AbortSignal, onRequest: (path: string) => void, peer
 
 export function testNetwork(onRequest: (path: string) => void, initial: string[] = [], app?: "install" | "offline",
   youtubeMedia=false, stream?: StreamFixture, publicWeb=false): ExecuteNetwork {
-  const sites=initial.slice();
+  const sites=pinnedSites(initial);
   const readers=siteReaders();
-  if ((app || stream) && sites.length) throw Error("The offline test cannot connect to public sites");
+  if ((app || stream) && initial.length) throw Error("The offline test cannot connect to public sites");
   if (app && stream) throw Error("Choose one test peer");
-  if (publicWeb && (app || stream || sites.length || youtubeMedia))
+  if (publicWeb && (app || stream || initial.length || youtubeMedia))
     throw Error("Public browsing requires a separate network");
   const webPeers=new Map<string,number>();
-  const addresses = sites.map((_,index) => "192.0.2." + (16 + index));
   return {
     async getAdaptersInfo() {
       return [{ index: 7, type: 6, operStatus: 1, name: "execute", description: "Execute test network",
@@ -124,20 +123,17 @@ export function testNetwork(onRequest: (path: string) => void, initial: string[]
         onRequest("DNS "+name);
         return [address];
       }
-      let index = sites.indexOf(name);
-      if (index < 0 && youtubeMedia && /\.(googlevideo\.com|c\.youtube\.com)$/.test(name)) {
+      let address = sites.resolve(name);
+      if (!address && youtubeMedia && /\.(googlevideo\.com|c\.youtube\.com)$/.test(name)) {
         const reply = await fetch("peer/media/" + encodeURIComponent(name), {method:"POST"});
         if (!reply.ok) return [];
         const id = await reply.json();
-        if (!Number.isInteger(id) || id < initial.length || id >= initial.length + 24 ||
-            (sites[id] && sites[id] !== name)) return [];
-        index = id;
-        sites[index] = name;
-        addresses[index] = "192.0.2." + (16 + index);
+        if (id < initial.length) return [];
+        address=sites.add(name,id);
       }
-      if (index >= 0) {
-        onRequest("DNS " + sites[index]);
-        return [addresses[index]];
+      if (address) {
+        onRequest("DNS " + name);
+        return [address];
       }
       if (!stream && name === "images.execute.test") return [images];
       return host.toLowerCase() === "execute.test" ? [ip] : [];
@@ -161,11 +157,11 @@ export function testNetwork(onRequest: (path: string) => void, initial: string[]
         onRequest("TCP "+peer.ip+":"+peer.port);
         return socket;
       }
-      const index = addresses.indexOf(peer.ip);
-      if (index >= 0 && peer.port === 443) {
-        const target = "TCP " + sites[index] + ":443";
+      const pinned=sites.peer(peer.ip);
+      if (pinned && peer.port === 443) {
+        const target = "TCP " + pinned.name + ":443";
         try {
-          const socket = await siteConnection(index,signal,readers);
+          const socket = await siteConnection(pinned.index,signal,readers);
           onRequest(target);
           return socket;
         } catch (error) {

@@ -63,7 +63,7 @@ if (values.help) {
     "  --youtube                                               Play Me at the zoo and check for the end of the clip\n" +
     "  --youtube-search                                        Search the home page for Me at the zoo and play the result\n" +
     "  --youtube-long                                          Check sustained playback of Big Buck Bunny\n" +
-    "  --youtube-media                                         Allow up to 24 video edge hosts for www.youtube.com\n" +
+    "  --youtube-media                                         Allow pinned video edge hosts for www.youtube.com\n" +
     "  --shadertoy                                             Use Windows ANGLE in the guest for www.shadertoy.com");
   process.exit(0);
 }

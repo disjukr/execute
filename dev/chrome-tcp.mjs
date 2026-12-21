@@ -33,8 +33,8 @@ export async function resolveSite(url, resolve = lookup) {
 export async function resolveSites(url, extra=[], resolve=lookup) {
   if (extra.length && !url) throw Error("--allow-host requires --site");
   if (!url) return [];
-  if (extra.length > 8 || extra.some(name => !/^[a-z0-9.-]+$/i.test(name)))
-    throw Error("Specify at most eight additional DNS names with --allow-host");
+  if (extra.some(name => !/^[a-z0-9.-]+$/i.test(name)))
+    throw Error("Specify individual DNS names with --allow-host");
   const urls = [url, ...extra.map(name => "https://" + name.toLowerCase())];
   const candidates = new Map();
   for (const candidate of urls) {
@@ -120,19 +120,17 @@ export function siteTransport(initial, dial = createConnection, {youtubeMedia=fa
   const sockets = new Map();
   const counters = ({hostname}) => ({hostname,connections:0,received:0,sent:0,refused:0,idleTimeouts:0,errors:0});
   const stats = sites.map(counters);
-  const lookups = new Map();
+  const lookups = new Map(sites.map(({hostname},i)=>[hostname,Promise.resolve(i)]));
   function siteIndex(name) {
-    const known = sites.findIndex(site => site.hostname === name);
-    if (known >= 0) return Promise.resolve(known);
     if (lookups.has(name)) return lookups.get(name);
-    // Bound unsuccessful lookups as well as successful ones.
-    if (youtubeMedia && lookups.size >= 24) return Promise.reject(Error("Media host limit"));
     const pending = resolveSite("https://" + name,resolve).then(site => {
       stats.push(counters(site));
       return sites.push(site)-1;
     });
     lookups.set(name,pending);
-    if (publicWeb) pending.catch(() => lookups.delete(name));
+    // Keep successful answers pinned. A failed media lookup must not
+    // poison every subsequent request for that edge in this session.
+    pending.catch(() => lookups.delete(name));
     return pending;
   }
   function handle(req,res,path) {
