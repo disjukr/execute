@@ -354,9 +354,17 @@ Reloading the outer tab clears the guest profile and downloads. Use test data
 and keep the local link private.
 
 Each `--folder DIR` copies a directory tree into `C:\Users\User\Desktop`
-when the server starts. Use the virtual file dialog's **Desktop** shortcut
-to select it. For example, in the inner Execute page choose **Open folder**,
-select **pika** and approve access to that guest copy in Windows Chrome.
+when the server starts. To try the nested Execute example above, use these
+steps in the guest Chrome window.
+
+1. Choose **Japanese** in the inner page's locale menu. The page reloads
+   with a Japanese Windows locale for programs. Its toolbar stays in English.
+2. Click **Open folder**. In the virtual file dialog choose **Desktop**
+   (**바탕 화면**), select **pika** and click **Select Folder** (**폴더 선택**).
+3. Allow the site to access the guest copy. Double-click the executable on
+   the inner desktop or select it and press Enter. Initial loading can take
+   a while in the nested runtime.
+
 The local server never writes guest changes back to your PC. To refresh
 the copy after editing local files, restart the server. Only share test
 data you trust every guest process to read. Links, invalid Windows names
