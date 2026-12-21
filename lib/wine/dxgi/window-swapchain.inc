@@ -15,6 +15,9 @@ struct window_swapchain {
     ID3D11Texture2D *texture;
     struct wined3d_private_store private_store;
     DXGI_SWAP_CHAIN_DESC desc;
+#ifdef EXECUTE_DXGI_RUNTIME
+    DXGI_RGBA background;
+#endif
 };
 
 static struct window_swapchain *window_swapchain_impl(IDXGISwapChain *iface)
@@ -33,6 +36,9 @@ static HRESULT STDMETHODCALLTYPE window_swapchain_QueryInterface(IDXGISwapChain 
     if (!out) return E_POINTER;
     *out=NULL;
     if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_IDXGIObject) &&
+#ifdef EXECUTE_DXGI_RUNTIME
+        !IsEqualGUID(iid,&IID_IDXGISwapChain1) &&
+#endif
         !IsEqualGUID(iid,&IID_IDXGIDeviceSubObject) && !IsEqualGUID(iid,&IID_IDXGISwapChain))
         return E_NOINTERFACE;
     *out=iface;
@@ -98,7 +104,7 @@ static HRESULT window_resolve_desc(DXGI_SWAP_CHAIN_DESC *desc)
      * when creating a windowed swapchain. Preserve the requested SRV bind. */
     if (!desc->Windowed ||
 #ifdef EXECUTE_DXGI_RUNTIME
-        (desc->BufferUsage&~DXGI_USAGE_SHADER_INPUT)!=DXGI_USAGE_RENDER_TARGET_OUTPUT ||
+        (desc->BufferUsage&~(DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_BACK_BUFFER))!=DXGI_USAGE_RENDER_TARGET_OUTPUT ||
         (desc->Flags&~DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH) ||
 #else
         desc->BufferUsage!=DXGI_USAGE_RENDER_TARGET_OUTPUT || desc->Flags ||
@@ -132,6 +138,7 @@ static HRESULT STDMETHODCALLTYPE window_swapchain_Present(IDXGISwapChain *iface,
 {
 #ifdef EXECUTE_DXGI_RUNTIME
     if (sync>4) return DXGI_ERROR_INVALID_CALL;
+    if (flags==DXGI_PRESENT_TEST) return S_OK;
     if (flags) return DXGI_ERROR_UNSUPPORTED;
 #else
     if (sync || flags) return DXGI_ERROR_UNSUPPORTED;
@@ -274,14 +281,114 @@ static HRESULT STDMETHODCALLTYPE window_swapchain_GetLastPresentCount(IDXGISwapC
     *out=InterlockedCompareExchange(&window_swapchain_impl(iface)->presents,0,0);
     return S_OK;
 }
+#ifdef EXECUTE_DXGI_RUNTIME
+static HRESULT WINAPI window_desc1(IDXGISwapChain1 *iface,DXGI_SWAP_CHAIN_DESC1 *out)
+{
+    if (!out) return E_INVALIDARG;
+    DXGI_SWAP_CHAIN_DESC d;
+    window_swapchain_GetDesc((IDXGISwapChain *)iface,&d);
+    *out=(DXGI_SWAP_CHAIN_DESC1){.Width=d.BufferDesc.Width,.Height=d.BufferDesc.Height,
+        .Format=d.BufferDesc.Format,.SampleDesc=d.SampleDesc,.BufferUsage=d.BufferUsage,
+        .BufferCount=d.BufferCount,.Scaling=DXGI_SCALING_STRETCH,.SwapEffect=d.SwapEffect,.Flags=d.Flags};
+    return S_OK;
+}
+static HRESULT WINAPI window_fullscreen_desc(IDXGISwapChain1 *iface,DXGI_SWAP_CHAIN_FULLSCREEN_DESC *out)
+{
+    if (!out) return E_INVALIDARG;
+    DXGI_SWAP_CHAIN_DESC d;
+    window_swapchain_GetDesc((IDXGISwapChain *)iface,&d);
+    *out=(DXGI_SWAP_CHAIN_FULLSCREEN_DESC){d.BufferDesc.RefreshRate,d.BufferDesc.ScanlineOrdering,
+        d.BufferDesc.Scaling,d.Windowed};
+    return S_OK;
+}
+static HRESULT WINAPI window_hwnd(IDXGISwapChain1 *iface,HWND *out)
+{
+    if (!out) return E_INVALIDARG;
+    DXGI_SWAP_CHAIN_DESC d;
+    window_swapchain_GetDesc((IDXGISwapChain *)iface,&d);
+    *out=d.OutputWindow;
+    return S_OK;
+}
+static HRESULT WINAPI window_core_window(IDXGISwapChain1 *iface,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    return DXGI_ERROR_INVALID_CALL;
+}
+static HRESULT WINAPI window_present1(IDXGISwapChain1 *iface,UINT sync,UINT flags,const DXGI_PRESENT_PARAMETERS *p)
+{
+    if (p && ((p->DirtyRectsCount && !p->pDirtyRects) || !!p->pScrollRect!=!!p->pScrollOffset))
+        return DXGI_ERROR_INVALID_CALL;
+    if (p && p->pScrollRect) return DXGI_ERROR_UNSUPPORTED;
+    /* The bitblt back buffer is preserved between frames. Publish that complete
+     * surface, including any unchanged pixels outside the damage rectangles. */
+    return window_swapchain_Present((IDXGISwapChain *)iface,sync,flags);
+}
+static BOOL WINAPI window_mono(IDXGISwapChain1 *iface) { return FALSE; }
+static HRESULT WINAPI window_restrict_output(IDXGISwapChain1 *iface,IDXGIOutput **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    return S_OK;
+}
+static HRESULT WINAPI window_set_color(IDXGISwapChain1 *iface,const DXGI_RGBA *color)
+{
+    if (!color) return E_INVALIDARG;
+    wined3d_mutex_lock();
+    window_swapchain_impl((IDXGISwapChain *)iface)->background=*color;
+    wined3d_mutex_unlock();
+    return S_OK;
+}
+static HRESULT WINAPI window_get_color(IDXGISwapChain1 *iface,DXGI_RGBA *color)
+{
+    if (!color) return E_INVALIDARG;
+    wined3d_mutex_lock();
+    *color=window_swapchain_impl((IDXGISwapChain *)iface)->background;
+    wined3d_mutex_unlock();
+    return S_OK;
+}
+static HRESULT WINAPI window_set_rotation(IDXGISwapChain1 *iface,DXGI_MODE_ROTATION rotation)
+{
+    return rotation==DXGI_MODE_ROTATION_IDENTITY ? S_OK : DXGI_ERROR_UNSUPPORTED;
+}
+static HRESULT WINAPI window_get_rotation(IDXGISwapChain1 *iface,DXGI_MODE_ROTATION *rotation)
+{
+    if (!rotation) return E_INVALIDARG;
+    *rotation=DXGI_MODE_ROTATION_IDENTITY;
+    return S_OK;
+}
+static const struct {
+    IDXGISwapChainVtbl base;
+    __typeof__(((IDXGISwapChain1Vtbl *)0)->GetDesc1) GetDesc1;
+    __typeof__(((IDXGISwapChain1Vtbl *)0)->GetFullscreenDesc) GetFullscreenDesc;
+    __typeof__(((IDXGISwapChain1Vtbl *)0)->GetHwnd) GetHwnd;
+    __typeof__(((IDXGISwapChain1Vtbl *)0)->GetCoreWindow) GetCoreWindow;
+    __typeof__(((IDXGISwapChain1Vtbl *)0)->Present1) Present1;
+    __typeof__(((IDXGISwapChain1Vtbl *)0)->IsTemporaryMonoSupported) IsTemporaryMonoSupported;
+    __typeof__(((IDXGISwapChain1Vtbl *)0)->GetRestrictToOutput) GetRestrictToOutput;
+    __typeof__(((IDXGISwapChain1Vtbl *)0)->SetBackgroundColor) SetBackgroundColor;
+    __typeof__(((IDXGISwapChain1Vtbl *)0)->GetBackgroundColor) GetBackgroundColor;
+    __typeof__(((IDXGISwapChain1Vtbl *)0)->SetRotation) SetRotation;
+    __typeof__(((IDXGISwapChain1Vtbl *)0)->GetRotation) GetRotation;
+} window_swapchain1_vtbl={{
+#else
 static const IDXGISwapChainVtbl window_swapchain_vtbl={
+#endif
     window_swapchain_QueryInterface,window_swapchain_AddRef,window_swapchain_Release,
     window_swapchain_SetPrivateData,window_swapchain_SetPrivateDataInterface,window_swapchain_GetPrivateData,
     window_swapchain_GetParent,window_swapchain_GetDevice,window_swapchain_Present,window_swapchain_GetBuffer,
     window_swapchain_SetFullscreenState,window_swapchain_GetFullscreenState,window_swapchain_GetDesc,
     window_swapchain_ResizeBuffers,window_swapchain_ResizeTarget,window_swapchain_GetContainingOutput,
     window_swapchain_GetFrameStatistics,window_swapchain_GetLastPresentCount,
+#ifdef EXECUTE_DXGI_RUNTIME
+    },window_desc1,window_fullscreen_desc,window_hwnd,window_core_window,window_present1,
+    window_mono,window_restrict_output,window_set_color,window_get_color,window_set_rotation,window_get_rotation,
+#endif
 };
+#ifdef EXECUTE_DXGI_RUNTIME
+_Static_assert(sizeof(window_swapchain1_vtbl)==sizeof(IDXGISwapChain1Vtbl),"DXGI 1.2 swapchain ABI");
+#define window_swapchain_vtbl window_swapchain1_vtbl.base
+#endif
 
 static HRESULT create_window_swapchain(IDXGIFactory1 *factory,IUnknown *unknown,
         const DXGI_SWAP_CHAIN_DESC *desc,IDXGISwapChain **out)

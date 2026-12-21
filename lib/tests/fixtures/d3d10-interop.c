@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <d3d10.h>
 #include <d3d11.h>
+#include <dxgi1_2.h>
 
 #define CHECK(expr) do { if (!(expr)) ExitProcess(1000+__LINE__); } while (0)
 
@@ -307,6 +308,59 @@ static DWORD WINAPI present_on_thread(void *arg)
     return IDXGISwapChain_Present((IDXGISwapChain *)arg,0,0);
 }
 
+static void check_child(HWND hwnd);
+
+/* The browser owns the HWND, the GPU process owns the D3D11 device. */
+static void check_remote_swapchain(HWND hwnd)
+{
+    HMODULE dll=LoadLibraryW(L"d3d11.dll");
+    __typeof__(&D3D11CreateDevice) create=(void *)GetProcAddress(dll,"D3D11CreateDevice");
+    ID3D11Device *dev;
+    ID3D11DeviceContext *ctx;
+    IDXGIDevice *dxgi;
+    IDXGIAdapter *adapter;
+    IDXGIFactory2 *factory;
+    CHECK(create && create(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        NULL,0,D3D11_SDK_VERSION,&dev,NULL,&ctx)==S_OK);
+    CHECK(ID3D11Device_QueryInterface(dev,&IID_IDXGIDevice,(void **)&dxgi)==S_OK);
+    CHECK(IDXGIDevice_GetAdapter(dxgi,&adapter)==S_OK);
+    CHECK(IDXGIAdapter_GetParent(adapter,&IID_IDXGIFactory2,(void **)&factory)==S_OK);
+    DXGI_SWAP_CHAIN_DESC1 desc={.Width=96,.Height=64,.Format=DXGI_FORMAT_B8G8R8A8_UNORM,
+        .BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_BACK_BUFFER,
+        .SampleDesc={1,0},.BufferCount=1,.SwapEffect=DXGI_SWAP_EFFECT_SEQUENTIAL};
+    IDXGISwapChain1 *chain,*again;
+    CHECK(IDXGIFactory2_CreateSwapChainForHwnd(factory,(IUnknown *)dev,hwnd,&desc,NULL,NULL,&chain)==S_OK);
+    CHECK(IDXGISwapChain1_QueryInterface(chain,&IID_IDXGISwapChain1,(void **)&again)==S_OK && again==chain);
+    IDXGISwapChain1_Release(again);
+    HWND target;
+    CHECK(IDXGISwapChain1_GetHwnd(chain,&target)==S_OK && target==hwnd);
+    ID3D11Texture2D *tex;
+    ID3D11RenderTargetView *rtv;
+    CHECK(IDXGISwapChain1_GetBuffer(chain,0,&IID_ID3D11Texture2D,(void **)&tex)==S_OK);
+    CHECK(ID3D11Device_CreateRenderTargetView(dev,(ID3D11Resource *)tex,NULL,&rtv)==S_OK);
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,rtv,((FLOAT[4]){0,1,0,1}));
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11Texture2D_Release(tex);
+    DXGI_PRESENT_PARAMETERS present={.DirtyRectsCount=1};
+    CHECK(IDXGISwapChain1_Present1(chain,0,0,&present)==DXGI_ERROR_INVALID_CALL);
+    RECT dirty={1,2,20,40};
+    present.pDirtyRects=&dirty;
+    CHECK(IDXGISwapChain1_Present1(chain,0,DXGI_PRESENT_TEST,&present)==S_OK);
+    CHECK(IDXGISwapChain1_Present1(chain,0,0,&present)==S_OK);
+    UINT count;
+    CHECK(IDXGISwapChain1_GetLastPresentCount(chain,&count)==S_OK && count==1);
+    CHECK(IDXGISwapChain1_ResizeBuffers(chain,0,128,80,DXGI_FORMAT_UNKNOWN,0)==S_OK);
+    DXGI_SWAP_CHAIN_DESC1 after;
+    CHECK(IDXGISwapChain1_GetDesc1(chain,&after)==S_OK && after.Width==128 && after.Height==80 &&
+        after.BufferUsage==desc.BufferUsage && after.SwapEffect==desc.SwapEffect);
+    CHECK(IDXGISwapChain1_Release(chain)==0);
+    IDXGIFactory2_Release(factory);
+    IDXGIAdapter_Release(adapter);
+    IDXGIDevice_Release(dxgi);
+    ID3D11DeviceContext_Release(ctx);
+    ID3D11Device_Release(dev);
+}
+
 static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
 {
     WNDCLASSW wc={.lpfnWndProc=DefWindowProcW,.lpszClassName=L"ExecuteDxgiResize"};
@@ -326,6 +380,11 @@ static void check_window(ID3D11Device *device,ID3D11DeviceContext *ctx)
         .Windowed=TRUE,.SwapEffect=DXGI_SWAP_EFFECT_DISCARD};
     IDXGISwapChain *chain;
     CHECK(IDXGIFactory_CreateSwapChain(factory,(IUnknown *)device,&desc,&chain)==S_OK);
+    HWND child=CreateWindowExW(0,wc.lpszClassName,L"Child",WS_CHILD|WS_VISIBLE,
+        0,0,96,64,hwnd,NULL,NULL,NULL);
+    CHECK(child);
+    check_child(child);
+    DestroyWindow(child);
     IDXGIFactory_Release(factory);
     IDXGIAdapter_Release(adapter);
     IDXGIDevice_Release(dxgi);
@@ -508,9 +567,10 @@ static void check_framebuffer(void)
 
 /* Keep a live parent target while a second process creates its own device.
  * Exit with a live buffer as happens when a GPU helper is restarted. */
-static void check_child(void)
+static void check_child(HWND hwnd)
 {
-    WCHAR path[MAX_PATH],args[]=L"interop.exe --child";
+    WCHAR path[MAX_PATH],args[]=L"interop.exe --child=00000000";
+    for (UINT n=0;n<8;n++) args[sizeof(args)/sizeof(*args)-2-n]=L"0123456789abcdef"[((UINT_PTR)hwnd>>(4*n))&15];
     STARTUPINFOW si={.cb=sizeof(si)};
     PROCESS_INFORMATION pi;
     DWORD code;
@@ -518,8 +578,9 @@ static void check_child(void)
     CHECK(CreateProcessW(path,args,NULL,NULL,FALSE,0,NULL,NULL,&si,&pi));
     CloseHandle(pi.hThread);
     CHECK(WaitForSingleObject(pi.hProcess,INFINITE)==WAIT_OBJECT_0);
-    CHECK(GetExitCodeProcess(pi.hProcess,&code) && code==42);
+    CHECK(GetExitCodeProcess(pi.hProcess,&code));
     CloseHandle(pi.hProcess);
+    if (code!=42) ExitProcess(code);
 }
 
 void start(void)
@@ -531,10 +592,13 @@ void start(void)
     CHECK(create && create(NULL,D3D10_DRIVER_TYPE_HARDWARE,NULL,0,0,&ten)==E_INVALIDARG && !ten);
     CHECK(create(NULL,D3D10_DRIVER_TYPE_HARDWARE,NULL,0,D3D10_SDK_VERSION,&ten)==S_OK && ten);
     for (WCHAR *p=GetCommandLineW();*p;p++) {
-        const WCHAR *flag=L" --child";
+        const WCHAR *flag=L" --child=";
         unsigned i=0;
         while (flag[i] && flag[i]==p[i]) i++;
-        if (flag[i] || p[i]) continue;
+        if (flag[i]) continue;
+        UINT_PTR hwnd=0;
+        for (;p[i];i++) hwnd=hwnd*16+(p[i]>='a' ? p[i]-'a'+10 : p[i]-'0');
+        if (hwnd) check_remote_swapchain((HWND)hwnd);
         D3D10_TEXTURE2D_DESC desc={8,5,1,1,DXGI_FORMAT_B8G8R8A8_UNORM,{1,0},
             D3D10_USAGE_DEFAULT,D3D10_BIND_RENDER_TARGET};
         ID3D10Texture2D *tex;
@@ -610,8 +674,8 @@ void start(void)
     const FLOAT red[4]={1,0,0,1};
     ID3D10Device_ClearRenderTargetView(ten,view,red);
     ID3D10RenderTargetView_Release(view);
-    check_child();
-    check_child();
+    check_child(NULL);
+    check_child(NULL);
     CHECK(ID3D10Device_GetDeviceRemovedReason(ten)==S_OK);
     D3D10_TEXTURE2D_DESC sd={8,5,1,1,DXGI_FORMAT_B8G8R8A8_UNORM,{1,0},D3D10_USAGE_STAGING,0,D3D10_CPU_ACCESS_READ};
     ID3D10Texture2D *stage;

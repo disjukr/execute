@@ -427,6 +427,23 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_swapchain_hwnd(IDXGIFactory4 *ifac
             provider->lpVtbl->Release(provider);
             return hr;
         }
+        if (desc->Stereo || desc->Scaling!=DXGI_SCALING_STRETCH ||
+            desc->AlphaMode!=DXGI_ALPHA_MODE_UNSPECIFIED) return DXGI_ERROR_UNSUPPORTED;
+        DXGI_SWAP_CHAIN_DESC legacy={
+            .BufferDesc={.Width=desc->Width,.Height=desc->Height,.Format=desc->Format},
+            .SampleDesc=desc->SampleDesc,.BufferUsage=desc->BufferUsage,
+            .BufferCount=desc->BufferCount,.OutputWindow=hwnd,.Windowed=TRUE,
+            .SwapEffect=desc->SwapEffect,.Flags=desc->Flags,
+        };
+        if (fullscreen) {
+            legacy.BufferDesc.RefreshRate=fullscreen->RefreshRate;
+            legacy.BufferDesc.ScanlineOrdering=fullscreen->ScanlineOrdering;
+            legacy.BufferDesc.Scaling=fullscreen->Scaling;
+        }
+        IDXGISwapChain *chain;
+        HRESULT hr=create_window_swapchain((IDXGIFactory1 *)iface,device,&legacy,&chain);
+        if (SUCCEEDED(hr)) *out=(IDXGISwapChain1 *)chain;
+        return hr;
     }
 #endif
     return dxgi_factory_no_swapchain(out);
