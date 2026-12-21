@@ -26,6 +26,38 @@ static void format_copy(void *to,const void *from,SIZE_T size)
 #include "wine-user32-printf.inc"
 #undef memcpy
 
+/* Windows copies the byte sequence verbatim when the ANSI and OEM pages
+ * coincide. In particular a counted buffer may end on a DBCS lead byte. */
+static BOOL convert_oem_bytes(LPCSTR src,LPSTR dst,DWORD len,UINT from,UINT to)
+{
+    if (!src || !dst) return FALSE;
+    if (from==to) {
+        if ((UINT_PTR)dst>(UINT_PTR)src && (UINT_PTR)dst-(UINT_PTR)src<len) {
+            while (len) { --len; dst[len]=src[len]; }
+        } else if (src!=dst) format_copy(dst,src,len);
+        return TRUE;
+    }
+    /* Wine user32/lstr.c stages the conversion for in-place callers.
+     * Pass the actual decoded character count on DBCS pages. */
+    if (!len) return TRUE;
+    if (len>INT_MAX) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    WCHAR *text=HeapAlloc(GetProcessHeap(),0,len*sizeof(WCHAR));
+    if (!text) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+    int n=MultiByteToWideChar(from,0,src,len,text,len);
+    BOOL result=n && WideCharToMultiByte(to,0,text,n,dst,len,NULL,NULL);
+    HeapFree(GetProcessHeap(),0,text);
+    return result;
+}
+BOOL WINAPI CharToOemBuffA(LPCSTR src,LPSTR dst,DWORD len)
+{
+    return convert_oem_bytes(src,dst,len,GetACP(),GetOEMCP());
+}
+BOOL WINAPI OemToCharBuffA(LPCSTR src,LPSTR dst,DWORD len)
+{
+    return convert_oem_bytes(src,dst,len,GetOEMCP(),GetACP());
+}
+#include "wine-user32-oem.inc"
+
 static HPOWERNOTIFY register_power(HANDLE recipient,const GUID *setting,DWORD flags)
 {
     HPOWERNOTIFY handle;

@@ -1,5 +1,6 @@
 /* Exercise the installed font catalog through both Windows ABIs. */
 #include <windows.h>
+#include "user32-conversion-probe.h"
 
 static BOOL same(const WCHAR *a,const WCHAR *b)
 {
@@ -397,6 +398,7 @@ void start(void)
     if (!IsCharAlphaW(L'한') || IsCharAlphaW(L'5') || !IsCharAlphaNumericW(L'５') ||
         !IsCharLowerW(L'é') || IsCharLowerW(L'É') || !IsCharUpperW(L'Ж') ||
         IsCharUpperW(L'ж')) ExitProcess(223);
+    check_user32_conversion();
     check_gdi();
     check_plus();
     ExitProcess(42);

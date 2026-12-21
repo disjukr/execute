@@ -1,4 +1,5 @@
 #include <windows.h>
+#include "user32-conversion-probe.h"
 
 void start(void)
 {
@@ -26,5 +27,6 @@ void start(void)
     WCHAR isolated[]={0xd801,0x0062,0xdc28,0x0063};
     if (CharUpperBuffW(isolated,4)!=4 || isolated[0]!=0xd801 || isolated[1]!=0x0042 ||
         isolated[2]!=0xdc28 || isolated[3]!=0x0043) ExitProcess(8);
+    check_user32_conversion();
     ExitProcess(42);
 }

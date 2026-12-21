@@ -74,7 +74,17 @@ CreateIconFromResource @454
 WaitMessage @430
 DrawFocusRect @147
 GetNextDlgGroupItem @443
+CharToOemA @466
+CharToOemW @467
+CharToOemBuffA @468
+CharToOemBuffW @469
+OemToCharA @470
+OemToCharW @471
+OemToCharBuffA @472
+OemToCharBuffW @473
 ; AMD64 only
+CharLowerW=kernelbase.CharLowerW @474
+CharLowerBuffW=kernelbase.CharLowerBuffW @475
 CharUpperW @8
 CharUpperBuffW @7
 IsWindow @81

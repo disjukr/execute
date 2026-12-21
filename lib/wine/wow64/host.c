@@ -1382,6 +1382,10 @@ S(IsCharAlphaW) { return IsCharAlphaW((WCHAR)a[0]); }
 S(IsCharAlphaNumericW) { return IsCharAlphaNumericW((WCHAR)a[0]); }
 S(IsCharLowerW) { return IsCharLowerW((WCHAR)a[0]); }
 S(IsCharUpperW) { return IsCharUpperW((WCHAR)a[0]); }
+S(CharLowerW) { return ptr32(CharLowerW(P(0))); }
+S(CharLowerBuffW) { return CharLowerBuffW(P(0),a[1]); }
+S(CharUpperW) { return ptr32(CharUpperW(P(0))); }
+S(CharUpperBuffW) { return CharUpperBuffW(P(0),a[1]); }
 S(GetDateFormatA) { return GetDateFormatA(a[0],a[1],P(2),P(3),P(4),a[5]); }
 S(GetTimeFormatA) { return GetTimeFormatA(a[0],a[1],P(2),P(3),P(4),a[5]); }
 S(GetConsoleCP) { return GetConsoleCP(); }

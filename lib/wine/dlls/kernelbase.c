@@ -1762,13 +1762,17 @@ int WINAPI MultiByteToWideChar(UINT cp,DWORD flags,LPCCH src,int len,LPWSTR dst,
     if ((!table && cp!=CP_UTF8) || !src || !len || len < -1 || capacity<0 || (capacity && !dst)) {
         resource_error(ERROR_INVALID_PARAMETER); return 0;
     }
-    if (flags & ~(MB_ERR_INVALID_CHARS | (cp==CP_UTF8 ? 0 : MB_PRECOMPOSED))) {
+    if (flags & ~(MB_ERR_INVALID_CHARS | (cp==CP_UTF8 ? 0 : MB_PRECOMPOSED|MB_USEGLYPHCHARS))) {
         resource_error(ERROR_INVALID_FLAGS); return 0;
     }
     if (len==-1) { len=1; while (src[len-1]) ++len; }
     if (cp==CP_UTF8) return mbstowcs_utf8(flags,src,len,dst,capacity);
     CPTABLEINFO info;
     init_codepage_table(table,&info);
+    /* Wine's mbstowcs_codepage selects the optional glyph table in the
+     * code page data only for this conversion, as used by OemToCharW. */
+    if ((flags&MB_USEGLYPHCHARS) && info.MultiByteTable[256]==256)
+        info.MultiByteTable+=257;
     if ((flags&MB_ERR_INVALID_CHARS) && check_invalid_chars(&info,(const BYTE *)src,len)) {
         resource_error(ERROR_NO_UNICODE_TRANSLATION);
         return 0;
