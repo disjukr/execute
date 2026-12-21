@@ -10,7 +10,7 @@ C_ASSERT(FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS,CurrentDirectory)==GUEST_PARAM
 C_ASSERT(FIELD_OFFSET(CURDIR,DosPath)==0 && FIELD_OFFSET(UNICODE_STRING,Buffer)==8);
 C_ASSERT(GUEST_CWD_CAPACITY==MAX_PATH);
 
-WINE_MODREF *register_image(HMODULE base, const WCHAR *path, BOOL package_image)
+WINE_MODREF *register_image(HMODULE base, const WCHAR *path, BOOL package_image, BOOL embedded)
 {
     WCHAR local[MAX_PATH+4],*name=local;
     size_t n = wcslen(path);
@@ -25,7 +25,10 @@ WINE_MODREF *register_image(HMODULE base, const WCHAR *path, BOOL package_image)
     RtlInitUnicodeString(&nt_name, name);
     WINE_MODREF *module = alloc_module(base, &nt_name, FALSE);
     if (name!=local) RtlFreeHeap(GetProcessHeap(),0,name);
-    if (module) module->package_image = package_image;
+    if (module) {
+        module->package_image = package_image;
+        module->embedded = embedded;
+    }
     return module;
 }
 
@@ -44,7 +47,10 @@ extern ULONG_PTR fls_service_gate(unsigned);
 static FARPROC guest_system_export(const struct import_context *context, DWORD ordinal, FARPROC proc)
 {
     WINE_MODREF *module = get_modref(context->module);
-    if (!module) return proc;
+    /* The embedded PEs already export guest thunks that invoke these
+     * services. Keep their actual addresses so imports and dynamic lookup
+     * agree with the PE export table and address-to-module queries. */
+    if (!module || module->embedded) return proc;
     const DWORD *functions = get_rva(context->module, context->exports->AddressOfFunctions);
     /* App SDK's in-process dispatcher has no Windows diagnostics registrar.
      * Keep the package's UDK for all other calls. The guest-only forwarders

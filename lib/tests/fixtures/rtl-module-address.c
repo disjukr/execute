@@ -5,6 +5,7 @@ typedef unsigned long long UINT_PTR;
 
 #define IMPORT(type) __declspec(dllimport) type __stdcall
 IMPORT(void *) RtlPcToFileHeader(void *, void **);
+IMPORT(void *) RtlFindExportedRoutineByName(void *, const char *);
 IMPORT(void *) GetModuleHandleW(const WCHAR *);
 IMPORT(void *) GetProcAddress(void *, const char *);
 IMPORT(void) ExitProcess(ULONG);
@@ -13,6 +14,13 @@ static int maps_to(void *pc, void *expected)
 {
     void *base = (void *)0xfeed;
     return RtlPcToFileHeader(pc, &base) == expected && base == expected;
+}
+
+static int direct_export(void *module, const char *name)
+{
+    void *address = GetProcAddress(module, name);
+    return address && address == RtlFindExportedRoutineByName(module, name) &&
+           maps_to(address, module);
 }
 
 void start(void)
@@ -34,6 +42,25 @@ void start(void)
     void *lookup = GetProcAddress(nt, "RtlPcToFileHeader");
     if (!heap || !lookup || !maps_to(heap, kernel) || !maps_to(lookup, nt))
         ExitProcess(4);
+
+    // Imports and dynamically resolved addresses must still be inside their
+    // defining PE even when the implementation delegates to a guest service.
+    if (!direct_export(kernel, "GetProcAddress") ||
+        !direct_export(kernel, "GetModuleHandleW") ||
+        !direct_export(kernel, "GetModuleFileNameW") ||
+        !direct_export(kernel, "TlsGetValue") ||
+        (void *)GetProcAddress != GetProcAddress(kernel, "GetProcAddress") ||
+        (void *)GetModuleHandleW != GetProcAddress(kernel, "GetModuleHandleW"))
+        ExitProcess(9);
+    if (!direct_export(nt, "LdrGetProcedureAddress") ||
+        !direct_export(nt, "RtlFlsGetValue") ||
+        !direct_export(nt, "RtlAllocateHeap") ||
+        !direct_export(nt, "NtQuerySystemInformation") ||
+        !direct_export(nt, "ZwQuerySystemInformation"))
+        ExitProcess(10);
+    // HeapAlloc is forwarded. Resolve the address in its destination.
+    if (GetProcAddress(kernel, "HeapAlloc") != GetProcAddress(nt, "RtlAllocateHeap"))
+        ExitProcess(11);
 
     // A mapped non-image page or stack address is still a loader-index miss.
     int local = 0;
