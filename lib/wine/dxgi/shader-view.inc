@@ -5,6 +5,10 @@ struct shader_view {
     struct wined3d_private_store private_store;
     ID3D11Resource *resource;
     struct browser_surface *surface;
+#ifdef EXECUTE_ATLAS_DRAW
+    struct browser_surface *plane;
+    UINT64 revision;
+#endif
     D3D11_SHADER_RESOURCE_VIEW_DESC desc;
 };
 static struct shader_view *srv_impl(ID3D11ShaderResourceView *i) {return (struct shader_view *)i;}
@@ -19,6 +23,9 @@ static ULONG WINAPI srv_add(ID3D11ShaderResourceView *i)
 }
 static void srv_destroy(struct shader_view *v)
 {
+#ifdef EXECUTE_ATLAS_DRAW
+    if (v->plane) surface_unpin(v->plane);
+#endif
     wined3d_private_store_cleanup(&v->private_store);
     heap_free(v);
 }
@@ -78,6 +85,7 @@ static HRESULT create_shader_view(struct browser_surface *s,ID3D11Resource *reso
     if (!out) return S_FALSE;
     struct shader_view *v=heap_alloc(sizeof(*v));
     if (!v) return E_OUTOFMEMORY;
+    memset(v,0,sizeof(*v));
     v->iface.lpVtbl=&srv_vtbl;
     v->refs=1;
     v->pins=0;
@@ -89,6 +97,51 @@ static HRESULT create_shader_view(struct browser_surface *s,ID3D11Resource *reso
     *out=&v->iface;
     return S_OK;
 }
+#ifdef EXECUTE_ATLAS_DRAW
+/* NV12 views select separate R8 luma and half-resolution RG8 chroma planes.
+ * Expose the original texture through GetResource and keep each sampled
+ * plane current even if an array slice is reused by the decoder. The view
+ * pins the shadow surface without retaining the device through its context. */
+static struct browser_surface *srv_sample_locked(struct shader_view *v)
+{
+    struct browser_surface *s=v->surface;
+    if (!s->video) return s;
+    const UINT index=v->desc.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2DARRAY ?
+        v->desc.Texture2DArray.FirstArraySlice : 0;
+    const BOOL uv=v->desc.Format==DXGI_FORMAT_R8G8_UNORM;
+    const UINT w=s->desc.Width>>uv,h=s->desc.Height>>uv;
+    struct video_slice *slice=&s->video->slice[index];
+    if (!v->plane) {
+        DXGI_SURFACE_DESC desc={w,h,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0}};
+        IDXGISurface *surface;
+        if (FAILED(create_surface_texture(&s->device->iface,&desc,FALSE,FALSE,FALSE,1,1,&surface))) return NULL;
+        v->plane=surface_impl(surface);
+        ++v->plane->pins;
+        IDXGISurface_Release(surface);
+    }
+    EnterCriticalSection(&s->video->lock);
+    if (!v->plane->uploaded || v->revision!=slice->revision) {
+        const BYTE *src=video_pixels(s,index,FALSE);
+        UINT *rgba=src ? heap_alloc((SIZE_T)w*h*4) : NULL;
+        HRESULT hr=E_FAIL;
+        if (rgba) {
+            if (uv) src+=(SIZE_T)s->pitch*s->desc.Height;
+            for (UINT y=0;y<h;y++,src+=s->pitch) {
+                UINT *row=rgba+(SIZE_T)y*w;
+                for (UINT x=0;x<w;x++)
+                    row[x]=0xff000000u|(uv ? src[2*x]|(src[2*x+1]<<8) : src[x]);
+            }
+            hr=upload_texture_level(v->plane,0,w,h,rgba,w*4);
+            heap_free(rgba);
+        }
+        if (FAILED(hr)) { LeaveCriticalSection(&s->video->lock); return NULL; }
+        v->plane->uploaded=TRUE;
+        v->revision=slice->revision;
+    }
+    LeaveCriticalSection(&s->video->lock);
+    return v->plane;
+}
+#endif
 static HRESULT WINAPI d3d_device_CreateShaderResourceView(ID3D11Device *i,ID3D11Resource *resource,
         const D3D11_SHADER_RESOURCE_VIEW_DESC *desc,ID3D11ShaderResourceView **out)
 {
@@ -119,6 +172,19 @@ static HRESULT WINAPI d3d_device_CreateShaderResourceView(ID3D11Device *i,ID3D11
             layers>1 ? D3D11_SRV_DIMENSION_TEXTURE2DARRAY : D3D11_SRV_DIMENSION_TEXTURE2D,
         .Texture2DArray={0,levels,0,layers}};
     if (view.Format==DXGI_FORMAT_UNKNOWN) view.Format=s->texture_desc.Format;
+#ifdef EXECUTE_ATLAS_DRAW
+    if (s->video) {
+        if (view.Format!=DXGI_FORMAT_R8_UNORM && view.Format!=DXGI_FORMAT_R8G8_UNORM) return E_INVALIDARG;
+        if (view.Texture2D.MipLevels==UINT_MAX) view.Texture2D.MipLevels=1;
+        if (view.Texture2D.MostDetailedMip || view.Texture2D.MipLevels!=1) return E_INVALIDARG;
+        if (view.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2DARRAY) {
+            if (view.Texture2DArray.FirstArraySlice>=layers) return E_INVALIDARG;
+            if (view.Texture2DArray.ArraySize==UINT_MAX) view.Texture2DArray.ArraySize=layers-view.Texture2DArray.FirstArraySlice;
+            if (view.Texture2DArray.ArraySize!=1) return DXGI_ERROR_UNSUPPORTED;
+        } else if (view.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D || layers!=1) return E_INVALIDARG;
+        return create_shader_view(s,resource,view,out);
+    }
+#endif
     DXGI_FORMAT sample_format=s->desc.Format;
     if (s->texture_desc.Format==DXGI_FORMAT_R24G8_TYPELESS) sample_format=DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
     if (s->texture_desc.Format==DXGI_FORMAT_R32G8X24_TYPELESS) sample_format=DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;

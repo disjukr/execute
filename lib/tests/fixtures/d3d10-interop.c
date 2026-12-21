@@ -3,7 +3,7 @@
 #define INITGUID
 #include <windows.h>
 #include <d3d10.h>
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <dxgi1_2.h>
 
 #define CHECK(expr) do { if (!(expr)) ExitProcess(1000+__LINE__); } while (0)
@@ -536,6 +536,81 @@ static void check_queries(ID3D11Device *dev,ID3D11DeviceContext *ctx)
     ID3D11Query_Release(event);
 }
 
+static void check_video(ID3D11Device *dev,ID3D11DeviceContext *ctx)
+{
+    ID3D11VideoDevice *video;
+    ID3D11VideoContext1 *vc;
+    ID3D11Device *parent;
+    CHECK(ID3D11Device_QueryInterface(dev,&IID_ID3D11VideoDevice,(void **)&video)==S_OK);
+    CHECK(ID3D11DeviceContext_QueryInterface(ctx,&IID_ID3D11VideoContext1,(void **)&vc)==S_OK);
+    ID3D11VideoContext1_GetDevice(vc,&parent);
+    CHECK(parent==dev);
+    ID3D11Device_Release(parent);
+    UINT support;
+    CHECK(ID3D11Device_CheckFormatSupport(dev,DXGI_FORMAT_NV12,&support)==S_OK);
+    CHECK((support&D3D11_FORMAT_SUPPORT_DECODER_OUTPUT) && (support&D3D11_FORMAT_SUPPORT_SHADER_SAMPLE));
+    D3D11_TEXTURE2D_DESC desc={8,6,1,2,DXGI_FORMAT_NV12,{1,0},D3D11_USAGE_DEFAULT,
+        D3D11_BIND_DECODER|D3D11_BIND_SHADER_RESOURCE};
+    ID3D11Texture2D *texture,*stage;
+    BYTE pixels[2][12*9];
+    for (UINT i=0;i<2;i++) for (UINT j=0;j<12*9;j++) pixels[i][j]=j+110*i;
+    D3D11_SUBRESOURCE_DATA initial[]={{pixels[0],12,0},{pixels[1],12,0}};
+    CHECK(ID3D11Device_CreateTexture2D(dev,&desc,initial,&texture)==S_OK);
+    ID3D11Resource *resource=(ID3D11Resource *)texture;
+    D3D11_SHADER_RESOURCE_VIEW_DESC view={.Format=DXGI_FORMAT_R8_UNORM,
+        .ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY,.Texture2DArray={0,1,1,1}};
+    ID3D11ShaderResourceView *srv;
+    CHECK(ID3D11Device_CreateShaderResourceView(dev,resource,&view,&srv)==S_OK);
+    ID3D11ShaderResourceView_Release(srv);
+    view.Format=DXGI_FORMAT_R8G8_UNORM;
+    CHECK(ID3D11Device_CreateShaderResourceView(dev,resource,&view,&srv)==S_OK);
+    ID3D11Resource *actual;
+    ID3D11ShaderResourceView_GetResource(srv,&actual);
+    CHECK(actual==resource);
+    ID3D11Resource_Release(actual);
+    ID3D11ShaderResourceView_Release(srv);
+    view.Texture2DArray.FirstArraySlice=2;
+    CHECK(ID3D11Device_CreateShaderResourceView(dev,resource,&view,&srv)==E_INVALIDARG);
+    const UINT profiles=ID3D11VideoDevice_GetVideoDecoderProfileCount(video);
+    GUID id;
+    CHECK(ID3D11VideoDevice_GetVideoDecoderProfile(video,profiles,&id)==E_INVALIDARG);
+    for (UINT i=0;i<profiles;i++) {
+        BOOL supported=FALSE;
+        CHECK(ID3D11VideoDevice_GetVideoDecoderProfile(video,i,&id)==S_OK);
+        CHECK(ID3D11VideoDevice_CheckVideoDecoderFormat(video,&id,DXGI_FORMAT_NV12,&supported)==S_OK && supported);
+        ID3D11VideoDecoderOutputView *output;
+        D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC vd={id,D3D11_VDOV_DIMENSION_TEXTURE2D,{1}},got;
+        CHECK(ID3D11VideoDevice_CreateVideoDecoderOutputView(video,resource,&vd,&output)==S_OK);
+        ID3D11VideoDecoderOutputView_GetDesc(output,&got);
+        CHECK(got.Texture2D.ArraySlice==1);
+        for (UINT j=0;j<sizeof(id);j++) CHECK(((BYTE *)&got.DecodeProfile)[j]==((BYTE *)&id)[j]);
+        ID3D11VideoDecoderOutputView_Release(output);
+    }
+    desc.Usage=D3D11_USAGE_STAGING;
+    desc.BindFlags=0;
+    desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    CHECK(ID3D11Device_CreateTexture2D(dev,&desc,NULL,&stage)==S_OK);
+    ID3D11Resource *readback=(ID3D11Resource *)stage;
+    ID3D11DeviceContext_CopyResource(ctx,readback,resource);
+    D3D11_BOX box={2,2,0,6,6,1};
+    ID3D11DeviceContext_CopySubresourceRegion(ctx,readback,0,0,0,0,resource,1,&box);
+    for (UINT i=0;i<2;i++) {
+        D3D11_MAPPED_SUBRESOURCE mapped;
+        CHECK(ID3D11DeviceContext_Map(ctx,readback,i,D3D11_MAP_READ,0,&mapped)==S_OK);
+        CHECK(mapped.RowPitch>=8);
+        for (UINT y=0;y<9;y++) for (UINT x=0;x<8;x++) {
+            BOOL patch=!i && x<4 && (y<4 || (y>=6 && y<8));
+            BYTE expected=patch ? pixels[1][(y+(y<6 ? 2 : 1))*12+x+2] : pixels[i][y*12+x];
+            CHECK(((BYTE *)mapped.pData)[y*mapped.RowPitch+x]==expected);
+        }
+        ID3D11DeviceContext_Unmap(ctx,readback,i);
+    }
+    ID3D11Texture2D_Release(stage);
+    ID3D11Texture2D_Release(texture);
+    ID3D11VideoContext1_Release(vc);
+    ID3D11VideoDevice_Release(video);
+}
+
 static void check_framebuffer(void)
 {
     HMODULE dll=LoadLibraryW(L"d3d11.dll");
@@ -543,11 +618,12 @@ static void check_framebuffer(void)
     D3D_FEATURE_LEVEL levels[]={D3D_FEATURE_LEVEL_11_0,D3D_FEATURE_LEVEL_10_1,D3D_FEATURE_LEVEL_10_0},level;
     ID3D11Device *dev;
     ID3D11DeviceContext *ctx;
-    CHECK(create && create(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    CHECK(create && create(NULL,D3D_DRIVER_TYPE_HARDWARE,NULL,D3D11_CREATE_DEVICE_BGRA_SUPPORT|D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
         levels,3,D3D11_SDK_VERSION,&dev,&level,&ctx)==S_OK);
     CHECK(level==D3D_FEATURE_LEVEL_11_0 && ID3D11Device_GetFeatureLevel(dev)==level);
     check_buffer_copies(dev,ctx);
     check_queries(dev,ctx);
+    check_video(dev,ctx);
     UINT quality;
     D3D11_TEXTURE2D_DESC desc={400,300,1,1,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,
         D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE,0,D3D11_RESOURCE_MISC_GENERATE_MIPS},actual;

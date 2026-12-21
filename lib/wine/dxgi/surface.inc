@@ -42,6 +42,10 @@ struct fixture_target;
 #endif
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_DRAW_FIXTURE)
 #define EXECUTE_ATLAS_DRAW
+#include <dxva.h>
+#include "../video-codec.h"
+struct video_planes;
+static void video_free_planes(struct video_planes *);
 enum shader_stage { STAGE_VS, STAGE_PS, STAGE_GS, STAGE_HS, STAGE_DS, STAGE_CS, STAGE_COUNT };
 #endif
 #include "d3d10-interfaces.inc"
@@ -113,6 +117,11 @@ struct browser_device {
 #endif
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
     IUnknown xaml,threading,partner;
+#ifdef EXECUTE_ATLAS_DRAW
+    ID3D11VideoDevice1 video_device;
+    ID3D11VideoContext1 video_context;
+    LONG video_profiles;
+#endif
     LONG guards;
     LONG priority,protected,latency;
 #endif
@@ -144,6 +153,7 @@ struct browser_surface {
     D3D11_TEXTURE3D_DESC volume_desc;
     UINT volume_map;
     D3D11_MAP volume_mode;
+    struct video_planes *video;
 #endif
 #ifdef EXECUTE_DXGI_RUNTIME
     RECT guard;
@@ -254,6 +264,8 @@ static HRESULT WINAPI device_query(IDXGIDevice *iface,REFIID iid,void **out)
 #ifdef EXECUTE_ATLAS_DRAW
         if (IsEqualGUID(iid,&IID_ID3D10Device))
             *out=&device->ten;
+        else if (IsEqualGUID(iid,&IID_ID3D11VideoDevice) || IsEqualGUID(iid,&IID_ID3D11VideoDevice1))
+            *out=&device->video_device;
         else
 #endif
         if (IsEqualGUID(iid,&partner_id)) *out=&device->partner;
@@ -310,6 +322,9 @@ static BOOL surface_can_retire_locked(struct browser_surface *surface)
 }
 static void surface_destroy(struct browser_surface *surface)
 {
+#ifdef EXECUTE_ATLAS_DRAW
+    if (surface->video && !surface->atlas_owner) video_free_planes(surface->video);
+#endif
 #if defined(EXECUTE_DXGI_RUNTIME) && defined(EXECUTE_D3D11_COM_FIXTURE)
     if (surface->scratch) heap_free(surface->scratch);
     if (surface->atlas_owner) {

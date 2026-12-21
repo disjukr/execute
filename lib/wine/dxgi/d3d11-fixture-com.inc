@@ -30,6 +30,15 @@ static HRESULT WINAPI d3d_context_QueryInterface(ID3D11DeviceContext *iface,REFI
 {
     if (!out) return E_POINTER;
     *out=NULL;
+#ifdef EXECUTE_ATLAS_DRAW
+    if (IsEqualGUID(iid,&IID_ID3D11VideoContext) || IsEqualGUID(iid,&IID_ID3D11VideoContext1)) {
+        *out=&d3d_context_impl(iface)->device->video_context;
+        ID3D11DeviceContext_AddRef(iface);
+        return S_OK;
+    }
+    if (IsEqualGUID(iid,&multithread_id))
+        return ID3D11Device_QueryInterface(&d3d_context_impl(iface)->device->d3d_iface,iid,out);
+#endif
     if (!IsEqualGUID(iid,&IID_IUnknown) && !IsEqualGUID(iid,&IID_ID3D11DeviceChild) &&
         !IsEqualGUID(iid,&IID_ID3D11DeviceContext) && !IsEqualGUID(iid,&IID_ID3D11DeviceContext1) &&
         !IsEqualGUID(iid,&IID_ID3D11DeviceContext2) && !IsEqualGUID(iid,&IID_ID3D11DeviceContext3) &&
@@ -119,6 +128,8 @@ D3D_PRIVATE_METHODS(d3d_device,ID3D11Device)
 D3D_PRIVATE_METHODS(d3d_context,ID3D11DeviceContext)
 D3D_PRIVATE_METHODS(d3d_texture,ID3D11Texture2D)
 #ifdef EXECUTE_ATLAS_DRAW
+#include "video-texture.inc"
+#include "video-device.inc"
 #include "d3d11-volume.inc"
 #endif
 #include "device-state.inc"
@@ -167,6 +178,7 @@ static HRESULT WINAPI d3d_device_OpenSharedResource(ID3D11Device *device,HANDLE 
     s->span=source->span;
     s->atlas=source->atlas;
     s->atlas_owner=source;
+    s->video=source->video;
     s->resource=source->resource;
     wined3d_private_store_init(&s->private_store);
     ID3D11Device_AddRef(device);
@@ -191,6 +203,8 @@ static HRESULT WINAPI d3d_device_CreateTexture2D(ID3D11Device *iface,const D3D11
 #ifdef EXECUTE_D3D11_READBACK_FIXTURE
 #ifdef EXECUTE_DXGI_RUNTIME
 #ifdef EXECUTE_ATLAS_DRAW
+    if (desc && desc->Format==DXGI_FORMAT_NV12)
+        return video_texture_create(iface,desc,initial,out);
     /* Keep the resource format for GetDesc and default view validation.
      * The renderer currently exposes one typed view per typeless family. */
     if (desc && !desc->MiscFlags) {
@@ -335,6 +349,12 @@ static void WINAPI d3d_context_UpdateSubresource(ID3D11DeviceContext *iface,ID3D
         UINT index,const D3D11_BOX *box,const void *bytes,UINT row_pitch,UINT depth_pitch)
 {
 #ifdef EXECUTE_ATLAS_DRAW
+    struct browser_surface *video=video_texture(resource);
+    if (video) {
+        if (video->device==d3d_context_impl(iface)->device && video->texture_desc.Usage==D3D11_USAGE_DEFAULT)
+            video_update(video,index,box,bytes,row_pitch);
+        return;
+    }
     if (is_volume(resource)) {
         struct browser_surface *s=d3d_volume_impl((ID3D11Texture3D *)resource);
         if (s->device!=d3d_context_impl(iface)->device || s->volume_desc.Usage!=D3D11_USAGE_DEFAULT ||
@@ -504,6 +524,7 @@ static void WINAPI d3d_context_CopyResource(ID3D11DeviceContext *iface,
         ID3D11Resource *destination,ID3D11Resource *source)
 {
 #ifdef EXECUTE_ATLAS_DRAW
+    if (video_copy(iface,destination,0,0,0,0,source,0,NULL,TRUE)) return;
     if (copy_buffer(iface,destination,0,source,NULL,TRUE)) return;
     if (is_volume(destination) || is_volume(source)) {
         copy_volume(iface,destination,0,0,0,0,source,0,NULL,TRUE);
@@ -529,6 +550,7 @@ static void WINAPI d3d_context_CopySubresourceRegion(ID3D11DeviceContext *iface,
         ID3D11Resource *source,UINT src_subresource,const D3D11_BOX *box)
 {
 #ifdef EXECUTE_ATLAS_DRAW
+    if (video_copy(iface,destination,dst_subresource,dst_x,dst_y,dst_z,source,src_subresource,box,FALSE)) return;
     if (!dst_subresource && !src_subresource && !dst_y && !dst_z &&
         copy_buffer(iface,destination,dst_x,source,box,FALSE)) return;
     if (is_volume(destination) || is_volume(source)) {
@@ -582,6 +604,8 @@ static HRESULT WINAPI d3d_context_Map(ID3D11DeviceContext *iface,ID3D11Resource 
     if (!mapped) return E_INVALIDARG;
     *mapped=(D3D11_MAPPED_SUBRESOURCE){0};
 #ifdef EXECUTE_ATLAS_DRAW
+    struct browser_surface *v=video_texture(resource);
+    if (v) return video_map(iface,v,index,mode,flags,mapped);
     if (is_volume(resource))
         return map_volume(iface,d3d_volume_impl((ID3D11Texture3D *)resource),index,mode,flags,mapped);
     if (resource && resource->lpVtbl==(const ID3D11ResourceVtbl *)&d3d_buffer_vtbl) {
@@ -645,6 +669,12 @@ static HRESULT WINAPI d3d_context_Map(ID3D11DeviceContext *iface,ID3D11Resource 
 static void WINAPI d3d_context_Unmap(ID3D11DeviceContext *iface,ID3D11Resource *resource,UINT index)
 {
 #ifdef EXECUTE_ATLAS_DRAW
+    struct browser_surface *v=video_texture(resource);
+    if (v) {
+        if (v->device==d3d_context_impl(iface)->device && index<v->texture_desc.ArraySize)
+            InterlockedExchange(&v->video->slice[index].mapped,0);
+        return;
+    }
     if (is_volume(resource)) {
         unmap_volume(iface,d3d_volume_impl((ID3D11Texture3D *)resource),index);
         return;
@@ -706,6 +736,8 @@ static void d3d_fixture_initialize(struct browser_device *device)
     device->d3d_iface.lpVtbl=&d3d_device_extended.base;
 #ifdef EXECUTE_ATLAS_DRAW
     device->ten.lpVtbl=&d10_vtbl;
+    device->video_device.lpVtbl=&video_device_vtbl;
+    device->video_context.lpVtbl=&video_context_vtbl;
 #endif
 }
 

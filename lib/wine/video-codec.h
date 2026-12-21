@@ -4,7 +4,7 @@
 #define EXECUTE_VIDEO_CODEC_H
 #include "../process/process-services.h"
 
-unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
+unsigned GuiRequest(HWND,unsigned,unsigned,const void *);
 
 enum video_command {
     VIDEO_SUPPORTED, VIDEO_OPEN_ENCODER, VIDEO_OPEN_DECODER, VIDEO_ENCODE,

@@ -69,6 +69,14 @@ static void WINAPI d3d_device_GetImmediateContext1(ID3D11Device1 *iface,ID3D11De
 { d3d_device_GetImmediateContext((ID3D11Device *)iface,(ID3D11DeviceContext **)out); }
 static HRESULT WINAPI d3d_device_CheckFormatSupport(ID3D11Device *i,DXGI_FORMAT format,UINT *support)
 {
+#ifdef EXECUTE_ATLAS_DRAW
+    if (format==DXGI_FORMAT_NV12 && support) {
+        *support=D3D11_FORMAT_SUPPORT_TEXTURE2D|D3D11_FORMAT_SUPPORT_DECODER_OUTPUT|
+            D3D11_FORMAT_SUPPORT_CPU_LOCKABLE|D3D11_FORMAT_SUPPORT_VIDEO_PROCESSOR_INPUT|
+            D3D11_FORMAT_SUPPORT_SHADER_SAMPLE|D3D11_FORMAT_SUPPORT_SHADER_LOAD;
+        return S_OK;
+    }
+#endif
     if (!support) return E_INVALIDARG;
     *support=0;
 #ifdef EXECUTE_ATLAS_DRAW

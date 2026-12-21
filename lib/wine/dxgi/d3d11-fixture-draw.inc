@@ -184,15 +184,15 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     struct browser_surface *textures[16]={0};
     for (UINT j=0;bindings && j<bindings->texture_count;j++) {
         struct shader_view *srv=context->resources[STAGE_PS][bindings->textures[j]];
-        if (srv) textures[j]=srv->surface;
-        if (textures[j] && (textures[j]==surface || !textures[j]->resource)) {
+        if (srv) textures[j]=srv_sample_locked(srv);
+        if (srv && (!textures[j] || textures[j]==surface || !textures[j]->resource)) {
             wined3d_mutex_unlock();
             d3d_fixture_unsupported();
         }
     }
-    struct browser_surface *sampled=indexed && !pairs ? context->sampled : NULL;
-    if (indexed && (!indices || first>capacity || count>capacity-first ||
-            (sampled && (sampled==surface || !sampled->resource)))) {
+    /* A texture left bound by an earlier pass has no effect on a pixel
+     * shader without texture operands. This includes video plane views. */
+    if (indexed && (!indices || first>capacity || count>capacity-first)) {
         wined3d_mutex_unlock();
         d3d_fixture_unsupported();
     }
@@ -306,9 +306,8 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
         packet[13]=context->index_offset;
         packet[14]=step;
         packet[15]=(UINT)base;
-        packet[16]=sampled ? sampled->resource : 0;
+        packet[16]=0;
         packet[17]=!context->point_clamp;
-        if (sampled) surface_retain_locked(sampled);
         buffer_retain_locked(indices);
         ++indices->submissions;
     }
@@ -399,7 +398,6 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     wined3d_mutex_unlock();
     for (UINT j=1;j<stream_count;j++) d3d_buffer_Release(&streams[j].buffer->iface);
     if (indexed) {
-        if (sampled) IDXGISurface_Release(&sampled->iface);
         d3d_buffer_Release(&indices->iface);
     }
 #endif
