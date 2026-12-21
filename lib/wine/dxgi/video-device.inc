@@ -188,14 +188,17 @@ static HRESULT WINAPI video_enum_CheckVideoProcessorFormat(ID3D11VideoProcessorE
         DXGI_FORMAT format,UINT *out)
 {
     if (!out) return E_INVALIDARG;
-    *out=format==DXGI_FORMAT_NV12 ? D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT : 0;
+    *out=format==DXGI_FORMAT_NV12 ? D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT :
+        format==DXGI_FORMAT_B8G8R8A8_UNORM ? D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT : 0;
     return S_OK;
 }
 static HRESULT WINAPI video_enum_GetVideoProcessorCaps(ID3D11VideoProcessorEnumerator *p,
         D3D11_VIDEO_PROCESSOR_CAPS *caps)
 {
     if (!caps) return E_INVALIDARG;
-    *caps=(D3D11_VIDEO_PROCESSOR_CAPS){.MaxInputStreams=1,.MaxStreamStates=1};
+    *caps=(D3D11_VIDEO_PROCESSOR_CAPS){.MaxInputStreams=1,.MaxStreamStates=1,.RateConversionCapsCount=1,
+        .DeviceCaps=D3D11_VIDEO_PROCESSOR_DEVICE_CAPS_YCbCr_MATRIX_CONVERSION|
+            D3D11_VIDEO_PROCESSOR_DEVICE_CAPS_NOMINAL_RANGE};
     return S_OK;
 }
 struct video_view {
@@ -233,5 +236,6 @@ static void WINAPI video_view_GetResource(ID3D11VideoDecoderOutputView *p,ID3D11
 static void WINAPI video_view_GetDesc(ID3D11VideoDecoderOutputView *p,D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC *out)
 { *out=video_view_impl(p)->desc; }
 #include "video-decoder.inc"
+#include "video-processor.inc"
 #undef VIDEO_CHILD_FIELDS
 #undef VIDEO_CHILD

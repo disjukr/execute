@@ -397,7 +397,8 @@ static void check_composition(IDXGIDevice *dxgi,ID3D11Device *device,ID3D11Devic
     CHECK(create_factory && create_factory(&IID_IDXGIFactory2,(void **)&f)==S_OK);
     DXGI_SWAP_CHAIN_DESC1 desc={.Width=96,.Height=64,.Format=DXGI_FORMAT_B8G8R8A8_UNORM,
         .SampleDesc={1,0},.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_SHADER_INPUT,
-        .BufferCount=2,.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,.AlphaMode=DXGI_ALPHA_MODE_IGNORE};
+        .BufferCount=2,.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,.AlphaMode=DXGI_ALPHA_MODE_IGNORE,
+        .Flags=DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO};
     IDXGISwapChain1 *chain;
     IDXGISwapChain3 *flip;
     CHECK(IDXGIFactory2_CreateSwapChainForComposition(f,(IUnknown *)device,&desc,NULL,&chain)==S_OK);
@@ -415,13 +416,31 @@ static void check_composition(IDXGIDevice *dxgi,ID3D11Device *device,ID3D11Devic
     CHECK((texture.BindFlags&D3D11_BIND_SHADER_RESOURCE) && (texture.BindFlags&D3D11_BIND_RENDER_TARGET));
     CHECK(ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)buffer,NULL,&view)==S_OK);
     ID3D11DeviceContext_ClearRenderTargetView(ctx,view,((FLOAT[4]){1,0,0,1}));
+    CHECK(IDXGISwapChain3_Present(flip,0,DXGI_PRESENT_TEST)==S_OK && !IDXGISwapChain3_GetCurrentBackBufferIndex(flip));
+    CHECK(IDXGISwapChain3_Present1(flip,0,DXGI_PRESENT_USE_DURATION,NULL)==S_OK &&
+        IDXGISwapChain3_GetCurrentBackBufferIndex(flip)==1);
+    ID3D11Texture2D *previous,*stage;
+    CHECK(IDXGISwapChain3_GetBuffer(flip,2,&IID_ID3D11Texture2D,(void **)&previous)==DXGI_ERROR_INVALID_CALL);
+    CHECK(IDXGISwapChain3_GetBuffer(flip,1,&IID_ID3D11Texture2D,(void **)&previous)==S_OK && previous!=buffer);
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,view,((FLOAT[4]){0,1,0,1}));
+    texture.Usage=D3D11_USAGE_STAGING;
+    texture.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    texture.BindFlags=0;
+    CHECK(ID3D11Device_CreateTexture2D(device,&texture,NULL,&stage)==S_OK);
+    for (UINT i=0;i<2;i++) {
+        D3D11_MAPPED_SUBRESOURCE data;
+        ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)stage,(ID3D11Resource *)(i ? previous : buffer));
+        CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ,0,&data)==S_OK);
+        CHECK(*(UINT *)data.pData==(i ? 0xffff0000 : 0xff00ff00));
+        ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+    }
+    ID3D11Texture2D_Release(stage);
+    ID3D11Texture2D_Release(previous);
     ID3D11RenderTargetView_Release(view);
     ID3D11Texture2D_Release(buffer);
-    CHECK(IDXGISwapChain3_Present(flip,0,DXGI_PRESENT_TEST)==S_OK && !IDXGISwapChain3_GetCurrentBackBufferIndex(flip));
-    CHECK(IDXGISwapChain3_Present1(flip,0,0,NULL)==S_OK && IDXGISwapChain3_GetCurrentBackBufferIndex(flip)==1);
     CHECK(visual->vt->set_content(visual,(IUnknown *)flip)==S_OK);
     CHECK(dc->vt->commit(dc)==S_OK);
-    CHECK(IDXGISwapChain3_ResizeBuffers1(flip,0,100,80,DXGI_FORMAT_UNKNOWN,0,NULL,NULL)==S_OK);
+    CHECK(IDXGISwapChain3_ResizeBuffers1(flip,0,100,80,DXGI_FORMAT_UNKNOWN,desc.Flags,NULL,NULL)==S_OK);
     CHECK(!IDXGISwapChain3_GetCurrentBackBufferIndex(flip));
     CHECK(IDXGISwapChain3_Release(flip)>0);
     CHECK(dc->vt->commit(dc)==S_OK);
@@ -610,6 +629,76 @@ static void check_queries(ID3D11Device *dev,ID3D11DeviceContext *ctx)
     ID3D11Query_Release(event);
 }
 
+static void check_video_processor(ID3D11Device *dev,ID3D11DeviceContext *ctx,ID3D11VideoDevice *video,
+        ID3D11VideoContext1 *vc,ID3D11Resource *source)
+{
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC desc={.InputFrameFormat=D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
+        .InputFrameRate={30,1},.InputWidth=8,.InputHeight=6,.OutputFrameRate={30,1},.OutputWidth=32,.OutputHeight=20};
+    ID3D11VideoProcessorEnumerator *e;
+    ID3D11VideoProcessor *vp;
+    CHECK(ID3D11VideoDevice_CreateVideoProcessorEnumerator(video,&desc,&e)==S_OK);
+    D3D11_VIDEO_PROCESSOR_CAPS caps;
+    UINT support;
+    CHECK(ID3D11VideoProcessorEnumerator_GetVideoProcessorCaps(e,&caps)==S_OK && caps.RateConversionCapsCount);
+    CHECK(ID3D11VideoProcessorEnumerator_CheckVideoProcessorFormat(e,DXGI_FORMAT_NV12,&support)==S_OK &&
+        (support&D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT));
+    CHECK(ID3D11VideoProcessorEnumerator_CheckVideoProcessorFormat(e,DXGI_FORMAT_B8G8R8A8_UNORM,&support)==S_OK &&
+        (support&D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT));
+    CHECK(ID3D11VideoDevice_CreateVideoProcessor(video,e,0,&vp)==S_OK);
+    BYTE yuv[8*9];
+    for (UINT i=0;i<sizeof(yuv);i++) yuv[i]=i>=48 ? 128 : i%8<4 ? 16 : 235;
+    ID3D11DeviceContext_UpdateSubresource(ctx,source,1,NULL,yuv,8,0);
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC in_desc={.ViewDimension=D3D11_VPIV_DIMENSION_TEXTURE2D,.Texture2D={0,1}};
+    ID3D11VideoProcessorInputView *in;
+    CHECK(ID3D11VideoDevice_CreateVideoProcessorInputView(video,source,e,&in_desc,&in)==S_OK);
+    D3D11_TEXTURE2D_DESC td={32,20,1,1,DXGI_FORMAT_B8G8R8A8_UNORM,{1,0},D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET};
+    ID3D11Texture2D *target,*stage;
+    CHECK(ID3D11Device_CreateTexture2D(dev,&td,NULL,&target)==S_OK);
+    ID3D11Resource *dest=(ID3D11Resource *)target;
+    ID3D11RenderTargetView *rt;
+    CHECK(ID3D11Device_CreateRenderTargetView(dev,dest,NULL,&rt)==S_OK);
+    ID3D11DeviceContext_ClearRenderTargetView(ctx,rt,((FLOAT[4]){0,1,0,1}));
+    ID3D11RenderTargetView_Release(rt);
+    ID3D11VideoProcessorOutputView *out;
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC out_desc={.ViewDimension=D3D11_VPOV_DIMENSION_TEXTURE2D};
+    CHECK(ID3D11VideoDevice_CreateVideoProcessorOutputView(video,dest,e,&out_desc,&out)==S_OK);
+    const RECT crop={4,0,8,6},area={8,4,24,16},clip={2,2,30,18};
+    const D3D11_VIDEO_COLOR blue={.RGBA={0,0,1,1}};
+    ID3D11VideoContext1_VideoProcessorSetOutputTargetRect(vc,vp,TRUE,&clip);
+    ID3D11VideoContext1_VideoProcessorSetOutputBackgroundColor(vc,vp,FALSE,&blue);
+    ID3D11VideoContext1_VideoProcessorSetStreamSourceRect(vc,vp,0,TRUE,&crop);
+    ID3D11VideoContext1_VideoProcessorSetStreamDestRect(vc,vp,0,TRUE,&area);
+    ID3D11VideoContext1_VideoProcessorSetStreamColorSpace1(vc,vp,0,DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709);
+    ID3D11VideoContext1_VideoProcessorSetStreamAutoProcessingMode(vc,vp,0,FALSE);
+    RECT got;
+    BOOL enabled;
+    ID3D11VideoContext1_VideoProcessorGetStreamSourceRect(vc,vp,0,&enabled,&got);
+    CHECK(enabled && got.left==4 && got.right==8);
+    D3D11_VIDEO_PROCESSOR_STREAM stream={.Enable=TRUE,.pInputSurface=in};
+    CHECK(ID3D11VideoContext1_VideoProcessorBlt(vc,vp,out,0,0,NULL)==E_INVALIDARG);
+    CHECK(ID3D11VideoContext1_VideoProcessorBlt(vc,vp,out,0,1,&stream)==S_OK);
+    td.Usage=D3D11_USAGE_STAGING;
+    td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    td.BindFlags=0;
+    CHECK(ID3D11Device_CreateTexture2D(dev,&td,NULL,&stage)==S_OK);
+    ID3D11DeviceContext_CopyResource(ctx,(ID3D11Resource *)stage,dest);
+    D3D11_MAPPED_SUBRESOURCE data;
+    CHECK(ID3D11DeviceContext_Map(ctx,(ID3D11Resource *)stage,0,D3D11_MAP_READ,0,&data)==S_OK);
+    for (UINT y=0;y<20;y++) for (UINT x=0;x<32;x++) {
+        const UINT value=*(UINT *)((BYTE *)data.pData+y*data.RowPitch+x*4);
+        if (x<2 || x>=30 || y<2 || y>=18) CHECK(value==0xff00ff00);
+        else if (x<8 || x>=24 || y<4 || y>=16) CHECK(value==0xff0000ff);
+        else CHECK((value&0xfffefefe)==0xfffefefe);
+    }
+    ID3D11DeviceContext_Unmap(ctx,(ID3D11Resource *)stage,0);
+    ID3D11Texture2D_Release(stage);
+    ID3D11VideoProcessorOutputView_Release(out);
+    ID3D11Texture2D_Release(target);
+    ID3D11VideoProcessorInputView_Release(in);
+    ID3D11VideoProcessor_Release(vp);
+    ID3D11VideoProcessorEnumerator_Release(e);
+}
+
 static void check_video(ID3D11Device *dev,ID3D11DeviceContext *ctx)
 {
     ID3D11VideoDevice *video;
@@ -680,6 +769,7 @@ static void check_video(ID3D11Device *dev,ID3D11DeviceContext *ctx)
         ID3D11DeviceContext_Unmap(ctx,readback,i);
     }
     ID3D11Texture2D_Release(stage);
+    check_video_processor(dev,ctx,video,vc,resource);
     ID3D11Texture2D_Release(texture);
     ID3D11VideoContext1_Release(vc);
     ID3D11VideoDevice_Release(video);

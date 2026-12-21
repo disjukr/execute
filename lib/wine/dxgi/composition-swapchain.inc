@@ -1,12 +1,12 @@
 /*
  * Handle-backed composition swap chains for the browser D3D11 device.
- * DXGI exposes buffer zero to the immediate context. Immutable snapshots
- * hold presented buffers while the next frame reuses the render target.
+ * D3D11 references stay attached to their buffer index across flips.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 struct composition_chain {
     struct window_swapchain base;
     DXGI_SWAP_CHAIN_DESC1 desc;
+    ID3D11Texture2D *history[DXGI_MAX_SWAP_CHAIN_BUFFERS-1];
     HANDLE surface, ready;
     UINT snapshot, latency, back_buffer;
     DXGI_MATRIX_3X2_F matrix;
@@ -41,6 +41,8 @@ static ULONG WINAPI composition_release(IDXGISwapChain3 *iface)
         if (chain->ready) CloseHandle(chain->ready);
         if (chain->surface) CloseHandle(chain->surface);
         if (base->texture) ID3D11Texture2D_Release(base->texture);
+        for (UINT i=1;i<DXGI_MAX_SWAP_CHAIN_BUFFERS;i++)
+            if (chain->history[i-1]) ID3D11Texture2D_Release(chain->history[i-1]);
         wined3d_private_store_cleanup(&base->private_store);
         IDXGIFactory1_Release(base->factory);
         IDXGIDevice_Release(base->device);
@@ -48,13 +50,45 @@ static ULONG WINAPI composition_release(IDXGISwapChain3 *iface)
     }
     return refs;
 }
+static HRESULT WINAPI composition_buffer(IDXGISwapChain3 *iface,UINT index,REFIID iid,void **out)
+{
+    if (!out) return E_POINTER;
+    *out=NULL;
+    struct composition_chain *chain=composition_chain_impl(iface);
+    wined3d_mutex_lock();
+    ID3D11Texture2D *texture=index>=chain->desc.BufferCount ? NULL :
+        index ? chain->history[index-1] : chain->base.texture;
+    HRESULT hr=texture ? ID3D11Texture2D_QueryInterface(texture,iid,out) : DXGI_ERROR_INVALID_CALL;
+    wined3d_mutex_unlock();
+    return hr;
+}
+static void composition_flip(struct composition_chain *chain)
+{
+    /* Rotate the GPU allocations, keeping existing views and private data
+     * on their D3D11 identities. GetBuffer(1) now sees the last present. */
+    wined3d_mutex_lock();
+    struct browser_surface *front=d3d_texture_impl(chain->base.texture);
+    for (UINT i=1;i<chain->desc.BufferCount;i++) {
+        struct browser_surface *prev=d3d_texture_impl(chain->history[i-1]);
+        UINT resource=prev->resource;
+        BOOL uploaded=prev->uploaded;
+        prev->resource=front->resource;
+        prev->uploaded=front->uploaded;
+        front->resource=resource;
+        front->uploaded=uploaded;
+    }
+    chain->back_buffer=(chain->back_buffer+1)%chain->desc.BufferCount;
+    wined3d_mutex_unlock();
+}
 static HRESULT WINAPI composition_present(IDXGISwapChain3 *iface,UINT sync,UINT flags)
 {
     struct composition_chain *chain=composition_chain_impl(iface);
     struct window_swapchain *base=&chain->base;
     IDXGISurface *surface;
     UINT snapshot;
-    if (sync>4 || flags&~(DXGI_PRESENT_TEST|DXGI_PRESENT_DO_NOT_WAIT|DXGI_PRESENT_RESTART))
+    UINT allowed=DXGI_PRESENT_TEST|DXGI_PRESENT_DO_NOT_WAIT|DXGI_PRESENT_RESTART|DXGI_PRESENT_USE_DURATION;
+    if (!sync && (chain->desc.Flags&DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)) allowed|=DXGI_PRESENT_ALLOW_TEARING;
+    if (sync>4 || flags&~allowed)
         return DXGI_ERROR_INVALID_CALL;
     if (flags&DXGI_PRESENT_TEST) return S_OK;
     HRESULT hr=ID3D11Texture2D_QueryInterface(base->texture,&IID_IDXGISurface,(void **)&surface);
@@ -66,7 +100,7 @@ static HRESULT WINAPI composition_present(IDXGISwapChain3 *iface,UINT sync,UINT 
             if (SUCCEEDED(hr)) {
                 const UINT previous=chain->snapshot;
                 chain->snapshot=snapshot;
-                chain->back_buffer=(chain->back_buffer+1)%chain->desc.BufferCount;
+                composition_flip(chain);
                 InterlockedIncrement(&base->presents);
                 if (previous) ExecuteDxgiDropSnapshot(previous);
             } else ExecuteDxgiDropSnapshot(snapshot);
@@ -93,18 +127,31 @@ static HRESULT WINAPI composition_resize(IDXGISwapChain3 *iface,UINT count,UINT 
         return DXGI_ERROR_INVALID_CALL;
     if (width>GRAPHICS_RENDER_TARGET_MAX_EDGE || height>GRAPHICS_RENDER_TARGET_MAX_EDGE)
         return DXGI_ERROR_UNSUPPORTED;
-    ID3D11Texture2D *texture=NULL;
+    ID3D11Texture2D *buffers[DXGI_MAX_SWAP_CHAIN_BUFFERS]={0};
     const D3D11_TEXTURE2D_DESC desc={width,height,1,1,chain->desc.Format,chain->desc.SampleDesc,
         D3D11_USAGE_DEFAULT,D3D11_BIND_RENDER_TARGET|
         (chain->desc.BufferUsage&DXGI_USAGE_SHADER_INPUT ? D3D11_BIND_SHADER_RESOURCE : 0),0,0};
-    HRESULT hr=ID3D11Device_CreateTexture2D(&device_impl(base->device)->d3d_iface,&desc,NULL,&texture);
-    if (FAILED(hr)) return hr;
-    if (base->texture) ID3D11Texture2D_Release(base->texture);
-    base->texture=texture;
+    for (UINT i=0;i<count;i++) {
+        HRESULT hr=ID3D11Device_CreateTexture2D(&device_impl(base->device)->d3d_iface,&desc,NULL,&buffers[i]);
+        if (FAILED(hr)) {
+            for (UINT j=0;j<i;j++) ID3D11Texture2D_Release(buffers[j]);
+            return hr;
+        }
+    }
+    wined3d_mutex_lock();
+    for (UINT i=0;i<DXGI_MAX_SWAP_CHAIN_BUFFERS;i++) {
+        ID3D11Texture2D **slot=i ? &chain->history[i-1] : &base->texture;
+        ID3D11Texture2D *previous=*slot;
+        *slot=buffers[i];
+        buffers[i]=previous;
+    }
     base->desc.BufferDesc.Width=chain->desc.Width=width;
     base->desc.BufferDesc.Height=chain->desc.Height=height;
     base->desc.BufferCount=chain->desc.BufferCount=count;
     chain->back_buffer=0;
+    wined3d_mutex_unlock();
+    for (UINT i=0;i<DXGI_MAX_SWAP_CHAIN_BUFFERS;i++)
+        if (buffers[i]) ID3D11Texture2D_Release(buffers[i]);
     return S_OK;
 }
 static HRESULT WINAPI composition_desc(IDXGISwapChain3 *iface,DXGI_SWAP_CHAIN_DESC1 *desc)
@@ -235,7 +282,7 @@ static HRESULT WINAPI composition_resize1(IDXGISwapChain3 *iface,UINT count,UINT
 static const IDXGISwapChain3Vtbl composition_chain_vtbl={
     composition_query,BASE_METHOD(AddRef),composition_release,
     BASE_METHOD(SetPrivateData),BASE_METHOD(SetPrivateDataInterface),BASE_METHOD(GetPrivateData),
-    BASE_METHOD(GetParent),BASE_METHOD(GetDevice),composition_present,BASE_METHOD(GetBuffer),
+    BASE_METHOD(GetParent),BASE_METHOD(GetDevice),composition_present,composition_buffer,
     BASE_METHOD(SetFullscreenState),BASE_METHOD(GetFullscreenState),BASE_METHOD(GetDesc),
     composition_resize,BASE_METHOD(ResizeTarget),BASE_METHOD(GetContainingOutput),
     BASE_METHOD(GetFrameStatistics),BASE_METHOD(GetLastPresentCount),
@@ -285,7 +332,8 @@ static HRESULT WINAPI factory_media_create(IDXGIFactoryMedia *iface,IUnknown *un
         (desc->BufferUsage&~DXGI_USAGE_SHADER_INPUT)!=DXGI_USAGE_RENDER_TARGET_OUTPUT ||
         (desc->SwapEffect!=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL && desc->SwapEffect!=DXGI_SWAP_EFFECT_FLIP_DISCARD) ||
         (desc->AlphaMode!=DXGI_ALPHA_MODE_PREMULTIPLIED && desc->AlphaMode!=DXGI_ALPHA_MODE_IGNORE) ||
-        (desc->Flags&~DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
+        (desc->Flags&~(DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT|
+            DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO|DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)))
         return DXGI_ERROR_UNSUPPORTED;
     IDXGIDevice *device=NULL;
     if (FAILED(IUnknown_QueryInterface(unknown,&IID_IDXGIDevice,(void **)&device)) || !device)
