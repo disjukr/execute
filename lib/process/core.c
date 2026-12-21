@@ -2390,6 +2390,31 @@ static uint64_t guest_focus_callback(uint32_t hwnd,unsigned stage,uint64_t scrat
     guest_read(words,scratch,sizeof(words));
     return (uint64_t)words[0] | ((uint64_t)words[1]<<32);
 }
+/* NtUserSetFocus can be called directly from a Wine PE, bypassing the
+ * USER32 SetActiveWindow wrapper. Revalidate the HWND after each callback. */
+static void guest_focus_activation(uint32_t hwnd,int activating,int foreground,uint32_t other,uint64_t scratch)
+{
+    uint64_t proc=guest_focus_callback(hwnd,FOCUS_NOTIFY_PREVIOUS,scratch);
+    if (proc) enter_guest_callback(proc,hwnd,0x0086,activating && foreground,other); /* WM_NCACTIVATE */
+    proc=guest_focus_callback(hwnd,FOCUS_NOTIFY_PREVIOUS,scratch);
+    if (proc) enter_guest_callback(proc,hwnd,0x0006,activating,other); /* WM_ACTIVATE */
+}
+
+static int activate_guest_focus_root(uint32_t top,uint64_t scratch)
+{
+    uint32_t state[4];
+    if (!gui_request(top,GUI_SET_ACTIVE_WINDOW,UINT32_MAX,scratch)) return 0;
+    guest_read(state,scratch,sizeof(state));
+    const uint32_t previous=state[0];
+    if (previous!=top) {
+        if (previous) guest_focus_activation(previous,0,0,top,scratch);
+        if (!gui_request(top,GUI_SET_ACTIVE_WINDOW,previous,scratch)) return 0;
+        guest_read(state,scratch,sizeof(state));
+        guest_focus_activation(top,1,state[2],previous,scratch);
+    }
+    return input_window(WINDOW_INPUT_ACTIVE)==top;
+}
+
 static uint32_t change_guest_focus(uint32_t hwnd)
 {
     const uint64_t scratch=gui_stack_packet(16);
@@ -2403,6 +2428,11 @@ static uint32_t change_guest_focus(uint32_t hwnd)
         return 0;
     }
     guest_read(words,scratch,sizeof(words));
+    if (words[3]) {
+        if (!activate_guest_focus_root(words[3],scratch) ||
+            !gui_request(hwnd,GUI_CHANGE_FOCUS,FOCUS_COMMIT,scratch)) return 0;
+        guest_read(words,scratch,sizeof(words));
+    }
     if (words[0]) {
         set_last_error(words[0]);
         return 0;

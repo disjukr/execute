@@ -221,7 +221,6 @@ static void check_guest_focus(WCHAR *cmd)
     if (SET_FOCUS(a)!=a || focus_events!=2) ExitProcess(83);
     SetLastError(124);
     if (SET_FOCUS(disabled) || GetLastError()!=124 ||
-        SET_FOCUS(inactive) || GetLastError()!=ERROR_CALL_NOT_IMPLEMENTED ||
         SET_FOCUS(invalid) || GetLastError()!=ERROR_INVALID_WINDOW_HANDLE ||
         SET_FOCUS(foreign) || GetLastError()!=ERROR_ACCESS_DENIED ||
         FOCUS()!=a || ACTIVE()!=root || FOREGROUND()!=root || focus_events!=2) ExitProcess(84);
@@ -237,6 +236,14 @@ static void check_guest_focus(WCHAR *cmd)
     check_focus_event(5,c,WM_KILLFOCUS,NULL,NULL);
     if (SET_FOCUS(NULL) || focus_events!=6) ExitProcess(87);
     end_focus_trace();
+
+    /* A hidden popup is eligible for keyboard focus, including when a
+     * child restores focus to its previously inactive top level. */
+    SET_FOCUS(inactive);
+    if (ACTIVE()!=inactive || FOCUS()!=inactive || FOREGROUND()!=inactive || IsWindowVisible(inactive))
+        ExitProcess(114);
+    SET_FOCUS(a);
+    if (ACTIVE()!=root || FOCUS()!=a || FOREGROUND()!=root) ExitProcess(115);
 }
 static HWND dialog_item(HWND parent,INT id)
 {
