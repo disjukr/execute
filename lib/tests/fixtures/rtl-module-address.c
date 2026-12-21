@@ -6,9 +6,40 @@ typedef unsigned long long UINT_PTR;
 #define IMPORT(type) __declspec(dllimport) type __stdcall
 IMPORT(void *) RtlPcToFileHeader(void *, void **);
 IMPORT(void *) RtlFindExportedRoutineByName(void *, const char *);
+IMPORT(BYTE *) RtlGetCurrentPeb(void);
 IMPORT(void *) GetModuleHandleW(const WCHAR *);
+IMPORT(ULONG) GetModuleFileNameW(void *, WCHAR *, ULONG);
+IMPORT(ULONG) GetSystemDirectoryW(WCHAR *, ULONG);
+IMPORT(int) lstrcmpiW(const WCHAR *, const WCHAR *);
 IMPORT(void *) GetProcAddress(void *, const char *);
 IMPORT(void) ExitProcess(ULONG);
+
+static int in_system_directory(void *module, const WCHAR *leaf)
+{
+    WCHAR path[260], expected[260];
+    ULONG n = GetSystemDirectoryW(expected, 260);
+    if (!module || !n || n >= 259 || !GetModuleFileNameW(module, path, 260)) return 0;
+    expected[n++] = '\\';
+    while (*leaf && n < 259) expected[n++] = *leaf++;
+    expected[n] = 0;
+    return !*leaf && !lstrcmpiW(path, expected);
+}
+
+static int bootstrap_order(void *nt, void *base, void *kernel)
+{
+    // AMD64 PEB.Ldr and PEB_LDR_DATA.InInitializationOrderModuleList.
+    BYTE *ldr = *(BYTE **)(RtlGetCurrentPeb() + 0x18);
+    BYTE *head = ldr + 0x30;
+    int phase = 0;
+    for (BYTE *link = *(BYTE **)head; link != head; link = *(BYTE **)link) {
+        void *module = *(void **)(link + 0x10); // DllBase relative to the list link
+        if (!phase && module != nt) return 0;
+        if (module == nt && phase++ != 0) return 0;
+        if (module == base && phase++ != 1) return 0;
+        if (module == kernel && phase++ != 2) return 0;
+    }
+    return phase == 3;
+}
 
 static int maps_to(void *pc, void *expected)
 {
@@ -38,6 +69,11 @@ void start(void)
     void *kernel = GetModuleHandleW(L"kernel32.dll");
     void *nt = GetModuleHandleW(L"ntdll.dll");
     if (!kernel || !nt || kernel == nt || kernel == image || nt == image) ExitProcess(3);
+    void *base = GetModuleHandleW(L"kernelbase.dll");
+    if (!in_system_directory(nt, L"ntdll.dll") ||
+        !in_system_directory(base, L"kernelbase.dll") ||
+        !in_system_directory(kernel, L"kernel32.dll")) ExitProcess(12);
+    if (!bootstrap_order(nt, base, kernel)) ExitProcess(13);
     void *heap = GetProcAddress(kernel, "GetProcessHeap");
     void *lookup = GetProcAddress(nt, "RtlPcToFileHeader");
     if (!heap || !lookup || !maps_to(heap, kernel) || !maps_to(lookup, nt))

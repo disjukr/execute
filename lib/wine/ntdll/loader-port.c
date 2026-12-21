@@ -28,6 +28,15 @@ WINE_MODREF *register_image(HMODULE base, const WCHAR *path, BOOL package_image,
     if (module) {
         module->package_image = package_image;
         module->embedded = embedded;
+        /* Wine's build_ntdll_module and LdrInitializeThunk establish these
+         * nodes before import binding. The guest mapper replaces both steps.
+         * Dependency traversal excludes the two bootstrap nodes. */
+        if (embedded && !wcsnicmp(module->ldr.BaseDllName.Buffer,L"ntdll.dll",10)) {
+            module->ldr.Flags &= ~LDR_DONT_RESOLVE_REFS;
+            node_ntdll = module->ldr.DdagNode;
+        }
+        if (embedded && !wcsnicmp(module->ldr.BaseDllName.Buffer,L"kernel32.dll",13))
+            node_kernel32 = module->ldr.DdagNode;
     }
     return module;
 }
@@ -705,6 +714,14 @@ NTSTATUS attach_dependencies(WINE_MODREF *exe)
 {
     RtlEnterCriticalSection(&loader_section);
     NTSTATUS status = start_guest_tls();
+    if (!status && node_ntdll) status = process_attach(node_ntdll, NtCurrentTeb()->Peb);
+    if (!status && node_kernel32) {
+        /* The embedded kernel32 imports KernelBase through forwarders.
+         * Attach an already mapped system provider before its facade. */
+        WINE_MODREF *base = find_absolute_module(L"C:\\Windows\\System32\\kernelbase.dll");
+        if (base) status = process_attach(base->ldr.DdagNode, NtCurrentTeb()->Peb);
+        if (!status) status = process_attach(node_kernel32, NtCurrentTeb()->Peb);
+    }
     if (!status)
         status = walk_node_dependencies(exe->ldr.DdagNode, NtCurrentTeb()->Peb, process_attach);
     if (!status && exe->ldr.TlsIndex == -1)
