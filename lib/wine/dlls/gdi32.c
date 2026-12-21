@@ -138,6 +138,7 @@ struct window_dc_raster {
 struct window_dc_backing {
     LONG refs;
     volatile LONG glass_child;
+    volatile LONG upload_serial;
     struct window_dc_raster *current;
 };
 typedef struct browser_device {
@@ -1670,7 +1671,47 @@ static HDC create_display_metrics_dc(BOOL borrowed)
     return hdc;
 }
 #include "gdi-window-dc.h"
+#define SwapBuffers dispatch_swap_buffers
 #include "wine-gdi-opengl.inc"
+#undef SwapBuffers
+
+/* A software WGL driver can copy the completed frame with StretchDIBits
+ * from inside wglSwapBuffers. A CS_OWNDC window does not have to release
+ * that DC or receive another WM_PAINT. Only publish a changed raster here,
+ * since other drivers can present directly to the same browser surface. */
+void SurfacePresent(HWND,void *,SIZE_T);
+
+static LONG window_upload_serial(HDC hdc,BOOL present,LONG previous)
+{
+    DWORD saved=GetLastError();
+    LONG serial=0;
+    DC *dc=get_dc_ptr(hdc);
+    if (dc) {
+        browser_device *view=dc->physDev!=&dc->nulldrv && !as_printer_device(dc) ?
+            (browser_device *)dc->physDev : NULL;
+        if (view && view->window_backing) {
+            serial=InterlockedCompareExchange(&view->window_backing->upload_serial,0,0);
+            if (present && previous!=serial && view->hwnd && view->tid==GetCurrentThreadId()) {
+                unsigned rect[4];
+                if (GuiRequest(view->hwnd,GUI_CLIENT_RECT,1,rect) &&
+                    rect[0]==dc->device_rect.right && rect[1]==dc->device_rect.bottom &&
+                    WindowQuery(view->hwnd,GUI_QUERY_WINDOW_RELATION,WINDOW_QUERY_VISIBLE))
+                    SurfacePresent(view->hwnd,view->dib.bits.ptr,(SIZE_T)rect[0]*rect[1]*4);
+            }
+        }
+        release_dc_ptr(dc);
+    }
+    RtlSetLastWin32Error(saved);
+    return serial;
+}
+
+BOOL WINAPI SwapBuffers(HDC hdc)
+{
+    LONG before=window_upload_serial(hdc,FALSE,0);
+    BOOL swapped=dispatch_swap_buffers(hdc);
+    if (swapped) window_upload_serial(hdc,TRUE,before);
+    return swapped;
+}
 
 HDC WINAPI CreateDCW(LPCWSTR driver, LPCWSTR device, LPCWSTR port, const DEVMODEW *mode)
 {

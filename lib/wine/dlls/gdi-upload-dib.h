@@ -111,6 +111,10 @@ static BOOL draw_uploaded_dib(DC *dc,const struct upload_dib *dib,const void *bi
     RECT bounds={0,0,dib->width,rows};
     result=copy_dib(dc,&bounds,&target,&source,indexed ? COPY_INDEX8 : COPY_BGRX,
                     dst,src,mapped,op,pattern ? &brush : NULL);
+    if (result && dc->physDev!=&dc->nulldrv && !as_printer_device(dc)) {
+        browser_device *view=(browser_device *)dc->physDev;
+        if (view->window_backing) InterlockedIncrement(&view->window_backing->upload_serial);
+    }
 done:
     if (storage) free(storage);
     if (brush.handle) GDI_ReleaseObj(brush.handle);
