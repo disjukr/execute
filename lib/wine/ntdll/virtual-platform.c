@@ -655,6 +655,9 @@ __attribute__((import_module("browser"),import_name("fileInformation")))
 extern unsigned browser_file_information(unsigned handle,unsigned operation,uint64_t *value);
 __attribute__((import_module("browser"),import_name("fileReadSection")))
 extern unsigned browser_read_file_section(unsigned handle,void *frames,uint64_t length,unsigned executable);
+__attribute__((import_module("browser"),import_name("knownDllImage")))
+extern unsigned browser_known_dll_image(const WCHAR *name,unsigned chars,BOOL insensitive,
+                                         BOOL i386,void *dest,unsigned capacity);
 enum file_mapping_operation { FILE_MAP_BEGIN, FILE_MAP_SYNC, FILE_MAP_DETACH, FILE_MAP_RELEASE };
 __attribute__((import_module("browser"),import_name("fileMapping")))
 extern unsigned browser_file_mapping(unsigned handle,unsigned operation,void *frames,size_t length,size_t offset);
@@ -695,8 +698,9 @@ static unsigned section_objects,section_handles,max_section_objects,max_section_
 
 struct guest_section_name {
     WCHAR text[MAX_PATH];
-    unsigned chars, flags;
+    unsigned chars, flags, known_prefix;
 };
+static const WCHAR known_dlls[]=L"\\KnownDlls\\",known_dlls32[]=L"\\KnownDlls32\\";
 
 WINE_IMPORT("RtlUpcaseUnicodeChar") uint16_t guest_section_upcase(uint16_t);
 
@@ -784,7 +788,7 @@ uint32_t validate_guest_object_descriptor(uintptr_t address,int reopen)
  * rooted in a handle is the guest's validated BaseNamedObjects directory. */
 static NTSTATUS read_section_name(uintptr_t attributes,BOOL creating,struct guest_section_name *name)
 {
-    name->chars=name->flags=0;
+    name->chars=name->flags=name->known_prefix=0;
     if (!attributes) return creating ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
     OBJECT_ATTRIBUTES attr;
     if (!guest_can_access(attributes,sizeof(attr),READ)) return STATUS_ACCESS_VIOLATION;
@@ -813,6 +817,21 @@ static NTSTATUS read_section_name(uintptr_t attributes,BOOL creating,struct gues
         NTSTATUS status=validate_guest_section_directory((uintptr_t)attr.RootDirectory,creating);
         if (status) return status;
     } else {
+        const WCHAR *dirs[]={known_dlls,known_dlls32};
+        const unsigned lengths[]={ARRAY_SIZE(known_dlls)-1,ARRAY_SIZE(known_dlls32)-1};
+        for (unsigned i=0;i<ARRAY_SIZE(dirs);i++) {
+            const unsigned n=lengths[i];
+            if (chars==n-1 && section_name_equal(name->text,dirs[i],n-1,insensitive))
+                return STATUS_OBJECT_TYPE_MISMATCH;
+            if (chars<n || !section_name_equal(name->text,dirs[i],n,insensitive)) continue;
+            if (creating) return STATUS_ACCESS_DENIED;
+            if (chars==n) return STATUS_OBJECT_NAME_INVALID;
+            /* Keep the directory in the key so BaseNamedObjects and both
+             * system architectures have distinct section namespaces. */
+            name->chars=chars;
+            name->known_prefix=n;
+            return STATUS_SUCCESS;
+        }
         static const WCHAR base[]=L"\\BaseNamedObjects\\";
         start=ARRAY_SIZE(base)-1;
         if (chars<=start || !section_name_equal(name->text,base,start,insensitive))
@@ -1082,6 +1101,8 @@ __attribute__((export_name("inheritSection"))) unsigned inherit_section(unsigned
     return copy_guest_section(handle);
 }
 
+static NTSTATUS open_known_dll_section(uintptr_t output,unsigned access,struct guest_section_name *name);
+
 uint32_t open_guest_section(uintptr_t output,uint32_t access,uintptr_t attributes)
 {
     reap_section_handles();
@@ -1091,10 +1112,12 @@ uint32_t open_guest_section(uintptr_t output,uint32_t access,uintptr_t attribute
     NTSTATUS status=read_section_name(attributes,FALSE,&name);
     if (status) return status;
     begin_mapping();
-    struct guest_section *section=find_named_section(&name);
     if (!guest_can_access(output,8,WRITE)) status=STATUS_ACCESS_VIOLATION;
-    else if (!section) status=STATUS_OBJECT_NAME_NOT_FOUND;
-    else status=publish_section_handle(section,access,name.flags,output);
+    else if (name.known_prefix) status=open_known_dll_section(output,access,&name);
+    else {
+        struct guest_section *section=find_named_section(&name);
+        status=section ? publish_section_handle(section,access,name.flags,output) : STATUS_OBJECT_NAME_NOT_FOUND;
+    }
     end_mapping();
     return status;
 }
@@ -1131,6 +1154,43 @@ static NTSTATUS section_image_layout(struct guest_section *section,const BYTE *d
     section->headers=headers;
     section->file_length=length;
     return STATUS_SUCCESS;
+}
+
+/* Use the original PE bytes, not a copy of the loaded image with its IAT
+ * and relocations applied. This path never opens a host or guest file. */
+static NTSTATUS open_known_dll_section(uintptr_t output,unsigned access,struct guest_section_name *name)
+{
+    const WCHAR *leaf=name->text+name->known_prefix;
+    const unsigned chars=name->chars-name->known_prefix;
+    const BOOL insensitive=!!(name->flags&OBJ_CASE_INSENSITIVE);
+    const BOOL i386=name->known_prefix==ARRAY_SIZE(known_dlls32)-1;
+    const unsigned length=browser_known_dll_image(leaf,chars,insensitive,i386,NULL,0);
+    if (!length) return STATUS_OBJECT_NAME_NOT_FOUND;
+    /* Spelling has already been checked against the system directory. */
+    name->flags|=OBJ_CASE_INSENSITIVE;
+    struct guest_section *section=find_named_section(name);
+    if (section) return publish_section_handle(section,access,name->flags,output);
+    section=vm_frames(PAGE);
+    if (!section) return STATUS_NO_MEMORY;
+    const SIZE_T size=ROUND_SIZE(0,(SIZE_T)length,page_mask);
+    *section=(struct guest_section){.frames=vm_frames(size),.size=size,.chars=name->chars,
+                                    .protection=PAGE_EXECUTE,.attributes=SEC_IMAGE|SEC_FILE};
+    NTSTATUS status=STATUS_NO_MEMORY;
+    if (section->frames) {
+        status=STATUS_INVALID_IMAGE_FORMAT;
+        if (browser_known_dll_image(leaf,chars,insensitive,i386,section->frames,length)==length)
+            status=section_image_layout(section,section->frames,length);
+        if (!status) status=publish_section_handle(section,access,name->flags,output);
+    }
+    if (status) {
+        if (section->frames) vm_release_frames(section->frames,size);
+        vm_release_frames(section,PAGE);
+    } else {
+        memcpy(section->name,name->text,name->chars*sizeof(WCHAR));
+        section->next=guest_sections;
+        guest_sections=section;
+    }
+    return status;
 }
 
 static NTSTATUS attach_image_section(struct guest_section *section,uintptr_t *base,ULONG flags);

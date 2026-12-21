@@ -1,5 +1,41 @@
+static void check_known_dll_section(void)
+{
+    HMODULE nt=GetModuleHandleW(L"ntdll.dll");
+    LONG (WINAPI *open)(HANDLE *,ACCESS_MASK,OBJECT_ATTRIBUTES *)=
+        (void *)GetProcAddress(nt,"ZwOpenSection");
+    LONG (WINAPI *query)(HANDLE,ULONG,void *,SIZE_T,SIZE_T *)=
+        (void *)GetProcAddress(nt,"NtQuerySection");
+    WCHAR path[]=L"\\KnownDlls\\ntdll.dll";
+    UNICODE_STRING name={.Buffer=path,.Length=sizeof(path)-2,.MaximumLength=sizeof(path)};
+    OBJECT_ATTRIBUTES attr={.Length=sizeof(attr),.ObjectName=&name};
+    HANDLE first,second;
+    const DWORD access=SECTION_QUERY|SECTION_MAP_READ;
+    if (!open || !query || open(&first,access,&attr)) ExitProcess(460);
+    path[11]='N';
+    if (open(&second,access,&attr)!=(LONG)0xc0000034) ExitProcess(461);
+    path[1]='k';
+    if (open(&second,access,&attr)!=(LONG)0xc000003a) ExitProcess(462);
+    attr.Attributes=OBJ_CASE_INSENSITIVE;
+    if (open(&second,access,&attr) || first==second) ExitProcess(463);
+    struct { void *base; ULONG flags; LARGE_INTEGER size; } info;
+    SIZE_T length=0;
+    const IMAGE_NT_HEADERS *headers=(void *)((BYTE *)nt+((IMAGE_DOS_HEADER *)nt)->e_lfanew);
+    if (query(second,0,&info,sizeof(info),&length) || length!=sizeof(info) || info.base ||
+        info.flags!=(SEC_FILE|SEC_IMAGE) || info.size.QuadPart!=headers->OptionalHeader.SizeOfImage)
+        ExitProcess(464);
+    BYTE *view=MapViewOfFile(first,FILE_MAP_READ,0,0,0);
+    MEMORY_BASIC_INFORMATION region;
+    if (!view || view==(BYTE *)nt || !CloseHandle(first) || !CloseHandle(second) ||
+        !VirtualQuery(view,&region,sizeof(region)) || region.Type!=MEM_IMAGE ||
+        region.Protect!=PAGE_READONLY || *(WORD *)view!=IMAGE_DOS_SIGNATURE ||
+        !UnmapViewOfFile(view)) ExitProcess(465);
+    path[11]='x';
+    if (open(&first,access,&attr)!=(LONG)0xc0000034) ExitProcess(466);
+}
+
 static void check_named_section(void)
 {
+    check_known_dll_section();
     static const WCHAR name[]=L"ExecuteGuestNamedSection";
     static const WCHAR local[]=L"Local\\ExecuteGuestNamedSection";
     HANDLE first=CreateFileMappingW(INVALID_HANDLE_VALUE,NULL,PAGE_READWRITE,0,4096,local);
