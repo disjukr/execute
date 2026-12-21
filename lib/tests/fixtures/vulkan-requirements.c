@@ -60,7 +60,7 @@ void start(void)
     if (!features.features.geometryShader || !features.features.multiViewport ||
         !features.features.vertexPipelineStoresAndAtomics || !provoking.provokingVertexLast) ExitProcess(49);
     VkPhysicalDeviceFeatures enabled={.logicOp=VK_TRUE,.geometryShader=VK_TRUE,.multiViewport=VK_TRUE,.multiDrawIndirect=VK_TRUE,
-        .vertexPipelineStoresAndAtomics=VK_TRUE};
+        .vertexPipelineStoresAndAtomics=VK_TRUE,.fragmentStoresAndAtomics=VK_TRUE};
     const char *extension=VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME;
     VkDeviceCreateInfo create={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.pNext=&address,
         .enabledExtensionCount=1,.ppEnabledExtensionNames=&extension,

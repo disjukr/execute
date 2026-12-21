@@ -334,8 +334,12 @@ on demand. The driver supports a subset of Vulkan and presents Win32 swap
 chains to the owning process's windows. `browser/graphics/spirv` translates
 binary SPIR-V directly to WGSL in JavaScript. Translation specializes the
 selected entry point, recovers structured control flow and reflects the
-bindings consumed by each stage. Unsupported instructions report the opcode
-and shader module at pipeline creation.
+bindings consumed by each stage. It uses WebGPU compute passes for geometry
+shaders and vertex-stage storage writes. Buffer device addresses reference
+guest Vulkan buffers through a GPU address table. Draws with emulated
+stages can require an extra pass and indirect argument readback. Splitting
+an active occlusion query across those passes is unsupported. Unsupported
+instructions report the opcode and shader module at pipeline creation.
 Interactive file selection requires a workspace picker.
 
 On AMD64, the Direct3D 11 runtime translates supported DXBC shaders to WGSL

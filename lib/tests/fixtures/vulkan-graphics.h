@@ -67,6 +67,7 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     PROC(vkCmdEndRendering);
     PROC(vkCmdPipelineBarrier);
     PROC(vkCmdCopyImageToBuffer);
+    PROC(vkCmdClearColorImage);
     PROC(vkEndCommandBuffer);
     PROC(vkGetDeviceQueue);
     PROC(vkQueueSubmit);
@@ -96,7 +97,24 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     VkImageView view;
     if (vkBindImageMemory(device,image,pixels,0) || vkCreateImageView(device,&viewInfo,NULL,&view)) ExitProcess(53);
 
-    VkBufferCreateInfo bufferInfo={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=READ+W*H*4,
+    VkImageCreateInfo volumeInfo=imageInfo;
+    volumeInfo.imageType=VK_IMAGE_TYPE_3D;
+    volumeInfo.format=VK_FORMAT_R32_UINT;
+    volumeInfo.extent=(VkExtent3D){3,2,2};
+    volumeInfo.usage=VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VkImage volume;
+    if (vkCreateImage(device,&volumeInfo,NULL,&volume)) ExitProcess(76);
+    vkGetImageMemoryRequirements(device,volume,&req);
+    VkDeviceMemory voxels=allocation(library,device,adapter,req,0);
+    VkImageViewCreateInfo volumeView=viewInfo;
+    volumeView.image=volume;
+    volumeView.viewType=VK_IMAGE_VIEW_TYPE_3D;
+    volumeView.format=volumeInfo.format;
+    VkDescriptorImageInfo storage={.imageLayout=VK_IMAGE_LAYOUT_GENERAL};
+    if (vkBindImageMemory(device,volume,voxels,0) || vkCreateImageView(device,&volumeView,NULL,&storage.imageView))
+        ExitProcess(77);
+
+    VkBufferCreateInfo bufferInfo={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=READ+W*H*4+12*4,
         .usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|
             VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT};
     VkBuffer buffer;
@@ -164,16 +182,19 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     if (vkBindBufferMemory(device,counter,counts,0) || vkMapMemory(device,counts,0,req.size,0,(void **)&total))
         ExitProcess(64);
     *total=7;
+    total[1]=0;
     VkDescriptorSetLayoutBinding slots[]={
-        {0,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_COMPUTE_BIT},
-        {1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT}};
+        {0,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_COMPUTE_BIT|VK_SHADER_STAGE_FRAGMENT_BIT},
+        {1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT},
+        {2,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT}};
     VkDescriptorSetLayoutCreateInfo descriptorInfo={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount=2,.pBindings=slots};
+        .bindingCount=3,.pBindings=slots};
     VkDescriptorSetLayout setLayout;
     VkDescriptorPoolSize poolSizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1},
-                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
+                                      {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1},
+                                      {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1}};
     VkDescriptorPoolCreateInfo descPool={.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-        .maxSets=1,.poolSizeCount=2,.pPoolSizes=poolSizes};
+        .maxSets=1,.poolSizeCount=3,.pPoolSizes=poolSizes};
     VkDescriptorPool descriptors;
     if (vkCreateDescriptorSetLayout(device,&descriptorInfo,NULL,&setLayout) ||
         vkCreateDescriptorPool(device,&descPool,NULL,&descriptors)) ExitProcess(65);
@@ -192,8 +213,10 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
         {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=set,.descriptorCount=1,
          .descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,.pBufferInfo=&countData},
         {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=set,.dstBinding=1,.descriptorCount=1,
-         .descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,.pImageInfo=&sampled}};
-    vkUpdateDescriptorSets(device,2,updates,0,NULL);
+         .descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,.pImageInfo=&sampled},
+        {.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,.dstSet=set,.dstBinding=2,.descriptorCount=1,
+         .descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,.pImageInfo=&storage}};
+    vkUpdateDescriptorSets(device,3,updates,0,NULL);
     plan.setLayoutCount=1;
     plan.pSetLayouts=&setLayout;
     if (vkCreatePipelineLayout(device,&plan,NULL,&info.layout)) ExitProcess(67);
@@ -202,6 +225,22 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
         .stage=VK_SHADER_STAGE_COMPUTE_BIT,.pName="main",.module=shader_module(library,device,sampleEdge,sizeof(sampleEdge))}};
     VkPipeline sample;
     if (vkCreateComputePipelines(device,VK_NULL_HANDLE,1,&sampleInfo,NULL,&sample)) ExitProcess(73);
+    VkComputePipelineCreateInfo volumePipeline=sampleInfo;
+    volumePipeline.stage.module=shader_module(library,device,atomicVolume,sizeof(atomicVolume));
+    VkPipeline modify;
+    if (vkCreateComputePipelines(device,VK_NULL_HANDLE,1,&volumePipeline,NULL,&modify)) ExitProcess(78);
+
+    VkPipelineShaderStageCreateInfo countStages[]={stages[0],stages[1]};
+    countStages[1].module=shader_module(library,device,countingFragment,sizeof(countingFragment));
+    VkPipelineRenderingCreateInfo noAttachments={.sType=VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    VkPipelineColorBlendStateCreateInfo noBlend={.sType=VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    info.pStages=countStages;
+    info.pNext=&noAttachments;
+    info.pColorBlendState=&noBlend;
+    VkPipeline coverage;
+    if (vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&info,NULL,&coverage)) ExitProcess(79);
+    info.pNext=&rendering;
+    info.pColorBlendState=&cb;
     VkPipelineShaderStageCreateInfo expanded[]={
         {.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_GEOMETRY_BIT,.pName="main",
          .module=shader_module(library,device,splitGeometry,sizeof(splitGeometry))},
@@ -273,6 +312,14 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     vkCmdBindIndexBuffer(cmd,buffer,64,VK_INDEX_TYPE_UINT16);
     vkCmdDrawIndexedIndirect(cmd,buffer,112,2,24);
     vkCmdEndRendering(cmd);
+    VkRenderingInfo emptyPass={.sType=VK_STRUCTURE_TYPE_RENDERING_INFO,.renderArea=area,.layerCount=1};
+    vkCmdBeginRendering(cmd,&emptyPass);
+    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,coverage);
+    vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,info.layout,0,1,&set,0,NULL);
+    VkRect2D scissor={{2,1},{W-3,H-1}};
+    vkCmdSetScissor(cmd,0,1,&scissor);
+    vkCmdDraw(cmd,3,1,0,0);
+    vkCmdEndRendering(cmd);
     barrier.oldLayout=barrier.newLayout;
     barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     barrier.srcAccessMask=barrier.dstAccessMask;
@@ -291,12 +338,42 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,sample);
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,info.layout,0,1,&set,0,NULL);
     vkCmdDispatch(cmd,1,1,1);
+    /* The third dimension and the unaligned row width must survive both
+     * the atomic writes and a tightly packed copy back to host memory. */
+    barrier.image=volume;
+    barrier.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.srcAccessMask=0;
+    barrier.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         0,0,NULL,0,NULL,1,&barrier);
+    VkClearColorValue initial={.uint32={7}};
+    vkCmdClearColorImage(cmd,volume,barrier.newLayout,&initial,1,&barrier.subresourceRange);
+    barrier.oldLayout=barrier.newLayout;
+    barrier.newLayout=storage.imageLayout;
+    barrier.srcAccessMask=barrier.dstAccessMask;
+    barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         0,0,NULL,0,NULL,1,&barrier);
+    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,modify);
+    vkCmdDispatch(cmd,1,1,1);
+    barrier.oldLayout=barrier.newLayout;
+    barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         0,0,NULL,0,NULL,1,&barrier);
+    region.bufferOffset=READ+W*H*4;
+    region.imageExtent=volumeInfo.extent;
+    vkCmdCopyImageToBuffer(cmd,volume,barrier.newLayout,buffer,1,&region);
     VkQueue queue;
     vkGetDeviceQueue(device,0,0,&queue);
     VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd};
     if (vkEndCommandBuffer(cmd) || vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE) || vkQueueWaitIdle(queue))
         ExitProcess(60);
     if (*total!=10) ExitProcess(69);
+    if (total[1]!=(W-3)*(H-1)) ExitProcess(80);
+    for (unsigned i=0;i<12;i++) if (mapped[READ/4+W*H+i]!=(i==10?15:7)) ExitProcess(81);
     /* Half green and half opaque white at u=0, all white at u=-0.25. */
     for (unsigned i=0;i<4;i++) {
         if (total[4+i]!=(i&1?0x3f800000:0x3f000000)) ExitProcess(74);
@@ -314,6 +391,10 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     vkDestroyPipeline(device,pipeline,NULL);
     vkDestroyPipeline(device,geometry,NULL);
     vkDestroyPipeline(device,sample,NULL);
+    vkDestroyPipeline(device,modify,NULL);
+    vkDestroyPipeline(device,coverage,NULL);
+    vkDestroyShaderModule(device,volumePipeline.stage.module,NULL);
+    vkDestroyShaderModule(device,countStages[1].module,NULL);
     vkDestroyShaderModule(device,sampleInfo.stage.module,NULL);
     vkDestroySampler(device,sampled.sampler,NULL);
     for (unsigned i=0;i<3;i++) vkDestroyShaderModule(device,expanded[i].module,NULL);
@@ -329,6 +410,9 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     vkDestroyBuffer(device,buffer,NULL);
     vkDestroyImageView(device,view,NULL);
     vkDestroyImage(device,image,NULL);
+    vkDestroyImageView(device,storage.imageView,NULL);
+    vkDestroyImage(device,volume,NULL);
+    vkFreeMemory(device,voxels,NULL);
     vkFreeMemory(device,host,NULL);
     vkFreeMemory(device,pixels,NULL);
 }
