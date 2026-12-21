@@ -82,8 +82,13 @@ GdipDrawBezier @147
 GdipDrawBezierI @148
 GdipDrawBeziers @149
 GdipDrawBeziersI @150
+GdipDrawImage @165
+GdipDrawImageI @166
+GdipDrawImagePointRect @167
 GdipDrawImagePointRectI @168
+GdipDrawImageRect @173
 GdipDrawImageRectI @174
+GdipDrawImageRectRect @175
 GdipDrawImageRectRectI @176
 GdipDrawLine @177
 GdipDrawLineI @178

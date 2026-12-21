@@ -20,6 +20,10 @@ static void check_gdiplus_images(HMODULE graphics)
     GDIP_PROC(GdipGetPropertyItemSize);
     GDIP_PROC(GdipGetPropertyCount);
     GDIP_PROC(GdipRemovePropertyItem);
+    GDIP_PROC(GdipSetInterpolationMode);
+    GDIP_PROC(GdipSetPixelOffsetMode);
+    GDIP_PROC(GdipDrawImageI);
+    GDIP_PROC(GdipDrawImageRectRect);
     GDIP_PROC(GdipRotateWorldTransform);
     GDIP_PROC(GdipResetWorldTransform);
     GDIP_PROC(GdipDeleteGraphics);
@@ -76,6 +80,19 @@ static void check_gdiplus_images(HMODULE graphics)
         pGdipGetPropertyItem(image,text.id,bytes,&result.item) || result.value[0]!='t' ||
         pGdipRemovePropertyItem(image,text.id) || pGdipGetPropertyCount(image,&count) || count)
         ExitProcess(2905);
+    /* Native GDI+ renders this 96-DPI image at 6 by 3 on the 144-DPI
+     * target. PixelOffsetModeHalf samples the centre of each pixel. */
+    if (pGdipSetInterpolationMode(g,InterpolationModeNearestNeighbor) ||
+        pGdipSetPixelOffsetMode(g,PixelOffsetModeHalf) || pGdipDrawImageI(g,image,1,1))
+        ExitProcess(2907);
+    const UINT columns[]={0,1,1,2,3,3};
+    for (UINT i=0;i<6;i++)
+        if (dest[11+i]!=source[columns[i]] || dest[31+i]!=source[4+columns[i]])
+            ExitProcess(2908);
+    if (dest[10] || dest[17] || dest[41] ||
+        pGdipDrawImageRectRect(g,image,1.5f,4,4,2,0.5f,0,3,2,UnitPixel,NULL,NULL,NULL) ||
+        dest[40] || dest[41]!=source[0] || dest[42]!=source[1] ||
+        dest[43]!=source[2] || dest[44]!=source[2] || dest[45]) ExitProcess(2909);
     if (pGdipRotateWorldTransform(g,90,MatrixOrderAppend) || pGdipResetWorldTransform(g) ||
         pGdipDeleteGraphics(g) || pGdipDisposeImage(image) ||
         pGdipDisposeImage((GpImage *)target)) ExitProcess(2906);
