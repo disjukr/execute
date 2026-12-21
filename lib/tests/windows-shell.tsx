@@ -1,5 +1,6 @@
 import { render } from "@solidjs/web";
 import { ShellButton } from "../browser/shell-button";
+import { ExecuteDesktop } from "../browser/index";
 import { runExecutable } from "../browser/launch";
 import { memoryFileSystem, readBytes } from "../browser/file-system.js";
 import "../browser/style.css";
@@ -37,13 +38,42 @@ async function fixture() {
   }
   return "42";
 }
-const shell = document.querySelector<HTMLElement>("#shell")!;
-let clicks = 0;
-function clicked() { shell.dataset.clicks = String(++clicks); }
-render(() => <>
-  <ShellButton label="Normal" onClick={clicked}>{""}</ShellButton>
-  <ShellButton label="Disabled" onClick={clicked} disabled>{""}</ShellButton>
-  <ShellButton label="Default" onClick={clicked} primary>{""}</ShellButton>
-  <ShellButton onClick={clicked}>Cancel</ShellButton>
-</>, shell);
-fixture().then(value => result.value = value, error => result.value = String(error));
+async function desktop(run: boolean) {
+  const root = "C:\\Sample";
+  const exe = "C:\\Apps\\shell-dialog.exe";
+  const fileSystem = memoryFileSystem({
+    [exe]: await (await fetch("shell-dialog.exe")).blob(),
+    [root+"\\Notes.txt"]: new TextEncoder().encode("Guest sample\r\n"),
+    [root+"\\README.txt"]: new TextEncoder().encode("Windows shell reference".repeat(200)),
+    [root+"\\Example.csv"]: new TextEncoder().encode("a,b"),
+    "C:\\Elsewhere\\Private.txt": new Uint8Array(),
+  }, {watchChanges:true,trackTimes:true});
+  fileSystem.createDirectory(root+"\\Documents");
+  fileSystem.createDirectory(root+"\\Pictures");
+  fileSystem.writeFile(root+"\\Documents\\한글.txt",new Uint8Array([1,2,3]));
+  document.body.style.cssText="margin:0;background:#dceafb;height:100vh;overflow:hidden";
+  document.documentElement.lang="ko";
+  const mount = document.createElement("div");
+  mount.style.height="100%";
+  document.body.replaceChildren(mount,result);
+  render(() => <ExecuteDesktop fileSystem={fileSystem} fileShell={{root, openFile(path) {
+    result.dataset.opened = path;
+    return true;
+  }}} locale="ko_KR" assetsURL="../assets/" autoRun={run ? exe : undefined}
+    shortcuts={[{path:exe,label:"Dialogs"}]}
+    onExit={code => result.value = String(code)} onError={error => result.value = String(error)}/>,mount);
+}
+if (["?dialogs","?explorer"].includes(location.search)) {
+  desktop(location.search === "?dialogs").catch(error => result.value = String(error));
+} else {
+  const shell = document.querySelector<HTMLElement>("#shell")!;
+  let clicks = 0;
+  function clicked() { shell.dataset.clicks = String(++clicks); }
+  render(() => <>
+    <ShellButton label="Normal" onClick={clicked}>{""}</ShellButton>
+    <ShellButton label="Disabled" onClick={clicked} disabled>{""}</ShellButton>
+    <ShellButton label="Default" onClick={clicked} primary>{""}</ShellButton>
+    <ShellButton onClick={clicked}>Cancel</ShellButton>
+  </>, shell);
+  fixture().then(value => result.value = value, error => result.value = String(error));
+}
