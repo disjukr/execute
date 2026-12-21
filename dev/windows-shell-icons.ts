@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { executableIcon } from "../lib/browser/executable-icon.ts";
-import type { ExecuteShellIcons, ShellIconName } from "../lib/browser/shell/stock-icons.ts";
+import type { ExecuteShellIcons } from "@disjukr/execute";
+
+type ShellIconName = keyof ExecuteShellIcons;
 
 // Only used for local, interactive previews. No host path is accepted from
 // HTTP or guest code, and neither the PE files nor the icons enter dist.
