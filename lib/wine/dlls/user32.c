@@ -1422,6 +1422,23 @@ ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
 static WNDPROC window_procedure(HWND hwnd);
 #include "wine-user32-ansi-types.inc"
 #include "user32-hooks.h"
+/* A hidden top-level window can be active without being shown. Complete
+ * activation outside the queue, then recheck the HWND after WM_ACTIVATE. */
+static BOOL commit_window_focus(HWND hwnd,unsigned reply[4])
+{
+    if (!GuiRequest(hwnd,GUI_CHANGE_FOCUS,FOCUS_COMMIT,reply)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (reply[3]) {
+        HWND top=(HWND)(UINT_PTR)reply[3];
+        SetActiveWindow(top);
+        if (!IsWindow(hwnd) || GetActiveWindow()!=top) return FALSE;
+        if (!GuiRequest(hwnd,GUI_CHANGE_FOCUS,FOCUS_COMMIT,reply)) return FALSE;
+    }
+    if (reply[0]) SetLastError(reply[0]);
+    return reply[2]!=0;
+}
 #ifdef _WIN64
 #include "user32-gesture.h"
 #include "user32-display-config.h"
@@ -1441,12 +1458,7 @@ static void notify_focus(HWND hwnd,UINT stage,HWND other)
 HWND WINAPI SetFocus(HWND hwnd)
 {
     unsigned reply[4];
-    if (!GuiRequest(hwnd,GUI_CHANGE_FOCUS,FOCUS_COMMIT,reply)) {
-        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return NULL;
-    }
-    if (reply[0]) { SetLastError(reply[0]); return NULL; }
-    if (!reply[2]) return NULL;
+    if (!commit_window_focus(hwnd,reply)) return NULL;
     HWND previous=(HWND)(UINT_PTR)reply[1];
     if (previous!=hwnd) {
         notify_focus(previous,FOCUS_NOTIFY_PREVIOUS,hwnd);

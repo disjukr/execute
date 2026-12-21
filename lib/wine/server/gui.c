@@ -1141,9 +1141,9 @@ EXPORT("queryGuiThreadInfo") unsigned query_gui_thread_info(unsigned caller,unsi
     return STATUS_SUCCESS;
 }
 
-/* The implemented subset changes focus within an already active top-level
- * window on one guest thread. Activation, cross-thread input attachment,
- * hooks and IME notifications are not part of this path. */
+/* Focus callbacks and activation have to run on the guest GUI thread.
+ * Return the ancestor when activation is required. The second request
+ * repeats validation because the callbacks can change the window tree. */
 static int change_guest_focus(unsigned hwnd,unsigned action)
 {
     result[0]=result[1]=result[2]=result[3]=0;
@@ -1179,7 +1179,7 @@ static int change_guest_focus(unsigned hwnd,unsigned action)
                 top=top->parent;
             }
             if (input->shared->active!=top->handle) {
-                result[0]=120; /* Would need native Wine's activation sequence. */
+                result[3]=top->handle;
                 return 1;
             }
         }
@@ -1644,7 +1644,7 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         const struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
         if (!current || !current->queue || !current->queue->input) return 0;
         if (hwnd && (!w || w->thread!=current || w->in_destroy || w->desktop!=display_desktop ||
-                     !w->frame_recorded || !is_visible(w) || !window_input_enabled(w) ||
+                     !w->frame_recorded || !window_input_enabled(w) ||
                      (w->shared->info.style.ws&(WS_CHILD|WS_MINIMIZE)))) return 0;
         struct thread_input *input=current->queue->input;
         result[0]=input->shared->active;

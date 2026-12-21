@@ -68,9 +68,7 @@ BOOL WINAPI SetForegroundWindow(HWND hwnd)
 HWND WINAPI SetFocus(HWND hwnd)
 {
     unsigned v[4];
-    if (!GuiRequest(hwnd,GUI_CHANGE_FOCUS,FOCUS_COMMIT,v)) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return NULL; }
-    if (v[0]) { SetLastError(v[0]); return NULL; }
-    if (!v[2]) return NULL;
+    if (!commit_window_focus(hwnd,v)) return NULL;
     HWND prev=(HWND)v[1];
     if (prev!=hwnd) {
         if (prev && GuiRequest(prev,GUI_CHANGE_FOCUS,FOCUS_NOTIFY_PREVIOUS,v))
