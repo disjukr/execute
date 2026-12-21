@@ -9,6 +9,18 @@ struct version_info {
 };
 __declspec(dllimport) unsigned RtlGetVersion(struct version_info *);
 __declspec(dllimport) unsigned RtlGetSuiteMask(void);
+__declspec(dllimport) unsigned NtQuerySystemTime(uint64_t *);
+
+static uint64_t read_time(const volatile uint8_t *field)
+{
+    const volatile uint32_t *words=(const volatile uint32_t *)field;
+    uint32_t high,low;
+    do {
+        high=words[1];
+        low=words[0];
+    } while (high!=words[2]);
+    return ((uint64_t)high<<32)|low;
+}
 
 void start(void)
 {
@@ -30,6 +42,17 @@ void start(void)
         ExitProcess(5);
     if (RtlGetSuiteMask()!=(info.suite|0x10) ||
         *(const volatile uint32_t *)(shared+0x2d0)!=RtlGetSuiteMask()) ExitProcess(6);
+    const uint32_t multiplier=*(const volatile uint32_t *)(shared+4);
+    const uint64_t initial=read_time(shared+0x320);
+    uint64_t utc;
+    if (!multiplier || !read_time(shared+0x14) || NtQuerySystemTime(&utc) ||
+        read_time(shared+0x14)<utc) ExitProcess(7);
+    /* A busy guest that reads the shared page without calling a timing
+     * function must still see the clock advance at execution yields. */
+    for (volatile unsigned i=0;i<500000 && read_time(shared+0x320)==initial;i++);
+    const uint64_t ticks=read_time(shared+0x320);
+    if (ticks<=initial || (ticks*multiplier>>24)!=read_time(shared+8)/10000)
+        ExitProcess(8);
     void *page = (void *)shared;
     uint64_t size = 4096;
     unsigned old;

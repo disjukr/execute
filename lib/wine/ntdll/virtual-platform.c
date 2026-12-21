@@ -246,6 +246,9 @@ int map_shared_user_data(unsigned processors, unsigned physical_pages, const uns
     data->NativeProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
     data->ActiveProcessorCount = processors;
     data->NumberOfPhysicalPages = physical_pages;
+    /* Like Wine, the process clock counts milliseconds, so converting
+     * shared ticks to milliseconds uses a 1.0 fixed-point multiplier. */
+    data->TickCountMultiplier = 1u << 24;
     data->ActiveGroupCount = 1;
     data->UnparkedProcessorCount = processors;
     /* kwemu models PAUSE as one instruction and RDTSC advances 10 ticks per instruction. */
@@ -266,6 +269,31 @@ int map_shared_user_data(unsigned processors, unsigned physical_pages, const uns
     /* The shared page advertises the guest's counter frequency, but leaves
      * the direct timer path and ETW logger disabled. */
     return TRUE;
+}
+
+/* Wine server/fd.c publishes KSYSTEM_TIME in this order. A 32-bit reader
+ * accepts the low word only if the two high words match. */
+static void publish_system_time(volatile KSYSTEM_TIME *dest, uint64_t value)
+{
+    __atomic_store_n(&dest->High2Time, (LONG)(value >> 32), __ATOMIC_SEQ_CST);
+    __atomic_store_n(&dest->LowPart, (ULONG)value, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&dest->High1Time, (LONG)(value >> 32), __ATOMIC_SEQ_CST);
+}
+
+__attribute__((export_name("updateSharedClock")))
+void update_shared_clock(uint64_t ticks, uint64_t utc)
+{
+    /* Workers can sample the shared origin concurrently and reach this
+     * point out of order. Never move the process uptime backwards. */
+    static unsigned publishing;
+    if (__atomic_exchange_n(&publishing,1,__ATOMIC_ACQUIRE)) return;
+    KUSER_SHARED_DATA *data = vm_host(EXECUTE_SHARED_USER_DATA);
+    if (ticks >= data->TickCountQuad) {
+        publish_system_time(&data->SystemTime,utc);
+        publish_system_time(&data->InterruptTime,ticks*10000);
+        publish_system_time(&data->TickCount,ticks);
+    }
+    __atomic_store_n(&publishing,0,__ATOMIC_RELEASE);
 }
 
 uint64_t guest_physical_memory(void)
