@@ -45,6 +45,7 @@ for (const [mode,options,url,publicWeb] of [
     "resources.pak","chrome_100_percent.pak","chrome_200_percent.pak","Locales/en-US.pak",
     "Locales/ko.pak","d3dcompiler_47.dll",version+".manifest"]) writeFileSync(join(dir,version,file),"");
   writeFileSync(join(dir,"Fonts/malgun.ttf"),"font");
+  if (mode==="guest folder") writeFileSync(join(dir,"Fonts/msgothic.ttc"),"collection");
   writeFileSync(join(dir,"tests/windows-chrome.html"),"desktop");
   writeFileSync(join(dir,"private.txt"),"unrelated");
   const folder=join(dir,"테스트");
@@ -83,6 +84,7 @@ for (const [mode,options,url,publicWeb] of [
   assert.equal(manifest.version,version);
   assert.equal(manifest.lang,"ko");
   assert.equal(manifest.fonts["malgun.ttf"],"Malgun Gothic");
+  assert.equal(manifest.fonts["msgothic.ttc"],mode==="guest folder" ? "MS Gothic & MS UI Gothic & MS PGothic" : undefined);
   assert.deepEqual(manifest.sites,[]);
   assert.equal(manifest.url,url);
   if (mode==="guest folder") {

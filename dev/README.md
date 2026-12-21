@@ -372,7 +372,9 @@ YouTube and Shadertoy tests use [pinned HTTPS hosts](#optional-https).
 
 The command serves the browser test on loopback without launching another
 native browser. It uses Korean and fonts from `%WINDIR%\Fonts` by default.
-Pass `--lang en-US` for English. The first run builds the same test runtime as
+When installed, the MS Gothic collection supplies Japanese characters,
+including half-width katakana. Pass `--lang en-US` for English.
+The first run builds the same test runtime as
 `pnpm dev:apps`. Restart after editing Execute to pick up the changes, or use
 `pnpm dev:chrome --rebuild` to force a build. Stop the server with Ctrl+C.
 Each start prints a new link.

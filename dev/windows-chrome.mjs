@@ -216,7 +216,8 @@ for (const file of Object.keys(fonts))
 const fontsDir = values["fonts-dir"] ?? (serve && process.env.WINDIR && join(process.env.WINDIR,"Fonts"));
 if (fontsDir) {
   for (const [file, family] of Object.entries({"segoeui.ttf":"Segoe UI", "segoeuib.ttf":"Segoe UI Bold",
-    "malgun.ttf":"Malgun Gothic","malgunbd.ttf":"Malgun Gothic Bold"})) {
+    "malgun.ttf":"Malgun Gothic","malgunbd.ttf":"Malgun Gothic Bold",
+    "msgothic.ttc":"MS Gothic & MS UI Gothic & MS PGothic"})) {
     const source = resolve(fontsDir,file);
     if (!existsSync(source)) continue;
     fonts[file] = family;
