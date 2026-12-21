@@ -1007,6 +1007,7 @@ static uint32_t native_release_sync(uint64_t handle, unsigned count, uintptr_t p
 }
 
 static uint64_t enter_guest_callback(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+static uint64_t enter_guest_with_stack(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,unsigned);
 __attribute__((import_module("browser"),import_name("userApc")))
 unsigned user_apc(unsigned handle,uint64_t routine,uint64_t a,uint64_t b,uint64_t c,uint64_t *out);
 
@@ -3235,10 +3236,20 @@ static int step(int allow_breakpoint_dispatch) {
             guest_fault(detail.addr,access);
         }
         if (event == KW_EV_SYSCALL && regs.rip) {
-            const uint64_t number=regs.gpr[0]-EXECUTE_NT_SERVICE_BASE;
-            if (software_raise_ntdll_base && !regs.is_compat && number<IMPORT_COUNT && nt_service[number]) {
+            const uint64_t number=regs.gpr[0];
+            if (software_raise_ntdll_base && !regs.is_compat && number<sizeof(nt_service)/sizeof(*nt_service)) {
+                /* The table belongs to our embedded ntdll. Resolve guest PE
+                 * implementations through the same loader as a named call. */
+                if (nt_service[number].ordinal) {
+                    unsigned saved=last_error();
+                    uint64_t pc=get_proc_address(software_raise_ntdll_base,nt_service[number].ordinal);
+                    set_last_error(saved);
+                    regs.gpr[0]=pc ? (uint32_t)enter_guest_with_stack(pc,regs.gpr[10],regs.gpr[2],
+                        regs.gpr[8],regs.gpr[9],nt_service[number].stack_args) : 0xc000007a;
+                    return 0;
+                }
                 regs.gpr[1]=regs.gpr[10];
-                slot=2+2*number;
+                slot=2+2*nt_service[number].gate;
                 goto dispatch_service;
             }
             for (unsigned op=0;op<COMPOSITION_OPERATION_COUNT;op++) if (regs.rip==composition_pc[op]) {
@@ -4449,6 +4460,13 @@ dispatch_service:;
     case NT_WAIT_SINGLE:
         regs.gpr[0]=native_wait_single(regs.gpr[1],regs.gpr[2],regs.gpr[8]);
         break;
+    case NT_DELAY_EXECUTION: {
+        /* The thread cannot signal during its own delay. Preserve alertable
+         * wait results, and translate a completed delay into STATUS_SUCCESS. */
+        uint32_t status=native_wait_single(UINT64_MAX-1,regs.gpr[1],regs.gpr[2]);
+        regs.gpr[0]=status==0x102 ? 0 : status;
+        break;
+    }
     case NT_WAIT_MULTIPLE:
         regs.gpr[0]=wait_for_native_objects(regs.gpr[1],regs.gpr[2],regs.gpr[8],!!(uint8_t)regs.gpr[9],
                                             stack_argument(40));
@@ -4800,10 +4818,15 @@ __attribute__((import_module("browser"),import_name("callbackFault"),noreturn))
 extern void callback_fault(int event, uint64_t callback, uint64_t pc);
 
 static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, uint64_t arg3, uint64_t arg4) {
+    return enter_guest_with_stack(pc,arg1,arg2,arg3,arg4,0);
+}
+
+static uint64_t enter_guest_with_stack(uint64_t pc,uint64_t arg1,uint64_t arg2,uint64_t arg3,uint64_t arg4,
+                                       unsigned stack_args) {
     struct kw_x64_regs saved = regs;
     uint32_t prior_return = active->return_value;
     regs.rip = pc;
-    regs.gpr[4] = ((saved.gpr[4]-32) & ~(uint64_t)15) - 40;
+    regs.gpr[4] = ((saved.gpr[4]-32-8*stack_args) & ~(uint64_t)15) - 40;
     /* The callback trampoline pushes a return address without retiring an
      * emulated CALL. Commit the guard page just as the CPU fault path would. */
     if (regs.gpr[4]>=active->stack_bottom && regs.gpr[4]<active->stack_limit) {
@@ -4811,6 +4834,11 @@ static uint64_t enter_guest_callback(uint64_t pc, uint64_t arg1, uint64_t arg2, 
         if (status) guest_memory_fault(regs.gpr[4],WRITE,status);
     }
     guest_write(regs.gpr[4],&gates,8);
+    for (unsigned i=0;i<stack_args;i++) {
+        uint64_t value;
+        guest_read(&value,saved.gpr[4]+40+8*i,8);
+        guest_write(regs.gpr[4]+40+8*i,&value,8);
+    }
     regs.gpr[1] = arg1;
     regs.gpr[2] = arg2;
     regs.gpr[8] = arg3;

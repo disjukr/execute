@@ -1,3 +1,4 @@
+#include "guest-nt-services.h"
 typedef __WCHAR_TYPE__ WCHAR;
 typedef unsigned char BYTE;
 typedef unsigned ULONG;
@@ -13,6 +14,31 @@ IMPORT(ULONG) GetSystemDirectoryW(WCHAR *, ULONG);
 IMPORT(int) lstrcmpiW(const WCHAR *, const WCHAR *);
 IMPORT(void *) GetProcAddress(void *, const char *);
 IMPORT(void) ExitProcess(ULONG);
+
+/* Exercise only the generated Execute ABI. The process query also tests a
+ * PE forwarder, its fifth argument, and return to the caller's instruction
+ * after the service, independent of the normal ntdll import thunk. */
+#define STRING_INNER(x) #x
+#define STRING(x) STRING_INNER(x)
+__attribute__((naked)) static ULONG guest_time(UINT_PTR *out)
+{
+    __asm__("movq %rcx,%r10\n\tmovl $" STRING(GUEST_ZwQuerySystemTime) ",%eax\n\tsyscall\n\tret");
+}
+__attribute__((naked)) static ULONG guest_query(void *process,ULONG cls,ULONG *out,ULONG size,ULONG *returned)
+{
+    __asm__("movq %rcx,%r10\n\tmovl $" STRING(GUEST_ZwQueryInformationProcess)
+            ",%eax\n\tsyscall\n\txorl $0x1234,%eax\n\tret");
+}
+
+static int check_guest_services(void *nt)
+{
+    ULONG (*query)(void *,ULONG,ULONG *,ULONG,ULONG *)=GetProcAddress(nt,"NtQueryInformationProcess");
+    ULONG a=99,b=98,len=0;
+    UINT_PTR time=0;
+    if (guest_time(&time) || !time || !query || query((void *)-1,12,&a,sizeof(a),0)) return 0;
+    if (guest_query((void *)-1,12,&b,sizeof(b),&len)!=0x1234 || a!=b || len!=sizeof(b)) return 0;
+    return guest_query((void *)-1,12,&b,1,&len)==(0xc0000004u^0x1234u);
+}
 
 static int in_system_directory(void *module, const WCHAR *leaf)
 {
@@ -97,6 +123,7 @@ void start(void)
         !in_system_directory(kernel, L"kernel32.dll")) ExitProcess(12);
     if (!bootstrap_order(nt, base, kernel)) ExitProcess(13);
     if (!check_nt_aliases(nt)) ExitProcess(14);
+    if (!check_guest_services(nt)) ExitProcess(15);
     void *heap = GetProcAddress(kernel, "GetProcessHeap");
     void *lookup = GetProcAddress(nt, "RtlPcToFileHeader");
     if (!heap || !lookup || !maps_to(heap, kernel) || !maps_to(lookup, nt))
