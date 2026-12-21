@@ -112,7 +112,7 @@ static struct browser_surface *srv_sample_locked(struct shader_view *v)
     const UINT w=s->desc.Width>>uv,h=s->desc.Height>>uv;
     struct video_slice *slice=&s->video->slice[index];
     if (!v->plane) {
-        DXGI_SURFACE_DESC desc={w,h,DXGI_FORMAT_R8G8B8A8_UNORM,{1,0}};
+        DXGI_SURFACE_DESC desc={w,h,v->desc.Format,{1,0}};
         IDXGISurface *surface;
         if (FAILED(create_surface_texture(&s->device->iface,&desc,FALSE,FALSE,FALSE,1,1,&surface))) return NULL;
         v->plane=surface_impl(surface);
@@ -121,20 +121,20 @@ static struct browser_surface *srv_sample_locked(struct shader_view *v)
     }
     EnterCriticalSection(&s->video->lock);
     if (!v->plane->uploaded || v->revision!=slice->revision) {
-        const BYTE *src=video_pixels(s,index,FALSE);
-        UINT *rgba=src ? heap_alloc((SIZE_T)w*h*4) : NULL;
-        HRESULT hr=E_FAIL;
-        if (rgba) {
+        struct video_stream *stream=slice->stream;
+        BOOL done=stream && stream->width==s->desc.Width && stream->height==s->desc.Height &&
+            video_request(VIDEO_UPLOAD_PLANE,&(struct video_request){.handle=stream->handle,
+                .timestamp=slice->serial,.flags=uv,.resource=v->plane->resource});
+        if (!done) {
+            /* CPU-written surfaces and padded decoder allocations use
+             * the same native formats with a pitched guest upload. */
+            const BYTE *src=video_pixels(s,index,FALSE);
+            if (!src) { LeaveCriticalSection(&s->video->lock); return NULL; }
             if (uv) src+=(SIZE_T)s->pitch*s->desc.Height;
-            for (UINT y=0;y<h;y++,src+=s->pitch) {
-                UINT *row=rgba+(SIZE_T)y*w;
-                for (UINT x=0;x<w;x++)
-                    row[x]=0xff000000u|(uv ? src[2*x]|(src[2*x+1]<<8) : src[x]);
-            }
-            hr=upload_texture_level(v->plane,0,w,h,rgba,w*4);
-            heap_free(rgba);
+            UINT status=gfx_call((struct gfx_request){GFX_UPLOAD,v->plane->resource,w,
+                h|(v->desc.Format<<16),s->pitch,s->pitch*h,(UINT_PTR)src});
+            if (status) { LeaveCriticalSection(&s->video->lock); return NULL; }
         }
-        if (FAILED(hr)) { LeaveCriticalSection(&s->video->lock); return NULL; }
         v->plane->uploaded=TRUE;
         v->revision=slice->revision;
     }

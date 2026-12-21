@@ -558,6 +558,7 @@ static HRESULT create_surface_texture(IDXGIDevice *iface,const DXGI_SURFACE_DESC
             (desc->Format==DXGI_FORMAT_A8_UNORM ? DXGI_FORMAT_R8G8B8A8_UNORM :
              desc->Format==DXGI_FORMAT_R8G8B8A8_UNORM || desc->Format==DXGI_FORMAT_D32_FLOAT ||
              desc->Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT || srgb_color(desc->Format) ||
+             desc->Format==DXGI_FORMAT_R8_UNORM || desc->Format==DXGI_FORMAT_R8G8_UNORM ||
              bc_block_size(desc->Format) ? desc->Format : 0)});
     if ((!resource && !(staged && readback)) || resource>0x7fffffffu)
     {
