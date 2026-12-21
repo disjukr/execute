@@ -121,8 +121,7 @@ static void release_display_window(struct window *w)
         release_foreground_keys(w->desktop);
     while (!list_empty(&w->children)) {
         struct window *child=LIST_ENTRY(w->children.next,struct window,entry);
-        if (w->in_destroy && child->thread!=w->thread && child->thread->state!=TERMINATED &&
-            child->thread->process==w->thread->process) {
+        if (w->in_destroy && child->thread!=w->thread && child->thread->state!=TERMINATED) {
             /* Keep the original owning thread responsible for its WndProc and DC. */
             set_parent_window(child,NULL);
             send_notify_message(child->handle,GUEST_DESTROY_ORPHAN_MESSAGE,0,0);
@@ -780,6 +779,15 @@ static struct window *child_position_target(unsigned tid,unsigned hwnd)
     return w==display_desktop->top_window ? target : NULL;
 }
 
+/* A helper can keep its own child HWND and DC while its parent process
+ * hosts that window. Neither side gains the other's window procedure. */
+static bool can_host_child(const struct window *parent,const struct window *child)
+{
+    return parent->thread && !parent->in_destroy &&
+        (parent->thread->process==child->thread->process ||
+         parent->thread->process->id==child->thread->process->parent_id);
+}
+
 EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned action,
                                               int x,int y,int width,int height,
                                               int left,int top,int right,int bottom)
@@ -804,8 +812,7 @@ EXPORT("windowPosition") int window_position(unsigned tid,unsigned hwnd,unsigned
         action==WINDOW_POSITION_COMMIT_HIDE_BOTTOM;
     const bool reorder=top_only || bottom_only || hide_bottom || show_top || show_bottom;
     if (style&WS_CHILD) {
-        if (w->parent!=display_desktop->top_window &&
-            (!w->parent->thread || w->parent->thread->process!=current->process || w->parent->in_destroy)) return 0;
+        if (w->parent!=display_desktop->top_window && !can_host_child(w->parent,w)) return 0;
         if (!frame && !reorder && action>WINDOW_POSITION_COMMIT) return 0;
     } else if (w->parent!=display_desktop->top_window) return 0;
     if (reorder && (!is_child(w) || !w->is_linked)) return 0;
@@ -1478,39 +1485,28 @@ EXPORT("windowCommand") int window_command(unsigned tid,unsigned hwnd,unsigned o
         if (!desktop && !parent->thread) { result[0]=ERROR_INVALID_WINDOW_HANDLE; return 1; }
         if (w->thread!=current || !is_child(w) || !w->frame_recorded || w->modal_owner || w->modal_child ||
             w->is_orphan || (w->shared->info.style.ex&WS_EX_LAYOUTRTL)) return 1;
-        if (!desktop && (parent->thread->process!=current->process || !parent->frame_recorded ||
+        if (!desktop && (!can_host_child(parent,w) || !parent->frame_recorded ||
             parent->is_orphan || !is_dpi_awareness_compatible(w,parent) ||
             (parent->shared->info.style.ex&WS_EX_LAYOUTRTL))) return 1;
         if (w->parent==display_desktop->top_window && !can_reparent_top_level(w)) return 1;
-        int64_t dx=0,dy=0;
         for (struct window *p=w->parent;p && p!=display_desktop->top_window;p=p->parent) {
-            if (!p->frame_recorded || !p->thread ||
-                p->thread->process!=current->process || p->in_destroy) return 1;
-            dx+=(int64_t)p->window_rect.left+p->frame_left;
-            dy+=(int64_t)p->window_rect.top+p->frame_top;
+            if (!p->frame_recorded || !can_host_child(p,w)) return 1;
         }
         unsigned depth=0;
         for (struct window *p=parent;p && p!=display_desktop->top_window;p=p->parent) {
             if (p==w) { result[0]=ERROR_INVALID_PARAMETER; return 1; }
-            if (!p->frame_recorded || !p->thread ||
-                p->thread->process!=current->process || p->in_destroy) return 1;
+            if (!p->frame_recorded || !can_host_child(p,w)) return 1;
             depth++;
-            dx-=(int64_t)p->window_rect.left+p->frame_left;
-            dy-=(int64_t)p->window_rect.top+p->frame_top;
         }
         if (!fits_window_depth(w,depth)) { result[0]=ERROR_INVALID_PARAMETER; return 1; }
-        const struct rectangle old=w->window_rect;
-        if (old.left+dx<INT_MIN || old.top+dy<INT_MIN || old.right+dx>INT_MAX || old.bottom+dy>INT_MAX)
-            return 1;
+        /* Like NtUserSetParent, keep the parent's client-relative position.
+         * Moving the child to another client changes its screen origin. */
         const unsigned old_parent=w->parent->handle;
-        if (op==GUI_SET_PARENT) {
-            if (!set_parent_window(w,parent)) return 1;
-            w->window_rect=(struct rectangle){old.left+dx,old.top+dy,old.right+dx,old.bottom+dy};
-        }
+        if (op==GUI_SET_PARENT && !set_parent_window(w,parent)) return 1;
         result[0]=0;
         result[1]=old_parent;
-        result[2]=old.left+dx;
-        result[3]=old.top+dy;
+        result[2]=w->window_rect.left;
+        result[3]=w->window_rect.top;
         return 1;
     }
     if (op==GUI_POINTER_CAPTURE) {
@@ -2907,15 +2903,25 @@ EXPORT("sendGuestWindow") unsigned send_guest_window(unsigned tid,unsigned hwnd,
                                                      uint64_t wp,uint64_t lp,unsigned timeout)
 {
     current=get_ptid_entry(tid);
-    if (!current || (message>0xffff && message!=GUEST_SET_WINDOW_POS_MESSAGE)) return STATUS_INVALID_PARAMETER;
+    if (!current || (message>0xffff && message!=GUEST_SET_WINDOW_POS_MESSAGE &&
+        message!=GUEST_SET_PARENT_MESSAGE && message!=GUEST_ORDER_CHILD_MESSAGE)) return STATUS_INVALID_PARAMETER;
     struct window *w=get_user_object(hwnd,NTUSER_OBJ_WINDOW);
     if (!w || !w->thread || w->thread==current) return ERROR_INVALID_WINDOW_HANDLE;
     if (w->thread->process!=current->process) {
-        /* The one cross-process request carries only a format number.
-         * Never allow an arbitrary window, pointer, or unbounded wait. */
-        if (message!=WM_RENDERFORMAT || wp!=CF_UNICODETEXT || lp || timeout>5000 ||
-            w->handle!=hwnd || w->in_destroy || guest_clipboard.open_thread!=current ||
-            !guest_clipboard.rendering || !has_delayed_text(hwnd)) return ERROR_ACCESS_DENIED;
+        /* Only pointer-free, server-validated requests cross processes. */
+        if (w->handle!=hwnd || w->in_destroy) return ERROR_ACCESS_DENIED;
+        if (message==GUEST_SET_PARENT_MESSAGE || message==GUEST_ORDER_CHILD_MESSAGE) {
+            if (!is_child(w) || !w->parent || w->parent==display_desktop->top_window ||
+                current->process->id!=w->thread->process->parent_id) return ERROR_ACCESS_DENIED;
+            if (message==GUEST_SET_PARENT_MESSAGE) {
+                struct window *parent=get_user_object((unsigned)wp,NTUSER_OBJ_WINDOW);
+                if (lp || !parent || parent->handle!=wp || !parent->thread || parent->in_destroy ||
+                    parent->desktop!=w->desktop || parent->thread->process!=current->process) return ERROR_ACCESS_DENIED;
+            } else if (!w->parent->thread || w->parent->thread->process!=current->process ||
+                       wp>1 || lp) return ERROR_ACCESS_DENIED;
+        } else if (message!=WM_RENDERFORMAT || wp!=CF_UNICODETEXT || lp || timeout>5000 ||
+                   guest_clipboard.open_thread!=current || !guest_clipboard.rendering ||
+                   !has_delayed_text(hwnd)) return ERROR_ACCESS_DENIED;
     }
     if (w->shared->ansi) return ERROR_NOT_SUPPORTED;
     clear_error();

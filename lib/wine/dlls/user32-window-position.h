@@ -138,6 +138,9 @@ BOOL WINAPI SetWindowPos(HWND hwnd,HWND after,INT x,INT y,INT cx,INT cy,UINT fla
     /* Like Wine's WM_WINE_SETWINDOWPOS, let the owning thread run both
      * callbacks and resize its DC. Pack values instead of sending a pointer. */
     DWORD pid=0,tid=GetWindowThreadProcessId(hwnd,&pid);
+    if (tid && tid!=GetCurrentThreadId() && flags==(SWP_NOMOVE|SWP_NOSIZE) &&
+        (after==HWND_TOP || after==HWND_BOTTOM))
+        return SendMessageW(hwnd,GUEST_ORDER_CHILD_MESSAGE,after==HWND_BOTTOM,0)!=0;
     if (tid && tid!=GetCurrentThreadId() && pid==GetCurrentProcessId() &&
         (flags&WINDOW_POSITION_REQUIRED)==WINDOW_POSITION_REQUIRED &&
         !(flags&~WINDOW_POSITION_ALLOWED) && !(flags&SWP_ASYNCWINDOWPOS)) {

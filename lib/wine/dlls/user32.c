@@ -2052,6 +2052,9 @@ HWND WINAPI SetParent(HWND hwnd,HWND parent)
         return NULL;
     }
     if (parent && parent==GetDesktopWindow()) parent=NULL;
+    const DWORD tid=GetWindowThreadProcessId(hwnd,NULL);
+    if (tid && tid!=GetCurrentThreadId())
+        return (HWND)SendMessageW(hwnd,GUEST_SET_PARENT_MESSAGE,(WPARAM)parent,0);
     unsigned state[4];
     if (!GuiRequest(hwnd,GUI_PREPARE_SET_PARENT,(UINT_PTR)parent,state)) {
         SetLastError(ERROR_NOT_SUPPORTED);
@@ -2892,6 +2895,10 @@ static BOOL read_guest_message(MSG *msg,HWND filter,UINT first,UINT last,UINT fl
             if (result[0]==GUEST_SET_WINDOW_POS_MESSAGE)
                 value=SetWindowPos(target,NULL,(SHORT)LOWORD(result[3]),(SHORT)HIWORD(result[3]),
                     LOWORD(result[5]),HIWORD(result[5]),result[2]);
+            else if (result[0]==GUEST_SET_PARENT_MESSAGE)
+                value=(LRESULT)SetParent(target,(HWND)(UINT_PTR)result[2]);
+            else if (result[0]==GUEST_ORDER_CHILD_MESSAGE)
+                value=SetWindowPos(target,result[2] ? HWND_BOTTOM : HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE);
             else value=SendMessageW(target,result[0],
                 (UINT64)result[4]<<32|result[2],(UINT64)result[5]<<32|result[3]);
             unsigned answer[]={(UINT)value,(UINT)((UINT64)value>>32)};
@@ -3242,7 +3249,7 @@ static LRESULT send_window_timed(HWND hwnd,UINT msg,WPARAM wparam,LPARAM lparam,
     }
     DWORD pid=0,tid=GetWindowThreadProcessId(hwnd,&pid);
     if (!tid) { SetLastError(ERROR_INVALID_WINDOW_HANDLE); return 0; }
-    if (pid!=GetCurrentProcessId() &&
+    if (pid!=GetCurrentProcessId() && msg!=GUEST_SET_PARENT_MESSAGE && msg!=GUEST_ORDER_CHILD_MESSAGE &&
         !(msg==WM_RENDERFORMAT && wparam==CF_UNICODETEXT && !lparam && timeout<=5000)) {
         SetLastError(ERROR_ACCESS_DENIED);
         return 0;
