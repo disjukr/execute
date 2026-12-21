@@ -676,7 +676,7 @@ void start(void)
     CloseHandle(child.hProcess);
     PROCESS_INFORMATION other;
     WCHAR command[] = L"\"family.exe\"";
-    if (!CreateProcessW(NULL,command,0,0,FALSE,CREATE_SUSPENDED,0,0,&si,&child) ||
+    if (!CreateProcessW(NULL,command,0,0,FALSE,CREATE_SUSPENDED|NORMAL_PRIORITY_CLASS|CREATE_NO_WINDOW,0,0,&si,&child) ||
         !CreateProcessW(L"family.exe",L"@",0,0,FALSE,0,0,0,&si,&other)) ExitProcess(10);
     DWORD identity;
     if (child.dwProcessId == other.dwProcessId || other.dwProcessId == GetCurrentProcessId() ||
