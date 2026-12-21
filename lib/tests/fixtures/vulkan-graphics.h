@@ -57,7 +57,9 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     PROC(vkCmdSetViewport);
     PROC(vkCmdSetScissor);
     PROC(vkCmdDraw);
-    PROC(vkCmdDrawIndexed);
+    PROC(vkCmdDrawIndexedIndirect);
+    PROC(vkCmdDrawIndirect);
+    PROC(vkCmdUpdateBuffer);
     PROC(vkCmdEndRendering);
     PROC(vkCmdPipelineBarrier);
     PROC(vkCmdCopyImageToBuffer);
@@ -91,7 +93,8 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     if (vkBindImageMemory(device,image,pixels,0) || vkCreateImageView(device,&viewInfo,NULL,&view)) ExitProcess(53);
 
     VkBufferCreateInfo bufferInfo={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,.size=READ+W*H*4,
-        .usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+        .usage=VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|
+            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT};
     VkBuffer buffer;
     if (vkCreateBuffer(device,&bufferInfo,NULL,&buffer)) ExitProcess(54);
     vkGetBufferMemoryRequirements(device,buffer,&req);
@@ -209,6 +212,13 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     VkCommandBuffer cmd;
     VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     if (vkAllocateCommandBuffers(device,&alloc,&cmd) || vkBeginCommandBuffer(cmd,&begin)) ExitProcess(59);
+    /* The draw records do not exist until the transfer commands execute.
+     * Include a zero-instance record and padding between indexed draws. */
+    static const uint32_t draws[]={3,1,0,0, 3,0,1,0,0,0xffffffff, 3,1,1,0,0};
+    vkCmdUpdateBuffer(cmd,buffer,96,sizeof(draws),draws);
+    VkMemoryBarrier args={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask=VK_ACCESS_INDIRECT_COMMAND_READ_BIT};
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,0,1,&args,0,NULL,0,NULL);
     VkImageMemoryBarrier barrier={.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,.image=image,
         .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
         .oldLayout=VK_IMAGE_LAYOUT_UNDEFINED,.newLayout=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
@@ -225,7 +235,7 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     VkDeviceSize offset=0;
     vkCmdBindVertexBuffers(cmd,0,1,&buffer,&offset);
     vkCmdSetScissor(cmd,0,1,&area);
-    vkCmdDraw(cmd,3,1,0,0);
+    vkCmdDrawIndirect(cmd,buffer,96,1,0);
     VkRect2D rect={{0,0},{W/2,H}};
     vkCmdSetScissor(cmd,0,1,&rect);
     vkCmdDraw(cmd,3,2,0,0);
@@ -240,7 +250,7 @@ static void check_graphics(HMODULE library,VkDevice device,VkPhysicalDevice adap
     vkCmdSetViewport(cmd,1,1,&views[1]);
     vkCmdSetScissor(cmd,0,2,clips);
     vkCmdBindIndexBuffer(cmd,buffer,64,VK_INDEX_TYPE_UINT16);
-    vkCmdDrawIndexed(cmd,3,1,1,0,0);
+    vkCmdDrawIndexedIndirect(cmd,buffer,112,2,24);
     vkCmdEndRendering(cmd);
     barrier.oldLayout=barrier.newLayout;
     barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
