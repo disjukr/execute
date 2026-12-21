@@ -73,6 +73,10 @@ void start(void)
     const WCHAR *cmd=GetCommandLineW();
     while (*cmd) ++cmd;
     if (cmd[-1]==L'0') ExitProcess(42);
+    if (!SetCurrentDirectoryW(L"\\\\?\\C:\\Workspace\\Start\\other")) ExitProcess(63);
+    expect_directory(other,64);
+    expect_relative_file('O',65);
+    if (!SetCurrentDirectoryW(changed)) ExitProcess(67);
 
     typedef DWORD (WINAPI *value_fn)(void);
     HMODULE dll=LoadLibraryW(L"cwd-test.dll");

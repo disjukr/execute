@@ -54,6 +54,10 @@ BOOL WINAPI SetCurrentDirectoryW(LPCWSTR input)
         return FALSE;
     }
     /* Drive roots are the CWD namespace represented by the guest PEB adapter. */
+    if (extended_drive_path(path)) {
+        length-=4;
+        for (DWORD i=0;i<=length;++i) path[i]=path[i+4];
+    }
     if (length<3 || !full_path_is_drive(path[0]) || path[1]!=L':' || path[2]!=L'\\') {
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
