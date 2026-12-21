@@ -74,6 +74,8 @@ export interface ExecuteFileSystem {
   ): FileContents | undefined | Promise<FileContents | undefined>;
   /** Replace the entire file. Resolve after the new contents are available to readers. */
   writeFile?(path: string, contents: Uint8Array): void | Promise<void>;
+  /** Verify a Save As target without creating a test file or changing its bytes. */
+  canWriteFile?(path: string): boolean | Promise<boolean>;
   /** Update metadata only inside the adapter's writable guest namespace. */
   setFileTimes?(path: string, times: ExecuteFileTimes): ExecuteMetadataResult | Promise<ExecuteMetadataResult>;
   setFileAttributes?(path: string, attributes: number): ExecuteMetadataResult | Promise<ExecuteMetadataResult>;
@@ -82,6 +84,8 @@ export interface ExecuteFileSystem {
   /** Atomically rename one regular file on the same guest volume. */
   moveFile?(source: string, destination: string, replaceExisting: boolean):
     ExecuteMoveFileResult | Promise<ExecuteMoveFileResult>;
+  /** Move a directory and all descendants atomically without replacing an existing entry. */
+  moveDirectory?(source: string, destination: string): ExecuteMoveFileResult | Promise<ExecuteMoveFileResult>;
   /** Create a file link inside the guest volume. Relative targets use the link's directory. */
   createFileLink?(path: string, target: string): "created" | "exists" | "missingParent" | "denied";
   /** Add a directory entry for the same regular file on the same guest volume. */
@@ -309,6 +313,39 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {},
       watches?.publish({kind:"removed",path:windowsPath(path),entryKind:"directory"});
       return "removed";
     },
+    moveDirectory(source: string, destination: string): ExecuteMoveFileResult {
+      const from = key(source), to = key(destination);
+      if (from[0] !== to[0]) return "notSameDevice";
+      if (!directories.has(from)) return "missing";
+      if (from.length === 3 || to.length === 3 || to.startsWith(from + "\\")) return "denied";
+      if (from !== to && entryNames.has(to)) return "exists";
+      const parent = to.slice(0, Math.max(3, to.lastIndexOf("\\")));
+      if (!directories.has(parent)) return "missingParent";
+      if (from !== to) {
+        // Move identities, not contents. Relative links remain relative to the
+        // moved directory, and existing hard links still share storage.
+        const prefix = from + "\\";
+        for (const path of [...entryNames.keys()]) {
+          if (path !== from && !path.startsWith(prefix)) continue;
+          const moved = to + path.slice(from.length);
+          if (directories.delete(path)) directories.add(moved);
+          function relocate<T>(map: Map<string, T>) {
+            const value = map.get(path);
+            if (value === undefined) return;
+            map.delete(path);
+            map.set(moved, value);
+          }
+          relocate(entryNames);
+          relocate(directoryMetadata);
+          relocate(links);
+          relocate(files);
+        }
+      }
+      entryNames.set(to, leaf(destination));
+      if (source !== destination)
+        watches?.publish({kind:"renamed",from:windowsPath(source),to:windowsPath(destination),entryKind:"directory"});
+      return "moved";
+    },
     moveFile(source: string,destination: string,replaceExisting: boolean): ExecuteMoveFileResult {
       const from=key(source), to=key(destination);
       if (from[0]!==to[0]) return "notSameDevice";
@@ -340,6 +377,11 @@ export function memoryFileSystem(initial: Record<string, FileContents> = {},
       return "moved";
     },
     readFile: (path: string) => files.get(key(resolveFileLink(path)))?.contents,
+    canWriteFile(path: string) {
+      const name = key(resolveFileLink(path));
+      const parent = name.slice(0, Math.max(3, name.lastIndexOf("\\")));
+      return directories.has(parent) && !directories.has(name) && !((files.get(name)?.fields.attributes ?? 0) & 1);
+    },
     writeFile: store,
     deleteFile(path: string): "deleted" | "missing" | "denied" {
       const name=key(path);
