@@ -16,6 +16,29 @@ S(CreateActCtxW) {
 }
 S(AddRefActCtx) { AddRefActCtx(H(0)); return 0; }
 S(ReleaseActCtx) { ReleaseActCtx(H(0)); return 0; }
+S(FindActCtxSectionStringW) {
+    /* Section payloads use 32-bit offsets in both ABIs. Only the outer
+       keyed-data pointers and optional activation handle need narrowing. */
+    struct keyed32 {
+        DWORD size,version,data,length,global,global_length,base,total,context,roster;
+    } *out=P(4);
+    ACTCTX_SECTION_KEYED_DATA d={.cbSize=sizeof(d)};
+    if (!out || out->size<offsetof(struct keyed32,roster)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!FindActCtxSectionStringW(a[0],P(1),a[2],P(3),&d)) return FALSE;
+    out->version=d.ulDataFormatVersion;
+    out->data=ptr32(d.lpData);
+    out->length=d.ulLength;
+    out->global=ptr32(d.lpSectionGlobalData);
+    out->global_length=d.ulSectionGlobalDataLength;
+    out->base=ptr32(d.lpSectionBase);
+    out->total=d.ulSectionTotalLength;
+    out->context=ptr32(d.hActCtx);
+    if (out->size>=sizeof(*out)) out->roster=d.ulAssemblyRosterIndex;
+    return TRUE;
+}
 S(GetCurrentActCtx) {
     HANDLE current;
     if (!a[0]) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
