@@ -9,6 +9,7 @@ import {tmpdir} from "node:os";
 import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
+import {windowsShellIcons} from "./windows-shell-icons.ts";
 import {windowsTestRuntime} from "./windows-test-runtime.mjs";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,monitorTone,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
@@ -272,6 +273,7 @@ const youtubeMedia = !!values["youtube-media"];
 if (youtubeMedia && !site) throw Error("--youtube-media requires --site https://www.youtube.com/...");
 const transport = (publicWeb || site) && siteTransport(sites,undefined,{youtubeMedia,publicWeb});
 const manifest = Buffer.from(JSON.stringify({version,files,fonts,url:internal ? home : url,lang,interactive,desktop:serve,publicWeb,
+  icons:serve ? await windowsShellIcons() : undefined,
   graphics,streamTracks:streamHttp ? trackSizes.length : undefined,
   sites:sites.map(s => s.hostname),webgl:!!(values.webgl || values.shader),offlineApp,youtubeMedia,shadertoy}));
 const prefix = "/" + randomUUID() + "/";

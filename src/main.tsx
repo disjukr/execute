@@ -3,6 +3,7 @@ import { For, createSignal, onCleanup, onSettled } from "solid-js";
 import { ExecuteDesktop, type ExecuteLocale } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import { directoryPicker, type LinkedFolder } from "./folder-storage";
+import { createPreviewIcons } from "./preview-icons";
 import * as library from "./library";
 import "./style.css";
 
@@ -17,6 +18,7 @@ function localeFrom(value: string | null): keyof typeof locales {
 }
 
 function App() {
+  const icons = createPreviewIcons();
   const locale = localeFrom(localStorage.getItem("execute.wineLocale"));
   const [entries, setEntries] = createSignal<Awaited<ReturnType<typeof library.desktopEntries>>>({ shortcuts: [], reconnect: [] });
   const [busy, setBusy] = createSignal(true);
@@ -115,7 +117,7 @@ function App() {
       <main>
         <ExecuteDesktop
           fileSystem={library.fileSystem}
-          fileShell={{initialFolder: library.desktop}}
+          fileShell={{initialFolder: library.desktop, icons: icons()}}
           shortcuts={entries().shortcuts}
           locale={locale}
           muted={!sound()}

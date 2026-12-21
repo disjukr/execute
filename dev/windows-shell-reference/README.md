@@ -46,3 +46,26 @@ Open reserves 83 px for its footer. Save As uses 100 px for the two
 stacked fields and 59 px for actions. The default positive and cancel
 buttons are 88 × 26, with a 12 px gap and 17 px right/bottom margins.
 The focus starts on the name field using 12 px Malgun Gothic.
+
+## Explorer icons
+
+On Windows, `pnpm dev`, `pnpm dev:chrome` and `pnpm dev:apps` use the
+local shell's icon frames. Open Explorer with Ctrl+Shift+E. At 100% zoom
+the taskbar uses a 24 px image and the tree uses 16 px images. At 200% they
+use the 48 px and 32 px originals. In between, choose the next larger
+frame when Windows has no exact size. The app launcher supplies icons in
+its private manifest. The Vite preview serves them to same-origin requests
+from loopback. The guest sees no host paths or additional mounted files.
+
+The File Explorer shortcut on the reference machine uses image index zero
+in explorer.exe. The first group has a name. Numeric group 101 is a
+different image. Folder, Home, drive, document, picture and PC icons are
+in the shell32 and imageres resource satellites. To check a frame, compare
+the unscaled image drawn to an opaque canvas against the vertically flipped
+32-bit DIB composited over the same background. Premultiplication can round
+a translucent channel by one level.
+
+The package accepts the same table via `fileShell.icons`, with URLs keyed
+by icon name and physical size, e.g. `{explorer: {24: url24, 48: url48}}`.
+Missing resources and failed decodes use built-in drawings. No host icon
+files are part of the package or the static site.

@@ -6,6 +6,7 @@ import {
 } from "@disjukr/execute";
 import "@disjukr/execute/style.css";
 import "../src/style.css";
+import { createPreviewIcons } from "../src/preview-icons";
 import { guestScheme } from "./windows-protocol.ts";
 import { wineGuiDllPath, wineGuiDlls, wineGuiNameFromPath } from "./windows-host-wine.ts";
 import { stageRegisteredClasses, type RegisteredSource } from "../lib/wine/winrt/package-classes.mjs";
@@ -22,6 +23,7 @@ function HostTest() {
   const [error, setError] = createSignal("");
   const [output, setOutput] = createSignal("");
   const [exitCode, setExitCode] = createSignal<number>();
+  const icons = createPreviewIcons();
   const [ready, setReady] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [launch, setLaunch] = createSignal<{
@@ -250,6 +252,7 @@ function HostTest() {
         const decoder = new TextDecoder();
         let activation: string | undefined;
         return <ExecuteDesktop
+          fileShell={{icons: icons()}}
           fileSystem={run.fileSystem} registry={run.registry} dllSearch={run.dllSearch}
           assetsURL="/execute-runtime/" apiSetSchema={run.apiSetSchema} autoRun={run.spec} shortcuts={[]}
           onError={(problem) => { if (run.id === attempt) setError(errorMessage(problem)); }}

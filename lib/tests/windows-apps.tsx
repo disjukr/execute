@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { render } from "@solidjs/web";
 import { createSignal } from "solid-js";
-import { ExecuteDesktop, type DesktopShortcut } from "../browser/index";
+import { ExecuteDesktop, type DesktopShortcut, type ExecuteShellIcons } from "../browser/index";
 import { profileRegistry } from "./chrome-profile";
 import { installedFiles, workspacePicker } from "./installed-files";
 import { canonicalGuestPath } from "../wine/file-dialog/workspace-picker.js";
@@ -10,6 +10,7 @@ import "../browser/style.css";
 type App = "sumatra" | "bandizip" | "bandiview" | "blender";
 type Task = App | "convert" | "render";
 type Inputs = {
+  icons?: ExecuteShellIcons;
   files: {path:string;size:number}[];
   fonts: Record<string,string>;
   shortcuts: (DesktopShortcut & {app:App})[];
@@ -161,7 +162,7 @@ function mountIsolatedBlender(fileSystem: ReturnType<typeof installedFiles>["fil
 async function mount() {
   const response=await fetch("app-inputs");
   if (!response.ok) throw Error("pnpm dev:apps 명령에서 출력된 주소를 열어 주세요.");
-  const {files,shortcuts,fonts,open,isolatedBlender}:Inputs=await response.json();
+  const {files,shortcuts,fonts,open,isolatedBlender,icons}:Inputs=await response.json();
   const {storage,fileSystem}=installedFiles(files,async(index,size,path)=>{
     const r=await fetch("app-inputs/"+index);
     if (!r.ok) throw Error("파일을 읽을 수 없습니다. "+path);
@@ -231,7 +232,7 @@ async function mount() {
   status.dataset.starting="";
   status.textContent=autoRun?.label+" 시작 중…";
   render(()=><ExecuteDesktop assetsURL="../assets/" locale="ko_KR"
-    fileSystem={fileSystem} registry={registry} fileShell={{root:root.slice(0,-1)}}
+    fileSystem={fileSystem} registry={registry} fileShell={{root:root.slice(0,-1),icons}}
     shortcuts={pending() ? [] : shortcuts} desktopMenuItems={pending() ? [] : desktopMenuItems} autoRun={autoRun}
     onError={error=>{ setPending(false); report(error.message); }}
     onOutput={bytes=>{

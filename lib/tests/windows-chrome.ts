@@ -1,6 +1,7 @@
 // Private launcher for a local installation. Program data is copied into an
 // isolated virtual drive. No host profile or host registry handles are used.
 import { installedFiles, workspacePicker } from "./installed-files";
+import type { ExecuteShellIcons } from "../browser/index";
 import { runExecutable } from "../browser/launch";
 import { profileRegistry } from "./chrome-profile";
 import { chromeWindows } from "./chrome-windows";
@@ -8,6 +9,7 @@ import { downloadContent, testNetwork } from "./chrome-network";
 import "../browser/style.css";
 
 type Inputs = {
+  icons?: ExecuteShellIcons;
   version: string;
   files: { path: string; size: number }[];
   fonts: Record<string, string>;
@@ -66,7 +68,7 @@ async function loadInput(index:number, size:number, path:string) {
 async function prepare() {
   const response = await fetch("chrome-inputs");
   if (!response.ok) throw Error("Use dev/windows-chrome.mjs to provide a local Chrome installation.");
-  const { files, fonts, version, url, lang, sites, interactive, desktop, publicWeb, graphics, webgl, offlineApp, youtubeMedia, shadertoy, streamTracks }: Inputs = await response.json();
+  const { files, fonts, icons, version, url, lang, sites, interactive, desktop, publicWeb, graphics, webgl, offlineApp, youtubeMedia, shadertoy, streamTracks }: Inputs = await response.json();
   if (webgl && (sites.length || url!=="file:///C:/Test/page.html"))
     throw Error("--webgl is only available for the offline WebGL test");
   if (shadertoy && (new URL(url).origin!=="https://www.shadertoy.com" || sites[0]!=="www.shadertoy.com" ||
@@ -163,7 +165,7 @@ async function prepare() {
   if (desktop) {
     const {mountDesktop}=await import("./chrome-desktop");
     probe.session++;
-    mountDesktop(display,status,version,{...providers,network:network(), filePicker:undefined, fileShell:{root:downloads},
+    mountDesktop(display,status,version,{...providers,network:network(), filePicker:undefined, fileShell:{root:downloads,icons},
       shortcuts:[{...shortcut,label:"Google Chrome"}],autoRun:shortcut});
     return;
   }
