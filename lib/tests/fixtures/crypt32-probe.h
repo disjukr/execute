@@ -25,6 +25,8 @@ static __attribute__((noinline)) void check_cert_store(HMODULE crypt)
 #define CERT_IMPORT(name) __typeof__(&name) p##name=(void *)required(crypt,#name)
     CERT_IMPORT(CryptStringToBinaryW);
     CERT_IMPORT(CertOpenStore);
+    CERT_IMPORT(CertOpenSystemStoreA);
+    CERT_IMPORT(CertOpenSystemStoreW);
     CERT_IMPORT(CertCreateCertificateContext);
     CERT_IMPORT(CertGetCertificateContextProperty);
     CERT_IMPORT(CryptHashCertificate2);
@@ -54,9 +56,18 @@ static __attribute__((noinline)) void check_cert_store(HMODULE crypt)
     CERT_IMPORT(CertFreeCertificateChain);
 #undef CERT_IMPORT
 
+    if (!pCryptStringToBinaryW(base64,0,CRYPT_STRING_BASE64,der,&size,NULL,NULL)) ExitProcess(1500);
+    if (pCertOpenSystemStoreA(0,NULL) || GetLastError()!=E_INVALIDARG) ExitProcess(1584);
+    store=pCertOpenSystemStoreA(0,"ExecuteFixture");
+    if (!store || !pCertAddEncodedCertificateToStore(store,X509_ASN_ENCODING,der,size,
+        CERT_STORE_ADD_ALWAYS,NULL) || !pCertCloseStore(store,CERT_CLOSE_STORE_CHECK_FLAG)) ExitProcess(1585);
+    store=pCertOpenSystemStoreW(0,L"executefixture");
+    copy=pCertOpenSystemStoreA(0,"ExecuteOther");
+    if (!store || !copy || !(other=pCertEnumCertificatesInStore(store,NULL)) ||
+        pCertEnumCertificatesInStore(store,other) || pCertEnumCertificatesInStore(copy,NULL) ||
+        !pCertCloseStore(store,CERT_CLOSE_STORE_CHECK_FLAG) || !pCertCloseStore(copy,0)) ExitProcess(1586);
     store=pCertOpenStore(CERT_STORE_PROV_MEMORY,0,0,CERT_STORE_CREATE_NEW_FLAG,NULL);
-    if (!store || pCertEnumCertificatesInStore(store,NULL) || GetLastError()!=CRYPT_E_NOT_FOUND ||
-        !pCryptStringToBinaryW(base64,0,CRYPT_STRING_BASE64,der,&size,NULL,NULL)) ExitProcess(1500);
+    if (!store || pCertEnumCertificatesInStore(store,NULL) || GetLastError()!=CRYPT_E_NOT_FOUND) ExitProcess(1500);
     if (pCertAddEncodedCertificateToStore(store,0,der,size,CERT_STORE_ADD_ALWAYS,NULL) ||
         pCertAddEncodedCertificateToStore(store,X509_ASN_ENCODING,der,size-1,CERT_STORE_ADD_ALWAYS,NULL) ||
         pCertAddEncodedCertificateToStore(store,X509_ASN_ENCODING,malformed,sizeof(malformed),CERT_STORE_ADD_ALWAYS,NULL) ||

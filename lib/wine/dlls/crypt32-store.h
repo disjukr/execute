@@ -23,6 +23,8 @@ struct cert_store
     struct cert_store *next;
     struct cert_context *contexts;
     DWORD handles;
+    DWORD location;
+    WCHAR name[1];
 };
 
 static SRWLOCK cert_lock = SRWLOCK_INIT;
@@ -57,7 +59,7 @@ static struct cert_context *find_context(PCCERT_CONTEXT cert, struct cert_store 
 static void cleanup_store(struct cert_store *s)
 {
     struct cert_store **link;
-    if (s == &standalone || s->handles || s->contexts) return;
+    if (s == &standalone || s->handles || s->contexts || s->location) return;
     for (link = &standalone.next; *link != s; link = &(*link)->next) {}
     *link = s->next;
     CryptMemFree(s);
@@ -77,10 +79,62 @@ static void cleanup_context(struct cert_store *s, struct cert_context *c)
     CryptMemFree(c);
 }
 
+/* Named stores live for this guest process. Never import host credentials
+ * or infer trust from a store name. */
+static HCERTSTORE open_system_store(LPCWSTR name, DWORD flags)
+{
+    DWORD location = flags & CERT_SYSTEM_STORE_LOCATION_MASK;
+    if (!name || !*name || !location) {
+        SetLastError(E_INVALIDARG);
+        return NULL;
+    }
+    if (flags & CERT_STORE_DELETE_FLAG) {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    struct cert_store *s;
+    AcquireSRWLockExclusive(&cert_lock);
+    for (s = standalone.next; s; s = s->next)
+        if (s->location == location && !lstrcmpiW(s->name, name)) break;
+    if (s && (flags & CERT_STORE_CREATE_NEW_FLAG)) {
+        SetLastError(ERROR_FILE_EXISTS);
+        s = NULL;
+    } else if (s) ++s->handles;
+    else if ((flags & CERT_STORE_OPEN_EXISTING_FLAG) && lstrcmpiW(name, L"MY") &&
+             lstrcmpiW(name, L"Root") && lstrcmpiW(name, L"CA") && lstrcmpiW(name, L"Trust") &&
+             lstrcmpiW(name, L"TrustedPublisher") && lstrcmpiW(name, L"Disallowed")) {
+        SetLastError(ERROR_FILE_NOT_FOUND);
+    } else {
+        s = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*s) + wcslen(name) * sizeof(WCHAR));
+        if (s) {
+            s->handles = 1;
+            s->location = location;
+            wcscpy(s->name, name);
+            s->next = standalone.next;
+            standalone.next = s;
+        } else SetLastError(ERROR_OUTOFMEMORY);
+    }
+    ReleaseSRWLockExclusive(&cert_lock);
+    return s;
+}
+
 HCERTSTORE WINAPI CertOpenStore(LPCSTR provider, DWORD encoding, HCRYPTPROV_LEGACY crypt,
                                 DWORD flags, const void *parameter)
 {
     struct cert_store *s;
+    if (provider == CERT_STORE_PROV_SYSTEM_W ||
+        (!IS_INTRESOURCE(provider) && !lstrcmpiA(provider, sz_CERT_STORE_PROV_SYSTEM_W)))
+        return open_system_store(parameter, flags);
+    if (provider == CERT_STORE_PROV_SYSTEM_A) {
+        int count = MultiByteToWideChar(CP_ACP, 0, parameter, -1, NULL, 0);
+        if (!count) return NULL;
+        WCHAR *name = CryptMemAlloc(count * sizeof(WCHAR));
+        if (!name) return NULL;
+        s = MultiByteToWideChar(CP_ACP, 0, parameter, -1, name, count)
+            ? open_system_store(name, flags) : NULL;
+        CryptMemFree(name);
+        return s;
+    }
     if (provider != CERT_STORE_PROV_MEMORY &&
         (IS_INTRESOURCE(provider) || lstrcmpiA(provider, sz_CERT_STORE_PROV_MEMORY)))
     {
@@ -124,14 +178,16 @@ BOOL WINAPI CertCloseStore(HCERTSTORE store, DWORD flags)
     if (!(s = find_store(store))) ret = FALSE;
     else if (!--s->handles)
     {
+        BOOL pending = FALSE;
         for (c = s->contexts; c; c = next)
         {
             next = c->next;
-            c->member = FALSE;
+            if (!s->location) c->member = FALSE;
             if (flags & CERT_CLOSE_STORE_FORCE_FLAG) c->refs = 0;
+            if (c->refs) pending = TRUE;
             cleanup_context(s, c);
         }
-        if (s->contexts && (flags & CERT_CLOSE_STORE_CHECK_FLAG))
+        if (pending && (flags & CERT_CLOSE_STORE_CHECK_FLAG))
         {
             SetLastError(CRYPT_E_PENDING_CLOSE);
             ret = FALSE;
