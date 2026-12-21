@@ -101,9 +101,12 @@ static void check_geometry_limits(LPCWSTR name)
     }
     if (child(name,chain[49]) || GetLastError()!=ERROR_INVALID_PARAMETER) ExitProcess(25);
     HWND branch=child(name,root),leaf=child(name,branch);
-    if (!branch || !leaf || SetParent(branch,chain[48]) || GetLastError()!=ERROR_INVALID_PARAMETER ||
+    /* SetParent retains client-relative coordinates, so the leaf moves
+     * with its branch by the 47-pixel origin of the new parent. */
+    if (!branch || !leaf || !WINDOW_RECT(leaf,&rect) || !matches(rect,2,2,10,10) ||
+        SetParent(branch,chain[48]) || GetLastError()!=ERROR_INVALID_PARAMETER ||
         GetParent(branch)!=root || SetParent(branch,chain[47])!=root || GetParent(branch)!=chain[47] ||
-        !WINDOW_RECT(leaf,&rect) || !matches(rect,2,2,10,10)) ExitProcess(26);
+        !WINDOW_RECT(leaf,&rect) || !matches(rect,49,49,57,57)) ExitProcess(26);
     if (!DestroyWindow(root) || IsWindow(leaf) || IsWindow(chain[49])) ExitProcess(27);
 }
 void start(void)
