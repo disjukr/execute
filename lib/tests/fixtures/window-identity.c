@@ -705,6 +705,21 @@ static void check_message_caption(HWND hwnd)
     filter_caption=FALSE;
     if (!SetWindowTextA(hwnd,"TitleA") || GetWindowTextW(hwnd,out,32)!=6 || !same_name(out,L"TitleA"))
         ExitProcess(43);
+#ifdef _WIN64
+    if (!SendMessageA(hwnd,WM_SETTEXT,0,(LPARAM)"Direct") ||
+        SendMessageA(hwnd,WM_GETTEXTLENGTH,0,0)!=6 ||
+        SendMessageA(hwnd,WM_GETTEXT,5,(LPARAM)narrow)!=4 || narrow[0]!='D' || narrow[3]!='e' || narrow[4] ||
+        GetWindowTextW(hwnd,out,32)!=6 || !same_name(out,L"Direct")) ExitProcess(171);
+    RECT bounds;
+    if (!GetWindowRect(hwnd,&bounds)) ExitProcess(172);
+    POINT point={bounds.right,bounds.bottom};
+    if (!LogicalToPhysicalPointForPerMonitorDPI(hwnd,&point) ||
+        !PhysicalToLogicalPointForPerMonitorDPI(hwnd,&point) ||
+        point.x!=bounds.right || point.y!=bounds.bottom) ExitProcess(173);
+    point.x++;
+    if (LogicalToPhysicalPointForPerMonitorDPI(hwnd,&point) ||
+        PhysicalToLogicalPointForPerMonitorDPI(hwnd,&point)) ExitProcess(174);
+#endif
     if (!SetWindowTextW(hwnd,NULL) || GetWindowTextLengthW(hwnd) ||
         GetWindowTextW(hwnd,out,32) || out[0]) ExitProcess(44);
     WNDCLASSA cls={.lpszClassName="AnsiCaptionClass",.lpfnWndProc=ansi_wndproc};

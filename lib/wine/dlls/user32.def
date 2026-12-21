@@ -514,3 +514,6 @@ SetWindowsHookExA @464
 ScrollWindow @465
 WaitForInputIdle @476
 DrawEdge @477
+SendMessageA @478
+LogicalToPhysicalPointForPerMonitorDPI @479
+PhysicalToLogicalPointForPerMonitorDPI @480

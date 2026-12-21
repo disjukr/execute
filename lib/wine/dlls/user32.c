@@ -577,6 +577,20 @@ UINT WINAPI GetDpiForSystem(void)
 {
     return GUEST_DESKTOP_DPI;
 }
+#ifdef _WIN64
+/* Wine win32u/sysparams.c. The window and the monitor use the same
+ * coordinate space here. Both boundaries are inclusive for this API. */
+BOOL WINAPI LogicalToPhysicalPointForPerMonitorDPI(HWND hwnd,POINT *point)
+{
+    RECT rect;
+    return point && GetWindowRect(hwnd,&rect) && point->x>=rect.left && point->x<=rect.right &&
+           point->y>=rect.top && point->y<=rect.bottom;
+}
+BOOL WINAPI PhysicalToLogicalPointForPerMonitorDPI(HWND hwnd,POINT *point)
+{
+    return LogicalToPhysicalPointForPerMonitorDPI(hwnd,point);
+}
+#endif
 /* The guest desktop and its non-client driver already use one shared DPI.
  * There is no separate system-DPI bitmap to scale on this desktop. */
 BOOL WINAPI EnableNonClientDpiScaling(HWND hwnd)
@@ -3193,7 +3207,7 @@ INT ReadWindowCaption(HWND,LPWSTR,INT);
 static WCHAR *caption_to_wide(LPCSTR text)
 {
     INT size=MultiByteToWideChar(CP_ACP,0,text,-1,NULL,0);
-    if (size<=0 || size>GUEST_WINDOW_CAPTION_MAX+1) return NULL;
+    if (size<=0) return NULL;
     WCHAR *wide=HeapAlloc(GetProcessHeap(),0,size*sizeof(WCHAR));
     if (wide && MultiByteToWideChar(CP_ACP,0,text,-1,wide,size)) return wide;
     HeapFree(GetProcessHeap(),0,wide);
@@ -3477,6 +3491,51 @@ static INT get_window_text_length(HWND hwnd,BOOL ansi)
     return copy_caption(hwnd,proc,source_ansi,ansi,NULL,0);
 }
 #ifdef _WIN64
+LRESULT WINAPI SendMessageA(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp)
+{
+    WNDPROC proc;
+    BOOL ansi;
+    DWORD pid=0,tid=GetWindowThreadProcessId(hwnd,&pid);
+    if (!tid || pid!=GetCurrentProcessId()) return SendMessageW(hwnd,msg,wp,lp);
+    if (!get_guest_wndproc(hwnd,&proc,&ansi)) return 0;
+    if (ansi) {
+        if (tid==GetCurrentThreadId()) return send_hooked_window_message(proc,hwnd,msg,wp,lp);
+        return SendMessageW(hwnd,msg,wp,lp);
+    }
+    if (msg==WM_GETTEXTLENGTH) return copy_caption(hwnd,SendMessageW,FALSE,TRUE,NULL,0);
+    if (msg==WM_GETTEXT) {
+        if (!wp || !lp) return 0;
+        *(char *)lp=0;
+        return copy_caption(hwnd,SendMessageW,FALSE,TRUE,(void *)lp,wp>INT_MAX ? INT_MAX : wp);
+    }
+    BOOL text=msg==WM_SETTEXT || msg==WM_DEVMODECHANGE || msg==WM_SETTINGCHANGE ||
+              msg==EM_REPLACESEL;
+    if (msg==CB_ADDSTRING || msg==CB_INSERTSTRING || msg==CB_FINDSTRING ||
+        msg==CB_FINDSTRINGEXACT || msg==CB_SELECTSTRING) {
+        LONG style=GetWindowLongW(hwnd,GWL_STYLE);
+        text=!(style&(CBS_OWNERDRAWFIXED|CBS_OWNERDRAWVARIABLE)) || (style&CBS_HASSTRINGS);
+    }
+    if (msg==LB_ADDSTRING || msg==LB_INSERTSTRING || msg==LB_FINDSTRING ||
+        msg==LB_FINDSTRINGEXACT || msg==LB_SELECTSTRING) {
+        LONG style=GetWindowLongW(hwnd,GWL_STYLE);
+        text=!(style&(LBS_OWNERDRAWFIXED|LBS_OWNERDRAWVARIABLE)) || (style&LBS_HASSTRINGS);
+    }
+    if (text && lp) {
+        WCHAR *wide=caption_to_wide((LPCSTR)lp);
+        if (!wide) return 0;
+        LRESULT result=SendMessageW(hwnd,msg,wp,(LPARAM)wide);
+        HeapFree(GetProcessHeap(),0,wide);
+        return result;
+    }
+    if (msg==WM_CHAR || msg==WM_SYSCHAR || msg==WM_DEADCHAR || msg==WM_SYSDEADCHAR) {
+        char bytes[]={(char)wp,(char)(wp>>8)};
+        WCHAR value;
+        if (!MultiByteToWideChar(CP_ACP,0,bytes,bytes[1] ? 2 : 1,&value,1)) return 0;
+        wp=value;
+    }
+    return SendMessageW(hwnd,msg,wp,lp);
+}
+
 static BOOL set_window_text(HWND hwnd,const void *text,BOOL ansi)
 {
     WNDPROC proc;
