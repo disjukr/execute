@@ -123,7 +123,9 @@ static void CALLBACK capture(HWND unused,UINT msg,UINT_PTR id,DWORD time)
     PostMessageW(window,WM_COMMAND,IDCANCEL,(LPARAM)GetDlgItem(window,IDCANCEL));
 }
 
-static void run(const char *mode,BOOL save_as,BOOL folders)
+#include "events.h"
+
+static void run(const char *mode,BOOL save_as,BOOL folders,BOOL multi)
 {
     const COMDLG_FILTERSPEC types[]={{L"Text documents (*.txt)",L"*.txt"},{L"All files (*.*)",L"*.*"}};
     GUID id;
@@ -137,18 +139,21 @@ static void run(const char *mode,BOOL save_as,BOOL folders)
     FILEOPENDIALOGOPTIONS options;
     check(IFileDialog_GetOptions(dialog,&options));
     check(IFileDialog_SetOptions(dialog,options|FOS_NOCHANGEDIR|FOS_DONTADDTORECENT|FOS_FORCEFILESYSTEM|
-        (folders?FOS_PICKFOLDERS:0)));
+        (folders?FOS_PICKFOLDERS:0)|(multi?FOS_ALLOWMULTISELECT:0)));
     check(IFileDialog_SetFolder(dialog,sample));
     if (!folders) check(IFileDialog_SetFileTypes(dialog,ARRAYSIZE(types),types));
     if (save_as) check(IFileDialog_SetFileName(dialog,L"Notes.txt"));
+    DWORD cookie;
+    check(IFileDialog_Advise(dialog,&events,&cookie));
     HHOOK hook=SetWindowsHookExW(WH_CALLWNDPROC,position,NULL,GetCurrentThreadId());
     if (!hook) fail("SetWindowsHookEx");
     started=GetTickCount();
-    timer=SetTimer(NULL,0,150,capture);
+    timer=multi ? SetTimer(NULL,0,450,exercise) : SetTimer(NULL,0,150,capture);
     if (!timer) fail("SetTimer");
     HRESULT hr=IFileDialog_Show(dialog,NULL);
     KillTimer(NULL,timer);
     UnhookWindowsHookEx(hook);
+    check(IFileDialog_Unadvise(dialog,cookie));
     IFileDialog_ClearClientData(dialog);
     IFileDialog_Release(dialog);
     if (!captured || hr!=HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
@@ -165,9 +170,10 @@ int main(void)
     DWORD length=GetFullPathNameW(L"sample",ARRAYSIZE(path),path,NULL);
     if (!length || length>=ARRAYSIZE(path)) fail("sample");
     check(SHCreateItemFromParsingName(path,NULL,&IID_IShellItem,(void **)&sample));
-    run("open",FALSE,FALSE);
-    run("save",TRUE,FALSE);
-    run("folder",FALSE,TRUE);
+    run("open",FALSE,FALSE,FALSE);
+    run("save",TRUE,FALSE,FALSE);
+    run("folder",FALSE,TRUE,FALSE);
+    run("multiple",FALSE,FALSE,TRUE);
     IShellItem_Release(sample);
     CoUninitialize();
     return 0;
