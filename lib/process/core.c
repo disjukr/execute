@@ -3232,6 +3232,7 @@ static int wow64_leaf_call(unsigned cleanup)
 }
 
 static int deliver_memory_fault(uint64_t address,unsigned access);
+WINE_IMPORT("deferred_import_at") extern uintptr_t deferred_import_at(uintptr_t address);
 static void unhandled_memory_fault(void);
 
 static int step(int allow_breakpoint_dispatch) {
@@ -3279,6 +3280,10 @@ static int step(int allow_breakpoint_dispatch) {
                 if (!status) return 0;
                 guest_memory_fault(detail.addr,access,status);
             }
+            /* Calls through a delayed missing import are loader diagnostics.
+             * SEH would turn them into access violations and can recurse if
+             * the exception reporter itself calls a missing function. */
+            if (access==EXEC && deferred_import_at(detail.addr)) guest_fault(detail.addr,access);
             if (allow_breakpoint_dispatch && !regs.is_compat && !active->software_dispatching &&
                 deliver_memory_fault(detail.addr,access)) return 0;
             guest_fault(detail.addr,access);
