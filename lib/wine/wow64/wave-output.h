@@ -296,6 +296,8 @@ MMRESULT WINAPI waveOutClose(HWAVEOUT handle)
         LeaveCriticalSection(&WINMM_cs);
         return d ? WAVERR_STILLPLAYING : MMSYSERR_INVALHANDLE;
     }
+    /* The browser also tracks the end of a stream containing only silence. */
+    wave_packet(d,NULL,0);
     *link=d->next;
     if (timer_wake) SetEvent(timer_wake);
     struct wave_callback cb=d->cb;

@@ -158,6 +158,10 @@ try {
   const decoder = new TextDecoder();
   let receivedPCM = false;
   if (mode.has("wasapi")) {
+    // Exercise actual playback with an unlocked browser audio clock.
+    result.textContent="Click to start audio";
+    await new Promise(resolve=>document.addEventListener("click",resolve,{once:true}));
+    result.textContent="";
     const start=AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start=function(...args) {
       const b=this.buffer;
