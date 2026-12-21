@@ -2,6 +2,7 @@ import { render } from "@solidjs/web";
 import { ShellButton } from "../browser/shell-button";
 import { ExecuteDesktop } from "../browser/index";
 import { runExecutable } from "../browser/launch";
+import { extensionRegistry } from "./windows-shell/extension";
 import { memoryFileSystem, readBytes } from "../browser/file-system.js";
 import "../browser/style.css";
 
@@ -38,7 +39,7 @@ async function fixture() {
   }
   return "42";
 }
-async function desktop(run: boolean) {
+async function desktop(run: boolean, view?: 32 | 64) {
   const root = "C:\\Sample";
   const exe = "C:\\Apps\\shell-dialog.exe";
   const fileSystem = memoryFileSystem({
@@ -51,20 +52,38 @@ async function desktop(run: boolean) {
   fileSystem.createDirectory(root+"\\Documents");
   fileSystem.createDirectory(root+"\\Pictures");
   fileSystem.writeFile(root+"\\Documents\\한글.txt",new Uint8Array([1,2,3]));
+  const dll = "C:\\Apps\\shell-menu-handler.dll";
+  if (view) {
+    const file = (view === 32 ? "i386-" : "") + "shell-menu-handler.dll";
+    fileSystem.writeFile(dll, await (await fetch(file)).blob());
+    Object.defineProperty(result,"markers",{get() {
+      return ["invoked","released"].map(name => {
+        const data = fileSystem.readFile(root+"\\"+name+".bin");
+        if (data instanceof Uint8Array && data.byteLength === 12) {
+          const bytes = new DataView(data.buffer,data.byteOffset,data.length);
+          return [0,4,8].map(i => bytes.getUint32(i,true));
+        }
+        return [];
+      });
+    }});
+  }
   document.body.style.cssText="margin:0;background:#dceafb;height:100vh;overflow:hidden";
   document.documentElement.lang="ko";
   const mount = document.createElement("div");
   mount.style.height="100%";
   document.body.replaceChildren(mount,result);
-  render(() => <ExecuteDesktop fileSystem={fileSystem} fileShell={{root, openFile(path) {
+  const registry = view ? extensionRegistry(view,dll) : undefined;
+  render(() => <ExecuteDesktop fileSystem={fileSystem} registry={registry}
+    fileShell={{root,contextMenuHandlers:view, openFile(path) {
     result.dataset.opened = path;
     return true;
   }}} locale="ko_KR" assetsURL="../assets/" autoRun={run ? exe : undefined}
     shortcuts={[{path:exe,label:"Dialogs"}]}
     onExit={code => result.value = String(code)} onError={error => result.value = String(error)}/>,mount);
 }
-if (["?dialogs","?explorer"].includes(location.search)) {
-  desktop(location.search === "?dialogs").catch(error => result.value = String(error));
+if (["?dialogs","?explorer","?ext32","?ext64"].includes(location.search)) {
+  const view = location.search === "?ext32" ? 32 : location.search === "?ext64" ? 64 : undefined;
+  desktop(location.search === "?dialogs",view).catch(error => result.value = String(error));
 } else {
   const shell = document.querySelector<HTMLElement>("#shell")!;
   let clicks = 0;

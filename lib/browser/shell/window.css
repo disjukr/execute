@@ -153,11 +153,14 @@
   color: inherit;
   border-radius: 5px;
   height: 30px;
+  flex-shrink: 0;
   padding: 0 10px;
   gap: 9px;
   justify-content: flex-start;
   text-align: start;
 }
+.es-popup > button[aria-haspopup] > svg { margin-left: auto; }
+.es-shell .es-popup > button[aria-expanded=true] { background: #0001; }
 .es-popup button > span:first-child { width: 16px; display: flex; }
 .es-popup button > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
 .es-popup small { margin-left: auto; padding-left: 20px; color: #606060; font-size: .94em; }

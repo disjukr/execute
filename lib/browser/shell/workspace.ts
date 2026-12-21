@@ -11,6 +11,10 @@ export interface ExecuteFileShell {
   initialFolder?: string;
   /** Optional shell artwork for this desktop. Missing icons use the built-in drawings. */
   icons?: ExecuteShellIcons;
+  /** Run registered in-process IContextMenu extensions in a guest of this
+   * bitness when a context menu is requested. Opt in for trusted guest
+   * installations. Extensions share the application's providers. */
+  contextMenuHandlers?: 32 | 64;
   /** Open a document in its guest application. Resolve false for unhandled files. */
   openFile?: (path: string) => boolean | Promise<boolean>;
 }

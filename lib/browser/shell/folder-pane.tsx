@@ -132,7 +132,9 @@ export function FolderPane(props: PaneProps) {
     }
   }
   onSettled(() => { void start(); });
+  createEffect(() => props.active && win.visible(), active => { if (!active) setMenu(undefined); });
   createEffect(() => view.folder(), path => {
+    setMenu(undefined);
     tab.current = path;
     if (path) tab.setTitle(leaf(path));
   });
@@ -272,6 +274,16 @@ export function FolderPane(props: PaneProps) {
     el.onlostpointercapture = () => { el.onpointermove=null; };
   }
   function organize(button: HTMLElement) { at(button,actions(view.selection()[0])); }
+  function contextMenu(x: number, y: number, item: ShellItem | undefined, extended: boolean) {
+    // Let the right-click selection settle before taking the immutable
+    // selection snapshot shared by the built-in and guest commands.
+    queueMicrotask(() => {
+      if (signal.aborted || !props.active) return;
+      const selection = {folder:view.folder(),items:item ? view.selection() : [],extended};
+      if (item && !selection.items.some(entry => samePath(entry.path,item.path))) return;
+      setMenu({x,y,items:actions(item),extend:(lifetime,offer) => host.contextMenu(selection,lifetime,offer)});
+    });
+  }
   const active = () => view.selection()[0];
   return <div ref={pane} class="es-tab" hidden={!props.active}
     data-collapsed={collapsed()} data-kind={request ? view.folders ? "folder" : request.mode : "explorer"}>
@@ -324,7 +336,7 @@ export function FolderPane(props: PaneProps) {
           {showTree() && <><Tree view={view} ko={ko} picker={!!request}/>
             <div class="es-divider" onPointerDown={e => grip(e,e.currentTarget)}/></>}
           <FileList view={view} ko={ko} picker={!!request} open={open} rename={rename} remove={remove}
-            menu={(x,y,item) => queueMicrotask(() => setMenu({x,y,items:actions(item)}))}/>
+            menu={contextMenu}/>
           {details() && <aside class="es-details">
             <Show when={active()} keyed fallback={<strong>{view.title()}</strong>}>{item => <>
               <FileIcon item={item} large/><strong>{item.name}</strong>
@@ -373,7 +385,8 @@ export function FolderPane(props: PaneProps) {
           run={() => view.setLayout("icons")}/>
       </div>}
     </div>
-    <Show when={menu()} keyed>{value => <CommandMenu menu={value} hide={() => setMenu(undefined)}/>}</Show>
+    <Show when={props.active && win.visible() && menu()} keyed>{value =>
+      <CommandMenu menu={value} hide={() => setMenu(undefined)}/>}</Show>
     <Show when={prompt()} keyed>{value => <Message prompt={value} t={t} dismiss={dismiss}/>}</Show>
   </div>;
 }

@@ -21,6 +21,7 @@ export type { ExecuteRecentDocument } from "./recent-documents";
 import { WindowThumbnail } from "./window-thumbnail";
 import { executableIcon } from "./executable-icon";
 import { createFileShell } from "./shell/host";
+import { menuHandlers, menuHostImage, type MenuHost } from "./shell/extensions";
 import { ExplorerTask, ShellWindow } from "./shell/window";
 import { parent, samePath, type ExecuteFileShell } from "./shell/workspace";
 import { IconSource, createIconSource } from "./shell/icons";
@@ -379,6 +380,19 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       const icon = icons().find(item => samePath(item.path,path));
       launch(icon?.spec ?? {path},icon);
     },
+    contextMenu(selection, signal, offer) {
+      const view = props.fileShell && props.fileShell.contextMenuHandlers;
+      const {registry,fileSystem} = props;
+      if (!view || !registry) return;
+      void menuHandlers(registry,view,selection,signal).then(args => {
+        if (!args || signal.aborted || registry !== props.registry || fileSystem !== props.fileSystem ||
+            !props.fileShell || view !== props.fileShell.contextMenuHandlers) return;
+        launch({path:"C:\\Windows\\System32\\shell-menu.exe",cwd:selection.folder,args},undefined,
+          {view,signal,offer});
+      }).catch(error => {
+        if (!signal.aborted) (props.onError ?? console.error)(error);
+      });
+    },
   });
   onCleanup(() => {
     disposed = true;
@@ -736,6 +750,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
   function launch(
     spec: LaunchSpec,
     icon: AppIcon = { name: () => appName(spec.path) },
+    helper?: MenuHost,
   ) {
     const controller = new AbortController(),
       group = ++serial;
@@ -744,6 +759,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     const trayURLs = new Map<string, string>();
     const programByPid = new Map<number, string>();
     let trayPoint: Point | null = null;
+    let offered = false, invoked = false;
     function events(e: ShellEvent, send: SendCommand) {
       if (disposed) return;
       const match = (item: { group: number; pid: number }) =>
@@ -989,6 +1005,18 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
         });
       }
       if (e.kind === "popup") {
+        // The hidden STA owner uses (-1,-1) for the extension menu. A
+        // command may open further windows or normal menus of its own.
+        if (helper && !offered && e.x === -1 && e.y === -1) {
+          offered = true;
+          const answer = (id: number) => {
+            invoked = id !== 0;
+            send({kind:"popupResult",tid:e.tid,id});
+          };
+          if (helper.signal.aborted) answer(0);
+          else helper.offer(e.items,answer);
+          return;
+        }
         openMenu(
           trayPoint?.x ?? e.x,
           trayPoint?.y ?? e.y,
@@ -1007,7 +1035,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     }
     const fileSystem = props.fileSystem;
     void runExecutable(spec, {
-      readImage,
+      readImage: helper ? () => menuHostImage(helper.view,props.assetsURL,controller.signal) : readImage,
       assetsURL: props.assetsURL,
       audioState,
       isMuted: () => !!props.muted,
@@ -1031,9 +1059,12 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       onShellEvent: events,
     })
       .then((code) => {
-        if (!controller.signal.aborted) props.onExit?.(code);
+        if (controller.signal.aborted) return;
+        if (!helper) props.onExit?.(code);
+        else if (code >>> 31 && (invoked || !helper.signal.aborted))
+          (props.onError ?? console.error)(new Error("Shell extension failed (0x" + (code >>> 0).toString(16) + ")"));
       }, (err) => {
-        if (!controller.signal.aborted) (props.onError ?? console.error)(err);
+        if (!controller.signal.aborted && (invoked || !helper?.signal.aborted)) (props.onError ?? console.error)(err);
       })
       .finally(() => {
         if (!windows().some(same) && !tasks().some(same))

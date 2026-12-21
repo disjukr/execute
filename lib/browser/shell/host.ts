@@ -1,4 +1,5 @@
 import { createEffect, createSignal, onCleanup } from "solid-js";
+import type { ExtensionProvider } from "./extensions";
 import type { ExecuteFileReveal, ExecuteFileSystem } from "../file-system";
 import type { GuestFilePickerProvider, GuestFilePickerRequest, GuestFilePickerResult } from "../file-picker";
 import { canBrowse, parent, samePath, ShellError, Workspace, type ExecuteFileShell, type ShellItem } from "./workspace";
@@ -30,6 +31,7 @@ interface ShellEnvironment {
   blur: () => void;
   owner: (group: number, hwnd: number) => HTMLElement | undefined;
   launch: (path: string) => void;
+  contextMenu: ExtensionProvider;
 }
 
 export function createFileShell(env: ShellEnvironment) {
@@ -163,6 +165,6 @@ export function createFileShell(env: ShellEnvironment) {
     return create({start});
   }
   return { windows, active, enabled, deactivate, raise, focus, minimize, activateOwner, picker, reveal, explorer,
-    clipboard, setClipboard };
+    clipboard, setClipboard, contextMenu: env.contextMenu };
 }
 export type FileShellHost = ReturnType<typeof createFileShell>;

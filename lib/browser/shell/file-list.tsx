@@ -9,7 +9,7 @@ export interface ListProps {
   ko: boolean;
   picker: boolean;
   open: (item: ShellItem) => void;
-  menu: (x: number, y: number, item?: ShellItem) => void;
+  menu: (x: number, y: number, item: ShellItem | undefined, extended: boolean) => void;
   rename: () => void;
   remove: () => void;
   icon?: (item: ShellItem) => string | undefined;
@@ -117,7 +117,7 @@ export function FileList(props: ListProps) {
         if (e.key === "F10" && !e.shiftKey) return;
         e.preventDefault();
         const rect = (grid.querySelector('[data-cursor="true"]') ?? grid).getBoundingClientRect();
-        props.menu(rect.left + 20, rect.top + 14, item);
+        props.menu(rect.left + 20, rect.top + 14, item, e.shiftKey && e.key !== "F10");
         return;
       }
       default: if (e.key.length !== 1) return;
@@ -149,7 +149,7 @@ export function FileList(props: ListProps) {
       if (e.target.closest(".es-row,.es-rename")) return;
       e.preventDefault();
       view.clear();
-      props.menu(e.clientX,e.clientY);
+      props.menu(e.clientX,e.clientY,undefined,e.shiftKey);
     }}>
     {view.layout() === "details" && <div class="es-heading" role="row" aria-rowindex={1}>
       <For each={columns}>{([column,label]) => {
@@ -172,7 +172,7 @@ export function FileList(props: ListProps) {
           e.preventDefault();
           grid.focus({preventScroll:true});
           if (!view.selected().has(item.path)) view.select(item);
-          props.menu(e.clientX,e.clientY,item);
+          props.menu(e.clientX,e.clientY,item,e.shiftKey);
         }}>
         <div role="gridcell" class="es-name" title={item.name}>
           <FileIcon item={item} large={view.layout() === "icons"} src={props.icon?.(item)} />

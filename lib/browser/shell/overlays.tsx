@@ -1,4 +1,6 @@
-import { For, onSettled } from "solid-js";
+import { createSignal, For, onCleanup, onSettled, Show } from "solid-js";
+import type { MenuItem } from "../launch";
+import type { MenuHost } from "./extensions";
 import { ShellButton } from "../shell-button";
 import type { Text } from "./labels";
 import { Mark, type MarkName } from "./icons";
@@ -10,9 +12,14 @@ export interface Action {
   checked?: boolean;
   disabled?: boolean;
   separate?: boolean;
-  run: () => void;
+  children?: Action[];
+  command?: number;
+  run?: () => void;
 }
-export type Popup = { x: number; y: number; items: Action[]; cleanup?: () => void };
+export type Popup = {
+  x: number; y: number; items: Action[];
+  extend?: (signal: AbortSignal, offer: MenuHost["offer"]) => void;
+};
 
 export interface Prompt {
   title: string;
@@ -35,47 +42,130 @@ export function tabFocus(e: KeyboardEvent, frame: HTMLElement) {
   }
 }
 
+function guestActions(items: MenuItem[], separate = false) {
+  const actions: Action[] = [];
+  for (const item of items) {
+    const flags = item.flags ?? 0;
+    if (flags & 0x800) { separate = true; continue; }
+    const [text,key] = item.text.replace(/&&|&/g, token => token === "&&" ? "&" : "").split("\t");
+    if (!text) continue;
+    const children = item.children?.length ? guestActions(item.children) : undefined;
+    actions.push({text,key,separate,children,checked:!!(flags & 8),disabled:!!(flags & 3) ||
+      (!children?.length && !item.id),command:item.id});
+    separate = false;
+  }
+  return actions;
+}
+
 export function CommandMenu(props: { menu: Popup; hide: () => void }) {
-  const menu = props.menu;
-  let element!: HTMLDivElement;
-  const buttons = () => Array.from(element.querySelectorAll<HTMLButtonElement>("button:enabled"));
+  const {menu} = props;
   const previous = document.activeElement;
+  const events = new AbortController();
+  const panels = new Set<HTMLElement>();
+  const [extra, setExtra] = createSignal<Action[]>([]);
+  let pending: ((id: number) => void) | undefined;
+  function reply(id: number) {
+    const send = pending;
+    pending = undefined;
+    send?.(id);
+  }
+  onCleanup(() => {
+    events.abort();
+    reply(0);
+  });
   onSettled(() => {
-    const bounds = element.parentElement!.getBoundingClientRect();
-    element.style.left = Math.max(1, Math.min(menu.x-bounds.left, bounds.width-element.offsetWidth-2)) + "px";
-    element.style.top = Math.max(1, Math.min(menu.y-bounds.top, bounds.height-element.offsetHeight-2)) + "px";
-    buttons()[0]?.focus({preventScroll:true});
-    const events = new AbortController();
-    const close = (e: Event) => { if (!element.contains(e.target as Node)) props.hide(); };
-    document.addEventListener("pointerdown", close, {capture:true,signal:events.signal});
+    document.addEventListener("pointerdown", e => {
+      for (const panel of panels) if (panel.contains(e.target as Node)) return;
+      props.hide();
+    }, {capture:true,signal:events.signal});
     window.addEventListener("blur", props.hide, {signal:events.signal});
-    return () => {
-      events.abort();
-      menu.cleanup?.();
-    };
+    menu.extend?.(events.signal,(items,send) => {
+      if (events.signal.aborted) return send(0);
+      const actions = guestActions(items,true);
+      if (!actions.length) return send(0);
+      pending = send;
+      setExtra(actions);
+    });
   });
   function dismiss() {
     props.hide();
     if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true});
   }
-  return <div class="es-popup" ref={element} role="menu" onKeyDown={e => {
-    e.stopPropagation();
-    if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); dismiss(); return; }
-    if (!["ArrowUp","ArrowDown","Home","End"].includes(e.key)) return;
-    e.preventDefault();
-    const list = buttons();
-    const at = list.indexOf(document.activeElement as HTMLButtonElement);
-    list[e.key === "Home" ? 0 : e.key === "End" ? list.length-1 :
-      (at + list.length + (e.key === "ArrowDown" ? 1 : -1)) % list.length]?.focus();
-  }}>
-    <For each={menu.items}>{item => <>
-      {item.separate && <hr/>}
-      <button type="button" role="menuitem" disabled={item.disabled} onClick={() => { dismiss(); item.run(); }}>
-        <span>{item.checked ? <Mark name="tick"/> : item.icon && <Mark name={item.icon}/>}</span>
-        <span>{item.text}</span>{item.key && <small>{item.key}</small>}
-      </button>
-    </>}</For>
-  </div>;
+  type Branch = {item: Action; anchor: HTMLButtonElement; keyboard: boolean; back: () => void};
+  function Level(level: {branch?: Branch}) {
+    const {branch} = level;
+    let element!: HTMLDivElement;
+    const [child,setChild] = createSignal<Branch>();
+    const buttons = () => Array.from(element.querySelectorAll<HTMLButtonElement>("button:enabled"));
+    function open(item: Action, anchor: HTMLButtonElement, keyboard: boolean) {
+      if (item.disabled || !item.children?.length) return setChild(undefined);
+      const back = () => { setChild(undefined); anchor.focus({preventScroll:true}); };
+      setChild({item,anchor,keyboard,back});
+    }
+    function position() {
+      const bounds = element.offsetParent?.getBoundingClientRect();
+      if (!bounds) return;
+      const box = branch?.anchor.getBoundingClientRect();
+      let x = box ? box.right + 3 : menu.x;
+      if (box && x + element.offsetWidth > bounds.right) x = box.left - element.offsetWidth - 3;
+      const y = box ? box.top - 4 : menu.y;
+      element.style.left = Math.max(1, Math.min(x-bounds.left, bounds.width-element.offsetWidth-2))+"px";
+      element.style.top = Math.max(1, Math.min(y-bounds.top, bounds.height-element.offsetHeight-2))+"px";
+    }
+    onSettled(() => {
+      panels.add(element);
+      position();
+      // Registered handlers may add rows after the first paint. Keep the
+      // menu in the client area without replacing or refocusing its buttons.
+      const resize = new ResizeObserver(position);
+      resize.observe(element);
+      if (!branch || branch.keyboard) buttons()[0]?.focus({preventScroll:true});
+      return () => { resize.disconnect(); panels.delete(element); };
+    });
+    function key(e: KeyboardEvent) {
+      e.stopPropagation();
+      if (e.key === "Tab" || e.key === "Escape" || (branch && e.key === "ArrowLeft")) {
+        e.preventDefault();
+        if (branch && e.key !== "Tab") branch.back(); else dismiss();
+        return;
+      }
+      const list = buttons();
+      const at = list.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === "ArrowRight" && list[at]?.hasAttribute("aria-haspopup")) {
+        e.preventDefault();
+        list[at].click();
+        return;
+      }
+      if (!["ArrowUp","ArrowDown","Home","End"].includes(e.key)) return;
+      e.preventDefault();
+      setChild(undefined);
+      list[e.key === "Home" ? 0 : e.key === "End" ? list.length-1 :
+        (at + list.length + (e.key === "ArrowDown" ? 1 : -1)) % list.length]?.focus();
+    }
+    return <>
+      <div class="es-popup" role="menu" ref={element} onKeyDown={key} onScroll={() => setChild(undefined)}>
+        <For each={branch ? branch.item.children : [...menu.items,...extra()]}>{item => <>
+          {item.separate && <hr/>}
+          <button type="button" role="menuitem" data-shell-command={item.command} disabled={item.disabled}
+            aria-haspopup={item.children ? "menu" : undefined}
+            aria-expanded={item.children ? child()?.item === item ? "true" : "false" : undefined}
+            onPointerEnter={e => open(item,e.currentTarget,false)}
+            onClick={e => {
+              if (item.children) return open(item,e.currentTarget,true);
+              reply(item.command ?? 0);
+              dismiss();
+              item.run?.();
+            }}>
+            <span>{item.checked ? <Mark name="tick"/> : item.icon && <Mark name={item.icon}/>}</span>
+            <span>{item.text}</span>{item.key && <small>{item.key}</small>}
+            {item.children && <Mark name="next" size={12}/>}
+          </button>
+        </>}</For>
+      </div>
+      <Show when={child()} keyed>{value => <Level branch={value}/>}</Show>
+    </>;
+  }
+  return <Level/>;
 }
 
 export function Message(props: { prompt: Prompt; dismiss: () => void; t: Text }) {
