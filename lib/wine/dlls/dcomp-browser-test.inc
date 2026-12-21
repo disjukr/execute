@@ -18,6 +18,8 @@ struct browser_raster {
     IDXGIDevice *renderer;
     IUnknown *drawing,*context;
     IDXGISurface *update,*backing;
+    RECT dirty;
+    BOOL partial;
 };
 static ULONG WINAPI browser_raster_retain(browser_raster *s) { return ++s->refs; }
 static void close_browser_update(browser_raster *s)
@@ -26,6 +28,7 @@ static void close_browser_update(browser_raster *s)
     s->dev->browser_drawing=NULL;
     IDXGISurface_Release(s->update);
     s->update=NULL;
+    s->partial=FALSE;
 }
 static ULONG WINAPI browser_raster_release(browser_raster *s)
 {
@@ -119,14 +122,17 @@ static HRESULT WINAPI browser_raster_begin(browser_raster *s,const RECT *rect,RE
     }
 #endif
     if (!dxgi && !typed) return E_NOINTERFACE;
-    const BOOL retained=s->drawing || (typed && s->format==DXGI_FORMAT_R8G8B8A8_UNORM);
-    if (!retained && rect && (rect->left || rect->top || (UINT)rect->right!=s->width || (UINT)rect->bottom!=s->height))
-        return E_NOTIMPL; // Dirty/atlas regions need a retained GPU subregion copy.
+    const BOOL retained=s->drawing || (typed && (s->format==DXGI_FORMAT_R8G8B8A8_UNORM ||
+        s->format==DXGI_FORMAT_B8G8R8A8_UNORM));
+    const BOOL partial=rect && (rect->left || rect->top || (UINT)rect->right!=s->width || (UINT)rect->bottom!=s->height);
+    if (partial && !retained) return E_NOTIMPL;
     const DXGI_SURFACE_DESC desc={s->width,s->height,s->format,{1,0}};
     HRESULT hr;
 #ifdef EXECUTE_TEST_DCOMP_D3D11_COM
     if (s->drawing && FAILED(hr=ensure_atlas(s))) return hr;
-    if (retained && s->backing) {
+    const BOOL copy_region=typed && !s->drawing && s->format==DXGI_FORMAT_B8G8R8A8_UNORM && partial;
+    if (copy_region && (!s->backing || !s->snapshot)) return E_INVALIDARG;
+    if (retained && s->backing && !copy_region) {
         hr=IDXGISurface_QueryInterface(s->backing,iid,out);
         if (FAILED(hr)) return hr;
         s->update=s->backing;
@@ -148,7 +154,10 @@ static HRESULT WINAPI browser_raster_begin(browser_raster *s,const RECT *rect,RE
         if (FAILED(hr)) return hr;
         hr=ID3D11Texture2D_QueryInterface(texture,&IID_IDXGISurface,(void **)&s->update);
         if (FAILED(hr)) { ID3D11Texture2D_Release(texture); return hr; }
-        if (retained) {
+        if (copy_region) {
+            s->partial=TRUE;
+            s->dirty=*rect;
+        } else if (retained) {
             s->backing=s->update;
             IDXGISurface_AddRef(s->backing);
         }
@@ -163,7 +172,7 @@ static HRESULT WINAPI browser_raster_begin(browser_raster *s,const RECT *rect,RE
         *out=s->update;
     }
 #ifdef EXECUTE_TEST_DCOMP_D3D11_COM
-    if (retained && typed) {
+    if (typed && (s->drawing || s->format==DXGI_FORMAT_R8G8B8A8_UNORM)) {
         /* ID3D11PartnerDevice guards keep D2D clears inside the update. */
         static const IID partner={0x26c5dc23,0xe49c,0x4b0a,{0x8f,0x79,0xe7,0xb1,0xac,0x80,0x4d,0x32}};
         IUnknown *owner;
@@ -184,6 +193,32 @@ static HRESULT WINAPI browser_raster_begin(browser_raster *s,const RECT *rect,RE
     *offset=rect ? (POINT){rect->left,rect->top} : (POINT){0,0};
     return S_OK;
 }
+#ifdef EXECUTE_TEST_DCOMP_D3D11_COM
+/* A normal D3D texture permits a full clear even during a sub-rectangle
+ * update. Publish just the requested pixels to the retained GPU allocation. */
+static HRESULT browser_copy_dirty(browser_raster *s)
+{
+    ID3D11Texture2D *src,*dst;
+    HRESULT hr=IDXGISurface_QueryInterface(s->update,&IID_ID3D11Texture2D,(void **)&src);
+    if (FAILED(hr)) return hr;
+    hr=IDXGISurface_QueryInterface(s->backing,&IID_ID3D11Texture2D,(void **)&dst);
+    if (SUCCEEDED(hr)) {
+        ID3D11Device *device;
+        ID3D11DeviceContext *ctx;
+        ID3D11Texture2D_GetDevice(src,&device);
+        ID3D11Device_GetImmediateContext(device,&ctx);
+        const RECT r=s->dirty;
+        const D3D11_BOX box={r.left,r.top,0,r.right,r.bottom,1};
+        ID3D11DeviceContext_CopySubresourceRegion(ctx,(ID3D11Resource *)dst,0,r.left,r.top,0,
+            (ID3D11Resource *)src,0,&box);
+        ID3D11DeviceContext_Release(ctx);
+        ID3D11Device_Release(device);
+        ID3D11Texture2D_Release(dst);
+    }
+    ID3D11Texture2D_Release(src);
+    return hr;
+}
+#endif
 static HRESULT WINAPI browser_raster_end(browser_raster *s)
 {
     if (!s->update) return BROWSER_NOT_IN_DRAW;
@@ -192,9 +227,13 @@ static HRESULT WINAPI browser_raster_end(browser_raster *s)
         HRESULT end=ID2D1RenderTarget_EndDraw((ID2D1RenderTarget *)s->context,NULL,NULL);
         if (FAILED(end)) { close_browser_update(s); return end; }
     }
+    if (s->partial) {
+        HRESULT copied=browser_copy_dirty(s);
+        if (FAILED(copied)) { close_browser_update(s); return copied; }
+    }
 #endif
     UINT token;
-    const HRESULT hr=ExecuteDxgiFreezeSurfaceWithAlpha(s->renderer,s->update,s->opaque,&token);
+    const HRESULT hr=ExecuteDxgiFreezeSurfaceWithAlpha(s->renderer,s->partial ? s->backing : s->update,s->opaque,&token);
     close_browser_update(s);
     if (FAILED(hr)) return hr;
     const UINT previous=s->snapshot;

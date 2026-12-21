@@ -369,6 +369,12 @@ struct dc_device { const struct {
     void *wait,*statistics;
     HRESULT (WINAPI *create_target)(void *,HWND,BOOL,void **);
     HRESULT (WINAPI *create_visual)(void *,void **);
+    HRESULT (WINAPI *create_surface)(void *,UINT,UINT,DXGI_FORMAT,DXGI_ALPHA_MODE,void **);
+} *vt; };
+struct dc_surface { const struct {
+    IUnknownVtbl unknown;
+    HRESULT (WINAPI *begin)(void *,const RECT *,REFIID,void **,POINT *);
+    HRESULT (WINAPI *end)(void *);
 } *vt; };
 struct dc_target { const struct {
     IUnknownVtbl unknown;
@@ -446,6 +452,27 @@ static void check_composition(IDXGIDevice *dxgi,ID3D11Device *device,ID3D11Devic
     CHECK(dc->vt->commit(dc)==S_OK);
     CHECK(visual->vt->set_content(visual,NULL)==S_OK);
     CHECK(dc->vt->commit(dc)==S_OK);
+    struct dc_surface *layer;
+    CHECK(dc->vt->create_surface(dc,96,64,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_ALPHA_MODE_PREMULTIPLIED,
+        (void **)&layer)==S_OK);
+    RECT region={4,6,34,22};
+    POINT origin;
+    CHECK(FAILED(layer->vt->begin(layer,&region,&IID_ID3D11Texture2D,(void **)&buffer,&origin)) && !buffer);
+    CHECK(visual->vt->set_content(visual,(IUnknown *)layer)==S_OK);
+    for (UINT i=0;i<3;i++) {
+        CHECK(layer->vt->begin(layer,i ? &region : NULL,&IID_ID3D11Texture2D,(void **)&buffer,&origin)==S_OK);
+        CHECK(origin.x==(i ? region.left : 0) && origin.y==(i ? region.top : 0));
+        CHECK(ID3D11Device_CreateRenderTargetView(device,(ID3D11Resource *)buffer,NULL,&view)==S_OK);
+        ID3D11DeviceContext_ClearRenderTargetView(ctx,view,((FLOAT[4]){i==0,i==1,i==2,1}));
+        ID3D11RenderTargetView_Release(view);
+        ID3D11Texture2D_Release(buffer);
+        CHECK(layer->vt->end(layer)==S_OK && dc->vt->commit(dc)==S_OK);
+        region.left+=20;
+        region.right+=20;
+    }
+    CHECK(visual->vt->set_content(visual,NULL)==S_OK);
+    CHECK(dc->vt->commit(dc)==S_OK);
+    IUnknown_Release((IUnknown *)layer);
     IUnknown_Release((IUnknown *)visual);
     IUnknown_Release((IUnknown *)target);
     IUnknown_Release((IUnknown *)dc);
