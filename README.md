@@ -4,7 +4,8 @@ Execute runs x86 and x86-64 Windows executables in the browser with Wine 11.23, 
 
 On Windows, run `pnpm dev:chrome` and open the printed local link to try your
 installed x64 Chrome on Execute's virtual desktop with a fresh in-memory
-profile. It opens DuckDuckGo with public web access.
+profile. It opens DuckDuckGo with public web access. Add `--folder DIR` to
+put a copy of a local test folder on the guest desktop.
 Use `pnpm dev:chrome --offline` for the local test page. See the
 [Windows Chrome walkthrough](dev/README.md#windows-chrome) for setup, site
 options and tests for navigation, text input and relaunch.

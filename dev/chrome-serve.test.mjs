@@ -2,16 +2,29 @@
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {once} from "node:events";
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from "node:fs";
+import {mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createInterface} from "node:readline";
 import {test} from "node:test";
+import {snapshotChromeFolders} from "./chrome-folder.mjs";
+
+test("a folder snapshot rejects duplicate roots and links out of the selection", t => {
+  const dir=mkdtempSync(join(tmpdir(),"execute-folder-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const folder=join(dir,"games");
+  mkdirSync(folder);
+  assert.throws(()=>snapshotChromeFolders([folder,folder]),/Duplicate guest path/);
+  mkdirSync(join(dir,"private"));
+  symlinkSync(join(dir,"private"),join(folder,"outside"),"junction");
+  assert.throws(()=>snapshotChromeFolders([folder]),/link or special file/);
+});
 
 for (const [mode,options,url,publicWeb] of [
   ["web",[],"https://duckduckgo.com/",true],
   ["custom page",["--url","https://example.org/"],"https://example.org/",true],
   ["offline",["--offline"],"http://execute.test:8080/",false],
+  ["guest folder",["--offline"],"http://execute.test:8080/",false],
   ["WebCodecs",["--webcodecs"],"file:///C:/Test/page.html",false],
   ["CPU",["--offline","--disable-gpu"],"http://execute.test:8080/",false],
 ]) test("serve a private Chrome desktop without launching a host browser, "+mode, {timeout:15000}, async t => {
@@ -34,6 +47,12 @@ for (const [mode,options,url,publicWeb] of [
   writeFileSync(join(dir,"Fonts/malgun.ttf"),"font");
   writeFileSync(join(dir,"tests/windows-chrome.html"),"desktop");
   writeFileSync(join(dir,"private.txt"),"unrelated");
+  const folder=join(dir,"테스트");
+  if (mode==="guest folder") {
+    mkdirSync(join(folder,"empty"),{recursive:true});
+    writeFileSync(join(folder,"old.txt"),"initial");
+    options.push("--folder",folder);
+  }
   const child=spawn(process.execPath,[join(import.meta.dirname,"windows-chrome.mjs"),
     "--serve","--chrome",exe,"--runtime",dir,"--lang","ko",...options],{
     windowsHide:true, env:{...process.env,WINDIR:dir,CHROME:join(dir,"no-browser")},
@@ -66,6 +85,16 @@ for (const [mode,options,url,publicWeb] of [
   assert.equal(manifest.fonts["malgun.ttf"],"Malgun Gothic");
   assert.deepEqual(manifest.sites,[]);
   assert.equal(manifest.url,url);
+  if (mode==="guest folder") {
+    const base="C:\\Users\\User\\Desktop\\테스트";
+    assert.deepEqual(manifest.directories,[base,base+"\\empty"]);
+    const index=manifest.files.findIndex(f=>f.path===base+"\\old.txt");
+    assert.equal(manifest.files[index]?.size,7);
+    assert.ok(!JSON.stringify(manifest).includes("execute-serve-"));
+    writeFileSync(join(folder,"old.txt"),"changed");
+    const copy=await fetch(new URL("chrome-inputs/"+index,entry));
+    assert.equal(await copy.text(),"initial");
+  } else assert.deepEqual(manifest.directories,[]);
   if (mode==="WebCodecs") {
     const index=manifest.files.findIndex(f=>f.path==="C:\\Test\\page.html");
     assert.ok(index>=0);

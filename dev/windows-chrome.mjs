@@ -10,6 +10,7 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {windowsShellIcons} from "./windows-shell-icons.ts";
+import {snapshotChromeFolders} from "./chrome-folder.mjs";
 import {windowsTestRuntime} from "./windows-test-runtime.mjs";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,monitorTone,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
@@ -17,6 +18,7 @@ import {resultHeadings,browserSearch} from "./chrome-search.mjs";
 import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamRanges,streamTiming} from "./chrome-stream.mjs";
 
 const {values} = parseArgs({options:{
+  folder:{type:"string",multiple:true},
   serve:{type:"boolean"}, rebuild:{type:"boolean"}, offline:{type:"boolean"},
   gpu:{type:"boolean"}, "disable-gpu":{type:"boolean"}, swiftshader:{type:"boolean"},
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
@@ -33,6 +35,7 @@ if (values.help) {
   console.log("node dev/windows-chrome.mjs [--chrome PATH] [--runtime DIR] [--fonts-dir DIR]\n" +
     "  --interactive                                           Open a disposable desktop\n" +
     "  --serve [--rebuild]                                     Open a local Execute desktop with public web browsing\n" +
+    "  --folder DIR                                            Copy a folder into the guest Desktop (repeatable with --serve)\n" +
     "  --offline                                               Use the local test page without external networking\n" +
     "  --gpu                                                   Use Windows ANGLE with Execute D3D11 and WebGPU (default)\n" +
     "  --disable-gpu                                           Run with software compositing and WebGL disabled\n" +
@@ -69,6 +72,7 @@ if (values.help) {
   process.exit(0);
 }
 const serve = !!values.serve;
+if (values.folder && !serve) throw Error("--folder requires --serve");
 const interactive = !!values.interactive || serve;
 if (values.rebuild && (!serve || values.runtime !== undefined))
   throw Error("--rebuild requires --serve without a custom --runtime");
@@ -219,6 +223,11 @@ if (fontsDir) {
     include(source, "C:\\Windows\\Fonts\\" + file);
   }
 }
+const imports=snapshotChromeFolders(values.folder ?? []);
+for (const {path,bytes} of imports.files) {
+  routes.set("tests/chrome-inputs/" + files.length,bytes);
+  files.push({path,size:bytes.length});
+}
 const trackSizes=[];
 if (streamTest) {
   // Keep the synthetic color pattern and test tone in memory. The WebM
@@ -273,7 +282,7 @@ const youtubeMedia = !!values["youtube-media"];
 if (youtubeMedia && !site) throw Error("--youtube-media requires --site https://www.youtube.com/...");
 const transport = (publicWeb || site) && siteTransport(sites,undefined,{youtubeMedia,publicWeb});
 const manifest = Buffer.from(JSON.stringify({version,files,fonts,url:internal ? home : url,lang,interactive,desktop:serve,publicWeb,
-  icons:serve ? await windowsShellIcons() : undefined,
+  icons:serve ? await windowsShellIcons() : undefined, directories:imports.directories,
   graphics,streamTracks:streamHttp ? trackSizes.length : undefined,
   sites:sites.map(s => s.hostname),webgl:!!(values.webgl || values.shader),offlineApp,youtubeMedia,shadertoy}));
 const prefix = "/" + randomUUID() + "/";

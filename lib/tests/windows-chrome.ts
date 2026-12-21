@@ -10,6 +10,7 @@ import "../browser/style.css";
 
 type Inputs = {
   icons?: ExecuteShellIcons;
+  directories?: string[];
   version: string;
   files: { path: string; size: number }[];
   fonts: Record<string, string>;
@@ -68,7 +69,7 @@ async function loadInput(index:number, size:number, path:string) {
 async function prepare() {
   const response = await fetch("chrome-inputs");
   if (!response.ok) throw Error("Use dev/windows-chrome.mjs to provide a local Chrome installation.");
-  const { files, fonts, icons, version, url, lang, sites, interactive, desktop, publicWeb, graphics, webgl, offlineApp, youtubeMedia, shadertoy, streamTracks }: Inputs = await response.json();
+  const { files, directories = [], fonts, icons, version, url, lang, sites, interactive, desktop, publicWeb, graphics, webgl, offlineApp, youtubeMedia, shadertoy, streamTracks }: Inputs = await response.json();
   if (webgl && (sites.length || url!=="file:///C:/Test/page.html"))
     throw Error("--webgl is only available for the offline WebGL test");
   if (shadertoy && (new URL(url).origin!=="https://www.shadertoy.com" || sites[0]!=="www.shadertoy.com" ||
@@ -154,6 +155,7 @@ async function prepare() {
     "--lang=" + lang, url,
   ];
   const registry=profileRegistry(fonts,storage);
+  for (const path of directories) storage.createDirectory(path);
   document.documentElement.lang=lang;
   const filePicker=workspacePicker(storage,downloads);
   const dataProtectionKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);

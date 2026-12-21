@@ -335,6 +335,7 @@ the printed `http://127.0.0.1:…` link in desktop Chrome on the same machine.
 ```powershell
 pnpm dev:chrome
 pnpm dev:chrome --url https://ko.wikipedia.org/
+pnpm dev:chrome --url https://execute.rieul.app/ --folder "$HOME\Desktop\pika"
 pnpm dev:chrome --offline
 pnpm dev:chrome --webgl
 pnpm dev:chrome --webcodecs
@@ -351,6 +352,15 @@ desktop size. Reopen Chrome with its desktop shortcut. Each outer tab gets a
 separate virtual profile, even while your usual Windows Chrome is running.
 Reloading the outer tab clears the guest profile and downloads. Use test data
 and keep the local link private.
+
+Each `--folder DIR` copies a directory tree into `C:\Users\User\Desktop`
+when the server starts. Use the virtual file dialog's **Desktop** shortcut
+to select it. For example, in the inner Execute page choose **Open folder**,
+select **pika** and approve access to that guest copy in Windows Chrome.
+The local server never writes guest changes back to your PC. To refresh
+the copy after editing local files, restart the server. Only share test
+data you trust every guest process to read. Links, invalid Windows names
+and duplicate destination paths are rejected.
 
 The default, `--duckduckgo` and `--url` modes allow web browsing. The local
 server resolves public DNS names to IPv4, pins each answer for the session
