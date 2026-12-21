@@ -231,7 +231,7 @@ async function mount() {
   status.dataset.starting="";
   status.textContent=autoRun?.label+" 시작 중…";
   render(()=><ExecuteDesktop assetsURL="../assets/" locale="ko_KR"
-    fileSystem={fileSystem} registry={registry} filePicker={filePicker}
+    fileSystem={fileSystem} registry={registry} fileShell={{root:root.slice(0,-1)}}
     shortcuts={pending() ? [] : shortcuts} desktopMenuItems={pending() ? [] : desktopMenuItems} autoRun={autoRun}
     onError={error=>{ setPending(false); report(error.message); }}
     onOutput={bytes=>{
