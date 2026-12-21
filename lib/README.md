@@ -92,15 +92,54 @@ the source handle closes. Separate file mappings do not provide live cache
 coherence or cross-process writeback. Call `FlushViewOfFile` to check the
 adapter's result before unmapping.
 
-The optional `filePicker` prop supplies an AMD64 Open/Save dialog for the
-guest filesystem. It receives a `GuestFilePickerRequest` and an `AbortSignal`.
+### Explorer and file dialogs
+
+`ExecuteDesktop` provides Explorer and file dialogs when the file system
+implements `listDirectory` and `stat`. Use the taskbar folder or
+Ctrl+Shift+E to browse. The views use the guest file system, including
+its change notifications and write permissions.
+
+```tsx
+<ExecuteDesktop
+  fileSystem={fs}
+  shortcuts={[]}
+  fileShell={{
+    root: "C:\\Workspace",
+    initialFolder: "C:\\Workspace\\Documents",
+    openFile: path => openInGuestEditor(path),
+  }}
+/>
+```
+
+`initialFolder` is a fallback for an application's directory suggestion.
+`root` confines navigation to an existing guest folder. File system
+providers remain responsible for enforcing access, including access by
+guest code. `openFile` handles documents and returns a boolean. The
+desktop launches executables directly. `icons` accepts image URLs keyed
+by icon name and physical pixel size. Set `fileShell={false}` to disable
+the built-in views.
+
+For trusted installations, set `fileShell.contextMenuHandlers` to `32` or
+`64` and supply a `registry` with the matching guest classes and COM
+registrations. Right-clicking a selection or folder background starts a
+short-lived guest of that architecture when handlers are registered.
+It calls [IShellExtInit](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishellextinit-initialize)
+and [IContextMenu](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-icontextmenu-querycontextmenu)
+inside a COM apartment. Solid displays standard items and submenus.
+Owner-drawn items and dynamic menu messages are outside this interface.
+This option is off by default. Extensions can use the same providers as
+other guest programs, including file system, registry and network access.
+
+An explicit `filePicker` overrides the desktop dialog and is also supported
+by `runExecutable`. It receives a `GuestFilePickerRequest` and an `AbortSignal`.
 Show the user only the allowed virtual files. Treat initial directories,
 file names and filter labels as untrusted application input. Return
 `{kind:"cancel"}` if the user cancels or the owner goes away. After a choice
 return `{kind:"selected", path}` with an absolute guest path and, if changed,
-the one-based `filterIndex`. Set `writable` only after checking the destination
+the one-based `filterIndex`. For multiple selection, put other paths from the
+same directory in `additionalPaths`. Set `writable` only after checking the destination
 and `overwriteConfirmed` only after the user explicitly approves replacement.
-The application writes the selected file. The provider defaults to absent.
+The application writes the selected file.
 
 For guest `CryptProtectData` and `CryptUnprotectData`, pass a non-extractable
 AES-GCM-256 `CryptoKey` with encrypt and decrypt usage as `dataProtectionKey`.
@@ -513,6 +552,7 @@ hold alternative providers selected by the runtime.
 | `uiautomationcore.dll` | Accessibility provider for guest windows. | `dlls` |
 | `winspool.drv` | User-mode queries for the default printer and printer driver profile. | `print` |
 | `shell32.dll`, `shlwapi.dll`, `shcore.dll` | Shell folders and items, queued same-volume file moves via `IFileOperation`, paths and URLs, streams and display helpers. | `dlls` |
+| `shell-menu.exe`, `i386-shell-menu.exe` | Guest COM hosts for registered Explorer context menu handlers on AMD64 and x86. | `shell-extension` |
 | `propsys.dll` | Property keys, property stores and PROPVARIANT operations. | `property-system` |
 | `ole32.dll`, `combase.dll`, `wintypes.dll` | COM apartments, WinRT activation, object lifetime and runtime type names. OLE supports Unicode clipboard snapshots and same-thread drag sources and targets. | `winrt` |
 | `oleaut32.dll`, `atl.dll` | Automation strings, VARIANTs, SAFEARRAYs and COM pointer helpers. | `dlls` |
