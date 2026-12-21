@@ -91,6 +91,23 @@ static DWORD WINAPI fls_worker(void *context)
     return 42;
 }
 
+static void check_get_value2(HMODULE kernel)
+{
+    typedef void *(WINAPI *getter)(DWORD);
+    getter fiber=(getter)GetProcAddress(kernel,"FlsGetValue2");
+    getter thread=(getter)GetProcAddress(kernel,"TlsGetValue2");
+    DWORD tls=TlsAlloc();
+    if (!fiber || !thread || tls==TLS_OUT_OF_INDEXES) ExitProcess(31);
+    SetLastError(0x1234);
+    if (fiber(slot) || thread(tls) || GetLastError()!=0x1234) ExitProcess(32);
+    if (!TlsSetValue(tls,(void *)child_value) || !FlsSetValue(slot,(void *)main_value)) ExitProcess(33);
+    SetLastError(0x5678);
+    if (thread(tls)!=(void *)child_value || fiber(slot)!=(void *)main_value ||
+        GetLastError()!=0x5678) ExitProcess(34);
+    if (fiber(FLS_OUT_OF_INDEXES) || thread(TLS_OUT_OF_INDEXES) ||
+        GetLastError()!=0x5678 || !TlsFree(tls)) ExitProcess(35);
+}
+
 void start(void)
 {
     const HMODULE kernel32=GetModuleHandleW(L"kernel32.dll");
@@ -104,6 +121,7 @@ void start(void)
     slot=alloc(cleanup);
     if (slot==FLS_OUT_OF_INDEXES || GetLastError()!=0x101) ExitProcess(2);
     if (FlsGetValue(slot) || GetLastError()!=ERROR_SUCCESS) ExitProcess(3);
+    check_get_value2(kernel32);
     SetLastError(0x102);
     if (!FlsSetValue(slot,(void *)main_value) || GetLastError()!=0x102 ||
         FlsGetValue(slot)!=(void *)main_value || GetLastError()!=ERROR_SUCCESS) ExitProcess(4);

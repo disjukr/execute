@@ -161,7 +161,8 @@ try {
     if (name==='winsock-host.exe') extra.push('iphlpapi.dll','msvcrt.dll','advapi32.dll');
     if (name==='wow64-modal.exe') extra.push('i386-shell32.dll','i386-wtsapi32.dll','wtsapi32.dll','i386-ole32.dll','i386-uxtheme.dll','i386-imm32.dll','i386-dwmapi.dll','i386-wintrust.dll','i386-msvcrt.dll',
       'i386-rpcrt4.dll','i386-advapi32.dll','i386-comctl32.dll','combase.dll','rpcrt4.dll');
-    if (name==='wow64-threads.exe') extra.push('i386-winmm.dll','i386-version.dll','i386-advapi32.dll','i386-wtsapi32.dll','wtsapi32.dll','i386-shlwapi.dll');
+    if (name==='wow64-threads.exe') extra.push('i386-winmm.dll','i386-version.dll','i386-advapi32.dll',
+      'i386-wtsapi32.dll','wtsapi32.dll','i386-shlwapi.dll','i386-kernelbase.dll');
     if (name==='wow64-d3d9.exe') extra.push('i386-d3d9.dll','i386-msvcrt.dll');
     if (name==='wow64-dsound.exe') extra.push('i386-dsound.dll');
     if (name==='wow64-openal.exe') extra.push('i386-openal32.dll');

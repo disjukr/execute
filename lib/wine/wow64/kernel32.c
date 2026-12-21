@@ -132,6 +132,20 @@ static CRITICAL_SECTION console_section={.LockCount=-1};
 #undef RtlWaitOnAddress
 #include "fls.h"
 
+PVOID WINAPI PortFlsGetValue2(DWORD index)
+{
+    void *data=NULL;
+    return RtlFlsGetValue(index,&data) ? NULL : data;
+}
+
+PVOID WINAPI PortTlsGetValue2(DWORD index)
+{
+    DWORD error=GetLastError();
+    void *data=PortTlsGetValue(index);
+    SetLastError(error);
+    return data;
+}
+
 BOOL WINAPI PortInitializeCriticalSectionEx(CRITICAL_SECTION *cs,DWORD spins,DWORD flags)
 {
     /* As in Wine, the no-debug-info path uses the sentinel. */

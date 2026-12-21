@@ -974,7 +974,9 @@
     ["GetLogicalDriveStringsW","kernelbase.GetLogicalDriveStringsW"],
     ["OpenMutexW","kernelbase.OpenMutexW"],
     ["FindFirstStreamW","kernelbase.FindFirstStreamW"],
-    ["FindNextStreamW","kernelbase.FindNextStreamW"]
+    ["FindNextStreamW","kernelbase.FindNextStreamW"],
+    ["FlsGetValue2","code"],
+    ["TlsGetValue2","code"]
   ],
   "ntdll": [
     ["CsrClientConnectToServer","code"],

@@ -281,6 +281,13 @@ void start(void)
     ctx.stage=0;
     if (!ctx.event || ctx.index==TLS_OUT_OF_INDEXES || !TlsSetValue(ctx.index,(void *)1))
         ExitProcess(1);
+    HMODULE base=LoadLibraryW(L"kernelbase.dll");
+    void *(WINAPI *tls2)(DWORD)=(void *)GetProcAddress(base,"TlsGetValue2");
+    void *(WINAPI *fls2)(DWORD)=(void *)GetProcAddress(base,"FlsGetValue2");
+    SetLastError(0x1234);
+    if (!tls2 || !fls2 || tls2(ctx.index)!=(void *)1 || fls2(fls)!=(void *)ctx.parent ||
+        GetLastError()!=0x1234) ExitProcess(61);
+    FreeLibrary(base);
     InitializeCriticalSection(&ctx.lock);
     EnterCriticalSection(&ctx.lock);
     Sleep(20);

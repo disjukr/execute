@@ -1069,3 +1069,9 @@ IsCharAlphaW @1133
 IsCharLowerW @1134
 IsCharUpperW @1135
 SetNamedSecurityInfoW=execute_SetNamedSecurityInfoW @1136
+FlsGetValue2=kernel32.FlsGetValue2 @1137
+TlsGetValue2=kernel32.TlsGetValue2 @1138
+TlsAlloc=kernel32.TlsAlloc @1139
+TlsFree=kernel32.TlsFree @1140
+TlsSetValue=kernel32.TlsSetValue @1141
+TlsGetValue=kernel32.TlsGetValue @1142

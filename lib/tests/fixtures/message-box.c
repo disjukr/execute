@@ -375,6 +375,10 @@ void start(void)
     if (!GetProcAddress(compact,"FlsAlloc") || GetProcAddress(compact,"FlsAlloc")!=GetProcAddress(kernel,"FlsAlloc") ||
         GetProcAddress(compact,"FlsSetValue")!=GetProcAddress(kernel,"FlsSetValue") ||
         GetProcAddress(compact,"FlsGetValue")!=GetProcAddress(kernel,"FlsGetValue") ||
+        !GetProcAddress(compact,"FlsGetValue2") ||
+        GetProcAddress(compact,"FlsGetValue2")!=GetProcAddress(kernel,"FlsGetValue2") ||
+        !GetProcAddress(compact,"TlsGetValue2") ||
+        GetProcAddress(compact,"TlsGetValue2")!=GetProcAddress(kernel,"TlsGetValue2") ||
         GetProcAddress(compact,"FlsFree")!=GetProcAddress(kernel,"FlsFree")) ExitProcess(136);
     HANDLE (WINAPI *open_event)(DWORD,BOOL,LPCWSTR)=(void *)GetProcAddress(kernel,"OpenEventW");
     LONG (WINAPI *nt_close)(HANDLE)=(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),"NtClose");
