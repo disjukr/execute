@@ -154,7 +154,7 @@ static void check_addresses(void)
             seen|=1;
         if (aa->IfIndex==7 && aa->IfType==6)
         {
-            if (!aa->Dhcpv4Enabled || !aa->Ipv4Enabled || aa->PhysicalAddressLength!=6 ||
+            if (aa->OperStatus!=IfOperStatusUp || !aa->Dhcpv4Enabled || !aa->Ipv4Enabled || aa->PhysicalAddressLength!=6 ||
                 aa->PhysicalAddress[5]!=1 || aa->AdapterName[3]!='0' || aa->FriendlyName[3]!=L'0' ||
                 aa->Description[0]!=L'E' || !first || !first->Next || first->Next->Next ||
                 !is_address(first->Address,"192.0.2.8") || !is_address(first->Next->Address,"192.0.2.9") ||
@@ -163,7 +163,7 @@ static void check_addresses(void)
                 !is_address(aa->FirstGatewayAddress->Address,"192.0.2.1")) ExitProcess(56);
             seen|=2;
         }
-        if (aa->IfIndex==9 && aa->IfType==71 && !first && !aa->PhysicalAddressLength) seen|=4;
+        if (aa->IfIndex==9 && aa->IfType==71 && aa->OperStatus==IfOperStatusDown && !first && !aa->PhysicalAddressLength) seen|=4;
     }
     if (seen!=7) ExitProcess(57);
     flags=GAA_FLAG_SKIP_UNICAST|GAA_FLAG_SKIP_FRIENDLY_NAME|GAA_FLAG_SKIP_DNS_SERVER;
@@ -332,7 +332,7 @@ void start(void)
     WSADATA data;
     struct addrinfo hints={.ai_flags=AI_CANONNAME},*info;
     if (WSAStartup(MAKEWORD(2,2),&data)) ExitProcess(1);
-    check_socket_catalog(2);
+    check_socket_catalog(2,TRUE);
 #ifdef _WIN64
     check_wide_resolver();
 #endif

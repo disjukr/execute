@@ -37,6 +37,9 @@ export interface NetworkAdapter {
   description: string;
   index: number;
   type: number;
+  /** Windows IF_OPER_STATUS. Omitted means unknown (4). Up (1) exposes a
+   * non-loopback interface as an active guest network through Winsock NLA. */
+  operStatus?: 1 | 2 | 3 | 4 | 5 | 6 | 7;
   physicalAddress: Uint8Array;
   addresses: readonly { ip: string; mask: string }[];
   gateway?: string;

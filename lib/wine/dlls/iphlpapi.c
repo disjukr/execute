@@ -24,7 +24,7 @@ DWORD WINAPI GetIfTable2(MIB_IF_TABLE2 **out)
                 row->Type=entry->type;
                 row->InterfaceLuid.Info.IfType=entry->type;
                 row->InterfaceLuid.Info.NetLuidIndex=entry->index;
-                row->OperStatus=IfOperStatusUnknown;
+                row->OperStatus=entry->oper_status;
                 row->PhysicalAddressLength=entry->physical_size;
                 memcpy(row->PhysicalAddress,entry->physical,entry->physical_size);
                 memcpy(row->Alias,entry->name,sizeof(row->Alias)-sizeof(WCHAR));

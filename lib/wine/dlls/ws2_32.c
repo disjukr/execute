@@ -8,6 +8,8 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <ifdef.h>
+#include <mswsock.h>
 #ifdef _WIN64
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
@@ -66,10 +68,6 @@ static int dns_only_query(const char *node,const struct addrinfo *hints,struct a
 #define RtlUlongByteSwap __builtin_bswap32
 #define RtlUshortByteSwap __builtin_bswap16
 static unsigned num_startup;
-struct nla_lookup {
-    struct nla_lookup *next;
-};
-static struct nla_lookup *lookups;
 static struct retry { DWORD tid, ip, port, tick, debt; } retries[16];
 static SOCKET socket_list[256];
 static const unsigned socket_list_size=ARRAYSIZE(socket_list);
@@ -115,6 +113,7 @@ static BOOL resolver_available(void)
 }
 
 #include "socket-namespaces.h"
+#include "socket-nla.h"
 #ifdef _WIN64
 #include "socket-resolver.h"
 #endif
@@ -139,77 +138,13 @@ int WINAPI WSACleanup(void)
         while (lookups) {
             struct nla_lookup *old=lookups;
             lookups=old->next;
-            HeapFree(GetProcessHeap(),0,old);
+            free_nla(old);
         }
         for (unsigned i=0;i<ARRAYSIZE(retries);i++) retries[i].tid=0;
         free_host_entries();
     }
     LeaveCriticalSection(&socket_cs);
     return status;
-}
-
-/* The guest has no host network adapters. A Network Location Awareness
- * query is a valid enumeration over an empty snapshot, even when a custom
- * transport supplies outbound sockets. Never expose host network names. */
-static int begin_nla(DWORD space,const GUID *provider,HANDLE *lookup)
-{
-    EnterCriticalSection(&socket_cs);
-    int error=0;
-    if (!num_startup) error=WSANOTINITIALISED;
-    else if ((space!=NS_NLA && !(space==NS_ALL && provider)) ||
-             (provider && !same_provider(provider,&nla_provider))) error=WSASERVICE_NOT_FOUND;
-    else {
-        struct nla_lookup *entry=HeapAlloc(GetProcessHeap(),0,sizeof(*entry));
-        if (!entry) error=WSA_NOT_ENOUGH_MEMORY;
-        else {
-            entry->next=lookups;
-            *lookup=lookups=entry;
-        }
-    }
-    LeaveCriticalSection(&socket_cs);
-    return error ? fail(error) : 0;
-}
-
-int WINAPI WSALookupServiceBeginW(WSAQUERYSETW *query,DWORD flags,HANDLE *lookup)
-{
-    if (!query || !lookup || query->dwSize<sizeof(*query)) return fail(WSAEFAULT);
-    return begin_nla(query->dwNameSpace,query->lpNSProviderId,lookup);
-}
-
-int WINAPI WSALookupServiceBeginA(WSAQUERYSETA *query,DWORD flags,HANDLE *lookup)
-{
-    if (!query || !lookup || query->dwSize<sizeof(*query)) return fail(WSAEFAULT);
-    return begin_nla(query->dwNameSpace,query->lpNSProviderId,lookup);
-}
-
-static int query_nla(HANDLE handle,BOOL close)
-{
-    EnterCriticalSection(&socket_cs);
-    struct nla_lookup **link=&lookups;
-    while (*link && *link!=handle) link=&(*link)->next;
-    int error=!num_startup ? WSANOTINITIALISED : !*link ? WSA_INVALID_HANDLE : 0;
-    if (!error && close) {
-        struct nla_lookup *entry=*link;
-        *link=entry->next;
-        HeapFree(GetProcessHeap(),0,entry);
-    }
-    LeaveCriticalSection(&socket_cs);
-    return error ? fail(error) : close ? 0 : fail(WSA_E_NO_MORE);
-}
-
-int WINAPI WSALookupServiceNextW(HANDLE handle,DWORD flags,DWORD *size,WSAQUERYSETW *results)
-{
-    if (!size) return fail(WSAEFAULT);
-    return query_nla(handle,FALSE);
-}
-int WINAPI WSALookupServiceNextA(HANDLE handle,DWORD flags,DWORD *size,WSAQUERYSETA *results)
-{
-    if (!size) return fail(WSAEFAULT);
-    return query_nla(handle,FALSE);
-}
-int WINAPI WSALookupServiceEnd(HANDLE handle)
-{
-    return query_nla(handle,TRUE);
 }
 
 static int finish(int error)

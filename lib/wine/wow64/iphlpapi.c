@@ -15,20 +15,7 @@
 
 unsigned GuiRequest(HWND, unsigned, unsigned, unsigned *);
 
-#define ADAPTER_BUFFER_SIZE (256 * 1024)
-
-/* Pointer-free records from network-host.js. IP_ADDR_STRING and adapter
- * links must point into the caller's buffer in the guest address space. */
-struct adapter
-{
-    DWORD index, type, physical_size, dhcp, address_count;
-    BYTE physical[8];
-    WCHAR name[260], description[132];
-    char gateway[16], server[16];
-};
-struct address { char ip[16], mask[16]; };
-
-_Static_assert(sizeof(struct adapter) == 844, "adapter transport layout");
+#include "../dlls/network-adapters.h"
 #ifndef _WIN64
 _Static_assert(sizeof(IP_ADAPTER_INFO) == 640, "PE32 adapter layout");
 _Static_assert(sizeof(FIXED_INFO) == 584, "PE32 fixed info layout");
@@ -100,38 +87,6 @@ static void copy_text(char *dest, DWORD size, const WCHAR *src, DWORD capacity)
     if (n >= size) n = size - 1;
     memcpy(dest, bytes, n);
     dest[n] = 0;
-}
-
-struct adapter_list
-{
-    BYTE *data;
-    DWORD count;
-    const struct adapter *entries[256];
-};
-
-/* The adapter queries share the transport. Validate each variable-length record
- * once, before computing sizes or touching the caller's buffer. */
-static DWORD read_adapters(struct adapter_list *list, unsigned action)
-{
-    list->data = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, ADAPTER_BUFFER_SIZE);
-    if (!list->data) return ERROR_NOT_ENOUGH_MEMORY;
-    DWORD status = GuiRequest(NULL, GUI_GUEST_NETWORK, action, (unsigned *)list->data);
-    if (status) return status;
-    list->count = *(const DWORD *)list->data;
-    if (!list->count) return ERROR_NO_DATA;
-    if (list->count > _countof(list->entries)) return ERROR_INVALID_DATA;
-    const BYTE *p = list->data + sizeof(DWORD), *end = list->data + ADAPTER_BUFFER_SIZE;
-    for (DWORD i = 0; i < list->count; i++)
-    {
-        const struct adapter *entry = (const struct adapter *)p;
-        if (end - p < sizeof(*entry)) return ERROR_INVALID_DATA;
-        p += sizeof(*entry);
-        if (entry->physical_size > sizeof(entry->physical) ||
-            entry->address_count > (end - p) / sizeof(struct address)) return ERROR_INVALID_DATA;
-        list->entries[i] = entry;
-        p += entry->address_count * sizeof(struct address);
-    }
-    return ERROR_SUCCESS;
 }
 
 static DWORD fill_adapters(IP_ADAPTER_INFO *info, ULONG *size, const struct adapter_list *list)
@@ -349,7 +304,7 @@ static DWORD adapters_addresses_alloc(ULONG family, ULONG flags, IP_ADAPTER_ADDR
         if (i) list[i - 1].Next = aa;
         aa->IfIndex = entry->index;
         aa->IfType = entry->type;
-        aa->OperStatus = IfOperStatusUnknown;
+        aa->OperStatus = entry->oper_status;
         aa->Flags = IP_ADAPTER_IPV4_ENABLED | (entry->dhcp ? IP_ADAPTER_DHCP_ENABLED : 0);
         aa->PhysicalAddressLength = entry->physical_size;
         memcpy(aa->PhysicalAddress, entry->physical, entry->physical_size);

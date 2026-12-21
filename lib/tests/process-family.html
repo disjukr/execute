@@ -338,13 +338,13 @@ try {
     guestNetwork=createGuestNetwork({
       async getAdaptersInfo() {
         return [
-          {index:1,type:24,name:'lo',description:'Loopback',physicalAddress:new Uint8Array(),
+          {index:1,type:24,operStatus:1,name:'lo',description:'Loopback',physicalAddress:new Uint8Array(),
            addresses:[{ip:'127.0.0.1',mask:'255.0.0.0'}]}, // excluded by GetAdaptersInfo
-          {index:7,type:6,name:'eth0',description:'Ethernet',
+          {index:7,type:6,operStatus:1,name:'eth0',description:'Ethernet',
             physicalAddress:Uint8Array.of(2,0,0,0,0,1),
             gateway:'192.0.2.1',dhcpEnabled:true,dhcpServer:'192.0.2.2',
             addresses:[{ip:'192.0.2.8',mask:'255.255.255.0'},{ip:'192.0.2.9',mask:'255.255.255.0'}]},
-          {index:9,type:71,name:'wifi',description:'Wireless',physicalAddress:new Uint8Array(),addresses:[]}
+          {index:9,type:71,operStatus:2,name:'wifi',description:'Wireless',physicalAddress:new Uint8Array(),addresses:[]}
         ];
       },
       async resolve(host) {

@@ -1,6 +1,7 @@
 #include <ws2spi.h>
+#include <mswsock.h>
 
-static void check_namespaces(void)
+static void check_namespaces(BOOL connected)
 {
     static union { WSANAMESPACE_INFOW w[2]; WSANAMESPACE_INFOA a[2]; BYTE bytes[256]; } wide,ansi;
     DWORD a=0,w=0;
@@ -34,8 +35,31 @@ static void check_namespaces(void)
     WSAQUERYSETA p={.dwSize=sizeof(p),.dwNameSpace=NS_ALL,.lpNSProviderId=&ansi.a[1].NSProviderId};
     HANDLE first,second;
     DWORD size=0;
-    if (WSALookupServiceBeginW(&q,0,&first) || WSALookupServiceBeginA(&p,0,&second) || first==second ||
-        WSALookupServiceNextW(first,0,&size,NULL)!=SOCKET_ERROR || WSAGetLastError()!=WSA_E_NO_MORE ||
+    if (WSALookupServiceBeginW(&q,LUP_RETURN_ALL,&first) ||
+        WSALookupServiceBeginA(&p,LUP_RETURN_ALL,&second) || first==second) ExitProcess(193);
+    if (connected) {
+        // Only the active Ethernet connection is visible. Name-only queries
+        // must fit even when the caller initially requested all fields.
+        union { WSAQUERYSETW w; WSAQUERYSETA a; BYTE bytes[512]; } result;
+        if (WSALookupServiceNextW(first,LUP_RETURN_NAME,&size,NULL)!=SOCKET_ERROR ||
+            WSAGetLastError()!=WSAEFAULT || size!=sizeof(result.w)+sizeof(L"eth0")) ExitProcess(197);
+        result.bytes[size]=0x5a;
+        if (WSALookupServiceNextW(first,LUP_RETURN_NAME,&size,&result.w) ||
+            result.w.dwSize!=sizeof(result.w) || result.w.dwNameSpace!=NS_NLA ||
+            result.w.lpBlob || result.w.lpszComment ||
+            result.w.lpszServiceInstanceName!=(WCHAR *)(&result.w+1) ||
+            result.w.lpszServiceInstanceName[3]!=L'0' || result.w.lpszServiceInstanceName[4] ||
+            result.bytes[size]!=0x5a) ExitProcess(198);
+        size=sizeof(result);
+        if (WSALookupServiceNextA(second,0,&size,&result.a) || !result.a.lpBlob ||
+            !result.a.lpszServiceInstanceName || result.a.lpszServiceInstanceName[3]!='0' ||
+            !result.a.lpszComment || result.a.lpszComment[0]!='E') ExitProcess(199);
+        NLA_BLOB *info=(NLA_BLOB *)result.a.lpBlob->pBlobData;
+        if (info->header.type!=NLA_INTERFACE || info->header.nextOffset ||
+            info->header.dwSize!=result.a.lpBlob->cbSize || info->data.interfaceData.dwType!=6 ||
+            info->data.interfaceData.adapterName[3]!='0') ExitProcess(200);
+    }
+    if (WSALookupServiceNextW(first,0,&size,NULL)!=SOCKET_ERROR || WSAGetLastError()!=WSA_E_NO_MORE ||
         WSALookupServiceEnd(first) || WSALookupServiceEnd(first)!=SOCKET_ERROR ||
         WSAGetLastError()!=WSA_INVALID_HANDLE || WSALookupServiceNextA(second,0,&size,NULL)!=SOCKET_ERROR ||
         WSAGetLastError()!=WSA_E_NO_MORE || WSALookupServiceEnd(second)) ExitProcess(193);
@@ -54,9 +78,9 @@ static void check_namespaces(void)
 
 /* Exercise the same protocol catalog through Winsock, SPI and socket
  * options, with and without the deterministic network transport. */
-static void check_socket_catalog(int families)
+static void check_socket_catalog(int families,BOOL connected)
 {
-    check_namespaces();
+    check_namespaces(connected);
     static WSAPROTOCOL_INFOW entries[4],info;
     static WSAPROTOCOL_INFOA ansi[2];
     static WCHAR path[MAX_PATH];

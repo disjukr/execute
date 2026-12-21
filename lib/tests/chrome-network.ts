@@ -108,7 +108,7 @@ export function testNetwork(onRequest: (path: string) => void, initial: string[]
   const addresses = sites.map((_,index) => "192.0.2." + (16 + index));
   return {
     async getAdaptersInfo() {
-      return [{ index: 7, type: 6, name: "execute", description: "Execute test network",
+      return [{ index: 7, type: 6, operStatus: 1, name: "execute", description: "Execute test network",
         physicalAddress: Uint8Array.of(2,0,0,0,0,1), gateway: "192.0.2.1",
         addresses: [{ ip: "192.0.2.8", mask: "255.255.255.0" }] }];
     },

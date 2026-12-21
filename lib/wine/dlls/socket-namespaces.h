@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * Only advertise the guest resolver and the guest's empty NLA snapshot.
+ * Only advertise the guest resolver and the guest's configured NLA networks.
  * Their provider IDs are stable across processes and architectures. */
 static const GUID dns_provider={0x22059d40,0x7e9e,0x11cf,{0xae,0x5a,0,0xaa,0,0xa7,0x11,0x2b}};
-static const GUID nla_provider={0x6642243a,0x3ba8,0x4aa6,{0xba,0xa5,0x0e,0x0b,0xd7,0x1f,0xdd,0x83}};
+static const GUID nla_provider=NLA_NAMESPACE_GUID;
 
 static int enumerate_namespaces(DWORD *length,void *buffer,BOOL wide)
 {
