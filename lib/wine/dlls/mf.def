@@ -1,0 +1,4 @@
+LIBRARY mf.dll
+EXPORTS
+MFCreateDeviceSource
+MFEnumDeviceSources

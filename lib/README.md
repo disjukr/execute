@@ -536,7 +536,8 @@ hold alternative providers selected by the runtime.
 | `wininet.dll` | URL parsing, local WinINet sessions, HTTP handles, options and callbacks. HTTP sends report disconnected. | `dlls` |
 | `wintrust.dll` | File policy and embedded certificate checks. A signature alone does not establish trust. | `dlls` |
 | `dbghelp.dll` | PE header, section, RVA and directory lookup and process symbol options. | `dlls` |
-| `mfplat.dll` | Media Foundation clock, frame rate conversions, aligned memory buffers and shared subranges. | `dlls/mfplat.c` |
+| `mfplat.dll` | Media Foundation startup, clocks, memory buffers, media types, samples, stream descriptors, events and DXGI device managers. | `dlls/mfplat.c`, `dlls/mfplat-build.js` |
+| `mf.dll` | Media Foundation capture device enumeration. The guest has no camera or microphone sources. | `dlls/mf.c` |
 | `mmdevapi.dll` | Shared-mode WASAPI rendering, device enumeration, properties and audio clock. | `dlls` |
 | `winmm.dll` | Waveform playback, pause and restart, MIDI output, multimedia timers, time queries and timer resolution. | `dlls`, `wow64` |
 | `dinput8.dll`, `xinput1_3.dll`, `xinput1_4.dll`, `xinput9_1_0.dll` | DirectInput and XInput interfaces for guest input devices. | `dlls` |

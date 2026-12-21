@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
+#include <mferror.h>
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define TRACE(...) ((void)0)
 #ifdef __i386__
@@ -15,6 +16,9 @@
 #include "umoddi3.c"
 #endif
 #include "wine-mf-timing.inc"
+#ifndef __i386__
+#include "mfplat-media.inc"
+#endif
 
 /* One allocation for the COM object and its aligned bytes. A subrange
  * holds its source instead, with an independent current length. */
