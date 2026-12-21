@@ -1,0 +1,201 @@
+.es-shell {
+  --tree: 160px;
+  --header: 25px;
+  --row: 21px;
+  --accent: #0078d4;
+  --caption: 31px;
+  --interface: 12px/1.25 "Segoe UI", "Malgun Gothic", sans-serif;
+  --outline: #8f8f8f;
+  position: absolute;
+  inset: auto;
+  isolation: isolate;
+  container: shell / inline-size;
+  box-sizing: border-box;
+  padding: 0;
+  width: 946px;
+  height: 534px;
+  min-width: min(100%, 492px);
+  min-height: min(100%, 340px);
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0;
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+  resize: both;
+  overflow: hidden;
+  font: var(--interface);
+  user-select: none;
+  color: #000;
+  color-scheme: light;
+  background: #fff;
+  box-shadow: 0 6px 20px #0002;
+}
+.es-shell:lang(ko) { --interface: 12px/1.25 "Malgun Gothic", "맑은 고딕", "Segoe UI", sans-serif; }
+.es-shell[data-active] { box-shadow: 0 12px 44px #0003, 0 3px 10px #0001; }
+.es-shell[open]:not([hidden]) { display: flex; flex-direction: column; }
+.es-shell[hidden], .es-shell [hidden] { display: none !important; }
+.es-shell[data-explorer] {
+  --tree: 202px;
+  --caption: 40px;
+  --header: 29px;
+  --row: 28px;
+  --interface: 14px/1.35 "Segoe UI", "Malgun Gothic", sans-serif;
+  height: 635px;
+  width: 1010px;
+  background: #f3f5f8;
+  --outline: #b7b9bd;
+}
+.es-shell[data-maximized] {
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  border: 0;
+  border-radius: 0;
+  resize: none;
+}
+.es-shell[data-small] {
+  height: auto !important;
+  min-height: 0;
+  resize: horizontal;
+}
+.es-shell button:where(:not(.execute-shell-button)), .es-shell input, .es-shell select {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: default;
+  border: none;
+  background: transparent;
+  border-radius: 0;
+}
+.es-shell input { user-select: text; cursor: text; min-width: 0; }
+.es-shell input:focus { outline: none; }
+.es-shell :is(button,select):not(.execute-shell-button):focus-visible {
+  outline: 1px dotted #000;
+  outline-offset: -2px;
+}
+.es-shell button:where(:not(.execute-shell-button)) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  white-space: nowrap;
+}
+.es-shell button:where(:not(.execute-shell-button)):disabled { color: #a4a4a4; }
+.es-shell :is(button, .es-address, .es-name) > svg { flex-shrink: 0; }
+.es-file-icon { flex: none; width: 16px; height: 16px; object-fit: contain; }
+.es-shell .es-space { flex: 1; }
+.es-shell .es-caption {
+  display: flex;
+  align-items: center;
+  flex: 0 0 var(--caption);
+  background: #fff;
+  padding-left: 8px;
+  touch-action: none;
+}
+.es-caption > span { padding-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.es-shell .es-caption > button:where(:not(.execute-shell-button)) {
+  width: 46px;
+  height: var(--caption);
+  align-self: flex-start;
+}
+.es-shell:not([data-active]) > .es-caption { color: #878787; }
+.es-shell .es-caption > button:enabled:hover { background: #0001; }
+.es-shell .es-caption > .es-close:enabled:hover { background: #c42b1c; color: #fff; }
+.es-shell .es-caption > .es-close:enabled:active { background: #da6257; }
+.es-shell[data-explorer] > .es-caption { align-items: flex-end; background: #e6ecf4; }
+.es-tabs { display: flex; min-width: 0; gap: 1px; }
+.es-tab-title {
+  display: flex;
+  align-items: center;
+  padding: 0 6px 0 10px;
+  height: 34px;
+  min-width: 0;
+  width: 220px;
+  font-size: 12px;
+  border-radius: 8px 8px 0 0;
+}
+.es-tab-title:not([data-current]):hover { background: #fff7; }
+.es-tab-title[data-current] { background: #f3f5f8; box-shadow: 0 -1px 1px #0001; }
+.es-shell .es-tabs .es-tab-title button[role=tab] { flex: 1; min-width: 0; height: 100%; justify-content: flex-start; }
+.es-tab-title span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.es-shell .es-tab-title > button:nth-child(2) { width: 23px; height: 23px; border-radius: 4px; }
+.es-shell .es-tab-title > button:nth-child(2):hover { background: #0001; }
+.es-shell .es-caption > button.es-plus:not(.execute-shell-button) {
+  margin: 8px 0 0 6px; width: 28px; height: 28px; border-radius: 4px;
+}
+.es-shell .es-tab, .es-shell .es-tab-inner, .es-shell .es-browse {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.es-shell .es-popup, .es-explorer-picker {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  min-width: min(204px,90%);
+  max-width: 95%;
+  max-height: calc(100% - 4px);
+  background: #fafafa;
+  border: 1px solid #0002;
+  border-radius: 8px;
+  box-shadow: 0 6px 18px #0002;
+  overflow: auto;
+}
+.es-popup:not([data-ready]) { visibility: hidden; }
+.es-shell .es-popup hr { width: 100%; border: 0; border-top: 1px solid #0001; margin: 4px 0; }
+.es-shell .es-popup > button:where(:not(.execute-shell-button)) {
+  color: inherit;
+  border-radius: 5px;
+  height: 30px;
+  padding: 0 10px;
+  gap: 9px;
+  justify-content: flex-start;
+  text-align: start;
+}
+.es-popup button > span:first-child { width: 16px; display: flex; }
+.es-popup button > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; }
+.es-popup small { margin-left: auto; padding-left: 20px; color: #606060; font-size: .94em; }
+.es-shell .es-popup > button:enabled:is(:hover,:focus-visible) { background: #0001; }
+.execute-taskbar .es-task-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+}
+.es-task-button .es-file-icon { width: 27px; height: 27px; }
+.execute-taskbar .es-task-button[data-active] { --task-button-fill: #fff9; }
+.es-task-button[data-running]::after {
+  content: "";
+  position: absolute;
+  height: 3px;
+  width: 6px;
+  bottom: 0;
+  background: #68727c;
+  border-radius: 3px;
+}
+.es-task-button[data-active]::after { width: 16px; background: #0067c0; }
+.execute-taskbar .es-explorer-picker {
+  bottom: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-height: 60vh;
+  padding: 4px;
+}
+.execute-taskbar .es-explorer-picker button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  text-align: start;
+}
+.execute-taskbar .es-explorer-picker button:hover { background: #e9e9e9; }
+@media (forced-colors: active) {
+  .es-shell { --accent: Highlight; --outline: WindowText; }
+  .es-shell .es-caption > .es-close:enabled:hover, .es-shell button:enabled:hover { outline: 1px solid Highlight; }
+}

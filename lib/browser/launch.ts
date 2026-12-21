@@ -90,6 +90,7 @@ interface LaunchOptions {
   printer?: ExecutePrinter;
   /** Explicitly scoped, guest-only modal file selection for this launch. */
   filePicker?: GuestFilePickerProvider;
+  revealFiles?: ExecuteFileSystem["revealFiles"];
   display: HTMLElement;
   assetsURL?: string | URL;
   locale?: ExecuteLocale;
@@ -130,6 +131,7 @@ export async function runExecutable(
     network,
     printer,
     filePicker,
+    revealFiles,
     dllSearch,
     apiSetSchema,
     signal,
@@ -291,7 +293,7 @@ export async function runExecutable(
       directoryWatchPort: watchChannel?.port2,
       directoryWatchHost: watchHost,
       openGuestUri,
-      revealFiles: fileSystem.revealFiles?.bind(fileSystem),
+      revealFiles: fileSystem.revealFiles?.bind(fileSystem) ?? revealFiles,
       statFile: fileSystem.stat?.bind(fileSystem),
       dllSearch,
       apiSetSchema: schema,

@@ -1,3 +1,4 @@
+import "./style.css";
 import {
   createEffect,
   createMemo,
@@ -19,6 +20,10 @@ import { recentDocumentList, type ExecuteRecentDocument, type RecentDocumentUpda
 export type { ExecuteRecentDocument } from "./recent-documents";
 import { WindowThumbnail } from "./window-thumbnail";
 import { executableIcon } from "./executable-icon";
+import { createFileShell } from "./shell/host";
+import { ExplorerTask, ShellWindow } from "./shell/window";
+import { parent, samePath, type ExecuteFileShell } from "./shell/workspace";
+export type { ExecuteFileShell } from "./shell/workspace";
 
 import type { JSX } from "@solidjs/web";
 
@@ -67,8 +72,11 @@ export interface ExecuteDesktopProps {
   d3d9FrameBudgetMs?: number | false;
   locale?: ExecuteLocale;
   fileSystem: ExecuteFileSystem;
-  /** Optional Open/Save UI scoped to the guest filesystem. */
+  /** Overrides the built-in Open/Save UI for this desktop. */
   filePicker?: import("./file-picker").GuestFilePickerProvider;
+  /** Explorer and common dialogs use the guest stat/listDirectory provider.
+   * Pass false to disable the built-in views while retaining explicit providers. */
+  fileShell?: ExecuteFileShell | false;
   /** Optional Windows registry provider for supported x64 guest calls. */
   registry?: ExecuteRegistry;
   /** Non-extractable AES-GCM-256 key for CryptProtectData in this guest
@@ -358,6 +366,17 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     z = 1,
     currentMenu: MenuState | null = null,
     disposed = false;
+  const korean = () => props.locale === "ko_KR" ||
+    (!props.locale && document.documentElement.lang.toLowerCase().startsWith("ko"));
+  const files = createFileShell({
+    fs: () => props.fileSystem, config: () => props.fileShell, ko: korean,
+    raise: () => ++z, blur: () => focusWindow(null),
+    owner: (group, hwnd) => windows().find(w => w.group === group && w.hwnd === hwnd)?.element,
+    launch(path) {
+      const icon = icons().find(item => samePath(item.path,path));
+      launch(icon?.spec ?? {path},icon);
+    },
+  });
   onCleanup(() => {
     disposed = true;
     hidePreview();
@@ -542,6 +561,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
   let focused: DesktopWindow | null = null;
   function focusWindow(w: DesktopWindow | null) {
     if (w?.dwmCloaked() || w === focused) return;
+    if (w) files.deactivate();
     if (focused) {
       focused.snapPreview?.remove();
       focused.snapPreview = undefined;
@@ -608,6 +628,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
     if (!w.guestHidden()) activateVisible(w);
   }
   function activateVisible(w: DesktopWindow) {
+    if (files.activateOwner(w.group,w.hwnd)) return;
     if (!w.element.isConnected || w.element.inert || w.dwmCloaked()) return;
     if (w.element.hidden || w.taskbarMotion?.id === "minimize")
       moveWindowToTaskbar(w, false);
@@ -990,7 +1011,9 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       d3d9FrameBudgetMs: props.d3d9FrameBudgetMs,
       locale: props.locale,
       fileSystem,
-      filePicker: props.filePicker,
+      filePicker: props.filePicker ?? (files.enabled() ? files.picker(group,
+        (props.fileShell && props.fileShell.initialFolder) || spec.cwd || parent(spec.path)) : undefined),
+      revealFiles: files.enabled() ? files.reveal : undefined,
       updateRecentDocuments: update => updateRecentDocuments(fileSystem, controller.signal, update),
       registry: props.registry,
       dataProtectionKey: props.dataProtectionKey,
@@ -1052,6 +1075,13 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
         if (!e.target.closest(".execute-task,.execute-previews")) hidePreview();
       }}
       onKeyDown={(e) => {
+        if (e.target.closest(".es-shell")) return;
+        if (files.enabled() && (e.metaKey || e.ctrlKey && e.shiftKey) && e.key.toLowerCase() === "e" &&
+            e.target.tagName !== "INPUT") {
+          e.preventDefault();
+          files.explorer();
+          return;
+        }
         if (e.key === "Escape" && preview()) {
           const app = preview()!.app;
           hidePreview();
@@ -1085,6 +1115,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
               text: item.label,
               run: item.onSelect,
             })),
+            ...(files.enabled() ? [{ text: korean() ? "파일 탐색기" : "File Explorer", run: () => files.explorer() }] : []),
             { text: "Sort by name", run: arrange },
           ]);
         }}
@@ -1136,10 +1167,12 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
             </div>
           )}
         </For>
+        <For each={files.windows()}>{win => <ShellWindow host={files} win={win}/>}</For>
       </main>
       <footer class="execute-taskbar">
         <div class="execute-tasks">
           {props.taskbarStart}
+          {files.enabled() && <ExplorerTask host={files} ko={korean()}/>}
           <For each={taskSlots()}>
             {(slot) => {
               const app = slot.app;

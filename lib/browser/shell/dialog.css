@@ -1,0 +1,134 @@
+.es-shell[data-guest-picker] .es-form {
+  position: relative;
+  flex: 0 0 83px;
+  background: #f0f0f0;
+}
+.es-shell[data-guest-picker] .es-fields {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) 188px;
+  gap: 12px;
+  padding: 11px 17px 0 0;
+  align-items: start;
+}
+.es-fields label { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.es-fields label > span {
+  width: min(202px,26cqw);
+  text-align: right;
+  padding-left: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.es-shell .es-fields :is(input,select) {
+  flex: 1;
+  height: 24px;
+  min-width: 0;
+  color: #000;
+  background: #fff;
+  padding: 0 3px;
+  border-radius: 2px;
+  border: 1px solid #d2d2d2;
+  border-bottom-color: #bcbcbc;
+}
+.es-shell .es-fields select {
+  height: 23px;
+  padding: 0 20px 0 3px;
+  appearance: none;
+  background: #fdfdfd;
+}
+.es-fields :is(.es-filename,.es-type) { position: relative; }
+.es-shell .es-filename:has(.es-suggest) input { padding-right: 21px; }
+.es-shell .es-filename .es-suggest {
+  position: absolute;
+  right: 1px;
+  width: 20px;
+  height: 22px;
+  color: #575757;
+}
+.es-shell .es-filename .es-suggest:hover { background: #0001; }
+.es-fields .es-type::after {
+  content: "";
+  position: absolute;
+  right: 7px;
+  width: 5px;
+  height: 5px;
+  border-right: 1px solid #575757;
+  border-bottom: 1px solid #575757;
+  transform: translateY(-1px) rotate(45deg);
+  pointer-events: none;
+}
+.es-shell .es-fields :is(input,select):focus { border-color: var(--accent); }
+.es-shell .es-fields:has(.es-filename:only-child) { grid-template-columns: 1fr; }
+.es-shell .es-tab[data-kind=folder] .es-form { flex-basis: 82px; }
+.es-shell .es-tab[data-kind=folder] .es-fields label > span { width: min(157px,26cqw); }
+.es-shell .es-tab[data-kind=folder] .es-fields input {
+  height: 23px;
+  border: 1px solid #ededed;
+  border-bottom: 2px solid #929292;
+}
+.es-shell .es-tab[data-kind=folder] .es-fields input:focus { border-bottom-color: var(--accent); }
+.es-shell .es-tab[data-kind=folder] .es-actions button:first-child { min-width: 92px; }
+.es-shell .es-tab[data-kind=save] .es-form { flex-basis: 159px; }
+.es-shell .es-tab[data-kind=save] .es-fields {
+  background: #f9f9f9;
+  height: 100px;
+  padding-right: 5px;
+  grid-template-columns: 1fr;
+  align-content: start;
+  gap: 1px;
+}
+.es-shell .es-tab[data-kind=save] .es-fields label > span { width: min(120px,26cqw); }
+.es-shell .es-actions {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  bottom: 17px;
+  right: 17px;
+  left: 10px;
+  justify-content: flex-end;
+}
+.es-shell .es-actions .execute-shell-button {
+  flex: none;
+  min-width: 88px;
+  height: 26px;
+  font: var(--interface);
+  max-width: 50%;
+}
+.es-shell .es-actions .execute-shell-button > span {
+  overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.es-shell .es-actions .es-folders-toggle { margin-right: auto; }
+.es-folders-toggle svg { transform: rotate(180deg); stroke-width: 2.5; }
+.es-tab[data-collapsed] .es-folders-toggle svg { transform: none; }
+.es-block {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  background: #0001;
+}
+.es-message {
+  min-width: min(100%,285px);
+  max-width: min(100%,420px);
+  max-height: 100%;
+  background: #fff;
+  border-radius: 8px;
+  border: 1px solid var(--outline);
+  box-shadow: 0 8px 24px #0003;
+  overflow: auto;
+}
+.es-message .es-caption { height: var(--caption); }
+.es-message .es-caption > span { flex: 1; }
+.es-message .es-message-text { display: flex; gap: 12px; align-items: center; padding: 18px 22px 24px; }
+.es-message .es-message-text > svg { flex: none; color: var(--accent); }
+.es-message-text div { white-space: pre-line; overflow-wrap: anywhere; }
+.es-shell .es-message .es-actions { position: static; padding: 12px; background: #f0f0f0; }
+@container shell (max-width: 580px) {
+  .es-shell[data-guest-picker] .es-fields { grid-template-columns: minmax(0,1fr) 30%; gap: 6px; padding-right: 9px; }
+  .es-shell[data-guest-picker] .es-actions { right: 9px; gap: 6px; }
+}
+@media (forced-colors: active) {
+  .es-shell .es-fields select { appearance: auto; }
+  .es-shell .es-fields .es-type::after { display: none; }
+}

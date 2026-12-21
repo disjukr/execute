@@ -1,7 +1,6 @@
 import { createEffect, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { buttonFrame, edge, pushButton, systemColors } from "./windows-theme.js";
-import "./shell-button.css";
 
 const span = edge * 2 + 1;
 const states = pushButton.states.map((_, i) => buttonFrame(i + 1));

@@ -1,3 +1,8 @@
+@import "./shell-button.css";
+@import "./shell/window.css";
+@import "./shell/folder.css";
+@import "./shell/dialog.css";
+
 .execute-desktop {
   position: relative;
   isolation: isolate;
@@ -24,7 +29,7 @@
   overflow: hidden;
   min-height: 0;
 }
-.execute-desktop button,
+.execute-desktop button:where(:not(.es-shell *)),
 .execute-window button {
   font: inherit;
   color: inherit;
@@ -32,7 +37,7 @@
   cursor: pointer;
   background: transparent;
 }
-.execute-desktop :focus-visible:not(canvas):not(.execute-window),
+.execute-desktop :focus-visible:not(canvas):not(.execute-window):where(:not(.es-shell *)),
 .execute-window summary:focus-visible {
   outline: 2px solid #075fb1;
   outline-offset: -2px;
