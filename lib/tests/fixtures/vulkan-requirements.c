@@ -6,6 +6,7 @@
 
 #define PROC(name) PFN_##name name=(void *)GetProcAddress(library,#name); if (!name) ExitProcess(2)
 #include "vulkan-compute.h"
+#include "vulkan-graphics.h"
 
 static BOOL matches(VkMemoryRequirements planned,VkMemoryRequirements actual)
 {
@@ -47,13 +48,15 @@ void start(void)
     float priority=1;
     VkDeviceQueueCreateInfo queue={.sType=VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
         .queueCount=1,.pQueuePriorities=&priority};
+    VkPhysicalDeviceDynamicRenderingFeatures rendering={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES};
     VkPhysicalDeviceBufferDeviceAddressFeatures address={
-        .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
+        .sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES,.pNext=&rendering};
     VkPhysicalDeviceFeatures2 features={.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,.pNext=&address};
     vkGetPhysicalDeviceFeatures2(adapter,&features);
-    if (!address.bufferDeviceAddress) ExitProcess(48);
+    if (!address.bufferDeviceAddress || !rendering.dynamicRendering || !features.features.logicOp) ExitProcess(48);
+    VkPhysicalDeviceFeatures enabled={.logicOp=VK_TRUE};
     VkDeviceCreateInfo create={.sType=VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,.pNext=&address,
-        .queueCreateInfoCount=1,.pQueueCreateInfos=&queue};
+        .queueCreateInfoCount=1,.pQueueCreateInfos=&queue,.pEnabledFeatures=&enabled};
     VkDevice device;
     if (vkCreateDevice(adapter,&create,NULL,&device)!=VK_SUCCESS) ExitProcess(5);
     if (!vkGetDeviceProcAddr(device,"vkGetDeviceImageMemoryRequirements") ||
@@ -113,6 +116,7 @@ void start(void)
     if (count) ExitProcess(11);
     vkDestroyImage(device,image,NULL);
     check_compute(library,device,adapter);
+    check_graphics(library,device,adapter);
     vkDestroyDevice(device,NULL);
     vkDestroyInstance(instance,NULL);
     ExitProcess(42);
