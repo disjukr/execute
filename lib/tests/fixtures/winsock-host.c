@@ -166,6 +166,13 @@ static void check_addresses(void)
         if (aa->IfIndex==9 && aa->IfType==71 && aa->OperStatus==IfOperStatusDown && !first && !aa->PhysicalAddressLength) seen|=4;
     }
     if (seen!=7) ExitProcess(57);
+    DWORD route=0;
+    struct sockaddr_in destination={.sin_family=AF_INET};
+    destination.sin_addr.s_addr=inet_addr("192.0.2.122");
+    if (GetBestInterfaceEx(NULL,&route)!=ERROR_INVALID_PARAMETER ||
+        GetBestInterfaceEx((struct sockaddr *)&destination,&route) || route!=7 ||
+        GetBestInterface(inet_addr("127.0.0.1"),&route) || route!=1 ||
+        GetBestInterface(inet_addr("203.0.113.1"),&route) || route!=7) ExitProcess(98);
     flags=GAA_FLAG_SKIP_UNICAST|GAA_FLAG_SKIP_FRIENDLY_NAME|GAA_FLAG_SKIP_DNS_SERVER;
     if (GetAdaptersAddresses(AF_INET,flags,NULL,list,&size)) ExitProcess(58);
     for (aa=list;aa;aa=aa->Next)

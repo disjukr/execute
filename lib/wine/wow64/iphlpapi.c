@@ -327,3 +327,49 @@ done:
     HeapFree(GetProcessHeap(), 0, adapters.data);
     return status;
 }
+
+/* The provider describes IPv4 subnets and each adapter's default gateway.
+ * Prefer the longest connected prefix, using snapshot order for ties. */
+DWORD WINAPI GetBestInterfaceEx(struct sockaddr *dst, DWORD *index)
+{
+    if (!dst || !index || (dst->sa_family != AF_INET && dst->sa_family != AF_INET6))
+        return ERROR_INVALID_PARAMETER;
+    if (dst->sa_family == AF_INET6) return ERROR_NOT_FOUND;
+    IN_ADDR target = ((struct sockaddr_in *)dst)->sin_addr;
+    struct adapter_list adapters;
+    DWORD status = read_adapters(&adapters, NET_ADAPTER_ADDRESSES);
+    int longest = -1;
+    DWORD best = 0;
+    if (!status) for (DWORD i = 0; i < adapters.count; ++i) {
+        const struct adapter *a = adapters.entries[i];
+        if (a->oper_status != IfOperStatusUp) continue;
+        const struct address *pair = (const struct address *)(a + 1);
+        IN_ADDR gateway;
+        if (longest < 0 && ipv4_value(a->gateway, &gateway) && gateway.s_addr) {
+            longest = 0;
+            best = a->index;
+        }
+        for (DWORD j = 0; j < a->address_count; ++j) {
+            IN_ADDR ip, mask;
+            if (!ipv4_value(pair[j].ip, &ip) || !ipv4_value(pair[j].mask, &mask) ||
+                ((ip.s_addr ^ target.s_addr) & mask.s_addr)) continue;
+            int bits = 0;
+            while (bits < 32 && (((BYTE *)&mask)[bits / 8] & (0x80 >> (bits % 8)))) ++bits;
+            if (bits > longest) {
+                longest = bits;
+                best = a->index;
+            }
+        }
+    }
+    if (adapters.data) HeapFree(GetProcessHeap(), 0, adapters.data);
+    if (status && status != ERROR_NO_DATA) return status;
+    if (longest < 0) return ERROR_NOT_FOUND;
+    *index = best;
+    return NO_ERROR;
+}
+
+DWORD WINAPI GetBestInterface(IPAddr address, DWORD *index)
+{
+    struct sockaddr_in dst = { .sin_family = AF_INET, .sin_addr.s_addr = address };
+    return GetBestInterfaceEx((struct sockaddr *)&dst, index);
+}

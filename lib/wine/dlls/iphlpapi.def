@@ -9,3 +9,5 @@ GetNetworkParams @6
 NotifyAddrChange @7
 if_indextoname @8
 GetInterfaceInfo @9
+GetBestInterface @10
+GetBestInterfaceEx @11
