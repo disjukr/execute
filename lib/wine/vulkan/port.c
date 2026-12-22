@@ -237,11 +237,11 @@ uint32_t link_send(struct kw_link *l, struct jb *b, const void *bin, size_t n, i
 {
     return send_frame(l, NULL, b, bin, n, want ? GET_REPLY : DEFER_RESOURCE);
 }
-void kw_submit_now(struct kw_link *l, struct jb *b)
+uint32_t kw_submit_now(struct kw_link *l, struct jb *b, const struct jb *payload, int want)
 {
     /* A queue submission must make progress even without a fence or a
      * subsequent host call. Do not delay it until the next resource. */
-    send_frame(l, NULL, b, NULL, 0, SEND_NOW);
+    return send_frame(l, NULL, b, payload->p, payload->n, want ? GET_REPLY : SEND_NOW);
 }
 struct kw_reply *link_wait(struct kw_link *l, uint32_t r)
 {

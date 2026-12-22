@@ -26,6 +26,12 @@ static void check_compute(HMODULE library,VkDevice device,VkPhysicalDevice adapt
     PROC(vkCmdPushConstants);
     PROC(vkCmdDispatch);
     PROC(vkCmdFillBuffer);
+    PROC(vkCmdUpdateBuffer);
+    PROC(vkCmdExecuteCommands);
+    PROC(vkResetCommandBuffer);
+    PROC(vkCreateFence);
+    PROC(vkWaitForFences);
+    PROC(vkDestroyFence);
     PROC(vkEndCommandBuffer);
     PROC(vkGetDeviceQueue);
     PROC(vkQueueSubmit);
@@ -100,7 +106,8 @@ static void check_compute(HMODULE library,VkDevice device,VkPhysicalDevice adapt
     if (vkCreateShaderModule(device,&shader,NULL,&pipelineInfo.stage.module) ||
         vkCreateComputePipelines(device,VK_NULL_HANDLE,1,&pipelineInfo,NULL,&pipeline)) ExitProcess(37);
 
-    VkCommandPoolCreateInfo cmdInfo={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    VkCommandPoolCreateInfo cmdInfo={.sType=VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+        .flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT};
     VkCommandPool commands;
     VkQueue queue;
     vkGetDeviceQueue(device,0,0,&queue);
@@ -157,6 +164,42 @@ static void check_compute(HMODULE library,VkDevice device,VkPhysicalDevice adapt
             if (mapped[i]!=(i==1||i==2 ? 101 : i==6 ? 303 : i+10)) ExitProcess(53);
             if (other[i]!=(i>=2&&i<=4 ? 202 : i+20)) ExitProcess(54);
         }
+    }
+    // Updates snapshot the caller's bytes. A reset discards the old bytes,
+    // and a secondary buffer contributes its bytes at the point of execution.
+    {
+        VkCommandBuffer primary[2],secondary;
+        VkCommandBufferAllocateInfo allocate={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .commandPool=commands,.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY,.commandBufferCount=2};
+        VkCommandBufferInheritanceInfo inherit={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
+        VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        uint32_t values[]={0xfe010000,0x0800ff00,0x00332211,0x10000907};
+        if (vkAllocateCommandBuffers(device,&allocate,primary) || vkBeginCommandBuffer(primary[0],&begin))
+            ExitProcess(55);
+        vkCmdUpdateBuffer(primary[0],buffer,0,8,values+2);
+        if (vkEndCommandBuffer(primary[0]) || vkResetCommandBuffer(primary[0],0)) ExitProcess(56);
+        allocate.level=VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+        allocate.commandBufferCount=1;
+        begin.pInheritanceInfo=&inherit;
+        if (vkAllocateCommandBuffers(device,&allocate,&secondary) || vkBeginCommandBuffer(secondary,&begin))
+            ExitProcess(57);
+        vkCmdUpdateBuffer(secondary,second,20,8,values+1);
+        begin.pInheritanceInfo=NULL;
+        if (vkEndCommandBuffer(secondary) || vkBeginCommandBuffer(primary[0],&begin)) ExitProcess(58);
+        vkCmdUpdateBuffer(primary[0],buffer,0,4,values);
+        vkCmdExecuteCommands(primary[0],1,&secondary);
+        if (vkEndCommandBuffer(primary[0]) || vkBeginCommandBuffer(primary[1],&begin)) ExitProcess(59);
+        vkCmdUpdateBuffer(primary[1],buffer,28,4,values+3);
+        for (unsigned i=0;i<4;i++) values[i]=0;
+        VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=2,.pCommandBuffers=primary};
+        VkFenceCreateInfo create={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        VkFence fence;
+        if (vkEndCommandBuffer(primary[1]) || vkCreateFence(device,&create,NULL,&fence) ||
+            vkQueueSubmit(queue,1,&submit,fence) || vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_MAX))
+            ExitProcess(60);
+        if (mapped[0]!=0xfe010000 || other[5]!=0x0800ff00 || other[6]!=0x00332211 ||
+            mapped[7]!=0x10000907 || mapped[1]!=101 || other[4]!=202) ExitProcess(61);
+        vkDestroyFence(device,fence,NULL);
     }
     vkUnmapMemory(device,secondMemory);
     vkDestroyBuffer(device,second,NULL);
