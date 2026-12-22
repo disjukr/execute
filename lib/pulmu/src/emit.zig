@@ -477,12 +477,14 @@ fn advanceScan(c: *Code, r: usize, unit: u8) void {
 // Keep the last iteration scalar, including a NUL or mismatch.
 // A cold or split vector read simply skips the prefix. The
 // final scalar probe is guaranteed to hit the very same TLB translation
-// after a successful vector read. No store or poll separates the two.
-fn emitScan(c: *Code, b: *const ir.Block) void {
+// after a successful vector read. We never leave the block or release
+// its mapping lease until the scalar iteration restores x86 state.
+fn emitScan(c: *Code, b: *const ir.Block, repeat_scan: bool) void {
     const scan = b.scan.?;
     const lanes = scan.lanes();
     const width = lanes * scan.unit;
     const index = args + @as(usize, scan.index);
+    if (repeat_scan) c.bytes("\x03\x40"); // loop
     c.get(index);
     if (scan.base) |base| {
         c.get(args + @as(usize, base));
@@ -548,6 +550,17 @@ fn emitScan(c: *Code, b: *const ir.Block) void {
     c.lit(scan.lap());
     c.bytes("\x7e\x7d");
     c.set(left);
+    if (repeat_scan) {
+        // Overlap the last lane. Even if the next vector misses its TLB
+        // or budget check we still have one safe scalar lap in reserve.
+        // An interrupt also falls through to that lap before exiting.
+        c.get(pred);
+        c.lit(lanes - 1);
+        c.byte(0x51); // i64.eq
+        poll(c);
+        c.bytes("\x45\x71\x0d\x01"); // eqz, and, br_if loop
+        c.byte(0x0b);
+    }
     c.byte(0x0b);
 }
 
@@ -588,14 +601,14 @@ fn pollAfter(g: Graph, pending: []u32, index: usize, no: u32, yes: u32) bool {
     return false;
 }
 
-fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch, pending: []u32, layout: Layout) void {
+fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch, pending: []u32, layout: Layout, repeat_scan: bool) void {
     const b = &g.blocks[index];
     const conditional = b.condition != ir.none;
     const no = if (b.target == ir.none) g.blockIndex(b.next) else ir.none;
     const yes = if (conditional) g.blockIndex(b.taken) else no;
     const exit_depth = layout.depth;
     if (batch) |plan| emitPrefix(c, b, plan);
-    if (b.scan != null) emitScan(c, b);
+    if (b.scan != null) emitScan(c, b, repeat_scan);
     expressions(c, b, .hot, exit_depth);
     c.get(left);
     c.lit(b.count);
@@ -666,7 +679,7 @@ fn assignLocals(b: *const ir.Block, first: u32) u32 {
     return local;
 }
 
-pub fn emit(gpa: std.mem.Allocator, g: Graph, folded: *u32, unrolled: *u32) ![]const u8 {
+pub fn emit(gpa: std.mem.Allocator, g: Graph, batches: []const ?*const affine.Batch, repeat_scan: bool) ![]const u8 {
     var c = Code{ .gpa = gpa };
     enter(&c, g);
     var layout = try Layout.init(gpa, g);
@@ -682,13 +695,11 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph, folded: *u32, unrolled: *u32) ![]c
     for (g.blocks, 0..) |b, i| {
         layout.start(&c, i);
         locals = @max(locals, assignLocals(&b, first));
-        if (try affine.plan(gpa, &b)) |*batch| {
-            if (batch.unrolled) unrolled.* += 1 else folded.* += 1;
-            locals = @max(locals, assignLocals(&batch.gate, first), assignLocals(&batch.prefix, first));
-            emitBlock(&c, g, i, batch, pending, layout);
-        } else {
-            emitBlock(&c, g, i, null, pending, layout);
+        const batch = if (batches.len == 0) null else batches[i];
+        if (batch) |plan| {
+            locals = @max(locals, assignLocals(&plan.gate, first), assignLocals(&plan.prefix, first));
         }
+        emitBlock(&c, g, i, batch, pending, layout, repeat_scan);
     }
     layout.finish(&c);
     leave(&c, g.changed);

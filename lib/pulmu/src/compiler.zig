@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 const std = @import("std");
-const Graph = @import("graph.zig").Graph;
-const emit = @import("emit.zig").emit;
+const cfg = @import("graph.zig");
+const affine = @import("affine.zig");
 const trace = @import("trace.zig");
 
 var arena = std.heap.ArenaAllocator.init(std.heap.wasm_allocator);
 var input: []u8 = &.{};
 var output: []const u8 = &.{};
-var span: u32 = 0;
-var prefix: u32 = 0;
+var decoded: ?cfg.Decoded = null;
+var graph: ?cfg.Graph = null;
+var batches: []?*const affine.Batch = &.{};
+var scans: u32 = 0;
 var folded: u32 = 0;
 var unrolled: u32 = 0;
 
@@ -16,8 +18,10 @@ export fn prepare(len: u32) ?[*]u8 {
     _ = arena.reset(.retain_capacity);
     input = &.{};
     output = &.{};
-    span = 0;
-    prefix = 0;
+    decoded = null;
+    graph = null;
+    batches = &.{};
+    scans = 0;
     folded = 0;
     unrolled = 0;
     if (len == 0 or len > 4096) return null;
@@ -30,11 +34,11 @@ export fn resultSize() u32 {
 }
 
 export fn codeSize() u32 {
-    return span;
+    return if (graph) |g| @intCast(g.span.len) else 0;
 }
 
 export fn codePrefix() u32 {
-    return prefix;
+    return if (graph) |g| g.prefix else 0;
 }
 
 export fn foldedLoops() u32 {
@@ -45,12 +49,73 @@ export fn unrolledLoops() u32 {
     return unrolled;
 }
 
-export fn compile(offset: u32) ?[*]const u8 {
+export fn vectorScans() u32 {
+    return scans;
+}
+
+export fn blockCount() u32 {
+    return if (graph) |g| @intCast(g.blocks.len) else 0;
+}
+
+export fn nodeCount(live: bool) u32 {
+    var n: u32 = 0;
+    const g = graph orelse return 0;
+    for (g.blocks) |b| {
+        for (b.nodes.items) |node| {
+            if (!live or node.live != .dead) n += 1;
+        }
+    }
+    return n;
+}
+
+// Keep the compiler import-free. The driver can time individual passes
+// without crossing a JS boundary for every block or instruction.
+export fn decode(offset: u32) bool {
+    decoded = cfg.Decoded.decode(arena.allocator(), input, offset) catch return false;
+    return decoded != null;
+}
+
+export fn lift() bool {
+    const d = decoded orelse return false;
+    graph = d.graph(arena.allocator()) catch return false;
+    return true;
+}
+
+export fn liveness() bool {
+    const g = if (graph) |*g| g else return false;
+    g.liveness();
+    return true;
+}
+
+export fn vectorize() bool {
+    const g = graph orelse return false;
+    for (g.blocks) |*b| {
+        b.scan = @import("scan.zig").recognize(b, decoded.?.insns);
+        if (b.scan != null) scans += 1;
+    }
+    return true;
+}
+
+export fn loops() bool {
     const gpa = arena.allocator();
-    const graph = (Graph.build(gpa, input, offset) catch return null) orelse return null;
-    output = emit(gpa, graph, &folded, &unrolled) catch return null;
-    span = @intCast(graph.span.len);
-    prefix = graph.prefix;
+    const g = graph orelse return false;
+    for (g.blocks, 0..) |*b, i| {
+        const batch = (affine.plan(gpa, b) catch return false) orelse continue;
+        if (batches.len == 0) {
+            batches = gpa.alloc(?*const affine.Batch, g.blocks.len) catch return false;
+            @memset(batches, null);
+        }
+        const saved = gpa.create(affine.Batch) catch return false;
+        saved.* = batch;
+        batches[i] = saved;
+        if (batch.unrolled) unrolled += 1 else folded += 1;
+    }
+    return true;
+}
+
+export fn emit(repeat_scan: bool) ?[*]const u8 {
+    const g = graph orelse return null;
+    output = @import("emit.zig").emit(arena.allocator(), g, batches, repeat_scan) catch return null;
     return output.ptr;
 }
 

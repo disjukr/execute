@@ -5,24 +5,15 @@ const x86 = @import("decode.zig");
 const ir = @import("ir.zig");
 const lift = @import("lift.zig");
 
-pub const Graph = struct {
-    blocks: []ir.Block,
-    index: []u32,
-    span: []const u8,
-    prefix: u32,
-    changed: ir.Mask,
-    loads: ir.Mask,
+pub const Decoded = struct {
+    insns: []const ?x86.Insn,
+    leaders: []const bool,
+    first: u32,
+    entry: u32,
+    end: usize,
+    bytes: []const u8,
 
-    pub fn blockIndex(g: Graph, offset: u64) u32 {
-        return if (offset < g.index.len) g.index[@intCast(offset)] else ir.none;
-    }
-
-    pub fn successor(g: Graph, offset: u64) ?*ir.Block {
-        const i = g.blockIndex(offset);
-        return if (i == ir.none) null else &g.blocks[i];
-    }
-
-    pub fn build(gpa: std.mem.Allocator, bytes: []const u8, entry: u32) !?Graph {
+    pub fn decode(gpa: std.mem.Allocator, bytes: []const u8, entry: u32) !?Decoded {
         if (entry >= bytes.len) return null;
         const insns = try gpa.alloc(?x86.Insn, bytes.len + 1);
         @memset(insns, null);
@@ -60,10 +51,19 @@ pub const Graph = struct {
             }
         }
         if (insns[entry] == null) return null;
+        return .{ .insns = insns, .leaders = leaders, .first = first, .entry = entry, .end = end, .bytes = bytes };
+    }
+
+    pub fn graph(d: Decoded, gpa: std.mem.Allocator) !Graph {
+        const entry = d.entry;
+        const bytes = d.bytes;
+        const first = d.first;
+        const end = d.end;
+        const leaders = d.leaders;
+        const insns = d.insns;
         const index = try gpa.alloc(u32, bytes.len + 1);
         @memset(index, ir.none);
         var blocks: std.ArrayList(ir.Block) = .empty;
-        var changed: ir.Mask = 0;
         // Keep block zero at the actual entry. Wrap to any reachable
         // earlier blocks without changing RIP-relative instruction offsets.
         const split = end - entry;
@@ -86,19 +86,40 @@ pub const Graph = struct {
                     block.condition = ir.none;
                 }
             }
-            block.analyze(0);
-            block.scan = @import("scan.zig").recognize(&block, insns);
-            changed |= block.changed | block.saved;
             try blocks.append(gpa, block);
         }
-        var g = Graph{
+        return Graph{
             .blocks = blocks.items,
             .index = index,
             .span = bytes[first..end],
             .prefix = entry - first,
-            .changed = changed,
-            .loads = changed,
         };
+    }
+};
+
+pub const Graph = struct {
+    blocks: []ir.Block,
+    index: []u32,
+    span: []const u8,
+    prefix: u32,
+    changed: ir.Mask = 0,
+    loads: ir.Mask = 0,
+
+    pub fn blockIndex(g: Graph, offset: u64) u32 {
+        return if (offset < g.index.len) g.index[@intCast(offset)] else ir.none;
+    }
+
+    pub fn successor(g: Graph, offset: u64) ?*ir.Block {
+        const i = g.blockIndex(offset);
+        return if (i == ir.none) null else &g.blocks[i];
+    }
+
+    pub fn liveness(g: *Graph) void {
+        for (g.blocks) |*b| {
+            b.analyze(0);
+            g.changed |= b.changed | b.saved;
+        }
+        g.loads = g.changed;
         for (g.blocks) |*b| {
             var mask: ir.Mask = 0;
             if (b.target == ir.none) {
@@ -111,6 +132,5 @@ pub const Graph = struct {
             g.loads |= b.reads;
         }
         g.loads &= g.blocks[0].inputs;
-        return g;
     }
 };
