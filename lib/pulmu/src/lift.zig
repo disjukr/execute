@@ -2,6 +2,7 @@
 const std = @import("std");
 const x86 = @import("decode.zig");
 const ir = @import("ir.zig");
+const integer = @import("integer.zig");
 const Block = ir.Block;
 const Ref = ir.Ref;
 
@@ -108,10 +109,7 @@ fn alu(b: *Block, i: x86.Insn, a: Ref, v: Ref) !Ref {
         s[ir.of] = zero;
         s[ir.af] = zero;
     }
-    s[ir.zf] = try b.binary(.eq, res, zero);
-    s[ir.sf] = try b.extract(res, i.size - 1);
-    const pop = try b.unary(.popcnt, try b.mask(res, 8));
-    s[ir.pf] = try b.binary(.xor, try b.extract(pop, 0), try b.imm(1));
+    try integer.resultFlags(b, res, i.size);
     return res;
 }
 
@@ -182,12 +180,10 @@ pub fn instruction(b: *Block, i: x86.Insn, next: u32) !void {
             const res = switch (i.kind) {
                 .set => try condition(b, cc),
                 .mov, .movzx => v,
-                .movsx => try b.unary(switch (i.source_size) {
-                    8 => .extend8,
-                    16 => .extend16,
-                    32 => .extend32,
-                    else => unreachable,
-                }, v),
+                .movsx => try integer.extend(b, v, i.source_size),
+                .sign_high => try b.binary(.sub, try b.imm(0), try b.extract(v, i.size - 1)),
+                .shift => try integer.shift(b, @truncate(i.raw.modrm >> 3), i.size, a, v),
+                .imul => try integer.multiply(b, i.size, if (i.factor) |k| try b.imm(k) else a, v),
                 .xchg => blk: {
                     try write(b, i, i.src.reg, a);
                     break :blk v;

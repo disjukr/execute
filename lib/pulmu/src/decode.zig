@@ -42,6 +42,9 @@ pub const Kind = enum {
     dec,
     neg,
     not_,
+    shift,
+    imul,
+    sign_high,
     jump,
     branch,
     push,
@@ -63,6 +66,7 @@ pub const Insn = struct {
     dst: Operand = .{ .reg = 0 },
     src: Operand = .{ .reg = 0 },
     target: u32 = 0,
+    factor: ?u64 = null,
 
     pub fn isBranch(self: Insn) bool {
         return self.kind == .branch or self.kind == .jump;
@@ -118,6 +122,7 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
         switch (op) {
             0x40...0x4f => return binary(i, .cmov, width, reg, rm),
             0x90...0x9f => return binary(i, .set, 8, rm, acc),
+            0xaf => return binary(i, .imul, width, reg, rm),
             0xb6, 0xb7, 0xbe, 0xbf => {
                 var insn = binary(i, if (op & 8 != 0) .movsx else .movzx, width, reg, rm);
                 insn.source_size = if (op & 1 == 0) 8 else 16;
@@ -146,14 +151,34 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
             return insn;
         },
         0x68, 0x6a => return binary(i, .push, width, acc, if (op == 0x6a) .{ .imm = sign(i8, i.imm) } else imm),
+        0x69, 0x6b => {
+            var insn = binary(i, .imul, width, reg, rm);
+            insn.factor = if (op == 0x6b) sign(i8, i.imm) else imm.imm;
+            return insn;
+        },
         0x80, 0x81, 0x83 => return binary(i, alu[mod], w, rm, if (op == 0x83) .{ .imm = sign(i8, i.imm) } else imm),
         0x84, 0x85 => return binary(i, .test_, w, rm, reg),
         0x86, 0x87 => return binary(i, .xchg, w, rm, reg),
         0x88, 0x89 => return binary(i, .mov, w, rm, reg),
         0x8a, 0x8b => return binary(i, .mov, w, reg, rm),
         0x90...0x97 => return binary(i, if (i.opReg() == 0) .nop else .xchg, width, acc, r),
+        0x98 => {
+            var insn = binary(i, .movsx, width, acc, acc);
+            insn.source_size = width / 2;
+            return insn;
+        },
+        0x99 => return binary(i, .sign_high, width, .{ .reg = 2 }, acc),
         0xa8, 0xa9 => return binary(i, .test_, w, acc, imm),
         0xb0...0xbf => return binary(i, .mov, if (op < 0xb8) 8 else width, r, .{ .imm = i.imm }),
+        0xc0, 0xc1, 0xd0...0xd3 => {
+            var insn = binary(i, .shift, w, rm, switch (op) {
+                0xc0, 0xc1 => .{ .imm = i.imm },
+                0xd0, 0xd1 => .{ .imm = 1 },
+                else => .{ .reg = 1 },
+            });
+            insn.source_size = 8;
+            return insn;
+        },
         0xc2, 0xc3 => return binary(i, .ret, width, acc, acc),
         0xc6, 0xc7 => return if (mod == 0) binary(i, .mov, w, rm, imm) else null,
         0xf6, 0xf7 => return switch (mod) {
