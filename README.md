@@ -20,6 +20,10 @@ Try the Win64 Vulkan driver in a WebGPU browser with
 in Godot, or [`pnpm dev:blender --vulkan`](dev/README.md#isolated-blender-desktop)
 to edit the default scene in Blender 5.2. Both use local Windows binaries.
 
+Add `--pulmu` to a Windows launcher to try the experimental
+[Pulmu AMD64 function compiler](lib/pulmu/README.md). Use
+`pnpm bench:pulmu` or `pnpm bench:pulmu --godot` for a local comparison.
+
 https://github.com/user-attachments/assets/9b88da64-a7f0-4c3b-80fa-9eb5494e5006
 
 ## Runtime architecture
@@ -52,6 +56,7 @@ Original Execute code is MIT-licensed. Code derived from kwemu retains its GPL-2
 | Distributed module | License | Included components |
 | --- | --- | --- |
 | `process.wasm` | GPL-3.0-only | Execute, kwemu, and Wine |
+| `pulmu.wasm` | GPL-2.0-or-later | Optional [AMD64 function compiler](lib/pulmu/README.md) and kwemu decoder |
 | `process-server.wasm` | LGPL-2.1-or-later | Execute and the Wine server |
 
 See [LICENSE](LICENSE) for the MIT grant and third-party notices.

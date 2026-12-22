@@ -1,0 +1,114 @@
+# 풀무 (Pulmu)
+
+Pulmu is Execute's experimental AMD64 function compiler. It turns selected
+guest instructions into WebAssembly that runs directly against the same
+register file and mapped memory as kwemu. It is off by default.
+
+```tsx
+<ExecuteDesktop {...props} pulmu={true} />
+```
+
+Use `pnpm dev:godot --pulmu` or `pnpm dev:chrome --offline --pulmu` for
+an interactive run. See the [Windows launcher notes](../../dev/README.md#experimental-amd64-function-compilation)
+for setup and tracing. The guest never has to wait for a compiler job.
+
+## How an address reaches the CPU
+
+1. The server starts a [compiler worker](worker.js) and reads a launch
+   profile while the process starts. On PE load the [client](client.js)
+   submits the main entry point and candidate addresses from that profile.
+   It snapshots executable bytes after relocation, under the worker's
+   mapping lease. Only the snapshot goes to the compiler.
+2. During execution the [broker](broker.js) also sees kwemu's shared JIT
+   publications and subscriptions. For each hot PC, the client searches
+   the sorted AMD64 runtime function entries in the PE exception directory.
+   It can request both a function entry and a hot interior address. Leaf
+   functions with no unwind data still work.
+3. The compiler decodes reachable paths starting at each candidate. A
+   translation covers at most the remaining bytes of one executable page
+   and stops at the end of a known function. Larger functions can execute
+   in pieces. A call writes a real return address to the guest stack and
+   exits at the callee. A return reads the live guest stack.
+4. The broker shares each resulting `WebAssembly.Module` among interested
+   threads of that process. Workers install local function references
+   between CPU slices. Unmapping an image releases its entries and rejects
+   late jobs for the previous mapping.
+5. The [kwemu dispatch hook](../kwemu/patches/0043-amd64-function-dispatch.patch)
+   checks the worker's [entry table](../process/pulmu.h) before block
+   lookup. An absent entry, unsupported instruction or failed guard uses
+   the existing execution tiers. PE32 and WoW64 retain their regular path.
+
+## Compilation and correctness
+
+[kw.zig](kw.zig) connects the compiler and test interpreter to the same
+pinned kwemu decoder, CPU configuration and register layout. The runtime
+compiler itself is written in Zig and emits Wasm binaries directly.
+
+- [Decode](src/decode.zig) and [graph construction](src/graph.zig) follow
+  direct control flow, including back edges. Unknown instructions end only
+  the affected path. Calls and indirect branches terminate a region.
+- [Lifting](src/lift.zig) builds [SSA expressions](src/ir.zig) with block
+  arguments for the GPRs, six arithmetic flags and two lanes per XMM
+  register. It supports integer arithmetic, multiply, shifts, rotates,
+  stack operations, control flow and selected legacy SSE/SSE2 moves and
+  logic. Floating-point arithmetic, VEX and locked operations still use
+  kwemu.
+- Value numbering and constant folding share pure expressions. Backward
+  liveness keeps needed values on the hot path, postpones exit-only flags
+  and reconstructs guard-only values on a miss. Loads and stores remain
+  ordered. A side exit can reuse the result of a load even if a later
+  instruction overwrote its source.
+- [Loop optimization](src/affine.zig) proves a unit-stride exit test on
+  register-only self-loops. It composes affine updates or unrolls nonlinear
+  work into one SSA block. The final scalar iteration produces exact
+  flags. Budget, possible early exit and mixed-width wrap checks guard
+  each batch. Batches respect kwemu's polling interval.
+- [Emission](src/emit.zig) uses a single memory64 function with only the
+  process memory imported. It checks mode, flags, interrupts, code and
+  code-marking epochs, and every source byte before entry. The CPU first
+  validates execute permission and marks the covered code chunks.
+  Changed bytes retire the translation. Memory operations require a
+  matching kwemu TLB entry for the whole access. Split accesses, missing
+  permissions, writes to marked pages and noncanonical addresses resume at
+  the original instruction. Aligned 16-byte transfers use kwemu's sequence
+  counters so a reader cannot accept a torn pair.
+- The function returns its retired instruction count. A zero result changes
+  no guest state. A stale-code result of `-1` also removes the entry. Every
+  other exit commits the exact RIP, registers and flags for the retired
+  prefix. Previously completed stores are never replayed.
+
+## Launch profiles
+
+The browser's same-origin `execute-pulmu` IndexedDB database holds an image
+identifier, relative virtual addresses and counts of hot launches. The
+identifier uses PE metadata and a sample of executable sections. It is
+only a scheduling hint. Profiles never contain paths, machine code or
+generated modules. Reloading the same URL can start compilation earlier.
+A new port has a different origin.
+
+A translation earns a profile entry after it actually retires the shared
+JIT's heat threshold on a thread. Each process records a given live
+translation once. New launches use the currently mapped bytes even if the
+image was rebased. Unavailable storage leaves ordinary hot compilation
+enabled. An unavailable compiler leaves the existing CPU path running.
+
+## Verification
+
+```sh
+pnpm --filter @disjukr/execute test:pulmu
+pnpm bench:pulmu
+pnpm bench:pulmu --godot
+```
+
+The [differential harness](../tests/pulmu-harness.mjs) executes the generated
+module and kwemu's reference interpreter from the same initial state. It
+compares the register file and affected memory at the exact retirement
+boundary. The browser suite also runs a real Win64 PE, checks profile
+replay and changes live code between calls on several guest threads.
+
+For diagnostics pass an `onPulmu` handler to `ExecuteDesktop`. Events report
+successful compilation, persisted profile entries and per-thread counters.
+For an execution share, keep the latest counters for each PID and TID and
+divide total `retired` by total `charged`. The denominator includes kwemu's
+charges for repeated string operations. This is a measure of CPU coverage.
+Measure elapsed time separately with tracing disabled.

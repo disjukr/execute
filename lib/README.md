@@ -52,8 +52,8 @@ Use the reactive `muted` prop to control sound. The `locale` prop selects the AN
 
 Supply a reactive shortcut list to update the desktop. Implement `onShortcutRename(path, label)` and `onShortcutRemove(path)` to enable those actions. Removing a shortcut leaves its file and any running process intact.
 
-Set `pulmu={true}` on `ExecuteDesktop` to try experimental AMD64 function
-compilation. A background worker translates integer code at PE entry points
+Set `pulmu={true}` on `ExecuteDesktop` to try [Pulmu](pulmu/README.md), the
+experimental AMD64 function compiler. A background worker translates PE entry points
 and frequently executed addresses. Existing kwemu paths keep running while
 it compiles and take over at unsupported instructions. PE32 launches keep
 their existing execution path. Pulmu is off by default.
