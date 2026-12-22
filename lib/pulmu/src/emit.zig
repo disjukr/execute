@@ -239,6 +239,15 @@ fn addressOf(c: *Code, pc: u64) void {
     c.byte(0x7c);
 }
 
+fn inputs(c: *Code, b: *const ir.Block, e: ir.Expr) void {
+    if (e.a != ir.none) get(c, b, e.a);
+    switch (e.op) {
+        .mask8, .mask32, .mask64 => c.bytes("\xfd\x12"), // i64x2.splat
+        else => {},
+    }
+    if (e.b != ir.none) get(c, b, e.b);
+}
+
 fn get(c: *Code, b: *const ir.Block, r: ir.Ref) void {
     if (r < ir.slots) {
         c.get(args + r);
@@ -249,8 +258,7 @@ fn get(c: *Code, b: *const ir.Block, r: ir.Ref) void {
         .constant => c.lit(n.e.imm),
         .rip => imageBase(c, @intCast(n.e.imm)),
         else => if (n.local == ir.none) {
-            if (n.e.a != ir.none) get(c, b, n.e.a);
-            if (n.e.b != ir.none) get(c, b, n.e.b);
+            inputs(c, b, n.e);
             pure(c, b, n.e);
         } else c.get(n.local),
     }
@@ -270,8 +278,7 @@ fn rebuild(c: *Code, b: *const ir.Block, r: ir.Ref, stamp: usize) void {
     rebuild(c, b, n.e.b, stamp);
     rebuild(c, b, n.e.c, stamp);
     if (n.local == ir.none) return; // Its consumer emits this expression.
-    if (n.e.a != ir.none) get(c, b, n.e.a);
-    if (n.e.b != ir.none) get(c, b, n.e.b);
+    inputs(c, b, n.e);
     pure(c, b, n.e);
     c.set(n.local);
 }
@@ -453,8 +460,7 @@ fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
             c.set(n.local);
             continue;
         }
-        if (e.a != ir.none) get(c, b, e.a);
-        if (e.b != ir.none) get(c, b, e.b);
+        inputs(c, b, e);
         switch (e.op) {
             .constant, .rip => unreachable,
             .probe_read, .probe_write => translate(c, b, n, depth),
@@ -527,6 +533,16 @@ fn pure(c: *Code, b: *const ir.Block, e: ir.Expr) void {
         .eq => c.bytes("\x51\xad"),
         .lt => c.bytes("\x54\xad"),
         .popcnt => c.byte(0x7b),
+        .mask8, .mask32, .mask64 => {
+            c.bytes("\xfd\x1e\x01"); // i64x2.replace_lane 1
+            switch (e.op) {
+                .mask8 => c.bytes("\xfd\x64"), // i8x16.bitmask
+                .mask32 => c.bytes("\xfd\xa4\x01"), // i32x4.bitmask
+                .mask64 => c.bytes("\xfd\xc4\x01"), // i64x2.bitmask
+                else => unreachable,
+            }
+            c.byte(0xad); // i64.extend_i32_u
+        },
         .bswap => {
             c.bytes("\xfd\x12\xfd\x0c"); // i64x2.splat, v128.const
             c.bytes("\x07\x06\x05\x04\x03\x02\x01\x00\x0f\x0e\x0d\x0c\x0b\x0a\x09\x08");
@@ -859,8 +875,7 @@ fn emitBody(prelude: Code, g: Graph, options: Options) ![]const u8 {
             for (groups[i].items) |move| {
                 const block = &g.blocks[move.block];
                 const n = &block.nodes.items[move.node];
-                if (n.e.a != ir.none) get(&c, block, n.e.a);
-                if (n.e.b != ir.none) get(&c, block, n.e.b);
+                inputs(&c, block, n.e);
                 if (n.e.op == .probe_read) {
                     translate(&c, block, n.*, layout.depth);
                 } else pure(&c, block, n.e);

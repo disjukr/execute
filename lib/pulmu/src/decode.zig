@@ -54,6 +54,7 @@ pub const Kind = enum {
     xmm_scalar,
     xmm_from_gpr,
     xmm_to_gpr,
+    xmm_mask,
     xmm_and,
     xmm_andn,
     xmm_or,
@@ -110,6 +111,11 @@ fn vector(i: d.Insn, reg: Operand, rm: Operand) ?Insn {
     const scalar = i.p_f2 or i.p_f3;
     const size: u8 = if (i.rexW()) 64 else 32;
     switch (i.op) {
+        0x50, 0xd7 => {
+            if (scalar or !i.isReg() or (i.op == 0xd7 and !i.p_66)) return null;
+            const lane: u8 = if (i.op == 0xd7) 8 else if (i.p_66) 64 else 32;
+            return binary(i, .xmm_mask, lane, reg, rm);
+        },
         0x10, 0x11 => {
             const kind: Kind = if (scalar) .xmm_scalar else .xmm_move;
             const width: u8 = if (i.p_f3) 32 else if (i.p_f2) 64 else 128;

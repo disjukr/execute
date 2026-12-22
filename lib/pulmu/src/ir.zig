@@ -41,6 +41,9 @@ pub const Op = enum {
     lt,
     popcnt,
     bswap,
+    mask8,
+    mask32,
+    mask64,
     select,
     extend8,
     extend16,
@@ -106,8 +109,20 @@ pub fn widthMask(width: u8) u64 {
     return @as(u64, std.math.maxInt(u64)) >> @as(u6, @intCast(64 - width));
 }
 
+fn signMask(comptime width: u8, lo: u64, hi: u64) u64 {
+    const x = @as(u128, hi) << 64 | lo;
+    var mask: u64 = 0;
+    inline for (0..128 / width) |i| {
+        mask |= @as(u64, @as(u1, @truncate(x >> ((i + 1) * width - 1)))) << i;
+    }
+    return mask;
+}
+
 pub fn evaluate(op: Op, a: u64, b: u64) u64 {
     return switch (op) {
+        .mask8 => signMask(8, a, b),
+        .mask32 => signMask(32, a, b),
+        .mask64 => signMask(64, a, b),
         .add => a +% b,
         .sub => a -% b,
         .mul => a *% b,

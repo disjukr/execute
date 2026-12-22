@@ -58,6 +58,16 @@ pub fn lift(b: *Block, i: x86.Insn, va: Ref, offset: u64) !void {
         b.state[i.dst.reg] = try b.mask(src[0], i.size);
         return;
     }
+    if (i.kind == .xmm_mask) {
+        const op: ir.Op = switch (i.size) {
+            8 => .mask8,
+            32 => .mask32,
+            64 => .mask64,
+            else => unreachable,
+        };
+        b.state[i.dst.reg] = try b.binary(op, src[0], src[1]);
+        return;
+    }
 
     const slot = ir.xmm(i.dst.reg);
     if (i.size < 128) {

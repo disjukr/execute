@@ -290,7 +290,7 @@ pub fn instruction(b: *Block, i: x86.Insn, next: u64) !void {
         },
         .ret, .push, .pop, .call, .indirect => try stack(b, i, next, null),
         .lea => try write(b, i, i.dst.reg, try address(b, i, next)),
-        .xmm_move, .xmm_scalar, .xmm_from_gpr, .xmm_to_gpr, .xmm_and, .xmm_andn, .xmm_or, .xmm_xor => {
+        .xmm_move, .xmm_scalar, .xmm_from_gpr, .xmm_to_gpr, .xmm_mask, .xmm_and, .xmm_andn, .xmm_or, .xmm_xor => {
             const va = if (i.raw.isReg()) ir.none else try memoryAddress(b, i, next);
             try xmm.lift(b, i, va, next - i.raw.len);
         },
