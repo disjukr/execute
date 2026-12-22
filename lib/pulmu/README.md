@@ -53,6 +53,11 @@ for setup and tracing. The guest never has to wait for a compiler job.
    may never cross the JIT threshold on their own. The worker samples
    consecutive transfers. Two laps with matching source PCs, targets
    and instruction counts can trigger [trace compilation](src/trace.zig).
+   At a profitable call site a stable successor vote can also request
+   another sample. Two matching calls with the same callee, counts and
+   continuation can form an inlined path ending at the observed return.
+   A changed source or persistent misses release that path separately
+   from the ordinary translation.
    The worker snapshots each span under the mapping lease. Each span stays
    within a single page. Their bytes and headers must fit together in the
    compiler's 4 KiB input. Full 64-bit PCs let a trace cross EXE and DLL
@@ -215,8 +220,9 @@ discounts guard failures and weighs the estimate against compilation and
 installation costs. The fractions for scans, loops, memory checks and
 control flow are heuristics. The scheduler runs accepted Tier 2 work at
 low priority while Tier 1 stays callable. A failed optimization, an
-unchanged result, an intervening trace or an obsolete mapping cannot
-replace a working entry. The new version has to run hot itself before
+unchanged result or an obsolete mapping cannot replace a working entry.
+An upgrade can replace a trace's fallback without dropping the trace.
+The new version has to run hot itself before
 it can earn a Tier 2 launch preference and persistent Wasm entry. This
 updates the original launch count only once.
 
@@ -243,8 +249,9 @@ site data removes the profiles and generated code.
 
 The browser's same-origin `execute-pulmu` IndexedDB database holds an image
 identifier, relative virtual addresses, preferred tiers and counts of hot launches. A hot
-cycle within one image records an ordered list of RVAs and instruction
-counts. Cross-image cycles are learned afresh per worker. Their addresses
+trace within one image records an ordered list of RVAs and instruction
+counts, plus the return RVA for an open call path. Cross-image traces
+are learned afresh per worker. Their addresses
 never enter the profile. The
 identifier uses PE metadata and a sample of executable sections. It is
 only a scheduling hint. The `functions` store contains no file paths,
@@ -253,7 +260,7 @@ A new port has a different origin.
 
 A translation earns a profile entry after it actually retires the shared
 JIT's heat threshold on a thread. Each process records a given live
-translation once. An installed cycle must independently reach the same
+translation once. An installed trace must independently reach the same
 threshold before it can extend a profile. Fallback calls do not count.
 On relaunch the loader's worker can compile the trace as soon as all
 its members arrive. Every guard still runs. Each launch uses the currently
@@ -305,8 +312,9 @@ was already complete (`ready`) or still running (`pending`) when the
 loader requested the mapped address. It is absent for ordinary translations.
 `pulmuCycle` gives the entry PC, number of translations in the path,
 compilation time and whether the path came from the launch profile
-(`replay`). The `cycleRetired` field of `pulmuStats` is the subset of
-`retired` executed by those traces. `precompiled` on a compilation event
+(`replay`). The `cycleRetired` and `inlinedRetired` fields of `pulmuStats`
+count instructions in fixed cycles and inlined call paths respectively.
+`precompiled` on a compilation event
 indicates a module built from a bundled DLL. `precompiledRetired` counts
 instructions executed directly in those modules, excluding dynamically
 formed cycles. `packedRetired` is the subset from lazily loaded DLL packs.

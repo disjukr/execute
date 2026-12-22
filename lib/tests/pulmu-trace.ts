@@ -9,11 +9,11 @@ export function collectPulmu(target: object) {
   const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, nodes:0, live:0, scans:0,
     timings:{} as Record<string,number>};
   const cache = {joined:0, memory:0, disk:0, inline:0, pack:0, stored:0, lookups:0, lookupMs:0};
-  let folded = 0, unrolled = 0, learned = 0, cycles = 0, replayed = 0, precompiled = 0;
+  let folded = 0, unrolled = 0, learned = 0, cycles = 0, paths = 0, replayed = 0, precompiled = 0;
   Object.assign(target, {
     pulmuStats() {
       let retired = 0n, cycleRetired = 0n, charged = 0n, calls = 0n, builtinCalls = 0n, misses = 0n;
-      let precompiledRetired = 0n, packedRetired = 0n, tier2Retired = 0n;
+      let precompiledRetired = 0n, packedRetired = 0n, tier2Retired = 0n, inlinedRetired = 0n;
       const execution = {cpuMs:0, pulmuMs:0, serviceMs:0, installMs:0};
       for (const t of threads.values()) {
         retired += t.retired;
@@ -21,6 +21,7 @@ export function collectPulmu(target: object) {
         precompiledRetired += t.precompiledRetired;
         packedRetired += t.packedRetired ?? 0n;
         tier2Retired += t.tier2Retired ?? 0n;
+        inlinedRetired += t.inlinedRetired ?? 0n;
         charged += t.charged;
         calls += t.calls;
         builtinCalls += t.builtinCalls;
@@ -35,7 +36,7 @@ export function collectPulmu(target: object) {
         retired:String(retired), cycleRetired:String(cycleRetired), charged:String(charged),
         calls:String(calls), builtinCalls:String(builtinCalls), precompiledRetired:String(precompiledRetired),
         misses:String(misses), packedRetired:String(packedRetired), tier2Retired:String(tier2Retired),
-        threads:threads.size, learned, cycles, replayed, folded, unrolled, precompiled,
+        threads:threads.size, learned, cycles, paths, inlinedRetired:String(inlinedRetired), replayed, folded, unrolled, precompiled,
         reasons:{...reasons}, startup:{...startup},
         tiers:{...tiers}, cache:{...cache}, execution, compilation:{...compilation, timings:{...compilation.timings}},
       };
@@ -71,7 +72,8 @@ export function collectPulmu(target: object) {
       folded += event.foldedLoops;
       unrolled += event.unrolledLoops;
     } else if (event.kind === "pulmuCycle") {
-      ++cycles;
+      if (event.inline) ++paths;
+      else ++cycles;
       if (event.replay) ++replayed;
     } else {
       ++learned;

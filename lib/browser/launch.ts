@@ -107,10 +107,10 @@ export type PulmuEvent = {group:number; pid:number} & (
      cache?:"joined"|"memory"|"disk"|"inline"|"pack";
      startup?:"ready"|"pending"; elapsed:number; foldedLoops:number; unrolledLoops:number}
   | {kind:"pulmuProfiled"; pc:bigint; cached?:boolean}
-  | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean; metrics?:PulmuMetrics}
+  | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean; inline?:boolean; metrics?:PulmuMetrics}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
      cpuMs:number; pulmuMs:number; serviceMs:number; installMs:number;
-     builtinCalls:bigint; precompiledRetired:bigint; packedRetired:bigint; tier2Retired:bigint;
+     builtinCalls:bigint; precompiledRetired:bigint; packedRetired:bigint; tier2Retired:bigint; inlinedRetired:bigint;
      misses:bigint; invalidated:number; final:boolean}
 );
 
