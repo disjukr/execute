@@ -5,13 +5,13 @@ struct pulmu_entry {
     uint64_t pc;
     uint32_t slot;
     uint16_t span;
-    uint16_t prefix:15, precompiled:1;
+    uint16_t prefix:14, precompiled:2; /* 1 inline, 2 lazy DLL pack */
     uint32_t heat, cycle;
 };
 struct pulmu_map {
     size_t capacity, count;
     uint64_t first, last;
-    uint64_t calls, retired, misses, cycle_retired, precompiled_retired;
+    uint64_t calls, retired, misses, cycle_retired, precompiled_retired, packed_retired;
     struct pulmu_entry *selected;
     unsigned capturing;
     struct pulmu_entry entries[];
@@ -70,6 +70,7 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
                 next->misses = map->misses;
                 next->cycle_retired = map->cycle_retired;
                 next->precompiled_retired = map->precompiled_retired;
+                next->packed_retired = map->packed_retired;
                 next->capturing = map->capturing;
                 for (size_t i = 0; i < map->capacity; ++i) {
                     struct pulmu_entry entry = map->entries[i];
@@ -87,7 +88,7 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
     if (!map->count || pc < map->first) map->first = pc;
     if (!map->count || pc > map->last) map->last = pc;
     if (!entry->span) ++map->count;
-    *entry = (struct pulmu_entry){ .pc=pc, .slot=slot, .span=span, .prefix=prefix, .precompiled=!!precompiled };
+    *entry = (struct pulmu_entry){ .pc=pc, .slot=slot, .span=span, .prefix=prefix, .precompiled=precompiled };
     return 1;
 }
 
@@ -159,7 +160,10 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
     const unsigned learnable = !entry->cycle || retired != 0;
     if (!retired) {
         retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes);
-        if (entry->precompiled && retired != UINT64_MAX) map->precompiled_retired += retired;
+        if (entry->precompiled && retired != UINT64_MAX) {
+            map->precompiled_retired += retired;
+            if (entry->precompiled == 2) map->packed_retired += retired;
+        }
     }
     if (active->trace_pulmu) active->pulmu_ms += pulmu_clock() - start;
     if (retired == UINT64_MAX) {
@@ -188,6 +192,9 @@ EXPORT("pulmuRetired") uint64_t pulmu_retired(void) { return active->pulmu ? act
 EXPORT("pulmuCycleRetired") uint64_t pulmu_cycle_retired(void) { return active->pulmu ? active->pulmu->cycle_retired : 0; }
 EXPORT("pulmuPrecompiledRetired") uint64_t pulmu_precompiled_retired(void) {
     return active->pulmu ? active->pulmu->precompiled_retired : 0;
+}
+EXPORT("pulmuPackedRetired") uint64_t pulmu_packed_retired(void) {
+    return active->pulmu ? active->pulmu->packed_retired : 0;
 }
 EXPORT("pulmuMisses") uint64_t pulmu_misses(void) { return active->pulmu ? active->pulmu->misses : 0; }
 /* Includes kwemu's charge for repeated string operations. */

@@ -671,6 +671,9 @@ hold alternative providers selected by the runtime.
 | --- | --- | --- |
 | `process.wasm`, `process-server.wasm` | Emulate the guest CPU with kwemu, dispatch Wine system calls and share guest objects and synchronization across workers. | `process`, `kwemu`, `wine/server` |
 | `pulmu.wasm`, `pulmu-worker.js` | Compile AMD64 functions in background workers by default. | `pulmu`, `kwemu` |
+| `pulmu-runtime.bin`, `pulmu-kernelbase.bin`, `pulmu-com.bin`, `pulmu-services.bin` | Load verified AMD64 runtime and service code on demand. | `pulmu`, `wine` |
+| `pulmu-desktop.bin`, `pulmu-graphics.bin`, `pulmu-fonts.bin` | Load verified AMD64 UI and graphics code on demand. | `pulmu`, `wine` |
+| `pulmu-icu-0.bin`, `pulmu-icu-1.bin`, `pulmu-icu-2.bin`, `pulmu-icu-3.bin` | Load only the relevant ranges of ICU code. | `pulmu`, `wine` |
 | `d3d9-dxt.wasm` | Decode compressed texture blocks. | `wine/d3d9` |
 | `vulkan.js` | Translate SPIR-V to WGSL, reflect pipeline bindings and render with WebGPU. | `browser/graphics/spirv`, `browser/graphics/vulkan-runtime.js` |
 | `run.js`, `process-worker.js`, `server-worker.js`, `threads.js`, `process-services.js` | Load PE files, start workers and route requests between guest code and the browser. | `browser`, `build.js` |
