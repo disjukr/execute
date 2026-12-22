@@ -232,7 +232,8 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   }
   if (values.dll === "thunk") {
     assert.ok(cold.stats.forwards > 0 && Number(cold.stats.inlinedRetired) > 0, "No live import jump");
-    assert.ok(warm.stats.forwards > 0 && warm.stats.replayed > 0 && Number(warm.stats.inlinedRetired) > 0,
+    assert.ok(warm.stats.forwards > 0 && warm.stats.replayed > 0 && warm.stats.cache.traceHits > 0 &&
+      Number(warm.stats.inlinedRetired) > 0,
       "No inlined import jump reused");
   }
   if (values.hot) {

@@ -289,11 +289,13 @@ There are three dynamic caches.
   image, RVA, metadata, live instructions and generated Wasm. A miss,
   incompatible build or unavailable storage leaves compilation enabled.
   The browser still compiles Wasm into host code on a disk hit. A trace
-  within an image is compiled with member RVAs, so another mapping can
-  use the same module. The digest includes every member's ordered header
-  and guarded bytes, plus the predicted return RVA for an open path. The
-  module still checks live code and page permissions on entry. Traces with
-  absolute addresses stay in the observing session.
+  uses an image index and RVA for each member. The worker supplies other
+  images' current bases as immutable Wasm globals at instantiation. The
+  digest covers their ordered keys, all member headers and guarded bytes,
+  the trace kind and the predicted return RVA for an open path. The module
+  checks live code and page permissions on entry. A direct branch that
+  depends on the current distance between images can still compile in
+  the observing session without entering this cache.
 
 Generated Wasm contains bytes and constants from the guest program. Treat
 this store as executable data on a trusted origin. Its checksum detects
