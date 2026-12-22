@@ -51,6 +51,7 @@ pub const Op = enum {
     load,
     store,
     check_target,
+    check_edge,
     check_aligned,
     begin128,
     load_lane,
@@ -59,7 +60,7 @@ pub const Op = enum {
 
     pub fn ordered(op: Op) bool {
         return switch (op) {
-            .probe_read, .probe_write, .load, .store, .check_target, .check_aligned, .begin128, .load_lane, .store_lane, .end128 => true,
+            .probe_read, .probe_write, .load, .store, .check_target, .check_edge, .check_aligned, .begin128, .load_lane, .store_lane, .end128 => true,
             else => false,
         };
     }

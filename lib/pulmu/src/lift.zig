@@ -159,7 +159,19 @@ fn store(b: *Block, host: Ref, size: u8, val: Ref) !void {
     _ = try b.effect(.{ .op = .store, .a = host, .b = val, .imm = size / 8 }, null);
 }
 
-fn stack(b: *Block, i: x86.Insn, next: u32) !void {
+fn destination(b: *Block, value: Ref, s: *const ir.Snapshot, link: ?u32) !void {
+    if (link) |to| {
+        // A trace destination is on an already checked executable page.
+        // Check indirect calls before pushing the return address.
+        const expected = try relative(b, to);
+        if (value != expected) _ = try b.effect(.{ .op = .check_edge, .a = value, .b = expected }, s);
+    } else {
+        _ = try b.effect(.{ .op = .check_target, .a = value }, s);
+        b.target = value;
+    }
+}
+
+fn stack(b: *Block, i: x86.Insn, next: u32, link: ?u32) !void {
     const rsp = 4;
     const sp = b.state[rsp];
     const s = try b.snapshot(next - i.raw.len);
@@ -173,8 +185,7 @@ fn stack(b: *Block, i: x86.Insn, next: u32) !void {
         else
             try read(b, i, i.src, i.size);
         if (i.kind != .push) {
-            _ = try b.effect(.{ .op = .check_target, .a = value }, s);
-            b.target = value;
+            try destination(b, value, s, link);
             if (i.kind == .indirect) return;
         }
         const addr = try b.binary(.sub, sp, try b.imm(step));
@@ -185,12 +196,27 @@ fn stack(b: *Block, i: x86.Insn, next: u32) !void {
     }
     const val = try load(b, sp, i.size, s);
     if (i.kind == .ret) {
-        _ = try b.effect(.{ .op = .check_target, .a = val }, s);
-        b.target = val;
+        try destination(b, val, s, link);
         b.state[rsp] = try b.binary(.add, sp, try b.imm(step + i.raw.imm));
     } else {
         b.state[rsp] = try b.binary(.add, sp, try b.imm(step));
         try write(b, i, i.dst.reg, val);
+    }
+}
+
+// The decoder has proved every direct edge and fall-through. For a
+// conditional or dynamic edge, a miss resumes at the original branch.
+pub fn along(b: *Block, i: x86.Insn, next: u32, to: u32) !void {
+    switch (i.kind) {
+        .jump => {},
+        .branch => {
+            if (i.target == next) return;
+            const pred = try condition(b, @truncate(i.raw.op));
+            const taken = try b.imm(@intFromBool(to != next));
+            _ = try b.effect(.{ .op = .check_edge, .a = pred, .b = taken }, try b.snapshot(next - i.raw.len));
+        },
+        .ret, .call, .indirect => try stack(b, i, next, to),
+        else => try instruction(b, i, next),
     }
 }
 
@@ -210,7 +236,7 @@ pub fn instruction(b: *Block, i: x86.Insn, next: u32) !void {
                 _ = try b.effect(.{ .op = .check_target, .a = checked }, try b.snapshot(next - i.raw.len));
             }
         },
-        .ret, .push, .pop, .call, .indirect => try stack(b, i, next),
+        .ret, .push, .pop, .call, .indirect => try stack(b, i, next, null),
         .lea => try write(b, i, i.dst.reg, try address(b, i, next)),
         .xmm_move, .xmm_scalar, .xmm_from_gpr, .xmm_to_gpr, .xmm_and, .xmm_andn, .xmm_or, .xmm_xor => {
             const va = if (i.raw.isReg()) ir.none else try memoryAddress(b, i, next);

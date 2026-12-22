@@ -76,15 +76,20 @@ pub const Code = struct {
         c.bytes("\x04\x40\x42\x00\x0f\x0b"); // if return 0 end
     }
 
-    pub fn module(c: *Code, locals: u32) ![]const u8 {
+    pub fn module(c: *Code, locals: u32, trace: bool) ![]const u8 {
         if (c.failed) return error.OutOfMemory;
         var m = Code{ .gpa = c.gpa };
         m.bytes("\x00asm\x01\x00\x00\x00");
         // (func (param i64 i64 i64 i64 i64 i64) (result i64))
-        m.bytes("\x01\x0b\x01\x60\x06\x7e\x7e\x7e\x7e\x7e\x7e\x01\x7e");
+        m.bytes(if (trace) "\x01\x12\x02" else "\x01\x0b\x01");
+        m.bytes("\x60\x06\x7e\x7e\x7e\x7e\x7e\x7e\x01\x7e");
+        if (trace) m.bytes("\x60\x03\x7e\x7e\x7e\x01\x7e");
         // (import "env" "memory" (memory i64 0 262144 shared))
-        m.bytes("\x02\x12\x01\x03env\x06memory\x02\x07\x00\x80\x80\x10");
-        m.bytes("\x03\x02\x01\x00\x07\x05\x01\x01f\x00\x00");
+        m.bytes(if (trace) "\x02\x1d\x02" else "\x02\x12\x01");
+        m.bytes("\x03env\x06memory\x02\x07\x00\x80\x80\x10");
+        if (trace) m.bytes("\x03env\x04page\x00\x01");
+        m.bytes("\x03\x02\x01\x00\x07\x05\x01\x01f\x00");
+        m.byte(@intFromBool(trace));
         var decl = Code{ .gpa = c.gpa };
         decl.byte(1);
         decl.uint(locals);

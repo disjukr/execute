@@ -3,6 +3,7 @@ const std = @import("std");
 const kw = @import("kw");
 const ir = @import("ir.zig");
 const Graph = @import("graph.zig").Graph;
+const Trace = @import("trace.zig").Trace;
 const Code = @import("wasm.zig").Code;
 const affine = @import("affine.zig");
 const Layout = @import("layout.zig").Layout;
@@ -49,9 +50,9 @@ fn poll(c: *Code) void {
     c.bytes("\x52\x72");
 }
 
-fn enter(c: *Code, g: Graph) void {
+fn checkEntry(c: *Code, count: u32) void {
     c.get(budget);
-    c.lit(g.blocks[0].count);
+    c.lit(count);
     c.byte(0x54); // lt_u
     c.load(regs, @offsetOf(Regs, "interrupt_shadow"));
     c.lit(0);
@@ -79,6 +80,10 @@ fn enter(c: *Code, g: Graph) void {
     c.rejectIf();
     c.load(regs, @offsetOf(Regs, "rip"));
     c.set(entry);
+}
+
+fn enter(c: *Code, g: Graph) void {
+    checkEntry(c, g.blocks[0].count);
     c.get(entry);
     c.lit(4095);
     c.byte(0x83);
@@ -98,30 +103,35 @@ fn enter(c: *Code, g: Graph) void {
         c.set(entry);
     }
 
+    checkBytes(c, g.span);
+    loadState(c, g.loads);
+}
+
+fn checkBytes(c: *Code, span: []const u8) void {
     // Validate every source byte with one conditional branch. Overlap
     // the last vector with the previous one to stay on the checked page.
-    if (g.span.len >= 16) {
+    if (span.len >= 16) {
         var pos: usize = 0;
         while (true) {
             c.get(code);
             c.byte(0xfd);
             c.mem(0, 0, pos); // v128.load
             c.bytes("\xfd\x0c"); // v128.const
-            c.bytes(g.span[pos..][0..16]);
+            c.bytes(span[pos..][0..16]);
             c.bytes("\xfd\x51"); // v128.xor
             if (pos != 0) c.bytes("\xfd\x50"); // v128.or
-            if (pos + 16 == g.span.len) break;
-            pos = @min(pos + 16, g.span.len - 16);
+            if (pos + 16 == span.len) break;
+            pos = @min(pos + 16, span.len - 16);
         }
         c.bytes("\xfd\x53"); // v128.any_true
     } else {
         var pos: usize = 0;
         inline for (.{ 8, 4, 2, 1 }, .{ 0x29, 0x35, 0x33, 0x31 }) |n, op| {
-            if (pos + n <= g.span.len) {
+            if (pos + n <= span.len) {
                 const T = std.meta.Int(.unsigned, n * 8);
                 c.get(code);
                 c.mem(op, 0, pos);
-                c.lit(std.mem.readInt(T, g.span[pos..][0..n], .little));
+                c.lit(std.mem.readInt(T, span[pos..][0..n], .little));
                 c.byte(0x52);
                 if (pos != 0) c.byte(0x72);
                 pos += n;
@@ -130,10 +140,13 @@ fn enter(c: *Code, g: Graph) void {
     }
     // A stale translation is distinct from a transient guard miss.
     c.bytes("\x04\x40\x42\x7f\x0f\x0b"); // if return -1 end
+}
+
+fn loadState(c: *Code, loads: ir.Mask) void {
     c.get(budget);
     c.set(left);
     for (0..ir.slots) |i| {
-        if (g.loads & ir.bit(i) == 0) continue;
+        if (loads & ir.bit(i) == 0) continue;
         if (i < 16) {
             c.load(regs, i * 8);
         } else if (i >= ir.vector_start) {
@@ -149,32 +162,32 @@ fn enter(c: *Code, g: Graph) void {
     }
 }
 
-fn leave(c: *Code, g: Graph) void {
+fn leave(c: *Code, changed: ir.Mask) void {
     c.get(regs);
     c.get(resume_pc);
     c.mem(0x37, 3, @offsetOf(Regs, "rip"));
     for (0..16) |i| {
-        if (g.changed & ir.bit(i) == 0) continue;
+        if (changed & ir.bit(i) == 0) continue;
         c.get(regs);
         c.get(args + i);
         c.mem(0x37, 3, i * 8);
     }
     for (ir.vector_start..ir.slots) |i| {
-        if (g.changed & ir.bit(i) == 0) continue;
+        if (changed & ir.bit(i) == 0) continue;
         c.get(regs);
         c.get(args + i);
         c.mem(0x37, 3, laneOffset(i));
     }
     var update: u64 = 0x10000; // RF clears on instruction execution.
     for (ir.flag_bits, 16..) |shift, i| {
-        if (g.changed & ir.bit(i) != 0) update |= @as(u64, 1) << shift;
+        if (changed & ir.bit(i) != 0) update |= @as(u64, 1) << shift;
     }
     c.get(regs);
     c.get(original_flags);
     c.lit(~update);
     c.byte(0x83);
     for (ir.flag_bits, 16..) |shift, i| {
-        if (g.changed & ir.bit(i) == 0) continue;
+        if (changed & ir.bit(i) == 0) continue;
         c.get(args + i);
         c.lit(shift);
         c.bytes("\x86\x84");
@@ -365,6 +378,11 @@ fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
                 sideExit(c, b, n.guard.?, depth);
                 continue;
             },
+            .check_edge => {
+                c.byte(0x52); // i64.ne
+                sideExit(c, b, n.guard.?, depth);
+                continue;
+            },
             .check_aligned => {
                 c.bytes("\xa7\x41\x0f\x71");
                 sideExit(c, b, n.guard.?, depth);
@@ -391,7 +409,7 @@ fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
 
 fn pure(c: *Code, b: *const ir.Block, e: ir.Expr) void {
     switch (e.op) {
-        .constant, .rip, .probe_read, .probe_write, .load, .store, .check_target, .check_aligned, .begin128, .load_lane, .store_lane, .end128 => unreachable,
+        .constant, .rip, .probe_read, .probe_write, .load, .store, .check_target, .check_edge, .check_aligned, .begin128, .load_lane, .store_lane, .end128 => unreachable,
         .fs => c.load(regs, @offsetOf(Regs, "fs_base")),
         .gs => c.load(regs, @offsetOf(Regs, "gs_base")),
         .add => c.byte(0x7c),
@@ -571,6 +589,61 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph, folded: *u32, unrolled: *u32) ![]c
         }
     }
     layout.finish(&c);
-    leave(&c, g);
-    return c.module(locals - entry);
+    leave(&c, g.changed);
+    return c.module(locals - entry, false);
+}
+
+// A trace can cross pages through calls, returns and indirect jumps.
+// Check all executable mappings and bytes before touching guest state.
+// Keep the register file in locals over successive laps of the cycle.
+pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace) ![]const u8 {
+    var c = Code{ .gpa = gpa };
+    checkEntry(&c, trace.blocks[0].count);
+    c.get(entry);
+    c.lit(trace.members[0].rva);
+    c.byte(0x7d);
+    c.set(entry);
+    c.get(entry);
+    c.lit(4095);
+    c.bytes("\x83\xa7");
+    c.rejectIf();
+    for (trace.members) |member| {
+        c.get(cpu);
+        c.get(entry);
+        c.lit(member.origin());
+        c.byte(0x7c);
+        c.lit(member.bytes.len);
+        c.indexed(0x10, 0); // env.page(cpu, guest address, size)
+        c.indexed(0x22, code);
+        c.byte(0x50);
+        c.rejectIf();
+        checkBytes(&c, member.bytes);
+    }
+    loadState(&c, trace.loads);
+    c.bytes("\x02\x40\x03\x40"); // exit block, loop
+    var locals: u32 = temps;
+    for (trace.blocks, 0..) |*b, i| {
+        locals = @max(locals, assignLocals(b));
+        expressions(&c, b, .hot, 1);
+        c.get(left);
+        c.lit(b.count);
+        c.byte(0x7d);
+        c.set(left);
+        c.get(left);
+        c.lit(trace.blocks[(i + 1) % trace.blocks.len].count);
+        c.byte(0x54);
+        poll(&c);
+        c.bytes("\x72\x04\x40");
+        expressions(&c, b, .exit, 1);
+        c.get(entry);
+        c.lit(b.next);
+        c.byte(0x7c);
+        c.set(resume_pc);
+        transfer(&c, b, &b.state, b.changed);
+        c.bytes("\x0c\x02\x0b");
+        transfer(&c, b, &b.state, b.changed & b.hot);
+    }
+    c.bytes("\x0c\x00\x0b\x0b");
+    leave(&c, trace.changed);
+    return c.module(locals - entry, true);
 }
