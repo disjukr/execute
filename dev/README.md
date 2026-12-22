@@ -304,17 +304,28 @@ pnpm dev:godot --exe D:/Godot/Godot.exe --project D:/demo
 pnpm dev:godot --manager
 ```
 
-Open the printed local URL. The default opens Pong in the editor. Pong
-took about 7–11 minutes to open on the test PC. A timer stays
-visible while the editor window is blank. Select **2D** to see the court.
+Open the printed local URL. The default opens Pong in the editor. With
+a fresh guest on the test PC, the timer cleared after about 4 minutes
+and `pong.tscn` opened a few seconds later. Select **2D** to see the court.
 Click **Run Project** (or press F5 with the guest focused) and use W
 and S to move the left paddle. Close the game to return to the editor
 and check the Vulkan device in **Output**.
+
+For a 3D check, open the CSG editor with `--method forward_plus`. Wait
+for the blue shapes and checkerboard floor. The loading timer can disappear
+while Godot is still building the first frame. In a fresh guest on the test
+PC, the timer cleared at about 4½ minutes and the scene appeared at about
+5 minutes. Drag with the middle mouse button in the viewport. Press F5,
+then use Right and Left to move from **Union** to **Subtraction** and back.
+After closing the game, look for `Forward+` and `kwvk (WebGPU)` in **Output**.
+
 `--play` imports the project with Godot's headless importer, then launches
-the game from the same virtual disk. In CSG, use **Next** or the arrow
-keys to switch between shapes. Drag to orbit the camera and use the
-wheel to zoom. `--manager` starts the project manager with an empty
-project list.
+the game from the same virtual disk. With CSG and Forward+, the import
+took about 3 minutes 45 seconds and the game took another 70 seconds to
+start updating continuously. The first frame can stay still for several
+seconds. Use **Next** or the arrow keys to switch between shapes, drag to
+orbit the camera and use the wheel to zoom. `--manager` starts the project
+manager with an empty project list.
 
 The launcher requests Vulkan with the Mobile renderer. The Forward+
 example exercises clustered lighting, shadows and subgroup operations
@@ -334,9 +345,11 @@ Stop the server with Ctrl+C.
 Use the Windows x64 installation in `%ProgramFiles%\Blender Foundation\Blender 5.2`.
 For Vulkan, open the printed URL in a WebGPU browser. This runs the
 installed Blender with `--gpu-backend vulkan` on Execute's Win64 driver.
-The first Quick Setup window took about 4–8 minutes on the test PC.
-Dismiss Quick Setup and the splash screen, then try the viewport controls
-below. No extra driver DLLs are needed.
+With Blender 5.2.1 LTS in a fresh guest on the test PC, the window appeared
+within 10 seconds and Quick Setup took just over 3 minutes. Dismiss Quick
+Setup and the splash screen. Drag with the middle mouse button to orbit
+the default cube, then try the editing controls below. No extra driver
+DLLs are needed.
 
 ```sh
 pnpm dev:blender --vulkan
