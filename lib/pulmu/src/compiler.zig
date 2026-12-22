@@ -211,6 +211,42 @@ export fn emit(repeat_scan: bool) ?[*]const u8 {
     return output.ptr;
 }
 
+// Optional linked-image analysis. Return counts followed by pairs of
+// direct call sites and destinations, relative to the snapshot origin.
+// Keep this out of the ordinary runtime translation path.
+export fn linkedInfo() ?[*]const u32 {
+    const g = graph orelse return null;
+    const insns = decoded.?.insns;
+    const info = arena.allocator().alloc(u32, 6 + 2 * g.blocks.len) catch return null;
+    @memset(info[0..6], 0);
+    for (g.blocks) |*b| {
+        info[0] += b.count;
+        var at: usize = @intCast(b.start);
+        for (0..b.count) |_| {
+            const i = insns[at] orelse return null;
+            switch (i.kind) {
+                .call => if (i.src == .imm) {
+                    const pos = 6 + info[5] * 2;
+                    info[pos] = @intCast(at);
+                    info[pos + 1] = @truncate(i.src.imm);
+                    info[5] += 1;
+                } else {
+                    info[1] += 1;
+                },
+                .ret => info[2] += 1,
+                .indirect => info[3] += 1,
+                else => {},
+            }
+            at += i.raw.len;
+        }
+        if (b.target == @import("ir.zig").none) {
+            if (g.successor(b.next) == null) info[4] += 1;
+            if (b.condition != @import("ir.zig").none and g.successor(b.taken) == null) info[4] += 1;
+        }
+    }
+    return info.ptr;
+}
+
 // The worker packs one little-endian header before each live snapshot.
 // A call may enter a DLL more than 4 GiB from its caller. PCs belong
 // to the current worker only. Persistent profiles still use image RVAs.
