@@ -44,7 +44,7 @@ fn memory(b: *Block, i: x86.Insn, va: Ref, s: *const ir.Snapshot) !Pair {
     return lanes;
 }
 
-pub fn lift(b: *Block, i: x86.Insn, va: Ref, offset: u32) !void {
+pub fn lift(b: *Block, i: x86.Insn, va: Ref, offset: u64) !void {
     var src: Pair = undefined;
     if (va != ir.none) {
         src = try memory(b, i, va, try b.snapshot(offset));

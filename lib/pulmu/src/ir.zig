@@ -77,7 +77,7 @@ pub const Expr = struct {
 pub const Live = enum { dead, guard, exit, hot };
 pub const Snapshot = struct {
     state: State,
-    offset: u32,
+    offset: u64,
     retired: u32,
 };
 pub const Node = struct {
@@ -112,7 +112,7 @@ fn evaluate(op: Op, a: u64, b: u64) u64 {
 
 pub const Block = struct {
     gpa: std.mem.Allocator,
-    start: u32,
+    start: u64,
     count: u32 = 0,
     next: u64 = 0,
     taken: u64 = 0,
@@ -128,7 +128,7 @@ pub const Block = struct {
     saved: Mask = 0,
     hot: Mask = 0,
 
-    pub fn init(gpa: std.mem.Allocator, start: u32) Block {
+    pub fn init(gpa: std.mem.Allocator, start: u64) Block {
         var b = Block{ .gpa = gpa, .start = start };
         for (&b.state, 0..) |*v, i| v.* = @intCast(i);
         return b;
@@ -166,7 +166,7 @@ pub const Block = struct {
         return r;
     }
 
-    pub fn snapshot(b: *Block, offset: u32) !*const Snapshot {
+    pub fn snapshot(b: *Block, offset: u64) !*const Snapshot {
         const s = try b.gpa.create(Snapshot);
         s.* = .{ .state = b.state, .offset = offset, .retired = b.count - 1 };
         return s;

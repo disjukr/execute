@@ -35,7 +35,7 @@ fn write(b: *Block, i: x86.Insn, r: u4, val: Ref) !void {
     b.state[slot] = try b.binary(.or_, old, if (high) try b.binary(.shl, v, try b.imm(8)) else v);
 }
 
-fn address(b: *Block, i: x86.Insn, next: u32) !Ref {
+fn address(b: *Block, i: x86.Insn, next: u64) !Ref {
     const raw = i.raw;
     var a = try b.imm(@bitCast(raw.disp));
     if (raw.has_sib) {
@@ -92,7 +92,7 @@ fn condition(b: *Block, cc: u4) !Ref {
     return if (cc & 1 == 0) result else b.binary(.xor, result, try b.imm(1));
 }
 
-fn memoryAddress(b: *Block, i: x86.Insn, next: u32) !Ref {
+fn memoryAddress(b: *Block, i: x86.Insn, next: u64) !Ref {
     const va = try address(b, i, next);
     if (i.raw.seg != 5 and i.raw.seg != 6) return va;
     const base = try b.value(.{ .op = if (i.raw.seg == 5) .fs else .gs });
@@ -159,7 +159,7 @@ fn store(b: *Block, host: Ref, size: u8, val: Ref) !void {
     _ = try b.effect(.{ .op = .store, .a = host, .b = val, .imm = size / 8 }, null);
 }
 
-fn destination(b: *Block, value: Ref, s: *const ir.Snapshot, link: ?u32) !void {
+fn destination(b: *Block, value: Ref, s: *const ir.Snapshot, link: ?u64) !void {
     if (link) |to| {
         // A trace destination is on an already checked executable page.
         // Check indirect calls before pushing the return address.
@@ -171,7 +171,7 @@ fn destination(b: *Block, value: Ref, s: *const ir.Snapshot, link: ?u32) !void {
     }
 }
 
-fn stack(b: *Block, i: x86.Insn, next: u32, link: ?u32) !void {
+fn stack(b: *Block, i: x86.Insn, next: u64, link: ?u64) !void {
     const rsp = 4;
     const sp = b.state[rsp];
     const s = try b.snapshot(next - i.raw.len);
@@ -206,7 +206,7 @@ fn stack(b: *Block, i: x86.Insn, next: u32, link: ?u32) !void {
 
 // The decoder has proved every direct edge and fall-through. For a
 // conditional or dynamic edge, a miss resumes at the original branch.
-pub fn along(b: *Block, i: x86.Insn, next: u32, to: u32) !void {
+pub fn along(b: *Block, i: x86.Insn, next: u64, to: u64) !void {
     switch (i.kind) {
         .jump => {},
         .branch => {
@@ -220,7 +220,7 @@ pub fn along(b: *Block, i: x86.Insn, next: u32, to: u32) !void {
     }
 }
 
-pub fn instruction(b: *Block, i: x86.Insn, next: u32) !void {
+pub fn instruction(b: *Block, i: x86.Insn, next: u64) !void {
     const cc: u4 = @truncate(i.raw.op);
     switch (i.kind) {
         .nop => {},

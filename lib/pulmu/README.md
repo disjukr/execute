@@ -43,14 +43,14 @@ for setup and tracing. The guest never has to wait for a compiler job.
    lookup. An absent entry, unsupported instruction or failed guard uses
    the existing execution tiers. PE32 and WoW64 retain their regular path.
 6. When an entry becomes hot, the worker can also request the observed
-   successor within the same image. This picks up short functions which
+   successor in any live mapped image. This picks up short functions which
    may never cross the JIT threshold on their own. The worker samples
    consecutive transfers. Two laps with matching source PCs, targets
    and instruction counts can trigger [trace compilation](src/trace.zig).
-   The worker snapshots each span under the mapping lease. These spans
-   must belong to one image and fit together with their headers in the
-   compiler's 4 KiB input. Each span stays within a single page. A trace
-   can visit multiple pages, follow calls and returns, and keep registers
+   The worker snapshots each span under the mapping lease. Each span stays
+   within a single page. Their bytes and headers must fit together in the
+   compiler's 4 KiB input. Full 64-bit PCs let a trace cross EXE and DLL
+   mappings more than 4 GiB apart, follow calls and returns, and keep registers
    in Wasm locals across multiple laps.
 
 ## Compilation and correctness
@@ -119,7 +119,9 @@ compiler itself is written in Zig and emits Wasm binaries directly.
 
 The browser's same-origin `execute-pulmu` IndexedDB database holds an image
 identifier, relative virtual addresses and counts of hot launches. A hot
-cycle records an ordered list of RVAs and instruction counts. The
+cycle within one image records an ordered list of RVAs and instruction
+counts. Cross-image cycles are learned afresh per worker. Their addresses
+never enter the profile. The
 identifier uses PE metadata and a sample of executable sections. It is
 only a scheduling hint. Profiles never contain file paths, machine code or
 generated modules. Reloading the same URL can start compilation earlier.

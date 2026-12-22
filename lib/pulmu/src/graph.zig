@@ -72,7 +72,7 @@ pub const Graph = struct {
             if (!leaders[at] or insns[at] == null) continue;
             index[at] = @intCast(blocks.items.len);
             var block = ir.Block.init(gpa, @intCast(at));
-            var offset = block.start;
+            var offset: u32 = @intCast(block.start);
             while (insns[offset]) |i| {
                 offset += i.raw.len;
                 block.next = offset;

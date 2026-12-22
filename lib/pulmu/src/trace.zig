@@ -9,13 +9,13 @@ const ir = @import("ir.zig");
 const lift = @import("lift.zig");
 
 pub const Member = struct {
-    rva: u32,
+    pc: u64,
     prefix: u32,
     retired: u32,
     bytes: []u8,
 
-    pub fn origin(m: Member) u32 {
-        return m.rva - m.prefix;
+    pub fn origin(m: Member) u64 {
+        return m.pc - m.prefix;
     }
 
     fn decode(m: Member, at: u32) ?x86.Insn {
@@ -28,7 +28,7 @@ pub const Member = struct {
     // Search by instruction count, remembering failed (depth, offset)
     // pairs so diamonds cannot cause exponential work. If several paths
     // are possible, a wrong choice takes the ordinary guarded exit.
-    fn path(m: Member, gpa: std.mem.Allocator, target: u32) ![]Frame {
+    fn path(m: Member, gpa: std.mem.Allocator, target: u64) ![]Frame {
         const base = m.origin();
         const stack = try gpa.alloc(Frame, m.retired);
         var seen = try std.DynamicBitSetUnmanaged.initEmpty(gpa, m.retired * m.bytes.len);
@@ -82,9 +82,9 @@ pub const Trace = struct {
     pub fn build(gpa: std.mem.Allocator, members: []const Member) !Trace {
         if (members.len < 2) return error.NoCycle;
         var blocks: std.ArrayList(ir.Block) = .empty;
-        var block = ir.Block.init(gpa, members[0].rva);
+        var block = ir.Block.init(gpa, members[0].pc);
         for (members, 0..) |m, j| {
-            const target = members[(j + 1) % members.len].rva;
+            const target = members[(j + 1) % members.len].pc;
             const path = try m.path(gpa, target);
             for (path, 0..) |frame, k| {
                 const i = m.decode(frame.at).?;

@@ -600,7 +600,7 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace) ![]const u8 {
     var c = Code{ .gpa = gpa };
     checkEntry(&c, trace.blocks[0].count);
     c.get(entry);
-    c.lit(trace.members[0].rva);
+    c.lit(trace.members[0].pc);
     c.byte(0x7d);
     c.set(entry);
     c.get(entry);

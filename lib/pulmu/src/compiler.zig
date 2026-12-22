@@ -55,22 +55,22 @@ export fn compile(offset: u32) ?[*]const u8 {
 }
 
 // The worker packs one little-endian header before each live snapshot.
-// All offsets are RVAs within a single page-aligned image.
+// A call may enter a DLL more than 4 GiB from its caller. PCs belong
+// to the current worker only. Persistent profiles still use image RVAs.
 export fn compileTrace() ?[*]const u8 {
     const gpa = arena.allocator();
     var members: std.ArrayList(trace.Member) = .empty;
     var rest = input;
     while (rest.len != 0) {
         if (rest.len < 16) return null;
-        const rva = std.mem.readInt(u32, rest[0..4], .little);
-        const pre = std.mem.readInt(u32, rest[4..8], .little);
-        const retired = std.mem.readInt(u32, rest[8..12], .little);
+        const pc = std.mem.readInt(u64, rest[0..8], .little);
+        const pre = std.mem.readInt(u16, rest[8..10], .little);
+        const retired = std.mem.readInt(u16, rest[10..12], .little);
         const len = std.mem.readInt(u32, rest[12..16], .little);
         rest = rest[16..];
         if (retired == 0 or retired > len or len > rest.len or pre >= len) return null;
-        if (pre > rva & 4095 or len - pre > 4096 - (rva & 4095)) return null;
-        if (len > std.math.maxInt(u32) - (rva - pre)) return null;
-        members.append(gpa, .{ .rva = rva, .prefix = pre, .retired = retired, .bytes = rest[0..len] }) catch return null;
+        if (pc >> 47 != 0 or pre > pc & 4095 or len - pre > 4096 - (pc & 4095)) return null;
+        members.append(gpa, .{ .pc = pc, .prefix = pre, .retired = retired, .bytes = rest[0..len] }) catch return null;
         rest = rest[len..];
     }
     const cycle = trace.Trace.build(gpa, members.items) catch return null;
