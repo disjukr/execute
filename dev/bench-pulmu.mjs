@@ -188,6 +188,8 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
             "   shared "+stats.cache.joined+" pending / "+stats.cache.memory+" in memory");
           if (stats.cache.lookups) console.log("    Persistent cache "+stats.cache.disk+"/"+stats.cache.lookups+
             " hits   "+stats.cache.stored+" saved   "+stats.cache.lookupMs.toFixed(2)+" ms in lookups");
+          if (stats.cache.traceHits || stats.cache.traceStores)
+            console.log("    Cached traces   "+stats.cache.traceHits+" reused   "+stats.cache.traceStores+" saved");
           console.log("    Compile (ms)   "+Object.entries({...c.timings,browser:c.browserMs})
             .map(([pass,ms]) => pass+" "+ms.toFixed(2)).join("   "));
         }
@@ -226,6 +228,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   if (values.inline) {
     assert.ok(cold.stats.paths > 0 && Number(cold.stats.inlinedRetired)>0, "No live call inlining");
     assert.ok(warm.stats.replayed > 0 && Number(warm.stats.inlinedRetired)>0, "No inlined launch hint reused");
+    assert.ok(cold.stats.cache.traceStores > 0 && warm.stats.cache.traceHits > 0, "Inlined Wasm not reused");
   }
   if (values.dll === "thunk") {
     assert.ok(cold.stats.forwards > 0 && Number(cold.stats.inlinedRetired) > 0, "No live import jump");

@@ -276,12 +276,16 @@ There are three dynamic caches.
 - The group holds weak references to reusable modules. Different mappings
   must agree on the full guarded byte span before sharing a module.
 - The optional `modules` store in the same-origin `execute-pulmu` IndexedDB
-  database holds Wasm binaries for functions that actually ran hot.
+  database holds Wasm binaries for functions and traces that actually ran hot.
   [Cache verification](cache.js) covers the build, dispatch ABI, tier,
   image, RVA, metadata, live instructions and generated Wasm. A miss,
   incompatible build or unavailable storage leaves compilation enabled.
-  The browser still compiles Wasm into host code on a disk hit. Traces
-  with absolute addresses stay in the observing session.
+  The browser still compiles Wasm into host code on a disk hit. A trace
+  within an image is compiled with member RVAs, so another mapping can
+  use the same module. The digest includes every member's ordered header
+  and guarded bytes, plus the predicted return RVA for an open path. The
+  module still checks live code and page permissions on entry. Traces with
+  absolute addresses stay in the observing session.
 
 Generated Wasm contains bytes and constants from the guest program. Treat
 this store as executable data on a trusted origin. Its checksum detects
