@@ -200,6 +200,23 @@ The pool grows with demand and shrinks when idle. It samples the guest
 workers' active time to leave room for execution. The first worker handles
 profile updates even when the others are busy compiling.
 
+Dynamic translation starts at Tier 1. The [CPU](../process/pulmu.h) starts
+sampling a candidate after it earns its first hot launch hint. One in 127
+eligible calls contributes a time sample. A slice with too little budget
+for even the first block cannot contribute a time or guard observation.
+Each window tracks calls, retired instructions, misses and a majority vote
+for the successor. Observation windows double after each evaluation.
+
+The [promotion policy](client.js) estimates savings over one more window,
+discounts guard failures and weighs the estimate against compilation and
+installation costs. The fractions for scans, loops, memory checks and
+control flow are heuristics. The scheduler runs accepted Tier 2 work at
+low priority while Tier 1 stays callable. A failed optimization, an
+unchanged result, an intervening trace or an obsolete mapping cannot
+replace a working entry. The new version has to run hot itself before
+it can earn a Tier 2 launch preference and persistent Wasm entry. This
+updates the original launch count only once.
+
 There are three dynamic caches.
 
 - A guest thread owns its callable functions and dispatch slots.
@@ -222,7 +239,7 @@ site data removes the profiles and generated code.
 ## Launch profiles
 
 The browser's same-origin `execute-pulmu` IndexedDB database holds an image
-identifier, relative virtual addresses and counts of hot launches. A hot
+identifier, relative virtual addresses, preferred tiers and counts of hot launches. A hot
 cycle within one image records an ordered list of RVAs and instruction
 counts. Cross-image cycles are learned afresh per worker. Their addresses
 never enter the profile. The
@@ -290,6 +307,10 @@ compilation time and whether the path came from the launch profile
 indicates a module built from a bundled DLL. `precompiledRetired` counts
 instructions executed directly in those modules, excluding dynamically
 formed cycles. `packedRetired` is the subset from lazily loaded DLL packs.
+`tier2Retired` counts direct execution of optimized dynamic entries.
+An event with reason `promote` includes estimated costs and savings in
+milliseconds. Use `pnpm bench:pulmu --hot` to exercise overlapping reads
+and verify both live promotion and reuse on relaunch.
 `builtinCalls` counts verified service
 entries separately. Their instructions contribute to `charged`.
 For an execution share, keep the latest counters for each `(group, pid, tid)` and

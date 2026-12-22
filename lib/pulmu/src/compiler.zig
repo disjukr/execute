@@ -73,6 +73,30 @@ export fn blockCount() u32 {
     return if (graph) |g| @intCast(g.blocks.len) else 0;
 }
 
+export fn entryCharge() u32 {
+    return if (graph) |g| g.blocks[0].count else 0;
+}
+
+// Allocation-free indications that the optional whole-function passes
+// could do work. Skip sampling straight-line register-only translations.
+export fn opportunities() u32 {
+    const g = graph orelse return 0;
+    var hints: u32 = if (g.blocks.len > 1) 1 else 0;
+    if (scans != 0) hints |= 4;
+    var probes: usize = 0;
+    for (g.blocks, 0..) |b, i| {
+        if (b.condition != @import("ir.zig").none and g.blockIndex(b.taken) <= i) hints |= 8;
+        if (probes < 2) {
+            for (b.nodes.items) |node| {
+                if (node.e.op == .probe_read or node.e.op == .probe_write) probes += 1;
+                if (probes == 2) break;
+            }
+        }
+    }
+    if (probes >= 2) hints |= 2;
+    return hints;
+}
+
 export fn nodeCount(live: bool) u32 {
     var n: u32 = 0;
     const g = graph orelse return 0;

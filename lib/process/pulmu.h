@@ -1,17 +1,24 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Private to one worker. Registration happens between CPU slices. The
  * browser owns the funcrefs, the guest never receives these addresses. */
+enum pulmu_kind { PULMU_BASE, PULMU_INLINE, PULMU_PACK, PULMU_TIER2, PULMU_CANDIDATE };
+struct pulmu_window {
+    uint64_t retired, successor, sampled;
+    double elapsed;
+    uint32_t calls, misses, balance, interval;
+};
 struct pulmu_entry {
     uint64_t pc;
     uint32_t slot;
     uint16_t span;
-    uint16_t prefix:14, precompiled:2; /* 1 inline, 2 lazy DLL pack */
-    uint32_t heat, cycle;
+    uint16_t prefix:13, kind:3;
+    uint32_t heat, cycle, required;
+    struct pulmu_window window;
 };
 struct pulmu_map {
     size_t capacity, count;
     uint64_t first, last;
-    uint64_t calls, retired, misses, cycle_retired, precompiled_retired, packed_retired;
+    uint64_t calls, retired, misses, cycle_retired, precompiled_retired, packed_retired, tier2_retired;
     struct pulmu_entry *selected;
     unsigned capturing;
     struct pulmu_entry entries[];
@@ -50,7 +57,8 @@ EXPORT("uninstallPulmu") void uninstall_pulmu(uint64_t pc) {
     if (entry->span) pulmu_remove(map,entry);
 }
 
-EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsigned span, unsigned prefix, unsigned precompiled) {
+EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsigned span, unsigned prefix,
+                                          unsigned kind, unsigned required) {
     unsigned off = pc & (PAGE-1);
     if (pc >= VA_LIMIT || prefix > off || span <= prefix || span - prefix > PAGE - off) return 0;
     struct guest_thread *t = active;
@@ -71,6 +79,7 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
                 next->cycle_retired = map->cycle_retired;
                 next->precompiled_retired = map->precompiled_retired;
                 next->packed_retired = map->packed_retired;
+                next->tier2_retired = map->tier2_retired;
                 next->capturing = map->capturing;
                 for (size_t i = 0; i < map->capacity; ++i) {
                     struct pulmu_entry entry = map->entries[i];
@@ -88,7 +97,7 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
     if (!map->count || pc < map->first) map->first = pc;
     if (!map->count || pc > map->last) map->last = pc;
     if (!entry->span) ++map->count;
-    *entry = (struct pulmu_entry){ .pc=pc, .slot=slot, .span=span, .prefix=prefix, .precompiled=precompiled };
+    *entry = (struct pulmu_entry){ .pc=pc, .slot=slot, .span=span, .prefix=prefix, .kind=kind, .required=required };
     return 1;
 }
 
@@ -98,6 +107,7 @@ EXPORT("installPulmuCycle") unsigned install_pulmu_cycle(uint64_t pc, unsigned s
     struct pulmu_entry *entry = pulmu_find(map,pc);
     if (!entry->span) return 0;
     entry->cycle = slot + 1;
+    entry->window.interval = 0;
     /* A cycle must earn its own launch hint, independently of the
      * retired count that triggered sampling of the original function. */
     entry->heat = 0;
@@ -123,6 +133,9 @@ __attribute__((import_module("browser"),import_name("retirePulmu")))
 extern void retire_pulmu(uint64_t pc);
 __attribute__((import_module("browser"),import_name("profilePulmu")))
 extern unsigned profile_pulmu(uint64_t pc, uint64_t next, uint64_t retired, unsigned promoted);
+__attribute__((import_module("browser"),import_name("observePulmu")))
+extern unsigned observe_pulmu(uint64_t pc, uint64_t successor, uint64_t retired,
+                              unsigned calls, unsigned misses, unsigned balance, double ms);
 __attribute__((import_module("browser"),import_name("pulmuClock")))
 extern double pulmu_clock(void);
 
@@ -141,10 +154,41 @@ EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t cpu, uint64_t va, uint64_t len)
 __attribute__((import_module("thread"),import_name("callPulmu")))
 extern uint64_t call_pulmu(unsigned,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 
+/* Only after the first heat notification. Sample one call in 127 and
+ * use a majority vote for the successor. The residual vote count is a
+ * lower bound, never an assumption about untaken branches. */
+static void pulmu_observe(struct pulmu_entry *entry, uint64_t next, uint64_t retired, int sampled, double ms) {
+    struct pulmu_window *w = &entry->window;
+    if (!retired) {
+        if (++w->misses >= w->interval) w->interval = 0;
+        return;
+    }
+    ++w->calls;
+    w->retired += retired;
+    if (!w->balance) w->successor = next;
+    if (w->successor == next) ++w->balance;
+    else --w->balance;
+    if (sampled) {
+        w->sampled += retired;
+        w->elapsed += ms;
+    }
+    if (w->retired < w->interval) return;
+    double estimate = w->sampled ? w->elapsed * ((double)w->retired / (double)w->sampled) : 0;
+    unsigned more = observe_pulmu(entry->pc,w->successor,w->retired,w->calls,w->misses,w->balance,estimate);
+    unsigned interval = w->interval;
+    if (interval <= UINT32_MAX / 2) interval *= 2;
+    *w = (struct pulmu_window){ .interval = more ? interval : 0 };
+}
+
 uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint64_t cpu,
                      uint64_t code, uint64_t budget, uint64_t mark_epoch, uint64_t stripes, unsigned threshold) {
     struct pulmu_entry *entry = map->selected;
-    const double start = active->trace_pulmu ? pulmu_clock() : 0;
+    /* A tight loop can alternate a full slice and an unusable tail.
+     * Neither count that tail as a failed speculation nor time only it. */
+    const int observing = entry->window.interval != 0 && budget >= entry->required;
+    const int sample = observing && (entry->window.calls + entry->window.misses) % 127 == 0;
+    const int timed = active->trace_pulmu || sample;
+    const double start = timed ? pulmu_clock() : 0;
     uint64_t retired = 0;
     if (entry->cycle) {
         retired = call_pulmu(entry->cycle-1,state,cpu,code,budget,mark_epoch,stripes);
@@ -160,12 +204,18 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
     const unsigned learnable = !entry->cycle || retired != 0;
     if (!retired) {
         retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes);
-        if (entry->precompiled && retired != UINT64_MAX) {
-            map->precompiled_retired += retired;
-            if (entry->precompiled == 2) map->packed_retired += retired;
+        if (retired != UINT64_MAX) {
+            if (entry->kind == PULMU_TIER2) map->tier2_retired += retired;
+            if (entry->kind == PULMU_INLINE || entry->kind == PULMU_PACK) {
+                map->precompiled_retired += retired;
+                if (entry->kind == PULMU_PACK) map->packed_retired += retired;
+            }
         }
     }
-    if (active->trace_pulmu) active->pulmu_ms += pulmu_clock() - start;
+    const double elapsed = timed ? pulmu_clock() - start : 0;
+    if (active->trace_pulmu) active->pulmu_ms += elapsed;
+    if (observing && retired != UINT64_MAX)
+        pulmu_observe(entry,((const uint64_t *)state)[16],retired,sample,elapsed);
     if (retired == UINT64_MAX) {
         uint64_t pc = entry->pc;
         pulmu_remove(map,entry);
@@ -180,6 +230,7 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
         if (learnable && entry->heat < threshold) {
             promoted = retired >= threshold - entry->heat;
             entry->heat = promoted ? threshold : entry->heat + (unsigned)retired;
+            if (promoted && entry->kind == PULMU_CANDIDATE && !entry->cycle) entry->window.interval = threshold;
         }
         if (promoted || map->capturing)
             map->capturing = profile_pulmu(entry->pc, ((const uint64_t *)state)[16], retired, promoted);
@@ -195,6 +246,9 @@ EXPORT("pulmuPrecompiledRetired") uint64_t pulmu_precompiled_retired(void) {
 }
 EXPORT("pulmuPackedRetired") uint64_t pulmu_packed_retired(void) {
     return active->pulmu ? active->pulmu->packed_retired : 0;
+}
+EXPORT("pulmuTier2Retired") uint64_t pulmu_tier2_retired(void) {
+    return active->pulmu ? active->pulmu->tier2_retired : 0;
 }
 EXPORT("pulmuMisses") uint64_t pulmu_misses(void) { return active->pulmu ? active->pulmu->misses : 0; }
 /* Includes kwemu's charge for repeated string operations. */

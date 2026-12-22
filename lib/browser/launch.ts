@@ -100,7 +100,8 @@ interface PulmuMetrics {
  * Both clocks pause for broker and mapping waits on the process worker.
  * charged covers all CPU tiers, including kwemu's REP iteration charges. */
 export type PulmuEvent = {group:number; pid:number} & (
-  | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot"|"builtin";
+  | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot"|"builtin"|"promote";
+     profile?:{calls:number; retired:number; misses:number; next:bigint; balance:number; costMs:number; savedMs:number};
      precompiled?:boolean; tier:"tier1"|"tier2"|"aot"; metrics?:PulmuMetrics;
      cache?:"joined"|"memory"|"disk"|"inline"|"pack";
      startup?:"ready"|"pending"; elapsed:number; foldedLoops:number; unrolledLoops:number}
@@ -108,7 +109,8 @@ export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean; metrics?:PulmuMetrics}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
      cpuMs:number; pulmuMs:number; serviceMs:number; installMs:number;
-     builtinCalls:bigint; precompiledRetired:bigint; packedRetired:bigint; misses:bigint; invalidated:number; final:boolean}
+     builtinCalls:bigint; precompiledRetired:bigint; packedRetired:bigint; tier2Retired:bigint;
+     misses:bigint; invalidated:number; final:boolean}
 );
 
 export interface ExecutePrinter {

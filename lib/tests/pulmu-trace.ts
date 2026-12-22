@@ -3,7 +3,7 @@ import type { PulmuEvent } from "../browser/index";
 // Leave the cross-worker telemetry disabled during normal timing runs.
 export function collectPulmu(target: object) {
   const threads = new Map<string, Extract<PulmuEvent, {kind:"pulmuStats"}>>();
-  const reasons = {entry:0, pdata:0, hot:0, profile:0, builtin:0};
+  const reasons = {entry:0, pdata:0, hot:0, profile:0, builtin:0, promote:0};
   const startup = {ready:0, pending:0};
   const tiers = {tier1:0, tier2:0, aot:0};
   const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, nodes:0, live:0, scans:0,
@@ -13,13 +13,14 @@ export function collectPulmu(target: object) {
   Object.assign(target, {
     pulmuStats() {
       let retired = 0n, cycleRetired = 0n, charged = 0n, calls = 0n, builtinCalls = 0n, misses = 0n;
-      let precompiledRetired = 0n, packedRetired = 0n;
+      let precompiledRetired = 0n, packedRetired = 0n, tier2Retired = 0n;
       const execution = {cpuMs:0, pulmuMs:0, serviceMs:0, installMs:0};
       for (const t of threads.values()) {
         retired += t.retired;
         cycleRetired += t.cycleRetired;
         precompiledRetired += t.precompiledRetired;
         packedRetired += t.packedRetired ?? 0n;
+        tier2Retired += t.tier2Retired ?? 0n;
         charged += t.charged;
         calls += t.calls;
         builtinCalls += t.builtinCalls;
@@ -33,7 +34,7 @@ export function collectPulmu(target: object) {
       return {
         retired:String(retired), cycleRetired:String(cycleRetired), charged:String(charged),
         calls:String(calls), builtinCalls:String(builtinCalls), precompiledRetired:String(precompiledRetired),
-        misses:String(misses), packedRetired:String(packedRetired),
+        misses:String(misses), packedRetired:String(packedRetired), tier2Retired:String(tier2Retired),
         threads:threads.size, learned, cycles, replayed, folded, unrolled, precompiled,
         reasons:{...reasons}, startup:{...startup},
         tiers:{...tiers}, cache:{...cache}, execution, compilation:{...compilation, timings:{...compilation.timings}},
