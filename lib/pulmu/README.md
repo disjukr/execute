@@ -83,6 +83,38 @@ the shared block JIT, including hot blocks inside a function. With
 `pulmu={false}` these modules run without starting a compiler worker,
 fetching `pulmu.wasm` or reading a profile.
 
+The [offline compiler](package.js) also inspects every linked AMD64 DLL
+and driver, including the four embedded images. [Entry discovery](images.js)
+uses export ordinals and names, initializers, AMD64 runtime function
+records and direct calls in translated code. Forwarders and data exports
+have no body. A candidate is a possible starting address. Translation
+can cover just a prefix up to a call, page boundary or unsupported opcode.
+
+The build deduplicates identical source and Wasm pairs. It runs local
+[Binaryen passes](postprocess.js) in batches, preserves the per-function
+ABI and keeps smaller results. The five inline functions keep the original
+lowering. Before packaging, the [verifier](verify.js) runs each result
+in isolation against kwemu with three deterministic register and stack
+states. It uses the Wine spec's argument types when available, checks a
+changed source byte and compares register state and memory after exactly
+the reported number of instructions. A mismatch fails the build. These
+samples cannot prove correctness on every path. Entries making no progress,
+single-instruction cases and service gates keep their existing execution
+paths. The reference CPU never ships.
+
+Build with `--with-tests` to inspect `tests/pulmu-libraries.json` in
+the output directory. It lists each DLL, export and unwind counts, direct
+edges, ABI sources, emitted sizes, maximum instructions exercised in a
+sample and the final route at each RVA. Run `pnpm bench:pulmu --dll pack`
+to check searches across page boundaries with and without dynamic compilation.
+
+At runtime, an image mapping alone does not fetch a [pack](packs.js).
+The first hot or profiled candidate in a range requests its group. Serve
+`pulmu-*.bin` as binary files. The worker checks the SHA-256 of the
+compressed bytes before decompressing and binary-searching by RVA. Only
+requested bodies are compiled by the browser. Missing files or a mismatch
+leave the other execution paths available.
+
 The loader must identify a bundled mapping and the worker must match its
 entire code span before reusing a module. A changed or truncated span
 stays on the ordinary CPU path. When dynamic compilation is enabled it
@@ -257,7 +289,8 @@ compilation time and whether the path came from the launch profile
 `retired` executed by those traces. `precompiled` on a compilation event
 indicates a module built from a bundled DLL. `precompiledRetired` counts
 instructions executed directly in those modules, excluding dynamically
-formed cycles. `builtinCalls` counts verified service
+formed cycles. `packedRetired` is the subset from lazily loaded DLL packs.
+`builtinCalls` counts verified service
 entries separately. Their instructions contribute to `charged`.
 For an execution share, keep the latest counters for each `(group, pid, tid)` and
 divide total `retired` by total `charged`. The denominator includes kwemu's

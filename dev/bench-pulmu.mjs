@@ -14,7 +14,7 @@ const {values} = parseArgs({options:{
   baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--dll teb|heap|alloc|crt | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
+  console.log("pnpm bench:pulmu [--dll teb|heap|alloc|crt|pack | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.");
   process.exit(0);
 }
@@ -23,8 +23,9 @@ const dlls = {
   heap:{fixture:"heap", description:"Win64 ntdll, 400,000 checked heap calls"},
   alloc:{fixture:"alloc", description:"Win64 UCRT, 100,000 checked allocation cycles"},
   crt:{fixture:"crt", description:"Win64 UCRT, 400,000 length and comparison calls across pages"},
+  pack:{fixture:"pack", description:"Win64 UCRT, 300,000 string searches in lazy DLL modules"},
 };
-if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll teb, heap, alloc or crt");
+if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll teb, heap, alloc, crt or pack");
 const dll = dlls[values.dll];
 if (dll && values.godot) throw Error("Choose --dll or --godot");
 if (values.exe && !values.godot) throw Error("--exe requires --godot");
@@ -166,6 +167,8 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
           ", "+stats.cycleRetired+" in "+stats.cycles+" compiled cycles ("+stats.replayed+" replayed)")+
         (Number.isFinite(Number(stats.builtinCalls)) ? ", "+stats.builtinCalls+" verified DLL calls" : "")+
         (!stats.precompiled ? "" : ", "+stats.precompiledRetired+" instructions in "+stats.precompiled+" precompiled modules"));
+      if (stats.cache?.pack)
+        console.log("    Lazy DLLs   "+stats.packedRetired+" instructions in "+stats.cache.pack+" entries");
       if (stats.execution?.cpuMs) {
         const {cpuMs,pulmuMs,serviceMs,installMs} = stats.execution;
         const c = stats.compilation;
@@ -185,6 +188,8 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         assert.ok(Number(stats.builtinCalls)>0, "No verified heap gate calls");
       if ((name === "pulmu" || name === "jit") && values.dll === "crt")
         assert.ok(Number(stats.precompiledRetired)>0, "No precompiled UCRT execution");
+      if ((name === "pulmu" || name === "jit") && values.dll === "pack")
+        assert.ok(Number(stats.packedRetired)>0, "No lazy DLL execution");
       if (name === "jit") assert.equal(stats.retired, stats.precompiledRetired);
     }
     return result;
@@ -192,11 +197,12 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   // Verify selection and execution separately so per-slice telemetry
   // cannot inflate the measured cost of one CPU tier.
   console.log("Unmeasured warm-up and profile verification");
-  await run("jit", values.dll === "crt");
+  const packaged = values.dll === "crt" || values.dll === "pack";
+  await run("jit", packaged);
   const cold = await run("pulmu",true);
   assert.ok(cold.stats.learned, "No launch profile written");
   const warm = await run("pulmu",true);
-  assert.ok(warm.stats.reasons.profile > 0 || (values.dll === "crt" && Number(warm.stats.precompiledRetired)>0),
+  assert.ok(warm.stats.reasons.profile > 0 || (packaged && Number(warm.stats.precompiledRetired)>0),
     "No profile-guided or precompiled DLL translation");
   if (baseline) {
     console.log("Warming baseline",baseline);
