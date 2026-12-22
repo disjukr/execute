@@ -275,6 +275,7 @@ worker times. Leave tracing off for timing runs.
 pnpm bench:pulmu
 pnpm bench:pulmu --hot
 pnpm bench:pulmu --pages --detail
+pnpm bench:pulmu --dispatch --detail
 pnpm bench:pulmu --inline --detail
 pnpm bench:pulmu --dll teb
 pnpm bench:pulmu --dll heap
@@ -307,7 +308,8 @@ the binary64 results of `floor` and `modf` and the exact sign masks from
 jump. `--hot` exercises live Tier 2 promotion and `--inline` checks the
 warm return path of an indirect call. `--pages` checks two million calls
 to a byte-order comparison with a CMP instruction split over two code
-pages. The optional `--detail` flag prints
+pages. `--dispatch` exercises two callers that share a register jump with
+alternating targets. The optional `--detail` flag prints
 the busiest translations in diagnostic runs.
 These compare the same DLLs under the two CPU tiers. Both tiers use
 the built-in Win64 service path and precompiled CRT modules. The benchmark
