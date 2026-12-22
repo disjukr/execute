@@ -4,6 +4,7 @@ const kw = @import("kw");
 const ir = @import("ir.zig");
 const Graph = @import("graph.zig").Graph;
 const Code = @import("wasm.zig").Code;
+const affine = @import("affine.zig");
 const Regs = kw.state.Regs;
 const Cpu = kw.state.Cpu;
 const Priv = @FieldType(Cpu, "priv");
@@ -246,6 +247,7 @@ fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
             },
             .add => c.byte(0x7c),
             .sub => c.byte(0x7d),
+            .mul => c.byte(0x7e),
             .and_ => c.byte(0x83),
             .or_ => c.byte(0x84),
             .xor => c.byte(0x85),
@@ -301,7 +303,25 @@ fn branch(c: *Code, g: Graph, current: usize, target: u32, inner: usize, depth: 
     }
 }
 
-fn emitBlock(c: *Code, g: Graph, index: usize) void {
+fn emitPrefix(c: *Code, b: *const ir.Block, batch: *const affine.Batch) void {
+    const gate = &batch.gate;
+    const prefix = &batch.prefix;
+    expressions(c, gate, .hot, 0);
+    c.get(left);
+    c.lit(batch.trips * b.count);
+    c.byte(0x54);
+    get(c, gate, gate.condition);
+    c.bytes("\xa7\x72\x45\x04\x40"); // if neither short budget nor early exit
+    expressions(c, prefix, .hot, 0);
+    transfer(c, prefix, &prefix.state, prefix.changed);
+    c.get(left);
+    c.lit((batch.trips - 1) * b.count);
+    c.byte(0x7d);
+    c.set(left);
+    c.byte(0x0b);
+}
+
+fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch) void {
     const b = &g.blocks[index];
     const conditional = b.condition != ir.none;
     const no = if (b.target == ir.none) g.index[b.next] else ir.none;
@@ -309,6 +329,7 @@ fn emitBlock(c: *Code, g: Graph, index: usize) void {
     const inner: usize = @intFromBool(no == index or yes == index);
     if (inner != 0) c.bytes("\x03\x40"); // direct self-loop
     const exit_depth = g.blocks.len - index + inner;
+    if (batch) |plan| emitPrefix(c, b, plan);
     expressions(c, b, .hot, exit_depth);
     c.get(left);
     c.lit(b.count);
@@ -356,7 +377,17 @@ fn emitBlock(c: *Code, g: Graph, index: usize) void {
     if (inner != 0) c.byte(0x0b);
 }
 
-pub fn emit(gpa: std.mem.Allocator, g: Graph) ![]const u8 {
+fn assignLocals(b: *const ir.Block) u32 {
+    var local: u32 = temps;
+    for (b.nodes.items) |*n| {
+        if (n.live == .dead or n.e.op == .constant or n.e.op == .rip) continue;
+        n.local = local;
+        local += 1;
+    }
+    return local;
+}
+
+pub fn emit(gpa: std.mem.Allocator, g: Graph, folded: *u32) ![]const u8 {
     var c = Code{ .gpa = gpa };
     enter(&c, g);
     c.bytes("\x02\x40\x03\x40"); // common exit, backwards-edge dispatcher
@@ -369,14 +400,14 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph) ![]const u8 {
     var locals: u32 = temps;
     for (g.blocks, 0..) |b, i| {
         c.byte(0x0b);
-        var local: u32 = temps;
-        for (b.nodes.items) |*n| {
-            if (n.live == .dead or n.e.op == .constant or n.e.op == .rip) continue;
-            n.local = local;
-            local += 1;
+        locals = @max(locals, assignLocals(&b));
+        if (try affine.plan(gpa, &b)) |*batch| {
+            folded.* += 1;
+            locals = @max(locals, assignLocals(&batch.gate), assignLocals(&batch.prefix));
+            emitBlock(&c, g, i, batch);
+        } else {
+            emitBlock(&c, g, i, null);
         }
-        locals = @max(locals, local);
-        emitBlock(&c, g, i);
     }
     c.bytes("\x0b\x0b");
     leave(&c, g);

@@ -26,6 +26,7 @@ pub const Op = enum {
     rip,
     add,
     sub,
+    mul,
     and_,
     or_,
     xor,
@@ -77,6 +78,7 @@ fn evaluate(op: Op, a: u64, b: u64) u64 {
     return switch (op) {
         .add => a +% b,
         .sub => a -% b,
+        .mul => a *% b,
         .and_ => a & b,
         .or_ => a | b,
         .xor => a ^ b,
@@ -158,12 +160,16 @@ pub const Block = struct {
             else => {},
         };
         switch (op) {
-            .add, .and_, .or_, .xor, .eq => {
+            .add, .mul, .and_, .or_, .xor, .eq => {
                 if (cx != null or (cy == null and x > y)) std.mem.swap(Ref, &x, &y);
             },
             else => {},
         }
         if (b.constant(y)) |k| switch (op) {
+            .mul => {
+                if (k == 0) return y;
+                if (k == 1) return x;
+            },
             .add, .sub, .or_, .xor, .shl, .shr, .sar => if (k == 0) return x,
             .lt => if (k == 0) return b.imm(0),
             .and_ => {
