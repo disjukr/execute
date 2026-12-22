@@ -554,3 +554,12 @@ process shutdown, including for peers terminated before their own exit
 report. `window.pulmuThreads()` shows each thread's latest totals and
 attribution. A false `final` marks the last reported slice of such a
 peer. It excludes any work done after that slice.
+
+During execution the broker sends a full breakdown about once per second
+of CPU time per worker. The latest `pulmuStats()` totals can be several
+slices ahead of `pulmuFunctions()`. Use `window.pulmuSnapshot()` when
+comparing function and thread totals during a run. It pairs each worker's
+rows with the counters from that worker's last detailed report. Workers
+can report at different times. Compilation counters remain live. The
+session and per-thread instance numbers distinguish launches, replaced
+translations and multiple installations at the same address.

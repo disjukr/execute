@@ -2,8 +2,9 @@ import type { PulmuEvent } from "../browser/index";
 
 // Leave the cross-worker telemetry disabled during normal timing runs.
 export function collectPulmu(target: object) {
-  const threads = new Map<string, Extract<PulmuEvent, {kind:"pulmuStats"}>>();
-  const details = new Map<string, NonNullable<Extract<PulmuEvent, {kind:"pulmuStats"}>["entries"]>>();
+  type Report = Extract<PulmuEvent, {kind:"pulmuStats"}>;
+  const threads = new Map<string, Report>(), details = new Map<string, Report>();
+  let session:string | undefined;
   const reasons = {entry:0, pdata:0, hot:0, profile:0, builtin:0, promote:0, resume:0, follow:0};
   const startup = {ready:0, pending:0};
   const tiers = {tier1:0, tier2:0, aot:0};
@@ -17,29 +18,31 @@ export function collectPulmu(target: object) {
     discardedMs:0, promotions:0,promotionMs:0,expectedCostMs:0,expectedSavingsMs:0};
   const cache = {joined:0, memory:0, disk:0, inline:0, pack:0, stored:0, lookups:0, lookupMs:0, traceHits:0, traceStores:0};
   let folded = 0, unrolled = 0, learned = 0, cycles = 0, paths = 0, forwards = 0, replayed = 0, precompiled = 0;
-  Object.assign(target, {
-    pulmuThreads() {
-      return Array.from(threads, ([thread,t]) => {
-        const entries = details.get(thread) ?? [];
+  const readings = {
+    pulmuThreads(reports:Map<string, Report>) {
+      return Array.from(reports, ([thread,t]) => {
+        const entries = details.get(thread)?.entries ?? [];
         const attributed = entries.reduce((n,e) => n + e.retired,0n);
         return {thread,final:t.final,cpuMs:t.cpuMs,pulmuMs:t.pulmuMs,serviceMs:t.serviceMs,
           entries:entries.length,charged:String(t.charged),retired:String(t.retired),attributed:String(attributed)};
       });
     },
     pulmuFunctions() {
-      return Array.from(details, ([thread,entries]) => entries.map(e => ({
-        thread, image:e.image, rva:e.rva, pc:String(e.pc), tier:e.tier, cache:e.cache, linked:e.linked,
+      // The broker appends versions in first-seen order and retains them
+      // on replacement. Record that ordinal before sorting by elapsed time.
+      return Array.from(details, ([thread,{entries=[]}]) => entries.map((e,instance) => ({
+        thread, instance, image:e.image, rva:e.rva, pc:String(e.pc), tier:e.tier, cache:e.cache, linked:e.linked,
         calls:String(e.calls), retired:String(e.retired), misses:String(e.misses), traced:String(e.traced),
         skipped:String(e.skipped ?? 0), shortBudget:String(e.shortBudget ?? 0),
         longest:String(e.longest), elapsed:e.elapsed,
         training:e.training && {...e.training,balance:String(e.training.balance)},
       }))).flat().sort((a,b) => b.elapsed-a.elapsed);
     },
-    pulmuStats() {
+    pulmuStats(reports:Map<string, Report>) {
       let retired = 0n, cycleRetired = 0n, charged = 0n, calls = 0n, builtinCalls = 0n, misses = 0n;
       let precompiledRetired = 0n, packedRetired = 0n, tier2Retired = 0n, inlinedRetired = 0n;
       const execution = {cpuMs:0, pulmuMs:0, serviceMs:0, installMs:0};
-      for (const t of threads.values()) {
+      for (const t of reports.values()) {
         retired += t.retired;
         cycleRetired += t.cycleRetired;
         precompiledRetired += t.precompiledRetired;
@@ -60,11 +63,24 @@ export function collectPulmu(target: object) {
         retired:String(retired), cycleRetired:String(cycleRetired), charged:String(charged),
         calls:String(calls), builtinCalls:String(builtinCalls), precompiledRetired:String(precompiledRetired),
         misses:String(misses), packedRetired:String(packedRetired), tier2Retired:String(tier2Retired),
-        threads:threads.size, learned, cycles, paths, forwards, inlinedRetired:String(inlinedRetired), replayed, folded, unrolled, precompiled,
+        threads:reports.size, learned, cycles, paths, forwards, inlinedRetired:String(inlinedRetired), replayed, folded, unrolled, precompiled,
         reasons:{...reasons}, startup:{...startup}, packs:{...packs,files:[...packs.files]},
         tiers:{...tiers}, cache:{...cache}, execution, pool:{...pool}, compilation:{...compilation, timings:{...compilation.timings}},
       };
     },
+  };
+  Object.assign(target, {
+    pulmuThreads:() => readings.pulmuThreads(threads),
+    pulmuFunctions:readings.pulmuFunctions,
+    pulmuStats:() => readings.pulmuStats(threads),
+    // A live CPU summary may be many slices ahead of its breakdown.
+    // Keep the totals that arrived with the last rows for *each* worker.
+    // Compiler events have their own clock and are always current.
+    pulmuSnapshot:() => ({
+      session:session ??= Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-"),
+      capturedMs:performance.now(),
+      stats:readings.pulmuStats(details), threads:readings.pulmuThreads(details), entries:readings.pulmuFunctions(),
+    }),
   });
   return (event: PulmuEvent) => {
     if (event.kind === "pulmuPack") {
@@ -104,7 +120,7 @@ export function collectPulmu(target: object) {
     if (event.kind === "pulmuStats") {
       const thread = event.group + "/" + event.pid + "/" + event.tid;
       threads.set(thread,event);
-      if (event.entries) details.set(thread,event.entries);
+      if (event.entries || (!event.retired && !event.misses)) details.set(thread,event);
       if (!event.final) return;
     } else if (event.kind === "pulmuCompiled") {
       if (event.profile) {
