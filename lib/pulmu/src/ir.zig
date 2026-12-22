@@ -114,6 +114,7 @@ pub const Block = struct {
     gpa: std.mem.Allocator,
     start: u64,
     count: u32 = 0,
+    scan: ?@import("scan.zig").Scan = null,
     next: u64 = 0,
     taken: u64 = 0,
     condition: Ref = none,

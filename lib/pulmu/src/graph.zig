@@ -87,6 +87,7 @@ pub const Graph = struct {
                 }
             }
             block.analyze(0);
+            block.scan = @import("scan.zig").recognize(&block, insns);
             changed |= block.changed | block.saved;
             try blocks.append(gpa, block);
         }

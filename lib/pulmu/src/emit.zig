@@ -268,13 +268,12 @@ fn sideExit(c: *Code, b: *const ir.Block, s: *const ir.Snapshot, depth: usize) v
 // Guard exactly the same CPU data TLB used by kwemu. Index by the first
 // byte, match the last byte's VPN. A split, unfilled entry, missing
 // permission or code-marked write returns to the dispatcher before the op.
-fn translate(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
+fn translationMiss(c: *Code, offset: usize, size: u64) void {
     const Tlb = @typeInfo(@FieldType(Priv, "tlb_r")).array.child;
     comptime {
         std.debug.assert(@sizeOf(Tlb) == 16 and @offsetOf(Tlb, "tag") == 0 and @offsetOf(Tlb, "add") == 8);
         std.debug.assert(std.math.isPowerOfTwo(kw.mmu.dtlb_n) and kw.mmu.dtlb_n > 1);
     }
-    const offset = if (n.e.op == .probe_write) @as(usize, kw.jit.tlb_w_off) else @as(usize, kw.jit.tlb_r_off);
     c.set(va);
     c.get(cpu);
     c.get(va);
@@ -285,8 +284,8 @@ fn translate(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
     c.indexed(0x22, tlb);
     c.mem(0x29, 3, offset);
     c.get(va);
-    if (n.e.imm > 1) {
-        c.lit(n.e.imm - 1);
+    if (size > 1) {
+        c.lit(size - 1);
         c.byte(0x7c);
     }
     c.lit(12);
@@ -294,6 +293,11 @@ fn translate(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
     c.get(va);
     c.lit(47);
     c.bytes("\x88\xa7\x72"); // reject addresses outside the low canonical half
+}
+
+fn translate(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
+    const offset = if (n.e.op == .probe_write) @as(usize, kw.jit.tlb_w_off) else @as(usize, kw.jit.tlb_r_off);
+    translationMiss(c, offset, n.e.imm);
     sideExit(c, b, n.guard.?, depth);
     c.load(tlb, offset + 8);
     c.get(va);
@@ -456,6 +460,50 @@ fn choose(c: *Code, conditional: bool, yes: u64, no: u64) void {
     } else c.lit(no);
 }
 
+// Keep the last iteration scalar, including the NUL or final nonzero
+// comparison. A cold or split 16-byte read simply skips the prefix. The
+// final scalar probe is guaranteed to hit the very same TLB translation
+// after a successful vector read. No store or poll separates the two.
+fn emitScan(c: *Code, b: *const ir.Block) void {
+    const scan = b.scan.?;
+    const lanes = 16 / scan.unit;
+    const index = args + @as(usize, scan.index);
+    c.get(index);
+    if (scan.base) |base| {
+        c.get(args + @as(usize, base));
+        c.byte(0x7c);
+    }
+    c.lit(scan.displacement);
+    c.byte(0x7c);
+    translationMiss(c, kw.jit.tlb_r_off, 16);
+    c.get(left);
+    c.lit(lanes * b.count);
+    c.bytes("\x54\x72\x45\x04\x40");
+    c.load(tlb, kw.jit.tlb_r_off + 8);
+    c.get(va);
+    c.bytes("\x7c\xfd\x00\x00\x00"); // v128.load
+    c.bytes("\xfd\x0c" ++ "\x00" ** 16);
+    if (scan.unit == 1) {
+        c.bytes("\xfd\x23\xfd\x64"); // i8x16.eq, i8x16.bitmask
+    } else {
+        c.bytes("\xfd\x2d\xfd\x84\x01"); // i16x8.eq, i16x8.bitmask
+    }
+    c.lit(@as(u64, 1) << @intCast(lanes - 1));
+    c.bytes("\xa7\x72\x68\xad"); // cap the nonzero prefix with the last lane
+    c.set(pred);
+    c.get(index);
+    c.get(pred);
+    if (scan.unit == 2) c.bytes("\x42\x01\x86");
+    c.byte(0x7c);
+    c.set(index);
+    c.get(left);
+    c.get(pred);
+    c.lit(b.count);
+    c.bytes("\x7e\x7d");
+    c.set(left);
+    c.byte(0x0b);
+}
+
 fn emitPrefix(c: *Code, b: *const ir.Block, batch: *const affine.Batch) void {
     const gate = &batch.gate;
     const prefix = &batch.prefix;
@@ -499,6 +547,7 @@ fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch, pend
     const yes = if (conditional) g.blockIndex(b.taken) else no;
     const exit_depth = layout.depth;
     if (batch) |plan| emitPrefix(c, b, plan);
+    if (b.scan != null) emitScan(c, b);
     expressions(c, b, .hot, exit_depth);
     c.get(left);
     c.lit(b.count);

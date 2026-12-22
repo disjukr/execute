@@ -69,6 +69,14 @@ go through Wine. Guest callbacks keep their individual dispatch boundaries.
 Simple last-error, status and PEB accessors use the guest's TEB directly,
 so the caller can trace through them without a breakpoint.
 
+With Pulmu enabled, the [build](precompile.js) also translates selected
+Win64 UCRT string and memory exports into Wasm. Their guarded modules and
+source bytes ship inside the optional compiler worker. The loader must
+identify a bundled mapping and the worker must match its entire code span
+before reusing a module. A changed, truncated or relocated span goes
+through the normal compiler. Each call still checks live code, page
+permissions and the CPU budget.
+
 ## Compilation and correctness
 
 [kw.zig](kw.zig) connects the compiler and test interpreter to the same
@@ -97,6 +105,11 @@ compiler itself is written in Zig and emits Wasm binaries directly.
   A block can reuse an address translation for the same permission and
   an equal or smaller access. Loads and stores remain ordered. A side exit can reuse the
   result of a load even if a later instruction overwrote its source.
+- [String scans](src/scan.zig) recognize a byte or word comparison with
+  zero followed by an address increment and a conditional back edge. A
+  16-byte SIMD read requires a warm translation for the entire vector.
+  The last scalar iteration sets the exact flags and PC. Short budgets
+  and page ends keep the original loop.
 - [Loop optimization](src/affine.zig) recognizes nonzero tests and ordered
   comparisons on register-only self-loops. It proves constant strides on
   both sides of a comparison. With wrap excluded, checking both ends of
@@ -191,7 +204,10 @@ loader requested the mapped address. It is absent for ordinary translations.
 `pulmuCycle` gives the entry PC, number of translations in the path,
 compilation time and whether the path came from the launch profile
 (`replay`). The `cycleRetired` field of `pulmuStats` is the subset of
-`retired` executed by those traces. `builtinCalls` counts verified service
+`retired` executed by those traces. `precompiled` on a compilation event
+indicates a module built from a bundled DLL. `precompiledRetired` counts
+instructions executed directly in those modules, excluding dynamically
+formed cycles. `builtinCalls` counts verified service
 entries separately. Their instructions contribute to `charged`.
 For an execution share, keep the latest counters for each PID and TID and
 divide total `retired` by total `charged`. The denominator includes kwemu's
