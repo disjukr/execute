@@ -106,6 +106,15 @@ the shared block JIT, including hot blocks inside a function. With
 `pulmu={false}` these modules run without starting a compiler worker,
 fetching `pulmu.wasm` or reading a profile.
 
+The embedded Kernel32 and Ntdll TEB accessors are also in the server
+worker. These seven small bodies wait for a hot block or profile hint.
+If kwemu already serves an accessor inside a caller's region it can
+stay there without installing a separate module. Multiple callers can
+instead make the shared DLL entry itself hot.
+The build checks them through RET with a separate two-page guest TEB
+including the self pointer, last error, last status and PEB pointer.
+The verifier compares both pages against kwemu after each sample.
+
 The [offline compiler](package.js) also inspects every linked AMD64 DLL
 and driver, including the four embedded images. [Entry discovery](images.js)
 uses export ordinals and names, initializers, AMD64 runtime function
@@ -124,7 +133,7 @@ The compiler always decodes the final PE and keeps its ordinary guards.
 
 The build deduplicates identical source and Wasm pairs. It runs local
 [Binaryen passes](postprocess.js) in batches, preserves the per-function
-ABI and keeps smaller results. The five inline functions keep the original
+ABI and keeps smaller results. The five inline CRT functions keep the original
 lowering. Before packaging, the [verifier](verify.js) runs each result
 in isolation against kwemu with three deterministic register and stack
 states. An interior entry has two additional samples with valid pointers in
