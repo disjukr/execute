@@ -2,6 +2,8 @@
 // result including signed zero without asking a guest CRT to print it.
 __declspec(dllimport) double floor(double);
 __declspec(dllimport) double modf(double, double *);
+__declspec(dllimport) short _dsign(double);
+__declspec(dllimport) short _fdsign(float);
 int _fltused;
 
 typedef union { double value; unsigned long long bits; } binary64;
@@ -23,8 +25,19 @@ static const struct { double x, down, integral, fraction; } values[] = {
 };
 
 int start(void) {
-    for (unsigned i = 0; i < 250000; ++i) {
-        const unsigned j = (i & 15) == 15 ? ((i >> 4) & 15) : (i & 3);
+    // Test the raw sign bit including payloads that cannot be compared.
+    static const unsigned long long magnitude[] = {
+        0, 1, 0x3ff0000000000000ull, 0x7ff0000000000000ull, 0x7ff8000000000123ull,
+    };
+    static const unsigned single[] = {0,1,0x3f800000u,0x7f800000u,0x7fc00123u};
+    for (unsigned n = 0; n < 250000; ++n) {
+        const unsigned i = n % 10;
+        const unsigned sign = i & 1;
+        const binary64 d = {.bits=magnitude[i/2] | ((unsigned long long)sign << 63)};
+        const union { float value; unsigned bits; } f = {.bits=single[i/2] | (sign << 31)};
+        if ((unsigned short)_dsign(d.value) != (sign << 15)) return 160+i;
+        if ((unsigned short)_fdsign(f.value) != (sign << 15)) return 170+i;
+        const unsigned j = (n & 15) == 15 ? ((n >> 4) & 15) : (n & 3);
         const double x = values[j].x;
         double integer;
         if (!same(floor(x),values[j].down)) return 100+j;
