@@ -11,11 +11,11 @@ import { godotInputs } from "./windows-godot.mjs";
 import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
-  godot:{type:"boolean"}, hot:{type:"boolean"}, inline:{type:"boolean"}, dll:{type:"string"}, exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
+  godot:{type:"boolean"}, hot:{type:"boolean"}, pages:{type:"boolean"}, inline:{type:"boolean"}, dll:{type:"string"}, exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
   "aot-profile":{type:"string"}, baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, detail:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--hot | --inline | --dll teb|heap|alloc|crt|pack|link|branch|math|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--aot-profile FILE] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
+  console.log("pnpm bench:pulmu [--hot | --pages | --inline | --dll teb|heap|alloc|crt|pack|link|branch|math|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--aot-profile FILE] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.");
   process.exit(0);
 }
@@ -33,7 +33,7 @@ const dlls = {
 };
 if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll "+Object.keys(dlls).join(", "));
 const dll = dlls[values.dll];
-if ([dll,values.godot,values.hot,values.inline].filter(Boolean).length > 1) throw Error("Choose one of --dll, --hot, --inline or --godot");
+if ([dll,values.godot,values.hot,values.pages,values.inline].filter(Boolean).length > 1) throw Error("Choose one of --dll, --hot, --pages, --inline or --godot");
 if (values.exe && !values.godot) throw Error("--exe requires --godot");
 if (values.split && !values.godot) throw Error("--split requires --godot");
 if (values.iterations !== undefined && !values.godot) throw Error("--iterations requires --godot");
@@ -96,7 +96,7 @@ function targets(dir) {
     server = createServer((req,res) =>
       (req.url.startsWith("/tests/") ? tests : assets).emit("request",req,res));
   }
-  const entry = "/tests/pulmu.html?" + (dll ? dll.fixture+"&" : values.hot ? "hot&" : values.inline ? "inline&" : "");
+  const entry = "/tests/pulmu.html?" + (dll ? dll.fixture+"&" : values.hot ? "hot&" : values.pages ? "pages&" : values.inline ? "inline&" : "");
   return {jit:{server,entry:entry+"jit"},pulmu:{server,entry:entry+"warm&pulmu"}};
 }
 const pages = targets(runtime);
@@ -115,6 +115,7 @@ const median = values => {
 const ms = v => v.toFixed(2) + " ms";
 console.log(godot ? "Godot Win64, navigation to checked GDScript exit ("+iterations+" iterations, includes local file loading)"
   : (dll?.description ?? (values.hot ? "AMD64 overlapping loads, 8,000,000 iterations" :
+      values.pages ? "AMD64 page-straddling comparison, 2,000,000 calls" :
       values.inline ? "AMD64 indirect call and return, 2,000,000 iterations" : "AMD64 register sum, 32,000,000 iterations"))+
     ", process-group start to checked exit (assets loaded)");
 await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
@@ -205,9 +206,14 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         assert.ok(Number(stats.precompiledRetired)>0, "No precompiled UCRT execution");
       if ((name === "pulmu" || name === "jit") && (values.dll === "pack" || values.dll === "math" || linkedFixture))
         assert.ok(Number(stats.packedRetired)>0, "No lazy DLL execution");
-      if (values.detail || training || (linkedFixture && (name === "pulmu" || name === "jit"))) {
+      if (values.detail || training || (values.pages && name === "pulmu") || (linkedFixture && (name === "pulmu" || name === "jit"))) {
         const rows = await evaluate("window.pulmuFunctions?.() ?? []");
         if (training && name === "pulmu") training.push(...rows.filter(r => r.training));
+        if (values.pages && name === "pulmu") {
+          const crossing = rows.filter(r => r.image === "pulmu-pages.exe" && (r.rva & 4095) === 4088);
+          assert.ok(crossing.some(r => Number(r.longest) >= 6 && Number(r.retired) > 0),
+            "Expected the full comparison to execute across the page boundary");
+        }
         if (values.detail && rows.length) {
           console.log("    Worker ms  image+RVA  tier/source  calls  retired  misses  trace  longest");
           for (const row of rows.slice(0,20)) {

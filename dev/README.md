@@ -274,6 +274,7 @@ worker times. Leave tracing off for timing runs.
 ```sh
 pnpm bench:pulmu
 pnpm bench:pulmu --hot
+pnpm bench:pulmu --pages --detail
 pnpm bench:pulmu --inline --detail
 pnpm bench:pulmu --dll teb
 pnpm bench:pulmu --dll heap
@@ -303,7 +304,9 @@ length functions, `strcmp`, `wcscmp` and `memcmp` across a page boundary.
 `branch` check direct calls in KernelBase and Shlwapi. `math` checks
 the binary64 results of `floor` and `modf`. `thunk` calls through an import
 jump. `--hot` exercises live Tier 2 promotion and `--inline` checks the
-warm return path of an indirect call. The optional `--detail` flag prints
+warm return path of an indirect call. `--pages` checks two million calls
+to a byte-order comparison with a CMP instruction split over two code
+pages. The optional `--detail` flag prints
 the busiest translations in diagnostic runs.
 These compare the same DLLs under the two CPU tiers. Both tiers use
 the built-in Win64 service path and precompiled CRT modules. The benchmark
