@@ -243,7 +243,27 @@ browser keeps image identifiers and hot relative addresses in IndexedDB
 for this origin. Restarting the server on a new port starts a new profile.
 To trace compilation and actual execution, append `#trace-pulmu` to the
 URL before loading it and enable verbose console messages. The counters
-are cumulative per guest thread. Leave tracing off for timing runs.
+are cumulative per guest thread. Run `window.pulmuStats()` in the host
+console for a summary. Leave tracing off for timing runs.
+
+```sh
+pnpm bench:pulmu
+pnpm bench:pulmu --godot
+pnpm bench:pulmu --godot --exe D:/Godot/Godot.exe --rounds 7
+```
+
+The benchmark uses temporary headless Chrome profiles. Set `CHROME` to
+override the browser path. The first command measures a register-only
+sum in a Win64 PE after loading its assets. The second measures end-to-end
+startup of a local Win64 Godot build, including the local executable
+transfer and a small headless GDScript calculation. The default Godot path
+is the same as for `dev:godot`. Neither test accesses a public website.
+
+Each run checks the guest result. Separate diagnostic launches verify
+the CPU path, profile write and replay before alternating five timed pairs
+with telemetry off. The reported ratio divides the median JIT time by
+the median Pulmu time. A value above one means Pulmu was faster for that
+workload. See [Pulmu](../lib/pulmu/README.md) for the compilation model.
 
 ## Windows apps
 

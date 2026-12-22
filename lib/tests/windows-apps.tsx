@@ -180,8 +180,10 @@ function mountIsolated(fileSystem: ReturnType<typeof installedFiles>["fileSystem
     pulmu={pulmu} onPulmu={tracePulmu}
     fileSystem={fileSystem} registry={registry} shortcuts={prepare?[]:[shortcut]} autoRun={prepare??shortcut}
     dllSearch={backend==="opengl" ? {filesystemFirst:["opengl32.dll"]} : undefined}
-    onError={error=>{finish();report(error.message);}}
+    onError={error=>{finish();status.dataset.error=error.message;report(error.message);}}
     onExit={code=>{
+      status.dataset.exitCode=String(code);
+      status.dataset.elapsed=String(performance.now());
       finish();
       if (code) return report("종료 코드 0x"+(code>>>0).toString(16));
       if (prepare) window.setTimeout(()=>{

@@ -1,6 +1,35 @@
 import type { PulmuEvent } from "../browser/index";
 
 // Leave the cross-worker telemetry disabled during normal timing runs.
-export const tracePulmu = location.hash === "#trace-pulmu"
-  ? (event: PulmuEvent) => console.debug("Pulmu", event)
-  : undefined;
+function collect() {
+  const threads = new Map<string, Extract<PulmuEvent, {kind:"pulmuStats"}>>();
+  const reasons = {entry:0, pdata:0, hot:0, profile:0};
+  let folded = 0, unrolled = 0, learned = 0;
+  Object.assign(window, {
+    pulmuStats() {
+      let retired = 0n, charged = 0n, calls = 0n, misses = 0n;
+      for (const t of threads.values()) {
+        retired += t.retired;
+        charged += t.charged;
+        calls += t.calls;
+        misses += t.misses;
+      }
+      return {
+        retired:String(retired), charged:String(charged), calls:String(calls), misses:String(misses),
+        threads:threads.size, learned, folded, unrolled, reasons:{...reasons},
+      };
+    },
+  });
+  return (event: PulmuEvent) => {
+    if (event.kind === "pulmuStats") {
+      threads.set(event.pid + "/" + event.tid, event);
+      if (!event.final) return;
+    } else if (event.kind === "pulmuCompiled") {
+      ++reasons[event.reason];
+      folded += event.foldedLoops;
+      unrolled += event.unrolledLoops;
+    } else ++learned;
+    console.debug("Pulmu", event);
+  };
+}
+export const tracePulmu = location.hash === "#trace-pulmu" ? collect() : undefined;

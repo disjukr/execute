@@ -21,7 +21,7 @@ try {
   const start = performance.now();
   const code = await runProcessGroup(module, files, path, () => {}, {
     baseURL, pulmu:location.search !== "?jit",
-    onPulmu(event) {
+    onPulmu:location.hash === "#quiet" ? undefined : event => {
       if (event.kind === "pulmuStats") {
         if (!event.retired) return;
         threads.add(event.tid);
