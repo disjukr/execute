@@ -81,11 +81,19 @@ pub const Layout = struct {
         c.uint(n + 1);
     }
 
-    pub fn start(l: *Layout, c: *Code, i: usize) void {
+    pub fn hasLoop(l: Layout, i: usize) bool {
+        return l.labels[i].end != 0;
+    }
+
+    pub fn preheader(l: *Layout, c: *Code, i: usize) void {
         const label = l.labels[i];
         std.debug.assert(l.depth >= label.base);
         for (label.base..l.depth) |_| c.byte(0x0b);
         l.depth = label.base;
+    }
+
+    pub fn start(l: *Layout, c: *Code, i: usize) void {
+        const label = l.labels[i];
         if (label.end != 0) {
             c.bytes("\x03\x40");
             openBlocks(c, label.children);

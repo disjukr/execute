@@ -4,6 +4,7 @@ const cfg = @import("graph.zig");
 const affine = @import("affine.zig");
 const propagation = @import("sccp.zig");
 const Flow = @import("flow.zig").Flow;
+const backend = @import("emit.zig");
 const trace = @import("trace.zig");
 
 var arena = std.heap.ArenaAllocator.init(std.heap.wasm_allocator);
@@ -12,6 +13,7 @@ var output: []const u8 = &.{};
 var decoded: ?cfg.Decoded = null;
 var graph: ?cfg.Graph = null;
 var batches: []?*const affine.Batch = &.{};
+var options: backend.Options = .{};
 var scans: u32 = 0;
 var folded: u32 = 0;
 var unrolled: u32 = 0;
@@ -26,6 +28,7 @@ export fn prepare(len: u32) ?[*]u8 {
     decoded = null;
     graph = null;
     batches = &.{};
+    options = .{};
     scans = 0;
     folded = 0;
     unrolled = 0;
@@ -163,9 +166,26 @@ export fn loops() bool {
     return true;
 }
 
+export fn licm() bool {
+    const g = graph orelse return false;
+    const flow = analysis orelse return false;
+    if (flow.loops == 0) return true;
+    const gpa = arena.allocator();
+    const layout = @import("layout.zig").Layout.init(gpa, g) catch return false;
+    options.layout = layout;
+    options.motion = @import("motion.zig").Plan.init(gpa, g, flow, layout) catch return false;
+    return true;
+}
+
+export fn hoisted() u32 {
+    return options.motion.moved;
+}
+
 export fn emit(repeat_scan: bool) ?[*]const u8 {
     const g = graph orelse return null;
-    output = @import("emit.zig").emit(arena.allocator(), g, batches, repeat_scan) catch return null;
+    options.batches = batches;
+    options.repeat_scan = repeat_scan;
+    output = backend.emit(arena.allocator(), g, options) catch return null;
     return output.ptr;
 }
 

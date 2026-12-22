@@ -351,7 +351,7 @@ fn end128(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
 
 fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
     for (b.nodes.items) |n| {
-        if (n.live != live or n.local == ir.none) continue;
+        if (n.live != live or n.local == ir.none or n.hoisted) continue;
         const e = n.e;
         if (e.op == .constant or e.op == .rip) continue;
         if (e.a != ir.none) get(c, b, e.a);
@@ -666,7 +666,7 @@ fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch, pend
 fn assignLocals(b: *const ir.Block, first: u32) u32 {
     var local = first;
     for (b.nodes.items) |*n| {
-        if (n.live == .dead or n.e.op == .constant or n.e.op == .rip) continue;
+        if (n.live == .dead or n.e.op == .constant or n.e.op == .rip or n.hoisted) continue;
         // A pure, single-consumer expression can be generated directly
         // on the Wasm operand stack, even across argument shuffles.
         if (n.uses == 1 and !n.e.op.ordered()) {
@@ -679,10 +679,17 @@ fn assignLocals(b: *const ir.Block, first: u32) u32 {
     return local;
 }
 
-pub fn emit(gpa: std.mem.Allocator, g: Graph, batches: []const ?*const affine.Batch, repeat_scan: bool) ![]const u8 {
+pub const Options = struct {
+    batches: []const ?*const affine.Batch = &.{},
+    repeat_scan: bool = false,
+    layout: ?Layout = null,
+    motion: @import("motion.zig").Plan = .{},
+};
+
+pub fn emit(gpa: std.mem.Allocator, g: Graph, options: Options) ![]const u8 {
     var c = Code{ .gpa = gpa };
     enter(&c, g);
-    var layout = try Layout.init(gpa, g);
+    var layout = options.layout orelse try Layout.init(gpa, g);
     layout.begin(&c, cursor);
     const pending = try gpa.alloc(u32, g.blocks.len);
     @memset(pending, 0);
@@ -690,16 +697,36 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph, batches: []const ?*const affine.Ba
         const scan = b.scan orelse continue;
         if (scan.right != null and scan.limit == null) break true;
     } else false;
-    const first = @as(u32, temps) + @intFromBool(vector);
+    var first = @as(u32, temps) + @intFromBool(vector);
+    const groups = options.motion.groups;
+    for (groups) |group| {
+        for (group.items) |move| {
+            g.blocks[move.block].nodes.items[move.node].local = first;
+            first += 1;
+        }
+    }
     var locals = first;
     for (g.blocks, 0..) |b, i| {
+        layout.preheader(&c, i);
+        // Forward edges land above these expressions. Back edges land
+        // just below them, at the loop opcode opened by start().
+        if (groups.len != 0) {
+            for (groups[i].items) |move| {
+                const block = &g.blocks[move.block];
+                const n = &block.nodes.items[move.node];
+                if (n.e.a != ir.none) get(&c, block, n.e.a);
+                if (n.e.b != ir.none) get(&c, block, n.e.b);
+                pure(&c, block, n.e);
+                c.set(n.local);
+            }
+        }
         layout.start(&c, i);
         locals = @max(locals, assignLocals(&b, first));
-        const batch = if (batches.len == 0) null else batches[i];
+        const batch = if (options.batches.len == 0) null else options.batches[i];
         if (batch) |plan| {
             locals = @max(locals, assignLocals(&plan.gate, first), assignLocals(&plan.prefix, first));
         }
-        emitBlock(&c, g, i, batch, pending, layout, repeat_scan);
+        emitBlock(&c, g, i, batch, pending, layout, options.repeat_scan);
     }
     layout.finish(&c);
     leave(&c, g.changed);

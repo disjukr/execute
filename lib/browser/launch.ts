@@ -88,6 +88,7 @@ interface PulmuMetrics {
   pruned?:number;
   loops?:number;
   reused?:number;
+  hoisted?:number;
 }
 /** Timings are in ms. Counters are cumulative per (group, pid, tid).
  * group identifies a traced launch, including its child processes.
