@@ -226,6 +226,25 @@ To include the API-set heap allocation case on Windows, set
 Other platforms include the case by default. Set the variable to `1` to skip it
 on any platform.
 
+## Experimental AMD64 function compilation
+
+Pass `--pulmu` to the Windows test launchers to enable Pulmu for the
+64-bit guest. The default CPU path is unchanged.
+
+```sh
+pnpm dev:godot --pulmu
+pnpm dev:blender --vulkan --pulmu
+pnpm dev:apps --open sumatra --pulmu
+pnpm dev:chrome --offline --pulmu
+```
+
+Reload the same URL to exercise startup with the learned profile. The
+browser keeps image identifiers and hot relative addresses in IndexedDB
+for this origin. Restarting the server on a new port starts a new profile.
+To trace compilation and actual execution, append `#trace-pulmu` to the
+URL before loading it and enable verbose console messages. The counters
+are cumulative per guest thread. Leave tracing off for timing runs.
+
 ## Windows apps
 
 On Windows, run `pnpm dev:apps` from the repository root, then open the

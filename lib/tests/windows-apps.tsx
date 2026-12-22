@@ -3,6 +3,7 @@ import { render } from "@solidjs/web";
 import { createSignal } from "solid-js";
 import { ExecuteDesktop, type DesktopShortcut, type ExecuteShellIcons, type LaunchSpec } from "../browser/index";
 import { profileRegistry } from "./chrome-profile";
+import { tracePulmu } from "./pulmu-trace";
 import { installedFiles, workspacePicker } from "./installed-files";
 import { canonicalGuestPath } from "../wine/file-dialog/workspace-picker.js";
 import "../browser/style.css";
@@ -10,6 +11,7 @@ import "../browser/style.css";
 type App = "sumatra" | "bandizip" | "bandiview" | "blender";
 type Task = App | "convert" | "render";
 type Inputs = {
+  pulmu?: boolean;
   icons?: ExecuteShellIcons;
   files: {path:string;size:number}[];
   fonts: Record<string,string>;
@@ -165,7 +167,7 @@ function showStartup(label:string, waitForEditor:boolean) {
 // stay on the guest drive, including the editor's imported resources.
 function mountIsolated(fileSystem: ReturnType<typeof installedFiles>["fileSystem"],
   registry:ReturnType<typeof profileRegistry>, shortcut:Inputs["shortcuts"][number],
-  backend:"opengl"|"vulkan", prepare?:LaunchSpec) {
+  backend:"opengl"|"vulkan", pulmu?:boolean, prepare?:LaunchSpec) {
   document.title=shortcut.label+" · Execute";
   document.getElementById("open-file")?.remove();
   const desktop=document.getElementById("desktop")!;
@@ -175,6 +177,7 @@ function mountIsolated(fileSystem: ReturnType<typeof installedFiles>["fileSystem
   // Only Godot itself imports the resources. Reuse its writable disk when
   // starting the game, without exporting the generated files to the host.
   const dispose=render(()=><ExecuteDesktop assetsURL="../assets/" locale="ko_KR"
+    pulmu={pulmu} onPulmu={tracePulmu}
     fileSystem={fileSystem} registry={registry} shortcuts={prepare?[]:[shortcut]} autoRun={prepare??shortcut}
     dllSearch={backend==="opengl" ? {filesystemFirst:["opengl32.dll"]} : undefined}
     onError={error=>{finish();report(error.message);}}
@@ -183,7 +186,7 @@ function mountIsolated(fileSystem: ReturnType<typeof installedFiles>["fileSystem
       if (code) return report("종료 코드 0x"+(code>>>0).toString(16));
       if (prepare) window.setTimeout(()=>{
         dispose();
-        mountIsolated(fileSystem,registry,shortcut,backend);
+        mountIsolated(fileSystem,registry,shortcut,backend,pulmu);
       },0);
     }}
   />,desktop);
@@ -192,7 +195,7 @@ function mountIsolated(fileSystem: ReturnType<typeof installedFiles>["fileSystem
 async function mount() {
   const response=await fetch("app-inputs");
   if (!response.ok) throw Error("pnpm dev:apps 명령에서 출력된 주소를 열어 주세요.");
-  const {files,shortcuts,fonts,open,isolated,prepare,icons}:Inputs=await response.json();
+  const {files,shortcuts,fonts,open,isolated,prepare,icons,pulmu}:Inputs=await response.json();
   const {storage,fileSystem}=installedFiles(files,async(index,size,path)=>{
     const r=await fetch("app-inputs/"+index);
     if (!r.ok) throw Error("파일을 읽을 수 없습니다. "+path);
@@ -203,7 +206,7 @@ async function mount() {
   for (const folder of ["Temp","Windows"])
     storage.createDirectory("C:\\"+folder);
   const registry=profileRegistry(fonts,storage);
-  if (isolated) return mountIsolated(fileSystem,registry,shortcuts[0]!,isolated,prepare);
+  if (isolated) return mountIsolated(fileSystem,registry,shortcuts[0]!,isolated,pulmu,prepare);
   storage.writeFile(root+"sample.png",await samplePNG());
   const filePicker=workspacePicker(storage,root.slice(0,-1));
   const app=(key:App)=>shortcuts.find(s=>s.app===key);
@@ -262,6 +265,7 @@ async function mount() {
   status.dataset.starting="";
   status.textContent=autoRun?.label+" 시작 중…";
   render(()=><ExecuteDesktop assetsURL="../assets/" locale="ko_KR"
+    pulmu={pulmu} onPulmu={tracePulmu}
     fileSystem={fileSystem} registry={registry} fileShell={{root:root.slice(0,-1),icons,contextMenuHandlers:64}}
     shortcuts={pending() ? [] : shortcuts} desktopMenuItems={pending() ? [] : desktopMenuItems} autoRun={autoRun}
     onError={error=>{ setPending(false); report(error.message); }}

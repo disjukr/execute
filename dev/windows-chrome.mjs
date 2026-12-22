@@ -19,7 +19,7 @@ import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamRan
 
 const {values} = parseArgs({options:{
   folder:{type:"string",multiple:true},
-  serve:{type:"boolean"}, rebuild:{type:"boolean"}, offline:{type:"boolean"},
+  serve:{type:"boolean"}, rebuild:{type:"boolean"}, offline:{type:"boolean"}, pulmu:{type:"boolean"},
   gpu:{type:"boolean"}, "disable-gpu":{type:"boolean"}, swiftshader:{type:"boolean"},
   interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
   devtools:{type:"boolean"}, idle:{type:"string"}, audio:{type:"boolean"}, download:{type:"boolean"},
@@ -37,6 +37,7 @@ if (values.help) {
     "  --serve [--rebuild]                                     Open a local Execute desktop with public web browsing\n" +
     "  --folder DIR                                            Copy a folder into the guest Desktop (repeatable with --serve)\n" +
     "  --offline                                               Use the local test page without external networking\n" +
+    "  --pulmu                                                 Enable experimental AMD64 function compilation\n" +
     "  --gpu                                                   Use Windows ANGLE with Execute D3D11 and WebGPU (default)\n" +
     "  --disable-gpu                                           Run with software compositing and WebGL disabled\n" +
     "  --swiftshader                                           Use the bundled CPU rasterizer for WebGL tests\n" +
@@ -283,7 +284,7 @@ const youtubeMedia = !!values["youtube-media"];
 if (youtubeMedia && !site) throw Error("--youtube-media requires --site https://www.youtube.com/...");
 const transport = (publicWeb || site) && siteTransport(sites,undefined,{youtubeMedia,publicWeb});
 const manifest = Buffer.from(JSON.stringify({version,files,fonts,url:internal ? home : url,lang,interactive,desktop:serve,publicWeb,
-  icons:serve ? await windowsShellIcons() : undefined, directories:imports.directories,
+  icons:serve ? await windowsShellIcons() : undefined, directories:imports.directories, pulmu:values.pulmu,
   graphics,streamTracks:streamHttp ? trackSizes.length : undefined,
   sites:sites.map(s => s.hostname),webgl:!!(values.webgl || values.shader),offlineApp,youtubeMedia,shadertoy}));
 const prefix = "/" + randomUUID() + "/";

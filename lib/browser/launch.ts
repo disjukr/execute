@@ -72,6 +72,13 @@ export type SendCommand = (
     | { kind: "trayInput"; key: string; context: boolean; x: number; y: number }
     | { kind: "popupResult"; tid: number; id: number },
 ) => void;
+/** Timings are in ms. Counters are cumulative per guest thread. */
+export type PulmuEvent = {pid:number} & (
+  | {kind:"pulmuCompiled"; pc:bigint; span:number; reason:"entry"|"pdata"|"profile"|"hot"; elapsed:number; foldedLoops:number}
+  | {kind:"pulmuProfiled"; pc:bigint}
+  | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; misses:bigint}
+);
+
 export interface ExecutePrinter {
   name: string;
   paperWidthTenthMm: number;
@@ -98,6 +105,7 @@ interface LaunchOptions {
   /** Pace D3D9 beyond a frame budget in ms. PE32 auto-detects sustained slow rendering. False keeps wall time. */
   d3d9FrameBudgetMs?: number | false;
   pulmu?: boolean;
+  onPulmu?: (event: PulmuEvent) => void;
   audioState?: EventTarget;
   isMuted?: () => boolean;
   fileSystem: ExecuteFileSystem;
@@ -125,6 +133,7 @@ export async function runExecutable(
     locale: requestedLocale,
     d3d9FrameBudgetMs,
     pulmu,
+    onPulmu,
     audioState,
     isMuted,
     fileSystem,
@@ -273,6 +282,7 @@ export async function runExecutable(
       d3d11,
       runtimeVulkan: !x86,
       pulmu: pulmu === true,
+      onPulmu,
       runtimeD3D11: preview,
       d3d11Status: d3d11?.statusWord,
       testGraphicsTransfer: d3d11?.transfer,

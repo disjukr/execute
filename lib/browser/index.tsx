@@ -48,7 +48,7 @@ export {
   type FileContents,
 } from "./file-system.js";
 
-export type { ExecuteLocale, ExecutePrinter } from "./launch";
+export type { ExecuteLocale, ExecutePrinter, PulmuEvent } from "./launch";
 export type { GuestFilePickerProvider, GuestFilePickerRequest, GuestFilePickerResult,
   GuestFilePickerEvent, GuestFilePickerNotify } from "./file-picker";
 
@@ -76,6 +76,8 @@ export interface ExecuteDesktopProps {
   d3d9FrameBudgetMs?: number | false;
   /** Enable experimental AMD64 function compilation in a background worker. */
   pulmu?: boolean;
+  /** Opt in to compiler timings and per-thread instruction counters. */
+  onPulmu?: (event: import("./launch").PulmuEvent) => void;
   locale?: ExecuteLocale;
   fileSystem: ExecuteFileSystem;
   /** Overrides the built-in Open/Save UI for this desktop. */
@@ -1069,6 +1071,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       isMuted: () => !!props.muted,
       d3d9FrameBudgetMs: props.d3d9FrameBudgetMs,
       pulmu: props.pulmu,
+      onPulmu: props.onPulmu,
       locale: props.locale,
       fileSystem,
       filePicker: props.filePicker ?? (files.enabled() ? files.picker(group,

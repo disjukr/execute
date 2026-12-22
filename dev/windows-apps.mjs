@@ -173,14 +173,15 @@ export function appServer(runtime,{inputs,manifest}) {
 if (import.meta.main) {
   const {values}=parseArgs({options:{
     ...Object.fromEntries(Object.keys(names).map(k=>[k,{type:"string"}])),
-    open:{type:"string"},runtime:{type:"string"},rebuild:{type:"boolean"},help:{type:"boolean"},
+    open:{type:"string"},runtime:{type:"string"},pulmu:{type:"boolean"},rebuild:{type:"boolean"},help:{type:"boolean"},
   }});
   if (values.help) {
-    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--rebuild]\n"+
+    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--pulmu] [--rebuild]\n"+
       "Override a detected program using --sumatra EXE, --bandizip EXE, --bandiview EXE, --blender EXE.");
   } else {
     if (values.runtime && values.rebuild) throw Error("Choose --runtime or --rebuild, not both.");
     const data=await appInputs(values);
+    data.manifest.pulmu=values.pulmu;
     data.manifest.icons=await windowsShellIcons();
     const runtime=values.runtime!==undefined ? resolve(values.runtime) : windowsTestRuntime(values.rebuild);
     if (!existsSync(join(runtime,page))) throw Error("Missing app test page. Build the runtime with --with-tests.");
