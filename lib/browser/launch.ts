@@ -78,7 +78,8 @@ export type PulmuEvent = {pid:number} & (
   | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot";
      startup?:"ready"|"pending"; elapsed:number; foldedLoops:number; unrolledLoops:number}
   | {kind:"pulmuProfiled"; pc:bigint}
-  | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; charged:bigint;
+  | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number}
+  | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
      misses:bigint; invalidated:number; final:boolean}
 );
 

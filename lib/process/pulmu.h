@@ -5,12 +5,13 @@ struct pulmu_entry {
     uint64_t pc;
     uint32_t slot;
     uint16_t span, prefix;
-    uint64_t heat;
+    uint32_t heat, cycle;
 };
 struct pulmu_map {
     size_t capacity, count;
-    uint64_t calls, retired, misses;
+    uint64_t calls, retired, misses, cycle_retired;
     struct pulmu_entry *selected;
+    unsigned capturing;
     struct pulmu_entry entries[];
 };
 
@@ -63,6 +64,8 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
                 next->calls = map->calls;
                 next->retired = map->retired;
                 next->misses = map->misses;
+                next->cycle_retired = map->cycle_retired;
+                next->capturing = map->capturing;
                 for (size_t i = 0; i < map->capacity; ++i) {
                     struct pulmu_entry entry = map->entries[i];
                     if (entry.span) *pulmu_find(next, entry.pc) = entry;
@@ -77,7 +80,16 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
     }
     struct pulmu_entry *entry = pulmu_find(map,pc);
     if (!entry->span) ++map->count;
-    *entry = (struct pulmu_entry){ pc, slot, span, prefix, 0 };
+    *entry = (struct pulmu_entry){ pc, slot, span, prefix, 0, 0 };
+    return 1;
+}
+
+EXPORT("installPulmuCycle") unsigned install_pulmu_cycle(uint64_t pc, unsigned slot) {
+    struct pulmu_map *map = active->pulmu;
+    if (!map) return 0;
+    struct pulmu_entry *entry = pulmu_find(map,pc);
+    if (!entry->span) return 0;
+    entry->cycle = slot + 1;
     return 1;
 }
 
@@ -96,7 +108,12 @@ uint64_t pulmu_lookup(struct pulmu_map *map, uint64_t pc) {
 __attribute__((import_module("browser"),import_name("retirePulmu")))
 extern void retire_pulmu(uint64_t pc);
 __attribute__((import_module("browser"),import_name("profilePulmu")))
-extern void profile_pulmu(uint64_t pc);
+extern unsigned profile_pulmu(uint64_t pc, uint64_t next, uint64_t retired, unsigned promoted);
+
+extern uint64_t pulmu_ready_code(uint64_t cpu, uint64_t va, uint64_t len);
+EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t cpu, uint64_t va, uint64_t len) {
+    return pulmu_ready_code(cpu,va,len);
+}
 
 __attribute__((import_module("thread"),import_name("callPulmu")))
 extern uint64_t call_pulmu(unsigned,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
@@ -104,7 +121,18 @@ extern uint64_t call_pulmu(unsigned,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t
 uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint64_t cpu,
                      uint64_t code, uint64_t budget, uint64_t mark_epoch, uint64_t stripes, unsigned threshold) {
     struct pulmu_entry *entry = map->selected;
-    uint64_t retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes);
+    uint64_t retired = 0;
+    if (entry->cycle) {
+        retired = call_pulmu(entry->cycle-1,state,cpu,code,budget,mark_epoch,stripes);
+        if (retired == UINT64_MAX) {
+            /* One of the predicted pages changed. Recheck the entry
+             * independently before invalidating its regular translation. */
+            entry->cycle = 0;
+            retired = 0;
+        }
+        map->cycle_retired += retired;
+    }
+    if (!retired) retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes);
     if (retired == UINT64_MAX) {
         uint64_t pc = entry->pc;
         pulmu_remove(map,entry);
@@ -115,14 +143,20 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
         ++map->calls;
         map->retired += retired;
         /* Learn once, using the same heat threshold as this CPU's JIT. */
-        if (entry->heat < threshold && (entry->heat += retired) >= threshold)
-            profile_pulmu(entry->pc);
+        unsigned promoted = 0;
+        if (entry->heat < threshold) {
+            promoted = retired >= threshold - entry->heat;
+            entry->heat = promoted ? threshold : entry->heat + (unsigned)retired;
+        }
+        if (promoted || map->capturing)
+            map->capturing = profile_pulmu(entry->pc, ((const uint64_t *)state)[16], retired, promoted);
     } else ++map->misses;
     return retired;
 }
 
 EXPORT("pulmuCalls") uint64_t pulmu_calls(void) { return active->pulmu ? active->pulmu->calls : 0; }
 EXPORT("pulmuRetired") uint64_t pulmu_retired(void) { return active->pulmu ? active->pulmu->retired : 0; }
+EXPORT("pulmuCycleRetired") uint64_t pulmu_cycle_retired(void) { return active->pulmu ? active->pulmu->cycle_retired : 0; }
 EXPORT("pulmuMisses") uint64_t pulmu_misses(void) { return active->pulmu ? active->pulmu->misses : 0; }
 /* Includes kwemu's charge for repeated string operations. */
 EXPORT("threadInstructionCharge") uint64_t thread_instruction_charge(void) { return active ? active->icount : 0; }

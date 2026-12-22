@@ -1,22 +1,36 @@
 diff --git a/src/x64/tier.zig b/src/x64/tier.zig
-index c3677fad..07bfd6aa 100644
+index c3677fad..7fed026f 100644
 --- a/src/x64/tier.zig
 +++ b/src/x64/tier.zig
-@@ -525,6 +525,13 @@ extern "browser" fn publishSharedJit(index: u32, generation: u64, pc: u64, bytes
+@@ -525,6 +525,27 @@ extern "browser" fn publishSharedJit(index: u32, generation: u64, pc: u64, bytes
  extern "browser" fn retireSharedJit(index: u32, generation: u64) void;
  extern fn shared_jit_enter(index: u32, generation: u64, x: u64, cpu: u64, irq: u64, budget: u64) u64;
  var shared_threshold: u32 = 0;
 +
 +// Optional function tier. The embedding owns a per-worker map which is
-+// stable during run(). Generated code imports only the process memory.
++// stable during run(). A trace can also probe extra executable pages.
 +const pulmu = @hasDecl(@import("kw_h"), "KW_PULMU");
 +extern fn pulmu_context() ?*anyopaque;
 +extern fn pulmu_lookup(table: *anyopaque, pc: u64) u64;
 +extern fn pulmu_enter(table: *anyopaque, slot: u32, x: u64, cpu: u64, code: u64, budget: u64, mark_epoch: u64, stripes: u64, threshold: u32) u64;
++
++// Extra trace pages must already have a live execute translation and a
++// published code mark on this CPU. A prediction must never raise a fault.
++export fn pulmu_ready_code(cpu_addr: u64, va: u64, len: u64) u64 {
++    if (comptime !pulmu) return 0;
++    comptime std.debug.assert(@offsetOf(Regs, "rip") == 16 * 8);
++    const cpu: *Cpu = @ptrFromInt(@as(usize, @intCast(cpu_addr)));
++    const off = va & page_mask;
++    if (va >> 47 != 0 or len == 0 or len > 4096 - off) return 0;
++    if (cpu.execGenOf(va) == 0) return 0;
++    const host = cpu.execHostOf(va) catch return 0;
++    if (!cpu.readyCodePage(va, host, chunkBits(off, off + len - 1))) return 0;
++    return host;
++}
  const requested = std.math.maxInt(u32);
  const disabled = requested-1;
  export fn setSharedJitThreshold(threshold: u32) void { shared_threshold = threshold; }
-@@ -903,6 +910,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -903,6 +924,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
      var xb: *const Block = undefined;
      var pins: RunPins = .{};
      defer pins.release();
@@ -24,7 +38,7 @@ index c3677fad..07bfd6aa 100644
  
      while (true) {
          left -|= takeRepCharge(cpu);
-@@ -915,6 +923,29 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -915,6 +937,29 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
              return trapEvent(cpu, regs);
          };
          const key = pc_va | (@as(u64, @intFromBool(regs.is_compat != 0)) << 63);
