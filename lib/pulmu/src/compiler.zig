@@ -233,6 +233,10 @@ export fn hoisted() u32 {
     return options.motion.moved;
 }
 
+export fn hoistedProbes() u32 {
+    return options.motion.probes;
+}
+
 export fn emit(repeat_scan: bool) ?[*]const u8 {
     const g = graph orelse return null;
     options.batches = batches;

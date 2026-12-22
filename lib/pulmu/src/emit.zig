@@ -724,7 +724,7 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph, options: Options) ![]const u8 {
     // intervening block, including a branch around its last use.
     for (g.blocks) |b| {
         for (b.nodes.items) |*n| {
-            if (!n.pinned) continue;
+            if (!n.pinned or n.hoisted) continue;
             n.local = first;
             first += 1;
         }
@@ -747,7 +747,9 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph, options: Options) ![]const u8 {
                 const n = &block.nodes.items[move.node];
                 if (n.e.a != ir.none) get(&c, block, n.e.a);
                 if (n.e.b != ir.none) get(&c, block, n.e.b);
-                pure(&c, block, n.e);
+                if (n.e.op == .probe_read) {
+                    translate(&c, block, n.*, layout.depth);
+                } else pure(&c, block, n.e);
                 c.set(n.local);
             }
         }

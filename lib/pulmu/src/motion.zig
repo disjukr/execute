@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Move pure loop-invariant expressions into the structured loop's
-//! preheader. No guest access, probe, condition guard or sequence counter
-//! may move, even when its address is loop invariant.
+//! Move pure invariants and the first read translation of a structured
+//! loop header to its preheader. Guest data and all stores stay in place.
 const std = @import("std");
 const ir = @import("ir.zig");
 const Flow = @import("flow.zig").Flow;
@@ -13,9 +12,21 @@ const ordered = ir.all + 1;
 const Move = struct { block: u32, node: u32 };
 const Group = std.ArrayList(Move);
 
+// A header always executes on loop entry. The first read probe can
+// fail here with exactly its original snapshot. Later laps retain the
+// same CPU TLB under the mapping lease and still poll both epochs.
+fn headerProbe(b: *const ir.Block, n: *const ir.Node) bool {
+    if (b.scan != null or n.e.op != .probe_read or n.translation != null) return false;
+    const guard = n.guard orelse return false;
+    if (guard.retired != 0 or guard.offset != b.start) return false;
+    for (guard.state, 0..) |v, slot| if (v != slot) return false;
+    return true;
+}
+
 pub const Plan = struct {
     groups: []Group = &.{},
     moved: u32 = 0,
+    probes: u32 = 0,
 
     pub fn init(gpa: std.mem.Allocator, g: Graph, flow: Flow, layout: Layout) !Plan {
         // A dispatch loop can enter a block without passing a Wasm
@@ -32,9 +43,22 @@ pub const Plan = struct {
             const where = try gpa.alloc(u32, b.nodes.items.len);
             @memset(where, ir.none);
             var any = false;
+            var first = true;
             for (b.nodes.items, ir.slots..) |*n, r| {
                 deps[r] = ordered;
-                if (n.live != .hot or n.e.op.ordered()) continue;
+                if (n.e.op.ordered()) {
+                    const eligible = first and i == inner and n.live == .hot and headerProbe(b, n);
+                    first = false;
+                    if (!eligible or !layout.hasLoop(i)) continue;
+                    const mask = deps[n.e.a];
+                    if (mask & (ordered | flow.info[i].writes) != 0) continue;
+                    where[r - ir.slots] = i;
+                    n.hoisted = true;
+                    any = true;
+                    plan.probes += 1;
+                    continue;
+                }
+                if (n.live != .hot) continue;
                 var mask: ir.Mask = 0;
                 for ([_]ir.Ref{ n.e.a, n.e.b, n.e.c }) |ref| {
                     if (ref != ir.none) mask |= deps[ref];
@@ -57,7 +81,7 @@ pub const Plan = struct {
                 if (!n.hoisted) continue;
                 // A single user in the same preheader can consume its
                 // operand directly from the stack. Exit users need a local.
-                if (n.uses == 1) {
+                if (!n.e.op.ordered() and n.uses == 1) {
                     var it = uses.consumers(@intCast(j + ir.slots));
                     if (it.next()) |ref| {
                         if (where[ref - ir.slots] == where[j]) {

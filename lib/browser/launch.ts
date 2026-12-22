@@ -90,6 +90,7 @@ interface PulmuMetrics {
   reused?:number;
   transfers?:number;
   hoisted?:number;
+  hoistedProbes?:number;
   guards?:number;
   memoryPhis?:number;
   subranges?:number;
