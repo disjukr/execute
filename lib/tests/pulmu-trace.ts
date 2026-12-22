@@ -5,7 +5,7 @@ function collect() {
   const threads = new Map<string, Extract<PulmuEvent, {kind:"pulmuStats"}>>();
   const reasons = {entry:0, pdata:0, hot:0, profile:0};
   const startup = {ready:0, pending:0};
-  let folded = 0, unrolled = 0, learned = 0, cycles = 0;
+  let folded = 0, unrolled = 0, learned = 0, cycles = 0, replayed = 0;
   Object.assign(window, {
     pulmuStats() {
       let retired = 0n, cycleRetired = 0n, charged = 0n, calls = 0n, misses = 0n;
@@ -18,7 +18,7 @@ function collect() {
       }
       return {
         retired:String(retired), cycleRetired:String(cycleRetired), charged:String(charged), calls:String(calls), misses:String(misses),
-        threads:threads.size, learned, cycles, folded, unrolled, reasons:{...reasons}, startup:{...startup},
+        threads:threads.size, learned, cycles, replayed, folded, unrolled, reasons:{...reasons}, startup:{...startup},
       };
     },
   });
@@ -31,8 +31,10 @@ function collect() {
       if (event.startup) ++startup[event.startup];
       folded += event.foldedLoops;
       unrolled += event.unrolledLoops;
-    } else if (event.kind === "pulmuCycle") ++cycles;
-    else ++learned;
+    } else if (event.kind === "pulmuCycle") {
+      ++cycles;
+      if (event.replay) ++replayed;
+    } else ++learned;
     console.debug("Pulmu", event);
   };
 }

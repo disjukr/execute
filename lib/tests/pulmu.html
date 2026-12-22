@@ -6,8 +6,9 @@ const result = document.querySelector("#status");
 const baseURL = new URL("../assets/", location.href);
 const events = [];
 const threads = new Set();
-const name = location.search === "?threads" ? "pulmu-threads.exe" :
-  location.search === "?cycle" ? "pulmu-cycle.exe" : "pulmu.exe";
+const args = new URLSearchParams(location.search);
+const name = args.has("threads") ? "pulmu-threads.exe" :
+  args.has("cycle") ? "pulmu-cycle.exe" : "pulmu.exe";
 try {
   const [module, file] = await Promise.all([
     WebAssembly.compileStreaming(fetch(new URL("process.wasm", baseURL))),
@@ -38,6 +39,7 @@ try {
         result.dataset.profiled = "yes";
       } else if (event.kind === "pulmuCycle") {
         result.dataset.cycle = String(event.length);
+        if (event.replay) result.dataset.replayed = "yes";
       } else {
         events.push(event.reason);
         if (event.prefix) result.dataset.backward = "yes";

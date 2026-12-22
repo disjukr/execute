@@ -90,6 +90,9 @@ EXPORT("installPulmuCycle") unsigned install_pulmu_cycle(uint64_t pc, unsigned s
     struct pulmu_entry *entry = pulmu_find(map,pc);
     if (!entry->span) return 0;
     entry->cycle = slot + 1;
+    /* A cycle must earn its own launch hint, independently of the
+     * retired count that triggered sampling of the original function. */
+    entry->heat = 0;
     return 1;
 }
 
@@ -128,10 +131,12 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
             /* One of the predicted pages changed. Recheck the entry
              * independently before invalidating its regular translation. */
             entry->cycle = 0;
+            entry->heat = threshold;
             retired = 0;
         }
         map->cycle_retired += retired;
     }
+    const unsigned learnable = !entry->cycle || retired != 0;
     if (!retired) retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes);
     if (retired == UINT64_MAX) {
         uint64_t pc = entry->pc;
@@ -144,7 +149,7 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
         map->retired += retired;
         /* Learn once, using the same heat threshold as this CPU's JIT. */
         unsigned promoted = 0;
-        if (entry->heat < threshold) {
+        if (learnable && entry->heat < threshold) {
             promoted = retired >= threshold - entry->heat;
             entry->heat = promoted ? threshold : entry->heat + (unsigned)retired;
         }
