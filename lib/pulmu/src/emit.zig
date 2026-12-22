@@ -77,21 +77,38 @@ fn enter(c: *Code, g: Graph) void {
     c.byte(0x56); // gt_u, the CPU validated one executable page
     c.rejectIf();
 
-    // Compare the exact source bytes, including direct branch displacements.
-    // Never read beyond the validated span, even in the final partial word.
-    var pos: usize = 0;
-    inline for (.{ 8, 4, 2, 1 }, .{ 0x29, 0x35, 0x33, 0x31 }) |n, op| {
-        while (pos + n <= g.span.len) : (pos += n) {
-            const T = std.meta.Int(.unsigned, n * 8);
+    // Validate every source byte with one conditional branch. Overlap
+    // the last vector with the previous one to stay on the checked page.
+    if (g.span.len >= 16) {
+        var pos: usize = 0;
+        while (true) {
             c.get(code);
-            c.mem(op, 0, pos);
-            c.lit(std.mem.readInt(T, g.span[pos..][0..n], .little));
-            c.byte(0x52);
-            // A stale translation is distinct from a transient guard
-            // miss. The embedding retires it and resumes at the same PC.
-            c.bytes("\x04\x40\x42\x7f\x0f\x0b"); // if return -1 end
+            c.byte(0xfd);
+            c.mem(0, 0, pos); // v128.load
+            c.bytes("\xfd\x0c"); // v128.const
+            c.bytes(g.span[pos..][0..16]);
+            c.bytes("\xfd\x51"); // v128.xor
+            if (pos != 0) c.bytes("\xfd\x50"); // v128.or
+            if (pos + 16 == g.span.len) break;
+            pos = @min(pos + 16, g.span.len - 16);
+        }
+        c.bytes("\xfd\x53"); // v128.any_true
+    } else {
+        var pos: usize = 0;
+        inline for (.{ 8, 4, 2, 1 }, .{ 0x29, 0x35, 0x33, 0x31 }) |n, op| {
+            if (pos + n <= g.span.len) {
+                const T = std.meta.Int(.unsigned, n * 8);
+                c.get(code);
+                c.mem(op, 0, pos);
+                c.lit(std.mem.readInt(T, g.span[pos..][0..n], .little));
+                c.byte(0x52);
+                if (pos != 0) c.byte(0x72);
+                pos += n;
+            }
         }
     }
+    // A stale translation is distinct from a transient guard miss.
+    c.bytes("\x04\x40\x42\x7f\x0f\x0b"); // if return -1 end
     c.get(budget);
     c.set(left);
     for (0..ir.slots) |i| {
