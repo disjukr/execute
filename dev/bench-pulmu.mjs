@@ -14,7 +14,7 @@ const {values} = parseArgs({options:{
   baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, detail:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--hot | --inline | --dll teb|heap|alloc|crt|pack|link|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
+  console.log("pnpm bench:pulmu [--hot | --inline | --dll teb|heap|alloc|crt|pack|link|branch|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.");
   process.exit(0);
 }
@@ -25,6 +25,7 @@ const dlls = {
   crt:{fixture:"crt", description:"Win64 UCRT, 400,000 length and comparison calls across pages"},
   pack:{fixture:"pack", description:"Win64 UCRT, 300,000 string searches in lazy DLL modules"},
   link:{fixture:"link", description:"Win64 KernelBase, 300,000 SID field lookups with last-error checks"},
+  branch:{fixture:"branch", description:"Win64 Shlwapi, 300,000 decimal, hexadecimal and rejected string conversions"},
   thunk:{fixture:"thunk", description:"Win64 UCRT, 1,000,000 variable-length calls through an import jump"},
 };
 if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll "+Object.keys(dlls).join(", "));
@@ -114,6 +115,7 @@ console.log(godot ? "Godot Win64, navigation to checked GDScript exit ("+iterati
       values.inline ? "AMD64 indirect call and return, 2,000,000 iterations" : "AMD64 register sum, 32,000,000 iterations"))+
     ", process-group start to checked exit (assets loaded)");
 await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
+  const linkedFixture = values.dll === "link" || values.dll === "branch";
   async function run(name, trace = false) {
     // Consecutive samples may use the same URL. Force a new document,
     // including when switching between tracing and timed runs.
@@ -198,9 +200,9 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         assert.ok(Number(stats.builtinCalls)>0, "No verified heap gate calls");
       if ((name === "pulmu" || name === "jit") && values.dll === "crt")
         assert.ok(Number(stats.precompiledRetired)>0, "No precompiled UCRT execution");
-      if ((name === "pulmu" || name === "jit") && (values.dll === "pack" || values.dll === "link"))
+      if ((name === "pulmu" || name === "jit") && (values.dll === "pack" || linkedFixture))
         assert.ok(Number(stats.packedRetired)>0, "No lazy DLL execution");
-      if (values.detail || (values.dll === "link" && (name === "pulmu" || name === "jit"))) {
+      if (values.detail || (linkedFixture && (name === "pulmu" || name === "jit"))) {
         const rows = await evaluate("window.pulmuFunctions?.() ?? []");
         if (values.detail && rows.length) {
           console.log("    Worker ms  image+RVA  tier/source  calls  retired  misses  trace  longest");
@@ -210,8 +212,9 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
               "  "+tier+"/"+(cache ?? "fresh")+(linked ? "+call" : "")+"  "+[calls,retired,misses,traced,longest].join("  "));
           }
         }
-        if (values.dll === "link" && (name === "pulmu" || name === "jit"))
-          assert.ok(rows.some(row => row.linked && Number(row.retired) > Number(row.traced)), "No linked DLL entry ran");
+        if (linkedFixture && (name === "pulmu" || name === "jit"))
+          assert.ok(rows.some(row => row.linked && Number(row.retired) > Number(row.traced) &&
+            (values.dll !== "branch" || /shlwapi\.dll$/i.test(row.image))), "No linked DLL entry ran");
       }
       if (name === "jit") assert.equal(stats.retired, stats.precompiledRetired);
     }
@@ -220,7 +223,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   // Verify selection and execution separately so per-slice telemetry
   // cannot inflate the measured cost of one CPU tier.
   console.log("Unmeasured warm-up and profile verification");
-  const packaged = ["crt","pack","link","thunk"].includes(values.dll);
+  const packaged = ["crt","pack","link","branch","thunk"].includes(values.dll);
   await run("jit", packaged);
   const cold = await run("pulmu",true);
   assert.ok(cold.stats.learned, "No launch profile written");

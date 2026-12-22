@@ -10,7 +10,7 @@ const events = [];
 const threads = new Set();
 const groups = new Set();
 const args = new URLSearchParams(location.search);
-const fixture = ["heap", "leaf", "threads", "locks", "cycle", "crt", "pack", "link", "thunk", "alloc", "hot", "inline", "retarget"].find(key => args.has(key));
+const fixture = ["heap", "leaf", "threads", "locks", "cycle", "crt", "pack", "link", "branch", "thunk", "alloc", "hot", "inline", "retarget"].find(key => args.has(key));
 const name = fixture ? `pulmu-${fixture}.exe` : "pulmu.exe";
 try {
   const [module, file] = await Promise.all([
@@ -20,10 +20,13 @@ try {
   const path = "C:\\Programs\\" + name;
   const files = {[path]:file};
   const crt = fixture === "crt" || fixture === "pack" || fixture === "thunk" || fixture === "alloc";
-  if (fixture === "threads" || fixture === "locks" || fixture === "link" || crt) {
+  if (fixture === "threads" || fixture === "locks" || fixture === "link" || fixture === "branch" || crt) {
     files["kernelbase.dll"] =
       new Uint8Array(await (await fetch(new URL("kernelbase.dll", baseURL))).arrayBuffer());
   }
+  if (fixture === "branch") await Promise.all(["shlwapi.dll","version.dll","user32.dll","gdi32.dll"].map(async name => {
+    files[name] = new Uint8Array(await (await fetch(new URL(name, baseURL))).arrayBuffer());
+  }));
   if (crt)
     files["ucrtbase.dll"] = new Uint8Array(await (await fetch(new URL("ucrtbase.dll", baseURL))).arrayBuffer());
   const start = performance.now();

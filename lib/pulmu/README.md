@@ -125,6 +125,10 @@ address and the result is smaller than the two optimized bodies combined.
 The callee retains its standalone entry for other callers. Packed pairs use
 the CPU's regular live pointer for the caller and a guarded page probe
 for the callee. A failed probe leaves the original x86 PC untouched.
+Run `pnpm bench:pulmu --dll branch --detail` to exercise Shlwapi's
+`StrToIntExW` with decimal, hexadecimal and invalid strings. Both the
+JIT and dynamic Pulmu runs use the linked offline code. Pass a runtime
+from before a packaging change with `--baseline DIR` to isolate its effect.
 
 Build with `--with-tests` to inspect `tests/pulmu-libraries.json` in
 the output directory. It lists each DLL, export and unwind counts, direct
