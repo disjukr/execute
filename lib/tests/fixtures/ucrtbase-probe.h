@@ -520,10 +520,59 @@ static void check_ucrtbase_dwm_imports(HMODULE module)
     REQUIRE(print_line("UCRT puts probe")==0 && print_line("")==0 && !flush(stream(1)),208);
 }
 
+static void check_ucrtbase_short_copies(HMODULE module)
+{
+    typedef void *(__cdecl *copy_fn)(void *, const void *, size_t);
+    copy_fn functions[] = {
+        (copy_fn)required(module, "memcpy"), (copy_fn)required(module, "memmove")
+    };
+    BYTE *pages = VirtualAlloc(NULL, 8192, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    DWORD old;
+    REQUIRE(pages && VirtualProtect(pages + 4096, 4096, PAGE_NOACCESS, &old), 209);
+    BYTE *p = pages + 4096 - 40;
+    for (unsigned f = 0; f < 2; ++f) {
+        for (unsigned n = 0; n <= 33; ++n) {
+            // Either end may touch the inaccessible page. Include identical
+            // addresses and overlap in both directions.
+            for (unsigned mode = 0; mode < 3; ++mode) {
+                unsigned src = 40 - n - (mode == 1), dst = 40 - n - (mode == 2);
+                for (unsigned i = 0; i < 40; ++i) p[i] = (BYTE)i;
+                REQUIRE(functions[f](p + dst, p + src, n) == p + dst, 210);
+                for (unsigned i = 0; i < 40; ++i) {
+                    unsigned expected = i >= dst && i < dst + n ? src + (i - dst) : i;
+                    REQUIRE(p[i] == expected, 211);
+                }
+            }
+        }
+    }
+    REQUIRE(VirtualFree(pages, 0, MEM_RELEASE), 212);
+}
+
+static void check_ucrtbase_bulk_compare(HMODULE module)
+{
+    int (__cdecl *compare)(const void *, const void *, size_t) = (void *)required(module, "memcmp");
+    BYTE a[276], b[276];
+    for (unsigned i = 0; i < 273; ++i) a[i + 1] = b[i + 2] = (BYTE)i;
+    REQUIRE(!compare(a + 1, b + 2, 273), 213);
+    for (unsigned i = 248; i < 273; ++i) {
+        // A larger later byte must not change the sign inside a word.
+        BYTE original = a[i + 1];
+        a[i + 1] = 0;
+        b[i + 2] = 0xff;
+        a[i + 2] = 0xff;
+        b[i + 3] = 0;
+        REQUIRE(compare(a + 1, b + 2, 273) < 0 && compare(b + 2, a + 1, 273) > 0, 214);
+        a[i + 1] = b[i + 2] = original;
+        a[i + 2] = b[i + 3] = (BYTE)(i + 1);
+    }
+}
+
 static void check_ucrtbase(void)
 {
     HMODULE module = LoadLibraryW(L"ucrtbase.dll");
     REQUIRE(module, 1);
+    check_ucrtbase_short_copies(module);
+    check_ucrtbase_bulk_compare(module);
     check_aligned_heap(module);
     secure_copy copy = (secure_copy)GetProcAddress(module, "wcsncpy_s");
     calloc_fn allocate = (calloc_fn)GetProcAddress(module, "calloc");

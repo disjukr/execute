@@ -77,6 +77,30 @@ typedef struct { int this_offset,vbase_descr,vbase_offset; } this_ptr_offsets;
 
 unsigned GuiRequest(HWND,unsigned,unsigned,unsigned *);
 #include "../../process/bulk.h"
+
+/* Wine's memcpy also supports overlap. Load both ends before storing
+ * either, and keep every load inside the requested range. Constant
+ * widths let clang use unaligned guest loads even with -fno-builtin. */
+static inline void *copy_small(void *dst, const void *src, size_t n)
+{
+    unsigned char *d = dst;
+    const unsigned char *s = src;
+#define COPY_ENDS(width) do { \
+        unsigned char first[width], last[width]; \
+        __builtin_memcpy(first, s, width); \
+        __builtin_memcpy(last, s + n - (width), width); \
+        __builtin_memcpy(d, first, width); \
+        __builtin_memcpy(d + n - (width), last, width); \
+    } while (0)
+    if (n >= 16) COPY_ENDS(16);
+    else if (n >= 8) COPY_ENDS(8);
+    else if (n >= 4) COPY_ENDS(4);
+    else if (n >= 2) COPY_ENDS(2);
+    else if (n) *d = *s;
+#undef COPY_ENDS
+    return dst;
+}
+
 static BOOL crt_random(void *output,ULONG bytes)
 {
     return GuiRequest(NULL,GUI_GUEST_RANDOM,bytes,output)!=0;

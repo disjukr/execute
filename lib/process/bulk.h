@@ -13,10 +13,12 @@ static unsigned bulk_memory(unsigned kind,uintptr_t address)
     struct bulk_request q;
     if (!guest_can_access(address,sizeof(q),READ)) return 0;
     guest_read(&q,address,sizeof(q));
-    if (!q.count || q.count>16*1024*1024) return 0;
+    if (!q.count) return 0;
     // Return index+1, including count+1 for a miss. Zero requests Wine
     // fallback for fragmented ranges and searches ending before a guard.
     if (kind==BULK_FIND_BYTE || kind==BULK_FIND_WORD) {
+        // Only searches encode the length in an unsigned return value.
+        if (q.count>=UINT32_MAX) return 0;
         if (kind==BULK_FIND_WORD) {
             if (q.first&1) return 0;
             const uint16_t *p=guest_linear(q.first,2*q.count,READ);
@@ -42,7 +44,16 @@ static unsigned bulk_memory(unsigned kind,uintptr_t address)
         return 1;
     }
     if (kind!=BULK_COMPARE) return 0;
-    for (size_t i=0;i<q.count;i++)
+    size_t i=0;
+    while (q.count-i>=sizeof(uint64_t)) {
+        uint64_t x,y;
+        __builtin_memcpy(&x,a+i,sizeof(x));
+        __builtin_memcpy(&y,b+i,sizeof(y));
+        if (x!=y) break;
+        i+=sizeof(x);
+    }
+    // Compare the first differing byte in address order, including the tail.
+    for (;i<q.count;i++)
         if (a[i]!=b[i]) return a[i]<b[i]?1:3;
     return 2;
 }
