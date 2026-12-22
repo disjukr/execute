@@ -8,6 +8,7 @@ pub const Code = struct {
     gpa: std.mem.Allocator,
     data: std.ArrayList(u8) = .empty,
     failed: bool = false,
+    bindings: u32 = 0,
     last_set: ?struct { index: usize, start: usize, end: usize } = null,
 
     pub fn byte(c: *Code, n: u8) void {
@@ -85,9 +86,31 @@ pub const Code = struct {
         m.bytes("\x60\x07\x7e\x7e\x7e\x7e\x7e\x7e\x7e\x01\x7e");
         if (trace) m.bytes("\x60\x03\x7e\x7e\x7e\x01\x7e");
         // (import "env" "memory" (memory i64 0 262144 shared))
-        m.bytes(if (trace) "\x02\x1d\x02" else "\x02\x12\x01");
-        m.bytes("\x03env\x06memory\x02\x07\x00\x80\x80\x10");
-        if (trace) m.bytes("\x03env\x04page\x00\x01");
+        const memory = "\x03env\x06memory\x02\x07\x00\x80\x80\x10";
+        const page = "\x03env\x04page\x00\x01";
+        if (c.bindings == 0) {
+            m.bytes(if (trace) "\x02\x1d\x02" else "\x02\x12\x01");
+            m.bytes(memory);
+            if (trace) m.bytes(page);
+        } else {
+            // Each instance supplies immutable i64 DLL bases by index.
+            std.debug.assert(trace);
+            var imports = Code{ .gpa = c.gpa };
+            imports.uint(2 + c.bindings);
+            imports.bytes(memory);
+            imports.bytes(page);
+            for (1..c.bindings + 1) |i| {
+                var buf: [16]u8 = undefined;
+                const name = std.fmt.bufPrint(&buf, "{d}", .{i}) catch unreachable;
+                imports.bytes("\x03env");
+                imports.uint(name.len);
+                imports.bytes(name);
+                imports.bytes("\x03\x7e\x00");
+            }
+            if (imports.failed) return error.OutOfMemory;
+            m.indexed(2, imports.data.items.len);
+            m.bytes(imports.data.items);
+        }
         m.bytes("\x03\x02\x01\x00\x07\x05\x01\x01f\x00");
         m.byte(@intFromBool(trace));
         var decl = Code{ .gpa = c.gpa };

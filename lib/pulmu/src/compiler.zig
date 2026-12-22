@@ -309,34 +309,46 @@ export fn linkedInfo() ?[*]const u32 {
 }
 
 // The worker packs one little-endian header before each live snapshot.
-// A call may enter a DLL more than 4 GiB from its caller. PCs belong
-// to the current worker only. Persistent profiles still use image RVAs.
+// Unbound traces use the current worker's PCs. Portable traces use
+// RVAs and each foreign image has its own immutable Wasm global.
 export fn compileTrace() ?[*]const u8 {
-    return compileMembers(null, false, false, false);
+    return compileMembers(null, false, false, false, false);
 }
 
 export fn compileForward() ?[*]const u8 {
-    return compileMembers(null, false, false, true);
+    return compileMembers(null, false, false, true, false);
 }
 
 export fn compilePath(end: u64, continuation: bool, packaged: bool) ?[*]const u8 {
     if (end >> 47 != 0) return null;
-    return compileMembers(end, continuation, packaged, false);
+    return compileMembers(end, continuation, packaged, false, false);
 }
 
-fn compileMembers(end: ?u64, continuation: bool, packaged: bool, forward: bool) ?[*]const u8 {
+export fn compileBound(end: u64, open: bool, continuation: bool, forward: bool) ?[*]const u8 {
+    if (end >> 32 != 0 or (continuation and !open) or (open and forward)) return null;
+    return compileMembers(if (open) end else null, continuation, false, forward, true);
+}
+
+fn compileMembers(end: ?u64, continuation: bool, packaged: bool, forward: bool, bound: bool) ?[*]const u8 {
     const gpa = arena.allocator();
     var members: std.ArrayList(trace.Member) = .empty;
+    var bindings: u32 = 0;
     var rest = input;
     while (rest.len != 0) {
         if (rest.len < 16) return null;
-        const pc = std.mem.readInt(u64, rest[0..8], .little);
+        var pc = std.mem.readInt(u64, rest[0..8], .little);
         const pre = std.mem.readInt(u16, rest[8..10], .little);
         const retired = std.mem.readInt(u16, rest[10..12], .little);
         const len = std.mem.readInt(u32, rest[12..16], .little);
         rest = rest[16..];
         if (retired == 0 or retired > len or len > rest.len or pre >= len) return null;
         if (pc >> 47 != 0 or pre > pc & 4095 or len - pre > 4096 - (pc & 4095)) return null;
+        if (bound) {
+            const image: u32 = @intCast(pc >> 32);
+            if (image > bindings + 1 or (members.items.len == 0 and image != 0)) return null;
+            bindings = @max(bindings, image);
+            pc = @import("relocation.zig").expand(image, @truncate(pc));
+        }
         members.append(gpa, .{ .pc = pc, .prefix = pre, .retired = retired, .bytes = rest[0..len] }) catch return null;
         rest = rest[len..];
     }
@@ -352,7 +364,7 @@ fn compileMembers(end: ?u64, continuation: bool, packaged: bool, forward: bool) 
         path.blocks = graph.?.blocks[0..1];
         options.batches = batches;
         options.repeat_scan = true;
-        output = backend.emitTrace(gpa, path, true, options) catch return null;
+        output = backend.emitTrace(gpa, path, true, bindings, options) catch return null;
         return output.ptr;
     }
     const path = if (continuation)
@@ -360,6 +372,6 @@ fn compileMembers(end: ?u64, continuation: bool, packaged: bool, forward: bool) 
     else
         trace.Trace.build(gpa, members.items, end) catch return null;
     if (packaged and (path.members.len != 2 or path.members[0].prefix != 0 or path.blocks.len != 1)) return null;
-    output = backend.emitTrace(gpa, path, packaged, .{}) catch return null;
+    output = backend.emitTrace(gpa, path, packaged, bindings, .{}) catch return null;
     return output.ptr;
 }

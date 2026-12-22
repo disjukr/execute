@@ -4,6 +4,7 @@ const x86 = @import("decode.zig");
 const ir = @import("ir.zig");
 const integer = @import("integer.zig");
 const xmm = @import("xmm.zig");
+const relocation = @import("relocation.zig");
 const Block = ir.Block;
 const Ref = ir.Ref;
 
@@ -49,8 +50,8 @@ fn address(b: *Block, i: x86.Insn, next: u64) !Ref {
             a = try b.binary(.add, a, b.state[base]);
         }
     } else if (raw.mod() == 0 and raw.modrm & 7 == 5) {
-        const rip = try b.value(.{ .op = .rip });
-        a = try b.binary(.add, rip, try b.binary(.add, a, try b.imm(next)));
+        const rip = try b.value(.{ .op = .rip, .imm = relocation.index(next) });
+        a = try b.binary(.add, rip, try b.binary(.add, a, try b.imm(relocation.offset(next))));
     } else {
         a = try b.binary(.add, a, b.state[raw.rmField()]);
     }
@@ -100,7 +101,8 @@ fn memoryAddress(b: *Block, i: x86.Insn, next: u64) !Ref {
 }
 
 fn relative(b: *Block, offset: u64) !Ref {
-    return b.binary(.add, try b.value(.{ .op = .rip }), try b.imm(offset));
+    const origin = try b.value(.{ .op = .rip, .imm = relocation.index(offset) });
+    return b.binary(.add, origin, try b.imm(relocation.offset(offset)));
 }
 
 fn alu(b: *Block, i: x86.Insn, a: Ref, v: Ref) !Ref {

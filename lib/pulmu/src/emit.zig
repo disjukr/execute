@@ -2,6 +2,7 @@
 const std = @import("std");
 const kw = @import("kw");
 const ir = @import("ir.zig");
+const relocation = @import("relocation.zig");
 const Graph = @import("graph.zig").Graph;
 const Trace = @import("trace.zig").Trace;
 const Code = @import("wasm.zig").Code;
@@ -199,6 +200,21 @@ fn leave(c: *Code, changed: ir.Mask) void {
     c.bytes("\x7d\x0b");
 }
 
+fn imageBase(c: *Code, image: u32) void {
+    if (image == 0) {
+        c.get(entry);
+    } else {
+        std.debug.assert(image <= c.bindings);
+        c.indexed(0x23, image - 1); // global.get
+    }
+}
+
+fn addressOf(c: *Code, pc: u64) void {
+    imageBase(c, relocation.index(pc));
+    c.lit(relocation.offset(pc));
+    c.byte(0x7c);
+}
+
 fn get(c: *Code, b: *const ir.Block, r: ir.Ref) void {
     if (r < ir.slots) {
         c.get(args + r);
@@ -207,7 +223,7 @@ fn get(c: *Code, b: *const ir.Block, r: ir.Ref) void {
     const n = &b.nodes.items[r - ir.slots];
     switch (n.e.op) {
         .constant => c.lit(n.e.imm),
-        .rip => c.get(entry),
+        .rip => imageBase(c, @intCast(n.e.imm)),
         else => if (n.local == ir.none) {
             if (n.e.a != ir.none) get(c, b, n.e.a);
             if (n.e.b != ir.none) get(c, b, n.e.b);
@@ -250,9 +266,7 @@ fn sideExit(c: *Code, b: *const ir.Block, s: *const ir.Snapshot, depth: usize) v
         c.byte(0x7d);
         c.set(left);
     }
-    c.get(entry);
-    c.lit(s.offset);
-    c.byte(0x7c);
+    addressOf(c, s.offset);
     c.set(resume_pc);
     var changed: ir.Mask = 0;
     const stamp = c.data.items.len;
@@ -718,8 +732,11 @@ fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch, pend
     if (b.target != ir.none) {
         get(c, b, b.target);
     } else {
-        c.get(entry);
-        choose(c, conditional, b.taken, b.next);
+        // A conditional edge and its fallthrough use the same rel32
+        // origin, including branches that leave the guarded span.
+        std.debug.assert(!conditional or relocation.index(b.next) == relocation.index(b.taken));
+        imageBase(c, relocation.index(b.next));
+        choose(c, conditional, relocation.offset(b.taken), relocation.offset(b.next));
         c.byte(0x7c);
     }
     c.set(resume_pc);
@@ -836,8 +853,8 @@ fn emitBody(prelude: Code, g: Graph, options: Options) ![]const u8 {
 // A trace can cross pages through calls, returns and indirect jumps.
 // Check all executable mappings and bytes before touching guest state.
 // Keep the register file in locals over successive laps of the cycle.
-pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace, checked_entry: bool, options: Options) ![]const u8 {
-    var c = Code{ .gpa = gpa };
+pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace, checked_entry: bool, bindings: u32, options: Options) ![]const u8 {
+    var c = Code{ .gpa = gpa, .bindings = bindings };
     checkEntry(&c, trace.blocks[0].count);
     c.get(entry);
     c.lit(trace.members[0].pc);
@@ -850,9 +867,7 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace, checked_entry: bool, opti
     if (trace.end) |to| {
         // The continuation is outside our source spans. Check it again
         // after relocation, before a call or return can commit its RSP.
-        c.get(entry);
-        c.lit(to);
-        c.byte(0x7c);
+        addressOf(&c, to);
         c.lit(47);
         c.bytes("\x88\xa7");
         c.rejectIf();
@@ -866,9 +881,7 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace, checked_entry: bool, opti
             continue;
         }
         c.get(cpu);
-        c.get(entry);
-        c.lit(member.origin());
-        c.byte(0x7c);
+        addressOf(&c, member.origin());
         c.lit(member.bytes.len);
         c.indexed(0x10, 0); // env.page(cpu, guest address, size)
         c.indexed(0x22, code);
@@ -900,9 +913,7 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace, checked_entry: bool, opti
             c.bytes("\x72\x04\x40");
         }
         expressions(&c, b, .exit, 1);
-        c.get(entry);
-        c.lit(b.next);
-        c.byte(0x7c);
+        addressOf(&c, b.next);
         c.set(resume_pc);
         transfer(&c, b, &b.state, b.changed);
         if (last) break;
