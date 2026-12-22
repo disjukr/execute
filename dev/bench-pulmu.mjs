@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import assert from "node:assert/strict";
 import { existsSync, realpathSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { fixtureServer, withDesktopBrowser } from "../lib/tests/desktop-browser.mjs";
@@ -10,10 +11,10 @@ import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
   godot:{type:"boolean"}, dll:{type:"string"}, exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
-  rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, help:{type:"boolean"},
+  baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--dll teb|heap|alloc|crt | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--runtime DIR | --rebuild]\n"+
+  console.log("pnpm bench:pulmu [--dll teb|heap|alloc|crt | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.");
   process.exit(0);
 }
@@ -36,6 +37,9 @@ if (sum > 0x7fffffffffffffffn) throw Error("The expected sum must fit in a signe
 if (values.rebuild && values.runtime) throw Error("Choose --runtime or --rebuild");
 const rounds = Number(values.rounds ?? 5);
 if (!Number.isSafeInteger(rounds) || rounds <= 0) throw Error("Expected a positive number of rounds");
+const baseline = values.baseline === undefined ? undefined : realpathSync(values.baseline);
+if (baseline && (!existsSync(join(baseline,"assets/pulmu.wasm")) || !existsSync(join(baseline,"process-group.js"))))
+  throw Error("Expected a Pulmu runtime directory for --baseline");
 const runtime = realpathSync(values.runtime ?? windowsTestRuntime(values.rebuild));
 const godot = values.godot;
 if (!existsSync(join(runtime,"assets/pulmu.wasm")) || !existsSync(join(runtime,"tests/pulmu.html")))
@@ -43,7 +47,7 @@ if (!existsSync(join(runtime,"assets/pulmu.wasm")) || !existsSync(join(runtime,"
 if (dll && !existsSync(join(runtime,"tests/pulmu-"+dll.fixture+".exe")))
   throw Error("Rebuild the runtime to include the requested DLL fixture");
 
-function godotPage(pulmu) {
+function godotPage(dir,pulmu) {
   // Supply only the local executable and in-memory project files. Run through
   // the normal isolated desktop with a fresh writable drive on every load.
   const data = godotInputs({manager:true, exe:values.exe});
@@ -71,15 +75,31 @@ function godotPage(pulmu) {
   }
   const index = path => manifest.files.findIndex(f => f.path === path);
   const resources = [manifest.shortcuts[0].path,...files.slice(1).map(([name]) => "C:\\Project\\"+name)].map(index);
-  return {...appServer(runtime,data), resources};
+  return {...appServer(dir,data), resources};
 }
 
-const fixtures = godot ? null : fixtureServer(runtime);
-const fixture = "/tests/pulmu.html?" + (dll ? dll.fixture+"&" : "");
-const pages = godot ? {jit:godotPage(false),pulmu:godotPage(true)} : {
-  jit:{server:fixtures,entry:fixture+"jit"},
-  pulmu:{server:fixtures,entry:fixture+"warm"},
-};
+function targets(dir) {
+  if (godot) return {jit:godotPage(dir,false),pulmu:godotPage(dir,true)};
+  // Use exactly the same test page and PE for both runtimes, including
+  // baselines built before the fixture existed. Keep origins separate.
+  const tests = fixtureServer(runtime);
+  let server = tests;
+  if (dir !== runtime) {
+    const assets = fixtureServer(dir);
+    server = createServer((req,res) =>
+      (req.url.startsWith("/tests/") ? tests : assets).emit("request",req,res));
+  }
+  const entry = "/tests/pulmu.html?" + (dll ? dll.fixture+"&" : "");
+  return {jit:{server,entry:entry+"jit"},pulmu:{server,entry:entry+"warm"}};
+}
+const pages = targets(runtime);
+if (baseline) {
+  console.log("Current runtime",runtime);
+  const prev = targets(baseline);
+  pages.baseJit = prev.jit;
+  pages.basePulmu = prev.pulmu;
+}
+const labels = {jit:"JIT",pulmu:"Pulmu",baseJit:"Baseline JIT",basePulmu:"Baseline Pulmu"};
 const servers = [...new Set(Object.values(pages).map(p => p.server))];
 const median = values => {
   const xs = [...values].sort((a,b) => a-b);
@@ -138,17 +158,18 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
       const stats = result.stats;
       assert.ok(Number(stats?.retired)>0 && Number(stats.charged)>=Number(stats.retired),
         "No verified Pulmu execution. Check that the runtime matches this checkout.");
-      console.log("  Pulmu "+stats.retired+" / "+stats.charged+" charged instructions ("+
+      console.log("  "+labels[name]+" "+stats.retired+" / "+stats.charged+" charged instructions ("+
         (100*Number(stats.retired)/Number(stats.charged)).toFixed(1)+"%), "+
         (stats.reasons.profile ?? 0)+" from profile, startup "+(stats.startup?.ready ?? 0)+
         " ready + "+(stats.startup?.pending ?? 0)+" pending"+
         (stats.cycleRetired === undefined ? "" :
           ", "+stats.cycleRetired+" in "+stats.cycles+" compiled cycles ("+stats.replayed+" replayed)")+
-        (stats.builtinCalls === undefined ? "" : ", "+stats.builtinCalls+" verified DLL calls")+
+        (Number.isFinite(Number(stats.builtinCalls)) ? ", "+stats.builtinCalls+" verified DLL calls" : "")+
         (!stats.precompiled ? "" : ", "+stats.precompiledRetired+" instructions in "+stats.precompiled+" precompiled modules"));
-      if (values.dll === "heap" || values.dll === "alloc")
+      if (name === "pulmu" && (values.dll === "heap" || values.dll === "alloc"))
         assert.ok(Number(stats.builtinCalls)>0, "No verified heap gate calls");
-      if (values.dll === "crt") assert.ok(Number(stats.precompiledRetired)>0, "No precompiled UCRT execution");
+      if (name === "pulmu" && values.dll === "crt")
+        assert.ok(Number(stats.precompiledRetired)>0, "No precompiled UCRT execution");
     }
     return result;
   }
@@ -159,19 +180,37 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   const cold = await run("pulmu",true);
   assert.ok(cold.stats.learned, "No launch profile written");
   const warm = await run("pulmu",true);
-  assert.ok(warm.stats.reasons.profile > 0 || (dll && warm.stats.precompiled > 0),
+  assert.ok(warm.stats.reasons.profile > 0 || (values.dll === "crt" && Number(warm.stats.precompiledRetired)>0),
     "No profile-guided or precompiled DLL translation");
-  const times = {jit:[],pulmu:[]};
+  if (baseline) {
+    console.log("Warming baseline",baseline);
+    await run("baseJit");
+    await run("basePulmu",true);
+    await run("basePulmu",true);
+  }
+  const names = baseline ? ["baseJit","jit","basePulmu","pulmu"] : ["jit","pulmu"];
+  const times = Object.fromEntries(names.map(name=>[name,[]]));
+  // Balance each build's position and the order of adjacent launches.
+  const order = baseline ? [0,1,3,2] : [0,1];
   for (let round=0; round<rounds; ++round) {
-    for (const name of round % 2 ? ["pulmu","jit"] : ["jit","pulmu"])
+    for (const i of order) {
+      const name = names[(i+round)%names.length];
       times[name].push(await run(name));
-    console.log("  "+(round+1)+"  JIT "+ms(times.jit.at(-1).ms)+"  Pulmu "+ms(times.pulmu.at(-1).ms));
+    }
+    console.log("  "+(round+1)+"  "+names.map(n=>labels[n]+" "+ms(times[n].at(-1).ms)).join("  "));
   }
   function report(label, read) {
-    const jit = median(times.jit.map(read)), pulmu = median(times.pulmu.map(read));
-    const wins = times.pulmu.filter((p,i)=>read(p)<read(times.jit[i])).length;
-    console.log(label+"  JIT "+ms(jit)+"  Pulmu "+ms(pulmu)+"  JIT/Pulmu "+(jit/pulmu).toFixed(3)+
-      "x  Pulmu faster in "+wins+"/"+rounds+" pairs");
+    function pair(a,b) {
+      const first = median(times[a].map(read)), second = median(times[b].map(read));
+      const wins = times[b].filter((p,i)=>read(p)<read(times[a][i])).length;
+      console.log(label+"  "+labels[a]+" "+ms(first)+"  "+labels[b]+" "+ms(second)+"  "+
+        labels[a]+"/"+labels[b]+" "+(first/second).toFixed(3)+"x  "+labels[b]+" faster in "+wins+"/"+rounds+" pairs");
+    }
+    if (baseline) {
+      pair("baseJit","jit");
+      pair("basePulmu","pulmu");
+    }
+    pair("jit","pulmu");
   }
   if (godot) {
     report("Median navigation to EXE response end",r=>r.phases[0]);

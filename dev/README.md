@@ -280,9 +280,19 @@ million times. `heap` checks allocation, reallocation, size and free for
 `malloc`, `calloc`, `realloc`, `_msize` and `free`, checking the first
 block against the caller's process heap. `crt` calls the narrow and wide
 length functions, `strcmp`, `wcscmp` and `memcmp` across a page boundary.
-These compare the same DLLs under
-the two CPU tiers. Both tiers use the built-in Win64 service path. Only
-Pulmu loads the precompiled CRT modules and connects EXE/DLL traces.
+These compare the same DLLs under the two CPU tiers. Both tiers use
+the built-in Win64 service path. Only Pulmu loads the precompiled CRT
+modules and connects EXE/DLL traces.
+
+Use `--baseline PATH` to include a second Pulmu-capable runtime, for
+example a previous directory under `build/windows-dev`. Each round runs
+both CPU tiers on each build. Separate browser origins isolate the Pulmu
+profiles. DLL benchmarks serve the same test page and PE from the
+current build on both origins, so the older build can predate the test.
+
+```sh
+pnpm bench:pulmu --dll heap --baseline PATH --rounds 8
+```
 
 `--godot` measures end-to-end startup of a local Win64 Godot build,
 including local executable transfer and a small headless GDScript
