@@ -83,6 +83,7 @@ export fn opportunities() u32 {
     const g = graph orelse return 0;
     var hints: u32 = if (g.blocks.len > 1) 1 else 0;
     if (scans != 0) hints |= 4;
+    if (decoded.?.calls) hints |= 16;
     var probes: usize = 0;
     for (g.blocks, 0..) |b, i| {
         if (b.condition != @import("ir.zig").none and g.blockIndex(b.taken) <= i) hints |= 8;
@@ -285,6 +286,15 @@ export fn linkedInfo() ?[*]const u32 {
 // A call may enter a DLL more than 4 GiB from its caller. PCs belong
 // to the current worker only. Persistent profiles still use image RVAs.
 export fn compileTrace() ?[*]const u8 {
+    return compileMembers(null);
+}
+
+export fn compilePath(end: u64) ?[*]const u8 {
+    if (end >> 47 != 0) return null;
+    return compileMembers(end);
+}
+
+fn compileMembers(end: ?u64) ?[*]const u8 {
     const gpa = arena.allocator();
     var members: std.ArrayList(trace.Member) = .empty;
     var rest = input;
@@ -300,7 +310,7 @@ export fn compileTrace() ?[*]const u8 {
         members.append(gpa, .{ .pc = pc, .prefix = pre, .retired = retired, .bytes = rest[0..len] }) catch return null;
         rest = rest[len..];
     }
-    const cycle = trace.Trace.build(gpa, members.items) catch return null;
-    output = @import("emit.zig").emitTrace(gpa, cycle) catch return null;
+    const path = trace.Trace.build(gpa, members.items, end) catch return null;
+    output = backend.emitTrace(gpa, path) catch return null;
     return output.ptr;
 }

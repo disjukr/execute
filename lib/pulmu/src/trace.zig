@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Recover a cyclic path from observed function boundaries. A sample is
+//! Recover a path from observed function boundaries. A sample is
 //! only a prediction. All instructions come from the decoder and all
 //! nonconstant control transfers are guarded before they change state.
 const std = @import("std");
@@ -78,13 +78,14 @@ pub const Trace = struct {
     blocks: []ir.Block,
     changed: ir.Mask,
     loads: ir.Mask,
+    end: ?u64,
 
-    pub fn build(gpa: std.mem.Allocator, members: []const Member) !Trace {
-        if (members.len < 2) return error.NoCycle;
+    pub fn build(gpa: std.mem.Allocator, members: []const Member, end: ?u64) !Trace {
+        if (members.len < 2) return error.NoPath;
         var blocks: std.ArrayList(ir.Block) = .empty;
         var block = ir.Block.init(gpa, members[0].pc);
         for (members, 0..) |m, j| {
-            const target = members[(j + 1) % members.len].pc;
+            const target = if (j + 1 < members.len) members[j + 1].pc else end orelse members[0].pc;
             const path = try m.path(gpa, target);
             for (path, 0..) |frame, k| {
                 const i = m.decode(frame.at).?;
@@ -107,11 +108,13 @@ pub const Trace = struct {
             changed |= b.changed | b.saved;
         }
         for (blocks.items, 0..) |*b, j| {
-            b.analyze(blocks.items[(j + 1) % blocks.items.len].inputs);
+            const live = if (j + 1 < blocks.items.len) blocks.items[j + 1].inputs else if (end == null) blocks.items[0].inputs else 0;
+            b.analyze(live);
             loads |= b.reads;
         }
         return .{
             .members = members,
+            .end = end,
             .blocks = blocks.items,
             .changed = changed,
             .loads = (loads | changed) & blocks.items[0].inputs,

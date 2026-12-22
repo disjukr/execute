@@ -12,6 +12,7 @@ pub const Decoded = struct {
     entry: u32,
     end: usize,
     bytes: []const u8,
+    calls: bool,
 
     pub fn decode(gpa: std.mem.Allocator, bytes: []const u8, entry: u32) !?Decoded {
         if (entry >= bytes.len) return null;
@@ -23,6 +24,7 @@ pub const Decoded = struct {
         try queue.append(gpa, entry);
         var first = entry;
         var end: usize = 0;
+        var calls = false;
         while (queue.pop()) |start| {
             var offset = start;
             var count: u32 = 0;
@@ -42,6 +44,7 @@ pub const Decoded = struct {
                 offset += i.raw.len;
                 end = @max(end, offset);
                 count += 1;
+                if (i.kind == .call) calls = true;
                 if (i.endsPath()) break;
                 if (i.isBranch()) {
                     if (i.kind == .branch) try queue.append(gpa, offset);
@@ -51,7 +54,7 @@ pub const Decoded = struct {
             }
         }
         if (insns[entry] == null) return null;
-        return .{ .insns = insns, .leaders = leaders, .first = first, .entry = entry, .end = end, .bytes = bytes };
+        return .{ .insns = insns, .leaders = leaders, .first = first, .entry = entry, .end = end, .bytes = bytes, .calls = calls };
     }
 
     pub fn graph(d: Decoded, gpa: std.mem.Allocator) !Graph {

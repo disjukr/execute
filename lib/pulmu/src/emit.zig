@@ -780,6 +780,16 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace) ![]const u8 {
     c.lit(4095);
     c.bytes("\x83\xa7");
     c.rejectIf();
+    if (trace.end) |to| {
+        // The continuation is outside our source spans. Check it again
+        // after relocation, before a call or return can commit its RSP.
+        c.get(entry);
+        c.lit(to);
+        c.byte(0x7c);
+        c.lit(47);
+        c.bytes("\x88\xa7");
+        c.rejectIf();
+    }
     for (trace.members) |member| {
         c.get(cpu);
         c.get(entry);
@@ -793,7 +803,8 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace) ![]const u8 {
         checkBytes(&c, member.bytes);
     }
     loadState(&c, trace.loads);
-    c.bytes("\x02\x40\x03\x40"); // exit block, loop
+    c.bytes("\x02\x40"); // exit block
+    c.bytes(if (trace.end != null) "\x02\x40" else "\x03\x40");
     var locals: u32 = temps;
     for (trace.blocks, 0..) |*b, i| {
         locals = @max(locals, assignLocals(b, temps));
@@ -802,21 +813,26 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace) ![]const u8 {
         c.lit(b.count);
         c.byte(0x7d);
         c.set(left);
-        c.get(left);
-        c.lit(trace.blocks[(i + 1) % trace.blocks.len].count);
-        c.byte(0x54);
-        poll(&c);
-        c.bytes("\x72\x04\x40");
+        const last = i + 1 == trace.blocks.len and trace.end != null;
+        if (!last) {
+            c.get(left);
+            c.lit(trace.blocks[(i + 1) % trace.blocks.len].count);
+            c.byte(0x54);
+            poll(&c);
+            c.bytes("\x72\x04\x40");
+        }
         expressions(&c, b, .exit, 1);
         c.get(entry);
         c.lit(b.next);
         c.byte(0x7c);
         c.set(resume_pc);
         transfer(&c, b, &b.state, b.changed);
+        if (last) break;
         c.bytes("\x0c\x02\x0b");
         transfer(&c, b, &b.state, b.changed & b.hot);
     }
-    c.bytes("\x0c\x00\x0b\x0b");
+    if (trace.end == null) c.bytes("\x0c\x00");
+    c.bytes("\x0b\x0b");
     leave(&c, trace.changed);
     return c.module(locals - entry, true, null);
 }

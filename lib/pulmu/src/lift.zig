@@ -161,7 +161,7 @@ fn store(b: *Block, host: Ref, size: u8, val: Ref) !void {
 
 fn destination(b: *Block, value: Ref, s: *const ir.Snapshot, link: ?u64) !void {
     if (link) |to| {
-        // A trace destination is on an already checked executable page.
+        // A linked destination has already passed the canonical check.
         // Check indirect calls before pushing the return address.
         const expected = try relative(b, to);
         if (value != expected) _ = try b.effect(.{ .op = .check_edge, .a = value, .b = expected }, s);
@@ -213,6 +213,9 @@ pub fn along(b: *Block, i: x86.Insn, next: u64, to: u64) !void {
             if (i.target == next) return;
             const pred = try condition(b, @truncate(i.raw.op));
             const taken = try b.imm(@intFromBool(to != next));
+            // A caller argument or a prior flag-setting instruction can
+            // prove this edge even when it crosses a function boundary.
+            if (pred == taken) return;
             _ = try b.effect(.{ .op = .check_edge, .a = pred, .b = taken }, try b.snapshot(next - i.raw.len));
         },
         .ret, .call, .indirect => try stack(b, i, next, to),
