@@ -125,7 +125,7 @@ extern unsigned profile_pulmu(uint64_t pc, uint64_t next, uint64_t retired, unsi
 __attribute__((import_module("browser"),import_name("pulmuClock")))
 extern double pulmu_clock(void);
 
-/* Trace-only wall times. The guest's QPC can be paced by a frame clock
+/* Trace-only worker times. The guest's QPC can be paced by a frame clock
  * and must never be changed by a compiler diagnostic. */
 EXPORT("tracePulmu") void trace_pulmu(void) { active->trace_pulmu = 1; }
 EXPORT("cpuMs") double cpu_ms(void) { return active ? active->cpu_ms : 0; }
