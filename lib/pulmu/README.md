@@ -387,6 +387,8 @@ There are three dynamic caches.
 - A guest thread owns its callable functions and dispatch slots.
 - The group holds weak references to reusable modules. Different mappings
   must agree on the full guarded byte span before sharing a module.
+  A cleanup callback releases the saved span when the module is collected,
+  even if the guest never requests that address again.
 - The optional `modules` store in the same-origin `execute-pulmu` IndexedDB
   database holds Wasm binaries for functions and traces that actually ran hot.
   [Cache verification](cache.js) covers the build, dispatch ABI, tier,
