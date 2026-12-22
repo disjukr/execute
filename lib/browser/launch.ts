@@ -76,6 +76,8 @@ interface PulmuMetrics {
   timings:Record<string, number>;
   wasmBytes:number;
   browserMs:number;
+  parallel?:number;
+  queueMs?:number;
   blocks?:number;
   nodes?:number;
   live?:number;
@@ -89,6 +91,7 @@ interface PulmuMetrics {
 export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot"|"builtin";
      precompiled?:boolean; tier:"tier1"|"tier2"|"aot"; metrics?:PulmuMetrics;
+     cache?:"joined"|"memory";
      startup?:"ready"|"pending"; elapsed:number; foldedLoops:number; unrolledLoops:number}
   | {kind:"pulmuProfiled"; pc:bigint}
   | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean; metrics?:PulmuMetrics}

@@ -173,6 +173,8 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
           "   Pulmu "+pulmuMs.toFixed(2)+"   DLL dispatch "+serviceMs.toFixed(2)+"   install "+installMs.toFixed(2));
         if (c.jobs) {
           console.log("    "+c.jobs+" jobs   "+c.live+"/"+c.nodes+" live IR nodes   "+c.wasmBytes+" Wasm bytes");
+          console.log("    Peak in flight "+c.peak+"   mean queue "+(c.queueMs/c.jobs).toFixed(2)+" ms"+
+            "   shared "+stats.cache.joined+" pending / "+stats.cache.memory+" in memory");
           console.log("    Compile (ms)   "+Object.entries({...c.timings,browser:c.browserMs})
             .map(([pass,ms]) => pass+" "+ms.toFixed(2)).join("   "));
         }
