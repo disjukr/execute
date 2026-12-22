@@ -306,13 +306,14 @@ site data removes the profiles and generated code.
 ## Launch profiles
 
 The browser's same-origin `execute-pulmu` IndexedDB database holds an image
-identifier, relative virtual addresses, preferred tiers and counts of hot launches. A hot
-trace within one image records an ordered list of RVAs and instruction
-counts, plus the return RVA for an open call path. A hot import call can
-record a caller and jump RVA in its source image, together with a destination
-image key and RVA. The broker waits for both images in either load order
-and resolves each address against its own current base. Other cross-image
-traces stay local to the worker. The
+identifier, relative virtual addresses, preferred tiers and counts of hot
+launches. A trace records an ordered list of RVAs and instruction counts,
+the image key of each foreign member and the return RVA for an open call.
+When a closed cycle visits the EXE and a DLL, it starts at a stable EXE
+entry so different applications do not compete for a common DLL's profile.
+Import jumps can include the caller that led into the jump. The broker
+waits for all participating images in any load order and resolves each
+address against its own current base. Ambiguous mappings stay local. The
 identifier uses PE metadata and a sample of executable sections. It is
 only a scheduling hint. The `functions` store contains no file paths,
 machine code or generated modules. Reloading the same URL can start compilation earlier.
