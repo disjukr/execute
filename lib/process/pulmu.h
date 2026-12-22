@@ -10,6 +10,7 @@ struct pulmu_entry {
 };
 struct pulmu_map {
     size_t capacity, count;
+    uint64_t first, last;
     uint64_t calls, retired, misses, cycle_retired, precompiled_retired;
     struct pulmu_entry *selected;
     unsigned capturing;
@@ -62,6 +63,8 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
             next->capacity = capacity;
             if (map) {
                 next->count = map->count;
+                next->first = map->first;
+                next->last = map->last;
                 next->calls = map->calls;
                 next->retired = map->retired;
                 next->misses = map->misses;
@@ -81,6 +84,8 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
         map = next;
     }
     struct pulmu_entry *entry = pulmu_find(map,pc);
+    if (!map->count || pc < map->first) map->first = pc;
+    if (!map->count || pc > map->last) map->last = pc;
     if (!entry->span) ++map->count;
     *entry = (struct pulmu_entry){ .pc=pc, .slot=slot, .span=span, .prefix=prefix, .precompiled=!!precompiled };
     return 1;
@@ -104,6 +109,9 @@ struct pulmu_map *pulmu_context(void) {
 }
 
 uint64_t pulmu_lookup(struct pulmu_map *map, uint64_t pc) {
+    /* Packaged functions usually occupy a small part of a single DLL.
+     * A removed entry may widen this interval, never exclude a hit. */
+    if (pc - map->first > map->last - map->first) return 0;
     struct pulmu_entry *entry = pulmu_find(map,pc);
     if (!entry->span) return 0;
     map->selected = entry;
