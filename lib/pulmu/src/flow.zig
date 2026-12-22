@@ -163,6 +163,7 @@ pub fn writes(b: *const ir.Block) ir.Mask {
     }
     if (b.scan) |scan| {
         mask |= ir.bit(scan.index);
+        if (scan.remaining) |r| mask |= ir.bit(r);
         if (scan.right != null and scan.limit == null) mask |= ir.bit(scan.right.?);
     }
     return mask;

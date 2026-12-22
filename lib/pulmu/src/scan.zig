@@ -12,26 +12,38 @@ pub const Scan = struct {
     displacement: u64 = 0,
     unit: u8,
     right: ?u4 = null,
+    needle: ?u4 = null,
     limit: ?u4 = null,
+    remaining: ?u4 = null,
+
+    pub fn indexed(s: Scan) bool {
+        return s.limit != null and s.right == null;
+    }
+    pub fn testNul(s: Scan) bool {
+        return s.indexed() or (s.limit == null and (s.needle == null or s.remaining == null));
+    }
+    pub fn keepSample(s: Scan) bool {
+        return (s.right != null or s.needle != null) and s.testNul();
+    }
 
     pub fn lanes(s: Scan) u8 {
-        return if (s.right == null) 16 / s.unit else 8;
+        return if (s.lap() == 3) 16 / s.unit else 8;
     }
     pub fn lap(s: Scan) u8 {
-        return if (s.right == null) 3 else 7;
+        if (s.remaining != null or s.indexed()) return 5;
+        return if (s.needle != null) 6 else if (s.right == null) 3 else 7;
     }
 };
 
 pub fn recognize(b: *const ir.Block, insns: []const ?Insn) ?Scan {
     if (b.condition == ir.none) return null;
-    const scan = if (b.taken == b.start)
-        nul(b, insns) orelse return null
-    else if (b.count == 5)
-        strings(b, insns) orelse return null
-    else if (b.count == 3)
-        bounded(b, insns) orelse return null
-    else
-        return null;
+    const scan = switch (b.count) {
+        2 => counted(b, insns),
+        3 => if (b.taken == b.start) nul(b, insns) else search(b, insns) orelse bounded(b, insns),
+        5 => strings(b, insns),
+        6 => search(b, insns),
+        else => null,
+    } orelse return null;
     if (scan.lanes() * scan.lap() > kw.poll_interval) return null;
     return scan;
 }
@@ -70,8 +82,8 @@ fn nul(b: *const ir.Block, insns: []const ?Insn) ?Scan {
     return .{ .index = index, .base = base, .displacement = @bitCast(mem.disp), .unit = unit };
 }
 
-fn sequence(insns: []const ?Insn, start: u64) ?[7]Insn {
-    var result: [7]Insn = undefined;
+fn sequence(comptime n: usize, insns: []const ?Insn, start: u64) ?[n]Insn {
+    var result: [n]Insn = undefined;
     var pc = start;
     for (&result) |*i| {
         if (pc >= insns.len) return null;
@@ -85,7 +97,7 @@ fn branch(i: Insn, cc: u4) bool {
     return i.kind == .branch and i.raw.op & 15 == cc;
 }
 
-fn add(i: Insn, unit: u8) ?u4 {
+fn add(i: Insn, unit: u64) ?u4 {
     if (i.kind != .add or i.size != 64 or i.dst != .reg or i.src != .imm or i.src.imm != unit) return null;
     return i.dst.reg;
 }
@@ -102,12 +114,77 @@ fn pointer(i: Insn, r: u4) bool {
     return plain(i) and !i.raw.has_sib and i.raw.rmField() == r and !(i.raw.mod() == 0 and i.raw.modrm & 7 == 5);
 }
 
+// cmp [ptr],needle / je found / add ptr,unit / add count,-1 / jne back
+// cmp [base + index*2],0 / je found / add index,1 / cmp end,index / jne back
+// In the counted byte search, NUL is ordinary data. Check the remaining
+// count before a wider read, even on a page that is entirely accessible.
+fn counted(b: *const ir.Block, insns: []const ?Insn) ?Scan {
+    const i = sequence(5, insns, b.start) orelse return null;
+    const cmp = i[0];
+    if (cmp.kind != .cmp or cmp.dst != .address or (cmp.size != 8 and cmp.size != 16) or
+        !branch(i[1], 4) or !branch(i[4], 5) or i[4].target != b.start) return null;
+    const unit = cmp.size / 8;
+    if (add(i[3], ~@as(u64, 0))) |remaining| {
+        const index = add(i[2], unit) orelse return null;
+        if (index == remaining or !pointer(cmp, index)) return null;
+        var scan = Scan{ .index = index, .unit = unit, .remaining = remaining };
+        if (cmp.src == .reg) {
+            const needle = cmp.src.reg;
+            if (index == needle or remaining == needle or !low(cmp, cmp.src, needle)) return null;
+            scan.needle = needle;
+        } else if (cmp.src != .imm or cmp.src.imm != 0) return null;
+        return scan;
+    }
+    const index = add(i[2], 1) orelse return null;
+    const stop = i[3];
+    if (stop.kind != .cmp or stop.size != 64 or stop.dst != .reg or !low(stop, stop.src, index) or
+        stop.dst.reg == index or cmp.src != .imm or cmp.src.imm != 0 or unit != 2 or !plain(cmp)) return null;
+    const mem = cmp.raw;
+    if (!mem.has_sib or mem.sib >> 6 != 1 or (mem.mod() == 0 and mem.sib & 7 == 5)) return null;
+    const base: u4 = (mem.rexB() << 3) | @as(u4, @truncate(mem.sib & 7));
+    const scaled: u4 = (mem.rexX() << 3) | @as(u4, @truncate((mem.sib >> 3) & 7));
+    if (scaled == 4 or scaled != index or base == index) return null;
+    return .{ .index = index, .unit = unit, .base = base, .limit = stop.dst.reg };
+}
+
+// movsx/movzx tmp,[ptr]; cmp tmp,needle; je found / cmove result,ptr
+// add ptr,unit; test tmp,tmp; jne back
+// Skip only nonzero lanes whose low bits cannot equal the needle. A
+// wider compare can produce a false hit, which the scalar loop resolves.
+// The last-match form must leave its saved pointer untouched on a miss.
+fn search(b: *const ir.Block, insns: []const ?Insn) ?Scan {
+    const i = sequence(6, insns, b.start) orelse return null;
+    const load = i[0];
+    if ((load.kind != .movsx and load.kind != .movzx) or load.size != 32 or load.src != .address or
+        (load.source_size != 8 and load.source_size != 16)) return null;
+    const unit = load.source_size / 8;
+    const index = add(i[3], unit) orelse return null;
+    const tmp = load.dst.reg;
+    if (tmp == index or !pointer(load, index)) return null;
+    const cmp = i[1];
+    if (cmp.kind != .cmp or cmp.size < load.source_size or cmp.dst != .reg or cmp.src != .reg) return null;
+    const needle = if (low(cmp, cmp.dst, tmp)) cmp.src else if (low(cmp, cmp.src, tmp)) cmp.dst else return null;
+    if (!low(cmp, needle, needle.reg) or needle.reg == tmp or needle.reg == index) return null;
+    const found = i[2];
+    if (b.count == 3) {
+        if (!branch(found, 4)) return null;
+    } else {
+        if (found.kind != .cmov or found.size != 64 or found.raw.op & 15 != 4 or !low(found, found.src, index)) return null;
+        const saved = found.dst.reg;
+        if (saved == needle.reg or saved == index or saved == tmp) return null;
+    }
+    const test_reg = i[4];
+    if (test_reg.kind != .test_ or test_reg.size < load.source_size or !low(test_reg, test_reg.dst, tmp) or
+        !low(test_reg, test_reg.src, tmp) or !branch(i[5], 5) or i[5].target != b.start) return null;
+    return .{ .index = index, .needle = needle.reg, .unit = unit };
+}
+
 // cmp tmp,[right] / jne out
 // add right,unit / movzx tmp,[left] / add left,unit / test tmp,tmp / jne back
 // Advance at the ADD after a successful comparison. The first element
 // being compared at the loop head may have come from a register.
 fn strings(b: *const ir.Block, insns: []const ?Insn) ?Scan {
-    const i = sequence(insns, b.taken) orelse return null;
+    const i = sequence(7, insns, b.taken) orelse return null;
     if (b.taken + i[0].raw.len + i[1].raw.len != b.start or !branch(i[1], 5) or !branch(i[6], 5)) return null;
     const load = i[3];
     if (load.kind != .movzx or load.size != 32 or load.src != .address) return null;
@@ -127,7 +204,7 @@ fn strings(b: *const ir.Block, insns: []const ?Insn) ?Scan {
 // movzx tmp,[a+index] / cmp [b+index],tmp / jb out / ja out
 // add index,1 / cmp limit,index / jne back
 fn bounded(b: *const ir.Block, insns: []const ?Insn) ?Scan {
-    const i = sequence(insns, b.start) orelse return null;
+    const i = sequence(7, insns, b.start) orelse return null;
     if (!branch(i[2], 2) or !branch(i[3], 7) or !branch(i[6], 5) or i[6].target != b.start) return null;
     const index = add(i[4], 1) orelse return null;
     const stop = i[5];

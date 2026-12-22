@@ -504,6 +504,7 @@ fn emitScan(c: *Code, b: *const ir.Block, repeat_scan: bool) void {
     const index = args + @as(usize, scan.index);
     if (repeat_scan) c.bytes("\x03\x40"); // loop
     c.get(index);
+    if (scan.indexed()) c.bytes("\x42\x01\x86"); // UTF-16 element index
     if (scan.base) |base| {
         c.get(args + @as(usize, base));
         c.byte(0x7c);
@@ -516,6 +517,15 @@ fn emitScan(c: *Code, b: *const ir.Block, repeat_scan: bool) void {
     c.get(left);
     c.lit(lanes * scan.lap());
     c.bytes("\x54\x72");
+    if (scan.remaining orelse scan.limit) |bound| {
+        c.get(args + @as(usize, bound));
+        if (scan.limit != null) {
+            c.get(index);
+            c.byte(0x7d);
+        }
+        c.lit(lanes);
+        c.bytes("\x54\x72");
+    }
     if (scan.right) |right| {
         // Save the first translation in scratch space. Do not load from
         // either address until both windows and the bound are checked.
@@ -523,14 +533,7 @@ fn emitScan(c: *Code, b: *const ir.Block, repeat_scan: bool) void {
         c.get(va);
         c.byte(0x7c);
         c.set(stripe);
-        if (scan.limit) |limit| {
-            c.get(args + @as(usize, limit));
-            c.get(index);
-            c.byte(0x7d);
-            c.lit(lanes);
-            c.bytes("\x54\x72");
-            c.get(index);
-        } else c.lit(scan.unit);
+        if (scan.limit != null) c.get(index) else c.lit(scan.unit);
         c.get(args + @as(usize, right));
         c.byte(0x7c);
         translationMiss(c, kw.jit.tlb_r_off, width);
@@ -541,6 +544,14 @@ fn emitScan(c: *Code, b: *const ir.Block, repeat_scan: bool) void {
     c.get(va);
     c.byte(0x7c);
     scanVector(c, width);
+    if (scan.needle) |needle| {
+        if (scan.keepSample()) c.indexed(0x22, temps);
+        c.get(args + @as(usize, needle));
+        c.byte(0xa7);
+        c.bytes(if (scan.unit == 1) "\xfd\x0f" else "\xfd\x10"); // splat
+        c.bytes(if (scan.unit == 1) "\xfd\x23" else "\xfd\x2d"); // eq
+        if (scan.keepSample()) c.get(temps);
+    }
     if (scan.right != null) {
         c.get(stripe);
         scanVector(c, width);
@@ -548,10 +559,10 @@ fn emitScan(c: *Code, b: *const ir.Block, repeat_scan: bool) void {
         c.bytes(if (scan.unit == 1) "\xfd\x24" else "\xfd\x2e"); // ne
         if (scan.limit == null) c.get(temps);
     }
-    if (scan.limit == null) {
+    if (scan.testNul()) {
         c.bytes("\xfd\x0c" ++ "\x00" ** 16);
         c.bytes(if (scan.unit == 1) "\xfd\x23" else "\xfd\x2d"); // eq
-        if (scan.right != null) c.bytes("\xfd\x50"); // mismatch or NUL
+        if (scan.right != null or scan.needle != null) c.bytes("\xfd\x50"); // stop or NUL
     }
     if (scan.unit == 1) {
         c.bytes("\xfd\x64"); // i8x16.bitmask
@@ -561,7 +572,14 @@ fn emitScan(c: *Code, b: *const ir.Block, repeat_scan: bool) void {
     c.lit(@as(u64, 1) << @intCast(lanes - 1));
     c.bytes("\xa7\x72\x68\xad"); // cap the nonzero prefix with the last lane
     c.set(pred);
-    advanceScan(c, index, scan.unit);
+    advanceScan(c, index, if (scan.indexed()) 1 else scan.unit);
+    if (scan.remaining) |r| {
+        const count = args + @as(usize, r);
+        c.get(count);
+        c.get(pred);
+        c.byte(0x7d);
+        c.set(count);
+    }
     if (scan.right != null and scan.limit == null) advanceScan(c, args + @as(usize, scan.right.?), scan.unit);
     c.get(left);
     c.get(pred);
@@ -723,7 +741,7 @@ fn emitBody(prelude: Code, g: Graph, options: Options) ![]const u8 {
     @memset(pending, 0);
     const vector = for (g.blocks) |b| {
         const scan = b.scan orelse continue;
-        if (scan.right != null and scan.limit == null) break true;
+        if (scan.keepSample()) break true;
     } else false;
     var first = @as(u32, temps) + @intFromBool(vector);
     // A reused host pointer must survive the local shuffles of every

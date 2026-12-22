@@ -158,11 +158,12 @@ compiler itself is written in Zig and emits Wasm binaries directly.
   A block can reuse an address translation for the same permission and
   an equal or smaller access. Loads and stores remain ordered. A side exit can reuse the
   result of a load even if a later instruction overwrote its source.
-- [String scans](src/scan.zig) recognize byte and word NUL tests, paired
-  string comparisons and bounded byte comparisons. Each SIMD read needs
-  a warm translation for the entire vector. A bounded comparison also
-  checks that the vector fits the remaining count. The compiler skips
-  only matching elements before the first mismatch or terminator. The
+- [String scans](src/scan.zig) recognize byte and word NUL tests, first
+  and last character searches, paired string comparisons and bounded
+  searches and comparisons. Each SIMD read needs a warm translation for
+  the entire vector. Bounded scans also check the remaining count. A
+  character search skips only lanes that cannot match or terminate the
+  search. A counted memory search treats NUL as ordinary data. The
   last scalar iteration restores the exact registers, flags and PC.
   Short budgets and page ends keep the original loop.
 - [Loop optimization](src/affine.zig) recognizes nonzero tests and ordered
