@@ -11,10 +11,10 @@ import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
   godot:{type:"boolean"}, hot:{type:"boolean"}, inline:{type:"boolean"}, dll:{type:"string"}, exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
-  baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, help:{type:"boolean"},
+  baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, detail:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--hot | --inline | --dll teb|heap|alloc|crt|pack | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
+  console.log("pnpm bench:pulmu [--hot | --inline | --dll teb|heap|alloc|crt|pack|link | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.");
   process.exit(0);
 }
@@ -24,8 +24,9 @@ const dlls = {
   alloc:{fixture:"alloc", description:"Win64 UCRT, 100,000 checked allocation cycles"},
   crt:{fixture:"crt", description:"Win64 UCRT, 400,000 length and comparison calls across pages"},
   pack:{fixture:"pack", description:"Win64 UCRT, 300,000 string searches in lazy DLL modules"},
+  link:{fixture:"link", description:"Win64 KernelBase, 300,000 SID field lookups with last-error checks"},
 };
-if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll teb, heap, alloc, crt or pack");
+if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll "+Object.keys(dlls).join(", "));
 const dll = dlls[values.dll];
 if ([dll,values.godot,values.hot,values.inline].filter(Boolean).length > 1) throw Error("Choose one of --dll, --hot, --inline or --godot");
 if (values.exe && !values.godot) throw Error("--exe requires --godot");
@@ -194,8 +195,21 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         assert.ok(Number(stats.builtinCalls)>0, "No verified heap gate calls");
       if ((name === "pulmu" || name === "jit") && values.dll === "crt")
         assert.ok(Number(stats.precompiledRetired)>0, "No precompiled UCRT execution");
-      if ((name === "pulmu" || name === "jit") && values.dll === "pack")
+      if ((name === "pulmu" || name === "jit") && (values.dll === "pack" || values.dll === "link"))
         assert.ok(Number(stats.packedRetired)>0, "No lazy DLL execution");
+      if (values.detail || (values.dll === "link" && (name === "pulmu" || name === "jit"))) {
+        const rows = await evaluate("window.pulmuFunctions?.() ?? []");
+        if (values.detail && rows.length) {
+          console.log("    Worker ms  image+RVA  tier/source  calls  retired  misses  trace  longest");
+          for (const row of rows.slice(0,20)) {
+            const {elapsed,image,rva,tier,cache,linked,calls,retired,misses,traced,longest} = row;
+            console.log("    "+elapsed.toFixed(2).padStart(8)+"  "+(image || "?")+"+0x"+rva.toString(16)+
+              "  "+tier+"/"+(cache ?? "fresh")+(linked ? "+leaf" : "")+"  "+[calls,retired,misses,traced,longest].join("  "));
+          }
+        }
+        if (values.dll === "link" && (name === "pulmu" || name === "jit"))
+          assert.ok(rows.some(row => row.linked && Number(row.retired) > Number(row.traced)), "No linked DLL entry ran");
+      }
       if (name === "jit") assert.equal(stats.retired, stats.precompiledRetired);
     }
     return result;
@@ -203,7 +217,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   // Verify selection and execution separately so per-slice telemetry
   // cannot inflate the measured cost of one CPU tier.
   console.log("Unmeasured warm-up and profile verification");
-  const packaged = values.dll === "crt" || values.dll === "pack";
+  const packaged = ["crt","pack","link"].includes(values.dll);
   await run("jit", packaged);
   const cold = await run("pulmu",true);
   assert.ok(cold.stats.learned, "No launch profile written");
