@@ -168,15 +168,16 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         (!stats.precompiled ? "" : ", "+stats.precompiledRetired+" instructions in "+stats.precompiled+" precompiled modules"));
       if (name === "pulmu" && (values.dll === "heap" || values.dll === "alloc"))
         assert.ok(Number(stats.builtinCalls)>0, "No verified heap gate calls");
-      if (name === "pulmu" && values.dll === "crt")
+      if ((name === "pulmu" || name === "jit") && values.dll === "crt")
         assert.ok(Number(stats.precompiledRetired)>0, "No precompiled UCRT execution");
+      if (name === "jit") assert.equal(stats.retired, stats.precompiledRetired);
     }
     return result;
   }
   // Verify selection and execution separately so per-slice telemetry
   // cannot inflate the measured cost of one CPU tier.
   console.log("Unmeasured warm-up and profile verification");
-  await run("jit");
+  await run("jit", values.dll === "crt");
   const cold = await run("pulmu",true);
   assert.ok(cold.stats.learned, "No launch profile written");
   const warm = await run("pulmu",true);

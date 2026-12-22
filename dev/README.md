@@ -228,8 +228,9 @@ on any platform.
 
 ## Experimental AMD64 function compilation
 
-Pass `--pulmu` to the Windows test launchers to enable Pulmu for the
-64-bit guest. The default CPU path is unchanged.
+The default 64-bit runtime can execute precompiled functions from
+bundled DLLs. Pass `--pulmu` to the Windows test launchers to also
+enable background compilation and launch profiles for the guest.
 
 ```sh
 pnpm dev:godot --pulmu
@@ -281,8 +282,9 @@ million times. `heap` checks allocation, reallocation, size and free for
 block against the caller's process heap. `crt` calls the narrow and wide
 length functions, `strcmp`, `wcscmp` and `memcmp` across a page boundary.
 These compare the same DLLs under the two CPU tiers. Both tiers use
-the built-in Win64 service path. Only Pulmu loads the precompiled CRT
-modules and connects EXE/DLL traces.
+the built-in Win64 service path and precompiled CRT modules. The default
+JIT uses those modules without a compiler worker. Pulmu can also trace
+calls and returns across executable and DLL boundaries.
 
 Use `--baseline PATH` to include a second Pulmu-capable runtime, for
 example a previous directory under `build/windows-dev`. Each round runs

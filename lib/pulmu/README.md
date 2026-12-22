@@ -2,7 +2,9 @@
 
 Pulmu is Execute's experimental AMD64 function compiler. It turns selected
 guest instructions into WebAssembly that runs directly against the same
-register file and mapped memory as kwemu. It is off by default.
+register file and mapped memory as kwemu. The default AMD64 runtime uses
+build-time translations of selected [embedded DLL calls](#embedded-win64-calls).
+Background compilation and launch profiles are opt-in.
 
 ```tsx
 <ExecuteDesktop {...props} pulmu={true} />
@@ -14,7 +16,7 @@ for setup and tracing. The guest never has to wait for a compiler job.
 
 ## How an address reaches the CPU
 
-1. The server starts a [compiler worker](worker.js) and reads a launch
+1. With `pulmu` enabled the server starts a [compiler worker](worker.js) and reads a launch
    profile. [Startup compilation](startup.js) uses the main executable's
    file-backed code at its entry point and previously hot relative
    addresses while the process worker initializes. On PE load the
@@ -70,11 +72,16 @@ Simple last-error, status and PEB accessors use the guest's TEB directly,
 so the caller can trace through them without a breakpoint.
 
 The [build](precompile.js) also translates the linked Win64 UCRT exports
-`strlen`, `wcslen`, `strcmp`, `wcscmp` and `memcmp` into Wasm for Pulmu. Their modules and
-source bytes ship inside the optional compiler worker. The loader must
-identify a bundled mapping and the worker must match its entire code span
-before reusing a module. A changed, truncated or relocated span goes
-through the normal compiler. Each call still checks live code, page
+`strlen`, `wcslen`, `strcmp`, `wcscmp` and `memcmp` into Wasm. The server
+worker carries the modules and their source bytes. It prepares them for
+the loading thread when the DLL is mapped. Other threads subscribe through
+the shared block JIT, including hot blocks inside a function. This path
+does not start a compiler worker, fetch `pulmu.wasm` or read a profile.
+
+The loader must identify a bundled mapping and the worker must match its
+entire code span before reusing a module. A changed or truncated span
+stays on the ordinary CPU path. When dynamic compilation is enabled it
+can also compile the live bytes. Each call still checks live code, page
 permissions and the CPU budget.
 
 ## Compilation and correctness

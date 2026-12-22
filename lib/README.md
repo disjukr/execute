@@ -52,13 +52,17 @@ Use the reactive `muted` prop to control sound. The `locale` prop selects the AN
 
 Supply a reactive shortcut list to update the desktop. Implement `onShortcutRename(path, label)` and `onShortcutRemove(path)` to enable those actions. Removing a shortcut leaves its file and any running process intact.
 
-Set `pulmu={true}` on `ExecuteDesktop` to try [Pulmu](pulmu/README.md), the
-experimental AMD64 function compiler. A background worker translates PE entry points
-and frequently executed addresses. Existing kwemu paths keep running while
-it compiles and take over at unsupported instructions. PE32 launches keep
-their existing execution path. Pulmu is off by default.
+AMD64 guests use [Pulmu](pulmu/README.md) modules built from selected
+functions in Execute's own DLLs. The runtime checks the mapped code before
+use and falls back to kwemu on a mismatch. PE32 launches keep their existing
+execution path.
 
-With Pulmu enabled, the browser's `execute-pulmu` IndexedDB database stores
+Set `pulmu={true}` on `ExecuteDesktop` to enable experimental background
+compilation of PE entry points and frequently executed addresses. Existing
+kwemu paths keep running while the worker compiles and take over at
+unsupported instructions. Background compilation is off by default.
+
+With background compilation enabled, the browser's `execute-pulmu` IndexedDB database stores
 an image identifier, relative function addresses and counts of launches
 that used those functions heavily. The compiler reads the current executable
 pages on each launch. Clearing the database discards the hints. The runtime
