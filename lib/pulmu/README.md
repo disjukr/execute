@@ -61,11 +61,14 @@ compiler itself is written in Zig and emits Wasm binaries directly.
   and reconstructs guard-only values on a miss. Loads and stores remain
   ordered. A side exit can reuse the result of a load even if a later
   instruction overwrote its source.
-- [Loop optimization](src/affine.zig) proves a unit-stride exit test on
-  register-only self-loops. It composes affine updates or unrolls nonlinear
-  work into one SSA block. The final scalar iteration produces exact
-  flags. Budget, possible early exit and mixed-width wrap checks guard
-  each batch. Batches respect kwemu's polling interval.
+- [Loop optimization](src/affine.zig) recognizes nonzero tests and ordered
+  comparisons on register-only self-loops. It proves constant strides on
+  both sides of a comparison. With wrap excluded, checking both ends of
+  the skipped prefix suffices even for a moving bound. Unit steps toward
+  zero use the exact distance to zero. The compiler composes affine updates
+  or unrolls nonlinear work into one SSA block. A final scalar iteration
+  produces exact flags. Each batch respects the remaining instruction
+  budget and kwemu's polling interval.
 - [Emission](src/emit.zig) uses a single memory64 function with only the
   process memory imported. It checks mode, flags, interrupts, code and
   code-marking epochs, and every source byte before entry. The CPU first

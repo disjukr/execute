@@ -58,6 +58,26 @@ fn address(b: *Block, i: x86.Insn, next: u32) !Ref {
 }
 
 fn condition(b: *Block, cc: u4) !Ref {
+    // Fuse an immediately preceding CMP into an unsigned comparison. Bias
+    // signed inputs by their sign bit so their order is unsigned. The real
+    // flags still exist for side exits and any later consumers.
+    if (b.comparison) |cmp| {
+        if (cmp.at + 1 == b.count) switch (cc) {
+            2, 3, 6, 7, 12...15 => {
+                var x = cmp.a;
+                var y = cmp.b;
+                if (cc >= 12) {
+                    const bias = try b.imm(@as(u64, 1) << @intCast(cmp.width - 1));
+                    x = try b.mask(try b.binary(.add, x, bias), cmp.width);
+                    y = try b.mask(try b.binary(.add, y, bias), cmp.width);
+                }
+                const reverse = cc == 6 or cc == 7 or cc >= 14;
+                const lt = if (reverse) try b.binary(.lt, y, x) else try b.binary(.lt, x, y);
+                return if (reverse == (cc & 1 != 0)) lt else b.binary(.xor, lt, try b.imm(1));
+            },
+            else => {},
+        };
+    }
     const s = &b.state;
     const result = switch (@as(u3, @truncate(cc >> 1))) {
         0 => s[ir.of],
@@ -84,6 +104,7 @@ fn relative(b: *Block, offset: u64) !Ref {
 }
 
 fn alu(b: *Block, i: x86.Insn, a: Ref, v: Ref) !Ref {
+    if (i.kind == .cmp) b.comparison = .{ .at = b.count, .a = a, .b = v, .width = i.size };
     const op: ir.Op = switch (i.kind) {
         .and_, .test_ => .and_,
         .or_ => .or_,

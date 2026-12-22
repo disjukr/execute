@@ -116,6 +116,7 @@ pub const Block = struct {
     taken: u64 = 0,
     condition: Ref = none,
     target: Ref = none,
+    comparison: ?struct { at: u32, a: Ref, b: Ref, width: u8 } = null,
     state: State = undefined,
     nodes: std.ArrayList(Node) = .empty,
     numbers: std.AutoHashMapUnmanaged(Expr, Ref) = .empty,

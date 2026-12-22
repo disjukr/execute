@@ -136,16 +136,57 @@ fn op(b: *const Block, r: Ref, kind: ir.Op) ?ir.Expr {
     return if (e.op == kind) e else null;
 }
 
+// Recognize the SSA predicate itself. A compare and branch can be lowered
+// to < or >= (including biased signed order), while arithmetic JNZ tests
+// a single result for zero.
+const Test = struct {
+    a: Ref,
+    b: Ref = ir.none,
+    inverted: bool = false,
+
+    fn recognize(block: *const Block) ?Test {
+        var r = block.condition;
+        const invert = op(block, r, .xor);
+        if (invert) |flip| {
+            if (block.constant(flip.b) != 1) return null;
+            r = flip.a;
+        }
+        if (op(block, r, .lt)) |lt| return .{ .a = lt.a, .b = lt.b, .inverted = invert != null };
+        if (invert == null) return null;
+        const zero = op(block, r, .eq) orelse return null;
+        if (block.constant(zero.b) != 0) return null;
+        return .{ .a = zero.a };
+    }
+};
+
+fn stride(row: *const Row, step: *const [16]Row, mask: u64) ?u64 {
+    const next = row.compose(step);
+    if (!row.sameTerms(&next, mask)) return null;
+    return (next.bias -% row.bias) & mask;
+}
+
+// Return the last value tested by the skipped prefix. Guard against wrap
+// so the values form an ordinary straight line between these endpoints.
+fn lastValue(gate: *Block, first: Ref, bits: u8, delta: u64, skip: u32) !?Ref {
+    if (skip == 1 or delta == 0) return first;
+    const mask = ir.widthMask(bits);
+    const descending = delta > mask / 2;
+    const magnitude = if (descending) (0 -% delta) & mask else delta;
+    if (magnitude > mask / (skip - 1)) return null;
+    const distance = magnitude * (skip - 1);
+    const wrap = if (descending)
+        try gate.binary(.lt, first, try gate.imm(distance))
+    else
+        try gate.binary(.lt, try gate.imm(mask - distance), first);
+    gate.condition = try gate.binary(.or_, gate.condition, wrap);
+    return try gate.mask(try gate.binary(if (descending) .sub else .add, first, try gate.imm(distance)), bits);
+}
+
 pub fn plan(gpa: std.mem.Allocator, b: *const Block) !?Batch {
     if (b.condition == ir.none or b.taken != b.start or b.reads >> 16 != 0 or b.changed >> ir.vector_start != 0) return null;
     const trips = kw.poll_interval / b.count;
     if (trips < 2) return null;
-    // Back edge iff the arithmetic result is nonzero. Accept CMP/TEST as
-    // well as arithmetic JNZ, without depending on the register encoding.
-    const invert = op(b, b.condition, .xor) orelse return null;
-    if (b.constant(invert.b) != 1) return null;
-    const zero = op(b, invert.a, .eq) orelse return null;
-    if (b.constant(zero.b) != 0) return null;
+    const predicate = Test.recognize(b) orelse return null;
     const forms = try gpa.alloc(?Form, ir.slots + b.nodes.items.len);
     for (0..16) |i| forms[i] = .{ .row = Row.arg(i) };
     @memset(forms[16..ir.slots], null);
@@ -153,8 +194,22 @@ pub fn plan(gpa: std.mem.Allocator, b: *const Block) !?Batch {
         if (n.e.op.ordered() or n.e.op == .fs or n.e.op == .gs) return null;
         forms[i] = Form.lift(b, forms, n.e);
     }
-    const test_form = forms[zero.a] orelse return null;
-    const bits = test_form.width(b, zero.a) orelse return null;
+    const a = forms[predicate.a] orelse return null;
+    var bits = a.width(b, predicate.a) orelse return null;
+    var bound = Row{};
+    if (predicate.b != ir.none) {
+        const rhs = forms[predicate.b] orelse return null;
+        const width = rhs.width(b, predicate.b) orelse return null;
+        if (width != bits) {
+            // Never truncate an arbitrary 64-bit operand to match a
+            // narrower peer. A folded constant must fit the same domain.
+            const wide = if (width == 64) predicate.b else predicate.a;
+            if ((b.constant(wide) orelse return null) > low) return null;
+            bits = 32;
+        }
+        bound = rhs.row;
+    }
+    const counter = &a.row;
     const mask = ir.widthMask(bits);
     var step: [16]Row = undefined;
     var widths: [16]u8 = undefined;
@@ -170,7 +225,7 @@ pub fn plan(gpa: std.mem.Allocator, b: *const Block) !?Batch {
         // An unknown update can be ignored in the test only if its
         // coefficient vanishes. The stride proof below checks all inputs,
         // including whether any unknown reappears on subsequent trips.
-        if (test_form.row.coef[i] & mask != 0) return null;
+        if ((counter.coef[i] | bound.coef[i]) & mask != 0) return null;
         nonlinear = true;
         step[i] = Row.arg(i);
         widths[i] = 64;
@@ -183,35 +238,51 @@ pub fn plan(gpa: std.mem.Allocator, b: *const Block) !?Batch {
     // trip. Only simple inductions proven not to wrap may cross that edge.
     for (step, 0..) |row, j| {
         if (widths[j] == 64) continue;
-        var wide = bits == 64 and test_form.row.coef[j] != 0;
+        var wide = bits == 64 and (counter.coef[j] | bound.coef[j]) != 0;
         if (!nonlinear) for (step, widths) |other, width| {
             if (width == 64 and other.coef[j] != 0) wide = true;
         };
         if (!wide) continue;
         if (!row.sameTerms(&Row.arg(j), low)) return null;
-        const stride: i64 = @as(i32, @bitCast(@as(u32, @truncate(row.bias))));
+        const increment: i64 = @as(i32, @bitCast(@as(u32, @truncate(row.bias))));
         step[j] = Row.arg(j);
-        step[j].bias = @bitCast(stride);
-        const span = @abs(stride) * skip;
+        step[j].bias = @bitCast(increment);
+        const span = @abs(increment) * skip;
         if (span > low) return null;
-        const min = if (stride < 0) span else 0;
+        const min = if (increment < 0) span else 0;
         const value = try gate.binary(.sub, @intCast(j), try gate.imm(min));
         const wrap = try gate.binary(.lt, try gate.imm(low - span), value);
         gate.condition = try gate.binary(.or_, gate.condition, wrap);
     }
-    // Check the stride after normalizing any mixed-width inductions.
-    // A stride of +/-1 gives an exact distance to the first zero modulo
-    // the comparison width. Skip only if all prefix branches are taken.
-    const test_next = test_form.row.compose(&step);
-    if (!test_form.row.sameTerms(&test_next, mask)) return null;
-    const delta = (test_next.bias -% test_form.row.bias) & mask;
-    if (delta != 1 and delta != mask) return null;
-    const first = try test_form.row.materialize(&gate, bits);
-    const distance = if (delta == 1)
-        try gate.mask(try gate.binary(.sub, try gate.imm(0), first), bits)
-    else
-        first;
-    const exits = try gate.binary(.lt, distance, try gate.imm(skip));
+    const delta = stride(counter, &step, mask) orelse return null;
+    const first = try counter.materialize(&gate, bits);
+    var exits: Ref = undefined;
+    if (predicate.b == ir.none and (delta == 1 or delta == mask)) {
+        // A unit step gives the exact distance to zero even across wrap.
+        const distance = if (delta == 1)
+            try gate.mask(try gate.binary(.sub, try gate.imm(0), first), bits)
+        else
+            first;
+        exits = try gate.binary(.lt, distance, try gate.imm(skip));
+    } else {
+        const last = try lastValue(&gate, first, bits, delta, skip) orelse return null;
+        if (predicate.b == ir.none) {
+            const zero = try gate.imm(0);
+            exits = try gate.binary(.or_, try gate.binary(.eq, first, zero), try gate.binary(.eq, last, zero));
+        } else {
+            // Both operands move linearly without wrap. The comparison
+            // holds throughout the prefix iff it holds at both endpoints.
+            const limit_delta = stride(&bound, &step, mask) orelse return null;
+            const limit = try bound.materialize(&gate, bits);
+            const end = try lastValue(&gate, limit, bits, limit_delta, skip) orelse return null;
+            const start_lt = try gate.binary(.lt, first, limit);
+            const end_lt = try gate.binary(.lt, last, end);
+            exits = if (predicate.inverted)
+                try gate.binary(.or_, start_lt, end_lt)
+            else
+                try gate.binary(.xor, try gate.binary(.and_, start_lt, end_lt), try gate.imm(1));
+        }
+    }
     gate.condition = try gate.binary(.or_, gate.condition, exits);
     gate.analyze(0);
 
