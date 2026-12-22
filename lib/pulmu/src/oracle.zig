@@ -32,6 +32,10 @@ export fn ymmOffset() u32 {
     return @offsetOf(kw.state.Regs, "ymm");
 }
 
+export fn regsSize() u32 {
+    return @sizeOf(kw.state.Regs);
+}
+
 export fn codeEpoch() *u64 {
     return &kw.mmu.x64_code_epoch.v;
 }
