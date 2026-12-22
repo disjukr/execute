@@ -226,6 +226,7 @@ __declspec(dllimport) void *GetModuleHandleW(const uint16_t *name);
 __declspec(dllimport) void *GetProcAddress(void *module,const char *name);
 __declspec(dllimport) unsigned GetModuleFileNameW(void *module,uint16_t *buffer,unsigned size);
 __declspec(dllimport) unsigned GetLastError(void);
+__declspec(dllimport) void SetLastError(unsigned);
 __declspec(dllimport) unsigned NtOpenSemaphore(void **semaphore,unsigned access,const void *attr);
 __declspec(dllimport) unsigned NtCreateMutant(void **mutant,unsigned access,const void *attr,unsigned char owned);
 __declspec(dllimport) unsigned NtReleaseMutant(void *mutant,int *previous);
@@ -662,6 +663,13 @@ unsigned start(void)
     unsigned reused=TlsAlloc();
     if (reused!=dynamic[65] || TlsGetValue(reused)) return 93;
     for (unsigned i=0;i<66;i++) if (!TlsFree(dynamic[i])) return 94;
+    /* Reading a slot only checks the TEB array bounds. A released slot is
+     * cleared, and a NULL value in either array still clears LastError. */
+    SetLastError(1234);
+    if (TlsGetValue(dynamic[0]) || GetLastError()) return 95;
+    SetLastError(1234);
+    if (TlsGetValue(dynamic[65]) || GetLastError()) return 96;
+    if (TlsGetValue(~0u) || GetLastError()!=87) return 97;
     return 42;
 }
 #endif
