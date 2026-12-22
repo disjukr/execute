@@ -95,7 +95,7 @@ export fn opportunities() u32 {
     if (decoded.?.calls) hints |= 16;
     if (g.blocks.len == 1 and g.blocks[0].count == 1) {
         const i = decoded.?.insns[decoded.?.entry].?;
-        if (i.kind == .indirect and i.src == .address) hints |= 32;
+        if (i.kind == .indirect) hints |= 32;
     }
     var probes: usize = 0;
     for (g.blocks, 0..) |b, i| {

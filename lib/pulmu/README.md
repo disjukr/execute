@@ -328,8 +328,8 @@ also report the observed exit to prepare a missing callee. These jobs
 do not follow further calls speculatively. Each destination must still
 map to live executable code and earn its own heat before persistence.
 
-An indirect memory jump in its own one-instruction translation can be a
-PE import thunk. It collects a target vote during its first heat window.
+An isolated indirect jump through memory or a register can forward
+execution to a function. It collects a target vote during its first heat window.
 When the target is stable and the estimated savings cover the cost, the
 worker lowers the jump and the complete available destination CFG together.
 If a hot caller led into this thunk, its observed path can form the first
@@ -337,7 +337,11 @@ block. A return to the same caller resumes directly in the graph. The
 generated code checks the live jump operand, all source spans and any
 predicted return before committing its stack adjustment. The ordinary
 dispatch entries stay available on a miss. Use `pnpm bench:pulmu --dll thunk`
-to exercise this path on variable-length calls into UCRT.
+to exercise this path on variable-length calls into UCRT. A register
+jump may be shared by many callers with different targets. A particular
+call site can still earn its own guarded path after two matching samples
+and a favorable cost estimate. `pnpm bench:pulmu --dispatch` tests two
+separate callers sharing a jump that alternates destinations.
 
 There are three dynamic caches.
 
@@ -377,7 +381,7 @@ launches. A trace records an ordered list of RVAs and instruction counts,
 the image key of each foreign member and the return RVA for an open call.
 When a closed cycle visits the EXE and a DLL, it starts at a stable EXE
 entry so different applications do not compete for a common DLL's profile.
-Import jumps can include the caller that led into the jump. The broker
+Indirect jumps can include the caller that led into the jump. The broker
 waits for all participating images in any load order and resolves each
 address against its own current base. Ambiguous mappings stay local. The
 identifier uses PE metadata and a sample of executable sections. It is

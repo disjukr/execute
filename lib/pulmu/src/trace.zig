@@ -147,15 +147,15 @@ pub const Trace = struct {
         return path;
     }
 
-    // A PE import thunk has a single memory-indirect jump. Lift the
-    // actual operand and guard its target before entering the DLL. The
+    // A trampoline can use a register or a memory-indirect jump. Lift
+    // its actual operand and guard the destination before entering it. The
     // destination is a full CFG and its indirect exits can go anywhere.
     pub fn forward(gpa: std.mem.Allocator, members: []const Member, d: cfg.Decoded) !Trace {
         const from = members[members.len - 2];
         const to = members[members.len - 1];
         const i = from.decode(0) orelse return error.NoPath;
         if (from.retired != 1 or from.prefix != 0 or i.raw.len != from.bytes.len or
-            i.kind != .indirect or i.src != .address or
+            i.kind != .indirect or
             (from.pc < to.origin() + to.bytes.len and to.origin() < from.pc + from.bytes.len)) return error.NoPath;
         var header = ir.Block.init(gpa, members[0].pc);
         var rejoin: cfg.Decoded.Rejoin = .none;
