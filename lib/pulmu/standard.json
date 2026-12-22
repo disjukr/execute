@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "layouts": {
+    "044fb9cfe9e5bbdd0555581404f14fd6840888868664dea5ba011d545443232b": {
+      "length": 29,
+      "calls": 103224,
+      "votes": 96202
+    },
+    "4b633accd888442755b9b491b0428381576238e633ab01f7bb1610a6d4b20623": {
+      "length": 21,
+      "calls": 192846,
+      "votes": 192518
+    },
+    "66e535fef957223a3efee76470a35403b1d5d151c78b8c30e04c5f30df068c80": {
+      "length": 21,
+      "calls": 473265,
+      "votes": 436159
+    },
+    "7112bebf39c9d04a0f9cef2e86275abe5f995e480e6fe6672d94af16d03a1899": {
+      "length": 18,
+      "calls": 86004,
+      "votes": 85960
+    },
+    "7db7ff267ce1ce4c141a1c36058e49044a4fe179e82fd2ae687d744173ce6754": {
+      "length": 13,
+      "calls": 341082,
+      "votes": 339224
+    },
+    "8edd196f71012eb0eb7bd68180783dbc4592a92831983fe4b2d226b412f5f4fc": {
+      "length": 15,
+      "calls": 231812,
+      "votes": 231684
+    },
+    "c54c3a638e1b42144ba9090427c903fae6ccbb5cbb6a099e0ff05c78d2aed3a5": {
+      "length": 11,
+      "calls": 181333,
+      "votes": 181289
+    },
+    "c6ad7e041204c00a4b56094cd5178cb62be29cd0621f39b9461749f7ad60d40b": {
+      "length": 9,
+      "calls": 84078,
+      "votes": 83730
+    }
+  }
+}

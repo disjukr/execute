@@ -22,6 +22,7 @@ struct pulmu_entry {
 struct pulmu_stats {
     uint64_t calls, retired, misses, traced, longest;
     double elapsed;
+    uint64_t length, balance;
 };
 struct pulmu_map {
     size_t capacity, count;
@@ -285,6 +286,15 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
             s->retired += retired;
             s->traced += traced;
             if (retired > s->longest) s->longest = retired;
+            /* Offline layout training is confined to traced runs of
+             * shipped code. Ignore executions through a dynamic trace.
+             * A loop longer than the source span votes for no layout. */
+            if (entry->kind == PULMU_PACK && !traced) {
+                const uint64_t length = retired > entry->span ? 0 : retired;
+                if (!s->balance) s->length = length;
+                if (s->length == length) ++s->balance;
+                else --s->balance;
+            }
         } else ++s->misses;
     }
     if (observing && retired != UINT64_MAX)

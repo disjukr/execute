@@ -10,7 +10,7 @@ const events = [];
 const threads = new Set();
 const groups = new Set();
 const args = new URLSearchParams(location.search);
-const fixture = ["heap", "leaf", "threads", "locks", "cycle", "crt", "pack", "link", "branch", "thunk", "alloc", "hot", "inline", "retarget"].find(key => args.has(key));
+const fixture = ["heap", "leaf", "threads", "locks", "cycle", "crt", "pack", "link", "branch", "math", "thunk", "alloc", "hot", "inline", "retarget"].find(key => args.has(key));
 const name = fixture ? `pulmu-${fixture}.exe` : "pulmu.exe";
 try {
   const [module, file] = await Promise.all([
@@ -19,7 +19,7 @@ try {
   ]);
   const path = "C:\\Programs\\" + name;
   const files = {[path]:file};
-  const crt = fixture === "crt" || fixture === "pack" || fixture === "thunk" || fixture === "alloc";
+  const crt = ["crt","pack","math","thunk","alloc"].includes(fixture);
   if (fixture === "threads" || fixture === "locks" || fixture === "link" || fixture === "branch" || crt) {
     files["kernelbase.dll"] =
       new Uint8Array(await (await fetch(new URL("kernelbase.dll", baseURL))).arrayBuffer());
