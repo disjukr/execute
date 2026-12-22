@@ -58,6 +58,13 @@ pub const Decoded = struct {
     }
 
     pub fn graph(d: Decoded, gpa: std.mem.Allocator) !Graph {
+        return d.graphAt(gpa, 0, null);
+    }
+
+    // A sampled call/return pair can lead into a full, branching
+    // continuation. Keep guest PCs in the IR, and index only the bytes
+    // of this span plus the separately checked inlined entry.
+    pub fn graphAt(d: Decoded, gpa: std.mem.Allocator, origin: u64, header: ?ir.Block) !Graph {
         const entry = d.entry;
         const bytes = d.bytes;
         const first = d.first;
@@ -67,6 +74,7 @@ pub const Decoded = struct {
         const index = try gpa.alloc(u32, bytes.len + 1);
         @memset(index, ir.none);
         var blocks: std.ArrayList(ir.Block) = .empty;
+        if (header) |b| try blocks.append(gpa, b);
         // Keep block zero at the actual entry. Wrap to any reachable
         // earlier blocks without changing RIP-relative instruction offsets.
         const split = end - entry;
@@ -74,13 +82,20 @@ pub const Decoded = struct {
             const at = if (j < split) entry + j else first + (j - split);
             if (!leaders[at] or insns[at] == null) continue;
             index[at] = @intCast(blocks.items.len);
-            var block = ir.Block.init(gpa, @intCast(at));
-            var offset: u32 = @intCast(block.start);
-            while (insns[offset]) |i| {
+            var block = ir.Block.init(gpa, origin + at);
+            var offset: u32 = @intCast(at);
+            while (insns[offset]) |instruction| {
+                var i = instruction;
+                if (i.isBranch()) i.target +%= origin;
+                if (i.kind == .call and i.src == .imm) i.src.imm +%= origin;
                 offset += i.raw.len;
-                block.next = offset;
+                block.next = origin + offset;
                 block.count += 1;
-                try lift.instruction(&block, i, offset);
+                if (header != null and i.kind == .indirect) {
+                    // A changed indirect jump side-exits at the JMP.
+                    try lift.along(&block, i, block.next, header.?.start);
+                    block.next = header.?.start;
+                } else try lift.instruction(&block, i, block.next);
                 if (i.isBranch() or i.endsPath() or leaders[offset]) break;
             }
             if (block.condition != ir.none) {
@@ -96,6 +111,8 @@ pub const Decoded = struct {
             .index = index,
             .span = bytes[first..end],
             .prefix = entry - first,
+            .origin = origin,
+            .linked = header != null,
         };
     }
 };
@@ -105,11 +122,15 @@ pub const Graph = struct {
     index: []u32,
     span: []const u8,
     prefix: u32,
+    origin: u64 = 0,
+    linked: bool = false,
     changed: ir.Mask = 0,
     loads: ir.Mask = 0,
 
     pub fn blockIndex(g: Graph, offset: u64) u32 {
-        return if (offset < g.index.len) g.index[@intCast(offset)] else ir.none;
+        if (g.linked and offset == g.blocks[0].start) return 0;
+        const at = offset -% g.origin;
+        return if (at < g.index.len) g.index[@intCast(at)] else ir.none;
     }
 
     pub fn successor(g: Graph, offset: u64) ?*ir.Block {

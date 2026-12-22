@@ -7,6 +7,7 @@ const kw = @import("kw");
 const x86 = @import("decode.zig");
 const ir = @import("ir.zig");
 const lift = @import("lift.zig");
+const cfg = @import("graph.zig");
 
 pub const Member = struct {
     pc: u64,
@@ -79,6 +80,25 @@ pub const Trace = struct {
     changed: ir.Mask,
     loads: ir.Mask,
     end: ?u64,
+    continuation: ?cfg.Graph = null,
+
+    // A fixed trace would have to guess which side of every conditional
+    // follows the return. Instead, let both arms rejoin the same inlined
+    // header. No instruction from the continuation is executed on a
+    // failed call, return or page guard.
+    pub fn withContinuation(gpa: std.mem.Allocator, members: []const Member, end: u64) !Trace {
+        if (members.len != 3 or members[2].pc != end or members[0].pc == end) return error.NoPath;
+        var path = try build(gpa, members[0..2], end);
+        if (path.blocks.len != 1) return path;
+        const tail = members[2];
+        const d = (try cfg.Decoded.decode(gpa, tail.bytes, tail.prefix)) orelse return path;
+        var g = try d.graphAt(gpa, tail.origin(), path.blocks[0]);
+        if (g.blockIndex(end) != 1) return path;
+        g.liveness();
+        path.members = members;
+        path.continuation = g;
+        return path;
+    }
 
     pub fn build(gpa: std.mem.Allocator, members: []const Member, end: ?u64) !Trace {
         if (members.len < 2) return error.NoPath;

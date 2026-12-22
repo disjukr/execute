@@ -56,6 +56,10 @@ for setup and tracing. The guest never has to wait for a compiler job.
    At a profitable call site a stable successor vote can also request
    another sample. Two matching calls with the same callee, counts and
    continuation can form an inlined path ending at the observed return.
+   If that continuation leads back to the caller, its own control-flow
+   graph can follow the pair in the same module. Different branches and
+   lap lengths remain possible. The return and indirect back edge check
+   the actual guest targets.
    A changed source or persistent misses release that path separately
    from the ordinary translation.
    The worker snapshots each span under the mapping lease. Each span stays

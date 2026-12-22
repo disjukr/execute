@@ -711,6 +711,12 @@ pub const Options = struct {
 pub fn emit(gpa: std.mem.Allocator, g: Graph, options: Options) ![]const u8 {
     var c = Code{ .gpa = gpa };
     enter(&c, g);
+    return emitBody(c, g, options);
+}
+
+fn emitBody(prelude: Code, g: Graph, options: Options) ![]const u8 {
+    var c = prelude;
+    const gpa = c.gpa;
     var layout = options.layout orelse try Layout.init(gpa, g);
     layout.begin(&c, cursor);
     const pending = try gpa.alloc(u32, g.blocks.len);
@@ -763,7 +769,7 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph, options: Options) ![]const u8 {
     }
     layout.finish(&c);
     leave(&c, g.changed);
-    return c.module(locals - entry, false, if (vector) temps - entry else null);
+    return c.module(locals - entry, g.linked, if (vector) temps - entry else null);
 }
 
 // A trace can cross pages through calls, returns and indirect jumps.
@@ -801,6 +807,10 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace) ![]const u8 {
         c.byte(0x50);
         c.rejectIf();
         checkBytes(&c, member.bytes);
+    }
+    if (trace.continuation) |g| {
+        loadState(&c, g.loads);
+        return emitBody(c, g, .{});
     }
     loadState(&c, trace.loads);
     c.bytes("\x02\x40"); // exit block

@@ -204,7 +204,7 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
         if (entry->inline_length) {
             map->inlined_retired += retired;
             if (budget >= entry->inline_length) {
-                if (retired == entry->inline_length) entry->window.misses = 0;
+                if (retired >= entry->inline_length) entry->window.misses = 0;
                 else if (++entry->window.misses >= 64) stale = 1;
             }
         } else map->cycle_retired += retired;
