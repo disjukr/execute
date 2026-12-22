@@ -219,20 +219,39 @@ fn destination(b: *Block, value: Ref, s: *const ir.Snapshot, link: ?u64) !void {
     }
 }
 
+fn control(b: *Block, field: ir.Control) !Ref {
+    return b.value(.{ .op = .control, .imm = @intFromEnum(field) });
+}
+
+fn flagsImage(b: *Block) !Ref {
+    // Match kwemu's PUSHF mask. Reserved bit 1 is set, RF and VM are clear.
+    var mask: u64 = 0x0024_7fd5;
+    for (ir.flag_bits) |shift| mask &= ~(@as(u64, 1) << shift);
+    const saved = try b.binary(.and_, try control(b, .flags), try b.imm(mask));
+    var value = try b.binary(.or_, saved, try b.imm(2));
+    for (ir.flag_bits, 16..) |shift, index| {
+        const bit = try b.binary(.shl, b.state[index], try b.imm(shift));
+        value = try b.binary(.or_, value, bit);
+    }
+    return value;
+}
+
 fn stack(b: *Block, i: x86.Insn, next: u64, link: ?u64) !void {
     const rsp = 4;
     const sp = b.state[rsp];
     const s = try b.snapshot(next - i.raw.len);
     const step = i.size / 8;
-    if (i.kind == .push or i.kind == .call or i.kind == .indirect) {
+    if (i.kind == .push or i.kind == .push_flags or i.kind == .call or i.kind == .indirect) {
         // Even [rsp-8] and call rsp read the old operand before any push.
-        const value = if (i.src == .address)
+        const value = if (i.kind == .push_flags)
+            try flagsImage(b)
+        else if (i.src == .address)
             try load(b, try memoryAddress(b, i, next), i.size, s)
         else if (i.kind == .call and i.src == .imm)
             try relative(b, i.src.imm)
         else
             try read(b, i, i.src, i.size);
-        if (i.kind != .push) {
+        if (i.kind == .call or i.kind == .indirect) {
             try destination(b, value, s, link);
             if (i.kind == .indirect) return;
         }
@@ -248,7 +267,12 @@ fn stack(b: *Block, i: x86.Insn, next: u64, link: ?u64) !void {
         b.state[rsp] = try b.binary(.add, sp, try b.imm(step + i.raw.imm));
     } else {
         b.state[rsp] = try b.binary(.add, sp, try b.imm(step));
-        try write(b, i, i.dst.reg, val);
+        if (i.dst == .address) {
+            // POP [rsp + ...] forms the address after advancing RSP.
+            // On a bad destination, the snapshot still has the old RSP.
+            const host = try probe(b, try memoryAddress(b, i, next), i.size, true, s);
+            try store(b, host, i.size, val);
+        } else try write(b, i, i.dst.reg, val);
     }
 }
 
@@ -288,7 +312,16 @@ pub fn instruction(b: *Block, i: x86.Insn, next: u64) !void {
                 _ = try b.effect(.{ .op = .check_target, .a = checked }, try b.snapshot(next - i.raw.len));
             }
         },
-        .ret, .push, .pop, .call, .indirect => try stack(b, i, next, null),
+        .ret, .push, .push_flags, .pop, .call, .indirect => try stack(b, i, next, null),
+        .read_control => {
+            const field: ir.Control = if (i.raw.op == 0x8c) @enumFromInt((i.raw.modrm >> 3) & 7) else .mxcsr;
+            const v = try control(b, field);
+            if (i.dst == .address) {
+                const s = try b.snapshot(next - i.raw.len);
+                const host = try probe(b, try memoryAddress(b, i, next), i.size, true, s);
+                try store(b, host, i.size, v);
+            } else try write(b, i, i.dst.reg, v);
+        },
         .lea => try write(b, i, i.dst.reg, try address(b, i, next)),
         .xmm_move, .xmm_scalar, .xmm_from_gpr, .xmm_to_gpr, .xmm_mask, .xmm_and, .xmm_andn, .xmm_or, .xmm_xor => {
             const va = if (i.raw.isReg()) ir.none else try memoryAddress(b, i, next);

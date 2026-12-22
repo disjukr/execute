@@ -128,7 +128,7 @@ fn unroll(gpa: std.mem.Allocator, b: *const Block, skip: u32) !Block {
                     break :blk result;
                 },
                 .load => try prefix.effect(.{ .op = .load, .a = refs[e.a], .imm = e.imm }, null),
-                .constant, .rip => try prefix.value(e),
+                .constant, .rip, .control => try prefix.value(e),
                 .extend8, .extend16, .extend32, .popcnt, .bswap => try prefix.unary(e.op, refs[e.a]),
                 .select => try prefix.select(refs[e.c], refs[e.a], refs[e.b]),
                 .fs, .gs => unreachable,

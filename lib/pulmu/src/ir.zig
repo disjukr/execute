@@ -13,6 +13,9 @@ pub const zf = 19;
 pub const sf = 20;
 pub const of = 21;
 pub const flag_bits = [_]u6{ 0, 2, 4, 6, 7, 11 };
+// These values cannot change in a translated region. Arithmetic flags
+// are separate SSA values and must be merged at the point of a PUSHF.
+pub const Control = enum(u8) { es, cs, ss, ds, fs, gs, mxcsr, flags };
 pub const vector_start = 16 + flag_bits.len;
 pub const slots = vector_start + 2 * 16;
 pub fn xmm(reg: u4) usize {
@@ -50,6 +53,7 @@ pub const Op = enum {
     extend32,
     fs,
     gs,
+    control,
     probe_read,
     probe_write,
     load,

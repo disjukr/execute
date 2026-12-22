@@ -42,7 +42,7 @@ fn evaluate(values: []const ?u64, e: ir.Expr) ?u64 {
     if (e.op.ordered()) return null;
     switch (e.op) {
         .constant => return e.imm,
-        .rip, .fs, .gs => return null,
+        .rip, .fs, .gs, .control => return null,
         .select => {
             const c = values[e.c] orelse return if (values[e.a] == values[e.b]) values[e.a] else null;
             return values[if (c != 0) e.a else e.b];

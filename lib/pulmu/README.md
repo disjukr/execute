@@ -213,8 +213,12 @@ compiler itself is written in Zig and emits Wasm binaries directly.
 - [Lifting](src/lift.zig) builds [SSA expressions](src/ir.zig) with block
   arguments for the GPRs, six arithmetic flags and two lanes per XMM
   register. It supports integer arithmetic, multiply, shifts, rotates,
-  stack operations, control flow and selected legacy SSE/SSE2 moves and
-  logic. Floating-point arithmetic and VEX still use kwemu.
+  byte reversal, stack operations, control flow and selected legacy
+  SSE/SSE2 moves, sign masks and logic. Context capture can read segment
+  selectors and MXCSR. PUSHF merges the current arithmetic flags with
+  the remaining control bits. POP to memory uses the post-increment stack
+  pointer for addressing and retains the old pointer on a failed write.
+  Floating-point arithmetic, FXSAVE/FXRSTOR, traps and VEX still use kwemu.
 - An ordered atomic node implements aligned memory XCHG and locked
   ADD, SUB, ADC, SBB, INC, DEC, AND, OR, XOR, NOT, XADD and CMPXCHG.
   The CPU supplies the same pair lock used by kwemu for overlapping

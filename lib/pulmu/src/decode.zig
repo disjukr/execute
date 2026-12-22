@@ -64,6 +64,8 @@ pub const Kind = enum {
     call,
     indirect,
     push,
+    push_flags,
+    read_control,
     pop,
     ret,
 };
@@ -204,6 +206,7 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
         switch (op) {
             0x40...0x4f => return binary(i, .cmov, width, reg, rm),
             0x90...0x9f => return binary(i, .set, 8, rm, acc),
+            0xae => return if (mod == 3 and !i.isReg() and !i.p_66) binary(i, .read_control, 32, rm, acc) else null,
             0xaf => return binary(i, .imul, width, reg, rm),
             0xc8...0xcf => return if (width == 16) null else binary(i, .bswap, width, r, r),
             0xb6, 0xb7, 0xbe, 0xbf => {
@@ -244,6 +247,8 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
         0x86, 0x87 => return binary(i, .xchg, w, rm, reg),
         0x88, 0x89 => return binary(i, .mov, w, rm, reg),
         0x8a, 0x8b => return binary(i, .mov, w, reg, rm),
+        0x8c => return if (mod < 6) binary(i, .read_control, if (i.isReg()) width else 16, rm, acc) else null,
+        0x8f => return if (mod == 0) binary(i, .pop, if (i.p_66 and !i.rexW()) 16 else 64, rm, acc) else null,
         0x90...0x97 => return binary(i, if (i.opReg() == 0) .nop else .xchg, width, acc, r),
         0x98 => {
             var insn = binary(i, .movsx, width, acc, acc);
@@ -251,6 +256,7 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
             return insn;
         },
         0x99 => return binary(i, .sign_high, width, .{ .reg = 2 }, acc),
+        0x9c => return binary(i, .push_flags, width, acc, acc),
         0xa8, 0xa9 => return binary(i, .test_, w, acc, imm),
         0xb0...0xbf => return binary(i, .mov, if (op < 0xb8) 8 else width, r, .{ .imm = i.imm }),
         0xc0, 0xc1, 0xd0...0xd3 => {

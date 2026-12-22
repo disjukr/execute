@@ -37,7 +37,7 @@ fn state(map: []const Ref, old: ir.State, aliases: ?Aliases) ir.State {
 
 fn simplify(b: *ir.Block, e: ir.Expr) !Ref {
     return switch (e.op) {
-        .constant, .rip, .fs, .gs => b.value(e),
+        .constant, .rip, .fs, .gs, .control => b.value(e),
         .popcnt, .bswap, .extend8, .extend16, .extend32 => b.unary(e.op, e.a),
         .select => b.select(e.c, e.a, e.b),
         else => b.binary(e.op, e.a, e.b),

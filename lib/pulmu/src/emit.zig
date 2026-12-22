@@ -521,6 +521,17 @@ fn pure(c: *Code, b: *const ir.Block, e: ir.Expr) void {
         .constant, .rip, .probe_read, .probe_write, .load, .store, .atomic, .check_target, .check_edge, .check_aligned, .begin128, .load_lane, .store_lane, .end128 => unreachable,
         .fs => c.load(regs, @offsetOf(Regs, "fs_base")),
         .gs => c.load(regs, @offsetOf(Regs, "gs_base")),
+        .control => switch (@as(ir.Control, @enumFromInt(e.imm))) {
+            .flags => c.get(original_flags),
+            .mxcsr => {
+                c.get(regs);
+                c.mem(0x35, 2, @offsetOf(Regs, "mxcsr")); // i64.load32_u
+            },
+            inline else => |reg| {
+                c.get(regs);
+                c.mem(0x33, 1, @offsetOf(Regs, @tagName(reg))); // i64.load16_u
+            },
+        },
         .add => c.byte(0x7c),
         .sub => c.byte(0x7d),
         .mul => c.byte(0x7e),
