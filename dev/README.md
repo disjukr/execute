@@ -276,6 +276,7 @@ pnpm bench:pulmu
 pnpm bench:pulmu --hot
 pnpm bench:pulmu --pages --detail
 pnpm bench:pulmu --dispatch --detail
+pnpm bench:pulmu --guards --trace-dir build/guard-profile
 pnpm bench:pulmu --inline --detail
 pnpm bench:pulmu --dll teb
 pnpm bench:pulmu --dll heap
@@ -348,6 +349,9 @@ snapshots. JSON output preserves instruction and call counts as strings.
 `--functions` combines all threads for each image, RVA and tier. The
 `disk` column counts translation instances sourced from persistent storage.
 `longest` is the maximum number of instructions completed in one dispatch.
+`skipped` counts visits passed straight to kwemu after repeated misses.
+`shortBudget` counts misses with less than the entry block's required
+instruction budget. Older traces show zero for unavailable counters.
 `--limit` affects the displayed rows only. Totals include every match.
 Use `--trace-dir` to inspect the two unmeasured Pulmu launches in
 `cold.json` and `warm.json`. Timed launches run without tracing.

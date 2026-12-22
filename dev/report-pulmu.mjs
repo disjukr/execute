@@ -12,14 +12,16 @@ const {values} = parseArgs({options:{
 if (values.help) {
   console.log("pnpm report:pulmu [--runtime DIR | --trace pulmu.json [--functions] [--sort KEY] [--limit N]] [--dll NAME] [--json]\n"+
     "Count AMD64 entries or summarize a trace by image. --functions groups by image, RVA and tier.\n"+
-    "Sort traces by workerMs (default), calls, misses, retired, aot or traces. Totals include all matching rows.");
+    "Sort traces by workerMs (default), calls, misses, retired, aot or traces. --functions also has skipped and shortBudget.\n"+
+    "Totals include all matching rows.");
   process.exit(0);
 }
 if (values.runtime && values.trace) throw Error("Choose a test build or an execution trace");
 if (!values.trace && (values.functions || values.sort !== undefined || values.limit !== undefined))
   throw Error("--functions, --sort and --limit require --trace");
 const sort = values.sort ?? "workerMs";
-if (!["workerMs","calls","misses","retired","aot","traces"].includes(sort)) throw Error("Unknown trace sort key "+sort);
+if (!["workerMs","calls","misses","retired","aot","traces"].includes(sort) &&
+    !(values.functions && ["skipped","shortBudget"].includes(sort))) throw Error("Unknown trace sort key "+sort);
 const limit = values.limit === undefined ? undefined : Number(values.limit);
 if (limit !== undefined && (!Number.isSafeInteger(limit) || limit <= 0)) throw Error("Expected a positive integer for --limit");
 const matches = image => !values.dll || image.toLowerCase().includes(values.dll.toLowerCase());
@@ -50,7 +52,7 @@ function execution({entries}) {
     let group = groups.get(key);
     if (!group) {
       const identity = values.functions
-        ? {image,rva:"0x"+row.rva.toString(16),tier:row.tier,instances:0,disk:0,longest:0n}
+        ? {image,rva:"0x"+row.rva.toString(16),tier:row.tier,instances:0,disk:0,longest:0n,skipped:0n,shortBudget:0n}
         : {image,addresses:new Set()};
       group = {...identity,calls:0n,misses:0n,retired:0n,aot:0n,traces:0n,workerMs:0};
       groups.set(key,group);
@@ -58,6 +60,8 @@ function execution({entries}) {
     if (values.functions) {
       ++group.instances;
       if (row.cache === "disk") ++group.disk;
+      group.skipped += BigInt(row.skipped ?? 0);
+      group.shortBudget += BigInt(row.shortBudget ?? 0);
       const longest = BigInt(row.longest ?? 0);
       if (longest > group.longest) group.longest = longest;
     } else group.addresses.add(row.rva);

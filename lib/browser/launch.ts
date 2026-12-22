@@ -116,6 +116,9 @@ export type PulmuEvent = {group:number; pid:number} & (
      entries?:{pc:bigint; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string; linked:boolean;
        /** Traced, unlinked DLL pack entries vote for an observed path length. */
        training?:{key:string; length:number; balance:bigint};
+       /** skipped counts visits handed straight to kwemu after repeated misses.
+        * shortBudget is the subset of misses below the requested entry charge. */
+       skipped:bigint; shortBudget:bigint;
        calls:bigint; retired:bigint; misses:bigint; traced:bigint; longest:bigint; elapsed:number}[];
      cpuMs:number; pulmuMs:number; serviceMs:number; installMs:number;
      builtinCalls:bigint; precompiledRetired:bigint; packedRetired:bigint; tier2Retired:bigint; inlinedRetired:bigint;

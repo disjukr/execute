@@ -24,6 +24,7 @@ export function collectPulmu(target: object) {
       return Array.from(details, ([thread,entries]) => entries.map(e => ({
         thread, image:e.image, rva:e.rva, pc:String(e.pc), tier:e.tier, cache:e.cache, linked:e.linked,
         calls:String(e.calls), retired:String(e.retired), misses:String(e.misses), traced:String(e.traced),
+        skipped:String(e.skipped ?? 0), shortBudget:String(e.shortBudget ?? 0),
         longest:String(e.longest), elapsed:e.elapsed,
         training:e.training && {...e.training,balance:String(e.training.balance)},
       }))).flat().sort((a,b) => b.elapsed-a.elapsed);

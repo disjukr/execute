@@ -11,11 +11,13 @@ import { godotInputs } from "./windows-godot.mjs";
 import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
-  godot:{type:"boolean"}, hot:{type:"boolean"}, dispatch:{type:"boolean"}, pages:{type:"boolean"}, inline:{type:"boolean"}, dll:{type:"string"}, exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
+  godot:{type:"boolean"}, hot:{type:"boolean"}, dispatch:{type:"boolean"}, pages:{type:"boolean"},
+  inline:{type:"boolean"}, guards:{type:"boolean"}, dll:{type:"string"},
+  exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
   "aot-profile":{type:"string"}, "trace-dir":{type:"string"}, baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, detail:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--hot | --dispatch | --pages | --inline | --dll teb|heap|alloc|crt|pack|link|branch|math|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--aot-profile FILE] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
+  console.log("pnpm bench:pulmu [--hot | --dispatch | --guards | --pages | --inline | --dll teb|heap|alloc|crt|pack|link|branch|math|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--aot-profile FILE] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.\n"+
     "Use --trace-dir DIR to save cold.json and warm.json for the current runtime's two diagnostic launches.");
   process.exit(0);
@@ -34,7 +36,17 @@ const dlls = {
 };
 if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll "+Object.keys(dlls).join(", "));
 const dll = dlls[values.dll];
-if ([dll,values.godot,values.hot,values.dispatch,values.pages,values.inline].filter(Boolean).length > 1) throw Error("Choose one of --dll, --hot, --dispatch, --pages, --inline or --godot");
+const cases = {
+  hot:"AMD64 overlapping loads, 8,000,000 iterations",
+  dispatch:"AMD64 shared register jump, 2,000,000 calls",
+  pages:"AMD64 page-straddling comparison, 2,000,000 calls",
+  guards:"AMD64 split then aligned data access, 2,000,000 calls",
+  inline:"AMD64 indirect call and return, 2,000,000 iterations",
+};
+const selected = Object.keys(cases).filter(key => values[key]);
+if (selected.length + Number(!!dll) + Number(!!values.godot) > 1)
+  throw Error("Choose one of --dll, --godot, --"+Object.keys(cases).join(", --"));
+const fixture = dll?.fixture ?? selected[0];
 if (values.exe && !values.godot) throw Error("--exe requires --godot");
 if (values.split && !values.godot) throw Error("--split requires --godot");
 if (values.iterations !== undefined && !values.godot) throw Error("--iterations requires --godot");
@@ -52,8 +64,8 @@ const runtime = realpathSync(values.runtime ?? windowsTestRuntime(values.rebuild
 const godot = values.godot;
 if (!existsSync(join(runtime,"assets/pulmu.wasm")) || !existsSync(join(runtime,"tests/pulmu.html")))
   throw Error("Build the current runtime with --with-tests");
-if (dll && !existsSync(join(runtime,"tests/pulmu-"+dll.fixture+".exe")))
-  throw Error("Rebuild the runtime to include the requested DLL fixture");
+if (fixture && !existsSync(join(runtime,"tests/pulmu-"+fixture+".exe")))
+  throw Error("Rebuild the runtime to include the requested fixture");
 
 function godotPage(dir,pulmu) {
   // Supply only the local executable and in-memory project files. Run through
@@ -97,7 +109,7 @@ function targets(dir) {
     server = createServer((req,res) =>
       (req.url.startsWith("/tests/") ? tests : assets).emit("request",req,res));
   }
-  const entry = "/tests/pulmu.html?" + (dll ? dll.fixture+"&" : values.hot ? "hot&" : values.dispatch ? "dispatch&" : values.pages ? "pages&" : values.inline ? "inline&" : "");
+  const entry = "/tests/pulmu.html?" + (fixture ? fixture+"&" : "");
   return {jit:{server,entry:entry+"jit"},pulmu:{server,entry:entry+"warm&pulmu"}};
 }
 const pages = targets(runtime);
@@ -115,10 +127,7 @@ const median = values => {
 };
 const ms = v => v.toFixed(2) + " ms";
 console.log(godot ? "Godot Win64, navigation to checked GDScript exit ("+iterations+" iterations, includes local file loading)"
-  : (dll?.description ?? (values.hot ? "AMD64 overlapping loads, 8,000,000 iterations" :
-      values.dispatch ? "AMD64 shared register jump, 2,000,000 calls" :
-      values.pages ? "AMD64 page-straddling comparison, 2,000,000 calls" :
-      values.inline ? "AMD64 indirect call and return, 2,000,000 iterations" : "AMD64 register sum, 32,000,000 iterations"))+
+  : (dll?.description ?? cases[fixture] ?? "AMD64 register sum, 32,000,000 iterations")+
     ", process-group start to checked exit (assets loaded)");
 await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   const linkedFixture = values.dll === "link" || values.dll === "branch";
@@ -209,7 +218,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
       if ((name === "pulmu" || name === "jit") && (values.dll === "pack" || values.dll === "math" || linkedFixture))
         assert.ok(Number(stats.packedRetired)>0, "No lazy DLL execution");
       const save = snapshot && values["trace-dir"];
-      if (save || values.detail || training || (values.pages && name === "pulmu") || (linkedFixture && (name === "pulmu" || name === "jit"))) {
+      if (save || values.detail || training || ((values.pages || values.guards) && name === "pulmu") || (linkedFixture && (name === "pulmu" || name === "jit"))) {
         const rows = await evaluate("window.pulmuFunctions?.() ?? []");
         if (save) {
           const threads = await evaluate("window.pulmuThreads?.()");
@@ -220,6 +229,10 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
           console.log("    Saved",file);
         }
         if (training && name === "pulmu") training.push(...rows.filter(r => r.training));
+        if (values.guards && name === "pulmu" && snapshot === "warm") {
+          assert.ok(rows.some(r => r.image === "pulmu-guards.exe" && Number(r.skipped) > Number(r.misses) &&
+            Number(r.calls) > 0), "Expected repeated split loads to back off and aligned loads to resume at the same PC");
+        }
         if (values.pages && name === "pulmu") {
           const crossing = rows.filter(r => r.image === "pulmu-pages.exe" && (r.rva & 4095) === 4088);
           assert.ok(crossing.some(r => Number(r.longest) >= 6 && Number(r.retired) > 0),

@@ -16,6 +16,7 @@ struct pulmu_entry {
     uint16_t required;
     uint16_t trace_length:15, inlined:1;
     uint16_t first_page;
+    uint8_t failures, retry;
     struct pulmu_window window;
 };
 /* Trace-only, indexed in parallel with entries. The worker copies these
@@ -26,6 +27,7 @@ struct pulmu_stats {
     uint64_t length, balance;
     uint64_t pc;
     uintptr_t changed;
+    uint64_t skipped, short_budget;
 };
 struct pulmu_map {
     size_t capacity, count;
@@ -158,6 +160,7 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
 
 static void pulmu_unlink(struct pulmu_entry *entry) {
     entry->cycle = entry->inlined = entry->trace_length = 0;
+    entry->failures = entry->retry = 0;
     entry->heat = 0;
     entry->window = (struct pulmu_window){0};
 }
@@ -178,6 +181,7 @@ EXPORT("installPulmuCycle") unsigned install_pulmu_cycle(uint64_t pc, unsigned s
     entry->cycle = slot + 1;
     entry->inlined = !!inlined;
     entry->trace_length = trace_length;
+    entry->failures = entry->retry = 0;
     entry->window = (struct pulmu_window){0};
     /* A trace must earn its own launch hint, independently of the
      * retired count that triggered sampling of the original function. */
@@ -196,6 +200,18 @@ uint64_t pulmu_lookup(struct pulmu_map *map, uint64_t pc) {
     if (pc - map->first > map->last - map->first) return 0;
     struct pulmu_entry *entry = pulmu_find(map,pc);
     if (!entry->span) return 0;
+    /* Repeated failures at the first instruction can dominate a loop.
+     * Let kwemu run these visits, including all its usual mapping and
+     * code checks. Never pin a transient miss for the life of the PC. */
+    if (entry->retry) {
+        --entry->retry;
+        if (map->stats) {
+            struct pulmu_stats *s = &map->stats[entry-map->entries];
+            s->changed = UINTPTR_MAX;
+            ++s->skipped;
+        }
+        return 0;
+    }
     map->selected = entry;
     return ((uint64_t)entry->slot << 32) | ((uint64_t)entry->prefix << 16) | entry->first_page;
 }
@@ -320,7 +336,10 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
                 if (s->length == length) ++s->balance;
                 else --s->balance;
             }
-        } else ++s->misses;
+        } else {
+            ++s->misses;
+            if (!retired && budget < entry->required) ++s->short_budget;
+        }
     }
     if (observing && retired != UINT64_MAX)
         map->capturing |= pulmu_observe(entry,((const uint64_t *)state)[16],retired,sample,elapsed);
@@ -328,9 +347,11 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
         uint64_t pc = entry->pc;
         retire_pulmu(pc,0);
         pulmu_remove(map,entry);
-        retired = 0;
+        ++map->misses;
+        return 0;
     }
     if (retired) {
+        entry->failures = 0;
         ++map->calls;
         map->retired += retired;
         /* Follow a known hot call site on its first observed exit.
@@ -352,7 +373,15 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
             map->capturing = profile_pulmu(entry->pc, ((const uint64_t *)state)[16], retired, promoted);
         else if (follow)
             profile_pulmu(entry->pc, ((const uint64_t *)state)[16], retired, 2);
-    } else ++map->misses;
+    } else {
+        ++map->misses;
+        /* Ignore short slice tails. Retry the first miss immediately
+         * (e.g. cold data TLB), then space probes linearly. */
+        if (budget >= entry->required) {
+            entry->retry = entry->failures;
+            if (entry->failures != UINT8_MAX) ++entry->failures;
+        }
+    }
     return retired;
 }
 

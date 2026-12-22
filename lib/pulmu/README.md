@@ -278,6 +278,13 @@ compiler itself is written in Zig and emits Wasm binaries directly.
   no guest state. A stale-code result of `-1` disables the translation. Every
   other exit commits the exact RIP, registers and flags for the retired
   prefix. Previously completed stores are never replayed.
+- If a translation repeatedly completes zero instructions with enough
+  budget, subsequent visits go directly to kwemu. The first retry is
+  immediate to allow for a cold TLB. Each further failure adds one
+  skipped visit, up to 255. Success or replacement resets this per-PC,
+  per-worker counter. A skipped visit never bypasses kwemu's normal
+  instruction or mapping checks. `pnpm bench:pulmu --guards` tests a
+  split read followed by an aligned read at the same instruction.
 - Traces belong to the observing CPU worker. It verifies the versions of
   all members at installation and all live bytes on every entry. A trace
   with no progress falls back to its original function, which can still
