@@ -292,6 +292,7 @@ pnpm bench:pulmu --godot
 pnpm bench:pulmu --godot --exe D:/Godot/Godot.exe --rounds 7
 pnpm bench:pulmu --godot --iterations 500000
 pnpm bench:pulmu --godot --iterations 2000000 --split
+pnpm bench:pulmu --godot --iterations 2000000 --split --compare-cache --trace-dir build/godot-cache
 ```
 
 The benchmark uses temporary headless Chrome profiles. Set `CHROME` to
@@ -323,6 +324,15 @@ the built-in Win64 service path and precompiled CRT modules. The benchmark
 explicitly disables the compiler worker for the JIT column. The Pulmu
 column uses the current default and can trace calls and returns across
 executable and DLL boundaries.
+
+Use `--compare-cache` to measure the value of learned profiles and saved
+Wasm together. Both timed conditions enable dynamic compilation. Only
+the fresh condition clears IndexedDB before each navigation on its own
+loopback origin in the disposable browser profile. The trained condition
+keeps learning after warmup. Host HTTP and browser code caches remain
+enabled in both. Warmup seeds the fresh origin and checks that the next
+diagnostic launch starts without profile hints. The reset happens outside
+the measured interval.
 
 For an AMD64 inventory or a Chrome execution breakdown, run
 
@@ -388,6 +398,7 @@ untraced launch in execution order with the original millisecond values.
 Match samples by `round`. The `jit` and `pulmu` runs use the current build,
 and `baseJit` and `basePulmu` use the optional baseline. Both JIT modes
 retain the DLL optimizations shipped with their respective runtimes.
+With `--compare-cache`, `fresh` and `baseFresh` replace the JIT samples.
 Godot also reports loading the executable, startup up to the script
 request, and script request to exit. With `--split`, loop and shutdown
 are subintervals of that last phase.
@@ -397,7 +408,7 @@ launchers accept `--trace-pulmu` for inspecting `window.pulmuStats()`,
 
 Use `--baseline PATH` to include a second Pulmu-capable runtime, for
 example a previous directory under `build/windows-dev`. Each round runs
-both CPU tiers on each build. Separate browser origins isolate the Pulmu
+both selected conditions on each build. Separate browser origins isolate the Pulmu
 profiles. DLL benchmarks serve the same test page and PE from the
 current build on both origins, so the older build can predate the test.
 
@@ -426,8 +437,8 @@ and shutdown. These markers are omitted from the default benchmark.
 
 Each run checks the guest result. Separate diagnostic launches verify
 the CPU path, profile write and replay before alternating five timed pairs
-with telemetry off. The reported ratio divides the median JIT time by
-the median Pulmu time. The pair count shows how often Pulmu finished
+with telemetry off. The reported ratio divides the first condition's
+median by the second's. The pair count shows how often the second finished
 sooner in the same round. See [Pulmu](../lib/pulmu/README.md) for the
 compilation model.
 

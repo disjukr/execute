@@ -13,12 +13,13 @@ import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 const {values} = parseArgs({options:{
   godot:{type:"boolean"}, hot:{type:"boolean"}, dispatch:{type:"boolean"}, pages:{type:"boolean"},
   inline:{type:"boolean"}, guards:{type:"boolean"}, vary:{type:"boolean"}, dll:{type:"string"},
-  exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
+  exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"}, "compare-cache":{type:"boolean"},
   "aot-profile":{type:"string"}, "trace-dir":{type:"string"}, baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, detail:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
   console.log("pnpm bench:pulmu [--hot | --dispatch | --vary | --guards | --pages | --inline | --dll teb|heap|alloc|crt|pack|link|branch|math|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--aot-profile FILE] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.\n"+
+    "Use --compare-cache to keep Pulmu on and compare empty and trained profiles, including saved Wasm.\n"+
     "Use --trace-dir DIR to save cold.json, warm.json and the separate untraced samples in timings.json.");
   process.exit(0);
 }
@@ -99,28 +100,36 @@ function godotPage(dir,pulmu) {
   return {...appServer(dir,data), resources};
 }
 
+const compareCache = values["compare-cache"];
+const reference = compareCache ? "fresh" : "jit";
+const baseReference = compareCache ? "baseFresh" : "baseJit";
+
 function targets(dir) {
-  if (godot) return {jit:godotPage(dir,false),pulmu:godotPage(dir,true)};
+  if (godot) return {jit:godotPage(dir,false),pulmu:godotPage(dir,true),
+    ...(compareCache && {fresh:godotPage(dir,true)})};
   // Use exactly the same test page and PE for both runtimes, including
   // baselines built before the fixture existed. Keep origins separate.
-  const tests = fixtureServer(runtime);
-  let server = tests;
-  if (dir !== runtime) {
+  function origin() {
+    const tests = fixtureServer(runtime);
+    if (dir === runtime) return tests;
     const assets = fixtureServer(dir);
-    server = createServer((req,res) =>
+    return createServer((req,res) =>
       (req.url.startsWith("/tests/") ? tests : assets).emit("request",req,res));
   }
+  const server = origin();
   const entry = "/tests/pulmu.html?" + (fixture ? fixture+"&" : "");
-  return {jit:{server,entry:entry+"jit"},pulmu:{server,entry:entry+"warm&pulmu"}};
+  return {jit:{server,entry:entry+"jit"},pulmu:{server,entry:entry+"warm&pulmu"},
+    ...(compareCache && {fresh:{server:origin(),entry:entry+"warm&pulmu"}})};
 }
 const pages = targets(runtime);
 if (baseline) {
   console.log("Current runtime",runtime);
   const prev = targets(baseline);
-  pages.baseJit = prev.jit;
+  pages[baseReference] = prev[reference];
   pages.basePulmu = prev.pulmu;
 }
-const labels = {jit:"JIT",pulmu:"Pulmu",baseJit:"Baseline JIT",basePulmu:"Baseline Pulmu"};
+const labels = {jit:"JIT",pulmu:"Pulmu",baseJit:"Baseline JIT",basePulmu:"Baseline Pulmu",
+  fresh:"Fresh Pulmu",baseFresh:"Baseline fresh Pulmu"};
 const servers = [...new Set(Object.values(pages).map(p => p.server))];
 const median = values => {
   const xs = [...values].sort((a,b) => a-b);
@@ -140,6 +149,10 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
     const {server,entry} = pages[name];
     const url = "http://127.0.0.1:"+server.address().port+entry+
       (godot ? (trace ? "#trace-pulmu" : "") : (trace ? "" : "#quiet"));
+    // Only the dedicated loopback origin in this disposable browser profile
+    // starts empty. Leave HTTP caches and the trained origin untouched.
+    if (name === "fresh" || name === "baseFresh")
+      await call("Storage.clearDataForOrigin",{origin:new URL(url).origin,storageTypes:"indexeddb"});
     await call("Page.navigate",{url});
     const result = await until(() => evaluate('('+(() => {
       const out = document.querySelector("output");
@@ -312,11 +325,20 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
     "No profile-guided or precompiled DLL translation");
   if (baseline) {
     console.log("Warming baseline",baseline);
-    await run("baseJit");
+    await run(baseReference);
     await run("basePulmu",true);
     await run("basePulmu",true);
   }
-  const names = baseline ? ["baseJit","jit","basePulmu","pulmu"] : ["jit","pulmu"];
+  if (compareCache) {
+    console.log("Checking isolated profile reset before timing fresh and trained Pulmu");
+    // Seed the fresh origin once, then verify the next launch must relearn.
+    await run("fresh");
+    for (const name of baseline ? ["baseFresh","fresh"] : ["fresh"]) {
+      const {stats} = await run(name,true);
+      assert.ok(stats.learned && !stats.reasons.profile, name+" retained a launch profile");
+    }
+  }
+  const names = baseline ? [baseReference,reference,"basePulmu","pulmu"] : [reference,"pulmu"];
   const times = Object.fromEntries(names.map(name=>[name,[]]));
   const samples = values["trace-dir"] ? [] : undefined;
   // Balance each build's position and the order of adjacent launches.
@@ -342,10 +364,11 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         labels[a]+"/"+labels[b]+" "+(first/second).toFixed(3)+"x  "+labels[b]+" faster in "+wins+"/"+rounds+" pairs");
     }
     if (baseline) {
-      pair("baseJit","jit");
+      pair(baseReference,reference);
       pair("basePulmu","pulmu");
+      if (compareCache) pair(baseReference,"basePulmu");
     }
-    pair("jit","pulmu");
+    pair(reference,"pulmu");
   }
   if (godot) {
     report("Median navigation to EXE response end",r=>r.phases[0]);
@@ -360,6 +383,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   if (samples) {
     const file = join(values["trace-dir"],"timings.json");
     writeFileSync(file,JSON.stringify({version:1,runtime:basename(runtime),baseline:baseline && basename(baseline),
+      ...(compareCache && {compareCache:true}),
       workload:godot ? "godot" : values.dll ?? fixture ?? "sum",iterations:godot ? iterations : undefined,rounds,samples},null,2)+"\n");
   }
 });
