@@ -122,3 +122,5 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
 EXPORT("pulmuCalls") uint64_t pulmu_calls(void) { return active->pulmu ? active->pulmu->calls : 0; }
 EXPORT("pulmuRetired") uint64_t pulmu_retired(void) { return active->pulmu ? active->pulmu->retired : 0; }
 EXPORT("pulmuMisses") uint64_t pulmu_misses(void) { return active->pulmu ? active->pulmu->misses : 0; }
+/* Includes kwemu's charge for repeated string operations. */
+EXPORT("threadInstructionCharge") uint64_t thread_instruction_charge(void) { return active ? active->icount : 0; }

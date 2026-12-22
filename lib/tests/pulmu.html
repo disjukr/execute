@@ -23,10 +23,12 @@ try {
     baseURL, pulmu:location.search !== "?jit",
     onPulmu(event) {
       if (event.kind === "pulmuStats") {
-        if (event.retired > 0n) threads.add(event.tid);
+        if (!event.retired) return;
+        threads.add(event.tid);
         result.dataset.threads = String(threads.size);
         result.dataset.installed = String(event.installed);
         result.dataset.retired = String(event.retired);
+        result.dataset.charged = String(event.charged);
         result.dataset.calls = String(event.calls);
         result.dataset.misses = String(event.misses);
         result.dataset.invalidated = String(event.invalidated);
