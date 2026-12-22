@@ -204,6 +204,9 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
 
     if (i.map == .of) {
         switch (op) {
+            // Match kwemu's nonfaulting prefetch hints. Do not materialize
+            // the effective address or touch the guest's data TLB.
+            0x0d, 0x18 => return if (i.isReg()) null else binary(i, .nop, width, acc, acc),
             0x40...0x4f => return binary(i, .cmov, width, reg, rm),
             0x90...0x9f => return binary(i, .set, 8, rm, acc),
             0xae => return if (mod == 3 and !i.isReg() and !i.p_66) binary(i, .read_control, 32, rm, acc) else null,
