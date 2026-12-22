@@ -51,7 +51,7 @@ function complete(dir) {
     .every(name=>existsSync(join(dir,name)));
 }
 
-export function windowsTestRuntime(rebuild=false,root=resolve(import.meta.dirname,"..")) {
+export function windowsTestRuntime(rebuild=false,root=resolve(import.meta.dirname,".."),log=process.stdout) {
   const cache=join(root,"build/windows-dev");
   const current=join(cache,"current");
   const key=sourceKey(root);
@@ -62,11 +62,11 @@ export function windowsTestRuntime(rebuild=false,root=resolve(import.meta.dirnam
   }
   // Servers may still be serving an earlier build. Only publish a fresh
   // directory after the compiler and fixtures have both finished.
-  console.log("Building the Execute Windows test runtime…");
+  log.write("Building the Execute Windows test runtime…\n");
   mkdirSync(cache,{recursive:true});
   const runtime=mkdtempSync(join(cache,"runtime-"));
   execFileSync(process.execPath,[join(root,"lib/build.js"),"--with-tests",runtime],
-    {stdio:"inherit",cwd:root,windowsHide:true});
+    {stdio:["inherit",log,"inherit"],cwd:root,windowsHide:true});
   if (!complete(runtime)) throw Error("Incomplete Windows test runtime in "+runtime);
   if (sourceKey(root)===key) {
     const pending=join(runtime,"current");

@@ -273,10 +273,17 @@ worker times. Leave tracing off for timing runs.
 
 ```sh
 pnpm bench:pulmu
+pnpm bench:pulmu --hot
+pnpm bench:pulmu --inline --detail
 pnpm bench:pulmu --dll teb
 pnpm bench:pulmu --dll heap
 pnpm bench:pulmu --dll alloc
 pnpm bench:pulmu --dll crt
+pnpm bench:pulmu --dll pack
+pnpm bench:pulmu --dll link
+pnpm bench:pulmu --dll branch
+pnpm bench:pulmu --dll math --aot-profile build/math-profile.json
+pnpm bench:pulmu --dll thunk
 pnpm bench:pulmu --godot
 pnpm bench:pulmu --godot --exe D:/Godot/Godot.exe --rounds 7
 pnpm bench:pulmu --godot --iterations 500000
@@ -292,11 +299,42 @@ million times. `heap` checks allocation, reallocation, size and free for
 `malloc`, `calloc`, `realloc`, `_msize` and `free`, checking the first
 block against the caller's process heap. `crt` calls the narrow and wide
 length functions, `strcmp`, `wcscmp` and `memcmp` across a page boundary.
+`pack` tests byte and UTF-16 searches in a lazy DLL module. `link` and
+`branch` check direct calls in KernelBase and Shlwapi. `math` checks
+the binary64 results of `floor` and `modf`. `thunk` calls through an import
+jump. `--hot` exercises live Tier 2 promotion and `--inline` checks the
+warm return path of an indirect call. The optional `--detail` flag prints
+the busiest translations in diagnostic runs.
 These compare the same DLLs under the two CPU tiers. Both tiers use
 the built-in Win64 service path and precompiled CRT modules. The benchmark
 explicitly disables the compiler worker for the JIT column. The Pulmu
 column uses the current default and can trace calls and returns across
 executable and DLL boundaries.
+
+For an AMD64 inventory or a Chrome execution breakdown, run
+
+```sh
+pnpm report:pulmu
+pnpm report:pulmu --dll ucrtbase --json
+node dev/windows-chrome.mjs --runtime PATH --out build/chrome-test --trace-pulmu
+pnpm report:pulmu --trace build/chrome-test/pulmu.json
+```
+
+The inventory counts PE entry points, including private functions. It
+does not measure Wine API coverage. `aot` includes translated prefixes.
+`retOnly` is the subset with only static RET exits and no calls. A live
+guard can still stop such a path. `linked` includes statically combined
+calls, and `resumed` also covers the caller's continuation. `pgo` and
+`sampled` count layouts selected from observed workloads and ABI tests.
+The remaining routes are direct service gates, thin x86, entries that
+made no progress on the test inputs and unsupported translations.
+
+With `--trace`, `entries` counts distinct RVAs per image. The `aot` and
+`traces` columns show disjoint subsets of retired instructions. Worker
+times can overlap. The automated Chrome runner also writes a DLL-only
+`aot-profile.json` suitable for [offline layout training](../lib/pulmu/README.md#embedded-win64-calls).
+The report flags a mismatch between per-thread totals and per-entry
+snapshots. JSON output preserves instruction and call counts as strings.
 
 Use `--baseline PATH` to include a second Pulmu-capable runtime, for
 example a previous directory under `build/windows-dev`. Each round runs
