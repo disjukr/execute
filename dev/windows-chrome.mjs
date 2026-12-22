@@ -11,14 +11,13 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {windowsShellIcons} from "./windows-shell-icons.ts";
 import {snapshotChromeFolders} from "./chrome-folder.mjs";
 import {writePulmuTraining} from "./pulmu-training.mjs";
-import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
+import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} from "./windows-test-runtime.mjs";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,monitorTone,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
 import {resultHeadings,browserSearch} from "./chrome-search.mjs";
 import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamRanges,streamTiming} from "./chrome-stream.mjs";
 
 const values = parseWindowsTestArgs({
-  "trace-pulmu":{type:"boolean"},
   folder:{type:"string",multiple:true},
   serve:{type:"boolean"}, offline:{type:"boolean"},
   gpu:{type:"boolean"}, "disable-gpu":{type:"boolean"}, swiftshader:{type:"boolean"},
@@ -1423,7 +1422,7 @@ try {
     server.once("error",reject);
     server.listen(port,"127.0.0.1",resolve);
   });
-  await start("http://127.0.0.1:" + server.address().port + prefix + page + (values["trace-pulmu"] ? "#trace-pulmu" : ""));
+  await start(windowsTestUrl(server,prefix+page,values));
 } finally {
   if (child?.pid && child.exitCode === null && !child.signalCode) {
     if (cdp) await cdp("Browser.close").catch(() => {});

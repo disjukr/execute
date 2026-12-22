@@ -10,13 +10,17 @@ import {parseArgs} from "node:util";
 export function parseWindowsTestArgs(options,args) {
   const {values}=parseArgs({args,options:{
     ...options,port:{type:"string"},rebuild:{type:"boolean"},help:{type:"boolean"},
-    pulmu:{type:"boolean"},"no-pulmu":{type:"boolean"},
+    pulmu:{type:"boolean"},"no-pulmu":{type:"boolean"},"trace-pulmu":{type:"boolean"},
   }});
   if (values["no-pulmu"]) {
     if (values.pulmu) throw Error("Choose --pulmu or --no-pulmu.");
     values.pulmu=false;
   }
   return values;
+}
+
+export function windowsTestUrl(server,entry,values) {
+  return "http://127.0.0.1:"+server.address().port+entry+(values["trace-pulmu"] ? "#trace-pulmu" : "");
 }
 
 // A fixed loopback origin lets a browser reuse a Pulmu profile across

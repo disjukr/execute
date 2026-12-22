@@ -1,7 +1,7 @@
 // Run installed applications inside Execute. The HTTP interface only serves
 // named runtime assets and numbered immutable inputs from the installation.
 import {windowsShellIcons} from "./windows-shell-icons.ts";
-import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
+import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} from "./windows-test-runtime.mjs";
 import {randomUUID} from "node:crypto";
 import {createReadStream,existsSync,lstatSync,readdirSync,realpathSync} from "node:fs";
 import {createServer} from "node:http";
@@ -175,7 +175,7 @@ if (import.meta.main) {
     open:{type:"string"},runtime:{type:"string"},
   });
   if (values.help) {
-    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--no-pulmu] [--port NUMBER] [--rebuild]\n"+
+    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--no-pulmu] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
       "Override a detected program using --sumatra EXE, --bandizip EXE, --bandiview EXE, --blender EXE.");
   } else {
     if (values.runtime && values.rebuild) throw Error("Choose --runtime or --rebuild, not both.");
@@ -188,7 +188,7 @@ if (import.meta.main) {
     const {server,entry}=appServer(realpathSync(runtime),data);
     server.listen(port,"127.0.0.1",()=>{
       console.log("Installed guests",data.manifest.shortcuts.map(s=>s.app).join(", "));
-      console.log("http://127.0.0.1:"+server.address().port+entry);
+      console.log(windowsTestUrl(server,entry,values));
       console.log("Close with Ctrl+C. Reloading clears all guest writes.");
     });
   }

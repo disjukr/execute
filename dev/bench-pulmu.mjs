@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import assert from "node:assert/strict";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -12,11 +12,12 @@ import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
   godot:{type:"boolean"}, hot:{type:"boolean"}, dispatch:{type:"boolean"}, pages:{type:"boolean"}, inline:{type:"boolean"}, dll:{type:"string"}, exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
-  "aot-profile":{type:"string"}, baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, detail:{type:"boolean"}, help:{type:"boolean"},
+  "aot-profile":{type:"string"}, "trace-dir":{type:"string"}, baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, detail:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
   console.log("pnpm bench:pulmu [--hot | --dispatch | --pages | --inline | --dll teb|heap|alloc|crt|pack|link|branch|math|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--aot-profile FILE] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
-    "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.");
+    "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.\n"+
+    "Use --trace-dir DIR to save cold.json and warm.json for the current runtime's two diagnostic launches.");
   process.exit(0);
 }
 const training = values["aot-profile"] ? [] : undefined;
@@ -121,7 +122,7 @@ console.log(godot ? "Godot Win64, navigation to checked GDScript exit ("+iterati
     ", process-group start to checked exit (assets loaded)");
 await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   const linkedFixture = values.dll === "link" || values.dll === "branch";
-  async function run(name, trace = false) {
+  async function run(name, trace = false, snapshot) {
     // Consecutive samples may use the same URL. Force a new document,
     // including when switching between tracing and timed runs.
     await call("Page.navigate",{url:"about:blank"});
@@ -207,8 +208,17 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         assert.ok(Number(stats.precompiledRetired)>0, "No precompiled UCRT execution");
       if ((name === "pulmu" || name === "jit") && (values.dll === "pack" || values.dll === "math" || linkedFixture))
         assert.ok(Number(stats.packedRetired)>0, "No lazy DLL execution");
-      if (values.detail || training || (values.pages && name === "pulmu") || (linkedFixture && (name === "pulmu" || name === "jit"))) {
+      const save = snapshot && values["trace-dir"];
+      if (save || values.detail || training || (values.pages && name === "pulmu") || (linkedFixture && (name === "pulmu" || name === "jit"))) {
         const rows = await evaluate("window.pulmuFunctions?.() ?? []");
+        if (save) {
+          const threads = await evaluate("window.pulmuThreads?.()");
+          assert.ok(rows.length && threads?.length, "Rebuild the test runtime for detailed Pulmu diagnostics");
+          mkdirSync(save,{recursive:true});
+          const file = join(save,snapshot+".json");
+          writeFileSync(file,JSON.stringify({stats,entries:rows,threads})+"\n");
+          console.log("    Saved",file);
+        }
         if (training && name === "pulmu") training.push(...rows.filter(r => r.training));
         if (values.pages && name === "pulmu") {
           const crossing = rows.filter(r => r.image === "pulmu-pages.exe" && (r.rva & 4095) === 4088);
@@ -236,9 +246,9 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   console.log("Unmeasured warm-up and profile verification");
   const packaged = ["crt","pack","link","branch","math","thunk"].includes(values.dll);
   await run("jit", packaged);
-  const cold = await run("pulmu",true);
+  const cold = await run("pulmu",true,"cold");
   assert.ok(cold.stats.learned, "No launch profile written");
-  const warm = await run("pulmu",true);
+  const warm = await run("pulmu",true,"warm");
   if (values.dispatch) {
     assert.ok(warm.stats.forwards > 0 && Number(warm.stats.inlinedRetired) > 0, "No guarded register jump ran");
     if (cold.stats.cache.traceStores > 0)

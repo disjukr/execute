@@ -12,13 +12,18 @@ import {profileRegistry} from "../lib/tests/chrome-profile.ts";
 import {appInputs,appServer,samplePDF} from "./windows-apps.mjs";
 import {blenderInputs,mesaFiles} from "./windows-blender.mjs";
 import {godotInputs} from "./windows-godot.mjs";
-import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
+import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} from "./windows-test-runtime.mjs";
 
 test("Windows launchers inherit Pulmu defaults and forward explicit overrides",()=>{
   const parse=(...args)=>parseWindowsTestArgs({},args);
   assert.equal(parse().pulmu,undefined);
   assert.equal(parse("--no-pulmu").pulmu,false);
   assert.equal(parse("--pulmu").pulmu,true);
+  const server={address:()=>({port:1234})};
+  const url=options=>windowsTestUrl(server,"/app/test.html",options);
+  assert.equal(url(parse()),"http://127.0.0.1:1234/app/test.html");
+  assert.equal(url(parse("--trace-pulmu")),"http://127.0.0.1:1234/app/test.html#trace-pulmu");
+  assert.equal(parse("--trace-pulmu").pulmu,undefined);
   assert.throws(()=>parse("--no-pulmu","--pulmu"),/Choose --pulmu/);
   assert.throws(()=>parse("--no-unknown"),/Unknown option/);
 });

@@ -4,7 +4,7 @@
 import {existsSync,lstatSync,realpathSync} from "node:fs";
 import {join,resolve} from "node:path";
 import {appServer,walk} from "./windows-apps.mjs";
-import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
+import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} from "./windows-test-runtime.mjs";
 
 const defaults=resolve("build/godot");
 
@@ -56,7 +56,7 @@ if (import.meta.main) {
   });
   if (values.help) {
     console.log("pnpm dev:godot [--exe PATH_TO_WIN64_EXE] [--project PROJECT_DIR] [--play | --manager]\n"+
-      "               [--method mobile | forward_plus] [--no-pulmu] [--port NUMBER] [--rebuild]\n"+
+      "               [--method mobile | forward_plus] [--no-pulmu] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
       "Defaults to the editor with build/godot/projects/2d/pong. --play imports and runs the project.");
   } else {
     const port=windowsTestPort(values.port);
@@ -65,7 +65,7 @@ if (import.meta.main) {
     const {server,entry}=appServer(realpathSync(windowsTestRuntime(values.rebuild)),data);
     server.listen(port,"127.0.0.1",()=>{
       console.log("Godot · isolated Windows guest · Vulkan · "+(values.method??"mobile"));
-      console.log("http://127.0.0.1:"+server.address().port+entry);
+      console.log(windowsTestUrl(server,entry,values));
       console.log("Startup can take several minutes. Reloading discards guest files. Close with Ctrl+C.");
     });
   }

@@ -324,6 +324,9 @@ pnpm report:pulmu
 pnpm report:pulmu --dll ucrtbase --json
 node dev/windows-chrome.mjs --runtime PATH --out build/chrome-test --trace-pulmu
 pnpm report:pulmu --trace build/chrome-test/pulmu.json
+pnpm report:pulmu --trace build/chrome-test/pulmu.json --dll chrome.dll --functions --sort misses --limit 20
+pnpm bench:pulmu --godot --split --iterations 2000000 --trace-dir build/godot-profile
+pnpm report:pulmu --trace build/godot-profile/warm.json --functions --sort retired --limit 10
 ```
 
 The inventory counts PE entry points, including private functions. It
@@ -341,6 +344,16 @@ times can overlap. The automated Chrome runner also writes a DLL-only
 `aot-profile.json` suitable for [offline layout training](../lib/pulmu/README.md#embedded-win64-calls).
 The report flags a mismatch between per-thread totals and per-entry
 snapshots. JSON output preserves instruction and call counts as strings.
+
+`--functions` combines all threads for each image, RVA and tier. The
+`disk` column counts translation instances sourced from persistent storage.
+`longest` is the maximum number of instructions completed in one dispatch.
+`--limit` affects the displayed rows only. Totals include every match.
+Use `--trace-dir` to inspect the two unmeasured Pulmu launches in
+`cold.json` and `warm.json`. Timed launches run without tracing.
+The interactive `dev:apps`, `dev:blender`, `dev:chrome` and `dev:godot`
+launchers accept `--trace-pulmu` for inspecting `window.pulmuStats()`,
+`window.pulmuThreads()` and `window.pulmuFunctions()` in the host browser.
 
 Use `--baseline PATH` to include a second Pulmu-capable runtime, for
 example a previous directory under `build/windows-dev`. Each round runs
