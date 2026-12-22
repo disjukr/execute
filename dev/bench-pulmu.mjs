@@ -90,7 +90,7 @@ function targets(dir) {
       (req.url.startsWith("/tests/") ? tests : assets).emit("request",req,res));
   }
   const entry = "/tests/pulmu.html?" + (dll ? dll.fixture+"&" : "");
-  return {jit:{server,entry:entry+"jit"},pulmu:{server,entry:entry+"warm"}};
+  return {jit:{server,entry:entry+"jit"},pulmu:{server,entry:entry+"warm&pulmu"}};
 }
 const pages = targets(runtime);
 if (baseline) {

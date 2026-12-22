@@ -287,7 +287,7 @@ export async function runExecutable(
       d3d9FrameBudgetMs: d3d9FrameBudgetMs ?? (x86 ? "auto" : undefined),
       d3d11,
       runtimeVulkan: !x86,
-      pulmu: pulmu === true,
+      pulmu,
       onPulmu,
       runtimeD3D11: preview,
       d3d11Status: d3d11?.statusWord,

@@ -74,7 +74,8 @@ export interface ExecuteDesktopProps {
   muted?: boolean;
   /** Pace D3D9 beyond a frame budget in ms. PE32 auto-detects sustained slow rendering. False keeps wall time. */
   d3d9FrameBudgetMs?: number | false;
-  /** Enable experimental AMD64 function compilation in a background worker. */
+  /** AMD64 background compilation and launch profiles are enabled by default.
+   * Set false to skip both while keeping the bundled DLL optimizations. */
   pulmu?: boolean;
   /** Opt in to compiler timings and per-thread instruction counters. */
   onPulmu?: (event: import("./launch").PulmuEvent) => void;

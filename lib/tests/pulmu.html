@@ -26,7 +26,10 @@ try {
     files["ucrtbase.dll"] = new Uint8Array(await (await fetch(new URL("ucrtbase.dll", baseURL))).arrayBuffer());
   const start = performance.now();
   const launch = () => runProcessGroup(module, files, path, () => {}, {
-    baseURL, pulmu:!args.has("jit"),
+    baseURL,
+    // Normal launches exercise the runtime default. Benchmarks explicitly
+    // select a tier so older comparison builds use the same settings.
+    ...(args.has("jit") ? {pulmu:false} : args.has("pulmu") ? {pulmu:true} : {}),
     onPulmu:location.hash === "#quiet" ? undefined : event => {
       if (event.kind === "pulmuStats") {
         result.dataset.builtinCalls = String(event.builtinCalls);
