@@ -306,7 +306,8 @@ length functions, `strcmp`, `wcscmp` and `memcmp` across a page boundary.
 `pack` tests byte and UTF-16 searches in a lazy DLL module. `link` and
 `branch` check direct calls in KernelBase and Shlwapi. `math` checks
 the binary64 results of `floor` and `modf` and the exact sign masks from
-`_dsign` and `_fdsign`. `thunk` calls through an import
+`_dsign` and `_fdsign`. It also checks the sign and payload bits from
+`copysign` and `copysignf` using masks loaded from the DLL. `thunk` calls through an import
 jump. `--hot` exercises live Tier 2 promotion and `--inline` checks the
 warm return path of an indirect call. `--pages` checks two million calls
 to a byte-order comparison with a CMP instruction split over two code

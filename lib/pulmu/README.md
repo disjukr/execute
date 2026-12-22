@@ -190,7 +190,8 @@ node lib/build.js --with-tests --aot-profile build/math-profile.json build/math-
 
 The math test checks `floor` and `modf` including signed zero, subnormals,
 infinities and values around 2⁵². It also checks both UCRT sign masks on
-binary32 and binary64 inputs including negative NaNs.
+binary32 and binary64 inputs including negative NaNs. `copysign` and
+`copysignf` must read masks from the live DLL and preserve payload bits.
 The `--dll alloc` and `--godot` benchmarks
 also accept `--aot-profile`. Changing a DLL never requires deleting a profile.
 

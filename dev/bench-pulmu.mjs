@@ -31,7 +31,7 @@ const dlls = {
   pack:{fixture:"pack", description:"Win64 UCRT, 300,000 string searches in lazy DLL modules"},
   link:{fixture:"link", description:"Win64 KernelBase, 300,000 SID field lookups with last-error checks"},
   branch:{fixture:"branch", description:"Win64 Shlwapi, 300,000 decimal, hexadecimal and rejected string conversions"},
-  math:{fixture:"math", description:"Win64 UCRT, 1,000,000 checked floor, modf and sign calls"},
+  math:{fixture:"math", description:"Win64 UCRT, 1,500,000 checked floor, modf, sign and sign-copy calls"},
   thunk:{fixture:"thunk", description:"Win64 UCRT, 1,000,000 variable-length calls through an import jump"},
 };
 if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll "+Object.keys(dlls).join(", "));

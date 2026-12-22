@@ -2,11 +2,14 @@
 // result including signed zero without asking a guest CRT to print it.
 __declspec(dllimport) double floor(double);
 __declspec(dllimport) double modf(double, double *);
+__declspec(dllimport) double copysign(double, double);
+__declspec(dllimport) float copysignf(float, float);
 __declspec(dllimport) short _dsign(double);
 __declspec(dllimport) short _fdsign(float);
 int _fltused;
 
 typedef union { double value; unsigned long long bits; } binary64;
+typedef union { float value; unsigned bits; } binary32;
 static int same(double x, double y) {
     return (binary64){.value=x}.bits == (binary64){.value=y}.bits;
 }
@@ -34,9 +37,16 @@ int start(void) {
         const unsigned i = n % 10;
         const unsigned sign = i & 1;
         const binary64 d = {.bits=magnitude[i/2] | ((unsigned long long)sign << 63)};
-        const union { float value; unsigned bits; } f = {.bits=single[i/2] | (sign << 31)};
+        const binary32 f = {.bits=single[i/2] | (sign << 31)};
         if ((unsigned short)_dsign(d.value) != (sign << 15)) return 160+i;
         if ((unsigned short)_fdsign(f.value) != (sign << 15)) return 170+i;
+        // The UCRT reads sign masks from its own .rdata. Check the
+        // relocated loads and both signs, including NaN payload bits.
+        const unsigned other = (i/2+1)%5;
+        const binary64 donor = {.bits=magnitude[other] | ((unsigned long long)!sign << 63)};
+        const binary32 donorf = {.bits=single[other] | ((unsigned)!sign << 31)};
+        if ((binary64){.value=copysign(d.value,donor.value)}.bits != (d.bits ^ (1ull << 63))) return 180+i;
+        if ((binary32){.value=copysignf(f.value,donorf.value)}.bits != (f.bits ^ (1u << 31))) return 190+i;
         const unsigned j = (n & 15) == 15 ? ((n >> 4) & 15) : (n & 3);
         const double x = values[j].x;
         double integer;
