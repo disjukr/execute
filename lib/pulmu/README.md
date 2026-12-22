@@ -160,6 +160,13 @@ The math test checks `floor` and `modf` including signed zero, subnormals,
 infinities and values around 2⁵². The `--dll alloc` and `--godot` benchmarks
 also accept `--aot-profile`. Changing a DLL never requires deleting a profile.
 
+Use `pnpm dev:chrome --trace-pulmu` to inspect `window.pulmuFunctions()`
+on the local test desktop. The automated Chrome runner also accepts
+`--trace-pulmu` and saves per-thread statistics in `pulmu.json` and
+the DLL-only training profile in `aot-profile.json` under `--out`.
+The trace includes guest image names and addresses. Only the latter
+file is an input to the offline compiler.
+
 Build with `--with-tests` to inspect `tests/pulmu-libraries.json` in
 the output directory. It lists each DLL, export and unwind counts, direct
 edges, ABI sources, emitted sizes, maximum instructions exercised in a

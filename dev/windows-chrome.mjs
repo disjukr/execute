@@ -10,6 +10,7 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {windowsShellIcons} from "./windows-shell-icons.ts";
 import {snapshotChromeFolders} from "./chrome-folder.mjs";
+import {writePulmuTraining} from "./pulmu-training.mjs";
 import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,monitorTone,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
@@ -17,6 +18,7 @@ import {resultHeadings,browserSearch} from "./chrome-search.mjs";
 import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamRanges,streamTiming} from "./chrome-stream.mjs";
 
 const values = parseWindowsTestArgs({
+  "trace-pulmu":{type:"boolean"},
   folder:{type:"string",multiple:true},
   serve:{type:"boolean"}, offline:{type:"boolean"},
   gpu:{type:"boolean"}, "disable-gpu":{type:"boolean"}, swiftshader:{type:"boolean"},
@@ -38,6 +40,7 @@ if (values.help) {
     "  --folder DIR                                            Copy a folder into the guest Desktop (repeatable with --serve)\n" +
     "  --offline                                               Use the local test page without external networking\n" +
     "  --no-pulmu                                              Disable AMD64 background compilation and launch profiles\n" +
+    "  --trace-pulmu                                           Collect worker timings and DLL profile votes\n" +
     "  --gpu                                                   Use Windows ANGLE with Execute D3D11 and WebGPU (default)\n" +
     "  --disable-gpu                                           Run with software compositing and WebGL disabled\n" +
     "  --swiftshader                                           Use the bundled CPU rasterizer for WebGL tests\n" +
@@ -651,6 +654,16 @@ async function drive(cdp,entry) {
   const {sessionId} = await cdp("Target.attachToTarget",{targetId,flatten:true});
   const call = (method,params) => cdp(method,params,sessionId);
   const checkpoints = [];
+  async function savePulmuTrace() {
+    if (!values["trace-pulmu"] || interactive) return;
+    const {result,exceptionDetails} = await call("Runtime.evaluate",{
+      expression:"({stats:window.pulmuStats(),entries:window.pulmuFunctions(),threads:window.pulmuThreads?.()})",returnByValue:true,
+    });
+    if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? "Missing Pulmu diagnostics");
+    const {stats,entries,threads} = result.value;
+    writeFileSync(join(out,"pulmu.json"),JSON.stringify({stats,entries,threads})+"\n");
+    await writePulmuTraining(runtime,join(out,"aot-profile.json"),entries);
+  }
   const missedPictures=[];
   let state;
   async function capture(name) {
@@ -1156,6 +1169,7 @@ async function drive(cdp,entry) {
       await click(state.rect.x+state.rect.width-23,state.rect.y+19);
       await until("03-close",closed,true);
       const accelerators=values.webcodecs ? cdp.accelerators() : undefined;
+      await savePulmuTrace();
       writeFileSync(join(out,"result.json"),JSON.stringify({version,checkpoints,accelerators,transfers:transport?.stats},null,2)+"\n");
       if (accelerators) {
         console.log("Host video backends",accelerators);
@@ -1352,6 +1366,7 @@ async function drive(cdp,entry) {
       await click(state.rect.x+state.rect.width-23,state.rect.y+19);
       await until("12-close",closed,true);
     }
+    await savePulmuTrace();
     writeFileSync(join(out,"result.json"),JSON.stringify({version,checkpoints},null,2)+"\n");
     console.log("Windows Chrome " + version + " passed. Screenshots and results in " + out);
   } catch (error) {
@@ -1408,7 +1423,7 @@ try {
     server.once("error",reject);
     server.listen(port,"127.0.0.1",resolve);
   });
-  await start("http://127.0.0.1:" + server.address().port + prefix + page);
+  await start("http://127.0.0.1:" + server.address().port + prefix + page + (values["trace-pulmu"] ? "#trace-pulmu" : ""));
 } finally {
   if (child?.pid && child.exitCode === null && !child.signalCode) {
     if (cdp) await cdp("Browser.close").catch(() => {});

@@ -26,6 +26,7 @@ for (const [mode,options,url,publicWeb,pulmu] of [
   ["offline",["--offline"],"http://execute.test:8080/",false],
   ["compiler opt-out",["--offline","--no-pulmu"],"http://execute.test:8080/",false,false],
   ["explicit compiler",["--offline","--pulmu"],"http://execute.test:8080/",false,true],
+  ["compiler trace",["--offline","--trace-pulmu"],"http://execute.test:8080/",false],
   ["guest folder",["--offline"],"http://execute.test:8080/",false],
   ["WebCodecs",["--webcodecs"],"file:///C:/Test/page.html",false],
   ["CPU",["--offline","--disable-gpu"],"http://execute.test:8080/",false],
@@ -72,6 +73,7 @@ for (const [mode,options,url,publicWeb,pulmu] of [
     if (line.startsWith("http://")) { entry=new URL(line); break; }
   }
   assert.equal(entry?.hostname,"127.0.0.1");
+  assert.equal(entry.hash,mode==="compiler trace" ? "#trace-pulmu" : "");
   const page=await fetch(entry);
   assert.equal(await page.text(),"desktop");
   assert.equal(page.headers.get("cross-origin-opener-policy"),"same-origin");

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { trainPulmu } from "../lib/pulmu/training.js";
+import { writePulmuTraining } from "./pulmu-training.mjs";
 import { fixtureServer, withDesktopBrowser } from "../lib/tests/desktop-browser.mjs";
 import { appServer } from "./windows-apps.mjs";
 import { godotInputs } from "./windows-godot.mjs";
@@ -291,9 +291,4 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   }
   report("Median total",r=>r.ms);
 });
-if (training) {
-  const report = JSON.parse(readFileSync(join(runtime,"tests/pulmu-libraries.json")));
-  const result = await trainPulmu(report, name => new Response(readFileSync(join(runtime,"assets",name))), training);
-  writeFileSync(values["aot-profile"], JSON.stringify(result,null,2)+"\n");
-  console.log("AOT training",training.length,"entries,",Object.keys(result.layouts).length,"layout hints");
-}
+if (training) await writePulmuTraining(runtime,values["aot-profile"],training);

@@ -12,6 +12,14 @@ export function collectPulmu(target: object) {
   const cache = {joined:0, memory:0, disk:0, inline:0, pack:0, stored:0, lookups:0, lookupMs:0, traceHits:0, traceStores:0};
   let folded = 0, unrolled = 0, learned = 0, cycles = 0, paths = 0, forwards = 0, replayed = 0, precompiled = 0;
   Object.assign(target, {
+    pulmuThreads() {
+      return Array.from(threads, ([thread,t]) => {
+        const entries = details.get(thread) ?? [];
+        const attributed = entries.reduce((n,e) => n + e.retired,0n);
+        return {thread,final:t.final,cpuMs:t.cpuMs,pulmuMs:t.pulmuMs,serviceMs:t.serviceMs,
+          entries:entries.length,charged:String(t.charged),retired:String(t.retired),attributed:String(attributed)};
+      });
+    },
     pulmuFunctions() {
       return Array.from(details, ([thread,entries]) => entries.map(e => ({
         thread, image:e.image, rva:e.rva, pc:String(e.pc), tier:e.tier, cache:e.cache, linked:e.linked,
