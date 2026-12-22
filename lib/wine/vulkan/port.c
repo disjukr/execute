@@ -72,6 +72,40 @@ void kw_log(const char *fmt, ...)
     OutputDebugStringA(message);
 }
 
+/* Command fields are literal JSON, integer IDs, byte offsets and constant
+ * strings. Append these directly instead of running the CRT's general
+ * formatting machinery for every draw. Leave other formats to jb_printf. */
+static int append_fields(struct jb *b, const char *fmt, va_list args)
+{
+    const size_t start = b->n;
+    while (*fmt) {
+        const char *literal = fmt;
+        while (*fmt && *fmt != '%') ++fmt;
+        if (fmt != literal) jb_put(b, literal, fmt - literal);
+        if (!*fmt) break;
+        ++fmt;
+        if (*fmt == 'u') jb_u64(b, va_arg(args, unsigned));
+        else if (*fmt == 'd') jb_i64(b, va_arg(args, int));
+        else if (*fmt == 's') {
+            const char *s = va_arg(args, const char *);
+            if (!s) goto fallback;
+            jb_put(b, s, strlen(s));
+        } else if (*fmt == 'z' && fmt[1] == 'u') {
+            jb_u64(b, va_arg(args, size_t));
+            ++fmt;
+        } else if (*fmt == 'l' && fmt[1] == 'l' && fmt[2] == 'u') {
+            jb_u64(b, va_arg(args, unsigned long long));
+            fmt += 2;
+        } else goto fallback;
+        ++fmt;
+    }
+    return 1;
+fallback:
+    b->n = start;
+    if (b->p) b->p[start] = 0;
+    return 0;
+}
+
 #include "kw-protocol.inc"
 
 /* A Win32 request crosses two worker boundaries. Coalesce consecutive
