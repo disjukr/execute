@@ -7,8 +7,8 @@ const baseURL = new URL("../assets/", location.href);
 const events = [];
 const threads = new Set();
 const args = new URLSearchParams(location.search);
-const name = args.has("leaf") ? "pulmu-leaf.exe" : args.has("threads") ? "pulmu-threads.exe" :
-  args.has("cycle") ? "pulmu-cycle.exe" : "pulmu.exe";
+const fixture = ["heap", "leaf", "threads", "locks", "cycle"].find(key => args.has(key));
+const name = fixture ? `pulmu-${fixture}.exe` : "pulmu.exe";
 try {
   const [module, file] = await Promise.all([
     WebAssembly.compileStreaming(fetch(new URL("process.wasm", baseURL))),
@@ -16,7 +16,7 @@ try {
   ]);
   const path = "C:\\Programs\\" + name;
   const files = {[path]:file};
-  if (name === "pulmu-threads.exe") {
+  if (fixture === "threads" || fixture === "locks") {
     files["kernelbase.dll"] =
       new Uint8Array(await (await fetch(new URL("kernelbase.dll", baseURL))).arrayBuffer());
   }
@@ -25,6 +25,7 @@ try {
     baseURL, pulmu:!args.has("jit"),
     onPulmu:location.hash === "#quiet" ? undefined : event => {
       if (event.kind === "pulmuStats") {
+        result.dataset.builtinCalls = String(event.builtinCalls);
         result.dataset.charged = String(event.charged);
         if (!event.retired) return;
         threads.add(event.tid);

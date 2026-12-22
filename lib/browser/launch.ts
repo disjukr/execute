@@ -80,7 +80,7 @@ export type PulmuEvent = {pid:number} & (
   | {kind:"pulmuProfiled"; pc:bigint}
   | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
-     misses:bigint; invalidated:number; final:boolean}
+     builtinCalls:bigint; misses:bigint; invalidated:number; final:boolean}
 );
 
 export interface ExecutePrinter {

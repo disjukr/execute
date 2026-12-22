@@ -53,6 +53,22 @@ for setup and tracing. The guest never has to wait for a compiler job.
    mappings more than 4 GiB apart, follow calls and returns, and keep registers
    in Wasm locals across multiple laps.
 
+## Embedded Win64 calls
+
+The browser's shared JIT and Pulmu both use the same embedded DLL path.
+The loader publishes only the linked RVAs of selected scalar, heap and
+lock stubs from Execute's own images. The [worker table](../process/builtin-leaf.h)
+is a hint. A collision, cold translation, changed target or changed byte
+falls back to normal AMD64 execution. The table does not match by DLL
+or function name at run time. Unloading an image removes its hints.
+
+The private breakpoint still enters the same precompiled Wine/Wasm service.
+After a verified call the worker can resume within the original scheduling
+quantum, reacquiring a CPU and checking mapping changes. Waits and wakes
+go through Wine. Guest callbacks keep their individual dispatch boundaries.
+Simple last-error, status and PEB accessors use the guest's TEB directly,
+so the caller can trace through them without a breakpoint.
+
 ## Compilation and correctness
 
 [kw.zig](kw.zig) connects the compiler and test interpreter to the same
@@ -175,7 +191,8 @@ loader requested the mapped address. It is absent for ordinary translations.
 `pulmuCycle` gives the entry PC, number of translations in the path,
 compilation time and whether the path came from the launch profile
 (`replay`). The `cycleRetired` field of `pulmuStats` is the subset of
-`retired` executed by those traces.
+`retired` executed by those traces. `builtinCalls` counts verified service
+entries separately. Their instructions contribute to `charged`.
 For an execution share, keep the latest counters for each PID and TID and
 divide total `retired` by total `charged`. The denominator includes kwemu's
 charges for repeated string operations. This is a measure of CPU coverage.

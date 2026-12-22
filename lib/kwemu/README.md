@@ -189,6 +189,12 @@ and skips packed exactness checks when MXCSR precision is sticky (`0021`).
   can probe other pages only when their execute translations and code
   marks are already live. The probe never faults in a predicted page.
   The function compiler and worker map live outside the patched sources.
+- `0044` recognizes registered Win64 service thunks in the embedded PE
+  images. Both the MOVABS/JMP and its private INT3/RET must still match
+  their live executable bytes. kwemu charges the three instructions and
+  releases the CPU before Wine runs. The following RET can use a warm,
+  aligned stack read after the worker checks for mapping changes. A failed
+  check leaves the instruction for the ordinary dispatcher.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared

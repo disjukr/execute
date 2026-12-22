@@ -61,6 +61,7 @@ struct guest_thread {
     unsigned ideal_processor;
     uint64_t software_entry_pc, software_map_version;
     uint64_t icount, tsc_offset;
+    uint64_t builtin_leaf_calls;
     unsigned wine_polls;
     uint32_t wow_leaf_gate, wow_context;
     uint64_t jit_versions[KW_SHARED_JIT_SLOTS];
@@ -118,6 +119,9 @@ EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions
 #include "pulmu.h"
 static uint8_t *ram;
 static uint64_t base, gates;
+#include "builtin-leaf.h"
+void builtin_leaf_hit(void) { ++active->builtin_leaf_calls; }
+EXPORT("builtinLeafCalls") uint64_t builtin_leaf_calls(void) { return active ? active->builtin_leaf_calls : 0; }
 static uint64_t stack_argument(unsigned offset);
 enum { NATIVE_QUERY_PROCESS, NATIVE_INIT_NLS, NATIVE_NLS_SECTION, NATIVE_QUERY_TOKEN, NATIVE_QUERY_WNF, NATIVE_OPEN_PROCESS_TOKEN, NATIVE_OPEN_KEY, NATIVE_QUERY_VALUE_KEY, NATIVE_CLOSE, NATIVE_QUERY_PERF_COUNTER, NATIVE_VIRTUAL_PROTECT, NATIVE_QUERY_LICENSE, NATIVE_QUERY_VIRTUAL_MEMORY, NATIVE_SET_PROCESS, NATIVE_CREATE_EVENT, NATIVE_SET_EVENT, NATIVE_RESET_EVENT, NATIVE_CLEAR_EVENT, NATIVE_WAIT_SINGLE, NATIVE_CREATE_SECTION, NATIVE_MAP_SECTION, NATIVE_UNMAP_SECTION, NATIVE_DUP_OBJECT, NATIVE_QUERY_THREAD, NATIVE_QUERY_WNF_NAME, NATIVE_TRACE_EVENT, NATIVE_OPEN_KEY_EX, NATIVE_OPEN_DIRECTORY, NATIVE_CREATE_MUTANT, NATIVE_RELEASE_MUTANT, NATIVE_OPEN_SEMAPHORE, NATIVE_CREATE_SEMAPHORE, NATIVE_RELEASE_SEMAPHORE, NATIVE_UPDATE_WNF, NATIVE_QUERY_SYSTEM_EX, NATIVE_SET_VALUE_KEY, NATIVE_QUERY_OBJECT, NATIVE_ENUM_KEY, NATIVE_QUERY_SYSTEM, NATIVE_OPEN_SECTION, NATIVE_UNMAP_SECTION_EX, NATIVE_SYSCALL_COUNT };
 static uint64_t native_syscall_pc[NATIVE_SYSCALL_COUNT];
@@ -3238,7 +3242,10 @@ static int deliver_memory_fault(uint64_t address,unsigned access);
 WINE_IMPORT("deferred_import_at") extern uintptr_t deferred_import_at(uintptr_t address);
 static void unhandled_memory_fault(void);
 
-static int step(int allow_breakpoint_dispatch) {
+static int step(int allow_breakpoint_dispatch, int batch_leaves) {
+    const uint64_t start = active->icount;
+    const uint64_t quantum = 50000;
+resume:
     mapping_checkpoint();
     if (active->software_entry_pc) {
         const uint64_t pc=active->software_entry_pc;
@@ -3249,6 +3256,7 @@ static int step(int allow_breakpoint_dispatch) {
             !guest_can_access(pc,1,EXEC)) return EXECUTE_SOFTWARE_STALE_ENTRY;
     }
     unsigned event;
+    const uint64_t leaves = active->builtin_leaf_calls;
     uint64_t breakpoint_opcode=0,slot;
     {
         struct execution_cpu *entry = acquire_cpu();
@@ -3257,7 +3265,7 @@ static int step(int allow_breakpoint_dispatch) {
             kw_flush_tlb_range(cpu,entry->flush_start,entry->flush_end);
             entry->flush_end=0;
         }
-        cpu->budget = 50000;
+        cpu->budget = quantum - (active->icount - start);
         cpu->icount = active->icount;
         entry->section_count=0;
         event = execute_x64_run(cpu,&regs,&active->tsc_offset);
@@ -3932,11 +3940,10 @@ static int step(int allow_breakpoint_dispatch) {
 dispatch_service:;
     const char *str = (const char *)(uintptr_t)regs.gpr[1];
     unsigned service = (slot-2)/2;
+    const int resume_leaf = batch_leaves && event == KW_EV_BREAKPOINT && active->builtin_leaf_calls != leaves;
     if (wow64_leaf[service]) {
         regs.gpr[0]=wine_leaf(service,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
-        return 0;
-    }
-    switch (service) {
+    } else switch (service) {
     case DISPLAY_CLASS:
     case DISPLAY_CLASS_ANSI: regs.gpr[0]=register_class(regs.gpr[1],regs.gpr[2],service==DISPLAY_CLASS_ANSI); break;
     case WOW64_MODULE:
@@ -4862,9 +4869,13 @@ dispatch_service:;
         break;
     case EXIT_PROCESS: exit_process((uint32_t)regs.gpr[1]);
     }
+    /* A verified non-callback gate can resume without a round trip
+     * through JS. Never hold pins or a CPU across Wine (including waits).
+     * Recheck mappings and debit the original scheduling quantum. */
+    if (resume_leaf && active->icount - start < quantum) goto resume;
     return 0;
 }
-EXPORT("step") int worker_step(void) { return step(1); }
+EXPORT("step") int worker_step(void) { return step(1,1); }
 EXPORT("exitCode") uint32_t get_exit_code(void) { return active->return_value; }
 EXPORT("pc") uint64_t get_pc(void) { return regs.rip; }
 /* Same virtual counter as kwemu's RDTSC. */
@@ -4904,7 +4915,7 @@ static uint64_t enter_guest_with_stack(uint64_t pc,uint64_t arg1,uint64_t arg2,u
     regs.gpr[9] = arg4;
     /* A CPU slice is a scheduling boundary, not a callback lifetime. */
     for (;;) {
-        int result=step(0);
+        int result=step(0,0);
         if (result==2) {
             uint64_t value=regs.gpr[0];
             regs=saved;
@@ -4950,7 +4961,7 @@ static int call_guest_software_filter(uint64_t filter,uintptr_t packet,
     regs.gpr[4]=callback_rsp;
     regs.gpr[1]=packet;
     for (;;) {
-        const int action=step(1);
+        const int action=step(1,0);
         if (action==2) {
             *decision=(int32_t)regs.gpr[0];
             returned=1;

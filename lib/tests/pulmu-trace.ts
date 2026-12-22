@@ -8,16 +8,18 @@ function collect() {
   let folded = 0, unrolled = 0, learned = 0, cycles = 0, replayed = 0;
   Object.assign(window, {
     pulmuStats() {
-      let retired = 0n, cycleRetired = 0n, charged = 0n, calls = 0n, misses = 0n;
+      let retired = 0n, cycleRetired = 0n, charged = 0n, calls = 0n, builtinCalls = 0n, misses = 0n;
       for (const t of threads.values()) {
         retired += t.retired;
         cycleRetired += t.cycleRetired;
         charged += t.charged;
         calls += t.calls;
+        builtinCalls += t.builtinCalls;
         misses += t.misses;
       }
       return {
-        retired:String(retired), cycleRetired:String(cycleRetired), charged:String(charged), calls:String(calls), misses:String(misses),
+        retired:String(retired), cycleRetired:String(cycleRetired), charged:String(charged),
+        calls:String(calls), builtinCalls:String(builtinCalls), misses:String(misses),
         threads:threads.size, learned, cycles, replayed, folded, unrolled, reasons:{...reasons}, startup:{...startup},
       };
     },
