@@ -110,6 +110,10 @@ export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuProfiled"; pc:bigint; cached?:boolean}
   | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean; inline?:boolean; metrics?:PulmuMetrics}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
+     /** Cumulative samples by translation, on exit and periodically during execution.
+      * traced is the subset retired by a cycle or inline path. */
+     entries?:{pc:bigint; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string; linked:boolean;
+       calls:bigint; retired:bigint; misses:bigint; traced:bigint; longest:bigint; elapsed:number}[];
      cpuMs:number; pulmuMs:number; serviceMs:number; installMs:number;
      builtinCalls:bigint; precompiledRetired:bigint; packedRetired:bigint; tier2Retired:bigint; inlinedRetired:bigint;
      misses:bigint; invalidated:number; final:boolean}

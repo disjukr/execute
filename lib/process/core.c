@@ -1206,7 +1206,7 @@ EXPORT("freeThread") void free_thread(void) {
     if (*thread) *thread=t->next;
     if (t->thread_token) assign_guest_thread_token(0,&t->impersonation_level);
     release_thread_memory(t);
-    if (t->pulmu) vm_release_frames(t->pulmu,pulmu_bytes(t->pulmu->capacity));
+    if (t->pulmu) pulmu_free(t->pulmu);
     vm_release_frames(t,WORKER_BYTES);
     /* No reader can be scanning the list under the mapping writer lock. */
     struct execution_cpu **link = &cpu_list;

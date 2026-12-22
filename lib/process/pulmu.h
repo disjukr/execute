@@ -16,17 +16,29 @@ struct pulmu_entry {
     uint16_t required, inline_length;
     struct pulmu_window window;
 };
+/* Trace-only, indexed in parallel with entries. The worker copies these
+ * counters between slices, before replacing or removing the entry. */
+struct pulmu_stats {
+    uint64_t calls, retired, misses, traced, longest;
+    double elapsed;
+};
 struct pulmu_map {
     size_t capacity, count;
     uint64_t first, last;
     uint64_t calls, retired, misses, cycle_retired, inlined_retired, precompiled_retired, packed_retired, tier2_retired;
     struct pulmu_entry *selected;
+    struct pulmu_stats *stats;
     unsigned capturing;
     struct pulmu_entry entries[];
 };
 
-static size_t pulmu_bytes(size_t capacity) {
-    return (sizeof(struct pulmu_map) + capacity*sizeof(struct pulmu_entry) + PAGE-1) & ~(size_t)(PAGE-1);
+static size_t pulmu_bytes(size_t capacity, unsigned tracing) {
+    size_t stride = sizeof(struct pulmu_entry) + (tracing ? sizeof(struct pulmu_stats) : 0);
+    return (sizeof(struct pulmu_map) + capacity*stride + PAGE-1) & ~(size_t)(PAGE-1);
+}
+
+static void pulmu_free(struct pulmu_map *map) {
+    vm_release_frames(map,pulmu_bytes(map->capacity,map->stats != NULL));
 }
 
 static struct pulmu_entry *pulmu_find(struct pulmu_map *map, uint64_t pc) {
@@ -34,6 +46,19 @@ static struct pulmu_entry *pulmu_find(struct pulmu_map *map, uint64_t pc) {
     size_t i = (pc ^ (pc >> 7) ^ (pc >> 15)) & mask;
     while (map->entries[i].span && map->entries[i].pc != pc) i = (i+1) & mask;
     return &map->entries[i];
+}
+
+EXPORT("pulmuEntryStats") uintptr_t pulmu_entry_stats(uint64_t pc) {
+    struct pulmu_map *map = active->pulmu;
+    if (!map || !map->stats) return 0;
+    struct pulmu_entry *entry = pulmu_find(map,pc);
+    return entry->span ? (uintptr_t)&map->stats[entry-map->entries] : 0;
+}
+
+static void pulmu_rehash(struct pulmu_map *dest, struct pulmu_map *src, size_t i, struct pulmu_entry move) {
+    struct pulmu_entry *slot = pulmu_find(dest,move.pc);
+    *slot = move;
+    if (dest->stats && src->stats) dest->stats[slot-dest->entries] = src->stats[i];
 }
 
 /* Close the probe chain on deletion. A process can load and unload DLLs
@@ -47,7 +72,7 @@ static void pulmu_remove(struct pulmu_map *map, struct pulmu_entry *entry) {
         struct pulmu_entry move = map->entries[i];
         if (!move.span) break;
         map->entries[i].span = 0;
-        *pulmu_find(map,move.pc) = move;
+        pulmu_rehash(map,map,i,move);
     }
 }
 
@@ -67,9 +92,10 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
     if (!map || map->count * 2 >= map->capacity) {
         size_t capacity = map ? 2 * map->capacity : 128;
         begin_mapping();
-        struct pulmu_map *next = vm_frames(pulmu_bytes(capacity));
+        struct pulmu_map *next = vm_frames(pulmu_bytes(capacity,t->trace_pulmu));
         if (next) {
             next->capacity = capacity;
+            if (t->trace_pulmu) next->stats = (struct pulmu_stats *)(next->entries+capacity);
             if (map) {
                 next->count = map->count;
                 next->first = map->first;
@@ -85,9 +111,9 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
                 next->capturing = map->capturing;
                 for (size_t i = 0; i < map->capacity; ++i) {
                     struct pulmu_entry entry = map->entries[i];
-                    if (entry.span) *pulmu_find(next, entry.pc) = entry;
+                    if (entry.span) pulmu_rehash(next,map,i,entry);
                 }
-                vm_release_frames(map,pulmu_bytes(map->capacity));
+                pulmu_free(map);
             }
             t->pulmu = next;
         }
@@ -99,6 +125,7 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
     if (!map->count || pc < map->first) map->first = pc;
     if (!map->count || pc > map->last) map->last = pc;
     if (!entry->span) ++map->count;
+    if (map->stats) map->stats[entry-map->entries] = (struct pulmu_stats){0};
     *entry = (struct pulmu_entry){ .pc=pc, .slot=slot, .span=span, .prefix=prefix, .kind=kind, .required=required };
     return 1;
 }
@@ -221,6 +248,7 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
         }
     }
     const unsigned learnable = !entry->cycle || (retired && retired >= entry->inline_length);
+    const uint64_t traced = retired;
     if (!retired) {
         retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes);
         if (retired != UINT64_MAX) {
@@ -232,13 +260,23 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
         }
     }
     const double elapsed = timed ? pulmu_clock() - start : 0;
-    if (active->trace_pulmu) active->pulmu_ms += elapsed;
+    if (map->stats) {
+        struct pulmu_stats *s = &map->stats[entry-map->entries];
+        active->pulmu_ms += elapsed;
+        s->elapsed += elapsed;
+        if (retired && retired != UINT64_MAX) {
+            ++s->calls;
+            s->retired += retired;
+            s->traced += traced;
+            if (retired > s->longest) s->longest = retired;
+        } else ++s->misses;
+    }
     if (observing && retired != UINT64_MAX)
         map->capturing |= pulmu_observe(entry,((const uint64_t *)state)[16],retired,sample,elapsed);
     if (retired == UINT64_MAX) {
         uint64_t pc = entry->pc;
-        pulmu_remove(map,entry);
         retire_pulmu(pc,0);
+        pulmu_remove(map,entry);
         retired = 0;
     }
     if (retired) {

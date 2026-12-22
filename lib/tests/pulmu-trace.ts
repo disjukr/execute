@@ -3,6 +3,7 @@ import type { PulmuEvent } from "../browser/index";
 // Leave the cross-worker telemetry disabled during normal timing runs.
 export function collectPulmu(target: object) {
   const threads = new Map<string, Extract<PulmuEvent, {kind:"pulmuStats"}>>();
+  const details = new Map<string, NonNullable<Extract<PulmuEvent, {kind:"pulmuStats"}>["entries"]>>();
   const reasons = {entry:0, pdata:0, hot:0, profile:0, builtin:0, promote:0};
   const startup = {ready:0, pending:0};
   const tiers = {tier1:0, tier2:0, aot:0};
@@ -11,6 +12,13 @@ export function collectPulmu(target: object) {
   const cache = {joined:0, memory:0, disk:0, inline:0, pack:0, stored:0, lookups:0, lookupMs:0};
   let folded = 0, unrolled = 0, learned = 0, cycles = 0, paths = 0, replayed = 0, precompiled = 0;
   Object.assign(target, {
+    pulmuFunctions() {
+      return Array.from(details, ([thread,entries]) => entries.map(e => ({
+        thread, image:e.image, rva:e.rva, pc:String(e.pc), tier:e.tier, cache:e.cache, linked:e.linked,
+        calls:String(e.calls), retired:String(e.retired), misses:String(e.misses), traced:String(e.traced),
+        longest:String(e.longest), elapsed:e.elapsed,
+      }))).flat().sort((a,b) => b.elapsed-a.elapsed);
+    },
     pulmuStats() {
       let retired = 0n, cycleRetired = 0n, charged = 0n, calls = 0n, builtinCalls = 0n, misses = 0n;
       let precompiledRetired = 0n, packedRetired = 0n, tier2Retired = 0n, inlinedRetired = 0n;
@@ -62,7 +70,9 @@ export function collectPulmu(target: object) {
         compilation.timings[pass] = (compilation.timings[pass] ?? 0) + ms;
     }
     if (event.kind === "pulmuStats") {
-      threads.set(event.group + "/" + event.pid + "/" + event.tid, event);
+      const thread = event.group + "/" + event.pid + "/" + event.tid;
+      threads.set(thread,event);
+      if (event.entries) details.set(thread,event.entries);
       if (!event.final) return;
     } else if (event.kind === "pulmuCompiled") {
       if (event.tier) ++tiers[event.tier];
