@@ -10,7 +10,7 @@ const events = [];
 const threads = new Set();
 const groups = new Set();
 const args = new URLSearchParams(location.search);
-const fixture = ["heap", "leaf", "threads", "locks", "cycle", "crt", "pack", "alloc", "hot"].find(key => args.has(key));
+const fixture = ["heap", "leaf", "threads", "locks", "cycle", "crt", "pack", "alloc", "hot", "inline"].find(key => args.has(key));
 const name = fixture ? `pulmu-${fixture}.exe` : "pulmu.exe";
 try {
   const [module, file] = await Promise.all([
@@ -46,6 +46,7 @@ try {
         result.dataset.retired = String(event.retired);
         result.dataset.precompiledRetired = String(event.precompiledRetired ?? 0);
         result.dataset.cycleRetired = String(event.cycleRetired);
+        result.dataset.inlinedRetired = String(event.inlinedRetired ?? 0);
         result.dataset.calls = String(event.calls);
         result.dataset.misses = String(event.misses);
         result.dataset.invalidated = String(event.invalidated);

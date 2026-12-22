@@ -10,11 +10,11 @@ import { godotInputs } from "./windows-godot.mjs";
 import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
-  godot:{type:"boolean"}, hot:{type:"boolean"}, dll:{type:"string"}, exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
+  godot:{type:"boolean"}, hot:{type:"boolean"}, inline:{type:"boolean"}, dll:{type:"string"}, exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
   baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--hot | --dll teb|heap|alloc|crt|pack | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
+  console.log("pnpm bench:pulmu [--hot | --inline | --dll teb|heap|alloc|crt|pack | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.");
   process.exit(0);
 }
@@ -27,7 +27,7 @@ const dlls = {
 };
 if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll teb, heap, alloc, crt or pack");
 const dll = dlls[values.dll];
-if ([dll,values.godot,values.hot].filter(Boolean).length > 1) throw Error("Choose one of --dll, --hot or --godot");
+if ([dll,values.godot,values.hot,values.inline].filter(Boolean).length > 1) throw Error("Choose one of --dll, --hot, --inline or --godot");
 if (values.exe && !values.godot) throw Error("--exe requires --godot");
 if (values.split && !values.godot) throw Error("--split requires --godot");
 if (values.iterations !== undefined && !values.godot) throw Error("--iterations requires --godot");
@@ -90,7 +90,7 @@ function targets(dir) {
     server = createServer((req,res) =>
       (req.url.startsWith("/tests/") ? tests : assets).emit("request",req,res));
   }
-  const entry = "/tests/pulmu.html?" + (dll ? dll.fixture+"&" : values.hot ? "hot&" : "");
+  const entry = "/tests/pulmu.html?" + (dll ? dll.fixture+"&" : values.hot ? "hot&" : values.inline ? "inline&" : "");
   return {jit:{server,entry:entry+"jit"},pulmu:{server,entry:entry+"warm&pulmu"}};
 }
 const pages = targets(runtime);
@@ -108,7 +108,8 @@ const median = values => {
 };
 const ms = v => v.toFixed(2) + " ms";
 console.log(godot ? "Godot Win64, navigation to checked GDScript exit ("+iterations+" iterations, includes local file loading)"
-  : (dll?.description ?? (values.hot ? "AMD64 overlapping loads, 8,000,000 iterations" : "AMD64 register sum, 32,000,000 iterations"))+
+  : (dll?.description ?? (values.hot ? "AMD64 overlapping loads, 8,000,000 iterations" :
+      values.inline ? "AMD64 indirect call and return, 2,000,000 iterations" : "AMD64 register sum, 32,000,000 iterations"))+
     ", process-group start to checked exit (assets loaded)");
 await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   async function run(name, trace = false) {
@@ -171,6 +172,8 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         console.log("    Lazy DLLs   "+stats.packedRetired+" instructions in "+stats.cache.pack+" entries");
       if (stats.tiers?.tier2)
         console.log("    Tier 2   "+stats.tier2Retired+" instructions in "+stats.tiers.tier2+" entries, "+stats.reasons.promote+" promotions");
+      if (stats.paths)
+        console.log("    Inlined   "+stats.inlinedRetired+" instructions in "+stats.paths+" call paths");
       if (stats.execution?.cpuMs) {
         const {cpuMs,pulmuMs,serviceMs,installMs} = stats.execution;
         const c = stats.compilation;
@@ -204,6 +207,10 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   const cold = await run("pulmu",true);
   assert.ok(cold.stats.learned, "No launch profile written");
   const warm = await run("pulmu",true);
+  if (values.inline) {
+    assert.ok(cold.stats.paths > 0 && Number(cold.stats.inlinedRetired)>0, "No live call inlining");
+    assert.ok(warm.stats.replayed > 0 && Number(warm.stats.inlinedRetired)>0, "No inlined launch hint reused");
+  }
   if (values.hot) {
     assert.ok(cold.stats.reasons.promote > 0 && Number(cold.stats.tier2Retired)>0, "No live Tier 2 promotion");
     assert.ok(warm.stats.tiers.tier2 > warm.stats.reasons.promote && Number(warm.stats.tier2Retired)>0,
