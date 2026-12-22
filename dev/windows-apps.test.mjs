@@ -247,6 +247,7 @@ test("loopback server only serves registered routes under its private prefix",as
   file("tests/windows-apps.html","page");
   file("tests/unrelated.exe");
   file("demo/ui.js"); file("assets/process.wasm");
+  file("assets/pulmu-runtime-extra.bin","0123456789");
   const data=await appInputs({sumatra:exe},{});
   const {server,entry}=appServer(root,data);
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
@@ -266,6 +267,19 @@ test("loopback server only serves registered routes under its private prefix",as
   assert.equal(page.headers["cross-origin-embedder-policy"],"require-corp");
   assert.equal((await get(base+"demo/ui.js")).headers["content-type"],"text/javascript");
   assert.equal((await get(base+"assets/process.wasm")).headers["content-type"],"application/wasm");
+  const pack=base+"assets/pulmu-runtime-extra.bin";
+  const partial=await get(pack,{headers:{Range:"bytes=2-5"}});
+  assert.equal(partial.status,206);
+  assert.equal(partial.body,"2345");
+  assert.equal(partial.headers["content-range"],"bytes 2-5/10");
+  assert.equal(partial.headers["content-length"],"4");
+  assert.equal(partial.headers["cross-origin-resource-policy"],"same-origin");
+  for (const Range of ["bytes=9-999","bytes=9-1","bytes=-5","bytes=0-1,3-4"]) {
+    const whole=await get(pack,{headers:{Range}});
+    assert.equal(whole.status,200);
+    assert.equal(whole.body,"0123456789");
+  }
+  assert.equal((await get(base+"tests/app-inputs/0",{headers:{Range:"bytes=0-2"}})).body,"input");
   assert.equal((await get(base+"tests/app-inputs/0")).body,"input");
   for (const route of ["tests/unrelated.exe","tests/app-inputs/-1","tests/app-inputs/00",
     "tests/app-inputs/0?path=other","assets/../portable/SumatraPDF.exe","demo/%2e%2e/tests/unrelated.exe"])

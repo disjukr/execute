@@ -11,6 +11,7 @@ import {setTimeout as sleep} from "node:timers/promises";
 import {windowsShellIcons} from "./windows-shell-icons.ts";
 import {snapshotChromeFolders} from "./chrome-folder.mjs";
 import {writePulmuTraining} from "./pulmu-training.mjs";
+import {pulmuAssetRange} from "../lib/tests/pulmu-range.mjs";
 import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} from "./windows-test-runtime.mjs";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,monitorTone,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
@@ -305,7 +306,8 @@ const server = createServer((req,res) => {
   const index = path === "tests/chrome-inputs";
   if (!file && !index) return res.writeHead(404).end();
   const type = {".js":"text/javascript", ".css":"text/css", ".html":"text/html", ".wasm":"application/wasm"};
-  res.writeHead(200, {
+  const range = pulmuAssetRange(req,res,file);
+  res.writeHead(range ? 206 : 200, {
     "Cross-Origin-Opener-Policy":"same-origin", "Cross-Origin-Embedder-Policy":"require-corp",
     "Cross-Origin-Resource-Policy":"same-origin", "Referrer-Policy":"no-referrer", "Cache-Control":"no-store",
     "Content-Type":index ? "application/json" : type[extname(path)] ?? "application/octet-stream",
@@ -313,7 +315,7 @@ const server = createServer((req,res) => {
   });
   if (index) return res.end(manifest);
   if (Buffer.isBuffer(file)) return res.end(file);
-  const stream = createReadStream(file);
+  const stream = createReadStream(file,range);
   stream.on("error", () => res.destroy());
   res.on("close", () => stream.destroy());
   stream.pipe(res);

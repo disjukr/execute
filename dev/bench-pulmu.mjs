@@ -192,7 +192,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         console.log("    Lazy DLLs   "+stats.packedRetired+" instructions in "+stats.cache.pack+" entries");
       if (stats.packs?.files.length) {
         const {files,extra,compressed,size,elapsed} = stats.packs;
-        console.log("    DLL packs   "+files.length+" files including "+extra+" extra   "+compressed+
+        console.log("    DLL packs   "+files.length+" chunks including "+extra+" extra   "+compressed+
           " compressed / "+size+" decoded bytes   "+elapsed.toFixed(2)+" ms summed across reads");
       }
       if (stats.tiers?.tier2)

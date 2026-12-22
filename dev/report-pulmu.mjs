@@ -105,7 +105,7 @@ if (values.json) {
     ? "Executed Pulmu entries by image and RVA. Worker times can overlap. AOT and traces count retired instructions."
     : "AMD64 entry points, including private functions. AOT includes translated prefixes. Direct service gates are separate.");
   if (values.functions) console.log("Instances count per-thread translations. Disk counts those from the persistent cache. Longest is a maximum.");
-  if (packs) console.log("Whole-run DLL reads",packs.files.length,"files including",packs.extra,"extra,",
+  if (packs) console.log("Whole-run DLL reads",packs.files.length,"chunks including",packs.extra,"extra,",
     packs.compressed,"compressed bytes,",packs.size,"decoded bytes,",packs.elapsed.toFixed(2),"ms summed across reads.");
   if (rows.length < matchesAll.length) console.log("Showing",rows.length,"of",matchesAll.length,"matching rows. Totals cover all matches.");
   for (const row of table)

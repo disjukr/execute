@@ -208,10 +208,15 @@ workload, including linked bodies and trained interior entries. The
 loader binary-searches the complete table by RVA. Only a matching record
 outside this set requires its group's `-extra.bin`. Two addresses sharing
 the same code and module use one copy even if only one was observed.
-Serve all `pulmu-*.bin` assets as binary files. The worker checks the SHA-256
-of each compressed file before decompression. Only requested bodies are
-compiled by the browser. Missing files or a mismatch leave the other
-execution paths available.
+Serve all `pulmu-*.bin` assets as binary files. The supplemental files
+contain independently compressed gzip members, with their offsets, lengths
+and SHA-256 digests in the first file. The build starts a new member
+after 128 KiB of decoded data at the next body boundary. The worker
+requests each member as a byte range and verifies it before decompression. When the
+server returns a full file, the worker checks that response once and
+shares it across requests. Only requested members are decompressed and
+only requested bodies are compiled by the browser. Missing files or a
+mismatch leave the other execution paths available.
 
 The loader must identify a bundled mapping and the worker must match its
 entire code span before reusing a module. A changed or truncated span

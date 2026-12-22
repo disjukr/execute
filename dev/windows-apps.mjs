@@ -1,6 +1,7 @@
 // Run installed applications inside Execute. The HTTP interface only serves
 // named runtime assets and numbered immutable inputs from the installation.
 import {windowsShellIcons} from "./windows-shell-icons.ts";
+import {pulmuAssetRange} from "../lib/tests/pulmu-range.mjs";
 import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} from "./windows-test-runtime.mjs";
 import {randomUUID} from "node:crypto";
 import {createReadStream,existsSync,lstatSync,readdirSync,realpathSync} from "node:fs";
@@ -156,12 +157,13 @@ export function appServer(runtime,{inputs,manifest}) {
         "frame-ancestors 'none'; form-action 'none'");
       res.setHeader("Permissions-Policy","clipboard-read=(), clipboard-write=(), camera=(), microphone=()");
     }
-    res.writeHead(200,{"Cross-Origin-Opener-Policy":"same-origin","Cross-Origin-Embedder-Policy":"require-corp",
+    const range=pulmuAssetRange(req,res,file);
+    res.writeHead(range ? 206 : 200,{"Cross-Origin-Opener-Policy":"same-origin","Cross-Origin-Embedder-Policy":"require-corp",
       "Cross-Origin-Resource-Policy":"same-origin","Referrer-Policy":"no-referrer","Cache-Control":"no-store",
       "X-Content-Type-Options":"nosniff","Content-Type":route==="tests/app-inputs"?"application/json":
         type[extname(route)]??"application/octet-stream"});
     if (Buffer.isBuffer(file)) return res.end(file);
-    const stream=createReadStream(file);
+    const stream=createReadStream(file,range);
     stream.on("error",()=>res.destroy());
     res.on("close",()=>stream.destroy());
     stream.pipe(res);
