@@ -62,6 +62,8 @@ struct guest_thread {
     uint64_t software_entry_pc, software_map_version;
     uint64_t icount, tsc_offset;
     uint64_t builtin_leaf_calls;
+    unsigned trace_pulmu, service_depth;
+    double cpu_ms, pulmu_ms, service_ms;
     unsigned wine_polls;
     uint32_t wow_leaf_gate, wow_context;
     uint64_t jit_versions[KW_SHARED_JIT_SLOTS];
@@ -3268,7 +3270,9 @@ resume:
         cpu->budget = quantum - (active->icount - start);
         cpu->icount = active->icount;
         entry->section_count=0;
+        const double cpu_start = active->trace_pulmu ? pulmu_clock() : 0;
         event = execute_x64_run(cpu,&regs,&active->tsc_offset);
+        if (active->trace_pulmu) active->cpu_ms += pulmu_clock() - cpu_start;
         if (entry->section_count) release_section_pages(entry,cpu);
         active->icount = cpu->icount;
         /* RDRAND and RDSEED retire before yielding. Complete the saved
@@ -3941,6 +3945,10 @@ dispatch_service:;
     const char *str = (const char *)(uintptr_t)regs.gpr[1];
     unsigned service = (slot-2)/2;
     const int resume_leaf = batch_leaves && event == KW_EV_BREAKPOINT && active->builtin_leaf_calls != leaves;
+    /* A service can call guest code which dispatches more services.
+     * Charge only the outer invocation and exclude reentrant CPU time. */
+    const int trace_service = active->trace_pulmu && !active->service_depth++;
+    const double service_start = trace_service ? pulmu_clock() - active->cpu_ms : 0;
     if (wow64_leaf[service]) {
         regs.gpr[0]=wine_leaf(service,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
     } else switch (service) {
@@ -4047,7 +4055,10 @@ dispatch_service:;
             stack_argument(service==CREATE_SELF_THREAD_EX ? 64 : 56));
         break;
     case GET_THREAD_CODE: regs.gpr[0] = get_thread_code(regs.gpr[1],regs.gpr[2]); break;
-    case EXIT_THREAD: active->return_value = (uint32_t)regs.gpr[1]; return 3;
+    case EXIT_THREAD:
+        if (active->trace_pulmu) --active->service_depth;
+        active->return_value = (uint32_t)regs.gpr[1];
+        return 3;
     case CREATE_PROCESS:
         regs.gpr[0] = create_process(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9],stack_argument(40),
             stack_argument(48),stack_argument(56),stack_argument(64),stack_argument(72),stack_argument(80));
@@ -4872,6 +4883,10 @@ dispatch_service:;
     /* A verified non-callback gate can resume without a round trip
      * through JS. Never hold pins or a CPU across Wine (including waits).
      * Recheck mappings and debit the original scheduling quantum. */
+    if (active->trace_pulmu) {
+        --active->service_depth;
+        if (trace_service) active->service_ms += pulmu_clock() - active->cpu_ms - service_start;
+    }
     if (resume_leaf && active->icount - start < quantum) goto resume;
     return 0;
 }

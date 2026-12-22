@@ -5,11 +5,14 @@ export function collectPulmu(target: object) {
   const threads = new Map<string, Extract<PulmuEvent, {kind:"pulmuStats"}>>();
   const reasons = {entry:0, pdata:0, hot:0, profile:0, builtin:0};
   const startup = {ready:0, pending:0};
+  const tiers = {tier1:0, tier2:0, aot:0};
+  const compilation = {jobs:0, wasmBytes:0, browserMs:0, nodes:0, live:0, scans:0, timings:{} as Record<string,number>};
   let folded = 0, unrolled = 0, learned = 0, cycles = 0, replayed = 0, precompiled = 0;
   Object.assign(target, {
     pulmuStats() {
       let retired = 0n, cycleRetired = 0n, charged = 0n, calls = 0n, builtinCalls = 0n, misses = 0n;
       let precompiledRetired = 0n;
+      const execution = {cpuMs:0, pulmuMs:0, serviceMs:0, installMs:0};
       for (const t of threads.values()) {
         retired += t.retired;
         cycleRetired += t.cycleRetired;
@@ -18,6 +21,11 @@ export function collectPulmu(target: object) {
         calls += t.calls;
         builtinCalls += t.builtinCalls;
         misses += t.misses;
+        // A comparison runtime may predate timing telemetry.
+        execution.cpuMs += t.cpuMs ?? 0;
+        execution.pulmuMs += t.pulmuMs ?? 0;
+        execution.serviceMs += t.serviceMs ?? 0;
+        execution.installMs += t.installMs ?? 0;
       }
       return {
         retired:String(retired), cycleRetired:String(cycleRetired), charged:String(charged),
@@ -25,14 +33,27 @@ export function collectPulmu(target: object) {
         misses:String(misses),
         threads:threads.size, learned, cycles, replayed, folded, unrolled, precompiled,
         reasons:{...reasons}, startup:{...startup},
+        tiers:{...tiers}, execution, compilation:{...compilation, timings:{...compilation.timings}},
       };
     },
   });
   return (event: PulmuEvent) => {
+    if ((event.kind === "pulmuCompiled" || event.kind === "pulmuCycle") && event.metrics) {
+      const m = event.metrics;
+      ++compilation.jobs;
+      compilation.wasmBytes += m.wasmBytes;
+      compilation.browserMs += m.browserMs;
+      compilation.nodes += m.nodes ?? 0;
+      compilation.live += m.live ?? 0;
+      compilation.scans += m.scans ?? 0;
+      for (const [pass,ms] of Object.entries(m.timings))
+        compilation.timings[pass] = (compilation.timings[pass] ?? 0) + ms;
+    }
     if (event.kind === "pulmuStats") {
       threads.set(event.group + "/" + event.pid + "/" + event.tid, event);
       if (!event.final) return;
     } else if (event.kind === "pulmuCompiled") {
+      if (event.tier) ++tiers[event.tier];
       ++reasons[event.reason];
       if (event.precompiled) ++precompiled;
       if (event.startup) ++startup[event.startup];

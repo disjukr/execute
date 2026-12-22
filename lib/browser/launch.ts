@@ -72,16 +72,28 @@ export type SendCommand = (
     | { kind: "trayInput"; key: string; context: boolean; x: number; y: number }
     | { kind: "popupResult"; tid: number; id: number },
 ) => void;
+interface PulmuMetrics {
+  timings:Record<string, number>;
+  wasmBytes:number;
+  browserMs:number;
+  blocks?:number;
+  nodes?:number;
+  live?:number;
+  scans?:number;
+}
 /** Timings are in ms. Counters are cumulative per (group, pid, tid).
  * group identifies a traced launch, including its child processes.
+ * cpuMs includes pulmuMs. serviceMs includes blocking time in DLL
+ * dispatch and excludes time spent running reentrant guest code.
  * charged covers all CPU tiers, including kwemu's REP iteration charges. */
 export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot"|"builtin";
-     precompiled?:boolean;
+     precompiled?:boolean; tier:"tier1"|"tier2"|"aot"; metrics?:PulmuMetrics;
      startup?:"ready"|"pending"; elapsed:number; foldedLoops:number; unrolledLoops:number}
   | {kind:"pulmuProfiled"; pc:bigint}
-  | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean}
+  | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean; metrics?:PulmuMetrics}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
+     cpuMs:number; pulmuMs:number; serviceMs:number; installMs:number;
      builtinCalls:bigint; precompiledRetired:bigint; misses:bigint; invalidated:number; final:boolean}
 );
 

@@ -126,7 +126,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
       if (data.error || data.exitCode !== undefined)
         return {code:data.exitCode, error:data.error, ms:Number(data.elapsed), stats:window.pulmuStats?.()};
       if (out.id !== "status" || out.textContent === "Running") return null;
-      return {code:out.textContent.replace(/^Exit code /,""), ms:Number(data.elapsed), stats:{
+      return {code:out.textContent.replace(/^Exit code /,""), ms:Number(data.elapsed), stats:window.pulmuStats?.() ?? {
         retired:data.retired, charged:data.charged, learned:data.profiled === "yes",
         builtinCalls:data.builtinCalls, precompiledRetired:data.precompiledRetired,
         precompiled:Number(data.precompiled ?? 0),
@@ -166,6 +166,17 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
           ", "+stats.cycleRetired+" in "+stats.cycles+" compiled cycles ("+stats.replayed+" replayed)")+
         (Number.isFinite(Number(stats.builtinCalls)) ? ", "+stats.builtinCalls+" verified DLL calls" : "")+
         (!stats.precompiled ? "" : ", "+stats.precompiledRetired+" instructions in "+stats.precompiled+" precompiled modules"));
+      if (stats.execution?.cpuMs) {
+        const {cpuMs,pulmuMs,serviceMs,installMs} = stats.execution;
+        const c = stats.compilation;
+        console.log("    Traced worker time (ms)   kwemu "+(cpuMs-pulmuMs).toFixed(2)+
+          "   Pulmu "+pulmuMs.toFixed(2)+"   DLL dispatch "+serviceMs.toFixed(2)+"   install "+installMs.toFixed(2));
+        if (c.jobs) {
+          console.log("    "+c.jobs+" jobs   "+c.live+"/"+c.nodes+" live IR nodes   "+c.wasmBytes+" Wasm bytes");
+          console.log("    Compile (ms)   "+Object.entries({...c.timings,browser:c.browserMs})
+            .map(([pass,ms]) => pass+" "+ms.toFixed(2)).join("   "));
+        }
+      }
       if (name === "pulmu" && (values.dll === "heap" || values.dll === "alloc"))
         assert.ok(Number(stats.builtinCalls)>0, "No verified heap gate calls");
       if ((name === "pulmu" || name === "jit") && values.dll === "crt")

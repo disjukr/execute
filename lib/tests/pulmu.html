@@ -2,6 +2,8 @@
 <output id="status">Running</output>
 <script type="module">
 import { runProcessGroup } from "../process-group.js";
+import { collectPulmu } from "./pulmu-trace.js";
+const collect = collectPulmu(window);
 const result = document.querySelector("#status");
 const baseURL = new URL("../assets/", location.href);
 const events = [];
@@ -31,6 +33,7 @@ try {
     // select a tier so older comparison builds use the same settings.
     ...(args.has("jit") ? {pulmu:false} : args.has("pulmu") ? {pulmu:true} : {}),
     onPulmu:location.hash === "#quiet" ? undefined : event => {
+      collect(event);
       if (event.kind === "pulmuStats") {
         result.dataset.builtinCalls = String(event.builtinCalls);
         result.dataset.charged = String(event.charged);

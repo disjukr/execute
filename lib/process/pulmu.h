@@ -122,6 +122,15 @@ __attribute__((import_module("browser"),import_name("retirePulmu")))
 extern void retire_pulmu(uint64_t pc);
 __attribute__((import_module("browser"),import_name("profilePulmu")))
 extern unsigned profile_pulmu(uint64_t pc, uint64_t next, uint64_t retired, unsigned promoted);
+__attribute__((import_module("browser"),import_name("pulmuClock")))
+extern double pulmu_clock(void);
+
+/* Trace-only wall times. The guest's QPC can be paced by a frame clock
+ * and must never be changed by a compiler diagnostic. */
+EXPORT("tracePulmu") void trace_pulmu(void) { active->trace_pulmu = 1; }
+EXPORT("cpuMs") double cpu_ms(void) { return active ? active->cpu_ms : 0; }
+EXPORT("pulmuMs") double pulmu_ms(void) { return active ? active->pulmu_ms : 0; }
+EXPORT("serviceMs") double service_ms(void) { return active ? active->service_ms : 0; }
 
 extern uint64_t pulmu_ready_code(uint64_t cpu, uint64_t va, uint64_t len);
 EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t cpu, uint64_t va, uint64_t len) {
@@ -134,6 +143,7 @@ extern uint64_t call_pulmu(unsigned,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t
 uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint64_t cpu,
                      uint64_t code, uint64_t budget, uint64_t mark_epoch, uint64_t stripes, unsigned threshold) {
     struct pulmu_entry *entry = map->selected;
+    const double start = active->trace_pulmu ? pulmu_clock() : 0;
     uint64_t retired = 0;
     if (entry->cycle) {
         retired = call_pulmu(entry->cycle-1,state,cpu,code,budget,mark_epoch,stripes);
@@ -151,6 +161,7 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
         retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes);
         if (entry->precompiled && retired != UINT64_MAX) map->precompiled_retired += retired;
     }
+    if (active->trace_pulmu) active->pulmu_ms += pulmu_clock() - start;
     if (retired == UINT64_MAX) {
         uint64_t pc = entry->pc;
         pulmu_remove(map,entry);
