@@ -454,3 +454,11 @@ a call linked at build time. The `trace` column is the subset of instructions
 retired by a dynamic cycle or call path. `longest` is the most instructions
 retired in a single dispatch. The `--dll link` fixture checks SID field
 addresses and last-error state through packaged KernelBase accessors.
+
+While tracing, workers send only the counters that changed in a slice.
+The broker keeps these by translation identity, even when two versions
+ran at the same address. It flushes the last available breakdown on
+process shutdown, including for peers terminated before their own exit
+report. `window.pulmuThreads()` shows each thread's latest totals and
+attribution. A false `final` marks the last reported slice of such a
+peer. It excludes any work done after that slice.

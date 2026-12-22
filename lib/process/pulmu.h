@@ -23,6 +23,8 @@ struct pulmu_stats {
     uint64_t calls, retired, misses, traced, longest;
     double elapsed;
     uint64_t length, balance;
+    uint64_t pc;
+    uintptr_t changed;
 };
 struct pulmu_map {
     size_t capacity, count;
@@ -55,6 +57,23 @@ EXPORT("pulmuEntryStats") uintptr_t pulmu_entry_stats(uint64_t pc) {
     if (!map || !map->stats) return 0;
     struct pulmu_entry *entry = pulmu_find(map,pc);
     return entry->span ? (uintptr_t)&map->stats[entry-map->entries] : 0;
+}
+
+/* Build a temporary list only between slices. Keep a dirty marker,
+ * never a pointer into a previous table, while the CPU can rehash it.
+ * The JS client consumes the list before the next mutation. */
+EXPORT("pulmuChangedStats") uintptr_t pulmu_changed_stats(void) {
+    struct pulmu_map *map = active->pulmu;
+    if (!map || !map->stats) return 0;
+    uintptr_t head = 0;
+    for (size_t i = 0; i < map->capacity; ++i) {
+        struct pulmu_stats *s = &map->stats[i];
+        if (!map->entries[i].span || s->changed != UINTPTR_MAX) continue;
+        s->pc = map->entries[i].pc;
+        s->changed = head;
+        head = (uintptr_t)s;
+    }
+    return head;
 }
 
 static void pulmu_rehash(struct pulmu_map *dest, struct pulmu_map *src, size_t i, struct pulmu_entry move) {
@@ -279,6 +298,7 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
     const double elapsed = timed ? pulmu_clock() - start : 0;
     if (map->stats) {
         struct pulmu_stats *s = &map->stats[entry-map->entries];
+        s->changed = UINTPTR_MAX;
         active->pulmu_ms += elapsed;
         s->elapsed += elapsed;
         if (retired && retired != UINT64_MAX) {
