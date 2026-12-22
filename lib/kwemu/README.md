@@ -1,8 +1,8 @@
 # Execute's kwemu patches
 
 The `vendor/unkernel` submodule pins [pithings/unkernel](https://github.com/pithings/unkernel)
-at [x86-exp revision `0a4399e`](https://github.com/pithings/unkernel/commit/0a4399e8169363cce59d614ca07ea321f95cc79e)
-from [PR #100](https://github.com/pithings/unkernel/pull/100) (kwemu ABI 10).
+at [x86-exp revision `81da182`](https://github.com/pithings/unkernel/commit/81da182fb05da2259df2f1fc886f75b24cbddd40)
+from [PR #410](https://github.com/pithings/unkernel/pull/410) (kwemu ABI 10).
 Initialize it alongside Wine.
 
 ```sh
@@ -14,9 +14,13 @@ into a temporary directory, applies `patches/*.patch` in filename order, and
 uses this directory's Zig build recipe. No Linux guest is built, and neither
 submodule is modified. Zig 0.16, Git and tar are required for this build.
 
-- `0001` retains the x64 mixed-mode JIT fixes from
-  `disjukr/unkernel@e8c0072ad95459ce358959ec5aa7770ec45efd02`. The larger data TLBs and
-  reverse mapping of write TLB entries are now upstream.
+Patch numbers stay stable when patches retire. Upstream now covers the
+mixed-mode RIP regression from `0001`. Far transfers return to the
+dispatcher before changing CS and Execute's shared regions only combine
+blocks of the same mode, so the ordinary upstream PC writer suffices.
+Upstream also reuses deferred carry for INC/DEC (`0020`) and ADC/SBB,
+and skips packed exactness checks when MXCSR precision is sticky (`0021`).
+
 - `0002` holds Execute's browser runtime changes: the shared x86-64 decode
   cache, process-wide block JIT and runtime bridge. C callers define
   `KW_SHARED_X64_DECODE`. Each CPU keeps scratch space for decode and code
@@ -96,14 +100,6 @@ submodule is modified. Zig 0.16, Git and tar are required for this build.
   physical page and published code mark before reading the instruction
   bytes. A miss returns to lookup at the branch target. The compiled
   path cannot fill a missing translation or change a page mark.
-- `0020` preserves carry across compiled INC/DEC loops. When the preceding
-  block already retained the carry bit, the next increment or decrement
-  can discard its other five deferred flags. A comparison or addition
-  that produced a new carry still goes through the full flag helper.
-- `0021` skips exactness checks for packed arithmetic once MXCSR already
-  records a precision exception. The JIT still checks rounding, exception
-  masks and the range of every lane. Clearing the precision flag restores
-  exactness checks on the next execution of the same compiled code.
 - `0022` keeps up to 512 decoded entries pinned for the duration of a run
   and caches the first-page byte count in each shared entry. Mapping,
   permissions, code marks and the exact instruction bytes are still checked
