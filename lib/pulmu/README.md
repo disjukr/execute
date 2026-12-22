@@ -218,7 +218,16 @@ sampling a candidate after it earns its first hot launch hint. One in 127
 eligible calls contributes a time sample. A slice with too little budget
 for even the first block cannot contribute a time or guard observation.
 Each window tracks calls, retired instructions, misses and a majority vote
-for the successor. Observation windows double after each evaluation.
+for the successor and path length together. Observation windows double
+after each evaluation.
+
+[Block placement](src/placement.zig) uses the dominant exit and retired
+length to recover a likely path through a forward control-flow graph.
+Bounds on the remaining path length rule out competing successors.
+The pass stops at an ambiguous choice or a join with unplaced predecessors.
+It keeps both arms and all original fault PCs. The hint uses a relative
+exit within the same image and just a length otherwise. Both values take
+part in job identity, launch hints and persistent module validation.
 
 The [promotion policy](client.js) estimates savings over one more window,
 discounts guard failures and weighs the estimate against compilation and

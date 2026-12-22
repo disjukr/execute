@@ -5,7 +5,7 @@ enum pulmu_kind { PULMU_BASE, PULMU_INLINE, PULMU_PACK, PULMU_TIER2, PULMU_CANDI
 struct pulmu_window {
     uint64_t retired, successor, sampled;
     double elapsed;
-    uint32_t calls, misses, balance, interval;
+    uint32_t calls, misses, balance, interval, length;
 };
 struct pulmu_entry {
     uint64_t pc;
@@ -138,7 +138,7 @@ __attribute__((import_module("browser"),import_name("profilePulmu")))
 extern unsigned profile_pulmu(uint64_t pc, uint64_t next, uint64_t retired, unsigned promoted);
 __attribute__((import_module("browser"),import_name("observePulmu")))
 extern unsigned observe_pulmu(uint64_t pc, uint64_t successor, uint64_t retired,
-                              unsigned calls, unsigned misses, unsigned balance, double ms);
+                              unsigned calls, unsigned misses, unsigned balance, double ms, unsigned length);
 __attribute__((import_module("browser"),import_name("pulmuClock")))
 extern double pulmu_clock(void);
 
@@ -158,7 +158,7 @@ __attribute__((import_module("thread"),import_name("callPulmu")))
 extern uint64_t call_pulmu(unsigned,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 
 /* Only after the first heat notification. Sample one call in 127 and
- * use a majority vote for the successor. The residual vote count is a
+ * vote for (successor, retired length). The residual vote count is a
  * lower bound, never an assumption about untaken branches. */
 static unsigned pulmu_observe(struct pulmu_entry *entry, uint64_t next, uint64_t retired, int sampled, double ms) {
     struct pulmu_window *w = &entry->window;
@@ -168,8 +168,12 @@ static unsigned pulmu_observe(struct pulmu_entry *entry, uint64_t next, uint64_t
     }
     ++w->calls;
     w->retired += retired;
-    if (!w->balance) w->successor = next;
-    if (w->successor == next) ++w->balance;
+    const unsigned length = retired <= entry->span ? (unsigned)retired : 0;
+    if (!w->balance) {
+        w->successor = next;
+        w->length = length;
+    }
+    if (w->successor == next && w->length == length) ++w->balance;
     else --w->balance;
     if (sampled) {
         w->sampled += retired;
@@ -177,7 +181,7 @@ static unsigned pulmu_observe(struct pulmu_entry *entry, uint64_t next, uint64_t
     }
     if (w->retired < w->interval) return 0;
     double estimate = w->sampled ? w->elapsed * ((double)w->retired / (double)w->sampled) : 0;
-    unsigned more = observe_pulmu(entry->pc,w->successor,w->retired,w->calls,w->misses,w->balance,estimate);
+    unsigned more = observe_pulmu(entry->pc,w->successor,w->retired,w->calls,w->misses,w->balance,estimate,w->length);
     unsigned interval = w->interval;
     if (interval <= UINT32_MAX / 2) interval *= 2;
     *w = (struct pulmu_window){ .interval = (more & 1) ? interval : 0 };

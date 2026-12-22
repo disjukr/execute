@@ -23,6 +23,7 @@ var analysis: ?Flow = null;
 var reused: u32 = 0;
 var transfers: u32 = 0;
 var proofs: memory_ssa.Stats = .{};
+var fallthroughs: u32 = 0;
 
 export fn prepare(len: u32) ?[*]u8 {
     _ = arena.reset(.retain_capacity);
@@ -40,6 +41,7 @@ export fn prepare(len: u32) ?[*]u8 {
     reused = 0;
     transfers = 0;
     proofs = .{};
+    fallthroughs = 0;
     if (len == 0 or len > 4096) return null;
     input = arena.allocator().alloc(u8, len) catch return null;
     return input.ptr;
@@ -138,6 +140,16 @@ export fn foldedBranches() u32 {
 
 export fn removedBlocks() u32 {
     return propagated.removed;
+}
+
+export fn placement(length: u32, displacement: i64) bool {
+    const g = if (graph) |*g| g else return false;
+    fallthroughs = @import("placement.zig").arrange(arena.allocator(), g, length, displacement) catch return false;
+    return true;
+}
+
+export fn newFallthroughs() u32 {
+    return fallthroughs;
 }
 
 export fn controlFlow() bool {

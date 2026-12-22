@@ -94,6 +94,7 @@ interface PulmuMetrics {
   guards?:number;
   memoryPhis?:number;
   subranges?:number;
+  fallthroughs?:number;
 }
 /** Timings are in ms. Counters are cumulative per (group, pid, tid).
  * group identifies a traced launch, including its child processes.
@@ -102,7 +103,7 @@ interface PulmuMetrics {
  * charged covers all CPU tiers, including kwemu's REP iteration charges. */
 export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot"|"builtin"|"promote";
-     profile?:{calls:number; retired:number; misses:number; next:bigint; balance:number; costMs:number; savedMs:number};
+     profile?:{calls:number; retired:number; misses:number; next:bigint; balance:number; length?:number; costMs:number; savedMs:number};
      precompiled?:boolean; tier:"tier1"|"tier2"|"aot"; metrics?:PulmuMetrics;
      cache?:"joined"|"memory"|"disk"|"inline"|"pack";
      startup?:"ready"|"pending"; elapsed:number; foldedLoops:number; unrolledLoops:number}

@@ -6,7 +6,7 @@ export function collectPulmu(target: object) {
   const reasons = {entry:0, pdata:0, hot:0, profile:0, builtin:0, promote:0};
   const startup = {ready:0, pending:0};
   const tiers = {tier1:0, tier2:0, aot:0};
-  const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, nodes:0, live:0, scans:0,
+  const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, nodes:0, live:0, scans:0, fallthroughs:0,
     timings:{} as Record<string,number>};
   const cache = {joined:0, memory:0, disk:0, inline:0, pack:0, stored:0, lookups:0, lookupMs:0};
   let folded = 0, unrolled = 0, learned = 0, cycles = 0, paths = 0, replayed = 0, precompiled = 0;
@@ -57,6 +57,7 @@ export function collectPulmu(target: object) {
       compilation.nodes += m.nodes ?? 0;
       compilation.live += m.live ?? 0;
       compilation.scans += m.scans ?? 0;
+      compilation.fallthroughs += m.fallthroughs ?? 0;
       for (const [pass,ms] of Object.entries(m.timings))
         compilation.timings[pass] = (compilation.timings[pass] ?? 0) + ms;
     }

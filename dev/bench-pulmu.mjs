@@ -181,6 +181,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
           "   Pulmu "+pulmuMs.toFixed(2)+"   DLL dispatch "+serviceMs.toFixed(2)+"   install "+installMs.toFixed(2));
         if (c.jobs) {
           console.log("    "+c.jobs+" jobs   "+c.live+"/"+c.nodes+" live IR nodes   "+c.wasmBytes+" Wasm bytes");
+          if (c.fallthroughs) console.log("    Profile-guided fallthroughs   "+c.fallthroughs);
           console.log("    Peak in flight "+c.peak+"   mean queue "+(c.queueMs/c.jobs).toFixed(2)+" ms"+
             "   shared "+stats.cache.joined+" pending / "+stats.cache.memory+" in memory");
           if (stats.cache.lookups) console.log("    Persistent cache "+stats.cache.disk+"/"+stats.cache.lookups+
