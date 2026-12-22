@@ -178,11 +178,15 @@ fn get(c: *Code, b: *const ir.Block, r: ir.Ref) void {
         c.get(args + r);
         return;
     }
-    const n = b.nodes.items[r - ir.slots];
+    const n = &b.nodes.items[r - ir.slots];
     switch (n.e.op) {
         .constant => c.lit(n.e.imm),
         .rip => c.get(entry),
-        else => c.get(n.local),
+        else => if (n.local == ir.none) {
+            if (n.e.a != ir.none) get(c, b, n.e.a);
+            if (n.e.b != ir.none) get(c, b, n.e.b);
+            pure(c, b, n.e);
+        } else c.get(n.local),
     }
 }
 
@@ -199,6 +203,7 @@ fn rebuild(c: *Code, b: *const ir.Block, r: ir.Ref, stamp: usize) void {
     rebuild(c, b, n.e.a, stamp);
     rebuild(c, b, n.e.b, stamp);
     rebuild(c, b, n.e.c, stamp);
+    if (n.local == ir.none) return; // Its consumer emits this expression.
     if (n.e.a != ir.none) get(c, b, n.e.a);
     if (n.e.b != ir.none) get(c, b, n.e.b);
     pure(c, b, n.e);
@@ -317,7 +322,7 @@ fn end128(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
 
 fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
     for (b.nodes.items) |n| {
-        if (n.live != live) continue;
+        if (n.live != live or n.local == ir.none) continue;
         const e = n.e;
         if (e.op == .constant or e.op == .rip) continue;
         if (e.a != ir.none) get(c, b, e.a);
@@ -522,6 +527,12 @@ fn assignLocals(b: *const ir.Block) u32 {
     var local: u32 = temps;
     for (b.nodes.items) |*n| {
         if (n.live == .dead or n.e.op == .constant or n.e.op == .rip) continue;
+        // A pure, single-consumer expression can be generated directly
+        // on the Wasm operand stack, even across argument shuffles.
+        if (n.uses == 1 and !n.e.op.ordered()) {
+            n.local = ir.none;
+            continue;
+        }
         n.local = local;
         local += 1;
     }

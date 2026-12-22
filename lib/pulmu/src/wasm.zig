@@ -8,6 +8,7 @@ pub const Code = struct {
     gpa: std.mem.Allocator,
     data: std.ArrayList(u8) = .empty,
     failed: bool = false,
+    last_set: ?struct { index: usize, start: usize, end: usize } = null,
 
     pub fn byte(c: *Code, n: u8) void {
         c.data.append(c.gpa, n) catch {
@@ -46,10 +47,21 @@ pub const Code = struct {
         c.uint(n);
     }
     pub fn get(c: *Code, n: usize) void {
+        // Fuse adjacent local.set/local.get without pattern matching the
+        // bytes of immediates or assuming a one-byte local index.
+        if (c.last_set) |prev| {
+            if (!c.failed and prev.index == n and prev.end == c.data.items.len) {
+                c.data.items[prev.start] = 0x22; // local.tee
+                c.last_set = null;
+                return;
+            }
+        }
         c.indexed(0x20, n);
     }
     pub fn set(c: *Code, n: usize) void {
+        const start = c.data.items.len;
         c.indexed(0x21, n);
+        c.last_set = .{ .index = n, .start = start, .end = c.data.items.len };
     }
     pub fn mem(c: *Code, op: u8, alignment: u8, offset: usize) void {
         c.byte(op);

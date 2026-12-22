@@ -82,6 +82,7 @@ pub const Snapshot = struct {
 pub const Node = struct {
     e: Expr,
     live: Live = .dead,
+    uses: u8 = 0,
     local: u32 = 0,
     rebuilt: usize = 0,
     guard: ?*const Snapshot = null,
@@ -257,6 +258,7 @@ pub const Block = struct {
             return;
         }
         const node = &b.nodes.items[r - slots];
+        node.uses +|= 1;
         if (@intFromEnum(node.live) < @intFromEnum(live)) node.live = live;
     }
 
@@ -265,6 +267,7 @@ pub const Block = struct {
     // on that exit out of the path to the next block (notably PF and AF).
     pub fn analyze(b: *Block, required: Mask) void {
         b.hot = required;
+        for (b.nodes.items) |*node| node.uses = 0;
         for (b.state, 0..) |r, i| {
             if (r == i) {
                 b.inputs |= bit(i);
