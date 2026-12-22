@@ -106,6 +106,19 @@ fallback:
     return 0;
 }
 
+/* The ICD uses %.9g. Integer viewport coordinates, depth bounds and
+ * clear values with at most nine digits have an exact decimal form.
+ * Keep signed zero and let the CRT handle fractions and exponents. */
+static int append_integral_float(struct jb *b, double value)
+{
+    if (!(value >= -999999999 && value <= 999999999)) return 0;
+    int integer = (int)value;
+    if (value != integer) return 0;
+    if (!integer && signbit(value)) JS(b, "-0");
+    else jb_i64(b, integer);
+    return 1;
+}
+
 #include "kw-protocol.inc"
 
 /* A Win32 request crosses two worker boundaries. Coalesce consecutive
