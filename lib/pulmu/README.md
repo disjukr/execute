@@ -209,6 +209,9 @@ sample and the final route at each RVA. Run `pnpm bench:pulmu --dll pack`
 to check searches across page boundaries with and without dynamic compilation.
 
 At runtime, an image mapping alone does not fetch a [pack](packs.js).
+The manifest splits ranges wherever a known entry falls between packed
+code spans. An uncovered service gate or thin accessor can therefore
+run without fetching the table for its neighboring functions.
 The first hot or profiled candidate in a range requests the group's
 address table. The same file contains bodies observed in the training
 workload, including linked bodies and trained interior entries. The
