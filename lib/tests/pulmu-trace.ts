@@ -7,6 +7,7 @@ export function collectPulmu(target: object) {
   const reasons = {entry:0, pdata:0, hot:0, profile:0, builtin:0, promote:0, resume:0, follow:0};
   const startup = {ready:0, pending:0};
   const tiers = {tier1:0, tier2:0, aot:0};
+  const packs = {files:[] as string[], extra:0, compressed:0, size:0, elapsed:0};
   const counts = ["nodes","live","blocks","scans","fallthroughs","constants","branches","pruned","loops",
     "reused","transfers","guards","memoryPhis","subranges","hoisted","hoistedProbes"] as const;
   const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0,
@@ -60,12 +61,20 @@ export function collectPulmu(target: object) {
         calls:String(calls), builtinCalls:String(builtinCalls), precompiledRetired:String(precompiledRetired),
         misses:String(misses), packedRetired:String(packedRetired), tier2Retired:String(tier2Retired),
         threads:threads.size, learned, cycles, paths, forwards, inlinedRetired:String(inlinedRetired), replayed, folded, unrolled, precompiled,
-        reasons:{...reasons}, startup:{...startup},
+        reasons:{...reasons}, startup:{...startup}, packs:{...packs,files:[...packs.files]},
         tiers:{...tiers}, cache:{...cache}, execution, pool:{...pool}, compilation:{...compilation, timings:{...compilation.timings}},
       };
     },
   });
   return (event: PulmuEvent) => {
+    if (event.kind === "pulmuPack") {
+      packs.files.push(event.name);
+      if (event.extra) ++packs.extra;
+      packs.size += event.size;
+      packs.compressed += event.compressed;
+      packs.elapsed += event.elapsed;
+      return;
+    }
     if (event.kind === "pulmuJob") {
       ++pool.jobs;
       ++pool[event.outcome];

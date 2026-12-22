@@ -344,6 +344,11 @@ subsets of the corresponding entry totals.
 guard can still stop such a path. `linked` includes statically combined
 calls, and `resumed` also covers the caller's continuation. `pgo` and
 `sampled` count layouts selected from observed workloads and ABI tests.
+`preferred` counts entries placed in the first file of their group by
+the profile. A trace also reports successful pack reads across all
+images, including any `-extra.bin` files. Sizes describe compressed
+payloads and decoded buffers. A read can hit the browser cache and
+multiple reads can overlap.
 The remaining routes are direct service gates, thin x86, entries that
 made no progress on the test inputs and unsupported translations.
 

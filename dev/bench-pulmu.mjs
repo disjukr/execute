@@ -190,6 +190,11 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         (!stats.precompiled ? "" : ", "+stats.precompiledRetired+" instructions in "+stats.precompiled+" precompiled modules"));
       if (stats.cache?.pack)
         console.log("    Lazy DLLs   "+stats.packedRetired+" instructions in "+stats.cache.pack+" entries");
+      if (stats.packs?.files.length) {
+        const {files,extra,compressed,size,elapsed} = stats.packs;
+        console.log("    DLL packs   "+files.length+" files including "+extra+" extra   "+compressed+
+          " compressed / "+size+" decoded bytes   "+elapsed.toFixed(2)+" ms summed across reads");
+      }
       if (stats.tiers?.tier2)
         console.log("    Tier 2   "+stats.tier2Retired+" instructions in "+stats.tiers.tier2+" entries, "+stats.reasons.promote+" promotions");
       if (stats.paths)

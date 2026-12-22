@@ -39,6 +39,7 @@ function inventory({images}) {
       retOnly:count(f => aot(f) && f.returns && !f.calls.length && !f.indirectCalls && !f.indirectJumps && !f.exits),
       linked:count(f => !!f.linked), resumed:count(f => !!f.linked?.continued),
       pgo:count(f => f.layout?.trained), sampled:count(f => f.layout && !f.layout.trained),
+      preferred:count(f => f.preferred),
       direct:route("direct"), thin:route("thin"), idle:route("unexercised"), unsupported:route("unsupported"),
     };
   });
@@ -92,8 +93,10 @@ for (const key of keys.slice(1)) {
 // stopped the process. Check the unfiltered totals even for --dll.
 const gap = values.trace && data.stats?.retired !== undefined ?
   BigInt(data.stats.retired) - data.entries.reduce((n,e) => n + BigInt(e.retired),0n) : undefined;
+// Files can be shared by different images. Always report the whole run.
+const packs = data.stats?.packs;
 if (values.json) {
-  console.log(JSON.stringify({rows,total,unattributed:gap},(_,v) => typeof v === "bigint" ? String(v) : v));
+  console.log(JSON.stringify({rows,total,unattributed:gap,packs},(_,v) => typeof v === "bigint" ? String(v) : v));
 } else {
   const table = [keys,...[...rows,total].map(row =>
     keys.map(key => key === "workerMs" ? row[key].toFixed(2) : String(row[key] ?? "")))];
@@ -102,6 +105,8 @@ if (values.json) {
     ? "Executed Pulmu entries by image and RVA. Worker times can overlap. AOT and traces count retired instructions."
     : "AMD64 entry points, including private functions. AOT includes translated prefixes. Direct service gates are separate.");
   if (values.functions) console.log("Instances count per-thread translations. Disk counts those from the persistent cache. Longest is a maximum.");
+  if (packs) console.log("Whole-run DLL reads",packs.files.length,"files including",packs.extra,"extra,",
+    packs.compressed,"compressed bytes,",packs.size,"decoded bytes,",packs.elapsed.toFixed(2),"ms summed across reads.");
   if (rows.length < matchesAll.length) console.log("Showing",rows.length,"of",matchesAll.length,"matching rows. Totals cover all matches.");
   for (const row of table)
     console.log(row.map((v,i) => i ? v.padStart(widths[i]) : v.padEnd(widths[i])).join("  "));

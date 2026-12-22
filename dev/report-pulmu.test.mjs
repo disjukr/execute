@@ -21,7 +21,7 @@ function report(...args) {
 test("the DLL inventory distinguishes entry coverage, complete RET graphs and direct gates", t => {
   const dir = fixture(t);
   const functions = [
-    {route:"packed",returns:1,calls:[],layout:{trained:true}},
+    {route:"packed",returns:1,calls:[],layout:{trained:true},preferred:true},
     {route:"inline",returns:1,calls:[],exits:1,interior:{owner:8}},
     {route:"packed",calls:[[0,16]],linked:{continued:{}}},
     ...["direct","thin","unexercised","unsupported"].map(route => ({route})),
@@ -31,7 +31,7 @@ test("the DLL inventory distinguishes entry coverage, complete RET graphs and di
   const {rows,total} = report("--runtime",dir);
   assert.equal(rows.length,2);
   assert.deepEqual(total,{image:"Total",entries:14,aot:6,interior:2,interiorAot:2,retOnly:2,linked:2,resumed:2,
-    pgo:2,sampled:0,direct:2,thin:2,idle:2,unsupported:2});
+    pgo:2,sampled:0,preferred:2,direct:2,thin:2,idle:2,unsupported:2});
   assert.equal(report("--runtime",dir,"--dll","A.DLL").total.entries,7);
 });
 
@@ -39,9 +39,11 @@ test("worker traces count each RVA once per image and exclude dynamic traces fro
   const path = join(fixture(t),"pulmu.json");
   const a = {image:"lib.dll",tier:"aot",rva:16,retired:"9007199254740993",calls:"25",misses:"2",
     traced:"42",elapsed:6.5};
-  writeFileSync(path,JSON.stringify({stats:{retired:"27021597764222982"},
+  const packs = {files:["regular.bin","extra.bin"],extra:1,compressed:100,size:240,elapsed:12};
+  writeFileSync(path,JSON.stringify({stats:{retired:"27021597764222982",packs},
     entries:[a,{...a,tier:"tier1"},{...a,image:"app.exe",elapsed:17}]}));
   assert.equal(report("--trace",path,"--dll","app.exe").unattributed,"3");
+  assert.deepEqual(report("--trace",path,"--dll","app.exe").packs,packs);
   const {rows,total} = report("--trace",path);
   assert.equal(rows[0].image,"app.exe");
   assert.equal(rows[1].entries,1);
