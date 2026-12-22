@@ -111,6 +111,17 @@ samples cannot prove correctness on every path. Entries making no progress,
 single-instruction cases and service gates keep their existing execution
 paths. The reference CPU never ships.
 
+[Direct calls](link.js) to a straight-line leaf in the same image can
+share one SSA block with their caller. The final call must be a direct
+relative call, and the pair must fit within one interrupt poll interval.
+The build optimizes the pair and both individual functions, then tests
+the pair with both executable ranges mapped, a cold callee and changed
+bytes. It selects the pair only if a sample reaches the return and its
+body is smaller than the two separate optimized bodies combined. The
+callee retains its standalone entry for other callers. Packed pairs use
+the CPU's regular live pointer for the caller and a guarded page probe
+for the callee. A failed probe leaves the original x86 PC untouched.
+
 Build with `--with-tests` to inspect `tests/pulmu-libraries.json` in
 the output directory. It lists each DLL, export and unwind counts, direct
 edges, ABI sources, emitted sizes, maximum instructions exercised in a

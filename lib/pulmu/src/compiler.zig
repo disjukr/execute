@@ -298,15 +298,15 @@ export fn linkedInfo() ?[*]const u32 {
 // A call may enter a DLL more than 4 GiB from its caller. PCs belong
 // to the current worker only. Persistent profiles still use image RVAs.
 export fn compileTrace() ?[*]const u8 {
-    return compileMembers(null, false);
+    return compileMembers(null, false, false);
 }
 
-export fn compilePath(end: u64, continuation: bool) ?[*]const u8 {
+export fn compilePath(end: u64, continuation: bool, packaged: bool) ?[*]const u8 {
     if (end >> 47 != 0) return null;
-    return compileMembers(end, continuation);
+    return compileMembers(end, continuation, packaged);
 }
 
-fn compileMembers(end: ?u64, continuation: bool) ?[*]const u8 {
+fn compileMembers(end: ?u64, continuation: bool, packaged: bool) ?[*]const u8 {
     const gpa = arena.allocator();
     var members: std.ArrayList(trace.Member) = .empty;
     var rest = input;
@@ -326,6 +326,7 @@ fn compileMembers(end: ?u64, continuation: bool) ?[*]const u8 {
         trace.Trace.withContinuation(gpa, members.items, end.?) catch return null
     else
         trace.Trace.build(gpa, members.items, end) catch return null;
-    output = backend.emitTrace(gpa, path) catch return null;
+    if (packaged and (path.members.len != 2 or path.members[0].prefix != 0 or path.blocks.len != 1)) return null;
+    output = backend.emitTrace(gpa, path, packaged) catch return null;
     return output.ptr;
 }
