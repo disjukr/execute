@@ -29,6 +29,7 @@ try {
         result.dataset.retired = String(event.retired);
         result.dataset.calls = String(event.calls);
         result.dataset.misses = String(event.misses);
+        result.dataset.invalidated = String(event.invalidated);
       } else if (event.kind === "pulmuProfiled") {
         result.dataset.profiled = "yes";
       } else {

@@ -76,7 +76,7 @@ export type SendCommand = (
 export type PulmuEvent = {pid:number} & (
   | {kind:"pulmuCompiled"; pc:bigint; span:number; reason:"entry"|"pdata"|"profile"|"hot"; elapsed:number; foldedLoops:number}
   | {kind:"pulmuProfiled"; pc:bigint}
-  | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; misses:bigint}
+  | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; misses:bigint; invalidated:number}
 );
 
 export interface ExecutePrinter {

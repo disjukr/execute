@@ -24,6 +24,28 @@ static struct pulmu_entry *pulmu_find(struct pulmu_map *map, uint64_t pc) {
     return &map->entries[i];
 }
 
+/* Close the probe chain on deletion. A process can load and unload DLLs
+ * repeatedly at different addresses without growing the table forever. */
+static void pulmu_remove(struct pulmu_map *map, struct pulmu_entry *entry) {
+    size_t i = entry - map->entries;
+    entry->span = 0;
+    --map->count;
+    for (;;) {
+        i = (i+1) & (map->capacity-1);
+        struct pulmu_entry move = map->entries[i];
+        if (!move.span) break;
+        map->entries[i].span = 0;
+        *pulmu_find(map,move.pc) = move;
+    }
+}
+
+EXPORT("uninstallPulmu") void uninstall_pulmu(uint64_t pc) {
+    struct pulmu_map *map = active->pulmu;
+    if (!map) return;
+    struct pulmu_entry *entry = pulmu_find(map,pc);
+    if (entry->span) pulmu_remove(map,entry);
+}
+
 EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsigned span) {
     if (!span || span > PAGE - (pc & (PAGE-1)) || pc >= VA_LIMIT) return 0;
     struct guest_thread *t = active;
@@ -57,11 +79,14 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
     return 1;
 }
 
-struct pulmu_map *pulmu_context(void) { return active->pulmu; }
+struct pulmu_map *pulmu_context(void) {
+    struct pulmu_map *map = active->pulmu;
+    return map && map->count ? map : NULL;
+}
 
 uint64_t pulmu_lookup(struct pulmu_map *map, uint64_t pc) {
     struct pulmu_entry *entry = pulmu_find(map,pc);
-    if (!entry->span || entry->span == UINT32_MAX) return 0;
+    if (!entry->span) return 0;
     map->selected = entry;
     return ((uint64_t)entry->slot << 32) | entry->span;
 }
@@ -79,8 +104,9 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
     struct pulmu_entry *entry = map->selected;
     uint64_t retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch);
     if (retired == UINT64_MAX) {
-        entry->span = UINT32_MAX; /* tombstone in the probe chain */
-        retire_pulmu(entry->pc);
+        uint64_t pc = entry->pc;
+        pulmu_remove(map,entry);
+        retire_pulmu(pc);
         retired = 0;
     }
     if (retired) {
