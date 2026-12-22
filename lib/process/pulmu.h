@@ -4,12 +4,13 @@
 struct pulmu_entry {
     uint64_t pc;
     uint32_t slot;
-    uint16_t span, prefix;
+    uint16_t span;
+    uint16_t prefix:15, precompiled:1;
     uint32_t heat, cycle;
 };
 struct pulmu_map {
     size_t capacity, count;
-    uint64_t calls, retired, misses, cycle_retired;
+    uint64_t calls, retired, misses, cycle_retired, precompiled_retired;
     struct pulmu_entry *selected;
     unsigned capturing;
     struct pulmu_entry entries[];
@@ -48,7 +49,7 @@ EXPORT("uninstallPulmu") void uninstall_pulmu(uint64_t pc) {
     if (entry->span) pulmu_remove(map,entry);
 }
 
-EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsigned span, unsigned prefix) {
+EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsigned span, unsigned prefix, unsigned precompiled) {
     unsigned off = pc & (PAGE-1);
     if (pc >= VA_LIMIT || prefix > off || span <= prefix || span - prefix > PAGE - off) return 0;
     struct guest_thread *t = active;
@@ -65,6 +66,7 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
                 next->retired = map->retired;
                 next->misses = map->misses;
                 next->cycle_retired = map->cycle_retired;
+                next->precompiled_retired = map->precompiled_retired;
                 next->capturing = map->capturing;
                 for (size_t i = 0; i < map->capacity; ++i) {
                     struct pulmu_entry entry = map->entries[i];
@@ -80,7 +82,7 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
     }
     struct pulmu_entry *entry = pulmu_find(map,pc);
     if (!entry->span) ++map->count;
-    *entry = (struct pulmu_entry){ pc, slot, span, prefix, 0, 0 };
+    *entry = (struct pulmu_entry){ .pc=pc, .slot=slot, .span=span, .prefix=prefix, .precompiled=!!precompiled };
     return 1;
 }
 
@@ -137,7 +139,10 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
         map->cycle_retired += retired;
     }
     const unsigned learnable = !entry->cycle || retired != 0;
-    if (!retired) retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes);
+    if (!retired) {
+        retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes);
+        if (entry->precompiled && retired != UINT64_MAX) map->precompiled_retired += retired;
+    }
     if (retired == UINT64_MAX) {
         uint64_t pc = entry->pc;
         pulmu_remove(map,entry);
@@ -162,6 +167,9 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
 EXPORT("pulmuCalls") uint64_t pulmu_calls(void) { return active->pulmu ? active->pulmu->calls : 0; }
 EXPORT("pulmuRetired") uint64_t pulmu_retired(void) { return active->pulmu ? active->pulmu->retired : 0; }
 EXPORT("pulmuCycleRetired") uint64_t pulmu_cycle_retired(void) { return active->pulmu ? active->pulmu->cycle_retired : 0; }
+EXPORT("pulmuPrecompiledRetired") uint64_t pulmu_precompiled_retired(void) {
+    return active->pulmu ? active->pulmu->precompiled_retired : 0;
+}
 EXPORT("pulmuMisses") uint64_t pulmu_misses(void) { return active->pulmu ? active->pulmu->misses : 0; }
 /* Includes kwemu's charge for repeated string operations. */
 EXPORT("threadInstructionCharge") uint64_t thread_instruction_charge(void) { return active ? active->icount : 0; }

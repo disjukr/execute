@@ -75,12 +75,13 @@ export type SendCommand = (
 /** Timings are in ms. Counters are cumulative per guest thread.
  * charged covers all CPU tiers, including kwemu's REP iteration charges. */
 export type PulmuEvent = {pid:number} & (
-  | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot";
+  | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot"|"builtin";
+     precompiled?:boolean;
      startup?:"ready"|"pending"; elapsed:number; foldedLoops:number; unrolledLoops:number}
   | {kind:"pulmuProfiled"; pc:bigint}
   | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
-     builtinCalls:bigint; misses:bigint; invalidated:number; final:boolean}
+     builtinCalls:bigint; precompiledRetired:bigint; misses:bigint; invalidated:number; final:boolean}
 );
 
 export interface ExecutePrinter {
