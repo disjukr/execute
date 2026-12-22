@@ -550,6 +550,7 @@ To time a game in a disposable headless Chrome profile, add
 pnpm dev:godot --play --measure 30 --out build/godot-frames
 pnpm dev:godot --play --measure 30 --trace-pulmu --out build/godot-trace
 pnpm report:pulmu --trace build/godot-trace/pulmu.json --functions --limit 10
+pnpm report:pulmu --trace build/godot-trace/pulmu-end.json --since build/godot-trace/pulmu-start.json --functions --limit 10
 ```
 
 The first two timestamps start at navigation. They mark the end of
@@ -564,10 +565,21 @@ deliveries within the sample. The game runs without synthetic input.
 With `--trace-pulmu` it also saves `pulmu.json` and a matching
 `aot-profile.json` for training bundled DLLs. The runner tries the
 guest window's close button after sampling to flush the counters. If the
-game stays open, `closed` is false and live per-function counts can lag
-behind the thread totals. Use `--no-pulmu` for a separate launch without
+game stays open, `closed` is false and work since the latest reports
+may be missing. Use `--no-pulmu` for a separate launch without
 dynamic compilation. The measurement uses its own temporary loopback
 port and leaves the interactive launcher unchanged.
+
+The trace also saves `pulmu-start.json` and `pulmu-end.json` around the
+frame sample, before shutdown. Use `--since` with these files to find
+which functions ran while playing. Each snapshot pairs function counts
+with the most recent detailed CPU report for each worker. Reports are
+asynchronous, so the interval is approximate. The command prints the
+actual time between snapshots. It counts active translations, including
+those replaced during play, and omits cumulative maxima and package
+totals. The two snapshots must come from the same session. For other
+launchers with tracing enabled, save `window.pulmuSnapshot()` as JSON at
+both endpoints. Measure frame delivery separately with tracing off.
 
 The launcher requests Vulkan with the Mobile renderer. The Forward+
 example exercises clustered lighting, shadows and subgroup operations

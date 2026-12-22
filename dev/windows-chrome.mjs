@@ -658,11 +658,12 @@ async function drive(cdp,entry) {
   async function savePulmuTrace() {
     if (!values["trace-pulmu"] || interactive) return;
     const {result,exceptionDetails} = await call("Runtime.evaluate",{
-      expression:"({stats:window.pulmuStats(),entries:window.pulmuFunctions(),threads:window.pulmuThreads?.()})",returnByValue:true,
+      expression:"window.pulmuSnapshot?.() ?? ({stats:window.pulmuStats(),entries:window.pulmuFunctions(),threads:window.pulmuThreads?.()})",
+      returnByValue:true,
     });
     if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? "Missing Pulmu diagnostics");
-    const {stats,entries,threads} = result.value;
-    writeFileSync(join(out,"pulmu.json"),JSON.stringify({stats,entries,threads})+"\n");
+    const {entries} = result.value;
+    writeFileSync(join(out,"pulmu.json"),JSON.stringify(result.value)+"\n");
     await writePulmuTraining(runtime,join(out,"aot-profile.json"),entries);
   }
   const missedPictures=[];

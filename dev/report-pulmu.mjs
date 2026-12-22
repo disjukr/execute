@@ -7,14 +7,15 @@ import { replayPasses } from "./pulmu-passes.mjs";
 import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
-  runtime:{type:"string"}, trace:{type:"string"}, dll:{type:"string"},
+  runtime:{type:"string"}, trace:{type:"string"}, since:{type:"string"}, dll:{type:"string"},
   functions:{type:"boolean"}, sort:{type:"string"}, limit:{type:"string"},
   passes:{type:"boolean"}, tier:{type:"string"}, rounds:{type:"string"},
   json:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm report:pulmu [--runtime DIR | --trace pulmu.json [--functions] [--sort KEY] [--limit N]] [--dll NAME] [--json]\n"+
+  console.log("pnpm report:pulmu [--runtime DIR | --trace pulmu.json [--since START] [--functions] [--sort KEY] [--limit N]] [--dll NAME] [--json]\n"+
     "Count AMD64 entries or summarize a trace by image. --functions groups by image, RVA and tier.\n"+
+    "--since compares two pulmuSnapshot() files from the same session. Only active instances are counted.\n"+
     "Sort traces by workerMs (default), calls, misses, retired, aot or traces. --functions also has skipped and shortBudget.\n"+
     "Totals include all matching rows.\n"+
     "pnpm report:pulmu --passes [--tier tier1|tier2|aot] [--rounds N] [--dll NAME] [--runtime DIR] [--json]\n"+
@@ -22,6 +23,7 @@ if (values.help) {
   process.exit(0);
 }
 if (values.runtime && values.trace) throw Error("Choose a test build or an execution trace");
+if (values.since !== undefined && !values.trace) throw Error("--since requires a closing --trace snapshot");
 if (values.trace && values.passes) throw Error("--passes requires a test build, not an execution trace");
 if (!values.passes && (values.tier !== undefined || values.rounds !== undefined)) throw Error("--tier and --rounds require --passes");
 const tier = values.tier ?? "aot", rounds = Number(values.rounds ?? 3);
@@ -55,6 +57,41 @@ function inventory({images}) {
   });
 }
 
+// Rows can move in the elapsed-time ranking, and a tier change can
+// replace a translation at exactly the same PC. Use the per-thread
+// instance number assigned before sorting, including for retired code.
+function interval(start,end) {
+  if (!start.session || start.session !== end.session || !Number.isFinite(start.capturedMs) ||
+      !Number.isFinite(end.capturedMs) || start.capturedMs > end.capturedMs)
+    throw Error("Expected ordered Pulmu snapshots from the same session");
+  const key = row => {
+    if (!row.thread || !Number.isSafeInteger(row.instance) || row.instance < 0)
+      throw Error("Missing Pulmu translation identity");
+    return row.thread+"#"+row.instance;
+  };
+  const previous = new Map(start.entries.map(row => [key(row),row]));
+  const seen = new Set(), entries = [];
+  if (previous.size !== start.entries.length) throw Error("Duplicate Pulmu translation");
+  for (const row of end.entries) {
+    const id = key(row), before = previous.get(id);
+    if (seen.has(id)) throw Error("Duplicate Pulmu translation");
+    seen.add(id);
+    if (before && ["pc","rva","tier","image"].some(k => before[k] !== row[k]))
+      throw Error("Pulmu translation changed identity");
+    previous.delete(id);
+    const delta = {...row,elapsed:row.elapsed-(before?.elapsed ?? 0)};
+    if (!(delta.elapsed >= 0)) throw Error("Invalid Pulmu elapsed time");
+    for (const field of ["calls","retired","traced","misses","skipped","shortBudget"]) {
+      delta[field] = BigInt(row[field] ?? 0)-BigInt(before?.[field] ?? 0);
+      if (delta[field] < 0n) throw Error("Pulmu counter decreased for "+field);
+    }
+    if (delta.calls || delta.misses || delta.skipped) entries.push(delta);
+  }
+  if (previous.size) throw Error("Missing Pulmu translation in closing snapshot");
+  return {entries,stats:{retired:BigInt(end.stats.retired)-BigInt(start.stats.retired)},
+    intervalMs:end.capturedMs-start.capturedMs};
+}
+
 function execution({entries}) {
   const groups = new Map();
   for (const row of entries) {
@@ -64,7 +101,8 @@ function execution({entries}) {
     let group = groups.get(key);
     if (!group) {
       const identity = values.functions
-        ? {image,rva:"0x"+row.rva.toString(16),tier:row.tier,instances:0,disk:0,longest:0n,skipped:0n,shortBudget:0n}
+        ? {image,rva:"0x"+row.rva.toString(16),tier:row.tier,instances:0,disk:0,
+           ...(values.since === undefined && {longest:0n}),skipped:0n,shortBudget:0n}
         : {image,addresses:new Set()};
       group = {...identity,calls:0n,misses:0n,retired:0n,aot:0n,traces:0n,workerMs:0};
       groups.set(key,group);
@@ -74,8 +112,11 @@ function execution({entries}) {
       if (row.cache === "disk") ++group.disk;
       group.skipped += BigInt(row.skipped ?? 0);
       group.shortBudget += BigInt(row.shortBudget ?? 0);
-      const longest = BigInt(row.longest ?? 0);
-      if (longest > group.longest) group.longest = longest;
+      // A cumulative maximum cannot be subtracted.
+      if (group.longest !== undefined) {
+        const longest = BigInt(row.longest ?? 0);
+        if (longest > group.longest) group.longest = longest;
+      }
     } else group.addresses.add(row.rva);
     group.calls += BigInt(row.calls);
     group.misses += BigInt(row.misses);
@@ -98,7 +139,8 @@ function printTable(rows,keys,decimals) {
 
 const runtime = values.trace ? undefined : values.runtime ?? windowsTestRuntime(false,undefined,process.stderr);
 const path = values.trace ?? join(runtime,"tests/pulmu-libraries.json");
-const data = JSON.parse(readFileSync(path));
+const read = path => JSON.parse(readFileSync(path));
+const data = values.since === undefined ? read(path) : interval(read(values.since),read(path));
 if (values.passes) {
   const result = await replayPasses(runtime,data,matches,tier,rounds);
   if (values.json) console.log(JSON.stringify(result));
@@ -111,11 +153,14 @@ if (values.passes) {
   process.exit(0);
 }
 const matchesAll = values.trace ? execution(data) : inventory(data);
-if (!matchesAll.length) throw Error("No matching Pulmu entries");
+if (!matchesAll.length && !(data.intervalMs !== undefined && !data.entries.length && !values.dll))
+  throw Error("No matching Pulmu entries");
 const rows = matchesAll.slice(0,limit);
-const keys = Object.keys(rows[0]);
-const total = {image:"Total"};
-for (const key of keys.slice(1)) {
+const total = rows.length ? {image:"Total"} :
+  {image:"Total",...(values.functions ? {instances:0,disk:0,skipped:0n,shortBudget:0n} : {entries:0}),
+    calls:0n,misses:0n,retired:0n,aot:0n,traces:0n,workerMs:0};
+const keys = Object.keys(rows[0] ?? total);
+for (const key of rows.length ? keys.slice(1) : []) {
   if (key === "rva" || key === "tier") continue;
   total[key] = matchesAll.map(row => row[key]).reduce(key === "longest" ? (a,b) => a > b ? a : b : (a,b) => a+b);
 }
@@ -126,12 +171,15 @@ const gap = values.trace && data.stats?.retired !== undefined ?
 // Files can be shared by different images. Always report the whole run.
 const packs = data.stats?.packs;
 if (values.json) {
-  console.log(JSON.stringify({rows,total,unattributed:gap,packs},(_,v) => typeof v === "bigint" ? String(v) : v));
+  console.log(JSON.stringify({rows,total,unattributed:gap,packs,intervalMs:data.intervalMs},(_,v) => typeof v === "bigint" ? String(v) : v));
 } else {
   console.log(values.trace
     ? "Executed Pulmu entries by image and RVA. Worker times can overlap. AOT and traces count retired instructions."
     : "AMD64 entry points, including private functions. AOT includes translated prefixes. Direct service gates are separate.");
-  if (values.functions) console.log("Instances count per-thread translations. Disk counts those from the persistent cache. Longest is a maximum.");
+  if (data.intervalMs !== undefined)
+    console.log("Snapshots taken",data.intervalMs.toFixed(2),"ms apart. Each thread uses its most recent detailed report.");
+  if (values.functions) console.log("Instances count active per-thread translations. Disk counts those from the persistent cache."+
+    (data.intervalMs === undefined ? " Longest is a maximum." : ""));
   if (packs) console.log("Whole-run DLL reads",packs.files.length,"chunks including",packs.extra,"extra,",
     packs.compressed,"compressed bytes,",packs.size,"decoded bytes,",packs.elapsed.toFixed(2),"ms summed across reads.");
   if (rows.length < matchesAll.length) console.log("Showing",rows.length,"of",matchesAll.length,"matching rows. Totals cover all matches.");

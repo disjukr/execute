@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { collectPulmu } from "../lib/tests/pulmu-trace.ts";
 import { comparePasses } from "./pulmu-passes.mjs";
 
 function fixture(t) {
@@ -78,6 +79,43 @@ test("worker traces count each RVA once per image and exclude dynamic traces fro
   assert.equal(rows[1].entries,1);
   assert.deepEqual(total,{image:"Total",entries:2,calls:"75",misses:"6",retired:"27021597764222979",
     aot:"18014398509481902",traces:"126",workerMs:30});
+});
+
+test("snapshot differences keep replaced entries distinct, drop idle rows and omit all-time maxima", t => {
+  const dir = fixture(t), target = {}, collect = collectPulmu(target);
+  const save = name => {
+    const path = join(dir,name+".json");
+    writeFileSync(path,JSON.stringify(target.pulmuSnapshot()));
+    return path;
+  };
+  const row = {pc:0x140000100n,rva:0x100,image:"app.exe",tier:"aot",calls:2n,misses:1n,
+    retired:9007199254740993n,traced:0n,elapsed:5,longest:8n};
+  const second = {...row,cache:"disk",elapsed:2};
+  const reportRows = entries => collect({kind:"pulmuStats",group:1,pid:4,tid:8,entries,
+    charged:1n,retired:entries.reduce((n,r)=>n+r.retired,0n),cycleRetired:0n,
+    calls:0n,builtinCalls:0n,misses:0n,precompiledRetired:0n,final:false});
+  reportRows([row,second]);
+  const start = save("start");
+  reportRows([row,{...second,retired:second.retired+18n,calls:4n,traced:3n,elapsed:9},
+    {...row,tier:"tier1",retired:5n,traced:1n,skipped:3n,elapsed:3}]);
+  const end = save("end");
+  const result = report("--trace",end,"--since",start,"--functions");
+  assert.equal(result.unattributed,"0");
+  assert.ok(result.intervalMs>=0);
+  assert.deepEqual(result.total,{image:"Total",instances:2,disk:1,skipped:"3",shortBudget:"0",
+    calls:"4",misses:"1",retired:"23",aot:"15",traces:"4",workerMs:10});
+  assert.deepEqual(result.rows.map(r=>[r.tier,r.instances,r.workerMs]),[["aot",1,7],["tier1",1,3]]);
+  assert.equal(report("--trace",end,"--since",start).total.entries,1);
+  const idle = report("--trace",end,"--since",end,"--functions");
+  assert.equal(idle.intervalMs,0);
+  assert.equal(idle.total.retired,"0");
+  assert.equal(idle.total.instances,0);
+  assert.deepEqual(idle.rows,[]);
+  assert.throws(()=>report("--trace",start,"--since",end));
+  const other = {};
+  collectPulmu(other);
+  writeFileSync(start,JSON.stringify(other.pulmuSnapshot()));
+  assert.throws(()=>report("--trace",end,"--since",start),/same session/);
 });
 
 test("function reports combine threads, keep tiers separate and rank full-width counters before limiting", t => {

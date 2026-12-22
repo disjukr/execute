@@ -91,8 +91,8 @@ async function saveTrace(call,evaluate,imported,file) {
       }
     }
   }
-  const snapshot=await evaluate("({stats:pulmuStats(),threads:pulmuThreads(),entries:pulmuFunctions()})");
-  if (!closed) console.warn("Saving a live trace. Per-function snapshots may lag behind thread totals.");
+  const snapshot=await evaluate("window.pulmuSnapshot?.() ?? ({stats:pulmuStats(),threads:pulmuThreads(),entries:pulmuFunctions()})");
+  if (!closed) console.warn("Saving a live trace from the latest reports. Work since those reports may be missing.");
   writeFileSync(file,JSON.stringify({...snapshot,closed},null,2)+"\n");
   return snapshot.entries;
 }
@@ -120,16 +120,36 @@ export async function measureGodot({server,entry,runtime},options,durationMs) {
       if (s.first!==undefined) return s;
     },18000);
     console.log("Project import",started.imported.toFixed(1),"ms, first bitmap",started.first.toFixed(1),"ms");
-    const end=started.first+warmupMs+durationMs;
+    const trace=!!options["trace-pulmu"];
+    const begin=started.first+warmupMs, end=begin+durationMs;
     let current=started;
-    while (current.now<end) {
-      await wait(Math.min(5000,end-current.now));
+    async function running() {
       current=await read();
       if (current?.error || current?.imported!==started.imported)
         throw Error(current?.error??"The game exited before sampling finished.");
     }
+    async function advance(untilMs) {
+      while (current.now<untilMs) {
+        await wait(Math.min(5000,untilMs-current.now));
+        await running();
+      }
+    }
+    // Keep the first snapshot in the page. A DevTools transfer of all
+    // import rows can take longer than a short gameplay sample.
+    let paired=false;
+    if (trace && out) {
+      await advance(begin);
+      paired=await evaluate("!!(window.godotStart=window.pulmuSnapshot?.())");
+      await running();
+    }
+    await advance(end);
+    if (paired) {
+      const after=await evaluate("window.pulmuSnapshot()");
+      const before=await evaluate("window.godotStart");
+      writeFileSync(join(out,"pulmu-start.json"),JSON.stringify(before)+"\n");
+      writeFileSync(join(out,"pulmu-end.json"),JSON.stringify(after)+"\n");
+    }
     const result=frameSummary(await evaluate("godotFrames"),started.imported,durationMs);
-    const trace=!!options["trace-pulmu"];
     console.log(result.count,"WebGPU bitmaps in",durationMs/1000,"s,",result.perSecond.toFixed(2),"per second",
       "(median gap",result.medianGapMs,"ms, p95",result.p95GapMs,"ms)");
     if (out) {
