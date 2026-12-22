@@ -7,7 +7,7 @@ const baseURL = new URL("../assets/", location.href);
 const events = [];
 const threads = new Set();
 const args = new URLSearchParams(location.search);
-const name = args.has("threads") ? "pulmu-threads.exe" :
+const name = args.has("leaf") ? "pulmu-leaf.exe" : args.has("threads") ? "pulmu-threads.exe" :
   args.has("cycle") ? "pulmu-cycle.exe" : "pulmu.exe";
 try {
   const [module, file] = await Promise.all([
@@ -22,16 +22,16 @@ try {
   }
   const start = performance.now();
   const code = await runProcessGroup(module, files, path, () => {}, {
-    baseURL, pulmu:location.search !== "?jit",
+    baseURL, pulmu:!args.has("jit"),
     onPulmu:location.hash === "#quiet" ? undefined : event => {
       if (event.kind === "pulmuStats") {
+        result.dataset.charged = String(event.charged);
         if (!event.retired) return;
         threads.add(event.tid);
         result.dataset.threads = String(threads.size);
         result.dataset.installed = String(event.installed);
         result.dataset.retired = String(event.retired);
         result.dataset.cycleRetired = String(event.cycleRetired);
-        result.dataset.charged = String(event.charged);
         result.dataset.calls = String(event.calls);
         result.dataset.misses = String(event.misses);
         result.dataset.invalidated = String(event.invalidated);
