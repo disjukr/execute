@@ -167,7 +167,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         (stats.reasons.profile ?? 0)+" from profile, startup "+(stats.startup?.ready ?? 0)+
         " ready + "+(stats.startup?.pending ?? 0)+" pending"+
         (stats.cycleRetired === undefined ? "" :
-          ", "+stats.cycleRetired+" in "+stats.cycles+" compiled cycles ("+stats.replayed+" replayed)")+
+          ", "+stats.cycleRetired+" in "+stats.cycles+" compiled cycles, "+stats.replayed+" traces replayed")+
         (Number.isFinite(Number(stats.builtinCalls)) ? ", "+stats.builtinCalls+" verified DLL calls" : "")+
         (!stats.precompiled ? "" : ", "+stats.precompiledRetired+" instructions in "+stats.precompiled+" precompiled modules"));
       if (stats.cache?.pack)
@@ -227,8 +227,11 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
     assert.ok(cold.stats.paths > 0 && Number(cold.stats.inlinedRetired)>0, "No live call inlining");
     assert.ok(warm.stats.replayed > 0 && Number(warm.stats.inlinedRetired)>0, "No inlined launch hint reused");
   }
-  if (values.dll === "thunk")
-    assert.ok(warm.stats.forwards > 0 && Number(warm.stats.inlinedRetired) > 0, "No inlined import jump");
+  if (values.dll === "thunk") {
+    assert.ok(cold.stats.forwards > 0 && Number(cold.stats.inlinedRetired) > 0, "No live import jump");
+    assert.ok(warm.stats.forwards > 0 && warm.stats.replayed > 0 && Number(warm.stats.inlinedRetired) > 0,
+      "No inlined import jump reused");
+  }
   if (values.hot) {
     assert.ok(cold.stats.reasons.promote > 0 && Number(cold.stats.tier2Retired)>0, "No live Tier 2 promotion");
     assert.ok(warm.stats.tiers.tier2 > warm.stats.reasons.promote && Number(warm.stats.tier2Retired)>0,

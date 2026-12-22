@@ -294,9 +294,11 @@ site data removes the profiles and generated code.
 The browser's same-origin `execute-pulmu` IndexedDB database holds an image
 identifier, relative virtual addresses, preferred tiers and counts of hot launches. A hot
 trace within one image records an ordered list of RVAs and instruction
-counts, plus the return RVA for an open call path. Cross-image traces
-are learned afresh per worker. Their addresses
-never enter the profile. The
+counts, plus the return RVA for an open call path. A hot import call can
+record a caller and jump RVA in its source image, together with a destination
+image key and RVA. The broker waits for both images in either load order
+and resolves each address against its own current base. Other cross-image
+traces stay local to the worker. The
 identifier uses PE metadata and a sample of executable sections. It is
 only a scheduling hint. The `functions` store contains no file paths,
 machine code or generated modules. Reloading the same URL can start compilation earlier.
@@ -321,6 +323,7 @@ pnpm bench:pulmu --godot --iterations 2000000 --split
 pnpm bench:pulmu --godot --detail
 pnpm bench:pulmu --inline
 pnpm bench:pulmu --dll link --detail
+pnpm bench:pulmu --dll thunk --detail
 ```
 
 The [differential harness](../tests/pulmu-harness.mjs) executes the generated
