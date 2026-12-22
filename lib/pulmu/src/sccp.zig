@@ -99,9 +99,9 @@ pub fn run(gpa: std.mem.Allocator, g: *Graph) !Stats {
     for (g.blocks, inputs) |*b, *in| {
         // The separately guarded header of a linked graph owns no
         // position in the callee's (possibly very distant) byte range.
-        const pc: ?usize = if (g.linked and b == &g.blocks[0]) null else @intCast(b.start - g.origin);
+        const slot = if (g.linked and b == &g.blocks[0]) null else g.indexSlot(b.start).?;
         if (!in.reachable) {
-            if (pc) |at| g.index[at] = ir.none;
+            if (slot) |index| index.* = ir.none;
             stats.removed += 1;
             continue;
         }
@@ -121,7 +121,7 @@ pub fn run(gpa: std.mem.Allocator, g: *Graph) !Stats {
                 if (conditional and b.condition == ir.none) stats.folded += 1;
             }
         }
-        if (pc) |at| g.index[at] = count;
+        if (slot) |index| index.* = count;
         g.blocks[count] = b.*;
         count += 1;
     }

@@ -69,7 +69,7 @@ pub const Decoded = struct {
     // A sampled call/return pair can lead into a full, branching
     // continuation. Keep guest PCs in the IR, and index only the bytes
     // of this span plus the separately checked inlined entry.
-    pub const Rejoin = enum { none, indirect, ret };
+    pub const Rejoin = union(enum) { none, indirect, ret: u64 };
 
     pub fn graphAt(d: Decoded, gpa: std.mem.Allocator, origin: u64, header: ?ir.Block, rejoin: Rejoin) !Graph {
         const entry = d.entry;
@@ -100,8 +100,9 @@ pub const Decoded = struct {
                 block.count += 1;
                 if ((rejoin == .indirect and i.kind == .indirect) or (rejoin == .ret and i.kind == .ret)) {
                     // An unexpected destination side-exits before JMP or RET.
-                    try lift.along(&block, i, block.next, header.?.start);
-                    block.next = header.?.start;
+                    const expected = if (rejoin == .ret) rejoin.ret else header.?.start;
+                    try lift.along(&block, i, block.next, expected);
+                    block.next = expected;
                 } else try lift.instruction(&block, i, block.next);
                 if (i.isBranch() or i.endsPath() or leaders[offset]) break;
             }
@@ -131,13 +132,44 @@ pub const Graph = struct {
     prefix: u32,
     origin: u64 = 0,
     linked: bool = false,
+    tail: ?*const Tail = null,
     changed: ir.Mask = 0,
     loads: ir.Mask = 0,
 
+    // Keep the callee and caller continuation in separate dense tables.
+    // Their distance can be almost the full range of a rel32 operand.
+    const Tail = struct {
+        origin: u64,
+        index: []u32,
+        insns: []const ?x86.Insn,
+    };
+
+    pub fn appendTail(g: *Graph, gpa: std.mem.Allocator, origin: u64, d: Decoded) !void {
+        const extra = try d.graphAt(gpa, origin, null, .none);
+        const blocks = try gpa.alloc(ir.Block, g.blocks.len + extra.blocks.len);
+        @memcpy(blocks[0..g.blocks.len], g.blocks);
+        @memcpy(blocks[g.blocks.len..], extra.blocks);
+        for (extra.index) |*index| {
+            if (index.* != ir.none) index.* += @intCast(g.blocks.len);
+        }
+        const tail = try gpa.create(Tail);
+        tail.* = .{ .origin = origin, .index = extra.index, .insns = d.insns };
+        g.tail = tail;
+        g.blocks = blocks;
+    }
+
+    pub fn indexSlot(g: Graph, offset: u64) ?*u32 {
+        if (g.tail) |tail| {
+            const at = offset -% tail.origin;
+            if (at < tail.index.len - 1) return &tail.index[@intCast(at)];
+        }
+        const at = offset -% g.origin;
+        return if (at < g.index.len) &g.index[@intCast(at)] else null;
+    }
+
     pub fn blockIndex(g: Graph, offset: u64) u32 {
         if (g.linked and offset == g.blocks[0].start) return 0;
-        const at = offset -% g.origin;
-        return if (at < g.index.len) g.index[@intCast(at)] else ir.none;
+        return if (g.indexSlot(offset)) |slot| slot.* else ir.none;
     }
 
     pub fn successor(g: Graph, offset: u64) ?*ir.Block {

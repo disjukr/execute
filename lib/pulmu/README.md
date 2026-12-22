@@ -122,6 +122,11 @@ The build optimizes the pair and both individual functions, then tests
 the pair with both executable ranges mapped, a cold callee and changed
 bytes. It selects the pair only if a sample reaches the caller's return
 address and the result is smaller than the two optimized bodies combined.
+When the caller has an unwind record and the return site is on its page,
+the build tries a second graph that includes the continuation. Every RET
+checks the live stack slot. The same sample must first return in the pair
+and then retire additional instructions in the extended graph. This body
+must beat the combined size of the best pair and the optimized continuation.
 The callee retains its standalone entry for other callers. Packed pairs use
 the CPU's regular live pointer for the caller and a guarded page probe
 for the callee. A failed probe leaves the original x86 PC untouched.

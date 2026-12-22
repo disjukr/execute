@@ -86,20 +86,23 @@ pub const Trace = struct {
     // rel32. Prove the edge from the bytes, then include the callee's
     // whole available CFG. An escaping branch or a nested call leaves
     // the actual target in RIP, with the caller's push already visible.
-    pub fn direct(gpa: std.mem.Allocator, members: []const Member, d: cfg.Decoded) !Trace {
+    pub fn direct(gpa: std.mem.Allocator, members: []const Member, d: cfg.Decoded, resume_at: u32) !Trace {
         if (members.len != 2) return error.NoPath;
         const from = members[0];
         const to = members[1];
-        const end = from.pc + from.bytes.len;
+        if (resume_at >= from.bytes.len) return error.NoPath;
+        const span = if (resume_at == 0) from.bytes.len else resume_at;
+        const end = from.pc + span;
         if (from.prefix != 0 or to.prefix != 0 or from.retired > kw.poll_interval or
-            (from.pc < to.pc + to.bytes.len and to.pc < end)) return error.NoPath;
+            (from.pc < to.pc + to.bytes.len and to.pc < from.pc + from.bytes.len)) return error.NoPath;
         var header = ir.Block.init(gpa, from.pc);
         var at: u32 = 0;
-        while (at < from.bytes.len) {
+        while (at < span) {
             const i = from.decode(at) orelse return error.NoPath;
             at += i.raw.len;
+            if (at > span) return error.NoPath;
             header.count += 1;
-            if (at == from.bytes.len) {
+            if (at == span) {
                 if (i.kind != .call or i.src != .imm or i.src.imm != to.pc or header.count != from.retired)
                     return error.NoPath;
                 try lift.along(&header, i, end, to.pc);
@@ -109,8 +112,13 @@ pub const Trace = struct {
             }
         }
         header.next = to.pc;
-        const g = try d.graphAt(gpa, to.pc, header, .none);
+        const rejoin: cfg.Decoded.Rejoin = if (resume_at == 0) .none else .{ .ret = end };
+        var g = try d.graphAt(gpa, to.pc, header, rejoin);
         if (g.blockIndex(to.pc) != 1) return error.NoPath;
+        if (resume_at != 0) {
+            const tail = (try cfg.Decoded.decode(gpa, from.bytes[span..], 0)) orelse return error.NoPath;
+            try g.appendTail(gpa, end, tail);
+        }
         return .{
             .members = members,
             .end = end,
@@ -163,7 +171,7 @@ pub const Trace = struct {
                 const op = caller.decode(frame.at).?;
                 const next = caller.origin() + frame.at + op.raw.len;
                 const last = k + 1 == steps.len;
-                if (last and op.kind == .call and next == caller.pc) rejoin = .ret;
+                if (last and op.kind == .call and next == caller.pc) rejoin = .{ .ret = caller.pc };
                 header.count += 1;
                 try lift.along(&header, op, next, if (last) from.pc else caller.origin() + steps[k + 1].at);
             }

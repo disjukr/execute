@@ -220,9 +220,17 @@ export fn vectorize() bool {
     const g = graph orelse return false;
     for (g.blocks[@intFromBool(g.linked)..]) |*b| {
         var relative = b.*;
-        relative.start -= g.origin;
-        relative.taken -%= g.origin;
-        b.scan = @import("scan.zig").recognize(&relative, decoded.?.insns);
+        var origin = g.origin;
+        var insns = decoded.?.insns;
+        if (g.tail) |tail| {
+            if (b.start -% tail.origin < tail.index.len - 1) {
+                origin = tail.origin;
+                insns = tail.insns;
+            }
+        }
+        relative.start -= origin;
+        relative.taken -%= origin;
+        b.scan = @import("scan.zig").recognize(&relative, insns);
         if (b.scan != null) scans += 1;
     }
     return true;
@@ -319,8 +327,8 @@ export fn compileForward() ?[*]const u8 {
     return compileMembers(.{ .forward = true });
 }
 
-export fn compileDirect() ?[*]const u8 {
-    return compileMembers(.{ .direct = true });
+export fn compileDirect(resume_at: u32) ?[*]const u8 {
+    return compileMembers(.{ .direct = true, .resume_at = resume_at });
 }
 
 export fn compilePath(end: u64, continuation: bool, packaged: bool) ?[*]const u8 {
@@ -339,6 +347,7 @@ const TraceOptions = struct {
     packaged: bool = false,
     forward: bool = false,
     direct: bool = false,
+    resume_at: u32 = 0,
     bound: bool = false,
 };
 
@@ -371,7 +380,7 @@ fn compileMembers(opt: TraceOptions) ?[*]const u8 {
         decoded = cfg.Decoded.decode(gpa, to.bytes, to.prefix) catch return null;
         const d = decoded orelse return null;
         var path = if (opt.direct)
-            trace.Trace.direct(gpa, members.items, d) catch return null
+            trace.Trace.direct(gpa, members.items, d, opt.resume_at) catch return null
         else
             trace.Trace.forward(gpa, members.items, d) catch return null;
         graph = path.continuation;
