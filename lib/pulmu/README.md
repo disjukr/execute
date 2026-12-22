@@ -299,6 +299,11 @@ There are three dynamic caches.
   depends on the current distance between images can still compile in
   the observing session without entering this cache.
 
+The first path to actually run hot at a site is its launch hint. A later
+phase can use a different target without replacing the launch hint. The
+cache keeps each ordered path separate, so the next observed switch can
+reuse the second body after validating it against a fresh snapshot.
+
 Generated Wasm contains bytes and constants from the guest program. Treat
 this store as executable data on a trusted origin. Its checksum detects
 corruption, and cannot protect against scripts controlling that origin.
