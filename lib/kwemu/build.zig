@@ -9,7 +9,7 @@ pub fn build(b: *std.Build) void {
     const opts = kwOptions(b, false, false, 131072, 0, 0, false, 0, 1);
     const lib = b.addLibrary(.{
         .name = "kwemu-shared-x64", .linkage = .static,
-        .root_module = kwemuModule(b, target, .ReleaseFast, kwHeader(b, target, .ReleaseFast, true), opts, false),
+        .root_module = kwemuModule(b, target, .ReleaseFast, kwHeader(b, target, .ReleaseFast, true, true), opts, false),
     });
     lib.bundle_compiler_rt = true;
     b.installArtifact(lib);
@@ -21,7 +21,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = .ReleaseFast,
         .imports = &.{
-            .{ .name = "kw_h", .module = kwHeader(b, target, .ReleaseFast, true) },
+            .{ .name = "kw_h", .module = kwHeader(b, target, .ReleaseFast, true, false) },
             .{ .name = "kwemu_options", .module = opts },
         },
     });
@@ -63,7 +63,7 @@ fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow
     return o.createModule();
 }
 
-fn kwHeader(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, shared_decode: bool) *std.Build.Module {
+fn kwHeader(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, shared_decode: bool, pulmu: bool) *std.Build.Module {
     const tc = b.addTranslateC(.{
         .root_source_file = b.path("include/kw_emu.h"),
         .target = target,
@@ -71,6 +71,7 @@ fn kwHeader(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.built
         .link_libc = false,
     });
     if (shared_decode) tc.defineCMacro("KW_SHARED_X64_DECODE", "1");
+    if (pulmu) tc.defineCMacro("KW_PULMU", "1");
     return tc.createModule();
 }
 

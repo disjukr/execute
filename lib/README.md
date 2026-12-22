@@ -52,6 +52,12 @@ Use the reactive `muted` prop to control sound. The `locale` prop selects the AN
 
 Supply a reactive shortcut list to update the desktop. Implement `onShortcutRename(path, label)` and `onShortcutRemove(path)` to enable those actions. Removing a shortcut leaves its file and any running process intact.
 
+Set `pulmu={true}` on `ExecuteDesktop` to try experimental AMD64 function
+compilation. A background worker translates integer code at PE entry points
+and frequently executed addresses. Existing kwemu paths keep running while
+it compiles and take over at unsupported instructions. PE32 launches keep
+their existing execution path. Pulmu is off by default.
+
 An executable launch can specify arguments and a working directory:
 
 ```tsx
@@ -651,6 +657,7 @@ hold alternative providers selected by the runtime.
 | Files in `dist/assets/` | Purpose | Source under `lib/` |
 | --- | --- | --- |
 | `process.wasm`, `process-server.wasm` | Emulate the guest CPU with kwemu, dispatch Wine system calls and share guest objects and synchronization across workers. | `process`, `kwemu`, `wine/server` |
+| `pulmu.wasm`, `pulmu-worker.js` | Optionally compile AMD64 functions in a background worker. | `pulmu`, `kwemu` |
 | `d3d9-dxt.wasm` | Decode compressed texture blocks. | `wine/d3d9` |
 | `vulkan.js` | Translate SPIR-V to WGSL, reflect pipeline bindings and render with WebGPU. | `browser/graphics/spirv`, `browser/graphics/vulkan-runtime.js` |
 | `run.js`, `process-worker.js`, `server-worker.js`, `threads.js`, `process-services.js` | Load PE files, start workers and route requests between guest code and the browser. | `browser`, `build.js` |
@@ -703,4 +710,4 @@ to check one file against the corresponding entry.
 
 ## License
 
-Original Execute code is MIT-licensed. The distributed `process.wasm` is GPL-3.0-only and `process-server.wasm` is LGPL-2.1-or-later. The Vulkan guest DLL uses unkernel's GPL-2.0-or-later driver. The WebGPU renderer uses its MIT-licensed JavaScript sources and Execute's SPIR-V translator. The package includes component notices and license texts in `dist/licenses/`.
+Original Execute code is MIT-licensed. The distributed `process.wasm` is GPL-3.0-only, `pulmu.wasm` is GPL-2.0-or-later and `process-server.wasm` is LGPL-2.1-or-later. The Vulkan guest DLL uses unkernel's GPL-2.0-or-later driver. The WebGPU renderer uses its MIT-licensed JavaScript sources and Execute's SPIR-V translator. The package includes component notices and license texts in `dist/licenses/`.

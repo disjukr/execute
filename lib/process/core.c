@@ -65,6 +65,7 @@ struct guest_thread {
     uint32_t wow_leaf_gate, wow_context;
     uint64_t jit_versions[KW_SHARED_JIT_SLOTS];
     uint64_t jit_requested[KW_SHARED_JIT_SLOTS];
+    struct pulmu_map *pulmu;
     unsigned unsupported_csr;
     uint16_t cwd_snapshot[GUEST_CWD_CAPACITY];
 };
@@ -114,6 +115,7 @@ uint64_t shared_jit_enter(unsigned slot,uint64_t generation,uint64_t regs_ptr,
 }
 EXPORT("jitSlots") unsigned jit_slots(void) { return KW_SHARED_JIT_SLOTS; }
 EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions; }
+#include "pulmu.h"
 static uint8_t *ram;
 static uint64_t base, gates;
 static uint64_t stack_argument(unsigned offset);
@@ -1198,6 +1200,7 @@ EXPORT("freeThread") void free_thread(void) {
     if (*thread) *thread=t->next;
     if (t->thread_token) assign_guest_thread_token(0,&t->impersonation_level);
     release_thread_memory(t);
+    if (t->pulmu) vm_release_frames(t->pulmu,pulmu_bytes(t->pulmu->capacity));
     vm_release_frames(t,WORKER_BYTES);
     /* No reader can be scanning the list under the mapping writer lock. */
     struct execution_cpu **link = &cpu_list;

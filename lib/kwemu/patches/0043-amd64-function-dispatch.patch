@@ -1,0 +1,54 @@
+diff --git a/src/x64/tier.zig b/src/x64/tier.zig
+index c3677fad..3b4aadc1 100644
+--- a/src/x64/tier.zig
++++ b/src/x64/tier.zig
+@@ -525,6 +525,13 @@ extern "browser" fn publishSharedJit(index: u32, generation: u64, pc: u64, bytes
+ extern "browser" fn retireSharedJit(index: u32, generation: u64) void;
+ extern fn shared_jit_enter(index: u32, generation: u64, x: u64, cpu: u64, irq: u64, budget: u64) u64;
+ var shared_threshold: u32 = 0;
++
++// Optional function tier. The embedding owns a per-worker map which is
++// immutable during run(). Generated code imports only the process memory.
++const pulmu = @hasDecl(@import("kw_h"), "KW_PULMU");
++extern fn pulmu_context() ?*anyopaque;
++extern fn pulmu_lookup(table: *anyopaque, pc: u64) u64;
++extern fn pulmu_enter(table: *anyopaque, slot: u32, x: u64, cpu: u64, code: u64, budget: u64, mark_epoch: u64) u64;
+ const requested = std.math.maxInt(u32);
+ const disabled = requested-1;
+ export fn setSharedJitThreshold(threshold: u32) void { shared_threshold = threshold; }
+@@ -903,6 +910,7 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+     var xb: *const Block = undefined;
+     var pins: RunPins = .{};
+     defer pins.release();
++    const functions = if (pulmu and shared_threshold != 0) pulmu_context() else null;
+ 
+     while (true) {
+         left -|= takeRepCharge(cpu);
+@@ -915,6 +923,27 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+             return trapEvent(cpu, regs);
+         };
+         const key = pc_va | (@as(u64, @intFromBool(regs.is_compat != 0)) << 63);
++        if (pulmu and functions != null and regs.is_compat == 0) {
++            const hit = pulmu_lookup(functions.?, pc_va);
++            if (hit != 0) {
++                // One validated executable page per function. Publish all
++                // covered chunks before checking the live source bytes.
++                const host = cpu.execHostOf(pc_va) catch
++                    return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);
++                const off = pc_va & page_mask;
++                const span: u32 = @truncate(hit);
++                _ = cpu.markCode(true, host & ~page_mask, chunkBits(off, off + span - 1));
++                _ = epochCheck(cpu);
++                const retired = pulmu_enter(functions.?, @truncate(hit >> 32), @intFromPtr(x),
++                    @intFromPtr(cpu), host, left, @intFromPtr(&kwemu.x64_mark_epoch.v));
++                if (retired != 0) {
++                    left -= retired;
++                    if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .compiled, pc_va);
++                    _ = epochCheck(cpu);
++                    continue;
++                }
++            }
++        }
+         const decoded = pins.lookup(cpu, key, pc_va) catch {
+             left_region = false;
+             return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);

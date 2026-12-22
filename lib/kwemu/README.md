@@ -183,6 +183,10 @@ and skips packed exactness checks when MXCSR precision is sticky (`0021`).
 - `0042` checks long instruction spans 16 bytes at a time with Wasm
   SIMD. The last comparison ends at the last decoded byte, including
   for unaligned blocks ending at a page boundary.
+- `0043` lets the process worker try a registered AMD64 function before
+  block lookup. kwemu translates the entry PC for execution, publishes
+  the full code span and accounts for the retired instructions. The
+  function compiler and worker map live outside the patched sources.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared
