@@ -78,10 +78,23 @@ pub const Values = struct {
     }
 };
 
+fn unchanged(ids: []const Ref, state: *const ir.State) bool {
+    for (state, 0..) |r, i| if (r != i and ids[r] == ids[i]) return true;
+    return false;
+}
+
+fn redundantTransfer(b: *const ir.Block, ids: []const Ref) bool {
+    if (unchanged(ids, &b.state)) return true;
+    for (b.nodes.items) |n| {
+        if (n.guard) |s| if (unchanged(ids, &s.state)) return true;
+    }
+    return false;
+}
+
 // Reuse a value in a live argument. The argument is a parallel copy on
 // every incoming edge. This works across diamonds without introducing a
 // speculative computation or reserving a local for every expression.
-pub fn eliminate(gpa: Allocator, g: Graph, flow: Flow) !u32 {
+pub fn eliminate(gpa: Allocator, g: Graph, flow: Flow, transfers: *u32) !u32 {
     if (g.blocks.len < 2) return 0;
     const values = try Values.init(gpa, g, flow);
     const available = try gpa.alloc(Ref, values.count);
@@ -113,7 +126,13 @@ pub fn eliminate(gpa: Allocator, g: Graph, flow: Flow) !u32 {
             saved += 1;
         }
         for (ids[0..ir.slots]) |id| available[id] = none;
-        if (substitutions) |table| try rewrite.block(b, null, table);
+        if (substitutions == null and redundantTransfer(b, ids)) {
+            substitutions = try gpa.alloc(Ref, ids.len);
+            @memset(substitutions.?, none);
+        }
+        if (substitutions) |table| {
+            try rewrite.block(b, null, .{ .refs = table, .ids = ids, .transfers = transfers });
+        }
     }
     return saved;
 }

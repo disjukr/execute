@@ -88,6 +88,7 @@ interface PulmuMetrics {
   pruned?:number;
   loops?:number;
   reused?:number;
+  transfers?:number;
   hoisted?:number;
   guards?:number;
   memoryPhis?:number;

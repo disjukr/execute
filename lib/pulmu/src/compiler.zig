@@ -21,6 +21,7 @@ var unrolled: u32 = 0;
 var propagated: propagation.Stats = .{};
 var analysis: ?Flow = null;
 var reused: u32 = 0;
+var transfers: u32 = 0;
 var proofs: memory_ssa.Stats = .{};
 
 export fn prepare(len: u32) ?[*]u8 {
@@ -37,6 +38,7 @@ export fn prepare(len: u32) ?[*]u8 {
     propagated = .{};
     analysis = null;
     reused = 0;
+    transfers = 0;
     proofs = .{};
     if (len == 0 or len > 4096) return null;
     input = arena.allocator().alloc(u8, len) catch return null;
@@ -129,12 +131,16 @@ export fn loopCount() u32 {
 export fn gvn() bool {
     const g = graph orelse return false;
     const flow = analysis orelse return false;
-    reused = @import("values.zig").eliminate(arena.allocator(), g, flow) catch return false;
+    reused = @import("values.zig").eliminate(arena.allocator(), g, flow, &transfers) catch return false;
     return true;
 }
 
 export fn reusedValues() u32 {
     return reused;
+}
+
+export fn removedTransfers() u32 {
+    return transfers;
 }
 
 export fn memorySSA() bool {
