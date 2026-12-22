@@ -2832,16 +2832,24 @@ static unsigned read_message(unsigned tid,unsigned flags,unsigned hwnd,unsigned 
         }
         if (reply.msg>=WM_MOUSEFIRST && reply.msg<=WM_MOUSELAST) {
             reply.lparam=MAKELONG(reply.x,reply.y);
-            /* Unlike mouse motion and buttons, wheel messages carry the
-             * screen position in lParam even when dispatched to a child. */
-            if ((reply.msg==WM_MOUSEWHEEL || reply.msg==WM_MOUSEHWHEEL) &&
-                hardware_reply.source.device==IMDT_MOUSE && hardware_reply.source.origin==IMO_HARDWARE)
-                reply.lparam=MAKELONG(hardware_reply.info,(uint64_t)hardware_reply.info>>32);
-            if (identify_mouse && hardware_reply.source.device==IMDT_MOUSE && hardware_reply.source.origin==IMO_HARDWARE) {
+            if (hardware_reply.source.device==IMDT_MOUSE && hardware_reply.source.origin==IMO_HARDWARE) {
+                const int x=(int)(unsigned)hardware_reply.info;
+                const int y=(int)((uint64_t)hardware_reply.info>>32);
                 struct window *w=get_user_object(reply.win,NTUSER_OBJ_WINDOW);
-                if (w && w->thread==current) {
-                    reply.x=(int)(unsigned)hardware_reply.info;
-                    reply.y=(int)((uint64_t)hardware_reply.info>>32);
+                /* Wine resolves capture again at dequeue. The hardware
+                 * message can still contain a different window's client
+                 * coordinates, e.g. when a down handler captured a parent
+                 * after the child had already queued the release. */
+                if (reply.msg==WM_MOUSEWHEEL || reply.msg==WM_MOUSEHWHEEL)
+                    reply.lparam=MAKELONG(x,y);
+                else if (w && w->thread==current) {
+                    int64_t left=0,top=0;
+                    pointer_client_origin(w,&left,&top);
+                    reply.lparam=MAKELONG(x-left,y-top);
+                }
+                if (identify_mouse && w && w->thread==current) {
+                    reply.x=x;
+                    reply.y=y;
                     kind=pointer_capture_target(w) ? 6 : 3;
                 }
             }
