@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! Batch pure register loops. Interpret each GPR output as an affine form
-//! of the incoming GPRs over the ring of wrapping integers. Composition
-//! gives the state after N-1 trips. A final ordinary trip reproduces every
-//! arithmetic flag, including flags that survive the loop unchanged.
+//! Batch pure register loops with a proven affine exit test. Compose
+//! affine recurrences algebraically, or unroll independent nonlinear work
+//! into a single SSA block. A final ordinary trip reproduces every flag.
 const std = @import("std");
 const kw = @import("kw");
 const ir = @import("ir.zig");
@@ -100,7 +99,36 @@ pub const Batch = struct {
     gate: Block,
     prefix: Block,
     trips: u32,
+    unrolled: bool = false,
 };
+
+// Substitute the previous trip's outputs for this trip's inputs. Reuse
+// value numbering across iterations and let liveness drop intermediate
+// flags, induction tests and overwritten registers. Only pure loops with
+// no incoming flag dependencies reach here.
+fn unroll(gpa: std.mem.Allocator, b: *const Block, skip: u32) !Block {
+    var prefix = Block.init(gpa, b.start);
+    const refs = try gpa.alloc(Ref, ir.slots + b.nodes.items.len);
+    for (0..skip) |_| {
+        @memcpy(refs[0..ir.slots], &prefix.state);
+        for (b.nodes.items, ir.slots..) |n, i| {
+            if (n.live == .dead) continue;
+            const e = n.e;
+            refs[i] = switch (e.op) {
+                .constant, .rip => try prefix.value(e),
+                .extend8, .extend16, .extend32, .popcnt => try prefix.unary(e.op, refs[e.a]),
+                .select => try prefix.select(refs[e.c], refs[e.a], refs[e.b]),
+                .probe_read, .probe_write, .load, .store, .check_target, .fs, .gs => unreachable,
+                else => try prefix.binary(e.op, refs[e.a], refs[e.b]),
+            };
+        }
+        for (b.state[0..16], 0..) |r, i| {
+            if (b.changed & b.inputs & ir.bit(i) != 0) prefix.state[i] = refs[r];
+        }
+    }
+    prefix.analyze(ir.all);
+    return prefix;
+}
 
 fn op(b: *const Block, r: Ref, kind: ir.Op) ?ir.Expr {
     if (r < ir.slots or r == ir.none) return null;
@@ -123,21 +151,33 @@ pub fn plan(gpa: std.mem.Allocator, b: *const Block) !?Batch {
     @memset(forms[16..ir.slots], null);
     for (b.nodes.items, ir.slots..) |n, i| {
         switch (n.e.op) {
-            .probe_read, .probe_write, .load, .store, .check_target => return null,
+            .probe_read, .probe_write, .load, .store, .check_target, .fs, .gs => return null,
             else => {},
         }
         forms[i] = Form.lift(b, forms, n.e);
     }
-    var step: [16]Row = undefined;
-    var widths: [16]u8 = undefined;
-    for (b.state[0..16], 0..) |r, i| {
-        const form = forms[r] orelse return null;
-        widths[i] = form.width(b, r) orelse return null;
-        step[i] = form.row;
-    }
     const test_form = forms[zero.a] orelse return null;
     const bits = test_form.width(b, zero.a) orelse return null;
     const mask = ir.widthMask(bits);
+    var step: [16]Row = undefined;
+    var widths: [16]u8 = undefined;
+    var nonlinear = false;
+    for (b.state[0..16], 0..) |r, i| {
+        if (forms[r]) |form| {
+            if (form.width(b, r)) |width| {
+                widths[i] = width;
+                step[i] = form.row;
+                continue;
+            }
+        }
+        // An unknown update can be ignored in the test only if its
+        // coefficient vanishes. The stride proof below checks all inputs,
+        // including whether any unknown reappears on subsequent trips.
+        if (test_form.row.coef[i] & mask != 0) return null;
+        nonlinear = true;
+        step[i] = Row.arg(i);
+        widths[i] = 64;
+    }
     const skip = trips - 1;
     var gate = Block.init(gpa, b.start);
     gate.condition = try gate.imm(0);
@@ -147,9 +187,9 @@ pub fn plan(gpa: std.mem.Allocator, b: *const Block) !?Batch {
     for (step, 0..) |row, j| {
         if (widths[j] == 64) continue;
         var wide = bits == 64 and test_form.row.coef[j] != 0;
-        for (step, widths) |other, width| {
+        if (!nonlinear) for (step, widths) |other, width| {
             if (width == 64 and other.coef[j] != 0) wide = true;
-        }
+        };
         if (!wide) continue;
         if (!row.sameTerms(&Row.arg(j), low)) return null;
         const stride: i64 = @as(i32, @bitCast(@as(u32, @truncate(row.bias))));
@@ -178,6 +218,12 @@ pub fn plan(gpa: std.mem.Allocator, b: *const Block) !?Batch {
     gate.condition = try gate.binary(.or_, gate.condition, exits);
     gate.analyze(0);
 
+    if (nonlinear) return .{
+        .gate = gate,
+        .prefix = try unroll(gpa, b, skip),
+        .trips = trips,
+        .unrolled = true,
+    };
     var power = step;
     for (1..skip) |_| {
         const prior = power;

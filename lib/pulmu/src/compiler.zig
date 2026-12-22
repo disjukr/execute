@@ -8,6 +8,7 @@ var input: []u8 = &.{};
 var output: []const u8 = &.{};
 var span: u32 = 0;
 var folded: u32 = 0;
+var unrolled: u32 = 0;
 
 export fn prepare(len: u32) ?[*]u8 {
     _ = arena.reset(.retain_capacity);
@@ -15,6 +16,7 @@ export fn prepare(len: u32) ?[*]u8 {
     output = &.{};
     span = 0;
     folded = 0;
+    unrolled = 0;
     if (len == 0 or len > 4096) return null;
     input = arena.allocator().alloc(u8, len) catch return null;
     return input.ptr;
@@ -32,10 +34,14 @@ export fn foldedLoops() u32 {
     return folded;
 }
 
+export fn unrolledLoops() u32 {
+    return unrolled;
+}
+
 export fn compile() ?[*]const u8 {
     const gpa = arena.allocator();
     const graph = (Graph.build(gpa, input) catch return null) orelse return null;
-    output = emit(gpa, graph, &folded) catch return null;
+    output = emit(gpa, graph, &folded, &unrolled) catch return null;
     span = @intCast(graph.span.len);
     return output.ptr;
 }

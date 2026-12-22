@@ -74,7 +74,7 @@ export type SendCommand = (
 ) => void;
 /** Timings are in ms. Counters are cumulative per guest thread. */
 export type PulmuEvent = {pid:number} & (
-  | {kind:"pulmuCompiled"; pc:bigint; span:number; reason:"entry"|"pdata"|"profile"|"hot"; elapsed:number; foldedLoops:number}
+  | {kind:"pulmuCompiled"; pc:bigint; span:number; reason:"entry"|"pdata"|"profile"|"hot"; elapsed:number; foldedLoops:number; unrolledLoops:number}
   | {kind:"pulmuProfiled"; pc:bigint}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; misses:bigint; invalidated:number}
 );

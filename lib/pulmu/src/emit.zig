@@ -420,7 +420,7 @@ fn assignLocals(b: *const ir.Block) u32 {
     return local;
 }
 
-pub fn emit(gpa: std.mem.Allocator, g: Graph, folded: *u32) ![]const u8 {
+pub fn emit(gpa: std.mem.Allocator, g: Graph, folded: *u32, unrolled: *u32) ![]const u8 {
     var c = Code{ .gpa = gpa };
     enter(&c, g);
     c.bytes("\x02\x40\x03\x40"); // common exit, backwards-edge dispatcher
@@ -435,7 +435,7 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph, folded: *u32) ![]const u8 {
         c.byte(0x0b);
         locals = @max(locals, assignLocals(&b));
         if (try affine.plan(gpa, &b)) |*batch| {
-            folded.* += 1;
+            if (batch.unrolled) unrolled.* += 1 else folded.* += 1;
             locals = @max(locals, assignLocals(&batch.gate), assignLocals(&batch.prefix));
             emitBlock(&c, g, i, batch);
         } else {
