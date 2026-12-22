@@ -201,11 +201,11 @@ export fn vectorize() bool {
     return true;
 }
 
-export fn loops() bool {
+export fn loops(read_loops: bool) bool {
     const gpa = arena.allocator();
     const g = graph orelse return false;
     for (g.blocks, 0..) |*b, i| {
-        const batch = (affine.plan(gpa, b) catch return false) orelse continue;
+        const batch = (affine.plan(gpa, b, read_loops) catch return false) orelse continue;
         if (batches.len == 0) {
             batches = gpa.alloc(?*const affine.Batch, g.blocks.len) catch return false;
             @memset(batches, null);

@@ -157,11 +157,14 @@ compiler itself is written in Zig and emits Wasm binaries directly.
   last scalar iteration restores the exact registers, flags and PC.
   Short budgets and page ends keep the original loop.
 - [Loop optimization](src/affine.zig) recognizes nonzero tests and ordered
-  comparisons on register-only self-loops. It proves constant strides on
+  comparisons on single-block loops. It proves constant strides on
   both sides of a comparison. With wrap excluded, checking both ends of
   the skipped prefix suffices even for a moving bound. Unit steps toward
   zero use the exact distance to zero. The compiler composes affine updates
-  or unrolls nonlinear work into one SSA block. A final scalar iteration
+  or unrolls nonlinear work into one SSA block. Tier 2 and AOT also batch
+  reads from an invariant, prechecked range when the trip test is
+  independent of the data. Only the translation is shared. Every trip
+  still issues its own loads in guest order. A final scalar iteration
   produces exact flags. Each batch respects the remaining instruction
   budget and kwemu's polling interval.
 - The trace compiler decodes a candidate path through each span. Retired

@@ -104,17 +104,30 @@ pub const Batch = struct {
 
 // Substitute the previous trip's outputs for this trip's inputs. Reuse
 // value numbering across iterations and let liveness drop intermediate
-// flags, induction tests and overwritten registers. Only pure loops with
-// no incoming flag dependencies reach here.
+// flags, induction tests and overwritten registers. For invariant read
+// translations, share only the address. Emit each data load in order.
 fn unroll(gpa: std.mem.Allocator, b: *const Block, skip: u32) !Block {
     var prefix = Block.init(gpa, b.start);
     const refs = try gpa.alloc(Ref, ir.slots + b.nodes.items.len);
-    for (0..skip) |_| {
+    for (0..skip) |lap| {
         @memcpy(refs[0..ir.slots], &prefix.state);
-        for (b.nodes.items, ir.slots..) |n, i| {
+        for (b.nodes.items, ir.slots..) |*n, i| {
             if (n.live == .dead) continue;
             const e = n.e;
             refs[i] = switch (e.op) {
+                .probe_read => blk: {
+                    if (lap != 0) continue;
+                    const result: Ref = @intCast(ir.slots + prefix.nodes.items.len);
+                    // The preheader's pointer has a dedicated local. This
+                    // is a use of it, never a second speculative probe.
+                    try prefix.nodes.append(gpa, .{
+                        .e = .{ .op = .probe_read, .imm = if (n.hoisted) 0 else e.imm },
+                        .translation = if (n.hoisted) n else n.translation.?,
+                        .live = .hot,
+                    });
+                    break :blk result;
+                },
+                .load => try prefix.effect(.{ .op = .load, .a = refs[e.a], .imm = e.imm }, null),
                 .constant, .rip => try prefix.value(e),
                 .extend8, .extend16, .extend32, .popcnt => try prefix.unary(e.op, refs[e.a]),
                 .select => try prefix.select(refs[e.c], refs[e.a], refs[e.b]),
@@ -182,7 +195,7 @@ fn lastValue(gate: *Block, first: Ref, bits: u8, delta: u64, skip: u32) !?Ref {
     return try gate.mask(try gate.binary(if (descending) .sub else .add, first, try gate.imm(distance)), bits);
 }
 
-pub fn plan(gpa: std.mem.Allocator, b: *const Block) !?Batch {
+pub fn plan(gpa: std.mem.Allocator, b: *const Block, read_loops: bool) !?Batch {
     if (b.condition == ir.none or b.taken != b.start or b.reads >> 16 != 0 or b.changed >> ir.vector_start != 0) return null;
     const trips = kw.poll_interval / b.count;
     if (trips < 2) return null;
@@ -190,8 +203,20 @@ pub fn plan(gpa: std.mem.Allocator, b: *const Block) !?Batch {
     const forms = try gpa.alloc(?Form, ir.slots + b.nodes.items.len);
     for (0..16) |i| forms[i] = .{ .row = Row.arg(i) };
     @memset(forms[16..ir.slots], null);
+    var uses: ?@import("uses.zig").Uses = null;
     for (b.nodes.items, ir.slots..) |n, i| {
-        if (n.e.op.ordered() or n.e.op == .fs or n.e.op == .gs) return null;
+        if (n.e.op == .fs or n.e.op == .gs) return null;
+        if (n.e.op.ordered()) {
+            if (!read_loops) return null;
+            switch (n.e.op) {
+                .probe_read => if (!n.hoisted and !(n.translation orelse return null).hoisted) return null,
+                .load => {
+                    if (uses == null) uses = try @import("uses.zig").Uses.init(b);
+                    if (uses.?.heads[i] == ir.none) return null;
+                },
+                else => return null,
+            }
+        }
         forms[i] = Form.lift(b, forms, n.e);
     }
     const a = forms[predicate.a] orelse return null;
@@ -213,7 +238,7 @@ pub fn plan(gpa: std.mem.Allocator, b: *const Block) !?Batch {
     const mask = ir.widthMask(bits);
     var step: [16]Row = undefined;
     var widths: [16]u8 = undefined;
-    var nonlinear = false;
+    var nonlinear = uses != null;
     for (b.state[0..16], 0..) |r, i| {
         if (forms[r]) |form| {
             if (form.width(b, r)) |width| {
