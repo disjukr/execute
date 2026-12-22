@@ -109,12 +109,12 @@ fallback:
 #include "kw-protocol.inc"
 
 /* A Win32 request crosses two worker boundaries. Coalesce consecutive
- * one-way resource messages on the link while holding send_mu. A full
- * staging page flushes immediately. Larger packets go directly as before. */
+ * one-way resource messages on the link while holding send_mu. Stage up
+ * to one Win32 allocation granule. Larger packets still go directly. */
 struct win_link {
     struct kw_link link;
     uint32_t used;
-    unsigned char pending[4096];
+    unsigned char pending[64 * 1024];
 };
 static int flush_frames(struct win_link *w)
 {
@@ -150,33 +150,37 @@ void link_close(struct kw_link *l)
     free(l);
 }
 
+/* The link owns a reply and its payload as one allocation. The driver
+ * only borrows json and bin until it releases that reply. */
+void reply_free(struct kw_reply *rep)
+{
+    free(rep);
+}
+
 static struct kw_reply *receive(struct kw_link *l, uint32_t id, uint32_t size)
 {
     if (size < 8) return NULL;
-    uint32_t *frame = malloc(size);
+    struct kw_reply *rep = malloc(sizeof(*rep) + size);
+    if (!rep) return NULL;
+    uint32_t *frame = (uint32_t *)(rep + 1);
     struct vk_packet packet = {l->fd, id, size, 0, frame};
-    struct kw_reply *rep = NULL;
-    if (!frame || GuiRequest(NULL, 0xffff0120u, RECEIVE, &packet) != 1 ||
-        frame[0] != size - 8 || frame[1] > frame[0]) goto done;
+    if (GuiRequest(NULL, 0xffff0120u, RECEIVE, &packet) != 1 ||
+        frame[0] != size - 8 || frame[1] > frame[0]) goto failed;
     uint32_t len = frame[1], padded = (len + 3) & ~3u;
-    if (padded > frame[0]) goto done;
-    rep = calloc(1, sizeof *rep);
-    if (!rep) goto done;
+    if (padded > frame[0]) goto failed;
     rep->r = id;
-    rep->json = malloc(len + 1);
+    rep->next = NULL;
     rep->binlen = frame[0] - padded;
-    if (rep->binlen) rep->bin = malloc(rep->binlen);
-    if (!rep->json || (rep->binlen && !rep->bin)) {
-        reply_free(rep);
-        rep = NULL;
-        goto done;
-    }
-    memcpy(rep->json, frame + 2, len);
+    rep->bin = rep->binlen ? (uint8_t *)(frame + 2) + padded : NULL;
+    /* Reuse the header for NUL termination even if JSON ends exactly
+     * on a word boundary. Keep the potentially large binary in place. */
+    rep->json = (char *)frame;
+    memmove(rep->json, frame + 2, len);
     rep->json[len] = 0;
-    if (rep->binlen) memcpy(rep->bin, (char *)(frame + 2) + padded, rep->binlen);
-done:
-    free(frame);
     return rep;
+failed:
+    free(rep);
+    return NULL;
 }
 
 enum delivery { DEFER_RESOURCE, SEND_NOW, GET_REPLY };
