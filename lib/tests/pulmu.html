@@ -10,7 +10,7 @@ const events = [];
 const threads = new Set();
 const groups = new Set();
 const args = new URLSearchParams(location.search);
-const fixture = ["heap", "leaf", "threads", "locks", "cycle", "crt", "pack", "link", "thunk", "alloc", "hot", "inline"].find(key => args.has(key));
+const fixture = ["heap", "leaf", "threads", "locks", "cycle", "crt", "pack", "link", "thunk", "alloc", "hot", "inline", "retarget"].find(key => args.has(key));
 const name = fixture ? `pulmu-${fixture}.exe` : "pulmu.exe";
 try {
   const [module, file] = await Promise.all([

@@ -60,8 +60,10 @@ for setup and tracing. The guest never has to wait for a compiler job.
    graph can follow the pair in the same module. Different branches and
    lap lengths remain possible. The return and indirect back edge check
    the actual guest targets.
-   A changed source or persistent misses release that path separately
-   from the ordinary translation.
+   Unloading a member image, changing its code or repeatedly failing to
+   finish a lap releases that path separately from the ordinary translation.
+   A short budget does not count against a path, and a fresh heat window
+   can select another target without losing the original function.
    The worker snapshots each span under the mapping lease. Each span stays
    within a single page. Their bytes and headers must fit together in the
    compiler's 4 KiB input. Full 64-bit PCs let a trace cross EXE and DLL

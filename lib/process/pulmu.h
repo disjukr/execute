@@ -13,7 +13,8 @@ struct pulmu_entry {
     uint16_t span;
     uint16_t prefix:13, kind:3;
     uint32_t heat, cycle;
-    uint16_t required, inline_length;
+    uint16_t required;
+    uint16_t trace_length:15, inlined:1;
     struct pulmu_window window;
 };
 /* Trace-only, indexed in parallel with entries. The worker copies these
@@ -130,13 +131,28 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
     return 1;
 }
 
-EXPORT("installPulmuCycle") unsigned install_pulmu_cycle(uint64_t pc, unsigned slot, unsigned inline_length) {
+static void pulmu_unlink(struct pulmu_entry *entry) {
+    entry->cycle = entry->inlined = entry->trace_length = 0;
+    entry->heat = 0;
+    entry->window = (struct pulmu_window){0};
+}
+
+EXPORT("uninstallPulmuCycle") void uninstall_pulmu_cycle(uint64_t pc) {
     struct pulmu_map *map = active->pulmu;
-    if (!map) return 0;
+    if (!map) return;
+    struct pulmu_entry *entry = pulmu_find(map,pc);
+    if (entry->span && entry->cycle) pulmu_unlink(entry);
+}
+
+EXPORT("installPulmuCycle") unsigned install_pulmu_cycle(uint64_t pc, unsigned slot, unsigned trace_length,
+                                                       unsigned inlined) {
+    struct pulmu_map *map = active->pulmu;
+    if (!map || !trace_length || trace_length > PAGE) return 0;
     struct pulmu_entry *entry = pulmu_find(map,pc);
     if (!entry->span) return 0;
     entry->cycle = slot + 1;
-    entry->inline_length = inline_length;
+    entry->inlined = !!inlined;
+    entry->trace_length = trace_length;
     entry->window = (struct pulmu_window){0};
     /* A trace must earn its own launch hint, independently of the
      * retired count that triggered sampling of the original function. */
@@ -236,22 +252,18 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
          * without losing the original translation or repeating a write. */
         unsigned stale = retired == UINT64_MAX;
         if (stale) retired = 0;
-        if (entry->inline_length) {
-            map->inlined_retired += retired;
-            if (budget >= entry->inline_length) {
-                if (retired >= entry->inline_length) entry->window.misses = 0;
-                else if (++entry->window.misses >= 64) stale = 1;
-            }
-        } else map->cycle_retired += retired;
+        if (entry->inlined) map->inlined_retired += retired;
+        else map->cycle_retired += retired;
+        if (budget >= entry->trace_length) {
+            if (retired >= entry->trace_length) entry->window.misses = 0;
+            else if (++entry->window.misses >= 64) stale = 1;
+        }
         if (stale) {
-            entry->cycle = 0;
-            entry->inline_length = 0;
-            entry->heat = threshold;
-            entry->window = (struct pulmu_window){ .interval = entry->kind == PULMU_CANDIDATE ? threshold : 0 };
+            pulmu_unlink(entry);
             retire_pulmu(entry->pc,1);
         }
     }
-    const unsigned learnable = !entry->cycle || (retired && retired >= entry->inline_length);
+    const unsigned learnable = !entry->cycle || (retired && retired >= entry->trace_length);
     const uint64_t traced = retired;
     if (!retired) {
         retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes,pair);
