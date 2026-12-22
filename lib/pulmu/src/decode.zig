@@ -27,6 +27,8 @@ pub const Kind = enum {
     movsx,
     lea,
     xchg,
+    xadd,
+    cmpxchg,
     cmov,
     set,
     add,
@@ -142,7 +144,7 @@ fn vector(i: d.Insn, reg: Operand, rm: Operand) ?Insn {
 pub fn at(bytes: []const u8, offset: u32) ?Insn {
     var reader = Reader{ .bytes = bytes[offset..] };
     const i = d.decode(&reader, false) catch return null;
-    if (i.is_vex or i.p_lock or !d.validEncoding(i)) return null;
+    if (i.is_vex or !d.validEncoding(i)) return null;
     const op = i.op;
     const mod: u3 = @truncate(i.modrm >> 3);
     const reg = Operand{ .reg = i.regField() };
@@ -156,6 +158,22 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
     const width = i.op_size;
     const w = if (op & 1 == 0) 8 else width;
     const imm = Operand{ .imm = if (width == 64) sign(i32, i.imm) else i.imm };
+
+    // Only explicitly supported read-modify-write forms may reach the
+    // locked lowering. validEncoding already rejects register destinations.
+    if (i.p_lock) {
+        if (i.map == .of) return switch (op) {
+            0xb0, 0xb1 => binary(i, .cmpxchg, w, rm, reg),
+            0xc0, 0xc1 => binary(i, .xadd, w, rm, reg),
+            else => null,
+        };
+        if (i.map != .one) return null;
+        switch (op) {
+            0x00, 0x01, 0x08, 0x09, 0x10, 0x11, 0x18, 0x19, 0x20, 0x21, 0x28, 0x29, 0x30, 0x31, 0x80, 0x81, 0x83, 0x86, 0x87, 0xfe, 0xff => {},
+            0xf6, 0xf7 => if (mod != 2) return null,
+            else => return null,
+        }
+    }
 
     const short = i.map == .one and (op == 0xeb or (op >= 0x70 and op <= 0x7f));
     if (i.map == .one and op == 0xe8)
@@ -174,8 +192,6 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
     }
     if (i.map == .of and op == 0x1f and mod == 0) return binary(i, .nop, width, acc, acc);
     if (i.map == .one and op == 0x8d and !i.isReg()) return binary(i, .lea, width, reg, rm);
-    // XCHG with a memory operand has implicit locking semantics.
-    if (i.map == .one and (op == 0x86 or op == 0x87) and !i.isReg()) return null;
 
     if (i.map == .of) {
         switch (op) {

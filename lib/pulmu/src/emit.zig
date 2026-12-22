@@ -12,26 +12,27 @@ const Cpu = kw.state.Cpu;
 const Priv = @FieldType(Cpu, "priv");
 const x64 = @offsetOf(Cpu, "priv") + @offsetOf(Priv, "x64");
 
-// f(regs, cpu, live code, remaining instructions, mark epoch, stripes16) -> retired
+// f(regs, cpu, live code, remaining instructions, mark epoch, stripes16, pair lock) -> retired
 const regs = 0;
 const cpu = 1;
 const code = 2;
 const budget = 3;
 const mark_epoch = 4;
 const stripes = 5;
-const entry = 6;
-const resume_pc = 7;
-const irq = 8;
-const epoch = 9;
-const cursor = 10;
-const pred = 11;
-const original_flags = 12;
-const left = 13;
-const tlb = 14;
-const va = 15;
-const stripe = 16;
-const sequence = 17;
-const args = 18;
+const pair = 6;
+const entry = 7;
+const resume_pc = 8;
+const irq = 9;
+const epoch = 10;
+const cursor = 11;
+const pred = 12;
+const original_flags = 13;
+const left = 14;
+const tlb = 15;
+const va = 16;
+const stripe = 17;
+const sequence = 18;
+const args = 19;
 const temps = args + ir.slots;
 
 fn laneOffset(slot: usize) usize {
@@ -366,12 +367,54 @@ fn end128(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
     }
 }
 
+// Serialize with kwemu's software path for overlapping, unaligned RMWs.
+// All checks precede acquisition. Never spin in Wasm, and never leave a
+// held lock across a guard, helper call, back edge or scheduler poll.
+fn atomic(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
+    const e = n.e;
+    const rmw: ir.Atomic = @bitCast(e.imm);
+    const lg: u2 = @intCast(@ctz(rmw.size / 8));
+    if (lg != 0) {
+        get(c, b, e.a);
+        c.bytes("\xa7\x41");
+        c.byte(rmw.size / 8 - 1);
+        c.byte(0x71);
+        sideExit(c, b, n.guard.?, depth);
+    }
+    c.get(pair);
+    c.bytes("\x41\x00\x41\x01\xfe\x48\x02\x00"); // try to take pair_lock
+    sideExit(c, b, n.guard.?, depth);
+    get(c, b, e.a);
+    if (e.c != ir.none) get(c, b, e.c);
+    get(c, b, e.b);
+    // Each Wasm RMW group has the same seven variants. The i64 result
+    // opcodes are +4, +5, +6 and +1 for 8, 16, 32 and 64 bits.
+    const base: u8 = switch (rmw.op) {
+        .add => 0x1e,
+        .sub => 0x25,
+        .and_ => 0x2c,
+        .or_ => 0x33,
+        .xor => 0x3a,
+        .xchg => 0x41,
+        .cmpxchg => 0x48,
+    };
+    c.byte(0xfe);
+    c.mem(base + ([_]u8{ 4, 5, 6, 1 })[lg], lg, 0);
+    c.get(pair);
+    c.bytes("\x41\x00\xfe\x17\x02\x00"); // release, leaving old value on stack
+}
+
 fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
     for (b.nodes.items) |n| {
         if (n.live != live or n.local == ir.none or n.hoisted) continue;
         if (n.translation != null and n.e.imm == 0) continue;
         const e = n.e;
         if (e.op == .constant or e.op == .rip) continue;
+        if (e.op == .atomic) {
+            atomic(c, b, n, depth);
+            c.set(n.local);
+            continue;
+        }
         if (e.a != ir.none) get(c, b, e.a);
         if (e.b != ir.none) get(c, b, e.b);
         switch (e.op) {
@@ -431,7 +474,7 @@ fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
 
 fn pure(c: *Code, b: *const ir.Block, e: ir.Expr) void {
     switch (e.op) {
-        .constant, .rip, .probe_read, .probe_write, .load, .store, .check_target, .check_edge, .check_aligned, .begin128, .load_lane, .store_lane, .end128 => unreachable,
+        .constant, .rip, .probe_read, .probe_write, .load, .store, .atomic, .check_target, .check_edge, .check_aligned, .begin128, .load_lane, .store_lane, .end128 => unreachable,
         .fs => c.load(regs, @offsetOf(Regs, "fs_base")),
         .gs => c.load(regs, @offsetOf(Regs, "gs_base")),
         .add => c.byte(0x7c),

@@ -182,7 +182,7 @@ EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t cpu, uint64_t va, uint64_t len)
 }
 
 __attribute__((import_module("thread"),import_name("callPulmu")))
-extern uint64_t call_pulmu(unsigned,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
+extern uint64_t call_pulmu(unsigned,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 
 /* Only after the first heat notification. Sample one call in 127 and
  * vote for (successor, retired length). The residual vote count is a
@@ -216,7 +216,7 @@ static unsigned pulmu_observe(struct pulmu_entry *entry, uint64_t next, uint64_t
 }
 
 uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint64_t cpu,
-                     uint64_t code, uint64_t budget, uint64_t mark_epoch, uint64_t stripes, unsigned threshold) {
+                     uint64_t code, uint64_t budget, uint64_t mark_epoch, uint64_t stripes, uint64_t pair, unsigned threshold) {
     struct pulmu_entry *entry = map->selected;
     /* A tight loop can alternate a full slice and an unusable tail.
      * Neither count that tail as a failed speculation nor time only it. */
@@ -226,7 +226,7 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
     const double start = timed ? pulmu_clock() : 0;
     uint64_t retired = 0;
     if (entry->cycle) {
-        retired = call_pulmu(entry->cycle-1,state,cpu,code,budget,mark_epoch,stripes);
+        retired = call_pulmu(entry->cycle-1,state,cpu,code,budget,mark_epoch,stripes,pair);
         /* A different callee can still retire the prefix before CALL.
          * Discount short budgets. Abandon a repeatedly wrong prediction
          * without losing the original translation or repeating a write. */
@@ -250,7 +250,7 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
     const unsigned learnable = !entry->cycle || (retired && retired >= entry->inline_length);
     const uint64_t traced = retired;
     if (!retired) {
-        retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes);
+        retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes,pair);
         if (retired != UINT64_MAX) {
             if (entry->kind == PULMU_TIER2) map->tier2_retired += retired;
             if (entry->kind == PULMU_INLINE || entry->kind == PULMU_PACK) {

@@ -159,6 +159,52 @@ fn store(b: *Block, host: Ref, size: u8, val: Ref) !void {
     _ = try b.effect(.{ .op = .store, .a = host, .b = val, .imm = size / 8 }, null);
 }
 
+fn locked(b: *Block, i: x86.Insn, next: u64) !void {
+    const s = try b.snapshot(next - i.raw.len);
+    const va = try memoryAddress(b, i, next);
+    const host = try probe(b, va, i.size, true, s);
+    const rhs = switch (i.kind) {
+        .inc, .dec => try b.imm(1),
+        .not_ => try b.imm(ir.widthMask(i.size)),
+        else => try read(b, i, i.src, i.size),
+    };
+    const rmw = ir.Atomic{ .size = i.size, .op = switch (i.kind) {
+        .add, .inc, .adc, .xadd => .add,
+        .sub, .dec, .sbb => .sub,
+        .and_ => .and_,
+        .or_ => .or_,
+        .xor, .not_ => .xor,
+        .xchg => .xchg,
+        .cmpxchg => .cmpxchg,
+        else => unreachable,
+    } };
+    const operand = if (i.kind == .adc or i.kind == .sbb) try b.binary(.add, rhs, b.state[ir.cf]) else rhs;
+    const acc = if (i.kind == .cmpxchg) try b.mask(b.state[0], i.size) else ir.none;
+    const old = try b.effect(.{ .op = .atomic, .imm = @bitCast(rmw), .a = host, .b = operand, .c = acc }, s);
+    // The atomic itself is the only memory access. Derive flags from its
+    // actual result even when another CPU has already changed the word.
+    switch (i.kind) {
+        .not_ => {},
+        .xchg => try write(b, i, i.src.reg, old),
+        .xadd => {
+            var op = i;
+            op.kind = .add;
+            _ = try alu(b, op, old, rhs);
+            try write(b, i, i.src.reg, old);
+        },
+        .cmpxchg => {
+            var op = i;
+            op.kind = .cmp;
+            _ = try alu(b, op, acc, old);
+            // A successful 32-bit comparison leaves the high half of RAX alone.
+            const before = b.state[0];
+            try write(b, i, 0, old);
+            b.state[0] = try b.select(b.state[ir.zf], before, b.state[0]);
+        },
+        else => _ = try alu(b, i, old, rhs),
+    }
+}
+
 fn destination(b: *Block, value: Ref, s: *const ir.Snapshot, link: ?u64) !void {
     if (link) |to| {
         // A linked destination has already passed the canonical check.
@@ -224,6 +270,7 @@ pub fn along(b: *Block, i: x86.Insn, next: u64, to: u64) !void {
 }
 
 pub fn instruction(b: *Block, i: x86.Insn, next: u64) !void {
+    if (i.raw.p_lock or (i.kind == .xchg and i.dst == .address)) return locked(b, i, next);
     const cc: u4 = @truncate(i.raw.op);
     switch (i.kind) {
         .nop => {},

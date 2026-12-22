@@ -12,7 +12,7 @@ index c3677fad..7fed026f 100644
 +const pulmu = @hasDecl(@import("kw_h"), "KW_PULMU");
 +extern fn pulmu_context() ?*anyopaque;
 +extern fn pulmu_lookup(table: *anyopaque, pc: u64) u64;
-+extern fn pulmu_enter(table: *anyopaque, slot: u32, x: u64, cpu: u64, code: u64, budget: u64, mark_epoch: u64, stripes: u64, threshold: u32) u64;
++extern fn pulmu_enter(table: *anyopaque, slot: u32, x: u64, cpu: u64, code: u64, budget: u64, mark_epoch: u64, stripes: u64, pair: u64, threshold: u32) u64;
 +
 +// Extra trace pages must already have a live execute translation and a
 +// published code mark on this CPU. A prediction must never raise a fault.
@@ -55,7 +55,7 @@ index c3677fad..7fed026f 100644
 +                _ = cpu.markCode(true, host & ~page_mask, chunkBits(off - prefix, off - prefix + span - 1));
 +                _ = epochCheck(cpu);
 +                const retired = pulmu_enter(functions.?, @truncate(hit >> 32), @intFromPtr(x),
-+                    @intFromPtr(cpu), host - prefix, left, @intFromPtr(&kwemu.x64_mark_epoch.v), @intFromPtr(&c.stripes16), shared_threshold);
++                    @intFromPtr(cpu), host - prefix, left, @intFromPtr(&kwemu.x64_mark_epoch.v), @intFromPtr(&c.stripes16), @intFromPtr(&@import("ctrl.zig").pair_lock), shared_threshold);
 +                if (retired != 0) {
 +                    left_region = false;
 +                    left -= retired;

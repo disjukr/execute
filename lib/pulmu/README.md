@@ -159,8 +159,16 @@ compiler itself is written in Zig and emits Wasm binaries directly.
   arguments for the GPRs, six arithmetic flags and two lanes per XMM
   register. It supports integer arithmetic, multiply, shifts, rotates,
   stack operations, control flow and selected legacy SSE/SSE2 moves and
-  logic. Floating-point arithmetic, VEX and locked operations still use
-  kwemu.
+  logic. Floating-point arithmetic and VEX still use kwemu.
+- An ordered atomic node implements aligned memory XCHG and locked
+  ADD, SUB, ADC, SBB, INC, DEC, AND, OR, XOR, NOT, XADD and CMPXCHG.
+  The CPU supplies the same pair lock used by kwemu for overlapping
+  aligned and unaligned operations. After checking write permission and
+  alignment, a translation attempts acquisition once. A busy lock or
+  unaligned operand resumes at the original instruction in kwemu. No
+  calls, polls or side exits can intervene between acquisition and release.
+  Each operation uses one Wasm atomic RMW and derives flags and register
+  results from its returned value.
 - Value numbering and constant folding share pure expressions. Backward
   liveness keeps needed values on the hot path, postpones exit-only flags
   and reconstructs guard-only values on a miss. Pure expressions with
@@ -299,6 +307,9 @@ pnpm --filter @disjukr/execute test:pulmu
 pnpm bench:pulmu
 pnpm bench:pulmu --godot
 pnpm bench:pulmu --godot --iterations 2000000 --split
+pnpm bench:pulmu --godot --detail
+pnpm bench:pulmu --inline
+pnpm bench:pulmu --dll link --detail
 ```
 
 The [differential harness](../tests/pulmu-harness.mjs) executes the generated
@@ -353,3 +364,14 @@ For an execution share, keep the latest counters for each `(group, pid, tid)` an
 divide total `retired` by total `charged`. The denominator includes kwemu's
 charges for repeated string operations. This is a measure of CPU coverage.
 Measure elapsed time separately with tracing disabled.
+
+Use `--detail` to rank entries by worker time in the diagnostic launches.
+The separate timed runs always disable tracing. With `onPulmu`, the
+`entries` snapshots in `pulmuStats` give per-translation counts, including
+the time and misses of a replaced tier. The worker reports them periodically
+and at exit. Keep the latest detailed snapshot for each thread. The test
+pages expose these rows as `window.pulmuFunctions()`. A `+leaf` label denotes
+a call linked at build time. The `trace` column is the subset of instructions
+retired by a dynamic cycle or call path. `longest` is the most instructions
+retired in a single dispatch. The `--dll link` fixture checks SID field
+addresses and last-error state through packaged KernelBase accessors.

@@ -50,6 +50,7 @@ pub const Op = enum {
     probe_write,
     load,
     store,
+    atomic,
     check_target,
     check_edge,
     check_aligned,
@@ -60,10 +61,18 @@ pub const Op = enum {
 
     pub fn ordered(op: Op) bool {
         return switch (op) {
-            .probe_read, .probe_write, .load, .store, .check_target, .check_edge, .check_aligned, .begin128, .load_lane, .store_lane, .end128 => true,
+            .probe_read, .probe_write, .load, .store, .atomic, .check_target, .check_edge, .check_aligned, .begin128, .load_lane, .store_lane, .end128 => true,
             else => false,
         };
     }
+};
+
+/// An ordered atomic returns the old, zero-extended value. a is the
+/// write-checked host address, b is the operand and c the optional expected value.
+pub const Atomic = packed struct(u64) {
+    op: enum(u8) { add, sub, and_, or_, xor, xchg, cmpxchg },
+    size: u8,
+    reserved: u48 = 0,
 };
 
 pub const Expr = struct {

@@ -80,9 +80,9 @@ pub const Code = struct {
         if (c.failed) return error.OutOfMemory;
         var m = Code{ .gpa = c.gpa };
         m.bytes("\x00asm\x01\x00\x00\x00");
-        // (func (param i64 i64 i64 i64 i64 i64) (result i64))
-        m.bytes(if (trace) "\x01\x12\x02" else "\x01\x0b\x01");
-        m.bytes("\x60\x06\x7e\x7e\x7e\x7e\x7e\x7e\x01\x7e");
+        // (func (param i64 i64 i64 i64 i64 i64 i64) (result i64))
+        m.bytes(if (trace) "\x01\x13\x02" else "\x01\x0c\x01");
+        m.bytes("\x60\x07\x7e\x7e\x7e\x7e\x7e\x7e\x7e\x01\x7e");
         if (trace) m.bytes("\x60\x03\x7e\x7e\x7e\x01\x7e");
         // (import "env" "memory" (memory i64 0 262144 shared))
         m.bytes(if (trace) "\x02\x1d\x02" else "\x02\x12\x01");
