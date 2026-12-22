@@ -160,9 +160,9 @@ Run `pnpm bench:pulmu --dll branch --detail` to exercise Shlwapi's
 JIT and dynamic Pulmu runs use the linked offline code. Pass a runtime
 from before a packaging change with `--baseline DIR` to isolate its effect.
 
-The [standard profile](standard.json) uses the Win64 UCRT allocation and
-math tests, Godot's 500,000-iteration GDScript loop, and the Chrome 159
-local navigation and restart test. It includes the interior entries and
+The [standard profile](standard.json) uses Win64 library benchmarks,
+Godot's 500,000-iteration GDScript loop, and the Chrome 159 local navigation
+and restart test. It includes preferred pack entries, interior entries and
 layout votes that survived verification. [Training](training.js) uses only the diagnostic launches
 of the current runtime. Each thread votes for a path length in an unlinked
 pack entry. A length must have more residual votes than half the total
@@ -202,11 +202,16 @@ sample and the final route at each RVA. Run `pnpm bench:pulmu --dll pack`
 to check searches across page boundaries with and without dynamic compilation.
 
 At runtime, an image mapping alone does not fetch a [pack](packs.js).
-The first hot or profiled candidate in a range requests its group. Serve
-`pulmu-*.bin` as binary files. The worker checks the SHA-256 of the
-compressed bytes before decompressing and binary-searching by RVA. Only
-requested bodies are compiled by the browser. Missing files or a mismatch
-leave the other execution paths available.
+The first hot or profiled candidate in a range requests the group's
+address table. The same file contains bodies observed in the training
+workload, including linked bodies and trained interior entries. The
+loader binary-searches the complete table by RVA. Only a matching record
+outside this set requires its group's `-extra.bin`. Two addresses sharing
+the same code and module use one copy even if only one was observed.
+Serve all `pulmu-*.bin` assets as binary files. The worker checks the SHA-256
+of each compressed file before decompression. Only requested bodies are
+compiled by the browser. Missing files or a mismatch leave the other
+execution paths available.
 
 The loader must identify a bundled mapping and the worker must match its
 entire code span before reusing a module. A changed or truncated span

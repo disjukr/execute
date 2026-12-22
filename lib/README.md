@@ -674,6 +674,9 @@ hold alternative providers selected by the runtime.
 | `pulmu-runtime.bin`, `pulmu-kernelbase.bin`, `pulmu-com.bin`, `pulmu-services.bin` | Load verified AMD64 runtime and service code on demand. | `pulmu`, `wine` |
 | `pulmu-desktop.bin`, `pulmu-graphics.bin`, `pulmu-fonts.bin` | Load verified AMD64 UI and graphics code on demand. | `pulmu`, `wine` |
 | `pulmu-icu-0.bin`, `pulmu-icu-1.bin`, `pulmu-icu-2.bin`, `pulmu-icu-3.bin` | Load only the relevant ranges of ICU code. | `pulmu`, `wine` |
+| `pulmu-runtime-extra.bin`, `pulmu-kernelbase-extra.bin`, `pulmu-com-extra.bin`, `pulmu-services-extra.bin` | Additional runtime and service bodies requested by a matching DLL entry. | `pulmu`, `wine` |
+| `pulmu-desktop-extra.bin`, `pulmu-graphics-extra.bin`, `pulmu-fonts-extra.bin` | Additional UI and graphics bodies requested by a matching DLL entry. | `pulmu`, `wine` |
+| `pulmu-icu-0-extra.bin`, `pulmu-icu-1-extra.bin`, `pulmu-icu-2-extra.bin`, `pulmu-icu-3-extra.bin` | Additional ICU bodies requested by a matching DLL entry. | `pulmu`, `wine` |
 | `d3d9-dxt.wasm` | Decode compressed texture blocks. | `wine/d3d9` |
 | `vulkan.js` | Translate SPIR-V to WGSL, reflect pipeline bindings and render with WebGPU. | `browser/graphics/spirv`, `browser/graphics/vulkan-runtime.js` |
 | `run.js`, `process-worker.js`, `server-worker.js`, `threads.js`, `process-services.js` | Load PE files, start workers and route requests between guest code and the browser. | `browser`, `build.js` |
