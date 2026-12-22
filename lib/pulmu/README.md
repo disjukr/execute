@@ -131,10 +131,16 @@ states. An interior entry has two additional samples with valid pointers in
 nonvolatile registers and different array indices. The verifier uses the
 Wine spec's argument types when available, checks cold
 probes and a changed source byte on each guarded page, and compares register state and memory after exactly
-the reported number of instructions. A mismatch fails the build. These
-samples cannot prove correctness on every path. Entries making no progress,
-single-instruction cases and service gates keep their existing execution
-paths. The reference CPU never ships.
+the reported number of instructions. If the first instruction cannot run
+in any sample, a fresh interpreter locates its first page fault. For a
+global, constant or import slot in a readable data section, the verifier
+maps that page with the linked bytes, zero-filled tail and PE write
+permission. It reruns the samples and compares the full extra page too.
+These bytes only seed the offline tests. At runtime the module still
+checks access and reads the live, relocated data. A mismatch fails the
+build. These samples cannot prove correctness on every path. Entries
+making no progress, single-instruction cases and service gates keep
+their existing execution paths. The reference CPU never ships.
 
 [Direct calls](link.js) at the end of a single block can include a
 second function in the same image. A short straight-line pair shares
