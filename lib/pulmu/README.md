@@ -69,8 +69,8 @@ go through Wine. Guest callbacks keep their individual dispatch boundaries.
 Simple last-error, status and PEB accessors use the guest's TEB directly,
 so the caller can trace through them without a breakpoint.
 
-With Pulmu enabled, the [build](precompile.js) also translates selected
-Win64 UCRT string and memory exports into Wasm. Their guarded modules and
+The [build](precompile.js) also translates the linked Win64 UCRT exports
+`strlen`, `wcslen`, `strcmp`, `wcscmp` and `memcmp` into Wasm for Pulmu. Their modules and
 source bytes ship inside the optional compiler worker. The loader must
 identify a bundled mapping and the worker must match its entire code span
 before reusing a module. A changed, truncated or relocated span goes
@@ -105,11 +105,13 @@ compiler itself is written in Zig and emits Wasm binaries directly.
   A block can reuse an address translation for the same permission and
   an equal or smaller access. Loads and stores remain ordered. A side exit can reuse the
   result of a load even if a later instruction overwrote its source.
-- [String scans](src/scan.zig) recognize a byte or word comparison with
-  zero followed by an address increment and a conditional back edge. A
-  16-byte SIMD read requires a warm translation for the entire vector.
-  The last scalar iteration sets the exact flags and PC. Short budgets
-  and page ends keep the original loop.
+- [String scans](src/scan.zig) recognize byte and word NUL tests, paired
+  string comparisons and bounded byte comparisons. Each SIMD read needs
+  a warm translation for the entire vector. A bounded comparison also
+  checks that the vector fits the remaining count. The compiler skips
+  only matching elements before the first mismatch or terminator. The
+  last scalar iteration restores the exact registers, flags and PC.
+  Short budgets and page ends keep the original loop.
 - [Loop optimization](src/affine.zig) recognizes nonzero tests and ordered
   comparisons on register-only self-loops. It proves constant strides on
   both sides of a comparison. With wrap excluded, checking both ends of

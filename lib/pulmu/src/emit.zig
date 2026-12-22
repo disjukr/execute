@@ -460,45 +460,92 @@ fn choose(c: *Code, conditional: bool, yes: u64, no: u64) void {
     } else c.lit(no);
 }
 
-// Keep the last iteration scalar, including the NUL or final nonzero
-// comparison. A cold or split 16-byte read simply skips the prefix. The
+fn scanVector(c: *Code, width: u8) void {
+    if (width == 8) {
+        c.bytes("\xfd\x5d\x00\x00"); // v128.load64_zero
+    } else c.bytes("\xfd\x00\x00\x00"); // v128.load
+}
+
+fn advanceScan(c: *Code, r: usize, unit: u8) void {
+    c.get(r);
+    c.get(pred);
+    if (unit == 2) c.bytes("\x42\x01\x86");
+    c.byte(0x7c);
+    c.set(r);
+}
+
+// Keep the last iteration scalar, including a NUL or mismatch.
+// A cold or split vector read simply skips the prefix. The
 // final scalar probe is guaranteed to hit the very same TLB translation
 // after a successful vector read. No store or poll separates the two.
 fn emitScan(c: *Code, b: *const ir.Block) void {
     const scan = b.scan.?;
-    const lanes = 16 / scan.unit;
+    const lanes = scan.lanes();
+    const width = lanes * scan.unit;
     const index = args + @as(usize, scan.index);
     c.get(index);
     if (scan.base) |base| {
         c.get(args + @as(usize, base));
         c.byte(0x7c);
     }
-    c.lit(scan.displacement);
-    c.byte(0x7c);
-    translationMiss(c, kw.jit.tlb_r_off, 16);
+    if (scan.displacement != 0) {
+        c.lit(scan.displacement);
+        c.byte(0x7c);
+    }
+    translationMiss(c, kw.jit.tlb_r_off, width);
     c.get(left);
-    c.lit(lanes * b.count);
-    c.bytes("\x54\x72\x45\x04\x40");
+    c.lit(lanes * scan.lap());
+    c.bytes("\x54\x72");
+    if (scan.right) |right| {
+        // Save the first translation in scratch space. Do not load from
+        // either address until both windows and the bound are checked.
+        c.load(tlb, kw.jit.tlb_r_off + 8);
+        c.get(va);
+        c.byte(0x7c);
+        c.set(stripe);
+        if (scan.limit) |limit| {
+            c.get(args + @as(usize, limit));
+            c.get(index);
+            c.byte(0x7d);
+            c.lit(lanes);
+            c.bytes("\x54\x72");
+            c.get(index);
+        } else c.lit(scan.unit);
+        c.get(args + @as(usize, right));
+        c.byte(0x7c);
+        translationMiss(c, kw.jit.tlb_r_off, width);
+        c.byte(0x72);
+    }
+    c.bytes("\x45\x04\x40");
     c.load(tlb, kw.jit.tlb_r_off + 8);
     c.get(va);
-    c.bytes("\x7c\xfd\x00\x00\x00"); // v128.load
-    c.bytes("\xfd\x0c" ++ "\x00" ** 16);
+    c.byte(0x7c);
+    scanVector(c, width);
+    if (scan.right != null) {
+        c.get(stripe);
+        scanVector(c, width);
+        if (scan.limit == null) c.indexed(0x22, temps); // reuse the same sample for the NUL test
+        c.bytes(if (scan.unit == 1) "\xfd\x24" else "\xfd\x2e"); // ne
+        if (scan.limit == null) c.get(temps);
+    }
+    if (scan.limit == null) {
+        c.bytes("\xfd\x0c" ++ "\x00" ** 16);
+        c.bytes(if (scan.unit == 1) "\xfd\x23" else "\xfd\x2d"); // eq
+        if (scan.right != null) c.bytes("\xfd\x50"); // mismatch or NUL
+    }
     if (scan.unit == 1) {
-        c.bytes("\xfd\x23\xfd\x64"); // i8x16.eq, i8x16.bitmask
+        c.bytes("\xfd\x64"); // i8x16.bitmask
     } else {
-        c.bytes("\xfd\x2d\xfd\x84\x01"); // i16x8.eq, i16x8.bitmask
+        c.bytes("\xfd\x84\x01"); // i16x8.bitmask
     }
     c.lit(@as(u64, 1) << @intCast(lanes - 1));
     c.bytes("\xa7\x72\x68\xad"); // cap the nonzero prefix with the last lane
     c.set(pred);
-    c.get(index);
-    c.get(pred);
-    if (scan.unit == 2) c.bytes("\x42\x01\x86");
-    c.byte(0x7c);
-    c.set(index);
+    advanceScan(c, index, scan.unit);
+    if (scan.right != null and scan.limit == null) advanceScan(c, args + @as(usize, scan.right.?), scan.unit);
     c.get(left);
     c.get(pred);
-    c.lit(b.count);
+    c.lit(scan.lap());
     c.bytes("\x7e\x7d");
     c.set(left);
     c.byte(0x0b);
@@ -526,12 +573,13 @@ fn emitPrefix(c: *Code, b: *const ir.Block, batch: *const affine.Batch) void {
 // edge always polls, so the incoming costs are final in address order.
 // A batched self-loop can consume an entire interval in one pass.
 fn pollAfter(g: Graph, pending: []u32, index: usize, no: u32, yes: u32) bool {
+    if (g.blocks[index].scan != null) return true;
     const count = pending[index] + g.blocks[index].count;
     for ([_]u32{ no, yes }) |to| {
         if (to == ir.none) continue;
         if (to <= index) return true;
         const next = &g.blocks[to];
-        if (next.condition != ir.none and next.taken == next.start) return true;
+        if (next.scan != null or (next.condition != ir.none and next.taken == next.start)) return true;
         if (count + next.count > kw.poll_interval) return true;
     }
     for ([_]u32{ no, yes }) |to| {
@@ -602,8 +650,8 @@ fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch, pend
     layout.jump(c, cursor, index, fallthrough, false);
 }
 
-fn assignLocals(b: *const ir.Block) u32 {
-    var local: u32 = temps;
+fn assignLocals(b: *const ir.Block, first: u32) u32 {
+    var local = first;
     for (b.nodes.items) |*n| {
         if (n.live == .dead or n.e.op == .constant or n.e.op == .rip) continue;
         // A pure, single-consumer expression can be generated directly
@@ -625,13 +673,18 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph, folded: *u32, unrolled: *u32) ![]c
     layout.begin(&c, cursor);
     const pending = try gpa.alloc(u32, g.blocks.len);
     @memset(pending, 0);
-    var locals: u32 = temps;
+    const vector = for (g.blocks) |b| {
+        const scan = b.scan orelse continue;
+        if (scan.right != null and scan.limit == null) break true;
+    } else false;
+    const first = @as(u32, temps) + @intFromBool(vector);
+    var locals = first;
     for (g.blocks, 0..) |b, i| {
         layout.start(&c, i);
-        locals = @max(locals, assignLocals(&b));
+        locals = @max(locals, assignLocals(&b, first));
         if (try affine.plan(gpa, &b)) |*batch| {
             if (batch.unrolled) unrolled.* += 1 else folded.* += 1;
-            locals = @max(locals, assignLocals(&batch.gate), assignLocals(&batch.prefix));
+            locals = @max(locals, assignLocals(&batch.gate, first), assignLocals(&batch.prefix, first));
             emitBlock(&c, g, i, batch, pending, layout);
         } else {
             emitBlock(&c, g, i, null, pending, layout);
@@ -639,7 +692,7 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph, folded: *u32, unrolled: *u32) ![]c
     }
     layout.finish(&c);
     leave(&c, g.changed);
-    return c.module(locals - entry, false);
+    return c.module(locals - entry, false, if (vector) temps - entry else null);
 }
 
 // A trace can cross pages through calls, returns and indirect jumps.
@@ -672,7 +725,7 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace) ![]const u8 {
     c.bytes("\x02\x40\x03\x40"); // exit block, loop
     var locals: u32 = temps;
     for (trace.blocks, 0..) |*b, i| {
-        locals = @max(locals, assignLocals(b));
+        locals = @max(locals, assignLocals(b, temps));
         expressions(&c, b, .hot, 1);
         c.get(left);
         c.lit(b.count);
@@ -694,5 +747,5 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace) ![]const u8 {
     }
     c.bytes("\x0c\x00\x0b\x0b");
     leave(&c, trace.changed);
-    return c.module(locals - entry, true);
+    return c.module(locals - entry, true, null);
 }

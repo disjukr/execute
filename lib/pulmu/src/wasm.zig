@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Minimal binary writer for a single, relocatable memory64 function.
-//! All addresses, integer expressions and locals are i64. Wasm uses i32
-//! only for conditions, branch indices and narrow memory operations.
+//! Addresses and integer expressions are i64. A string comparison may
+//! also need one v128 scratch local to reuse a single guest read.
 const std = @import("std");
 
 pub const Code = struct {
@@ -76,7 +76,7 @@ pub const Code = struct {
         c.bytes("\x04\x40\x42\x00\x0f\x0b"); // if return 0 end
     }
 
-    pub fn module(c: *Code, locals: u32, trace: bool) ![]const u8 {
+    pub fn module(c: *Code, locals: u32, trace: bool, vector: ?u32) ![]const u8 {
         if (c.failed) return error.OutOfMemory;
         var m = Code{ .gpa = c.gpa };
         m.bytes("\x00asm\x01\x00\x00\x00");
@@ -91,8 +91,15 @@ pub const Code = struct {
         m.bytes("\x03\x02\x01\x00\x07\x05\x01\x01f\x00");
         m.byte(@intFromBool(trace));
         var decl = Code{ .gpa = c.gpa };
-        decl.byte(1);
-        decl.uint(locals);
+        if (vector) |at| {
+            decl.byte(3);
+            decl.uint(at);
+            decl.bytes("\x7e\x01\x7b");
+            decl.uint(locals - at - 1);
+        } else {
+            decl.byte(1);
+            decl.uint(locals);
+        }
         decl.byte(0x7e);
         const len = decl.data.items.len + c.data.items.len;
         const size_bytes = if (len == 0) 1 else (64 - @clz(len) + 6) / 7;
