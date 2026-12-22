@@ -80,6 +80,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
       if (out.id !== "status" || out.textContent === "Running") return null;
       return {code:out.textContent.replace(/^Exit code /,""), ms:Number(data.elapsed), stats:{
         retired:data.retired, charged:data.charged, learned:data.profiled === "yes",
+        startup:{ready:Number(data.ready ?? 0),pending:Number(data.pending ?? 0)},
         reasons:{profile:data.compiled?.split(",").filter(s=>s==="profile").length},
       }};
     }).toString()+')()'),godot ? 3600 : 300);
@@ -92,7 +93,8 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         "No verified Pulmu execution. Check that the runtime matches this checkout.");
       console.log("  Pulmu "+stats.retired+" / "+stats.charged+" charged instructions ("+
         (100*Number(stats.retired)/Number(stats.charged)).toFixed(1)+"%), "+
-        (stats.reasons.profile ?? 0)+" from profile");
+        (stats.reasons.profile ?? 0)+" from profile, startup "+(stats.startup?.ready ?? 0)+
+        " ready + "+(stats.startup?.pending ?? 0)+" pending");
     }
     return result;
   }

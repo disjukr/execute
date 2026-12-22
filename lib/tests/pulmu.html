@@ -36,6 +36,7 @@ try {
         result.dataset.profiled = "yes";
       } else {
         events.push(event.reason);
+        if (event.startup) result.dataset[event.startup] = String(1 + Number(result.dataset[event.startup] ?? 0));
         result.dataset.compiled = events.join(",");
       }
     },

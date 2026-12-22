@@ -15,10 +15,13 @@ for setup and tracing. The guest never has to wait for a compiler job.
 ## How an address reaches the CPU
 
 1. The server starts a [compiler worker](worker.js) and reads a launch
-   profile while the process starts. On PE load the [client](client.js)
-   submits the main entry point and candidate addresses from that profile.
-   It snapshots executable bytes after relocation, under the worker's
-   mapping lease. Only the snapshot goes to the compiler.
+   profile. [Startup compilation](startup.js) uses the main executable's
+   file-backed code at its entry point and previously hot relative
+   addresses while the process worker initializes. On PE load the
+   [client](client.js) snapshots the mapped bytes under its mapping lease.
+   A startup module is usable only if its full span fits the live range
+   and every byte matches. A relocation or a shorter range causes a fresh
+   compilation from mapped bytes. The compiler never sees process memory.
 2. During execution the [broker](broker.js) also sees kwemu's shared JIT
    publications and subscriptions. For each hot PC, the client searches
    the sorted AMD64 runtime function entries in the PE exception directory.
@@ -108,6 +111,9 @@ replay and changes live code between calls on several guest threads.
 
 For diagnostics pass an `onPulmu` handler to `ExecuteDesktop`. Events report
 successful compilation, persisted profile entries and per-thread counters.
+On a `pulmuCompiled` event, `startup` records whether a verified startup job
+was already complete (`ready`) or still running (`pending`) when the
+loader requested the mapped address. It is absent for ordinary translations.
 For an execution share, keep the latest counters for each PID and TID and
 divide total `retired` by total `charged`. The denominator includes kwemu's
 charges for repeated string operations. This is a measure of CPU coverage.

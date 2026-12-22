@@ -244,7 +244,9 @@ for this origin. Restarting the server on a new port starts a new profile.
 To trace compilation and actual execution, append `#trace-pulmu` to the
 URL before loading it and enable verbose console messages. The counters
 are cumulative per guest thread. Run `window.pulmuStats()` in the host
-console for a summary. Leave tracing off for timing runs.
+console for a summary. The `startup` counters show how many translations
+of file bytes were ready or pending when requested by the loader and
+subsequently matched the live code. Leave tracing off for timing runs.
 
 ```sh
 pnpm bench:pulmu

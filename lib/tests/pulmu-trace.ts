@@ -4,6 +4,7 @@ import type { PulmuEvent } from "../browser/index";
 function collect() {
   const threads = new Map<string, Extract<PulmuEvent, {kind:"pulmuStats"}>>();
   const reasons = {entry:0, pdata:0, hot:0, profile:0};
+  const startup = {ready:0, pending:0};
   let folded = 0, unrolled = 0, learned = 0;
   Object.assign(window, {
     pulmuStats() {
@@ -16,7 +17,7 @@ function collect() {
       }
       return {
         retired:String(retired), charged:String(charged), calls:String(calls), misses:String(misses),
-        threads:threads.size, learned, folded, unrolled, reasons:{...reasons},
+        threads:threads.size, learned, folded, unrolled, reasons:{...reasons}, startup:{...startup},
       };
     },
   });
@@ -26,6 +27,7 @@ function collect() {
       if (!event.final) return;
     } else if (event.kind === "pulmuCompiled") {
       ++reasons[event.reason];
+      if (event.startup) ++startup[event.startup];
       folded += event.foldedLoops;
       unrolled += event.unrolledLoops;
     } else ++learned;
