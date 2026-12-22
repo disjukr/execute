@@ -85,9 +85,11 @@ pub const Node = struct {
     live: Live = .dead,
     uses: u8 = 0,
     hoisted: bool = false,
+    pinned: bool = false,
     local: u32 = 0,
     rebuilt: usize = 0,
     guard: ?*const Snapshot = null,
+    translation: ?*const Node = null,
 };
 
 pub fn widthMask(width: u8) u64 {

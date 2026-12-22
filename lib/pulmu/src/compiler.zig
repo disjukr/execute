@@ -5,6 +5,7 @@ const affine = @import("affine.zig");
 const propagation = @import("sccp.zig");
 const Flow = @import("flow.zig").Flow;
 const backend = @import("emit.zig");
+const memory_ssa = @import("memory.zig");
 const trace = @import("trace.zig");
 
 var arena = std.heap.ArenaAllocator.init(std.heap.wasm_allocator);
@@ -20,6 +21,7 @@ var unrolled: u32 = 0;
 var propagated: propagation.Stats = .{};
 var analysis: ?Flow = null;
 var reused: u32 = 0;
+var proofs: memory_ssa.Stats = .{};
 
 export fn prepare(len: u32) ?[*]u8 {
     _ = arena.reset(.retain_capacity);
@@ -35,6 +37,7 @@ export fn prepare(len: u32) ?[*]u8 {
     propagated = .{};
     analysis = null;
     reused = 0;
+    proofs = .{};
     if (len == 0 or len > 4096) return null;
     input = arena.allocator().alloc(u8, len) catch return null;
     return input.ptr;
@@ -132,6 +135,25 @@ export fn gvn() bool {
 
 export fn reusedValues() u32 {
     return reused;
+}
+
+export fn memorySSA() bool {
+    const g = graph orelse return false;
+    const flow = analysis orelse return false;
+    proofs = memory_ssa.run(arena.allocator(), g, flow) catch return false;
+    return true;
+}
+
+export fn removedGuards() u32 {
+    return proofs.guards;
+}
+
+export fn memoryPhis() u32 {
+    return proofs.phis;
+}
+
+export fn subranges() u32 {
+    return proofs.subranges;
 }
 
 export fn liveness() bool {

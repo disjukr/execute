@@ -268,7 +268,7 @@ fn sideExit(c: *Code, b: *const ir.Block, s: *const ir.Snapshot, depth: usize) v
 // Guard exactly the same CPU data TLB used by kwemu. Index by the first
 // byte, match the last byte's VPN. A split, unfilled entry, missing
 // permission or code-marked write returns to the dispatcher before the op.
-fn translationMiss(c: *Code, offset: usize, size: u64) void {
+fn translationSlot(c: *Code) void {
     const Tlb = @typeInfo(@FieldType(Priv, "tlb_r")).array.child;
     comptime {
         std.debug.assert(@sizeOf(Tlb) == 16 and @offsetOf(Tlb, "tag") == 0 and @offsetOf(Tlb, "add") == 8);
@@ -281,6 +281,10 @@ fn translationMiss(c: *Code, offset: usize, size: u64) void {
     c.byte(0x88);
     c.lit((kw.mmu.dtlb_n - 1) << 4);
     c.bytes("\x83\x7c");
+}
+
+fn translationMiss(c: *Code, offset: usize, size: u64) void {
+    translationSlot(c);
     c.indexed(0x22, tlb);
     c.mem(0x29, 3, offset);
     c.get(va);
@@ -296,9 +300,22 @@ fn translationMiss(c: *Code, offset: usize, size: u64) void {
 }
 
 fn translate(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
+    if (n.translation) |source| {
+        c.get(source.local);
+        c.lit(n.e.imm);
+        c.byte(0x7c);
+        return;
+    }
     const offset = if (n.e.op == .probe_write) @as(usize, kw.jit.tlb_w_off) else @as(usize, kw.jit.tlb_r_off);
-    translationMiss(c, offset, n.e.imm);
-    sideExit(c, b, n.guard.?, depth);
+    if (n.guard) |s| {
+        translationMiss(c, offset, n.e.imm);
+        sideExit(c, b, s, depth);
+    } else {
+        // All incoming edges proved this TLB entry, but through
+        // different definitions. Read only its stable addend.
+        translationSlot(c);
+        c.set(tlb);
+    }
     c.load(tlb, offset + 8);
     c.get(va);
     c.byte(0x7c);
@@ -352,6 +369,7 @@ fn end128(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
 fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
     for (b.nodes.items) |n| {
         if (n.live != live or n.local == ir.none or n.hoisted) continue;
+        if (n.translation != null and n.e.imm == 0) continue;
         const e = n.e;
         if (e.op == .constant or e.op == .rip) continue;
         if (e.a != ir.none) get(c, b, e.a);
@@ -666,7 +684,11 @@ fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch, pend
 fn assignLocals(b: *const ir.Block, first: u32) u32 {
     var local = first;
     for (b.nodes.items) |*n| {
-        if (n.live == .dead or n.e.op == .constant or n.e.op == .rip or n.hoisted) continue;
+        if (n.live == .dead or n.e.op == .constant or n.e.op == .rip or n.hoisted or n.pinned) continue;
+        if (n.translation != null and n.e.imm == 0) {
+            n.local = n.translation.?.local;
+            continue;
+        }
         // A pure, single-consumer expression can be generated directly
         // on the Wasm operand stack, even across argument shuffles.
         if (n.uses == 1 and !n.e.op.ordered()) {
@@ -698,6 +720,15 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph, options: Options) ![]const u8 {
         if (scan.right != null and scan.limit == null) break true;
     } else false;
     var first = @as(u32, temps) + @intFromBool(vector);
+    // A reused host pointer must survive the local shuffles of every
+    // intervening block, including a branch around its last use.
+    for (g.blocks) |b| {
+        for (b.nodes.items) |*n| {
+            if (!n.pinned) continue;
+            n.local = first;
+            first += 1;
+        }
+    }
     const groups = options.motion.groups;
     for (groups) |group| {
         for (group.items) |move| {
