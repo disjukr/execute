@@ -92,12 +92,56 @@ pub const Trace = struct {
         if (path.blocks.len != 1) return path;
         const tail = members[2];
         const d = (try cfg.Decoded.decode(gpa, tail.bytes, tail.prefix)) orelse return path;
-        var g = try d.graphAt(gpa, tail.origin(), path.blocks[0]);
+        var g = try d.graphAt(gpa, tail.origin(), path.blocks[0], .indirect);
         if (g.blockIndex(end) != 1) return path;
         g.liveness();
         path.members = members;
         path.continuation = g;
         return path;
+    }
+
+    // A PE import thunk has a single memory-indirect jump. Lift the
+    // actual operand and guard its target before entering the DLL. The
+    // destination is a full CFG and its indirect exits can go anywhere.
+    pub fn forward(gpa: std.mem.Allocator, members: []const Member, d: cfg.Decoded) !Trace {
+        const from = members[members.len - 2];
+        const to = members[members.len - 1];
+        const i = from.decode(0) orelse return error.NoPath;
+        if (from.retired != 1 or from.prefix != 0 or i.raw.len != from.bytes.len or
+            i.kind != .indirect or i.src != .address or
+            (from.pc < to.origin() + to.bytes.len and to.origin() < from.pc + from.bytes.len)) return error.NoPath;
+        var header = ir.Block.init(gpa, members[0].pc);
+        var rejoin: cfg.Decoded.Rejoin = .none;
+        if (members.len == 3) {
+            // A hot caller preceding a thunk can itself be the return
+            // address. Keep that loop in Wasm even when the callee has
+            // arbitrarily many internal branches and loop iterations.
+            const caller = members[0];
+            if (caller.retired >= kw.poll_interval or caller.pc == from.pc or
+                (caller.pc >= to.origin() and caller.pc < to.origin() + to.bytes.len)) return error.NoPath;
+            const steps = try caller.path(gpa, from.pc);
+            for (steps, 0..) |frame, k| {
+                const op = caller.decode(frame.at).?;
+                const next = caller.origin() + frame.at + op.raw.len;
+                const last = k + 1 == steps.len;
+                if (last and op.kind == .call and next == caller.pc) rejoin = .ret;
+                header.count += 1;
+                try lift.along(&header, op, next, if (last) from.pc else caller.origin() + steps[k + 1].at);
+            }
+        }
+        header.count += 1;
+        try lift.along(&header, i, from.pc + i.raw.len, to.pc);
+        header.next = to.pc;
+        const g = try d.graphAt(gpa, to.origin(), header, rejoin);
+        if (g.blockIndex(to.pc) != 1) return error.NoPath;
+        return .{
+            .members = members,
+            .end = to.pc,
+            .blocks = g.blocks[0..1],
+            .continuation = g,
+            .changed = 0,
+            .loads = 0,
+        };
     }
 
     pub fn build(gpa: std.mem.Allocator, members: []const Member, end: ?u64) !Trace {

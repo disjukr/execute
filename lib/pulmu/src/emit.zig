@@ -836,7 +836,7 @@ fn emitBody(prelude: Code, g: Graph, options: Options) ![]const u8 {
 // A trace can cross pages through calls, returns and indirect jumps.
 // Check all executable mappings and bytes before touching guest state.
 // Keep the register file in locals over successive laps of the cycle.
-pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace, packaged: bool) ![]const u8 {
+pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace, checked_entry: bool, options: Options) ![]const u8 {
     var c = Code{ .gpa = gpa };
     checkEntry(&c, trace.blocks[0].count);
     c.get(entry);
@@ -858,10 +858,10 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace, packaged: bool) ![]const 
         c.rejectIf();
     }
     for (trace.members, 0..) |member, i| {
-        // A packaged pair owns the regular slot. The CPU has translated
+        // For packaged pairs and import thunks the CPU has translated
         // and marked precisely the caller's span, and supplied its live
         // pointer in code. The callee still needs a nonfaulting probe.
-        if (packaged and i == 0) {
+        if (checked_entry and i == 0) {
             checkBytes(&c, member.bytes);
             continue;
         }
@@ -878,7 +878,7 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace, packaged: bool) ![]const 
     }
     if (trace.continuation) |g| {
         loadState(&c, g.loads);
-        return emitBody(c, g, .{});
+        return emitBody(c, g, options);
     }
     loadState(&c, trace.loads);
     c.bytes("\x02\x40"); // exit block

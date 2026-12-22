@@ -86,6 +86,10 @@ export fn opportunities() u32 {
     var hints: u32 = if (g.blocks.len > 1) 1 else 0;
     if (scans != 0) hints |= 4;
     if (decoded.?.calls) hints |= 16;
+    if (g.blocks.len == 1 and g.blocks[0].count == 1) {
+        const i = decoded.?.insns[decoded.?.entry].?;
+        if (i.kind == .indirect and i.src == .address) hints |= 32;
+    }
     var probes: usize = 0;
     for (g.blocks, 0..) |b, i| {
         if (b.condition != @import("ir.zig").none and g.blockIndex(b.taken) <= i) hints |= 8;
@@ -207,8 +211,11 @@ export fn liveness() bool {
 
 export fn vectorize() bool {
     const g = graph orelse return false;
-    for (g.blocks) |*b| {
-        b.scan = @import("scan.zig").recognize(b, decoded.?.insns);
+    for (g.blocks[@intFromBool(g.linked)..]) |*b| {
+        var relative = b.*;
+        relative.start -= g.origin;
+        relative.taken -%= g.origin;
+        b.scan = @import("scan.zig").recognize(&relative, decoded.?.insns);
         if (b.scan != null) scans += 1;
     }
     return true;
@@ -298,15 +305,19 @@ export fn linkedInfo() ?[*]const u32 {
 // A call may enter a DLL more than 4 GiB from its caller. PCs belong
 // to the current worker only. Persistent profiles still use image RVAs.
 export fn compileTrace() ?[*]const u8 {
-    return compileMembers(null, false, false);
+    return compileMembers(null, false, false, false);
+}
+
+export fn compileForward() ?[*]const u8 {
+    return compileMembers(null, false, false, true);
 }
 
 export fn compilePath(end: u64, continuation: bool, packaged: bool) ?[*]const u8 {
     if (end >> 47 != 0) return null;
-    return compileMembers(end, continuation, packaged);
+    return compileMembers(end, continuation, packaged, false);
 }
 
-fn compileMembers(end: ?u64, continuation: bool, packaged: bool) ?[*]const u8 {
+fn compileMembers(end: ?u64, continuation: bool, packaged: bool, forward: bool) ?[*]const u8 {
     const gpa = arena.allocator();
     var members: std.ArrayList(trace.Member) = .empty;
     var rest = input;
@@ -322,11 +333,26 @@ fn compileMembers(end: ?u64, continuation: bool, packaged: bool) ?[*]const u8 {
         members.append(gpa, .{ .pc = pc, .prefix = pre, .retired = retired, .bytes = rest[0..len] }) catch return null;
         rest = rest[len..];
     }
+    if (forward) {
+        if (members.items.len != 2 and members.items.len != 3) return null;
+        const to = members.items[members.items.len - 1];
+        decoded = cfg.Decoded.decode(gpa, to.bytes, to.prefix) catch return null;
+        var path = trace.Trace.forward(gpa, members.items, decoded orelse return null) catch return null;
+        graph = path.continuation;
+        if (!vectorize() or !sccp() or !controlFlow() or !gvn() or !memorySSA() or
+            !liveness() or !licm() or !loops(true)) return null;
+        path.continuation = graph;
+        path.blocks = graph.?.blocks[0..1];
+        options.batches = batches;
+        options.repeat_scan = true;
+        output = backend.emitTrace(gpa, path, true, options) catch return null;
+        return output.ptr;
+    }
     const path = if (continuation)
         trace.Trace.withContinuation(gpa, members.items, end.?) catch return null
     else
         trace.Trace.build(gpa, members.items, end) catch return null;
     if (packaged and (path.members.len != 2 or path.members[0].prefix != 0 or path.blocks.len != 1)) return null;
-    output = backend.emitTrace(gpa, path, packaged) catch return null;
+    output = backend.emitTrace(gpa, path, packaged, .{}) catch return null;
     return output.ptr;
 }

@@ -58,13 +58,15 @@ pub const Decoded = struct {
     }
 
     pub fn graph(d: Decoded, gpa: std.mem.Allocator) !Graph {
-        return d.graphAt(gpa, 0, null);
+        return d.graphAt(gpa, 0, null, .none);
     }
 
     // A sampled call/return pair can lead into a full, branching
     // continuation. Keep guest PCs in the IR, and index only the bytes
     // of this span plus the separately checked inlined entry.
-    pub fn graphAt(d: Decoded, gpa: std.mem.Allocator, origin: u64, header: ?ir.Block) !Graph {
+    pub const Rejoin = enum { none, indirect, ret };
+
+    pub fn graphAt(d: Decoded, gpa: std.mem.Allocator, origin: u64, header: ?ir.Block, rejoin: Rejoin) !Graph {
         const entry = d.entry;
         const bytes = d.bytes;
         const first = d.first;
@@ -91,8 +93,8 @@ pub const Decoded = struct {
                 offset += i.raw.len;
                 block.next = origin + offset;
                 block.count += 1;
-                if (header != null and i.kind == .indirect) {
-                    // A changed indirect jump side-exits at the JMP.
+                if ((rejoin == .indirect and i.kind == .indirect) or (rejoin == .ret and i.kind == .ret)) {
+                    // An unexpected destination side-exits before JMP or RET.
                     try lift.along(&block, i, block.next, header.?.start);
                     block.next = header.?.start;
                 } else try lift.instruction(&block, i, block.next);

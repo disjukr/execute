@@ -259,6 +259,17 @@ The new version has to run hot itself before
 it can earn a Tier 2 launch preference and persistent Wasm entry. This
 updates the original launch count only once.
 
+An indirect memory jump in its own one-instruction translation can be a
+PE import thunk. It collects a target vote during its first heat window.
+When the target is stable and the estimated savings cover the cost, the
+worker lowers the jump and the complete available destination CFG together.
+If a hot caller led into this thunk, its observed path can form the first
+block. A return to the same caller resumes directly in the graph. The
+generated code checks the live jump operand, all source spans and any
+predicted return before committing its stack adjustment. The ordinary
+dispatch entries stay available on a miss. Use `pnpm bench:pulmu --dll thunk`
+to exercise this path on variable-length calls into UCRT.
+
 There are three dynamic caches.
 
 - A guest thread owns its callable functions and dispatch slots.

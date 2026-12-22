@@ -14,7 +14,7 @@ const {values} = parseArgs({options:{
   baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, detail:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--hot | --inline | --dll teb|heap|alloc|crt|pack|link | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
+  console.log("pnpm bench:pulmu [--hot | --inline | --dll teb|heap|alloc|crt|pack|link|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.");
   process.exit(0);
 }
@@ -25,6 +25,7 @@ const dlls = {
   crt:{fixture:"crt", description:"Win64 UCRT, 400,000 length and comparison calls across pages"},
   pack:{fixture:"pack", description:"Win64 UCRT, 300,000 string searches in lazy DLL modules"},
   link:{fixture:"link", description:"Win64 KernelBase, 300,000 SID field lookups with last-error checks"},
+  thunk:{fixture:"thunk", description:"Win64 UCRT, 1,000,000 variable-length calls through an import jump"},
 };
 if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll "+Object.keys(dlls).join(", "));
 const dll = dlls[values.dll];
@@ -174,7 +175,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
       if (stats.tiers?.tier2)
         console.log("    Tier 2   "+stats.tier2Retired+" instructions in "+stats.tiers.tier2+" entries, "+stats.reasons.promote+" promotions");
       if (stats.paths)
-        console.log("    Inlined   "+stats.inlinedRetired+" instructions in "+stats.paths+" call paths");
+        console.log("    Inlined   "+stats.inlinedRetired+" instructions in "+stats.paths+" paths including "+(stats.forwards ?? 0)+" import jumps");
       if (stats.execution?.cpuMs) {
         const {cpuMs,pulmuMs,serviceMs,installMs} = stats.execution;
         const c = stats.compilation;
@@ -217,7 +218,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   // Verify selection and execution separately so per-slice telemetry
   // cannot inflate the measured cost of one CPU tier.
   console.log("Unmeasured warm-up and profile verification");
-  const packaged = ["crt","pack","link"].includes(values.dll);
+  const packaged = ["crt","pack","link","thunk"].includes(values.dll);
   await run("jit", packaged);
   const cold = await run("pulmu",true);
   assert.ok(cold.stats.learned, "No launch profile written");
@@ -226,6 +227,8 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
     assert.ok(cold.stats.paths > 0 && Number(cold.stats.inlinedRetired)>0, "No live call inlining");
     assert.ok(warm.stats.replayed > 0 && Number(warm.stats.inlinedRetired)>0, "No inlined launch hint reused");
   }
+  if (values.dll === "thunk")
+    assert.ok(warm.stats.forwards > 0 && Number(warm.stats.inlinedRetired) > 0, "No inlined import jump");
   if (values.hot) {
     assert.ok(cold.stats.reasons.promote > 0 && Number(cold.stats.tier2Retired)>0, "No live Tier 2 promotion");
     assert.ok(warm.stats.tiers.tier2 > warm.stats.reasons.promote && Number(warm.stats.tier2Retired)>0,

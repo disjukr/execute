@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Private to one worker. Registration happens between CPU slices. The
  * browser owns the funcrefs, the guest never receives these addresses. */
-enum pulmu_kind { PULMU_BASE, PULMU_INLINE, PULMU_PACK, PULMU_TIER2, PULMU_CANDIDATE };
+enum pulmu_kind { PULMU_BASE, PULMU_INLINE, PULMU_PACK, PULMU_TIER2, PULMU_CANDIDATE, PULMU_JUMP };
 struct pulmu_window {
     uint64_t retired, successor, sampled;
     double elapsed;
@@ -218,6 +218,10 @@ static unsigned pulmu_observe(struct pulmu_entry *entry, uint64_t next, uint64_t
 uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint64_t cpu,
                      uint64_t code, uint64_t budget, uint64_t mark_epoch, uint64_t stripes, uint64_t pair, unsigned threshold) {
     struct pulmu_entry *entry = map->selected;
+    /* A one-instruction import jump is expensive per retired instruction.
+     * Collect its target vote in the first heat window. */
+    if (entry->kind == PULMU_JUMP && !entry->cycle && !entry->heat && !entry->window.interval)
+        entry->window.interval = threshold;
     /* A tight loop can alternate a full slice and an unusable tail.
      * Neither count that tail as a failed speculation nor time only it. */
     const int observing = entry->window.interval != 0 && budget >= entry->required;

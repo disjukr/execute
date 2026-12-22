@@ -108,7 +108,7 @@ export type PulmuEvent = {group:number; pid:number} & (
      cache?:"joined"|"memory"|"disk"|"inline"|"pack";
      startup?:"ready"|"pending"; elapsed:number; foldedLoops:number; unrolledLoops:number}
   | {kind:"pulmuProfiled"; pc:bigint; cached?:boolean}
-  | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean; inline?:boolean; metrics?:PulmuMetrics}
+  | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean; inline?:boolean; forward?:boolean; metrics?:PulmuMetrics}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
      /** Cumulative samples by translation, on exit and periodically during execution.
       * traced is the subset retired by a cycle or inline path. */

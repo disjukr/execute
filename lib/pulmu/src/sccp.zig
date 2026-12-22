@@ -97,9 +97,11 @@ pub fn run(gpa: std.mem.Allocator, g: *Graph) !Stats {
     // guest offsets for RIP-relative operands, budgets and side exits.
     var count: u32 = 0;
     for (g.blocks, inputs) |*b, *in| {
-        const pc: usize = @intCast(b.start);
+        // The separately guarded header of a linked graph owns no
+        // position in the callee's (possibly very distant) byte range.
+        const pc: ?usize = if (g.linked and b == &g.blocks[0]) null else @intCast(b.start - g.origin);
         if (!in.reachable) {
-            g.index[pc] = ir.none;
+            if (pc) |at| g.index[at] = ir.none;
             stats.removed += 1;
             continue;
         }
@@ -119,7 +121,7 @@ pub fn run(gpa: std.mem.Allocator, g: *Graph) !Stats {
                 if (conditional and b.condition == ir.none) stats.folded += 1;
             }
         }
-        g.index[pc] = count;
+        if (pc) |at| g.index[at] = count;
         g.blocks[count] = b.*;
         count += 1;
     }
