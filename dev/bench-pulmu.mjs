@@ -207,7 +207,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
           for (const row of rows.slice(0,20)) {
             const {elapsed,image,rva,tier,cache,linked,calls,retired,misses,traced,longest} = row;
             console.log("    "+elapsed.toFixed(2).padStart(8)+"  "+(image || "?")+"+0x"+rva.toString(16)+
-              "  "+tier+"/"+(cache ?? "fresh")+(linked ? "+leaf" : "")+"  "+[calls,retired,misses,traced,longest].join("  "));
+              "  "+tier+"/"+(cache ?? "fresh")+(linked ? "+call" : "")+"  "+[calls,retired,misses,traced,longest].join("  "));
           }
         }
         if (values.dll === "link" && (name === "pulmu" || name === "jit"))

@@ -312,24 +312,37 @@ export fn linkedInfo() ?[*]const u32 {
 // Unbound traces use the current worker's PCs. Portable traces use
 // RVAs and each foreign image has its own immutable Wasm global.
 export fn compileTrace() ?[*]const u8 {
-    return compileMembers(null, false, false, false, false);
+    return compileMembers(.{});
 }
 
 export fn compileForward() ?[*]const u8 {
-    return compileMembers(null, false, false, true, false);
+    return compileMembers(.{ .forward = true });
+}
+
+export fn compileDirect() ?[*]const u8 {
+    return compileMembers(.{ .direct = true });
 }
 
 export fn compilePath(end: u64, continuation: bool, packaged: bool) ?[*]const u8 {
     if (end >> 47 != 0) return null;
-    return compileMembers(end, continuation, packaged, false, false);
+    return compileMembers(.{ .end = end, .continuation = continuation, .packaged = packaged });
 }
 
 export fn compileBound(end: u64, open: bool, continuation: bool, forward: bool) ?[*]const u8 {
     if (end >> 32 != 0 or (continuation and !open) or (open and forward)) return null;
-    return compileMembers(if (open) end else null, continuation, false, forward, true);
+    return compileMembers(.{ .end = if (open) end else null, .continuation = continuation, .forward = forward, .bound = true });
 }
 
-fn compileMembers(end: ?u64, continuation: bool, packaged: bool, forward: bool, bound: bool) ?[*]const u8 {
+const TraceOptions = struct {
+    end: ?u64 = null,
+    continuation: bool = false,
+    packaged: bool = false,
+    forward: bool = false,
+    direct: bool = false,
+    bound: bool = false,
+};
+
+fn compileMembers(opt: TraceOptions) ?[*]const u8 {
     const gpa = arena.allocator();
     var members: std.ArrayList(trace.Member) = .empty;
     var bindings: u32 = 0;
@@ -343,7 +356,7 @@ fn compileMembers(end: ?u64, continuation: bool, packaged: bool, forward: bool, 
         rest = rest[16..];
         if (retired == 0 or retired > len or len > rest.len or pre >= len) return null;
         if (pc >> 47 != 0 or pre > pc & 4095 or len - pre > 4096 - (pc & 4095)) return null;
-        if (bound) {
+        if (opt.bound) {
             const image: u32 = @intCast(pc >> 32);
             if (image > bindings + 1 or (members.items.len == 0 and image != 0)) return null;
             bindings = @max(bindings, image);
@@ -352,11 +365,15 @@ fn compileMembers(end: ?u64, continuation: bool, packaged: bool, forward: bool, 
         members.append(gpa, .{ .pc = pc, .prefix = pre, .retired = retired, .bytes = rest[0..len] }) catch return null;
         rest = rest[len..];
     }
-    if (forward) {
+    if (opt.forward or opt.direct) {
         if (members.items.len != 2 and members.items.len != 3) return null;
         const to = members.items[members.items.len - 1];
         decoded = cfg.Decoded.decode(gpa, to.bytes, to.prefix) catch return null;
-        var path = trace.Trace.forward(gpa, members.items, decoded orelse return null) catch return null;
+        const d = decoded orelse return null;
+        var path = if (opt.direct)
+            trace.Trace.direct(gpa, members.items, d) catch return null
+        else
+            trace.Trace.forward(gpa, members.items, d) catch return null;
         graph = path.continuation;
         if (!vectorize() or !sccp() or !controlFlow() or !gvn() or !memorySSA() or
             !liveness() or !licm() or !loops(true)) return null;
@@ -367,11 +384,11 @@ fn compileMembers(end: ?u64, continuation: bool, packaged: bool, forward: bool, 
         output = backend.emitTrace(gpa, path, true, bindings, options) catch return null;
         return output.ptr;
     }
-    const path = if (continuation)
-        trace.Trace.withContinuation(gpa, members.items, end.?) catch return null
+    const path = if (opt.continuation)
+        trace.Trace.withContinuation(gpa, members.items, opt.end.?) catch return null
     else
-        trace.Trace.build(gpa, members.items, end) catch return null;
-    if (packaged and (path.members.len != 2 or path.members[0].prefix != 0 or path.blocks.len != 1)) return null;
-    output = backend.emitTrace(gpa, path, packaged, bindings, .{}) catch return null;
+        trace.Trace.build(gpa, members.items, opt.end) catch return null;
+    if (opt.packaged and (path.members.len != 2 or path.members[0].prefix != 0 or path.blocks.len != 1)) return null;
+    output = backend.emitTrace(gpa, path, opt.packaged, bindings, .{}) catch return null;
     return output.ptr;
 }

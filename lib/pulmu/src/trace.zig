@@ -82,6 +82,45 @@ pub const Trace = struct {
     end: ?u64,
     continuation: ?cfg.Graph = null,
 
+    // A packaged caller has one straight-line block ending in CALL
+    // rel32. Prove the edge from the bytes, then include the callee's
+    // whole available CFG. An escaping branch or a nested call leaves
+    // the actual target in RIP, with the caller's push already visible.
+    pub fn direct(gpa: std.mem.Allocator, members: []const Member, d: cfg.Decoded) !Trace {
+        if (members.len != 2) return error.NoPath;
+        const from = members[0];
+        const to = members[1];
+        const end = from.pc + from.bytes.len;
+        if (from.prefix != 0 or to.prefix != 0 or from.retired > kw.poll_interval or
+            (from.pc < to.pc + to.bytes.len and to.pc < end)) return error.NoPath;
+        var header = ir.Block.init(gpa, from.pc);
+        var at: u32 = 0;
+        while (at < from.bytes.len) {
+            const i = from.decode(at) orelse return error.NoPath;
+            at += i.raw.len;
+            header.count += 1;
+            if (at == from.bytes.len) {
+                if (i.kind != .call or i.src != .imm or i.src.imm != to.pc or header.count != from.retired)
+                    return error.NoPath;
+                try lift.along(&header, i, end, to.pc);
+            } else {
+                if (i.isBranch() or i.endsPath()) return error.NoPath;
+                try lift.instruction(&header, i, from.pc + at);
+            }
+        }
+        header.next = to.pc;
+        const g = try d.graphAt(gpa, to.pc, header, .none);
+        if (g.blockIndex(to.pc) != 1) return error.NoPath;
+        return .{
+            .members = members,
+            .end = end,
+            .blocks = g.blocks[0..1],
+            .continuation = g,
+            .changed = 0,
+            .loads = 0,
+        };
+    }
+
     // A fixed trace would have to guess which side of every conditional
     // follows the return. Instead, let both arms rejoin the same inlined
     // header. No instruction from the continuation is executed on a

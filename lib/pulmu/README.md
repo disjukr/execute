@@ -113,14 +113,16 @@ samples cannot prove correctness on every path. Entries making no progress,
 single-instruction cases and service gates keep their existing execution
 paths. The reference CPU never ships.
 
-[Direct calls](link.js) to a straight-line leaf in the same image can
-share one SSA block with their caller. The final call must be a direct
-relative call, and the pair must fit within one interrupt poll interval.
+[Direct calls](link.js) at the end of a single block can include a
+second function in the same image. A short straight-line pair shares
+one SSA block when it fits within one interrupt poll interval. A longer
+or branching callee keeps its control-flow graph and its polls. A nested
+call or a side exit continues from the exact guest PC and stack state.
 The build optimizes the pair and both individual functions, then tests
 the pair with both executable ranges mapped, a cold callee and changed
-bytes. It selects the pair only if a sample reaches the return and its
-body is smaller than the two separate optimized bodies combined. The
-callee retains its standalone entry for other callers. Packed pairs use
+bytes. It selects the pair only if a sample reaches the caller's return
+address and the result is smaller than the two optimized bodies combined.
+The callee retains its standalone entry for other callers. Packed pairs use
 the CPU's regular live pointer for the caller and a guarded page probe
 for the callee. A failed probe leaves the original x86 PC untouched.
 
@@ -406,7 +408,7 @@ The separate timed runs always disable tracing. With `onPulmu`, the
 `entries` snapshots in `pulmuStats` give per-translation counts, including
 the time and misses of a replaced tier. The worker reports them periodically
 and at exit. Keep the latest detailed snapshot for each thread. The test
-pages expose these rows as `window.pulmuFunctions()`. A `+leaf` label denotes
+pages expose these rows as `window.pulmuFunctions()`. A `+call` label denotes
 a call linked at build time. The `trace` column is the subset of instructions
 retired by a dynamic cycle or call path. `longest` is the most instructions
 retired in a single dispatch. The `--dll link` fixture checks SID field
