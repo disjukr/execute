@@ -218,7 +218,7 @@ indicates a module built from a bundled DLL. `precompiledRetired` counts
 instructions executed directly in those modules, excluding dynamically
 formed cycles. `builtinCalls` counts verified service
 entries separately. Their instructions contribute to `charged`.
-For an execution share, keep the latest counters for each PID and TID and
+For an execution share, keep the latest counters for each `(group, pid, tid)` and
 divide total `retired` by total `charged`. The denominator includes kwemu's
 charges for repeated string operations. This is a measure of CPU coverage.
 Measure elapsed time separately with tracing disabled.

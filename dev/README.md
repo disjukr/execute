@@ -250,7 +250,9 @@ changes on every launch. Use separate ports for unrelated projects.
 
 To trace compilation and actual execution, append `#trace-pulmu` to the
 URL before loading it and enable verbose console messages. The counters
-are cumulative per guest thread. Run `window.pulmuStats()` in the host
+are cumulative per guest thread. The `group` field separates launches
+that reuse the same PID and TID, including a project import followed by
+the game. Run `window.pulmuStats()` in the host
 console for a summary. The `startup` counters show how many translations
 of file bytes were ready or pending when requested by the loader and
 subsequently matched the live code. `cycles` counts compiled paths across

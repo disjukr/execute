@@ -72,9 +72,10 @@ export type SendCommand = (
     | { kind: "trayInput"; key: string; context: boolean; x: number; y: number }
     | { kind: "popupResult"; tid: number; id: number },
 ) => void;
-/** Timings are in ms. Counters are cumulative per guest thread.
+/** Timings are in ms. Counters are cumulative per (group, pid, tid).
+ * group identifies a traced launch, including its child processes.
  * charged covers all CPU tiers, including kwemu's REP iteration charges. */
-export type PulmuEvent = {pid:number} & (
+export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot"|"builtin";
      precompiled?:boolean;
      startup?:"ready"|"pending"; elapsed:number; foldedLoops:number; unrolledLoops:number}

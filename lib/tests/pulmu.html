@@ -6,6 +6,7 @@ const result = document.querySelector("#status");
 const baseURL = new URL("../assets/", location.href);
 const events = [];
 const threads = new Set();
+const groups = new Set();
 const args = new URLSearchParams(location.search);
 const fixture = ["heap", "leaf", "threads", "locks", "cycle", "crt", "alloc"].find(key => args.has(key));
 const name = fixture ? `pulmu-${fixture}.exe` : "pulmu.exe";
@@ -24,14 +25,16 @@ try {
   if (crt)
     files["ucrtbase.dll"] = new Uint8Array(await (await fetch(new URL("ucrtbase.dll", baseURL))).arrayBuffer());
   const start = performance.now();
-  const code = await runProcessGroup(module, files, path, () => {}, {
+  const launch = () => runProcessGroup(module, files, path, () => {}, {
     baseURL, pulmu:!args.has("jit"),
     onPulmu:location.hash === "#quiet" ? undefined : event => {
       if (event.kind === "pulmuStats") {
         result.dataset.builtinCalls = String(event.builtinCalls);
         result.dataset.charged = String(event.charged);
         if (!event.retired) return;
-        threads.add(event.tid);
+        groups.add(event.group);
+        result.dataset.groups = String(groups.size);
+        threads.add(event.group + "/" + event.pid + "/" + event.tid);
         result.dataset.threads = String(threads.size);
         result.dataset.installed = String(event.installed);
         result.dataset.retired = String(event.retired);
@@ -54,6 +57,8 @@ try {
       }
     },
   });
+  let code = await launch();
+  if (code === 42 && args.has("twice")) code = await launch();
   result.dataset.elapsed = String(performance.now()-start);
   result.textContent = "Exit code " + code;
 } catch (error) { result.textContent = String(error); }
