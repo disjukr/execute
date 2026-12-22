@@ -17,6 +17,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 {
     if (reason == DLL_PROCESS_ATTACH)
     {
+        __atomic_store_n(&crt_heap, GetProcessHeap(), __ATOMIC_RELEASE);
         crt_load_time=GetTickCount64();
         MSVCRT__wcmdln = GetCommandLineW();
         char *command = GetCommandLineA();

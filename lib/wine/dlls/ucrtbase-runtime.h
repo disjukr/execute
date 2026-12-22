@@ -53,7 +53,7 @@ thread_data_t *msvcrt_get_thread_data(void)
 
 static size_t msvcrt_heap_size(void *block)
 {
-    return HeapSize(GetProcessHeap(), 0, block);
+    return HeapSize(crt_process_heap(), 0, block);
 }
 
 #include "wine-aligned-heap.inc"
