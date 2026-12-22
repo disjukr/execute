@@ -39,6 +39,10 @@ for setup and tracing. The guest never has to wait for a compiler job.
    The worker reads each mapping separately. Dispatch marks the entry
    page. A generated probe checks for a live execute translation and
    published code marks on the second page before touching guest state.
+   At dispatch a live execute TLB hit lets the CPU mark the full
+   continuation, including chunks reached only by untaken branches.
+   This never walks a page table speculatively. An in-flight translation
+   can only test existing marks.
    A cold mapping goes back to kwemu. A changed byte on either page
    retires the translation. A branch to another page is a side exit
    unless the second page is also reached by contiguous decoding.

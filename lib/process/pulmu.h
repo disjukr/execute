@@ -15,7 +15,6 @@ struct pulmu_entry {
     uint32_t heat, cycle;
     uint16_t required;
     uint16_t trace_length:15, inlined:1;
-    uint16_t first_page;
     uint8_t failures, retry;
     struct pulmu_window window;
 };
@@ -151,10 +150,6 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
     if (!entry->span) ++map->count;
     if (map->stats) map->stats[entry-map->entries] = (struct pulmu_stats){0};
     *entry = (struct pulmu_entry){ .pc=pc, .slot=slot, .span=span, .prefix=prefix, .kind=kind, .required=required };
-    /* Dispatch can mark only the entry page. Generated code probes
-     * any second page independently, before committing guest state. */
-    unsigned first = PAGE - off + prefix;
-    entry->first_page = span < first ? span : first;
     return 1;
 }
 
@@ -213,7 +208,7 @@ uint64_t pulmu_lookup(struct pulmu_map *map, uint64_t pc) {
         return 0;
     }
     map->selected = entry;
-    return ((uint64_t)entry->slot << 32) | ((uint64_t)entry->prefix << 16) | entry->first_page;
+    return ((uint64_t)entry->slot << 32) | ((uint64_t)entry->prefix << 16) | entry->span;
 }
 
 __attribute__((import_module("browser"),import_name("retirePulmu")))

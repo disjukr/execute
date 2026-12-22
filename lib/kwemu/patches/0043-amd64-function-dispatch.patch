@@ -38,21 +38,31 @@ index c3677fad..7fed026f 100644
  
      while (true) {
          left -|= takeRepCharge(cpu);
-@@ -915,6 +937,29 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -915,6 +937,39 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
              return trapEvent(cpu, regs);
          };
          const key = pc_va | (@as(u64, @intFromBool(regs.is_compat != 0)) << 63);
 +        if (pulmu and functions != null and regs.is_compat == 0) {
 +            const hit = pulmu_lookup(functions.?, pc_va);
 +            if (hit != 0) {
-+                // One validated executable page per function. Publish all
-+                // covered chunks before checking the live source bytes.
++                // Publish all covered chunks before checking live bytes.
++                // Only the actual instruction address may take a fault.
 +                const host = cpu.execHostOf(pc_va) catch
 +                    return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);
 +                const off = pc_va & page_mask;
 +                const span: u16 = @truncate(hit);
 +                const prefix: u16 = @truncate(hit >> 16);
-+                _ = cpu.markCode(true, host & ~page_mask, chunkBits(off - prefix, off - prefix + span - 1));
++                const last = off - prefix + span - 1;
++                _ = cpu.markCode(true, host & ~page_mask, chunkBits(off - prefix, @min(last, page_mask)));
++                if (last > page_mask) {
++                    // A cold arm on the continuation page need not have
++                    // run yet. A live exec TLB hit avoids a page walk.
++                    const next = (pc_va & ~page_mask) + 4096;
++                    if (cpu.execGenOf(next) != 0) {
++                        const second = cpu.execHostOf(next) catch unreachable;
++                        _ = cpu.markCode(true, second, chunkBits(0, last - 4096));
++                    }
++                }
 +                _ = epochCheck(cpu);
 +                const retired = pulmu_enter(functions.?, @truncate(hit >> 32), @intFromPtr(x),
 +                    @intFromPtr(cpu), host - prefix, left, @intFromPtr(&kwemu.x64_mark_epoch.v), @intFromPtr(&c.stripes16), @intFromPtr(&@import("ctrl.zig").pair_lock), shared_threshold);

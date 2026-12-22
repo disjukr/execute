@@ -249,7 +249,7 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         }
         if (values.pages && name === "pulmu") {
           const crossing = rows.filter(r => r.image === "pulmu-pages.exe" && (r.rva & 4095) === 4088);
-          assert.ok(crossing.some(r => Number(r.longest) >= 6 && Number(r.retired) > 0),
+          assert.ok(crossing.some(r => Number(r.longest) >= 7 && Number(r.retired) > 0),
             "Expected the full comparison to execute across the page boundary");
         }
         if (values.detail && rows.length) {
