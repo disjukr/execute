@@ -252,6 +252,7 @@ subsequently matched the live code. Leave tracing off for timing runs.
 pnpm bench:pulmu
 pnpm bench:pulmu --godot
 pnpm bench:pulmu --godot --exe D:/Godot/Godot.exe --rounds 7
+pnpm bench:pulmu --godot --iterations 500000
 ```
 
 The benchmark uses temporary headless Chrome profiles. Set `CHROME` to
@@ -261,11 +262,20 @@ startup of a local Win64 Godot build, including the local executable
 transfer and a small headless GDScript calculation. The default Godot path
 is the same as for `dev:godot`. Neither test accesses a public website.
 
+The Godot report also divides each run at two browser resource timings.
+The first interval ends when the EXE response finishes. The second covers
+the remaining startup work until Godot requests the script. The third
+includes script loading, parsing, execution and shutdown. Increase
+`--iterations` from the default 50,000 to vary the amount of work in the
+last interval. Each interval has its own median, so the three medians may
+sum to a different value than the median total.
+
 Each run checks the guest result. Separate diagnostic launches verify
 the CPU path, profile write and replay before alternating five timed pairs
 with telemetry off. The reported ratio divides the median JIT time by
-the median Pulmu time. A value above one means Pulmu was faster for that
-workload. See [Pulmu](../lib/pulmu/README.md) for the compilation model.
+the median Pulmu time. The pair count shows how often Pulmu finished
+sooner in the same round. See [Pulmu](../lib/pulmu/README.md) for the
+compilation model.
 
 ## Windows apps
 

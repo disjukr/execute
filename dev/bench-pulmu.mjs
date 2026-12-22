@@ -9,15 +9,20 @@ import { godotInputs } from "./windows-godot.mjs";
 import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
-  godot:{type:"boolean"}, exe:{type:"string"}, runtime:{type:"string"},
+  godot:{type:"boolean"}, exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
   rebuild:{type:"boolean"}, rounds:{type:"string"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--godot [--exe PATH]] [--rounds N] [--runtime DIR | --rebuild]\n"+
-    "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs.");
+  console.log("pnpm bench:pulmu [--godot [--exe PATH] [--iterations N]] [--rounds N] [--runtime DIR | --rebuild]\n"+
+    "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.");
   process.exit(0);
 }
 if (values.exe && !values.godot) throw Error("--exe requires --godot");
+if (values.iterations !== undefined && !values.godot) throw Error("--iterations requires --godot");
+const iterations = Number(values.iterations ?? 50000);
+if (!Number.isSafeInteger(iterations) || iterations <= 0) throw Error("Expected a positive integer for --iterations");
+const sum = BigInt(iterations) * BigInt(iterations - 1) / 2n;
+if (sum > 0x7fffffffffffffffn) throw Error("The expected sum must fit in a signed GDScript integer");
 if (values.rebuild && values.runtime) throw Error("Choose --runtime or --rebuild");
 const rounds = Number(values.rounds ?? 5);
 if (!Number.isSafeInteger(rounds) || rounds <= 0) throw Error("Expected a positive number of rounds");
@@ -37,15 +42,16 @@ function godotPage(pulmu) {
     ["project.godot",'config_version=5\n[application]\nconfig/name="Pulmu"\n'],
     ["check.gd",[
       "extends SceneTree","func _initialize():","    var sum: int = 0",
-      "    for i in range(50000):","        sum += i",
-      "    quit(42 if sum == 1249975000 else 37)","",
+      "    for i in range("+iterations+"):","        sum += i",
+      "    quit(42 if sum == "+sum+" else 37)","",
     ].join("\n")],
   ]) {
     const bytes = Buffer.from(text);
     manifest.files.push({path:"C:\\Project\\"+path,size:bytes.length});
     data.inputs.push(bytes);
   }
-  return appServer(runtime,data);
+  const index = path => manifest.files.findIndex(f => f.path === path);
+  return {...appServer(runtime,data), exe:index(manifest.shortcuts[0].path), script:index("C:\\Project\\check.gd")};
 }
 
 const fixtures = godot ? null : fixtureServer(runtime);
@@ -59,7 +65,7 @@ const median = values => {
   return (xs[(xs.length-1)>>1]+xs[xs.length>>1])/2;
 };
 const ms = v => v.toFixed(2) + " ms";
-console.log(godot ? "Godot Win64, navigation to checked GDScript exit (includes local file loading)"
+console.log(godot ? "Godot Win64, navigation to checked GDScript exit ("+iterations+" iterations, includes local file loading)"
   : "AMD64 register sum, 32,000,000 iterations, process-group start to checked exit (assets loaded)");
 await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   async function run(name, trace = false) {
@@ -87,6 +93,18 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
     if (result.error) throw Error(result.error);
     assert.equal(result.code, "42", name+" guest failed, got "+result.code);
     assert.ok(result.ms > 0 && Number.isFinite(result.ms));
+    if (godot && !trace) {
+      // Installed files load lazily. Observe resource boundaries after exit,
+      // with no guest logging or per-slice instrumentation during the run.
+      const {exe,script} = pages[name];
+      const [loaded,requested] = await evaluate('('+((exe,script) => {
+        const timing = i => performance.getEntriesByName(new URL("app-inputs/"+i, location.href).href)[0];
+        return [timing(exe)?.responseEnd, timing(script)?.startTime];
+      }).toString()+')('+exe+','+script+')');
+      assert.ok(loaded > 0 && requested >= loaded && result.ms >= requested,
+        "Missing or unordered executable and script resource timings");
+      result.phases = [loaded,requested-loaded,result.ms-requested];
+    }
     if (trace) {
       const stats = result.stats;
       assert.ok(Number(stats?.retired)>0 && Number(stats.charged)>=Number(stats.retired),
@@ -109,9 +127,19 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   const times = {jit:[],pulmu:[]};
   for (let round=0; round<rounds; ++round) {
     for (const name of round % 2 ? ["pulmu","jit"] : ["jit","pulmu"])
-      times[name].push((await run(name)).ms);
-    console.log("  "+(round+1)+"  JIT "+ms(times.jit.at(-1))+"  Pulmu "+ms(times.pulmu.at(-1)));
+      times[name].push(await run(name));
+    console.log("  "+(round+1)+"  JIT "+ms(times.jit.at(-1).ms)+"  Pulmu "+ms(times.pulmu.at(-1).ms));
   }
-  const jit = median(times.jit), pulmu = median(times.pulmu);
-  console.log("Median  JIT "+ms(jit)+"  Pulmu "+ms(pulmu)+"  JIT/Pulmu "+(jit/pulmu).toFixed(3)+"x");
+  function report(label, read) {
+    const jit = median(times.jit.map(read)), pulmu = median(times.pulmu.map(read));
+    const wins = times.pulmu.filter((p,i)=>read(p)<read(times.jit[i])).length;
+    console.log(label+"  JIT "+ms(jit)+"  Pulmu "+ms(pulmu)+"  JIT/Pulmu "+(jit/pulmu).toFixed(3)+
+      "x  Pulmu faster in "+wins+"/"+rounds+" pairs");
+  }
+  if (godot) {
+    report("Median navigation to EXE response end",r=>r.phases[0]);
+    report("Median EXE response end to script request",r=>r.phases[1]);
+    report("Median script request to exit",r=>r.phases[2]);
+  }
+  report("Median total",r=>r.ms);
 });
