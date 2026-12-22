@@ -328,6 +328,8 @@ For an AMD64 inventory or a Chrome execution breakdown, run
 ```sh
 pnpm report:pulmu
 pnpm report:pulmu --dll ucrtbase --json
+pnpm report:pulmu --passes --dll shlwapi --rounds 5
+pnpm report:pulmu --passes --dll ucrtbase --tier tier2 --json
 node dev/windows-chrome.mjs --runtime PATH --out build/chrome-test --trace-pulmu
 pnpm report:pulmu --trace build/chrome-test/pulmu.json
 pnpm report:pulmu --trace build/chrome-test/pulmu.json --dll chrome.dll --functions --sort misses --limit 20
@@ -352,6 +354,18 @@ the whole file for a byte range and the worker can share that response.
 A read can hit the browser cache and multiple reads can overlap.
 The remaining routes are direct service gates, thin x86, entries that
 made no progress on the test inputs and unsupported translations.
+
+`--passes` replays the original x86 bytes of standalone packed entries
+through the requested compiler (`tier1`, `tier2` or the default `aot`).
+The first row uses all optional passes. Each subsequent row disables one.
+For every source the tool rotates the run order, discards one warmup per
+variant and times three rounds by default. An entry must compile in every
+variant to contribute to any row. Linked calls use a separate pipeline
+and are omitted. `changed` counts bodies whose bytes differ from the first
+row. `live` sums live IR nodes. `wasmBytes` precedes Binaryen and packing.
+`compilerMs` is the median per-round sum of instrumented compiler stages.
+Stage costs include shared work, with read loop analysis in `loops` and
+repeat scans in `emit`. Use `bench:pulmu` to measure actual guest execution.
 
 With `--trace`, `entries` counts distinct RVAs per image. The `aot` and
 `traces` columns show disjoint subsets of retired instructions. Worker

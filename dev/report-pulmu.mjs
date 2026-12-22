@@ -2,21 +2,31 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { pulmuPipeline } from "../lib/pulmu/compile.js";
+import { replayPasses } from "./pulmu-passes.mjs";
 import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
   runtime:{type:"string"}, trace:{type:"string"}, dll:{type:"string"},
   functions:{type:"boolean"}, sort:{type:"string"}, limit:{type:"string"},
+  passes:{type:"boolean"}, tier:{type:"string"}, rounds:{type:"string"},
   json:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
   console.log("pnpm report:pulmu [--runtime DIR | --trace pulmu.json [--functions] [--sort KEY] [--limit N]] [--dll NAME] [--json]\n"+
     "Count AMD64 entries or summarize a trace by image. --functions groups by image, RVA and tier.\n"+
     "Sort traces by workerMs (default), calls, misses, retired, aot or traces. --functions also has skipped and shortBudget.\n"+
-    "Totals include all matching rows.");
+    "Totals include all matching rows.\n"+
+    "pnpm report:pulmu --passes [--tier tier1|tier2|aot] [--rounds N] [--dll NAME] [--runtime DIR] [--json]\n"+
+    "Recompile standalone packed entries with one optional pass disabled at a time (default aot, 3 rounds).");
   process.exit(0);
 }
 if (values.runtime && values.trace) throw Error("Choose a test build or an execution trace");
+if (values.trace && values.passes) throw Error("--passes requires a test build, not an execution trace");
+if (!values.passes && (values.tier !== undefined || values.rounds !== undefined)) throw Error("--tier and --rounds require --passes");
+const tier = values.tier ?? "aot", rounds = Number(values.rounds ?? 3);
+if (values.passes) pulmuPipeline(tier);
+if (!Number.isSafeInteger(rounds) || rounds < 1) throw Error("Expected a positive integer for --rounds");
 if (!values.trace && (values.functions || values.sort !== undefined || values.limit !== undefined))
   throw Error("--functions, --sort and --limit require --trace");
 const sort = values.sort ?? "workerMs";
@@ -78,8 +88,28 @@ function execution({entries}) {
   return values.functions ? rows : rows.map(({image,addresses,...rest}) => ({image,entries:addresses.size,...rest}));
 }
 
-const path = values.trace ?? join(values.runtime ?? windowsTestRuntime(false,undefined,process.stderr),"tests/pulmu-libraries.json");
+function printTable(rows,keys,decimals) {
+  const table = [keys,...rows.map(row =>
+    keys.map(key => key === decimals ? row[key].toFixed(2) : String(row[key] ?? "")))];
+  const widths = keys.map((key,i) => table.reduce((width,row) => Math.max(width,row[i].length),key.length));
+  for (const row of table)
+    console.log(row.map((v,i) => i ? v.padStart(widths[i]) : v.padEnd(widths[i])).join("  "));
+}
+
+const runtime = values.trace ? undefined : values.runtime ?? windowsTestRuntime(false,undefined,process.stderr);
+const path = values.trace ?? join(runtime,"tests/pulmu-libraries.json");
 const data = JSON.parse(readFileSync(path));
+if (values.passes) {
+  const result = await replayPasses(runtime,data,matches,tier,rounds);
+  if (values.json) console.log(JSON.stringify(result));
+  else {
+    console.log(tier,result.entries,"standalone packed entries,",result.excluded,"excluded,",rounds,"timed rounds.");
+    console.log("Median compiler stage totals in ms. Changed counts different Wasm bodies before wasm-opt. No guest execution.");
+    printTable(result.rows,Object.keys(result.rows[0]),"compilerMs");
+    console.log("Default stages (ms)",Object.entries(result.stageMs).map(([name,ms]) => name+"="+ms.toFixed(2)).join(" "));
+  }
+  process.exit(0);
+}
 const matchesAll = values.trace ? execution(data) : inventory(data);
 if (!matchesAll.length) throw Error("No matching Pulmu entries");
 const rows = matchesAll.slice(0,limit);
@@ -98,9 +128,6 @@ const packs = data.stats?.packs;
 if (values.json) {
   console.log(JSON.stringify({rows,total,unattributed:gap,packs},(_,v) => typeof v === "bigint" ? String(v) : v));
 } else {
-  const table = [keys,...[...rows,total].map(row =>
-    keys.map(key => key === "workerMs" ? row[key].toFixed(2) : String(row[key] ?? "")))];
-  const widths = keys.map((key,i) => table.reduce((width,row) => Math.max(width,row[i].length),key.length));
   console.log(values.trace
     ? "Executed Pulmu entries by image and RVA. Worker times can overlap. AOT and traces count retired instructions."
     : "AMD64 entry points, including private functions. AOT includes translated prefixes. Direct service gates are separate.");
@@ -108,7 +135,6 @@ if (values.json) {
   if (packs) console.log("Whole-run DLL reads",packs.files.length,"chunks including",packs.extra,"extra,",
     packs.compressed,"compressed bytes,",packs.size,"decoded bytes,",packs.elapsed.toFixed(2),"ms summed across reads.");
   if (rows.length < matchesAll.length) console.log("Showing",rows.length,"of",matchesAll.length,"matching rows. Totals cover all matches.");
-  for (const row of table)
-    console.log(row.map((v,i) => i ? v.padStart(widths[i]) : v.padEnd(widths[i])).join("  "));
+  printTable([...rows,total],keys,"workerMs");
   if (gap) console.warn("Incomplete trace. Thread totals differ from the detailed rows by",String(gap),"instructions.");
 }

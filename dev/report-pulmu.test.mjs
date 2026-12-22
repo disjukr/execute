@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { comparePasses } from "./pulmu-passes.mjs";
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(),"pulmu-report-"));
@@ -15,8 +16,36 @@ function fixture(t) {
 
 function report(...args) {
   return JSON.parse(execFileSync(process.execPath,[join(import.meta.dirname,"report-pulmu.mjs"),"--json",...args],
-    {encoding:"utf8",windowsHide:true}));
+    {encoding:"utf8",windowsHide:true,stdio:"pipe"}));
 }
+
+test("pass comparisons rotate variants, discard warmup and keep a paired set of translations", () => {
+  const order = [], runs = new Map();
+  const result = comparePasses(["a","b","c"],"tier1",2,(source,[disabled = "none"]) => {
+    order.push(disabled);
+    const key = source+disabled;
+    const round = runs.get(key) ?? 0;
+    runs.set(key,round+1);
+    if (source === "b" && disabled === "loops" && round === 2) return null;
+    // A pass can change the emitted bytes without changing their length.
+    const wasm = Uint8Array.of(source === "c" && disabled === "vectorize" ? 1 : 0);
+    return {wasm,metrics:{live:1,timings:{lift:round || 100,emit:disabled === "loops" ? 1 : 2}}};
+  });
+  assert.deepEqual(order.slice(0,9),["none","vectorize","loops","vectorize","loops","none","loops","none","vectorize"]);
+  assert.deepEqual(result,{tier:"tier1",rounds:2,entries:2,excluded:1,stageMs:{lift:3,emit:4},rows:[
+    {disabled:"none",changed:0,wasmBytes:2,live:2,compilerMs:7},
+    {disabled:"vectorize",changed:1,wasmBytes:2,live:2,compilerMs:7},
+    {disabled:"loops",changed:0,wasmBytes:2,live:2,compilerMs:5},
+  ]});
+  assert.throws(() => comparePasses(["x"],"aot",1,() => null),/No standalone/);
+});
+
+test("reject invalid pass options before attempting a build", () => {
+  assert.throws(() => report("--passes","--trace","path"),/--passes requires/);
+  assert.throws(() => report("--tier","aot"),/require --passes/);
+  assert.throws(() => report("--passes","--tier","tier3"),/Unknown Pulmu tier/);
+  assert.throws(() => report("--passes","--rounds","0"),/positive integer/);
+});
 
 test("the DLL inventory distinguishes entry coverage, complete RET graphs and direct gates", t => {
   const dir = fixture(t);
