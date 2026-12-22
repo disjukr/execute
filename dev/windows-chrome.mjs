@@ -1303,9 +1303,21 @@ async function drive(cdp,entry) {
       // Closing the bookmark popup destroys its HWND. Ctrl+F must reach
       // the owner immediately, without a click to recover keyboard focus.
       await control("d");
-      await until("09-bookmark",s => s.popups.some(p => p.width>300 && p.height>150 && p.solid>35000));
+      const bookmarkEditor = p => p.width>300 && p.height>150 && p.solid>35000;
+      await until("09-bookmark",s => s.popups.some(bookmarkEditor));
+      const editor = state.popups.find(bookmarkEditor);
       await press("Enter","Enter",13);
-      await until("09-saved",s => restored(s) && !s.popups.length && !s.found);
+      // A fresh Chrome profile can replace the editor with a shorter
+      // sign-in offer anchored to the same star. Dismiss only the new
+      // bubble. Never send Enter to its default sign-in action.
+      const offer = s => s.popups.length===1 && s.popups[0].width===editor.width &&
+        s.popups[0].height<editor.height-30 && s.popups[0].solid>35000;
+      const saved = s => restored(s) && !s.popups.length && !s.found;
+      await until("09-saved",s => saved(s) || (restored(s) && offer(s)));
+      if (offer(state)) {
+        await press("Escape","Escape",27);
+        await until("09-sign-in-dismissed",saved);
+      }
       await control("f");
       await sleep(900);
       await typeText("server");
