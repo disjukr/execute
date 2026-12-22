@@ -334,6 +334,9 @@ pnpm report:pulmu --trace build/godot-profile/warm.json --functions --sort retir
 
 The inventory counts PE entry points, including private functions. It
 does not measure Wine API coverage. `aot` includes translated prefixes.
+`interior` counts additional profiled entry points inside a function.
+`interiorAot` counts those included in the shipped modules. Both are
+subsets of the corresponding entry totals.
 `retOnly` is the subset with only static RET exits and no calls. A live
 guard can still stop such a path. `linked` includes statically combined
 calls, and `resumed` also covers the caller's continuation. `pgo` and

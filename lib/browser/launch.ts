@@ -118,8 +118,9 @@ export type PulmuEvent = {group:number; pid:number} & (
      /** Cumulative samples by translation, on exit and periodically during execution.
       * traced is the subset retired by a cycle or inline path. */
      entries?:{pc:bigint; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string; linked:boolean;
-       /** Traced, unlinked DLL pack entries vote for an observed path length. */
-       training?:{key:string; length:number; balance:bigint};
+       /** Bundled DLLs can report hot interior RVAs. Unlinked pack entries
+        * also vote for an observed path length. */
+       training?:{key:string; length:number; balance:bigint; hot?:boolean};
        /** skipped counts visits handed straight to kwemu after repeated misses.
         * shortBudget is the subset of misses below the requested entry charge. */
        skipped:bigint; shortBudget:bigint;

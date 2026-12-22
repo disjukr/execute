@@ -22,7 +22,7 @@ test("the DLL inventory distinguishes entry coverage, complete RET graphs and di
   const dir = fixture(t);
   const functions = [
     {route:"packed",returns:1,calls:[],layout:{trained:true}},
-    {route:"inline",returns:1,calls:[],exits:1},
+    {route:"inline",returns:1,calls:[],exits:1,interior:{owner:8}},
     {route:"packed",calls:[[0,16]],linked:{continued:{}}},
     ...["direct","thin","unexercised","unsupported"].map(route => ({route})),
   ];
@@ -30,7 +30,7 @@ test("the DLL inventory distinguishes entry coverage, complete RET graphs and di
     JSON.stringify({images:[{name:"a.dll",functions},{name:"b.dll",functions}]}));
   const {rows,total} = report("--runtime",dir);
   assert.equal(rows.length,2);
-  assert.deepEqual(total,{image:"Total",entries:14,aot:6,retOnly:2,linked:2,resumed:2,
+  assert.deepEqual(total,{image:"Total",entries:14,aot:6,interior:2,interiorAot:2,retOnly:2,linked:2,resumed:2,
     pgo:2,sampled:0,direct:2,thin:2,idle:2,unsupported:2});
   assert.equal(report("--runtime",dir,"--dll","A.DLL").total.entries,7);
 });

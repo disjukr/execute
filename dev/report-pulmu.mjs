@@ -33,6 +33,7 @@ function inventory({images}) {
     const aot = f => f.route === "packed" || f.route === "inline";
     return {
       image:name, entries:functions.length, aot:count(aot),
+      interior:count(f => f.interior), interiorAot:count(f => f.interior && aot(f)),
       // This proves only that all statically visible exits are RETs.
       // Page, budget, code and data guards can still leave the module.
       retOnly:count(f => aot(f) && f.returns && !f.calls.length && !f.indirectCalls && !f.indirectJumps && !f.exits),

@@ -7,5 +7,7 @@ export async function writePulmuTraining(runtime, path, rows) {
   const report = JSON.parse(readFileSync(join(runtime,"tests/pulmu-libraries.json")));
   const result = await trainPulmu(report, name => new Response(readFileSync(join(runtime,"assets",name))), rows);
   writeFileSync(path, JSON.stringify(result,null,2)+"\n");
-  console.log("AOT training",rows.filter(r => r.training).length,"entries,",Object.keys(result.layouts).length,"layout hints");
+  const regions = Object.values(result.regions ?? {}).reduce((n,sites) => n+sites.length,0);
+  console.log("AOT training",rows.filter(r => r.training).length,"entries,",Object.keys(result.layouts).length,
+    "layout hints,",regions,"interior entries");
 }
