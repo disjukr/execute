@@ -12,7 +12,14 @@ import {profileRegistry} from "../lib/tests/chrome-profile.ts";
 import {appInputs,appServer,samplePDF} from "./windows-apps.mjs";
 import {blenderInputs,mesaFiles} from "./windows-blender.mjs";
 import {godotInputs} from "./windows-godot.mjs";
-import {windowsTestRuntime} from "./windows-test-runtime.mjs";
+import {windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
+
+test("launcher ports default to ephemeral and accept only TCP port numbers",()=>{
+  assert.equal(windowsTestPort(),0);
+  for (const port of ["1","4173","65535"]) assert.equal(windowsTestPort(port),Number(port));
+  for (const value of ["","0","65536","1.5","127.0.0.1:8000","pipe","-1"," 4173","0x10"])
+    assert.throws(()=>windowsTestPort(value),/--port/);
+});
 
 function setup(t) {
   const temp=realpathSync(tmpdir());

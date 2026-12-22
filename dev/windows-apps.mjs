@@ -1,7 +1,7 @@
 // Run installed applications inside Execute. The HTTP interface only serves
 // named runtime assets and numbered immutable inputs from the installation.
 import {windowsShellIcons} from "./windows-shell-icons.ts";
-import {windowsTestRuntime} from "./windows-test-runtime.mjs";
+import {windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
 import {randomUUID} from "node:crypto";
 import {createReadStream,existsSync,lstatSync,readdirSync,realpathSync} from "node:fs";
 import {createServer} from "node:http";
@@ -173,20 +173,22 @@ export function appServer(runtime,{inputs,manifest}) {
 if (import.meta.main) {
   const {values}=parseArgs({options:{
     ...Object.fromEntries(Object.keys(names).map(k=>[k,{type:"string"}])),
+    port:{type:"string"},
     open:{type:"string"},runtime:{type:"string"},pulmu:{type:"boolean"},rebuild:{type:"boolean"},help:{type:"boolean"},
   }});
   if (values.help) {
-    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--pulmu] [--rebuild]\n"+
+    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--pulmu] [--port NUMBER] [--rebuild]\n"+
       "Override a detected program using --sumatra EXE, --bandizip EXE, --bandiview EXE, --blender EXE.");
   } else {
     if (values.runtime && values.rebuild) throw Error("Choose --runtime or --rebuild, not both.");
+    const port=windowsTestPort(values.port);
     const data=await appInputs(values);
     data.manifest.pulmu=values.pulmu;
     data.manifest.icons=await windowsShellIcons();
     const runtime=values.runtime!==undefined ? resolve(values.runtime) : windowsTestRuntime(values.rebuild);
     if (!existsSync(join(runtime,page))) throw Error("Missing app test page. Build the runtime with --with-tests.");
     const {server,entry}=appServer(realpathSync(runtime),data);
-    server.listen(0,"127.0.0.1",()=>{
+    server.listen(port,"127.0.0.1",()=>{
       console.log("Installed guests",data.manifest.shortcuts.map(s=>s.app).join(", "));
       console.log("http://127.0.0.1:"+server.address().port+entry);
       console.log("Close with Ctrl+C. Reloading clears all guest writes.");

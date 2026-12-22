@@ -241,6 +241,11 @@ pnpm dev:chrome --offline --pulmu
 Reload the same URL to exercise startup with the learned profile. The
 browser keeps image identifiers and hot relative addresses in IndexedDB
 for this origin. Restarting the server on a new port starts a new profile.
+To keep the same origin across restarts, choose an unused loopback port
+and run e.g. `pnpm dev:godot --pulmu --port 4173` each time. Open the
+freshly printed URL in the same browser profile. The random path still
+changes on every launch. Use separate ports for unrelated projects.
+
 To trace compilation and actual execution, append `#trace-pulmu` to the
 URL before loading it and enable verbose console messages. The counters
 are cumulative per guest thread. Run `window.pulmuStats()` in the host

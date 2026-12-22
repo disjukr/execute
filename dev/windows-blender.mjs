@@ -6,7 +6,7 @@ import {existsSync,lstatSync,readFileSync,realpathSync} from "node:fs";
 import {join,resolve} from "node:path";
 import {parseArgs} from "node:util";
 import {appInputs,appServer} from "./windows-apps.mjs";
-import {windowsTestRuntime} from "./windows-test-runtime.mjs";
+import {windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
 
 // pal1000/mesa-dist-win 26.3.2, release-mingw, x64.
 const checksums={
@@ -49,18 +49,19 @@ export async function blenderInputs(mesa,programs=process.env.ProgramFiles??"C:/
 
 if (import.meta.main) {
   const {values}=parseArgs({options:{
-    mesa:{type:"string"},vulkan:{type:"boolean"},
+    mesa:{type:"string"},vulkan:{type:"boolean"},port:{type:"string"},
     pulmu:{type:"boolean"},rebuild:{type:"boolean"},help:{type:"boolean"},
   }});
   if (values.help) {
-    console.log("pnpm dev:blender [--vulkan | --mesa PATH_TO_X64] [--pulmu] [--rebuild]\n"+
+    console.log("pnpm dev:blender [--vulkan | --mesa PATH_TO_X64] [--pulmu] [--port NUMBER] [--rebuild]\n"+
       "Requires Blender 5.2. The default OpenGL backend uses the x64 DLLs from mesa3d-26.3.2-release-mingw.7z.");
   } else {
     if (values.vulkan && values.mesa!==undefined) throw Error("Choose one graphics backend.");
+    const port=windowsTestPort(values.port);
     const data=await blenderInputs(values.vulkan ? undefined : values.mesa || "build/mesa3d-26.3.2/x64");
     data.manifest.pulmu=values.pulmu;
     const {server,entry}=appServer(realpathSync(windowsTestRuntime(values.rebuild)),data);
-    server.listen(0,"127.0.0.1",()=>{
+    server.listen(port,"127.0.0.1",()=>{
       console.log("Blender 5.2 · isolated guest · offline "+(values.vulkan?"Vulkan":"software OpenGL"));
       console.log("http://127.0.0.1:"+server.address().port+entry);
       console.log("Startup can take several minutes. Reloading discards guest files. Close with Ctrl+C.");

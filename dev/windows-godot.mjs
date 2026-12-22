@@ -5,7 +5,7 @@ import {existsSync,lstatSync,realpathSync} from "node:fs";
 import {join,resolve} from "node:path";
 import {parseArgs} from "node:util";
 import {appServer,walk} from "./windows-apps.mjs";
-import {windowsTestRuntime} from "./windows-test-runtime.mjs";
+import {windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
 
 const defaults=resolve("build/godot");
 
@@ -52,18 +52,19 @@ export function godotInputs({exe=join(defaults,"Godot_v4.5.1-stable_win64.exe"),
 
 if (import.meta.main) {
   const {values}=parseArgs({options:{
-    exe:{type:"string"},project:{type:"string"},method:{type:"string"},
+    exe:{type:"string"},project:{type:"string"},method:{type:"string"},port:{type:"string"},
     play:{type:"boolean"},manager:{type:"boolean"},pulmu:{type:"boolean"},rebuild:{type:"boolean"},help:{type:"boolean"},
   }});
   if (values.help) {
     console.log("pnpm dev:godot [--exe PATH_TO_WIN64_EXE] [--project PROJECT_DIR] [--play | --manager]\n"+
-      "               [--method mobile | forward_plus] [--pulmu] [--rebuild]\n"+
+      "               [--method mobile | forward_plus] [--pulmu] [--port NUMBER] [--rebuild]\n"+
       "Defaults to the editor with build/godot/projects/2d/pong. --play imports and runs the project.");
   } else {
+    const port=windowsTestPort(values.port);
     const data=godotInputs(values);
     data.manifest.pulmu=values.pulmu;
     const {server,entry}=appServer(realpathSync(windowsTestRuntime(values.rebuild)),data);
-    server.listen(0,"127.0.0.1",()=>{
+    server.listen(port,"127.0.0.1",()=>{
       console.log("Godot · isolated Windows guest · Vulkan · "+(values.method??"mobile"));
       console.log("http://127.0.0.1:"+server.address().port+entry);
       console.log("Startup can take several minutes. Reloading discards guest files. Close with Ctrl+C.");

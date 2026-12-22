@@ -4,6 +4,15 @@ import {createHash} from "node:crypto";
 import {existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync} from "node:fs";
 import {basename, join, resolve} from "node:path";
 
+// A fixed loopback origin lets a browser reuse a Pulmu profile across
+// launcher restarts. Do not pass a string to listen(), which accepts pipes.
+export function windowsTestPort(value) {
+  if (value===undefined) return 0;
+  if (!/^[0-9]+$/.test(value) || Number(value)<1 || Number(value)>65535)
+    throw Error("Expected a TCP port from 1 through 65535 for --port");
+  return Number(value);
+}
+
 // Both local launchers use the same --with-tests build. Include edits and
 // untracked source files, but never the output trees or installed programs.
 function sourceKey(root) {
