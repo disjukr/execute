@@ -4,10 +4,12 @@
 struct pulmu_entry {
     uint64_t pc;
     uint32_t slot, span;
+    uint64_t heat;
 };
 struct pulmu_map {
     size_t capacity, count;
     uint64_t calls, retired, misses;
+    struct pulmu_entry *selected;
     struct pulmu_entry entries[];
 };
 
@@ -51,7 +53,7 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
     }
     struct pulmu_entry *entry = pulmu_find(map,pc);
     if (!entry->span) ++map->count;
-    *entry = (struct pulmu_entry){ pc, slot, span };
+    *entry = (struct pulmu_entry){ pc, slot, span, 0 };
     return 1;
 }
 
@@ -59,28 +61,34 @@ struct pulmu_map *pulmu_context(void) { return active->pulmu; }
 
 uint64_t pulmu_lookup(struct pulmu_map *map, uint64_t pc) {
     struct pulmu_entry *entry = pulmu_find(map,pc);
-    if (entry->span == UINT32_MAX) return 0; /* tombstone in the probe chain */
+    if (!entry->span || entry->span == UINT32_MAX) return 0;
+    map->selected = entry;
     return ((uint64_t)entry->slot << 32) | entry->span;
 }
 
 __attribute__((import_module("browser"),import_name("retirePulmu")))
 extern void retire_pulmu(uint64_t pc);
+__attribute__((import_module("browser"),import_name("profilePulmu")))
+extern void profile_pulmu(uint64_t pc);
 
 __attribute__((import_module("thread"),import_name("callPulmu")))
 extern uint64_t call_pulmu(unsigned,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 
 uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint64_t cpu,
-                     uint64_t code, uint64_t budget, uint64_t mark_epoch) {
+                     uint64_t code, uint64_t budget, uint64_t mark_epoch, unsigned threshold) {
+    struct pulmu_entry *entry = map->selected;
     uint64_t retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch);
     if (retired == UINT64_MAX) {
-        uint64_t pc = ((struct kw_x64_regs *)state)->rip;
-        pulmu_find(map,pc)->span = UINT32_MAX;
-        retire_pulmu(pc);
+        entry->span = UINT32_MAX; /* tombstone in the probe chain */
+        retire_pulmu(entry->pc);
         retired = 0;
     }
     if (retired) {
         ++map->calls;
         map->retired += retired;
+        /* Learn once, using the same heat threshold as this CPU's JIT. */
+        if (entry->heat < threshold && (entry->heat += retired) >= threshold)
+            profile_pulmu(entry->pc);
     } else ++map->misses;
     return retired;
 }

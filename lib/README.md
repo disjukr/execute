@@ -58,6 +58,12 @@ and frequently executed addresses. Existing kwemu paths keep running while
 it compiles and take over at unsupported instructions. PE32 launches keep
 their existing execution path. Pulmu is off by default.
 
+With Pulmu enabled, the browser's `execute-pulmu` IndexedDB database stores
+an image identifier, relative function addresses and counts of launches
+that used those functions heavily. The compiler reads the current executable
+pages on each launch. Clearing the database discards the hints. The runtime
+also works when storage is unavailable.
+
 An executable launch can specify arguments and a working directory:
 
 ```tsx

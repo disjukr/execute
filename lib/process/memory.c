@@ -480,6 +480,9 @@ void *guest_linear(uintptr_t va,size_t size,unsigned access) {
 EXPORT("linearRead") uintptr_t linear_read(uintptr_t va,size_t size) {
     return (uintptr_t)guest_linear(va,size,READ);
 }
+EXPORT("linearCode") uintptr_t linear_code(uintptr_t va,size_t size) {
+    return (uintptr_t)guest_linear(va,size,EXEC);
+}
 EXPORT("guestSpan") void *guest_span(uintptr_t address,uintptr_t offset,size_t size,unsigned access) {
     uintptr_t va=address+offset;
     if (va>=address && size && size<=PAGE-va%PAGE) return translate(va,access);
