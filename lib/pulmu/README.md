@@ -105,15 +105,15 @@ and driver, including the four embedded images. [Entry discovery](images.js)
 uses export ordinals and names, initializers, AMD64 runtime function
 records and direct calls in translated code. Forwarders and data exports
 have no body. A candidate is a possible starting address. Translation
-can cover just a prefix up to a call, page boundary or unsupported opcode.
+can cover just a prefix up to a call, snapshot boundary or unsupported opcode.
 
 The build deduplicates identical source and Wasm pairs. It runs local
 [Binaryen passes](postprocess.js) in batches, preserves the per-function
 ABI and keeps smaller results. The five inline functions keep the original
 lowering. Before packaging, the [verifier](verify.js) runs each result
 in isolation against kwemu with three deterministic register and stack
-states. It uses the Wine spec's argument types when available, checks a
-changed source byte and compares register state and memory after exactly
+states. It uses the Wine spec's argument types when available, checks cold
+probes and a changed source byte on each guarded page, and compares register state and memory after exactly
 the reported number of instructions. A mismatch fails the build. These
 samples cannot prove correctness on every path. Entries making no progress,
 single-instruction cases and service gates keep their existing execution
@@ -134,8 +134,10 @@ checks the live stack slot. The same sample must first return in the pair
 and then retire additional instructions in the extended graph. This body
 must beat the combined size of the best pair and the optimized continuation.
 The callee retains its standalone entry for other callers. Packed pairs use
-the CPU's regular live pointer for the caller and a guarded page probe
-for the callee. A failed probe leaves the original x86 PC untouched.
+the CPU's regular live pointer for the caller's entry page and guarded page
+probes for its remaining bytes and the callee. A failed probe leaves the
+original x86 PC untouched. Pack records distinguish linked calls from
+standalone entries that also use a second page.
 Run `pnpm bench:pulmu --dll branch --detail` to exercise Shlwapi's
 `StrToIntExW` with decimal, hexadecimal and invalid strings. Both the
 JIT and dynamic Pulmu runs use the linked offline code. Pass a runtime
