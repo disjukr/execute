@@ -16,6 +16,10 @@ pub const Decoded = struct {
     call_end: ?u32,
 
     pub fn decode(gpa: std.mem.Allocator, bytes: []const u8, entry: u32) !?Decoded {
+        return region(gpa, bytes, entry, bytes.len);
+    }
+
+    pub fn region(gpa: std.mem.Allocator, bytes: []const u8, entry: u32, boundary: usize) !?Decoded {
         if (entry >= bytes.len) return null;
         const insns = try gpa.alloc(?x86.Insn, bytes.len + 1);
         @memset(insns, null);
@@ -53,7 +57,14 @@ pub const Decoded = struct {
                 if (i.endsPath()) break;
                 if (i.isBranch()) {
                     if (i.kind == .branch) try queue.append(gpa, offset);
-                    if (!i.external) try queue.append(gpa, @intCast(i.target));
+                    if (!i.external) {
+                        // A jump alone cannot justify probing a second
+                        // page on every invocation. Keep that edge as an
+                        // exit unless a fall-through also reaches it.
+                        if (offset <= boundary and i.target >= boundary) {
+                            leaders[@intCast(i.target)] = true;
+                        } else try queue.append(gpa, @intCast(i.target));
+                    }
                     break;
                 }
             }

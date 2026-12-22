@@ -124,9 +124,14 @@ export fn nodeCount(live: bool) u32 {
 
 // Keep the compiler import-free. The driver can time individual passes
 // without crossing a JS boundary for every block or instruction.
-export fn decode(offset: u32) bool {
-    decoded = cfg.Decoded.decode(arena.allocator(), input, offset) catch return false;
-    return decoded != null;
+export fn decode(offset: u32, page_left: u32) bool {
+    if (offset >= input.len or page_left > 4096) return false;
+    const boundary = if (page_left == 0) input.len else offset + page_left;
+    decoded = cfg.Decoded.region(arena.allocator(), input, offset, boundary) catch return false;
+    const d = decoded orelse return false;
+    if (boundary - d.first > 4096) return false;
+    options.split = if (boundary < d.end) @intCast(boundary - d.first) else 0;
+    return true;
 }
 
 export fn lift() bool {
@@ -272,10 +277,8 @@ export fn hoistedProbes() u32 {
     return options.motion.probes;
 }
 
-export fn emit(repeat_scan: bool, page_left: u32) ?[*]const u8 {
+export fn emit(repeat_scan: bool) ?[*]const u8 {
     const g = graph orelse return null;
-    if (page_left > 4096 - g.prefix) return null;
-    options.split = if (page_left != 0 and page_left + g.prefix < g.span.len) page_left + g.prefix else 0;
     options.batches = batches;
     options.repeat_scan = repeat_scan;
     output = backend.emit(arena.allocator(), g, options) catch return null;

@@ -40,7 +40,9 @@ for setup and tracing. The guest never has to wait for a compiler job.
    page. A generated probe checks for a live execute translation and
    published code marks on the second page before touching guest state.
    A cold mapping goes back to kwemu. A changed byte on either page
-   retires the translation.
+   retires the translation. A branch to another page is a side exit
+   unless the second page is also reached by contiguous decoding.
+   This keeps a cold error path from disabling a hot loop.
    At an interior address a direct branch can reach earlier instructions
    in the same function. The guarded span starts at the first reachable
    byte, which can precede the entry PC. Larger functions can execute in
