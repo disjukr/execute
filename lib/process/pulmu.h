@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Private to one worker. Registration happens between CPU slices. The
  * browser owns the funcrefs, the guest never receives these addresses. */
-enum pulmu_kind { PULMU_BASE, PULMU_INLINE, PULMU_PACK, PULMU_TIER2, PULMU_CANDIDATE, PULMU_JUMP };
+enum pulmu_kind { PULMU_BASE, PULMU_INLINE, PULMU_PACK, PULMU_TIER2, PULMU_CANDIDATE, PULMU_JUMP, PULMU_CALL };
 struct pulmu_window {
     uint64_t retired, successor, sampled;
     double elapsed;
@@ -286,6 +286,14 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
     if (retired) {
         ++map->calls;
         map->retired += retired;
+        /* Follow a known hot call site on its first observed exit.
+         * This one-shot hint must neither earn a profile entry nor
+         * interrupt an existing observation of a different path. */
+        unsigned follow = 0;
+        if (entry->kind == PULMU_CALL) {
+            entry->kind = PULMU_CANDIDATE;
+            follow = !entry->cycle && !map->capturing;
+        }
         /* Learn once, using the same heat threshold as this CPU's JIT. */
         unsigned promoted = 0;
         if (learnable && entry->heat < threshold) {
@@ -295,6 +303,8 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
         }
         if (promoted || map->capturing)
             map->capturing = profile_pulmu(entry->pc, ((const uint64_t *)state)[16], retired, promoted);
+        else if (follow)
+            profile_pulmu(entry->pc, ((const uint64_t *)state)[16], retired, 2);
     } else ++map->misses;
     return retired;
 }

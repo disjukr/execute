@@ -4,7 +4,7 @@ import type { PulmuEvent } from "../browser/index";
 export function collectPulmu(target: object) {
   const threads = new Map<string, Extract<PulmuEvent, {kind:"pulmuStats"}>>();
   const details = new Map<string, NonNullable<Extract<PulmuEvent, {kind:"pulmuStats"}>["entries"]>>();
-  const reasons = {entry:0, pdata:0, hot:0, profile:0, builtin:0, promote:0, resume:0};
+  const reasons = {entry:0, pdata:0, hot:0, profile:0, builtin:0, promote:0, resume:0, follow:0};
   const startup = {ready:0, pending:0};
   const tiers = {tier1:0, tier2:0, aot:0};
   const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, nodes:0, live:0, scans:0, fallthroughs:0,
