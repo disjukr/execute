@@ -52,18 +52,23 @@ export function godotInputs({exe=join(defaults,"Godot_v4.5.1-stable_win64.exe"),
 if (import.meta.main) {
   const values=parseWindowsTestArgs({
     exe:{type:"string"},project:{type:"string"},method:{type:"string"},
-    play:{type:"boolean"},manager:{type:"boolean"},
+    play:{type:"boolean"},manager:{type:"boolean"},measure:{type:"string"},out:{type:"string"},
   });
   if (values.help) {
-    console.log("pnpm dev:godot [--exe PATH_TO_WIN64_EXE] [--project PROJECT_DIR] [--play | --manager]\n"+
+    console.log("pnpm dev:godot [--exe PATH_TO_WIN64_EXE] [--project PROJECT_DIR] [--play [--measure SECONDS [--out DIR]] | --manager]\n"+
       "               [--method mobile | forward_plus] [--no-pulmu] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
-      "Defaults to the editor with build/godot/projects/2d/pong. --play imports and runs the project.");
+      "Defaults to the editor with build/godot/projects/2d/pong. --play imports and runs the project.\n"+
+      "Measure WebGPU bitmap delivery in a temporary headless browser. --out saves frames.json and window.png.");
   } else {
+    const meter=values.measure!==undefined || values.out!==undefined ? await import("./godot-frames.mjs") : undefined;
+    const duration=meter?.measurementMs(values);
     const port=windowsTestPort(values.port);
     const data=godotInputs(values);
     data.manifest.pulmu=values.pulmu;
-    const {server,entry}=appServer(realpathSync(windowsTestRuntime(values.rebuild)),data);
-    server.listen(port,"127.0.0.1",()=>{
+    const runtime=realpathSync(windowsTestRuntime(values.rebuild));
+    const {server,entry}=appServer(runtime,data);
+    if (meter) await meter.measureGodot({server,entry,runtime},values,duration);
+    else server.listen(port,"127.0.0.1",()=>{
       console.log("Godot · isolated Windows guest · Vulkan · "+(values.method??"mobile"));
       console.log(windowsTestUrl(server,entry,values));
       console.log("Startup can take several minutes. Reloading discards guest files. Close with Ctrl+C.");

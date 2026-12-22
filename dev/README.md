@@ -543,6 +543,32 @@ seconds. Use **Next** or the arrow keys to switch between shapes, drag to
 orbit the camera and use the wheel to zoom. `--manager` starts the project
 manager with an empty project list.
 
+To time a game in a disposable headless Chrome profile, add
+`--measure SECONDS` to `--play`. Use a separate run for Pulmu diagnostics.
+
+```sh
+pnpm dev:godot --play --measure 30 --out build/godot-frames
+pnpm dev:godot --play --measure 30 --trace-pulmu --out build/godot-trace
+pnpm report:pulmu --trace build/godot-trace/pulmu.json --functions --limit 10
+```
+
+The first two timestamps start at navigation. They mark the end of
+the headless import and the first copy of a WebGPU bitmap to a 2D
+surface. The sample starts five seconds after that first copy. A bitmap
+counts once, even if the desktop draws it again. This measures frame
+delivery within Execute. Monitor presentation and input latency are
+outside its scope. The median and 95th percentile use intervals between
+deliveries within the sample. The game runs without synthetic input.
+
+`--out` saves the samples in `frames.json` and a subsequent `window.png`.
+With `--trace-pulmu` it also saves `pulmu.json` and a matching
+`aot-profile.json` for training bundled DLLs. The runner tries the
+guest window's close button after sampling to flush the counters. If the
+game stays open, `closed` is false and live per-function counts can lag
+behind the thread totals. Use `--no-pulmu` for a separate launch without
+dynamic compilation. The measurement uses its own temporary loopback
+port and leaves the interactive launcher unchanged.
+
 The launcher requests Vulkan with the Mobile renderer. The Forward+
 example exercises clustered lighting, shadows and subgroup operations
 and needs a WebGPU adapter with the `subgroups` feature.
