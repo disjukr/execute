@@ -2617,6 +2617,52 @@ EXPORT("compositionTarget") int composition_target(unsigned tid,unsigned hwnd)
     return 1;
 }
 
+/* A posted edit could overtake a queued Backspace or an arrow key. Append
+ * the edit to the input queue at arrival, without synthesizing another
+ * physical key, triggering a hotkey, or treating the edit ID as a vkey.
+ * Allocate both halves of a surrogate pair before publishing either. */
+static int queue_composition(struct window *focus,unsigned message,unsigned wp,unsigned lp)
+{
+    struct thread *saved=current;
+    current=focus->thread;
+    struct msg_queue *queue=current->queue;
+    const struct hw_msg_source source={IMDT_KEYBOARD,IMO_SYSTEM};
+    const unsigned time=get_tick_count();
+    struct message *messages[2];
+    unsigned values[2]={wp}, count=1;
+    if (message==WM_IME_CHAR && wp>=0x10000) {
+        values[0]=0xd800+((wp-0x10000)>>10);
+        values[1]=0xdc00+(wp&0x3ff);
+        count=2;
+    }
+    clear_error();
+    for (unsigned i=0;i<count;i++) {
+        struct message *msg=messages[i]=alloc_hardware_message(0,source,time,0);
+        if (!msg) {
+            while (i) free_message(messages[--i]);
+            current=saved;
+            return 0;
+        }
+        msg->win=focus->handle;
+        msg->msg=message;
+        msg->wparam=values[i];
+        msg->lparam=lp;
+        msg->x=display_desktop->shared->cursor.x;
+        msg->y=display_desktop->shared->cursor.y;
+    }
+    for (unsigned i=0;i<count;i++) list_add_tail(&queue->input->msg_list,&messages[i]->entry);
+    set_queue_bits(queue,QS_KEY);
+    current=saved;
+    return 1;
+}
+
+EXPORT("compositionInput") int composition_input(unsigned tid,unsigned hwnd,unsigned id,unsigned length)
+{
+    struct window *focus=hwnd ? keyboard_focus(tid,hwnd) : NULL;
+    if (!focus || focus->handle!=hwnd || focus->shared->ansi || !id || length>GUEST_TSF_LIMIT) return 0;
+    return queue_composition(focus,GUEST_TSF_MESSAGE,id,length);
+}
+
 /* The browser IME has already consumed the physical keys. Deliver the
  * committed result through WM_IME_CHAR. TSF can consume it on the guest
  * UI thread. DefWindowProcW posts WM_CHAR for ordinary controls. */
@@ -2625,18 +2671,7 @@ EXPORT("committedTextInput") int committed_text_input(unsigned tid,unsigned hwnd
     if (!hwnd || (ch<=0xffff ? !printable_keyboard_character(ch) : ch>0x10ffff)) return 0;
     struct window *focus=keyboard_focus(tid,hwnd);
     if (!focus || focus->shared->ansi) return 0;
-    struct thread *saved=current;
-    current=focus->thread;
-    clear_error();
-    if (ch>=0x10000) {
-        ch-=0x10000;
-        post_message(focus->handle,WM_IME_CHAR,0xd800+(ch>>10),1);
-        ch=0xdc00+(ch&0x3ff);
-    }
-    if (!get_error()) post_message(focus->handle,WM_IME_CHAR,ch,1);
-    const int sent=!get_error();
-    current=saved;
-    return sent;
+    return queue_composition(focus,WM_IME_CHAR,ch,1);
 }
 
 EXPORT("keyboardInput") int keyboard_input(unsigned vk,unsigned scan,unsigned flags,unsigned hwnd,unsigned tid,unsigned character)
