@@ -84,7 +84,7 @@ fn checkEntry(c: *Code, count: u32) void {
     c.set(entry);
 }
 
-fn enter(c: *Code, g: Graph) void {
+fn enter(c: *Code, g: Graph, split: u32) void {
     checkEntry(c, g.blocks[0].count);
     c.get(entry);
     c.lit(4095);
@@ -93,9 +93,22 @@ fn enter(c: *Code, g: Graph) void {
         c.lit(g.prefix);
         c.byte(0x7d); // unsigned underflow rejects a prefix on the previous page
     }
-    c.lit(4096 - g.span.len);
-    c.byte(0x56); // gt_u, the CPU validated one executable page
+    if (split != 0) {
+        c.lit(4096 - split);
+        c.byte(0x52); // ne, the first part must end exactly at the boundary
+    } else {
+        c.lit(4096 - g.span.len);
+        c.byte(0x56); // gt_u, the CPU validated one executable page
+    }
     c.rejectIf();
+    if (split != 0) {
+        checkBytes(c, g.span[0..split]);
+        c.get(cpu);
+        c.get(entry);
+        c.lit(split - g.prefix);
+        c.byte(0x7c);
+        checkPage(c, g.span[split..]);
+    } else checkBytes(c, g.span);
     // RIP-relative operands and side exits use offsets in the original
     // snapshot. The code pointer, by contrast, starts at the first live byte.
     if (g.blocks[0].start != 0) {
@@ -105,8 +118,19 @@ fn enter(c: *Code, g: Graph) void {
         c.set(entry);
     }
 
-    checkBytes(c, g.span);
     loadState(c, g.loads);
+}
+
+// The CPU and the guest address are on the stack. A prediction can use
+// only an executable mapping already published on this CPU. A cold page
+// must not fault or modify any guest state.
+fn checkPage(c: *Code, bytes: []const u8) void {
+    c.lit(bytes.len);
+    c.indexed(0x10, 0); // env.page(cpu, guest address, size)
+    c.indexed(0x22, code);
+    c.byte(0x50);
+    c.rejectIf();
+    checkBytes(c, bytes);
 }
 
 fn checkBytes(c: *Code, span: []const u8) void {
@@ -780,6 +804,7 @@ fn assignLocals(b: *const ir.Block, first: u32) u32 {
 }
 
 pub const Options = struct {
+    split: u32 = 0,
     batches: []const ?*const affine.Batch = &.{},
     repeat_scan: bool = false,
     layout: ?Layout = null,
@@ -788,7 +813,7 @@ pub const Options = struct {
 
 pub fn emit(gpa: std.mem.Allocator, g: Graph, options: Options) ![]const u8 {
     var c = Code{ .gpa = gpa };
-    enter(&c, g);
+    enter(&c, g, options.split);
     return emitBody(c, g, options);
 }
 
@@ -847,7 +872,7 @@ fn emitBody(prelude: Code, g: Graph, options: Options) ![]const u8 {
     }
     layout.finish(&c);
     leave(&c, g.changed);
-    return c.module(locals - entry, g.linked, if (vector) temps - entry else null);
+    return c.module(locals - entry, g.linked or options.split != 0, if (vector) temps - entry else null);
 }
 
 // A trace can cross pages through calls, returns and indirect jumps.
@@ -874,20 +899,20 @@ pub fn emitTrace(gpa: std.mem.Allocator, trace: Trace, checked_entry: bool, bind
     }
     for (trace.members, 0..) |member, i| {
         // For packaged pairs and import thunks the CPU has translated
-        // and marked precisely the caller's span, and supplied its live
-        // pointer in code. The callee still needs a nonfaulting probe.
+        // and marked the caller's first page and supplied its live pointer.
+        const first = @min(4096 - (member.origin() & 4095), member.bytes.len);
         if (checked_entry and i == 0) {
-            checkBytes(&c, member.bytes);
-            continue;
+            checkBytes(&c, member.bytes[0..first]);
+        } else {
+            c.get(cpu);
+            addressOf(&c, member.origin());
+            checkPage(&c, member.bytes[0..first]);
         }
-        c.get(cpu);
-        addressOf(&c, member.origin());
-        c.lit(member.bytes.len);
-        c.indexed(0x10, 0); // env.page(cpu, guest address, size)
-        c.indexed(0x22, code);
-        c.byte(0x50);
-        c.rejectIf();
-        checkBytes(&c, member.bytes);
+        if (first < member.bytes.len) {
+            c.get(cpu);
+            addressOf(&c, member.origin() + first);
+            checkPage(&c, member.bytes[first..]);
+        }
     }
     if (trace.continuation) |g| {
         loadState(&c, g.loads);

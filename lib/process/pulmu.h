@@ -15,6 +15,7 @@ struct pulmu_entry {
     uint32_t heat, cycle;
     uint16_t required;
     uint16_t trace_length:15, inlined:1;
+    uint16_t first_page;
     struct pulmu_window window;
 };
 /* Trace-only, indexed in parallel with entries. The worker copies these
@@ -107,7 +108,7 @@ EXPORT("uninstallPulmu") void uninstall_pulmu(uint64_t pc) {
 EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsigned span, unsigned prefix,
                                           unsigned kind, unsigned required) {
     unsigned off = pc & (PAGE-1);
-    if (pc >= VA_LIMIT || prefix > off || span <= prefix || span - prefix > PAGE - off) return 0;
+    if (pc >= VA_LIMIT || prefix > off || span <= prefix || span > PAGE || span - prefix > VA_LIMIT - pc) return 0;
     struct guest_thread *t = active;
     struct pulmu_map *map = t->pulmu;
     if (!map || map->count * 2 >= map->capacity) {
@@ -148,6 +149,10 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
     if (!entry->span) ++map->count;
     if (map->stats) map->stats[entry-map->entries] = (struct pulmu_stats){0};
     *entry = (struct pulmu_entry){ .pc=pc, .slot=slot, .span=span, .prefix=prefix, .kind=kind, .required=required };
+    /* Dispatch can mark only the entry page. Generated code probes
+     * any second page independently, before committing guest state. */
+    unsigned first = PAGE - off + prefix;
+    entry->first_page = span < first ? span : first;
     return 1;
 }
 
@@ -192,7 +197,7 @@ uint64_t pulmu_lookup(struct pulmu_map *map, uint64_t pc) {
     struct pulmu_entry *entry = pulmu_find(map,pc);
     if (!entry->span) return 0;
     map->selected = entry;
-    return ((uint64_t)entry->slot << 32) | ((uint64_t)entry->prefix << 16) | entry->span;
+    return ((uint64_t)entry->slot << 32) | ((uint64_t)entry->prefix << 16) | entry->first_page;
 }
 
 __attribute__((import_module("browser"),import_name("retirePulmu")))

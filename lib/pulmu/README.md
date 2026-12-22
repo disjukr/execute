@@ -34,7 +34,13 @@ for setup and tracing. The guest never has to wait for a compiler job.
    It can request both a function entry and a hot interior address. Leaf
    functions with no unwind data still work.
 3. The compiler decodes reachable paths starting at each candidate. It
-   stays in one executable page and respects known function boundaries.
+   respects known function boundaries. A 4 KiB snapshot can span two
+   executable pages, even when the boundary splits an instruction.
+   The worker reads each mapping separately. Dispatch marks the entry
+   page. A generated probe checks for a live execute translation and
+   published code marks on the second page before touching guest state.
+   A cold mapping goes back to kwemu. A changed byte on either page
+   retires the translation.
    At an interior address a direct branch can reach earlier instructions
    in the same function. The guarded span starts at the first reachable
    byte, which can precede the entry PC. Larger functions can execute in
@@ -64,8 +70,8 @@ for setup and tracing. The guest never has to wait for a compiler job.
    finish a lap releases that path separately from the ordinary translation.
    A short budget does not count against a path, and a fresh heat window
    can select another target without losing the original function.
-   The worker snapshots each span under the mapping lease. Each span stays
-   within a single page. Their bytes and headers must fit together in the
+   The worker snapshots each span under the mapping lease. The spans
+   and their headers must fit together in the
    compiler's 4 KiB input. Full 64-bit PCs let a trace cross EXE and DLL
    mappings more than 4 GiB apart, follow calls and returns, and keep registers
    in Wasm locals across multiple laps.

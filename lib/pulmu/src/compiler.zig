@@ -272,8 +272,10 @@ export fn hoistedProbes() u32 {
     return options.motion.probes;
 }
 
-export fn emit(repeat_scan: bool) ?[*]const u8 {
+export fn emit(repeat_scan: bool, page_left: u32) ?[*]const u8 {
     const g = graph orelse return null;
+    if (page_left > 4096 - g.prefix) return null;
+    options.split = if (page_left != 0 and page_left + g.prefix < g.span.len) page_left + g.prefix else 0;
     options.batches = batches;
     options.repeat_scan = repeat_scan;
     output = backend.emit(arena.allocator(), g, options) catch return null;
@@ -364,7 +366,7 @@ fn compileMembers(opt: TraceOptions) ?[*]const u8 {
         const len = std.mem.readInt(u32, rest[12..16], .little);
         rest = rest[16..];
         if (retired == 0 or retired > len or len > rest.len or pre >= len) return null;
-        if (pc >> 47 != 0 or pre > pc & 4095 or len - pre > 4096 - (pc & 4095)) return null;
+        if (pc >> 47 != 0 or pre > pc & 4095 or (pc + len - pre - 1) >> 47 != 0) return null;
         if (opt.bound) {
             const image: u32 = @intCast(pc >> 32);
             if (image > bindings + 1 or (members.items.len == 0 and image != 0)) return null;
