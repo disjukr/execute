@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { writePulmuTraining } from "./pulmu-training.mjs";
 import { fixtureServer, withDesktopBrowser } from "../lib/tests/desktop-browser.mjs";
@@ -19,7 +19,7 @@ const {values} = parseArgs({options:{
 if (values.help) {
   console.log("pnpm bench:pulmu [--hot | --dispatch | --vary | --guards | --pages | --inline | --dll teb|heap|alloc|crt|pack|link|branch|math|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--aot-profile FILE] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.\n"+
-    "Use --trace-dir DIR to save cold.json and warm.json for the current runtime's two diagnostic launches.");
+    "Use --trace-dir DIR to save cold.json, warm.json and the separate untraced samples in timings.json.");
   process.exit(0);
 }
 const training = values["aot-profile"] ? [] : undefined;
@@ -318,12 +318,19 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   }
   const names = baseline ? ["baseJit","jit","basePulmu","pulmu"] : ["jit","pulmu"];
   const times = Object.fromEntries(names.map(name=>[name,[]]));
+  const samples = values["trace-dir"] ? [] : undefined;
   // Balance each build's position and the order of adjacent launches.
   const order = baseline ? [0,1,3,2] : [0,1];
   for (let round=0; round<rounds; ++round) {
     for (const i of order) {
       const name = names[(i+round)%names.length];
-      times[name].push(await run(name));
+      const result = await run(name);
+      times[name].push(result);
+      if (samples) {
+        const [loadMs,startupMs,scriptMs] = result.phases ?? [];
+        samples.push({round:round+1,name,totalMs:result.ms,loadMs,startupMs,scriptMs,
+          loopMs:result.loop,shutdownMs:result.shutdown});
+      }
     }
     console.log("  "+(round+1)+"  "+names.map(n=>labels[n]+" "+ms(times[n].at(-1).ms)).join("  "));
   }
@@ -350,5 +357,10 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
     }
   }
   report("Median total",r=>r.ms);
+  if (samples) {
+    const file = join(values["trace-dir"],"timings.json");
+    writeFileSync(file,JSON.stringify({version:1,runtime:basename(runtime),baseline:baseline && basename(baseline),
+      workload:godot ? "godot" : values.dll ?? fixture ?? "sum",iterations:godot ? iterations : undefined,rounds,samples},null,2)+"\n");
+  }
 });
 if (training) await writePulmuTraining(runtime,values["aot-profile"],training);

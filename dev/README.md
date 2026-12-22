@@ -383,7 +383,14 @@ snapshots. JSON output preserves instruction and call counts as strings.
 instruction budget. Older traces show zero for unavailable counters.
 `--limit` affects the displayed rows only. Totals include every match.
 Use `--trace-dir` to inspect the two unmeasured Pulmu launches in
-`cold.json` and `warm.json`. Timed launches run without tracing.
+`cold.json` and `warm.json`. The separate `timings.json` records each
+untraced launch in execution order with the original millisecond values.
+Match samples by `round`. The `jit` and `pulmu` runs use the current build,
+and `baseJit` and `basePulmu` use the optional baseline. Both JIT modes
+retain the DLL optimizations shipped with their respective runtimes.
+Godot also reports loading the executable, startup up to the script
+request, and script request to exit. With `--split`, loop and shutdown
+are subintervals of that last phase.
 The interactive `dev:apps`, `dev:blender`, `dev:chrome` and `dev:godot`
 launchers accept `--trace-pulmu` for inspecting `window.pulmuStats()`,
 `window.pulmuThreads()` and `window.pulmuFunctions()` in the host browser.
