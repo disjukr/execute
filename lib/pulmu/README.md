@@ -42,6 +42,16 @@ for setup and tracing. The guest never has to wait for a compiler job.
    checks the worker's [entry table](../process/pulmu.h) before block
    lookup. An absent entry, unsupported instruction or failed guard uses
    the existing execution tiers. PE32 and WoW64 retain their regular path.
+6. When an entry becomes hot, the worker can also request the observed
+   successor within the same image. This picks up short functions which
+   may never cross the JIT threshold on their own. The worker samples
+   consecutive transfers. Two laps with matching source PCs, targets
+   and instruction counts can trigger [trace compilation](src/trace.zig).
+   The worker snapshots each span under the mapping lease. These spans
+   must belong to one image and fit together with their headers in the
+   compiler's 4 KiB input. Each span stays within a single page. A trace
+   can visit multiple pages, follow calls and returns, and keep registers
+   in Wasm locals across multiple laps.
 
 ## Compilation and correctness
 
@@ -79,8 +89,16 @@ compiler itself is written in Zig and emits Wasm binaries directly.
   or unrolls nonlinear work into one SSA block. A final scalar iteration
   produces exact flags. Each batch respects the remaining instruction
   budget and kwemu's polling interval.
-- [Emission](src/emit.zig) uses a single memory64 function with only the
-  process memory imported. It checks mode, flags, interrupts, code and
+- The trace compiler decodes a candidate path through each span. Retired
+  counts and targets can be ambiguous. It proves direct edges and checks
+  conditional and indirect destinations before committing the transfer.
+  A different callee or a changed return address exits at the original
+  call or return. Stack writes and reads still use guest memory. Each lap
+  polls at least once and long laps poll every 64 instructions.
+- [Emission](src/emit.zig) produces a single memory64 function. Ordinary
+  translations import only the process memory. Traces also import a
+  nonfaulting probe for executable pages with live code marks. The
+  generated code checks mode, flags, interrupts, code and
   code-marking epochs, and every source byte before entry. The CPU first
   validates execute permission and marks the covered code chunks.
   Changed bytes retire the translation. Memory operations require a
@@ -89,24 +107,32 @@ compiler itself is written in Zig and emits Wasm binaries directly.
   the original instruction. Aligned 16-byte transfers use kwemu's sequence
   counters so a reader cannot accept a torn pair.
 - The function returns its retired instruction count. A zero result changes
-  no guest state. A stale-code result of `-1` also removes the entry. Every
+  no guest state. A stale-code result of `-1` disables the translation. Every
   other exit commits the exact RIP, registers and flags for the retired
   prefix. Previously completed stores are never replayed.
+- Traces belong to the observing CPU worker. It verifies the versions of
+  all members at installation and all live bytes on every entry. A trace
+  with no progress falls back to its original function, which can still
+  run on a short budget or after another page changes.
 
 ## Launch profiles
 
 The browser's same-origin `execute-pulmu` IndexedDB database holds an image
-identifier, relative virtual addresses and counts of hot launches. The
+identifier, relative virtual addresses and counts of hot launches. A hot
+cycle records an ordered list of RVAs and instruction counts. The
 identifier uses PE metadata and a sample of executable sections. It is
-only a scheduling hint. Profiles never contain paths, machine code or
+only a scheduling hint. Profiles never contain file paths, machine code or
 generated modules. Reloading the same URL can start compilation earlier.
 A new port has a different origin.
 
 A translation earns a profile entry after it actually retires the shared
 JIT's heat threshold on a thread. Each process records a given live
-translation once. New launches use the currently mapped bytes even if the
-image was rebased. Unavailable storage leaves ordinary hot compilation
-enabled. An unavailable compiler leaves the existing CPU path running.
+translation once. An installed cycle must independently reach the same
+threshold before it can extend a profile. Fallback calls do not count.
+On relaunch the loader's worker can compile the trace as soon as all
+its members arrive. Every guard still runs. Each launch uses the currently
+mapped bytes even if the image was rebased. Unavailable storage leaves hot
+compilation enabled. An unavailable compiler leaves the existing CPU path running.
 
 ## Verification
 
@@ -114,6 +140,7 @@ enabled. An unavailable compiler leaves the existing CPU path running.
 pnpm --filter @disjukr/execute test:pulmu
 pnpm bench:pulmu
 pnpm bench:pulmu --godot
+pnpm bench:pulmu --godot --iterations 2000000 --split
 ```
 
 The [differential harness](../tests/pulmu-harness.mjs) executes the generated
@@ -133,7 +160,9 @@ The same suite generates 256 functions combining integer and XMM updates,
 conditional branches, overlapping memory accesses and cold translations.
 Each function runs with four initial states, with budgets around the polling
 boundary. Use `PULMU_MIXED_CASES` and `PULMU_MIXED_SEED` to extend or replay
-this test.
+this test. Another 256 cycles cross between executable pages with five
+initial states each. Use `PULMU_CYCLE_CASES` and `PULMU_CYCLE_SEED` to
+control these cases independently.
 
 For diagnostics pass an `onPulmu` handler to `ExecuteDesktop`. Events report
 successful compilation, persisted profile entries and per-thread counters.
@@ -141,6 +170,10 @@ On a `pulmuCompiled` event, `span` counts the guarded bytes beginning at
 `pc - BigInt(prefix)`. The optional `startup` field records whether a verified job
 was already complete (`ready`) or still running (`pending`) when the
 loader requested the mapped address. It is absent for ordinary translations.
+`pulmuCycle` gives the entry PC, number of translations in the path,
+compilation time and whether the path came from the launch profile
+(`replay`). The `cycleRetired` field of `pulmuStats` is the subset of
+`retired` executed by those traces.
 For an execution share, keep the latest counters for each PID and TID and
 divide total `retired` by total `charged`. The denominator includes kwemu's
 charges for repeated string operations. This is a measure of CPU coverage.

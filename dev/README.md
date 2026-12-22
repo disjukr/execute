@@ -239,8 +239,9 @@ pnpm dev:chrome --offline --pulmu
 ```
 
 Reload the same URL to exercise startup with the learned profile. The
-browser keeps image identifiers and hot relative addresses in IndexedDB
-for this origin. Restarting the server on a new port starts a new profile.
+browser keeps image identifiers, hot relative addresses and instruction
+counts for frequently used cycles in IndexedDB for this origin.
+Restarting the server on a new port starts a new profile.
 To keep the same origin across restarts, choose an unused loopback port
 and run e.g. `pnpm dev:godot --pulmu --port 4173` each time. Open the
 freshly printed URL in the same browser profile. The random path still
@@ -251,13 +252,17 @@ URL before loading it and enable verbose console messages. The counters
 are cumulative per guest thread. Run `window.pulmuStats()` in the host
 console for a summary. The `startup` counters show how many translations
 of file bytes were ready or pending when requested by the loader and
-subsequently matched the live code. Leave tracing off for timing runs.
+subsequently matched the live code. `cycles` counts compiled paths across
+functions, including `replayed` paths from the profile. `cycleRetired`
+counts guest instructions that actually ran on those paths and is
+already included in `retired`. Leave tracing off for timing runs.
 
 ```sh
 pnpm bench:pulmu
 pnpm bench:pulmu --godot
 pnpm bench:pulmu --godot --exe D:/Godot/Godot.exe --rounds 7
 pnpm bench:pulmu --godot --iterations 500000
+pnpm bench:pulmu --godot --iterations 2000000 --split
 ```
 
 The benchmark uses temporary headless Chrome profiles. Set `CHROME` to
@@ -274,6 +279,12 @@ includes script loading, parsing, execution and shutdown. Increase
 `--iterations` from the default 50,000 to vary the amount of work in the
 last interval. Each interval has its own median, so the three medians may
 sum to a different value than the median total.
+
+Use `--split` to see how much time a longer GDScript loop takes within
+the last interval. The script reads two small local files immediately
+before and after the loop. The time between the two request starts
+includes the first read. The final interval includes the second read
+and shutdown. These markers are omitted from the default benchmark.
 
 Each run checks the guest result. Separate diagnostic launches verify
 the CPU path, profile write and replay before alternating five timed pairs

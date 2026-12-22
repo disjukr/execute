@@ -185,8 +185,10 @@ and skips packed exactness checks when MXCSR precision is sticky (`0021`).
   for unaligned blocks ending at a page boundary.
 - `0043` lets the process worker try a registered AMD64 function before
   block lookup. kwemu translates the entry PC for execution, publishes
-  the full code span and accounts for the retired instructions. The
-  function compiler and worker map live outside the patched sources.
+  the full code span and accounts for the retired instructions. A trace
+  can probe other pages only when their execute translations and code
+  marks are already live. The probe never faults in a predicted page.
+  The function compiler and worker map live outside the patched sources.
 
 The upstream x87 emitter and scalar fallback now replace Execute's
 cached x87 address, transfer, arithmetic and register helpers. The shared

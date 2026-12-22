@@ -10,14 +10,15 @@ import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
   godot:{type:"boolean"}, exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
-  rebuild:{type:"boolean"}, rounds:{type:"string"}, help:{type:"boolean"},
+  rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--godot [--exe PATH] [--iterations N]] [--rounds N] [--runtime DIR | --rebuild]\n"+
+  console.log("pnpm bench:pulmu [--godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--runtime DIR | --rebuild]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.");
   process.exit(0);
 }
 if (values.exe && !values.godot) throw Error("--exe requires --godot");
+if (values.split && !values.godot) throw Error("--split requires --godot");
 if (values.iterations !== undefined && !values.godot) throw Error("--iterations requires --godot");
 const iterations = Number(values.iterations ?? 50000);
 if (!Number.isSafeInteger(iterations) || iterations <= 0) throw Error("Expected a positive integer for --iterations");
@@ -32,26 +33,34 @@ if (!existsSync(join(runtime,"assets/pulmu.wasm")) || !existsSync(join(runtime,"
   throw Error("Build the current runtime with --with-tests");
 
 function godotPage(pulmu) {
-  // Supply only the local executable and two in-memory files. Run through
+  // Supply only the local executable and in-memory project files. Run through
   // the normal isolated desktop with a fresh writable drive on every load.
   const data = godotInputs({manager:true, exe:values.exe});
   const {manifest} = data;
   manifest.pulmu = pulmu;
   manifest.shortcuts[0].args = ["--headless","--path","C:\\Project","--script","res://check.gd"];
-  for (const [path,text] of [
+  // Two lazy file reads bracket the loop without a guest clock or per-call
+  // tracing. Leave these reads out of the default launch benchmark.
+  const marker = path => values.split ? ['    FileAccess.get_file_as_string("res://'+path+'")'] : [];
+  const files = [
     ["project.godot",'config_version=5\n[application]\nconfig/name="Pulmu"\n'],
     ["check.gd",[
       "extends SceneTree","func _initialize():","    var sum: int = 0",
+      ...marker("begin.txt"),
       "    for i in range("+iterations+"):","        sum += i",
+      ...marker("finish.txt"),
       "    quit(42 if sum == "+sum+" else 37)","",
     ].join("\n")],
-  ]) {
+  ];
+  if (values.split) files.push(["begin.txt","begin"],["finish.txt","finish"]);
+  for (const [path,text] of files) {
     const bytes = Buffer.from(text);
     manifest.files.push({path:"C:\\Project\\"+path,size:bytes.length});
     data.inputs.push(bytes);
   }
   const index = path => manifest.files.findIndex(f => f.path === path);
-  return {...appServer(runtime,data), exe:index(manifest.shortcuts[0].path), script:index("C:\\Project\\check.gd")};
+  const resources = [manifest.shortcuts[0].path,...files.slice(1).map(([name]) => "C:\\Project\\"+name)].map(index);
+  return {...appServer(runtime,data), resources};
 }
 
 const fixtures = godot ? null : fixtureServer(runtime);
@@ -96,14 +105,19 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
     if (godot && !trace) {
       // Installed files load lazily. Observe resource boundaries after exit,
       // with no guest logging or per-slice instrumentation during the run.
-      const {exe,script} = pages[name];
-      const [loaded,requested] = await evaluate('('+((exe,script) => {
+      const [loaded,requested,begin,finish] = await evaluate('('+((indices) => {
         const timing = i => performance.getEntriesByName(new URL("app-inputs/"+i, location.href).href)[0];
-        return [timing(exe)?.responseEnd, timing(script)?.startTime];
-      }).toString()+')('+exe+','+script+')');
+        return indices.map((i,n) => n === 0 ? timing(i)?.responseEnd : timing(i)?.startTime);
+      }).toString()+')('+JSON.stringify(pages[name].resources)+')');
       assert.ok(loaded > 0 && requested >= loaded && result.ms >= requested,
         "Missing or unordered executable and script resource timings");
       result.phases = [loaded,requested-loaded,result.ms-requested];
+      if (values.split) {
+        assert.ok(begin >= requested && finish > begin && result.ms >= finish,
+          "Missing or unordered GDScript marker requests");
+        result.loop = finish-begin;
+        result.shutdown = result.ms-finish;
+      }
     }
     if (trace) {
       const stats = result.stats;
@@ -112,7 +126,9 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
       console.log("  Pulmu "+stats.retired+" / "+stats.charged+" charged instructions ("+
         (100*Number(stats.retired)/Number(stats.charged)).toFixed(1)+"%), "+
         (stats.reasons.profile ?? 0)+" from profile, startup "+(stats.startup?.ready ?? 0)+
-        " ready + "+(stats.startup?.pending ?? 0)+" pending");
+        " ready + "+(stats.startup?.pending ?? 0)+" pending"+
+        (stats.cycleRetired === undefined ? "" :
+          ", "+stats.cycleRetired+" in "+stats.cycles+" compiled cycles ("+stats.replayed+" replayed)"));
     }
     return result;
   }
@@ -140,6 +156,10 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
     report("Median navigation to EXE response end",r=>r.phases[0]);
     report("Median EXE response end to script request",r=>r.phases[1]);
     report("Median script request to exit",r=>r.phases[2]);
+    if (values.split) {
+      report("Median loop between file requests",r=>r.loop);
+      report("Median final marker request to exit",r=>r.shutdown);
+    }
   }
   report("Median total",r=>r.ms);
 });
