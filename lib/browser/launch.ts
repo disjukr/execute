@@ -102,7 +102,7 @@ interface PulmuMetrics {
  * Both clocks pause for broker and mapping waits on the process worker.
  * charged covers all CPU tiers, including kwemu's REP iteration charges. */
 export type PulmuEvent = {group:number; pid:number} & (
-  | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot"|"builtin"|"promote";
+  | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot"|"builtin"|"promote"|"resume";
      profile?:{calls:number; retired:number; misses:number; next:bigint; balance:number; length?:number; costMs:number; savedMs:number};
      precompiled?:boolean; tier:"tier1"|"tier2"|"aot"; metrics?:PulmuMetrics;
      cache?:"joined"|"memory"|"disk"|"inline"|"pack";

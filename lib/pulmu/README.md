@@ -259,6 +259,13 @@ The new version has to run hot itself before
 it can earn a Tier 2 launch preference and persistent Wasm entry. This
 updates the original launch count only once.
 
+When a hot span contains exactly one CALL, its return address can be
+useful even if it lies in a tiny block below the JIT's threshold. The
+broker requests that continuation at low priority once the caller is
+hot. Inside an already hot span it can request the address at publication.
+A speculative continuation does not request another one on publication.
+Each address must still map to executable code in the caller's image.
+
 An indirect memory jump in its own one-instruction translation can be a
 PE import thunk. It collects a target vote during its first heat window.
 When the target is stable and the estimated savings cover the cost, the

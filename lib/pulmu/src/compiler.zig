@@ -79,6 +79,13 @@ export fn entryCharge() u32 {
     return if (graph) |g| g.blocks[0].count else 0;
 }
 
+// The byte after a unique CALL, relative to the guarded span. A
+// different path can still exit without calling. This is only a hint.
+export fn callEnd() u32 {
+    const d = decoded orelse return 0;
+    return (d.call_end orelse return 0) - d.first;
+}
+
 // Allocation-free indications that the optional whole-function passes
 // could do work. Skip sampling straight-line register-only translations.
 export fn opportunities() u32 {
