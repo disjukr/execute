@@ -109,6 +109,13 @@ compares the register file and affected memory at the exact retirement
 boundary. The browser suite also runs a real Win64 PE, checks profile
 replay and changes live code between calls on several guest threads.
 
+The [seeded decoder test](../tests/pulmu-fuzz.mjs) also feeds 4,096 byte
+sequences to the compiler, with random registers and mapped pointers.
+Its report distinguishes samples that produced a translation from samples
+that retired guest instructions. Set `PULMU_FUZZ_CASES` for a longer run.
+To reproduce a failure, use the reported `PULMU_FUZZ_SEED` and set
+`PULMU_FUZZ_CASES=1` before running the test.
+
 For diagnostics pass an `onPulmu` handler to `ExecuteDesktop`. Events report
 successful compilation, persisted profile entries and per-thread counters.
 On a `pulmuCompiled` event, `startup` records whether a verified startup job
