@@ -16,6 +16,7 @@ struct pulmu_entry {
     uint16_t required;
     uint16_t trace_length:15, inlined:1;
     uint8_t failures, retry;
+    uint16_t retry_slice;
     struct pulmu_window window;
 };
 /* Trace-only, indexed in parallel with entries. The worker copies these
@@ -35,6 +36,7 @@ struct pulmu_map {
     struct pulmu_entry *selected;
     struct pulmu_stats *stats;
     unsigned capturing;
+    uint16_t slice;
     struct pulmu_entry entries[];
 };
 
@@ -132,6 +134,7 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
                 next->packed_retired = map->packed_retired;
                 next->tier2_retired = map->tier2_retired;
                 next->capturing = map->capturing;
+                next->slice = map->slice;
                 for (size_t i = 0; i < map->capacity; ++i) {
                     struct pulmu_entry entry = map->entries[i];
                     if (entry.span) pulmu_rehash(next,map,i,entry);
@@ -186,7 +189,13 @@ EXPORT("installPulmuCycle") unsigned install_pulmu_cycle(uint64_t pc, unsigned s
 
 struct pulmu_map *pulmu_context(void) {
     struct pulmu_map *map = active->pulmu;
-    return map && map->count ? map : NULL;
+    if (!map || !map->count) return NULL;
+    /* kwemu may link many blocks in one native region and revisit our
+     * dispatcher only at the next budget boundary. Do not count those
+     * sparse visits against a retry delay from an earlier run. A wrap
+     * can at worst defer a probe until the next slice. */
+    ++map->slice;
+    return map;
 }
 
 uint64_t pulmu_lookup(struct pulmu_map *map, uint64_t pc) {
@@ -199,13 +208,16 @@ uint64_t pulmu_lookup(struct pulmu_map *map, uint64_t pc) {
      * Let kwemu run these visits, including all its usual mapping and
      * code checks. Never pin a transient miss for the life of the PC. */
     if (entry->retry) {
-        --entry->retry;
-        if (map->stats) {
-            struct pulmu_stats *s = &map->stats[entry-map->entries];
-            s->changed = UINTPTR_MAX;
-            ++s->skipped;
+        if (entry->retry_slice == map->slice) {
+            --entry->retry;
+            if (map->stats) {
+                struct pulmu_stats *s = &map->stats[entry-map->entries];
+                s->changed = UINTPTR_MAX;
+                ++s->skipped;
+            }
+            return 0;
         }
-        return 0;
+        entry->retry = 0;
     }
     map->selected = entry;
     return ((uint64_t)entry->slot << 32) | ((uint64_t)entry->prefix << 16) | entry->span;
@@ -374,6 +386,7 @@ uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint6
          * (e.g. cold data TLB), then space probes linearly. */
         if (budget >= entry->required) {
             entry->retry = entry->failures;
+            entry->retry_slice = map->slice;
             if (entry->failures != UINT8_MAX) ++entry->failures;
         }
     }

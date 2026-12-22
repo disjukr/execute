@@ -307,8 +307,10 @@ compiler itself is written in Zig and emits Wasm binaries directly.
 - If a translation repeatedly completes zero instructions with enough
   budget, subsequent visits go directly to kwemu. The first retry is
   immediate to allow for a cold TLB. Each further failure adds one
-  skipped visit, up to 255. Success or replacement resets this per-PC,
-  per-worker counter. A skipped visit never bypasses kwemu's normal
+  skipped visit, up to 255 within one kwemu run. A new CPU slice retries
+  on the first visit, since linked kwemu blocks may bypass the dispatcher
+  for most of a slice. Success or replacement resets the per-PC,
+  per-worker failure count. A skipped visit never bypasses kwemu's normal
   instruction or mapping checks. `pnpm bench:pulmu --guards` tests a
   split read followed by an aligned read at the same instruction.
 - Traces belong to the observing CPU worker. It verifies the versions of
