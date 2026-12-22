@@ -3,6 +3,7 @@ const std = @import("std");
 const cfg = @import("graph.zig");
 const affine = @import("affine.zig");
 const propagation = @import("sccp.zig");
+const Flow = @import("flow.zig").Flow;
 const trace = @import("trace.zig");
 
 var arena = std.heap.ArenaAllocator.init(std.heap.wasm_allocator);
@@ -15,6 +16,8 @@ var scans: u32 = 0;
 var folded: u32 = 0;
 var unrolled: u32 = 0;
 var propagated: propagation.Stats = .{};
+var analysis: ?Flow = null;
+var reused: u32 = 0;
 
 export fn prepare(len: u32) ?[*]u8 {
     _ = arena.reset(.retain_capacity);
@@ -27,6 +30,8 @@ export fn prepare(len: u32) ?[*]u8 {
     folded = 0;
     unrolled = 0;
     propagated = .{};
+    analysis = null;
+    reused = 0;
     if (len == 0 or len > 4096) return null;
     input = arena.allocator().alloc(u8, len) catch return null;
     return input.ptr;
@@ -100,6 +105,30 @@ export fn foldedBranches() u32 {
 
 export fn removedBlocks() u32 {
     return propagated.removed;
+}
+
+export fn controlFlow() bool {
+    const g = graph orelse return false;
+    const gpa = arena.allocator();
+    var flow = Flow.init(gpa, g) catch return false;
+    flow.findLoops(gpa, g) catch return false;
+    analysis = flow;
+    return true;
+}
+
+export fn loopCount() u32 {
+    return if (analysis) |flow| flow.loops else 0;
+}
+
+export fn gvn() bool {
+    const g = graph orelse return false;
+    const flow = analysis orelse return false;
+    reused = @import("values.zig").eliminate(arena.allocator(), g, flow) catch return false;
+    return true;
+}
+
+export fn reusedValues() u32 {
+    return reused;
 }
 
 export fn liveness() bool {

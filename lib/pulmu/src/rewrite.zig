@@ -47,6 +47,9 @@ pub fn block(old: *ir.Block, args: ?*const Constants, aliases: ?[]const Ref) !vo
     const map = try b.gpa.alloc(Ref, ir.slots + old.nodes.items.len);
     for (0..ir.slots) |i| {
         map[i] = @intCast(i);
+        if (aliases) |table| {
+            if (table[i] != ir.none) map[i] = table[i];
+        }
         if (args) |values| {
             if (values[i]) |k| map[i] = try b.imm(k);
         }
@@ -56,8 +59,8 @@ pub fn block(old: *ir.Block, args: ?*const Constants, aliases: ?[]const Ref) !vo
     for (old.nodes.items, 0..) |node, i| {
         const result = &map[ir.slots + i];
         if (aliases) |table| {
-            if (table[i] != ir.none) {
-                result.* = map[table[i]];
+            if (table[ir.slots + i] != ir.none) {
+                result.* = map[table[ir.slots + i]];
                 continue;
             }
         }

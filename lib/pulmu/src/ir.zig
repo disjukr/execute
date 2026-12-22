@@ -146,6 +146,21 @@ pub const Block = struct {
         return b;
     }
 
+    fn argument(r: Ref) Mask {
+        return if (r < slots) bit(r) else 0;
+    }
+
+    // Exclude pass-through slots when looking for substitutions. Full
+    // liveness runs after rewriting and also covers every side exit.
+    pub fn arguments(b: *const Block) Mask {
+        var mask_ = argument(b.target) | argument(b.condition);
+        for (b.state, 0..) |r, i| {
+            if (r != i) mask_ |= argument(r);
+        }
+        for (b.nodes.items) |n| mask_ |= argument(n.e.a) | argument(n.e.b) | argument(n.e.c);
+        return mask_;
+    }
+
     pub fn value(b: *Block, e: Expr) !Ref {
         const entry = try b.numbers.getOrPut(b.gpa, e);
         if (!entry.found_existing) {

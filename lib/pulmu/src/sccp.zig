@@ -56,19 +56,6 @@ fn evaluate(values: []const ?u64, e: ir.Expr) ?u64 {
     }
 }
 
-fn argument(r: ir.Ref) ir.Mask {
-    return if (r < ir.slots) ir.bit(r) else 0;
-}
-
-fn used(b: *const ir.Block) ir.Mask {
-    var inputs = argument(b.target) | argument(b.condition);
-    for (b.state, 0..) |r, i| {
-        if (r != i) inputs |= argument(r);
-    }
-    for (b.nodes.items) |n| inputs |= argument(n.e.a) | argument(n.e.b) | argument(n.e.c);
-    return inputs;
-}
-
 pub fn run(gpa: std.mem.Allocator, g: *Graph) !Stats {
     var stats = Stats{};
     if (g.blocks.len < 2) return stats;
@@ -117,7 +104,7 @@ pub fn run(gpa: std.mem.Allocator, g: *Graph) !Stats {
             continue;
         }
         if (b.scan == null) {
-            const needed = used(b);
+            const needed = b.arguments();
             var any = false;
             for (&in.values, 0..) |*k, j| {
                 if (needed & ir.bit(j) == 0) k.* = null;
