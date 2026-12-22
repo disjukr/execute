@@ -93,7 +93,7 @@ pub fn widthMask(width: u8) u64 {
     return @as(u64, std.math.maxInt(u64)) >> @as(u6, @intCast(64 - width));
 }
 
-fn evaluate(op: Op, a: u64, b: u64) u64 {
+pub fn evaluate(op: Op, a: u64, b: u64) u64 {
     return switch (op) {
         .add => a +% b,
         .sub => a -% b,
@@ -108,6 +108,17 @@ fn evaluate(op: Op, a: u64, b: u64) u64 {
         .lt => @intFromBool(a < b),
         else => unreachable,
     };
+}
+
+pub fn evaluateUnary(op: Op, k: u64) u64 {
+    if (op == .popcnt) return @popCount(k);
+    const shift: u6 = switch (op) {
+        .extend8 => 56,
+        .extend16 => 48,
+        .extend32 => 32,
+        else => unreachable,
+    };
+    return evaluate(.sar, k << shift, shift);
 }
 
 pub const Block = struct {
@@ -224,16 +235,7 @@ pub const Block = struct {
     }
 
     pub fn unary(b: *Block, op: Op, a: Ref) !Ref {
-        if (b.constant(a)) |k| {
-            if (op == .popcnt) return b.imm(@popCount(k));
-            const shift: u6 = switch (op) {
-                .extend8 => 56,
-                .extend16 => 48,
-                .extend32 => 32,
-                else => unreachable,
-            };
-            return b.imm(evaluate(.sar, k << shift, shift));
-        }
+        if (b.constant(a)) |k| return b.imm(evaluateUnary(op, k));
         return b.value(.{ .op = op, .a = a });
     }
 

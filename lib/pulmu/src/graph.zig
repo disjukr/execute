@@ -114,6 +114,13 @@ pub const Graph = struct {
         return if (i == ir.none) null else &g.blocks[i];
     }
 
+    pub fn edges(g: Graph, b: *const ir.Block) [2]u32 {
+        return .{
+            if (b.target == ir.none) g.blockIndex(b.next) else ir.none,
+            if (b.condition != ir.none) g.blockIndex(b.taken) else ir.none,
+        };
+    }
+
     pub fn liveness(g: *Graph) void {
         for (g.blocks) |*b| {
             b.analyze(0);

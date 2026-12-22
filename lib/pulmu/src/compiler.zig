@@ -2,6 +2,7 @@
 const std = @import("std");
 const cfg = @import("graph.zig");
 const affine = @import("affine.zig");
+const propagation = @import("sccp.zig");
 const trace = @import("trace.zig");
 
 var arena = std.heap.ArenaAllocator.init(std.heap.wasm_allocator);
@@ -13,6 +14,7 @@ var batches: []?*const affine.Batch = &.{};
 var scans: u32 = 0;
 var folded: u32 = 0;
 var unrolled: u32 = 0;
+var propagated: propagation.Stats = .{};
 
 export fn prepare(len: u32) ?[*]u8 {
     _ = arena.reset(.retain_capacity);
@@ -24,6 +26,7 @@ export fn prepare(len: u32) ?[*]u8 {
     scans = 0;
     folded = 0;
     unrolled = 0;
+    propagated = .{};
     if (len == 0 or len > 4096) return null;
     input = arena.allocator().alloc(u8, len) catch return null;
     return input.ptr;
@@ -79,6 +82,24 @@ export fn lift() bool {
     const d = decoded orelse return false;
     graph = d.graph(arena.allocator()) catch return false;
     return true;
+}
+
+export fn sccp() bool {
+    const g = if (graph) |*g| g else return false;
+    propagated = propagation.run(arena.allocator(), g) catch return false;
+    return true;
+}
+
+export fn propagatedConstants() u32 {
+    return propagated.constants;
+}
+
+export fn foldedBranches() u32 {
+    return propagated.folded;
+}
+
+export fn removedBlocks() u32 {
+    return propagated.removed;
 }
 
 export fn liveness() bool {
