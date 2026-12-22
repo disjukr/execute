@@ -800,6 +800,22 @@ static __attribute__((noinline)) void check_loop_carry(unsigned count, unsigned 
         "pushfl\n\tpopl %2"
         : "+&r"(left), "+&r"(total), "=r"(flags) : "r"(carry+1) : "cc");
     if (total!=count || (flags&0x8d5)!=(0x44|carry)) ExitProcess(45);
+
+    /* ADC reads the carry kept by DEC on the back edge. SBB reads
+     * the fresh carry across a jump. Each pair maps (0,0) or (-1,1)
+     * back to the same (total,CF) and DEC sets the remaining flags. */
+    left=count;
+    total=0u-carry;
+    __asm__ volatile (
+        "btl $0,%3\n\t"
+        "1: adcl $0,%1\n\t"
+        "jmp 2f\n\t"
+        "2: sbbl $0,%1\n\t"
+        "decl %0\n\t"
+        "jnz 1b\n\t"
+        "pushfl\n\tpopl %2"
+        : "+&r"(left), "+&r"(total), "=r"(flags) : "r"(carry) : "cc");
+    if (total!=0u-carry || (flags&0x8d5)!=(0x44|carry)) ExitProcess(121);
 }
 
 /* Run the same hot packed operations with PE set, then clear it. Only
