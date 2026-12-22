@@ -71,6 +71,17 @@ fn condition(b: *Block, cc: u4) !Ref {
     return if (cc & 1 == 0) result else b.binary(.xor, result, try b.imm(1));
 }
 
+fn memoryAddress(b: *Block, i: x86.Insn, next: u32) !Ref {
+    const va = try address(b, i, next);
+    if (i.raw.seg != 5 and i.raw.seg != 6) return va;
+    const base = try b.value(.{ .op = if (i.raw.seg == 5) .fs else .gs });
+    return b.binary(.add, base, va);
+}
+
+fn relative(b: *Block, offset: u64) !Ref {
+    return b.binary(.add, try b.value(.{ .op = .rip }), try b.imm(offset));
+}
+
 fn alu(b: *Block, i: x86.Insn, a: Ref, v: Ref) !Ref {
     const op: ir.Op = switch (i.kind) {
         .and_, .test_ => .and_,
@@ -126,15 +137,27 @@ fn store(b: *Block, host: Ref, size: u8, val: Ref) !void {
     _ = try b.effect(.{ .op = .store, .a = host, .b = val, .imm = size / 8 }, null);
 }
 
-fn stack(b: *Block, i: x86.Insn, offset: u32) !void {
+fn stack(b: *Block, i: x86.Insn, next: u32) !void {
     const rsp = 4;
     const sp = b.state[rsp];
-    const s = try b.snapshot(offset);
+    const s = try b.snapshot(next - i.raw.len);
     const step = i.size / 8;
-    if (i.kind == .push) {
+    if (i.kind == .push or i.kind == .call or i.kind == .indirect) {
+        // Even [rsp-8] and call rsp read the old operand before any push.
+        const value = if (i.src == .address)
+            try load(b, try memoryAddress(b, i, next), i.size, s)
+        else if (i.kind == .call and i.src == .imm)
+            try relative(b, i.src.imm)
+        else
+            try read(b, i, i.src, i.size);
+        if (i.kind != .push) {
+            _ = try b.effect(.{ .op = .check_target, .a = value }, s);
+            b.target = value;
+            if (i.kind == .indirect) return;
+        }
         const addr = try b.binary(.sub, sp, try b.imm(step));
         const host = try probe(b, addr, i.size, true, s);
-        try store(b, host, i.size, try read(b, i, i.src, i.size));
+        try store(b, host, i.size, if (i.kind == .call) try relative(b, next) else value);
         b.state[rsp] = addr;
         return;
     }
@@ -153,23 +176,26 @@ pub fn instruction(b: *Block, i: x86.Insn, next: u32) !void {
     const cc: u4 = @truncate(i.raw.op);
     switch (i.kind) {
         .nop => {},
-        .branch => {
-            b.condition = try condition(b, cc);
-            b.taken = i.target;
+        .branch, .jump => {
+            if (i.kind == .branch) {
+                b.condition = try condition(b, cc);
+                b.taken = i.target;
+            } else b.next = i.target;
+            if (i.external) {
+                // Only the taken path can fault on a noncanonical target.
+                const target = try relative(b, i.target);
+                const checked = if (i.kind == .branch) try b.select(b.condition, target, try b.imm(0)) else target;
+                _ = try b.effect(.{ .op = .check_target, .a = checked }, try b.snapshot(next - i.raw.len));
+            }
         },
-        .jump => b.next = i.target,
-        .ret, .push, .pop => try stack(b, i, next - i.raw.len),
+        .ret, .push, .pop, .call, .indirect => try stack(b, i, next),
         .lea => try write(b, i, i.dst.reg, try address(b, i, next)),
         else => {
             var host: Ref = ir.none;
             var loaded: Ref = ir.none;
             if (i.dst == .address or i.src == .address) {
                 const s = try b.snapshot(next - i.raw.len);
-                var va = try address(b, i, next);
-                if (i.raw.seg == 5 or i.raw.seg == 6) {
-                    const base = try b.value(.{ .op = if (i.raw.seg == 5) .fs else .gs });
-                    va = try b.binary(.add, base, va);
-                }
+                const va = try memoryAddress(b, i, next);
                 if (i.dst == .address and i.kind != .cmp and i.kind != .test_)
                     host = try probe(b, va, i.size, true, s);
                 if (i.src == .address or (i.kind != .mov and i.kind != .set))

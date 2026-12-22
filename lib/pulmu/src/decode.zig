@@ -47,6 +47,8 @@ pub const Kind = enum {
     sign_high,
     jump,
     branch,
+    call,
+    indirect,
     push,
     pop,
     ret,
@@ -65,11 +67,16 @@ pub const Insn = struct {
     source_size: u8,
     dst: Operand = .{ .reg = 0 },
     src: Operand = .{ .reg = 0 },
-    target: u32 = 0,
+    target: u64 = 0,
+    external: bool = false,
     factor: ?u64 = null,
 
     pub fn isBranch(self: Insn) bool {
         return self.kind == .branch or self.kind == .jump;
+    }
+
+    pub fn endsPath(self: Insn) bool {
+        return self.kind == .ret or self.kind == .call or self.kind == .indirect;
     }
 };
 
@@ -99,18 +106,18 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
     const imm = Operand{ .imm = if (width == 64) sign(i32, i.imm) else i.imm };
 
     const short = i.map == .one and (op == 0xeb or (op >= 0x70 and op <= 0x7f));
+    if (i.map == .one and op == 0xe8)
+        return binary(i, .call, 64, acc, .{ .imm = @as(u64, offset) +% i.len +% sign(i32, i.imm) });
     if (short or (i.map == .one and op == 0xe9) or (i.map == .of and op >= 0x80 and op <= 0x8f)) {
         const rel = if (short) sign(i8, i.imm) else sign(i32, i.imm);
         const target = @as(u64, offset) +% i.len +% rel;
-        // A branch escaping the verified span may require a #GP. Let the
-        // regular CPU execute that branch with the exact state it needs.
-        if (target >= bytes.len) return null;
         return .{
             .kind = if (op == 0xe9 or op == 0xeb) .jump else .branch,
             .raw = i,
             .size = width,
             .source_size = width,
-            .target = @intCast(target),
+            .target = target,
+            .external = target >= bytes.len,
         };
     }
     if (i.map == .of and op == 0x1f and mod == 0) return binary(i, .nop, width, acc, acc);
@@ -186,7 +193,15 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
             2, 3 => binary(i, if (mod == 2) .not_ else .neg, w, rm, acc),
             else => null,
         },
-        0xfe, 0xff => return if (mod < 2) binary(i, if (mod == 0) .inc else .dec, w, rm, acc) else null,
+        0xfe, 0xff => {
+            if (mod < 2) return binary(i, if (mod == 0) .inc else .dec, w, rm, acc);
+            if (op == 0xfe) return null;
+            return switch (mod) {
+                2, 4 => binary(i, if (mod == 2) .call else .indirect, 64, acc, rm),
+                6 => binary(i, .push, if (i.p_66 and !i.rexW()) 16 else 64, acc, rm),
+                else => null,
+            };
+        },
         else => return null,
     }
 }

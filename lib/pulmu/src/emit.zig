@@ -324,8 +324,8 @@ fn emitPrefix(c: *Code, b: *const ir.Block, batch: *const affine.Batch) void {
 fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch) void {
     const b = &g.blocks[index];
     const conditional = b.condition != ir.none;
-    const no = if (b.target == ir.none) g.index[b.next] else ir.none;
-    const yes = if (conditional) g.index[b.taken] else no;
+    const no = if (b.target == ir.none) g.blockIndex(b.next) else ir.none;
+    const yes = if (conditional) g.blockIndex(b.taken) else no;
     const inner: usize = @intFromBool(no == index or yes == index);
     if (inner != 0) c.bytes("\x03\x40"); // direct self-loop
     const exit_depth = g.blocks.len - index + inner;

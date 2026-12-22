@@ -12,8 +12,12 @@ pub const Graph = struct {
     changed: ir.Mask,
     loads: ir.Mask,
 
-    pub fn successor(g: Graph, offset: u32) ?*ir.Block {
-        const i = g.index[offset];
+    pub fn blockIndex(g: Graph, offset: u64) u32 {
+        return if (offset < g.index.len) g.index[@intCast(offset)] else ir.none;
+    }
+
+    pub fn successor(g: Graph, offset: u64) ?*ir.Block {
+        const i = g.blockIndex(offset);
         return if (i == ir.none) null else &g.blocks[i];
     }
 
@@ -44,10 +48,10 @@ pub const Graph = struct {
                 offset += i.raw.len;
                 end = @max(end, offset);
                 count += 1;
-                if (i.kind == .ret) break;
+                if (i.endsPath()) break;
                 if (i.isBranch()) {
                     if (i.kind == .branch) try queue.append(gpa, offset);
-                    try queue.append(gpa, i.target);
+                    if (!i.external) try queue.append(gpa, @intCast(i.target));
                     break;
                 }
             }
@@ -67,7 +71,7 @@ pub const Graph = struct {
                 block.next = offset;
                 block.count += 1;
                 try lift.instruction(&block, i, offset);
-                if (i.isBranch() or i.kind == .ret or leaders[offset]) break;
+                if (i.isBranch() or i.endsPath() or leaders[offset]) break;
             }
             if (block.condition != ir.none) {
                 if (block.constant(block.condition)) |taken| {
