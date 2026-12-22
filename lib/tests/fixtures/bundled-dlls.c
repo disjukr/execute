@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <share.h>
+#include <hidsdi.h>
 
 static BOOL CALLBACK resource_name_callback(HMODULE mod,LPCWSTR type,LPWSTR name,LONG_PTR param)
 {
@@ -49,6 +50,22 @@ static void check_resource_enumeration(void)
         EnumResourceTypesW(NULL,stop_resource_callback,(LONG_PTR)&stops) || stops!=1 ||
         EnumResourceNamesW(NULL,L"DOESNOTEXIST",resource_name_callback,(LONG_PTR)&seen) ||
         GetLastError()!=ERROR_RESOURCE_TYPE_NOT_FOUND) ExitProcess(912);
+}
+
+static void check_hid(void)
+{
+    static const GUID hid={0x4d1e55b2,0xf16f,0x11cf,{0x88,0xcb,0x00,0x11,0x11,0x00,0x00,0x30}};
+    HMODULE lib=LoadLibraryW(L"hid.dll");
+    void (WINAPI *get_guid)(GUID *)=(void *)GetProcAddress(lib,"HidD_GetHidGuid");
+    NTSTATUS (WINAPI *caps)(PHIDP_PREPARSED_DATA,PHIDP_CAPS)=(void *)GetProcAddress(lib,"HidP_GetCaps");
+    GUID guid={0};
+    HIDP_CAPS info;
+    if (!lib || !get_guid || !caps || !GetProcAddress(lib,"HidD_GetAttributes") ||
+        !GetProcAddress(lib,"HidP_GetUsages")) ExitProcess(1784);
+    get_guid(&guid);
+    if (memcmp(&guid,&hid,sizeof(hid)) || caps(NULL,&info)!=HIDP_STATUS_INVALID_PREPARSED_DATA)
+        ExitProcess(1785);
+    FreeLibrary(lib);
 }
 
 static void check_multimedia_thread(void)
@@ -2785,6 +2802,7 @@ static void check_wine_imports(void)
     check_storage_provider();
     check_drive_and_capture();
     check_multimedia_thread();
+    check_hid();
     check_process_parameters();
     check_qi_search();
     check_native_memory();

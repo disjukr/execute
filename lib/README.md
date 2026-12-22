@@ -605,6 +605,7 @@ hold alternative providers selected by the runtime.
 | `mmdevapi.dll` | Shared-mode WASAPI rendering, device enumeration, properties and audio clock. | `dlls` |
 | `winmm.dll` | Waveform playback, pause and restart, MIDI output, multimedia timers, time queries and timer resolution. | `dlls`, `wow64` |
 | `dinput8.dll`, `xinput1_3.dll`, `xinput1_4.dll`, `xinput9_1_0.dll` | DirectInput and XInput interfaces for guest input devices. | `dlls` |
+| `hid.dll` | Wine HID report parsing and HID class requests for guest handles. The isolated desktop does not expose physical USB devices. | `dlls/hid-build.js` |
 | `dsound.dll` | DirectSound software buffers and PCM playback through the browser audio output. | `dlls` |
 | `ddraw.dll`, `d3d8.dll`, `d3d9.dll`, `opengl32.dll` | DirectDraw, legacy Direct3D and OpenGL entry points backed by the browser graphics implementation. | `d3d9` |
 | `dxgi.dll`, `dcomp.dll` | Adapter and surface discovery and DirectComposition objects. | `dxgi`, `dlls/dcomp.c` |
