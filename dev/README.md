@@ -254,11 +254,16 @@ console for a summary. The `startup` counters show how many translations
 of file bytes were ready or pending when requested by the loader and
 subsequently matched the live code. `cycles` counts compiled paths across
 functions, including `replayed` paths from the profile. `cycleRetired`
-counts guest instructions that actually ran on those paths and is
-already included in `retired`. Leave tracing off for timing runs.
+counts guest instructions that actually ran on those paths. The
+`precompiledRetired` counter covers execution of build-time DLL modules.
+Both counts are already included in `retired`. The separate `builtinCalls`
+counter counts verified service entries. Leave tracing off for timing runs.
 
 ```sh
 pnpm bench:pulmu
+pnpm bench:pulmu --dll teb
+pnpm bench:pulmu --dll heap
+pnpm bench:pulmu --dll crt
 pnpm bench:pulmu --godot
 pnpm bench:pulmu --godot --exe D:/Godot/Godot.exe --rounds 7
 pnpm bench:pulmu --godot --iterations 500000
@@ -267,10 +272,18 @@ pnpm bench:pulmu --godot --iterations 2000000 --split
 
 The benchmark uses temporary headless Chrome profiles. Set `CHROME` to
 override the browser path. The first command measures a register-only
-sum in a Win64 PE after loading its assets. The second measures end-to-end
-startup of a local Win64 Godot build, including the local executable
-transfer and a small headless GDScript calculation. The default Godot path
-is the same as for `dev:godot`. Neither test accesses a public website.
+sum in a Win64 PE after loading its assets. The DLL fixtures use the same
+process-group boundary. `teb` sets and reads back the per-thread error one
+million times. `heap` checks allocation, reallocation, size and free for
+100,000 blocks. `crt` calls the narrow and wide length functions, `strcmp`,
+`wcscmp` and `memcmp` across a page boundary. These compare the same DLLs under
+the two CPU tiers. Both tiers use the built-in Win64 service path. Only
+Pulmu loads the precompiled CRT modules and connects EXE/DLL traces.
+
+`--godot` measures end-to-end startup of a local Win64 Godot build,
+including local executable transfer and a small headless GDScript
+calculation. The default Godot path is the same as for `dev:godot`.
+The benchmarks run locally.
 
 The Godot report also divides each run at two browser resource timings.
 The first interval ends when the EXE response finishes. The second covers

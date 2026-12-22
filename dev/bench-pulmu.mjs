@@ -9,14 +9,22 @@ import { godotInputs } from "./windows-godot.mjs";
 import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
-  godot:{type:"boolean"}, exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
+  godot:{type:"boolean"}, dll:{type:"string"}, exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
   rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--runtime DIR | --rebuild]\n"+
+  console.log("pnpm bench:pulmu [--dll teb|heap|crt | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--runtime DIR | --rebuild]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.");
   process.exit(0);
 }
+const dlls = {
+  teb:{fixture:"leaf", description:"Win64 ntdll, 2,000,000 checked last-error calls"},
+  heap:{fixture:"heap", description:"Win64 ntdll, 400,000 checked heap calls"},
+  crt:{fixture:"crt", description:"Win64 UCRT, 400,000 length and comparison calls across pages"},
+};
+if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll teb, heap or crt");
+const dll = dlls[values.dll];
+if (dll && values.godot) throw Error("Choose --dll or --godot");
 if (values.exe && !values.godot) throw Error("--exe requires --godot");
 if (values.split && !values.godot) throw Error("--split requires --godot");
 if (values.iterations !== undefined && !values.godot) throw Error("--iterations requires --godot");
@@ -31,6 +39,8 @@ const runtime = realpathSync(values.runtime ?? windowsTestRuntime(values.rebuild
 const godot = values.godot;
 if (!existsSync(join(runtime,"assets/pulmu.wasm")) || !existsSync(join(runtime,"tests/pulmu.html")))
   throw Error("Build the current runtime with --with-tests");
+if (dll && !existsSync(join(runtime,"tests/pulmu-"+dll.fixture+".exe")))
+  throw Error("Rebuild the runtime to include the requested DLL fixture");
 
 function godotPage(pulmu) {
   // Supply only the local executable and in-memory project files. Run through
@@ -64,9 +74,10 @@ function godotPage(pulmu) {
 }
 
 const fixtures = godot ? null : fixtureServer(runtime);
+const fixture = "/tests/pulmu.html?" + (dll ? dll.fixture+"&" : "");
 const pages = godot ? {jit:godotPage(false),pulmu:godotPage(true)} : {
-  jit:{server:fixtures,entry:"/tests/pulmu.html?jit"},
-  pulmu:{server:fixtures,entry:"/tests/pulmu.html?warm"},
+  jit:{server:fixtures,entry:fixture+"jit"},
+  pulmu:{server:fixtures,entry:fixture+"warm"},
 };
 const servers = [...new Set(Object.values(pages).map(p => p.server))];
 const median = values => {
@@ -75,7 +86,8 @@ const median = values => {
 };
 const ms = v => v.toFixed(2) + " ms";
 console.log(godot ? "Godot Win64, navigation to checked GDScript exit ("+iterations+" iterations, includes local file loading)"
-  : "AMD64 register sum, 32,000,000 iterations, process-group start to checked exit (assets loaded)");
+  : (dll?.description ?? "AMD64 register sum, 32,000,000 iterations")+
+    ", process-group start to checked exit (assets loaded)");
 await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   async function run(name, trace = false) {
     // Consecutive samples may use the same URL. Force a new document,
@@ -95,10 +107,12 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
       if (out.id !== "status" || out.textContent === "Running") return null;
       return {code:out.textContent.replace(/^Exit code /,""), ms:Number(data.elapsed), stats:{
         retired:data.retired, charged:data.charged, learned:data.profiled === "yes",
+        builtinCalls:data.builtinCalls, precompiledRetired:data.precompiledRetired,
+        precompiled:Number(data.precompiled ?? 0),
         startup:{ready:Number(data.ready ?? 0),pending:Number(data.pending ?? 0)},
         reasons:{profile:data.compiled?.split(",").filter(s=>s==="profile").length},
       }};
-    }).toString()+')()'),godot ? 3600 : 300);
+    }).toString()+')()'),godot ? 3600 : dll ? 1200 : 300);
     if (result.error) throw Error(result.error);
     assert.equal(result.code, "42", name+" guest failed, got "+result.code);
     assert.ok(result.ms > 0 && Number.isFinite(result.ms));
@@ -128,7 +142,11 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         (stats.reasons.profile ?? 0)+" from profile, startup "+(stats.startup?.ready ?? 0)+
         " ready + "+(stats.startup?.pending ?? 0)+" pending"+
         (stats.cycleRetired === undefined ? "" :
-          ", "+stats.cycleRetired+" in "+stats.cycles+" compiled cycles ("+stats.replayed+" replayed)"));
+          ", "+stats.cycleRetired+" in "+stats.cycles+" compiled cycles ("+stats.replayed+" replayed)")+
+        (stats.builtinCalls === undefined ? "" : ", "+stats.builtinCalls+" verified DLL calls")+
+        (!stats.precompiled ? "" : ", "+stats.precompiledRetired+" instructions in "+stats.precompiled+" precompiled modules"));
+      if (values.dll === "heap") assert.ok(Number(stats.builtinCalls)>0, "No verified heap gate calls");
+      if (values.dll === "crt") assert.ok(Number(stats.precompiledRetired)>0, "No precompiled UCRT execution");
     }
     return result;
   }
@@ -139,7 +157,8 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   const cold = await run("pulmu",true);
   assert.ok(cold.stats.learned, "No launch profile written");
   const warm = await run("pulmu",true);
-  assert.ok(warm.stats.reasons.profile > 0, "No profile-guided compilation");
+  assert.ok(warm.stats.reasons.profile > 0 || (dll && warm.stats.precompiled > 0),
+    "No profile-guided or precompiled DLL translation");
   const times = {jit:[],pulmu:[]};
   for (let round=0; round<rounds; ++round) {
     for (const name of round % 2 ? ["pulmu","jit"] : ["jit","pulmu"])
