@@ -13,16 +13,17 @@ const {values} = parseArgs({options:{
   rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--dll teb|heap|crt | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--runtime DIR | --rebuild]\n"+
+  console.log("pnpm bench:pulmu [--dll teb|heap|alloc|crt | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--runtime DIR | --rebuild]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.");
   process.exit(0);
 }
 const dlls = {
   teb:{fixture:"leaf", description:"Win64 ntdll, 2,000,000 checked last-error calls"},
   heap:{fixture:"heap", description:"Win64 ntdll, 400,000 checked heap calls"},
+  alloc:{fixture:"alloc", description:"Win64 UCRT, 100,000 checked allocation cycles"},
   crt:{fixture:"crt", description:"Win64 UCRT, 400,000 length and comparison calls across pages"},
 };
-if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll teb, heap or crt");
+if (values.dll !== undefined && !Object.hasOwn(dlls,values.dll)) throw Error("Expected --dll teb, heap, alloc or crt");
 const dll = dlls[values.dll];
 if (dll && values.godot) throw Error("Choose --dll or --godot");
 if (values.exe && !values.godot) throw Error("--exe requires --godot");
@@ -145,7 +146,8 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
           ", "+stats.cycleRetired+" in "+stats.cycles+" compiled cycles ("+stats.replayed+" replayed)")+
         (stats.builtinCalls === undefined ? "" : ", "+stats.builtinCalls+" verified DLL calls")+
         (!stats.precompiled ? "" : ", "+stats.precompiledRetired+" instructions in "+stats.precompiled+" precompiled modules"));
-      if (values.dll === "heap") assert.ok(Number(stats.builtinCalls)>0, "No verified heap gate calls");
+      if (values.dll === "heap" || values.dll === "alloc")
+        assert.ok(Number(stats.builtinCalls)>0, "No verified heap gate calls");
       if (values.dll === "crt") assert.ok(Number(stats.precompiledRetired)>0, "No precompiled UCRT execution");
     }
     return result;

@@ -7,7 +7,7 @@ const baseURL = new URL("../assets/", location.href);
 const events = [];
 const threads = new Set();
 const args = new URLSearchParams(location.search);
-const fixture = ["heap", "leaf", "threads", "locks", "cycle", "crt"].find(key => args.has(key));
+const fixture = ["heap", "leaf", "threads", "locks", "cycle", "crt", "alloc"].find(key => args.has(key));
 const name = fixture ? `pulmu-${fixture}.exe` : "pulmu.exe";
 try {
   const [module, file] = await Promise.all([
@@ -16,11 +16,12 @@ try {
   ]);
   const path = "C:\\Programs\\" + name;
   const files = {[path]:file};
-  if (fixture === "threads" || fixture === "locks" || fixture === "crt") {
+  const crt = fixture === "crt" || fixture === "alloc";
+  if (fixture === "threads" || fixture === "locks" || crt) {
     files["kernelbase.dll"] =
       new Uint8Array(await (await fetch(new URL("kernelbase.dll", baseURL))).arrayBuffer());
   }
-  if (fixture === "crt")
+  if (crt)
     files["ucrtbase.dll"] = new Uint8Array(await (await fetch(new URL("ucrtbase.dll", baseURL))).arrayBuffer());
   const start = performance.now();
   const code = await runProcessGroup(module, files, path, () => {}, {

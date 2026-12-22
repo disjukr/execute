@@ -263,6 +263,7 @@ counter counts verified service entries. Leave tracing off for timing runs.
 pnpm bench:pulmu
 pnpm bench:pulmu --dll teb
 pnpm bench:pulmu --dll heap
+pnpm bench:pulmu --dll alloc
 pnpm bench:pulmu --dll crt
 pnpm bench:pulmu --godot
 pnpm bench:pulmu --godot --exe D:/Godot/Godot.exe --rounds 7
@@ -275,8 +276,11 @@ override the browser path. The first command measures a register-only
 sum in a Win64 PE after loading its assets. The DLL fixtures use the same
 process-group boundary. `teb` sets and reads back the per-thread error one
 million times. `heap` checks allocation, reallocation, size and free for
-100,000 blocks. `crt` calls the narrow and wide length functions, `strcmp`,
-`wcscmp` and `memcmp` across a page boundary. These compare the same DLLs under
+100,000 blocks through ntdll. `alloc` exercises the same heap via UCRT
+`malloc`, `calloc`, `realloc`, `_msize` and `free`, checking the first
+block against the caller's process heap. `crt` calls the narrow and wide
+length functions, `strcmp`, `wcscmp` and `memcmp` across a page boundary.
+These compare the same DLLs under
 the two CPU tiers. Both tiers use the built-in Win64 service path. Only
 Pulmu loads the precompiled CRT modules and connects EXE/DLL traces.
 
