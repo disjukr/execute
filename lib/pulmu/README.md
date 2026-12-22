@@ -129,6 +129,12 @@ that retired guest instructions. Set `PULMU_FUZZ_CASES` for a longer run.
 To reproduce a failure, use the reported `PULMU_FUZZ_SEED` and set
 `PULMU_FUZZ_CASES=1` before running the test.
 
+The same suite generates 256 functions combining integer and XMM updates,
+conditional branches, overlapping memory accesses and cold translations.
+Each function runs with four initial states, with budgets around the polling
+boundary. Use `PULMU_MIXED_CASES` and `PULMU_MIXED_SEED` to extend or replay
+this test.
+
 For diagnostics pass an `onPulmu` handler to `ExecuteDesktop`. Events report
 successful compilation, persisted profile entries and per-thread counters.
 On a `pulmuCompiled` event, `span` counts the guarded bytes beginning at
