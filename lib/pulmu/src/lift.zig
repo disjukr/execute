@@ -311,6 +311,10 @@ pub fn instruction(b: *Block, i: x86.Insn, next: u64) !void {
                 .set => try condition(b, cc),
                 .mov, .movzx => v,
                 .movsx => try integer.extend(b, v, i.source_size),
+                .bswap => blk: {
+                    const reversed = try b.unary(.bswap, v);
+                    break :blk if (i.size == 32) try b.binary(.shr, reversed, try b.imm(32)) else reversed;
+                },
                 .sign_high => try b.binary(.sub, try b.imm(0), try b.extract(v, i.size - 1)),
                 .shift => try integer.shift(b, @truncate(i.raw.modrm >> 3), i.size, a, v),
                 .imul => (try integer.multiply(b, i.size, if (i.factor) |k| try b.imm(k) else a, v, true)).lo,

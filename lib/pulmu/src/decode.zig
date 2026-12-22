@@ -27,6 +27,7 @@ pub const Kind = enum {
     movsx,
     lea,
     xchg,
+    bswap,
     xadd,
     cmpxchg,
     cmov,
@@ -198,6 +199,7 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
             0x40...0x4f => return binary(i, .cmov, width, reg, rm),
             0x90...0x9f => return binary(i, .set, 8, rm, acc),
             0xaf => return binary(i, .imul, width, reg, rm),
+            0xc8...0xcf => return if (width == 16) null else binary(i, .bswap, width, r, r),
             0xb6, 0xb7, 0xbe, 0xbf => {
                 var insn = binary(i, if (op & 8 != 0) .movsx else .movzx, width, reg, rm);
                 insn.source_size = if (op & 1 == 0) 8 else 16;

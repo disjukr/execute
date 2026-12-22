@@ -47,7 +47,7 @@ fn evaluate(values: []const ?u64, e: ir.Expr) ?u64 {
             const c = values[e.c] orelse return if (values[e.a] == values[e.b]) values[e.a] else null;
             return values[if (c != 0) e.a else e.b];
         },
-        .popcnt, .extend8, .extend16, .extend32 => return ir.evaluateUnary(e.op, values[e.a] orelse return null),
+        .popcnt, .bswap, .extend8, .extend16, .extend32 => return ir.evaluateUnary(e.op, values[e.a] orelse return null),
         else => {
             if ((e.op == .mul or e.op == .and_) and (values[e.a] == 0 or values[e.b] == 0)) return 0;
             if (e.op == .lt and values[e.b] == 0) return 0;

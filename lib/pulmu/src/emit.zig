@@ -527,6 +527,11 @@ fn pure(c: *Code, b: *const ir.Block, e: ir.Expr) void {
         .eq => c.bytes("\x51\xad"),
         .lt => c.bytes("\x54\xad"),
         .popcnt => c.byte(0x7b),
+        .bswap => {
+            c.bytes("\xfd\x12\xfd\x0c"); // i64x2.splat, v128.const
+            c.bytes("\x07\x06\x05\x04\x03\x02\x01\x00\x0f\x0e\x0d\x0c\x0b\x0a\x09\x08");
+            c.bytes("\xfd\x0e\xfd\x1d\x00"); // i8x16.swizzle, i64x2.extract_lane 0
+        },
         .extend8 => c.byte(0xc2),
         .extend16 => c.byte(0xc3),
         .extend32 => c.byte(0xc4),

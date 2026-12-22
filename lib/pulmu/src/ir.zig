@@ -40,6 +40,7 @@ pub const Op = enum {
     eq,
     lt,
     popcnt,
+    bswap,
     select,
     extend8,
     extend16,
@@ -124,6 +125,7 @@ pub fn evaluate(op: Op, a: u64, b: u64) u64 {
 
 pub fn evaluateUnary(op: Op, k: u64) u64 {
     if (op == .popcnt) return @popCount(k);
+    if (op == .bswap) return @byteSwap(k);
     const shift: u6 = switch (op) {
         .extend8 => 56,
         .extend16 => 48,
@@ -263,6 +265,10 @@ pub const Block = struct {
 
     pub fn unary(b: *Block, op: Op, a: Ref) !Ref {
         if (b.constant(a)) |k| return b.imm(evaluateUnary(op, k));
+        if (op == .bswap and a >= slots) {
+            const inner = b.nodes.items[a - slots].e;
+            if (inner.op == .bswap) return inner.a;
+        }
         return b.value(.{ .op = op, .a = a });
     }
 
