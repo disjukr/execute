@@ -20,7 +20,7 @@ for setup and tracing. The guest never has to wait for a compiler job.
 
 ## How an address reaches the CPU
 
-1. With `pulmu` enabled the server starts a [compiler worker](worker.js) and reads a launch
+1. With `pulmu` enabled the server starts a [compiler pool](scheduler.js) and reads a launch
    profile. [Startup compilation](startup.js) uses the main executable's
    file-backed code at its entry point and previously hot relative
    addresses while the process worker initializes. On PE load the
@@ -158,6 +158,35 @@ compiler itself is written in Zig and emits Wasm binaries directly.
   with no progress falls back to its original function, which can still
   run on a short budget or after another page changes.
 
+## Scheduling and caches
+
+The [scheduler](scheduler.js) owns a single compiled Pulmu engine per process
+group. Each [worker](worker.js) instantiates it with a private arena. Live
+requests and the executable entry take priority. The queue ages waiting
+jobs, shares identical in-flight snapshots and drops obsolete requests.
+The pool grows with demand and shrinks when idle. It samples the guest
+workers' active time to leave room for execution. The first worker handles
+profile updates even when the others are busy compiling.
+
+There are three dynamic caches.
+
+- A guest thread owns its callable functions and dispatch slots.
+- The group holds weak references to reusable modules. Different mappings
+  must agree on the full guarded byte span before sharing a module.
+- The optional `modules` store in the same-origin `execute-pulmu` IndexedDB
+  database holds Wasm binaries for functions that actually ran hot.
+  [Cache verification](cache.js) covers the build, dispatch ABI, tier,
+  image, RVA, metadata, live instructions and generated Wasm. A miss,
+  incompatible build or unavailable storage leaves compilation enabled.
+  The browser still compiles Wasm into host code on a disk hit. Traces
+  with absolute addresses stay in the observing session.
+
+Generated Wasm contains bytes and constants from the guest program. Treat
+this store as executable data on a trusted origin. Its checksum detects
+corruption, and cannot protect against scripts controlling that origin.
+Use `pulmu={false}` or `--no-pulmu` to skip both persistent stores. Clearing
+site data removes the profiles and generated code.
+
 ## Launch profiles
 
 The browser's same-origin `execute-pulmu` IndexedDB database holds an image
@@ -166,8 +195,8 @@ cycle within one image records an ordered list of RVAs and instruction
 counts. Cross-image cycles are learned afresh per worker. Their addresses
 never enter the profile. The
 identifier uses PE metadata and a sample of executable sections. It is
-only a scheduling hint. Profiles never contain file paths, machine code or
-generated modules. Reloading the same URL can start compilation earlier.
+only a scheduling hint. The `functions` store contains no file paths,
+machine code or generated modules. Reloading the same URL can start compilation earlier.
 A new port has a different origin.
 
 A translation earns a profile entry after it actually retires the shared
@@ -211,6 +240,13 @@ control these cases independently.
 
 For diagnostics pass an `onPulmu` handler to `ExecuteDesktop`. Events report
 successful compilation, persisted profile entries and per-thread counters.
+Compilation metrics include queue wait, concurrent jobs, lookup time, IR
+size, per-pass timings, emitted bytes and browser compilation time.
+Per-thread `cpuMs` includes `pulmuMs`. The latter measures entry attempts
+including misses. `serviceMs` measures DLL dispatch excluding reentrant CPU
+work. These timers pause during broker and mapping waits. `installMs` covers
+creating and registering a local instance. Concurrent worker times overlap.
+Tracing itself has a cost, especially on workloads with many short calls.
 On a `pulmuCompiled` event, `span` counts the guarded bytes beginning at
 `pc - BigInt(prefix)`. The optional `startup` field records whether a verified job
 was already complete (`ready`) or still running (`pending`) when the

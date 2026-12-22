@@ -239,13 +239,16 @@ pnpm dev:apps --open sumatra
 pnpm dev:chrome --offline
 ```
 
-For comparison, add `--no-pulmu` to skip the compiler worker and
-profile reads and writes. The bundled DLL optimizations stay active.
+For comparison, add `--no-pulmu` to skip the compiler pool, profile and
+compilation cache. The bundled DLL optimizations stay active.
 The existing `--pulmu` flag still selects background compilation explicitly.
 
 Reload the same URL to exercise startup with the learned profile. The
 browser keeps image identifiers, hot relative addresses and instruction
-counts for frequently used cycles in IndexedDB for this origin.
+counts for frequently used cycles in IndexedDB for this origin. It also
+caches generated Wasm for hot functions. These binaries contain guest
+program bytes and constants. Use a trusted origin and clear the
+`execute-pulmu` database to discard both the hints and compiled code.
 Restarting the server on a new port starts a new profile.
 To keep the same origin across restarts, choose an unused loopback port
 and run e.g. `pnpm dev:godot --port 4173` each time. Open the
@@ -264,7 +267,9 @@ functions, including `replayed` paths from the profile. `cycleRetired`
 counts guest instructions that actually ran on those paths. The
 `precompiledRetired` counter covers execution of build-time DLL modules.
 Both counts are already included in `retired`. The separate `builtinCalls`
-counter counts verified service entries. Leave tracing off for timing runs.
+counter counts verified service entries. The `cache`, `compilation` and
+`execution` fields report module reuse, compiler costs and cumulative
+worker times. Leave tracing off for timing runs.
 
 ```sh
 pnpm bench:pulmu

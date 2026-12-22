@@ -8,7 +8,7 @@ export function collectPulmu(target: object) {
   const tiers = {tier1:0, tier2:0, aot:0};
   const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, nodes:0, live:0, scans:0,
     timings:{} as Record<string,number>};
-  const cache = {joined:0, memory:0};
+  const cache = {joined:0, memory:0, disk:0, stored:0, lookups:0, lookupMs:0};
   let folded = 0, unrolled = 0, learned = 0, cycles = 0, replayed = 0, precompiled = 0;
   Object.assign(target, {
     pulmuStats() {
@@ -47,6 +47,10 @@ export function collectPulmu(target: object) {
       compilation.browserMs += m.browserMs;
       compilation.queueMs += m.queueMs ?? 0;
       compilation.peak = Math.max(compilation.peak, m.parallel ?? 0);
+      if (m.lookupMs !== undefined) {
+        ++cache.lookups;
+        cache.lookupMs += m.lookupMs;
+      }
       compilation.nodes += m.nodes ?? 0;
       compilation.live += m.live ?? 0;
       compilation.scans += m.scans ?? 0;
@@ -67,7 +71,10 @@ export function collectPulmu(target: object) {
     } else if (event.kind === "pulmuCycle") {
       ++cycles;
       if (event.replay) ++replayed;
-    } else ++learned;
+    } else {
+      ++learned;
+      if (event.cached) ++cache.stored;
+    }
     console.debug("Pulmu", event);
   };
 }

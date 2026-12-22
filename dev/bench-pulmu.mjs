@@ -175,6 +175,8 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
           console.log("    "+c.jobs+" jobs   "+c.live+"/"+c.nodes+" live IR nodes   "+c.wasmBytes+" Wasm bytes");
           console.log("    Peak in flight "+c.peak+"   mean queue "+(c.queueMs/c.jobs).toFixed(2)+" ms"+
             "   shared "+stats.cache.joined+" pending / "+stats.cache.memory+" in memory");
+          if (stats.cache.lookups) console.log("    Persistent cache "+stats.cache.disk+"/"+stats.cache.lookups+
+            " hits   "+stats.cache.stored+" saved   "+stats.cache.lookupMs.toFixed(2)+" ms in lookups");
           console.log("    Compile (ms)   "+Object.entries({...c.timings,browser:c.browserMs})
             .map(([pass,ms]) => pass+" "+ms.toFixed(2)).join("   "));
         }

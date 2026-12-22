@@ -52,21 +52,23 @@ Use the reactive `muted` prop to control sound. The `locale` prop selects the AN
 
 Supply a reactive shortcut list to update the desktop. Implement `onShortcutRename(path, label)` and `onShortcutRemove(path)` to enable those actions. Removing a shortcut leaves its file and any running process intact.
 
-AMD64 guests use [Pulmu](pulmu/README.md) by default. A background worker
-compiles PE entry points, hot functions and repeated paths across functions.
+AMD64 guests use [Pulmu](pulmu/README.md) by default. Background workers
+compile PE entry points, hot functions and repeated paths across functions.
 Execute also ships translations of selected functions in its own DLLs.
-kwemu keeps running while the worker compiles and handles unsupported
+kwemu keeps running during compilation and handles unsupported
 instructions or a mismatch with the mapped code. PE32 launches keep their
 existing execution path.
 
 Launch profiles in the browser's `execute-pulmu` IndexedDB database let
 later launches on the same origin compile frequently used paths earlier.
-They contain image identifiers, relative addresses and counts. The compiler
-reads the current executable pages on each launch. Clearing the database
-discards the hints. The runtime also works when storage is unavailable.
+They contain image identifiers, relative addresses and counts. A separate
+store in the same database caches Wasm for hot functions, including
+program bytes and constants. Only use this cache on a trusted origin.
+The compiler verifies the current code and build before reuse. Clearing
+the database discards both stores. Storage is optional.
 
-Set `pulmu={false}` on `ExecuteDesktop` to skip the compiler worker and
-profile reads and writes. Bundled DLL optimizations remain active.
+Set `pulmu={false}` on `ExecuteDesktop` to skip the compiler pool, profile
+and compilation cache. Bundled DLL optimizations remain active.
 Pass `onPulmu` separately to collect diagnostic events.
 
 An executable launch can specify arguments and a working directory:
@@ -668,7 +670,7 @@ hold alternative providers selected by the runtime.
 | Files in `dist/assets/` | Purpose | Source under `lib/` |
 | --- | --- | --- |
 | `process.wasm`, `process-server.wasm` | Emulate the guest CPU with kwemu, dispatch Wine system calls and share guest objects and synchronization across workers. | `process`, `kwemu`, `wine/server` |
-| `pulmu.wasm`, `pulmu-worker.js` | Compile AMD64 functions in a background worker by default. | `pulmu`, `kwemu` |
+| `pulmu.wasm`, `pulmu-worker.js` | Compile AMD64 functions in background workers by default. | `pulmu`, `kwemu` |
 | `d3d9-dxt.wasm` | Decode compressed texture blocks. | `wine/d3d9` |
 | `vulkan.js` | Translate SPIR-V to WGSL, reflect pipeline bindings and render with WebGPU. | `browser/graphics/spirv`, `browser/graphics/vulkan-runtime.js` |
 | `run.js`, `process-worker.js`, `server-worker.js`, `threads.js`, `process-services.js` | Load PE files, start workers and route requests between guest code and the browser. | `browser`, `build.js` |

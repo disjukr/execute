@@ -78,6 +78,7 @@ interface PulmuMetrics {
   browserMs:number;
   parallel?:number;
   queueMs?:number;
+  lookupMs?:number;
   blocks?:number;
   nodes?:number;
   live?:number;
@@ -85,15 +86,15 @@ interface PulmuMetrics {
 }
 /** Timings are in ms. Counters are cumulative per (group, pid, tid).
  * group identifies a traced launch, including its child processes.
- * cpuMs includes pulmuMs. serviceMs includes blocking time in DLL
- * dispatch and excludes time spent running reentrant guest code.
+ * cpuMs includes pulmuMs. serviceMs excludes reentrant guest CPU time.
+ * Both clocks pause for broker and mapping waits on the process worker.
  * charged covers all CPU tiers, including kwemu's REP iteration charges. */
 export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot"|"builtin";
      precompiled?:boolean; tier:"tier1"|"tier2"|"aot"; metrics?:PulmuMetrics;
-     cache?:"joined"|"memory";
+     cache?:"joined"|"memory"|"disk";
      startup?:"ready"|"pending"; elapsed:number; foldedLoops:number; unrolledLoops:number}
-  | {kind:"pulmuProfiled"; pc:bigint}
+  | {kind:"pulmuProfiled"; pc:bigint; cached?:boolean}
   | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean; metrics?:PulmuMetrics}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
      cpuMs:number; pulmuMs:number; serviceMs:number; installMs:number;
