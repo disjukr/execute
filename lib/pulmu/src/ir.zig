@@ -57,7 +57,7 @@ pub const Expr = struct {
     imm: u64 = 0,
 };
 
-pub const Live = enum { dead, exit, hot };
+pub const Live = enum { dead, guard, exit, hot };
 pub const Snapshot = struct {
     state: State,
     offset: u32,
@@ -67,6 +67,7 @@ pub const Node = struct {
     e: Expr,
     live: Live = .dead,
     local: u32 = 0,
+    rebuilt: usize = 0,
     guard: ?*const Snapshot = null,
 };
 
@@ -257,7 +258,7 @@ pub const Block = struct {
                         b.inputs |= bit(i);
                     } else {
                         b.saved |= bit(i);
-                        b.mark(r, .hot);
+                        b.mark(r, .guard);
                     }
                 }
             }

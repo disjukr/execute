@@ -152,6 +152,25 @@ fn get(c: *Code, b: *const ir.Block, r: ir.Ref) void {
     }
 }
 
+// Reconstruct only the pure expressions needed by this guard. Ordered
+// effects (including the original loads) always have hot locals, so a
+// failed guard never re-reads memory or repeats a store. The output offset
+// identifies this particular guard, even for two probes of the same RMW.
+fn rebuild(c: *Code, b: *const ir.Block, r: ir.Ref, stamp: usize) void {
+    if (r == ir.none or r < ir.slots) return;
+    const n = &b.nodes.items[r - ir.slots];
+    if (n.live == .hot or n.rebuilt == stamp or n.e.op == .constant or n.e.op == .rip) return;
+    std.debug.assert(n.live != .dead);
+    n.rebuilt = stamp;
+    rebuild(c, b, n.e.a, stamp);
+    rebuild(c, b, n.e.b, stamp);
+    rebuild(c, b, n.e.c, stamp);
+    if (n.e.a != ir.none) get(c, b, n.e.a);
+    if (n.e.b != ir.none) get(c, b, n.e.b);
+    pure(c, b, n.e);
+    c.set(n.local);
+}
+
 fn sideExit(c: *Code, b: *const ir.Block, s: *const ir.Snapshot, depth: usize) void {
     c.bytes("\x04\x40");
     if (s.retired == 0) {
@@ -170,7 +189,14 @@ fn sideExit(c: *Code, b: *const ir.Block, s: *const ir.Snapshot, depth: usize) v
     c.lit(s.offset);
     c.byte(0x7c);
     c.set(resume_pc);
-    transfer(c, b, &s.state, b.saved);
+    var changed: ir.Mask = 0;
+    const stamp = c.data.items.len;
+    for (s.state, 0..) |r, i| {
+        if (r == i) continue;
+        changed |= ir.bit(i);
+        rebuild(c, b, r, stamp);
+    }
+    transfer(c, b, &s.state, changed);
     c.indexed(0x0c, depth + 1);
     c.byte(0x0b);
 }
@@ -219,8 +245,6 @@ fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
         if (e.b != ir.none) get(c, b, e.b);
         switch (e.op) {
             .constant, .rip => unreachable,
-            .fs => c.load(regs, @offsetOf(Regs, "fs_base")),
-            .gs => c.load(regs, @offsetOf(Regs, "gs_base")),
             .probe_read, .probe_write => translate(c, b, n, depth),
             .load => c.mem(switch (e.imm) {
                 1 => 0x31,
@@ -245,27 +269,36 @@ fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
                 sideExit(c, b, n.guard.?, depth);
                 continue;
             },
-            .add => c.byte(0x7c),
-            .sub => c.byte(0x7d),
-            .mul => c.byte(0x7e),
-            .and_ => c.byte(0x83),
-            .or_ => c.byte(0x84),
-            .xor => c.byte(0x85),
-            .shl => c.byte(0x86),
-            .shr => c.byte(0x88),
-            .sar => c.byte(0x87),
-            .eq => c.bytes("\x51\xad"),
-            .lt => c.bytes("\x54\xad"),
-            .popcnt => c.byte(0x7b),
-            .extend8 => c.byte(0xc2),
-            .extend16 => c.byte(0xc3),
-            .extend32 => c.byte(0xc4),
-            .select => {
-                get(c, b, e.c);
-                c.bytes("\xa7\x1b");
-            },
+            else => pure(c, b, e),
         }
         c.set(n.local);
+    }
+}
+
+fn pure(c: *Code, b: *const ir.Block, e: ir.Expr) void {
+    switch (e.op) {
+        .constant, .rip, .probe_read, .probe_write, .load, .store, .check_target => unreachable,
+        .fs => c.load(regs, @offsetOf(Regs, "fs_base")),
+        .gs => c.load(regs, @offsetOf(Regs, "gs_base")),
+        .add => c.byte(0x7c),
+        .sub => c.byte(0x7d),
+        .mul => c.byte(0x7e),
+        .and_ => c.byte(0x83),
+        .or_ => c.byte(0x84),
+        .xor => c.byte(0x85),
+        .shl => c.byte(0x86),
+        .shr => c.byte(0x88),
+        .sar => c.byte(0x87),
+        .eq => c.bytes("\x51\xad"),
+        .lt => c.bytes("\x54\xad"),
+        .popcnt => c.byte(0x7b),
+        .extend8 => c.byte(0xc2),
+        .extend16 => c.byte(0xc3),
+        .extend32 => c.byte(0xc4),
+        .select => {
+            get(c, b, e.c);
+            c.bytes("\xa7\x1b");
+        },
     }
 }
 
