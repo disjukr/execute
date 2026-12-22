@@ -25,6 +25,7 @@ static void check_compute(HMODULE library,VkDevice device,VkPhysicalDevice adapt
     PROC(vkCmdBindDescriptorSets);
     PROC(vkCmdPushConstants);
     PROC(vkCmdDispatch);
+    PROC(vkCmdFillBuffer);
     PROC(vkEndCommandBuffer);
     PROC(vkGetDeviceQueue);
     PROC(vkQueueSubmit);
@@ -39,7 +40,8 @@ static void check_compute(HMODULE library,VkDevice device,VkPhysicalDevice adapt
     PROC(vkFreeMemory);
 
     VkBufferCreateInfo info={.sType=VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size=8*sizeof(uint32_t),.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT};
+        .size=8*sizeof(uint32_t),.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT};
     VkBuffer buffer;
     if (vkCreateBuffer(device,&info,NULL,&buffer)) ExitProcess(30);
     VkPhysicalDeviceMemoryProperties props;
@@ -125,6 +127,40 @@ static void check_compute(HMODULE library,VkDevice device,VkPhysicalDevice adapt
     vkDestroyPipelineLayout(device,layout,NULL);
     vkDestroyDescriptorSetLayout(device,layouts[3],NULL);
     vkDestroyDescriptorSetLayout(device,layouts[0],NULL);
+
+    /* One wait must update both mapped buffers without overwriting the
+     * gaps between disjoint writes. Neither buffer is addressable yet. */
+    VkBuffer second;
+    VkDeviceMemory secondMemory;
+    uint32_t *other;
+    if (vkCreateBuffer(device,&info,NULL,&second) || vkAllocateMemory(device,&alloc,NULL,&secondMemory) ||
+        vkBindBufferMemory(device,second,secondMemory,0) ||
+        vkMapMemory(device,secondMemory,0,req.size,0,(void **)&other)) ExitProcess(50);
+    for (unsigned i=0;i<8;i++) {
+        mapped[i]=i+10;
+        other[i]=i+20;
+    }
+    {
+        VkCommandBufferAllocateInfo allocate={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+            .commandPool=commands,.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY,.commandBufferCount=1};
+        VkCommandBuffer command;
+        VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        if (vkAllocateCommandBuffers(device,&allocate,&command) || vkBeginCommandBuffer(command,&begin))
+            ExitProcess(51);
+        vkCmdFillBuffer(command,buffer,4,8,101);
+        vkCmdFillBuffer(command,second,8,12,202);
+        vkCmdFillBuffer(command,buffer,24,4,303);
+        VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&command};
+        if (vkEndCommandBuffer(command) || vkQueueSubmit(queue,1,&submit,VK_NULL_HANDLE) ||
+            vkQueueWaitIdle(queue)) ExitProcess(52);
+        for (unsigned i=0;i<8;i++) {
+            if (mapped[i]!=(i==1||i==2 ? 101 : i==6 ? 303 : i+10)) ExitProcess(53);
+            if (other[i]!=(i>=2&&i<=4 ? 202 : i+20)) ExitProcess(54);
+        }
+    }
+    vkUnmapMemory(device,secondMemory);
+    vkDestroyBuffer(device,second,NULL);
+    vkFreeMemory(device,secondMemory,NULL);
 
     VkBufferDeviceAddressInfo query={.sType=VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,.buffer=buffer};
     VkDeviceAddress base=vkGetBufferDeviceAddress(device,&query), addresses[]={base,base+16};
