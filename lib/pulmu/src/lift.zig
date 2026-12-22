@@ -115,6 +115,42 @@ fn alu(b: *Block, i: x86.Insn, a: Ref, v: Ref) !Ref {
     return res;
 }
 
+fn probe(b: *Block, va: Ref, size: u8, writing: bool, s: *const ir.Snapshot) !Ref {
+    return b.effect(.{ .op = if (writing) .probe_write else .probe_read, .a = va, .imm = size / 8 }, s);
+}
+
+fn load(b: *Block, va: Ref, size: u8, s: *const ir.Snapshot) !Ref {
+    const host = try probe(b, va, size, false, s);
+    return b.effect(.{ .op = .load, .a = host, .imm = size / 8 }, null);
+}
+
+fn store(b: *Block, host: Ref, size: u8, val: Ref) !void {
+    _ = try b.effect(.{ .op = .store, .a = host, .b = val, .imm = size / 8 }, null);
+}
+
+fn stack(b: *Block, i: x86.Insn, offset: u32) !void {
+    const rsp = 4;
+    const sp = b.state[rsp];
+    const s = try b.snapshot(offset);
+    const step = i.size / 8;
+    if (i.kind == .push) {
+        const addr = try b.binary(.sub, sp, try b.imm(step));
+        const host = try probe(b, addr, i.size, true, s);
+        try store(b, host, i.size, try read(b, i, i.src, i.size));
+        b.state[rsp] = addr;
+        return;
+    }
+    const val = try load(b, sp, i.size, s);
+    if (i.kind == .ret) {
+        _ = try b.effect(.{ .op = .check_target, .a = val }, s);
+        b.target = val;
+        b.state[rsp] = try b.binary(.add, sp, try b.imm(step + i.raw.imm));
+    } else {
+        b.state[rsp] = try b.binary(.add, sp, try b.imm(step));
+        try write(b, i, i.dst.reg, val);
+    }
+}
+
 pub fn instruction(b: *Block, i: x86.Insn, next: u32) !void {
     const cc: u4 = @truncate(i.raw.op);
     switch (i.kind) {
@@ -124,12 +160,27 @@ pub fn instruction(b: *Block, i: x86.Insn, next: u32) !void {
             b.taken = i.target;
         },
         .jump => b.next = i.target,
+        .ret, .push, .pop => try stack(b, i, next - i.raw.len),
         .lea => try write(b, i, i.dst.reg, try address(b, i, next)),
-        .set => try write(b, i, i.dst.reg, try condition(b, cc)),
         else => {
-            const a = try read(b, i, i.dst, i.size);
-            const v = try read(b, i, i.src, i.source_size);
+            var host: Ref = ir.none;
+            var loaded: Ref = ir.none;
+            if (i.dst == .address or i.src == .address) {
+                const s = try b.snapshot(next - i.raw.len);
+                var va = try address(b, i, next);
+                if (i.raw.seg == 5 or i.raw.seg == 6) {
+                    const base = try b.value(.{ .op = if (i.raw.seg == 5) .fs else .gs });
+                    va = try b.binary(.add, base, va);
+                }
+                if (i.dst == .address and i.kind != .cmp and i.kind != .test_)
+                    host = try probe(b, va, i.size, true, s);
+                if (i.src == .address or (i.kind != .mov and i.kind != .set))
+                    loaded = try load(b, va, if (i.src == .address) i.source_size else i.size, s);
+            }
+            const a = if (i.dst == .address) loaded else try read(b, i, i.dst, i.size);
+            const v = if (i.src == .address) loaded else try read(b, i, i.src, i.source_size);
             const res = switch (i.kind) {
+                .set => try condition(b, cc),
                 .mov, .movzx => v,
                 .movsx => try b.unary(switch (i.source_size) {
                     8 => .extend8,
@@ -145,7 +196,11 @@ pub fn instruction(b: *Block, i: x86.Insn, next: u32) !void {
                 .not_ => try b.binary(.xor, a, try b.imm(ir.widthMask(i.size))),
                 else => try alu(b, i, a, v),
             };
-            if (i.kind != .test_ and i.kind != .cmp) try write(b, i, i.dst.reg, res);
+            if (i.kind == .test_ or i.kind == .cmp) return;
+            if (i.dst == .address)
+                try store(b, host, i.size, res)
+            else
+                try write(b, i, i.dst.reg, res);
         },
     }
 }

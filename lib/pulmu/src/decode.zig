@@ -44,6 +44,9 @@ pub const Kind = enum {
     not_,
     jump,
     branch,
+    push,
+    pop,
+    ret,
 };
 
 pub const Operand = union(enum) {
@@ -108,7 +111,8 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
     }
     if (i.map == .of and op == 0x1f and mod == 0) return binary(i, .nop, width, acc, acc);
     if (i.map == .one and op == 0x8d and !i.isReg()) return binary(i, .lea, width, reg, rm);
-    if (i.has_modrm and !i.isReg()) return null;
+    // XCHG with a memory operand has implicit locking semantics.
+    if (i.map == .one and (op == 0x86 or op == 0x87) and !i.isReg()) return null;
 
     if (i.map == .of) {
         switch (op) {
@@ -133,12 +137,15 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
             binary(i, kind, w, rm, reg);
     }
     switch (op) {
+        0x50...0x57 => return binary(i, .push, width, acc, r),
+        0x58...0x5f => return binary(i, .pop, width, r, acc),
         0x63 => {
             if (width != 64) return null;
             var insn = binary(i, .movsx, 64, reg, rm);
             insn.source_size = 32;
             return insn;
         },
+        0x68, 0x6a => return binary(i, .push, width, acc, if (op == 0x6a) .{ .imm = sign(i8, i.imm) } else imm),
         0x80, 0x81, 0x83 => return binary(i, alu[mod], w, rm, if (op == 0x83) .{ .imm = sign(i8, i.imm) } else imm),
         0x84, 0x85 => return binary(i, .test_, w, rm, reg),
         0x86, 0x87 => return binary(i, .xchg, w, rm, reg),
@@ -147,6 +154,7 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
         0x90...0x97 => return binary(i, if (i.opReg() == 0) .nop else .xchg, width, acc, r),
         0xa8, 0xa9 => return binary(i, .test_, w, acc, imm),
         0xb0...0xbf => return binary(i, .mov, if (op < 0xb8) 8 else width, r, .{ .imm = i.imm }),
+        0xc2, 0xc3 => return binary(i, .ret, width, acc, acc),
         0xc6, 0xc7 => return if (mod == 0) binary(i, .mov, w, rm, imm) else null,
         0xf6, 0xf7 => return switch (mod) {
             0 => binary(i, .test_, w, rm, imm),

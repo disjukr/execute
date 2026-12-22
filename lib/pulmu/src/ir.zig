@@ -39,6 +39,13 @@ pub const Op = enum {
     extend8,
     extend16,
     extend32,
+    fs,
+    gs,
+    probe_read,
+    probe_write,
+    load,
+    store,
+    check_target,
 };
 
 pub const Expr = struct {
@@ -50,10 +57,16 @@ pub const Expr = struct {
 };
 
 pub const Live = enum { dead, exit, hot };
+pub const Snapshot = struct {
+    state: State,
+    offset: u32,
+    retired: u32,
+};
 pub const Node = struct {
     e: Expr,
     live: Live = .dead,
     local: u32 = 0,
+    guard: ?*const Snapshot = null,
 };
 
 pub fn widthMask(width: u8) u64 {
@@ -83,12 +96,14 @@ pub const Block = struct {
     next: u32 = 0,
     taken: u32 = 0,
     condition: Ref = none,
+    target: Ref = none,
     state: State = undefined,
     nodes: std.ArrayList(Node) = .empty,
     numbers: std.AutoHashMapUnmanaged(Expr, Ref) = .empty,
     inputs: Mask = 0,
     reads: Mask = 0,
     changed: Mask = 0,
+    saved: Mask = 0,
     hot: Mask = 0,
 
     pub fn init(gpa: std.mem.Allocator, start: u32) Block {
@@ -108,6 +123,20 @@ pub const Block = struct {
 
     pub fn imm(b: *Block, n: u64) !Ref {
         return b.value(.{ .op = .constant, .imm = n });
+    }
+
+    // Ordered effects cannot participate in value numbering. Two loads
+    // from the same address may observe different stores or other CPUs.
+    pub fn effect(b: *Block, e: Expr, guard: ?*const Snapshot) !Ref {
+        const r: Ref = @intCast(slots + b.nodes.items.len);
+        try b.nodes.append(b.gpa, .{ .e = e, .guard = guard, .live = .hot });
+        return r;
+    }
+
+    pub fn snapshot(b: *Block, offset: u32) !*const Snapshot {
+        const s = try b.gpa.create(Snapshot);
+        s.* = .{ .state = b.state, .offset = offset, .retired = b.count - 1 };
+        return s;
     }
 
     pub fn constant(b: *const Block, r: Ref) ?u64 {
@@ -210,11 +239,22 @@ pub const Block = struct {
             b.mark(r, if (required & bit(i) != 0) .hot else .exit);
         }
         b.mark(b.condition, .hot);
+        b.mark(b.target, .hot);
         var cursor = b.nodes.items.len;
         while (cursor > 0) {
             cursor -= 1;
             const n = b.nodes.items[cursor];
             if (n.live == .dead) continue;
+            if (n.guard) |s| {
+                for (s.state, 0..) |r, i| {
+                    if (r == i) {
+                        b.inputs |= bit(i);
+                    } else {
+                        b.saved |= bit(i);
+                        b.mark(r, .hot);
+                    }
+                }
+            }
             b.mark(n.e.a, n.live);
             b.mark(n.e.b, n.live);
             b.mark(n.e.c, n.live);

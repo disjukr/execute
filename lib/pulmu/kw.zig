@@ -6,3 +6,5 @@ pub const state = @import("x64/state.zig");
 pub const run = @import("x64/run.zig");
 pub const Machine = @import("x64/jit/tests.zig").Machine;
 pub const poll_interval = @import("x64/tier.zig").max_block;
+pub const mmu = @import("emu/kwemu.zig");
+pub const jit = @import("emu/jitcore.zig");

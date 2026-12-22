@@ -44,6 +44,7 @@ pub const Graph = struct {
                 offset += i.raw.len;
                 end = @max(end, offset);
                 count += 1;
+                if (i.kind == .ret) break;
                 if (i.isBranch()) {
                     if (i.kind == .branch) try queue.append(gpa, offset);
                     try queue.append(gpa, i.target);
@@ -66,7 +67,7 @@ pub const Graph = struct {
                 block.next = offset;
                 block.count += 1;
                 try lift.instruction(&block, i, offset);
-                if (i.isBranch() or leaders[offset]) break;
+                if (i.isBranch() or i.kind == .ret or leaders[offset]) break;
             }
             if (block.condition != ir.none) {
                 if (block.constant(block.condition)) |taken| {
@@ -75,13 +76,15 @@ pub const Graph = struct {
                 }
             }
             block.analyze(0);
-            changed |= block.changed;
+            changed |= block.changed | block.saved;
             try blocks.append(gpa, block);
         }
         var g = Graph{ .blocks = blocks.items, .index = index, .span = bytes[0..end], .changed = changed, .loads = changed };
         for (g.blocks) |*b| {
             var mask: ir.Mask = 0;
-            if (g.successor(b.next)) |next| mask |= next.inputs;
+            if (b.target == ir.none) {
+                if (g.successor(b.next)) |next| mask |= next.inputs;
+            }
             if (b.condition != ir.none) {
                 if (g.successor(b.taken)) |taken| mask |= taken.inputs;
             }

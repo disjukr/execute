@@ -20,6 +20,23 @@ export fn irq() *u32 {
     return &pending;
 }
 
+export fn markEpoch() *u64 {
+    return &kw.mmu.x64_mark_epoch.v;
+}
+
+export fn codeEpoch() *u64 {
+    return &kw.mmu.x64_code_epoch.v;
+}
+
+export fn probe(va: u64, write: bool) bool {
+    machine.cpu.probe(va, if (write) .write else .read) catch return false;
+    return true;
+}
+
+export fn flush(va: u64) void {
+    machine.cpu.flushRange(va, va + 4096);
+}
+
 export fn page(va: u64, permissions: u32) [*]u8 {
     const bytes = machine.mapPage(va, permissions);
     machine.cpu.flushRange(va, va + 4096);

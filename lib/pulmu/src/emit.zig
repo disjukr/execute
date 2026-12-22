@@ -9,12 +9,12 @@ const Cpu = kw.state.Cpu;
 const Priv = @FieldType(Cpu, "priv");
 const x64 = @offsetOf(Cpu, "priv") + @offsetOf(Priv, "x64");
 
-// f(regs, cpu, live code, remaining instructions) -> retired instructions
+// f(regs, cpu, live code, remaining instructions, mark epoch) -> retired
 const regs = 0;
 const cpu = 1;
 const code = 2;
 const budget = 3;
-const left = 4;
+const mark_epoch = 4;
 const entry = 5;
 const resume_pc = 6;
 const irq = 7;
@@ -22,7 +22,10 @@ const epoch = 8;
 const cursor = 9;
 const pred = 10;
 const original_flags = 11;
-const args = 12;
+const left = 12;
+const tlb = 13;
+const va = 14;
+const args = 15;
 const temps = args + ir.slots;
 
 fn poll(c: *Code) void {
@@ -31,6 +34,9 @@ fn poll(c: *Code) void {
     c.load(epoch, 0);
     c.load(cpu, x64 + @offsetOf(kw.state.Priv, "seen_epoch"));
     c.bytes("\x52\x72"); // i64.ne, i32.or
+    c.load(mark_epoch, 0);
+    c.load(cpu, x64 + @offsetOf(kw.state.Priv, "seen_mark_epoch"));
+    c.bytes("\x52\x72");
 }
 
 fn enter(c: *Code, g: Graph) void {
@@ -45,7 +51,7 @@ fn enter(c: *Code, g: Graph) void {
     c.byte(0x72);
     c.load(regs, @offsetOf(Regs, "rflags"));
     c.indexed(0x22, original_flags);
-    c.lit(0x100); // single-step
+    c.lit(0x40100); // single-step or alignment checking
     c.bytes("\x83\x50\x45\x72");
     c.rejectIf();
     c.load(cpu, @offsetOf(Cpu, "irq_pending"));
@@ -143,15 +149,99 @@ fn get(c: *Code, b: *const ir.Block, r: ir.Ref) void {
     }
 }
 
-fn expressions(c: *Code, b: *const ir.Block, live: ir.Live) void {
+fn sideExit(c: *Code, b: *const ir.Block, s: *const ir.Snapshot, depth: usize) void {
+    c.bytes("\x04\x40");
+    if (s.retired == 0) {
+        // A miss on the first instruction must leave even RF unchanged.
+        c.get(budget);
+        c.get(left);
+        c.byte(0x51);
+        c.rejectIf();
+    } else {
+        c.get(left);
+        c.lit(s.retired);
+        c.byte(0x7d);
+        c.set(left);
+    }
+    c.get(entry);
+    c.lit(s.offset);
+    c.byte(0x7c);
+    c.set(resume_pc);
+    transfer(c, b, &s.state, b.saved);
+    c.indexed(0x0c, depth + 1);
+    c.byte(0x0b);
+}
+
+// Guard exactly the same CPU data TLB used by kwemu. Index by the first
+// byte, match the last byte's VPN. A split, unfilled entry, missing
+// permission or code-marked write returns to the dispatcher before the op.
+fn translate(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
+    const Tlb = @typeInfo(@FieldType(Priv, "tlb_r")).array.child;
+    comptime {
+        std.debug.assert(@sizeOf(Tlb) == 16 and @offsetOf(Tlb, "tag") == 0 and @offsetOf(Tlb, "add") == 8);
+        std.debug.assert(std.math.isPowerOfTwo(kw.mmu.dtlb_n) and kw.mmu.dtlb_n > 1);
+    }
+    const offset = if (n.e.op == .probe_write) @as(usize, kw.jit.tlb_w_off) else @as(usize, kw.jit.tlb_r_off);
+    c.set(va);
+    c.get(cpu);
+    c.get(va);
+    c.lit(8);
+    c.byte(0x88);
+    c.lit((kw.mmu.dtlb_n - 1) << 4);
+    c.bytes("\x83\x7c");
+    c.indexed(0x22, tlb);
+    c.mem(0x29, 3, offset);
+    c.get(va);
+    if (n.e.imm > 1) {
+        c.lit(n.e.imm - 1);
+        c.byte(0x7c);
+    }
+    c.lit(12);
+    c.bytes("\x88\x52");
+    c.get(va);
+    c.lit(47);
+    c.bytes("\x88\xa7\x72"); // reject addresses outside the low canonical half
+    sideExit(c, b, n.guard.?, depth);
+    c.load(tlb, offset + 8);
+    c.get(va);
+    c.byte(0x7c);
+}
+
+fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
     for (b.nodes.items) |n| {
         if (n.live != live) continue;
         const e = n.e;
         if (e.op == .constant or e.op == .rip) continue;
-        get(c, b, e.a);
+        if (e.a != ir.none) get(c, b, e.a);
         if (e.b != ir.none) get(c, b, e.b);
         switch (e.op) {
             .constant, .rip => unreachable,
+            .fs => c.load(regs, @offsetOf(Regs, "fs_base")),
+            .gs => c.load(regs, @offsetOf(Regs, "gs_base")),
+            .probe_read, .probe_write => translate(c, b, n, depth),
+            .load => c.mem(switch (e.imm) {
+                1 => 0x31,
+                2 => 0x33,
+                4 => 0x35,
+                8 => 0x29,
+                else => unreachable,
+            }, 0, 0),
+            .store => {
+                c.mem(switch (e.imm) {
+                    1 => 0x3c,
+                    2 => 0x3d,
+                    4 => 0x3e,
+                    8 => 0x37,
+                    else => unreachable,
+                }, 0, 0);
+                continue;
+            },
+            .check_target => {
+                c.lit(47);
+                c.bytes("\x88\xa7");
+                sideExit(c, b, n.guard.?, depth);
+                continue;
+            },
             .add => c.byte(0x7c),
             .sub => c.byte(0x7d),
             .and_ => c.byte(0x83),
@@ -177,9 +267,8 @@ fn expressions(c: *Code, b: *const ir.Block, live: ir.Live) void {
 
 // Parallel copy via the Wasm operand stack. No assignment can clobber
 // another argument still needed by e.g. XCHG or a loop-carried recurrence.
-fn transfer(c: *Code, b: *const ir.Block, mask: ir.Mask) void {
-    const changed = b.changed & mask;
-    for (b.state, 0..) |r, i| {
+fn transfer(c: *Code, b: *const ir.Block, state: *const ir.State, changed: ir.Mask) void {
+    for (state, 0..) |r, i| {
         if (changed & ir.bit(i) != 0) get(c, b, r);
     }
     var slot: usize = ir.slots;
@@ -213,12 +302,12 @@ fn branch(c: *Code, g: Graph, current: usize, target: u32, inner: usize, depth: 
 fn emitBlock(c: *Code, g: Graph, index: usize) void {
     const b = &g.blocks[index];
     const conditional = b.condition != ir.none;
-    const no = g.index[b.next];
+    const no = if (b.target == ir.none) g.index[b.next] else ir.none;
     const yes = if (conditional) g.index[b.taken] else no;
     const inner: usize = @intFromBool(no == index or yes == index);
     if (inner != 0) c.bytes("\x03\x40"); // direct self-loop
     const exit_depth = g.blocks.len - index + inner;
-    expressions(c, b, .hot);
+    expressions(c, b, .hot, exit_depth);
     c.get(left);
     c.lit(b.count);
     c.byte(0x7d);
@@ -241,16 +330,20 @@ fn emitBlock(c: *Code, g: Graph, index: usize) void {
         poll(c);
         c.bytes("\x72\x04\x40");
     }
-    expressions(c, b, .exit);
-    c.get(entry);
-    choose(c, conditional, b.taken, b.next);
-    c.byte(0x7c);
+    expressions(c, b, .exit, exit_depth);
+    if (b.target != ir.none) {
+        get(c, b, b.target);
+    } else {
+        c.get(entry);
+        choose(c, conditional, b.taken, b.next);
+        c.byte(0x7c);
+    }
     c.set(resume_pc);
-    transfer(c, b, ir.all);
+    transfer(c, b, &b.state, b.changed);
     c.indexed(0x0c, exit_depth + @as(usize, @intFromBool(can_continue)));
     if (!can_continue) return;
     c.byte(0x0b);
-    transfer(c, b, b.hot);
+    transfer(c, b, &b.state, b.changed & b.hot);
     if (yes != ir.none and no != ir.none and yes != no) {
         c.get(pred);
         c.bytes("\xa7\x04\x40");
@@ -285,5 +378,5 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph) ![]const u8 {
     }
     c.bytes("\x0b\x0b");
     leave(&c, g);
-    return c.module(locals - 4);
+    return c.module(locals - 5);
 }
