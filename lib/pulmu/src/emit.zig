@@ -10,24 +10,32 @@ const Cpu = kw.state.Cpu;
 const Priv = @FieldType(Cpu, "priv");
 const x64 = @offsetOf(Cpu, "priv") + @offsetOf(Priv, "x64");
 
-// f(regs, cpu, live code, remaining instructions, mark epoch) -> retired
+// f(regs, cpu, live code, remaining instructions, mark epoch, stripes16) -> retired
 const regs = 0;
 const cpu = 1;
 const code = 2;
 const budget = 3;
 const mark_epoch = 4;
-const entry = 5;
-const resume_pc = 6;
-const irq = 7;
-const epoch = 8;
-const cursor = 9;
-const pred = 10;
-const original_flags = 11;
-const left = 12;
-const tlb = 13;
-const va = 14;
-const args = 15;
+const stripes = 5;
+const entry = 6;
+const resume_pc = 7;
+const irq = 8;
+const epoch = 9;
+const cursor = 10;
+const pred = 11;
+const original_flags = 12;
+const left = 13;
+const tlb = 14;
+const va = 15;
+const stripe = 16;
+const sequence = 17;
+const args = 18;
 const temps = args + ir.slots;
+
+fn laneOffset(slot: usize) usize {
+    const lane = slot - ir.vector_start;
+    return @offsetOf(Regs, "ymm") + (lane / 2) * @sizeOf(@TypeOf(@as(Regs, undefined).ymm[0])) + (lane % 2) * 8;
+}
 
 fn poll(c: *Code) void {
     c.get(irq);
@@ -115,6 +123,8 @@ fn enter(c: *Code, g: Graph) void {
         if (g.loads & ir.bit(i) == 0) continue;
         if (i < 16) {
             c.load(regs, i * 8);
+        } else if (i >= ir.vector_start) {
+            c.load(regs, laneOffset(i));
         } else {
             c.get(original_flags);
             c.lit(ir.flag_bits[i - 16]);
@@ -135,6 +145,12 @@ fn leave(c: *Code, g: Graph) void {
         c.get(regs);
         c.get(args + i);
         c.mem(0x37, 3, i * 8);
+    }
+    for (ir.vector_start..ir.slots) |i| {
+        if (g.changed & ir.bit(i) == 0) continue;
+        c.get(regs);
+        c.get(args + i);
+        c.mem(0x37, 3, laneOffset(i));
     }
     var update: u64 = 0x10000; // RF clears on instruction execution.
     for (ir.flag_bits, 16..) |shift, i| {
@@ -253,6 +269,51 @@ fn translate(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
     c.byte(0x7c);
 }
 
+// Use the same host-address stripes as kwemu's interpreter, block JIT
+// and CMPXCHG16B. Hand a busy stripe back before any write. After a
+// successful CAS, only the two checked lane stores and release can run.
+fn begin128(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
+    const locks = @typeInfo(@TypeOf(kw.state.stripes16)).array;
+    comptime {
+        std.debug.assert(locks.len == 64 and @sizeOf(locks.child) == 64);
+        std.debug.assert(@offsetOf(locks.child, "seq") == 0);
+    }
+    c.lit(2);
+    c.byte(0x86);
+    c.lit(63 << 6);
+    c.byte(0x83);
+    c.get(stripes);
+    c.byte(0x7c);
+    c.indexed(0x22, stripe);
+    c.bytes("\xfe\x10\x02\x00\xad"); // i32.atomic.load, extend
+    c.indexed(0x22, sequence);
+    c.bytes("\xa7\x41\x01\x71");
+    sideExit(c, b, n.guard.?, depth);
+    if (n.e.imm == 0) return;
+    c.get(stripe);
+    c.get(sequence);
+    c.byte(0xa7);
+    c.get(sequence);
+    c.bytes("\xa7\x41\x01\x6a");
+    c.bytes("\xfe\x48\x02\x00"); // i32.atomic.rmw.cmpxchg
+    c.get(sequence);
+    c.bytes("\xa7\x47");
+    sideExit(c, b, n.guard.?, depth);
+}
+
+fn end128(c: *Code, b: *const ir.Block, n: ir.Node, depth: usize) void {
+    c.get(stripe);
+    if (n.e.imm == 0) {
+        c.bytes("\xfe\x10\x02\x00");
+        c.get(sequence);
+        c.bytes("\xa7\x47"); // a writer raced the two reads
+        sideExit(c, b, n.guard.?, depth);
+    } else {
+        c.get(sequence);
+        c.bytes("\xa7\x41\x02\x6a\xfe\x17\x02\x00"); // publish seq + 2
+    }
+}
+
 fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
     for (b.nodes.items) |n| {
         if (n.live != live) continue;
@@ -286,6 +347,24 @@ fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
                 sideExit(c, b, n.guard.?, depth);
                 continue;
             },
+            .check_aligned => {
+                c.bytes("\xa7\x41\x0f\x71");
+                sideExit(c, b, n.guard.?, depth);
+                continue;
+            },
+            .begin128 => {
+                begin128(c, b, n, depth);
+                continue;
+            },
+            .load_lane, .store_lane => {
+                c.byte(0xfe);
+                c.mem(if (e.op == .load_lane) 0x11 else 0x18, 3, @intCast(e.imm));
+                if (e.op == .store_lane) continue;
+            },
+            .end128 => {
+                end128(c, b, n, depth);
+                continue;
+            },
             else => pure(c, b, e),
         }
         c.set(n.local);
@@ -294,7 +373,7 @@ fn expressions(c: *Code, b: *const ir.Block, live: ir.Live, depth: usize) void {
 
 fn pure(c: *Code, b: *const ir.Block, e: ir.Expr) void {
     switch (e.op) {
-        .constant, .rip, .probe_read, .probe_write, .load, .store, .check_target => unreachable,
+        .constant, .rip, .probe_read, .probe_write, .load, .store, .check_target, .check_aligned, .begin128, .load_lane, .store_lane, .end128 => unreachable,
         .fs => c.load(regs, @offsetOf(Regs, "fs_base")),
         .gs => c.load(regs, @offsetOf(Regs, "gs_base")),
         .add => c.byte(0x7c),
@@ -461,5 +540,5 @@ pub fn emit(gpa: std.mem.Allocator, g: Graph, folded: *u32, unrolled: *u32) ![]c
     }
     c.bytes("\x0b\x0b");
     leave(&c, g);
-    return c.module(locals - 5);
+    return c.module(locals - entry);
 }

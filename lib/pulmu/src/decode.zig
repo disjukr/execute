@@ -47,6 +47,14 @@ pub const Kind = enum {
     wide_mul,
     wide_imul,
     sign_high,
+    xmm_move,
+    xmm_scalar,
+    xmm_from_gpr,
+    xmm_to_gpr,
+    xmm_and,
+    xmm_andn,
+    xmm_or,
+    xmm_xor,
     jump,
     branch,
     call,
@@ -93,14 +101,56 @@ fn binary(i: d.Insn, kind: Kind, size: u8, dst: Operand, src: Operand) Insn {
     return .{ .raw = i, .kind = kind, .size = size, .source_size = size, .dst = dst, .src = src };
 }
 
+fn vector(i: d.Insn, reg: Operand, rm: Operand) ?Insn {
+    // No VEX or MMX forms. Legacy XMM writes preserve YMM[255:128].
+    if ((i.p_f2 and i.p_f3) or (i.p_66 and (i.p_f2 or i.p_f3))) return null;
+    const scalar = i.p_f2 or i.p_f3;
+    const size: u8 = if (i.rexW()) 64 else 32;
+    switch (i.op) {
+        0x10, 0x11 => {
+            const kind: Kind = if (scalar) .xmm_scalar else .xmm_move;
+            const width: u8 = if (i.p_f3) 32 else if (i.p_f2) 64 else 128;
+            return if (i.op == 0x10) binary(i, kind, width, reg, rm) else binary(i, kind, width, rm, reg);
+        },
+        0x28, 0x29 => {
+            if (scalar) return null;
+            return if (i.op == 0x28) binary(i, .xmm_move, 128, reg, rm) else binary(i, .xmm_move, 128, rm, reg);
+        },
+        0x6f, 0x7f => {
+            if (!i.p_66 and !i.p_f3) return null;
+            return if (i.op == 0x6f) binary(i, .xmm_move, 128, reg, rm) else binary(i, .xmm_move, 128, rm, reg);
+        },
+        0x6e => return if (i.p_66) binary(i, .xmm_from_gpr, size, reg, rm) else null,
+        0x7e => {
+            if (i.p_f3) return binary(i, .xmm_move, 64, reg, rm);
+            return if (i.p_66) binary(i, .xmm_to_gpr, size, rm, reg) else null;
+        },
+        0xd6 => return if (i.p_66) binary(i, .xmm_move, 64, rm, reg) else null,
+        0x54...0x57, 0xdb, 0xdf, 0xeb, 0xef => {
+            if (scalar or (i.op >= 0xdb and !i.p_66)) return null;
+            return binary(i, switch (i.op) {
+                0x54, 0xdb => .xmm_and,
+                0x55, 0xdf => .xmm_andn,
+                0x56, 0xeb => .xmm_or,
+                else => .xmm_xor,
+            }, 128, reg, rm);
+        },
+        else => return null,
+    }
+}
+
 pub fn at(bytes: []const u8, offset: u32) ?Insn {
     var reader = Reader{ .bytes = bytes[offset..] };
     const i = d.decode(&reader, false) catch return null;
-    if (i.is_vex or i.p_lock or i.p_f2 or i.p_f3 or !d.validEncoding(i)) return null;
+    if (i.is_vex or i.p_lock or !d.validEncoding(i)) return null;
     const op = i.op;
     const mod: u3 = @truncate(i.modrm >> 3);
     const reg = Operand{ .reg = i.regField() };
     const rm: Operand = if (i.isReg()) .{ .reg = i.rmField() } else .address;
+    if (i.map == .of) {
+        if (vector(i, reg, rm)) |v| return v;
+    }
+    if (i.p_f2 or i.p_f3) return null;
     const acc = Operand{ .reg = 0 };
     const r = Operand{ .reg = i.opReg() };
     const width = i.op_size;

@@ -97,12 +97,12 @@ __attribute__((import_module("browser"),import_name("profilePulmu")))
 extern void profile_pulmu(uint64_t pc);
 
 __attribute__((import_module("thread"),import_name("callPulmu")))
-extern uint64_t call_pulmu(unsigned,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
+extern uint64_t call_pulmu(unsigned,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
 
 uint64_t pulmu_enter(struct pulmu_map *map, unsigned slot, uint64_t state, uint64_t cpu,
-                     uint64_t code, uint64_t budget, uint64_t mark_epoch, unsigned threshold) {
+                     uint64_t code, uint64_t budget, uint64_t mark_epoch, uint64_t stripes, unsigned threshold) {
     struct pulmu_entry *entry = map->selected;
-    uint64_t retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch);
+    uint64_t retired = call_pulmu(slot,state,cpu,code,budget,mark_epoch,stripes);
     if (retired == UINT64_MAX) {
         uint64_t pc = entry->pc;
         pulmu_remove(map,entry);

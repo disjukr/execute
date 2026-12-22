@@ -26,6 +26,13 @@ loop:
     addq $3, %rax
     decl %ecx
     jne loop
+    # Check an aligned XMM store and load through the caller's shadow space
+    # after the hottest block. Both CPU tiers share the same stripe locks.
+    movq %rax, %xmm0
+    movdqa %xmm0, 8(%rsp)
+    xorl %eax, %eax
+    movdqa 8(%rsp), %xmm1
+    movq %xmm1, %rax
     movabsq $512000112000000, %rdx
     cmpq %rdx, %rax
     jne bad

@@ -1,5 +1,5 @@
 diff --git a/src/x64/tier.zig b/src/x64/tier.zig
-index c3677fad..f07949d2 100644
+index c3677fad..54478dad 100644
 --- a/src/x64/tier.zig
 +++ b/src/x64/tier.zig
 @@ -525,6 +525,13 @@ extern "browser" fn publishSharedJit(index: u32, generation: u64, pc: u64, bytes
@@ -12,7 +12,7 @@ index c3677fad..f07949d2 100644
 +const pulmu = @hasDecl(@import("kw_h"), "KW_PULMU");
 +extern fn pulmu_context() ?*anyopaque;
 +extern fn pulmu_lookup(table: *anyopaque, pc: u64) u64;
-+extern fn pulmu_enter(table: *anyopaque, slot: u32, x: u64, cpu: u64, code: u64, budget: u64, mark_epoch: u64, threshold: u32) u64;
++extern fn pulmu_enter(table: *anyopaque, slot: u32, x: u64, cpu: u64, code: u64, budget: u64, mark_epoch: u64, stripes: u64, threshold: u32) u64;
  const requested = std.math.maxInt(u32);
  const disabled = requested-1;
  export fn setSharedJitThreshold(threshold: u32) void { shared_threshold = threshold; }
@@ -24,7 +24,7 @@ index c3677fad..f07949d2 100644
  
      while (true) {
          left -|= takeRepCharge(cpu);
-@@ -915,6 +923,27 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -915,6 +923,28 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
              return trapEvent(cpu, regs);
          };
          const key = pc_va | (@as(u64, @intFromBool(regs.is_compat != 0)) << 63);
@@ -40,8 +40,9 @@ index c3677fad..f07949d2 100644
 +                _ = cpu.markCode(true, host & ~page_mask, chunkBits(off, off + span - 1));
 +                _ = epochCheck(cpu);
 +                const retired = pulmu_enter(functions.?, @truncate(hit >> 32), @intFromPtr(x),
-+                    @intFromPtr(cpu), host, left, @intFromPtr(&kwemu.x64_mark_epoch.v), shared_threshold);
++                    @intFromPtr(cpu), host, left, @intFromPtr(&kwemu.x64_mark_epoch.v), @intFromPtr(&c.stripes16), shared_threshold);
 +                if (retired != 0) {
++                    left_region = false;
 +                    left -= retired;
 +                    if (irq) |p| if (p.* != 0) return stopEvent(cpu, .interrupt, .compiled, pc_va);
 +                    _ = epochCheck(cpu);

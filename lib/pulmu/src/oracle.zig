@@ -24,6 +24,14 @@ export fn markEpoch() *u64 {
     return &kw.mmu.x64_mark_epoch.v;
 }
 
+export fn stripes() usize {
+    return @intFromPtr(&kw.state.stripes16);
+}
+
+export fn ymmOffset() u32 {
+    return @offsetOf(kw.state.Regs, "ymm");
+}
+
 export fn codeEpoch() *u64 {
     return &kw.mmu.x64_code_epoch.v;
 }

@@ -13,9 +13,13 @@ pub const zf = 19;
 pub const sf = 20;
 pub const of = 21;
 pub const flag_bits = [_]u6{ 0, 2, 4, 6, 7, 11 };
-pub const slots = 16 + flag_bits.len;
+pub const vector_start = 16 + flag_bits.len;
+pub const slots = vector_start + 2 * 16;
+pub fn xmm(reg: u4) usize {
+    return vector_start + 2 * @as(usize, reg);
+}
 pub const State = [slots]Ref;
-pub const Mask = u32;
+pub const Mask = u64;
 pub const all: Mask = (1 << slots) - 1;
 pub fn bit(slot: usize) Mask {
     return @as(Mask, 1) << @intCast(slot);
@@ -47,6 +51,18 @@ pub const Op = enum {
     load,
     store,
     check_target,
+    check_aligned,
+    begin128,
+    load_lane,
+    store_lane,
+    end128,
+
+    pub fn ordered(op: Op) bool {
+        return switch (op) {
+            .probe_read, .probe_write, .load, .store, .check_target, .check_aligned, .begin128, .load_lane, .store_lane, .end128 => true,
+            else => false,
+        };
+    }
 };
 
 pub const Expr = struct {
@@ -131,6 +147,7 @@ pub const Block = struct {
     // Ordered effects cannot participate in value numbering. Two loads
     // from the same address may observe different stores or other CPUs.
     pub fn effect(b: *Block, e: Expr, guard: ?*const Snapshot) !Ref {
+        std.debug.assert(e.op.ordered());
         const r: Ref = @intCast(slots + b.nodes.items.len);
         try b.nodes.append(b.gpa, .{ .e = e, .guard = guard, .live = .hot });
         return r;

@@ -118,7 +118,7 @@ fn unroll(gpa: std.mem.Allocator, b: *const Block, skip: u32) !Block {
                 .constant, .rip => try prefix.value(e),
                 .extend8, .extend16, .extend32, .popcnt => try prefix.unary(e.op, refs[e.a]),
                 .select => try prefix.select(refs[e.c], refs[e.a], refs[e.b]),
-                .probe_read, .probe_write, .load, .store, .check_target, .fs, .gs => unreachable,
+                .fs, .gs => unreachable,
                 else => try prefix.binary(e.op, refs[e.a], refs[e.b]),
             };
         }
@@ -137,7 +137,7 @@ fn op(b: *const Block, r: Ref, kind: ir.Op) ?ir.Expr {
 }
 
 pub fn plan(gpa: std.mem.Allocator, b: *const Block) !?Batch {
-    if (b.condition == ir.none or b.taken != b.start or b.reads >> 16 != 0) return null;
+    if (b.condition == ir.none or b.taken != b.start or b.reads >> 16 != 0 or b.changed >> ir.vector_start != 0) return null;
     const trips = kw.poll_interval / b.count;
     if (trips < 2) return null;
     // Back edge iff the arithmetic result is nonzero. Accept CMP/TEST as
@@ -150,10 +150,7 @@ pub fn plan(gpa: std.mem.Allocator, b: *const Block) !?Batch {
     for (0..16) |i| forms[i] = .{ .row = Row.arg(i) };
     @memset(forms[16..ir.slots], null);
     for (b.nodes.items, ir.slots..) |n, i| {
-        switch (n.e.op) {
-            .probe_read, .probe_write, .load, .store, .check_target, .fs, .gs => return null,
-            else => {},
-        }
+        if (n.e.op.ordered() or n.e.op == .fs or n.e.op == .gs) return null;
         forms[i] = Form.lift(b, forms, n.e);
     }
     const test_form = forms[zero.a] orelse return null;
