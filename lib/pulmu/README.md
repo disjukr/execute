@@ -365,6 +365,12 @@ jump may be shared by many callers with different targets. A particular
 call site can still earn its own guarded path after two matching samples
 and a favorable cost estimate. `pnpm bench:pulmu --dispatch` tests two
 separate callers sharing a jump that alternates destinations.
+When a single jump changes target at the same point in a candidate
+loop, the sampler can extend the period past the first repeated PC.
+Every edge of this longer period must match on the next lap, including
+the order of targets at the shared PC. The cache keeps that order and
+the trace guards each occurrence independently. Use
+`pnpm bench:pulmu --vary` to exercise two targets at one call site.
 
 There are three dynamic caches.
 

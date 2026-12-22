@@ -12,12 +12,12 @@ import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
   godot:{type:"boolean"}, hot:{type:"boolean"}, dispatch:{type:"boolean"}, pages:{type:"boolean"},
-  inline:{type:"boolean"}, guards:{type:"boolean"}, dll:{type:"string"},
+  inline:{type:"boolean"}, guards:{type:"boolean"}, vary:{type:"boolean"}, dll:{type:"string"},
   exe:{type:"string"}, iterations:{type:"string"}, runtime:{type:"string"},
   "aot-profile":{type:"string"}, "trace-dir":{type:"string"}, baseline:{type:"string"}, rebuild:{type:"boolean"}, rounds:{type:"string"}, split:{type:"boolean"}, detail:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("pnpm bench:pulmu [--hot | --dispatch | --guards | --pages | --inline | --dll teb|heap|alloc|crt|pack|link|branch|math|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--aot-profile FILE] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
+  console.log("pnpm bench:pulmu [--hot | --dispatch | --vary | --guards | --pages | --inline | --dll teb|heap|alloc|crt|pack|link|branch|math|thunk | --godot [--exe PATH] [--iterations N] [--split]] [--rounds N] [--detail] [--aot-profile FILE] [--runtime DIR | --rebuild] [--baseline DIR]\n"+
     "Compare warmed AMD64 launches in a temporary headless Chrome profile. Default 5 pairs, 50000 GDScript iterations.\n"+
     "Use --trace-dir DIR to save cold.json and warm.json for the current runtime's two diagnostic launches.");
   process.exit(0);
@@ -39,6 +39,7 @@ const dll = dlls[values.dll];
 const cases = {
   hot:"AMD64 overlapping loads, 8,000,000 iterations",
   dispatch:"AMD64 shared register jump, 2,000,000 calls",
+  vary:"AMD64 single caller with alternating jump targets, 2,000,000 calls",
   pages:"AMD64 page-straddling comparison, 2,000,000 calls",
   guards:"AMD64 split then aligned data access, 2,000,000 calls",
   inline:"AMD64 indirect call and return, 2,000,000 iterations",
@@ -276,6 +277,11 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
   const cold = await run("pulmu",true,"cold");
   assert.ok(cold.stats.learned, "No launch profile written");
   const warm = await run("pulmu",true,"warm");
+  if (values.vary) {
+    assert.ok(Number(warm.stats.cycleRetired) > 0, "No alternating dispatch cycle ran");
+    if (cold.stats.cache.traceStores > 0)
+      assert.ok(warm.stats.cache.traceHits > 0, "No cached alternating dispatch cycle reused");
+  }
   if (values.dispatch) {
     assert.ok(warm.stats.forwards > 0 && Number(warm.stats.inlinedRetired) > 0, "No guarded register jump ran");
     if (cold.stats.cache.traceStores > 0)

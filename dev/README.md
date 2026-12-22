@@ -276,6 +276,7 @@ pnpm bench:pulmu
 pnpm bench:pulmu --hot
 pnpm bench:pulmu --pages --detail
 pnpm bench:pulmu --dispatch --detail
+pnpm bench:pulmu --vary --detail
 pnpm bench:pulmu --guards --trace-dir build/guard-profile
 pnpm bench:pulmu --inline --detail
 pnpm bench:pulmu --dll teb
@@ -312,7 +313,9 @@ to a byte-order comparison with a CMP instruction split over two code
 pages, including an untaken arm on the second page. `--guards` switches
 from split data loads to aligned ones at the same address in the code.
 `--dispatch` exercises two callers that share a register jump with
-alternating targets. The optional `--detail` flag prints
+alternating targets. `--vary` switches targets on each visit from one
+caller and checks that a full two-call period runs on relaunch.
+The optional `--detail` flag prints
 the busiest translations in diagnostic runs.
 These compare the same DLLs under the two CPU tiers. Both tiers use
 the built-in Win64 service path and precompiled CRT modules. The benchmark
