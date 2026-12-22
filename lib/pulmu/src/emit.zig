@@ -82,9 +82,21 @@ fn enter(c: *Code, g: Graph) void {
     c.get(entry);
     c.lit(4095);
     c.byte(0x83);
+    if (g.prefix != 0) {
+        c.lit(g.prefix);
+        c.byte(0x7d); // unsigned underflow rejects a prefix on the previous page
+    }
     c.lit(4096 - g.span.len);
     c.byte(0x56); // gt_u, the CPU validated one executable page
     c.rejectIf();
+    // RIP-relative operands and side exits use offsets in the original
+    // snapshot. The code pointer, by contrast, starts at the first live byte.
+    if (g.blocks[0].start != 0) {
+        c.get(entry);
+        c.lit(g.blocks[0].start);
+        c.byte(0x7d);
+        c.set(entry);
+    }
 
     // Validate every source byte with one conditional branch. Overlap
     // the last vector with the previous one to stay on the checked page.

@@ -1,5 +1,5 @@
 diff --git a/src/x64/tier.zig b/src/x64/tier.zig
-index c3677fad..54478dad 100644
+index c3677fad..07bfd6aa 100644
 --- a/src/x64/tier.zig
 +++ b/src/x64/tier.zig
 @@ -525,6 +525,13 @@ extern "browser" fn publishSharedJit(index: u32, generation: u64, pc: u64, bytes
@@ -24,7 +24,7 @@ index c3677fad..54478dad 100644
  
      while (true) {
          left -|= takeRepCharge(cpu);
-@@ -915,6 +923,28 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
+@@ -915,6 +923,29 @@ pub fn run(cpu: *Cpu, regs: *Regs) u32 {
              return trapEvent(cpu, regs);
          };
          const key = pc_va | (@as(u64, @intFromBool(regs.is_compat != 0)) << 63);
@@ -36,11 +36,12 @@ index c3677fad..54478dad 100644
 +                const host = cpu.execHostOf(pc_va) catch
 +                    return event(cpu, .fault, cpu.priv.fault_access, cpu.priv.fault_addr, 0);
 +                const off = pc_va & page_mask;
-+                const span: u32 = @truncate(hit);
-+                _ = cpu.markCode(true, host & ~page_mask, chunkBits(off, off + span - 1));
++                const span: u16 = @truncate(hit);
++                const prefix: u16 = @truncate(hit >> 16);
++                _ = cpu.markCode(true, host & ~page_mask, chunkBits(off - prefix, off - prefix + span - 1));
 +                _ = epochCheck(cpu);
 +                const retired = pulmu_enter(functions.?, @truncate(hit >> 32), @intFromPtr(x),
-+                    @intFromPtr(cpu), host, left, @intFromPtr(&kwemu.x64_mark_epoch.v), @intFromPtr(&c.stripes16), shared_threshold);
++                    @intFromPtr(cpu), host - prefix, left, @intFromPtr(&kwemu.x64_mark_epoch.v), @intFromPtr(&c.stripes16), shared_threshold);
 +                if (retired != 0) {
 +                    left_region = false;
 +                    left -= retired;

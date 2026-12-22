@@ -18,7 +18,7 @@ void start_threads(void) {
     }
     if (sum() != 42) ExitProcess(2);
 
-    // Change a reachable byte beyond the loop's own decoded block. A stale
+    // Change a reachable byte before the loop's own decoded block. A stale
     // function would return 42 even if the block JIT correctly invalidated.
     DWORD prot;
     if (!VirtualProtect((void *)answer, 5, PAGE_EXECUTE_READWRITE, &prot))

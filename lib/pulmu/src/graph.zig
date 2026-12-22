@@ -9,6 +9,7 @@ pub const Graph = struct {
     blocks: []ir.Block,
     index: []u32,
     span: []const u8,
+    prefix: u32,
     changed: ir.Mask,
     loads: ir.Mask,
 
@@ -21,14 +22,15 @@ pub const Graph = struct {
         return if (i == ir.none) null else &g.blocks[i];
     }
 
-    pub fn build(gpa: std.mem.Allocator, bytes: []const u8) !?Graph {
-        if (bytes.len == 0) return null;
+    pub fn build(gpa: std.mem.Allocator, bytes: []const u8, entry: u32) !?Graph {
+        if (entry >= bytes.len) return null;
         const insns = try gpa.alloc(?x86.Insn, bytes.len + 1);
         @memset(insns, null);
         const leaders = try gpa.alloc(bool, bytes.len + 1);
         @memset(leaders, false);
         var queue: std.ArrayList(u32) = .empty;
-        try queue.append(gpa, 0);
+        try queue.append(gpa, entry);
+        var first = entry;
         var end: usize = 0;
         while (queue.pop()) |start| {
             var offset = start;
@@ -44,6 +46,7 @@ pub const Graph = struct {
                     count = 0;
                 }
                 const i = x86.at(bytes, offset) orelse break;
+                first = @min(first, offset);
                 insns[offset] = i;
                 offset += i.raw.len;
                 end = @max(end, offset);
@@ -56,13 +59,17 @@ pub const Graph = struct {
                 }
             }
         }
-        if (end == 0) return null;
+        if (insns[entry] == null) return null;
         const index = try gpa.alloc(u32, bytes.len + 1);
         @memset(index, ir.none);
         var blocks: std.ArrayList(ir.Block) = .empty;
         var changed: ir.Mask = 0;
-        for (leaders, 0..) |leader, at| {
-            if (!leader or insns[at] == null) continue;
+        // Keep block zero at the actual entry. Wrap to any reachable
+        // earlier blocks without changing RIP-relative instruction offsets.
+        const split = end - entry;
+        for (0..end - first) |j| {
+            const at = if (j < split) entry + j else first + (j - split);
+            if (!leaders[at] or insns[at] == null) continue;
             index[at] = @intCast(blocks.items.len);
             var block = ir.Block.init(gpa, @intCast(at));
             var offset = block.start;
@@ -83,7 +90,14 @@ pub const Graph = struct {
             changed |= block.changed | block.saved;
             try blocks.append(gpa, block);
         }
-        var g = Graph{ .blocks = blocks.items, .index = index, .span = bytes[0..end], .changed = changed, .loads = changed };
+        var g = Graph{
+            .blocks = blocks.items,
+            .index = index,
+            .span = bytes[first..end],
+            .prefix = entry - first,
+            .changed = changed,
+            .loads = changed,
+        };
         for (g.blocks) |*b| {
             var mask: ir.Mask = 0;
             if (b.target == ir.none) {

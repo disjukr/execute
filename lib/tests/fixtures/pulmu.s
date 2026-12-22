@@ -21,6 +21,12 @@ sum:
     .seh_endprologue
     xorl %eax, %eax
     movl $32000000, %ecx
+    jmp loop
+    # The hot interior entry must guard this earlier return path too.
+answer:
+    movl $42, %eax
+    retq
+.p2align 6
 loop:
     addq %rcx, %rax
     addq $3, %rax
@@ -35,10 +41,7 @@ loop:
     movq %xmm1, %rax
     movabsq $512000112000000, %rdx
     cmpq %rdx, %rax
-    jne bad
-answer:
-    movl $42, %eax
-    retq
+    je answer
 bad:
     movl $1, %eax
     retq

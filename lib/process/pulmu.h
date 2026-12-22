@@ -3,7 +3,8 @@
  * browser owns the funcrefs, the guest never receives these addresses. */
 struct pulmu_entry {
     uint64_t pc;
-    uint32_t slot, span;
+    uint32_t slot;
+    uint16_t span, prefix;
     uint64_t heat;
 };
 struct pulmu_map {
@@ -46,8 +47,9 @@ EXPORT("uninstallPulmu") void uninstall_pulmu(uint64_t pc) {
     if (entry->span) pulmu_remove(map,entry);
 }
 
-EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsigned span) {
-    if (!span || span > PAGE - (pc & (PAGE-1)) || pc >= VA_LIMIT) return 0;
+EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsigned span, unsigned prefix) {
+    unsigned off = pc & (PAGE-1);
+    if (pc >= VA_LIMIT || prefix > off || span <= prefix || span - prefix > PAGE - off) return 0;
     struct guest_thread *t = active;
     struct pulmu_map *map = t->pulmu;
     if (!map || map->count * 2 >= map->capacity) {
@@ -75,7 +77,7 @@ EXPORT("installPulmu") unsigned install_pulmu(uint64_t pc, unsigned slot, unsign
     }
     struct pulmu_entry *entry = pulmu_find(map,pc);
     if (!entry->span) ++map->count;
-    *entry = (struct pulmu_entry){ pc, slot, span, 0 };
+    *entry = (struct pulmu_entry){ pc, slot, span, prefix, 0 };
     return 1;
 }
 
@@ -88,7 +90,7 @@ uint64_t pulmu_lookup(struct pulmu_map *map, uint64_t pc) {
     struct pulmu_entry *entry = pulmu_find(map,pc);
     if (!entry->span) return 0;
     map->selected = entry;
-    return ((uint64_t)entry->slot << 32) | entry->span;
+    return ((uint64_t)entry->slot << 32) | ((uint64_t)entry->prefix << 16) | entry->span;
 }
 
 __attribute__((import_module("browser"),import_name("retirePulmu")))

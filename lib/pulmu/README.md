@@ -27,10 +27,12 @@ for setup and tracing. The guest never has to wait for a compiler job.
    the sorted AMD64 runtime function entries in the PE exception directory.
    It can request both a function entry and a hot interior address. Leaf
    functions with no unwind data still work.
-3. The compiler decodes reachable paths starting at each candidate. A
-   translation covers at most the remaining bytes of one executable page
-   and stops at the end of a known function. Larger functions can execute
-   in pieces. A call writes a real return address to the guest stack and
+3. The compiler decodes reachable paths starting at each candidate. It
+   stays in one executable page and respects known function boundaries.
+   At an interior address a direct branch can reach earlier instructions
+   in the same function. The guarded span starts at the first reachable
+   byte, which can precede the entry PC. Larger functions can execute in
+   pieces. A call writes a real return address to the guest stack and
    exits at the callee. A return reads the live guest stack.
 4. The broker shares each resulting `WebAssembly.Module` among interested
    threads of that process. Workers install local function references
@@ -66,9 +68,8 @@ compiler itself is written in Zig and emits Wasm binaries directly.
   and reconstructs guard-only values on a miss. Pure expressions with
   one consumer go directly on the Wasm operand stack. Ordered effects
   keep their position even when only a side exit needs the result.
-  A block can reuse an
-  address translation for the same permission and an equal or smaller
-  access. Loads and stores remain ordered. A side exit can reuse the
+  A block can reuse an address translation for the same permission and
+  an equal or smaller access. Loads and stores remain ordered. A side exit can reuse the
   result of a load even if a later instruction overwrote its source.
 - [Loop optimization](src/affine.zig) recognizes nonzero tests and ordered
   comparisons on register-only self-loops. It proves constant strides on
@@ -130,7 +131,8 @@ To reproduce a failure, use the reported `PULMU_FUZZ_SEED` and set
 
 For diagnostics pass an `onPulmu` handler to `ExecuteDesktop`. Events report
 successful compilation, persisted profile entries and per-thread counters.
-On a `pulmuCompiled` event, `startup` records whether a verified startup job
+On a `pulmuCompiled` event, `span` counts the guarded bytes beginning at
+`pc - BigInt(prefix)`. The optional `startup` field records whether a verified job
 was already complete (`ready`) or still running (`pending`) when the
 loader requested the mapped address. It is absent for ordinary translations.
 For an execution share, keep the latest counters for each PID and TID and
