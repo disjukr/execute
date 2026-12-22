@@ -22,34 +22,43 @@ pub fn resultFlags(b: *Block, v: Ref, width: u8) !void {
     b.state[ir.pf] = try b.binary(.xor, try b.extract(pop, 0), try b.imm(1));
 }
 
-// Signed high limbs and unsigned low limbs. The two cross products fit
-// in i64. Collect all carries before adding the signed high halves.
-fn highProduct(b: *Block, a: Ref, v: Ref) !Ref {
+// Only the high limbs carry a sign. Collect cross-product carries
+// from their low halves before adding the upper halves.
+fn highProduct(b: *Block, a: Ref, v: Ref, signed: bool) !Ref {
     const n = try b.imm(32);
-    const ah = try b.binary(.sar, a, n);
+    const right: ir.Op = if (signed) .sar else .shr;
+    const ah = try b.binary(right, a, n);
     const al = try b.mask(a, 32);
-    const vh = try b.binary(.sar, v, n);
+    const vh = try b.binary(right, v, n);
     const vl = try b.mask(v, 32);
     const x = try b.binary(.mul, ah, vl);
     const y = try b.binary(.mul, vh, al);
     const lo = try b.binary(.shr, try b.binary(.mul, al, vl), n);
     const mid = try b.binary(.add, try b.mask(x, 32), try b.mask(y, 32));
     const carry = try b.binary(.shr, try b.binary(.add, mid, lo), n);
-    const hi = try b.binary(.add, try b.binary(.sar, x, n), try b.binary(.sar, y, n));
+    const hi = try b.binary(.add, try b.binary(right, x, n), try b.binary(right, y, n));
     return b.binary(.add, try b.binary(.add, hi, carry), try b.binary(.mul, ah, vh));
 }
 
-pub fn multiply(b: *Block, width: u8, lhs: Ref, rhs: Ref) !Ref {
-    const a = try extend(b, lhs, width);
-    const v = try extend(b, rhs, width);
+const Product = struct { lo: Ref, hi: Ref };
+
+pub fn multiply(b: *Block, width: u8, lhs: Ref, rhs: Ref, signed: bool) !Product {
+    const a = if (signed) try extend(b, lhs, width) else lhs;
+    const v = if (signed) try extend(b, rhs, width) else rhs;
     const lo = try b.binary(.mul, a, v);
-    const fits = if (width == 64)
-        try b.binary(.eq, try highProduct(b, a, v), try b.binary(.sar, lo, try b.imm(63)))
+    const hi = if (width == 64)
+        try highProduct(b, a, v, signed)
+    else
+        try b.binary(.shr, lo, try b.imm(width));
+    const fits = if (!signed)
+        try b.binary(.eq, hi, try b.imm(0))
+    else if (width == 64)
+        try b.binary(.eq, hi, try b.binary(.sar, lo, try b.imm(63)))
     else
         try b.binary(.eq, try extend(b, lo, width), lo);
     b.state[ir.cf] = try b.binary(.xor, fits, try b.imm(1));
     b.state[ir.of] = b.state[ir.cf];
-    return lo;
+    return .{ .lo = lo, .hi = hi };
 }
 
 pub fn shift(b: *Block, kind: u3, width: u8, a: Ref, raw: Ref) !Ref {

@@ -209,7 +209,19 @@ pub fn instruction(b: *Block, i: x86.Insn, next: u32) !void {
                 .movsx => try integer.extend(b, v, i.source_size),
                 .sign_high => try b.binary(.sub, try b.imm(0), try b.extract(v, i.size - 1)),
                 .shift => try integer.shift(b, @truncate(i.raw.modrm >> 3), i.size, a, v),
-                .imul => try integer.multiply(b, i.size, if (i.factor) |k| try b.imm(k) else a, v),
+                .imul => (try integer.multiply(b, i.size, if (i.factor) |k| try b.imm(k) else a, v, true)).lo,
+                .wide_mul, .wide_imul => {
+                    const product = try integer.multiply(b, i.size, a, v, i.kind == .wide_imul);
+                    if (i.size == 8) {
+                        var pair = i;
+                        pair.size = 16;
+                        try write(b, pair, 0, product.lo);
+                    } else {
+                        try write(b, i, 0, product.lo);
+                        try write(b, i, 2, product.hi);
+                    }
+                    return;
+                },
                 .xchg => blk: {
                     try write(b, i, i.src.reg, a);
                     break :blk v;

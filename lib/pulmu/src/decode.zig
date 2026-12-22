@@ -44,6 +44,8 @@ pub const Kind = enum {
     not_,
     shift,
     imul,
+    wide_mul,
+    wide_imul,
     sign_high,
     jump,
     branch,
@@ -191,6 +193,7 @@ pub fn at(bytes: []const u8, offset: u32) ?Insn {
         0xf6, 0xf7 => return switch (mod) {
             0 => binary(i, .test_, w, rm, imm),
             2, 3 => binary(i, if (mod == 2) .not_ else .neg, w, rm, acc),
+            4, 5 => binary(i, if (mod == 4) .wide_mul else .wide_imul, w, acc, rm),
             else => null,
         },
         0xfe, 0xff => {
