@@ -12,7 +12,16 @@ import {profileRegistry} from "../lib/tests/chrome-profile.ts";
 import {appInputs,appServer,samplePDF} from "./windows-apps.mjs";
 import {blenderInputs,mesaFiles} from "./windows-blender.mjs";
 import {godotInputs} from "./windows-godot.mjs";
-import {windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
+import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
+
+test("Windows launchers inherit Pulmu defaults and forward explicit overrides",()=>{
+  const parse=(...args)=>parseWindowsTestArgs({},args);
+  assert.equal(parse().pulmu,undefined);
+  assert.equal(parse("--no-pulmu").pulmu,false);
+  assert.equal(parse("--pulmu").pulmu,true);
+  assert.throws(()=>parse("--no-pulmu","--pulmu"),/Choose --pulmu/);
+  assert.throws(()=>parse("--no-unknown"),/Unknown option/);
+});
 
 test("launcher ports default to ephemeral and accept only TCP port numbers",()=>{
   assert.equal(windowsTestPort(),0);
@@ -82,7 +91,8 @@ test("Chrome and apps reuse a complete runtime without overwriting live sessions
     const fs=require("node:fs"),path=require("node:path");
     const output=process.argv[3];
     for (const folder of ["tests","assets"]) fs.mkdirSync(path.join(output,folder));
-    for (const name of ["assets/process.wasm","assets/run.js","tests/windows-apps.html","tests/windows-chrome.html"])
+    for (const name of ["assets/process.wasm","assets/run.js","assets/pulmu-worker.js","assets/pulmu.wasm",
+                        "tests/windows-apps.html","tests/windows-chrome.html"])
       fs.copyFileSync("lib/source.c",path.join(output,name));
   `);
   const start=(force=false)=>windowsTestRuntime(force,root);
@@ -98,8 +108,11 @@ test("Chrome and apps reuse a complete runtime without overwriting live sessions
   const fresh=start(true);
   assert.notEqual(fresh,second);
   assert.equal(start(),fresh);
-  unlinkSync(join(fresh,"tests/windows-chrome.html"));
-  assert.notEqual(start(),fresh);
+  for (const file of ["tests/windows-chrome.html","assets/pulmu-worker.js","assets/pulmu.wasm"]) {
+    const current=start();
+    unlinkSync(join(current,file));
+    assert.notEqual(start(),current);
+  }
 });
 
 test("only selected program data, fonts and generated samples are mapped",async t=>{

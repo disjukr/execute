@@ -3,9 +3,8 @@
 // guest. Import output, editor data and saved files stay in this tab.
 import {existsSync,lstatSync,realpathSync} from "node:fs";
 import {join,resolve} from "node:path";
-import {parseArgs} from "node:util";
 import {appServer,walk} from "./windows-apps.mjs";
-import {windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
+import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
 
 const defaults=resolve("build/godot");
 
@@ -51,13 +50,13 @@ export function godotInputs({exe=join(defaults,"Godot_v4.5.1-stable_win64.exe"),
 }
 
 if (import.meta.main) {
-  const {values}=parseArgs({options:{
-    exe:{type:"string"},project:{type:"string"},method:{type:"string"},port:{type:"string"},
-    play:{type:"boolean"},manager:{type:"boolean"},pulmu:{type:"boolean"},rebuild:{type:"boolean"},help:{type:"boolean"},
-  }});
+  const values=parseWindowsTestArgs({
+    exe:{type:"string"},project:{type:"string"},method:{type:"string"},
+    play:{type:"boolean"},manager:{type:"boolean"},
+  });
   if (values.help) {
     console.log("pnpm dev:godot [--exe PATH_TO_WIN64_EXE] [--project PROJECT_DIR] [--play | --manager]\n"+
-      "               [--method mobile | forward_plus] [--pulmu] [--port NUMBER] [--rebuild]\n"+
+      "               [--method mobile | forward_plus] [--no-pulmu] [--port NUMBER] [--rebuild]\n"+
       "Defaults to the editor with build/godot/projects/2d/pong. --play imports and runs the project.");
   } else {
     const port=windowsTestPort(values.port);

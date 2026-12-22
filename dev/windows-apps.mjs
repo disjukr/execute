@@ -1,12 +1,11 @@
 // Run installed applications inside Execute. The HTTP interface only serves
 // named runtime assets and numbered immutable inputs from the installation.
 import {windowsShellIcons} from "./windows-shell-icons.ts";
-import {windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
+import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
 import {randomUUID} from "node:crypto";
 import {createReadStream,existsSync,lstatSync,readdirSync,realpathSync} from "node:fs";
 import {createServer} from "node:http";
 import {basename,dirname,extname,join,resolve} from "node:path";
-import {parseArgs} from "node:util";
 import {TextReader,Uint8ArrayWriter,ZipWriter} from "@zip.js/zip.js";
 
 const page="tests/windows-apps.html";
@@ -171,13 +170,12 @@ export function appServer(runtime,{inputs,manifest}) {
 }
 
 if (import.meta.main) {
-  const {values}=parseArgs({options:{
+  const values=parseWindowsTestArgs({
     ...Object.fromEntries(Object.keys(names).map(k=>[k,{type:"string"}])),
-    port:{type:"string"},
-    open:{type:"string"},runtime:{type:"string"},pulmu:{type:"boolean"},rebuild:{type:"boolean"},help:{type:"boolean"},
-  }});
+    open:{type:"string"},runtime:{type:"string"},
+  });
   if (values.help) {
-    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--pulmu] [--port NUMBER] [--rebuild]\n"+
+    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--no-pulmu] [--port NUMBER] [--rebuild]\n"+
       "Override a detected program using --sumatra EXE, --bandizip EXE, --bandiview EXE, --blender EXE.");
   } else {
     if (values.runtime && values.rebuild) throw Error("Choose --runtime or --rebuild, not both.");

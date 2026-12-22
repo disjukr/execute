@@ -228,23 +228,27 @@ on any platform.
 
 ## Experimental AMD64 function compilation
 
-The default 64-bit runtime can execute precompiled functions from
-bundled DLLs. Pass `--pulmu` to the Windows test launchers to also
-enable background compilation and launch profiles for the guest.
+Windows launchers use Pulmu by default for AMD64 guests. This includes
+startup compilation, hot functions, traces across functions, launch
+profiles and precompiled functions from bundled DLLs.
 
 ```sh
-pnpm dev:godot --pulmu
-pnpm dev:blender --vulkan --pulmu
-pnpm dev:apps --open sumatra --pulmu
-pnpm dev:chrome --offline --pulmu
+pnpm dev:godot
+pnpm dev:blender --vulkan
+pnpm dev:apps --open sumatra
+pnpm dev:chrome --offline
 ```
+
+For comparison, add `--no-pulmu` to skip the compiler worker and
+profile reads and writes. The bundled DLL optimizations stay active.
+The existing `--pulmu` flag still selects background compilation explicitly.
 
 Reload the same URL to exercise startup with the learned profile. The
 browser keeps image identifiers, hot relative addresses and instruction
 counts for frequently used cycles in IndexedDB for this origin.
 Restarting the server on a new port starts a new profile.
 To keep the same origin across restarts, choose an unused loopback port
-and run e.g. `pnpm dev:godot --pulmu --port 4173` each time. Open the
+and run e.g. `pnpm dev:godot --port 4173` each time. Open the
 freshly printed URL in the same browser profile. The random path still
 changes on every launch. Use separate ports for unrelated projects.
 
@@ -284,9 +288,10 @@ million times. `heap` checks allocation, reallocation, size and free for
 block against the caller's process heap. `crt` calls the narrow and wide
 length functions, `strcmp`, `wcscmp` and `memcmp` across a page boundary.
 These compare the same DLLs under the two CPU tiers. Both tiers use
-the built-in Win64 service path and precompiled CRT modules. The default
-JIT uses those modules without a compiler worker. Pulmu can also trace
-calls and returns across executable and DLL boundaries.
+the built-in Win64 service path and precompiled CRT modules. The benchmark
+explicitly disables the compiler worker for the JIT column. The Pulmu
+column uses the current default and can trace calls and returns across
+executable and DLL boundaries.
 
 Use `--baseline PATH` to include a second Pulmu-capable runtime, for
 example a previous directory under `build/windows-dev`. Each round runs

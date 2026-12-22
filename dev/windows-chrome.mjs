@@ -8,21 +8,19 @@ import {createServer} from "node:http";
 import {tmpdir} from "node:os";
 import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
-import {parseArgs} from "node:util";
 import {windowsShellIcons} from "./windows-shell-icons.ts";
 import {snapshotChromeFolders} from "./chrome-folder.mjs";
-import {windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
+import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime} from "./windows-test-runtime.mjs";
 import {resolveSites, siteTransport} from "./chrome-tcp.mjs";
 import {MissingPicture,monitorTone,playbackButton,playbackError,playbackMotion,playbackTrack,playerReady,retryUnplayedVideo,watchPlaybackError} from "./chrome-playback.mjs";
 import {resultHeadings,browserSearch} from "./chrome-search.mjs";
 import {monitorStream,streamClockFilter,streamFrame,streamPresentation,streamRanges,streamTiming} from "./chrome-stream.mjs";
 
-const {values} = parseArgs({options:{
+const values = parseWindowsTestArgs({
   folder:{type:"string",multiple:true},
-  port:{type:"string"},
-  serve:{type:"boolean"}, rebuild:{type:"boolean"}, offline:{type:"boolean"}, pulmu:{type:"boolean"},
+  serve:{type:"boolean"}, offline:{type:"boolean"},
   gpu:{type:"boolean"}, "disable-gpu":{type:"boolean"}, swiftshader:{type:"boolean"},
-  interactive:{type:"boolean"}, help:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
+  interactive:{type:"boolean"}, scroll:{type:"boolean"}, restart:{type:"boolean"},
   devtools:{type:"boolean"}, idle:{type:"string"}, audio:{type:"boolean"}, download:{type:"boolean"},
   bookmark:{type:"boolean"}, print:{type:"boolean"}, "save-page":{type:"boolean"}, upload:{type:"boolean"},
   midi:{type:"boolean"}, webgl:{type:"boolean"}, webcodecs:{type:"boolean"}, shader:{type:"boolean"}, windows:{type:"boolean"}, "allow-host":{type:"string",multiple:true},
@@ -31,7 +29,7 @@ const {values} = parseArgs({options:{
   "youtube-search":{type:"boolean"}, stream:{type:"boolean"}, "webm-stream":{type:"boolean"}, "stream-http":{type:"boolean"},
   ...Object.fromEntries(["chrome", "runtime", "out", "timeout", "fonts-dir", "html", "pdf", "url", "site", "expect-title", "lang"]
     .map(name => [name, {type:"string"}])),
-}});
+});
 if (values.help) {
   console.log("node dev/windows-chrome.mjs [--chrome PATH] [--runtime DIR] [--fonts-dir DIR]\n" +
     "  --interactive                                           Open a disposable desktop\n" +
@@ -39,7 +37,7 @@ if (values.help) {
     "  --port NUMBER                                           Reuse a loopback origin across --serve launches\n" +
     "  --folder DIR                                            Copy a folder into the guest Desktop (repeatable with --serve)\n" +
     "  --offline                                               Use the local test page without external networking\n" +
-    "  --pulmu                                                 Enable experimental AMD64 function compilation\n" +
+    "  --no-pulmu                                              Disable AMD64 background compilation and launch profiles\n" +
     "  --gpu                                                   Use Windows ANGLE with Execute D3D11 and WebGPU (default)\n" +
     "  --disable-gpu                                           Run with software compositing and WebGL disabled\n" +
     "  --swiftshader                                           Use the bundled CPU rasterizer for WebGL tests\n" +

@@ -3,6 +3,21 @@ import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync} from "node:fs";
 import {basename, join, resolve} from "node:path";
+import {parseArgs} from "node:util";
+
+// Leave the choice to the runtime by default, just like ExecuteDesktop.
+// Keep --pulmu for scripts that explicitly enable it on older runtimes.
+export function parseWindowsTestArgs(options,args) {
+  const {values}=parseArgs({args,options:{
+    ...options,port:{type:"string"},rebuild:{type:"boolean"},help:{type:"boolean"},
+    pulmu:{type:"boolean"},"no-pulmu":{type:"boolean"},
+  }});
+  if (values["no-pulmu"]) {
+    if (values.pulmu) throw Error("Choose --pulmu or --no-pulmu.");
+    values.pulmu=false;
+  }
+  return values;
+}
 
 // A fixed loopback origin lets a browser reuse a Pulmu profile across
 // launcher restarts. Do not pass a string to listen(), which accepts pipes.
@@ -31,7 +46,8 @@ function sourceKey(root) {
 }
 
 function complete(dir) {
-  return ["assets/process.wasm","assets/run.js","tests/windows-apps.html","tests/windows-chrome.html"]
+  return ["assets/process.wasm","assets/run.js","assets/pulmu.wasm","assets/pulmu-worker.js",
+    "tests/windows-apps.html","tests/windows-chrome.html"]
     .every(name=>existsSync(join(dir,name)));
 }
 

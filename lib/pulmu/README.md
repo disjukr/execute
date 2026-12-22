@@ -2,16 +2,20 @@
 
 Pulmu is Execute's experimental AMD64 function compiler. It turns selected
 guest instructions into WebAssembly that runs directly against the same
-register file and mapped memory as kwemu. The default AMD64 runtime uses
-build-time translations of selected [embedded DLL calls](#embedded-win64-calls).
-Background compilation and launch profiles are opt-in.
+register file and mapped memory as kwemu. AMD64 launches use background
+compilation, [launch profiles](#launch-profiles) and build-time translations
+of selected [embedded DLL calls](#embedded-win64-calls) by default.
+
+Use `pnpm dev:godot` or `pnpm dev:chrome --offline` for an interactive run.
+To skip the compiler worker and profile access for a comparison, pass
+`--no-pulmu` to a Windows launcher or set the desktop prop to false.
+Both options keep the bundled DLL optimizations.
 
 ```tsx
-<ExecuteDesktop {...props} pulmu={true} />
+<ExecuteDesktop {...props} pulmu={false} />
 ```
 
-Use `pnpm dev:godot --pulmu` or `pnpm dev:chrome --offline --pulmu` for
-an interactive run. See the [Windows launcher notes](../../dev/README.md#experimental-amd64-function-compilation)
+See the [Windows launcher notes](../../dev/README.md#experimental-amd64-function-compilation)
 for setup and tracing. The guest never has to wait for a compiler job.
 
 ## How an address reaches the CPU
@@ -75,8 +79,9 @@ The [build](precompile.js) also translates the linked Win64 UCRT exports
 `strlen`, `wcslen`, `strcmp`, `wcscmp` and `memcmp` into Wasm. The server
 worker carries the modules and their source bytes. It prepares them for
 the loading thread when the DLL is mapped. Other threads subscribe through
-the shared block JIT, including hot blocks inside a function. This path
-does not start a compiler worker, fetch `pulmu.wasm` or read a profile.
+the shared block JIT, including hot blocks inside a function. With
+`pulmu={false}` these modules run without starting a compiler worker,
+fetching `pulmu.wasm` or reading a profile.
 
 The loader must identify a bundled mapping and the worker must match its
 entire code span before reusing a module. A changed or truncated span
