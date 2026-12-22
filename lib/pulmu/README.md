@@ -443,6 +443,16 @@ For diagnostics pass an `onPulmu` handler to `ExecuteDesktop`. Events report
 successful compilation, persisted profile entries and per-thread counters.
 Compilation metrics include queue wait, concurrent jobs, lookup time, IR
 size, per-pass timings, emitted bytes and browser compilation time.
+`pulmuJob` reports one pool job for the entire process group (`pid` 0).
+Shared subscribers and in-memory hits add no work. The worker reports
+time in translation and native compilation, excluding queue and disk
+waits. A restored module counts only its native compilation time. Jobs
+cancelled before starting cost zero. An abandoned job lost its last
+subscriber during compilation. Time is unavailable if the worker dies.
+`window.pulmuStats().pool` sums these outcomes separately from the
+metrics attached to published modules. The two sets overlap. Forecasts
+refer to published promotions and cover one more observation window.
+Use untraced launches to evaluate end-to-end savings.
 Per-thread `cpuMs` includes `pulmuMs`. The latter measures entry attempts
 including misses. `serviceMs` measures DLL dispatch excluding reentrant CPU
 work. These timers pause during broker and mapping waits. `installMs` covers

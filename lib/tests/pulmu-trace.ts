@@ -7,8 +7,13 @@ export function collectPulmu(target: object) {
   const reasons = {entry:0, pdata:0, hot:0, profile:0, builtin:0, promote:0, resume:0, follow:0};
   const startup = {ready:0, pending:0};
   const tiers = {tier1:0, tier2:0, aot:0};
-  const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, nodes:0, live:0, scans:0, fallthroughs:0,
+  const counts = ["nodes","live","blocks","scans","fallthroughs","constants","branches","pruned","loops",
+    "reused","transfers","guards","memoryPhis","subranges","hoisted","hoistedProbes"] as const;
+  const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0,
+    ...Object.fromEntries(counts.map(name => [name,0])) as Record<typeof counts[number],number>,
     timings:{} as Record<string,number>};
+  const pool = {jobs:0,elapsed:0,built:0,restored:0,unsupported:0,unchanged:0,failed:0,cancelled:0,abandoned:0,
+    discardedMs:0, promotions:0,promotionMs:0,expectedCostMs:0,expectedSavingsMs:0};
   const cache = {joined:0, memory:0, disk:0, inline:0, pack:0, stored:0, lookups:0, lookupMs:0, traceHits:0, traceStores:0};
   let folded = 0, unrolled = 0, learned = 0, cycles = 0, paths = 0, forwards = 0, replayed = 0, precompiled = 0;
   Object.assign(target, {
@@ -56,11 +61,22 @@ export function collectPulmu(target: object) {
         misses:String(misses), packedRetired:String(packedRetired), tier2Retired:String(tier2Retired),
         threads:threads.size, learned, cycles, paths, forwards, inlinedRetired:String(inlinedRetired), replayed, folded, unrolled, precompiled,
         reasons:{...reasons}, startup:{...startup},
-        tiers:{...tiers}, cache:{...cache}, execution, compilation:{...compilation, timings:{...compilation.timings}},
+        tiers:{...tiers}, cache:{...cache}, execution, pool:{...pool}, compilation:{...compilation, timings:{...compilation.timings}},
       };
     },
   });
   return (event: PulmuEvent) => {
+    if (event.kind === "pulmuJob") {
+      ++pool.jobs;
+      ++pool[event.outcome];
+      pool.elapsed += event.elapsed;
+      if (event.outcome !== "built" && event.outcome !== "restored") pool.discardedMs += event.elapsed;
+      if (event.promotion) {
+        ++pool.promotions;
+        pool.promotionMs += event.elapsed;
+      }
+      return;
+    }
     if ((event.kind === "pulmuCompiled" || event.kind === "pulmuCycle") && event.metrics) {
       const m = event.metrics;
       ++compilation.jobs;
@@ -72,10 +88,7 @@ export function collectPulmu(target: object) {
         ++cache.lookups;
         cache.lookupMs += m.lookupMs;
       }
-      compilation.nodes += m.nodes ?? 0;
-      compilation.live += m.live ?? 0;
-      compilation.scans += m.scans ?? 0;
-      compilation.fallthroughs += m.fallthroughs ?? 0;
+      for (const name of counts) compilation[name] += m[name] ?? 0;
       for (const [pass,ms] of Object.entries(m.timings))
         compilation.timings[pass] = (compilation.timings[pass] ?? 0) + ms;
     }
@@ -85,6 +98,10 @@ export function collectPulmu(target: object) {
       if (event.entries) details.set(thread,event.entries);
       if (!event.final) return;
     } else if (event.kind === "pulmuCompiled") {
+      if (event.profile) {
+        pool.expectedCostMs += event.profile.costMs;
+        pool.expectedSavingsMs += event.profile.savedMs;
+      }
       if (event.tier) ++tiers[event.tier];
       if (event.cache) ++cache[event.cache];
       ++reasons[event.reason];

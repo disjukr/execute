@@ -196,10 +196,24 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
       if (stats.execution?.cpuMs) {
         const {cpuMs,pulmuMs,serviceMs,installMs} = stats.execution;
         const c = stats.compilation;
+        const pool = stats.pool;
+        if (pool?.jobs) {
+          console.log("    Pool   "+pool.built+" built   "+pool.restored+" restored   "+pool.unchanged+" unchanged   "+
+            pool.unsupported+" unsupported   "+pool.failed+" failed   "+pool.cancelled+" cancelled   "+pool.abandoned+" abandoned");
+          console.log("    Worker effort   "+ms(pool.elapsed)+" including "+ms(pool.discardedMs)+" discarded   "+
+            pool.promotions+" promotion jobs "+ms(pool.promotionMs));
+          if (pool.expectedCostMs) console.log("    Published promotion forecasts   "+ms(pool.expectedCostMs)+
+            " estimated cost   "+ms(pool.expectedSavingsMs)+" expected savings over a further observation window");
+        }
         console.log("    Traced worker time (ms)   kwemu "+(cpuMs-pulmuMs).toFixed(2)+
           "   Pulmu "+pulmuMs.toFixed(2)+"   DLL dispatch "+serviceMs.toFixed(2)+"   install "+installMs.toFixed(2));
         if (c.jobs) {
-          console.log("    "+c.jobs+" jobs   "+c.live+"/"+c.nodes+" live IR nodes   "+c.wasmBytes+" Wasm bytes");
+          console.log("    "+c.jobs+" published job samples   "+c.live+"/"+c.nodes+" live IR nodes   "+c.wasmBytes+" Wasm bytes");
+          if (values.detail && c.nodes) {
+            const changes = ["constants","branches","pruned","reused","transfers","hoisted","hoistedProbes","guards","memoryPhis","subranges","scans"]
+              .filter(key=>c[key]).map(key=>key+" "+c[key]);
+            if (changes.length) console.log("    Optimizations   "+changes.join("   "));
+          }
           if (c.fallthroughs) console.log("    Profile-guided fallthroughs   "+c.fallthroughs);
           console.log("    Peak in flight "+c.peak+"   mean queue "+(c.queueMs/c.jobs).toFixed(2)+" ms"+
             "   shared "+stats.cache.joined+" pending / "+stats.cache.memory+" in memory");

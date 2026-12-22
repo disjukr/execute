@@ -58,7 +58,7 @@ try {
       } else if (event.kind === "pulmuCycle") {
         result.dataset.cycle = String(event.length);
         if (event.replay) result.dataset.replayed = "yes";
-      } else {
+      } else if (event.kind === "pulmuCompiled") {
         events.push(event.reason);
         if (event.precompiled) result.dataset.precompiled = String(1 + Number(result.dataset.precompiled ?? 0));
         if (event.prefix) result.dataset.backward = "yes";
