@@ -86,7 +86,9 @@ fn enter(c: *Code, g: Graph) void {
             c.mem(op, 0, pos);
             c.lit(std.mem.readInt(T, g.span[pos..][0..n], .little));
             c.byte(0x52);
-            c.rejectIf();
+            // A stale translation is distinct from a transient guard
+            // miss. The embedding retires it and resumes at the same PC.
+            c.bytes("\x04\x40\x42\x7f\x0f\x0b"); // if return -1 end
         }
     }
     c.get(budget);

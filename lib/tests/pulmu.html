@@ -25,6 +25,7 @@ try {
       if (event.kind === "pulmuStats") {
         if (event.retired > 0n) threads.add(event.tid);
         result.dataset.threads = String(threads.size);
+        result.dataset.installed = String(event.installed);
         result.dataset.retired = String(event.retired);
         result.dataset.calls = String(event.calls);
         result.dataset.misses = String(event.misses);
