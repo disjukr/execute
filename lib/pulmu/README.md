@@ -58,9 +58,10 @@ compiler itself is written in Zig and emits Wasm binaries directly.
   kwemu.
 - Value numbering and constant folding share pure expressions. Backward
   liveness keeps needed values on the hot path, postpones exit-only flags
-  and reconstructs guard-only values on a miss. Loads and stores remain
-  ordered. A side exit can reuse the result of a load even if a later
-  instruction overwrote its source.
+  and reconstructs guard-only values on a miss. A block can reuse an
+  address translation for the same permission and an equal or smaller
+  access. Loads and stores remain ordered. A side exit can reuse the
+  result of a load even if a later instruction overwrote its source.
 - [Loop optimization](src/affine.zig) recognizes nonzero tests and ordered
   comparisons on register-only self-loops. It proves constant strides on
   both sides of a comparison. With wrap excluded, checking both ends of

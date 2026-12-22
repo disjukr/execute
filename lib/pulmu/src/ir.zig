@@ -145,11 +145,21 @@ pub const Block = struct {
         return b.value(.{ .op = .constant, .imm = n });
     }
 
-    // Ordered effects cannot participate in value numbering. Two loads
-    // from the same address may observe different stores or other CPUs.
+    // A block has one mapping lease and never calls the host. A successful
+    // TLB check dominates narrower checks of the same SSA address and
+    // permission. The memory contents, including stripe counters, remain
+    // observable at every access.
     pub fn effect(b: *Block, e: Expr, guard: ?*const Snapshot) !Ref {
         std.debug.assert(e.op.ordered());
         const r: Ref = @intCast(slots + b.nodes.items.len);
+        if (e.op == .probe_read or e.op == .probe_write) {
+            const checked = try b.numbers.getOrPut(b.gpa, .{ .op = e.op, .a = e.a });
+            if (checked.found_existing) {
+                const prior = checked.value_ptr.*;
+                if (b.nodes.items[prior - slots].e.imm >= e.imm) return prior;
+            }
+            checked.value_ptr.* = r;
+        }
         try b.nodes.append(b.gpa, .{ .e = e, .guard = guard, .live = .hot });
         return r;
     }
