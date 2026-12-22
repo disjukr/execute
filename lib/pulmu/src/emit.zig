@@ -5,6 +5,7 @@ const ir = @import("ir.zig");
 const Graph = @import("graph.zig").Graph;
 const Code = @import("wasm.zig").Code;
 const affine = @import("affine.zig");
+const Layout = @import("layout.zig").Layout;
 const Regs = kw.state.Regs;
 const Cpu = kw.state.Cpu;
 const Priv = @FieldType(Cpu, "priv");
@@ -420,18 +421,6 @@ fn choose(c: *Code, conditional: bool, yes: u64, no: u64) void {
     } else c.lit(no);
 }
 
-fn branch(c: *Code, g: Graph, current: usize, target: u32, inner: usize, depth: usize) void {
-    if (target == current) {
-        c.indexed(0x0c, depth);
-    } else if (target > current) {
-        c.indexed(0x0c, target - current - 1 + inner + depth);
-    } else {
-        c.lit(target);
-        c.set(cursor);
-        c.indexed(0x0c, g.blocks.len - current - 1 + inner + depth);
-    }
-}
-
 fn emitPrefix(c: *Code, b: *const ir.Block, batch: *const affine.Batch) void {
     const gate = &batch.gate;
     const prefix = &batch.prefix;
@@ -450,14 +439,30 @@ fn emitPrefix(c: *Code, b: *const ir.Block, batch: *const affine.Batch) void {
     c.byte(0x0b);
 }
 
-fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch) void {
+// Track the longest forward path since an interrupt/epoch check. A back
+// edge always polls, so the incoming costs are final in address order.
+// A batched self-loop can consume an entire interval in one pass.
+fn pollAfter(g: Graph, pending: []u32, index: usize, no: u32, yes: u32) bool {
+    const count = pending[index] + g.blocks[index].count;
+    for ([_]u32{ no, yes }) |to| {
+        if (to == ir.none) continue;
+        if (to <= index) return true;
+        const next = &g.blocks[to];
+        if (next.condition != ir.none and next.taken == next.start) return true;
+        if (count + next.count > kw.poll_interval) return true;
+    }
+    for ([_]u32{ no, yes }) |to| {
+        if (to != ir.none) pending[to] = @max(pending[to], count);
+    }
+    return false;
+}
+
+fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch, pending: []u32, layout: Layout) void {
     const b = &g.blocks[index];
     const conditional = b.condition != ir.none;
     const no = if (b.target == ir.none) g.blockIndex(b.next) else ir.none;
     const yes = if (conditional) g.blockIndex(b.taken) else no;
-    const inner: usize = @intFromBool(no == index or yes == index);
-    if (inner != 0) c.bytes("\x03\x40"); // direct self-loop
-    const exit_depth = g.blocks.len - index + inner;
+    const exit_depth = layout.depth;
     if (batch) |plan| emitPrefix(c, b, plan);
     expressions(c, b, .hot, exit_depth);
     c.get(left);
@@ -479,8 +484,11 @@ fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch) void
             if (no == ir.none) c.byte(0x45);
             c.byte(0x72);
         }
-        poll(c);
-        c.bytes("\x72\x04\x40");
+        if (pollAfter(g, pending, index, no, yes)) {
+            poll(c);
+            c.byte(0x72);
+        }
+        c.bytes("\x04\x40");
     }
     expressions(c, b, .exit, exit_depth);
     if (b.target != ir.none) {
@@ -496,14 +504,18 @@ fn emitBlock(c: *Code, g: Graph, index: usize, batch: ?*const affine.Batch) void
     if (!can_continue) return;
     c.byte(0x0b);
     transfer(c, b, &b.state, b.changed & b.hot);
+    var fallthrough = if (no == ir.none) yes else no;
     if (yes != ir.none and no != ir.none and yes != no) {
         c.get(pred);
-        c.bytes("\xa7\x04\x40");
-        branch(c, g, index, yes, inner, 1);
-        c.byte(0x0b);
+        c.byte(0xa7);
+        const invert = yes == index + 1;
+        if (invert) {
+            c.byte(0x45);
+            fallthrough = yes;
+        }
+        layout.jump(c, cursor, index, if (invert) no else yes, true);
     }
-    branch(c, g, index, if (no == ir.none) yes else no, inner, 0);
-    if (inner != 0) c.byte(0x0b);
+    layout.jump(c, cursor, index, fallthrough, false);
 }
 
 fn assignLocals(b: *const ir.Block) u32 {
@@ -519,26 +531,23 @@ fn assignLocals(b: *const ir.Block) u32 {
 pub fn emit(gpa: std.mem.Allocator, g: Graph, folded: *u32, unrolled: *u32) ![]const u8 {
     var c = Code{ .gpa = gpa };
     enter(&c, g);
-    c.bytes("\x02\x40\x03\x40"); // common exit, backwards-edge dispatcher
-    for (g.blocks) |_| c.bytes("\x02\x40");
-    c.get(cursor);
-    c.byte(0xa7);
-    c.indexed(0x0e, g.blocks.len);
-    for (0..g.blocks.len) |i| c.uint(i);
-    c.uint(g.blocks.len + 1);
+    var layout = try Layout.init(gpa, g);
+    layout.begin(&c, cursor);
+    const pending = try gpa.alloc(u32, g.blocks.len);
+    @memset(pending, 0);
     var locals: u32 = temps;
     for (g.blocks, 0..) |b, i| {
-        c.byte(0x0b);
+        layout.start(&c, i);
         locals = @max(locals, assignLocals(&b));
         if (try affine.plan(gpa, &b)) |*batch| {
             if (batch.unrolled) unrolled.* += 1 else folded.* += 1;
             locals = @max(locals, assignLocals(&batch.gate), assignLocals(&batch.prefix));
-            emitBlock(&c, g, i, batch);
+            emitBlock(&c, g, i, batch, pending, layout);
         } else {
-            emitBlock(&c, g, i, null);
+            emitBlock(&c, g, i, null, pending, layout);
         }
     }
-    c.bytes("\x0b\x0b");
+    layout.finish(&c);
     leave(&c, g);
     return c.module(locals - entry);
 }

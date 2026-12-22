@@ -50,6 +50,11 @@ compiler itself is written in Zig and emits Wasm binaries directly.
 - [Decode](src/decode.zig) and [graph construction](src/graph.zig) follow
   direct control flow, including back edges. Unknown instructions end only
   the affected path. Calls and indirect branches terminate a region.
+- [Control-flow layout](src/layout.zig) maps forward branches to Wasm
+  blocks and single-entry cycles to nested loops. Crossed loops or jumps
+  into a loop body use a dispatch table. Each join tracks the longest
+  forward path since the last interrupt and epoch check. Back edges always
+  poll. A batched loop starts with a fresh polling interval.
 - [Lifting](src/lift.zig) builds [SSA expressions](src/ir.zig) with block
   arguments for the GPRs, six arithmetic flags and two lanes per XMM
   register. It supports integer arithmetic, multiply, shifts, rotates,
