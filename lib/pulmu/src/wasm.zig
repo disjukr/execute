@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Minimal binary writer for a single, relocatable memory64 function.
+//! All addresses, integer expressions and locals are i64. Wasm uses i32
+//! only for conditions, branch indices and narrow memory operations.
+const std = @import("std");
+
+pub const Code = struct {
+    gpa: std.mem.Allocator,
+    data: std.ArrayList(u8) = .empty,
+    failed: bool = false,
+
+    pub fn byte(c: *Code, n: u8) void {
+        c.data.append(c.gpa, n) catch {
+            c.failed = true;
+        };
+    }
+
+    pub fn bytes(c: *Code, s: []const u8) void {
+        c.data.appendSlice(c.gpa, s) catch {
+            c.failed = true;
+        };
+    }
+
+    pub fn uint(c: *Code, value: usize) void {
+        var n = value;
+        while (n >= 128) : (n >>= 7) c.byte(@as(u8, @truncate(n)) | 0x80);
+        c.byte(@intCast(n));
+    }
+
+    pub fn lit(c: *Code, value: u64) void {
+        c.byte(0x42);
+        var n: i64 = @bitCast(value);
+        while (true) {
+            const v: u8 = @as(u8, @truncate(@as(u64, @bitCast(n)))) & 0x7f;
+            n >>= 7;
+            if ((n == 0 and v < 64) or (n == -1 and v >= 64)) {
+                c.byte(v);
+                return;
+            }
+            c.byte(v | 0x80);
+        }
+    }
+
+    pub fn indexed(c: *Code, op: u8, n: usize) void {
+        c.byte(op);
+        c.uint(n);
+    }
+    pub fn get(c: *Code, n: usize) void {
+        c.indexed(0x20, n);
+    }
+    pub fn set(c: *Code, n: usize) void {
+        c.indexed(0x21, n);
+    }
+    pub fn mem(c: *Code, op: u8, alignment: u8, offset: usize) void {
+        c.byte(op);
+        c.byte(alignment);
+        c.uint(offset);
+    }
+    pub fn load(c: *Code, base: usize, offset: usize) void {
+        c.get(base);
+        c.mem(0x29, 3, offset);
+    }
+    pub fn rejectIf(c: *Code) void {
+        c.bytes("\x04\x40\x42\x00\x0f\x0b"); // if return 0 end
+    }
+
+    pub fn module(c: *Code, locals: u32) ![]const u8 {
+        if (c.failed) return error.OutOfMemory;
+        var m = Code{ .gpa = c.gpa };
+        m.bytes("\x00asm\x01\x00\x00\x00");
+        // (func (param i64 i64 i64 i64) (result i64))
+        m.bytes("\x01\x09\x01\x60\x04\x7e\x7e\x7e\x7e\x01\x7e");
+        // (import "env" "memory" (memory i64 0 262144 shared))
+        m.bytes("\x02\x12\x01\x03env\x06memory\x02\x07\x00\x80\x80\x10");
+        m.bytes("\x03\x02\x01\x00\x07\x05\x01\x01f\x00\x00");
+        var decl = Code{ .gpa = c.gpa };
+        decl.byte(1);
+        decl.uint(locals);
+        decl.byte(0x7e);
+        const len = decl.data.items.len + c.data.items.len;
+        const size_bytes = if (len == 0) 1 else (64 - @clz(len) + 6) / 7;
+        m.indexed(10, 1 + size_bytes + len);
+        m.byte(1);
+        m.uint(len);
+        m.bytes(decl.data.items);
+        m.bytes(c.data.items);
+        if (m.failed or decl.failed) return error.OutOfMemory;
+        return m.data.items;
+    }
+};

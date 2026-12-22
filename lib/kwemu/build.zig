@@ -13,6 +13,39 @@ pub fn build(b: *std.Build) void {
     });
     lib.bundle_compiler_rt = true;
     b.installArtifact(lib);
+
+    const pulmu = b.step("pulmu", "Build the AMD64 function compiler");
+    const check = b.step("pulmu-test", "Build the compiler and a reference CPU for differential tests");
+    const kw = b.createModule(.{
+        .root_source_file = b.path("src/pulmu-kw.zig"),
+        .target = target,
+        .optimize = .ReleaseFast,
+        .imports = &.{
+            .{ .name = "kw_h", .module = kwHeader(b, target, .ReleaseFast, true) },
+            .{ .name = "kwemu_options", .module = opts },
+        },
+    });
+    for ([_]bool{ false, true }) |oracle| {
+        const exe = b.addExecutable(.{
+            .name = if (oracle) "pulmu-oracle" else "pulmu",
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(if (oracle) "src/pulmu/oracle.zig" else "src/pulmu/compiler.zig"),
+                .target = target,
+                .optimize = .ReleaseFast,
+                .strip = true,
+                .imports = &.{.{ .name = "kw", .module = kw }},
+            }),
+        });
+        exe.entry = .disabled;
+        exe.rdynamic = true;
+        if (oracle) {
+            exe.shared_memory = true;
+            exe.max_memory = 16 * 1024 * 1024 * 1024;
+        }
+        const install = b.addInstallArtifact(exe, .{});
+        check.dependOn(&install.step);
+        if (!oracle) pulmu.dependOn(&install.step);
+    }
 }
 fn kwOptions(b: *std.Build, stats: bool, jit: bool, jit_threshold: u32, jit_grow: u32, jit_chain_grow_shift: u32, a64_ref: bool, a64_fuzz: u32, a64_fuzz_seed: u64) *std.Build.Module {
     const o = b.addOptions();

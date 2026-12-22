@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Normalize kwemu's decoded instructions. A failed decode, missing byte,
+//! unsupported prefix or unsupported operand ends this path before the
+//! instruction. No disassembly of jump tables or unreachable padding.
+const std = @import("std");
+const d = @import("kw").decode;
+
+const Reader = struct {
+    bytes: []const u8,
+
+    pub fn peek(self: *Reader) d.DecodeError!u8 {
+        if (self.bytes.len == 0) return error.CrossPage;
+        return self.bytes[0];
+    }
+
+    pub fn next(self: *Reader) d.DecodeError!u8 {
+        const v = try self.peek();
+        self.bytes = self.bytes[1..];
+        return v;
+    }
+};
+
+pub const Kind = enum {
+    nop,
+    mov,
+    movzx,
+    movsx,
+    lea,
+    xchg,
+    cmov,
+    set,
+    add,
+    or_,
+    adc,
+    sbb,
+    and_,
+    sub,
+    xor,
+    cmp,
+    test_,
+    inc,
+    dec,
+    neg,
+    not_,
+    jump,
+    branch,
+};
+
+pub const Operand = union(enum) {
+    reg: u4,
+    imm: u64,
+    address,
+};
+
+pub const Insn = struct {
+    raw: d.Insn,
+    kind: Kind,
+    size: u8,
+    source_size: u8,
+    dst: Operand = .{ .reg = 0 },
+    src: Operand = .{ .reg = 0 },
+    target: u32 = 0,
+
+    pub fn isBranch(self: Insn) bool {
+        return self.kind == .branch or self.kind == .jump;
+    }
+};
+
+fn sign(comptime T: type, v: u64) u64 {
+    const U = std.meta.Int(.unsigned, @bitSizeOf(T));
+    return @bitCast(@as(i64, @as(T, @bitCast(@as(U, @truncate(v))))));
+}
+
+const alu = [_]Kind{ .add, .or_, .adc, .sbb, .and_, .sub, .xor, .cmp };
+
+fn binary(i: d.Insn, kind: Kind, size: u8, dst: Operand, src: Operand) Insn {
+    return .{ .raw = i, .kind = kind, .size = size, .source_size = size, .dst = dst, .src = src };
+}
+
+pub fn at(bytes: []const u8, offset: u32) ?Insn {
+    var reader = Reader{ .bytes = bytes[offset..] };
+    const i = d.decode(&reader, false) catch return null;
+    if (i.is_vex or i.p_lock or i.p_f2 or i.p_f3 or !d.validEncoding(i)) return null;
+    const op = i.op;
+    const mod: u3 = @truncate(i.modrm >> 3);
+    const reg = Operand{ .reg = i.regField() };
+    const rm: Operand = if (i.isReg()) .{ .reg = i.rmField() } else .address;
+    const acc = Operand{ .reg = 0 };
+    const r = Operand{ .reg = i.opReg() };
+    const width = i.op_size;
+    const w = if (op & 1 == 0) 8 else width;
+    const imm = Operand{ .imm = if (width == 64) sign(i32, i.imm) else i.imm };
+
+    const short = i.map == .one and (op == 0xeb or (op >= 0x70 and op <= 0x7f));
+    if (short or (i.map == .one and op == 0xe9) or (i.map == .of and op >= 0x80 and op <= 0x8f)) {
+        const rel = if (short) sign(i8, i.imm) else sign(i32, i.imm);
+        const target = @as(u64, offset) +% i.len +% rel;
+        // A branch escaping the verified span may require a #GP. Let the
+        // regular CPU execute that branch with the exact state it needs.
+        if (target >= bytes.len) return null;
+        return .{
+            .kind = if (op == 0xe9 or op == 0xeb) .jump else .branch,
+            .raw = i,
+            .size = width,
+            .source_size = width,
+            .target = @intCast(target),
+        };
+    }
+    if (i.map == .of and op == 0x1f and mod == 0) return binary(i, .nop, width, acc, acc);
+    if (i.map == .one and op == 0x8d and !i.isReg()) return binary(i, .lea, width, reg, rm);
+    if (i.has_modrm and !i.isReg()) return null;
+
+    if (i.map == .of) {
+        switch (op) {
+            0x40...0x4f => return binary(i, .cmov, width, reg, rm),
+            0x90...0x9f => return binary(i, .set, 8, rm, acc),
+            0xb6, 0xb7, 0xbe, 0xbf => {
+                var insn = binary(i, if (op & 8 != 0) .movsx else .movzx, width, reg, rm);
+                insn.source_size = if (op & 1 == 0) 8 else 16;
+                return insn;
+            },
+            else => return null,
+        }
+    }
+    if (i.map != .one) return null;
+    if (op < 0x40 and op & 7 < 6) {
+        const kind = alu[op >> 3];
+        return if (op & 4 != 0)
+            binary(i, kind, w, acc, imm)
+        else if (op & 2 != 0)
+            binary(i, kind, w, reg, rm)
+        else
+            binary(i, kind, w, rm, reg);
+    }
+    switch (op) {
+        0x63 => {
+            if (width != 64) return null;
+            var insn = binary(i, .movsx, 64, reg, rm);
+            insn.source_size = 32;
+            return insn;
+        },
+        0x80, 0x81, 0x83 => return binary(i, alu[mod], w, rm, if (op == 0x83) .{ .imm = sign(i8, i.imm) } else imm),
+        0x84, 0x85 => return binary(i, .test_, w, rm, reg),
+        0x86, 0x87 => return binary(i, .xchg, w, rm, reg),
+        0x88, 0x89 => return binary(i, .mov, w, rm, reg),
+        0x8a, 0x8b => return binary(i, .mov, w, reg, rm),
+        0x90...0x97 => return binary(i, if (i.opReg() == 0) .nop else .xchg, width, acc, r),
+        0xa8, 0xa9 => return binary(i, .test_, w, acc, imm),
+        0xb0...0xbf => return binary(i, .mov, if (op < 0xb8) 8 else width, r, .{ .imm = i.imm }),
+        0xc6, 0xc7 => return if (mod == 0) binary(i, .mov, w, rm, imm) else null,
+        0xf6, 0xf7 => return switch (mod) {
+            0 => binary(i, .test_, w, rm, imm),
+            2, 3 => binary(i, if (mod == 2) .not_ else .neg, w, rm, acc),
+            else => null,
+        },
+        0xfe, 0xff => return if (mod < 2) binary(i, if (mod == 0) .inc else .dec, w, rm, acc) else null,
+        else => return null,
+    }
+}
