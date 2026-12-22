@@ -113,12 +113,23 @@ records and direct calls in translated code. Forwarders and data exports
 have no body. A candidate is a possible starting address. Translation
 can cover just a prefix up to a call, snapshot boundary or unsupported opcode.
 
+Training can add an entry inside an existing unwind range. The observed
+code must have reached the same heat threshold as a dynamic translation
+and executed independently of an inlined path. Entries that require a
+backward prefix stay dynamic. The profile records offsets from the start
+of the enclosing function, counts and a digest of the DLL name, start RVA
+and all file-backed bytes in the range. A new link timestamp is harmless.
+A change to any instruction in the range invalidates its interior hints.
+The compiler always decodes the final PE and keeps its ordinary guards.
+
 The build deduplicates identical source and Wasm pairs. It runs local
 [Binaryen passes](postprocess.js) in batches, preserves the per-function
 ABI and keeps smaller results. The five inline functions keep the original
 lowering. Before packaging, the [verifier](verify.js) runs each result
 in isolation against kwemu with three deterministic register and stack
-states. It uses the Wine spec's argument types when available, checks cold
+states. An interior entry has two additional samples with valid pointers in
+nonvolatile registers and different array indices. The verifier uses the
+Wine spec's argument types when available, checks cold
 probes and a changed source byte on each guarded page, and compares register state and memory after exactly
 the reported number of instructions. A mismatch fails the build. These
 samples cannot prove correctness on every path. Entries making no progress,
@@ -149,15 +160,16 @@ Run `pnpm bench:pulmu --dll branch --detail` to exercise Shlwapi's
 JIT and dynamic Pulmu runs use the linked offline code. Pass a runtime
 from before a packaging change with `--baseline DIR` to isolate its effect.
 
-The [standard layout profile](standard.json) contains conservative votes
-from the Win64 UCRT allocation and math tests and Godot's 500,000-iteration
-GDScript loop. [Training](training.js) uses only the diagnostic launches
+The [standard profile](standard.json) uses the Win64 UCRT allocation and
+math tests, Godot's 500,000-iteration GDScript loop, and the Chrome 159
+local navigation and restart test. It includes the interior entries and
+layout votes that survived verification. [Training](training.js) uses only the diagnostic launches
 of the current runtime. Each thread votes for a path length in an unlinked
 pack entry. A length must have more residual votes than half the total
 number of calls across the recorded threads. The compiler matches the
 DLL name, RVA and exact guarded bytes, then infers only unambiguous forward
 edges. It keeps both arms and tests the resulting code against kwemu.
-The profile stores only digests, lengths and counts. Build-time ABI samples
+The profile contains no guest paths, load addresses or code bytes. Build-time ABI samples
 can also suggest a layout for an untrained entry when most samples agree
 and the optimized body does not grow. Both layouts must retire the same
 number of instructions on each validation input.
