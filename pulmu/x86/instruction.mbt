@@ -136,6 +136,8 @@ pub(all) enum Op {
   ScalarMove(Operand, Operand, Bool)
   MoveHalf(Operand, Operand, Bool)
   DupLow(Int32, Operand)
+  ExtractLane(Operand, Operand, Int32)
+  InsertLane(Operand, Operand, Int32)
   PackedOp(Packed, Int32, Operand)
   Narrow(Int32, Operand, Bool)
   MoveMask(Int32, Int32)

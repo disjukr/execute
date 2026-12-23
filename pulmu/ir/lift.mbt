@@ -344,6 +344,43 @@ pub fn lift(
     CompareFloat(dst, src, quiet) => s.compare_float(dst, src, w, quiet)
     FloatMath(op, dst, src, scalar) => s.float_math(op, dst, src, w, scalar)
     ScalarMove(dst, src, clear) => s.scalar_move(dst, src, w, clear)
+    ExtractLane(dst, src, lane) => {
+      let offset = lane * w
+      let source = match src {
+        Xmm(i) => XMM + 2 * i + ((offset >> 6) & 1)
+        _ => {
+          s.enter_mmx()
+          s.read(src, 64)
+        }
+      }
+      let value = s.trim(
+        s.bin(Shr, source, s.lit((offset & 63).to_uint64())),
+        w,
+      )
+      s.write(dst, value, if dst is Reg(_) { 64 } else { w })
+    }
+    InsertLane(dst, src, lane) => {
+      if dst is Mm(_) {
+        s.enter_mmx()
+      }
+      let offset = lane * w
+      let shift = offset & 63
+      let slot = match dst {
+        Xmm(i) => XMM + 2 * i + ((offset >> 6) & 1)
+        _ => s.read(dst, 64)
+      }
+      let value = s.bin(Shl, s.read(src, w), s.lit(shift.to_uint64()))
+      let merged = s.bin(
+        Or,
+        s.bin(And, slot, s.lit((mask(w) << shift).lnot())),
+        value,
+      )
+      if dst is Mm(_) {
+        s.write(dst, merged, 64)
+      } else {
+        s.put(slot, merged)
+      }
+    }
     MoveHalf(Xmm(dst), src, high) => {
       let value = match src {
         Xmm(i) => XMM + i * 2 + (if high { 0 } else { 1 })

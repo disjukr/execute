@@ -12,6 +12,45 @@ fn Reader::xmm_pair(self : Reader) -> (Int32, Operand) raise DecodeError {
 }
 
 ///|
+fn Reader::lane_move(self : Reader, b : Int32) -> Instruction raise DecodeError {
+  if b == 0xc5 {
+    let m = self.byte()
+    guard m >= 192 else { raise Invalid }
+    let src = if self.op16 {
+      Xmm((m & 7) | ((self.rex & 1) << 3))
+    } else {
+      Mm(m & 7)
+    }
+    return self.done(ExtractLane(self.reg(m, 32), src, self.byte()), 16)
+  }
+  let opcode = if b == 0xc4 { b } else { self.byte() }
+  let width = match opcode {
+    0x14 | 0x20 => 8
+    0x15 | 0xc4 => 16
+    0x16 | 0x22 => if (self.rex & 8) == 0 { 32 } else { 64 }
+    0x17 => 32
+    _ => raise Unsupported
+  }
+  let m = self.byte()
+  let reg = if self.op16 {
+    Xmm(group(m) | ((self.rex & 4) << 1))
+  } else {
+    Mm(group(m))
+  }
+  // PINSRB reads the low byte of a 32-bit register, including ESP..EDI.
+  let rm = self.rm(m, 32)
+  let lane = self.byte()
+  self.done(
+    if opcode < 0x20 {
+      ExtractLane(rm, reg, lane)
+    } else {
+      InsertLane(reg, rm, lane)
+    },
+    width,
+  )
+}
+
+///|
 fn Reader::half_move(self : Reader, b : Int32) -> Instruction raise DecodeError {
   let (reg, rm) = self.xmm_pair()
   let high = (b & 4) != 0

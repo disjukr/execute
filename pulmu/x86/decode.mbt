@@ -148,6 +148,9 @@ fn Reader::extended(
   if self.rep != 0 {
     raise Unsupported
   }
+  if b is (0xc4 | 0xc5) || (b == 0x3a && self.op16) {
+    return self.lane_move(b)
+  }
   if b == 0x38 && self.op16 {
     let ext = self.byte()
     if ext == 0x2b {
