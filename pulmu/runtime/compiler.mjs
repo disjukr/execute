@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 
+// The sharing mode is part of the page cache key. 0 and 1 are private
+// and word-locked pages. Versioned pages use an aligned i64 per stripe.
+export const VERSIONED_LOCKS = 2;
+
 // Each instance owns an immutable snapshot until load() replaces it.
 // Guest state and the guest's Memory64 are separate from compiler memory.
 export class Compiler {
@@ -37,9 +41,9 @@ export class Compiler {
   connect(frame, maximum, env, shared, trace = false) {
     const vm = this.#vm;
     if (!vm.connect) return;
-    const adapter = new WebAssembly.Module(this.#output(vm.adapter(maximum)));
+    const adapter = new WebAssembly.Module(this.#output(vm.adapter(maximum, Number(shared === VERSIONED_LOCKS))));
     const { page, load, store, sync, restore, save } = new WebAssembly.Instance(adapter, { env }).exports;
-    vm.connect(frame, Number(shared), page, load, store, sync, Number(trace), restore, save);
+    vm.connect(frame, Number(!!shared), page, load, store, sync, Number(trace), restore, save);
     return vm;
   }
 

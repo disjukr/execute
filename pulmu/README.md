@@ -141,6 +141,18 @@ to every CPU sharing the address space. A zero mask uses one lock. The
 physical frame determines the stripe even for aliases. Split accesses take
 two distinct stripes in ascending order and release them in reverse order.
 The table size affects contention only.
+
+Use `versionedLocks: true` for an array of zeroed, eight-byte aligned
+64-bit locks. All CPUs and host atomic helpers sharing the table must
+use the same mode. The low bit marks an exclusive operation. Release
+advances to the next even generation, saturating at the last even
+value. Generated code can consume a scalar read from a single page if
+the same unsaturated even generation surrounds it. A conflict or a
+split read takes the ordered locks. The interpreter, atomic operations
+and vector pairs always use the exclusive path. Generated page keys
+include the sharing mode, so modules compiled for four-byte words
+cannot enter a versioned process.
+
 Each page caches decoded instructions. The committed frame, pending
 faults and retired count are preserved across transitions. On targets
 without typed function references the runtime uses the selected JIT tier

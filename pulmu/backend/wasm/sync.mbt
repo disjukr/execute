@@ -11,6 +11,15 @@ const LOCK_HIGH = 20
 /// failed exchanges would bounce the cache line between all contenders.
 fn Code::spin(self : Code, word : Int32) -> Unit {
   self.raw(b"\x03\x40")
+  if self.versioned {
+    // Odd means exclusive ownership. Leave the generation intact.
+    self.get(word)
+    self.raw(b"\xfe\x11\x03\x00\xa7\x41\x01\x71\x0d\x00")
+    self.get(word)
+    self.lit(1UL)
+    self.raw(b"\xfe\x34\x03\x00\xa7\x41\x01\x71\x0d\x00\x0b")
+    return
+  }
   self.get(word)
   self.raw(b"\xfe\x10\x02\x00\x0d\x00")
   self.get(word)
@@ -18,9 +27,35 @@ fn Code::spin(self : Code, word : Int32) -> Unit {
 }
 
 ///|
-fn Code::unlock(self : Code, word : Int32) -> Unit {
+fn Code::unlock(self : Code, word : Int32, scratch~ : Int32 = STAMP) -> Unit {
   self.get(word)
+  if self.versioned {
+    // Saturate at the last even generation. An optimistic reader must
+    // never accept an old snapshot after a counter wrap, even if parked.
+    self.lit(0xfffffffffffffffeUL)
+    self.get(word)
+    self.raw(b"\xfe\x11\x03\x00\x42\x01\x7c")
+    self.tee(scratch)
+    self.get(scratch)
+    self.raw(b"\x50\x1b\xfe\x18\x03\x00")
+    return
+  }
   self.raw(b"\x41\x00\xfe\x17\x02\x00")
+}
+
+///|
+fn Code::stripe(self : Code, frame : Int32, host : Int32) -> Unit {
+  self.get(frame)
+  self.mem(0x29, 3, (@ir.SLOTS + 2) * 8)
+  self.get(host)
+  self.lit(6UL)
+  self.op(0x88)
+  self.get(host)
+  self.lit(14UL)
+  self.raw(b"\x88\x85")
+  self.get(frame)
+  self.mem(0x29, 3, (@ir.SLOTS + 3) * 8)
+  self.raw(b"\x83\x7c")
 }
 
 ///|
@@ -28,8 +63,8 @@ fn Code::unlock(self : Code, word : Int32) -> Unit {
 /// is only a performance choice. Even a zero mask is correct and selects
 /// the same single word as the flat CPU. Always lock lower addresses first.
 /// Parameters are frame, first host pointer and final host pointer.
-fn lock_pair() -> Code {
-  let c = Code::new()
+fn lock_pair(versioned : Bool) -> Code {
+  let c = Code::new(versioned~)
   c.raw(b"\x01\x03\x7e")
   for i in 0..<2 {
     if i == 1 {
@@ -39,17 +74,7 @@ fn lock_pair() -> Code {
       c.get(2)
       c.raw(b"\x52\x04\x40")
     }
-    c.get(0)
-    c.mem(0x29, 3, (@ir.SLOTS + 2) * 8)
-    c.get(i + 1)
-    c.lit(6UL)
-    c.op(0x88)
-    c.get(i + 1)
-    c.lit(14UL)
-    c.raw(b"\x88\x85")
-    c.get(0)
-    c.mem(0x29, 3, (@ir.SLOTS + 3) * 8)
-    c.raw(b"\x83\x7c")
+    c.stripe(0, i + 1)
     c.set(i + 3)
   }
   c.get(3)
@@ -103,6 +128,85 @@ fn Code::acquire(self : Code, ptr : Int32) -> Unit {
     self.set(LOCK_LOW)
     self.spin(LOCK_LOW)
   }
+}
+
+///|
+/// One translated scalar can be sampled between two matching even
+/// generations. No guest instruction consumes the sample before that
+/// second check. Use the ordered exclusive pair for contested or split
+/// reads, and if the generation counter has reached its final value.
+/// Signature: (frame, host pointer, last frame, offset, width) -> value.
+fn sample_load(pair : Int32, split : Int32) -> Code {
+  let c = Code::new(versioned=true)
+  // Locals: 5 stripe, 6 generation, 7 high stripe, 8 effective pointer.
+  c.raw(b"\x01\x04\x7e\x02\x40")
+  c.get(1)
+  c.get(2)
+  c.raw(b"\x52\x0d\x00")
+  c.stripe(0, 1)
+  c.tee(5)
+  c.raw(b"\xfe\x11\x03\x00")
+  c.tee(6)
+  c.raw(b"\xa7\x41\x01\x71\x0d\x00")
+  c.get(6)
+  c.lit(0xfffffffffffffffeUL)
+  c.raw(b"\x51\x0d\x00")
+  c.get(1)
+  c.get(3)
+  c.op(0x7c)
+  c.set(8)
+  for (width, op) in [(8, 0x29), (4, 0x35), (1, 0x31)] {
+    c.get(4)
+    c.lit(width.to_uint64())
+    c.raw(b"\x51\x04\x7e")
+    c.get(8)
+    c.mem(op, 0, 0)
+    c.op(0x05)
+  }
+  c.get(8)
+  c.mem(0x33, 0, 0)
+  c.raw(b"\x0b\x0b\x0b")
+  c.get(5)
+  c.raw(b"\xfe\x11\x03\x00")
+  c.get(6)
+  c.raw(b"\x51\x0d\x01\x1a\x0b")
+  // The split helper also handles a single physical page. We reach it
+  // only on a miss, so avoid duplicating the width dispatch here.
+  c.get(0)
+  c.get(1)
+  c.get(2)
+  c.with_index(0x10, pair)
+  c.set(7)
+  c.set(5)
+  for index in 1..<5 {
+    c.get(index)
+  }
+  c.lit(0UL)
+  c.with_index(0x10, split)
+  c.get(7)
+  c.raw(b"\x50\x45\x04\x40")
+  c.unlock(7, scratch=6)
+  c.op(0x0b)
+  c.unlock(5, scratch=6)
+  c.op(0x0b)
+  c
+}
+
+///|
+fn Code::sample_load(
+  self : Code,
+  ptr : Int32,
+  offset : Int32,
+  bytes : Int32,
+) -> Unit {
+  self.get(FRAME)
+  self.value(ptr)
+  self.get(self.slot(ptr) + 1)
+  self.lit(offset.to_uint64())
+  self.lit(bytes.to_uint64())
+  self.op(0x10)
+  self.read_calls.push(self.bytes.length())
+  self.op(0)
 }
 
 ///|

@@ -6,6 +6,7 @@ priv struct Code {
   bytes : Array[Byte]
   used : FixedArray[Bool]
   shared : Bool
+  versioned : Bool
   paged : Bool
   relocate : (UInt64, Bool)?
   mut held : Bool
@@ -17,12 +18,14 @@ priv struct Code {
   assists : Array[Int32]
   lock_calls : Array[Int32]
   split_calls : Array[Int32]
+  read_calls : Array[Int32]
 }
 
 ///|
 fn Code::new(
   compact~ : Bool = false,
   shared~ : Bool = false,
+  versioned~ : Bool = false,
   paged~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
 ) -> Code {
@@ -30,6 +33,7 @@ fn Code::new(
     bytes: [],
     used: FixedArray::make(@ir.SLOTS, false),
     shared,
+    versioned,
     paged,
     relocate,
     held: false,
@@ -45,6 +49,7 @@ fn Code::new(
     assists: [],
     lock_calls: [],
     split_calls: [],
+    read_calls: [],
   }
 }
 
@@ -171,9 +176,13 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   let pages_fn = if self.paged { 1 } else { 0 }
   let assist_index = pages_fn + (if self.fp { 2 } else { 0 })
   let imported = assist_index + (if self.assists.is_empty() { 0 } else { 1 })
-  let pair = !self.lock_calls.is_empty()
-  let split = !self.split_calls.is_empty()
-  let count = 1 + pair.to_int() + split.to_int()
+  let read = !self.read_calls.is_empty()
+  let pair = read || !self.lock_calls.is_empty()
+  let split = read || !self.split_calls.is_empty()
+  let count = 1 + pair.to_int() + split.to_int() + read.to_int()
+  for offset in self.read_calls {
+    self.bytes[offset] = (imported + 3).to_byte()
+  }
   for offset in self.split_calls {
     self.bytes[offset] = (imported + 1 + pair.to_int()).to_byte()
   }
@@ -221,6 +230,9 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   if split {
     m.op(0)
   }
+  if read {
+    m.op(0)
+  }
   m.raw(b"\x07\x05\x01\x01f\x00")
   m.op(imported)
   let function = Code::new()
@@ -258,10 +270,13 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   functions.op(count)
   functions.payload(function)
   if pair {
-    functions.payload(lock_pair())
+    functions.payload(lock_pair(self.versioned))
   }
   if split {
     functions.payload(split_access())
+  }
+  if read {
+    functions.payload(sample_load(imported + 1, imported + 2))
   }
   m.op(10)
   m.payload(functions)

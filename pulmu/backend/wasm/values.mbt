@@ -34,7 +34,10 @@ const DISPATCH = 17
 const ORIGIN = 18
 
 ///|
-const VALUE = 21
+const STAMP = 21
+
+///|
+const VALUE = 22
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
@@ -276,28 +279,47 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
     }
     Check(a, bytes, aligned, write) =>
       self.check(depth, a, bytes, aligned, write, id)
-    Load(ptr, offset, bytes) => {
-      if self.may_split(ptr, offset + bytes) {
-        self.crosses(ptr, offset + bytes)
-        self.raw(b"\x04\x7e")
-        self.split_op(ptr, offset, bytes, None)
-        self.op(0x05)
-      }
-      self.value(ptr)
-      self.mem(
-        match bytes {
-          1 => 0x31
-          2 => 0x33
-          4 => 0x35
-          _ => 0x29
-        },
-        0,
-        offset,
-      )
-      if self.may_split(ptr, offset + bytes) {
-        self.op(0x0b)
-      }
-    }
+    Load(ptr, offset, bytes) => self.checked_load(ptr, offset, bytes)
+  }
+}
+
+///|
+fn Code::scalar_load(
+  self : Code,
+  ptr : Int32,
+  offset : Int32,
+  bytes : Int32,
+) -> Unit {
+  self.value(ptr)
+  self.mem(
+    match bytes {
+      1 => 0x31
+      2 => 0x33
+      4 => 0x35
+      _ => 0x29
+    },
+    0,
+    offset,
+  )
+}
+
+///|
+fn Code::checked_load(
+  self : Code,
+  ptr : Int32,
+  offset : Int32,
+  bytes : Int32,
+) -> Unit {
+  let split = self.may_split(ptr, offset + bytes)
+  if split {
+    self.crosses(ptr, offset + bytes)
+    self.raw(b"\x04\x7e")
+    self.split_op(ptr, offset, bytes, None)
+    self.op(0x05)
+  }
+  self.scalar_load(ptr, offset, bytes)
+  if split {
+    self.op(0x0b)
   }
 }
 

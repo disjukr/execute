@@ -32,6 +32,21 @@ fn Code::step(
     }
     let node = step.nodes[i]
     let protect = self.shared && !self.held && node is Load(_, _, _)
+    if protect &&
+      self.versioned &&
+      !rmw &&
+      scan is None &&
+      node is Load(ptr, offset, bytes) &&
+      !(offset == 0 &&
+      bytes == 8 &&
+      i + 1 < step.nodes.length() &&
+      step.nodes[i + 1] is Load(other, 8, 8) &&
+      other == ptr) {
+      self.sample_load(ptr, offset, bytes)
+      self.set(self.slot(@ir.SLOTS + i))
+      i += 1
+      continue
+    }
     if protect && node is Load(ptr, _, _) {
       self.acquire(ptr)
       self.held = rmw
@@ -124,12 +139,13 @@ pub fn emit(
   deopt~ : Bool = false,
   image~ : @ir.Image? = None,
   shared~ : Bool = false,
+  versioned~ : Bool = false,
   private_memory~ : Bool = false,
   paged~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
 ) -> Bytes {
   let blocks = if optimize { @cfg.layout(blocks) } else { blocks }
-  let c = Code::new(compact=true, shared~, paged~, relocate~)
+  let c = Code::new(compact=true, shared~, versioned~, paged~, relocate~)
   if relocate is Some(_) {
     c.get(BASE)
     c.set(ORIGIN)

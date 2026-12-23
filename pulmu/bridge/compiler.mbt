@@ -101,7 +101,7 @@ pub fn compile(
   follow : Bool,
   maximum : UInt64,
   tier : Int32,
-  shared : Bool,
+  sharing : Int32,
   paged : Bool,
   relocate : Bool,
   deopt : Bool,
@@ -137,9 +137,10 @@ pub fn compile(
       maximum,
       optimize=tier >= 2,
       deopt=paged && deopt,
-      private_memory=private_memory && !paged && !shared,
+      private_memory=private_memory && !paged && sharing == 0,
       image=Some(session.image),
-      shared~,
+      shared=sharing != 0,
+      versioned=paged && sharing == 2,
       paged~,
       relocate=if paged && relocate {
         Some((session.image.base, session.image.long_mode))

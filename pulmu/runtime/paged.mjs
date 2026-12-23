@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { Compiler } from "./compiler.mjs";
+import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
@@ -140,6 +140,7 @@ export class PagedCpu {
   #frame;
   #lock;
   #lockMask;
+  #word;
   #maximum;
   #longMode;
   #live;
@@ -150,20 +151,21 @@ export class PagedCpu {
   #misses = 0n;
   #shortBudget = 0n;
   #repairs = 0n;
-  constructor(module, { space, frame = 0n, maximum, lock = null, lockMask = 0n, longMode = true, ...options }) {
+  constructor(module, { space, frame = 0n, maximum, lock = null, lockMask = 0n, versionedLocks = false, longMode = true, ...options }) {
     const { memory } = space;
     const end = frame + BigInt(FRAME_BYTES), limit = BigInt(memory.buffer.byteLength);
+    const word = this.#word = versionedLocks ? 8n : 4n;
     if (frame < 0n || frame % 8n || end > limit ||
-        lockMask < 0n || lockMask % 64n || (lock === null && lockMask) ||
-        (lock !== null && (lock < 0n || lock % 4n || lock + lockMask + 4n > limit ||
-          (lock < end && frame < lock + lockMask + 4n))))
+        lockMask < 0n || lockMask % 64n || (lock === null && (lockMask || versionedLocks)) ||
+        (lock !== null && (lock < 0n || lock % word || lock + lockMask + word > limit ||
+          (lock < end && frame < lock + lockMask + word))))
       throw new RangeError("Invalid paged CPU storage");
     space.reserve?.(frame, BigInt(FRAME_BYTES));
-    if (lock !== null) space.reserve?.(lock, lockMask + 4n);
+    if (lock !== null) space.reserve?.(lock, lockMask + word);
     this.#compiler = new Compiler(module);
     this.#space = space;
     this.#env = { memory, page: space.page, ...this.#compiler.arithmetic };
-    this.#options = { ...options, shared: lock !== null, paged: true, relocate: true };
+    this.#options = { ...options, shared: versionedLocks ? VERSIONED_LOCKS : lock !== null, paged: true, relocate: true };
     this.#maximum = maximum;
     this.#frame = frame;
     this.#lock = lock;
@@ -174,7 +176,7 @@ export class PagedCpu {
     this.frame[LOCK_MASK] = lockMask;
     this.#warmup = options.tier === 0 ? 0 : options.warmup ?? 0;
     if (this.#warmup || options.tier === 0) {
-      this.#live = this.#compiler.connect(frame, maximum, this.#env, lock !== null, options.trace);
+      this.#live = this.#compiler.connect(frame, maximum, this.#env, this.#options.shared, options.trace);
       if (this.#live && options.trace) this.#samples = [];
       if (this.#live && options.linked !== false) this.#version = space.codeVersion;
       if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
@@ -188,7 +190,7 @@ export class PagedCpu {
     if (frame === this.#frame) return;
     const end = frame + BigInt(FRAME_BYTES), memory = this.#env.memory;
     if (frame < 0n || frame % 8n || end > BigInt(memory.buffer.byteLength) ||
-        (this.#lock !== null && this.#lock < end && frame < this.#lock + this.#lockMask + 4n))
+        (this.#lock !== null && this.#lock < end && frame < this.#lock + this.#lockMask + this.#word))
       throw new RangeError("Invalid paged CPU frame");
     this.#space.reserve?.(frame, BigInt(FRAME_BYTES));
     this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);

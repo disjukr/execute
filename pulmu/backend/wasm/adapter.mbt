@@ -3,7 +3,7 @@
 ///|
 /// Tiny Memory64 adapter for the interpreter. The compiler remains
 /// import-free. Only the returned module is bound to the process mapping.
-pub fn adapter(maximum : UInt64) -> Bytes {
+pub fn adapter(maximum : UInt64, versioned~ : Bool = false) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let types = Code::new()
@@ -54,15 +54,15 @@ pub fn adapter(maximum : UInt64) -> Bytes {
     c.raw(b"\x00\x0b")
     bodies.payload(c)
   }
-  let sync = Code::new()
-  sync.op(0)
+  let sync = Code::new(versioned~)
+  sync.raw(b"\x01\x01\x7e")
   sync.get(1)
   sync.raw(b"\x41\x01\x46\x04\x40")
   sync.spin(0)
   sync.op(0x05)
   sync.get(1)
   sync.raw(b"\x04\x40")
-  sync.unlock(0)
+  sync.unlock(0, scratch=2)
   sync.raw(b"\x05\xfe\x03\x00\x0b\x0b\x42\x00\x0b")
   bodies.payload(sync)
   // Cross the typed call boundary once in each direction, including
