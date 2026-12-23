@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Recover unambiguous hot edges from a sampled exit and instruction
 //! count. The sample influences fallthrough only. Both arms, all guards
 //! and every instruction charge survive a stale or ambiguous profile.

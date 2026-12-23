@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Value numbers are function-wide. At a join retain an identity only
 //! when every incoming edge delivers it. Cyclic arguments get distinct
 //! phi identities unless the entire natural loop leaves the slot alone.

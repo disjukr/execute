@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Recover a path from observed function boundaries. A sample is
 //! only a prediction. All instructions come from the decoder and all
 //! nonconstant control transfers are guarded before they change state.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 // KernelBase's SID accessors call SetLastError before returning a field
 // address. Check both parts of that contract on every iteration.
 #define IMPORT __declspec(dllimport)

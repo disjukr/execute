@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Normalize kwemu's decoded instructions. A failed decode, missing byte,
 //! unsupported prefix or unsupported operand ends this path before the
 //! instruction. No disassembly of jump tables or unreachable padding.

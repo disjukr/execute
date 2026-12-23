@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 // The two workers must agree about the guest lock and its protected
 // data across waits. Shared waiters have no bit in Wine's SRW word.
 #include <windows.h>

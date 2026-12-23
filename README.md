@@ -57,7 +57,7 @@ Original Execute code is MIT-licensed. Code derived from kwemu retains its GPL-2
 | Distributed module | License | Included components |
 | --- | --- | --- |
 | `process.wasm` | GPL-3.0-only | Execute, kwemu, and Wine |
-| `pulmu.wasm` | GPL-2.0-or-later | [AMD64 function compiler](lib/pulmu/README.md) and kwemu decoder |
+| `pulmu.wasm` | GPL-2.0-or-later | [Pulmu compiler](lib/pulmu/README.md) (MIT) and kwemu decoder (GPL-2.0-or-later) |
 | `process-server.wasm` | LGPL-2.1-or-later | Execute and the Wine server |
 
 See [LICENSE](LICENSE) for the MIT grant and third-party notices.

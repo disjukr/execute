@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Demand-built def-use chains for live expression consumers. The total
 //! use count also includes block results and side-exit snapshots, which
 //! are never mistaken for an ordinary expression consumer.

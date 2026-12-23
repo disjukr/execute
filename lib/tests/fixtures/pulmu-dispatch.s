@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Two steady call sites share the same register-indirect jump.
 # Its target alternates every time. Each leaf takes both branch arms.
 .text

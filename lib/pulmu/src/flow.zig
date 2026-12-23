@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Demand-built CFG analyses. Indices here are block IDs, never guest
 //! offsets. Keep DFS off the Wasm stack for arbitrarily deep branch chains.
 const std = @import("std");

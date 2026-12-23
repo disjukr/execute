@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # The first load crosses a data page for one million calls. The next
 # million calls use a single page at the same PC, with a different value.
 # Both phases must execute even when the translator hands off to kwemu.

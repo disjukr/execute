@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Multiple callers make each shared accessor hot independently. With a
 # single call site kwemu can compile both callees into the caller's region
 # before either DLL address is hot enough for a separate notification.

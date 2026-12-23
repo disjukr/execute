@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Nest single-entry loops in address order. Each forward jump has a
 //! block ending at its destination. Each back edge targets a Wasm loop.
 //! Crossed loops and entries into a loop body use a dispatch loop.

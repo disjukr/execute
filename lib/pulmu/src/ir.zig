@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Block arguments are the values of the 16 GPRs and 6 independent
 //! arithmetic flags at block entry. All expressions are immutable i64s,
 //! including predicates (0 or 1). Node order is topological.

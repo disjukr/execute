@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 // Shlwapi's StrToIntExW calls StrToInt64ExW and only copies a successful
 // result. Vary the branch at the beginning of each string and its length.
 __declspec(dllimport) int StrToIntExW(const unsigned short *, unsigned, int *);

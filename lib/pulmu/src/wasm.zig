@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Minimal binary writer for a single, relocatable memory64 function.
 //! Addresses and integer expressions are i64. A string comparison may
 //! also need one v128 scratch local to reuse a single guest read.

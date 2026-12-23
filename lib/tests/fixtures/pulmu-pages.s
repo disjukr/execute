@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # A byte-order comparison with the CMP encoding split across RX pages.
 # Verify both directions and the return path on every iteration.
 .text

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 // Win64 UCRT and the caller must agree on the process heap. Check both
 // allocation paths, the payload across a move and the size after growth.
 typedef unsigned long long Size;

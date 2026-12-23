@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 const std = @import("std");
 const kw = @import("kw");
 const ir = @import("ir.zig");

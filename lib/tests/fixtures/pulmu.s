@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # A complete AMD64 PE, including an exception directory. The entry point
 # calls a leaf with an interior hot loop. Check the 64-bit result in guest
 # code before returning to the ordinary process exit gate.

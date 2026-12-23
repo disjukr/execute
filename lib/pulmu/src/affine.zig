@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Batch pure register loops with a proven affine exit test. Compose
 //! affine recurrences algebraically, or unroll independent nonlinear work
 //! into a single SSA block. A final ordinary trip reproduces every flag.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 // Win64 calls into the packaged CRT. Vary the terminator and the first
 // differing byte across a page boundary without relying on the C compiler's
 // builtins or on any startup code from the host CRT.

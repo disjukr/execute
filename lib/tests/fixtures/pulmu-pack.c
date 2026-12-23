@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 // Exercise non-inline DLL entries with dynamic compilation disabled as
 // well. Check the first and last occurrence on both sides of a page.
 #define IMPORT __declspec(dllimport)

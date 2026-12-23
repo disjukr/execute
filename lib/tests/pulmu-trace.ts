@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 import type { PulmuEvent } from "../browser/index";
 
 // Leave the cross-worker telemetry disabled during normal timing runs.

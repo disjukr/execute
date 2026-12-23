@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! A trace can bind several PE images independently. On the wire a
 //! snapshot PC is (image index << 32) | RVA. Internally give each foreign
 //! image a separate address range above any guest PC, with room on both

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Memory SSA for the read and write translation caches. A successful
 //! probe defines a range in one address space. At a join, a phi keeps
 //! only facts implied on every incoming edge. Guest data has a separate

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # These overlapping loads must observe guest memory independently.
 # Tier 2 can reuse the first address translation for the smaller reads.
 .text

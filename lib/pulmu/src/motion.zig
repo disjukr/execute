@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Move pure invariants and the first read translation of a structured
 //! loop header to its preheader. Guest data and all stores stay in place.
 const std = @import("std");

@@ -6,6 +6,10 @@ register file and mapped memory as kwemu. AMD64 launches use background
 compilation, [launch profiles](#launch-profiles) and build-time translations
 of selected [embedded DLL calls](#embedded-win64-calls) by default.
 
+Pulmu's compiler, runtime support, tools and tests are [MIT-licensed](../../LICENSE).
+The distributed `pulmu.wasm` also contains kwemu's GPL-2.0-or-later x86 decoder.
+The combined binary is distributed under GPL-2.0-or-later.
+
 Use `pnpm dev:godot` or `pnpm dev:chrome --offline` for an interactive run.
 To skip the compiler worker and profile access for a comparison, pass
 `--no-pulmu` to a Windows launcher or set the desktop prop to false.

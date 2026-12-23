@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Private to one worker. Registration happens between CPU slices. The
  * browser owns the funcrefs, the guest never receives these addresses. */
 enum pulmu_kind { PULMU_BASE, PULMU_INLINE, PULMU_PACK, PULMU_TIER2, PULMU_CANDIDATE, PULMU_JUMP, PULMU_CALL };

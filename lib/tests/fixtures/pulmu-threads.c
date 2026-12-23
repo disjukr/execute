@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 #include <windows.h>
 
 extern unsigned sum(void);

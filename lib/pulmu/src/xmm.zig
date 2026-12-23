@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Two SSA values per legacy XMM register. A scalar register move merges
 //! with the old destination. The same opcode loading memory clears the
 //! other lanes. Neither operation touches the upper half of a YMM register.

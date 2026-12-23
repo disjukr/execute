@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Skip a proved prefix of a read-only scan. The next scalar iteration
 //! overwrites all skipped temporaries and flags before they can be observed.
 const kw = @import("kw");

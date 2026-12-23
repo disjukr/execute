@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 const std = @import("std");
 const cfg = @import("graph.zig");
 const affine = @import("affine.zig");

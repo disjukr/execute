@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Exercise two independently linked Win64 DLL functions with live arguments,
 # stack returns and observable thread-local state on every iteration.
 .text

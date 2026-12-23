@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Replay immutable expressions through the local simplifier after a
 //! whole-function pass changes their operands. Rebuild every guard at the
 //! original effect, including values needed only on a side exit.

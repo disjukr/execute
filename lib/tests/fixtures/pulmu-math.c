@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 // Exercise both common and exceptional paths. Compare the binary64
 // result including signed zero without asking a guest CRT to print it.
 __declspec(dllimport) double floor(double);

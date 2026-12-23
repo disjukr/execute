@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Test-only kwemu interpreter. No imported system or guest services.
 const std = @import("std");
 const kw = @import("kw");

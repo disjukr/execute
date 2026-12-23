@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # A single indirect CALL always enters the same trampoline, but the jump
 # destination changes on every invocation. The callee effect must vary.
 .text

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # The caller and its leaf live on different executable pages. The
 # continuation alternates between two paths, preventing a fixed cycle.
 .text

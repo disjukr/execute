@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Sparse conditional constant propagation over block arguments. Only
 //! feasible edges contribute to a join. A reachable argument starts out
 //! constant or varying and can lose its constant at most once, including

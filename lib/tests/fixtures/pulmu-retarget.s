@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Two stable phases at the same indirect call. A stale prediction must
 # leave RSP and the running sum correct, then let the fallback get hot.
 .text

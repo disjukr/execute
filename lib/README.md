@@ -729,4 +729,6 @@ to check one file against the corresponding entry.
 
 ## License
 
-Original Execute code is MIT-licensed. The distributed `process.wasm` is GPL-3.0-only, `pulmu.wasm` is GPL-2.0-or-later and `process-server.wasm` is LGPL-2.1-or-later. The Vulkan guest DLL uses unkernel's GPL-2.0-or-later driver. The WebGPU renderer uses its MIT-licensed JavaScript sources and Execute's SPIR-V translator. The package includes component notices and license texts in `dist/licenses/`.
+Original Execute code, including the Pulmu compiler, is MIT-licensed.
+`pulmu.wasm` combines Pulmu with kwemu's x86 decoder and is distributed under GPL-2.0-or-later.
+The distributed `process.wasm` is GPL-3.0-only and `process-server.wasm` is LGPL-2.1-or-later. The Vulkan guest DLL uses unkernel's GPL-2.0-or-later driver. The WebGPU renderer uses its MIT-licensed JavaScript sources and Execute's SPIR-V translator. The package includes component notices and license texts in `dist/licenses/`.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 // Leave out dllimport deliberately. The linker emits a memory-indirect
 // import thunk for this ordinary external function call.
 unsigned long long strlen(const char *);

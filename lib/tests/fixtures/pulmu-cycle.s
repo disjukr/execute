@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Indirect call and return on different executable pages. Check the sum
 # and unwind through the regular process gate after the loop changes path.
 .text

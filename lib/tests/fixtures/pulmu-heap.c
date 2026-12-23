@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT */
 // Exercise the four Win64 arguments, guest memory and the return value
 // of the embedded heap services, including a possible move on realloc.
 typedef unsigned long long Size;

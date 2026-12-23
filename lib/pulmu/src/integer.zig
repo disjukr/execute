@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 //! Keep values and individual flags separate. A following comparison can
 //! make the high half of a product, the outgoing carry, or parity dead.
 const ir = @import("ir.zig");
