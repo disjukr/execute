@@ -126,6 +126,38 @@ static uint64_t *pte(uintptr_t va) {
 }
 
 #ifdef EXECUTE_PULMU_CPU
+/* Data translations do a fresh permission check on each access. Only a
+ * change to executable mappings or code bytes invalidates a fetch snapshot.
+ * Mapping updates run under the exclusive process mapping lease. */
+static uint64_t code_version;
+static uint64_t executable_sections;
+
+EXPORT("pulmuEpoch") uint64_t pulmu_epoch(void)
+{
+    return __atomic_load_n(&code_version,__ATOMIC_ACQUIRE);
+}
+
+void pulmu_code_changed(void)
+{
+    __atomic_add_fetch(&code_version,1,__ATOMIC_RELEASE);
+}
+
+static void code_mapping(uint64_t before,uint64_t after)
+{
+    const uint64_t execute=EXEC<<1;
+    if (!((before|after)&execute)) return;
+    if ((before&execute) && (before&PTE_SECTION)) --executable_sections;
+    if ((after&execute) && (after&PTE_SECTION)) ++executable_sections;
+    pulmu_code_changed();
+}
+
+static int may_write_code(uint64_t state)
+{
+    /* Two section views may share frames with different virtual addresses
+     * and permissions. Treat stores through either mapping conservatively. */
+    return (state&(EXEC<<1)) || ((state&PTE_SECTION) && executable_sections);
+}
+
 /* Called under the process mapping lease. Ask the outer Windows fault
  * handler to process write-watch, stack growth and inaccessible pages. */
 uint64_t pulmu_page_lookup(uint64_t va,unsigned access,unsigned *flags)
@@ -134,7 +166,7 @@ uint64_t pulmu_page_lookup(uint64_t va,unsigned access,unsigned *flags)
     const uint64_t state=p ? __atomic_load_n(p,__ATOMIC_RELAXED) : 0;
     if (!p || ((state>>1)&access)!=access ||
         (access==WRITE && !(state&PTE_DIRTY))) return UINT64_MAX;
-    *flags=((state&PTE_SECTION) ? 1 : 0) | (((state>>1)&EXEC) ? 2 : 0);
+    *flags=((state&PTE_SECTION) ? 1 : 0) | (may_write_code(state) ? 2 : 0);
     return (uintptr_t)physical(state);
 }
 #endif
@@ -267,9 +299,13 @@ void vm_install(uintptr_t va, unsigned prot, unsigned rights, int committed, int
         flags|=VM_WRITE_WATCH;
     }
     account_page(leaf,idx,flags);
-    leaf->entries[idx]=frame | (rights ? 0x51 | (rights<<1) : 0) |
+    const uint64_t updated=frame | (rights ? 0x51 | (rights<<1) : 0) |
         ((flags&VM_BORROWED) ? PTE_SECTION : 0) |
         ((rights || (flags&VM_WRITE_WATCH)) ? dirty : 0);
+#ifdef EXECUTE_PULMU_CPU
+    code_mapping(leaf->entries[idx],updated);
+#endif
+    leaf->entries[idx]=updated;
     leaf->protection[idx]=prot;
 }
 
@@ -329,6 +365,9 @@ static void clear_table(uint64_t *table,unsigned shift,uintptr_t pos,uintptr_t e
                 leaf->protection[idx]=0;
                 if (!(leaf->page_flags[idx]&VM_BORROWED)) vm_release_frames(child,PAGE);
                 account_page(leaf,idx,0);
+#ifdef EXECUTE_PULMU_CPU
+                code_mapping(table[idx],0);
+#endif
                 table[idx]=0;
             } else if (shift>12) {
                 clear_table(child,shift-9,pos,next,pending_only);
@@ -356,6 +395,9 @@ static inline uint8_t *access_page(uint64_t va,unsigned access,int *section) {
     uint64_t state=e ? __atomic_load_n(e,__ATOMIC_RELAXED) : 0;
     if (!e || ((state>>1)&access)!=access) guest_fault(va,access);
     if (access&WRITE) {
+#ifdef EXECUTE_PULMU_CPU
+        if (may_write_code(state)) pulmu_code_changed();
+#endif
         if (!(state&PTE_DIRTY)) mark_guest_write_watch(va);
         if (section) *section=!!(state&PTE_SECTION);
         else if (state&PTE_SECTION) section_access((uintptr_t)physical(state)/PAGE,SECTION_NATIVE_WRITE);
@@ -484,6 +526,9 @@ void *guest_linear(uintptr_t va,size_t size,unsigned access) {
         uint64_t state=__atomic_load_n(e,__ATOMIC_RELAXED);
         if ((state&required)!=required) return NULL;
         uintptr_t host=(uintptr_t)physical(state);
+#ifdef EXECUTE_PULMU_CPU
+        if ((access&WRITE) && may_write_code(state)) pulmu_code_changed();
+#endif
         if ((access&WRITE) && (state&PTE_SECTION)) section_access(host/PAGE,SECTION_NATIVE_WRITE);
         if (at==start) base=host;
         else if (host!=base+(at-start)) return NULL;

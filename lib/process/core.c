@@ -1311,6 +1311,14 @@ static void release_section_pages(struct execution_cpu *entry,process_cpu *cpu)
         cpu_flush(cpu,page,page+PAGE);
     }
     section_access(0,SECTION_COMMIT);
+#ifdef EXECUTE_PULMU_CPU
+    /* A later lease may import writes from a different process. Reacquire
+     * the section before executing any previously fetched instruction. */
+    if (cpu->section_code) {
+        cpu->section_code=0;
+        pulmu_code_changed();
+    }
+#endif
 }
 
 __attribute__((import_module("browser"), import_name("surfaceOpen"))) unsigned surface_open(uint64_t title,int w,int h,uint64_t cls,uint64_t menu,int width,unsigned style,unsigned ex,unsigned owner,int x,int y,unsigned *error);

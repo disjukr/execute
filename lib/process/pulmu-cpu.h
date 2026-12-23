@@ -2,7 +2,6 @@
 /* Adapter between the Windows process context and the independent
  * Pulmu frame. Each execution CPU owns one frame for the entire call. */
 static uint32_t pulmu_memory_lock;
-static uint64_t pulmu_code_version;
 
 /* Share the generated-code lock with the native Windows service paths,
  * including 128-bit compare/exchange and host-side atomic operations. */
@@ -30,19 +29,19 @@ int memcmp(const void *left,const void *right,size_t size)
 extern void execute_section_access(process_cpu *,uint64_t,uint64_t,unsigned);
 extern uint64_t pulmu_page_lookup(uint64_t,unsigned,unsigned *);
 
-EXPORT("pulmuEpoch") uint64_t pulmu_epoch(void)
-{
-    return mapping_version + __atomic_load_n(&pulmu_code_version,__ATOMIC_ACQUIRE);
-}
+extern void pulmu_code_changed(void);
 
 EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
 {
     unsigned flags=0;
     const uint64_t host=pulmu_page_lookup(va,access,&flags);
     if (host==UINT64_MAX) return host;
-    if (flags&1) execute_section_access(active->executing,va,host,access==WRITE);
+    if (flags&1) {
+        execute_section_access(active->executing,va,host,access==WRITE);
+        if (access==EXEC) active->executing->section_code=1;
+    }
     if (access==WRITE && (flags&2)) {
-        __atomic_add_fetch(&pulmu_code_version,1,__ATOMIC_RELEASE);
+        pulmu_code_changed();
         return host | 1;
     }
     return host;
