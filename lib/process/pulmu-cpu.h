@@ -4,42 +4,51 @@
 /* Hashes collide safely. All aliases of a physical page use the same
  * cache line. The CPU orders split accesses by increasing stripe index. */
 enum { PULMU_STRIPES = 256 };
-static _Alignas(64) uint32_t pulmu_memory_locks[PULMU_STRIPES][16];
+static _Alignas(64) uint64_t pulmu_memory_locks[PULMU_STRIPES][8];
 
 /* Wine's Wasm atomics are naturally aligned and cannot straddle pages.
  * Use the same translated host pointer and hash as the CPU. */
-static uint32_t *pulmu_atomic_word(uintptr_t host)
+static uint64_t *pulmu_atomic_word(uintptr_t host)
 {
     unsigned stripe=(unsigned)((host>>12)^(host>>20)) & (PULMU_STRIPES-1);
     return &pulmu_memory_locks[stripe][0];
 }
 
+/* Keep the generation protocol identical to the Wasm emitter. A reader
+ * can use an even, non-saturated generation to validate one scalar read. */
+static void pulmu_acquire_stripe(uint64_t *word)
+{
+    while ((__atomic_load_n(word,__ATOMIC_RELAXED)&1) ||
+           (__atomic_fetch_or(word,1,__ATOMIC_ACQUIRE)&1)) {}
+}
+
+static void pulmu_release_stripe(uint64_t *word)
+{
+    uint64_t next=__atomic_load_n(word,__ATOMIC_RELAXED)+1;
+    __atomic_store_n(word,next ? next : UINT64_MAX-1,__ATOMIC_RELEASE);
+}
+
 void pulmu_lock_word(uintptr_t host)
 {
-    uint32_t *word=pulmu_atomic_word(host);
-    while (__atomic_load_n(word,__ATOMIC_RELAXED) ||
-           __atomic_exchange_n(word,1,__ATOMIC_ACQUIRE)) {}
+    pulmu_acquire_stripe(pulmu_atomic_word(host));
 }
 
 void pulmu_unlock_word(uintptr_t host)
 {
-    __atomic_store_n(pulmu_atomic_word(host),0,__ATOMIC_RELEASE);
+    pulmu_release_stripe(pulmu_atomic_word(host));
 }
 
 /* The generic 128-bit service can touch a separate expected-value buffer. */
 void lock_guest_atomic(void)
 {
     /* Use the same ordering as split guest operations. */
-    for (unsigned i=0;i<PULMU_STRIPES;++i) {
-        uint32_t *word=&pulmu_memory_locks[i][0];
-        while (__atomic_load_n(word,__ATOMIC_RELAXED) ||
-               __atomic_exchange_n(word,1,__ATOMIC_ACQUIRE)) {}
-    }
+    for (unsigned i=0;i<PULMU_STRIPES;++i)
+        pulmu_acquire_stripe(&pulmu_memory_locks[i][0]);
 }
 void unlock_guest_atomic(void)
 {
     for (unsigned i=PULMU_STRIPES;i;--i)
-        __atomic_store_n(&pulmu_memory_locks[i-1][0],0,__ATOMIC_RELEASE);
+        pulmu_release_stripe(&pulmu_memory_locks[i-1][0]);
 }
 
 /* Freestanding C calls left by the process and Wine objects. */
