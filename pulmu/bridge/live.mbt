@@ -44,10 +44,30 @@ priv struct Page {
 }
 
 ///|
+/// A direct-mapped cache for dynamic jumps between separately compiled
+/// regions. The full PC and generation determine a hit. The index is
+/// only a hint and a miss always consults the complete page table.
+priv struct Link {
+  mut pc : UInt64
+  mut epoch : UInt64
+  mut target : Entry
+}
+
+///|
+const LINK_COUNT = 1024
+
+///|
+fn link_index(pc : UInt64) -> Int32 {
+  let mix = (pc ^ (pc >> 22)).to_int()
+  (mix ^ (mix >> 12)) & (LINK_COUNT - 1)
+}
+
+///|
 priv struct Live {
   cpu : @interpreter.Cpu
   bus : @interpreter.Bus
   pages : Map[UInt64, Page]
+  links : FixedArray[Link?]
   ready : Array[UInt64]
   counters : FixedArray[UInt64]?
   records : Array[Sample]
@@ -93,6 +113,7 @@ pub fn connect(
     cpu,
     bus,
     pages: Map([]),
+    links: FixedArray::make(LINK_COUNT, None),
     ready: [],
     records: [],
     counters: if trace {
@@ -139,6 +160,28 @@ fn Page::lookup(self : Page, pc : UInt64) -> Entry? {
 }
 
 ///|
+fn Live::resolve(self : Live, pc : UInt64, epoch : UInt64) -> Entry? {
+  let slot = link_index(pc)
+  let link = self.links[slot]
+  if link is Some(c) && c.pc == pc && c.epoch == epoch {
+    return Some(c.target)
+  }
+  let base = pc & 0xfffffffffffff000UL
+  guard self.pages.get(base) is Some(page) && page.epoch == epoch else {
+    return None
+  }
+  guard page.lookup(pc) is Some(target) else { return None }
+  if link is Some(c) {
+    c.pc = pc
+    c.epoch = epoch
+    c.target = target
+  } else {
+    self.links[slot] = Some({ pc, epoch, target, })
+  }
+  Some(target)
+}
+
+///|
 #export_name("keepPage")
 pub fn keep_page(epoch : UInt64) -> Unit {
   if live.val is Some(l) {
@@ -176,6 +219,11 @@ pub fn link_page(
 pub fn drop_page(base : UInt64) -> Unit {
   if live.val is Some(l) {
     l.pages.remove(base)
+    for i, link in l.links {
+      if link is Some(c) && (c.pc & 0xfffffffffffff000UL) == base {
+        l.links[i] = None
+      }
+    }
   }
 }
 
@@ -184,6 +232,7 @@ pub fn drop_page(base : UInt64) -> Unit {
 pub fn clear_pages() -> Unit {
   if live.val is Some(l) {
     l.pages.clear()
+    l.links.fill(None)
     l.ready.clear()
   }
 }
@@ -255,6 +304,12 @@ pub fn mark_jit(
   packed : Bool,
 ) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
+    // Upgrades and speculative guard repairs replace a single entry
+    // without advancing the executable mapping generation.
+    let slot = link_index(pc)
+    if l.links[slot] is Some(c) && c.pc == pc {
+      l.links[slot] = None
+    }
     if page.packed is Some(p) {
       let i = (pc.to_int() >> 6) & 63
       let bit = 1UL << (pc.to_int() & 63)
@@ -405,7 +460,7 @@ pub fn run_chain(
   let mut retired = 0UL
   let mut origin = base
   let mut pc = start
-  let mut entry = l.pages[origin].lookup(pc).unwrap()
+  let mut entry = l.resolve(pc, epoch).unwrap()
   while true {
     let n = (entry.code)(frame, origin, 0UL, 0UL, budget - retired)
     if l.counters is Some(c) {
@@ -439,10 +494,7 @@ pub fn run_chain(
     }
     pc = (bus.load)(frame + (@ir.PC * 8).to_uint64(), 8)
     origin = pc & 0xfffffffffffff000UL
-    guard l.pages.get(origin) is Some(page) && page.epoch == epoch else {
-      break
-    }
-    guard page.lookup(pc) is Some(target) else { break }
+    guard l.resolve(pc, epoch) is Some(target) else { break }
     entry = target
   }
   retired
