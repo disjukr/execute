@@ -50,3 +50,22 @@ test "two XCHG instructions cancel with parallel assignments" {
   assert_eq(s.writes.length(), 1)
   assert_eq(s.writes[0].0, @ir.PC)
 }
+
+///|
+test "constant branch after a narrow load keeps the load and its access check" {
+  // movzx eax,byte [rbx] / cmp eax,256 / jb target
+  let steps = sequence(b"\x0f\xb6\x03\x3d\x00\x01\x00\x00\x72\x02")
+  let s = @optimize.optimize(steps)[0].step
+  assert_true(s.nodes.iter().any(n => n is Check(_, 1, false, false)))
+  assert_true(s.nodes.iter().any(n => n is Load(_, _, 1)))
+  assert_false(s.nodes.iter().any(n => n is Select(_, _, _)))
+  assert_true(@cfg.fixed_target(s) is Some(12UL))
+}
+
+///|
+test "alignment and disjoint masks survive integer calculations" {
+  // and rax,-16 / add rax,8 / test al,7 / jz target
+  let steps = sequence(b"\x48\x83\xe0\xf0\x48\x83\xc0\x08\xa8\x07\x74\x01")
+  let s = @optimize.optimize(steps)[0].step
+  assert_true(@cfg.fixed_target(s) is Some(13UL))
+}

@@ -73,7 +73,7 @@ fn compact(s : @ir.Step) -> @ir.Step {
 
 ///|
 fn fuse(steps : Array[@ir.Step], start : Int32, end : Int32) -> @ir.Step {
-  let v : Values = { nodes: [], seen: Map([]), }
+  let v : Values = { nodes: [], seen: Map([]), facts: [], }
   let mut scratch = 0
   for i = start; i < end; i = i + 1 {
     if steps[i].nodes.length() > scratch {

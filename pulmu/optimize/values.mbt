@@ -53,6 +53,7 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
 priv struct Values {
   nodes : Array[@ir.Node]
   seen : Map[@ir.Node, Int32]
+  facts : Array[Bits]
 }
 
 ///|
@@ -67,8 +68,13 @@ fn Values::add(self : Values, node : @ir.Node) -> Int32 {
   if pure && self.seen.get(node) is Some(other) {
     return other
   }
+  let facts = self.infer(node)
+  if pure && !(node is Literal(_)) && facts.must == facts.may {
+    return self.add(Literal(facts.must))
+  }
   let id = @ir.SLOTS + self.nodes.length()
   self.nodes.push(node)
+  self.facts.push(facts)
   if pure {
     self.seen[node] = id
   }
@@ -117,24 +123,23 @@ fn Values::binary(
         _ => return a
       }
     }
-    if op == Mul && y == 1UL {
+    if op == Mul && y.popcnt() == 1 {
+      if y == 1UL {
+        return a
+      }
+      return self.add(Bin(Shl, a, self.add(Literal(y.ctz().to_uint64()))))
+    }
+    if op == Or && (self.bits(a).must & y) == y {
       return a
     }
     if op == And {
-      if y == 0xffffffffffffffffUL {
+      if (self.bits(a).may & y.lnot()) == 0UL {
         return a
       }
       if a >= @ir.SLOTS {
         match self.nodes[a - @ir.SLOTS] {
           Bin(And, x, m) if self.constant(m) is Some(mask) =>
             return self.add(Bin(And, x, self.add(Literal(mask & y))))
-          Bin(Eq, _, _)
-          | Bin(Lt, _, _)
-          | EvenParity(_)
-          | Carry(_, _, _, _)
-          | Borrow(_, _, _) if (y & 1UL) != 0UL => return a
-          Load(_, _, bytes) if (y & @ir.mask(bytes * 8)) == @ir.mask(bytes * 8) =>
-            return a
           _ => ()
         }
       }
@@ -183,8 +188,12 @@ fn Values::fold(self : Values, n : @ir.Node) -> Int32 {
       if self.constant(a) is Some(x) && self.constant(b) is Some(y) {
         return self.add(Literal(@ir.move_mask(w, x, y)))
       }
+    Check(ptr, width, true, write) =>
+      if (self.bits(ptr).may & (width - 1).to_uint64()) == 0UL {
+        return self.add(Check(ptr, width, false, write))
+      }
     Select(c, yes, no) => {
-      if yes == no {
+      if yes == no || self.bits(c).must != 0UL {
         return yes
       }
       if self.constant(c) is Some(v) {
