@@ -181,28 +181,45 @@ fn Code::float4(
   }
   self.float_op(op)
   self.tee(VECTOR)
-  // One unsigned range test identifies all non-normal results and
-  // the rounding boundary just above the largest subnormal.
-  self.unsafe_lanes()
+  // Absolute bit patterns are signed nonnegative integers. A single
+  // comparison rejects infinities and NaNs in the result. A NaN input
+  // also makes the result non-finite.
+  self.with_index(0xfd, 0xe0)
+  self.splat32(0x7f7fffffUL)
+  self.raw(b"\xfd\x3b")
+  // Find a small lane in either input or the result. Subtracting one
+  // sends zero to UINT_MAX. In a product or quotient a rounded zero
+  // needs a separate proof that the input was already zero.
+  let rounded_zero = op == @fp.MUL || op == @fp.DIV
   self.get(VECTOR)
-  self.zero_lanes()
-  if op == @fp.MUL || op == @fp.DIV {
+  self.with_index(0xfd, 0xe0)
+  if rounded_zero {
     self.vector(a, ah)
     self.zero_lanes()
+    self.raw(b"\xfd\x50")
     if op == @fp.MUL {
       self.vector(b, bh)
       self.zero_lanes()
       self.raw(b"\xfd\x50")
     }
-    self.raw(b"\xfd\x4e")
+  } else {
+    self.splat32(1UL)
+    self.with_index(0xfd, 0xb1)
   }
-  self.raw(b"\xfd\x4f") // unsafe results & ~exact zero
-  self.subnormal_lanes(a, ah)
-  self.raw(b"\xfd\x50")
+  fn fold_magnitude(lo : Int32, hi : Int32) -> Unit {
+    self.vector(lo, hi)
+    self.with_index(0xfd, 0xe0)
+    self.splat32(1UL)
+    self.with_index(0xfd, 0xb1)
+    self.with_index(0xfd, 0xb7) // i32x4.min_u
+  }
+  fold_magnitude(a, ah)
   if op != @fp.SQRT && (a != b || ah != bh) {
-    self.subnormal_lanes(b, bh)
-    self.raw(b"\xfd\x50")
+    fold_magnitude(b, bh)
   }
+  // Conservatively include the lowest normal inputs in the fallback.
+  self.splat32(if rounded_zero { 0x00800001UL } else { 0x00800000UL })
+  self.raw(b"\xfd\x3a\xfd\x50")
   self.raw(b"\xfd\x53\x45\x04\x40\x42\x00\x0c\x02\x0b\x0b")
   // Recover all four values and their exception bits with the same
   // scalar helper as ADDSS etc. No XMM half has been committed yet.
