@@ -59,6 +59,31 @@ fn Step::classify(s : Step, sig : Int32, high : Int32) -> Int32 {
 }
 
 ///|
+/// FXAM uses the physical empty tag and the actual ST(0) encoding.
+/// C1 carries the sign independently of the C3:C2:C0 classification.
+fn Step::fp_examine(s : Step) -> Unit {
+  let pos = s.bin(Shl, s.top(), s.lit(1UL))
+  let empty = s.bin(Eq, s.trim(s.bin(Shr, FTW, pos), 2), s.lit(3UL))
+  let exponent = s.trim(ST + 1, 15)
+  let fraction = s.trim(ST, 63)
+  let special = s.node(Select(fraction, s.lit(0x0100UL), s.lit(0x0500UL)))
+  let normal = s.node(
+    Select(s.bin(Eq, exponent, s.lit(0x7fffUL)), special, s.lit(0x0400UL)),
+  )
+  let nonzero_exp = s.node(Select(s.bit(ST, 63), normal, s.lit(0UL)))
+  let zero_exp = s.node(Select(ST, s.lit(0x4400UL), s.lit(0x4000UL)))
+  let kind = s.node(
+    Select(
+      empty,
+      s.lit(0x4100UL),
+      s.node(Select(exponent, nonzero_exp, zero_exp)),
+    ),
+  )
+  let sign = s.bin(Shl, s.bit(ST + 1, 15), s.lit(9UL))
+  s.put(FSW, s.bin(Or, s.bin(And, FSW, s.lit(0xb8ffUL)), s.bin(Or, kind, sign)))
+}
+
+///|
 fn Step::st_write(s : Step, i : Int32, sig : Int32, high : Int32) -> Unit {
   s.put(ST + i * 2, sig)
   s.put(ST + i * 2 + 1, high)

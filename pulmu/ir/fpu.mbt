@@ -185,6 +185,7 @@ fn Step::fpu(
     }
     Free(i) => s.tag(i, s.lit(3UL))
     Advance(amount) => s.rotate_stack(amount)
+    Examine => s.fp_examine()
     _ => abort("unhandled FPU operation")
   }
 }
