@@ -393,6 +393,7 @@ pub fn emit(
   epoch_address~ : UInt64 = 0UL,
   outline~ : Bool = false,
   series~ : @optimize.Series? = None,
+  parameters~ : Int32 = 0,
   deopt~ : Bool = false,
   image~ : @ir.Image? = None,
   shared~ : Bool = false,
@@ -447,6 +448,20 @@ pub fn emit(
   if relocate is Some(_) {
     c.get(BASE)
     c.set(ORIGIN)
+  }
+  // Bound copies enter with up to two zero-extended immediates.
+  // Capture both before SIZE becomes the write cache tag.
+  if parameters > 0 {
+    c.get(SIZE)
+    if parameters == 2 {
+      c.raw(b"\xa7\xad")
+    }
+    c.set(PARAM)
+    if parameters == 2 {
+      c.get(SIZE)
+      c.raw(b"\x42\x20\x88")
+      c.set(PARAM + 1)
+    }
   }
   if paged {
     c.lit(0UL)

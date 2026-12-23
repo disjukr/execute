@@ -104,6 +104,8 @@ pub(all) enum Binary {
 #derive(Eq, Hash)
 pub(all) enum Node {
   Literal(UInt64)
+  // A compiler-only input bound by the exact entry PC.
+  Parameter(Int32)
   // Relative to the image when code is relocated. Never an ordinary integer constant.
   CodeAddress(UInt64)
   Assist(Int32, Int32, Int32, Int32, Int32, Int32, Int32)

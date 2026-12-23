@@ -24,6 +24,7 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
   let mut fp_high = 0UL
   for i, node in step.nodes {
     v[@ir.SLOTS + i] = match node {
+      Parameter(_) => abort("unbound compiler parameter")
       Literal(n) | CodeAddress(n) => n
       Lanes(op, w, a, b) => @ir.lanes(op, w, v[a], v[b])
       Assist(code, a, ah, b, bh, n, m) =>
@@ -212,7 +213,7 @@ pub fn Cpu::run(
               sweep &&
               count == 1 &&
               counts.length() >= threshold &&
-              first_sweep(counts)
+              first_sweep(counts, image)
             )
           )
         ) {
@@ -264,8 +265,12 @@ pub fn Cpu::run(
       Faulted => return retired
       _ => {
         entry = !(op is FallThrough)
-        if op is Dynamic && retain {
-          image.observe_indirect(pc, self.values[@ir.PC])
+        if op is Returned {
+          if retain {
+            image.observe_indirect(pc, self.values[@ir.PC])
+          } else if sweep {
+            image.note_return()
+          }
         }
       }
     }
@@ -299,7 +304,7 @@ pub fn Cpu::run(
 /// On a large page of distinct targets the first repeated entry can
 /// be part of a whole group that warmed together. A prior promotion
 /// or more recent repeat disqualifies the rest of the page.
-pub fn first_sweep(counts : Map[UInt64, Int32]) -> Bool {
+pub fn first_sweep(counts : Map[UInt64, Int32], image : @ir.Image) -> Bool {
   if counts.length() < 32 {
     return false
   }
@@ -307,6 +312,9 @@ pub fn first_sweep(counts : Map[UInt64, Int32]) -> Bool {
     if n != 1 {
       return false
     }
+  }
+  if image.many_returns() {
+    return true
   }
   let keys = counts.keys().to_array()
   keys.sort()

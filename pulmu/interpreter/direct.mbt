@@ -6,7 +6,7 @@ priv enum Direct {
   Faulted
   FallThrough
   Fixed
-  Dynamic
+  Returned
 }
 
 ///|
@@ -117,7 +117,7 @@ fn Cpu::direct(
       }
       v[@ir.SP] += (8 + extra).to_uint64()
       v[@ir.PC] = addr
-      return Dynamic
+      return Returned
     }
     Call(delta) if w == 64 => {
       let sp = v[@ir.SP] - 8UL

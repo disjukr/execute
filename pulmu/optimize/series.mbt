@@ -11,13 +11,7 @@ pub(all) struct Series {
 }
 
 ///|
-fn matches(
-  s : @ir.Step,
-  second : @ir.Step,
-  t : @ir.Step,
-  i : UInt64,
-  offset : UInt64,
-) -> Bool {
+fn same_effect(s : @ir.Step, t : @ir.Step, offset : UInt64) -> Bool {
   if t.pc != s.pc + offset ||
     t.next != s.next + offset ||
     t.branches != s.branches ||
@@ -38,6 +32,18 @@ fn matches(
       return false
     }
   }
+  true
+}
+
+///|
+fn matches(
+  s : @ir.Step,
+  second : @ir.Step,
+  t : @ir.Step,
+  i : UInt64,
+  offset : UInt64,
+) -> Bool {
+  guard same_effect(s, t, offset) else { return false }
   for j, node in s.nodes {
     match node {
       CodeAddress(pc) =>

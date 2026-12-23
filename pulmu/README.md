@@ -206,6 +206,17 @@ already visited page and resume compiled code in the same chain. This
 requires a retained snapshot for the current generation. First visits
 and new compilation requests still go through the page dispatcher.
 
+On Win64, a wide sweep of returning indirect callees can share a
+baseline function even when their addresses are irregular. The compiler
+compares each component of the static control flow, including memory
+effects, and binds its origin and up to two 32-bit literals per entry.
+Matching another page by its prefix only selects candidates. Reuse
+requires identical fixed instruction bytes and a fresh decode and IR
+comparison of each variable instruction. Other code compiles normally.
+The function and bindings stay local to this CPU. Code changes still
+invalidate individual pages, and channels that promote shared modules
+retain the usual warmup and installation path.
+
 With observed branches and no pending higher-tier promotion, the
 dispatcher samples exits between baseline functions. If a sampled entry
 consistently reaches one other module, a small callee or return path can

@@ -73,12 +73,27 @@ export class Compiler {
       (_, i) => BigInt.asUintN(64, vm.successor(i))) };
   }
 
-  compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false, deopt = false, privateMemory = false, installed, across = false, regroup = false } = {}) {
+  compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false,
+    deopt = false, privateMemory = false, installed, across = false, regroup = false, bindTemplates = false } = {}) {
     const vm = this.#vm;
     if (installed) for (const pc of installed) vm.installed(pc);
     for (const pc of entries) vm.entry(pc);
     if (follow === "observed") vm.observeBranches?.(Number(across && paged && tier === 1), Number(regroup));
-    const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate), Number(deopt), Number(privateMemory));
+    const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
+      Number(deopt), Number(privateMemory), Number(bindTemplates));
+    // Only a live Tier 1 caller can opt in to a batch of private
+    // bindings. A zero-length body refers to an existing instance.
+    if (size < 0) {
+      const templates = [];
+      let length = 0;
+      for (let i = 0; i < -size; ++i) {
+        const n = vm.templateCode(i);
+        length += n;
+        const pcs = Array.from({ length: vm.templateCount(i) }, (_, k) => BigInt.asUintN(64, vm.templatePc(i, k)));
+        templates.push({ key: vm.templateId(i), pcs, bytes: n ? this.#output(n) : null });
+      }
+      return { templates, length };
+    }
     return size ? this.#output(size) : null;
   }
 

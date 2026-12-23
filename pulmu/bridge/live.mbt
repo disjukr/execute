@@ -15,6 +15,8 @@ priv struct Sample {
 /// Charge actual retired instructions inside a chain. An entry can
 /// request promotion only once, even when a loop never returns to JS.
 priv struct Entry {
+  origin : UInt64
+  arg : UInt64
   code : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64]
   mut remaining : UInt64
   mut samples_left : Int32
@@ -54,6 +56,8 @@ priv struct Page {
 /// regions. The full PC and generation determine a hit. The index is
 /// only a hint and a miss always consults the complete page table.
 priv struct Link {
+  mut origin : UInt64
+  mut arg : UInt64
   mut pc : UInt64
   mut epoch : UInt64
   mut page : Page
@@ -269,6 +273,8 @@ fn Live::refill(
     c.page = page
     c.target = target
     c.code = target.code
+    c.origin = target.origin
+    c.arg = target.arg
     c.account = account
   } else {
     self.links[slot] = Some({
@@ -277,6 +283,8 @@ fn Live::refill(
       page,
       target,
       code: target.code,
+      origin: target.origin,
+      arg: target.arg,
       account,
     })
   }
@@ -285,8 +293,11 @@ fn Live::refill(
 
 ///|
 #export_name("keepPage")
-pub fn keep_page(epoch : UInt64) -> Unit {
+pub fn keep_page(epoch : UInt64, bind_templates : Bool) -> Unit {
   if live.val is Some(l) {
+    if bind_templates && session.image.long_mode {
+      session.image.track_returns()
+    }
     let page = l.ensure(session.image.base, epoch)
     page.image = Some(session.image)
   }
@@ -315,6 +326,8 @@ pub fn link_page(
       size: 0,
       target: {
         code: run,
+        origin: base,
+        arg: 0UL,
         remaining: 0UL,
         tier: 3,
         samples_left: 0,
@@ -357,8 +370,17 @@ pub fn drop_page(base : UInt64) -> Unit {
 }
 
 ///|
+fn TemplateCache::clear(self : TemplateCache) -> Unit {
+  self.variants.clear()
+  self.catalog.clear()
+  self.patterns.clear()
+  self.seq = 0
+}
+
+///|
 #export_name("clearPages")
 pub fn clear_pages() -> Unit {
+  template_cache.clear()
   if live.val is Some(l) {
     l.pages.clear()
     l.links.fill(None)
@@ -375,6 +397,7 @@ pub fn clear_pages() -> Unit {
 /// warm or compile them again. No guest memory or callbacks are used.
 #export_name("park")
 pub fn park() -> Int32 {
+  template_cache.clear()
   let mut released = 0
   if live.val is Some(l) {
     for _, page in l.pages {
@@ -395,6 +418,7 @@ pub fn park() -> Int32 {
 /// bytes, counts, current generation and compiled entries survive.
 #export_name("trimCold")
 pub fn trim_cold() -> Unit {
+  template_cache.clear()
   if live.val is Some(l) {
     for _, page in l.pages {
       if page.interpreted {
@@ -446,7 +470,8 @@ pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
       // this root. Give an already selected page room for inner branches.
       let root = product.entries[0]
       let heat = page.visits.get(root).unwrap_or(0)
-      let sweep = heat == 1 && @interpreter.first_sweep(page.visits)
+      let sweep = heat == 1 &&
+        @interpreter.first_sweep(page.visits, session.image)
       // Several independent entries can warm together through indirect
       // calls. Give them one compilation and one dispatch table. Keep
       // one-off code and much colder paths in the interpreter.
@@ -553,6 +578,50 @@ pub fn mark_jit(
   packed : Bool,
   sample_edges : Bool,
 ) -> Unit {
+  install_entry(base, pc, run, remaining, tier, packed, sample_edges, base, 0UL)
+}
+
+///|
+/// Only the fresh, local compiler has these bindings. Shared modules,
+/// host entries and repairs must retain the page-based calling convention.
+#export_name("markBound")
+pub fn mark_bound(
+  base : UInt64,
+  pc : UInt64,
+  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  index : Int32,
+  entry : Int32,
+) -> Unit {
+  let group = template_cache.variants[index].0
+  guard pc - base < 4096UL && pc == template_entry(group, entry) else {
+    abort("template entry does not match this code page")
+  }
+  let binding = group.bindings[entry / group.blocks.length()]
+  install_entry(
+    base,
+    pc,
+    run,
+    0UL,
+    1,
+    false,
+    false,
+    binding.origin,
+    binding.values,
+  )
+}
+
+///|
+fn install_entry(
+  base : UInt64,
+  pc : UInt64,
+  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  remaining : UInt64,
+  tier : Int32,
+  packed : Bool,
+  sample_edges : Bool,
+  origin : UInt64,
+  arg : UInt64,
+) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
     // Upgrades and speculative guard repairs replace a single entry
     // without advancing the executable mapping generation.
@@ -590,6 +659,8 @@ pub fn mark_jit(
       None
     }
     page.entries[pc] = {
+      origin,
+      arg,
       code: run,
       remaining,
       tier,
@@ -874,14 +945,13 @@ pub fn run_chain(
   budget : UInt64,
   epoch : UInt64,
   next : FuncRef[(UInt64, UInt64) -> UInt64],
-  base : UInt64,
+  _base : UInt64,
   start : UInt64,
 ) -> UInt64 {
   guard live.val is Some(l) else { abort("CPU not connected") }
   let bus = l.bus
   let frame = bus.frame
   let mut retired = 0UL
-  let mut origin = base
   let mut pc = start
   let mut previous = start
   let links = l.links
@@ -897,7 +967,13 @@ pub fn run_chain(
       l.refill(pc, epoch, slot, link)
     }
     let n = if resolved is Some(entry) {
-      let count = (entry.code)(frame, origin, epoch, 0UL, budget - retired)
+      let count = (entry.code)(
+        frame,
+        entry.origin,
+        epoch,
+        entry.arg,
+        budget - retired,
+      )
       if entry.account {
         l.account(entry, count)
       }
@@ -925,7 +1001,6 @@ pub fn run_chain(
       tick = EDGE_PERIOD
       l.sample_edge(previous, pc)
     }
-    origin = pc & 0xfffffffffffff000UL
   }
   l.tick = tick
   retired

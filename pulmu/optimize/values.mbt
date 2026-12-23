@@ -5,7 +5,7 @@
 /// such as widths and byte offsets never participate in value numbering.
 fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
   match n {
-    Literal(_) | CodeAddress(_) => n
+    Literal(_) | CodeAddress(_) | Parameter(_) => n
     Swizzle(a, ah, b) => Swizzle(rename(a), rename(ah), rename(b))
     Shuffle(a, b, c, d, m) =>
       Shuffle(rename(a), rename(b), rename(c), rename(d), m)

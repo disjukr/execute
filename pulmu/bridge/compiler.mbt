@@ -118,7 +118,9 @@ pub fn compile(
   relocate : Bool,
   deopt : Bool,
   private_memory : Bool,
+  bind_templates : Bool,
 ) -> Int32 {
+  template_cache.variants.clear()
   let outline = product.observed is Some(_)
   fn discover(entries : Array[UInt64]) -> Array[@cfg.Block] {
     @cfg.discover(
@@ -141,11 +143,49 @@ pub fn compile(
   } else {
     None
   }
+  let bind = bind_templates &&
+    series is None &&
+    tier == 1 &&
+    paged &&
+    deopt &&
+    outline &&
+    relocate &&
+    session.image.long_mode &&
+    session.image.many_returns()
+  // On the first repeat of a wide set of callees, an untaken arm
+  // has no history yet. Include local static targets so a later call
+  // need not warm another fragment of the same function.
   let blocks = match series {
     Some(plan) => plan.blocks
+    None if bind &&
+      product.observed is Some(counts) &&
+      product.entries.length() > 0 &&
+      counts.get(product.entries[0]) == Some(1) => {
+      template_cache.reuse(session.image, sharing, maximum)
+      @cfg.discover(
+        session.image,
+        product.entries,
+        follow~,
+        paged~,
+        installed=product.installed,
+      )
+    }
     None => discover(product.entries)
   }
-  if series is None && tier == 1 && product.leaf is Some(resolve) {
+  let reused = !template_cache.variants.is_empty()
+  let templates = if bind && (blocks.length() >= 32 || reused) {
+    @optimize.templates(
+      blocks.filter(b => b.pc - session.image.base < 4096UL),
+      session.image,
+      force=reused,
+    )
+  } else {
+    None
+  }
+  if series is None &&
+    templates is None &&
+    tier == 1 &&
+    product.leaf is Some(resolve) {
     @cfg.include_leaves(blocks, resolve)
   }
   product.observed = None
@@ -162,6 +202,9 @@ pub fn compile(
   product.entries.clear()
   product.installed.clear()
   for block in blocks {
+    if templates is Some(_) && block.pc - session.image.base >= 4096UL {
+      continue
+    }
     if series is None || block.pc - session.image.base >= 4096UL {
       product.starts.push(block.pc)
     }
@@ -181,6 +224,10 @@ pub fn compile(
     }
   }
   product.borrowed = None
+  if templates is Some(groups) {
+    product.bytes = b""
+    return template_cache.emit(groups, session.image, sharing, maximum)
+  }
   product.bytes = if blocks.is_empty() {
     b""
   } else {

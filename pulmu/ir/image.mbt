@@ -9,6 +9,7 @@ pub struct Image {
   long_mode : Bool
   priv cache : FixedArray[FixedArray[Fetched?]?]
   priv mut step_count : Int32
+  priv mut returns : Int32
   priv jumps : Map[Int32, (UInt64, UInt64)]
 }
 
@@ -24,6 +25,7 @@ pub fn Image::new(
     long_mode,
     cache: FixedArray::make((code.length() >> 7) + 1, None),
     step_count: 0,
+    returns: -1,
     jumps: {},
   }
 }
@@ -71,6 +73,27 @@ pub fn Image::destinations(self : Image, pc : UInt64) -> (UInt64, UInt64)? {
 ///|
 pub fn Image::contains(self : Image, pc : UInt64) -> Bool {
   @bounds.contains(self.base, self.code.length().to_uint64(), pc, 1UL)
+}
+
+///|
+/// A private compiler can reuse a first sweep of returning callees.
+/// Leave shared promotion channels on the usual hotness policy.
+pub fn Image::track_returns(self : Image) -> Unit {
+  self.returns = 0
+}
+
+///|
+pub fn Image::note_return(self : Image) -> Unit {
+  if self.returns >= 0 && self.returns < 16 {
+    self.returns += 1
+  }
+}
+
+///|
+/// A long run of calls to other pages can visit as many addresses as
+/// a table of small independent routines. Look for the returning side.
+pub fn Image::many_returns(self : Image) -> Bool {
+  self.returns >= 16
 }
 
 ///|

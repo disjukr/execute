@@ -147,6 +147,7 @@ export class PagedCpu {
   #warmup;
   #compiled = 0;
   #warmGroups;
+  #templates = new Map();
   #next;
   #sweep;
   #cost;
@@ -238,6 +239,7 @@ export class PagedCpu {
   // Use the host clock only to reclaim inactive IR. A page must go
   // unused for a whole interval. No CPU state or hotness is evicted.
   trimCold() {
+    this.#templates.clear();
     this.#live?.trimCold();
     this.#active = undefined;
   }
@@ -248,12 +250,14 @@ export class PagedCpu {
     if (!this.#live || !this.#decoded) return 0;
     this.#decoded = false;
     this.#active = undefined;
+    this.#templates.clear();
     return this.#live.park();
   }
 
   invalidate() {
     for (const region of this.#regions.values()) region.channel?.close();
     this.#regions.clear();
+    this.#templates.clear();
     this.#pending.clear();
     this.#active = undefined;
     this.#decoded = false;
@@ -350,6 +354,10 @@ export class PagedCpu {
     return region;
   }
 
+  #mayBind(region) {
+    return this.#warmGroups && this.#options.deopt && !region.channel?.promote;
+  }
+
   #activate(base, region) {
     if (this.#active === region) return;
     if (this.#live && this.#warmup) {
@@ -361,7 +369,7 @@ export class PagedCpu {
     }
     if (!this.#live?.selectPage(base)) {
       this.#compiler.load(region.code, base, this.#longMode);
-      this.#live?.keepPage(region.epoch);
+      this.#live?.keepPage(region.epoch, this.#mayBind(region));
     }
     this.#decoded = true;
     this.#active = region;
@@ -391,6 +399,14 @@ export class PagedCpu {
     return entry;
   }
 
+  #claim(start, base, region, entry, dense) {
+    if ((region.entries.get(start)?.rank ?? 0) >= entry.rank || this.#hostBlock(start, base, region)) return false;
+    if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
+    region.failures?.delete(start);
+    region.entries.set(start, entry, dense);
+    return true;
+  }
+
   #install(base, region, artifact) {
     const begin = this.#options.onInstall && performance.now();
     const run = new WebAssembly.Instance(artifact.module, { env: this.#env }).exports.f;
@@ -411,15 +427,35 @@ export class PagedCpu {
     for (const offset of artifact.starts) {
       if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
       const start = base + BigInt(offset);
-      if ((region.entries.get(start)?.rank ?? 0) >= entry.rank) continue;
-      if (this.#hostBlock(start, base, region)) continue;
-      if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
-      region.failures?.delete(start);
-      region.entries.set(start, entry, dense);
+      if (!this.#claim(start, base, region, entry, dense)) continue;
       this.#live?.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks);
       this.#samples?.push({ pc: start, tier: entry.tier, cache: artifact.cache });
     }
     this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
+  }
+
+  // A private batch owns no shared page key. Only the compiling
+  // worker has the verified origins and arguments for each entry.
+  #bindTemplates(base, region, templates) {
+    for (const [index, { key, pcs, bytes }] of templates.entries()) {
+      const begin = this.#options.onInstall && performance.now();
+      let run = this.#templates.get(key);
+      if (bytes) {
+        run = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: this.#env }).exports.f;
+        this.#templates.set(key, run);
+      }
+      if (!run) throw Error("Missing Pulmu template");
+      const entry = { run, tier: 1, rank: 1 };
+      this.#live.linkPage(base, region.epoch, run, false, !!region.dependencies);
+      for (const [i, pc] of pcs.entries()) {
+        if ((pc & MASK) !== base) throw Error("Template crossed a page boundary");
+        if (!this.#claim(pc, base, region, entry, false)) continue;
+        this.#live.markBound(base, pc, run, index, i);
+        this.#samples?.push({ pc, tier: 1, cache: "template" });
+      }
+      this.#options.onInstall?.({ base, tier: 1, starts: pcs.map(pc => Number(pc - base)), ms: performance.now() - begin });
+    }
+    this.#live.finishTemplates();
   }
 
   #compile(pc, base, region) {
@@ -439,36 +475,42 @@ export class PagedCpu {
     const deopt = !!this.#live && !!this.#options.deopt;
     const bytes = this.#compiler.compile([pc], this.#maximum, {
       ...this.#options, deopt, installed: region.entries.keys(), across: !!this.#next,
+      bindTemplates: this.#mayBind(region),
       shared: this.#options.soleThread ? false : this.#options.shared,
     });
-    const starts = [];
-    let local = true;
-    const pcs = this.#compiler.blocks();
-    for (const start of pcs) {
-      const page = start & MASK;
-      if (page === base) {
-        starts.push(Number(start - base));
-      } else {
-        // Only entries on the origin page have the right relocation
-        // base. No other worker can reuse this module by one page key.
-        const other = this.#regions.get(page);
-        if (other?.epoch !== region.epoch) throw Error("Unvalidated Pulmu code page");
-        (region.dependencies ??= new Map()).set(page, other.code);
-        local = false;
+    if (bytes.templates) {
+      this.#bindTemplates(base, region, bytes.templates);
+      this.#recordCost(performance.now() - begin);
+    } else {
+      const starts = [];
+      let local = true;
+      const pcs = this.#compiler.blocks();
+      for (const start of pcs) {
+        const page = start & MASK;
+        if (page === base) {
+          starts.push(Number(start - base));
+        } else {
+          // Only entries on the origin page have the right relocation
+          // base. No other worker can reuse this module by one page key.
+          const other = this.#regions.get(page);
+          if (other?.epoch !== region.epoch) throw Error("Unvalidated Pulmu code page");
+          (region.dependencies ??= new Map()).set(page, other.code);
+          local = false;
+        }
       }
+      const artifact = { module: new WebAssembly.Module(bytes), starts, deopt, tier: this.#options.tier ?? 1 };
+      if (!local) artifact.pcs = pcs;
+      artifact.compileMs = performance.now() - begin;
+      if (artifact.tier === 1) this.#recordCost(artifact.compileMs);
+      this.#install(base, region, artifact);
+      // A sole-thread region belongs to the worker that proved exclusivity.
+      // It may still accept fully synchronized shared modules and DLL packs.
+      if (local && !this.#options.soleThread) region.channel?.publish(artifact);
     }
-    const artifact = { module: new WebAssembly.Module(bytes), starts, deopt, tier: this.#options.tier ?? 1 };
-    if (!local) artifact.pcs = pcs;
-    artifact.compileMs = performance.now() - begin;
-    if (artifact.tier === 1) this.#recordCost(artifact.compileMs);
-    this.#install(base, region, artifact);
-    // A sole-thread region belongs to the worker that proved exclusivity.
-    // It may still accept fully synchronized shared modules and DLL packs.
-    if (local && !this.#options.soleThread) region.channel?.publish(artifact);
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
     // Only fresh, synchronous baseline requests advance the warmup
     // policy. Shared modules, DLL pack hits and repairs cost differently.
-    if (artifact.tier === 1 && typeof this.#options.warmup === "function")
+    if ((this.#options.tier ?? 1) === 1 && typeof this.#options.warmup === "function")
       this.#warmup = this.#options.warmup(++this.#compiled);
     this.#options.onCompile?.({ pc, base, size: bytes.length, entries: region.entries.size });
     return true;

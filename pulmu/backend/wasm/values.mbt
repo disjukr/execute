@@ -88,7 +88,10 @@ const SECOND_STAMP : Int32 = SECOND_WORD + 1
 const VECTOR_SOURCE : Int32 = SECOND_STAMP + 1
 
 ///|
-const VALUE : Int32 = VECTOR_SOURCE + 1
+const PARAM : Int32 = VECTOR_SOURCE + 1
+
+///|
+const VALUE : Int32 = PARAM + 2
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
@@ -262,6 +265,7 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
   match node {
     Literal(n) => self.lit(n)
     CodeAddress(n) => self.address(n)
+    Parameter(i) => self.get(PARAM + i)
     Swizzle(a, ah, b) => {
       self.swizzle(a, ah, b, b)
       self.raw(b"\xfd\x1d\x00")
