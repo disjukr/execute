@@ -1,0 +1,6 @@
+import {
+  "disjukr/pulmu/ir",
+  "disjukr/pulmu/interpreter",
+}
+
+pkgtype(kind: "foreign_library")

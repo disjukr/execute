@@ -13,6 +13,19 @@ moon test --target wasm-gc
 moon test --target native
 ```
 
+## Differential tests
+
+Run `pnpm test:pulmu:moonbit` from the repository root with MoonBit and
+the project's normal Zig toolchain on PATH. Set `PULMU_FULL=1` to continue
+through the final return in every program. The test loads self-contained
+AMD64 PE fixtures at their image addresses and compares the Wasm and WasmGC
+interpreters with a separate kwemu test instance at instruction boundaries.
+It checks registers, flags, XMM, the stack and writable data. The standalone
+interpreter modules have no host imports.
+
+These tests cover the CPU at the entry point. The fixture loader supplies
+a writable mapping and a zero return address in place of Windows startup.
+
 ## Development proofs
 
 With a supported SMT solver on PATH (tested with Z3 5.5.0), run

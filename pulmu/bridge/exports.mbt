@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// A compiler instance owns one code snapshot. Transfer only scalars
+/// across this boundary so that Wasm and WasmGC share the same API.
+priv struct Session {
+  mut code : FixedArray[Byte]
+  mut image : @ir.Image
+  mut cpu : @interpreter.Cpu
+}
+
+///|
+let session : Session = {
+  code: [],
+  image: @ir.Image::new(b"", 0UL),
+  cpu: @interpreter.Cpu::new(0UL, 0),
+}
+
+///|
+#export_name("begin")
+pub fn begin(size : Int32, data_base : UInt64, data_size : Int32) -> Unit {
+  session.code = FixedArray::make(size, 0)
+  session.cpu = @interpreter.Cpu::new(data_base, data_size)
+}
+
+///|
+#export_name("putCode")
+pub fn put_code(index : Int32, byte : Byte) -> Unit {
+  session.code[index] = byte
+}
+
+///|
+#export_name("seal")
+pub fn seal(base : UInt64, long_mode : Bool) -> Unit {
+  session.image = @ir.Image::new(
+    Bytes::from_array(session.code[:]),
+    base,
+    long_mode~,
+  )
+  session.cpu.write(@ir.PC, base)
+}
+
+///|
+#export_name("putData")
+pub fn put_data(index : Int32, byte : Byte) -> Unit {
+  session.cpu.data[index] = byte
+}
+
+///|
+#export_name("getData")
+pub fn get_data(index : Int32) -> Byte {
+  session.cpu.data[index]
+}
+
+///|
+#export_name("put")
+pub fn put(index : Int32, value : UInt64) -> Unit {
+  session.cpu.write(index, value)
+}
+
+///|
+#export_name("get")
+pub fn get(index : Int32) -> UInt64 {
+  session.cpu.read(index)
+}
+
+///|
+#export_name("setFlags")
+pub fn set_flags(flags : UInt64) -> Unit {
+  session.cpu.set_flags(flags)
+}
+
+///|
+#export_name("flags")
+pub fn flags() -> UInt64 {
+  session.cpu.flags()
+}
+
+///|
+#export_name("run")
+pub fn run(budget : UInt64) -> UInt64 {
+  session.cpu.run(session.image, budget)
+}
+
+///|
+#export_name("stop")
+pub fn stop() -> Int32 {
+  match session.cpu.stop {
+    Budget => 0
+    Outside => 1
+    Decode(Truncated) => 2
+    Decode(TooLong) => 3
+    Decode(Unsupported) => 4
+    Decode(Invalid) => 5
+    Unaligned(_) => 6
+    ReadFault(_) => 7
+    WriteFault(_) => 8
+  }
+}
+
+///|
+#export_name("fault")
+pub fn fault() -> UInt64 {
+  match session.cpu.stop {
+    Unaligned(addr) | ReadFault(addr) | WriteFault(addr) => addr
+    _ => 0UL
+  }
+}
