@@ -184,6 +184,9 @@ fn Code::carry(
 ) -> Unit {
   // carry = a > mask-b || (a == mask-b && cin)
   // borrow = a < b || (a == b && cin)
+  let plain = cin >= @ir.SLOTS &&
+    self.constants is Some(nodes) &&
+    nodes[cin - @ir.SLOTS] is Literal(0UL)
   for i in 0..<2 {
     self.value(a)
     if mask is Some(m) {
@@ -194,6 +197,10 @@ fn Code::carry(
       self.value(b)
     }
     self.op(if i == 1 { 0x51 } else if mask is Some(_) { 0x56 } else { 0x54 })
+    if plain {
+      self.op(0xad)
+      return
+    }
   }
   self.value(cin)
   self.raw(b"\x50\x45\x71\x72\xad")
@@ -277,6 +284,24 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
     FloatBinary(op, w, a, b) => self.float_binary(op, w, a, b)
     Quotient(hi, lo, d) => self.quotient(hi, lo, d)
     Bin(op, a, b) => {
+      if self.constants is Some(nodes) {
+        if op == Add && a >= @ir.SLOTS && nodes[a - @ir.SLOTS] is Literal(0UL) {
+          return self.value(b)
+        }
+        if b >= @ir.SLOTS && nodes[b - @ir.SLOTS] is Literal(n) {
+          if n == 0UL && op is (Add | Sub | Xor | Or | Shr | Sar | Shl) {
+            return self.value(a)
+          }
+          if op == And && n == 0xffffffffUL {
+            self.value(a)
+            return self.raw(b"\xa7\xad")
+          }
+          if op == Eq && n == 0UL {
+            self.value(a)
+            return self.raw(b"\x50\xad")
+          }
+        }
+      }
       self.value(a)
       self.value(b)
       self.binary(op)

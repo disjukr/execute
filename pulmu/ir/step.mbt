@@ -188,10 +188,22 @@ fn Step::bin(self : Step, op : Binary, a : Int32, b : Int32) -> Int32 {
 ///|
 fn Step::trim(self : Step, v : Int32, bits : Int32) -> Int32 {
   if bits == 64 {
-    v
-  } else {
-    self.bin(And, v, self.lit(mask(bits)))
+    return v
   }
+  let keep = mask(bits)
+  // Loads and earlier truncations already yield zero-extended values.
+  if v >= SLOTS {
+    match self.nodes[v - SLOTS] {
+      Literal(n) if (n & keep) == n => return v
+      Load(_, _, width) if width * 8 <= bits => return v
+      Bin(And, _, k) if k >= SLOTS &&
+        self.nodes[k - SLOTS] is Literal(n) &&
+        (n & keep) == n => return v
+      Bin(Eq, _, _) | Bin(Lt, _, _) | EvenParity(_) => return v
+      _ => ()
+    }
+  }
+  self.bin(And, v, self.lit(keep))
 }
 
 ///|

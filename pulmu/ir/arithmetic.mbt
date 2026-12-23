@@ -35,10 +35,24 @@ fn Step::alu(
   bits : Int32,
 ) -> Unit {
   let zero = self.lit(0UL)
+  if left == right && op is (Xor | Sub | Cmp) {
+    if op != Cmp {
+      self.write(dst, zero, bits)
+    }
+    let one = self.lit(1UL)
+    self.put(CF, zero)
+    self.put(PF, one)
+    self.put(AF, zero)
+    self.put(ZF, one)
+    self.put(SF, zero)
+    self.put(OF, zero)
+    return
+  }
   let cin = if op is (Adc | Sbb) { CF } else { zero }
   let logical = op is (And | Or | Xor | Test)
   let subtract = op is (Sub | Cmp | Sbb | Dec | Neg)
   let value = match op {
+    And | Or | Test if left == right => left
     And | Test => self.bin(And, left, right)
     Or => self.bin(Or, left, right)
     Xor => self.bin(Xor, left, right)

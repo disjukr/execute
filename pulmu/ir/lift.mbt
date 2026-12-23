@@ -251,14 +251,15 @@ fn lift_into(
         s.write(dst, s.node(Select(success, v, b)), w)
       }
     }
-    Binary(kind, dst, src) =>
-      s.alu(
-        kind,
-        dst,
-        s.read(dst, w, write=!(kind is (Cmp | Test))),
-        s.read(src, w),
-        w,
-      )
+    Binary(kind, dst, src) => {
+      let left = s.read(dst, w, write=!(kind is (Cmp | Test)))
+      let right = if dst is (Reg(_) | High(_)) && dst == src {
+        left
+      } else {
+        s.read(src, w)
+      }
+      s.alu(kind, dst, left, right, w)
+    }
     Unary(kind, dst) => {
       let v = s.read(dst, w, write=true)
       if kind == Neg {
