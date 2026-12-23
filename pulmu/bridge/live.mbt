@@ -162,12 +162,13 @@ fn Page::lookup(self : Page, pc : UInt64) -> Entry? {
 }
 
 ///|
-fn Live::resolve(self : Live, pc : UInt64, epoch : UInt64) -> Entry? {
-  let slot = link_index(pc)
-  let link = self.links[slot]
-  if link is Some(c) && c.pc == pc && c.epoch == epoch {
-    return Some(c.target)
-  }
+fn Live::refill(
+  self : Live,
+  pc : UInt64,
+  epoch : UInt64,
+  slot : Int32,
+  link : Link?,
+) -> Entry? {
   let base = pc & 0xfffffffffffff000UL
   guard self.pages.get(base) is Some(page) && page.epoch == epoch else {
     return None
@@ -452,7 +453,7 @@ pub fn validate_page(base : UInt64, epoch : UInt64) -> Unit {
 pub fn run_chain(
   budget : UInt64,
   epoch : UInt64,
-  version : FuncRef[() -> UInt64],
+  next : FuncRef[(UInt64, UInt64) -> UInt64],
   base : UInt64,
   start : UInt64,
 ) -> UInt64 {
@@ -462,8 +463,17 @@ pub fn run_chain(
   let mut retired = 0UL
   let mut origin = base
   let mut pc = start
-  let mut entry = l.resolve(pc, epoch).unwrap()
   while true {
+    // Keep a hit in the loop. Only cross the map and allocate a link
+    // when this slot did not name the exact PC and mapping generation.
+    let slot = link_index(pc)
+    let link = l.links[slot]
+    let entry = if link is Some(c) && c.pc == pc && c.epoch == epoch {
+      c.target
+    } else {
+      guard l.refill(pc, epoch, slot, link) is Some(target) else { break }
+      target
+    }
     let n = (entry.code)(frame, origin, 0UL, 0UL, budget - retired)
     if l.counters is Some(c) {
       c[0] += 1UL
@@ -488,16 +498,14 @@ pub fn run_chain(
       }
     }
     retired += n
-    if n == 0UL ||
-      retired >= budget ||
-      (bus.load)(frame + (@ir.SLOTS * 8).to_uint64(), 8) != 1UL ||
-      version() != epoch {
+    if n == 0UL || retired >= budget {
       break
     }
-    pc = (bus.load)(frame + (@ir.PC * 8).to_uint64(), 8)
+    pc = next(frame, epoch)
+    if pc == 0xffffffffffffffffUL {
+      break
+    }
     origin = pc & 0xfffffffffffff000UL
-    guard l.resolve(pc, epoch) is Some(target) else { break }
-    entry = target
   }
   retired
 }

@@ -98,7 +98,10 @@ it, even when new bytes are mapped at the same address.
 Generated modules import `env.memory`, a shared Memory64. Floating-point
 regions also import `env.fp` and `env.fpMeta` from `compiler.arithmetic`.
 These call the same MoonBit implementation as the interpreter directly
-from Wasm. Supply a separate compiler instance to each execution worker.
+from Wasm. For an adjacent SSE binary32 result and status pair, a
+complemented descriptor requests the status in the upper 32 bits of
+the result. Binary64 and x87 keep the separate metadata call. Supply a
+separate compiler instance to each execution worker.
 Paged regions additionally import `env.page`. The memory's
 maximum comes from the memory descriptor supplied by the caller. The
 export `f(frame, base, offset, size, budget)` takes five i64s and returns
@@ -178,6 +181,18 @@ an aligned physical frame, or -1n on failure. A write lookup may set bit
 zero to indicate executable backing. On an epoch change, each page must
 pass a fresh execute check and byte comparison before reuse, including any
 bytes used by an instruction crossing the page boundary.
+An optional `codeVersion` function returns the same generation as
+`epoch`. The Wasm adapter checks it on every linked transfer, together
+with the committed stop reason and destination PC. On a miss execution
+resumes in the page dispatcher, with the remaining instruction budget.
+
+Windows supplies private x64 entries through `space.lookupBlock` for
+short embedded DLL thunks. A hit still checks the loader binding,
+execute access, relocated bytes and private service gate on every entry.
+The CPU charges the move, jump and breakpoint separately. Windows still
+dispatches the service, and the guest executes the return instruction.
+These entries are never published to another process or persisted.
+
 The embedder must keep mappings stable during each generated call and
 keep CPU storage out of guest mappings. The read and write TLB entries
 expire at the call boundary. This interface does not implement Windows

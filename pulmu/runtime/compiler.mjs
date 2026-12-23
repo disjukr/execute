@@ -8,6 +8,7 @@ export const VERSIONED_LOCKS = 2;
 // Guest state and the guest's Memory64 are separate from compiler memory.
 export class Compiler {
   #vm;
+  #next;
   constructor(module) {
     this.#vm = new WebAssembly.Instance(module).exports;
   }
@@ -36,13 +37,20 @@ export class Compiler {
 
   probe(pc) { return this.#vm.probe(pc); }
 
+  // Older adapters take the version callback directly. A missing
+  // generation source disables linked execution on both adapters.
+  get next() { return this.#next; }
+
   // The flat compiler has no imports. A live interpreter is connected
   // explicitly to the same mapping, page callback and lock as its JIT.
-  connect(frame, maximum, env, shared, trace = false) {
+  connect(frame, maximum, env, shared, trace = false, version) {
     const vm = this.#vm;
     if (!vm.connect) return;
     const adapter = new WebAssembly.Module(this.#output(vm.adapter(maximum, Number(shared === VERSIONED_LOCKS))));
-    const { page, load, store, sync, restore, save } = new WebAssembly.Instance(adapter, { env }).exports;
+    const { page, load, store, sync, restore, save, next } = new WebAssembly.Instance(adapter, {
+      env: { ...env, version: version ?? (() => 0n) },
+    }).exports;
+    this.#next = version && (next ?? version);
     vm.connect(frame, Number(!!shared), page, load, store, sync, Number(trace), restore, save,
       Number(shared === VERSIONED_LOCKS));
     return vm;

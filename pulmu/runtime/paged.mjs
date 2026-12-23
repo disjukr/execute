@@ -145,7 +145,7 @@ export class PagedCpu {
   #longMode;
   #live;
   #warmup;
-  #version;
+  #next;
   #sweep;
   #cost;
   #misses = 0n;
@@ -176,9 +176,9 @@ export class PagedCpu {
     this.frame[LOCK_MASK] = lockMask;
     this.#warmup = options.tier === 0 ? 0 : options.warmup ?? 0;
     if (this.#warmup || options.tier === 0) {
-      this.#live = this.#compiler.connect(frame, maximum, this.#env, this.#options.shared, options.trace);
+      this.#live = this.#compiler.connect(frame, maximum, this.#env, this.#options.shared, options.trace, space.codeVersion);
       if (this.#live && options.trace) this.#samples = [];
-      if (this.#live && options.linked !== false) this.#version = space.codeVersion;
+      if (this.#live && options.linked !== false) this.#next = this.#compiler.next;
       if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
     }
   }
@@ -491,8 +491,8 @@ export class PagedCpu {
           entry = region.entries.get(pc);
         }
         const { run } = entry;
-        n = unsigned(this.#version
-          ? this.#live.runChain(budget - retired, epoch, this.#version, base, pc)
+        n = unsigned(this.#next
+          ? this.#live.runChain(budget - retired, epoch, this.#next, base, pc)
           : run(this.#frame, base, 0n, 0n, budget - retired));
       }
       retired += n;
@@ -521,7 +521,7 @@ export class PagedCpu {
         if (!n) throw Error("Paged translation did not enter its starting block");
       } else break;
     }
-    if (this.#version && this.#options.pages) {
+    if (this.#next && this.#options.pages) {
       for (let i = this.#live.hotCount(); i; --i) {
         const pc = unsigned(this.#live.takeHot());
         const region = this.#regions.get(pc & MASK);

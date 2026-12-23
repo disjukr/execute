@@ -7,27 +7,29 @@ pub fn adapter(maximum : UInt64, versioned~ : Bool = false) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let types = Code::new()
-  types.raw(b"\x04\x60\x02\x7e\x7f\x01\x7e\x60\x03\x7e\x7f\x7e\x01\x7e")
+  types.raw(b"\x06\x60\x02\x7e\x7f\x01\x7e\x60\x03\x7e\x7f\x7e\x01\x7e")
   // Type 2 matches WasmGC FixedArray[UInt64]. The frame stays in
   // shared Memory64 and the compiler retains its private GC array.
   // (type (array (mut i64))) (type (func (param i64 (ref 2))))
   types.raw(b"\x5e\x7e\x01\x60\x02\x7e\x64\x02\x00")
+  // version() -> i64, next(frame, epoch) -> i64
+  types.raw(b"\x60\x00\x01\x7e\x60\x02\x7e\x7e\x01\x7e")
   m.op(1)
   m.payload(types)
   let imports = Code::new()
-  imports.raw(b"\x02\x03env\x04page\x00\x00")
+  imports.raw(b"\x03\x03env\x04page\x00\x00\x03env\x07version\x00\x04")
   imports.memory(maximum)
   m.op(2)
   m.payload(imports)
-  m.raw(b"\x03\x06\x05\x00\x01\x00\x03\x03")
+  m.raw(b"\x03\x07\x06\x00\x01\x00\x03\x03\x05")
   let exports = Code::new()
   exports.raw(
-    b"\x06\x04page\x00\x00\x04load\x00\x01\x05store\x00\x02\x04sync\x00\x03\x07restore\x00\x04\x04save\x00\x05",
+    b"\x07\x04page\x00\x00\x04load\x00\x02\x05store\x00\x03\x04sync\x00\x04\x07restore\x00\x05\x04save\x00\x06\x04next\x00\x07",
   )
   m.op(7)
   m.payload(exports)
   let bodies = Code::new()
-  bodies.op(5)
+  bodies.op(6)
   for write in [false, true] {
     let c = Code::new()
     c.op(0)
@@ -102,6 +104,21 @@ pub fn adapter(maximum : UInt64, versioned~ : Bool = false) -> Bytes {
     c.op(0x0b)
     bodies.payload(c)
   }
+  // Read both fixed frame fields and check the mapping generation in
+  // one typed call. Only a NEXT stop may consult the version import.
+  // All ones asks the dispatcher to refetch (also valid for PC=-1).
+  let next = Code::new()
+  next.op(0)
+  next.get(0)
+  next.mem(0x29, 3, @ir.SLOTS * 8)
+  next.lit(1UL)
+  next.raw(b"\x51\x04\x40\x10\x01")
+  next.get(1)
+  next.raw(b"\x51\x04\x40")
+  next.get(0)
+  next.mem(0x29, 3, @ir.PC * 8)
+  next.raw(b"\x0f\x0b\x0b\x42\x7f\x0b")
+  bodies.payload(next)
   m.op(10)
   m.payload(bodies)
   Bytes::from_array(m.bytes[:])
