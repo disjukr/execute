@@ -28,13 +28,16 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
           self.stop = Unaligned(addr)
           return false
         }
-        let offset = addr - self.data_base
-        if bytes > self.data.length() ||
-          offset > (self.data.length() - bytes).to_uint64() {
+        if !@bounds.contains(
+            self.data_base,
+            self.data.length().to_uint64(),
+            addr,
+            bytes.to_uint64(),
+          ) {
           self.stop = if write { WriteFault(addr) } else { ReadFault(addr) }
           return false
         }
-        offset
+        addr - self.data_base
       }
       Load(ptr, offset, bytes) => {
         let addr = v[ptr].to_int() + offset

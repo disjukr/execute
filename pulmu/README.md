@@ -80,7 +80,7 @@ of the compiler heap alone.
 ## Development proofs
 
 With a supported SMT solver on PATH (tested with Z3 5.5.0), run
-`node prove.mjs`. This runs `moon prove x86/flags`. On Windows RC2, Why3
+`node prove.mjs`. This runs `moon prove` on the flags and memory bounds packages. On Windows RC2, Why3
 can mistake a long-path prefix for a directory. In that case the script
 submits the freshly emitted WhyML to the same toolchain using normal
 Windows paths. An unproved goal fails the command.
@@ -89,7 +89,9 @@ The contracts use mathematical integers with explicit operand bounds.
 They check the carry and borrow of bounded unsigned addition and
 subtraction including carry-in, even at the 64-bit boundary. The
 executable comparisons avoid overflowing intermediates. These are
-properties of those two functions. The definitions of x86 instructions,
+properties of those two functions. Two more contracts cover
+non-wrapping access to a mapping and splitting a transfer at a 4 KiB
+page boundary. The definitions of x86 instructions,
 the decoder and the generated code require separate validation.
 
 No solver, proof harness or verification pass runs in a guest or as part of

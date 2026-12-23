@@ -1,3 +1,4 @@
 import {
+  "disjukr/pulmu/cpu/bounds",
   "disjukr/pulmu/x86",
 }

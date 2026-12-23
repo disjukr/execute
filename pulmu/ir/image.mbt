@@ -21,7 +21,7 @@ pub fn Image::new(
 
 ///|
 pub fn Image::contains(self : Image, pc : UInt64) -> Bool {
-  pc - self.base < self.code.length().to_uint64()
+  @bounds.contains(self.base, self.code.length().to_uint64(), pc, 1UL)
 }
 
 ///|
