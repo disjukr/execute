@@ -3,7 +3,8 @@
 ///|
 /// An affine address, a single induction variable and a zero test on
 /// the loaded element. All other changes are overwritten by the next
-/// scalar iteration. Detect the shape after folding and value numbering.
+/// scalar iteration. Accept the original masked compare as well as the
+/// folded comparison produced by value numbering.
 pub(all) struct Scan {
   index : Int32
   increment : UInt64
@@ -40,22 +41,38 @@ pub fn scan(s : @ir.Step) -> Scan? {
       }
       loaded = read
     } else if slot < @ir.PC {
-      guard index < 0 &&
-        node(value) is Some(Bin(Add, a, b)) &&
-        a == slot &&
-        node(b) is Some(Literal(n)) else {
+      guard index < 0 && node(value) is Some(Bin(Add, a, b)) else {
         return None
       }
       index = slot
-      increment = n
+      if a == slot && node(b) is Some(Literal(n)) {
+        increment = n
+      } else if b == slot && node(a) is Some(Literal(n)) {
+        increment = n
+      } else {
+        return None
+      }
     } else if slot > @ir.OF {
       return None
     }
+  }
+  // CMP m,0 materializes a subtraction and truncates its result at
+  // operand width. Only strip a mask that retains every loaded bit.
+  let mut mask = 0xffffffffffffffffUL
+  if node(loaded) is Some(Bin(And, value, bits)) &&
+    node(bits) is Some(Literal(keep)) {
+    mask = keep
+    loaded = value
+  }
+  if node(loaded) is Some(Bin(Sub, value, rhs)) &&
+    node(rhs) == Some(Literal(0UL)) {
+    loaded = value
   }
   guard index >= 0 &&
     loaded >= @ir.SLOTS &&
     node(loaded) is Some(Load(ptr, 0, width)) &&
     width is (1 | 2 | 4 | 8) &&
+    mask.lnot() << (64 - width * 8) == 0UL &&
     node(ptr) is Some(Check(addr, bytes, false, false)) &&
     bytes == width else {
     return None

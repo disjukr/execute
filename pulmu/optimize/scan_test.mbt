@@ -25,3 +25,22 @@ test "only a nonzero unit-stride scan with no other live effects can widen" {
   assert_true(classify(b"\x80\x39\x00\x48\xff\xc1\x75\xf8") is None)
   assert_true(classify(b"\x80\x39\x00\x48\x8d\x49\x01\x89\xc3\x75\xf5") is None)
 }
+
+///|
+test "baseline fragments retain the scan induction variable and zero test" {
+  let blocks = @optimize.baseline(
+    sequence(b"\x80\x7c\x01\x01\x00\x48\x8d\x40\x01\x75\xf5"),
+  )
+  assert_eq(blocks.length(), 1)
+  assert_true(
+    @optimize.scan(blocks[0].step) is Some({ index: 0, width: 1, .. }),
+  )
+  // TEST byte ptr [rcx],0x7f and CMP byte ptr [rcx],1 stop on other data.
+  for code in [
+    b"\xf6\x01\x7f\x48\x8d\x49\x01\x75\xf7",
+    b"\x80\x39\x01\x48\x8d\x49\x01\x75\xf7",
+  ] {
+    let blocks = @optimize.baseline(sequence(code))
+    assert_true(@optimize.scan(blocks[0].step) is None)
+  }
+}

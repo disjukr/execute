@@ -38,13 +38,16 @@ fn Code::step(
     if protect &&
       self.versioned &&
       !rmw &&
-      scan is None &&
+      (scan is None || self.short_access) &&
       node is Load(ptr, offset, bytes) &&
       !(offset == 0 &&
       bytes == 8 &&
       i + 1 < step.nodes.length() &&
       step.nodes[i + 1] is Load(other, 8, 8) &&
       other == ptr) {
+      if scan is Some(plan) {
+        self.scan(plan, ptr, count)
+      }
       self.sample_load(ptr, offset, bytes)
       self.set(self.slot(@ir.SLOTS + i))
       i += 1
@@ -297,10 +300,17 @@ pub fn emit(
       c.with_index(0x0c, depth + 1)
       c.op(0x0b)
       for fragment in @optimize.baseline(block.steps) {
+        let count = fragment.end - fragment.start
+        let scan = if cycle && paged && count == block.steps.length() {
+          @optimize.scan(fragment.step)
+        } else {
+          None
+        }
         c.step(
           fragment.step,
           depth,
-          fragment.end - fragment.start,
+          count,
+          scan~,
           single=Some(fragment.single_page),
         )
       }

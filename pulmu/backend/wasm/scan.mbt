@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// The first load has already translated the address and acquired the
-/// relevant stripe. A single v128 cannot span pages in this fast path.
+/// The first load has already translated the address. A single v128
+/// cannot span pages in this fast path.
 /// Reserve one scalar iteration in the very same mapping for all flags,
 /// including those visible on a budget exit or a later page fault.
 fn Code::scan(
@@ -12,6 +12,10 @@ fn Code::scan(
   count : Int32,
 ) -> Unit {
   let skip = @bounds.scan_skip(scan.width)
+  let sample = c.short_access && c.versioned
+  if sample {
+    c.publish_word()
+  }
   c.get(BUDGET)
   c.get(RETIRED)
   c.op(0x7d)
@@ -19,26 +23,51 @@ fn Code::scan(
   c.op(0x5a)
   c.crosses(ptr, 16)
   c.raw(b"\x45\x71\x04\x40")
+  if sample {
+    c.begin_sample(ptr)
+  }
   c.value(ptr)
-  c.raw(b"\xfd\x00\x00\x00")
+  // Compare against zero, then find the first matching lane. Mark
+  // the last lane unconditionally so the scalar step can set flags.
+  c.raw(b"\xfd\x00\x00\x00\x41\x00\xfd\x0f")
   c.with_index(
     0xfd,
     match scan.width {
-      1 => 99
-      2 => 131
-      4 => 163
-      _ => 195
+      1 => 35
+      2 => 45
+      4 => 55
+      _ => 214
     },
   )
+  c.raw(b"\xfd\x64")
+  c.with_index(0x41, 1 << (skip * scan.width))
+  c.raw(b"\x72\x68")
+  if scan.width != 1 {
+    c.with_index(0x41, scan.width)
+    c.op(0x6e)
+  }
+  c.op(0xad)
+  c.tee(ITERATIONS)
+  c.raw(b"\x50\x45")
+  if sample {
+    c.end_sample()
+    c.op(0x71)
+  }
   c.raw(b"\x04\x40")
-  if c.shared {
+  if c.shared && !sample {
     c.release()
   }
   c.value(scan.index)
-  c.lit(scan.increment * skip.to_uint64())
-  c.op(0x7c)
+  c.get(ITERATIONS)
+  c.lit(scan.increment)
+  c.raw(b"\x7e\x7c")
   c.set(VALUE + scan.index)
-  c.retire(count * skip)
-  // Two vector guards and the fused-fragment budget guard enclose us.
-  c.raw(b"\x0c\x03\x0b\x0b")
+  c.get(RETIRED)
+  c.get(ITERATIONS)
+  c.lit(count.to_uint64())
+  c.raw(b"\x7e\x7c")
+  c.set(RETIRED)
+  // Tier 1's budget guard ends before the fragment. Tier 2 wraps it.
+  c.with_index(0x0c, if c.short_access { 2 } else { 3 })
+  c.raw(b"\x0b\x0b")
 }

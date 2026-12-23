@@ -245,6 +245,27 @@ fn sample_load(pair : Int32, split : Int32) -> Code {
 }
 
 ///|
+/// Branch out of the current block on an odd or saturated generation.
+fn Code::begin_sample(self : Code, ptr : Int32) -> Unit {
+  self.get(self.slot(ptr) + 1)
+  self.tee(LOCK_LOW)
+  self.raw(b"\xfe\x11\x03\x00")
+  self.tee(STAMP)
+  self.raw(b"\xa7\x41\x01\x71\x0d\x00")
+  self.get(STAMP)
+  self.lit(0xfffffffffffffffeUL)
+  self.raw(b"\x51\x0d\x00")
+}
+
+///|
+fn Code::end_sample(self : Code) -> Unit {
+  self.get(LOCK_LOW)
+  self.raw(b"\xfe\x11\x03\x00")
+  self.get(STAMP)
+  self.op(0x51)
+}
+
+///|
 fn Code::sample_load(
   self : Code,
   ptr : Int32,
@@ -263,19 +284,10 @@ fn Code::sample_load(
       self.publish_word()
     }
     self.raw(b"\x02\x40")
-    self.get(self.slot(ptr) + 1)
-    self.tee(LOCK_LOW)
-    self.raw(b"\xfe\x11\x03\x00")
-    self.tee(STAMP)
-    self.raw(b"\xa7\x41\x01\x71\x0d\x00")
-    self.get(STAMP)
-    self.lit(0xfffffffffffffffeUL)
-    self.raw(b"\x51\x0d\x00")
+    self.begin_sample(ptr)
     self.scalar_load(ptr, offset, bytes)
-    self.get(LOCK_LOW)
-    self.raw(b"\xfe\x11\x03\x00")
-    self.get(STAMP)
-    self.raw(b"\x51\x0d\x01\x1a\x0b")
+    self.end_sample()
+    self.raw(b"\x0d\x01\x1a\x0b")
     self.spin(LOCK_LOW)
     self.scalar_load(ptr, offset, bytes)
     self.unlock(LOCK_LOW)
