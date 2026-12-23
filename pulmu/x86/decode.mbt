@@ -172,6 +172,31 @@ fn Reader::extended(
   }
   if b == 0x38 && self.op16 {
     let ext = self.byte()
+    if ext is (0x10 | 0x14 | 0x15 | 0x17 | 0x2a | 0x41) ||
+      ((ext & 0xe0) == 0x20 && (ext & 15) <= 5) {
+      let (dst, src) = self.xmm_pair()
+      match ext {
+        0x10 => return self.done(Blend(dst, src), 8)
+        0x14 | 0x15 => return self.done(Blend(dst, src), 32 << (ext & 1))
+        0x17 => return self.done(TestVector(dst, src), 128)
+        0x2a => {
+          guard src is Mem(_) else { raise Invalid }
+          return self.done(VectorMove(Xmm(dst), src, true), 128)
+        }
+        0x41 => return self.done(MinPosition(dst, src), 16)
+        _ => {
+          let (from, to) = match ext & 15 {
+            0 => (8, 16)
+            1 => (8, 32)
+            2 => (8, 64)
+            3 => (16, 32)
+            4 => (16, 64)
+            _ => (32, 64)
+          }
+          return self.done(Widen(dst, src, from, ext < 0x30), to)
+        }
+      }
+    }
     if ext == 0x2b {
       let (dst, src) = self.xmm_pair()
       return self.done(Narrow(dst, src, false), 16)

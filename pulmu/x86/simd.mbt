@@ -24,6 +24,24 @@ fn Reader::lane_move(self : Reader, b : Int32) -> Instruction raise DecodeError 
     return self.done(ExtractLane(self.reg(m, 32), src, self.byte()), 16)
   }
   let opcode = if b == 0xc4 { b } else { self.byte() }
+  if opcode is (0xc | 0xd | 0xe | 0xf | 0x21) {
+    let (dst, src) = self.xmm_pair()
+    let imm = self.byte()
+    if opcode == 0xf {
+      return self.done(AlignRight(dst, src, imm), 128)
+    }
+    if opcode == 0x21 {
+      return self.done(InsertFloat(dst, src, imm), 32)
+    }
+    let bytes = if opcode == 0xe { 2 } else if opcode == 0xd { 8 } else { 4 }
+    return self.shuffle(dst, src, i => {
+      if (imm & (1 << (i / bytes))) != 0 {
+        i + 16
+      } else {
+        i
+      }
+    })
+  }
   if opcode == 0x40 || opcode == 0x41 {
     let (dst, src) = self.xmm_pair()
     return self.done(Dot(dst, src, self.byte()), 32 << (opcode & 1))
@@ -184,6 +202,14 @@ fn packed_kind(b : Int32) -> (Packed, Int32)? {
     0x65 => Some((Greater, 16))
     0x66 => Some((Greater, 32))
     0x137 => Some((Greater, 64))
+    0x138 => Some((MinS, 8))
+    0x139 => Some((MinS, 32))
+    0x13a => Some((MinU, 16))
+    0x13b => Some((MinU, 32))
+    0x13c => Some((MaxS, 8))
+    0x13d => Some((MaxS, 32))
+    0x13e => Some((MaxU, 16))
+    0x13f => Some((MaxU, 32))
     0xda => Some((MinU, 8))
     0xde => Some((MaxU, 8))
     0xea => Some((MinS, 16))

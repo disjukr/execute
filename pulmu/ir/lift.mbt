@@ -464,6 +464,12 @@ pub fn lift(
         )
       }
     }
+    Blend(dst, src) => s.blend(dst, src, w)
+    Widen(dst, src, from, signed) => s.widen(dst, src, from, w, signed)
+    TestVector(dst, src) => s.test_vector(dst, src)
+    MinPosition(dst, src) => s.min_position(dst, src)
+    InsertFloat(dst, src, mode) => s.insert_float(dst, src, mode)
+    AlignRight(dst, src, n) => s.align_right(dst, src, n)
     PackedOp(op, dst, src) => {
       let (lo, hi) = s.read_vector(src, true)
       let slot = XMM + 2 * dst

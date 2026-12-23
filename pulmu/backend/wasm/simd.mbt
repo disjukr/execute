@@ -94,10 +94,16 @@ fn Code::packed(
           32 => 59
           _ => 217
         }
-      MinU => 119
-      MaxU => 121
-      MinS => 150
-      MaxS => 152
+      MinU | MaxU | MinS | MaxS => {
+        let base = match width {
+          8 => 118
+          16 => 150
+          _ => 182
+        }
+        base +
+        (if op is (MinU | MaxU) { 1 } else { 0 }) +
+        (if op is (MaxS | MaxU) { 2 } else { 0 })
+      }
       Average =>
         match width {
           8 => 123
