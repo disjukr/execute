@@ -594,7 +594,7 @@ export class PagedCpu {
         if (!n) throw Error("Paged translation did not enter its starting block");
       } else break;
     }
-    if (this.#next && this.#options.pages) {
+    if (this.#next && this.#options.pages && this.#options.pages.promotions !== false) {
       for (let i = this.#live.hotCount(); i; --i) {
         const pc = unsigned(this.#live.takeHot());
         const region = this.#regions.get(pc & MASK);
