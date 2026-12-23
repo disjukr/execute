@@ -36,10 +36,10 @@ test "baseline fragments retain the scan induction variable and zero test" {
     @optimize.scan(blocks[0].step) is Some({ index: 0, width: 1, .. }),
   )
   // TEST byte ptr [rcx],0x7f and CMP byte ptr [rcx],1 stop on other data.
-  for code in [
-    b"\xf6\x01\x7f\x48\x8d\x49\x01\x75\xf7",
-    b"\x80\x39\x01\x48\x8d\x49\x01\x75\xf7",
-  ] {
+  for
+    code in [
+      b"\xf6\x01\x7f\x48\x8d\x49\x01\x75\xf7", b"\x80\x39\x01\x48\x8d\x49\x01\x75\xf7",
+    ] {
     let blocks = @optimize.baseline(sequence(code))
     assert_true(@optimize.scan(blocks[0].step) is None)
   }

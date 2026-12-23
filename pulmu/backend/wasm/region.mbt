@@ -278,8 +278,8 @@ pub fn emit(
           c.op(0x0b)
         }
         if compare is Some(plan) {
-          if fragment.start == 0 {
-            c.value(plan.left)
+          if fragment.start == 0 && plan.range is Indexed(_, _, left) {
+            c.value(left)
             c.set(REMAINDER)
           } else {
             c.compare_tail(plan)
@@ -299,7 +299,20 @@ pub fn emit(
       c.set(STOP)
       c.with_index(0x0c, depth + 1)
       c.op(0x0b)
-      for fragment in @optimize.baseline(block.steps) {
+      let parts = @optimize.baseline(block.steps)
+      let compare = if paged && image is Some(snapshot) {
+        if parts.length() == 1 {
+          @optimize.terminated_compare(snapshot, blocks, labels, block, parts)
+        } else {
+          @optimize.compare_loop(snapshot, blocks, labels, block, parts)
+        }
+      } else {
+        None
+      }
+      if compare is Some({ range: Terminated(cursor, _, _), .. }) {
+        c.cached_read(cursor)
+      }
+      for fragment in parts {
         let count = fragment.end - fragment.start
         let scan = if cycle && paged && count == block.steps.length() {
           @optimize.scan(fragment.step)
@@ -313,6 +326,14 @@ pub fn emit(
           scan~,
           single=Some(fragment.single_page),
         )
+        if compare is Some(plan) {
+          if fragment.start == 0 && plan.range is Indexed(_, _, left) {
+            c.value(left)
+            c.set(REMAINDER)
+          } else {
+            c.compare_tail(plan)
+          }
+        }
       }
     } else {
       for i, step in block.steps {

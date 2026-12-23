@@ -248,20 +248,33 @@ fn sample_load(pair : Int32, split : Int32) -> Code {
 /// Branch out of the current block on an odd or saturated generation.
 fn Code::begin_sample(self : Code, ptr : Int32) -> Unit {
   self.get(self.slot(ptr) + 1)
-  self.tee(LOCK_LOW)
+  self.start_generation(LOCK_LOW, STAMP)
+}
+
+///|
+fn Code::start_generation(
+  self : Code,
+  word : Int32,
+  generation : Int32,
+) -> Unit {
+  self.tee(word)
   self.raw(b"\xfe\x11\x03\x00")
-  self.tee(STAMP)
+  self.tee(generation)
   self.raw(b"\xa7\x41\x01\x71\x0d\x00")
-  self.get(STAMP)
+  self.get(generation)
   self.lit(0xfffffffffffffffeUL)
   self.raw(b"\x51\x0d\x00")
 }
 
 ///|
-fn Code::end_sample(self : Code) -> Unit {
-  self.get(LOCK_LOW)
+fn Code::end_sample(
+  self : Code,
+  word~ : Int32 = LOCK_LOW,
+  generation~ : Int32 = STAMP,
+) -> Unit {
+  self.get(word)
   self.raw(b"\xfe\x11\x03\x00")
-  self.get(STAMP)
+  self.get(generation)
   self.op(0x51)
 }
 
@@ -305,12 +318,12 @@ fn Code::sample_load(
 }
 
 ///|
-fn Code::release(self : Code) -> Unit {
+fn Code::release(self : Code, pair~ : Bool = false) -> Unit {
   if self.batch {
     self.publish_word()
     return
   }
-  if self.paged && !self.short_access {
+  if self.paged && (!self.short_access || pair) {
     self.get(LOCK_HIGH)
     self.raw(b"\x50\x45\x04\x40")
     self.unlock(LOCK_HIGH)
