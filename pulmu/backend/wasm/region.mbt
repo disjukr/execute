@@ -36,10 +36,11 @@ fn Code::step(
       continue
     }
     let node = step.nodes[i]
-    if self.batch && node is Check(a, _, _, _) {
+    if (self.batch || (self.short_access && !self.shared)) &&
+      node is Check(a, _, _, _) {
       self.bank = translation_bank(step, a)
     }
-    if grouped_reads && node is Load(ptr, _, _) {
+    if grouped_reads && self.shared && node is Load(ptr, _, _) {
       if !sampled {
         self.sample_group(step, ptr)
         sampled = true
@@ -314,7 +315,7 @@ pub fn emit(
       c.op(0x0b)
       let parts = @optimize.baseline(
         block.steps,
-        group_reads=c.short_access && c.versioned,
+        group_reads=c.short_access && (c.versioned || !c.shared),
       )
       let compare = if paged && image is Some(snapshot) {
         if parts.length() == 1 {

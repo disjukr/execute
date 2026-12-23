@@ -149,7 +149,7 @@ EXPORT("pulmuLeaf") uint64_t pulmu_leaf(uint64_t *f, uint64_t base_pc,
 }
 
 __attribute__((import_module("browser"),import_name("pulmuRun")))
-extern uint64_t run_pulmu_cpu(uint64_t *frame,uint64_t budget,unsigned compat);
+extern uint64_t run_pulmu_cpu(uint64_t *frame,uint64_t budget,unsigned compat,unsigned sole_thread);
 
 static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *offset)
 {
@@ -180,7 +180,11 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
         if (r->is_compat) {
             for (unsigned i=0;i<4;i++) f[120+i]=f[62+i]==0x63 ? r->tls_base[0] : 0;
         }
-        const uint64_t retired=run_pulmu_cpu(f,cpu->budget,r->is_compat);
+        /* The registration list changes under the mapping writer lock,
+         * before a new guest worker can run. A sleeping or suspended peer
+         * still counts. Keep the decision local to this CPU invocation. */
+        const unsigned sole=active==&main_thread && !main_thread.next;
+        const uint64_t retired=run_pulmu_cpu(f,cpu->budget,r->is_compat,sole);
         cpu->budget-=retired;
         cpu->icount+=retired;
         reason=f[124];

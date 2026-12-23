@@ -426,6 +426,7 @@ export class PagedCpu {
     const deopt = !!this.#live && !!this.#options.deopt;
     const bytes = this.#compiler.compile([pc], this.#maximum, {
       ...this.#options, deopt, installed: region.entries.keys(), across: !!this.#next,
+      shared: this.#options.soleThread ? false : this.#options.shared,
     });
     const starts = [];
     let local = true;
@@ -446,7 +447,9 @@ export class PagedCpu {
     artifact.compileMs = performance.now() - begin;
     if (artifact.tier === 1) this.#recordCost(artifact.compileMs);
     this.#install(base, region, artifact);
-    if (local) region.channel?.publish(artifact);
+    // A sole-thread region belongs to the worker that proved exclusivity.
+    // It may still accept fully synchronized shared modules and DLL packs.
+    if (local && !this.#options.soleThread) region.channel?.publish(artifact);
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
     this.#options.onCompile?.({ pc, base, size: bytes.length, entries: region.entries.size });
     return true;

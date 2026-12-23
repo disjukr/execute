@@ -168,9 +168,17 @@ vector pairs always use the exclusive path. Generated page keys
 include the sharing mode, so modules compiled for four-byte words
 cannot enter a versioned process.
 
+The Windows host certifies a sole guest thread under its mapping read
+lease. Only that invocation can select a worker-local CPU whose baseline
+modules omit the data locks. These modules never enter the page registry.
+The interpreter, repairs and incoming shared modules retain their normal
+locks. Registering a second thread requires the mapping writer lease,
+and even a suspended peer selects the synchronized CPU on the next call.
+
 Baseline loops may retain one versioned stripe across ordinary stores
-and reads of that stripe. They publish it before a page callback,
-another stripe, a barrier or any exit. Backedges periodically publish
+and sample reads of another stripe without waiting. They publish it
+before a page callback, another acquisition, a barrier or any exit.
+Backedges periodically publish
 even in a polling loop, independently of the remaining CPU budget.
 
 Each page caches decoded instructions. The committed frame, pending
