@@ -63,6 +63,7 @@ export class PagedCpu {
   #compiler;
   #regions = new Map();
   #pending = new Map();
+  #samples;
   #active;
   #options;
   #env;
@@ -94,7 +95,8 @@ export class PagedCpu {
     this.frame[LOCK] = lock ?? 0n;
     this.#warmup = options.tier === 0 ? 0 : options.warmup ?? 0;
     if (this.#warmup || options.tier === 0) {
-      this.#live = this.#compiler.connect(frame, maximum, this.#env, lock !== null);
+      this.#live = this.#compiler.connect(frame, maximum, this.#env, lock !== null, options.trace);
+      if (this.#live && options.trace) this.#samples = [];
       if (this.#live && options.linked !== false) this.#version = space.codeVersion;
       if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
     }
@@ -114,6 +116,23 @@ export class PagedCpu {
     this.#frame = frame;
     this.frame[LOCK] = this.#lock ?? 0n;
     this.#live?.bindFrame(frame);
+  }
+
+  profile() {
+    const result = [];
+    for (let i = 0; i < (this.#samples?.length ?? 0); ++i) {
+      const calls = unsigned(this.#live.jitMetric(i, 0));
+      if (!calls) continue;
+      result.push({ ...this.#samples[i], calls, retired: unsigned(this.#live.jitMetric(i, 1)),
+        longest: unsigned(this.#live.jitMetric(i, 2)) });
+    }
+    return result;
+  }
+
+  counters() {
+    const read = i => unsigned(this.#live.jitCounter(i));
+    const calls = read(0), baseline = read(1), tier2Retired = read(2), precompiledRetired = read(3);
+    return { calls, retired: baseline + tier2Retired + precompiledRetired, tier2Retired, precompiledRetired };
   }
 
   invalidate() {
@@ -193,6 +212,7 @@ export class PagedCpu {
   }
 
   #install(base, region, artifact) {
+    const begin = this.#options.onInstall && performance.now();
     this.#activate(base, region);
     const run = new WebAssembly.Instance(artifact.module, { env: this.#env }).exports.f;
     const entry = { run, tier: artifact.tier };
@@ -207,9 +227,10 @@ export class PagedCpu {
       if ((region.entries.get(start)?.tier ?? 0) >= entry.tier) continue;
       if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
       region.entries.set(start, entry);
-      this.#live?.markJit(base, start, run, threshold);
+      this.#live?.markJit(base, start, run, threshold, entry.tier);
+      this.#samples?.push({ pc: start, tier: entry.tier, cache: artifact.cache });
     }
-    this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts });
+    this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
   }
 
   #compile(pc, base, region) {

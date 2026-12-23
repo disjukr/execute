@@ -25,12 +25,12 @@ export class Compiler {
 
   // The flat compiler has no imports. A live interpreter is connected
   // explicitly to the same mapping, page callback and lock as its JIT.
-  connect(frame, maximum, env, shared) {
+  connect(frame, maximum, env, shared, trace = false) {
     const vm = this.#vm;
     if (!vm.connect) return;
     const adapter = new WebAssembly.Module(this.#output(vm.adapter(maximum)));
     const { page, load, store, sync } = new WebAssembly.Instance(adapter, { env }).exports;
-    vm.connect(frame, Number(shared), page, load, store, sync);
+    vm.connect(frame, Number(shared), page, load, store, sync, Number(trace));
     return vm;
   }
 

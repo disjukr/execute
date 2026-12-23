@@ -235,10 +235,7 @@ extern double pulmu_clock(void);
 
 /* Trace-only worker times. The guest's QPC can be paced by a frame clock
  * and must never be changed by a compiler diagnostic. */
-EXPORT("tracePulmu") void trace_pulmu(void) { active->trace_pulmu = 1; }
-EXPORT("cpuMs") double cpu_ms(void) { return active ? active->cpu_ms : 0; }
 EXPORT("pulmuMs") double pulmu_ms(void) { return active ? active->pulmu_ms : 0; }
-EXPORT("serviceMs") double service_ms(void) { return active ? active->service_ms : 0; }
 
 extern uint64_t pulmu_ready_code(uint64_t cpu, uint64_t va, uint64_t len);
 EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t cpu, uint64_t va, uint64_t len) {

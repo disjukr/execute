@@ -129,6 +129,9 @@ EXPORT("jitSlots") unsigned jit_slots(void) { return KW_SHARED_JIT_SLOTS; }
 EXPORT("jitVersions") uint64_t *jit_versions(void) { return active->jit_versions; }
 #include "pulmu.h"
 #endif
+EXPORT("tracePulmu") void trace_pulmu(void) { active->trace_pulmu = 1; }
+EXPORT("cpuMs") double cpu_ms(void) { return active ? active->cpu_ms : 0; }
+EXPORT("serviceMs") double service_ms(void) { return active ? active->service_ms : 0; }
 static uint8_t *ram;
 static uint64_t base, gates;
 #include "builtin-leaf.h"

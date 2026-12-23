@@ -1,11 +1,22 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Trace-only storage never retains an executable function or page after
+/// invalidation. Keep successive translations at the same PC distinct.
+priv struct Sample {
+  mut calls : UInt64
+  mut retired : UInt64
+  mut longest : UInt64
+}
+
+///|
 /// Charge actual retired instructions inside a chain. An entry can
 /// request promotion only once, even when a loop never returns to JS.
 priv struct Entry {
   code : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64]
   mut remaining : UInt64
+  tier : Int32
+  sample : Sample?
 }
 
 ///|
@@ -24,6 +35,8 @@ priv struct Live {
   bus : @interpreter.Bus
   pages : Map[UInt64, Page]
   ready : Array[UInt64]
+  counters : FixedArray[UInt64]?
+  records : Array[Sample]
 }
 
 ///|
@@ -47,10 +60,22 @@ pub fn connect(
   load : FuncRef[(UInt64, Int32) -> UInt64],
   store : FuncRef[(UInt64, Int32, UInt64) -> UInt64],
   sync : FuncRef[(UInt64, Int32) -> UInt64],
+  trace : Bool,
 ) -> Unit {
   let bus : @interpreter.Bus = { frame, shared, page, load, store, sync, }
   let cpu = @interpreter.Cpu::new(0UL, 0, bus=Some(bus))
-  live.val = Some({ cpu, bus, pages: Map([]), ready: [], })
+  live.val = Some({
+    cpu,
+    bus,
+    pages: Map([]),
+    ready: [],
+    records: [],
+    counters: if trace {
+      Some(FixedArray::make(4, 0UL))
+    } else {
+      None
+    },
+  })
 }
 
 ///|
@@ -109,10 +134,38 @@ pub fn mark_jit(
   pc : UInt64,
   run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
   remaining : UInt64,
+  tier : Int32,
 ) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
     page.visits[pc] = -1
-    page.entries[pc] = { code: run, remaining, }
+    let sample = if l.counters is Some(_) {
+      let s : Sample = { calls: 0UL, retired: 0UL, longest: 0UL, }
+      l.records.push(s)
+      Some(s)
+    } else {
+      None
+    }
+    page.entries[pc] = { code: run, remaining, tier, sample, }
+  }
+}
+
+///|
+/// Calls, retired baseline instructions, optimized instructions and AOT.
+#export_name("jitCounter")
+pub fn jit_counter(slot : Int32) -> UInt64 {
+  guard live.val is Some(l) && l.counters is Some(c) else { return 0UL }
+  c[slot]
+}
+
+///|
+#export_name("jitMetric")
+pub fn jit_metric(index : Int32, slot : Int32) -> UInt64 {
+  guard live.val is Some(l) else { return 0UL }
+  let s = l.records[index]
+  match slot {
+    0 => s.calls
+    1 => s.retired
+    _ => s.longest
   }
 }
 
@@ -172,6 +225,17 @@ pub fn run_chain(
   let mut entry = l.pages[origin].entries[pc]
   while true {
     let n = (entry.code)(frame, origin, 0UL, 0UL, budget - retired)
+    if l.counters is Some(c) {
+      c[0] += 1UL
+      c[entry.tier] += n
+      if entry.sample is Some(s) {
+        s.calls += 1UL
+        s.retired += n
+        if n > s.longest {
+          s.longest = n
+        }
+      }
+    }
     if entry.remaining != 0UL {
       if n >= entry.remaining {
         entry.remaining = 0UL
