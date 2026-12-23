@@ -318,13 +318,18 @@ fn Code::sample_load(
       self.raw(b"\x04\x40")
       self.scalar_load(ptr, offset, bytes)
       self.raw(b"\x0c\x01\x0b")
-      self.publish_word()
     }
     self.raw(b"\x02\x40")
-    self.begin_sample(ptr)
+    // Sampling another stripe cannot block. Do not disturb the
+    // writer's generation unless we actually need to wait.
+    self.get(self.slot(ptr) + 1)
+    self.start_generation(LOCK_HIGH, CARRY_OUT)
     self.scalar_load(ptr, offset, bytes)
-    self.end_sample()
+    self.end_sample(word=LOCK_HIGH, generation=CARRY_OUT)
     self.raw(b"\x0d\x01\x1a\x0b")
+    self.publish_word()
+    self.get(LOCK_HIGH)
+    self.set(LOCK_LOW)
     self.spin(LOCK_LOW)
     self.scalar_load(ptr, offset, bytes)
     self.unlock(LOCK_LOW)

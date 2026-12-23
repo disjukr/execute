@@ -36,6 +36,9 @@ fn Code::step(
       continue
     }
     let node = step.nodes[i]
+    if self.batch && node is Check(a, _, _, _) {
+      self.bank = translation_bank(step, a)
+    }
     if grouped_reads && node is Load(ptr, _, _) {
       if !sampled {
         self.sample_group(step, ptr)

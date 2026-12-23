@@ -33,9 +33,41 @@ fn Code::page_tag(self : Code) -> Unit {
 }
 
 ///|
-fn Code::translate(self : Code, write : Bool, depth : Int32) -> Unit {
-  let tag = if write { SIZE } else { BASE }
-  let frame = if write { WRITE_FRAME } else { DATA }
+/// Keep the stack, segment-relative data and static addresses from
+/// evicting an ordinary data stream. Only the full page tag can hit.
+/// Each bank has separate read and write (tag, frame, stripe) triples.
+fn translation_bank(step : @ir.Step, a : Int32) -> Int32 {
+  if a < @ir.SLOTS {
+    return if a == @ir.SP { BANK } else { 0 }
+  }
+  match step.nodes[a - @ir.SLOTS] {
+    Bin(Add, base, index) =>
+      if base == @ir.SP || index == @ir.SP {
+        BANK
+      } else if base == @ir.FS_BASE || base == @ir.GS_BASE {
+        BANK + 6
+      } else if index >= @ir.SLOTS &&
+        step.nodes[index - @ir.SLOTS] is CodeAddress(_) {
+        BANK + 12
+      } else {
+        0
+      }
+    Bin(Sub, base, _) if base == @ir.SP => BANK
+    Literal(_) | CodeAddress(_) => BANK + 12
+    _ => 0
+  }
+}
+
+///|
+fn Code::translate(self : Code, write : Bool, depth : Int32) -> Int32 {
+  let (tag, frame, word) = if self.bank != 0 {
+    let first = self.bank + (if write { 3 } else { 0 })
+    (first, first + 1, first + 2)
+  } else if write {
+    (SIZE, WRITE_FRAME, WRITE_WORD)
+  } else {
+    (BASE, DATA, READ_WORD)
+  }
   self.page_tag()
   self.get(tag)
   self.raw(b"\x52\x04\x40")
@@ -63,7 +95,7 @@ fn Code::translate(self : Code, write : Bool, depth : Int32) -> Unit {
   if self.short_access && self.shared {
     // A stripe is a function of the physical page, not of its offset.
     self.stripe(FRAME, frame)
-    self.set(if write { WRITE_WORD } else { READ_WORD })
+    self.set(word)
   }
   if write {
     self.get(ALIAS)
@@ -81,6 +113,7 @@ fn Code::translate(self : Code, write : Bool, depth : Int32) -> Unit {
   self.get(TARGET)
   self.lit(4095UL)
   self.raw(b"\x83\x7c")
+  word
 }
 
 ///|
@@ -135,9 +168,9 @@ fn Code::map_operand(
   }
   self.value(a)
   self.set(TARGET)
-  self.translate(write, depth)
+  let word = self.translate(write, depth)
   if self.short_access && self.shared {
-    self.get(if write { WRITE_WORD } else { READ_WORD })
+    self.get(word)
     self.set(self.slot(id) + 1)
   } else if self.shared {
     // For one-page operands both lock inputs select the same stripe.
@@ -152,7 +185,7 @@ fn Code::map_operand(
     self.lit(1UL)
     self.op(0x7c)
     self.set(TARGET)
-    self.translate(write, depth + 1)
+    ignore(self.translate(write, depth + 1))
     self.set(self.slot(id) + 1)
     self.op(0x0b)
     self.get(FIRST)

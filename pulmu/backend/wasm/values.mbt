@@ -58,7 +58,10 @@ const OWNER = 27
 const SINCE = 28
 
 ///|
-const VALUE = 29
+const BANK = 29
+
+///|
+const VALUE : Int32 = BANK + 3 * 6
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
