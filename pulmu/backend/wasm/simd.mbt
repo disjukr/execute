@@ -257,6 +257,26 @@ fn Code::shuffle(
   lo : UInt64,
   hi : UInt64,
 ) -> Unit {
+  // SHUFPS may name a different input vector for the upper lanes,
+  // even when both operands designate the same XMM register.
+  let x = lo & 31UL
+  let y = hi & 31UL
+  if (x & 3UL) == 0UL &&
+    (x & 7UL) == (y & 7UL) &&
+    lo == 0x0302010003020100UL + x * 0x0101010101010101UL &&
+    hi == 0x0302010003020100UL + y * 0x0101010101010101UL {
+    let ids = [a, b, c, d]
+    let source = ids[x.to_int() >> 3]
+    if ids[y.to_int() >> 3] == source {
+      self.value(source)
+      if (x & 4UL) != 0UL {
+        self.lit(32UL)
+        self.op(0x88)
+      }
+      self.raw(b"\xa7\xfd\x11")
+      return
+    }
+  }
   self.vector(a, b)
   self.vector(c, d)
   self.raw(b"\xfd\x0d")
