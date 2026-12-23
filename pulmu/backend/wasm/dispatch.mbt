@@ -9,6 +9,7 @@ fn Code::lookup(
   lo : Int32,
   hi : Int32,
   depth : Int32,
+  plans : Array[@optimize.Plan]?,
 ) -> Unit {
   if hi - lo <= 3 {
     for k = lo; k < hi; k = k + 1 {
@@ -18,22 +19,47 @@ fn Code::lookup(
       c.value(@ir.PC)
       c.address(pc)
       c.op(0x51)
-      c.with_index(0x0d, depth)
+      if plans is Some(flow) && !flow[index].guards.is_empty() {
+        // Direct links bypass lookup entirely. Independently entered
+        // blocks must prove the same assumptions or resume at this PC.
+        c.raw(b"\x04\x40")
+        for fact in flow[index].guards {
+          c.value(fact.slot)
+          if fact.mask != 0xffffffffffffffffUL {
+            c.lit(fact.mask)
+            c.op(0x83)
+          }
+          c.lit(fact.expected)
+          c.raw(b"\x52\x04\x40")
+          c.lit(24UL)
+          c.set(STOP)
+          c.with_index(0x0c, depth + 4)
+          c.op(0x0b)
+        }
+        c.with_index(0x0c, depth + 1)
+        c.op(0x0b)
+      } else {
+        c.with_index(0x0d, depth)
+      }
     }
   } else {
     let mid = (lo + hi) / 2
     c.value(@ir.PC)
     c.address(ordered[mid].0)
     c.raw(b"\x54\x04\x40")
-    c.lookup(ordered, lo, mid, depth + 1)
+    c.lookup(ordered, lo, mid, depth + 1, plans)
     c.op(0x05)
-    c.lookup(ordered, mid, hi, depth + 1)
+    c.lookup(ordered, mid, hi, depth + 1, plans)
     c.op(0x0b)
   }
 }
 
 ///|
-fn Code::dispatch(c : Code, blocks : Array[@cfg.Block]) -> Map[UInt64, Int32] {
+fn Code::dispatch(
+  c : Code,
+  blocks : Array[@cfg.Block],
+  plans : Array[@optimize.Plan]?,
+) -> Map[UInt64, Int32] {
   let labels = Map([])
   let ordered = []
   for index, block in blocks {
@@ -42,7 +68,7 @@ fn Code::dispatch(c : Code, blocks : Array[@cfg.Block]) -> Map[UInt64, Int32] {
   }
   ordered.sort_by((a, b) => a.0.compare(b.0))
   c.raw(b"\x02\x40")
-  c.lookup(ordered, 0, blocks.length(), 0)
+  c.lookup(ordered, 0, blocks.length(), 0, plans)
   c.lit(1UL)
   c.set(STOP)
   c.raw(b"\x0c\x02\x0b\x03\x40")

@@ -4,7 +4,7 @@ import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
 const MASK = ~4095n;
-const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, SHORT_SLICE = 24n;
+const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n;
 const unsigned = n => BigInt.asUintN(64, n);
 
 // Standalone page service. An embedder with its own page tables may
@@ -339,14 +339,17 @@ export class PagedCpu {
           : run(this.#frame, base, 0n, 0n, budget - retired));
       }
       retired += n;
-      if (f[STOP] === SHORT_SLICE) {
+      if (f[STOP] === DEOPT) {
         // A typed chain can stop in a different module than its entry.
         // The current PC and the exact remaining budget belong to that
         // page. Neither the failing instruction nor its effects ran yet.
         const at = f[PC] & MASK, current = this.#regions.get(at);
         if (!current || !this.#live || retired >= budget) throw Error("Invalid Pulmu deoptimization");
         this.#activate(at, current);
-        retired += unsigned(this.#live.runPage(budget-retired, -1));
+        const resumed = unsigned(this.#live.runPage(budget-retired, -1));
+        retired += resumed;
+        n += resumed;
+        if (f[STOP] === TRUNCATED && current.code.length === 4096) this.#fetchFault(at + 4096n);
       }
       if (f[STOP] === CODE_CHANGED) {
         if (this.#space.epoch() === epoch) this.invalidate();

@@ -178,9 +178,23 @@ pub fn optimize(
   split_stores~ : Bool = false,
   private_memory~ : Bool = false,
 ) -> Array[Fragment] {
+  analyze(
+    steps,
+    split_stores,
+    private_memory,
+    FixedArray::make(@ir.SLOTS, any_bits),
+  )
+}
+
+///|
+fn analyze(
+  steps : Array[@ir.Step],
+  split_stores : Bool,
+  private_memory : Bool,
+  inputs : FixedArray[Bits],
+) -> Array[Fragment] {
   let fragments = []
   let mut memory = if private_memory { Some(Memory::new()) } else { None }
-  let inputs = FixedArray::make(@ir.SLOTS, any_bits)
   let mut start = 0
   for i = 1; i <= steps.length(); i = i + 1 {
     if i == steps.length() ||
@@ -201,7 +215,8 @@ pub fn optimize(
       )
       fragments.push(fragment)
       memory = next
-      if steps[i - 1].branches || steps[i - 1].event is Some(_) {
+      if i < steps.length() &&
+        (steps[i - 1].branches || steps[i - 1].event is Some(_)) {
         inputs.fill(any_bits)
         memory = None
       }

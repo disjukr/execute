@@ -5,6 +5,7 @@
 /// that cannot be lowered. A successor can be outside the snapshot.
 pub(all) struct Block {
   pc : UInt64
+  root : Bool
   steps : Array[@ir.Step]
   successors : Array[UInt64]
 }
@@ -94,6 +95,7 @@ pub fn discover(
   for pc in entries {
     enqueue(pc)
   }
+  let roots = work.length()
   for i = 0; i < work.length(); i = i + 1 {
     let mut pc = work[i]
     while can_enter(pc) && !installed.contains(pc) {
@@ -121,7 +123,7 @@ pub fn discover(
     }
   }
   let blocks = []
-  for pc in work {
+  for index, pc in work {
     let steps = []
     let mut addr = pc
     while decoded.get(addr) is Some(step) {
@@ -132,7 +134,12 @@ pub fn discover(
       addr = step.next
     }
     if steps.length() > 0 {
-      blocks.push({ pc, steps, successors: targets(steps[steps.length() - 1]), })
+      blocks.push({
+        pc,
+        root: index < roots,
+        steps,
+        successors: targets(steps[steps.length() - 1]),
+      })
     }
   }
   blocks

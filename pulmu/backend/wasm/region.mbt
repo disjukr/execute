@@ -135,7 +135,12 @@ pub fn emit(
   let mut scratch = 0
   c.raw(b"\x02\x40\x03\x40")
   c.yield_if_spent(1)
-  let labels = c.dispatch(blocks)
+  let plans = if optimize && paged && deopt {
+    Some(@optimize.specialize(blocks))
+  } else {
+    None
+  }
+  let labels = c.dispatch(blocks, plans)
   for index, block in blocks {
     c.op(0x0b)
     // A self edge can stay in its own Wasm loop, bypassing the region
@@ -147,11 +152,11 @@ pub fn emit(
     let depth = blocks.length() - index + 1 + cycle.to_int()
     let mut terminal = block.steps[block.steps.length() - 1]
     if optimize {
-      let parts = @optimize.optimize(
-        block.steps,
-        split_stores=paged,
-        private_memory~,
-      )
+      let parts = if plans is Some(flow) {
+        flow[index].parts
+      } else {
+        @optimize.optimize(block.steps, split_stores=paged, private_memory~)
+      }
       let compare = if paged && image is Some(snapshot) {
         @optimize.compare_loop(snapshot, blocks, labels, block, parts)
       } else {
