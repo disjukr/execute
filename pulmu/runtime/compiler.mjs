@@ -23,8 +23,14 @@ export class Compiler {
 
   probe(pc) { return this.#vm.probe(pc); }
 
-  compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false } = {}) {
+  blocks() {
     const vm = this.#vm;
+    return Array.from({ length: vm.blockCount() }, (_, i) => BigInt.asUintN(64, vm.blockPc(i)));
+  }
+
+  compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, installed } = {}) {
+    const vm = this.#vm;
+    if (installed) for (const pc of installed) vm.installed(pc);
     for (const pc of entries) vm.entry(pc);
     const size = vm.compile(Number(follow), maximum, tier, Number(shared), Number(paged));
     if (!size) return null;

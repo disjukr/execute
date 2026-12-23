@@ -3,11 +3,18 @@
 ///|
 priv struct Translation {
   entries : Array[UInt64]
+  installed : Map[UInt64, Bool]
+  starts : Array[UInt64]
   mut bytes : Bytes
 }
 
 ///|
-let product : Translation = { entries: [], bytes: b"", }
+let product : Translation = {
+  entries: [],
+  installed: Map([]),
+  starts: [],
+  bytes: b"",
+}
 
 ///|
 #export_name("probe")
@@ -33,6 +40,24 @@ pub fn entry(pc : UInt64) -> Unit {
 }
 
 ///|
+#export_name("installed")
+pub fn installed(pc : UInt64) -> Unit {
+  product.installed[pc] = true
+}
+
+///|
+#export_name("blockCount")
+pub fn block_count() -> Int32 {
+  product.starts.length()
+}
+
+///|
+#export_name("blockPc")
+pub fn block_pc(index : Int32) -> UInt64 {
+  product.starts[index]
+}
+
+///|
 #export_name("compile")
 pub fn compile(
   follow : Bool,
@@ -41,8 +66,18 @@ pub fn compile(
   shared : Bool,
   paged : Bool,
 ) -> Int32 {
-  let blocks = @cfg.discover(session.image, product.entries, follow~)
+  let blocks = @cfg.discover(
+    session.image,
+    product.entries,
+    follow~,
+    installed=product.installed,
+  )
   product.entries.clear()
+  product.installed.clear()
+  product.starts.clear()
+  for block in blocks {
+    product.starts.push(block.pc)
+  }
   product.bytes = if blocks.is_empty() {
     b""
   } else {

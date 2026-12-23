@@ -103,7 +103,7 @@ export class PagedCpu {
     const code = new Uint8Array(length);
     code.set(new Uint8Array(memory.buffer, Number(first), 4096));
     if (last !== -1n) code.set(new Uint8Array(memory.buffer, Number(last), 14), 4096);
-    const region = { code, entries: new Set() };
+    const region = { code, entries: new Map() };
     this.#regions.set(base, region);
     return region;
   }
@@ -120,10 +120,12 @@ export class PagedCpu {
       this.frame[STOP] = reason;
       return false;
     }
-    if (region.entries.has(pc)) throw Error("Missing paged entry");
-    region.entries.add(pc);
-    const bytes = this.#compiler.compile(region.entries, this.#maximum, this.#options);
-    region.run = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: this.#env }).exports.f;
+    const bytes = this.#compiler.compile([pc], this.#maximum, {
+      ...this.#options, installed: region.entries.keys(),
+    });
+    const run = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: this.#env }).exports.f;
+    for (const start of this.#compiler.blocks()) region.entries.set(start, run);
+    if (!region.entries.has(pc)) throw Error("Missing paged entry");
     return true;
   }
 
@@ -150,14 +152,15 @@ export class PagedCpu {
         this.#fetchFault(pc);
         break;
       }
-      if (!region.run && !this.#compile(pc, base, region)) break;
-      const n = unsigned(region.run(this.#frame, 0n, 0n, 0n, budget - retired));
+      if (!region.entries.has(pc) && !this.#compile(pc, base, region)) break;
+      const run = region.entries.get(pc);
+      const n = unsigned(run(this.#frame, 0n, 0n, 0n, budget - retired));
       retired += n;
       if (f[STOP] === CODE_CHANGED) {
         this.invalidate();
         f[STOP] = 0n;
       } else if (f[STOP] === NEXT) {
-        if (!n && !this.#compile(pc, base, region)) break;
+        if (!n) throw Error("Paged translation did not enter its starting block");
       } else break;
     }
     return retired;

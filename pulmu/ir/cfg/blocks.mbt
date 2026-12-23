@@ -56,12 +56,13 @@ pub fn discover(
   image : @ir.Image,
   entries : Array[UInt64],
   follow~ : Bool = true,
+  installed~ : Map[UInt64, Bool] = Map([]),
 ) -> Array[Block] {
   let starts : Map[UInt64, Bool] = Map([])
   let work = []
   let decoded : Map[UInt64, @ir.Step] = Map([])
   fn enqueue(pc : UInt64) -> Unit {
-    if image.contains(pc) && !starts.contains(pc) {
+    if image.contains(pc) && !starts.contains(pc) && !installed.contains(pc) {
       starts[pc] = true
       work.push(pc)
     }
@@ -71,7 +72,7 @@ pub fn discover(
   }
   for i = 0; i < work.length(); i = i + 1 {
     let mut pc = work[i]
-    while image.contains(pc) {
+    while image.contains(pc) && !installed.contains(pc) {
       if decoded.contains(pc) {
         enqueue(pc)
         break

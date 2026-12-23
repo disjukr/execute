@@ -28,3 +28,14 @@ test "single block compilation stops before the branch target" {
   assert_true(trap[0].steps[0].event is Some(Breakpoint))
   assert_eq(@cfg.discover(image, [0UL]).length(), 2)
 }
+
+///|
+test "incremental compilation stops at an installed entry on any edge" {
+  let image = @ir.Image::new(b"\x90\x90\x75\xfc\xc3", 0UL)
+  let installed = Map([(1UL, true), (4UL, true)])
+  let blocks = @cfg.discover(image, [0UL, 1UL, 2UL], installed~)
+  assert_eq(blocks.length(), 2)
+  assert_eq(blocks[0].steps.length(), 1)
+  assert_eq(blocks[0].successors, [1UL])
+  assert_eq(blocks[1].successors, [0UL, 4UL])
+}
