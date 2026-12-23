@@ -4,6 +4,7 @@
 /// The compiler's own memory is never part of the generated module.
 priv struct Code {
   bytes : Array[Byte]
+  used : FixedArray[Bool]
   shared : Bool
   paged : Bool
   mut held : Bool
@@ -12,7 +13,14 @@ priv struct Code {
 
 ///|
 fn Code::new(shared~ : Bool = false, paged~ : Bool = false) -> Code {
-  { bytes: [], shared, paged, held: false, simd: false, }
+  {
+    bytes: [],
+    used: FixedArray::make(@ir.SLOTS, false),
+    shared,
+    paged,
+    held: false,
+    simd: false,
+  }
 }
 
 ///|
@@ -60,6 +68,9 @@ fn Code::lit(self : Code, value : UInt64) -> Unit {
 
 ///|
 fn Code::get(self : Code, idx : Int32) -> Unit {
+  if idx >= VALUE && idx < VALUE + @ir.SLOTS {
+    self.used[idx - VALUE] = true
+  }
   self.with_index(0x20, idx)
 }
 
@@ -123,6 +134,16 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
     function.uint(locals)
   }
   function.op(0x7e)
+  // Propagate a slot through every exit only when it can participate in
+  // this region. A dirty slot can still be read at a side exit before
+  // its first write. The epilogue's local.get marks those slots too.
+  for slot, used in self.used {
+    if used {
+      function.get(FRAME)
+      function.mem(0x29, 3, slot * 8)
+      function.set(VALUE + slot)
+    }
+  }
   function.bytes.append(self.bytes)
   let functions = Code::new()
   functions.op(1)

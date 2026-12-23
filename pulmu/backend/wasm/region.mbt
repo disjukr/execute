@@ -104,11 +104,6 @@ pub fn emit(
     c.set(SIZE)
   }
   let dirty = FixedArray::make(@ir.SLOTS, false)
-  for slot in 0..<@ir.SLOTS {
-    c.get(FRAME)
-    c.mem(0x29, 3, slot * 8)
-    c.set(VALUE + slot)
-  }
   let mut scratch = 0
   c.raw(b"\x02\x40\x03\x40")
   c.yield_if_spent(1)

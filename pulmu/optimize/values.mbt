@@ -13,6 +13,7 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
     Lanes(op, w, a, b) => Lanes(op, w, rename(a), rename(b))
     Bin(op, a, b) => Bin(op, rename(a), rename(b))
     Select(c, y, z) => Select(rename(c), rename(y), rename(z))
+    TrapIf(a, reason) => TrapIf(rename(a), reason)
     Check(a, w, aligned, write) => Check(rename(a), w, aligned, write)
     Load(a, offset, w) => Load(rename(a), offset, w)
     Count(kind, a) => Count(kind, rename(a))
@@ -31,7 +32,7 @@ priv struct Values {
 
 ///|
 fn Values::add(self : Values, node : @ir.Node) -> Int32 {
-  let pure = !(node is (Check(_, _, _, _) | Load(_, _, _)))
+  let pure = !(node is (Check(_, _, _, _) | Load(_, _, _) | TrapIf(_, _)))
   if pure && self.seen.get(node) is Some(other) {
     return other
   }

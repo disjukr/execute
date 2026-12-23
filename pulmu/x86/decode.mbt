@@ -197,6 +197,8 @@ fn Reader::extended(
     0xae =>
       match self.byte() {
         0xe8 | 0xf0 | 0xf8 => self.done(Fence, width)
+        m if m < 0xc0 && (group(m) == 2 || group(m) == 3) =>
+          self.done(FloatControl(self.rm(m, 32), group(m) == 2, true), 32)
         _ => raise Unsupported
       }
     0xb0 | 0xb1 | 0xc0 | 0xc1 => {
@@ -313,6 +315,13 @@ pub fn decode(
         _ => Arithmetic
       }
       r.done(Shift(kind, dst, count, None), short)
+    }
+    0xd9 => {
+      let m = r.byte()
+      if m >= 0xc0 || !(group(m) is (5 | 7)) {
+        raise Unsupported
+      }
+      r.done(FloatControl(r.rm(m, 16), group(m) == 5, false), 16)
     }
     0xcc => r.done(System(Breakpoint), w)
     0xcd if r.byte() == 3 => r.done(System(Interrupt3), w)

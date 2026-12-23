@@ -94,6 +94,7 @@ pub fn stop() -> Int32 {
     Decode(TooLong) => 3
     Decode(Unsupported) => 4
     Decode(Invalid) => 5
+    Trap(reason, _) => reason
     Unaligned(_) => 6
     ReadFault(_) => 7
     WriteFault(_) => 8
@@ -106,7 +107,7 @@ pub fn stop() -> Int32 {
 #export_name("fault")
 pub fn fault() -> UInt64 {
   match session.cpu.stop {
-    Unaligned(addr) | ReadFault(addr) | WriteFault(addr) => addr
+    Trap(_, addr) | Unaligned(addr) | ReadFault(addr) | WriteFault(addr) => addr
     _ => 0UL
   }
 }

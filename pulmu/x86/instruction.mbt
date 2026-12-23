@@ -85,6 +85,7 @@ pub(all) enum Op {
   ExchangeAdd(Operand, Operand)
   CompareExchange(Operand, Operand)
   Fence
+  FloatControl(Operand, Bool, Bool)
   System(Event)
   Binary(Alu, Operand, Operand)
   Unary(Alu, Operand)

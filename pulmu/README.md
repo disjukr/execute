@@ -39,7 +39,10 @@ The generated module imports only `env.memory`, a shared Memory64. Its
 maximum comes from the memory descriptor supplied by the caller. The
 export `f(frame, base, offset, size, budget)` takes five i64s and returns
 the number of instructions retired as an i64. The frame holds the slots
-from [the IR](ir/step.mbt), then a stop reason and a fault address.
+from [the IR](ir/step.mbt), then a stop reason, a fault address and a lock pointer.
+ABI 3 includes segment selectors, floating-point control and status,
+the physical x87 stack and both halves of YMM registers. Only slots
+used by a region are transferred to Wasm locals.
 FlatCpu validates the host mapping and keeps the frame separate from
 guest storage. A zero budget changes neither registers nor guest memory.
 Indirect targets are linked on demand, including modified return targets.
@@ -58,7 +61,7 @@ The shared mode serializes guest memory accesses, holding the word
 across an entire locked read-modify-write. This also covers operations
 that span an alignment or page boundary. Raw users of the generated
 module set `shared: true` at compile time and put the lock address in
-frame slot 60. Omit it only for single-owner data. The interpreter
+the `LOCK` slot in [the frame layout](runtime/flat.mjs). Omit it only for single-owner data. The interpreter
 uses private storage.
 
 ## Paged execution

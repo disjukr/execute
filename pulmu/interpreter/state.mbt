@@ -6,6 +6,7 @@ pub(all) enum Stop {
   Budget
   Outside
   Decode(@x86.DecodeError)
+  Trap(Int32, UInt64)
   Unaligned(UInt64)
   ReadFault(UInt64)
   WriteFault(UInt64)
@@ -29,6 +30,9 @@ pub struct Cpu {
 pub fn Cpu::new(data_base : UInt64, size : Int32, paged~ : Bool = false) -> Cpu {
   let values = FixedArray::make(@ir.SLOTS, 0UL)
   values[@ir.REST] = 0x202UL
+  values[@ir.MXCSR] = 0x1f80UL
+  values[@ir.FCW] = 0x37fUL
+  values[@ir.FTW] = 0xffffUL
   {
     data: FixedArray::make(size, 0),
     data_base,

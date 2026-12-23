@@ -39,7 +39,40 @@ pub const GS_BASE = 25
 pub const XMM = 26
 
 ///|
-pub const SLOTS = 58
+pub const MXCSR = 58
+
+///|
+pub const FCW = 59
+
+///|
+pub const FSW = 60
+
+///|
+pub const FTW = 61
+
+///|
+/// ES, CS, SS, DS, FS and GS in x86 segment-register order.
+pub const SEGMENTS = 62
+
+///|
+pub const FIP = 68
+
+///|
+pub const FDP = 69
+
+///|
+pub const FOP = 70
+
+///|
+/// The eight physical x87 registers retain all 80 bits in two slots each.
+pub const ST = 72
+
+///|
+/// Upper 128 bits of each YMM register. XMM aliases the low half.
+pub const YMM_HIGH = 88
+
+///|
+pub const SLOTS = 120
 
 ///|
 #derive(Eq, Hash)
@@ -75,6 +108,7 @@ pub(all) enum Node {
   ByteSwap(Int32, Int32)
   Carry(Int32, Int32, UInt64, Int32)
   Borrow(Int32, Int32, Int32)
+  TrapIf(Int32, Int32)
   Check(Int32, Int32, Bool, Bool)
   Load(Int32, Int32, Int32)
 }

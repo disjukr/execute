@@ -26,6 +26,13 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       Carry(a, b, mask, cin) =>
         @flags.carry(v[a], v[b], mask, v[cin] != 0UL).to_uint64()
       Borrow(a, b, cin) => @flags.borrow(v[a], v[b], v[cin] != 0UL).to_uint64()
+      TrapIf(a, reason) => {
+        if v[a] != 0UL {
+          self.stop = Trap(reason, step.pc)
+          return false
+        }
+        0UL
+      }
       Check(a, bytes, aligned, write) => {
         let addr = v[a]
         if aligned && (addr & (bytes - 1).to_uint64()) != 0UL {

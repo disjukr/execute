@@ -215,6 +215,12 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       }
     Carry(a, b, m, cin) => self.carry(a, b, cin, Some(m))
     Borrow(a, b, cin) => self.carry(a, b, cin, None)
+    TrapIf(a, reason) => {
+      self.value(a)
+      self.raw(b"\x50\x45")
+      self.on_fault(depth, reason, @ir.PC)
+      self.lit(0UL)
+    }
     Check(a, bytes, aligned, write) =>
       self.check(depth, a, bytes, aligned, write, id)
     Load(ptr, offset, bytes) => {

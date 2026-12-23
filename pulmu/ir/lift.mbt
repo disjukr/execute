@@ -94,6 +94,18 @@ pub fn lift(
   }
   match ins.op {
     Nop | Fence => ()
+    FloatControl(mem, load, simd) => {
+      let slot = if simd { MXCSR } else { FCW }
+      if load {
+        let v = s.read(mem, w)
+        if simd {
+          ignore(s.node(TrapIf(s.bin(Shr, v, s.lit(16UL)), 18)))
+        }
+        s.put(slot, v)
+      } else {
+        s.write(mem, slot, w)
+      }
+    }
     Multiply(src, signed) => s.multiply(None, Reg(0), src, w, signed)
     SignedProduct(dst, a, b) => s.multiply(Some(dst), a, b, w, true)
     System(kind) => {
