@@ -97,6 +97,7 @@ pub(all) enum Binary {
 #derive(Eq, Hash)
 pub(all) enum Node {
   Literal(UInt64)
+  FloatBinary(@x86.FloatOp, Int32, Int32, Int32)
   Quotient(Int32, Int32, Int32)
   Bin(Binary, Int32, Int32)
   Select(Int32, Int32, Int32)

@@ -89,6 +89,30 @@ fn Reader::extended(
     ) {
     return self.rearrange(b)
   }
+  if b is (0x51 | 0x58 | 0x59 | 0x5c | 0x5d | 0x5e | 0x5f | 0xc2 | 0x2e | 0x2f) {
+    if self.op16 && self.rep != 0 {
+      raise Unsupported
+    }
+    let (dst, src) = self.xmm_pair()
+    let w = if self.op16 || self.rep == 0xf2 { 64 } else { 32 }
+    if b == 0x2e || b == 0x2f {
+      if self.rep != 0 {
+        raise Unsupported
+      }
+      return self.done(CompareFloat(dst, src, b == 0x2e), w)
+    }
+    let op = match b {
+      0x51 => FSqrt
+      0x58 => FAdd
+      0x59 => FMul
+      0x5c => FSub
+      0x5d => FMin
+      0x5e => FDiv
+      0x5f => FMax
+      _ => Predicate(self.byte() & 7)
+    }
+    return self.done(FloatMath(op, dst, src, self.rep != 0), w)
+  }
   if b == 0x1e && self.rep == 0xf3 {
     if self.byte() is (0xfa | 0xfb) {
       return self.done(Nop, width)

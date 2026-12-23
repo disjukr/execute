@@ -168,6 +168,7 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       self.packed(op, w, a, a, b, b)
       self.raw(b"\xfd\x1d\x00")
     }
+    FloatBinary(op, w, a, b) => self.float_binary(op, w, a, b)
     Quotient(hi, lo, d) => self.quotient(hi, lo, d)
     Bin(op, a, b) => {
       self.value(a)

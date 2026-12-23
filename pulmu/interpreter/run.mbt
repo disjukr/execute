@@ -15,6 +15,7 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
     v[@ir.SLOTS + i] = match node {
       Literal(n) => n
       Lanes(op, w, a, b) => @ir.lanes(op, w, v[a], v[b])
+      FloatBinary(op, w, a, b) => @ir.float_binary(op, w, v[a], v[b])
       Quotient(hi, lo, d) => @ir.quotient(v[hi], v[lo], v[d])
       Bin(op, a, b) => @ir.eval(op, v[a], v[b])
       Select(cond, yes, no) => if v[cond] != 0UL { v[yes] } else { v[no] }

@@ -109,6 +109,8 @@ pub(all) enum Op {
   Push(Operand)
   Pop(Operand)
   VectorMove(Operand, Operand, Bool)
+  FloatMath(FloatOp, Int32, Operand, Bool)
+  CompareFloat(Int32, Operand, Bool)
   ScalarMove(Operand, Operand, Bool)
   PackedOp(Packed, Int32, Operand)
   MoveMask(Int32, Int32)
@@ -199,4 +201,17 @@ pub(all) enum StringKind {
   Stos
   Lods
   Scas
+}
+
+///|
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum FloatOp {
+  FAdd
+  FSub
+  FMul
+  FDiv
+  FSqrt
+  FMin
+  FMax
+  Predicate(Int32)
 }

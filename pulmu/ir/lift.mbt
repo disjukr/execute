@@ -214,6 +214,8 @@ pub fn lift(
     Ret(pop) => s.put(PC, s.pop(w / 8, pop, native))
     Push(src) => s.push(s.read(src, w), w / 8, native)
     Pop(dst) => s.write(dst, s.pop(w / 8, 0, native), w)
+    CompareFloat(dst, src, quiet) => s.compare_float(dst, src, w, quiet)
+    FloatMath(op, dst, src, scalar) => s.float_math(op, dst, src, w, scalar)
     ScalarMove(dst, src, clear) => s.scalar_move(dst, src, w, clear)
     MoveMask(dst, src) =>
       s.put(dst, s.node(MoveMask(w, XMM + src * 2, XMM + src * 2 + 1)))
