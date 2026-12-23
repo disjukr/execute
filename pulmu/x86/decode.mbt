@@ -56,6 +56,9 @@ fn Reader::extended(
       return self.mmx(b, width)
     }
   }
+  if b is (0x2a | 0x2c | 0x2d | 0x5a | 0x5b | 0xe6) {
+    return self.convert(b, width)
+  }
   if b == 0x6f ||
     b == 0x7f ||
     b == 0x10 ||
@@ -473,6 +476,13 @@ pub fn decode(
         _ => Move(reg, rm)
       }
       r.done(op, short)
+    }
+    0x8f => {
+      let m = r.byte()
+      if group(m) != 0 {
+        raise Unsupported
+      }
+      r.done(Pop(r.rm(m, stack)), stack)
     }
     0x8d => {
       let m = r.byte()

@@ -328,7 +328,19 @@ pub fn lift(
     }
     Ret(pop) => s.put(PC, s.pop(w / 8, pop, native))
     Push(src) => s.push(s.read(src, w), w / 8, native)
-    Pop(dst) => s.write(dst, s.pop(w / 8, 0, native), w)
+    Pop(dst) => {
+      let value = s.pop(w / 8, 0, native)
+      if dst is Mem(addr) && addr.base == SP {
+        // The destination uses the post-increment stack pointer.
+        let p = s.address(addr, delta=Some(s.lit((w / 8).to_uint64())))
+        let address = s.node(Check(p, w / 8, false, true))
+        s.stores.push({ address, offset: 0, bytes: w / 8, value, })
+      } else {
+        s.write(dst, value, w)
+      }
+    }
+    Convert(dst, src, from, to, n, truncate) =>
+      s.convert(dst, src, from, to, n, truncate)
     CompareFloat(dst, src, quiet) => s.compare_float(dst, src, w, quiet)
     FloatMath(op, dst, src, scalar) => s.float_math(op, dst, src, w, scalar)
     ScalarMove(dst, src, clear) => s.scalar_move(dst, src, w, clear)

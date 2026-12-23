@@ -132,6 +132,7 @@ pub(all) enum Op {
   VectorMove(Operand, Operand, Bool)
   FloatMath(FloatOp, Int32, Operand, Bool)
   CompareFloat(Int32, Operand, Bool)
+  Convert(Operand, Operand, Int32, Int32, Int32, Bool)
   ScalarMove(Operand, Operand, Bool)
   PackedOp(Packed, Int32, Operand)
   Narrow(Int32, Operand, Bool)
