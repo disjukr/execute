@@ -73,7 +73,8 @@ pub fn lift(
   let native = if long_mode { 64 } else { 32 }
   let next = (pc + ins.len.to_uint64()) & mask(native)
   let branches = ins.op
-    is (Jump(_) | JumpIf(_, _) | Indirect(_, _) | Call(_) | Ret(_) | System(_))
+    is (Jump(_) | JumpIf(_, _) | Indirect(_, _) | Call(_) | Ret(_) | System(_)) ||
+    (ins.op is StringOp(_, _, _, rep) && rep != 0)
   let s : Step = {
     nodes: [],
     writes: [],
@@ -94,6 +95,16 @@ pub fn lift(
   }
   match ins.op {
     Nop | Fence => ()
+    StringOp(kind, ab, seg, rep) => s.string_op(kind, ab, seg, rep, w)
+    Direction(backwards) =>
+      s.put(
+        REST,
+        if backwards {
+          s.bin(Or, REST, s.lit(0x400UL))
+        } else {
+          s.bin(And, REST, s.lit(0x400UL.lnot()))
+        },
+      )
     FloatControl(mem, load, simd) => {
       let slot = if simd { MXCSR } else { FCW }
       if load {

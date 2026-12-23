@@ -16,7 +16,8 @@ fn effects(s : @ir.Step) -> Bool {
     return true
   }
   for n in s.nodes {
-    if n is (Check(_, _, _, _) | Load(_, _, _) | TrapIf(_, _)) {
+    if n
+      is (Check(_, _, _, _) | Load(_, _, _) | SkipIfZero(_, _) | TrapIf(_, _)) {
       return true
     }
   }
@@ -40,7 +41,8 @@ fn compact(s : @ir.Step) -> @ir.Step {
   }
   for i = s.nodes.length() - 1; i >= 0; i = i - 1 {
     let n = s.nodes[i]
-    if n is (Check(_, _, _, _) | Load(_, _, _) | TrapIf(_, _)) {
+    if n
+      is (Check(_, _, _, _) | Load(_, _, _) | SkipIfZero(_, _) | TrapIf(_, _)) {
       live[@ir.SLOTS + i] = true
     }
     if live[@ir.SLOTS + i] {

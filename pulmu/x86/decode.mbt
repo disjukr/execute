@@ -261,6 +261,16 @@ pub fn decode(
   if b == 0x0f {
     return r.extended(w)
   }
+  if b is (0xa4 | 0xa5 | 0xa6 | 0xa7 | 0xaa | 0xab | 0xac | 0xad | 0xae | 0xaf) {
+    let kind = match b & 0xfe {
+      0xa4 => Movs
+      0xa6 => Cmps
+      0xaa => Stos
+      0xac => Lods
+      _ => Scas
+    }
+    return r.done(StringOp(kind, r.address_bits(), r.segment, r.rep), short)
+  }
   if r.rep != 0 &&
     !(r.rep == 0xf3 && (b == 0xc3 || (b == 0x90 && (r.rex & 1) == 0))) {
     raise Unsupported
@@ -323,6 +333,7 @@ pub fn decode(
       }
       r.done(FloatControl(r.rm(m, 16), group(m) == 5, false), 16)
     }
+    0xfc | 0xfd => r.done(Direction(b == 0xfd), w)
     0xcc => r.done(System(Breakpoint), w)
     0xcd if r.byte() == 3 => r.done(System(Interrupt3), w)
     0x63 if long_mode && w == 64 => {

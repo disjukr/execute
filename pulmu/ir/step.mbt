@@ -108,6 +108,7 @@ pub(all) enum Node {
   ByteSwap(Int32, Int32)
   Carry(Int32, Int32, UInt64, Int32)
   Borrow(Int32, Int32, Int32)
+  SkipIfZero(Int32, UInt64)
   TrapIf(Int32, Int32)
   Check(Int32, Int32, Bool, Bool)
   Load(Int32, Int32, Int32)

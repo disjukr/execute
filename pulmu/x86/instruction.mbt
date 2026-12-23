@@ -85,6 +85,8 @@ pub(all) enum Op {
   ExchangeAdd(Operand, Operand)
   CompareExchange(Operand, Operand)
   Fence
+  Direction(Bool)
+  StringOp(StringKind, Int32, Segment, Int32)
   FloatControl(Operand, Bool, Bool)
   System(Event)
   Binary(Alu, Operand, Operand)
@@ -185,4 +187,14 @@ pub(all) enum ScanKind {
   Population
   Leading
   Trailing
+}
+
+///|
+#derive(Eq, @debug.Debug)
+pub(all) enum StringKind {
+  Movs
+  Cmps
+  Stos
+  Lods
+  Scas
 }

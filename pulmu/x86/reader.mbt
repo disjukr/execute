@@ -96,16 +96,8 @@ fn Reader::low(self : Reader, m : Int32, bits : Int32) -> Operand {
 }
 
 ///|
-fn Reader::rm(
-  self : Reader,
-  m : Int32,
-  bits : Int32,
-) -> Operand raise DecodeError {
-  let mode = m >> 6
-  if mode == 3 {
-    return self.low(m, bits)
-  }
-  let address_bits = if self.long_mode {
+fn Reader::address_bits(self : Reader) -> Int32 {
+  if self.long_mode {
     if self.addr {
       32
     } else {
@@ -116,6 +108,19 @@ fn Reader::rm(
   } else {
     32
   }
+}
+
+///|
+fn Reader::rm(
+  self : Reader,
+  m : Int32,
+  bits : Int32,
+) -> Operand raise DecodeError {
+  let mode = m >> 6
+  if mode == 3 {
+    return self.low(m, bits)
+  }
+  let address_bits = self.address_bits()
   let mut base = m & 7
   let mut index = -1
   let mut shift = 0
