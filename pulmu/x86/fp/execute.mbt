@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: MIT
+
+///|
+pub const COPY = 0
+
+///|
+pub const ADD = 1
+
+///|
+pub const SUB = 2
+
+///|
+pub const MUL = 3
+
+///|
+pub const DIV = 4
+
+///|
+pub const SQRT = 5
+
+///|
+pub const CMP = 6
+
+///|
+pub const UCMP = 7
+
+///|
+pub const TRUNCATE = 8
+
+///|
+/// An operation descriptor is constant in each lifted instruction.
+pub fn code(
+  op : Int32,
+  left : Int32,
+  right : Int32,
+  dst : Int32,
+  sse~ : Bool = false,
+) -> Int32 {
+  op | (left << 5) | (right << 8) | (dst << 11) | (if sse { 16384 } else { 0 })
+}
+
+///|
+fn compare(x : Value, y : Value, quiet : Bool) -> Int32 {
+  if x.nan() || y.nan() {
+    let invalid = !quiet || x.signaling() || y.signaling()
+    return 0x4500 | (if invalid { INVALID } else { 0 })
+  }
+  if x.exp == y.exp && x.sig == y.sig && (x.exp == ZERO || x.neg == y.neg) {
+    return 0x4000
+  }
+  let lt = if x.neg != y.neg {
+    x.neg
+  } else if x.neg {
+    greater_magnitude(x, y)
+  } else {
+    greater_magnitude(y, x)
+  }
+  if lt {
+    0x100
+  } else {
+    0
+  }
+}
+
+///|
+fn operation(
+  op : Int32,
+  f : Format,
+  a : Value,
+  b : Value,
+  dst : Int32,
+) -> (Value, Int32) {
+  if a.nan() || b.nan() {
+    let selected = if a.nan() { a } else { b }
+    return (
+      selected.quiet(),
+      if a.signaling() || b.signaling() {
+        INVALID
+      } else {
+        0
+      },
+    )
+  }
+  match op {
+    ADD => add(f, a, b)
+    SUB => add(f, a, { ..b, neg: !b.neg, })
+    MUL => multiply(f, a, b)
+    DIV => divide(f, a, b)
+    SQRT => root(f, a)
+    _ => if dst == EXT || dst >= I16 { (a, 0) } else { convert(f, a) }
+  }
+}
+
+///|
+/// Return the result bits and a second word containing the optional
+/// extended exponent/sign and the exception and condition-code bits.
+pub fn apply(
+  desc : Int32,
+  x : UInt64,
+  xh : UInt64,
+  y : UInt64,
+  yh : UInt64,
+  control : UInt64,
+) -> (UInt64, UInt64) {
+  let op = desc & 31
+  let dst = (desc >> 11) & 7
+  let sse = (desc & 16384) != 0
+  let ctrl = control.to_int()
+  let daz = sse && (ctrl & 64) != 0
+  let (a, fa) = decode((desc >> 5) & 7, x, xh, daz)
+  let (b, fb) = if op == COPY || op == SQRT || op == TRUNCATE {
+    (zero(false), 0)
+  } else {
+    decode((desc >> 8) & 7, y, yh, daz)
+  }
+  let f = format(dst, ctrl, sse)
+  if op == CMP || op == UCMP {
+    let status = compare(a, b, op == UCMP) | fa | fb
+    return (0UL, status.to_uint64() << 16)
+  }
+  let (result, flags) = operation(op, f, a, b, dst)
+  let mut raised = fa | fb | flags
+  let (lo, hi) = match dst {
+    EXT => extended(result)
+    F32 | F64 => {
+      let flush = sse &&
+        (ctrl & 0x8000) != 0 &&
+        result.exp != ZERO &&
+        result.exp < 1 - f.limit
+      if flush {
+        raised = raised | UNDERFLOW | INEXACT
+      }
+      (pack(if flush { zero(result.neg) } else { result }, dst == F32), 0UL)
+    }
+    _ => {
+      let (n, extra) = integer(
+        result,
+        dst,
+        if op == TRUNCATE {
+          3
+        } else {
+          f.mode
+        },
+      )
+      raised = raised | extra
+      (n, 0UL)
+    }
+  }
+  if sse {
+    raised = raised & 63
+  }
+  (lo, hi | (raised.to_uint64() << 16))
+}
