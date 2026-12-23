@@ -71,14 +71,17 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
     f[71]=0x00330023;
     __builtin_memcpy(f+72,r->st,sizeof(r->st));
     for (unsigned i=0;i<16;i++) __builtin_memcpy(f+88+2*i,r->ymm[i]+16,16);
-    f[122]=(uintptr_t)&pulmu_memory_lock;
+    f[126]=(uintptr_t)&pulmu_memory_lock;
     active->executing=cpu;
     unsigned reason=0;
     while (cpu->budget) {
+        if (r->is_compat) {
+            for (unsigned i=0;i<4;i++) f[120+i]=f[62+i]==0x63 ? r->tls_base[0] : 0;
+        }
         const uint64_t retired=run_pulmu_cpu(f,cpu->budget,r->is_compat);
         cpu->budget-=retired;
         cpu->icount+=retired;
-        reason=f[120];
+        reason=f[124];
         if (reason==14 || reason==15) {
             const uint64_t counter=(cpu->icount-1)*10 + *offset;
             f[0]=(uint32_t)counter;
@@ -131,7 +134,7 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
         cpu->ev.insn=reason==17 ? 0xc0000094u : reason==19 ? 0xc0000090u : 0xc0000005u;
         return CPU_EXCEPTION;
     case 7: case 8: case 10:
-        cpu->ev.addr=f[121];
+        cpu->ev.addr=f[125];
         cpu->ev.access=reason==7 ? 0 : reason==8 ? 1 : 2;
         return CPU_FAULT;
     default: return 0x100 + reason;

@@ -203,6 +203,17 @@ fn Reader::extended(
       guard self.rm(m, 64) is Mem(addr) else { raise Invalid }
       self.done(ComparePair(addr), if width == 64 { 128 } else { 64 })
     }
+    0xa0 | 0xa1 | 0xa8 | 0xa9 =>
+      self.done(
+        SegmentStack(if b < 0xa8 { 4 } else { 5 }, (b & 1) != 0),
+        if self.op16 {
+          16
+        } else if self.long_mode {
+          64
+        } else {
+          32
+        },
+      )
     0xa2 => self.done(System(ProcessorId), width)
     0xa3 | 0xab | 0xb3 | 0xbb | 0xba => {
       let m = self.byte()
@@ -318,7 +329,10 @@ pub fn decode(
       0xac => Lods
       _ => Scas
     }
-    return r.done(StringOp(kind, r.address_bits(), r.segment, r.rep), short)
+    return r.done(
+      StringOp(kind, r.address_bits(), r.data_segment(6), r.rep),
+      short,
+    )
   }
   if r.rep != 0 &&
     !(r.rep == 0xf3 && (b == 0xc3 || (b == 0x90 && (r.rex & 1) == 0))) {
@@ -382,6 +396,8 @@ pub fn decode(
       }
       r.done(FloatControl(r.rm(m, 16), group(m) == 5, false), 16)
     }
+    0x06 | 0x07 | 0x0e | 0x16 | 0x17 | 0x1e | 0x1f if !long_mode =>
+      r.done(SegmentStack(b >> 3, (b & 1) != 0), stack)
     0x8c | 0x8e => {
       let m = r.byte()
       let segment = group(m)
@@ -403,7 +419,10 @@ pub fn decode(
       )
     0xea if !long_mode => r.done(FarImmediate(r.imm(w), r.imm(16).to_int()), w)
     0xa0 | 0xa1 | 0xa2 | 0xa3 =>
-      r.done(MoveOffset(r.imm(r.address_bits()), r.segment, b >= 0xa2), short)
+      r.done(
+        MoveOffset(r.imm(r.address_bits()), r.data_segment(-1), b >= 0xa2),
+        short,
+      )
     0x98 => r.done(Extend(Reg(0), Reg(0), w / 2, true), w)
     0x99 => r.done(ExtendPair, w)
     0xfc | 0xfd => r.done(Direction(b == 0xfd), w)

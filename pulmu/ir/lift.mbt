@@ -46,7 +46,18 @@ fn Step::push(
   native : Int32,
 ) -> Unit {
   let sp = self.trim(self.bin(Sub, SP, self.lit(bytes.to_uint64())), native)
-  let address = self.node(Check(sp, bytes, false, true))
+  let address = self.node(
+    Check(
+      if native == 32 {
+        self.segment(sp, SS)
+      } else {
+        sp
+      },
+      bytes,
+      false,
+      true,
+    ),
+  )
   self.stores.push({ address, offset: 0, bytes, value, })
   self.put(SP, sp)
 }
@@ -58,7 +69,18 @@ fn Step::pop(
   extra : Int32,
   native : Int32,
 ) -> Int32 {
-  let address = self.node(Check(SP, bytes, false, false))
+  let address = self.node(
+    Check(
+      if native == 32 {
+        self.segment(self.trim(SP, 32), SS)
+      } else {
+        SP
+      },
+      bytes,
+      false,
+      false,
+    ),
+  )
   let sp = self.bin(Add, SP, self.lit((bytes + extra).to_uint64()))
   self.put(SP, self.trim(sp, native))
   self.node(Load(address, 0, bytes))
@@ -77,6 +99,7 @@ pub fn lift(
     FarJump(_)
     | FarImmediate(_, _)
     | FarReturn(_, _)
+    | SegmentStack(_, true)
     | SegmentMove(_, _, true) => Some(SegmentChange)
     _ => None
   }
@@ -100,7 +123,8 @@ pub fn lift(
   }
   match ins.op {
     Nop | Fence => ()
-    StringOp(kind, ab, seg, rep) => s.string_op(kind, ab, seg, rep, w)
+    StringOp(kind, ab, seg, rep) =>
+      s.string_op(kind, ab, seg, rep, w, long_mode)
     Direction(backwards) =>
       s.put(
         REST,
@@ -226,6 +250,13 @@ pub fn lift(
     FarImmediate(target, cs) =>
       s.change_code(s.lit(target), s.lit(cs.to_uint64()))
     FarReturn(pop, iret) => s.far_return(w, pop, iret, native)
+    SegmentStack(seg, pop) =>
+      if pop {
+        s.put(SEGMENTS + seg, s.trim(s.pop(w / 8, 0, native), 16))
+        s.put(PC, s.lit(next))
+      } else {
+        s.push(SEGMENTS + seg, w / 8, native)
+      }
     SegmentMove(seg, op, load) =>
       if load {
         s.put(SEGMENTS + seg, s.read(op, 16))
@@ -256,7 +287,18 @@ pub fn lift(
       )
     Leave => {
       let bp = s.trim(5, native)
-      let ptr = s.node(Check(bp, w / 8, false, false))
+      let ptr = s.node(
+        Check(
+          if native == 32 {
+            s.segment(bp, SS)
+          } else {
+            bp
+          },
+          w / 8,
+          false,
+          false,
+        ),
+      )
       s.write(Reg(5), s.node(Load(ptr, 0, w / 8)), w)
       s.write(Reg(SP), s.bin(Add, bp, s.lit((w / 8).to_uint64())), native)
     }

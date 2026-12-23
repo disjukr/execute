@@ -76,7 +76,10 @@ pub const ST = 72
 pub const YMM_HIGH = 88
 
 ///|
-pub const SLOTS = 120
+pub const DATA_BASES = 120
+
+///|
+pub const SLOTS = 124
 
 ///|
 #derive(Eq, Hash)
@@ -217,6 +220,10 @@ fn Step::address(
 fn Step::segment(self : Step, v : Int32, segment : @x86.Segment) -> Int32 {
   match segment {
     Flat => v
+    ES => self.bin(Add, DATA_BASES, v)
+    CS => self.bin(Add, DATA_BASES + 1, v)
+    SS => self.bin(Add, DATA_BASES + 2, v)
+    DS => self.bin(Add, DATA_BASES + 3, v)
     FS => self.bin(Add, FS_BASE, v)
     GS => self.bin(Add, GS_BASE, v)
   }

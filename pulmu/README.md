@@ -63,7 +63,7 @@ maximum comes from the memory descriptor supplied by the caller. The
 export `f(frame, base, offset, size, budget)` takes five i64s and returns
 the number of instructions retired as an i64. The frame holds the slots
 from [the IR](ir/step.mbt), then a stop reason, a fault address and a lock pointer.
-ABI 3 includes segment selectors, floating-point control and status,
+ABI 4 includes segment selectors and bases, floating-point control and status,
 the physical x87 stack and both halves of YMM registers. Only slots
 used by a region are transferred to Wasm locals.
 FlatCpu validates the host mapping and keeps the frame separate from

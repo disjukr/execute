@@ -34,7 +34,10 @@ test "RIP relative, no base, extended index, negative disp8" {
   let word = @x86.decode(b"\x67\x8b\x42\xfc", 0, long_mode=false)
   assert_true(
     word.op ==
-    Move(Reg(0), Mem({ ..addr, base: 5, index: 6, address_bits: 16, })),
+    Move(
+      Reg(0),
+      Mem({ ..addr, base: 5, index: 6, address_bits: 16, segment: SS, }),
+    ),
   )
 }
 

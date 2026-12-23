@@ -48,7 +48,18 @@ fn Step::far_return(
 ) -> Unit {
   let bytes = w / 8
   let n = if iret { if w == 64 { 5 } else { 3 } } else { 2 }
-  let ptr = s.node(Check(s.trim(SP, native), n * bytes, false, false))
+  let ptr = s.node(
+    Check(
+      if native == 32 {
+        s.segment(s.trim(SP, 32), SS)
+      } else {
+        SP
+      },
+      n * bytes,
+      false,
+      false,
+    ),
+  )
   fn load(index : Int32) -> Int32 {
     s.node(Load(ptr, index * bytes, bytes))
   }

@@ -18,6 +18,10 @@ pub(all) struct Address {
 #derive(Eq, @debug.Debug)
 pub(all) enum Segment {
   Flat
+  ES
+  CS
+  SS
+  DS
   FS
   GS
 }
@@ -113,6 +117,7 @@ pub(all) enum Op {
   FarImmediate(UInt64, Int32)
   FarReturn(Int32, Bool)
   SegmentMove(Int32, Operand, Bool)
+  SegmentStack(Int32, Bool)
   FlagMove(Bool, Bool)
   CarryFlag(Int32)
   Leave

@@ -10,6 +10,7 @@ fn Step::string_op(
   seg : @x86.Segment,
   rep : Int32,
   w : Int32,
+  long_mode : Bool,
 ) -> Unit {
   let src : @x86.Operand = Mem({
     base: 6,
@@ -25,7 +26,11 @@ fn Step::string_op(
     shift: 0,
     displacement: 0,
     address_bits: ab,
-    segment: Flat,
+    segment: if long_mode {
+      Flat
+    } else {
+      ES
+    },
   })
   let count = if rep != 0 {
     let count = s.read(Reg(1), ab)

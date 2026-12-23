@@ -65,7 +65,17 @@ fn Reader::prefixes(self : Reader) -> Int32 raise DecodeError {
       0x67 => self.addr = true
       0x64 => self.segment = FS
       0x65 => self.segment = GS
-      0x26 | 0x2e | 0x36 | 0x3e => self.segment = Flat
+      0x26 | 0x2e | 0x36 | 0x3e =>
+        self.segment = if self.long_mode {
+          Flat
+        } else {
+          match b {
+            0x26 => ES
+            0x2e => CS
+            0x36 => SS
+            _ => DS
+          }
+        }
       0xf2 | 0xf3 => self.rep = b
       0xf0 => self.locked = true
       _ => return b
@@ -165,5 +175,23 @@ fn Reader::rm(
   } else if mode == 2 {
     displacement = self.signed(if address_bits == 16 { 16 } else { 32 })
   }
-  Mem({ base, index, shift, displacement, address_bits, segment: self.segment, })
+  Mem({
+    base,
+    index,
+    shift,
+    displacement,
+    address_bits,
+    segment: self.data_segment(base),
+  })
+}
+
+///|
+fn Reader::data_segment(self : Reader, base : Int32) -> Segment {
+  if self.long_mode || self.segment != Flat {
+    self.segment
+  } else if base == 4 || base == 5 {
+    SS
+  } else {
+    DS
+  }
 }
