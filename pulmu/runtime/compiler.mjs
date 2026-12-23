@@ -38,8 +38,8 @@ export class Compiler {
     const vm = this.#vm;
     if (!vm.connect) return;
     const adapter = new WebAssembly.Module(this.#output(vm.adapter(maximum)));
-    const { page, load, store, sync } = new WebAssembly.Instance(adapter, { env }).exports;
-    vm.connect(frame, Number(shared), page, load, store, sync, Number(trace));
+    const { page, load, store, sync, restore, save } = new WebAssembly.Instance(adapter, { env }).exports;
+    vm.connect(frame, Number(shared), page, load, store, sync, Number(trace), restore, save);
     return vm;
   }
 

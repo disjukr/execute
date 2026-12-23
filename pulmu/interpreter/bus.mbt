@@ -8,6 +8,8 @@ pub(all) struct Bus {
   page : FuncRef[(UInt64, Int32) -> UInt64]
   load : FuncRef[(UInt64, Int32) -> UInt64]
   store : FuncRef[(UInt64, Int32, UInt64) -> UInt64]
+  restore : FuncRef[(UInt64, FixedArray[UInt64]) -> Unit]
+  save : FuncRef[(UInt64, FixedArray[UInt64]) -> Unit]
   sync : FuncRef[(UInt64, Int32) -> UInt64]
 }
 
@@ -133,16 +135,12 @@ fn Cpu::bus_store(self : Cpu, bus : Bus, store : @ir.Store) -> Unit {
 
 ///|
 pub fn Cpu::restore(self : Cpu, bus : Bus) -> Unit {
-  for i in 0..<@ir.SLOTS {
-    self.values[i] = (bus.load)(bus.frame + (8 * i).to_uint64(), 8)
-  }
+  (bus.restore)(bus.frame, self.values)
 }
 
 ///|
 pub fn Cpu::save(self : Cpu, bus : Bus, reason : Int32, fault : UInt64) -> Unit {
-  for i in 0..<@ir.SLOTS {
-    ignore((bus.store)(bus.frame + (8 * i).to_uint64(), 8, self.values[i]))
-  }
+  (bus.save)(bus.frame, self.values)
   ignore(
     (bus.store)(bus.frame + (@ir.SLOTS * 8).to_uint64(), 8, reason.to_uint64()),
   )

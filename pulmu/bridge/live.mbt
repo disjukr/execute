@@ -75,8 +75,19 @@ pub fn connect(
   store : FuncRef[(UInt64, Int32, UInt64) -> UInt64],
   sync : FuncRef[(UInt64, Int32) -> UInt64],
   trace : Bool,
+  restore : FuncRef[(UInt64, FixedArray[UInt64]) -> Unit],
+  save : FuncRef[(UInt64, FixedArray[UInt64]) -> Unit],
 ) -> Unit {
-  let bus : @interpreter.Bus = { frame, shared, page, load, store, sync, }
+  let bus : @interpreter.Bus = {
+    frame,
+    shared,
+    page,
+    load,
+    store,
+    sync,
+    restore,
+    save,
+  }
   let cpu = @interpreter.Cpu::new(0UL, 0, bus=Some(bus))
   live.val = Some({
     cpu,
