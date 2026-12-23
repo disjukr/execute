@@ -57,6 +57,11 @@ fn Code::translate(self : Code, write : Bool, depth : Int32) -> Unit {
   self.set(FAULT)
   self.with_index(0x0c, depth + 2)
   self.op(0x0b)
+  if self.short_access && self.shared {
+    // A stripe is a function of the physical page, not of its offset.
+    self.stripe(FRAME, frame)
+    self.set(if write { WRITE_WORD } else { READ_WORD })
+  }
   if write {
     self.get(ALIAS)
     self.get(frame)
@@ -87,6 +92,7 @@ fn Code::crosses(self : Code, id : Int32, width : Int32) -> Unit {
 ///|
 fn Code::may_split(self : Code, id : Int32, bytes : Int32) -> Bool {
   self.paged &&
+  !self.short_access &&
   bytes > 1 &&
   !(self.single_page is Some(single) && single.contains(id))
 }
@@ -100,6 +106,24 @@ fn Code::map_operand(
   write : Bool,
   id : Int32,
 ) -> Unit {
+  // A baseline fragment starts at the precise PC of its memory access.
+  // Resume split operands there before invoking either page callback.
+  if self.short_access && bytes > 1 {
+    self.crosses(a, bytes)
+    self.raw(b"\x04\x40")
+    if self.held {
+      self.release()
+    }
+    // The frame still holds this module's entry PC. Report it separately
+    // from the exact restart PC, even for an inlined instruction.
+    self.get(FRAME)
+    self.mem(0x29, 3, @ir.PC * 8)
+    self.set(FAULT)
+    self.lit(26UL)
+    self.set(STOP)
+    self.with_index(0x0c, depth + 1)
+    self.op(0x0b)
+  }
   if self.may_split(id, bytes) {
     self.value(a)
     self.lit(0xffffffffffffffffUL - (bytes - 1).to_uint64())
@@ -109,7 +133,10 @@ fn Code::map_operand(
   self.value(a)
   self.set(TARGET)
   self.translate(write, depth)
-  if self.shared {
+  if self.short_access && self.shared {
+    self.get(if write { WRITE_WORD } else { READ_WORD })
+    self.set(self.slot(id) + 1)
+  } else if self.shared {
     // For one-page operands both lock inputs select the same stripe.
     // A successful split translation below replaces the second pointer.
     self.tee(self.slot(id) + 1)

@@ -145,7 +145,14 @@ pub fn emit(
   relocate~ : (UInt64, Bool)? = None,
 ) -> Bytes {
   let blocks = if optimize { @cfg.layout(blocks) } else { blocks }
-  let c = Code::new(compact=true, shared~, versioned~, paged~, relocate~)
+  let c = Code::new(
+    compact=true,
+    shared~,
+    versioned~,
+    paged~,
+    relocate~,
+    short_access=paged && deopt && !optimize,
+  )
   let across = paged &&
     image is Some(source) &&
     blocks.any(b => b.pc - source.base >= 4096UL)

@@ -508,7 +508,7 @@ pub fn run_chain(
         s.retired += n
         match (bus.load)(frame + (@ir.SLOTS * 8).to_uint64(), 8) {
           24UL => s.short += 1UL
-          25UL => s.misses += 1UL
+          25UL | 26UL => s.misses += 1UL
           _ => ()
         }
         if n > s.longest {

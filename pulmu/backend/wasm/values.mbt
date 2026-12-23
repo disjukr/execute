@@ -46,7 +46,13 @@ const FP_STATUS = 23
 const EPOCH = 24
 
 ///|
-const VALUE = 25
+const READ_WORD = 25
+
+///|
+const WRITE_WORD = 26
+
+///|
+const VALUE = 27
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

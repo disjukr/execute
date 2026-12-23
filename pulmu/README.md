@@ -118,7 +118,13 @@ The single mapping interface is for CPU tests and isolated functions.
 Tier 1 compiles the decoded steps in order. With the live interpreter
 and `deopt: true`, it checks the budget once per block and removes
 overwritten values between fault and store boundaries. A short budget
-resumes in the interpreter at the committed block entry. Use `{ tier: 2 }` for local
+resumes in the interpreter at the committed block entry. For paged memory,
+Tier 1 caches the stripe with each translation and checks that the full
+operand fits on that page. A split resumes at the faulting instruction
+before either translation. Repeated splits replace the responsible
+entry with a version that handles both pages directly.
+
+Use `{ tier: 2 }` for local
 SSA, constant folding, value numbering and dead value elimination. A
 fragment can have memory effects only in its first instruction. A
 short instruction budget uses the original steps for the last prefix.
@@ -163,7 +169,12 @@ include the sharing mode, so modules compiled for four-byte words
 cannot enter a versioned process.
 
 Each page caches decoded instructions. The committed frame, pending
-faults and retired count are preserved across transitions. On targets
+faults and retired count are preserved across transitions. With
+`follow: "observed"`, the baseline can link observed indirect targets
+and fuse a recurring round trip across two pages. The latter module
+stays local to its worker. It checks the generation on page transitions
+and revalidates both executable snapshots, including any instruction
+suffix on the following page, after a mapping change. On targets
 without typed function references the runtime uses the selected JIT tier
 immediately.
 

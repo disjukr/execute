@@ -17,7 +17,11 @@ fn Code::spin(self : Code, word : Int32) -> Unit {
     self.raw(b"\xfe\x11\x03\x00\xa7\x41\x01\x71\x0d\x00")
     self.get(word)
     self.lit(1UL)
-    self.raw(b"\xfe\x34\x03\x00\xa7\x41\x01\x71\x0d\x00\x0b")
+    self.raw(b"\xfe\x34\x03\x00")
+    if self.short_access {
+      self.tee(STAMP)
+    }
+    self.raw(b"\xa7\x41\x01\x71\x0d\x00\x0b")
     return
   }
   self.get(word)
@@ -33,8 +37,15 @@ fn Code::unlock(self : Code, word : Int32, scratch~ : Int32 = STAMP) -> Unit {
     // Saturate at the last even generation. An optimistic reader must
     // never accept an old snapshot after a counter wrap, even if parked.
     self.lit(0xfffffffffffffffeUL)
-    self.get(word)
-    self.raw(b"\xfe\x11\x03\x00\x42\x01\x7c")
+    if self.short_access {
+      // Only one word is held. The successful exchange returned its
+      // previous even generation. No other writer can advance it yet.
+      self.get(STAMP)
+      self.raw(b"\x42\x02\x7c")
+    } else {
+      self.get(word)
+      self.raw(b"\xfe\x11\x03\x00\x42\x01\x7c")
+    }
     self.tee(scratch)
     self.get(scratch)
     self.raw(b"\x50\x1b\xfe\x18\x03\x00")
@@ -120,7 +131,11 @@ fn Code::acquire_pair(self : Code, a : Int32, b : Int32) -> Unit {
 
 ///|
 fn Code::acquire(self : Code, ptr : Int32) -> Unit {
-  if self.paged {
+  if self.short_access {
+    self.get(self.slot(ptr) + 1)
+    self.set(LOCK_LOW)
+    self.spin(LOCK_LOW)
+  } else if self.paged {
     self.acquire_pair(self.slot(ptr), self.slot(ptr) + 1)
   } else {
     self.get(FRAME)
@@ -199,6 +214,29 @@ fn Code::sample_load(
   offset : Int32,
   bytes : Int32,
 ) -> Unit {
+  if self.short_access {
+    // The page guard proved this is a single physical frame. Sample a
+    // scalar of the known width directly, or take the same word on a miss.
+    self.raw(b"\x02\x7e\x02\x40")
+    self.get(self.slot(ptr) + 1)
+    self.tee(LOCK_LOW)
+    self.raw(b"\xfe\x11\x03\x00")
+    self.tee(STAMP)
+    self.raw(b"\xa7\x41\x01\x71\x0d\x00")
+    self.get(STAMP)
+    self.lit(0xfffffffffffffffeUL)
+    self.raw(b"\x51\x0d\x00")
+    self.scalar_load(ptr, offset, bytes)
+    self.get(LOCK_LOW)
+    self.raw(b"\xfe\x11\x03\x00")
+    self.get(STAMP)
+    self.raw(b"\x51\x0d\x01\x1a\x0b")
+    self.spin(LOCK_LOW)
+    self.scalar_load(ptr, offset, bytes)
+    self.unlock(LOCK_LOW)
+    self.op(0x0b)
+    return
+  }
   self.get(FRAME)
   self.value(ptr)
   self.get(self.slot(ptr) + 1)
@@ -211,7 +249,7 @@ fn Code::sample_load(
 
 ///|
 fn Code::release(self : Code) -> Unit {
-  if self.paged {
+  if self.paged && !self.short_access {
     self.get(LOCK_HIGH)
     self.raw(b"\x50\x45\x04\x40")
     self.unlock(LOCK_HIGH)

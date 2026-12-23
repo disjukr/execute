@@ -4,7 +4,7 @@ import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
 const MASK = ~4095n;
-const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n;
+const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n, SPLIT = 26n;
 const unsigned = n => BigInt.asUintN(64, n);
 
 // Standalone page service. An embedder with its own page tables may
@@ -454,9 +454,9 @@ export class PagedCpu {
   // replace the external link for the repeatedly mismatched PC. A repair
   // is local to this worker and has the old rank to prevent the same
   // shared module from replacing it on the next delivery.
-  #recover(base, region, pc, elapsed) {
+  #recover(base, region, pc, elapsed, split) {
     const entry = region.entries.get(pc);
-    if (!entry || entry.tier < 2) return;
+    if (!entry || (split ? entry.tier !== 1 : entry.tier < 2)) return;
     const failures = region.failures ??= new Map();
     let record = failures.get(pc);
     if (!record) failures.set(pc,record={count:0,ms:0});
@@ -464,6 +464,7 @@ export class PagedCpu {
     record.ms += elapsed;
     if (record.count < 2 || (record.count < this.#warmup &&
         (this.#cost === undefined || record.ms < this.#cost))) return;
+    this.#activate(base, region);
     const begin = performance.now();
     const bytes = this.#compiler.compile([pc], this.#maximum, {
       ...this.#options, tier: 1, deopt: false, follow: false,
@@ -472,7 +473,8 @@ export class PagedCpu {
     const module = new WebAssembly.Module(bytes);
     this.#recordCost(performance.now() - begin);
     region.entries.delete(pc);
-    this.#install(base, region, { module, starts: [Number(pc - base)], tier: 1, rank: entry.rank });
+    this.#install(base, region, { module, starts: [Number(pc - base)], tier: 1,
+      compileMs: performance.now() - begin, rank: split ? undefined : entry.rank });
     ++this.#repairs;
   }
 
@@ -530,11 +532,12 @@ export class PagedCpu {
           : run(this.#frame, base, 0n, 0n, budget - retired));
       }
       retired += n;
-      if (f[STOP] === DEOPT || f[STOP] === GUARD) {
+      if (f[STOP] === DEOPT || f[STOP] === GUARD || f[STOP] === SPLIT) {
         // A typed chain can stop in a different module than its entry.
         // The current PC and the exact remaining budget belong to that
         // page. Neither the failing instruction nor its effects ran yet.
-        const fallback = f[PC], guard = f[STOP] === GUARD;
+        const fallback = f[PC], split = f[STOP] === SPLIT, guard = f[STOP] !== DEOPT;
+        const source = split ? f[FAULT] : fallback;
         const at = fallback & MASK, current = this.#regions.get(at);
         if (guard) ++this.#misses;
         else ++this.#shortBudget;
@@ -542,8 +545,10 @@ export class PagedCpu {
         this.#activate(at, current);
         const begin = guard && performance.now();
         const resumed = unsigned(this.#live.runPage(budget-retired, guard ? -2 : -1));
-        if (guard && resumed && f[STOP] !== CODE_CHANGED && this.#space.epoch() === epoch)
-          this.#recover(at, current, fallback, performance.now() - begin);
+        if (guard && resumed && f[STOP] !== CODE_CHANGED && this.#space.epoch() === epoch) {
+          const base = source & MASK, owner = this.#regions.get(base);
+          if (owner) this.#recover(base, owner, source, performance.now() - begin, split);
+        }
         retired += resumed;
         n += resumed;
         if (f[STOP] === TRUNCATED && current.code.length === 4096) this.#fetchFault(at + 4096n);
