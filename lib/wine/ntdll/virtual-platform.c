@@ -1969,13 +1969,13 @@ static void copy_image(const struct image_source *file, SIZE_T offset, void *des
 }
 
 
-static BOOL prepare_section(struct file_view *view, SIZE_T offset, SIZE_T size)
+static BOOL prepare_section(struct file_view *view, SIZE_T offset, SIZE_T size, SIZE_T raw)
 {
     char *addr = (char *)view->base + offset;
     if ((offset & page_mask) || offset > view->size || size > view->size - offset) return FALSE;
     for (SIZE_T p = 0; p < size; p += PAGE)
         if (get_page_vprot(addr + p) & VPROT_COMMITTED) return FALSE;
-    if (!vm_prepare_contiguous((uintptr_t)addr,size)) return FALSE;
+    if (!vm_prepare_image((uintptr_t)addr,size,raw)) return FALSE;
     set_view_page_vprot(view,addr,size,VPROT_COMMITTED | VPROT_READ | VPROT_WRITE);
     return TRUE;
 }
@@ -2025,7 +2025,7 @@ done:
 static NTSTATUS populate_image(struct file_view *view, unsigned headers, const struct image_source *file)
 {
     uintptr_t va=(uintptr_t)view->base;
-    if (!prepare_section(view, 0, ROUND_SIZE(0, headers, page_mask))) return STATUS_NO_MEMORY;
+    if (!prepare_section(view, 0, ROUND_SIZE(0, headers, page_mask), headers)) return STATUS_NO_MEMORY;
     IMAGE_DOS_HEADER *dos = vm_host(va);
     copy_image(file,0,dos,headers);
     if (headers < sizeof(*dos) || (unsigned)dos->e_lfanew > headers) goto invalid;

@@ -41,19 +41,22 @@ static struct run *available;
 void vm_release_frames(void *memory, size_t bytes) {
     struct run *r = memory, **link = &available, *prev = NULL;
     while (*link && (uintptr_t)*link < (uintptr_t)r) { prev = *link; link = &prev->next; }
-    r->bytes = bytes;
-    r->next = *link;
-    *link = r;
-    if (r->next && (char *)r + bytes == (char *)r->next) {
+    /* Coalescing an untouched image must not fault in every page just
+     * to write a temporary free-list link that is immediately discarded. */
+    if (prev && (char *)prev + prev->bytes == (char *)r) {
+        prev->bytes += bytes;
+        r=prev;
+    } else {
+        r->bytes = bytes;
+        r->next = *link;
+        *link = r;
+    }
+    if (r->next && (char *)r + r->bytes == (char *)r->next) {
         r->bytes += r->next->bytes;
         r->next = r->next->next;
     }
-    if (prev && (char *)prev + prev->bytes == (char *)r) {
-        prev->bytes += r->bytes;
-        prev->next = r->next;
-    }
 }
-void *vm_frames(size_t bytes) {
+static void *take_frames(size_t bytes,size_t overwritten) {
     struct run **link = &available;
     struct run *tail = NULL;
     while (*link && (*link)->bytes < bytes) {
@@ -69,7 +72,7 @@ void *vm_frames(size_t bytes) {
             *link = (struct run *)((char *)memory+bytes);
             **link = (struct run){saved.bytes-bytes,saved.next};
         }
-        __builtin_memset(memory,0,bytes);
+        if (bytes>overwritten) __builtin_memset((char *)memory+overwritten,0,bytes-overwritten);
     } else {
         /* Growing shared memory interrupts workers using this buffer. Amortize
          * small commits over 1 MiB. Near the limit try the exact size, then
@@ -89,7 +92,7 @@ void *vm_frames(size_t bytes) {
             if (page == SIZE_MAX) return NULL;
             vm_release_frames((void *)(page*65536),blocks*65536);
             if (tail->bytes < bytes) return NULL;
-            return vm_frames(bytes);
+            return take_frames(bytes,overwritten);
         }
         memory = (void *)(page*65536);
         if (blocks*65536 > bytes) vm_release_frames((char *)memory+bytes,blocks*65536-bytes);
@@ -97,6 +100,8 @@ void *vm_frames(size_t bytes) {
     /* memory.grow supplies zero-filled pages. */
     return memory;
 }
+
+void *vm_frames(size_t bytes) { return take_frames(bytes,0); }
 
 static _Alignas(PAGE) uint64_t root[512];
 enum { IMAGE_PAGES=VM_IMAGE_GROUP/PAGE };
@@ -314,7 +319,7 @@ void *vm_host(uintptr_t va) {
 }
 static void clear_table(uint64_t *,unsigned,uintptr_t,uintptr_t,int);
 
-static int prepare_frames(uintptr_t va,size_t size,int contiguous) {
+static int prepare_frames(uintptr_t va,size_t size,int contiguous,size_t overwritten) {
     uintptr_t end=va+size;
     if (va>=VA_LIMIT || size>VA_LIMIT-va)
         return 0;
@@ -345,7 +350,8 @@ static int prepare_frames(uintptr_t va,size_t size,int contiguous) {
                 if (largest < bytes) bytes=largest;
             }
             uint8_t *frames;
-            while (!(frames=vm_frames(bytes))) {
+            size_t skip=first-va<overwritten ? overwritten-(first-va) : 0;
+            while (!(frames=take_frames(bytes,skip<bytes ? skip : bytes))) {
                 if (contiguous || bytes==PAGE) goto failed;
                 bytes=((bytes/PAGE+1)/2)*PAGE;
             }
@@ -359,8 +365,15 @@ failed:
     clear_table(root,39,va,end,1);
     return 0;
 }
-int vm_prepare(uintptr_t va,size_t size) { return prepare_frames(va,size,0); }
-int vm_prepare_contiguous(uintptr_t va,size_t size) { return prepare_frames(va,size,1); }
+int vm_prepare(uintptr_t va,size_t size) { return prepare_frames(va,size,0,0); }
+int vm_prepare_contiguous(uintptr_t va,size_t size) { return prepare_frames(va,size,1,0); }
+/* Only the private PE loader may leave the file prefix uninitialized.
+ * Before releasing its writer lease it supplies those bytes, installs a
+ * faulting image group, or discards the entire view on failure. */
+int vm_prepare_image(uintptr_t va,size_t size,size_t raw)
+{
+    return raw<=size && prepare_frames(va,size,1,raw);
+}
 /* Area already belongs to the caller's locked view. The section owns these
  * frames; clearing a borrowed PTE must not release their backing. */
 int vm_attach_frames(uintptr_t va, void *frames, size_t size)

@@ -22,6 +22,7 @@ struct vm_image *vm_adopt_image(unsigned handle);
 void vm_read_image(struct vm_image *image, unsigned offset, void *dest, unsigned size);
 void vm_defer_image(struct vm_image *image, uintptr_t va, unsigned offset, size_t bytes);
 int vm_prepare_contiguous(uintptr_t va, size_t size);
+int vm_prepare_image(uintptr_t va,size_t size,size_t raw);
 int vm_prepare(uintptr_t va, size_t size);
 uint8_t *vm_protections(uintptr_t slab);
 int vm_attach_frames(uintptr_t va, void *frames, size_t size);
