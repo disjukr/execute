@@ -32,6 +32,7 @@ fn Reader::done(
       Unary(_, Mem(_))
       | Exchange(Mem(_), _)
       | ExchangeAdd(Mem(_), _)
+      | ComparePair(_)
       | CompareExchange(Mem(_), _) => ()
       _ => raise Invalid
     }
@@ -194,6 +195,14 @@ fn Reader::extended(
     0x01 if self.byte() == 0xf9 => self.done(System(ReadClockAux), width)
     0x05 if self.long_mode => self.done(System(Syscall), width)
     0x31 => self.done(System(ReadClock), width)
+    0xc7 => {
+      let m = self.byte()
+      if group(m) != 1 {
+        raise Unsupported
+      }
+      guard self.rm(m, 64) is Mem(addr) else { raise Invalid }
+      self.done(ComparePair(addr), if width == 64 { 128 } else { 64 })
+    }
     0xa2 => self.done(System(ProcessorId), width)
     0xa3 | 0xab | 0xb3 | 0xbb | 0xba => {
       let m = self.byte()

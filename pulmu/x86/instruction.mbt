@@ -88,6 +88,7 @@ pub(all) enum Op {
   Exchange(Operand, Operand)
   ExchangeAdd(Operand, Operand)
   CompareExchange(Operand, Operand)
+  ComparePair(Address)
   Fence
   Direction(Bool)
   StringOp(StringKind, Int32, Segment, Int32)

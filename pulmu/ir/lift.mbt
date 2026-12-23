@@ -171,6 +171,7 @@ pub fn lift(
       s.write(src, a, w)
       s.alu(Add, dst, a, b, w)
     }
+    ComparePair(addr) => s.compare_pair(addr, w)
     CompareExchange(dst, src) => {
       let a = s.read(Reg(0), w)
       let b = s.read(dst, w, write=true)
@@ -332,4 +333,33 @@ pub fn lift(
   }
   s.rmw = None
   s
+}
+
+///|
+/// CMPXCHG8B and CMPXCHG16B perform a write cycle even on mismatch.
+/// Translate both words together before loading or publishing either.
+fn Step::compare_pair(s : Step, addr : @x86.Address, w : Int32) -> Unit {
+  let bits = w / 2
+  let bytes = bits / 8
+  let ptr = s.node(Check(s.address(addr), w / 8, w == 128, true))
+  let lo = s.node(Load(ptr, 0, bytes))
+  let hi = s.node(Load(ptr, bytes, bytes))
+  let low_eq = s.bin(Eq, lo, s.trim(0, bits))
+  let high_eq = s.bin(Eq, hi, s.trim(2, bits))
+  let ok = s.bin(And, low_eq, high_eq)
+  s.put(ZF, ok)
+  s.put(0, s.node(Select(ok, 0, lo)))
+  s.put(2, s.node(Select(ok, 2, hi)))
+  s.stores.push({
+    address: ptr,
+    offset: 0,
+    bytes,
+    value: s.node(Select(ok, 3, lo)),
+  })
+  s.stores.push({
+    address: ptr,
+    offset: bytes,
+    bytes,
+    value: s.node(Select(ok, 1, hi)),
+  })
 }
