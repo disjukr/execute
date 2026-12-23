@@ -168,7 +168,8 @@ export class PagedCpu {
     if (lock !== null) space.reserve?.(lock, lockMask + word);
     this.#compiler = new Compiler(module);
     this.#space = space;
-    this.#env = { memory, page: space.page, version: space.codeVersion, epochAddress, ...this.#compiler.arithmetic };
+    this.#env = { memory, page: space.page, version: space.codeVersion, epochAddress,
+      codeCurrent: space.codeCurrent, ...this.#compiler.arithmetic };
     this.#options = { ...options, shared: versionedLocks ? VERSIONED_LOCKS : lock !== null, paged: true, relocate: true };
     this.#maximum = maximum;
     this.#frame = frame;
@@ -301,7 +302,7 @@ export class PagedCpu {
       const other = this.#regions.get(base);
       if (other?.code !== code) return false;
       if (other.epoch !== epoch && other.checked !== epoch) {
-        if (!this.#snapshot(base, base, code, true)) return false;
+        if (!this.#space.codeCurrent?.(base, other.epoch) && !this.#snapshot(base, base, code, true)) return false;
         other.checked = epoch;
       }
     }
@@ -309,7 +310,8 @@ export class PagedCpu {
   }
 
   #fetch(pc, base, epoch, previous) {
-    const code = previous?.checked === epoch ? previous.code : this.#snapshot(pc, base, previous?.code);
+    const code = previous && (previous.checked === epoch || this.#space.codeCurrent?.(base, previous.epoch))
+      ? previous.code : this.#snapshot(pc, base, previous?.code);
     if (previous && code === previous.code && this.#current(previous, epoch)) {
       previous.epoch = epoch;
       this.#live?.validatePage(base, epoch);
@@ -390,7 +392,7 @@ export class PagedCpu {
     const run = new WebAssembly.Instance(artifact.module, { env: this.#env }).exports.f;
     const entry = { run, tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
     const dense = denseArtifact(artifact);
-    const packed = this.#live?.linkPage(base, region.epoch, run, dense);
+    const packed = this.#live?.linkPage(base, region.epoch, run, dense, !!region.dependencies);
     // An initial estimate of one nanosecond saved per instruction.
     // Charge the measured baseline cost once before speculative work.
     const threshold = region.channel?.promote && artifact.tier === 1 && !artifact.rank

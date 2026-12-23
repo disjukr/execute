@@ -41,6 +41,7 @@ priv struct Page {
   mut packed : Packed?
   mut epoch : UInt64
   mut interpreted : Bool
+  mut dependencies : Bool
 }
 
 ///|
@@ -71,6 +72,7 @@ priv struct Live {
   pages : Map[UInt64, Page]
   links : FixedArray[Link?]
   next : FuncRef[(UInt64, UInt64) -> UInt64]
+  mut current : FuncRef[(UInt64, UInt64) -> Bool]?
   mut pending : Bool
   mut caller : UInt64
   mut callee : UInt64
@@ -130,6 +132,7 @@ pub fn connect(
     pages: Map([]),
     links: FixedArray::make(LINK_COUNT, None),
     next,
+    current: None,
     pending: false,
     caller: 0UL,
     callee: 0UL,
@@ -142,6 +145,14 @@ pub fn connect(
       None
     },
   })
+}
+
+///|
+#export_name("connectCode")
+pub fn connect_code(current : FuncRef[(UInt64, UInt64) -> Bool]) -> Unit {
+  if live.val is Some(l) {
+    l.current = Some(current)
+  }
 }
 
 ///|
@@ -165,6 +176,7 @@ fn Live::ensure(self : Live, base : UInt64, epoch : UInt64) -> Page {
     entries: Map([]),
     packed: None,
     interpreted: false,
+    dependencies: false,
     epoch,
   }
   self.pages[base] = page
@@ -188,8 +200,17 @@ fn Live::refill(
   link : Link?,
 ) -> Entry? {
   let base = pc & 0xfffffffffffff000UL
-  guard self.pages.get(base) is Some(page) && page.epoch == epoch else {
-    return None
+  guard self.pages.get(base) is Some(page) else { return None }
+  if page.epoch != epoch {
+    // Private regions that borrowed other code still need to check
+    // every dependency at a full dispatcher boundary.
+    guard !page.dependencies &&
+      self.current is Some(current) &&
+      current(base, page.epoch) else {
+      return None
+    }
+    // Only this link is current. A compiler can borrow page.image
+    // after the host and the live page have advanced together.
   }
   guard page.lookup(pc) is Some(target) else { return None }
   if link is Some(c) {
@@ -221,9 +242,13 @@ pub fn link_page(
   epoch : UInt64,
   run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
   packed : Bool,
+  dependencies : Bool,
 ) -> Bool {
   guard live.val is Some(l) else { return false }
   let page = l.ensure(base, epoch)
+  if dependencies {
+    page.dependencies = true
+  }
   if packed && l.counters is None && page.packed is None {
     page.packed = Some({
       bits: FixedArray::make(64, 0UL),

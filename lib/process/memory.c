@@ -269,6 +269,14 @@ void vm_defer_image(struct vm_image *image, uintptr_t va, unsigned offset, size_
  * Mapping updates run under the exclusive process mapping lease. */
 static uint64_t code_version;
 static uint64_t executable_sections;
+/* Only the mapping writer changes these stamps. A collision can require
+ * another byte comparison, never validate an unrelated executable page. */
+static uint64_t executable_map_stamps[4096];
+
+static unsigned executable_bucket(uint64_t va)
+{
+    return (unsigned)((va>>12)^(va>>24)^(va>>36))&4095;
+}
 
 EXPORT("pulmuEpoch") uint64_t pulmu_epoch(void)
 {
@@ -287,13 +295,33 @@ void pulmu_code_changed(void)
     __atomic_add_fetch(&code_version,1,__ATOMIC_RELEASE);
 }
 
-static void code_mapping(uint64_t before,uint64_t after)
+static void code_mapping(uint64_t va,uint64_t before,uint64_t after)
 {
     const uint64_t execute=EXEC<<1;
     if (!((before|after)&execute)) return;
     if ((before&execute) && (before&PTE_SECTION)) --executable_sections;
     if ((after&execute) && (after&PTE_SECTION)) ++executable_sections;
-    pulmu_code_changed();
+    executable_map_stamps[executable_bucket(va)]=__atomic_add_fetch(&code_version,1,__ATOMIC_RELEASE);
+}
+
+/* The caller has a snapshot with execute permission at base from this
+ * generation. Under the map read lease prove both the page and the fetch
+ * suffix still immutable. Section views may have writable aliases.
+ * Permission changes, writable code or uncertain mappings need a refetch. */
+EXPORT("pulmuCodeCurrent") int pulmu_code_current(uint64_t base,uint64_t epoch)
+{
+    if ((base&(PAGE-1)) || base>=VA_LIMIT || epoch>pulmu_epoch()) return 0;
+    for (unsigned n=0;n<2;n++) {
+        const uint64_t va=base+n*PAGE;
+        if (va>=VA_LIMIT) return 0;
+        if (executable_map_stamps[executable_bucket(va)]>epoch) return 0;
+        uint64_t *entry=pte(va);
+        uint64_t state=entry ? __atomic_load_n(entry,__ATOMIC_ACQUIRE) : 0;
+        if (state&(EXEC<<1)) {
+            if (state&((WRITE<<1)|PTE_SECTION)) return 0;
+        } else if (!n) return 0;
+    }
+    return 1;
 }
 
 static int may_write_code(uint64_t state)
@@ -460,7 +488,7 @@ void vm_install(uintptr_t va, unsigned prot, unsigned rights, int committed, int
         ((flags&VM_BORROWED) ? PTE_SECTION : 0) |
         ((rights || (flags&VM_WRITE_WATCH)) ? dirty : 0);
 #ifdef EXECUTE_PULMU_CPU
-    code_mapping(leaf->entries[idx],updated);
+    code_mapping(va,leaf->entries[idx],updated);
 #endif
     leaf->entries[idx]=updated;
     leaf->protection[idx]=prot;
@@ -526,7 +554,7 @@ static void clear_table(uint64_t *table,unsigned shift,uintptr_t pos,uintptr_t e
                 if (!(leaf->page_flags[idx]&VM_BORROWED)) vm_release_frames(child,PAGE);
                 account_page(leaf,idx,0);
 #ifdef EXECUTE_PULMU_CPU
-                code_mapping(table[idx],0);
+                code_mapping(pos,table[idx],0);
 #endif
                 table[idx]=0;
             } else if (shift>12) {

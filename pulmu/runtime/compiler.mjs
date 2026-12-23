@@ -55,6 +55,7 @@ export class Compiler {
     Object.assign(env, moves);
     vm.connect(frame, Number(!!shared), page, load, store, sync, Number(trace), restore, save,
       Number(shared === VERSIONED_LOCKS), next);
+    if (env.codeCurrent) vm.connectCode?.(env.codeCurrent);
     return vm;
   }
 
