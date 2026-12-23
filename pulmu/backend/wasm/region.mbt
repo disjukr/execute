@@ -26,6 +26,10 @@ fn Code::step(
   }
   let mut i = 0
   while i < step.nodes.length() {
+    if self.aliases is Some(table) && table[i] != 0 {
+      i += 1
+      continue
+    }
     let node = step.nodes[i]
     let protect = self.shared && !self.held && node is Load(_, _, _)
     if protect && node is Load(ptr, _, _) {
@@ -146,6 +150,19 @@ pub fn emit(
     // A self edge can stay in its own Wasm loop, bypassing the region
     // dispatch table. Other entries still have their usual labels.
     let cycle = block.successors.contains(block.pc)
+    let motion = if cycle && plans is Some(flow) {
+      @optimize.loop_invariants(flow[index].parts)
+    } else {
+      None
+    }
+    // All incoming edges pass through the preheader. Only a direct
+    // branch to the current block can skip these initializations.
+    if motion is Some(pre) {
+      for i, node in pre.initial {
+        c.node(node, 0, pre.base + i)
+        c.set(c.slot(pre.base + i))
+      }
+    }
     if cycle {
       c.raw(b"\x03\x40")
     }
@@ -162,7 +179,10 @@ pub fn emit(
       } else {
         None
       }
-      for fragment in parts {
+      for k, fragment in parts {
+        if motion is Some(pre) {
+          c.aliases = Some(pre.remap[k])
+        }
         terminal = fragment.step
         let single = Some(fragment.single_page)
         let count = fragment.end - fragment.start
@@ -211,6 +231,7 @@ pub fn emit(
           }
         }
       }
+      c.aliases = None
     } else {
       for i, step in block.steps {
         if i != 0 {

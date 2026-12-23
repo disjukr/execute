@@ -9,6 +9,7 @@ priv struct Code {
   paged : Bool
   relocate : (UInt64, Bool)?
   mut held : Bool
+  mut aliases : FixedArray[Int32]?
   mut single_page : Array[Int32]?
   locals : Array[Int32]
   mut next_local : Int32
@@ -32,6 +33,7 @@ fn Code::new(
     paged,
     relocate,
     held: false,
+    aliases: None,
     single_page: None,
     locals: if compact {
       [0, 1, 2, 3, 4, -1]

@@ -38,7 +38,13 @@ const VALUE = 21
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
-  self.get(self.slot(id))
+  if id >= @ir.SLOTS &&
+    self.aliases is Some(table) &&
+    table[id - @ir.SLOTS] != 0 {
+    self.get(self.slot(table[id - @ir.SLOTS]))
+  } else {
+    self.get(self.slot(id))
+  }
 }
 
 ///|
