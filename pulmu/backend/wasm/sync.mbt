@@ -221,13 +221,18 @@ fn Code::acquire(self : Code, ptr : Int32) -> Unit {
     self.owned(ptr)
     self.raw(b"\x45\x04\x40")
     if self.dual {
-      // A second stripe must never wait while holding the first. Try
-      // exactly one exchange and release before any blocking path.
+      // Keep the first stripe across changes of the second. Publish
+      // the old second before trying a new one. Never wait with a
+      // stripe held, even if the new one has a lower address.
       self.raw(b"\x02\x40")
       self.get(OWNER)
       self.raw(b"\x50\x0d\x00")
       self.get(SECOND_OWNER)
-      self.raw(b"\x50\x45\x0d\x00")
+      self.raw(b"\x50\x45\x04\x40")
+      self.unlock(SECOND_WORD, stamp=SECOND_STAMP)
+      self.lit(0UL)
+      self.set(SECOND_OWNER)
+      self.op(0x0b)
       self.get(self.slot(ptr) + 1)
       self.tee(SECOND_WORD)
       self.lit(1UL)
@@ -378,12 +383,16 @@ fn Code::sample_group(self : Code, step : @ir.Step, ptr : Int32) -> Unit {
     read()
     self.op(0x05)
   }
-  self.publish_word()
+  // A successful snapshot does not disturb any writer's generation.
   self.raw(b"\x02\x40\x02\x40")
-  self.begin_sample(ptr)
+  self.get(self.slot(ptr) + 1)
+  self.start_generation(LOCK_HIGH, CARRY_OUT)
   read()
-  self.end_sample()
+  self.end_sample(word=LOCK_HIGH, generation=CARRY_OUT)
   self.raw(b"\x0d\x01\x0b")
+  self.publish_word()
+  self.get(LOCK_HIGH)
+  self.set(LOCK_LOW)
   self.spin(LOCK_LOW)
   read()
   self.unlock(LOCK_LOW)

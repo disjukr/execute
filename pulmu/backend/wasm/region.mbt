@@ -381,6 +381,7 @@ pub fn emit(
     short_access~,
     batch~,
     dual~,
+    probe=dual && outline,
   )
   let across = paged &&
     image is Some(source) &&

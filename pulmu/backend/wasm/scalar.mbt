@@ -1,6 +1,68 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Probe the process CPU's current lease. Locals 0 and 1 hold the
+/// frame and virtual address. A known access comes from a move opcode.
+/// Otherwise the caller passes the full (page | access) tag in local 1.
+/// Branch to the end of the enclosing block on either miss.
+fn Code::cached_frame(
+  c : Code,
+  offset : Int32,
+  scratch : Int32,
+  access : Int32?,
+) -> Unit {
+  c.get(0)
+  c.mem(0x29, 3, offset)
+  c.get(1)
+  c.raw(b"\x42\x0c\x88")
+  c.get(1)
+  c.raw(b"\x42\x12\x88\x85")
+  if access is Some(kind) {
+    c.lit((17 * kind).to_uint64())
+  } else {
+    // Only the low six bits of the tagged address affect the hash.
+    c.get(1)
+    c.raw(b"\x42\x11\x7e")
+  }
+  c.op(0x85)
+  c.tee(scratch)
+  // i64.shr_u uses the low six bits of the slot hash.
+  c.raw(b"\x88\x42\x01\x83\x50\x0d\x00")
+  c.get(scratch)
+  c.lit(63UL)
+  c.raw(b"\x83\x42\x04\x86")
+  c.get(0)
+  c.op(0x7c)
+  c.tee(scratch)
+  c.mem(0x29, 3, offset + 8)
+  c.get(1)
+  if access is Some(kind) {
+    c.lit(0xfffffffffffff000UL)
+    c.op(0x83)
+    c.lit(kind.to_uint64())
+    c.op(0x84)
+  }
+  c.raw(b"\x52\x0d\x00")
+  c.get(scratch)
+  c.mem(0x29, 3, offset + 16)
+}
+
+///|
+/// A writer may use this nonblocking probe while holding a stripe.
+/// Return -1 if the normal page service must run after publication.
+fn probe_page(cache_offset : Int32) -> Code {
+  let c = Code::new()
+  c.raw(b"\x01\x01\x7e")
+  if cache_offset != 0 {
+    c.raw(b"\x02\x40")
+    c.cached_frame(cache_offset, 2, None)
+    c.raw(b"\x0f\x0b")
+  }
+  c.raw(b"\x42\x7f\x0b")
+  c
+}
+
+///|
 /// Outlined moves use a typed Wasm call. A successful read returns its
 /// value, a write the alias bit. Failure returns a fault address instead.
 fn move_access(index : Int32, cache_offset : Int32) -> Code {
@@ -35,31 +97,7 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
     // full page and access tag. All fills and side effects stay there.
     let access = if write { 2 } else { 1 }
     c.raw(b"\x02\x40\x02\x40")
-    c.get(0)
-    c.mem(0x29, 3, cache_offset)
-    c.get(1)
-    c.raw(b"\x42\x0c\x88")
-    c.get(1)
-    c.raw(b"\x42\x12\x88\x85")
-    c.lit((17 * access).to_uint64())
-    c.op(0x85)
-    c.tee(4)
-    // i64.shr_u uses the low six bits of the slot hash.
-    c.raw(b"\x88\x42\x01\x83\x50\x0d\x00")
-    c.get(4)
-    c.lit(63UL)
-    c.raw(b"\x83\x42\x04\x86")
-    c.get(0)
-    c.op(0x7c)
-    c.tee(4)
-    c.mem(0x29, 3, cache_offset + 8)
-    c.get(1)
-    c.lit(0xfffffffffffff000UL)
-    c.op(0x83)
-    c.lit(access.to_uint64())
-    c.raw(b"\x84\x52\x0d\x00")
-    c.get(4)
-    c.mem(0x29, 3, cache_offset + 16)
+    c.cached_frame(cache_offset, 4, Some(access))
     c.set(3)
     c.raw(b"\x0c\x01\x0b")
   }

@@ -30,29 +30,31 @@ pub fn adapter(
   m.payload(imports)
   let moves = if versioned { 10 } else { 0 }
   m.op(3)
+  m.op(8 + moves)
   m.op(7 + moves)
-  m.op(6 + moves)
   m.raw(b"\x00\x01\x00\x03\x03\x05")
+  m.op(5)
   for i in 0..<moves {
     m.op(if i < 8 { 6 } else { 7 })
   }
   let exports = Code::new()
-  exports.op(7 + moves)
+  exports.op(8 + moves)
   exports.raw(
     b"\x04page\x00\x00\x04load\x00\x02\x05store\x00\x03\x04sync\x00\x04\x07restore\x00\x05\x04save\x00\x06\x04next\x00\x07",
   )
+  exports.raw(b"\x05probe\x00\x08")
   // m0..m3 read 1, 2, 4, 8 bytes. m4..m7 store those widths.
   // m8 and m9 read and write an entire XMM operand.
   for i in 0..<moves {
     exports.raw(b"\x02m")
     exports.op(48 + i)
     exports.op(0)
-    exports.op(8 + i)
+    exports.op(9 + i)
   }
   m.op(7)
   m.payload(exports)
   let bodies = Code::new()
-  bodies.op(6 + moves)
+  bodies.op(7 + moves)
   for write in [false, true] {
     let c = Code::new()
     c.op(0)
@@ -148,6 +150,7 @@ pub fn adapter(
   next.mem(0x29, 3, @ir.PC * 8)
   next.raw(b"\x0f\x0b\x0b\x42\x7f\x0b")
   bodies.payload(next)
+  bodies.payload(probe_page(cache_offset))
   for i in 0..<moves {
     bodies.payload(move_access(i, cache_offset))
   }

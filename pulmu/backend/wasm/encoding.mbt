@@ -11,6 +11,7 @@ priv struct Code {
   short_access : Bool
   batch : Bool
   dual : Bool
+  probe : Bool
   mut bank : Int32
   relocate : (UInt64, Bool)?
   mut held : Bool
@@ -30,6 +31,7 @@ priv struct Code {
   split_calls : Array[Int32]
   read_calls : Array[Int32]
   version_calls : Array[Int32]
+  probe_calls : Array[Int32]
   move_calls : Array[(Int32, Int32)]
   mut outline : Bool
 }
@@ -43,6 +45,7 @@ fn Code::new(
   short_access~ : Bool = false,
   batch~ : Bool = false,
   dual~ : Bool = false,
+  probe~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
 ) -> Code {
   {
@@ -54,6 +57,7 @@ fn Code::new(
     short_access,
     batch,
     dual,
+    probe,
     bank: 0,
     relocate,
     held: false,
@@ -77,6 +81,7 @@ fn Code::new(
     split_calls: [],
     read_calls: [],
     version_calls: [],
+    probe_calls: [],
     move_calls: [],
     outline: false,
   }
@@ -216,7 +221,8 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   let assist_index = pages_fn + (if self.fp { 2 } else { 0 })
   let version_index = assist_index +
     (if self.assists.is_empty() { 0 } else { 1 })
-  let move_index = version_index + (!self.version_calls.is_empty()).to_int()
+  let probe_index = version_index + (!self.version_calls.is_empty()).to_int()
+  let move_index = probe_index + (!self.probe_calls.is_empty()).to_int()
   let mut imported = move_index
   let move_ids = FixedArray::make(10, -1)
   for (offset, index) in self.move_calls {
@@ -280,6 +286,14 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
     imports.op(version_index + 1)
     for offset in self.version_calls {
       self.bytes[offset] = version_index.to_byte()
+    }
+  }
+  if !self.probe_calls.is_empty() {
+    types.raw(b"\x60\x02\x7e\x7e\x01\x7e")
+    imports.raw(b"\x03env\x05probe\x00")
+    imports.op(probe_index + 1)
+    for offset in self.probe_calls {
+      self.bytes[offset] = probe_index.to_byte()
     }
   }
   if three_args {

@@ -129,6 +129,20 @@ fn Code::translate(self : Code, write : Bool, depth : Int32) -> Int32 {
   self.raw(b"\x52\x04\x40")
   self.page_tag()
   self.set(tag)
+  let probe = self.probe && !self.held
+  if probe {
+    self.raw(b"\x02\x40")
+    self.get(FRAME)
+    self.get(TARGET)
+    self.lit(0xfffffffffffff000UL)
+    self.op(0x83)
+    self.lit(if write { 2UL } else { 1UL })
+    self.raw(b"\x84\x10")
+    self.probe_calls.push(self.bytes.length())
+    self.op(0)
+    self.tee(frame)
+    self.raw(b"\x42\x7f\x52\x0d\x00")
+  }
   if !self.held {
     self.publish_word()
   }
@@ -146,8 +160,11 @@ fn Code::translate(self : Code, write : Bool, depth : Int32) -> Int32 {
   self.set(STOP)
   self.get(TARGET)
   self.set(FAULT)
-  self.with_index(0x0c, depth + 2)
+  self.with_index(0x0c, depth + 2 + probe.to_int())
   self.op(0x0b)
+  if probe {
+    self.op(0x0b)
+  }
   if self.short_access && self.shared {
     // A stripe is a function of the physical page, not of its offset.
     self.stripe(FRAME, frame)
