@@ -71,9 +71,14 @@ fn Code::dispatch(
 ) -> Map[UInt64, Int32] {
   let labels = Map([])
   let ordered = []
+  let foreign = []
   for index, block in blocks {
     labels[block.pc] = index
-    ordered.push((block.pc, index))
+    if series is Some(plan) && index >= plan.period {
+      foreign.push((block.pc, index))
+    } else {
+      ordered.push((block.pc, index))
+    }
   }
   ordered.sort_by((a, b) => a.0.compare(b.0))
   c.raw(b"\x02\x40")
@@ -104,8 +109,12 @@ fn Code::dispatch(
       c.op(0x83)
       c.set(TARGET)
     }
-    c.lookup(ordered, 0, blocks.length(), 1, plans, Some(first))
+    c.lookup(ordered, 0, ordered.length(), 1, plans, Some(first))
     c.op(0x0b)
+    if !foreign.is_empty() {
+      foreign.sort_by((a, b) => a.0.compare(b.0))
+      c.lookup(foreign, 0, foreign.length(), 0, plans, None)
+    }
   } else {
     c.lookup(ordered, 0, blocks.length(), 0, plans, None)
   }
@@ -138,9 +147,10 @@ fn Code::link(
   cycle : Bool,
   across : Bool,
   epoch_address : UInt64,
+  repeating~ : Bool,
 ) -> Unit {
   c.yield_if_spent(depth)
-  let fixed = @cfg.fixed_target(last)
+  let fixed = if repeating { None } else { @cfg.fixed_target(last) }
   // Release periodically even in a pure polling loop. A large guest
   // budget must never keep other users of a stripe waiting indefinitely.
   if c.batch &&

@@ -100,6 +100,9 @@ pub fn discover(
   let work = []
   let windows = []
   let decoded : Map[UInt64, @ir.Step] = Map([])
+  let sweep = entries.length() > 1 &&
+    observed is Some(counts) &&
+    counts.get(entries[0]) == Some(1)
   // The fetch window may include the first 14 bytes of the next page
   // to finish decoding a split instruction. Only its own page can
   // validate an instruction starting there, including its next byte.
@@ -122,6 +125,15 @@ pub fn discover(
   }
   fn successors(source : @ir.Image, step : @ir.Step) -> Array[UInt64] {
     let edges = targets(step)
+    // A group of independent targets may only have run once, before
+    // recording any per-branch history. Try the caller we came from
+    // for a RET. As with all recorded edges, this is a prediction.
+    if sweep &&
+      source.base == image.base &&
+      continuation is Some(site) &&
+      returns(step) {
+      edges.push(site)
+    }
     // A compiled caller exited to this newly warmed indirect callee,
     // which returned to the continuation. The stack and actual PC
     // remain authoritative if either edge changes again.
@@ -130,7 +142,7 @@ pub fn discover(
       step.branches &&
       !step.stores.is_empty() &&
       fixed_target(step) is None &&
-      entries.length() == 1 &&
+      (sweep || entries.length() == 1) &&
       !edges.contains(entries[0]) {
       edges.push(entries[0])
     }

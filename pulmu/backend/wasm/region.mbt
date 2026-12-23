@@ -571,12 +571,18 @@ pub fn emit(
     } else {
       block
     }
-    if series is Some(_) {
-      c.yield_if_spent(depth)
-      c.with_index(0x0c, depth - 1)
-    } else {
-      c.link(exit, terminal, labels, index, depth, cycle, across, epoch_address)
-    }
+    let repeating = series is Some(plan) && index < plan.period
+    c.link(
+      exit,
+      terminal,
+      labels,
+      index,
+      depth,
+      cycle,
+      across,
+      epoch_address,
+      repeating~,
+    )
     if cycle {
       c.op(0x0b)
     }

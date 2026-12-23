@@ -42,6 +42,7 @@ priv struct Page {
   mut epoch : UInt64
   mut linked_epoch : UInt64
   mut interpreted : Bool
+  mut exit_pc : UInt64?
   mut dependencies : Bool
 }
 
@@ -178,6 +179,7 @@ fn Live::ensure(self : Live, base : UInt64, epoch : UInt64) -> Page {
     entries: Map([]),
     packed: None,
     interpreted: false,
+    exit_pc: None,
     linked_epoch: epoch,
     dependencies: false,
     epoch,
@@ -386,12 +388,19 @@ pub fn observe_branches(across : Bool) -> Unit {
           product.entries.push(other)
         }
       }
-      let paired = l.callee == root &&
+      // The last compiled entry may itself have inlined a different
+      // caller. A regular sweep also has the last actual interpreter
+      // exit on this page as evidence for a common continuation.
+      let caller = if sweep && page.exit_pc is Some(pc) {
+        Some(pc)
+      } else if l.callee == root &&
         l.edge_epoch == page.epoch &&
-        l.caller != root
-      if paired {
-        product.continuation = Some(l.caller)
+        l.caller != root {
+        Some(l.caller)
+      } else {
+        None
       }
+      product.continuation = caller
       let peers = Map([])
       let mut rejoin = None
       product.neighbor = Some(fn(pc) {
@@ -403,8 +412,7 @@ pub fn observe_branches(across : Bool) -> Unit {
         // A new indirect destination may be returning to a caller
         // that has already compiled. Only reopen that page after
         // observing the reverse transition from the exact entry.
-        if paired &&
-          (pc == l.caller || rejoin == Some(base)) &&
+        if (caller == Some(pc) || rejoin == Some(base)) &&
           visits < 0 &&
           other.entries.get(pc) is Some({ tier: 1, .. }) &&
           other.image is Some(_) {
@@ -560,6 +568,9 @@ pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
     )
   }
   let stop = l.cpu.stop
+  if sweep && n != 0UL && stop is Outside {
+    page.exit_pc = Some(l.cpu.read(@ir.PC))
+  }
   l.cpu.save(l.bus, reason(stop), fault_address(stop))
   n
 }

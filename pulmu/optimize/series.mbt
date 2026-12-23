@@ -5,6 +5,7 @@
 /// still checked by its full PC before dispatching within one period.
 pub(all) struct Series {
   blocks : Array[@cfg.Block]
+  period : Int32
   stride : UInt64
   last : UInt64
 }
@@ -143,7 +144,13 @@ pub fn series(blocks : Array[@cfg.Block], base : UInt64) -> Series? {
       }
       body.push(@cfg.Block::{ ..block, steps, successors: [], })
     }
-    Some({ blocks: body, stride, last: rows[n - 1].pc, })
+    // Foreign blocks use their original PC and do not repeat.
+    for b in blocks {
+      if b.pc - base >= 4096UL {
+        body.push(b)
+      }
+    }
+    Some({ blocks: body, period, stride, last: rows[n - 1].pc, })
   }
   for period in @ir.periods(rows.map(b => b.pc)) {
     if try_period(period) is Some(plan) {
