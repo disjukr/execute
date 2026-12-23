@@ -134,6 +134,7 @@ pub fn lift(
           s.bin(And, REST, s.lit(0x400UL.lnot()))
         },
       )
+    X87(op, opcode) => s.fpu(op, opcode, w, long_mode)
     FloatControl(mem, load, simd) => {
       let slot = if simd { MXCSR } else { FCW }
       if load {

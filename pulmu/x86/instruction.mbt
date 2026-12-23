@@ -96,6 +96,7 @@ pub(all) enum Op {
   Fence
   Direction(Bool)
   StringOp(StringKind, Int32, Segment, Int32)
+  X87(FpuOp, Int32)
   FloatControl(Operand, Bool, Bool)
   System(Event)
   Binary(Alu, Operand, Operand)

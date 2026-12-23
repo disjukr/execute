@@ -256,6 +256,10 @@ fn Reader::extended(
     }
     0xae =>
       match self.byte() {
+        m if m < 0xc0 && group(m) <= 1 => {
+          guard self.rm(m, width) is Mem(addr) else { raise Invalid }
+          self.done(X87(FxState(addr, group(m) == 1), 0), width)
+        }
         0xe8 | 0xf0 | 0xf8 => self.done(Fence, width)
         m if m < 0xc0 && (group(m) == 2 || group(m) == 3) =>
           self.done(FloatControl(self.rm(m, 32), group(m) == 2, true), 32)
@@ -389,13 +393,7 @@ pub fn decode(
       }
       r.done(Shift(kind, dst, count, None), short)
     }
-    0xd9 => {
-      let m = r.byte()
-      if m >= 0xc0 || !(group(m) is (5 | 7)) {
-        raise Unsupported
-      }
-      r.done(FloatControl(r.rm(m, 16), group(m) == 5, false), 16)
-    }
+    0xd8..<=0xdf => r.x87(b, w)
     0x06 | 0x07 | 0x0e | 0x16 | 0x17 | 0x1e | 0x1f if !long_mode =>
       r.done(SegmentStack(b >> 3, (b & 1) != 0), stack)
     0x8c | 0x8e => {
