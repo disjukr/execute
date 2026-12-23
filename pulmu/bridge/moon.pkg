@@ -6,6 +6,7 @@ import {
   "disjukr/pulmu/interpreter",
   "disjukr/pulmu/backend/wasm",
   "disjukr/pulmu/ir/cfg",
+  "disjukr/pulmu/optimize",
 }
 
 pkgtype(kind: "foreign_library")

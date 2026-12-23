@@ -116,24 +116,47 @@ pub fn compile(
   private_memory : Bool,
 ) -> Int32 {
   let outline = product.observed is Some(_)
-  let blocks = @cfg.discover(
-    session.image,
-    product.entries,
-    follow~,
-    paged~,
-    observed=product.observed,
-    neighbor=product.neighbor,
-    continuation=product.continuation,
-    installed=product.installed,
-  )
+  fn discover(entries : Array[UInt64]) -> Array[@cfg.Block] {
+    @cfg.discover(
+      session.image,
+      entries,
+      follow~,
+      paged~,
+      observed=product.observed,
+      neighbor=product.neighbor,
+      continuation=product.continuation,
+      installed=product.installed,
+    )
+  }
+  let series = if paged &&
+    deopt &&
+    tier == 1 &&
+    outline &&
+    product.installed.is_empty() {
+    @optimize.series(product.entries, session.image, discover)
+  } else {
+    None
+  }
+  let blocks = match series {
+    Some(plan) => plan.blocks
+    None => discover(product.entries)
+  }
   product.observed = None
   product.neighbor = None
   product.continuation = None
+  product.starts.clear()
+  if series is Some(_) {
+    for pc in product.entries {
+      product.starts.push(pc)
+    }
+    session.image.clear_steps()
+  }
   product.entries.clear()
   product.installed.clear()
-  product.starts.clear()
   for block in blocks {
-    product.starts.push(block.pc)
+    if series is None || block.pc - session.image.base >= 4096UL {
+      product.starts.push(block.pc)
+    }
     if paged && block.pc - session.image.base < 4096UL {
       // Wasm holds the executable form. An overlapping entry can
       // always lift again from the immutable page if it needs the IR.
@@ -151,6 +174,7 @@ pub fn compile(
       optimize=tier >= 2,
       epoch_address=process_epoch.val,
       outline~,
+      series~,
       deopt=paged && deopt,
       private_memory=private_memory && !paged && sharing == 0,
       image=Some(session.image),

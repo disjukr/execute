@@ -110,49 +110,89 @@ fn generalize(s : @ir.Step, second : @ir.Step, stride : UInt64) -> @ir.Step {
 }
 
 ///|
-pub fn series(blocks : Array[@cfg.Block], base : UInt64) -> Series? {
-  // Small groups already benefit from direct links back to the caller.
-  // Compress large groups where duplicating the body dominates that gain.
-  guard blocks.length() >= 32 else { return None }
-  let rows = blocks.filter(b => b.pc - base < 4096UL)
-  let n = rows.length()
-  guard n >= 32 else { return None }
-  rows.sort_by((a, b) => a.pc.compare(b.pc))
-  fn try_period(period : Int32) -> Series? {
-    let stride = rows[period].pc - rows[0].pc
-    for i = period; i < n; i = i + 1 {
-      let j = i % period
-      let k = (i / period).to_uint64()
-      let offset = stride * k
-      let row = rows[i]
-      let source = rows[j]
-      if row.steps.length() != source.steps.length() {
-        return None
-      }
-      for l, t in row.steps {
-        if !matches(source.steps[l], rows[period + j].steps[l], t, k, offset) {
-          return None
-        }
+pub fn series(
+  entries : Array[UInt64],
+  image : @ir.Image,
+  discover : (Array[UInt64]) -> Array[@cfg.Block],
+) -> Series? {
+  let n = entries.length()
+  guard image.long_mode && n >= 32 else { return None }
+  let base = image.base
+  let pcs = entries.copy()
+  pcs.sort()
+  guard pcs[0] >= base && pcs[n - 1] - base < 4096UL else { return None }
+  for i = 1; i < n; i = i + 1 {
+    if pcs[i] == pcs[i - 1] {
+      return None
+    }
+  }
+  fn same_encoding(at : Int32, offset : Int32, len : Int32) -> Bool {
+    if at + offset + len > image.code.length() {
+      return false
+    }
+    for i = at; i < at + len; i = i + 1 {
+      if image.code[i] != image.code[i + offset] {
+        return false
       }
     }
+    true
+  }
+  fn try_period(period : Int32) -> Series? {
+    let stride = pcs[period] - pcs[0]
+    // Build only the first two copies of the graph. For the remaining
+    // entries a single scratch step suffices to check each translation.
+    let blocks = discover(pcs[:2 * period].to_owned())
+    let rows = blocks.filter(b => b.pc - base < 4096UL)
+    guard rows.length() == 2 * period else { return None }
+    for i, b in rows {
+      if b.pc != pcs[i] {
+        return None
+      }
+    }
+    let scratch = Some(@ir.StepBuffer::new())
     let body = []
     for j in 0..<period {
       let block = rows[j]
+      let second = rows[period + j]
+      guard block.steps.length() == second.steps.length() else { return None }
       let steps = []
-      for i, step in block.steps {
-        steps.push(generalize(step, rows[period + j].steps[i], stride))
+      for l, s in block.steps {
+        let b = second.steps[l]
+        if !matches(s, b, b, 1UL, stride) {
+          return None
+        }
+        // In long mode equal instruction bytes have equal IR modulo
+        // CodeAddress relocation. Only reuse that fact when the first
+        // two copies also agree, so no varying literal gets skipped.
+        let at = (s.pc - base).to_int()
+        let len = (s.next - s.pc).to_int()
+        let same = same_encoding(at, stride.to_int(), len)
+        for k = 2; k < n / period; k = k + 1 {
+          let offset = k.to_uint64() * stride
+          let pc = s.pc + offset
+          guard pc - base < 4096UL else { return None }
+          if same && same_encoding(at, offset.to_int(), len) {
+            continue
+          }
+          let t = image.step(pc, retain=false, scratch~) catch {
+            _ => return None
+          }
+          if !matches(s, b, t, k.to_uint64(), offset) {
+            return None
+          }
+        }
+        steps.push(generalize(s, b, stride))
       }
       body.push(@cfg.Block::{ ..block, steps, successors: [], })
     }
-    // Foreign blocks use their original PC and do not repeat.
     for b in blocks {
       if b.pc - base >= 4096UL {
         body.push(b)
       }
     }
-    Some({ blocks: body, period, stride, last: rows[n - 1].pc, })
+    Some({ blocks: body, period, stride, last: pcs[n - 1], })
   }
-  for period in @ir.periods(rows.map(b => b.pc)) {
+  for period in @ir.periods(pcs) {
     if try_period(period) is Some(plan) {
       return Some(plan)
     }

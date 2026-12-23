@@ -280,6 +280,7 @@ pub fn emit(
   optimize~ : Bool = false,
   epoch_address~ : UInt64 = 0UL,
   outline~ : Bool = false,
+  series~ : @optimize.Series? = None,
   deopt~ : Bool = false,
   image~ : @ir.Image? = None,
   shared~ : Bool = false,
@@ -290,18 +291,6 @@ pub fn emit(
 ) -> Bytes {
   let blocks = if optimize { @cfg.layout(blocks) } else { blocks }
   let short_access = paged && deopt && !optimize
-  let series = if short_access &&
-    outline &&
-    image is Some(source) &&
-    source.long_mode {
-    @optimize.series(blocks, source.base)
-  } else {
-    None
-  }
-  let blocks = match series {
-    Some(plan) => plan.blocks
-    None => blocks
-  }
   let batch = short_access &&
     versioned &&
     blocks.any(b => {
