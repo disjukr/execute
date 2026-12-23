@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// A block ends at control flow, a requested entry, or an instruction
+/// that cannot be lowered. A successor can be outside the snapshot.
+pub(all) struct Block {
+  pc : UInt64
+  steps : Array[@ir.Step]
+  successors : Array[UInt64]
+}
+
+///|
+fn literal(step : @ir.Step, value : Int32) -> UInt64? {
+  if value >= @ir.SLOTS && step.nodes[value - @ir.SLOTS] is Literal(pc) {
+    Some(pc)
+  } else {
+    None
+  }
+}
+
+///|
+pub fn targets(step : @ir.Step) -> Array[UInt64] {
+  if !step.branches {
+    return [step.next]
+  }
+  let edges = []
+  for (slot, v) in step.writes {
+    if slot != @ir.PC {
+      continue
+    }
+    if literal(step, v) is Some(pc) {
+      edges.push(pc)
+    } else if v >= @ir.SLOTS && step.nodes[v - @ir.SLOTS] is Select(_, yes, no) {
+      for arm in [yes, no] {
+        if literal(step, arm) is Some(pc) {
+          edges.push(pc)
+        }
+      }
+    }
+  }
+  // A call writes its return address. Include the continuation, but
+  // never rely on guest code returning to this address.
+  if step.stores.length() > 0 {
+    edges.push(step.next)
+  }
+  edges
+}
+
+///|
+/// Walk only from known entry points. A branch into the middle of a
+/// previously decoded instruction starts an independent instruction stream.
+pub fn discover(
+  image : @ir.Image,
+  entries : Array[UInt64],
+  follow~ : Bool = true,
+) -> Array[Block] {
+  let starts : Map[UInt64, Bool] = Map([])
+  let work = []
+  let decoded : Map[UInt64, @ir.Step] = Map([])
+  fn enqueue(pc : UInt64) -> Unit {
+    if image.contains(pc) && !starts.contains(pc) {
+      starts[pc] = true
+      work.push(pc)
+    }
+  }
+  for pc in entries {
+    enqueue(pc)
+  }
+  for i = 0; i < work.length(); i = i + 1 {
+    let mut pc = work[i]
+    while image.contains(pc) {
+      if decoded.contains(pc) {
+        enqueue(pc)
+        break
+      }
+      let step = image.step(pc) catch { _ => break }
+      decoded[pc] = step
+      if step.branches {
+        if follow {
+          for dst in targets(step) {
+            enqueue(dst)
+          }
+        }
+        break
+      }
+      pc = step.next
+    }
+  }
+  let blocks = []
+  for pc in work {
+    let steps = []
+    let mut addr = pc
+    while decoded.get(addr) is Some(step) {
+      steps.push(step)
+      if step.branches || starts.contains(step.next) {
+        break
+      }
+      addr = step.next
+    }
+    if steps.length() > 0 {
+      blocks.push({ pc, steps, successors: targets(steps[steps.length() - 1]), })
+    }
+  }
+  blocks
+}

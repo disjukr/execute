@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: MIT
+
+///|
+const FRAME = 0
+
+///|
+const BASE = 1
+
+///|
+const DATA = 2
+
+///|
+const SIZE = 3
+
+///|
+const BUDGET = 4
+
+///|
+const RETIRED = 5
+
+///|
+const STOP = 6
+
+///|
+const FAULT = 7
+
+///|
+const VALUE = 8
+
+///|
+fn Code::value(self : Code, id : Int32) -> Unit {
+  self.get(VALUE + id)
+}
+
+///|
+fn Code::binary(self : Code, op : @ir.Binary) -> Unit {
+  self.op(
+    match op {
+      Add => 0x7c
+      Sub => 0x7d
+      And => 0x83
+      Or => 0x84
+      Xor => 0x85
+      Shl => 0x86
+      Shr => 0x88
+      Sar => 0x87
+      Eq => 0x51
+      Lt => 0x54
+    },
+  )
+  if op is (Eq | Lt) {
+    self.op(0xad)
+  }
+}
+
+///|
+fn Code::on_fault(
+  self : Code,
+  depth : Int32,
+  status : Int32,
+  a : Int32,
+) -> Unit {
+  self.raw(b"\x04\x40")
+  self.lit(status.to_uint64())
+  self.set(STOP)
+  self.value(a)
+  self.set(FAULT)
+  self.with_index(0x0c, depth + 1)
+  self.op(0x0b)
+}
+
+///|
+/// Use subtraction for both range tests, so the last byte never
+/// wraps through zero. The region owner validates the host mapping.
+fn Code::check(
+  self : Code,
+  depth : Int32,
+  a : Int32,
+  bytes : Int32,
+  aligned : Bool,
+  write : Bool,
+) -> Unit {
+  if aligned {
+    self.value(a)
+    self.lit((bytes - 1).to_uint64())
+    self.raw(b"\x83\x50\x45")
+    self.on_fault(depth, 6, a)
+  }
+  self.get(SIZE)
+  self.lit(bytes.to_uint64())
+  self.op(0x54)
+  self.value(a)
+  self.get(BASE)
+  self.op(0x7d)
+  self.get(SIZE)
+  self.lit(bytes.to_uint64())
+  self.op(0x7d)
+  self.raw(b"\x56\x72")
+  self.on_fault(depth, if write { 8 } else { 7 }, a)
+  self.get(DATA)
+  self.value(a)
+  self.get(BASE)
+  self.raw(b"\x7d\x7c")
+}
+
+///|
+fn Code::carry(
+  self : Code,
+  a : Int32,
+  b : Int32,
+  cin : Int32,
+  mask : UInt64?,
+) -> Unit {
+  // carry = a > mask-b || (a == mask-b && cin)
+  // borrow = a < b || (a == b && cin)
+  for i in 0..<2 {
+    self.value(a)
+    if mask is Some(m) {
+      self.lit(m)
+      self.value(b)
+      self.op(0x7d)
+    } else {
+      self.value(b)
+    }
+    self.op(if i == 1 { 0x51 } else if mask is Some(_) { 0x56 } else { 0x54 })
+  }
+  self.value(cin)
+  self.raw(b"\x50\x45\x71\x72\xad")
+}
+
+///|
+fn Code::node(self : Code, node : @ir.Node, depth : Int32) -> Unit {
+  match node {
+    Literal(n) => self.lit(n)
+    Bin(op, a, b) => {
+      self.value(a)
+      self.value(b)
+      self.binary(op)
+    }
+    Select(cond, yes, no) => {
+      self.value(yes)
+      self.value(no)
+      self.value(cond)
+      self.raw(b"\x50\x45\x1b")
+    }
+    EvenParity(a) => {
+      self.value(a)
+      self.lit(255UL)
+      self.raw(b"\x83\x7b")
+      self.lit(1UL)
+      self.raw(b"\x83\x50\xad")
+    }
+    ByteSwap(a, bits) =>
+      for shift = 0; shift < bits; shift = shift + 8 {
+        self.value(a)
+        if shift > 0 {
+          self.lit(shift.to_uint64())
+          self.op(0x88)
+        }
+        self.lit(255UL)
+        self.op(0x83)
+        if shift + 8 < bits {
+          self.lit((bits - shift - 8).to_uint64())
+          self.op(0x86)
+        }
+        if shift > 0 {
+          self.op(0x84)
+        }
+      }
+    Carry(a, b, m, cin) => self.carry(a, b, cin, Some(m))
+    Borrow(a, b, cin) => self.carry(a, b, cin, None)
+    Check(a, bytes, aligned, write) =>
+      self.check(depth, a, bytes, aligned, write)
+    Load(ptr, offset, bytes) => {
+      self.value(ptr)
+      self.mem(
+        match bytes {
+          1 => 0x31
+          2 => 0x33
+          4 => 0x35
+          _ => 0x29
+        },
+        0,
+        offset,
+      )
+    }
+  }
+}
+
+///|
+fn Code::store(self : Code, store : @ir.Store) -> Unit {
+  self.value(store.address)
+  self.value(store.value)
+  self.mem(
+    match store.bytes {
+      1 => 0x3c
+      2 => 0x3d
+      4 => 0x3e
+      _ => 0x37
+    },
+    0,
+    store.offset,
+  )
+}

@@ -19,6 +19,8 @@ let session : Session = {
 ///|
 #export_name("begin")
 pub fn begin(size : Int32, data_base : UInt64, data_size : Int32) -> Unit {
+  product.entries.clear()
+  product.bytes = b""
   session.code = FixedArray::make(size, 0)
   session.cpu = @interpreter.Cpu::new(data_base, data_size)
 }

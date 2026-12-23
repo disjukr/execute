@@ -1,6 +1,8 @@
 import {
   "disjukr/pulmu/ir",
   "disjukr/pulmu/interpreter",
+  "disjukr/pulmu/backend/wasm",
+  "disjukr/pulmu/ir/cfg",
 }
 
 pkgtype(kind: "foreign_library")

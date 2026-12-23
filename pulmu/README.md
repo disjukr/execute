@@ -19,12 +19,31 @@ Run `pnpm test:pulmu:moonbit` from the repository root with MoonBit and
 the project's normal Zig toolchain on PATH. Set `PULMU_FULL=1` to continue
 through the final return in every program. The test loads self-contained
 AMD64 PE fixtures at their image addresses and compares the Wasm and WasmGC
-interpreters with a separate kwemu test instance at instruction boundaries.
+interpreters and their generated Memory64 code with a separate kwemu test
+instance at instruction boundaries.
 It checks registers, flags, XMM, the stack and writable data. The standalone
 interpreter modules have no host imports.
 
 These tests cover the CPU at the entry point. The fixture loader supplies
 a writable mapping and a zero return address in place of Windows startup.
+
+## Generated code
+
+`moon build bridge --target wasm-gc --release` builds the compiler. The
+same bridge can be built for `wasm`. Pass the resulting WebAssembly.Module
+to [Compiler](runtime/compiler.mjs) or [FlatCpu](runtime/flat.mjs). The
+compiler takes a snapshot of the instructions. Call `load` again to replace
+it, even when new bytes are mapped at the same address.
+
+The generated module imports only `env.memory`, a shared Memory64. Its
+maximum comes from the memory descriptor supplied by the caller. The
+export `f(frame, base, offset, size, budget)` takes five i64s and returns
+the number of instructions retired as an i64. The frame holds the slots
+from [the IR](ir/step.mbt), then a stop reason and a fault address.
+FlatCpu validates the host mapping and keeps the frame separate from
+guest storage. A zero budget changes neither registers nor guest memory.
+Indirect targets are linked on demand, including modified return targets.
+The single mapping interface is for CPU tests and isolated functions.
 
 ## Development proofs
 

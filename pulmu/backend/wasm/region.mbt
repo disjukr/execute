@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT
+
+///|
+fn Code::retire(self : Code, count : Int32) -> Unit {
+  self.get(RETIRED)
+  self.lit(count.to_uint64())
+  self.op(0x7c)
+  self.set(RETIRED)
+}
+
+///|
+fn Code::step(self : Code, step : @ir.Step, depth : Int32) -> Unit {
+  for i, node in step.nodes {
+    self.node(node, depth)
+    self.set(VALUE + @ir.SLOTS + i)
+  }
+  for store in step.stores {
+    self.store(store)
+  }
+  // Keep the right-hand sides on the operand stack until every source
+  // register has been read. This also handles overlapping destinations.
+  for (_, id) in step.writes {
+    self.value(id)
+  }
+  for i = step.writes.length() - 1; i >= 0; i = i - 1 {
+    self.set(VALUE + step.writes[i].0)
+  }
+  self.retire(1)
+}
+
+///|
+fn Code::save(self : Code, slot : Int32, index : Int32) -> Unit {
+  self.get(FRAME)
+  self.get(index)
+  self.mem(0x37, 3, slot * 8)
+}
+
+///|
+fn Code::yield_if_spent(self : Code, depth : Int32) -> Unit {
+  self.get(RETIRED)
+  self.get(BUDGET)
+  self.op(0x51)
+  self.with_index(0x0d, depth)
+}
+
+///|
+/// Compile a linked set of basic blocks. Every taken edge, including a
+/// return, uses the actual committed PC. An unknown target exits with
+/// that PC and the exact retired count.
+pub fn emit(blocks : Array[@cfg.Block], maximum : UInt64) -> Bytes {
+  let c = Code::new()
+  let dirty = FixedArray::make(@ir.SLOTS, false)
+  for slot in 0..<@ir.SLOTS {
+    c.get(FRAME)
+    c.mem(0x29, 3, slot * 8)
+    c.set(VALUE + slot)
+  }
+  let mut scratch = 0
+  c.raw(b"\x02\x40\x03\x40")
+  c.yield_if_spent(1)
+  for block in blocks {
+    c.value(@ir.PC)
+    c.lit(block.pc)
+    c.raw(b"\x51\x04\x40")
+    for i, step in block.steps {
+      if i != 0 {
+        c.yield_if_spent(2)
+      }
+      c.step(step, 2)
+      if scratch < step.nodes.length() {
+        scratch = step.nodes.length()
+      }
+      for (slot, _) in step.writes {
+        dirty[slot] = true
+      }
+    }
+    c.raw(b"\x0c\x01\x0b")
+  }
+  c.lit(1UL)
+  c.set(STOP)
+  c.raw(b"\x0b\x0b")
+  for slot, changed in dirty {
+    if changed {
+      c.save(slot, VALUE + slot)
+    }
+  }
+  c.save(@ir.SLOTS, STOP)
+  c.save(@ir.SLOTS + 1, FAULT)
+  c.get(RETIRED)
+  c.op(0x0b)
+  c.finish(VALUE - 5 + @ir.SLOTS + scratch, maximum)
+}
