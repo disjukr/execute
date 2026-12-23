@@ -4,7 +4,7 @@ import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
 const MASK = ~4095n;
-const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n;
+const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n;
 const unsigned = n => BigInt.asUintN(64, n);
 
 // Standalone page service. An embedder with its own page tables may
@@ -77,6 +77,10 @@ export class PagedCpu {
   #warmup;
   #version;
   #sweep;
+  #cost;
+  #misses = 0n;
+  #shortBudget = 0n;
+  #repairs = 0n;
   constructor(module, { space, frame = 0n, maximum, lock = null, lockMask = 0n, longMode = true, ...options }) {
     const { memory } = space;
     const end = frame + BigInt(FRAME_BYTES), limit = BigInt(memory.buffer.byteLength);
@@ -131,7 +135,8 @@ export class PagedCpu {
       const calls = unsigned(this.#live.jitMetric(i, 0));
       if (!calls) continue;
       result.push({ ...this.#samples[i], calls, retired: unsigned(this.#live.jitMetric(i, 1)),
-        longest: unsigned(this.#live.jitMetric(i, 2)) });
+        longest: unsigned(this.#live.jitMetric(i, 2)), misses: unsigned(this.#live.jitMetric(i, 3)),
+        shortBudget: unsigned(this.#live.jitMetric(i, 4)) });
     }
     return result;
   }
@@ -139,7 +144,8 @@ export class PagedCpu {
   counters() {
     const read = i => unsigned(this.#live.jitCounter(i));
     const calls = read(0), baseline = read(1), tier2Retired = read(2), precompiledRetired = read(3);
-    return { calls, retired: baseline + tier2Retired + precompiledRetired, tier2Retired, precompiledRetired };
+    return { calls, retired: baseline + tier2Retired + precompiledRetired, tier2Retired, precompiledRetired,
+      misses: this.#misses, shortBudget: this.#shortBudget, repairs: this.#repairs };
   }
 
   residency() {
@@ -209,7 +215,7 @@ export class PagedCpu {
         const prior = region.entries.get(pc);
         if (!prior) {
           if ((region.offers.get(pc)?.tier ?? 0) < artifact.tier) region.offers.set(pc, artifact);
-        } else if (prior.tier < artifact.tier) {
+        } else if (prior.rank < artifact.tier) {
           (region.upgrades ??= new Set()).add(artifact);
           this.#pending.set(base, region);
         }
@@ -247,17 +253,18 @@ export class PagedCpu {
     const begin = this.#options.onInstall && performance.now();
     this.#activate(base, region);
     const run = new WebAssembly.Instance(artifact.module, { env: this.#env }).exports.f;
-    const entry = { run, tier: artifact.tier };
+    const entry = { run, tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
     // An initial estimate of one nanosecond saved per instruction.
     // Charge the measured baseline cost once before speculative work.
-    const threshold = region.channel?.promote && artifact.tier === 1
+    const threshold = region.channel?.promote && artifact.tier === 1 && !artifact.rank
       ? BigInt(this.#options.promoteAfter ?? Math.max(1, Math.ceil(artifact.compileMs * 1e6)))
       : 0n;
     for (const offset of artifact.starts) {
       if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
       const start = base + BigInt(offset);
-      if ((region.entries.get(start)?.tier ?? 0) >= entry.tier) continue;
+      if ((region.entries.get(start)?.rank ?? 0) >= entry.rank) continue;
       if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
+      region.failures?.delete(start);
       region.entries.set(start, entry);
       this.#live?.markJit(base, start, run, threshold, entry.tier);
       this.#samples?.push({ pc: start, tier: entry.tier, cache: artifact.cache });
@@ -286,11 +293,42 @@ export class PagedCpu {
     const starts = this.#compiler.blocks().map(start => Number(start - base));
     const artifact = { module: new WebAssembly.Module(bytes), starts, deopt, tier: this.#options.tier ?? 1 };
     artifact.compileMs = performance.now() - begin;
+    if (artifact.tier === 1) this.#recordCost(artifact.compileMs);
     this.#install(base, region, artifact);
     region.channel?.publish(artifact);
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
     this.#options.onCompile?.({ pc, base, size: bytes.length, entries: region.entries.size });
     return true;
+  }
+
+  #recordCost(ms) {
+    this.#cost = this.#cost === undefined ? ms : this.#cost * 0.875 + ms * 0.125;
+  }
+
+  // Specialization is still valid along the module's direct edges. Only
+  // replace the external link for the repeatedly mismatched PC. A repair
+  // is local to this worker and has the old rank to prevent the same
+  // shared module from replacing it on the next delivery.
+  #recover(base, region, pc, elapsed) {
+    const entry = region.entries.get(pc);
+    if (!entry || entry.tier < 2) return;
+    const failures = region.failures ??= new Map();
+    let record = failures.get(pc);
+    if (!record) failures.set(pc,record={count:0,ms:0});
+    ++record.count;
+    record.ms += elapsed;
+    if (record.count < 2 || (record.count < this.#warmup &&
+        (this.#cost === undefined || record.ms < this.#cost))) return;
+    const begin = performance.now();
+    const bytes = this.#compiler.compile([pc], this.#maximum, {
+      ...this.#options, tier: 1, deopt: false, follow: false,
+    });
+    if (!bytes) return;
+    const module = new WebAssembly.Module(bytes);
+    this.#recordCost(performance.now() - begin);
+    region.entries.delete(pc);
+    this.#install(base, region, { module, starts: [Number(pc - base)], tier: 1, rank: entry.rank });
+    ++this.#repairs;
   }
 
   #fetchFault(pc) {
@@ -339,14 +377,20 @@ export class PagedCpu {
           : run(this.#frame, base, 0n, 0n, budget - retired));
       }
       retired += n;
-      if (f[STOP] === DEOPT) {
+      if (f[STOP] === DEOPT || f[STOP] === GUARD) {
         // A typed chain can stop in a different module than its entry.
         // The current PC and the exact remaining budget belong to that
         // page. Neither the failing instruction nor its effects ran yet.
-        const at = f[PC] & MASK, current = this.#regions.get(at);
+        const fallback = f[PC], guard = f[STOP] === GUARD;
+        const at = fallback & MASK, current = this.#regions.get(at);
+        if (guard) ++this.#misses;
+        else ++this.#shortBudget;
         if (!current || !this.#live || retired >= budget) throw Error("Invalid Pulmu deoptimization");
         this.#activate(at, current);
-        const resumed = unsigned(this.#live.runPage(budget-retired, -1));
+        const begin = guard && performance.now();
+        const resumed = unsigned(this.#live.runPage(budget-retired, guard ? -2 : -1));
+        if (guard && resumed && f[STOP] !== CODE_CHANGED && this.#space.epoch() === epoch)
+          this.#recover(at, current, fallback, performance.now() - begin);
         retired += resumed;
         n += resumed;
         if (f[STOP] === TRUNCATED && current.code.length === 4096) this.#fetchFault(at + 4096n);

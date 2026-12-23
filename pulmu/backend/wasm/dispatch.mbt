@@ -31,7 +31,7 @@ fn Code::lookup(
           }
           c.lit(fact.expected)
           c.raw(b"\x52\x04\x40")
-          c.lit(24UL)
+          c.lit(25UL)
           c.set(STOP)
           c.with_index(0x0c, depth + 4)
           c.op(0x0b)

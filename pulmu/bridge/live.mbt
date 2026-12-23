@@ -7,6 +7,8 @@ priv struct Sample {
   mut calls : UInt64
   mut retired : UInt64
   mut longest : UInt64
+  mut misses : UInt64
+  mut short : UInt64
 }
 
 ///|
@@ -192,7 +194,13 @@ pub fn mark_jit(
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
     page.visits[pc] = -1
     let sample = if l.counters is Some(_) {
-      let s : Sample = { calls: 0UL, retired: 0UL, longest: 0UL, }
+      let s : Sample = {
+        calls: 0UL,
+        retired: 0UL,
+        longest: 0UL,
+        misses: 0UL,
+        short: 0UL,
+      }
       l.records.push(s)
       Some(s)
     } else {
@@ -218,6 +226,8 @@ pub fn jit_metric(index : Int32, slot : Int32) -> UInt64 {
   match slot {
     0 => s.calls
     1 => s.retired
+    3 => s.misses
+    4 => s.short
     _ => s.longest
   }
 }
@@ -262,9 +272,10 @@ pub fn run_page(budget : UInt64, threshold : Int32) -> UInt64 {
   page.interpreted = true
   l.cpu.restore(l.bus)
   let n = if threshold < 0 {
-    // Resume the scalar prefix of a fused fragment without re-entering
-    // the translation that requested deoptimization.
-    l.cpu.run(session.image, budget)
+    // A short slice finishes inside the current fragment (-1). For an
+    // independent entry guard failure (-2) stop at the next branch, so
+    // an unrelated hot loop on the same page can re-enter compiled code.
+    l.cpu.run(session.image, budget, one_block=threshold == -2)
   } else {
     l.cpu.run(session.image, budget, visits=Some(page.visits), threshold~)
   }
@@ -309,6 +320,11 @@ pub fn run_chain(
       if entry.sample is Some(s) {
         s.calls += 1UL
         s.retired += n
+        match (bus.load)(frame + (@ir.SLOTS * 8).to_uint64(), 8) {
+          24UL => s.short += 1UL
+          25UL => s.misses += 1UL
+          _ => ()
+        }
         if n > s.longest {
           s.longest = n
         }

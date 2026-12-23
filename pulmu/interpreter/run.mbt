@@ -153,13 +153,16 @@ pub fn Cpu::run(
   budget : UInt64,
   visits~ : Map[UInt64, Int32]? = None,
   threshold~ : Int32 = 0,
+  one_block~ : Bool = false,
 ) -> UInt64 {
   self.stop = Budget
   let mut entry = true
   let mut retain = true
   for retired = 0UL; retired < budget; retired = retired + 1UL {
     let pc = self.values[@ir.PC]
-    if !image.contains(pc) || (self.bus is Some(_) && pc - image.base >= 4096UL) {
+    if (one_block && entry && retired != 0UL) ||
+      !image.contains(pc) ||
+      (self.bus is Some(_) && pc - image.base >= 4096UL) {
       self.stop = Outside
       return retired
     }
