@@ -178,7 +178,11 @@ from before a packaging change with `--baseline DIR` to isolate its effect.
 The [standard profile](standard.json) uses Win64 library benchmarks,
 Godot's 500,000-iteration GDScript loop, and the Chrome 159 local navigation
 and restart test. It includes preferred pack entries, interior entries and
-layout votes that survived verification. [Training](training.js) uses only the diagnostic launches
+layout votes that survived verification. Use [`pnpm train:pulmu`](../../dev/README.md#experimental-amd64-function-compilation)
+to pool the diagnostic runs and filter a candidate after rebuilding.
+An interior entry or a selected layout automatically puts its body in the
+first file even if the profile has no separate preference for that entry.
+[Training](training.js) uses only the diagnostic launches
 of the current runtime. Each thread votes for a path length in an unlinked
 pack entry. A length must have more residual votes than half the total
 number of calls across the recorded threads. The compiler matches the
