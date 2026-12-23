@@ -47,6 +47,9 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
     Count(kind, a) => Count(kind, rename(a))
     Bit(a, pos) => Bit(rename(a), pos)
     EvenParity(a) => EvenParity(rename(a))
+    Auxiliary(a, b, r) => Auxiliary(rename(a), rename(b), rename(r))
+    Overflow(a, b, r, sign, sub) =>
+      Overflow(rename(a), rename(b), rename(r), sign, sub)
     ByteSwap(a, bits) => ByteSwap(rename(a), bits)
     Carry(a, b, m, c) => Carry(rename(a), rename(b), m, rename(c))
     Borrow(a, b, c) => Borrow(rename(a), rename(b), rename(c))
@@ -211,6 +214,18 @@ fn Values::fold(self : Values, n : @ir.Node) -> Int32 {
     EvenParity(a) =>
       if self.constant(a) is Some(x) {
         return self.add(Literal((((x & 255UL).popcnt() & 1) == 0).to_uint64()))
+      }
+    Auxiliary(a, b, r) =>
+      if self.constant(a) is Some(x) &&
+        self.constant(b) is Some(y) &&
+        self.constant(r) is Some(z) {
+        return self.add(Literal(@ir.auxiliary(x, y, z)))
+      }
+    Overflow(a, b, r, sign, sub) =>
+      if self.constant(a) is Some(x) &&
+        self.constant(b) is Some(y) &&
+        self.constant(r) is Some(z) {
+        return self.add(Literal(@ir.overflow(x, y, z, sign, sub)))
       }
     Count(kind, a) =>
       if self.constant(a) is Some(x) {

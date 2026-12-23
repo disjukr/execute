@@ -53,6 +53,8 @@ pub fn loop_invariants(parts : Array[Fragment]) -> Motion? {
         | Bin(_, _, _)
         | Select(_, _, _)
         | EvenParity(_)
+        | Auxiliary(_, _, _)
+        | Overflow(_, _, _, _, _)
         | Bit(_, _)
         | Count(_, _)
         | ByteSwap(_, _)

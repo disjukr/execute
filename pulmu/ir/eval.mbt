@@ -25,3 +25,21 @@ pub fn swap(value : UInt64, bits : Int32) -> UInt64 {
   }
   n
 }
+
+///|
+pub fn auxiliary(a : UInt64, b : UInt64, r : UInt64) -> UInt64 {
+  ((a ^ b ^ r) >> 4) & 1UL
+}
+
+///|
+pub fn overflow(
+  a : UInt64,
+  b : UInt64,
+  r : UInt64,
+  sign : Int32,
+  sub : Bool,
+) -> UInt64 {
+  let different = a ^ b
+  let signs = if sub { different } else { different.lnot() }
+  ((signs & (a ^ r)) >> sign) & 1UL
+}

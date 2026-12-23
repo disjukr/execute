@@ -335,6 +335,29 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
         self.raw(b"\x42\x01\x83")
       }
     }
+    Auxiliary(a, b, r) => {
+      self.value(a)
+      self.value(b)
+      self.op(0x85)
+      self.value(r)
+      self.raw(b"\x85\x42\x04\x88\x42\x01\x83")
+    }
+    Overflow(a, b, r, sign, sub) => {
+      self.value(a)
+      self.value(b)
+      self.op(0x85)
+      if !sub {
+        self.raw(b"\x42\x7f\x85")
+      }
+      self.value(a)
+      self.value(r)
+      self.raw(b"\x85\x83")
+      self.lit(sign.to_uint64())
+      self.op(0x88)
+      if sign != 63 {
+        self.raw(b"\x42\x01\x83")
+      }
+    }
     EvenParity(a) => {
       self.value(a)
       self.lit(255UL)

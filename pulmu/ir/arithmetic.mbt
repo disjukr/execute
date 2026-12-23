@@ -51,7 +51,11 @@ fn Step::alu(
   let cin = if op is (Adc | Sbb) { CF } else { zero }
   let logical = op is (And | Or | Xor | Test)
   let subtract = op is (Sub | Cmp | Sbb | Dec | Neg)
+  let identity = op is (Cmp | Sub | Add) &&
+    right >= SLOTS &&
+    self.nodes[right - SLOTS] is Literal(0UL)
   let value = match op {
+    _ if identity => left
     And | Or | Test if left == right => left
     And | Test => self.bin(And, left, right)
     Or => self.bin(Or, left, right)
@@ -77,31 +81,30 @@ fn Step::alu(
   self.put(PF, self.node(EvenParity(result)))
   self.put(SF, self.bit(result, bits - 1))
   self.put(ZF, self.bin(Eq, result, zero))
-  if logical {
+  if logical || identity {
     self.put(CF, zero)
     self.put(OF, zero)
     self.put(AF, zero)
     return
   }
   if !(op is (Inc | Dec)) {
-    let carry = if subtract {
+    let carry = if cin == zero {
+      // The operands are already width-limited. Wraparound in plain
+      // addition is equivalent to the result being below the addend.
+      if subtract {
+        Bin(Lt, left, right)
+      } else {
+        Bin(Lt, result, left)
+      }
+    } else if subtract {
       Borrow(left, right, cin)
     } else {
       Carry(left, right, mask(bits), cin)
     }
     self.put(CF, self.node(carry))
   }
-  let diff = self.bin(Xor, left, right)
-  self.put(AF, self.bit(self.bin(Xor, diff, result), 4))
-  let signs = if subtract {
-    diff
-  } else {
-    self.bin(Xor, diff, self.lit(mask(bits)))
-  }
-  self.put(
-    OF,
-    self.bit(self.bin(And, self.bin(Xor, left, result), signs), bits - 1),
-  )
+  self.put(AF, self.node(Auxiliary(left, right, result)))
+  self.put(OF, self.node(Overflow(left, right, result, bits - 1, subtract)))
 }
 
 ///|

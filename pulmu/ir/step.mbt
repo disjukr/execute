@@ -119,6 +119,10 @@ pub(all) enum Node {
   Select(Int32, Int32, Int32)
   Bit(Int32, Int32) // source, immediate bit index
   EvenParity(Int32)
+  // Left operand, right operand, truncated result. Overflow also
+  // carries the sign-bit position and subtraction mode.
+  Auxiliary(Int32, Int32, Int32)
+  Overflow(Int32, Int32, Int32, Int32, Bool)
   Count(@x86.ScanKind, Int32)
   Swizzle(Int32, Int32, Int32)
   Shuffle(Int32, Int32, Int32, Int32, UInt64)

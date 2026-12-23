@@ -65,6 +65,8 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       Select(cond, yes, no) => if v[cond] != 0UL { v[yes] } else { v[no] }
       Bit(a, pos) => (v[a] >> pos) & 1UL
       EvenParity(a) => (((v[a] & 255UL).popcnt() & 1) == 0).to_uint64()
+      Auxiliary(a, b, r) => @ir.auxiliary(v[a], v[b], v[r])
+      Overflow(a, b, r, sign, sub) => @ir.overflow(v[a], v[b], v[r], sign, sub)
       Swizzle(a, ah, b) => @ir.swizzle(v[a], v[ah], v[b])
       Shuffle(a, b, c, d, m) => @ir.shuffle(v[a], v[b], v[c], v[d], m)
       PackedShift(kind, w, a, n) => @ir.packed_shift(kind, w, v[a], v[n])

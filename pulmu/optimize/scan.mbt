@@ -105,6 +105,8 @@ pub fn scan(s : @ir.Step) -> Scan? {
         delta[id] = delta[a] << (bits.to_int() & 63)
       Bin(_, _, _)
       | EvenParity(_)
+      | Auxiliary(_, _, _)
+      | Overflow(_, _, _, _, _)
       | Bit(_, _)
       | Borrow(_, _, _)
       | Carry(_, _, _, _)

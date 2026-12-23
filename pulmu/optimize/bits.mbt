@@ -102,7 +102,7 @@ fn Values::infer(self : Values, node : @ir.Node) -> Bits {
       let bits = self.bits(a)
       { must: (bits.must >> pos) & 1UL, may: (bits.may >> pos) & 1UL, }
     }
-    EvenParity(_) => flag_bits
+    EvenParity(_) | Auxiliary(_, _, _) | Overflow(_, _, _, _, _) => flag_bits
     Borrow(a, b, c) => {
       let x = self.bits(a)
       let y = self.bits(b)
