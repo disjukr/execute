@@ -20,6 +20,7 @@ priv struct Code {
   mut single_page : Array[Int32]?
   locals : Array[Int32]
   mut next_local : Int32
+  mut vector_source : Int32
   mut previous_set : Int32
   mut set_offset : Int32
   mut after_set : Int32
@@ -71,6 +72,7 @@ fn Code::new(
       []
     },
     next_local: 5,
+    vector_source: -1,
     previous_set: -1,
     set_offset: -1,
     after_set: -1,
@@ -360,25 +362,33 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   m.raw(b"\x07\x05\x01\x01f\x00")
   m.op(imported)
   let function = Code::new()
+  // The working vector and its memory input are allocated independently
+  // on demand. They divide the scalar locals into at most three runs.
   let vector = self.locals[VECTOR]
-  if vector < 0 {
-    function.op(1)
-    function.uint(self.next_local - 5)
-    function.op(0x7e)
+  let source = if self.locals.length() > VECTOR_SOURCE {
+    self.locals[VECTOR_SOURCE]
   } else {
-    let before = vector - 5
-    let after = self.next_local - vector - 1
-    function.op(1 + (before > 0).to_int() + (after > 0).to_int())
-    if before > 0 {
-      function.uint(before)
+    -1
+  }
+  let mut first = 5
+  let mut groups = 0
+  function.op(0)
+  fn vector_at(end : Int32) -> Unit {
+    if end > first {
+      function.uint(end - first)
       function.op(0x7e)
+      groups += 1
     }
-    function.raw(b"\x01\x7b")
-    if after > 0 {
-      function.uint(after)
-      function.op(0x7e)
+    if end >= 0 && end < self.next_local {
+      function.raw(b"\x01\x7b")
+      groups += 1
+      first = end + 1
     }
   }
+  vector_at(vector.min(source))
+  vector_at(vector.max(source))
+  vector_at(self.next_local) // trailing i64 locals
+  function.bytes[0] = groups.to_byte()
   // Propagate a slot through every exit only when it can participate in
   // this region. A dirty slot can still be read at a side exit before
   // its first write. The epilogue's local.get marks those slots too.

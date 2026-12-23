@@ -85,10 +85,21 @@ const SECOND_WORD : Int32 = SECOND_OWNER + 1
 const SECOND_STAMP : Int32 = SECOND_WORD + 1
 
 ///|
-const VALUE : Int32 = SECOND_STAMP + 1
+const VECTOR_SOURCE : Int32 = SECOND_STAMP + 1
+
+///|
+const VALUE : Int32 = VECTOR_SOURCE + 1
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
+  // Only scalar consumers, including exception paths, need a lane.
+  if self.vector_source >= 0 &&
+    (id == self.vector_source || id == self.vector_source + 1) {
+    self.get(VECTOR_SOURCE)
+    self.raw(b"\xfd\x1d")
+    self.op(id - self.vector_source)
+    return
+  }
   if id >= @ir.SLOTS && self.constants is Some(nodes) {
     match nodes[id - @ir.SLOTS] {
       Literal(n) => return self.lit(n)

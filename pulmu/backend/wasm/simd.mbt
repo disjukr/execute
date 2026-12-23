@@ -2,6 +2,10 @@
 
 ///|
 fn Code::vector(self : Code, lo : Int32, hi : Int32) -> Unit {
+  if lo == self.vector_source && hi == lo + 1 {
+    self.get(VECTOR_SOURCE)
+    return
+  }
   self.value(lo)
   self.raw(b"\xfd\x12")
   if lo != hi {
@@ -210,6 +214,20 @@ fn Code::pair(
 
 ///|
 fn Code::vector_results(self : Code, i : Int32) -> Unit {
+  // Preserve a memory input as v128 until the end of this step. A
+  // speculative result may overwrite VECTOR before the scalar path
+  // needs the original halves, including the payload of a NaN.
+  if self.vector_source < 0 &&
+    self.constants is Some(nodes) &&
+    i + 2 < nodes.length() &&
+    nodes[i] is Load(_, 0, 8) &&
+    nodes[i + 2] is Float4(_, _, _, b, bh, _) &&
+    b == @ir.SLOTS + i &&
+    bh == b + 1 {
+    self.vector_source = b
+    self.set(VECTOR_SOURCE)
+    return
+  }
   self.tee(VECTOR)
   self.raw(b"\xfd\x1d\x00")
   self.set(self.slot(@ir.SLOTS + i))

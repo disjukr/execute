@@ -170,6 +170,8 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
 }
 
 ///|
+/// A load returns a logical SSA value (possibly a pair in v128).
+/// A store instead returns the alias bit in the specified Wasm local.
 fn Code::move_call(
   c : Code,
   a : Int32,
@@ -190,7 +192,7 @@ fn Code::move_call(
     }
   } else {
     c.lit(0UL)
-    if high is Some(_) {
+    if bytes == 16 {
       c.raw(b"\xfd\x12")
     }
   }
@@ -207,19 +209,25 @@ fn Code::move_call(
   c.move_calls.push((c.bytes.length(), index))
   c.op(0)
   c.set(STOP)
-  if high is Some(hi) {
-    if store is None {
-      c.tee(VECTOR)
-      c.raw(b"\xfd\x1d\x01")
-      c.set(hi)
-      c.get(VECTOR)
+  if store is None {
+    if bytes == 16 {
+      c.vector_results(result - @ir.SLOTS)
+    } else {
+      c.set(c.slot(result))
     }
-    c.raw(b"\xfd\x1d\x00")
+  } else {
+    if bytes == 16 {
+      c.raw(b"\xfd\x1d\x00")
+    }
+    c.set(result)
   }
-  c.set(result)
   c.get(STOP)
   c.raw(b"\x50\x45\x04\x40")
-  c.get(result)
+  if store is None {
+    c.value(result)
+  } else {
+    c.get(result)
+  }
   c.set(FAULT)
   c.with_index(0x0c, depth + 1)
   c.op(0x0b)

@@ -25,6 +25,7 @@ fn Code::step(
   owned~ : Bool = false,
 ) -> Unit {
   self.single_page = single
+  self.vector_source = -1
   self.held = owned
   if self.short_access {
     // The baseline has no loop-hoisted aliases. Materialize constants
@@ -118,8 +119,7 @@ fn Code::step(
         if aligned {
           self.require_aligned(depth, a, bytes)
         }
-        let high = if wide { Some(self.slot(ptr + 2)) } else { None }
-        self.move_call(a, bytes, None, self.slot(ptr + 1), depth, high~)
+        self.move_call(a, bytes, None, ptr + 1, depth)
         i = next
         continue
       }
@@ -306,6 +306,7 @@ fn Code::step(
   }
   self.retire(count)
   self.constants = None
+  self.vector_source = -1
   if step.event is Some(event) {
     self.lit(event.code().to_uint64())
     self.set(STOP)
