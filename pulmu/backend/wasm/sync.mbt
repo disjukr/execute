@@ -130,8 +130,45 @@ fn Code::acquire_pair(self : Code, a : Int32, b : Int32) -> Unit {
 }
 
 ///|
+/// While a short loop is writing, keep at most one physical stripe.
+/// Tag the pointer so a lock at memory offset zero works too. Reuse is
+/// allowed only before another lock, host callback or barrier.
+fn Code::owned(self : Code, ptr : Int32) -> Unit {
+  self.get(self.slot(ptr) + 1)
+  self.lit(1UL)
+  self.raw(b"\x7c")
+  self.get(OWNER)
+  self.op(0x51)
+}
+
+///|
+fn Code::publish_word(self : Code) -> Unit {
+  if self.batch {
+    self.get(OWNER)
+    self.raw(b"\x50\x45\x04\x40")
+    self.unlock(LOCK_LOW)
+    self.lit(0UL)
+    self.set(OWNER)
+    self.op(0x0b)
+  }
+}
+
+///|
 fn Code::acquire(self : Code, ptr : Int32) -> Unit {
-  if self.short_access {
+  if self.batch {
+    self.owned(ptr)
+    self.raw(b"\x45\x04\x40")
+    self.publish_word()
+    self.get(self.slot(ptr) + 1)
+    self.tee(LOCK_LOW)
+    self.lit(1UL)
+    self.op(0x7c)
+    self.set(OWNER)
+    self.spin(LOCK_LOW)
+    self.get(RETIRED)
+    self.set(SINCE)
+    self.op(0x0b)
+  } else if self.short_access {
     self.get(self.slot(ptr) + 1)
     self.set(LOCK_LOW)
     self.spin(LOCK_LOW)
@@ -217,7 +254,15 @@ fn Code::sample_load(
   if self.short_access {
     // The page guard proved this is a single physical frame. Sample a
     // scalar of the known width directly, or take the same word on a miss.
-    self.raw(b"\x02\x7e\x02\x40")
+    self.raw(b"\x02\x7e")
+    if self.batch {
+      self.owned(ptr)
+      self.raw(b"\x04\x40")
+      self.scalar_load(ptr, offset, bytes)
+      self.raw(b"\x0c\x01\x0b")
+      self.publish_word()
+    }
+    self.raw(b"\x02\x40")
     self.get(self.slot(ptr) + 1)
     self.tee(LOCK_LOW)
     self.raw(b"\xfe\x11\x03\x00")
@@ -249,6 +294,10 @@ fn Code::sample_load(
 
 ///|
 fn Code::release(self : Code) -> Unit {
+  if self.batch {
+    self.publish_word()
+    return
+  }
   if self.paged && !self.short_access {
     self.get(LOCK_HIGH)
     self.raw(b"\x50\x45\x04\x40")

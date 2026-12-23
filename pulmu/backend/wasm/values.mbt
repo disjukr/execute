@@ -52,7 +52,13 @@ const READ_WORD = 25
 const WRITE_WORD = 26
 
 ///|
-const VALUE = 27
+const OWNER = 27
+
+///|
+const SINCE = 28
+
+///|
+const VALUE = 29
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

@@ -21,6 +21,9 @@ fn Code::step(
   // Translating a page may enter a section lease or the fault handler.
   // Resolve the entire writable operand before taking the memory lock.
   let rmw = step.barrier && self.shared && !step.stores.is_empty()
+  if step.barrier {
+    self.publish_word()
+  }
   if step.barrier && !rmw {
     self.raw(b"\xfe\x03\x00")
   }
@@ -89,7 +92,7 @@ fn Code::step(
         self.store(store)
       }
     }
-    if self.shared && !step.stores.is_empty() {
+    if self.shared && !step.stores.is_empty() && (!self.batch || step.barrier) {
       self.release()
     }
   }
@@ -145,13 +148,21 @@ pub fn emit(
   relocate~ : (UInt64, Bool)? = None,
 ) -> Bytes {
   let blocks = if optimize { @cfg.layout(blocks) } else { blocks }
+  let short_access = paged && deopt && !optimize
+  let batch = short_access &&
+    versioned &&
+    blocks.any(b => {
+      b.successors.contains(b.pc) || b.successors.contains(blocks[0].pc)
+    }) &&
+    blocks.any(b => b.steps.any(s => !s.barrier && !s.stores.is_empty()))
   let c = Code::new(
     compact=true,
     shared~,
     versioned~,
     paged~,
     relocate~,
-    short_access=paged && deopt && !optimize,
+    short_access~,
+    batch~,
   )
   let across = paged &&
     image is Some(source) &&
@@ -320,6 +331,7 @@ pub fn emit(
     }
   }
   c.raw(b"\x0b\x0b\x0b")
+  c.publish_word()
   for slot, changed in dirty {
     if changed {
       c.save(slot, VALUE + slot)

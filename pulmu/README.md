@@ -168,6 +168,11 @@ vector pairs always use the exclusive path. Generated page keys
 include the sharing mode, so modules compiled for four-byte words
 cannot enter a versioned process.
 
+Baseline loops may retain one versioned stripe across ordinary stores
+and reads of that stripe. They publish it before a page callback,
+another stripe, a barrier or any exit. Backedges periodically publish
+even in a polling loop, independently of the remaining CPU budget.
+
 Each page caches decoded instructions. The committed frame, pending
 faults and retired count are preserved across transitions. With
 `follow: "observed"`, the baseline can link observed indirect targets

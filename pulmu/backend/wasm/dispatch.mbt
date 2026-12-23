@@ -100,6 +100,21 @@ fn Code::link(
 ) -> Unit {
   c.yield_if_spent(depth)
   let fixed = @cfg.fixed_target(last)
+  // Release periodically even in a pure polling loop. A large guest
+  // budget must never keep other users of a stripe waiting indefinitely.
+  if c.batch &&
+    (
+      fixed is None ||
+      (fixed is Some(goal) && labels.get(goal) is Some(dst) && dst <= index)
+    ) {
+    c.get(RETIRED)
+    c.get(SINCE)
+    c.op(0x7d)
+    c.lit(64UL)
+    c.raw(b"\x5a\x04\x40")
+    c.publish_word()
+    c.op(0x0b)
+  }
   if across {
     // A same-page jump needs no new check. On a page transition the
     // committed PC must still select bytes from the validated snapshot.
@@ -113,6 +128,7 @@ fn Code::link(
       c.raw(b"\x5a\x04\x40")
     }
     if indirect || (fixed is Some(goal) && goal - base >= 4096UL) {
+      c.publish_word()
       c.op(0x10)
       c.version_calls.push(c.bytes.length())
       c.op(0)

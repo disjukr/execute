@@ -41,6 +41,9 @@ fn Code::translate(self : Code, write : Bool, depth : Int32) -> Unit {
   self.raw(b"\x52\x04\x40")
   self.page_tag()
   self.set(tag)
+  if !self.held {
+    self.publish_word()
+  }
   self.get(TARGET)
   self.op(0x41)
   self.op(if write { 2 } else { 1 })

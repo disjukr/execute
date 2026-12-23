@@ -9,6 +9,7 @@ priv struct Code {
   versioned : Bool
   paged : Bool
   short_access : Bool
+  batch : Bool
   relocate : (UInt64, Bool)?
   mut held : Bool
   mut aliases : FixedArray[Int32]?
@@ -30,6 +31,7 @@ fn Code::new(
   versioned~ : Bool = false,
   paged~ : Bool = false,
   short_access~ : Bool = false,
+  batch~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
 ) -> Code {
   {
@@ -39,6 +41,7 @@ fn Code::new(
     versioned,
     paged,
     short_access,
+    batch,
     relocate,
     held: false,
     aliases: None,
