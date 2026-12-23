@@ -33,6 +33,32 @@ test "only a balanced affine address can reuse a translation" {
 }
 
 ///|
+test "a repeat can read whole words written by the same checked group" {
+  fn forwards(code : Bytes) -> Bool {
+    let parts = @optimize.baseline(
+      sequence(code),
+      group_stores=true,
+      group_reads=true,
+    )
+    @optimize.repeating_addresses(parts) is Some({ forwarded: Some(_), .. })
+  }
+  assert_true(forwards(b"\x50\x53\x5b\x58\xff\xc9\x75\xf8"))
+  assert_true(forwards(b"\x48\x89\x03\x48\x8b\x13\xff\xc9\x75\xf6"))
+  assert_true(
+    forwards(b"\x48\x89\x03\x48\x89\x4b\x08\x48\x8b\x13\xff\xc9\x75\xf2"),
+  )
+  // A partial overwrite, a different root, a later store, and a missing word.
+  assert_false(
+    forwards(b"\x48\x89\x03\x89\x4b\x04\x48\x8b\x13\xff\xc9\x75\xf3"),
+  )
+  assert_false(forwards(b"\x48\x89\x03\x48\x8b\x16\xff\xc9\x75\xf6"))
+  assert_false(
+    forwards(b"\x48\x89\x03\x48\x8b\x13\x48\x89\x0b\xff\xc9\x75\xf3"),
+  )
+  assert_false(forwards(b"\x48\x89\x03\x48\x8b\x53\x08\xff\xc9\x75\xf5"))
+}
+
+///|
 test "coalesce indexed scalar operands only while both address inputs agree" {
   let reads = @optimize.baseline(
     sequence(b"\x03\x04\x8b\x03\x44\x8b\x04\x03\x44\x8b\x08"),

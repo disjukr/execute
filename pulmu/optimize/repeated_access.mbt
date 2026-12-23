@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+pub(all) struct Repeated {
+  starts : Array[Int32]
+  forwarded : (@ir.Step, Cycle)?
+}
+
+///|
 /// Each translated operand in the initial iteration can be reused if
 /// the exact address at the same instruction recurs on every back edge.
 /// Track full-width affine register updates, including balanced PUSH/POP.
-/// A loaded value has no stable provenance. Keep the actual loads and
-/// stores in their original order even when two addresses may alias.
-pub fn repeating_addresses(parts : Array[Fragment]) -> Array[Int32]? {
+/// A loaded value has no stable provenance. Preserve memory operations
+/// in order except for loads satisfied by the word just stored.
+pub fn repeating_addresses(parts : Array[Fragment]) -> Repeated? {
   guard parts.length() > 1 else { return None }
   let slots : FixedArray[(Int32, UInt64)?] = FixedArray::makei(@ir.SLOTS, i => {
     Some((i, 0UL))
@@ -17,6 +23,7 @@ pub fn repeating_addresses(parts : Array[Fragment]) -> Array[Int32]? {
     next = next.max(@ir.SLOTS + part.step.nodes.length())
   }
   let starts = []
+  let addresses = []
   let first = next
   for part in parts {
     let s = part.step
@@ -42,7 +49,8 @@ pub fn repeating_addresses(parts : Array[Fragment]) -> Array[Int32]? {
             _ => None
           }
         Check(a, _, _, _) => {
-          guard expr(a) is Some((root, _)) else { return None }
+          guard expr(a) is Some((root, offset)) else { return None }
+          addresses.push((root, offset))
           if root >= 0 {
             needed[root] = true
           }
@@ -73,8 +81,68 @@ pub fn repeating_addresses(parts : Array[Fragment]) -> Array[Int32]? {
     }
   }
   if first < next {
-    Some(starts)
+    Some({ starts, forwarded: forward_spills(parts, addresses), })
   } else {
     None
   }
+}
+
+///|
+/// Only the checked inner loop may forward stores. Its first iteration
+/// proved the complete read and write spans and excluded code aliases.
+/// A single group of whole words in one page has no hidden overlaps.
+/// Keep the stores in order, forwarding the last definition of each word.
+fn forward_spills(
+  parts : Array[Fragment],
+  addresses : Array[(Int32, UInt64)],
+) -> (@ir.Step, Cycle)? {
+  guard (parts[0].grouped_stores || parts[0].step.stores.length() == 1) &&
+    !parts[0].step.nodes.any(n => n is Load(_, _, _)) &&
+    addresses.length() > 1 &&
+    parts[1:].all(p => p.step.stores.is_empty()) &&
+    parts[0].step.stores.all(w => w.bytes == 8 && (w.offset & 7) == 0) else {
+    return None
+  }
+  let s = baseline_parts(parts.map(p => p.step), false, true)[0].step
+  let (root, base) = addresses[0]
+  let words = Map([])
+  for w in s.stores {
+    words[w.offset.to_uint64()] = w.value
+  }
+  let mut checked = 0
+  let mut ptr = -1
+  let mut start = 0UL
+  let copies = Map([])
+  fn resolve(id : Int32) -> Int32 {
+    copies.get(id).unwrap_or(id)
+  }
+  for i, n in s.nodes {
+    let id = @ir.SLOTS + i
+    match n {
+      Check(_, _, _, true) if checked == 0 && id == s.stores[0].address =>
+        checked += 1
+      Check(_, _, _, false) if checked > 0 && checked < addresses.length() => {
+        let (other, offset) = addresses[checked]
+        guard other == root else { return None }
+        start = offset - base
+        checked += 1
+        ptr = id
+        s.nodes[i] = Literal(0UL)
+      }
+      Load(address, offset, 8) if address == ptr && ptr >= 0 => {
+        guard words.get(start + offset.to_uint64()) is Some(value) else {
+          return None
+        }
+        copies[id] = value
+        s.nodes[i] = Literal(0UL)
+      }
+      Check(_, _, _, _) | Load(_, _, _) => return None
+      _ => s.nodes[i] = map_inputs(n, resolve)
+    }
+  }
+  guard checked == addresses.length() && !copies.is_empty() else { return None }
+  let writes = s.writes.map(w => (w.0, resolve(w.1)))
+  let body = compact({ ..s, writes, }, None, [], None)
+  guard plan_cycle(body, true, checked=true) is Some(plan) else { return None }
+  Some((body, plan))
 }

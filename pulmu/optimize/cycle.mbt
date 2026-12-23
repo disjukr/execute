@@ -44,7 +44,7 @@ pub fn store_cycle(steps : Array[@ir.Step]) -> (@ir.Step, Cycle)? {
 }
 
 ///|
-fn plan_cycle(s : @ir.Step, store : Bool) -> Cycle? {
+fn plan_cycle(s : @ir.Step, store : Bool, checked~ : Bool = false) -> Cycle? {
   guard s.branches && !s.barrier && s.event is None && s.writes.length() >= 3 else {
     return None
   }
@@ -63,8 +63,10 @@ fn plan_cycle(s : @ir.Step, store : Bool) -> Cycle? {
     }
   }
   guard target is Some(target) else { return None }
-  if store && s.stores[0].value < @ir.SLOTS {
-    read[s.stores[0].value] = true
+  for w in s.stores {
+    if w.value < @ir.SLOTS {
+      read[w.value] = true
+    }
   }
   let mut header = 0
   let mut prefix = true
@@ -83,7 +85,7 @@ fn plan_cycle(s : @ir.Step, store : Bool) -> Cycle? {
     )
     match node {
       Check(_, _, _, true) if store &&
-        invariant &&
+        (invariant || checked) &&
         s.stores[0].address == @ir.SLOTS + i => ()
       Check(_, _, _, false) if !store && header == 0 && prefix && invariant =>
         header = i + 1
@@ -109,8 +111,8 @@ fn plan_cycle(s : @ir.Step, store : Bool) -> Cycle? {
   guard carry.length() + 1 < s.writes.length() else { return None }
   let early = FixedArray::make(stable.length(), false)
   early[target] = true
-  if store {
-    early[s.stores[0].value] = true
+  for w in s.stores {
+    early[w.value] = true
   }
   for (_, id) in carry {
     early[id] = true

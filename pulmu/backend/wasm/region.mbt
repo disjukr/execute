@@ -669,7 +669,7 @@ pub fn emit(
             None
           },
         )
-        if known is Some(starts) {
+        if known is Some({ starts, .. }) {
           let mut saved = starts[i]
           for j, node in fragment.step.nodes {
             if node is Check(_, _, _, _) {
@@ -692,48 +692,74 @@ pub fn emit(
           }
         }
       }
-      if known is Some(starts) {
+      if known is Some({ starts, forwarded, }) {
         // The first trip checked every permission, alignment, page
         // boundary and code alias. No callback can run in this loop.
         // Re-enter only for a full iteration at the exact header PC.
-        if c.shared {
-          // Each saved pointer must be protected by a stripe we
-          // still own after the original store. A miss takes the
-          // ordinary path with all of its lock transitions.
+        let guarded = c.shared || forwarded is Some(_)
+        if guarded {
           c.raw(b"\x02\x40")
-          c.get(OWNER)
-          c.raw(b"\x50\x0d\x00")
+          if c.shared {
+            c.get(OWNER)
+            c.raw(b"\x50\x0d\x00")
+          }
           for i, fragment in parts {
             let mut saved = starts[i]
             for n in fragment.step.nodes {
               if n is Check(_, _, _, _) {
-                c.owned(saved)
-                c.raw(b"\x45\x0d\x00")
+                if forwarded is Some(_) && saved != starts[0] {
+                  // The offsets were matched in guest space. Check that
+                  // reads actually share the writer's physical page too.
+                  c.get(c.slot(saved))
+                  c.get(c.slot(starts[0]))
+                  c.op(0x85)
+                  c.lit(4096UL)
+                  c.raw(b"\x5a\x0d\x00")
+                } else if c.shared {
+                  // Never reuse a translation after losing its stripe.
+                  c.owned(saved)
+                  c.raw(b"\x45\x0d\x00")
+                }
                 saved += 1
               }
             }
           }
         }
         c.loop_limit(block.steps.length())
-        c.raw(b"\x03\x40")
+        if forwarded is None {
+          c.raw(b"\x03\x40")
+        }
         c.value(@ir.PC)
         c.address(block.pc)
         c.op(0x51)
         c.get(FUEL)
         c.get(LOOP_LIMIT)
         c.raw(b"\x5a\x71\x04\x40")
-        for i, fragment in parts {
+        if forwarded is Some((body, plan)) {
+          c.get(c.slot(starts[0]))
+          c.set(SAVED_PTR)
           c.step(
-            fragment.step,
-            depth + 2 + c.shared.to_int(),
-            fragment.end - fragment.start,
-            grouped_reads=fragment.grouped_reads,
-            saved=starts[i],
+            body,
+            depth + 2,
+            block.steps.length(),
+            cycle=Some(plan),
             owned=c.shared,
           )
+          c.op(0x0b)
+        } else {
+          for i, fragment in parts {
+            c.step(
+              fragment.step,
+              depth + 2 + c.shared.to_int(),
+              fragment.end - fragment.start,
+              grouped_reads=fragment.grouped_reads,
+              saved=starts[i],
+              owned=c.shared,
+            )
+          }
+          c.raw(b"\x0c\x01\x0b\x0b")
         }
-        c.raw(b"\x0c\x01\x0b\x0b")
-        if c.shared {
+        if guarded {
           c.op(0x0b)
         }
       }
