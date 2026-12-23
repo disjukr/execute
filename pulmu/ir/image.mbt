@@ -7,7 +7,8 @@ pub struct Image {
   code : Bytes
   base : UInt64
   long_mode : Bool
-  priv cache : Map[Int32, Step]
+  priv cache : FixedArray[FixedArray[Step?]?]
+  priv mut step_count : Int32
   priv jumps : Map[Int32, (UInt64, UInt64)]
 }
 
@@ -17,7 +18,14 @@ pub fn Image::new(
   base : UInt64,
   long_mode~ : Bool = true,
 ) -> Image {
-  { code, base, long_mode, cache: {}, jumps: {}, }
+  {
+    code,
+    base,
+    long_mode,
+    cache: FixedArray::make((code.length() >> 7) + 1, None),
+    step_count: 0,
+    jumps: {},
+  }
 }
 
 ///|
@@ -69,7 +77,10 @@ pub fn Image::step(
     raise @x86.Truncated
   }
   let offset = (pc - self.base).to_int()
-  if self.cache.get(offset) is Some(step) {
+  // Instruction starts can overlap. Index the exact byte offset and
+  // allocate a small group only when a repeated visit needs retention.
+  let row = self.cache[offset >> 7]
+  if row is Some(group) && group[offset & 127] is Some(step) {
     return step
   }
   let ins = @x86.decode(self.code, offset, long_mode=self.long_mode)
@@ -81,24 +92,44 @@ pub fn Image::step(
   }
   let step = lift(ins, pc, long_mode=self.long_mode)
   if retain {
-    self.cache[offset] = step
+    let group = match row {
+      Some(cells) => cells
+      None => {
+        let cells = FixedArray::make(128, None)
+        self.cache[offset >> 7] = Some(cells)
+        cells
+      }
+    }
+    group[offset & 127] = Some(step)
+    self.step_count += 1
   }
   step
 }
 
 ///|
 pub fn Image::discard(self : Image, pc : UInt64) -> Unit {
-  self.cache.remove((pc - self.base).to_int())
+  if self.step_count == 0 || !self.contains(pc) {
+    return
+  }
+  let offset = (pc - self.base).to_int()
+  if self.cache[offset >> 7] is Some(group) && group[offset & 127] is Some(_) {
+    group[offset & 127] = None
+    self.step_count -= 1
+    if self.step_count == 0 {
+      self.cache.fill(None)
+    }
+  }
 }
 
 ///|
 pub fn Image::clear_steps(self : Image) -> Unit {
-  self.cache.clear()
+  self.cache.fill(None)
+  self.step_count = 0
 }
 
 ///|
 pub fn Image::cached(self : Image) -> Int32 {
-  self.cache.length()
+  self.step_count
 }
 
 ///|
