@@ -146,10 +146,10 @@ Use `versionedLocks: true` for an array of zeroed, eight-byte aligned
 64-bit locks. All CPUs and host atomic helpers sharing the table must
 use the same mode. The low bit marks an exclusive operation. Release
 advances to the next even generation, saturating at the last even
-value. Generated code can consume a scalar read from a single page if
+value. The interpreter and generated code can consume a single-page scalar read if
 the same unsaturated even generation surrounds it. A conflict or a
-split read takes the ordered locks. The interpreter, atomic operations
-and vector pairs always use the exclusive path. Generated page keys
+split read takes the ordered locks. Locked operations and compiled
+vector pairs always use the exclusive path. Generated page keys
 include the sharing mode, so modules compiled for four-byte words
 cannot enter a versioned process.
 

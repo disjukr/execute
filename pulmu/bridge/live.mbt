@@ -97,10 +97,12 @@ pub fn connect(
   trace : Bool,
   restore : FuncRef[(UInt64, FixedArray[UInt64]) -> Unit],
   save : FuncRef[(UInt64, FixedArray[UInt64]) -> Unit],
+  versioned : Bool,
 ) -> Unit {
   let bus : @interpreter.Bus = {
     frame,
     shared,
+    versioned,
     page,
     load,
     store,

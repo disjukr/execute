@@ -92,14 +92,8 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
           addr - self.data_base
         }
       }
-      Load(ptr, offset, bytes) if self.bus is Some(bus) => {
-        self.acquire(bus, ptr)
-        let n = self.bus_load(bus, ptr, offset, bytes)
-        if !step.barrier {
-          self.release()
-        }
-        n
-      }
+      Load(ptr, offset, bytes) if self.bus is Some(bus) =>
+        self.read_operand(bus, ptr, offset, bytes, step.barrier)
       Load(ptr, offset, bytes) => {
         let addr = v[ptr] + offset.to_uint64()
         let mut n = 0UL

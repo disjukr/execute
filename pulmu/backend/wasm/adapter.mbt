@@ -56,6 +56,13 @@ pub fn adapter(maximum : UInt64, versioned~ : Bool = false) -> Bytes {
   }
   let sync = Code::new(versioned~)
   sync.raw(b"\x01\x01\x7e")
+  if versioned {
+    // Operation 3 observes the generation without changing ownership.
+    sync.get(1)
+    sync.raw(b"\x41\x03\x46\x04\x40")
+    sync.get(0)
+    sync.raw(b"\xfe\x11\x03\x00\x0f\x0b")
+  }
   sync.get(1)
   sync.raw(b"\x41\x01\x46\x04\x40")
   sync.spin(0)

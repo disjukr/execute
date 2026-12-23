@@ -43,7 +43,8 @@ export class Compiler {
     if (!vm.connect) return;
     const adapter = new WebAssembly.Module(this.#output(vm.adapter(maximum, Number(shared === VERSIONED_LOCKS))));
     const { page, load, store, sync, restore, save } = new WebAssembly.Instance(adapter, { env }).exports;
-    vm.connect(frame, Number(!!shared), page, load, store, sync, Number(trace), restore, save);
+    vm.connect(frame, Number(!!shared), page, load, store, sync, Number(trace), restore, save,
+      Number(shared === VERSIONED_LOCKS));
     return vm;
   }
 

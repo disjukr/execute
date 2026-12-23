@@ -5,6 +5,7 @@
 pub(all) struct Bus {
   mut frame : UInt64
   shared : Bool
+  versioned : Bool
   page : FuncRef[(UInt64, Int32) -> UInt64]
   load : FuncRef[(UInt64, Int32) -> UInt64]
   store : FuncRef[(UInt64, Int32, UInt64) -> UInt64]
@@ -25,14 +26,19 @@ fn Cpu::release(self : Cpu) -> Unit {
 }
 
 ///|
+fn stripe(base : UInt64, mask : UInt64, p : UInt64) -> UInt64 {
+  base + (((p >> 6) ^ (p >> 14)) & mask)
+}
+
+///|
 fn Cpu::acquire(self : Cpu, bus : Bus, ptr : Int32) -> Unit {
   if bus.shared && !self.held {
     let base = (bus.load)(bus.frame + ((@ir.SLOTS + 2) * 8).to_uint64(), 8)
     let mask = (bus.load)(bus.frame + ((@ir.SLOTS + 3) * 8).to_uint64(), 8)
     let a = self.values[ptr]
     let b = self.second[ptr]
-    let x = base + (((a >> 6) ^ (a >> 14)) & mask)
-    let y = base + (((b >> 6) ^ (b >> 14)) & mask)
+    let x = stripe(base, mask, a)
+    let y = stripe(base, mask, b)
     self.low_lock = @bounds.first_lock(x, y)
     self.high_lock = @bounds.next_lock(x, y, self.low_lock)
     ignore((bus.sync)(self.low_lock, 1))
@@ -78,6 +84,38 @@ fn Cpu::translate(
     self.stop = CodeChanged
   }
   (first & @mmu.PAGE_MASK) | offset
+}
+
+///|
+fn Cpu::read_operand(
+  self : Cpu,
+  bus : Bus,
+  ptr : Int32,
+  offset : Int32,
+  bytes : Int32,
+  barrier : Bool,
+) -> UInt64 {
+  let p = self.values[ptr]
+  if bus.versioned &&
+    !barrier &&
+    !self.held &&
+    (p & 4095UL).to_int() + offset + bytes <= 4096 {
+    let base = (bus.load)(bus.frame + ((@ir.SLOTS + 2) * 8).to_uint64(), 8)
+    let mask = (bus.load)(bus.frame + ((@ir.SLOTS + 3) * 8).to_uint64(), 8)
+    let word = stripe(base, mask, p)
+    let before = (bus.sync)(word, 3)
+    let value = (bus.load)(p + offset.to_uint64(), bytes)
+    let after = (bus.sync)(word, 3)
+    if @bounds.stable_generation(before, after) {
+      return value
+    }
+  }
+  self.acquire(bus, ptr)
+  let value = self.bus_load(bus, ptr, offset, bytes)
+  if !barrier {
+    self.release()
+  }
+  value
 }
 
 ///|
