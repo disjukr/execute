@@ -154,9 +154,23 @@ fn Code::pair(
       signed == signed2 &&
       c < @ir.SLOTS + i &&
       d < @ir.SLOTS + i => self.narrow(w, signed, a, b, c, d)
-    (Load(a, 0, 8), Load(b, 8, 8)) if a == b && !self.paged => {
+    (Load(a, 0, 8), Load(b, 8, 8)) if a == b => {
+      let split = self.may_split(a, 16)
+      if split {
+        // Both pages have been checked before taking the lock. They
+        // need not be adjacent in host memory.
+        self.crosses(a, 16)
+        self.raw(b"\x04\x7b")
+        self.split_op(a, 0, 8, None)
+        self.raw(b"\xfd\x12")
+        self.split_op(a, 8, 8, None)
+        self.raw(b"\xfd\x1e\x01\x05")
+      }
       self.value(a)
       self.raw(b"\xfd\x00\x00\x00")
+      if split {
+        self.op(0x0b)
+      }
     }
     (Lanes(op, w, a, b), Lanes(next, size, ah, bh)) if op == next &&
       w == size &&
@@ -175,7 +189,7 @@ fn Code::pair(
 
 ///|
 fn Code::store_pair(self : Code, stores : Array[@ir.Store]) -> Bool {
-  guard !self.paged && stores.length() == 2 else { return false }
+  guard stores.length() == 2 else { return false }
   let lo = stores[0]
   let hi = stores[1]
   if lo.address != hi.address ||
@@ -185,9 +199,20 @@ fn Code::store_pair(self : Code, stores : Array[@ir.Store]) -> Bool {
     hi.bytes != 8 {
     return false
   }
+  let split = self.may_split(lo.address, 16)
+  if split {
+    self.crosses(lo.address, 16)
+    self.raw(b"\x04\x40")
+    self.split_op(lo.address, 0, 8, Some(lo.value))
+    self.split_op(lo.address, 8, 8, Some(hi.value))
+    self.op(0x05)
+  }
   self.value(lo.address)
   self.vector(lo.value, hi.value)
   self.raw(b"\xfd\x0b\x00\x00")
+  if split {
+    self.op(0x0b)
+  }
   true
 }
 

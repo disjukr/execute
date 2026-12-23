@@ -32,6 +32,13 @@ fn lock_pair() -> Code {
   let c = Code::new()
   c.raw(b"\x01\x03\x7e")
   for i in 0..<2 {
+    if i == 1 {
+      // map_operand duplicates the pointer for a one-page access. In
+      // that case leave local 4 at zero and skip the second hash and sort.
+      c.get(1)
+      c.get(2)
+      c.raw(b"\x52\x04\x40")
+    }
     c.get(0)
     c.mem(0x29, 3, (@ir.SLOTS + 2) * 8)
     c.get(i + 1)
@@ -60,6 +67,7 @@ fn lock_pair() -> Code {
   c.set(3)
   c.get(5)
   c.set(4)
+  c.op(0x0b)
   c.op(0x0b)
   c.op(0x0b)
   c.spin(3)

@@ -50,7 +50,11 @@ fn Code::step(
       self.release()
     }
   }
-  if self.shared && !self.held && self.paged {
+  if self.shared &&
+    !self.held &&
+    self.paged &&
+    step.stores.length() > 1 &&
+    step.stores.any(s => s.address != step.stores[0].address) {
     for i, store in step.stores {
       if i == 0 || step.stores[i - 1].address != store.address {
         self.acquire(store.address)
