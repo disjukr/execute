@@ -279,6 +279,7 @@ these paths the runner builds or reuses the Windows development runtimes.
 
 ```sh
 node dev/bench-tier1.mjs --all --rounds 8 --detail --out build/tier1.json
+node dev/bench-tier1.mjs --browser --all --peer --rounds 8 --out build/tier1-chrome.json
 node dev/bench-tier1.mjs --controls --rounds 8
 node dev/bench-tier1.mjs --cold --rounds 8 --detail
 node dev/bench-tier1.mjs --fanout --rounds 8
@@ -300,8 +301,12 @@ Short samples without enough coverage have no middle rate.
 timing. Only the main thread executes. This exercises the synchronized
 memory paths without adding scheduling or lock contention.
 
-In Node the single worker compiles kwemu modules synchronously and
-installs them at the next slice. `--detail` uses `wat2wasm` to count
+By default the runner uses Node. `--browser` runs the same benchmark
+in a dedicated worker in a temporary headless Chrome profile. Transfers
+over loopback and messages to the worker are outside the timed interval.
+The JSON identifies the host and V8 versions. In both environments the
+runner compiles kwemu modules synchronously and installs them at the
+next slice. `--detail` uses `wat2wasm` to count
 entries into the generated functions in an extra untimed run. The
 engines can execute very different numbers of instructions per entry.
 Both keep their verified host service paths. For real background workers,
