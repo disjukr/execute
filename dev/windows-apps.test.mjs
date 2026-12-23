@@ -95,12 +95,18 @@ test("Chrome and apps reuse a complete runtime without overwriting live sessions
   file("lib/build.js",`
     const fs=require("node:fs"),path=require("node:path");
     const output=process.argv[3];
-    for (const folder of ["tests","assets"]) fs.mkdirSync(path.join(output,folder));
+    for (const folder of ["tests","assets","licenses"]) fs.mkdirSync(path.join(output,folder));
+    fs.copyFileSync("LICENSE",path.join(output,"licenses/LICENSE"));
+    fs.copyFileSync("LICENSES/extra.txt",path.join(output,"licenses/extra.txt"));
+    fs.copyFileSync("vendor/unkernel/LICENSE",path.join(output,"licenses/kwemu"));
     for (const name of ["assets/process.wasm","assets/run.js","assets/pulmu-worker.js","assets/pulmu.wasm",
                         "tests/windows-apps.html","tests/windows-chrome.html"])
       fs.copyFileSync("lib/source.c",path.join(output,name));
   `);
   const start=(force=false)=>windowsTestRuntime(force,root);
+  file("LICENSE","original");
+  file("LICENSES/extra.txt","component");
+  file("vendor/unkernel/LICENSE","kwemu");
   file("lib/source.c","first");
   const first=start();
   file("build/example.log","local");
@@ -113,7 +119,18 @@ test("Chrome and apps reuse a complete runtime without overwriting live sessions
   const fresh=start(true);
   assert.notEqual(fresh,second);
   assert.equal(start(),fresh);
-  for (const file of ["tests/windows-chrome.html","assets/pulmu-worker.js","assets/pulmu.wasm"]) {
+  file("LICENSE","updated notice");
+  const revised=start();
+  assert.notEqual(revised,fresh);
+  assert.equal(readFileSync(join(fresh,"licenses/LICENSE"),"utf8"),"original");
+  assert.equal(readFileSync(join(revised,"licenses/LICENSE"),"utf8"),"updated notice");
+  file("LICENSES/extra.txt","updated component");
+  const changed=start();
+  assert.notEqual(changed,revised);
+  assert.equal(readFileSync(join(changed,"licenses/extra.txt"),"utf8"),"updated component");
+  assert.equal(start(),changed);
+  for (const file of ["tests/windows-chrome.html","assets/pulmu-worker.js","assets/pulmu.wasm",
+                      "licenses/LICENSE","licenses/kwemu"]) {
     const current=start();
     unlinkSync(join(current,file));
     assert.notEqual(start(),current);

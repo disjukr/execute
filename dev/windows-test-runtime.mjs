@@ -38,8 +38,9 @@ function sourceKey(root) {
   const git=(...args)=>execFileSync("git",args,{cwd:root,encoding:"utf8",windowsHide:true});
   const hash=createHash("sha256");
   hash.update(git("ls-files","--stage","-z","--","vendor/wine","vendor/unkernel","vendor/freetype"));
+  // lib/build.js also copies notices from the repository root.
   const inputs=git("ls-files","--cached","--others","--exclude-standard","-z","--",
-    "lib","package.json","pnpm-lock.yaml","pnpm-workspace.yaml");
+    "lib","LICENSE","LICENSES","package.json","pnpm-lock.yaml","pnpm-workspace.yaml");
   for (const file of inputs.split("\0").filter(Boolean).sort()) {
     const path=join(root,file);
     if (!lstatSync(path,{throwIfNoEntry:false})?.isFile()) continue;
@@ -51,6 +52,7 @@ function sourceKey(root) {
 
 function complete(dir) {
   return ["assets/process.wasm","assets/run.js","assets/pulmu.wasm","assets/pulmu-worker.js",
+    "licenses/LICENSE","licenses/kwemu",
     "tests/windows-apps.html","tests/windows-chrome.html"]
     .every(name=>existsSync(join(dir,name)));
 }
