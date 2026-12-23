@@ -14,6 +14,7 @@ export function parseWindowsTestArgs(options,args) {
   }});
   if (values.runtime!==undefined && (values.rebuild || values["pulmu-cpu"]))
     throw Error("Choose --runtime or a local build with --rebuild / --pulmu-cpu.");
+  if (values["live-cpu"] && values.runtime===undefined) values["pulmu-cpu"]=true;
   if (values["no-pulmu"]) {
     if (values.pulmu) throw Error("Choose --pulmu or --no-pulmu.");
     values.pulmu=false;
@@ -36,10 +37,11 @@ export function windowsTestPort(value) {
 
 // Both local launchers use the same --with-tests build. Include edits and
 // untracked source files, but never the output trees or installed programs.
-function sourceKey(root,cpu) {
+function sourceKeys(root,cpu) {
   const git=(...args)=>execFileSync("git",args,{cwd:root,encoding:"utf8",windowsHide:true});
   const hash=createHash("sha256");
   hash.update(git("ls-files","--stage","-z","--","vendor/wine","vendor/unkernel","vendor/freetype"));
+  const host=cpu && hash.copy();
   // lib/build.js also copies notices from the repository root.
   const inputs=git("ls-files","--cached","--others","--exclude-standard","-z","--",
     "lib",...(cpu ? ["pulmu"] : []),"LICENSE","LICENSES","package.json","pnpm-lock.yaml","pnpm-workspace.yaml");
@@ -47,9 +49,11 @@ function sourceKey(root,cpu) {
     const path=join(root,file);
     if (!lstatSync(path,{throwIfNoEntry:false})?.isFile()) continue;
     const bytes=readFileSync(path);
-    hash.update(file+"\0"+bytes.length+"\0").update(bytes);
+    const header=file+"\0"+bytes.length+"\0";
+    hash.update(header).update(bytes);
+    if (host && !file.startsWith("pulmu/")) host.update(header).update(bytes);
   }
-  return hash.digest("hex");
+  return {key:hash.digest("hex"),hostKey:host ? host.digest("hex") : ""};
 }
 
 function complete(dir,cpu) {
@@ -66,10 +70,13 @@ export function windowsTestRuntime(options=false,root=resolve(import.meta.dirnam
   const cpu=!!options["pulmu-cpu"];
   const cache=join(root,"build/windows-dev");
   const current=join(cache,cpu ? "current-pulmu-cpu" : "current");
-  const key=sourceKey(root,cpu);
+  const {key,hostKey}=sourceKeys(root,cpu);
   if (!rebuild && existsSync(current)) {
-    const [version,name]=readFileSync(current,"utf8").split("\n");
-    if (version===key && /^runtime-[a-zA-Z0-9]+$/.test(name) && complete(join(cache,name),cpu))
+    const [version,name,host]=readFileSync(current,"utf8").split("\n");
+    // The live launchers replace the CPU in memory. The Windows side of
+    // the runtime must still match, including its lock and frame layout.
+    const reusable=version===key || (cpu && options["live-cpu"] && host===hostKey);
+    if (reusable && /^runtime-[a-zA-Z0-9]+$/.test(name) && complete(join(cache,name),cpu))
       return join(cache,name);
   }
   // Servers may still be serving an earlier build. Only publish a fresh
@@ -80,9 +87,9 @@ export function windowsTestRuntime(options=false,root=resolve(import.meta.dirnam
   execFileSync(process.execPath,[join(root,"lib/build.js"),"--with-tests",...(cpu ? ["--pulmu-cpu"] : []),runtime],
     {stdio:["inherit",log,"inherit"],cwd:root,windowsHide:true});
   if (!complete(runtime,cpu)) throw Error("Incomplete Windows test runtime in "+runtime);
-  if (sourceKey(root,cpu)===key) {
+  if (sourceKeys(root,cpu).key===key) {
     const pending=join(runtime,"current");
-    writeFileSync(pending,key+"\n"+basename(runtime));
+    writeFileSync(pending,key+"\n"+basename(runtime)+(cpu ? "\n"+hostKey : ""));
     renameSync(pending,current);
   }
   return runtime;

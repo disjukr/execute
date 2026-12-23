@@ -13,6 +13,8 @@ import {appInputs,appServer,samplePDF} from "./windows-apps.mjs";
 import {blenderInputs,mesaFiles} from "./windows-blender.mjs";
 import {godotInputs} from "./windows-godot.mjs";
 import {helltakerInputs} from "./windows-helltaker.mjs";
+import {liveCpuAssets} from "./pulmu-live.mjs";
+import {pulmuCompilerSection} from "../lib/process/pulmu-build.js";
 import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} from "./windows-test-runtime.mjs";
 
 test("Windows launchers inherit Pulmu defaults and forward explicit overrides",()=>{
@@ -21,6 +23,9 @@ test("Windows launchers inherit Pulmu defaults and forward explicit overrides",(
   assert.equal(parse("--no-pulmu").pulmu,false);
   assert.equal(parse("--pulmu").pulmu,true);
   assert.equal(parse("--pulmu-cpu")["pulmu-cpu"],true);
+  const live=(...args)=>parseWindowsTestArgs({"live-cpu":{type:"boolean"}},["--live-cpu",...args]);
+  assert.equal(live()["pulmu-cpu"],true);
+  assert.equal(live("--runtime",".").runtime,".");
   assert.equal(windowsTestRuntime(parse("--runtime",".")),process.cwd());
   assert.throws(()=>parse("--runtime",".","--pulmu-cpu"),/Choose --runtime/);
   const server={address:()=>({port:1234})};
@@ -138,11 +143,15 @@ test("Chrome and apps reuse a complete runtime without overwriting live sessions
   assert.notEqual(first,standalone);
   assert.equal(start(cpu),standalone);
   file("pulmu/bridge/compile.mbt","updated compiler");
+  const live={...cpu,"live-cpu":true};
+  assert.equal(start(live),standalone);
   assert.notEqual(start(cpu),standalone);
   assert.equal(start(),first);
   file("build/example.log","local");
   assert.equal(start(),first);
   file("lib/source.c","other");
+  const liveUpdated=start(live);
+  assert.equal(readFileSync(join(liveUpdated,"assets/run.js"),"utf8"),"other");
   const second=start();
   assert.notEqual(second,first);
   assert.equal(readFileSync(join(first,"assets/run.js"),"utf8"),"first");
@@ -268,6 +277,45 @@ test("the isolated Blender launcher rejects missing and modified Mesa inputs",as
   assert.throws(()=>mesaFiles(root),/Expected a local Mesa/);
   file("opengl32.dll","different graphics driver");
   await assert.rejects(blenderInputs(root,root),/Unexpected SHA-256.*opengl32/);
+});
+
+test("a live CPU launch keeps matching packs and isolates a changed compiler from another server",async t=>{
+  const {root,file}=setup(t);
+  const empty=Buffer.from("0061736d01000000","hex");
+  const updated=Buffer.concat([empty,Buffer.from("00020141","hex")]);
+  const original=Buffer.concat([empty,pulmuCompilerSection(empty)]);
+  file("tests/windows-apps.html");
+  file("demo/demo.js");
+  file("assets/run.js","old");
+  file("assets/pulmu-compiler-worker.js","old");
+  const js=file("assets/server-worker.js","const pulmuManifest = {pages:{old:1}};");
+  const wasm=file("assets/process.wasm",empty);
+  const load=compiler=>liveCpuAssets(root,()=>compiler,()=>{});
+  assert.throws(()=>load(empty),/standalone/);
+  file("assets/process.wasm",Buffer.concat([original,pulmuCompilerSection(empty)]));
+  assert.throws(()=>load(empty),/standalone/);
+  file("assets/process.wasm",original);
+  assert.throws(()=>load(Buffer.from([1])),/Invalid Pulmu compiler/);
+  assert(!load(empty).has("server-worker.js"));
+  const override=load(updated);
+  assert.notDeepEqual(override.get("pulmu-compiler-worker.js"),load(empty).get("pulmu-compiler-worker.js"));
+  const data={inputs:[],manifest:{isolated:"d3d11"}};
+  for(const assets of [override,undefined]) {
+    const {server,entry}=appServer(root,data,assets);
+    await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+    t.after(()=>{server.closeAllConnections();server.close();});
+    const url=new URL(entry,"http://127.0.0.1:"+server.address().port);
+    const response=await fetch(new URL("../assets/process.wasm",url));
+    assert.equal(response.headers.get("content-type"),"application/wasm");
+    const module=await WebAssembly.compile(await response.arrayBuffer());
+    const parts=WebAssembly.Module.customSections(module,"execute.pulmu");
+    assert.equal(parts.length,1);
+    assert.deepEqual(Buffer.from(parts[0]),assets?updated:empty);
+    const source=await (await fetch(new URL("../assets/server-worker.js",url))).text();
+    assert.equal(Function(source+"\nreturn !!pulmuManifest.pages")(),!assets);
+  }
+  assert.deepEqual(readFileSync(wasm),original);
+  assert.equal(readFileSync(js,"utf8"),"const pulmuManifest = {pages:{old:1}};");
 });
 
 test("isolated Blender restricts the guest page and its workers to local assets",async t=>{

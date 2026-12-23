@@ -55,11 +55,17 @@ existing test build, supply its directory with `--runtime`.
 pnpm dev:godot --pulmu-cpu --manager
 pnpm dev:godot --runtime build/pulmu-process --play --measure 10
 pnpm dev:helltaker --pulmu-cpu --first-frame
+pnpm dev:helltaker --live-cpu --first-frame
 pnpm dev:helltaker --runtime build/pulmu-process --measure 10 --out build/helltaker-run
 pnpm dev:chrome --pulmu-cpu
 pnpm dev:apps --pulmu-cpu
 pnpm dev:blender --pulmu-cpu --vulkan
 ```
+
+Use [`--live-cpu`](../dev/README.md#helltaker-on-direct3d-11) with Helltaker
+or Godot during MoonBit development. It serves a fresh CPU from memory,
+reuses the Windows runtime and skips DLL packs from a different compiler.
+Use the full build to verify offline compilation before release.
 
 The applications are supplied locally. `pnpm dev:godot --help` describes
 the executable and project paths. Measuring gameplay imports the project

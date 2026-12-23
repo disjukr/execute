@@ -130,12 +130,17 @@ export async function appInputs(options={},locations=defaults()) {
   return {inputs,manifest:{files,fonts,shortcuts,open}};
 }
 
-export function appServer(runtime,{inputs,manifest}) {
+export function appServer(runtime,{inputs,manifest},overrides) {
   const routes=new Map([[page,join(runtime,page)],["tests/app-inputs",Buffer.from(JSON.stringify(manifest))]]);
   inputs.forEach((file,i)=>routes.set("tests/app-inputs/"+i,file));
   for (const folder of ["assets","demo"]) {
     const root=join(runtime,folder);
     walk(root,()=>true,(name,file)=>routes.set(folder+"/"+name,file));
+  }
+  if (overrides) for (const [name,bytes] of overrides) {
+    const route="assets/"+name;
+    if (!routes.has(route) || !Buffer.isBuffer(bytes)) throw Error("Invalid runtime override "+name);
+    routes.set(route,bytes);
   }
   const prefix="/"+randomUUID()+"/";
   const server=createServer((req,res)=>{

@@ -537,6 +537,25 @@ pnpm dev:helltaker --pulmu-cpu --first-frame --repeat 2
 pnpm dev:helltaker --runtime build/pulmu-process --measure 10 --out build/helltaker-run
 ```
 
+For short CPU development cycles, both Helltaker and Godot accept
+`--live-cpu`. This compiles the current MoonBit bridge and serves it with
+its JS bindings from memory. The first run needs a Windows build. Later
+runs reuse the cached Windows side after edits under `pulmu/`. You can also
+select a compatible standalone build with `--runtime`. A change to Windows
+code or to the process ABI needs an updated base runtime.
+
+```sh
+pnpm dev:helltaker --live-cpu --first-frame
+pnpm dev:helltaker --runtime build/pulmu-process --live-cpu --measure 10
+pnpm dev:godot --live-cpu --play
+```
+
+If the compiler bytes differ, the live session runs DLLs through the
+current JIT and skips stale AOT packs. A matching compiler keeps the
+packs. The selected build and other running sessions stay unchanged.
+Use `--pulmu-cpu` without `--live-cpu` to test a complete release-style
+set of freshly verified packs.
+
 For a quick startup check, `--first-frame` stops after the first successful
 draw of a WebGPU bitmap. This can be the splash screen. Use `--measure N`
 to wait for the stock opening prompt, send Enter and count new bitmaps
