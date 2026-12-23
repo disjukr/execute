@@ -271,6 +271,51 @@ counter counts verified service entries. The `cache`, `compilation` and
 `execution` fields report module reuse, compiler costs and cumulative
 worker times. Leave tracing off for timing runs.
 
+### kwemu and the standalone MoonBit Tier 1
+
+Use the same x64 Windows programs on the two baseline JITs. To reuse a
+pair of `--with-tests` builds pass `--kwemu DIR --pulmu DIR`. Without
+these paths the runner builds or reuses the Windows development runtimes.
+
+```sh
+node dev/bench-tier1.mjs --all --rounds 8 --detail --out build/tier1.json
+node dev/bench-tier1.mjs --controls --rounds 8
+node dev/bench-tier1.mjs --cold --rounds 8 --detail
+node dev/bench-tier1.mjs pulmu hot cycle pages leaf heap
+```
+
+Each sample starts an empty process with the same PE bytes, external
+DLLs and a fresh JIT cache. The runner preloads each engine's process
+module, discards one warm-up run, alternates the order and checks the
+exit code and x86 instruction charge on every run. The main time starts
+at the first CPU slice. The JSON also records setup, the entire launch,
+the median absolute deviation and the individual samples. The middle
+rate uses slice boundaries between 15% and 85% of the instruction count.
+Short samples without enough coverage have no middle rate.
+
+In Node the single worker compiles kwemu modules synchronously and
+installs them at the next slice. `--detail` uses `wat2wasm` to count
+entries into the generated functions in an extra untimed run. The
+engines can execute very different numbers of instructions per entry.
+Both keep their verified host service paths. For real background workers,
+use the Helltaker commands with `--tier1` below.
+
+The `--controls` cases need Zig. Compare `jump-near` with `jump-far`
+to move the same loop across a code page without accessing the stack.
+`call-near` moves the leaf in `cycle` onto its caller's page. `cmp-fit`,
+`pages` and `cmp-next` place CMP immediately before, across and after
+a page boundary. `add-reg` and `add-mem` differ in the source of each
+addition. `f32` and `f32x4` check both the active and untouched lanes.
+
+`--cold` uses Zig to generate 256 distinct integer loops per program.
+Only the trip count changes between programs. This includes loops that
+finish entirely in the interpreter, ones that compile shortly before
+exiting, and others that amortize the cost of compilation. The module
+counts in `--detail` are installations. A module can be requested but
+still pending at process exit.
+
+### Legacy Pulmu optimization benchmarks
+
 ```sh
 pnpm bench:pulmu
 pnpm bench:pulmu --hot

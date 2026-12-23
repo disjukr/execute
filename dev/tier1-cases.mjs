@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: MIT
+// Controlled variants of the AMD64 PE tests. All programs check their
+// own result before the process exit gate returns to the harness.
+import assert from "node:assert/strict";
+import {mkdirSync,readFileSync,writeFileSync} from "node:fs";
+import {join} from "node:path";
+import {runCommand} from "../lib/build-tools.js";
+
+function editFixture(name,from,to) {
+  const path=join(import.meta.dirname,"../lib/tests/fixtures/pulmu-"+name+".s");
+  const text=readFileSync(path,"utf8");
+  assert.equal(text.split(from).length,2,"Unexpected fixture layout in "+path);
+  return text.replace(from,to);
+}
+
+function loop(setup,body,check,tail="") {
+  return `.text
+.globl start
+.seh_proc start
+start:
+    .seh_endprologue
+    ${setup}
+    xorl %eax, %eax
+    movl $8000000, %ecx
+loop:
+    ${body}
+    decl %ecx
+    jne loop
+    ${check}
+    jne fail
+    movl $42, %eax
+    retq
+fail:
+    movl $1, %eax
+    retq
+.seh_endproc
+${tail}`;
+}
+
+// Keep the same two near jumps in both layouts. No stack access, call
+// prediction or data page translation is needed in the loop.
+function jumps(align) {
+  return loop("","jmp add_one\nresume:","cmpl $8000000, %eax",
+    `.p2align ${align}
+add_one:
+    incl %eax
+    jmp resume
+`);
+}
+
+function memory(body,n=4,stored=false) {
+  return loop(`leaq 8(%rsp), %rdx
+    movl $1, %r8d
+    movq %r8, (%rdx)`,Array(n).fill(body).join("\n    "),
+    (stored?"movq (%rdx), %rax\n    ":"")+"cmpl $"+(8000000*n)+", %eax");
+}
+
+// A bounded binary32 recurrence. Round after each operation. All four
+// lanes must match, including the untouched upper lanes of scalar SSE.
+function floats(scalar) {
+  const suffix=scalar?"ss":"ps";
+  let value=0.5;
+  const f=Math.fround,constants=[value,0.9,0.1,0.001,1.05].map(f);
+  for (let i=0;i<8000000;++i) {
+    const v=f(f(f(f(value*constants[1])+constants[2])-constants[3])*constants[4]);
+    if (v===value) break;
+    value=v;
+  }
+  const bits=v=>new Uint32Array(Float32Array.of(v).buffer)[0];
+  const load=constants.map((c,i)=>`movl $${bits(c)}, %eax
+    movd %eax, %xmm${i}
+    shufps $0, %xmm${i}, %xmm${i}`).join("\n    ");
+  const expected=Array.from({length:4},(_,i)=>bits(scalar && i ? 0.5 : value));
+  return loop(load,`mul${suffix} %xmm1, %xmm0
+    add${suffix} %xmm2, %xmm0
+    sub${suffix} %xmm3, %xmm0
+    mul${suffix} %xmm4, %xmm0`,`pcmpeqd expected(%rip), %xmm0
+    pmovmskb %xmm0, %eax
+    cmpl $65535, %eax`,`.p2align 4
+expected:
+    .long ${expected.join(", ")}
+`);
+}
+
+const variants={
+  "jump-near":()=>jumps(8),
+  "jump-far":()=>jumps(12),
+  "call-near":()=>editFixture("cycle",".p2align 12",".p2align 8"),
+  "cmp-fit":()=>editFixture("pages",".fill 4088,",".fill 4087,"),
+  "cmp-next":()=>editFixture("pages",".fill 4088,",".fill 4096,"),
+  "add-reg":()=>memory("addq %r8, %rax"),
+  "add-mem":()=>memory("addq (%rdx), %rax"),
+  store:()=>memory("addq %r8, %rax\n    movq %rax, (%rdx)",1,true),
+  f32x4:()=>floats(false),
+  f32:()=>floats(true),
+};
+
+export const controls=[...Object.keys(variants),"cycle","pages"];
+
+// Consecutive, distinct loops. The initial fallthrough is part of the
+// preceding block, so N iterations encounter the back edge N-1 times.
+// Force a 32-bit immediate for all addends to keep the stride at 16.
+function coldLoops(n) {
+  return `.text
+.globl start
+.seh_proc start
+start:
+    .seh_endprologue
+    xorl %eax, %eax
+    .set addend, 1
+    .rept 256
+    movl $${n}, %ecx
+1:
+    .byte 0x05
+    .long addend
+    decl %ecx
+    jne 1b
+    .byte 0x66, 0x90
+    .set addend, addend+1
+    .endr
+    cmpl $${n*256*257/2}, %eax
+    jne fail
+    movl $42, %eax
+    retq
+fail:
+    movl $1, %eax
+    retq
+.seh_endproc
+`;
+}
+
+export const cold=[32,48,49,50,64,256,512,2048,4096,16384,65536].map(n=>{
+  const name="cold-"+n;
+  variants[name]=()=>coldLoops(n);
+  return name;
+});
+
+// Build before warming either engine. Keep the runtime and PE fixtures
+// untouched, including their timestamps and unwind directories.
+export function buildControls(names) {
+  const dir=join(import.meta.dirname,"../build/tier1-controls");
+  const files=new Map();
+  for (const name of names) {
+    if (!Object.hasOwn(variants,name)) continue;
+    mkdirSync(dir,{recursive:true});
+    writeFileSync(join(dir,name+".s"),variants[name]());
+    runCommand(["zig","cc","-target","x86_64-windows-msvc","-c",name+".s","-o",name+".obj"],dir);
+    runCommand(["zig","lld-link","/machine:x64","/subsystem:console","/entry:start","/nodefaultlib",
+      "/out:"+name+".exe",name+".obj"],dir);
+    files.set(name,readFileSync(join(dir,name+".exe")));
+  }
+  return files;
+}
