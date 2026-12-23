@@ -11,6 +11,7 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
     MoveMask(w, a, b) => MoveMask(w, rename(a), rename(b))
     PackedShift(kind, w, a, n) => PackedShift(kind, w, rename(a), rename(n))
     Lanes(op, w, a, b) => Lanes(op, w, rename(a), rename(b))
+    Quotient(hi, lo, d) => Quotient(rename(hi), rename(lo), rename(d))
     Bin(op, a, b) => Bin(op, rename(a), rename(b))
     Select(c, y, z) => Select(rename(c), rename(y), rename(z))
     SkipIfZero(a, next) => SkipIfZero(rename(a), next)
@@ -117,6 +118,13 @@ fn Values::binary(
 ///|
 fn Values::fold(self : Values, n : @ir.Node) -> Int32 {
   match n {
+    Quotient(hi, lo, d) =>
+      if self.constant(hi) is Some(h) &&
+        self.constant(lo) is Some(l) &&
+        self.constant(d) is Some(divisor) &&
+        h < divisor {
+        return self.add(Literal(@ir.quotient(h, l, divisor)))
+      }
     Bin(op, a, b) => return self.binary(op, a, b)
     Lanes(op, w, a, b) => {
       if a == b && op is (Xor | Sub | Greater | AndNot) {

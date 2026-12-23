@@ -91,6 +91,8 @@ pub(all) enum Op {
   System(Event)
   Binary(Alu, Operand, Operand)
   Unary(Alu, Operand)
+  Divide(Operand, Bool)
+  ExtendPair
   Multiply(Operand, Bool)
   SignedProduct(Operand, Operand, Operand)
   Shift(ShiftKind, Operand, Operand, Operand?)

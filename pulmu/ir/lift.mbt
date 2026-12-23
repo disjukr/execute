@@ -117,6 +117,8 @@ pub fn lift(
         s.write(mem, slot, w)
       }
     }
+    Divide(src, signed) => s.divide(src, w, signed)
+    ExtendPair => s.write(Reg(2), s.bin(Sub, s.lit(0UL), s.bit(0, w - 1)), w)
     Multiply(src, signed) => s.multiply(None, Reg(0), src, w, signed)
     SignedProduct(dst, a, b) => s.multiply(Some(dst), a, b, w, true)
     System(kind) => {

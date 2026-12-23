@@ -333,6 +333,8 @@ pub fn decode(
       }
       r.done(FloatControl(r.rm(m, 16), group(m) == 5, false), 16)
     }
+    0x98 => r.done(Extend(Reg(0), Reg(0), w / 2, true), w)
+    0x99 => r.done(ExtendPair, w)
     0xfc | 0xfd => r.done(Direction(b == 0xfd), w)
     0xcc => r.done(System(Breakpoint), w)
     0xcd if r.byte() == 3 => r.done(System(Interrupt3), w)
@@ -410,6 +412,7 @@ pub fn decode(
         0 => r.done(Binary(Test, dst, r.literal(short)), short)
         2 => r.done(Unary(Not, dst), short)
         3 => r.done(Unary(Neg, dst), short)
+        6 | 7 => r.done(Divide(dst, group(m) == 7), short)
         4 | 5 => r.done(Multiply(dst, group(m) == 5), short)
         _ => raise Unsupported
       }

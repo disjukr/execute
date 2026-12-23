@@ -28,7 +28,7 @@ const STOP = 7
 const FAULT = 8
 
 ///|
-const VALUE = 13
+const VALUE = 17
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
@@ -168,6 +168,7 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       self.packed(op, w, a, a, b, b)
       self.raw(b"\xfd\x1d\x00")
     }
+    Quotient(hi, lo, d) => self.quotient(hi, lo, d)
     Bin(op, a, b) => {
       self.value(a)
       self.value(b)
