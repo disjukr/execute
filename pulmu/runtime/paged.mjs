@@ -145,6 +145,7 @@ export class PagedCpu {
   #longMode;
   #live;
   #warmup;
+  #warmGroups;
   #next;
   #sweep;
   #cost;
@@ -184,6 +185,7 @@ export class PagedCpu {
       this.#live = this.#compiler.connect(frame, maximum, this.#env, this.#options.shared, options.trace, space.codeVersion);
       if (this.#live && options.trace) this.#samples = [];
       if (this.#live && options.linked !== false) this.#next = this.#compiler.next;
+      this.#warmGroups = !!this.#next && (options.tier ?? 1) === 1 && options.follow === "observed";
       if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
     }
   }
@@ -544,7 +546,7 @@ export class PagedCpu {
         // promotion #compile installs the ready module without recompiling.
         if (this.#live && !entry && (!offer || (this.#warmup && denseArtifact(offer)))) {
           this.#activate(base, region);
-          n = unsigned(this.#live.runPage(budget - retired, this.#warmup));
+          n = unsigned(this.#live.runPage(budget - retired, this.#warmup, this.#warmGroups));
           if (f[STOP] === PROMOTE) {
             retired += n;
             const target = f[PC];

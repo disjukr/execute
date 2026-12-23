@@ -376,11 +376,13 @@ pub fn observe_branches(across : Bool) -> Unit {
       // this root. Give an already selected page room for inner branches.
       let root = product.entries[0]
       let heat = page.visits.get(root).unwrap_or(0)
+      let sweep = heat == 1 && @interpreter.first_sweep(page.visits)
       // Several independent entries can warm together through indirect
       // calls. Give them one compilation and one dispatch table. Keep
       // one-off code and much colder paths in the interpreter.
       for other, seen in page.visits {
-        if other != root && seen >= 2 && seen.to_int64() * 4L >= heat.to_int64() {
+        if other != root &&
+          (sweep || (seen >= 2 && seen.to_int64() * 4L >= heat.to_int64())) {
           product.entries.push(other)
         }
       }
@@ -533,7 +535,7 @@ pub fn take_hot() -> UInt64 {
 
 ///|
 #export_name("runPage")
-pub fn run_page(budget : UInt64, threshold : Int32) -> UInt64 {
+pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
   guard live.val is Some(l) else { abort("interpreter not bound") }
   let page = l.pages[session.image.base]
   page.interpreted = true
@@ -554,6 +556,7 @@ pub fn run_page(budget : UInt64, threshold : Int32) -> UInt64 {
       visits=Some(page.visits),
       threshold~,
       packed~,
+      sweep~,
     )
   }
   let stop = l.cpu.stop

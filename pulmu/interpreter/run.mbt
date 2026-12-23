@@ -177,6 +177,7 @@ pub fn Cpu::run(
   threshold~ : Int32 = 0,
   one_block~ : Bool = false,
   packed~ : FixedArray[UInt64]? = None,
+  sweep~ : Bool = false,
 ) -> UInt64 {
   self.stop = Budget
   let mut entry = true
@@ -195,7 +196,18 @@ pub fn Cpu::run(
       let count = counts.get(pc).unwrap_or(0)
       if count < 0 ||
         (packed is Some(bits) && linked(bits, pc)) ||
-        (threshold > 0 && count >= threshold) {
+        (
+          threshold > 0 &&
+          (
+            count >= threshold ||
+            (
+              sweep &&
+              count == 1 &&
+              counts.length() >= threshold &&
+              first_sweep(counts)
+            )
+          )
+        ) {
         self.stop = Promote
         return retired
       }
@@ -256,6 +268,24 @@ pub fn Cpu::run(
     }
   }
   budget
+}
+
+///|
+/// On a large page of distinct targets the first repeated entry can
+/// be part of a whole group that warmed together. A prior promotion
+/// or more recent repeat disqualifies the rest of the page.
+pub fn first_sweep(counts : Map[UInt64, Int32]) -> Bool {
+  if counts.length() < 32 {
+    return false
+  }
+  for _, n in counts {
+    if n != 1 {
+      return false
+    }
+  }
+  let keys = counts.keys().to_array()
+  keys.sort()
+  !@ir.periods(keys).is_empty()
 }
 
 ///|
