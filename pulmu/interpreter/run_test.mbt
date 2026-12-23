@@ -29,6 +29,29 @@ test "a loop resumes at every instruction and respects the guest return" {
 }
 
 ///|
+test "cold step storage never escapes into a cached graph or another page" {
+  let (cpu, image) = setup(b"\x50\x59\x48\xff\xc1\x90")
+  let visits = Map([])
+  for attempt in 0..<2 {
+    cpu.write(@ir.PC, image.base)
+    cpu.write(0, 100UL)
+    assert_eq(cpu.run(image, 4UL, visits=Some(visits), threshold=3), 4UL)
+    assert_eq(cpu.read(1), 101UL)
+    assert_eq(cpu.read(@ir.SP), cpu.data_base + 56UL)
+    assert_eq(image.cached(), attempt * 4)
+  }
+  let other = @ir.Image::new(b"\x31\xc9\x90", image.base)
+  cpu.write(@ir.PC, image.base)
+  assert_eq(cpu.run(other, 2UL, visits=Some(Map([])), threshold=3), 2UL)
+  assert_eq(cpu.read(1), 0UL)
+  cpu.write(@ir.PC, image.base)
+  cpu.write(0, 500UL)
+  assert_eq(cpu.run(image, 4UL, visits=Some(Map([])), threshold=3), 4UL)
+  assert_eq(cpu.read(1), 501UL)
+  assert_eq(image.cached(), 4)
+}
+
+///|
 test "XCHG aliases, 16-bit writes and 32-bit zero extension" {
   let (cpu, image) = setup(b"\x86\xe0\x66\xb8\x11\x22\x89\xc0")
   cpu.write(0, 0xfedcba9876543210UL)

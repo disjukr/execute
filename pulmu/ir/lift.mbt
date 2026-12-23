@@ -92,6 +92,16 @@ pub fn lift(
   pc : UInt64,
   long_mode~ : Bool = true,
 ) -> Step {
+  lift_into(ins, pc, long_mode, StepBuffer::new())
+}
+
+///|
+fn lift_into(
+  ins : @x86.Instruction,
+  pc : UInt64,
+  long_mode : Bool,
+  buffer : StepBuffer,
+) -> Step {
   let native = if long_mode { 64 } else { 32 }
   let next = (pc + ins.len.to_uint64()) & mask(native)
   let event : @x86.Event? = match ins.op {
@@ -107,9 +117,9 @@ pub fn lift(
     ins.op is (Ud2 | Jump(_) | JumpIf(_, _) | Indirect(_, _) | Call(_) | Ret(_)) ||
     (ins.op is StringOp(_, _, _, rep) && rep != 0)
   let s : Step = {
-    nodes: [],
-    writes: [],
-    stores: [],
+    nodes: buffer.nodes,
+    writes: buffer.writes,
+    stores: buffer.stores,
     pc,
     next,
     branches,

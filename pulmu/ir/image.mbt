@@ -25,10 +25,13 @@ pub fn Image::contains(self : Image, pc : UInt64) -> Bool {
 }
 
 ///|
+/// A cached step owns all its arrays. An unretained step borrowing a
+/// buffer is only valid until the next use of that buffer.
 pub fn Image::step(
   self : Image,
   pc : UInt64,
   retain~ : Bool = true,
+  scratch~ : StepBuffer? = None,
 ) -> Step raise @x86.DecodeError {
   if !self.contains(pc) {
     raise @x86.Truncated
@@ -38,6 +41,12 @@ pub fn Image::step(
     return step
   }
   let ins = @x86.decode(self.code, offset, long_mode=self.long_mode)
+  if !retain && scratch is Some(buffer) {
+    buffer.nodes.clear()
+    buffer.writes.clear()
+    buffer.stores.clear()
+    return lift_into(ins, pc, self.long_mode, buffer)
+  }
   let step = lift(ins, pc, long_mode=self.long_mode)
   if retain {
     self.cache[offset] = step
@@ -58,4 +67,18 @@ pub fn Image::clear_steps(self : Image) -> Unit {
 ///|
 pub fn Image::cached(self : Image) -> Int32 {
   self.cache.length()
+}
+
+///|
+/// The interpreter consumes a first-visit instruction before fetching
+/// another one. Reuse its variable-length storage across code pages.
+pub struct StepBuffer {
+  priv nodes : Array[Node]
+  priv writes : Array[(Int32, Int32)]
+  priv stores : Array[Store]
+}
+
+///|
+pub fn StepBuffer::new() -> StepBuffer {
+  { nodes: [], writes: [], stores: [], }
 }

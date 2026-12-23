@@ -182,7 +182,7 @@ pub fn Cpu::run(
         counts[pc] = count + 1
       }
     }
-    let step = image.step(pc, retain~) catch {
+    let step = image.step(pc, retain~, scratch=self.scratch) catch {
       e => {
         self.stop = Decode(e)
         return retired
