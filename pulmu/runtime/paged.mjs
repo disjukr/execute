@@ -116,6 +116,7 @@ export class PagedCpu {
   }
 
   invalidate() {
+    for (const region of this.#regions.values()) region.channel?.close();
     this.#regions.clear();
     this.#active = undefined;
     this.#live?.clearPages();
@@ -125,6 +126,7 @@ export class PagedCpu {
     const { memory, page } = this.#env;
     const first = page(pc, EXECUTE);
     if (first === -1n) {
+      previous?.channel?.close();
       this.#regions.delete(base);
       this.#live?.dropPage(base);
       return;
@@ -148,8 +150,18 @@ export class PagedCpu {
         return previous;
       }
     }
-    if (previous) this.#live?.dropPage(base);
-    const region = { code, epoch, entries: new Map() };
+    if (previous) {
+      previous.channel?.close();
+      this.#live?.dropPage(base);
+    }
+    const region = { code, epoch, entries: new Map(), offers: new Map() };
+    region.channel = this.#options.pages?.observe(code, this.#longMode, this.#maximum, artifact => {
+      for (const offset of artifact.starts) {
+        if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
+        const pc = base + BigInt(offset);
+        if (!region.entries.has(pc)) region.offers.set(pc, artifact);
+      }
+    }, this.#options.shared);
     this.#regions.set(base, region);
     return region;
   }
@@ -163,7 +175,24 @@ export class PagedCpu {
     this.#active = region;
   }
 
+  #install(base, region, artifact) {
+    this.#activate(base, region);
+    const run = new WebAssembly.Instance(artifact.module, { env: this.#env }).exports.f;
+    for (const offset of artifact.starts) {
+      if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
+      const start = base + BigInt(offset);
+      if (region.entries.has(start)) continue;
+      region.offers.delete(start);
+      region.entries.set(start, run);
+      this.#live?.markJit(base, start, run);
+    }
+  }
+
   #compile(pc, base, region) {
+    if (region.offers.has(pc)) {
+      this.#install(base, region, region.offers.get(pc));
+      return true;
+    }
     this.#activate(base, region);
     const reason = BigInt(this.#compiler.probe(pc));
     if (reason === TRUNCATED && region.code.length === 4096)
@@ -175,11 +204,10 @@ export class PagedCpu {
     const bytes = this.#compiler.compile([pc], this.#maximum, {
       ...this.#options, installed: region.entries.keys(),
     });
-    const run = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: this.#env }).exports.f;
-    for (const start of this.#compiler.blocks()) {
-      region.entries.set(start, run);
-      this.#live?.markJit(base, start, run);
-    }
+    const starts = this.#compiler.blocks().map(start => Number(start - base));
+    const artifact = { module: new WebAssembly.Module(bytes), starts, tier: this.#options.tier ?? 1 };
+    this.#install(base, region, artifact);
+    region.channel?.publish(artifact);
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
     this.#options.onCompile?.({ pc, base, size: bytes.length, entries: region.entries.size });
     return true;
@@ -206,7 +234,7 @@ export class PagedCpu {
         break;
       }
       let n;
-      if (this.#live && !region.entries.has(pc)) {
+      if (this.#live && !region.entries.has(pc) && !region.offers.has(pc)) {
         this.#activate(base, region);
         n = unsigned(this.#live.runPage(budget - retired, this.#warmup));
         if (f[STOP] === PROMOTE) {
