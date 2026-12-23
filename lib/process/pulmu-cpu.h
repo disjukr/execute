@@ -84,6 +84,55 @@ EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
     return host;
 }
 
+/* A loader hint only identifies a candidate. Check both private executable
+ * mappings and the complete relocated sequence on every entry, including
+ * linked calls which do not go through the JavaScript dispatcher. */
+EXPORT("pulmuLeafTarget") uint64_t pulmu_leaf_target(uint64_t pc)
+{
+    const uint64_t hint=__atomic_load_n(&builtin_leaves.slots[builtin_leaf_index(pc)],__ATOMIC_ACQUIRE);
+    if (!hint || (hint&UINT64_C(0xffffffffffff))!=pc) return 0;
+    const uint64_t page=__atomic_load_n(&builtin_leaves.gates,__ATOMIC_ACQUIRE);
+    if (!page) return 0;
+    const uint64_t gate=page+(hint>>48);
+    unsigned flags=0;
+    const uint64_t code=pulmu_page_lookup(pc,EXEC,&flags);
+    if (code==UINT64_MAX || (flags&1)) return 0;
+    const unsigned char *stub=(const unsigned char *)(uintptr_t)(code+(pc&(PAGE-1)));
+    uint64_t target;
+    __builtin_memcpy(&target,stub+2,sizeof(target));
+    if (stub[0]!=0x48 || stub[1]!=0xb8 || target!=gate ||
+        stub[10]!=0xff || stub[11]!=0xe0) return 0;
+    const uint64_t service=pulmu_page_lookup(gate,EXEC,&flags);
+    if (service==UINT64_MAX || (flags&1)) return 0;
+    const unsigned char *pair=(const unsigned char *)(uintptr_t)(service+(gate&(PAGE-1)));
+    return pair[0]==0xcc && pair[1]==0xc3 ? gate : 0;
+}
+
+/* Same typed entry as a generated Wasm block. Keep the RET and service
+ * dispatch on their regular paths. A short quantum can end after either
+ * MOV RAX,imm64 or JMP RAX, exactly as in the interpreter. */
+EXPORT("pulmuLeaf") uint64_t pulmu_leaf(uint64_t *f, uint64_t base_pc,
+                                       uint64_t a, uint64_t b, uint64_t budget)
+{
+    (void)base_pc; (void)a; (void)b;
+    const uint64_t gate=pulmu_leaf_target(f[16]);
+    if (!gate) {
+        f[124]=9; /* CODE_CHANGED. Refetch without retiring the entry. */
+        return 0;
+    }
+    if (!budget) return 0;
+    f[0]=gate;
+    if (budget<3) {
+        f[16]=budget==1 ? f[16]+10 : gate;
+        f[124]=0;
+        return budget;
+    }
+    f[16]=gate+1;
+    f[124]=11; /* INT3 */
+    builtin_leaf_hit();
+    return 3;
+}
+
 __attribute__((import_module("browser"),import_name("pulmuRun")))
 extern uint64_t run_pulmu_cpu(uint64_t *frame,uint64_t budget,unsigned compat);
 

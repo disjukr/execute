@@ -342,6 +342,22 @@ export class PagedCpu {
     region.upgrades = undefined;
   }
 
+  // Optional host-supplied x64 blocks use the generated entry ABI and
+  // must guard their own preconditions on every call. They are private
+  // to this address space, never shared with the compiler or the cache.
+  #hostBlock(pc, base, region) {
+    if (!this.#longMode || this.#options.tier === 0 || !this.#space.lookupBlock) return;
+    const run = this.#space.lookupBlock(pc, region.code, Number(pc - base));
+    if (!run) return;
+    const entry = { run, tier: 3, rank: Infinity };
+    region.offers.delete(pc);
+    region.entries.set(pc, entry, false);
+    this.#live?.linkPage(base, region.epoch, run, false);
+    this.#live?.markJit(base, pc, run, 0n, entry.tier, false);
+    this.#samples?.push({ pc, tier: entry.tier, cache: "host" });
+    return entry;
+  }
+
   #install(base, region, artifact) {
     const begin = this.#options.onInstall && performance.now();
     const run = new WebAssembly.Instance(artifact.module, { env: this.#env }).exports.f;
@@ -357,6 +373,7 @@ export class PagedCpu {
       if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
       const start = base + BigInt(offset);
       if ((region.entries.get(start)?.rank ?? 0) >= entry.rank) continue;
+      if (this.#hostBlock(start, base, region)) continue;
       if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
       region.failures?.delete(start);
       region.entries.set(start, entry, dense);
@@ -453,7 +470,7 @@ export class PagedCpu {
         break;
       }
       let n;
-      let entry = region.entries.get(pc);
+      let entry = region.entries.get(pc) ?? this.#hostBlock(pc, base, region);
       const offer = !entry && region.offers.get(pc);
       // First use of a large Wasm function may compile the whole page
       // synchronously. Let cold DLL calls warm up like local code. On

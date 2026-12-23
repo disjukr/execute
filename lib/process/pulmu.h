@@ -407,4 +407,3 @@ EXPORT("pulmuTier2Retired") uint64_t pulmu_tier2_retired(void) {
 }
 EXPORT("pulmuMisses") uint64_t pulmu_misses(void) { return active->pulmu ? active->pulmu->misses : 0; }
 /* Includes kwemu's charge for repeated string operations. */
-EXPORT("threadInstructionCharge") uint64_t thread_instruction_charge(void) { return active ? active->icount : 0; }
