@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Only the loader of our embedded images publishes these hints. Every
  * worker sees one process-local table. A slot contains a 48-bit PC and
  * the offset of the corresponding INT3 within the private gate page.
