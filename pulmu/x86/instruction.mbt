@@ -113,6 +113,7 @@ pub(all) enum Op {
   CompareFloat(Int32, Operand, Bool)
   ScalarMove(Operand, Operand, Bool)
   PackedOp(Packed, Int32, Operand)
+  Narrow(Int32, Operand, Bool)
   MoveMask(Int32, Int32)
   Shuffle(Int32, Operand, UInt64, UInt64)
   PackedShift(ShiftKind, Int32, Operand)

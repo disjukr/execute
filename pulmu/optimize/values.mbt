@@ -8,6 +8,7 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
     Literal(_) => n
     Shuffle(a, b, c, d, m) =>
       Shuffle(rename(a), rename(b), rename(c), rename(d), m)
+    Narrow(w, signed, a, b) => Narrow(w, signed, rename(a), rename(b))
     MoveMask(w, a, b) => MoveMask(w, rename(a), rename(b))
     PackedShift(kind, w, a, n) => PackedShift(kind, w, rename(a), rename(n))
     Lanes(op, w, a, b) => Lanes(op, w, rename(a), rename(b))

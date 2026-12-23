@@ -104,6 +104,7 @@ pub(all) enum Node {
   EvenParity(Int32)
   Count(@x86.ScanKind, Int32)
   Shuffle(Int32, Int32, Int32, Int32, UInt64)
+  Narrow(Int32, Bool, Int32, Int32)
   MoveMask(Int32, Int32, Int32)
   PackedShift(@x86.ShiftKind, Int32, Int32, Int32)
   Lanes(@x86.Packed, Int32, Int32, Int32)

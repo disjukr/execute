@@ -133,7 +133,23 @@ fn Reader::extended(
     raise Unsupported
   }
   if b == 0x38 && self.op16 {
-    return self.packed(0x100 + self.byte())
+    let ext = self.byte()
+    if ext == 0x2b {
+      let (dst, src) = self.xmm_pair()
+      return self.done(Narrow(dst, src, false), 16)
+    }
+    return self.packed(0x100 + ext)
+  }
+  if self.op16 && b is (0x63 | 0x67 | 0x6b) {
+    let (dst, src) = self.xmm_pair()
+    return self.done(
+      Narrow(dst, src, b != 0x67),
+      if b == 0x6b {
+        16
+      } else {
+        8
+      },
+    )
   }
   if (b >= 0x54 && b <= 0x57) || (self.op16 && packed_kind(b) is Some(_)) {
     return self.packed(b)

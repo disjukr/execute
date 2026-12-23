@@ -152,6 +152,10 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       self.packed_shift(kind, w, a, a, n)
       self.raw(b"\xfd\x1d\x00")
     }
+    Narrow(w, signed, a, b) => {
+      self.narrow(w, signed, a, b, a, b)
+      self.raw(b"\xfd\x1d\x00")
+    }
     MoveMask(w, a, b) => {
       self.vector(a, b)
       self.with_index(

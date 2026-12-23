@@ -118,6 +118,10 @@ fn Code::pair(
       w == w2 &&
       n == m &&
       b < @ir.SLOTS + i => self.packed_shift(kind, w, a, b, n)
+    (Narrow(w, signed, a, b), Narrow(w2, signed2, c, d)) if w == w2 &&
+      signed == signed2 &&
+      c < @ir.SLOTS + i &&
+      d < @ir.SLOTS + i => self.narrow(w, signed, a, b, c, d)
     (Load(a, 0, 8), Load(b, 8, 8)) if a == b && !self.paged => {
       self.value(a)
       self.raw(b"\xfd\x00\x00\x00")
@@ -201,5 +205,23 @@ fn Code::packed_shift(
       Arithmetic => 1
       _ => 2
     }),
+  )
+}
+
+///|
+fn Code::narrow(
+  self : Code,
+  w : Int32,
+  signed : Bool,
+  a : Int32,
+  b : Int32,
+  c : Int32,
+  d : Int32,
+) -> Unit {
+  self.vector(a, b)
+  self.vector(c, d)
+  self.with_index(
+    0xfd,
+    (if w == 8 { 101 } else { 133 }) + (if signed { 0 } else { 1 }),
   )
 }

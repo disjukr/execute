@@ -22,6 +22,7 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       EvenParity(a) => (((v[a] & 255UL).popcnt() & 1) == 0).to_uint64()
       Shuffle(a, b, c, d, m) => @ir.shuffle(v[a], v[b], v[c], v[d], m)
       PackedShift(kind, w, a, n) => @ir.packed_shift(kind, w, v[a], v[n])
+      Narrow(w, signed, a, b) => @ir.narrow(w, signed, v[a], v[b])
       MoveMask(w, a, b) => @ir.move_mask(w, v[a], v[b])
       Count(kind, a) => @ir.count(kind, v[a])
       ByteSwap(a, bits) => @ir.swap(v[a], bits)

@@ -217,6 +217,12 @@ pub fn lift(
     CompareFloat(dst, src, quiet) => s.compare_float(dst, src, w, quiet)
     FloatMath(op, dst, src, scalar) => s.float_math(op, dst, src, w, scalar)
     ScalarMove(dst, src, clear) => s.scalar_move(dst, src, w, clear)
+    Narrow(dst, src, signed) => {
+      let slot = XMM + dst * 2
+      let (lo, hi) = s.read_vector(src, true)
+      s.put(slot, s.node(Narrow(w, signed, slot, slot + 1)))
+      s.put(slot + 1, s.node(Narrow(w, signed, lo, hi)))
+    }
     MoveMask(dst, src) =>
       s.put(dst, s.node(MoveMask(w, XMM + src * 2, XMM + src * 2 + 1)))
     Shuffle(dst, src, lo, hi) => {

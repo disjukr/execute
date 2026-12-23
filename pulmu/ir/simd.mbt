@@ -67,3 +67,21 @@ fn Step::scalar_move(
     self.write(dst, value, w)
   }
 }
+
+///|
+/// PACKUS also treats the wider source as signed.
+pub fn narrow(w : Int32, signed : Bool, a : UInt64, b : UInt64) -> UInt64 {
+  let bits = if signed { w - 1 } else { w }
+  let max = mask(bits).reinterpret_as_int64()
+  let min = if signed { -max - 1L } else { 0L }
+  let mut result = 0UL
+  for i in 0..<(64 / w) {
+    let src = if i * w < 32 { a } else { b }
+    let shift = 64 - 2 * w
+    let n = (src << (shift - ((i * w * 2) & 63))).reinterpret_as_int64() >>
+      shift
+    let clamped = if n < min { min } else if n > max { max } else { n }
+    result = result | ((clamped.reinterpret_as_uint64() & mask(w)) << (i * w))
+  }
+  result
+}
