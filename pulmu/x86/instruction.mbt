@@ -134,6 +134,8 @@ pub(all) enum Op {
   CompareFloat(Int32, Operand, Bool)
   Convert(Operand, Operand, Int32, Int32, Int32, Bool)
   ScalarMove(Operand, Operand, Bool)
+  MoveHalf(Operand, Operand, Bool)
+  DupLow(Int32, Operand)
   PackedOp(Packed, Int32, Operand)
   Narrow(Int32, Operand, Bool)
   MoveMask(Int32, Int32)

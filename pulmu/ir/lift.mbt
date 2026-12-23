@@ -344,6 +344,21 @@ pub fn lift(
     CompareFloat(dst, src, quiet) => s.compare_float(dst, src, w, quiet)
     FloatMath(op, dst, src, scalar) => s.float_math(op, dst, src, w, scalar)
     ScalarMove(dst, src, clear) => s.scalar_move(dst, src, w, clear)
+    MoveHalf(Xmm(dst), src, high) => {
+      let value = match src {
+        Xmm(i) => XMM + i * 2 + (if high { 0 } else { 1 })
+        _ => s.read(src, 64)
+      }
+      s.put(XMM + 2 * dst + (if high { 1 } else { 0 }), value)
+    }
+    MoveHalf(dst, Xmm(src), high) =>
+      s.write(dst, XMM + 2 * src + (if high { 1 } else { 0 }), 64)
+    MoveHalf(_, _, _) => abort("invalid half move")
+    DupLow(dst, src) => {
+      let value = s.read(src, 64)
+      s.put(XMM + 2 * dst, value)
+      s.put(XMM + 2 * dst + 1, value)
+    }
     Narrow(dst, src, signed) => {
       let slot = XMM + dst * 2
       let (lo, hi) = s.read_vector(src, true)

@@ -59,6 +59,9 @@ fn Reader::extended(
   if b is (0x2a | 0x2c | 0x2d | 0x5a | 0x5b | 0xe6) {
     return self.convert(b, width)
   }
+  if b is (0x12 | 0x13 | 0x16 | 0x17) {
+    return self.half_move(b)
+  }
   if b == 0x6f ||
     b == 0x7f ||
     b == 0x10 ||

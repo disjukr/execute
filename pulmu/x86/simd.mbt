@@ -12,6 +12,35 @@ fn Reader::xmm_pair(self : Reader) -> (Int32, Operand) raise DecodeError {
 }
 
 ///|
+fn Reader::half_move(self : Reader, b : Int32) -> Instruction raise DecodeError {
+  let (reg, rm) = self.xmm_pair()
+  let high = (b & 4) != 0
+  if self.rep != 0 {
+    if self.op16 || (b & 1) != 0 {
+      raise Invalid
+    }
+    if self.rep == 0xf2 {
+      if high {
+        raise Invalid
+      }
+      return self.done(DupLow(reg, rm), 64)
+    }
+    let start = if high { 20 } else { 16 }
+    return self.shuffle(reg, rm, i => start + (i & 11))
+  }
+  if (b & 1) != 0 {
+    if rm is Xmm(_) {
+      raise Invalid
+    }
+    return self.done(MoveHalf(rm, Xmm(reg), high), 64)
+  }
+  if self.op16 && rm is Xmm(_) {
+    raise Invalid
+  }
+  self.done(MoveHalf(Xmm(reg), rm, high), 64)
+}
+
+///|
 fn Reader::vector_move(
   self : Reader,
   b : Int32,
