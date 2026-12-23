@@ -418,7 +418,17 @@ pub fn emit(
       if compare is Some(_) {
         c.outline = false
       }
-      for fragment in parts {
+      let mut processed = 0
+      for i, fragment in parts {
+        if i < processed {
+          continue
+        }
+        if c.short_access && compare is None {
+          processed = c.float_chain(parts, i, depth)
+          if processed > i {
+            continue
+          }
+        }
         let count = fragment.end - fragment.start
         let scan = if cycle && paged && count == block.steps.length() {
           @optimize.scan(fragment.step)

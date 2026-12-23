@@ -25,6 +25,137 @@ fn Code::zero_lanes(self : Code) -> Unit {
 }
 
 ///|
+fn Code::float_op(c : Code, op : Int32) -> Unit {
+  c.with_index(
+    0xfd,
+    match op {
+      @fp.ADD => 0xe4
+      @fp.SUB => 0xe5
+      @fp.MUL => 0xe6
+      @fp.DIV => 0xe7
+      _ => 0xe3
+    },
+  )
+}
+
+///|
+fn Code::unsafe_lanes(c : Code) -> Unit {
+  c.with_index(0xfd, 0xe0)
+  c.splat32(0x00800001UL)
+  c.with_index(0xfd, 0xb1)
+  c.splat32(0x7efffffeUL)
+  c.raw(b"\xfd\x3c")
+}
+
+///|
+fn register_op(s : @ir.Step) -> (Int32, Int32, Int32)? {
+  guard s.nodes
+    is [
+      Float4(op, a, ah, b, bh, ctrl),
+      Float4Half(_, false),
+      Float4Half(_, true),
+      ..,
+    ] &&
+    op != @fp.SQRT &&
+    ctrl == @ir.MXCSR &&
+    a < @ir.MXCSR &&
+    b < @ir.MXCSR &&
+    a >= @ir.XMM &&
+    b >= @ir.XMM &&
+    ah == a + 1 &&
+    bh == b + 1 &&
+    s.writes is [(lo, _), (hi, _), (csr, _), (pc, _)] &&
+    lo == a &&
+    hi == ah &&
+    csr == ctrl &&
+    pc == @ir.PC &&
+    !s.barrier &&
+    !s.branches &&
+    s.stores.is_empty() else {
+    return None
+  }
+  Some((op, a, b))
+}
+
+///|
+/// Keep a register recurrence in v128. No result escapes until every
+/// input and intermediate lane has passed. A failed guard replays the
+/// individual instructions with their exception and rounding semantics.
+fn Code::float_chain(
+  c : Code,
+  parts : Array[@optimize.Fragment],
+  first : Int32,
+  depth : Int32,
+) -> Int32 {
+  let part = parts[first]
+  guard first + 1 < parts.length() &&
+    part.end == part.start + 1 &&
+    register_op(part.step) is Some((_, dst, _)) else {
+    return first
+  }
+  let ops = []
+  for i = first; i < parts.length(); i = i + 1 {
+    let p = parts[i]
+    guard p.end == p.start + 1 &&
+      register_op(p.step) is Some((op, a, b)) &&
+      a == dst else {
+      break
+    }
+    ops.push((op, b))
+  }
+  guard ops.length() >= 2 else { return first }
+  c.raw(b"\x02\x40\x02\x40")
+  c.value(@ir.MXCSR)
+  c.lit(0x7020UL)
+  c.op(0x83)
+  c.lit(0x1020UL)
+  c.raw(b"\x52\x0d\x00")
+  c.subnormal_lanes(dst, dst + 1)
+  let mut seen = 1 << (dst - @ir.XMM)
+  for (_, b) in ops {
+    let bit = 1 << (b - @ir.XMM)
+    if (seen & bit) == 0 {
+      c.subnormal_lanes(b, b + 1)
+      c.raw(b"\xfd\x50")
+      seen = seen | bit
+    }
+  }
+  for i, (op, b) in ops {
+    if i == 0 {
+      c.vector(dst, dst + 1)
+    } else {
+      c.get(VECTOR)
+    }
+    if i != 0 && b == dst {
+      c.get(VECTOR)
+    } else {
+      c.vector(b, b + 1)
+    }
+    c.float_op(op)
+    c.tee(VECTOR)
+    c.unsafe_lanes()
+    c.raw(b"\xfd\x50")
+  }
+  c.raw(b"\xfd\x53\x0d\x00")
+  for lane in 0..<2 {
+    c.get(VECTOR)
+    c.raw(b"\xfd\x1d")
+    c.op(lane)
+    c.set(VALUE + dst + lane)
+  }
+  let end = first + ops.length()
+  c.address(parts[end - 1].step.next)
+  c.set(VALUE + @ir.PC)
+  c.retire(ops.length())
+  c.raw(b"\x0c\x01\x0b")
+  for i = first; i < end; i = i + 1 {
+    c.step(parts[i].step, depth + 1, 1)
+  }
+  c.op(0x0b)
+  end
+}
+
+///|
 /// Compute all lanes with standard SIMD when x86 round-to-nearest-even
 /// agrees and precision is already sticky and masked. Results at or below
 /// the smallest normal, infinities and NaNs go through the full evaluator.
@@ -48,24 +179,11 @@ fn Code::float4(
   if op != @fp.SQRT {
     self.vector(b, bh)
   }
-  self.with_index(
-    0xfd,
-    match op {
-      @fp.ADD => 0xe4
-      @fp.SUB => 0xe5
-      @fp.MUL => 0xe6
-      @fp.DIV => 0xe7
-      _ => 0xe3
-    },
-  )
+  self.float_op(op)
   self.tee(VECTOR)
   // One unsigned range test identifies all non-normal results and
   // the rounding boundary just above the largest subnormal.
-  self.with_index(0xfd, 0xe0)
-  self.splat32(0x00800001UL)
-  self.with_index(0xfd, 0xb1)
-  self.splat32(0x7efffffeUL)
-  self.raw(b"\xfd\x3c")
+  self.unsafe_lanes()
   self.get(VECTOR)
   self.zero_lanes()
   if op == @fp.MUL || op == @fp.DIV {

@@ -192,7 +192,12 @@ pub fn baseline(
   let mut start = 0
   let mut reads = None
   for end = 1; end <= steps.length(); end = end + 1 {
-    if !boundary(steps, end, true) {
+    // Keep the last packed operation in a register chain separate
+    // from any following integer work so it can share the SIMD guard.
+    if !boundary(steps, end, true) &&
+      !(end >= 2 &&
+      steps[end - 1].nodes is [Float4(_, _, _, _, _, _), ..] &&
+      steps[end - 2].nodes is [Float4(_, _, _, _, _, _), ..]) {
       continue
     }
     if group_reads && end == start + 1 && end < steps.length() {
