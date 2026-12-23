@@ -12,6 +12,9 @@ pub(all) struct Bus {
   restore : FuncRef[(UInt64, FixedArray[UInt64]) -> Unit]
   save : FuncRef[(UInt64, FixedArray[UInt64]) -> Unit]
   sync : FuncRef[(UInt64, Int32) -> UInt64]
+  mut access : FuncRef[
+    (UInt64, UInt64, Int32, UInt64, FixedArray[UInt64]) -> UInt64,
+  ]?
 }
 
 ///|

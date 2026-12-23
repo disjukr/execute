@@ -170,6 +170,44 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
 }
 
 ///|
+/// Reuse the JIT's versioned helpers for single-access Win64 warmup.
+/// A read puts the full word in the first scratch slot. Return only
+/// the status or the write alias bit through the typed call boundary.
+fn direct_move() -> Code {
+  let c = Code::new()
+  c.raw(b"\x01\x01\x7e")
+  for index in [3, 7, 2, 6, 0, 4, 1, 5] {
+    let width = 1 << (index & 3)
+    let write = index >= 4
+    c.get(2)
+    c.with_index(0x41, if write { 128 - width } else { width })
+    c.raw(b"\x46\x04\x40")
+    if !write {
+      c.get(4)
+      c.lit(@ir.SLOTS.to_uint64())
+      c.op(0xa7)
+    }
+    c.get(0)
+    c.get(1)
+    c.get(3)
+    c.with_index(0x10, 9 + index)
+    c.set(5)
+    if write {
+      // Select the alias bit only when the helper succeeded.
+      c.get(5)
+      c.get(5)
+      c.raw(b"\x50\x1b")
+    } else {
+      c.raw(b"\xfb\x0e\x02")
+      c.get(5)
+    }
+    c.raw(b"\x0f\x0b")
+  }
+  c.raw(b"\x00\x0b")
+  c
+}
+
+///|
 /// A load returns a logical SSA value (possibly a pair in v128).
 /// A store instead returns the alias bit in the specified Wasm local.
 fn Code::move_call(

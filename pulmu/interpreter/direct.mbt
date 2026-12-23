@@ -61,6 +61,20 @@ fn Cpu::put_word(
   width : Int32,
   value : UInt64,
 ) -> Bool {
+  if bus.access is Some(access) {
+    match access(bus.frame, addr, -width, value, self.values) {
+      0UL => return true
+      1UL => {
+        self.stop = CodeChanged
+        return true
+      }
+      8UL => {
+        self.stop = WriteFault(addr)
+        return false
+      }
+      _ => () // Split operand. Check both translations before writing.
+    }
+  }
   let p = self.translate(bus, @ir.SLOTS, addr, width, true)
   if p == @mmu.MISS {
     return false
@@ -74,6 +88,16 @@ fn Cpu::put_word(
 
 ///|
 fn Cpu::word(self : Cpu, bus : Bus, addr : UInt64, width : Int32) -> UInt64 {
+  if bus.access is Some(access) {
+    match access(bus.frame, addr, width, 0UL, self.values) {
+      0UL => return self.values[@ir.SLOTS]
+      7UL => {
+        self.stop = ReadFault(addr)
+        return 0UL
+      }
+      _ => () // Split operand.
+    }
+  }
   let p = self.translate(bus, @ir.SLOTS, addr, width, false)
   if p == @mmu.MISS {
     return 0UL

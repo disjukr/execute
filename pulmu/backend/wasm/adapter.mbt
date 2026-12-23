@@ -12,7 +12,7 @@ pub fn adapter(
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let types = Code::new()
-  types.raw(b"\x08\x60\x02\x7e\x7f\x01\x7e\x60\x03\x7e\x7f\x7e\x01\x7e")
+  types.raw(b"\x09\x60\x02\x7e\x7f\x01\x7e\x60\x03\x7e\x7f\x7e\x01\x7e")
   // Type 2 matches WasmGC FixedArray[UInt64]. The frame stays in
   // shared Memory64 and the compiler retains its private GC array.
   // (type (array (mut i64))) (type (func (param i64 (ref 2))))
@@ -21,6 +21,8 @@ pub fn adapter(
   types.raw(b"\x60\x00\x01\x7e\x60\x02\x7e\x7e\x01\x7e")
   types.raw(b"\x60\x03\x7e\x7e\x7e\x02\x7e\x7e")
   types.raw(b"\x60\x03\x7e\x7e\x7b\x02\x7b\x7e")
+  // move(frame, addr, signed width, value, registers) -> status
+  types.raw(b"\x60\x05\x7e\x7e\x7f\x7e\x64\x02\x01\x7e")
   m.op(1)
   m.payload(types)
   let imports = Code::new()
@@ -29,16 +31,20 @@ pub fn adapter(
   m.op(2)
   m.payload(imports)
   let moves = if versioned { 10 } else { 0 }
+  let extra = if versioned { moves + 1 } else { 0 }
   m.op(3)
-  m.op(8 + moves)
-  m.op(7 + moves)
+  m.op(8 + extra)
+  m.op(7 + extra)
   m.raw(b"\x00\x01\x00\x03\x03\x05")
   m.op(5)
   for i in 0..<moves {
     m.op(if i < 8 { 6 } else { 7 })
   }
+  if versioned {
+    m.op(8)
+  }
   let exports = Code::new()
-  exports.op(8 + moves)
+  exports.op(8 + extra)
   exports.raw(
     b"\x04page\x00\x00\x04load\x00\x02\x05store\x00\x03\x04sync\x00\x04\x07restore\x00\x05\x04save\x00\x06\x04next\x00\x07",
   )
@@ -51,10 +57,14 @@ pub fn adapter(
     exports.op(0)
     exports.op(9 + i)
   }
+  if versioned {
+    exports.raw(b"\x04move\x00")
+    exports.op(9 + moves)
+  }
   m.op(7)
   m.payload(exports)
   let bodies = Code::new()
-  bodies.op(7 + moves)
+  bodies.op(7 + extra)
   for write in [false, true] {
     let c = Code::new()
     c.op(0)
@@ -153,6 +163,9 @@ pub fn adapter(
   bodies.payload(probe_page(cache_offset))
   for i in 0..<moves {
     bodies.payload(move_access(i, cache_offset))
+  }
+  if versioned {
+    bodies.payload(direct_move())
   }
   m.op(10)
   m.payload(bodies)

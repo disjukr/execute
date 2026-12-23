@@ -153,6 +153,7 @@ pub fn connect(
     sync,
     restore,
     save,
+    access: None,
   }
   let cpu = @interpreter.Cpu::new(0UL, 0, bus=Some(bus))
   live.val = Some({
@@ -177,6 +178,18 @@ pub fn connect(
       None
     },
   })
+}
+
+///|
+#export_name("connectMove")
+pub fn connect_move(
+  access : FuncRef[
+    (UInt64, UInt64, Int32, UInt64, FixedArray[UInt64]) -> UInt64,
+  ],
+) -> Unit {
+  if live.val is Some(l) && l.bus.versioned {
+    l.bus.access = Some(access)
+  }
 }
 
 ///|
