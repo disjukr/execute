@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Charge actual retired instructions inside a chain. An entry can
+/// request promotion only once, even when a loop never returns to JS.
+priv struct Entry {
+  code : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64]
+  mut remaining : UInt64
+}
+
+///|
 /// Separate the live CPU and its decoded pages from the flat reference CPU.
 /// Changing compiler input must never replace a guest's architectural state.
 priv struct Page {
   image : @ir.Image
   visits : Map[UInt64, Int32]
-  entries : Map[
-    UInt64,
-    FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
-  ]
+  entries : Map[UInt64, Entry]
   mut epoch : UInt64
 }
 
@@ -18,6 +23,7 @@ priv struct Live {
   cpu : @interpreter.Cpu
   bus : @interpreter.Bus
   pages : Map[UInt64, Page]
+  ready : Array[UInt64]
 }
 
 ///|
@@ -44,7 +50,7 @@ pub fn connect(
 ) -> Unit {
   let bus : @interpreter.Bus = { frame, shared, page, load, store, sync, }
   let cpu = @interpreter.Cpu::new(0UL, 0, bus=Some(bus))
-  live.val = Some({ cpu, bus, pages: Map([]), })
+  live.val = Some({ cpu, bus, pages: Map([]), ready: [], })
 }
 
 ///|
@@ -83,6 +89,7 @@ pub fn drop_page(base : UInt64) -> Unit {
 pub fn clear_pages() -> Unit {
   if live.val is Some(l) {
     l.pages.clear()
+    l.ready.clear()
   }
 }
 
@@ -101,11 +108,26 @@ pub fn mark_jit(
   base : UInt64,
   pc : UInt64,
   run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  remaining : UInt64,
 ) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
     page.visits[pc] = -1
-    page.entries[pc] = run
+    page.entries[pc] = { code: run, remaining, }
   }
+}
+
+///|
+#export_name("hotCount")
+pub fn hot_count() -> Int32 {
+  guard live.val is Some(l) else { return 0 }
+  l.ready.length()
+}
+
+///|
+#export_name("takeHot")
+pub fn take_hot() -> UInt64 {
+  guard live.val is Some(l) else { abort("CPU not connected") }
+  l.ready.pop().unwrap()
 }
 
 ///|
@@ -139,16 +161,25 @@ pub fn run_chain(
   epoch : UInt64,
   version : FuncRef[() -> UInt64],
   base : UInt64,
-  first : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  start : UInt64,
 ) -> UInt64 {
   guard live.val is Some(l) else { abort("CPU not connected") }
   let bus = l.bus
   let frame = bus.frame
   let mut retired = 0UL
   let mut origin = base
-  let mut run = first
+  let mut pc = start
+  let mut entry = l.pages[origin].entries[pc]
   while true {
-    let n = run(frame, origin, 0UL, 0UL, budget - retired)
+    let n = (entry.code)(frame, origin, 0UL, 0UL, budget - retired)
+    if entry.remaining != 0UL {
+      if n >= entry.remaining {
+        entry.remaining = 0UL
+        l.ready.push(pc)
+      } else {
+        entry.remaining -= n
+      }
+    }
     retired += n
     if n == 0UL ||
       retired >= budget ||
@@ -156,13 +187,13 @@ pub fn run_chain(
       version() != epoch {
       break
     }
-    let pc = (bus.load)(frame + (@ir.PC * 8).to_uint64(), 8)
+    pc = (bus.load)(frame + (@ir.PC * 8).to_uint64(), 8)
     origin = pc & 0xfffffffffffff000UL
     guard l.pages.get(origin) is Some(page) && page.epoch == epoch else {
       break
     }
     guard page.entries.get(pc) is Some(target) else { break }
-    run = target
+    entry = target
   }
   retired
 }

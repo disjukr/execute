@@ -62,6 +62,7 @@ export class PageSpace {
 export class PagedCpu {
   #compiler;
   #regions = new Map();
+  #pending = new Map();
   #active;
   #options;
   #env;
@@ -118,6 +119,7 @@ export class PagedCpu {
   invalidate() {
     for (const region of this.#regions.values()) region.channel?.close();
     this.#regions.clear();
+    this.#pending.clear();
     this.#active = undefined;
     this.#live?.clearPages();
   }
@@ -147,6 +149,7 @@ export class PagedCpu {
       if (i === length) {
         previous.epoch = epoch;
         this.#live?.validatePage(base, epoch);
+        this.#upgrade(base, previous);
         return previous;
       }
     }
@@ -159,7 +162,13 @@ export class PagedCpu {
       for (const offset of artifact.starts) {
         if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
         const pc = base + BigInt(offset);
-        if (!region.entries.has(pc)) region.offers.set(pc, artifact);
+        const prior = region.entries.get(pc);
+        if (!prior) {
+          if ((region.offers.get(pc)?.tier ?? 0) < artifact.tier) region.offers.set(pc, artifact);
+        } else if (prior.tier < artifact.tier) {
+          (region.upgrades ??= new Set()).add(artifact);
+          this.#pending.set(base, region);
+        }
       }
     }, this.#options.shared);
     this.#regions.set(base, region);
@@ -175,17 +184,32 @@ export class PagedCpu {
     this.#active = region;
   }
 
+  // Messages run outside a CPU slice. Rebind live links at the next
+  // committed boundary, after validation of the current mapping.
+  #upgrade(base, region) {
+    if (!region.upgrades) return;
+    for (const artifact of region.upgrades) this.#install(base, region, artifact);
+    region.upgrades = undefined;
+  }
+
   #install(base, region, artifact) {
     this.#activate(base, region);
     const run = new WebAssembly.Instance(artifact.module, { env: this.#env }).exports.f;
+    const entry = { run, tier: artifact.tier };
+    // An initial estimate of one nanosecond saved per instruction.
+    // Charge the measured baseline cost once before speculative work.
+    const threshold = region.channel?.promote && artifact.tier === 1
+      ? BigInt(this.#options.promoteAfter ?? Math.max(1, Math.ceil(artifact.compileMs * 1e6)))
+      : 0n;
     for (const offset of artifact.starts) {
       if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
       const start = base + BigInt(offset);
-      if (region.entries.has(start)) continue;
-      region.offers.delete(start);
-      region.entries.set(start, run);
-      this.#live?.markJit(base, start, run);
+      if ((region.entries.get(start)?.tier ?? 0) >= entry.tier) continue;
+      if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
+      region.entries.set(start, entry);
+      this.#live?.markJit(base, start, run, threshold);
     }
+    this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts });
   }
 
   #compile(pc, base, region) {
@@ -201,11 +225,13 @@ export class PagedCpu {
       this.frame[STOP] = reason;
       return false;
     }
+    const begin = performance.now();
     const bytes = this.#compiler.compile([pc], this.#maximum, {
       ...this.#options, installed: region.entries.keys(),
     });
     const starts = this.#compiler.blocks().map(start => Number(start - base));
     const artifact = { module: new WebAssembly.Module(bytes), starts, tier: this.#options.tier ?? 1 };
+    artifact.compileMs = performance.now() - begin;
     this.#install(base, region, artifact);
     region.channel?.publish(artifact);
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
@@ -221,6 +247,13 @@ export class PagedCpu {
 
   run(budget) {
     if (budget < 0n || budget >= (1n << 64n)) throw new RangeError("Invalid instruction budget");
+    if (this.#pending.size) {
+      const epoch = this.#space.epoch();
+      for (const [base, region] of this.#pending) {
+        if (this.#regions.get(base) === region && region.epoch === epoch) this.#upgrade(base, region);
+      }
+      this.#pending.clear();
+    }
     const f = this.frame;
     f[STOP] = f[FAULT] = 0n;
     let retired = 0n;
@@ -246,9 +279,9 @@ export class PagedCpu {
         if (f[STOP] === TRUNCATED && region.code.length === 4096) this.#fetchFault(base + 4096n);
       } else {
         if (!region.entries.has(pc) && !this.#compile(pc, base, region)) break;
-        const run = region.entries.get(pc);
+        const { run } = region.entries.get(pc);
         n = unsigned(this.#version
-          ? this.#live.runChain(budget - retired, epoch, this.#version, base, run)
+          ? this.#live.runChain(budget - retired, epoch, this.#version, base, pc)
           : run(this.#frame, base, 0n, 0n, budget - retired));
       }
       retired += n;
@@ -258,6 +291,13 @@ export class PagedCpu {
       } else if (f[STOP] === NEXT) {
         if (!n) throw Error("Paged translation did not enter its starting block");
       } else break;
+    }
+    if (this.#version && this.#options.pages) {
+      for (let i = this.#live.hotCount(); i; --i) {
+        const pc = unsigned(this.#live.takeHot());
+        const region = this.#regions.get(pc & MASK);
+        if (region?.entries.get(pc)?.tier === 1) region.channel?.promote?.(Number(pc & 4095n));
+      }
     }
     return retired;
   }
