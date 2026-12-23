@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT
+
+///|
+test "SSE integer conversions preserve sign, rounding, high garbage and precision flags" {
+  for
+    desc in [
+      code(COPY, I32, I32, F32, sse=true),
+      code(COPY, I32, I32, F64, sse=true),
+      code(COPY, I64, I64, F32, sse=true),
+    ] {
+    for
+      x in [
+        0UL, 1UL, 0x1000000UL, 0x1000001UL, 0x7fffffffUL, 0x80000000UL, 0xffffffffUL,
+        0xaaaaaaaaffffffffUL, 0xffffffffff000001UL, 0xffffffff80000000UL, 0x7fffffffffffffffUL,
+        0x8000000000000000UL,
+      ] {
+      for ctrl in [0UL, 0x1f80UL, 0x3f80UL, 0x5f80UL, 0x7f80UL] {
+        let (lo, status) = apply(desc, x, 0UL, 0UL, 0UL, ctrl)
+        let (value, flags) = precise(desc, x, 0UL, 0UL, 0UL, ctrl)
+        assert_eq(lo, value)
+        assert_eq(status, flags)
+      }
+    }
+  }
+}
+
+///|
+test "binary32 shortcut agrees with full results and sticky exceptions" {
+  fn check(a : UInt64, b : UInt64, control : UInt64) -> Unit raise {
+    for op in [ADD, SUB, MUL, DIV, SQRT] {
+      let desc = code(op, F32, F32, F32, sse=true)
+      let (lo, flags) = apply(desc, a, 0UL, b, 0UL, control)
+      let (ref_lo, ref_flags) = precise(desc, a, 0UL, b, 0UL, control)
+      assert_eq(lo, ref_lo)
+      assert_eq(flags, ref_flags)
+    }
+  }
+  let cases : Array[UInt64] = [
+    0UL, 0x80000000UL, 1UL, 0x007fffffUL, 0x00800000UL, 0x00800001UL, 0x01000000UL,
+    0x33800000UL, 0x33ffffffUL, 0x3f800000UL, 0x3f800001UL, 0xbf800000UL, 0x3f7fffffUL,
+    0x40000000UL, 0x40400000UL, 0x7f7fffffUL, 0x7f800000UL, 0xff800000UL, 0x7f800123UL,
+    0xffc12345UL,
+  ]
+  for control in [0UL, 0x1f80UL, 0x9fc0UL, 0x3f80UL, 0x5f80UL, 0x7f80UL] {
+    for a in cases {
+      for b in cases {
+        check(a, b, control)
+      }
+    }
+  }
+  let mut seed = 0x56395dcad636471aUL
+  for _ in 0..<24000 {
+    seed = seed * 6364136223846793005UL + 1442695040888963407UL
+    check(seed >> 32, seed & 0xffffffffUL, 0x1f80UL)
+  }
+}

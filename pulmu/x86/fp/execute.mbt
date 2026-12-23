@@ -142,6 +142,50 @@ pub fn apply(
   control : UInt64,
 ) -> (UInt64, UInt64) {
   let op = desc & 31
+  if desc == code(COPY, I32, I32, F64, sse=true) {
+    return (x.to_int().to_double().reinterpret_as_uint64(), 0UL)
+  }
+  if (control & 0x6000UL) == 0UL &&
+    (
+      desc == code(COPY, I32, I32, F32, sse=true) ||
+      (
+        desc == code(COPY, I64, I64, F32, sse=true) &&
+        x.to_int().to_int64().reinterpret_as_uint64() == x
+      )
+    ) {
+    // Compare in binary64, which can represent every signed 32-bit
+    // integer, including the positive endpoint rounded up by binary32.
+    let source = x.to_int().to_double()
+    let value = @float.Float::from_int(x.to_int())
+    let status = if value.to_double() == source {
+      0UL
+    } else {
+      INEXACT.to_uint64() << 16
+    }
+    return (value.reinterpret_as_uint().to_uint64(), status)
+  }
+  if op >= ADD &&
+    op <= SQRT &&
+    desc == code(op, F32, F32, F32, sse=true) &&
+    (control & 0x6000UL) == 0UL {
+    let packed = nearest32(op, x.to_int(), y.to_int())
+    if packed != 0xffffffffffffffffUL {
+      return (packed & 0xffffffffUL, packed >> 32)
+    }
+  }
+  precise(desc, x, xh, y, yh, control)
+}
+
+///|
+fn precise(
+  desc : Int32,
+  x : UInt64,
+  xh : UInt64,
+  y : UInt64,
+  yh : UInt64,
+  control : UInt64,
+) -> (UInt64, UInt64) {
+  let op = desc & 31
   let dst = (desc >> 11) & 7
   let sse = (desc & 16384) != 0
   let ctrl = control.to_int()
