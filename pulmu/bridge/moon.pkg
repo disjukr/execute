@@ -8,3 +8,7 @@ import {
 }
 
 pkgtype(kind: "foreign_library")
+
+options(
+  targets: { "live.mbt": [ "wasm-gc" ] },
+)

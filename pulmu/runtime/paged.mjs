@@ -4,7 +4,7 @@ import { FRAME_BYTES, PC, STOP, FAULT, LOCK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
 const MASK = ~4095n;
-const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n;
+const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n;
 const unsigned = n => BigInt.asUintN(64, n);
 
 // Standalone page service. An embedder with its own page tables may
@@ -68,6 +68,8 @@ export class PagedCpu {
   #frame;
   #maximum;
   #longMode;
+  #live;
+  #warmup;
   constructor(module, { space, frame = 0n, maximum, lock = null, longMode = true, ...options }) {
     const { memory } = space;
     const end = frame + BigInt(FRAME_BYTES), limit = BigInt(memory.buffer.byteLength);
@@ -85,11 +87,17 @@ export class PagedCpu {
     this.#longMode = longMode;
     this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);
     this.frame[LOCK] = lock ?? 0n;
+    this.#warmup = options.tier === 0 ? 0 : options.warmup ?? 0;
+    if (this.#warmup || options.tier === 0) {
+      this.#live = this.#compiler.connect(frame, maximum, this.#env, lock !== null);
+      if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
+    }
   }
 
   invalidate() {
     this.#regions.clear();
     this.#active = undefined;
+    this.#live?.clearPages();
   }
 
   #fetch(pc, base, epoch, previous) {
@@ -97,6 +105,7 @@ export class PagedCpu {
     const first = page(pc, EXECUTE);
     if (first === -1n) {
       this.#regions.delete(base);
+      this.#live?.dropPage(base);
       return;
     }
     const next = base + 4096n;
@@ -117,16 +126,23 @@ export class PagedCpu {
         return previous;
       }
     }
+    if (previous) this.#live?.dropPage(base);
     const region = { code, epoch, entries: new Map() };
     this.#regions.set(base, region);
     return region;
   }
 
-  #compile(pc, base, region) {
-    if (this.#active !== region) {
+  #activate(base, region) {
+    if (this.#active === region) return;
+    if (!this.#live?.selectPage(base)) {
       this.#compiler.load(region.code, base, this.#longMode);
-      this.#active = region;
+      this.#live?.keepPage();
     }
+    this.#active = region;
+  }
+
+  #compile(pc, base, region) {
+    this.#activate(base, region);
     const reason = BigInt(this.#compiler.probe(pc));
     if (reason === TRUNCATED && region.code.length === 4096)
       return this.#fetchFault(base + 4096n);
@@ -138,7 +154,10 @@ export class PagedCpu {
       ...this.#options, installed: region.entries.keys(),
     });
     const run = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: this.#env }).exports.f;
-    for (const start of this.#compiler.blocks()) region.entries.set(start, run);
+    for (const start of this.#compiler.blocks()) {
+      region.entries.set(start, run);
+      this.#live?.markJit(base, start);
+    }
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
     this.#options.onCompile?.({ pc, base, size: bytes.length, entries: region.entries.size });
     return true;
@@ -164,9 +183,22 @@ export class PagedCpu {
         this.#fetchFault(pc);
         break;
       }
-      if (!region.entries.has(pc) && !this.#compile(pc, base, region)) break;
-      const run = region.entries.get(pc);
-      const n = unsigned(run(this.#frame, 0n, 0n, 0n, budget - retired));
+      let n;
+      if (this.#live && !region.entries.has(pc)) {
+        this.#activate(base, region);
+        n = unsigned(this.#live.runPage(budget - retired, this.#warmup));
+        if (f[STOP] === PROMOTE) {
+          retired += n;
+          const target = f[PC];
+          if (!region.entries.has(target) && !this.#compile(target, base, region)) break;
+          continue;
+        }
+        if (f[STOP] === TRUNCATED && region.code.length === 4096) this.#fetchFault(base + 4096n);
+      } else {
+        if (!region.entries.has(pc) && !this.#compile(pc, base, region)) break;
+        const run = region.entries.get(pc);
+        n = unsigned(run(this.#frame, 0n, 0n, 0n, budget - retired));
+      }
       retired += n;
       if (f[STOP] === CODE_CHANGED) {
         if (this.#space.epoch() === epoch) this.invalidate();

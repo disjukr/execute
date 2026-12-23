@@ -23,6 +23,17 @@ export class Compiler {
 
   probe(pc) { return this.#vm.probe(pc); }
 
+  // The flat compiler has no imports. A live interpreter is connected
+  // explicitly to the same mapping, page callback and lock as its JIT.
+  connect(frame, maximum, env, shared) {
+    const vm = this.#vm;
+    if (!vm.connect) return;
+    const adapter = new WebAssembly.Module(this.#output(vm.adapter(maximum)));
+    const { page, load, store, sync } = new WebAssembly.Instance(adapter, { env }).exports;
+    vm.connect(frame, Number(shared), page, load, store, sync);
+    return vm;
+  }
+
   blocks() {
     const vm = this.#vm;
     return Array.from({ length: vm.blockCount() }, (_, i) => BigInt.asUintN(64, vm.blockPc(i)));
@@ -33,7 +44,11 @@ export class Compiler {
     if (installed) for (const pc of installed) vm.installed(pc);
     for (const pc of entries) vm.entry(pc);
     const size = vm.compile(Number(follow), maximum, tier, Number(shared), Number(paged));
-    if (!size) return null;
+    return size ? this.#output(size) : null;
+  }
+
+  #output(size) {
+    const vm = this.#vm;
     const bytes = new Uint8Array(size);
     for (let i = 0; i < size; ++i) bytes[i] = vm.output(i);
     return bytes;

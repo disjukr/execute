@@ -38,9 +38,12 @@ and instruction bytes.
 
 Run `pnpm test:pulmu:browser` against the same build to exercise real
 browser workers with a private Chrome profile on loopback. The suite
-checks multi-threaded execution, synchronization, branches and UCRT math.
+checks x64 and x86 Windows controls, multi-threaded execution,
+synchronization, branches and UCRT math.
 Set `EXECUTE_TEST_CHROME` if the browser is outside the usual location.
 The process tests also run i386 programs through the shipped WoW64 host.
+Run `node lib/tests/check.mjs build/pulmu-process` for the full common
+process regression suite against the same artifacts.
 
 ## Differential tests
 
@@ -94,8 +97,19 @@ The shared mode serializes guest memory accesses, holding the word
 across an entire locked read-modify-write. This also covers operations
 that span an alignment or page boundary. Raw users of the generated
 module set `shared: true` at compile time and put the lock address in
-the `LOCK` slot in [the frame layout](runtime/flat.mjs). Omit it only for single-owner data. The interpreter
-uses private storage.
+the `LOCK` slot in [the frame layout](runtime/flat.mjs). Omit it only for
+single-owner data. The flat reference interpreter uses private storage.
+
+The WasmGC compiler can also connect the interpreter directly to Memory64.
+Pass `{tier: 0}` to `PagedCpu` for interpretation alone. With a positive
+`warmup` value and a JIT tier, entries start in the interpreter and become
+compilation candidates after that many visits. The Windows adapter starts
+with 96 visits. A small Wasm module provides typed functions for mapping,
+loading, storing and acquiring the same memory lock used by the JIT.
+Each page caches decoded instructions. The committed frame, pending
+faults and retired count are preserved across transitions. On targets
+without typed function references the runtime uses the selected JIT tier
+immediately.
 
 ## Paged execution
 
@@ -108,7 +122,9 @@ the region immediately after the instruction, before stale code runs.
 
 An embedder may supply `{ memory, page, epoch }` instead. A lookup returns
 an aligned physical frame, or -1n on failure. A write lookup may set bit
-zero to indicate executable backing. Epoch changes invalidate cached code.
+zero to indicate executable backing. On an epoch change, each page must
+pass a fresh execute check and byte comparison before reuse, including any
+bytes used by an instruction crossing the page boundary.
 The embedder must keep mappings stable during each generated call and
 keep CPU storage out of guest mappings. The read and write TLB entries
 expire at the call boundary. This interface does not implement Windows

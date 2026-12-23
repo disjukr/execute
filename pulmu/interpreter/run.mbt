@@ -10,6 +10,14 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       len=@ir.SLOTS,
     )
   }
+  if self.bus is Some(bus) {
+    if self.second.length() < count {
+      self.second = FixedArray::make(count, 0UL)
+    }
+    if step.barrier && step.stores.is_empty() {
+      ignore((bus.sync)(bus.frame, 0))
+    }
+  }
   let v = self.values
   let mut fp_meta = 0UL
   for i, node in step.nodes {
@@ -56,7 +64,13 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
           self.stop = Unaligned(addr)
           return false
         }
-        if self.pages is Some(space) {
+        if self.bus is Some(bus) {
+          let p = self.translate(bus, @ir.SLOTS + i, addr, bytes, write)
+          if p == @mmu.MISS {
+            return false
+          }
+          p
+        } else if self.pages is Some(space) {
           let access = if write { @mmu.WRITE } else { @mmu.READ }
           if space.fault(addr, bytes, access) is Some(fault) {
             self.stop = if write { WriteFault(fault) } else { ReadFault(fault) }
@@ -75,6 +89,14 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
           addr - self.data_base
         }
       }
+      Load(ptr, offset, bytes) if self.bus is Some(bus) => {
+        self.acquire(bus)
+        let n = self.bus_load(bus, ptr, offset, bytes)
+        if !step.barrier {
+          self.release()
+        }
+        n
+      }
       Load(ptr, offset, bytes) => {
         let addr = v[ptr] + offset.to_uint64()
         let mut n = 0UL
@@ -90,6 +112,11 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
     }
   }
   for store in step.stores {
+    if self.bus is Some(bus) {
+      self.acquire(bus)
+      self.bus_store(bus, store)
+      continue
+    }
     let address = v[store.address] + store.offset.to_uint64()
     let value = v[store.value]
     for k in 0..<store.bytes {
@@ -114,11 +141,18 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
 ///|
 /// Stop before an unavailable instruction or an access that cannot complete.
 /// On return PC points to the next unretired instruction in every case.
-pub fn Cpu::run(self : Cpu, image : @ir.Image, budget : UInt64) -> UInt64 {
+pub fn Cpu::run(
+  self : Cpu,
+  image : @ir.Image,
+  budget : UInt64,
+  visits~ : Map[UInt64, Int32]? = None,
+  threshold~ : Int32 = 0,
+) -> UInt64 {
   self.stop = Budget
+  let mut entry = true
   for retired = 0UL; retired < budget; retired = retired + 1UL {
     let pc = self.values[@ir.PC]
-    if !image.contains(pc) {
+    if !image.contains(pc) || (self.bus is Some(_) && pc - image.base >= 4096UL) {
       self.stop = Outside
       return retired
     }
@@ -128,7 +162,20 @@ pub fn Cpu::run(self : Cpu, image : @ir.Image, budget : UInt64) -> UInt64 {
         return retired
       }
     }
-    if !self.execute(step) {
+    if entry && visits is Some(counts) {
+      let count = counts.get(pc).unwrap_or(0)
+      if count < 0 || (threshold > 0 && count >= threshold) {
+        self.stop = Promote
+        return retired
+      }
+      if threshold > 0 {
+        counts[pc] = count + 1
+      }
+    }
+    entry = step.branches
+    let ok = self.execute(step)
+    self.release()
+    if !ok {
       return retired
     }
     if step.event is Some(event) {

@@ -11,6 +11,7 @@ pub(all) enum Stop {
   ReadFault(UInt64)
   WriteFault(UInt64)
   CodeChanged
+  Promote
   System(@x86.Event)
 }
 
@@ -21,13 +22,21 @@ pub struct Cpu {
   data : FixedArray[Byte]
   data_base : UInt64
   priv pages : @mmu.Space?
+  priv bus : Bus?
+  priv mut second : FixedArray[UInt64]
+  priv mut held : Bool
   mut stop : Stop
   priv mut values : FixedArray[UInt64]
   priv pending : FixedArray[UInt64]
 }
 
 ///|
-pub fn Cpu::new(data_base : UInt64, size : Int32, paged~ : Bool = false) -> Cpu {
+pub fn Cpu::new(
+  data_base : UInt64,
+  size : Int32,
+  paged~ : Bool = false,
+  bus~ : Bus? = None,
+) -> Cpu {
   let values = FixedArray::make(@ir.SLOTS, 0UL)
   values[@ir.REST] = 0x202UL
   values[@ir.MXCSR] = 0x1f80UL
@@ -36,6 +45,9 @@ pub fn Cpu::new(data_base : UInt64, size : Int32, paged~ : Bool = false) -> Cpu 
   {
     data: FixedArray::make(size, 0),
     data_base,
+    bus,
+    second: [],
+    held: false,
     pages: if paged {
       Some(@mmu.Space::new())
     } else {

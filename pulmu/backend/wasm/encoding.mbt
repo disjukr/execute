@@ -125,13 +125,7 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   }
   m.op(1)
   m.payload(types)
-  imports.raw(b"\x03env\x06memory\x02\x07\x00")
-  let mut pages = maximum
-  while pages >= 128UL {
-    imports.op(pages.to_int() | 128)
-    pages = pages >> 7
-  }
-  imports.op(pages.to_int())
+  imports.memory(maximum)
   m.op(2)
   m.payload(imports)
   m.raw(b"\x03\x02\x01\x00\x07\x05\x01\x01f\x00")
@@ -162,4 +156,15 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   m.op(10)
   m.payload(functions)
   Bytes::from_array(m.bytes[:])
+}
+
+///|
+fn Code::memory(self : Code, maximum : UInt64) -> Unit {
+  self.raw(b"\x03env\x06memory\x02\x07\x00")
+  let mut pages = maximum
+  while pages >= 128UL {
+    self.op(pages.to_int() | 128)
+    pages = pages >> 7
+  }
+  self.op(pages.to_int())
 }

@@ -89,7 +89,13 @@ pub fn run(budget : UInt64) -> UInt64 {
 ///|
 #export_name("stop")
 pub fn stop() -> Int32 {
-  match session.cpu.stop {
+  reason(session.cpu.stop)
+}
+
+///|
+fn reason(stop : @interpreter.Stop) -> Int32 {
+  match stop {
+    Promote => 22
     Budget => 0
     Outside => 1
     Decode(Truncated) => 2
@@ -108,7 +114,12 @@ pub fn stop() -> Int32 {
 ///|
 #export_name("fault")
 pub fn fault() -> UInt64 {
-  match session.cpu.stop {
+  fault_address(session.cpu.stop)
+}
+
+///|
+fn fault_address(stop : @interpreter.Stop) -> UInt64 {
+  match stop {
     Trap(_, addr) | Unaligned(addr) | ReadFault(addr) | WriteFault(addr) => addr
     _ => 0UL
   }
