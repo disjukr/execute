@@ -84,6 +84,26 @@ test "stack widths, immediate extension and SIMD prefixes" {
 }
 
 ///|
+test "F2 near control transfers preserve branch semantics and count the prefix" {
+  for long_mode in [true, false] {
+    for
+      code in [
+        b"\xf2\x73\x17", b"\xf2\x0f\x8d\xf9\xff\xff\xff", b"\xf2\xe8\x00\x00\x00\x00",
+        b"\xf2\xe9\x01\x00\x00\x00", b"\xf2\xff\xd3", b"\xf2\xff\x20", b"\xf2\xc3",
+        b"\xf2\xc2\x20\x00",
+      ] {
+      let bnd = @x86.decode(code, 0, long_mode~)
+      let ordinary = @x86.decode(code, 1, long_mode~)
+      assert_eq(bnd.len, ordinary.len + 1)
+      assert_true(bnd.op == ordinary.op)
+      assert_eq(bnd.bits, ordinary.bits)
+    }
+  }
+  assert_true(failure(b"\xf2\xff\xc0") is Some(Unsupported))
+  assert_true(failure(b"\xf2\x0f\x85\x00") is Some(Truncated))
+}
+
+///|
 fn failure(bytes : Bytes) -> @x86.DecodeError? {
   try {
     ignore(@x86.decode(bytes, 0))

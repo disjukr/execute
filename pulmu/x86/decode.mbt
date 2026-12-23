@@ -169,7 +169,7 @@ fn Reader::extended(
     let m = self.byte()
     return self.done(Crc32(self.reg(m, 32), self.rm(m, bits)), bits)
   }
-  if self.rep != 0 {
+  if self.rep != 0 && !(self.rep == 0xf2 && b >= 0x80 && b <= 0x8f) {
     raise Unsupported
   }
   if b is (0xc4 | 0xc5) || (b == 0x3a && self.op16) {
@@ -446,7 +446,12 @@ pub fn decode(
       short,
     )
   }
+  // With MPX disabled the BND prefix on a near control transfer
+  // contributes to its length but has no effect on the branch.
+  let bnd = r.rep == 0xf2 &&
+    ((b >= 0x70 && b <= 0x7f) || b is (0xc2 | 0xc3 | 0xe8 | 0xe9 | 0xeb | 0xff))
   if r.rep != 0 &&
+    !bnd &&
     !(r.rep == 0xf3 && (b == 0xc3 || (b == 0x90 && (r.rex & 1) == 0))) {
     raise Unsupported
   }
@@ -623,6 +628,9 @@ pub fn decode(
     }
     0xfe | 0xff => {
       let m = r.byte()
+      if bnd && !(group(m) is (2 | 4)) {
+        raise Unsupported
+      }
       match group(m) {
         0 | 1 =>
           r.done(
