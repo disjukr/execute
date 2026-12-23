@@ -154,6 +154,7 @@ pub fn Cpu::run(
   visits~ : Map[UInt64, Int32]? = None,
   threshold~ : Int32 = 0,
   one_block~ : Bool = false,
+  packed~ : FixedArray[UInt64]? = None,
 ) -> UInt64 {
   self.stop = Budget
   let mut entry = true
@@ -168,7 +169,9 @@ pub fn Cpu::run(
     }
     if entry && visits is Some(counts) {
       let count = counts.get(pc).unwrap_or(0)
-      if count < 0 || (threshold > 0 && count >= threshold) {
+      if count < 0 ||
+        (packed is Some(bits) && linked(bits, pc)) ||
+        (threshold > 0 && count >= threshold) {
         self.stop = Promote
         return retired
       }
@@ -200,4 +203,12 @@ pub fn Cpu::run(
     }
   }
   budget
+}
+
+///|
+/// Both the cold interpreter and direct dispatch use the same page-local
+/// bit positions, after validating the page and instruction address.
+pub fn linked(bits : FixedArray[UInt64], pc : UInt64) -> Bool {
+  let offset = pc.to_int() & 4095
+  (bits[offset >> 6] & (1UL << (offset & 63))) != 0UL
 }

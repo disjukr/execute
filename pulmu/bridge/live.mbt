@@ -22,12 +22,23 @@ priv struct Entry {
 }
 
 ///|
+/// Unprofiled AOT entries in the same module share a single function.
+/// A bit belongs to exactly one instruction start on this 4 KiB page.
+/// A generic repair can remove that bit and override just one entry.
+priv struct Packed {
+  bits : FixedArray[UInt64]
+  target : Entry
+  mut size : Int32
+}
+
+///|
 /// Separate the live CPU and its decoded pages from the flat reference CPU.
 /// Changing compiler input must never replace a guest's architectural state.
 priv struct Page {
   mut image : @ir.Image?
   visits : Map[UInt64, Int32]
   entries : Map[UInt64, Entry]
+  mut packed : Packed?
   mut epoch : UInt64
   mut interpreted : Bool
 }
@@ -92,21 +103,61 @@ pub fn bind_frame(frame : UInt64) -> Unit {
 }
 
 ///|
+fn Live::ensure(self : Live, base : UInt64, epoch : UInt64) -> Page {
+  if self.pages.get(base) is Some(page) {
+    return page
+  }
+  let page : Page = {
+    image: None,
+    visits: Map([]),
+    entries: Map([]),
+    packed: None,
+    interpreted: false,
+    epoch,
+  }
+  self.pages[base] = page
+  page
+}
+
+///|
+fn Page::lookup(self : Page, pc : UInt64) -> Entry? {
+  if self.packed is Some(p) && @interpreter.linked(p.bits, pc) {
+    return Some(p.target)
+  }
+  self.entries.get(pc)
+}
+
+///|
 #export_name("keepPage")
 pub fn keep_page(epoch : UInt64) -> Unit {
   if live.val is Some(l) {
-    if l.pages.get(session.image.base) is Some(page) {
-      page.image = Some(session.image)
-    } else {
-      l.pages[session.image.base] = {
-        image: Some(session.image),
-        visits: Map([]),
-        entries: Map([]),
-        interpreted: false,
-        epoch,
-      }
-    }
+    let page = l.ensure(session.image.base, epoch)
+    page.image = Some(session.image)
   }
+}
+
+///|
+/// Loading an already compiled page requires no second byte snapshot or
+/// decoder graph. Keep the sparse representation for small modules,
+/// profiling counters and any additional module covering the same page.
+#export_name("linkPage")
+pub fn link_page(
+  base : UInt64,
+  epoch : UInt64,
+  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  packed : Bool,
+) -> Bool {
+  guard live.val is Some(l) else { return false }
+  let page = l.ensure(base, epoch)
+  if packed && l.counters is None && page.packed is None {
+    page.packed = Some({
+      bits: FixedArray::make(64, 0UL),
+      size: 0,
+      target: { code: run, remaining: 0UL, tier: 3, sample: None, },
+    })
+    return true
+  }
+  false
 }
 
 ///|
@@ -156,8 +207,8 @@ pub fn trim_cold() -> Unit {
     for _, page in l.pages {
       if page.interpreted {
         page.interpreted = false
-      } else if page.image is Some(image) && image.cached() > 0 {
-        image.clear_steps()
+      } else {
+        page.image = None
       }
     }
   }
@@ -190,8 +241,27 @@ pub fn mark_jit(
   run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
   remaining : UInt64,
   tier : Int32,
+  packed : Bool,
 ) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
+    if page.packed is Some(p) {
+      let i = (pc.to_int() >> 6) & 63
+      let bit = 1UL << (pc.to_int() & 63)
+      let exists = (p.bits[i] & bit) != 0UL
+      if packed {
+        p.bits[i] = p.bits[i] | bit
+        if !exists {
+          p.size += 1
+        }
+        page.visits.remove(pc)
+        page.entries.remove(pc)
+        return
+      }
+      if exists {
+        p.bits[i] = p.bits[i] & bit.lnot()
+        p.size -= 1
+      }
+    }
     page.visits[pc] = -1
     let sample = if l.counters is Some(_) {
       let s : Sample = {
@@ -247,6 +317,9 @@ pub fn resident(kind : Int32) -> Int32 {
   guard live.val is Some(l) else { return 0 }
   let mut count = 0
   for _, page in l.pages {
+    if kind >= 2 && page.packed is Some(p) {
+      count += p.size
+    }
     match kind {
       0 => if page.image is Some(_) { count += 1 }
       1 => if page.image is Some(image) { count += image.cached() }
@@ -277,7 +350,17 @@ pub fn run_page(budget : UInt64, threshold : Int32) -> UInt64 {
     // an unrelated hot loop on the same page can re-enter compiled code.
     l.cpu.run(session.image, budget, one_block=threshold == -2)
   } else {
-    l.cpu.run(session.image, budget, visits=Some(page.visits), threshold~)
+    let packed = match page.packed {
+      Some(p) => Some(p.bits)
+      None => None
+    }
+    l.cpu.run(
+      session.image,
+      budget,
+      visits=Some(page.visits),
+      threshold~,
+      packed~,
+    )
   }
   let stop = l.cpu.stop
   l.cpu.save(l.bus, reason(stop), fault_address(stop))
@@ -311,7 +394,7 @@ pub fn run_chain(
   let mut retired = 0UL
   let mut origin = base
   let mut pc = start
-  let mut entry = l.pages[origin].entries[pc]
+  let mut entry = l.pages[origin].lookup(pc).unwrap()
   while true {
     let n = (entry.code)(frame, origin, 0UL, 0UL, budget - retired)
     if l.counters is Some(c) {
@@ -350,7 +433,7 @@ pub fn run_chain(
     guard l.pages.get(origin) is Some(page) && page.epoch == epoch else {
       break
     }
-    guard page.entries.get(pc) is Some(target) else { break }
+    guard page.lookup(pc) is Some(target) else { break }
     entry = target
   }
   retired

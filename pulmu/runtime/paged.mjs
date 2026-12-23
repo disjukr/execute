@@ -55,6 +55,70 @@ export class PageSpace {
   }
 }
 
+// Dense DLL pages usually have a single module for hundreds of
+// independent entries. Keep a 512-byte bitmap instead of retaining a
+// BigInt key and a Map bucket for every one. More modules and private
+// replacements may overlap that page without acquiring any other PC.
+class PageEntries {
+  #base;
+  #sparse;
+  #bits;
+  #dense;
+  #count = 0;
+  constructor(base) { this.#base = base; }
+
+  get size() { return (this.#sparse?.size ?? 0) + this.#count; }
+
+  get(pc) {
+    if (this.#bits) {
+      const i = Number(pc & 4095n);
+      if (this.#bits[i >>> 5] & (1 << (i & 31))) return this.#dense;
+    }
+    return this.#sparse?.get(pc);
+  }
+
+  has(pc) { return this.get(pc) !== undefined; }
+
+  delete(pc) {
+    if (this.#bits) {
+      const i = Number(pc & 4095n), bit = 1 << (i & 31);
+      if (this.#bits[i >>> 5] & bit) {
+        this.#bits[i >>> 5] &= ~bit;
+        if (!--this.#count) this.#bits = this.#dense = undefined;
+        return;
+      }
+    }
+    this.#sparse?.delete(pc);
+  }
+
+  set(pc, value, dense) {
+    if (dense && (!this.#bits || this.#dense === value)) {
+      const i = Number(pc & 4095n), bit = 1 << (i & 31);
+      this.#bits ??= new Uint32Array(128);
+      this.#dense = value;
+      if (!(this.#bits[i >>> 5] & bit)) {
+        this.#sparse?.delete(pc);
+        this.#bits[i >>> 5] |= bit;
+        ++this.#count;
+      }
+    } else {
+      if (this.#bits) this.delete(pc);
+      (this.#sparse ??= new Map()).set(pc, value);
+    }
+  }
+
+  *keys() {
+    if (this.#sparse) yield* this.#sparse.keys();
+    if (!this.#bits) return;
+    for (let i = 0; i < this.#bits.length; ++i) {
+      for (let word = this.#bits[i]; word; word &= word-1) {
+        const bit = 31-Math.clz32(word & -word);
+        yield this.#base + BigInt(32*i + bit);
+      }
+    }
+  }
+}
+
 // Each region starts with one executable page plus the prefix needed for
 // a final instruction of up to 15 bytes. Loading never makes the tail an
 // independent entry. No extra execute permission is needed for a RET at
@@ -65,6 +129,7 @@ export class PagedCpu {
   #pending = new Map();
   #samples;
   #active;
+  #decoded = false;
   #options;
   #env;
   #space;
@@ -155,12 +220,16 @@ export class PagedCpu {
 
   // Use the host clock only to reclaim inactive IR. A page must go
   // unused for a whole interval. No CPU state or hotness is evicted.
-  trimCold() { this.#live?.trimCold(); }
+  trimCold() {
+    this.#live?.trimCold();
+    this.#active = undefined;
+  }
 
   // Called between CPU slices after a blocking wait. A retained link
   // uses its original epoch, even while the decoded graph is absent.
   park() {
-    if (!this.#live || !this.#active) return 0;
+    if (!this.#live || !this.#decoded) return 0;
+    this.#decoded = false;
     this.#active = undefined;
     return this.#live.park();
   }
@@ -170,6 +239,7 @@ export class PagedCpu {
     this.#regions.clear();
     this.#pending.clear();
     this.#active = undefined;
+    this.#decoded = false;
     this.#live?.clearPages();
   }
 
@@ -206,7 +276,7 @@ export class PagedCpu {
       previous.channel?.close();
       this.#live?.dropPage(base);
     }
-    const region = { code, epoch, entries: new Map(), offers: new Map() };
+    const region = { code, epoch, entries: new PageEntries(base), offers: new PageEntries(base) };
     region.channel = this.#options.pages?.observe(code, this.#longMode, this.#maximum, artifact => {
       if (artifact.deopt && !this.#live) return;
       for (const offset of artifact.starts) {
@@ -214,7 +284,7 @@ export class PagedCpu {
         const pc = base + BigInt(offset);
         const prior = region.entries.get(pc);
         if (!prior) {
-          if ((region.offers.get(pc)?.tier ?? 0) < artifact.tier) region.offers.set(pc, artifact);
+          if ((region.offers.get(pc)?.tier ?? 0) < artifact.tier) region.offers.set(pc, artifact, artifact.tier === 3 && artifact.starts.length >= 16);
         } else if (prior.rank < artifact.tier) {
           (region.upgrades ??= new Set()).add(artifact);
           this.#pending.set(base, region);
@@ -238,6 +308,7 @@ export class PagedCpu {
       this.#compiler.load(region.code, base, this.#longMode);
       this.#live?.keepPage(region.epoch);
     }
+    this.#decoded = true;
     this.#active = region;
   }
 
@@ -251,9 +322,10 @@ export class PagedCpu {
 
   #install(base, region, artifact) {
     const begin = this.#options.onInstall && performance.now();
-    this.#activate(base, region);
     const run = new WebAssembly.Instance(artifact.module, { env: this.#env }).exports.f;
     const entry = { run, tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
+    const dense = entry.tier === 3 && artifact.starts.length >= 16;
+    const packed = this.#live?.linkPage(base, region.epoch, run, dense);
     // An initial estimate of one nanosecond saved per instruction.
     // Charge the measured baseline cost once before speculative work.
     const threshold = region.channel?.promote && artifact.tier === 1 && !artifact.rank
@@ -265,8 +337,8 @@ export class PagedCpu {
       if ((region.entries.get(start)?.rank ?? 0) >= entry.rank) continue;
       if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
       region.failures?.delete(start);
-      region.entries.set(start, entry);
-      this.#live?.markJit(base, start, run, threshold, entry.tier);
+      region.entries.set(start, entry, dense);
+      this.#live?.markJit(base, start, run, threshold, entry.tier, packed);
       this.#samples?.push({ pc: start, tier: entry.tier, cache: artifact.cache });
     }
     this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
