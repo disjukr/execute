@@ -5,6 +5,7 @@ priv struct Translation {
   entries : Array[UInt64]
   installed : Map[UInt64, Bool]
   starts : Array[UInt64]
+  mut observed : Map[UInt64, Int32]?
   mut bytes : Bytes
 }
 
@@ -13,6 +14,7 @@ let product : Translation = {
   entries: [],
   installed: Map([]),
   starts: [],
+  observed: None,
   bytes: b"",
 }
 
@@ -58,6 +60,42 @@ pub fn block_pc(index : Int32) -> UInt64 {
 }
 
 ///|
+/// The PE build walks direct edges across page boundaries to a fixed
+/// point. Runtime compilers only need to discover their local graph.
+/// Use the same decoder in both cases, including alternate entry streams.
+let exits : Array[UInt64] = []
+
+///|
+#export_name("discover")
+pub fn discover() -> Int32 {
+  let blocks = @cfg.discover(
+    session.image,
+    product.entries,
+    paged=true,
+    installed=product.installed,
+  )
+  product.installed.clear()
+  product.entries.clear()
+  product.starts.clear()
+  exits.clear()
+  for block in blocks {
+    product.starts.push(block.pc)
+    for target in block.successors {
+      if target - session.image.base >= 4096UL {
+        exits.push(target)
+      }
+    }
+  }
+  exits.length()
+}
+
+///|
+#export_name("successor")
+pub fn successor(index : Int32) -> UInt64 {
+  exits[index]
+}
+
+///|
 #export_name("compile")
 pub fn compile(
   follow : Bool,
@@ -72,8 +110,10 @@ pub fn compile(
     product.entries,
     follow~,
     paged~,
+    observed=product.observed,
     installed=product.installed,
   )
+  product.observed = None
   product.entries.clear()
   product.installed.clear()
   product.starts.clear()

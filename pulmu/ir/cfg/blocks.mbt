@@ -73,6 +73,7 @@ pub fn discover(
   entries : Array[UInt64],
   follow~ : Bool = true,
   paged~ : Bool = false,
+  observed~ : Map[UInt64, Int32]? = None,
   installed~ : Map[UInt64, Bool] = Map([]),
 ) -> Array[Block] {
   let starts : Map[UInt64, Bool] = Map([])
@@ -105,6 +106,12 @@ pub fn discover(
       if step.branches {
         if follow {
           for dst in targets(step) {
+            // On a synchronous baseline request only join destinations
+            // already repeated by this interpreter. A cold edge returns
+            // the architectural PC to the normal interpreter or link path.
+            if observed is Some(counts) && counts.get(dst).unwrap_or(0) < 2 {
+              continue
+            }
             enqueue(dst)
           }
         }

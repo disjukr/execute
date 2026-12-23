@@ -154,6 +154,15 @@ pub fn select_page(base : UInt64) -> Bool {
 }
 
 ///|
+/// Only the next synchronous compile may use this page's observations.
+#export_name("observeBranches")
+pub fn observe_branches() -> Unit {
+  if live.val is Some(l) && l.pages.get(session.image.base) is Some(page) {
+    product.observed = Some(page.visits)
+  }
+}
+
+///|
 #export_name("markJit")
 pub fn mark_jit(
   base : UInt64,
