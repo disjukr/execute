@@ -11,6 +11,7 @@ pub(all) struct Fragment {
   // IDs of translated pointers whose entire operand fits one page.
   single_page : Array[Int32]
   grouped_reads : Bool
+  grouped_stores : Bool
 }
 
 ///|
@@ -176,7 +177,17 @@ fn fuse(
   for i, pair in writes {
     inputs[pair.0] = outputs[i]
   }
-  ({ start, end, step, single_page, grouped_reads: false, }, next)
+  (
+    {
+      start,
+      end,
+      step,
+      single_page,
+      grouped_reads: false,
+      grouped_stores: false,
+    },
+    next,
+  )
 }
 
 ///|
@@ -187,8 +198,9 @@ fn fuse(
 pub fn baseline(
   steps : Array[@ir.Step],
   group_reads~ : Bool = false,
+  group_stores~ : Bool = false,
 ) -> Array[Fragment] {
-  baseline_parts(steps, group_reads, false)
+  baseline_parts(steps, group_reads, false, group_stores~)
 }
 
 ///|
@@ -196,11 +208,25 @@ fn baseline_parts(
   steps : Array[@ir.Step],
   group_reads : Bool,
   repeat_store : Bool,
+  group_stores~ : Bool = false,
 ) -> Array[Fragment] {
   let parts = []
   let mut start = 0
   let mut reads = None
   for end = 1; end <= steps.length(); end = end + 1 {
+    if end <= start {
+      continue
+    }
+    if group_stores &&
+      end == start + 1 &&
+      end < steps.length() &&
+      !steps[start].stores.is_empty() &&
+      !steps[end].stores.is_empty() &&
+      covered_stores(steps, start) is Some(group) {
+      parts.push(group)
+      start = group.end
+      continue
+    }
     if repeat_store && end < steps.length() {
       continue
     }
@@ -300,6 +326,7 @@ fn baseline_parts(
       step,
       single_page,
       grouped_reads: reads is Some(_),
+      grouped_stores: false,
     })
     reads = None
     start = end

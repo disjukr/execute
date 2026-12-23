@@ -17,6 +17,7 @@ fn Code::step(
   scan~ : @optimize.Scan? = None,
   single~ : Array[Int32]? = None,
   grouped_reads~ : Bool = false,
+  grouped_stores~ : Bool = false,
   cycle~ : @optimize.Cycle? = None,
   remember_store~ : Bool = false,
 ) -> Unit {
@@ -54,6 +55,26 @@ fn Code::step(
     if cycle is Some(_) && node is Check(_, _, _, true) {
       self.get(SAVED_PTR)
       self.set(self.slot(@ir.SLOTS + i))
+      i += 1
+      continue
+    }
+    if grouped_stores && node is Check(a, bytes, false, true) {
+      self.bank = translation_bank(step, a)
+      let ptr = @ir.SLOTS + i
+      self.map_operand(
+        depth,
+        a,
+        bytes,
+        true,
+        ptr,
+        first_offset=step.stores[0].offset,
+      )
+      self.set(self.slot(ptr))
+      // An executable alias must publish the first store before
+      // fetching the second instruction. Replay on that rare path.
+      self.get(ALIAS)
+      self.raw(b"\x50\x45")
+      self.replay_if(depth)
       i += 1
       continue
     }
@@ -238,7 +259,7 @@ fn Code::step(
     self.set(STOP)
     self.with_index(0x0c, depth)
   }
-  if self.paged && !step.stores.is_empty() {
+  if self.paged && !grouped_stores && !step.stores.is_empty() {
     self.check_alias(depth)
   }
 }
@@ -443,6 +464,9 @@ pub fn emit(
       let parts = @optimize.baseline(
         block.steps,
         group_reads=c.short_access && (c.versioned || !c.shared),
+        group_stores=c.short_access &&
+          series is None &&
+          (c.versioned || !c.shared),
       )
       let search = if series is None &&
         c.short_access &&
@@ -502,6 +526,7 @@ pub fn emit(
           scan~,
           single=Some(fragment.single_page),
           grouped_reads=fragment.grouped_reads,
+          grouped_stores=fragment.grouped_stores,
           remember_store=repeated is Some(_),
           cycle=if cycle &&
             c.short_access &&

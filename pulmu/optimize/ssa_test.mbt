@@ -14,6 +14,30 @@ fn sequence(code : Bytes) -> Array[@ir.Step] {
 }
 
 ///|
+test "adjacent writes preserve source order and reject extra effects" {
+  let code = sequence(b"\x50\x51\x54\x53")
+  assert_eq(@optimize.baseline(code).length(), 4)
+  let parts = @optimize.baseline(code, group_stores=true)
+  assert_eq(parts.length(), 1)
+  assert_true(parts[0].grouped_stores)
+  assert_eq(parts[0].step.stores.map(s => s.offset), [24, 16, 8, 0])
+  assert_true(parts[0].step.nodes.any(n => n is Check(_, 32, false, true)))
+  for
+    bytes in [
+      b"\x50\xff\x33", // a PUSH that reads memory
+       b"\x50\xe8\x00\x00\x00\x00", // CALL
+       b"\x89\x03\x01\x43\x04", // read-modify-write
+       b"\x89\x03\x89\x01", // unrelated base registers
+       b"\x89\x03\x89\x43\x08", // gap
+       b"\x89\x03\x87\x43\x04", // implicit lock
+    ] {
+    let pair = @optimize.baseline(sequence(bytes), group_stores=true)
+    assert_eq(pair.length(), 2)
+    assert_false(pair[0].grouped_stores)
+  }
+}
+
+///|
 test "overwrite flags and fold repeated updates without emitting intermediate values" {
   let steps = sequence(b"\xb8\x0a\x00\x00\x00\x83\xc0\x14\x83\xe8\x05")
   let fragments = @optimize.optimize(steps)

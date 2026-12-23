@@ -134,6 +134,23 @@ fn Code::may_split(self : Code, id : Int32, bytes : Int32) -> Bool {
 }
 
 ///|
+fn Code::replay_if(self : Code, depth : Int32) -> Unit {
+  self.raw(b"\x04\x40")
+  if self.held {
+    self.release()
+  }
+  // The frame still holds this module's entry PC. Report it separately
+  // from the exact restart PC, even for an inlined instruction.
+  self.get(FRAME)
+  self.mem(0x29, 3, @ir.PC * 8)
+  self.set(FAULT)
+  self.lit(26UL)
+  self.set(STOP)
+  self.with_index(0x0c, depth + 1)
+  self.op(0x0b)
+}
+
+///|
 fn Code::map_operand(
   self : Code,
   depth : Int32,
@@ -141,24 +158,13 @@ fn Code::map_operand(
   bytes : Int32,
   write : Bool,
   id : Int32,
+  first_offset~ : Int32 = 0,
 ) -> Unit {
   // A baseline fragment starts at the precise PC of its memory access.
   // Resume split operands there before invoking either page callback.
   if self.short_access && bytes > 1 {
     self.crosses(a, bytes)
-    self.raw(b"\x04\x40")
-    if self.held {
-      self.release()
-    }
-    // The frame still holds this module's entry PC. Report it separately
-    // from the exact restart PC, even for an inlined instruction.
-    self.get(FRAME)
-    self.mem(0x29, 3, @ir.PC * 8)
-    self.set(FAULT)
-    self.lit(26UL)
-    self.set(STOP)
-    self.with_index(0x0c, depth + 1)
-    self.op(0x0b)
+    self.replay_if(depth)
   }
   if self.may_split(id, bytes) {
     self.value(a)
@@ -167,8 +173,16 @@ fn Code::map_operand(
     self.on_fault(depth, if write { 8 } else { 7 }, a)
   }
   self.value(a)
+  if first_offset != 0 {
+    self.lit(first_offset.to_uint64())
+    self.op(0x7c)
+  }
   self.set(TARGET)
   let word = self.translate(write, depth)
+  if first_offset != 0 {
+    self.lit(first_offset.to_uint64())
+    self.op(0x7d)
+  }
   if self.short_access && self.shared {
     self.get(word)
     self.set(self.slot(id) + 1)

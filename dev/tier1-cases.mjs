@@ -91,6 +91,22 @@ const variants={
   "add-reg":()=>memory("addq %r8, %rax"),
   "add-mem":()=>memory("addq (%rdx), %rax"),
   store:()=>memory("addq %r8, %rax\n    movq %rax, (%rdx)",1,true),
+  // Exercise both descending PUSH and ascending Win64 register spills.
+  pushes:()=>loop("movl $1, %edx",`pushq %rax
+    pushq %rcx
+    pushq %rdx
+    pushq %rsp
+    popq %r8
+    popq %r9
+    popq %rcx
+    popq %rax
+    addq %r9, %rax`,"cmpl $8000000, %eax"),
+  spills:()=>loop("movl $1, %edx",`movq %rax, 8(%rsp)
+    movq %rdx, 16(%rsp)
+    movq %rcx, 24(%rsp)
+    movq %rsp, 32(%rsp)
+    movq 8(%rsp), %rax
+    addq 16(%rsp), %rax`,"cmpl $8000000, %eax"),
   f32x4:()=>floats(false),
   f32:()=>floats(true),
 };
