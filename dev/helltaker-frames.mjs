@@ -179,6 +179,9 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
             result.boardMs=scene.latest;
             console.log("First puzzle",Math.round(scene.latest),"ms");
             await shot("board");
+            // The starting tile can be visible while Unity is still taking
+            // over input from the dialogue. Keep the timestamp of its reveal.
+            await until(async()=>((await read(false))?.count??0)>=scene.count+8,1200);
             for (const [key,code,target] of [["ArrowLeft",37,"left"],["ArrowDown",40,"down"]]) {
               await press(key,code,2,10);
               scene=await until(async()=>{
