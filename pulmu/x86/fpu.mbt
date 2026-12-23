@@ -109,6 +109,7 @@ fn Reader::x87(
     (0xd9, 0xe0 | 0xe1) => Sign(m == 0xe1)
     (0xd9, 0xe4) => Compare(Constant(6), 0, false, false)
     (0xd9, 0xe8..<=0xee) => Load(Constant(i))
+    (0xd9, 0xf3) => Arithmetic(@fp.ATAN, 1, Stack(0), false, true)
     (0xd9, 0xf6 | 0xf7) => Advance(if m == 0xf6 { -1 } else { 1 })
     (0xd9, 0xfa) => Arithmetic(@fp.SQRT, 0, Stack(0), false, false)
     (0xda, 0xe9) => Compare(Stack(1), 2, true, false)

@@ -28,6 +28,9 @@ pub const UCMP = 7
 pub const TRUNCATE = 8
 
 ///|
+pub const ATAN = 9
+
+///|
 /// An operation descriptor is constant in each lifted instruction.
 pub fn code(
   op : Int32,
@@ -87,6 +90,7 @@ fn operation(
     MUL => multiply(f, a, b)
     DIV => divide(f, a, b)
     SQRT => root(f, a)
+    ATAN => atan2({ ..f, precision: 64, }, a, b)
     _ => if dst == EXT || dst >= I16 { (a, 0) } else { convert(f, a) }
   }
 }
