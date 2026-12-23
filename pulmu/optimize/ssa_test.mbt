@@ -14,6 +14,25 @@ fn sequence(code : Bytes) -> Array[@ir.Step] {
 }
 
 ///|
+test "only a balanced affine address can reuse a translation" {
+  fn can_reuse(code : Bytes) -> Bool {
+    let parts = @optimize.baseline(
+      sequence(code),
+      group_stores=true,
+      group_reads=true,
+    )
+    @optimize.repeating_addresses(parts) is Some(_)
+  }
+  assert_true(can_reuse(b"\x50\x53\x5b\x58\xff\xc9\x75\xf8"))
+  assert_true(can_reuse(b"\x48\x89\x03\x48\x8b\x13\xff\xc9\x75\xf6"))
+  // Unbalanced stack, load into the next base, truncated base and a locked operation.
+  assert_false(can_reuse(b"\x50\x53\x5b\xff\xc9\x75\xf9"))
+  assert_false(can_reuse(b"\x48\x89\x03\x48\x8b\x1b\xff\xc9\x75\xf6"))
+  assert_false(can_reuse(b"\x89\x03\x89\x5b\x04\x89\xdb\xff\xc9\x75\xf5"))
+  assert_false(can_reuse(b"\xf0\x01\x03\x8b\x03\xff\xc9\x75\xf7"))
+}
+
+///|
 test "adjacent writes preserve source order and reject extra effects" {
   let code = sequence(b"\x50\x51\x54\x53")
   assert_eq(@optimize.baseline(code).length(), 4)

@@ -18,6 +18,7 @@ fn Code::step(
   single~ : Array[Int32]? = None,
   grouped_reads~ : Bool = false,
   grouped_stores~ : Bool = false,
+  saved~ : Int32 = -1,
   cycle~ : @optimize.Cycle? = None,
   remember_store~ : Bool = false,
 ) -> Unit {
@@ -39,6 +40,7 @@ fn Code::step(
   let mut i = 0
   let mut sampled = false
   let mut move_to = None
+  let mut known = saved
   while i < step.nodes.length() {
     if cycle is Some(plan) && i == plan.header {
       self.raw(b"\x03\x40")
@@ -49,6 +51,13 @@ fn Code::step(
     }
     let node = step.nodes[i]
     if cycle is Some(plan) && !plan.early[@ir.SLOTS + i] {
+      i += 1
+      continue
+    }
+    if known >= 0 && node is Check(_, _, _, _) {
+      self.get(self.slot(known))
+      self.set(self.slot(@ir.SLOTS + i))
+      known += 1
       i += 1
       continue
     }
@@ -172,7 +181,11 @@ fn Code::step(
     if scan is Some(plan) && node is Load(ptr, _, _) {
       self.scan(plan, ptr, count)
     }
-    if i + 1 < step.nodes.length() && self.pair(node, step.nodes[i + 1], i) {
+    // Keep scalar reads at their original widths. A wider vector
+    // read can stall behind separate, recently issued stores.
+    if i + 1 < step.nodes.length() &&
+      !(grouped_reads && node is Load(_, _, _)) &&
+      self.pair(node, step.nodes[i + 1], i) {
       i += 2
     } else {
       self.node(node, depth, @ir.SLOTS + i)
@@ -259,7 +272,7 @@ fn Code::step(
     self.set(STOP)
     self.with_index(0x0c, depth)
   }
-  if self.paged && !grouped_stores && !step.stores.is_empty() {
+  if self.paged && !grouped_stores && saved < 0 && !step.stores.is_empty() {
     self.check_alias(depth)
   }
 }
@@ -501,6 +514,16 @@ pub fn emit(
       } else {
         None
       }
+      let known = if cycle &&
+        c.short_access &&
+        !c.shared &&
+        parts.length() > 1 &&
+        compare is None &&
+        repeated is None {
+        @optimize.repeating_addresses(parts)
+      } else {
+        None
+      }
       for i, fragment in parts {
         if i < processed {
           continue
@@ -539,6 +562,16 @@ pub fn emit(
             None
           },
         )
+        if known is Some(starts) {
+          let mut saved = starts[i]
+          for j, node in fragment.step.nodes {
+            if node is Check(_, _, _, _) {
+              c.get(c.slot(@ir.SLOTS + j))
+              c.set(c.slot(saved))
+              saved += 1
+            }
+          }
+        }
         if compare is Some(plan) {
           if fragment.start == 0 && plan.range is Indexed(_, _, left) {
             c.value(left)
@@ -547,6 +580,30 @@ pub fn emit(
             c.compare_tail(plan)
           }
         }
+      }
+      if known is Some(starts) {
+        // The first trip checked every permission, alignment, page
+        // boundary and code alias. No callback can run in this loop.
+        // Re-enter only for a full iteration at the exact header PC.
+        c.raw(b"\x03\x40")
+        c.value(@ir.PC)
+        c.address(block.pc)
+        c.op(0x51)
+        c.get(BUDGET)
+        c.get(RETIRED)
+        c.op(0x7d)
+        c.lit(block.steps.length().to_uint64())
+        c.raw(b"\x5a\x71\x04\x40")
+        for i, fragment in parts {
+          c.step(
+            fragment.step,
+            depth + 2,
+            fragment.end - fragment.start,
+            grouped_reads=fragment.grouped_reads,
+            saved=starts[i],
+          )
+        }
+        c.raw(b"\x0c\x01\x0b\x0b")
       }
       if repeated is Some((body, plan)) {
         // The first trip took the normal precise path. A side exit on
