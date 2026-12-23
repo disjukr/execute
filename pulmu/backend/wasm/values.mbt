@@ -159,6 +159,16 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       self.value(cond)
       self.raw(b"\x50\x45\x1b")
     }
+    Count(kind, a) => {
+      self.value(a)
+      self.op(
+        match kind {
+          Leading | Reverse => 0x79
+          Trailing | Forward => 0x7a
+          Population => 0x7b
+        },
+      )
+    }
     EvenParity(a) => {
       self.value(a)
       self.lit(255UL)

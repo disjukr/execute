@@ -67,6 +67,7 @@ pub(all) enum Node {
   Bin(Binary, Int32, Int32)
   Select(Int32, Int32, Int32)
   EvenParity(Int32)
+  Count(@x86.ScanKind, Int32)
   Lanes(@x86.Packed, Int32, Int32, Int32)
   ByteSwap(Int32, Int32)
   Carry(Int32, Int32, UInt64, Int32)
@@ -144,6 +145,7 @@ fn Step::address(
   self : Step,
   addr : @x86.Address,
   lea~ : Bool = false,
+  delta~ : Int32? = None,
 ) -> Int32 {
   let mut v = self.lit(addr.displacement.to_int64().reinterpret_as_uint64())
   if addr.base >= 0 {
@@ -153,6 +155,9 @@ fn Step::address(
   if addr.index >= 0 {
     let idx = self.bin(Shl, addr.index, self.lit(addr.shift.to_uint64()))
     v = self.bin(Add, v, idx)
+  }
+  if delta is Some(extra) {
+    v = self.bin(Add, v, extra)
   }
   v = self.trim(v, addr.address_bits)
   if lea {

@@ -28,6 +28,7 @@ fn Reader::done(
   if self.locked {
     match op {
       Binary(kind, Mem(_), _) if !(kind is (Cmp | Test)) => ()
+      BitTest(kind, Mem(_), _) if kind != TestBit => ()
       Unary(_, Mem(_))
       | Exchange(Mem(_), _)
       | ExchangeAdd(Mem(_), _)
@@ -60,6 +61,16 @@ fn Reader::extended(
       return self.done(Nop, width)
     }
     raise Unsupported
+  }
+  if ((b == 0xbc || b == 0xbd) && self.rep != 0xf2) ||
+    (b == 0xb8 && self.rep == 0xf3) {
+    let kind = match b {
+      0xb8 => Population
+      0xbc => if self.rep == 0xf3 { Trailing } else { Forward }
+      _ => if self.rep == 0xf3 { Leading } else { Reverse }
+    }
+    let m = self.byte()
+    return self.done(Scan(kind, self.reg(m, width), self.rm(m, width)), width)
   }
   if self.rep != 0 {
     raise Unsupported
@@ -111,6 +122,21 @@ fn Reader::extended(
     0x05 if self.long_mode => self.done(System(Syscall), width)
     0x31 => self.done(System(ReadClock), width)
     0xa2 => self.done(System(ProcessorId), width)
+    0xa3 | 0xab | 0xb3 | 0xbb | 0xba => {
+      let m = self.byte()
+      if b == 0xba && group(m) < 4 {
+        raise Invalid
+      }
+      let kind = match (if b == 0xba { group(m) } else { b >> 3 }) & 3 {
+        0 => TestBit
+        1 => SetBit
+        2 => ResetBit
+        _ => FlipBit
+      }
+      let dst = self.rm(m, width)
+      let pos = if b == 0xba { Imm(self.imm(8)) } else { self.reg(m, width) }
+      self.done(BitTest(kind, dst, pos), width)
+    }
     0xa4 | 0xa5 | 0xac | 0xad => {
       let m = self.byte()
       let dst = self.rm(m, width)

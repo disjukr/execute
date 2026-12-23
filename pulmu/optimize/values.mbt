@@ -11,6 +11,7 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
     Select(c, y, z) => Select(rename(c), rename(y), rename(z))
     Check(a, w, aligned, write) => Check(rename(a), w, aligned, write)
     Load(a, offset, w) => Load(rename(a), offset, w)
+    Count(kind, a) => Count(kind, rename(a))
     EvenParity(a) => EvenParity(rename(a))
     ByteSwap(a, bits) => ByteSwap(rename(a), bits)
     Carry(a, b, m, c) => Carry(rename(a), rename(b), m, rename(c))
@@ -129,6 +130,10 @@ fn Values::fold(self : Values, n : @ir.Node) -> Int32 {
     EvenParity(a) =>
       if self.constant(a) is Some(x) {
         return self.add(Literal((((x & 255UL).popcnt() & 1) == 0).to_uint64()))
+      }
+    Count(kind, a) =>
+      if self.constant(a) is Some(x) {
+        return self.add(Literal(@ir.count(kind, x)))
       }
     ByteSwap(a, w) =>
       if self.constant(a) is Some(x) {

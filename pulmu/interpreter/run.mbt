@@ -18,6 +18,7 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       Bin(op, a, b) => @ir.eval(op, v[a], v[b])
       Select(cond, yes, no) => if v[cond] != 0UL { v[yes] } else { v[no] }
       EvenParity(a) => (((v[a] & 255UL).popcnt() & 1) == 0).to_uint64()
+      Count(kind, a) => @ir.count(kind, v[a])
       ByteSwap(a, bits) => @ir.swap(v[a], bits)
       Carry(a, b, mask, cin) =>
         @flags.carry(v[a], v[b], mask, v[cin] != 0UL).to_uint64()

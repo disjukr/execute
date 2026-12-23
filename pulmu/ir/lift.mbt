@@ -163,6 +163,8 @@ pub fn lift(
       }
     }
     Shift(kind, dst, count, src) => s.shift(kind, dst, count, src, w)
+    BitTest(kind, dst, index) => s.test_bit(kind, dst, index, w)
+    Scan(kind, dst, src) => s.scan(kind, dst, src, w)
     ByteSwap(dst) => s.write(dst, s.node(ByteSwap(s.read(dst, w), w)), w)
     SetIf(cc, dst) => s.write(dst, s.condition(cc), w)
     MoveIf(cc, dst, src) => {

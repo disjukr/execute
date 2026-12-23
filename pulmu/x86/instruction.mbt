@@ -91,6 +91,8 @@ pub(all) enum Op {
   Multiply(Operand, Bool)
   SignedProduct(Operand, Operand, Operand)
   Shift(ShiftKind, Operand, Operand, Operand?)
+  BitTest(BitKind, Operand, Operand)
+  Scan(ScanKind, Operand, Operand)
   ByteSwap(Operand)
   SetIf(Int32, Operand)
   MoveIf(Int32, Operand, Operand)
@@ -160,4 +162,23 @@ pub(all) enum ShiftKind {
   ThroughRight
   DoubleLeft
   DoubleRight
+}
+
+///|
+#derive(Eq, @debug.Debug)
+pub(all) enum BitKind {
+  TestBit
+  SetBit
+  ResetBit
+  FlipBit
+}
+
+///|
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum ScanKind {
+  Forward
+  Reverse
+  Population
+  Leading
+  Trailing
 }
