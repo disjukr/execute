@@ -155,21 +155,44 @@ fn Code::acquire_pair(self : Code, a : Int32, b : Int32) -> Unit {
 }
 
 ///|
-/// Short loops can hold a stripe across back edges. Tag the pointer
-/// so a lock at memory offset zero works too. Both stripes are released
-/// before a blocking acquisition, host callback or barrier.
+/// The window replaces the second stripe and uses the same three
+/// locals. Each bit covers exactly one cache-line-spaced lock word.
+const WINDOW_BASE : Int32 = SECOND_WORD
+
+///|
+const WINDOW_BITS : Int32 = SECOND_OWNER
+
+///|
+const WINDOW_OFFSET : Int32 = SECOND_STAMP
+
+///|
+/// Tag the first pointer so a lock at memory offset zero works too.
+/// For pointer chasing, probe just the likely owner. Missing an alias
+/// is safe because the nonblocking path will publish before waiting.
 fn Code::owned(self : Code, ptr : Int32) -> Unit {
-  self.get(self.slot(ptr) + 1)
-  self.lit(1UL)
-  self.raw(b"\x7c")
-  self.get(OWNER)
-  self.op(0x51)
-  if self.dual {
+  if self.stripes is Window && self.bank != BANK {
+    self.get(self.slot(ptr) + 1)
+    self.get(WINDOW_BASE)
+    self.op(0x7d)
+    self.tee(WINDOW_OFFSET)
+    self.lit(4096UL)
+    self.op(0x54)
+    self.get(WINDOW_BITS)
+    self.get(WINDOW_OFFSET)
+    self.raw(b"\x42\x06\x88\x88\xa7\x71")
+  } else {
     self.get(self.slot(ptr) + 1)
     self.lit(1UL)
     self.op(0x7c)
-    self.get(SECOND_OWNER)
-    self.raw(b"\x51\x72")
+    self.get(OWNER)
+    self.op(0x51)
+    if self.stripes is Pair {
+      self.get(self.slot(ptr) + 1)
+      self.lit(1UL)
+      self.op(0x7c)
+      self.get(SECOND_OWNER)
+      self.raw(b"\x51\x72")
+    }
   }
 }
 
@@ -183,11 +206,47 @@ fn Code::owned_store(self : Code) -> Unit {
 }
 
 ///|
+/// Release each set bit exactly once. Recover the odd generation from
+/// the word we own and apply the usual saturating release. No other
+/// writer can advance this generation before the release.
+fn drop_set() -> Code {
+  let c = Code::new(versioned=true)
+  c.raw(b"\x01\x02\x7e\x03\x40")
+  c.get(0)
+  c.get(1)
+  c.raw(b"\x7a\x42\x06\x86\x7c") // base + (ctz(bits) << 6)
+  c.set(2)
+  c.unlock(2, scratch=3)
+  c.get(1)
+  c.get(1)
+  c.raw(b"\x42\x01\x7d\x83") // bits & (bits - 1)
+  c.tee(1)
+  c.raw(b"\x50\x45\x0d\x00\x0b\x0b")
+  c
+}
+
+///|
+fn Code::drop_set(self : Code) -> Unit {
+  self.get(WINDOW_BITS)
+  self.raw(b"\x50\x45\x04\x40")
+  self.get(WINDOW_BASE)
+  self.get(WINDOW_BITS)
+  self.op(0x10)
+  self.batch_calls.push(self.bytes.length())
+  self.op(0)
+  self.lit(0UL)
+  self.set(WINDOW_BITS)
+  self.op(0x0b)
+}
+
+///|
 fn Code::publish_word(self : Code) -> Unit {
   if self.batch {
     self.get(OWNER)
     self.raw(b"\x50\x45\x04\x40")
-    if self.dual {
+    if self.stripes is Window {
+      self.drop_set()
+    } else if self.stripes is Pair {
       self.get(SECOND_OWNER)
       self.raw(b"\x50\x45\x04\x40")
       self.unlock(SECOND_WORD, stamp=SECOND_STAMP)
@@ -220,10 +279,40 @@ fn Code::acquire(self : Code, ptr : Int32) -> Unit {
   if self.batch {
     self.owned(ptr)
     self.raw(b"\x45\x04\x40")
-    if self.dual {
+    if self.stripes is Window && self.bank != BANK {
+      // On a miss outside the current window, move just far enough
+      // to cover the new stripe. A busy word always takes the regular
+      // path below, dropping every held stripe before waiting.
+      self.raw(b"\x02\x40")
+      self.get(OWNER)
+      self.raw(b"\x50\x0d\x00")
+      self.get(WINDOW_OFFSET)
+      self.lit(4096UL)
+      self.raw(b"\x5a\x04\x40")
+      self.drop_set()
+      self.lit(0UL)
+      self.lit(4032UL)
+      self.get(WINDOW_OFFSET)
+      self.raw(b"\x42\x00\x53\x1b")
+      self.set(WINDOW_OFFSET)
+      self.get(self.slot(ptr) + 1)
+      self.get(WINDOW_OFFSET)
+      self.op(0x7d)
+      self.set(WINDOW_BASE)
+      self.op(0x0b)
+      self.get(self.slot(ptr) + 1)
+      self.lit(1UL)
+      self.raw(b"\xfe\x34\x03\x00")
+      self.raw(b"\xa7\x41\x01\x71\x0d\x00")
+      self.get(WINDOW_BITS)
+      self.lit(1UL)
+      self.get(WINDOW_OFFSET)
+      self.raw(b"\x42\x06\x88\x86\x84")
+      self.set(WINDOW_BITS)
+      self.raw(b"\x0c\x01\x0b")
+    } else if self.stripes is Pair {
       // Keep the first stripe across changes of the second. Publish
-      // the old second before trying a new one. Never wait with a
-      // stripe held, even if the new one has a lower address.
+      // the old second before trying a new one.
       self.raw(b"\x02\x40")
       self.get(OWNER)
       self.raw(b"\x50\x0d\x00")

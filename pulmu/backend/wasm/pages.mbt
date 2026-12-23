@@ -72,17 +72,25 @@ fn translation_bank(step : @ir.Step, a : Int32) -> Int32 {
 }
 
 ///|
+priv enum StripePlan {
+  Single
+  Pair
+  Window
+}
+
+///|
 /// Prefer inline memory checks when a loop can stay in the module
 /// and reuse a different bank for each register-based data stream.
 /// Leaving for a callee loses that state.
 /// This is a layout hint. Access permissions and lock ownership are
 /// always checked against the actual addresses at runtime.
-fn memory_loop(blocks : Array[@cfg.Block]) -> (Bool, Bool) {
+fn memory_loop(blocks : Array[@cfg.Block]) -> StripePlan? {
   guard blocks.any(b => b.successors.contains(blocks[0].pc)) else {
-    return (false, false)
+    return None
   }
   let mut stack = false
-  let mut data = false
+  let mut data = 0
+  let mut loaded = 0
   let starts = Map([])
   for b in blocks {
     starts[b.pc] = true
@@ -92,26 +100,50 @@ fn memory_loop(blocks : Array[@cfg.Block]) -> (Bool, Bool) {
     if last.branches &&
       !last.stores.is_empty() &&
       !b.successors.any(pc => pc != last.next && starts.contains(pc)) {
-      return (false, false)
+      return None
     }
     for s in b.steps {
+      // A store based on a pointer that is itself fetched from memory
+      // can move between pages on every iteration. Keep the simpler
+      // pair of stripes for stable destinations such as a stack slot.
+      for (reg, id) in s.writes {
+        if reg < @ir.PC &&
+          id >= @ir.SLOTS &&
+          s.nodes[id - @ir.SLOTS] is Load(ptr, _, 8) &&
+          ptr >= @ir.SLOTS &&
+          s.nodes[ptr - @ir.SLOTS] is Check(addr, _, _, _) &&
+          translation_bank(s, addr) != BANK {
+          loaded = loaded | (1 << reg)
+        }
+      }
       for n in s.nodes {
         guard n is Check(a, _, _, write) else { continue }
         let bank = translation_bank(s, a)
         if bank == 0 {
-          return (false, false)
+          return None
         }
         if write {
           if bank == BANK {
             stack = true
           } else {
-            data = true
+            let bit = if bank >= STREAM_BANK {
+              (bank - STREAM_BANK) / 6
+            } else {
+              @ir.PC
+            }
+            data = data | (1 << bit)
           }
         }
       }
     }
   }
-  (true, stack && data)
+  if !stack || data == 0 {
+    Some(Single)
+  } else if (data & loaded) != 0 {
+    Some(Window)
+  } else {
+    Some(Pair)
+  }
 }
 
 ///|

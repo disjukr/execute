@@ -10,7 +10,7 @@ priv struct Code {
   paged : Bool
   short_access : Bool
   batch : Bool
-  dual : Bool
+  stripes : StripePlan
   probe : Bool
   mut bank : Int32
   relocate : (UInt64, Bool)?
@@ -28,6 +28,7 @@ priv struct Code {
   lock_calls : Array[Int32]
   take_calls : Array[Int32]
   drop_calls : Array[Int32]
+  batch_calls : Array[Int32]
   split_calls : Array[Int32]
   read_calls : Array[Int32]
   version_calls : Array[Int32]
@@ -44,7 +45,7 @@ fn Code::new(
   paged~ : Bool = false,
   short_access~ : Bool = false,
   batch~ : Bool = false,
-  dual~ : Bool = false,
+  stripes~ : StripePlan = Single,
   probe~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
 ) -> Code {
@@ -56,7 +57,7 @@ fn Code::new(
     paged,
     short_access,
     batch,
-    dual,
+    stripes,
     probe,
     bank: 0,
     relocate,
@@ -78,6 +79,7 @@ fn Code::new(
     lock_calls: [],
     take_calls: [],
     drop_calls: [],
+    batch_calls: [],
     split_calls: [],
     read_calls: [],
     version_calls: [],
@@ -237,12 +239,19 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   let split = read || !self.split_calls.is_empty()
   // One copy of the contention loop and saturating release per baseline
   // module. Keep these helpers after the optional split and pair routines.
-  let guards = !self.take_calls.is_empty() || !self.drop_calls.is_empty()
+  let batch = !self.batch_calls.is_empty()
+  let guards = batch ||
+    !self.take_calls.is_empty() ||
+    !self.drop_calls.is_empty()
   let count = 1 +
     pair.to_int() +
     split.to_int() +
     read.to_int() +
+    batch.to_int() +
     2 * guards.to_int()
+  for offset in self.batch_calls {
+    self.bytes[offset] = (imported + count - 3).to_byte()
+  }
   for offset in self.take_calls {
     self.bytes[offset] = (imported + count - 2).to_byte()
   }
@@ -341,6 +350,9 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   if read {
     m.op(0)
   }
+  if batch {
+    m.op(guard_type + 1)
+  }
   if guards {
     m.op(guard_type)
     m.op(guard_type + 1)
@@ -389,6 +401,9 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   }
   if read {
     functions.payload(sample_load(imported + 1, imported + 2))
+  }
+  if batch {
+    functions.payload(drop_set())
   }
   if guards {
     let take = Code::new(short_access=true, versioned=true)

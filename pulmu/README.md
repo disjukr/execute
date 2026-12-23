@@ -182,8 +182,11 @@ and even a suspended peer selects the synchronized CPU on the next call.
 Baseline loops may retain a versioned stripe across ordinary stores
 and sample reads of another stripe without waiting. For loops writing
 both stack and data, a nonblocking exchange can acquire a second stripe.
-The loop releases both before a page callback, a blocking acquisition,
-a barrier or any exit.
+When the destination follows a pointer loaded from memory, Tier 1 may
+track several data stripes in a sliding 64-bit mask instead. Each bit
+corresponds to an acquired lock at its exact physical stripe. Moving the
+window releases the old set. Every loop releases all its stripes before
+a page callback, a blocking acquisition, a barrier or any exit.
 Backedges periodically publish
 even in a polling loop, independently of the remaining CPU budget.
 

@@ -408,11 +408,9 @@ pub fn emit(
       b.successors.contains(b.pc) || b.successors.contains(blocks[0].pc)
     }) &&
     blocks.any(b => b.steps.any(s => !s.barrier && !s.stores.is_empty()))
-  let (banked_loop, dual) = if batch {
-    memory_loop(blocks)
-  } else {
-    (false, false)
-  }
+  let banks = if batch { memory_loop(blocks) } else { None }
+  let banked_loop = banks is Some(_)
+  let stripes = banks.unwrap_or(Single)
   let c = Code::new(
     compact=true,
     shared~,
@@ -421,8 +419,8 @@ pub fn emit(
     relocate~,
     short_access~,
     batch~,
-    dual~,
-    probe=dual && outline,
+    stripes~,
+    probe=outline && stripes is (Pair | Window),
   )
   let across = paged &&
     image is Some(source) &&
@@ -432,6 +430,13 @@ pub fn emit(
   if batch {
     c.get(BUDGET)
     c.set(ACQUIRED_FUEL)
+    if stripes is Window {
+      // The window and all lock addresses must agree in their low
+      // six bits, even if the lock base is only eight-byte aligned.
+      c.get(FRAME)
+      c.mem(0x29, 3, (@ir.SLOTS + 2) * 8)
+      c.set(WINDOW_BASE)
+    }
   }
   if across {
     // Paged entry ABI: the third argument carries the validated epoch.
