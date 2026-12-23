@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Compare the shipping process adapters with identical single-threaded
+// Compare the shipping process adapters with identical
 // Windows programs. No Pulmu broker, higher-tier compiler or DLL pack.
 // The in-process broker compiles synchronously and installs on the next
 // worker slice. Use dev:helltaker --tier1 for real asynchronous workers.
@@ -29,16 +29,32 @@ function runtime(root,standalone) {
   const cpuCompiler=standalone ? new WebAssembly.Module(sections[0]) : undefined;
   const source=["process-services.js","pe.js","api-set-schema.js","run.js"]
     .map(name=>read(name).toString("utf8")).join("\n");
-  const run=new Function(source+"\nreturn runExecutable")();
-  return {root,module,cpuCompiler,run,sha256:digest(image)};
+  const [run,create]=new Function(source+"\nreturn [runExecutable,RPC_THREAD_CREATE]")();
+  return {root,module,cpuCompiler,run,create,sha256:digest(image)};
 }
 
-async function launch({module,cpuCompiler,run},file,libraries,probe) {
+async function launch({module,cpuCompiler,run,create},file,libraries,probe) {
   const pending=new Map(),slices=[];
   let core,stats,modules=0,bytes=0,calls=0,handbacks=0;
   const execution={attach(c){core=c;},beginMapping:noop,endMapping:noop,
     release:noop,acquire:noop,checkpoint:noop};
   const timing={bindCycles:noop,resume:noop,pause:noop,elapsed:now};
+  // Register a suspended peer in each real process so the measured
+  // thread uses shared memory. No second worker or scheduling noise.
+  let registered=false;
+  const peerHandle=0x480, peerId=237;
+  const peer=options.peer ? {
+    registerThread({tid}) {
+      assert.equal(tid,peerId);
+      assert(!registered);
+      registered=true;
+    },
+    request({op,handle}) {
+      assert.equal(op,create);
+      assert.equal(handle,1,"Expected a suspended thread");
+      return {status:0,values:[peerHandle,peerId]};
+    },
+  } : undefined;
   // One producer and one subscriber. Publication already queues its
   // module, so a following request for that generation needs no reply.
   const jit={
@@ -51,6 +67,13 @@ async function launch({module,cpuCompiler,run},file,libraries,probe) {
     hasNotifications:()=>false,
     traceCpu:probe && cpuCompiler ? event=>{if (event.final) stats=event;} : undefined,
     install(c) {
+      if (peer && !slices.length) {
+        // Keep normal standalone DLL resolution and teardown intact.
+        Object.assign(processOptions,peer);
+        try { assert.equal(c.CreateThread(0n,0n,c.pc(),0n,4,0n),BigInt(peerHandle)); }
+        finally { delete processOptions.request; delete processOptions.registerThread; }
+        assert(registered);
+      }
       slices.push({ms:now(),charged:Number(c.threadInstructionCharge())});
       if (!pending.size) return;
       const table=c.jitTable;
@@ -76,8 +99,9 @@ async function launch({module,cpuCompiler,run},file,libraries,probe) {
       pending.clear();
     },
   };
+  const processOptions={cpuCompiler,libraries,jit,execution,timing};
   const begin=now();
-  const exit=await run(module,file,noop,{cpuCompiler,libraries,jit,execution,timing});
+  const exit=await run(module,file,noop,processOptions);
   const end=now();
   assert.equal(exit,42);
   assert.equal(core.pulmuRetired?.()??0n,0n,"Unexpected legacy optimization");
@@ -142,13 +166,14 @@ async function compare(name,file,engines,libraries,rounds,probe,reverse) {
 }
 
 const {values:options,positionals}=parseArgs({allowPositionals:true,options:{
-  kwemu:{type:"string"},pulmu:{type:"string"},rounds:{type:"string"},out:{type:"string"},
+  kwemu:{type:"string"},pulmu:{type:"string"},rounds:{type:"string"},out:{type:"string"},peer:{type:"boolean"},
   all:{type:"boolean"},controls:{type:"boolean"},cold:{type:"boolean"},fanout:{type:"boolean"},detail:{type:"boolean"},help:{type:"boolean"},
 }});
 if (options.help) {
-  console.log("node dev/bench-tier1.mjs [--kwemu DIR] [--pulmu DIR] [--rounds N] [--detail] [--out JSON] [--all | --controls | --cold | --fanout | CASE...]\n"+
+  console.log("node dev/bench-tier1.mjs [--kwemu DIR] [--pulmu DIR] [--rounds N] [--detail] [--peer] [--out JSON] [--all | --controls | --cold | --fanout | CASE...]\n"+
     "Both directories must be built with --with-tests. Omit to use the Windows development runtimes.\n"+
     "--detail uses wat2wasm for a separate call-count run. --all runs "+fixtures.join(", ")+".\n"+
+    "--peer registers a suspended guest thread in both processes before timing. Only the main thread runs.\n"+
     "--controls uses Zig to vary one factor at a time. Cases include "+controls.join(", ")+".\n"+
     "--cold uses Zig to test distinct loops with varying trip counts. Cases include "+cold.join(", ")+".\n"+
     "--fanout varies the number of indirect call targets at a fixed call count. Cases include "+fanout.join(", ")+".");
@@ -169,7 +194,7 @@ if (options.help) {
   const libraries=Object.fromEntries(["kernelbase","ucrtbase","shlwapi","gdi32","user32","ole32",
     "combase","rpcrt4","version","oleaut32","shell32"].map(name=>
       [name+".dll",readFileSync(join(engines[0].root,"assets",name+".dll"))]));
-  const report={node:process.version,v8:process.versions.v8,cpu:cpus()[0].model,rounds,
+  const report={node:process.version,v8:process.versions.v8,cpu:cpus()[0].model,rounds,peer:!!options.peer,
     engines:engines.map(({root,sha256})=>({root,sha256})),results:[]};
   console.log("Median execution ms (kwemu, Pulmu) | Pulmu / kwemu | middle ns per instruction (kwemu, Pulmu)");
   for (const [i,name] of cases.entries()) {
