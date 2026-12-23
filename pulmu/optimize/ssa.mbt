@@ -29,7 +29,7 @@ fn effects(s : @ir.Step) -> Bool {
 ///|
 fn compact(
   s : @ir.Step,
-  v : Values,
+  v : Values?,
   single : Array[Int32],
   redundant : Map[Int32, Bool]?,
 ) -> @ir.Step {
@@ -75,7 +75,13 @@ fn compact(
         width <= 4096 &&
         (
           (aligned && (width & (width - 1)) == 0) ||
-          @bounds.within_page((v.bits(address).may & 4095UL).to_int(), width)
+          (
+            v is Some(facts) &&
+            @bounds.within_page(
+              (facts.bits(address).may & 4095UL).to_int(),
+              width,
+            )
+          )
         ) {
         single.push(@ir.SLOTS + nodes.length())
       }
@@ -158,7 +164,7 @@ fn fuse(
       writes,
       stores,
     },
-    v,
+    Some(v),
     single_page,
     redundant,
   )
@@ -170,6 +176,78 @@ fn fuse(
     inputs[pair.0] = outputs[i]
   }
   ({ start, end, step, single_page, }, next)
+}
+
+///|
+/// A baseline region has a single budget guard. Keep every fault and
+/// code-store boundary, but only compute register versions that can
+/// escape between those boundaries. No value numbering or dataflow
+/// across blocks is needed on the thread that requested compilation.
+pub fn baseline(steps : Array[@ir.Step]) -> Array[Fragment] {
+  let parts = []
+  let mut start = 0
+  for end = 1; end <= steps.length(); end = end + 1 {
+    if !boundary(steps, end, true) {
+      continue
+    }
+    let single_page = []
+    let step = if end == start + 1 {
+      steps[start]
+    } else {
+      // Only the first instruction can read memory. A store always
+      // ends a fragment, so this multi-instruction case has no stores.
+      let args = FixedArray::makei(@ir.SLOTS, i => i)
+      let nodes = []
+      for i = start; i < end; i = i + 1 {
+        let offset = nodes.length()
+        fn resolve(id : Int32) -> Int32 {
+          if id < @ir.SLOTS {
+            args[id]
+          } else {
+            id + offset
+          }
+        }
+        for n in steps[i].nodes {
+          nodes.push(map_inputs(n, resolve))
+        }
+        // Read every old version before replacing any (e.g. XCHG).
+        let updates = steps[i].writes.map(pair => resolve(pair.1))
+        for j, pair in steps[i].writes {
+          args[pair.0] = updates[j]
+        }
+      }
+      let writes = []
+      for slot, value in args {
+        if slot != value {
+          writes.push((slot, value))
+        }
+      }
+      compact(
+        {
+          ..steps[end - 1],
+          barrier: steps[start].barrier,
+          pc: steps[start].pc,
+          nodes,
+          writes,
+        },
+        None,
+        single_page,
+        None,
+      )
+    }
+    parts.push({ start, end, step, single_page, })
+    start = end
+  }
+  parts
+}
+
+///|
+fn boundary(steps : Array[@ir.Step], i : Int32, split_stores : Bool) -> Bool {
+  i == steps.length() ||
+  steps[i - 1].branches ||
+  steps[i - 1].event is Some(_) ||
+  (split_stores && !steps[i - 1].stores.is_empty()) ||
+  effects(steps[i])
 }
 
 ///|
@@ -197,10 +275,7 @@ fn analyze(
   let mut memory = if private_memory { Some(Memory::new()) } else { None }
   let mut start = 0
   for i = 1; i <= steps.length(); i = i + 1 {
-    if i == steps.length() ||
-      steps[i - 1].branches ||
-      (split_stores && !steps[i - 1].stores.is_empty()) ||
-      effects(steps[i]) {
+    if boundary(steps, i, split_stores) {
       let barrier = steps[start].barrier
       let (fragment, next) = fuse(
         steps,

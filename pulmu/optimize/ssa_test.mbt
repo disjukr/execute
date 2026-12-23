@@ -31,6 +31,25 @@ test "overwrite flags and fold repeated updates without emitting intermediate va
 }
 
 ///|
+test "live baseline drops overwritten flags and stops before faults and after stores" {
+  // add eax,1 / sub eax,5 / mov ecx,[rbx] / xor ecx,ecx / mov [rbx],eax / inc eax
+  let steps = sequence(
+    b"\x83\xc0\x01\x83\xe8\x05\x8b\x0b\x31\xc9\x89\x03\xff\xc0",
+  )
+  let parts = @optimize.baseline(steps)
+  assert_eq(parts.length(), 4)
+  assert_eq(parts[0].end, 2)
+  assert_true(
+    parts[0].step.nodes.length() <
+    steps[0].nodes.length() + steps[1].nodes.length(),
+  )
+  assert_eq(parts[1].end, 4)
+  assert_true(parts[1].step.nodes.any(n => n is Load(_, _, 4)))
+  assert_eq(parts[2].step.stores.length(), 1)
+  assert_eq(parts[3].start, 5)
+}
+
+///|
 test "retain the previous state on a fault, including a dead load" {
   let steps = sequence(b"\x48\xff\xc0\x8b\x0b\x31\xc9\x89\x03")
   let fragments = @optimize.optimize(steps)

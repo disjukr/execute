@@ -241,6 +241,26 @@ pub fn emit(
         }
       }
       c.aliases = None
+    } else if deopt && block.steps.length() > 1 {
+      // A short quantum resumes at this block's committed PC. Direct
+      // branches and loop backedges must pass through the same guard.
+      c.get(BUDGET)
+      c.get(RETIRED)
+      c.op(0x7d)
+      c.lit(block.steps.length().to_uint64())
+      c.raw(b"\x54\x04\x40")
+      c.lit(24UL)
+      c.set(STOP)
+      c.with_index(0x0c, depth + 1)
+      c.op(0x0b)
+      for fragment in @optimize.baseline(block.steps) {
+        c.step(
+          fragment.step,
+          depth,
+          fragment.end - fragment.start,
+          single=Some(fragment.single_page),
+        )
+      }
     } else {
       for i, step in block.steps {
         if i != 0 {

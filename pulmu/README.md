@@ -106,7 +106,10 @@ guest storage. A zero budget changes neither registers nor guest memory.
 Indirect targets are linked on demand, including modified return targets.
 The single mapping interface is for CPU tests and isolated functions.
 
-Tier 1 compiles the decoded steps in order. Use `{ tier: 2 }` for local
+Tier 1 compiles the decoded steps in order. With the live interpreter
+and `deopt: true`, it checks the budget once per block and removes
+overwritten values between fault and store boundaries. A short budget
+resumes in the interpreter at the committed block entry. Use `{ tier: 2 }` for local
 SSA, constant folding, value numbering and dead value elimination. A
 fragment can have memory effects only in its first instruction. A
 short instruction budget uses the original steps for the last prefix.
