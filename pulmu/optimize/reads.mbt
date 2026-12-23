@@ -20,7 +20,7 @@ fn scalar_read(s : @ir.Step) -> Read? {
   for i, node in s.nodes {
     match node {
       Check(a, width, false, false) => {
-        if a == @ir.SP && checked is None && width is (2 | 8) {
+        if a < @ir.PC && checked is None && width is (1 | 2 | 4 | 8) {
           checked = Some(Read::{
             base: a,
             displacement: 0UL,

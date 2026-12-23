@@ -225,17 +225,29 @@ fn Step::address(
   lea~ : Bool = false,
   delta~ : Int32? = None,
 ) -> Int32 {
-  let mut v = self.lit(addr.displacement.to_int64().reinterpret_as_uint64())
-  if addr.base >= 0 {
+  // Keep a bare register as an input. Rebuilding it as 0 + base
+  // costs two nodes on every ordinary load and store.
+  let displacement = addr.displacement.to_int64().reinterpret_as_uint64()
+  let mut v = if addr.base >= 0 {
     let base = if addr.base == PC {
       self.code_address(self.next)
     } else {
       addr.base
     }
-    v = self.bin(Add, v, base)
+    if displacement == 0UL {
+      base
+    } else {
+      self.bin(Add, self.lit(displacement), base)
+    }
+  } else {
+    self.lit(displacement)
   }
   if addr.index >= 0 {
-    let idx = self.bin(Shl, addr.index, self.lit(addr.shift.to_uint64()))
+    let idx = if addr.shift == 0 {
+      addr.index
+    } else {
+      self.bin(Shl, addr.index, self.lit(addr.shift.to_uint64()))
+    }
     v = self.bin(Add, v, idx)
   }
   if delta is Some(extra) {
