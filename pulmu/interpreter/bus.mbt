@@ -148,22 +148,28 @@ fn Cpu::bus_load(
 }
 
 ///|
-fn Cpu::bus_store(self : Cpu, bus : Bus, store : @ir.Store) -> Unit {
-  let p = self.values[store.address]
-  let value = self.values[store.value]
-  let start = (p & 4095UL).to_int() + store.offset
-  if start + store.bytes <= 4096 {
-    ignore((bus.store)(p + store.offset.to_uint64(), store.bytes, value))
+fn Cpu::bus_store(
+  self : Cpu,
+  bus : Bus,
+  ptr : Int32,
+  offset : Int32,
+  bytes : Int32,
+  value : UInt64,
+) -> Unit {
+  let p = self.values[ptr]
+  let start = (p & 4095UL).to_int() + offset
+  if start + bytes <= 4096 {
+    ignore((bus.store)(p + offset.to_uint64(), bytes, value))
     return
   }
-  let second = self.second[store.address]
+  let second = self.second[ptr]
   if start >= 4096 {
-    ignore((bus.store)(second + (start - 4096).to_uint64(), store.bytes, value))
+    ignore((bus.store)(second + (start - 4096).to_uint64(), bytes, value))
     return
   }
-  for i in 0..<store.bytes {
+  for i in 0..<bytes {
     let at = if start + i < 4096 {
-      p + (store.offset + i).to_uint64()
+      p + (offset + i).to_uint64()
     } else {
       second + (start + i - 4096).to_uint64()
     }

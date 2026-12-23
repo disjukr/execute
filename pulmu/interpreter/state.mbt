@@ -40,7 +40,9 @@ pub fn Cpu::new(
   paged~ : Bool = false,
   bus~ : Bus? = None,
 ) -> Cpu {
-  let values = FixedArray::make(@ir.SLOTS, 0UL)
+  // One translated operand is enough for the decoded warmup path.
+  let capacity = if bus is Some(_) { @ir.SLOTS + 1 } else { @ir.SLOTS }
+  let values = FixedArray::make(capacity, 0UL)
   values[@ir.REST] = 0x202UL
   values[@ir.MXCSR] = 0x1f80UL
   values[@ir.FCW] = 0x37fUL
@@ -49,7 +51,11 @@ pub fn Cpu::new(
     data: FixedArray::make(size, 0),
     data_base,
     bus,
-    second: [],
+    second: if bus is Some(_) {
+      FixedArray::make(capacity, 0UL)
+    } else {
+      []
+    },
     held: false,
     low_lock: 0UL,
     high_lock: 0UL,

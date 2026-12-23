@@ -141,7 +141,13 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
   for store in step.stores {
     if self.bus is Some(bus) {
       self.acquire(bus, store.address)
-      self.bus_store(bus, store)
+      self.bus_store(
+        bus,
+        store.address,
+        store.offset,
+        store.bytes,
+        v[store.value],
+      )
       if !step.barrier {
         self.release()
       }
@@ -221,27 +227,50 @@ pub fn Cpu::run(
         counts[pc] = count + 1
       }
     }
-    let step = image.step(pc, retain~, scratch=self.scratch) catch {
+    let fetched = image.fetch(pc, retain) catch {
       e => {
         self.stop = Decode(e)
         return retired
       }
     }
-    entry = step.branches
-    let ok = self.execute(step)
-    self.release()
-    if !ok {
-      return retired
+    let mut next = 0UL
+    let op = if threshold > 0 &&
+      image.long_mode &&
+      fetched is Decoded(ins) &&
+      self.bus is Some(bus) {
+      next = pc + ins.len.to_uint64()
+      self.direct(bus, ins, next)
+    } else {
+      Graph
     }
-    if step.event is Some(event) {
-      self.stop = System(event)
-      return retired + 1UL
+    match op {
+      Graph => {
+        let step = image.resolve(pc, fetched, retain, self.scratch)
+        entry = step.branches
+        let ok = self.execute(step)
+        self.release()
+        if !ok {
+          return retired
+        }
+        if step.event is Some(event) {
+          self.stop = System(event)
+          return retired + 1UL
+        }
+        if entry && retain && threshold > 0 && !(self.stop is CodeChanged) {
+          image.observe(step, self.values[@ir.PC])
+        }
+        next = step.next
+      }
+      Faulted => return retired
+      _ => {
+        entry = !(op is FallThrough)
+        if op is Dynamic && retain {
+          image.observe_indirect(pc, self.values[@ir.PC])
+        }
+      }
     }
     if self.stop is CodeChanged {
       return retired + 1UL
-    }
-    if entry && retain && threshold > 0 {
-      image.observe(step, self.values[@ir.PC])
     }
     retired += 1UL
     if entry && !retain && threshold > 1 && !one_block {
@@ -259,13 +288,7 @@ pub fn Cpu::run(
             !(packed is Some(bits) && linked(bits, target))
           )
         ) {
-        retired += self.countdown(
-          image,
-          target,
-          pc,
-          step.next,
-          budget - retired,
-        )
+        retired += self.countdown(image, target, pc, next, budget - retired)
       }
     }
   }

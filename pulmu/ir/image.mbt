@@ -7,7 +7,7 @@ pub struct Image {
   code : Bytes
   base : UInt64
   long_mode : Bool
-  priv cache : FixedArray[FixedArray[Step?]?]
+  priv cache : FixedArray[FixedArray[Fetched?]?]
   priv mut step_count : Int32
   priv jumps : Map[Int32, (UInt64, UInt64)]
 }
@@ -42,15 +42,24 @@ pub fn Image::observe(self : Image, step : Step, target : UInt64) -> Unit {
         _ => ()
       }
     }
-    let offset = (step.pc - self.base).to_int()
-    match self.jumps.get(offset) {
-      Some((first, _)) =>
-        if first != target {
-          self.jumps[offset] = (target, first)
-        }
-      None => self.jumps[offset] = (target, target)
-    }
+    self.observe_indirect(step.pc, target)
     return
+  }
+}
+
+///|
+pub fn Image::observe_indirect(
+  self : Image,
+  pc : UInt64,
+  target : UInt64,
+) -> Unit {
+  let offset = (pc - self.base).to_int()
+  match self.jumps.get(offset) {
+    Some((first, _)) =>
+      if first != target {
+        self.jumps[offset] = (target, first)
+      }
+    None => self.jumps[offset] = (target, target)
   }
 }
 
@@ -65,14 +74,18 @@ pub fn Image::contains(self : Image, pc : UInt64) -> Bool {
 }
 
 ///|
-/// A cached step owns all its arrays. An unretained step borrowing a
-/// buffer is only valid until the next use of that buffer.
-pub fn Image::step(
+/// Keep a decoded instruction until a consumer needs its graph.
+pub enum Fetched {
+  Decoded(@x86.Instruction)
+  Lifted(Step)
+}
+
+///|
+pub fn Image::fetch(
   self : Image,
   pc : UInt64,
-  retain~ : Bool = true,
-  scratch~ : StepBuffer? = None,
-) -> Step raise @x86.DecodeError {
+  retain : Bool,
+) -> Fetched raise @x86.DecodeError {
   if !self.contains(pc) {
     raise @x86.Truncated
   }
@@ -83,14 +96,9 @@ pub fn Image::step(
   if row is Some(group) && group[offset & 127] is Some(step) {
     return step
   }
-  let ins = @x86.decode(self.code, offset, long_mode=self.long_mode)
-  if !retain && scratch is Some(buffer) {
-    buffer.nodes.clear()
-    buffer.writes.clear()
-    buffer.stores.clear()
-    return lift_into(ins, pc, self.long_mode, buffer)
-  }
-  let step = lift(ins, pc, long_mode=self.long_mode)
+  let decoded = Decoded(
+    @x86.decode(self.code, offset, long_mode=self.long_mode),
+  )
   if retain {
     let group = match row {
       Some(cells) => cells
@@ -100,10 +108,52 @@ pub fn Image::step(
         cells
       }
     }
-    group[offset & 127] = Some(step)
+    group[offset & 127] = Some(decoded)
     self.step_count += 1
   }
+  decoded
+}
+
+///|
+/// A cached step owns all its arrays. An unretained step borrowing a
+/// buffer is only valid until the next use of that buffer.
+pub fn Image::resolve(
+  self : Image,
+  pc : UInt64,
+  fetched : Fetched,
+  retain : Bool,
+  scratch : StepBuffer?,
+) -> Step {
+  let ins = match fetched {
+    Decoded(ins) => ins
+    Lifted(step) => return step
+  }
+  if !retain && scratch is Some(buffer) {
+    buffer.nodes.clear()
+    buffer.writes.clear()
+    buffer.stores.clear()
+    return lift_into(ins, pc, self.long_mode, buffer)
+  }
+  let step = lift(ins, pc, long_mode=self.long_mode)
+  let offset = (pc - self.base).to_int()
+  if retain &&
+    self.contains(pc) &&
+    self.cache[offset >> 7] is Some(group) &&
+    group[offset & 127] is Some(saved) &&
+    physical_equal(saved, fetched) {
+    group[offset & 127] = Some(Lifted(step))
+  }
   step
+}
+
+///|
+pub fn Image::step(
+  self : Image,
+  pc : UInt64,
+  retain~ : Bool = true,
+  scratch~ : StepBuffer? = None,
+) -> Step raise @x86.DecodeError {
+  self.resolve(pc, self.fetch(pc, retain), retain, scratch)
 }
 
 ///|
