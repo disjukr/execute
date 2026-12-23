@@ -136,6 +136,37 @@ fn write_gpr(v : FixedArray[UInt64], i : Int32, w : Int32, n : UInt64) -> Unit {
 }
 
 ///|
+/// The versioned adapter takes an XMM slot number for a full-width
+/// transfer. Split operands still use the lifted two-page checks.
+fn Cpu::wide_move(
+  self : Cpu,
+  bus : Bus,
+  addr : UInt64,
+  aligned : Bool,
+  slot : Int32,
+  store : Bool,
+) -> Direct {
+  if aligned && (addr & 15UL) != 0UL {
+    self.stop = Unaligned(addr)
+    return Faulted
+  }
+  guard bus.access is Some(access) else { return Graph }
+  let width = if store { -16 } else { 16 }
+  match access(bus.frame, addr, width, slot.to_uint64(), self.values) {
+    0UL => FallThrough
+    1UL => {
+      self.stop = CodeChanged
+      FallThrough
+    }
+    7UL | 8UL => {
+      self.stop = if store { WriteFault(addr) } else { ReadFault(addr) }
+      Faulted
+    }
+    _ => Graph
+  }
+}
+
+///|
 /// Common Win64 warmup instructions need no graph. Commit registers
 /// only after every faulting operand has succeeded.
 fn Cpu::direct(
@@ -212,6 +243,51 @@ fn Cpu::direct(
       v[i] = n
     }
     Lea(Reg(i), a) if w >= 32 => v[i] = offset(v, a, next, true) & @ir.mask(w)
+    ScalarMove(Xmm(i), Xmm(j), clear) => {
+      let slot = @ir.XMM + i * 2
+      let mask = @ir.mask(w)
+      let low = v[@ir.XMM + j * 2] & mask
+      if clear {
+        v[slot] = low
+        v[slot + 1] = 0UL
+      } else {
+        v[slot] = (v[slot] & mask.lnot()) | low
+      }
+    }
+    ScalarMove(Xmm(i), Mem(a), _) => {
+      let n = self.word(bus, offset(v, a, next, false), w / 8)
+      if self.stop is ReadFault(_) {
+        return Faulted
+      }
+      v[@ir.XMM + i * 2] = n
+      v[@ir.XMM + i * 2 + 1] = 0UL
+    }
+    ScalarMove(Mem(a), Xmm(i), _) =>
+      if !self.put_word(
+          bus,
+          offset(v, a, next, false),
+          w / 8,
+          v[@ir.XMM + i * 2] & @ir.mask(w),
+        ) {
+        return Faulted
+      }
+    VectorMove(Xmm(i), Xmm(j), _) => {
+      v[@ir.XMM + i * 2] = v[@ir.XMM + j * 2]
+      v[@ir.XMM + i * 2 + 1] = v[@ir.XMM + j * 2 + 1]
+    }
+    VectorMove(Xmm(i), Mem(a), aligned) | VectorMove(Mem(a), Xmm(i), aligned) => {
+      let store = ins.op is VectorMove(Mem(_), _, _)
+      let result = self.wide_move(
+        bus,
+        offset(v, a, next, false),
+        aligned,
+        @ir.XMM + i * 2,
+        store,
+      )
+      if !(result is FallThrough) {
+        return result
+      }
+    }
     Extend(Reg(i), src, bits, signed) => {
       let n = self.source(bus, src, bits, next)
       if self.stop is ReadFault(_) {

@@ -22,6 +22,7 @@ pub fn adapter(
   types.raw(b"\x60\x03\x7e\x7e\x7e\x02\x7e\x7e")
   types.raw(b"\x60\x03\x7e\x7e\x7b\x02\x7b\x7e")
   // move(frame, addr, signed width, value, registers) -> status
+  // For a width of ±16 the value is the first of two XMM slots.
   types.raw(b"\x60\x05\x7e\x7e\x7f\x7e\x64\x02\x01\x7e")
   m.op(1)
   m.payload(types)
