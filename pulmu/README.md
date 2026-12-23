@@ -178,9 +178,11 @@ The interpreter, repairs and incoming shared modules retain their normal
 locks. Registering a second thread requires the mapping writer lease,
 and even a suspended peer selects the synchronized CPU on the next call.
 
-Baseline loops may retain one versioned stripe across ordinary stores
-and sample reads of another stripe without waiting. They publish it
-before a page callback, another acquisition, a barrier or any exit.
+Baseline loops may retain a versioned stripe across ordinary stores
+and sample reads of another stripe without waiting. For loops writing
+both stack and data, a nonblocking exchange can acquire a second stripe.
+The loop releases both before a page callback, a blocking acquisition,
+a barrier or any exit.
 Backedges periodically publish
 even in a polling loop, independently of the remaining CPU budget.
 
@@ -191,8 +193,12 @@ invocation. A frame change, pending upgrade or promotion returns to the
 dispatcher. A partial chain passes back its exact count and original
 epoch, including when the first memory guard fails. Explicit tracing
 uses the instrumented dispatcher for every invocation. With
-`follow: "observed"`, the baseline can link observed indirect targets
-and fuse a recurring round trip across two pages. The latter module
+`follow: "observed"`, the baseline can return to the interpreter on an
+already visited page and resume compiled code in the same chain. This
+requires a retained snapshot for the current generation. First visits
+and new compilation requests still go through the page dispatcher.
+The baseline can link observed indirect targets and fuse a recurring
+round trip across two pages. The latter module
 stays local to its worker. It checks the generation on page transitions
 and revalidates both executable snapshots, including any instruction
 suffix on the following page, after a mapping change. On targets

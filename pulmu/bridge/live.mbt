@@ -79,6 +79,7 @@ priv struct Live {
   next : FuncRef[(UInt64, UInt64) -> UInt64]
   mut current : FuncRef[(UInt64, UInt64) -> Bool]?
   mut pending : Bool
+  mut warmup : Int32
   mut caller : UInt64
   mut callee : UInt64
   mut edge_epoch : UInt64
@@ -145,6 +146,7 @@ pub fn connect(
     next,
     current: None,
     pending: false,
+    warmup: 0,
     caller: 0UL,
     callee: 0UL,
     edge_epoch: 0UL,
@@ -572,25 +574,98 @@ pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
     // an unrelated hot loop on the same page can re-enter compiled code.
     l.cpu.run(session.image, budget, one_block=threshold == -2)
   } else {
-    let packed = match page.packed {
-      Some(p) => Some(p.bits)
-      None => None
+    if sweep && threshold > 0 {
+      l.warmup = threshold
     }
-    l.cpu.run(
-      session.image,
-      budget,
-      visits=Some(page.visits),
-      threshold~,
-      packed~,
-      sweep~,
-    )
+    l.interpret(page, session.image, budget, threshold, sweep)
   }
   let stop = l.cpu.stop
   if sweep && n != 0UL && stop is Outside {
     page.exit_pc = Some(l.cpu.read(@ir.PC))
   }
+  // A known link can finish this same slice, even if the first
+  // instructions required interpretation. Only the original page
+  // can ask its caller to compile an as-yet untranslated entry.
+  if sweep &&
+    n != 0UL &&
+    threshold > 0 &&
+    (
+      stop is Outside ||
+      (stop is Promote && page.lookup(l.cpu.read(@ir.PC)) is Some(_))
+    ) {
+    l.cpu.save(l.bus, reason(Outside), 0UL)
+    let pc = (l.next)(l.bus.frame, page.epoch)
+    if pc == 0xffffffffffffffffUL {
+      return n
+    }
+    return n +
+      run_chain(budget - n, page.epoch, l.next, pc & 0xfffffffffffff000UL, pc)
+  }
   l.cpu.save(l.bus, reason(stop), fault_address(stop))
   n
+}
+
+///|
+fn Live::interpret(
+  l : Live,
+  page : Page,
+  image : @ir.Image,
+  budget : UInt64,
+  threshold : Int32,
+  sweep : Bool,
+) -> UInt64 {
+  let packed = match page.packed {
+    Some(p) => Some(p.bits)
+    None => None
+  }
+  l.cpu.run(
+    image,
+    budget,
+    visits=Some(page.visits),
+    threshold~,
+    packed~,
+    sweep~,
+  )
+}
+
+///|
+/// A typed chain can return to warmup without a trip to the page
+/// dispatcher. Require both a current snapshot and an earlier visit.
+/// First use still checks for host entries and ready page modules.
+fn Live::revisit(
+  l : Live,
+  pc : UInt64,
+  epoch : UInt64,
+  budget : UInt64,
+) -> UInt64? {
+  let base = pc & 0xfffffffffffff000UL
+  guard l.pages.get(base) is Some(page) &&
+    page.epoch == epoch &&
+    page.image is Some(image) &&
+    page.visits.get(pc) is Some(count) &&
+    count > 0 &&
+    count < l.warmup else {
+    return None
+  }
+  page.interpreted = true
+  l.cpu.restore(l.bus)
+  let n = l.interpret(page, image, budget, l.warmup, true)
+  if l.cpu.stop is Outside && n != 0UL {
+    page.exit_pc = Some(l.cpu.read(@ir.PC))
+  }
+  match l.cpu.stop {
+    // Only the host knows which page to compile. Leave an untouched
+    // frame on a miss at the first instruction. After making progress,
+    // look for a compiled successor before returning to the host.
+    Promote if n == 0UL => return None
+    Promote => l.cpu.save(l.bus, reason(Outside), 0UL)
+    // The caller may have entered on a different page. Resolve its
+    // missing suffix against the actual decoder's window.
+    Decode(Truncated) if image.code.length() == 4096 =>
+      l.cpu.save(l.bus, 10, base + 4096UL)
+    stop => l.cpu.save(l.bus, reason(stop), fault_address(stop))
+  }
+  Some(n)
 }
 
 ///|
@@ -690,20 +765,25 @@ pub fn run_chain(
     // when this slot did not name the exact PC and mapping generation.
     let slot = link_index(pc)
     let link = links[slot]
-    let entry = if link is Some(c) && c.pc == pc && c.epoch == epoch {
-      c
+    let resolved = if link is Some(c) && c.pc == pc && c.epoch == epoch {
+      link
     } else {
-      guard l.refill(pc, epoch, slot, link) is Some(target) else {
-        l.caller = previous
-        l.callee = pc
-        l.edge_epoch = epoch
-        break
-      }
-      target
+      l.refill(pc, epoch, slot, link)
     }
-    let n = (entry.code)(frame, origin, epoch, 0UL, budget - retired)
-    if entry.account {
-      l.account(entry, n)
+    let n = if resolved is Some(entry) {
+      let count = (entry.code)(frame, origin, epoch, 0UL, budget - retired)
+      if entry.account {
+        l.account(entry, count)
+      }
+      count
+    } else if l.warmup > 0 &&
+      l.revisit(pc, epoch, budget - retired) is Some(delta) {
+      delta
+    } else {
+      l.caller = previous
+      l.callee = pc
+      l.edge_epoch = epoch
+      break
     }
     retired += n
     if n == 0UL || retired >= budget {
