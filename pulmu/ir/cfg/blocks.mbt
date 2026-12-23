@@ -76,6 +76,7 @@ pub fn discover(
   paged~ : Bool = false,
   observed~ : Map[UInt64, Int32]? = None,
   neighbor~ : ((UInt64) -> @ir.Image?)? = None,
+  continuation~ : UInt64? = None,
   installed~ : Map[UInt64, Bool] = Map([]),
 ) -> Array[Block] {
   let starts : Map[UInt64, Bool] = Map([])
@@ -104,6 +105,18 @@ pub fn discover(
   }
   fn successors(source : @ir.Image, step : @ir.Step) -> Array[UInt64] {
     let edges = targets(step)
+    // A compiled caller exited to this newly warmed indirect callee,
+    // which returned to the continuation. The stack and actual PC
+    // remain authoritative if either edge changes again.
+    if source.base != image.base &&
+      continuation == Some(step.next) &&
+      step.branches &&
+      !step.stores.is_empty() &&
+      fixed_target(step) is None &&
+      entries.length() == 1 &&
+      !edges.contains(entries[0]) {
+      edges.push(entries[0])
+    }
     if follow &&
       observed is Some(_) &&
       step.branches &&

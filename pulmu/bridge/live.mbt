@@ -68,6 +68,9 @@ priv struct Live {
   bus : @interpreter.Bus
   pages : Map[UInt64, Page]
   links : FixedArray[Link?]
+  mut caller : UInt64
+  mut callee : UInt64
+  mut edge_epoch : UInt64
   ready : Array[UInt64]
   counters : FixedArray[UInt64]?
   records : Array[Sample]
@@ -121,6 +124,9 @@ pub fn connect(
     bus,
     pages: Map([]),
     links: FixedArray::make(LINK_COUNT, None),
+    caller: 0UL,
+    callee: 0UL,
+    edge_epoch: 0UL,
     ready: [],
     records: [],
     counters: if trace {
@@ -302,8 +308,16 @@ pub fn observe_branches(across : Bool) -> Unit {
       // Borrow only decoded pages that ran under the same generation.
       // Fuse a pair of pages whose entries warmed together. A hot shared
       // callee can otherwise pull a large subgraph into each of its callers.
-      let heat = page.visits.get(product.entries[0]).unwrap_or(0)
+      let root = product.entries[0]
+      let heat = page.visits.get(root).unwrap_or(0)
+      let paired = l.callee == root &&
+        l.edge_epoch == page.epoch &&
+        l.caller != root
+      if paired {
+        product.continuation = Some(l.caller)
+      }
       let mut peer = None
+      let mut rejoin = false
       product.neighbor = Some(fn(pc) {
         let base = pc & 0xfffffffffffff000UL
         guard (peer is None || peer == Some(base)) &&
@@ -312,6 +326,18 @@ pub fn observe_branches(across : Bool) -> Unit {
           return None
         }
         let visits = other.visits.get(pc).unwrap_or(0)
+        // A new indirect destination may be returning to a caller
+        // that has already compiled. Only reopen that page after
+        // observing the reverse transition from the exact entry.
+        if paired &&
+          (pc == l.caller || rejoin) &&
+          visits < 0 &&
+          other.entries.get(pc) is Some({ tier: 1, .. }) &&
+          other.image is Some(_) {
+          peer = Some(base)
+          rejoin = true
+          return other.image
+        }
         if visits >= 2 &&
           visits >= (if peer is Some(_) { heat / 2 } else { heat - 1 }) &&
           visits <= heat &&
@@ -493,6 +519,7 @@ pub fn run_chain(
   let mut retired = 0UL
   let mut origin = base
   let mut pc = start
+  let mut previous = start
   while true {
     // Keep a hit in the loop. Only cross the map and allocate a link
     // when this slot did not name the exact PC and mapping generation.
@@ -501,7 +528,12 @@ pub fn run_chain(
     let entry = if link is Some(c) && c.pc == pc && c.epoch == epoch {
       c.target
     } else {
-      guard l.refill(pc, epoch, slot, link) is Some(target) else { break }
+      guard l.refill(pc, epoch, slot, link) is Some(target) else {
+        l.caller = previous
+        l.callee = pc
+        l.edge_epoch = epoch
+        break
+      }
       target
     }
     let n = (entry.code)(frame, origin, epoch, 0UL, budget - retired)
@@ -531,6 +563,7 @@ pub fn run_chain(
     if n == 0UL || retired >= budget {
       break
     }
+    previous = pc
     pc = next(frame, epoch)
     if pc == 0xffffffffffffffffUL {
       break

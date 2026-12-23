@@ -7,6 +7,7 @@ priv struct Translation {
   starts : Array[UInt64]
   mut observed : Map[UInt64, Int32]?
   mut neighbor : ((UInt64) -> @ir.Image?)?
+  mut continuation : UInt64?
   mut bytes : Bytes
 }
 
@@ -17,6 +18,7 @@ let product : Translation = {
   starts: [],
   observed: None,
   neighbor: None,
+  continuation: None,
   bytes: b"",
 }
 
@@ -120,10 +122,12 @@ pub fn compile(
     paged~,
     observed=product.observed,
     neighbor=product.neighbor,
+    continuation=product.continuation,
     installed=product.installed,
   )
   product.observed = None
   product.neighbor = None
+  product.continuation = None
   product.entries.clear()
   product.installed.clear()
   product.starts.clear()
