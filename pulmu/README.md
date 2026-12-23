@@ -100,7 +100,10 @@ regions also import `env.fp` and `env.fpMeta` from `compiler.arithmetic`.
 These call the same MoonBit implementation as the interpreter directly
 from Wasm. For an adjacent SSE binary32 result and status pair, a
 complemented descriptor requests the status in the upper 32 bits of
-the result. Binary64 and x87 keep the separate metadata call. Supply a
+the result. For scalar SSE and packed binary64 arithmetic the emitter
+uses Wasm directly when precision is masked and sticky, rounding is to
+nearest and the data cannot raise another exception. Binary64 fallback
+and x87 keep the separate metadata call. Supply a
 separate compiler instance to each execution worker.
 Paged regions additionally import `env.page`. The memory's
 maximum comes from the memory descriptor supplied by the caller. The

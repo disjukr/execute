@@ -47,3 +47,87 @@ fn Code::float_binary(
   }
   self.float_bits(w)
 }
+
+///|
+/// Inside this block precision is both masked and already sticky.
+/// The result is speculative until all normal-range checks have passed.
+/// A rejected lane falls through to the complete SSE evaluator.
+fn Code::nearest_sse(
+  self : Code,
+  code : Int32,
+  a : Int32,
+  b : Int32,
+  ctrl : Int32,
+  dest : Int32,
+  meta : Int32,
+) -> Bool {
+  let op = code & 31
+  let kind = (code >> 11) & 7
+  guard (kind == @fp.F32 || kind == @fp.F64) &&
+    op >= @fp.ADD &&
+    op <= @fp.SQRT &&
+    code == @fp.code(op, kind, kind, kind, sse=true) else {
+    return false
+  }
+  let (width, mask, normal, infinity) = if kind == @fp.F32 {
+    (32, 0x7fffffffUL, 0x00800000UL, 0x7f800000UL)
+  } else {
+    (64, 0x7fffffffffffffffUL, 0x0010000000000000UL, 0x7ff0000000000000UL)
+  }
+  fn magnitude(id : Int32) -> Unit {
+    self.value(id)
+    self.lit(mask)
+    self.op(0x83)
+  }
+  fn reject_subnormal(id : Int32) -> Unit {
+    magnitude(id)
+    self.lit(1UL)
+    self.op(0x7d)
+    self.lit(normal - 1UL)
+    self.raw(b"\x54\x0d\x00")
+  }
+  self.raw(b"\x02\x40\x02\x40")
+  self.value(ctrl)
+  self.lit(0x7020UL)
+  self.op(0x83)
+  self.lit(0x1020UL)
+  self.raw(b"\x52\x0d\x00")
+  reject_subnormal(a)
+  if b != a {
+    reject_subnormal(b)
+  }
+  let action : @x86.FloatOp = match op {
+    @fp.ADD => FAdd
+    @fp.SUB => FSub
+    @fp.MUL => FMul
+    @fp.DIV => FDiv
+    _ => FSqrt
+  }
+  self.float_binary(action, width, a, if op == @fp.SQRT { a } else { b })
+  self.tee(dest)
+  self.lit(mask)
+  self.op(0x83)
+  self.tee(FP_PACKED)
+  // Rounding to the smallest normal can still signal underflow.
+  self.lit(normal + 1UL)
+  self.op(0x7d)
+  self.lit(infinity - normal - 1UL)
+  self.raw(b"\x5a\x04\x40")
+  self.get(FP_PACKED)
+  self.raw(b"\x50\x45\x0d\x01")
+  // A rounded zero from nonzero inputs can conceal inexact underflow.
+  if op == @fp.MUL || op == @fp.DIV {
+    magnitude(a)
+    self.op(0x50)
+    if op == @fp.MUL && b != a {
+      magnitude(b)
+      self.raw(b"\x50\x72")
+    }
+    self.raw(b"\x45\x0d\x01")
+  }
+  self.op(0x0b)
+  self.lit(0UL)
+  self.set(meta)
+  self.raw(b"\x0c\x01\x0b")
+  true
+}
