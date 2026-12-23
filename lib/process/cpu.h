@@ -22,8 +22,8 @@ typedef struct {
 typedef struct {
     uint64_t budget, icount;
     process_event ev;
-    /* Architectural slots, stop reason, fault address and memory lock. */
-    uint64_t frame[127];
+    /* Architectural slots, stop reason, fault address, lock base and mask. */
+    uint64_t frame[128];
     unsigned section_code;
 } process_cpu;
 #define PROCESS_CPU_SIZE sizeof(process_cpu)

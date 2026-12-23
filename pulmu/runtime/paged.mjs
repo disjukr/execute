@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { Compiler } from "./compiler.mjs";
-import { FRAME_BYTES, PC, STOP, FAULT, LOCK } from "./flat.mjs";
+import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
 const MASK = ~4095n;
@@ -70,19 +70,22 @@ export class PagedCpu {
   #space;
   #frame;
   #lock;
+  #lockMask;
   #maximum;
   #longMode;
   #live;
   #warmup;
   #version;
-  constructor(module, { space, frame = 0n, maximum, lock = null, longMode = true, ...options }) {
+  constructor(module, { space, frame = 0n, maximum, lock = null, lockMask = 0n, longMode = true, ...options }) {
     const { memory } = space;
     const end = frame + BigInt(FRAME_BYTES), limit = BigInt(memory.buffer.byteLength);
     if (frame < 0n || frame % 8n || end > limit ||
-        (lock !== null && (lock < 0n || lock % 4n || lock + 4n > limit || (lock < end && frame < lock + 4n))))
+        lockMask < 0n || lockMask % 64n || (lock === null && lockMask) ||
+        (lock !== null && (lock < 0n || lock % 4n || lock + lockMask + 4n > limit ||
+          (lock < end && frame < lock + lockMask + 4n))))
       throw new RangeError("Invalid paged CPU storage");
     space.reserve?.(frame, BigInt(FRAME_BYTES));
-    if (lock !== null) space.reserve?.(lock, 4n);
+    if (lock !== null) space.reserve?.(lock, lockMask + 4n);
     this.#compiler = new Compiler(module);
     this.#space = space;
     this.#env = { memory, page: space.page, ...this.#compiler.arithmetic };
@@ -90,9 +93,11 @@ export class PagedCpu {
     this.#maximum = maximum;
     this.#frame = frame;
     this.#lock = lock;
+    this.#lockMask = lockMask;
     this.#longMode = longMode;
     this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);
     this.frame[LOCK] = lock ?? 0n;
+    this.frame[LOCK_MASK] = lockMask;
     this.#warmup = options.tier === 0 ? 0 : options.warmup ?? 0;
     if (this.#warmup || options.tier === 0) {
       this.#live = this.#compiler.connect(frame, maximum, this.#env, lock !== null, options.trace);
@@ -109,12 +114,13 @@ export class PagedCpu {
     if (frame === this.#frame) return;
     const end = frame + BigInt(FRAME_BYTES), memory = this.#env.memory;
     if (frame < 0n || frame % 8n || end > BigInt(memory.buffer.byteLength) ||
-        (this.#lock !== null && this.#lock < end && frame < this.#lock + 4n))
+        (this.#lock !== null && this.#lock < end && frame < this.#lock + this.#lockMask + 4n))
       throw new RangeError("Invalid paged CPU frame");
     this.#space.reserve?.(frame, BigInt(FRAME_BYTES));
     this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);
     this.#frame = frame;
     this.frame[LOCK] = this.#lock ?? 0n;
+    this.frame[LOCK_MASK] = this.#lockMask;
     this.#live?.bindFrame(frame);
   }
 

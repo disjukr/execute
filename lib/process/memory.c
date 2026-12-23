@@ -7,8 +7,15 @@
 static int has_access(uintptr_t,size_t,unsigned);
 void lock_guest_atomic(void);
 void unlock_guest_atomic(void);
-EXPORT("lockAtomic") void lock_atomic(void) { lock_guest_atomic(); }
-EXPORT("unlockAtomic") void unlock_atomic(void) { unlock_guest_atomic(); }
+#ifdef EXECUTE_PULMU_CPU
+void pulmu_lock_word(uintptr_t host);
+void pulmu_unlock_word(uintptr_t host);
+EXPORT("lockAtomic") void lock_atomic(uintptr_t host) { pulmu_lock_word(host); }
+EXPORT("unlockAtomic") void unlock_atomic(uintptr_t host) { pulmu_unlock_word(host); }
+#else
+EXPORT("lockAtomic") void lock_atomic(uintptr_t host) { (void)host; lock_guest_atomic(); }
+EXPORT("unlockAtomic") void unlock_atomic(uintptr_t host) { (void)host; unlock_guest_atomic(); }
+#endif
 EXPORT("guestCas128") int guest_cas128(uintptr_t dest, uint64_t high, uint64_t low, uintptr_t expected) {
     uint64_t *value = guest_span(dest,0,16,READ|WRITE);
     uint64_t compare[2];

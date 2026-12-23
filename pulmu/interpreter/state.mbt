@@ -25,6 +25,8 @@ pub struct Cpu {
   priv bus : Bus?
   priv mut second : FixedArray[UInt64]
   priv mut held : Bool
+  priv mut low_lock : UInt64
+  priv mut high_lock : UInt64
   mut stop : Stop
   priv mut values : FixedArray[UInt64]
   priv pending : FixedArray[UInt64]
@@ -48,6 +50,8 @@ pub fn Cpu::new(
     bus,
     second: [],
     held: false,
+    low_lock: 0UL,
+    high_lock: 0UL,
     pages: if paged {
       Some(@mmu.Space::new())
     } else {

@@ -1,17 +1,45 @@
 /* SPDX-License-Identifier: MIT */
 /* Adapter between the Windows process context and the independent
  * Pulmu frame. Each execution CPU owns one frame for the entire call. */
-static uint32_t pulmu_memory_lock;
+/* Hashes collide safely. All aliases of a physical page use the same
+ * cache line. The CPU orders split accesses by increasing stripe index. */
+enum { PULMU_STRIPES = 256 };
+static _Alignas(64) uint32_t pulmu_memory_locks[PULMU_STRIPES][16];
 
-/* Share the generated-code lock with the native Windows service paths,
- * including 128-bit compare/exchange and host-side atomic operations. */
+/* Wine's Wasm atomics are naturally aligned and cannot straddle pages.
+ * Use the same translated host pointer and hash as the CPU. */
+static uint32_t *pulmu_atomic_word(uintptr_t host)
+{
+    unsigned stripe=(unsigned)((host>>12)^(host>>20)) & (PULMU_STRIPES-1);
+    return &pulmu_memory_locks[stripe][0];
+}
+
+void pulmu_lock_word(uintptr_t host)
+{
+    uint32_t *word=pulmu_atomic_word(host);
+    while (__atomic_load_n(word,__ATOMIC_RELAXED) ||
+           __atomic_exchange_n(word,1,__ATOMIC_ACQUIRE)) {}
+}
+
+void pulmu_unlock_word(uintptr_t host)
+{
+    __atomic_store_n(pulmu_atomic_word(host),0,__ATOMIC_RELEASE);
+}
+
+/* The generic 128-bit service can touch a separate expected-value buffer. */
 void lock_guest_atomic(void)
 {
-    while (__atomic_exchange_n(&pulmu_memory_lock,1,__ATOMIC_ACQUIRE)) {}
+    /* Use the same ordering as split guest operations. */
+    for (unsigned i=0;i<PULMU_STRIPES;++i) {
+        uint32_t *word=&pulmu_memory_locks[i][0];
+        while (__atomic_load_n(word,__ATOMIC_RELAXED) ||
+               __atomic_exchange_n(word,1,__ATOMIC_ACQUIRE)) {}
+    }
 }
 void unlock_guest_atomic(void)
 {
-    __atomic_store_n(&pulmu_memory_lock,0,__ATOMIC_RELEASE);
+    for (unsigned i=PULMU_STRIPES;i;--i)
+        __atomic_store_n(&pulmu_memory_locks[i-1][0],0,__ATOMIC_RELEASE);
 }
 
 /* Freestanding C calls left by the process and Wine objects. */
@@ -70,7 +98,8 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
     f[71]=0x00330023;
     __builtin_memcpy(f+72,r->st,sizeof(r->st));
     for (unsigned i=0;i<16;i++) __builtin_memcpy(f+88+2*i,r->ymm[i]+16,16);
-    f[126]=(uintptr_t)&pulmu_memory_lock;
+    f[126]=(uintptr_t)&pulmu_memory_locks[0][0];
+    f[127]=(PULMU_STRIPES-1)*sizeof(pulmu_memory_locks[0]);
     active->executing=cpu;
     unsigned reason=0;
     while (cpu->budget) {

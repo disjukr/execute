@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 import { Compiler } from "./compiler.mjs";
 
-export const ABI = 4;
+export const ABI = 5;
 export const PC = 16, CF = 17, REST = 23, XMM = 26;
 export const MXCSR = 58, FCW = 59, FSW = 60, FTW = 61, SEGMENTS = 62;
 export const FIP = 68, FDP = 69, FOP = 70, CODE_SELECTORS = 71, ST = 72, YMM_HIGH = 88;
-export const DATA_BASES = 120, STOP = 124, FAULT = 125, LOCK = 126;
-export const FRAME_BYTES = 8 * (LOCK + 1);
+export const DATA_BASES = 120, STOP = 124, FAULT = 125, LOCK = 126, LOCK_MASK = 127;
+export const FRAME_BYTES = 8 * (LOCK_MASK + 1);
 const bits = [0n, 2n, 4n, 6n, 7n, 11n];
 
 export function readFlags(frame) {
@@ -47,6 +47,7 @@ export class FlatCpu {
     this.memory = memory;
     this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);
     this.frame[LOCK] = lock ?? 0n;
+    this.frame[LOCK_MASK] = 0n;
     this.frame[MXCSR] = 0x1f80n;
     this.frame[FCW] = 0x37fn;
     this.frame[FTW] = 0xffffn;

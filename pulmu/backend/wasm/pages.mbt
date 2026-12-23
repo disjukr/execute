@@ -102,6 +102,11 @@ fn Code::map_operand(
   self.value(a)
   self.set(TARGET)
   self.translate(write, depth)
+  if self.shared {
+    // For one-page operands both lock inputs select the same stripe.
+    // A successful split translation below replaces the second pointer.
+    self.with_index(0x22, self.slot(id) + 1)
+  }
   if bytes > 1 {
     self.set(FIRST)
     self.crosses(a, bytes)

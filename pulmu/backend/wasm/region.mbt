@@ -25,8 +25,8 @@ fn Code::step(
   while i < step.nodes.length() {
     let node = step.nodes[i]
     let protect = self.shared && !self.held && node is Load(_, _, _)
-    if protect {
-      self.acquire()
+    if protect && node is Load(ptr, _, _) {
+      self.acquire(ptr)
       self.held = rmw
     }
     if i + 1 < step.nodes.length() && self.pair(node, step.nodes[i + 1], i) {
@@ -40,16 +40,29 @@ fn Code::step(
       self.release()
     }
   }
-  if self.shared && !self.held && !step.stores.is_empty() {
-    self.acquire()
-  }
-  if !self.store_pair(step.stores) {
-    for store in step.stores {
+  if self.shared && !self.held && self.paged {
+    for i, store in step.stores {
+      if i == 0 || step.stores[i - 1].address != store.address {
+        self.acquire(store.address)
+      }
       self.store(store)
+      if i + 1 == step.stores.length() ||
+        step.stores[i + 1].address != store.address {
+        self.release()
+      }
     }
-  }
-  if self.shared && !step.stores.is_empty() {
-    self.release()
+  } else {
+    if self.shared && !self.held && !step.stores.is_empty() {
+      self.acquire(step.stores[0].address)
+    }
+    if !self.store_pair(step.stores) {
+      for store in step.stores {
+        self.store(store)
+      }
+    }
+    if self.shared && !step.stores.is_empty() {
+      self.release()
+    }
   }
   self.held = false
   // Keep the right-hand sides on the operand stack until every source

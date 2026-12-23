@@ -14,15 +14,29 @@ pub(all) struct Bus {
 ///|
 fn Cpu::release(self : Cpu) -> Unit {
   if self.held && self.bus is Some(bus) {
-    ignore((bus.sync)(bus.frame, 2))
+    if self.high_lock != 0UL {
+      ignore((bus.sync)(self.high_lock, 2))
+    }
+    ignore((bus.sync)(self.low_lock, 2))
     self.held = false
   }
 }
 
 ///|
-fn Cpu::acquire(self : Cpu, bus : Bus) -> Unit {
+fn Cpu::acquire(self : Cpu, bus : Bus, ptr : Int32) -> Unit {
   if bus.shared && !self.held {
-    ignore((bus.sync)(bus.frame, 1))
+    let base = (bus.load)(bus.frame + ((@ir.SLOTS + 2) * 8).to_uint64(), 8)
+    let mask = (bus.load)(bus.frame + ((@ir.SLOTS + 3) * 8).to_uint64(), 8)
+    let a = self.values[ptr]
+    let b = self.second[ptr]
+    let x = base + (((a >> 6) ^ (a >> 14)) & mask)
+    let y = base + (((b >> 6) ^ (b >> 14)) & mask)
+    self.low_lock = @bounds.first_lock(x, y)
+    self.high_lock = @bounds.next_lock(x, y, self.low_lock)
+    ignore((bus.sync)(self.low_lock, 1))
+    if self.high_lock != 0UL {
+      ignore((bus.sync)(self.high_lock, 1))
+    }
     self.held = true
   }
 }
@@ -47,6 +61,7 @@ fn Cpu::translate(
   }
   let offset = addr & 4095UL
   let mut changed = first & 1UL
+  self.second[id] = first & @mmu.PAGE_MASK
   if offset + bytes.to_uint64() > 4096UL {
     let next = end & @mmu.PAGE_MASK
     let second = (bus.page)(next, access)

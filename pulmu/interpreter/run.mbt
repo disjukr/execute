@@ -93,7 +93,7 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
         }
       }
       Load(ptr, offset, bytes) if self.bus is Some(bus) => {
-        self.acquire(bus)
+        self.acquire(bus, ptr)
         let n = self.bus_load(bus, ptr, offset, bytes)
         if !step.barrier {
           self.release()
@@ -116,8 +116,11 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
   }
   for store in step.stores {
     if self.bus is Some(bus) {
-      self.acquire(bus)
+      self.acquire(bus, store.address)
       self.bus_store(bus, store)
+      if !step.barrier {
+        self.release()
+      }
       continue
     }
     let address = v[store.address] + store.offset.to_uint64()

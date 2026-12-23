@@ -34,7 +34,7 @@ const DISPATCH = 17
 const ORIGIN = 18
 
 ///|
-const VALUE = 19
+const VALUE = 21
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

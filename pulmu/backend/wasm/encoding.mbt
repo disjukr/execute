@@ -12,6 +12,7 @@ priv struct Code {
   mut simd : Bool
   mut fp : Bool
   assists : Array[Int32]
+  lock_calls : Array[Int32]
 }
 
 ///|
@@ -30,6 +31,7 @@ fn Code::new(
     simd: false,
     fp: false,
     assists: [],
+    lock_calls: [],
   }
 }
 
@@ -132,7 +134,8 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   let pages_fn = if self.paged { 1 } else { 0 }
   let assist_index = pages_fn + (if self.fp { 2 } else { 0 })
   let imported = assist_index + (if self.assists.is_empty() { 0 } else { 1 })
-  types.op(imported + 1)
+  let pair = !self.lock_calls.is_empty()
+  types.op(imported + (if pair { 2 } else { 1 }))
   types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
   imports.op(imported + 1)
   if self.paged {
@@ -154,12 +157,25 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
       self.bytes[offset] = assist_index.to_byte()
     }
   }
+  if pair {
+    // (frame, first, last) -> (lower lock, optional higher lock)
+    types.raw(b"\x60\x03\x7e\x7e\x7e\x02\x7e\x7e")
+    for offset in self.lock_calls {
+      self.bytes[offset] = (imported + 1).to_byte()
+    }
+  }
   m.op(1)
   m.payload(types)
   imports.memory(maximum)
   m.op(2)
   m.payload(imports)
-  m.raw(b"\x03\x02\x01\x00\x07\x05\x01\x01f\x00")
+  if pair {
+    m.raw(b"\x03\x03\x02\x00")
+    m.op(imported + 1)
+  } else {
+    m.raw(b"\x03\x02\x01\x00")
+  }
+  m.raw(b"\x07\x05\x01\x01f\x00")
   m.op(imported)
   let function = Code::new()
   if self.simd {
@@ -182,8 +198,11 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   }
   function.bytes.append(self.bytes)
   let functions = Code::new()
-  functions.op(1)
+  functions.op(if pair { 2 } else { 1 })
   functions.payload(function)
+  if pair {
+    functions.payload(lock_pair())
+  }
   m.op(10)
   m.payload(functions)
   Bytes::from_array(m.bytes[:])

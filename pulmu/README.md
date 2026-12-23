@@ -93,8 +93,8 @@ Paged regions additionally import `env.page`. The memory's
 maximum comes from the memory descriptor supplied by the caller. The
 export `f(frame, base, offset, size, budget)` takes five i64s and returns
 the number of instructions retired as an i64. The frame holds the slots
-from [the IR](ir/step.mbt), then a stop reason, a fault address and a lock pointer.
-ABI 4 includes segment selectors and bases, floating-point control and status,
+from [the IR](ir/step.mbt), then a stop reason, a fault address, a lock pointer and a stripe mask.
+ABI 5 includes segment selectors and bases, floating-point control and status,
 the physical x87 stack and both halves of YMM registers. Only slots
 used by a region are transferred to Wasm locals.
 FlatCpu validates the host mapping and keeps the frame separate from
@@ -123,7 +123,13 @@ Pass `{tier: 0}` to `PagedCpu` for interpretation alone. With a positive
 `warmup` value and a JIT tier, entries start in the interpreter and become
 compilation candidates after that many visits. The Windows adapter starts
 with 96 visits. A small Wasm module provides typed functions for mapping,
-loading, storing and acquiring the same memory lock used by the JIT.
+loading, storing and acquiring the same memory locks used by the JIT.
+The Windows adapter distributes accesses across a cache-line-aligned table.
+Paged embedders using that layout pass the same byte mask in `lockMask`
+to every CPU sharing the address space. A zero mask uses one lock. The
+physical frame determines the stripe even for aliases. Split accesses take
+two distinct stripes in ascending order and release them in reverse order.
+The table size affects contention only.
 Each page caches decoded instructions. The committed frame, pending
 faults and retired count are preserved across transitions. On targets
 without typed function references the runtime uses the selected JIT tier
