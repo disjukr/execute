@@ -97,7 +97,10 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
             } else if (leaf==1) {
                 f[0]=0x600;
                 f[3]=1u<<16;
-                f[2]=(1u<<4)|(1u<<15);
+                /* CMPXCHG16B, SSE4.2 and POPCNT. */
+                f[1]=(1u<<13)|(1u<<20)|(1u<<23);
+                /* x87, TSC, CMPXCHG8B, CMOV, MMX, FXSR, SSE and SSE2. */
+                f[2]=(1u<<0)|(1u<<4)|(1u<<8)|(1u<<15)|(1u<<23)|(1u<<24)|(1u<<25)|(1u<<26);
             } else if (leaf==0x80000000) f[0]=0x80000001;
             else if (leaf==0x80000001) f[2]=(1u<<11)|(1u<<27)|(1u<<29);
         } else if (reason==20) {

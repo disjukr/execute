@@ -11,6 +11,7 @@ priv struct Code {
   mut held : Bool
   mut simd : Bool
   mut fp : Bool
+  assists : Array[Int32]
 }
 
 ///|
@@ -28,6 +29,7 @@ fn Code::new(
     held: false,
     simd: false,
     fp: false,
+    assists: [],
   }
 }
 
@@ -128,7 +130,8 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   let imports = Code::new()
   let types = Code::new()
   let pages_fn = if self.paged { 1 } else { 0 }
-  let imported = pages_fn + (if self.fp { 2 } else { 0 })
+  let assist_index = pages_fn + (if self.fp { 2 } else { 0 })
+  let imported = assist_index + (if self.assists.is_empty() { 0 } else { 1 })
   types.op(imported + 1)
   types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
   imports.op(imported + 1)
@@ -142,6 +145,14 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
     imports.op(pages_fn + 1)
     imports.raw(b"\x03env\x06fpMeta\x00")
     imports.op(pages_fn + 2)
+  }
+  if !self.assists.is_empty() {
+    types.raw(b"\x60\x07\x7f\x7e\x7e\x7e\x7e\x7e\x7e\x01\x7e")
+    imports.raw(b"\x03env\x06assist\x00")
+    imports.op(assist_index + 1)
+    for offset in self.assists {
+      self.bytes[offset] = assist_index.to_byte()
+    }
   }
   m.op(1)
   m.payload(types)

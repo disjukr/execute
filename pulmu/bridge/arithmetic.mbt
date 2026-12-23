@@ -25,3 +25,17 @@ pub fn calculate(
 pub fn fp_meta() -> UInt64 {
   fp_extra.val
 }
+
+///|
+#export_name("assist")
+pub fn assist(
+  code : Int32,
+  a : UInt64,
+  ah : UInt64,
+  b : UInt64,
+  bh : UInt64,
+  n : UInt64,
+  m : UInt64,
+) -> UInt64 {
+  @ir.assist(code, a, ah, b, bh, n, m)
+}

@@ -24,6 +24,18 @@ fn Reader::lane_move(self : Reader, b : Int32) -> Instruction raise DecodeError 
     return self.done(ExtractLane(self.reg(m, 32), src, self.byte()), 16)
   }
   let opcode = if b == 0xc4 { b } else { self.byte() }
+  if opcode >= 0x60 && opcode <= 0x63 {
+    let (dst, src) = self.xmm_pair()
+    let code = ((opcode & 3) << 7) | (self.byte() & 127)
+    return self.done(
+      CompareText(dst, src, code),
+      if (self.rex & 8) == 0 {
+        32
+      } else {
+        64
+      },
+    )
+  }
   let width = match opcode {
     0x14 | 0x20 => 8
     0x15 | 0xc4 => 16

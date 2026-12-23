@@ -142,6 +142,8 @@ pub(all) enum Op {
   DupLow(Int32, Operand)
   ExtractLane(Operand, Operand, Int32)
   InsertLane(Operand, Operand, Int32)
+  Crc32(Operand, Operand)
+  CompareText(Int32, Operand, Int32)
   PackedOp(Packed, Int32, Operand)
   Narrow(Int32, Operand, Bool)
   MoveMask(Int32, Int32)

@@ -12,6 +12,16 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
     MoveMask(w, a, b) => MoveMask(w, rename(a), rename(b))
     PackedShift(kind, w, a, n) => PackedShift(kind, w, rename(a), rename(n))
     Lanes(op, w, a, b) => Lanes(op, w, rename(a), rename(b))
+    Assist(code, a, ah, b, bh, n, m) =>
+      Assist(
+        code,
+        rename(a),
+        rename(ah),
+        rename(b),
+        rename(bh),
+        rename(n),
+        rename(m),
+      )
     FloatEval(code, a, ah, b, bh, ctrl) =>
       FloatEval(
         code,

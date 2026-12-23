@@ -179,6 +179,16 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       self.packed(op, w, a, a, b, b)
       self.raw(b"\xfd\x1d\x00")
     }
+    Assist(code, a, ah, b, bh, n, m) => {
+      self.lit(code.to_uint64())
+      self.op(0xa7)
+      for id in [a, ah, b, bh, n, m] {
+        self.value(id)
+      }
+      self.op(0x10)
+      self.assists.push(self.bytes.length())
+      self.op(0)
+    }
     FloatEval(code, a, ah, b, bh, ctrl) => {
       self.fp = true
       self.lit(code.to_uint64())

@@ -106,6 +106,7 @@ pub(all) enum Node {
   Literal(UInt64)
   // Relative to the image when code is relocated. Never an ordinary integer constant.
   CodeAddress(UInt64)
+  Assist(Int32, Int32, Int32, Int32, Int32, Int32, Int32)
   FloatEval(Int32, Int32, Int32, Int32, Int32, Int32)
   FloatMeta(Int32)
   FloatBinary(@x86.FloatOp, Int32, Int32, Int32)

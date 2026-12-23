@@ -17,8 +17,8 @@ export class Compiler {
 
   // These Wasm-to-Wasm calls use the same arithmetic as the interpreter.
   get arithmetic() {
-    const { fp, fpMeta } = this.#vm;
-    return { fp, fpMeta };
+    const { fp, fpMeta, assist } = this.#vm;
+    return { fp, fpMeta, assist };
   }
 
   probe(pc) { return this.#vm.probe(pc); }

@@ -418,6 +418,14 @@ pub fn lift(
       s.put(slot, s.node(Narrow(w, signed, slot, slot + 1)))
       s.put(slot + 1, s.node(Narrow(w, signed, lo, hi)))
     }
+    Crc32(dst, src) => {
+      let z = s.lit(0UL)
+      let sum = s.node(
+        Assist(512 + w, s.read(dst, 32), z, s.read(src, w), z, z, z),
+      )
+      s.write(dst, sum, 32)
+    }
+    CompareText(dst, src, code) => s.compare_text(dst, src, code, w)
     MoveMask(dst, src) =>
       s.put(dst, s.node(MoveMask(w, XMM + src * 2, XMM + src * 2 + 1)))
     Shuffle(dst, src, lo, hi) => {

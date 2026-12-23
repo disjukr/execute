@@ -145,6 +145,13 @@ fn Reader::extended(
     let m = self.byte()
     return self.done(Scan(kind, self.reg(m, width), self.rm(m, width)), width)
   }
+  if b == 0x38 && self.rep == 0xf2 {
+    let op = self.byte()
+    guard op is (0xf0 | 0xf1) else { raise Unsupported }
+    let bits = if op == 0xf0 { 8 } else { width }
+    let m = self.byte()
+    return self.done(Crc32(self.reg(m, 32), self.rm(m, bits)), bits)
+  }
   if self.rep != 0 {
     raise Unsupported
   }
