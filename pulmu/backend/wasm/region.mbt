@@ -111,6 +111,7 @@ pub fn emit(
   blocks : Array[@cfg.Block],
   maximum : UInt64,
   optimize~ : Bool = false,
+  image~ : @ir.Image? = None,
   shared~ : Bool = false,
   paged~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
@@ -141,7 +142,13 @@ pub fn emit(
     }
     let depth = blocks.length() - index + 1 + cycle.to_int()
     if optimize {
-      for fragment in @optimize.optimize(block.steps, split_stores=paged) {
+      let parts = @optimize.optimize(block.steps, split_stores=paged)
+      let compare = if paged && image is Some(snapshot) {
+        @optimize.compare_loop(snapshot, blocks, labels, block, parts)
+      } else {
+        None
+      }
+      for fragment in parts {
         let count = fragment.end - fragment.start
         if fragment.start > 0 {
           c.yield_if_spent(depth)
@@ -170,6 +177,14 @@ pub fn emit(
           }
           c.with_index(0x0c, depth + 1)
           c.op(0x0b)
+        }
+        if compare is Some(plan) {
+          if fragment.start == 0 {
+            c.value(plan.left)
+            c.set(REMAINDER)
+          } else {
+            c.compare_tail(plan)
+          }
         }
         if scratch < fragment.step.nodes.length() {
           scratch = fragment.step.nodes.length()

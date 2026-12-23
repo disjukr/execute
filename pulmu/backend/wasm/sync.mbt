@@ -74,17 +74,23 @@ fn lock_pair() -> Code {
 }
 
 ///|
-fn Code::acquire(self : Code, ptr : Int32) -> Unit {
+fn Code::acquire_pair(self : Code, a : Int32, b : Int32) -> Unit {
   self.get(FRAME)
+  self.get(a)
+  self.get(b)
+  self.op(0x10)
+  self.lock_calls.push(self.bytes.length())
+  self.op(0)
+  self.set(LOCK_HIGH)
+  self.set(LOCK_LOW)
+}
+
+///|
+fn Code::acquire(self : Code, ptr : Int32) -> Unit {
   if self.paged {
-    self.value(ptr)
-    self.get(self.slot(ptr) + 1)
-    self.op(0x10)
-    self.lock_calls.push(self.bytes.length())
-    self.op(0)
-    self.set(LOCK_HIGH)
-    self.set(LOCK_LOW)
+    self.acquire_pair(self.slot(ptr), self.slot(ptr) + 1)
   } else {
+    self.get(FRAME)
     self.mem(0x29, 3, (@ir.SLOTS + 2) * 8)
     self.set(LOCK_LOW)
     self.spin(LOCK_LOW)

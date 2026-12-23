@@ -94,6 +94,7 @@ pub fn compile(
       blocks,
       maximum,
       optimize=tier >= 2,
+      image=Some(session.image),
       shared~,
       paged~,
       relocate=if paged && relocate {

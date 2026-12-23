@@ -1,4 +1,6 @@
 import {
+  "disjukr/pulmu/ir/cfg",
+  "disjukr/pulmu/x86",
   "disjukr/pulmu/ir",
   "disjukr/pulmu/x86/flags",
 }
