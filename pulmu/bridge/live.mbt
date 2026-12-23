@@ -78,8 +78,13 @@ let live : Ref[Live?] = Ref(None)
 
 ///|
 #export_name("adapter")
-pub fn adapter(maximum : UInt64, versioned : Bool) -> Int32 {
-  product.bytes = @wasm.adapter(maximum, versioned~)
+pub fn adapter(
+  maximum : UInt64,
+  versioned : Bool,
+  epoch_address : UInt64,
+) -> Int32 {
+  process_epoch.val = epoch_address
+  product.bytes = @wasm.adapter(maximum, versioned~, epoch_address~)
   product.bytes.length()
 }
 

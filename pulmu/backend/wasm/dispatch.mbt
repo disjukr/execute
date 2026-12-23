@@ -97,6 +97,7 @@ fn Code::link(
   depth : Int32,
   cycle : Bool,
   across : Bool,
+  epoch_address : UInt64,
 ) -> Unit {
   c.yield_if_spent(depth)
   let fixed = @cfg.fixed_target(last)
@@ -128,10 +129,17 @@ fn Code::link(
       c.raw(b"\x5a\x04\x40")
     }
     if indirect || (fixed is Some(goal) && goal - base >= 4096UL) {
-      c.publish_word()
-      c.op(0x10)
-      c.version_calls.push(c.bytes.length())
-      c.op(0)
+      if epoch_address != 0UL {
+        // Only private modules carry this address. Reading it cannot
+        // enter the host or wait for another lock.
+        c.lit(epoch_address)
+        c.raw(b"\xfe\x11\x03\x00")
+      } else {
+        c.publish_word()
+        c.op(0x10)
+        c.version_calls.push(c.bytes.length())
+        c.op(0)
+      }
       c.get(EPOCH)
       c.raw(b"\x52\x04\x40")
       c.lit(9UL)

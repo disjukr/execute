@@ -3,7 +3,11 @@
 ///|
 /// Tiny Memory64 adapter for the interpreter. The compiler remains
 /// import-free. Only the returned module is bound to the process mapping.
-pub fn adapter(maximum : UInt64, versioned~ : Bool = false) -> Bytes {
+pub fn adapter(
+  maximum : UInt64,
+  versioned~ : Bool = false,
+  epoch_address~ : UInt64 = 0UL,
+) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let types = Code::new()
@@ -112,7 +116,13 @@ pub fn adapter(maximum : UInt64, versioned~ : Bool = false) -> Bytes {
   next.get(0)
   next.mem(0x29, 3, @ir.SLOTS * 8)
   next.lit(1UL)
-  next.raw(b"\x51\x04\x40\x10\x01")
+  next.raw(b"\x51\x04\x40")
+  if epoch_address != 0UL {
+    next.lit(epoch_address)
+    next.raw(b"\xfe\x11\x03\x00")
+  } else {
+    next.raw(b"\x10\x01")
+  }
   next.get(1)
   next.raw(b"\x51\x04\x40")
   next.get(0)

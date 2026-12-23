@@ -21,6 +21,10 @@ let product : Translation = {
 }
 
 ///|
+/// The live adapter and its private regions bind to the same process.
+let process_epoch : Ref[UInt64] = Ref(0UL)
+
+///|
 #export_name("probe")
 pub fn probe(pc : UInt64) -> Int32 {
   if !session.image.contains(pc) {
@@ -140,6 +144,7 @@ pub fn compile(
       blocks,
       maximum,
       optimize=tier >= 2,
+      epoch_address=process_epoch.val,
       deopt=paged && deopt,
       private_memory=private_memory && !paged && sharing == 0,
       image=Some(session.image),

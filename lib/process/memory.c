@@ -275,6 +275,13 @@ EXPORT("pulmuEpoch") uint64_t pulmu_epoch(void)
     return __atomic_load_n(&code_version,__ATOMIC_ACQUIRE);
 }
 
+/* Private linked regions can sample this aligned word in Memory64
+ * without calling back into a host function while holding a stripe. */
+EXPORT("pulmuEpochAddress") uintptr_t pulmu_epoch_address(void)
+{
+    return (uintptr_t)&code_version;
+}
+
 void pulmu_code_changed(void)
 {
     __atomic_add_fetch(&code_version,1,__ATOMIC_RELEASE);

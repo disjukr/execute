@@ -201,6 +201,15 @@ An optional `codeVersion` function returns the same generation as
 `epoch`. The Wasm adapter checks it on every linked transfer, together
 with the committed stop reason and destination PC. On a miss execution
 resumes in the page dispatcher, with the remaining instruction budget.
+An embedder with an aligned atomic copy of this exact generation can
+supply its nonzero byte offset in `epochAddress`. The word must live
+outside guest mappings, frames and locks for the CPU's entire lifetime.
+Only the local adapter and private multi-page regions use that address.
+
+The Windows adapter also caches successful private data translations
+on the execution CPU for the duration of its mapping lease. The cache
+distinguishes read from write and excludes section accesses and
+executable aliases. Each new run starts with an empty cache.
 
 Windows supplies private x64 entries through `space.lookupBlock` for
 short embedded DLL thunks. A hit still checks the loader binding,

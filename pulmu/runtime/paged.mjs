@@ -152,19 +152,23 @@ export class PagedCpu {
   #shortBudget = 0n;
   #repairs = 0n;
   constructor(module, { space, frame = 0n, maximum, lock = null, lockMask = 0n, versionedLocks = false, longMode = true, ...options }) {
-    const { memory } = space;
+    const { memory, epochAddress = 0n } = space;
     const end = frame + BigInt(FRAME_BYTES), limit = BigInt(memory.buffer.byteLength);
     const word = this.#word = versionedLocks ? 8n : 4n;
-    if (frame < 0n || frame % 8n || end > limit ||
+    if (epochAddress < 0n || epochAddress % 8n || epochAddress + 8n > limit ||
+        (epochAddress && epochAddress < end && frame < epochAddress + 8n) ||
+        frame < 0n || frame % 8n || end > limit ||
         lockMask < 0n || lockMask % 64n || (lock === null && (lockMask || versionedLocks)) ||
         (lock !== null && (lock < 0n || lock % word || lock + lockMask + word > limit ||
-          (lock < end && frame < lock + lockMask + word))))
+          (lock < end && frame < lock + lockMask + word) ||
+          (epochAddress && epochAddress < lock + lockMask + word && lock < epochAddress + 8n))))
       throw new RangeError("Invalid paged CPU storage");
+    if (epochAddress) space.reserve?.(epochAddress, 8n);
     space.reserve?.(frame, BigInt(FRAME_BYTES));
     if (lock !== null) space.reserve?.(lock, lockMask + word);
     this.#compiler = new Compiler(module);
     this.#space = space;
-    this.#env = { memory, page: space.page, version: space.codeVersion, ...this.#compiler.arithmetic };
+    this.#env = { memory, page: space.page, version: space.codeVersion, epochAddress, ...this.#compiler.arithmetic };
     this.#options = { ...options, shared: versionedLocks ? VERSIONED_LOCKS : lock !== null, paged: true, relocate: true };
     this.#maximum = maximum;
     this.#frame = frame;
@@ -189,7 +193,9 @@ export class PagedCpu {
   bindFrame(frame) {
     if (frame === this.#frame) return;
     const end = frame + BigInt(FRAME_BYTES), memory = this.#env.memory;
+    const epoch = this.#env.epochAddress;
     if (frame < 0n || frame % 8n || end > BigInt(memory.buffer.byteLength) ||
+        (epoch && epoch < end && frame < epoch + 8n) ||
         (this.#lock !== null && this.#lock < end && frame < this.#lock + this.#lockMask + this.#word))
       throw new RangeError("Invalid paged CPU frame");
     this.#space.reserve?.(frame, BigInt(FRAME_BYTES));

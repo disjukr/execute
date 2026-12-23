@@ -139,6 +139,7 @@ pub fn emit(
   blocks : Array[@cfg.Block],
   maximum : UInt64,
   optimize~ : Bool = false,
+  epoch_address~ : UInt64 = 0UL,
   deopt~ : Bool = false,
   image~ : @ir.Image? = None,
   shared~ : Bool = false,
@@ -325,7 +326,7 @@ pub fn emit(
     } else {
       block
     }
-    c.link(exit, terminal, labels, index, depth, cycle, across)
+    c.link(exit, terminal, labels, index, depth, cycle, across, epoch_address)
     if cycle {
       c.op(0x0b)
     }
