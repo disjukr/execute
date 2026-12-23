@@ -55,6 +55,10 @@ export class PageSpace {
   }
 }
 
+function denseArtifact(artifact) {
+  return artifact.tier === 3 && artifact.starts.length >= 16;
+}
+
 // Dense DLL pages usually have a single module for hundreds of
 // independent entries. Keep a 512-byte bitmap instead of retaining a
 // BigInt key and a Map bucket for every one. More modules and private
@@ -300,7 +304,7 @@ export class PagedCpu {
         const pc = base + BigInt(offset);
         const prior = region.entries.get(pc);
         if (!prior) {
-          if ((region.offers.get(pc)?.tier ?? 0) < artifact.tier) region.offers.set(pc, artifact, artifact.tier === 3 && artifact.starts.length >= 16);
+          if ((region.offers.get(pc)?.tier ?? 0) < artifact.tier) region.offers.set(pc, artifact, denseArtifact(artifact));
         } else if (prior.rank < artifact.tier) {
           (region.upgrades ??= new Set()).add(artifact);
           this.#pending.set(base, region);
@@ -340,7 +344,7 @@ export class PagedCpu {
     const begin = this.#options.onInstall && performance.now();
     const run = new WebAssembly.Instance(artifact.module, { env: this.#env }).exports.f;
     const entry = { run, tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
-    const dense = entry.tier === 3 && artifact.starts.length >= 16;
+    const dense = denseArtifact(artifact);
     const packed = this.#live?.linkPage(base, region.epoch, run, dense);
     // An initial estimate of one nanosecond saved per instruction.
     // Charge the measured baseline cost once before speculative work.
@@ -447,7 +451,12 @@ export class PagedCpu {
         break;
       }
       let n;
-      if (this.#live && !region.entries.has(pc) && !region.offers.has(pc)) {
+      let entry = region.entries.get(pc);
+      const offer = !entry && region.offers.get(pc);
+      // First use of a large Wasm function may compile the whole page
+      // synchronously. Let cold DLL calls warm up like local code. On
+      // promotion #compile installs the ready module without recompiling.
+      if (this.#live && !entry && (!offer || (this.#warmup && denseArtifact(offer)))) {
         this.#activate(base, region);
         n = unsigned(this.#live.runPage(budget - retired, this.#warmup));
         if (f[STOP] === PROMOTE) {
@@ -458,8 +467,11 @@ export class PagedCpu {
         }
         if (f[STOP] === TRUNCATED && region.code.length === 4096) this.#fetchFault(base + 4096n);
       } else {
-        if (!region.entries.has(pc) && !this.#compile(pc, base, region)) break;
-        const { run } = region.entries.get(pc);
+        if (!entry) {
+          if (!this.#compile(pc, base, region)) break;
+          entry = region.entries.get(pc);
+        }
+        const { run } = entry;
         n = unsigned(this.#version
           ? this.#live.runChain(budget - retired, epoch, this.#version, base, pc)
           : run(this.#frame, base, 0n, 0n, budget - retired));

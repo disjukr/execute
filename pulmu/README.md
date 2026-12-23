@@ -126,7 +126,11 @@ The WasmGC compiler can also connect the interpreter directly to Memory64.
 Pass `{tier: 0}` to `PagedCpu` for interpretation alone. With a positive
 `warmup` value and a JIT tier, entries start in the interpreter and become
 compilation candidates after that many visits. The Windows adapter starts
-with 96 visits. A small Wasm module provides typed functions for mapping,
+with 48 visits. The same threshold delays the first invocation of a
+large precompiled DLL page (16 or more entries), since Wasm engines can
+compile the entire page on that call. Promotion links all its entries
+at once. Small modules and upgrades to running code still link eagerly.
+A small Wasm module provides typed functions for mapping,
 loading, storing and acquiring the same memory locks used by the JIT.
 The Windows adapter distributes accesses across a cache-line-aligned table.
 Paged embedders using that layout pass the same byte mask in `lockMask`
