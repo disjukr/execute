@@ -3305,6 +3305,14 @@ resume:
         process_event detail = cpu->ev;
         if (event==CPU_BREAKPOINT) breakpoint_opcode=detail.insn;
         __atomic_store_n(&entry->busy,0,__ATOMIC_RELEASE);
+#ifdef EXECUTE_PULMU_CPU
+        if (event==CPU_EXCEPTION) {
+            if (!allow_breakpoint_dispatch || regs.is_compat || active->software_dispatching)
+                exit_process(detail.insn);
+            dispatch_guest_exception(detail.insn,regs.rip);
+            return 0;
+        }
+#endif
         if (event == CPU_FAULT) {
             const unsigned access=1u << detail.access;
             if (access==WRITE && mark_guest_write_watch(detail.addr)) return 0;

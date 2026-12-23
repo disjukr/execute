@@ -373,6 +373,28 @@ pub fn decode(
       }
       r.done(FloatControl(r.rm(m, 16), group(m) == 5, false), 16)
     }
+    0x8c | 0x8e => {
+      let m = r.byte()
+      let segment = group(m)
+      if segment >= 6 || (b == 0x8e && segment == 1) {
+        raise Invalid
+      }
+      let width = if b == 0x8c && m >= 0xc0 { w } else { 16 }
+      r.done(SegmentMove(segment, r.rm(m, width), b == 0x8e), width)
+    }
+    0x9c | 0x9d => r.done(FlagMove(b == 0x9d, true), stack)
+    0x9e | 0x9f => r.done(FlagMove(b == 0x9e, false), 8)
+    0xf5 | 0xf8 | 0xf9 =>
+      r.done(CarryFlag(if b == 0xf5 { -1 } else { b & 1 }), 1)
+    0xc9 => r.done(Leave, stack)
+    0xca | 0xcb | 0xcf =>
+      r.done(
+        FarReturn(if b == 0xca { r.imm(16).to_int() } else { 0 }, b == 0xcf),
+        w,
+      )
+    0xea if !long_mode => r.done(FarImmediate(r.imm(w), r.imm(16).to_int()), w)
+    0xa0 | 0xa1 | 0xa2 | 0xa3 =>
+      r.done(MoveOffset(r.imm(r.address_bits()), r.segment, b >= 0xa2), short)
     0x98 => r.done(Extend(Reg(0), Reg(0), w / 2, true), w)
     0x99 => r.done(ExtendPair, w)
     0xfc | 0xfd => r.done(Direction(b == 0xfd), w)
@@ -467,6 +489,10 @@ pub fn decode(
           )
         2 | 4 if b == 0xff && !r.op16 =>
           r.done(Indirect(r.rm(m, stack), group(m) == 2), stack)
+        5 if b == 0xff => {
+          guard r.rm(m, w) is Mem(addr) else { raise Invalid }
+          r.done(FarJump(addr), w)
+        }
         6 if b == 0xff => r.done(Push(r.rm(m, stack)), stack)
         _ => raise Unsupported
       }

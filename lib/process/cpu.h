@@ -27,7 +27,7 @@ typedef struct {
 } process_cpu;
 #define PROCESS_CPU_SIZE sizeof(process_cpu)
 
-enum { CPU_BUDGET=0, CPU_SYSCALL=1, CPU_FAULT=2, CPU_BREAKPOINT=4 };
+enum { CPU_BUDGET=0, CPU_SYSCALL=1, CPU_FAULT=2, CPU_EXCEPTION=3, CPU_BREAKPOINT=4 };
 
 static inline void cpu_init(process_cpu *p) { *p=(process_cpu){0}; }
 static inline void cpu_load_segment(process_regs *r,unsigned index,uint16_t selector) {

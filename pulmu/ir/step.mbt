@@ -64,6 +64,10 @@ pub const FDP = 69
 pub const FOP = 70
 
 ///|
+/// User descriptors for the compatibility and long-mode code selectors.
+pub const CODE_SELECTORS = 71
+
+///|
 /// The eight physical x87 registers retain all 80 bits in two slots each.
 pub const ST = 72
 
@@ -206,7 +210,12 @@ fn Step::address(
   if lea {
     return v
   }
-  match addr.segment {
+  self.segment(v, addr.segment)
+}
+
+///|
+fn Step::segment(self : Step, v : Int32, segment : @x86.Segment) -> Int32 {
+  match segment {
     Flat => v
     FS => self.bin(Add, FS_BASE, v)
     GS => self.bin(Add, GS_BASE, v)

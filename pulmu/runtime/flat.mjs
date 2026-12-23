@@ -4,7 +4,7 @@ import { Compiler } from "./compiler.mjs";
 export const ABI = 3;
 export const PC = 16, CF = 17, REST = 23, XMM = 26;
 export const MXCSR = 58, FCW = 59, FSW = 60, FTW = 61, SEGMENTS = 62;
-export const FIP = 68, FDP = 69, FOP = 70, ST = 72, YMM_HIGH = 88;
+export const FIP = 68, FDP = 69, FOP = 70, CODE_SELECTORS = 71, ST = 72, YMM_HIGH = 88;
 export const STOP = 120, FAULT = 121, LOCK = 122;
 export const FRAME_BYTES = 8 * (LOCK + 1);
 const bits = [0n, 2n, 4n, 6n, 7n, 11n];

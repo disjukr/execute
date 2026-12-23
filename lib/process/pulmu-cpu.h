@@ -68,6 +68,7 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
     f[61]=r->fpu_tw;
     f[62]=r->es; f[63]=r->cs; f[64]=r->ss; f[65]=r->ds; f[66]=r->fs; f[67]=r->gs;
     f[68]=r->fpu_rip; f[69]=r->fpu_rdp; f[70]=r->fpu_fop;
+    f[71]=0x00330023;
     __builtin_memcpy(f+72,r->st,sizeof(r->st));
     for (unsigned i=0;i<16;i++) __builtin_memcpy(f+88+2*i,r->ymm[i]+16,16);
     f[122]=(uintptr_t)&pulmu_memory_lock;
@@ -96,6 +97,12 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
                 f[2]=(1u<<4)|(1u<<15);
             } else if (leaf==0x80000000) f[0]=0x80000001;
             else if (leaf==0x80000001) f[2]=(1u<<11)|(1u<<27)|(1u<<29);
+        } else if (reason==20) {
+            cpu_load_segment(r,1,(uint16_t)f[63]);
+            if (r->fs!=(uint16_t)f[66]) {
+                cpu_load_segment(r,4,(uint16_t)f[66]);
+                f[24]=r->fs_base;
+            }
         } else break;
         reason=0;
     }
@@ -120,6 +127,9 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
         cpu->ev.insn=reason==11 ? 0xcc : 0xcd;
         return CPU_BREAKPOINT;
     case 12: return CPU_SYSCALL;
+    case 17: case 18: case 19:
+        cpu->ev.insn=reason==17 ? 0xc0000094u : reason==19 ? 0xc0000090u : 0xc0000005u;
+        return CPU_EXCEPTION;
     case 7: case 8: case 10:
         cpu->ev.addr=f[121];
         cpu->ev.access=reason==7 ? 0 : reason==8 ? 1 : 2;

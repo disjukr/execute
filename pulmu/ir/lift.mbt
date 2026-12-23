@@ -72,8 +72,16 @@ pub fn lift(
 ) -> Step {
   let native = if long_mode { 64 } else { 32 }
   let next = (pc + ins.len.to_uint64()) & mask(native)
-  let branches = ins.op
-    is (Jump(_) | JumpIf(_, _) | Indirect(_, _) | Call(_) | Ret(_) | System(_)) ||
+  let event : @x86.Event? = match ins.op {
+    System(kind) => Some(kind)
+    FarJump(_)
+    | FarImmediate(_, _)
+    | FarReturn(_, _)
+    | SegmentMove(_, _, true) => Some(SegmentChange)
+    _ => None
+  }
+  let branches = event is Some(_) ||
+    ins.op is (Jump(_) | JumpIf(_, _) | Indirect(_, _) | Call(_) | Ret(_)) ||
     (ins.op is StringOp(_, _, _, rep) && rep != 0)
   let s : Step = {
     nodes: [],
@@ -83,11 +91,7 @@ pub fn lift(
     next,
     branches,
     rmw: None,
-    event: if ins.op is System(kind) {
-      Some(kind)
-    } else {
-      None
-    },
+    event,
     barrier: ins.locked || ins.op is Fence,
   }
   let w = ins.bits
@@ -128,6 +132,20 @@ pub fn lift(
         s.put(11, s.flags())
       }
       s.put(PC, s.lit(next))
+    }
+    MoveOffset(offset, segment, store) => {
+      let addr = s.segment(s.lit(offset), segment)
+      let ptr = s.node(Check(addr, w / 8, false, store))
+      if store {
+        s.stores.push({
+          address: ptr,
+          offset: 0,
+          bytes: w / 8,
+          value: s.read(Reg(0), w),
+        })
+      } else {
+        s.write(Reg(0), s.node(Load(ptr, 0, w / 8)), w)
+      }
     }
     Move(dst, src) => s.write(dst, s.read(src, w), w)
     Extend(dst, src, from, signed) => {
@@ -197,6 +215,49 @@ pub fn lift(
       // CMOV faults on a bad source even when the condition is false.
       let value = s.read(src, w)
       s.write(dst, s.node(Select(s.condition(cc), value, s.read(dst, w))), w)
+    }
+    FarJump(addr) => {
+      let ptr = s.node(Check(s.address(addr), w / 8 + 2, false, false))
+      let target = s.node(Load(ptr, 0, w / 8))
+      let cs = s.node(Load(ptr, w / 8, 2))
+      s.change_code(target, cs)
+    }
+    FarImmediate(target, cs) =>
+      s.change_code(s.lit(target), s.lit(cs.to_uint64()))
+    FarReturn(pop, iret) => s.far_return(w, pop, iret, native)
+    SegmentMove(seg, op, load) =>
+      if load {
+        s.put(SEGMENTS + seg, s.read(op, 16))
+        s.put(PC, s.lit(next))
+      } else {
+        s.write(op, SEGMENTS + seg, w)
+      }
+    FlagMove(load, stack) =>
+      if load {
+        let v = if stack { s.pop(w / 8, 0, native) } else { s.read(High(0), 8) }
+        s.restore_flags(v, w, false)
+      } else {
+        let v = s.bin(Or, s.bin(And, s.flags(), s.lit(0xfcffffUL)), s.lit(2UL))
+        if stack {
+          s.push(v, w / 8, native)
+        } else {
+          s.write(High(0), v, 8)
+        }
+      }
+    CarryFlag(value) =>
+      s.put(
+        CF,
+        if value < 0 {
+          s.bin(Xor, CF, s.lit(1UL))
+        } else {
+          s.lit(value.to_uint64())
+        },
+      )
+    Leave => {
+      let bp = s.trim(5, native)
+      let ptr = s.node(Check(bp, w / 8, false, false))
+      s.write(Reg(5), s.node(Load(ptr, 0, w / 8)), w)
+      s.write(Reg(SP), s.bin(Add, bp, s.lit((w / 8).to_uint64())), native)
     }
     Jump(delta) => s.put(PC, target(delta))
     JumpIf(cc, delta) =>

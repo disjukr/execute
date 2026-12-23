@@ -79,6 +79,7 @@ pub(all) enum Packed {
 pub(all) enum Op {
   Nop
   Move(Operand, Operand)
+  MoveOffset(UInt64, Segment, Bool)
   Extend(Operand, Operand, Int32, Bool)
   Lea(Operand, Address)
   Exchange(Operand, Operand)
@@ -104,6 +105,13 @@ pub(all) enum Op {
   Jump(Int32)
   JumpIf(Int32, Int32)
   Call(Int32)
+  FarJump(Address)
+  FarImmediate(UInt64, Int32)
+  FarReturn(Int32, Bool)
+  SegmentMove(Int32, Operand, Bool)
+  FlagMove(Bool, Bool)
+  CarryFlag(Int32)
+  Leave
   Indirect(Operand, Bool)
   Ret(Int32)
   Push(Operand)
@@ -147,6 +155,7 @@ pub(all) enum Event {
   ReadClock
   ReadClockAux
   ProcessorId
+  SegmentChange
 }
 
 ///|
@@ -158,6 +167,7 @@ pub fn Event::code(self : Event) -> Int32 {
     ReadClock => 14
     ReadClockAux => 15
     ProcessorId => 16
+    SegmentChange => 20
   }
 }
 
