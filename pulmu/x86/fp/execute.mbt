@@ -34,6 +34,18 @@ pub const ATAN = 9
 pub const ROUND = 10
 
 ///|
+pub const LOG = 11
+
+///|
+pub const LOG1P = 12
+
+///|
+pub const EXP2M1 = 13
+
+///|
+pub const SCALE = 14
+
+///|
 /// An operation descriptor is constant in each lifted instruction.
 pub fn code(
   op : Int32,
@@ -93,6 +105,9 @@ fn operation(
     MUL => multiply(f, a, b)
     DIV => divide(f, a, b)
     SQRT => root(f, a)
+    LOG | LOG1P => log_product({ ..f, precision: 64, }, a, b, op == LOG1P)
+    EXP2M1 => exp2m1({ ..f, precision: 64, }, a)
+    SCALE => scale({ ..f, precision: 64, }, a, b)
     ATAN => atan2({ ..f, precision: 64, }, a, b)
     _ => if dst == EXT || dst >= I16 { (a, 0) } else { convert(f, a) }
   }

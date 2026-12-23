@@ -9,7 +9,7 @@ const FRACTION = 224
 let pi : @bigint.BigInt = 0x3243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98N
 
 ///|
-fn round_angle(
+fn round_fixed(
   f : Format,
   neg : Bool,
   n : @bigint.BigInt,
@@ -46,10 +46,10 @@ fn atan_unit(z : @bigint.BigInt) -> @bigint.BigInt {
 ///|
 fn atan2(f : Format, y : Value, x : Value) -> (Value, Int32) {
   if y.exp == ZERO || (x.exp == SPECIAL && y.exp != SPECIAL) {
-    return if x.neg { round_angle(f, y.neg, pi) } else { (zero(y.neg), 0) }
+    return if x.neg { round_fixed(f, y.neg, pi) } else { (zero(y.neg), 0) }
   }
   if x.exp == ZERO || (y.exp == SPECIAL && x.exp != SPECIAL) {
-    return round_angle(f, y.neg, pi >> 1)
+    return round_fixed(f, y.neg, pi >> 1)
   }
   let swap = greater_magnitude(y, x)
   let (a, b) = if swap { (x, y) } else { (y, x) }
@@ -60,10 +60,10 @@ fn atan2(f : Format, y : Value, x : Value) -> (Value, Int32) {
     // atan(t) is strictly below t. Preserve this even for an exactly
     // representable quotient, where the cubic correction is tiny.
     let ratio = (num - 1N) / den
-    return round_angle(f, y.neg, ratio, exponent=delta)
+    return round_fixed(f, y.neg, ratio, exponent=delta)
   }
   let ratio = (num / den) >> -delta
   let t = atan_unit(ratio)
   let acute = if swap { (pi >> 1) - t } else { t }
-  round_angle(f, y.neg, if x.neg { pi - acute } else { acute })
+  round_fixed(f, y.neg, if x.neg { pi - acute } else { acute })
 }
