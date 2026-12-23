@@ -28,6 +28,43 @@ fn returns(step : @ir.Step) -> Bool {
 }
 
 ///|
+/// Include a straight-line callee already compiled for this generation.
+/// Leave its previously installed entry intact. As for all predicted
+/// returns, the generated code must compare the actual PC on exit.
+pub fn include_leaves(
+  blocks : Array[Block],
+  image : (UInt64) -> @ir.Image?,
+) -> Unit {
+  let starts = Map([])
+  for block in blocks {
+    starts[block.pc] = true
+  }
+  let count = blocks.length()
+  for i in 0..<count {
+    let block = blocks[i]
+    let last = block.steps[block.steps.length() - 1]
+    guard call(last) && starts.contains(last.next) else { continue }
+    for pc in block.successors {
+      guard !starts.contains(pc) && image(pc) is Some(source) else { continue }
+      let steps = []
+      let mut addr = pc
+      while addr - source.base < 4096UL {
+        let s = source.step(addr, retain=false) catch { _ => break }
+        steps.push(s)
+        if s.branches {
+          if returns(s) {
+            blocks.push({ pc, root: false, steps, successors: [last.next], })
+            starts[pc] = true
+          }
+          break
+        }
+        addr = s.next
+      }
+    }
+  }
+}
+
+///|
 /// Follow the possible continuations of in-region calls. Each block
 /// changes at most twice, from unknown to unique to conflicting.
 /// Nested calls have their own return site. Propagate the outer one

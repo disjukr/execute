@@ -422,6 +422,18 @@ pub fn observe_branches(across : Bool) -> Unit {
       }
       product.continuation = caller
       let peers = Map([])
+      // A page already linked across modules may contain the caller.
+      // Do not duplicate that cycle when its other side warms later.
+      product.leaf = Some(fn(pc) {
+        let base = pc & 0xfffffffffffff000UL
+        guard l.pages.get(base) is Some(other) &&
+          other.epoch == page.epoch &&
+          !other.dependencies &&
+          other.entries.get(pc) is Some({ tier: 1, .. }) else {
+          return None
+        }
+        other.image
+      })
       let mut rejoin = None
       product.neighbor = Some(fn(pc) {
         let base = pc & 0xfffffffffffff000UL

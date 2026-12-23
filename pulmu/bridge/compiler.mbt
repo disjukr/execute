@@ -7,6 +7,7 @@ priv struct Translation {
   starts : Array[UInt64]
   mut observed : Map[UInt64, Int32]?
   mut neighbor : ((UInt64) -> @ir.Image?)?
+  mut leaf : ((UInt64) -> @ir.Image?)?
   mut continuation : UInt64?
   mut bytes : Bytes
 }
@@ -18,6 +19,7 @@ let product : Translation = {
   starts: [],
   observed: None,
   neighbor: None,
+  leaf: None,
   continuation: None,
   bytes: b"",
 }
@@ -141,8 +143,12 @@ pub fn compile(
     Some(plan) => plan.blocks
     None => discover(product.entries)
   }
+  if series is None && tier == 1 && product.leaf is Some(resolve) {
+    @cfg.include_leaves(blocks, resolve)
+  }
   product.observed = None
   product.neighbor = None
+  product.leaf = None
   product.continuation = None
   product.starts.clear()
   if series is Some(_) {
