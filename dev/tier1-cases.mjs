@@ -204,16 +204,48 @@ export const cold=[32,48,49,50,64,256,512,2048,4096,16384,65536].map(n=>{
   return name;
 });
 
+export const scene=["scene-linear","scene-tree","scene-dispatch"];
+
+// The guest traverses the same hierarchy in each case. Independently
+// round every product and sum, then check all four lanes on every frame.
+function sceneDefines(mode) {
+  const count=2048,frames=512;
+  const periods=[8,17,29,37];
+  const pos=new Float32Array(count*4),bits=new Uint32Array(pos.buffer);
+  const scale=Float32Array.of(0.95,1,1.1,0.875);
+  let expected=0;
+  for(let tick=1;tick<=frames;++tick) {
+    for(let lane=0;lane<4;++lane) pos[lane]=tick+lane;
+    for(let i=1;i<count;++i) {
+      const k=(i^(i>>4)^(i>>8))&3;
+      for(let lane=0;lane<4;++lane) {
+        const at=i*4+lane;
+        pos[at]=i%periods[lane]+Math.fround(pos[(i>>1)*4+lane]*scale[k]);
+        expected=(expected+bits[at])>>>0;
+      }
+    }
+  }
+  return ["-DMODE="+mode,"-DCOUNT="+count,"-DFRAMES="+frames,"-DEXPECTED="+expected+"u"];
+}
+
 // Build before warming either engine. Keep the runtime and PE fixtures
 // untouched, including their timestamps and unwind directories.
 export function buildControls(names) {
   const dir=join(import.meta.dirname,"../build/tier1-controls");
   const files=new Map();
   for (const name of names) {
-    if (!Object.hasOwn(variants,name)) continue;
+    const mode=scene.indexOf(name);
+    if (mode<0 && !Object.hasOwn(variants,name)) continue;
     mkdirSync(dir,{recursive:true});
-    writeFileSync(join(dir,name+".s"),variants[name]());
-    runCommand(["zig","cc","-target","x86_64-windows-msvc","-c",name+".s","-o",name+".obj"],dir);
+    const args=["zig","cc","-target","x86_64-windows-msvc","-c"];
+    if (mode>=0) {
+      args.push("-O2","-ffp-contract=off","-ffreestanding",...sceneDefines(mode),
+        join(import.meta.dirname,"tier1-scene.c"));
+    } else {
+      writeFileSync(join(dir,name+".s"),variants[name]());
+      args.push(name+".s");
+    }
+    runCommand([...args,"-o",name+".obj"],dir);
     runCommand(["zig","lld-link","/machine:x64","/subsystem:console","/entry:start","/nodefaultlib",
       "/out:"+name+".exe",name+".obj"],dir);
     files.set(name,readFileSync(join(dir,name+".exe")));

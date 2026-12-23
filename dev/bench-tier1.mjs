@@ -10,7 +10,7 @@ import {readFileSync,writeFileSync} from "node:fs";
 import {cpus} from "node:os";
 import {join} from "node:path";
 import {parseArgs} from "node:util";
-import {buildControls,cold,controls,fanout} from "./tier1-cases.mjs";
+import {buildControls,cold,controls,fanout,scene} from "./tier1-cases.mjs";
 import {windowsTestRuntime} from "./windows-test-runtime.mjs";
 
 const fixtures=["pulmu","hot","cycle","dispatch","vary","pages","guards","inline","retarget",
@@ -167,25 +167,27 @@ async function compare(name,file,engines,libraries,rounds,probe,reverse) {
 
 const {values:options,positionals}=parseArgs({allowPositionals:true,options:{
   kwemu:{type:"string"},pulmu:{type:"string"},rounds:{type:"string"},out:{type:"string"},peer:{type:"boolean"},
-  all:{type:"boolean"},controls:{type:"boolean"},cold:{type:"boolean"},fanout:{type:"boolean"},detail:{type:"boolean"},help:{type:"boolean"},
+  all:{type:"boolean"},controls:{type:"boolean"},cold:{type:"boolean"},fanout:{type:"boolean"},scene:{type:"boolean"},
+  detail:{type:"boolean"},help:{type:"boolean"},
 }});
 if (options.help) {
-  console.log("node dev/bench-tier1.mjs [--kwemu DIR] [--pulmu DIR] [--rounds N] [--detail] [--peer] [--out JSON] [--all | --controls | --cold | --fanout | CASE...]\n"+
+  console.log("node dev/bench-tier1.mjs [--kwemu DIR] [--pulmu DIR] [--rounds N] [--detail] [--peer] [--out JSON] [--all | --controls | --cold | --fanout | --scene | CASE...]\n"+
     "Both directories must be built with --with-tests. Omit to use the Windows development runtimes.\n"+
     "--detail uses wat2wasm for a separate call-count run. --all runs "+fixtures.join(", ")+".\n"+
     "--peer registers a suspended guest thread in both processes before timing. Only the main thread runs.\n"+
     "--controls uses Zig to vary one factor at a time. Cases include "+controls.join(", ")+".\n"+
     "--cold uses Zig to test distinct loops with varying trip counts. Cases include "+cold.join(", ")+".\n"+
-    "--fanout varies the number of indirect call targets at a fixed call count. Cases include "+fanout.join(", ")+".");
+    "--fanout varies the number of indirect call targets at a fixed call count. Cases include "+fanout.join(", ")+".\n"+
+    "--scene updates a Win64 scene graph in three traversal modes. Cases include "+scene.join(", ")+".");
 } else {
   const rounds=Number(options.rounds??6);
   if (!Number.isSafeInteger(rounds)||rounds<1) throw Error("Expected a positive integer for --rounds");
-  if ([options.all,options.controls,options.cold,options.fanout,positionals.length].filter(Boolean).length>1)
-    throw Error("Choose --all, --controls, --cold, --fanout or named cases");
+  if ([options.all,options.controls,options.cold,options.fanout,options.scene,positionals.length].filter(Boolean).length>1)
+    throw Error("Choose --all, --controls, --cold, --fanout, --scene or named cases");
   const cases=options.all ? fixtures : options.controls ? controls : options.cold ? cold :
-    options.fanout ? fanout : positionals.length ? positionals : defaults;
+    options.fanout ? fanout : options.scene ? scene : positionals.length ? positionals : defaults;
   for (const name of cases)
-    if (!fixtures.includes(name) && !controls.includes(name) && !cold.includes(name) && !fanout.includes(name)) throw Error("Unknown fixture "+name);
+    if (![fixtures,controls,cold,fanout,scene].some(group=>group.includes(name))) throw Error("Unknown fixture "+name);
   const built=buildControls(cases);
   const probe=options.detail ? new WebAssembly.Module(execFileSync("wat2wasm",
     [join(import.meta.dirname,"x64-jit/trace.wat"),"-o","-"],{windowsHide:true})) : undefined;
