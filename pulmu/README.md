@@ -182,7 +182,12 @@ Backedges periodically publish
 even in a polling loop, independently of the remaining CPU budget.
 
 Each page caches decoded instructions. The committed frame, pending
-faults and retired count are preserved across transitions. With
+faults and retired count are preserved across transitions. A worker
+can enter validated links directly from process Wasm on the next CPU
+invocation. A frame change, pending upgrade or promotion returns to the
+dispatcher. A partial chain passes back its exact count and original
+epoch, including when the first memory guard fails. Explicit tracing
+uses the instrumented dispatcher for every invocation. With
 `follow: "observed"`, the baseline can link observed indirect targets
 and fuse a recurring round trip across two pages. The latter module
 stays local to its worker. It checks the generation on page transitions

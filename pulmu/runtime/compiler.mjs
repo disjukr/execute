@@ -53,7 +53,7 @@ export class Compiler {
     }).exports;
     this.#next = version && (next ?? version);
     vm.connect(frame, Number(!!shared), page, load, store, sync, Number(trace), restore, save,
-      Number(shared === VERSIONED_LOCKS));
+      Number(shared === VERSIONED_LOCKS), next);
     return vm;
   }
 

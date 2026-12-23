@@ -149,7 +149,11 @@ EXPORT("pulmuLeaf") uint64_t pulmu_leaf(uint64_t *f, uint64_t base_pc,
 }
 
 __attribute__((import_module("browser"),import_name("pulmuRun")))
-extern uint64_t run_pulmu_cpu(uint64_t *frame,uint64_t budget,unsigned compat,unsigned sole_thread);
+extern uint64_t run_pulmu_cpu(uint64_t *frame,uint64_t budget,unsigned compat,unsigned sole_thread,
+                              uint64_t advanced,uint64_t epoch);
+__attribute__((import_module("thread"),import_name("chainPulmu")))
+extern uint64_t chain_pulmu(unsigned mode,uint64_t *frame,uint64_t budget,uint64_t epoch,uint64_t pc);
+extern uint64_t pulmu_epoch(void);
 
 static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *offset)
 {
@@ -184,7 +188,15 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
          * before a new guest worker can run. A sleeping or suspended peer
          * still counts. Keep the decision local to this CPU invocation. */
         const unsigned sole=active==&main_thread && !main_thread.next;
-        const uint64_t retired=run_pulmu_cpu(f,cpu->budget,r->is_compat,sole);
+        /* Try this worker's validated links without a JS round trip.
+         * The normal dispatcher handles cold PCs, repairs and generation
+         * changes using the exact frame and the remaining quantum. */
+        f[124]=f[125]=0;
+        const uint64_t epoch=pulmu_epoch();
+        const unsigned mode=(!!r->is_compat)|(sole<<1);
+        uint64_t retired=chain_pulmu(mode,f,cpu->budget,epoch,f[16]);
+        if (f[124]!=11 && !(retired==cpu->budget && !f[124]))
+            retired=run_pulmu_cpu(f,cpu->budget,r->is_compat,sole,retired,epoch);
         cpu->budget-=retired;
         cpu->icount+=retired;
         reason=f[124];

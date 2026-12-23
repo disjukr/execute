@@ -70,6 +70,8 @@ priv struct Live {
   bus : @interpreter.Bus
   pages : Map[UInt64, Page]
   links : FixedArray[Link?]
+  next : FuncRef[(UInt64, UInt64) -> UInt64]
+  mut pending : Bool
   mut caller : UInt64
   mut callee : UInt64
   mut edge_epoch : UInt64
@@ -108,6 +110,7 @@ pub fn connect(
   restore : FuncRef[(UInt64, FixedArray[UInt64]) -> Unit],
   save : FuncRef[(UInt64, FixedArray[UInt64]) -> Unit],
   versioned : Bool,
+  next : FuncRef[(UInt64, UInt64) -> UInt64],
 ) -> Unit {
   let bus : @interpreter.Bus = {
     frame,
@@ -126,6 +129,8 @@ pub fn connect(
     bus,
     pages: Map([]),
     links: FixedArray::make(LINK_COUNT, None),
+    next,
+    pending: false,
     caller: 0UL,
     callee: 0UL,
     edge_epoch: 0UL,
@@ -265,6 +270,7 @@ pub fn clear_pages() -> Unit {
   if live.val is Some(l) {
     l.pages.clear()
     l.links.fill(None)
+    l.pending = false
     l.ready.clear()
   }
 }
@@ -513,6 +519,37 @@ pub fn validate_page(base : UInt64, epoch : UInt64) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
     page.epoch = epoch
   }
+}
+
+///|
+/// Service a queued upgrade at a normal dispatcher boundary before
+/// entering another compiled region from the process host.
+#export_name("pendingLinks")
+pub fn pending_links(value : Bool) -> Unit {
+  if live.val is Some(l) {
+    l.pending = value
+  }
+}
+
+///|
+/// The Windows CPU has just reacquired a mapping lease. Only re-enter
+/// the same worker and frame. A different leased frame must be rebound
+/// by the dispatcher, which also drains promotion requests.
+#export_name("runWarm")
+pub fn run_warm(
+  frame : UInt64,
+  budget : UInt64,
+  epoch : UInt64,
+  pc : UInt64,
+) -> UInt64 {
+  guard live.val is Some(l) &&
+    l.bus.frame == frame &&
+    !l.pending &&
+    l.ready.is_empty() &&
+    l.counters is None else {
+    return 0UL
+  }
+  run_chain(budget, epoch, l.next, pc & 0xfffffffffffff000UL, pc)
 }
 
 ///|

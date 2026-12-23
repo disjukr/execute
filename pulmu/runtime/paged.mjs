@@ -335,6 +335,7 @@ export class PagedCpu {
           if ((region.offers.get(pc)?.tier ?? 0) < artifact.tier) region.offers.set(pc, artifact, denseArtifact(artifact));
         } else if (prior.rank < artifact.tier) {
           (region.upgrades ??= new Set()).add(artifact);
+          if (!this.#pending.size) this.#live?.pendingLinks?.(1);
           this.#pending.set(base, region);
         }
       }
@@ -500,7 +501,9 @@ export class PagedCpu {
     return false;
   }
 
-  run(budget) {
+  get warmChain() { return this.#next && this.#live?.runWarm; }
+
+  run(budget, advanced, generation) {
     if (budget < 0n || budget >= (1n << 64n)) throw new RangeError("Invalid instruction budget");
     if (this.#pending.size) {
       const epoch = this.#space.epoch();
@@ -508,44 +511,54 @@ export class PagedCpu {
         if (this.#regions.get(base) === region && region.epoch === epoch) this.#upgrade(base, region);
       }
       this.#pending.clear();
+      this.#live?.pendingLinks?.(0);
     }
     const f = this.frame;
-    f[STOP] = f[FAULT] = 0n;
+    let handback = advanced !== undefined && (advanced !== 0n || f[STOP] !== 0n);
+    if (!handback) f[STOP] = f[FAULT] = 0n;
     let retired = 0n;
     while (retired < budget) {
-      const epoch = this.#space.epoch();
-      const pc = f[PC], base = pc & MASK;
-      let region = this.#regions.get(base);
-      if (!region || epoch !== region.epoch) region = this.#fetch(pc, base, epoch, region);
-      if (!region) {
-        this.#fetchFault(pc);
-        break;
-      }
-      let n;
-      let entry = region.entries.get(pc) ?? this.#hostBlock(pc, base, region);
-      const offer = !entry && region.offers.get(pc);
-      // First use of a large Wasm function may compile the whole page
-      // synchronously. Let cold DLL calls warm up like local code. On
-      // promotion #compile installs the ready module without recompiling.
-      if (this.#live && !entry && (!offer || (this.#warmup && denseArtifact(offer)))) {
-        this.#activate(base, region);
-        n = unsigned(this.#live.runPage(budget - retired, this.#warmup));
-        if (f[STOP] === PROMOTE) {
-          retired += n;
-          const target = f[PC];
-          if (!region.entries.has(target) && !this.#compile(target, base, region)) break;
-          continue;
-        }
-        if (f[STOP] === TRUNCATED && region.code.length === 4096) this.#fetchFault(base + 4096n);
+      let epoch, n;
+      if (handback) {
+        // The host already tried the linked prefix. Process even a
+        // zero-length guard failure exactly once, at its committed PC.
+        handback = false;
+        n = advanced;
+        epoch = generation;
       } else {
-        if (!entry) {
-          if (!this.#compile(pc, base, region)) break;
-          entry = region.entries.get(pc);
+        epoch = this.#space.epoch();
+        const pc = f[PC], base = pc & MASK;
+        let region = this.#regions.get(base);
+        if (!region || epoch !== region.epoch) region = this.#fetch(pc, base, epoch, region);
+        if (!region) {
+          this.#fetchFault(pc);
+          break;
         }
-        const { run } = entry;
-        n = unsigned(this.#next
-          ? this.#live.runChain(budget - retired, epoch, this.#next, base, pc)
-          : run(this.#frame, base, 0n, 0n, budget - retired));
+        let entry = region.entries.get(pc) ?? this.#hostBlock(pc, base, region);
+        const offer = !entry && region.offers.get(pc);
+        // First use of a large Wasm function may compile the whole page
+        // synchronously. Let cold DLL calls warm up like local code. On
+        // promotion #compile installs the ready module without recompiling.
+        if (this.#live && !entry && (!offer || (this.#warmup && denseArtifact(offer)))) {
+          this.#activate(base, region);
+          n = unsigned(this.#live.runPage(budget - retired, this.#warmup));
+          if (f[STOP] === PROMOTE) {
+            retired += n;
+            const target = f[PC];
+            if (!region.entries.has(target) && !this.#compile(target, base, region)) break;
+            continue;
+          }
+          if (f[STOP] === TRUNCATED && region.code.length === 4096) this.#fetchFault(base + 4096n);
+        } else {
+          if (!entry) {
+            if (!this.#compile(pc, base, region)) break;
+            entry = region.entries.get(pc);
+          }
+          const { run } = entry;
+          n = unsigned(this.#next
+            ? this.#live.runChain(budget - retired, epoch, this.#next, base, pc)
+            : run(this.#frame, base, 0n, 0n, budget - retired));
+        }
       }
       retired += n;
       if (f[STOP] === DEOPT || f[STOP] === GUARD || f[STOP] === SPLIT) {
