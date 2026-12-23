@@ -151,6 +151,11 @@ fn Code::link(
       c.op(0x0b)
     }
   }
+  // For an ordinary conditional jump, the second arm is implied by
+  // missing the first. A known external destination cannot match any
+  // dispatch label, including interior entries on this page.
+  let closed = c.short_access && fixed is None && @cfg.two_targets(block)
+  let mut tested = false
   for target in block.successors {
     if fixed is Some(goal) && target != goal {
       continue
@@ -165,7 +170,7 @@ fn Code::link(
     } else {
       dst - index - 1 + cycle.to_int()
     }
-    if fixed == Some(target) {
+    if fixed == Some(target) || (closed && tested) {
       if label != 0 || dst <= index {
         c.with_index(0x0c, label)
       }
@@ -175,8 +180,9 @@ fn Code::link(
     c.address(target)
     c.op(0x51)
     c.with_index(0x0d, label)
+    tested = true
   }
-  if fixed is Some(_) {
+  if fixed is Some(_) || closed {
     c.lit(1UL)
     c.set(STOP)
     c.with_index(0x0c, depth)

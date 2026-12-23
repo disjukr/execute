@@ -8,6 +8,14 @@ test "split blocks at back edges and decode both overlapping streams" {
   assert_eq(blocks[0].steps.length(), 1)
   assert_eq(blocks[1].steps.length(), 2)
   assert_eq(blocks[1].successors, [0x1001UL, 0x1005UL])
+  assert_true(@cfg.two_targets(blocks[1]))
+  assert_false(
+    @cfg.two_targets({ ..blocks[1], successors: [0x1001UL, 0x1000UL], }),
+  )
+  // An observed target and the continuation of CALL RAX are still
+  // only hints. The actual value of RAX may be different on each call.
+  let call = @cfg.discover(@ir.Image::new(b"\xff\xd0\xc3", 0UL), [0UL])[0]
+  assert_false(@cfg.two_targets({ ..call, successors: [2UL, 4UL], }))
   let mixed = @ir.Image::new(b"\xb8\x90\x90\x90\x90\xc3", 0UL)
   let split = @cfg.discover(mixed, [0UL, 1UL])
   assert_eq(split.length(), 3)

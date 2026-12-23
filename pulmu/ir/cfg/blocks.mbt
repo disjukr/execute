@@ -36,6 +36,23 @@ pub fn fixed_target(step : @ir.Step) -> UInt64? {
 }
 
 ///|
+/// True when the PC is selected exclusively from these two literal
+/// successors. An indirect call's continuation is not such a choice.
+pub fn two_targets(block : Block) -> Bool {
+  guard block.successors is [a, b] else { return false }
+  let step = block.steps[block.steps.length() - 1]
+  guard step.branches && step.event is None else { return false }
+  for (slot, v) in step.writes {
+    if slot == @ir.PC &&
+      v >= @ir.SLOTS &&
+      step.nodes[v - @ir.SLOTS] is Select(_, yes, no) {
+      return literal(step, yes) == Some(a) && literal(step, no) == Some(b)
+    }
+  }
+  false
+}
+
+///|
 pub fn targets(step : @ir.Step) -> Array[UInt64] {
   if step.event is Some(_) {
     return []
