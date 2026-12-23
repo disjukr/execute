@@ -205,7 +205,7 @@ export class PagedCpu {
     for (let i = 0; i < (this.#samples?.length ?? 0); ++i) {
       const calls = unsigned(this.#live.jitMetric(i, 0));
       if (!calls) continue;
-      result.push({ ...this.#samples[i], calls, retired: unsigned(this.#live.jitMetric(i, 1)),
+      result.push({ ...this.#samples[i], instance: i, calls, retired: unsigned(this.#live.jitMetric(i, 1)),
         longest: unsigned(this.#live.jitMetric(i, 2)), misses: unsigned(this.#live.jitMetric(i, 3)),
         shortBudget: unsigned(this.#live.jitMetric(i, 4)) });
     }

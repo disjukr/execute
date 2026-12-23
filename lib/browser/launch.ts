@@ -121,7 +121,7 @@ export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
      /** Cumulative samples by translation, on exit and periodically during execution.
       * traced is the subset retired by a cycle or inline path. */
-     entries?:{pc:bigint; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string; linked:boolean;
+    entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string; linked:boolean;
        /** Bundled DLLs can report hot interior RVAs. Unlinked pack entries
         * also vote for an observed path length. */
        training?:{key:string; length:number; balance:bigint; hot?:boolean};

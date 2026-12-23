@@ -29,10 +29,11 @@ export function collectPulmu(target: object) {
       });
     },
     pulmuFunctions() {
-      // The broker appends versions in first-seen order and retains them
-      // on replacement. Record that ordinal before sorting by elapsed time.
+      // The standalone CPU omits unused translations until their first
+      // call. Use its stable slot even if a preceding slot just ran.
+      // The classic broker appends entries in first-seen order.
       return Array.from(details, ([thread,{entries=[]}]) => entries.map((e,instance) => ({
-        thread, instance, image:e.image, rva:e.rva, pc:String(e.pc), tier:e.tier, cache:e.cache, linked:e.linked,
+        thread, instance:e.instance ?? instance, image:e.image, rva:e.rva, pc:String(e.pc), tier:e.tier, cache:e.cache, linked:e.linked,
         calls:String(e.calls), retired:String(e.retired), misses:String(e.misses), traced:String(e.traced),
         skipped:String(e.skipped ?? 0), shortBudget:String(e.shortBudget ?? 0),
         longest:String(e.longest), elapsed:e.elapsed,
