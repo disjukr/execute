@@ -129,7 +129,13 @@ pub fn emit(
   let labels = c.dispatch(blocks)
   for index, block in blocks {
     c.op(0x0b)
-    let depth = blocks.length() - index + 1
+    // A self edge can stay in its own Wasm loop, bypassing the region
+    // dispatch table. Other entries still have their usual labels.
+    let cycle = block.successors.contains(block.pc)
+    if cycle {
+      c.raw(b"\x03\x40")
+    }
+    let depth = blocks.length() - index + 1 + cycle.to_int()
     if optimize {
       for fragment in @optimize.optimize(block.steps, split_stores=paged) {
         let count = fragment.end - fragment.start
@@ -176,7 +182,10 @@ pub fn emit(
         dirty[slot] = true
       }
     }
-    c.link(block, labels, index, depth)
+    c.link(block, labels, index, depth, cycle)
+    if cycle {
+      c.op(0x0b)
+    }
   }
   c.raw(b"\x0b\x0b\x0b")
   for slot, changed in dirty {

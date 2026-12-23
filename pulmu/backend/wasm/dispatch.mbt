@@ -68,18 +68,21 @@ fn Code::link(
   labels : Map[UInt64, Int32],
   index : Int32,
   depth : Int32,
+  cycle : Bool,
 ) -> Unit {
   c.yield_if_spent(depth)
   let last = block.steps[block.steps.length() - 1]
   let fixed = @cfg.fixed_target(last)
   for target in block.successors {
     guard labels.get(target) is Some(dst) else { continue }
-    let label = if dst <= index {
+    let label = if dst == index {
+      0
+    } else if dst < index {
       c.lit(dst.to_uint64())
       c.set(DISPATCH)
       depth - 2
     } else {
-      dst - index - 1
+      dst - index - 1 + cycle.to_int()
     }
     if fixed == Some(target) {
       if label != 0 || dst <= index {
