@@ -88,6 +88,8 @@ pub(all) enum Op {
   System(Event)
   Binary(Alu, Operand, Operand)
   Unary(Alu, Operand)
+  Multiply(Operand, Bool)
+  SignedProduct(Operand, Operand, Operand)
   Shift(ShiftKind, Operand, Operand, Operand?)
   ByteSwap(Operand)
   SetIf(Int32, Operand)

@@ -45,6 +45,7 @@ pub const SLOTS = 58
 #derive(Eq, Hash)
 pub(all) enum Binary {
   Add
+  Mul
   Sub
   And
   Or

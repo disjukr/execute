@@ -130,6 +130,11 @@ fn Reader::extended(
         width,
       )
     }
+    0xaf => {
+      let m = self.byte()
+      let dst = self.reg(m, width)
+      self.done(SignedProduct(dst, dst, self.rm(m, width)), width)
+    }
     0xae =>
       match self.byte() {
         0xe8 | 0xf0 | 0xf8 => self.done(Fence, width)
@@ -256,6 +261,16 @@ pub fn decode(
       let m = r.byte()
       r.done(Extend(r.reg(m, 64), r.rm(m, 32), 32, true), 64)
     }
+    0x69 | 0x6b => {
+      let m = r.byte()
+      let src = r.rm(m, w)
+      let n = if b == 0x69 {
+        r.literal(w)
+      } else {
+        Imm(r.signed(8).to_int64().reinterpret_as_uint64())
+      }
+      r.done(SignedProduct(r.reg(m, w), src, n), w)
+    }
     0x68 => r.done(Push(r.literal(stack)), stack)
     0x6a =>
       r.done(Push(Imm(r.signed(8).to_int64().reinterpret_as_uint64())), stack)
@@ -316,6 +331,7 @@ pub fn decode(
         0 => r.done(Binary(Test, dst, r.literal(short)), short)
         2 => r.done(Unary(Not, dst), short)
         3 => r.done(Unary(Neg, dst), short)
+        4 | 5 => r.done(Multiply(dst, group(m) == 5), short)
         _ => raise Unsupported
       }
     }

@@ -94,6 +94,8 @@ pub fn lift(
   }
   match ins.op {
     Nop | Fence => ()
+    Multiply(src, signed) => s.multiply(None, Reg(0), src, w, signed)
+    SignedProduct(dst, a, b) => s.multiply(Some(dst), a, b, w, true)
     System(kind) => {
       if kind == Syscall {
         s.put(1, s.lit(next))

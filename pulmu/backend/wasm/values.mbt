@@ -40,6 +40,7 @@ fn Code::binary(self : Code, op : @ir.Binary) -> Unit {
   self.op(
     match op {
       Add => 0x7c
+      Mul => 0x7e
       Sub => 0x7d
       And => 0x83
       Or => 0x84

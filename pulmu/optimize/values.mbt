@@ -54,7 +54,7 @@ fn Values::binary(
   left : Int32,
   right : Int32,
 ) -> Int32 {
-  let commutative = op is (And | Or | Xor | Add | Eq)
+  let commutative = op is (And | Or | Xor | Add | Mul | Eq)
   let flip = commutative &&
     (
       self.constant(left) is Some(_) ||
@@ -75,10 +75,13 @@ fn Values::binary(
     }
     if y == 0UL {
       match op {
-        And | Lt => return b
+        And | Lt | Mul => return b
         Eq => ()
         _ => return a
       }
+    }
+    if op == Mul && y == 1UL {
+      return a
     }
     if op == And {
       if y == 0xffffffffffffffffUL {

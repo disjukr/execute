@@ -4,6 +4,7 @@
 pub fn eval(op : Binary, a : UInt64, b : UInt64) -> UInt64 {
   match op {
     Add => a + b
+    Mul => a * b
     Sub => a - b
     And => a & b
     Or => a | b
