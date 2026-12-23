@@ -215,7 +215,7 @@ fn baseline_parts(
     if group_reads && end == start + 1 && end < steps.length() {
       reads = covered_reads(steps, start)
     }
-    if reads is Some((_, offsets)) && end - start < offsets.length() {
+    if reads is Some((_, offsets, _)) && end - start < offsets.length() {
       continue
     }
     let single_page = []
@@ -242,8 +242,14 @@ fn baseline_parts(
           }
         }
         for n in steps[i].nodes {
+          if i == start &&
+            reads is Some((_, _, span)) &&
+            n is Check(a, _, false, false) {
+            nodes.push(@ir.Node::Check(a, span, false, false))
+            continue
+          }
           if i > start &&
-            reads is Some((ptr, offsets)) &&
+            reads is Some((ptr, offsets, _)) &&
             i - start < offsets.length() &&
             redundant is Some(dead) {
             if n is Check(_, _, _, _) {

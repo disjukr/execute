@@ -51,9 +51,9 @@ test "live baseline drops overwritten flags and stops before faults and after st
 
 ///|
 test "baseline groups contained reads but keeps all widths, offsets and fault boundaries" {
-  // MOV RAX,[RDX] / ADD AL,[RDX+7] / ADD RAX,[RDX] / MOV ECX,[RDX+5]
+  // MOV RAX,[RDX] / ADD AL,[RDX+7] / ADD RAX,[RDX] / MOV ECX,[RDX+9]
   let parts = @optimize.baseline(
-    sequence(b"\x48\x8b\x02\x02\x42\x07\x48\x03\x02\x8b\x4a\x05"),
+    sequence(b"\x48\x8b\x02\x02\x42\x07\x48\x03\x02\x8b\x4a\x09"),
     group_reads=true,
   )
   assert_eq(parts.length(), 2)
@@ -78,6 +78,36 @@ test "baseline groups contained reads but keeps all widths, offsets and fault bo
     assert_eq(parts.length(), 2)
     assert_false(parts[0].grouped_reads)
   }
+}
+
+///|
+test "baseline guards a whole stack restore up to RET and respects replacement stack pointers" {
+  let parts = @optimize.baseline(
+    sequence(b"\x5b\x41\x5c\x5f\xc3"),
+    group_reads=true,
+  )
+  assert_eq(parts.length(), 1)
+  assert_true(parts[0].grouped_reads)
+  let moves = parts[0].step.nodes.filter(n => {
+    n is Check(_, _, _, _) || n is Load(_, _, _)
+  })
+  assert_true(
+    moves
+    is [
+      Check(@ir.SP, 32, false, false),
+      Load(a, 0, 8),
+      Load(b, 8, 8),
+      Load(c, 16, 8),
+      Load(d, 24, 8),
+    ] &&
+    a == b &&
+    b == c &&
+    c == d,
+  )
+  let swapped = @optimize.baseline(sequence(b"\x5c\x5b\xc3"), group_reads=true)
+  assert_eq(swapped.length(), 2)
+  assert_false(swapped[0].grouped_reads)
+  assert_true(swapped[1].grouped_reads)
 }
 
 ///|
