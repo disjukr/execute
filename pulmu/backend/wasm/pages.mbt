@@ -59,6 +59,66 @@ fn translation_bank(step : @ir.Step, a : Int32) -> Int32 {
 }
 
 ///|
+/// Prefer inline memory checks when a loop can stay in the module
+/// with a dedicated bank for the stack, TLS, static addresses and one
+/// register-based data stream. Leaving for a callee loses that state.
+/// This is a layout hint. Access permissions and lock ownership are
+/// always checked against the actual addresses at runtime.
+fn memory_loop(blocks : Array[@cfg.Block]) -> (Bool, Bool) {
+  guard blocks.any(b => b.successors.contains(blocks[0].pc)) else {
+    return (false, false)
+  }
+  let mut stream = -1
+  let mut stack = false
+  let mut data = false
+  let starts = Map([])
+  for b in blocks {
+    starts[b.pc] = true
+  }
+  for b in blocks {
+    let last = b.steps[b.steps.length() - 1]
+    if last.branches &&
+      !last.stores.is_empty() &&
+      !b.successors.any(pc => pc != last.next && starts.contains(pc)) {
+      return (false, false)
+    }
+    for s in b.steps {
+      for n in s.nodes {
+        guard n is Check(a, _, _, write) else { continue }
+        let bank = translation_bank(s, a)
+        if write {
+          if bank == BANK {
+            stack = true
+          } else {
+            data = true
+          }
+        }
+        if bank != 0 {
+          continue
+        }
+        let reg = if a < @ir.PC {
+          a
+        } else if a >= @ir.SLOTS &&
+          s.nodes[a - @ir.SLOTS] is Bin(Add, d, r) &&
+          r < @ir.PC &&
+          d >= @ir.SLOTS &&
+          s.nodes[d - @ir.SLOTS] is Literal(_) {
+          r
+        } else {
+          return (false, false)
+        }
+        if stream < 0 {
+          stream = reg
+        } else if reg != stream {
+          return (false, false)
+        }
+      }
+    }
+  }
+  (true, stack && data)
+}
+
+///|
 fn Code::translate(self : Code, write : Bool, depth : Int32) -> Int32 {
   let (tag, frame, word) = if self.bank != 0 {
     let first = self.bank + (if write { 3 } else { 0 })

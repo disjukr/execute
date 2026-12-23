@@ -364,21 +364,11 @@ pub fn emit(
       b.successors.contains(b.pc) || b.successors.contains(blocks[0].pc)
     }) &&
     blocks.any(b => b.steps.any(s => !s.barrier && !s.stores.is_empty()))
-  // In a loop of register work and calls, stack, TLS and static
-  // addresses have dedicated translation banks. Outlining the moves
-  // loses both those translations and the held stripe between blocks.
-  let banked_loop = batch &&
-    blocks.any(b => b.successors.contains(blocks[0].pc)) &&
-    blocks.all(b => {
-      b.steps.all(s => {
-        s.nodes.all(n => {
-          match n {
-            Check(a, _, _, _) => translation_bank(s, a) != 0
-            _ => true
-          }
-        })
-      })
-    })
+  let (banked_loop, dual) = if batch {
+    memory_loop(blocks)
+  } else {
+    (false, false)
+  }
   let c = Code::new(
     compact=true,
     shared~,
@@ -387,6 +377,7 @@ pub fn emit(
     relocate~,
     short_access~,
     batch~,
+    dual~,
   )
   let across = paged &&
     image is Some(source) &&
@@ -646,8 +637,8 @@ pub fn emit(
         // boundary and code alias. No callback can run in this loop.
         // Re-enter only for a full iteration at the exact header PC.
         if c.shared {
-          // Each saved pointer must be protected by the same stripe
-          // we still own after the original store. A miss takes the
+          // Each saved pointer must be protected by a stripe we
+          // still own after the original store. A miss takes the
           // ordinary path with all of its lock transitions.
           c.raw(b"\x02\x40")
           c.get(OWNER)

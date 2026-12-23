@@ -10,6 +10,7 @@ priv struct Code {
   paged : Bool
   short_access : Bool
   batch : Bool
+  dual : Bool
   mut bank : Int32
   relocate : (UInt64, Bool)?
   mut held : Bool
@@ -41,6 +42,7 @@ fn Code::new(
   paged~ : Bool = false,
   short_access~ : Bool = false,
   batch~ : Bool = false,
+  dual~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
 ) -> Code {
   {
@@ -51,6 +53,7 @@ fn Code::new(
     paged,
     short_access,
     batch,
+    dual,
     bank: 0,
     relocate,
     held: false,

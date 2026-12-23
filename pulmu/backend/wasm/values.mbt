@@ -70,7 +70,16 @@ const SAVED_PTR : Int32 = SPLIT_BANK + 6
 const LOOP_LIMIT : Int32 = SAVED_PTR + 1
 
 ///|
-const VALUE : Int32 = LOOP_LIMIT + 1
+const SECOND_OWNER : Int32 = LOOP_LIMIT + 1
+
+///|
+const SECOND_WORD : Int32 = SECOND_OWNER + 1
+
+///|
+const SECOND_STAMP : Int32 = SECOND_WORD + 1
+
+///|
+const VALUE : Int32 = SECOND_STAMP + 1
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

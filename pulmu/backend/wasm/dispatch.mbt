@@ -121,6 +121,9 @@ fn Code::dispatch(
   c.lit(1UL)
   c.set(STOP)
   c.raw(b"\x0c\x02\x0b\x03\x40")
+  // All non-local back edges re-enter this dispatch loop. Forward
+  // branches and terminal exits need no independent ownership timer.
+  c.release_if_due()
   for _ in blocks {
     c.raw(b"\x02\x40")
   }
@@ -151,20 +154,9 @@ fn Code::link(
 ) -> Unit {
   c.yield_if_spent(depth)
   let fixed = if repeating { None } else { @cfg.fixed_target(last) }
-  // Release periodically even in a pure polling loop. A large guest
-  // budget must never keep other users of a stripe waiting indefinitely.
-  if c.batch &&
-    (
-      fixed is None ||
-      (fixed is Some(goal) && labels.get(goal) is Some(dst) && dst <= index)
-    ) {
-    c.get(RETIRED)
-    c.get(SINCE)
-    c.op(0x7d)
-    c.lit(PUBLISH_INTERVAL)
-    c.raw(b"\x5a\x04\x40")
-    c.publish_word()
-    c.op(0x0b)
+  // Only a local self edge can repeat without crossing dispatch.
+  if cycle {
+    c.release_if_due()
   }
   if across {
     // A same-page jump needs no new check. On a page transition the

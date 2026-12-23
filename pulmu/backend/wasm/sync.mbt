@@ -155,15 +155,22 @@ fn Code::acquire_pair(self : Code, a : Int32, b : Int32) -> Unit {
 }
 
 ///|
-/// While a short loop is writing, keep at most one physical stripe.
-/// Tag the pointer so a lock at memory offset zero works too. Reuse is
-/// allowed only before another lock, host callback or barrier.
+/// Short loops can hold a stripe across back edges. Tag the pointer
+/// so a lock at memory offset zero works too. Both stripes are released
+/// before a blocking acquisition, host callback or barrier.
 fn Code::owned(self : Code, ptr : Int32) -> Unit {
   self.get(self.slot(ptr) + 1)
   self.lit(1UL)
   self.raw(b"\x7c")
   self.get(OWNER)
   self.op(0x51)
+  if self.dual {
+    self.get(self.slot(ptr) + 1)
+    self.lit(1UL)
+    self.op(0x7c)
+    self.get(SECOND_OWNER)
+    self.raw(b"\x51\x72")
+  }
 }
 
 ///|
@@ -180,6 +187,14 @@ fn Code::publish_word(self : Code) -> Unit {
   if self.batch {
     self.get(OWNER)
     self.raw(b"\x50\x45\x04\x40")
+    if self.dual {
+      self.get(SECOND_OWNER)
+      self.raw(b"\x50\x45\x04\x40")
+      self.unlock(SECOND_WORD, stamp=SECOND_STAMP)
+      self.lit(0UL)
+      self.set(SECOND_OWNER)
+      self.op(0x0b)
+    }
     self.unlock(LOCK_LOW)
     self.lit(0UL)
     self.set(OWNER)
@@ -188,10 +203,43 @@ fn Code::publish_word(self : Code) -> Unit {
 }
 
 ///|
+fn Code::release_if_due(c : Code) -> Unit {
+  if c.batch {
+    c.get(RETIRED)
+    c.get(SINCE)
+    c.op(0x7d)
+    c.lit(PUBLISH_INTERVAL)
+    c.raw(b"\x5a\x04\x40")
+    c.publish_word()
+    c.op(0x0b)
+  }
+}
+
+///|
 fn Code::acquire(self : Code, ptr : Int32) -> Unit {
   if self.batch {
     self.owned(ptr)
     self.raw(b"\x45\x04\x40")
+    if self.dual {
+      // A second stripe must never wait while holding the first. Try
+      // exactly one exchange and release before any blocking path.
+      self.raw(b"\x02\x40")
+      self.get(OWNER)
+      self.raw(b"\x50\x0d\x00")
+      self.get(SECOND_OWNER)
+      self.raw(b"\x50\x45\x0d\x00")
+      self.get(self.slot(ptr) + 1)
+      self.tee(SECOND_WORD)
+      self.lit(1UL)
+      self.raw(b"\xfe\x34\x03\x00")
+      self.tee(SECOND_STAMP)
+      self.raw(b"\xa7\x41\x01\x71\x0d\x00")
+      self.get(SECOND_WORD)
+      self.lit(1UL)
+      self.op(0x7c)
+      self.set(SECOND_OWNER)
+      self.raw(b"\x0c\x01\x0b")
+    }
     self.publish_word()
     self.get(self.slot(ptr) + 1)
     self.tee(LOCK_LOW)
