@@ -3,7 +3,7 @@
 ///|
 /// Outlined moves use a typed Wasm call. A successful read returns its
 /// value, a write the alias bit. Failure returns a fault address instead.
-fn move_access(index : Int32) -> Code {
+fn move_access(index : Int32, cache_offset : Int32) -> Code {
   let wide = index >= 8
   let write = index == 9 || (index >= 4 && index < 8)
   let width = if wide { 16 } else { 1 << (index & 3) }
@@ -29,6 +29,40 @@ fn move_access(index : Int32) -> Code {
     c.lit(26UL)
     c.raw(b"\x0f\x0b")
   }
+  if cache_offset != 0 {
+    // The process owns these private data translations until the
+    // mapping lease ends. Match pulmu_page's 64 slots and compare the
+    // full page and access tag. All fills and side effects stay there.
+    let access = if write { 2 } else { 1 }
+    c.raw(b"\x02\x40\x02\x40")
+    c.get(0)
+    c.mem(0x29, 3, cache_offset)
+    c.get(1)
+    c.raw(b"\x42\x0c\x88")
+    c.get(1)
+    c.raw(b"\x42\x12\x88\x85")
+    c.lit((17 * access).to_uint64())
+    c.op(0x85)
+    c.tee(4)
+    // i64.shr_u uses the low six bits of the slot hash.
+    c.raw(b"\x88\x42\x01\x83\x50\x0d\x00")
+    c.get(4)
+    c.lit(63UL)
+    c.raw(b"\x83\x42\x04\x86")
+    c.get(0)
+    c.op(0x7c)
+    c.tee(4)
+    c.mem(0x29, 3, cache_offset + 8)
+    c.get(1)
+    c.lit(0xfffffffffffff000UL)
+    c.op(0x83)
+    c.lit(access.to_uint64())
+    c.raw(b"\x84\x52\x0d\x00")
+    c.get(4)
+    c.mem(0x29, 3, cache_offset + 16)
+    c.set(3)
+    c.raw(b"\x0c\x01\x0b")
+  }
   c.get(1)
   c.with_index(0x41, if write { 2 } else { 1 })
   c.raw(b"\x10\x00")
@@ -40,6 +74,9 @@ fn move_access(index : Int32) -> Code {
   }
   c.lit(if write { 8UL } else { 7UL })
   c.raw(b"\x0f\x0b")
+  if cache_offset != 0 {
+    c.op(0x0b)
+  }
   c.get(3)
   if write {
     c.lit(0xfffffffffffff000UL)

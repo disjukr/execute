@@ -94,9 +94,15 @@ pub fn adapter(
   maximum : UInt64,
   versioned : Bool,
   epoch_address : UInt64,
+  cache_offset : Int32,
 ) -> Int32 {
   process_epoch.val = epoch_address
-  product.bytes = @wasm.adapter(maximum, versioned~, epoch_address~)
+  product.bytes = @wasm.adapter(
+    maximum,
+    versioned~,
+    epoch_address~,
+    cache_offset~,
+  )
   product.bytes.length()
 }
 

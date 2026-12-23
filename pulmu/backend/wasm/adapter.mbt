@@ -7,6 +7,7 @@ pub fn adapter(
   maximum : UInt64,
   versioned~ : Bool = false,
   epoch_address~ : UInt64 = 0UL,
+  cache_offset~ : Int32 = 0,
 ) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
@@ -148,7 +149,7 @@ pub fn adapter(
   next.raw(b"\x0f\x0b\x0b\x42\x7f\x0b")
   bodies.payload(next)
   for i in 0..<moves {
-    bodies.payload(move_access(i))
+    bodies.payload(move_access(i, cache_offset))
   }
   m.op(10)
   m.payload(bodies)

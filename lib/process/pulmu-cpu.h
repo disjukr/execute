@@ -68,6 +68,13 @@ extern uint64_t pulmu_page_lookup(uint64_t,unsigned,unsigned *);
 
 extern void pulmu_code_changed(void);
 
+EXPORT("pulmuCacheOffset") unsigned pulmu_cache_offset(void)
+{
+    _Static_assert(__builtin_offsetof(process_cpu,pages)==__builtin_offsetof(process_cpu,cached_pages)+8,
+                   "memory adapter expects tags after the validity mask");
+    return __builtin_offsetof(process_cpu,cached_pages)-__builtin_offsetof(process_cpu,frame);
+}
+
 EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
 {
     /* Keep private data translations across calls and returns between
