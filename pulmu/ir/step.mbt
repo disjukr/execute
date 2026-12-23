@@ -117,6 +117,7 @@ pub(all) enum Node {
   Quotient(Int32, Int32, Int32)
   Bin(Binary, Int32, Int32)
   Select(Int32, Int32, Int32)
+  Bit(Int32, Int32) // source, immediate bit index
   EvenParity(Int32)
   Count(@x86.ScanKind, Int32)
   Swizzle(Int32, Int32, Int32)
@@ -199,7 +200,7 @@ fn Step::trim(self : Step, v : Int32, bits : Int32) -> Int32 {
       Bin(And, _, k) if k >= SLOTS &&
         self.nodes[k - SLOTS] is Literal(n) &&
         (n & keep) == n => return v
-      Bin(Eq, _, _) | Bin(Lt, _, _) | EvenParity(_) => return v
+      Bin(Eq, _, _) | Bin(Lt, _, _) | Bit(_, _) | EvenParity(_) => return v
       _ => ()
     }
   }

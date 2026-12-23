@@ -95,6 +95,7 @@ fn plan_cycle(s : @ir.Step, store : Bool) -> Cycle? {
       | Carry(_, _, _, _)
       | Borrow(_, _, _)
       | EvenParity(_)
+      | Bit(_, _)
       | ByteSwap(_, _)
       | Count(_, _) => ()
       _ => return None

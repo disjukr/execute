@@ -31,6 +31,22 @@ test "overwrite flags and fold repeated updates without emitting intermediate va
 }
 
 ///|
+test "bit extraction keeps its immediate index through renaming and folds a known sign" {
+  // movzx eax, byte [rbx] / test rax, rax
+  let steps = sequence(b"\x0f\xb6\x03\x48\x85\xc0")
+  let baseline = @optimize.baseline(steps)[0].step
+  assert_true(baseline.nodes.any(n => n is Bit(_, 63)))
+  let result = @optimize.optimize(steps)[0].step
+  assert_true(
+    result.writes.any(p => {
+      p.0 == @ir.SF &&
+      p.1 >= @ir.SLOTS &&
+      result.nodes[p.1 - @ir.SLOTS] is Literal(0UL)
+    }),
+  )
+}
+
+///|
 test "live baseline drops overwritten flags and stops before faults and after stores" {
   // add eax,1 / sub eax,5 / mov ecx,[rbx] / xor ecx,ecx / mov [rbx],eax / inc eax
   let steps = sequence(

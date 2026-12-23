@@ -50,6 +50,7 @@ fn scalar_read(s : @ir.Step) -> Read? {
       | CodeAddress(_)
       | Bin(_, _, _)
       | EvenParity(_)
+      | Bit(_, _)
       | Carry(_, _, _, _)
       | Borrow(_, _, _)
       | Select(_, _, _) => ()

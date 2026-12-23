@@ -98,6 +98,10 @@ fn Values::infer(self : Values, node : @ir.Node) -> Bits {
       let b = self.bits(no)
       { must: a.must & b.must, may: a.may | b.may, }
     }
+    Bit(a, pos) => {
+      let bits = self.bits(a)
+      { must: (bits.must >> pos) & 1UL, may: (bits.may >> pos) & 1UL, }
+    }
     EvenParity(_) => flag_bits
     Borrow(a, b, c) => {
       let x = self.bits(a)

@@ -325,6 +325,16 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
         },
       )
     }
+    Bit(a, pos) => {
+      self.value(a)
+      if pos != 0 {
+        self.lit(pos.to_uint64())
+        self.op(0x88)
+      }
+      if pos != 63 {
+        self.raw(b"\x42\x01\x83")
+      }
+    }
     EvenParity(a) => {
       self.value(a)
       self.lit(255UL)

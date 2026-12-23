@@ -2,7 +2,7 @@
 
 ///|
 fn Step::bit(self : Step, v : Int32, bit : Int32) -> Int32 {
-  self.bin(And, self.bin(Shr, v, self.lit(bit.to_uint64())), self.lit(1UL))
+  self.node(Bit(v, bit))
 }
 
 ///|

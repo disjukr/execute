@@ -63,6 +63,7 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       Quotient(hi, lo, d) => @ir.quotient(v[hi], v[lo], v[d])
       Bin(op, a, b) => @ir.eval(op, v[a], v[b])
       Select(cond, yes, no) => if v[cond] != 0UL { v[yes] } else { v[no] }
+      Bit(a, pos) => (v[a] >> pos) & 1UL
       EvenParity(a) => (((v[a] & 255UL).popcnt() & 1) == 0).to_uint64()
       Swizzle(a, ah, b) => @ir.swizzle(v[a], v[ah], v[b])
       Shuffle(a, b, c, d, m) => @ir.shuffle(v[a], v[b], v[c], v[d], m)

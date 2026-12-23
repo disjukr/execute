@@ -45,6 +45,7 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
     Check(a, w, aligned, write) => Check(rename(a), w, aligned, write)
     Load(a, offset, w) => Load(rename(a), offset, w)
     Count(kind, a) => Count(kind, rename(a))
+    Bit(a, pos) => Bit(rename(a), pos)
     EvenParity(a) => EvenParity(rename(a))
     ByteSwap(a, bits) => ByteSwap(rename(a), bits)
     Carry(a, b, m, c) => Carry(rename(a), rename(b), m, rename(c))
