@@ -241,6 +241,7 @@ fn Code::drop_set(self : Code) -> Unit {
 
 ///|
 fn Code::publish_word(self : Code) -> Unit {
+  self.pinned = false
   if self.batch {
     self.get(OWNER)
     self.raw(b"\x50\x45\x04\x40")

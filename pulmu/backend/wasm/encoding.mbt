@@ -15,6 +15,9 @@ priv struct Code {
   mut bank : Int32
   relocate : (UInt64, Bool)?
   mut held : Bool
+  // Every path through the current block already acquired the record
+  // stripe. Reset at each label and whenever a publication is possible.
+  mut pinned : Bool
   mut aliases : FixedArray[Int32]?
   mut constants : Array[@ir.Node]?
   mut single_page : Array[Int32]?
@@ -63,6 +66,7 @@ fn Code::new(
     bank: 0,
     relocate,
     held: false,
+    pinned: false,
     aliases: None,
     constants: None,
     single_page: None,

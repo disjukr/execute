@@ -23,6 +23,7 @@ fn Code::step(
   flags~ : @optimize.ExitFlags? = None,
   remember_store~ : Bool = false,
   owned~ : Bool = false,
+  span~ : (Int32, Int32)? = None,
 ) -> Unit {
   self.single_page = single
   self.vector_source = -1
@@ -43,6 +44,7 @@ fn Code::step(
   }
   let mut i = 0
   let mut sampled = false
+  let mut field_access = false
   let mut move_to = None
   let mut known = saved
   let early = match (cycle, flags) {
@@ -59,6 +61,30 @@ fn Code::step(
       continue
     }
     let node = step.nodes[i]
+    // Recheck the address after combining steps. A stack access or
+    // any unrelated translation must still run its regular checks.
+    if span is Some(field) &&
+      node is Check(addr, bytes, false, _) &&
+      @optimize.covered_field(step, addr, bytes, field) {
+      let ptr = @ir.SLOTS + i
+      self.get(SAVED_PTR)
+      self.value(addr)
+      self.op(0x7c)
+      self.set(self.slot(ptr))
+      if !self.pinned {
+        self.get(SECOND_WORD)
+        self.set(self.slot(ptr) + 1)
+        self.acquire(ptr)
+        self.pinned = true
+      }
+      self.held = true
+      field_access = true
+      i += 1
+      continue
+    }
+    if node is Check(_, _, _, _) {
+      self.pinned = false
+    }
     if early is Some(live) && !live[@ir.SLOTS + i] {
       i += 1
       continue
@@ -312,7 +338,11 @@ fn Code::step(
     self.set(STOP)
     self.with_index(0x0c, depth)
   }
-  if self.paged && !grouped_stores && saved < 0 && !step.stores.is_empty() {
+  if self.paged &&
+    !field_access &&
+    !grouped_stores &&
+    saved < 0 &&
+    !step.stores.is_empty() {
     self.check_alias(depth)
   }
 }
@@ -394,6 +424,7 @@ pub fn emit(
   outline~ : Bool = false,
   series~ : @optimize.Series? = None,
   parameters~ : Int32 = 0,
+  records~ : Bool = false,
   deopt~ : Bool = false,
   image~ : @ir.Image? = None,
   shared~ : Bool = false,
@@ -404,12 +435,21 @@ pub fn emit(
 ) -> Bytes {
   let blocks = if optimize { @cfg.layout(blocks) } else { blocks }
   let short_access = paged && deopt && !optimize
-  let batch = short_access &&
-    versioned &&
-    blocks.any(b => {
-      b.successors.contains(b.pc) || b.successors.contains(blocks[0].pc)
-    }) &&
-    blocks.any(b => b.steps.any(s => !s.barrier && !s.stores.is_empty()))
+  let span = if short_access && records && versioned {
+    @optimize.record_span(blocks)
+  } else {
+    None
+  }
+  let mapped = span is Some(_)
+  let batch = mapped ||
+    (
+      short_access &&
+      versioned &&
+      blocks.any(b => {
+        b.successors.contains(b.pc) || b.successors.contains(blocks[0].pc)
+      }) &&
+      blocks.any(b => b.steps.any(s => !s.barrier && !s.stores.is_empty()))
+    )
   let banks = if batch { memory_loop(blocks) } else { None }
   let banked_loop = banks is Some(_)
   let stripes = banks.unwrap_or(Single)
@@ -472,6 +512,9 @@ pub fn emit(
   let dirty = FixedArray::make(@ir.SLOTS, false)
   c.raw(b"\x02\x40\x03\x40")
   c.yield_if_spent(1)
+  if span is Some((base, extent)) {
+    c.record_page(base, extent)
+  }
   let plans = if optimize && paged && deopt {
     Some(@optimize.specialize(blocks))
   } else {
@@ -484,6 +527,7 @@ pub fn emit(
     None
   }
   for index, block in blocks {
+    c.pinned = false
     c.op(0x0b)
     // A self edge can stay in its own Wasm loop, bypassing the region
     // dispatch table. Other entries still have their usual labels.
@@ -592,7 +636,8 @@ pub fn emit(
       let parts = @optimize.baseline(
         block.steps,
         group_reads=c.short_access && (c.versioned || !c.shared),
-        group_stores=c.short_access &&
+        group_stores=!mapped &&
+          c.short_access &&
           series is None &&
           (c.versioned || !c.shared),
       )
@@ -662,6 +707,7 @@ pub fn emit(
           depth,
           count,
           scan~,
+          span~,
           single=Some(fragment.single_page),
           grouped_reads=fragment.grouped_reads,
           grouped_stores=fragment.grouped_stores,
@@ -810,7 +856,7 @@ pub fn emit(
         } else {
           None
         }
-        c.step(step, depth, 1, flags~)
+        c.step(step, depth, 1, flags~, span~)
       }
     }
     for step in block.steps {
@@ -828,6 +874,15 @@ pub fn emit(
       block
     }
     let repeating = series is Some(plan) && index < plan.period
+    // A dynamic return can point back into the same body. Publish
+    // and re-enter through the guard with the actual frame.
+    if mapped && block.successors.is_empty() {
+      c.yield_if_spent(depth)
+      c.lit(1UL)
+      c.set(STOP)
+      c.with_index(0x0c, depth)
+      continue
+    }
     c.link(
       exit,
       terminal,

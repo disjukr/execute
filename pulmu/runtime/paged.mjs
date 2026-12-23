@@ -445,7 +445,7 @@ export class PagedCpu {
         this.#templates.set(key, run);
       }
       if (!run) throw Error("Missing Pulmu template");
-      const entry = { run, tier: 1, rank: 1 };
+      const entry = { run, tier: 1, rank: 1, bound: true };
       this.#live.linkPage(base, region.epoch, run, false, !!region.dependencies);
       for (const [i, pc] of pcs.entries()) {
         if ((pc & MASK) !== base) throw Error("Template crossed a page boundary");
@@ -590,7 +590,7 @@ export class PagedCpu {
   // shared module from replacing it on the next delivery.
   #recover(base, region, pc, elapsed, split) {
     const entry = region.entries.get(pc);
-    if (!entry || (split ? entry.tier !== 1 : entry.tier < 2)) return;
+    if (!entry || (split ? entry.tier !== 1 : entry.tier < 2 && !entry.bound)) return;
     const failures = region.failures ??= new Map();
     let record = failures.get(pc);
     if (!record) failures.set(pc,record={count:0,ms:0});

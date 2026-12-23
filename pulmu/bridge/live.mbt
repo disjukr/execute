@@ -117,6 +117,7 @@ pub fn adapter(
   cache_offset : Int32,
 ) -> Int32 {
   process_epoch.val = epoch_address
+  translation_tags.val = cache_offset != 0
   product.bytes = @wasm.adapter(
     maximum,
     versioned~,

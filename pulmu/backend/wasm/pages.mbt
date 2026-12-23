@@ -26,6 +26,38 @@ fn Code::slot(self : Code, id : Int32) -> Int32 {
 }
 
 ///|
+/// The nonblocking probe neither grants permissions nor enters a
+/// section callback. Fall back before touching any guest state.
+fn Code::record_page(c : Code, base : Int32, extent : Int32) -> Unit {
+  c.raw(b"\x02\x40\x02\x40")
+  c.value(base)
+  c.lit(4095UL)
+  c.op(0x83)
+  c.lit((4096 - extent).to_uint64())
+  c.raw(b"\x56\x0d\x00")
+  c.get(FRAME)
+  c.value(base)
+  c.lit(0xfffffffffffff000UL)
+  c.op(0x83)
+  c.tee(TARGET)
+  c.raw(b"\x42\x03\x84\x10")
+  c.probe_calls.push(c.bytes.length())
+  c.op(0)
+  c.tee(FIRST)
+  c.raw(b"\x42\x7f\x51\x0d\x00")
+  c.get(FIRST)
+  c.get(TARGET)
+  c.op(0x7d)
+  c.set(SAVED_PTR)
+  c.stripe(FRAME, FIRST)
+  c.set(SECOND_WORD)
+  c.raw(b"\x0c\x01\x0b")
+  c.lit(25UL)
+  c.set(STOP)
+  c.raw(b"\x0c\x02\x0b")
+}
+
+///|
 fn Code::page_tag(self : Code) -> Unit {
   self.get(TARGET)
   self.lit(4095UL)

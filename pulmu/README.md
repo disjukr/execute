@@ -217,6 +217,13 @@ The function and bindings stay local to this CPU. Code changes still
 invalidate individual pages, and channels that promote shared modules
 retain the usual warmup and installation path.
 
+For forward branches that update fields of one record, a live
+template can check the full span and both access bits on entry.
+It acquires the stripe at the first field access. Stack operations
+keep their own translation, fault and code invalidation checks.
+A failed entry guard resumes at the unmodified PC. Recurring failures
+replace that entry without changing other copies of the template.
+
 With observed branches and no pending higher-tier promotion, the
 dispatcher samples exits between baseline functions. If a sampled entry
 consistently reaches one other module, a small callee or return path can

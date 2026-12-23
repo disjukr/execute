@@ -20,6 +20,9 @@ let template_cache : TemplateCache = {
 }
 
 ///|
+let translation_tags : Ref[Bool] = Ref(false)
+
+///|
 /// Reuse a body only after matching every node in the translated
 /// fragment. The length signature just reduces the candidate set.
 /// Include the memory limits and synchronization mode in both keys.
@@ -67,6 +70,7 @@ fn TemplateCache::emit(
       versioned=sharing == 2,
       relocate=Some((group.blocks[0].pc, true)),
       parameters=group.parameters,
+      records=translation_tags.val,
     )
     self.seq += 1
     found.push((group.blocks, self.seq))

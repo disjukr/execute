@@ -51,6 +51,82 @@ fn address_terms(s : @ir.Step, a : Int32) -> (Int32, Int32, Int32, UInt64)? {
 }
 
 ///|
+/// A forward-only group can cover several stores with one page check
+/// if the non-stack operands use the same unchanged base. Pushes,
+/// pops and returns always get independent stack translations.
+pub fn record_span(blocks : Array[@cfg.Block]) -> (Int32, Int32)? {
+  let mut reg = -1
+  let mut extent = 0
+  let mut stores = 0
+  let mut dirty = 0
+  for b in blocks {
+    let last = b.steps[b.steps.length() - 1]
+    let dynamic = @cfg.fixed_target(last) is None && !@cfg.two_targets(b)
+    if b.successors.any(pc => pc <= b.pc) ||
+      (dynamic && !b.successors.is_empty()) {
+      return None
+    }
+    for s in b.steps {
+      if s.event is Some(_) || s.barrier {
+        return None
+      }
+      for (dst, _) in s.writes {
+        if dst < @ir.PC {
+          dirty = dirty | (1 << dst)
+        }
+      }
+      let mut checked = false
+      for node in s.nodes {
+        match node {
+          Check(a, bytes, false, write) => {
+            guard !checked else { return None }
+            checked = true
+            if a == @ir.SP ||
+              (a >= @ir.SLOTS && s.nodes[a - @ir.SLOTS] is Bin(Sub, @ir.SP, _)) {
+              continue
+            }
+            guard address_terms(s, a) is Some((base, -1, _, d)) &&
+              base != @ir.SP &&
+              d <= 4096UL - bytes.to_uint64() &&
+              (reg == -1 || base == reg) else {
+              return None
+            }
+            reg = base
+            extent = extent.max(d.to_int() + bytes)
+            if write {
+              stores += 1
+            }
+          }
+          Check(_, _, _, _)
+          | Assist(_, _, _, _, _, _, _)
+          | FloatEval(_, _, _, _, _, _)
+          | Float4(_, _, _, _, _, _)
+          | SkipIfZero(_, _)
+          | TrapIf(_, _)
+          | Quotient(_, _, _) => return None
+          _ => ()
+        }
+      }
+    }
+  }
+  guard stores >= 2 && (dirty & (1 << reg)) == 0 else { return None }
+  Some((reg, extent))
+}
+
+///|
+pub fn covered_field(
+  s : @ir.Step,
+  a : Int32,
+  bytes : Int32,
+  span : (Int32, Int32),
+) -> Bool {
+  address_terms(s, a) is Some((base, -1, _, d)) &&
+  base == span.0 &&
+  bytes <= span.1 &&
+  d <= (span.1 - bytes).to_uint64()
+}
+
+///|
 /// A single ordinary scalar read. Do not move a read across a trap
 /// or conditional effect.
 fn scalar_read(s : @ir.Step) -> Read? {
