@@ -130,7 +130,12 @@ fn Code::payload(self : Code, contents : Code) -> Unit {
 /// (frame, guest base, mapping in host memory, size, budget) -> retired.
 /// The caller supplies the actual memory descriptor and disjoint frame
 /// and guest storage inside the imported memory.
-fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
+fn Code::finish(
+  self : Code,
+  locals : Int32,
+  maximum : UInt64,
+  private_memory : Bool,
+) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let imports = Code::new()
@@ -175,7 +180,7 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   }
   m.op(1)
   m.payload(types)
-  imports.memory(maximum)
+  imports.memory(maximum, private_memory~)
   m.op(2)
   m.payload(imports)
   m.op(3)
@@ -225,8 +230,14 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
 }
 
 ///|
-fn Code::memory(self : Code, maximum : UInt64) -> Unit {
-  self.raw(b"\x03env\x06memory\x02\x07\x00")
+fn Code::memory(
+  self : Code,
+  maximum : UInt64,
+  private_memory~ : Bool = false,
+) -> Unit {
+  self.raw(b"\x03env\x06memory\x02")
+  self.op(if private_memory { 5 } else { 7 })
+  self.op(0)
   let mut pages = maximum
   while pages >= 128UL {
     self.op(pages.to_int() | 128)

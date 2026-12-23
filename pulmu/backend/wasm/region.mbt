@@ -116,6 +116,7 @@ pub fn emit(
   deopt~ : Bool = false,
   image~ : @ir.Image? = None,
   shared~ : Bool = false,
+  private_memory~ : Bool = false,
   paged~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
 ) -> Bytes {
@@ -146,7 +147,11 @@ pub fn emit(
     let depth = blocks.length() - index + 1 + cycle.to_int()
     let mut terminal = block.steps[block.steps.length() - 1]
     if optimize {
-      let parts = @optimize.optimize(block.steps, split_stores=paged)
+      let parts = @optimize.optimize(
+        block.steps,
+        split_stores=paged,
+        private_memory~,
+      )
       let compare = if paged && image is Some(snapshot) {
         @optimize.compare_loop(snapshot, blocks, labels, block, parts)
       } else {
@@ -238,5 +243,6 @@ pub fn emit(
   c.finish(
     VALUE - 5 + @ir.SLOTS + scratch * (if paged { 2 } else { 1 }),
     maximum,
+    private_memory,
   )
 }

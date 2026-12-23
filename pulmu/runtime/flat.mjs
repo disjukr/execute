@@ -43,7 +43,11 @@ export class FlatCpu {
     if (lock !== null && (lock < 0n || lock % 4n || lock + 4n > limit ||
         (lock < end && frame < lock + 4n) || (size && lock < offset + size && offset < lock + 4n)))
       throw new RangeError("Invalid Pulmu memory lock");
-    this.#options = { ...options, shared: lock !== null };
+    // Forwarding is legal only when the Wasm import itself requires
+    // private memory. A missing lock does not exclude other writers.
+    const privateMemory = Object.prototype.toString.call(memory.buffer) === "[object ArrayBuffer]";
+    if (privateMemory && lock !== null) throw new RangeError("A Pulmu lock requires shared memory");
+    this.#options = { ...options, shared: lock !== null, privateMemory };
     this.memory = memory;
     this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);
     this.frame[LOCK] = lock ?? 0n;

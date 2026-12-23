@@ -27,7 +27,12 @@ fn effects(s : @ir.Step) -> Bool {
 }
 
 ///|
-fn compact(s : @ir.Step, v : Values, single : Array[Int32]) -> @ir.Step {
+fn compact(
+  s : @ir.Step,
+  v : Values,
+  single : Array[Int32],
+  redundant : Map[Int32, Bool]?,
+) -> @ir.Step {
   let size = @ir.SLOTS + s.nodes.length()
   let live = FixedArray::make(size, false)
   fn mark(id : Int32) -> Int32 {
@@ -45,7 +50,9 @@ fn compact(s : @ir.Step, v : Values, single : Array[Int32]) -> @ir.Step {
     let n = s.nodes[i]
     if n
       is (Check(_, _, _, _) | Load(_, _, _) | SkipIfZero(_, _) | TrapIf(_, _)) {
-      live[@ir.SLOTS + i] = true
+      if !(redundant is Some(elided) && elided.contains(@ir.SLOTS + i)) {
+        live[@ir.SLOTS + i] = true
+      }
     }
     if live[@ir.SLOTS + i] {
       ignore(map_inputs(n, mark))
@@ -88,8 +95,14 @@ fn fuse(
   start : Int32,
   end : Int32,
   inputs : FixedArray[Bits],
-) -> Fragment {
+  memory : Memory?,
+) -> (Fragment, Memory?) {
   let v : Values = { nodes: [], seen: Map([]), facts: [], inputs, }
+  let redundant : Map[Int32, Bool]? = if memory is Some(_) {
+    Some(Map([]))
+  } else {
+    None
+  }
   let mut scratch = 0
   for i = start; i < end; i = i + 1 {
     if steps[i].nodes.length() > scratch {
@@ -108,7 +121,15 @@ fn fuse(
       ids[slot] = args[slot]
     }
     for k, node in s.nodes {
-      ids[@ir.SLOTS + k] = v.fold(map_inputs(node, resolve))
+      let mapped = map_inputs(node, resolve)
+      ids[@ir.SLOTS + k] = if memory is Some(state) &&
+        mapped is Load(ptr, offset, width) &&
+        redundant is Some(elided) &&
+        state.forward(v, ptr, offset, width, elided) is Some(id) {
+        id
+      } else {
+        v.fold(mapped)
+      }
     }
     for store in s.stores {
       stores.push({
@@ -139,22 +160,26 @@ fn fuse(
     },
     v,
     single_page,
+    redundant,
   )
+  let next = memory.map(state => state.commit(v, writes, stores))
   // Only the success edge reaches the next fragment. Commit all the
   // facts in parallel, matching overlapping register assignments.
   let outputs = writes.map(pair => v.bits(pair.1))
   for i, pair in writes {
     inputs[pair.0] = outputs[i]
   }
-  { start, end, step, single_page, }
+  ({ start, end, step, single_page, }, next)
 }
 
 ///|
 pub fn optimize(
   steps : Array[@ir.Step],
   split_stores~ : Bool = false,
+  private_memory~ : Bool = false,
 ) -> Array[Fragment] {
   let fragments = []
+  let mut memory = if private_memory { Some(Memory::new()) } else { None }
   let inputs = FixedArray::make(@ir.SLOTS, any_bits)
   let mut start = 0
   for i = 1; i <= steps.length(); i = i + 1 {
@@ -162,9 +187,26 @@ pub fn optimize(
       steps[i - 1].branches ||
       (split_stores && !steps[i - 1].stores.is_empty()) ||
       effects(steps[i]) {
-      fragments.push(fuse(steps, start, i, inputs))
+      let barrier = steps[start].barrier
+      let (fragment, next) = fuse(
+        steps,
+        start,
+        i,
+        inputs,
+        if barrier {
+          None
+        } else {
+          memory
+        },
+      )
+      fragments.push(fragment)
+      memory = next
       if steps[i - 1].branches || steps[i - 1].event is Some(_) {
         inputs.fill(any_bits)
+        memory = None
+      }
+      if private_memory && memory is None {
+        memory = Some(Memory::new())
       }
       start = i
     }
