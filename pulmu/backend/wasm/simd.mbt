@@ -204,13 +204,18 @@ fn Code::pair(
       bh < @ir.SLOTS + i => self.packed(op, w, a, ah, b, bh)
     _ => return false
   }
+  self.vector_results(i)
+  true
+}
+
+///|
+fn Code::vector_results(self : Code, i : Int32) -> Unit {
   self.tee(VECTOR)
   self.raw(b"\xfd\x1d\x00")
   self.set(self.slot(@ir.SLOTS + i))
   self.get(VECTOR)
   self.raw(b"\xfd\x1d\x01")
   self.set(self.slot(@ir.SLOTS + i + 1))
-  true
 }
 
 ///|

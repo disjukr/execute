@@ -401,13 +401,21 @@ fn Code::sample_load(
   bytes : Int32,
 ) -> Unit {
   if self.short_access {
-    // The page guard proved this is a single physical frame. Sample a
-    // scalar of the known width directly, or take the same word on a miss.
-    self.raw(b"\x02\x7e")
+    // The guard proved a single physical page. Keep the complete value
+    // on the stack until the second generation check passes.
+    fn read() -> Unit {
+      if bytes == 16 {
+        self.value(ptr)
+        self.raw(b"\xfd\x00\x00\x00")
+      } else {
+        self.scalar_load(ptr, offset, bytes)
+      }
+    }
+    self.raw(if bytes == 16 { b"\x02\x7b" } else { b"\x02\x7e" })
     if self.batch {
       self.owned(ptr)
       self.raw(b"\x04\x40")
-      self.scalar_load(ptr, offset, bytes)
+      read()
       self.raw(b"\x0c\x01\x0b")
     }
     self.raw(b"\x02\x40")
@@ -415,14 +423,14 @@ fn Code::sample_load(
     // writer's generation unless we actually need to wait.
     self.get(self.slot(ptr) + 1)
     self.start_generation(LOCK_HIGH, CARRY_OUT)
-    self.scalar_load(ptr, offset, bytes)
+    read()
     self.end_sample(word=LOCK_HIGH, generation=CARRY_OUT)
     self.raw(b"\x0d\x01\x1a\x0b")
     self.publish_word()
     self.get(LOCK_HIGH)
     self.set(LOCK_LOW)
     self.spin(LOCK_LOW)
-    self.scalar_load(ptr, offset, bytes)
+    read()
     self.unlock(LOCK_LOW)
     self.op(0x0b)
     return

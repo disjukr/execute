@@ -165,9 +165,10 @@ Use `versionedLocks: true` for an array of zeroed, eight-byte aligned
 use the same mode. The low bit marks an exclusive operation. Release
 advances to the next even generation, saturating at the last even
 value. The interpreter and generated code can consume a single-page scalar read if
-the same unsaturated even generation surrounds it. A conflict or a
-split read takes the ordered locks. Locked operations and compiled
-vector pairs always use the exclusive path. Generated page keys
+the same unsaturated even generation surrounds it. Tier 1 can also
+validate a complete single-page XMM load this way before using either
+half. A conflict or a split read takes the ordered locks. Locked operations
+always use the exclusive path. Generated page keys
 include the sharing mode, so modules compiled for four-byte words
 cannot enter a versioned process.
 

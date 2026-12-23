@@ -162,19 +162,28 @@ fn Code::step(
       self.versioned &&
       !rmw &&
       (scan is None || self.short_access) &&
-      node is Load(ptr, offset, bytes) &&
-      !(offset == 0 &&
-      bytes == 8 &&
-      i + 1 < step.nodes.length() &&
-      step.nodes[i + 1] is Load(other, 8, 8) &&
-      other == ptr) {
-      if scan is Some(plan) {
-        self.scan(plan, ptr, count)
+      node is Load(ptr, offset, bytes) {
+      let wide = offset == 0 &&
+        bytes == 8 &&
+        i + 1 < step.nodes.length() &&
+        step.nodes[i + 1] is Load(other, 8, 8) &&
+        other == ptr
+      if wide {
+        if self.short_access && !step.barrier && scan is None {
+          self.sample_load(ptr, 0, 16)
+          self.vector_results(i)
+          i += 2
+          continue
+        }
+      } else {
+        if scan is Some(plan) {
+          self.scan(plan, ptr, count)
+        }
+        self.sample_load(ptr, offset, bytes)
+        self.set(self.slot(@ir.SLOTS + i))
+        i += 1
+        continue
       }
-      self.sample_load(ptr, offset, bytes)
-      self.set(self.slot(@ir.SLOTS + i))
-      i += 1
-      continue
     }
     if protect && node is Load(ptr, _, _) {
       self.acquire(ptr)
