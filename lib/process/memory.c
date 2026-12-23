@@ -99,9 +99,15 @@ void *vm_frames(size_t bytes) {
 }
 
 static _Alignas(PAGE) uint64_t root[512];
-struct leaf { uint64_t entries[512]; uint8_t protection[512], page_flags[512]; };
+enum { IMAGE_PAGES=VM_IMAGE_GROUP/PAGE };
+struct image_chunk { struct vm_image *image; unsigned offset; int busy; };
+struct leaf {
+    uint64_t entries[512];
+    uint8_t protection[512], page_flags[512];
+    struct image_chunk images[512/IMAGE_PAGES];
+};
 enum { VM_BORROWED=1, VM_RESIDENT=2, VM_PRIVATE_COMMIT=4, VM_WRITE_WATCH=8, VM_LOCKED=16 };
-enum { PTE_DIRTY=0x80, PTE_SECTION=0x100 };
+enum { PTE_DIRTY=0x80, PTE_SECTION=0x100, PTE_IMAGE=0x200 };
 static struct vm_usage usage;
 _Static_assert(sizeof(struct leaf) <= 2*PAGE, "page-table leaf storage");
 uintptr_t vm_root(void) { return (uintptr_t)root; }
@@ -131,6 +137,126 @@ static uint64_t *pte(uintptr_t va) {
     struct leaf *leaf = lookup(va,0);
     return leaf ? &leaf->entries[(va >> 12)&511] : NULL;
 }
+
+#ifdef EXECUTE_PULMU_CPU
+/* A PE mapping already owns contiguous frames for every section. Leave
+ * complete 64 KiB groups untouched until one of their pages is used. The
+ * broker holds an immutable snapshot across all the process's workers.
+ * The mapping writer exclusively owns group membership and references. */
+struct vm_image {
+    size_t refs;
+    unsigned handle;
+};
+__attribute__((import_module("browser"), import_name("pinImage")))
+extern void pin_image(unsigned handle, int acquire);
+__attribute__((import_module("browser"), import_name("fillImage")))
+extern void fill_image(unsigned handle, unsigned offset, void *dest, unsigned size);
+
+__attribute__((import_module("browser"), import_name("captureImage")))
+extern unsigned capture_image(unsigned file, unsigned length, int executable,
+                              unsigned *handle, unsigned *headers);
+unsigned vm_capture_image(unsigned file, size_t length, int executable, unsigned *handle, unsigned *headers)
+{
+    if (length<=VM_IMAGE_GROUP || length>UINT32_MAX) return 0;
+    return capture_image(file,length,executable,handle,headers);
+}
+
+void vm_read_image(struct vm_image *image, unsigned offset, void *dest, unsigned size)
+{
+    fill_image(image->handle,offset,dest,size);
+}
+
+struct vm_image *vm_adopt_image(unsigned handle)
+{
+    if (!handle) return NULL;
+    struct vm_image *image=vm_frames(PAGE);
+    if (image) *image=(struct vm_image){1,handle};
+    else pin_image(handle,0);
+    return image;
+}
+
+struct vm_image *vm_open_image(unsigned handle)
+{
+    if (handle) pin_image(handle,1);
+    return vm_adopt_image(handle);
+}
+
+void vm_close_image(struct vm_image *image)
+{
+    if (image && !--image->refs) {
+        pin_image(image->handle,0);
+        vm_release_frames(image,PAGE);
+    }
+}
+
+void vm_defer_image(struct vm_image *image, uintptr_t va, unsigned offset, size_t bytes)
+{
+    const size_t group=VM_IMAGE_GROUP;
+    if (!image || (va|bytes)&(group-1)) __builtin_trap();
+    for (size_t n=0; n<bytes; n+=group) {
+        struct leaf *leaf=lookup(va+n,0);
+        unsigned first=((va+n)>>12)&511;
+        struct image_chunk *chunk=&leaf->images[first/IMAGE_PAGES];
+        if (chunk->image) __builtin_trap();
+        *chunk=(struct image_chunk){image,offset+n,0};
+        ++image->refs;
+        for (unsigned j=0;j<IMAGE_PAGES;++j)
+            leaf->entries[first+j]|=PTE_IMAGE;
+    }
+}
+
+/* Reader leases keep the frames stable across the synchronous request.
+ * Publish completion only after the entire group is initialized. A write
+ * to a just-published page must never be overwritten by a second reader. */
+static __attribute__((noinline)) void page_in(uintptr_t va)
+{
+    struct leaf *leaf=lookup(va,0);
+    unsigned first=((va>>12)&511)&~(IMAGE_PAGES-1);
+    struct image_chunk *chunk=&leaf->images[first/IMAGE_PAGES];
+    while (__atomic_exchange_n(&chunk->busy,1,__ATOMIC_ACQUIRE))
+        __builtin_wasm_memory_atomic_wait32(&chunk->busy,1,-1);
+    uint64_t *p=leaf->entries+first;
+    uint64_t state=__atomic_load_n(p,__ATOMIC_RELAXED);
+    if (state&PTE_IMAGE) {
+        fill_image(chunk->image->handle,chunk->offset,physical(state),VM_IMAGE_GROUP);
+        for (unsigned j=0;j<IMAGE_PAGES;++j)
+            __atomic_fetch_and(p+j,~(uint64_t)PTE_IMAGE,__ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&chunk->busy,0,__ATOMIC_RELEASE);
+    __builtin_wasm_memory_atomic_notify(&chunk->busy,1);
+}
+
+/* On a partial decommit materialize the survivors before returning any
+ * frames. A complete group can simply discard the mapping without I/O. */
+static void detach_image(struct leaf *leaf,unsigned idx,uintptr_t pos,uintptr_t end)
+{
+    struct image_chunk *chunk=&leaf->images[idx/IMAGE_PAGES];
+    if (!chunk->image) return;
+    if ((idx%IMAGE_PAGES || end-pos<VM_IMAGE_GROUP) && (leaf->entries[idx]&PTE_IMAGE))
+        page_in(pos);
+    vm_close_image(chunk->image);
+    chunk->image=NULL;
+}
+#else
+unsigned vm_capture_image(unsigned file, size_t length, int executable, unsigned *handle, unsigned *headers)
+{
+    (void)file; (void)length; (void)executable; (void)handle; (void)headers;
+    return 0;
+}
+struct vm_image *vm_adopt_image(unsigned handle) { (void)handle; return NULL; }
+void vm_read_image(struct vm_image *image, unsigned offset, void *dest, unsigned size)
+{
+    (void)image; (void)offset; (void)dest; (void)size;
+    __builtin_trap();
+}
+struct vm_image *vm_open_image(unsigned handle) { (void)handle; return NULL; }
+void vm_close_image(struct vm_image *image) { (void)image; }
+void vm_defer_image(struct vm_image *image, uintptr_t va, unsigned offset, size_t bytes)
+{
+    (void)image; (void)va; (void)offset; (void)bytes;
+    __builtin_trap();
+}
+#endif
 
 #ifdef EXECUTE_PULMU_CPU
 /* Data translations do a fresh permission check on each access. Only a
@@ -170,16 +296,20 @@ static int may_write_code(uint64_t state)
 uint64_t pulmu_page_lookup(uint64_t va,unsigned access,unsigned *flags)
 {
     uint64_t *p=pte(va);
-    const uint64_t state=p ? __atomic_load_n(p,__ATOMIC_RELAXED) : 0;
+    const uint64_t state=p ? __atomic_load_n(p,__ATOMIC_ACQUIRE) : 0;
     if (!p || ((state>>1)&access)!=access ||
         (access==WRITE && !(state&PTE_DIRTY))) return UINT64_MAX;
+    if (state&PTE_IMAGE) page_in(va);
     *flags=((state&PTE_SECTION) ? 1 : 0) | (may_write_code(state) ? 2 : 0);
     return (uintptr_t)physical(state);
 }
 #endif
 void *vm_host(uintptr_t va) {
     uint64_t *p = pte(va);
-    uint64_t state=p ? __atomic_load_n(p,__ATOMIC_RELAXED) : 0;
+    uint64_t state=p ? __atomic_load_n(p,__ATOMIC_ACQUIRE) : 0;
+#ifdef EXECUTE_PULMU_CPU
+    if (state&PTE_IMAGE) page_in(va);
+#endif
     return state ? (char *)physical(state)+(va%PAGE) : NULL;
 }
 static void clear_table(uint64_t *,unsigned,uintptr_t,uintptr_t,int);
@@ -293,7 +423,7 @@ EXPORT("queryGuestVmUsage") uint32_t query_guest_vm_usage(uintptr_t output)
 void vm_install(uintptr_t va, unsigned prot, unsigned rights, int committed, int private_view, int write_watch) {
     struct leaf *leaf=lookup(va,0);
     unsigned idx=(va>>12)&511;
-    uint64_t frame=leaf->entries[idx] & ~UINT64_C(1023);
+    uint64_t frame=leaf->entries[idx] & (~UINT64_C(1023)|PTE_IMAGE);
     if (!frame) __builtin_trap();
     unsigned flags=leaf->page_flags[idx]&VM_BORROWED;
     if (committed)
@@ -369,6 +499,9 @@ static void clear_table(uint64_t *table,unsigned shift,uintptr_t pos,uintptr_t e
             void *child=physical(table[idx]);
             if (shift==12 && (!pending_only || !((struct leaf *)table)->protection[idx])) {
                 struct leaf *leaf=(struct leaf *)table;
+#ifdef EXECUTE_PULMU_CPU
+                detach_image(leaf,idx,pos,end);
+#endif
                 leaf->protection[idx]=0;
                 if (!(leaf->page_flags[idx]&VM_BORROWED)) vm_release_frames(child,PAGE);
                 account_page(leaf,idx,0);
@@ -399,8 +532,11 @@ static int has_access(uintptr_t va,size_t bytes,unsigned rights) {
 }
 static inline uint8_t *access_page(uint64_t va,unsigned access,int *section) {
     uint64_t *e=pte(va);
-    uint64_t state=e ? __atomic_load_n(e,__ATOMIC_RELAXED) : 0;
+    uint64_t state=e ? __atomic_load_n(e,__ATOMIC_ACQUIRE) : 0;
     if (!e || ((state>>1)&access)!=access) guest_fault(va,access);
+#ifdef EXECUTE_PULMU_CPU
+    if (state&PTE_IMAGE) page_in(va);
+#endif
     if (access&WRITE) {
 #ifdef EXECUTE_PULMU_CPU
         if (may_write_code(state)) pulmu_code_changed();
@@ -530,10 +666,11 @@ void *guest_linear(uintptr_t va,size_t size,unsigned access) {
     for (uintptr_t at=start;at<va+size;at+=PAGE) {
         uint64_t *e=pte(at);
         if (!e) return NULL;
-        uint64_t state=__atomic_load_n(e,__ATOMIC_RELAXED);
+        uint64_t state=__atomic_load_n(e,__ATOMIC_ACQUIRE);
         if ((state&required)!=required) return NULL;
         uintptr_t host=(uintptr_t)physical(state);
 #ifdef EXECUTE_PULMU_CPU
+        if (state&PTE_IMAGE) page_in(at);
         if ((access&WRITE) && may_write_code(state)) pulmu_code_changed();
 #endif
         if ((access&WRITE) && (state&PTE_SECTION)) section_access(host/PAGE,SECTION_NATIVE_WRITE);
