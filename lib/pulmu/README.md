@@ -451,6 +451,13 @@ only a scheduling hint. The `functions` store contains no file paths,
 machine code or generated modules. Reloading the same URL can start compilation earlier.
 A new port has a different origin.
 
+For Execute's own PE builds, LLD derives the COFF timestamp from the
+linked image (`/Brepro`) unless a build supplies an explicit timestamp.
+ICU omits the unshipped PDB, whose identifier can change with the build
+directory. This allows identical rebuilds to reuse the same image keys.
+Guest files keep their original headers. Key matches still require the
+usual live byte, permission and compiler build checks.
+
 A translation earns a profile entry after it actually retires the shared
 JIT's heat threshold on a thread. Each process records a given live
 translation once. An installed trace must independently reach the same
