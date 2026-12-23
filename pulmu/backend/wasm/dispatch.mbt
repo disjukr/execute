@@ -154,14 +154,18 @@ fn Code::link(
 ) -> Unit {
   c.yield_if_spent(depth)
   let fixed = if repeating { None } else { @cfg.fixed_target(last) }
+  let closed = c.short_access && fixed is None && @cfg.two_targets(block)
   // Only a local self edge can repeat without crossing dispatch.
   if cycle {
     c.release_if_due()
   }
-  if across {
+  let base = block.pc & 0xfffffffffffff000UL
+  let stays = !repeating &&
+    closed &&
+    block.successors.all(target => target - base < 4096UL)
+  if across && !stays {
     // A same-page jump needs no new check. On a page transition the
     // committed PC must still select bytes from the validated snapshot.
-    let base = block.pc & 0xfffffffffffff000UL
     let indirect = fixed is None
     if indirect {
       c.value(@ir.PC)
@@ -196,7 +200,6 @@ fn Code::link(
   // For an ordinary conditional jump, the second arm is implied by
   // missing the first. A known external destination cannot match any
   // dispatch label, including interior entries on this page.
-  let closed = c.short_access && fixed is None && @cfg.two_targets(block)
   let mut tested = false
   for target in block.successors {
     if fixed is Some(goal) && target != goal {

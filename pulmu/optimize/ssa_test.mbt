@@ -149,6 +149,31 @@ test "live baseline drops overwritten flags and stops before faults and after st
 }
 
 ///|
+test "an exit can skip only flags killed before the next possible observation" {
+  fn plan(bytes : Bytes) -> @optimize.ExitFlags? {
+    let blocks = @cfg.discover(@ir.Image::new(bytes, 0UL), [0UL])
+    let labels = Map([])
+    for i, b in blocks {
+      labels[b.pc] = i
+    }
+    let step = @optimize.baseline(blocks[0].steps)[0].step
+    @optimize.exit_flags(step, blocks, labels, blocks[0])
+  }
+  // CMP EAX,3 / JE / INC EDX / ADC ESI,EDX / INT3 / ADD EDX,ESI / INT3.
+  let both = plan(b"\x83\xf8\x03\x74\x05\xff\xc2\x11\xd6\xcc\x01\xf2\xcc").unwrap()
+  assert_true(both.arm is None)
+  assert_true(both.live.any(p => p.0 == @ir.CF))
+  assert_true(both.late.any(p => p.0 == @ir.OF))
+  assert_eq(both.needed, 3)
+  // ADC consumes the original carry. A memory source can fault first.
+  let one = plan(b"\x83\xf8\x03\x74\x03\x11\xd6\xcc\x13\x0b\xcc").unwrap()
+  assert_eq(one.arm, Some(5UL))
+  assert_true(one.live.any(p => p.0 == @ir.CF))
+  assert_true(plan(b"\x83\xf8\x03\xeb\x00\x13\x0b\xcc") is None)
+  assert_true(plan(b"\x83\xf8\x03\xeb\x00\x9f\xcc") is None)
+}
+
+///|
 test "baseline groups contained reads but keeps all widths, offsets and fault boundaries" {
   // MOV RAX,[RDX] / ADD AL,[RDX+7] / ADD RAX,[RDX] / MOV ECX,[RDX+9]
   let parts = @optimize.baseline(

@@ -20,6 +20,7 @@ fn Code::step(
   grouped_stores~ : Bool = false,
   saved~ : Int32 = -1,
   cycle~ : @optimize.Cycle? = None,
+  flags~ : @optimize.ExitFlags? = None,
   remember_store~ : Bool = false,
   owned~ : Bool = false,
 ) -> Unit {
@@ -43,6 +44,11 @@ fn Code::step(
   let mut sampled = false
   let mut move_to = None
   let mut known = saved
+  let early = match (cycle, flags) {
+    (Some(plan), _) => Some(plan.early)
+    (_, Some(plan)) => Some(plan.early)
+    _ => None
+  }
   while i < step.nodes.length() {
     if cycle is Some(plan) && i == plan.header {
       self.raw(b"\x03\x40")
@@ -52,7 +58,7 @@ fn Code::step(
       continue
     }
     let node = step.nodes[i]
-    if cycle is Some(plan) && !plan.early[@ir.SLOTS + i] {
+    if early is Some(live) && !live[@ir.SLOTS + i] {
       i += 1
       continue
     }
@@ -275,14 +281,29 @@ fn Code::step(
     self.assign(plan.carry)
     self.retire(count)
     self.raw(b"\x0c\x01\x0b\x0b")
-    for i, node in step.nodes {
-      if !plan.early[@ir.SLOTS + i] && !(node is (Literal(_) | CodeAddress(_))) {
-        self.node(node, depth, @ir.SLOTS + i)
-        self.set(self.slot(@ir.SLOTS + i))
-      }
-    }
+    self.exit_values(step, plan.early, depth)
   }
-  self.assign(step.writes)
+  if flags is Some(plan) {
+    // Keep direct register copies live across the optional flag writes.
+    for (_, id) in plan.live {
+      self.value(id)
+    }
+    self.get(FUEL)
+    self.lit((count + plan.needed).to_uint64())
+    self.op(0x54)
+    if plan.arm is Some(pc) {
+      self.value(plan.target)
+      self.address(pc)
+      self.raw(b"\x52\x72")
+    }
+    self.raw(b"\x04\x40")
+    self.exit_values(step, plan.early, depth + 1)
+    self.assign(plan.late)
+    self.op(0x0b)
+    self.commit_values(plan.live)
+  } else {
+    self.assign(step.writes)
+  }
   self.retire(count)
   self.constants = None
   if step.event is Some(event) {
@@ -296,12 +317,32 @@ fn Code::step(
 }
 
 ///|
+fn Code::exit_values(
+  self : Code,
+  step : @ir.Step,
+  early : FixedArray[Bool],
+  depth : Int32,
+) -> Unit {
+  for i, node in step.nodes {
+    if !early[@ir.SLOTS + i] && !(node is (Literal(_) | CodeAddress(_))) {
+      self.node(node, depth, @ir.SLOTS + i)
+      self.set(self.slot(@ir.SLOTS + i))
+    }
+  }
+}
+
+///|
 /// Keep all right-hand sides on the stack until every source register
 /// has been read. This also handles overlapping destinations.
 fn Code::assign(self : Code, writes : Array[(Int32, Int32)]) -> Unit {
   for (_, id) in writes {
     self.value(id)
   }
+  self.commit_values(writes)
+}
+
+///|
+fn Code::commit_values(self : Code, writes : Array[(Int32, Int32)]) -> Unit {
   for j = writes.length() - 1; j >= 0; j = j - 1 {
     self.set(VALUE + writes[j].0)
   }
@@ -604,6 +645,14 @@ pub fn emit(
           grouped_reads=fragment.grouped_reads,
           grouped_stores=fragment.grouped_stores,
           remember_store=repeated is Some(_),
+          flags=if !cycle &&
+            series is None &&
+            compare is None &&
+            i + 1 == parts.length() {
+            @optimize.exit_flags(fragment.step, blocks, labels, block)
+          } else {
+            None
+          },
           cycle=if cycle &&
             c.short_access &&
             !c.batch &&
@@ -706,7 +755,15 @@ pub fn emit(
         if i != 0 {
           c.yield_if_spent(depth)
         }
-        c.step(step, depth, 1)
+        let flags = if !cycle &&
+          short_access &&
+          series is None &&
+          i + 1 == block.steps.length() {
+          @optimize.exit_flags(step, blocks, labels, block)
+        } else {
+          None
+        }
+        c.step(step, depth, 1, flags~)
       }
     }
     for step in block.steps {
