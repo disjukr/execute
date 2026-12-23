@@ -210,7 +210,12 @@ fn Reader::extended(
     return self.done(SetIf(b & 15, self.rm(self.byte(), 8)), 8)
   }
   match b {
-    0x01 if self.byte() == 0xf9 => self.done(System(ReadClockAux), width)
+    0x01 =>
+      match self.byte() {
+        0xd0 => self.done(ReadXcr, width)
+        0xf9 => self.done(System(ReadClockAux), width)
+        _ => raise Unsupported
+      }
     0x05 if self.long_mode => self.done(System(Syscall), width)
     0x31 => self.done(System(ReadClock), width)
     0xc7 => {

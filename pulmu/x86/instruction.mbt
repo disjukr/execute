@@ -101,6 +101,7 @@ pub(all) enum Op {
   StringOp(StringKind, Int32, Segment, Int32)
   X87(FpuOp, Int32)
   WaitFpu
+  ReadXcr
   Mmx(Operand, Operand, Packed?)
   Emms
   FloatControl(Operand, Bool, Bool)

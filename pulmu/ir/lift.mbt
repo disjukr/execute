@@ -144,6 +144,13 @@ pub fn lift(
       }
     }
     WaitFpu => s.fp_wait()
+    ReadXcr => {
+      // XCR0 enables the x87, SSE and YMM state components of our frame.
+      // There is no XGETBV1 support. Only the low 32 bits select the XCR.
+      ignore(s.node(TrapIf(s.trim(1, 32), 18)))
+      s.put(0, s.lit(7UL))
+      s.put(2, s.lit(0UL))
+    }
     X87(op, opcode) => s.fpu(op, opcode, w, long_mode)
     FloatControl(mem, load, simd) => {
       if !simd && load {
