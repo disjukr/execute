@@ -109,30 +109,23 @@ fn Step::float_lane(
       s.node(Select(condition, s.lit(mask(w)), s.lit(0UL)))
     }
     _ => {
-      let raw = s.node(FloatBinary(op, w, a, b))
-      // Wasm may canonicalize a NaN. Preserve the input payload or
-      // synthesize the x86 indefinite value when neither input was NaN.
-      let quiet = s.lit(
-        if w == 32 {
-          0x00400000UL
-        } else {
-          0x0008000000000000UL
-        },
-      )
-      let indef = s.lit(
-        if w == 32 {
-          0xffc00000UL
-        } else {
-          0xfff8000000000000UL
-        },
-      )
-      let n = s.node(Select(s.nan(w, b), s.bin(Or, b, quiet), indef))
-      let n = if op == FSqrt {
-        n
-      } else {
-        s.node(Select(s.nan(w, a), s.bin(Or, a, quiet), n))
+      let kind = if w == 32 { @fp.F32 } else { @fp.F64 }
+      let action = match op {
+        FAdd => @fp.ADD
+        FSub => @fp.SUB
+        FMul => @fp.MUL
+        FDiv => @fp.DIV
+        _ => @fp.SQRT
       }
-      s.node(Select(s.nan(w, raw), n, raw))
+      s.sse(
+        @fp.code(action, kind, kind, kind, sse=true),
+        if op == FSqrt {
+          b
+        } else {
+          a
+        },
+        b,
+      )
     }
   }
 }
@@ -176,4 +169,24 @@ fn Step::float_math(
       s.put(a, s.bin(Or, x, s.bin(Shl, y, shift)))
     }
   }
+}
+
+///|
+/// The status word is consumed immediately after the corresponding
+/// calculation. Keep all lanes' sticky exceptions until the final commit.
+fn Step::sse(s : Step, desc : Int32, a : Int32, b : Int32) -> Int32 {
+  let zero = s.lit(0UL)
+  let result = s.node(FloatEval(desc, a, zero, b, zero, MXCSR))
+  let info = s.node(FloatMeta(result))
+  let flags = s.bin(Shr, info, s.lit(16UL))
+  let masks = s.bin(Shr, MXCSR, s.lit(7UL))
+  ignore(s.node(TrapIf(s.bin(And, flags, s.bin(Xor, masks, s.lit(63UL))), 19)))
+  let mut previous = MXCSR
+  for (slot, value) in s.writes {
+    if slot == MXCSR {
+      previous = value
+    }
+  }
+  s.put(MXCSR, s.bin(Or, previous, flags))
+  result
 }

@@ -58,7 +58,11 @@ to [Compiler](runtime/compiler.mjs) or [FlatCpu](runtime/flat.mjs). The
 compiler takes a snapshot of the instructions. Call `load` again to replace
 it, even when new bytes are mapped at the same address.
 
-The generated module imports only `env.memory`, a shared Memory64. Its
+Generated modules import `env.memory`, a shared Memory64. Floating-point
+regions also import `env.fp` and `env.fpMeta` from `compiler.arithmetic`.
+These call the same MoonBit implementation as the interpreter directly
+from Wasm. Supply a separate compiler instance to each execution worker.
+Paged regions additionally import `env.page`. The memory's
 maximum comes from the memory descriptor supplied by the caller. The
 export `f(frame, base, offset, size, budget)` takes five i64s and returns
 the number of instructions retired as an i64. The frame holds the slots

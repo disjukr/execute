@@ -172,6 +172,16 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       self.packed(op, w, a, a, b, b)
       self.raw(b"\xfd\x1d\x00")
     }
+    FloatEval(code, a, ah, b, bh, ctrl) => {
+      self.fp = true
+      self.lit(code.to_uint64())
+      self.op(0xa7)
+      for id in [a, ah, b, bh, ctrl] {
+        self.value(id)
+      }
+      self.with_index(0x10, if self.paged { 1 } else { 0 })
+    }
+    FloatMeta(_) => self.with_index(0x10, if self.paged { 2 } else { 1 })
     FloatBinary(op, w, a, b) => self.float_binary(op, w, a, b)
     Quotient(hi, lo, d) => self.quotient(hi, lo, d)
     Bin(op, a, b) => {

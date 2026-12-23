@@ -12,6 +12,16 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
     MoveMask(w, a, b) => MoveMask(w, rename(a), rename(b))
     PackedShift(kind, w, a, n) => PackedShift(kind, w, rename(a), rename(n))
     Lanes(op, w, a, b) => Lanes(op, w, rename(a), rename(b))
+    FloatEval(code, a, ah, b, bh, ctrl) =>
+      FloatEval(
+        code,
+        rename(a),
+        rename(ah),
+        rename(b),
+        rename(bh),
+        rename(ctrl),
+      )
+    FloatMeta(a) => FloatMeta(rename(a))
     FloatBinary(op, w, a, b) => FloatBinary(op, w, rename(a), rename(b))
     Quotient(hi, lo, d) => Quotient(rename(hi), rename(lo), rename(d))
     Bin(op, a, b) => Bin(op, rename(a), rename(b))
@@ -37,7 +47,12 @@ priv struct Values {
 ///|
 fn Values::add(self : Values, node : @ir.Node) -> Int32 {
   let pure = !(node
-    is (Check(_, _, _, _) | Load(_, _, _) | SkipIfZero(_, _) | TrapIf(_, _)))
+    is (Check(_, _, _, _)
+    | Load(_, _, _)
+    | FloatEval(_, _, _, _, _, _)
+    | FloatMeta(_)
+    | SkipIfZero(_, _)
+    | TrapIf(_, _)))
   if pure && self.seen.get(node) is Some(other) {
     return other
   }

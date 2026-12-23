@@ -11,10 +11,17 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
     )
   }
   let v = self.values
+  let mut fp_meta = 0UL
   for i, node in step.nodes {
     v[@ir.SLOTS + i] = match node {
       Literal(n) => n
       Lanes(op, w, a, b) => @ir.lanes(op, w, v[a], v[b])
+      FloatEval(code, a, ah, b, bh, ctrl) => {
+        let (bits, extra) = @fp.apply(code, v[a], v[ah], v[b], v[bh], v[ctrl])
+        fp_meta = extra
+        bits
+      }
+      FloatMeta(_) => fp_meta
       FloatBinary(op, w, a, b) => @ir.float_binary(op, w, v[a], v[b])
       Quotient(hi, lo, d) => @ir.quotient(v[hi], v[lo], v[d])
       Bin(op, a, b) => @ir.eval(op, v[a], v[b])

@@ -9,6 +9,7 @@ priv struct Code {
   paged : Bool
   mut held : Bool
   mut simd : Bool
+  mut fp : Bool
 }
 
 ///|
@@ -20,6 +21,7 @@ fn Code::new(shared~ : Bool = false, paged~ : Bool = false) -> Code {
     paged,
     held: false,
     simd: false,
+    fp: false,
   }
 }
 
@@ -104,16 +106,25 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let imports = Code::new()
+  let types = Code::new()
+  let pages_fn = if self.paged { 1 } else { 0 }
+  let imported = pages_fn + (if self.fp { 2 } else { 0 })
+  types.op(imported + 1)
+  types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
+  imports.op(imported + 1)
   if self.paged {
-    m.raw(
-      b"\x01\x10\x02\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e\x60\x02\x7e\x7f\x01\x7e",
-    )
-    // env.page(guest address, requested rights) returns a physical page.
-    imports.raw(b"\x02\x03env\x04page\x00\x01")
-  } else {
-    m.raw(b"\x01\x0a\x01\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
-    imports.op(1)
+    types.raw(b"\x60\x02\x7e\x7f\x01\x7e")
+    imports.raw(b"\x03env\x04page\x00\x01")
   }
+  if self.fp {
+    types.raw(b"\x60\x06\x7f\x7e\x7e\x7e\x7e\x7e\x01\x7e\x60\x00\x01\x7e")
+    imports.raw(b"\x03env\x02fp\x00")
+    imports.op(pages_fn + 1)
+    imports.raw(b"\x03env\x06fpMeta\x00")
+    imports.op(pages_fn + 2)
+  }
+  m.op(1)
+  m.payload(types)
   imports.raw(b"\x03env\x06memory\x02\x07\x00")
   let mut pages = maximum
   while pages >= 128UL {
@@ -124,7 +135,7 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   m.op(2)
   m.payload(imports)
   m.raw(b"\x03\x02\x01\x00\x07\x05\x01\x01f\x00")
-  m.op(if self.paged { 1 } else { 0 })
+  m.op(imported)
   let function = Code::new()
   if self.simd {
     function.raw(b"\x02\x01\x7b")

@@ -76,7 +76,7 @@ export class FlatCpu {
         const bytes = this.#compiler.compile(this.#entries, this.#maximum, this.#options);
         if (!bytes) throw new Error("Failed to compile a decoded instruction");
         this.#run = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
-          env: { memory: this.memory },
+          env: { memory: this.memory, ...this.#compiler.arithmetic },
         }).exports.f;
       }
       retired += BigInt.asUintN(64, this.#run(...this.#args, budget - retired));

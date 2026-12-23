@@ -79,7 +79,7 @@ export class PagedCpu {
     if (lock !== null) space.reserve?.(lock, 4n);
     this.#compiler = new Compiler(module);
     this.#space = space;
-    this.#env = { memory, page: space.page };
+    this.#env = { memory, page: space.page, ...this.#compiler.arithmetic };
     this.#options = { ...options, shared: lock !== null, paged: true };
     this.#maximum = maximum;
     this.#frame = frame;

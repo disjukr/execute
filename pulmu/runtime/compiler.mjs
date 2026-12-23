@@ -15,6 +15,12 @@ export class Compiler {
     vm.seal(base, Number(longMode));
   }
 
+  // These Wasm-to-Wasm calls use the same arithmetic as the interpreter.
+  get arithmetic() {
+    const { fp, fpMeta } = this.#vm;
+    return { fp, fpMeta };
+  }
+
   probe(pc) { return this.#vm.probe(pc); }
 
   compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false } = {}) {
