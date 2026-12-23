@@ -1,4 +1,5 @@
 import {
+  "disjukr/pulmu/cpu/mmu",
   "disjukr/pulmu/cpu/bounds",
   "disjukr/pulmu/x86",
   "disjukr/pulmu/x86/flags",

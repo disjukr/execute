@@ -28,7 +28,14 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
           self.stop = Unaligned(addr)
           return false
         }
-        if !@bounds.contains(
+        if self.pages is Some(space) {
+          let access = if write { @mmu.WRITE } else { @mmu.READ }
+          if space.fault(addr, bytes, access) is Some(fault) {
+            self.stop = if write { WriteFault(fault) } else { ReadFault(fault) }
+            return false
+          }
+          addr
+        } else if !@bounds.contains(
             self.data_base,
             self.data.length().to_uint64(),
             addr,
@@ -36,24 +43,35 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
           ) {
           self.stop = if write { WriteFault(addr) } else { ReadFault(addr) }
           return false
+        } else {
+          addr - self.data_base
         }
-        addr - self.data_base
       }
       Load(ptr, offset, bytes) => {
-        let addr = v[ptr].to_int() + offset
+        let addr = v[ptr] + offset.to_uint64()
         let mut n = 0UL
         for k in 0..<bytes {
-          n = n | (self.data[addr + k].to_uint64() << (k * 8))
+          n = n |
+            (
+              self.data[self.physical(addr + k.to_uint64())].to_uint64() <<
+              (k * 8)
+            )
         }
         n
       }
     }
   }
   for store in step.stores {
-    let address = v[store.address].to_int() + store.offset
+    let address = v[store.address] + store.offset.to_uint64()
     let value = v[store.value]
     for k in 0..<store.bytes {
-      self.data[address + k] = (value >> (k * 8)).to_byte()
+      let idx = self.physical(address + k.to_uint64())
+      if self.pages is Some(space) &&
+        (k == 0 || (idx & 4095) == 0) &&
+        space.written(idx.to_uint64()) {
+        self.stop = CodeChanged
+      }
+      self.data[idx] = (value >> (k * 8)).to_byte()
     }
   }
   for i, entry in step.writes {
@@ -84,6 +102,9 @@ pub fn Cpu::run(self : Cpu, image : @ir.Image, budget : UInt64) -> UInt64 {
     }
     if !self.execute(step) {
       return retired
+    }
+    if self.stop is CodeChanged {
+      return retired + 1UL
     }
   }
   budget

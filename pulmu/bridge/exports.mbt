@@ -97,6 +97,7 @@ pub fn stop() -> Int32 {
     Unaligned(_) => 6
     ReadFault(_) => 7
     WriteFault(_) => 8
+    CodeChanged => 9
   }
 }
 

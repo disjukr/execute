@@ -9,6 +9,7 @@ pub(all) enum Stop {
   Unaligned(UInt64)
   ReadFault(UInt64)
   WriteFault(UInt64)
+  CodeChanged
 }
 
 ///|
@@ -17,18 +18,24 @@ pub(all) enum Stop {
 pub struct Cpu {
   data : FixedArray[Byte]
   data_base : UInt64
+  priv pages : @mmu.Space?
   mut stop : Stop
   priv mut values : FixedArray[UInt64]
   priv pending : FixedArray[UInt64]
 }
 
 ///|
-pub fn Cpu::new(data_base : UInt64, size : Int32) -> Cpu {
+pub fn Cpu::new(data_base : UInt64, size : Int32, paged~ : Bool = false) -> Cpu {
   let values = FixedArray::make(@ir.SLOTS, 0UL)
   values[@ir.REST] = 0x202UL
   {
     data: FixedArray::make(size, 0),
     data_base,
+    pages: if paged {
+      Some(@mmu.Space::new())
+    } else {
+      None
+    },
     stop: Budget,
     values,
     pending: FixedArray::make(@ir.SLOTS, 0UL),
@@ -64,5 +71,32 @@ pub fn Cpu::set_flags(self : Cpu, flags : UInt64) -> Unit {
   self.values[@ir.REST] = flags & 0x8d5UL.lnot()
   for i, bit in flag_positions {
     self.values[@ir.CF + i] = (flags >> bit) & 1UL
+  }
+}
+
+///|
+pub fn Cpu::map(
+  self : Cpu,
+  address : UInt64,
+  physical : UInt64,
+  permissions : Int32,
+) -> Bool {
+  guard self.pages is Some(space) else { return false }
+  if permissions != 0 &&
+    (
+      self.data.length() < 4096 ||
+      physical > (self.data.length() - 4096).to_uint64()
+    ) {
+    return false
+  }
+  space.map(address, physical, permissions)
+}
+
+///|
+fn Cpu::physical(self : Cpu, addr : UInt64) -> Int32 {
+  if self.pages is Some(space) {
+    (space.page(addr, 0) + (addr & 4095UL)).to_int()
+  } else {
+    addr.to_int()
   }
 }

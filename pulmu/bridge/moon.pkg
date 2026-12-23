@@ -1,4 +1,5 @@
 import {
+  "disjukr/pulmu/cpu/mmu",
   "disjukr/pulmu/ir",
   "disjukr/pulmu/interpreter",
   "disjukr/pulmu/backend/wasm",
