@@ -16,6 +16,7 @@
     "bench:pulmu:compiler": "node dev/bench-pulmu-compiler.mjs",
     "train:pulmu": "node dev/train-pulmu.mjs",
     "report:pulmu": "node dev/report-pulmu.mjs",
+    "test:pulmu:browser": "node lib/tests/pulmu-process-browser.mjs build/pulmu-process",
     "test:pulmu:process": "node lib/build.js --pulmu-cpu --with-tests build/pulmu-process && node lib/tests/pulmu-process.mjs build/pulmu-process",
     "test:pulmu:moonbit": "node --test lib/tests/pulmu-moonbit.mjs",
     "dev:windows-host": "pnpm build:runtime && vite --config dev/vite.config.ts --mode windows-host",

@@ -36,6 +36,12 @@ Media Foundation fixtures. The tests need no installed Windows DLLs or
 proof tools. Unsupported instructions report the guest module, offset
 and instruction bytes.
 
+Run `pnpm test:pulmu:browser` against the same build to exercise real
+browser workers with a private Chrome profile on loopback. The suite
+checks multi-threaded execution, synchronization, branches and UCRT math.
+Set `EXECUTE_TEST_CHROME` if the browser is outside the usual location.
+The process tests also run i386 programs through the shipped WoW64 host.
+
 ## Differential tests
 
 Run `pnpm test:pulmu:moonbit` from the repository root with MoonBit and
