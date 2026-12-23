@@ -43,7 +43,10 @@ const FP_PACKED = 22
 const FP_STATUS = 23
 
 ///|
-const VALUE = 24
+const EPOCH = 24
+
+///|
+const VALUE = 25
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

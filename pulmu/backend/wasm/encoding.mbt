@@ -19,6 +19,7 @@ priv struct Code {
   lock_calls : Array[Int32]
   split_calls : Array[Int32]
   read_calls : Array[Int32]
+  version_calls : Array[Int32]
 }
 
 ///|
@@ -50,6 +51,7 @@ fn Code::new(
     lock_calls: [],
     split_calls: [],
     read_calls: [],
+    version_calls: [],
   }
 }
 
@@ -175,7 +177,9 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   let types = Code::new()
   let pages_fn = if self.paged { 1 } else { 0 }
   let assist_index = pages_fn + (if self.fp { 2 } else { 0 })
-  let imported = assist_index + (if self.assists.is_empty() { 0 } else { 1 })
+  let version_index = assist_index +
+    (if self.assists.is_empty() { 0 } else { 1 })
+  let imported = version_index + (!self.version_calls.is_empty()).to_int()
   let read = !self.read_calls.is_empty()
   let pair = read || !self.lock_calls.is_empty()
   let split = read || !self.split_calls.is_empty()
@@ -206,6 +210,14 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
     imports.op(assist_index + 1)
     for offset in self.assists {
       self.bytes[offset] = assist_index.to_byte()
+    }
+  }
+  if !self.version_calls.is_empty() {
+    types.raw(b"\x60\x00\x01\x7e")
+    imports.raw(b"\x03env\x07version\x00")
+    imports.op(version_index + 1)
+    for offset in self.version_calls {
+      self.bytes[offset] = version_index.to_byte()
     }
   }
   if pair {

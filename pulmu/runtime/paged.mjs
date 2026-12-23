@@ -164,7 +164,7 @@ export class PagedCpu {
     if (lock !== null) space.reserve?.(lock, lockMask + word);
     this.#compiler = new Compiler(module);
     this.#space = space;
-    this.#env = { memory, page: space.page, ...this.#compiler.arithmetic };
+    this.#env = { memory, page: space.page, version: space.codeVersion, ...this.#compiler.arithmetic };
     this.#options = { ...options, shared: versionedLocks ? VERSIONED_LOCKS : lock !== null, paged: true, relocate: true };
     this.#maximum = maximum;
     this.#frame = frame;
@@ -249,15 +249,10 @@ export class PagedCpu {
     this.#live?.clearPages();
   }
 
-  #fetch(pc, base, epoch, previous) {
+  #snapshot(pc, base, cached, checkOnly = false) {
     const { memory, page } = this.#env;
     const first = page(pc, EXECUTE);
-    if (first === -1n) {
-      previous?.channel?.close();
-      this.#regions.delete(base);
-      this.#live?.dropPage(base);
-      return;
-    }
+    if (first === -1n) return;
     const next = base + 4096n;
     const last = next !== unsigned(next) ? -1n : page(next, EXECUTE);
     const length = last === -1n ? 4096 : 4096 + 14;
@@ -267,8 +262,7 @@ export class PagedCpu {
     // A change to an unrelated mapping does not invalidate the generated
     // code. Recheck both fetch permissions and the complete byte snapshot,
     // including the prefix of the following page, on first use.
-    if (previous && previous.code.length === length) {
-      const cached = previous.code;
+    if (cached && cached.length === length) {
       // The normal page table is word aligned. A custom page service
       // may place its page at any byte offset. Allocate an owned snapshot
       // only for a miss, never retain a view of mutable guest memory.
@@ -284,20 +278,46 @@ export class PagedCpu {
       if (i === 4096 && tail) {
         while (i < length && cached[i] === tail[i - 4096]) ++i;
       }
-      if (i === length) {
-        previous.epoch = epoch;
-        this.#live?.validatePage(base, epoch);
-        this.#upgrade(base, previous);
-        return previous;
+      if (i === length) return cached;
+    }
+    if (checkOnly) return;
+    const code = new Uint8Array(length);
+    code.set(head);
+    if (tail) code.set(tail,4096);
+    return code;
+  }
+
+  // A private region may have inlined instructions from other pages.
+  // Check the original snapshots directly. Dependencies can be cyclic
+  // and a borrowed page must never validate another module's links.
+  #current(region, epoch) {
+    if (region.dependencies) for (const [base, code] of region.dependencies) {
+      const other = this.#regions.get(base);
+      if (other?.code !== code) return false;
+      if (other.epoch !== epoch && other.checked !== epoch) {
+        if (!this.#snapshot(base, base, code, true)) return false;
+        other.checked = epoch;
       }
+    }
+    return true;
+  }
+
+  #fetch(pc, base, epoch, previous) {
+    const code = previous?.checked === epoch ? previous.code : this.#snapshot(pc, base, previous?.code);
+    if (previous && code === previous.code && this.#current(previous, epoch)) {
+      previous.epoch = epoch;
+      this.#live?.validatePage(base, epoch);
+      this.#upgrade(base, previous);
+      return previous;
     }
     if (previous) {
       previous.channel?.close();
       this.#live?.dropPage(base);
     }
-    const code = new Uint8Array(length);
-    code.set(head);
-    if (tail) code.set(tail,4096);
+    if (!code) {
+      this.#regions.delete(base);
+      return;
+    }
     const region = { code, epoch, entries: new PageEntries(base), offers: new PageEntries(base) };
     region.channel = this.#options.pages?.observe(code, this.#longMode, this.#maximum, artifact => {
       if (artifact.deopt && !this.#live) return;
@@ -399,14 +419,28 @@ export class PagedCpu {
     const begin = performance.now();
     const deopt = !!this.#live && !!this.#options.deopt;
     const bytes = this.#compiler.compile([pc], this.#maximum, {
-      ...this.#options, deopt, installed: region.entries.keys(),
+      ...this.#options, deopt, installed: region.entries.keys(), across: !!this.#next,
     });
-    const starts = this.#compiler.blocks().map(start => Number(start - base));
+    const starts = [];
+    let local = true;
+    for (const start of this.#compiler.blocks()) {
+      const page = start & MASK;
+      if (page === base) {
+        starts.push(Number(start - base));
+      } else {
+        // Only entries on the origin page have the right relocation
+        // base. No other worker can reuse this module by one page key.
+        const other = this.#regions.get(page);
+        if (other?.epoch !== region.epoch) throw Error("Unvalidated Pulmu code page");
+        (region.dependencies ??= new Map()).set(page, other.code);
+        local = false;
+      }
+    }
     const artifact = { module: new WebAssembly.Module(bytes), starts, deopt, tier: this.#options.tier ?? 1 };
     artifact.compileMs = performance.now() - begin;
     if (artifact.tier === 1) this.#recordCost(artifact.compileMs);
     this.#install(base, region, artifact);
-    region.channel?.publish(artifact);
+    if (local) region.channel?.publish(artifact);
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
     this.#options.onCompile?.({ pc, base, size: bytes.length, entries: region.entries.size });
     return true;

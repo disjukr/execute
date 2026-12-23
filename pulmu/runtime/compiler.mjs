@@ -70,11 +70,11 @@ export class Compiler {
       (_, i) => BigInt.asUintN(64, vm.successor(i))) };
   }
 
-  compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false, deopt = false, privateMemory = false, installed } = {}) {
+  compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false, deopt = false, privateMemory = false, installed, across = false } = {}) {
     const vm = this.#vm;
     if (installed) for (const pc of installed) vm.installed(pc);
     for (const pc of entries) vm.entry(pc);
-    if (follow === "observed") vm.observeBranches?.();
+    if (follow === "observed") vm.observeBranches?.(Number(across && paged && tier === 1));
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate), Number(deopt), Number(privateMemory));
     return size ? this.#output(size) : null;
   }

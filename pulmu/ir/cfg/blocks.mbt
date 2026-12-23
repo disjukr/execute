@@ -75,29 +75,39 @@ pub fn discover(
   follow~ : Bool = true,
   paged~ : Bool = false,
   observed~ : Map[UInt64, Int32]? = None,
+  neighbor~ : ((UInt64) -> @ir.Image?)? = None,
   installed~ : Map[UInt64, Bool] = Map([]),
 ) -> Array[Block] {
   let starts : Map[UInt64, Bool] = Map([])
   let work = []
+  let windows = []
   let decoded : Map[UInt64, @ir.Step] = Map([])
   // The fetch window may include the first 14 bytes of the next page
   // to finish decoding a split instruction. Only its own page can
   // validate an instruction starting there, including its next byte.
-  fn can_enter(pc : UInt64) -> Bool {
-    image.contains(pc) && (!paged || pc - image.base < 4096UL)
+  fn can_enter(source : @ir.Image, pc : UInt64) -> Bool {
+    source.contains(pc) && (!paged || pc - source.base < 4096UL)
   }
   fn enqueue(pc : UInt64) -> Unit {
-    if can_enter(pc) && !starts.contains(pc) && !installed.contains(pc) {
-      starts[pc] = true
-      work.push(pc)
+    if starts.contains(pc) || installed.contains(pc) {
+      return
     }
+    let window = if can_enter(image, pc) {
+      image
+    } else {
+      guard neighbor is Some(fetch) && fetch(pc) is Some(other) else { return }
+      other
+    }
+    starts[pc] = true
+    work.push(pc)
+    windows.push(window)
   }
-  fn successors(step : @ir.Step) -> Array[UInt64] {
+  fn successors(source : @ir.Image, step : @ir.Step) -> Array[UInt64] {
     let edges = targets(step)
     if follow &&
       observed is Some(_) &&
       step.branches &&
-      image.destinations(step.pc) is Some((first, second)) {
+      source.destinations(step.pc) is Some((first, second)) {
       if !edges.contains(first) {
         edges.push(first)
       }
@@ -113,20 +123,23 @@ pub fn discover(
   let roots = work.length()
   for i = 0; i < work.length(); i = i + 1 {
     let mut pc = work[i]
-    while can_enter(pc) && !installed.contains(pc) {
+    let source = windows[i]
+    while can_enter(source, pc) && !installed.contains(pc) {
       if decoded.contains(pc) {
         enqueue(pc)
         break
       }
-      let step = image.step(pc) catch { _ => break }
+      let step = source.step(pc) catch { _ => break }
       decoded[pc] = step
       if step.branches {
         if follow {
-          for dst in successors(step) {
+          for dst in successors(source, step) {
             // On a synchronous baseline request only join destinations
             // already repeated by this interpreter. A cold edge returns
             // the architectural PC to the normal interpreter or link path.
-            if observed is Some(counts) && counts.get(dst).unwrap_or(0) < 2 {
+            if observed is Some(counts) &&
+              dst - image.base < 4096UL &&
+              counts.get(dst).unwrap_or(0) < 2 {
               continue
             }
             enqueue(dst)
@@ -135,6 +148,9 @@ pub fn discover(
         break
       }
       pc = step.next
+      if follow && neighbor is Some(_) && pc - source.base >= 4096UL {
+        enqueue(pc)
+      }
     }
   }
   let blocks = []
@@ -153,9 +169,50 @@ pub fn discover(
         pc,
         root: index < roots,
         steps,
-        successors: successors(steps[steps.length() - 1]),
+        successors: successors(windows[index], steps[steps.length() - 1]),
       })
     }
   }
-  blocks
+  if neighbor is Some(_) && blocks.any(b => !can_enter(image, b.pc)) {
+    keep_cycles(blocks, image.base)
+  } else {
+    blocks
+  }
+}
+
+///|
+/// Pay the extra dependency and epoch checks only for a round trip.
+/// A call's continuation is a possible entry but not a taken edge.
+fn keep_cycles(blocks : Array[Block], base : UInt64) -> Array[Block] {
+  let incoming : Map[UInt64, Array[UInt64]] = Map([])
+  let reaches = Map([])
+  let work = []
+  for block in blocks {
+    if block.root {
+      reaches[block.pc] = true
+      work.push(block.pc)
+    }
+    let last = block.steps[block.steps.length() - 1]
+    for to in block.successors {
+      if !last.stores.is_empty() && to == last.next && last.branches {
+        continue
+      }
+      if incoming.get(to) is Some(edges) {
+        edges.push(block.pc)
+      } else {
+        incoming[to] = [block.pc]
+      }
+    }
+  }
+  for i = 0; i < work.length(); i = i + 1 {
+    if incoming.get(work[i]) is Some(edges) {
+      for from in edges {
+        if !reaches.contains(from) {
+          reaches[from] = true
+          work.push(from)
+        }
+      }
+    }
+  }
+  blocks.filter(b => b.pc - base < 4096UL || reaches.contains(b.pc))
 }

@@ -6,6 +6,7 @@ priv struct Translation {
   installed : Map[UInt64, Bool]
   starts : Array[UInt64]
   mut observed : Map[UInt64, Int32]?
+  mut neighbor : ((UInt64) -> @ir.Image?)?
   mut bytes : Bytes
 }
 
@@ -15,6 +16,7 @@ let product : Translation = {
   installed: Map([]),
   starts: [],
   observed: None,
+  neighbor: None,
   bytes: b"",
 }
 
@@ -113,15 +115,17 @@ pub fn compile(
     follow~,
     paged~,
     observed=product.observed,
+    neighbor=product.neighbor,
     installed=product.installed,
   )
   product.observed = None
+  product.neighbor = None
   product.entries.clear()
   product.installed.clear()
   product.starts.clear()
   for block in blocks {
     product.starts.push(block.pc)
-    if paged {
+    if paged && block.pc - session.image.base < 4096UL {
       // Wasm holds the executable form. An overlapping entry can
       // always lift again from the immutable page if it needs the IR.
       for step in block.steps {

@@ -146,6 +146,14 @@ pub fn emit(
 ) -> Bytes {
   let blocks = if optimize { @cfg.layout(blocks) } else { blocks }
   let c = Code::new(compact=true, shared~, versioned~, paged~, relocate~)
+  let across = paged &&
+    image is Some(source) &&
+    blocks.any(b => b.pc - source.base >= 4096UL)
+  if across {
+    // Paged entry ABI: the third argument carries the validated epoch.
+    c.get(DATA)
+    c.set(EPOCH)
+  }
   if relocate is Some(_) {
     c.get(BASE)
     c.set(ORIGIN)
@@ -299,7 +307,7 @@ pub fn emit(
     } else {
       block
     }
-    c.link(exit, terminal, labels, index, depth, cycle)
+    c.link(exit, terminal, labels, index, depth, cycle, across)
     if cycle {
       c.op(0x0b)
     }

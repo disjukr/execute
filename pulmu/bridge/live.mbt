@@ -290,9 +290,34 @@ pub fn select_page(base : UInt64) -> Bool {
 ///|
 /// Only the next synchronous compile may use this page's observations.
 #export_name("observeBranches")
-pub fn observe_branches() -> Unit {
+pub fn observe_branches(across : Bool) -> Unit {
   if live.val is Some(l) && l.pages.get(session.image.base) is Some(page) {
     product.observed = Some(page.visits)
+    if across && product.entries.length() == 1 {
+      // Borrow only decoded pages that ran under the same generation.
+      // Fuse a pair of pages whose entries warmed together. A hot shared
+      // callee can otherwise pull a large subgraph into each of its callers.
+      let heat = page.visits.get(product.entries[0]).unwrap_or(0)
+      let mut peer = None
+      product.neighbor = Some(fn(pc) {
+        let base = pc & 0xfffffffffffff000UL
+        guard (peer is None || peer == Some(base)) &&
+          l.pages.get(base) is Some(other) &&
+          other.epoch == page.epoch else {
+          return None
+        }
+        let visits = other.visits.get(pc).unwrap_or(0)
+        if visits >= 2 &&
+          visits >= (if peer is Some(_) { heat / 2 } else { heat - 1 }) &&
+          visits <= heat &&
+          other.image is Some(_) {
+          peer = Some(base)
+          other.image
+        } else {
+          None
+        }
+      })
+    }
   }
 }
 
@@ -474,7 +499,7 @@ pub fn run_chain(
       guard l.refill(pc, epoch, slot, link) is Some(target) else { break }
       target
     }
-    let n = (entry.code)(frame, origin, 0UL, 0UL, budget - retired)
+    let n = (entry.code)(frame, origin, epoch, 0UL, budget - retired)
     if l.counters is Some(c) {
       c[0] += 1UL
       c[entry.tier] += n

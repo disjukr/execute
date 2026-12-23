@@ -96,9 +96,37 @@ fn Code::link(
   index : Int32,
   depth : Int32,
   cycle : Bool,
+  across : Bool,
 ) -> Unit {
   c.yield_if_spent(depth)
   let fixed = @cfg.fixed_target(last)
+  if across {
+    // A same-page jump needs no new check. On a page transition the
+    // committed PC must still select bytes from the validated snapshot.
+    let base = block.pc & 0xfffffffffffff000UL
+    let indirect = fixed is None
+    if indirect {
+      c.value(@ir.PC)
+      c.address(base)
+      c.op(0x7d)
+      c.lit(4096UL)
+      c.raw(b"\x5a\x04\x40")
+    }
+    if indirect || (fixed is Some(goal) && goal - base >= 4096UL) {
+      c.op(0x10)
+      c.version_calls.push(c.bytes.length())
+      c.op(0)
+      c.get(EPOCH)
+      c.raw(b"\x52\x04\x40")
+      c.lit(9UL)
+      c.set(STOP)
+      c.with_index(0x0c, depth + 1 + indirect.to_int())
+      c.op(0x0b)
+    }
+    if indirect {
+      c.op(0x0b)
+    }
+  }
   for target in block.successors {
     if fixed is Some(goal) && target != goal {
       continue
