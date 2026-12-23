@@ -8,6 +8,7 @@ import {windowsTestUrl} from "./windows-test-runtime.mjs";
 
 export function measurementOptions(options) {
   const {measure,port,out}=options;
+  if (options.puzzle && measure===undefined) throw Error("--puzzle requires --measure SECONDS.");
   if ((measure!==undefined)===!!options["first-frame"])
     throw Error("Choose --first-frame or --measure SECONDS.");
   if (port!==undefined) throw Error("The measurement uses a private port. Omit --port.");
@@ -46,6 +47,35 @@ export function openingScene(data,width,height) {
   if (text>size*0.0007 && marker && !face && !label) return "prompt";
 }
 
+// Sample the visible board, including the sprites under Unity's stencil
+// mask. The opening animation shows the player before the board is ready.
+// Use a small neighborhood so the idle animation can move within a tile.
+export function puzzlePosition(data,width,height) {
+  let sprites=0,hints=0;
+  const tiles=[[0.617,0.244,"start"],[0.559,0.244,"left"],[0.559,0.337,"down"]];
+  const player=[0,0,0];
+  for (let j=0;j<height;++j) {
+    const y=j/height;
+    if (y<0.20 || (y>0.49 && y<0.88) || y>0.94) continue;
+    for (let i=Math.floor(width*0.28);i<width*0.72;++i) {
+      const x=i/width,offset=(j*width+i)*4;
+      const r=data[offset],g=data[offset+1],b=data[offset+2];
+      if (g>190 && b>179) {
+        if (y>0.88) ++hints;
+        if (x>0.415 && x<0.532 && y>0.27 && y<0.482) ++sprites;
+      }
+      if (r>=205 && r-g>36 && g>=136 && g<200 && b>=109 && b<g) {
+        for (let k=0;k<tiles.length;++k)
+          if (Math.abs(x-tiles[k][0])<0.024 && Math.abs(y-tiles[k][1])<0.038) ++player[k];
+      }
+    }
+  }
+  const size=width*height;
+  if (sprites<size*0.0007 || hints<size*0.0007) return;
+  const tile=player.findIndex(n=>n>size*0.00028);
+  if (tile>=0) return tiles[tile][2];
+}
+
 function state(scan) {
   const status=document.querySelector("output"),frames=window.gameFrames;
   if (!status || !frames) return;
@@ -57,7 +87,8 @@ function state(scan) {
     const ctx=window.sampleCanvas??=new OffscreenCanvas(632,403).getContext("2d",{willReadFrequently:true});
     const {width,height}=ctx.canvas;
     ctx.drawImage(canvas,0,0,width,height);
-    s.scene=window.openingScene(ctx.getImageData(0,0,width,height).data,width,height);
+    const classify=scan==="board" ? window.puzzlePosition : window.openingScene;
+    s.scene=classify(ctx.getImageData(0,0,width,height).data,width,height);
     window.checkedFrame=frames.length;
   }
   return s;
@@ -71,7 +102,8 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
   await withDesktopBrowser([server],async ({call,evaluate,until})=>{
     await call("Page.enable");
     await call("Page.addScriptToEvaluateOnNewDocument",{
-      source:"("+installFrameMeter+")('gameFrames');window.openingScene="+openingScene+";",
+      source:"("+installFrameMeter+")('gameFrames');window.openingScene="+openingScene+
+        ";window.puzzlePosition="+puzzlePosition+";",
     });
     const url=windowsTestUrl(server,entry,options);
     for (let i=1; i<=repeat; ++i) {
@@ -90,7 +122,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
       await call("Page.navigate",{url});
       let windowMs,progress=0;
       async function read(scan) {
-        const s=await evaluate("("+state+")("+scan+")");
+        const s=await evaluate("("+state+")("+JSON.stringify(scan)+")");
         if (!s) return;
         if (s.error || s.exitCode!==undefined) throw Error(s.error??"Helltaker exited with "+s.exitCode);
         if (s.window && windowMs===undefined) {
@@ -102,6 +134,16 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
           console.log(Math.floor(s.now/1000)+" s,",s.count,"bitmaps");
         }
         return s;
+      }
+      async function press(key,code,held,frames) {
+        const input={key,code:key,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code};
+        const before=await read(false);
+        const waitFrames=n=>until(async()=>((await read(false))?.count??0)>=before.count+n,1200);
+        await call("Input.dispatchKeyEvent",{type:"keyDown",...input});
+        try { await waitFrames(held); }
+        finally { await call("Input.dispatchKeyEvent",{type:"keyUp",...input}); }
+        if (frames>held) await waitFrames(frames);
+        return before.count;
       }
       async function milestone(name,after) {
         return until(async()=>{
@@ -124,18 +166,29 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
           // Wait in presented frames so even a slow guest sees the key held.
           await until(async()=>((await read(false))?.count??0)>=prompt.count+8,1200);
           await shot("prompt");
-          const key={code:"Enter",key:"Enter",windowsVirtualKeyCode:13,nativeVirtualKeyCode:13};
-          const before=await read(false);
           result.enterMs=await evaluate("performance.now()");
-          await call("Input.dispatchKeyEvent",{type:"keyDown",...key});
-          try {
-            await until(async()=>((await read(false))?.count??0)>=before.count+3,1200);
-          } finally {
-            await call("Input.dispatchKeyEvent",{type:"keyUp",...key});
-          }
-          const scene=await milestone("dialogue",before.count);
+          let scene=await milestone("dialogue",await press("Enter",13,3,3));
           result.dialogueMs=scene.latest;
           console.log("First dialogue",Math.round(scene.latest),"ms");
+          if (options.puzzle) {
+            scene=await until(async()=>{
+              const board=await read("board");
+              if (board?.scene==="start") return board;
+              await press("Enter",13,3,17);
+            },30);
+            result.boardMs=scene.latest;
+            console.log("First puzzle",Math.round(scene.latest),"ms");
+            await shot("board");
+            for (const [key,code,target] of [["ArrowLeft",37,"left"],["ArrowDown",40,"down"]]) {
+              await press(key,code,2,10);
+              scene=await until(async()=>{
+                const board=await read("board");
+                if (board?.scene===target) return board;
+              });
+              result[target+"Ms"]=scene.latest;
+              console.log("Verified",key,Math.round(scene.latest),"ms");
+            }
+          }
           const end=scene.latest+durationMs;
           let s=scene;
           while (s.now<end) {

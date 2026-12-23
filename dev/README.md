@@ -535,7 +535,14 @@ external network and its saves last only for this page load.
 pnpm dev:helltaker --pulmu-cpu
 pnpm dev:helltaker --pulmu-cpu --first-frame --repeat 2
 pnpm dev:helltaker --runtime build/pulmu-process --measure 10 --out build/helltaker-run
+pnpm dev:helltaker --tier1 --measure 18 --puzzle --out build/kwemu-board
+pnpm dev:helltaker --pulmu-cpu --tier1 --measure 18 --puzzle --out build/pulmu-board
 ```
+
+Use `--tier1` to compare the two baseline JITs. It turns off both
+background optimization and packaged DLL translations for this launch.
+Baseline code sharing between guest threads and verified host service
+entries stay enabled. `--no-pulmu` alone still permits packaged DLL code.
 
 For short CPU development cycles, both Helltaker and Godot accept
 `--live-cpu`. This compiles the current MoonBit bridge and serves it with
@@ -561,12 +568,16 @@ draw of a WebGPU bitmap. This can be the splash screen. Use `--measure N`
 to wait for the stock opening prompt, send Enter and count new bitmaps
 for N seconds starting with the first dialogue portrait. The test uses
 pixel samples from the opening scene and assumes the original artwork.
+With `--puzzle`, it continues through the dialogue until the first board,
+including the masked sprites and bottom hints, is visible. It verifies
+the player moved left and down and starts the sample at that point.
 Both modes use a disposable browser. `--repeat N` reloads on the same
 origin in that browser, so a later run can reuse compiled code and profiles.
 Each run starts with a fresh virtual disk.
 
 With `--out DIR` the command saves `frames.json` and `window.png`. Interactive
-measurements also save `prompt.png`. Multiple runs get numbered subdirectories
+measurements also save `prompt.png` and puzzle runs save `board.png`
+before the moves. Multiple runs get numbered subdirectories
 and a combined `runs.json`. Times are in milliseconds from page navigation.
 Use `--trace-pulmu` with `--out` to record a live profile separately from
 untraced timing runs. The profile can lag the final frame.

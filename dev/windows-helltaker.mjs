@@ -32,18 +32,19 @@ export function helltakerInputs({game=resolve("build/graphics/helltaker")}={}) {
 
 if (import.meta.main) {
   const options=parseWindowsTestArgs({game:{type:"string"},"first-frame":{type:"boolean"},"live-cpu":{type:"boolean"},
-    tier1:{type:"boolean"},measure:{type:"string"},out:{type:"string"},repeat:{type:"string"}});
+    tier1:{type:"boolean"},puzzle:{type:"boolean"},measure:{type:"string"},out:{type:"string"},repeat:{type:"string"}});
   if (options.help) {
     console.log("pnpm dev:helltaker [--game DIR] [--runtime PATH | --pulmu-cpu] [--live-cpu] [--tier1 | --no-pulmu] [--trace-pulmu]\n"+
-      "                    [--port NUMBER] [--rebuild] [--first-frame | --measure SECONDS] [--repeat N] [--out DIR]\n"+
+      "                    [--port NUMBER] [--rebuild] [--first-frame | --measure SECONDS [--puzzle]] [--repeat N] [--out DIR]\n"+
       "Uses your local Windows game in build/graphics/helltaker by default. The guest has no external network.\n"+
       "--live-cpu builds the current MoonBit CPU over a compatible Windows runtime for this launch.\n"+
       "--tier1 compares the baseline JITs with DLL packs and background optimization disabled.\n"+
       "--first-frame stops at the first WebGPU bitmap. --measure checks Enter and measures the first dialogue.\n"+
+      "--puzzle advances to the first board and measures it after verifying two moves.\n"+
       "--repeat keeps the same temporary browser profile across launches. --out saves timing data and screenshots.");
   } else {
     const port=windowsTestPort(options.port);
-    const meter=options["first-frame"] || options.measure!==undefined || options.out!==undefined ||
+    const meter=options["first-frame"] || options.puzzle || options.measure!==undefined || options.out!==undefined ||
       options.repeat!==undefined ? await import("./helltaker-frames.mjs") : undefined;
     const sample=meter?.measurementOptions(options);
     const data=helltakerInputs(options);
