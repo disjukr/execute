@@ -175,7 +175,7 @@ fn Code::check(
     self.require_aligned(depth, a, bytes)
   }
   if self.paged {
-    self.map_operand(depth, a, bytes, write, id)
+    self.map_operand(depth, a, bytes, write, id, aligned~)
     return
   }
   self.get(SIZE)

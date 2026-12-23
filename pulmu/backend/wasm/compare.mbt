@@ -2,13 +2,11 @@
 
 ///|
 /// The preceding iteration read the left stream. Reuse the cached
-/// translation only on a tag hit. A cold entry must not speculatively
+/// address delta only on a tag hit. A cold entry must not speculatively
 /// probe a page it might never need. The sentinel fails the range check.
 fn Code::cached_read(c : Code, cursor : Int32) -> Unit {
   let bank = if c.batch || !c.shared { register_bank(cursor) } else { 0 }
   c.value(cursor)
-  c.lit(4095UL)
-  c.op(0x83)
   c.get(if bank == 0 { DATA } else { bank + 1 })
   c.op(0x7c)
   c.lit(0xffffffffffffffffUL)

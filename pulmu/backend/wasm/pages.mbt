@@ -2,7 +2,7 @@
 
 ///|
 /// In a paged module the three flat mapping arguments are scratch:
-/// BASE,DATA cache the read tag and frame. SIZE is the write tag.
+/// BASE,DATA cache the read tag and address delta. SIZE is the write tag.
 const WRITE_FRAME = 9
 
 ///|
@@ -48,7 +48,7 @@ fn register_bank(reg : Int32) -> Int32 {
 /// index uses the general bank, leaving an unscaled base (including
 /// a register plus a literal displacement) in its register's bank.
 /// Only the full page tag can hit. Reads and writes use separate
-/// (tag, frame, stripe) triples even for the same register.
+/// (tag, address delta, stripe) triples even for the same register.
 fn translation_bank(step : @ir.Step, a : Int32) -> Int32 {
   if a < @ir.SLOTS {
     return register_bank(a)
@@ -209,15 +209,22 @@ fn Code::translate(self : Code, write : Bool, depth : Int32) -> Int32 {
     self.raw(b"\x83\x84")
     self.set(ALIAS)
   }
-  self.op(0x0b)
+  // Convert the aligned host frame to a delta only on a miss. Adding
+  // the full address to it wraps modulo 2^64, including on the top
+  // virtual page. Never include an executable alias bit in the delta.
   self.get(frame)
   if write {
     self.lit(0xfffffffffffff000UL)
     self.op(0x83)
   }
   self.get(TARGET)
-  self.lit(4095UL)
-  self.raw(b"\x83\x7c")
+  self.lit(0xfffffffffffff000UL)
+  self.raw(b"\x83\x7d")
+  self.set(frame)
+  self.op(0x0b)
+  self.get(frame)
+  self.get(TARGET)
+  self.op(0x7c)
   word
 }
 
@@ -264,10 +271,16 @@ fn Code::map_operand(
   write : Bool,
   id : Int32,
   first_offset~ : Int32 = 0,
+  aligned~ : Bool = false,
 ) -> Unit {
   // A baseline fragment starts at the precise PC of its memory access.
-  // Resume split operands there before invoking either page callback.
-  if self.short_access && bytes > 1 {
+  // Resume possible splits there before invoking either page callback.
+  // Alignment has already been checked, so a naturally aligned operand
+  // of power-of-two width no larger than a page cannot cross a boundary.
+  if self.short_access &&
+    bytes > 1 &&
+    !(aligned && bytes <= 4096 && (bytes & (bytes - 1)) == 0) &&
+    !(self.single_page is Some(single) && single.contains(id)) {
     self.crosses(a, bytes)
     self.replay_if(depth)
   }
