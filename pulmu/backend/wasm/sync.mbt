@@ -360,26 +360,34 @@ fn Code::acquire(self : Code, ptr : Int32) -> Unit {
 }
 
 ///|
-/// One translated scalar can be sampled between two matching even
-/// generations. No guest instruction consumes the sample before that
-/// second check. Use the ordered exclusive pair for contested or split
-/// reads, and if the generation counter has reached its final value.
+/// Sample a translated scalar between matching even generations.
+/// A split read needs two overlapping intervals. Validate the second
+/// stripe inside the first so every byte shares a single snapshot,
+/// including when the stripes alias. A busy or saturated stripe or
+/// either changed generation sends the whole read to the ordered pair.
 /// Signature: (frame, host pointer, last frame, offset, width) -> value.
 fn sample_load(pair : Int32, split : Int32) -> Code {
   let c = Code::new(versioned=true)
-  // Locals: 5 stripe, 6 generation, 7 high stripe, 8 effective pointer.
+  // Locals 5 and 6 hold the first stripe and generation. Local 8 is the
+  // second generation on a split and the address on a single page.
+  fn pieces() -> Unit {
+    for index in 1..<5 {
+      c.get(index)
+    }
+    c.lit(0UL)
+    c.with_index(0x10, split)
+  }
   c.raw(b"\x01\x04\x7e\x02\x40")
+  c.stripe(0, 1)
+  c.start_generation(5, 6)
   c.get(1)
   c.get(2)
-  c.raw(b"\x52\x0d\x00")
-  c.stripe(0, 1)
-  c.tee(5)
-  c.raw(b"\xfe\x11\x03\x00")
-  c.tee(6)
-  c.raw(b"\xa7\x41\x01\x71\x0d\x00")
-  c.get(6)
-  c.lit(0xfffffffffffffffeUL)
-  c.raw(b"\x51\x0d\x00")
+  c.raw(b"\x52\x04\x7e")
+  c.stripe(0, 2)
+  c.start_generation(7, 8, fail=1)
+  pieces()
+  c.end_sample(word=7, generation=8)
+  c.raw(b"\x45\x0d\x01\x05")
   c.get(1)
   c.get(3)
   c.op(0x7c)
@@ -394,11 +402,9 @@ fn sample_load(pair : Int32, split : Int32) -> Code {
   }
   c.get(8)
   c.mem(0x33, 0, 0)
-  c.raw(b"\x0b\x0b\x0b")
-  c.get(5)
-  c.raw(b"\xfe\x11\x03\x00")
-  c.get(6)
-  c.raw(b"\x51\x0d\x01\x1a\x0b")
+  c.raw(b"\x0b\x0b\x0b\x0b")
+  c.end_sample(word=5, generation=6)
+  c.raw(b"\x0d\x01\x1a\x0b")
   // The split helper also handles a single physical page. We reach it
   // only on a miss, so avoid duplicating the width dispatch here.
   c.get(0)
@@ -407,11 +413,7 @@ fn sample_load(pair : Int32, split : Int32) -> Code {
   c.with_index(0x10, pair)
   c.set(7)
   c.set(5)
-  for index in 1..<5 {
-    c.get(index)
-  }
-  c.lit(0UL)
-  c.with_index(0x10, split)
+  pieces()
   c.get(7)
   c.raw(b"\x50\x45\x04\x40")
   c.unlock(7, scratch=6)
@@ -433,14 +435,17 @@ fn Code::start_generation(
   self : Code,
   word : Int32,
   generation : Int32,
+  fail~ : Int32 = 0,
 ) -> Unit {
   self.tee(word)
   self.raw(b"\xfe\x11\x03\x00")
   self.tee(generation)
-  self.raw(b"\xa7\x41\x01\x71\x0d\x00")
+  self.raw(b"\xa7\x41\x01\x71")
+  self.with_index(0x0d, fail)
   self.get(generation)
   self.lit(0xfffffffffffffffeUL)
-  self.raw(b"\x51\x0d\x00")
+  self.op(0x51)
+  self.with_index(0x0d, fail)
 }
 
 ///|
