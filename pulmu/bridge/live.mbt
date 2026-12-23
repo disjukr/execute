@@ -660,7 +660,7 @@ fn Live::revisit(
 ) -> UInt64? {
   let base = pc & 0xfffffffffffff000UL
   guard l.pages.get(base) is Some(page) &&
-    page.epoch == epoch &&
+    page.linked_epoch == epoch &&
     page.image is Some(image) &&
     page.visits.get(pc) is Some(count) &&
     count > 0 &&
