@@ -70,7 +70,7 @@ test "unaligned MOVDQA faults and a split MOVDQU store cannot partially commit" 
 
 ///|
 test "CMOV reads even when false and unsupported instructions preserve PC" {
-  let (cpu, image) = setup(b"\x0f\x44\x03\x0f\x0b")
+  let (cpu, image) = setup(b"\x0f\x44\x03\x0f\x32")
   cpu.write(0, 0xaaaaaaaa12345678UL)
   assert_eq(cpu.run(image, 9UL), 0UL)
   assert_true(cpu.stop == ReadFault(0UL))

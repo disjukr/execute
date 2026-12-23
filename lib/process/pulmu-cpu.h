@@ -168,6 +168,9 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
             : (pending & 8) ? 0xc0000091u : (pending & 16) ? 0xc0000093u : 0xc000008fu;
         return CPU_EXCEPTION;
     }
+    case 23:
+        cpu->ev.insn=0xc000001du; /* STATUS_ILLEGAL_INSTRUCTION */
+        return CPU_EXCEPTION;
     case 17: case 18: case 19:
         cpu->ev.insn=reason==17 ? 0xc0000094u : reason==19 ? 0xc0000090u : 0xc0000005u;
         return CPU_EXCEPTION;

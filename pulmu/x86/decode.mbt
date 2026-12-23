@@ -278,6 +278,7 @@ fn Reader::extended(
         _ => raise Unsupported
       }
     0x05 if self.long_mode => self.done(System(Syscall), width)
+    0x0b => self.done(Ud2, width)
     0x0d | 0x18 => {
       // Prefetch hints consume the whole addressing form. They do not
       // probe a data page or deliver an access fault for the operand.

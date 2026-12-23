@@ -104,7 +104,7 @@ pub fn lift(
     _ => None
   }
   let branches = event is Some(_) ||
-    ins.op is (Jump(_) | JumpIf(_, _) | Indirect(_, _) | Call(_) | Ret(_)) ||
+    ins.op is (Ud2 | Jump(_) | JumpIf(_, _) | Indirect(_, _) | Call(_) | Ret(_)) ||
     (ins.op is StringOp(_, _, _, rep) && rep != 0)
   let s : Step = {
     nodes: [],
@@ -125,6 +125,9 @@ pub fn lift(
   }
   match ins.op {
     Nop | Fence => ()
+    // An intentional invalid-opcode fault is a terminal instruction.
+    // Its own PC, not the next byte, belongs in the exception record.
+    Ud2 => ignore(s.node(TrapIf(s.lit(1UL), 23)))
     StringOp(kind, ab, seg, rep) =>
       s.string_op(kind, ab, seg, rep, w, long_mode)
     Direction(backwards) =>
