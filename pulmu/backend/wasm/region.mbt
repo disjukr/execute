@@ -290,6 +290,18 @@ pub fn emit(
 ) -> Bytes {
   let blocks = if optimize { @cfg.layout(blocks) } else { blocks }
   let short_access = paged && deopt && !optimize
+  let series = if short_access &&
+    outline &&
+    image is Some(source) &&
+    source.long_mode {
+    @optimize.series(blocks, source.base)
+  } else {
+    None
+  }
+  let blocks = match series {
+    Some(plan) => plan.blocks
+    None => blocks
+  }
   let batch = short_access &&
     versioned &&
     blocks.any(b => {
@@ -331,7 +343,7 @@ pub fn emit(
   } else {
     None
   }
-  let labels = c.dispatch(blocks, plans)
+  let labels = c.dispatch(blocks, plans, series)
   let returns = if optimize {
     Some(@cfg.return_sites(blocks, labels))
   } else {
@@ -443,14 +455,15 @@ pub fn emit(
         block.steps,
         group_reads=c.short_access && (c.versioned || !c.shared),
       )
-      let search = if c.short_access &&
+      let search = if series is None &&
+        c.short_access &&
         parts.length() == 1 &&
         image is Some(snapshot) {
         @optimize.search(snapshot, blocks, labels, block)
       } else {
         None
       }
-      let compare = if paged && image is Some(snapshot) {
+      let compare = if series is None && paged && image is Some(snapshot) {
         if parts.length() == 1 {
           @optimize.terminated_compare(snapshot, blocks, labels, block, parts)
         } else {
@@ -479,7 +492,7 @@ pub fn emit(
         if i < processed {
           continue
         }
-        if c.short_access && compare is None {
+        if series is None && c.short_access && compare is None {
           processed = c.float_chain(parts, i, depth)
           if processed > i {
             continue
@@ -558,7 +571,12 @@ pub fn emit(
     } else {
       block
     }
-    c.link(exit, terminal, labels, index, depth, cycle, across, epoch_address)
+    if series is Some(_) {
+      c.yield_if_spent(depth)
+      c.with_index(0x0c, depth - 1)
+    } else {
+      c.link(exit, terminal, labels, index, depth, cycle, across, epoch_address)
+    }
     if cycle {
       c.op(0x0b)
     }

@@ -10,14 +10,23 @@ fn Code::lookup(
   hi : Int32,
   depth : Int32,
   plans : Array[@optimize.Plan]?,
+  origin : UInt64?,
 ) -> Unit {
+  fn compare(pc : UInt64) -> Unit {
+    if origin is Some(first) {
+      c.get(TARGET)
+      c.lit(pc - first)
+    } else {
+      c.value(@ir.PC)
+      c.address(pc)
+    }
+  }
   if hi - lo <= 3 {
     for k = lo; k < hi; k = k + 1 {
       let (pc, index) = ordered[k]
       c.lit(index.to_uint64())
       c.set(DISPATCH)
-      c.value(@ir.PC)
-      c.address(pc)
+      compare(pc)
       c.op(0x51)
       if plans is Some(flow) && !flow[index].guards.is_empty() {
         // Direct links bypass lookup entirely. Independently entered
@@ -44,12 +53,11 @@ fn Code::lookup(
     }
   } else {
     let mid = (lo + hi) / 2
-    c.value(@ir.PC)
-    c.address(ordered[mid].0)
+    compare(ordered[mid].0)
     c.raw(b"\x54\x04\x40")
-    c.lookup(ordered, lo, mid, depth + 1, plans)
+    c.lookup(ordered, lo, mid, depth + 1, plans, origin)
     c.op(0x05)
-    c.lookup(ordered, mid, hi, depth + 1, plans)
+    c.lookup(ordered, mid, hi, depth + 1, plans, origin)
     c.op(0x0b)
   }
 }
@@ -59,6 +67,7 @@ fn Code::dispatch(
   c : Code,
   blocks : Array[@cfg.Block],
   plans : Array[@optimize.Plan]?,
+  series : @optimize.Series?,
 ) -> Map[UInt64, Int32] {
   let labels = Map([])
   let ordered = []
@@ -68,7 +77,38 @@ fn Code::dispatch(
   }
   ordered.sort_by((a, b) => a.0.compare(b.0))
   c.raw(b"\x02\x40")
-  c.lookup(ordered, 0, blocks.length(), 0, plans)
+  if series is Some(_) ||
+    (
+      c.short_access &&
+      blocks.length() >= 4 &&
+      !(c.relocate is Some((_, false)))
+    ) {
+    // A return often leaves the region altogether. Reject an address
+    // outside its span before walking the dispatch tree. Normalize the
+    // guest PC once so the tree only compares small offsets.
+    let first = ordered[0].0
+    c.raw(b"\x02\x40")
+    c.value(@ir.PC)
+    c.address(first)
+    c.op(0x7d)
+    c.tee(TARGET)
+    let last = match series {
+      Some(plan) => plan.last
+      None => ordered[ordered.length() - 1].0
+    }
+    c.lit(last - first)
+    c.raw(b"\x56\x0d\x00")
+    if series is Some(plan) {
+      c.get(TARGET)
+      c.lit(plan.stride - 1UL)
+      c.op(0x83)
+      c.set(TARGET)
+    }
+    c.lookup(ordered, 0, blocks.length(), 1, plans, Some(first))
+    c.op(0x0b)
+  } else {
+    c.lookup(ordered, 0, blocks.length(), 0, plans, None)
+  }
   c.lit(1UL)
   c.set(STOP)
   c.raw(b"\x0c\x02\x0b\x03\x40")
