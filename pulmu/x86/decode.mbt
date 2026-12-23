@@ -117,6 +117,11 @@ fn Reader::extended(
     ) {
     return self.rearrange(b)
   }
+  if b is (0x52 | 0x53) && !self.op16 && self.rep is (0 | 0xf3) {
+    let (dst, src) = self.xmm_pair()
+    let op = if b == 0x52 { FRsqrt } else { FRcp }
+    return self.done(FloatMath(op, dst, src, self.rep == 0xf3), 32)
+  }
   if b is (0x51 | 0x58 | 0x59 | 0x5c | 0x5d | 0x5e | 0x5f | 0xc2 | 0x2e | 0x2f) {
     if self.op16 && self.rep != 0 {
       raise Unsupported

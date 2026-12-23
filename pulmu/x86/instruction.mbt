@@ -260,6 +260,8 @@ pub(all) enum FloatOp {
   FMul
   FDiv
   FSqrt
+  FRcp
+  FRsqrt
   FMin
   FMax
   Predicate(Int32)

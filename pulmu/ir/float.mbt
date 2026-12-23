@@ -87,6 +87,29 @@ fn Step::compare_float(
 }
 
 ///|
+/// RCP and RSQRT permit an approximation. Use f32 division and square
+/// root for normal inputs, independently of MXCSR rounding and exception
+/// flags. Select exceptional results from the original lane bits so the
+/// host's NaN payload and subnormal behaviour cannot affect the result.
+fn Step::reciprocal(s : Step, b : Int32, root : Bool) -> Int32 {
+  let inf = s.lit(0x7f800000UL)
+  let abs = s.trim(b, 31)
+  let sign = s.bin(And, b, s.lit(0x80000000UL))
+  let tiny = s.bin(Lt, abs, s.lit(0x00800000UL))
+  let denom = if root { s.node(FloatBinary(FSqrt, 32, b, b)) } else { b }
+  let reciprocal = s.node(FloatBinary(FDiv, 32, s.lit(0x3f800000UL), denom))
+  let normal = if root {
+    s.node(Select(sign, s.lit(0xffc00000UL), reciprocal))
+  } else {
+    // The reciprocal of a magnitude greater than 2^126 underflows.
+    s.node(Select(s.bin(Lt, s.lit(0x7e800000UL), abs), sign, reciprocal))
+  }
+  let result = s.node(Select(tiny, s.bin(Or, sign, inf), normal))
+  let quiet = s.bin(Or, b, s.lit(0x00400000UL))
+  s.node(Select(s.bin(Lt, inf, abs), quiet, result))
+}
+
+///|
 fn Step::float_lane(
   s : Step,
   op : @x86.FloatOp,
@@ -95,6 +118,7 @@ fn Step::float_lane(
   b : Int32,
 ) -> Int32 {
   match op {
+    FRcp | FRsqrt => s.reciprocal(b, op == FRsqrt)
     // MIN and MAX return the second operand on equal or unordered data,
     // including a tie between positive and negative zero.
     FMin => s.node(Select(s.node(FloatBinary(Predicate(1), w, a, b)), a, b))
