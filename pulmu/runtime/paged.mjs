@@ -145,6 +145,7 @@ export class PagedCpu {
   #longMode;
   #live;
   #warmup;
+  #compiled = 0;
   #warmGroups;
   #next;
   #sweep;
@@ -180,7 +181,8 @@ export class PagedCpu {
     this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);
     this.frame[LOCK] = lock ?? 0n;
     this.frame[LOCK_MASK] = lockMask;
-    this.#warmup = options.tier === 0 ? 0 : options.warmup ?? 0;
+    this.#warmup = options.tier === 0 ? 0 :
+      typeof options.warmup === "function" ? options.warmup(0) : options.warmup ?? 0;
     if (this.#warmup || options.tier === 0) {
       this.#live = this.#compiler.connect(frame, maximum, this.#env, this.#options.shared, options.trace, space.codeVersion);
       if (this.#live && options.trace) this.#samples = [];
@@ -464,6 +466,10 @@ export class PagedCpu {
     // It may still accept fully synchronized shared modules and DLL packs.
     if (local && !this.#options.soleThread) region.channel?.publish(artifact);
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
+    // Only fresh, synchronous baseline requests advance the warmup
+    // policy. Shared modules, DLL pack hits and repairs cost differently.
+    if (artifact.tier === 1 && typeof this.#options.warmup === "function")
+      this.#warmup = this.#options.warmup(++this.#compiled);
     this.#options.onCompile?.({ pc, base, size: bytes.length, entries: region.entries.size });
     return true;
   }

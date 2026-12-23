@@ -146,8 +146,12 @@ single-owner data. The flat reference interpreter uses private storage.
 The WasmGC compiler can also connect the interpreter directly to Memory64.
 Pass `{tier: 0}` to `PagedCpu` for interpretation alone. With a positive
 `warmup` value and a JIT tier, entries start in the interpreter and become
-compilation candidates after that many visits. The Windows adapter starts
-with 48 visits. The same threshold delays the first invocation of a
+compilation candidates after that many visits. A warmup function can also
+choose the threshold from the number of local baseline compilations.
+The Windows adapter starts with 48 visits, then waits for 96 after 64
+compilations and 192 after 256. This keeps small loops quick to start
+while reducing synchronous compilation during large application launches.
+The same threshold delays the first invocation of a
 large precompiled DLL page (16 or more entries), since Wasm engines can
 compile the entire page on that call. Promotion links all its entries
 at once. Small modules and upgrades to running code still link eagerly.
