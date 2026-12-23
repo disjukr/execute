@@ -61,7 +61,10 @@ const SINCE = 28
 const BANK = 29
 
 ///|
-const VALUE : Int32 = BANK + 3 * 6
+const SAVED_PTR : Int32 = BANK + 3 * 6
+
+///|
+const VALUE : Int32 = SAVED_PTR + 1
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

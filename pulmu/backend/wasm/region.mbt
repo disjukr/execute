@@ -18,6 +18,7 @@ fn Code::step(
   single~ : Array[Int32]? = None,
   grouped_reads~ : Bool = false,
   cycle~ : @optimize.Cycle? = None,
+  remember_store~ : Bool = false,
 ) -> Unit {
   self.single_page = single
   if self.short_access {
@@ -47,6 +48,12 @@ fn Code::step(
     }
     let node = step.nodes[i]
     if cycle is Some(plan) && !plan.early[@ir.SLOTS + i] {
+      i += 1
+      continue
+    }
+    if cycle is Some(_) && node is Check(_, _, _, true) {
+      self.get(SAVED_PTR)
+      self.set(self.slot(@ir.SLOTS + i))
       i += 1
       continue
     }
@@ -136,6 +143,10 @@ fn Code::step(
     if protect && !rmw {
       self.release()
     }
+  }
+  if remember_store && !step.stores.is_empty() {
+    self.value(step.stores[0].address)
+    self.set(SAVED_PTR)
   }
   if move_to is Some(a) {
     let store = step.stores[0]
@@ -419,6 +430,15 @@ pub fn emit(
         c.outline = false
       }
       let mut processed = 0
+      let repeated = if cycle &&
+        c.short_access &&
+        !c.shared &&
+        parts.length() > 1 &&
+        compare is None {
+        @optimize.store_cycle(block.steps)
+      } else {
+        None
+      }
       for i, fragment in parts {
         if i < processed {
           continue
@@ -442,6 +462,7 @@ pub fn emit(
           scan~,
           single=Some(fragment.single_page),
           grouped_reads=fragment.grouped_reads,
+          remember_store=repeated is Some(_),
           cycle=if cycle &&
             c.short_access &&
             !c.batch &&
@@ -461,6 +482,21 @@ pub fn emit(
             c.compare_tail(plan)
           }
         }
+      }
+      if repeated is Some((body, plan)) {
+        // The first trip took the normal precise path. A side exit on
+        // the checked store, including a code write, never reaches here.
+        let count = block.steps.length()
+        c.value(@ir.PC)
+        c.address(block.pc)
+        c.op(0x51)
+        c.get(BUDGET)
+        c.get(RETIRED)
+        c.op(0x7d)
+        c.lit(count.to_uint64())
+        c.raw(b"\x5a\x71\x04\x40")
+        c.step(body, depth + 1, count, cycle=Some(plan))
+        c.op(0x0b)
       }
     } else {
       for i, step in block.steps {

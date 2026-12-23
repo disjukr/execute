@@ -188,10 +188,22 @@ pub fn baseline(
   steps : Array[@ir.Step],
   group_reads~ : Bool = false,
 ) -> Array[Fragment] {
+  baseline_parts(steps, group_reads, false)
+}
+
+///|
+fn baseline_parts(
+  steps : Array[@ir.Step],
+  group_reads : Bool,
+  repeat_store : Bool,
+) -> Array[Fragment] {
   let parts = []
   let mut start = 0
   let mut reads = None
   for end = 1; end <= steps.length(); end = end + 1 {
+    if repeat_store && end < steps.length() {
+      continue
+    }
     // Keep the last packed operation in a register chain separate
     // from any following integer work so it can share the SIMD guard.
     if !boundary(steps, end, true) &&
@@ -210,10 +222,11 @@ pub fn baseline(
     let step = if end == start + 1 {
       steps[start]
     } else {
-      // A store always ends a fragment, so this multi-instruction case
-      // has no stores. All covered reads use the first translated pointer.
+      // Normally a store ends a fragment. Only a repeated, proven
+      // store can cross its original instruction boundary here.
       let args = FixedArray::makei(@ir.SLOTS, i => i)
       let nodes = []
+      let mut stores = steps[end - 1].stores
       let redundant : Map[Int32, Bool]? = if reads is Some(_) {
         Some(Map([]))
       } else {
@@ -242,6 +255,13 @@ pub fn baseline(
           }
           nodes.push(map_inputs(n, resolve))
         }
+        if repeat_store && !steps[i].stores.is_empty() {
+          stores = steps[i].stores.map(s => {
+            ..s,
+            address: resolve(s.address),
+            value: resolve(s.value),
+          })
+        }
         // Read every old version before replacing any (e.g. XCHG).
         let updates = steps[i].writes.map(pair => resolve(pair.1))
         for j, pair in steps[i].writes {
@@ -261,6 +281,7 @@ pub fn baseline(
           pc: steps[start].pc,
           nodes,
           writes,
+          stores,
         },
         None,
         single_page,

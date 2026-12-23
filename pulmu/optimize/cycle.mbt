@@ -15,11 +15,37 @@ pub(all) struct Cycle {
 /// A repeated read is safe only for one invariant translation. Its
 /// first iteration has passed the checks and the page stays cached.
 pub fn cycle(s : @ir.Step) -> Cycle? {
-  guard s.branches &&
-    !s.barrier &&
-    s.stores.is_empty() &&
-    s.event is None &&
-    s.writes.length() >= 3 else {
+  if !s.stores.is_empty() {
+    return None
+  }
+  plan_cycle(s, false)
+}
+
+///|
+/// A peeled iteration on a private CPU established an in-page writable
+/// translation and excluded code aliases. Keep every store, reusing that
+/// pointer only when it is the loop's sole effect and cannot change.
+pub fn store_cycle(steps : Array[@ir.Step]) -> (@ir.Step, Cycle)? {
+  guard steps.length() > 1 else { return None }
+  let mut count = 0
+  for step in steps {
+    if step.barrier || step.event is Some(_) {
+      return None
+    }
+    count += step.stores.length()
+    if count > 1 {
+      return None
+    }
+  }
+  guard count == 1 else { return None }
+  let s = baseline_parts(steps, false, true)[0].step
+  guard plan_cycle(s, true) is Some(plan) else { return None }
+  Some((s, plan))
+}
+
+///|
+fn plan_cycle(s : @ir.Step, store : Bool) -> Cycle? {
+  guard s.branches && !s.barrier && s.event is None && s.writes.length() >= 3 else {
     return None
   }
   let stable = FixedArray::make(@ir.SLOTS + s.nodes.length(), true)
@@ -37,6 +63,9 @@ pub fn cycle(s : @ir.Step) -> Cycle? {
     }
   }
   guard target is Some(target) else { return None }
+  if store && s.stores[0].value < @ir.SLOTS {
+    read[s.stores[0].value] = true
+  }
   let mut header = 0
   let mut prefix = true
   for i, node in s.nodes {
@@ -53,9 +82,12 @@ pub fn cycle(s : @ir.Step) -> Cycle? {
       }),
     )
     match node {
-      Check(_, _, _, false) if header == 0 && prefix && invariant =>
+      Check(_, _, _, true) if store &&
+        invariant &&
+        s.stores[0].address == @ir.SLOTS + i => ()
+      Check(_, _, _, false) if !store && header == 0 && prefix && invariant =>
         header = i + 1
-      Load(_, _, _) => invariant = false
+      Load(_, _, _) if !store => invariant = false
       Literal(_)
       | CodeAddress(_)
       | Bin(_, _, _)
@@ -74,6 +106,9 @@ pub fn cycle(s : @ir.Step) -> Cycle? {
   guard carry.length() + 1 < s.writes.length() else { return None }
   let early = FixedArray::make(stable.length(), false)
   early[target] = true
+  if store {
+    early[s.stores[0].value] = true
+  }
   for (_, id) in carry {
     early[id] = true
   }
