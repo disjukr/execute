@@ -42,6 +42,10 @@ fn Reader::lane_move(self : Reader, b : Int32) -> Instruction raise DecodeError 
       }
     })
   }
+  if opcode == 0x42 {
+    let (dst, src) = self.xmm_pair()
+    return self.done(MultipleSad(dst, src, self.byte() & 7), 16)
+  }
   if opcode == 0x40 || opcode == 0x41 {
     let (dst, src) = self.xmm_pair()
     return self.done(Dot(dst, src, self.byte()), 32 << (opcode & 1))
@@ -260,4 +264,37 @@ fn Reader::mmx(
     },
     bits,
   )
+}
+
+///|
+fn Reader::mm_pair(self : Reader) -> (Operand, Operand) raise DecodeError {
+  let m = self.byte()
+  let src = match self.rm(m, 64) {
+    Reg(i) => Mm(i & 7)
+    other => other
+  }
+  (Mm(group(m)), src)
+}
+
+///|
+fn Reader::supplemental(
+  self : Reader,
+  op : Int32,
+) -> Instruction raise DecodeError {
+  let (dst, src) = if self.op16 {
+    let (i, src) = self.xmm_pair()
+    (Xmm(i), src)
+  } else {
+    self.mm_pair()
+  }
+  if op == 0 {
+    return self.done(Swizzle(dst, src), if self.op16 { 128 } else { 64 })
+  }
+  let w = match op {
+    0x08 | 0x1c => 8
+    0x02 | 0x06 | 0x0a | 0x1e => 32
+    0xf6 => 64
+    _ => 16
+  }
+  self.done(Supplemental(op, dst, src), w)
 }

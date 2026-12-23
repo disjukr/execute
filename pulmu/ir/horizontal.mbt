@@ -26,19 +26,29 @@ fn Step::assemble(
   w : Int32,
   lane : (Int32) -> Int32,
 ) -> Unit {
-  let count = 64 / w
   for k in 0..<2 {
-    let mut value = s.trim(lane(k * count), w)
-    for i in 1..<count {
-      let shifted = s.bin(
-        Shl,
-        s.trim(lane(k * count + i), w),
-        s.lit((w * i).to_uint64()),
-      )
-      value = s.bin(Or, value, shifted)
-    }
-    s.put(XMM + dst * 2 + k, value)
+    s.put(XMM + dst * 2 + k, s.assemble_half(w, k, lane))
   }
+}
+
+///|
+fn Step::assemble_half(
+  s : Step,
+  w : Int32,
+  k : Int32,
+  lane : (Int32) -> Int32,
+) -> Int32 {
+  let count = 64 / w
+  let mut value = s.trim(lane(k * count), w)
+  for i in 1..<count {
+    let shifted = s.bin(
+      Shl,
+      s.trim(lane(k * count + i), w),
+      s.lit((w * i).to_uint64()),
+    )
+    value = s.bin(Or, value, shifted)
+  }
+  value
 }
 
 ///|

@@ -470,6 +470,28 @@ pub fn lift(
     MinPosition(dst, src) => s.min_position(dst, src)
     InsertFloat(dst, src, mode) => s.insert_float(dst, src, mode)
     AlignRight(dst, src, n) => s.align_right(dst, src, n)
+    Supplemental(op, dst, src) => s.supplemental(op, dst, src, w)
+    MultipleSad(dst, src, control) => s.multiple_sad(dst, src, control)
+    AlignMmx(dst, src, n) => {
+      s.enter_mmx()
+      let a = s.read(dst, 64)
+      let b = s.read(src, 64)
+      let shift = s.lit(((n & 7) * 8).to_uint64())
+      let v = if n >= 16 {
+        s.lit(0UL)
+      } else if n >= 8 {
+        s.bin(Shr, a, shift)
+      } else if n == 0 {
+        b
+      } else {
+        s.bin(
+          Or,
+          s.bin(Shr, b, shift),
+          s.bin(Shl, a, s.lit((64 - 8 * n).to_uint64())),
+        )
+      }
+      s.write(dst, v, 64)
+    }
     Swizzle(Xmm(dst), src) => {
       let a = XMM + 2 * dst
       let (lo, hi) = s.read_vector(src, true)

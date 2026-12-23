@@ -157,6 +157,11 @@ fn Reader::extended(
     let m = self.byte()
     return self.done(Scan(kind, self.reg(m, width), self.rm(m, width)), width)
   }
+  if b == 0xf0 && self.rep == 0xf2 && !self.op16 {
+    let (dst, src) = self.xmm_pair()
+    guard src is Mem(_) else { raise Invalid }
+    return self.done(VectorMove(Xmm(dst), src, false), 128)
+  }
   if b == 0x38 && self.rep == 0xf2 {
     let op = self.byte()
     guard op is (0xf0 | 0xf1) else { raise Unsupported }
@@ -170,19 +175,18 @@ fn Reader::extended(
   if b is (0xc4 | 0xc5) || (b == 0x3a && self.op16) {
     return self.lane_move(b)
   }
+  if b == 0xf6 {
+    return self.supplemental(0xf6)
+  }
+  if b == 0x3a {
+    guard self.byte() == 0x0f else { raise Unsupported }
+    let (dst, src) = self.mm_pair()
+    return self.done(AlignMmx(dst, src, self.byte()), 64)
+  }
   if b == 0x38 {
     let ext = self.byte()
-    if ext == 0 {
-      if self.op16 {
-        let (dst, src) = self.xmm_pair()
-        return self.done(Swizzle(Xmm(dst), src), 128)
-      }
-      let m = self.byte()
-      let src = match self.rm(m, 64) {
-        Reg(i) => Mm(i & 7)
-        other => other
-      }
-      return self.done(Swizzle(Mm(group(m)), src), 64)
+    if ext <= 0xb || (ext >= 0x1c && ext <= 0x1e) {
+      return self.supplemental(ext)
     }
     guard self.op16 else { raise Unsupported }
     if ext is (0x10 | 0x14 | 0x15 | 0x17 | 0x2a | 0x41) ||
