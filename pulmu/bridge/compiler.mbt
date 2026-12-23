@@ -8,6 +8,7 @@ priv struct Translation {
   mut observed : Map[UInt64, Int32]?
   mut neighbor : ((UInt64) -> @ir.Image?)?
   mut leaf : ((UInt64) -> @ir.Image?)?
+  mut borrowed : Array[UInt64]?
   mut continuation : UInt64?
   mut bytes : Bytes
 }
@@ -20,6 +21,7 @@ let product : Translation = {
   observed: None,
   neighbor: None,
   leaf: None,
+  borrowed: None,
   continuation: None,
   bytes: b"",
 }
@@ -163,6 +165,13 @@ pub fn compile(
     if series is None || block.pc - session.image.base >= 4096UL {
       product.starts.push(block.pc)
     }
+    if block.pc - session.image.base >= 4096UL &&
+      product.borrowed is Some(pages) {
+      let base = block.pc & 0xfffffffffffff000UL
+      if !pages.contains(base) {
+        pages.push(base)
+      }
+    }
     if paged && block.pc - session.image.base < 4096UL {
       // Wasm holds the executable form. An overlapping entry can
       // always lift again from the immutable page if it needs the IR.
@@ -171,6 +180,7 @@ pub fn compile(
       }
     }
   }
+  product.borrowed = None
   product.bytes = if blocks.is_empty() {
     b""
   } else {

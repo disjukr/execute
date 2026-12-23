@@ -44,6 +44,7 @@ priv struct Page {
   mut interpreted : Bool
   mut exit_pc : UInt64?
   mut dependencies : Bool
+  borrowed : Array[UInt64]
 }
 
 ///|
@@ -192,6 +193,7 @@ fn Live::ensure(self : Live, base : UInt64, epoch : UInt64) -> Page {
     exit_pc: None,
     linked_epoch: epoch,
     dependencies: false,
+    borrowed: [],
     epoch,
   }
   self.pages[base] = page
@@ -225,12 +227,17 @@ fn Live::refill(
     page
   }
   if page.linked_epoch != epoch {
-    // Private regions that borrowed other code still need to check
-    // every dependency at a full dispatcher boundary.
-    guard !page.dependencies &&
-      self.current is Some(current) &&
-      current(base, page.epoch) else {
+    guard self.current is Some(current) && current(base, page.epoch) else {
       return None
+    }
+    // All borrowed code was validated at the owner's last full epoch.
+    // Prove each raw snapshot against that same epoch. Neither cached
+    // validation nor links of a borrowed page can certify other code.
+    if page.dependencies {
+      guard !page.borrowed.is_empty() else { return None }
+      for other in page.borrowed {
+        guard current(other, page.epoch) else { return None }
+      }
     }
     // Share the proof only with other links on the same page.
     // Compilers still require the host and page.epoch to agree.
@@ -422,6 +429,7 @@ pub fn observe_branches(across : Bool) -> Unit {
       }
       product.continuation = caller
       let peers = Map([])
+      product.borrowed = Some(page.borrowed)
       // A page already linked across modules may contain the caller.
       // Do not duplicate that cycle when its other side warms later.
       product.leaf = Some(fn(pc) {
