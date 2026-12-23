@@ -1,0 +1,10 @@
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/core/encoding/hex",
+  "disjukr/pulmu/ir",
+  "disjukr/pulmu/ir/cfg",
+  "disjukr/pulmu/backend/wasm",
+  "disjukr/pulmu/interpreter",
+}
+
+pkgtype(kind: "executable")

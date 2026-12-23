@@ -61,6 +61,22 @@ module set `shared: true` at compile time and put the lock address in
 frame slot 60. Omit it only for single-owner data. The interpreter
 uses private storage.
 
+## Measurements
+
+From the repository root, `pnpm bench:pulmu:moonbit` runs the nine AMD64
+entry points on an isolated loopback page in headless Chrome with both
+compiler targets and both JIT tiers. It also checks a shared-memory LOCK
+operation followed by a SIMD add. Launch time includes compilation,
+instantiation and execution. Browser engine caches can affect later rows.
+
+`pnpm bench:pulmu:compiler` builds the same driver for native, linear Wasm
+and WasmGC. It measures 2,500 new images of the same entry at different
+addresses per tier and interprets five million instructions. It compares
+the first module byte for byte, the total generated sizes and the final
+accumulator and PC across targets. Windows peak working set is for the
+whole process, including moonrun where applicable. It is not a measurement
+of the compiler heap alone.
+
 ## Development proofs
 
 With a supported SMT solver on PATH (tested with Z3 5.5.0), run

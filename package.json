@@ -12,6 +12,8 @@
     "dev:blender": "node dev/windows-blender.mjs",
     "dev:godot": "node dev/windows-godot.mjs",
     "bench:pulmu": "node dev/bench-pulmu.mjs",
+    "bench:pulmu:moonbit": "node dev/bench-pulmu-moonbit.mjs",
+    "bench:pulmu:compiler": "node dev/bench-pulmu-compiler.mjs",
     "train:pulmu": "node dev/train-pulmu.mjs",
     "report:pulmu": "node dev/report-pulmu.mjs",
     "test:pulmu:moonbit": "node --test lib/tests/pulmu-moonbit.mjs",
