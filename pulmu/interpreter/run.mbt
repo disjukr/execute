@@ -180,7 +180,9 @@ pub fn Cpu::run(
   self.stop = Budget
   let mut entry = true
   let mut retain = true
-  for retired = 0UL; retired < budget; retired = retired + 1UL {
+  let mut head = 0UL
+  let mut retired = 0UL
+  while retired < budget {
     let pc = self.values[@ir.PC]
     if (one_block && entry && retired != 0UL) ||
       !image.contains(pc) ||
@@ -200,6 +202,7 @@ pub fn Cpu::run(
         // A one-shot block needs no persistent graph. Its second
         // visit pays for retention until a successful JIT promotion.
         retain = count > 0
+        head = pc
         counts[pc] = count + 1
       }
     }
@@ -224,6 +227,31 @@ pub fn Cpu::run(
     }
     if entry && retain && threshold > 0 {
       image.observe(step, self.values[@ir.PC])
+    }
+    retired += 1UL
+    if entry && !retain && threshold > 1 && !one_block {
+      // The first trip often fell through from a setup instruction.
+      // Only use a fresh target inside the span just executed. Decode
+      // from that exact address, even if it overlaps another instruction.
+      let target = self.values[@ir.PC]
+      if target >= head &&
+        target < pc &&
+        (
+          target == head ||
+          (
+            visits is Some(counts) &&
+            !counts.contains(target) &&
+            !(packed is Some(bits) && linked(bits, target))
+          )
+        ) {
+        retired += self.countdown(
+          image,
+          target,
+          pc,
+          step.next,
+          budget - retired,
+        )
+      }
     }
   }
   budget
