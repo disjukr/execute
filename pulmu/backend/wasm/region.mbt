@@ -9,7 +9,12 @@ fn Code::retire(self : Code, count : Int32) -> Unit {
 }
 
 ///|
-fn Code::step(self : Code, step : @ir.Step, depth : Int32) -> Unit {
+fn Code::step(
+  self : Code,
+  step : @ir.Step,
+  depth : Int32,
+  count : Int32,
+) -> Unit {
   for i, node in step.nodes {
     self.node(node, depth)
     self.set(VALUE + @ir.SLOTS + i)
@@ -25,7 +30,7 @@ fn Code::step(self : Code, step : @ir.Step, depth : Int32) -> Unit {
   for i = step.writes.length() - 1; i >= 0; i = i - 1 {
     self.set(VALUE + step.writes[i].0)
   }
-  self.retire(1)
+  self.retire(count)
 }
 
 ///|
@@ -47,7 +52,11 @@ fn Code::yield_if_spent(self : Code, depth : Int32) -> Unit {
 /// Compile a linked set of basic blocks. Every taken edge, including a
 /// return, uses the actual committed PC. An unknown target exits with
 /// that PC and the exact retired count.
-pub fn emit(blocks : Array[@cfg.Block], maximum : UInt64) -> Bytes {
+pub fn emit(
+  blocks : Array[@cfg.Block],
+  maximum : UInt64,
+  optimize~ : Bool = false,
+) -> Bytes {
   let c = Code::new()
   let dirty = FixedArray::make(@ir.SLOTS, false)
   for slot in 0..<@ir.SLOTS {
@@ -62,11 +71,44 @@ pub fn emit(blocks : Array[@cfg.Block], maximum : UInt64) -> Bytes {
     c.value(@ir.PC)
     c.lit(block.pc)
     c.raw(b"\x51\x04\x40")
-    for i, step in block.steps {
-      if i != 0 {
-        c.yield_if_spent(2)
+    if optimize {
+      for fragment in @optimize.optimize(block.steps) {
+        let count = fragment.end - fragment.start
+        if fragment.start > 0 {
+          c.yield_if_spent(2)
+        }
+        if count == 1 {
+          c.step(fragment.step, 2, 1)
+        } else {
+          // A short final slice can end at any intermediate PC.
+          c.get(BUDGET)
+          c.get(RETIRED)
+          c.op(0x7d)
+          c.lit(count.to_uint64())
+          c.raw(b"\x5a\x04\x40")
+          c.step(fragment.step, 3, count)
+          c.op(0x05)
+          for i = fragment.start; i < fragment.end - 1; i = i + 1 {
+            if i != fragment.start {
+              c.yield_if_spent(3)
+            }
+            c.step(block.steps[i], 3, 1)
+          }
+          c.raw(b"\x0c\x03\x0b")
+        }
+        if scratch < fragment.step.nodes.length() {
+          scratch = fragment.step.nodes.length()
+        }
       }
-      c.step(step, 2)
+    } else {
+      for i, step in block.steps {
+        if i != 0 {
+          c.yield_if_spent(2)
+        }
+        c.step(step, 2, 1)
+      }
+    }
+    for step in block.steps {
       if scratch < step.nodes.length() {
         scratch = step.nodes.length()
       }

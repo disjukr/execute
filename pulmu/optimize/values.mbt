@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Renaming is shared by construction and compaction. Literal fields
+/// such as widths and byte offsets never participate in value numbering.
+fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
+  match n {
+    Literal(_) => n
+    Bin(op, a, b) => Bin(op, rename(a), rename(b))
+    Select(c, y, z) => Select(rename(c), rename(y), rename(z))
+    Check(a, w, aligned, write) => Check(rename(a), w, aligned, write)
+    Load(a, offset, w) => Load(rename(a), offset, w)
+    EvenParity(a) => EvenParity(rename(a))
+    ByteSwap(a, bits) => ByteSwap(rename(a), bits)
+    Carry(a, b, m, c) => Carry(rename(a), rename(b), m, rename(c))
+    Borrow(a, b, c) => Borrow(rename(a), rename(b), rename(c))
+  }
+}
+
+///|
+priv struct Values {
+  nodes : Array[@ir.Node]
+  seen : Map[@ir.Node, Int32]
+}
+
+///|
+fn Values::add(self : Values, node : @ir.Node) -> Int32 {
+  let pure = !(node is (Check(_, _, _, _) | Load(_, _, _)))
+  if pure && self.seen.get(node) is Some(other) {
+    return other
+  }
+  let id = @ir.SLOTS + self.nodes.length()
+  self.nodes.push(node)
+  if pure {
+    self.seen[node] = id
+  }
+  id
+}
+
+///|
+fn Values::constant(self : Values, id : Int32) -> UInt64? {
+  if id >= @ir.SLOTS && self.nodes[id - @ir.SLOTS] is Literal(n) {
+    Some(n)
+  } else {
+    None
+  }
+}
+
+///|
+fn Values::binary(
+  self : Values,
+  op : @ir.Binary,
+  left : Int32,
+  right : Int32,
+) -> Int32 {
+  let commutative = op is (And | Or | Xor | Add | Eq)
+  let flip = commutative &&
+    (
+      self.constant(left) is Some(_) ||
+      (self.constant(right) is None && left > right)
+    )
+  let (a, b) = if flip { (right, left) } else { (left, right) }
+  if a == b {
+    match op {
+      And | Or => return a
+      Sub | Xor | Lt => return self.add(Literal(0UL))
+      Eq => return self.add(Literal(1UL))
+      _ => ()
+    }
+  }
+  if self.constant(b) is Some(y) {
+    if self.constant(a) is Some(x) {
+      return self.add(Literal(@ir.eval(op, x, y)))
+    }
+    if y == 0UL {
+      match op {
+        And | Lt => return b
+        Eq => ()
+        _ => return a
+      }
+    }
+    if op == And {
+      if y == 0xffffffffffffffffUL {
+        return a
+      }
+      if a >= @ir.SLOTS {
+        match self.nodes[a - @ir.SLOTS] {
+          Bin(And, x, m) if self.constant(m) is Some(mask) =>
+            return self.add(Bin(And, x, self.add(Literal(mask & y))))
+          Bin(Eq, _, _)
+          | Bin(Lt, _, _)
+          | EvenParity(_)
+          | Carry(_, _, _, _)
+          | Borrow(_, _, _) if (y & 1UL) != 0UL => return a
+          Load(_, _, bytes) if (y & @ir.mask(bytes * 8)) == @ir.mask(bytes * 8) =>
+            return a
+          _ => ()
+        }
+      }
+    }
+  }
+  self.add(Bin(op, a, b))
+}
+
+///|
+fn Values::fold(self : Values, n : @ir.Node) -> Int32 {
+  match n {
+    Bin(op, a, b) => return self.binary(op, a, b)
+    Select(c, yes, no) => {
+      if yes == no {
+        return yes
+      }
+      if self.constant(c) is Some(v) {
+        return if v == 0UL { no } else { yes }
+      }
+    }
+    EvenParity(a) =>
+      if self.constant(a) is Some(x) {
+        return self.add(Literal((((x & 255UL).popcnt() & 1) == 0).to_uint64()))
+      }
+    ByteSwap(a, w) =>
+      if self.constant(a) is Some(x) {
+        return self.add(Literal(@ir.swap(x, w)))
+      }
+    Carry(a, b, m, c) =>
+      if self.constant(a) is Some(x) &&
+        self.constant(b) is Some(y) &&
+        self.constant(c) is Some(z) {
+        return self.add(Literal(@flags.carry(x, y, m, z != 0UL).to_uint64()))
+      }
+    Borrow(a, b, c) =>
+      if self.constant(a) is Some(x) &&
+        self.constant(b) is Some(y) &&
+        self.constant(c) is Some(z) {
+        return self.add(Literal(@flags.borrow(x, y, z != 0UL).to_uint64()))
+      }
+    _ => ()
+  }
+  self.add(n)
+}

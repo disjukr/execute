@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: MIT
+
+///|
+fn sequence(code : Bytes) -> Array[@ir.Step] {
+  let image = @ir.Image::new(code, 0UL)
+  let mut pc = 0UL
+  let steps = []
+  while image.contains(pc) {
+    let s = image.step(pc) catch { _ => abort("bad test code") }
+    steps.push(s)
+    pc = s.next
+  }
+  steps
+}
+
+///|
+test "overwrite flags and fold repeated updates without emitting intermediate values" {
+  let steps = sequence(b"\xb8\x0a\x00\x00\x00\x83\xc0\x14\x83\xe8\x05")
+  let fragments = @optimize.optimize(steps)
+  assert_eq(fragments.length(), 1)
+  let s = fragments[0].step
+  assert_true(s.nodes.length() < steps[1].nodes.length())
+  for n in s.nodes {
+    assert_true(n is Literal(_))
+  }
+  for (slot, id) in s.writes {
+    if slot == 0 {
+      assert_true(s.nodes[id - @ir.SLOTS] is Literal(25UL))
+    }
+  }
+}
+
+///|
+test "retain the previous state on a fault, including a dead load" {
+  let steps = sequence(b"\x48\xff\xc0\x8b\x0b\x31\xc9\x89\x03")
+  let fragments = @optimize.optimize(steps)
+  assert_eq(fragments.length(), 3)
+  assert_eq(fragments[1].start, 1)
+  assert_eq(fragments[1].end, 3)
+  let node = fragments[1].step
+  assert_true(node.nodes.iter().any(n => n is Check(_, 4, false, false)))
+  assert_true(node.nodes.iter().any(n => n is Load(_, _, 4)))
+  assert_eq(fragments[2].step.stores.length(), 1)
+}
+
+///|
+test "two XCHG instructions cancel with parallel assignments" {
+  let steps = sequence(b"\x48\x91\x48\x91")
+  let s = @optimize.optimize(steps)[0].step
+  assert_eq(s.writes.length(), 1)
+  assert_eq(s.writes[0].0, @ir.PC)
+}

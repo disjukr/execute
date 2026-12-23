@@ -1,31 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-fn eval(op : @ir.Binary, a : UInt64, b : UInt64) -> UInt64 {
-  match op {
-    Add => a + b
-    Sub => a - b
-    And => a & b
-    Or => a | b
-    Xor => a ^ b
-    Shl => a << b.to_int()
-    Shr => a >> b.to_int()
-    Sar => (a.reinterpret_as_int64() >> b.to_int()).reinterpret_as_uint64()
-    Eq => (a == b).to_uint64()
-    Lt => (a < b).to_uint64()
-  }
-}
-
-///|
-fn swap(value : UInt64, bits : Int32) -> UInt64 {
-  let mut n = 0UL
-  for i = 0; i < bits; i = i + 8 {
-    n = (n << 8) | ((value >> i) & 255UL)
-  }
-  n
-}
-
-///|
 fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
   let count = @ir.SLOTS + step.nodes.length()
   if count > self.values.length() {
@@ -39,10 +14,10 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
   for i, node in step.nodes {
     v[@ir.SLOTS + i] = match node {
       Literal(n) => n
-      Bin(op, a, b) => eval(op, v[a], v[b])
+      Bin(op, a, b) => @ir.eval(op, v[a], v[b])
       Select(cond, yes, no) => if v[cond] != 0UL { v[yes] } else { v[no] }
       EvenParity(a) => (((v[a] & 255UL).popcnt() & 1) == 0).to_uint64()
-      ByteSwap(a, bits) => swap(v[a], bits)
+      ByteSwap(a, bits) => @ir.swap(v[a], bits)
       Carry(a, b, mask, cin) =>
         @flags.carry(v[a], v[b], mask, v[cin] != 0UL).to_uint64()
       Borrow(a, b, cin) => @flags.borrow(v[a], v[b], v[cin] != 0UL).to_uint64()

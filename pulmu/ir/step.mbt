@@ -42,7 +42,7 @@ pub const XMM = 26
 pub const SLOTS = 58
 
 ///|
-#derive(Eq)
+#derive(Eq, Hash)
 pub(all) enum Binary {
   Add
   Sub
@@ -60,6 +60,7 @@ pub(all) enum Binary {
 /// Inputs 0..SLOTS-1 are the incoming state. Each node defines one
 /// new value. Check translates the entire access before the first load
 /// or store, including both halves of a 128-bit access.
+#derive(Eq, Hash)
 pub(all) enum Node {
   Literal(UInt64)
   Bin(Binary, Int32, Int32)
