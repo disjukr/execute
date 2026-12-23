@@ -138,7 +138,7 @@ fn Step::fpu(
       let b = s.fp_arg(src)
       let (x, y) = if reverse { (b, a) } else { (a, b) }
       let (lo, hi, status) = s.fp_calculate(kind, x, y, @fp.EXT)
-      s.fp_status(status)
+      s.fp_status(status, compare=kind == @fp.REM || kind == @fp.REM_NEAREST)
       s.st_write(dst, lo, hi)
       if pop {
         s.st_pop(1)

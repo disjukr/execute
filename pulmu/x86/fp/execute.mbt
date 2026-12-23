@@ -55,6 +55,12 @@ pub const COS = 16
 pub const TAN = 17
 
 ///|
+pub const REM = 18
+
+///|
+pub const REM_NEAREST = 19
+
+///|
 /// An operation descriptor is constant in each lifted instruction.
 pub fn code(
   op : Int32,
@@ -116,6 +122,7 @@ fn operation(
     SQRT => root(f, a)
     LOG | LOG1P => log_product({ ..f, precision: 64, }, a, b, op == LOG1P)
     EXP2M1 => exp2m1({ ..f, precision: 64, }, a)
+    REM | REM_NEAREST => remainder(a, b, op == REM_NEAREST)
     SIN | COS | TAN => trig({ ..f, precision: 64, }, op, a)
     SCALE => scale({ ..f, precision: 64, }, a, b)
     ATAN => atan2({ ..f, precision: 64, }, a, b)
