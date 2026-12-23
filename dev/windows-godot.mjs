@@ -56,7 +56,7 @@ if (import.meta.main) {
   });
   if (values.help) {
     console.log("pnpm dev:godot [--exe PATH_TO_WIN64_EXE] [--project PROJECT_DIR] [--play [--measure SECONDS [--out DIR]] | --manager]\n"+
-      "               [--method mobile | forward_plus] [--no-pulmu] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
+      "               [--method mobile | forward_plus] [--runtime PATH | --pulmu-cpu] [--no-pulmu] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
       "Defaults to the editor with build/godot/projects/2d/pong. --play imports and runs the project.\n"+
       "Measure WebGPU bitmap delivery in a temporary headless browser. --out saves frames.json and window.png.");
   } else {
@@ -65,7 +65,7 @@ if (import.meta.main) {
     const port=windowsTestPort(values.port);
     const data=godotInputs(values);
     data.manifest.pulmu=values.pulmu;
-    const runtime=realpathSync(windowsTestRuntime(values.rebuild));
+    const runtime=realpathSync(windowsTestRuntime(values));
     const {server,entry}=appServer(runtime,data);
     if (meter) await meter.measureGodot({server,entry,runtime},values,duration);
     else server.listen(port,"127.0.0.1",()=>{

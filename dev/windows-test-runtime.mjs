@@ -9,9 +9,11 @@ import {parseArgs} from "node:util";
 // Keep --pulmu for scripts that explicitly enable it on older runtimes.
 export function parseWindowsTestArgs(options,args) {
   const {values}=parseArgs({args,options:{
-    ...options,port:{type:"string"},rebuild:{type:"boolean"},help:{type:"boolean"},
+    ...options,runtime:{type:"string"},"pulmu-cpu":{type:"boolean"},port:{type:"string"},rebuild:{type:"boolean"},help:{type:"boolean"},
     pulmu:{type:"boolean"},"no-pulmu":{type:"boolean"},"trace-pulmu":{type:"boolean"},
   }});
+  if (values.runtime!==undefined && (values.rebuild || values["pulmu-cpu"]))
+    throw Error("Choose --runtime or a local build with --rebuild / --pulmu-cpu.");
   if (values["no-pulmu"]) {
     if (values.pulmu) throw Error("Choose --pulmu or --no-pulmu.");
     values.pulmu=false;
@@ -34,13 +36,13 @@ export function windowsTestPort(value) {
 
 // Both local launchers use the same --with-tests build. Include edits and
 // untracked source files, but never the output trees or installed programs.
-function sourceKey(root) {
+function sourceKey(root,cpu) {
   const git=(...args)=>execFileSync("git",args,{cwd:root,encoding:"utf8",windowsHide:true});
   const hash=createHash("sha256");
   hash.update(git("ls-files","--stage","-z","--","vendor/wine","vendor/unkernel","vendor/freetype"));
   // lib/build.js also copies notices from the repository root.
   const inputs=git("ls-files","--cached","--others","--exclude-standard","-z","--",
-    "lib","LICENSE","LICENSES","package.json","pnpm-lock.yaml","pnpm-workspace.yaml");
+    "lib",...(cpu ? ["pulmu"] : []),"LICENSE","LICENSES","package.json","pnpm-lock.yaml","pnpm-workspace.yaml");
   for (const file of inputs.split("\0").filter(Boolean).sort()) {
     const path=join(root,file);
     if (!lstatSync(path,{throwIfNoEntry:false})?.isFile()) continue;
@@ -50,20 +52,24 @@ function sourceKey(root) {
   return hash.digest("hex");
 }
 
-function complete(dir) {
-  return ["assets/process.wasm","assets/run.js","assets/pulmu.wasm","assets/pulmu-worker.js",
-    "licenses/LICENSE","licenses/kwemu",
+function complete(dir,cpu) {
+  return ["assets/process.wasm","assets/run.js","licenses/LICENSE",
+    ...(cpu ? ["assets/process-worker.js","assets/server-worker.js"] :
+      ["assets/pulmu.wasm","assets/pulmu-worker.js","licenses/kwemu"]),
     "tests/windows-apps.html","tests/windows-chrome.html"]
     .every(name=>existsSync(join(dir,name)));
 }
 
-export function windowsTestRuntime(rebuild=false,root=resolve(import.meta.dirname,".."),log=process.stdout) {
+export function windowsTestRuntime(options=false,root=resolve(import.meta.dirname,".."),log=process.stdout) {
+  if (options.runtime!==undefined) return resolve(options.runtime);
+  const rebuild=typeof options==="boolean" ? options : options.rebuild;
+  const cpu=!!options["pulmu-cpu"];
   const cache=join(root,"build/windows-dev");
-  const current=join(cache,"current");
-  const key=sourceKey(root);
+  const current=join(cache,cpu ? "current-pulmu-cpu" : "current");
+  const key=sourceKey(root,cpu);
   if (!rebuild && existsSync(current)) {
     const [version,name]=readFileSync(current,"utf8").split("\n");
-    if (version===key && /^runtime-[a-zA-Z0-9]+$/.test(name) && complete(join(cache,name)))
+    if (version===key && /^runtime-[a-zA-Z0-9]+$/.test(name) && complete(join(cache,name),cpu))
       return join(cache,name);
   }
   // Servers may still be serving an earlier build. Only publish a fresh
@@ -71,10 +77,10 @@ export function windowsTestRuntime(rebuild=false,root=resolve(import.meta.dirnam
   log.write("Building the Execute Windows test runtime…\n");
   mkdirSync(cache,{recursive:true});
   const runtime=mkdtempSync(join(cache,"runtime-"));
-  execFileSync(process.execPath,[join(root,"lib/build.js"),"--with-tests",runtime],
+  execFileSync(process.execPath,[join(root,"lib/build.js"),"--with-tests",...(cpu ? ["--pulmu-cpu"] : []),runtime],
     {stdio:["inherit",log,"inherit"],cwd:root,windowsHide:true});
-  if (!complete(runtime)) throw Error("Incomplete Windows test runtime in "+runtime);
-  if (sourceKey(root)===key) {
+  if (!complete(runtime,cpu)) throw Error("Incomplete Windows test runtime in "+runtime);
+  if (sourceKey(root,cpu)===key) {
     const pending=join(runtime,"current");
     writeFileSync(pending,key+"\n"+basename(runtime));
     renameSync(pending,current);

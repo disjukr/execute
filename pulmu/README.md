@@ -45,6 +45,24 @@ The process tests also run i386 programs through the shipped WoW64 host.
 Run `node lib/tests/check.mjs build/pulmu-process` for the full common
 process regression suite against the same artifacts.
 
+## Launch a local Windows app
+
+The development launchers accept `--pulmu-cpu` to build and reuse the
+independent engine. Each engine has its own cache entry. To use an
+existing test build, supply its directory with `--runtime`.
+
+```sh
+pnpm dev:godot --pulmu-cpu --manager
+pnpm dev:godot --runtime build/pulmu-process --play --measure 10
+pnpm dev:chrome --pulmu-cpu
+pnpm dev:apps --pulmu-cpu
+pnpm dev:blender --pulmu-cpu --vulkan
+```
+
+The applications are supplied locally. `pnpm dev:godot --help` describes
+the executable and project paths. Measuring gameplay imports the project
+in an isolated guest and samples WebGPU frames after startup.
+
 ## Differential tests
 
 Run `pnpm test:pulmu:moonbit` from the repository root with MoonBit and

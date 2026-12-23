@@ -19,6 +19,9 @@ test("Windows launchers inherit Pulmu defaults and forward explicit overrides",(
   assert.equal(parse().pulmu,undefined);
   assert.equal(parse("--no-pulmu").pulmu,false);
   assert.equal(parse("--pulmu").pulmu,true);
+  assert.equal(parse("--pulmu-cpu")["pulmu-cpu"],true);
+  assert.equal(windowsTestRuntime(parse("--runtime",".")),process.cwd());
+  assert.throws(()=>parse("--runtime",".","--pulmu-cpu"),/Choose --runtime/);
   const server={address:()=>({port:1234})};
   const url=options=>windowsTestUrl(server,"/app/test.html",options);
   assert.equal(url(parse()),"http://127.0.0.1:1234/app/test.html");
@@ -94,12 +97,13 @@ test("Chrome and apps reuse a complete runtime without overwriting live sessions
   execFileSync("git",["init","-q"],{cwd:root,windowsHide:true});
   file("lib/build.js",`
     const fs=require("node:fs"),path=require("node:path");
-    const output=process.argv[3];
+    const output=process.argv.at(-1),cpu=process.argv.includes("--pulmu-cpu");
     for (const folder of ["tests","assets","licenses"]) fs.mkdirSync(path.join(output,folder));
     fs.copyFileSync("LICENSE",path.join(output,"licenses/LICENSE"));
     fs.copyFileSync("LICENSES/extra.txt",path.join(output,"licenses/extra.txt"));
-    fs.copyFileSync("vendor/unkernel/LICENSE",path.join(output,"licenses/kwemu"));
-    for (const name of ["assets/process.wasm","assets/run.js","assets/pulmu-worker.js","assets/pulmu.wasm",
+    if (!cpu) fs.copyFileSync("vendor/unkernel/LICENSE",path.join(output,"licenses/kwemu"));
+    for (const name of ["assets/process.wasm","assets/run.js",
+                        ...(cpu ? ["assets/process-worker.js","assets/server-worker.js"] : ["assets/pulmu-worker.js","assets/pulmu.wasm"]),
                         "tests/windows-apps.html","tests/windows-chrome.html"])
       fs.copyFileSync("lib/source.c",path.join(output,name));
   `);
@@ -109,6 +113,13 @@ test("Chrome and apps reuse a complete runtime without overwriting live sessions
   file("vendor/unkernel/LICENSE","kwemu");
   file("lib/source.c","first");
   const first=start();
+  const cpu={"pulmu-cpu":true};
+  const standalone=start(cpu);
+  assert.notEqual(first,standalone);
+  assert.equal(start(cpu),standalone);
+  file("pulmu/bridge/compile.mbt","updated compiler");
+  assert.notEqual(start(cpu),standalone);
+  assert.equal(start(),first);
   file("build/example.log","local");
   assert.equal(start(),first);
   file("lib/source.c","other");

@@ -29,11 +29,11 @@ const values = parseWindowsTestArgs({
   "offline-app":{type:"boolean"}, "youtube-media":{type:"boolean"}, shadertoy:{type:"boolean"},
   duckduckgo:{type:"boolean"}, "duckduckgo-wiki":{type:"boolean"}, youtube:{type:"boolean"}, "youtube-long":{type:"boolean"},
   "youtube-search":{type:"boolean"}, stream:{type:"boolean"}, "webm-stream":{type:"boolean"}, "stream-http":{type:"boolean"},
-  ...Object.fromEntries(["chrome", "runtime", "out", "timeout", "fonts-dir", "html", "pdf", "url", "site", "expect-title", "lang"]
+  ...Object.fromEntries(["chrome", "out", "timeout", "fonts-dir", "html", "pdf", "url", "site", "expect-title", "lang"]
     .map(name => [name, {type:"string"}])),
 });
 if (values.help) {
-  console.log("node dev/windows-chrome.mjs [--chrome PATH] [--runtime DIR] [--fonts-dir DIR]\n" +
+  console.log("node dev/windows-chrome.mjs [--chrome PATH] [--runtime DIR | --pulmu-cpu] [--fonts-dir DIR]\n" +
     "  --interactive                                           Open a disposable desktop\n" +
     "  --serve [--rebuild]                                     Open a local Execute desktop with public web browsing\n" +
     "  --port NUMBER                                           Reuse a loopback origin across --serve launches\n" +
@@ -273,7 +273,7 @@ if (streamTest) {
 if (values.pdf) include(resolve(values.pdf),"C:\\Test\\document.pdf");
 if (lang==="ko" && !fonts["malgun.ttf"]) throw Error("Use --fonts-dir with malgun.ttf for --lang ko");
 const chromeRuntime="build/windows-chrome-runtime";
-const runtime=values.runtime!==undefined ? resolve(values.runtime) : serve ? windowsTestRuntime(values.rebuild) :
+const runtime=values.runtime!==undefined || values["pulmu-cpu"] || serve ? windowsTestRuntime(values) :
   resolve(existsSync(join(chromeRuntime,page)) ? chromeRuntime : "build/windows-tests");
 if (!existsSync(join(runtime,page))) throw Error("Build the test runtime with node lib/build.js --with-tests " + runtime);
 routes.set(page,join(runtime,page));

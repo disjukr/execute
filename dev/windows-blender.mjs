@@ -49,14 +49,14 @@ export async function blenderInputs(mesa,programs=process.env.ProgramFiles??"C:/
 if (import.meta.main) {
   const values=parseWindowsTestArgs({mesa:{type:"string"},vulkan:{type:"boolean"}});
   if (values.help) {
-    console.log("pnpm dev:blender [--vulkan | --mesa PATH_TO_X64] [--no-pulmu] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
+    console.log("pnpm dev:blender [--vulkan | --mesa PATH_TO_X64] [--runtime PATH | --pulmu-cpu] [--no-pulmu] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
       "Requires Blender 5.2. The default OpenGL backend uses the x64 DLLs from mesa3d-26.3.2-release-mingw.7z.");
   } else {
     if (values.vulkan && values.mesa!==undefined) throw Error("Choose one graphics backend.");
     const port=windowsTestPort(values.port);
     const data=await blenderInputs(values.vulkan ? undefined : values.mesa || "build/mesa3d-26.3.2/x64");
     data.manifest.pulmu=values.pulmu;
-    const {server,entry}=appServer(realpathSync(windowsTestRuntime(values.rebuild)),data);
+    const {server,entry}=appServer(realpathSync(windowsTestRuntime(values)),data);
     server.listen(port,"127.0.0.1",()=>{
       console.log("Blender 5.2 · isolated guest · offline "+(values.vulkan?"Vulkan":"software OpenGL"));
       console.log(windowsTestUrl(server,entry,values));

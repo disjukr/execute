@@ -64,7 +64,7 @@ function state() {
   if (!status || !window.godotFrames) return;
   const {elapsed,error,exitCode}=status.dataset;
   const imported=Number(elapsed);
-  return {now:performance.now(),error,exitCode,imported,first:window.godotFrames.find(t=>t>=imported)};
+  return {now:performance.now(),error:error || document.querySelector("dialog[open]")?.innerText,exitCode,imported,first:window.godotFrames.find(t=>t>=imported)};
 }
 
 async function saveTrace(call,evaluate,imported,file) {
