@@ -40,6 +40,7 @@ priv struct Page {
   entries : Map[UInt64, Entry]
   mut packed : Packed?
   mut epoch : UInt64
+  mut linked_epoch : UInt64
   mut interpreted : Bool
   mut dependencies : Bool
 }
@@ -51,6 +52,7 @@ priv struct Page {
 priv struct Link {
   mut pc : UInt64
   mut epoch : UInt64
+  mut page : Page
   mut target : Entry
 }
 
@@ -176,6 +178,7 @@ fn Live::ensure(self : Live, base : UInt64, epoch : UInt64) -> Page {
     entries: Map([]),
     packed: None,
     interpreted: false,
+    linked_epoch: epoch,
     dependencies: false,
     epoch,
   }
@@ -200,8 +203,16 @@ fn Live::refill(
   link : Link?,
 ) -> Entry? {
   let base = pc & 0xfffffffffffff000UL
-  guard self.pages.get(base) is Some(page) else { return None }
-  if page.epoch != epoch {
+  // Replacing an entry and dropping a page both unlink the PC. A
+  // generation miss can therefore reuse the exact cached page and
+  // target after proving that this page still names the same code.
+  let page = if link is Some(c) && c.pc == pc {
+    c.page
+  } else {
+    guard self.pages.get(base) is Some(page) else { return None }
+    page
+  }
+  if page.linked_epoch != epoch {
     // Private regions that borrowed other code still need to check
     // every dependency at a full dispatcher boundary.
     guard !page.dependencies &&
@@ -209,16 +220,22 @@ fn Live::refill(
       current(base, page.epoch) else {
       return None
     }
-    // Only this link is current. A compiler can borrow page.image
-    // after the host and the live page have advanced together.
+    // Share the proof only with other links on the same page.
+    // Compilers still require the host and page.epoch to agree.
+    page.linked_epoch = epoch
+  }
+  if link is Some(c) && c.pc == pc {
+    c.epoch = epoch
+    return Some(c.target)
   }
   guard page.lookup(pc) is Some(target) else { return None }
   if link is Some(c) {
     c.pc = pc
     c.epoch = epoch
+    c.page = page
     c.target = target
   } else {
-    self.links[slot] = Some({ pc, epoch, target, })
+    self.links[slot] = Some({ pc, epoch, page, target, })
   }
   Some(target)
 }
@@ -541,6 +558,7 @@ pub fn run_page(budget : UInt64, threshold : Int32) -> UInt64 {
 pub fn validate_page(base : UInt64, epoch : UInt64) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
     page.epoch = epoch
+    page.linked_epoch = epoch
   }
 }
 
