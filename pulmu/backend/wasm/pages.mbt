@@ -85,6 +85,13 @@ fn Code::crosses(self : Code, id : Int32, width : Int32) -> Unit {
 }
 
 ///|
+fn Code::may_split(self : Code, id : Int32, bytes : Int32) -> Bool {
+  self.paged &&
+  bytes > 1 &&
+  !(self.single_page is Some(single) && single.contains(id))
+}
+
+///|
 fn Code::map_operand(
   self : Code,
   depth : Int32,
@@ -93,7 +100,7 @@ fn Code::map_operand(
   write : Bool,
   id : Int32,
 ) -> Unit {
-  if bytes > 1 {
+  if self.may_split(id, bytes) {
     self.value(a)
     self.lit(0xffffffffffffffffUL - (bytes - 1).to_uint64())
     self.op(0x56)
@@ -107,7 +114,7 @@ fn Code::map_operand(
     // A successful split translation below replaces the second pointer.
     self.with_index(0x22, self.slot(id) + 1)
   }
-  if bytes > 1 {
+  if self.may_split(id, bytes) {
     self.set(FIRST)
     self.crosses(a, bytes)
     self.raw(b"\x04\x40")

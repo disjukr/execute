@@ -15,7 +15,9 @@ fn Code::step(
   depth : Int32,
   count : Int32,
   scan~ : @optimize.Scan? = None,
+  single~ : Array[Int32]? = None,
 ) -> Unit {
+  self.single_page = single
   // Translating a page may enter a section lease or the fault handler.
   // Resolve the entire writable operand before taking the memory lock.
   let rmw = step.barrier && self.shared && !step.stores.is_empty()
@@ -142,6 +144,7 @@ pub fn emit(
       c.raw(b"\x03\x40")
     }
     let depth = blocks.length() - index + 1 + cycle.to_int()
+    let mut terminal = block.steps[block.steps.length() - 1]
     if optimize {
       let parts = @optimize.optimize(block.steps, split_stores=paged)
       let compare = if paged && image is Some(snapshot) {
@@ -150,12 +153,14 @@ pub fn emit(
         None
       }
       for fragment in parts {
+        terminal = fragment.step
+        let single = Some(fragment.single_page)
         let count = fragment.end - fragment.start
         if fragment.start > 0 {
           c.yield_if_spent(depth)
         }
         if count == 1 {
-          c.step(fragment.step, depth, 1)
+          c.step(fragment.step, depth, 1, single~)
         } else {
           // A short final slice can end at any intermediate PC.
           c.get(BUDGET)
@@ -168,7 +173,7 @@ pub fn emit(
           } else {
             None
           }
-          c.step(fragment.step, depth + 1, count, scan~)
+          c.step(fragment.step, depth + 1, count, scan~, single~)
           c.op(0x05)
           if deopt {
             // At an intermediate budget the committed PC still names
@@ -215,7 +220,7 @@ pub fn emit(
         dirty[slot] = true
       }
     }
-    c.link(block, labels, index, depth, cycle)
+    c.link(block, terminal, labels, index, depth, cycle)
     if cycle {
       c.op(0x0b)
     }

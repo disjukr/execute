@@ -271,7 +271,7 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
     Check(a, bytes, aligned, write) =>
       self.check(depth, a, bytes, aligned, write, id)
     Load(ptr, offset, bytes) => {
-      if self.paged && offset + bytes > 1 {
+      if self.may_split(ptr, offset + bytes) {
         self.crosses(ptr, offset + bytes)
         self.raw(b"\x04\x7e")
         self.split_op(ptr, offset, bytes, None)
@@ -288,7 +288,7 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
         0,
         offset,
       )
-      if self.paged && offset + bytes > 1 {
+      if self.may_split(ptr, offset + bytes) {
         self.op(0x0b)
       }
     }
@@ -297,7 +297,7 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
 
 ///|
 fn Code::store(self : Code, store : @ir.Store) -> Unit {
-  let split = self.paged && store.offset + store.bytes > 1
+  let split = self.may_split(store.address, store.offset + store.bytes)
   if split {
     self.crosses(store.address, store.offset + store.bytes)
     self.raw(b"\x04\x40")

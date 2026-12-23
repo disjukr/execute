@@ -53,3 +53,16 @@ pub fn first_span(
     width
   }
 }
+
+///|
+/// A bound on the last possible start is enough to omit the split
+/// path for every smaller offset. This does not establish permission.
+pub fn within_page(
+  upper : Int32,
+  width : Int32,
+) -> Bool where {
+  proof_require: upper >= 0 && upper < 4096 && width > 0 && width <= 4096,
+  proof_ensure: fits => fits == (upper + width <= 4096),
+} {
+  upper <= 4096 - width
+}

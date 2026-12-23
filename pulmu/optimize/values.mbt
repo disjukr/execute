@@ -54,6 +54,7 @@ priv struct Values {
   nodes : Array[@ir.Node]
   seen : Map[@ir.Node, Int32]
   facts : Array[Bits]
+  inputs : FixedArray[Bits]
 }
 
 ///|
@@ -83,8 +84,9 @@ fn Values::add(self : Values, node : @ir.Node) -> Int32 {
 
 ///|
 fn Values::constant(self : Values, id : Int32) -> UInt64? {
-  if id >= @ir.SLOTS && self.nodes[id - @ir.SLOTS] is Literal(n) {
-    Some(n)
+  let facts = self.bits(id)
+  if facts.must == facts.may {
+    Some(facts.must)
   } else {
     None
   }

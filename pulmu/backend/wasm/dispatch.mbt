@@ -65,15 +65,18 @@ fn Code::dispatch(c : Code, blocks : Array[@cfg.Block]) -> Map[UInt64, Int32] {
 fn Code::link(
   c : Code,
   block : @cfg.Block,
+  last : @ir.Step,
   labels : Map[UInt64, Int32],
   index : Int32,
   depth : Int32,
   cycle : Bool,
 ) -> Unit {
   c.yield_if_spent(depth)
-  let last = block.steps[block.steps.length() - 1]
   let fixed = @cfg.fixed_target(last)
   for target in block.successors {
+    if fixed is Some(goal) && target != goal {
+      continue
+    }
     guard labels.get(target) is Some(dst) else { continue }
     let label = if dst == index {
       0

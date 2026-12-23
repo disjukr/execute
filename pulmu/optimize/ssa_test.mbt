@@ -69,3 +69,22 @@ test "alignment and disjoint masks survive integer calculations" {
   let s = @optimize.optimize(steps)[0].step
   assert_true(@cfg.fixed_target(s) is Some(13UL))
 }
+
+///|
+test "carry address facts only through successful accesses within a basic block" {
+  // and rbx,-16 / mov eax,[rbx] / movdqu xmm0,[rbx] / mov edx,[rbx+13]
+  let steps = sequence(b"\x48\x83\xe3\xf0\x8b\x03\xf3\x0f\x6f\x03\x8b\x53\x0d")
+  let parts = @optimize.optimize(steps)
+  assert_eq(parts.length(), 4)
+  assert_eq(parts[1].single_page.length(), 1)
+  assert_eq(parts[2].single_page.length(), 1)
+  assert_eq(parts[3].single_page.length(), 0)
+  // A jump or a replacement of the base destroys the proof.
+  for
+    bytes in [
+      b"\x48\x83\xe3\xf0\xeb\x00\x8b\x03", b"\x48\x83\xe3\xf0\x48\x89\xd3\x8b\x03",
+    ] {
+    let split = @optimize.optimize(sequence(bytes))
+    assert_eq(split[split.length() - 1].single_page.length(), 0)
+  }
+}

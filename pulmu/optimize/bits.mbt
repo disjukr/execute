@@ -23,7 +23,7 @@ fn exact(x : UInt64) -> Bits {
 ///|
 fn Values::bits(self : Values, id : Int32) -> Bits {
   if id < @ir.SLOTS {
-    any_bits
+    self.inputs[id]
   } else {
     self.facts[id - @ir.SLOTS]
   }

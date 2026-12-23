@@ -8,6 +8,8 @@ pub(all) struct Fragment {
   start : Int32
   end : Int32
   step : @ir.Step
+  // IDs of translated pointers whose entire operand fits one page.
+  single_page : Array[Int32]
 }
 
 ///|
@@ -25,7 +27,7 @@ fn effects(s : @ir.Step) -> Bool {
 }
 
 ///|
-fn compact(s : @ir.Step) -> @ir.Step {
+fn compact(s : @ir.Step, v : Values, single : Array[Int32]) -> @ir.Step {
   let size = @ir.SLOTS + s.nodes.length()
   let live = FixedArray::make(size, false)
   fn mark(id : Int32) -> Int32 {
@@ -61,6 +63,15 @@ fn compact(s : @ir.Step) -> @ir.Step {
   for i, n in s.nodes {
     if live[@ir.SLOTS + i] {
       mapping[@ir.SLOTS + i] = @ir.SLOTS + nodes.length()
+      if n is Check(address, width, aligned, _) &&
+        width > 0 &&
+        width <= 4096 &&
+        (
+          (aligned && (width & (width - 1)) == 0) ||
+          @bounds.within_page((v.bits(address).may & 4095UL).to_int(), width)
+        ) {
+        single.push(@ir.SLOTS + nodes.length())
+      }
       nodes.push(map_inputs(n, rename))
     }
   }
@@ -72,8 +83,13 @@ fn compact(s : @ir.Step) -> @ir.Step {
 }
 
 ///|
-fn fuse(steps : Array[@ir.Step], start : Int32, end : Int32) -> @ir.Step {
-  let v : Values = { nodes: [], seen: Map([]), facts: [], }
+fn fuse(
+  steps : Array[@ir.Step],
+  start : Int32,
+  end : Int32,
+  inputs : FixedArray[Bits],
+) -> Fragment {
+  let v : Values = { nodes: [], seen: Map([]), facts: [], inputs, }
   let mut scratch = 0
   for i = start; i < end; i = i + 1 {
     if steps[i].nodes.length() > scratch {
@@ -111,14 +127,26 @@ fn fuse(steps : Array[@ir.Step], start : Int32, end : Int32) -> @ir.Step {
       writes.push((slot, value))
     }
   }
-  compact({
-    ..steps[end - 1],
-    barrier: steps[start].barrier,
-    pc: steps[start].pc,
-    nodes: v.nodes,
-    writes,
-    stores,
-  })
+  let single_page = []
+  let step = compact(
+    {
+      ..steps[end - 1],
+      barrier: steps[start].barrier,
+      pc: steps[start].pc,
+      nodes: v.nodes,
+      writes,
+      stores,
+    },
+    v,
+    single_page,
+  )
+  // Only the success edge reaches the next fragment. Commit all the
+  // facts in parallel, matching overlapping register assignments.
+  let outputs = writes.map(pair => v.bits(pair.1))
+  for i, pair in writes {
+    inputs[pair.0] = outputs[i]
+  }
+  { start, end, step, single_page, }
 }
 
 ///|
@@ -127,13 +155,17 @@ pub fn optimize(
   split_stores~ : Bool = false,
 ) -> Array[Fragment] {
   let fragments = []
+  let inputs = FixedArray::make(@ir.SLOTS, any_bits)
   let mut start = 0
   for i = 1; i <= steps.length(); i = i + 1 {
     if i == steps.length() ||
       steps[i - 1].branches ||
       (split_stores && !steps[i - 1].stores.is_empty()) ||
       effects(steps[i]) {
-      fragments.push({ start, end: i, step: fuse(steps, start, i), })
+      fragments.push(fuse(steps, start, i, inputs))
+      if steps[i - 1].branches || steps[i - 1].event is Some(_) {
+        inputs.fill(any_bits)
+      }
       start = i
     }
   }

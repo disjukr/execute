@@ -9,6 +9,7 @@ priv struct Code {
   paged : Bool
   relocate : (UInt64, Bool)?
   mut held : Bool
+  mut single_page : Array[Int32]?
   mut simd : Bool
   mut fp : Bool
   assists : Array[Int32]
@@ -29,6 +30,7 @@ fn Code::new(
     paged,
     relocate,
     held: false,
+    single_page: None,
     simd: false,
     fp: false,
     assists: [],
