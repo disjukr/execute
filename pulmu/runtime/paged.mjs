@@ -62,7 +62,6 @@ export class PagedCpu {
   #compiler;
   #regions = new Map();
   #active;
-  #epoch;
   #options;
   #env;
   #space;
@@ -93,17 +92,32 @@ export class PagedCpu {
     this.#active = undefined;
   }
 
-  #fetch(pc, base) {
+  #fetch(pc, base, epoch, previous) {
     const { memory, page } = this.#env;
     const first = page(pc, EXECUTE);
-    if (first === -1n) return;
+    if (first === -1n) {
+      this.#regions.delete(base);
+      return;
+    }
     const next = base + 4096n;
     const last = next !== unsigned(next) ? -1n : page(next, EXECUTE);
     const length = last === -1n ? 4096 : 4096 + 14;
     const code = new Uint8Array(length);
     code.set(new Uint8Array(memory.buffer, Number(first), 4096));
     if (last !== -1n) code.set(new Uint8Array(memory.buffer, Number(last), 14), 4096);
-    const region = { code, entries: new Map() };
+    // A change to an unrelated mapping does not invalidate the generated
+    // code. Recheck both fetch permissions and the complete byte snapshot,
+    // including the prefix of the following page, on first use.
+    if (previous && previous.code.length === length) {
+      const cached = previous.code;
+      let i = 0;
+      while (i < length && cached[i] === code[i]) ++i;
+      if (i === length) {
+        previous.epoch = epoch;
+        return previous;
+      }
+    }
+    const region = { code, epoch, entries: new Map() };
     this.#regions.set(base, region);
     return region;
   }
@@ -126,6 +140,7 @@ export class PagedCpu {
     const run = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: this.#env }).exports.f;
     for (const start of this.#compiler.blocks()) region.entries.set(start, run);
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
+    this.#options.onCompile?.({ pc, base, size: bytes.length, entries: region.entries.size });
     return true;
   }
 
@@ -142,12 +157,9 @@ export class PagedCpu {
     let retired = 0n;
     while (retired < budget) {
       const epoch = this.#space.epoch();
-      if (epoch !== this.#epoch) {
-        this.invalidate();
-        this.#epoch = epoch;
-      }
       const pc = f[PC], base = pc & MASK;
-      const region = this.#regions.get(base) ?? this.#fetch(pc, base);
+      let region = this.#regions.get(base);
+      if (!region || epoch !== region.epoch) region = this.#fetch(pc, base, epoch, region);
       if (!region) {
         this.#fetchFault(pc);
         break;
@@ -157,7 +169,7 @@ export class PagedCpu {
       const n = unsigned(run(this.#frame, 0n, 0n, 0n, budget - retired));
       retired += n;
       if (f[STOP] === CODE_CHANGED) {
-        this.invalidate();
+        if (this.#space.epoch() === epoch) this.invalidate();
         f[STOP] = 0n;
       } else if (f[STOP] === NEXT) {
         if (!n) throw Error("Paged translation did not enter its starting block");
