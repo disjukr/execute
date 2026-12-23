@@ -1,4 +1,5 @@
 import {
+  "disjukr/pulmu/x86",
   "disjukr/pulmu/optimize",
   "disjukr/pulmu/ir",
   "disjukr/pulmu/ir/cfg",

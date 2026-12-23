@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-fn Step::vector(
+fn Step::read_vector(
   self : Step,
-  dst : @x86.Operand,
   src : @x86.Operand,
   aligned : Bool,
-) -> Unit {
-  let (lo, hi) = match src {
+) -> (Int32, Int32) {
+  match src {
     Xmm(i) => (XMM + 2 * i, XMM + 2 * i + 1)
     Mem(a) => {
       let ptr = self.node(Check(self.address(a), 16, aligned, false))
@@ -15,6 +14,16 @@ fn Step::vector(
     }
     _ => abort("invalid vector source")
   }
+}
+
+///|
+fn Step::vector(
+  self : Step,
+  dst : @x86.Operand,
+  src : @x86.Operand,
+  aligned : Bool,
+) -> Unit {
+  let (lo, hi) = self.read_vector(src, aligned)
   match dst {
     Xmm(i) => {
       self.put(XMM + 2 * i, lo)
@@ -163,6 +172,13 @@ pub fn lift(
     Ret(pop) => s.put(PC, s.pop(w / 8, pop, native))
     Push(src) => s.push(s.read(src, w), w / 8, native)
     Pop(dst) => s.write(dst, s.pop(w / 8, 0, native), w)
+    ScalarMove(dst, src, clear) => s.scalar_move(dst, src, w, clear)
+    PackedOp(op, dst, src) => {
+      let (lo, hi) = s.read_vector(src, true)
+      let slot = XMM + 2 * dst
+      s.put(slot, s.node(Lanes(op, w, slot, lo)))
+      s.put(slot + 1, s.node(Lanes(op, w, slot + 1, hi)))
+    }
     VectorMove(dst, src, aligned) => s.vector(dst, src, aligned)
   }
   if !branches {

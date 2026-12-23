@@ -16,16 +16,19 @@ const SIZE = 3
 const BUDGET = 4
 
 ///|
-const RETIRED = 5
+const VECTOR = 5
 
 ///|
-const STOP = 6
+const RETIRED = 6
 
 ///|
-const FAULT = 7
+const STOP = 7
 
 ///|
-const VALUE = 8
+const FAULT = 8
+
+///|
+const VALUE = 9
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
@@ -135,6 +138,10 @@ fn Code::carry(
 fn Code::node(self : Code, node : @ir.Node, depth : Int32) -> Unit {
   match node {
     Literal(n) => self.lit(n)
+    Lanes(op, w, a, b) => {
+      self.packed(op, w, a, a, b, b)
+      self.raw(b"\xfd\x1d\x00")
+    }
     Bin(op, a, b) => {
       self.value(a)
       self.value(b)

@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Evaluate a half of an XMM value. No lane crosses the 64-bit split.
+pub fn lanes(op : @x86.Packed, w : Int32, a : UInt64, b : UInt64) -> UInt64 {
+  let m = mask(w)
+  let sign = 1UL << (w - 1)
+  let mut result = 0UL
+  for i = 0; i < 64; i = i + w {
+    let x = (a >> i) & m
+    let y = (b >> i) & m
+    let gt = (x ^ sign) > (y ^ sign)
+    let value = match op {
+      And => x & y
+      AndNot => x.lnot() & y
+      Or => x | y
+      Xor => x ^ y
+      Add => x + y
+      Sub => x - y
+      Mul => x * y
+      Equal => if x == y { m } else { 0UL }
+      Greater => if gt { m } else { 0UL }
+      MinU => if x < y { x } else { y }
+      MaxU => if x > y { x } else { y }
+      MinS => if gt { y } else { x }
+      MaxS => if gt { x } else { y }
+      Average => (x + y + 1UL) >> 1
+      AddSatU => if x + y > m { m } else { x + y }
+      SubSatU => if x < y { 0UL } else { x - y }
+      AddSatS | SubSatS => {
+        let sum = if op == AddSatS { x + y } else { x - y }
+        let overflow = (x ^ sum) &
+          (if op == AddSatS { (x ^ y).lnot() } else { x ^ y }) &
+          sign
+        if overflow == 0UL {
+          sum
+        } else if (x & sign) == 0UL {
+          sign - 1UL
+        } else {
+          sign
+        }
+      }
+    }
+    result = result | ((value & m) << i)
+  }
+  result
+}
+
+///|
+fn Step::scalar_move(
+  self : Step,
+  dst : @x86.Operand,
+  src : @x86.Operand,
+  w : Int32,
+  clear : Bool,
+) -> Unit {
+  let value = self.read(src, w)
+  if !clear && dst is Xmm(i) && src is Xmm(_) {
+    let slot = XMM + 2 * i
+    let low = if w == 64 {
+      value
+    } else {
+      self.bin(Or, self.bin(And, slot, self.lit(mask(w).lnot())), value)
+    }
+    self.put(slot, low)
+  } else {
+    self.write(dst, value, w)
+  }
+}

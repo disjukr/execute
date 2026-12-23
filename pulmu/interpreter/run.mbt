@@ -14,6 +14,7 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
   for i, node in step.nodes {
     v[@ir.SLOTS + i] = match node {
       Literal(n) => n
+      Lanes(op, w, a, b) => @ir.lanes(op, w, v[a], v[b])
       Bin(op, a, b) => @ir.eval(op, v[a], v[b])
       Select(cond, yes, no) => if v[cond] != 0UL { v[yes] } else { v[no] }
       EvenParity(a) => (((v[a] & 255UL).popcnt() & 1) == 0).to_uint64()

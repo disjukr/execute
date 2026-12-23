@@ -21,13 +21,20 @@ fn Code::step(
   } else if step.barrier {
     self.raw(b"\xfe\x03\x00")
   }
-  for i, node in step.nodes {
+  let mut i = 0
+  while i < step.nodes.length() {
+    let node = step.nodes[i]
     let protect = self.shared && !self.held && node is Load(_, _, _)
     if protect {
       self.acquire()
     }
-    self.node(node, depth)
-    self.set(VALUE + @ir.SLOTS + i)
+    if i + 1 < step.nodes.length() && self.pair(node, step.nodes[i + 1], i) {
+      i += 2
+    } else {
+      self.node(node, depth)
+      self.set(VALUE + @ir.SLOTS + i)
+      i += 1
+    }
     if protect {
       self.release()
     }
@@ -35,8 +42,10 @@ fn Code::step(
   if self.shared && !self.held && !step.stores.is_empty() {
     self.acquire()
   }
-  for store in step.stores {
-    self.store(store)
+  if !self.store_pair(step.stores) {
+    for store in step.stores {
+      self.store(store)
+    }
   }
   if self.shared && !step.stores.is_empty() {
     self.release()
@@ -47,8 +56,8 @@ fn Code::step(
   for (_, id) in step.writes {
     self.value(id)
   }
-  for i = step.writes.length() - 1; i >= 0; i = i - 1 {
-    self.set(VALUE + step.writes[i].0)
+  for j = step.writes.length() - 1; j >= 0; j = j - 1 {
+    self.set(VALUE + step.writes[j].0)
   }
   self.retire(count)
 }

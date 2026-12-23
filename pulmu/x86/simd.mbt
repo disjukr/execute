@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MIT
+
+///|
+fn Reader::xmm_pair(self : Reader) -> (Int32, Operand) raise DecodeError {
+  let m = self.byte()
+  let dst = group(m) | ((self.rex & 4) << 1)
+  let src = match self.rm(m, 128) {
+    Reg(i) => Xmm(i)
+    mem => mem
+  }
+  (dst, src)
+}
+
+///|
+fn Reader::vector_move(
+  self : Reader,
+  b : Int32,
+) -> Instruction raise DecodeError {
+  if self.op16 && self.rep != 0 {
+    raise Unsupported
+  }
+  let (dst, src) = self.xmm_pair()
+  let (to, from) = if b is (0x6f | 0x10 | 0x28 | 0x7e) {
+    (Xmm(dst), src)
+  } else {
+    (src, Xmm(dst))
+  }
+  if b == 0x7e || b == 0xd6 {
+    return self.done(ScalarMove(to, from, true), 64)
+  }
+  if b is (0x10 | 0x11) && self.rep != 0 {
+    return self.done(
+      ScalarMove(to, from, false),
+      if self.rep == 0xf3 {
+        32
+      } else {
+        64
+      },
+    )
+  }
+  let integer = b is (0x6f | 0x7f)
+  if integer {
+    if !self.op16 && self.rep != 0xf3 {
+      raise Unsupported
+    }
+  } else if self.rep != 0 {
+    raise Unsupported
+  }
+  self.done(
+    VectorMove(
+      to,
+      from,
+      if integer {
+        self.op16
+      } else {
+        b == 0x28 || b == 0x29
+      },
+    ),
+    128,
+  )
+}
+
+// 0x100..0x1ff denotes the 0f 38 map. The legacy SSE2 integer
+// operations need a 66 prefix to distinguish them from MMX.
+
+///|
+fn packed_kind(b : Int32) -> (Packed, Int32)? {
+  match b {
+    0x54 | 0xdb => Some((And, 64))
+    0x55 | 0xdf => Some((AndNot, 64))
+    0x56 | 0xeb => Some((Or, 64))
+    0x57 | 0xef => Some((Xor, 64))
+    0xfc => Some((Add, 8))
+    0xfd => Some((Add, 16))
+    0xfe => Some((Add, 32))
+    0xd4 => Some((Add, 64))
+    0xf8 => Some((Sub, 8))
+    0xf9 => Some((Sub, 16))
+    0xfa => Some((Sub, 32))
+    0xfb => Some((Sub, 64))
+    0xd5 => Some((Mul, 16))
+    0x140 => Some((Mul, 32))
+    0x74 => Some((Equal, 8))
+    0x75 => Some((Equal, 16))
+    0x76 => Some((Equal, 32))
+    0x129 => Some((Equal, 64))
+    0x64 => Some((Greater, 8))
+    0x65 => Some((Greater, 16))
+    0x66 => Some((Greater, 32))
+    0x137 => Some((Greater, 64))
+    0xda => Some((MinU, 8))
+    0xde => Some((MaxU, 8))
+    0xea => Some((MinS, 16))
+    0xee => Some((MaxS, 16))
+    0xe0 => Some((Average, 8))
+    0xe3 => Some((Average, 16))
+    0xdc => Some((AddSatU, 8))
+    0xdd => Some((AddSatU, 16))
+    0xd8 => Some((SubSatU, 8))
+    0xd9 => Some((SubSatU, 16))
+    0xec => Some((AddSatS, 8))
+    0xed => Some((AddSatS, 16))
+    0xe8 => Some((SubSatS, 8))
+    0xe9 => Some((SubSatS, 16))
+    _ => None
+  }
+}
+
+///|
+fn Reader::packed(self : Reader, b : Int32) -> Instruction raise DecodeError {
+  guard packed_kind(b) is Some((op, width)) else { raise Unsupported }
+  let (dst, src) = self.xmm_pair()
+  self.done(PackedOp(op, dst, src), width)
+}

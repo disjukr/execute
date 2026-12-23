@@ -6,6 +6,7 @@
 fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
   match n {
     Literal(_) => n
+    Lanes(op, w, a, b) => Lanes(op, w, rename(a), rename(b))
     Bin(op, a, b) => Bin(op, rename(a), rename(b))
     Select(c, y, z) => Select(rename(c), rename(y), rename(z))
     Check(a, w, aligned, write) => Check(rename(a), w, aligned, write)
@@ -106,6 +107,14 @@ fn Values::binary(
 fn Values::fold(self : Values, n : @ir.Node) -> Int32 {
   match n {
     Bin(op, a, b) => return self.binary(op, a, b)
+    Lanes(op, w, a, b) => {
+      if a == b && op is (Xor | Sub | Greater | AndNot) {
+        return self.add(Literal(0UL))
+      }
+      if self.constant(a) is Some(x) && self.constant(b) is Some(y) {
+        return self.add(Literal(@ir.lanes(op, w, x, y)))
+      }
+    }
     Select(c, yes, no) => {
       if yes == no {
         return yes

@@ -66,6 +66,7 @@ pub(all) enum Node {
   Bin(Binary, Int32, Int32)
   Select(Int32, Int32, Int32)
   EvenParity(Int32)
+  Lanes(@x86.Packed, Int32, Int32, Int32)
   ByteSwap(Int32, Int32)
   Carry(Int32, Int32, UInt64, Int32)
   Borrow(Int32, Int32, Int32)

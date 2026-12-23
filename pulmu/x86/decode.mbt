@@ -45,21 +45,24 @@ fn Reader::extended(
   width : Int32,
 ) -> Instruction raise DecodeError {
   let b = self.byte()
-  if b == 0x6f || b == 0x7f {
-    if self.op16 == (self.rep != 0) || self.rep == 0xf2 {
-      raise Unsupported
-    }
-    let m = self.byte()
-    let dst = Xmm(group(m) | ((self.rex & 4) << 1))
-    let src = match self.rm(m, 128) {
-      Reg(i) => Xmm(i)
-      mem => mem
-    }
-    let (to, from) = if b == 0x6f { (dst, src) } else { (src, dst) }
-    return self.done(VectorMove(to, from, self.op16), 128)
+  if b == 0x6f ||
+    b == 0x7f ||
+    b == 0x10 ||
+    b == 0x11 ||
+    b == 0x28 ||
+    b == 0x29 ||
+    (b == 0x7e && self.rep == 0xf3) ||
+    (b == 0xd6 && self.op16) {
+    return self.vector_move(b)
   }
   if self.rep != 0 {
     raise Unsupported
+  }
+  if b == 0x38 && self.op16 {
+    return self.packed(0x100 + self.byte())
+  }
+  if (b >= 0x54 && b <= 0x57) || (self.op16 && packed_kind(b) is Some(_)) {
+    return self.packed(b)
   }
   if b == 0x6e || b == 0x7e {
     if !self.op16 {

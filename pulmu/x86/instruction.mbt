@@ -51,6 +51,29 @@ pub(all) enum Alu {
 }
 
 ///|
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum Packed {
+  And
+  AndNot
+  Or
+  Xor
+  Add
+  Sub
+  Mul
+  Equal
+  Greater
+  MinU
+  MaxU
+  MinS
+  MaxS
+  Average
+  AddSatU
+  AddSatS
+  SubSatU
+  SubSatS
+}
+
+///|
 /// Conditional branches and moves use the 4-bit x86 condition number.
 #derive(Eq, @debug.Debug)
 pub(all) enum Op {
@@ -75,6 +98,8 @@ pub(all) enum Op {
   Push(Operand)
   Pop(Operand)
   VectorMove(Operand, Operand, Bool)
+  ScalarMove(Operand, Operand, Bool)
+  PackedOp(Packed, Int32, Operand)
 }
 
 ///|

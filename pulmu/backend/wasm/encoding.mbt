@@ -6,11 +6,12 @@ priv struct Code {
   bytes : Array[Byte]
   shared : Bool
   mut held : Bool
+  mut simd : Bool
 }
 
 ///|
 fn Code::new(shared~ : Bool = false) -> Code {
-  { bytes: [], shared, held: false, }
+  { bytes: [], shared, held: false, simd: false, }
 }
 
 ///|
@@ -103,8 +104,13 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   m.payload(imports)
   m.raw(b"\x03\x02\x01\x00\x07\x05\x01\x01f\x00\x00")
   let function = Code::new()
-  function.op(1)
-  function.uint(locals)
+  if self.simd {
+    function.raw(b"\x02\x01\x7b")
+    function.uint(locals - 1)
+  } else {
+    function.op(1)
+    function.uint(locals)
+  }
   function.op(0x7e)
   function.bytes.append(self.bytes)
   let functions = Code::new()
