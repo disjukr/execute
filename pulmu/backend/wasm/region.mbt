@@ -145,6 +145,11 @@ pub fn emit(
     None
   }
   let labels = c.dispatch(blocks, plans)
+  let returns = if optimize {
+    Some(@cfg.return_sites(blocks, labels))
+  } else {
+    None
+  }
   for index, block in blocks {
     c.op(0x0b)
     // A self edge can stay in its own Wasm loop, bypassing the region
@@ -245,7 +250,16 @@ pub fn emit(
         dirty[slot] = true
       }
     }
-    c.link(block, terminal, labels, index, depth, cycle)
+    // The committed PC is compared by link, including after a POP of
+    // an overwritten return address. Never bypass an independent guard.
+    let exit = if returns is Some(sites) &&
+      sites[index] >= 0 &&
+      !(plans is Some(flow) && !flow[sites[index]].guards.is_empty()) {
+      { ..block, successors: [blocks[sites[index]].pc], }
+    } else {
+      block
+    }
+    c.link(exit, terminal, labels, index, depth, cycle)
     if cycle {
       c.op(0x0b)
     }
