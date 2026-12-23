@@ -222,6 +222,13 @@ HRESULT WINAPI CoCreateInstance(REFCLSID id, IUnknown *outer, DWORD context, REF
         if (agile_same_guid(&clsid,&explorer))
             return create_in_apartment(L"gameux.dll",&clsid,outer,iid,object);
 #ifdef _WIN64
+        static const CLSID imaging={0xcacaf262,0x9370,0x4615,{0xa1,0x3b,0x9f,0x55,0x39,0xda,0x4c,0x0a}};
+        static const CLSID converter={0x1a3f11dc,0xb514,0x4b17,{0x8c,0x5f,0x21,0x54,0x51,0x38,0x52,0xf1}};
+        static const CLSID png={0x389ea17b,0x5078,0x4cde,{0xb6,0xef,0x25,0xc1,0x51,0x75,0xc7,0x51}};
+        static const CLSID bmp={0x6b462062,0x7cbf,0x400d,{0x9f,0xdb,0x81,0x3d,0xd1,0x0f,0x27,0x78}};
+        if (agile_same_guid(&clsid,&imaging) || agile_same_guid(&clsid,&converter) ||
+            agile_same_guid(&clsid,&png) || agile_same_guid(&clsid,&bmp))
+            return create_in_apartment(L"windowscodecs.dll",&clsid,outer,iid,object);
         static const CLSID audio={0xbcde0395,0xe52f,0x467c,{0x8e,0x3d,0xc4,0x57,0x92,0x91,0x69,0x2e}};
         if (agile_same_guid(&clsid,&audio))
             return create_in_apartment(L"mmdevapi.dll",&clsid,outer,iid,object);
