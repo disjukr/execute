@@ -109,6 +109,10 @@ pub(all) enum Node {
   Assist(Int32, Int32, Int32, Int32, Int32, Int32, Int32)
   FloatEval(Int32, Int32, Int32, Int32, Int32, Int32)
   FloatMeta(Int32)
+  // One packed SSE arithmetic operation. Its value is the combined
+  // exception mask. Adjacent projections read the two XMM halves.
+  Float4(Int32, Int32, Int32, Int32, Int32, Int32)
+  Float4Half(Int32, Bool)
   FloatBinary(@x86.FloatOp, Int32, Int32, Int32)
   Quotient(Int32, Int32, Int32)
   Bin(Binary, Int32, Int32)

@@ -33,6 +33,9 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
         rename(ctrl),
       )
     FloatMeta(a) => FloatMeta(rename(a))
+    Float4(op, a, ah, b, bh, ctrl) =>
+      Float4(op, rename(a), rename(ah), rename(b), rename(bh), rename(ctrl))
+    Float4Half(a, high) => Float4Half(rename(a), high)
     FloatBinary(op, w, a, b) => FloatBinary(op, w, rename(a), rename(b))
     Quotient(hi, lo, d) => Quotient(rename(hi), rename(lo), rename(d))
     Bin(op, a, b) => Bin(op, rename(a), rename(b))
@@ -64,6 +67,8 @@ fn Values::add(self : Values, node : @ir.Node) -> Int32 {
     | Load(_, _, _)
     | FloatEval(_, _, _, _, _, _)
     | FloatMeta(_)
+    | Float4(_, _, _, _, _, _)
+    | Float4Half(_, _)
     | SkipIfZero(_, _)
     | TrapIf(_, _)))
   if pure && self.seen.get(node) is Some(other) {

@@ -20,6 +20,8 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
   }
   let v = self.values
   let mut fp_meta = 0UL
+  let mut fp_low = 0UL
+  let mut fp_high = 0UL
   for i, node in step.nodes {
     v[@ir.SLOTS + i] = match node {
       Literal(n) | CodeAddress(n) => n
@@ -32,6 +34,31 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
         bits
       }
       FloatMeta(_) => fp_meta
+      Float4(op, a, ah, b, bh, ctrl) => {
+        let desc = @fp.code(op, @fp.F32, @fp.F32, @fp.F32, sse=true)
+        let (l0, f0) = @fp.apply(desc, v[a], 0UL, v[b], 0UL, v[ctrl])
+        let (l1, f1) = @fp.apply(
+          desc,
+          v[a] >> 32,
+          0UL,
+          v[b] >> 32,
+          0UL,
+          v[ctrl],
+        )
+        let (l2, f2) = @fp.apply(desc, v[ah], 0UL, v[bh], 0UL, v[ctrl])
+        let (l3, f3) = @fp.apply(
+          desc,
+          v[ah] >> 32,
+          0UL,
+          v[bh] >> 32,
+          0UL,
+          v[ctrl],
+        )
+        fp_low = l0 | (l1 << 32)
+        fp_high = l2 | (l3 << 32)
+        (f0 | f1 | f2 | f3) >> 16
+      }
+      Float4Half(_, high) => if high { fp_high } else { fp_low }
       FloatBinary(op, w, a, b) => @ir.float_binary(op, w, v[a], v[b])
       Quotient(hi, lo, d) => @ir.quotient(v[hi], v[lo], v[d])
       Bin(op, a, b) => @ir.eval(op, v[a], v[b])

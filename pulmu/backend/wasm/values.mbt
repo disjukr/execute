@@ -37,7 +37,13 @@ const ORIGIN = 18
 const STAMP = 21
 
 ///|
-const VALUE = 22
+const FP_PACKED = 22
+
+///|
+const FP_STATUS = 23
+
+///|
+const VALUE = 24
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
@@ -224,6 +230,12 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
     FloatEval(code, a, ah, b, bh, ctrl) =>
       self.float_eval(code, a, ah, b, bh, ctrl)
     FloatMeta(_) => self.with_index(0x10, if self.paged { 2 } else { 1 })
+    Float4(op, a, ah, b, bh, ctrl) => self.float4(op, a, ah, b, bh, ctrl)
+    Float4Half(_, high) => {
+      self.get(VECTOR)
+      self.raw(b"\xfd\x1d")
+      self.op(high.to_int())
+    }
     FloatBinary(op, w, a, b) => self.float_binary(op, w, a, b)
     Quotient(hi, lo, d) => self.quotient(hi, lo, d)
     Bin(op, a, b) => {

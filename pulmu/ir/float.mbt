@@ -110,6 +110,17 @@ fn Step::reciprocal(s : Step, b : Int32, root : Bool) -> Int32 {
 }
 
 ///|
+fn float_action(op : @x86.FloatOp) -> Int32 {
+  match op {
+    FAdd => @fp.ADD
+    FSub => @fp.SUB
+    FMul => @fp.MUL
+    FDiv => @fp.DIV
+    _ => @fp.SQRT
+  }
+}
+
+///|
 fn Step::float_lane(
   s : Step,
   op : @x86.FloatOp,
@@ -134,15 +145,8 @@ fn Step::float_lane(
     }
     _ => {
       let kind = if w == 32 { @fp.F32 } else { @fp.F64 }
-      let action = match op {
-        FAdd => @fp.ADD
-        FSub => @fp.SUB
-        FMul => @fp.MUL
-        FDiv => @fp.DIV
-        _ => @fp.SQRT
-      }
       s.sse(
-        @fp.code(action, kind, kind, kind, sse=true),
+        @fp.code(float_action(op), kind, kind, kind, sse=true),
         if op == FSqrt {
           b
         } else {
@@ -182,6 +186,15 @@ fn Step::float_math(
     return
   }
   let (lo, hi) = s.read_vector(src, true)
+  if w == 32 && op is (FAdd | FSub | FMul | FDiv | FSqrt) {
+    let a = if op == FSqrt { lo } else { slot }
+    let ah = if op == FSqrt { hi } else { slot + 1 }
+    let flags = s.node(Float4(float_action(op), a, ah, lo, hi, MXCSR))
+    s.put(slot, s.node(Float4Half(flags, false)))
+    s.put(slot + 1, s.node(Float4Half(flags, true)))
+    s.sse_status(flags)
+    return
+  }
   for i, b in [lo, hi] {
     let a = slot + i
     if w == 64 {
@@ -203,6 +216,12 @@ fn Step::sse(s : Step, desc : Int32, a : Int32, b : Int32) -> Int32 {
   let result = s.node(FloatEval(desc, a, zero, b, zero, MXCSR))
   let info = s.node(FloatMeta(result))
   let flags = s.bin(Shr, info, s.lit(16UL))
+  s.sse_status(flags)
+  result
+}
+
+///|
+fn Step::sse_status(s : Step, flags : Int32) -> Unit {
   let masks = s.bin(Shr, MXCSR, s.lit(7UL))
   ignore(s.node(TrapIf(s.bin(And, flags, s.bin(Xor, masks, s.lit(63UL))), 19)))
   let mut previous = MXCSR
@@ -212,5 +231,4 @@ fn Step::sse(s : Step, desc : Int32, a : Int32, b : Int32) -> Int32 {
     }
   }
   s.put(MXCSR, s.bin(Or, previous, flags))
-  result
 }
