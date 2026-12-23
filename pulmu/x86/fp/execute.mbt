@@ -142,8 +142,55 @@ pub fn apply(
   control : UInt64,
 ) -> (UInt64, UInt64) {
   let op = desc & 31
+  if op >= ADD &&
+    op <= SQRT &&
+    desc == code(op, F32, F32, F32, sse=true) &&
+    (control & 0x6000UL) == 0UL {
+    let packed = nearest32(op, x.to_int(), y.to_int())
+    if packed != 0xffffffffffffffffUL {
+      return (packed & 0xffffffffUL, packed >> 32)
+    }
+  }
+  if op >= ADD &&
+    op <= SQRT &&
+    desc == code(op, F64, F64, F64, sse=true) &&
+    (control & 0x6000UL) == 0UL {
+    let (word, flags) = nearest64(op, x, y)
+    if word != 0xffffffffffffffffUL {
+      return (word, flags)
+    }
+  }
   if desc == code(COPY, I32, I32, F64, sse=true) {
     return (x.to_int().to_double().reinterpret_as_uint64(), 0UL)
+  }
+  if desc == code(COPY, F32, F32, F64, sse=true) {
+    let magnitude = x.to_int() & 0x7fffffff
+    if magnitude == 0 || (magnitude >= 0x00800000 && magnitude < 0x7f800000) {
+      return (
+        @float.Float::reinterpret_from_int(x.to_int())
+        .to_double()
+        .reinterpret_as_uint64(),
+        0UL,
+      )
+    }
+  }
+  if desc == code(COPY, F64, F64, F32, sse=true) &&
+    (control & 0x6000UL) == 0UL &&
+    normal_or_zero64(x & 0x7fffffffffffffffUL) {
+    let source = x.reinterpret_as_double()
+    let result = @float.Float::from_double(source)
+    let word = result.reinterpret_as_uint().to_uint64()
+    let magnitude = word & 0x7fffffffUL
+    if source == 0.0 || (magnitude > 0x00800000UL && magnitude < 0x7f800000UL) {
+      return (
+        word,
+        if result.to_double() == source {
+          0UL
+        } else {
+          INEXACT.to_uint64() << 16
+        },
+      )
+    }
   }
   if (control & 0x6000UL) == 0UL &&
     (
@@ -163,15 +210,6 @@ pub fn apply(
       INEXACT.to_uint64() << 16
     }
     return (value.reinterpret_as_uint().to_uint64(), status)
-  }
-  if op >= ADD &&
-    op <= SQRT &&
-    desc == code(op, F32, F32, F32, sse=true) &&
-    (control & 0x6000UL) == 0UL {
-    let packed = nearest32(op, x.to_int(), y.to_int())
-    if packed != 0xffffffffffffffffUL {
-      return (packed & 0xffffffffUL, packed >> 32)
-    }
   }
   precise(desc, x, xh, y, yh, control)
 }

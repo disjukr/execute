@@ -1,6 +1,58 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+test "binary64 arithmetic and conversions match complete exception metadata" {
+  let operations = [
+    code(COPY, F32, F32, F64, sse=true),
+    code(COPY, F64, F64, F32, sse=true),
+    code(ADD, F64, F64, F64, sse=true),
+    code(SUB, F64, F64, F64, sse=true),
+    code(MUL, F64, F64, F64, sse=true),
+    code(DIV, F64, F64, F64, sse=true),
+    code(SQRT, F64, F64, F64, sse=true),
+  ]
+  fn check(a : UInt64, b : UInt64, control : UInt64) -> Unit raise {
+    for desc in operations {
+      let (lo, flags) = apply(desc, a, 0UL, b, 0UL, control)
+      let (ref_lo, ref_flags) = precise(desc, a, 0UL, b, 0UL, control)
+      assert_eq(lo, ref_lo)
+      assert_eq(flags, ref_flags)
+    }
+  }
+  let cases : Array[UInt64] = [
+    0UL, 0x8000000000000000UL, 1UL, 0x000fffffffffffffUL, 0x0010000000000000UL, 0x0010000000000001UL,
+    0x0020000000000000UL, 0x3690000000000000UL, 0x380ffffff0000000UL, 0x3810000000000000UL,
+    0x3810000020000000UL, 0x3ca0000000000000UL, 0x3fefffffffffffffUL, 0x3ff0000000000000UL,
+    0x3ff0000000000001UL, 0x3ff0000004000000UL, 0x3ff0000010000000UL, 0x3ff8000000000000UL,
+    0x3fffffffffffffffUL, 0xbff0000000000000UL, 0x4000000000000000UL, 0x4008000000000000UL,
+    0x47efffffe0000000UL, 0x7fefffffffffffffUL, 0x7ff0000000000000UL, 0xfff0000000000000UL,
+    0x7ff0000000000123UL, 0xfff8100000000123UL,
+  ]
+  for control in [0UL, 0x1f80UL, 0x9fc0UL, 0x3f80UL, 0x5f80UL, 0x7f80UL] {
+    for a in cases {
+      for b in cases {
+        check(a, b, control)
+      }
+    }
+  }
+  let mut seed = 0x56395dcad636471aUL
+  for i in 0..<24000 {
+    seed = seed * 6364136223846793005UL + 1442695040888963407UL
+    let a = seed
+    seed = seed * 6364136223846793005UL + 1442695040888963407UL
+    check(a, seed, 0x1f80UL)
+    // Include exact products with just enough trailing zero bits in
+    // both mantissas and their inexact neighbours.
+    let n = i % 53
+    check(
+      a & (0xffffffffffffffffUL << n),
+      seed & (0xffffffffffffffffUL << (51 + i % 4 - n).abs()),
+      0x1f80UL,
+    )
+  }
+}
+
+///|
 test "SSE integer conversions preserve sign, rounding, high garbage and precision flags" {
   for
     desc in [

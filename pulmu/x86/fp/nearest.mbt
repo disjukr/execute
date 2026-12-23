@@ -1,6 +1,67 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// For three nonzero normal magnitudes decide whether the rounded
+/// product lost any low bits. Each input has 52 fraction bits and an
+/// implicit one. The product has to discard 52 or 53 bits depending on
+/// the leading bit, including any carry during rounding.
+fn exact_product(x : UInt64, y : UInt64, z : UInt64) -> Bool {
+  let zeros = (x | 0x0010000000000000UL).ctz() +
+    (y | 0x0010000000000000UL).ctz()
+  let shift = 52 +
+    1023 +
+    (z >> 52).to_int() -
+    (x >> 52).to_int() -
+    (y >> 52).to_int()
+  zeros >= shift
+}
+
+///|
+fn normal_or_zero64(magnitude : UInt64) -> Bool {
+  magnitude == 0UL ||
+  (magnitude >= 0x0010000000000000UL && magnitude < 0x7ff0000000000000UL)
+}
+
+///|
+/// The all-ones NaN is an unambiguous slow-path marker. For division
+/// and square root, test the inverse multiplication for both equality
+/// and exactness. A rounded product can equal the input even when the
+/// quotient or root was inexact.
+fn nearest64(op : Int32, a : UInt64, b : UInt64) -> (UInt64, UInt64) {
+  let ax = a & 0x7fffffffffffffffUL
+  let ay = b & 0x7fffffffffffffffUL
+  if !normal_or_zero64(ax) || !normal_or_zero64(ay) {
+    return (0xffffffffffffffffUL, 0UL)
+  }
+  let x = a.reinterpret_as_double()
+  let y = b.reinterpret_as_double()
+  let z = match op {
+    ADD => x + y
+    SUB => x - y
+    MUL => x * y
+    DIV => x / y
+    _ => x.sqrt()
+  }
+  let word = z.reinterpret_as_uint64()
+  let az = word & 0x7fffffffffffffffUL
+  if az >= 0x7ff0000000000000UL || az <= 0x0010000000000000UL {
+    if az == 0UL &&
+      (op == ADD || op == SUB || ax == 0UL || (op == MUL && ay == 0UL)) {
+      return (word, 0UL)
+    }
+    return (0xffffffffffffffffUL, 0UL)
+  }
+  let exact = match op {
+    ADD => if ax >= ay { z - x == y } else { z - y == x }
+    SUB => if ax >= ay { x - z == y } else { z + y == x }
+    MUL => exact_product(ax, ay, az)
+    DIV => z * y == x && exact_product(az, ay, ax)
+    _ => z * z == x && exact_product(az, az, ax)
+  }
+  (word, if exact { 0UL } else { INEXACT.to_uint64() << 16 })
+}
+
+///|
 /// Common SSE arithmetic with round-to-nearest-even. Pack the low word
 /// and the exception metadata into one integer. All ones delegates to
 /// the full implementation for NaN selection, unusual exponents, etc.
