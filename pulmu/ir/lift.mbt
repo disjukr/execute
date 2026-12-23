@@ -82,6 +82,7 @@ pub fn lift(
     pc,
     next,
     branches,
+    rmw: None,
     event: if ins.op is System(kind) {
       Some(kind)
     } else {
@@ -268,5 +269,6 @@ pub fn lift(
   if !branches {
     s.put(PC, s.lit(next))
   }
+  s.rmw = None
   s
 }

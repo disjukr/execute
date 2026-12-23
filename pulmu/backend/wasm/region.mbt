@@ -15,10 +15,10 @@ fn Code::step(
   depth : Int32,
   count : Int32,
 ) -> Unit {
-  self.held = step.barrier && self.shared && !step.stores.is_empty()
-  if self.held {
-    self.acquire()
-  } else if step.barrier {
+  // Translating a page may enter a section lease or the fault handler.
+  // Resolve the entire writable operand before taking the memory lock.
+  let rmw = step.barrier && self.shared && !step.stores.is_empty()
+  if step.barrier && !rmw {
     self.raw(b"\xfe\x03\x00")
   }
   let mut i = 0
@@ -27,6 +27,7 @@ fn Code::step(
     let protect = self.shared && !self.held && node is Load(_, _, _)
     if protect {
       self.acquire()
+      self.held = rmw
     }
     if i + 1 < step.nodes.length() && self.pair(node, step.nodes[i + 1], i) {
       i += 2
@@ -35,7 +36,7 @@ fn Code::step(
       self.set(self.slot(@ir.SLOTS + i))
       i += 1
     }
-    if protect {
+    if protect && !rmw {
       self.release()
     }
   }

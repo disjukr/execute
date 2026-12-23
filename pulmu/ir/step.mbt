@@ -137,6 +137,8 @@ pub(all) struct Step {
   branches : Bool
   barrier : Bool
   event : @x86.Event?
+  // Builder-only handle for a writable operand already translated by read.
+  mut rmw : (@x86.Address, Int32, Int32)?
 }
 
 ///|
@@ -225,6 +227,9 @@ fn Step::read(
     Xmm(i) => self.trim(XMM + 2 * i, bits)
     Mem(a) => {
       let ptr = self.node(Check(self.address(a), bits / 8, false, write))
+      if write {
+        self.rmw = Some((a, bits, ptr))
+      }
       self.node(Load(ptr, 0, bits / 8))
     }
   }
@@ -262,7 +267,10 @@ fn Step::write(
       self.put(XMM + 2 * i + 1, self.lit(0UL))
     }
     Mem(a) => {
-      let address = self.node(Check(self.address(a), bits / 8, false, true))
+      let address = match self.rmw {
+        Some((addr, width, ptr)) if addr == a && width == bits => ptr
+        _ => self.node(Check(self.address(a), bits / 8, false, true))
+      }
       self.stores.push({ address, offset: 0, bytes: bits / 8, value: v, })
     }
     Imm(_) => abort("immediate destination")
