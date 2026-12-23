@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// The last vertex is a synthetic predecessor of every independently
+/// requested PC. A jump into a function or into the middle of a loop
+/// must not inherit the dominance of an unrelated entry.
+priv struct Control {
+  succ : Array[Array[Int32]]
+  pred : Array[Array[Int32]]
+  idom : FixedArray[Int32]
+  rank : FixedArray[Int32]
+  order : Array[Int32]
+  depth : FixedArray[Int32]
+}
+
+///|
+/// Iterative postorder keeps the compiler stack independent of CFG depth.
+/// Visit the least preferred successor first so the preferred one tends
+/// to follow its predecessor in reverse postorder.
+fn postorder(
+  succ : Array[Array[Int32]],
+  pred : Array[Array[Int32]],
+) -> Array[Int32] {
+  let root = succ.length() - 1
+  let seen = FixedArray::make(root + 1, false)
+  let stack = [root]
+  let cursor = FixedArray::makei(root + 1, i => succ[i].length())
+  let after = []
+  seen[root] = true
+  let mut orphan = 0
+  while !stack.is_empty() {
+    let i = stack[stack.length() - 1]
+    if cursor[i] > 0 {
+      cursor[i] -= 1
+      let child = succ[i][cursor[i]]
+      if !seen[child] {
+        seen[child] = true
+        stack.push(child)
+      }
+      continue
+    }
+    if i == root {
+      while orphan < root && seen[orphan] {
+        orphan += 1
+      }
+      if orphan < root {
+        succ[root].push(orphan)
+        pred[orphan].push(root)
+        seen[orphan] = true
+        stack.push(orphan)
+        continue
+      }
+    }
+    after.push(stack.pop().unwrap())
+  }
+  Array::makei(after.length(), i => after[root - i])
+}
+
+///|
+/// Meet predecessor chains in reverse postorder. Every assigned parent
+/// has a lower rank, even while a back edge is still being resolved.
+fn Control::common(self : Control, x : Int32, y : Int32) -> Int32 {
+  let mut a = x
+  let mut b = y
+  while a != b {
+    if self.rank[a] > self.rank[b] {
+      a = self.idom[a]
+    } else {
+      b = self.idom[b]
+    }
+  }
+  a
+}
+
+///|
+fn control(blocks : Array[Block]) -> Control {
+  let n = blocks.length()
+  let succ = Array::makei(n + 1, _ => [])
+  let pred = Array::makei(n + 1, _ => [])
+  let labels = Map([])
+  for i, block in blocks {
+    labels[block.pc] = i
+  }
+  for i, block in blocks {
+    if block.root {
+      succ[n].push(i)
+      pred[i].push(n)
+    }
+    for target in block.successors {
+      if labels.get(target) is Some(dst) && !succ[i].contains(dst) {
+        succ[i].push(dst)
+        pred[dst].push(i)
+      }
+    }
+  }
+  let order = postorder(succ, pred)
+  let rank = FixedArray::make(n + 1, 0)
+  for i, index in order {
+    rank[index] = i
+  }
+  let idom = FixedArray::make(n + 1, -1)
+  idom[n] = n
+  let depth = FixedArray::make(n + 1, 0)
+  let g : Control = { succ, pred, order, rank, idom, depth, }
+  let mut changed = true
+  while changed {
+    changed = false
+    for i in order {
+      if i == n {
+        continue
+      }
+      let mut parent = -1
+      for p in pred[i] {
+        if idom[p] >= 0 {
+          parent = if parent < 0 { p } else { g.common(parent, p) }
+        }
+      }
+      if idom[i] != parent {
+        changed = true
+        idom[i] = parent
+      }
+    }
+  }
+  // Join all latches of a header before counting its natural loop.
+  // Irreducible cycles have no single dominating header and stay generic.
+  let marked = FixedArray::make(n + 1, -1)
+  let stack = []
+  for h in 0..<n {
+    marked[h] = h
+    for p in pred[h] {
+      if rank[p] >= rank[h] && g.common(h, p) == h {
+        stack.push(p)
+      }
+    }
+    if stack.is_empty() {
+      continue
+    }
+    depth[h] += 1
+    while stack.pop() is Some(vertex) {
+      if marked[vertex] == h {
+        continue
+      }
+      marked[vertex] = h
+      depth[vertex] += 1
+      for p in pred[vertex] {
+        if marked[p] != h {
+          stack.push(p)
+        }
+      }
+    }
+  }
+  g
+}
+
+///|
+/// Forward Wasm branches select a label directly. A backwards branch
+/// goes through the dispatch table, except for a self-loop. Lay out the
+/// hot loop body before a cold exit without changing any guest targets.
+pub fn layout(blocks : Array[Block]) -> Array[Block] {
+  let n = blocks.length()
+  if n < 2 {
+    return blocks
+  }
+  let g = control(blocks)
+  let mut changed = false
+  for i in 0..<n {
+    let edges = g.succ[i]
+    if edges.length() == 2 && g.depth[edges[0]] < g.depth[edges[1]] {
+      let first = edges[0]
+      edges[0] = edges[1]
+      edges[1] = first
+      changed = true
+    }
+  }
+  let order = if changed { postorder(g.succ, g.pred) } else { g.order }
+  Array::makei(n, i => blocks[order[i + 1]])
+}

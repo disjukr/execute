@@ -120,6 +120,7 @@ pub fn emit(
   paged~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
 ) -> Bytes {
+  let blocks = if optimize { @cfg.layout(blocks) } else { blocks }
   let c = Code::new(compact=true, shared~, paged~, relocate~)
   if relocate is Some(_) {
     c.get(BASE)
