@@ -255,16 +255,29 @@ export class PagedCpu {
     const next = base + 4096n;
     const last = next !== unsigned(next) ? -1n : page(next, EXECUTE);
     const length = last === -1n ? 4096 : 4096 + 14;
-    const code = new Uint8Array(length);
-    code.set(new Uint8Array(memory.buffer, Number(first), 4096));
-    if (last !== -1n) code.set(new Uint8Array(memory.buffer, Number(last), 14), 4096);
+    const buffer = memory.buffer, offset = Number(first);
+    const head = new Uint8Array(buffer, offset, 4096);
+    const tail = last === -1n ? undefined : new Uint8Array(buffer, Number(last), 14);
     // A change to an unrelated mapping does not invalidate the generated
     // code. Recheck both fetch permissions and the complete byte snapshot,
     // including the prefix of the following page, on first use.
     if (previous && previous.code.length === length) {
       const cached = previous.code;
+      // The normal page table is word aligned. A custom page service
+      // may place its page at any byte offset. Allocate an owned snapshot
+      // only for a miss, never retain a view of mutable guest memory.
       let i = 0;
-      while (i < length && cached[i] === code[i]) ++i;
+      if (!(offset & 3)) {
+        const words = new Uint32Array(buffer, offset, 1024);
+        const match = new Uint32Array(cached.buffer, cached.byteOffset, 1024);
+        while (i < 1024 && match[i] === words[i]) ++i;
+        i *= 4;
+      } else {
+        while (i < 4096 && cached[i] === head[i]) ++i;
+      }
+      if (i === 4096 && tail) {
+        while (i < length && cached[i] === tail[i - 4096]) ++i;
+      }
       if (i === length) {
         previous.epoch = epoch;
         this.#live?.validatePage(base, epoch);
@@ -276,6 +289,9 @@ export class PagedCpu {
       previous.channel?.close();
       this.#live?.dropPage(base);
     }
+    const code = new Uint8Array(length);
+    code.set(head);
+    if (tail) code.set(tail,4096);
     const region = { code, epoch, entries: new PageEntries(base), offers: new PageEntries(base) };
     region.channel = this.#options.pages?.observe(code, this.#longMode, this.#maximum, artifact => {
       if (artifact.deopt && !this.#live) return;
