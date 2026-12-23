@@ -5,36 +5,10 @@ import {setTimeout as wait} from "node:timers/promises";
 import {withDesktopBrowser} from "../lib/tests/desktop-browser.mjs";
 import {writePulmuTraining} from "./pulmu-training.mjs";
 import {windowsTestUrl} from "./windows-test-runtime.mjs";
+import {framesBetween,installFrameMeter} from "./bitmap-frames.mjs";
+export {installFrameMeter};
 
 const warmupMs=5000;
-
-// Installed only in the disposable measurement page. A single WebGPU
-// bitmap can be copied into several surfaces. Count its first successful
-// delivery, ignoring snapshots of 2D canvases and desktop repaints.
-export function installFrameMeter() {
-  const gpu=new WeakSet(), bitmaps=new WeakSet(), times=[];
-  const proto=OffscreenCanvas.prototype;
-  const {getContext,transferToImageBitmap}=proto;
-  proto.getContext=function(type,...args) {
-    const context=getContext.call(this,type,...args);
-    if (type==="webgpu" && context) gpu.add(this);
-    return context;
-  };
-  proto.transferToImageBitmap=function(...args) {
-    const bitmap=transferToImageBitmap.apply(this,args);
-    if (gpu.has(this)) bitmaps.add(bitmap);
-    return bitmap;
-  };
-  for (const {prototype:p} of [CanvasRenderingContext2D,OffscreenCanvasRenderingContext2D]) {
-    const {drawImage}=p;
-    p.drawImage=function(image,...args) {
-      const result=drawImage.call(this,image,...args);
-      if (bitmaps.delete(image)) times.push(performance.now());
-      return result;
-    };
-  }
-  window.godotFrames=times;
-}
 
 export function measurementMs({measure,play,out,port}) {
   if (measure===undefined && out===undefined) return;
@@ -52,11 +26,7 @@ export function frameSummary(times,importMs,durationMs) {
   // Anchor both ends to the page clock. A late DevTools reply must
   // neither extend the interval nor discard its earliest frames.
   const startMs=firstFrameMs+warmupMs;
-  const frames=times.filter(t=>t>=startMs && t<startMs+durationMs);
-  const gaps=frames.slice(1).map((t,i)=>t-frames[i]).sort((a,b)=>a-b);
-  const quantile=p=>gaps[Math.ceil(gaps.length*p)-1]??null;
-  return {importMs,firstFrameMs,startMs,durationMs,count:frames.length,
-    perSecond:1000*frames.length/durationMs,medianGapMs:quantile(0.5),p95GapMs:quantile(0.95),frames};
+  return {importMs,firstFrameMs,...framesBetween(times,startMs,durationMs)};
 }
 
 function state() {

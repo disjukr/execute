@@ -11,6 +11,7 @@
     "dev:apps": "node dev/windows-apps.mjs",
     "dev:blender": "node dev/windows-blender.mjs",
     "dev:godot": "node dev/windows-godot.mjs",
+    "dev:helltaker": "node dev/windows-helltaker.mjs",
     "bench:pulmu": "node dev/bench-pulmu.mjs",
     "bench:pulmu:moonbit": "node dev/bench-pulmu-moonbit.mjs",
     "bench:pulmu:compiler": "node dev/bench-pulmu-compiler.mjs",

@@ -523,6 +523,35 @@ or `--runtime <directory>` to select a specific `--with-tests` build.
 Run `node --test dev/windows-apps.test.mjs` to check app discovery, samples,
 the lazy filesystem and the local HTTP routes without installed apps.
 
+## Helltaker on Direct3D 11
+
+Put your local Windows installation in `build/graphics/helltaker` or pass
+`--game PATH` with the directory containing `Helltaker.exe`. Use the URL
+printed by the command to play on the Execute desktop. The server reads the
+game binaries, Unity data, Mono and dialogue JSON files. The guest has no
+external network and its saves last only for this page load.
+
+```sh
+pnpm dev:helltaker --pulmu-cpu
+pnpm dev:helltaker --pulmu-cpu --first-frame --repeat 2
+pnpm dev:helltaker --runtime build/pulmu-process --measure 10 --out build/helltaker-run
+```
+
+For a quick startup check, `--first-frame` stops after the first successful
+draw of a WebGPU bitmap. This can be the splash screen. Use `--measure N`
+to wait for the stock opening prompt, send Enter and count new bitmaps
+for N seconds starting with the first dialogue portrait. The test uses
+pixel samples from the opening scene and assumes the original artwork.
+Both modes use a disposable browser. `--repeat N` reloads on the same
+origin in that browser, so a later run can reuse compiled code and profiles.
+Each run starts with a fresh virtual disk.
+
+With `--out DIR` the command saves `frames.json` and `window.png`. Interactive
+measurements also save `prompt.png`. Multiple runs get numbered subdirectories
+and a combined `runs.json`. Times are in milliseconds from page navigation.
+Use `--trace-pulmu` with `--out` to record a live profile separately from
+untraced timing runs. The profile can lag the final frame.
+
 ## Godot on Vulkan
 
 Use a WebGPU browser on Windows and the standard (GDScript)

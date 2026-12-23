@@ -12,6 +12,7 @@ import {profileRegistry} from "../lib/tests/chrome-profile.ts";
 import {appInputs,appServer,samplePDF} from "./windows-apps.mjs";
 import {blenderInputs,mesaFiles} from "./windows-blender.mjs";
 import {godotInputs} from "./windows-godot.mjs";
+import {helltakerInputs} from "./windows-helltaker.mjs";
 import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} from "./windows-test-runtime.mjs";
 
 test("Windows launchers inherit Pulmu defaults and forward explicit overrides",()=>{
@@ -53,6 +54,25 @@ function setup(t) {
   };
   return {file,root};
 }
+
+test("Helltaker exposes Unity, Mono and dialogue files on the isolated Direct3D desktop",t=>{
+  const {root,file}=setup(t);
+  const game=join(root,"Game");
+  const names=["Helltaker.exe","UnityPlayer.dll","Helltaker_Data/globalgamemanagers",
+    "Helltaker_Data/Managed/Assembly-CSharp.dll","MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll",
+    "localHM/scene.json","local/m.json"];
+  for (const name of names.slice(0,-1)) file("Game/"+name);
+  assert.throws(()=>helltakerInputs({game}),/m\.json/);
+  file("Game/local/m.json");
+  for (const name of ["other.exe","helltaker.zip","local/save.bak","save/game","Helltaker_Data/.git/config"])
+    file("Game/"+name);
+  const {inputs,manifest}=helltakerInputs({game});
+  assert.equal(manifest.isolated,"d3d11");
+  assert.deepEqual(manifest.shortcuts,[{app:"helltaker",label:"Helltaker",path:"C:\\Game\\Helltaker.exe",
+    cwd:"C:\\Game",d3d11Preview:true}]);
+  assert.deepEqual(inputs.slice().sort(),names.map(name=>join(game,name)).sort());
+  assert.deepEqual(manifest.files.map(f=>f.path).sort(),names.map(n=>"C:\\Game\\"+n.replaceAll("/","\\")).sort());
+});
 
 test("Vulkan shortcuts load only the requested Windows app and guest project",async t=>{
   const {file,root}=setup(t);
@@ -228,7 +248,8 @@ test("guest profile registry points to writable local folders in both views",()=
   for (const view of [32,64]) {
     const path="Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
     const key={path,view,hive:"HKEY_CURRENT_USER"};
-    for (const [name,suffix] of [["AppData","Roaming"],["Local AppData","Local"]]) {
+    for (const [name,suffix] of [["AppData","Roaming"],["Local AppData","Local"],
+      ["{A520A1A4-1780-4FF6-BD18-167343C5AF16}","LocalLow"]]) {
       const {type,bytes}=registry.readValue(key,name);
       assert.equal(type,1);
       const directory="C:\\Users\\User\\AppData\\"+suffix;

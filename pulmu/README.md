@@ -54,6 +54,8 @@ existing test build, supply its directory with `--runtime`.
 ```sh
 pnpm dev:godot --pulmu-cpu --manager
 pnpm dev:godot --runtime build/pulmu-process --play --measure 10
+pnpm dev:helltaker --pulmu-cpu --first-frame
+pnpm dev:helltaker --runtime build/pulmu-process --measure 10 --out build/helltaker-run
 pnpm dev:chrome --pulmu-cpu
 pnpm dev:apps --pulmu-cpu
 pnpm dev:blender --pulmu-cpu --vulkan
@@ -62,6 +64,8 @@ pnpm dev:blender --pulmu-cpu --vulkan
 The applications are supplied locally. `pnpm dev:godot --help` describes
 the executable and project paths. Measuring gameplay imports the project
 in an isolated guest and samples WebGPU frames after startup.
+[Helltaker](../dev/README.md#helltaker-on-direct3d-11) can stop at the
+first bitmap or check the first Enter response before sampling dialogue.
 
 ## Differential tests
 

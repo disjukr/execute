@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: MIT
+import {mkdirSync,writeFileSync} from "node:fs";
+import {join} from "node:path";
+import {setTimeout as wait} from "node:timers/promises";
+import {withDesktopBrowser} from "../lib/tests/desktop-browser.mjs";
+import {framesBetween,installFrameMeter} from "./bitmap-frames.mjs";
+import {windowsTestUrl} from "./windows-test-runtime.mjs";
+
+export function measurementOptions(options) {
+  const {measure,port,out}=options;
+  if ((measure!==undefined)===!!options["first-frame"])
+    throw Error("Choose --first-frame or --measure SECONDS.");
+  if (port!==undefined) throw Error("The measurement uses a private port. Omit --port.");
+  if (out!==undefined && !out.trim()) throw Error("Expected a directory for --out.");
+  const repeat=Number(options.repeat??1);
+  if (!Number.isSafeInteger(repeat) || repeat<1) throw Error("Expected a positive integer for --repeat.");
+  const durationMs=measure===undefined ? 0 : Number(measure)*1000;
+  if (measure!==undefined && !(durationMs>0 && Number.isFinite(durationMs)))
+    throw Error("Expected a positive --measure duration in seconds.");
+  return {repeat,durationMs};
+}
+
+// Check the stock opening scene in a fixed browser viewport. Sample the
+// canvas only while waiting for the prompt and for the response to Enter.
+// The first screen has white dialogue over a dark background. The next
+// scene adds a bright portrait in the upper half and a red speaker label.
+export function openingScene(data,width,height) {
+  let text=0,face=0,label=0,marker=0;
+  const center=width/2;
+  for (let y=0; y<height; ++y) {
+    for (let x=0; x<width; ++x) {
+      const i=(y*width+x)*4, r=data[i], g=data[i+1], b=data[i+2];
+      const line=y/height,offset=Math.abs(x-center)/width;
+      if (r>170 && g>170 && b>170) {
+        if (line>0.68 && line<0.8 && offset<0.21) ++text;
+        if (line<0.4 && offset<0.18) ++face;
+      }
+      if (r>130 && g<115 && b<125) {
+        if (line>0.62 && line<0.73 && offset<0.22) ++label;
+        if (line>0.79 && line<0.87 && offset<0.025) ++marker;
+      }
+    }
+  }
+  const size=width*height;
+  if (text>size*0.0003 && face>size*0.01 && label>size*0.00012) return "dialogue";
+  if (text>size*0.0007 && marker && !face && !label) return "prompt";
+}
+
+function state(scan) {
+  const status=document.querySelector("output"),frames=window.gameFrames;
+  if (!status || !frames) return;
+  const canvas=document.querySelector(".execute-window:not([hidden]) canvas");
+  const {error,exitCode}=status.dataset;
+  const s={now:performance.now(),error:error || document.querySelector("dialog[open]")?.innerText,
+    exitCode,first:frames[0],latest:frames.at(-1),count:frames.length,window:!!canvas?.width};
+  if (scan && frames.length && canvas?.width && window.checkedFrame!==frames.length) {
+    const ctx=window.sampleCanvas??=new OffscreenCanvas(632,403).getContext("2d",{willReadFrequently:true});
+    const {width,height}=ctx.canvas;
+    ctx.drawImage(canvas,0,0,width,height);
+    s.scene=window.openingScene(ctx.getImageData(0,0,width,height).data,width,height);
+    window.checkedFrame=frames.length;
+  }
+  return s;
+}
+
+export async function measureHelltaker({server,entry},options,{durationMs,repeat}) {
+  const {out}=options;
+  const reports=[];
+  const json=(dir,file,data)=>writeFileSync(join(dir,file),JSON.stringify(data,null,2)+"\n");
+  if (out) mkdirSync(out,{recursive:true});
+  await withDesktopBrowser([server],async ({call,evaluate,until})=>{
+    await call("Page.enable");
+    await call("Page.addScriptToEvaluateOnNewDocument",{
+      source:"("+installFrameMeter+")('gameFrames');window.openingScene="+openingScene+";",
+    });
+    const url=windowsTestUrl(server,entry,options);
+    for (let i=1; i<=repeat; ++i) {
+      const dir=out && (repeat>1 ? join(out,"run-"+i) : out);
+      if (dir) mkdirSync(dir,{recursive:true});
+      const shot=async name=>{
+        if (!dir) return;
+        const {data}=await call("Page.captureScreenshot",{format:"png"});
+        writeFileSync(join(dir,name+".png"),Buffer.from(data,"base64"));
+      };
+      if (i>1) {
+        await call("Page.navigate",{url:"about:blank"});
+        await until(()=>evaluate("location.href==='about:blank'"));
+      }
+      console.log("Launch",i,"of",repeat);
+      await call("Page.navigate",{url});
+      let windowMs,progress=0;
+      async function read(scan) {
+        const s=await evaluate("("+state+")("+scan+")");
+        if (!s) return;
+        if (s.error || s.exitCode!==undefined) throw Error(s.error??"Helltaker exited with "+s.exitCode);
+        if (s.window && windowMs===undefined) {
+          windowMs=s.now;
+          console.log("Window",Math.round(windowMs),"ms");
+        }
+        if (s.now>progress+30000) {
+          progress=s.now;
+          console.log(Math.floor(s.now/1000)+" s,",s.count,"bitmaps");
+        }
+        return s;
+      }
+      async function milestone(name,after) {
+        return until(async()=>{
+          const s=await read(name!=="frame");
+          if (!s) return;
+          if (name==="frame" ? s.first!==undefined : s.scene===name) return s;
+          if (after!==undefined && s.count-after>120)
+            throw Error("Enter did not advance the opening dialogue in 120 more frames.");
+        },18000);
+      }
+      try {
+        const first=await milestone("frame");
+        console.log("First WebGPU bitmap",Math.round(first.first),"ms");
+        const result={run:i,windowMs,firstFrameMs:first.first};
+        if (durationMs) {
+          const prompt=await milestone("prompt");
+          result.promptMs=prompt.latest;
+          console.log("Enter prompt",Math.round(prompt.latest),"ms");
+          // The prompt starts fading in before the input handler is ready.
+          // Wait in presented frames so even a slow guest sees the key held.
+          await until(async()=>((await read(false))?.count??0)>=prompt.count+8,1200);
+          await shot("prompt");
+          const key={code:"Enter",key:"Enter",windowsVirtualKeyCode:13,nativeVirtualKeyCode:13};
+          const before=await read(false);
+          result.enterMs=await evaluate("performance.now()");
+          await call("Input.dispatchKeyEvent",{type:"keyDown",...key});
+          try {
+            await until(async()=>((await read(false))?.count??0)>=before.count+3,1200);
+          } finally {
+            await call("Input.dispatchKeyEvent",{type:"keyUp",...key});
+          }
+          const scene=await milestone("dialogue",before.count);
+          result.dialogueMs=scene.latest;
+          console.log("First dialogue",Math.round(scene.latest),"ms");
+          const end=scene.latest+durationMs;
+          let s=scene;
+          while (s.now<end) {
+            await wait(Math.min(1000,end-s.now));
+            s=await read(false);
+            if (!s) throw Error("Lost the guest window during measurement.");
+          }
+          Object.assign(result,framesBetween(await evaluate("gameFrames"),scene.latest,durationMs));
+          console.log(result.count,"WebGPU bitmaps in",durationMs/1000,"s,",result.perSecond.toFixed(2),
+            "per second, median gap",result.medianGapMs,"ms, p95",result.p95GapMs,"ms");
+        }
+        reports.push(result);
+        if (dir) {
+          json(dir,"frames.json",result);
+          await shot("window");
+          if (options["trace-pulmu"]) json(dir,"pulmu.json",await evaluate("pulmuSnapshot()"));
+        }
+      } catch (error) {
+        await shot("failure").catch(()=>{});
+        throw error;
+      }
+    }
+  });
+  if (out && repeat>1) json(out,"runs.json",reports);
+  return reports;
+}

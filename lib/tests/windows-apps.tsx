@@ -19,6 +19,7 @@ type Inputs = {
 } & (
   | {isolated?:"opengl"; shortcuts:(DesktopShortcut & {app:App})[]; prepare?:never}
   | {isolated:"vulkan"; shortcuts:[DesktopShortcut & {app:"blender" | "godot"}]; prepare?:LaunchSpec}
+  | {isolated:"d3d11"; shortcuts:[DesktopShortcut & {app:"helltaker"}]; prepare?:never}
 );
 const status=document.querySelector("output")!;
 const root="C:\\Samples\\";
@@ -167,12 +168,13 @@ function showStartup(label:string, waitForEditor:boolean) {
 // stay on the guest drive, including the editor's imported resources.
 function mountIsolated(fileSystem: ReturnType<typeof installedFiles>["fileSystem"],
   registry:ReturnType<typeof profileRegistry>, shortcut:Inputs["shortcuts"][number],
-  backend:"opengl"|"vulkan", pulmu?:boolean, prepare?:LaunchSpec) {
+  backend:NonNullable<Inputs["isolated"]>, pulmu?:boolean, prepare?:LaunchSpec) {
   document.title=shortcut.label+" · Execute";
   document.getElementById("open-file")?.remove();
   const desktop=document.getElementById("desktop")!;
+  const renderer={opengl:"소프트웨어 OpenGL", vulkan:"Vulkan", d3d11:"Direct3D 11"};
   const label=prepare ? shortcut.label+" 프로젝트 리소스를 가져오는 중" :
-    shortcut.label+" 시작 중 · "+(backend==="opengl" ? "소프트웨어 OpenGL" : "Vulkan");
+    shortcut.label+" 시작 중 · "+renderer[backend];
   const finish=showStartup(label,shortcut.app==="blender" || !!shortcut.args?.includes("--editor"));
   // Only Godot itself imports the resources. Reuse its writable disk when
   // starting the game, without exporting the generated files to the host.
