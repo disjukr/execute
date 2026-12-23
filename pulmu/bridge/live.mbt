@@ -425,11 +425,9 @@ pub fn run_chain(
       }
     }
     if entry.remaining != 0UL {
-      if n >= entry.remaining {
-        entry.remaining = 0UL
+      entry.remaining = @bounds.remaining(entry.remaining, n)
+      if entry.remaining == 0UL {
         l.ready.push(pc)
-      } else {
-        entry.remaining -= n
       }
     }
     retired += n

@@ -81,7 +81,7 @@ pub fn discover() -> Int32 {
   for block in blocks {
     product.starts.push(block.pc)
     for target in block.successors {
-      if target - session.image.base >= 4096UL {
+      if !@bounds.contains(session.image.base, 4096UL, target, 1UL) {
         exits.push(target)
       }
     }

@@ -1,6 +1,7 @@
 import {
   "disjukr/pulmu/x86/fp",
   "disjukr/pulmu/cpu/mmu",
+  "disjukr/pulmu/cpu/bounds",
   "disjukr/pulmu/ir",
   "disjukr/pulmu/interpreter",
   "disjukr/pulmu/backend/wasm",
