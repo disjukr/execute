@@ -376,6 +376,14 @@ pub fn observe_branches(across : Bool) -> Unit {
       // this root. Give an already selected page room for inner branches.
       let root = product.entries[0]
       let heat = page.visits.get(root).unwrap_or(0)
+      // Several independent entries can warm together through indirect
+      // calls. Give them one compilation and one dispatch table. Keep
+      // one-off code and much colder paths in the interpreter.
+      for other, seen in page.visits {
+        if other != root && seen >= 2 && seen.to_int64() * 4L >= heat.to_int64() {
+          product.entries.push(other)
+        }
+      }
       let paired = l.callee == root &&
         l.edge_epoch == page.epoch &&
         l.caller != root
