@@ -34,6 +34,7 @@ pub(all) enum Operand {
   Mem(Address)
   Imm(UInt64)
   Xmm(Int32)
+  Mm(Int32)
 }
 
 ///|
@@ -97,6 +98,8 @@ pub(all) enum Op {
   Direction(Bool)
   StringOp(StringKind, Int32, Segment, Int32)
   X87(FpuOp, Int32)
+  Mmx(Operand, Operand, Packed?)
+  Emms
   FloatControl(Operand, Bool, Bool)
   System(Event)
   Binary(Alu, Operand, Operand)

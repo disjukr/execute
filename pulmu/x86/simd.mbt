@@ -115,3 +115,30 @@ fn Reader::packed(self : Reader, b : Int32) -> Instruction raise DecodeError {
   let (dst, src) = self.xmm_pair()
   self.done(PackedOp(op, dst, src), width)
 }
+
+///|
+fn Reader::mmx(
+  self : Reader,
+  b : Int32,
+  w : Int32,
+) -> Instruction raise DecodeError {
+  let m = self.byte()
+  let reg = Mm(group(m))
+  let general = b == 0x6e || b == 0x7e
+  let bits = if general && w != 64 { 32 } else { 64 }
+  let rm = match self.rm(m, bits) {
+    Reg(i) if !general => Mm(i & 7)
+    other => other
+  }
+  if packed_kind(b) is Some((kind, lanes)) {
+    return self.done(Mmx(reg, rm, Some(kind)), lanes)
+  }
+  self.done(
+    if b == 0x7f || b == 0x7e {
+      Mmx(rm, reg, None)
+    } else {
+      Mmx(reg, rm, None)
+    },
+    bits,
+  )
+}

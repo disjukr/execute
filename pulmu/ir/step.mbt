@@ -242,6 +242,7 @@ fn Step::read(
     Reg(i) => self.trim(i, bits)
     High(i) => self.trim(self.bin(Shr, i, self.lit(8UL)), 8)
     Imm(n) => self.lit(n & mask(bits))
+    Mm(i) => self.trim(self.current(ST + i * 2), bits)
     Xmm(i) => self.trim(XMM + 2 * i, bits)
     Mem(a) => {
       let ptr = self.node(Check(self.address(a), bits / 8, false, write))
@@ -279,6 +280,10 @@ fn Step::write(
         self.bin(Shl, v, self.lit(8UL))
       }
       self.put(i, self.bin(Or, kept, inserted))
+    }
+    Mm(i) => {
+      self.put(ST + 2 * i, v)
+      self.put(ST + 2 * i + 1, self.lit(65535UL))
     }
     Xmm(i) => {
       self.put(XMM + 2 * i, v)

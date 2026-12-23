@@ -47,6 +47,15 @@ fn Reader::extended(
   width : Int32,
 ) -> Instruction raise DecodeError {
   let b = self.byte()
+  if !self.op16 && self.rep == 0 {
+    if b == 0x77 {
+      return self.done(Emms, 64)
+    }
+    if b is (0x6f | 0x7f | 0x6e | 0x7e) ||
+      (b >= 0x60 && packed_kind(b) is Some(_)) {
+      return self.mmx(b, width)
+    }
+  }
   if b == 0x6f ||
     b == 0x7f ||
     b == 0x10 ||

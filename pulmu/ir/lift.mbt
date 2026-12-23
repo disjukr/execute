@@ -134,6 +134,15 @@ pub fn lift(
           s.bin(And, REST, s.lit(0x400UL.lnot()))
         },
       )
+    Emms => s.put(FTW, s.lit(65535UL))
+    Mmx(dst, src, kind) => {
+      s.enter_mmx()
+      if kind is Some(op) {
+        s.write(dst, s.node(Lanes(op, w, s.read(dst, 64), s.read(src, 64))), 64)
+      } else {
+        s.write(dst, s.read(src, w), w)
+      }
+    }
     X87(op, opcode) => s.fpu(op, opcode, w, long_mode)
     FloatControl(mem, load, simd) => {
       let slot = if simd { MXCSR } else { FCW }

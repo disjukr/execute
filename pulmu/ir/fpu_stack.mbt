@@ -97,3 +97,22 @@ fn Step::fp_initialize(s : Step) -> Unit {
     s.put(slot, s.lit(0UL))
   }
 }
+
+///|
+/// MM registers name physical slots. Undo the logical rotation before
+/// entering MMX mode, preserving every untouched exponent and fraction.
+fn Step::enter_mmx(s : Step) -> Unit {
+  let mut v = FixedArray::makei(16, i => ST + i)
+  for k in 0..<3 {
+    let shifted = s.bit(FSW, 11 + k)
+    let stride = 2 << k
+    v = FixedArray::makei(16, i => {
+      s.node(Select(shifted, v[(i - stride) & 15], v[i]))
+    })
+  }
+  for i, value in v {
+    s.put(ST + i, value)
+  }
+  s.put(FTW, s.lit(0UL))
+  s.put(FSW, s.bin(And, FSW, s.lit(0xc7ffUL)))
+}
