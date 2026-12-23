@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <wincodec.h>
 __declspec(dllimport) int WINAPI vkEnumerateInstanceVersion(UINT *);
 __declspec(dllimport) HRESULT WINAPI DirectSoundCreate8(const GUID *,void **,IUnknown *);
 
@@ -27,6 +28,7 @@ void start(void)
             ExitProcess(probe(*GetCommandLineA()));
         }
         case 'v': vkEnumerateInstanceVersion(NULL); break;
+        case 'w': WICConvertBitmapSource(NULL,NULL,NULL); break;
         case 'o': DirectSoundCreate8(NULL,NULL,NULL); break;
         case 'k': FatalAppExitA(0,"unexpected"); break;
         default: ExitProcess(42);
