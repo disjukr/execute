@@ -76,6 +76,7 @@ export class PagedCpu {
   #live;
   #warmup;
   #version;
+  #sweep;
   constructor(module, { space, frame = 0n, maximum, lock = null, lockMask = 0n, longMode = true, ...options }) {
     const { memory } = space;
     const end = frame + BigInt(FRAME_BYTES), limit = BigInt(memory.buffer.byteLength);
@@ -140,6 +141,15 @@ export class PagedCpu {
     const calls = read(0), baseline = read(1), tier2Retired = read(2), precompiledRetired = read(3);
     return { calls, retired: baseline + tier2Retired + precompiledRetired, tier2Retired, precompiledRetired };
   }
+
+  residency() {
+    const read = kind => this.#live?.resident(kind) ?? 0;
+    return { snapshots: this.#regions.size, images: read(0), steps: read(1), visits: read(2), entries: read(3) };
+  }
+
+  // Use the host clock only to reclaim inactive IR. A page must go
+  // unused for a whole interval. No CPU state or hotness is evicted.
+  trimCold() { this.#live?.trimCold(); }
 
   // Called between CPU slices after a blocking wait. A retained link
   // uses its original epoch, even while the decoded graph is absent.
@@ -210,6 +220,13 @@ export class PagedCpu {
 
   #activate(base, region) {
     if (this.#active === region) return;
+    if (this.#live && this.#warmup) {
+      const now = performance.now();
+      if (this.#sweep === undefined || now >= this.#sweep) {
+        if (this.#sweep !== undefined) this.trimCold();
+        this.#sweep = now + 250;
+      }
+    }
     if (!this.#live?.selectPage(base)) {
       this.#compiler.load(region.code, base, this.#longMode);
       this.#live?.keepPage(region.epoch);

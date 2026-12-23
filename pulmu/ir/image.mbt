@@ -51,6 +51,11 @@ pub fn Image::discard(self : Image, pc : UInt64) -> Unit {
 }
 
 ///|
+pub fn Image::clear_steps(self : Image) -> Unit {
+  self.cache.clear()
+}
+
+///|
 pub fn Image::cached(self : Image) -> Int32 {
   self.cache.length()
 }

@@ -27,6 +27,7 @@ priv struct Page {
   visits : Map[UInt64, Int32]
   entries : Map[UInt64, Entry]
   mut epoch : UInt64
+  mut interpreted : Bool
 }
 
 ///|
@@ -99,6 +100,7 @@ pub fn keep_page(epoch : UInt64) -> Unit {
         image: Some(session.image),
         visits: Map([]),
         entries: Map([]),
+        interpreted: false,
         epoch,
       }
     }
@@ -141,6 +143,22 @@ pub fn park() -> Int32 {
     product.bytes = b""
   }
   released
+}
+
+///|
+/// Age only disposable interpreter graphs. The original instruction
+/// bytes, counts, current generation and compiled entries survive.
+#export_name("trimCold")
+pub fn trim_cold() -> Unit {
+  if live.val is Some(l) {
+    for _, page in l.pages {
+      if page.interpreted {
+        page.interpreted = false
+      } else if page.image is Some(image) && image.cached() > 0 {
+        image.clear_steps()
+      }
+    }
+  }
 }
 
 ///|
@@ -212,6 +230,24 @@ pub fn hot_count() -> Int32 {
 }
 
 ///|
+/// Diagnostics are queried outside the execution path and never visit
+/// the contents of any guest mapping.
+#export_name("resident")
+pub fn resident(kind : Int32) -> Int32 {
+  guard live.val is Some(l) else { return 0 }
+  let mut count = 0
+  for _, page in l.pages {
+    match kind {
+      0 => if page.image is Some(_) { count += 1 }
+      1 => if page.image is Some(image) { count += image.cached() }
+      2 => count += page.visits.length()
+      _ => count += page.entries.length()
+    }
+  }
+  count
+}
+
+///|
 #export_name("takeHot")
 pub fn take_hot() -> UInt64 {
   guard live.val is Some(l) else { abort("CPU not connected") }
@@ -223,6 +259,7 @@ pub fn take_hot() -> UInt64 {
 pub fn run_page(budget : UInt64, threshold : Int32) -> UInt64 {
   guard live.val is Some(l) else { abort("interpreter not bound") }
   let page = l.pages[session.image.base]
+  page.interpreted = true
   l.cpu.restore(l.bus)
   let n = l.cpu.run(session.image, budget, visits=Some(page.visits), threshold~)
   let stop = l.cpu.stop
