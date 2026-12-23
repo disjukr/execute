@@ -9,6 +9,7 @@ pub(all) struct Scan {
   index : Int32
   increment : UInt64
   width : Int32
+  search : (Int32, Int32)? // needle register, instructions on the non-match path
 }
 
 ///|
@@ -111,8 +112,78 @@ pub fn scan(s : @ir.Step) -> Scan? {
     }
   }
   if safe {
-    Some({ index, increment, width, })
+    Some({ index, increment, width, search: None, })
   } else {
     None
   }
+}
+
+///|
+/// A search for the first or last occurrence. A lane can only be
+/// skipped if it is nonzero and its low bits differ from the needle.
+/// Wider comparisons can reject more candidates on the scalar path.
+pub fn search(
+  image : @ir.Image,
+  blocks : Array[@cfg.Block],
+  labels : Map[UInt64, Int32],
+  head : @cfg.Block,
+) -> Scan? {
+  let steps = head.steps
+  guard image.long_mode &&
+    steps.length() is (3 | 6) &&
+    head.successors.length() == 2 &&
+    steps[0].nodes.any(n => n is Load(_, 0, 1 | 2)) &&
+    instruction(image, steps[0])
+    is Some({ op: Extend(Reg(temp), Mem(a), bits, _), bits: 32 | 64, .. }) &&
+    bits is (8 | 16) &&
+    a.address_bits == 64 &&
+    a.segment == Flat &&
+    a.index < 0 &&
+    a.displacement == 0 &&
+    a.base >= 0 &&
+    a.base < @ir.PC &&
+    a.base != temp &&
+    instruction(image, steps[1])
+    is Some({ op: Binary(Cmp, Reg(x), Reg(y)), bits: cmp, .. }) &&
+    cmp >= bits &&
+    (x == temp || y == temp) &&
+    x != y else {
+    return None
+  }
+  let needle = if x == temp { y } else { x }
+  guard needle != a.base else { return None }
+  let tail = if steps.length() == 3 {
+    guard instruction(image, steps[2]) is Some({ op: JumpIf(4, _), .. }) &&
+      labels.get(steps[2].next) is Some(dst) &&
+      blocks[dst].steps.length() == 3 else {
+      return None
+    }
+    blocks[dst].steps[:]
+  } else {
+    // A false 32-bit CMOV also clears the high half of its destination.
+    guard instruction(image, steps[2])
+      is Some({ op: MoveIf(4, Reg(out), Reg(ptr)), bits: 64, .. }) &&
+      ptr == a.base &&
+      out != ptr &&
+      out != temp &&
+      out != needle else {
+      return None
+    }
+    steps[3:]
+  }
+  let width = bits / 8
+  guard instruction(image, tail[0])
+    is Some({ op: Binary(Add, Reg(cursor), Imm(n)), bits: 64, .. }) &&
+    cursor == a.base &&
+    n == width.to_uint64() &&
+    instruction(image, tail[1])
+    is Some({ op: Binary(Test, Reg(u), Reg(v)), bits: size, .. }) &&
+    size >= bits &&
+    u == temp &&
+    v == temp &&
+    instruction(image, tail[2]) is Some({ op: JumpIf(5, delta), .. }) &&
+    tail[2].next + delta.to_int64().reinterpret_as_uint64() == head.pc else {
+    return None
+  }
+  Some({ index: a.base, increment: n, width, search: Some((needle, 6)), })
 }

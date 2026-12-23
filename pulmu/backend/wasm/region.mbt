@@ -444,6 +444,13 @@ pub fn emit(
         block.steps,
         group_reads=c.short_access && (c.versioned || !c.shared),
       )
+      let search = if c.short_access &&
+        parts.length() == 1 &&
+        image is Some(snapshot) {
+        @optimize.search(snapshot, blocks, labels, block)
+      } else {
+        None
+      }
       let compare = if paged && image is Some(snapshot) {
         if parts.length() == 1 {
           @optimize.terminated_compare(snapshot, blocks, labels, block, parts)
@@ -480,7 +487,9 @@ pub fn emit(
           }
         }
         let count = fragment.end - fragment.start
-        let scan = if cycle && paged && count == block.steps.length() {
+        let scan = if search is Some(_) {
+          search
+        } else if cycle && paged && count == block.steps.length() {
           @optimize.scan(fragment.step)
         } else {
           None

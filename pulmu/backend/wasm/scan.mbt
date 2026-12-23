@@ -12,6 +12,10 @@ fn Code::scan(
   count : Int32,
 ) -> Unit {
   let skip = @bounds.scan_skip(scan.width)
+  let count = match scan.search {
+    Some((_, cost)) => cost
+    None => count
+  }
   let sample = c.short_access && c.versioned
   if sample {
     c.publish_word()
@@ -29,16 +33,26 @@ fn Code::scan(
   c.value(ptr)
   // Compare against zero, then find the first matching lane. Mark
   // the last lane unconditionally so the scalar step can set flags.
-  c.raw(b"\xfd\x00\x00\x00\x41\x00\xfd\x0f")
-  c.with_index(
-    0xfd,
-    match scan.width {
-      1 => 35
-      2 => 45
-      4 => 55
-      _ => 214
-    },
-  )
+  c.raw(b"\xfd\x00\x00\x00")
+  if scan.search is Some(_) {
+    c.tee(VECTOR)
+  }
+  c.raw(b"\x41\x00\xfd\x0f")
+  let eq = match scan.width {
+    1 => 35
+    2 => 45
+    4 => 55
+    _ => 214
+  }
+  c.with_index(0xfd, eq)
+  if scan.search is Some((needle, _)) {
+    c.get(VECTOR)
+    c.value(needle)
+    c.op(0xa7)
+    c.with_index(0xfd, if scan.width == 1 { 15 } else { 16 })
+    c.with_index(0xfd, eq)
+    c.raw(b"\xfd\x50")
+  }
   c.raw(b"\xfd\x64")
   c.with_index(0x41, 1 << (skip * scan.width))
   c.raw(b"\x72\x68")
@@ -54,7 +68,7 @@ fn Code::scan(
     c.op(0x71)
   }
   c.raw(b"\x04\x40")
-  if c.shared && !sample {
+  if c.shared && !sample && scan.search is None {
     c.release()
   }
   c.value(scan.index)
@@ -67,7 +81,17 @@ fn Code::scan(
   c.lit(count.to_uint64())
   c.raw(b"\x7e\x7c")
   c.set(RETIRED)
-  // Tier 1's budget guard ends before the fragment. Tier 2 wraps it.
-  c.with_index(0x0c, if c.short_access { 2 } else { 3 })
+  if scan.search is Some(_) {
+    // The cursor is the sole address input of the first instruction.
+    // Resume its scalar load on the candidate in this same mapping.
+    c.value(ptr)
+    c.get(ITERATIONS)
+    c.lit(scan.increment)
+    c.raw(b"\x7e\x7c")
+    c.set(c.slot(ptr))
+  } else {
+    // Tier 1's budget guard ends before the fragment. Tier 2 wraps it.
+    c.with_index(0x0c, if c.short_access { 2 } else { 3 })
+  }
   c.raw(b"\x0b\x0b")
 }
