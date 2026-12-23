@@ -97,6 +97,59 @@ const variants={
 
 export const controls=[...Object.keys(variants),"cycle","pages"];
 
+// Keep the call count and instruction sequence fixed. Increase the
+// number of distinct call targets from a small set on one page to
+// thousands across many pages. Each callee checks the selected index
+// through Win64 home space and contributes its own immediate to EAX.
+export const fanout=[8,64,512,4096].map(n=>{
+  const name="fanout-"+n, calls=524288;
+  variants[name]=()=>`.text
+.globl start
+.seh_proc start
+start:
+    subq $40, %rsp
+    .seh_stackalloc 40
+    .seh_endprologue
+    xorl %eax, %eax
+    xorl %r10d, %r10d
+    leaq functions(%rip), %r9
+    movl $${calls}, %ecx
+loop:
+    addl $17, %r10d
+    andl $${n-1}, %r10d
+    movl %r10d, %r11d
+    shlq $5, %r11
+    addq %r9, %r11
+    callq *%r11
+    decl %ecx
+    jne loop
+    cmpl $${calls*(n-1)/2}, %eax
+    jne fail
+    movl $42, %eax
+    addq $40, %rsp
+    retq
+fail:
+    ud2
+.seh_endproc
+.p2align 12
+functions:
+    .set id, 0
+    .rept ${n}
+    .p2align 5, 0xcc
+    movl %r10d, 8(%rsp)
+    movl $id, %edx
+    cmpl %edx, 8(%rsp)
+    jne 1f
+    addl %edx, %eax
+    retq
+1:
+    ud2
+    .set id, id+1
+    .endr
+`;
+  return name;
+});
+
 // Consecutive, distinct loops. The initial fallthrough is part of the
 // preceding block, so N iterations encounter the back edge N-1 times.
 // Force a 32-bit immediate for all addends to keep the stride at 16.
