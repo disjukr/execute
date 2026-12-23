@@ -3,10 +3,21 @@
 ///|
 /// Separate the live CPU and its decoded pages from the flat reference CPU.
 /// Changing compiler input must never replace a guest's architectural state.
+priv struct Page {
+  image : @ir.Image
+  visits : Map[UInt64, Int32]
+  entries : Map[
+    UInt64,
+    FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  ]
+  mut epoch : UInt64
+}
+
+///|
 priv struct Live {
   cpu : @interpreter.Cpu
   bus : @interpreter.Bus
-  pages : Map[UInt64, (@ir.Image, Map[UInt64, Int32])]
+  pages : Map[UInt64, Page]
 }
 
 ///|
@@ -38,9 +49,14 @@ pub fn connect(
 
 ///|
 #export_name("keepPage")
-pub fn keep_page() -> Unit {
+pub fn keep_page(epoch : UInt64) -> Unit {
   if live.val is Some(l) {
-    l.pages[session.image.base] = (session.image, Map([]))
+    l.pages[session.image.base] = {
+      image: session.image,
+      visits: Map([]),
+      entries: Map([]),
+      epoch,
+    }
   }
 }
 
@@ -64,16 +80,21 @@ pub fn clear_pages() -> Unit {
 #export_name("selectPage")
 pub fn select_page(base : UInt64) -> Bool {
   guard live.val is Some(l) else { return false }
-  guard l.pages.get(base) is Some((image, _)) else { return false }
-  session.image = image
+  guard l.pages.get(base) is Some(page) else { return false }
+  session.image = page.image
   true
 }
 
 ///|
 #export_name("markJit")
-pub fn mark_jit(base : UInt64, pc : UInt64) -> Unit {
-  if live.val is Some(l) && l.pages.get(base) is Some((_, visits)) {
-    visits[pc] = -1
+pub fn mark_jit(
+  base : UInt64,
+  pc : UInt64,
+  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+) -> Unit {
+  if live.val is Some(l) && l.pages.get(base) is Some(page) {
+    page.visits[pc] = -1
+    page.entries[pc] = run
   }
 }
 
@@ -81,10 +102,57 @@ pub fn mark_jit(base : UInt64, pc : UInt64) -> Unit {
 #export_name("runPage")
 pub fn run_page(budget : UInt64, threshold : Int32) -> UInt64 {
   guard live.val is Some(l) else { abort("interpreter not bound") }
-  let (image, visits) = l.pages[session.image.base]
+  let page = l.pages[session.image.base]
   l.cpu.restore(l.bus)
-  let n = l.cpu.run(image, budget, visits=Some(visits), threshold~)
+  let n = l.cpu.run(page.image, budget, visits=Some(page.visits), threshold~)
   let stop = l.cpu.stop
   l.cpu.save(l.bus, reason(stop), fault_address(stop))
   n
+}
+
+///|
+#export_name("validatePage")
+pub fn validate_page(base : UInt64, epoch : UInt64) -> Unit {
+  if live.val is Some(l) && l.pages.get(base) is Some(page) {
+    page.epoch = epoch
+  }
+}
+
+///|
+/// Execute links between separately compiled modules with one typed
+/// Wasm call per edge. The stack stays bounded even on indirect cycles.
+/// A fetch can only hit after this exact page was checked for the current
+/// mapping generation. Faults and stale links return the committed frame.
+#export_name("runChain")
+pub fn run_chain(
+  budget : UInt64,
+  epoch : UInt64,
+  version : FuncRef[() -> UInt64],
+  base : UInt64,
+  first : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+) -> UInt64 {
+  guard live.val is Some(l) else { abort("CPU not connected") }
+  let bus = l.bus
+  let frame = bus.frame
+  let mut retired = 0UL
+  let mut origin = base
+  let mut run = first
+  while true {
+    let n = run(frame, origin, 0UL, 0UL, budget - retired)
+    retired += n
+    if n == 0UL ||
+      retired >= budget ||
+      (bus.load)(frame + (@ir.SLOTS * 8).to_uint64(), 8) != 1UL ||
+      version() != epoch {
+      break
+    }
+    let pc = (bus.load)(frame + (@ir.PC * 8).to_uint64(), 8)
+    origin = pc & 0xfffffffffffff000UL
+    guard l.pages.get(origin) is Some(page) && page.epoch == epoch else {
+      break
+    }
+    guard page.entries.get(pc) is Some(target) else { break }
+    run = target
+  }
+  retired
 }

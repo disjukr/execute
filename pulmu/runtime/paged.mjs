@@ -17,6 +17,7 @@ export class PageSpace {
     this.memory = memory;
     this.#vm = new WebAssembly.Instance(module).exports;
     this.page = this.#vm.page;
+    this.codeVersion = this.#vm.epoch;
   }
 
   reserve(offset, length) {
@@ -70,6 +71,7 @@ export class PagedCpu {
   #longMode;
   #live;
   #warmup;
+  #version;
   constructor(module, { space, frame = 0n, maximum, lock = null, longMode = true, ...options }) {
     const { memory } = space;
     const end = frame + BigInt(FRAME_BYTES), limit = BigInt(memory.buffer.byteLength);
@@ -90,6 +92,7 @@ export class PagedCpu {
     this.#warmup = options.tier === 0 ? 0 : options.warmup ?? 0;
     if (this.#warmup || options.tier === 0) {
       this.#live = this.#compiler.connect(frame, maximum, this.#env, lock !== null);
+      if (this.#live && options.linked !== false) this.#version = space.codeVersion;
       if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
     }
   }
@@ -123,6 +126,7 @@ export class PagedCpu {
       while (i < length && cached[i] === code[i]) ++i;
       if (i === length) {
         previous.epoch = epoch;
+        this.#live?.validatePage(base, epoch);
         return previous;
       }
     }
@@ -136,7 +140,7 @@ export class PagedCpu {
     if (this.#active === region) return;
     if (!this.#live?.selectPage(base)) {
       this.#compiler.load(region.code, base, this.#longMode);
-      this.#live?.keepPage();
+      this.#live?.keepPage(region.epoch);
     }
     this.#active = region;
   }
@@ -156,7 +160,7 @@ export class PagedCpu {
     const run = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: this.#env }).exports.f;
     for (const start of this.#compiler.blocks()) {
       region.entries.set(start, run);
-      this.#live?.markJit(base, start);
+      this.#live?.markJit(base, start, run);
     }
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
     this.#options.onCompile?.({ pc, base, size: bytes.length, entries: region.entries.size });
@@ -197,7 +201,9 @@ export class PagedCpu {
       } else {
         if (!region.entries.has(pc) && !this.#compile(pc, base, region)) break;
         const run = region.entries.get(pc);
-        n = unsigned(run(this.#frame, base, 0n, 0n, budget - retired));
+        n = unsigned(this.#version
+          ? this.#live.runChain(budget - retired, epoch, this.#version, base, run)
+          : run(this.#frame, base, 0n, 0n, budget - retired));
       }
       retired += n;
       if (f[STOP] === CODE_CHANGED) {
