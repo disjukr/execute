@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Mode selects the instruction and address defaults. Register numbers
+/// follow the encoding. Base 16 denotes the address *after* the instruction.
+/// A negative base or index means that component is absent.
+#derive(Eq, @debug.Debug)
+pub(all) struct Address {
+  base : Int32
+  index : Int32
+  shift : Int32
+  displacement : Int32
+  address_bits : Int32
+  segment : Segment
+}
+
+///|
+#derive(Eq, @debug.Debug)
+pub(all) enum Segment {
+  Flat
+  FS
+  GS
+}
+
+///|
+#derive(Eq, @debug.Debug)
+pub(all) enum Operand {
+  Reg(Int32)
+  High(Int32)
+  Mem(Address)
+  Imm(UInt64)
+  Xmm(Int32)
+}
+
+///|
+#derive(Eq, @debug.Debug)
+pub(all) enum Alu {
+  Add
+  Or
+  Adc
+  Sbb
+  And
+  Sub
+  Xor
+  Cmp
+  Test
+  Inc
+  Dec
+  Neg
+  Not
+}
+
+///|
+/// Conditional branches and moves use the 4-bit x86 condition number.
+#derive(Eq, @debug.Debug)
+pub(all) enum Op {
+  Nop
+  Move(Operand, Operand)
+  Extend(Operand, Operand, Int32, Bool)
+  Lea(Operand, Address)
+  Exchange(Operand, Operand)
+  Binary(Alu, Operand, Operand)
+  Unary(Alu, Operand)
+  ByteSwap(Operand)
+  SetIf(Int32, Operand)
+  MoveIf(Int32, Operand, Operand)
+  Jump(Int32)
+  JumpIf(Int32, Int32)
+  Call(Int32)
+  Indirect(Operand, Bool)
+  Ret(Int32)
+  Push(Operand)
+  Pop(Operand)
+  VectorMove(Operand, Operand, Bool)
+}
+
+///|
+#derive(Eq, @debug.Debug)
+pub(all) struct Instruction {
+  op : Op
+  bits : Int32
+  len : Int32
+}
+
+///|
+/// Unsupported must side-exit. It cannot be mapped to a guest #UD.
+#derive(Eq, @debug.Debug)
+pub(all) suberror DecodeError {
+  Truncated
+  TooLong
+  Unsupported
+  Invalid
+}

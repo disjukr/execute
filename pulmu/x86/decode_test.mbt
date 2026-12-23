@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: MIT
+
+///|
+test "REX is effective only immediately before the opcode" {
+  let code = b"\x40\x88\xe0"
+  assert_true(@x86.decode(code, 0).op == Move(Reg(0), Reg(4)))
+  assert_true(@x86.decode(code, 1).op == Move(Reg(0), High(0)))
+  assert_true(@x86.decode(code, 0, long_mode=false).op == Unary(Inc, Reg(0)))
+  let ignored = @x86.decode(b"\x48\x66\x89\xc1", 0)
+  assert_eq(ignored.bits, 16)
+  assert_eq(@x86.decode(b"\x66\x48\x89\xc1", 0).bits, 64)
+  assert_true(@x86.decode(b"\x4d\x41\x89\xc1", 0).op == Move(Reg(9), Reg(0)))
+}
+
+///|
+test "RIP relative, no base, extended index, negative disp8" {
+  let rip = @x86.decode(b"\x4c\x8d\x05\xfc\xff\xff\xff", 0)
+  let addr : @x86.Address = {
+    base: 16,
+    index: -1,
+    shift: 0,
+    displacement: -4,
+    address_bits: 64,
+    segment: Flat,
+  }
+  assert_true(rip.op == Lea(Reg(8), addr))
+  let abs = @x86.decode(b"\x48\x8d\x04\x25\xfc\xff\xff\xff", 0)
+  assert_true(abs.op == Lea(Reg(0), { ..addr, base: -1, }))
+  let scaled = @x86.decode(b"\x65\x4b\x8b\x44\xa5\xfc", 0)
+  assert_true(
+    scaled.op ==
+    Move(Reg(0), Mem({ ..addr, base: 13, index: 12, shift: 2, segment: GS, })),
+  )
+  let word = @x86.decode(b"\x67\x8b\x42\xfc", 0, long_mode=false)
+  assert_true(
+    word.op ==
+    Move(Reg(0), Mem({ ..addr, base: 5, index: 6, address_bits: 16, })),
+  )
+}
+
+///|
+test "all truncations, including trailing SIB and immediates" {
+  let cases : Array[Bytes] = [
+    b"\x48\xb8\xfe\xff\xff\xff\xff\xff\xff\xff", b"\x48\x81\x84\x24\x00\x00\x00\x10\xff\xff\xff\xff",
+    b"\x66\x0f\x7f\x44\x24\x08", b"\x0f\x84\x01\x02\x03\x04", b"\x64\x67\x8b\x05\x01\x02\x03\x04",
+    b"\x0f\x1f\x84\x00\x00\x00\x00\x00", b"\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x90",
+  ]
+  for bytes in cases {
+    assert_eq(@x86.decode(bytes, 0).len, bytes.length())
+    for i in 0..<bytes.length() {
+      let prefix = bytes[:i].to_owned()
+      assert_true(failure(prefix) is Some(Truncated))
+    }
+  }
+  let overlong = b"\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x90"
+  assert_true(failure(overlong) is Some(TooLong))
+  assert_true(failure(b"\xf0\x01\x10") is Some(Unsupported))
+  assert_true(failure(b"\x8d\xc0") is Some(Invalid))
+}
+
+///|
+test "stack widths, immediate extension and SIMD prefixes" {
+  assert_eq(@x86.decode(b"\x41\xff\xd0", 0).bits, 64)
+  assert_eq(@x86.decode(b"\xff\xd0", 0, long_mode=false).bits, 32)
+  assert_true(
+    @x86.decode(b"\x48\x83\xc0\xff", 0).op ==
+    Binary(Add, Reg(0), Imm(0xffffffffffffffffUL)),
+  )
+  assert_true(
+    @x86.decode(b"\x66\x48\x0f\x7e\xc8", 0).op == Move(Reg(0), Xmm(1)),
+  )
+  assert_true(
+    @x86.decode(b"\xf3\x45\x0f\x6f\xc1", 0).op ==
+    VectorMove(Xmm(8), Xmm(9), false),
+  )
+}
+
+///|
+fn failure(bytes : Bytes) -> @x86.DecodeError? {
+  try {
+    ignore(@x86.decode(bytes, 0))
+    None
+  } catch {
+    e => Some(e)
+  }
+}

@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: MIT
+
+///|
+fn group(m : Int32) -> Int32 {
+  (m >> 3) & 7
+}
+
+///|
+fn alu(group : Int32) -> Alu {
+  match group {
+    0 => Add
+    1 => Or
+    2 => Adc
+    3 => Sbb
+    4 => And
+    5 => Sub
+    6 => Xor
+    _ => Cmp
+  }
+}
+
+///|
+fn Reader::done(self : Reader, op : Op, bits : Int32) -> Instruction {
+  { op, bits, len: self.pos - self.begin, }
+}
+
+///|
+fn Reader::extended(
+  self : Reader,
+  width : Int32,
+) -> Instruction raise DecodeError {
+  let b = self.byte()
+  if b == 0x6f || b == 0x7f {
+    if self.op16 == (self.rep != 0) || self.rep == 0xf2 {
+      raise Unsupported
+    }
+    let m = self.byte()
+    let dst = Xmm(group(m) | ((self.rex & 4) << 1))
+    let src = match self.rm(m, 128) {
+      Reg(i) => Xmm(i)
+      mem => mem
+    }
+    let (to, from) = if b == 0x6f { (dst, src) } else { (src, dst) }
+    return self.done(VectorMove(to, from, self.op16), 128)
+  }
+  if self.rep != 0 {
+    raise Unsupported
+  }
+  if b == 0x6e || b == 0x7e {
+    if !self.op16 {
+      raise Unsupported
+    }
+    let bits = if width == 64 { 64 } else { 32 }
+    let m = self.byte()
+    let xmm = Xmm(group(m) | ((self.rex & 4) << 1))
+    let scalar = self.rm(m, bits)
+    return self.done(
+      if b == 0x6e {
+        Move(xmm, scalar)
+      } else {
+        Move(scalar, xmm)
+      },
+      bits,
+    )
+  }
+  if b >= 0x80 && b <= 0x8f {
+    if !self.long_mode && self.op16 {
+      raise Unsupported
+    }
+    return self.done(JumpIf(b & 15, self.signed(32)), width)
+  }
+  if b >= 0xc8 && b <= 0xcf && width != 16 {
+    return self.done(ByteSwap(self.low(b, width)), width)
+  }
+  if b >= 0x40 && b <= 0x4f {
+    let m = self.byte()
+    return self.done(
+      MoveIf(b & 15, self.reg(m, width), self.rm(m, width)),
+      width,
+    )
+  }
+  if b >= 0x90 && b <= 0x9f {
+    return self.done(SetIf(b & 15, self.rm(self.byte(), 8)), 8)
+  }
+  match b {
+    0x1f => {
+      let m = self.byte()
+      if group(m) != 0 {
+        raise Unsupported
+      }
+      ignore(self.rm(m, width))
+      self.done(Nop, width)
+    }
+    0xb6 | 0xb7 | 0xbe | 0xbf => {
+      let bits = if (b & 1) == 0 { 8 } else { 16 }
+      let m = self.byte()
+      self.done(
+        Extend(self.reg(m, width), self.rm(m, bits), bits, b >= 0xbe),
+        width,
+      )
+    }
+    _ => raise Unsupported
+  }
+}
+
+///|
+/// Read a single instruction without fetching padding or subsequent bytes.
+pub fn decode(
+  code : Bytes,
+  at : Int32,
+  long_mode~ : Bool = true,
+) -> Instruction raise DecodeError {
+  let r : Reader = {
+    code,
+    begin: at,
+    pos: at,
+    long_mode,
+    addr: false,
+    op16: false,
+    rex: 0,
+    rep: 0,
+    segment: Flat,
+  }
+  let b = r.prefixes()
+  let w = if (r.rex & 8) != 0 { 64 } else if r.op16 { 16 } else { 32 }
+  let stack = if r.op16 { 16 } else if long_mode { 64 } else { 32 }
+  let short = if (b & 1) == 0 { 8 } else { w }
+  if b == 0x0f {
+    return r.extended(w)
+  }
+  if r.rep != 0 &&
+    !(r.rep == 0xf3 && (b == 0xc3 || (b == 0x90 && (r.rex & 1) == 0))) {
+    raise Unsupported
+  }
+  if b < 0x40 && (b & 7) < 6 {
+    let op = alu(group(b))
+    if (b & 4) != 0 {
+      return r.done(Binary(op, Reg(0), r.literal(short)), short)
+    }
+    let m = r.byte()
+    let reg = r.reg(m, short)
+    let rm = r.rm(m, short)
+    let (dst, src) = if (b & 2) == 0 { (rm, reg) } else { (reg, rm) }
+    return r.done(Binary(op, dst, src), short)
+  }
+  if b >= 0x40 && b < 0x50 {
+    return r.done(Unary(if b < 0x48 { Inc } else { Dec }, r.low(b, w)), w)
+  }
+  if b >= 0x50 && b < 0x60 {
+    let reg = r.low(b, stack)
+    return r.done(if b < 0x58 { Push(reg) } else { Pop(reg) }, stack)
+  }
+  if b >= 0x70 && b < 0x80 {
+    return r.done(JumpIf(b & 15, r.signed(8)), w)
+  }
+  if b >= 0x90 && b <= 0x97 {
+    let reg = r.low(b, w)
+    return r.done(if reg == Reg(0) { Nop } else { Exchange(Reg(0), reg) }, w)
+  }
+  if b >= 0xb0 && b < 0xc0 {
+    let bits = if b < 0xb8 { 8 } else { w }
+    return r.done(Move(r.low(b, bits), Imm(r.imm(bits))), bits)
+  }
+  match b {
+    0x63 if long_mode && w == 64 => {
+      let m = r.byte()
+      r.done(Extend(r.reg(m, 64), r.rm(m, 32), 32, true), 64)
+    }
+    0x68 => r.done(Push(r.literal(stack)), stack)
+    0x6a =>
+      r.done(Push(Imm(r.signed(8).to_int64().reinterpret_as_uint64())), stack)
+    0x80 | 0x81 | 0x83 => {
+      let m = r.byte()
+      let dst = r.rm(m, short)
+      let src = if b == 0x83 {
+        Imm(r.signed(8).to_int64().reinterpret_as_uint64())
+      } else {
+        r.literal(short)
+      }
+      r.done(Binary(alu(group(m)), dst, src), short)
+    }
+    0x84 | 0x85 | 0x86 | 0x87 | 0x88 | 0x89 | 0x8a | 0x8b => {
+      let m = r.byte()
+      let reg = r.reg(m, short)
+      let rm = r.rm(m, short)
+      let op : Op = match b {
+        0x84 | 0x85 => Binary(Test, rm, reg)
+        0x86 | 0x87 => Exchange(rm, reg)
+        0x88 | 0x89 => Move(rm, reg)
+        _ => Move(reg, rm)
+      }
+      r.done(op, short)
+    }
+    0x8d => {
+      let m = r.byte()
+      guard r.rm(m, w) is Mem(addr) else { raise Invalid }
+      r.done(Lea(r.reg(m, w), addr), w)
+    }
+    0xa8 | 0xa9 => r.done(Binary(Test, Reg(0), r.literal(short)), short)
+    0xc2 | 0xc3 => {
+      if r.op16 {
+        raise Unsupported
+      }
+      r.done(Ret(if b == 0xc2 { r.imm(16).to_int() } else { 0 }), stack)
+    }
+    0xc6 | 0xc7 => {
+      let m = r.byte()
+      if group(m) != 0 {
+        raise Unsupported
+      }
+      let dst = r.rm(m, short)
+      r.done(Move(dst, r.literal(short)), short)
+    }
+    0xe8 | 0xe9 => {
+      if r.op16 {
+        raise Unsupported
+      }
+      let offset = r.signed(32)
+      r.done(if b == 0xe8 { Call(offset) } else { Jump(offset) }, stack)
+    }
+    0xeb => r.done(Jump(r.signed(8)), w)
+    0xf6 | 0xf7 => {
+      let m = r.byte()
+      let dst = r.rm(m, short)
+      match group(m) {
+        0 => r.done(Binary(Test, dst, r.literal(short)), short)
+        2 => r.done(Unary(Not, dst), short)
+        3 => r.done(Unary(Neg, dst), short)
+        _ => raise Unsupported
+      }
+    }
+    0xfe | 0xff => {
+      let m = r.byte()
+      match group(m) {
+        0 | 1 =>
+          r.done(
+            Unary(if group(m) == 0 { Inc } else { Dec }, r.rm(m, short)),
+            short,
+          )
+        2 | 4 if b == 0xff && !r.op16 =>
+          r.done(Indirect(r.rm(m, stack), group(m) == 2), stack)
+        6 if b == 0xff => r.done(Push(r.rm(m, stack)), stack)
+        _ => raise Unsupported
+      }
+    }
+    _ => raise Unsupported
+  }
+}
