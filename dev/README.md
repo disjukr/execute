@@ -406,6 +406,29 @@ The interactive `dev:apps`, `dev:blender`, `dev:chrome` and `dev:godot`
 launchers accept `--trace-pulmu` for inspecting `window.pulmuStats()`,
 `window.pulmuThreads()` and `window.pulmuFunctions()` in the host browser.
 
+To refresh the DLL profile from multiple workloads, record each launch
+against the same test runtime. In this example `PATH` is the directory
+containing `tests/pulmu-libraries.json`. Use separate output directories.
+
+```sh
+pnpm bench:pulmu --runtime PATH --dll alloc --trace-dir build/alloc
+pnpm bench:pulmu --runtime PATH --godot --iterations 500000 --trace-dir build/script
+pnpm train:pulmu --runtime PATH --base lib/pulmu/standard.json --trace build/alloc/cold.json --trace build/alloc/warm.json --trace build/script/cold.json --trace build/script/warm.json --out build/candidate.json
+node lib/build.js --with-tests --aot-profile build/candidate.json build/trained
+pnpm train:pulmu --runtime build/trained --verified build/candidate.json --out build/selected.json
+```
+
+Use `--trace` once per final snapshot. Chrome and Godot also produce
+`pulmu.json` for this purpose. The tool pools votes across all launches
+before deciding whether a branch has a majority. It rejects repeated
+sessions and DLL image keys absent from the specified build. For older
+traces without a session identifier it detects repeated file paths only.
+The optional `--base` preserves hints selected in that build for code
+absent from the new observations. Its votes are never added to fresh
+ones. The final command keeps only layouts, interior entries and pack
+preferences selected by the rebuilt runtime. Review `build/selected.json`
+and rebuild with it before replacing the standard profile.
+
 Use `--baseline PATH` to include a second Pulmu-capable runtime, for
 example a previous directory under `build/windows-dev`. Each round runs
 both selected conditions on each build. Separate browser origins isolate the Pulmu

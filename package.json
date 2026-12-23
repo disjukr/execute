@@ -12,6 +12,7 @@
     "dev:blender": "node dev/windows-blender.mjs",
     "dev:godot": "node dev/windows-godot.mjs",
     "bench:pulmu": "node dev/bench-pulmu.mjs",
+    "train:pulmu": "node dev/train-pulmu.mjs",
     "report:pulmu": "node dev/report-pulmu.mjs",
     "dev:windows-host": "pnpm build:runtime && vite --config dev/vite.config.ts --mode windows-host",
     "test:windows-host": "node --test dev/windows-host.test.ts",

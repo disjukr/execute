@@ -252,13 +252,13 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
         assert.ok(Number(stats.packedRetired)>0, "No lazy DLL execution");
       const save = snapshot && values["trace-dir"];
       if (save || values.detail || training || ((values.pages || values.guards) && name === "pulmu") || (linkedFixture && (name === "pulmu" || name === "jit"))) {
-        const rows = await evaluate("window.pulmuFunctions?.() ?? []");
+        const frame = await evaluate("window.pulmuSnapshot?.() ?? {entries:window.pulmuFunctions?.() ?? [],threads:window.pulmuThreads?.()}");
+        const rows = frame.entries;
         if (save) {
-          const threads = await evaluate("window.pulmuThreads?.()");
-          assert.ok(rows.length && threads?.length, "Rebuild the test runtime for detailed Pulmu diagnostics");
+          assert.ok(rows.length && frame.threads?.length, "Rebuild the test runtime for detailed Pulmu diagnostics");
           mkdirSync(save,{recursive:true});
           const file = join(save,snapshot+".json");
-          writeFileSync(file,JSON.stringify({stats,entries:rows,threads})+"\n");
+          writeFileSync(file,JSON.stringify({stats,...frame})+"\n");
           console.log("    Saved",file);
         }
         if (training && name === "pulmu") training.push(...rows.filter(r => r.training));
