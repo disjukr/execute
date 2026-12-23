@@ -48,6 +48,16 @@ pub fn connect(
 }
 
 ///|
+/// The worker can acquire a different process CPU between slices. Only
+/// frame storage changes. Decoded and compiled code uses the same space.
+#export_name("bindFrame")
+pub fn bind_frame(frame : UInt64) -> Unit {
+  if live.val is Some(l) {
+    l.bus.frame = frame
+  }
+}
+
+///|
 #export_name("keepPage")
 pub fn keep_page(epoch : UInt64) -> Unit {
   if live.val is Some(l) {

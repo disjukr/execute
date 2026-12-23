@@ -67,6 +67,7 @@ export class PagedCpu {
   #env;
   #space;
   #frame;
+  #lock;
   #maximum;
   #longMode;
   #live;
@@ -86,6 +87,7 @@ export class PagedCpu {
     this.#options = { ...options, shared: lock !== null, paged: true, relocate: true };
     this.#maximum = maximum;
     this.#frame = frame;
+    this.#lock = lock;
     this.#longMode = longMode;
     this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);
     this.frame[LOCK] = lock ?? 0n;
@@ -95,6 +97,22 @@ export class PagedCpu {
       if (this.#live && options.linked !== false) this.#version = space.codeVersion;
       if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
     }
+  }
+
+  // The Windows scheduler leases CPU frames independently of worker
+  // identity. Retain translations for this address space and mode, while
+  // keeping all architectural state and faults in the current frame.
+  bindFrame(frame) {
+    if (frame === this.#frame) return;
+    const end = frame + BigInt(FRAME_BYTES), memory = this.#env.memory;
+    if (frame < 0n || frame % 8n || end > BigInt(memory.buffer.byteLength) ||
+        (this.#lock !== null && this.#lock < end && frame < this.#lock + 4n))
+      throw new RangeError("Invalid paged CPU frame");
+    this.#space.reserve?.(frame, BigInt(FRAME_BYTES));
+    this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);
+    this.#frame = frame;
+    this.frame[LOCK] = this.#lock ?? 0n;
+    this.#live?.bindFrame(frame);
   }
 
   invalidate() {

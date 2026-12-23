@@ -3,7 +3,7 @@
 ///|
 /// Typed Wasm-to-Wasm calls keep the guest memory outside MoonBit's heap.
 pub(all) struct Bus {
-  frame : UInt64
+  mut frame : UInt64
   shared : Bool
   page : FuncRef[(UInt64, Int32) -> UInt64]
   load : FuncRef[(UInt64, Int32) -> UInt64]
