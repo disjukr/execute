@@ -126,12 +126,16 @@ pub fn apply(
     return (0UL, status.to_uint64() << 16)
   }
   let (result, flags) = if op == ROUND {
-    let mode = if (desc & (4 << 15)) != 0 { f.mode } else { (desc >> 15) & 3 }
+    let mode = if !sse || (desc & (4 << 15)) != 0 {
+      f.mode
+    } else {
+      (desc >> 15) & 3
+    }
     integral(a, mode)
   } else {
     operation(op, f, a, b, dst)
   }
-  let mut raised = if op == ROUND {
+  let mut raised = if sse && op == ROUND {
     if (desc & (8 << 15)) != 0 {
       flags & INEXACT.lnot()
     } else {
@@ -182,9 +186,14 @@ fn integral(a : Value, mode : Int32) -> (Value, Int32) {
   if a.exp == ZERO || a.exp >= 63 {
     return (a, 0)
   }
-  let (n, flags) = integer(a, I64, mode)
-  if n == 0UL {
-    return (zero(a.neg), flags)
+  let (whole, tail) = shift(a.sig, 0UL, 63 - a.exp)
+  let inc = up(mode, a.neg, tail, (whole & 1UL) != 0UL)
+  let flags = if tail == 0UL {
+    0
+  } else if inc {
+    INEXACT | INCREMENT
+  } else {
+    INEXACT
   }
-  (decode(I64, n, 0UL, false).0, flags)
+  (normalized(a.neg, 63, whole + inc.to_uint64()), flags)
 }
