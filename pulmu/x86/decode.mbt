@@ -55,6 +55,12 @@ fn Reader::extended(
     (b == 0xd6 && self.op16) {
     return self.vector_move(b)
   }
+  if b == 0x1e && self.rep == 0xf3 {
+    if self.byte() is (0xfa | 0xfb) {
+      return self.done(Nop, width)
+    }
+    raise Unsupported
+  }
   if self.rep != 0 {
     raise Unsupported
   }
@@ -101,6 +107,10 @@ fn Reader::extended(
     return self.done(SetIf(b & 15, self.rm(self.byte(), 8)), 8)
   }
   match b {
+    0x01 if self.byte() == 0xf9 => self.done(System(ReadClockAux), width)
+    0x05 if self.long_mode => self.done(System(Syscall), width)
+    0x31 => self.done(System(ReadClock), width)
+    0xa2 => self.done(System(ProcessorId), width)
     0xae =>
       match self.byte() {
         0xe8 | 0xf0 | 0xf8 => self.done(Fence, width)
@@ -200,6 +210,8 @@ pub fn decode(
     return r.done(Move(r.low(b, bits), Imm(r.imm(bits))), bits)
   }
   match b {
+    0xcc => r.done(System(Breakpoint), w)
+    0xcd if r.byte() == 3 => r.done(System(Interrupt3), w)
     0x63 if long_mode && w == 64 => {
       let m = r.byte()
       r.done(Extend(r.reg(m, 64), r.rm(m, 32), 32, true), 64)

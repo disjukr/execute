@@ -98,6 +98,7 @@ pub fn stop() -> Int32 {
     ReadFault(_) => 7
     WriteFault(_) => 8
     CodeChanged => 9
+    System(event) => event.code()
   }
 }
 

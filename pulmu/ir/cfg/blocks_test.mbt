@@ -22,6 +22,9 @@ test "single block compilation stops before the branch target" {
   let blocks = @cfg.discover(image, [0UL], follow=false)
   assert_eq(blocks.length(), 1)
   assert_eq(blocks[0].successors, [4UL])
-  assert_eq(@cfg.discover(image, [3UL]).length(), 0)
+  let trap = @cfg.discover(image, [3UL])
+  assert_eq(trap.length(), 1)
+  assert_true(trap[0].successors.is_empty())
+  assert_true(trap[0].steps[0].event is Some(Breakpoint))
   assert_eq(@cfg.discover(image, [0UL]).length(), 2)
 }

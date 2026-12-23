@@ -60,6 +60,11 @@ fn Code::step(
     self.set(VALUE + step.writes[j].0)
   }
   self.retire(count)
+  if step.event is Some(event) {
+    self.lit(event.code().to_uint64())
+    self.set(STOP)
+    self.with_index(0x0c, depth)
+  }
   if self.paged && !step.stores.is_empty() {
     self.check_alias(depth)
   }

@@ -89,3 +89,16 @@ fn Step::alu(
     self.bit(self.bin(And, self.bin(Xor, left, result), signs), bits - 1),
   )
 }
+
+///|
+fn Step::flags(self : Step) -> Int32 {
+  let mut flags = REST
+  for i, bit in [0, 2, 4, 6, 7, 11] {
+    flags = self.bin(
+      Or,
+      flags,
+      self.bin(Shl, CF + i, self.lit(bit.to_uint64())),
+    )
+  }
+  flags
+}

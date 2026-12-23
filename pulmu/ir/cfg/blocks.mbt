@@ -20,6 +20,9 @@ fn literal(step : @ir.Step, value : Int32) -> UInt64? {
 
 ///|
 pub fn targets(step : @ir.Step) -> Array[UInt64] {
+  if step.event is Some(_) {
+    return []
+  }
   if !step.branches {
     return [step.next]
   }

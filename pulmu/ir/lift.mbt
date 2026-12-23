@@ -73,7 +73,7 @@ pub fn lift(
   let native = if long_mode { 64 } else { 32 }
   let next = (pc + ins.len.to_uint64()) & mask(native)
   let branches = ins.op
-    is (Jump(_) | JumpIf(_, _) | Indirect(_, _) | Call(_) | Ret(_))
+    is (Jump(_) | JumpIf(_, _) | Indirect(_, _) | Call(_) | Ret(_) | System(_))
   let s : Step = {
     nodes: [],
     writes: [],
@@ -81,6 +81,11 @@ pub fn lift(
     pc,
     next,
     branches,
+    event: if ins.op is System(kind) {
+      Some(kind)
+    } else {
+      None
+    },
     barrier: ins.locked || ins.op is Fence,
   }
   let w = ins.bits
@@ -89,6 +94,13 @@ pub fn lift(
   }
   match ins.op {
     Nop | Fence => ()
+    System(kind) => {
+      if kind == Syscall {
+        s.put(1, s.lit(next))
+        s.put(11, s.flags())
+      }
+      s.put(PC, s.lit(next))
+    }
     Move(dst, src) => s.write(dst, s.read(src, w), w)
     Extend(dst, src, from, signed) => {
       let value = s.read(src, from)

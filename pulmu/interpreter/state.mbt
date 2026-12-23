@@ -10,6 +10,7 @@ pub(all) enum Stop {
   ReadFault(UInt64)
   WriteFault(UInt64)
   CodeChanged
+  System(@x86.Event)
 }
 
 ///|

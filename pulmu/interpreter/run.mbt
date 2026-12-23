@@ -103,6 +103,10 @@ pub fn Cpu::run(self : Cpu, image : @ir.Image, budget : UInt64) -> UInt64 {
     if !self.execute(step) {
       return retired
     }
+    if step.event is Some(event) {
+      self.stop = System(event)
+      return retired + 1UL
+    }
     if self.stop is CodeChanged {
       return retired + 1UL
     }

@@ -93,6 +93,7 @@ pub(all) struct Step {
   next : UInt64
   branches : Bool
   barrier : Bool
+  event : @x86.Event?
 }
 
 ///|

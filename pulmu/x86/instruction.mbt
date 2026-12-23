@@ -85,6 +85,7 @@ pub(all) enum Op {
   ExchangeAdd(Operand, Operand)
   CompareExchange(Operand, Operand)
   Fence
+  System(Event)
   Binary(Alu, Operand, Operand)
   Unary(Alu, Operand)
   ByteSwap(Operand)
@@ -119,4 +120,27 @@ pub(all) suberror DecodeError {
   TooLong
   Unsupported
   Invalid
+}
+
+///|
+#derive(Eq, @debug.Debug)
+pub(all) enum Event {
+  Breakpoint
+  Syscall
+  Interrupt3
+  ReadClock
+  ReadClockAux
+  ProcessorId
+}
+
+///|
+pub fn Event::code(self : Event) -> Int32 {
+  match self {
+    Breakpoint => 11
+    Syscall => 12
+    Interrupt3 => 13
+    ReadClock => 14
+    ReadClockAux => 15
+    ProcessorId => 16
+  }
 }
