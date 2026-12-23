@@ -1,0 +1,129 @@
+/* SPDX-License-Identifier: MIT */
+/* Adapter between the Windows process context and the independent
+ * Pulmu frame. Each execution CPU owns one frame for the entire call. */
+static uint32_t pulmu_memory_lock;
+static uint64_t pulmu_code_version;
+
+/* Share the generated-code lock with the native Windows service paths,
+ * including 128-bit compare/exchange and host-side atomic operations. */
+void lock_guest_atomic(void)
+{
+    while (__atomic_exchange_n(&pulmu_memory_lock,1,__ATOMIC_ACQUIRE)) {}
+}
+void unlock_guest_atomic(void)
+{
+    __atomic_store_n(&pulmu_memory_lock,0,__ATOMIC_RELEASE);
+}
+
+/* Freestanding C calls left by the process and Wine objects. */
+void *memcpy(void *dst,const void *src,size_t size)
+{
+    return __builtin_memcpy(dst,src,size);
+}
+int memcmp(const void *left,const void *right,size_t size)
+{
+    const unsigned char *a=left,*b=right;
+    for (size_t i=0;i<size;++i) if (a[i]!=b[i]) return (int)a[i]-(int)b[i];
+    return 0;
+}
+
+extern void execute_section_access(process_cpu *,uint64_t,uint64_t,unsigned);
+extern uint64_t pulmu_page_lookup(uint64_t,unsigned,unsigned *);
+
+EXPORT("pulmuEpoch") uint64_t pulmu_epoch(void)
+{
+    return mapping_version + __atomic_load_n(&pulmu_code_version,__ATOMIC_ACQUIRE);
+}
+
+EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
+{
+    unsigned flags=0;
+    const uint64_t host=pulmu_page_lookup(va,access,&flags);
+    if (host==UINT64_MAX) return host;
+    if (flags&1) execute_section_access(active->executing,va,host,access==WRITE);
+    if (access==WRITE && (flags&2)) {
+        __atomic_add_fetch(&pulmu_code_version,1,__ATOMIC_RELEASE);
+        return host | 1;
+    }
+    return host;
+}
+
+__attribute__((import_module("browser"),import_name("pulmuRun")))
+extern uint64_t run_pulmu_cpu(uint64_t *frame,uint64_t budget,unsigned compat);
+
+static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *offset)
+{
+    static const unsigned bits[6]={0,2,4,6,7,11};
+    uint64_t *f=cpu->frame;
+    __builtin_memcpy(f,r->gpr,sizeof(r->gpr));
+    f[16]=r->rip;
+    for (unsigned i=0;i<6;i++) f[17+i]=(r->rflags>>bits[i])&1;
+    f[23]=r->rflags&~UINT64_C(0x8d5);
+    f[24]=r->fs_base;
+    f[25]=r->gs_base;
+    for (unsigned i=0;i<16;i++) __builtin_memcpy(f+26+2*i,r->ymm[i],16);
+    f[58]=r->mxcsr;
+    f[59]=r->fpu_cw;
+    f[60]=r->fpu_sw;
+    f[61]=r->fpu_tw;
+    f[62]=r->es; f[63]=r->cs; f[64]=r->ss; f[65]=r->ds; f[66]=r->fs; f[67]=r->gs;
+    f[68]=r->fpu_rip; f[69]=r->fpu_rdp; f[70]=r->fpu_fop;
+    __builtin_memcpy(f+72,r->st,sizeof(r->st));
+    for (unsigned i=0;i<16;i++) __builtin_memcpy(f+88+2*i,r->ymm[i]+16,16);
+    f[122]=(uintptr_t)&pulmu_memory_lock;
+    active->executing=cpu;
+    unsigned reason=0;
+    while (cpu->budget) {
+        const uint64_t retired=run_pulmu_cpu(f,cpu->budget,r->is_compat);
+        cpu->budget-=retired;
+        cpu->icount+=retired;
+        reason=f[120];
+        if (reason==14 || reason==15) {
+            const uint64_t counter=(cpu->icount-1)*10 + *offset;
+            f[0]=(uint32_t)counter;
+            f[2]=counter>>32;
+            if (reason==15) f[1]=0;
+        } else if (reason==16) {
+            /* Only advertise implemented capabilities. */
+            unsigned leaf=(unsigned)f[0];
+            f[0]=f[1]=f[2]=f[3]=0;
+            if (!leaf) {
+                f[0]=1;
+                f[3]=0x756e6547; f[2]=0x49656e69; f[1]=0x6c65746e;
+            } else if (leaf==1) {
+                f[0]=0x600;
+                f[3]=1u<<16;
+                f[2]=(1u<<4)|(1u<<15);
+            } else if (leaf==0x80000000) f[0]=0x80000001;
+            else if (leaf==0x80000001) f[2]=(1u<<11)|(1u<<27)|(1u<<29);
+        } else break;
+        reason=0;
+    }
+    active->executing=NULL;
+    __builtin_memcpy(r->gpr,f,sizeof(r->gpr));
+    r->rip=f[16];
+    r->rflags=f[23];
+    for (unsigned i=0;i<6;i++) r->rflags|=f[17+i]<<bits[i];
+    for (unsigned i=0;i<16;i++) __builtin_memcpy(r->ymm[i],f+26+2*i,16);
+    r->mxcsr=f[58];
+    r->fpu_cw=f[59];
+    r->fpu_sw=f[60];
+    r->fpu_tw=f[61];
+    r->es=f[62]; r->cs=f[63]; r->ss=f[64]; r->ds=f[65]; r->fs=f[66]; r->gs=f[67];
+    r->fpu_rip=f[68]; r->fpu_rdp=f[69]; r->fpu_fop=f[70];
+    __builtin_memcpy(r->st,f+72,sizeof(r->st));
+    for (unsigned i=0;i<16;i++) __builtin_memcpy(r->ymm[i]+16,f+88+2*i,16);
+    cpu->ev=(process_event){0};
+    switch (reason) {
+    case 0: return CPU_BUDGET;
+    case 11: case 13:
+        cpu->ev.insn=reason==11 ? 0xcc : 0xcd;
+        return CPU_BREAKPOINT;
+    case 12: return CPU_SYSCALL;
+    case 7: case 8: case 10:
+        cpu->ev.addr=f[121];
+        cpu->ev.access=reason==7 ? 0 : reason==8 ? 1 : 2;
+        return CPU_FAULT;
+    default: return 0x100 + reason;
+    }
+}

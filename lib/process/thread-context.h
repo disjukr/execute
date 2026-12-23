@@ -36,7 +36,7 @@ _Static_assert(sizeof(struct thread_context32)==0x2cc &&
                offsetof(struct thread_context32,eip)==0xb8 &&
                offsetof(struct thread_context32,extended)==0xcc,"i386 CONTEXT layout");
 
-static void get_fx_state(const struct kw_x64_regs *r, __typeof__(((struct thread_context64 *)0)->fp) *fp,
+static void get_fx_state(const process_regs *r, __typeof__(((struct thread_context64 *)0)->fp) *fp,
                          unsigned xmm_count)
 {
     *fp=(__typeof__(*fp)){.cw=r->fpu_cw,.sw=r->fpu_sw,.opcode=r->fpu_fop,
@@ -72,7 +72,7 @@ static uint32_t context_report(uint32_t flags,const struct guest_thread *t)
 static unsigned restore_wow64_registers(struct guest_thread *t,struct thread_context32 *saved,
                                         const struct thread_context32 *ctx)
 {
-    struct kw_x64_regs *r=&t->context;
+    process_regs *r=&t->context;
     const unsigned flags=ctx->flags;
     if (flags&0x78) return 0xc00000bb; /* FP, debug and extended state */
     if ((flags&4) && (ctx->ds!=saved->ds || ctx->es!=saved->es ||
@@ -119,7 +119,7 @@ static unsigned wow64_thread_context(uint64_t handle,uintptr_t address,unsigned 
     unsigned status=resolve_thread_target(handle,RPC_THREAD_CONTEXT_TARGET,set,&t);
     if (status) return status;
     struct thread_context32 ctx,saved;
-    const struct kw_x64_regs *r=&t->context;
+    const process_regs *r=&t->context;
     if (!guest_can_access(address,required,set ? READ : READ|WRITE) ||
         (returned && !guest_can_access(returned,4,WRITE))) { status=0xc0000005; goto done; }
     if (!t->wow_context || !guest_can_access(t->wow_context,required,READ)) { status=0xc00000bb; goto done; }
@@ -180,7 +180,7 @@ static unsigned get_thread_context(uint64_t handle, uintptr_t address)
     if (!guest_can_access(address,sizeof(ctx),READ|WRITE)) status=0xc0000005;
     else {
         guest_read(&ctx,address,sizeof(ctx));
-        const struct kw_x64_regs *r=&t->context;
+        const process_regs *r=&t->context;
         const unsigned flags=ctx.flags;
         if ((flags&~(31u|CTX_REPORT_MASK))!=0x100000 || r->is_compat) status=0xc00000bb;
         if (!status) {

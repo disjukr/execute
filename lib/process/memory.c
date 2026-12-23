@@ -124,6 +124,20 @@ static uint64_t *pte(uintptr_t va) {
     struct leaf *leaf = lookup(va,0);
     return leaf ? &leaf->entries[(va >> 12)&511] : NULL;
 }
+
+#ifdef EXECUTE_PULMU_CPU
+/* Called under the process mapping lease. Ask the outer Windows fault
+ * handler to process write-watch, stack growth and inaccessible pages. */
+uint64_t pulmu_page_lookup(uint64_t va,unsigned access,unsigned *flags)
+{
+    uint64_t *p=pte(va);
+    const uint64_t state=p ? __atomic_load_n(p,__ATOMIC_RELAXED) : 0;
+    if (!p || ((state>>1)&access)!=access ||
+        (access==WRITE && !(state&PTE_DIRTY))) return UINT64_MAX;
+    *flags=((state&PTE_SECTION) ? 1 : 0) | (((state>>1)&EXEC) ? 2 : 0);
+    return (uintptr_t)physical(state);
+}
+#endif
 void *vm_host(uintptr_t va) {
     uint64_t *p = pte(va);
     uint64_t state=p ? __atomic_load_n(p,__ATOMIC_RELAXED) : 0;

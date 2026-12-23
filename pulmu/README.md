@@ -2,7 +2,8 @@
 
 Independent x86-to-WebAssembly engine under development in MoonBit. The module
 has its own [MIT license](LICENSE). It does not import the Zig compiler or
-kwemu. Execute still uses its existing engine in `lib/`.
+kwemu. Execute offers an opt-in standalone process build. The existing engine
+remains the default while Windows compatibility and performance are measured.
 
 Use MoonBit 1.0.0-rc2 (tested with `ca74ebe6d`) from this directory.
 
@@ -12,6 +13,28 @@ moon test --target wasm
 moon test --target wasm-gc
 moon test --target native
 ```
+
+## Run the Windows process tests
+
+From the repository root, with the normal Execute build tools and `moon`
+on PATH, run `pnpm test:pulmu:process`. To keep a build and run the tests
+separately, use the following commands.
+
+```sh
+node lib/build.js --pulmu-cpu --with-tests build/pulmu-process
+node lib/tests/pulmu-process.mjs build/pulmu-process
+```
+
+Use a separate output directory for each engine. The standalone build
+uses Execute's existing PE loader, virtual memory, services and Wine
+libraries. It skips the kwemu build, the Zig CPU and the legacy AOT packs.
+It embeds the self-contained MoonBit WasmGC compiler in the
+`execute.pulmu` section of `assets/process.wasm`. Workers receive it with
+the process image. The process test reads only that build, checks the
+CPU imports and runs PE files including the UCRT, heap, dispatch and
+Media Foundation fixtures. The tests need no installed Windows DLLs or
+proof tools. Unsupported instructions report the guest module, offset
+and instruction bytes.
 
 ## Differential tests
 
