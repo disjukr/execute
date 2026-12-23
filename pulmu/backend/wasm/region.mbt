@@ -17,6 +17,7 @@ fn Code::step(
   scan~ : @optimize.Scan? = None,
   single~ : Array[Int32]? = None,
   grouped_reads~ : Bool = false,
+  cycle~ : @optimize.Cycle? = None,
 ) -> Unit {
   self.single_page = single
   if self.short_access {
@@ -37,11 +38,18 @@ fn Code::step(
   let mut sampled = false
   let mut move_to = None
   while i < step.nodes.length() {
+    if cycle is Some(plan) && i == plan.header {
+      self.raw(b"\x03\x40")
+    }
     if self.aliases is Some(table) && table[i] != 0 {
       i += 1
       continue
     }
     let node = step.nodes[i]
+    if cycle is Some(plan) && !plan.early[@ir.SLOTS + i] {
+      i += 1
+      continue
+    }
     if self.outline &&
       !step.barrier &&
       scan is None &&
@@ -161,14 +169,28 @@ fn Code::step(
     }
   }
   self.held = false
-  // Keep the right-hand sides on the operand stack until every source
-  // register has been read. This also handles overlapping destinations.
-  for (_, id) in step.writes {
-    self.value(id)
+  if cycle is Some(plan) {
+    // Only skip exit values if a full, non-faulting iteration follows.
+    // The committed PC of a back edge is already the loop header.
+    self.value(plan.target)
+    self.address(step.pc)
+    self.op(0x51)
+    self.get(BUDGET)
+    self.get(RETIRED)
+    self.op(0x7d)
+    self.lit(count.to_uint64() * 2UL)
+    self.raw(b"\x5a\x71\x04\x40")
+    self.assign(plan.carry)
+    self.retire(count)
+    self.raw(b"\x0c\x01\x0b\x0b")
+    for i, node in step.nodes {
+      if !plan.early[@ir.SLOTS + i] && !(node is (Literal(_) | CodeAddress(_))) {
+        self.node(node, depth, @ir.SLOTS + i)
+        self.set(self.slot(@ir.SLOTS + i))
+      }
+    }
   }
-  for j = step.writes.length() - 1; j >= 0; j = j - 1 {
-    self.set(VALUE + step.writes[j].0)
-  }
+  self.assign(step.writes)
   self.retire(count)
   self.constants = None
   if step.event is Some(event) {
@@ -178,6 +200,18 @@ fn Code::step(
   }
   if self.paged && !step.stores.is_empty() {
     self.check_alias(depth)
+  }
+}
+
+///|
+/// Keep all right-hand sides on the stack until every source register
+/// has been read. This also handles overlapping destinations.
+fn Code::assign(self : Code, writes : Array[(Int32, Int32)]) -> Unit {
+  for (_, id) in writes {
+    self.value(id)
+  }
+  for j = writes.length() - 1; j >= 0; j = j - 1 {
+    self.set(VALUE + writes[j].0)
   }
 }
 
@@ -398,6 +432,16 @@ pub fn emit(
           scan~,
           single=Some(fragment.single_page),
           grouped_reads=fragment.grouped_reads,
+          cycle=if cycle &&
+            c.short_access &&
+            !c.batch &&
+            parts.length() == 1 &&
+            scan is None &&
+            compare is None {
+            @optimize.cycle(fragment.step)
+          } else {
+            None
+          },
         )
         if compare is Some(plan) {
           if fragment.start == 0 && plan.range is Indexed(_, _, left) {
