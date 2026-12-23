@@ -27,6 +27,11 @@ pub fn cycle(s : @ir.Step) -> Cycle? {
   let mut target = None
   for (slot, id) in s.writes {
     stable[slot] = false
+    // A register copy can be an output without an intermediate node.
+    // Its source is still an input on the following iteration.
+    if id < @ir.SLOTS {
+      read[id] = true
+    }
     if slot == @ir.PC {
       target = Some(id)
     }
