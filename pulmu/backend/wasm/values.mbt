@@ -65,6 +65,13 @@ const VALUE : Int32 = BANK + 3 * 6
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
+  if id >= @ir.SLOTS && self.constants is Some(nodes) {
+    match nodes[id - @ir.SLOTS] {
+      Literal(n) => return self.lit(n)
+      CodeAddress(n) => return self.address(n)
+      _ => ()
+    }
+  }
   if id >= @ir.SLOTS &&
     self.aliases is Some(table) &&
     table[id - @ir.SLOTS] != 0 {

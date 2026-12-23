@@ -14,9 +14,13 @@ priv struct Code {
   relocate : (UInt64, Bool)?
   mut held : Bool
   mut aliases : FixedArray[Int32]?
+  mut constants : Array[@ir.Node]?
   mut single_page : Array[Int32]?
   locals : Array[Int32]
   mut next_local : Int32
+  mut previous_set : Int32
+  mut set_offset : Int32
+  mut after_set : Int32
   mut fp : Bool
   assists : Array[Int32]
   lock_calls : Array[Int32]
@@ -49,6 +53,7 @@ fn Code::new(
     relocate,
     held: false,
     aliases: None,
+    constants: None,
     single_page: None,
     locals: if compact {
       [0, 1, 2, 3, 4, -1]
@@ -56,6 +61,9 @@ fn Code::new(
       []
     },
     next_local: 5,
+    previous_set: -1,
+    set_offset: -1,
+    after_set: -1,
     fp: false,
     assists: [],
     lock_calls: [],
@@ -153,12 +161,22 @@ fn Code::get(self : Code, idx : Int32) -> Unit {
   if idx >= VALUE && idx < VALUE + @ir.SLOTS {
     self.used[idx - VALUE] = true
   }
+  // Only a consecutive local.set / local.get of the same slot can
+  // become local.tee. A label or another use ends the opportunity.
+  if self.previous_set == idx && self.after_set == self.bytes.length() {
+    self.bytes[self.set_offset] = 0x22
+    self.previous_set = -1
+    return
+  }
   self.with_index(0x20, self.local_index(idx))
 }
 
 ///|
 fn Code::set(self : Code, idx : Int32) -> Unit {
+  self.previous_set = idx
+  self.set_offset = self.bytes.length()
   self.with_index(0x21, self.local_index(idx))
+  self.after_set = self.bytes.length()
 }
 
 ///|

@@ -19,6 +19,11 @@ fn Code::step(
   grouped_reads~ : Bool = false,
 ) -> Unit {
   self.single_page = single
+  if self.short_access {
+    // The baseline has no loop-hoisted aliases. Materialize constants
+    // at use sites without allocating temporary locals for them.
+    self.constants = Some(step.nodes)
+  }
   // Translating a page may enter a section lease or the fault handler.
   // Resolve the entire writable operand before taking the memory lock.
   let rmw = step.barrier && self.shared && !step.stores.is_empty()
@@ -36,6 +41,10 @@ fn Code::step(
       continue
     }
     let node = step.nodes[i]
+    if self.short_access && node is (Literal(_) | CodeAddress(_)) {
+      i += 1
+      continue
+    }
     if (self.batch || (self.short_access && !self.shared)) &&
       node is Check(a, _, _, _) {
       self.bank = translation_bank(step, a)
@@ -123,6 +132,7 @@ fn Code::step(
     self.set(VALUE + step.writes[j].0)
   }
   self.retire(count)
+  self.constants = None
   if step.event is Some(event) {
     self.lit(event.code().to_uint64())
     self.set(STOP)

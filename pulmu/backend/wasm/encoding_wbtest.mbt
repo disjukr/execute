@@ -1,6 +1,23 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+test "only the first adjacent get can share a set, including long indices" {
+  let c = Code::new()
+  c.set(130)
+  c.get(130)
+  c.get(130)
+  c.set(3)
+  c.op(0x0b)
+  c.get(3)
+  c.set(3)
+  c.get(2)
+  assert_eq(
+    Bytes::from_array(c.bytes[:]),
+    b"\x22\x82\x01\x20\x82\x01\x21\x03\x0b\x20\x03\x21\x03\x20\x02",
+  )
+}
+
+///|
 test "sparse slots, split operands and SIMD use distinct dense locals" {
   let c = Code::new(compact=true, paged=true)
   let last = VALUE + @ir.SLOTS - 1
