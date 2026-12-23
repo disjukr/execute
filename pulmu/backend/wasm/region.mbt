@@ -331,6 +331,21 @@ pub fn emit(
       b.successors.contains(b.pc) || b.successors.contains(blocks[0].pc)
     }) &&
     blocks.any(b => b.steps.any(s => !s.barrier && !s.stores.is_empty()))
+  // In a loop of register work and calls, stack, TLS and static
+  // addresses have dedicated translation banks. Outlining the moves
+  // loses both those translations and the held stripe between blocks.
+  let banked_loop = batch &&
+    blocks.any(b => b.successors.contains(blocks[0].pc)) &&
+    blocks.all(b => {
+      b.steps.all(s => {
+        s.nodes.all(n => {
+          match n {
+            Check(a, _, _, _) => translation_bank(s, a) != 0
+            _ => true
+          }
+        })
+      })
+    })
   let c = Code::new(
     compact=true,
     shared~,
@@ -377,9 +392,17 @@ pub fn emit(
     // A self edge can stay in its own Wasm loop, bypassing the region
     // dispatch table. Other entries still have their usual labels.
     let cycle = block.successors.contains(block.pc)
-    // A tight loop benefits from caching its translation in locals.
-    // Share the versioned page and lock guards in less regular code.
-    c.outline = outline && short_access && versioned && !cycle
+    // A two-block loop can also reuse a translation. In particular
+    // the next string comparison can reuse the preceding cursor load.
+    c.outline = outline &&
+      short_access &&
+      versioned &&
+      !cycle &&
+      !banked_loop &&
+      !block.successors.any(pc => {
+        labels.get(pc) is Some(partner) &&
+        blocks[partner].successors.contains(block.pc)
+      })
     let motion = if cycle && plans is Some(flow) {
       @optimize.loop_invariants(flow[index].parts)
     } else {
