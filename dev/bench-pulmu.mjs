@@ -158,8 +158,9 @@ await withDesktopBrowser(servers, async ({call,evaluate,until}) => {
       const out = document.querySelector("output");
       if (!out) return null;
       const data = out.dataset;
-      if (data.error || data.exitCode !== undefined)
-        return {code:data.exitCode, error:data.error, ms:Number(data.elapsed), stats:window.pulmuStats?.()};
+      const error = data.error || document.querySelector("dialog[open]")?.innerText;
+      if (error || data.exitCode !== undefined)
+        return {code:data.exitCode, error, ms:Number(data.elapsed), stats:window.pulmuStats?.()};
       if (out.id !== "status" || out.textContent === "Running") return null;
       return {code:out.textContent.replace(/^Exit code /,""), ms:Number(data.elapsed), stats:window.pulmuStats?.() ?? {
         retired:data.retired, charged:data.charged, learned:data.profiled === "yes",
