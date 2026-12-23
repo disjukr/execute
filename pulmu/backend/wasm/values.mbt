@@ -19,7 +19,9 @@ const BUDGET = 4
 const VECTOR = 5
 
 ///|
-const RETIRED = 6
+/// Decrement only after committing an instruction or a guarded
+/// fragment. The caller receives BUDGET - FUEL on every exit.
+const FUEL = 6
 
 ///|
 const STOP = 7
@@ -55,7 +57,8 @@ const WRITE_WORD = 26
 const OWNER = 27
 
 ///|
-const SINCE = 28
+/// Remaining budget on acquisition of the first shared stripe.
+const ACQUIRED_FUEL = 28
 
 ///|
 const BANK = 29

@@ -38,9 +38,7 @@ fn Code::compare_tail(c : Code, plan : @optimize.CompareLoop) -> Unit {
     }
     Terminated(_, _, width) => (width, 16 / width)
   }
-  c.get(BUDGET)
-  c.get(RETIRED)
-  c.op(0x7d)
+  c.get(FUEL)
   c.lit((skip * plan.count).to_uint64())
   c.raw(b"\x5a\x71")
   for address in [REMAINDER, right] {

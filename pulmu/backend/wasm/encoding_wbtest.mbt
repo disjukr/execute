@@ -27,7 +27,7 @@ test "sparse slots, split operands and SIMD use distinct dense locals" {
   c.tee(pointer + 1)
   c.set(pointer)
   c.tee(VECTOR)
-  c.set(RETIRED)
+  c.set(FUEL)
   c.get(pointer + 1)
   c.set(last)
   assert_eq(c.next_local, 10)

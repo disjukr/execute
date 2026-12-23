@@ -205,8 +205,8 @@ fn Code::publish_word(self : Code) -> Unit {
 ///|
 fn Code::release_if_due(c : Code) -> Unit {
   if c.batch {
-    c.get(RETIRED)
-    c.get(SINCE)
+    c.get(ACQUIRED_FUEL)
+    c.get(FUEL)
     c.op(0x7d)
     c.lit(PUBLISH_INTERVAL)
     c.raw(b"\x5a\x04\x40")
@@ -247,8 +247,8 @@ fn Code::acquire(self : Code, ptr : Int32) -> Unit {
     self.op(0x7c)
     self.set(OWNER)
     self.spin(LOCK_LOW)
-    self.get(RETIRED)
-    self.set(SINCE)
+    self.get(FUEL)
+    self.set(ACQUIRED_FUEL)
     self.op(0x0b)
   } else if self.short_access {
     self.get(self.slot(ptr) + 1)

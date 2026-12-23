@@ -20,9 +20,7 @@ fn Code::scan(
   if sample {
     c.publish_word()
   }
-  c.get(BUDGET)
-  c.get(RETIRED)
-  c.op(0x7d)
+  c.get(FUEL)
   c.lit((count * (skip + 1)).to_uint64())
   c.op(0x5a)
   c.crosses(ptr, 16)
@@ -76,11 +74,11 @@ fn Code::scan(
   c.lit(scan.increment)
   c.raw(b"\x7e\x7c")
   c.set(VALUE + scan.index)
-  c.get(RETIRED)
+  c.get(FUEL)
   c.get(ITERATIONS)
   c.lit(count.to_uint64())
-  c.raw(b"\x7e\x7c")
-  c.set(RETIRED)
+  c.raw(b"\x7e\x7d")
+  c.set(FUEL)
   if scan.search is Some(_) {
     // The cursor is the sole address input of the first instruction.
     // Resume its scalar load on the candidate in this same mapping.

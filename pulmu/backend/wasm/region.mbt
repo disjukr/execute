@@ -2,10 +2,10 @@
 
 ///|
 fn Code::retire(self : Code, count : Int32) -> Unit {
-  self.get(RETIRED)
+  self.get(FUEL)
   self.lit(count.to_uint64())
-  self.op(0x7c)
-  self.set(RETIRED)
+  self.op(0x7d)
+  self.set(FUEL)
 }
 
 ///|
@@ -252,15 +252,13 @@ fn Code::step(
     self.address(step.pc)
     self.op(0x51)
     if owned {
-      self.get(RETIRED)
+      self.get(FUEL)
       self.lit(count.to_uint64())
-      self.op(0x7c)
-      self.get(LOOP_LIMIT)
-      self.op(0x58)
-    } else {
-      self.get(BUDGET)
-      self.get(RETIRED)
       self.op(0x7d)
+      self.get(LOOP_LIMIT)
+      self.op(0x5a)
+    } else {
+      self.get(FUEL)
       self.lit(count.to_uint64() * 2UL)
       self.op(0x5a)
     }
@@ -308,32 +306,28 @@ fn Code::save(self : Code, slot : Int32, index : Int32) -> Unit {
 }
 
 ///|
-/// The entry guard proved the first iteration fits. Check a single
-/// inclusive bound on each subsequent back edge. A wrapped publication
-/// deadline can only force an early return to the regular loop.
+/// A full iteration needs at least count instructions left. For a
+/// shared loop, also require that fewer than PUBLISH_INTERVAL have
+/// run since acquisition. Ignore a wrapped subtraction on a short slice.
 fn Code::loop_limit(c : Code, count : Int32) -> Unit {
-  c.get(BUDGET)
-  c.lit(count.to_uint64())
-  c.op(0x7d)
-  c.set(LOOP_LIMIT)
   if c.shared {
-    c.get(SINCE)
+    c.get(ACQUIRED_FUEL)
     c.lit(PUBLISH_INTERVAL - 1UL)
-    c.op(0x7c)
-    c.tee(TARGET)
-    c.get(LOOP_LIMIT)
-    c.get(TARGET)
-    c.get(LOOP_LIMIT)
-    c.raw(b"\x54\x1b")
-    c.set(LOOP_LIMIT)
+    c.op(0x7d)
+    c.lit(count.to_uint64())
+    c.get(ACQUIRED_FUEL)
+    c.lit(PUBLISH_INTERVAL - 1UL + count.to_uint64())
+    c.raw(b"\x56\x1b")
+  } else {
+    c.lit(count.to_uint64())
   }
+  c.set(LOOP_LIMIT)
 }
 
 ///|
 fn Code::yield_if_spent(self : Code, depth : Int32) -> Unit {
-  self.get(RETIRED)
-  self.get(BUDGET)
-  self.op(0x51)
+  self.get(FUEL)
+  self.op(0x50)
   self.with_index(0x0d, depth)
 }
 
@@ -382,6 +376,12 @@ pub fn emit(
   let across = paged &&
     image is Some(source) &&
     blocks.any(b => b.pc - source.base >= 4096UL)
+  c.get(BUDGET)
+  c.set(FUEL)
+  if batch {
+    c.get(BUDGET)
+    c.set(ACQUIRED_FUEL)
+  }
   if across {
     // Paged entry ABI: the third argument carries the validated epoch.
     c.get(DATA)
@@ -470,9 +470,7 @@ pub fn emit(
           c.step(fragment.step, depth, 1, single~)
         } else {
           // A short final slice can end at any intermediate PC.
-          c.get(BUDGET)
-          c.get(RETIRED)
-          c.op(0x7d)
+          c.get(FUEL)
           c.lit(count.to_uint64())
           c.raw(b"\x5a\x04\x40")
           let scan = if cycle && paged && count == block.steps.length() {
@@ -512,9 +510,7 @@ pub fn emit(
     } else if deopt && block.steps.length() > 1 {
       // A short quantum resumes at this block's committed PC. Direct
       // branches and loop backedges must pass through the same guard.
-      c.get(BUDGET)
-      c.get(RETIRED)
-      c.op(0x7d)
+      c.get(FUEL)
       c.lit(block.steps.length().to_uint64())
       c.raw(b"\x54\x04\x40")
       c.lit(24UL)
@@ -659,9 +655,9 @@ pub fn emit(
         c.value(@ir.PC)
         c.address(block.pc)
         c.op(0x51)
-        c.get(RETIRED)
+        c.get(FUEL)
         c.get(LOOP_LIMIT)
-        c.raw(b"\x58\x71\x04\x40")
+        c.raw(b"\x5a\x71\x04\x40")
         for i, fragment in parts {
           c.step(
             fragment.step,
@@ -689,9 +685,9 @@ pub fn emit(
           c.owned_store()
           c.op(0x71)
         }
-        c.get(RETIRED)
+        c.get(FUEL)
         c.get(LOOP_LIMIT)
-        c.raw(b"\x58\x71\x04\x40")
+        c.raw(b"\x5a\x71\x04\x40")
         c.step(body, depth + 1, count, cycle=Some(plan), owned=c.shared)
         c.op(0x0b)
       }
@@ -742,7 +738,9 @@ pub fn emit(
   }
   c.save(@ir.SLOTS, STOP)
   c.save(@ir.SLOTS + 1, FAULT)
-  c.get(RETIRED)
+  c.get(BUDGET)
+  c.get(FUEL)
+  c.op(0x7d)
   c.op(0x0b)
   c.finish(maximum, private_memory)
 }
