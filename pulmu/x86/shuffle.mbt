@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Select bytes from the concatenated destination and source registers.
+/// The two selectors map directly to the immediate of i8x16.shuffle.
+fn Reader::shuffle(
+  self : Reader,
+  dst : Int32,
+  src : Operand,
+  select : (Int32) -> Int32,
+) -> Instruction raise DecodeError {
+  let mut lo = 0UL
+  let mut hi = 0UL
+  for i in 0..<8 {
+    lo = lo | (select(i).to_uint64() << (8 * i))
+    hi = hi | (select(i + 8).to_uint64() << (8 * i))
+  }
+  self.done(Shuffle(dst, src, lo, hi), 128)
+}
+
+///|
+fn Reader::rearrange(self : Reader, b : Int32) -> Instruction raise DecodeError {
+  if b is (0x71 | 0x72 | 0x73) {
+    let m = self.byte()
+    guard self.rm(m, 128) is Reg(dst) else { raise Invalid }
+    let sub = group(m)
+    let n = self.byte()
+    if b == 0x73 && (sub == 3 || sub == 7) {
+      let delta = if sub == 3 { n } else { -n }
+      return self.shuffle(dst, Imm(0UL), i => {
+        if i + delta < 0 || i + delta >= 16 {
+          16
+        } else {
+          i + delta
+        }
+      })
+    }
+    let kind = match sub {
+      2 => Right
+      4 if b != 0x73 => Arithmetic
+      6 => Left
+      _ => raise Invalid
+    }
+    return self.done(
+      PackedShift(kind, dst, Imm(n.to_uint64())),
+      16 << (b - 0x71),
+    )
+  }
+  let (dst, src) = self.xmm_pair()
+  match b {
+    0x50 | 0xd7 => {
+      guard src is Xmm(i) else { raise Invalid }
+      self.done(
+        MoveMask(dst, i),
+        if b == 0xd7 {
+          8
+        } else if self.op16 {
+          64
+        } else {
+          32
+        },
+      )
+    }
+    0x70 => {
+      if self.rep != 0 && self.op16 {
+        raise Unsupported
+      }
+      let imm = self.byte()
+      self.shuffle(dst, src, i => {
+        if self.rep == 0 {
+          16 + ((imm >> (i / 4 * 2)) & 3) * 4 + (i & 3)
+        } else if (i >= 8) == (self.rep == 0xf3) {
+          16 + (i & 8) + ((imm >> (i & 6)) & 3) * 2 + (i & 1)
+        } else {
+          16 + i
+        }
+      })
+    }
+    0xc6 => {
+      let imm = self.byte()
+      let w = if self.op16 { 8 } else { 4 }
+      self.shuffle(dst, src, i => {
+        let n = if w == 8 {
+          (imm >> (i / 8)) & 1
+        } else {
+          (imm >> (i / 4 * 2)) & 3
+        }
+        i / 8 * 16 + n * w + i % w
+      })
+    }
+    0xd1 | 0xd2 | 0xd3 | 0xe1 | 0xe2 | 0xf1 | 0xf2 | 0xf3 => {
+      let kind = if b >= 0xf0 {
+        Left
+      } else if b >= 0xe0 {
+        Arithmetic
+      } else {
+        Right
+      }
+      self.done(PackedShift(kind, dst, src), 8 << (b & 3))
+    }
+    _ => {
+      let start = if b is (0x15 | 0x68 | 0x69 | 0x6a | 0x6d) { 8 } else { 0 }
+      let w = match b {
+        0x14 | 0x15 => if self.op16 { 8 } else { 4 }
+        0x6c | 0x6d => 8
+        _ => 1 << (b & 3)
+      }
+      self.shuffle(dst, src, i => {
+        start + ((i / w) & 1) * 16 + i / (2 * w) * w + i % w
+      })
+    }
+  }
+}

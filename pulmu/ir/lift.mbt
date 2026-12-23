@@ -190,6 +190,40 @@ pub fn lift(
     Push(src) => s.push(s.read(src, w), w / 8, native)
     Pop(dst) => s.write(dst, s.pop(w / 8, 0, native), w)
     ScalarMove(dst, src, clear) => s.scalar_move(dst, src, w, clear)
+    MoveMask(dst, src) =>
+      s.put(dst, s.node(MoveMask(w, XMM + src * 2, XMM + src * 2 + 1)))
+    Shuffle(dst, src, lo, hi) => {
+      let slot = XMM + dst * 2
+      let (c, d) = if src is Imm(_) {
+        let zero = s.lit(0UL)
+        (zero, zero)
+      } else {
+        s.read_vector(src, true)
+      }
+      s.put(slot, s.node(Shuffle(slot, slot + 1, c, d, lo)))
+      s.put(slot + 1, s.node(Shuffle(slot, slot + 1, c, d, hi)))
+    }
+    PackedShift(kind, dst, src) => {
+      let slot = XMM + dst * 2
+      let count = if src is Imm(n) {
+        s.lit(n)
+      } else {
+        s.read_vector(src, true).0
+      }
+      let valid = s.bin(Lt, count, s.lit(w.to_uint64()))
+      let n = s.node(Select(valid, count, s.lit((w - 1).to_uint64())))
+      for i in 0..<2 {
+        let value = s.node(PackedShift(kind, w, slot + i, n))
+        s.put(
+          slot + i,
+          if kind == Arithmetic {
+            value
+          } else {
+            s.node(Select(valid, value, s.lit(0UL)))
+          },
+        )
+      }
+    }
     PackedOp(op, dst, src) => {
       let (lo, hi) = s.read_vector(src, true)
       let slot = XMM + 2 * dst

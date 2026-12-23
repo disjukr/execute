@@ -56,6 +56,39 @@ fn Reader::extended(
     (b == 0xd6 && self.op16) {
     return self.vector_move(b)
   }
+  if (b == 0x70 && (self.op16 || self.rep != 0)) ||
+    (
+      self.rep == 0 &&
+      (
+        b is (0x14 | 0x15 | 0xc6 | 0x50) ||
+        (
+          self.op16 &&
+          b
+          is (0x60
+          | 0x61
+          | 0x62
+          | 0x68
+          | 0x69
+          | 0x6a
+          | 0x6c
+          | 0x6d
+          | 0x71
+          | 0x72
+          | 0x73
+          | 0xd1
+          | 0xd2
+          | 0xd3
+          | 0xd7
+          | 0xe1
+          | 0xe2
+          | 0xf1
+          | 0xf2
+          | 0xf3)
+        )
+      )
+    ) {
+    return self.rearrange(b)
+  }
   if b == 0x1e && self.rep == 0xf3 {
     if self.byte() is (0xfa | 0xfb) {
       return self.done(Nop, width)

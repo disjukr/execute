@@ -18,6 +18,9 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       Bin(op, a, b) => @ir.eval(op, v[a], v[b])
       Select(cond, yes, no) => if v[cond] != 0UL { v[yes] } else { v[no] }
       EvenParity(a) => (((v[a] & 255UL).popcnt() & 1) == 0).to_uint64()
+      Shuffle(a, b, c, d, m) => @ir.shuffle(v[a], v[b], v[c], v[d], m)
+      PackedShift(kind, w, a, n) => @ir.packed_shift(kind, w, v[a], v[n])
+      MoveMask(w, a, b) => @ir.move_mask(w, v[a], v[b])
       Count(kind, a) => @ir.count(kind, v[a])
       ByteSwap(a, bits) => @ir.swap(v[a], bits)
       Carry(a, b, mask, cin) =>

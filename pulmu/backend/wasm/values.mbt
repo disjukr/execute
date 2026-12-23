@@ -144,6 +144,26 @@ fn Code::carry(
 fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
   match node {
     Literal(n) => self.lit(n)
+    Shuffle(a, b, c, d, m) => {
+      self.shuffle(a, b, c, d, m, m)
+      self.raw(b"\xfd\x1d\x00")
+    }
+    PackedShift(kind, w, a, n) => {
+      self.packed_shift(kind, w, a, a, n)
+      self.raw(b"\xfd\x1d\x00")
+    }
+    MoveMask(w, a, b) => {
+      self.vector(a, b)
+      self.with_index(
+        0xfd,
+        match w {
+          8 => 100
+          32 => 164
+          _ => 196
+        },
+      )
+      self.op(0xad)
+    }
     Lanes(op, w, a, b) => {
       self.packed(op, w, a, a, b, b)
       self.raw(b"\xfd\x1d\x00")

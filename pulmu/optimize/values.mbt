@@ -6,6 +6,10 @@
 fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
   match n {
     Literal(_) => n
+    Shuffle(a, b, c, d, m) =>
+      Shuffle(rename(a), rename(b), rename(c), rename(d), m)
+    MoveMask(w, a, b) => MoveMask(w, rename(a), rename(b))
+    PackedShift(kind, w, a, n) => PackedShift(kind, w, rename(a), rename(n))
     Lanes(op, w, a, b) => Lanes(op, w, rename(a), rename(b))
     Bin(op, a, b) => Bin(op, rename(a), rename(b))
     Select(c, y, z) => Select(rename(c), rename(y), rename(z))
@@ -119,6 +123,27 @@ fn Values::fold(self : Values, n : @ir.Node) -> Int32 {
         return self.add(Literal(@ir.lanes(op, w, x, y)))
       }
     }
+    Shuffle(a, b, c, d, m) =>
+      match m {
+        0x0706050403020100UL => return a
+        0x0f0e0d0c0b0a0908UL => return b
+        0x1716151413121110UL => return c
+        0x1f1e1d1c1b1a1918UL => return d
+        _ => ()
+      }
+    PackedShift(kind, w, a, n) =>
+      if self.constant(n) is Some(y) {
+        if y == 0UL {
+          return a
+        }
+        if self.constant(a) is Some(x) {
+          return self.add(Literal(@ir.packed_shift(kind, w, x, y)))
+        }
+      }
+    MoveMask(w, a, b) =>
+      if self.constant(a) is Some(x) && self.constant(b) is Some(y) {
+        return self.add(Literal(@ir.move_mask(w, x, y)))
+      }
     Select(c, yes, no) => {
       if yes == no {
         return yes

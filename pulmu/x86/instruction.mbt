@@ -106,6 +106,9 @@ pub(all) enum Op {
   VectorMove(Operand, Operand, Bool)
   ScalarMove(Operand, Operand, Bool)
   PackedOp(Packed, Int32, Operand)
+  MoveMask(Int32, Int32)
+  Shuffle(Int32, Operand, UInt64, UInt64)
+  PackedShift(ShiftKind, Int32, Operand)
 }
 
 ///|
@@ -151,7 +154,7 @@ pub fn Event::code(self : Event) -> Int32 {
 }
 
 ///|
-#derive(Eq, @debug.Debug)
+#derive(Eq, Hash, @debug.Debug)
 pub(all) enum ShiftKind {
   Left
   Right

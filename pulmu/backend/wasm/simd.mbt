@@ -110,6 +110,14 @@ fn Code::pair(
   i : Int32,
 ) -> Bool {
   match (first, second) {
+    (Shuffle(a, b, c, d, lo), Shuffle(e, f, g, h, hi)) if a == e &&
+      b == f &&
+      c == g &&
+      d == h => self.shuffle(a, b, c, d, lo, hi)
+    (PackedShift(kind, w, a, n), PackedShift(kind2, w2, b, m)) if kind == kind2 &&
+      w == w2 &&
+      n == m &&
+      b < @ir.SLOTS + i => self.packed_shift(kind, w, a, b, n)
     (Load(a, 0, 8), Load(b, 8, 8)) if a == b && !self.paged => {
       self.value(a)
       self.raw(b"\xfd\x00\x00\x00")
@@ -146,4 +154,52 @@ fn Code::store_pair(self : Code, stores : Array[@ir.Store]) -> Bool {
   self.vector(lo.value, hi.value)
   self.raw(b"\xfd\x0b\x00\x00")
   true
+}
+
+///|
+fn Code::shuffle(
+  self : Code,
+  a : Int32,
+  b : Int32,
+  c : Int32,
+  d : Int32,
+  lo : UInt64,
+  hi : UInt64,
+) -> Unit {
+  self.vector(a, b)
+  self.vector(c, d)
+  self.raw(b"\xfd\x0d")
+  for mask in [lo, hi] {
+    for i in 0..<8 {
+      self.op(((mask >> (i * 8)) & 31UL).to_int())
+    }
+  }
+}
+
+///|
+fn Code::packed_shift(
+  self : Code,
+  kind : @x86.ShiftKind,
+  w : Int32,
+  a : Int32,
+  b : Int32,
+  n : Int32,
+) -> Unit {
+  self.vector(a, b)
+  self.value(n)
+  self.op(0xa7)
+  let base = match w {
+    16 => 139
+    32 => 171
+    _ => 203
+  }
+  self.with_index(
+    0xfd,
+    base +
+    (match kind {
+      Left => 0
+      Arithmetic => 1
+      _ => 2
+    }),
+  )
 }
