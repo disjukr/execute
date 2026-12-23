@@ -33,6 +33,46 @@ test "only a balanced affine address can reuse a translation" {
 }
 
 ///|
+test "coalesce indexed scalar operands only while both address inputs agree" {
+  let reads = @optimize.baseline(
+    sequence(b"\x03\x04\x8b\x03\x44\x8b\x04\x03\x44\x8b\x08"),
+    group_reads=true,
+  )
+  assert_eq(reads.length(), 1)
+  assert_true(reads[0].grouped_reads)
+  assert_true(reads[0].step.nodes.any(n => n is Check(_, 12, false, false)))
+  let stores = @optimize.baseline(
+    sequence(b"\x89\x44\x8b\x08\x89\x54\x8b\x04\x89\x04\x8b"),
+    group_stores=true,
+  )
+  assert_eq(stores.length(), 1)
+  assert_true(stores[0].grouped_stores)
+  assert_eq(stores[0].step.stores.map(s => s.offset), [8, 4, 0])
+  for
+    bytes in [
+      b"\x8b\x0c\x8b\x03\x44\x8b\x04", // index overwritten
+       b"\x8b\x1c\x8b\x03\x44\x8b\x04", // base overwritten
+       b"\x03\x04\x8b\x03\x44\x4b\x04", // scale differs
+       b"\x03\x04\x8b\x03\x44\x93\x04", // index differs
+       b"\x03\x04\x8b\x03\x44\x8a\x04", // base differs
+       b"\x03\x04\x8b\x67\x03\x44\x8b\x04", // address truncation
+       b"\x03\x04\x8b\x65\x03\x44\x8b\x04", // GS
+    ] {
+    let parts = @optimize.baseline(sequence(bytes), group_reads=true)
+    assert_eq(parts.length(), 2)
+    assert_false(parts[0].grouped_reads)
+  }
+  for
+    bytes in [
+      b"\x89\x04\x8b\x89\x44\x4b\x04", b"\x89\x04\x8b\x89\x44\x93\x04", b"\x89\x04\x8b\x89\x44\x8a\x04",
+    ] {
+    let parts = @optimize.baseline(sequence(bytes), group_stores=true)
+    assert_eq(parts.length(), 2)
+    assert_false(parts[0].grouped_stores)
+  }
+}
+
+///|
 test "adjacent writes preserve source order and reject extra effects" {
   let code = sequence(b"\x50\x51\x54\x53")
   assert_eq(@optimize.baseline(code).length(), 4)

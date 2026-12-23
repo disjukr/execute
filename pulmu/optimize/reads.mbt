@@ -3,14 +3,56 @@
 ///|
 priv struct Read {
   base : Int32
+  index : Int32
+  scale : Int32
   displacement : UInt64
   width : Int32
   ptr : Int32
 }
 
 ///|
-/// A single ordinary scalar read at a flat, full-width register plus
-/// displacement. Do not move a read across a trap or conditional effect.
+/// Match the original full-width effective address. A truncated
+/// address or segment addition must keep its own check.
+fn address_terms(s : @ir.Step, a : Int32) -> (Int32, Int32, Int32, UInt64)? {
+  if a < @ir.PC {
+    return Some((a, -1, 0, 0UL))
+  }
+  guard a >= @ir.SLOTS && s.nodes[a - @ir.SLOTS] is Bin(Add, left, right) else {
+    return None
+  }
+  if left >= @ir.SLOTS &&
+    s.nodes[left - @ir.SLOTS] is Literal(d) &&
+    right < @ir.PC {
+    return Some((right, -1, 0, d))
+  }
+  let (index, scale) = if right < @ir.PC {
+    (right, 0)
+  } else if right >= @ir.SLOTS &&
+    s.nodes[right - @ir.SLOTS] is Bin(Shl, reg, k) &&
+    reg < @ir.PC &&
+    k >= @ir.SLOTS &&
+    s.nodes[k - @ir.SLOTS] is Literal(shift) &&
+    shift <= 3UL {
+    (reg, shift.to_int())
+  } else {
+    return None
+  }
+  if left < @ir.PC {
+    return Some((left, index, scale, 0UL))
+  }
+  guard left >= @ir.SLOTS &&
+    s.nodes[left - @ir.SLOTS] is Bin(Add, k, base) &&
+    base < @ir.PC &&
+    k >= @ir.SLOTS &&
+    s.nodes[k - @ir.SLOTS] is Literal(d) else {
+    return None
+  }
+  Some((base, index, scale, d))
+}
+
+///|
+/// A single ordinary scalar read. Do not move a read across a trap
+/// or conditional effect.
 fn scalar_read(s : @ir.Step) -> Read? {
   guard !s.barrier && s.event is None && s.stores.is_empty() else {
     return None
@@ -20,25 +62,19 @@ fn scalar_read(s : @ir.Step) -> Read? {
   for i, node in s.nodes {
     match node {
       Check(a, width, false, false) => {
-        if a < @ir.PC && checked is None && width is (1 | 2 | 4 | 8) {
-          checked = Some(Read::{
-            base: a,
-            displacement: 0UL,
-            width,
-            ptr: @ir.SLOTS + i,
-          })
-          continue
-        }
         guard checked is None &&
           width is (1 | 2 | 4 | 8) &&
-          a >= @ir.SLOTS &&
-          s.nodes[a - @ir.SLOTS] is Bin(Add, k, base) &&
-          base < @ir.PC &&
-          k >= @ir.SLOTS &&
-          s.nodes[k - @ir.SLOTS] is Literal(displacement) else {
+          address_terms(s, a) is Some((base, index, scale, displacement)) else {
           return None
         }
-        checked = Some(Read::{ base, displacement, width, ptr: @ir.SLOTS + i, })
+        checked = Some(Read::{
+          base,
+          index,
+          scale,
+          displacement,
+          width,
+          ptr: @ir.SLOTS + i,
+        })
       }
       Load(ptr, 0, width) => {
         guard !loaded && checked is Some(r) && r.ptr == ptr && r.width == width else {
@@ -69,9 +105,12 @@ fn scalar_read(s : @ir.Step) -> Read? {
 ///|
 /// Recognize an exact full-width stack adjustment. POP RSP replaces
 /// the stack pointer with its input and must end a group.
-fn advance(s : @ir.Step, base : Int32) -> UInt64? {
+fn advance(s : @ir.Step, base : Int32, index : Int32) -> UInt64? {
   let mut distance = 0UL
   for (slot, v) in s.writes {
+    if slot == index {
+      return None
+    }
     if slot != base {
       continue
     }
@@ -104,9 +143,11 @@ fn covered_reads(
   let mut displacement = 0UL
   for i = start + 1; i < steps.length(); i = i + 1 {
     guard !steps[i - 1].branches &&
-      advance(steps[i - 1], first.base) is Some(delta_base) &&
+      advance(steps[i - 1], first.base, first.index) is Some(delta_base) &&
       scalar_read(steps[i]) is Some(next) &&
-      next.base == first.base else {
+      next.base == first.base &&
+      next.index == first.index &&
+      next.scale == first.scale else {
       break
     }
     displacement += delta_base

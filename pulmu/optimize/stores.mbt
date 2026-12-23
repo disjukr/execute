@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// A plain write through a register plus displacement. The only
+/// A plain write through a flat base, optional index and displacement. The only
 /// permitted update to that register is the pre-decrement in PUSH.
 priv struct Spill {
   base : Int32
+  index : Int32
+  scale : Int32
   displacement : UInt64
   advance : UInt64
   width : Int32
@@ -29,31 +31,28 @@ fn spill(s : @ir.Step) -> Spill? {
     }
   }
   guard operand is Some(a) else { return None }
-  let (base, displacement) = if a < @ir.PC {
-    (a, 0UL)
-  } else if a >= @ir.SLOTS {
-    match s.nodes[a - @ir.SLOTS] {
-      Bin(Add, k, reg) if reg < @ir.PC &&
-        k >= @ir.SLOTS &&
-        s.nodes[k - @ir.SLOTS] is Literal(d) => (reg, d)
-      Bin(Sub, reg, k) if reg == @ir.SP &&
-        k >= @ir.SLOTS &&
-        s.nodes[k - @ir.SLOTS] is Literal(d) &&
-        d == width.to_uint64() => (reg, 0UL - d)
-      _ => return None
-    }
+  let (base, index, scale, displacement) = if a >= @ir.SLOTS &&
+    s.nodes[a - @ir.SLOTS] is Bin(Sub, reg, k) &&
+    reg == @ir.SP &&
+    k >= @ir.SLOTS &&
+    s.nodes[k - @ir.SLOTS] is Literal(d) &&
+    d == width.to_uint64() {
+    (reg, -1, 0, 0UL - d)
   } else {
-    return None
+    guard address_terms(s, a) is Some(terms) else { return None }
+    terms
   }
   let mut advance = 0UL
   for (slot, value) in s.writes {
     if slot == @ir.PC {
       continue
     }
-    guard slot == @ir.SP && base == slot && value == a else { return None }
+    guard index < 0 && slot == @ir.SP && base == slot && value == a else {
+      return None
+    }
     advance = displacement
   }
-  Some({ base, displacement, advance, width, })
+  Some({ base, index, scale, displacement, advance, width, })
 }
 
 ///|
@@ -67,7 +66,10 @@ fn covered_stores(steps : Array[@ir.Step], start : Int32) -> Fragment? {
   let mut high = first.width
   let offsets = [0]
   for j = start + 1; j < steps.length(); j = j + 1 {
-    guard spill(steps[j]) is Some(next) && next.base == first.base else {
+    guard spill(steps[j]) is Some(next) &&
+      next.base == first.base &&
+      next.index == first.index &&
+      next.scale == first.scale else {
       break
     }
     let delta = (shift + next.displacement - first.displacement).reinterpret_as_int64()
@@ -89,8 +91,20 @@ fn covered_stores(steps : Array[@ir.Step], start : Int32) -> Fragment? {
   let nodes : Array[@ir.Node] = [
     Literal(first.displacement + low.to_int64().reinterpret_as_uint64()),
     Bin(Add, @ir.SLOTS, first.base),
-    Check(@ir.SLOTS + 1, high - low, false, true),
   ]
+  let mut address = @ir.SLOTS + 1
+  if first.index >= 0 {
+    let mut index = first.index
+    if first.scale != 0 {
+      nodes.push(Literal(first.scale.to_uint64()))
+      nodes.push(Bin(Shl, first.index, @ir.SLOTS + 2))
+      index = @ir.SLOTS + 3
+    }
+    nodes.push(Bin(Add, address, index))
+    address = @ir.SLOTS + nodes.length() - 1
+  }
+  let check = @ir.SLOTS + nodes.length()
+  nodes.push(Check(address, high - low, false, true))
   let stores = []
   let mut sp = @ir.SP
   let mut pc = @ir.PC
@@ -120,7 +134,7 @@ fn covered_stores(steps : Array[@ir.Step], start : Int32) -> Fragment? {
     let store = step.stores[0]
     stores.push(@ir.Store::{
       ..store,
-      address: @ir.SLOTS + 2,
+      address: check,
       offset: offset - low,
       value: resolve(store.value),
     })
