@@ -25,6 +25,9 @@ typedef struct {
     /* Architectural slots, stop reason, fault address, lock base and mask. */
     uint64_t frame[128];
     unsigned section_code;
+    /* Private to this CPU while it owns the process map read lease. */
+    uint64_t cached_pages;
+    struct { uint64_t tag, host; } pages[64];
 } process_cpu;
 #define PROCESS_CPU_SIZE sizeof(process_cpu)
 
@@ -41,8 +44,8 @@ static inline void cpu_load_segment(process_regs *r,unsigned index,uint16_t sele
     case 5: r->gs=selector; break;
     }
 }
-/* Translations are local to a single region invocation. The process
- * publishes mapping changes through the epoch read by the dispatcher. */
+/* The data cache starts empty on each run. Executable snapshots are
+ * validated separately through the epoch read by the dispatcher. */
 static inline void cpu_set_root(process_cpu *p,uintptr_t root) { (void)p; (void)root; }
 static inline void cpu_flush(process_cpu *p,uint64_t start,uint64_t end) { (void)p; (void)start; (void)end; }
 #else

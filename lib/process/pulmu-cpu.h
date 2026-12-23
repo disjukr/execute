@@ -70,9 +70,24 @@ extern void pulmu_code_changed(void);
 
 EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
 {
+    /* Keep private data translations across calls and returns between
+     * generated regions. Check read and write permissions independently.
+     * Never cache a fault, section lease or executable write notification. */
+    process_cpu *cpu=active ? active->executing : NULL;
+    const uint64_t tag=(va&~(uint64_t)(PAGE-1))|access;
+    const unsigned slot=(unsigned)((va>>12)^(va>>18)^(access*17))&63;
+    const uint64_t bit=UINT64_C(1)<<slot;
+    const int cache=cpu && (access==READ || access==WRITE);
+    if (cache && (cpu->cached_pages&bit) && cpu->pages[slot].tag==tag)
+        return cpu->pages[slot].host;
     unsigned flags=0;
     const uint64_t host=pulmu_page_lookup(va,access,&flags);
     if (host==UINT64_MAX) return host;
+    if (cache && !flags) {
+        cpu->pages[slot].tag=tag;
+        cpu->pages[slot].host=host;
+        cpu->cached_pages|=bit;
+    }
     if (flags&1) {
         execute_section_access(active->executing,va,host,access==WRITE);
         if (access==EXEC) active->executing->section_code=1;
@@ -158,6 +173,7 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
     for (unsigned i=0;i<16;i++) __builtin_memcpy(f+88+2*i,r->ymm[i]+16,16);
     f[126]=(uintptr_t)&pulmu_memory_locks[0][0];
     f[127]=(PULMU_STRIPES-1)*sizeof(pulmu_memory_locks[0]);
+    cpu->cached_pages=0;
     active->executing=cpu;
     unsigned reason=0;
     while (cpu->budget) {
