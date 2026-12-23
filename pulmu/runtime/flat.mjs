@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { Compiler } from "./compiler.mjs";
 
-export const ABI = 1;
-export const PC = 16, CF = 17, REST = 23, XMM = 26, STOP = 58, FAULT = 59;
-export const FRAME_BYTES = 8 * (FAULT + 1);
+export const ABI = 2;
+export const PC = 16, CF = 17, REST = 23, XMM = 26, STOP = 58, FAULT = 59, LOCK = 60;
+export const FRAME_BYTES = 8 * (LOCK + 1);
 const bits = [0n, 2n, 4n, 6n, 7n, 11n];
 
 export function readFlags(frame) {
@@ -27,7 +27,7 @@ export class FlatCpu {
   #maximum;
   #options;
 
-  constructor(module, { memory, maximum, frame = 0n, offset, base, size, ...options }) {
+  constructor(module, { memory, maximum, frame = 0n, offset, base, size, lock = null, ...options }) {
     const limit = BigInt(memory.buffer.byteLength);
     const end = frame + BigInt(FRAME_BYTES);
     if (frame < 0n || frame % 8n || end > limit || offset < 0n || size < 0n ||
@@ -37,9 +37,13 @@ export class FlatCpu {
     this.#args = [frame, base, offset, size];
     this.#maximum = maximum;
     this.#compiler = new Compiler(module);
-    this.#options = options;
+    if (lock !== null && (lock < 0n || lock % 4n || lock + 4n > limit ||
+        (lock < end && frame < lock + 4n) || (size && lock < offset + size && offset < lock + 4n)))
+      throw new RangeError("Invalid Pulmu memory lock");
+    this.#options = { ...options, shared: lock !== null };
     this.memory = memory;
     this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);
+    this.frame[LOCK] = lock ?? 0n;
     this.data = new Uint8Array(memory.buffer, Number(offset), Number(size));
   }
 

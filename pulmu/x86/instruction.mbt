@@ -59,6 +59,9 @@ pub(all) enum Op {
   Extend(Operand, Operand, Int32, Bool)
   Lea(Operand, Address)
   Exchange(Operand, Operand)
+  ExchangeAdd(Operand, Operand)
+  CompareExchange(Operand, Operand)
+  Fence
   Binary(Alu, Operand, Operand)
   Unary(Alu, Operand)
   ByteSwap(Operand)
@@ -80,6 +83,7 @@ pub(all) struct Instruction {
   op : Op
   bits : Int32
   len : Int32
+  locked : Bool
 }
 
 ///|

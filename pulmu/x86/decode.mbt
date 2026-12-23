@@ -20,8 +20,23 @@ fn alu(group : Int32) -> Alu {
 }
 
 ///|
-fn Reader::done(self : Reader, op : Op, bits : Int32) -> Instruction {
-  { op, bits, len: self.pos - self.begin, }
+fn Reader::done(
+  self : Reader,
+  op : Op,
+  bits : Int32,
+) -> Instruction raise DecodeError {
+  if self.locked {
+    match op {
+      Binary(kind, Mem(_), _) if !(kind is (Cmp | Test)) => ()
+      Unary(_, Mem(_))
+      | Exchange(Mem(_), _)
+      | ExchangeAdd(Mem(_), _)
+      | CompareExchange(Mem(_), _) => ()
+      _ => raise Invalid
+    }
+  }
+  let locked = self.locked || op is Exchange(Mem(_), _)
+  { op, bits, len: self.pos - self.begin, locked, }
 }
 
 ///|
@@ -83,6 +98,25 @@ fn Reader::extended(
     return self.done(SetIf(b & 15, self.rm(self.byte(), 8)), 8)
   }
   match b {
+    0xae =>
+      match self.byte() {
+        0xe8 | 0xf0 | 0xf8 => self.done(Fence, width)
+        _ => raise Unsupported
+      }
+    0xb0 | 0xb1 | 0xc0 | 0xc1 => {
+      let bits = if (b & 1) == 0 { 8 } else { width }
+      let m = self.byte()
+      let dst = self.rm(m, bits)
+      let src = self.reg(m, bits)
+      self.done(
+        if b < 0xc0 {
+          CompareExchange(dst, src)
+        } else {
+          ExchangeAdd(dst, src)
+        },
+        bits,
+      )
+    }
     0x1f => {
       let m = self.byte()
       if group(m) != 0 {
@@ -119,6 +153,7 @@ pub fn decode(
     op16: false,
     rex: 0,
     rep: 0,
+    locked: false,
     segment: Flat,
   }
   let b = r.prefixes()

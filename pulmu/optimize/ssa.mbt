@@ -12,6 +12,9 @@ pub(all) struct Fragment {
 
 ///|
 fn effects(s : @ir.Step) -> Bool {
+  if s.barrier {
+    return true
+  }
   for n in s.nodes {
     if n is (Check(_, _, _, _) | Load(_, _, _)) {
       return true
@@ -108,6 +111,7 @@ fn fuse(steps : Array[@ir.Step], start : Int32, end : Int32) -> @ir.Step {
   }
   compact({
     ..steps[end - 1],
+    barrier: steps[start].barrier,
     pc: steps[start].pc,
     nodes: v.nodes,
     writes,

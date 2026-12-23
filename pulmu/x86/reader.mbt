@@ -10,6 +10,7 @@ priv struct Reader {
   mut op16 : Bool
   mut rex : Int32
   mut rep : Int32
+  mut locked : Bool
   mut segment : Segment
 }
 
@@ -66,7 +67,7 @@ fn Reader::prefixes(self : Reader) -> Int32 raise DecodeError {
       0x65 => self.segment = GS
       0x26 | 0x2e | 0x36 | 0x3e => self.segment = Flat
       0xf2 | 0xf3 => self.rep = b
-      0xf0 => raise Unsupported
+      0xf0 => self.locked = true
       _ => return b
     }
     // Only a REX immediately preceding the opcode is effective.

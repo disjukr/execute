@@ -4,11 +4,13 @@
 /// The compiler's own memory is never part of the generated module.
 priv struct Code {
   bytes : Array[Byte]
+  shared : Bool
+  mut held : Bool
 }
 
 ///|
-fn Code::new() -> Code {
-  { bytes: [], }
+fn Code::new(shared~ : Bool = false) -> Code {
+  { bytes: [], shared, held: false, }
 }
 
 ///|

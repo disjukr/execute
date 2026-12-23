@@ -91,6 +91,7 @@ pub(all) struct Step {
   pc : UInt64
   next : UInt64
   branches : Bool
+  barrier : Bool
 }
 
 ///|
@@ -162,14 +163,19 @@ fn Step::address(
 }
 
 ///|
-fn Step::read(self : Step, operand : @x86.Operand, bits : Int32) -> Int32 {
+fn Step::read(
+  self : Step,
+  operand : @x86.Operand,
+  bits : Int32,
+  write~ : Bool = false,
+) -> Int32 {
   match operand {
     Reg(i) => self.trim(i, bits)
     High(i) => self.trim(self.bin(Shr, i, self.lit(8UL)), 8)
     Imm(n) => self.lit(n & mask(bits))
     Xmm(i) => self.trim(XMM + 2 * i, bits)
     Mem(a) => {
-      let ptr = self.node(Check(self.address(a), bits / 8, false, false))
+      let ptr = self.node(Check(self.address(a), bits / 8, false, write))
       self.node(Load(ptr, 0, bits / 8))
     }
   }

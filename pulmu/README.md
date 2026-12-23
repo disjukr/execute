@@ -51,6 +51,16 @@ fragment can have memory effects only in its first instruction. A
 short instruction budget uses the original steps for the last prefix.
 At every exit the frame still contains all architectural values.
 
+Use a distinct frame for each worker. For concurrently accessed data,
+pass the same `lock` offset to all FlatCpu instances sharing that mapping.
+Reserve a zeroed, four-byte aligned word outside the data and frames.
+The shared mode serializes guest memory accesses, holding the word
+across an entire locked read-modify-write. This also covers operations
+that span an alignment or page boundary. Raw users of the generated
+module set `shared: true` at compile time and put the lock address in
+frame slot 60. Omit it only for single-owner data. The interpreter
+uses private storage.
+
 ## Development proofs
 
 With a supported SMT solver on PATH (tested with Z3 5.5.0), run

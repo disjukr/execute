@@ -54,7 +54,12 @@ test "all truncations, including trailing SIB and immediates" {
   }
   let overlong = b"\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x90"
   assert_true(failure(overlong) is Some(TooLong))
-  assert_true(failure(b"\xf0\x01\x10") is Some(Unsupported))
+  assert_true(@x86.decode(b"\xf0\x01\x10", 0).locked)
+  assert_true(@x86.decode(b"\x48\x87\x08", 0).locked)
+  assert_false(@x86.decode(b"\x48\x87\xc8", 0).locked)
+  assert_true(failure(b"\xf0\x01\xd0") is Some(Invalid))
+  assert_true(failure(b"\xf0\x39\x10") is Some(Invalid))
+  assert_true(failure(b"\xf0\x8b\x10") is Some(Invalid))
   assert_true(failure(b"\x8d\xc0") is Some(Invalid))
 }
 

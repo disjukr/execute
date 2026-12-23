@@ -34,13 +34,18 @@ pub fn entry(pc : UInt64) -> Unit {
 
 ///|
 #export_name("compile")
-pub fn compile(follow : Bool, maximum : UInt64, tier : Int32) -> Int32 {
+pub fn compile(
+  follow : Bool,
+  maximum : UInt64,
+  tier : Int32,
+  shared : Bool,
+) -> Int32 {
   let blocks = @cfg.discover(session.image, product.entries, follow~)
   product.entries.clear()
   product.bytes = if blocks.is_empty() {
     b""
   } else {
-    @wasm.emit(blocks, maximum, optimize=tier >= 2)
+    @wasm.emit(blocks, maximum, optimize=tier >= 2, shared~)
   }
   product.bytes.length()
 }

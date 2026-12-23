@@ -60,18 +60,26 @@ pub fn lift(
   ins : @x86.Instruction,
   pc : UInt64,
   long_mode~ : Bool = true,
-) -> Step raise @x86.DecodeError {
+) -> Step {
   let native = if long_mode { 64 } else { 32 }
   let next = (pc + ins.len.to_uint64()) & mask(native)
   let branches = ins.op
     is (Jump(_) | JumpIf(_, _) | Indirect(_, _) | Call(_) | Ret(_))
-  let s : Step = { nodes: [], writes: [], stores: [], pc, next, branches, }
+  let s : Step = {
+    nodes: [],
+    writes: [],
+    stores: [],
+    pc,
+    next,
+    branches,
+    barrier: ins.locked || ins.op is Fence,
+  }
   let w = ins.bits
   fn target(delta : Int32) -> Int32 {
     s.lit((next + delta.to_int64().reinterpret_as_uint64()) & mask(native))
   }
   match ins.op {
-    Nop => ()
+    Nop | Fence => ()
     Move(dst, src) => s.write(dst, s.read(src, w), w)
     Extend(dst, src, from, signed) => {
       let value = s.read(src, from)
@@ -85,19 +93,46 @@ pub fn lift(
     }
     Lea(dst, addr) => s.write(dst, s.address(addr, lea=true), w)
     Exchange(a, b) => {
-      // A memory XCHG needs atomic semantics even without LOCK.
-      if a is Mem(_) || b is Mem(_) {
-        raise @x86.Unsupported
-      }
-      let left = s.read(a, w)
+      let left = s.read(a, w, write=true)
       let right = s.read(b, w)
       s.write(a, right, w)
       s.write(b, left, w)
     }
+    ExchangeAdd(dst, src) => {
+      let a = s.read(dst, w, write=true)
+      let b = s.read(src, w)
+      s.write(src, a, w)
+      s.alu(Add, dst, a, b, w)
+    }
+    CompareExchange(dst, src) => {
+      let a = s.read(Reg(0), w)
+      let b = s.read(dst, w, write=true)
+      let v = s.read(src, w)
+      let success = s.bin(Eq, a, b)
+      s.alu(Cmp, Reg(0), a, b, w)
+      if dst != Reg(0) {
+        if w == 32 {
+          s.put(0, s.node(Select(success, 0, b)))
+        } else {
+          s.write(Reg(0), s.node(Select(success, a, b)), w)
+        }
+      }
+      if w == 32 && dst is Reg(index) {
+        s.put(index, s.node(Select(success, v, index)))
+      } else {
+        s.write(dst, s.node(Select(success, v, b)), w)
+      }
+    }
     Binary(kind, dst, src) =>
-      s.alu(kind, dst, s.read(dst, w), s.read(src, w), w)
+      s.alu(
+        kind,
+        dst,
+        s.read(dst, w, write=!(kind is (Cmp | Test))),
+        s.read(src, w),
+        w,
+      )
     Unary(kind, dst) => {
-      let v = s.read(dst, w)
+      let v = s.read(dst, w, write=true)
       if kind == Neg {
         s.alu(kind, dst, s.lit(0UL), v, w)
       } else {

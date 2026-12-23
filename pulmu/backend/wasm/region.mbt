@@ -15,13 +15,33 @@ fn Code::step(
   depth : Int32,
   count : Int32,
 ) -> Unit {
+  self.held = step.barrier && self.shared && !step.stores.is_empty()
+  if self.held {
+    self.acquire()
+  } else if step.barrier {
+    self.raw(b"\xfe\x03\x00")
+  }
   for i, node in step.nodes {
+    let protect = self.shared && !self.held && node is Load(_, _, _)
+    if protect {
+      self.acquire()
+    }
     self.node(node, depth)
     self.set(VALUE + @ir.SLOTS + i)
+    if protect {
+      self.release()
+    }
+  }
+  if self.shared && !self.held && !step.stores.is_empty() {
+    self.acquire()
   }
   for store in step.stores {
     self.store(store)
   }
+  if self.shared && !step.stores.is_empty() {
+    self.release()
+  }
+  self.held = false
   // Keep the right-hand sides on the operand stack until every source
   // register has been read. This also handles overlapping destinations.
   for (_, id) in step.writes {
@@ -56,8 +76,9 @@ pub fn emit(
   blocks : Array[@cfg.Block],
   maximum : UInt64,
   optimize~ : Bool = false,
+  shared~ : Bool = false,
 ) -> Bytes {
-  let c = Code::new()
+  let c = Code::new(shared~)
   let dirty = FixedArray::make(@ir.SLOTS, false)
   for slot in 0..<@ir.SLOTS {
     c.get(FRAME)

@@ -61,6 +61,9 @@ fn Code::on_fault(
   a : Int32,
 ) -> Unit {
   self.raw(b"\x04\x40")
+  if self.held {
+    self.release()
+  }
   self.lit(status.to_uint64())
   self.set(STOP)
   self.value(a)
