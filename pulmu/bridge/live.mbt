@@ -822,6 +822,8 @@ fn Live::revisit(
   pc : UInt64,
   epoch : UInt64,
   budget : UInt64,
+  resident : Bool,
+  continuous : Bool,
 ) -> UInt64? {
   let base = pc & 0xfffffffffffff000UL
   guard l.pages.get(base) is Some(page) &&
@@ -833,7 +835,9 @@ fn Live::revisit(
     return None
   }
   page.interpreted = true
-  l.cpu.restore(l.bus)
+  if !resident {
+    l.cpu.restore(l.bus)
+  }
   let n = l.interpret(page, image, budget, l.warmup, true)
   if l.cpu.stop is Outside && n != 0UL {
     page.exit_pc = Some(l.cpu.read(@ir.PC))
@@ -843,6 +847,7 @@ fn Live::revisit(
     // frame on a miss at the first instruction. After making progress,
     // look for a compiled successor before returning to the host.
     Promote if n == 0UL => return None
+    Outside | Promote if continuous => ()
     Promote => l.cpu.save(l.bus, reason(Outside), 0UL)
     // The caller may have entered on a different page. Resolve its
     // missing suffix against the actual decoder's window.
@@ -970,6 +975,12 @@ pub fn run_chain(
   let mut previous = start
   let links = l.links
   let mut tick = l.tick
+  let mut resident = false
+  // Only the direct epoch source can validate a transition without
+  // consulting the frame. Keep the interpreter's registers live until
+  // a compiled entry, a precise stop or a return to the dispatcher.
+  let epoch_word = process_epoch.val
+  let continuous = epoch_word != 0UL
   while true {
     // Keep a hit in the loop. Only cross the map and allocate a link
     // when this slot did not name the exact PC and mapping generation.
@@ -981,6 +992,10 @@ pub fn run_chain(
       l.refill(pc, epoch, slot, link)
     }
     let n = if resolved is Some(entry) {
+      if resident {
+        l.cpu.save(bus, reason(Outside), 0UL)
+        resident = false
+      }
       let count = (entry.code)(
         frame,
         entry.origin,
@@ -993,7 +1008,9 @@ pub fn run_chain(
       }
       count
     } else if l.warmup > 0 &&
-      l.revisit(pc, epoch, budget - retired) is Some(delta) {
+      l.revisit(pc, epoch, budget - retired, resident, continuous)
+      is Some(delta) {
+      resident = continuous && l.cpu.stop is (Outside | Promote)
       delta
     } else {
       l.caller = previous
@@ -1006,7 +1023,14 @@ pub fn run_chain(
       break
     }
     previous = pc
-    pc = next(frame, epoch)
+    pc = if resident {
+      if (bus.sync)(epoch_word, 3) != epoch {
+        break
+      }
+      l.cpu.read(@ir.PC)
+    } else {
+      next(frame, epoch)
+    }
     if pc == 0xffffffffffffffffUL {
       break
     }
@@ -1015,6 +1039,9 @@ pub fn run_chain(
       tick = EDGE_PERIOD
       l.sample_edge(previous, pc)
     }
+  }
+  if resident {
+    l.cpu.save(bus, reason(Outside), 0UL)
   }
   l.tick = tick
   retired
