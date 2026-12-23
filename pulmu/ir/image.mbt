@@ -25,7 +25,11 @@ pub fn Image::contains(self : Image, pc : UInt64) -> Bool {
 }
 
 ///|
-pub fn Image::step(self : Image, pc : UInt64) -> Step raise @x86.DecodeError {
+pub fn Image::step(
+  self : Image,
+  pc : UInt64,
+  retain~ : Bool = true,
+) -> Step raise @x86.DecodeError {
   if !self.contains(pc) {
     raise @x86.Truncated
   }
@@ -35,6 +39,18 @@ pub fn Image::step(self : Image, pc : UInt64) -> Step raise @x86.DecodeError {
   }
   let ins = @x86.decode(self.code, offset, long_mode=self.long_mode)
   let step = lift(ins, pc, long_mode=self.long_mode)
-  self.cache[offset] = step
+  if retain {
+    self.cache[offset] = step
+  }
   step
+}
+
+///|
+pub fn Image::discard(self : Image, pc : UInt64) -> Unit {
+  self.cache.remove((pc - self.base).to_int())
+}
+
+///|
+pub fn Image::cached(self : Image) -> Int32 {
+  self.cache.length()
 }

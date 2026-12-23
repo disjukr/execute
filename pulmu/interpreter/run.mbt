@@ -153,17 +153,12 @@ pub fn Cpu::run(
 ) -> UInt64 {
   self.stop = Budget
   let mut entry = true
+  let mut retain = true
   for retired = 0UL; retired < budget; retired = retired + 1UL {
     let pc = self.values[@ir.PC]
     if !image.contains(pc) || (self.bus is Some(_) && pc - image.base >= 4096UL) {
       self.stop = Outside
       return retired
-    }
-    let step = image.step(pc) catch {
-      e => {
-        self.stop = Decode(e)
-        return retired
-      }
     }
     if entry && visits is Some(counts) {
       let count = counts.get(pc).unwrap_or(0)
@@ -172,7 +167,16 @@ pub fn Cpu::run(
         return retired
       }
       if threshold > 0 {
+        // A one-shot block needs no persistent graph. Its second
+        // visit pays for retention until a successful JIT promotion.
+        retain = count > 0
         counts[pc] = count + 1
+      }
+    }
+    let step = image.step(pc, retain~) catch {
+      e => {
+        self.stop = Decode(e)
+        return retired
       }
     }
     entry = step.branches

@@ -78,6 +78,13 @@ pub fn compile(
   product.starts.clear()
   for block in blocks {
     product.starts.push(block.pc)
+    if paged {
+      // Wasm holds the executable form. An overlapping entry can
+      // always lift again from the immutable page if it needs the IR.
+      for step in block.steps {
+        session.image.discard(step.pc)
+      }
+    }
   }
   product.bytes = if blocks.is_empty() {
     b""
