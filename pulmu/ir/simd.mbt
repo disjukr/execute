@@ -18,6 +18,14 @@ pub fn lanes(op : @x86.Packed, w : Int32, a : UInt64, b : UInt64) -> UInt64 {
       Add => x + y
       Sub => x - y
       Mul => x * y
+      MulHighU => (x * y) >> 16
+      MulHighS => (((x ^ sign) - sign) * ((y ^ sign) - sign)) >> 16
+      MultiplyAdd => {
+        fn signed(v : UInt64) -> UInt64 {
+          ((v & 65535UL) ^ 32768UL) - 32768UL
+        }
+        signed(x) * signed(y) + signed(x >> 16) * signed(y >> 16)
+      }
       Equal => if x == y { m } else { 0UL }
       Greater => if gt { m } else { 0UL }
       MinU => if x < y { x } else { y }

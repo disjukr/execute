@@ -60,6 +60,9 @@ pub(all) enum Packed {
   Add
   Sub
   Mul
+  MulHighS
+  MulHighU
+  MultiplyAdd
   Equal
   Greater
   MinU

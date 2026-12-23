@@ -50,6 +50,18 @@ fn Code::packed(
           32 => 177
           _ => 209
         }
+      MulHighS | MulHighU => {
+        let low = if op == MulHighS { 188 } else { 190 }
+        self.with_index(0xfd, low)
+        self.vector(a, ah)
+        self.vector(b, bh)
+        self.with_index(0xfd, low + 1)
+        self.raw(
+          b"\xfd\x0d\x02\x03\x06\x07\x0a\x0b\x0e\x0f\x12\x13\x16\x17\x1a\x1b\x1e\x1f",
+        )
+        return
+      }
+      MultiplyAdd => 186
       Mul =>
         match width {
           16 => 149
