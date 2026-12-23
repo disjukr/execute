@@ -162,18 +162,56 @@ fn Code::translate(self : Code, write : Bool, depth : Int32) -> Int32 {
   self.page_tag()
   self.set(tag)
   let probe = self.probe && !self.held
-  if probe {
-    self.raw(b"\x02\x40")
+  // The lease cache certifies all the requested rights independently.
+  // A probe cannot fill the cache or perform a section or code callback.
+  fn cached(access : UInt64) -> Unit {
     self.get(FRAME)
     self.get(TARGET)
     self.lit(0xfffffffffffff000UL)
     self.op(0x83)
-    self.lit(if write { 2UL } else { 1UL })
+    self.lit(access)
     self.raw(b"\x84\x10")
     self.probe_calls.push(self.bytes.length())
     self.op(0)
     self.tee(frame)
-    self.raw(b"\x42\x7f\x52\x0d\x00")
+    self.raw(b"\x42\x7f\x52")
+  }
+  // Convert the aligned host frame to a delta only on a miss. Adding
+  // the full address wraps modulo 2^64, including on the top virtual
+  // page. Never include an executable alias bit in the delta.
+  fn delta() -> Unit {
+    self.get(frame)
+    if write {
+      self.lit(0xfffffffffffff000UL)
+      self.op(0x83)
+    }
+    self.get(TARGET)
+    self.lit(0xfffffffffffff000UL)
+    self.raw(b"\x83\x7d")
+  }
+  if probe {
+    // A pointer walk commonly reads a field and then writes another
+    // field of the same object. Populate both banks only on a complete
+    // read/write hit. A partial hit still uses ordinary read checks.
+    if !write &&
+      self.stripes is Window &&
+      self.bank >= STREAM_BANK &&
+      self.bank < SPLIT_BANK {
+      cached(3UL)
+      self.raw(b"\x04\x40")
+      self.get(tag)
+      self.set(tag + 3)
+      self.stripe(FRAME, frame)
+      self.tee(word)
+      self.set(word + 3)
+      delta()
+      self.tee(frame)
+      self.set(frame + 3)
+      self.raw(b"\x0c\x01\x0b")
+    }
+    self.raw(b"\x02\x40")
+    cached(if write { 2UL } else { 1UL })
+    self.raw(b"\x0d\x00")
   }
   if !self.held {
     self.publish_word()
@@ -209,17 +247,7 @@ fn Code::translate(self : Code, write : Bool, depth : Int32) -> Int32 {
     self.raw(b"\x83\x84")
     self.set(ALIAS)
   }
-  // Convert the aligned host frame to a delta only on a miss. Adding
-  // the full address to it wraps modulo 2^64, including on the top
-  // virtual page. Never include an executable alias bit in the delta.
-  self.get(frame)
-  if write {
-    self.lit(0xfffffffffffff000UL)
-    self.op(0x83)
-  }
-  self.get(TARGET)
-  self.lit(0xfffffffffffff000UL)
-  self.raw(b"\x83\x7d")
+  delta()
   self.set(frame)
   self.op(0x0b)
   self.get(frame)
