@@ -123,6 +123,16 @@ fn Code::step(
       continue
     }
     if self.outline &&
+      grouped_reads &&
+      !step.barrier &&
+      node is Check(a, 16, false, false) &&
+      pair_loads(step, @ir.SLOTS + i) is Some((low, high)) {
+      self.move_call(a, 16, None, low, depth, high=Some(high))
+      sampled = true
+      i += 1
+      continue
+    }
+    if self.outline &&
       !step.barrier &&
       scan is None &&
       !grouped_reads &&

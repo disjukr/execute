@@ -207,6 +207,30 @@ fn direct_move() -> Code {
 }
 
 ///|
+/// Grouped POPs and a following RET often have stack adjustments
+/// between the loads. Require exactly two contiguous, complete words.
+fn pair_loads(step : @ir.Step, ptr : Int32) -> (Int32, Int32)? {
+  let mut low = -1
+  let mut high = -1
+  for i, node in step.nodes {
+    if node is Load(source, offset, bytes) {
+      if source != ptr || bytes != 8 {
+        return None
+      }
+      if offset == 0 && low < 0 {
+        low = @ir.SLOTS + i
+      } else if offset == 8 && high < 0 {
+        high = @ir.SLOTS + i
+      } else {
+        return None
+      }
+    }
+  }
+  guard low >= 0 && high >= 0 else { return None }
+  Some((low, high))
+}
+
+///|
 /// A load returns a logical SSA value (possibly a pair in v128).
 /// A store instead returns the alias bit in the specified Wasm local.
 fn Code::move_call(
@@ -247,7 +271,14 @@ fn Code::move_call(
   c.op(0)
   c.set(STOP)
   if store is None {
-    if bytes == 16 {
+    if high is Some(hi) {
+      c.tee(VECTOR)
+      c.raw(b"\xfd\x1d\x00")
+      c.set(c.slot(result))
+      c.get(VECTOR)
+      c.raw(b"\xfd\x1d\x01")
+      c.set(c.slot(hi))
+    } else if bytes == 16 {
       c.vector_results(result - @ir.SLOTS)
     } else {
       c.set(c.slot(result))

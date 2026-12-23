@@ -81,9 +81,12 @@ fn Step::pop(
       false,
     ),
   )
+  // Keep the read next to its check so a scalar POP or RET can use
+  // one outlined access. Both writes still commit simultaneously.
+  let value = self.node(Load(address, 0, bytes))
   let sp = self.bin(Add, SP, self.lit((bytes + extra).to_uint64()))
   self.put(SP, self.trim(sp, native))
-  self.node(Load(address, 0, bytes))
+  value
 }
 
 ///|
