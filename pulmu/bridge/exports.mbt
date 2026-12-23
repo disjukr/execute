@@ -19,12 +19,42 @@ let session : Session = {
 ///|
 #export_name("begin")
 pub fn begin(size : Int32, data_base : UInt64, data_size : Int32) -> Unit {
+  session.code = []
+  begin_code(size)
+  session.cpu = @interpreter.Cpu::new(data_base, data_size)
+}
+
+///|
+/// Loading compiler input never allocates a shadow interpreter. The
+/// caller fills the entire buffer before seal copies it into an Image.
+#export_name("beginCode")
+pub fn begin_code(size : Int32) -> Unit {
   product.entries.clear()
   product.installed.clear()
   product.starts.clear()
   product.bytes = b""
-  session.code = FixedArray::make(size, 0)
-  session.cpu = @interpreter.Cpu::new(data_base, data_size)
+  if session.code.length() != size {
+    session.code = FixedArray::make(size, 0)
+  }
+}
+
+///|
+#export_name("putWords")
+pub fn put_words(
+  index : Int32,
+  a : UInt32,
+  b : UInt32,
+  c : UInt32,
+  d : UInt32,
+) -> Unit {
+  let bytes = session.code
+  guard index >= 0 && index <= bytes.length() - 16 else {
+    abort("short compiler input")
+  }
+  bytes.unsafe_write_uint32_le(index, a)
+  bytes.unsafe_write_uint32_le(index + 4, b)
+  bytes.unsafe_write_uint32_le(index + 8, c)
+  bytes.unsafe_write_uint32_le(index + 12, d)
 }
 
 ///|

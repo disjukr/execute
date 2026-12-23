@@ -154,3 +154,13 @@ pub fn compile(
 pub fn output(index : Int32) -> Byte {
   product.bytes[index]
 }
+
+///|
+#export_name("outputWord")
+pub fn output_word(index : Int32) -> UInt32 {
+  let bytes = product.bytes
+  guard index >= 0 && index <= bytes.length() - 4 else {
+    abort("short compiler output")
+  }
+  bytes.unsafe_read_uint32_le(index)
+}

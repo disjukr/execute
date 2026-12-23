@@ -10,8 +10,17 @@ export class Compiler {
 
   load(bytes, base, longMode = true) {
     const vm = this.#vm;
-    vm.begin(bytes.length, 0n, 0);
-    for (let i = 0; i < bytes.length; ++i) vm.putCode(i, bytes[i]);
+    vm.beginCode(bytes.length);
+    // Keep the compiler independent of the guest's shared Memory64.
+    // Transfer four words per call, including for unaligned PE slices.
+    let i = 0;
+    if (ArrayBuffer.isView(bytes) && bytes.BYTES_PER_ELEMENT === 1 && bytes.length >= 16) {
+      const src = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+      for (; i + 16 <= bytes.length; i += 16)
+        vm.putWords(i, src.getUint32(i, true), src.getUint32(i+4, true),
+          src.getUint32(i+8, true), src.getUint32(i+12, true));
+    }
+    for (; i < bytes.length; ++i) vm.putCode(i, bytes[i]);
     vm.seal(base, Number(longMode));
   }
 
@@ -60,7 +69,10 @@ export class Compiler {
   #output(size) {
     const vm = this.#vm;
     const bytes = new Uint8Array(size);
-    for (let i = 0; i < size; ++i) bytes[i] = vm.output(i);
+    const view = new DataView(bytes.buffer);
+    let i = 0;
+    for (; i + 4 <= size; i += 4) view.setUint32(i, vm.outputWord(i), true);
+    for (; i < size; ++i) bytes[i] = vm.output(i);
     return bytes;
   }
 }
