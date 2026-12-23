@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Scalar slots are unsigned 64-bit values. Flags that frequently have
+/// different lifetimes are separate. Each XMM occupies two adjacent slots.
+pub const SP = 4
+
+///|
+pub const PC = 16
+
+///|
+pub const CF = 17
+
+///|
+pub const PF = 18
+
+///|
+pub const AF = 19
+
+///|
+pub const ZF = 20
+
+///|
+pub const SF = 21
+
+///|
+pub const OF = 22
+
+///|
+pub const REST = 23
+
+///|
+pub const FS_BASE = 24
+
+///|
+pub const GS_BASE = 25
+
+///|
+pub const XMM = 26
+
+///|
+pub const SLOTS = 58
+
+///|
+#derive(Eq)
+pub(all) enum Binary {
+  Add
+  Sub
+  And
+  Or
+  Xor
+  Shl
+  Shr
+  Sar
+  Eq
+  Lt
+}
+
+///|
+/// Inputs 0..SLOTS-1 are the incoming state. Each node defines one
+/// new value. Check translates the entire access before the first load
+/// or store, including both halves of a 128-bit access.
+pub(all) enum Node {
+  Literal(UInt64)
+  Bin(Binary, Int32, Int32)
+  Select(Int32, Int32, Int32)
+  EvenParity(Int32)
+  ByteSwap(Int32, Int32)
+  Carry(Int32, Int32, UInt64, Int32)
+  Borrow(Int32, Int32, Int32)
+  Check(Int32, Int32, Bool, Bool)
+  Load(Int32, Int32, Int32)
+}
+
+///|
+pub(all) struct Store {
+  address : Int32
+  offset : Int32
+  bytes : Int32
+  value : Int32
+}
+
+///|
+/// Commit only after every possible fault. Register assignments at this
+/// boundary are simultaneous (including exchanges and indirect calls).
+pub(all) struct Step {
+  nodes : Array[Node]
+  writes : Array[(Int32, Int32)]
+  stores : Array[Store]
+  pc : UInt64
+  next : UInt64
+  branches : Bool
+}
+
+///|
+pub fn mask(bits : Int32) -> UInt64 {
+  0xffffffffffffffffUL >> (64 - bits)
+}
+
+///|
+fn Step::node(self : Step, op : Node) -> Int32 {
+  let id = SLOTS + self.nodes.length()
+  self.nodes.push(op)
+  id
+}
+
+///|
+fn Step::lit(self : Step, n : UInt64) -> Int32 {
+  self.node(Literal(n))
+}
+
+///|
+fn Step::bin(self : Step, op : Binary, a : Int32, b : Int32) -> Int32 {
+  self.node(Bin(op, a, b))
+}
+
+///|
+fn Step::trim(self : Step, v : Int32, bits : Int32) -> Int32 {
+  if bits == 64 {
+    v
+  } else {
+    self.bin(And, v, self.lit(mask(bits)))
+  }
+}
+
+///|
+fn Step::put(self : Step, slot : Int32, value : Int32) -> Unit {
+  for i, update in self.writes {
+    if update.0 == slot {
+      self.writes[i] = (slot, value)
+      return
+    }
+  }
+  self.writes.push((slot, value))
+}
+
+///|
+fn Step::address(
+  self : Step,
+  addr : @x86.Address,
+  lea~ : Bool = false,
+) -> Int32 {
+  let mut v = self.lit(addr.displacement.to_int64().reinterpret_as_uint64())
+  if addr.base >= 0 {
+    let base = if addr.base == PC { self.lit(self.next) } else { addr.base }
+    v = self.bin(Add, v, base)
+  }
+  if addr.index >= 0 {
+    let idx = self.bin(Shl, addr.index, self.lit(addr.shift.to_uint64()))
+    v = self.bin(Add, v, idx)
+  }
+  v = self.trim(v, addr.address_bits)
+  if lea {
+    return v
+  }
+  match addr.segment {
+    Flat => v
+    FS => self.bin(Add, FS_BASE, v)
+    GS => self.bin(Add, GS_BASE, v)
+  }
+}
+
+///|
+fn Step::read(self : Step, operand : @x86.Operand, bits : Int32) -> Int32 {
+  match operand {
+    Reg(i) => self.trim(i, bits)
+    High(i) => self.trim(self.bin(Shr, i, self.lit(8UL)), 8)
+    Imm(n) => self.lit(n & mask(bits))
+    Xmm(i) => self.trim(XMM + 2 * i, bits)
+    Mem(a) => {
+      let ptr = self.node(Check(self.address(a), bits / 8, false, false))
+      self.node(Load(ptr, 0, bits / 8))
+    }
+  }
+}
+
+///|
+fn Step::write(
+  self : Step,
+  operand : @x86.Operand,
+  value : Int32,
+  bits : Int32,
+) -> Unit {
+  let v = self.trim(value, bits)
+  match operand {
+    Reg(i) if bits >= 32 => self.put(i, v)
+    Reg(i) | High(i) => {
+      // Two writes to AL and AH in the same instruction must compose.
+      let mut old = i
+      for (slot, updated) in self.writes {
+        if slot == i {
+          old = updated
+        }
+      }
+      let shift = if operand is High(_) { 8 } else { 0 }
+      let kept = self.bin(And, old, self.lit((mask(bits) << shift).lnot()))
+      let inserted = if shift == 0 {
+        v
+      } else {
+        self.bin(Shl, v, self.lit(8UL))
+      }
+      self.put(i, self.bin(Or, kept, inserted))
+    }
+    Xmm(i) => {
+      self.put(XMM + 2 * i, v)
+      self.put(XMM + 2 * i + 1, self.lit(0UL))
+    }
+    Mem(a) => {
+      let address = self.node(Check(self.address(a), bits / 8, false, true))
+      self.stores.push({ address, offset: 0, bytes: bits / 8, value: v, })
+    }
+    Imm(_) => abort("immediate destination")
+  }
+}

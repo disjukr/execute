@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: MIT
+
+///|
+fn eval(op : @ir.Binary, a : UInt64, b : UInt64) -> UInt64 {
+  match op {
+    Add => a + b
+    Sub => a - b
+    And => a & b
+    Or => a | b
+    Xor => a ^ b
+    Shl => a << b.to_int()
+    Shr => a >> b.to_int()
+    Sar => (a.reinterpret_as_int64() >> b.to_int()).reinterpret_as_uint64()
+    Eq => (a == b).to_uint64()
+    Lt => (a < b).to_uint64()
+  }
+}
+
+///|
+fn swap(value : UInt64, bits : Int32) -> UInt64 {
+  let mut n = 0UL
+  for i = 0; i < bits; i = i + 8 {
+    n = (n << 8) | ((value >> i) & 255UL)
+  }
+  n
+}
+
+///|
+fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
+  let count = @ir.SLOTS + step.nodes.length()
+  if count > self.values.length() {
+    self.values = self.values.make_and_blit(
+      allocate_len=count,
+      init=0UL,
+      len=@ir.SLOTS,
+    )
+  }
+  let v = self.values
+  for i, node in step.nodes {
+    v[@ir.SLOTS + i] = match node {
+      Literal(n) => n
+      Bin(op, a, b) => eval(op, v[a], v[b])
+      Select(cond, yes, no) => if v[cond] != 0UL { v[yes] } else { v[no] }
+      EvenParity(a) => (((v[a] & 255UL).popcnt() & 1) == 0).to_uint64()
+      ByteSwap(a, bits) => swap(v[a], bits)
+      Carry(a, b, mask, cin) =>
+        @flags.carry(v[a], v[b], mask, v[cin] != 0UL).to_uint64()
+      Borrow(a, b, cin) => @flags.borrow(v[a], v[b], v[cin] != 0UL).to_uint64()
+      Check(a, bytes, aligned, write) => {
+        let addr = v[a]
+        if aligned && (addr & (bytes - 1).to_uint64()) != 0UL {
+          self.stop = Unaligned(addr)
+          return false
+        }
+        let offset = addr - self.data_base
+        if bytes > self.data.length() ||
+          offset > (self.data.length() - bytes).to_uint64() {
+          self.stop = if write { WriteFault(addr) } else { ReadFault(addr) }
+          return false
+        }
+        offset
+      }
+      Load(ptr, offset, bytes) => {
+        let addr = v[ptr].to_int() + offset
+        let mut n = 0UL
+        for k in 0..<bytes {
+          n = n | (self.data[addr + k].to_uint64() << (k * 8))
+        }
+        n
+      }
+    }
+  }
+  for store in step.stores {
+    let address = v[store.address].to_int() + store.offset
+    let value = v[store.value]
+    for k in 0..<store.bytes {
+      self.data[address + k] = (value >> (k * 8)).to_byte()
+    }
+  }
+  for i, entry in step.writes {
+    self.pending[i] = v[entry.1]
+  }
+  for i, entry in step.writes {
+    v[entry.0] = self.pending[i]
+  }
+  true
+}
+
+///|
+/// Stop before an unavailable instruction or an access that cannot complete.
+/// On return PC points to the next unretired instruction in every case.
+pub fn Cpu::run(self : Cpu, image : @ir.Image, budget : UInt64) -> UInt64 {
+  self.stop = Budget
+  for retired = 0UL; retired < budget; retired = retired + 1UL {
+    let pc = self.values[@ir.PC]
+    if !image.contains(pc) {
+      self.stop = Outside
+      return retired
+    }
+    let step = image.step(pc) catch {
+      e => {
+        self.stop = Decode(e)
+        return retired
+      }
+    }
+    if !self.execute(step) {
+      return retired
+    }
+  }
+  budget
+}
