@@ -161,7 +161,7 @@ fn Code::link(
     c.get(RETIRED)
     c.get(SINCE)
     c.op(0x7d)
-    c.lit(64UL)
+    c.lit(PUBLISH_INTERVAL)
     c.raw(b"\x5a\x04\x40")
     c.publish_word()
     c.op(0x0b)

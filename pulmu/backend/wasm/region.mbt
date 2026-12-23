@@ -21,8 +21,10 @@ fn Code::step(
   saved~ : Int32 = -1,
   cycle~ : @optimize.Cycle? = None,
   remember_store~ : Bool = false,
+  owned~ : Bool = false,
 ) -> Unit {
   self.single_page = single
+  self.held = owned
   if self.short_access {
     // The baseline has no loop-hoisted aliases. Materialize constants
     // at use sites without allocating temporary locals for them.
@@ -147,7 +149,7 @@ fn Code::step(
     if (self.batch || (self.paged && !self.shared)) && node is Check(a, _, _, _) {
       self.bank = translation_bank(step, a)
     }
-    if grouped_reads && self.shared && node is Load(ptr, _, _) {
+    if grouped_reads && self.shared && !self.held && node is Load(ptr, _, _) {
       if !sampled {
         self.sample_group(step, ptr)
         sampled = true
@@ -249,11 +251,20 @@ fn Code::step(
     self.value(plan.target)
     self.address(step.pc)
     self.op(0x51)
-    self.get(BUDGET)
-    self.get(RETIRED)
-    self.op(0x7d)
-    self.lit(count.to_uint64() * 2UL)
-    self.raw(b"\x5a\x71\x04\x40")
+    if owned {
+      self.get(RETIRED)
+      self.lit(count.to_uint64())
+      self.op(0x7c)
+      self.get(LOOP_LIMIT)
+      self.op(0x58)
+    } else {
+      self.get(BUDGET)
+      self.get(RETIRED)
+      self.op(0x7d)
+      self.lit(count.to_uint64() * 2UL)
+      self.op(0x5a)
+    }
+    self.raw(b"\x71\x04\x40")
     self.assign(plan.carry)
     self.retire(count)
     self.raw(b"\x0c\x01\x0b\x0b")
@@ -294,6 +305,28 @@ fn Code::save(self : Code, slot : Int32, index : Int32) -> Unit {
   self.get(FRAME)
   self.get(index)
   self.mem(0x37, 3, slot * 8)
+}
+
+///|
+/// The entry guard proved the first iteration fits. Check a single
+/// inclusive bound on each subsequent back edge. A wrapped publication
+/// deadline can only force an early return to the regular loop.
+fn Code::loop_limit(c : Code, count : Int32) -> Unit {
+  c.get(BUDGET)
+  c.lit(count.to_uint64())
+  c.op(0x7d)
+  c.set(LOOP_LIMIT)
+  if c.shared {
+    c.get(SINCE)
+    c.lit(PUBLISH_INTERVAL - 1UL)
+    c.op(0x7c)
+    c.tee(TARGET)
+    c.get(LOOP_LIMIT)
+    c.get(TARGET)
+    c.get(LOOP_LIMIT)
+    c.raw(b"\x54\x1b")
+    c.set(LOOP_LIMIT)
+  }
 }
 
 ///|
@@ -530,7 +563,7 @@ pub fn emit(
       let mut processed = 0
       let repeated = if cycle &&
         c.short_access &&
-        !c.shared &&
+        (!c.shared || c.batch) &&
         parts.length() > 1 &&
         compare is None {
         @optimize.store_cycle(block.steps)
@@ -539,7 +572,7 @@ pub fn emit(
       }
       let known = if cycle &&
         c.short_access &&
-        !c.shared &&
+        (!c.shared || (c.batch && block.steps.any(s => !s.stores.is_empty()))) &&
         parts.length() > 1 &&
         compare is None &&
         repeated is None {
@@ -591,6 +624,10 @@ pub fn emit(
             if node is Check(_, _, _, _) {
               c.get(c.slot(@ir.SLOTS + j))
               c.set(c.slot(saved))
+              if c.shared {
+                c.get(c.slot(@ir.SLOTS + j) + 1)
+                c.set(c.slot(saved) + 1)
+              }
               saved += 1
             }
           }
@@ -608,39 +645,63 @@ pub fn emit(
         // The first trip checked every permission, alignment, page
         // boundary and code alias. No callback can run in this loop.
         // Re-enter only for a full iteration at the exact header PC.
+        if c.shared {
+          // Each saved pointer must be protected by the same stripe
+          // we still own after the original store. A miss takes the
+          // ordinary path with all of its lock transitions.
+          c.raw(b"\x02\x40")
+          c.get(OWNER)
+          c.raw(b"\x50\x0d\x00")
+          for i, fragment in parts {
+            let mut saved = starts[i]
+            for n in fragment.step.nodes {
+              if n is Check(_, _, _, _) {
+                c.owned(saved)
+                c.raw(b"\x45\x0d\x00")
+                saved += 1
+              }
+            }
+          }
+        }
+        c.loop_limit(block.steps.length())
         c.raw(b"\x03\x40")
         c.value(@ir.PC)
         c.address(block.pc)
         c.op(0x51)
-        c.get(BUDGET)
         c.get(RETIRED)
-        c.op(0x7d)
-        c.lit(block.steps.length().to_uint64())
-        c.raw(b"\x5a\x71\x04\x40")
+        c.get(LOOP_LIMIT)
+        c.raw(b"\x58\x71\x04\x40")
         for i, fragment in parts {
           c.step(
             fragment.step,
-            depth + 2,
+            depth + 2 + c.shared.to_int(),
             fragment.end - fragment.start,
             grouped_reads=fragment.grouped_reads,
             saved=starts[i],
+            owned=c.shared,
           )
         }
         c.raw(b"\x0c\x01\x0b\x0b")
+        if c.shared {
+          c.op(0x0b)
+        }
       }
       if repeated is Some((body, plan)) {
         // The first trip took the normal precise path. A side exit on
         // the checked store, including a code write, never reaches here.
         let count = block.steps.length()
+        c.loop_limit(count)
         c.value(@ir.PC)
         c.address(block.pc)
         c.op(0x51)
-        c.get(BUDGET)
+        if c.shared {
+          c.owned_store()
+          c.op(0x71)
+        }
         c.get(RETIRED)
-        c.op(0x7d)
-        c.lit(count.to_uint64())
-        c.raw(b"\x5a\x71\x04\x40")
-        c.step(body, depth + 1, count, cycle=Some(plan))
+        c.get(LOOP_LIMIT)
+        c.raw(b"\x58\x71\x04\x40")
+        c.step(body, depth + 1, count, cycle=Some(plan), owned=c.shared)
         c.op(0x0b)
       }
     } else {

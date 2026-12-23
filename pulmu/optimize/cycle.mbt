@@ -22,9 +22,9 @@ pub fn cycle(s : @ir.Step) -> Cycle? {
 }
 
 ///|
-/// A peeled iteration on a private CPU established an in-page writable
-/// translation and excluded code aliases. Keep every store, reusing that
-/// pointer only when it is the loop's sole effect and cannot change.
+/// The first iteration established a writable translation and excluded
+/// code aliases. Shared callers must also hold its stripe. Keep every
+/// store, reusing the pointer only when it is invariant and the only effect.
 pub fn store_cycle(steps : Array[@ir.Step]) -> (@ir.Step, Cycle)? {
   guard steps.length() > 1 else { return None }
   let mut count = 0

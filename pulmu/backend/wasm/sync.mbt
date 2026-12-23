@@ -7,6 +7,11 @@ const LOCK_LOW = 19
 const LOCK_HIGH = 20
 
 ///|
+/// Recheck ownership between short batches even when a back edge
+/// never leaves the generated code.
+const PUBLISH_INTERVAL = 1024UL
+
+///|
 /// Use a read-only poll while another thread owns the word. Repeated
 /// failed exchanges would bounce the cache line between all contenders.
 fn Code::spin(self : Code, word : Int32, stamp~ : Int32 = STAMP) -> Unit {
@@ -162,6 +167,15 @@ fn Code::owned(self : Code, ptr : Int32) -> Unit {
 }
 
 ///|
+fn Code::owned_store(self : Code) -> Unit {
+  self.stripe(FRAME, SAVED_PTR)
+  self.lit(1UL)
+  self.op(0x7c)
+  self.get(OWNER)
+  self.op(0x51)
+}
+
+///|
 fn Code::publish_word(self : Code) -> Unit {
   if self.batch {
     self.get(OWNER)
@@ -310,6 +324,12 @@ fn Code::sample_group(self : Code, step : @ir.Step, ptr : Int32) -> Unit {
       }
     }
   }
+  if self.batch {
+    self.owned(ptr)
+    self.raw(b"\x04\x40")
+    read()
+    self.op(0x05)
+  }
   self.publish_word()
   self.raw(b"\x02\x40\x02\x40")
   self.begin_sample(ptr)
@@ -320,6 +340,9 @@ fn Code::sample_group(self : Code, step : @ir.Step, ptr : Int32) -> Unit {
   read()
   self.unlock(LOCK_LOW)
   self.op(0x0b)
+  if self.batch {
+    self.op(0x0b)
+  }
 }
 
 ///|

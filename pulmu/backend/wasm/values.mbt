@@ -67,7 +67,10 @@ const SPLIT_BANK : Int32 = BANK + 3 * 6
 const SAVED_PTR : Int32 = SPLIT_BANK + 6
 
 ///|
-const VALUE : Int32 = SAVED_PTR + 1
+const LOOP_LIMIT : Int32 = SAVED_PTR + 1
+
+///|
+const VALUE : Int32 = LOOP_LIMIT + 1
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
