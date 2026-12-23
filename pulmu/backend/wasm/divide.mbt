@@ -61,7 +61,7 @@ fn Code::quotient(self : Code, hi : Int32, lo : Int32, d : Int32) -> Unit {
   self.get(ITERATIONS)
   self.lit(1UL)
   self.op(0x7d)
-  self.with_index(0x22, ITERATIONS)
+  self.tee(ITERATIONS)
   self.raw(b"\xa7\x0d\x00\x0b")
   self.get(QUOTIENT)
   self.op(0x0b)

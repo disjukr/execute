@@ -10,7 +10,8 @@ priv struct Code {
   relocate : (UInt64, Bool)?
   mut held : Bool
   mut single_page : Array[Int32]?
-  mut simd : Bool
+  locals : Array[Int32]
+  mut next_local : Int32
   mut fp : Bool
   assists : Array[Int32]
   lock_calls : Array[Int32]
@@ -19,6 +20,7 @@ priv struct Code {
 
 ///|
 fn Code::new(
+  compact~ : Bool = false,
   shared~ : Bool = false,
   paged~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
@@ -31,7 +33,12 @@ fn Code::new(
     relocate,
     held: false,
     single_page: None,
-    simd: false,
+    locals: if compact {
+      [0, 1, 2, 3, 4, -1]
+    } else {
+      []
+    },
+    next_local: 5,
     fp: false,
     assists: [],
     lock_calls: [],
@@ -97,16 +104,40 @@ fn Code::address(self : Code, pc : UInt64) -> Unit {
 }
 
 ///|
+/// Assign dense local numbers on first use. The frame slot, a possible
+/// second page for a checked address and each SSA temporary keep stable
+/// logical IDs during emission. Unused IDs cost no Wasm stack space.
+/// Helper bodies with an explicit local layout bypass this mapping.
+fn Code::local_index(self : Code, id : Int32) -> Int32 {
+  if self.locals.is_empty() || id < 5 {
+    return id
+  }
+  while id >= self.locals.length() {
+    self.locals.push(-1)
+  }
+  if self.locals[id] < 0 {
+    self.locals[id] = self.next_local
+    self.next_local += 1
+  }
+  self.locals[id]
+}
+
+///|
+fn Code::tee(self : Code, idx : Int32) -> Unit {
+  self.with_index(0x22, self.local_index(idx))
+}
+
+///|
 fn Code::get(self : Code, idx : Int32) -> Unit {
   if idx >= VALUE && idx < VALUE + @ir.SLOTS {
     self.used[idx - VALUE] = true
   }
-  self.with_index(0x20, idx)
+  self.with_index(0x20, self.local_index(idx))
 }
 
 ///|
 fn Code::set(self : Code, idx : Int32) -> Unit {
-  self.with_index(0x21, idx)
+  self.with_index(0x21, self.local_index(idx))
 }
 
 ///|
@@ -130,12 +161,7 @@ fn Code::payload(self : Code, contents : Code) -> Unit {
 /// (frame, guest base, mapping in host memory, size, budget) -> retired.
 /// The caller supplies the actual memory descriptor and disjoint frame
 /// and guest storage inside the imported memory.
-fn Code::finish(
-  self : Code,
-  locals : Int32,
-  maximum : UInt64,
-  private_memory : Bool,
-) -> Bytes {
+fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let imports = Code::new()
@@ -196,14 +222,25 @@ fn Code::finish(
   m.raw(b"\x07\x05\x01\x01f\x00")
   m.op(imported)
   let function = Code::new()
-  if self.simd {
-    function.raw(b"\x02\x01\x7b")
-    function.uint(locals - 1)
-  } else {
+  let vector = self.locals[VECTOR]
+  if vector < 0 {
     function.op(1)
-    function.uint(locals)
+    function.uint(self.next_local - 5)
+    function.op(0x7e)
+  } else {
+    let before = vector - 5
+    let after = self.next_local - vector - 1
+    function.op(1 + (before > 0).to_int() + (after > 0).to_int())
+    if before > 0 {
+      function.uint(before)
+      function.op(0x7e)
+    }
+    function.raw(b"\x01\x7b")
+    if after > 0 {
+      function.uint(after)
+      function.op(0x7e)
+    }
   }
-  function.op(0x7e)
   // Propagate a slot through every exit only when it can participate in
   // this region. A dirty slot can still be read at a side exit before
   // its first write. The epilogue's local.get marks those slots too.
@@ -211,7 +248,7 @@ fn Code::finish(
     if used {
       function.get(FRAME)
       function.mem(0x29, 3, slot * 8)
-      function.set(VALUE + slot)
+      function.set(self.locals[VALUE + slot])
     }
   }
   function.bytes.append(self.bytes)

@@ -2,7 +2,6 @@
 
 ///|
 fn Code::vector(self : Code, lo : Int32, hi : Int32) -> Unit {
-  self.simd = true
   self.value(lo)
   self.raw(b"\xfd\x12")
   if lo != hi {
@@ -28,7 +27,6 @@ fn Code::packed(
   } else if op is (MulEvenU | MulEvenS) {
     // Pack dwords 0 and 2 in the low half for i64x2.extmul_low_i32x4.
     for (lo, hi) in [(a, ah), (b, bh)] {
-      self.simd = true
       self.value(lo)
       self.op(0xa7)
       self.raw(b"\xfd\x11")
@@ -166,8 +164,7 @@ fn Code::pair(
       bh < @ir.SLOTS + i => self.packed(op, w, a, ah, b, bh)
     _ => return false
   }
-  self.simd = true
-  self.with_index(0x22, VECTOR)
+  self.tee(VECTOR)
   self.raw(b"\xfd\x1d\x00")
   self.set(self.slot(@ir.SLOTS + i))
   self.get(VECTOR)

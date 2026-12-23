@@ -120,7 +120,7 @@ pub fn emit(
   paged~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
 ) -> Bytes {
-  let c = Code::new(shared~, paged~, relocate~)
+  let c = Code::new(compact=true, shared~, paged~, relocate~)
   if relocate is Some(_) {
     c.get(BASE)
     c.set(ORIGIN)
@@ -132,7 +132,6 @@ pub fn emit(
     c.set(SIZE)
   }
   let dirty = FixedArray::make(@ir.SLOTS, false)
-  let mut scratch = 0
   c.raw(b"\x02\x40\x03\x40")
   c.yield_if_spent(1)
   let plans = if optimize && paged && deopt {
@@ -210,9 +209,6 @@ pub fn emit(
             c.compare_tail(plan)
           }
         }
-        if scratch < fragment.step.nodes.length() {
-          scratch = fragment.step.nodes.length()
-        }
       }
     } else {
       for i, step in block.steps {
@@ -223,9 +219,6 @@ pub fn emit(
       }
     }
     for step in block.steps {
-      if scratch < step.nodes.length() {
-        scratch = step.nodes.length()
-      }
       for (slot, _) in step.writes {
         dirty[slot] = true
       }
@@ -245,9 +238,5 @@ pub fn emit(
   c.save(@ir.SLOTS + 1, FAULT)
   c.get(RETIRED)
   c.op(0x0b)
-  c.finish(
-    VALUE - 5 + @ir.SLOTS + scratch * (if paged { 2 } else { 1 }),
-    maximum,
-    private_memory,
-  )
+  c.finish(maximum, private_memory)
 }

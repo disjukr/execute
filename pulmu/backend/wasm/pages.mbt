@@ -45,7 +45,7 @@ fn Code::translate(self : Code, write : Bool, depth : Int32) -> Unit {
   self.op(0x41)
   self.op(if write { 2 } else { 1 })
   self.raw(b"\x10\x00")
-  self.with_index(0x22, frame)
+  self.tee(frame)
   self.lit(0xffffffffffffffffUL)
   self.raw(b"\x51\x04\x40")
   if self.held {
@@ -112,7 +112,7 @@ fn Code::map_operand(
   if self.shared {
     // For one-page operands both lock inputs select the same stripe.
     // A successful split translation below replaces the second pointer.
-    self.with_index(0x22, self.slot(id) + 1)
+    self.tee(self.slot(id) + 1)
   }
   if self.may_split(id, bytes) {
     self.set(FIRST)
