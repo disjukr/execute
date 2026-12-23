@@ -274,6 +274,29 @@ fn Reader::extended(
         _ => raise Unsupported
       }
     0x05 if self.long_mode => self.done(System(Syscall), width)
+    0x0d | 0x18 => {
+      // Prefetch hints consume the whole addressing form. They do not
+      // probe a data page or deliver an access fault for the operand.
+      guard self.rm(self.byte(), 8) is Mem(_) else { raise Invalid }
+      self.done(Nop, width)
+    }
+    0xc3 if !self.op16 => {
+      let m = self.byte()
+      let dst = self.rm(m, width)
+      guard dst is Mem(_) else { raise Invalid }
+      self.done(Move(dst, self.reg(m, width)), width)
+    }
+    0xe7 if !self.op16 => {
+      let m = self.byte()
+      let dst = self.rm(m, 64)
+      guard dst is Mem(_) else { raise Invalid }
+      self.done(Mmx(dst, Mm(group(m)), None), 64)
+    }
+    0x2b | 0xe7 => {
+      let (src, dst) = self.xmm_pair()
+      guard dst is Mem(_) else { raise Invalid }
+      self.done(VectorMove(dst, Xmm(src), true), 128)
+    }
     0x31 => self.done(System(ReadClock), width)
     0xc7 => {
       let m = self.byte()
