@@ -25,6 +25,17 @@ fn Code::packed(
   if op == AndNot {
     self.vector(b, bh)
     self.vector(a, ah)
+  } else if op is (MulEvenU | MulEvenS) {
+    // Pack dwords 0 and 2 in the low half for i64x2.extmul_low_i32x4.
+    for (lo, hi) in [(a, ah), (b, bh)] {
+      self.simd = true
+      self.value(lo)
+      self.op(0xa7)
+      self.raw(b"\xfd\x11")
+      self.value(hi)
+      self.op(0xa7)
+      self.raw(b"\xfd\x1c\x01")
+    }
   } else {
     self.vector(a, ah)
     self.vector(b, bh)
@@ -62,6 +73,8 @@ fn Code::packed(
         return
       }
       MultiplyAdd => 186
+      MulEvenS => 220
+      MulEvenU => 222
       Mul =>
         match width {
           16 => 149

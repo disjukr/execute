@@ -149,6 +149,8 @@ fn packed_kind(b : Int32) -> (Packed, Int32)? {
     0xe4 => Some((MulHighU, 16))
     0xe5 => Some((MulHighS, 16))
     0xf5 => Some((MultiplyAdd, 32))
+    0xf4 => Some((MulEvenU, 64))
+    0x128 => Some((MulEvenS, 64))
     0xd5 => Some((Mul, 16))
     0x140 => Some((Mul, 32))
     0x74 => Some((Equal, 8))

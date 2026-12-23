@@ -68,6 +68,8 @@ pub(all) enum Packed {
   MulHighS
   MulHighU
   MultiplyAdd
+  MulEvenS
+  MulEvenU
   Equal
   Greater
   MinU

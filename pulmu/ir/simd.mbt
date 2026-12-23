@@ -18,6 +18,13 @@ pub fn lanes(op : @x86.Packed, w : Int32, a : UInt64, b : UInt64) -> UInt64 {
       Add => x + y
       Sub => x - y
       Mul => x * y
+      MulEvenU => (x & 0xffffffffUL) * (y & 0xffffffffUL)
+      MulEvenS => {
+        fn sext(v : UInt64) -> UInt64 {
+          ((v & 0xffffffffUL) ^ 0x80000000UL) - 0x80000000UL
+        }
+        sext(x) * sext(y)
+      }
       MulHighU => (x * y) >> 16
       MulHighS => (((x ^ sign) - sign) * ((y ^ sign) - sign)) >> 16
       MultiplyAdd => {
