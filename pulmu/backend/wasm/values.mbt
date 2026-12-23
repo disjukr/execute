@@ -126,6 +126,19 @@ fn Code::on_fault(
 }
 
 ///|
+fn Code::require_aligned(
+  self : Code,
+  depth : Int32,
+  a : Int32,
+  bytes : Int32,
+) -> Unit {
+  self.value(a)
+  self.lit((bytes - 1).to_uint64())
+  self.raw(b"\x83\x50\x45")
+  self.on_fault(depth, 6, a)
+}
+
+///|
 /// Use subtraction for both range tests, so the last byte never
 /// wraps through zero. The region owner validates the host mapping.
 fn Code::check(
@@ -138,10 +151,7 @@ fn Code::check(
   id : Int32,
 ) -> Unit {
   if aligned {
-    self.value(a)
-    self.lit((bytes - 1).to_uint64())
-    self.raw(b"\x83\x50\x45")
-    self.on_fault(depth, 6, a)
+    self.require_aligned(depth, a, bytes)
   }
   if self.paged {
     self.map_operand(depth, a, bytes, write, id)

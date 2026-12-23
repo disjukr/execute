@@ -61,34 +61,53 @@ fn Code::step(
       !step.barrier &&
       scan is None &&
       !grouped_reads &&
-      node is Check(a, bytes, false, write) &&
-      bytes is (1 | 2 | 4 | 8) {
+      node is Check(a, bytes, aligned, write) &&
+      bytes is (1 | 2 | 4 | 8 | 16) {
+      let ptr = @ir.SLOTS + i
+      let wide = bytes == 16
+      let width = if wide { 8 } else { bytes }
+      let next = i + (if wide { 3 } else { 2 })
+      // A vector has two consecutive projections of the same check.
+      // Both halves must be available before either can escape.
       if !write &&
-        i + 1 < step.nodes.length() &&
+        next <= step.nodes.length() &&
         step.stores.is_empty() &&
-        step.nodes[i + 1] is Load(ptr, 0, length) &&
-        ptr == @ir.SLOTS + i &&
-        length == bytes &&
-        !step.nodes[i + 2:].any(n => n is Load(addr, _, _) && addr == ptr) {
-        self.scalar_call(a, bytes, None, self.slot(ptr + 1), depth)
-        i += 2
+        step.nodes[i + 1] is Load(lo, 0, len) &&
+        lo == ptr &&
+        len == width &&
+        (!wide || (step.nodes[i + 2] is Load(hi, 8, 8) && hi == ptr)) &&
+        !step.nodes[next:].any(n => n is Load(addr, _, _) && addr == ptr) {
+        if aligned {
+          self.require_aligned(depth, a, bytes)
+        }
+        let high = if wide { Some(self.slot(ptr + 2)) } else { None }
+        self.move_call(a, bytes, None, self.slot(ptr + 1), depth, high~)
+        i = next
         continue
       }
       // Delay a plain store only across pure expressions. An RMW,
       // another check or any possible trap keeps the original order.
       if write &&
-        step.stores.length() == 1 &&
+        step.stores.length() == (if wide { 2 } else { 1 }) &&
+        step.stores[0].address == ptr &&
+        step.stores[0].offset == 0 &&
+        step.stores[0].bytes == width &&
+        (
+          !wide ||
+          (
+            step.stores[1] is { address: hi, offset: 8, bytes: 8, .. } &&
+            hi == ptr
+          )
+        ) &&
         step.nodes[i + 1:].all(n => {
           n is (CodeAddress(_) | Literal(_) | Bin(_, _, _) | Select(_, _, _))
         }) {
-        let store = step.stores[0]
-        if store.address == @ir.SLOTS + i &&
-          store.bytes == bytes &&
-          store.offset == 0 {
-          move_to = Some(a)
-          i += 1
-          continue
+        if aligned {
+          self.require_aligned(depth, a, bytes)
         }
+        move_to = Some(a)
+        i += 1
+        continue
       }
     }
     if self.short_access && node is (Literal(_) | CodeAddress(_)) {
@@ -150,7 +169,18 @@ fn Code::step(
   }
   if move_to is Some(a) {
     let store = step.stores[0]
-    self.scalar_call(a, store.bytes, Some(store.value), ALIAS, depth)
+    if step.stores.length() == 2 {
+      self.move_call(
+        a,
+        16,
+        Some(store.value),
+        ALIAS,
+        depth,
+        high=Some(step.stores[1].value),
+      )
+    } else {
+      self.move_call(a, store.bytes, Some(store.value), ALIAS, depth)
+    }
   } else if self.shared &&
     !self.held &&
     self.paged &&

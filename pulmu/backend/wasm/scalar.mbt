@@ -3,13 +3,18 @@
 ///|
 /// Outlined moves use a typed Wasm call. A successful read returns its
 /// value, a write the alias bit. Failure returns a fault address instead.
-fn scalar_access(index : Int32) -> Code {
-  let write = index >= 4
-  let width = 1 << (index & 3)
+fn move_access(index : Int32) -> Code {
+  let wide = index >= 8
+  let write = index == 9 || (index >= 4 && index < 8)
+  let width = if wide { 16 } else { 1 << (index & 3) }
   let c = Code::new(short_access=true, versioned=true)
   // 0 frame, 1 address, 2 input, 3 translation, 4 stripe, 5 stamp,
   // 6 pointer, 7 result.
-  c.raw(b"\x01\x05\x7e")
+  if wide {
+    c.raw(b"\x02\x04\x7e\x01\x7b")
+  } else {
+    c.raw(b"\x01\x05\x7e")
+  }
   if width > 1 {
     c.get(1)
     c.lit(4095UL)
@@ -18,6 +23,9 @@ fn scalar_access(index : Int32) -> Code {
     c.raw(b"\x56\x04\x40")
     c.get(0)
     c.mem(0x29, 3, @ir.PC * 8)
+    if wide {
+      c.raw(b"\xfd\x12")
+    }
     c.lit(26UL)
     c.raw(b"\x0f\x0b")
   }
@@ -27,6 +35,9 @@ fn scalar_access(index : Int32) -> Code {
   c.tee(3)
   c.raw(b"\x42\x7f\x51\x04\x40")
   c.get(1)
+  if wide {
+    c.raw(b"\xfd\x12")
+  }
   c.lit(if write { 8UL } else { 7UL })
   c.raw(b"\x0f\x0b")
   c.get(3)
@@ -44,26 +55,38 @@ fn scalar_access(index : Int32) -> Code {
     c.spin(4, stamp=5)
     c.get(6)
     c.get(2)
-    c.mem([0x3c, 0x3d, 0x3e, 0x37][index - 4], 0, 0)
+    if wide {
+      c.raw(b"\xfd\x0b\x00\x00")
+    } else {
+      c.mem([0x3c, 0x3d, 0x3e, 0x37][index - 4], 0, 0)
+    }
     c.unlock(4, scratch=5, stamp=5)
     c.get(3)
     c.lit(1UL)
     c.op(0x83)
+    if wide {
+      c.raw(b"\xfd\x12")
+    }
   } else {
-    let op = [0x31, 0x33, 0x35, 0x29][index]
+    fn read() -> Unit {
+      c.get(6)
+      if wide {
+        c.raw(b"\xfd\x00\x00\x00")
+      } else {
+        c.mem([0x31, 0x33, 0x35, 0x29][index], 0, 0)
+      }
+    }
     c.raw(b"\x02\x40")
     c.stripe(0, 3)
     c.start_generation(4, 5)
-    c.get(6)
-    c.mem(op, 0, 0)
+    read()
     c.set(7)
     c.end_sample(word=4, generation=5)
     c.raw(b"\x04\x40")
     c.get(7)
     c.raw(b"\x42\x00\x0f\x0b\x0b")
     c.spin(4, stamp=5)
-    c.get(6)
-    c.mem(op, 0, 0)
+    read()
     c.unlock(4, scratch=5, stamp=5)
   }
   c.raw(b"\x42\x00\x0b")
@@ -71,27 +94,52 @@ fn scalar_access(index : Int32) -> Code {
 }
 
 ///|
-fn Code::scalar_call(
+fn Code::move_call(
   c : Code,
   a : Int32,
   bytes : Int32,
   store : Int32?,
   result : Int32,
   depth : Int32,
+  high~ : Int32? = None,
 ) -> Unit {
   c.publish_word()
   c.get(FRAME)
   c.value(a)
   if store is Some(id) {
-    c.value(id)
+    if high is Some(hi) {
+      c.vector(id, hi)
+    } else {
+      c.value(id)
+    }
   } else {
     c.lit(0UL)
+    if high is Some(_) {
+      c.raw(b"\xfd\x12")
+    }
   }
   c.op(0x10)
-  let index = bytes.ctz() + (if store is Some(_) { 4 } else { 0 })
-  c.scalar_calls.push((c.bytes.length(), index))
+  let index = if bytes == 16 {
+    if store is Some(_) {
+      9
+    } else {
+      8
+    }
+  } else {
+    bytes.ctz() + (if store is Some(_) { 4 } else { 0 })
+  }
+  c.move_calls.push((c.bytes.length(), index))
   c.op(0)
   c.set(STOP)
+  if high is Some(hi) {
+    if store is None {
+      c.tee(VECTOR)
+      c.raw(b"\xfd\x1d\x01")
+      c.set(hi)
+      c.get(VECTOR)
+    }
+    c.raw(b"\xfd\x1d\x00")
+  }
   c.set(result)
   c.get(STOP)
   c.raw(b"\x50\x45\x04\x40")

@@ -29,7 +29,7 @@ priv struct Code {
   split_calls : Array[Int32]
   read_calls : Array[Int32]
   version_calls : Array[Int32]
-  scalar_calls : Array[(Int32, Int32)]
+  move_calls : Array[(Int32, Int32)]
   mut outline : Bool
 }
 
@@ -74,7 +74,7 @@ fn Code::new(
     split_calls: [],
     read_calls: [],
     version_calls: [],
-    scalar_calls: [],
+    move_calls: [],
     outline: false,
   }
 }
@@ -213,15 +213,15 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   let assist_index = pages_fn + (if self.fp { 2 } else { 0 })
   let version_index = assist_index +
     (if self.assists.is_empty() { 0 } else { 1 })
-  let scalar_index = version_index + (!self.version_calls.is_empty()).to_int()
-  let mut imported = scalar_index
-  let scalar_ids = FixedArray::make(8, -1)
-  for (offset, index) in self.scalar_calls {
-    if scalar_ids[index] < 0 {
-      scalar_ids[index] = imported
+  let move_index = version_index + (!self.version_calls.is_empty()).to_int()
+  let mut imported = move_index
+  let move_ids = FixedArray::make(10, -1)
+  for (offset, index) in self.move_calls {
+    if move_ids[index] < 0 {
+      move_ids[index] = imported
       imported += 1
     }
-    self.bytes[offset] = scalar_ids[index].to_byte()
+    self.bytes[offset] = move_ids[index].to_byte()
   }
   let read = !self.read_calls.is_empty()
   let pair = read || !self.lock_calls.is_empty()
@@ -246,8 +246,9 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   for offset in self.split_calls {
     self.bytes[offset] = (imported + 1 + pair.to_int()).to_byte()
   }
-  let three_args = pair || !self.scalar_calls.is_empty()
-  let guard_type = scalar_index + 1 + three_args.to_int()
+  let three_args = pair || !self.move_calls.is_empty()
+  let wide = move_ids[8] >= 0 || move_ids[9] >= 0
+  let guard_type = move_index + 1 + three_args.to_int() + wide.to_int()
   types.op(guard_type + 2 * guards.to_int())
   types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
   imports.op(imported + 1)
@@ -282,13 +283,16 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
     // Both a scalar move and the lock pair have three i64 arguments
     // and two results. Import only the widths used in this region.
     types.raw(b"\x60\x03\x7e\x7e\x7e\x02\x7e\x7e")
-    for id = scalar_index; id < imported; id = id + 1 {
-      for index, actual in scalar_ids {
+    if wide {
+      types.raw(b"\x60\x03\x7e\x7e\x7b\x02\x7b\x7e")
+    }
+    for id = move_index; id < imported; id = id + 1 {
+      for index, actual in move_ids {
         if actual == id {
           imports.raw(b"\x03env\x02m")
           imports.op(48 + index)
           imports.op(0)
-          imports.op(scalar_index + 1)
+          imports.op(move_index + 1 + (index >= 8).to_int())
         }
       }
     }
@@ -312,7 +316,7 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   m.op(count)
   m.op(0)
   if pair {
-    m.op(guard_type - 1)
+    m.op(move_index + 1)
   }
   if split {
     m.op(0)
