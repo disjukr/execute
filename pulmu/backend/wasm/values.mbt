@@ -31,7 +31,10 @@ const FAULT = 8
 const DISPATCH = 17
 
 ///|
-const VALUE = 18
+const ORIGIN = 18
+
+///|
+const VALUE = 19
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
@@ -147,6 +150,7 @@ fn Code::carry(
 fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
   match node {
     Literal(n) => self.lit(n)
+    CodeAddress(n) => self.address(n)
     Shuffle(a, b, c, d, m) => {
       self.shuffle(a, b, c, d, m, m)
       self.raw(b"\xfd\x1d\x00")
@@ -237,7 +241,7 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
     SkipIfZero(a, next) => {
       self.value(a)
       self.raw(b"\x50\x04\x40")
-      self.lit(next)
+      self.address(next)
       self.set(VALUE + @ir.PC)
       self.retire(1)
       self.with_index(0x0c, depth)

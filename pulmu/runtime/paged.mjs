@@ -81,7 +81,7 @@ export class PagedCpu {
     this.#compiler = new Compiler(module);
     this.#space = space;
     this.#env = { memory, page: space.page, ...this.#compiler.arithmetic };
-    this.#options = { ...options, shared: lock !== null, paged: true };
+    this.#options = { ...options, shared: lock !== null, paged: true, relocate: true };
     this.#maximum = maximum;
     this.#frame = frame;
     this.#longMode = longMode;
@@ -197,7 +197,7 @@ export class PagedCpu {
       } else {
         if (!region.entries.has(pc) && !this.#compile(pc, base, region)) break;
         const run = region.entries.get(pc);
-        n = unsigned(run(this.#frame, 0n, 0n, 0n, budget - retired));
+        n = unsigned(run(this.#frame, base, 0n, 0n, budget - retired));
       }
       retired += n;
       if (f[STOP] === CODE_CHANGED) {

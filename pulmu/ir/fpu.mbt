@@ -112,7 +112,7 @@ fn Step::fpu(
     _ => ()
   }
   s.fp_wait()
-  s.put(FIP, s.lit(s.pc))
+  s.put(FIP, s.code_address(s.pc))
   s.put(FOP, s.lit(opcode.to_uint64()))
   match op {
     Load(arg) => {

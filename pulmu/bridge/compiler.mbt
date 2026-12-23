@@ -65,6 +65,7 @@ pub fn compile(
   tier : Int32,
   shared : Bool,
   paged : Bool,
+  relocate : Bool,
 ) -> Int32 {
   let blocks = @cfg.discover(
     session.image,
@@ -81,7 +82,18 @@ pub fn compile(
   product.bytes = if blocks.is_empty() {
     b""
   } else {
-    @wasm.emit(blocks, maximum, optimize=tier >= 2, shared~, paged~)
+    @wasm.emit(
+      blocks,
+      maximum,
+      optimize=tier >= 2,
+      shared~,
+      paged~,
+      relocate=if paged && relocate {
+        Some((session.image.base, session.image.long_mode))
+      } else {
+        None
+      },
+    )
   }
   product.bytes.length()
 }

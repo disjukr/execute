@@ -96,8 +96,13 @@ pub fn emit(
   optimize~ : Bool = false,
   shared~ : Bool = false,
   paged~ : Bool = false,
+  relocate~ : (UInt64, Bool)? = None,
 ) -> Bytes {
-  let c = Code::new(shared~, paged~)
+  let c = Code::new(shared~, paged~, relocate~)
+  if relocate is Some(_) {
+    c.get(BASE)
+    c.set(ORIGIN)
+  }
   if paged {
     c.lit(0UL)
     c.set(BASE)

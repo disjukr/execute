@@ -7,18 +7,24 @@ priv struct Code {
   used : FixedArray[Bool]
   shared : Bool
   paged : Bool
+  relocate : (UInt64, Bool)?
   mut held : Bool
   mut simd : Bool
   mut fp : Bool
 }
 
 ///|
-fn Code::new(shared~ : Bool = false, paged~ : Bool = false) -> Code {
+fn Code::new(
+  shared~ : Bool = false,
+  paged~ : Bool = false,
+  relocate~ : (UInt64, Bool)? = None,
+) -> Code {
   {
     bytes: [],
     used: FixedArray::make(@ir.SLOTS, false),
     shared,
     paged,
+    relocate,
     held: false,
     simd: false,
     fp: false,
@@ -65,6 +71,20 @@ fn Code::lit(self : Code, value : UInt64) -> Unit {
       break
     }
     self.op(digit | 128)
+  }
+}
+
+///|
+fn Code::address(self : Code, pc : UInt64) -> Unit {
+  if self.relocate is Some((base, long_mode)) {
+    self.get(ORIGIN)
+    self.lit(pc - base)
+    self.op(0x7c)
+    if !long_mode {
+      self.raw(b"\xa7\xad")
+    }
+  } else {
+    self.lit(pc)
   }
 }
 

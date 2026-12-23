@@ -104,6 +104,8 @@ pub(all) enum Binary {
 #derive(Eq, Hash)
 pub(all) enum Node {
   Literal(UInt64)
+  // Relative to the image when code is relocated. Never an ordinary integer constant.
+  CodeAddress(UInt64)
   FloatEval(Int32, Int32, Int32, Int32, Int32, Int32)
   FloatMeta(Int32)
   FloatBinary(@x86.FloatOp, Int32, Int32, Int32)
@@ -163,6 +165,11 @@ fn Step::node(self : Step, op : Node) -> Int32 {
 }
 
 ///|
+fn Step::code_address(self : Step, value : UInt64) -> Int32 {
+  self.node(CodeAddress(value))
+}
+
+///|
 fn Step::lit(self : Step, n : UInt64) -> Int32 {
   self.node(Literal(n))
 }
@@ -201,7 +208,11 @@ fn Step::address(
 ) -> Int32 {
   let mut v = self.lit(addr.displacement.to_int64().reinterpret_as_uint64())
   if addr.base >= 0 {
-    let base = if addr.base == PC { self.lit(self.next) } else { addr.base }
+    let base = if addr.base == PC {
+      self.code_address(self.next)
+    } else {
+      addr.base
+    }
     v = self.bin(Add, v, base)
   }
   if addr.index >= 0 {

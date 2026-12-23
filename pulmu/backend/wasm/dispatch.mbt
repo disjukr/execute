@@ -16,14 +16,14 @@ fn Code::lookup(
       c.lit(index.to_uint64())
       c.set(DISPATCH)
       c.value(@ir.PC)
-      c.lit(pc)
+      c.address(pc)
       c.op(0x51)
       c.with_index(0x0d, depth)
     }
   } else {
     let mid = (lo + hi) / 2
     c.value(@ir.PC)
-    c.lit(ordered[mid].0)
+    c.address(ordered[mid].0)
     c.raw(b"\x54\x04\x40")
     c.lookup(ordered, lo, mid, depth + 1)
     c.op(0x05)
@@ -88,7 +88,7 @@ fn Code::link(
       return
     }
     c.value(@ir.PC)
-    c.lit(target)
+    c.address(target)
     c.op(0x51)
     c.with_index(0x0d, label)
   }

@@ -21,7 +21,7 @@ test "overwrite flags and fold repeated updates without emitting intermediate va
   let s = fragments[0].step
   assert_true(s.nodes.length() < steps[1].nodes.length())
   for n in s.nodes {
-    assert_true(n is Literal(_))
+    assert_true(n is (Literal(_) | CodeAddress(_)))
   }
   for (slot, id) in s.writes {
     if slot == 0 {

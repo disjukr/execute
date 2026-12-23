@@ -22,7 +22,7 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
   let mut fp_meta = 0UL
   for i, node in step.nodes {
     v[@ir.SLOTS + i] = match node {
-      Literal(n) => n
+      Literal(n) | CodeAddress(n) => n
       Lanes(op, w, a, b) => @ir.lanes(op, w, v[a], v[b])
       FloatEval(code, a, ah, b, bh, ctrl) => {
         let (bits, extra) = @fp.apply(code, v[a], v[ah], v[b], v[bh], v[ctrl])

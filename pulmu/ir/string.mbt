@@ -67,6 +67,9 @@ fn Step::string_op(
       let ok = if rep == 0xf3 { equal } else { s.bin(Xor, equal, s.lit(1UL)) }
       more = s.bin(And, more, ok)
     }
-    s.put(PC, s.node(Select(more, s.lit(s.pc), s.lit(s.next))))
+    s.put(
+      PC,
+      s.node(Select(more, s.code_address(s.pc), s.code_address(s.next))),
+    )
   }
 }

@@ -39,11 +39,11 @@ export class Compiler {
     return Array.from({ length: vm.blockCount() }, (_, i) => BigInt.asUintN(64, vm.blockPc(i)));
   }
 
-  compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, installed } = {}) {
+  compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false, installed } = {}) {
     const vm = this.#vm;
     if (installed) for (const pc of installed) vm.installed(pc);
     for (const pc of entries) vm.entry(pc);
-    const size = vm.compile(Number(follow), maximum, tier, Number(shared), Number(paged));
+    const size = vm.compile(Number(follow), maximum, tier, Number(shared), Number(paged), Number(relocate));
     return size ? this.#output(size) : null;
   }
 

@@ -119,7 +119,9 @@ pub fn lift(
   }
   let w = ins.bits
   fn target(delta : Int32) -> Int32 {
-    s.lit((next + delta.to_int64().reinterpret_as_uint64()) & mask(native))
+    s.code_address(
+      (next + delta.to_int64().reinterpret_as_uint64()) & mask(native),
+    )
   }
   match ins.op {
     Nop | Fence => ()
@@ -173,10 +175,10 @@ pub fn lift(
     SignedProduct(dst, a, b) => s.multiply(Some(dst), a, b, w, true)
     System(kind) => {
       if kind == Syscall {
-        s.put(1, s.lit(next))
+        s.put(1, s.code_address(next))
         s.put(11, s.flags())
       }
-      s.put(PC, s.lit(next))
+      s.put(PC, s.code_address(next))
     }
     MoveOffset(offset, segment, store) => {
       let addr = s.segment(s.lit(offset), segment)
@@ -274,14 +276,14 @@ pub fn lift(
     SegmentStack(seg, pop) =>
       if pop {
         s.put(SEGMENTS + seg, s.trim(s.pop(w / 8, 0, native), 16))
-        s.put(PC, s.lit(next))
+        s.put(PC, s.code_address(next))
       } else {
         s.push(SEGMENTS + seg, w / 8, native)
       }
     SegmentMove(seg, op, load) =>
       if load {
         s.put(SEGMENTS + seg, s.read(op, 16))
-        s.put(PC, s.lit(next))
+        s.put(PC, s.code_address(next))
       } else {
         s.write(op, SEGMENTS + seg, w)
       }
@@ -325,15 +327,18 @@ pub fn lift(
     }
     Jump(delta) => s.put(PC, target(delta))
     JumpIf(cc, delta) =>
-      s.put(PC, s.node(Select(s.condition(cc), target(delta), s.lit(next))))
+      s.put(
+        PC,
+        s.node(Select(s.condition(cc), target(delta), s.code_address(next))),
+      )
     Call(delta) => {
-      s.push(s.lit(next), w / 8, native)
+      s.push(s.code_address(next), w / 8, native)
       s.put(PC, target(delta))
     }
     Indirect(src, call) => {
       let dest = s.read(src, w)
       if call {
-        s.push(s.lit(next), w / 8, native)
+        s.push(s.code_address(next), w / 8, native)
       }
       s.put(PC, dest)
     }
@@ -456,7 +461,7 @@ pub fn lift(
     VectorMove(dst, src, aligned) => s.vector(dst, src, aligned)
   }
   if !branches {
-    s.put(PC, s.lit(next))
+    s.put(PC, s.code_address(next))
   }
   s.rmw = None
   s

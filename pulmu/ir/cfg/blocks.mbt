@@ -11,7 +11,7 @@ pub(all) struct Block {
 
 ///|
 fn literal(step : @ir.Step, value : Int32) -> UInt64? {
-  if value >= @ir.SLOTS && step.nodes[value - @ir.SLOTS] is Literal(pc) {
+  if value >= @ir.SLOTS && step.nodes[value - @ir.SLOTS] is CodeAddress(pc) {
     Some(pc)
   } else {
     None
