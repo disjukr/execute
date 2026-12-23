@@ -13,7 +13,7 @@ import {appInputs,appServer,samplePDF} from "./windows-apps.mjs";
 import {blenderInputs,mesaFiles} from "./windows-blender.mjs";
 import {godotInputs} from "./windows-godot.mjs";
 import {helltakerInputs} from "./windows-helltaker.mjs";
-import {liveCpuAssets} from "./pulmu-live.mjs";
+import {liveCpuAssets,tier1Assets} from "./pulmu-live.mjs";
 import {pulmuCompilerSection} from "../lib/process/pulmu-build.js";
 import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} from "./windows-test-runtime.mjs";
 
@@ -277,6 +277,26 @@ test("the isolated Blender launcher rejects missing and modified Mesa inputs",as
   assert.throws(()=>mesaFiles(root),/Expected a local Mesa/);
   file("opengl32.dll","different graphics driver");
   await assert.rejects(blenderInputs(root,root),/Unexpected SHA-256.*opengl32/);
+});
+
+test("Tier 1 disables both DLL catalogs and keeps an empty page registry for baseline sharing",t=>{
+  const {root,file}=setup(t);
+  const source="const pulmuManifest = {files:[1],images:{one:1},pages:{two:2}};\n"+
+    "const precompiledLibraries = {three:3};";
+  const path=file("assets/server-worker.js",source);
+  const live=new Map([["server-worker.js",Buffer.from(source+"\ndelete pulmuManifest.pages;")],
+    ["run.js",Buffer.from("test")]]);
+  assert.throws(()=>tier1Assets(root,{pulmu:true}),/Choose/);
+  for (const overrides of [undefined,live]) {
+    const manifest={};
+    const assets=tier1Assets(root,manifest,overrides);
+    assert.equal(manifest.pulmu,false);
+    assert.equal(assets.get("run.js"),overrides?.get("run.js"));
+    const tables=Function(assets.get("server-worker.js")+"\nreturn [pulmuManifest,precompiledLibraries]")();
+    assert.deepEqual(tables,[{files:[],images:{},pages:{}},{}]);
+  }
+  assert.equal(readFileSync(path,"utf8"),source);
+  assert.equal(live.get("server-worker.js").toString(),source+"\ndelete pulmuManifest.pages;");
 });
 
 test("a live CPU launch keeps matching packs and isolates a changed compiler from another server",async t=>{

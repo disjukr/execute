@@ -32,12 +32,13 @@ export function helltakerInputs({game=resolve("build/graphics/helltaker")}={}) {
 
 if (import.meta.main) {
   const options=parseWindowsTestArgs({game:{type:"string"},"first-frame":{type:"boolean"},"live-cpu":{type:"boolean"},
-    measure:{type:"string"},out:{type:"string"},repeat:{type:"string"}});
+    tier1:{type:"boolean"},measure:{type:"string"},out:{type:"string"},repeat:{type:"string"}});
   if (options.help) {
-    console.log("pnpm dev:helltaker [--game DIR] [--runtime PATH | --pulmu-cpu] [--live-cpu] [--no-pulmu] [--trace-pulmu]\n"+
+    console.log("pnpm dev:helltaker [--game DIR] [--runtime PATH | --pulmu-cpu] [--live-cpu] [--tier1 | --no-pulmu] [--trace-pulmu]\n"+
       "                    [--port NUMBER] [--rebuild] [--first-frame | --measure SECONDS] [--repeat N] [--out DIR]\n"+
       "Uses your local Windows game in build/graphics/helltaker by default. The guest has no external network.\n"+
       "--live-cpu builds the current MoonBit CPU over a compatible Windows runtime for this launch.\n"+
+      "--tier1 compares the baseline JITs with DLL packs and background optimization disabled.\n"+
       "--first-frame stops at the first WebGPU bitmap. --measure checks Enter and measures the first dialogue.\n"+
       "--repeat keeps the same temporary browser profile across launches. --out saves timing data and screenshots.");
   } else {
@@ -48,7 +49,8 @@ if (import.meta.main) {
     const data=helltakerInputs(options);
     data.manifest.pulmu=options.pulmu;
     const runtime=realpathSync(windowsTestRuntime(options));
-    const assets=options["live-cpu"] ? (await import("./pulmu-live.mjs")).liveCpuAssets(runtime) : undefined;
+    let assets=options["live-cpu"] ? (await import("./pulmu-live.mjs")).liveCpuAssets(runtime) : undefined;
+    if (options.tier1) assets=(await import("./pulmu-live.mjs")).tier1Assets(runtime,data.manifest,assets);
     const {server,entry}=appServer(runtime,data,assets);
     if (meter) await meter.measureHelltaker({server,entry},options,sample);
     else server.listen(port,"127.0.0.1",()=>{

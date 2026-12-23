@@ -3,15 +3,33 @@ import {lstatSync,readFileSync,realpathSync} from "node:fs";
 import {join} from "node:path";
 import {buildPulmuCompiler,pulmuCompilerSection,pulmuRunnerSources} from "../lib/process/pulmu-build.js";
 
+function asset(runtime,name) {
+  const file=join(runtime,"assets",name);
+  if (!lstatSync(file).isFile() || realpathSync(file)!==file) throw Error("Invalid runtime asset "+file);
+  return readFileSync(file);
+}
+
+// --no-pulmu disables background compilation, but normal launches still
+// have DLL packs. Keep the page registry alive with an empty routing table
+// so the standalone CPU can share its baseline modules between threads.
+export function tier1Assets(runtime,manifest,overrides) {
+  if (manifest.pulmu) throw Error("Choose --tier1 or --pulmu.");
+  const assets=new Map(overrides);
+  const server=assets.get("server-worker.js")??asset(runtime,"server-worker.js");
+  for (const name of ["pulmuManifest","precompiledLibraries"])
+    if (!server.includes("const "+name+" = ")) throw Error("Missing runtime table "+name);
+  assets.set("server-worker.js",Buffer.concat([server,Buffer.from(
+    "\nObject.assign(pulmuManifest,{files:[],images:{},pages:{}});\n"+
+    "for (const key of Object.keys(precompiledLibraries)) delete precompiledLibraries[key];\n"
+  )]));
+  manifest.pulmu=false;
+  return assets;
+}
+
 // Serve a fresh compiler and its JS bindings to just this launch. A
 // second server may still be booting the original process image.
 export function liveCpuAssets(runtime,compile=buildPulmuCompiler,log=console.log) {
-  function read(name) {
-    const file=join(runtime,"assets",name);
-    if (!lstatSync(file).isFile() || realpathSync(file)!==file) throw Error("Invalid runtime asset "+file);
-    return readFileSync(file);
-  }
-  const original=read("process.wasm");
+  const original=asset(runtime,"process.wasm");
   const sections=WebAssembly.Module.customSections(new WebAssembly.Module(original),"execute.pulmu");
   if (sections.length!==1) throw Error("--live-cpu needs a standalone --pulmu-cpu runtime.");
   const previous=Buffer.from(sections[0]);
@@ -27,7 +45,7 @@ export function liveCpuAssets(runtime,compile=buildPulmuCompiler,log=console.log
     // Old DLL code could contain precisely the bug under test. Remove
     // its page routes before the classic worker handles the first launch.
     // The process digest already separates the persistent tier-2 cache.
-    const server=read("server-worker.js");
+    const server=asset(runtime,"server-worker.js");
     if (!server.includes("const pulmuManifest = ")) throw Error("Missing Pulmu page manifest.");
     assets.set("server-worker.js",Buffer.concat([server,Buffer.from("\ndelete pulmuManifest.pages;\n")]));
     log("Live Pulmu CPU · compiler changed · using JIT for DLLs in this session");
