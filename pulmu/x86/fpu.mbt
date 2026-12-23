@@ -18,6 +18,7 @@ pub(all) enum FpuOp {
   Exchange(Int32)
   Sign(Bool)
   Examine
+  Trig(Int32, Bool)
   Status(Operand)
   Initialize
   Clear
@@ -113,12 +114,16 @@ fn Reader::x87(
     (0xd9, 0xe8..<=0xee) => Load(Constant(i))
     (0xd9, 0xf0) => Arithmetic(@fp.EXP2M1, 0, Stack(0), false, false)
     (0xd9, 0xf1) => Arithmetic(@fp.LOG, 1, Stack(0), false, true)
+    (0xd9, 0xf2) => Trig(@fp.TAN, true)
     (0xd9, 0xf3) => Arithmetic(@fp.ATAN, 1, Stack(0), false, true)
     (0xd9, 0xf6 | 0xf7) => Advance(if m == 0xf6 { -1 } else { 1 })
     (0xd9, 0xfa) => Arithmetic(@fp.SQRT, 0, Stack(0), false, false)
     (0xd9, 0xf9) => Arithmetic(@fp.LOG1P, 1, Stack(0), false, true)
+    (0xd9, 0xfb) => Trig(@fp.SIN, true)
     (0xd9, 0xfc) => Arithmetic(@fp.ROUND, 0, Stack(0), false, false)
     (0xd9, 0xfd) => Arithmetic(@fp.SCALE, 0, Stack(1), false, false)
+    (0xd9, 0xfe) => Trig(@fp.SIN, false)
+    (0xd9, 0xff) => Trig(@fp.COS, false)
     (0xda, 0xe9) => Compare(Stack(1), 2, true, false)
     (0xdb, 0xe2) => Clear
     (0xdb, 0xe3) => Initialize

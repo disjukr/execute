@@ -132,6 +132,7 @@ fn Step::fpu(
         s.st_pop(1)
       }
     }
+    Trig(kind, push) => s.trig(kind, push)
     Arithmetic(kind, dst, src, reverse, pop) => {
       let a = s.fp_arg(Stack(dst))
       let b = s.fp_arg(src)
@@ -187,5 +188,36 @@ fn Step::fpu(
     Advance(amount) => s.rotate_stack(amount)
     Examine => s.fp_examine()
     _ => abort("unhandled FPU operation")
+  }
+}
+
+///|
+/// C2 reports an argument outside the reduction interval. On this path
+/// even FSINCOS and FPTAN leave the complete stack unchanged.
+fn Step::trig(s : Step, kind : Int32, push : Bool) -> Unit {
+  let x = s.fp_arg(Stack(0))
+  let (lo, hi, status) = s.fp_calculate(kind, x, x, @fp.EXT)
+  s.put(FSW, s.bin(And, FSW, s.lit(0xfbffUL)))
+  s.fp_status(status)
+  s.st_write(0, lo, hi)
+  if push {
+    let (next, high, extra) = if kind == @fp.TAN {
+      (s.lit(0x8000000000000000UL), s.lit(16383UL), s.lit(0UL))
+    } else {
+      s.fp_calculate(@fp.COS, x, x, @fp.EXT)
+    }
+    s.fp_status(extra)
+    s.rotate_stack(-1)
+    s.st_write(0, next, high)
+    let out = s.bit(status, 10)
+    for i in 0..<16 {
+      let slot = ST + i
+      s.put(slot, s.node(Select(out, slot, s.current(slot))))
+    }
+    s.put(FTW, s.node(Select(out, FTW, s.current(FTW))))
+    s.put(
+      FSW,
+      s.node(Select(out, s.bin(Or, FSW, s.lit(1024UL)), s.current(FSW))),
+    )
   }
 }
