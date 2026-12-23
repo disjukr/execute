@@ -26,8 +26,7 @@ typedef struct {
     uint64_t frame[128];
     unsigned section_code;
     /* Private to this CPU while it owns the process map read lease. */
-    uint64_t cached_pages;
-    struct { uint64_t tag, host; } pages[64];
+    uint64_t page_tags[64], page_hosts[64], page_locks[64];
 } process_cpu;
 #define PROCESS_CPU_SIZE sizeof(process_cpu)
 

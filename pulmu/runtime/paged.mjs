@@ -172,7 +172,7 @@ export class PagedCpu {
     this.#compiler = new Compiler(module);
     this.#space = space;
     this.#env = { memory, page: space.page, version: space.codeVersion, epochAddress,
-      codeCurrent: space.codeCurrent, cacheOffset: space.cacheOffset, ...this.#compiler.arithmetic };
+      codeCurrent: space.codeCurrent, tagOffset: space.tagOffset, ...this.#compiler.arithmetic };
     this.#options = { ...options, shared: versionedLocks ? VERSIONED_LOCKS : lock !== null, paged: true, relocate: true };
     this.#maximum = maximum;
     this.#frame = frame;

@@ -258,9 +258,13 @@ outside guest mappings, frames and locks for the CPU's entire lifetime.
 Only the local adapter and private multi-page regions use that address.
 
 The Windows adapter also caches successful private data translations
-on the execution CPU for the duration of its mapping lease. The cache
-distinguishes read from write and excludes section accesses and
-executable aliases. Each new run starts with an empty cache.
+on the execution CPU for the duration of its mapping lease. The
+adapter keeps the physical page and its synchronization stripe with
+each page tag. Reads and writes require independent access bits.
+Clearing the tags revokes all hits, including virtual page zero,
+at the start of each run. Neither section accesses nor executable
+aliases can populate the cache. Win64 warmup uses the same scalar
+helpers and checks both mappings separately for a split operand.
 
 Windows supplies private x64 entries through `space.lookupBlock` for
 short embedded DLL thunks. A hit still checks the loader binding,

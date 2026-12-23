@@ -68,11 +68,12 @@ extern uint64_t pulmu_page_lookup(uint64_t,unsigned,unsigned *);
 
 extern void pulmu_code_changed(void);
 
-EXPORT("pulmuCacheOffset") unsigned pulmu_cache_offset(void)
+EXPORT("pulmuTagOffset") unsigned pulmu_tag_offset(void)
 {
-    _Static_assert(__builtin_offsetof(process_cpu,pages)==__builtin_offsetof(process_cpu,cached_pages)+8,
-                   "memory adapter expects tags after the validity mask");
-    return __builtin_offsetof(process_cpu,cached_pages)-__builtin_offsetof(process_cpu,frame);
+    _Static_assert(__builtin_offsetof(process_cpu,page_hosts)==__builtin_offsetof(process_cpu,page_tags)+512 &&
+                   __builtin_offsetof(process_cpu,page_locks)==__builtin_offsetof(process_cpu,page_tags)+1024,
+                   "memory adapter expects parallel tag, host and stripe arrays");
+    return __builtin_offsetof(process_cpu,page_tags)-__builtin_offsetof(process_cpu,frame);
 }
 
 EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
@@ -85,21 +86,20 @@ EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
     /* Both permissions share one slot. A hit still needs the complete
      * page number and the bit for this specific access. */
     const unsigned slot=(unsigned)((va>>12)^(va>>18))&63;
-    const uint64_t bit=UINT64_C(1)<<slot;
     const int cache=cpu && (access==READ || access==WRITE);
-    if (cache && (cpu->cached_pages&bit) && (cpu->pages[slot].tag&(tag|~UINT64_C(3)))==tag)
-        return cpu->pages[slot].host;
+    if (cache && (cpu->page_tags[slot]&(tag|~UINT64_C(3)))==tag)
+        return cpu->page_hosts[slot];
     unsigned flags=0;
     const uint64_t host=pulmu_page_lookup(va,access,&flags);
     if (host==UINT64_MAX) return host;
     if (cache && !flags) {
         /* Only combine independently successful lookups in this lease
          * for the same translation. A read cannot certify a write. */
-        const uint64_t old=cpu->pages[slot].tag;
-        const int same=(cpu->cached_pages&bit) && !((old^tag)&~UINT64_C(3)) && cpu->pages[slot].host==host;
-        cpu->pages[slot].tag=same ? tag|old : tag;
-        cpu->pages[slot].host=host;
-        cpu->cached_pages|=bit;
+        const uint64_t old=cpu->page_tags[slot];
+        const int same=old && !((old^tag)&~UINT64_C(3)) && cpu->page_hosts[slot]==host;
+        cpu->page_hosts[slot]=host;
+        cpu->page_locks[slot]=(uintptr_t)pulmu_atomic_word(host);
+        cpu->page_tags[slot]=same ? tag|old : tag;
     }
     if (flags&1) {
         execute_section_access(active->executing,va,host,access==WRITE);
@@ -190,7 +190,8 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
     for (unsigned i=0;i<16;i++) __builtin_memcpy(f+88+2*i,r->ymm[i]+16,16);
     f[126]=(uintptr_t)&pulmu_memory_locks[0][0];
     f[127]=(PULMU_STRIPES-1)*sizeof(pulmu_memory_locks[0]);
-    cpu->cached_pages=0;
+    /* Zero grants neither permission, even for virtual page zero. */
+    __builtin_memset(cpu->page_tags,0,sizeof(cpu->page_tags));
     active->executing=cpu;
     unsigned reason=0;
     while (cpu->budget) {

@@ -4,29 +4,25 @@
 /// Probe the process CPU's current lease. Locals 0 and 1 hold the
 /// frame and virtual address. A known access comes from a move opcode.
 /// Otherwise the caller passes the full (page | access) tag in local 1.
-/// Branch to the end of the enclosing block on either miss.
+/// A hit leaves the aligned host page on the stack and the same
+/// index into each of the three parallel arrays in scratch.
 fn Code::cached_frame(
   c : Code,
   offset : Int32,
   scratch : Int32,
   access : Int32?,
 ) -> Unit {
-  c.get(0)
-  c.mem(0x29, 3, offset)
+  // ((va >> 12) ^ (va >> 18)) & 63 in units of eight bytes.
   c.get(1)
-  c.raw(b"\x42\x0c\x88")
+  c.raw(b"\x42\x09\x88")
   c.get(1)
-  c.raw(b"\x42\x12\x88\x85")
-  c.tee(scratch)
-  // i64.shr_u uses the low six bits of the slot hash.
-  c.raw(b"\x88\x42\x01\x83\x50\x0d\x00")
-  c.get(scratch)
-  c.lit(63UL)
-  c.raw(b"\x83\x42\x04\x86")
+  c.raw(b"\x42\x0f\x88\x85")
+  c.lit(504UL)
+  c.op(0x83)
   c.get(0)
   c.op(0x7c)
   c.tee(scratch)
-  c.mem(0x29, 3, offset + 8)
+  c.mem(0x29, 3, offset)
   // Ignore only the other access bit. Neither a hash collision nor
   // a hit for a different permission can certify this operation.
   if access is Some(kind) {
@@ -45,7 +41,7 @@ fn Code::cached_frame(
   }
   c.raw(b"\x52\x0d\x00")
   c.get(scratch)
-  c.mem(0x29, 3, offset + 16)
+  c.mem(0x29, 3, offset + 512)
 }
 
 ///|
@@ -100,6 +96,9 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
     c.raw(b"\x02\x40\x02\x40")
     c.cached_frame(cache_offset, 4, Some(access))
     c.set(3)
+    c.get(4)
+    c.mem(0x29, 3, cache_offset + 1024)
+    c.set(4)
     c.raw(b"\x0c\x01\x0b")
   }
   c.get(1)
@@ -113,6 +112,8 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
   }
   c.lit(if write { 8UL } else { 7UL })
   c.raw(b"\x0f\x0b")
+  c.stripe(0, 3)
+  c.set(4)
   if cache_offset != 0 {
     c.op(0x0b)
   }
@@ -126,8 +127,6 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
   c.raw(b"\x83\x7c")
   c.set(6)
   if write {
-    c.stripe(0, 3)
-    c.set(4)
     c.spin(4, stamp=5)
     c.get(6)
     c.get(2)
@@ -153,7 +152,7 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
       }
     }
     c.raw(b"\x02\x40")
-    c.stripe(0, 3)
+    c.get(4)
     c.start_generation(4, 5)
     read()
     c.set(7)
