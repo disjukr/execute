@@ -281,6 +281,9 @@ these paths the runner builds or reuses the Windows development runtimes.
 node dev/bench-tier1.mjs --all --rounds 8 --detail --out build/tier1.json
 node dev/bench-tier1.mjs --controls --rounds 8
 node dev/bench-tier1.mjs --cold --rounds 8 --detail
+node dev/bench-tier1.mjs --fanout --rounds 8
+node dev/bench-tier1.mjs --handlers --peer --rounds 8 --detail
+node dev/bench-tier1.mjs --scene --rounds 8
 node dev/bench-tier1.mjs pulmu hot cycle pages leaf heap
 ```
 
@@ -292,6 +295,10 @@ at the first CPU slice. The JSON also records setup, the entire launch,
 the median absolute deviation and the individual samples. The middle
 rate uses slice boundaries between 15% and 85% of the instruction count.
 Short samples without enough coverage have no middle rate.
+
+`--peer` creates one suspended guest thread in both engines before
+timing. Only the main thread executes. This exercises the synchronized
+memory paths without adding scheduling or lock contention.
 
 In Node the single worker compiles kwemu modules synchronously and
 installs them at the next slice. `--detail` uses `wat2wasm` to count
@@ -313,6 +320,16 @@ finish entirely in the interpreter, ones that compile shortly before
 exiting, and others that amortize the cost of compilation. The module
 counts in `--detail` are installations. A module can be requested but
 still pending at process exit.
+
+Three more groups use Zig. `--fanout` varies the number of regular
+indirect call targets at a fixed call count. `--handlers` calls a table
+of Win64 C functions 524,288 times over the same 128 records. It varies
+the arithmetic, conditional writes and layout of 16, 256 or 2,048 targets.
+The mixed workload concentrates most calls on a small subset. Each PE
+checks its checksum against an independent JavaScript calculation.
+`--scene` updates the same tree with packed floats using a linear walk,
+a recursive walk and a recursive walk with function pointers. All three
+check every frame against a binary32 reference.
 
 ### Legacy Pulmu optimization benchmarks
 

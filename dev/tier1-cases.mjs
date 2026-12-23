@@ -228,6 +228,66 @@ function sceneDefines(mode) {
   return ["-DMODE="+mode,"-DCOUNT="+count,"-DFRAMES="+frames,"-DEXPECTED="+expected+"u"];
 }
 
+// Hold call count and the working data set fixed while increasing the
+// number of distinct functions. Their instruction streams, conditional
+// writes and layouts vary. The mixed case has a long cold tail.
+export const handlers=["handlers-16","handlers-256","handlers-2048","handlers-mixed"];
+
+function handlerProgram(name) {
+  const mixed=name==="handlers-mixed",count=mixed ? 2048 : Number(name.split("-")[1]);
+  const calls=524288;
+  // The odd stride visits every target in a power-of-two table.
+  // In the mixed workload visit the full table every sixteenth call
+  // and the first 256 targets on one quarter of the calls.
+  function target(i) {
+    if (!mixed) return i*157 & (count-1);
+    if (!(i&15)) return (i>>4)*157 & 2047;
+    if ((i&3)===1) return (i>>2)*157 & 255;
+    return i&15;
+  }
+  const a=new Uint32Array(128),b=new Uint32Array(128),c=new Uint32Array(128);
+  let expected=0;
+  for (let i=0;i<calls;++i) {
+    const j=(i>>5)&127;
+    const k=target(i);
+    const x=a[j],y=b[j],z=c[j];
+    let v;
+    switch (k&3) {
+      case 0: v=x+y+i; break;
+      case 1: v=(x^z)-i; break;
+      case 2: v=Math.imul(y,3)+i-z; break;
+      case 3: v=(y+i)^(x>>>3); break;
+    }
+    a[j]=v+k+1;
+    if (a[j]&(1<<((k>>2)&15))) c[j]=x+i;
+    b[j]=a[j]+(y>>>1);
+    expected=(expected+(b[j]^c[j]))>>>0;
+  }
+  const list=Array.from({length:count},(_,k)=>"update"+k);
+  const code=list.map((fn,k)=>{
+    const expr=["x+y+i","(x^s->c)-i","y*3+i-s->c","(y+i)^(x>>3)"][k&3];
+    return `static unsigned ${fn}(State *s, unsigned i) {
+    unsigned x=s->a, y=s->b;
+    s->a=(${expr})+${k+1}u;
+    if (s->a & ${1<<((k>>2)&15)}u) s->c=x+i;
+    s->b=s->a+(y>>1);
+    return s->b ^ s->c;
+}`;
+  });
+  return `typedef struct { unsigned a,b,c; } State;
+static State state[128];
+${code.join("\n")}
+static unsigned (*const table[])(State *,unsigned)={${list.join(",")}};
+int start(void) {
+    unsigned sum=0;
+    for (unsigned i=0;i<${calls};++i) {
+        unsigned k=${mixed ? "!(i&15) ? (i>>4)*157&2047 : (i&3)==1 ? (i>>2)*157&255 : i&15" : "i*157&"+(count-1)};
+        sum+=table[k](&state[i>>5&127],i);
+    }
+    return sum==${expected}u ? 42 : 1;
+}\n`;
+}
+
 // Build before warming either engine. Keep the runtime and PE fixtures
 // untouched, including their timestamps and unwind directories.
 export function buildControls(names) {
@@ -235,12 +295,15 @@ export function buildControls(names) {
   const files=new Map();
   for (const name of names) {
     const mode=scene.indexOf(name);
-    if (mode<0 && !Object.hasOwn(variants,name)) continue;
+    if (mode<0 && !Object.hasOwn(variants,name) && !handlers.includes(name)) continue;
     mkdirSync(dir,{recursive:true});
     const args=["zig","cc","-target","x86_64-windows-msvc","-c"];
     if (mode>=0) {
       args.push("-O2","-ffp-contract=off","-ffreestanding",...sceneDefines(mode),
         join(import.meta.dirname,"tier1-scene.c"));
+    } else if (handlers.includes(name)) {
+      writeFileSync(join(dir,name+".c"),handlerProgram(name));
+      args.push("-O2","-ffreestanding",name+".c");
     } else {
       writeFileSync(join(dir,name+".s"),variants[name]());
       args.push(name+".s");
