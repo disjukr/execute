@@ -11,13 +11,14 @@ pub fn adapter(
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let types = Code::new()
-  types.raw(b"\x06\x60\x02\x7e\x7f\x01\x7e\x60\x03\x7e\x7f\x7e\x01\x7e")
+  types.raw(b"\x07\x60\x02\x7e\x7f\x01\x7e\x60\x03\x7e\x7f\x7e\x01\x7e")
   // Type 2 matches WasmGC FixedArray[UInt64]. The frame stays in
   // shared Memory64 and the compiler retains its private GC array.
   // (type (array (mut i64))) (type (func (param i64 (ref 2))))
   types.raw(b"\x5e\x7e\x01\x60\x02\x7e\x64\x02\x00")
   // version() -> i64, next(frame, epoch) -> i64
   types.raw(b"\x60\x00\x01\x7e\x60\x02\x7e\x7e\x01\x7e")
+  types.raw(b"\x60\x03\x7e\x7e\x7e\x02\x7e\x7e")
   m.op(1)
   m.payload(types)
   let imports = Code::new()
@@ -25,15 +26,30 @@ pub fn adapter(
   imports.memory(maximum)
   m.op(2)
   m.payload(imports)
-  m.raw(b"\x03\x07\x06\x00\x01\x00\x03\x03\x05")
+  let moves = if versioned { 8 } else { 0 }
+  m.op(3)
+  m.op(7 + moves)
+  m.op(6 + moves)
+  m.raw(b"\x00\x01\x00\x03\x03\x05")
+  for _ in 0..<moves {
+    m.op(6)
+  }
   let exports = Code::new()
+  exports.op(7 + moves)
   exports.raw(
-    b"\x07\x04page\x00\x00\x04load\x00\x02\x05store\x00\x03\x04sync\x00\x04\x07restore\x00\x05\x04save\x00\x06\x04next\x00\x07",
+    b"\x04page\x00\x00\x04load\x00\x02\x05store\x00\x03\x04sync\x00\x04\x07restore\x00\x05\x04save\x00\x06\x04next\x00\x07",
   )
+  // m0..m3 read 1, 2, 4, 8 bytes. m4..m7 store those widths.
+  for i in 0..<moves {
+    exports.raw(b"\x02m")
+    exports.op(48 + i)
+    exports.op(0)
+    exports.op(8 + i)
+  }
   m.op(7)
   m.payload(exports)
   let bodies = Code::new()
-  bodies.op(6)
+  bodies.op(6 + moves)
   for write in [false, true] {
     let c = Code::new()
     c.op(0)
@@ -129,6 +145,9 @@ pub fn adapter(
   next.mem(0x29, 3, @ir.PC * 8)
   next.raw(b"\x0f\x0b\x0b\x42\x7f\x0b")
   bodies.payload(next)
+  for i in 0..<moves {
+    bodies.payload(scalar_access(i))
+  }
   m.op(10)
   m.payload(bodies)
   Bytes::from_array(m.bytes[:])

@@ -35,12 +35,47 @@ fn Code::step(
   }
   let mut i = 0
   let mut sampled = false
+  let mut move_to = None
   while i < step.nodes.length() {
     if self.aliases is Some(table) && table[i] != 0 {
       i += 1
       continue
     }
     let node = step.nodes[i]
+    if self.outline &&
+      !step.barrier &&
+      scan is None &&
+      !grouped_reads &&
+      node is Check(a, bytes, false, write) &&
+      bytes is (1 | 2 | 4 | 8) {
+      if !write &&
+        i + 1 < step.nodes.length() &&
+        step.stores.is_empty() &&
+        step.nodes[i + 1] is Load(ptr, 0, length) &&
+        ptr == @ir.SLOTS + i &&
+        length == bytes &&
+        !step.nodes[i + 2:].any(n => n is Load(addr, _, _) && addr == ptr) {
+        self.scalar_call(a, bytes, None, self.slot(ptr + 1), depth)
+        i += 2
+        continue
+      }
+      // Delay a plain store only across pure expressions. An RMW,
+      // another check or any possible trap keeps the original order.
+      if write &&
+        step.stores.length() == 1 &&
+        step.nodes[i + 1:].all(n => {
+          n is (CodeAddress(_) | Literal(_) | Bin(_, _, _) | Select(_, _, _))
+        }) {
+        let store = step.stores[0]
+        if store.address == @ir.SLOTS + i &&
+          store.bytes == bytes &&
+          store.offset == 0 {
+          move_to = Some(a)
+          i += 1
+          continue
+        }
+      }
+    }
     if self.short_access && node is (Literal(_) | CodeAddress(_)) {
       i += 1
       continue
@@ -94,7 +129,10 @@ fn Code::step(
       self.release()
     }
   }
-  if self.shared &&
+  if move_to is Some(a) {
+    let store = step.stores[0]
+    self.scalar_call(a, store.bytes, Some(store.value), ALIAS, depth)
+  } else if self.shared &&
     !self.held &&
     self.paged &&
     step.stores.length() > 1 &&
@@ -167,6 +205,7 @@ pub fn emit(
   maximum : UInt64,
   optimize~ : Bool = false,
   epoch_address~ : UInt64 = 0UL,
+  outline~ : Bool = false,
   deopt~ : Bool = false,
   image~ : @ir.Image? = None,
   shared~ : Bool = false,
@@ -229,6 +268,9 @@ pub fn emit(
     // A self edge can stay in its own Wasm loop, bypassing the region
     // dispatch table. Other entries still have their usual labels.
     let cycle = block.successors.contains(block.pc)
+    // A tight loop benefits from caching its translation in locals.
+    // Share the versioned page and lock guards in less regular code.
+    c.outline = outline && short_access && versioned && !cycle
     let motion = if cycle && plans is Some(flow) {
       @optimize.loop_invariants(flow[index].parts)
     } else {
@@ -338,6 +380,9 @@ pub fn emit(
       }
       if compare is Some({ range: Terminated(cursor, _, _), .. }) {
         c.cached_read(cursor)
+      }
+      if compare is Some(_) {
+        c.outline = false
       }
       for fragment in parts {
         let count = fragment.end - fragment.start

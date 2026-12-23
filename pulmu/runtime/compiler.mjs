@@ -48,10 +48,11 @@ export class Compiler {
     if (!vm.connect) return;
     const adapter = new WebAssembly.Module(this.#output(vm.adapter(maximum, Number(shared === VERSIONED_LOCKS),
       version ? env.epochAddress ?? 0n : 0n)));
-    const { page, load, store, sync, restore, save, next } = new WebAssembly.Instance(adapter, {
+    const { page, load, store, sync, restore, save, next, ...moves } = new WebAssembly.Instance(adapter, {
       env: { ...env, version: version ?? (() => 0n) },
     }).exports;
     this.#next = version && (next ?? version);
+    Object.assign(env, moves);
     vm.connect(frame, Number(!!shared), page, load, store, sync, Number(trace), restore, save,
       Number(shared === VERSIONED_LOCKS), next);
     return vm;

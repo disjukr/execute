@@ -115,6 +115,7 @@ pub fn compile(
   deopt : Bool,
   private_memory : Bool,
 ) -> Int32 {
+  let outline = product.observed is Some(_)
   let blocks = @cfg.discover(
     session.image,
     product.entries,
@@ -149,6 +150,7 @@ pub fn compile(
       maximum,
       optimize=tier >= 2,
       epoch_address=process_epoch.val,
+      outline~,
       deopt=paged && deopt,
       private_memory=private_memory && !paged && sharing == 0,
       image=Some(session.image),

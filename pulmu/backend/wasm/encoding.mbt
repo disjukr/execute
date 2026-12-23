@@ -29,6 +29,8 @@ priv struct Code {
   split_calls : Array[Int32]
   read_calls : Array[Int32]
   version_calls : Array[Int32]
+  scalar_calls : Array[(Int32, Int32)]
+  mut outline : Bool
 }
 
 ///|
@@ -72,6 +74,8 @@ fn Code::new(
     split_calls: [],
     read_calls: [],
     version_calls: [],
+    scalar_calls: [],
+    outline: false,
   }
 }
 
@@ -209,7 +213,16 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   let assist_index = pages_fn + (if self.fp { 2 } else { 0 })
   let version_index = assist_index +
     (if self.assists.is_empty() { 0 } else { 1 })
-  let imported = version_index + (!self.version_calls.is_empty()).to_int()
+  let scalar_index = version_index + (!self.version_calls.is_empty()).to_int()
+  let mut imported = scalar_index
+  let scalar_ids = FixedArray::make(8, -1)
+  for (offset, index) in self.scalar_calls {
+    if scalar_ids[index] < 0 {
+      scalar_ids[index] = imported
+      imported += 1
+    }
+    self.bytes[offset] = scalar_ids[index].to_byte()
+  }
   let read = !self.read_calls.is_empty()
   let pair = read || !self.lock_calls.is_empty()
   let split = read || !self.split_calls.is_empty()
@@ -233,7 +246,8 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   for offset in self.split_calls {
     self.bytes[offset] = (imported + 1 + pair.to_int()).to_byte()
   }
-  let guard_type = imported + 1 + pair.to_int()
+  let three_args = pair || !self.scalar_calls.is_empty()
+  let guard_type = scalar_index + 1 + three_args.to_int()
   types.op(guard_type + 2 * guards.to_int())
   types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
   imports.op(imported + 1)
@@ -264,9 +278,23 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
       self.bytes[offset] = version_index.to_byte()
     }
   }
+  if three_args {
+    // Both a scalar move and the lock pair have three i64 arguments
+    // and two results. Import only the widths used in this region.
+    types.raw(b"\x60\x03\x7e\x7e\x7e\x02\x7e\x7e")
+    for id = scalar_index; id < imported; id = id + 1 {
+      for index, actual in scalar_ids {
+        if actual == id {
+          imports.raw(b"\x03env\x02m")
+          imports.op(48 + index)
+          imports.op(0)
+          imports.op(scalar_index + 1)
+        }
+      }
+    }
+  }
   if pair {
     // (frame, first, last) -> (lower lock, optional higher lock)
-    types.raw(b"\x60\x03\x7e\x7e\x7e\x02\x7e\x7e")
     for offset in self.lock_calls {
       self.bytes[offset] = (imported + 1).to_byte()
     }
@@ -284,7 +312,7 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   m.op(count)
   m.op(0)
   if pair {
-    m.op(imported + 1)
+    m.op(guard_type - 1)
   }
   if split {
     m.op(0)
