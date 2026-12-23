@@ -108,18 +108,18 @@ pub fn emit(
   let mut scratch = 0
   c.raw(b"\x02\x40\x03\x40")
   c.yield_if_spent(1)
-  for block in blocks {
-    c.value(@ir.PC)
-    c.lit(block.pc)
-    c.raw(b"\x51\x04\x40")
+  let labels = c.dispatch(blocks)
+  for index, block in blocks {
+    c.op(0x0b)
+    let depth = blocks.length() - index + 1
     if optimize {
       for fragment in @optimize.optimize(block.steps, split_stores=paged) {
         let count = fragment.end - fragment.start
         if fragment.start > 0 {
-          c.yield_if_spent(2)
+          c.yield_if_spent(depth)
         }
         if count == 1 {
-          c.step(fragment.step, 2, 1)
+          c.step(fragment.step, depth, 1)
         } else {
           // A short final slice can end at any intermediate PC.
           c.get(BUDGET)
@@ -127,15 +127,16 @@ pub fn emit(
           c.op(0x7d)
           c.lit(count.to_uint64())
           c.raw(b"\x5a\x04\x40")
-          c.step(fragment.step, 3, count)
+          c.step(fragment.step, depth + 1, count)
           c.op(0x05)
           for i = fragment.start; i < fragment.end - 1; i = i + 1 {
             if i != fragment.start {
-              c.yield_if_spent(3)
+              c.yield_if_spent(depth + 1)
             }
-            c.step(block.steps[i], 3, 1)
+            c.step(block.steps[i], depth + 1, 1)
           }
-          c.raw(b"\x0c\x03\x0b")
+          c.with_index(0x0c, depth + 1)
+          c.op(0x0b)
         }
         if scratch < fragment.step.nodes.length() {
           scratch = fragment.step.nodes.length()
@@ -144,9 +145,9 @@ pub fn emit(
     } else {
       for i, step in block.steps {
         if i != 0 {
-          c.yield_if_spent(2)
+          c.yield_if_spent(depth)
         }
-        c.step(step, 2, 1)
+        c.step(step, depth, 1)
       }
     }
     for step in block.steps {
@@ -157,11 +158,9 @@ pub fn emit(
         dirty[slot] = true
       }
     }
-    c.raw(b"\x0c\x01\x0b")
+    c.link(block, labels, index, depth)
   }
-  c.lit(1UL)
-  c.set(STOP)
-  c.raw(b"\x0b\x0b")
+  c.raw(b"\x0b\x0b\x0b")
   for slot, changed in dirty {
     if changed {
       c.save(slot, VALUE + slot)

@@ -19,6 +19,22 @@ fn literal(step : @ir.Step, value : Int32) -> UInt64? {
 }
 
 ///|
+pub fn fixed_target(step : @ir.Step) -> UInt64? {
+  if step.event is Some(_) {
+    return None
+  }
+  if !step.branches {
+    return Some(step.next)
+  }
+  for (slot, value) in step.writes {
+    if slot == @ir.PC {
+      return literal(step, value)
+    }
+  }
+  None
+}
+
+///|
 pub fn targets(step : @ir.Step) -> Array[UInt64] {
   if step.event is Some(_) {
     return []

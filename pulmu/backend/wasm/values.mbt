@@ -28,7 +28,10 @@ const STOP = 7
 const FAULT = 8
 
 ///|
-const VALUE = 17
+const DISPATCH = 17
+
+///|
+const VALUE = 18
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

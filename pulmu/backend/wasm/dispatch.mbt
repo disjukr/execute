@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Unknown entries (including indirect calls and returns) enter through
+/// a balanced search. The resulting table index is private to this module.
+fn Code::lookup(
+  c : Code,
+  ordered : Array[(UInt64, Int32)],
+  lo : Int32,
+  hi : Int32,
+  depth : Int32,
+) -> Unit {
+  if hi - lo <= 3 {
+    for k = lo; k < hi; k = k + 1 {
+      let (pc, index) = ordered[k]
+      c.lit(index.to_uint64())
+      c.set(DISPATCH)
+      c.value(@ir.PC)
+      c.lit(pc)
+      c.op(0x51)
+      c.with_index(0x0d, depth)
+    }
+  } else {
+    let mid = (lo + hi) / 2
+    c.value(@ir.PC)
+    c.lit(ordered[mid].0)
+    c.raw(b"\x54\x04\x40")
+    c.lookup(ordered, lo, mid, depth + 1)
+    c.op(0x05)
+    c.lookup(ordered, mid, hi, depth + 1)
+    c.op(0x0b)
+  }
+}
+
+///|
+fn Code::dispatch(c : Code, blocks : Array[@cfg.Block]) -> Map[UInt64, Int32] {
+  let labels = Map([])
+  let ordered = []
+  for index, block in blocks {
+    labels[block.pc] = index
+    ordered.push((block.pc, index))
+  }
+  ordered.sort_by((a, b) => a.0.compare(b.0))
+  c.raw(b"\x02\x40")
+  c.lookup(ordered, 0, blocks.length(), 0)
+  c.lit(1UL)
+  c.set(STOP)
+  c.raw(b"\x0c\x02\x0b\x03\x40")
+  for _ in blocks {
+    c.raw(b"\x02\x40")
+  }
+  c.get(DISPATCH)
+  c.op(0xa7)
+  c.with_index(0x0e, blocks.length())
+  for i = 0; i < blocks.length(); i = i + 1 {
+    c.uint(i)
+  }
+  c.uint(blocks.length() + 1)
+  labels
+}
+
+///|
+/// A forward edge branches straight to its label. A back edge only
+/// needs the table index. Keep the committed PC for faults and exits.
+fn Code::link(
+  c : Code,
+  block : @cfg.Block,
+  labels : Map[UInt64, Int32],
+  index : Int32,
+  depth : Int32,
+) -> Unit {
+  c.yield_if_spent(depth)
+  let last = block.steps[block.steps.length() - 1]
+  let fixed = @cfg.fixed_target(last)
+  for target in block.successors {
+    guard labels.get(target) is Some(dst) else { continue }
+    let label = if dst <= index {
+      c.lit(dst.to_uint64())
+      c.set(DISPATCH)
+      depth - 2
+    } else {
+      dst - index - 1
+    }
+    if fixed == Some(target) {
+      if label != 0 || dst <= index {
+        c.with_index(0x0c, label)
+      }
+      return
+    }
+    c.value(@ir.PC)
+    c.lit(target)
+    c.op(0x51)
+    c.with_index(0x0d, label)
+  }
+  if fixed is Some(_) {
+    c.lit(1UL)
+    c.set(STOP)
+    c.with_index(0x0c, depth)
+  } else {
+    c.with_index(0x0c, depth - 1)
+  }
+}
