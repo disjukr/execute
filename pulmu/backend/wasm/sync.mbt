@@ -279,6 +279,30 @@ fn Code::end_sample(
 }
 
 ///|
+/// Validate one read-only interval, preserving the original widths and
+/// order. No result escapes before the final generation check.
+fn Code::sample_group(self : Code, step : @ir.Step, ptr : Int32) -> Unit {
+  fn read() -> Unit {
+    for i, n in step.nodes {
+      if n is Load(_, offset, bytes) {
+        self.scalar_load(ptr, offset, bytes)
+        self.set(self.slot(@ir.SLOTS + i))
+      }
+    }
+  }
+  self.publish_word()
+  self.raw(b"\x02\x40\x02\x40")
+  self.begin_sample(ptr)
+  read()
+  self.end_sample()
+  self.raw(b"\x0d\x01\x0b")
+  self.spin(LOCK_LOW)
+  read()
+  self.unlock(LOCK_LOW)
+  self.op(0x0b)
+}
+
+///|
 fn Code::sample_load(
   self : Code,
   ptr : Int32,

@@ -16,6 +16,7 @@ fn Code::step(
   count : Int32,
   scan~ : @optimize.Scan? = None,
   single~ : Array[Int32]? = None,
+  grouped_reads~ : Bool = false,
 ) -> Unit {
   self.single_page = single
   // Translating a page may enter a section lease or the fault handler.
@@ -28,12 +29,21 @@ fn Code::step(
     self.raw(b"\xfe\x03\x00")
   }
   let mut i = 0
+  let mut sampled = false
   while i < step.nodes.length() {
     if self.aliases is Some(table) && table[i] != 0 {
       i += 1
       continue
     }
     let node = step.nodes[i]
+    if grouped_reads && node is Load(ptr, _, _) {
+      if !sampled {
+        self.sample_group(step, ptr)
+        sampled = true
+      }
+      i += 1
+      continue
+    }
     let protect = self.shared && !self.held && node is Load(_, _, _)
     if protect &&
       self.versioned &&
@@ -299,7 +309,10 @@ pub fn emit(
       c.set(STOP)
       c.with_index(0x0c, depth + 1)
       c.op(0x0b)
-      let parts = @optimize.baseline(block.steps)
+      let parts = @optimize.baseline(
+        block.steps,
+        group_reads=c.short_access && c.versioned,
+      )
       let compare = if paged && image is Some(snapshot) {
         if parts.length() == 1 {
           @optimize.terminated_compare(snapshot, blocks, labels, block, parts)
@@ -325,6 +338,7 @@ pub fn emit(
           count,
           scan~,
           single=Some(fragment.single_page),
+          grouped_reads=fragment.grouped_reads,
         )
         if compare is Some(plan) {
           if fragment.start == 0 && plan.range is Indexed(_, _, left) {

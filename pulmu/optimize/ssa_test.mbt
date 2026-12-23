@@ -50,6 +50,37 @@ test "live baseline drops overwritten flags and stops before faults and after st
 }
 
 ///|
+test "baseline groups contained reads but keeps all widths, offsets and fault boundaries" {
+  // MOV RAX,[RDX] / ADD AL,[RDX+7] / ADD RAX,[RDX] / MOV ECX,[RDX+5]
+  let parts = @optimize.baseline(
+    sequence(b"\x48\x8b\x02\x02\x42\x07\x48\x03\x02\x8b\x4a\x05"),
+    group_reads=true,
+  )
+  assert_eq(parts.length(), 2)
+  assert_eq(parts[0].end, 3)
+  assert_true(parts[0].grouped_reads)
+  let accesses = parts[0].step.nodes.filter(n => {
+    n is Check(_, _, _, _) || n is Load(_, _, _)
+  })
+  assert_true(
+    accesses
+    is [Check(_, 8, false, false), Load(a, 0, 8), Load(b, 7, 1), Load(c, 0, 8)] &&
+    a == b &&
+    b == c,
+  )
+  // Changed base, negative offset, address-size override, locked write.
+  for
+    code in [
+      b"\x48\x8b\x12\x48\x03\x02", b"\x48\x8b\x02\x02\x42\xff", b"\x48\x8b\x02\x67\x8b\x0a",
+      b"\x48\x8b\x02\xf0\x48\xff\x02",
+    ] {
+    let parts = @optimize.baseline(sequence(code), group_reads=true)
+    assert_eq(parts.length(), 2)
+    assert_false(parts[0].grouped_reads)
+  }
+}
+
+///|
 test "retain the previous state on a fault, including a dead load" {
   let steps = sequence(b"\x48\xff\xc0\x8b\x0b\x31\xc9\x89\x03")
   let fragments = @optimize.optimize(steps)

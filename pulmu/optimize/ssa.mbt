@@ -2,14 +2,15 @@
 
 ///|
 /// Each fragment takes the current architectural slots as block arguments.
-/// At most its first instruction can fault. Later instructions have no
-/// memory effects. This keeps the entry state valid on every fault edge.
+/// At most its first instruction can fault. Later loads must be covered
+/// by its check. This keeps the entry state valid on every fault edge.
 pub(all) struct Fragment {
   start : Int32
   end : Int32
   step : @ir.Step
   // IDs of translated pointers whose entire operand fits one page.
   single_page : Array[Int32]
+  grouped_reads : Bool
 }
 
 ///|
@@ -175,7 +176,7 @@ fn fuse(
   for i, pair in writes {
     inputs[pair.0] = outputs[i]
   }
-  ({ start, end, step, single_page, }, next)
+  ({ start, end, step, single_page, grouped_reads: false, }, next)
 }
 
 ///|
@@ -183,21 +184,36 @@ fn fuse(
 /// code-store boundary, but only compute register versions that can
 /// escape between those boundaries. No value numbering or dataflow
 /// across blocks is needed on the thread that requested compilation.
-pub fn baseline(steps : Array[@ir.Step]) -> Array[Fragment] {
+pub fn baseline(
+  steps : Array[@ir.Step],
+  group_reads~ : Bool = false,
+) -> Array[Fragment] {
   let parts = []
   let mut start = 0
+  let mut reads = None
   for end = 1; end <= steps.length(); end = end + 1 {
     if !boundary(steps, end, true) {
+      continue
+    }
+    if group_reads && end == start + 1 && end < steps.length() {
+      reads = covered_reads(steps, start)
+    }
+    if reads is Some((_, offsets)) && end - start < offsets.length() {
       continue
     }
     let single_page = []
     let step = if end == start + 1 {
       steps[start]
     } else {
-      // Only the first instruction can read memory. A store always
-      // ends a fragment, so this multi-instruction case has no stores.
+      // A store always ends a fragment, so this multi-instruction case
+      // has no stores. All covered reads use the first translated pointer.
       let args = FixedArray::makei(@ir.SLOTS, i => i)
       let nodes = []
+      let redundant : Map[Int32, Bool]? = if reads is Some(_) {
+        Some(Map([]))
+      } else {
+        None
+      }
       for i = start; i < end; i = i + 1 {
         let offset = nodes.length()
         fn resolve(id : Int32) -> Int32 {
@@ -208,6 +224,17 @@ pub fn baseline(steps : Array[@ir.Step]) -> Array[Fragment] {
           }
         }
         for n in steps[i].nodes {
+          if i > start &&
+            reads is Some((ptr, offsets)) &&
+            i - start < offsets.length() &&
+            redundant is Some(dead) {
+            if n is Check(_, _, _, _) {
+              dead[@ir.SLOTS + nodes.length()] = true
+            } else if n is Load(_, _, width) {
+              nodes.push(@ir.Node::Load(ptr, offsets[i - start], width))
+              continue
+            }
+          }
           nodes.push(map_inputs(n, resolve))
         }
         // Read every old version before replacing any (e.g. XCHG).
@@ -232,10 +259,17 @@ pub fn baseline(steps : Array[@ir.Step]) -> Array[Fragment] {
         },
         None,
         single_page,
-        None,
+        redundant,
       )
     }
-    parts.push({ start, end, step, single_page, })
+    parts.push({
+      start,
+      end,
+      step,
+      single_page,
+      grouped_reads: reads is Some(_),
+    })
+    reads = None
     start = end
   }
   parts
