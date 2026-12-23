@@ -4,7 +4,7 @@ import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
 const MASK = ~4095n;
-const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n;
+const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, SHORT_SLICE = 24n;
 const unsigned = n => BigInt.asUintN(64, n);
 
 // Standalone page service. An embedder with its own page tables may
@@ -202,6 +202,7 @@ export class PagedCpu {
     }
     const region = { code, epoch, entries: new Map(), offers: new Map() };
     region.channel = this.#options.pages?.observe(code, this.#longMode, this.#maximum, artifact => {
+      if (artifact.deopt && !this.#live) return;
       for (const offset of artifact.starts) {
         if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
         const pc = base + BigInt(offset);
@@ -278,11 +279,12 @@ export class PagedCpu {
       return false;
     }
     const begin = performance.now();
+    const deopt = !!this.#live && !!this.#options.deopt;
     const bytes = this.#compiler.compile([pc], this.#maximum, {
-      ...this.#options, installed: region.entries.keys(),
+      ...this.#options, deopt, installed: region.entries.keys(),
     });
     const starts = this.#compiler.blocks().map(start => Number(start - base));
-    const artifact = { module: new WebAssembly.Module(bytes), starts, tier: this.#options.tier ?? 1 };
+    const artifact = { module: new WebAssembly.Module(bytes), starts, deopt, tier: this.#options.tier ?? 1 };
     artifact.compileMs = performance.now() - begin;
     this.#install(base, region, artifact);
     region.channel?.publish(artifact);
@@ -337,6 +339,15 @@ export class PagedCpu {
           : run(this.#frame, base, 0n, 0n, budget - retired));
       }
       retired += n;
+      if (f[STOP] === SHORT_SLICE) {
+        // A typed chain can stop in a different module than its entry.
+        // The current PC and the exact remaining budget belong to that
+        // page. Neither the failing instruction nor its effects ran yet.
+        const at = f[PC] & MASK, current = this.#regions.get(at);
+        if (!current || !this.#live || retired >= budget) throw Error("Invalid Pulmu deoptimization");
+        this.#activate(at, current);
+        retired += unsigned(this.#live.runPage(budget-retired, -1));
+      }
       if (f[STOP] === CODE_CHANGED) {
         if (this.#space.epoch() === epoch) this.invalidate();
         f[STOP] = 0n;

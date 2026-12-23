@@ -261,7 +261,13 @@ pub fn run_page(budget : UInt64, threshold : Int32) -> UInt64 {
   let page = l.pages[session.image.base]
   page.interpreted = true
   l.cpu.restore(l.bus)
-  let n = l.cpu.run(session.image, budget, visits=Some(page.visits), threshold~)
+  let n = if threshold < 0 {
+    // Resume the scalar prefix of a fused fragment without re-entering
+    // the translation that requested deoptimization.
+    l.cpu.run(session.image, budget)
+  } else {
+    l.cpu.run(session.image, budget, visits=Some(page.visits), threshold~)
+  }
   let stop = l.cpu.stop
   l.cpu.save(l.bus, reason(stop), fault_address(stop))
   n

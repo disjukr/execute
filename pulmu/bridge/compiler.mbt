@@ -104,6 +104,7 @@ pub fn compile(
   shared : Bool,
   paged : Bool,
   relocate : Bool,
+  deopt : Bool,
 ) -> Int32 {
   let blocks = @cfg.discover(
     session.image,
@@ -134,6 +135,7 @@ pub fn compile(
       blocks,
       maximum,
       optimize=tier >= 2,
+      deopt=paged && deopt,
       image=Some(session.image),
       shared~,
       paged~,

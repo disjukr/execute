@@ -111,6 +111,7 @@ pub fn emit(
   blocks : Array[@cfg.Block],
   maximum : UInt64,
   optimize~ : Bool = false,
+  deopt~ : Bool = false,
   image~ : @ir.Image? = None,
   shared~ : Bool = false,
   paged~ : Bool = false,
@@ -169,11 +170,19 @@ pub fn emit(
           }
           c.step(fragment.step, depth + 1, count, scan~)
           c.op(0x05)
-          for i = fragment.start; i < fragment.end - 1; i = i + 1 {
-            if i != fragment.start {
-              c.yield_if_spent(depth + 1)
+          if deopt {
+            // At an intermediate budget the committed PC still names
+            // the first instruction. Avoid embedding a second, scalar
+            // copy of every fused fragment in the packaged module.
+            c.lit(24UL)
+            c.set(STOP)
+          } else {
+            for i = fragment.start; i < fragment.end - 1; i = i + 1 {
+              if i != fragment.start {
+                c.yield_if_spent(depth + 1)
+              }
+              c.step(block.steps[i], depth + 1, 1)
             }
-            c.step(block.steps[i], depth + 1, 1)
           }
           c.with_index(0x0c, depth + 1)
           c.op(0x0b)
