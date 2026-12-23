@@ -59,6 +59,18 @@ fn Reader::extended(
   if b is (0x2a | 0x2c | 0x2d | 0x5a | 0x5b | 0xe6) {
     return self.convert(b, width)
   }
+  if b is (0x7c | 0x7d | 0xd0) &&
+    ((self.op16 && self.rep == 0) || (!self.op16 && self.rep == 0xf2)) {
+    let (dst, src) = self.xmm_pair()
+    return self.done(
+      HorizontalFloat(dst, src, b),
+      if self.op16 {
+        64
+      } else {
+        32
+      },
+    )
+  }
   if b is (0x12 | 0x13 | 0x16 | 0x17) {
     return self.half_move(b)
   }

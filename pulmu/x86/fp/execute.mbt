@@ -31,6 +31,9 @@ pub const TRUNCATE = 8
 pub const ATAN = 9
 
 ///|
+pub const ROUND = 10
+
+///|
 /// An operation descriptor is constant in each lifted instruction.
 pub fn code(
   op : Int32,
@@ -112,7 +115,7 @@ pub fn apply(
   let ctrl = control.to_int()
   let daz = sse && (ctrl & 64) != 0
   let (a, fa) = decode((desc >> 5) & 7, x, xh, daz)
-  let (b, fb) = if op == COPY || op == SQRT || op == TRUNCATE {
+  let (b, fb) = if op == COPY || op == SQRT || op == TRUNCATE || op == ROUND {
     (zero(false), 0)
   } else {
     decode((desc >> 8) & 7, y, yh, daz)
@@ -122,8 +125,21 @@ pub fn apply(
     let status = compare(a, b, op == UCMP) | fa | fb
     return (0UL, status.to_uint64() << 16)
   }
-  let (result, flags) = operation(op, f, a, b, dst)
-  let mut raised = fa | fb | flags
+  let (result, flags) = if op == ROUND {
+    let mode = if (desc & (4 << 15)) != 0 { f.mode } else { (desc >> 15) & 3 }
+    integral(a, mode)
+  } else {
+    operation(op, f, a, b, dst)
+  }
+  let mut raised = if op == ROUND {
+    if (desc & (8 << 15)) != 0 {
+      flags & INEXACT.lnot()
+    } else {
+      flags
+    }
+  } else {
+    fa | fb | flags
+  }
   let (lo, hi) = match dst {
     EXT => extended(result)
     F32 | F64 => {
@@ -154,4 +170,21 @@ pub fn apply(
     raised = raised & 63
   }
   (lo, hi | (raised.to_uint64() << 16))
+}
+
+///|
+/// All representable values with exponent >= 63 are integral. Handle
+/// special values before conversion, preserving NaN payload and signed zero.
+fn integral(a : Value, mode : Int32) -> (Value, Int32) {
+  if a.nan() {
+    return (a.quiet(), if a.signaling() { INVALID } else { 0 })
+  }
+  if a.exp == ZERO || a.exp >= 63 {
+    return (a, 0)
+  }
+  let (n, flags) = integer(a, I64, mode)
+  if n == 0UL {
+    return (zero(a.neg), flags)
+  }
+  (decode(I64, n, 0UL, false).0, flags)
 }
