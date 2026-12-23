@@ -39,13 +39,14 @@ pub fn compile(
   maximum : UInt64,
   tier : Int32,
   shared : Bool,
+  paged : Bool,
 ) -> Int32 {
   let blocks = @cfg.discover(session.image, product.entries, follow~)
   product.entries.clear()
   product.bytes = if blocks.is_empty() {
     b""
   } else {
-    @wasm.emit(blocks, maximum, optimize=tier >= 2, shared~)
+    @wasm.emit(blocks, maximum, optimize=tier >= 2, shared~, paged~)
   }
   product.bytes.length()
 }

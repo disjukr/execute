@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: MIT
+import { Compiler } from "./compiler.mjs";
+import { FRAME_BYTES, PC, STOP, FAULT, LOCK } from "./flat.mjs";
+
+export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
+const MASK = ~4095n;
+const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n;
+const unsigned = n => BigInt.asUintN(64, n);
+
+// Standalone page service. An embedder with its own page tables may
+// supply the same page, epoch and memory interface instead.
+export class PageSpace {
+  #vm;
+  #mapped = new Map();
+  #reserved = new Set();
+  constructor(module, memory) {
+    this.memory = memory;
+    this.#vm = new WebAssembly.Instance(module).exports;
+    this.page = this.#vm.page;
+  }
+
+  reserve(offset, length) {
+    for (let page = offset & MASK; page < offset + length; page += 4096n) {
+      for (const mapped of this.#mapped.values())
+        if (page === mapped) throw new RangeError("CPU storage is guest-visible");
+      this.#reserved.add(page);
+    }
+  }
+
+  map(va, host, rights) {
+    if (va < 0n || va !== unsigned(va) || host < 0n || host + 4096n > BigInt(this.memory.buffer.byteLength) ||
+        (rights && this.#reserved.has(host)) || !Number.isInteger(rights) || rights < 0 || rights > 7 ||
+        !this.#vm.map(va, host, rights)) throw new RangeError("Invalid guest mapping");
+    if (rights) this.#mapped.set(va, host);
+    else this.#mapped.delete(va);
+  }
+
+  unmap(va) { this.map(va, 0n, 0); }
+  epoch() { return this.#vm.epoch(); }
+
+  // Host writes bypass the CPU, so get a writable mapping before changing
+  // the backing storage. This also invalidates code through aliases.
+  write(va, data) {
+    const pieces = [];
+    for (let i = 0; i < data.length;) {
+      const a = va + BigInt(i), p = this.page(a, WRITE);
+      if (a !== unsigned(a) || p === -1n) throw new RangeError("Unwritable page");
+      const off = Number(a & 4095n), len = Math.min(4096 - off, data.length - i);
+      pieces.push([Number(p & MASK) + off, data.subarray(i, i + len)]);
+      i += len;
+    }
+    const bytes = new Uint8Array(this.memory.buffer);
+    for (const [offset, chunk] of pieces) bytes.set(chunk, offset);
+  }
+}
+
+// Each region starts with one executable page plus the prefix needed for
+// a final instruction of up to 15 bytes. Loading never makes the tail an
+// independent entry. No extra execute permission is needed for a RET at
+// the end of the first page.
+export class PagedCpu {
+  #compiler;
+  #regions = new Map();
+  #active;
+  #epoch;
+  #options;
+  #env;
+  #space;
+  #frame;
+  #maximum;
+  #longMode;
+  constructor(module, { space, frame = 0n, maximum, lock = null, longMode = true, ...options }) {
+    const { memory } = space;
+    const end = frame + BigInt(FRAME_BYTES), limit = BigInt(memory.buffer.byteLength);
+    if (frame < 0n || frame % 8n || end > limit ||
+        (lock !== null && (lock < 0n || lock % 4n || lock + 4n > limit || (lock < end && frame < lock + 4n))))
+      throw new RangeError("Invalid paged CPU storage");
+    space.reserve?.(frame, BigInt(FRAME_BYTES));
+    if (lock !== null) space.reserve?.(lock, 4n);
+    this.#compiler = new Compiler(module);
+    this.#space = space;
+    this.#env = { memory, page: space.page };
+    this.#options = { ...options, shared: lock !== null, paged: true };
+    this.#maximum = maximum;
+    this.#frame = frame;
+    this.#longMode = longMode;
+    this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);
+    this.frame[LOCK] = lock ?? 0n;
+  }
+
+  invalidate() {
+    this.#regions.clear();
+    this.#active = undefined;
+  }
+
+  #fetch(pc, base) {
+    const { memory, page } = this.#env;
+    const first = page(pc, EXECUTE);
+    if (first === -1n) return;
+    const next = base + 4096n;
+    const last = next !== unsigned(next) ? -1n : page(next, EXECUTE);
+    const length = last === -1n ? 4096 : 4096 + 14;
+    const code = new Uint8Array(length);
+    code.set(new Uint8Array(memory.buffer, Number(first), 4096));
+    if (last !== -1n) code.set(new Uint8Array(memory.buffer, Number(last), 14), 4096);
+    const region = { code, entries: new Set() };
+    this.#regions.set(base, region);
+    return region;
+  }
+
+  #compile(pc, base, region) {
+    if (this.#active !== region) {
+      this.#compiler.load(region.code, base, this.#longMode);
+      this.#active = region;
+    }
+    const reason = BigInt(this.#compiler.probe(pc));
+    if (reason === TRUNCATED && region.code.length === 4096)
+      return this.#fetchFault(base + 4096n);
+    if (reason) {
+      this.frame[STOP] = reason;
+      return false;
+    }
+    if (region.entries.has(pc)) throw Error("Missing paged entry");
+    region.entries.add(pc);
+    const bytes = this.#compiler.compile(region.entries, this.#maximum, this.#options);
+    region.run = new WebAssembly.Instance(new WebAssembly.Module(bytes), { env: this.#env }).exports.f;
+    return true;
+  }
+
+  #fetchFault(pc) {
+    this.frame[STOP] = BigInt(EXECUTE_FAULT);
+    this.frame[FAULT] = pc;
+    return false;
+  }
+
+  run(budget) {
+    if (budget < 0n || budget >= (1n << 64n)) throw new RangeError("Invalid instruction budget");
+    const f = this.frame;
+    f[STOP] = f[FAULT] = 0n;
+    let retired = 0n;
+    while (retired < budget) {
+      const epoch = this.#space.epoch();
+      if (epoch !== this.#epoch) {
+        this.invalidate();
+        this.#epoch = epoch;
+      }
+      const pc = f[PC], base = pc & MASK;
+      const region = this.#regions.get(base) ?? this.#fetch(pc, base);
+      if (!region) {
+        this.#fetchFault(pc);
+        break;
+      }
+      if (!region.run && !this.#compile(pc, base, region)) break;
+      const n = unsigned(region.run(this.#frame, 0n, 0n, 0n, budget - retired));
+      retired += n;
+      if (f[STOP] === CODE_CHANGED) {
+        this.invalidate();
+        f[STOP] = 0n;
+      } else if (f[STOP] === NEXT) {
+        if (!n && !this.#compile(pc, base, region)) break;
+      } else break;
+    }
+    return retired;
+  }
+}

@@ -5,13 +5,14 @@
 priv struct Code {
   bytes : Array[Byte]
   shared : Bool
+  paged : Bool
   mut held : Bool
   mut simd : Bool
 }
 
 ///|
-fn Code::new(shared~ : Bool = false) -> Code {
-  { bytes: [], shared, held: false, simd: false, }
+fn Code::new(shared~ : Bool = false, paged~ : Bool = false) -> Code {
+  { bytes: [], shared, paged, held: false, simd: false, }
 }
 
 ///|
@@ -91,9 +92,18 @@ fn Code::payload(self : Code, contents : Code) -> Unit {
 fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
-  m.raw(b"\x01\x0a\x01\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
   let imports = Code::new()
-  imports.raw(b"\x01\x03env\x06memory\x02\x07\x00")
+  if self.paged {
+    m.raw(
+      b"\x01\x10\x02\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e\x60\x02\x7e\x7f\x01\x7e",
+    )
+    // env.page(guest address, requested rights) returns a physical page.
+    imports.raw(b"\x02\x03env\x04page\x00\x01")
+  } else {
+    m.raw(b"\x01\x0a\x01\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
+    imports.op(1)
+  }
+  imports.raw(b"\x03env\x06memory\x02\x07\x00")
   let mut pages = maximum
   while pages >= 128UL {
     imports.op(pages.to_int() | 128)
@@ -102,7 +112,8 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   imports.op(pages.to_int())
   m.op(2)
   m.payload(imports)
-  m.raw(b"\x03\x02\x01\x00\x07\x05\x01\x01f\x00\x00")
+  m.raw(b"\x03\x02\x01\x00\x07\x05\x01\x01f\x00")
+  m.op(if self.paged { 1 } else { 0 })
   let function = Code::new()
   if self.simd {
     function.raw(b"\x02\x01\x7b")

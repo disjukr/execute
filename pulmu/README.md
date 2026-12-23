@@ -61,6 +61,23 @@ module set `shared: true` at compile time and put the lock address in
 frame slot 60. Omit it only for single-owner data. The interpreter
 uses private storage.
 
+## Paged execution
+
+[PagedCpu and PageSpace](runtime/paged.mjs) can execute directly from a
+sparse virtual address space. Map aligned guest and host pages with
+read, write and execute bits 1, 2 and 4. Use `space.write` for subsequent
+host edits so executable aliases are invalidated. Each CPU owns its
+frame and a cache of regions. A write through an executable alias ends
+the region immediately after the instruction, before stale code runs.
+
+An embedder may supply `{ memory, page, epoch }` instead. A lookup returns
+an aligned physical frame, or -1n on failure. A write lookup may set bit
+zero to indicate executable backing. Epoch changes invalidate cached code.
+The embedder must keep mappings stable during each generated call and
+keep CPU storage out of guest mappings. The read and write TLB entries
+expire at the call boundary. This interface does not implement Windows
+page policy, section leases or thread coordination on the host's behalf.
+
 ## Measurements
 
 From the repository root, `pnpm bench:pulmu:moonbit` runs the nine AMD64

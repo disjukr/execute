@@ -110,7 +110,7 @@ fn Code::pair(
   i : Int32,
 ) -> Bool {
   match (first, second) {
-    (Load(a, 0, 8), Load(b, 8, 8)) if a == b => {
+    (Load(a, 0, 8), Load(b, 8, 8)) if a == b && !self.paged => {
       self.value(a)
       self.raw(b"\xfd\x00\x00\x00")
     }
@@ -123,16 +123,16 @@ fn Code::pair(
   self.simd = true
   self.with_index(0x22, VECTOR)
   self.raw(b"\xfd\x1d\x00")
-  self.set(VALUE + @ir.SLOTS + i)
+  self.set(self.slot(@ir.SLOTS + i))
   self.get(VECTOR)
   self.raw(b"\xfd\x1d\x01")
-  self.set(VALUE + @ir.SLOTS + i + 1)
+  self.set(self.slot(@ir.SLOTS + i + 1))
   true
 }
 
 ///|
 fn Code::store_pair(self : Code, stores : Array[@ir.Store]) -> Bool {
-  guard stores.length() == 2 else { return false }
+  guard !self.paged && stores.length() == 2 else { return false }
   let lo = stores[0]
   let hi = stores[1]
   if lo.address != hi.address ||

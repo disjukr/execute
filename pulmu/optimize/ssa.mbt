@@ -120,11 +120,17 @@ fn fuse(steps : Array[@ir.Step], start : Int32, end : Int32) -> @ir.Step {
 }
 
 ///|
-pub fn optimize(steps : Array[@ir.Step]) -> Array[Fragment] {
+pub fn optimize(
+  steps : Array[@ir.Step],
+  split_stores~ : Bool = false,
+) -> Array[Fragment] {
   let fragments = []
   let mut start = 0
   for i = 1; i <= steps.length(); i = i + 1 {
-    if i == steps.length() || steps[i - 1].branches || effects(steps[i]) {
+    if i == steps.length() ||
+      steps[i - 1].branches ||
+      (split_stores && !steps[i - 1].stores.is_empty()) ||
+      effects(steps[i]) {
       fragments.push({ start, end: i, step: fuse(steps, start, i), })
       start = i
     }

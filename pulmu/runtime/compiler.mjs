@@ -17,10 +17,10 @@ export class Compiler {
 
   probe(pc) { return this.#vm.probe(pc); }
 
-  compile(entries, maximum, { follow = true, tier = 1, shared = false } = {}) {
+  compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false } = {}) {
     const vm = this.#vm;
     for (const pc of entries) vm.entry(pc);
-    const size = vm.compile(Number(follow), maximum, tier, Number(shared));
+    const size = vm.compile(Number(follow), maximum, tier, Number(shared), Number(paged));
     if (!size) return null;
     const bytes = new Uint8Array(size);
     for (let i = 0; i < size; ++i) bytes[i] = vm.output(i);

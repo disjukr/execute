@@ -28,11 +28,11 @@ const STOP = 7
 const FAULT = 8
 
 ///|
-const VALUE = 9
+const VALUE = 13
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
-  self.get(VALUE + id)
+  self.get(self.slot(id))
 }
 
 ///|
@@ -85,12 +85,17 @@ fn Code::check(
   bytes : Int32,
   aligned : Bool,
   write : Bool,
+  id : Int32,
 ) -> Unit {
   if aligned {
     self.value(a)
     self.lit((bytes - 1).to_uint64())
     self.raw(b"\x83\x50\x45")
     self.on_fault(depth, 6, a)
+  }
+  if self.paged {
+    self.map_operand(depth, a, bytes, write, id)
+    return
   }
   self.get(SIZE)
   self.lit(bytes.to_uint64())
@@ -135,7 +140,7 @@ fn Code::carry(
 }
 
 ///|
-fn Code::node(self : Code, node : @ir.Node, depth : Int32) -> Unit {
+fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
   match node {
     Literal(n) => self.lit(n)
     Lanes(op, w, a, b) => {
@@ -180,8 +185,14 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32) -> Unit {
     Carry(a, b, m, cin) => self.carry(a, b, cin, Some(m))
     Borrow(a, b, cin) => self.carry(a, b, cin, None)
     Check(a, bytes, aligned, write) =>
-      self.check(depth, a, bytes, aligned, write)
+      self.check(depth, a, bytes, aligned, write, id)
     Load(ptr, offset, bytes) => {
+      if self.paged && offset + bytes > 1 {
+        self.crosses(ptr, offset + bytes)
+        self.raw(b"\x04\x7e")
+        self.split_load(ptr, offset, bytes)
+        self.op(0x05)
+      }
       self.value(ptr)
       self.mem(
         match bytes {
@@ -193,12 +204,22 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32) -> Unit {
         0,
         offset,
       )
+      if self.paged && offset + bytes > 1 {
+        self.op(0x0b)
+      }
     }
   }
 }
 
 ///|
 fn Code::store(self : Code, store : @ir.Store) -> Unit {
+  let split = self.paged && store.offset + store.bytes > 1
+  if split {
+    self.crosses(store.address, store.offset + store.bytes)
+    self.raw(b"\x04\x40")
+    self.split_store(store)
+    self.op(0x05)
+  }
   self.value(store.address)
   self.value(store.value)
   self.mem(
@@ -211,4 +232,7 @@ fn Code::store(self : Code, store : @ir.Store) -> Unit {
     0,
     store.offset,
   )
+  if split {
+    self.op(0x0b)
+  }
 }

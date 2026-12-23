@@ -31,8 +31,8 @@ fn Code::step(
     if i + 1 < step.nodes.length() && self.pair(node, step.nodes[i + 1], i) {
       i += 2
     } else {
-      self.node(node, depth)
-      self.set(VALUE + @ir.SLOTS + i)
+      self.node(node, depth, @ir.SLOTS + i)
+      self.set(self.slot(@ir.SLOTS + i))
       i += 1
     }
     if protect {
@@ -60,6 +60,9 @@ fn Code::step(
     self.set(VALUE + step.writes[j].0)
   }
   self.retire(count)
+  if self.paged && !step.stores.is_empty() {
+    self.check_alias(depth)
+  }
 }
 
 ///|
@@ -86,8 +89,15 @@ pub fn emit(
   maximum : UInt64,
   optimize~ : Bool = false,
   shared~ : Bool = false,
+  paged~ : Bool = false,
 ) -> Bytes {
-  let c = Code::new(shared~)
+  let c = Code::new(shared~, paged~)
+  if paged {
+    c.lit(0UL)
+    c.set(BASE)
+    c.lit(0UL)
+    c.set(SIZE)
+  }
   let dirty = FixedArray::make(@ir.SLOTS, false)
   for slot in 0..<@ir.SLOTS {
     c.get(FRAME)
@@ -102,7 +112,7 @@ pub fn emit(
     c.lit(block.pc)
     c.raw(b"\x51\x04\x40")
     if optimize {
-      for fragment in @optimize.optimize(block.steps) {
+      for fragment in @optimize.optimize(block.steps, split_stores=paged) {
         let count = fragment.end - fragment.start
         if fragment.start > 0 {
           c.yield_if_spent(2)
@@ -160,5 +170,8 @@ pub fn emit(
   c.save(@ir.SLOTS + 1, FAULT)
   c.get(RETIRED)
   c.op(0x0b)
-  c.finish(VALUE - 5 + @ir.SLOTS + scratch, maximum)
+  c.finish(
+    VALUE - 5 + @ir.SLOTS + scratch * (if paged { 2 } else { 1 }),
+    maximum,
+  )
 }
