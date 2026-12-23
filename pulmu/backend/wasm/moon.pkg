@@ -1,6 +1,7 @@
 import {
   "disjukr/pulmu/cpu/bounds",
   "disjukr/pulmu/x86",
+  "disjukr/pulmu/x86/fp",
   "disjukr/pulmu/optimize",
   "disjukr/pulmu/ir",
   "disjukr/pulmu/ir/cfg",

@@ -139,6 +139,22 @@ fn Code::pair(
   i : Int32,
 ) -> Bool {
   match (first, second) {
+    (FloatEval(code, a, ah, b, bh, ctrl), FloatMeta(id)) if id == @ir.SLOTS + i &&
+      (code & 16384) != 0 &&
+      ((code >> 11) & 7) == @fp.F32 => {
+      // For SSE binary32 the result and metadata each fit in 32 bits.
+      // A complemented descriptor requests one packed return word.
+      self.float_eval(code.lnot(), a, ah, b, bh, ctrl)
+      let meta = self.slot(id + 1)
+      self.tee(meta)
+      self.raw(b"\xa7\xad")
+      self.set(self.slot(id))
+      self.get(meta)
+      self.lit(32UL)
+      self.op(0x88)
+      self.set(meta)
+      return true
+    }
     (Swizzle(a, ah, b), Swizzle(c, ch, bh)) if a == c &&
       ah == ch &&
       bh < @ir.SLOTS + i => self.swizzle(a, ah, b, bh)

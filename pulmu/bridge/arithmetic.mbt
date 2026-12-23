@@ -15,7 +15,12 @@ pub fn calculate(
   yh : UInt64,
   ctrl : UInt64,
 ) -> UInt64 {
-  let (lo, hi) = @fp.apply(code, x, xh, y, yh, ctrl)
+  let desc = if code < 0 { code.lnot() } else { code }
+  let (lo, hi) = @fp.apply(desc, x, xh, y, yh, ctrl)
+  if code < 0 {
+    // The emitter requested both halves of an SSE binary32 pair.
+    return lo | (hi << 32)
+  }
   fp_extra.val = hi
   lo
 }

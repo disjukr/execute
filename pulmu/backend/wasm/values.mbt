@@ -156,6 +156,25 @@ fn Code::carry(
 }
 
 ///|
+fn Code::float_eval(
+  self : Code,
+  code : Int32,
+  a : Int32,
+  ah : Int32,
+  b : Int32,
+  bh : Int32,
+  ctrl : Int32,
+) -> Unit {
+  self.fp = true
+  self.lit(code.to_uint64())
+  self.op(0xa7)
+  for id in [a, ah, b, bh, ctrl] {
+    self.value(id)
+  }
+  self.with_index(0x10, if self.paged { 1 } else { 0 })
+}
+
+///|
 fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
   match node {
     Literal(n) => self.lit(n)
@@ -202,15 +221,8 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       self.assists.push(self.bytes.length())
       self.op(0)
     }
-    FloatEval(code, a, ah, b, bh, ctrl) => {
-      self.fp = true
-      self.lit(code.to_uint64())
-      self.op(0xa7)
-      for id in [a, ah, b, bh, ctrl] {
-        self.value(id)
-      }
-      self.with_index(0x10, if self.paged { 1 } else { 0 })
-    }
+    FloatEval(code, a, ah, b, bh, ctrl) =>
+      self.float_eval(code, a, ah, b, bh, ctrl)
     FloatMeta(_) => self.with_index(0x10, if self.paged { 2 } else { 1 })
     FloatBinary(op, w, a, b) => self.float_binary(op, w, a, b)
     Quotient(hi, lo, d) => self.quotient(hi, lo, d)
