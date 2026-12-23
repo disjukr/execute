@@ -20,6 +20,8 @@ priv struct Code {
   mut fp : Bool
   assists : Array[Int32]
   lock_calls : Array[Int32]
+  take_calls : Array[Int32]
+  drop_calls : Array[Int32]
   split_calls : Array[Int32]
   read_calls : Array[Int32]
   version_calls : Array[Int32]
@@ -57,6 +59,8 @@ fn Code::new(
     fp: false,
     assists: [],
     lock_calls: [],
+    take_calls: [],
+    drop_calls: [],
     split_calls: [],
     read_calls: [],
     version_calls: [],
@@ -191,14 +195,28 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   let read = !self.read_calls.is_empty()
   let pair = read || !self.lock_calls.is_empty()
   let split = read || !self.split_calls.is_empty()
-  let count = 1 + pair.to_int() + split.to_int() + read.to_int()
+  // One copy of the contention loop and saturating release per baseline
+  // module. Keep these helpers after the optional split and pair routines.
+  let guards = !self.take_calls.is_empty() || !self.drop_calls.is_empty()
+  let count = 1 +
+    pair.to_int() +
+    split.to_int() +
+    read.to_int() +
+    2 * guards.to_int()
+  for offset in self.take_calls {
+    self.bytes[offset] = (imported + count - 2).to_byte()
+  }
+  for offset in self.drop_calls {
+    self.bytes[offset] = (imported + count - 1).to_byte()
+  }
   for offset in self.read_calls {
     self.bytes[offset] = (imported + 3).to_byte()
   }
   for offset in self.split_calls {
     self.bytes[offset] = (imported + 1 + pair.to_int()).to_byte()
   }
-  types.op(imported + (if pair { 2 } else { 1 }))
+  let guard_type = imported + 1 + pair.to_int()
+  types.op(guard_type + 2 * guards.to_int())
   types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
   imports.op(imported + 1)
   if self.paged {
@@ -235,6 +253,9 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
       self.bytes[offset] = (imported + 1).to_byte()
     }
   }
+  if guards {
+    types.raw(b"\x60\x01\x7e\x01\x7e\x60\x02\x7e\x7e\x00")
+  }
   m.op(1)
   m.payload(types)
   imports.memory(maximum, private_memory~)
@@ -252,6 +273,10 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   }
   if read {
     m.op(0)
+  }
+  if guards {
+    m.op(guard_type)
+    m.op(guard_type + 1)
   }
   m.raw(b"\x07\x05\x01\x01f\x00")
   m.op(imported)
@@ -297,6 +322,19 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   }
   if read {
     functions.payload(sample_load(imported + 1, imported + 2))
+  }
+  if guards {
+    let take = Code::new(short_access=true, versioned=true)
+    take.raw(b"\x01\x01\x7e")
+    take.spin(0, stamp=1)
+    take.get(1)
+    take.op(0x0b)
+    functions.payload(take)
+    let drop = Code::new(short_access=true, versioned=true)
+    drop.op(0)
+    drop.unlock(0, scratch=1, stamp=1)
+    drop.op(0x0b)
+    functions.payload(drop)
   }
   m.op(10)
   m.payload(functions)

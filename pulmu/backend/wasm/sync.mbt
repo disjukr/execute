@@ -9,7 +9,15 @@ const LOCK_HIGH = 20
 ///|
 /// Use a read-only poll while another thread owns the word. Repeated
 /// failed exchanges would bounce the cache line between all contenders.
-fn Code::spin(self : Code, word : Int32) -> Unit {
+fn Code::spin(self : Code, word : Int32, stamp~ : Int32 = STAMP) -> Unit {
+  if self.short_access && self.versioned && !self.locals.is_empty() {
+    self.get(word)
+    self.op(0x10)
+    self.take_calls.push(self.bytes.length())
+    self.op(0)
+    self.set(stamp)
+    return
+  }
   self.raw(b"\x03\x40")
   if self.versioned {
     // Odd means exclusive ownership. Leave the generation intact.
@@ -19,7 +27,7 @@ fn Code::spin(self : Code, word : Int32) -> Unit {
     self.lit(1UL)
     self.raw(b"\xfe\x34\x03\x00")
     if self.short_access {
-      self.tee(STAMP)
+      self.tee(stamp)
     }
     self.raw(b"\xa7\x41\x01\x71\x0d\x00\x0b")
     return
@@ -31,8 +39,20 @@ fn Code::spin(self : Code, word : Int32) -> Unit {
 }
 
 ///|
-fn Code::unlock(self : Code, word : Int32, scratch~ : Int32 = STAMP) -> Unit {
+fn Code::unlock(
+  self : Code,
+  word : Int32,
+  scratch~ : Int32 = STAMP,
+  stamp~ : Int32 = STAMP,
+) -> Unit {
   self.get(word)
+  if self.short_access && self.versioned && !self.locals.is_empty() {
+    self.get(stamp)
+    self.op(0x10)
+    self.drop_calls.push(self.bytes.length())
+    self.op(0)
+    return
+  }
   if self.versioned {
     // Saturate at the last even generation. An optimistic reader must
     // never accept an old snapshot after a counter wrap, even if parked.
@@ -40,7 +60,7 @@ fn Code::unlock(self : Code, word : Int32, scratch~ : Int32 = STAMP) -> Unit {
     if self.short_access {
       // Only one word is held. The successful exchange returned its
       // previous even generation. No other writer can advance it yet.
-      self.get(STAMP)
+      self.get(stamp)
       self.raw(b"\x42\x02\x7c")
     } else {
       self.get(word)
