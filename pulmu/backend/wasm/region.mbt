@@ -114,8 +114,7 @@ fn Code::step(
       i += 1
       continue
     }
-    if (self.batch || (self.short_access && !self.shared)) &&
-      node is Check(a, _, _, _) {
+    if (self.batch || (self.paged && !self.shared)) && node is Check(a, _, _, _) {
       self.bank = translation_bank(step, a)
     }
     if grouped_reads && self.shared && node is Load(ptr, _, _) {

@@ -185,7 +185,12 @@ fn Code::map_operand(
     self.lit(1UL)
     self.op(0x7c)
     self.set(TARGET)
+    // The second half of a split operand is always on a different
+    // page. Keep both translations hot across repeated accesses.
+    let first_bank = self.bank
+    self.bank = SPLIT_BANK
     ignore(self.translate(write, depth + 1))
+    self.bank = first_bank
     self.set(self.slot(id) + 1)
     self.op(0x0b)
     self.get(FIRST)

@@ -486,6 +486,7 @@ export class PagedCpu {
     const begin = performance.now();
     const bytes = this.#compiler.compile(starts, this.#maximum, {
       ...this.#options, tier: 1, deopt: false, follow: false,
+      shared: this.#options.soleThread ? false : this.#options.shared,
     });
     if (!bytes) return;
     const module = new WebAssembly.Module(bytes);
