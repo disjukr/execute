@@ -471,16 +471,23 @@ export class PagedCpu {
     if (record.count < 2 || (record.count < this.#warmup &&
         (this.#cost === undefined || record.ms < this.#cost))) return;
     this.#activate(base, region);
+    // A split can occur after several internal branches. Rebuild the
+    // same group of local entries together so that handling a split
+    // does not turn every remaining edge into a dispatcher transition.
+    const starts = split
+      ? [...region.entries.keys()].filter(key => region.entries.get(key) === entry)
+      : [pc];
     const begin = performance.now();
-    const bytes = this.#compiler.compile([pc], this.#maximum, {
+    const bytes = this.#compiler.compile(starts, this.#maximum, {
       ...this.#options, tier: 1, deopt: false, follow: false,
     });
     if (!bytes) return;
     const module = new WebAssembly.Module(bytes);
-    this.#recordCost(performance.now() - begin);
-    region.entries.delete(pc);
-    this.#install(base, region, { module, starts: [Number(pc - base)], tier: 1,
-      compileMs: performance.now() - begin, rank: split ? undefined : entry.rank });
+    const compileMs = performance.now() - begin;
+    this.#recordCost(compileMs);
+    for (const start of starts) region.entries.delete(start);
+    this.#install(base, region, { module, starts: starts.map(start => Number(start - base)), tier: 1,
+      compileMs, rank: split ? undefined : entry.rank });
     ++this.#repairs;
   }
 
