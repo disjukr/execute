@@ -23,6 +23,19 @@ pub fn shuffle(
 }
 
 ///|
+pub fn swizzle(a : UInt64, ah : UInt64, indices : UInt64) -> UInt64 {
+  let mut result = 0UL
+  for i in 0..<8 {
+    let j = (indices >> (8 * i)).to_int() & 0x8f
+    if j < 16 {
+      let half = if j < 8 { a } else { ah }
+      result = result | (((half >> (8 * (j & 7))) & 255UL) << (8 * i))
+    }
+  }
+  result
+}
+
+///|
 pub fn move_mask(w : Int32, a : UInt64, b : UInt64) -> UInt64 {
   let mut result = 0UL
   for i in 0..<(128 / w) {

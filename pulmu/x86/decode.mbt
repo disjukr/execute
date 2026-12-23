@@ -170,8 +170,21 @@ fn Reader::extended(
   if b is (0xc4 | 0xc5) || (b == 0x3a && self.op16) {
     return self.lane_move(b)
   }
-  if b == 0x38 && self.op16 {
+  if b == 0x38 {
     let ext = self.byte()
+    if ext == 0 {
+      if self.op16 {
+        let (dst, src) = self.xmm_pair()
+        return self.done(Swizzle(Xmm(dst), src), 128)
+      }
+      let m = self.byte()
+      let src = match self.rm(m, 64) {
+        Reg(i) => Mm(i & 7)
+        other => other
+      }
+      return self.done(Swizzle(Mm(group(m)), src), 64)
+    }
+    guard self.op16 else { raise Unsupported }
     if ext is (0x10 | 0x14 | 0x15 | 0x17 | 0x2a | 0x41) ||
       ((ext & 0xe0) == 0x20 && (ext & 15) <= 5) {
       let (dst, src) = self.xmm_pair()

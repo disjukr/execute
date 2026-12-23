@@ -470,6 +470,17 @@ pub fn lift(
     MinPosition(dst, src) => s.min_position(dst, src)
     InsertFloat(dst, src, mode) => s.insert_float(dst, src, mode)
     AlignRight(dst, src, n) => s.align_right(dst, src, n)
+    Swizzle(Xmm(dst), src) => {
+      let a = XMM + 2 * dst
+      let (lo, hi) = s.read_vector(src, true)
+      s.put(a, s.node(Swizzle(a, a + 1, lo)))
+      s.put(a + 1, s.node(Swizzle(a, a + 1, hi)))
+    }
+    Swizzle(dst, src) => {
+      s.enter_mmx()
+      let a = s.read(dst, 64)
+      s.write(dst, s.node(Swizzle(a, a, s.read(src, 64))), 64)
+    }
     PackedOp(op, dst, src) => {
       let (lo, hi) = s.read_vector(src, true)
       let slot = XMM + 2 * dst

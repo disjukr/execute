@@ -151,6 +151,10 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
   match node {
     Literal(n) => self.lit(n)
     CodeAddress(n) => self.address(n)
+    Swizzle(a, ah, b) => {
+      self.swizzle(a, ah, b, b)
+      self.raw(b"\xfd\x1d\x00")
+    }
     Shuffle(a, b, c, d, m) => {
       self.shuffle(a, b, c, d, m, m)
       self.raw(b"\xfd\x1d\x00")

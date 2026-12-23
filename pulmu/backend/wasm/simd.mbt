@@ -141,6 +141,9 @@ fn Code::pair(
   i : Int32,
 ) -> Bool {
   match (first, second) {
+    (Swizzle(a, ah, b), Swizzle(c, ch, bh)) if a == c &&
+      ah == ch &&
+      bh < @ir.SLOTS + i => self.swizzle(a, ah, b, bh)
     (Shuffle(a, b, c, d, lo), Shuffle(e, f, g, h, hi)) if a == e &&
       b == f &&
       c == g &&
@@ -255,4 +258,23 @@ fn Code::narrow(
     0xfd,
     (if w == 8 { 101 } else { 133 }) + (if signed { 0 } else { 1 }),
   )
+}
+
+///|
+/// i8x16.swizzle zeros indices >= 16. Clear the three index bits
+/// ignored by PSHUFB while preserving the high bit that requests zero.
+fn Code::swizzle(
+  self : Code,
+  a : Int32,
+  ah : Int32,
+  b : Int32,
+  bh : Int32,
+) -> Unit {
+  self.vector(a, ah)
+  self.vector(b, bh)
+  self.raw(b"\xfd\x0c")
+  for _ in 0..<16 {
+    self.op(0x8f)
+  }
+  self.raw(b"\xfd\x4e\xfd\x0e")
 }

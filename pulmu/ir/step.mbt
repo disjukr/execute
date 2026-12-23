@@ -115,6 +115,7 @@ pub(all) enum Node {
   Select(Int32, Int32, Int32)
   EvenParity(Int32)
   Count(@x86.ScanKind, Int32)
+  Swizzle(Int32, Int32, Int32)
   Shuffle(Int32, Int32, Int32, Int32, UInt64)
   Narrow(Int32, Bool, Int32, Int32)
   MoveMask(Int32, Int32, Int32)

@@ -153,6 +153,7 @@ pub(all) enum Op {
   MinPosition(Int32, Operand)
   InsertFloat(Int32, Operand, Int32)
   AlignRight(Int32, Operand, Int32)
+  Swizzle(Operand, Operand)
   PackedOp(Packed, Int32, Operand)
   Narrow(Int32, Operand, Bool)
   MoveMask(Int32, Int32)

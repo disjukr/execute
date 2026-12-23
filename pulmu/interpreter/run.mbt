@@ -37,6 +37,7 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       Bin(op, a, b) => @ir.eval(op, v[a], v[b])
       Select(cond, yes, no) => if v[cond] != 0UL { v[yes] } else { v[no] }
       EvenParity(a) => (((v[a] & 255UL).popcnt() & 1) == 0).to_uint64()
+      Swizzle(a, ah, b) => @ir.swizzle(v[a], v[ah], v[b])
       Shuffle(a, b, c, d, m) => @ir.shuffle(v[a], v[b], v[c], v[d], m)
       PackedShift(kind, w, a, n) => @ir.packed_shift(kind, w, v[a], v[n])
       Narrow(w, signed, a, b) => @ir.narrow(w, signed, v[a], v[b])
