@@ -14,6 +14,7 @@ fn Code::step(
   step : @ir.Step,
   depth : Int32,
   count : Int32,
+  scan~ : @optimize.Scan? = None,
 ) -> Unit {
   // Translating a page may enter a section lease or the fault handler.
   // Resolve the entire writable operand before taking the memory lock.
@@ -28,6 +29,9 @@ fn Code::step(
     if protect && node is Load(ptr, _, _) {
       self.acquire(ptr)
       self.held = rmw
+    }
+    if scan is Some(plan) && node is Load(ptr, _, _) {
+      self.scan(plan, ptr, count)
     }
     if i + 1 < step.nodes.length() && self.pair(node, step.nodes[i + 1], i) {
       i += 2
@@ -151,7 +155,12 @@ pub fn emit(
           c.op(0x7d)
           c.lit(count.to_uint64())
           c.raw(b"\x5a\x04\x40")
-          c.step(fragment.step, depth + 1, count)
+          let scan = if cycle && paged && count == block.steps.length() {
+            @optimize.scan(fragment.step)
+          } else {
+            None
+          }
+          c.step(fragment.step, depth + 1, count, scan~)
           c.op(0x05)
           for i = fragment.start; i < fragment.end - 1; i = i + 1 {
             if i != fragment.start {
