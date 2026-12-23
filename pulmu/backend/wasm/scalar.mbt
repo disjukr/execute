@@ -17,14 +17,6 @@ fn Code::cached_frame(
   c.raw(b"\x42\x0c\x88")
   c.get(1)
   c.raw(b"\x42\x12\x88\x85")
-  if access is Some(kind) {
-    c.lit((17 * kind).to_uint64())
-  } else {
-    // Only the low six bits of the tagged address affect the hash.
-    c.get(1)
-    c.raw(b"\x42\x11\x7e")
-  }
-  c.op(0x85)
   c.tee(scratch)
   // i64.shr_u uses the low six bits of the slot hash.
   c.raw(b"\x88\x42\x01\x83\x50\x0d\x00")
@@ -35,6 +27,15 @@ fn Code::cached_frame(
   c.op(0x7c)
   c.tee(scratch)
   c.mem(0x29, 3, offset + 8)
+  // Ignore only the other access bit. Neither a hash collision nor
+  // a hit for a different permission can certify this operation.
+  if access is Some(kind) {
+    c.lit(0xfffffffffffffffcUL | kind.to_uint64())
+  } else {
+    c.get(1)
+    c.raw(b"\x42\x7c\x84")
+  }
+  c.op(0x83)
   c.get(1)
   if access is Some(kind) {
     c.lit(0xfffffffffffff000UL)
@@ -94,7 +95,7 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
   if cache_offset != 0 {
     // The process owns these private data translations until the
     // mapping lease ends. Match pulmu_page's 64 slots and compare the
-    // full page and access tag. All fills and side effects stay there.
+    // full page and requested access. All fills and side effects stay there.
     let access = if write { 2 } else { 1 }
     c.raw(b"\x02\x40\x02\x40")
     c.cached_frame(cache_offset, 4, Some(access))

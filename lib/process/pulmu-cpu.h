@@ -82,16 +82,22 @@ EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
      * Never cache a fault, section lease or executable write notification. */
     process_cpu *cpu=active ? active->executing : NULL;
     const uint64_t tag=(va&~(uint64_t)(PAGE-1))|access;
-    const unsigned slot=(unsigned)((va>>12)^(va>>18)^(access*17))&63;
+    /* Both permissions share one slot. A hit still needs the complete
+     * page number and the bit for this specific access. */
+    const unsigned slot=(unsigned)((va>>12)^(va>>18))&63;
     const uint64_t bit=UINT64_C(1)<<slot;
     const int cache=cpu && (access==READ || access==WRITE);
-    if (cache && (cpu->cached_pages&bit) && cpu->pages[slot].tag==tag)
+    if (cache && (cpu->cached_pages&bit) && (cpu->pages[slot].tag&(tag|~UINT64_C(3)))==tag)
         return cpu->pages[slot].host;
     unsigned flags=0;
     const uint64_t host=pulmu_page_lookup(va,access,&flags);
     if (host==UINT64_MAX) return host;
     if (cache && !flags) {
-        cpu->pages[slot].tag=tag;
+        /* Only combine independently successful lookups in this lease
+         * for the same translation. A read cannot certify a write. */
+        const uint64_t old=cpu->pages[slot].tag;
+        const int same=(cpu->cached_pages&bit) && !((old^tag)&~UINT64_C(3)) && cpu->pages[slot].host==host;
+        cpu->pages[slot].tag=same ? tag|old : tag;
         cpu->pages[slot].host=host;
         cpu->cached_pages|=bit;
     }
