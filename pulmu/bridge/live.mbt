@@ -23,7 +23,7 @@ priv struct Entry {
 /// Separate the live CPU and its decoded pages from the flat reference CPU.
 /// Changing compiler input must never replace a guest's architectural state.
 priv struct Page {
-  image : @ir.Image
+  mut image : @ir.Image?
   visits : Map[UInt64, Int32]
   entries : Map[UInt64, Entry]
   mut epoch : UInt64
@@ -92,11 +92,15 @@ pub fn bind_frame(frame : UInt64) -> Unit {
 #export_name("keepPage")
 pub fn keep_page(epoch : UInt64) -> Unit {
   if live.val is Some(l) {
-    l.pages[session.image.base] = {
-      image: session.image,
-      visits: Map([]),
-      entries: Map([]),
-      epoch,
+    if l.pages.get(session.image.base) is Some(page) {
+      page.image = Some(session.image)
+    } else {
+      l.pages[session.image.base] = {
+        image: Some(session.image),
+        visits: Map([]),
+        entries: Map([]),
+        epoch,
+      }
     }
   }
 }
@@ -119,11 +123,33 @@ pub fn clear_pages() -> Unit {
 }
 
 ///|
+/// A parked thread can reconstruct decoded images from its immutable
+/// snapshots. Keep counters and typed links so wakeups do not have to
+/// warm or compile them again. No guest memory or callbacks are used.
+#export_name("park")
+pub fn park() -> Int32 {
+  let mut released = 0
+  if live.val is Some(l) {
+    for _, page in l.pages {
+      if page.image is Some(_) {
+        page.image = None
+        released += 1
+      }
+    }
+    session.image = @ir.Image::new(b"", 0UL)
+    session.code = []
+    product.bytes = b""
+  }
+  released
+}
+
+///|
 #export_name("selectPage")
 pub fn select_page(base : UInt64) -> Bool {
   guard live.val is Some(l) else { return false }
   guard l.pages.get(base) is Some(page) else { return false }
-  session.image = page.image
+  guard page.image is Some(image) else { return false }
+  session.image = image
   true
 }
 
@@ -189,7 +215,7 @@ pub fn run_page(budget : UInt64, threshold : Int32) -> UInt64 {
   guard live.val is Some(l) else { abort("interpreter not bound") }
   let page = l.pages[session.image.base]
   l.cpu.restore(l.bus)
-  let n = l.cpu.run(page.image, budget, visits=Some(page.visits), threshold~)
+  let n = l.cpu.run(session.image, budget, visits=Some(page.visits), threshold~)
   let stop = l.cpu.stop
   l.cpu.save(l.bus, reason(stop), fault_address(stop))
   n

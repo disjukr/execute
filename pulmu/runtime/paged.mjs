@@ -141,6 +141,14 @@ export class PagedCpu {
     return { calls, retired: baseline + tier2Retired + precompiledRetired, tier2Retired, precompiledRetired };
   }
 
+  // Called between CPU slices after a blocking wait. A retained link
+  // uses its original epoch, even while the decoded graph is absent.
+  park() {
+    if (!this.#live || !this.#active) return 0;
+    this.#active = undefined;
+    return this.#live.park();
+  }
+
   invalidate() {
     for (const region of this.#regions.values()) region.channel?.close();
     this.#regions.clear();
