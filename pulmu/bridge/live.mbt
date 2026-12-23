@@ -55,6 +55,8 @@ priv struct Link {
   mut epoch : UInt64
   mut page : Page
   mut target : Entry
+  mut code : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64]
+  mut account : Bool
 }
 
 ///|
@@ -209,7 +211,7 @@ fn Live::refill(
   epoch : UInt64,
   slot : Int32,
   link : Link?,
-) -> Entry? {
+) -> Link? {
   let base = pc & 0xfffffffffffff000UL
   // Replacing an entry and dropping a page both unlink the PC. A
   // generation miss can therefore reuse the exact cached page and
@@ -234,18 +236,28 @@ fn Live::refill(
   }
   if link is Some(c) && c.pc == pc {
     c.epoch = epoch
-    return Some(c.target)
+    return Some(c)
   }
   guard page.lookup(pc) is Some(target) else { return None }
+  let account = self.counters is Some(_) || target.remaining != 0UL
   if link is Some(c) {
     c.pc = pc
     c.epoch = epoch
     c.page = page
     c.target = target
+    c.code = target.code
+    c.account = account
   } else {
-    self.links[slot] = Some({ pc, epoch, page, target, })
+    self.links[slot] = Some({
+      pc,
+      epoch,
+      page,
+      target,
+      code: target.code,
+      account,
+    })
   }
-  Some(target)
+  self.links[slot]
 }
 
 ///|
@@ -622,6 +634,37 @@ pub fn run_warm(
 }
 
 ///|
+fn Live::account(l : Live, link : Link, n : UInt64) -> Unit {
+  let bus = l.bus
+  let frame = bus.frame
+  let entry = link.target
+  let pc = link.pc
+  if l.counters is Some(c) {
+    c[0] += 1UL
+    c[entry.tier] += n
+    if entry.sample is Some(s) {
+      s.calls += 1UL
+      s.retired += n
+      match (bus.load)(frame + (@ir.SLOTS * 8).to_uint64(), 8) {
+        24UL => s.short += 1UL
+        25UL | 26UL => s.misses += 1UL
+        _ => ()
+      }
+      if n > s.longest {
+        s.longest = n
+      }
+    }
+  }
+  if entry.remaining != 0UL {
+    entry.remaining = @bounds.remaining(entry.remaining, n)
+    if entry.remaining == 0UL {
+      link.account = l.counters is Some(_)
+      l.ready.push(pc)
+    }
+  }
+}
+
+///|
 /// Execute links between separately compiled modules with one typed
 /// Wasm call per edge. The stack stays bounded even on indirect cycles.
 /// A fetch can only hit after this exact page was checked for the current
@@ -641,13 +684,14 @@ pub fn run_chain(
   let mut origin = base
   let mut pc = start
   let mut previous = start
+  let links = l.links
   while true {
     // Keep a hit in the loop. Only cross the map and allocate a link
     // when this slot did not name the exact PC and mapping generation.
     let slot = link_index(pc)
-    let link = l.links[slot]
+    let link = links[slot]
     let entry = if link is Some(c) && c.pc == pc && c.epoch == epoch {
-      c.target
+      c
     } else {
       guard l.refill(pc, epoch, slot, link) is Some(target) else {
         l.caller = previous
@@ -658,27 +702,8 @@ pub fn run_chain(
       target
     }
     let n = (entry.code)(frame, origin, epoch, 0UL, budget - retired)
-    if l.counters is Some(c) {
-      c[0] += 1UL
-      c[entry.tier] += n
-      if entry.sample is Some(s) {
-        s.calls += 1UL
-        s.retired += n
-        match (bus.load)(frame + (@ir.SLOTS * 8).to_uint64(), 8) {
-          24UL => s.short += 1UL
-          25UL | 26UL => s.misses += 1UL
-          _ => ()
-        }
-        if n > s.longest {
-          s.longest = n
-        }
-      }
-    }
-    if entry.remaining != 0UL {
-      entry.remaining = @bounds.remaining(entry.remaining, n)
-      if entry.remaining == 0UL {
-        l.ready.push(pc)
-      }
+    if entry.account {
+      l.account(entry, n)
     }
     retired += n
     if n == 0UL || retired >= budget {
