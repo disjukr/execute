@@ -160,6 +160,7 @@ pub fn lift(
         s.alu(kind, dst, v, s.lit(1UL), w)
       }
     }
+    Shift(kind, dst, count, src) => s.shift(kind, dst, count, src, w)
     ByteSwap(dst) => s.write(dst, s.node(ByteSwap(s.read(dst, w), w)), w)
     SetIf(cc, dst) => s.write(dst, s.condition(cc), w)
     MoveIf(cc, dst, src) => {

@@ -88,6 +88,7 @@ pub(all) enum Op {
   System(Event)
   Binary(Alu, Operand, Operand)
   Unary(Alu, Operand)
+  Shift(ShiftKind, Operand, Operand, Operand?)
   ByteSwap(Operand)
   SetIf(Int32, Operand)
   MoveIf(Int32, Operand, Operand)
@@ -143,4 +144,18 @@ pub fn Event::code(self : Event) -> Int32 {
     ReadClockAux => 15
     ProcessorId => 16
   }
+}
+
+///|
+#derive(Eq, @debug.Debug)
+pub(all) enum ShiftKind {
+  Left
+  Right
+  Arithmetic
+  RotateLeft
+  RotateRight
+  ThroughLeft
+  ThroughRight
+  DoubleLeft
+  DoubleRight
 }

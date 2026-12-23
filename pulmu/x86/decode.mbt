@@ -111,6 +111,25 @@ fn Reader::extended(
     0x05 if self.long_mode => self.done(System(Syscall), width)
     0x31 => self.done(System(ReadClock), width)
     0xa2 => self.done(System(ProcessorId), width)
+    0xa4 | 0xa5 | 0xac | 0xad => {
+      let m = self.byte()
+      let dst = self.rm(m, width)
+      let src = self.reg(m, width)
+      let count = if (b & 1) == 0 { Imm(self.imm(8)) } else { Reg(1) }
+      self.done(
+        Shift(
+          if b < 0xac {
+            DoubleLeft
+          } else {
+            DoubleRight
+          },
+          dst,
+          count,
+          Some(src),
+        ),
+        width,
+      )
+    }
     0xae =>
       match self.byte() {
         0xe8 | 0xf0 | 0xf8 => self.done(Fence, width)
@@ -210,6 +229,27 @@ pub fn decode(
     return r.done(Move(r.low(b, bits), Imm(r.imm(bits))), bits)
   }
   match b {
+    0xc0 | 0xc1 | 0xd0 | 0xd1 | 0xd2 | 0xd3 => {
+      let m = r.byte()
+      let dst = r.rm(m, short)
+      let count = if b < 0xd0 {
+        Imm(r.imm(8))
+      } else if b < 0xd2 {
+        Imm(1UL)
+      } else {
+        Reg(1)
+      }
+      let kind : ShiftKind = match group(m) {
+        0 => RotateLeft
+        1 => RotateRight
+        2 => ThroughLeft
+        3 => ThroughRight
+        4 | 6 => Left
+        5 => Right
+        _ => Arithmetic
+      }
+      r.done(Shift(kind, dst, count, None), short)
+    }
     0xcc => r.done(System(Breakpoint), w)
     0xcd if r.byte() == 3 => r.done(System(Interrupt3), w)
     0x63 if long_mode && w == 64 => {
