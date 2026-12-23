@@ -291,23 +291,22 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       self.lit(1UL)
       self.raw(b"\x83\x50\xad")
     }
-    ByteSwap(a, bits) =>
-      for shift = 0; shift < bits; shift = shift + 8 {
-        self.value(a)
-        if shift > 0 {
-          self.lit(shift.to_uint64())
-          self.op(0x88)
-        }
-        self.lit(255UL)
-        self.op(0x83)
-        if shift + 8 < bits {
-          self.lit((bits - shift - 8).to_uint64())
-          self.op(0x86)
-        }
-        if shift > 0 {
-          self.op(0x84)
-        }
+    ByteSwap(a, bits) => {
+      // One byte shuffle reverses each dword or qword. Extracting an
+      // i32 and widening it also clears the high half on a 32-bit BSWAP.
+      self.value(a)
+      self.raw(b"\xfd\x12")
+      self.value(a)
+      self.raw(b"\xfd\x12\xfd\x0d")
+      for i in 0..<16 {
+        self.op(i ^ (bits / 8 - 1))
       }
+      if bits == 32 {
+        self.raw(b"\xfd\x1b\x00\xad")
+      } else {
+        self.raw(b"\xfd\x1d\x00")
+      }
+    }
     Carry(a, b, m, cin) => self.carry(a, b, cin, Some(m))
     Borrow(a, b, cin) => self.carry(a, b, cin, None)
     SkipIfZero(a, next) => {
