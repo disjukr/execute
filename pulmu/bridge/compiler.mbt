@@ -71,6 +71,7 @@ pub fn compile(
     session.image,
     product.entries,
     follow~,
+    paged~,
     installed=product.installed,
   )
   product.entries.clear()

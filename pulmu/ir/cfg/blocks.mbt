@@ -72,13 +72,20 @@ pub fn discover(
   image : @ir.Image,
   entries : Array[UInt64],
   follow~ : Bool = true,
+  paged~ : Bool = false,
   installed~ : Map[UInt64, Bool] = Map([]),
 ) -> Array[Block] {
   let starts : Map[UInt64, Bool] = Map([])
   let work = []
   let decoded : Map[UInt64, @ir.Step] = Map([])
+  // The fetch window may include the first 14 bytes of the next page
+  // to finish decoding a split instruction. Only its own page can
+  // validate an instruction starting there, including its next byte.
+  fn can_enter(pc : UInt64) -> Bool {
+    image.contains(pc) && (!paged || pc - image.base < 4096UL)
+  }
   fn enqueue(pc : UInt64) -> Unit {
-    if image.contains(pc) && !starts.contains(pc) && !installed.contains(pc) {
+    if can_enter(pc) && !starts.contains(pc) && !installed.contains(pc) {
       starts[pc] = true
       work.push(pc)
     }
@@ -88,7 +95,7 @@ pub fn discover(
   }
   for i = 0; i < work.length(); i = i + 1 {
     let mut pc = work[i]
-    while image.contains(pc) && !installed.contains(pc) {
+    while can_enter(pc) && !installed.contains(pc) {
       if decoded.contains(pc) {
         enqueue(pc)
         break
