@@ -64,7 +64,10 @@ const ACQUIRED_FUEL = 28
 const BANK = 29
 
 ///|
-const SPLIT_BANK : Int32 = BANK + 3 * 6
+const STREAM_BANK : Int32 = BANK + 3 * 6
+
+///|
+const SPLIT_BANK : Int32 = STREAM_BANK + 16 * 6
 
 ///|
 const SAVED_PTR : Int32 = SPLIT_BANK + 6

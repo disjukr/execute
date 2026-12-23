@@ -33,12 +33,25 @@ fn Code::page_tag(self : Code) -> Unit {
 }
 
 ///|
-/// Keep the stack, segment-relative data and static addresses from
-/// evicting an ordinary data stream. Only the full page tag can hit.
-/// Each bank has separate read and write (tag, frame, stripe) triples.
+fn register_bank(reg : Int32) -> Int32 {
+  if reg == @ir.SP {
+    BANK
+  } else if reg < @ir.PC {
+    STREAM_BANK + reg * 6
+  } else {
+    0
+  }
+}
+
+///|
+/// Keep independent address streams in different locals. A scaled
+/// index uses the general bank, leaving an unscaled base (including
+/// a register plus a literal displacement) in its register's bank.
+/// Only the full page tag can hit. Reads and writes use separate
+/// (tag, frame, stripe) triples even for the same register.
 fn translation_bank(step : @ir.Step, a : Int32) -> Int32 {
   if a < @ir.SLOTS {
-    return if a == @ir.SP { BANK } else { 0 }
+    return register_bank(a)
   }
   match step.nodes[a - @ir.SLOTS] {
     Bin(Add, base, index) =>
@@ -50,7 +63,7 @@ fn translation_bank(step : @ir.Step, a : Int32) -> Int32 {
         step.nodes[index - @ir.SLOTS] is CodeAddress(_) {
         BANK + 12
       } else {
-        0
+        register_bank(index)
       }
     Bin(Sub, base, _) if base == @ir.SP => BANK
     Literal(_) | CodeAddress(_) => BANK + 12
@@ -60,15 +73,14 @@ fn translation_bank(step : @ir.Step, a : Int32) -> Int32 {
 
 ///|
 /// Prefer inline memory checks when a loop can stay in the module
-/// with a dedicated bank for the stack, TLS, static addresses and one
-/// register-based data stream. Leaving for a callee loses that state.
+/// and reuse a different bank for each register-based data stream.
+/// Leaving for a callee loses that state.
 /// This is a layout hint. Access permissions and lock ownership are
 /// always checked against the actual addresses at runtime.
 fn memory_loop(blocks : Array[@cfg.Block]) -> (Bool, Bool) {
   guard blocks.any(b => b.successors.contains(blocks[0].pc)) else {
     return (false, false)
   }
-  let mut stream = -1
   let mut stack = false
   let mut data = false
   let starts = Map([])
@@ -86,31 +98,15 @@ fn memory_loop(blocks : Array[@cfg.Block]) -> (Bool, Bool) {
       for n in s.nodes {
         guard n is Check(a, _, _, write) else { continue }
         let bank = translation_bank(s, a)
+        if bank == 0 {
+          return (false, false)
+        }
         if write {
           if bank == BANK {
             stack = true
           } else {
             data = true
           }
-        }
-        if bank != 0 {
-          continue
-        }
-        let reg = if a < @ir.PC {
-          a
-        } else if a >= @ir.SLOTS &&
-          s.nodes[a - @ir.SLOTS] is Bin(Add, d, r) &&
-          r < @ir.PC &&
-          d >= @ir.SLOTS &&
-          s.nodes[d - @ir.SLOTS] is Literal(_) {
-          r
-        } else {
-          return (false, false)
-        }
-        if stream < 0 {
-          stream = reg
-        } else if reg != stream {
-          return (false, false)
         }
       }
     }
