@@ -40,7 +40,9 @@ struct execution_cpu {
     uint64_t flush_start, flush_end;
     unsigned busy;
     unsigned section_count;
+#ifndef EXECUTE_PULMU_CPU
     uint64_t section_pages[64];
+#endif
     _Alignas(32) unsigned char storage[PROCESS_CPU_SIZE];
 };
 #define CPU_BYTES ((sizeof(struct execution_cpu) + PAGE-1) & ~(size_t)(PAGE-1))
@@ -1302,18 +1304,29 @@ extern unsigned cpu_entropy(uint64_t *value);
 void execute_section_access(process_cpu *cpu,uint64_t va,uint64_t host,unsigned write)
 {
     struct execution_cpu *entry=(void *)((char *)cpu-__builtin_offsetof(struct execution_cpu,storage));
+#ifdef EXECUTE_PULMU_CPU
+    /* Pulmu excludes section mappings from its private cache. Only
+     * remember to close this lease after the current invocation. */
+    (void)va;
+    entry->section_count=1;
+#else
     if (entry->section_count<64) entry->section_pages[entry->section_count++]=va;
     else entry->section_count=65;
+#endif
     section_access(host>>12,write ? SECTION_WRITE : SECTION_READ);
 }
 
 static void release_section_pages(struct execution_cpu *entry,process_cpu *cpu)
 {
+#ifdef EXECUTE_PULMU_CPU
+    (void)entry;
+#else
     if (entry->section_count>64) cpu_flush(cpu,0,UINT64_C(1)<<48);
     else for (unsigned i=0;i<entry->section_count;i++) {
         uint64_t page=entry->section_pages[i];
         cpu_flush(cpu,page,page+PAGE);
     }
+#endif
     section_access(0,SECTION_COMMIT);
 #ifdef EXECUTE_PULMU_CPU
     /* A later lease may import writes from a different process. Reacquire

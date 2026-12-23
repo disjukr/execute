@@ -93,7 +93,7 @@ EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
     const uint64_t host=pulmu_page_lookup(va,access,&flags);
     if (host==UINT64_MAX) return host;
     if (cache && !flags) {
-        /* Only combine independently successful lookups in this lease
+        /* Only combine independently successful lookups since the last flush
          * for the same translation. A read cannot certify a write. */
         const uint64_t old=cpu->page_tags[slot];
         const int same=old && !((old^tag)&~UINT64_C(3)) && cpu->page_hosts[slot]==host;
@@ -190,8 +190,8 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
     for (unsigned i=0;i<16;i++) __builtin_memcpy(f+88+2*i,r->ymm[i]+16,16);
     f[126]=(uintptr_t)&pulmu_memory_locks[0][0];
     f[127]=(PULMU_STRIPES-1)*sizeof(pulmu_memory_locks[0]);
-    /* Zero grants neither permission, even for virtual page zero. */
-    __builtin_memset(cpu->page_tags,0,sizeof(cpu->page_tags));
+    /* The mapping writer queues a flush on every CPU. A service return
+     * with unchanged mappings can reuse the previous translations. */
     active->executing=cpu;
     unsigned reason=0;
     while (cpu->budget) {

@@ -264,9 +264,9 @@ void vm_defer_image(struct vm_image *image, uintptr_t va, unsigned offset, size_
 #endif
 
 #ifdef EXECUTE_PULMU_CPU
-/* Data translations do a fresh permission check on each access. Only a
- * change to executable mappings or code bytes invalidates a fetch snapshot.
- * Mapping updates run under the exclusive process mapping lease. */
+/* The mapping writer invalidates cached data translations on every CPU.
+ * Only executable mapping changes or code writes invalidate a fetch
+ * snapshot. Sections always need a fresh lease. */
 static uint64_t code_version;
 static uint64_t executable_sections;
 /* Only the mapping writer changes these stamps. A collision can require

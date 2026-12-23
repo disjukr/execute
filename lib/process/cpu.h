@@ -25,7 +25,8 @@ typedef struct {
     /* Architectural slots, stop reason, fault address, lock base and mask. */
     uint64_t frame[128];
     unsigned section_code;
-    /* Private to this CPU while it owns the process map read lease. */
+    /* Non-executable private translations, protected by the mapping
+     * read lease and invalidated on every change to the page table. */
     uint64_t page_tags[64], page_hosts[64], page_locks[64];
 } process_cpu;
 #define PROCESS_CPU_SIZE sizeof(process_cpu)
@@ -43,10 +44,14 @@ static inline void cpu_load_segment(process_regs *r,unsigned index,uint16_t sele
     case 5: r->gs=selector; break;
     }
 }
-/* The data cache starts empty on each run. Executable snapshots are
- * validated separately through the epoch read by the dispatcher. */
-static inline void cpu_set_root(process_cpu *p,uintptr_t root) { (void)p; (void)root; }
-static inline void cpu_flush(process_cpu *p,uint64_t start,uint64_t end) { (void)p; (void)start; (void)end; }
+/* Drop every cached permission before reusing this CPU under a new
+ * mapping. A zero tag grants no rights, even on virtual page zero. */
+static inline void cpu_flush(process_cpu *p,uint64_t start,uint64_t end)
+{
+    (void)start; (void)end;
+    __builtin_memset(p->page_tags,0,sizeof(p->page_tags));
+}
+static inline void cpu_set_root(process_cpu *p,uintptr_t root) { (void)root; cpu_flush(p,0,0); }
 #else
 #include "kw_emu.h"
 typedef struct kw_x64_regs process_regs;
