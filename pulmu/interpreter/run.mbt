@@ -265,10 +265,10 @@ pub fn Cpu::run(
       Faulted => return retired
       _ => {
         entry = !(op is FallThrough)
-        if op is Returned {
-          if retain {
+        if op is (Returned | Indirect) {
+          if retain && !(self.stop is CodeChanged) {
             image.observe_indirect(pc, self.values[@ir.PC])
-          } else if sweep {
+          } else if !retain && sweep && op is Returned {
             image.note_return()
           }
         }

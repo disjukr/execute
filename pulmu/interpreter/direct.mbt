@@ -6,6 +6,7 @@ priv enum Direct {
   Faulted
   FallThrough
   Fixed
+  Indirect
   Returned
 }
 
@@ -107,8 +108,36 @@ fn Cpu::word(self : Cpu, bus : Bus, addr : UInt64, width : Int32) -> UInt64 {
 }
 
 ///|
-/// Common Win64 warmup instructions need no graph. Only accept forms
-/// with one memory access, and commit registers after it succeeds.
+/// Reads are ordered before the stack write of an indirect call.
+/// Both use the usual bus protocol, including split operands.
+#inline
+fn Cpu::source(
+  self : Cpu,
+  bus : Bus,
+  src : @x86.Operand,
+  bits : Int32,
+  next : UInt64,
+) -> UInt64 {
+  let v = self.values
+  match src {
+    Reg(i) => v[i] & @ir.mask(bits)
+    High(i) => (v[i] >> 8) & 255UL
+    Imm(n) => n & @ir.mask(bits)
+    Mem(a) => self.word(bus, offset(v, a, next, false), bits / 8)
+    Xmm(_) | Mm(_) => abort("non-integer operand")
+  }
+}
+
+///|
+#inline
+fn write_gpr(v : FixedArray[UInt64], i : Int32, w : Int32, n : UInt64) -> Unit {
+  let mask = @ir.mask(w)
+  v[i] = if w >= 32 { n & mask } else { (v[i] & mask.lnot()) | (n & mask) }
+}
+
+///|
+/// Common Win64 warmup instructions need no graph. Commit registers
+/// only after every faulting operand has succeeded.
 fn Cpu::direct(
   self : Cpu,
   bus : Bus,
@@ -152,6 +181,21 @@ fn Cpu::direct(
       v[@ir.PC] = next + delta.to_int64().reinterpret_as_uint64()
       return Fixed
     }
+    Indirect(src, call) if w == 64 => {
+      let target = self.source(bus, src, w, next)
+      if self.stop is ReadFault(_) {
+        return Faulted
+      }
+      if call {
+        let sp = v[@ir.SP] - 8UL
+        if !self.put_word(bus, sp, 8, next) {
+          return Faulted
+        }
+        v[@ir.SP] = sp
+      }
+      v[@ir.PC] = target
+      return Indirect
+    }
     Push(Reg(i)) if w == 64 => {
       let sp = v[@ir.SP] - 8UL
       if !self.put_word(bus, sp, 8, v[i]) {
@@ -168,9 +212,18 @@ fn Cpu::direct(
       v[i] = n
     }
     Lea(Reg(i), a) if w >= 32 => v[i] = offset(v, a, next, true) & @ir.mask(w)
-    Move(Reg(i), src) if w >= 32 => {
+    Extend(Reg(i), src, bits, signed) => {
+      let n = self.source(bus, src, bits, next)
+      if self.stop is ReadFault(_) {
+        return Faulted
+      }
+      let sign = 1UL << (bits - 1)
+      write_gpr(v, i, w, if signed { (n ^ sign) - sign } else { n })
+    }
+    Move(Reg(i), src) => {
       let n = match src {
         Reg(j) => v[j]
+        High(j) => v[j] >> 8
         Imm(n) => n
         Mem(a) => {
           let n = self.word(bus, offset(v, a, next, false), w / 8)
@@ -181,7 +234,15 @@ fn Cpu::direct(
         }
         _ => return Graph
       }
-      v[i] = n & @ir.mask(w)
+      write_gpr(v, i, w, n)
+    }
+    MoveIf(cc, Reg(i), src) => {
+      // CMOV reads its source even when it keeps the old low bits.
+      let n = self.source(bus, src, w, next)
+      if self.stop is ReadFault(_) {
+        return Faulted
+      }
+      write_gpr(v, i, w, if taken(v, cc) { n } else { v[i] })
     }
     Move(Mem(a), src) => {
       let n = match src {
@@ -193,12 +254,22 @@ fn Cpu::direct(
         return Faulted
       }
     }
-    Binary(op, Reg(i), src) if w >= 32 &&
-      op is (And | Or | Xor | Add | Sub | Cmp | Test) => {
+    Binary(op, dst, src) if op is (And | Or | Xor | Add | Sub | Cmp | Test) => {
       let mask = @ir.mask(w)
-      let a = v[i] & mask
+      let a = match dst {
+        Reg(i) => v[i] & mask
+        _ if op is (Cmp | Test) => {
+          let n = self.source(bus, dst, w, next)
+          if self.stop is ReadFault(_) {
+            return Faulted
+          }
+          n
+        }
+        _ => return Graph
+      }
       let rhs = match src {
         Reg(j) => v[j]
+        High(j) => v[j] >> 8
         Imm(n) => n
         Mem(addr) => {
           let n = self.word(bus, offset(v, addr, next, false), w / 8)
@@ -217,8 +288,8 @@ fn Cpu::direct(
         Add => (a + b) & mask
         _ => (a - b) & mask
       }
-      if !(op is (Cmp | Test)) {
-        v[i] = r
+      if dst is Reg(i) && !(op is (Cmp | Test)) {
+        v[i] = if w >= 32 { r } else { (v[i] & mask.lnot()) | r }
       }
       v[@ir.PF] = (((r & 255UL).popcnt() & 1) == 0).to_uint64()
       v[@ir.SF] = r >> (w - 1)
