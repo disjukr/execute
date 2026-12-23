@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 import { render } from "@solidjs/web";
 import { ExecuteDesktop, type ExecuteDesktopProps } from "../browser/index";
 

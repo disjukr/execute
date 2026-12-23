@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 import type { TcpConnection } from "../browser/network";
 
 // Only guest DNS sees these aliases. The transport accepts a pinned site

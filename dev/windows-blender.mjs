@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // Serve a single, offline guest. Never load the graphics DLLs into Node or
 // put them beside a host executable. They are inputs to the in-memory drive.
 import {createHash} from "node:crypto";

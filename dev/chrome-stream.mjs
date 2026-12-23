@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // Mark each 640 × 360 source frame before either codec sees it. Each
 // cell and its inverse must arrive together, bracketed by fixed guards.
 export function streamClockFilter() {

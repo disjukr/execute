@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 import { render } from "@solidjs/web";
 import { createSignal } from "solid-js";
 import { ExecuteDesktop, type DesktopShortcut, type ExecuteShellIcons, type LaunchSpec } from "../browser/index";

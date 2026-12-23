@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // The private Chrome fixture serves one MP4 track or separate WebM video
 // and audio from memory. Only the test page and its own tracks exist.
 export type StreamFixture = { player: Uint8Array; tracks: Uint8Array[] };

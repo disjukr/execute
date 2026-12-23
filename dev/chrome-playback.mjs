@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // The automated audio test uses a muted, disposable host. Observe buffer
 // playback on this page only, without reading any system audio.
 export function monitorTone(origin) {

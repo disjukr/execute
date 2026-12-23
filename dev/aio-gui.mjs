@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // AIO Graphics Test 2.3.1's interactive shell exercises different paths from
 // the CLI benchmarks. An embedded renderer must also deliver its frame to D3D11.
 const backends=["vk","gl","dx12","dx11","dx10","dx9","dx8","dx7","dx11"];

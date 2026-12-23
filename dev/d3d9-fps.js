@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // Run as a DevTools snippet with one fullscreen D3D9 game visible.
 (async () => {
   const visible = canvas => canvas.isConnected && canvas.clientWidth && canvas.clientHeight;

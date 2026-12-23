@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // Optional TCP transport for web browsing and pinned HTTPS tests. Windows Chrome
 // performs the TLS handshake, certificate verification and HTTP parsing.
 import {randomUUID} from "node:crypto";

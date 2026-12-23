@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {streamRanges} from "./chrome-stream.mjs";

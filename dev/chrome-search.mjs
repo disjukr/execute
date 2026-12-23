@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // The window title and the search request can change while the home page
 // and its autocomplete menu are still visible. Look for separate lines of
 // blue or visited purple link text in the light guest browser window.

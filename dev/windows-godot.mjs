@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // Only the portable Windows executable and selected project go into the
 // guest. Import output, editor data and saved files stay in this tab.
 import {existsSync,lstatSync,realpathSync} from "node:fs";

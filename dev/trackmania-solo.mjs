@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // Only used with a local Nations Forever installation. This function
 // is serialized into the page and must not capture Node or module bindings.
 export function sampleSolo(canvas,rect) {

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // The host only runs its own browser. The input PE and data files go to Execute.
 import {execFileSync,spawn} from "node:child_process";
 import {randomUUID} from "node:crypto";

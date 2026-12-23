@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // Run unmodified, local Windows graphics targets in the browser guest.
 // The Node side only starts Chrome. No input PE runs as a host process.
 import {spawn} from "node:child_process";

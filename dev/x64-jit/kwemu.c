@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 // Freestanding front end for Execute's kwemu. No Win32 process or loader.
 #include "kw_emu.h"
 #include <stdint.h>

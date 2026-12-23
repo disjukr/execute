@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: MIT
 import {lstatSync, readFileSync, readdirSync} from "node:fs";
 import {basename, join, resolve} from "node:path";
 import {validLeaf} from "../lib/browser/shell/names.js";
