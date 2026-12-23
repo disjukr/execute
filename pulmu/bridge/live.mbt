@@ -330,8 +330,8 @@ pub fn observe_branches(across : Bool) -> Unit {
     product.observed = Some(page.visits)
     if across && product.entries.length() == 1 {
       // Borrow only decoded pages that ran under the same generation.
-      // Fuse a pair of pages whose entries warmed together. A hot shared
-      // callee can otherwise pull a large subgraph into each of its callers.
+      // Only open another page for an entry that warmed in step with
+      // this root. Give an already selected page room for inner branches.
       let root = product.entries[0]
       let heat = page.visits.get(root).unwrap_or(0)
       let paired = l.callee == root &&
@@ -340,13 +340,11 @@ pub fn observe_branches(across : Bool) -> Unit {
       if paired {
         product.continuation = Some(l.caller)
       }
-      let mut peer = None
-      let mut rejoin = false
+      let peers = Map([])
+      let mut rejoin = None
       product.neighbor = Some(fn(pc) {
         let base = pc & 0xfffffffffffff000UL
-        guard (peer is None || peer == Some(base)) &&
-          l.pages.get(base) is Some(other) &&
-          other.epoch == page.epoch else {
+        guard l.pages.get(base) is Some(other) && other.epoch == page.epoch else {
           return None
         }
         let visits = other.visits.get(pc).unwrap_or(0)
@@ -354,19 +352,19 @@ pub fn observe_branches(across : Bool) -> Unit {
         // that has already compiled. Only reopen that page after
         // observing the reverse transition from the exact entry.
         if paired &&
-          (pc == l.caller || rejoin) &&
+          (pc == l.caller || rejoin == Some(base)) &&
           visits < 0 &&
           other.entries.get(pc) is Some({ tier: 1, .. }) &&
           other.image is Some(_) {
-          peer = Some(base)
-          rejoin = true
+          peers[base] = true
+          rejoin = Some(base)
           return other.image
         }
         if visits >= 2 &&
-          visits >= (if peer is Some(_) { heat / 2 } else { heat - 1 }) &&
+          visits >= (if peers.contains(base) { heat / 2 } else { heat - 1 }) &&
           visits <= heat &&
           other.image is Some(_) {
-          peer = Some(base)
+          peers[base] = true
           other.image
         } else {
           None
