@@ -205,6 +205,9 @@ uses the instrumented dispatcher for every invocation. With
 already visited page and resume compiled code in the same chain. This
 requires a retained snapshot for the current generation. First visits
 and new compilation requests still go through the page dispatcher.
+With a direct epoch word, consecutive interpreted pages can share the
+register array. The adapter checks the epoch at every transition. A
+fault, a compiled successor or a dispatcher exit commits the frame.
 
 On Win64, a wide sweep of returning indirect callees can share a
 baseline function even when their addresses are irregular. The compiler
@@ -264,14 +267,14 @@ supply its nonzero byte offset in `epochAddress`. The word must live
 outside guest mappings, frames and locks for the CPU's entire lifetime.
 Only the local adapter and private multi-page regions use that address.
 
-The Windows adapter also caches successful private data translations
-on the execution CPU for the duration of its mapping lease. The
-adapter keeps the physical page and its synchronization stripe with
-each page tag. Reads and writes require independent access bits.
-Clearing the tags revokes all hits, including virtual page zero,
-at the start of each run. Neither section accesses nor executable
-aliases can populate the cache. Win64 warmup uses the same scalar
-helpers and checks both mappings separately for a split operand.
+The Windows adapter caches successful private data translations on
+the execution CPU. Each tag records read and write access separately
+and names the physical page and its synchronization stripe. The CPU
+can reuse a translation across slices. Mapping changes queue a flush
+that runs before the CPU can use its next mapping lease. Sections and
+executable aliases bypass this cache. Win64 warmup shares the JIT's
+scalar and XMM helpers on versioned pages. Split operands still check
+both mappings before any write.
 
 Windows supplies private x64 entries through `space.lookupBlock` for
 short embedded DLL thunks. A hit still checks the loader binding,
