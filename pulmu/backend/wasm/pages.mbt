@@ -123,53 +123,91 @@ fn Code::map_operand(
 }
 
 ///|
-/// Rare split path. The entire source and destination have already
-/// been translated. No access here can introduce a new guest fault.
-fn Code::byte_address(self : Code, ptr : Int32, offset : Int32) -> Unit {
-  if offset == 0 {
-    self.value(ptr)
-    return
+/// Rare split path shared by every access in this module. The two host
+/// frames were translated and, if needed, locked before entry. The
+/// common module signature serves as (first pointer, second frame,
+/// byte displacement, width | store bit, value or zero) -> value.
+fn split_access() -> Code {
+  let c = Code::new()
+  // One i64 loop index. A memory operand consists of one or more
+  // little-endian pieces, each of which can start on either page.
+  c.raw(b"\x01\x01\x7e\x03\x40")
+  c.get(0)
+  c.lit(4095UL)
+  c.op(0x83)
+  c.get(2)
+  c.op(0x7c)
+  c.lit(4096UL)
+  c.raw(b"\x5a\x04\x40")
+  // The first byte of a later piece can already be past the boundary.
+  c.get(0)
+  c.get(2)
+  c.op(0x7c)
+  c.lit(4095UL)
+  c.op(0x83)
+  c.set(2)
+  c.get(1)
+  c.set(0)
+  c.op(0x0b)
+  c.get(3)
+  c.lit(16UL)
+  c.raw(b"\x83\x50\x04\x40")
+  c.get(4)
+  c.get(0)
+  c.get(2)
+  c.op(0x7c)
+  c.mem(0x31, 0, 0)
+  c.get(5)
+  c.lit(3UL)
+  c.raw(b"\x86\x86\x84")
+  c.set(4)
+  c.op(0x05)
+  c.get(0)
+  c.get(2)
+  c.op(0x7c)
+  c.get(4)
+  c.get(5)
+  c.lit(3UL)
+  c.raw(b"\x86\x88")
+  c.mem(0x3c, 0, 0)
+  c.op(0x0b)
+  for id in [2, 5] {
+    c.get(id)
+    c.lit(1UL)
+    c.op(0x7c)
+    c.set(id)
   }
-  self.get(self.slot(ptr) + 1)
-  self.value(ptr)
-  self.lit(offset.to_uint64())
-  self.op(0x7c)
-  self.lit(4095UL)
-  self.raw(b"\x83\x7c")
-  self.value(ptr)
-  self.lit(offset.to_uint64())
-  self.op(0x7c)
-  self.crosses(ptr, offset + 1)
-  self.op(0x1b)
+  c.get(5)
+  c.get(3)
+  c.lit(15UL)
+  c.raw(b"\x83\x54\x0d\x00\x0b")
+  c.get(4)
+  c.op(0x0b)
+  c
 }
 
 ///|
-fn Code::split_load(
+fn Code::split_op(
   self : Code,
   ptr : Int32,
   offset : Int32,
   bytes : Int32,
+  store : Int32?,
 ) -> Unit {
-  for i in 0..<bytes {
-    self.byte_address(ptr, offset + i)
-    self.mem(0x31, 0, 0)
-    if i > 0 {
-      self.lit((8 * i).to_uint64())
-      self.raw(b"\x86\x84")
-    }
+  self.value(ptr)
+  self.get(self.slot(ptr) + 1)
+  self.lit(offset.to_uint64())
+  self.lit(bytes.to_uint64() | (if store is Some(_) { 16UL } else { 0UL }))
+  if store is Some(value) {
+    self.value(value)
+  } else {
+    self.lit(0UL)
   }
-}
-
-///|
-fn Code::split_store(self : Code, store : @ir.Store) -> Unit {
-  for i in 0..<store.bytes {
-    self.byte_address(store.address, store.offset + i)
-    self.value(store.value)
-    if i > 0 {
-      self.lit((8 * i).to_uint64())
-      self.op(0x88)
-    }
-    self.mem(0x3c, 0, 0)
+  self.op(0x10)
+  self.split_calls.push(self.bytes.length())
+  self.op(0)
+  if store is Some(_) {
+    self.op(0x1a)
   }
 }
 

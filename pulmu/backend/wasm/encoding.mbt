@@ -13,6 +13,7 @@ priv struct Code {
   mut fp : Bool
   assists : Array[Int32]
   lock_calls : Array[Int32]
+  split_calls : Array[Int32]
 }
 
 ///|
@@ -32,6 +33,7 @@ fn Code::new(
     fp: false,
     assists: [],
     lock_calls: [],
+    split_calls: [],
   }
 }
 
@@ -135,6 +137,11 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   let assist_index = pages_fn + (if self.fp { 2 } else { 0 })
   let imported = assist_index + (if self.assists.is_empty() { 0 } else { 1 })
   let pair = !self.lock_calls.is_empty()
+  let split = !self.split_calls.is_empty()
+  let count = 1 + pair.to_int() + split.to_int()
+  for offset in self.split_calls {
+    self.bytes[offset] = (imported + 1 + pair.to_int()).to_byte()
+  }
   types.op(imported + (if pair { 2 } else { 1 }))
   types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
   imports.op(imported + 1)
@@ -169,11 +176,15 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   imports.memory(maximum)
   m.op(2)
   m.payload(imports)
+  m.op(3)
+  m.op(1 + count)
+  m.op(count)
+  m.op(0)
   if pair {
-    m.raw(b"\x03\x03\x02\x00")
     m.op(imported + 1)
-  } else {
-    m.raw(b"\x03\x02\x01\x00")
+  }
+  if split {
+    m.op(0)
   }
   m.raw(b"\x07\x05\x01\x01f\x00")
   m.op(imported)
@@ -198,10 +209,13 @@ fn Code::finish(self : Code, locals : Int32, maximum : UInt64) -> Bytes {
   }
   function.bytes.append(self.bytes)
   let functions = Code::new()
-  functions.op(if pair { 2 } else { 1 })
+  functions.op(count)
   functions.payload(function)
   if pair {
     functions.payload(lock_pair())
+  }
+  if split {
+    functions.payload(split_access())
   }
   m.op(10)
   m.payload(functions)

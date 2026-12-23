@@ -274,7 +274,7 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       if self.paged && offset + bytes > 1 {
         self.crosses(ptr, offset + bytes)
         self.raw(b"\x04\x7e")
-        self.split_load(ptr, offset, bytes)
+        self.split_op(ptr, offset, bytes, None)
         self.op(0x05)
       }
       self.value(ptr)
@@ -301,7 +301,7 @@ fn Code::store(self : Code, store : @ir.Store) -> Unit {
   if split {
     self.crosses(store.address, store.offset + store.bytes)
     self.raw(b"\x04\x40")
-    self.split_store(store)
+    self.split_op(store.address, store.offset, store.bytes, Some(store.value))
     self.op(0x05)
   }
   self.value(store.address)
