@@ -899,6 +899,29 @@ static void check_large_target(ID3D11Device *dev,ID3D11DeviceContext *ctx)
     ID3D11Texture2D_Release(target);
 }
 
+static void check_read_only_depth(ID3D11Device *device,ID3D11DeviceContext *ctx,
+        ID3D11Texture2D *depth,D3D11_DEPTH_STENCIL_VIEW_DESC desc)
+{
+    const UINT both=D3D11_DSV_READ_ONLY_DEPTH|D3D11_DSV_READ_ONLY_STENCIL;
+    ID3D11Resource *resource=(ID3D11Resource *)depth;
+    ID3D11DepthStencilView *view,*bound;
+    for (desc.Flags=0;desc.Flags<=both;++desc.Flags) {
+        D3D11_DEPTH_STENCIL_VIEW_DESC actual;
+        CHECK(ID3D11Device_CreateDepthStencilView(device,resource,&desc,NULL)==S_FALSE);
+        CHECK(ID3D11Device_CreateDepthStencilView(device,resource,&desc,&view)==S_OK);
+        ID3D11DepthStencilView_GetDesc(view,&actual);
+        CHECK(actual.Flags==desc.Flags && actual.Format==desc.Format && actual.ViewDimension==desc.ViewDimension);
+        ID3D11DeviceContext_OMSetRenderTargets(ctx,0,NULL,view);
+        ID3D11DeviceContext_OMGetRenderTargets(ctx,0,NULL,&bound);
+        CHECK(bound==view);
+        ID3D11DepthStencilView_Release(bound);
+        ID3D11DeviceContext_OMSetRenderTargets(ctx,0,NULL,NULL);
+        ID3D11DepthStencilView_Release(view);
+    }
+    desc.Flags=both+1;
+    CHECK(ID3D11Device_CreateDepthStencilView(device,resource,&desc,&view)==E_INVALIDARG && !view);
+}
+
 static void check_framebuffer(void)
 {
     HMODULE dll=LoadLibraryW(L"d3d11.dll");
@@ -952,6 +975,7 @@ static void check_framebuffer(void)
     D3D11_DEPTH_STENCIL_VIEW_DESC msdepth;
     ID3D11DepthStencilView_GetDesc(dsv,&msdepth);
     CHECK(msdepth.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2DMS);
+    check_read_only_depth(dev,ctx,depth,msdepth);
     ID3D11DeviceContext_ClearDepthStencilView(ctx,dsv,D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,1,0);
     ID3D11DeviceContext_ClearRenderTargetView(ctx,msrt,blue);
     ID3D11DeviceContext_ResolveSubresource(ctx,(ID3D11Resource *)color,0,(ID3D11Resource *)multisample,0,desc.Format);
@@ -978,6 +1002,7 @@ static void check_framebuffer(void)
     ID3D11Texture2D_GetDesc(depth,&actual);
     CHECK(actual.Format==desc.Format && actual.BindFlags==desc.BindFlags);
     D3D11_DEPTH_STENCIL_VIEW_DESC view={DXGI_FORMAT_D24_UNORM_S8_UINT,D3D11_DSV_DIMENSION_TEXTURE2D};
+    check_read_only_depth(dev,ctx,depth,view);
     D3D11_SHADER_RESOURCE_VIEW_DESC sample={.Format=DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
         .ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D,.Texture2D={0,1}};
     CHECK(ID3D11Device_CreateDepthStencilView(dev,(ID3D11Resource *)depth,&view,&dsv)==S_OK);
@@ -988,6 +1013,11 @@ static void check_framebuffer(void)
     ID3D11DeviceContext_ClearDepthStencilView(ctx,dsv,D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,1,0);
     ID3D11DeviceContext_OMSetRenderTargets(ctx,0,NULL,NULL);
     ID3D11DepthStencilView_Release(dsv);
+    ID3D11Texture2D_Release(depth);
+    desc.Format=DXGI_FORMAT_R32G8X24_TYPELESS;
+    view.Format=DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+    CHECK(ID3D11Device_CreateTexture2D(dev,&desc,NULL,&depth)==S_OK);
+    check_read_only_depth(dev,ctx,depth,view);
     ID3D11Texture2D_Release(depth);
     ID3D11RenderTargetView_Release(rtv);
     ID3D11Texture2D_Release(color);

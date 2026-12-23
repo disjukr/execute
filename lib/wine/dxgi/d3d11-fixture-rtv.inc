@@ -7,6 +7,7 @@ struct fixture_target {
     ID3D11RenderTargetView iface;
 #ifdef EXECUTE_ATLAS_DRAW
     ID3D11DepthStencilView depth;
+    UINT dsv_flags;
     union { ID3D10RenderTargetView target; ID3D10DepthStencilView depth; } ten;
 #endif
     struct browser_surface *surface;

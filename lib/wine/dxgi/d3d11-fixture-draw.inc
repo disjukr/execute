@@ -260,7 +260,8 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     if (raster.FrontCounterClockwise) state|=128;
     if (depth) {
         state|=ds.DepthFunc ? ds.DepthFunc : D3D11_COMPARISON_LESS;
-        if (!ds.DepthFunc || (ds.DepthEnable && ds.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ALL)) state|=16;
+        if (!(depth->dsv_flags&D3D11_DSV_READ_ONLY_DEPTH) &&
+            (!ds.DepthFunc || (ds.DepthEnable && ds.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ALL))) state|=16;
     }
     const UINT vsize=vs->uniforms.bytes,psize=ps->uniforms.bytes;
     UINT storage[24+128];
@@ -386,7 +387,8 @@ static void draw_primitives(ID3D11DeviceContext *iface,UINT count,UINT first,BOO
     if (stencil) {
         packet[stencil_offset]=pack_stencil(&ds.FrontFace);
         packet[stencil_offset+1]=pack_stencil(&ds.BackFace);
-        packet[stencil_offset+2]=ds.StencilReadMask|(ds.StencilWriteMask<<8);
+        packet[stencil_offset+2]=ds.StencilReadMask|
+            ((depth->dsv_flags&D3D11_DSV_READ_ONLY_STENCIL) ? 0 : ds.StencilWriteMask<<8);
         packet[stencil_offset+3]=context->stencil_ref&255;
     }
     if (custom_viewport) {

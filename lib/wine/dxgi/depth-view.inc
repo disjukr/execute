@@ -17,7 +17,8 @@ static HRESULT WINAPI d3d_device_CreateDepthStencilView(ID3D11Device *iface,ID3D
         ((!desc || !desc->Format) && surface->desc.Format!=surface->texture_desc.Format) ||
         !(surface->texture_desc.BindFlags&D3D11_BIND_DEPTH_STENCIL)) return E_INVALIDARG;
     const BOOL ms=surface->desc.SampleDesc.Count>1;
-    if (desc && ((desc->Format && desc->Format!=surface->desc.Format) || desc->Flags ||
+    if (desc && ((desc->Format && desc->Format!=surface->desc.Format) ||
+        (desc->Flags&~(D3D11_DSV_READ_ONLY_DEPTH|D3D11_DSV_READ_ONLY_STENCIL)) ||
         desc->ViewDimension!=(ms ? D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D) ||
         (!ms && desc->Texture2D.MipSlice)))
         return E_INVALIDARG;
@@ -26,6 +27,7 @@ static HRESULT WINAPI d3d_device_CreateDepthStencilView(ID3D11Device *iface,ID3D
     HRESULT hr=create_target_view(surface,resource,&view);
     if (SUCCEEDED(hr)) {
         view->depth.lpVtbl=&d3d_dsv_vtbl;
+        view->dsv_flags=desc ? desc->Flags : 0;
         D10_INIT(view->ten.depth,DepthStencilView);
         *out=&view->depth;
     }
@@ -64,6 +66,7 @@ static void WINAPI d3d_dsv_GetResource(ID3D11DepthStencilView *iface,ID3D11Resou
 static void WINAPI d3d_dsv_GetDesc(ID3D11DepthStencilView *iface,D3D11_DEPTH_STENCIL_VIEW_DESC *out)
 {
     if (out) *out=(D3D11_DEPTH_STENCIL_VIEW_DESC){.Format=dsv_impl(iface)->surface->desc.Format,
+        .Flags=dsv_impl(iface)->dsv_flags,
         .ViewDimension=dsv_impl(iface)->surface->desc.SampleDesc.Count>1 ?
             D3D11_DSV_DIMENSION_TEXTURE2DMS : D3D11_DSV_DIMENSION_TEXTURE2D};
 }
@@ -74,6 +77,8 @@ static void WINAPI d3d_context_ClearDepthStencilView(ID3D11DeviceContext *iface,
         (flags&~(D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL))) return;
     struct browser_surface *surface=dsv_impl(view)->surface;
     if (surface->device!=d3d_context_impl(iface)->device || InterlockedCompareExchange(&surface->busy,2,0)) return;
+    if (dsv_impl(view)->dsv_flags&D3D11_DSV_READ_ONLY_DEPTH) flags&=~D3D11_CLEAR_DEPTH;
+    if (dsv_impl(view)->dsv_flags&D3D11_DSV_READ_ONLY_STENCIL) flags&=~D3D11_CLEAR_STENCIL;
     const BOOL no_stencil=surface->desc.Format==DXGI_FORMAT_D32_FLOAT;
     const BOOL fp=no_stencil || surface->desc.Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
     if (no_stencil) flags&=D3D11_CLEAR_DEPTH;
