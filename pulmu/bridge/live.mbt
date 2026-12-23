@@ -17,6 +17,8 @@ priv struct Sample {
 priv struct Entry {
   code : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64]
   mut remaining : UInt64
+  mut samples_left : Int32
+  mut candidate : UInt64
   tier : Int32
   sample : Sample?
 }
@@ -66,6 +68,14 @@ priv struct Link {
 const LINK_COUNT = 16384
 
 ///|
+// Sample infrequently with an odd stride so a small power-of-two
+// cycle contributes different edges. This only selects compiler work.
+const EDGE_PERIOD = 4093
+
+///|
+const STABLE_SAMPLES = 8
+
+///|
 fn link_index(pc : UInt64) -> Int32 {
   let mix = (pc ^ (pc >> 28)).to_int()
   (mix ^ (mix >> 14)) & (LINK_COUNT - 1)
@@ -85,6 +95,8 @@ priv struct Live {
   mut callee : UInt64
   mut edge_epoch : UInt64
   ready : Array[UInt64]
+  pairs : Array[UInt64]
+  mut tick : Int32
   counters : FixedArray[UInt64]?
   records : Array[Sample]
 }
@@ -152,6 +164,8 @@ pub fn connect(
     callee: 0UL,
     edge_epoch: 0UL,
     ready: [],
+    pairs: [],
+    tick: EDGE_PERIOD,
     records: [],
     counters: if trace {
       Some(FixedArray::make(4, 0UL))
@@ -299,7 +313,14 @@ pub fn link_page(
     page.packed = Some({
       bits: FixedArray::make(64, 0UL),
       size: 0,
-      target: { code: run, remaining: 0UL, tier: 3, sample: None, },
+      target: {
+        code: run,
+        remaining: 0UL,
+        tier: 3,
+        samples_left: 0,
+        candidate: 0UL,
+        sample: None,
+      },
     })
     return true
   }
@@ -343,6 +364,8 @@ pub fn clear_pages() -> Unit {
     l.links.fill(None)
     l.pending = false
     l.ready.clear()
+    l.pairs.clear()
+    l.tick = EDGE_PERIOD
   }
 }
 
@@ -396,8 +419,26 @@ pub fn select_page(base : UInt64) -> Bool {
 ///|
 /// Only the next synchronous compile may use this page's observations.
 #export_name("observeBranches")
-pub fn observe_branches(across : Bool) -> Unit {
+pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
   if live.val is Some(l) && l.pages.get(session.image.base) is Some(page) {
+    if regroup {
+      // Rebuild only the two known sets of blocks. Keep indirect
+      // predictions for fast links but allow no new page discovery.
+      let roots = Map([])
+      for pc in product.entries {
+        roots[pc] = true
+      }
+      product.observed = Some(Map([]))
+      product.neighbor = Some(fn(pc) {
+        guard roots.contains(pc) &&
+          l.pages.get(pc & 0xfffffffffffff000UL) is Some(other) &&
+          other.epoch == page.epoch else {
+          return None
+        }
+        other.image
+      })
+      return
+    }
     product.observed = Some(page.visits)
     if across && product.entries.length() == 1 {
       // Borrow only decoded pages that ran under the same generation.
@@ -475,6 +516,33 @@ pub fn observe_branches(across : Bool) -> Unit {
 }
 
 ///|
+/// A private module entered from several pages has to prove its
+/// complete set of snapshots from each of those origins.
+#export_name("borrow")
+pub fn borrow(base : UInt64, other : UInt64) -> Unit {
+  if live.val is Some(l) && l.pages.get(base) is Some(page) {
+    if !page.borrowed.contains(other) {
+      page.borrowed.push(other)
+    }
+    page.dependencies = true
+  }
+}
+
+///|
+#export_name("pairCount")
+pub fn pair_count() -> Int32 {
+  guard live.val is Some(l) else { return 0 }
+  l.pairs.length() / 2
+}
+
+///|
+#export_name("takePair")
+pub fn take_pair() -> UInt64 {
+  guard live.val is Some(l) else { abort("not connected") }
+  l.pairs.pop().unwrap()
+}
+
+///|
 #export_name("markJit")
 pub fn mark_jit(
   base : UInt64,
@@ -483,6 +551,7 @@ pub fn mark_jit(
   remaining : UInt64,
   tier : Int32,
   packed : Bool,
+  sample_edges : Bool,
 ) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
     // Upgrades and speculative guard repairs replace a single entry
@@ -520,7 +589,18 @@ pub fn mark_jit(
     } else {
       None
     }
-    page.entries[pc] = { code: run, remaining, tier, sample, }
+    page.entries[pc] = {
+      code: run,
+      remaining,
+      tier,
+      sample,
+      samples_left: if sample_edges {
+        STABLE_SAMPLES
+      } else {
+        0
+      },
+      candidate: 0UL,
+    }
   }
 }
 
@@ -722,6 +802,7 @@ pub fn run_warm(
     l.bus.frame == frame &&
     !l.pending &&
     l.ready.is_empty() &&
+    l.pairs.is_empty() &&
     l.counters is None else {
     return 0UL
   }
@@ -760,6 +841,30 @@ fn Live::account(l : Live, link : Link, n : UInt64) -> Unit {
 }
 
 ///|
+/// Never speculate on a target. The samples nominate code to put in
+/// the same baseline module. Its regular dispatch checks the live PC.
+fn Live::sample_edge(l : Live, from : UInt64, to : UInt64) -> Unit {
+  guard l.links[link_index(from)] is Some(link) && link.pc == from else {
+    return
+  }
+  let e = link.target
+  if e.samples_left == 0 {
+    return
+  }
+  if e.samples_left == STABLE_SAMPLES {
+    e.candidate = to
+  } else if e.candidate != to {
+    e.samples_left = 0
+    return
+  }
+  e.samples_left -= 1
+  if e.samples_left == 0 && from != to {
+    l.pairs.push(from)
+    l.pairs.push(to)
+  }
+}
+
+///|
 /// Execute links between separately compiled modules with one typed
 /// Wasm call per edge. The stack stays bounded even on indirect cycles.
 /// A fetch can only hit after this exact page was checked for the current
@@ -780,6 +885,7 @@ pub fn run_chain(
   let mut pc = start
   let mut previous = start
   let links = l.links
+  let mut tick = l.tick
   while true {
     // Keep a hit in the loop. Only cross the map and allocate a link
     // when this slot did not name the exact PC and mapping generation.
@@ -814,7 +920,13 @@ pub fn run_chain(
     if pc == 0xffffffffffffffffUL {
       break
     }
+    tick -= 1
+    if tick == 0 {
+      tick = EDGE_PERIOD
+      l.sample_edge(previous, pc)
+    }
     origin = pc & 0xfffffffffffff000UL
   }
+  l.tick = tick
   retired
 }

@@ -400,6 +400,12 @@ export class PagedCpu {
     const threshold = region.channel?.promote && artifact.tier === 1 && !artifact.rank
       ? BigInt(this.#options.promoteAfter ?? Math.max(1, Math.ceil(artifact.compileMs * 1e6)))
       : 0n;
+    // Only consider ordinary baseline entries with no pending promotion.
+    // Published modules carry page-relative starts. Local ones can also
+    // include private code borrowed from other pages.
+    if (!threshold && this.#warmGroups && artifact.tier === 1 && !artifact.rank && artifact.deopt && this.#live.pairCount) {
+      entry.blocks = artifact.pcs ?? Array.from(artifact.starts, offset => base + BigInt(offset));
+    }
     for (const offset of artifact.starts) {
       if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
       const start = base + BigInt(offset);
@@ -408,7 +414,7 @@ export class PagedCpu {
       if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
       region.failures?.delete(start);
       region.entries.set(start, entry, dense);
-      this.#live?.markJit(base, start, run, threshold, entry.tier, packed);
+      this.#live?.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks);
       this.#samples?.push({ pc: start, tier: entry.tier, cache: artifact.cache });
     }
     this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
@@ -435,7 +441,8 @@ export class PagedCpu {
     });
     const starts = [];
     let local = true;
-    for (const start of this.#compiler.blocks()) {
+    const pcs = this.#compiler.blocks();
+    for (const start of pcs) {
       const page = start & MASK;
       if (page === base) {
         starts.push(Number(start - base));
@@ -449,6 +456,7 @@ export class PagedCpu {
       }
     }
     const artifact = { module: new WebAssembly.Module(bytes), starts, deopt, tier: this.#options.tier ?? 1 };
+    if (!local) artifact.pcs = pcs;
     artifact.compileMs = performance.now() - begin;
     if (artifact.tier === 1) this.#recordCost(artifact.compileMs);
     this.#install(base, region, artifact);
@@ -458,6 +466,70 @@ export class PagedCpu {
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
     this.#options.onCompile?.({ pc, base, size: bytes.length, entries: region.entries.size });
     return true;
+  }
+
+  // A recurrent transfer between existing Tier 1 functions can stay in
+  // Wasm without saving the register file and resolving the next link.
+  // Compile at a slice boundary and only from already current snapshots.
+  #join(a, b) {
+    const one = this.#regions.get(a & MASK)?.entries.get(a);
+    const two = this.#regions.get(b & MASK)?.entries.get(b);
+    if (!one?.blocks || !two?.blocks || one === two) return;
+    // Fold small callees and return paths. Combining two large loop
+    // bodies increases the live register set on both paths and can
+    // cost much more than the call saved at the end of each loop.
+    if (one.blocks.length > 8 && two.blocks.length > 8) return;
+    const roots = [...new Set([a, b, ...one.blocks, ...two.blocks])];
+    if (roots.length > 40) return;
+    const epoch = this.#space.epoch(), chunks = new Map();
+    for (const pc of roots) {
+      const base = pc & MASK;
+      if (chunks.has(base)) continue;
+      const region = this.#regions.get(base);
+      if (region?.epoch !== epoch) return;
+      chunks.set(base, region);
+    }
+    for (const [base, region] of chunks) if (base !== (a & MASK)) this.#activate(base, region);
+    this.#activate(a & MASK, chunks.get(a & MASK));
+    const begin = performance.now();
+    // Every owner enters this private function with its own base, so
+    // use absolute code addresses and never publish it in a page cache.
+    const bytes = this.#compiler.compile(roots, this.#maximum, {
+      ...this.#options, relocate: false, regroup: true, shared: this.#options.soleThread ? false : this.#options.shared,
+    });
+    if (!bytes) return;
+    const blocks = this.#compiler.blocks();
+    if (!roots.every(pc => blocks.includes(pc)) || !blocks.every(pc => chunks.has(pc & MASK))) return;
+    const mod = new WebAssembly.Module(bytes);
+    const installed = performance.now();
+    this.#recordCost(installed - begin);
+    const run = new WebAssembly.Instance(mod, { env: this.#env }).exports.f;
+    const entry = { run, tier: 1, rank: 1, blocks };
+    const bound = new Map();
+    for (const pc of blocks) {
+      const base = pc & MASK, region = chunks.get(base), old = region.entries.get(pc);
+      // Another module may own a borrowed continuation or a repair.
+      if (old !== one && old !== two) continue;
+      if (!bound.has(base)) {
+        for (const [other, snapshot] of chunks) if (other !== base) {
+          this.#live.borrow(base, other);
+          (region.dependencies ??= new Map()).set(other, snapshot.code);
+        }
+        bound.set(base, []);
+      }
+      bound.get(base).push(Number(pc - base));
+      region.entries.set(pc, entry, false);
+      this.#live.markJit(base, pc, run, 0n, 1, false, true);
+      this.#samples?.push({ pc, tier: 1, cache: "joined" });
+    }
+    if (this.#options.onInstall) {
+      let ms = performance.now() - installed;
+      for (const [base, starts] of bound) {
+        this.#options.onInstall({ base, starts, tier: 1, ms });
+        ms = 0;
+      }
+    }
+    this.#options.onCompile?.({ pc: a, base: a & MASK, size: bytes.length, entries: blocks.length });
   }
 
   #recordCost(ms) {
@@ -593,6 +665,12 @@ export class PagedCpu {
       } else if (f[STOP] === NEXT) {
         if (!n) throw Error("Paged translation did not enter its starting block");
       } else break;
+    }
+    if (this.#warmGroups) {
+      for (let i = this.#live.pairCount?.(); i; --i) {
+        const to = unsigned(this.#live.takePair());
+        this.#join(unsigned(this.#live.takePair()), to);
+      }
     }
     if (this.#next && this.#options.pages && this.#options.pages.promotions !== false) {
       for (let i = this.#live.hotCount(); i; --i) {
