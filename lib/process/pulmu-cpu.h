@@ -130,6 +130,13 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
         cpu->ev.insn=reason==11 ? 0xcc : 0xcd;
         return CPU_BREAKPOINT;
     case 12: return CPU_SYSCALL;
+    case 21: {
+        const unsigned pending=r->fpu_sw & ~r->fpu_cw & 63;
+        cpu->ev.insn=(pending & 1) ? ((r->fpu_sw & 64) ? 0xc0000092u : 0xc0000090u)
+            : (pending & 2) ? 0xc000008du : (pending & 4) ? 0xc000008eu
+            : (pending & 8) ? 0xc0000091u : (pending & 16) ? 0xc0000093u : 0xc000008fu;
+        return CPU_EXCEPTION;
+    }
     case 17: case 18: case 19:
         cpu->ev.insn=reason==17 ? 0xc0000094u : reason==19 ? 0xc0000090u : 0xc0000005u;
         return CPU_EXCEPTION;

@@ -103,9 +103,15 @@ fn Step::fpu(
     Clear => return s.fp_clear()
     Status(dst) => return s.write(dst, FSW, 16)
     FxState(addr, load) => return s.fx_state(addr, load, w == 64, long_mode)
-    Environment(addr, load, full) => return s.fp_env(addr, load, full, w == 16)
+    Environment(addr, load, full) => {
+      if load {
+        s.fp_wait()
+      }
+      return s.fp_env(addr, load, full, w == 16)
+    }
     _ => ()
   }
+  s.fp_wait()
   s.put(FIP, s.lit(s.pc))
   s.put(FOP, s.lit(opcode.to_uint64()))
   match op {

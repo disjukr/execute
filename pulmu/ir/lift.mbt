@@ -143,8 +143,12 @@ pub fn lift(
         s.write(dst, s.read(src, w), w)
       }
     }
+    WaitFpu => s.fp_wait()
     X87(op, opcode) => s.fpu(op, opcode, w, long_mode)
     FloatControl(mem, load, simd) => {
+      if !simd && load {
+        s.fp_wait()
+      }
       let slot = if simd { MXCSR } else { FCW }
       if load {
         let v = s.read(mem, w)

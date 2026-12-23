@@ -423,6 +423,7 @@ pub fn decode(
       let width = if b == 0x8c && m >= 0xc0 { w } else { 16 }
       r.done(SegmentMove(segment, r.rm(m, width), b == 0x8e), width)
     }
+    0x9b => r.done(WaitFpu, w)
     0x9c | 0x9d => r.done(FlagMove(b == 0x9d, true), stack)
     0x9e | 0x9f => r.done(FlagMove(b == 0x9e, false), 8)
     0xf5 | 0xf8 | 0xf9 =>

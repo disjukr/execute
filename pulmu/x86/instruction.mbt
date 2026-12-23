@@ -98,6 +98,7 @@ pub(all) enum Op {
   Direction(Bool)
   StringOp(StringKind, Int32, Segment, Int32)
   X87(FpuOp, Int32)
+  WaitFpu
   Mmx(Operand, Operand, Packed?)
   Emms
   FloatControl(Operand, Bool, Bool)

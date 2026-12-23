@@ -85,6 +85,12 @@ fn Step::fp_status(s : Step, bits : Int32, compare~ : Bool = false) -> Unit {
 }
 
 ///|
+fn Step::fp_wait(s : Step) -> Unit {
+  let pending = s.bin(And, s.trim(FSW, 6), s.bin(Xor, s.lit(63UL), FCW))
+  ignore(s.node(TrapIf(pending, 21)))
+}
+
+///|
 fn Step::fp_clear(s : Step) -> Unit {
   s.put(FSW, s.bin(And, FSW, s.lit(0x7f00UL)))
 }
