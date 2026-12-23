@@ -54,12 +54,14 @@ priv struct Link {
 }
 
 ///|
-const LINK_COUNT = 1024
+// Keep linked calls from different code pages resident together. This
+// array holds only nullable references, with a Link allocated on a miss.
+const LINK_COUNT = 16384
 
 ///|
 fn link_index(pc : UInt64) -> Int32 {
-  let mix = (pc ^ (pc >> 22)).to_int()
-  (mix ^ (mix >> 12)) & (LINK_COUNT - 1)
+  let mix = (pc ^ (pc >> 28)).to_int()
+  (mix ^ (mix >> 14)) & (LINK_COUNT - 1)
 }
 
 ///|
@@ -229,15 +231,31 @@ pub fn link_page(
 }
 
 ///|
+fn Live::unlink(self : Live, pc : UInt64) -> Unit {
+  let slot = link_index(pc)
+  if self.links[slot] is Some(c) && c.pc == pc {
+    self.links[slot] = None
+  }
+}
+
+///|
 #export_name("dropPage")
 pub fn drop_page(base : UInt64) -> Unit {
-  if live.val is Some(l) {
-    l.pages.remove(base)
-    for i, link in l.links {
-      if link is Some(c) && (c.pc & 0xfffffffffffff000UL) == base {
-        l.links[i] = None
+  if live.val is Some(l) && l.pages.get(base) is Some(page) {
+    // Invalidating one code page should cost only its own entries.
+    for pc, _ in page.entries {
+      l.unlink(pc)
+    }
+    if page.packed is Some(p) {
+      for i, bits in p.bits {
+        let mut pending = bits
+        while pending != 0UL {
+          l.unlink(base + (i * 64 + pending.ctz()).to_uint64())
+          pending = pending & (pending - 1UL)
+        }
       }
     }
+    l.pages.remove(base)
   }
 }
 
@@ -365,10 +383,7 @@ pub fn mark_jit(
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
     // Upgrades and speculative guard repairs replace a single entry
     // without advancing the executable mapping generation.
-    let slot = link_index(pc)
-    if l.links[slot] is Some(c) && c.pc == pc {
-      l.links[slot] = None
-    }
+    l.unlink(pc)
     if page.packed is Some(p) {
       let i = (pc.to_int() >> 6) & 63
       let bit = 1UL << (pc.to_int() & 63)
