@@ -189,7 +189,7 @@ export class PagedCpu {
           this.#pending.set(base, region);
         }
       }
-    }, this.#options.shared);
+    }, this.#options.shared, base);
     this.#regions.set(base, region);
     return region;
   }
