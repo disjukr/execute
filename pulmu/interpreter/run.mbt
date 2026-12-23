@@ -222,6 +222,9 @@ pub fn Cpu::run(
     if self.stop is CodeChanged {
       return retired + 1UL
     }
+    if entry && retain && threshold > 0 {
+      image.observe(step, self.values[@ir.PC])
+    }
   }
   budget
 }

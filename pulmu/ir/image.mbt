@@ -8,6 +8,7 @@ pub struct Image {
   base : UInt64
   long_mode : Bool
   priv cache : Map[Int32, Step]
+  priv jumps : Map[Int32, (UInt64, UInt64)]
 }
 
 ///|
@@ -16,7 +17,38 @@ pub fn Image::new(
   base : UInt64,
   long_mode~ : Bool = true,
 ) -> Image {
-  { code, base, long_mode, cache: {}, }
+  { code, base, long_mode, cache: {}, jumps: {}, }
+}
+
+///|
+/// Keep the two most recent destinations of an indirect branch. They
+/// are hints for region formation. Neither of them replaces a PC write.
+pub fn Image::observe(self : Image, step : Step, target : UInt64) -> Unit {
+  for (slot, id) in step.writes {
+    if slot != PC {
+      continue
+    }
+    if id >= SLOTS {
+      match step.nodes[id - SLOTS] {
+        CodeAddress(_) | Select(_, _, _) => return
+        _ => ()
+      }
+    }
+    let offset = (step.pc - self.base).to_int()
+    match self.jumps.get(offset) {
+      Some((first, _)) =>
+        if first != target {
+          self.jumps[offset] = (target, first)
+        }
+      None => self.jumps[offset] = (target, target)
+    }
+    return
+  }
+}
+
+///|
+pub fn Image::destinations(self : Image, pc : UInt64) -> (UInt64, UInt64)? {
+  self.jumps.get((pc - self.base).to_int())
 }
 
 ///|

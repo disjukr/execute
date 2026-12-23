@@ -92,6 +92,21 @@ pub fn discover(
       work.push(pc)
     }
   }
+  fn successors(step : @ir.Step) -> Array[UInt64] {
+    let edges = targets(step)
+    if follow &&
+      observed is Some(_) &&
+      step.branches &&
+      image.destinations(step.pc) is Some((first, second)) {
+      if !edges.contains(first) {
+        edges.push(first)
+      }
+      if second != first && !edges.contains(second) {
+        edges.push(second)
+      }
+    }
+    edges
+  }
   for pc in entries {
     enqueue(pc)
   }
@@ -107,7 +122,7 @@ pub fn discover(
       decoded[pc] = step
       if step.branches {
         if follow {
-          for dst in targets(step) {
+          for dst in successors(step) {
             // On a synchronous baseline request only join destinations
             // already repeated by this interpreter. A cold edge returns
             // the architectural PC to the normal interpreter or link path.
@@ -138,7 +153,7 @@ pub fn discover(
         pc,
         root: index < roots,
         steps,
-        successors: targets(steps[steps.length() - 1]),
+        successors: successors(steps[steps.length() - 1]),
       })
     }
   }
