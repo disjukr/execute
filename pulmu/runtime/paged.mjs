@@ -695,7 +695,12 @@ export class PagedCpu {
       const base = pc & MASK;
       if (chunks.has(base)) continue;
       const region = this.#regions.get(base);
-      if (region?.epoch !== epoch) return;
+      if (!region) return;
+      if (region.epoch !== epoch) {
+        if (!this.#space.codeCurrent?.(base, region.epoch) || !this.#current(region, epoch)) return;
+        region.epoch = epoch;
+        this.#live.validatePage(base, epoch);
+      }
       chunks.set(base, region);
     }
     for (const [base, region] of chunks) if (base !== (a & MASK)) this.#activate(base, region);

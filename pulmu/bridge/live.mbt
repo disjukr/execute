@@ -1359,11 +1359,11 @@ fn Live::sample_edge(
   if e.samples_left == 0 {
     return
   }
-  if e.samples_left == STABLE_SAMPLES {
+  if e.samples_left == STABLE_SAMPLES || e.candidate != to {
+    // A callee or return site may change after initialization. Require
+    // another full stable window before nominating the new successor.
     e.candidate = to
-  } else if e.candidate != to {
-    e.samples_left = 0
-    return
+    e.samples_left = STABLE_SAMPLES
   }
   e.samples_left -= 1
   if e.samples_left == 0 && from != to {
@@ -1411,9 +1411,10 @@ pub fn run_chain(
     // Keep a hit in the loop. Only cross the map and allocate a link
     // when this slot cannot prove the PC's executable bytes are current.
     let slot = link_index(pc)
-    // While the interpreter owns the registers, check its exact link
-    // first. Installing code always unlinks this PC before publication.
-    let mut warm = if resident { l.warm[slot] } else { None }
+    // The compiled inner loop already tried its next link. An exact
+    // warm hit needs no second lookup, even when leaving compiled code.
+    // Installation always unlinks this PC before publication.
+    let mut warm = l.warm[slot]
     let resolved = if warm is Some(w) &&
       w.pc == pc &&
       w.page.linked_epoch == epoch {
