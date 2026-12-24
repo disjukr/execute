@@ -168,6 +168,9 @@ export class PagedCpu {
   #joinsRequested = 0;
   #joinsInstalled = 0;
   #joinCompileMs = 0;
+  #redundant = 0;
+  #linkFailures = 0;
+  #unusable;
   constructor(module, { space, frame = 0n, maximum, lock = null, lockMask = 0n, versionedLocks = false, longMode = true, ...options }) {
     const { memory, epochAddress = 0n } = space;
     const end = frame + BigInt(FRAME_BYTES), limit = BigInt(memory.buffer.byteLength);
@@ -346,6 +349,7 @@ export class PagedCpu {
       vectorState:read(16), replays:read(17), partialReplays:read(18), liftedAttempts:read(19),
       systemState:read(20),
       trials:this.#trials, reverted:this.#reverted,
+      redundant:this.#redundant, linkFailures:this.#linkFailures,
       joinsRequested:this.#joinsRequested, joinsInstalled:this.#joinsInstalled, joinCompileMs:this.#joinCompileMs};
     const replayKeys=["completedLoops","loopTrips","maxTrips","sampleRuns","sampleSteps",
       "sampleJumps","sampleBranches","sampleCalls","sampleReturns","sampleIndirect","sampleIndirectCalls",
@@ -397,6 +401,8 @@ export class PagedCpu {
   }
 
   #close(region) {
+    region.closed = true;
+    region.upgrades = undefined;
     region.channel?.close();
     if (region.promotions) for (const job of region.promotions) job.cancel();
     if (region.waiting) {
@@ -489,15 +495,17 @@ export class PagedCpu {
     }
     const region = { code, epoch, entries: new PageEntries(base), offers: new PageEntries(base) };
     region.channel = this.#options.pages?.observe(code, this.#longMode, this.#maximum, artifact => {
-      if (artifact.deopt && !this.#live) return;
+      if (region.closed || (artifact.deopt && !this.#live) || this.#unusable?.has(artifact.module)) return;
       for (const offset of artifact.starts) {
         if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
         const pc = base + BigInt(offset);
         const prior = region.entries.get(pc);
         if (!prior && !region.waiting?.has(pc) && !region.channel?.warmed?.(offset)) {
           if ((region.offers.get(pc)?.tier ?? 0) < artifact.tier) region.offers.set(pc, artifact, denseArtifact(artifact));
-        } else if (!prior || prior.rank < artifact.tier) {
+        } else if (this.#canClaim(prior, artifact)) {
           this.#queue(base, region, artifact);
+          // Installation considers every start, including cold ones.
+          break;
         }
       }
     }, this.#options.shared, base);
@@ -544,8 +552,14 @@ export class PagedCpu {
     let shared = false;
     for (const artifact of upgrades) {
       if (artifact.finish) continue;
-      shared = true;
-      this.#install(base, region, artifact);
+      // An earlier delivery in the same turn may already cover every
+      // usable start. Do not create an instance merely to lose each PC.
+      if (!artifact.starts.some(offset => Number.isInteger(offset) && offset >= 0 && offset < 4096 &&
+          this.#canClaim(region.entries.get(base + BigInt(offset)), artifact))) {
+        ++this.#redundant;
+        continue;
+      }
+      if (this.#install(base, region, artifact, true)) shared = true;
     }
     for (const artifact of upgrades) artifact.finish?.();
     // Only unsubscribe this CPU. A sibling may still need the same job,
@@ -577,12 +591,15 @@ export class PagedCpu {
     return entry;
   }
 
-  #claim(start, base, region, entry, dense) {
-    const previous = region.entries.get(start);
+  #canClaim(previous, entry) {
     // A page-level upgrade from a sibling cannot cover this CPU's
     // private cross-page links. Keep them until the whole region is ready.
-    if (previous?.edges && entry.tier === 2) return false;
-    if ((previous?.rank ?? 0) >= entry.rank || this.#hostBlock(start, base, region)) return false;
+    return !(previous?.edges && entry.tier === 2) && (previous?.rank ?? 0) < (entry.rank ?? entry.tier);
+  }
+
+  #claim(start, base, region, entry, dense) {
+    const previous = region.entries.get(start);
+    if (!this.#canClaim(previous, entry) || this.#hostBlock(start, base, region)) return false;
     if (entry.tier === 2 && previous?.tier === 1) {
       // Page validation still covers the baseline's dependencies.
       // Bound templates also need the exact original private arguments.
@@ -598,9 +615,32 @@ export class PagedCpu {
     return true;
   }
 
-  #install(base, region, artifact) {
+  // Only external results can outlive their producer or the adapter
+  // that supplied their imports. Never mask an error in local emission.
+  #instantiate(module, optional) {
+    if (optional && this.#unusable?.has(module)) return;
+    try {
+      const run = new WebAssembly.Instance(module, { env: this.#env }).exports.f;
+      if (typeof run !== "function") throw new WebAssembly.LinkError("Missing Pulmu entry");
+      return run;
+    } catch (error) {
+      if (!optional || !(error instanceof WebAssembly.LinkError)) throw error;
+      (this.#unusable ??= new WeakSet()).add(module);
+      ++this.#linkFailures;
+    }
+  }
+
+  #install(base, region, artifact, optional = false) {
     const begin = this.#options.onInstall && performance.now();
-    const run = new WebAssembly.Instance(artifact.module, { env: this.#env }).exports.f;
+    const run = this.#instantiate(artifact.module, optional);
+    if (!run) {
+      for (const offset of artifact.starts) {
+        if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
+        const pc = base + BigInt(offset);
+        if (region.offers.get(pc) === artifact) region.offers.delete(pc);
+      }
+      return false;
+    }
     const entry = { run, tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
     const dense = denseArtifact(artifact);
     const packed = this.#live?.linkPage(base, region.epoch, run, dense, !!region.dependencies);
@@ -629,6 +669,7 @@ export class PagedCpu {
       this.#note(start, entry.tier, artifact.cache, run, artifact.wasmBytes);
     }
     this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
+    return true;
   }
 
   // A private batch owns no shared page key. Only the compiling
@@ -695,8 +736,13 @@ export class PagedCpu {
           if (stats) ++stats.failed;
           if (offloaded) this.#offload = false;
         } else if (held.some(pc => !region.entries.has(pc))) {
-          finish(result);
-          if (stats) ++stats.installed;
+          if (finish(result) === false) {
+            // The worker's ABI was incompatible. Retry on this CPU
+            // after releasing the PCs, without re-requesting that job.
+            this.#offload = false;
+            this.#baseline = undefined;
+            if (stats) ++stats.failed;
+          } else if (stats) ++stats.installed;
         } else if (stats) ++stats.superseded;
         // A worker can fail, or a higher tier may already own a PC.
         // Leave all unclaimed entries runnable, even after a park.
@@ -716,9 +762,9 @@ export class PagedCpu {
     catch { receive(); }
   }
 
-  #accept(pc, base, region, artifact) {
+  #accept(pc, base, region, artifact, optional = false) {
+    if (!this.#install(base, region, artifact, optional)) return false;
     if (artifact.tier === 1) this.#recordCost(artifact.compileMs);
-    this.#install(base, region, artifact);
     // Private bindings and cross-page dependencies cannot be described
     // by one shared page key.
     if (!artifact.pcs && !this.#options.soleThread) {
@@ -729,6 +775,7 @@ export class PagedCpu {
       }
       region.channel?.publish(artifact);
     }
+    return true;
   }
 
   #deferPage(pc, base, region, profile, shared, planMs = 0) {
@@ -768,8 +815,8 @@ export class PagedCpu {
     }
     const request = { ...profile, ...input, weights, forecast, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
     this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
-      this.#accept(pc, base, region, { module, starts, wasmBytes, deopt:true, tier:1, compileMs:planMs + compileMs,
-        weights:region.channel?.promote ? weights : undefined, indirect, cache });
+      if (!this.#accept(pc, base, region, { module, starts, wasmBytes, deopt:true, tier:1, compileMs:planMs + compileMs,
+        weights:region.channel?.promote ? weights : undefined, indirect, cache }, true)) return false;
       this.#options.onCompile?.({ pc, base, size:wasmBytes, entries:region.entries.size });
     });
     this.#requested(pc, base, region);
@@ -777,10 +824,8 @@ export class PagedCpu {
   }
 
   #compile(pc, base, region) {
-    if (region.offers.has(pc)) {
-      this.#install(base, region, region.offers.get(pc));
-      return true;
-    }
+    const offer = region.offers.get(pc);
+    if (offer && this.#install(base, region, offer, true)) return true;
     this.#activate(base, region);
     const reason = BigInt(this.#compiler.probe(pc));
     if (reason === TRUNCATED && region.code.length === 4096)
@@ -844,24 +889,24 @@ export class PagedCpu {
           .filter(offset => !starts.includes(offset));
         const planMs = performance.now() - begin;
         this.#defer(base, region, starts, message, ({module, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
-          this.#accept(pc, base, region, {module, pcs, starts, wasmBytes, edges:plan.edges, deopt, tier:1, cache,
-            compileMs:planMs + compileMs});
+          if (!this.#accept(pc, base, region, {module, pcs, starts, wasmBytes, edges:plan.edges, deopt, tier:1, cache,
+            compileMs:planMs + compileMs}, true)) return false;
           this.#options.onCompile?.({pc, base, size:wasmBytes, entries:region.entries.size});
         });
         this.#requested(pc, base, region);
         return true;
       }
       const size = bytes.length;
-      const finish = ({module, compileMs}) => {
+      const finish = ({module, compileMs}, optional = false) => {
         const artifact = { module, starts, wasmBytes:size, deopt, tier: this.#options.tier ?? 1, compileMs };
         if (!local) artifact.pcs = pcs;
-        this.#accept(pc, base, region, artifact);
+        return this.#accept(pc, base, region, artifact, optional);
       };
       if (this.#baseline) {
         if (!starts.includes(Number(pc - base))) throw Error("Missing baseline root");
         const emitMs = performance.now() - begin;
         this.#defer(base, region, starts, {wasm:bytes}, ({module, elapsed = 0}) =>
-          finish({module, compileMs:emitMs + elapsed}));
+          finish({module, compileMs:emitMs + elapsed}, true));
         this.#requested(pc, base, region, size);
         return true;
       }
@@ -936,7 +981,7 @@ export class PagedCpu {
       this.#compileRegion(origin, chunks, message, result => {
         if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
         if (tier === 1 && result.compileMs > 0) this.#recordCost(result.compileMs);
-        this.#installJoin(a, b, one, two, chunks, roots, result.module, result.wasmBytes, origin, plan.edges);
+        if (!this.#installJoin(a, b, one, two, chunks, roots, result.module, result.wasmBytes, origin, plan.edges)) return;
         ++this.#joinsInstalled;
         this.#joinCompileMs += result.elapsed ?? 0;
       }, () => { one.joining = two.joining = false; });
@@ -961,7 +1006,8 @@ export class PagedCpu {
   #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges) {
     const tier = one.tier;
     const installed = this.#options.onInstall && performance.now();
-    const run = new WebAssembly.Instance(mod, { env: this.#env }).exports.f;
+    const run = this.#instantiate(mod, origin !== undefined);
+    if (!run) return false;
     const entry = { run, tier, rank: tier, blocks, origin };
     if (tier === 1 && chunks.size > 1 && chunks.get(a & MASK).channel?.promote) {
       if (edges) entry.edges = edges;
@@ -1005,6 +1051,7 @@ export class PagedCpu {
       pc:Number(a & 4095n), peer:Number(b & 4095n),
     });
     this.#options.onCompile?.({ pc: a, base: a & MASK, size, entries: blocks.length });
+    return true;
   }
 
   #recordCost(ms) {
@@ -1047,7 +1094,8 @@ export class PagedCpu {
     this.#compileRegion(origin, chunks, message, result => {
       if (owner.entries.get(pc) !== entry) return;
       const begin = this.#options.onInstall && performance.now();
-      const run = new WebAssembly.Instance(result.module, {env:this.#env}).exports.f;
+      const run = this.#instantiate(result.module, true);
+      if (!run) return;
       const optimized = {run, tier:2, rank:2, baselines:new Map()};
       const installed = new Map();
       for (const start of roots) {
@@ -1264,6 +1312,9 @@ export class PagedCpu {
           if (!entry) {
             if (!this.#compile(pc, base, region)) break;
             entry = region.entries.get(pc);
+            // An incompatible cold offer can fall through to an
+            // asynchronous baseline. Resume Tier 0 while it compiles.
+            if (!entry) continue;
           }
           const { run } = entry;
           n = unsigned(this.#next
