@@ -92,7 +92,20 @@ from the repository root.
 node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --browser --peer --interpreter --detail --rounds 5 add-mem load-linked store pushes jump-far f32 f32x4 scene-tree handlers-mixed startup-1 startup-8
 node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --async --detail --rounds 5 --all
 node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --async --peer --detail --rounds 9 field-read field-store record-loop scaled-loop
+node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --tier0 --peer --browser --detail --rounds 5 add-mem load-linked
+node dev/bench-tier1.mjs --pulmu build/pulmu-process --tiers --peer --browser --detail --rounds 5 hot cycle field-read record-loop
+node dev/bench-tier1.mjs --pulmu build/pulmu-process --promote --peer --detail --rounds 5 --out build/promote.json hot cycle field-read record-loop
 ```
+
+Use `--tier0` for the standalone interpreter without host leaf calls.
+`--tiers` forces each synchronous compiler on the same PE with a fixed
+48-visit threshold. Each tier still discovers its own regions.
+`--promote` compares two asynchronous launches of the same Pulmu build
+in Chrome. Only the second can promote hot entries to Tier 2. Both use
+an empty page registry on launch, without DLL packs or a disk profile.
+Check `tier2Retired` in the separate detail run before attributing a
+difference to promotion. Short programs may finish before installation.
+The JSON ratio is the second execution time divided by the first.
 
 The field tests put arithmetic between neighboring loads or stores.
 The record and scaled loops split the store and reload across blocks.

@@ -6,17 +6,26 @@ import {withDesktopBrowser} from "../lib/tests/desktop-browser.mjs";
 
 // Use a separate event loop, as in the Windows process server. A busy
 // CPU worker may not yield to promises until a message is signalled.
-async function startBroker({data:{module,jitNotifications}}) {
+async function startBroker({data:{module,jitNotifications,promote}}) {
   const cpu={jitNotifications,postMessage:message=>postMessage(message)};
   if (module) {
     const {createPulmuBaselineBroker}=await import("/process/pulmu-baseline.js");
     const {createPulmuCompiler}=await import("/pulmu/scheduler.js");
-    const broker=createPulmuBaselineBroker(createPulmuCompiler(()=>{
+    const compile=createPulmuCompiler(()=>{
       const worker=new Worker("/pulmu-compiler-worker.js");
       worker.postMessage({kind:"pulmuInit",module});
       return worker;
-    }));
-    onmessage=({data})=>broker.handle(cpu,data);
+    });
+    const broker=createPulmuBaselineBroker(compile);
+    const {createPulmuPageRegistry}=await import("/process/pulmu-pages.js");
+    const pages=createPulmuPageRegistry({compile:promote ? compile : undefined});
+    onmessage=({data})=>{
+      // No file-backed cache. A previous run must never seed this one.
+      if (data.kind==="pulmuPage") pages.handle(cpu,data);
+      else if (data.kind==="pulmuBaseline") broker.handle(cpu,data);
+    };
+    postMessage({ready:true,index:pages.index});
+    return;
   } else {
     const {createSharedJitCache}=await import("/browser/shared-jit.js");
     const update=createSharedJitCache(()=>[cpu]);
@@ -25,7 +34,7 @@ async function startBroker({data:{module,jitNotifications}}) {
   postMessage({ready:true});
 }
 
-async function workerMain({dlls,peer,detail,background}) {
+async function workerMain({dlls,peer,detail,background,cpus}) {
   const {prepare,launch}=await import("/runner.mjs");
   const read=async path=>{
     const response=await fetch(path);
@@ -34,12 +43,13 @@ async function workerMain({dlls,peer,detail,background}) {
   };
   const engines=[];
   for(const i of [0,1]) {
-    engines.push(prepare({standalone:i===1,image:await read("/cpu"+i),
+    engines.push(prepare({...cpus[i],image:await read("/cpu"+i),
       source:new TextDecoder().decode(await read("/source"+i))}));
   }
   const probe=detail ? new WebAssembly.Module(await read("/probe")) : undefined;
   const client=background && (await import("/process/pulmu-baseline.js")).createPulmuBaselineClient;
-  async function open(module) {
+  const pageClient=background && (await import("/process/pulmu-pages.js")).createPulmuPageClient;
+  async function open(module,promote) {
     const worker=new Worker("/broker.mjs",{type:"module"});
     const jitNotifications=new Int32Array(new SharedArrayBuffer(4));
     const send=(...args)=>worker.postMessage(...args);
@@ -47,11 +57,16 @@ async function workerMain({dlls,peer,detail,background}) {
       hasNotifications:()=>Atomics.load(jitNotifications,0)>0};
     await new Promise((resolve,reject)=>{
       worker.onerror=event=>reject(Error(event.message));
-      worker.onmessage=({data})=>data.ready ? resolve() : reject(Error(data.error));
-      send({module,jitNotifications});
+      worker.onmessage=({data})=>{
+        if (!data.ready) return reject(Error(data.error));
+        if (data.index) broker.pages=pageClient(data.index,send,promote);
+        resolve();
+      };
+      send({module,jitNotifications,promote});
     });
     worker.onmessage=({data})=>{
-      if (module) broker.baseline.receive(data);
+      if (data.kind==="pulmuPages") broker.pages.receive(data);
+      else if (module) broker.baseline.receive(data);
       else broker.receive(data);
       Atomics.sub(jitNotifications,0,1);
     };
@@ -65,7 +80,7 @@ async function workerMain({dlls,peer,detail,background}) {
         file=await read("/case/"+name);
         previous=name;
       }
-      const broker=background ? await open(engines[index].cpuCompiler) : undefined;
+      const broker=background ? await open(engines[index].cpuCompiler,!!cpus[index].promote) : undefined;
       try {
         postMessage({result:await launch(engines[index],file,libraries,trace ? probe : undefined,peer,broker)});
       } finally { broker?.close(); }
@@ -92,7 +107,8 @@ export async function inBrowser({engines,files,libraries,probe,peer,background},
   // A fixed allowlist keeps paths outside this benchmark off the server.
   const assets=new Map([["/",["text/html","<!doctype html><title>Tier 1</title>"]],
     ["/runner.mjs",["text/javascript",readFileSync(new URL("./tier1-runner.mjs",import.meta.url))]]]);
-  const config={dlls:Object.keys(libraries),detail:!!probe,peer,background};
+  const config={dlls:Object.keys(libraries),detail:!!probe,peer,background,
+    cpus:engines.map(({standalone,tier,promote})=>({standalone,tier,promote}))};
   if (background) {
     for (const name of ["process/pulmu-baseline.js","process/pulmu-pages.js","process/pulmu-page-cache.js",
       "pulmu/scheduler.js","browser/shared-jit.js"])

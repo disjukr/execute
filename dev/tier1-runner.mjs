@@ -12,16 +12,25 @@ function equal(actual,expected,message="Unexpected result") {
   if (actual!==expected) throw Error(message+" (got "+actual+", expected "+expected+")");
 }
 
-export function prepare({image,standalone,source}) {
+export function prepare({image,standalone,source,tier}) {
   const module=new WebAssembly.Module(image);
   const sections=WebAssembly.Module.customSections(module,"execute.pulmu");
   equal(sections.length,Number(standalone),"Unexpected CPU");
   const cpuCompiler=standalone ? new WebAssembly.Module(sections[0]) : undefined;
+  // Force the same initial threshold on both sides. The normal adapter
+  // increases it with each baseline request, which a direct Tier 2 run
+  // never makes. Only change this benchmark's in-memory copy.
+  if (tier!==undefined) {
+    check(standalone && (tier===1 || tier===2));
+    const mode="longMode: !compat, tier: 1,", warm="warmup, follow:";
+    for (const marker of [mode,warm]) equal(source.split(marker).length,2,"Unknown Pulmu adapter");
+    source=source.replace(mode,"longMode: !compat, tier: "+tier+",").replace(warm,"warmup: 48, follow:");
+  }
   const [run,create]=new Function(source+"\nreturn [runExecutable,RPC_THREAD_CREATE]")();
-  return {module,cpuCompiler,run,create};
+  return {module,cpuCompiler,run,create,tier};
 }
 
-export async function launch({module,cpuCompiler,run,create},file,libraries,probe,withPeer,broker) {
+export async function launch({module,cpuCompiler,run,create,tier=1},file,libraries,probe,withPeer,broker) {
   const pending=new Map(),slices=[];
   let core,stats,modules=0,bytes=0,calls=0,handbacks=0;
   const execution={attach(c){core=c;},beginMapping:noop,endMapping:noop,
@@ -48,6 +57,7 @@ export async function launch({module,cpuCompiler,run,create},file,libraries,prob
   if (broker) broker.receive=message=>pending.set(message.slot,message);
   const jit={
     baseline:broker?.baseline,
+    pages:broker?.pages,
     publish({slot,generation,bytes:code}) {
       check(!cpuCompiler);
       bytes+=code.length;
@@ -105,8 +115,10 @@ export async function launch({module,cpuCompiler,run,create},file,libraries,prob
   if (probe) {
     if (!cpuCompiler) return {charged,modules,bytes,calls,handbacks};
     check(stats);
-    equal(stats.tier2Retired,0n);
-    check(stats.entries.every(e=>e.tier==="tier1" || e.cache==="host"));
+    if (!broker?.pages?.promotions) {
+      equal(stats.tier2Retired,tier===2 ? stats.retired-stats.precompiledRetired : 0n);
+      check(stats.entries.every(e=>e.tier==="tier"+tier || e.cache==="host"));
+    }
     // The adapter also uses the AOT counter for verified service thunks.
     const thunks=stats.entries.filter(e=>e.cache==="host");
     const hostRetired=thunks.reduce((n,e)=>n+e.retired,0n);
@@ -114,6 +126,7 @@ export async function launch({module,cpuCompiler,run,create},file,libraries,prob
     equal(stats.precompiledRetired,hostRetired,"Unexpected DLL pack");
     const retired=Number(stats.retired-hostRetired);
     return {charged,modules:stats.installed,calls:Number(stats.calls-hostEntries),retired,baseline:stats.baseline,
+      tier2Retired:Number(stats.tier2Retired),misses:Number(stats.misses),repairs:Number(stats.repairs),
       hostCalls:Number(stats.builtinCalls),hostRetired:Number(hostRetired),outsideJit:charged-retired};
   }
   // Sample at normal slice boundaries. Exclude startup and shutdown from
