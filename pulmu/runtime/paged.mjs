@@ -465,16 +465,11 @@ export class PagedCpu {
     const threshold = region.channel?.promote && artifact.tier === 1 && !artifact.rank
       ? BigInt(this.#options.promoteAfter ?? Math.max(1, Math.ceil(artifact.compileMs * 8e6)))
       : 0n;
-    if (threshold && this.#warmGroups) {
-      // Preserve reachable offsets, not just hot roots. Making every
-      // block a root would erase the facts proved by its predecessors.
-      entry.starts = artifact.starts;
-      entry.indirect = artifact.indirect;
-    }
-    // Only consider ordinary baseline entries with no pending promotion.
+    if (threshold && this.#warmGroups && artifact.indirect?.length)
+      entry.indirect = new Map([[base, artifact.indirect]]);
     // Published modules carry page-relative starts. Local ones can also
     // include private code borrowed from other pages.
-    if (!threshold && this.#warmGroups && artifact.tier === 1 && !artifact.rank && artifact.deopt && this.#live.pairCount) {
+    if (this.#warmGroups && artifact.tier === 1 && !artifact.rank && artifact.deopt && this.#live.pairCount) {
       entry.blocks = artifact.pcs ?? Array.from(artifact.starts, offset => base + BigInt(offset));
     }
     for (const offset of artifact.starts) {
@@ -654,6 +649,7 @@ export class PagedCpu {
   // Wasm without saving the register file and resolving the next link.
   // Compile at a slice boundary and only from already current snapshots.
   #join(a, b) {
+    if (!this.#live.markJoined) return;
     const one = this.#regions.get(a & MASK)?.entries.get(a);
     const two = this.#regions.get(b & MASK)?.entries.get(b);
     if (!one?.blocks || !two?.blocks || one === two) return;
@@ -687,6 +683,13 @@ export class PagedCpu {
     this.#recordCost(installed - begin);
     const run = new WebAssembly.Instance(mod, { env: this.#env }).exports.f;
     const entry = { run, tier: 1, rank: 1, blocks };
+    if (one.indirect || two.indirect) {
+      entry.indirect = new Map(one.indirect);
+      for (const [base, edges] of two.indirect ?? []) {
+        const prior = entry.indirect.get(base);
+        entry.indirect.set(base, prior ? Uint32Array.from(new Set([...prior, ...edges])) : edges);
+      }
+    }
     const bound = new Map();
     for (const pc of blocks) {
       const base = pc & MASK, region = chunks.get(base), old = region.entries.get(pc);
@@ -701,7 +704,7 @@ export class PagedCpu {
       }
       bound.get(base).push(Number(pc - base));
       region.entries.set(pc, entry, false);
-      this.#live.markJit(base, pc, run, 0n, 1, false, true);
+      this.#live.markJoined(base, pc, run);
       this.#samples?.push({ pc, tier: 1, cache: "joined" });
     }
     if (this.#options.onInstall) {
@@ -863,10 +866,13 @@ export class PagedCpu {
         const entry = region?.entries.get(pc);
         if (entry?.tier !== 1 || !region.channel?.promote) continue;
         let hints;
-        if (entry.starts) {
+        if (entry.blocks) {
+          // Preserve the observed graph without making every block an
+          // independent root. Shared promotions describe one page only.
+          const starts = entry.blocks.filter(at => (at & MASK) === base).map(at => Number(at - base));
           const n = this.#live.localEdges?.(base) ?? 0;
-          const edges = n ? Array.from({length:n}, (_, k) => this.#live.baselineHint(k)) : entry.indirect ?? [];
-          hints = Uint32Array.from([...entry.starts, ...edges]);
+          const edges = n ? Array.from({length:n}, (_, k) => this.#live.baselineHint(k)) : entry.indirect?.get(base) ?? [];
+          hints = Uint32Array.from([...starts, ...edges]);
         }
         region.channel.promote(Number(pc - base), hints);
       }

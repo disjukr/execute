@@ -869,6 +869,23 @@ pub fn mark_jit(
 }
 
 ///|
+/// A join changes the body of an existing baseline. Retain each
+/// entry's own budget, including zero after a promotion was requested.
+#export_name("markJoined")
+pub fn mark_joined(
+  base : UInt64,
+  pc : UInt64,
+  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+) -> Unit {
+  guard live.val is Some(l) &&
+    l.pages.get(base) is Some(page) &&
+    page.entries.get(pc) is Some(old) else {
+    return
+  }
+  install_entry(base, pc, run, old.remaining, 1, false, true, base, 0UL)
+}
+
+///|
 /// Only the fresh, local compiler has these bindings. Shared modules,
 /// host entries and repairs must retain the page-based calling convention.
 #export_name("markBound")
