@@ -100,3 +100,29 @@ test "prepared and decoded branches update one history per instruction and snaps
   let replacement = @ir.Image::new(image.code, pc)
   assert_true(replacement.destinations(pc) is None)
 }
+
+///|
+test "indirect bias ages, keeps a rare fallback and survives ordered worker replay" {
+  let image = @ir.Image::new(b"\xff\xe3", 0UL)
+  image.observe_indirect(0UL, 9UL)
+  let site = image.history(0UL).unwrap()
+  for _ in 0..<300 {
+    site.observe(9UL)
+  }
+  assert_eq(site.bias(0UL), (256, 256))
+  assert_eq(site.bias(4096UL), (0, 256))
+  site.observe(17UL)
+  assert_eq(site.bias(0UL), (128, 129))
+  assert_eq(image.destinations(0UL), Some((9UL, 17UL)))
+  site.observe(19UL)
+  assert_eq(image.destinations(0UL), Some((9UL, 19UL)))
+  for _ in 0..<260 {
+    site.observe(19UL)
+  }
+  assert_eq(image.destinations(0UL), Some((19UL, 9UL)))
+  let copy = @ir.Image::new(image.code, 0UL)
+  image.each_indirect(fn(off, dst) {
+    copy.observe_indirect(off.to_uint64(), dst)
+  })
+  assert_eq(copy.destinations(0UL), image.destinations(0UL))
+}

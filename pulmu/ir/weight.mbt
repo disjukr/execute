@@ -8,6 +8,8 @@ pub(all) struct BlockWeight {
   visits : Int32
   size : Int32
   slow : Bool
+  // Conditional taken count, or hits on the preferred indirect
+  // target. An indirect target always requires an actual PC check.
   taken : Int32
   samples : Int32
 }

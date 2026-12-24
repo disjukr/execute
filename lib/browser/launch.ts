@@ -101,6 +101,8 @@ interface PulmuMetrics {
   pathGuards?:number;
   pathLoops?:number;
   inductions?:number;
+  sampledIndirect?:number;
+  twoDestinations?:number;
   reads?:number;
   loads?:number;
   stores?:number;

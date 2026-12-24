@@ -32,7 +32,7 @@ fn safe_steps(b : @cfg.Block) -> Bool {
 
 ///|
 /// Follow direct transfers and, in the optimizing tier, observed arms
-/// and monomorphic register jumps. No target inferred from a profile
+/// and biased register jumps. No target inferred from a profile
 /// is trusted. The regular region retains every independent entry.
 pub fn integer_path(
   blocks : Array[@cfg.Block],
@@ -81,7 +81,7 @@ pub fn integer_path(
       None if optimize &&
         preferred is Some(hints) &&
         hints.get(b.pc) is Some(to) &&
-        @cfg.two_targets(b) &&
+        (@cfg.two_targets(b) || @cfg.targets(last).is_empty()) &&
         b.successors.contains(to) => to
       None if optimize &&
         last.branches &&

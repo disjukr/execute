@@ -55,14 +55,51 @@ pub fn Image::observe(self : Image, step : Step, target : UInt64) -> Unit {
 pub struct BranchHistory {
   priv mut first : UInt64
   priv mut second : UInt64
+  priv mut hits : Int32
+  priv mut other : Int32
+  priv mut samples : Int32
 }
 
 ///|
+/// Keep the strongest destination and a recent alternative. Ties
+/// prefer the latest observation, including a worker replaying two
+/// ordered hints. Halving bounds stale evidence after a phase change.
+/// A saturated monomorphic site needs no writes until its first miss.
 pub fn BranchHistory::observe(self : BranchHistory, target : UInt64) -> Unit {
-  if self.first != target {
-    self.second = self.first
-    self.first = target
+  if self.samples == 256 {
+    if self.hits == 256 && self.first == target {
+      return
+    }
+    self.hits = self.hits >> 1
+    self.other = self.other >> 1
+    self.samples = 128
   }
+  self.samples += 1
+  if self.first == target {
+    self.hits += 1
+    return
+  }
+  let hits = if self.second == target { self.other + 1 } else { 1 }
+  if hits >= self.hits {
+    self.second = self.first
+    self.other = self.hits
+    self.first = target
+    self.hits = hits
+  } else {
+    self.second = target
+    self.other = hits
+  }
+}
+
+///|
+pub fn BranchHistory::bias(
+  self : BranchHistory,
+  base : UInt64,
+) -> (Int32, Int32) {
+  // A single-page request filters out non-local destinations. Never
+  // transfer the leading target's bias to a rare in-page alternative.
+  let local_hits = if self.first - base < 4096UL { self.hits } else { 0 }
+  (local_hits, self.samples)
 }
 
 ///|
@@ -79,7 +116,13 @@ pub fn Image::observe_indirect(
   match self.history(pc) {
     Some(cell) => cell.observe(target)
     None =>
-      self.jumps[(pc - self.base).to_int()] = { first: target, second: target, }
+      self.jumps[(pc - self.base).to_int()] = {
+        first: target,
+        second: target,
+        hits: 1,
+        other: 0,
+        samples: 1,
+      }
   }
 }
 
@@ -92,8 +135,8 @@ pub fn Image::destinations(self : Image, pc : UInt64) -> (UInt64, UInt64)? {
 }
 
 ///|
-/// Replay older predictions first so the most recent target still wins
-/// when rebuilding a profile against another copy of this image.
+/// Replay the second choice first so the preferred target wins the
+/// tie when rebuilding a profile against another copy of this image.
 pub fn Image::each_indirect(
   self : Image,
   visit : (Int32, UInt64) -> Unit,

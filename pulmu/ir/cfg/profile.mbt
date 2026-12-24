@@ -3,8 +3,8 @@
 ///|
 /// Match a prepared block to the decoded graph. A new entry can split
 /// a block, so check the instruction count and both literal successors
-/// before interpreting its taken count. A hint may change label order
-/// only. All edges retain the original PC checks and side exits.
+/// before interpreting its taken count. Layout and speculative paths
+/// retain the original PC checks and side exits.
 pub fn preferred_paths(
   blocks : Array[Block],
   weights : Map[UInt64, @ir.BlockWeight],
@@ -15,6 +15,8 @@ pub fn preferred_paths(
   let mut slow = 0
   let mut instructions = 0
   let mut branches = 0
+  let mut indirect = 0
+  let mut bimorphic = 0
   for block in blocks {
     guard weights.get(block.pc) is Some(w) && block.steps.length() == w.size else {
       continue
@@ -22,10 +24,24 @@ pub fn preferred_paths(
     matched += 1
     slow += w.slow.to_int()
     instructions += w.visits * w.size
-    guard w.samples >= 8 &&
-      two_targets(block) &&
-      block.successors is [a, b] &&
-      a != b else {
+    guard w.samples >= 8 else { continue }
+    let last = block.steps[w.size - 1]
+    if last.branches && fixed_target(last) is None && !two_targets(block) {
+      indirect += 1
+      // CALL discovery includes the continuation, even if it has not
+      // been observed as a callee. It is never a preferred target here.
+      let choices = block.successors.filter(to => {
+        last.stores.is_empty() || to != last.next
+      })
+      if choices.length() >= 2 {
+        bimorphic += 1
+      }
+      if w.taken * 4 >= 3 * w.samples && choices is [to, ..] {
+        paths[block.pc] = to
+      }
+      continue
+    }
+    guard two_targets(block) && block.successors is [a, b] && a != b else {
       continue
     }
     let fallthrough = block.steps[w.size - 1].next
@@ -43,6 +59,8 @@ pub fn preferred_paths(
     mark(25, instructions)
     mark(26, branches)
     mark(27, paths.length())
+    mark(37, indirect)
+    mark(38, bimorphic)
   }
   if paths.is_empty() {
     None

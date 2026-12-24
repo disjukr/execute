@@ -52,7 +52,8 @@ export class Compiler {
       "pointerLoops","reads","loads","stores","helpers",
       "weightedBlocks","slowBlocks","weightedInstructions","sampledBranches","preferredPaths",
       "mixedBlocks","mixedStack","forwardedLoads","reusedLoads",
-      "integerPaths","pathBlocks","pathGuards","pathLoops","inductions"];
+      "integerPaths","pathBlocks","pathGuards","pathLoops","inductions",
+      "sampledIndirect","twoDestinations"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))

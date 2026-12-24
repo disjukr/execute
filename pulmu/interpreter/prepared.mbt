@@ -51,12 +51,17 @@ pub fn WarmPage::weight(self : WarmPage, offset : Int32) -> UInt64 {
     run.visits.val > 0 else {
     return 0UL
   }
+  let (taken, samples) = match run.exit {
+    Ret(_, _, history) | Indirect(_, _, _, _, _, _, history) =>
+      history.bias(self.image.base)
+    _ => (run.taken, run.samples)
+  }
   let weight : @ir.BlockWeight = {
     visits: run.visits.val,
     size: run.size.to_int(),
     slow: run.work > run.size.to_int(),
-    taken: run.taken,
-    samples: run.samples,
+    taken,
+    samples,
   }
   weight.pack(offset)
 }
@@ -796,7 +801,12 @@ fn[M : ReplayMemory] Cpu::replay(
       v[@ir.PC] = if yes { target } else { next }
       // Count only evaluated conditions. A collapsed induction loop
       // retires additional trips without evaluating their flags.
-      if run.samples < 16383 {
+      if run.samples == 256 &&
+        ((yes && run.taken != 256) || (!yes && run.taken != 0)) {
+        run.samples = 128
+        run.taken = run.taken >> 1
+      }
+      if run.samples < 256 {
         run.samples += 1
         run.taken += yes.to_int()
       }
