@@ -43,7 +43,7 @@ export function pulmuTimings({threads,entries},limit) {
         codeWrites=0,samePage=0,sameStripe=0,readLocks=0}=m;
       const successful=attempts-split-pageFaults;
       if (attempts) moves.push({thread,attempts,loads,stores,unaligned,split,tagHits,
-        readWriteHits,pageFaults,codeWrites,samePage,sameStripe,readLocks,
+        readWriteHits,readOnlyHits:m.readOnlyHits,pageFaults,codeWrites,samePage,sameStripe,readLocks,
         hitPercent:successful ? 100*tagHits/successful : null});
     }
     for (let i=0;i<4;i++) {

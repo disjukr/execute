@@ -31,13 +31,16 @@ const MOVE_SAME_STRIPE = 17
 const MOVE_READ_LOCK = 18
 
 ///|
-const MOVE_COUNTERS = 19
+const MOVE_READ_ONLY = 19
 
 ///|
-const LAST_PAGE = 19
+const MOVE_COUNTERS = 20
 
 ///|
-const LAST_STRIPE = 20
+const LAST_PAGE : Int32 = MOVE_COUNTERS
+
+///|
+const LAST_STRIPE : Int32 = MOVE_COUNTERS + 1
 
 ///|
 fn Code::move_globals(c : Code) -> Unit {
@@ -55,7 +58,7 @@ fn Code::move_globals(c : Code) -> Unit {
 ///|
 fn Code::move_exports(c : Code) -> Unit {
   for i in 0..<MOVE_COUNTERS {
-    // aA..aS in the order read by PagedCpu.transfers().
+    // aA..aT in the order read by PagedCpu.transfers().
     c.raw(b"\x02a")
     c.op(65 + i)
     c.with_index(3, i)

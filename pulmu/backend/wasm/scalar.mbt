@@ -114,6 +114,14 @@ fn move_access(index : Int32, cache_offset : Int32, trace : Bool) -> Code {
       c.mem(0x29, 3, cache_offset)
       c.raw(b"\x42\x03\x83\x42\x03\x51")
       c.count_move(MOVE_SHARED_RIGHTS, condition=true)
+      if !write {
+        // This includes a clean write-watch page. It describes the
+        // current translation, not the allocation's maximum rights.
+        c.get(4)
+        c.mem(0x29, 3, cache_offset)
+        c.raw(b"\x42\x02\x83\x50")
+        c.count_move(MOVE_READ_ONLY, condition=true)
+      }
     }
     c.get(4)
     c.mem(0x29, 3, cache_offset + 1024)
