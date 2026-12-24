@@ -200,6 +200,51 @@ test "an exit can skip only flags killed before the next possible observation" {
 }
 
 ///|
+test "field groups widen the page guard without widening any access" {
+  let loads = sequence(b"\x8b\x03\x03\x43\x10\x8b\x53\x20")
+  let reads = @optimize.baseline(loads, group_reads=true, group_fields=true)
+  assert_eq(reads.length(), 1)
+  let access = reads[0].step.nodes.filter(n => {
+    n is Check(_, _, _, _) || n is Load(_, _, _)
+  })
+  assert_true(
+    access
+    is [
+      Check(_, 36, false, false),
+      Load(a, 0, 4),
+      Load(b, 16, 4),
+      Load(c, 32, 4),
+    ] &&
+    a == b &&
+    b == c,
+  )
+  let stores = @optimize.baseline(
+    sequence(b"\x89\x43\x20\x89\x53\x10\x89\x0b"),
+    group_stores=true,
+    group_fields=true,
+  )
+  assert_eq(stores.length(), 1)
+  assert_true(stores[0].step.nodes.any(n => n is Check(_, 36, false, true)))
+  assert_eq(stores[0].step.stores.map(s => (s.offset, s.bytes)), [
+    (32, 4),
+    (16, 4),
+    (0, 4),
+  ])
+  for
+    bytes in [
+      b"\x8b\x03\x8b\x8b\xfd\x0f\x00\x00", b"\x89\x83\xfd\x0f\x00\x00\x89\x03",
+    ] {
+    let parts = @optimize.baseline(
+      sequence(bytes),
+      group_reads=true,
+      group_stores=true,
+      group_fields=true,
+    )
+    assert_eq(parts.length(), 2)
+  }
+}
+
+///|
 test "baseline groups contained reads but keeps all widths, offsets and fault boundaries" {
   // MOV RAX,[RDX] / ADD AL,[RDX+7] / ADD RAX,[RDX] / MOV ECX,[RDX+9]
   let parts = @optimize.baseline(

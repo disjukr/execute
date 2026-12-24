@@ -212,6 +212,7 @@ fn advance(s : @ir.Step, base : Int32, index : Int32) -> UInt64? {
 fn covered_reads(
   steps : Array[@ir.Step],
   start : Int32,
+  group_fields : Bool,
 ) -> (Int32, Array[Int32], Int32)? {
   guard scalar_read(steps[start]) is Some(first) else { return None }
   let mut offsets : Array[Int32]? = None
@@ -228,7 +229,9 @@ fn covered_reads(
     }
     displacement += delta_base
     let delta = displacement + next.displacement - first.displacement
-    if delta > span ||
+    // A gap extends only the single-page proof. Keep the original
+    // offset and width of every load.
+    if (delta > span && !group_fields) ||
       !@bounds.contains(0UL, 4096UL, delta, next.width.to_uint64()) {
       break
     }

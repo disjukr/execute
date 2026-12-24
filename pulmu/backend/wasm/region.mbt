@@ -653,6 +653,10 @@ pub fn emit(
       c.op(0x0b)
       let parts = @optimize.baseline(
         block.steps,
+        // In a loop one guard can replace a translation per field
+        // on every trip. Keep the narrower spans on short paths, where
+        // crossing a page would replay more work than the guard saves.
+        group_fields=cycle,
         group_reads=c.short_access && (c.versioned || !c.shared),
         group_stores=!mapped &&
           c.short_access &&

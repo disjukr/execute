@@ -199,8 +199,9 @@ pub fn baseline(
   steps : Array[@ir.Step],
   group_reads~ : Bool = false,
   group_stores~ : Bool = false,
+  group_fields~ : Bool = false,
 ) -> Array[Fragment] {
-  baseline_parts(steps, group_reads, false, group_stores~)
+  baseline_parts(steps, group_reads, false, group_stores~, group_fields~)
 }
 
 ///|
@@ -209,6 +210,7 @@ fn baseline_parts(
   group_reads : Bool,
   repeat_store : Bool,
   group_stores~ : Bool = false,
+  group_fields~ : Bool = false,
 ) -> Array[Fragment] {
   let parts = []
   let mut start = 0
@@ -222,7 +224,7 @@ fn baseline_parts(
       end < steps.length() &&
       !steps[start].stores.is_empty() &&
       !steps[end].stores.is_empty() &&
-      covered_stores(steps, start) is Some(group) {
+      covered_stores(steps, start, group_fields) is Some(group) {
       parts.push(group)
       start = group.end
       continue
@@ -239,7 +241,7 @@ fn baseline_parts(
       continue
     }
     if group_reads && end == start + 1 && end < steps.length() {
-      reads = covered_reads(steps, start)
+      reads = covered_reads(steps, start, group_fields)
     }
     if reads is Some((_, offsets, _)) && end - start < offsets.length() {
       continue

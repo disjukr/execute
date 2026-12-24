@@ -59,7 +59,11 @@ fn spill(s : @ir.Step) -> Spill? {
 /// The guard checks the entire span against a single page. The first
 /// store still supplies the fault address. All values are read before
 /// issuing writes, including the successive pre-PUSH stack pointers.
-fn covered_stores(steps : Array[@ir.Step], start : Int32) -> Fragment? {
+fn covered_stores(
+  steps : Array[@ir.Step],
+  start : Int32,
+  group_fields : Bool,
+) -> Fragment? {
   guard spill(steps[start]) is Some(first) else { return None }
   let mut shift = first.advance
   let mut low = 0
@@ -73,7 +77,14 @@ fn covered_stores(steps : Array[@ir.Step], start : Int32) -> Fragment? {
       break
     }
     let delta = (shift + next.displacement - first.displacement).reinterpret_as_int64()
-    if delta > high.to_int64() || delta < (low - next.width).to_int64() {
+    // A loop may span gaps between fields. Bound the signed distance
+    // before narrowing it. Only the listed stores are ever issued.
+    if delta >= 4096L ||
+      delta <= -4096L ||
+      (
+        !group_fields &&
+        (delta > high.to_int64() || delta < (low - next.width).to_int64())
+      ) {
       break
     }
     let a = low.min(delta.to_int())
