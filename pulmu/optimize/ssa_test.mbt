@@ -197,6 +197,17 @@ test "an exit can skip only flags killed before the next possible observation" {
   assert_true(one.live.any(p => p.0 == @ir.CF))
   assert_true(plan(b"\x83\xf8\x03\xeb\x00\x13\x0b\xcc") is None)
   assert_true(plan(b"\x83\xf8\x03\xeb\x00\x9f\xcc") is None)
+  // ADD EAX,3 / JMP / MOV EAX,EDX / ADD EDX,ESI. A copy of the
+  // original EAX or a flag consumer before the kill must still see it.
+  let killed = plan(b"\x83\xc0\x03\xeb\x00\x89\xd0\x01\xf2\xcc").unwrap()
+  assert_true(killed.late.any(p => p.0 == 0))
+  let used = plan(b"\x83\xc0\x03\xeb\x00\x89\xc2\x89\xd0\x01\xf2\xcc").unwrap()
+  assert_true(used.live.any(p => p.0 == 0))
+  let carry = plan(b"\x83\xc0\x03\xeb\x00\x0f\x92\xc1\x01\xf2\xcc").unwrap()
+  assert_true(carry.live.any(p => p.0 == @ir.CF))
+  assert_true(plan(b"\x83\xc0\x03\xeb\x00\x89\xd0\x8b\x03\x01\xf2\xcc") is None)
+  let read = plan(b"\x83\x3b\x03\xeb\x00\x89\xd0\x01\xf2\xcc").unwrap()
+  assert_true(read.late.any(p => p.0 == @ir.OF))
 }
 
 ///|

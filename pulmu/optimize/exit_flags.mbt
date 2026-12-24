@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// A direct edge may discard flags overwritten by its destination,
+/// A direct edge may discard flags and registers overwritten by its destination,
 /// provided the entire destination block has enough budget to start.
 /// A short slice or the other arm still needs the complete result.
 pub(all) struct ExitFlags {
@@ -14,8 +14,8 @@ pub(all) struct ExitFlags {
 }
 
 ///|
-fn flag_bit(slot : Int32) -> Int32 {
-  if slot >= @ir.CF && slot <= @ir.OF {
+fn write_bit(slot : Int32) -> Int32 {
+  if slot < @ir.PC || (slot >= @ir.CF && slot <= @ir.OF) {
     1 << slot
   } else {
     0
@@ -38,31 +38,34 @@ fn pure_integer(n : @ir.Node) -> Bool {
 }
 
 ///|
-/// Limit the proof to the first instruction. It must reach its commit
-/// without a memory access, an exceptional exit, or a call to the host.
-fn replaced(s : @ir.Step) -> Int32 {
-  if s.barrier || !s.stores.is_empty() || s.event is Some(_) {
-    return 0
-  }
-  let mut mask = 0
-  for (slot, _) in s.writes {
-    mask = mask | flag_bit(slot)
-  }
-  if mask == 0 {
-    return 0
-  }
+/// A destination can start with register moves before its first flag
+/// update. Stop at any instruction that could expose the old state.
+fn replaced(steps : Array[@ir.Step]) -> Int32 {
+  let mut unread = -1
+  let mut killed = 0
   fn use_value(id : Int32) -> Int32 {
-    mask = mask & flag_bit(id).lnot()
+    unread = unread & write_bit(id).lnot()
     id
   }
-  for n in s.nodes {
-    guard pure_integer(n) else { return 0 }
-    ignore(map_inputs(n, use_value))
+  for s in steps {
+    if s.barrier || !s.stores.is_empty() || s.event is Some(_) {
+      break
+    }
+    for n in s.nodes {
+      guard pure_integer(n) else { return killed }
+      ignore(map_inputs(n, use_value))
+    }
+    let mut mask = 0
+    for (slot, v) in s.writes {
+      mask = mask | write_bit(slot)
+      ignore(use_value(v))
+    }
+    killed = killed | (mask & unread)
+    if s.branches || mask >> @ir.CF != 0 {
+      break
+    }
   }
-  for (_, v) in s.writes {
-    ignore(use_value(v))
-  }
-  mask
+  killed
 }
 
 ///|
@@ -100,7 +103,7 @@ pub fn exit_flags(
       continue
     }
     let next = blocks[dst]
-    let dead = replaced(next.steps[0])
+    let dead = replaced(next.steps)
     if dead == 0 {
       continue
     }
@@ -116,9 +119,9 @@ pub fn exit_flags(
     needed = needed.max(next.steps.length())
   }
   guard mask != 0 else { return None }
-  let late = s.writes.filter(p => (flag_bit(p.0) & mask) != 0)
+  let late = s.writes.filter(p => (write_bit(p.0) & mask) != 0)
   guard late.length() >= 3 else { return None }
-  let live = s.writes.filter(p => (flag_bit(p.0) & mask) == 0)
+  let live = s.writes.filter(p => (write_bit(p.0) & mask) == 0)
   let early = FixedArray::make(@ir.SLOTS + s.nodes.length(), false)
   fn mark(id : Int32) -> Int32 {
     early[id] = true
@@ -130,7 +133,13 @@ pub fn exit_flags(
   let mut saving = false
   for i = s.nodes.length() - 1; i >= 0; i = i - 1 {
     let n = s.nodes[i]
-    guard pure_integer(n) else { return None }
+    // A memory comparison must still check its address and execute
+    // every load before the branch, even when no flag escapes.
+    if n is (Check(_, _, _, false) | Load(_, _, _)) {
+      early[@ir.SLOTS + i] = true
+    } else {
+      guard pure_integer(n) else { return None }
+    }
     if early[@ir.SLOTS + i] {
       ignore(map_inputs(n, mark))
     } else if !(n is (Literal(_) | CodeAddress(_))) {
