@@ -139,6 +139,10 @@ experiment because tracing changes the dispatch path.
 The `kwemu` mode uses kwemu JIT. Pulmu modes include `tier0`, `sync`,
 `module`, `worker`, `promote` (automatic Tier 2), `aot` (packs with Tier 1)
 and `full` (packs and automatic Tier 2). Only the last two enable packs.
+For compiler contention experiments, append a worker cap to a background
+mode, for example `--engine one=worker@1=build/pulmu-process` and
+`--engine two=worker@2=build/pulmu-process`. Guest CPU pressure and the
+queue length can still reduce concurrency below that cap.
 
 ### Local application packs
 
