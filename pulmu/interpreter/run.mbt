@@ -244,12 +244,12 @@ pub fn Cpu::run(
         break
       }
       if run.repeat is Some(series) {
-        let room = (budget - retired) / size
-        let limit = if threshold > 0 && room > (threshold - count).to_uint64() {
+        let credit = if threshold > 0 {
           (threshold - count).to_uint64()
         } else {
-          room
+          0UL
         }
+        let limit = @bounds.replay_limit(budget - retired, size, credit)
         let extra = match series {
           Sum(add) => add.skip(self.values, limit)
           Local(span) => {

@@ -78,9 +78,8 @@ fn Induction::skip(
   limit : UInt64,
 ) -> UInt64 {
   let start = v[self.counter] & self.mask
-  let count = if start < limit { start } else { limit }
-  guard count > 1UL else { return 0UL }
-  let n = count - 1UL
+  let n = @bounds.induction_prefix(start, limit)
+  guard n != 0UL else { return 0UL }
   for change in self.changes {
     let sum = if change.src < 0 {
       n

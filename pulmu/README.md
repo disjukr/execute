@@ -393,11 +393,14 @@ Windows paths. An unproved goal fails the command.
 The contracts use mathematical integers with explicit operand bounds.
 They check the carry and borrow of bounded unsigned addition and
 subtraction including carry-in, even at the 64-bit boundary. The
-executable comparisons avoid overflowing intermediates. These are
-properties of those two functions. Two more contracts cover
-non-wrapping access to a mapping and splitting a transfer at a 4 KiB
-page boundary. The definitions of x86 instructions,
-the decoder and the generated code require separate validation.
+executable comparisons avoid overflowing intermediates. The memory
+contracts cover mapping and page boundaries, lock order, versioned
+reads and scan lengths. The [budget contracts](cpu/bounds/charge.mbt)
+also check how many complete blocks fit before a slice or promotion
+boundary, and how many countdown iterations may be skipped while
+reserving the last flag update. The arithmetic performed by each
+instruction, loop recognition, decoding and code generation require
+separate validation.
 
 No solver, proof harness or verification pass runs in a guest or as part of
 a regular build.
