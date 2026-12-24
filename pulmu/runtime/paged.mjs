@@ -175,6 +175,9 @@ export class PagedCpu {
       codeCurrent: space.codeCurrent, mappingEpoch: space.mappingEpoch,
       tagOffset: space.tagOffset, ...this.#compiler.arithmetic };
     this.#options = { ...options, shared: versionedLocks ? VERSIONED_LOCKS : lock !== null, paged: true, relocate: true };
+    // Tier 0 must never install code, including a page published by a
+    // different CPU. The IR-only reference remains available for tests.
+    if (options.tier === 0) this.#options.pages = undefined;
     this.#maximum = maximum;
     this.#frame = frame;
     this.#lock = lock;
@@ -183,13 +186,15 @@ export class PagedCpu {
     this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);
     this.frame[LOCK] = lock ?? 0n;
     this.frame[LOCK_MASK] = lockMask;
-    this.#warmup = options.tier === 0 ? 0 :
+    this.#warmup = options.tier === 0 ? (options.reference ? -1 : 0) :
       typeof options.warmup === "function" ? options.warmup(0) : options.warmup ?? 0;
     if (this.#warmup || options.tier === 0) {
       this.#live = this.#compiler.connect(frame, maximum, this.#env, this.#options.shared, options.trace, space.codeVersion);
       if (this.#live && options.trace) this.#samples = [];
       if (this.#live && options.linked !== false) this.#next = this.#compiler.next;
-      this.#warmGroups = !!this.#next && (options.tier ?? 1) === 1 && options.follow === "observed";
+      this.#warmGroups = !!this.#next && (options.tier === 0
+        ? longMode && !options.reference
+        : (options.tier ?? 1) === 1 && options.follow === "observed");
       if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
     }
   }
@@ -356,12 +361,12 @@ export class PagedCpu {
   }
 
   #mayBind(region) {
-    return this.#warmGroups && this.#options.deopt && !region.channel?.promote;
+    return this.#options.tier !== 0 && this.#warmGroups && this.#options.deopt && !region.channel?.promote;
   }
 
   #activate(base, region) {
     if (this.#active === region) return;
-    if (this.#live && this.#warmup) {
+    if (this.#live && this.#warmup >= 0) {
       const now = performance.now();
       if (this.#sweep === undefined || now >= this.#sweep) {
         if (this.#sweep !== undefined) this.trimCold();

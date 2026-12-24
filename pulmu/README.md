@@ -144,8 +144,22 @@ the `LOCK` slot in [the frame layout](runtime/flat.mjs). Omit it only for
 single-owner data. The flat reference interpreter uses private storage.
 
 The WasmGC compiler can also connect the interpreter directly to Memory64.
-Pass `{tier: 0}` to `PagedCpu` for interpretation alone. With a positive
-`warmup` value and a JIT tier, entries start in the interpreter and become
+Pass `{tier: 0}` to `PagedCpu` for interpretation alone. This mode ignores
+JIT thresholds and shared code offers. Use `{tier: 0, reference: true}`
+to compare the interpreter against single-instruction IR execution.
+
+Win64 uses the same interpreter during JIT warmup and standalone execution.
+The first visit decodes instructions on demand. Later visits can reuse
+decoded operands and prepare a sequence up to a branch or page boundary.
+Preparation reads only instructions already cached in the current code
+snapshot. Each entry keeps its own visit count, even for overlapping code.
+Standalone counters stop growing once the entry qualifies for preparation.
+Short slices still stop at individual instruction boundaries. Faults
+leave the PC at the unretired instruction. A store through an executable
+alias stops the sequence before the next instruction. Dropping an image
+also drops its prepared sequences.
+
+With a positive `warmup` value and a JIT tier, entries start in the interpreter and become
 compilation candidates after that many visits. A warmup function can also
 choose the threshold from the number of local baseline compilations.
 The Windows adapter starts with 48 visits, then waits for 96 after 64

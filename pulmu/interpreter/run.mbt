@@ -196,7 +196,6 @@ pub fn Cpu::run(
     physical_equal(image, page.image) &&
     visits is Some(counts) &&
     physical_equal(page.counts, counts) &&
-    threshold > 0 &&
     self.bus is Some(bus) &&
     !one_block else {
     return self.advance(
@@ -234,11 +233,13 @@ pub fn Cpu::run(
       let count = run.visits.val
       if size > budget - retired ||
         count < 0 ||
-        count >= threshold ||
+        (threshold > 0 && count >= threshold) ||
         (packed is Some(bits) && linked(bits, pc)) {
         break
       }
-      run.visits.val = count + 1
+      if threshold > 0 {
+        run.visits.val = count + 1
+      }
       let n = self.replay(bus, image, run)
       retired += n
       if retired == budget || !(self.stop is Budget) {
@@ -262,6 +263,11 @@ pub fn Cpu::run(
 }
 
 ///|
+/// Standalone interpretation has no promotion threshold. Stop counting
+/// as soon as there is enough evidence to prepare a repeated entry.
+const PREPARE_AFTER = 5
+
+///|
 /// Decode and execute until the next opportunity to replay a block.
 /// A partial run resumes inside its original visit, without a new count.
 fn Cpu::advance(
@@ -282,6 +288,7 @@ fn Cpu::advance(
   let mut retain = true
   let mut head = 0UL
   let mut retired = start
+  let direct = threshold > 0 || warm is Some(_)
   while retired < budget {
     let mut pc = self.values[@ir.PC]
     let cached = image.known(pc)
@@ -319,7 +326,7 @@ fn Cpu::advance(
         self.stop = Promote
         return retired
       }
-      if threshold > 0 {
+      if direct {
         // A one-shot block needs no persistent graph. Its second
         // visit pays for retention until a successful JIT promotion.
         retain = count > 0
@@ -327,13 +334,15 @@ fn Cpu::advance(
         if slot is Some(v) {
           // Prepare on demand after repeated visits. Let the replay
           // loop charge this visit only if the whole run fits.
-          if count >= 5 &&
+          if count >= PREPARE_AFTER &&
             warm is Some(page) &&
             cached is Some(_) &&
             page.record(pc, v) {
             return retired
           }
-          v.val = count + 1
+          if threshold > 0 || count < PREPARE_AFTER {
+            v.val = count + 1
+          }
         } else {
           counts[pc] = Ref(1)
         }
@@ -350,7 +359,7 @@ fn Cpu::advance(
       }
     }
     let mut next = 0UL
-    let op = if threshold > 0 &&
+    let op = if direct &&
       image.long_mode &&
       fetched is Decoded(ins) &&
       self.bus is Some(bus) {
@@ -409,7 +418,7 @@ fn Cpu::advance(
       return retired + 1UL
     }
     retired += 1UL
-    if entry && !retain && threshold > 1 && !one_block {
+    if entry && !retain && (threshold > 1 || threshold == 0) && !one_block {
       // The first trip often fell through from a setup instruction.
       // Only use a fresh target inside the span just executed. Decode
       // from that exact address, even if it overlaps another instruction.

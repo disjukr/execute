@@ -196,7 +196,8 @@ pub fn connect(
     last_epoch: 0UL,
     last_mapping: 0UL,
     pending: false,
-    warmup: 0,
+    // Negative disables warm links. Zero interprets without promotion.
+    warmup: -1,
     caller: 0UL,
     callee: 0UL,
     edge_epoch: 0UL,
@@ -341,7 +342,7 @@ fn Live::refill(
     return None
   }
   guard page.lookup(pc) is Some(target) else {
-    if self.warmup > 0 && page.visits.get(pc) is Some(visits) && visits.val > 0 {
+    if self.warmup >= 0 && page.visits.get(pc) is Some(visits) && visits.val > 0 {
       if warm is Some(w) {
         w.pc = pc
         w.page = page
@@ -854,7 +855,7 @@ pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
     // an unrelated hot loop on the same page can re-enter compiled code.
     l.cpu.run(session.image, budget, one_block=threshold == -2)
   } else {
-    if sweep && threshold > 0 {
+    if sweep {
       l.warmup = threshold
     }
     l.interpret(page, session.image, budget, threshold, sweep)
@@ -869,7 +870,7 @@ pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
   // can ask its caller to compile an as-yet untranslated entry.
   if sweep &&
     n != 0UL &&
-    threshold > 0 &&
+    threshold >= 0 &&
     (
       stop is Outside ||
       (stop is Promote && page.lookup(l.cpu.read(@ir.PC)) is Some(_))
@@ -1118,13 +1119,13 @@ pub fn run_chain(
       }
       count
     } else {
-      guard l.warmup > 0 &&
+      guard l.warmup >= 0 &&
         l.warm[warm_index(slot)] is Some(w) &&
         w.pc == pc &&
         w.page.linked_epoch == epoch &&
         w.page.image is Some(image) &&
         w.visits.val > 0 &&
-        w.visits.val < l.warmup else {
+        (l.warmup == 0 || w.visits.val < l.warmup) else {
         l.caller = previous
         l.callee = pc
         l.edge_epoch = epoch

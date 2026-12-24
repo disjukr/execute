@@ -9,9 +9,9 @@ function asset(runtime,name) {
   return readFileSync(file);
 }
 
-// Zero disables kwemu's verified leaf calls and Pulmu's direct Win64
-// decoder. Keep the normal positive-threshold paths and reject any
-// promotion. Only the in-memory source for this launch changes.
+// Measure the actual pre-promotion paths, including visit counters.
+// Zero disables kwemu's verified leaf calls and selects immediate JIT
+// on a Pulmu JIT tier. Only the in-memory source for this launch changes.
 export function beforePromotion(source,standalone) {
   function replaceOnce(target,replacement) {
     if (source.split(target).length!==2) throw Error("Unknown Tier 1 adapter");
