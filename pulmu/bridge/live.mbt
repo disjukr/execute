@@ -182,6 +182,7 @@ pub fn connect(
     restore,
     save,
     access: None,
+    stack: None,
   }
   let cpu = @interpreter.Cpu::new(0UL, 0, bus=Some(bus))
   live.val = Some({
@@ -222,6 +223,18 @@ pub fn connect_move(
 ) -> Unit {
   if live.val is Some(l) && l.bus.versioned {
     l.bus.access = Some(access)
+  }
+}
+
+///|
+#export_name("connectStack")
+pub fn connect_stack(
+  transfer : FuncRef[
+    (UInt64, UInt64, Int32, UInt64, FixedArray[UInt64]) -> UInt64,
+  ],
+) -> Unit {
+  if live.val is Some(l) && l.bus.versioned {
+    l.bus.stack = Some(transfer)
   }
 }
 

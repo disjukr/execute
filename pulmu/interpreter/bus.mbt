@@ -15,6 +15,9 @@ pub(all) struct Bus {
   mut access : FuncRef[
     (UInt64, UInt64, Int32, UInt64, FixedArray[UInt64]) -> UInt64,
   ]?
+  mut stack : FuncRef[
+    (UInt64, UInt64, Int32, UInt64, FixedArray[UInt64]) -> UInt64,
+  ]?
 }
 
 ///|

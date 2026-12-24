@@ -48,7 +48,7 @@ export class Compiler {
     if (!vm.connect) return;
     const adapter = new WebAssembly.Module(this.#output(vm.adapter(maximum, Number(shared === VERSIONED_LOCKS),
       version ? env.epochAddress ?? 0n : 0n, env.tagOffset ?? 0)));
-    const { page, load, store, sync, restore, save, next, move, ...moves } = new WebAssembly.Instance(adapter, {
+    const { page, load, store, sync, restore, save, next, move, stack, ...moves } = new WebAssembly.Instance(adapter, {
       env: { ...env, version: version ?? (() => 0n) },
     }).exports;
     this.#next = version && (next ?? version);
@@ -58,6 +58,7 @@ export class Compiler {
     if (env.codeCurrent) vm.connectCode?.(env.codeCurrent);
     if (env.mappingEpoch && env.codeCurrent) vm.connectMapping?.(env.mappingEpoch);
     if (move) vm.connectMove(move);
+    if (stack) vm.connectStack(stack);
     return vm;
   }
 
