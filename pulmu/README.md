@@ -325,6 +325,12 @@ its self edge, leaving unrelated blocks free to use compact memory
 helpers. In such a mixed module a jump to an unpredicted entry releases
 the stripe before lookup.
 
+When a loop reads and writes one array using the same base register,
+index register and scale, it can reuse the general translation bank
+across blocks. Each access still checks its page tag and permissions.
+Different indexed streams and loops with stack stores keep the usual
+fallback when a register-specific bank is unavailable.
+
 For loops writing both stack and data, a nonblocking exchange can
 acquire a second stripe.
 When the destination follows a pointer loaded from memory, Tier 1 may

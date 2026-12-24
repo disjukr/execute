@@ -123,6 +123,9 @@ fn memory_loop(blocks : Array[@cfg.Block]) -> StripePlan? {
   let mut stack = false
   let mut data = 0
   let mut loaded = 0
+  let mut indexed = None
+  let mut indexed_read = false
+  let mut indexed_write = false
   let starts = Map([])
   for b in blocks {
     starts[b.pc] = true
@@ -152,7 +155,29 @@ fn memory_loop(blocks : Array[@cfg.Block]) -> StripePlan? {
         guard n is Check(a, _, _, write) else { continue }
         let bank = translation_bank(s, a)
         if bank == 0 {
-          return None
+          // A loop reading and writing one scaled array can reuse the
+          // general bank across blocks. Only use the address shape to
+          // select inline code. Each access still checks its full tag.
+          guard a >= @ir.SLOTS &&
+            s.nodes[a - @ir.SLOTS] is Bin(Add, base, scaled) &&
+            base < @ir.PC &&
+            scaled >= @ir.SLOTS &&
+            s.nodes[scaled - @ir.SLOTS] is Bin(Shl, index, shift) &&
+            index < @ir.PC &&
+            shift >= @ir.SLOTS &&
+            s.nodes[shift - @ir.SLOTS] is Literal(bits) else {
+            return None
+          }
+          let stream = (base, index, bits)
+          if indexed is Some(previous) && previous != stream {
+            return None
+          }
+          indexed = Some(stream)
+          if write {
+            indexed_write = true
+          } else {
+            indexed_read = true
+          }
         }
         if write {
           if bank == BANK {
@@ -168,6 +193,10 @@ fn memory_loop(blocks : Array[@cfg.Block]) -> StripePlan? {
         }
       }
     }
+  }
+  // Leave stack/data ownership plans and one-way streams unchanged.
+  if indexed is Some(_) && (stack || !indexed_read || !indexed_write) {
+    return None
   }
   if !stack || data == 0 {
     Some(Single)
