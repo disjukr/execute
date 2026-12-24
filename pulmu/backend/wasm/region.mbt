@@ -144,9 +144,11 @@ fn Code::step(
       let next = i + (if wide { 3 } else { 2 })
       // A vector has two consecutive projections of the same check.
       // Both halves must be available before either can escape.
+      // CALL/PUSH through memory read the source before checking the
+      // stack destination. The later store has a separate translation.
       if !write &&
         next <= step.nodes.length() &&
-        step.stores.is_empty() &&
+        step.stores.all(s => s.address > ptr) &&
         step.nodes[i + 1] is Load(lo, 0, len) &&
         lo == ptr &&
         len == width &&
