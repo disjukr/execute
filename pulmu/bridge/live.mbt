@@ -115,6 +115,7 @@ priv struct Live {
   mut last_mapping : UInt64
   mut pending : Bool
   mut warmup : Int32
+  mut sweep_after : Int32
   mut caller : UInt64
   mut callee : UInt64
   mut edge_epoch : UInt64
@@ -194,6 +195,7 @@ pub fn connect(
     pending: false,
     // Negative disables warm links. Zero interprets without promotion.
     warmup: -1,
+    sweep_after: -1,
     caller: 0UL,
     callee: 0UL,
     edge_epoch: 0UL,
@@ -948,6 +950,12 @@ pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
     l.cpu.run(session.image, budget, one_block=threshold == -2)
   } else {
     if sweep {
+      // The initial threshold also qualifies a set of distinct PCs.
+      // A higher threshold for a single loop must not make a page of
+      // independent returning routines ineligible for a common body.
+      if l.sweep_after < 0 {
+        l.sweep_after = threshold
+      }
       l.warmup = threshold
     }
     l.interpret(page, session.image, budget, threshold, sweep)
@@ -1002,6 +1010,7 @@ fn Live::interpret(
     threshold~,
     packed~,
     sweep~,
+    sweep_after=l.sweep_after,
   )
 }
 

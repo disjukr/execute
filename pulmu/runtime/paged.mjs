@@ -441,10 +441,11 @@ export class PagedCpu {
     const entry = { run, tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
     const dense = denseArtifact(artifact);
     const packed = this.#live?.linkPage(base, region.epoch, run, dense, !!region.dependencies);
-    // An initial estimate of one nanosecond saved per instruction.
-    // Charge the measured baseline cost once before speculative work.
+    // A fast baseline leaves a small margin for a second translation.
+    // Estimate an eighth of a nanosecond saved per retired instruction.
+    // Count actual compiler work, independently of delivery latency.
     const threshold = region.channel?.promote && artifact.tier === 1 && !artifact.rank
-      ? BigInt(this.#options.promoteAfter ?? Math.max(1, Math.ceil(artifact.compileMs * 1e6)))
+      ? BigInt(this.#options.promoteAfter ?? Math.max(1, Math.ceil(artifact.compileMs * 8e6)))
       : 0n;
     // Only consider ordinary baseline entries with no pending promotion.
     // Published modules carry page-relative starts. Local ones can also
@@ -561,8 +562,8 @@ export class PagedCpu {
     if (profile) {
       const installed = Array.from(region.entries.keys(), start => Number(start - base));
       const request = { ...profile, bytes:region.code, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
-      this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, wasmBytes}) => {
-        this.#accept(base, region, { module, starts, deopt, tier:1, compileMs:elapsed });
+      this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes}) => {
+        this.#accept(base, region, { module, starts, deopt, tier:1, compileMs });
         this.#options.onCompile?.({ pc, base, size:wasmBytes, entries:region.entries.size });
       });
       this.#requested(pc, base, region);

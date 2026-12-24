@@ -195,8 +195,16 @@ pub fn Cpu::run(
   one_block~ : Bool = false,
   packed~ : FixedArray[UInt64]? = None,
   sweep~ : Bool = false,
+  sweep_after~ : Int32 = -1,
 ) -> UInt64 {
   self.stop = Budget
+  let group_min = if !sweep {
+    -1
+  } else if sweep_after < 0 {
+    threshold
+  } else {
+    sweep_after
+  }
   guard warm is Some(page) &&
     image.long_mode &&
     physical_equal(image, page.image) &&
@@ -213,7 +221,7 @@ pub fn Cpu::run(
       threshold,
       one_block,
       packed,
-      sweep,
+      group_min,
       0UL,
       true,
     )
@@ -287,7 +295,7 @@ pub fn Cpu::run(
       }
     }
     retired = self.advance(
-      image, budget, visits, first_visit, warm, threshold, one_block, packed, sweep,
+      image, budget, visits, first_visit, warm, threshold, one_block, packed, group_min,
       retired, entry,
     )
     if !(self.stop is Budget) {
@@ -323,7 +331,7 @@ fn Cpu::advance(
   threshold : Int32,
   one_block : Bool,
   packed : FixedArray[UInt64]?,
-  sweep : Bool,
+  group_min : Int32,
   start : UInt64,
   at_entry : Bool,
 ) -> UInt64 {
@@ -359,9 +367,9 @@ fn Cpu::advance(
           (
             count >= threshold ||
             (
-              sweep &&
+              group_min >= 0 &&
               count == 1 &&
-              counts.length() >= threshold &&
+              counts.length() >= group_min &&
               first_sweep(counts, image)
             )
           )
@@ -454,7 +462,7 @@ fn Cpu::advance(
         if op is (Returned | Indirect) {
           if retain && !(self.stop is CodeChanged) {
             image.observe_indirect(pc, self.values[@ir.PC])
-          } else if !retain && sweep && op is Returned {
+          } else if !retain && group_min >= 0 && op is Returned {
             image.note_return()
           }
         }
