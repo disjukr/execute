@@ -142,6 +142,8 @@ export class PagedCpu {
   #options;
   #env;
   #space;
+  #mappingEpoch;
+  #mapping = 0n;
   #frame;
   #lock;
   #lockMask;
@@ -461,6 +463,32 @@ export class PagedCpu {
     return code;
   }
 
+  // Under the process read lease only a mapping change can invalidate
+  // a successful proof of private read-only code (including the tail).
+  // A raw snapshot, in contrast, is valid only at its exact code epoch.
+  #certified(base, region, epoch) {
+    if (region.checked === epoch) return true;
+    if (!this.#space.codeCurrent) return false;
+    if (this.#mappingEpoch !== epoch) {
+      this.#mapping = this.#space.mappingEpoch?.() ?? 0n;
+      this.#mappingEpoch = epoch;
+    }
+    if (this.#mapping && region.immutableAt === this.#mapping) return true;
+    if (!this.#space.codeCurrent(base, region.epoch)) {
+      region.immutableAt = 0n;
+      return false;
+    }
+    region.immutableAt = this.#mapping;
+    return true;
+  }
+
+  #validated(base, region, epoch) {
+    region.epoch = epoch;
+    const mapping = !region.dependencies && this.#mappingEpoch === epoch &&
+      region.immutableAt === this.#mapping ? this.#mapping : 0n;
+    this.#live?.validatePage(base, epoch, mapping);
+  }
+
   // A private region may have inlined instructions from other pages.
   // Check the original snapshots directly. Dependencies can be cyclic
   // and a borrowed page must never validate another module's links.
@@ -469,7 +497,7 @@ export class PagedCpu {
       const other = this.#regions.get(base);
       if (other?.code !== code) return false;
       if (other.epoch !== epoch && other.checked !== epoch) {
-        if (!this.#space.codeCurrent?.(base, other.epoch) && !this.#snapshot(base, base, code, true)) return false;
+        if (!this.#certified(base, other, epoch) && !this.#snapshot(base, base, code, true)) return false;
         other.checked = epoch;
       }
     }
@@ -477,11 +505,10 @@ export class PagedCpu {
   }
 
   #fetch(pc, base, epoch, previous) {
-    const code = previous && (previous.checked === epoch || this.#space.codeCurrent?.(base, previous.epoch))
+    const code = previous && this.#certified(base, previous, epoch)
       ? previous.code : this.#snapshot(pc, base, previous?.code);
     if (previous && code === previous.code && this.#current(previous, epoch)) {
-      previous.epoch = epoch;
-      this.#live?.validatePage(base, epoch);
+      this.#validated(base, previous, epoch);
       this.#upgrade(base, previous);
       return previous;
     }
@@ -968,9 +995,8 @@ export class PagedCpu {
       const region = this.#regions.get(base);
       if (!region) return;
       if (region.epoch !== epoch) {
-        if (!this.#space.codeCurrent?.(base, region.epoch) || !this.#current(region, epoch)) return;
-        region.epoch = epoch;
-        this.#live.validatePage(base, epoch);
+        if (!this.#certified(base, region, epoch) || !this.#current(region, epoch)) return;
+        this.#validated(base, region, epoch);
       }
       chunks.set(base, region);
     }
@@ -1164,10 +1190,9 @@ export class PagedCpu {
         for (const [base, region] of chunks) {
           if (this.#regions.get(base) !== region) return;
           if (region.epoch === epoch) continue;
-          if (!this.#space.codeCurrent?.(base, region.epoch) && !this.#snapshot(base, base, region.code, true)) return;
+          if (!this.#certified(base, region, epoch) && !this.#snapshot(base, base, region.code, true)) return;
           if (!this.#current(region, epoch)) return;
-          region.epoch = epoch;
-          this.#live.validatePage(base, epoch);
+          this.#validated(base, region, epoch);
         }
         install(result);
       }});
@@ -1274,8 +1299,11 @@ export class PagedCpu {
       const epoch = this.#space.epoch();
       for (const [base, region] of this.#pending) {
         if (this.#regions.get(base) !== region) continue;
-        if (region.epoch === epoch || (this.#space.codeCurrent?.(base, region.epoch) && this.#current(region, epoch)))
-          this.#upgrade(base, region);
+        if (region.epoch !== epoch) {
+          if (!this.#certified(base, region, epoch) || !this.#current(region, epoch)) continue;
+          this.#validated(base, region, epoch);
+        }
+        this.#upgrade(base, region);
       }
       this.#pending.clear();
       this.#live?.pendingLinks?.(0);

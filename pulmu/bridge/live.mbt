@@ -1388,11 +1388,13 @@ pub fn defer_jit(base : UInt64, pc : UInt64, defer_entry : Bool) -> Unit {
 
 ///|
 #export_name("validatePage")
-pub fn validate_page(base : UInt64, epoch : UInt64) -> Unit {
+pub fn validate_page(base : UInt64, epoch : UInt64, mapping : UInt64) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
     page.epoch = epoch
     page.linked_epoch = epoch
-    page.immutable_at = 0UL
+    // The dispatcher proved one raw image. A private link must still
+    // certify all its other images before reusing this mapping.
+    page.immutable_at = if page.dependencies { 0UL } else { mapping }
   }
 }
 
@@ -1565,7 +1567,13 @@ pub fn run_chain(
     let mut warm = l.warm[slot]
     let resolved = if warm is Some(w) &&
       w.pc == pc &&
-      w.page.linked_epoch == epoch {
+      (
+        w.page.linked_epoch == epoch ||
+        (mapping != 0UL && w.page.immutable_at == mapping)
+      ) {
+      if w.page.linked_epoch != epoch {
+        w.page.linked_epoch = epoch
+      }
       None
     } else {
       let link = links[slot]
