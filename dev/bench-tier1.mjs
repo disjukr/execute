@@ -10,7 +10,7 @@ import {readFileSync,writeFileSync} from "node:fs";
 import {cpus} from "node:os";
 import {join} from "node:path";
 import {parseArgs} from "node:util";
-import {buildControls,cold,controls,fanout,handlers,scene} from "./tier1-cases.mjs";
+import {buildControls,cold,controls,fanout,handlers,scene,startup} from "./tier1-cases.mjs";
 import {windowsTestRuntime} from "./windows-test-runtime.mjs";
 import {prepare,launch} from "./tier1-runner.mjs";
 import {inBrowser} from "./tier1-browser.mjs";
@@ -77,7 +77,9 @@ async function compare(name,file,sample,rounds,detail,reverse) {
         assert.equal(summary.trace.modules,0,name+" installed JIT code");
         assert.equal(summary.trace.calls,0,name+" entered JIT code");
         if (i===1) assert.equal(summary.trace.retired,0,name+" retired JIT instructions");
-      } else if (!cold.includes(name)) assert(summary.trace.calls>0,name+" did not enter the JIT");
+      } else if (!cold.includes(name) && !startup.includes(name)) {
+        assert(summary.trace.calls>0,name+" did not enter the JIT");
+      }
     }
   }
   return {name,sha256:digest(file),charged,kwemu,pulmu,ratio:pulmu.ms/kwemu.ms};
@@ -85,11 +87,11 @@ async function compare(name,file,sample,rounds,detail,reverse) {
 
 const {values:options,positionals}=parseArgs({allowPositionals:true,options:{
   kwemu:{type:"string"},pulmu:{type:"string"},rounds:{type:"string"},out:{type:"string"},peer:{type:"boolean"},
-  all:{type:"boolean"},controls:{type:"boolean"},cold:{type:"boolean"},fanout:{type:"boolean"},scene:{type:"boolean"},
+  all:{type:"boolean"},controls:{type:"boolean"},cold:{type:"boolean"},startup:{type:"boolean"},fanout:{type:"boolean"},scene:{type:"boolean"},
   browser:{type:"boolean"},handlers:{type:"boolean"},interpreter:{type:"boolean"},detail:{type:"boolean"},help:{type:"boolean"},
 }});
 if (options.help) {
-  console.log("node dev/bench-tier1.mjs [--kwemu DIR] [--pulmu DIR] [--rounds N] [--detail] [--peer] [--browser] [--interpreter] [--out JSON] [--all | --controls | --cold | --fanout | --scene | --handlers | CASE...]\n"+
+  console.log("node dev/bench-tier1.mjs [--kwemu DIR] [--pulmu DIR] [--rounds N] [--detail] [--peer] [--browser] [--interpreter] [--out JSON] [--all | --controls | --cold | --startup | --fanout | --scene | --handlers | CASE...]\n"+
     "Both directories must be built with --with-tests. Omit to use the Windows development runtimes.\n"+
     "--detail uses wat2wasm for a separate call-count run. --all runs "+fixtures.join(", ")+".\n"+
     "--browser measures the same binaries in a dedicated headless Chrome worker.\n"+
@@ -97,18 +99,20 @@ if (options.help) {
     "--peer registers a suspended guest thread in both processes before timing. Only the main thread runs.\n"+
     "--controls uses Zig to vary one factor at a time. Cases include "+controls.join(", ")+".\n"+
     "--cold uses Zig to test distinct loops with varying trip counts. Cases include "+cold.join(", ")+".\n"+
+    "--startup varies the number of passes over 4096 distinct blocks. Cases include "+startup.join(", ")+".\n"+
     "--fanout varies the number of indirect call targets at a fixed call count. Cases include "+fanout.join(", ")+".\n"+
     "--handlers dispatches to varied Win64 functions with conditional writes. Cases include "+handlers.join(", ")+".\n"+
     "--scene updates a Win64 scene graph in three traversal modes. Cases include "+scene.join(", ")+".");
 } else {
   const rounds=Number(options.rounds??6);
   if (!Number.isSafeInteger(rounds)||rounds<1) throw Error("Expected a positive integer for --rounds");
-  if ([options.all,options.controls,options.cold,options.fanout,options.scene,options.handlers,positionals.length].filter(Boolean).length>1)
-    throw Error("Choose --all, --controls, --cold, --fanout, --scene, --handlers or named cases");
-  const cases=options.all ? fixtures : options.controls ? controls : options.cold ? cold :
-    options.fanout ? fanout : options.scene ? scene : options.handlers ? handlers : positionals.length ? positionals : defaults;
+  const groups={all:fixtures,controls,cold,startup,fanout,scene,handlers};
+  const selected=Object.keys(groups).filter(key=>options[key]);
+  if (selected.length>1 || (selected.length && positionals.length))
+    throw Error("Choose one benchmark group or named cases");
+  const cases=selected.length ? groups[selected[0]] : positionals.length ? positionals : defaults;
   for (const name of cases)
-    if (![fixtures,controls,cold,fanout,scene,handlers].some(group=>group.includes(name))) throw Error("Unknown fixture "+name);
+    if (!Object.values(groups).some(group=>group.includes(name))) throw Error("Unknown fixture "+name);
   const built=buildControls(cases);
   const probe=options.detail ? execFileSync("wat2wasm",
     [join(import.meta.dirname,"x64-jit/trace.wat"),"-o","-"],{windowsHide:true}) : undefined;

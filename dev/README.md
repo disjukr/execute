@@ -283,6 +283,7 @@ node dev/bench-tier1.mjs --browser --all --peer --rounds 8 --out build/tier1-chr
 node dev/bench-tier1.mjs --controls --rounds 8
 node dev/bench-tier1.mjs --interpreter --peer --detail add-reg add-mem jump-near scene-tree heap
 node dev/bench-tier1.mjs --cold --rounds 8 --detail
+node dev/bench-tier1.mjs --startup --interpreter --peer --rounds 8 --detail
 node dev/bench-tier1.mjs --fanout --rounds 8
 node dev/bench-tier1.mjs --handlers --peer --rounds 8 --detail
 node dev/bench-tier1.mjs --scene --rounds 8
@@ -334,6 +335,13 @@ finish entirely in the interpreter, ones that compile shortly before
 exiting, and others that amortize the cost of compilation. The module
 counts in `--detail` are installations. A module can be requested but
 still pending at process exit.
+
+`--startup` walks the same 4096 distinct blocks 1 to 1024 times. Each
+block reads and writes a stack slot, updates a checksum and jumps to the
+next block. Only the final block loops back. This exercises initial
+decoding and repeated visits without the small register-only countdown
+shortcut that can complete a `--cold` loop. Pair with `--interpreter`
+to isolate the cost of those visits from JIT compilation.
 
 Three more groups use Zig. `--fanout` varies the number of regular
 indirect call targets at a fixed call count. `--handlers` calls a table

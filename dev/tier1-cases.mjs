@@ -204,6 +204,57 @@ export const cold=[32,48,49,50,64,256,512,2048,4096,16384,65536].map(n=>{
   return name;
 });
 
+// Revisit the same working set with a single back edge. Each 16-byte
+// block updates memory and contributes its partial sum to EDX. Force
+// imm32 even for small addends and jump over a trap between blocks.
+export const startup=[1,2,3,4,8,16,64,256,1024].map(n=>{
+  const name="startup-"+n;
+  const blocks=4096n,passes=BigInt(n);
+  const increment=blocks*(blocks+1n)/2n;
+  const checksum=increment*(blocks+2n)/3n*passes
+    +blocks*increment*passes*(passes-1n)/2n;
+  variants[name]=()=>`.text
+.globl start
+.seh_proc start
+start:
+    subq $8, %rsp
+    .seh_stackalloc 8
+    .seh_endprologue
+    xorl %edx, %edx
+    movl %edx, (%rsp)
+    movl $${n}, %ecx
+    .p2align 4
+again:
+    .set addend, 1
+    .rept ${blocks}
+    movl (%rsp), %eax
+    .byte 0x05
+    .long addend
+    movl %eax, (%rsp)
+    addl %eax, %edx
+    jmp 1f
+    int3
+1:
+    .set addend, addend+1
+    .endr
+    decl %ecx
+    jne again
+    cmpl $${BigInt.asIntN(32,increment*passes)}, (%rsp)
+    jne fail
+    cmpl $${BigInt.asIntN(32,checksum)}, %edx
+    jne fail
+    movl $42, %eax
+    jmp done
+fail:
+    movl $1, %eax
+done:
+    addq $8, %rsp
+    retq
+.seh_endproc
+`;
+  return name;
+});
+
 export const scene=["scene-linear","scene-tree","scene-dispatch"];
 
 // The guest traverses the same hierarchy in each case. Independently
