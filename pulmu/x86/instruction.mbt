@@ -174,6 +174,7 @@ pub(all) enum Op {
 pub(all) enum VexOp {
   Copy(Bool)
   Integer(Packed)
+  Arithmetic(FloatOp)
   SwizzleBytes
 }
 

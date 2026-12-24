@@ -48,6 +48,27 @@ fn Reader::vex(self : Reader, lead : Int32) -> Instruction raise DecodeError {
     let (reg, rm) = self.xmm_pair()
     return self.done(Vex(SwizzleBytes, Xmm(reg), left, rm, wide), 8)
   }
+  if map == 1 && pp <= 1 && opcode is (0x51 | 0x58 | 0x59 | 0x5c | 0x5e) {
+    if opcode == 0x51 && encoded != 15 {
+      raise Invalid
+    }
+    let kind : FloatOp = match opcode {
+      0x51 => FSqrt
+      0x58 => FAdd
+      0x59 => FMul
+      0x5c => FSub
+      _ => FDiv
+    }
+    let (reg, rm) = self.xmm_pair()
+    return self.done(
+      Vex(Arithmetic(kind), Xmm(reg), left, rm, wide),
+      if pp == 0 {
+        32
+      } else {
+        64
+      },
+    )
+  }
   guard map is (1 | 2) &&
     (pp == 1 || (pp == 0 && map == 1 && opcode >= 0x54 && opcode <= 0x57)) &&
     packed_kind(opcode + (map - 1) * 256) is Some((kind, width)) else {

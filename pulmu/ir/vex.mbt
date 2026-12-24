@@ -49,11 +49,15 @@ fn Step::vex(
         s.put(slot + 1, hi)
       }
       Integer(kind) => s.packed_halves(kind, w, slot, a, lo, hi)
+      Arithmetic(kind) => s.float_halves(kind, w, slot, a, lo, hi)
       SwizzleBytes => {
         s.put(slot, s.node(Swizzle(a, a + 1, lo)))
         s.put(slot + 1, s.node(Swizzle(a, a + 1, hi)))
       }
     }
+  }
+  if op is Arithmetic(_) {
+    s.finish_sse()
   }
   if !wide {
     let zero = s.lit(0UL)

@@ -206,9 +206,22 @@ fn Step::float_math(
     return
   }
   let (lo, hi) = s.read_vector(src, true)
+  s.float_halves(op, w, slot, slot, lo, hi)
+}
+
+///|
+fn Step::float_halves(
+  s : Step,
+  op : @x86.FloatOp,
+  w : Int32,
+  slot : Int32,
+  left : Int32,
+  lo : Int32,
+  hi : Int32,
+) -> Unit {
   if packed_arithmetic(op, w) is Some(action) {
-    let a = if op == FSqrt { lo } else { slot }
-    let ah = if op == FSqrt { hi } else { slot + 1 }
+    let a = if op == FSqrt { lo } else { left }
+    let ah = if op == FSqrt { hi } else { left + 1 }
     let flags = s.node(Float4(action, a, ah, lo, hi, MXCSR))
     s.put(slot, s.node(Float4Half(flags, false)))
     s.put(slot + 1, s.node(Float4Half(flags, true)))
@@ -216,14 +229,14 @@ fn Step::float_math(
     return
   }
   for i, b in [lo, hi] {
-    let a = slot + i
+    let a = left + i
     if w == 64 {
-      s.put(a, s.float_lane(op, w, a, b))
+      s.put(slot + i, s.float_lane(op, w, a, b))
     } else {
       let shift = s.lit(32UL)
       let x = s.float_lane(op, w, s.trim(a, w), s.trim(b, w))
       let y = s.float_lane(op, w, s.bin(Shr, a, shift), s.bin(Shr, b, shift))
-      s.put(a, s.bin(Or, x, s.bin(Shl, y, shift)))
+      s.put(slot + i, s.bin(Or, x, s.bin(Shl, y, shift)))
     }
   }
 }
