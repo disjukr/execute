@@ -459,6 +459,9 @@ pub fn emit(
     None
   }
   let mapped = span is Some(_)
+  fn has_store(block : @cfg.Block) -> Bool {
+    block.steps.any(s => !s.barrier && !s.stores.is_empty())
+  }
   let batch = mapped ||
     (
       short_access &&
@@ -466,10 +469,9 @@ pub fn emit(
       blocks.any(b => {
         b.successors.contains(b.pc) || b.successors.contains(blocks[0].pc)
       }) &&
-      blocks.any(b => b.steps.any(s => !s.barrier && !s.stores.is_empty()))
+      blocks.any(has_store)
     )
   let banks = if batch { memory_loop(blocks) } else { None }
-  let banked_loop = banks is Some(_)
   let stripes = banks.unwrap_or(Single)
   let c = Code::new(
     compact=true,
@@ -539,6 +541,11 @@ pub fn emit(
     None
   }
   let labels = c.dispatch(blocks, plans, series)
+  let inputs = if batch && outline && !mapped && blocks.length() > 1 {
+    @cfg.loop_inputs(blocks, labels)
+  } else {
+    None
+  }
   let returns = if optimize {
     Some(@cfg.return_sites(blocks, labels))
   } else {
@@ -550,13 +557,22 @@ pub fn emit(
     // A self edge can stay in its own Wasm loop, bypassing the region
     // dispatch table. Other entries still have their usual labels.
     let cycle = block.successors.contains(block.pc)
+    // Independent entries can share this function with a hot loop.
+    // Keep their memory helpers compact and batch only their own stores.
+    let separate = inputs is Some(incoming) && incoming[index] == 0
+    c.batch = batch && (!separate || (cycle && has_store(block)))
+    if separate {
+      // An unbatched access uses the general bank, even after a block
+      // that assigned a register-specific bank to its last operand.
+      c.bank = 0
+    }
     // A two-block loop can also reuse a translation. In particular
     // the next string comparison can reuse the preceding cursor load.
     c.outline = outline &&
       short_access &&
       versioned &&
       !cycle &&
-      !banked_loop &&
+      (separate || banks is None) &&
       !block.successors.any(pc => {
         labels.get(pc) is Some(partner) &&
         blocks[partner].successors.contains(block.pc)
@@ -915,12 +931,16 @@ pub fn emit(
       across,
       epoch_address,
       repeating~,
+      local_batch=separate && c.batch,
+      publish_on_lookup=!separate && inputs is Some(_),
     )
     if cycle {
       c.op(0x0b)
     }
   }
   c.raw(b"\x0b\x0b\x0b")
+  // Faults and short budgets can leave the loop without taking an edge.
+  c.batch = batch
   c.publish_word()
   for slot, changed in dirty {
     if changed {

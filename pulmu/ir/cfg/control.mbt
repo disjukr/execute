@@ -175,3 +175,56 @@ pub fn layout(blocks : Array[Block]) -> Array[Block] {
   let order = if changed { postorder(g.succ, g.pred) } else { g.order }
   Array::makei(n, i => blocks[order[i + 1]])
 }
+
+///|
+/// Remove entries with no incoming edge, ignoring self edges. A
+/// remaining block is reachable from a multi-block cycle or a possible
+/// indirect callee. No direct edge can lead from this set into a removed
+/// block. A zero count marks a removed block. None means none were removed.
+pub fn loop_inputs(
+  blocks : Array[Block],
+  labels : Map[UInt64, Int32],
+) -> FixedArray[Int32]? {
+  let incoming = FixedArray::make(blocks.length(), 0)
+  let continuations = Map([])
+  for block in blocks {
+    let last = block.steps[block.steps.length() - 1]
+    if call(last) && fixed_target(last) is None {
+      continuations[last.next] = true
+    }
+    for target in block.successors {
+      if target != block.pc && labels.get(target) is Some(dst) {
+        incoming[dst] += 1
+      }
+    }
+  }
+  let work = []
+  for i, n in incoming {
+    // The caller remembers only two indirect targets. A third callee
+    // may still return to the caller's continuation. Keep this possible
+    // input without adding a prediction to the actual dispatch graph.
+    let block = blocks[i]
+    if !continuations.is_empty() &&
+      block.successors.any(pc => continuations.contains(pc)) &&
+      returns(block.steps[block.steps.length() - 1]) {
+      incoming[i] += 1
+    } else if n == 0 {
+      work.push(i)
+    }
+  }
+  if work.is_empty() {
+    return None
+  }
+  for i = 0; i < work.length(); i = i + 1 {
+    let block = blocks[work[i]]
+    for target in block.successors {
+      if target != block.pc && labels.get(target) is Some(dst) {
+        incoming[dst] -= 1
+        if incoming[dst] == 0 {
+          work.push(dst)
+        }
+      }
+    }
+  }
+  Some(incoming)
+}

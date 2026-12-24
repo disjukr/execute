@@ -9,7 +9,8 @@ priv struct Code {
   versioned : Bool
   paged : Bool
   short_access : Bool
-  batch : Bool
+  // Whether the current block can own stripes across instructions.
+  mut batch : Bool
   stripes : StripePlan
   probe : Bool
   mut bank : Int32

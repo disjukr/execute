@@ -194,6 +194,8 @@ fn Code::link(
   across : Bool,
   epoch_address : UInt64,
   repeating~ : Bool,
+  local_batch~ : Bool,
+  publish_on_lookup~ : Bool,
 ) -> Unit {
   c.yield_if_spent(depth)
   let fixed = if repeating { None } else { @cfg.fixed_target(last) }
@@ -201,6 +203,16 @@ fn Code::link(
   // Only a local self edge can repeat without crossing dispatch.
   if cycle {
     c.release_if_due()
+  }
+  // A fixed jump to the same PC already gets an unconditional link.
+  let test_self = local_batch && fixed != Some(block.pc)
+  if test_self {
+    // Only the self edge may retain the stripe. Publish before any
+    // other label, even when the next block is a direct fallthrough.
+    c.value(@ir.PC)
+    c.address(block.pc)
+    c.raw(b"\x51\x0d\x00")
+    c.publish_word()
   }
   let base = block.pc & 0xfffffffffffff000UL
   let stays = !repeating &&
@@ -243,8 +255,11 @@ fn Code::link(
   // For an ordinary conditional jump, the second arm is implied by
   // missing the first. A known external destination cannot match any
   // dispatch label, including interior entries on this page.
-  let mut tested = false
+  let mut tested = test_self
   for target in block.successors {
+    if test_self && target == block.pc {
+      continue
+    }
     // CALL puts its continuation in the graph for discovery. Test
     // observed callees here. Even a call to the next instruction
     // still reaches its exact PC through the ordinary lookup below.
@@ -287,6 +302,11 @@ fn Code::link(
     c.set(STOP)
     c.with_index(0x0c, depth)
   } else {
+    // A target absent from the observed edges can select an independent
+    // label whose memory helpers require all stripes to be available.
+    if publish_on_lookup {
+      c.publish_word()
+    }
     c.with_index(0x0c, depth - 1)
   }
 }

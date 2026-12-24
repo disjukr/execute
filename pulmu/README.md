@@ -315,8 +315,18 @@ locks. Registering a second thread requires the mapping writer lease,
 and even a suspended peer selects the synchronized CPU on the next call.
 
 Baseline loops may retain a versioned stripe across ordinary stores
-and sample reads of another stripe without waiting. For loops writing
-both stack and data, a nonblocking exchange can acquire a second stripe.
+and sample reads of another stripe without waiting. Several independently
+entered blocks can share one observed Tier 1 module. The compiler tracks
+which blocks can receive a held stripe along direct edges from a
+multi-block loop. A predicted return to an indirect call also keeps the
+callee in that set, even if newer targets displaced it from the call's
+two-entry history. Outside that set a store loop keeps ownership only on
+its self edge, leaving unrelated blocks free to use compact memory
+helpers. In such a mixed module a jump to an unpredicted entry releases
+the stripe before lookup.
+
+For loops writing both stack and data, a nonblocking exchange can
+acquire a second stripe.
 When the destination follows a pointer loaded from memory, Tier 1 may
 track several data stripes in a sliding 64-bit mask instead. Each bit
 corresponds to an acquired lock at its exact physical stripe. Moving the

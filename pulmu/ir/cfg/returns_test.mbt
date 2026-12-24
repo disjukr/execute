@@ -35,3 +35,28 @@ test "return sites follow nested calls and merge distinct callers conservatively
     assert_eq(other.length(), 0)
   }
 }
+
+///|
+test "loop inputs include callees absent from a two-target call history" {
+  // CALL RAX, JMP back, three RETs, and an independent jump to a self-loop.
+  let image = @ir.Image::new(
+    b"\xff\xd0\xeb\xfc\xc3\xc3\xc3\xeb\x00\xeb\xfe", 0UL,
+  )
+  for pc in [4UL, 5UL, 6UL] {
+    image.observe_indirect(0UL, pc)
+    image.observe_indirect(pc, 2UL)
+  }
+  let roots = [0UL, 2UL, 4UL, 5UL, 6UL, 7UL, 9UL]
+  let blocks = @cfg.discover(image, roots, observed=Some(Map([])))
+  let labels = Map([])
+  for i, block in blocks {
+    labels[block.pc] = i
+  }
+  assert_false(blocks[labels[0UL]].successors.contains(4UL))
+  let inputs = @cfg.loop_inputs(blocks, labels).unwrap()
+  for pc in [0UL, 2UL, 4UL, 5UL, 6UL] {
+    assert_true(inputs[labels[pc]] > 0)
+  }
+  assert_eq(inputs[labels[7UL]], 0)
+  assert_eq(inputs[labels[9UL]], 0)
+}
