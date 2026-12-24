@@ -470,8 +470,10 @@ again at the regular publication interval.
 The Windows host certifies a sole guest thread under its mapping read
 lease. Only that invocation can select a worker-local CPU whose baseline
 modules omit the data locks. These modules never enter the page registry.
-The interpreter, repairs and incoming shared modules retain their normal
-locks. Registering a second thread requires the mapping writer lease,
+The same CPU can skip the stripe for an interpreter move that hits a
+private data translation with the requested permission. Cache misses,
+split operands, locked operations and imports of incoming shared modules
+keep the usual synchronization. Registering a second thread requires the mapping writer lease,
 and even a suspended peer selects the synchronized CPU on the next call.
 
 Baseline loops may retain a versioned stripe across ordinary stores
@@ -603,7 +605,8 @@ and names the physical page and its synchronization stripe. The CPU
 can reuse a translation across slices. Mapping changes queue a flush
 that runs before the CPU can use its next mapping lease. Sections and
 executable aliases bypass this cache. Win64 warmup shares the JIT's
-scalar and XMM helpers on versioned pages. Split operands still check
+scalar and XMM helpers on versioned pages except for the sole-thread
+hits described above. Split operands still check
 both mappings before any write.
 
 Windows supplies private x64 entries through `space.lookupBlock` for

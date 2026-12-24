@@ -158,6 +158,7 @@ pub fn adapter(
   epoch_address : UInt64,
   cache_offset : Int32,
   trace : Bool,
+  sole_thread : Bool,
 ) -> Int32 {
   process_epoch.val = epoch_address
   translation_tags.val = cache_offset != 0
@@ -167,6 +168,7 @@ pub fn adapter(
     epoch_address~,
     cache_offset~,
     trace~,
+    sole_thread~,
   )
   product.bytes.length()
 }

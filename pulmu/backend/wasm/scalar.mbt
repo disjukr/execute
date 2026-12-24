@@ -62,7 +62,12 @@ fn probe_page(cache_offset : Int32) -> Code {
 ///|
 /// Outlined moves use a typed Wasm call. A successful read returns its
 /// value, a write the alias bit. Failure returns a fault address instead.
-fn move_access(index : Int32, cache_offset : Int32, trace : Bool) -> Code {
+fn move_access(
+  index : Int32,
+  cache_offset : Int32,
+  trace : Bool,
+  sole~ : Bool = false,
+) -> Code {
   let wide = index >= 8
   let write = index == 9 || (index >= 4 && index < 8)
   let width = if wide { 16 } else { 1 << (index & 3) }
@@ -74,7 +79,7 @@ fn move_access(index : Int32, cache_offset : Int32, trace : Bool) -> Code {
   } else {
     c.raw(b"\x01\x05\x7e")
   }
-  if trace {
+  fn count() -> Unit {
     c.count_move(index)
     if width > 1 {
       c.get(1)
@@ -83,6 +88,9 @@ fn move_access(index : Int32, cache_offset : Int32, trace : Bool) -> Code {
       c.count_move(MOVE_UNALIGNED, condition=true)
     }
   }
+  if trace && !sole {
+    count()
+  }
   if width > 1 {
     c.get(1)
     c.lit(4095UL)
@@ -90,6 +98,9 @@ fn move_access(index : Int32, cache_offset : Int32, trace : Bool) -> Code {
     c.lit((4096 - width).to_uint64())
     c.raw(b"\x56\x04\x40")
     if trace {
+      if sole {
+        count()
+      }
       c.count_move(MOVE_SPLIT)
     }
     c.get(0)
@@ -109,6 +120,9 @@ fn move_access(index : Int32, cache_offset : Int32, trace : Bool) -> Code {
     c.cached_frame(cache_offset, 4, Some(access))
     c.set(3)
     if trace {
+      if sole {
+        count()
+      }
       c.count_move(MOVE_HIT)
       c.get(4)
       c.mem(0x29, 3, cache_offset)
@@ -123,27 +137,39 @@ fn move_access(index : Int32, cache_offset : Int32, trace : Bool) -> Code {
         c.count_move(MOVE_READ_ONLY, condition=true)
       }
     }
-    c.get(4)
-    c.mem(0x29, 3, cache_offset + 1024)
-    c.set(4)
+    if !sole || trace {
+      c.get(4)
+      c.mem(0x29, 3, cache_offset + 1024)
+      c.set(4)
+    }
     c.raw(b"\x0c\x01\x0b")
   }
-  c.get(1)
-  c.with_index(0x41, if write { 2 } else { 1 })
-  c.raw(b"\x10\x00")
-  c.tee(3)
-  c.raw(b"\x42\x7f\x51\x04\x40")
-  if trace {
-    c.count_move(MOVE_FAULT)
+  if sole {
+    // A miss has no private lease. Delegate the complete access to
+    // the synchronized helper, including write watch and alias checks.
+    c.get(0)
+    c.get(1)
+    c.get(2)
+    c.with_index(0x10, 9 + index)
+    c.op(0x0f)
+  } else {
+    c.get(1)
+    c.with_index(0x41, if write { 2 } else { 1 })
+    c.raw(b"\x10\x00")
+    c.tee(3)
+    c.raw(b"\x42\x7f\x51\x04\x40")
+    if trace {
+      c.count_move(MOVE_FAULT)
+    }
+    c.get(1)
+    if wide {
+      c.raw(b"\xfd\x12")
+    }
+    c.lit(if write { 8UL } else { 7UL })
+    c.raw(b"\x0f\x0b")
+    c.stripe(0, 3)
+    c.set(4)
   }
-  c.get(1)
-  if wide {
-    c.raw(b"\xfd\x12")
-  }
-  c.lit(if write { 8UL } else { 7UL })
-  c.raw(b"\x0f\x0b")
-  c.stripe(0, 3)
-  c.set(4)
   if cache_offset != 0 {
     c.op(0x0b)
   }
@@ -165,7 +191,9 @@ fn move_access(index : Int32, cache_offset : Int32, trace : Bool) -> Code {
   c.raw(b"\x83\x7c")
   c.set(6)
   if write {
-    c.spin(4, stamp=5)
+    if !sole {
+      c.spin(4, stamp=5)
+    }
     c.get(6)
     c.get(2)
     if wide {
@@ -173,7 +201,9 @@ fn move_access(index : Int32, cache_offset : Int32, trace : Bool) -> Code {
     } else {
       c.mem([0x3c, 0x3d, 0x3e, 0x37][index - 4], 0, 0)
     }
-    c.unlock(4, scratch=5, stamp=5)
+    if !sole {
+      c.unlock(4, scratch=5, stamp=5)
+    }
     c.get(3)
     c.lit(1UL)
     c.op(0x83)
@@ -189,21 +219,25 @@ fn move_access(index : Int32, cache_offset : Int32, trace : Bool) -> Code {
         c.mem([0x31, 0x33, 0x35, 0x29][index], 0, 0)
       }
     }
-    c.raw(b"\x02\x40")
-    c.get(4)
-    c.start_generation(4, 5)
-    read()
-    c.set(7)
-    c.end_sample(word=4, generation=5)
-    c.raw(b"\x04\x40")
-    c.get(7)
-    c.raw(b"\x42\x00\x0f\x0b\x0b")
-    if trace {
-      c.count_move(MOVE_READ_LOCK)
+    if sole {
+      read()
+    } else {
+      c.raw(b"\x02\x40")
+      c.get(4)
+      c.start_generation(4, 5)
+      read()
+      c.set(7)
+      c.end_sample(word=4, generation=5)
+      c.raw(b"\x04\x40")
+      c.get(7)
+      c.raw(b"\x42\x00\x0f\x0b\x0b")
+      if trace {
+        c.count_move(MOVE_READ_LOCK)
+      }
+      c.spin(4, stamp=5)
+      read()
+      c.unlock(4, scratch=5, stamp=5)
     }
-    c.spin(4, stamp=5)
-    read()
-    c.unlock(4, scratch=5, stamp=5)
   }
   c.raw(b"\x42\x00\x0b")
   c
@@ -213,7 +247,7 @@ fn move_access(index : Int32, cache_offset : Int32, trace : Bool) -> Code {
 /// Reuse the JIT's versioned helpers for single-access Win64 warmup.
 /// Scalar reads put the word in the first scratch slot. Return only
 /// the status or the write alias bit through the typed call boundary.
-fn direct_move() -> Code {
+fn direct_move(first : Int32) -> Code {
   let c = Code::new()
   c.raw(b"\x02\x01\x7e\x01\x7b")
   for index in [3, 7, 2, 6, 0, 4, 1, 5] {
@@ -230,7 +264,7 @@ fn direct_move() -> Code {
     c.get(0)
     c.get(1)
     c.get(3)
-    c.with_index(0x10, 9 + index)
+    c.with_index(0x10, first + index)
     c.set(5)
     if write {
       // Select the alias bit only when the helper succeeded.
@@ -264,7 +298,7 @@ fn direct_move() -> Code {
       c.raw(b"\xfb\x0b\x02\xfd\x12")
       slot(true)
       c.raw(b"\xfb\x0b\x02\xfd\x1e\x01")
-      c.with_index(0x10, 9 + 9)
+      c.with_index(0x10, first + 9)
       c.set(5)
       c.raw(b"\xfd\x1d\x00")
       c.get(5)
@@ -272,7 +306,7 @@ fn direct_move() -> Code {
       c.raw(b"\x50\x1b")
     } else {
       c.raw(b"\x42\x00\xfd\x12")
-      c.with_index(0x10, 9 + 8)
+      c.with_index(0x10, first + 8)
       c.set(5)
       c.set(6)
       c.get(5)

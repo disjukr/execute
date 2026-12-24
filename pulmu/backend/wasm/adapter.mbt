@@ -9,6 +9,7 @@ pub fn adapter(
   epoch_address~ : UInt64 = 0UL,
   cache_offset~ : Int32 = 0,
   trace~ : Bool = false,
+  sole_thread~ : Bool = false,
 ) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
@@ -45,9 +46,12 @@ pub fn adapter(
   } else {
     0
   }
+  // Only the interpreter calls these private helpers. The imports of
+  // published JIT modules keep the versioned ABI in both CPU modes.
+  let local_moves = if transfers && sole_thread { moves } else { 0 }
   m.op(3)
-  m.op(9 + extra)
-  m.op(8 + extra)
+  m.op(9 + extra + local_moves)
+  m.op(8 + extra + local_moves)
   m.raw(b"\x00\x01\x00\x03\x0a\x05")
   m.op(5)
   for i in 0..<moves {
@@ -60,6 +64,9 @@ pub fn adapter(
     m.op(8)
   }
   m.op(9)
+  for i in 0..<local_moves {
+    m.op(if i < 8 { 6 } else { 7 })
+  }
   let profile = trace && versioned
   if profile {
     m.move_globals()
@@ -94,7 +101,7 @@ pub fn adapter(
   m.op(7)
   m.payload(exports)
   let bodies = Code::new()
-  bodies.op(8 + extra)
+  bodies.op(8 + extra + local_moves)
   for write in [false, true] {
     let c = Code::new()
     c.op(0)
@@ -215,12 +222,15 @@ pub fn adapter(
     bodies.payload(move_access(i, cache_offset, profile))
   }
   if versioned {
-    bodies.payload(direct_move())
+    bodies.payload(direct_move(if local_moves == 0 { 9 } else { 10 + extra }))
   }
   if transfers {
     bodies.payload(register_transfer(cache_offset))
   }
   bodies.payload(packed_math())
+  for i in 0..<local_moves {
+    bodies.payload(move_access(i, cache_offset, profile, sole=true))
+  }
   m.op(10)
   m.payload(bodies)
   Bytes::from_array(m.bytes[:])
