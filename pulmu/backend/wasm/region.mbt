@@ -30,7 +30,7 @@ fn Code::step(
   self.vector_source = -1
   self.held = owned
   if self.short_access {
-    // The baseline has no loop-hoisted aliases. Materialize constants
+    // Short accesses have no loop-hoisted aliases. Materialize constants
     // at use sites without allocating temporary locals for them.
     self.constants = Some(step.nodes)
   }
@@ -474,7 +474,9 @@ pub fn emit(
   } else {
     blocks
   }
-  let short_access = paged && deopt && !optimize
+  // An observed promotion still has a live interpreter for splits and
+  // short tails. Offline and unprofiled code keeps full split handlers.
+  let short_access = paged && deopt && (!optimize || outline)
   let looping = !records &&
     outline &&
     series is None &&
@@ -562,8 +564,17 @@ pub fn emit(
   if span is Some((base, extent)) {
     c.record_page(base, extent, looping)
   }
+  let group_reads = short_access && (versioned || !shared)
+  let group_stores = group_reads && !mapped && series is None
   let plans = if optimize && paged && deopt {
-    Some(@optimize.specialize(blocks))
+    Some(
+      @optimize.specialize(
+        blocks,
+        grouped=short_access,
+        group_reads~,
+        group_stores~,
+      ),
+    )
   } else {
     None
   }
@@ -604,7 +615,7 @@ pub fn emit(
         labels.get(pc) is Some(partner) &&
         blocks[partner].successors.contains(block.pc)
       })
-    let motion = if cycle && plans is Some(flow) {
+    let motion = if !short_access && cycle && plans is Some(flow) {
       @optimize.loop_invariants(flow[index].parts)
     } else {
       None
@@ -622,7 +633,7 @@ pub fn emit(
     }
     let depth = blocks.length() - index + 1 + cycle.to_int()
     let mut terminal = block.steps[block.steps.length() - 1]
-    if optimize {
+    if optimize && !short_access {
       let parts = if plans is Some(flow) {
         flow[index].parts
       } else {
@@ -684,7 +695,7 @@ pub fn emit(
         }
       }
       c.aliases = None
-    } else if deopt && block.steps.length() > 1 {
+    } else if deopt && (block.steps.length() > 1 || plans is Some(_)) {
       // A short quantum resumes at this block's committed PC. Direct
       // branches and loop backedges must pass through the same guard.
       c.get(FUEL)
@@ -694,18 +705,16 @@ pub fn emit(
       c.set(STOP)
       c.with_index(0x0c, depth + 1)
       c.op(0x0b)
-      let parts = @optimize.baseline(
-        block.steps,
-        // In a loop one guard can replace a translation per field
-        // on every trip. Keep the narrower spans on short paths, where
-        // crossing a page would replay more work than the guard saves.
-        group_fields=cycle,
-        group_reads=c.short_access && (c.versioned || !c.shared),
-        group_stores=!mapped &&
-          c.short_access &&
-          series is None &&
-          (c.versioned || !c.shared),
-      )
+      let parts = if plans is Some(flow) {
+        flow[index].parts
+      } else {
+        @optimize.baseline(
+          block.steps,
+          group_fields=cycle,
+          group_reads~,
+          group_stores~,
+        )
+      }
       let search = if series is None &&
         c.short_access &&
         parts.length() == 1 &&
@@ -748,6 +757,9 @@ pub fn emit(
         @optimize.repeating_addresses(parts)
       } else {
         None
+      }
+      if plans is Some(_) {
+        terminal = parts[parts.length() - 1].step
       }
       for i, fragment in parts {
         if i < processed {

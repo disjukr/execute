@@ -724,7 +724,7 @@ export class PagedCpu {
   // shared module from replacing it on the next delivery.
   #recover(base, region, pc, elapsed, split) {
     const entry = region.entries.get(pc);
-    if (!entry || (split ? entry.tier !== 1 : entry.tier < 2 && !entry.bound)) return;
+    if (!entry || (split ? entry.tier > 2 : entry.tier < 2 && !entry.bound)) return;
     const failures = region.failures ??= new Map();
     let record = failures.get(pc);
     if (!record) failures.set(pc,record={count:0,ms:0});
@@ -750,7 +750,7 @@ export class PagedCpu {
     this.#recordCost(compileMs);
     for (const start of starts) region.entries.delete(start);
     this.#install(base, region, { module, starts: starts.map(start => Number(start - base)), tier: 1,
-      compileMs, rank: split ? undefined : entry.rank });
+      compileMs, rank: split && entry.tier === 1 ? undefined : entry.rank });
     ++this.#repairs;
   }
 

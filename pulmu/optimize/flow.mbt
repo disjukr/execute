@@ -54,7 +54,12 @@ fn arguments(block : @cfg.Block) -> Array[Int32] {
 /// of the known bits from every reachable predecessor. A changing
 /// loop-carried argument widens immediately to avoid iterating a full
 /// word one bit at a time. Other invariants remain available.
-pub fn specialize(blocks : Array[@cfg.Block]) -> Array[Plan] {
+pub fn specialize(
+  blocks : Array[@cfg.Block],
+  grouped~ : Bool = false,
+  group_reads~ : Bool = false,
+  group_stores~ : Bool = false,
+) -> Array[Plan] {
   let n = blocks.length()
   let labels = Map([])
   let args = blocks.map(arguments)
@@ -62,6 +67,23 @@ pub fn specialize(blocks : Array[@cfg.Block]) -> Array[Plan] {
   let visited = FixedArray::make(n, false)
   let incoming = FixedArray::makei(n, _ => FixedArray::make(@ir.SLOTS, any_bits))
   let plans : Array[Plan] = []
+  // Select fault and store boundaries once, even if a loop changes the
+  // incoming facts. The guided JIT must preserve the checked access
+  // widths, store order and replay PCs chosen for the baseline.
+  let groups = if grouped {
+    Some(
+      blocks.map(b => {
+        baseline(
+          b.steps,
+          group_reads~,
+          group_stores~,
+          group_fields=b.successors.contains(b.pc),
+        )
+      }),
+    )
+  } else {
+    None
+  }
   let queue = []
   fn schedule(index : Int32) -> Unit {
     if !pending[index] {
@@ -104,7 +126,14 @@ pub fn specialize(blocks : Array[@cfg.Block]) -> Array[Plan] {
         guards.push({ slot, mask, expected: b.must, })
       }
     }
-    let parts = analyze(block.steps, true, false, state)
+    let parts = if groups is Some(all) {
+      all[i].map(part => {
+        let (folded, _) = fuse([part.step], 0, 1, state, None)
+        { ..part, step: folded.step, single_page: folded.single_page, }
+      })
+    } else {
+      analyze(block.steps, true, false, state)
+    }
     plans[i] = { parts, guards, }
     let last = parts[parts.length() - 1].step
     let fixed = @cfg.fixed_target(last)
