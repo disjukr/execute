@@ -126,6 +126,42 @@ pub enum Fetched {
 }
 
 ///|
+/// Short Win64 encodings recur at many unrelated PCs. Only the decoder
+/// result is position independent. A lifted step or relative target must
+/// always be resolved at the current PC in the current image.
+pub struct DecodeCache {
+  priv keys : FixedArray[UInt32]
+  priv entries : FixedArray[Fetched?]
+}
+
+///|
+pub fn DecodeCache::new() -> DecodeCache {
+  { keys: FixedArray::make(1024, 0U), entries: FixedArray::make(1024, None), }
+}
+
+///|
+fn DecodeCache::decode(
+  self : DecodeCache,
+  code : Bytes,
+  at : Int32,
+) -> Fetched raise @x86.DecodeError {
+  guard at <= code.length() - 4 else { return Decoded(@x86.decode(code, at)) }
+  let prefix = code.unsafe_read_uint32_le(at)
+  let slot = (prefix ^ (prefix >> 7) ^ (prefix >> 14)).reinterpret_as_int() &
+    1023
+  if self.keys[slot] == prefix && self.entries[slot] is Some(found) {
+    return found
+  }
+  let ins = @x86.decode(code, at)
+  let fetched = Decoded(ins)
+  if ins.len <= 4 {
+    self.keys[slot] = prefix
+    self.entries[slot] = Some(fetched)
+  }
+  fetched
+}
+
+///|
 /// Keep a repeated hit on the interpreter path, outside the raising
 /// decoder. Starts can overlap, so use the exact byte offset.
 #inline
@@ -139,10 +175,12 @@ pub fn Image::known(self : Image, pc : UInt64) -> Fetched? {
 }
 
 ///|
+#inline
 pub fn Image::fetch(
   self : Image,
   pc : UInt64,
   retain : Bool,
+  cache~ : DecodeCache? = None,
 ) -> Fetched raise @x86.DecodeError {
   if self.known(pc) is Some(step) {
     return step
@@ -151,9 +189,11 @@ pub fn Image::fetch(
     raise @x86.Truncated
   }
   let offset = (pc - self.base).to_int()
-  let decoded = Decoded(
-    @x86.decode(self.code, offset, long_mode=self.long_mode),
-  )
+  let decoded = if self.long_mode && cache is Some(c) {
+    c.decode(self.code, offset)
+  } else {
+    Decoded(@x86.decode(self.code, offset, long_mode=self.long_mode))
+  }
   if retain {
     // Only repeated visits allocate a group of cache slots.
     let group = match self.cache[offset >> 7] {

@@ -495,6 +495,7 @@ fn TemplateCache::clear(self : TemplateCache) -> Unit {
 pub fn clear_pages() -> Unit {
   template_cache.clear()
   if live.val is Some(l) {
+    l.cpu.discard_decodes()
     l.pages.clear()
     l.links.fill(None)
     l.warm.fill(None)
@@ -516,6 +517,7 @@ pub fn park() -> Int32 {
   template_cache.clear()
   let mut released = 0
   if live.val is Some(l) {
+    l.cpu.discard_decodes()
     for _, page in l.pages {
       if page.image is Some(_) {
         page.image = None

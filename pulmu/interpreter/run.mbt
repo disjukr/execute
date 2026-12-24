@@ -351,7 +351,10 @@ fn Cpu::advance(
     let mut fetched = if cached is Some(ins) {
       ins
     } else {
-      image.fetch(pc, retain) catch {
+      if direct && image.long_mode && self.cache is None && self.bus is Some(_) {
+        self.cache = Some(@ir.DecodeCache::new())
+      }
+      image.fetch(pc, retain, cache=if direct { self.cache } else { None }) catch {
         e => {
           self.stop = Decode(e)
           return retired

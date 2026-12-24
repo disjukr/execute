@@ -44,6 +44,44 @@ test "cached fetch compares full addresses before using byte offsets" {
 }
 
 ///|
+test "short encodings share only the instruction across snapshots and addresses" {
+  let cache = Some(@ir.DecodeCache::new())
+  let a = @ir.Image::new(b"\xeb\x04\x90\x90", 0x4000UL)
+  let b = @ir.Image::new(a.code, 0x100004000UL)
+  let x = a.fetch(a.base, true, cache~)
+  let y = b.fetch(b.base, true, cache~)
+  assert_true(physical_equal(x, y))
+  assert_true(a.step(a.base).nodes[0] is CodeAddress(0x4006UL))
+  assert_true(b.step(b.base).nodes[0] is CodeAddress(0x100004006UL))
+  // The same direct-mapped slot (674) and the same address. The
+  // displacement differs, and a cache hit must compare the full key.
+  let c = @ir.Image::new(b"\xeb\x02\x93\x90", a.base)
+  ignore(c.fetch(c.base, true, cache~))
+  assert_true(c.step(c.base).nodes[0] is CodeAddress(0x4004UL))
+  let end = @ir.Image::new(b"\xeb", a.base)
+  let failure = Ok(end.fetch(end.base, true, cache~)) catch { e => Err(e) }
+  assert_true(failure is Err(Truncated))
+  assert_eq(end.cached(), 0)
+  let d = @ir.Image::new(b"\x48\x90\x90\x90", a.base)
+  let e = @ir.Image::new(d.code, d.base, long_mode=false)
+  assert_true(d.fetch(d.base, false, cache~) is Decoded({ len: 2, .. }))
+  assert_true(e.fetch(e.base, false, cache~) is Decoded({ len: 1, .. }))
+  for byte in [1, 2] {
+    // Same four-byte prefix, but the instruction needs a fifth byte.
+    let imm = if byte == 1 {
+      b"\xb8\x00\x00\x00\x01"
+    } else {
+      b"\xb8\x00\x00\x00\x02"
+    }
+    let image = @ir.Image::new(imm, a.base)
+    assert_true(
+      image.fetch(a.base, false, cache~) is Decoded({ op: Move(_, Imm(n)), .. }) &&
+      n == byte.to_uint64() << 24,
+    )
+  }
+}
+
+///|
 test "prepared and decoded branches update one history per instruction and snapshot" {
   let image = @ir.Image::new(b"\xc3\xc3", 0x140001000UL)
   let pc = image.base

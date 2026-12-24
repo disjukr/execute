@@ -31,6 +31,7 @@ pub struct Cpu {
   priv mut values : FixedArray[UInt64]
   priv pending : FixedArray[UInt64]
   priv scratch : @ir.StepBuffer?
+  priv mut cache : @ir.DecodeCache?
 }
 
 ///|
@@ -68,7 +69,14 @@ pub fn Cpu::new(
     values,
     pending: FixedArray::make(@ir.SLOTS, 0UL),
     scratch: Some(@ir.StepBuffer::new()),
+    cache: None,
   }
+}
+
+///|
+/// Parked CPUs should not pin any instructions between wakeups.
+pub fn Cpu::discard_decodes(self : Cpu) -> Unit {
+  self.cache = None
 }
 
 ///|
