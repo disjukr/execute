@@ -182,7 +182,7 @@ pub fn Cpu::run(
   self : Cpu,
   image : @ir.Image,
   budget : UInt64,
-  visits~ : Map[UInt64, Int32]? = None,
+  visits~ : Map[UInt64, Ref[Int32]]? = None,
   threshold~ : Int32 = 0,
   one_block~ : Bool = false,
   packed~ : FixedArray[UInt64]? = None,
@@ -203,7 +203,10 @@ pub fn Cpu::run(
       return retired
     }
     if entry && visits is Some(counts) {
-      let count = counts.get(pc).unwrap_or(0)
+      // Reuse the result of the lookup. Never allocate a counter for
+      // a packed entry, or increment it when promotion stops the CPU.
+      let slot = counts.get(pc)
+      let count = if slot is Some(v) { v.val } else { 0 }
       if count < 0 ||
         (packed is Some(bits) && linked(bits, pc)) ||
         (
@@ -226,7 +229,11 @@ pub fn Cpu::run(
         // visit pays for retention until a successful JIT promotion.
         retain = count > 0
         head = pc
-        counts[pc] = count + 1
+        if slot is Some(v) {
+          v.val = count + 1
+        } else {
+          counts[pc] = Ref(1)
+        }
       }
     }
     let fetched = if cached is Some(ins) {
@@ -309,12 +316,12 @@ pub fn Cpu::run(
 /// On a large page of distinct targets the first repeated entry can
 /// be part of a whole group that warmed together. A prior promotion
 /// or more recent repeat disqualifies the rest of the page.
-pub fn first_sweep(counts : Map[UInt64, Int32], image : @ir.Image) -> Bool {
+pub fn first_sweep(counts : Map[UInt64, Ref[Int32]], image : @ir.Image) -> Bool {
   if counts.length() < 32 {
     return false
   }
   for _, n in counts {
-    if n != 1 {
+    if n.val != 1 {
       return false
     }
   }

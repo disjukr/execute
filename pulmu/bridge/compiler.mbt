@@ -5,7 +5,7 @@ priv struct Translation {
   entries : Array[UInt64]
   installed : Map[UInt64, Bool]
   starts : Array[UInt64]
-  mut observed : Map[UInt64, Int32]?
+  mut observed : Map[UInt64, Ref[Int32]]?
   mut neighbor : ((UInt64) -> @ir.Image?)?
   mut leaf : ((UInt64) -> @ir.Image?)?
   mut borrowed : Array[UInt64]?
@@ -160,7 +160,7 @@ pub fn compile(
     None if bind &&
       product.observed is Some(counts) &&
       product.entries.length() > 0 &&
-      counts.get(product.entries[0]) == Some(1) => {
+      counts.get(product.entries[0]) is Some({ val: 1, }) => {
       template_cache.reuse(session.image, sharing, maximum)
       @cfg.discover(
         session.image,

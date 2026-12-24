@@ -40,7 +40,7 @@ priv struct Packed {
 /// Changing compiler input must never replace a guest's architectural state.
 priv struct Page {
   mut image : @ir.Image?
-  visits : Map[UInt64, Int32]
+  visits : Map[UInt64, Ref[Int32]]
   entries : Map[UInt64, Entry]
   mut packed : Packed?
   mut epoch : UInt64
@@ -512,13 +512,14 @@ pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
       // Only open another page for an entry that warmed in step with
       // this root. Give an already selected page room for inner branches.
       let root = product.entries[0]
-      let heat = page.visits.get(root).unwrap_or(0)
+      let heat = if page.visits.get(root) is Some(v) { v.val } else { 0 }
       let sweep = heat == 1 &&
         @interpreter.first_sweep(page.visits, session.image)
       // Several independent entries can warm together through indirect
       // calls. Give them one compilation and one dispatch table. Keep
       // one-off code and much colder paths in the interpreter.
-      for other, seen in page.visits {
+      for other, cell in page.visits {
+        let seen = cell.val
         if other != root &&
           (sweep || (seen >= 2 && seen.to_int64() * 4L >= heat.to_int64())) {
           product.entries.push(other)
@@ -557,7 +558,7 @@ pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
         guard l.pages.get(base) is Some(other) && other.epoch == page.epoch else {
           return None
         }
-        let visits = other.visits.get(pc).unwrap_or(0)
+        let visits = if other.visits.get(pc) is Some(v) { v.val } else { 0 }
         // A new indirect destination may be returning to a caller
         // that has already compiled. Only reopen that page after
         // observing the reverse transition from the exact entry.
@@ -688,7 +689,7 @@ fn install_entry(
         p.size -= 1
       }
     }
-    page.visits[pc] = -1
+    page.visits[pc] = Ref(-1)
     let sample = if l.counters is Some(_) {
       let s : Sample = {
         calls: 0UL,
@@ -860,8 +861,8 @@ fn Live::revisit(
     page.linked_epoch == epoch &&
     page.image is Some(image) &&
     page.visits.get(pc) is Some(count) &&
-    count > 0 &&
-    count < l.warmup else {
+    count.val > 0 &&
+    count.val < l.warmup else {
     return None
   }
   page.interpreted = true

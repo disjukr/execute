@@ -91,7 +91,7 @@ pub fn discover(
   entries : Array[UInt64],
   follow~ : Bool = true,
   paged~ : Bool = false,
-  observed~ : Map[UInt64, Int32]? = None,
+  observed~ : Map[UInt64, Ref[Int32]]? = None,
   neighbor~ : ((UInt64) -> @ir.Image?)? = None,
   continuation~ : UInt64? = None,
   installed~ : Map[UInt64, Bool] = Map([]),
@@ -102,7 +102,7 @@ pub fn discover(
   let decoded : Map[UInt64, @ir.Step] = Map([])
   let sweep = entries.length() > 1 &&
     observed is Some(counts) &&
-    counts.get(entries[0]) == Some(1)
+    counts.get(entries[0]) is Some({ val: 1, })
   // The fetch window may include the first 14 bytes of the next page
   // to finish decoding a split instruction. Only its own page can
   // validate an instruction starting there, including its next byte.
@@ -181,7 +181,7 @@ pub fn discover(
             // the architectural PC to the normal interpreter or link path.
             if observed is Some(counts) &&
               dst - image.base < 4096UL &&
-              counts.get(dst).unwrap_or(0) < 2 {
+              !(counts.get(dst) is Some(n) && n.val >= 2) {
               continue
             }
             enqueue(dst)
