@@ -311,6 +311,19 @@ the vector into two private slots. Both paths consume this same snapshot,
 including when a single lane requires precise arithmetic. An unmasked
 exception leaves the destination and MXCSR untouched.
 
+The [VEX decoder](x86/vex.mbt) handles packed integer arithmetic and
+logic, packed floating add, subtract, multiply, divide and square root,
+vector moves, byte permutations, immediate shuffles, unpacking and the
+two vector clear instructions. It leaves other extensions to the usual
+unsupported-instruction exit. Guest feature reporting is unchanged.
+The [lifter](ir/vex.mbt) uses two 128-bit operations for a 256-bit vector.
+It checks the complete memory range before either half can commit and
+tests the union of newly raised exceptions against the original MXCSR.
+A VEX.128 register destination clears its upper half. Legacy SSE retains it.
+The Wasm emitter keeps up to eight packed intermediates in vector locals
+and extracts individual words on demand. Signed dword to double conversion
+is exact and requires no floating-point status calls.
+
 For a [loop on a single data page](interpreter/loop.mbt), Tier 0 can use
 one translation and lock for several visits. Every memory operand must
 have a fixed displacement from the same unchanged register. Before each
