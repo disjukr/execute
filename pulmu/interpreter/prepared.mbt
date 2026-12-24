@@ -126,6 +126,19 @@ priv enum Action {
   AluImm(@x86.Alu, Int32, UInt64, Int32)
   Calculate(@x86.Alu, Int32, Int32, UInt64, Int32)
   TestReg(Int32, UInt64, Int32)
+  TestJump(Int32, UInt64, Int32, Bool, UInt64, UInt64)
+  ReadJump(
+    UInt64,
+    Int32,
+    UInt64,
+    Int32,
+    Int32,
+    UInt64,
+    Int32,
+    Bool,
+    UInt64,
+    UInt64,
+  )
   Clear(Int32, UInt64)
   Push(UInt64, UInt64, Int32)
   Pop(UInt64, Int32)
@@ -512,6 +525,9 @@ fn WarmPage::record(
   }
   let repeat = repetition(steps, exit, pc, transfers)
   simplify_flags(steps)
+  if repeat is None {
+    fuse_zero_jump(steps, exit)
+  }
   for action in steps {
     match action {
       Copy(dst, src, _) if dst >= @ir.XMM || src >= @ir.XMM =>
@@ -645,6 +661,19 @@ fn[M : ReplayMemory] Cpu::replay(
       TestReg(dst, mask, bits) => {
         set_szp(v, v[dst] & mask, bits)
         clear_carries(v)
+      }
+      TestJump(dst, mask, bits, zero, next, target) =>
+        return run.zero_jump(v, v[dst] & mask, bits, zero, next, target)
+      ReadJump(pc, base, d, bytes, dst, mask, bits, zero, next, target) => {
+        let x = memory.read_at(bus, effective(v, base, d), bytes)
+        if self.stop is ReadFault(_) {
+          v[@ir.PC] = pc
+          return i.to_uint64()
+        }
+        if dst >= 0 {
+          v[dst] = x
+        }
+        return run.zero_jump(v, x & mask, bits, zero, next, target)
       }
       Clear(dst, keep) => {
         v[dst] = v[dst] & keep
@@ -798,21 +827,7 @@ fn[M : ReplayMemory] Cpu::replay(
   }
   match run.exit {
     Next(pc) | Go(pc) => v[@ir.PC] = pc
-    Branch(next, cc, target) => {
-      let yes = taken(v, cc)
-      v[@ir.PC] = if yes { target } else { next }
-      // Count only evaluated conditions. A collapsed induction loop
-      // retires additional trips without evaluating their flags.
-      if run.samples == 256 &&
-        ((yes && run.taken != 256) || (!yes && run.taken != 0)) {
-        run.samples = 128
-        run.taken = run.taken >> 1
-      }
-      if run.samples < 256 {
-        run.samples += 1
-        run.taken += yes.to_int()
-      }
-    }
+    Branch(next, cc, target) => return run.branch(v, taken(v, cc), next, target)
     Call(pc, next, target) => {
       if !self.push(bus, next) {
         v[@ir.PC] = pc

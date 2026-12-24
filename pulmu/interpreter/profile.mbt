@@ -18,9 +18,11 @@ fn sample_actions(c : FixedArray[UInt64], run : Run) -> Unit {
       if !run.steps.is_empty() {
         match run.steps[run.steps.length() - 1] {
           TestReg(_, _, _)
+          | TestJump(_, _, _, _, _, _)
           | AluImm(Cmp | Test, _, _, _)
           | AluReg(Cmp | Test, _, _, _) => c[33] += 1UL
           CompareMem(_, _, _, _, _, _)
+          | ReadJump(_, _, _, _, _, _, _, _, _, _)
           | CompareReg(_, _, _, _, _, _)
           | AluLoad(_, Cmp | Test, _, _, _, _) => c[34] += 1UL
           _ => ()
@@ -42,6 +44,7 @@ fn sample_actions(c : FixedArray[UInt64], run : Run) -> Unit {
   for i = 0; i < run.steps.length(); i = i + 1 {
     match run.steps[i] {
       Load(_, _, base, _, _)
+      | ReadJump(_, base, _, _, _, _, _, _, _, _)
       | ReadExtend(_, _, base, _, _, _, _)
       | AluLoad(_, _, _, base, _, _)
       | CompareMem(_, _, base, _, _, _)
