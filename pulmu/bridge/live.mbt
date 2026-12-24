@@ -684,6 +684,12 @@ pub fn baseline_hint(i : Int32) -> Int32 {
 }
 
 ///|
+#export_name("measureCompile")
+pub fn measure_compile(mark : FuncRef[(Int32, Int32) -> Unit]) -> Unit {
+  observe_compile.val = Some(fn(stage, count) { mark(stage, count) })
+}
+
+///|
 /// Only the origin page can be shared by a single-page job. A parked
 /// interpreter may have dropped its image since the original request.
 #export_name("localEdges")

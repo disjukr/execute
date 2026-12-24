@@ -11,8 +11,9 @@ export function collectPulmu(target: object) {
   const tiers = {tier1:0, tier2:0, aot:0};
   const packs = {files:[] as string[], extra:0, compressed:0, size:0, elapsed:0};
   const counts = ["nodes","live","blocks","scans","fallthroughs","constants","branches","pruned","loops",
-    "reused","transfers","guards","memoryPhis","subranges","hoisted","hoistedProbes"] as const;
-  const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0,
+    "reused","transfers","guards","memoryPhis","subranges","hoisted","hoistedProbes",
+    "checks","writes","instructions","groups"] as const;
+  const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, dispatchMs:0, sourceBytes:0, subscribers:0,
     ...Object.fromEntries(counts.map(name => [name,0])) as Record<typeof counts[number],number>,
     timings:{} as Record<string,number>};
   const pool = {jobs:0,elapsed:0,built:0,restored:0,unsupported:0,unchanged:0,failed:0,cancelled:0,abandoned:0,
@@ -110,14 +111,17 @@ export function collectPulmu(target: object) {
         ++pool.promotions;
         pool.promotionMs += event.elapsed;
       }
-      return;
+      if (!event.metrics) return;
+      compilation.subscribers += event.subscribers ?? 0;
+      compilation.sourceBytes += event.sourceBytes ?? 0;
     }
-    if ((event.kind === "pulmuCompiled" || event.kind === "pulmuCycle") && event.metrics) {
+    if ((event.kind === "pulmuCompiled" || event.kind === "pulmuCycle" || event.kind === "pulmuJob") && event.metrics) {
       const m = event.metrics;
       ++compilation.jobs;
       compilation.wasmBytes += m.wasmBytes;
       compilation.browserMs += m.browserMs;
       compilation.queueMs += m.queueMs ?? 0;
+      compilation.dispatchMs += m.dispatchMs ?? 0;
       compilation.peak = Math.max(compilation.peak, m.parallel ?? 0);
       if (m.lookupMs !== undefined) {
         ++cache.lookups;
@@ -127,6 +131,7 @@ export function collectPulmu(target: object) {
       for (const [pass,ms] of Object.entries(m.timings))
         compilation.timings[pass] = (compilation.timings[pass] ?? 0) + ms;
     }
+    if (event.kind === "pulmuJob") return;
     if (event.kind === "pulmuStats") {
       const thread = event.group + "/" + event.pid + "/" + event.tid;
       threads.set(thread,event);

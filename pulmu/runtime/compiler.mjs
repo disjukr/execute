@@ -9,6 +9,7 @@ export const VERSIONED_LOCKS = 2;
 export class Compiler {
   #vm;
   #next;
+  static #observer;
   constructor(module) {
     this.#vm = new WebAssembly.Instance(module).exports;
   }
@@ -36,6 +37,38 @@ export class Compiler {
   }
 
   probe(pc) { return this.#vm.probe(pc); }
+
+  // WasmGC accepts a typed function reference. Wrap the optional JS
+  // observer once per worker, leaving ordinary compiler instances free
+  // of timing imports. The two i32 arguments are a stage and a counter.
+  measureNext() {
+    const timings = {}, metrics = {timings};
+    const stages = ["input","discover","prepare","layout","specialize","describe","emit","assemble"];
+    const counts = ["nodes","checks","loops","branches","writes","instructions","live","guards","groups"];
+    let last;
+    if (this.#vm.measureCompile) {
+      // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))
+      Compiler.#observer ??= new WebAssembly.Module(Uint8Array.of(
+        0,97,115,109,1,0,0,0, 1,6,1,96,2,127,127,0,
+        2,7,1,1,101,1,116,0,0, 7,5,1,1,116,0,0));
+      const { t } = new WebAssembly.Instance(Compiler.#observer, {e:{t(stage, count) {
+        if (stage >= stages.length) {
+          metrics[counts[stage - stages.length]] = count;
+          return;
+        }
+        const now = performance.now();
+        if (stage === 1) metrics.blocks = count;
+        timings[stages[stage]] = now - last;
+        last = now;
+      }}}).exports;
+      this.#vm.measureCompile(t);
+    }
+    last = performance.now();
+    return end => {
+      timings.output = end - last;
+      return metrics;
+    };
+  }
 
   // Older adapters take the version callback directly. A missing
   // generation source disables linked execution on both adapters.

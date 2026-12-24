@@ -31,6 +31,11 @@ let product : Translation = {
 let process_epoch : Ref[UInt64] = Ref(0UL)
 
 ///|
+/// Optional, one-shot observer for a background compile. The compiler
+/// itself stays import-free on all targets. See Compiler.measureNext.
+let observe_compile : Ref[((Int32, Int32) -> Unit)?] = Ref(None)
+
+///|
 /// One background job can reconstruct a hot region from several fetch
 /// windows. All addresses in this map use the worker's synthetic origin.
 let region_pages : Map[UInt64, @ir.Image] = Map([])
@@ -151,6 +156,11 @@ pub fn compile(
   bind_templates : Bool,
 ) -> Int32 {
   template_cache.variants.clear()
+  let measure = observe_compile.val
+  observe_compile.val = None
+  if measure is Some(mark) {
+    mark(0, 0)
+  }
   let regional = !region_pages.is_empty()
   if regional {
     // Entries give all block boundaries. A cross-page branch can only
@@ -221,6 +231,9 @@ pub fn compile(
     None => discover(product.entries)
   }
   let reused = !template_cache.variants.is_empty()
+  if measure is Some(mark) {
+    mark(1, blocks.length())
+  }
   if regional && tier == 2 {
     // Specialize along the hot entry. Any direct entry into an interior
     // block still goes through the dispatcher's independent guards.
@@ -279,6 +292,9 @@ pub fn compile(
     }
   }
   product.borrowed = None
+  if measure is Some(mark) {
+    mark(2, 0)
+  }
   if templates is Some(groups) {
     product.bytes = b""
     return template_cache.emit(groups, session.image, sharing, maximum)
@@ -290,6 +306,7 @@ pub fn compile(
       blocks,
       maximum,
       optimize=tier >= 2,
+      measure~,
       epoch_address=process_epoch.val,
       epoch_global=regional && region_atomic.val,
       outline~,

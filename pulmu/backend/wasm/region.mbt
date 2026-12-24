@@ -454,6 +454,7 @@ pub fn emit(
   blocks : Array[@cfg.Block],
   maximum : UInt64,
   optimize~ : Bool = false,
+  measure~ : ((Int32, Int32) -> Unit)? = None,
   epoch_address~ : UInt64 = 0UL,
   epoch_global~ : Bool = false,
   outline~ : Bool = false,
@@ -568,6 +569,9 @@ pub fn emit(
   }
   let group_reads = short_access && (versioned || !shared)
   let group_stores = group_reads && !mapped && series is None
+  if measure is Some(mark) {
+    mark(3, 0)
+  }
   let plans = if optimize && paged && deopt {
     Some(
       @optimize.specialize(
@@ -590,6 +594,11 @@ pub fn emit(
     Some(@cfg.return_sites(blocks, labels))
   } else {
     None
+  }
+  if measure is Some(mark) {
+    mark(4, 0)
+    describe(blocks, plans, mark)
+    mark(5, 0)
   }
   for index, block in blocks {
     c.pinned = false
@@ -998,5 +1007,65 @@ pub fn emit(
   c.get(FUEL)
   c.op(0x7d)
   c.op(0x0b)
-  c.finish(maximum, private_memory)
+  if measure is Some(mark) {
+    mark(6, 0)
+  }
+  let wasm = c.finish(maximum, private_memory)
+  if measure is Some(mark) {
+    mark(7, 0)
+  }
+  wasm
+}
+
+///|
+/// Count source nodes only on measured jobs. Never run another SSA or
+/// grouping pass to collect metrics about a baseline.
+fn describe(
+  blocks : Array[@cfg.Block],
+  plans : Array[@optimize.Plan]?,
+  mark : (Int32, Int32) -> Unit,
+) -> Unit {
+  let mut nodes = 0
+  let mut checks = 0
+  let mut loops = 0
+  let mut branches = 0
+  let mut writes = 0
+  let mut instructions = 0
+  for block in blocks {
+    if block.successors.contains(block.pc) {
+      loops += 1
+    }
+    instructions += block.steps.length()
+    for step in block.steps {
+      nodes += step.nodes.length()
+      writes += step.writes.length()
+      branches += step.branches.to_int()
+      for node in step.nodes {
+        if node is Check(_, _, _, _) {
+          checks += 1
+        }
+      }
+    }
+  }
+  mark(8, nodes)
+  mark(9, checks)
+  mark(10, loops)
+  mark(11, branches)
+  mark(12, writes)
+  mark(13, instructions)
+  if plans is Some(flow) {
+    let mut live = 0
+    let mut guards = 0
+    let mut groups = 0
+    for plan in flow {
+      guards += plan.guards.length()
+      for part in plan.parts {
+        live += part.step.nodes.length()
+        groups += (part.grouped_reads || part.grouped_stores).to_int()
+      }
+    }
+    mark(14, live)
+    mark(15, guards)
+    mark(16, groups)
+  }
 }
