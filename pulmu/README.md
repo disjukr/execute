@@ -28,7 +28,9 @@ node lib/tests/pulmu-process.mjs build/pulmu-process
 Use a separate output directory for each engine. The standalone build
 uses Execute's existing PE loader, virtual memory, services and Wine
 libraries. It skips the kwemu build, the Zig CPU and the legacy AOT packs.
-It embeds the self-contained MoonBit WasmGC compiler in the
+The build and CPU tests run Binaryen's `wasm-opt -O3` once on the
+MoonBit WasmGC bridge, which contains the interpreter and compiler.
+The standalone build embeds that module in the
 `execute.pulmu` section of `assets/process.wasm`. Workers receive it with
 the process image. The process test reads only that build, checks the
 CPU imports and runs PE files including the UCRT, heap, dispatch and
