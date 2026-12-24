@@ -268,6 +268,7 @@ void vm_defer_image(struct vm_image *image, uintptr_t va, unsigned offset, size_
  * Only executable mapping changes or code writes invalidate a fetch
  * snapshot. Sections always need a fresh lease. */
 static uint64_t code_version;
+static uint64_t code_mapping_version;
 static uint64_t executable_sections;
 /* Only the mapping writer changes these stamps. A collision can require
  * another byte comparison, never validate an unrelated executable page. */
@@ -281,6 +282,15 @@ static unsigned executable_bucket(uint64_t va)
 EXPORT("pulmuEpoch") uint64_t pulmu_epoch(void)
 {
     return __atomic_load_n(&code_version,__ATOMIC_ACQUIRE);
+}
+
+/* Private read-only instruction bytes proven by pulmu_code_current
+ * cannot change under the same executable mappings. The process holds
+ * a read lease for the full CPU invocation. Writes to RWX pages and
+ * sections still advance code_version on their normal paths. */
+EXPORT("pulmuMappingEpoch") uint64_t pulmu_mapping_epoch(void)
+{
+    return __atomic_load_n(&code_mapping_version,__ATOMIC_ACQUIRE);
 }
 
 /* Private linked regions can sample this aligned word in Memory64
@@ -301,7 +311,9 @@ static void code_mapping(uint64_t va,uint64_t before,uint64_t after)
     if (!((before|after)&execute)) return;
     if ((before&execute) && (before&PTE_SECTION)) --executable_sections;
     if ((after&execute) && (after&PTE_SECTION)) ++executable_sections;
-    executable_map_stamps[executable_bucket(va)]=__atomic_add_fetch(&code_version,1,__ATOMIC_RELEASE);
+    const uint64_t stamp=__atomic_add_fetch(&code_version,1,__ATOMIC_RELEASE);
+    executable_map_stamps[executable_bucket(va)]=stamp;
+    __atomic_store_n(&code_mapping_version,stamp,__ATOMIC_RELEASE);
 }
 
 /* The caller has a snapshot with execute permission at base from this

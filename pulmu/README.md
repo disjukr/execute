@@ -267,6 +267,16 @@ supply its nonzero byte offset in `epochAddress`. The word must live
 outside guest mappings, frames and locks for the CPU's entire lifetime.
 Only the local adapter and private multi-page regions use that address.
 
+Windows also supplies a typed `mappingEpoch() -> i64` under the CPU's
+mapping read lease. A nonzero value must stay constant for the entire
+call and advance along with `epoch()` whenever an executable mapping
+or its permissions change. A successful `codeCurrent(base, epoch)`
+must certify that the entire fetch window stays immutable for that
+mapping generation. Only
+then can a link survive unrelated writes to executable memory. Every
+borrowed page must pass the same test. The CPU still checks the regular
+code epoch on transfers and delivers the current value to generated code.
+
 The Windows adapter caches successful private data translations on
 the execution CPU. Each tag records read and write access separately
 and names the physical page and its synchronization stripe. The CPU

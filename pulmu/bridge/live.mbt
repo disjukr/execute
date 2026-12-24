@@ -45,6 +45,9 @@ priv struct Page {
   mut packed : Packed?
   mut epoch : UInt64
   mut linked_epoch : UInt64
+  // Only a successful check of this page and all borrowed snapshots
+  // can certify private immutable code. Zero disables reuse.
+  mut immutable_at : UInt64
   mut interpreted : Bool
   mut exit_pc : UInt64?
   mut dependencies : Bool
@@ -60,6 +63,7 @@ priv struct Link {
   mut arg : UInt64
   mut pc : UInt64
   mut epoch : UInt64
+  mut immutable_at : UInt64
   mut page : Page
   mut target : Entry
   mut code : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64]
@@ -93,6 +97,9 @@ priv struct Live {
   links : FixedArray[Link?]
   next : FuncRef[(UInt64, UInt64) -> UInt64]
   mut current : FuncRef[(UInt64, UInt64) -> Bool]?
+  mut mapping : FuncRef[() -> UInt64]?
+  mut last_epoch : UInt64
+  mut last_mapping : UInt64
   mut pending : Bool
   mut warmup : Int32
   mut caller : UInt64
@@ -164,6 +171,9 @@ pub fn connect(
     links: FixedArray::make(LINK_COUNT, None),
     next,
     current: None,
+    mapping: None,
+    last_epoch: 0UL,
+    last_mapping: 0UL,
     pending: false,
     warmup: 0,
     caller: 0UL,
@@ -190,6 +200,14 @@ pub fn connect_move(
 ) -> Unit {
   if live.val is Some(l) && l.bus.versioned {
     l.bus.access = Some(access)
+  }
+}
+
+///|
+#export_name("connectMapping")
+pub fn connect_mapping(read : FuncRef[() -> UInt64]) -> Unit {
+  if live.val is Some(l) {
+    l.mapping = Some(read)
   }
 }
 
@@ -224,6 +242,7 @@ fn Live::ensure(self : Live, base : UInt64, epoch : UInt64) -> Page {
     interpreted: false,
     exit_pc: None,
     linked_epoch: epoch,
+    immutable_at: 0UL,
     dependencies: false,
     borrowed: [],
     epoch,
@@ -247,6 +266,7 @@ fn Live::refill(
   epoch : UInt64,
   slot : Int32,
   link : Link?,
+  mapping : UInt64,
 ) -> Link? {
   let base = pc & 0xfffffffffffff000UL
   // Replacing an entry and dropping a page both unlink the PC. A
@@ -258,7 +278,9 @@ fn Live::refill(
     guard self.pages.get(base) is Some(page) else { return None }
     page
   }
-  if page.linked_epoch != epoch {
+  if mapping != 0UL && page.immutable_at == mapping {
+    page.linked_epoch = epoch
+  } else if page.linked_epoch != epoch {
     guard self.current is Some(current) && current(base, page.epoch) else {
       return None
     }
@@ -274,9 +296,11 @@ fn Live::refill(
     // Share the proof only with other links on the same page.
     // Compilers still require the host and page.epoch to agree.
     page.linked_epoch = epoch
+    page.immutable_at = mapping
   }
   if link is Some(c) && c.pc == pc {
     c.epoch = epoch
+    c.immutable_at = page.immutable_at
     return Some(c)
   }
   guard page.lookup(pc) is Some(target) else { return None }
@@ -284,6 +308,7 @@ fn Live::refill(
   if link is Some(c) {
     c.pc = pc
     c.epoch = epoch
+    c.immutable_at = page.immutable_at
     c.page = page
     c.target = target
     c.code = target.code
@@ -294,6 +319,7 @@ fn Live::refill(
     self.links[slot] = Some({
       pc,
       epoch,
+      immutable_at: page.immutable_at,
       page,
       target,
       code: target.code,
@@ -333,6 +359,7 @@ pub fn link_page(
   let page = l.ensure(base, epoch)
   if dependencies {
     page.dependencies = true
+    page.immutable_at = 0UL
   }
   if packed && l.counters is None && page.packed is None {
     page.packed = Some({
@@ -398,6 +425,8 @@ pub fn clear_pages() -> Unit {
   if live.val is Some(l) {
     l.pages.clear()
     l.links.fill(None)
+    l.last_epoch = 0UL
+    l.last_mapping = 0UL
     l.pending = false
     l.ready.clear()
     l.pairs.clear()
@@ -564,6 +593,7 @@ pub fn borrow(base : UInt64, other : UInt64) -> Unit {
       page.borrowed.push(other)
     }
     page.dependencies = true
+    page.immutable_at = 0UL
   }
 }
 
@@ -864,6 +894,7 @@ pub fn validate_page(base : UInt64, epoch : UInt64) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
     page.epoch = epoch
     page.linked_epoch = epoch
+    page.immutable_at = 0UL
   }
 }
 
@@ -981,15 +1012,25 @@ pub fn run_chain(
   // a compiled entry, a precise stop or a return to the dispatcher.
   let epoch_word = process_epoch.val
   let continuous = epoch_word != 0UL
+  // Mapping changes also advance the code epoch. Cache the slower
+  // clock across calls for that epoch. Always pass the code epoch
+  // to generated code and check it at each edge.
+  if epoch != l.last_epoch && l.mapping is Some(read) {
+    l.last_epoch = epoch
+    l.last_mapping = read()
+  }
+  let mapping = l.last_mapping
   while true {
     // Keep a hit in the loop. Only cross the map and allocate a link
-    // when this slot did not name the exact PC and mapping generation.
+    // when this slot cannot prove the PC's executable bytes are current.
     let slot = link_index(pc)
     let link = links[slot]
-    let resolved = if link is Some(c) && c.pc == pc && c.epoch == epoch {
+    let resolved = if link is Some(c) &&
+      c.pc == pc &&
+      (c.epoch == epoch || (mapping != 0UL && c.immutable_at == mapping)) {
       link
     } else {
-      l.refill(pc, epoch, slot, link)
+      l.refill(pc, epoch, slot, link, mapping)
     }
     let n = if resolved is Some(entry) {
       if resident {
