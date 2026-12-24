@@ -85,6 +85,11 @@ pub fn seal(base : UInt64, long_mode : Bool) -> Unit {
 let inputs : FixedArray[@ir.Image?] = FixedArray::make(64, None)
 
 ///|
+/// Share only position-independent decodes across unrelated snapshots
+/// in this compiler worker. Never retain the live CPU's page history.
+let worker_decodes : Ref[@ir.DecodeCache?] = Ref(None)
+
+///|
 #export_name("sealWorker")
 pub fn seal_worker(base : UInt64, long_mode : Bool, hash : Int32) -> Int32 {
   if session.code.length() > 4110 {
@@ -103,7 +108,15 @@ pub fn seal_worker(base : UInt64, long_mode : Bool, hash : Int32) -> Int32 {
     session.image = image
     return image.cached()
   }
-  session.image = @ir.Image::new(code, base, long_mode~)
+  if long_mode && worker_decodes.val is None {
+    worker_decodes.val = Some(@ir.DecodeCache::new())
+  }
+  session.image = @ir.Image::new(
+    code,
+    base,
+    long_mode~,
+    decoder=worker_decodes.val,
+  )
   0
 }
 

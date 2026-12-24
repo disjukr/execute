@@ -53,8 +53,10 @@ test "short encodings share only the instruction across snapshots and addresses"
   assert_true(physical_equal(x, y))
   assert_true(a.step(a.base).nodes[0] is CodeAddress(0x4006UL))
   assert_true(b.step(b.base).nodes[0] is CodeAddress(0x100004006UL))
-  // The same direct-mapped slot (674) and the same address. The
-  // displacement differs, and a cache hit must compare the full key.
+  // A different instruction in the same two-byte slot (53).
+  let collision = @ir.Image::new(b"\x89\x02\x90\x90", a.base, decoder=cache)
+  assert_false(physical_equal(collision.fetch(a.base, false), x))
+  // A changed displacement at the same address still needs a new decode.
   let c = @ir.Image::new(b"\xeb\x02\x93\x90", a.base)
   ignore(c.fetch(c.base, true, cache~))
   assert_true(c.step(c.base).nodes[0] is CodeAddress(0x4004UL))
@@ -78,6 +80,50 @@ test "short encodings share only the instruction across snapshots and addresses"
       image.fetch(a.base, false, cache~) is Decoded({ op: Move(_, Imm(n)), .. }) &&
       n == byte.to_uint64() << 24,
     )
+  }
+}
+
+///|
+test "reusing a short instruction ignores exactly the following instruction" {
+  let decoder = Some(@ir.DecodeCache::new())
+  for
+    (a, b) in [
+      (b"\xc3\x00\x00\x00", b"\xc3\xff\xff\xff"),
+      (b"\x75\x18\x00\x00", b"\x75\x18\x55\x77"),
+      (b"\x48\x89\xc8\x00", b"\x48\x89\xc8\xcc"),
+    ] {
+    let first = @ir.Image::new(a, 0UL, decoder~)
+    let other = @ir.Image::new(b, 8192UL, decoder~)
+    assert_true(
+      physical_equal(first.fetch(0UL, true), other.fetch(8192UL, true)),
+    )
+  }
+  let a = @ir.Image::new(b"\x48\x83\xc0\x01", 0UL, decoder~)
+  let b = @ir.Image::new(b"\x48\x83\xc0\x02", 0UL, decoder~)
+  guard a.fetch(0UL, true) is Decoded(first) else { fail("first") }
+  guard b.fetch(0UL, true) is Decoded(second) else { fail("second") }
+  assert_false(first == second)
+}
+
+///|
+test "vary the suffix of every two-byte prefix in a shared decoder" {
+  let decoder = Some(@ir.DecodeCache::new())
+  let bytes : Array[Byte] = Array::make(16, 0)
+  for prefix in 0..<65536 {
+    bytes[0] = (prefix >> 8).to_byte()
+    bytes[1] = (prefix & 255).to_byte()
+    for suffix in [0, 255] {
+      bytes[2] = suffix.to_byte()
+      bytes[3] = (255 - suffix).to_byte()
+      let image = @ir.Image::new(Bytes::from_array(bytes[:]), 0UL, decoder~)
+      let direct = Ok(@x86.decode(image.code, 0)) catch { e => Err(e) }
+      let cached = Ok(image.fetch(0UL, false)) catch { e => Err(e) }
+      match (direct, cached) {
+        (Ok(a), Ok(Decoded(b))) => assert_true(a == b)
+        (Err(a), Err(b)) => assert_true(a == b)
+        _ => fail("different decoding for prefix \{prefix}")
+      }
+    }
   }
 }
 

@@ -7,6 +7,7 @@ pub struct Image {
   code : Bytes
   base : UInt64
   long_mode : Bool
+  priv decoder : DecodeCache?
   priv cache : FixedArray[FixedArray[Fetched?]?]
   priv mut step_count : Int32
   priv mut returns : Int32
@@ -18,11 +19,13 @@ pub fn Image::new(
   code : Bytes,
   base : UInt64,
   long_mode~ : Bool = true,
+  decoder~ : DecodeCache? = None,
 ) -> Image {
   {
     code,
     base,
     long_mode,
+    decoder,
     cache: FixedArray::make((code.length() >> 7) + 1, None),
     step_count: 0,
     returns: -1,
@@ -188,13 +191,22 @@ pub enum Fetched {
 /// result is position independent. A lifted step or relative target must
 /// always be resolved at the current PC in the current image.
 pub struct DecodeCache {
+  priv single : FixedArray[Fetched?]
+  priv pairs : FixedArray[Fetched?]
+  priv tags : FixedArray[UInt32]
   priv keys : FixedArray[UInt32]
   priv entries : FixedArray[Fetched?]
 }
 
 ///|
 pub fn DecodeCache::new() -> DecodeCache {
-  { keys: FixedArray::make(1024, 0U), entries: FixedArray::make(1024, None), }
+  {
+    single: FixedArray::make(256, None),
+    pairs: FixedArray::make(512, None),
+    tags: FixedArray::make(512, 0U),
+    keys: FixedArray::make(1024, 0U),
+    entries: FixedArray::make(1024, None),
+  }
 }
 
 ///|
@@ -205,16 +217,38 @@ fn DecodeCache::decode(
 ) -> Fetched raise @x86.DecodeError {
   guard at <= code.length() - 4 else { return Decoded(@x86.decode(code, at)) }
   let prefix = code.unsafe_read_uint32_le(at)
-  let slot = (prefix ^ (prefix >> 7) ^ (prefix >> 14)).reinterpret_as_int() &
-    1023
-  if self.keys[slot] == prefix && self.entries[slot] is Some(found) {
+  // The decoder is deterministic for the same mode and instruction
+  // bytes. Bytes belonging to the next instruction need not match.
+  let first = (prefix & 255U).reinterpret_as_int()
+  if self.single[first] is Some(found) {
+    return found
+  }
+  let pair = prefix & 65535U
+  let short = ((pair * 0x9e3779b1U) >> 23).reinterpret_as_int()
+  if self.tags[short] == pair && self.pairs[short] is Some(found) {
+    return found
+  }
+  let slot = (((prefix & 0xffffffU) * 0x9e3779b1U) >> 22).reinterpret_as_int()
+  if self.entries[slot] is Some(Decoded(ins) as found) &&
+    (
+      self.keys[slot] == prefix ||
+      (ins.len == 3 && ((self.keys[slot] ^ prefix) & 0xffffffU) == 0U)
+    ) {
     return found
   }
   let ins = @x86.decode(code, at)
   let fetched = Decoded(ins)
-  if ins.len <= 4 {
-    self.keys[slot] = prefix
-    self.entries[slot] = Some(fetched)
+  match ins.len {
+    1 => self.single[first] = Some(fetched)
+    2 => {
+      self.tags[short] = pair
+      self.pairs[short] = Some(fetched)
+    }
+    3 | 4 => {
+      self.keys[slot] = prefix
+      self.entries[slot] = Some(fetched)
+    }
+    _ => ()
   }
   fetched
 }
@@ -247,7 +281,8 @@ pub fn Image::fetch(
     raise @x86.Truncated
   }
   let offset = (pc - self.base).to_int()
-  let decoded = if self.long_mode && cache is Some(c) {
+  let decoder = if cache is Some(_) { cache } else { self.decoder }
+  let decoded = if self.long_mode && decoder is Some(c) {
     c.decode(self.code, offset)
   } else {
     Decoded(@x86.decode(self.code, offset, long_mode=self.long_mode))
