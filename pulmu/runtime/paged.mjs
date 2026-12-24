@@ -465,6 +465,12 @@ export class PagedCpu {
     const threshold = region.channel?.promote && artifact.tier === 1 && !artifact.rank
       ? BigInt(this.#options.promoteAfter ?? Math.max(1, Math.ceil(artifact.compileMs * 8e6)))
       : 0n;
+    if (threshold && this.#warmGroups) {
+      // Preserve reachable offsets, not just hot roots. Making every
+      // block a root would erase the facts proved by its predecessors.
+      entry.starts = artifact.starts;
+      entry.indirect = artifact.indirect;
+    }
     // Only consider ordinary baseline entries with no pending promotion.
     // Published modules carry page-relative starts. Local ones can also
     // include private code borrowed from other pages.
@@ -579,9 +585,13 @@ export class PagedCpu {
     const profile = this.#offload && this.#compiler.baselineProfile(pc, base, bindTemplates);
     if (profile) {
       const installed = Array.from(region.entries.keys(), start => Number(start - base));
+      // The client's postMessage transfers the hints buffer. Keep only
+      // local indirect predictions for upgrades after the CPU is parked.
+      const indirect = region.channel?.promote
+        ? profile.hints.filter(hint => hint & (1 << 24)) : undefined;
       const request = { ...profile, bytes:region.code, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
       this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes}) => {
-        this.#accept(base, region, { module, starts, deopt, tier:1, compileMs });
+        this.#accept(base, region, { module, starts, deopt, tier:1, compileMs, indirect });
         this.#options.onCompile?.({ pc, base, size:wasmBytes, entries:region.entries.size });
       });
       this.#requested(pc, base, region);
@@ -849,8 +859,16 @@ export class PagedCpu {
     if (this.#next && this.#options.pages && this.#options.pages.promotions !== false) {
       for (let i = this.#live.hotCount(); i; --i) {
         const pc = unsigned(this.#live.takeHot());
-        const region = this.#regions.get(pc & MASK);
-        if (region?.entries.get(pc)?.tier === 1) region.channel?.promote?.(Number(pc & 4095n));
+        const base = pc & MASK, region = this.#regions.get(base);
+        const entry = region?.entries.get(pc);
+        if (entry?.tier !== 1 || !region.channel?.promote) continue;
+        let hints;
+        if (entry.starts) {
+          const n = this.#live.localEdges?.(base) ?? 0;
+          const edges = n ? Array.from({length:n}, (_, k) => this.#live.baselineHint(k)) : entry.indirect ?? [];
+          hints = Uint32Array.from([...entry.starts, ...edges]);
+        }
+        region.channel.promote(Number(pc - base), hints);
       }
     }
     return retired;

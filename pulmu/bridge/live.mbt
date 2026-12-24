@@ -684,6 +684,25 @@ pub fn baseline_hint(i : Int32) -> Int32 {
 }
 
 ///|
+/// Only the origin page can be shared by a single-page job. A parked
+/// interpreter may have dropped its image since the original request.
+#export_name("localEdges")
+pub fn local_edges(base : UInt64) -> Int32 {
+  baseline_hints.clear()
+  if live.val is Some(l) &&
+    l.pages.get(base) is Some(page) &&
+    page.image is Some(image) {
+    image.each_indirect(fn(offset, target) {
+      let delta = target - base
+      if delta < 4096UL {
+        baseline_hints.push(INDIRECT_HINT | (offset << 12) | delta.to_int())
+      }
+    })
+  }
+  baseline_hints.length()
+}
+
+///|
 /// Reconstruct only local control flow. An unpredicted destination
 /// always exits through the actual PC in the architectural frame.
 #export_name("applyBaselineHint")
