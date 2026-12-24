@@ -25,15 +25,27 @@ fn Code::spin(self : Code, word : Int32, stamp~ : Int32 = STAMP) -> Unit {
   }
   self.raw(b"\x03\x40")
   if self.versioned {
+    if self.short_access {
+      // Reuse the polled generation as the expected value. Only a
+      // successful compare-exchange can supply the stamp for release.
+      self.get(word)
+      self.raw(b"\xfe\x11\x03\x00")
+      self.tee(stamp)
+      self.raw(b"\xa7\x41\x01\x71\x0d\x00")
+      self.get(word)
+      self.get(stamp)
+      self.get(stamp)
+      self.raw(b"\x42\x01\x84\xfe\x49\x03\x00")
+      self.get(stamp)
+      self.raw(b"\x52\x0d\x00\x0b")
+      return
+    }
     // Odd means exclusive ownership. Leave the generation intact.
     self.get(word)
     self.raw(b"\xfe\x11\x03\x00\xa7\x41\x01\x71\x0d\x00")
     self.get(word)
     self.lit(1UL)
     self.raw(b"\xfe\x34\x03\x00")
-    if self.short_access {
-      self.tee(stamp)
-    }
     self.raw(b"\xa7\x41\x01\x71\x0d\x00\x0b")
     return
   }
