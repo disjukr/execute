@@ -455,7 +455,11 @@ fn Cpu::direct(
         v[slot] = (v[slot] & mask.lnot()) | low
       }
     }
-    ScalarMove(Xmm(i), Mem(a), _) => {
+    Move(Xmm(i), Reg(j)) => {
+      v[@ir.XMM + i * 2] = v[j] & @ir.mask(w)
+      v[@ir.XMM + i * 2 + 1] = 0UL
+    }
+    Move(Xmm(i), Mem(a)) | ScalarMove(Xmm(i), Mem(a), _) => {
       let n = self.word(bus, offset(v, a, next, false), w / 8)
       if self.stop is ReadFault(_) {
         return Faulted
@@ -463,7 +467,7 @@ fn Cpu::direct(
       v[@ir.XMM + i * 2] = n
       v[@ir.XMM + i * 2 + 1] = 0UL
     }
-    ScalarMove(Mem(a), Xmm(i), _) =>
+    Move(Mem(a), Xmm(i)) | ScalarMove(Mem(a), Xmm(i), _) =>
       if !self.put_word(
           bus,
           offset(v, a, next, false),
@@ -472,6 +476,10 @@ fn Cpu::direct(
         ) {
         return Faulted
       }
+    PackedOp(Xor, i, Xmm(j)) if i == j => {
+      v[@ir.XMM + i * 2] = 0UL
+      v[@ir.XMM + i * 2 + 1] = 0UL
+    }
     VectorMove(Xmm(i), Xmm(j), _) => {
       v[@ir.XMM + i * 2] = v[@ir.XMM + j * 2]
       v[@ir.XMM + i * 2 + 1] = v[@ir.XMM + j * 2 + 1]
@@ -500,6 +508,7 @@ fn Cpu::direct(
     Move(Reg(i), src) => {
       let n = match src {
         Reg(j) => v[j]
+        Xmm(j) => v[@ir.XMM + j * 2]
         High(j) => v[j] >> 8
         Imm(n) => n
         Mem(a) => {
@@ -529,6 +538,23 @@ fn Cpu::direct(
       }
       if !self.put_word(bus, offset(v, a, next, false), w / 8, n & @ir.mask(w)) {
         return Faulted
+      }
+    }
+    ExtendPair => write_gpr(v, 2, w, 0UL - ((v[0] >> (w - 1)) & 1UL))
+    BitTest(kind, Reg(i), src) => {
+      let index = match src {
+        Reg(j) => v[j].to_int()
+        Imm(n) => n.to_int()
+        _ => return Graph
+      }
+      let bit = 1UL << (index & (w - 1))
+      let old = v[i]
+      v[@ir.CF] = ((old & bit) != 0UL).to_uint64()
+      match kind {
+        TestBit => ()
+        SetBit => write_gpr(v, i, w, old | bit)
+        ResetBit => write_gpr(v, i, w, old & bit.lnot())
+        FlipBit => write_gpr(v, i, w, old ^ bit)
       }
     }
     SetIf(cc, Reg(i)) => write_gpr(v, i, 8, taken(v, cc).to_uint64())
