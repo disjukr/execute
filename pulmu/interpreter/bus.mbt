@@ -21,6 +21,7 @@ pub(all) struct Bus {
   ]?
   mut packed : FuncRef[(Int32, Int32, Int32, FixedArray[UInt64]) -> Int32]?
   mut probe : FuncRef[(UInt64, UInt64) -> UInt64]?
+  mut heat : FuncRef[(UInt64, Int32, Int32, Int32) -> Int32]?
 }
 
 ///|

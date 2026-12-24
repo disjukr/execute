@@ -22,6 +22,7 @@ pub fn WarmPage::new(
 ///|
 priv struct Run {
   visits : Ref[Int32]
+  mut check_at : Int32
   steps : FixedArray[Action]
   banks : Int32
   size : UInt64
@@ -427,6 +428,7 @@ fn WarmPage::record(
   pc : UInt64,
   visits : Ref[Int32],
   transfers : Bool,
+  shared_heat~ : Bool = false,
 ) -> Bool {
   let pos = (pc - self.image.base).to_int()
   if self.groups[pos >> 7] is Some(group) && group[pos & 127] is Some(_) {
@@ -493,6 +495,11 @@ fn WarmPage::record(
   }
   let run = {
     visits,
+    check_at: if shared_heat {
+      64
+    } else {
+      0x7fffffff
+    },
     steps: FixedArray::makei(steps.length(), i => steps[i]),
     banks,
     size: steps.length().to_uint64() + branches.to_uint64(),

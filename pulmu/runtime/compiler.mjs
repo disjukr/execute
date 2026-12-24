@@ -10,6 +10,7 @@ export class Compiler {
   #vm;
   #next;
   static #observer;
+  static #heat;
   constructor(module) {
     this.#vm = new WebAssembly.Instance(module).exports;
   }
@@ -73,6 +74,17 @@ export class Compiler {
   // Older adapters take the version callback directly. A missing
   // generation source disables linked execution on both adapters.
   get next() { return this.#next; }
+
+  // (i64 pc, i32 visits, i32 work, i32 threshold) -> next local visit.
+  // A CPU without a shared page registry has no host callback here.
+  connectHeat(charge) {
+    if (!this.#vm.connectHeat) return;
+    Compiler.#heat ??= new WebAssembly.Module(Uint8Array.of(
+      0,97,115,109,1,0,0,0, 1,9,1,96,4,126,127,127,127,1,127,
+      2,7,1,1,101,1,116,0,0, 7,5,1,1,116,0,0));
+    const {t} = new WebAssembly.Instance(Compiler.#heat,{e:{t:charge}}).exports;
+    this.#vm.connectHeat(t);
+  }
 
   // The flat compiler has no imports. A live interpreter is connected
   // explicitly to the same mapping, page callback and lock as its JIT.

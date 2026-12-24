@@ -196,6 +196,7 @@ pub fn connect(
     transfer: None,
     packed: None,
     probe: None,
+    heat: None,
   }
   let cpu = @interpreter.Cpu::new(0UL, 0, bus=Some(bus))
   live.val = Some({
@@ -278,6 +279,16 @@ pub fn connect_mapping(read : FuncRef[() -> UInt64]) -> Unit {
 pub fn connect_code(current : FuncRef[(UInt64, UInt64) -> Bool]) -> Unit {
   if live.val is Some(l) {
     l.current = Some(current)
+  }
+}
+
+///|
+#export_name("connectHeat")
+pub fn connect_heat(
+  charge : FuncRef[(UInt64, Int32, Int32, Int32) -> Int32],
+) -> Unit {
+  if live.val is Some(l) {
+    l.bus.heat = Some(charge)
   }
 }
 

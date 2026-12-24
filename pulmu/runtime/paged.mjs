@@ -200,6 +200,8 @@ export class PagedCpu {
       if (this.#live?.deferJit && this.#warmup > 0 && (options.tier ?? 1) === 1)
         this.#baseline = options.baseline;
       this.#offload = this.#baseline?.offload && this.#warmGroups && options.deopt;
+      if (this.#warmGroups && this.#options.pages?.sharedHeat && typeof options.warmup === "function")
+        this.#compiler.connectHeat(this.#charge.bind(this));
       if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
     }
   }
@@ -381,7 +383,7 @@ export class PagedCpu {
         if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
         const pc = base + BigInt(offset);
         const prior = region.entries.get(pc);
-        if (!prior && !region.waiting?.has(pc)) {
+        if (!prior && !region.waiting?.has(pc) && !region.channel?.warmed?.(offset)) {
           if ((region.offers.get(pc)?.tier ?? 0) < artifact.tier) region.offers.set(pc, artifact, denseArtifact(artifact));
         } else if (!prior || prior.rank < artifact.tier) {
           this.#queue(base, region, artifact);
@@ -666,6 +668,19 @@ export class PagedCpu {
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
     this.#requested(pc, base, region, bytes.length);
     return true;
+  }
+
+  #charge(address, visits, work, threshold) {
+    const pc = unsigned(address), base = pc & MASK;
+    const region = this.#regions.get(base), channel = region?.channel;
+    if (region?.offers.has(pc)) return visits;
+    const total = channel?.charge?.(Number(pc - base), visits) ?? visits;
+    // Keep the first cheap loops on the normal ramp. Once the working
+    // set expands, let costly interpreted blocks earn a request sooner.
+    const goal = Math.min(threshold, Math.max(512, Math.ceil(threshold * 12 / work)));
+    if (total >= goal) return visits;
+    // Exponential backoff limits crossings on a long-running local loop.
+    return visits + Math.min(goal - total, visits, 1024);
   }
 
   #requested(pc, base, region, size) {

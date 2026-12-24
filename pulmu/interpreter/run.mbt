@@ -251,11 +251,29 @@ pub fn Cpu::run(
         (packed is Some(bits) && linked(bits, pc)) {
         break
       }
+      // Batch execution counts only at complete block boundaries. A
+      // score may nominate a compile, never supply a target or retire
+      // instructions. Preserve the actual local counts for discovery.
+      if count >= run.check_at && threshold > 0 && bus.heat is Some(charge) {
+        let work = size.to_int() +
+          (if run.banks == @ir.ALL_STATE { 8 } else { 0 })
+        let next = charge(pc, count, work, threshold)
+        if next <= count {
+          self.stop = Promote
+          return retired
+        }
+        run.check_at = next
+      }
       self.ensure_state(bus, run.banks)
       if run.repeat is Some(series) {
         let counting = threshold > 0 && count != COMPILING
         let credit = if counting {
-          (threshold - count).to_uint64()
+          let until = if threshold < run.check_at {
+            threshold
+          } else {
+            run.check_at
+          }
+          (until - count).to_uint64()
         } else {
           0UL
         }
@@ -389,7 +407,13 @@ fn Cpu::advance(
           if (count >= PREPARE_AFTER || count == COMPILING) &&
             warm is Some(page) &&
             cached is Some(_) &&
-            page.record(pc, v, self.bus is Some(bus) && bus.transfer is Some(_)) {
+            self.bus is Some(bus) &&
+            page.record(
+              pc,
+              v,
+              bus.transfer is Some(_),
+              shared_heat=bus.heat is Some(_),
+            ) {
             return retired
           }
           if count != COMPILING && (threshold > 0 || count < PREPARE_AFTER) {
