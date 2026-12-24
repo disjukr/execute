@@ -184,18 +184,64 @@ pub fn Cpu::run(
   budget : UInt64,
   visits~ : Map[UInt64, Ref[Int32]]? = None,
   first_visit~ : Ref[Int32]? = None,
+  warm~ : WarmPage? = None,
   threshold~ : Int32 = 0,
   one_block~ : Bool = false,
   packed~ : FixedArray[UInt64]? = None,
   sweep~ : Bool = false,
 ) -> UInt64 {
   self.stop = Budget
+  let warm = if warm is Some(page) &&
+    image.long_mode &&
+    physical_equal(image, page.image) &&
+    visits is Some(counts) &&
+    physical_equal(page.counts, counts) {
+    warm
+  } else {
+    None
+  }
   let mut entry = true
   let mut retain = true
   let mut head = 0UL
   let mut retired = 0UL
   while retired < budget {
     let mut pc = self.values[@ir.PC]
+    if entry &&
+      threshold > 0 &&
+      warm is Some(page) &&
+      self.bus is Some(bus) &&
+      !one_block {
+      let base = image.base
+      let groups = page.groups
+      // Only an entry with a complete run fits this loop. Cold entries,
+      // partial slices and promotions take the ordinary path below.
+      while pc - base < 4096UL {
+        let pos = (pc - base).to_int()
+        guard groups[pos >> 7] is Some(group) && group[pos & 127] is Some(run) else {
+          break
+        }
+        let size = run.steps.length().to_uint64()
+        let count = run.visits.val
+        if size > budget - retired ||
+          count < 0 ||
+          count >= threshold ||
+          (packed is Some(bits) && linked(bits, pc)) {
+          break
+        }
+        run.visits.val = count + 1
+        let n = self.replay(bus, image, pc, run)
+        retired += n
+        if retired == budget || !(self.stop is Budget) {
+          return retired
+        }
+        pc = self.values[@ir.PC]
+        if n < size || !run.branches {
+          retain = true
+          entry = false
+          break
+        }
+      }
+    }
     let cached = image.known(pc)
     if (one_block && entry && retired != 0UL) ||
       (cached is None && !image.contains(pc)) ||
@@ -204,8 +250,8 @@ pub fn Cpu::run(
       return retired
     }
     if entry && visits is Some(counts) {
-      // A validated warm link already looked up the initial PC. Branch
-      // targets, including a back edge to this PC, take the usual path.
+      // The warm link covers only the initial PC. A later branch must
+      // always use its own live counter.
       let slot = if retired == 0UL && first_visit is Some(_) {
         first_visit
       } else {
@@ -238,6 +284,14 @@ pub fn Cpu::run(
         head = pc
         if slot is Some(v) {
           v.val = count + 1
+          // First visit decodes, second retains, third confirms reuse.
+          // Only prepare previously executed code on subsequent visits.
+          if count >= 3 &&
+            self.bus is Some(_) &&
+            warm is Some(page) &&
+            cached is Some(Decoded(_)) {
+            page.record(pc, v)
+          }
         } else {
           counts[pc] = Ref(1)
         }

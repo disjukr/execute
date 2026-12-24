@@ -40,6 +40,7 @@ priv struct Packed {
 /// Changing compiler input must never replace a guest's architectural state.
 priv struct Page {
   mut image : @ir.Image?
+  mut warm : @interpreter.WarmPage?
   visits : Map[UInt64, Ref[Int32]]
   entries : Map[UInt64, Entry]
   mut packed : Packed?
@@ -255,6 +256,7 @@ fn Live::ensure(self : Live, base : UInt64, epoch : UInt64) -> Page {
   }
   let page : Page = {
     image: None,
+    warm: None,
     visits: Map([]),
     entries: Map([]),
     packed: None,
@@ -379,6 +381,11 @@ pub fn keep_page(epoch : UInt64, bind_templates : Bool) -> Unit {
     }
     let page = l.ensure(session.image.base, epoch)
     page.image = Some(session.image)
+    page.warm = if session.image.long_mode {
+      Some(@interpreter.WarmPage::new(session.image, page.visits))
+    } else {
+      None
+    }
   }
 }
 
@@ -491,6 +498,7 @@ pub fn park() -> Int32 {
     for _, page in l.pages {
       if page.image is Some(_) {
         page.image = None
+        page.warm = None
         released += 1
       }
     }
@@ -513,6 +521,7 @@ pub fn trim_cold() -> Unit {
         page.interpreted = false
       } else {
         page.image = None
+        page.warm = None
       }
     }
   }
@@ -716,6 +725,9 @@ fn install_entry(
     // Upgrades and speculative guard repairs replace a single entry
     // without advancing the executable mapping generation.
     l.unlink(pc)
+    if page.warm is Some(warm) {
+      warm.discard(pc)
+    }
     if page.packed is Some(p) {
       let i = (pc.to_int() >> 6) & 63
       let bit = 1UL << (pc.to_int() & 63)
@@ -884,6 +896,7 @@ fn Live::interpret(
     image,
     budget,
     visits=Some(page.visits),
+    warm=page.warm,
     first_visit~,
     threshold~,
     packed~,
