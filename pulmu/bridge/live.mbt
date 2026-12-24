@@ -92,20 +92,13 @@ fn link_index(pc : UInt64) -> Int32 {
 }
 
 ///|
-/// Short-lived links into the warmup interpreter retain a visit counter,
-/// never a decoded instruction. A page can still be parked or trimmed.
+/// Use the same slot as the compiled link, with independent storage so
+/// interpreter hits cannot displace compiled code. Only the counter and
+/// its page survive a hit. The page can still release decoded instructions.
 priv struct WarmLink {
   mut pc : UInt64
   mut page : Page
   mut visits : Ref[Int32]
-}
-
-///|
-const WARM_LINKS = 1024
-
-///|
-fn warm_index(slot : Int32) -> Int32 {
-  (slot ^ (slot >> 6)) & (WARM_LINKS - 1)
 }
 
 ///|
@@ -191,7 +184,7 @@ pub fn connect(
     bus,
     pages: Map([]),
     links: FixedArray::make(LINK_COUNT, None),
-    warm: FixedArray::make(WARM_LINKS, None),
+    warm: FixedArray::make(LINK_COUNT, None),
     next,
     current: None,
     mapping: None,
@@ -320,8 +313,7 @@ fn Live::refill(
   // Replacing an entry and dropping a page both unlink the PC. A
   // generation miss can therefore reuse the exact cached page and
   // target after proving that this page still names the same code.
-  let index = warm_index(slot)
-  let warm = self.warm[index]
+  let warm = self.warm[slot]
   // A warm hit has no compiled target. Entry installation unlinks
   // this exact address before it changes either table.
   if warm is Some(w) && w.pc == pc && w.page.linked_epoch == epoch {
@@ -372,7 +364,7 @@ fn Live::refill(
         w.page = page
         w.visits = visits
       } else {
-        self.warm[index] = Some({ pc, page, visits, })
+        self.warm[slot] = Some({ pc, page, visits, })
       }
     }
     return None
@@ -462,9 +454,8 @@ pub fn link_page(
 ///|
 fn Live::unlink(self : Live, pc : UInt64) -> Unit {
   let slot = link_index(pc)
-  let index = warm_index(slot)
-  if self.warm[index] is Some(w) && w.pc == pc {
-    self.warm[index] = None
+  if self.warm[slot] is Some(w) && w.pc == pc {
+    self.warm[slot] = None
   }
   if self.links[slot] is Some(c) && c.pc == pc {
     self.links[slot] = None
@@ -529,6 +520,9 @@ pub fn park() -> Int32 {
   let mut released = 0
   if live.val is Some(l) {
     l.cpu.discard_decodes()
+    // These links can only resume with a resident image. The counters
+    // on each page and all compiled links remain valid across a park.
+    l.warm.fill(None)
     for _, page in l.pages {
       if page.image is Some(_) {
         page.image = None
@@ -1146,7 +1140,7 @@ pub fn run_chain(
       count
     } else {
       guard l.warmup >= 0 &&
-        l.warm[warm_index(slot)] is Some(w) &&
+        l.warm[slot] is Some(w) &&
         w.pc == pc &&
         w.page.linked_epoch == epoch &&
         w.page.image is Some(image) &&
