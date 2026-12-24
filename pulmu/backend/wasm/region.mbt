@@ -617,6 +617,21 @@ pub fn emit(
   let mut mixed_stack = 0
   let mut forwarded_loads = 0
   let mut reused_loads = 0
+  let paths = if short_access &&
+    outline &&
+    !batch &&
+    !across &&
+    series is None &&
+    blocks.length() >= 2 &&
+    (optimize || weights is Some(_)) {
+    Some(FixedArray::make(blocks.length(), false))
+  } else {
+    None
+  }
+  let mut path_count = 0
+  let mut path_blocks = 0
+  let mut path_guards = 0
+  let mut path_loops = 0
   for index, block in blocks {
     c.pinned = false
     c.op(0x0b)
@@ -678,6 +693,20 @@ pub fn emit(
       c.raw(b"\x03\x40")
     }
     let depth = blocks.length() - index + 1 + cycle.to_int()
+    if !cycle &&
+      path_count < 4 &&
+      paths is Some(covered) &&
+      !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
+      @optimize.integer_path(
+        blocks, labels, index, covered, preferred, weights, optimize,
+      )
+      is Some(path) {
+      path_count += 1
+      path_blocks += path.blocks
+      path_guards += path.guards.length()
+      path_loops += path.repeats.to_int()
+      c.integer_path(path, depth)
+    }
     let mut terminal = block.steps[block.steps.length() - 1]
     if optimize && !short_access {
       let parts = if plans is Some(flow) {
@@ -1085,6 +1114,10 @@ pub fn emit(
     mark(29, mixed_stack)
     mark(30, forwarded_loads)
     mark(31, reused_loads)
+    mark(32, path_count)
+    mark(33, path_blocks)
+    mark(34, path_guards)
+    mark(35, path_loops)
     mark(6, 0)
   }
   let wasm = c.finish(maximum, private_memory)

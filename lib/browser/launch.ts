@@ -96,6 +96,10 @@ interface PulmuMetrics {
   mixedStack?:number;
   forwardedLoads?:number;
   reusedLoads?:number;
+  integerPaths?:number;
+  pathBlocks?:number;
+  pathGuards?:number;
+  pathLoops?:number;
   reads?:number;
   loads?:number;
   stores?:number;

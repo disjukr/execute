@@ -51,7 +51,8 @@ export class Compiler {
     const counts = ["nodes","checks","loops","branches","writes","instructions","live","guards","groups","hoisted",
       "pointerLoops","reads","loads","stores","helpers",
       "weightedBlocks","slowBlocks","weightedInstructions","sampledBranches","preferredPaths",
-      "mixedBlocks","mixedStack","forwardedLoads","reusedLoads"];
+      "mixedBlocks","mixedStack","forwardedLoads","reusedLoads",
+      "integerPaths","pathBlocks","pathGuards","pathLoops"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))

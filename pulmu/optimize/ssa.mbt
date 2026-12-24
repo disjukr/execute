@@ -34,6 +34,7 @@ fn compact(
   v : Values?,
   single : Array[Int32],
   redundant : Map[Int32, Bool]?,
+  guards~ : Array[(Int32, UInt64)]? = None,
 ) -> @ir.Step {
   let size = @ir.SLOTS + s.nodes.length()
   let live = FixedArray::make(size, false)
@@ -42,6 +43,11 @@ fn compact(
   }
   for (_, v) in s.writes {
     live[v] = true
+  }
+  if guards is Some(roots) {
+    for (id, _) in roots {
+      mark(id)
+    }
   }
   for store in s.stores {
     live[store.address] = true
@@ -90,6 +96,11 @@ fn compact(
     }
   }
   let writes = s.writes.map(fn(pair) { (pair.0, rename(pair.1)) })
+  if guards is Some(roots) {
+    for i, pair in roots {
+      roots[i] = (rename(pair.0), pair.1)
+    }
+  }
   let stores = s.stores.map(fn(store) {
     { ..store, address: rename(store.address), value: rename(store.value), }
   })
