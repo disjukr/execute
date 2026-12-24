@@ -238,13 +238,14 @@ pub fn Cpu::run(
       let size = run.size
       let count = run.visits.val
       if size > budget - retired ||
-        count < 0 ||
+        count == INSTALLED ||
         (threshold > 0 && count >= threshold) ||
         (packed is Some(bits) && linked(bits, pc)) {
         break
       }
       if run.repeat is Some(series) {
-        let credit = if threshold > 0 {
+        let counting = threshold > 0 && count != COMPILING
+        let credit = if counting {
           (threshold - count).to_uint64()
         } else {
           0UL
@@ -254,13 +255,7 @@ pub fn Cpu::run(
           Sum(add) => add.skip(self.values, limit)
           Local(span) => {
             let n = self.repeat_local(
-              bus,
-              image,
-              run,
-              pc,
-              span,
-              limit,
-              threshold > 0,
+              bus, image, run, pc, span, limit, counting,
             )
             retired += n
             if retired == budget || !(self.stop is Budget) {
@@ -274,10 +269,10 @@ pub fn Cpu::run(
           }
         }
         retired += extra * size
-        if threshold > 0 {
+        if counting {
           run.visits.val = count + extra.to_int() + 1
         }
-      } else if threshold > 0 {
+      } else if threshold > 0 && count != COMPILING {
         run.visits.val = count + 1
       }
       let n = self.replay(bus, image, run, self)
@@ -306,6 +301,14 @@ pub fn Cpu::run(
 /// Standalone interpretation has no promotion threshold. Stop counting
 /// as soon as there is enough evidence to prepare a repeated entry.
 const PREPARE_AFTER = 5
+
+///|
+/// The cell is shared with prepared blocks and direct links. A pending
+/// compile keeps the decoder and interpreter usable across worker slices.
+pub const COMPILING = -2
+
+///|
+pub const INSTALLED = -1
 
 ///|
 /// Decode and execute until the next opportunity to replay a block.
@@ -349,7 +352,7 @@ fn Cpu::advance(
       let count = if slot is Some(v) { v.val } else { 0 }
       // Never allocate a counter for a packed entry, or increment it
       // when promotion stops the CPU.
-      if count < 0 ||
+      if count == INSTALLED ||
         (packed is Some(bits) && linked(bits, pc)) ||
         (
           threshold > 0 &&
@@ -369,18 +372,18 @@ fn Cpu::advance(
       if direct {
         // A one-shot block needs no persistent graph. Its second
         // visit pays for retention until a successful JIT promotion.
-        retain = count > 0
+        retain = count != 0
         head = pc
         if slot is Some(v) {
           // Prepare on demand after repeated visits. Let the replay
           // loop charge this visit only if the whole run fits.
-          if count >= PREPARE_AFTER &&
+          if (count >= PREPARE_AFTER || count == COMPILING) &&
             warm is Some(page) &&
             cached is Some(_) &&
             page.record(pc, v, self.bus is Some(bus) && bus.transfer is Some(_)) {
             return retired
           }
-          if threshold > 0 || count < PREPARE_AFTER {
+          if count != COMPILING && (threshold > 0 || count < PREPARE_AFTER) {
             v.val = count + 1
           }
         } else {

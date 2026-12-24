@@ -149,6 +149,7 @@ export class PagedCpu {
   #warmGroups;
   #templates = new Map();
   #next;
+  #baseline;
   #sweep;
   #cost;
   #misses = 0n;
@@ -195,6 +196,8 @@ export class PagedCpu {
       this.#warmGroups = !!this.#next && (options.tier === 0
         ? longMode && !options.reference
         : (options.tier ?? 1) === 1 && options.follow === "observed");
+      if (this.#live?.deferJit && this.#warmup > 0 && (options.tier ?? 1) === 1)
+        this.#baseline = options.baseline;
       if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
     }
   }
@@ -260,8 +263,17 @@ export class PagedCpu {
     return this.#live.park();
   }
 
+  #close(region) {
+    region.channel?.close();
+    if (region.waiting) {
+      const jobs = new Set(region.waiting.values());
+      region.waiting.clear();
+      for (const job of jobs) job.request?.cancel?.();
+    }
+  }
+
   invalidate() {
-    for (const region of this.#regions.values()) region.channel?.close();
+    for (const region of this.#regions.values()) this.#close(region);
     this.#regions.clear();
     this.#templates.clear();
     this.#pending.clear();
@@ -333,7 +345,7 @@ export class PagedCpu {
       return previous;
     }
     if (previous) {
-      previous.channel?.close();
+      this.#close(previous);
       this.#live?.dropPage(base);
     }
     if (!code) {
@@ -347,12 +359,10 @@ export class PagedCpu {
         if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
         const pc = base + BigInt(offset);
         const prior = region.entries.get(pc);
-        if (!prior) {
+        if (!prior && !region.waiting?.has(pc)) {
           if ((region.offers.get(pc)?.tier ?? 0) < artifact.tier) region.offers.set(pc, artifact, denseArtifact(artifact));
-        } else if (prior.rank < artifact.tier) {
-          (region.upgrades ??= new Set()).add(artifact);
-          if (!this.#pending.size) this.#live?.pendingLinks?.(1);
-          this.#pending.set(base, region);
+        } else if (!prior || prior.rank < artifact.tier) {
+          this.#queue(base, region, artifact);
         }
       }
     }, this.#options.shared, base);
@@ -381,11 +391,20 @@ export class PagedCpu {
     this.#active = region;
   }
 
+  #queue(base, region, artifact) {
+    (region.upgrades ??= new Set()).add(artifact);
+    if (!this.#pending.size) this.#live?.pendingLinks?.(1);
+    this.#pending.set(base, region);
+  }
+
   // Messages run outside a CPU slice. Rebind live links at the next
   // committed boundary, after validation of the current mapping.
   #upgrade(base, region) {
     if (!region.upgrades) return;
-    for (const artifact of region.upgrades) this.#install(base, region, artifact);
+    for (const artifact of region.upgrades) {
+      if (artifact.finish) artifact.finish();
+      else this.#install(base, region, artifact);
+    }
     region.upgrades = undefined;
   }
 
@@ -464,6 +483,36 @@ export class PagedCpu {
     this.#live.finishTemplates();
   }
 
+  // Keep each pending PC in Tier 0 until an execution boundary. Retain
+  // the actual visit cell so prepared loops and warm links see the change.
+  #defer(base, region, starts, message, finish) {
+    const waiting = region.waiting ??= new Map();
+    const held = [], job = {};
+    for (const offset of starts) {
+      const pc = base + BigInt(offset);
+      if (waiting.has(pc) || region.entries.has(pc)) continue;
+      held.push(pc);
+      waiting.set(pc, job);
+      this.#live.deferJit(base, pc, true);
+    }
+    if (!held.length) throw Error("Missing deferred entry");
+    const receive = result => {
+      if (job.done || this.#regions.get(base) !== region || waiting.get(held[0]) !== job) return;
+      job.done = true;
+      this.#queue(base, region, { finish: () => {
+        if (result?.module && held.some(pc => !region.entries.has(pc))) finish(result);
+        // A worker can fail, or a higher tier may already own a PC.
+        // Leave all unclaimed entries runnable, even after a park.
+        for (const pc of held) {
+          waiting.delete(pc);
+          if (!region.entries.has(pc)) this.#live.deferJit(base, pc, false);
+        }
+      }});
+    };
+    try { job.request = this.#baseline(message, receive); }
+    catch { receive(); }
+  }
+
   #compile(pc, base, region) {
     if (region.offers.has(pc)) {
       this.#install(base, region, region.offers.get(pc));
@@ -504,22 +553,37 @@ export class PagedCpu {
           local = false;
         }
       }
-      const artifact = { module: new WebAssembly.Module(bytes), starts, deopt, tier: this.#options.tier ?? 1 };
-      if (!local) artifact.pcs = pcs;
-      artifact.compileMs = performance.now() - begin;
-      if (artifact.tier === 1) this.#recordCost(artifact.compileMs);
-      this.#install(base, region, artifact);
-      // A sole-thread region belongs to the worker that proved exclusivity.
-      // It may still accept fully synchronized shared modules and DLL packs.
-      if (local && !this.#options.soleThread) region.channel?.publish(artifact);
+      const size = bytes.length;
+      const finish = ({module, compileMs}) => {
+        const artifact = { module, starts, deopt, tier: this.#options.tier ?? 1, compileMs };
+        if (!local) artifact.pcs = pcs;
+        if (artifact.tier === 1) this.#recordCost(compileMs);
+        this.#install(base, region, artifact);
+        // Private bindings and cross-page dependencies cannot be
+        // described by one shared page key.
+        if (local && !this.#options.soleThread) region.channel?.publish(artifact);
+      };
+      if (this.#baseline) {
+        if (!starts.includes(Number(pc - base))) throw Error("Missing baseline root");
+        const emitMs = performance.now() - begin;
+        this.#defer(base, region, starts, {wasm:bytes}, ({module, elapsed = 0}) =>
+          finish({module, compileMs:emitMs + elapsed}));
+        this.#requested(pc, base, region, size);
+        return true;
+      }
+      finish({module:new WebAssembly.Module(bytes), compileMs:performance.now()-begin});
     }
     if (!region.entries.has(pc)) throw Error("Missing paged entry");
-    // Only fresh, synchronous baseline requests advance the warmup
+    this.#requested(pc, base, region, bytes.length);
+    return true;
+  }
+
+  #requested(pc, base, region, size) {
+    // Only fresh baseline requests advance the warmup
     // policy. Shared modules, DLL pack hits and repairs cost differently.
     if ((this.#options.tier ?? 1) === 1 && typeof this.#options.warmup === "function")
       this.#warmup = this.#options.warmup(++this.#compiled);
-    this.#options.onCompile?.({ pc, base, size: bytes.length, entries: region.entries.size });
-    return true;
+    this.#options.onCompile?.({ pc, base, size, entries: region.entries.size });
   }
 
   // A recurrent transfer between existing Tier 1 functions can stay in
@@ -639,7 +703,9 @@ export class PagedCpu {
     if (this.#pending.size) {
       const epoch = this.#space.epoch();
       for (const [base, region] of this.#pending) {
-        if (this.#regions.get(base) === region && region.epoch === epoch) this.#upgrade(base, region);
+        if (this.#regions.get(base) !== region) continue;
+        if (region.epoch === epoch || (this.#space.codeCurrent?.(base, region.epoch) && this.#current(region, epoch)))
+          this.#upgrade(base, region);
       }
       this.#pending.clear();
       this.#live?.pendingLinks?.(0);

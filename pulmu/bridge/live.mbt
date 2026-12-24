@@ -356,7 +356,10 @@ fn Live::refill(
     return None
   }
   guard page.lookup(pc) is Some(target) else {
-    if self.warmup >= 0 && page.visits.get(pc) is Some(visits) && visits.val > 0 {
+    if self.warmup >= 0 &&
+      page.visits.get(pc) is Some(visits) &&
+      visits.val != 0 &&
+      visits.val != @interpreter.INSTALLED {
       if warm is Some(w) {
         w.pc = pc
         w.page = page
@@ -772,7 +775,7 @@ fn install_entry(
         p.size -= 1
       }
     }
-    page.visits[pc] = Ref(-1)
+    page.visits[pc] = Ref(@interpreter.INSTALLED)
     let sample = if l.counters is Some(_) {
       let s : Sample = {
         calls: 0UL,
@@ -977,6 +980,26 @@ fn Live::revisit(
 }
 
 ///|
+#export_name("deferJit")
+pub fn defer_jit(base : UInt64, pc : UInt64, defer_entry : Bool) -> Unit {
+  guard live.val is Some(l) &&
+    l.pages.get(base) is Some(page) &&
+    pc - base < 4096UL &&
+    page.lookup(pc) is None else {
+    return
+  }
+  if page.visits.get(pc) is Some(cell) {
+    if defer_entry {
+      cell.val = @interpreter.COMPILING
+    } else if cell.val == @interpreter.COMPILING {
+      cell.val = 0
+    }
+  } else if defer_entry {
+    page.visits[pc] = Ref(@interpreter.COMPILING)
+  }
+}
+
+///|
 #export_name("validatePage")
 pub fn validate_page(base : UInt64, epoch : UInt64) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
@@ -1153,7 +1176,8 @@ pub fn run_chain(
         w.pc == pc &&
         w.page.linked_epoch == epoch &&
         w.page.image is Some(image) &&
-        w.visits.val > 0 &&
+        w.visits.val != 0 &&
+        w.visits.val != @interpreter.INSTALLED &&
         (l.warmup == 0 || w.visits.val < l.warmup) else {
         l.caller = previous
         l.callee = pc
