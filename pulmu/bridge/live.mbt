@@ -583,6 +583,14 @@ let baseline_hints : Array[Int32] = []
 const INDIRECT_HINT : Int32 = 1 << 24
 
 ///|
+/// A pending baseline has no callable entry. Its original image is
+/// nevertheless available for private, epoch-checked inlining.
+fn Page::baseline_candidate(self : Page, pc : UInt64) -> Bool {
+  self.entries.get(pc) is Some({ tier: 1, .. }) ||
+  (self.visits.get(pc) is Some(v) && v.val == @interpreter.COMPILING)
+}
+
+///|
 #export_name("baselineProfile")
 pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
   let image = session.image
@@ -597,6 +605,27 @@ pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
   if heat <= 1 || (bind && image.many_returns() && page.visits.length() >= 32) {
     return -1
   }
+  // A single-page job cannot borrow a hot neighbor. Emit that private
+  // region with the original observations, then offload Wasm compilation.
+  fn private_edge(pc : UInt64) -> Bool {
+    let other_base = pc & 0xfffffffffffff000UL
+    guard other_base != image.base &&
+      l.pages.get(other_base) is Some(other) &&
+      other.epoch == page.epoch &&
+      other.image is Some(_) else {
+      return false
+    }
+    if other.baseline_candidate(pc) {
+      return true
+    }
+    other.visits.get(pc) is Some(v) &&
+    v.val >= 2 &&
+    v.val >= heat - 1 &&
+    v.val <= heat
+  }
+  if page.has_exit && private_edge(page.exit_pc) {
+    return -1
+  }
   product.starts.clear()
   product.starts.push(root)
   baseline_hints.clear()
@@ -608,13 +637,20 @@ pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
       }
     }
   }
+  let mut private_target = false
   image.each_indirect(fn(offset, target) {
     let delta = target - image.base
     if delta < 4096UL {
       baseline_hints.push(INDIRECT_HINT | (offset << 12) | delta.to_int())
+    } else if private_edge(target) {
+      private_target = true
     }
   })
-  baseline_hints.length()
+  if private_target {
+    -1
+  } else {
+    baseline_hints.length()
+  }
 }
 
 ///|
@@ -690,6 +726,12 @@ pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
         l.edge_epoch == page.epoch &&
         l.caller != root {
         Some(l.caller)
+      } else if page.has_exit &&
+        l.pages.get(page.exit_pc & 0xfffffffffffff000UL) is Some(previous) &&
+        previous.epoch == page.epoch &&
+        previous.visits.get(page.exit_pc) is Some(site) &&
+        site.val == @interpreter.COMPILING {
+        Some(page.exit_pc)
       } else {
         None
       }
@@ -703,7 +745,7 @@ pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
         guard l.pages.get(base) is Some(other) &&
           other.epoch == page.epoch &&
           !other.dependencies &&
-          other.entries.get(pc) is Some({ tier: 1, .. }) else {
+          other.baseline_candidate(pc) else {
           return None
         }
         other.image
@@ -720,7 +762,7 @@ pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
         // observing the reverse transition from the exact entry.
         if (caller == Some(pc) || rejoin == Some(base)) &&
           visits < 0 &&
-          other.entries.get(pc) is Some({ tier: 1, .. }) &&
+          other.baseline_candidate(pc) &&
           other.image is Some(_) {
           peers[base] = true
           rejoin = Some(base)

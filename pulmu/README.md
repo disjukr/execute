@@ -243,8 +243,12 @@ It gives live Tier 1 requests priority over speculative optimization.
 Workers translate at an arbitrary base with no guest memory or register
 imports. Matching in-flight jobs share work only after comparing the
 complete instruction bytes, profile, execution mode and memory layout.
-Private templates stay with the CPU that verified their bindings. For
-locally emitted modules the broker can run `WebAssembly.compile` separately.
+Private templates stay with the CPU that verified their bindings. If a
+hot call or return crosses a page, the CPU can emit a private region
+including the other page's instructions even when its translation is
+still pending. It borrows only the original image at the same epoch.
+The broker runs `WebAssembly.compile` separately for locally emitted
+modules. Private regions never enter the single-page cache.
 
 While a request is pending, its entry cells keep the prepared Tier 0
 paths active and suppress duplicate requests. Completion wakes the
