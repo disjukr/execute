@@ -85,6 +85,7 @@ interface PulmuMetrics {
   groups?:number;
   cachedInputs?:number;
   cachedSteps?:number;
+  referencedInputBytes?:number;
   pointerLoops?:number;
   weightedBlocks?:number;
   slowBlocks?:number;
