@@ -183,6 +183,7 @@ pub fn Cpu::run(
   image : @ir.Image,
   budget : UInt64,
   visits~ : Map[UInt64, Ref[Int32]]? = None,
+  first_visit~ : Ref[Int32]? = None,
   threshold~ : Int32 = 0,
   one_block~ : Bool = false,
   packed~ : FixedArray[UInt64]? = None,
@@ -203,10 +204,16 @@ pub fn Cpu::run(
       return retired
     }
     if entry && visits is Some(counts) {
-      // Reuse the result of the lookup. Never allocate a counter for
-      // a packed entry, or increment it when promotion stops the CPU.
-      let slot = counts.get(pc)
+      // A validated warm link already looked up the initial PC. Branch
+      // targets, including a back edge to this PC, take the usual path.
+      let slot = if retired == 0UL && first_visit is Some(_) {
+        first_visit
+      } else {
+        counts.get(pc)
+      }
       let count = if slot is Some(v) { v.val } else { 0 }
+      // Never allocate a counter for a packed entry, or increment it
+      // when promotion stops the CPU.
       if count < 0 ||
         (packed is Some(bits) && linked(bits, pc)) ||
         (

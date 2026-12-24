@@ -90,11 +90,29 @@ fn link_index(pc : UInt64) -> Int32 {
 }
 
 ///|
+/// Short-lived links into the warmup interpreter retain a visit counter,
+/// never a decoded instruction. A page can still be parked or trimmed.
+priv struct WarmLink {
+  mut pc : UInt64
+  mut page : Page
+  mut visits : Ref[Int32]
+}
+
+///|
+const WARM_LINKS = 1024
+
+///|
+fn warm_index(slot : Int32) -> Int32 {
+  (slot ^ (slot >> 6)) & (WARM_LINKS - 1)
+}
+
+///|
 priv struct Live {
   cpu : @interpreter.Cpu
   bus : @interpreter.Bus
   pages : Map[UInt64, Page]
   links : FixedArray[Link?]
+  warm : FixedArray[WarmLink?]
   next : FuncRef[(UInt64, UInt64) -> UInt64]
   mut current : FuncRef[(UInt64, UInt64) -> Bool]?
   mut mapping : FuncRef[() -> UInt64]?
@@ -169,6 +187,7 @@ pub fn connect(
     bus,
     pages: Map([]),
     links: FixedArray::make(LINK_COUNT, None),
+    warm: FixedArray::make(WARM_LINKS, None),
     next,
     current: None,
     mapping: None,
@@ -272,8 +291,12 @@ fn Live::refill(
   // Replacing an entry and dropping a page both unlink the PC. A
   // generation miss can therefore reuse the exact cached page and
   // target after proving that this page still names the same code.
+  let index = warm_index(slot)
+  let warm = self.warm[index]
   let page = if link is Some(c) && c.pc == pc {
     c.page
+  } else if warm is Some(w) && w.pc == pc {
+    w.page
   } else {
     guard self.pages.get(base) is Some(page) else { return None }
     page
@@ -303,7 +326,23 @@ fn Live::refill(
     c.immutable_at = page.immutable_at
     return Some(c)
   }
-  guard page.lookup(pc) is Some(target) else { return None }
+  // Installation unlinks the exact PC before changing either table.
+  // A valid warm hit can therefore resume without another map lookup.
+  if warm is Some(w) && w.pc == pc {
+    return None
+  }
+  guard page.lookup(pc) is Some(target) else {
+    if self.warmup > 0 && page.visits.get(pc) is Some(visits) && visits.val > 0 {
+      if warm is Some(w) {
+        w.pc = pc
+        w.page = page
+        w.visits = visits
+      } else {
+        self.warm[index] = Some({ pc, page, visits, })
+      }
+    }
+    return None
+  }
   let account = self.counters is Some(_) || target.remaining != 0UL
   if link is Some(c) {
     c.pc = pc
@@ -384,6 +423,10 @@ pub fn link_page(
 ///|
 fn Live::unlink(self : Live, pc : UInt64) -> Unit {
   let slot = link_index(pc)
+  let index = warm_index(slot)
+  if self.warm[index] is Some(w) && w.pc == pc {
+    self.warm[index] = None
+  }
   if self.links[slot] is Some(c) && c.pc == pc {
     self.links[slot] = None
   }
@@ -394,7 +437,8 @@ fn Live::unlink(self : Live, pc : UInt64) -> Unit {
 pub fn drop_page(base : UInt64) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
     // Invalidating one code page should cost only its own entries.
-    for pc, _ in page.entries {
+    // Unpacked compiled entries also have a visit counter (set to -1).
+    for pc, _ in page.visits {
       l.unlink(pc)
     }
     if page.packed is Some(p) {
@@ -425,6 +469,7 @@ pub fn clear_pages() -> Unit {
   if live.val is Some(l) {
     l.pages.clear()
     l.links.fill(None)
+    l.warm.fill(None)
     l.last_epoch = 0UL
     l.last_mapping = 0UL
     l.pending = false
@@ -829,6 +874,7 @@ fn Live::interpret(
   budget : UInt64,
   threshold : Int32,
   sweep : Bool,
+  first_visit~ : Ref[Int32]? = None,
 ) -> UInt64 {
   let packed = match page.packed {
     Some(p) => Some(p.bits)
@@ -838,6 +884,7 @@ fn Live::interpret(
     image,
     budget,
     visits=Some(page.visits),
+    first_visit~,
     threshold~,
     packed~,
     sweep~,
@@ -851,25 +898,34 @@ fn Live::interpret(
 fn Live::revisit(
   l : Live,
   pc : UInt64,
+  slot : Int32,
   epoch : UInt64,
   budget : UInt64,
   resident : Bool,
   continuous : Bool,
 ) -> UInt64? {
   let base = pc & 0xfffffffffffff000UL
-  guard l.pages.get(base) is Some(page) &&
-    page.linked_epoch == epoch &&
-    page.image is Some(image) &&
-    page.visits.get(pc) is Some(count) &&
-    count.val > 0 &&
-    count.val < l.warmup else {
+  guard l.warm[warm_index(slot)] is Some(w) &&
+    w.pc == pc &&
+    w.page.linked_epoch == epoch &&
+    w.page.image is Some(image) &&
+    w.visits.val > 0 &&
+    w.visits.val < l.warmup else {
     return None
   }
+  let page = w.page
   page.interpreted = true
   if !resident {
     l.cpu.restore(l.bus)
   }
-  let n = l.interpret(page, image, budget, l.warmup, true)
+  let n = l.interpret(
+    page,
+    image,
+    budget,
+    l.warmup,
+    true,
+    first_visit=Some(w.visits),
+  )
   if l.cpu.stop is Outside && n != 0UL {
     page.exit_pc = Some(l.cpu.read(@ir.PC))
   }
@@ -1050,7 +1106,7 @@ pub fn run_chain(
       }
       count
     } else if l.warmup > 0 &&
-      l.revisit(pc, epoch, budget - retired, resident, continuous)
+      l.revisit(pc, slot, epoch, budget - retired, resident, continuous)
       is Some(delta) {
       resident = continuous && l.cpu.stop is (Outside | Promote)
       delta
