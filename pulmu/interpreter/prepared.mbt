@@ -74,6 +74,10 @@ fn prepare_exit(
 /// their original decoder output for the same single-step path.
 priv enum Action {
   Load(UInt64, Int32, Int32, UInt64, Int32)
+  LoadLane(UInt64, Int32, Int32, UInt64, Int32)
+  Wide(UInt64, UInt64, Int32, Int32, UInt64, Bool, Bool)
+  CopyWide(Int32, Int32)
+  ClearWide(Int32)
   Store(UInt64, UInt64, Int32, Int32, UInt64, Int32)
   StoreImmediate(UInt64, UInt64, UInt64, Int32, UInt64, Int32)
   Copy(Int32, Int32, UInt64)
@@ -160,6 +164,25 @@ fn prepare(ins : @x86.Instruction, pc : UInt64, next : UInt64) -> Action {
       StoreImmediate(pc, next, n & @ir.mask(w), mode(a), bias(a, next), w / 8)
     Move(Reg(i), Reg(j)) if w >= 32 => Copy(i, j, @ir.mask(w))
     Move(Reg(i), Imm(n)) if w >= 32 => Set(i, n & @ir.mask(w))
+    Move(Reg(i), Xmm(j)) => Copy(i, @ir.XMM + 2 * j, @ir.mask(w))
+    Move(Xmm(i), Mem(a)) | ScalarMove(Xmm(i), Mem(a), _) if flat(a) =>
+      LoadLane(pc, @ir.XMM + 2 * i, mode(a), bias(a, next), w / 8)
+    Move(Mem(a), Xmm(i)) | ScalarMove(Mem(a), Xmm(i), _) if flat(a) =>
+      Store(pc, next, @ir.XMM + 2 * i, mode(a), bias(a, next), w / 8)
+    VectorMove(Xmm(i), Xmm(j), _) => CopyWide(@ir.XMM + 2 * i, @ir.XMM + 2 * j)
+    PackedOp(Xor, i, Xmm(j)) if i == j => ClearWide(@ir.XMM + 2 * i)
+    VectorMove(Xmm(i), Mem(a), aligned) | VectorMove(Mem(a), Xmm(i), aligned) if flat(
+        a,
+      ) =>
+      Wide(
+        pc,
+        next,
+        @ir.XMM + 2 * i,
+        mode(a),
+        bias(a, next),
+        aligned,
+        ins.op is VectorMove(Mem(_), _, _),
+      )
     Lea(Reg(i), a) if w >= 32 && flat(a) =>
       Address(i, mode(a), bias(a, next), @ir.mask(w))
     Binary(op, Reg(i), Reg(j)) if op
@@ -292,7 +315,8 @@ fn combine_transfers(steps : Array[Action]) -> Unit {
     let (pc, kind, base, d) = match steps[i] {
       Push(pc, _, _) => (pc, TransferKind::Push, @ir.SP, 0UL)
       Pop(pc, reg) if reg != @ir.SP => (pc, TransferKind::Pop, @ir.SP, 0UL)
-      Store(pc, _, _, b, disp, 8) if b < 16 => (pc, TransferKind::Save, b, disp)
+      Store(pc, _, reg, b, disp, 8) if b < 16 && reg < 16 =>
+        (pc, TransferKind::Save, b, disp)
       Load(pc, dst, b, disp, 8) if b < 16 && dst != b =>
         (pc, TransferKind::Restore, b, disp)
       _ => {
@@ -307,6 +331,7 @@ fn combine_transfers(steps : Array[Action]) -> Unit {
         Push(_, _, reg) if kind is Push => reg
         Pop(_, reg) if kind is Pop && reg != @ir.SP => reg
         Store(_, _, reg, b, disp, 8) if kind is Save &&
+          reg < 16 &&
           b == base &&
           disp == d + (8 * n).to_uint64() => reg
         // Loading the base register changes the next effective address.
@@ -372,6 +397,8 @@ fn simplify_flags(steps : Array[Action]) -> Unit {
         overwritten = true
       }
       Copy(_, _, _)
+      | CopyWide(_, _)
+      | ClearWide(_)
       | Set(_, _)
       | Address(_, _, _, _)
       | Extend(_, _, _, _, _)
@@ -459,6 +486,40 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
     match run.steps[i] {
       Copy(dst, src, mask) => v[dst] = v[src] & mask
       Set(dst, n) => v[dst] = n
+      CopyWide(dst, src) => {
+        v[dst] = v[src]
+        v[dst + 1] = v[src + 1]
+      }
+      ClearWide(dst) => {
+        v[dst] = 0UL
+        v[dst + 1] = 0UL
+      }
+      LoadLane(pc, dst, base, d, bytes) => {
+        let n = self.word(bus, effective(v, base, d), bytes)
+        if self.stop is ReadFault(_) {
+          v[@ir.PC] = pc
+          return i.to_uint64()
+        }
+        v[dst] = n
+        v[dst + 1] = 0UL
+      }
+      Wide(pc, next, slot, base, d, aligned, store) => {
+        let result = self.wide_move(
+          bus,
+          effective(v, base, d),
+          aligned,
+          slot,
+          store,
+        )
+        if !(result is FallThrough) {
+          v[@ir.PC] = pc
+          return i.to_uint64()
+        }
+        if self.stop is CodeChanged {
+          v[@ir.PC] = next
+          return i.to_uint64() + 1UL
+        }
+      }
       Address(dst, base, d, mask) => v[dst] = effective(v, base, d) & mask
       Load(pc, dst, base, d, bytes) => {
         let n = self.word(bus, effective(v, base, d), bytes)
