@@ -613,6 +613,10 @@ pub fn emit(
   }
   let mut hoisted = 0
   let mut pointer_loops = 0
+  let mut mixed_blocks = 0
+  let mut mixed_stack = 0
+  let mut forwarded_loads = 0
+  let mut reused_loads = 0
   for index, block in blocks {
     c.pinned = false
     c.op(0x0b)
@@ -803,6 +807,31 @@ pub fn emit(
       if plans is Some(_) {
         terminal = parts[parts.length() - 1].step
       }
+      let combined = if c.outline &&
+        !batch &&
+        !cycle &&
+        shared &&
+        series is None &&
+        compare is None &&
+        search is None &&
+        weights is Some(profile) &&
+        profile.get(block.pc) is Some(w) &&
+        w.visits >= 32 &&
+        w.size == block.steps.length() {
+        @optimize.mixed_block(block.steps)
+      } else {
+        None
+      }
+      let depth = if combined is Some(plan) {
+        c.mixed(plan, block.steps.length())
+        mixed_blocks += 1
+        mixed_stack += (plan.base == @ir.SP).to_int()
+        forwarded_loads += plan.forwarded
+        reused_loads += plan.reused
+        depth + 1
+      } else {
+        depth
+      }
       for i, fragment in parts {
         if i < processed {
           continue
@@ -877,6 +906,9 @@ pub fn emit(
             c.compare_tail(plan)
           }
         }
+      }
+      if combined is Some(_) {
+        c.op(0x0b)
       }
       if known is Some({ starts, forwarded, }) {
         // The first trip checked every permission, alignment, page
@@ -1049,6 +1081,10 @@ pub fn emit(
   if measure is Some(mark) {
     mark(17, hoisted)
     mark(18, pointer_loops)
+    mark(28, mixed_blocks)
+    mark(29, mixed_stack)
+    mark(30, forwarded_loads)
+    mark(31, reused_loads)
     mark(6, 0)
   }
   let wasm = c.finish(maximum, private_memory)

@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// A straight-line fragment with both loads and stores on one record.
+/// It is valid only inside a single exclusive lease on the entire span.
+pub(all) struct Mixed {
+  step : @ir.Step
+  base : Int32
+  low : UInt64
+  extent : Int32
+  forwarded : Int32
+  reused : Int32
+}
+
+///|
+/// Prove a full-width base plus constant displacement using the renamed
+/// operands. This handles stack adjustments and rejects truncations,
+/// scaled indices, segment bases and addresses loaded from memory.
+fn Values::relative(v : Values, address : Int32) -> (Int32, Int32)? {
+  let mut id = address
+  let mut delta = 0UL
+  while id >= @ir.SLOTS {
+    match v.nodes[id - @ir.SLOTS] {
+      Bin(Add, a, b) if v.constant(a) is Some(k) => {
+        delta += k
+        id = b
+      }
+      Bin(Add, a, b) if v.constant(b) is Some(k) => {
+        delta += k
+        id = a
+      }
+      Bin(Sub, a, b) if v.constant(b) is Some(k) => {
+        delta -= k
+        id = a
+      }
+      _ => return None
+    }
+  }
+  guard id < @ir.PC && delta + 4095UL < 8191UL else { return None }
+  Some((id, delta.to_int()))
+}
+
+///|
+/// Delay the physical stores until all register values are known.
+/// A later load may use a fully covering older store. A partial overlap
+/// needs ordinary instruction order and rejects this plan. Keep every
+/// store and its original width, including writes to the same field.
+pub fn mixed_block(steps : Array[@ir.Step]) -> Mixed? {
+  guard steps.length() >= 2 &&
+    steps.length() <= 24 &&
+    steps.any(s => !s.stores.is_empty()) &&
+    steps.any(s => s.nodes.any(n => n is Load(_, _, _))) else {
+    return None
+  }
+  let mut scratch = 0
+  for i, s in steps {
+    guard !s.barrier &&
+      s.event is None &&
+      (!s.branches || i + 1 == steps.length()) else {
+      return None
+    }
+    scratch = scratch.max(s.nodes.length())
+  }
+  let args = FixedArray::makei(@ir.SLOTS, i => i)
+  let ids = FixedArray::make(@ir.SLOTS + scratch, 0)
+  let v : Values = {
+    nodes: [],
+    seen: Map([]),
+    facts: [],
+    inputs: FixedArray::make(@ir.SLOTS, any_bits),
+  }
+  let offsets : Map[Int32, (Int32, Int32, Bool)] = Map([])
+  let reads : Map[(Int32, Int32), Int32] = Map([])
+  let stores : Array[@ir.Store] = []
+  let mut base = -1
+  let mut low = 4096
+  let mut high = -4096
+  let mut forwarded = 0
+  let mut reused = 0
+  fn resolve(id : Int32) -> Int32 {
+    if id < @ir.SLOTS {
+      args[id]
+    } else {
+      ids[id]
+    }
+  }
+  for s in steps {
+    for i, node in s.nodes {
+      let n = map_inputs(node, resolve)
+      ids[@ir.SLOTS + i] = match n {
+        Check(a, 1 | 2 | 4 | 8 as width, false, write) => {
+          guard v.relative(a) is Some((reg, d)) && (base == -1 || base == reg) else {
+            return None
+          }
+          base = reg
+          low = low.min(d)
+          high = high.max(d + width)
+          guard high - low <= 4096 else { return None }
+          let ptr = v.add(n)
+          offsets[ptr] = (d, width, write)
+          ptr
+        }
+        Load(ptr, offset, 1 | 2 | 4 | 8 as width) => {
+          guard offsets.get(ptr) is Some((d, span, _)) &&
+            offset >= 0 &&
+            offset + width <= span else {
+            return None
+          }
+          let at = d + offset
+          let mut source = None
+          for j = stores.length() - 1; j >= 0; j = j - 1 {
+            let store = stores[j]
+            let start = offsets[store.address].0 + store.offset
+            if at >= start + store.bytes || at + width <= start {
+              continue
+            }
+            guard at >= start && at + width <= start + store.bytes else {
+              return None
+            }
+            let mut id = store.value
+            if at != start {
+              let shift = v.add(Literal(((at - start) * 8).to_uint64()))
+              id = v.fold(Bin(Shr, id, shift))
+            }
+            if width != 8 {
+              let mask = v.add(Literal(@ir.mask(width * 8)))
+              id = v.fold(Bin(And, id, mask))
+            }
+            source = Some(id)
+            break
+          }
+          if source is Some(value) {
+            forwarded += 1
+            value
+          } else if reads.get((at, width)) is Some(value) {
+            reused += 1
+            value
+          } else {
+            let value = v.add(n)
+            reads[(at, width)] = value
+            value
+          }
+        }
+        _ if pure_integer(n) => v.fold(n)
+        _ => return None
+      }
+    }
+    for store in s.stores {
+      let ptr = resolve(store.address)
+      guard store.bytes is (1 | 2 | 4 | 8) &&
+        offsets.get(ptr) is Some((_, span, true)) &&
+        store.offset >= 0 &&
+        store.offset + store.bytes <= span else {
+        return None
+      }
+      stores.push({ ..store, address: ptr, value: resolve(store.value), })
+    }
+    commit_versions(args, s, resolve)
+  }
+  guard base >= 0 && offsets.length() >= 2 else { return None }
+  // All displacements are now known. Move every surviving access
+  // onto one check so the backend can encode the offsets directly
+  // in load/store instructions. Remove unused address expressions.
+  let nodes : Array[@ir.Node] = []
+  let displacement = low.to_int64().reinterpret_as_uint64()
+  let extent = high - low
+  let address = if displacement == 0UL {
+    base
+  } else {
+    nodes.push(Literal(displacement))
+    nodes.push(Bin(Add, @ir.SLOTS, base))
+    @ir.SLOTS + 1
+  }
+  let first = @ir.SLOTS + nodes.length()
+  nodes.push(Check(address, extent, false, true))
+  let mapped = FixedArray::make(v.nodes.length(), first)
+  fn remap(id : Int32) -> Int32 {
+    if id < @ir.SLOTS {
+      id
+    } else {
+      mapped[id - @ir.SLOTS]
+    }
+  }
+  for i, n in v.nodes {
+    if n is Check(_, _, _, _) {
+      continue
+    }
+    mapped[i] = @ir.SLOTS + nodes.length()
+    if n is Load(ptr, off, width) {
+      nodes.push(Load(first, offsets[ptr].0 - low + off, width))
+    } else {
+      nodes.push(map_inputs(n, remap))
+    }
+  }
+  let step = compact(
+    {
+      ..steps[steps.length() - 1],
+      pc: steps[0].pc,
+      writes: changed_versions(args).map(p => (p.0, remap(p.1))),
+      nodes,
+      stores: stores.map(s => {
+        ..s,
+        address: first,
+        offset: offsets[s.address].0 - low + s.offset,
+        value: remap(s.value),
+      }),
+    },
+    None,
+    [],
+    None,
+  )
+  Some({ step, base, low: displacement, extent, forwarded, reused, })
+}

@@ -50,7 +50,8 @@ export class Compiler {
     const stages = ["input","discover","prepare","layout","specialize","describe","emit","assemble"];
     const counts = ["nodes","checks","loops","branches","writes","instructions","live","guards","groups","hoisted",
       "pointerLoops","reads","loads","stores","helpers",
-      "weightedBlocks","slowBlocks","weightedInstructions","sampledBranches","preferredPaths"];
+      "weightedBlocks","slowBlocks","weightedInstructions","sampledBranches","preferredPaths",
+      "mixedBlocks","mixedStack","forwardedLoads","reusedLoads"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))

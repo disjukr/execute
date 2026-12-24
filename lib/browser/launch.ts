@@ -92,6 +92,10 @@ interface PulmuMetrics {
   weightedInstructions?:number;
   sampledBranches?:number;
   preferredPaths?:number;
+  mixedBlocks?:number;
+  mixedStack?:number;
+  forwardedLoads?:number;
+  reusedLoads?:number;
   reads?:number;
   loads?:number;
   stores?:number;
