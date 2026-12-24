@@ -50,6 +50,11 @@ priv enum Action {
   AluLoad(UInt64, @x86.Alu, Int32, Int32, UInt64, Int32)
   CompareMem(UInt64, @x86.Alu, Int32, UInt64, Int32, UInt64)
   CompareReg(UInt64, @x86.Alu, Int32, UInt64, Int32, Int32)
+  Shift(@x86.ShiftKind, Int32, Int32, Int32, UInt64)
+  Multiply(Int32, Int32, Int32, Int32, UInt64)
+  MoveIf(Int32, Int32, Int32, Int32)
+  SetIf(Int32, Int32)
+  Nop
   Lifted(UInt64)
   Other(UInt64, UInt64, @x86.Instruction)
 }
@@ -161,6 +166,16 @@ fn prepare(
       CompareMem(pc, op, mode(a), bias(a, next), w, n)
     Binary(op, Mem(a), Reg(j)) if op is (Cmp | Test) && flat(a) =>
       CompareReg(pc, op, mode(a), bias(a, next), w, j)
+    Shift(kind, Reg(i), Imm(n), None) if kind is (Left | Right | Arithmetic) =>
+      Shift(kind, i, w, -1, n)
+    Shift(kind, Reg(i), Reg(j), None) if kind is (Left | Right | Arithmetic) =>
+      Shift(kind, i, w, j, 0UL)
+    SignedProduct(Reg(i), Reg(j), Reg(k)) => Multiply(i, w, j, k, 0UL)
+    SignedProduct(Reg(i), Reg(j), Imm(n)) =>
+      Multiply(i, w, j, -1, n & @ir.mask(w))
+    MoveIf(cc, Reg(i), Reg(j)) => MoveIf(cc, i, j, w)
+    SetIf(cc, Reg(i)) => SetIf(cc, i)
+    Nop => Nop
     JumpIf(cc, delta) =>
       Branch(next, cc, next + delta.to_int64().reinterpret_as_uint64())
     Jump(delta) => Go(next + delta.to_int64().reinterpret_as_uint64())
@@ -314,6 +329,17 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
         binary(v, op, -1, bits, x, v[src])
       }
       Unary(op, dst, bits) => unary(v, op, dst, bits)
+      Shift(kind, dst, bits, src, n) =>
+        shift(v, kind, dst, bits, if src < 0 { n } else { v[src] })
+      Multiply(dst, bits, left, right, n) => {
+        let mask = @ir.mask(bits)
+        let rhs = if right < 0 { n } else { v[right] & mask }
+        signed_product(v, dst, v[left] & mask, rhs, bits)
+      }
+      MoveIf(cc, dst, src, bits) =>
+        write_gpr(v, dst, bits, if taken(v, cc) { v[src] } else { v[dst] })
+      SetIf(cc, dst) => write_gpr(v, dst, 8, taken(v, cc).to_uint64())
+      Nop => ()
       Push(pc, next, src) => {
         if !self.push(bus, v[src]) {
           v[@ir.PC] = pc

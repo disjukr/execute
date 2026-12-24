@@ -283,6 +283,50 @@ fn unary(v : FixedArray[UInt64], op : @x86.Alu, i : Int32, w : Int32) -> Unit {
 }
 
 ///|
+fn shift(
+  v : FixedArray[UInt64],
+  kind : @x86.ShiftKind,
+  i : Int32,
+  w : Int32,
+  raw : UInt64,
+) -> Unit {
+  let mask = @ir.mask(w)
+  let x = v[i] & mask
+  let n = raw.to_int() & (if w == 64 { 63 } else { 31 })
+  if n == 0 {
+    // The destination is still written, including EAX zero extension.
+    write_gpr(v, i, w, x)
+  } else {
+    let sign = 1UL << (w - 1)
+    let src = if kind is Arithmetic { (x ^ sign) - sign } else { x }
+    let r = match kind {
+      Left => (x << n) & mask
+      Arithmetic =>
+        (src.reinterpret_as_int64() >> n).reinterpret_as_uint64() & mask
+      _ => x >> n
+    }
+    let carry = if kind is Left {
+      if n > w {
+        0UL
+      } else {
+        (x >> (w - n)) & 1UL
+      }
+    } else {
+      (src >> (n - 1)) & 1UL
+    }
+    write_gpr(v, i, w, r)
+    set_szp(v, r, w)
+    v[@ir.CF] = carry
+    v[@ir.OF] = if n == 1 {
+      v[@ir.SF] ^ (if kind is Left { carry } else { x >> (w - 1) })
+    } else {
+      0UL
+    }
+    v[@ir.AF] = 0UL
+  }
+}
+
+///|
 /// Common Win64 warmup instructions need no graph. Commit registers
 /// only after every faulting operand has succeeded.
 fn Cpu::direct(
@@ -455,45 +499,12 @@ fn Cpu::direct(
     SetIf(cc, Reg(i)) => write_gpr(v, i, 8, taken(v, cc).to_uint64())
     Unary(op, Reg(i)) if op is (Inc | Dec | Neg | Not) => unary(v, op, i, w)
     Shift(kind, Reg(i), count, None) if kind is (Left | Right | Arithmetic) => {
-      let mask = @ir.mask(w)
-      let x = v[i] & mask
       let raw = match count {
         Reg(j) => v[j]
         Imm(n) => n
         _ => return Graph
       }
-      let n = raw.to_int() & (if w == 64 { 63 } else { 31 })
-      if n == 0 {
-        // The destination is still written, including EAX zero extension.
-        write_gpr(v, i, w, x)
-      } else {
-        let sign = 1UL << (w - 1)
-        let src = if kind is Arithmetic { (x ^ sign) - sign } else { x }
-        let r = match kind {
-          Left => (x << n) & mask
-          Arithmetic =>
-            (src.reinterpret_as_int64() >> n).reinterpret_as_uint64() & mask
-          _ => x >> n
-        }
-        let carry = if kind is Left {
-          if n > w {
-            0UL
-          } else {
-            (x >> (w - n)) & 1UL
-          }
-        } else {
-          (src >> (n - 1)) & 1UL
-        }
-        write_gpr(v, i, w, r)
-        set_szp(v, r, w)
-        v[@ir.CF] = carry
-        v[@ir.OF] = if n == 1 {
-          v[@ir.SF] ^ (if kind is Left { carry } else { x >> (w - 1) })
-        } else {
-          0UL
-        }
-        v[@ir.AF] = 0UL
-      }
+      shift(v, kind, i, w, raw)
     }
     SignedProduct(Reg(i), left, right) => {
       let a = self.source(bus, left, w, next)
