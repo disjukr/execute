@@ -32,6 +32,7 @@ export function helltakerInputs({game=resolve("build/graphics/helltaker")}={}) {
 
 if (import.meta.main) {
   const options=parseWindowsTestArgs({game:{type:"string"},"first-frame":{type:"boolean"},"live-cpu":{type:"boolean"},
+    "tier1-mode":{type:"string"},
     tier0:{type:"boolean"},tier1:{type:"boolean"},interpreter:{type:"boolean"},puzzle:{type:"boolean"},measure:{type:"string"},out:{type:"string"},repeat:{type:"string"}});
   if (options.help) {
     console.log("pnpm dev:helltaker [--game DIR] [--runtime PATH | --pulmu-cpu] [--live-cpu] [--tier0 | --tier1 | --interpreter | --no-pulmu] [--trace-pulmu]\n"+
@@ -39,7 +40,9 @@ if (import.meta.main) {
       "Uses your local Windows game in build/graphics/helltaker by default. The guest has no external network.\n"+
       "--live-cpu builds the current MoonBit CPU over a compatible Windows runtime for this launch.\n"+
       "--tier0 selects Pulmu's standalone interpreter without JIT promotion, DLL packs or host leaf shortcuts.\n"+
-      "--tier1 compares the baseline JITs with DLL packs and background optimization disabled.\n"+
+      "--tier1 compares the baseline JITs with DLL packs and Tier 2 disabled.\n"+
+      "--tier1-mode sync|module|worker implies --tier1 on Pulmu. Choose synchronous compilation,\n"+
+      "  asynchronous Wasm compilation, or background x86 translation and Wasm compilation.\n"+
       "--interpreter uses the same setup and keeps the CPU on the pre-JIT path.\n"+
       "--first-frame stops at the first WebGPU bitmap. --measure checks Enter and measures the first dialogue.\n"+
       "--puzzle advances to the first board and measures it after verifying two moves.\n"+

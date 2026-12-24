@@ -14,6 +14,14 @@ export function parseWindowsTestArgs(options,args) {
   }});
   if (values.runtime!==undefined && (values.rebuild || values["pulmu-cpu"]))
     throw Error("Choose --runtime or a local build with --rebuild / --pulmu-cpu.");
+  const mode=values["tier1-mode"];
+  if (mode!==undefined) {
+    if (!["sync","module","worker"].includes(mode)) throw Error("Expected --tier1-mode sync, module or worker.");
+    if (values.tier0 || values.interpreter || values.pulmu)
+      throw Error("--tier1-mode selects the baseline JIT. Omit --tier0, --interpreter and --pulmu.");
+    values.tier1=true;
+    if (values.runtime===undefined) values["pulmu-cpu"]=true;
+  }
   if (values.tier0 && (values.tier1 || values.interpreter || values.pulmu))
     throw Error("Choose --tier0, --tier1, --interpreter or --pulmu.");
   if ((values["live-cpu"] || values.tier0) && values.runtime===undefined) values["pulmu-cpu"]=true;

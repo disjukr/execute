@@ -35,13 +35,24 @@ export function beforePromotion(source,standalone,{tier0=false}={}) {
 // --no-pulmu disables background compilation, but normal launches still
 // have DLL packs. Keep the page registry alive with an empty routing table
 // so the standalone CPU can share its baseline modules between threads.
-export function tier1Assets(runtime,manifest,overrides,{tier0=false,interpreter=false}={}) {
+export function tier1Assets(runtime,manifest,overrides,{tier0=false,interpreter=false,"tier1-mode":mode}={}) {
   const flag=tier0?"--tier0":interpreter?"--interpreter":"--tier1";
   if (manifest.pulmu) throw Error("Choose "+flag+" or --pulmu.");
   const assets=new Map(overrides);
   const server=assets.get("server-worker.js")??asset(runtime,"server-worker.js");
   for (const name of ["pulmuManifest","precompiledLibraries"])
     if (!server.includes("const "+name+" = ")) throw Error("Missing runtime table "+name);
+  if (mode) {
+    // Keep every comparison on the same process image and promotion
+    // policy. Only the asynchronous compiler client changes.
+    if (!server.includes("const standalonePulmu = true;")) throw Error("--tier1-mode requires a Pulmu CPU runtime.");
+    const worker=(assets.get("process-worker.js")??asset(runtime,"process-worker.js")).toString();
+    const target="const baseline = data.cpuCompiler ?";
+    if (worker.split(target).length!==2 || worker.split("baseline.offload=true;").length!==2)
+      throw Error("Unknown Pulmu baseline client");
+    if (mode==="sync") assets.set("process-worker.js",Buffer.from(worker.replace(target,"const baseline = false ?")));
+    if (mode==="module") assets.set("process-worker.js",Buffer.from(worker.replace("baseline.offload=true;","baseline.offload=false;")));
+  }
   if (interpreter || tier0) {
     const mode=/^const standalonePulmu = (true|false);$/m.exec(server.toString());
     if (!mode) throw Error("Unknown process CPU");

@@ -306,6 +306,38 @@ test("Tier 1 disables both DLL catalogs and keeps an empty page registry for bas
   assert.equal(live.get("server-worker.js").toString(),source+"\ndelete pulmuManifest.pages;");
 });
 
+test("Helltaker compares three baseline schedulers with a single standalone process image",t=>{
+  const {root,file}=setup(t);
+  const mode=(name,...args)=>parseWindowsTestArgs({
+    "tier1-mode":{type:"string"},tier0:{type:"boolean"},interpreter:{type:"boolean"},
+  },["--tier1-mode",name,...args]);
+  assert.throws(()=>mode("other"),/--tier1-mode/);
+  for (const flag of ["--tier0","--pulmu","--interpreter"])
+    assert.throws(()=>mode("worker",flag),/--tier1-mode/);
+  const server="const pulmuManifest = {};\nconst precompiledLibraries = {};\n";
+  file("assets/server-worker.js",server+"const standalonePulmu = true;");
+  const read=name=>readFileSync(new URL("../lib/"+name,import.meta.url),"utf8");
+  const proc=read("process/pulmu-baseline.js")+read("browser/process-worker.js");
+  const path=file("assets/process-worker.js",proc);
+  for (const name of ["sync","module","worker"]) {
+    const options=mode(name,"--runtime",root);
+    assert.equal(mode(name)["pulmu-cpu"],true);
+    assert.equal(options["pulmu-cpu"],undefined);
+    assert.equal(options.tier1,true);
+    const manifest={};
+    const assets=tier1Assets(root,manifest,undefined,options);
+    const worker=assets.get("process-worker.js")?.toString()??proc;
+    assert.equal(worker.includes("const baseline = data.cpuCompiler ?"),name!=="sync");
+    assert.equal(worker.includes("baseline.offload=false;"),name==="module");
+    assert.equal(manifest.pulmu,false);
+    assert.equal(assets.has("process.wasm"),false);
+    assert.equal(assets.has("run.js"),false);
+  }
+  assert.equal(readFileSync(path,"utf8"),proc);
+  file("assets/server-worker.js",server+"const standalonePulmu = false;");
+  assert.throws(()=>tier1Assets(root,{},undefined,mode("module")),/requires a Pulmu CPU/);
+});
+
 test("interpreter measurements preserve host services and isolate both warmup overrides",t=>{
   const {root,file}=setup(t);
   const server="const pulmuManifest = {};\nconst precompiledLibraries = {};\n";
