@@ -1,6 +1,58 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Many moves and immediate shuffles select one intact source word.
+/// Preserve its SSA identity, even if the other half needs a shuffle.
+fn Step::select_bytes(
+  s : Step,
+  a : Int32,
+  b : Int32,
+  c : Int32,
+  d : Int32,
+  selectors : UInt64,
+) -> Int32 {
+  match selectors {
+    0x0706050403020100UL => a
+    0x0f0e0d0c0b0a0908UL => b
+    0x1716151413121110UL => c
+    0x1f1e1d1c1b1a1918UL => d
+    _ => s.node(Shuffle(a, b, c, d, selectors))
+  }
+}
+
+///|
+fn Step::packed_halves(
+  s : Step,
+  op : @x86.Packed,
+  w : Int32,
+  dst : Int32,
+  left : Int32,
+  lo : Int32,
+  hi : Int32,
+) -> Unit {
+  if left == lo && left + 1 == hi {
+    match op {
+      And | Or | MinU | MinS | MaxU | MaxS | Average => {
+        if dst != left {
+          s.put(dst, left)
+          s.put(dst + 1, left + 1)
+        }
+        return
+      }
+      AndNot | Xor | Sub | SubSatU | SubSatS | Greater | Equal => {
+        let value = s.lit(if op == Equal { mask(64) } else { 0UL })
+        s.put(dst, value)
+        s.put(dst + 1, value)
+        return
+      }
+      _ => ()
+    }
+  }
+  s.put(dst, s.node(Lanes(op, w, left, lo)))
+  s.put(dst + 1, s.node(Lanes(op, w, left + 1, hi)))
+}
+
+///|
 fn Step::blend(s : Step, dst : Int32, src : @x86.Operand, w : Int32) -> Unit {
   let (lo, hi) = s.read_vector(src, true)
   let a = XMM + 2 * dst
@@ -111,7 +163,7 @@ fn Step::align_right(
         valid = valid | (255UL << (8 * i))
       }
     }
-    let value = s.node(Shuffle(lo, hi, a, a + 1, selectors))
+    let value = s.select_bytes(lo, hi, a, a + 1, selectors)
     s.put(
       a + half,
       if valid == mask(64) {

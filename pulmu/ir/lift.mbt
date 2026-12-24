@@ -476,8 +476,8 @@ fn lift_into(
       } else {
         s.read_vector(src, true)
       }
-      s.put(slot, s.node(Shuffle(slot, slot + 1, c, d, lo)))
-      s.put(slot + 1, s.node(Shuffle(slot, slot + 1, c, d, hi)))
+      s.put(slot, s.select_bytes(slot, slot + 1, c, d, lo))
+      s.put(slot + 1, s.select_bytes(slot, slot + 1, c, d, hi))
     }
     PackedShift(kind, dst, src) => {
       let slot = XMM + dst * 2
@@ -542,8 +542,7 @@ fn lift_into(
     PackedOp(op, dst, src) => {
       let (lo, hi) = s.read_vector(src, true)
       let slot = XMM + 2 * dst
-      s.put(slot, s.node(Lanes(op, w, slot, lo)))
-      s.put(slot + 1, s.node(Lanes(op, w, slot + 1, hi)))
+      s.packed_halves(op, w, slot, slot, lo, hi)
     }
     VectorMove(dst, src, aligned) => s.vector(dst, src, aligned)
   }

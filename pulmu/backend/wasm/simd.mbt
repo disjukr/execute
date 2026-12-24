@@ -9,6 +9,19 @@ fn Code::vector(self : Code, lo : Int32, hi : Int32) -> Unit {
         return
       }
     }
+  } else if hi >= @ir.SLOTS && lo == hi + 1 {
+    // A whole-word swap may have disappeared in the IR. Keep the
+    // reversal in SIMD when both halves still live in the same vector.
+    for i = self.vector_count - 1; i >= 0; i = i - 1 {
+      if self.vector_ids[i] == hi {
+        self.get(VECTOR_SOURCE + i)
+        self.get(VECTOR_SOURCE + i)
+        self.raw(
+          b"\xfd\x0d\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x00\x01\x02\x03\x04\x05\x06\x07",
+        )
+        return
+      }
+    }
   }
   self.value(lo)
   self.raw(b"\xfd\x12")
