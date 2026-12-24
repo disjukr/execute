@@ -27,6 +27,7 @@ export function collectPulmu(target: object) {
         const attributed = entries.reduce((n,e) => n + e.retired,0n);
         return {thread,final:t.final,cpuMs:t.cpuMs,pulmuMs:t.pulmuMs,serviceMs:t.serviceMs,
           ...(t.baseline && {baseline:t.baseline}),
+          ...(t.transfers && {transfers:t.transfers,edges:details.get(thread)?.edges}),
           entries:entries.length,charged:String(t.charged),retired:String(t.retired),attributed:String(attributed)};
       });
     },

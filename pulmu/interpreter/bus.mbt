@@ -6,6 +6,7 @@ pub(all) struct Bus {
   mut frame : UInt64
   shared : Bool
   versioned : Bool
+  copies : FixedArray[UInt64]?
   page : FuncRef[(UInt64, Int32) -> UInt64]
   load : FuncRef[(UInt64, Int32) -> UInt64]
   store : FuncRef[(UInt64, Int32, UInt64) -> UInt64]
@@ -189,6 +190,25 @@ fn Cpu::bus_store(
 pub fn Cpu::restore(self : Cpu, bus : Bus) -> Unit {
   self.loaded = @ir.SCALAR_STATE
   (bus.restore)(bus.frame, self.values, @ir.SCALAR_STATE)
+  if bus.copies is Some(c) {
+    c[0] += 1UL
+    c[2] += @ir.XMM.to_uint64()
+  }
+}
+
+///|
+fn slots(banks : Int32) -> UInt64 {
+  let mut n = 0
+  if (banks & @ir.SCALAR_STATE) != 0 {
+    n += @ir.XMM
+  }
+  if (banks & @ir.VECTOR_STATE) != 0 {
+    n += @ir.FCW - @ir.XMM
+  }
+  if (banks & @ir.SYSTEM_STATE) != 0 {
+    n += @ir.SLOTS - @ir.FCW
+  }
+  n.to_uint64()
 }
 
 ///|
@@ -198,6 +218,9 @@ fn Cpu::ensure_state(self : Cpu, bus : Bus, required : Int32) -> Unit {
   let missing = required & self.loaded.lnot()
   if missing != 0 {
     (bus.restore)(bus.frame, self.values, missing)
+    if bus.copies is Some(c) {
+      c[2] += slots(missing)
+    }
     self.loaded = self.loaded | missing
   }
 }
@@ -205,4 +228,8 @@ fn Cpu::ensure_state(self : Cpu, bus : Bus, required : Int32) -> Unit {
 ///|
 pub fn Cpu::save(self : Cpu, bus : Bus, reason : Int32, fault : UInt64) -> Unit {
   (bus.save)(bus.frame, self.values, self.loaded, reason.to_uint64(), fault)
+  if bus.copies is Some(c) {
+    c[1] += 1UL
+    c[3] += slots(self.loaded)
+  }
 }

@@ -125,6 +125,10 @@ export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean; inline?:boolean; forward?:boolean;
      cache?:"joined"|"memory"|"disk"; metrics?:PulmuMetrics}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
+     /** Linked transfers are sampled. Register traffic counts 64-bit slots. */
+     transfers?:{refills:number; revisits:number; revisited:number; samples:number;
+       restores:number; saves:number; loaded:number; stored:number};
+     edges?:{source:string;target:string;tier:number;samples:number;retired:number}[];
      /** Asynchronous baseline requests per CPU. Delivery includes queue
       * and compilation. Link delay includes time parked after receipt. */
      baseline?:{worker:number;module:number;received:number;installed:number;failed:number;

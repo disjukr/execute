@@ -242,6 +242,24 @@ export class PagedCpu {
       misses: this.#misses, shortBudget: this.#shortBudget, repairs: this.#repairs };
   }
 
+  // Register traffic is exact. Edges are sampled in the linked
+  // dispatcher and intentionally exclude branches within one body.
+  transfers() {
+    if (!this.#samples || !this.#live.edgeCount) return;
+    const read = i => Number(unsigned(this.#live.jitCounter(i)));
+    return {refills:read(4), revisits:read(5), revisited:read(6), samples:read(7),
+      restores:read(8), saves:read(9), loaded:read(10), stored:read(11)};
+  }
+
+  drainEdges(visit) {
+    if (!this.#samples) return;
+    for (let i = this.#live.edgeCount?.(); i; --i) {
+      const retired = Number(unsigned(this.#live.takeEdge())), tier = Number(this.#live.takeEdge());
+      const to = unsigned(this.#live.takeEdge()), from = unsigned(this.#live.takeEdge());
+      visit(from, to, tier, retired);
+    }
+  }
+
   residency() {
     const read = kind => this.#live?.resident(kind) ?? 0;
     return { snapshots: this.#regions.size, images: read(0), steps: read(1), visits: read(2), entries: read(3) };

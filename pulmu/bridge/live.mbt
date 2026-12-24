@@ -135,6 +135,7 @@ priv struct Live {
   mut tick : Int32
   counters : FixedArray[UInt64]?
   records : Array[Sample]
+  edges : Array[UInt64]
 }
 
 ///|
@@ -180,6 +181,11 @@ pub fn connect(
     frame,
     shared,
     versioned,
+    copies: if trace {
+      Some(FixedArray::make(4, 0UL))
+    } else {
+      None
+    },
     page,
     load,
     store,
@@ -214,8 +220,9 @@ pub fn connect(
     pairs: [],
     tick: EDGE_PERIOD,
     records: [],
+    edges: [],
     counters: if trace {
-      Some(FixedArray::make(4, 0UL))
+      Some(FixedArray::make(8, 0UL))
     } else {
       None
     },
@@ -325,6 +332,9 @@ fn Live::refill(
   link : Link?,
   mapping : UInt64,
 ) -> Link? {
+  if self.counters is Some(c) {
+    c[4] += 1UL
+  }
   let base = pc & 0xfffffffffffff000UL
   // Replacing an entry and dropping a page both unlink the PC. A
   // generation miss can therefore reuse the exact cached page and
@@ -1032,7 +1042,26 @@ fn install_entry(
 #export_name("jitCounter")
 pub fn jit_counter(slot : Int32) -> UInt64 {
   guard live.val is Some(l) && l.counters is Some(c) else { return 0UL }
-  c[slot]
+  if slot >= 8 {
+    l.bus.copies.unwrap()[slot - 8]
+  } else {
+    c[slot]
+  }
+}
+
+///|
+/// Drain sampled transfers only when emitting a detailed trace. The
+/// bounded buffer holds no page or module references.
+#export_name("edgeCount")
+pub fn edge_count() -> Int32 {
+  guard live.val is Some(l) else { return 0 }
+  l.edges.length() / 4
+}
+
+///|
+#export_name("takeEdge")
+pub fn take_edge() -> UInt64 {
+  live.val.unwrap().edges.pop().unwrap()
 }
 
 ///|
@@ -1187,6 +1216,10 @@ fn Live::revisit(
     true,
     first_visit=Some(w.visits),
   )
+  if l.counters is Some(c) {
+    c[5] += 1UL
+    c[6] += n
+  }
   if l.cpu.stop is Outside && n != 0UL {
     page.exit_pc = l.cpu.read(@ir.PC)
     page.has_exit = true
@@ -1303,7 +1336,22 @@ fn Live::account(l : Live, link : Link, n : UInt64) -> Unit {
 ///|
 /// Never speculate on a target. The samples nominate code to put in
 /// the same baseline module. Its regular dispatch checks the live PC.
-fn Live::sample_edge(l : Live, from : UInt64, to : UInt64) -> Unit {
+fn Live::sample_edge(
+  l : Live,
+  from : UInt64,
+  to : UInt64,
+  tier : Int32,
+  retired : UInt64,
+) -> Unit {
+  if l.counters is Some(c) {
+    c[7] += 1UL
+    if l.edges.length() < 4 * 4096 {
+      l.edges.push(from)
+      l.edges.push(to)
+      l.edges.push(tier.to_uint64())
+      l.edges.push(retired)
+    }
+  }
   guard l.links[link_index(from)] is Some(link) && link.pc == from else {
     return
   }
@@ -1412,7 +1460,7 @@ pub fn run_chain(
         tick -= 1
         if tick == 0 {
           tick = EDGE_PERIOD
-          l.sample_edge(previous, pc)
+          l.sample_edge(previous, pc, current.target.tier, count)
         }
         guard links[link_index(pc)] is Some(hit) &&
           hit.matches(pc, epoch, mapping) else {
@@ -1464,7 +1512,7 @@ pub fn run_chain(
     tick -= 1
     if tick == 0 {
       tick = EDGE_PERIOD
-      l.sample_edge(previous, pc)
+      l.sample_edge(previous, pc, 0, n)
     }
   }
   if resident {
