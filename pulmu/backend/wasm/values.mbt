@@ -88,7 +88,10 @@ const SECOND_STAMP : Int32 = SECOND_WORD + 1
 const VECTOR_SOURCE : Int32 = SECOND_STAMP + 1
 
 ///|
-const PARAM : Int32 = VECTOR_SOURCE + 1
+const VECTOR_TEMPS = 8
+
+///|
+const PARAM : Int32 = VECTOR_SOURCE + VECTOR_TEMPS
 
 ///|
 const WALK_RETRY : Int32 = PARAM + 2
@@ -99,12 +102,16 @@ const VALUE : Int32 = WALK_RETRY + 1
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
   // Only scalar consumers, including exception paths, need a lane.
-  if self.vector_source >= 0 &&
-    (id == self.vector_source || id == self.vector_source + 1) {
-    self.get(VECTOR_SOURCE)
-    self.raw(b"\xfd\x1d")
-    self.op(id - self.vector_source)
-    return
+  if id >= @ir.SLOTS && self.vector_count > 0 {
+    for i = self.vector_count - 1; i >= 0; i = i - 1 {
+      let lo = self.vector_ids[i]
+      if id == lo || id == lo + 1 {
+        self.get(VECTOR_SOURCE + i)
+        self.raw(b"\xfd\x1d")
+        self.op(id - lo)
+        return
+      }
+    }
   }
   if id >= @ir.SLOTS && self.constants is Some(nodes) {
     match nodes[id - @ir.SLOTS] {

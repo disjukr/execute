@@ -25,7 +25,8 @@ priv struct Code {
   mut single_page : Array[Int32]?
   locals : Array[Int32]
   mut next_local : Int32
-  mut vector_source : Int32
+  vector_ids : FixedArray[Int32]
+  mut vector_count : Int32
   mut previous_set : Int32
   mut set_offset : Int32
   mut after_set : Int32
@@ -80,7 +81,8 @@ fn Code::new(
       []
     },
     next_local: 5,
-    vector_source: -1,
+    vector_ids: FixedArray::make(if compact { VECTOR_TEMPS } else { 0 }, -1),
+    vector_count: 0,
     previous_set: -1,
     set_offset: -1,
     after_set: -1,
@@ -375,14 +377,9 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   m.raw(b"\x07\x05\x01\x01f\x00")
   m.op(imported)
   let function = Code::new()
-  // The working vector and its memory input are allocated independently
-  // on demand. They divide the scalar locals into at most three runs.
-  let vector = self.locals[VECTOR]
-  let source = if self.locals.length() > VECTOR_SOURCE {
-    self.locals[VECTOR_SOURCE]
-  } else {
-    -1
-  }
+  // Vector temporaries receive ascending local numbers on first use.
+  // The separate scratch vector can appear anywhere among them.
+  let mut scratch = self.locals[VECTOR]
   let mut first = 5
   let mut groups = 0
   function.op(0)
@@ -398,8 +395,22 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
       first = end + 1
     }
   }
-  vector_at(vector.min(source))
-  vector_at(vector.max(source))
+  for id = VECTOR_SOURCE
+      id < (VECTOR_SOURCE + VECTOR_TEMPS).min(self.locals.length())
+      id = id + 1 {
+    let source = self.locals[id]
+    if source < 0 {
+      break
+    }
+    if scratch >= 0 && scratch < source {
+      vector_at(scratch)
+      scratch = -1
+    }
+    vector_at(source)
+  }
+  if scratch >= 0 {
+    vector_at(scratch)
+  }
   vector_at(self.next_local) // trailing i64 locals
   function.bytes[0] = groups.to_byte()
   // Propagate a slot through every exit only when it can participate in

@@ -27,7 +27,7 @@ fn Code::step(
   looping~ : Bool = false,
 ) -> Unit {
   self.single_page = single
-  self.vector_source = -1
+  self.vector_count = 0
   self.held = owned
   if self.short_access {
     // Materialize literals at use sites. A preheader can still bind
@@ -366,7 +366,7 @@ fn Code::step(
   }
   self.retire(count)
   self.constants = None
-  self.vector_source = -1
+  self.vector_count = 0
   if step.event is Some(event) {
     self.lit(event.code().to_uint64())
     self.set(STOP)

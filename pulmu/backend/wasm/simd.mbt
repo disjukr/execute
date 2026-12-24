@@ -2,9 +2,13 @@
 
 ///|
 fn Code::vector(self : Code, lo : Int32, hi : Int32) -> Unit {
-  if lo == self.vector_source && hi == lo + 1 {
-    self.get(VECTOR_SOURCE)
-    return
+  if lo >= @ir.SLOTS && hi == lo + 1 {
+    for i = self.vector_count - 1; i >= 0; i = i - 1 {
+      if self.vector_ids[i] == lo {
+        self.get(VECTOR_SOURCE + i)
+        return
+      }
+    }
   }
   self.value(lo)
   self.raw(b"\xfd\x12")
@@ -214,18 +218,14 @@ fn Code::pair(
 
 ///|
 fn Code::vector_results(self : Code, i : Int32) -> Unit {
-  // Preserve a memory input as v128 until the end of this step. A
-  // speculative result may overwrite VECTOR before the scalar path
-  // needs the original halves, including the payload of a NaN.
-  if self.vector_source < 0 &&
-    self.constants is Some(nodes) &&
-    i + 2 < nodes.length() &&
-    nodes[i] is Load(_, 0, 8) &&
-    nodes[i + 2] is Float4(_, _, _, b, bh, _) &&
-    b == @ir.SLOTS + i &&
-    bh == b + 1 {
-    self.vector_source = b
-    self.set(VECTOR_SOURCE)
+  // Keep packed results in dedicated v128 locals. A shuffle,
+  // store or ALU use can consume it directly. Scalar uses, including
+  // fault paths, extract the original lane lazily in Code::value.
+  // VECTOR is separate so speculative FP arithmetic cannot clobber it.
+  if self.vector_count < self.vector_ids.length() {
+    self.vector_ids[self.vector_count] = @ir.SLOTS + i
+    self.set(VECTOR_SOURCE + self.vector_count)
+    self.vector_count += 1
     return
   }
   self.tee(VECTOR)
