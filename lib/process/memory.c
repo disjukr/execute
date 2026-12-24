@@ -345,15 +345,19 @@ static int may_write_code(uint64_t state)
 
 /* Called under the process mapping lease. Ask the outer Windows fault
  * handler to process write-watch, stack growth and inaccessible pages. */
-uint64_t pulmu_page_lookup(uint64_t va,unsigned access,unsigned *flags)
+uint64_t pulmu_page_lookup(uint64_t va,unsigned access)
 {
     uint64_t *p=pte(va);
     const uint64_t state=p ? __atomic_load_n(p,__ATOMIC_ACQUIRE) : 0;
     if (!p || ((state>>1)&access)!=access ||
-        (access==WRITE && !(state&PTE_DIRTY))) return UINT64_MAX;
+        ((access&WRITE) && !(state&PTE_DIRTY))) return UINT64_MAX;
     if (state&PTE_IMAGE) page_in(va);
-    *flags=((state&PTE_SECTION) ? 1 : 0) | (may_write_code(state) ? 2 : 0);
-    return (uintptr_t)physical(state);
+    /* The same PTE certifies both rights. A clean write-watch page must
+     * still fault on its first write. Never cache section or code aliases. */
+    unsigned flags=((state&PTE_SECTION) ? PULMU_SECTION : 0) |
+                   (may_write_code(state) ? PULMU_CODE : 0);
+    if (!flags) flags=(unsigned)(state>>1)&((state&PTE_DIRTY) ? READ|WRITE : READ);
+    return (uintptr_t)physical(state) | flags;
 }
 #endif
 void *vm_host(uintptr_t va) {

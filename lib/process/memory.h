@@ -39,6 +39,12 @@ struct vm_usage current_vm_usage(void);
 void guest_read(void *out, uintptr_t va, size_t size);
 void guest_write(uintptr_t va, const void *in, size_t size);
 enum { READ = 1, WRITE = 2, EXEC = 4 };
+#ifdef EXECUTE_PULMU_CPU
+/* Successful translations carry the permissions that can be reused under
+ * this lease and the side effects that require the page service instead. */
+enum { PULMU_SECTION = 8, PULMU_CODE = 16 };
+uint64_t pulmu_page_lookup(uint64_t va,unsigned access);
+#endif
 enum { VM_ALLOC, VM_FREE, VM_PROTECT, VM_GUEST_ALLOC };
 extern unsigned guest_dynamic_code_policy;
 unsigned guest_system_images_only(void);

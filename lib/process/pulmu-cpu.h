@@ -64,7 +64,6 @@ int memcmp(const void *left,const void *right,size_t size)
 }
 
 extern void execute_section_access(process_cpu *,uint64_t,uint64_t,unsigned);
-extern uint64_t pulmu_page_lookup(uint64_t,unsigned,unsigned *);
 
 extern void pulmu_code_changed(void);
 
@@ -89,23 +88,21 @@ EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
     const int cache=cpu && (access==READ || access==WRITE);
     if (cache && (cpu->page_tags[slot]&(tag|~UINT64_C(3)))==tag)
         return cpu->page_hosts[slot];
-    unsigned flags=0;
-    const uint64_t host=pulmu_page_lookup(va,access,&flags);
-    if (host==UINT64_MAX) return host;
-    if (cache && !flags) {
-        /* Only combine independently successful lookups since the last flush
-         * for the same translation. A read cannot certify a write. */
-        const uint64_t old=cpu->page_tags[slot];
-        const int same=old && !((old^tag)&~UINT64_C(3)) && cpu->page_hosts[slot]==host;
+    const uint64_t translation=pulmu_page_lookup(va,access);
+    if (translation==UINT64_MAX) return translation;
+    const uint64_t host=translation&~(uint64_t)(PAGE-1);
+    if (cache && (translation&access)) {
+        /* Never infer one right from another. Both bits come from the
+         * same current page table entry, including its write-watch state. */
         cpu->page_hosts[slot]=host;
         cpu->page_locks[slot]=(uintptr_t)pulmu_atomic_word(host);
-        cpu->page_tags[slot]=same ? tag|old : tag;
+        cpu->page_tags[slot]=(tag&~UINT64_C(3))|(translation&(READ|WRITE));
     }
-    if (flags&1) {
+    if (translation&PULMU_SECTION) {
         execute_section_access(active->executing,va,host,access==WRITE);
         if (access==EXEC) active->executing->section_code=1;
     }
-    if (access==WRITE && (flags&2)) {
+    if (access==WRITE && (translation&PULMU_CODE)) {
         pulmu_code_changed();
         return host | 1;
     }
@@ -119,9 +116,9 @@ static uint64_t leaf_page(process_cpu *cpu, unsigned slot, uint64_t pc)
 {
     const uint64_t tag=(pc&~(uint64_t)(PAGE-1))|EXEC;
     if (cpu && cpu->leaf_tags[slot]==tag) return cpu->leaf_hosts[slot];
-    unsigned flags=0;
-    const uint64_t host=pulmu_page_lookup(pc,EXEC,&flags);
-    if (host==UINT64_MAX || (flags&1)) return UINT64_MAX;
+    const uint64_t translation=pulmu_page_lookup(pc,EXEC);
+    if (translation==UINT64_MAX || (translation&PULMU_SECTION)) return UINT64_MAX;
+    const uint64_t host=translation&~(uint64_t)(PAGE-1);
     if (cpu) {
         cpu->leaf_tags[slot]=tag;
         cpu->leaf_hosts[slot]=host;
