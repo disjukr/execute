@@ -150,6 +150,12 @@ export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
      /** Body timings for tiers 0..3, then 4x4 transitions in source order, then clock overhead. */
      timings?:{samples:number; ns:number; calls?:number; retired?:number}[];
+     /** Per-CPU installations and directly entered functions. Binary
+      * sizes exclude native code, engine metadata and guest RAM. */
+     usage?:{entries:number; entered:number; functions:number; called:number;
+       wasmBytes:number; calledBytes:number; unknownSizes:number;
+       liveFunctions:number; liveBytes:number; fallbackFunctions:number; fallbackBytes:number;
+       snapshots:number; snapshotBytes:number; decoded:number; prepared:number};
      /** Linked transfers are sampled. Register traffic counts 64-bit slots. */
      transfers?:{refills:number; revisits:number; revisited:number; samples:number;
        restores:number; saves:number; loaded:number; stored:number; trials:number; reverted:number;

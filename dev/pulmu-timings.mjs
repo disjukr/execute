@@ -7,7 +7,7 @@ export function pulmuTimings({threads,entries},limit) {
   if (!Array.isArray(threads) || !threads.some(t=>t.timings?.length===21))
     throw Error("Expected a standalone Pulmu trace with linked timing samples");
   const clocks=new Map(), workers=[], bodies=[], transfers=[], images=new Map();
-  const moves=[];
+  const moves=[],translations=[];
   const tiers=["tier0","tier1","tier2","aot"];
   const estimate=(clock,{samples,ns,calls})=>{
     const avgNs=samples ? Math.max(0,ns/samples-clock) : null;
@@ -15,6 +15,10 @@ export function pulmuTimings({threads,entries},limit) {
   };
   for (const row of threads) {
     const {thread,timings:t,cpuMs,serviceMs,installMs}=row;
+    if (row.usage) {
+      const {functions,called}=row.usage;
+      translations.push({thread,...row.usage,calledPercent:functions ? 100*called/functions : null});
+    }
     if (!t || t.length!==21) continue;
     const clock=t[20].samples ? t[20].ns/t[20].samples : 0;
     clocks.set(thread,clock);
@@ -66,6 +70,7 @@ export function pulmuTimings({threads,entries},limit) {
   const rank=(a,b)=>(b.estimatedMs??-1)-(a.estimatedMs??-1);
   return {workers:workers.sort((a,b)=>b.cpuMs-a.cpuMs).slice(0,limit),
     outlinedMoves:moves.sort((a,b)=>b.attempts-a.attempts).slice(0,limit),
+    translations:translations.sort((a,b)=>b.wasmBytes-a.wasmBytes).slice(0,limit),
     bodies:bodies.sort(rank).slice(0,limit),images:groups.sort(rank).slice(0,limit),
     transfers:transfers.sort((a,b)=>b.samples-a.samples).slice(0,limit)};
 }

@@ -157,6 +157,7 @@ if (values.timings) {
   else {
     console.log("Sampled linked timings subtract the thread's clock cost. Small samples can be noisy.");
     if (result.outlinedMoves.length) console.log("Move totals cover outlined helpers across tiers. Hit rates exclude splits and faults.");
+    if (result.translations.length) console.log("Translations count entry from the dispatcher. Binary sizes exclude native code and unknown sizes.");
     for (const [name,rows] of Object.entries(result)) if (rows.length) {
       console.log(name);
       console.table(rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>

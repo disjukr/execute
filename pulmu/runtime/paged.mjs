@@ -136,6 +136,7 @@ export class PagedCpu {
   #regions = new Map();
   #pending = new Map();
   #samples;
+  #bodies;
   #active;
   #decoded = false;
   #options;
@@ -238,17 +239,77 @@ export class PagedCpu {
     this.#live?.bindFrame(frame);
   }
 
-  profile() {
+  // Count a function once even when a template, a merged module or
+  // an old baseline restored after a guard failure has several roots.
+  // Trace rows retain only this small token, never the function itself.
+  #note(pc, tier, cache, run, size) {
+    if (!this.#samples) return;
+    let body;
+    if (cache !== "host") {
+      this.#bodies ??= new WeakMap();
+      body = this.#bodies.get(run);
+      if (!body) {
+        body = { bytes:Number.isSafeInteger(size) && size > 0 ? size : 0 };
+        this.#bodies.set(run, body);
+      }
+    }
+    this.#samples.push({pc, tier, cache, body});
+  }
+
+  profile(usage) {
     const result = [];
+    const all = usage && new Set(), used = usage && new Set();
+    let entries=0, entered=0;
     for (let i = 0; i < (this.#samples?.length ?? 0); ++i) {
       const calls = unsigned(this.#live.jitMetric(i, 0));
+      const sample = this.#samples[i];
+      if (usage && sample.body) {
+        all.add(sample.body);
+        ++entries;
+        if (calls) {
+          used.add(sample.body);
+          ++entered;
+        }
+      }
       if (!calls) continue;
       const count = this.#measured && Number(unsigned(this.#live.jitMetric(i, 5)));
-      result.push({ ...this.#samples[i], instance: i, calls, retired: unsigned(this.#live.jitMetric(i, 1)),
+      const {body,...row}=sample;
+      result.push({ ...row, instance: i, calls, retired: unsigned(this.#live.jitMetric(i, 1)),
         ...(count && { timing: {samples:count, ns:Number(unsigned(this.#live.jitMetric(i, 6))),
           retired:Number(unsigned(this.#live.jitMetric(i, 7)))} }),
         longest: unsigned(this.#live.jitMetric(i, 2)), misses: unsigned(this.#live.jitMetric(i, 3)),
         shortBudget: unsigned(this.#live.jitMetric(i, 4)) });
+    }
+    if (usage && this.#samples) {
+      const inputs=new Set(), active=new Set(), backups=new Set();
+      for (const region of this.#regions.values()) {
+        inputs.add(region.code);
+        for (const code of region.dependencies?.values() ?? []) inputs.add(code);
+        for (const pc of region.entries.keys()) {
+          const entry=region.entries.get(pc);
+          const current=this.#bodies?.get(entry.run);
+          if (current) active.add(current);
+          const before=entry.baselines?.get(pc);
+          const fallback=before && this.#bodies?.get(before.run ?? before);
+          if (fallback) backups.add(fallback);
+        }
+      }
+      for (const body of active) backups.delete(body);
+      const sum=(set,key)=>{
+        let n=0;
+        for (const item of set) n+=item[key];
+        return n;
+      };
+      // Snapshot payload and Wasm binary bytes are measured separately.
+      // These are not the browser's native code size or JS heap size.
+      const sizes={entries, entered, functions:all.size, called:used.size,
+        wasmBytes:sum(all,"bytes"), calledBytes:sum(used,"bytes"),
+        unknownSizes:Array.from(all).filter(b=>!b.bytes).length,
+        liveFunctions:active.size, liveBytes:sum(active,"bytes"),
+        fallbackFunctions:backups.size, fallbackBytes:sum(backups,"bytes"),
+        snapshots:inputs.size, snapshotBytes:sum(inputs,"length"),
+        decoded:this.#live.resident(1), prepared:this.#live.resident(4)};
+      for (const [key,n] of Object.entries(sizes)) usage[key]=(usage[key]??0)+n;
     }
     return result;
   }
@@ -500,7 +561,7 @@ export class PagedCpu {
     region.entries.set(pc, entry, false);
     this.#live?.linkPage(base, region.epoch, run, false);
     this.#live?.markJit(base, pc, run, 0n, entry.tier, false);
-    this.#samples?.push({ pc, tier: entry.tier, cache: "host" });
+    this.#note(pc, entry.tier, "host", run);
     return entry;
   }
 
@@ -553,7 +614,7 @@ export class PagedCpu {
       const start = base + BigInt(offset);
       if (!this.#claim(start, base, region, entry, dense)) continue;
       this.#live?.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks);
-      this.#samples?.push({ pc: start, tier: entry.tier, cache: artifact.cache });
+      this.#note(start, entry.tier, artifact.cache, run, artifact.wasmBytes);
     }
     this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
   }
@@ -580,7 +641,7 @@ export class PagedCpu {
         if ((pc & MASK) !== base) throw Error("Template crossed a page boundary");
         if (!this.#claim(pc, base, region, entry, false)) continue;
         this.#live.markBound(base, pc, run, index, i, threshold);
-        this.#samples?.push({ pc, tier: 1, cache: "template" });
+        this.#note(pc, 1, "template", run, bytes?.length);
       }
       this.#options.onInstall?.({ base, tier: 1, starts: pcs.map(pc => Number(pc - base)), ms: performance.now() - begin });
     }
@@ -695,7 +756,7 @@ export class PagedCpu {
     }
     const request = { ...profile, ...input, weights, forecast, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
     this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
-      this.#accept(pc, base, region, { module, starts, deopt:true, tier:1, compileMs:planMs + compileMs,
+      this.#accept(pc, base, region, { module, starts, wasmBytes, deopt:true, tier:1, compileMs:planMs + compileMs,
         weights:region.channel?.promote ? weights : undefined, indirect, cache });
       this.#options.onCompile?.({ pc, base, size:wasmBytes, entries:region.entries.size });
     });
@@ -771,7 +832,7 @@ export class PagedCpu {
           .filter(offset => !starts.includes(offset));
         const planMs = performance.now() - begin;
         this.#defer(base, region, starts, message, ({module, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
-          this.#accept(pc, base, region, {module, pcs, starts, edges:plan.edges, deopt, tier:1, cache,
+          this.#accept(pc, base, region, {module, pcs, starts, wasmBytes, edges:plan.edges, deopt, tier:1, cache,
             compileMs:planMs + compileMs});
           this.#options.onCompile?.({pc, base, size:wasmBytes, entries:region.entries.size});
         });
@@ -780,7 +841,7 @@ export class PagedCpu {
       }
       const size = bytes.length;
       const finish = ({module, compileMs}) => {
-        const artifact = { module, starts, deopt, tier: this.#options.tier ?? 1, compileMs };
+        const artifact = { module, starts, wasmBytes:size, deopt, tier: this.#options.tier ?? 1, compileMs };
         if (!local) artifact.pcs = pcs;
         this.#accept(pc, base, region, artifact);
       };
@@ -891,7 +952,7 @@ export class PagedCpu {
       if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
       region.entries.set(pc, entry, false);
       this.#live.markJoined(base, pc, run);
-      this.#samples?.push({ pc, tier, cache: "joined" });
+      this.#note(pc, tier, "joined", run, bytes.length);
     }
     if (this.#options.onInstall) {
       let ms = performance.now() - installed;
@@ -971,7 +1032,7 @@ export class PagedCpu {
           region.failures?.delete(start);
           region.entries.set(start, optimized, false);
           this.#live.markRegion(base, start, run, origin);
-          this.#samples?.push({pc:start, tier:2, cache:"region"});
+          this.#note(start, 2, "region", run, result.wasmBytes);
           if (this.#options.onInstall) {
             if (!installed.has(base)) installed.set(base, []);
             installed.get(base).push(Number(start - base));
@@ -1027,7 +1088,7 @@ export class PagedCpu {
     region.entries.set(pc, {run, tier:1, rank:entry.rank, bound}, false);
     if (bound) this.#live.restoreBound(base, pc, run, baseline.origin, baseline.arg);
     else this.#live.markJit(base, pc, run, 0n, 1, false, false);
-    this.#samples?.push({pc, tier:1, cache:"fallback"});
+    this.#note(pc, 1, "fallback", run);
     ++this.#repairs;
     return true;
   }

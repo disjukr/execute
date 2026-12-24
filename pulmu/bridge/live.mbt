@@ -1184,13 +1184,14 @@ pub fn resident(kind : Int32) -> Int32 {
   guard live.val is Some(l) else { return 0 }
   let mut count = 0
   for _, page in l.pages {
-    if kind >= 2 && page.packed is Some(p) {
+    if kind is (2 | 3) && page.packed is Some(p) {
       count += p.size
     }
     match kind {
       0 => if page.image is Some(_) { count += 1 }
       1 => if page.image is Some(image) { count += image.cached() }
       2 => count += page.visits.length()
+      4 => if page.warm is Some(warm) { count += warm.retained_steps() }
       _ => count += page.entries.length()
     }
   }

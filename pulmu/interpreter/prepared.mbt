@@ -20,6 +20,12 @@ pub fn WarmPage::new(
 }
 
 ///|
+/// Number of retained actions, including terminal transfers.
+pub fn WarmPage::retained_steps(self : WarmPage) -> Int32 {
+  self.retained
+}
+
+///|
 priv struct Run {
   visits : Ref[Int32]
   mut check_at : Int32
