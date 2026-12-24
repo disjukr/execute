@@ -41,8 +41,8 @@ pub fn Cpu::new(
   paged~ : Bool = false,
   bus~ : Bus? = None,
 ) -> Cpu {
-  // One translated operand is enough for the decoded warmup path.
-  let capacity = if bus is Some(_) { @ir.SLOTS + 1 } else { @ir.SLOTS }
+  // The decoded path can stage one 128-bit memory operand after the frame.
+  let capacity = if bus is Some(_) { @ir.SLOTS + 2 } else { @ir.SLOTS }
   let values = FixedArray::make(capacity, 0UL)
   values[@ir.REST] = 0x202UL
   values[@ir.MXCSR] = 0x1f80UL

@@ -191,6 +191,10 @@ on an ordinary versioned page. If the entire span cannot be validated,
 the CPU resumes at the first transfer and checks each instruction.
 Scalar SSE and packed binary32 arithmetic use guarded Wasm operations.
 The regular evaluator handles uncertain rounding and observable exceptions.
+For a packed memory source the interpreter checks alignment and reads
+the vector into two private slots. Both paths consume this same snapshot,
+including when a single lane requires precise arithmetic. An unmasked
+exception leaves the destination and MXCSR untouched.
 
 For a [loop on a single data page](interpreter/loop.mbt), Tier 0 can use
 one translation and lock for several visits. Every memory operand must

@@ -252,10 +252,11 @@ fn Code::float4(
 }
 
 ///|
-/// Typed Wasm adapter for register-only ADDPS, SUBPS, MULPS and DIVPS.
+/// Typed Wasm adapter for packed binary32 arithmetic. A memory operand
+/// has already been staged in two scratch slots beyond the guest frame.
 /// The caller checked MXCSR. Each arm reads both inputs before testing
 /// all lanes, and returns zero with both destination halves intact on
-/// failure so that the precise IR step can run at its original PC.
+/// failure so that precise arithmetic can use the same input bits.
 fn packed_math() -> Code {
   let c = Code::new()
   // 0 op, 1 dst, 2 src, 3 registers, 4 and 5 inputs, 6 result.
@@ -275,11 +276,12 @@ fn packed_math() -> Code {
     c.set(3 + slot)
   }
   c.raw(b"\x02\x40")
-  for op in [@fp.ADD, @fp.SUB, @fp.MUL, @fp.DIV] {
+  for op in [@fp.ADD, @fp.SUB, @fp.MUL, @fp.DIV, @fp.SQRT] {
     c.get(0)
     c.with_index(0x41, op)
     c.raw(b"\x46\x04\x40")
-    c.checked_float4(op, () => c.get(4), () => c.get(5), false, 6)
+    let left = if op == @fp.SQRT { 5 } else { 4 }
+    c.checked_float4(op, () => c.get(left), () => c.get(5), false, 6)
     // Branch to writeback on success, otherwise return without a write.
     c.raw(b"\x45\x0d\x01\x41\x00\x0f\x0b")
   }

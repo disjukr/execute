@@ -110,14 +110,25 @@ fn Step::reciprocal(s : Step, b : Int32, root : Bool) -> Int32 {
 }
 
 ///|
-fn float_action(op : @x86.FloatOp) -> Int32 {
+#inline
+fn float_action(op : @x86.FloatOp) -> Int32? {
   match op {
-    FAdd => @fp.ADD
-    FSub => @fp.SUB
-    FMul => @fp.MUL
-    FDiv => @fp.DIV
-    FSqrt => @fp.SQRT
-    _ => abort("unlowered float operation")
+    FAdd => Some(@fp.ADD)
+    FSub => Some(@fp.SUB)
+    FMul => Some(@fp.MUL)
+    FDiv => Some(@fp.DIV)
+    FSqrt => Some(@fp.SQRT)
+    _ => None
+  }
+}
+
+///|
+#inline
+pub fn packed_arithmetic(op : @x86.FloatOp, w : Int32) -> Int32? {
+  if w == 32 {
+    float_action(op)
+  } else {
+    None
   }
 }
 
@@ -126,9 +137,9 @@ fn float_action(op : @x86.FloatOp) -> Int32 {
 /// Min/max, predicates and approximate reciprocals have separate lowering.
 #inline
 pub fn scalar_arithmetic(op : @x86.FloatOp, w : Int32) -> Int32? {
-  guard op is (FAdd | FSub | FMul | FDiv | FSqrt) else { return None }
+  guard float_action(op) is Some(action) else { return None }
   let kind = if w == 32 { @fp.F32 } else { @fp.F64 }
-  Some(@fp.code(float_action(op), kind, kind, kind, sse=true))
+  Some(@fp.code(action, kind, kind, kind, sse=true))
 }
 
 ///|
@@ -195,10 +206,10 @@ fn Step::float_math(
     return
   }
   let (lo, hi) = s.read_vector(src, true)
-  if w == 32 && op is (FAdd | FSub | FMul | FDiv | FSqrt) {
+  if packed_arithmetic(op, w) is Some(action) {
     let a = if op == FSqrt { lo } else { slot }
     let ah = if op == FSqrt { hi } else { slot + 1 }
-    let flags = s.node(Float4(float_action(op), a, ah, lo, hi, MXCSR))
+    let flags = s.node(Float4(action, a, ah, lo, hi, MXCSR))
     s.put(slot, s.node(Float4Half(flags, false)))
     s.put(slot + 1, s.node(Float4Half(flags, true)))
     s.sse_status(flags)
@@ -243,9 +254,9 @@ fn Step::sse_status(s : Step, flags : Int32) -> Unit {
 }
 
 ///|
-/// Recognize the register-only form shared by prepared interpretation
-/// and compiled register chains. Memory operands and square root have
-/// different inputs and must not be treated as two-address operations.
+/// Recognize the register-only form for compiled register chains.
+/// Memory operands and square root have different inputs and must
+/// not be treated as two-address operations.
 pub fn Step::binary_float4(s : Step) -> (Int32, Int32, Int32)? {
   guard s.nodes
     is [

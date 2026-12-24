@@ -1,6 +1,23 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+fn eval_float4(
+  op : Int32,
+  a : UInt64,
+  ah : UInt64,
+  b : UInt64,
+  bh : UInt64,
+  ctrl : UInt64,
+) -> (UInt64, UInt64, UInt64) {
+  let desc = @fp.code(op, @fp.F32, @fp.F32, @fp.F32, sse=true)
+  let (l0, f0) = @fp.apply(desc, a, 0UL, b, 0UL, ctrl)
+  let (l1, f1) = @fp.apply(desc, a >> 32, 0UL, b >> 32, 0UL, ctrl)
+  let (l2, f2) = @fp.apply(desc, ah, 0UL, bh, 0UL, ctrl)
+  let (l3, f3) = @fp.apply(desc, ah >> 32, 0UL, bh >> 32, 0UL, ctrl)
+  (l0 | (l1 << 32), l2 | (l3 << 32), (f0 | f1 | f2 | f3) >> 16)
+}
+
+///|
 fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
   let count = @ir.SLOTS + step.nodes.length()
   if count > self.values.length() {
@@ -36,28 +53,17 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       }
       FloatMeta(_) => fp_meta
       Float4(op, a, ah, b, bh, ctrl) => {
-        let desc = @fp.code(op, @fp.F32, @fp.F32, @fp.F32, sse=true)
-        let (l0, f0) = @fp.apply(desc, v[a], 0UL, v[b], 0UL, v[ctrl])
-        let (l1, f1) = @fp.apply(
-          desc,
-          v[a] >> 32,
-          0UL,
-          v[b] >> 32,
-          0UL,
+        let (lo, hi, status) = eval_float4(
+          op,
+          v[a],
+          v[ah],
+          v[b],
+          v[bh],
           v[ctrl],
         )
-        let (l2, f2) = @fp.apply(desc, v[ah], 0UL, v[bh], 0UL, v[ctrl])
-        let (l3, f3) = @fp.apply(
-          desc,
-          v[ah] >> 32,
-          0UL,
-          v[bh] >> 32,
-          0UL,
-          v[ctrl],
-        )
-        fp_low = l0 | (l1 << 32)
-        fp_high = l2 | (l3 << 32)
-        (f0 | f1 | f2 | f3) >> 16
+        fp_low = lo
+        fp_high = hi
+        status
       }
       Float4Half(_, high) => if high { fp_high } else { fp_low }
       FloatBinary(op, w, a, b) => @ir.float_binary(op, w, v[a], v[b])

@@ -101,9 +101,10 @@ priv enum Action {
   Multiply(Int32, Int32, Int32, Int32, UInt64)
   MoveIf(Int32, Int32, Int32, Int32)
   Scalar(UInt64, Int32, Int32, Int32, Int32, UInt64)
+  Packed(UInt64, Int32, Int32, Int32, UInt64, Bool)
   SetIf(Int32, Int32)
   Nop
-  Lifted(UInt64, (Int32, Int32, Int32)?)
+  Lifted(UInt64)
   Other(UInt64, UInt64, @x86.Instruction)
 }
 
@@ -233,6 +234,12 @@ fn prepare(ins : @x86.Instruction, pc : UInt64, next : UInt64) -> Action {
     SignedProduct(Reg(i), Reg(j), Imm(n)) =>
       Multiply(i, w, j, -1, n & @ir.mask(w))
     MoveIf(cc, Reg(i), Reg(j)) => MoveIf(cc, i, j, w)
+    FloatMath(op, i, Xmm(j), false) if @ir.packed_arithmetic(op, w)
+      is Some(action) =>
+      Packed(pc, action, @ir.XMM + 2 * i, @ir.XMM + 2 * j, 0UL, false)
+    FloatMath(op, i, Mem(a), false) if flat(a) &&
+      @ir.packed_arithmetic(op, w) is Some(action) =>
+      Packed(pc, action, @ir.XMM + 2 * i, mode(a), bias(a, next), true)
     FloatMath(op, i, Xmm(j), true) if @ir.scalar_arithmetic(op, w) is Some(desc) => {
       let dst = @ir.XMM + 2 * i
       let src = @ir.XMM + 2 * j
@@ -431,9 +438,8 @@ fn WarmPage::record(
         if step.branches || step.event is Some(_) {
           break
         }
-        // Retain only the address and optional register numbers and op.
-        // Promotion can still release the graph independently.
-        steps.push(Lifted(at, step.binary_float4()))
+        // Retain only the address so promotion can release the graph.
+        steps.push(Lifted(at))
         at = step.next
       }
       Decoded(ins) => {
@@ -618,6 +624,28 @@ fn[M : ReplayMemory] Cpu::replay(
       MoveIf(cc, dst, src, bits) =>
         write_gpr(v, dst, bits, if taken(v, cc) { v[src] } else { v[dst] })
       SetIf(cc, dst) => write_gpr(v, dst, 8, taken(v, cc).to_uint64())
+      Packed(pc, op, dst, src, d, load) => {
+        let slot = if load {
+          let read = self.wide_move(
+            bus,
+            effective(v, src, d),
+            true,
+            @ir.SLOTS,
+            false,
+          )
+          if !(read is FallThrough) {
+            v[@ir.PC] = pc
+            return i.to_uint64()
+          }
+          @ir.SLOTS
+        } else {
+          src
+        }
+        if !self.packed_math(bus, pc, op, dst, slot) {
+          v[@ir.PC] = pc
+          return i.to_uint64()
+        }
+      }
       Scalar(pc, desc, dst, left, right, mask) =>
         if !self.scalar_math(
             pc,
@@ -657,15 +685,7 @@ fn[M : ReplayMemory] Cpu::replay(
           v[@ir.PC] = pc
           return i.to_uint64()
         }
-      Lifted(pc, math) => {
-        // Round to nearest, masked inexact and already sticky. A
-        // rejected vector leaves the state for the normal IR step.
-        if math is Some((op, dst, src)) &&
-          (v[@ir.MXCSR] & 0x7020UL) == 0x1020UL &&
-          bus.packed is Some(apply) &&
-          apply(op, dst, src, v) != 0 {
-          continue
-        }
+      Lifted(pc) => {
         v[@ir.PC] = pc
         guard image.known(pc) is Some(Lifted(step)) else {
           return i.to_uint64()

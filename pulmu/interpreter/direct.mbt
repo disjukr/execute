@@ -340,7 +340,73 @@ fn shift(
 
 ///|
 /// As with the lifted TrapIf, an unmasked exception stops before
-/// either the destination lane or the sticky status is committed.
+/// either the destination or the sticky status is committed.
+#inline
+fn Cpu::sse_status(
+  self : Cpu,
+  pc : UInt64,
+  control : UInt64,
+  status : UInt64,
+) -> Bool {
+  if (status & ((control >> 7) ^ 63UL)) != 0UL {
+    self.stop = Trap(19, pc)
+    return false
+  }
+  self.values[@ir.MXCSR] = control | status
+  true
+}
+
+///|
+/// Source is an XMM pair or a checked memory snapshot. On a rejected
+/// SIMD guard, use the original bits even if another thread writes them.
+#inline
+fn Cpu::packed_math(
+  self : Cpu,
+  bus : Bus,
+  pc : UInt64,
+  op : Int32,
+  dst : Int32,
+  src : Int32,
+) -> Bool {
+  let v = self.values
+  let control = v[@ir.MXCSR]
+  // Round to nearest, masked inexact and already sticky.
+  if (control & 0x7020UL) == 0x1020UL &&
+    bus.packed is Some(apply) &&
+    apply(op, dst, src, v) != 0 {
+    return true
+  }
+  self.precise_packed(pc, op, dst, src, control)
+}
+
+///|
+fn Cpu::precise_packed(
+  self : Cpu,
+  pc : UInt64,
+  op : Int32,
+  dst : Int32,
+  src : Int32,
+  control : UInt64,
+) -> Bool {
+  let v = self.values
+  let left = if op == @fp.SQRT { src } else { dst }
+  let (lo, hi, status) = eval_float4(
+    op,
+    v[left],
+    v[left + 1],
+    v[src],
+    v[src + 1],
+    control,
+  )
+  if !self.sse_status(pc, control, status) {
+    return false
+  }
+  v[dst] = lo
+  v[dst + 1] = hi
+  true
+}
+
+///|
 fn Cpu::scalar_math(
   self : Cpu,
   pc : UInt64,
@@ -357,12 +423,9 @@ fn Cpu::scalar_math(
     ordinary
   } else {
     let (bits, meta) = @fp.apply(desc, a, 0UL, b, 0UL, control)
-    let status = meta >> 16
-    if (status & ((control >> 7) ^ 63UL)) != 0UL {
-      self.stop = Trap(19, pc)
+    if !self.sse_status(pc, control, meta >> 16) {
       return false
     }
-    v[@ir.MXCSR] = control | status
     bits
   }
   v[dest] = (v[dest] & mask.lnot()) | (result & mask)
@@ -424,6 +487,22 @@ fn Cpu::direct(
     Push(Reg(i)) if w == 64 => if !self.push(bus, v[i]) { return Faulted }
     Pop(Reg(i)) if w == 64 => if !self.pop(bus, i, 0) { return Faulted }
     Lea(Reg(i), a) if w >= 32 => v[i] = offset(v, a, next, true) & @ir.mask(w)
+    FloatMath(op, i, src, false) => {
+      guard @ir.packed_arithmetic(op, w) is Some(action) else { return Graph }
+      let slot = match src {
+        Xmm(j) => @ir.XMM + 2 * j
+        Mem(a) => {
+          let addr = offset(v, a, next, false)
+          let read = self.wide_move(bus, addr, true, @ir.SLOTS, false)
+          guard read is FallThrough else { return read }
+          @ir.SLOTS
+        }
+        _ => return Graph
+      }
+      if !self.packed_math(bus, v[@ir.PC], action, @ir.XMM + 2 * i, slot) {
+        return Faulted
+      }
+    }
     FloatMath(op, i, src, true) => {
       guard @ir.scalar_arithmetic(op, w) is Some(desc) else { return Graph }
       let mask = @ir.mask(w)
