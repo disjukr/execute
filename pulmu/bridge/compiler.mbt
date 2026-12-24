@@ -184,7 +184,7 @@ pub fn compile(
   }
   if series is None &&
     templates is None &&
-    tier == 1 &&
+    tier <= 2 &&
     product.leaf is Some(resolve) {
     @cfg.include_leaves(blocks, resolve)
   }

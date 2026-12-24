@@ -196,7 +196,7 @@ export class PagedCpu {
       if (this.#live && options.linked !== false) this.#next = this.#compiler.next;
       this.#warmGroups = !!this.#next && (options.tier === 0
         ? longMode && !options.reference
-        : (options.tier ?? 1) === 1 && options.follow === "observed");
+        : (options.tier ?? 1) <= 2 && options.follow === "observed");
       if (this.#live?.deferJit && this.#warmup > 0 && (options.tier ?? 1) === 1)
         this.#baseline = options.baseline;
       this.#offload = this.#baseline?.offload && this.#warmGroups && options.deopt;
@@ -374,7 +374,7 @@ export class PagedCpu {
   }
 
   #mayBind(region) {
-    return this.#options.tier !== 0 && this.#warmGroups && this.#options.deopt && !region.channel?.promote;
+    return (this.#options.tier ?? 1) === 1 && this.#warmGroups && this.#options.deopt && !region.channel?.promote;
   }
 
   #activate(base, region) {

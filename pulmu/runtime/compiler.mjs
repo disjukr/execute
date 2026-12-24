@@ -94,7 +94,7 @@ export class Compiler {
     if (hints) for (const hint of hints) vm.applyBaselineHint(hint);
     if (installed) for (const pc of installed) vm.installed(pc);
     for (const pc of entries) vm.entry(pc);
-    if (follow === "observed") vm.observeBranches?.(Number(across && paged && tier === 1), Number(regroup));
+    if (follow === "observed") vm.observeBranches?.(Number(across && paged && tier <= 2), Number(regroup));
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
       Number(deopt), Number(privateMemory), Number(bindTemplates));
     // Only a live Tier 1 caller can opt in to a batch of private
