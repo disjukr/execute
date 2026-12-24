@@ -25,6 +25,7 @@ export function collectPulmu(target: object) {
         const entries = details.get(thread)?.entries ?? [];
         const attributed = entries.reduce((n,e) => n + e.retired,0n);
         return {thread,final:t.final,cpuMs:t.cpuMs,pulmuMs:t.pulmuMs,serviceMs:t.serviceMs,
+          ...(t.baseline && {baseline:t.baseline}),
           entries:entries.length,charged:String(t.charged),retired:String(t.retired),attributed:String(attributed)};
       });
     },
@@ -44,7 +45,13 @@ export function collectPulmu(target: object) {
       let retired = 0n, cycleRetired = 0n, charged = 0n, calls = 0n, builtinCalls = 0n, misses = 0n;
       let precompiledRetired = 0n, packedRetired = 0n, tier2Retired = 0n, inlinedRetired = 0n;
       const execution = {cpuMs:0, pulmuMs:0, serviceMs:0, installMs:0};
+      let baseline:Report["baseline"];
       for (const t of reports.values()) {
+        if (t.baseline) {
+          if (!baseline) baseline={...t.baseline};
+          else for (const key of Object.keys(baseline) as Array<keyof typeof baseline>)
+            baseline[key] += t.baseline[key];
+        }
         retired += t.retired;
         cycleRetired += t.cycleRetired;
         precompiledRetired += t.precompiledRetired;
@@ -68,6 +75,7 @@ export function collectPulmu(target: object) {
         threads:reports.size, learned, cycles, paths, forwards, inlinedRetired:String(inlinedRetired), replayed, folded, unrolled, precompiled,
         reasons:{...reasons}, startup:{...startup}, packs:{...packs,files:[...packs.files]},
         tiers:{...tiers}, cache:{...cache}, execution, pool:{...pool}, compilation:{...compilation, timings:{...compilation.timings}},
+        ...(baseline && {baseline}),
       };
     },
   };

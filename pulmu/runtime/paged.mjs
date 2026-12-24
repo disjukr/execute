@@ -270,6 +270,7 @@ export class PagedCpu {
     if (region.waiting) {
       const jobs = new Set(region.waiting.values());
       region.waiting.clear();
+      if (this.#options.baselineStats) this.#options.baselineStats.cancelled += jobs.size;
       for (const job of jobs) job.request?.cancel?.();
     }
   }
@@ -498,12 +499,27 @@ export class PagedCpu {
       this.#live.deferJit(base, pc, true);
     }
     if (!held.length) throw Error("Missing deferred entry");
+    const stats = this.#options.baselineStats;
+    const start = stats && performance.now();
+    if (stats) ++stats[message.hints ? "worker" : "module"];
     const receive = result => {
       if (job.done || this.#regions.get(base) !== region || waiting.get(held[0]) !== job) return;
       job.done = true;
+      const received = stats && performance.now();
+      if (stats) {
+        ++stats.received;
+        stats.deliveryMs += received - start;
+        stats.compileMs += result?.elapsed ?? 0;
+      }
       this.#queue(base, region, { finish: () => {
-        if (result?.module && held.some(pc => !region.entries.has(pc))) finish(result);
-        if (!result?.module && message.hints) this.#offload = false;
+        if (stats) stats.linkDelayMs += performance.now() - received;
+        if (!result?.module || (message.hints && !result.starts?.includes(starts[0]))) {
+          if (stats) ++stats.failed;
+          if (message.hints) this.#offload = false;
+        } else if (held.some(pc => !region.entries.has(pc))) {
+          finish(result);
+          if (stats) ++stats.installed;
+        } else if (stats) ++stats.superseded;
         // A worker can fail, or a higher tier may already own a PC.
         // Leave all unclaimed entries runnable, even after a park.
         for (const pc of held) {
