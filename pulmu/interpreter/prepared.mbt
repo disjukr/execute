@@ -23,6 +23,7 @@ pub fn WarmPage::new(
 priv struct Run {
   visits : Ref[Int32]
   steps : FixedArray[Action]
+  banks : Int32
   size : UInt64
   branches : Bool
   exit : Exit
@@ -469,9 +470,31 @@ fn WarmPage::record(
   }
   let repeat = repetition(steps, exit, pc, transfers)
   simplify_flags(steps)
+  let mut banks = @ir.SCALAR_STATE
+  for action in steps {
+    match action {
+      Copy(dst, src, _) if dst >= @ir.XMM || src >= @ir.XMM =>
+        banks = banks | @ir.VECTOR_STATE
+      Store(_, _, src, _, _, _) if src >= @ir.XMM =>
+        banks = banks | @ir.VECTOR_STATE
+      LoadLane(_, _, _, _, _)
+      | Wide(_, _, _, _, _, _, _)
+      | CopyWide(_, _)
+      | ClearWide(_)
+      | ShuffleDwords(_, _, _, _, _)
+      | Scalar(_, _, _, _, _, _)
+      | Packed(_, _, _, _, _, _) => banks = banks | @ir.VECTOR_STATE
+      Other(_, _, _) | Lifted(_) => {
+        banks = @ir.ALL_STATE
+        break
+      }
+      _ => ()
+    }
+  }
   let run = {
     visits,
     steps: FixedArray::makei(steps.length(), i => steps[i]),
+    banks,
     size: steps.length().to_uint64() + branches.to_uint64(),
     branches,
     exit,

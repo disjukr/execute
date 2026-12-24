@@ -9,8 +9,8 @@ pub(all) struct Bus {
   page : FuncRef[(UInt64, Int32) -> UInt64]
   load : FuncRef[(UInt64, Int32) -> UInt64]
   store : FuncRef[(UInt64, Int32, UInt64) -> UInt64]
-  restore : FuncRef[(UInt64, FixedArray[UInt64]) -> Unit]
-  save : FuncRef[(UInt64, FixedArray[UInt64]) -> Unit]
+  restore : FuncRef[(UInt64, FixedArray[UInt64], Int32) -> Unit]
+  save : FuncRef[(UInt64, FixedArray[UInt64], Int32, UInt64, UInt64) -> Unit]
   sync : FuncRef[(UInt64, Int32) -> UInt64]
   mut access : FuncRef[
     (UInt64, UInt64, Int32, UInt64, FixedArray[UInt64]) -> UInt64,
@@ -187,14 +187,22 @@ fn Cpu::bus_store(
 
 ///|
 pub fn Cpu::restore(self : Cpu, bus : Bus) -> Unit {
-  (bus.restore)(bus.frame, self.values)
+  self.loaded = @ir.SCALAR_STATE
+  (bus.restore)(bus.frame, self.values, @ir.SCALAR_STATE)
+}
+
+///|
+/// Fill only missing banks. Earlier blocks in this interpreter chain
+/// may already have changed some of the values still in the GC array.
+fn Cpu::ensure_state(self : Cpu, bus : Bus, required : Int32) -> Unit {
+  let missing = required & self.loaded.lnot()
+  if missing != 0 {
+    (bus.restore)(bus.frame, self.values, missing)
+    self.loaded = self.loaded | missing
+  }
 }
 
 ///|
 pub fn Cpu::save(self : Cpu, bus : Bus, reason : Int32, fault : UInt64) -> Unit {
-  (bus.save)(bus.frame, self.values)
-  ignore(
-    (bus.store)(bus.frame + (@ir.SLOTS * 8).to_uint64(), 8, reason.to_uint64()),
-  )
-  ignore((bus.store)(bus.frame + ((@ir.SLOTS + 1) * 8).to_uint64(), 8, fault))
+  (bus.save)(bus.frame, self.values, self.loaded, reason.to_uint64(), fault)
 }

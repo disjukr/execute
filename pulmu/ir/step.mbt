@@ -87,6 +87,21 @@ pub const DATA_BASES = 120
 pub const SLOTS = 124
 
 ///|
+/// Register banks for the typed interpreter adapter. The vector bank
+/// includes MXCSR. x87, segment descriptors and upper YMM lanes are
+/// needed by the general interpreter but rarely by prepared blocks.
+pub const SCALAR_STATE = 1
+
+///|
+pub const VECTOR_STATE = 2
+
+///|
+pub const SYSTEM_STATE = 4
+
+///|
+pub const ALL_STATE = 7
+
+///|
 #derive(Eq, Hash)
 pub(all) enum Binary {
   Add

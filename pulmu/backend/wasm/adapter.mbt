@@ -12,11 +12,11 @@ pub fn adapter(
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let types = Code::new()
-  types.raw(b"\x0a\x60\x02\x7e\x7f\x01\x7e\x60\x03\x7e\x7f\x7e\x01\x7e")
+  types.raw(b"\x0b\x60\x02\x7e\x7f\x01\x7e\x60\x03\x7e\x7f\x7e\x01\x7e")
   // Type 2 matches WasmGC FixedArray[UInt64]. The frame stays in
   // shared Memory64 and the compiler retains its private GC array.
-  // (type (array (mut i64))) (type (func (param i64 (ref 2))))
-  types.raw(b"\x5e\x7e\x01\x60\x02\x7e\x64\x02\x00")
+  // (type (array (mut i64))) restore(frame, registers, banks)
+  types.raw(b"\x5e\x7e\x01\x60\x03\x7e\x64\x02\x7f\x00")
   // version() -> i64, next(frame, epoch) -> i64
   types.raw(b"\x60\x00\x01\x7e\x60\x02\x7e\x7e\x01\x7e")
   types.raw(b"\x60\x03\x7e\x7e\x7e\x02\x7e\x7e")
@@ -26,6 +26,8 @@ pub fn adapter(
   types.raw(b"\x60\x05\x7e\x7e\x7f\x7e\x64\x02\x01\x7e")
   // packed(op, dst, src, registers) -> success
   types.raw(b"\x60\x04\x7f\x7f\x7f\x64\x02\x01\x7f")
+  // save(frame, registers, banks, stop, fault)
+  types.raw(b"\x60\x05\x7e\x64\x02\x7f\x7e\x7e\x00")
   m.op(1)
   m.payload(types)
   let imports = Code::new()
@@ -45,7 +47,7 @@ pub fn adapter(
   m.op(3)
   m.op(9 + extra)
   m.op(8 + extra)
-  m.raw(b"\x00\x01\x00\x03\x03\x05")
+  m.raw(b"\x00\x01\x00\x03\x0a\x05")
   m.op(5)
   for i in 0..<moves {
     m.op(if i < 8 { 6 } else { 7 })
@@ -129,12 +131,29 @@ pub fn adapter(
   sync.unlock(0, scratch=2)
   sync.raw(b"\x05\xfe\x03\x00\x0b\x0b\x42\x00\x0b")
   bodies.payload(sync)
-  // Cross the typed call boundary once in each direction, including
-  // for a short scalar slice that only executes one instruction.
+  // Each copy is unrolled. A scalar slice crosses the typed call
+  // boundary once in each direction and never touches the other banks.
   for write in [false, true] {
     let c = Code::new()
     c.op(0)
     for slot in 0..<@ir.SLOTS {
+      if slot == 0 || slot == @ir.XMM || slot == @ir.FCW {
+        if slot != 0 {
+          c.op(0x0b)
+        }
+        c.get(2)
+        c.with_index(
+          0x41,
+          if slot == 0 {
+            @ir.SCALAR_STATE
+          } else if slot == @ir.XMM {
+            @ir.VECTOR_STATE
+          } else {
+            @ir.SYSTEM_STATE
+          },
+        )
+        c.raw(b"\x71\x04\x40")
+      }
       if write {
         c.get(0)
       }
@@ -155,6 +174,15 @@ pub fn adapter(
         c.mem(0x29, 3, slot * 8)
         c.raw(b"\xfb\x0e\x02")
       }
+    }
+    c.op(0x0b)
+    if write {
+      c.get(0)
+      c.get(3)
+      c.mem(0x37, 3, @ir.SLOTS * 8)
+      c.get(0)
+      c.get(4)
+      c.mem(0x37, 3, (@ir.SLOTS + 1) * 8)
     }
     c.op(0x0b)
     bodies.payload(c)

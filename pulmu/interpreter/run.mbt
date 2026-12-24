@@ -251,6 +251,7 @@ pub fn Cpu::run(
         (packed is Some(bits) && linked(bits, pc)) {
         break
       }
+      self.ensure_state(bus, run.banks)
       if run.repeat is Some(series) {
         let counting = threshold > 0 && count != COMPILING
         let credit = if counting {
@@ -398,6 +399,11 @@ fn Cpu::advance(
           counts[pc] = Ref(1)
         }
       }
+    }
+    // Cold instructions and the precise tail of a prepared block may
+    // use any bank. A promotion stop above transfers no extra state.
+    if self.loaded != @ir.ALL_STATE && self.bus is Some(bus) {
+      self.ensure_state(bus, @ir.ALL_STATE)
     }
     let mut fetched = if cached is Some(ins) {
       ins
