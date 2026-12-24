@@ -629,10 +629,10 @@ const INDIRECT_HINT : Int32 = 1 << 24
 const SWEEP_HINT : Int32 = 1 << 25
 
 ///|
-/// A pending baseline has no callable entry. Its original image is
-/// nevertheless available for private, epoch-checked inlining.
-fn Page::baseline_candidate(self : Page, pc : UInt64) -> Bool {
-  self.entries.get(pc) is Some({ tier: 1, .. }) ||
+/// Private inlining uses the original checked instructions. A pending
+/// baseline and a promoted callee can both contribute those bytes.
+fn Page::jit_candidate(self : Page, pc : UInt64) -> Bool {
+  (self.entries.get(pc) is Some(e) && (e.tier == 1 || e.tier == 2)) ||
   (self.visits.get(pc) is Some(v) && v.val == @interpreter.COMPILING)
 }
 
@@ -666,7 +666,7 @@ pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
       other.image is Some(_) else {
       return false
     }
-    if other.baseline_candidate(pc) {
+    if other.jit_candidate(pc) {
       return true
     }
     other.visits.get(pc) is Some(v) &&
@@ -851,7 +851,7 @@ pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
         guard l.pages.get(base) is Some(other) &&
           other.epoch == page.epoch &&
           !other.dependencies &&
-          other.baseline_candidate(pc) else {
+          other.jit_candidate(pc) else {
           return None
         }
         other.image
@@ -868,7 +868,7 @@ pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
         // observing the reverse transition from the exact entry.
         if (caller == Some(pc) || rejoin == Some(base)) &&
           visits < 0 &&
-          other.baseline_candidate(pc) &&
+          other.jit_candidate(pc) &&
           other.image is Some(_) {
           peers[base] = true
           rejoin = Some(base)
