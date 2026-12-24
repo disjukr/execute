@@ -423,6 +423,15 @@ executable window from the mapped file can supply a record. A new
 compiler may reuse positive hints, while a guard failure or slow trial
 suppresses that PC for at most seven days on the same compiler.
 
+The page registry merges up to 128 block observations per verified
+window. It counts each CPU subscription once per block. Two different
+leading indirect targets cancel the bias. A changed hint also discards
+that vote. On a later launch the same compiler can use these weights
+to lay out a baseline for up to seven days. A new measurement replaces
+the old one. A failed trial retains its work estimate without the old
+branch preference. A measured speedup can raise replay priority by at
+most 50%. Neither the counts nor the estimates authorize an entry.
+
 The next launch starts at most two speculative baseline jobs at a time,
 up to 64 pages per image and 128 per launch. An active request can join a
 matching job. Cached Tier 2 pages and application packs take precedence.
