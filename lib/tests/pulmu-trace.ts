@@ -17,7 +17,8 @@ export function collectPulmu(target: object) {
     "weightedInstructions","sampledBranches","preferredPaths","referencedInputBytes",
     "mixedBlocks","mixedStack","forwardedLoads","reusedLoads",
     "integerPaths","pathBlocks","pathGuards","pathLoops","inductions",
-    "sampledIndirect","twoDestinations"] as const;
+    "sampledIndirect","twoDestinations","directDispatch","guardedDispatch",
+    "backwardDispatch","generalDispatch","frameInputs","frameOutputs"] as const;
   const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, dispatchMs:0, sourceBytes:0, subscribers:0,
     ...Object.fromEntries(counts.map(name => [name,0])) as Record<typeof counts[number],number>,
     timings:{} as Record<string,number>};

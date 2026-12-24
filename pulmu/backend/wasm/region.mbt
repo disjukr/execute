@@ -595,12 +595,13 @@ pub fn emit(
   } else {
     None
   }
-  let labels = c.dispatch(blocks, plans, series)
-  let inputs = if batch && outline && !mapped && blocks.length() > 1 {
-    @cfg.loop_inputs(blocks, labels)
-  } else {
-    None
-  }
+  let (labels, direct, inputs) = c.dispatch(
+    blocks,
+    plans,
+    series,
+    measure,
+    track_inputs=batch && outline && !mapped && blocks.length() > 1,
+  )
   let returns = if optimize {
     Some(@cfg.return_sites(blocks, labels))
   } else {
@@ -1094,6 +1095,7 @@ pub fn emit(
       cycle,
       across,
       epoch_address,
+      direct~,
       repeating~,
       local_batch=separate && c.batch,
       publish_on_lookup=!separate && inputs is Some(_),
@@ -1129,6 +1131,14 @@ pub fn emit(
     mark(34, path_guards)
     mark(35, path_loops)
     mark(36, inductions)
+    let mut inputs = 0
+    let mut outputs = 0
+    for slot, written in dirty {
+      inputs += c.used[slot].to_int()
+      outputs += written.to_int()
+    }
+    mark(43, inputs)
+    mark(44, outputs)
     mark(6, 0)
   }
   let wasm = c.finish(maximum, private_memory)

@@ -56,7 +56,8 @@ fn call_layout(
 
 ///|
 /// Unknown entries (including indirect calls and returns) enter through
-/// a balanced search. The resulting table index is private to this module.
+/// a balanced search. When the labels already surround the search, jump
+/// directly to the matching arm instead of materializing a table index.
 fn Code::lookup(
   c : Code,
   ordered : Array[(UInt64, Int32)],
@@ -65,6 +66,7 @@ fn Code::lookup(
   depth : Int32,
   plans : Array[@optimize.Plan]?,
   origin : UInt64?,
+  direct : Bool,
 ) -> Unit {
   fn compare(pc : UInt64) -> Unit {
     if origin is Some(first) {
@@ -78,11 +80,15 @@ fn Code::lookup(
   if hi - lo <= 3 {
     for k = lo; k < hi; k = k + 1 {
       let (pc, index) = ordered[k]
-      c.lit(index.to_uint64())
-      c.set(DISPATCH)
+      if !direct {
+        c.lit(index.to_uint64())
+        c.set(DISPATCH)
+      }
       compare(pc)
       c.op(0x51)
-      if plans is Some(flow) && !flow[index].guards.is_empty() {
+      if direct {
+        c.with_index(0x0d, depth + index)
+      } else if plans is Some(flow) && !flow[index].guards.is_empty() {
         // Direct links bypass lookup entirely. Independently entered
         // blocks must prove the same assumptions or resume at this PC.
         c.raw(b"\x04\x40")
@@ -109,9 +115,9 @@ fn Code::lookup(
     let mid = (lo + hi) / 2
     compare(ordered[mid].0)
     c.raw(b"\x54\x04\x40")
-    c.lookup(ordered, lo, mid, depth + 1, plans, origin)
+    c.lookup(ordered, lo, mid, depth + 1, plans, origin, direct)
     c.op(0x05)
-    c.lookup(ordered, mid, hi, depth + 1, plans, origin)
+    c.lookup(ordered, mid, hi, depth + 1, plans, origin, direct)
     c.op(0x0b)
   }
 }
@@ -122,7 +128,9 @@ fn Code::dispatch(
   blocks : Array[@cfg.Block],
   plans : Array[@optimize.Plan]?,
   series : @optimize.Series?,
-) -> Map[UInt64, Int32] {
+  measure : ((Int32, Int32) -> Unit)?,
+  track_inputs~ : Bool,
+) -> (Map[UInt64, Int32], Bool, FixedArray[Int32]?) {
   let labels = Map([])
   let ordered = []
   let foreign = []
@@ -135,7 +143,46 @@ fn Code::dispatch(
     }
   }
   ordered.sort_by((a, b) => a.0.compare(b.0))
-  c.raw(b"\x02\x40")
+  // Only repeated backward jumps need the index table. A cold arm of
+  // a diamond can point back to a join without forming a cycle. Share
+  // the cycle analysis with batched stores when both paths need it.
+  let guarded = plans is Some(flow) && flow.any(p => !p.guards.is_empty())
+  let check = c.short_access &&
+    series is None &&
+    !guarded &&
+    (
+      track_inputs ||
+      blocks.any(b => {
+        let index = labels[b.pc]
+        b.successors.any(pc => labels.get(pc) is Some(dst) && dst < index)
+      })
+    )
+  let incoming = if track_inputs || check {
+    @cfg.loop_inputs(blocks, labels)
+  } else {
+    None
+  }
+  let backward = check && !(incoming is Some(counts) && counts.all(n => n == 0))
+  let inputs = if track_inputs { incoming } else { None }
+  let direct = c.short_access && series is None && !guarded && !backward
+  if measure is Some(mark) {
+    mark(39, direct.to_int())
+    mark(40, guarded.to_int())
+    mark(41, backward.to_int())
+    mark(42, (!direct && !guarded && !backward).to_int())
+  }
+  fn open_labels() -> Unit {
+    c.raw(b"\x03\x40")
+    c.release_if_due()
+    for _ in blocks {
+      c.raw(b"\x02\x40")
+    }
+  }
+  if direct {
+    open_labels()
+  } else {
+    c.raw(b"\x02\x40")
+  }
   if series is Some(_) ||
     (
       c.short_access &&
@@ -163,24 +210,23 @@ fn Code::dispatch(
       c.op(0x83)
       c.set(TARGET)
     }
-    c.lookup(ordered, 0, ordered.length(), 1, plans, Some(first))
+    c.lookup(ordered, 0, ordered.length(), 1, plans, Some(first), direct)
     c.op(0x0b)
     if !foreign.is_empty() {
       foreign.sort_by((a, b) => a.0.compare(b.0))
-      c.lookup(foreign, 0, foreign.length(), 0, plans, None)
+      c.lookup(foreign, 0, foreign.length(), 0, plans, None, direct)
     }
   } else {
-    c.lookup(ordered, 0, blocks.length(), 0, plans, None)
+    c.lookup(ordered, 0, blocks.length(), 0, plans, None, direct)
   }
   c.lit(1UL)
   c.set(STOP)
-  c.raw(b"\x0c\x02\x0b\x03\x40")
-  // All non-local back edges re-enter this dispatch loop. Forward
-  // branches and terminal exits need no independent ownership timer.
-  c.release_if_due()
-  for _ in blocks {
-    c.raw(b"\x02\x40")
+  if direct {
+    c.with_index(0x0c, blocks.length() + 2)
+    return (labels, true, inputs)
   }
+  c.raw(b"\x0c\x02\x0b")
+  open_labels()
   c.get(DISPATCH)
   c.op(0xa7)
   c.with_index(0x0e, blocks.length())
@@ -188,7 +234,7 @@ fn Code::dispatch(
     c.uint(i)
   }
   c.uint(blocks.length() + 1)
-  labels
+  (labels, false, inputs)
 }
 
 ///|
@@ -204,6 +250,7 @@ fn Code::link(
   cycle : Bool,
   across : Bool,
   epoch_address : UInt64,
+  direct~ : Bool,
   repeating~ : Bool,
   local_batch~ : Bool,
   publish_on_lookup~ : Bool,
@@ -271,7 +318,18 @@ fn Code::link(
   // missing the first. A known external destination cannot match any
   // dispatch label, including interior entries on this page.
   let mut tested = test_self
-  for target in block.successors {
+  // Leave the adjacent hot label as the implicit second arm. Both
+  // destinations must be in this module for that fallthrough to work.
+  let targets = if closed &&
+    !cycle &&
+    block.successors is [first, second] &&
+    labels.get(first) == Some(index + 1) &&
+    labels.contains(second) {
+    [second, first]
+  } else {
+    block.successors
+  }
+  for target in targets {
     if test_self && target == block.pc {
       continue
     }
@@ -294,8 +352,12 @@ fn Code::link(
     let label = if dst == index {
       0
     } else if dst < index {
-      c.lit(dst.to_uint64())
-      c.set(DISPATCH)
+      // A synthesized return site may be absent from the CFG. In a
+      // direct region recheck the committed PC at the loop head.
+      if !direct {
+        c.lit(dst.to_uint64())
+        c.set(DISPATCH)
+      }
       depth - 2
     } else {
       dst - index - 1 + cycle.to_int()

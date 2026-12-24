@@ -103,6 +103,12 @@ interface PulmuMetrics {
   inductions?:number;
   sampledIndirect?:number;
   twoDestinations?:number;
+  directDispatch?:number;
+  guardedDispatch?:number;
+  backwardDispatch?:number;
+  generalDispatch?:number;
+  frameInputs?:number;
+  frameOutputs?:number;
   reads?:number;
   loads?:number;
   stores?:number;
