@@ -9,6 +9,7 @@ pub fn Node::each_input(self : Node, visit : (Int32) -> Unit) -> Unit {
     Literal(_) | Parameter(_) | CodeAddress(_) => ()
     FloatMeta(a)
     | Int32ToDouble(a, _)
+    | SignExtend(a, _)
     | Float4Half(a, _)
     | Bit(a, _)
     | EvenParity(a)

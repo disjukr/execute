@@ -35,8 +35,7 @@ fn Step::shift(
   let remaining = self.bin(Sub, width, count)
   let before = self.bin(Sub, count, one)
   let source = if kind == Arithmetic && bits != 64 {
-    let pad = self.lit((64 - bits).to_uint64())
-    self.bin(Sar, self.bin(Shl, x, pad), pad)
+    self.node(SignExtend(x, bits))
   } else {
     x
   }

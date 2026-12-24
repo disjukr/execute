@@ -38,6 +38,7 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
     Float4Half(a, high) => Float4Half(rename(a), high)
     FloatBinary(op, w, a, b) => FloatBinary(op, w, rename(a), rename(b))
     Int32ToDouble(a, high) => Int32ToDouble(rename(a), high)
+    SignExtend(a, w) => SignExtend(rename(a), w)
     Quotient(hi, lo, d) => Quotient(rename(hi), rename(lo), rename(d))
     Bin(op, a, b) => Bin(op, rename(a), rename(b))
     Select(c, y, z) => Select(rename(c), rename(y), rename(z))
@@ -236,6 +237,20 @@ fn Values::fold(self : Values, n : @ir.Node) -> Int32 {
       if self.constant(a) is Some(x) {
         return self.add(Literal(@ir.int32_to_double(x, high)))
       }
+    SignExtend(a, w) => {
+      if self.bits(a).may < 1UL << (w - 1) {
+        return a
+      }
+      if a >= @ir.SLOTS {
+        match self.nodes[a - @ir.SLOTS] {
+          SignExtend(x, bits) =>
+            return if bits <= w { a } else { self.add(SignExtend(x, w)) }
+          Bin(And, x, b) if (self.bits(b).must & @ir.mask(w)) == @ir.mask(w) =>
+            return self.add(SignExtend(x, w))
+          _ => ()
+        }
+      }
+    }
     ByteSwap(a, w) =>
       if self.constant(a) is Some(x) {
         return self.add(Literal(@ir.swap(x, w)))

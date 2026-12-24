@@ -174,6 +174,7 @@ pub(all) enum Node {
   Float4Half(Int32, Bool)
   FloatBinary(@x86.FloatOp, Int32, Int32, Int32)
   Int32ToDouble(Int32, Bool)
+  SignExtend(Int32, Int32) // source, width of the low field (8, 16 or 32)
   Quotient(Int32, Int32, Int32)
   Bin(Binary, Int32, Int32)
   Select(Int32, Int32, Int32)

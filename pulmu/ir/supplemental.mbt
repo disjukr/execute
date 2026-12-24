@@ -2,8 +2,7 @@
 
 ///|
 fn Step::signed_lane(s : Step, value : Int32, w : Int32) -> Int32 {
-  let sign = s.lit(1UL << (w - 1))
-  s.bin(Sub, s.bin(Xor, value, sign), sign)
+  s.node(SignExtend(value, w))
 }
 
 ///|

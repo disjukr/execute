@@ -127,6 +127,10 @@ fn Values::infer(self : Values, node : @ir.Node) -> Bits {
     Count(_, _) => { must: 0UL, may: 127UL, }
     Load(_, _, width) if width < 8 => { must: 0UL, may: @ir.mask(width * 8), }
     MoveMask(w, _, _) => { must: 0UL, may: @ir.mask(128 / w), }
+    SignExtend(a, w) => {
+      let x = self.bits(a)
+      { must: @ir.sign_extend(x.must, w), may: @ir.sign_extend(x.may, w), }
+    }
     ByteSwap(id, w) => {
       let b = self.bits(id)
       { must: @ir.swap(b.must, w), may: @ir.swap(b.may, w), }

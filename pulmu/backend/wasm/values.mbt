@@ -337,6 +337,17 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       self.raw(b"\xa7\xb7\xbd")
     }
     Quotient(hi, lo, d) => self.quotient(hi, lo, d)
+    SignExtend(a, w) => {
+      self.value(a)
+      self.op(
+        match w {
+          8 => 0xc2
+          16 => 0xc3
+          32 => 0xc4
+          _ => abort("invalid sign extension")
+        },
+      )
+    }
     Bin(op, a, b) => {
       if self.constants is Some(nodes) {
         if op == Add && a >= @ir.SLOTS && nodes[a - @ir.SLOTS] is Literal(0UL) {

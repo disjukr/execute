@@ -57,15 +57,7 @@ pub fn repeating_addresses(parts : Array[Fragment]) -> Repeated? {
           next += 1
           None
         }
-        Bin(_, _, _)
-        | Bit(_, _)
-        | EvenParity(_)
-        | Auxiliary(_, _, _)
-        | Overflow(_, _, _, _, _)
-        | Load(_, _, _)
-        | Select(_, _, _)
-        | Carry(_, _, _, _)
-        | Borrow(_, _, _) => None
+        _ if pure_integer(node) || node is Load(_, _, _) => None
         _ => return None
       }
       values.push(value)

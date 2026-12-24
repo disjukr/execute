@@ -174,16 +174,7 @@ fn scalar_read(s : @ir.Step) -> Read? {
         }
         loaded = true
       }
-      Literal(_)
-      | CodeAddress(_)
-      | Bin(_, _, _)
-      | EvenParity(_)
-      | Auxiliary(_, _, _)
-      | Overflow(_, _, _, _, _)
-      | Bit(_, _)
-      | Carry(_, _, _, _)
-      | Borrow(_, _, _)
-      | Select(_, _, _) => ()
+      _ if pure_integer(node) => ()
       _ => return None
     }
   }

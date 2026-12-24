@@ -50,19 +50,7 @@ pub fn loop_invariants(
       other
     }
     for i, node in part.step.nodes {
-      if !(node
-        is (Literal(_)
-        | CodeAddress(_)
-        | Bin(_, _, _)
-        | Select(_, _, _)
-        | EvenParity(_)
-        | Auxiliary(_, _, _)
-        | Overflow(_, _, _, _, _)
-        | Bit(_, _)
-        | Count(_, _)
-        | ByteSwap(_, _)
-        | Carry(_, _, _, _)
-        | Borrow(_, _, _))) {
+      if !(pure_integer(node) || node is (Count(_, _) | ByteSwap(_, _))) {
         continue
       }
       stable = true

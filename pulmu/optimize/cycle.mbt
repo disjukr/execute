@@ -199,18 +199,7 @@ fn plan_cycle(s : @ir.Step, store : Bool, checked~ : Bool = false) -> Cycle? {
       Check(_, _, _, false) if !store && header == 0 && prefix && invariant =>
         header = i + 1
       Load(_, _, _) if !store => invariant = false
-      Literal(_)
-      | CodeAddress(_)
-      | Bin(_, _, _)
-      | Select(_, _, _)
-      | Carry(_, _, _, _)
-      | Borrow(_, _, _)
-      | EvenParity(_)
-      | Auxiliary(_, _, _)
-      | Overflow(_, _, _, _, _)
-      | Bit(_, _)
-      | ByteSwap(_, _)
-      | Count(_, _) => ()
+      _ if pure_integer(node) || node is (ByteSwap(_, _) | Count(_, _)) => ()
       _ => return None
     }
     stable[@ir.SLOTS + i] = invariant

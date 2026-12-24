@@ -28,6 +28,7 @@ fn pure_integer(n : @ir.Node) -> Bool {
   is (Literal(_)
   | CodeAddress(_)
   | Bin(_, _, _)
+  | SignExtend(_, _)
   | EvenParity(_)
   | Auxiliary(_, _, _)
   | Overflow(_, _, _, _, _)

@@ -18,6 +18,12 @@ pub fn eval(op : Binary, a : UInt64, b : UInt64) -> UInt64 {
 }
 
 ///|
+pub fn sign_extend(value : UInt64, bits : Int32) -> UInt64 {
+  let pad = 64 - bits
+  ((value << pad).reinterpret_as_int64() >> pad).reinterpret_as_uint64()
+}
+
+///|
 pub fn swap(value : UInt64, bits : Int32) -> UInt64 {
   let mut n = 0UL
   for i = 0; i < bits; i = i + 8 {

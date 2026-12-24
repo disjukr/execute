@@ -123,8 +123,7 @@ fn Step::compare_text(
     } else if w == 64 {
       r
     } else {
-      let k = s.lit(32UL)
-      s.bin(Sar, s.bin(Shl, r, k), k)
+      s.node(SignExtend(r, 32))
     }
   }
   let packed = s.node(Assist(code, lo, lo + 1, b, bh, length(0), length(2)))

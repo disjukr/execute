@@ -212,12 +212,17 @@ fn lift_into(
     }
     Move(dst, src) => s.write(dst, s.read(src, w), w)
     Extend(dst, src, from, signed) => {
-      let value = s.read(src, from)
       let v = if signed {
-        let count = s.lit((64 - from).to_uint64())
-        s.bin(Sar, s.bin(Shl, value, count), count)
+        // The extension consumes exactly the low field. Preserve the
+        // original access width for memory and the offset of AH..BH.
+        let value = match src {
+          Reg(r) => r
+          High(r) => s.bin(Shr, r, s.lit(8UL))
+          _ => s.read(src, from)
+        }
+        s.node(SignExtend(value, from))
       } else {
-        value
+        s.read(src, from)
       }
       s.write(dst, v, w)
     }

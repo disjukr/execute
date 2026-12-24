@@ -443,6 +443,21 @@ test "constant branch after a narrow load keeps the load and its access check" {
 }
 
 ///|
+test "sign extension consumes only the source field and keeps scalar read groups" {
+  let reads = sequence(b"\x48\x0f\xbe\x03\x48\x0f\xbf\x4b\x04\x48\x63\x53\x08")
+  let parts = @optimize.baseline(reads, group_reads=true, group_fields=true)
+  assert_eq(parts.length(), 1)
+  assert_true(parts[0].grouped_reads)
+  assert_eq(parts[0].step.nodes.filter(n => n is SignExtend(_, _)).length(), 3)
+  for (w, sign) in [(8, 0x80UL), (16, 0x8000UL), (32, 0x80000000UL)] {
+    assert_eq(@ir.sign_extend(sign, w), 0UL - sign)
+    assert_eq(@ir.sign_extend(sign.lnot(), w), sign - 1UL)
+  }
+  let s = @optimize.optimize(sequence(b"\x48\x0f\xbe\xc1\x48\x63\xc0"))[0].step
+  assert_true(s.nodes.filter(n => n is SignExtend(_, _)) is [SignExtend(1, 8)])
+}
+
+///|
 test "alignment and disjoint masks survive integer calculations" {
   // and rax,-16 / add rax,8 / test al,7 / jz target
   let steps = sequence(b"\x48\x83\xe0\xf0\x48\x83\xc0\x08\xa8\x07\x74\x01")

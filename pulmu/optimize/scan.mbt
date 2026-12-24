@@ -102,14 +102,7 @@ pub fn scan(s : @ir.Step) -> Scan? {
       Bin(Sub, a, b) => delta[id] = delta[a] - delta[b]
       Bin(Shl, a, b) if node(b) is Some(Literal(bits)) =>
         delta[id] = delta[a] << (bits.to_int() & 63)
-      Bin(_, _, _)
-      | EvenParity(_)
-      | Auxiliary(_, _, _)
-      | Overflow(_, _, _, _, _)
-      | Bit(_, _)
-      | Borrow(_, _, _)
-      | Carry(_, _, _, _)
-      | Select(_, _, _) if id > ptr => ()
+      _ if id > ptr && pure_integer(n) => ()
       _ => return None
     }
   }
