@@ -281,6 +281,7 @@ these paths the runner builds or reuses the Windows development runtimes.
 node dev/bench-tier1.mjs --all --rounds 8 --detail --out build/tier1.json
 node dev/bench-tier1.mjs --browser --all --peer --rounds 8 --out build/tier1-chrome.json
 node dev/bench-tier1.mjs --controls --rounds 8
+node dev/bench-tier1.mjs --interpreter --peer --detail add-reg add-mem jump-near scene-tree heap
 node dev/bench-tier1.mjs --cold --rounds 8 --detail
 node dev/bench-tier1.mjs --fanout --rounds 8
 node dev/bench-tier1.mjs --handlers --peer --rounds 8 --detail
@@ -300,6 +301,14 @@ Short samples without enough coverage have no middle rate.
 `--peer` creates one suspended guest thread in both engines before
 timing. Only the main thread executes. This exercises the synchronized
 memory paths without adding scheduling or lock contention.
+
+`--interpreter` keeps both engines on their usual paths before promotion.
+The runner raises the two warmup thresholds in memory and rejects JIT
+publication or compilation. This preserves decode caches, heat tracking
+and verified host services. The separate `--detail` run also checks that
+no generated code ran. Pulmu reports host service instructions separately
+as `hostRetired`. Repeated loops measure cached interpretation. Use
+`--cold` to vary how often each distinct loop runs.
 
 By default the runner uses Node. `--browser` runs the same benchmark
 in a dedicated worker in a temporary headless Chrome profile. Transfers

@@ -20,12 +20,25 @@ const fixtures=["pulmu","hot","cycle","dispatch","vary","pages","guards","inline
 const defaults=["pulmu","hot","cycle","dispatch","vary","pages","leaf","heap"];
 const digest=bytes=>createHash("sha256").update(bytes).digest("hex");
 
+// Exercise the normal pre-promotion interpreters. A zero threshold
+// disables kwemu's shared paths and Pulmu's direct Win64 decoder.
+// Change only these in-memory benchmark sources. Fail closed on a
+// different adapter or a program long enough to reach the threshold.
+function beforePromotion(source,standalone) {
+  const target=standalone ? "warmup, follow:" : "core.setSharedJitThreshold?.(isI386(file) ? 32768 : 131072)";
+  const replacement=standalone
+    ? 'warmup: 0x7fffffff, onCompile(){throw Error("Unexpected Pulmu promotion");}, follow:'
+    : "core.setSharedJitThreshold(0x7fffffff)";
+  assert.equal(source.split(target).length,2,"Unknown Tier 1 adapter");
+  return source.replace(target,replacement);
+}
+
 function runtime(root,standalone) {
   const read=name=>readFileSync(join(root,"assets",name));
   const image=read("process.wasm");
   const source=["process-services.js","pe.js","api-set-schema.js","run.js"]
     .map(name=>read(name).toString("utf8")).join("\n");
-  return {root,standalone,image,source,sha256:digest(image)};
+  return {root,standalone,image,source:options.interpreter?beforePromotion(source,standalone):source,sha256:digest(image)};
 }
 
 function median(values) {
@@ -49,6 +62,7 @@ async function compare(name,file,sample,rounds,detail,reverse) {
     const first=(i+reverse)%2;
     for (const j of [first,1-first]) {
       const row=await sample(name,j,false);
+      if (options.interpreter && j===0) assert.equal(row.publishedBytes,0,name+" published kwemu code");
       charged??=row.charged;
       assert.equal(row.charged,charged,name+" instruction charge");
       if (i) samples[j].push(row);
@@ -59,7 +73,11 @@ async function compare(name,file,sample,rounds,detail,reverse) {
     for (const [i,summary] of [kwemu,pulmu].entries()) {
       summary.trace=await sample(name,i,true);
       assert.equal(summary.trace.charged,charged);
-      if (!cold.includes(name)) assert(summary.trace.calls>0,name+" did not enter the JIT");
+      if (options.interpreter) {
+        assert.equal(summary.trace.modules,0,name+" installed JIT code");
+        assert.equal(summary.trace.calls,0,name+" entered JIT code");
+        if (i===1) assert.equal(summary.trace.retired,0,name+" retired JIT instructions");
+      } else if (!cold.includes(name)) assert(summary.trace.calls>0,name+" did not enter the JIT");
     }
   }
   return {name,sha256:digest(file),charged,kwemu,pulmu,ratio:pulmu.ms/kwemu.ms};
@@ -68,13 +86,14 @@ async function compare(name,file,sample,rounds,detail,reverse) {
 const {values:options,positionals}=parseArgs({allowPositionals:true,options:{
   kwemu:{type:"string"},pulmu:{type:"string"},rounds:{type:"string"},out:{type:"string"},peer:{type:"boolean"},
   all:{type:"boolean"},controls:{type:"boolean"},cold:{type:"boolean"},fanout:{type:"boolean"},scene:{type:"boolean"},
-  browser:{type:"boolean"},handlers:{type:"boolean"},detail:{type:"boolean"},help:{type:"boolean"},
+  browser:{type:"boolean"},handlers:{type:"boolean"},interpreter:{type:"boolean"},detail:{type:"boolean"},help:{type:"boolean"},
 }});
 if (options.help) {
-  console.log("node dev/bench-tier1.mjs [--kwemu DIR] [--pulmu DIR] [--rounds N] [--detail] [--peer] [--browser] [--out JSON] [--all | --controls | --cold | --fanout | --scene | --handlers | CASE...]\n"+
+  console.log("node dev/bench-tier1.mjs [--kwemu DIR] [--pulmu DIR] [--rounds N] [--detail] [--peer] [--browser] [--interpreter] [--out JSON] [--all | --controls | --cold | --fanout | --scene | --handlers | CASE...]\n"+
     "Both directories must be built with --with-tests. Omit to use the Windows development runtimes.\n"+
     "--detail uses wat2wasm for a separate call-count run. --all runs "+fixtures.join(", ")+".\n"+
     "--browser measures the same binaries in a dedicated headless Chrome worker.\n"+
+    "--interpreter keeps both engines on their normal pre-JIT paths.\n"+
     "--peer registers a suspended guest thread in both processes before timing. Only the main thread runs.\n"+
     "--controls uses Zig to vary one factor at a time. Cases include "+controls.join(", ")+".\n"+
     "--cold uses Zig to test distinct loops with varying trip counts. Cases include "+cold.join(", ")+".\n"+
@@ -98,7 +117,7 @@ if (options.help) {
   const libraries=Object.fromEntries(["kernelbase","ucrtbase","shlwapi","gdi32","user32","ole32",
     "combase","rpcrt4","version","oleaut32","shell32"].map(name=>
       [name+".dll",readFileSync(join(engines[0].root,"assets",name+".dll"))]));
-  const report={cpu:cpus()[0].model,rounds,peer:!!options.peer,
+  const report={cpu:cpus()[0].model,rounds,peer:!!options.peer,interpreter:!!options.interpreter,
     engines:engines.map(({root,sha256})=>({root,sha256})),results:[]};
   const files=new Map(cases.map(name=>{
     const path="tests/"+(name==="pulmu"?name:"pulmu-"+name)+".exe";

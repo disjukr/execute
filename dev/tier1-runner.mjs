@@ -101,10 +101,13 @@ export async function launch({module,cpuCompiler,run,create},file,libraries,prob
     equal(stats.tier2Retired,0n);
     check(stats.entries.every(e=>e.tier==="tier1" || e.cache==="host"));
     // The adapter also uses the AOT counter for verified service thunks.
-    const host=stats.entries.reduce((n,e)=>e.cache==="host" ? n+e.retired : n,0n);
-    equal(stats.precompiledRetired,host,"Unexpected DLL pack");
-    return {charged,modules:stats.installed,calls:Number(stats.calls),retired:Number(stats.retired),
-      hostCalls:Number(stats.builtinCalls),outsideJit:charged-Number(stats.retired)};
+    const thunks=stats.entries.filter(e=>e.cache==="host");
+    const hostRetired=thunks.reduce((n,e)=>n+e.retired,0n);
+    const hostEntries=thunks.reduce((n,e)=>n+e.calls,0n);
+    equal(stats.precompiledRetired,hostRetired,"Unexpected DLL pack");
+    const retired=Number(stats.retired-hostRetired);
+    return {charged,modules:stats.installed,calls:Number(stats.calls-hostEntries),retired,
+      hostCalls:Number(stats.builtinCalls),hostRetired:Number(hostRetired),outsideJit:charged-retired};
   }
   // Sample at normal slice boundaries. Exclude startup and shutdown from
   // the middle rate and omit the estimate for short or sparse programs.
@@ -113,5 +116,6 @@ export async function launch({module,cpuCompiler,run,create},file,libraries,prob
   const a=middle[0],b=middle.at(-1);
   const ns=middle.length>=3 && b.charged-a.charged>=charged*.4
     ? (b.ms-a.ms)*1e6/(b.charged-a.charged) : null;
-  return {charged,setupMs:first-begin,executionMs:end-first,totalMs:end-begin,middleNs:ns};
+  return {charged,setupMs:first-begin,executionMs:end-first,totalMs:end-begin,middleNs:ns,
+    ...(!cpuCompiler && {publishedBytes:bytes})};
 }
