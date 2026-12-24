@@ -117,6 +117,8 @@ fn Code::value(self : Code, id : Int32) -> Unit {
     match nodes[id - @ir.SLOTS] {
       Literal(n) => return self.lit(n)
       CodeAddress(n) => return self.address(n)
+      node if self.stack is Some(uses) && uses[id - @ir.SLOTS] == 1 =>
+        return self.node(node, 0, id)
       _ => ()
     }
   }

@@ -33,6 +33,9 @@ fn Code::step(
     // Materialize literals at use sites. A preheader can still bind
     // the integer expressions that depend on them.
     self.constants = Some(step.nodes)
+    if self.aliases is None {
+      self.stack = stack_values(step)
+    }
   }
   // Translating a page may enter a section lease or the fault handler.
   // Resolve the entire writable operand before taking the memory lock.
@@ -71,7 +74,8 @@ fn Code::step(
       }
       self.raw(b"\x03\x40")
     }
-    if self.aliases is Some(table) && table[i] != 0 {
+    if (self.aliases is Some(table) && table[i] != 0) ||
+      (self.stack is Some(uses) && uses[i] == 1) {
       i += 1
       continue
     }
@@ -366,6 +370,7 @@ fn Code::step(
   }
   self.retire(count)
   self.constants = None
+  self.stack = None
   self.vector_count = 0
   if step.event is Some(event) {
     self.lit(event.code().to_uint64())
@@ -391,6 +396,7 @@ fn Code::exit_values(
   for i, node in step.nodes {
     if !early[@ir.SLOTS + i] &&
       !(node is (Literal(_) | CodeAddress(_))) &&
+      !(self.stack is Some(uses) && uses[i] == 1) &&
       !(self.aliases is Some(table) && table[i] != 0) {
       self.node(node, depth, @ir.SLOTS + i)
       self.set(self.slot(@ir.SLOTS + i))

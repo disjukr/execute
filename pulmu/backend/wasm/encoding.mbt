@@ -22,6 +22,7 @@ priv struct Code {
   mut pinned : Bool
   mut aliases : FixedArray[Int32]?
   mut constants : Array[@ir.Node]?
+  mut stack : FixedArray[Int32]?
   mut single_page : Array[Int32]?
   locals : Array[Int32]
   mut next_local : Int32
@@ -74,6 +75,7 @@ fn Code::new(
     pinned: false,
     aliases: None,
     constants: None,
+    stack: None,
     single_page: None,
     locals: if compact {
       [0, 1, 2, 3, 4, -1]
