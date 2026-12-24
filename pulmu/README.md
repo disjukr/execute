@@ -282,6 +282,11 @@ The Windows adapter starts with 48 visits. It waits for 192 visits after
 8 requests, 1,024 after 32 and 4,096 after 128. The initial threshold
 still applies to the number of distinct entries needed to recognize a
 repeated sweep across a page of similar routines.
+With the browser's shared page registry, CPUs report batches of visits
+to a bounded table keyed by page contents, mode and offset. After the
+first 64 visits, updates back off to at most 1,024 visits per batch.
+Long or expensive prepared blocks can qualify earlier on the later parts
+of the ramp. A table collision can only change when to request code.
 The same threshold delays the first invocation of a
 large precompiled DLL page (16 or more entries), since Wasm engines can
 compile the entire page on that call. Promotion links all its entries
@@ -295,17 +300,27 @@ branch. The [broker](../lib/process/pulmu-baseline.js) sends the immutable
 fetch window and these hints to the [compiler pool](../lib/pulmu/scheduler.js).
 It gives live Tier 1 requests priority over speculative optimization.
 Workers translate at an arbitrary base with no guest memory or register
-imports. Matching in-flight jobs share work only after comparing the
-complete instruction bytes, profile, execution mode and memory layout.
+imports. Baseline jobs can share work if the complete fetch window,
+execution mode and memory layout match and the job covers the requested
+entries. Profile predictions affect layout and guarded fast paths. Each
+CPU still validates the actual result. The broker retains up to 128 recent
+results within an 8 MiB budget. The scheduler prefers idle workers that
+have handled the same page. A worker reuses decoded steps only after an
+exact byte, mode and address check and resets guest observations per job.
 On the second pass over a regular sequence of blocks the worker can
 verify the sequence from its offsets and original bytes. One marker
 distinguishes these first-pass observations from repeated branches.
-Private templates stay with the CPU that verified their bindings. If a
+Private templates stay with the CPU that verified their bindings. An
+individual PC can still be promoted from the original page bytes. Its
+private origin and argument survive a subsequent fallback. If a
 hot call or return crosses a page, the CPU can emit a private region
 including the other page's instructions even when its translation is
 still pending. It borrows only the original image at the same epoch.
 The broker runs `WebAssembly.compile` separately for locally emitted
-modules. Private regions never enter the single-page cache.
+modules. A hot region can then be optimized in one job with up to eight
+immutable fetch windows and 128 roots relative to a common origin.
+Each entry checks all dependencies. Private regions never enter the
+single-page cache.
 
 The broker starts one compiler alongside the guest and reuses it for
 the first request. The CPU does not wait for the worker to start.
@@ -325,6 +340,14 @@ time even when several CPUs share one physical job. Queue and delivery
 time are tracked separately. The default estimate assumes an additional
 eighth of a nanosecond saved per retired instruction. A paged embedder
 can supply an explicit instruction count with `promoteAfter`.
+Recurring transfers can join functions of the same tier without resetting
+per-entry promotion budgets. At a guard failure the interpreter resumes
+at the failing instruction. Repeated misses can restore the previous
+baseline for that PC. A split access can require a full memory handler.
+For long loops, a bounded trial compares median time per instruction
+before and after promotion. Sustained slowdowns over 25% can restore
+the previous baseline at the next slice boundary. Short calls do not
+read a clock. Restored entries keep their rank to suppress redelivery.
 
 In the standalone Windows adapter a long wait can outlive the browser
 worker that started it. After one second, an idle x64 secondary thread
