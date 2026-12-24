@@ -3,6 +3,7 @@
 ///|
 /// The contract uses mathematical endpoints. At run time each subtraction
 /// is guarded so a wrapping integer cannot turn a bad range into a hit.
+#inline
 pub fn contains(
   base : UInt64,
   size : UInt64,

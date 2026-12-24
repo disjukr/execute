@@ -195,8 +195,9 @@ pub fn Cpu::run(
   let mut retired = 0UL
   while retired < budget {
     let pc = self.values[@ir.PC]
+    let cached = image.known(pc)
     if (one_block && entry && retired != 0UL) ||
-      !image.contains(pc) ||
+      (cached is None && !image.contains(pc)) ||
       (self.bus is Some(_) && pc - image.base >= 4096UL) {
       self.stop = Outside
       return retired
@@ -228,10 +229,14 @@ pub fn Cpu::run(
         counts[pc] = count + 1
       }
     }
-    let fetched = image.fetch(pc, retain) catch {
-      e => {
-        self.stop = Decode(e)
-        return retired
+    let fetched = if cached is Some(ins) {
+      ins
+    } else {
+      image.fetch(pc, retain) catch {
+        e => {
+          self.stop = Decode(e)
+          return retired
+        }
       }
     }
     let mut next = 0UL

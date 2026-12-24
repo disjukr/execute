@@ -26,3 +26,19 @@ test "each overlapping start retains its own step across cache groups" {
   image.discard(0x1080UL)
   assert_eq(image.cached(), 0)
 }
+
+///|
+test "cached fetch compares full addresses before using byte offsets" {
+  let base = 0xfffffffffffffffeUL
+  let image = @ir.Image::new(b"\x90\x90\x90", base)
+  assert_true(image.known(base) is None)
+  let ins = image.fetch(base, true)
+  assert_true(ins is Decoded(_))
+  assert_true(image.known(base) is Some(Decoded(_)))
+  assert_true(image.known(0xfffffffeUL) is None)
+  assert_true(image.known(0UL) is None)
+  ignore(image.step(base))
+  assert_true(image.known(base) is Some(Lifted(_)))
+  image.discard(base)
+  assert_true(image.known(base) is None)
+}

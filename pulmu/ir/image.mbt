@@ -71,6 +71,7 @@ pub fn Image::destinations(self : Image, pc : UInt64) -> (UInt64, UInt64)? {
 }
 
 ///|
+#inline
 pub fn Image::contains(self : Image, pc : UInt64) -> Bool {
   @bounds.contains(self.base, self.code.length().to_uint64(), pc, 1UL)
 }
@@ -104,26 +105,37 @@ pub enum Fetched {
 }
 
 ///|
+/// Keep a repeated hit on the interpreter path, outside the raising
+/// decoder. Starts can overlap, so use the exact byte offset.
+#inline
+pub fn Image::known(self : Image, pc : UInt64) -> Fetched? {
+  let offset = (pc - self.base).to_int()
+  if self.contains(pc) && self.cache[offset >> 7] is Some(group) {
+    group[offset & 127]
+  } else {
+    None
+  }
+}
+
+///|
 pub fn Image::fetch(
   self : Image,
   pc : UInt64,
   retain : Bool,
 ) -> Fetched raise @x86.DecodeError {
+  if self.known(pc) is Some(step) {
+    return step
+  }
   if !self.contains(pc) {
     raise @x86.Truncated
   }
   let offset = (pc - self.base).to_int()
-  // Instruction starts can overlap. Index the exact byte offset and
-  // allocate a small group only when a repeated visit needs retention.
-  let row = self.cache[offset >> 7]
-  if row is Some(group) && group[offset & 127] is Some(step) {
-    return step
-  }
   let decoded = Decoded(
     @x86.decode(self.code, offset, long_mode=self.long_mode),
   )
   if retain {
-    let group = match row {
+    // Only repeated visits allocate a group of cache slots.
+    let group = match self.cache[offset >> 7] {
       Some(cells) => cells
       None => {
         let cells = FixedArray::make(128, None)
