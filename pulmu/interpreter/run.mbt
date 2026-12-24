@@ -229,7 +229,7 @@ pub fn Cpu::run(
       guard groups[pos >> 7] is Some(group) && group[pos & 127] is Some(run) else {
         break
       }
-      let size = run.steps.length().to_uint64()
+      let size = run.size
       let count = run.visits.val
       if size > budget - retired ||
         count < 0 ||

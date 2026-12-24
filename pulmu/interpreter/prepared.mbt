@@ -21,12 +21,52 @@ pub fn WarmPage::new(
 priv struct Run {
   visits : Ref[Int32]
   steps : FixedArray[Action]
+  size : UInt64
   branches : Bool
-  next : UInt64
+  exit : Exit
 }
 
 ///|
-/// Each entry represents one instruction. Only operations that can
+/// Store the terminal control transfer separately, including when it
+/// is the only instruction. Next resumes at a regular instruction or
+/// crosses a page boundary without consuming an additional guest step.
+priv enum Exit {
+  Next(UInt64)
+  Go(UInt64)
+  Branch(UInt64, Int32, UInt64)
+  Call(UInt64, UInt64, UInt64)
+  Ret(UInt64, Int32, @ir.BranchHistory)
+  Indirect(UInt64, UInt64, Int32, UInt64, Bool, Bool, @ir.BranchHistory)
+}
+
+///|
+fn prepare_exit(
+  image : @ir.Image,
+  ins : @x86.Instruction,
+  pc : UInt64,
+  next : UInt64,
+) -> Exit {
+  if ins.locked {
+    return Next(pc)
+  }
+  let w = ins.bits
+  match ins.op {
+    JumpIf(cc, delta) =>
+      Branch(next, cc, next + delta.to_int64().reinterpret_as_uint64())
+    Jump(delta) => Go(next + delta.to_int64().reinterpret_as_uint64())
+    Call(delta) if w == 64 =>
+      Call(pc, next, next + delta.to_int64().reinterpret_as_uint64())
+    Ret(extra) if w == 64 && image.history(pc) is Some(h) => Ret(pc, extra, h)
+    Indirect(Reg(i), call) if w == 64 && image.history(pc) is Some(h) =>
+      Indirect(pc, next, i, 0UL, false, call, h)
+    Indirect(Mem(a), call) if w == 64 && flat(a) && image.history(pc) is Some(h) =>
+      Indirect(pc, next, mode(a), bias(a, next), true, call, h)
+    _ => Next(pc)
+  }
+}
+
+///|
+/// Each entry represents one body instruction. Only operations that can
 /// fault, stop or branch need to carry a guest PC. Unusual forms keep
 /// their original decoder output for the same single-step path.
 priv enum Action {
@@ -41,14 +81,9 @@ priv enum Action {
   Calculate(@x86.Alu, Int32, Int32, UInt64, Int32)
   TestReg(Int32, UInt64, Int32)
   Clear(Int32, UInt64)
-  Branch(UInt64, Int32, UInt64)
-  Go(UInt64)
   Push(UInt64, UInt64, Int32)
   Pop(UInt64, Int32)
   Transfer(UInt64, Int32, UInt64, Int32, UInt64, UInt64)
-  Call(UInt64, UInt64, UInt64)
-  Ret(UInt64, Int32, @ir.BranchHistory)
-  Indirect(UInt64, UInt64, Int32, UInt64, Bool, Bool, @ir.BranchHistory)
   Extend(Int32, Int32, UInt64, UInt64, UInt64)
   ReadExtend(UInt64, Int32, Int32, UInt64, Int32, UInt64, UInt64)
   Unary(@x86.Alu, Int32, Int32)
@@ -107,12 +142,7 @@ fn effective(v : FixedArray[UInt64], mode : Int32, d : UInt64) -> UInt64 {
 }
 
 ///|
-fn prepare(
-  image : @ir.Image,
-  ins : @x86.Instruction,
-  pc : UInt64,
-  next : UInt64,
-) -> Action {
+fn prepare(ins : @x86.Instruction, pc : UInt64, next : UInt64) -> Action {
   if ins.locked {
     return Other(pc, next, ins)
   }
@@ -134,13 +164,6 @@ fn prepare(
       is (And | Or | Xor | Add | Sub | Cmp | Test) => AluImm(op, i, n, w)
     Push(Reg(i)) if w == 64 => Push(pc, next, i)
     Pop(Reg(i)) if w == 64 => Pop(pc, i)
-    Call(delta) if w == 64 =>
-      Call(pc, next, next + delta.to_int64().reinterpret_as_uint64())
-    Ret(extra) if w == 64 && image.history(pc) is Some(h) => Ret(pc, extra, h)
-    Indirect(Reg(i), call) if w == 64 && image.history(pc) is Some(h) =>
-      Indirect(pc, next, i, 0UL, false, call, h)
-    Indirect(Mem(a), call) if w == 64 && flat(a) && image.history(pc) is Some(h) =>
-      Indirect(pc, next, mode(a), bias(a, next), true, call, h)
     Extend(Reg(i), Reg(j), bits, signed) if w >= 32 =>
       Extend(
         i,
@@ -185,9 +208,6 @@ fn prepare(
     MoveIf(cc, Reg(i), Reg(j)) => MoveIf(cc, i, j, w)
     SetIf(cc, Reg(i)) => SetIf(cc, i)
     Nop => Nop
-    JumpIf(cc, delta) =>
-      Branch(next, cc, next + delta.to_int64().reinterpret_as_uint64())
-    Jump(delta) => Go(next + delta.to_int64().reinterpret_as_uint64())
     _ => Other(pc, next, ins)
   }
 }
@@ -331,7 +351,7 @@ fn WarmPage::record(
     return false
   }
   let mut at = pc
-  let mut branches = false
+  let mut tail : Exit? = None
   let steps = []
   while at - self.image.base < 4096UL && self.image.known(at) is Some(fetched) {
     match fetched {
@@ -346,17 +366,22 @@ fn WarmPage::record(
       }
       Decoded(ins) => {
         let next = at + ins.len.to_uint64()
-        steps.push(prepare(self.image, ins, at, next))
         if ins.op
           is (Jump(_) | JumpIf(_, _) | Ret(_) | Call(_) | Indirect(_, _)) {
-          branches = true
+          tail = Some(prepare_exit(self.image, ins, at, next))
           break
         }
+        steps.push(prepare(ins, at, next))
         at = next
       }
     }
   }
-  if steps.is_empty() {
+  let exit = match tail {
+    Some(e) => e
+    None => Next(at)
+  }
+  let branches = !(exit is Next(_))
+  if steps.is_empty() && !branches {
     return false
   }
   if transfers {
@@ -366,8 +391,9 @@ fn WarmPage::record(
   let run = {
     visits,
     steps: FixedArray::makei(steps.length(), i => steps[i]),
+    size: steps.length().to_uint64() + branches.to_uint64(),
     branches,
-    next: at,
+    exit,
   }
   group[pos & 127] = Some(run)
   true
@@ -505,53 +531,6 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
           v[@ir.PC] = pc
           return i.to_uint64()
         }
-      Call(pc, next, target) => {
-        if !self.push(bus, next) {
-          v[@ir.PC] = pc
-          return i.to_uint64()
-        }
-        v[@ir.PC] = target
-        return i.to_uint64() + 1UL
-      }
-      Ret(pc, extra, history) => {
-        if !self.pop(bus, @ir.PC, extra) {
-          v[@ir.PC] = pc
-          return i.to_uint64()
-        }
-        history.observe(v[@ir.PC])
-        return i.to_uint64() + 1UL
-      }
-      Indirect(pc, next, base, d, load, call, history) => {
-        // Both CALL RSP and CALL [RSP] consume the old stack pointer.
-        // Re-read the actual target before committing a return address.
-        let target = if load {
-          let addr = self.word(bus, effective(v, base, d), 8)
-          if self.stop is ReadFault(_) {
-            v[@ir.PC] = pc
-            return i.to_uint64()
-          }
-          addr
-        } else {
-          v[base]
-        }
-        if call && !self.push(bus, next) {
-          v[@ir.PC] = pc
-          return i.to_uint64()
-        }
-        v[@ir.PC] = target
-        if !(self.stop is CodeChanged) {
-          history.observe(target)
-        }
-        return i.to_uint64() + 1UL
-      }
-      Branch(next, cc, target) => {
-        v[@ir.PC] = if taken(v, cc) { target } else { next }
-        return i.to_uint64() + 1UL
-      }
-      Go(target) => {
-        v[@ir.PC] = target
-        return i.to_uint64() + 1UL
-      }
       Lifted(pc) => {
         v[@ir.PC] = pc
         guard image.known(pc) is Some(Lifted(step)) else {
@@ -587,6 +566,46 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
       }
     }
   }
-  v[@ir.PC] = run.next
-  run.steps.length().to_uint64()
+  match run.exit {
+    Next(pc) | Go(pc) => v[@ir.PC] = pc
+    Branch(next, cc, target) =>
+      v[@ir.PC] = if taken(v, cc) { target } else { next }
+    Call(pc, next, target) => {
+      if !self.push(bus, next) {
+        v[@ir.PC] = pc
+        return run.size - 1UL
+      }
+      v[@ir.PC] = target
+    }
+    Ret(pc, extra, history) => {
+      if !self.pop(bus, @ir.PC, extra) {
+        v[@ir.PC] = pc
+        return run.size - 1UL
+      }
+      history.observe(v[@ir.PC])
+    }
+    Indirect(pc, next, base, d, load, call, history) => {
+      // Both CALL RSP and CALL [RSP] consume the old stack pointer.
+      // Re-read the actual target before committing a return address.
+      let target = if load {
+        let addr = self.word(bus, effective(v, base, d), 8)
+        if self.stop is ReadFault(_) {
+          v[@ir.PC] = pc
+          return run.size - 1UL
+        }
+        addr
+      } else {
+        v[base]
+      }
+      if call && !self.push(bus, next) {
+        v[@ir.PC] = pc
+        return run.size - 1UL
+      }
+      v[@ir.PC] = target
+      if !(self.stop is CodeChanged) {
+        history.observe(target)
+      }
+    }
+  }
+  run.size
 }
