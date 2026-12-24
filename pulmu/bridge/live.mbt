@@ -931,8 +931,8 @@ pub fn mark_jit(
 }
 
 ///|
-/// A join changes the body of an existing baseline. Retain each
-/// entry's own budget, including zero after a promotion was requested.
+/// A join stays at the original tier. Retain each entry's promotion
+/// budget and any measurements comparing it to the baseline.
 #export_name("markJoined")
 pub fn mark_joined(
   base : UInt64,
@@ -944,7 +944,10 @@ pub fn mark_joined(
     page.entries.get(pc) is Some(old) else {
     return
   }
-  install_entry(base, pc, run, old.remaining, 1, false, true, base, 0UL)
+  install_entry(base, pc, run, old.remaining, old.tier, false, true, base, 0UL)
+  if page.entries.get(pc) is Some(joined) {
+    joined.trial = old.trial
+  }
 }
 
 ///|

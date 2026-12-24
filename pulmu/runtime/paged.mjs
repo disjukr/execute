@@ -505,7 +505,7 @@ export class PagedCpu {
       entry.indirect = new Map([[base, artifact.indirect]]);
     // Published modules carry page-relative starts. Local ones can also
     // include private code borrowed from other pages.
-    if (this.#warmGroups && artifact.tier === 1 && !artifact.rank && artifact.deopt && this.#live.pairCount) {
+    if (this.#warmGroups && artifact.tier <= 2 && !artifact.rank && artifact.deopt && this.#live.pairCount) {
       entry.blocks = artifact.pcs ?? Array.from(artifact.starts, offset => base + BigInt(offset));
       if (threshold && artifact.pcs) this.#regionEdges(entry);
     }
@@ -697,14 +697,15 @@ export class PagedCpu {
     if (size !== undefined) this.#options.onCompile?.({ pc, base, size, entries: region.entries.size });
   }
 
-  // A recurrent transfer between existing Tier 1 functions can stay in
+  // A recurrent transfer between functions of the same tier can stay in
   // Wasm without saving the register file and resolving the next link.
   // Compile at a slice boundary and only from already current snapshots.
   #join(a, b) {
     if (!this.#live.markJoined) return;
     const one = this.#regions.get(a & MASK)?.entries.get(a);
     const two = this.#regions.get(b & MASK)?.entries.get(b);
-    if (!one?.blocks || !two?.blocks || one === two) return;
+    if (!one?.blocks || !two?.blocks || one === two || one.tier !== two.tier) return;
+    const tier = one.tier;
     // Fold small callees and return paths. Combining two large loop
     // bodies increases the live register set on both paths and can
     // cost much more than the call saved at the end of each loop.
@@ -730,17 +731,17 @@ export class PagedCpu {
     // Every owner enters this private function with its own base, so
     // use absolute code addresses and never publish it in a page cache.
     const bytes = this.#compiler.compile(roots, this.#maximum, {
-      ...this.#options, relocate: false, regroup: true, shared: this.#options.soleThread ? false : this.#options.shared,
+      ...this.#options, tier, relocate: false, regroup: true, shared: this.#options.soleThread ? false : this.#options.shared,
     });
     if (!bytes) return;
     const blocks = this.#compiler.blocks();
     if (!roots.every(pc => blocks.includes(pc)) || !blocks.every(pc => chunks.has(pc & MASK))) return;
     const mod = new WebAssembly.Module(bytes);
     const installed = performance.now();
-    this.#recordCost(installed - begin);
+    if (tier === 1) this.#recordCost(installed - begin);
     const run = new WebAssembly.Instance(mod, { env: this.#env }).exports.f;
-    const entry = { run, tier: 1, rank: 1, blocks };
-    if (chunks.size > 1 && chunks.get(a & MASK).channel?.promote) this.#regionEdges(entry);
+    const entry = { run, tier, rank: tier, blocks };
+    if (tier === 1 && chunks.size > 1 && chunks.get(a & MASK).channel?.promote) this.#regionEdges(entry);
     if (one.indirect || two.indirect) {
       entry.indirect = new Map(one.indirect);
       for (const [base, edges] of two.indirect ?? []) {
@@ -761,14 +762,17 @@ export class PagedCpu {
         bound.set(base, []);
       }
       bound.get(base).push(Number(pc - base));
+      // The two optimized bodies may have different fallback modules.
+      const baseline = old.baselines?.get(pc);
+      if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
       region.entries.set(pc, entry, false);
       this.#live.markJoined(base, pc, run);
-      this.#samples?.push({ pc, tier: 1, cache: "joined" });
+      this.#samples?.push({ pc, tier, cache: "joined" });
     }
     if (this.#options.onInstall) {
       let ms = performance.now() - installed;
       for (const [base, starts] of bound) {
-        this.#options.onInstall({ base, starts, tier: 1, ms });
+        this.#options.onInstall({ base, starts, tier, ms });
         ms = 0;
       }
     }
