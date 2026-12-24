@@ -80,16 +80,22 @@ promotion, add `--interpreter`. This mode disables DLL packs and background
 optimization and raises the promotion threshold for the measurement.
 To test standalone Tier 0 with no host leaf shortcuts, run
 `pnpm dev:helltaker --tier0 --measure 3 --puzzle`.
-Use `--tier1` to include baseline compilation. For a controlled comparison
-with a local kwemu build, run the following from the repository root.
+Use `--pulmu-cpu --tier1` to include baseline compilation. Compare
+`--tier1-mode worker`, `--tier1-mode module` and `--tier1-mode sync`
+on the same runtime to isolate translation and browser compilation.
+For a controlled comparison with a local kwemu build, run the following
+from the repository root.
 
 ```sh
 node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --browser --peer --interpreter --detail --rounds 5 add-mem load-linked store pushes jump-far f32 f32x4 scene-tree handlers-mixed startup-1 startup-8
+node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --async --detail --rounds 5 --all
 ```
 
 The benchmark alternates the engines and checks the retired instruction
-count. A separate trace verifies that neither engine entered generated
-code. `--peer` keeps a second guest thread suspended while the main thread
+count. In interpreter mode a separate trace verifies that neither engine
+entered generated code. In asynchronous mode it counts entries into
+generated code and reports worker activity. `--peer` keeps a second guest
+thread suspended while the main thread
 executes. Compare the wall time to first dialogue separately from the
 interpreter measurements since the application also waits for input,
 workers and graphics.
@@ -218,13 +224,46 @@ when comparing dispatch costs.
 With a positive `warmup` value and a JIT tier, entries start in the interpreter and become
 compilation candidates after that many visits. A warmup function can also
 choose the threshold from the number of local baseline compilations.
-The Windows adapter starts with 48 visits, then waits for 96 after 64
-compilations and 192 after 256. This keeps small loops quick to start
-while reducing synchronous compilation during large application launches.
+The Windows adapter starts with 48 visits. It waits for 192 visits after
+8 requests, 1,024 after 32 and 4,096 after 128. The initial threshold
+still applies to the number of distinct entries needed to recognize a
+repeated sweep across a page of similar routines.
 The same threshold delays the first invocation of a
 large precompiled DLL page (16 or more entries), since Wasm engines can
 compile the entire page on that call. Promotion links all its entries
 at once. Small modules and upgrades to running code still link eagerly.
+
+### Asynchronous Tier 1
+
+In a browser, the CPU snapshots the hot entry offsets, repeated local
+destinations and the last two observed targets of each local indirect
+branch. The [broker](../lib/process/pulmu-baseline.js) sends the immutable
+fetch window and these hints to the [compiler pool](../lib/pulmu/scheduler.js).
+It gives live Tier 1 requests priority over speculative optimization.
+Workers translate at an arbitrary base with no guest memory or register
+imports. Matching in-flight jobs share work only after comparing the
+complete instruction bytes, profile, execution mode and memory layout.
+Private templates stay with the CPU that verified their bindings. For
+locally emitted modules the broker can run `WebAssembly.compile` separately.
+
+While a request is pending, its entry cells keep the prepared Tier 0
+paths active and suppress duplicate requests. Completion wakes the
+execution worker. It queues the result until the next committed CPU
+boundary, where the owner validates the page and any private dependencies
+before linking. A replacement mapping cancels the old subscription.
+A later Tier 1 result cannot displace a higher tier or a host entry.
+After a compiler worker failure the CPU can emit locally and still ask
+the broker to compile Wasm. Embedders without a broker use the synchronous
+path. An explicit Tier 0 CPU ignores both paths.
+
+The cost estimate for Tier 2 promotion uses the original compilation
+time even when several CPUs share one physical job. Queue and delivery
+time are tracked separately. The default estimate assumes an additional
+eighth of a nanosecond saved per retired instruction. A paged embedder
+can supply an explicit instruction count with `promoteAfter`.
+
+### Memory access
+
 A small Wasm module provides typed functions for mapping,
 loading, storing and acquiring the same memory locks used by the JIT.
 The Windows adapter distributes accesses across a cache-line-aligned table.
