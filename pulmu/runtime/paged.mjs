@@ -1262,6 +1262,8 @@ export class PagedCpu {
 
   run(budget, advanced, generation) {
     if (budget < 0n || budget >= (1n << 64n)) throw new RangeError("Invalid instruction budget");
+    if (advanced !== undefined && (advanced < 0n || advanced > budget))
+      throw new RangeError("Invalid linked instruction count");
     if (this.#pending.size) {
       const epoch = this.#space.epoch();
       for (const [base, region] of this.#pending) {
@@ -1273,9 +1275,13 @@ export class PagedCpu {
       this.#live?.pendingLinks?.(0);
     }
     const f = this.frame;
-    let handback = advanced !== undefined && (advanced !== 0n || f[STOP] !== 0n);
+    // A native prefix may have used a smaller quantum to stop at a
+    // loop header. Its budget stop is complete. Continue at the actual
+    // PC under the current lease, including any newly installed code.
+    // Other stop reasons still need the precise original exit handler.
+    let handback = advanced !== undefined && f[STOP] !== 0n;
     if (!handback) f[STOP] = f[FAULT] = 0n;
-    let retired = 0n;
+    let retired = handback ? 0n : advanced ?? 0n;
     while (retired < budget) {
       let epoch, n;
       if (handback) {
@@ -1401,7 +1407,13 @@ export class PagedCpu {
           const edges = n ? Array.from({length:n}, (_, k) => this.#live.baselineHint(k)) : entry.indirect?.get(base) ?? [];
           hints = Uint32Array.from([...starts, ...edges]);
         }
-        region.channel.promote(Number(pc - base), hints, forecast);
+        // A preheader can spend its entire slice in a nested loop.
+        // Preserve the observed continuation as an independent root,
+        // even if discovery later drops an indirect edge to it.
+        const resume = f[PC];
+        const header = resume !== pc && (resume & MASK) === base &&
+          region.entries.get(resume) === entry ? Number(resume-base) : undefined;
+        region.channel.promote(Number(pc - base), hints, forecast, header);
       }
     }
     return retired;

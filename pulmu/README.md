@@ -402,6 +402,16 @@ before and after promotion. Sustained slowdowns over 25% can restore
 the previous baseline at the next slice boundary. Short calls do not
 read a clock. Restored entries keep their rank to suppress redelivery.
 
+When a long call ends a quantum on another entry of the same baseline,
+the page worker can request that continuation as a separate Tier 2 root.
+It must belong to the same verified module on both sides. A ready upgrade
+can end the browser slice after the current 50,000-instruction quantum.
+For shorter cooperative slices, `cpu.run(total, prefix, epoch)` accepts
+the count returned by `warmChain` after a partial budget. A budget stop
+resumes at the committed PC with `total - prefix` remaining. Fault and
+guard exits still go through their normal handlers. A remap invalidates
+the old loop before the next fetch.
+
 ### Reusing observations on the next launch
 
 With automatic promotion enabled, the browser can retain file-relative
