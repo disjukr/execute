@@ -307,7 +307,7 @@ pub fn Cpu::run(
       } else if threshold > 0 && count != COMPILING {
         run.visits.val = count + 1
       }
-      let n = self.replay(bus, image, run, self)
+      let n = self.replay(bus, image, run, self, 0)
       if bus.copies is Some(counters) {
         record_replay(
           counters,

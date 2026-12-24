@@ -524,9 +524,10 @@ fn[M : ReplayMemory] Cpu::replay(
   image : @ir.Image,
   run : Run,
   memory : M,
+  start : Int32,
 ) -> UInt64 {
   let mut v = self.values
-  for i = 0; i < run.steps.length(); i = i + 1 {
+  for i = start; i < run.steps.length(); i = i + 1 {
     match run.steps[i] {
       Copy(dst, src, mask) => v[dst] = v[src] & mask
       Set(dst, n) => v[dst] = n

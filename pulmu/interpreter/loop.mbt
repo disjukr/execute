@@ -7,11 +7,21 @@ priv enum Repeat {
 }
 
 ///|
-/// All memory operations address fixed offsets from one unmodified
-/// register. low and high are inclusive displacements. No translation
-/// is saved here, even for a second visit at the same guest address.
+/// A base may change after the last field access, or be replaced
+/// by a leading load. The latter needs a check before the first
+/// dependent access, while the stripe is held.
+priv enum Cursor {
+  Fixed
+  Advance
+  Follow(UInt64, Int32)
+}
+
+///|
+/// low and high are inclusive displacements. No translation is
+/// saved here, even for a second visit at the same guest address.
 priv struct Span {
   base : Int32
+  cursor : Cursor
   low : UInt64
   high : UInt64
   access : UInt64
@@ -37,8 +47,14 @@ fn repetition(
   let mut low = 0L
   let mut high = 0L
   let mut access = 0
-  for op in steps {
+  let mut cursor = Cursor::Fixed
+  for i, op in steps {
+    let before = written
     let (reg, d, n, kind) = match op {
+      Load(_, dst, r, d, n) if i == 0 && dst == r => {
+        cursor = Follow(d, n)
+        (r, d, n, @mmu.READ)
+      }
       Load(_, dst, r, d, n) | ReadExtend(_, dst, r, d, n, _, _) => {
         written = written | (1 << dst)
         (r, d, n, @mmu.READ)
@@ -72,7 +88,9 @@ fn repetition(
       // Reject other transfers, calls, helpers, barriers and traps.
       _ => return None
     }
-    guard reg < 16 && (base < 0 || reg == base) else { return None }
+    guard reg < 16 && (base < 0 || reg == base) && (before & (1 << reg)) == 0 else {
+      return None
+    }
     let first = d.reinterpret_as_int64()
     let last = first + n.to_int64() - 1L
     if base < 0 || first < low {
@@ -84,12 +102,15 @@ fn repetition(
     access = access | kind
     base = reg
   }
-  guard base >= 0 && (written & (1 << base)) == 0 && high - low < 4096L else {
-    return None
+  guard base >= 0 && high - low < 4096L else { return None }
+  if (written & (1 << base)) != 0 {
+    guard cursor is Fixed else { return None }
+    cursor = Advance
   }
   Some(
     Local({
       base,
+      cursor,
       low: low.reinterpret_as_uint64(),
       high: high.reinterpret_as_uint64(),
       access: access.to_uint64(),
@@ -127,10 +148,36 @@ fn Cpu::repeat_local(
   let lease = Lease(host - page)
   let mut count = 0UL
   let mut retired = 0UL
+  let last = 4095UL - (span.high - span.low)
   while count < cap {
+    let start = match span.cursor {
+      Fixed => 0
+      Advance => {
+        if self.values[span.base] + span.low - page > last {
+          break
+        }
+        0
+      }
+      Follow(d, width) => {
+        // The current cursor was checked on entry or by the previous
+        // trip. Leave it unchanged on a miss and replay the whole
+        // instruction under its ordinary mapping and fault rules.
+        let next = ReplayMemory::read_at(
+          lease,
+          bus,
+          self.values[span.base] + d,
+          width,
+        )
+        if next + span.low - page > last {
+          break
+        }
+        self.values[span.base] = next
+        1
+      }
+    }
     // Every accepted action above is non-faulting once the page has
     // been checked. Run the same operations and branch on live flags.
-    let n = self.replay(bus, image, run, lease)
+    let n = self.replay(bus, image, run, lease, start)
     retired += n
     count += 1UL
     if n != run.size || !(self.stop is Budget) || self.values[@ir.PC] != pc {
