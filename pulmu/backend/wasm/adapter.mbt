@@ -12,7 +12,7 @@ pub fn adapter(
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let types = Code::new()
-  types.raw(b"\x09\x60\x02\x7e\x7f\x01\x7e\x60\x03\x7e\x7f\x7e\x01\x7e")
+  types.raw(b"\x0a\x60\x02\x7e\x7f\x01\x7e\x60\x03\x7e\x7f\x7e\x01\x7e")
   // Type 2 matches WasmGC FixedArray[UInt64]. The frame stays in
   // shared Memory64 and the compiler retains its private GC array.
   // (type (array (mut i64))) (type (func (param i64 (ref 2))))
@@ -24,6 +24,8 @@ pub fn adapter(
   // move(frame, addr, signed width, value, registers) -> status
   // For a width of ±16 the value is the first of two XMM slots.
   types.raw(b"\x60\x05\x7e\x7e\x7f\x7e\x64\x02\x01\x7e")
+  // packed(op, dst, src, registers) -> success
+  types.raw(b"\x60\x04\x7f\x7f\x7f\x64\x02\x01\x7f")
   m.op(1)
   m.payload(types)
   let imports = Code::new()
@@ -41,8 +43,8 @@ pub fn adapter(
     0
   }
   m.op(3)
+  m.op(9 + extra)
   m.op(8 + extra)
-  m.op(7 + extra)
   m.raw(b"\x00\x01\x00\x03\x03\x05")
   m.op(5)
   for i in 0..<moves {
@@ -54,8 +56,9 @@ pub fn adapter(
   if transfers {
     m.op(8)
   }
+  m.op(9)
   let exports = Code::new()
-  exports.op(8 + extra)
+  exports.op(9 + extra)
   exports.raw(
     b"\x04page\x00\x00\x04load\x00\x02\x05store\x00\x03\x04sync\x00\x04\x07restore\x00\x05\x04save\x00\x06\x04next\x00\x07",
   )
@@ -76,10 +79,12 @@ pub fn adapter(
     exports.raw(b"\x08transfer\x00")
     exports.op(10 + moves)
   }
+  exports.raw(b"\x06packed\x00")
+  exports.op(9 + extra)
   m.op(7)
   m.payload(exports)
   let bodies = Code::new()
-  bodies.op(7 + extra)
+  bodies.op(8 + extra)
   for write in [false, true] {
     let c = Code::new()
     c.op(0)
@@ -185,6 +190,7 @@ pub fn adapter(
   if transfers {
     bodies.payload(register_transfer(cache_offset))
   }
+  bodies.payload(packed_math())
   m.op(10)
   m.payload(bodies)
   Bytes::from_array(m.bytes[:])

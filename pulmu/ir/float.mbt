@@ -241,3 +241,36 @@ fn Step::sse_status(s : Step, flags : Int32) -> Unit {
   }
   s.put(MXCSR, s.bin(Or, previous, flags))
 }
+
+///|
+/// Recognize the register-only form shared by prepared interpretation
+/// and compiled register chains. Memory operands and square root have
+/// different inputs and must not be treated as two-address operations.
+pub fn Step::binary_float4(s : Step) -> (Int32, Int32, Int32)? {
+  guard s.nodes
+    is [
+      Float4(op, a, ah, b, bh, ctrl),
+      Float4Half(_, false),
+      Float4Half(_, true),
+      ..,
+    ] &&
+    op != @fp.SQRT &&
+    ctrl == MXCSR &&
+    a < MXCSR &&
+    b < MXCSR &&
+    a >= XMM &&
+    b >= XMM &&
+    ah == a + 1 &&
+    bh == b + 1 &&
+    s.writes is [(lo, _), (hi, _), (csr, _), (pc, _)] &&
+    lo == a &&
+    hi == ah &&
+    csr == ctrl &&
+    pc == PC &&
+    !s.barrier &&
+    !s.branches &&
+    s.stores.is_empty() else {
+    return None
+  }
+  Some((op, a, b))
+}

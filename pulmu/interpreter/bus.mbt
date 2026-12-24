@@ -18,6 +18,7 @@ pub(all) struct Bus {
   mut transfer : FuncRef[
     (UInt64, UInt64, Int32, UInt64, FixedArray[UInt64]) -> UInt64,
   ]?
+  mut packed : FuncRef[(Int32, Int32, Int32, FixedArray[UInt64]) -> Int32]?
 }
 
 ///|

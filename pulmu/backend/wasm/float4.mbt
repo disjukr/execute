@@ -48,33 +48,62 @@ fn Code::unsafe_lanes(c : Code) -> Unit {
 }
 
 ///|
-fn register_op(s : @ir.Step) -> (Int32, Int32, Int32)? {
-  guard s.nodes
-    is [
-      Float4(op, a, ah, b, bh, ctrl),
-      Float4Half(_, false),
-      Float4Half(_, true),
-      ..,
-    ] &&
-    op != @fp.SQRT &&
-    ctrl == @ir.MXCSR &&
-    a < @ir.MXCSR &&
-    b < @ir.MXCSR &&
-    a >= @ir.XMM &&
-    b >= @ir.XMM &&
-    ah == a + 1 &&
-    bh == b + 1 &&
-    s.writes is [(lo, _), (hi, _), (csr, _), (pc, _)] &&
-    lo == a &&
-    hi == ah &&
-    csr == ctrl &&
-    pc == @ir.PC &&
-    !s.barrier &&
-    !s.branches &&
-    s.stores.is_empty() else {
-    return None
+/// Compute four lanes without publishing a partial result. Leave the
+/// reject bit on the stack for either the JIT or the interpreter adapter.
+fn Code::checked_float4(
+  self : Code,
+  op : Int32,
+  left : () -> Unit,
+  right : () -> Unit,
+  same : Bool,
+  dest : Int32,
+) -> Unit {
+  left()
+  if op != @fp.SQRT {
+    right()
   }
-  Some((op, a, b))
+  self.float_op(op)
+  self.tee(dest)
+  // Absolute bit patterns are signed nonnegative integers. A single
+  // comparison rejects infinities and NaNs in the result. A NaN input
+  // also makes the result non-finite.
+  self.with_index(0xfd, 0xe0)
+  self.splat32(0x7f7fffffUL)
+  self.raw(b"\xfd\x3b")
+  // Find a small lane in either input or the result. Subtracting one
+  // sends zero to UINT_MAX. In a product or quotient a rounded zero
+  // needs a separate proof that the input was already zero.
+  let rounded_zero = op == @fp.MUL || op == @fp.DIV
+  self.get(dest)
+  self.with_index(0xfd, 0xe0)
+  if rounded_zero {
+    left()
+    self.zero_lanes()
+    self.raw(b"\xfd\x50")
+    if op == @fp.MUL {
+      right()
+      self.zero_lanes()
+      self.raw(b"\xfd\x50")
+    }
+  } else {
+    self.splat32(1UL)
+    self.with_index(0xfd, 0xb1)
+  }
+  fn fold_magnitude(emit : () -> Unit) -> Unit {
+    emit()
+    self.with_index(0xfd, 0xe0)
+    self.splat32(1UL)
+    self.with_index(0xfd, 0xb1)
+    self.with_index(0xfd, 0xb7) // i32x4.min_u
+  }
+  fold_magnitude(left)
+  if op != @fp.SQRT && !same {
+    fold_magnitude(right)
+  }
+  // Conservatively include the lowest normal inputs in the fallback.
+  self.splat32(if rounded_zero { 0x00800001UL } else { 0x00800000UL })
+  self.raw(b"\xfd\x3a\xfd\x50")
+  self.raw(b"\xfd\x53")
 }
 
 ///|
@@ -90,14 +119,14 @@ fn Code::float_chain(
   let part = parts[first]
   guard first + 1 < parts.length() &&
     part.end == part.start + 1 &&
-    register_op(part.step) is Some((_, dst, _)) else {
+    part.step.binary_float4() is Some((_, dst, _)) else {
     return first
   }
   let ops = []
   for i = first; i < parts.length(); i = i + 1 {
     let p = parts[i]
     guard p.end == p.start + 1 &&
-      register_op(p.step) is Some((op, a, b)) &&
+      p.step.binary_float4() is Some((op, a, b)) &&
       a == dst else {
       break
     }
@@ -175,52 +204,14 @@ fn Code::float4(
   self.op(0x83)
   self.lit(0x1020UL)
   self.raw(b"\x51\x04\x40")
-  self.vector(a, ah)
-  if op != @fp.SQRT {
-    self.vector(b, bh)
-  }
-  self.float_op(op)
-  self.tee(VECTOR)
-  // Absolute bit patterns are signed nonnegative integers. A single
-  // comparison rejects infinities and NaNs in the result. A NaN input
-  // also makes the result non-finite.
-  self.with_index(0xfd, 0xe0)
-  self.splat32(0x7f7fffffUL)
-  self.raw(b"\xfd\x3b")
-  // Find a small lane in either input or the result. Subtracting one
-  // sends zero to UINT_MAX. In a product or quotient a rounded zero
-  // needs a separate proof that the input was already zero.
-  let rounded_zero = op == @fp.MUL || op == @fp.DIV
-  self.get(VECTOR)
-  self.with_index(0xfd, 0xe0)
-  if rounded_zero {
-    self.vector(a, ah)
-    self.zero_lanes()
-    self.raw(b"\xfd\x50")
-    if op == @fp.MUL {
-      self.vector(b, bh)
-      self.zero_lanes()
-      self.raw(b"\xfd\x50")
-    }
-  } else {
-    self.splat32(1UL)
-    self.with_index(0xfd, 0xb1)
-  }
-  fn fold_magnitude(lo : Int32, hi : Int32) -> Unit {
-    self.vector(lo, hi)
-    self.with_index(0xfd, 0xe0)
-    self.splat32(1UL)
-    self.with_index(0xfd, 0xb1)
-    self.with_index(0xfd, 0xb7) // i32x4.min_u
-  }
-  fold_magnitude(a, ah)
-  if op != @fp.SQRT && (a != b || ah != bh) {
-    fold_magnitude(b, bh)
-  }
-  // Conservatively include the lowest normal inputs in the fallback.
-  self.splat32(if rounded_zero { 0x00800001UL } else { 0x00800000UL })
-  self.raw(b"\xfd\x3a\xfd\x50")
-  self.raw(b"\xfd\x53\x45\x04\x40\x42\x00\x0c\x02\x0b\x0b")
+  self.checked_float4(
+    op,
+    () => self.vector(a, ah),
+    () => self.vector(b, bh),
+    a == b && ah == bh,
+    VECTOR,
+  )
+  self.raw(b"\x45\x04\x40\x42\x00\x0c\x02\x0b\x0b")
   // Recover all four values and their exception bits with the same
   // scalar helper as ADDSS etc. No XMM half has been committed yet.
   self.fp = true
@@ -258,4 +249,48 @@ fn Code::float4(
   self.set(VECTOR)
   self.get(FP_STATUS)
   self.op(0x0b)
+}
+
+///|
+/// Typed Wasm adapter for register-only ADDPS, SUBPS, MULPS and DIVPS.
+/// The caller checked MXCSR. Each arm reads both inputs before testing
+/// all lanes, and returns zero with both destination halves intact on
+/// failure so that the precise IR step can run at its original PC.
+fn packed_math() -> Code {
+  let c = Code::new()
+  // 0 op, 1 dst, 2 src, 3 registers, 4 and 5 inputs, 6 result.
+  c.raw(b"\x01\x03\x7b")
+  fn lane(slot : Int32, hi : Bool) -> Unit {
+    c.get(3)
+    c.get(slot)
+    if hi {
+      c.raw(b"\x41\x01\x6a")
+    }
+  }
+  for slot in [1, 2] {
+    lane(slot, false)
+    c.raw(b"\xfb\x0b\x02\xfd\x12")
+    lane(slot, true)
+    c.raw(b"\xfb\x0b\x02\xfd\x1e\x01")
+    c.set(3 + slot)
+  }
+  c.raw(b"\x02\x40")
+  for op in [@fp.ADD, @fp.SUB, @fp.MUL, @fp.DIV] {
+    c.get(0)
+    c.with_index(0x41, op)
+    c.raw(b"\x46\x04\x40")
+    c.checked_float4(op, () => c.get(4), () => c.get(5), false, 6)
+    // Branch to writeback on success, otherwise return without a write.
+    c.raw(b"\x45\x0d\x01\x41\x00\x0f\x0b")
+  }
+  c.raw(b"\x41\x00\x0f\x0b")
+  for half in 0..<2 {
+    lane(1, half == 1)
+    c.get(6)
+    c.raw(b"\xfd\x1d")
+    c.op(half)
+    c.raw(b"\xfb\x0e\x02")
+  }
+  c.raw(b"\x41\x01\x0b")
+  c
 }

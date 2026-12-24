@@ -95,7 +95,7 @@ priv enum Action {
   MoveIf(Int32, Int32, Int32, Int32)
   SetIf(Int32, Int32)
   Nop
-  Lifted(UInt64)
+  Lifted(UInt64, (Int32, Int32, Int32)?)
   Other(UInt64, UInt64, @x86.Instruction)
 }
 
@@ -359,9 +359,9 @@ fn WarmPage::record(
         if step.branches || step.event is Some(_) {
           break
         }
-        // The compiler may discard the graph after promotion. Keep only
-        // its location so this run never extends the graph's lifetime.
-        steps.push(Lifted(at))
+        // Retain only the address and optional register numbers and op.
+        // Promotion can still release the graph independently.
+        steps.push(Lifted(at, step.binary_float4()))
         at = step.next
       }
       Decoded(ins) => {
@@ -531,7 +531,15 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
           v[@ir.PC] = pc
           return i.to_uint64()
         }
-      Lifted(pc) => {
+      Lifted(pc, math) => {
+        // Round to nearest, masked inexact and already sticky. A
+        // rejected vector leaves the state for the normal IR step.
+        if math is Some((op, dst, src)) &&
+          (v[@ir.MXCSR] & 0x7020UL) == 0x1020UL &&
+          bus.packed is Some(apply) &&
+          apply(op, dst, src, v) != 0 {
+          continue
+        }
         v[@ir.PC] = pc
         guard image.known(pc) is Some(Lifted(step)) else {
           return i.to_uint64()

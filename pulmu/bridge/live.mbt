@@ -183,6 +183,7 @@ pub fn connect(
     save,
     access: None,
     transfer: None,
+    packed: None,
   }
   let cpu = @interpreter.Cpu::new(0UL, 0, bus=Some(bus))
   live.val = Some({
@@ -235,6 +236,16 @@ pub fn connect_transfer(
 ) -> Unit {
   if live.val is Some(l) && l.bus.versioned {
     l.bus.transfer = Some(transfer)
+  }
+}
+
+///|
+#export_name("connectPacked")
+pub fn connect_packed(
+  packed : FuncRef[(Int32, Int32, Int32, FixedArray[UInt64]) -> Int32],
+) -> Unit {
+  if live.val is Some(l) {
+    l.bus.packed = Some(packed)
   }
 }
 
