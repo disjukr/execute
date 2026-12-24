@@ -7,6 +7,7 @@ priv struct Session {
   mut code : FixedArray[Byte]
   mut image : @ir.Image
   mut cpu : @interpreter.Cpu
+  mut input_slot : Int32
 }
 
 ///|
@@ -14,6 +15,7 @@ let session : Session = {
   code: [],
   image: @ir.Image::new(b"", 0UL),
   cpu: @interpreter.Cpu::new(0UL, 0),
+  input_slot: -1,
 }
 
 ///|
@@ -29,6 +31,7 @@ pub fn begin(size : Int32, data_base : UInt64, data_size : Int32) -> Unit {
 /// caller fills the entire buffer before seal copies it into an Image.
 #export_name("beginCode")
 pub fn begin_code(size : Int32) -> Unit {
+  session.input_slot = -1
   product.entries.clear()
   product.installed.clear()
   product.starts.clear()
@@ -72,6 +75,35 @@ pub fn seal(base : UInt64, long_mode : Bool) -> Unit {
     long_mode~,
   )
   session.cpu.write(@ir.PC, base)
+}
+
+///|
+/// Only single-page jobs in a background compiler request retention.
+/// A hash selects a slot, never an instruction. Verify the complete
+/// fetch window, including the split-instruction suffix, on every hit.
+let inputs : FixedArray[@ir.Image?] = FixedArray::make(64, None)
+
+///|
+#export_name("sealWorker")
+pub fn seal_worker(base : UInt64, long_mode : Bool, hash : Int32) -> Int32 {
+  if session.code.length() > 4110 {
+    seal(base, long_mode)
+    return 0
+  }
+  let code = Bytes::from_array(session.code[:])
+  let slot = (hash ^ (hash >> 16)) & (inputs.length() - 1)
+  session.input_slot = slot
+  session.cpu.write(@ir.PC, base)
+  if inputs[slot] is Some(image) &&
+    image.base == base &&
+    image.long_mode == long_mode &&
+    image.code == code {
+    image.clear_observations()
+    session.image = image
+    return image.cached()
+  }
+  session.image = @ir.Image::new(code, base, long_mode~)
+  0
 }
 
 ///|

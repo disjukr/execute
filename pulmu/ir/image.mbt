@@ -289,6 +289,14 @@ pub fn Image::clear_steps(self : Image) -> Unit {
 }
 
 ///|
+/// The background compiler can reuse decoded instructions and immutable
+/// steps, but every job supplies its own branch and return observations.
+pub fn Image::clear_observations(self : Image) -> Unit {
+  self.jumps.clear()
+  self.returns = -1
+}
+
+///|
 pub fn Image::cached(self : Image) -> Int32 {
   self.step_count
 }

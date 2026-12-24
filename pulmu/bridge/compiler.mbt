@@ -269,6 +269,12 @@ pub fn compile(
   }
   product.entries.clear()
   product.installed.clear()
+  let slot = session.input_slot
+  session.input_slot = -1
+  let keep = slot >= 0 && session.image.cached() <= 256
+  if slot >= 0 {
+    inputs[slot] = if keep { Some(session.image) } else { None }
+  }
   for block in blocks {
     if templates is Some(_) && block.pc - session.image.base >= 4096UL {
       continue
@@ -283,7 +289,7 @@ pub fn compile(
         pages.push(base)
       }
     }
-    if paged && block.pc - session.image.base < 4096UL {
+    if paged && !keep && block.pc - session.image.base < 4096UL {
       // Wasm holds the executable form. An overlapping entry can
       // always lift again from the immutable page if it needs the IR.
       for step in block.steps {

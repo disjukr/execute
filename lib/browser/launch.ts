@@ -83,6 +83,8 @@ interface PulmuMetrics {
   writes?:number;
   instructions?:number;
   groups?:number;
+  cachedInputs?:number;
+  cachedSteps?:number;
   lookupMs?:number;
   blocks?:number;
   nodes?:number;

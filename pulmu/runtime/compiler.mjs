@@ -15,7 +15,7 @@ export class Compiler {
     this.#vm = new WebAssembly.Instance(module).exports;
   }
 
-  load(bytes, base, longMode = true) {
+  load(bytes, base, longMode = true, inputHash) {
     const vm = this.#vm;
     vm.beginCode(bytes.length);
     // Keep the compiler independent of the guest's shared Memory64.
@@ -28,7 +28,9 @@ export class Compiler {
           src.getUint32(i+8, true), src.getUint32(i+12, true));
     }
     for (; i < bytes.length; ++i) vm.putCode(i, bytes[i]);
+    if (inputHash !== undefined && vm.sealWorker) return vm.sealWorker(base, Number(longMode), inputHash);
     vm.seal(base, Number(longMode));
+    return 0;
   }
 
   // These Wasm-to-Wasm calls use the same arithmetic as the interpreter.
