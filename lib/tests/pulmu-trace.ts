@@ -110,6 +110,10 @@ export function collectPulmu(target: object) {
       ++pool.jobs;
       ++pool[event.outcome];
       pool.elapsed += event.elapsed;
+      if (event.outcome==="built") {
+        pool.expectedCostMs+=event.costMs ?? 0;
+        pool.expectedSavingsMs+=event.savedMs ?? 0;
+      }
       if (event.outcome !== "built" && event.outcome !== "restored") pool.discardedMs += event.elapsed;
       if (event.promotion) {
         ++pool.promotions;

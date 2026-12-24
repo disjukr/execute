@@ -671,7 +671,20 @@ export class PagedCpu {
       }
       if (rows.length) weights = BigUint64Array.from(rows);
     }
-    const request = { ...profile, ...input, weights, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
+    let forecast;
+    if (weights && this.#cost>0) {
+      // Give the next comparable window of execution a conservative
+      // credit of 16 ns per prepared operation. Include slow paths in
+      // the same units used by charge(). The scheduler only orders
+      // queued work with this hint, never dropping an eligible job.
+      let work=0;
+      for (const word of weights) {
+        const visits=Number((word>>12n)&16383n), size=Number((word>>26n)&255n);
+        work+=visits*(size+Number((word>>34n)&1n)*8);
+      }
+      forecast={costMs:this.#cost,savedMs:work*16e-6};
+    }
+    const request = { ...profile, ...input, weights, forecast, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
     this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
       this.#accept(pc, base, region, { module, starts, deopt:true, tier:1, compileMs:planMs + compileMs,
         weights:region.channel?.promote ? weights : undefined, indirect, cache });

@@ -127,6 +127,7 @@ export type PulmuEvent = {group:number; pid:number} & (
   /** One physical job in the shared pool (pid 0), independent of the
    * number of subscribers. Elapsed excludes queueing and disk reads. */
   | {kind:"pulmuJob"; elapsed:number; promotion:boolean; tier:"tier1"|"tier2"|"trace";
+     costMs?:number; savedMs?:number;
      metrics?:PulmuMetrics; subscribers?:number; sourceBytes?:number;
      outcome:"built"|"restored"|"unsupported"|"failed"|"unchanged"|"cancelled"|"abandoned"}
   | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot"|"builtin"|"promote"|"resume"|"follow";
