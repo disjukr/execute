@@ -23,6 +23,7 @@ priv struct Entry {
   mut candidate : UInt64
   tier : Int32
   sample : Sample?
+  mut trial : Trial?
 }
 
 ///|
@@ -136,6 +137,8 @@ priv struct Live {
   counters : FixedArray[UInt64]?
   records : Array[Sample]
   edges : Array[UInt64]
+  mut clock : FuncRef[() -> Double]?
+  assessed : Array[(UInt64, Trial)]
 }
 
 ///|
@@ -222,6 +225,8 @@ pub fn connect(
     tick: EDGE_PERIOD,
     records: [],
     edges: [],
+    clock: None,
+    assessed: [],
     counters: if trace {
       Some(FixedArray::make(8, 0UL))
     } else {
@@ -404,7 +409,9 @@ fn Live::refill(
     }
     return None
   }
-  let account = self.counters is Some(_) || target.remaining != 0UL
+  let account = self.counters is Some(_) ||
+    target.remaining != 0UL ||
+    (target.tier == 2 && target.trial is Some(t) && t.left > 0)
   if link is Some(c) {
     c.pc = pc
     c.epoch = epoch
@@ -479,6 +486,7 @@ pub fn link_page(
         samples_left: 0,
         candidate: 0UL,
         sample: None,
+        trial: None,
       },
     })
     return true
@@ -540,6 +548,7 @@ pub fn clear_pages() -> Unit {
     l.last_mapping = 0UL
     l.pending = false
     l.ready.clear()
+    l.assessed.clear()
     l.pairs.clear()
     l.tick = EDGE_PERIOD
   }
@@ -1031,6 +1040,17 @@ fn install_entry(
     } else {
       None
     }
+    let trial = if tier == 2 &&
+      page.entries.get(pc) is Some({ tier: 1, trial: Some(t), .. }) {
+      let rate = t.rate()
+      if rate > 0.0 {
+        Some(Trial::new(t.clock, rate))
+      } else {
+        None
+      }
+    } else {
+      None
+    }
     page.entries[pc] = {
       origin,
       arg,
@@ -1038,6 +1058,7 @@ fn install_entry(
       remaining,
       tier,
       sample,
+      trial,
       samples_left: if sample_edges {
         STABLE_SAMPLES
       } else {
@@ -1306,6 +1327,7 @@ pub fn run_warm(
     l.bus.frame == frame &&
     !l.pending &&
     l.ready.is_empty() &&
+    l.assessed.is_empty() &&
     l.pairs.is_empty() &&
     l.counters is None else {
     return 0UL
@@ -1336,6 +1358,9 @@ fn Live::account(l : Live, link : Link, n : UInt64) -> Unit {
     }
   }
   if entry.remaining != 0UL {
+    if n >= MIN_TIMED && entry.trial is None && l.clock is Some(clock) {
+      entry.trial = Some(Trial::new(clock, 0.0))
+    }
     entry.remaining = @bounds.remaining(entry.remaining, n)
     if entry.remaining == 0UL {
       link.account = l.counters is Some(_)
@@ -1448,13 +1473,20 @@ pub fn run_chain(
       // Keep a chain of compiled hits in one typed loop. Only resume
       // the mixed dispatcher when the next link needs resolution.
       for current = entry {
-        let count = (current.code)(
-          frame,
-          current.origin,
-          epoch,
-          current.arg,
-          budget - retired,
-        )
+        let count = if current.account &&
+          budget - retired >= MIN_TIMED &&
+          current.target.trial is Some(t) &&
+          t.left > 0 {
+          l.timed(current, t, frame, epoch, budget - retired)
+        } else {
+          (current.code)(
+            frame,
+            current.origin,
+            epoch,
+            current.arg,
+            budget - retired,
+          )
+        }
         if current.account {
           l.account(current, count)
         }

@@ -24,7 +24,7 @@ async function startBroker({data:{module,jitNotifications,promote}}) {
       if (data.kind==="pulmuPage") pages.handle(cpu,data);
       else if (data.kind==="pulmuBaseline") broker.handle(cpu,data);
     };
-    postMessage({ready:true,index:pages.index});
+    postMessage({ready:true,index:pages.index,heat:pages.heat});
     return;
   } else {
     const {createSharedJitCache}=await import("/browser/shared-jit.js");
@@ -59,7 +59,7 @@ async function workerMain({dlls,peer,detail,background,cpus}) {
       worker.onerror=event=>reject(Error(event.message));
       worker.onmessage=({data})=>{
         if (!data.ready) return reject(Error(data.error));
-        if (data.index) broker.pages=pageClient(data.index,send,promote);
+        if (data.index) broker.pages=pageClient(data.index,send,promote,data.heat);
         resolve();
       };
       send({module,jitNotifications,promote});

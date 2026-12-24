@@ -156,6 +156,9 @@ export class PagedCpu {
   #misses = 0n;
   #shortBudget = 0n;
   #repairs = 0n;
+  #timed = false;
+  #trials = 0;
+  #reverted = 0;
   constructor(module, { space, frame = 0n, maximum, lock = null, lockMask = 0n, versionedLocks = false, longMode = true, ...options }) {
     const { memory, epochAddress = 0n } = space;
     const end = frame + BigInt(FRAME_BYTES), limit = BigInt(memory.buffer.byteLength);
@@ -200,6 +203,8 @@ export class PagedCpu {
       if (this.#live?.deferJit && this.#warmup > 0 && (options.tier ?? 1) === 1)
         this.#baseline = options.baseline;
       this.#offload = this.#baseline?.offload && this.#warmGroups && options.deopt;
+      if (this.#next && this.#options.pages?.promotions && options.promotionClock !== false)
+        this.#timed = this.#compiler.connectClock(options.promotionClock ?? (() => performance.now()));
       if (this.#warmGroups && this.#options.pages?.sharedHeat && typeof options.warmup === "function")
         this.#compiler.connectHeat(this.#charge.bind(this));
       if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
@@ -250,7 +255,8 @@ export class PagedCpu {
     if (!this.#samples || !this.#live.edgeCount) return;
     const read = i => Number(unsigned(this.#live.jitCounter(i)));
     return {refills:read(4), revisits:read(5), revisited:read(6), samples:read(7),
-      restores:read(8), saves:read(9), loaded:read(10), stored:read(11)};
+      restores:read(8), saves:read(9), loaded:read(10), stored:read(11),
+      trials:this.#trials, reverted:this.#reverted};
   }
 
   drainEdges(visit) {
@@ -1017,6 +1023,21 @@ export class PagedCpu {
       } else if (f[STOP] === NEXT) {
         if (!n) throw Error("Paged translation did not enter its starting block");
       } else break;
+    }
+    // Apply timing decisions after the last instruction of the slice.
+    // Reuse a callable original only when the same PC still owns the
+    // measured version. Small timing differences are inconclusive.
+    if (this.#timed) for (let i = this.#live.trialCount(); i; --i) {
+      const before = this.#live.trialCost(1), after = this.#live.trialCost(0);
+      const pc = unsigned(this.#live.takeTrial()), base = pc & MASK;
+      const region = this.#regions.get(base), entry = region?.entries.get(pc);
+      if (entry?.tier !== 2 || !entry.baselines?.has(pc)) continue;
+      ++this.#trials;
+      const reverted = after > before * 1.25 && this.#restoreBaseline(base, region, pc, entry);
+      if (reverted) ++this.#reverted;
+      const sample = this.#samples?.findLast(e => e.pc === pc && e.tier === 2);
+      if (sample) sample.trial = {before, after, reverted};
+      this.#options.onTrial?.({pc, before, after, reverted});
     }
     if (this.#warmGroups) {
       for (let i = this.#live.pairCount?.(); i; --i) {

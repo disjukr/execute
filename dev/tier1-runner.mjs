@@ -127,6 +127,7 @@ export async function launch({module,cpuCompiler,run,create,tier=1},file,librari
     const retired=Number(stats.retired-hostRetired);
     return {charged,modules:stats.installed,calls:Number(stats.calls-hostEntries),retired,baseline:stats.baseline,
       tier2Retired:Number(stats.tier2Retired),misses:Number(stats.misses),repairs:Number(stats.repairs),
+      transfers:stats.transfers,trials:stats.entries.filter(e=>e.trial).map(e=>({rva:e.rva,...e.trial})),
       hostCalls:Number(stats.builtinCalls),hostRetired:Number(hostRetired),outsideJit:charged-retired};
   }
   // Sample at normal slice boundaries. Exclude startup and shutdown from

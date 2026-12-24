@@ -129,7 +129,7 @@ export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
      /** Linked transfers are sampled. Register traffic counts 64-bit slots. */
      transfers?:{refills:number; revisits:number; revisited:number; samples:number;
-       restores:number; saves:number; loaded:number; stored:number};
+       restores:number; saves:number; loaded:number; stored:number; trials:number; reverted:number};
      edges?:{source:string;target:string;tier:number;samples:number;retired:number}[];
      /** Asynchronous baseline requests per CPU. Delivery includes queue
       * and compilation. Link delay includes time parked after receipt. */
@@ -139,6 +139,8 @@ export type PulmuEvent = {group:number; pid:number} & (
      /** Cumulative samples by translation, on exit and periodically during execution.
       * traced is the subset retired by a cycle or inline path. */
     entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string; linked:boolean;
+       /** Median ns per retired instruction in long runs of the same entry. */
+       trial?:{before:number; after:number; reverted:boolean};
        /** Bundled DLLs can report hot interior RVAs. Unlinked pack entries
         * also vote for an observed path length. */
        training?:{key:string; length:number; balance:bigint; hot?:boolean};

@@ -11,6 +11,7 @@ export class Compiler {
   #next;
   static #observer;
   static #heat;
+  static #clock;
   constructor(module) {
     this.#vm = new WebAssembly.Instance(module).exports;
   }
@@ -76,6 +77,17 @@ export class Compiler {
   // Older adapters take the version callback directly. A missing
   // generation source disables linked execution on both adapters.
   get next() { return this.#next; }
+
+  connectClock(clock) {
+    if (!this.#vm.connectClock) return false;
+    // (module (import "e" "t" (func (result f64))) (export "t" (func 0)))
+    Compiler.#clock ??= new WebAssembly.Module(Uint8Array.of(
+      0,97,115,109,1,0,0,0, 1,5,1,96,0,1,124,
+      2,7,1,1,101,1,116,0,0, 7,5,1,1,116,0,0));
+    const {t} = new WebAssembly.Instance(Compiler.#clock,{e:{t:clock}}).exports;
+    this.#vm.connectClock(t);
+    return true;
+  }
 
   // (i64 pc, i32 visits, i32 work, i32 threshold) -> next local visit.
   // A CPU without a shared page registry has no host callback here.
