@@ -191,57 +191,99 @@ pub fn Cpu::run(
   sweep~ : Bool = false,
 ) -> UInt64 {
   self.stop = Budget
-  let warm = if warm is Some(page) &&
+  guard warm is Some(page) &&
     image.long_mode &&
     physical_equal(image, page.image) &&
     visits is Some(counts) &&
-    physical_equal(page.counts, counts) {
-    warm
-  } else {
-    None
+    physical_equal(page.counts, counts) &&
+    threshold > 0 &&
+    self.bus is Some(bus) &&
+    !one_block else {
+    return self.advance(
+      image,
+      budget,
+      visits,
+      first_visit,
+      None,
+      threshold,
+      one_block,
+      packed,
+      sweep,
+      0UL,
+      true,
+    )
   }
-  let mut entry = true
-  let mut retain = true
-  let mut head = 0UL
+  let base = image.base
+  let groups = page.groups
   let mut retired = 0UL
   while retired < budget {
     let mut pc = self.values[@ir.PC]
-    if entry &&
-      threshold > 0 &&
-      warm is Some(page) &&
-      self.bus is Some(bus) &&
-      !one_block {
-      let base = image.base
-      let groups = page.groups
-      // Only an entry with a complete run fits this loop. Cold entries,
-      // partial slices and promotions take the ordinary path below.
-      while pc - base < 4096UL {
-        let pos = (pc - base).to_int()
-        guard groups[pos >> 7] is Some(group) && group[pos & 127] is Some(run) else {
-          break
-        }
-        let size = run.steps.length().to_uint64()
-        let count = run.visits.val
-        if size > budget - retired ||
-          count < 0 ||
-          count >= threshold ||
-          (packed is Some(bits) && linked(bits, pc)) {
-          break
-        }
-        run.visits.val = count + 1
-        let n = self.replay(bus, image, run)
-        retired += n
-        if retired == budget || !(self.stop is Budget) {
-          return retired
-        }
-        pc = self.values[@ir.PC]
-        if n < size || !run.branches {
-          retain = true
-          entry = false
-          break
-        }
+    let mut entry = true
+    // Stay in this loop across prepared branches, including the last
+    // jump out of the page. A short slice still uses single steps.
+    while true {
+      if pc - base >= 4096UL {
+        self.stop = Outside
+        return retired
+      }
+      let pos = (pc - base).to_int()
+      guard groups[pos >> 7] is Some(group) && group[pos & 127] is Some(run) else {
+        break
+      }
+      let size = run.steps.length().to_uint64()
+      let count = run.visits.val
+      if size > budget - retired ||
+        count < 0 ||
+        count >= threshold ||
+        (packed is Some(bits) && linked(bits, pc)) {
+        break
+      }
+      run.visits.val = count + 1
+      let n = self.replay(bus, image, run)
+      retired += n
+      if retired == budget || !(self.stop is Budget) {
+        return retired
+      }
+      pc = self.values[@ir.PC]
+      if n < size || !run.branches {
+        entry = false
+        break
       }
     }
+    retired = self.advance(
+      image, budget, visits, first_visit, warm, threshold, one_block, packed, sweep,
+      retired, entry,
+    )
+    if !(self.stop is Budget) {
+      return retired
+    }
+  }
+  retired
+}
+
+///|
+/// Decode and execute until the next opportunity to replay a block.
+/// A partial run resumes inside its original visit, without a new count.
+fn Cpu::advance(
+  self : Cpu,
+  image : @ir.Image,
+  budget : UInt64,
+  visits : Map[UInt64, Ref[Int32]]?,
+  first_visit : Ref[Int32]?,
+  warm : WarmPage?,
+  threshold : Int32,
+  one_block : Bool,
+  packed : FixedArray[UInt64]?,
+  sweep : Bool,
+  start : UInt64,
+  at_entry : Bool,
+) -> UInt64 {
+  let mut entry = at_entry
+  let mut retain = true
+  let mut head = 0UL
+  let mut retired = start
+  while retired < budget {
+    let mut pc = self.values[@ir.PC]
     let cached = image.known(pc)
     if (one_block && entry && retired != 0UL) ||
       (cached is None && !image.contains(pc)) ||
@@ -384,6 +426,9 @@ pub fn Cpu::run(
         ) {
         retired += self.countdown(image, target, pc, next, budget - retired)
       }
+    }
+    if entry && warm is Some(_) {
+      return retired
     }
   }
   budget
