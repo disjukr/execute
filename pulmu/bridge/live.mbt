@@ -92,6 +92,17 @@ fn link_index(pc : UInt64) -> Int32 {
 }
 
 ///|
+fn Link::matches(
+  link : Link,
+  pc : UInt64,
+  epoch : UInt64,
+  mapping : UInt64,
+) -> Bool {
+  link.pc == pc &&
+  (link.epoch == epoch || (mapping != 0UL && link.immutable_at == mapping))
+}
+
+///|
 /// Use the same slot as the compiled link, with independent storage so
 /// interpreter hits cannot displace compiled code. Only the counter and
 /// its page survive a hit. The page can still release decoded instructions.
@@ -1280,9 +1291,7 @@ pub fn run_chain(
       None
     } else {
       let link = links[slot]
-      if link is Some(c) &&
-        c.pc == pc &&
-        (c.epoch == epoch || (mapping != 0UL && c.immutable_at == mapping)) {
+      if link is Some(c) && c.matches(pc, epoch, mapping) {
         link
       } else {
         let entry = l.refill(pc, epoch, slot, link, mapping)
@@ -1290,48 +1299,71 @@ pub fn run_chain(
         entry
       }
     }
-    let n = if resolved is Some(entry) {
+    if resolved is Some(entry) {
       if resident {
         l.cpu.save(bus, reason(Outside), 0UL)
         resident = false
       }
-      let count = (entry.code)(
-        frame,
-        entry.origin,
-        epoch,
-        entry.arg,
-        budget - retired,
-      )
-      if entry.account {
-        l.account(entry, count)
+      // Keep a chain of compiled hits in one typed loop. Only resume
+      // the mixed dispatcher when the next link needs resolution.
+      for current = entry {
+        let count = (current.code)(
+          frame,
+          current.origin,
+          epoch,
+          current.arg,
+          budget - retired,
+        )
+        if current.account {
+          l.account(current, count)
+        }
+        retired += count
+        if count == 0UL || retired >= budget {
+          l.tick = tick
+          return retired
+        }
+        previous = pc
+        pc = next(frame, epoch)
+        if pc == 0xffffffffffffffffUL {
+          l.tick = tick
+          return retired
+        }
+        tick -= 1
+        if tick == 0 {
+          tick = EDGE_PERIOD
+          l.sample_edge(previous, pc)
+        }
+        guard links[link_index(pc)] is Some(hit) &&
+          hit.matches(pc, epoch, mapping) else {
+          break
+        }
+        continue hit
       }
-      count
-    } else {
-      guard l.warmup >= 0 &&
-        warm is Some(w) &&
-        w.pc == pc &&
-        w.page.linked_epoch == epoch &&
-        w.page.image is Some(image) &&
-        w.visits.val != 0 &&
-        w.visits.val != @interpreter.INSTALLED &&
-        (l.warmup == 0 || w.visits.val < l.warmup) else {
-        l.caller = previous
-        l.callee = pc
-        l.edge_epoch = epoch
-        break
-      }
-      let delta = l.revisit(w, image, budget - retired, resident, continuous)
-      // A valid instruction can fault without retiring. Only promotion
-      // at the initial PC means the entry needs dispatcher assistance.
-      if delta == 0UL && l.cpu.stop is Promote {
-        l.caller = previous
-        l.callee = pc
-        l.edge_epoch = epoch
-        break
-      }
-      resident = continuous && l.cpu.stop is (Outside | Promote)
-      delta
+      continue
     }
+    guard l.warmup >= 0 &&
+      warm is Some(w) &&
+      w.pc == pc &&
+      w.page.linked_epoch == epoch &&
+      w.page.image is Some(image) &&
+      w.visits.val != 0 &&
+      w.visits.val != @interpreter.INSTALLED &&
+      (l.warmup == 0 || w.visits.val < l.warmup) else {
+      l.caller = previous
+      l.callee = pc
+      l.edge_epoch = epoch
+      break
+    }
+    let n = l.revisit(w, image, budget - retired, resident, continuous)
+    // A valid instruction can fault without retiring. Only promotion
+    // at the initial PC means the entry needs dispatcher assistance.
+    if n == 0UL && l.cpu.stop is Promote {
+      l.caller = previous
+      l.callee = pc
+      l.edge_epoch = epoch
+      break
+    }
+    resident = continuous && l.cpu.stop is (Outside | Promote)
     retired += n
     if n == 0UL || retired >= budget {
       break
