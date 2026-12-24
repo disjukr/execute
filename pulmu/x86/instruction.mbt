@@ -163,6 +163,18 @@ pub(all) enum Op {
   MoveMask(Int32, Int32)
   Shuffle(Int32, Operand, UInt64, UInt64)
   PackedShift(ShiftKind, Int32, Operand)
+  Vex(VexOp, Operand, Int32, Operand, Bool)
+  Vzero(Bool)
+}
+
+///|
+/// The VEX forms carry a separate first source and specify whether to
+/// operate on both 128-bit halves or clear the upper half after a write.
+#derive(Eq, @debug.Debug)
+pub(all) enum VexOp {
+  Copy(Bool)
+  Integer(Packed)
+  SwizzleBytes
 }
 
 ///|

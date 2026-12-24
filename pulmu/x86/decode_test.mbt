@@ -1,6 +1,35 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+test "two and three byte VEX forms preserve the register and address extensions" {
+  let xor = @x86.decode(b"\xc5\xed\xef\xcb", 0)
+  assert_eq(xor.op, Vex(Integer(Xor), Xmm(1), 2, Xmm(3), true))
+  let add = @x86.decode(b"\xc4\x41\x11\xfe\xcc", 0)
+  assert_eq(add.op, Vex(Integer(Add), Xmm(9), 13, Xmm(12), false))
+  assert_eq(add.bits, 32)
+  let load = @x86.decode(b"\x65\xc4\x01\x7e\x6f\x4c\xac\xfc", 0)
+  let addr : @x86.Address = {
+    base: 12,
+    index: 13,
+    shift: 2,
+    displacement: -4,
+    address_bits: 64,
+    segment: GS,
+  }
+  assert_eq(load.op, Vex(Copy(false), Xmm(9), 0, Mem(addr), true))
+  assert_eq(load.len, 8)
+  assert_eq(@x86.decode(b"\xc5\xf8\x77", 0).op, Vzero(false))
+  assert_eq(@x86.decode(b"\xc5\xfc\x77", 0).op, Vzero(true))
+  assert_eq(failure(b"\xc5\xf0\x77"), Some(Invalid))
+  assert_eq(failure(b"\xc5\xf6\x6f\xc1"), Some(Invalid))
+  assert_eq(failure(b"\x66\xc5\xf8\x77"), Some(Invalid))
+  assert_eq(failure(b"\x45\xc5\xf8\x77"), Some(Invalid))
+  assert_eq(failure(b"\xf0\xc5\xf8\x77"), Some(Invalid))
+  assert_eq(failure(b"\xc4\x01\x7e\x6f\x4c\xac"), Some(Truncated))
+  assert_eq(failure(b"\xc4\xe0\x7d\xef\xc0"), Some(Unsupported))
+}
+
+///|
 test "REX is effective only immediately before the opcode" {
   let code = b"\x40\x88\xe0"
   assert_true(@x86.decode(code, 0).op == Move(Reg(0), Reg(4)))

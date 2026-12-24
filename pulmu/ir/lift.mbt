@@ -545,6 +545,17 @@ fn lift_into(
       s.packed_halves(op, w, slot, slot, lo, hi)
     }
     VectorMove(dst, src, aligned) => s.vector(dst, src, aligned)
+    Vex(op, dst, left, src, wide) => s.vex(op, dst, left, src, wide, w)
+    Vzero(all) => {
+      let zero = s.lit(0UL)
+      let words = if long_mode { 32 } else { 16 }
+      for i in 0..<words {
+        if all {
+          s.put(XMM + i, zero)
+        }
+        s.put(YMM_HIGH + i, zero)
+      }
+    }
   }
   if !branches {
     s.put(PC, s.code_address(next))
