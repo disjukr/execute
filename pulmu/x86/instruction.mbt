@@ -175,6 +175,7 @@ pub(all) enum VexOp {
   Copy(Bool)
   Integer(Packed)
   Arithmetic(FloatOp)
+  Rearrange(UInt64, UInt64, UInt64, UInt64)
   SwizzleBytes
 }
 

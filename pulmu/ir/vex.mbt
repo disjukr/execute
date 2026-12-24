@@ -50,6 +50,11 @@ fn Step::vex(
       }
       Integer(kind) => s.packed_halves(kind, w, slot, a, lo, hi)
       Arithmetic(kind) => s.float_halves(kind, w, slot, a, lo, hi)
+      Rearrange(x, y, u, v) => {
+        let (low, high) = if i == 0 { (x, y) } else { (u, v) }
+        s.put(slot, s.select_bytes(a, a + 1, lo, hi, low))
+        s.put(slot + 1, s.select_bytes(a, a + 1, lo, hi, high))
+      }
       SwizzleBytes => {
         s.put(slot, s.node(Swizzle(a, a + 1, lo)))
         s.put(slot + 1, s.node(Swizzle(a, a + 1, hi)))

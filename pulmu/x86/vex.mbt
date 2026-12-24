@@ -48,6 +48,33 @@ fn Reader::vex(self : Reader, lead : Int32) -> Instruction raise DecodeError {
     let (reg, rm) = self.xmm_pair()
     return self.done(Vex(SwizzleBytes, Xmm(reg), left, rm, wide), 8)
   }
+  if map == 1 &&
+    (
+      (opcode == 0x70 && pp != 0) ||
+      (opcode is (0x14 | 0x15 | 0xc6) && pp <= 1) ||
+      (
+        opcode is (0x60 | 0x61 | 0x62 | 0x68 | 0x69 | 0x6a | 0x6c | 0x6d) &&
+        pp == 1
+      )
+    ) {
+    if opcode == 0x70 && encoded != 15 {
+      raise Invalid
+    }
+    let (reg, rm) = self.xmm_pair()
+    let rep = if pp == 2 { 0xf3 } else if pp == 3 { 0xf2 } else { 0 }
+    let imm = if opcode is (0x70 | 0xc6) { self.byte() } else { 0 }
+    let (lo, hi) = rearrange_masks(opcode, pp == 1, rep, imm)
+    // VSHUFPD selects the upper lane with bits 2 and 3.
+    let (u, v) = if wide && opcode == 0xc6 && pp == 1 {
+      rearrange_masks(opcode, true, 0, imm >> 2)
+    } else {
+      (lo, hi)
+    }
+    return self.done(
+      Vex(Rearrange(lo, hi, u, v), Xmm(reg), left, rm, wide),
+      128,
+    )
+  }
   if map == 1 && pp <= 1 && opcode is (0x51 | 0x58 | 0x59 | 0x5c | 0x5e) {
     if opcode == 0x51 && encoded != 15 {
       raise Invalid
