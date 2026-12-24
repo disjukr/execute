@@ -403,12 +403,30 @@ export class PagedCpu {
   // Messages run outside a CPU slice. Rebind live links at the next
   // committed boundary, after validation of the current mapping.
   #upgrade(base, region) {
-    if (!region.upgrades) return;
-    for (const artifact of region.upgrades) {
-      if (artifact.finish) artifact.finish();
-      else this.#install(base, region, artifact);
-    }
+    const upgrades = region.upgrades;
+    if (!upgrades) return;
     region.upgrades = undefined;
+    // A shared module and the private completion can both arrive while
+    // the guest is parked. Claim ready entries before spending time on
+    // a redundant instance, regardless of message order.
+    let shared = false;
+    for (const artifact of upgrades) {
+      if (artifact.finish) continue;
+      shared = true;
+      this.#install(base, region, artifact);
+    }
+    for (const artifact of upgrades) artifact.finish?.();
+    // Only unsubscribe this CPU. A sibling may still need the same job,
+    // or an uncovered entry could still benefit from a partial result.
+    if (shared && region.waiting?.size) {
+      for (const job of new Set(region.waiting.values())) {
+        if (job.done || !job.held.every(pc => region.entries.has(pc))) continue;
+        job.done = true;
+        for (const pc of job.held) region.waiting.delete(pc);
+        if (this.#options.baselineStats) ++this.#options.baselineStats.superseded;
+        job.request?.cancel?.();
+      }
+    }
   }
 
   // Optional host-supplied x64 blocks use the generated entry ABI and
@@ -491,7 +509,7 @@ export class PagedCpu {
   // the actual visit cell so prepared loops and warm links see the change.
   #defer(base, region, starts, message, finish) {
     const waiting = region.waiting ??= new Map();
-    const held = [], job = {};
+    const held = [], job = { held };
     for (const offset of starts) {
       const pc = base + BigInt(offset);
       if (waiting.has(pc) || region.entries.has(pc)) continue;
