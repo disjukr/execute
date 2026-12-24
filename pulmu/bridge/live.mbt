@@ -24,6 +24,7 @@ priv struct Entry {
   mut remaining : UInt64
   mut samples_left : Int32
   mut candidate : UInt64
+  mut stable : UInt64?
   tier : Int32
   sample : Sample?
   mut trial : Trial?
@@ -492,8 +493,9 @@ pub fn link_page(
         arg: 0UL,
         remaining: 0UL,
         tier: 3,
-        samples_left: 0,
+        samples_left: -1,
         candidate: 0UL,
+        stable: None,
         sample: None,
         trial: None,
       },
@@ -1129,9 +1131,10 @@ fn install_entry(
       samples_left: if sample_edges {
         STABLE_SAMPLES
       } else {
-        0
+        -1
       },
       candidate: 0UL,
+      stable: None,
     }
   }
 }
@@ -1471,7 +1474,15 @@ fn Live::sample_edge(
     return
   }
   let e = link.target
-  if e.samples_left == 0 {
+  // Disabled, stable and learning are distinct. An unchanged stable
+  // edge only needs a comparison. A brief excursion cannot nominate
+  // the previous pair a second time after an unsuccessful merge.
+  if e.samples_left < 0 || (e.samples_left == 0 && e.candidate == to) {
+    return
+  }
+  if e.stable is Some(previous) && previous == to {
+    e.candidate = to
+    e.samples_left = 0
     return
   }
   if e.samples_left == STABLE_SAMPLES || e.candidate != to {
@@ -1481,9 +1492,12 @@ fn Live::sample_edge(
     e.samples_left = STABLE_SAMPLES
   }
   e.samples_left -= 1
-  if e.samples_left == 0 && from != to {
-    l.pairs.push(from)
-    l.pairs.push(to)
+  if e.samples_left == 0 {
+    e.stable = Some(to)
+    if from != to {
+      l.pairs.push(from)
+      l.pairs.push(to)
+    }
   }
 }
 
