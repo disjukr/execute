@@ -222,6 +222,7 @@ fn Cpu::bus_store(
 ///|
 pub fn Cpu::restore(self : Cpu, bus : Bus) -> Unit {
   self.loaded = @ir.SCALAR_STATE
+  self.changed = @ir.ALL_STATE
   (bus.restore)(bus.frame, self.values, @ir.SCALAR_STATE)
   if bus.copies is Some(c) {
     c[0] += 1UL
@@ -230,17 +231,25 @@ pub fn Cpu::restore(self : Cpu, bus : Bus) -> Unit {
 }
 
 ///|
+/// A validated warm link knows the current PC. Pull any other banks
+/// from the bound frame on demand before their first prepared use.
+pub fn Cpu::resume_at(self : Cpu, bus : Bus, pc : UInt64) -> Unit {
+  self.values[@ir.PC] = pc
+  self.loaded = @ir.PC_STATE
+  self.changed = @ir.PC_STATE
+  if bus.copies is Some(c) {
+    c[0] += 1UL
+  }
+}
+
+///|
 fn slots(banks : Int32) -> UInt64 {
-  let mut n = 0
-  if (banks & @ir.SCALAR_STATE) != 0 {
-    n += @ir.XMM
-  }
-  if (banks & @ir.VECTOR_STATE) != 0 {
-    n += @ir.FCW - @ir.XMM
-  }
-  if (banks & @ir.SYSTEM_STATE) != 0 {
-    n += @ir.SLOTS - @ir.FCW
-  }
+  let mut n = 8 * (banks & (@ir.LOW_GPRS | @ir.HIGH_GPRS)).popcnt()
+  n += ((banks & @ir.PC_STATE) != 0).to_int()
+  n += (@ir.REST - @ir.CF) * ((banks & @ir.FLAG_STATE) != 0).to_int()
+  n += (@ir.XMM - @ir.REST) * ((banks & @ir.EXTRA_STATE) != 0).to_int()
+  n += (@ir.FCW - @ir.XMM) * ((banks & @ir.VECTOR_STATE) != 0).to_int()
+  n += (@ir.SLOTS - @ir.FCW) * ((banks & @ir.SYSTEM_STATE) != 0).to_int()
   n.to_uint64()
 }
 
@@ -260,9 +269,10 @@ fn Cpu::ensure_state(self : Cpu, bus : Bus, required : Int32) -> Unit {
 
 ///|
 pub fn Cpu::save(self : Cpu, bus : Bus, reason : Int32, fault : UInt64) -> Unit {
-  (bus.save)(bus.frame, self.values, self.loaded, reason.to_uint64(), fault)
+  let dirty = self.loaded & self.changed
+  (bus.save)(bus.frame, self.values, dirty, reason.to_uint64(), fault)
   if bus.copies is Some(c) {
     c[1] += 1UL
-    c[3] += slots(self.loaded)
+    c[3] += slots(dirty)
   }
 }

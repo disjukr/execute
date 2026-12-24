@@ -1305,7 +1305,7 @@ fn Live::revisit(
   let page = w.page
   page.interpreted = true
   if !resident {
-    l.cpu.restore(l.bus)
+    l.cpu.resume_at(l.bus, w.pc)
   }
   let n = l.interpret(
     page,

@@ -30,6 +30,7 @@ pub struct Cpu {
   mut stop : Stop
   priv mut values : FixedArray[UInt64]
   priv mut loaded : Int32
+  priv mut changed : Int32
   priv pending : FixedArray[UInt64]
   priv scratch : @ir.StepBuffer?
   priv mut cache : @ir.DecodeCache?
@@ -69,6 +70,7 @@ pub fn Cpu::new(
     stop: Budget,
     values,
     loaded: @ir.ALL_STATE,
+    changed: @ir.ALL_STATE,
     pending: FixedArray::make(@ir.SLOTS, 0UL),
     scratch: Some(@ir.StepBuffer::new()),
     cache: None,

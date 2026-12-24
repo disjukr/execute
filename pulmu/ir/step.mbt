@@ -87,10 +87,9 @@ pub const DATA_BASES = 120
 pub const SLOTS = 124
 
 ///|
-/// Register banks for the typed interpreter adapter. The vector bank
-/// includes MXCSR. x87, segment descriptors and upper YMM lanes are
-/// needed by the general interpreter but rarely by prepared blocks.
-pub const SCALAR_STATE = 1
+/// Register banks for the typed interpreter adapter. Keep PC separate
+/// so a warm link can supply it without reloading the frame.
+pub const LOW_GPRS = 1
 
 ///|
 pub const VECTOR_STATE = 2
@@ -99,7 +98,45 @@ pub const VECTOR_STATE = 2
 pub const SYSTEM_STATE = 4
 
 ///|
-pub const ALL_STATE = 7
+pub const HIGH_GPRS = 8
+
+///|
+pub const PC_STATE = 16
+
+///|
+pub const FLAG_STATE = 32
+
+///|
+pub const EXTRA_STATE = 64
+
+///|
+pub const SCALAR_STATE = 121
+
+///|
+pub const ALL_STATE = 127
+
+///|
+/// Return zero for an absent operand or an SSA temporary. Vector
+/// state includes MXCSR. Extended state includes the high YMM lanes.
+pub fn state_group(slot : Int32) -> Int32 {
+  if slot < 0 || slot >= SLOTS {
+    0
+  } else if slot < 8 {
+    LOW_GPRS
+  } else if slot < PC {
+    HIGH_GPRS
+  } else if slot == PC {
+    PC_STATE
+  } else if slot < REST {
+    FLAG_STATE
+  } else if slot < XMM {
+    EXTRA_STATE
+  } else if slot < FCW {
+    VECTOR_STATE
+  } else {
+    SYSTEM_STATE
+  }
+}
 
 ///|
 #derive(Eq, Hash)

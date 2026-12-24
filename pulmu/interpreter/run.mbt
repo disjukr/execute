@@ -271,6 +271,7 @@ pub fn Cpu::run(
         run.check_at = next
       }
       self.ensure_state(bus, run.banks)
+      self.changed = self.changed | run.changed
       let before = retired
       if run.repeat is Some(series) {
         let counting = threshold > 0 && count != COMPILING
@@ -380,6 +381,12 @@ fn Cpu::advance(
   let mut head = 0UL
   let mut retired = start
   let direct = threshold > 0 || warm is Some(_)
+  // Unprepared instructions can use all integer and status slots.
+  // Do not overwrite any live banks from the preceding warm chain.
+  if self.bus is Some(bus) {
+    self.ensure_state(bus, @ir.SCALAR_STATE)
+    self.changed = @ir.ALL_STATE
+  }
   while retired < budget {
     let mut pc = self.values[@ir.PC]
     let cached = image.known(pc)

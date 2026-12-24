@@ -145,21 +145,15 @@ pub fn adapter(
     let c = Code::new()
     c.op(0)
     for slot in 0..<@ir.SLOTS {
-      if slot == 0 || slot == @ir.XMM || slot == @ir.FCW {
+      let group = @ir.state_group(slot)
+      if group != @ir.state_group(slot - 1) {
         if slot != 0 {
           c.op(0x0b)
         }
         c.get(2)
-        c.with_index(
-          0x41,
-          if slot == 0 {
-            @ir.SCALAR_STATE
-          } else if slot == @ir.XMM {
-            @ir.VECTOR_STATE
-          } else {
-            @ir.SYSTEM_STATE
-          },
-        )
+        // A positive 64 is not a one-byte signed LEB.
+        c.lit(group.to_uint64())
+        c.op(0xa7)
         c.raw(b"\x71\x04\x40")
       }
       if write {

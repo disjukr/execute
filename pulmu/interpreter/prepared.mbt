@@ -34,6 +34,7 @@ priv struct Run {
   mut trips : UInt64
   steps : FixedArray[Action]
   banks : Int32
+  changed : Int32
   work : Int32
   size : UInt64
   branches : Bool
@@ -486,8 +487,7 @@ fn WarmPage::record(
   let mut at = pc
   let mut tail : Exit? = None
   let steps = []
-  let mut banks = @ir.SCALAR_STATE
-  let mut complex = false
+  let mut graphs = 0
   while at - self.image.base < 4096UL && self.image.known(at) is Some(fetched) {
     match fetched {
       Lifted(step) => {
@@ -496,8 +496,7 @@ fn WarmPage::record(
         }
         // Retain only the address so promotion can release the graph.
         steps.push(Lifted(at))
-        banks = banks | step.state_banks()
-        complex = true
+        graphs = graphs | step.state_banks()
         at = step.next
       }
       Decoded(ins) => {
@@ -528,25 +527,7 @@ fn WarmPage::record(
   if repeat is None {
     fuse_zero_jump(steps, exit)
   }
-  for action in steps {
-    match action {
-      Copy(dst, src, _) if dst >= @ir.XMM || src >= @ir.XMM =>
-        banks = banks | @ir.VECTOR_STATE
-      Store(_, _, src, _, _, _) if src >= @ir.XMM =>
-        banks = banks | @ir.VECTOR_STATE
-      LoadLane(_, _, _, _, _)
-      | Wide(_, _, _, _, _, _, _)
-      | CopyWide(_, _)
-      | ClearWide(_)
-      | ShuffleDwords(_, _, _, _, _)
-      | Scalar(_, _, _, _, _, _)
-      | Packed(_, _, _, _, _, _) => banks = banks | @ir.VECTOR_STATE
-      // The direct path pulls any missing vector bank itself. If it
-      // needs a graph, advance() resumes at the unretired instruction.
-      Other(_, _, _) => complex = true
-      _ => ()
-    }
-  }
+  let (banks, changed, complex) = prepared_state(steps, exit, graphs)
   let run = {
     visits,
     samples: 0,
@@ -559,6 +540,7 @@ fn WarmPage::record(
     },
     steps: FixedArray::makei(steps.length(), i => steps[i]),
     banks,
+    changed,
     work: steps.length() + branches.to_int() + (if complex { 8 } else { 0 }),
     size: steps.length().to_uint64() + branches.to_uint64(),
     branches,
