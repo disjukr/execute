@@ -69,6 +69,23 @@ pub fn WarmPage::weight(self : WarmPage, offset : Int32) -> UInt64 {
 }
 
 ///|
+/// The bias of an indirect exit belongs to the last local hint at its
+/// instruction PC. Keep that PC separate from the block's first byte.
+pub fn WarmPage::indirect_site(self : WarmPage, offset : Int32) -> Int32 {
+  guard offset >= 0 &&
+    offset < 4096 &&
+    self.groups[offset >> 7] is Some(group) &&
+    group[offset & 127] is Some(run) else {
+    return -1
+  }
+  match run.exit {
+    Ret(pc, _, _) | Indirect(pc, _, _, _, _, _, _) =>
+      (pc - self.image.base).to_int()
+    _ => -1
+  }
+}
+
+///|
 /// Store the terminal control transfer separately, including when it
 /// is the only instruction. Next resumes at a regular instruction or
 /// crosses a page boundary without consuming an additional guest step.

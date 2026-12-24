@@ -738,6 +738,17 @@ pub fn block_weight(base : UInt64, offset : Int32) -> UInt64 {
 }
 
 ///|
+#export_name("indirectSite")
+pub fn indirect_site(base : UInt64, offset : Int32) -> Int32 {
+  guard live.val is Some(l) &&
+    l.pages.get(base) is Some(page) &&
+    page.warm is Some(warm) else {
+    return -1
+  }
+  warm.indirect_site(offset)
+}
+
+///|
 #export_name("measureCompile")
 pub fn measure_compile(mark : FuncRef[(Int32, Int32) -> Unit]) -> Unit {
   observe_compile.val = Some(fn(stage, count) { mark(stage, count) })
