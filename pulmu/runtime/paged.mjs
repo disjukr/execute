@@ -400,8 +400,8 @@ export class PagedCpu {
     return region;
   }
 
-  #mayBind(region) {
-    return (this.#options.tier ?? 1) === 1 && this.#warmGroups && this.#options.deopt && !region.channel?.promote;
+  #mayBind() {
+    return (this.#options.tier ?? 1) === 1 && this.#warmGroups && this.#options.deopt;
   }
 
   #activate(base, region) {
@@ -415,7 +415,7 @@ export class PagedCpu {
     }
     if (!this.#live?.selectPage(base)) {
       this.#compiler.load(region.code, base, this.#longMode);
-      this.#live?.keepPage(region.epoch, this.#mayBind(region));
+      this.#live?.keepPage(region.epoch, this.#mayBind());
     }
     this.#decoded = true;
     this.#active = region;
@@ -478,10 +478,14 @@ export class PagedCpu {
     // private cross-page links. Keep them until the whole region is ready.
     if (previous?.edges && entry.tier === 2) return false;
     if ((previous?.rank ?? 0) >= entry.rank || this.#hostBlock(start, base, region)) return false;
-    if (entry.tier === 2 && previous?.tier === 1 && !previous.bound) {
-      // Retain only the callable body. Page validation still covers
-      // the baseline's dependencies, even during an optimized run.
-      (entry.baselines ??= new Map()).set(start, previous.run);
+    if (entry.tier === 2 && previous?.tier === 1) {
+      // Page validation still covers the baseline's dependencies.
+      // Bound templates also need the exact original private arguments.
+      const baseline = previous.bound ? {
+        run:previous.run, origin:this.#live.boundValue(base,start,true),
+        arg:this.#live.boundValue(base,start,false),
+      } : previous.run;
+      (entry.baselines ??= new Map()).set(start, baseline);
     }
     if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
     region.failures?.delete(start);
@@ -521,7 +525,12 @@ export class PagedCpu {
 
   // A private batch owns no shared page key. Only the compiling
   // worker has the verified origins and arguments for each entry.
-  #bindTemplates(base, region, templates) {
+  #bindTemplates(base, region, templates, beginCompile) {
+    // A shared upgrade compiles the requested PC from the page bytes.
+    // The private bindings are never submitted to another worker.
+    const threshold = region.channel?.promote
+      ? BigInt(this.#options.promoteAfter ?? Math.ceil(Math.max(0.125, performance.now() - beginCompile) * 8e6))
+      : 0n;
     for (const [index, { key, pcs, bytes }] of templates.entries()) {
       const begin = this.#options.onInstall && performance.now();
       let run = this.#templates.get(key);
@@ -535,7 +544,7 @@ export class PagedCpu {
       for (const [i, pc] of pcs.entries()) {
         if ((pc & MASK) !== base) throw Error("Template crossed a page boundary");
         if (!this.#claim(pc, base, region, entry, false)) continue;
-        this.#live.markBound(base, pc, run, index, i);
+        this.#live.markBound(base, pc, run, index, i, threshold);
         this.#samples?.push({ pc, tier: 1, cache: "template" });
       }
       this.#options.onInstall?.({ base, tier: 1, starts: pcs.map(pc => Number(pc - base)), ms: performance.now() - begin });
@@ -615,7 +624,7 @@ export class PagedCpu {
     const begin = performance.now();
     const deopt = !!this.#live && !!this.#options.deopt;
     const shared = this.#options.soleThread ? false : this.#options.shared;
-    const bindTemplates = this.#mayBind(region);
+    const bindTemplates = this.#mayBind();
     const profile = this.#offload && this.#compiler.baselineProfile(pc, base, bindTemplates);
     if (profile) {
       const installed = Array.from(region.entries.keys(), start => Number(start - base));
@@ -636,7 +645,7 @@ export class PagedCpu {
       bindTemplates, shared,
     });
     if (bytes.templates) {
-      this.#bindTemplates(base, region, bytes.templates);
+      this.#bindTemplates(base, region, bytes.templates, begin);
       this.#recordCost(performance.now() - begin);
     } else {
       const starts = [];
@@ -882,12 +891,15 @@ export class PagedCpu {
   // Reactivate exactly one existing entry at a committed boundary.
   // Retaining the rank suppresses redelivery and promotion oscillation.
   #restoreBaseline(base, region, pc, entry) {
-    const run = entry.baselines?.get(pc);
-    if (!run) return false;
+    const baseline = entry.baselines?.get(pc);
+    if (!baseline) return false;
     entry.baselines.delete(pc);
     region.failures?.delete(pc);
-    region.entries.set(pc, {run, tier:1, rank:entry.rank}, false);
-    this.#live.markJit(base, pc, run, 0n, 1, false, false);
+    const bound = typeof baseline !== "function";
+    const run = bound ? baseline.run : baseline;
+    region.entries.set(pc, {run, tier:1, rank:entry.rank, bound}, false);
+    if (bound) this.#live.restoreBound(base, pc, run, baseline.origin, baseline.arg);
+    else this.#live.markJit(base, pc, run, 0n, 1, false, false);
     this.#samples?.push({pc, tier:1, cache:"fallback"});
     ++this.#repairs;
     return true;

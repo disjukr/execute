@@ -973,6 +973,7 @@ pub fn mark_bound(
   run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
   index : Int32,
   entry : Int32,
+  remaining : UInt64,
 ) -> Unit {
   let group = template_cache.variants[index].0
   guard pc - base < 4096UL && pc == template_entry(group, entry) else {
@@ -983,13 +984,42 @@ pub fn mark_bound(
     base,
     pc,
     run,
-    0UL,
+    remaining,
     1,
     false,
     false,
     binding.origin,
     binding.values,
   )
+}
+
+///|
+/// A template's arguments belong to a single CPU. Copy them only if
+/// an upgrade actually displaces that link, even after a park.
+#export_name("boundValue")
+pub fn bound_value(base : UInt64, pc : UInt64, origin : Bool) -> UInt64 {
+  guard live.val is Some(l) &&
+    l.pages.get(base) is Some(page) &&
+    page.entries.get(pc) is Some(entry) else {
+    abort("missing template binding")
+  }
+  if origin {
+    entry.origin
+  } else {
+    entry.arg
+  }
+}
+
+///|
+#export_name("restoreBound")
+pub fn restore_bound(
+  base : UInt64,
+  pc : UInt64,
+  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  origin : UInt64,
+  arg : UInt64,
+) -> Unit {
+  install_entry(base, pc, run, 0UL, 1, false, false, origin, arg)
 }
 
 ///|
