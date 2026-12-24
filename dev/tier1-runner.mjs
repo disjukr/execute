@@ -116,6 +116,5 @@ export async function launch({module,cpuCompiler,run,create},file,libraries,prob
   const a=middle[0],b=middle.at(-1);
   const ns=middle.length>=3 && b.charged-a.charged>=charged*.4
     ? (b.ms-a.ms)*1e6/(b.charged-a.charged) : null;
-  return {charged,setupMs:first-begin,executionMs:end-first,totalMs:end-begin,middleNs:ns,
-    ...(!cpuCompiler && {publishedBytes:bytes})};
+  return {charged,setupMs:first-begin,executionMs:end-first,totalMs:end-begin,middleNs:ns};
 }

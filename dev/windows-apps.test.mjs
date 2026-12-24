@@ -299,6 +299,33 @@ test("Tier 1 disables both DLL catalogs and keeps an empty page registry for bas
   assert.equal(live.get("server-worker.js").toString(),source+"\ndelete pulmuManifest.pages;");
 });
 
+test("interpreter measurements preserve host services and isolate both warmup overrides",t=>{
+  const {root,file}=setup(t);
+  const server="const pulmuManifest = {};\nconst precompiledLibraries = {};\n";
+  const run=readFileSync(new URL("../lib/browser/run.js",import.meta.url),"utf8");
+  const cpu=readFileSync(new URL("../lib/process/pulmu-runner.js",import.meta.url),"utf8");
+  file("assets/server-worker.js",server+"const standalonePulmu = false;\n");
+  const path=file("assets/run.js",run);
+  const options={interpreter:true};
+  const kw=tier1Assets(root,{},undefined,options).get("run.js").toString();
+  assert.match(kw,/core\.setSharedJitThreshold\(0x7fffffff\)/);
+  assert.match(kw,/throw Error\("Unexpected kwemu promotion"\)/);
+  assert.equal(readFileSync(path,"utf8"),run);
+  const live=new Map([["server-worker.js",Buffer.from(server+"const standalonePulmu = true;\n")],
+    ["run.js",Buffer.from(cpu+run)]]);
+  const manifest={};
+  const pulmu=tier1Assets(root,manifest,live,options).get("run.js").toString();
+  assert.equal(manifest.pulmu,false);
+  assert.match(pulmu,/warmup: 0x7fffffff/);
+  assert.match(pulmu,/throw Error\("Unexpected Pulmu promotion"\)/);
+  assert.match(pulmu,/space\.lookupBlock/);
+  assert.equal(live.get("run.js").toString(),cpu+run);
+  live.set("run.js",Buffer.from(run));
+  assert.throws(()=>tier1Assets(root,{},live,options),/Unknown Tier 1 adapter/);
+  live.set("server-worker.js",Buffer.from(server));
+  assert.throws(()=>tier1Assets(root,{},live,options),/Unknown process CPU/);
+});
+
 test("a live CPU launch keeps matching packs and isolates a changed compiler from another server",async t=>{
   const {root,file}=setup(t);
   const empty=Buffer.from("0061736d01000000","hex");

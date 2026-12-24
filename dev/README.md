@@ -621,12 +621,20 @@ pnpm dev:helltaker --pulmu-cpu --first-frame --repeat 2
 pnpm dev:helltaker --runtime build/pulmu-process --measure 10 --out build/helltaker-run
 pnpm dev:helltaker --tier1 --measure 18 --puzzle --out build/kwemu-board
 pnpm dev:helltaker --pulmu-cpu --tier1 --measure 18 --puzzle --out build/pulmu-board
+pnpm dev:helltaker --interpreter --measure 5 --out build/kwemu-interpreter
+pnpm dev:helltaker --pulmu-cpu --interpreter --measure 5 --out build/pulmu-interpreter
 ```
 
 Use `--tier1` to compare the two baseline JITs. It turns off both
 background optimization and packaged DLL translations for this launch.
 Baseline code sharing between guest threads and verified host service
 entries stay enabled. `--no-pulmu` alone still permits packaged DLL code.
+
+Use `--interpreter` to keep the same setup and postpone all Tier 1
+compilation for a diagnostic run. This uses the same pre-promotion mode
+as `dev/bench-tier1.mjs`. The launcher rejects unexpected JIT work and
+keeps the on-disk runtime intact. Compare the same game milestone with
+`--tier1` in a fresh launch.
 
 For short CPU development cycles, both Helltaker and Godot accept
 `--live-cpu`. This compiles the current MoonBit bridge and serves it with

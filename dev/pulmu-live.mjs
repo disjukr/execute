@@ -9,15 +9,40 @@ function asset(runtime,name) {
   return readFileSync(file);
 }
 
+// Zero disables kwemu's verified leaf calls and Pulmu's direct Win64
+// decoder. Keep the normal positive-threshold paths and reject any
+// promotion. Only the in-memory source for this launch changes.
+export function beforePromotion(source,standalone) {
+  function replaceOnce(target,replacement) {
+    if (source.split(target).length!==2) throw Error("Unknown Tier 1 adapter");
+    source=source.replace(target,replacement);
+  }
+  if (standalone) {
+    replaceOnce("warmup, follow:",
+      'warmup: 0x7fffffff, onCompile(){throw Error("Unexpected Pulmu promotion");}, follow:');
+  } else {
+    replaceOnce("core.setSharedJitThreshold?.(isI386(file) ? 32768 : 131072)",
+      "core.setSharedJitThreshold(0x7fffffff)");
+    replaceOnce("options.jit.publish({slot,generation,pc,bytes});",'throw Error("Unexpected kwemu promotion");');
+  }
+  return source;
+}
+
 // --no-pulmu disables background compilation, but normal launches still
 // have DLL packs. Keep the page registry alive with an empty routing table
 // so the standalone CPU can share its baseline modules between threads.
-export function tier1Assets(runtime,manifest,overrides) {
-  if (manifest.pulmu) throw Error("Choose --tier1 or --pulmu.");
+export function tier1Assets(runtime,manifest,overrides,{interpreter=false}={}) {
+  if (manifest.pulmu) throw Error("Choose "+(interpreter?"--interpreter":"--tier1")+" or --pulmu.");
   const assets=new Map(overrides);
   const server=assets.get("server-worker.js")??asset(runtime,"server-worker.js");
   for (const name of ["pulmuManifest","precompiledLibraries"])
     if (!server.includes("const "+name+" = ")) throw Error("Missing runtime table "+name);
+  if (interpreter) {
+    const mode=/^const standalonePulmu = (true|false);$/m.exec(server.toString());
+    if (!mode) throw Error("Unknown process CPU");
+    const source=assets.get("run.js")??asset(runtime,"run.js");
+    assets.set("run.js",Buffer.from(beforePromotion(source.toString(),mode[1]==="true")));
+  }
   assets.set("server-worker.js",Buffer.concat([server,Buffer.from(
     "\nObject.assign(pulmuManifest,{files:[],images:{},pages:{}});\n"+
     "for (const key of Object.keys(precompiledLibraries)) delete precompiledLibraries[key];\n"

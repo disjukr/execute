@@ -14,24 +14,12 @@ import {buildControls,cold,controls,fanout,handlers,scene,startup} from "./tier1
 import {windowsTestRuntime} from "./windows-test-runtime.mjs";
 import {prepare,launch} from "./tier1-runner.mjs";
 import {inBrowser} from "./tier1-browser.mjs";
+import {beforePromotion} from "./pulmu-live.mjs";
 
 const fixtures=["pulmu","hot","cycle","dispatch","vary","pages","guards","inline","retarget",
   "leaf","heap","accessors","alloc","branch","crt","link","math","pack","thunk"];
 const defaults=["pulmu","hot","cycle","dispatch","vary","pages","leaf","heap"];
 const digest=bytes=>createHash("sha256").update(bytes).digest("hex");
-
-// Exercise the normal pre-promotion interpreters. A zero threshold
-// disables kwemu's shared paths and Pulmu's direct Win64 decoder.
-// Change only these in-memory benchmark sources. Fail closed on a
-// different adapter or a program long enough to reach the threshold.
-function beforePromotion(source,standalone) {
-  const target=standalone ? "warmup, follow:" : "core.setSharedJitThreshold?.(isI386(file) ? 32768 : 131072)";
-  const replacement=standalone
-    ? 'warmup: 0x7fffffff, onCompile(){throw Error("Unexpected Pulmu promotion");}, follow:'
-    : "core.setSharedJitThreshold(0x7fffffff)";
-  assert.equal(source.split(target).length,2,"Unknown Tier 1 adapter");
-  return source.replace(target,replacement);
-}
 
 function runtime(root,standalone) {
   const read=name=>readFileSync(join(root,"assets",name));
@@ -62,7 +50,6 @@ async function compare(name,file,sample,rounds,detail,reverse) {
     const first=(i+reverse)%2;
     for (const j of [first,1-first]) {
       const row=await sample(name,j,false);
-      if (options.interpreter && j===0) assert.equal(row.publishedBytes,0,name+" published kwemu code");
       charged??=row.charged;
       assert.equal(row.charged,charged,name+" instruction charge");
       if (i) samples[j].push(row);
