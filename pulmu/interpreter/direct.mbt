@@ -145,6 +145,18 @@ fn set_szp(v : FixedArray[UInt64], r : UInt64, w : Int32) -> Unit {
 
 ///|
 #inline
+fn binary_result(op : @x86.Alu, a : UInt64, b : UInt64) -> UInt64 {
+  match op {
+    And | Test => a & b
+    Or => a | b
+    Xor => a ^ b
+    Add => a + b
+    _ => a - b
+  }
+}
+
+///|
+#inline
 fn binary(
   v : FixedArray[UInt64],
   op : @x86.Alu,
@@ -155,13 +167,7 @@ fn binary(
 ) -> Unit {
   let mask = @ir.mask(w)
   let b = rhs & mask
-  let r = match op {
-    And | Test => a & b
-    Or => a | b
-    Xor => a ^ b
-    Add => (a + b) & mask
-    _ => (a - b) & mask
-  }
+  let r = binary_result(op, a, b) & mask
   if i >= 0 && !(op is (Cmp | Test)) {
     v[i] = if w >= 32 { r } else { (v[i] & mask.lnot()) | r }
   }

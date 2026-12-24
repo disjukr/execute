@@ -38,6 +38,7 @@ priv enum Action {
   Address(Int32, Int32, UInt64, UInt64)
   AluReg(@x86.Alu, Int32, Int32, Int32)
   AluImm(@x86.Alu, Int32, UInt64, Int32)
+  Calculate(@x86.Alu, Int32, Int32, UInt64, Int32)
   Branch(UInt64, Int32, UInt64)
   Go(UInt64)
   Push(UInt64, UInt64, Int32)
@@ -253,6 +254,45 @@ fn combine_transfers(steps : Array[Action]) -> Unit {
 }
 
 ///|
+/// Replay reserves the entire instruction budget. Drop a flag write only
+/// if every path to a fault, branch or observer passes through another
+/// full flag definition. Even INC and DEC preserve the previous carry.
+fn skip_dead_flags(steps : Array[Action]) -> Unit {
+  let mut overwritten = false
+  for i = steps.length() - 1; i >= 0; i = i - 1 {
+    match steps[i] {
+      AluReg(op, dst, src, w) => {
+        if overwritten {
+          steps[i] = if op is (Test | Cmp) {
+            Nop
+          } else {
+            Calculate(op, dst, src, 0UL, w)
+          }
+        }
+        overwritten = true
+      }
+      AluImm(op, dst, n, w) => {
+        if overwritten {
+          steps[i] = if op is (Test | Cmp) {
+            Nop
+          } else {
+            Calculate(op, dst, -1, n, w)
+          }
+        }
+        overwritten = true
+      }
+      Copy(_, _, _)
+      | Set(_, _)
+      | Address(_, _, _, _)
+      | Extend(_, _, _, _, _)
+      | Nop
+      | Unary(Not, _, _) => ()
+      _ => overwritten = false
+    }
+  }
+}
+
+///|
 /// Only walk instructions already decoded by the normal execution path.
 /// A fetch window beyond the current page can finish the last one.
 fn WarmPage::record(
@@ -305,6 +345,7 @@ fn WarmPage::record(
   if transfers {
     combine_transfers(steps)
   }
+  skip_dead_flags(steps)
   let run = {
     visits,
     steps: FixedArray::makei(steps.length(), i => steps[i]),
@@ -362,6 +403,10 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
         binary(v, op, dst, bits, v[dst] & @ir.mask(bits), v[src])
       AluImm(op, dst, n, bits) =>
         binary(v, op, dst, bits, v[dst] & @ir.mask(bits), n)
+      Calculate(op, dst, src, n, bits) => {
+        let rhs = if src < 0 { n } else { v[src] }
+        write_gpr(v, dst, bits, binary_result(op, v[dst], rhs))
+      }
       Extend(dst, src, mask, sign, limit) =>
         v[dst] = (((v[src] & mask) ^ sign) - sign) & limit
       ReadExtend(pc, dst, base, d, bytes, sign, limit) => {
