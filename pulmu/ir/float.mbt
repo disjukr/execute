@@ -116,8 +116,19 @@ fn float_action(op : @x86.FloatOp) -> Int32 {
     FSub => @fp.SUB
     FMul => @fp.MUL
     FDiv => @fp.DIV
-    _ => @fp.SQRT
+    FSqrt => @fp.SQRT
+    _ => abort("unlowered float operation")
   }
+}
+
+///|
+/// The decoder and the lifter use the same descriptor and MXCSR rules.
+/// Min/max, predicates and approximate reciprocals have separate lowering.
+#inline
+pub fn scalar_arithmetic(op : @x86.FloatOp, w : Int32) -> Int32? {
+  guard op is (FAdd | FSub | FMul | FDiv | FSqrt) else { return None }
+  let kind = if w == 32 { @fp.F32 } else { @fp.F64 }
+  Some(@fp.code(float_action(op), kind, kind, kind, sse=true))
 }
 
 ///|
@@ -143,10 +154,9 @@ fn Step::float_lane(
       let condition = if p >= 4 { s.bin(Xor, ok, s.lit(1UL)) } else { ok }
       s.node(Select(condition, s.lit(mask(w)), s.lit(0UL)))
     }
-    _ => {
-      let kind = if w == 32 { @fp.F32 } else { @fp.F64 }
+    _ =>
       s.sse(
-        @fp.code(float_action(op), kind, kind, kind, sse=true),
+        scalar_arithmetic(op, w).unwrap(),
         if op == FSqrt {
           b
         } else {
@@ -154,7 +164,6 @@ fn Step::float_lane(
         },
         b,
       )
-    }
   }
 }
 

@@ -278,6 +278,34 @@ fn Cpu::direct(
       v[i] = n
     }
     Lea(Reg(i), a) if w >= 32 => v[i] = offset(v, a, next, true) & @ir.mask(w)
+    FloatMath(op, i, src, true) => {
+      guard @ir.scalar_arithmetic(op, w) is Some(desc) else { return Graph }
+      let mask = @ir.mask(w)
+      let dest = @ir.XMM + i * 2
+      let b = match src {
+        Xmm(j) => v[@ir.XMM + j * 2] & mask
+        Mem(a) => {
+          let n = self.word(bus, offset(v, a, next, false), w / 8)
+          if self.stop is ReadFault(_) {
+            return Faulted
+          }
+          n
+        }
+        _ => return Graph
+      }
+      let a = if op is FSqrt { b } else { v[dest] & mask }
+      // As with the lifted TrapIf, an unmasked exception stops before
+      // either the destination lane or the sticky status is committed.
+      let control = v[@ir.MXCSR]
+      let (bits, meta) = @fp.apply(desc, a, 0UL, b, 0UL, control)
+      let status = meta >> 16
+      if (status & ((control >> 7) ^ 63UL)) != 0UL {
+        self.stop = Trap(19, v[@ir.PC])
+        return Faulted
+      }
+      v[@ir.MXCSR] = control | status
+      v[dest] = (v[dest] & mask.lnot()) | (bits & mask)
+    }
     ScalarMove(Xmm(i), Xmm(j), clear) => {
       let slot = @ir.XMM + i * 2
       let mask = @ir.mask(w)
