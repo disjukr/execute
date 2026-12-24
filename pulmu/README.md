@@ -168,8 +168,11 @@ relocations. A changed window falls back to dynamic translation.
 
 `pulmu-application.json` reports training coverage, missing roots, verified
 blocks, incremental reuse, translation time and size. Measure actual
-coverage separately on another launch. An entry can be inlined into a
-dynamic module or skipped entirely on a different path.
+coverage separately on another traced launch using
+`node dev/report-pulmu.mjs --coverage --trace build/replay/pulmu.json --runtime build/local-app`.
+The report counts instructions attributed to actual pack bodies, excludes
+host shortcuts and lists the hottest unserved entry RVAs. An entry can be
+inlined into a dynamic module or skipped entirely on a different path.
 
 ## Differential tests
 

@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { pulmuPipeline } from "../lib/pulmu/compile.js";
 import { replayPasses } from "./pulmu-passes.mjs";
+import { pulmuCoverage } from "./pulmu-coverage.mjs";
 import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
   runtime:{type:"string"}, trace:{type:"string"}, since:{type:"string"}, dll:{type:"string"},
   functions:{type:"boolean"}, sort:{type:"string"}, limit:{type:"string"},
   passes:{type:"boolean"}, tier:{type:"string"}, rounds:{type:"string"},
-  json:{type:"boolean"}, help:{type:"boolean"},
+  coverage:{type:"boolean"}, json:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
   console.log("pnpm report:pulmu [--runtime DIR | --trace pulmu.json [--since START] [--functions] [--sort KEY] [--limit N]] [--dll NAME] [--json]\n"+
@@ -18,11 +19,15 @@ if (values.help) {
     "--since compares two pulmuSnapshot() files from the same session. Only active instances are counted.\n"+
     "Sort traces by workerMs (default), calls, misses, retired, aot or traces. --functions also has skipped and shortBudget.\n"+
     "Totals include all matching rows.\n"+
+    "pnpm report:pulmu --coverage --trace pulmu.json [--runtime DIR] [--dll NAME] [--limit N] [--json]\n"+
+    "Measure actual pack use and list the hottest dynamically executed RVAs. The runtime adds static page and function data.\n"+
     "pnpm report:pulmu --passes [--tier tier1|tier2|aot] [--rounds N] [--dll NAME] [--runtime DIR] [--json]\n"+
     "Recompile standalone packed entries with one optional pass disabled at a time (default aot, 3 rounds).");
   process.exit(0);
 }
-if (values.runtime && values.trace) throw Error("Choose a test build or an execution trace");
+if (values.coverage && (!values.trace || values.functions || values.sort))
+  throw Error("--coverage needs --trace and ranks missed RVAs by retired instructions");
+if (values.runtime && values.trace && !values.coverage) throw Error("Choose a test build or an execution trace");
 if (values.since !== undefined && !values.trace) throw Error("--since requires a closing --trace snapshot");
 if (values.trace && values.passes) throw Error("--passes requires a test build, not an execution trace");
 if (!values.passes && (values.tier !== undefined || values.rounds !== undefined)) throw Error("--tier and --rounds require --passes");
@@ -141,6 +146,20 @@ const runtime = values.trace ? undefined : values.runtime ?? windowsTestRuntime(
 const path = values.trace ?? join(runtime,"tests/pulmu-libraries.json");
 const read = path => JSON.parse(readFileSync(path));
 const data = values.since === undefined ? read(path) : interval(read(values.since),read(path));
+if (values.coverage) {
+  const result=pulmuCoverage(data,{runtime:values.runtime,matches,limit});
+  if (values.json) console.log(JSON.stringify(result,(_,v)=>typeof v==="bigint" ? String(v) : v));
+  else {
+    console.log("Standalone pack use among attributed JIT and AOT instructions. Excluded host instructions",
+      String(result.host),"and unmapped instructions",String(result.unattributed));
+    printTable([...result.rows,result.total],Object.keys(result.total),"percent");
+    if (result.unserved.length) {
+      console.log("Most instructions executed outside a pack by entry RVA");
+      printTable(result.unserved,Object.keys(result.unserved[0]));
+    }
+  }
+  process.exit(0);
+}
 if (values.passes) {
   const result = await replayPasses(runtime,data,matches,tier,rounds);
   if (values.json) console.log(JSON.stringify(result));
