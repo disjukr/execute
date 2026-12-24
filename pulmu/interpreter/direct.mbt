@@ -178,10 +178,16 @@ fn binary(
     v[@ir.AF] = @ir.auxiliary(a, b, r)
     v[@ir.OF] = @ir.overflow(a, b, r, w - 1, sub)
   } else {
-    v[@ir.CF] = 0UL
-    v[@ir.AF] = 0UL
-    v[@ir.OF] = 0UL
+    clear_carries(v)
   }
+}
+
+///|
+#inline
+fn clear_carries(v : FixedArray[UInt64]) -> Unit {
+  v[@ir.CF] = 0UL
+  v[@ir.AF] = 0UL
+  v[@ir.OF] = 0UL
 }
 
 ///|

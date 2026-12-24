@@ -39,6 +39,8 @@ priv enum Action {
   AluReg(@x86.Alu, Int32, Int32, Int32)
   AluImm(@x86.Alu, Int32, UInt64, Int32)
   Calculate(@x86.Alu, Int32, Int32, UInt64, Int32)
+  TestReg(Int32, UInt64, Int32)
+  Clear(Int32, UInt64)
   Branch(UInt64, Int32, UInt64)
   Go(UInt64)
   Push(UInt64, UInt64, Int32)
@@ -257,7 +259,7 @@ fn combine_transfers(steps : Array[Action]) -> Unit {
 /// Replay reserves the entire instruction budget. Drop a flag write only
 /// if every path to a fault, branch or observer passes through another
 /// full flag definition. Even INC and DEC preserve the previous carry.
-fn skip_dead_flags(steps : Array[Action]) -> Unit {
+fn simplify_flags(steps : Array[Action]) -> Unit {
   let mut overwritten = false
   for i = steps.length() - 1; i >= 0; i = i - 1 {
     match steps[i] {
@@ -267,6 +269,13 @@ fn skip_dead_flags(steps : Array[Action]) -> Unit {
             Nop
           } else {
             Calculate(op, dst, src, 0UL, w)
+          }
+        } else if dst == src {
+          if op is Test {
+            steps[i] = TestReg(dst, @ir.mask(w), w)
+          } else if op is (Xor | Sub) {
+            let keep = if w >= 32 { 0UL } else { @ir.mask(w).lnot() }
+            steps[i] = Clear(dst, keep)
           }
         }
         overwritten = true
@@ -278,6 +287,9 @@ fn skip_dead_flags(steps : Array[Action]) -> Unit {
           } else {
             Calculate(op, dst, -1, n, w)
           }
+        } else if op is Cmp && n == 0UL {
+          // Subtracting zero preserves the value and clears OF/AF/CF.
+          steps[i] = TestReg(dst, @ir.mask(w), w)
         }
         overwritten = true
       }
@@ -345,7 +357,7 @@ fn WarmPage::record(
   if transfers {
     combine_transfers(steps)
   }
-  skip_dead_flags(steps)
+  simplify_flags(steps)
   let run = {
     visits,
     steps: FixedArray::makei(steps.length(), i => steps[i]),
@@ -403,6 +415,15 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
         binary(v, op, dst, bits, v[dst] & @ir.mask(bits), v[src])
       AluImm(op, dst, n, bits) =>
         binary(v, op, dst, bits, v[dst] & @ir.mask(bits), n)
+      TestReg(dst, mask, bits) => {
+        set_szp(v, v[dst] & mask, bits)
+        clear_carries(v)
+      }
+      Clear(dst, keep) => {
+        v[dst] = v[dst] & keep
+        set_szp(v, 0UL, 32)
+        clear_carries(v)
+      }
       Calculate(op, dst, src, n, bits) => {
         let rhs = if src < 0 { n } else { v[src] }
         write_gpr(v, dst, bits, binary_result(op, v[dst], rhs))
