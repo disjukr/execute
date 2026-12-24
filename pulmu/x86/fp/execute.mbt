@@ -142,6 +142,9 @@ pub fn apply(
   control : UInt64,
 ) -> (UInt64, UInt64) {
   let op = desc & 31
+  if op == COPY && (desc & 16384) == 0 {
+    return x87_copy(desc, x, xh, control)
+  }
   if op >= ADD &&
     op <= SQRT &&
     desc == code(op, F32, F32, F32, sse=true) &&
