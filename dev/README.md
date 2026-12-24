@@ -280,6 +280,7 @@ these paths the runner builds or reuses the Windows development runtimes.
 ```sh
 node dev/bench-tier1.mjs --all --rounds 8 --detail --out build/tier1.json
 node dev/bench-tier1.mjs --browser --all --peer --rounds 8 --out build/tier1-chrome.json
+node dev/bench-tier1.mjs --async --all --rounds 5 --detail --out build/tier1-async.json
 node dev/bench-tier1.mjs --controls --rounds 8
 node dev/bench-tier1.mjs --interpreter --peer --detail add-reg add-mem jump-near scene-tree heap
 node dev/bench-tier1.mjs --cold --rounds 8 --detail
@@ -314,13 +315,20 @@ as `hostRetired`. Repeated loops measure cached interpretation. Use
 By default the runner uses Node. `--browser` runs the same benchmark
 in a dedicated worker in a temporary headless Chrome profile. Transfers
 over loopback and messages to the worker are outside the timed interval.
-The JSON identifies the host and V8 versions. In both environments the
-runner compiles kwemu modules synchronously and installs them at the
-next slice. `--detail` uses `wat2wasm` to count
+The JSON identifies the host and V8 versions. The default Node and
+`--browser` measurements compile modules synchronously. `--detail` uses `wat2wasm` to count
 entries into the generated functions in an extra untimed run. The
 engines can execute very different numbers of instructions per entry.
-Both keep their verified host service paths. For real background workers,
-use the Helltaker commands with `--tier1` below.
+Both keep their verified host service paths.
+
+`--async` runs in Chrome with a fresh broker for each launch. The broker
+starts before the timed interval. The execution time includes actual
+publication, compiler worker startup on demand, background translation
+overlapping execution, and delivery to the running CPU. Each engine uses
+its own production scheduling code. A short program can exit before a
+compilation finishes. The extra diagnostic run records the Pulmu request
+counts under `pulmu.trace.baseline`. Use the Helltaker commands below
+to include graphics, multiple active guest threads and shared pages.
 
 The `--controls` cases need Zig. Compare `jump-near` with `jump-far`
 to move the same loop across a code page without accessing the stack.
@@ -624,6 +632,7 @@ pnpm dev:helltaker --pulmu-cpu --first-frame --repeat 2
 pnpm dev:helltaker --runtime build/pulmu-process --measure 10 --out build/helltaker-run
 pnpm dev:helltaker --tier1 --measure 18 --puzzle --out build/kwemu-board
 pnpm dev:helltaker --pulmu-cpu --tier1 --measure 18 --puzzle --out build/pulmu-board
+pnpm dev:helltaker --tier1-mode worker --measure 5 --puzzle --out build/pulmu-worker
 pnpm dev:helltaker --interpreter --measure 5 --out build/kwemu-interpreter
 pnpm dev:helltaker --pulmu-cpu --interpreter --measure 5 --out build/pulmu-interpreter
 pnpm dev:helltaker --tier0 --measure 5 --puzzle --out build/pulmu-tier0
@@ -633,6 +642,15 @@ Use `--tier1` to compare the two baseline JITs. It turns off both
 background optimization and packaged DLL translations for this launch.
 Baseline code sharing between guest threads and verified host service
 entries stay enabled. `--no-pulmu` alone still permits packaged DLL code.
+
+`--tier1-mode` selects the Pulmu CPU and implies `--tier1`. Use `sync`
+for synchronous compilation, `module` to send emitted Wasm to the browser
+broker, and `worker` to move page translation to the compiler pool too.
+All three accept the same `--runtime` and leave it unchanged. Use a
+separate run with `--trace-pulmu --out DIR` for detailed counters.
+`pulmu.json` contains per-thread and total `baseline` statistics. Delivery
+time includes queueing and compilation. The time from receipt to linking
+can include a long wait for a parked guest to return to the page.
 
 Use `--interpreter` to keep the same setup and postpone all Tier 1
 compilation for a diagnostic run. This uses the same pre-promotion mode

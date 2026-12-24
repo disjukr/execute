@@ -1,9 +1,31 @@
 // SPDX-License-Identifier: MIT
 import {readFileSync} from "node:fs";
 import {createServer} from "node:http";
+import {join} from "node:path";
 import {withDesktopBrowser} from "../lib/tests/desktop-browser.mjs";
 
-async function workerMain({dlls,peer,detail}) {
+// Use a separate event loop, as in the Windows process server. A busy
+// CPU worker may not yield to promises until a message is signalled.
+async function startBroker({data:{module,jitNotifications}}) {
+  const cpu={jitNotifications,postMessage:message=>postMessage(message)};
+  if (module) {
+    const {createPulmuBaselineBroker}=await import("/process/pulmu-baseline.js");
+    const {createPulmuCompiler}=await import("/pulmu/scheduler.js");
+    const broker=createPulmuBaselineBroker(createPulmuCompiler(()=>{
+      const worker=new Worker("/pulmu-compiler-worker.js");
+      worker.postMessage({kind:"pulmuInit",module});
+      return worker;
+    }));
+    onmessage=({data})=>broker.handle(cpu,data);
+  } else {
+    const {createSharedJitCache}=await import("/browser/shared-jit.js");
+    const update=createSharedJitCache(()=>[cpu]);
+    onmessage=({data})=>update(cpu,data);
+  }
+  postMessage({ready:true});
+}
+
+async function workerMain({dlls,peer,detail,background}) {
   const {prepare,launch}=await import("/runner.mjs");
   const read=async path=>{
     const response=await fetch(path);
@@ -16,6 +38,25 @@ async function workerMain({dlls,peer,detail}) {
       source:new TextDecoder().decode(await read("/source"+i))}));
   }
   const probe=detail ? new WebAssembly.Module(await read("/probe")) : undefined;
+  const client=background && (await import("/process/pulmu-baseline.js")).createPulmuBaselineClient;
+  async function open(module) {
+    const worker=new Worker("/broker.mjs",{type:"module"});
+    const jitNotifications=new Int32Array(new SharedArrayBuffer(4));
+    const send=(...args)=>worker.postMessage(...args);
+    const broker={baseline:module && client(send),send,close:()=>worker.terminate(),
+      hasNotifications:()=>Atomics.load(jitNotifications,0)>0};
+    await new Promise((resolve,reject)=>{
+      worker.onerror=event=>reject(Error(event.message));
+      worker.onmessage=({data})=>data.ready ? resolve() : reject(Error(data.error));
+      send({module,jitNotifications});
+    });
+    worker.onmessage=({data})=>{
+      if (module) broker.baseline.receive(data);
+      else broker.receive(data);
+      Atomics.sub(jitNotifications,0,1);
+    };
+    return broker;
+  }
   const libraries=Object.fromEntries(await Promise.all(dlls.map(async name=>[name,await read("/"+name)])));
   let previous,file;
   onmessage=async ({data:[name,index,trace]})=>{
@@ -24,7 +65,10 @@ async function workerMain({dlls,peer,detail}) {
         file=await read("/case/"+name);
         previous=name;
       }
-      postMessage({result:await launch(engines[index],file,libraries,trace ? probe : undefined,peer)});
+      const broker=background ? await open(engines[index].cpuCompiler) : undefined;
+      try {
+        postMessage({result:await launch(engines[index],file,libraries,trace ? probe : undefined,peer,broker)});
+      } finally { broker?.close(); }
     } catch(e) {
       postMessage({error:String(e.stack??e)});
     }
@@ -44,11 +88,20 @@ function connect() {
   return sample();
 }
 
-export async function inBrowser({engines,files,libraries,probe,peer},measure) {
+export async function inBrowser({engines,files,libraries,probe,peer,background},measure) {
   // A fixed allowlist keeps paths outside this benchmark off the server.
   const assets=new Map([["/",["text/html","<!doctype html><title>Tier 1</title>"]],
     ["/runner.mjs",["text/javascript",readFileSync(new URL("./tier1-runner.mjs",import.meta.url))]]]);
-  const config={dlls:Object.keys(libraries),detail:!!probe,peer};
+  const config={dlls:Object.keys(libraries),detail:!!probe,peer,background};
+  if (background) {
+    for (const name of ["process/pulmu-baseline.js","process/pulmu-pages.js","process/pulmu-page-cache.js",
+      "pulmu/scheduler.js","browser/shared-jit.js"])
+      assets.set("/"+name,["text/javascript",readFileSync(new URL("../lib/"+name,import.meta.url))]);
+    assets.set("/broker.mjs",["text/javascript",
+      "onmessage=e=>("+startBroker+")(e).catch(e=>postMessage({error:String(e.stack??e)}));"]);
+    assets.set("/pulmu-compiler-worker.js",["text/javascript",
+      readFileSync(join(engines[1].root,"assets/pulmu-compiler-worker.js"))]);
+  }
   assets.set("/worker.mjs",["text/javascript",
     "("+workerMain+")("+JSON.stringify(config)+").catch(e=>postMessage({error:String(e.stack??e)}));"]);
   const binary=(key,bytes)=>assets.set(key,["application/octet-stream",bytes]);

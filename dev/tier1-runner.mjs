@@ -21,7 +21,7 @@ export function prepare({image,standalone,source}) {
   return {module,cpuCompiler,run,create};
 }
 
-export async function launch({module,cpuCompiler,run,create},file,libraries,probe,withPeer) {
+export async function launch({module,cpuCompiler,run,create},file,libraries,probe,withPeer,broker) {
   const pending=new Map(),slices=[];
   let core,stats,modules=0,bytes=0,calls=0,handbacks=0;
   const execution={attach(c){core=c;},beginMapping:noop,endMapping:noop,
@@ -45,14 +45,21 @@ export async function launch({module,cpuCompiler,run,create},file,libraries,prob
   } : undefined;
   // One producer and one subscriber. Publication already queues its
   // module, so a following request for that generation needs no reply.
+  if (broker) broker.receive=message=>pending.set(message.slot,message);
   const jit={
+    baseline:broker?.baseline,
     publish({slot,generation,bytes:code}) {
       check(!cpuCompiler);
       bytes+=code.length;
+      if (broker) return broker.send({kind:"jitCompile",slot,generation,bytes:code},[code.buffer]);
       pending.set(slot,{generation,module:new WebAssembly.Module(code)});
     },
-    request:noop,retire({slot}) { pending.set(slot,null); },
-    hasNotifications:()=>false,
+    request:noop,
+    retire({slot,generation}) {
+      if (broker) return broker.send({kind:"jitRetire",slot,generation});
+      pending.set(slot,null);
+    },
+    hasNotifications:broker?.hasNotifications??(()=>false),
     traceCpu:probe && cpuCompiler ? event=>{if (event.final) stats=event;} : undefined,
     install(c) {
       if (peer && !slices.length) {
@@ -106,7 +113,7 @@ export async function launch({module,cpuCompiler,run,create},file,libraries,prob
     const hostEntries=thunks.reduce((n,e)=>n+e.calls,0n);
     equal(stats.precompiledRetired,hostRetired,"Unexpected DLL pack");
     const retired=Number(stats.retired-hostRetired);
-    return {charged,modules:stats.installed,calls:Number(stats.calls-hostEntries),retired,
+    return {charged,modules:stats.installed,calls:Number(stats.calls-hostEntries),retired,baseline:stats.baseline,
       hostCalls:Number(stats.builtinCalls),hostRetired:Number(hostRetired),outsideJit:charged-retired};
   }
   // Sample at normal slice boundaries. Exclude startup and shutdown from

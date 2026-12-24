@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Compare the shipping process adapters with identical
 // Windows programs. No Pulmu broker, higher-tier compiler or DLL pack.
-// The in-process broker compiles synchronously and installs on the next
-// worker slice. Use dev:helltaker --tier1 for real asynchronous workers.
+// The in-process control compiles synchronously. --async uses the
+// production broker for each CPU and a fresh pool for each launch.
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {createHash} from "node:crypto";
@@ -64,6 +64,10 @@ async function compare(name,file,sample,rounds,detail,reverse) {
         assert.equal(summary.trace.modules,0,name+" installed JIT code");
         assert.equal(summary.trace.calls,0,name+" entered JIT code");
         if (i===1) assert.equal(summary.trace.retired,0,name+" retired JIT instructions");
+      } else if (options.async) {
+        // A short program can exit with all its jobs still in flight.
+        if (name==="hot") assert(summary.trace.calls>0,name+" did not enter the asynchronous JIT");
+        if (i===1) assert.equal(summary.trace.baseline.failed,0,name+" failed compilation");
       } else if (!cold.includes(name) && !startup.includes(name)) {
         assert(summary.trace.calls>0,name+" did not enter the JIT");
       }
@@ -75,13 +79,14 @@ async function compare(name,file,sample,rounds,detail,reverse) {
 const {values:options,positionals}=parseArgs({allowPositionals:true,options:{
   kwemu:{type:"string"},pulmu:{type:"string"},rounds:{type:"string"},out:{type:"string"},peer:{type:"boolean"},
   all:{type:"boolean"},controls:{type:"boolean"},cold:{type:"boolean"},startup:{type:"boolean"},fanout:{type:"boolean"},scene:{type:"boolean"},
-  browser:{type:"boolean"},handlers:{type:"boolean"},interpreter:{type:"boolean"},detail:{type:"boolean"},help:{type:"boolean"},
+  browser:{type:"boolean"},async:{type:"boolean"},handlers:{type:"boolean"},interpreter:{type:"boolean"},detail:{type:"boolean"},help:{type:"boolean"},
 }});
 if (options.help) {
   console.log("node dev/bench-tier1.mjs [--kwemu DIR] [--pulmu DIR] [--rounds N] [--detail] [--peer] [--browser] [--interpreter] [--out JSON] [--all | --controls | --cold | --startup | --fanout | --scene | --handlers | CASE...]\n"+
     "Both directories must be built with --with-tests. Omit to use the Windows development runtimes.\n"+
     "--detail uses wat2wasm for a separate call-count run. --all runs "+fixtures.join(", ")+".\n"+
     "--browser measures the same binaries in a dedicated headless Chrome worker.\n"+
+    "--async uses Chrome and the asynchronous Tier 1 brokers for both CPUs.\n"+
     "--interpreter keeps both engines on their normal pre-JIT paths.\n"+
     "--peer registers a suspended guest thread in both processes before timing. Only the main thread runs.\n"+
     "--controls uses Zig to vary one factor at a time. Cases include "+controls.join(", ")+".\n"+
@@ -91,6 +96,7 @@ if (options.help) {
     "--handlers dispatches to varied Win64 functions with conditional writes. Cases include "+handlers.join(", ")+".\n"+
     "--scene updates a Win64 scene graph in three traversal modes. Cases include "+scene.join(", ")+".");
 } else {
+  if (options.async && options.interpreter) throw Error("Choose --async or --interpreter.");
   const rounds=Number(options.rounds??6);
   if (!Number.isSafeInteger(rounds)||rounds<1) throw Error("Expected a positive integer for --rounds");
   const groups={all:fixtures,controls,cold,startup,fanout,scene,handlers};
@@ -108,7 +114,7 @@ if (options.help) {
   const libraries=Object.fromEntries(["kernelbase","ucrtbase","shlwapi","gdi32","user32","ole32",
     "combase","rpcrt4","version","oleaut32","shell32"].map(name=>
       [name+".dll",readFileSync(join(engines[0].root,"assets",name+".dll"))]));
-  const report={cpu:cpus()[0].model,rounds,peer:!!options.peer,interpreter:!!options.interpreter,
+  const report={cpu:cpus()[0].model,rounds,peer:!!options.peer,interpreter:!!options.interpreter,async:!!options.async,
     engines:engines.map(({root,sha256})=>({root,sha256})),results:[]};
   const files=new Map(cases.map(name=>{
     const path="tests/"+(name==="pulmu"?name:"pulmu-"+name)+".exe";
@@ -126,8 +132,8 @@ if (options.help) {
       report.results.push(row);
     }
   }
-  if (options.browser) {
-    await inBrowser({engines,files,libraries,probe,peer:report.peer},measure);
+  if (options.browser || options.async) {
+    await inBrowser({engines,files,libraries,probe,peer:report.peer,background:report.async},measure);
   } else {
     const prepared=engines.map(prepare);
     const trace=probe && new WebAssembly.Module(probe);
