@@ -339,6 +339,37 @@ fn shift(
 }
 
 ///|
+/// As with the lifted TrapIf, an unmasked exception stops before
+/// either the destination lane or the sticky status is committed.
+fn Cpu::scalar_math(
+  self : Cpu,
+  pc : UInt64,
+  desc : Int32,
+  dest : Int32,
+  mask : UInt64,
+  a : UInt64,
+  b : UInt64,
+) -> Bool {
+  let v = self.values
+  let control = v[@ir.MXCSR]
+  let ordinary = @fp.sticky_result(desc, a, b, control)
+  let result = if ordinary != 0xffffffffffffffffUL {
+    ordinary
+  } else {
+    let (bits, meta) = @fp.apply(desc, a, 0UL, b, 0UL, control)
+    let status = meta >> 16
+    if (status & ((control >> 7) ^ 63UL)) != 0UL {
+      self.stop = Trap(19, pc)
+      return false
+    }
+    v[@ir.MXCSR] = control | status
+    bits
+  }
+  v[dest] = (v[dest] & mask.lnot()) | (result & mask)
+  true
+}
+
+///|
 /// Common Win64 warmup instructions need no graph. Commit registers
 /// only after every faulting operand has succeeded.
 fn Cpu::direct(
@@ -409,17 +440,9 @@ fn Cpu::direct(
         _ => return Graph
       }
       let a = if op is FSqrt { b } else { v[dest] & mask }
-      // As with the lifted TrapIf, an unmasked exception stops before
-      // either the destination lane or the sticky status is committed.
-      let control = v[@ir.MXCSR]
-      let (bits, meta) = @fp.apply(desc, a, 0UL, b, 0UL, control)
-      let status = meta >> 16
-      if (status & ((control >> 7) ^ 63UL)) != 0UL {
-        self.stop = Trap(19, v[@ir.PC])
+      if !self.scalar_math(v[@ir.PC], desc, dest, mask, a, b) {
         return Faulted
       }
-      v[@ir.MXCSR] = control | status
-      v[dest] = (v[dest] & mask.lnot()) | (bits & mask)
     }
     ScalarMove(Xmm(i), Xmm(j), clear) => {
       let slot = @ir.XMM + i * 2

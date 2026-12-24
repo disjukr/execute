@@ -93,6 +93,7 @@ priv enum Action {
   Shift(@x86.ShiftKind, Int32, Int32, Int32, UInt64)
   Multiply(Int32, Int32, Int32, Int32, UInt64)
   MoveIf(Int32, Int32, Int32, Int32)
+  Scalar(UInt64, Int32, Int32, Int32, Int32, UInt64)
   SetIf(Int32, Int32)
   Nop
   Lifted(UInt64, (Int32, Int32, Int32)?)
@@ -206,6 +207,22 @@ fn prepare(ins : @x86.Instruction, pc : UInt64, next : UInt64) -> Action {
     SignedProduct(Reg(i), Reg(j), Imm(n)) =>
       Multiply(i, w, j, -1, n & @ir.mask(w))
     MoveIf(cc, Reg(i), Reg(j)) => MoveIf(cc, i, j, w)
+    FloatMath(op, i, Xmm(j), true) if @ir.scalar_arithmetic(op, w) is Some(desc) => {
+      let dst = @ir.XMM + 2 * i
+      let src = @ir.XMM + 2 * j
+      Scalar(
+        pc,
+        desc,
+        dst,
+        if op is FSqrt {
+          src
+        } else {
+          dst
+        },
+        src,
+        @ir.mask(w),
+      )
+    }
     SetIf(cc, Reg(i)) => SetIf(cc, i)
     Nop => Nop
     _ => Other(pc, next, ins)
@@ -504,6 +521,18 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
       MoveIf(cc, dst, src, bits) =>
         write_gpr(v, dst, bits, if taken(v, cc) { v[src] } else { v[dst] })
       SetIf(cc, dst) => write_gpr(v, dst, 8, taken(v, cc).to_uint64())
+      Scalar(pc, desc, dst, left, right, mask) =>
+        if !self.scalar_math(
+            pc,
+            desc,
+            dst,
+            mask,
+            v[left] & mask,
+            v[right] & mask,
+          ) {
+          v[@ir.PC] = pc
+          return i.to_uint64()
+        }
       Nop => ()
       Transfer(pc, base, low, code, regs, adjust) => {
         guard bus.transfer is Some(transfer) &&

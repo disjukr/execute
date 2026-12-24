@@ -1,6 +1,25 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+fn check_sticky(
+  desc : Int32,
+  a : UInt64,
+  b : UInt64,
+  control : UInt64,
+  result : UInt64,
+  flags : UInt64,
+) -> Unit raise {
+  // Setting the sticky bit does not change the precise result. The
+  // shortcut may only omit a precision exception that is masked.
+  let fast = sticky_result(desc, a, b, control | 0x20UL)
+  if fast != 0xffffffffffffffffUL {
+    assert_eq(control & 0x7000UL, 0x1000UL)
+    assert_eq(fast, result)
+    assert_true(flags == 0UL || flags == INEXACT.to_uint64() << 16)
+  }
+}
+
+///|
 test "binary64 arithmetic and conversions match complete exception metadata" {
   let operations = [
     code(COPY, F32, F32, F64, sse=true),
@@ -17,6 +36,7 @@ test "binary64 arithmetic and conversions match complete exception metadata" {
       let (ref_lo, ref_flags) = precise(desc, a, 0UL, b, 0UL, control)
       assert_eq(lo, ref_lo)
       assert_eq(flags, ref_flags)
+      check_sticky(desc, a, b, control, ref_lo, ref_flags)
     }
   }
   let cases : Array[UInt64] = [
@@ -85,6 +105,7 @@ test "binary32 shortcut agrees with full results and sticky exceptions" {
       let (ref_lo, ref_flags) = precise(desc, a, 0UL, b, 0UL, control)
       assert_eq(lo, ref_lo)
       assert_eq(flags, ref_flags)
+      check_sticky(desc, a, b, control, ref_lo, ref_flags)
     }
   }
   let cases : Array[UInt64] = [

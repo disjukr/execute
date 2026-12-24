@@ -27,7 +27,12 @@ fn normal_or_zero64(magnitude : UInt64) -> Bool {
 /// and square root, test the inverse multiplication for both equality
 /// and exactness. A rounded product can equal the input even when the
 /// quotient or root was inexact.
-fn nearest64(op : Int32, a : UInt64, b : UInt64) -> (UInt64, UInt64) {
+fn nearest64(
+  op : Int32,
+  a : UInt64,
+  b : UInt64,
+  sticky~ : Bool = false,
+) -> (UInt64, UInt64) {
   let ax = a & 0x7fffffffffffffffUL
   let ay = b & 0x7fffffffffffffffUL
   if !normal_or_zero64(ax) || !normal_or_zero64(ay) {
@@ -51,6 +56,9 @@ fn nearest64(op : Int32, a : UInt64, b : UInt64) -> (UInt64, UInt64) {
     }
     return (0xffffffffffffffffUL, 0UL)
   }
+  if sticky {
+    return (word, 0UL)
+  }
   let exact = match op {
     ADD => if ax >= ay { z - x == y } else { z - y == x }
     SUB => if ax >= ay { x - z == y } else { z + y == x }
@@ -65,7 +73,12 @@ fn nearest64(op : Int32, a : UInt64, b : UInt64) -> (UInt64, UInt64) {
 /// Common SSE arithmetic with round-to-nearest-even. Pack the low word
 /// and the exception metadata into one integer. All ones delegates to
 /// the full implementation for NaN selection, unusual exponents, etc.
-fn nearest32(op : Int32, a : Int32, b : Int32) -> UInt64 {
+fn nearest32(
+  op : Int32,
+  a : Int32,
+  b : Int32,
+  sticky~ : Bool = false,
+) -> UInt64 {
   let ax = a & 0x7fffffff
   let ay = b & 0x7fffffff
   if ax >= 0x7f800000 ||
@@ -94,6 +107,9 @@ fn nearest32(op : Int32, a : Int32, b : Int32) -> UInt64 {
     }
     return 0xffffffffffffffffUL
   }
+  if sticky {
+    return word
+  }
   // Products of two binary32 significands fit exactly in binary64.
   // For sums, subtract the larger input from the rounded result. This
   // also detects an addend too small to affect even a binary64 sum.
@@ -111,5 +127,29 @@ fn nearest32(op : Int32, a : Int32, b : Int32) -> UInt64 {
     word
   } else {
     word | (INEXACT.to_uint64() << 48)
+  }
+}
+
+///|
+/// Compute an ordinary scalar lane when the caller only needs the
+/// result. Precision must already be sticky and masked. All other
+/// exceptions, rounding modes and boundary cases use the full evaluator.
+pub fn sticky_result(
+  desc : Int32,
+  a : UInt64,
+  b : UInt64,
+  control : UInt64,
+) -> UInt64 {
+  let op = desc & 31
+  guard (control & 0x7020UL) == 0x1020UL && op >= ADD && op <= SQRT else {
+    return 0xffffffffffffffffUL
+  }
+  if desc == code(op, F32, F32, F32, sse=true) {
+    nearest32(op, a.to_int(), b.to_int(), sticky=true)
+  } else if desc == code(op, F64, F64, F64, sse=true) {
+    let (n, _) = nearest64(op, a, b, sticky=true)
+    n
+  } else {
+    0xffffffffffffffffUL
   }
 }
