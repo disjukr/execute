@@ -90,14 +90,14 @@ export class Compiler {
 
   // Load the origin last. Its base is the relocation anchor for all
   // emitted code, including calls made through a different page.
-  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode }) {
+  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch }) {
     const vm = this.#vm;
     let end = bytes.length;
     try {
       for (let i = windows.length - 1; i >= 0; --i) {
         const { base, length } = windows[i];
         this.load(bytes.subarray(end - length, end), base, longMode);
-        vm.regionPage();
+        vm.regionPage(Number(!!atomicEpoch));
         end -= length;
       }
       for (let i = 0; i < edges.length; i += 2) vm.regionJump(edges[i], edges[i+1]);

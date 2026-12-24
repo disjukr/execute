@@ -230,10 +230,14 @@ fn Code::link(
       c.raw(b"\x5a\x04\x40")
     }
     if indirect || (fixed is Some(goal) && goal - base >= 4096UL) {
-      if epoch_address != 0UL {
-        // Only private modules carry this address. Reading it cannot
-        // enter the host or wait for another lock.
-        c.lit(epoch_address)
+      if c.epoch_global || epoch_address != 0UL {
+        // Both forms read the CPU's reserved epoch word without
+        // entering the host or waiting for another lock.
+        if c.epoch_global {
+          c.raw(b"\x23\x00")
+        } else {
+          c.lit(epoch_address)
+        }
         c.raw(b"\xfe\x11\x03\x00")
       } else {
         c.publish_word()

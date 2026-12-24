@@ -8,6 +8,7 @@ priv struct Code {
   shared : Bool
   versioned : Bool
   paged : Bool
+  epoch_global : Bool
   short_access : Bool
   // Whether the current block can own stripes across instructions.
   mut batch : Bool
@@ -48,6 +49,7 @@ fn Code::new(
   shared~ : Bool = false,
   versioned~ : Bool = false,
   paged~ : Bool = false,
+  epoch_global~ : Bool = false,
   short_access~ : Bool = false,
   batch~ : Bool = false,
   stripes~ : StripePlan = Single,
@@ -60,6 +62,7 @@ fn Code::new(
     shared,
     versioned,
     paged,
+    epoch_global,
     short_access,
     batch,
     stripes,
@@ -276,7 +279,7 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   let guard_type = move_index + 1 + three_args.to_int() + wide.to_int()
   types.op(guard_type + 2 * guards.to_int())
   types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
-  imports.op(imported + 1)
+  imports.op(imported + 1 + self.epoch_global.to_int())
   if self.paged {
     types.raw(b"\x60\x02\x7e\x7f\x01\x7e")
     imports.raw(b"\x03env\x04page\x00\x01")
@@ -341,6 +344,11 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   }
   m.op(1)
   m.payload(types)
+  if self.epoch_global {
+    // Immutable i64 global 0. The importing CPU supplies its own word;
+    // function indices and the shared-memory descriptor are unchanged.
+    imports.raw(b"\x03env\x0cepochAddress\x03\x7e\x00")
+  }
   imports.memory(maximum, private_memory~)
   m.op(2)
   m.payload(imports)

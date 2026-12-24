@@ -36,9 +36,13 @@ let process_epoch : Ref[UInt64] = Ref(0UL)
 let region_pages : Map[UInt64, @ir.Image] = Map([])
 
 ///|
+let region_atomic : Ref[Bool] = Ref(false)
+
+///|
 #export_name("regionPage")
-pub fn region_page() -> Unit {
+pub fn region_page(atomic_epoch : Bool) -> Unit {
   region_pages[session.image.base] = session.image
+  region_atomic.val = atomic_epoch
 }
 
 ///|
@@ -53,6 +57,7 @@ pub fn region_jump(from : UInt64, to : UInt64) -> Unit {
 #export_name("clearRegion")
 pub fn clear_region() -> Unit {
   region_pages.clear()
+  region_atomic.val = false
 }
 
 ///|
@@ -286,6 +291,7 @@ pub fn compile(
       maximum,
       optimize=tier >= 2,
       epoch_address=process_epoch.val,
+      epoch_global=regional && region_atomic.val,
       outline~,
       series~,
       deopt=paged && deopt,

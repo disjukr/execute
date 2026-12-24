@@ -773,7 +773,8 @@ export class PagedCpu {
       bytes.set(code, offset);
       offset += code.length;
     }
-    const message = {bytes, entries, windows, edges, maximum:this.#maximum, longMode:this.#longMode,
+    const message = {bytes, entries, windows, edges, atomicEpoch:!!this.#env.epochAddress,
+      maximum:this.#maximum, longMode:this.#longMode,
       shared:this.#options.soleThread ? false : this.#options.shared};
     let ticket, active = true;
     function release() {

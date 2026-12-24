@@ -455,6 +455,7 @@ pub fn emit(
   maximum : UInt64,
   optimize~ : Bool = false,
   epoch_address~ : UInt64 = 0UL,
+  epoch_global~ : Bool = false,
   outline~ : Bool = false,
   series~ : @optimize.Series? = None,
   parameters~ : Int32 = 0,
@@ -504,6 +505,7 @@ pub fn emit(
   let stripes = banks.unwrap_or(Single)
   let c = Code::new(
     compact=true,
+    epoch_global~,
     shared~,
     versioned~,
     paged~,
