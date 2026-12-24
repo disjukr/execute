@@ -37,9 +37,8 @@ fn compact(
 ) -> @ir.Step {
   let size = @ir.SLOTS + s.nodes.length()
   let live = FixedArray::make(size, false)
-  fn mark(id : Int32) -> Int32 {
+  fn mark(id : Int32) -> Unit {
     live[id] = true
-    id
   }
   for (_, v) in s.writes {
     live[v] = true
@@ -57,7 +56,7 @@ fn compact(
       }
     }
     if live[@ir.SLOTS + i] {
-      ignore(map_inputs(n, mark))
+      n.each_input(mark)
     }
   }
   let mapping = FixedArray::make(size, 0)

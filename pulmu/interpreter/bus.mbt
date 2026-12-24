@@ -42,8 +42,10 @@ fn record_replay(
   counters[6] += batched
   if run.banks == @ir.ALL_STATE {
     counters[7] += retired
-  } else if run.banks != @ir.SCALAR_STATE {
+  } else if (run.banks & @ir.VECTOR_STATE) != 0 {
     counters[8] += retired
+  } else if (run.banks & @ir.SYSTEM_STATE) != 0 {
+    counters[12] += retired
   }
   counters[9] += 1UL
   if retired < run.size {

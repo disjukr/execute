@@ -22,23 +22,14 @@ pub(all) struct Plan {
 fn arguments(block : @cfg.Block) -> Array[Int32] {
   let seen = FixedArray::make(@ir.OF + 1, false)
   let args = []
-  fn use_arg(id : Int32) -> Int32 {
+  fn use_arg(id : Int32) -> Unit {
     if id <= @ir.OF && id != @ir.PC && !seen[id] {
       seen[id] = true
       args.push(id)
     }
-    id
   }
   for step in block.steps {
-    for n in step.nodes {
-      ignore(map_inputs(n, use_arg))
-    }
-    for store in step.stores {
-      ignore(use_arg(store.value))
-    }
-    for (_, value) in step.writes {
-      ignore(use_arg(value))
-    }
+    step.each_input(use_arg)
     for (slot, _) in step.writes {
       if slot <= @ir.OF {
         seen[slot] = true

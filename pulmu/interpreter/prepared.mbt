@@ -25,6 +25,7 @@ priv struct Run {
   mut check_at : Int32
   steps : FixedArray[Action]
   banks : Int32
+  work : Int32
   size : UInt64
   branches : Bool
   exit : Exit
@@ -437,6 +438,8 @@ fn WarmPage::record(
   let mut at = pc
   let mut tail : Exit? = None
   let steps = []
+  let mut banks = @ir.SCALAR_STATE
+  let mut complex = false
   while at - self.image.base < 4096UL && self.image.known(at) is Some(fetched) {
     match fetched {
       Lifted(step) => {
@@ -445,6 +448,8 @@ fn WarmPage::record(
         }
         // Retain only the address so promotion can release the graph.
         steps.push(Lifted(at))
+        banks = banks | step.state_banks()
+        complex = true
         at = step.next
       }
       Decoded(ins) => {
@@ -472,7 +477,6 @@ fn WarmPage::record(
   }
   let repeat = repetition(steps, exit, pc, transfers)
   simplify_flags(steps)
-  let mut banks = @ir.SCALAR_STATE
   for action in steps {
     match action {
       Copy(dst, src, _) if dst >= @ir.XMM || src >= @ir.XMM =>
@@ -486,10 +490,9 @@ fn WarmPage::record(
       | ShuffleDwords(_, _, _, _, _)
       | Scalar(_, _, _, _, _, _)
       | Packed(_, _, _, _, _, _) => banks = banks | @ir.VECTOR_STATE
-      Other(_, _, _) | Lifted(_) => {
-        banks = @ir.ALL_STATE
-        break
-      }
+      // The direct path pulls any missing vector bank itself. If it
+      // needs a graph, advance() resumes at the unretired instruction.
+      Other(_, _, _) => complex = true
       _ => ()
     }
   }
@@ -502,6 +505,7 @@ fn WarmPage::record(
     },
     steps: FixedArray::makei(steps.length(), i => steps[i]),
     banks,
+    work: steps.length() + branches.to_int() + (if complex { 8 } else { 0 }),
     size: steps.length().to_uint64() + branches.to_uint64(),
     branches,
     exit,

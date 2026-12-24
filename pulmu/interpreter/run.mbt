@@ -258,9 +258,7 @@ pub fn Cpu::run(
       // score may nominate a compile, never supply a target or retire
       // instructions. Preserve the actual local counts for discovery.
       if count >= run.check_at && threshold > 0 && bus.heat is Some(charge) {
-        let work = size.to_int() +
-          (if run.banks == @ir.ALL_STATE { 8 } else { 0 })
-        let next = charge(pc, count, work, threshold)
+        let next = charge(pc, count, run.work, threshold)
         if next <= count {
           self.stop = Promote
           return retired
@@ -481,12 +479,17 @@ fn Cpu::advance(
     }
     match op {
       Graph => {
-        // A lifted instruction can read any bank. Cold decoded integer
-        // paths and the precise tail of a prepared run only need GPRs.
-        if self.loaded != @ir.ALL_STATE && self.bus is Some(bus) {
-          self.ensure_state(bus, @ir.ALL_STATE)
-        }
         let step = image.resolve(pc, fetched, retain, self.scratch)
+        // A lifted instruction can refer to any bank, even via a
+        // store source. Keep the reference path independent.
+        if self.loaded != @ir.ALL_STATE && self.bus is Some(bus) {
+          let banks = if direct && image.long_mode {
+            step.state_banks()
+          } else {
+            @ir.ALL_STATE
+          }
+          self.ensure_state(bus, banks)
+        }
         entry = step.branches
         let ok = self.execute(step)
         self.release()

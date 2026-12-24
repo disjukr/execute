@@ -17,9 +17,9 @@ export function pulmuTimings({threads,entries},limit) {
     if (!t || t.length!==21) continue;
     const clock=t[20].samples ? t[20].ns/t[20].samples : 0;
     clocks.set(thread,clock);
-    const {prepared=0,pendingPrepared=0,batched=0,fullState=0,vectorState=0,liftedAttempts=0}=row.transfers??{};
+    const {prepared=0,pendingPrepared=0,batched=0,fullState=0,vectorState=0,systemState=0,liftedAttempts=0}=row.transfers??{};
     workers.push({thread,cpuMs,serviceMs,installMs,clockNs:clock,
-      interpreted:String(BigInt(row.charged)-BigInt(row.retired)),prepared,pendingPrepared,batched,fullState,vectorState,liftedAttempts});
+      interpreted:String(BigInt(row.charged)-BigInt(row.retired)),prepared,pendingPrepared,batched,fullState,vectorState,systemState,liftedAttempts});
     for (let i=0;i<4;i++) {
       const {calls,retired}=t[i];
       if (calls) bodies.push({thread,tier:tiers[i],calls,sampledRetired:retired,...estimate(clock,t[i])});

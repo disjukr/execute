@@ -43,9 +43,8 @@ fn pure_integer(n : @ir.Node) -> Bool {
 fn replaced(steps : Array[@ir.Step]) -> Int32 {
   let mut unread = -1
   let mut killed = 0
-  fn use_value(id : Int32) -> Int32 {
+  fn use_value(id : Int32) -> Unit {
     unread = unread & write_bit(id).lnot()
-    id
   }
   for s in steps {
     if s.barrier || !s.stores.is_empty() || s.event is Some(_) {
@@ -53,12 +52,12 @@ fn replaced(steps : Array[@ir.Step]) -> Int32 {
     }
     for n in s.nodes {
       guard pure_integer(n) else { return killed }
-      ignore(map_inputs(n, use_value))
+      n.each_input(use_value)
     }
     let mut mask = 0
     for (slot, v) in s.writes {
       mask = mask | write_bit(slot)
-      ignore(use_value(v))
+      use_value(v)
     }
     killed = killed | (mask & unread)
     if s.branches || mask >> @ir.CF != 0 {
@@ -124,9 +123,8 @@ pub fn exit_flags(
   let late = s.writes.filter(p => (write_bit(p.0) & mask) != 0)
   let live = s.writes.filter(p => (write_bit(p.0) & mask) == 0)
   let early = FixedArray::make(@ir.SLOTS + s.nodes.length(), false)
-  fn mark(id : Int32) -> Int32 {
+  fn mark(id : Int32) -> Unit {
     early[id] = true
-    id
   }
   for (_, id) in live {
     early[id] = true
@@ -142,7 +140,7 @@ pub fn exit_flags(
       guard pure_integer(n) else { return None }
     }
     if early[@ir.SLOTS + i] {
-      ignore(map_inputs(n, mark))
+      n.each_input(mark)
     } else if !(n is (Literal(_) | CodeAddress(_))) {
       saving = true
     }

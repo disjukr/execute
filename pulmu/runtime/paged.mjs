@@ -278,6 +278,7 @@ export class PagedCpu {
       restores:read(8), saves:read(9), loaded:read(10), stored:read(11),
       prepared:read(12), pendingPrepared:read(13), batched:read(14), fullState:read(15),
       vectorState:read(16), replays:read(17), partialReplays:read(18), liftedAttempts:read(19),
+      systemState:read(20),
       trials:this.#trials, reverted:this.#reverted};
   }
 

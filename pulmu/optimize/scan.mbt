@@ -81,17 +81,16 @@ pub fn scan(s : @ir.Step) -> Scan? {
   // A carried flag would need its intermediate value after a skip.
   // The only loop-carried input allowed here is the induction variable.
   let mut safe = true
-  fn check(id : Int32) -> Int32 {
+  fn check(id : Int32) -> Unit {
     if id >= @ir.PC && id < @ir.SLOTS {
       safe = false
     }
-    id
   }
   let delta = FixedArray::make(@ir.SLOTS + s.nodes.length(), 0UL)
   delta[index] = increment
   for k, n in s.nodes {
     let id = @ir.SLOTS + k
-    ignore(map_inputs(n, check))
+    n.each_input(check)
     match n {
       Check(_, _, _, _) if id == ptr =>
         if delta[addr] != width.to_uint64() {

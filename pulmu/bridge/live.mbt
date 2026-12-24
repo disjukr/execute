@@ -189,7 +189,7 @@ pub fn connect(
     shared,
     versioned,
     copies: if trace {
-      Some(FixedArray::make(12, 0UL))
+      Some(FixedArray::make(13, 0UL))
     } else {
       None
     },
