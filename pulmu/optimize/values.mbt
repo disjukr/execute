@@ -194,6 +194,7 @@ fn Values::fold(self : Values, n : @ir.Node) -> Int32 {
         return self.add(Literal(@ir.quotient(h, l, divisor)))
       }
     Bin(op, a, b) => return self.binary(op, a, b)
+    TrapIf(a, 21) if self.bits(a).may == 0UL => return self.add(Literal(0UL))
     Lanes(op, w, a, b) => {
       if a == b && op is (Xor | Sub | Greater | AndNot) {
         return self.add(Literal(0UL))

@@ -14,6 +14,42 @@ fn sequence(code : Bytes) -> Array[@ir.Step] {
 }
 
 ///|
+test "fully masked x87 arithmetic fuses logical rotations and preserves a checked load" {
+  // fld dword [rbx] / fld1 / faddp st1,st0 / fxch st1 / fstp st1
+  let steps = sequence(b"\xd9\x03\xd9\xe8\xde\xc1\xd9\xc9\xdd\xd9")
+  for parts in [@optimize.baseline(steps), @optimize.optimize(steps)] {
+    let (end, body) = @optimize.masked_x87(steps, parts, 0).unwrap()
+    assert_eq(end, 5)
+    assert_eq(body.pc, 0UL)
+    assert_eq(body.next, 10UL)
+    assert_false(body.nodes.any(n => n is TrapIf(_, _)))
+    assert_eq(body.nodes.filter(n => n is Check(_, _, _, _)).length(), 1)
+    assert_true(body.nodes.any(n => n is Load(_, 0, 4)))
+    for slot in [@ir.FIP, @ir.FDP, @ir.FOP, @ir.FSW, @ir.FTW] {
+      assert_true(body.writes.any(w => w.0 == slot))
+    }
+    assert_true(body.writes.filter(w => w.0 >= @ir.ST).length() < 16)
+  }
+}
+
+///|
+test "masked x87 groups end before a new fault, a store or a changed control word" {
+  for
+    code in [
+      b"\xd9\xe8\xd9\x03", // fld1 / fld dword [rbx]
+       b"\xd9\xe8\xd9\x1b", // fld1 / fstp dword [rbx]
+       b"\xd9\xe8\xdb\xe3", // fld1 / fninit
+       b"\xd9\xe8\xd9\x2b", // fld1 / fldcw [rbx]
+       b"\xd9\xe8\xd9\xe0\x90", // an unrelated suffix in the second part
+    ] {
+    let steps = sequence(code)
+    assert_true(
+      @optimize.masked_x87(steps, @optimize.baseline(steps), 0) is None,
+    )
+  }
+}
+
+///|
 test "only a balanced affine address can reuse a translation" {
   fn can_reuse(code : Bytes) -> Bool {
     let parts = @optimize.baseline(

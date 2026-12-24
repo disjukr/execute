@@ -645,6 +645,8 @@ pub fn emit(
     mark(5, 0)
   }
   let mut hoisted = 0
+  let mut x87_groups = 0
+  let mut x87_steps = 0
   let mut pointer_loops = 0
   let mut mixed_blocks = 0
   let mut mixed_stack = 0
@@ -919,6 +921,26 @@ pub fn emit(
           continue
         }
         if series is None && c.short_access && compare is None {
+          if paged &&
+            motion is None &&
+            known is None &&
+            block.steps[fragment.start].writes is [(@ir.FIP, _), ..] &&
+            @optimize.masked_x87(block.steps, parts, i) is Some((until, fused)) {
+            // The block's budget check covers the whole group. An
+            // unmasked control word must replay before the first wait.
+            c.held = false
+            c.value(@ir.FCW)
+            c.lit(63UL)
+            c.op(0x83)
+            c.lit(63UL)
+            c.op(0x52)
+            c.replay_if(depth)
+            c.step(fused, depth, until - i)
+            x87_groups += 1
+            x87_steps += until - i
+            processed = until
+            continue
+          }
           processed = c.float_chain(parts, i, depth)
           if processed > i {
             continue
@@ -1203,6 +1225,9 @@ pub fn emit(
       mark(45, blocks)
       mark(46, groups)
     }
+    mark(48, x87_groups)
+    mark(49, x87_steps)
+    mark(50, c.next_local - 5)
     mark(6, 0)
   }
   let wasm = c.finish(
