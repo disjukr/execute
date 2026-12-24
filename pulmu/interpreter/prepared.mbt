@@ -135,10 +135,14 @@ priv enum Action {
   CopyWide(Int32, Int32)
   ClearWide(Int32)
   ShuffleDwords(Int32, Int32, Int32, Int32, Int32)
-  Store(UInt64, UInt64, Int32, Int32, UInt64, Int32)
+  Store(UInt64, UInt64, Int32, Int32, UInt64, Int32, Int32)
   StoreImmediate(UInt64, UInt64, UInt64, Int32, UInt64, Int32)
   Copy(Int32, Int32, UInt64)
   Set(Int32, UInt64)
+  // Destination, high byte, source (-1 for immediate), source shift,
+  // immediate, source mask and sign bit, final destination width.
+  Field(Int32, Bool, Int32, Int32, UInt64, UInt64, UInt64, Int32)
+  Exchange(Int32, Bool, Int32, Bool, Int32)
   Address(Int32, Int32, UInt64, UInt64)
   AluReg(@x86.Alu, Int32, Int32, Int32)
   AluImm(@x86.Alu, Int32, UInt64, Int32)
@@ -163,7 +167,7 @@ priv enum Action {
   Pop(UInt64, Int32)
   Transfer(UInt64, Int32, UInt64, Int32, UInt64, UInt64)
   Extend(Int32, Int32, UInt64, UInt64, UInt64)
-  ReadExtend(UInt64, Int32, Int32, UInt64, Int32, UInt64, UInt64)
+  ReadExtend(UInt64, Int32, Int32, UInt64, Int32, UInt64, Int32, Bool)
   Unary(@x86.Alu, Int32, Int32)
   AluLoad(UInt64, @x86.Alu, Int32, Int32, UInt64, Int32)
   CompareMem(UInt64, @x86.Alu, Int32, UInt64, Int32, UInt64)
@@ -173,7 +177,7 @@ priv enum Action {
   MoveIf(Int32, Int32, Int32, Int32)
   Scalar(UInt64, Int32, Int32, Int32, Int32, UInt64)
   Packed(UInt64, Int32, Int32, Int32, UInt64, Bool)
-  SetIf(Int32, Int32)
+  SetIf(Int32, Int32, Bool)
   Nop
   Lifted(UInt64)
   Other(UInt64, UInt64, @x86.Instruction)
@@ -230,17 +234,48 @@ fn prepare(ins : @x86.Instruction, pc : UInt64, next : UInt64) -> Action {
   match ins.op {
     Move(Reg(i), Mem(a)) if w >= 32 && flat(a) =>
       Load(pc, i, mode(a), bias(a, next), w / 8)
-    Move(Mem(a), Reg(i)) if flat(a) =>
-      Store(pc, next, i, mode(a), bias(a, next), w / 8)
+    Move(Reg(i) | High(i) as dst, Mem(a)) if flat(a) =>
+      ReadExtend(pc, i, mode(a), bias(a, next), w / 8, 0UL, w, dst is High(_))
+    Move(Mem(a), Reg(i) | High(i) as src) if flat(a) =>
+      Store(
+        pc,
+        next,
+        i,
+        mode(a),
+        bias(a, next),
+        w / 8,
+        if src is High(_) {
+          8
+        } else {
+          0
+        },
+      )
     Move(Mem(a), Imm(n)) if flat(a) =>
       StoreImmediate(pc, next, n & @ir.mask(w), mode(a), bias(a, next), w / 8)
     Move(Reg(i), Reg(j)) if w >= 32 => Copy(i, j, @ir.mask(w))
     Move(Reg(i), Imm(n)) if w >= 32 => Set(i, n & @ir.mask(w))
+    Move(Reg(i) | High(i) as dst, Reg(j) | High(j) as src) =>
+      Field(
+        i,
+        dst is High(_),
+        j,
+        if src is High(_) {
+          8
+        } else {
+          0
+        },
+        0UL,
+        @ir.mask(w),
+        0UL,
+        w,
+      )
+    Move(Reg(i) | High(i) as dst, Imm(n)) =>
+      Field(i, dst is High(_), -1, 0, n, @ir.mask(w), 0UL, w)
     Move(Reg(i), Xmm(j)) => Copy(i, @ir.XMM + 2 * j, @ir.mask(w))
     Move(Xmm(i), Mem(a)) | ScalarMove(Xmm(i), Mem(a), _) if flat(a) =>
       LoadLane(pc, @ir.XMM + 2 * i, mode(a), bias(a, next), w / 8)
     Move(Mem(a), Xmm(i)) | ScalarMove(Mem(a), Xmm(i), _) if flat(a) =>
-      Store(pc, next, @ir.XMM + 2 * i, mode(a), bias(a, next), w / 8)
+      Store(pc, next, @ir.XMM + 2 * i, mode(a), bias(a, next), w / 8, 0)
     VectorMove(Xmm(i), Xmm(j), _) => CopyWide(@ir.XMM + 2 * i, @ir.XMM + 2 * j)
     PackedOp(Xor, i, Xmm(j)) if i == j => ClearWide(@ir.XMM + 2 * i)
     Shuffle(i, Xmm(j), lo, hi) if dword_lanes(i, j, lo, hi)
@@ -281,17 +316,43 @@ fn prepare(ins : @x86.Instruction, pc : UInt64, next : UInt64) -> Action {
         },
         @ir.mask(w),
       )
+    Extend(Reg(i), Reg(j) | High(j) as src, bits, signed) =>
+      Field(
+        i,
+        false,
+        j,
+        if src is High(_) {
+          8
+        } else {
+          0
+        },
+        0UL,
+        @ir.mask(bits),
+        if signed {
+          1UL << (bits - 1)
+        } else {
+          0UL
+        },
+        w,
+      )
+    Exchange(Reg(i) | High(i) as a, Reg(j) | High(j) as b) =>
+      Exchange(i, a is High(_), j, b is High(_), w)
     Extend(Reg(i), Mem(a), bits, false) if w >= 32 && flat(a) =>
       Load(pc, i, mode(a), bias(a, next), bits / 8)
-    Extend(Reg(i), Mem(a), bits, true) if w >= 32 && flat(a) =>
+    Extend(Reg(i), Mem(a), bits, signed) if flat(a) =>
       ReadExtend(
         pc,
         i,
         mode(a),
         bias(a, next),
         bits / 8,
-        1UL << (bits - 1),
-        @ir.mask(w),
+        if signed {
+          1UL << (bits - 1)
+        } else {
+          0UL
+        },
+        w,
+        false,
       )
     Unary(op, Reg(i)) if op is (Inc | Dec | Neg | Not) => Unary(op, i, w)
     Binary(op, Reg(i), Mem(a)) if op
@@ -331,7 +392,7 @@ fn prepare(ins : @x86.Instruction, pc : UInt64, next : UInt64) -> Action {
         @ir.mask(w),
       )
     }
-    SetIf(cc, Reg(i)) => SetIf(cc, i)
+    SetIf(cc, Reg(i) | High(i) as dst) => SetIf(cc, i, dst is High(_))
     Nop => Nop
     _ => Other(pc, next, ins)
   }
@@ -397,7 +458,7 @@ fn combine_transfers(steps : Array[Action], exit : Exit) -> Unit {
     let (pc, kind, base, d) = match steps[i] {
       Push(pc, _, _) => (pc, TransferKind::Push, @ir.SP, 0UL)
       Pop(pc, reg) if reg != @ir.SP => (pc, TransferKind::Pop, @ir.SP, 0UL)
-      Store(pc, _, reg, b, disp, 8) if b < 16 && reg < 16 =>
+      Store(pc, _, reg, b, disp, 8, 0) if b < 16 && reg < 16 =>
         (pc, TransferKind::Save, b, disp)
       Load(pc, dst, b, disp, 8) if b < 16 && dst != b =>
         (pc, TransferKind::Restore, b, disp)
@@ -412,7 +473,7 @@ fn combine_transfers(steps : Array[Action], exit : Exit) -> Unit {
       let reg = match steps[i + n] {
         Push(_, _, reg) if kind is Push => reg
         Pop(_, reg) if kind is Pop && reg != @ir.SP => reg
-        Store(_, _, reg, b, disp, 8) if kind is Save &&
+        Store(_, _, reg, b, disp, 8, 0) if kind is Save &&
           reg < 16 &&
           b == base &&
           disp == d + (8 * n).to_uint64() => reg
@@ -499,6 +560,8 @@ fn simplify_flags(steps : Array[Action]) -> Unit {
           steps[i] = Calculate(kind, dst, -1, 1UL, w)
         }
       Copy(_, _, _)
+      | Field(_, _, _, _, _, _, _, _)
+      | Exchange(_, _, _, _, _)
       | CopyWide(_, _)
       | ClearWide(_)
       | ShuffleDwords(_, _, _, _, _)
@@ -609,6 +672,11 @@ fn[M : ReplayMemory] Cpu::replay(
     match run.steps[i] {
       Copy(dst, src, mask) => v[dst] = v[src] & mask
       Set(dst, n) => v[dst] = n
+      Field(dst, high, src, shift, imm, mask, sign, w) => {
+        let x = if src < 0 { imm } else { v[src] >> shift }
+        write_field(v, dst, w, high, ((x & mask) ^ sign) - sign)
+      }
+      Exchange(a, ah, b, bh, w) => exchange_fields(v, a, ah, b, bh, w)
       CopyWide(dst, src) => {
         v[dst] = v[src]
         v[dst + 1] = v[src + 1]
@@ -653,12 +721,12 @@ fn[M : ReplayMemory] Cpu::replay(
         }
         v[dst] = n
       }
-      Store(pc, next, src, base, d, bytes) => {
+      Store(pc, next, src, base, d, bytes, shift) => {
         if !memory.write_at(
             bus,
             effective(v, base, d),
             bytes,
-            v[src] & @ir.mask(bytes * 8),
+            (v[src] >> shift) & @ir.mask(bytes * 8),
           ) {
           v[@ir.PC] = pc
           return i.to_uint64()
@@ -714,13 +782,13 @@ fn[M : ReplayMemory] Cpu::replay(
       }
       Extend(dst, src, mask, sign, limit) =>
         v[dst] = (((v[src] & mask) ^ sign) - sign) & limit
-      ReadExtend(pc, dst, base, d, bytes, sign, limit) => {
+      ReadExtend(pc, dst, base, d, bytes, sign, width, high) => {
         let n = memory.read_at(bus, effective(v, base, d), bytes)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
           return i.to_uint64()
         }
-        v[dst] = ((n ^ sign) - sign) & limit
+        write_field(v, dst, width, high, (n ^ sign) - sign)
       }
       AluLoad(pc, op, dst, base, d, bits) => {
         let n = memory.read_at(bus, effective(v, base, d), bits / 8)
@@ -756,7 +824,8 @@ fn[M : ReplayMemory] Cpu::replay(
       }
       MoveIf(cc, dst, src, bits) =>
         write_gpr(v, dst, bits, if taken(v, cc) { v[src] } else { v[dst] })
-      SetIf(cc, dst) => write_gpr(v, dst, 8, taken(v, cc).to_uint64())
+      SetIf(cc, dst, high) =>
+        write_field(v, dst, 8, high, taken(v, cc).to_uint64())
       Packed(pc, op, dst, src, d, load) => {
         let slot = if load {
           let read = self.wide_move(

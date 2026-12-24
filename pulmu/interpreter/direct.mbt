@@ -137,6 +137,39 @@ fn write_gpr(v : FixedArray[UInt64], i : Int32, w : Int32, n : UInt64) -> Unit {
 
 ///|
 #inline
+fn write_field(
+  v : FixedArray[UInt64],
+  i : Int32,
+  w : Int32,
+  high : Bool,
+  n : UInt64,
+) -> Unit {
+  if high {
+    v[i] = (v[i] & 0xff00UL.lnot()) | ((n & 255UL) << 8)
+  } else {
+    write_gpr(v, i, w, n)
+  }
+}
+
+///|
+/// Read both aliases before updating either one. XCHG AL,AH is
+/// two independent field writes to a single architectural register.
+fn exchange_fields(
+  v : FixedArray[UInt64],
+  a : Int32,
+  ah : Bool,
+  b : Int32,
+  bh : Bool,
+  w : Int32,
+) -> Unit {
+  let x = v[a] >> (ah.to_int() * 8)
+  let y = v[b] >> (bh.to_int() * 8)
+  write_field(v, a, w, ah, y)
+  write_field(v, b, w, bh, x)
+}
+
+///|
+#inline
 fn set_szp(v : FixedArray[UInt64], r : UInt64, w : Int32) -> Unit {
   v[@ir.PF] = (((r & 255UL).popcnt() & 1) == 0).to_uint64()
   v[@ir.SF] = r >> (w - 1)
@@ -713,6 +746,15 @@ fn Cpu::direct(
       }
       write_gpr(v, i, w, n)
     }
+    Move(High(i), src) => {
+      let n = self.source(bus, src, 8, next)
+      if self.stop is ReadFault(_) {
+        return Faulted
+      }
+      write_field(v, i, 8, true, n)
+    }
+    Exchange(Reg(i) | High(i) as a, Reg(j) | High(j) as b) =>
+      exchange_fields(v, i, a is High(_), j, b is High(_), w)
     MoveIf(cc, Reg(i), src) => {
       // CMOV reads its source even when it keeps the old low bits.
       let n = self.source(bus, src, w, next)
@@ -724,6 +766,7 @@ fn Cpu::direct(
     Move(Mem(a), src) => {
       let n = match src {
         Reg(j) => v[j]
+        High(j) => v[j] >> 8
         Imm(n) => n
         _ => return Graph
       }
@@ -749,6 +792,7 @@ fn Cpu::direct(
       }
     }
     SetIf(cc, Reg(i)) => write_gpr(v, i, 8, taken(v, cc).to_uint64())
+    SetIf(cc, High(i)) => write_field(v, i, 8, true, taken(v, cc).to_uint64())
     Unary(op, Reg(i)) if op is (Inc | Dec | Neg | Not) => unary(v, op, i, w)
     Shift(kind, Reg(i), count, None) if kind is (Left | Right | Arithmetic) => {
       let raw = match count {

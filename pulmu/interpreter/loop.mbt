@@ -55,11 +55,11 @@ fn repetition(
         cursor = Follow(d, n)
         (r, d, n, @mmu.READ)
       }
-      Load(_, dst, r, d, n) | ReadExtend(_, dst, r, d, n, _, _) => {
+      Load(_, dst, r, d, n) | ReadExtend(_, dst, r, d, n, _, _, _) => {
         written = written | (1 << dst)
         (r, d, n, @mmu.READ)
       }
-      Store(_, _, _, r, d, n) | StoreImmediate(_, _, _, r, d, n) =>
+      Store(_, _, _, r, d, n, _) | StoreImmediate(_, _, _, r, d, n) =>
         (r, d, n, @mmu.WRITE)
       AluLoad(_, alu, dst, r, d, bits) => {
         if !(alu is (Test | Cmp)) {
@@ -71,7 +71,12 @@ fn repetition(
         (r, d, bits / 8, @mmu.READ)
       AluReg(Test | Cmp, _, _, _) | AluImm(Test | Cmp, _, _, _) | Nop =>
         continue
+      Exchange(a, _, b, _, _) => {
+        written = written | (1 << a) | (1 << b)
+        continue
+      }
       Copy(dst, _, _)
+      | Field(dst, _, _, _, _, _, _, _)
       | Set(dst, _)
       | AluReg(_, dst, _, _)
       | AluImm(_, dst, _, _)
@@ -80,7 +85,7 @@ fn repetition(
       | Extend(dst, _, _, _, _)
       | Shift(_, dst, _, _, _)
       | MoveIf(_, dst, _, _)
-      | SetIf(_, dst)
+      | SetIf(_, dst, _)
       | Multiply(dst, _, _, _, _) => {
         written = written | (1 << dst)
         continue

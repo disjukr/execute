@@ -42,22 +42,27 @@ fn prepared_state(
       Load(_, dst, base, _, _)
       | LoadLane(_, dst, base, _, _)
       | Address(dst, base, _, _)
-      | ReadExtend(_, dst, base, _, _, _, _) => {
+      | ReadExtend(_, dst, base, _, _, _, _, _) => {
         address(base)
         write(dst)
       }
-      Store(_, _, src, base, _, _) => {
+      Store(_, _, src, base, _, _, _) => {
         address(base)
         read(src)
       }
       StoreImmediate(_, _, _, base, _, _) => address(base)
       Copy(dst, src, _)
+      | Field(dst, _, src, _, _, _, _, _)
       | Extend(dst, src, _, _, _)
       | Calculate(_, dst, src, _, _) => {
         read(src)
         write(dst)
       }
       Set(dst, _) => write(dst)
+      Exchange(a, _, b, _, _) => {
+        write(a)
+        write(b)
+      }
       AluReg(op, dst, src, _) => {
         read(src)
         binary(op, dst)
@@ -111,7 +116,7 @@ fn prepared_state(
         read(src)
         write(dst)
       }
-      SetIf(_, dst) => {
+      SetIf(_, dst, _) => {
         reads = reads | @ir.FLAG_STATE
         write(dst)
       }

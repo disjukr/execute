@@ -45,14 +45,14 @@ fn sample_actions(c : FixedArray[UInt64], run : Run) -> Unit {
     match run.steps[i] {
       Load(_, _, base, _, _)
       | ReadJump(_, base, _, _, _, _, _, _, _, _)
-      | ReadExtend(_, _, base, _, _, _, _)
+      | ReadExtend(_, _, base, _, _, _, _, _)
       | AluLoad(_, _, _, base, _, _)
       | CompareMem(_, _, base, _, _, _)
       | CompareReg(_, _, base, _, _, _) => {
         c[24] += 1UL
         c[36] += ((base & 31) == @ir.SP).to_uint64()
       }
-      Store(_, _, _, base, _, _) | StoreImmediate(_, _, _, base, _, _) => {
+      Store(_, _, _, base, _, _, _) | StoreImmediate(_, _, _, base, _, _) => {
         c[25] += 1UL
         c[36] += ((base & 31) == @ir.SP).to_uint64()
       }
@@ -61,7 +61,11 @@ fn sample_actions(c : FixedArray[UInt64], run : Run) -> Unit {
         continue i + (code >> 3)
       }
       Push(_, _, _) | Pop(_, _) => c[27] += 1UL
-      Copy(_, _, _) | Set(_, _) | Extend(_, _, _, _, _) => c[28] += 1UL
+      Copy(_, _, _)
+      | Set(_, _)
+      | Extend(_, _, _, _, _)
+      | Field(_, _, _, _, _, _, _, _)
+      | Exchange(_, _, _, _, _) => c[28] += 1UL
       Address(_, _, _, _) => c[29] += 1UL
       Wide(_, _, _, _, _, _, _)
       | LoadLane(_, _, _, _, _)
