@@ -194,7 +194,7 @@ pub fn Cpu::run(
   let mut head = 0UL
   let mut retired = 0UL
   while retired < budget {
-    let pc = self.values[@ir.PC]
+    let mut pc = self.values[@ir.PC]
     let cached = image.known(pc)
     if (one_block && entry && retired != 0UL) ||
       (cached is None && !image.contains(pc)) ||
@@ -236,7 +236,7 @@ pub fn Cpu::run(
         }
       }
     }
-    let fetched = if cached is Some(ins) {
+    let mut fetched = if cached is Some(ins) {
       ins
     } else {
       image.fetch(pc, retain) catch {
@@ -251,8 +251,24 @@ pub fn Cpu::run(
       image.long_mode &&
       fetched is Decoded(ins) &&
       self.bus is Some(bus) {
-      next = pc + ins.len.to_uint64()
-      self.direct(bus, ins, next)
+      // Stay on the decoded fall-through path within a retained block.
+      // Any graph, branch, stop or new page uses the normal boundary.
+      for current = ins {
+        next = pc + current.len.to_uint64()
+        let result = self.direct(bus, current, next)
+        if result is FallThrough &&
+          retain &&
+          self.stop is Budget &&
+          retired + 1UL < budget &&
+          next - image.base < 4096UL &&
+          image.known(next) is Some(Decoded(other) as known) {
+          retired += 1UL
+          pc = next
+          fetched = known
+          continue other
+        }
+        break result
+      }
     } else {
       Graph
     }
