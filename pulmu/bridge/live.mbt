@@ -958,13 +958,24 @@ pub fn mark_joined(
   base : UInt64,
   pc : UInt64,
   run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  origin : UInt64,
 ) -> Unit {
   guard live.val is Some(l) &&
     l.pages.get(base) is Some(page) &&
     page.entries.get(pc) is Some(old) else {
     return
   }
-  install_entry(base, pc, run, old.remaining, old.tier, false, true, base, 0UL)
+  install_entry(
+    base,
+    pc,
+    run,
+    old.remaining,
+    old.tier,
+    false,
+    true,
+    origin,
+    0UL,
+  )
   if page.entries.get(pc) is Some(joined) {
     joined.trial = old.trial
   }

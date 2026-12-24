@@ -165,6 +165,9 @@ export class PagedCpu {
   #measured = false;
   #trials = 0;
   #reverted = 0;
+  #joinsRequested = 0;
+  #joinsInstalled = 0;
+  #joinCompileMs = 0;
   constructor(module, { space, frame = 0n, maximum, lock = null, lockMask = 0n, versionedLocks = false, longMode = true, ...options }) {
     const { memory, epochAddress = 0n } = space;
     const end = frame + BigInt(FRAME_BYTES), limit = BigInt(memory.buffer.byteLength);
@@ -341,7 +344,8 @@ export class PagedCpu {
       prepared:read(12), pendingPrepared:read(13), batched:read(14), fullState:read(15),
       vectorState:read(16), replays:read(17), partialReplays:read(18), liftedAttempts:read(19),
       systemState:read(20),
-      trials:this.#trials, reverted:this.#reverted};
+      trials:this.#trials, reverted:this.#reverted,
+      joinsRequested:this.#joinsRequested, joinsInstalled:this.#joinsInstalled, joinCompileMs:this.#joinCompileMs};
     const replayKeys=["completedLoops","loopTrips","maxTrips","sampleRuns","sampleSteps",
       "sampleJumps","sampleBranches","sampleCalls","sampleReturns","sampleIndirect","sampleIndirectCalls",
       "sampleLoads","sampleStores","sampleGrouped","sampleStackOps","sampleCopies","sampleAddresses",
@@ -896,6 +900,7 @@ export class PagedCpu {
     const one = this.#regions.get(a & MASK)?.entries.get(a);
     const two = this.#regions.get(b & MASK)?.entries.get(b);
     if (!one?.blocks || !two?.blocks || one === two || one.tier !== two.tier) return;
+    if (one.joining || two.joining) return;
     const tier = one.tier;
     // Fold small callees and return paths. Combining two large loop
     // bodies increases the live register set on both paths and can
@@ -916,6 +921,25 @@ export class PagedCpu {
       }
       chunks.set(base, region);
     }
+    if (this.#offload && this.#live.markJoined.length === 4) {
+      if (chunks.size > 8) return;
+      const origin = a & MASK;
+      const plan = {blocks:roots};
+      this.#regionEdges(plan);
+      const message = this.#regionJob(origin, chunks, roots, plan.edges, tier === 1 ? "tier1" : "tier2");
+      // A merge is optional. Leave both installed bodies runnable,
+      // including their remaining promotion budgets and measurements.
+      one.joining = two.joining = true;
+      ++this.#joinsRequested;
+      this.#compileRegion(origin, chunks, message, result => {
+        if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
+        if (tier === 1 && result.compileMs > 0) this.#recordCost(result.compileMs);
+        this.#installJoin(a, b, one, two, chunks, roots, result.module, result.wasmBytes, origin, plan.edges);
+        ++this.#joinsInstalled;
+        this.#joinCompileMs += result.elapsed ?? 0;
+      }, () => { one.joining = two.joining = false; });
+      return;
+    }
     for (const [base, region] of chunks) if (base !== (a & MASK)) this.#activate(base, region);
     this.#activate(a & MASK, chunks.get(a & MASK));
     const begin = performance.now();
@@ -928,11 +952,19 @@ export class PagedCpu {
     const blocks = this.#compiler.blocks();
     if (!roots.every(pc => blocks.includes(pc)) || !blocks.every(pc => chunks.has(pc & MASK))) return;
     const mod = new WebAssembly.Module(bytes);
-    const installed = performance.now();
-    if (tier === 1) this.#recordCost(installed - begin);
+    if (tier === 1) this.#recordCost(performance.now() - begin);
+    this.#installJoin(a, b, one, two, chunks, blocks, mod, bytes.length);
+  }
+
+  #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges) {
+    const tier = one.tier;
+    const installed = this.#options.onInstall && performance.now();
     const run = new WebAssembly.Instance(mod, { env: this.#env }).exports.f;
-    const entry = { run, tier, rank: tier, blocks };
-    if (tier === 1 && chunks.size > 1 && chunks.get(a & MASK).channel?.promote) this.#regionEdges(entry);
+    const entry = { run, tier, rank: tier, blocks, origin };
+    if (tier === 1 && chunks.size > 1 && chunks.get(a & MASK).channel?.promote) {
+      if (edges) entry.edges = edges;
+      else this.#regionEdges(entry);
+    }
     if (one.indirect || two.indirect) {
       entry.indirect = new Map(one.indirect);
       for (const [base, edges] of two.indirect ?? []) {
@@ -957,8 +989,8 @@ export class PagedCpu {
       const baseline = old.baselines?.get(pc);
       if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
       region.entries.set(pc, entry, false);
-      this.#live.markJoined(base, pc, run);
-      this.#note(pc, tier, "joined", run, bytes.length);
+      this.#live.markJoined(base, pc, run, origin ?? base);
+      this.#note(pc, tier, "joined", run, size);
     }
     if (this.#options.onInstall) {
       let ms = performance.now() - installed;
@@ -970,7 +1002,7 @@ export class PagedCpu {
     if ((a & MASK) === (b & MASK)) chunks.get(a & MASK).channel?.feedback?.({
       pc:Number(a & 4095n), peer:Number(b & 4095n),
     });
-    this.#options.onCompile?.({ pc: a, base: a & MASK, size: bytes.length, entries: blocks.length });
+    this.#options.onCompile?.({ pc: a, base: a & MASK, size, entries: blocks.length });
   }
 
   #recordCost(ms) {
@@ -1010,51 +1042,82 @@ export class PagedCpu {
     }
     const message = this.#regionJob(origin, chunks, roots, entry.edges, "tier2");
     if (forecast) message.forecast=forecast;
-    let ticket, active = true;
+    this.#compileRegion(origin, chunks, message, result => {
+      if (owner.entries.get(pc) !== entry) return;
+      const begin = this.#options.onInstall && performance.now();
+      const run = new WebAssembly.Instance(result.module, {env:this.#env}).exports.f;
+      const optimized = {run, tier:2, rank:2, baselines:new Map()};
+      const installed = new Map();
+      for (const start of roots) {
+        const base = start & MASK, region = chunks.get(base);
+        if (region.entries.get(start) !== entry) continue;
+        // An asynchronous join can have a different origin on
+        // every page except its anchor. Restore that exact binding.
+        optimized.baselines.set(start, entry.origin !== undefined && entry.origin !== base
+          ? {run:entry.run, origin:entry.origin, arg:0n} : entry.run);
+        region.failures?.delete(start);
+        region.entries.set(start, optimized, false);
+        this.#live.markRegion(base, start, run, origin);
+        this.#note(start, 2, "region", run, result.wasmBytes);
+        if (this.#options.onInstall) {
+          if (!installed.has(base)) installed.set(base, []);
+          installed.get(base).push(Number(start - base));
+        }
+      }
+      if (this.#options.onInstall) {
+        let ms = performance.now() - begin;
+        for (const [base, starts] of installed) {
+          this.#options.onInstall({base, starts, tier:2, ms});
+          ms = 0;
+        }
+      }
+    });
+  }
+
+  // A same-tier merge and a promotion both depend on every input
+  // page. Leave the subscription live until installation so a queued
+  // result can still be cancelled by invalidating any one of them.
+  #compileRegion(origin, chunks, message, install, settled) {
+    let ticket, active = true, delivered = false;
+    const owner = chunks.get(origin);
     function release() {
       active = false;
       for (const region of chunks.values()) region.promotions.delete(job);
+      settled?.();
     }
-    const job = { cancel() { release(); ticket?.cancel?.(); } };
-    for (const region of chunks.values()) (region.promotions ??= new Set()).add(job);
-    const receive = result => {
+    const job = { cancel() {
       if (!active) return;
       release();
-      // A failed or partial build leaves the old links callable.
-      if (!result?.module || !coversRegion(message.entries, result.starts)) return;
+      if (!delivered) ticket?.cancel?.();
+    } };
+    for (const region of chunks.values()) (region.promotions ??= new Set()).add(job);
+    const receive = result => {
+      if (!active || delivered) return;
+      delivered = true;
+      if (!result?.module || !coversRegion(message.entries, result.starts)) {
+        release();
+        return;
+      }
       this.#queue(origin, owner, {finish:() => {
-        // The normal page upgrade checks the owner's complete dependency
-        // set. Also check identities before touching links on other pages.
-        if (owner.entries.get(pc) !== entry) return;
-        for (const [base, region] of chunks) if (this.#regions.get(base) !== region) return;
-        const begin = this.#options.onInstall && performance.now();
-        const run = new WebAssembly.Instance(result.module, {env:this.#env}).exports.f;
-        const optimized = {run, tier:2, rank:2, baselines:new Map()};
-        const installed = new Map();
-        for (const start of roots) {
-          const base = start & MASK, region = chunks.get(base);
-          if (region.entries.get(start) !== entry) continue;
-          optimized.baselines.set(start, entry.run);
-          region.failures?.delete(start);
-          region.entries.set(start, optimized, false);
-          this.#live.markRegion(base, start, run, origin);
-          this.#note(start, 2, "region", run, result.wasmBytes);
-          if (this.#options.onInstall) {
-            if (!installed.has(base)) installed.set(base, []);
-            installed.get(base).push(Number(start - base));
-          }
+        if (!active) return;
+        release();
+        // Only promotion inputs are already dependencies of the owner.
+        // A new join must validate the other pages independently before
+        // establishing any dependencies or replacing a single link.
+        const epoch = this.#space.epoch();
+        for (const [base, region] of chunks) {
+          if (this.#regions.get(base) !== region) return;
+          if (region.epoch === epoch) continue;
+          if (!this.#space.codeCurrent?.(base, region.epoch) && !this.#snapshot(base, base, region.code, true)) return;
+          if (!this.#current(region, epoch)) return;
+          region.epoch = epoch;
+          this.#live.validatePage(base, epoch);
         }
-        if (this.#options.onInstall) {
-          let ms = performance.now() - begin;
-          for (const [base, starts] of installed) {
-            this.#options.onInstall({base, starts, tier:2, ms});
-            ms = 0;
-          }
-        }
+        install(result);
       }});
     };
     try { ticket = this.#baseline(message, receive); }
-    catch { if (active) release(); }
+    catch { if (active && !delivered) release(); }
   }
 
   #regionJob(origin, chunks, roots, links, tier) {
@@ -1252,9 +1315,16 @@ export class PagedCpu {
       this.#options.onTrial?.({pc, before, after, reverted});
     }
     if (this.#warmGroups) {
-      for (let i = this.#live.pairCount?.(); i; --i) {
+      const count = this.#live.pairCount?.();
+      // A hot two-way edge can nominate both directions in one slice.
+      // Avoid a second request even if a worker rejects the first inline.
+      const pairs = count > 1 ? new Map() : undefined;
+      for (let i = count; i; --i) {
         const to = unsigned(this.#live.takePair());
-        this.#join(unsigned(this.#live.takePair()), to);
+        const from = unsigned(this.#live.takePair());
+        if (pairs?.get(to) === from) continue;
+        pairs?.set(from, to);
+        this.#join(from, to);
       }
     }
     if (this.#next && this.#options.pages && this.#options.pages.promotions !== false) {

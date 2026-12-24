@@ -22,8 +22,10 @@ export function pulmuTimings({threads,entries},limit) {
     if (!t || t.length!==21) continue;
     const clock=t[20].samples ? t[20].ns/t[20].samples : 0;
     clocks.set(thread,clock);
-    const {prepared=0,pendingPrepared=0,batched=0,fullState=0,vectorState=0,systemState=0,liftedAttempts=0}=row.transfers??{};
+    const {prepared=0,pendingPrepared=0,batched=0,fullState=0,vectorState=0,systemState=0,liftedAttempts=0,
+      joinsRequested,joinsInstalled,joinCompileMs}=row.transfers??{};
     workers.push({thread,cpuMs,serviceMs,installMs,clockNs:clock,
+      ...(joinsRequested===undefined ? {} : {joinsRequested,joinsInstalled,joinCompileMs}),
       interpreted:String(BigInt(row.charged)-BigInt(row.retired)),prepared,pendingPrepared,batched,fullState,vectorState,systemState,liftedAttempts});
     // The same adapter serves interpreter and compiled moves. Inlined
     // and grouped operations bypass it, so these are a separate table.

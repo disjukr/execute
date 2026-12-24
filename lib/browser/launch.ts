@@ -167,6 +167,7 @@ export type PulmuEvent = {group:number; pid:number} & (
      /** Linked transfers are sampled. Register traffic counts 64-bit slots. */
      transfers?:{refills:number; revisits:number; revisited:number; samples:number;
        restores:number; saves:number; loaded:number; stored:number; trials:number; reverted:number;
+       joinsRequested?:number; joinsInstalled?:number; joinCompileMs?:number;
        /** Retired by prepared Tier 0 blocks. Pending, batched and bank counts are overlapping subsets. */
        prepared:number; pendingPrepared:number; batched:number; fullState:number; vectorState:number; systemState:number;
        replays:number; partialReplays:number; liftedAttempts:number;
