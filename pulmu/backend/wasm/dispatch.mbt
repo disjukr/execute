@@ -250,14 +250,32 @@ fn Code::link(
   cycle : Bool,
   across : Bool,
   epoch_address : UInt64,
+  checked : FixedArray[Bool]?,
   direct~ : Bool,
   repeating~ : Bool,
   local_batch~ : Bool,
   publish_on_lookup~ : Bool,
 ) -> Unit {
-  c.yield_if_spent(depth)
   let fixed = if repeating { None } else { @cfg.fixed_target(last) }
   let closed = c.short_access && fixed is None && @cfg.two_targets(block)
+  // A known successor with a whole-block guard already checks zero.
+  // Do not enter a new page, an unguarded single instruction or an
+  // unknown dispatch with an empty budget.
+  let defer_budget = !across &&
+    !repeating &&
+    checked is Some(guards) &&
+    (match fixed {
+      Some(to) =>
+        labels.get(to) is Some(dst) &&
+        guards[dst] &&
+        block.successors.contains(to)
+      None =>
+        closed &&
+        block.successors.all(to => labels.get(to) is Some(dst) && guards[dst])
+    })
+  if !defer_budget {
+    c.yield_if_spent(depth)
+  }
   // Only a local self edge can repeat without crossing dispatch.
   if cycle {
     c.release_if_due()

@@ -573,6 +573,18 @@ pub fn emit(
     c.set(SIZE)
   }
   let dirty = FixedArray::make(@ir.SLOTS, false)
+  // Several checked blocks can share one short-slice exit. Keep it
+  // outside both dispatch loops, next to the common register save.
+  let checked = if short_access && blocks.length() > 1 {
+    c.raw(b"\x02\x40\x02\x40")
+    Some(
+      FixedArray::makei(blocks.length(), i => {
+        optimize || blocks[i].steps.length() > 1
+      }),
+    )
+  } else {
+    None
+  }
   c.raw(b"\x02\x40\x03\x40")
   c.yield_if_spent(1)
   if span is Some((base, extent)) {
@@ -786,11 +798,16 @@ pub fn emit(
       // branches and loop backedges must pass through the same guard.
       c.get(FUEL)
       c.lit(block.steps.length().to_uint64())
-      c.raw(b"\x54\x04\x40")
-      c.lit(24UL)
-      c.set(STOP)
-      c.with_index(0x0c, depth + 1)
-      c.op(0x0b)
+      c.op(0x54)
+      if checked is Some(_) {
+        c.with_index(0x0d, depth + 1)
+      } else {
+        c.raw(b"\x04\x40")
+        c.lit(24UL)
+        c.set(STOP)
+        c.with_index(0x0c, depth + 1)
+        c.op(0x0b)
+      }
       let parts = if plans is Some(flow) {
         flow[index].parts
       } else {
@@ -1095,6 +1112,7 @@ pub fn emit(
       cycle,
       across,
       epoch_address,
+      checked,
       direct~,
       repeating~,
       local_batch=separate && c.batch,
@@ -1105,6 +1123,16 @@ pub fn emit(
     }
   }
   c.raw(b"\x0b\x0b\x0b")
+  if checked is Some(_) {
+    // Regular exits skip this arm. A whole block can run the budget
+    // down to exactly zero. Only a *positive* remainder needs replay.
+    c.raw(b"\x0c\x01\x0b")
+    c.get(FUEL)
+    c.raw(b"\x50\x0d\x00")
+    c.lit(24UL)
+    c.set(STOP)
+    c.op(0x0b)
+  }
   // Faults and short budgets can leave the loop without taking an edge.
   c.batch = batch
   c.publish_word()
