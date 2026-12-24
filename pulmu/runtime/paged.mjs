@@ -534,6 +534,8 @@ export class PagedCpu {
       const received = stats && performance.now();
       if (stats) {
         ++stats.received;
+        if (result?.cache === "memory" || result?.cache === "joined")
+          stats[result.cache] = (stats[result.cache] ?? 0) + 1;
         stats.deliveryMs += received - start;
         stats.compileMs += result?.elapsed ?? 0;
       }
@@ -591,8 +593,8 @@ export class PagedCpu {
       const indirect = region.channel?.promote
         ? profile.hints.filter(hint => hint & (1 << 24)) : undefined;
       const request = { ...profile, bytes:region.code, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
-      this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes}) => {
-        this.#accept(base, region, { module, starts, deopt, tier:1, compileMs, indirect });
+      this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
+        this.#accept(base, region, { module, starts, deopt, tier:1, compileMs, indirect, cache });
         this.#options.onCompile?.({ pc, base, size:wasmBytes, entries:region.entries.size });
       });
       this.#requested(pc, base, region);
