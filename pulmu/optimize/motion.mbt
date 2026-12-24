@@ -13,7 +13,10 @@ pub(all) struct Motion {
 /// Only total, side-effect-free integer operations can be speculated.
 /// In particular, a stable address proves nothing about the contents,
 /// permissions or physical mapping of the page on the next iteration.
-pub fn loop_invariants(parts : Array[Fragment]) -> Motion? {
+pub fn loop_invariants(
+  parts : Array[Fragment],
+  compact~ : Bool = false,
+) -> Motion? {
   let changed = FixedArray::make(@ir.SLOTS, false)
   changed[@ir.PC] = true
   let mut base = @ir.SLOTS
@@ -75,7 +78,9 @@ pub fn loop_invariants(parts : Array[Fragment]) -> Motion? {
         seen[value] = id
         renamed[i] = id
       }
-      if !(node is Literal(_)) {
+      // Compact fragments already materialize code addresses at each
+      // use. A lone fallthrough PC cannot repay a separate preheader.
+      if !(node is Literal(_)) && !(compact && node is CodeAddress(_)) {
         useful = true
       }
     }

@@ -47,7 +47,7 @@ export class Compiler {
   measureNext() {
     const timings = {}, metrics = {timings};
     const stages = ["input","discover","prepare","layout","specialize","describe","emit","assemble"];
-    const counts = ["nodes","checks","loops","branches","writes","instructions","live","guards","groups"];
+    const counts = ["nodes","checks","loops","branches","writes","instructions","live","guards","groups","hoisted"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))

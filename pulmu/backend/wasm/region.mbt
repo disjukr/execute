@@ -30,8 +30,8 @@ fn Code::step(
   self.vector_source = -1
   self.held = owned
   if self.short_access {
-    // Short accesses have no loop-hoisted aliases. Materialize constants
-    // at use sites without allocating temporary locals for them.
+    // Materialize literals at use sites. A preheader can still bind
+    // the integer expressions that depend on them.
     self.constants = Some(step.nodes)
   }
   // Translating a page may enter a section lease or the fault handler.
@@ -389,7 +389,9 @@ fn Code::exit_values(
   depth : Int32,
 ) -> Unit {
   for i, node in step.nodes {
-    if !early[@ir.SLOTS + i] && !(node is (Literal(_) | CodeAddress(_))) {
+    if !early[@ir.SLOTS + i] &&
+      !(node is (Literal(_) | CodeAddress(_))) &&
+      !(self.aliases is Some(table) && table[i] != 0) {
       self.node(node, depth, @ir.SLOTS + i)
       self.set(self.slot(@ir.SLOTS + i))
     }
@@ -600,6 +602,7 @@ pub fn emit(
     describe(blocks, plans, mark)
     mark(5, 0)
   }
+  let mut hoisted = 0
   for index, block in blocks {
     c.pinned = false
     c.op(0x0b)
@@ -626,8 +629,12 @@ pub fn emit(
         labels.get(pc) is Some(partner) &&
         blocks[partner].successors.contains(block.pc)
       })
-    let motion = if !short_access && cycle && plans is Some(flow) {
-      @optimize.loop_invariants(flow[index].parts)
+    // Multi-fragment private and batched loops can use an additional
+    // body with its own saved pointer slots. Leave that namespace free.
+    let motion = if cycle &&
+      plans is Some(flow) &&
+      (!short_access || flow[index].parts.length() == 1 || (shared && !c.batch)) {
+      @optimize.loop_invariants(flow[index].parts, compact=short_access)
     } else {
       None
     }
@@ -635,6 +642,9 @@ pub fn emit(
     // branch to the current block can skip these initializations.
     if motion is Some(pre) {
       for i, node in pre.initial {
+        if !(node is (Literal(_) | CodeAddress(_))) {
+          hoisted += 1
+        }
         c.node(node, 0, pre.base + i)
         c.set(c.slot(pre.base + i))
       }
@@ -790,6 +800,9 @@ pub fn emit(
         } else {
           None
         }
+        if motion is Some(pre) {
+          c.aliases = Some(pre.remap[i])
+        }
         c.step(
           fragment.step,
           depth,
@@ -820,6 +833,7 @@ pub fn emit(
             None
           },
         )
+        c.aliases = None
         if known is Some({ starts, .. }) {
           let mut saved = starts[i]
           for j, node in fragment.step.nodes {
@@ -1008,6 +1022,7 @@ pub fn emit(
   c.op(0x7d)
   c.op(0x0b)
   if measure is Some(mark) {
+    mark(17, hoisted)
     mark(6, 0)
   }
   let wasm = c.finish(maximum, private_memory)
