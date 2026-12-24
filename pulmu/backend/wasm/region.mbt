@@ -1160,9 +1160,11 @@ pub fn emit(
   } else {
     0
   }
+  let mut outputs = 0
   for slot, changed in dirty {
     if changed {
       c.save(slot, VALUE + slot)
+      outputs += 1
       preserved = preserved & @ir.state_group(slot).lnot()
     }
   }
@@ -1185,10 +1187,8 @@ pub fn emit(
     mark(35, path_loops)
     mark(36, inductions)
     let mut inputs = 0
-    let mut outputs = 0
-    for slot, written in dirty {
-      inputs += c.used[slot].to_int()
-      outputs += written.to_int()
+    for used in c.used {
+      inputs += used.to_int()
     }
     mark(43, inputs)
     mark(44, outputs)
@@ -1199,7 +1199,15 @@ pub fn emit(
     }
     mark(6, 0)
   }
-  let wasm = c.finish(maximum, private_memory, preserved)
+  let wasm = c.finish(
+    maximum,
+    private_memory,
+    if retain_banks && short_access {
+      Some((preserved, outputs))
+    } else {
+      None
+    },
+  )
   if measure is Some(mark) {
     mark(7, 0)
   }

@@ -9,11 +9,11 @@ const unsigned = n => BigInt.asUintN(64, n);
 
 // A single contract covers all exits of this function. Hosts, repaired
 // entries and modules without a contract force a complete reload.
-function preservedBanks(module) {
+function frameContract(module) {
   const sections = WebAssembly.Module.customSections(module, "pulmu:keep");
-  if (sections.length !== 1 || sections[0].byteLength !== 1) return 0;
-  const mask = new Uint8Array(sections[0])[0];
-  return mask & 0x90 ? 0 : mask;
+  if (sections.length !== 1) return;
+  const data = new Uint8Array(sections[0]);
+  if ((data.length === 1 || data.length === 5) && !(data[0] & 0x90)) return data;
 }
 
 function coversRegion(entries, starts) {
@@ -260,7 +260,7 @@ export class PagedCpu {
   // Count a function once even when a template, a merged module or
   // an old baseline restored after a guard failure has several roots.
   // Trace rows retain only this small token, never the function itself.
-  #note(pc, tier, cache, run, size) {
+  #note(pc, tier, cache, run, size, contract) {
     if (!this.#samples) return;
     let body;
     if (cache !== "host") {
@@ -268,6 +268,9 @@ export class PagedCpu {
       body = this.#bodies.get(run);
       if (!body) {
         body = { id:this.#samples.length, links:0, bytes:Number.isSafeInteger(size) && size > 0 ? size : 0 };
+        if (contract?.length === 5) {
+          body.layout = {frameInputs:contract[1],frameOutputs:contract[2],wasmLocals:contract[3] | (contract[4]<<8)};
+        }
         this.#bodies.set(run, body);
       }
     }
@@ -293,7 +296,7 @@ export class PagedCpu {
       const count = this.#measured && Number(unsigned(this.#live.jitMetric(i, 5)));
       const {body,...row}=sample;
       result.push({ ...row, instance: i, calls, retired: unsigned(this.#live.jitMetric(i, 1)),
-        ...(body && {bodyId:body.id,bodyBytes:body.bytes,links:body.links}),
+        ...(body && {bodyId:body.id,bodyBytes:body.bytes,links:body.links,...body.layout}),
         ...(count && { timing: {samples:count, ns:Number(unsigned(this.#live.jitMetric(i, 6))),
           retired:Number(unsigned(this.#live.jitMetric(i, 7)))} }),
         longest: unsigned(this.#live.jitMetric(i, 2)), misses: unsigned(this.#live.jitMetric(i, 3)),
@@ -681,7 +684,7 @@ export class PagedCpu {
     const entry = { run, tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
     const dense = denseArtifact(artifact);
     const packed = this.#live?.linkPage(base, region.epoch, run, dense, !!region.dependencies);
-    const preserved = this.#live && !packed ? preservedBanks(artifact.module) : 0;
+    const contract = this.#live && !packed ? frameContract(artifact.module) : undefined;
     // A fast baseline leaves a small margin for a second translation.
     // Estimate an eighth of a nanosecond saved per retired instruction.
     // Count actual compiler work, independently of delivery latency.
@@ -703,8 +706,8 @@ export class PagedCpu {
       if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
       const start = base + BigInt(offset);
       if (!this.#claim(start, base, region, entry, dense)) continue;
-      this.#live?.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks, preserved);
-      this.#note(start, entry.tier, artifact.cache, run, artifact.wasmBytes);
+      this.#live?.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks, contract?.[0] ?? 0);
+      this.#note(start, entry.tier, artifact.cache, run, artifact.wasmBytes, contract);
     }
     this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
     return true;
@@ -1051,7 +1054,7 @@ export class PagedCpu {
     const installed = this.#options.onInstall && performance.now();
     const run = this.#instantiate(mod, origin !== undefined);
     if (!run) return false;
-    const preserved = preservedBanks(mod);
+    const contract = frameContract(mod);
     const entry = { run, tier, rank: tier, blocks, origin };
     if (tier === 1 && chunks.size > 1 && chunks.get(a & MASK).channel?.promote) {
       if (edges) entry.edges = edges;
@@ -1081,8 +1084,8 @@ export class PagedCpu {
       const baseline = old.baselines?.get(pc);
       if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
       region.entries.set(pc, entry, false);
-      this.#live.markJoined(base, pc, run, origin ?? base, preserved);
-      this.#note(pc, tier, "joined", run, size);
+      this.#live.markJoined(base, pc, run, origin ?? base, contract?.[0] ?? 0);
+      this.#note(pc, tier, "joined", run, size, contract);
     }
     if (this.#options.onInstall) {
       let ms = performance.now() - installed;
@@ -1140,7 +1143,7 @@ export class PagedCpu {
       const begin = this.#options.onInstall && performance.now();
       const run = this.#instantiate(result.module, true);
       if (!run) return;
-      const preserved = preservedBanks(result.module);
+      const contract = frameContract(result.module);
       const optimized = {run, tier:2, rank:2, baselines:new Map()};
       const installed = new Map();
       for (const start of roots) {
@@ -1152,8 +1155,8 @@ export class PagedCpu {
           ? {run:entry.run, origin:entry.origin, arg:0n} : entry.run);
         region.failures?.delete(start);
         region.entries.set(start, optimized, false);
-        this.#live.markRegion(base, start, run, origin, preserved);
-        this.#note(start, 2, "region", run, result.wasmBytes);
+        this.#live.markRegion(base, start, run, origin, contract?.[0] ?? 0);
+        this.#note(start, 2, "region", run, result.wasmBytes, contract);
         if (this.#options.onInstall) {
           if (!installed.has(base)) installed.set(base, []);
           installed.get(base).push(Number(start - base));

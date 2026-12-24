@@ -195,6 +195,7 @@ export type PulmuEvent = {group:number; pid:number} & (
     entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string; linked:boolean;
        /** Per-thread function and installation order. Reinstalls count as new links. */
        bodyId?:number; bodyBytes?:number; links?:number; linkIndex?:number;
+       frameInputs?:number; frameOutputs?:number; wasmLocals?:number;
        timing?:{samples:number; ns:number; retired:number};
        /** Median ns per retired instruction in long runs of the same entry. */
        trial?:{before:number; after:number; reverted:boolean};

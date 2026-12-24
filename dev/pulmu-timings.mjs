@@ -3,26 +3,36 @@
 // separate PC counters. Their identity is local to one CPU thread.
 function entryDistribution(entries) {
   const bins=new Map();
-  for(const {thread,tier,bodyId,links,bodyBytes,linkIndex,calls,retired} of entries) {
+  for(const {thread,tier,bodyId,links,bodyBytes,linkIndex,calls,retired,frameInputs,frameOutputs,wasmLocals} of entries) {
     if (bodyId===undefined || !links || !BigInt(calls)) continue;
     const range=links===1?"1":links<=3?"2-3":links<=7?"4-7":links<=15?"8-15":links<=31?"16-31":"32+";
     const key=JSON.stringify([thread,tier,range]);
     let bin=bins.get(key);
-    if(!bin) bins.set(key,bin={thread,tier,range,bodies:new Map(),entered:0,wasmBytes:0,calls:0n,retired:0n,first:0n});
+    if(!bin) bins.set(key,bin={thread,tier,range,bodies:new Map(),entered:0,wasmBytes:0,calls:0n,retired:0n,first:0n,
+      known:0n,inputs:0n,outputs:0n,locals:0n});
     if(!bin.bodies.has(bodyId)) bin.wasmBytes+=bodyBytes??0;
     const n=BigInt(calls);
     if(n>(bin.bodies.get(bodyId)??0n)) bin.bodies.set(bodyId,n);
     ++bin.entered;
     bin.calls+=n;
     bin.retired+=BigInt(retired);
+    if ([frameInputs,frameOutputs,wasmLocals].every(n=>Number.isSafeInteger(n) && n>=0)) {
+      bin.known+=n;
+      bin.inputs+=n*BigInt(frameInputs);
+      bin.outputs+=n*BigInt(frameOutputs);
+      bin.locals+=n*BigInt(wasmLocals);
+    }
     if(linkIndex===0) bin.first+=n;
   }
-  return Array.from(bins.values(),({bodies,calls,first,retired,...bin})=>{
+  return Array.from(bins.values(),({bodies,calls,first,retired,known,inputs,outputs,locals,...bin})=>{
     let hottest=0n;
     for(const n of bodies.values()) hottest+=n;
     const percent=n=>Number(10000n*n/calls)/100;
     return {...bin,functions:bodies.size,calls:String(calls),retired:String(retired),
-      firstPercent:percent(first),hottestPercent:percent(hottest)};
+      firstPercent:percent(first),hottestPercent:percent(hottest),
+      ...(known>0n && {layoutCalls:String(known),layoutPercent:percent(known),
+        readsPerCall:Number(inputs)/Number(known),writesPerCall:Number(outputs)/Number(known),
+        localsPerCall:Number(locals)/Number(known)})};
   }).sort((a,b)=>Number(BigInt(b.calls)-BigInt(a.calls)));
 }
 

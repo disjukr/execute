@@ -69,6 +69,23 @@ test("dispatch bins use installation order and count each called function once p
   assert.equal(dispatch[1].firstPercent,100);
 });
 
+test("dispatch weights frame transfers by calls with a known layout", t=>{
+  const path=join(fixture(t),"trace.json");
+  const entry=(bodyId,n,layout={})=>({thread:"A",bodyId,linkIndex:0,calls:String(n),retired:String(n),
+    tier:"tier1",links:5,bodyBytes:500,...layout});
+  const entries=[entry(0,3,{frameInputs:12,frameOutputs:6,wasmLocals:300}),
+    entry(4,1,{frameInputs:4,frameOutputs:0,wasmLocals:60}),entry(8,4)];
+  const timings=Array.from({length:21},()=>({samples:0,ns:0}));
+  writeFileSync(path,JSON.stringify({threads:[{thread:"A",timings,charged:"8",retired:"8"}],entries}));
+  const {dispatch:[group]}=report("--trace",path,"--timings");
+  assert.equal(group.calls,"8");
+  assert.equal(group.layoutCalls,"4");
+  assert.equal(group.layoutPercent,50);
+  assert.equal(group.readsPerCall,10);
+  assert.equal(group.writesPerCall,4.5);
+  assert.equal(group.localsPerCall,240);
+});
+
 test("pack coverage distinguishes host shortcuts, mixed tiers, active pages and unserved blocks", t=>{
   const runtime=fixture(t), path=join(runtime,"trace.json");
   const image={name:"test.dll",functions:[{rva:4096,end:4128,names:["loop"]}],

@@ -230,7 +230,7 @@ fn Code::finish(
   self : Code,
   maximum : UInt64,
   private_memory : Bool,
-  preserved : Int32,
+  contract : (Int32, Int32)?,
 ) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
@@ -421,8 +421,10 @@ fn Code::finish(
   // Propagate a slot through every exit only when it can participate in
   // this region. A dirty slot can still be read at a side exit before
   // its first write. The epilogue's local.get marks those slots too.
+  let mut inputs = 0
   for slot, used in self.used {
     if used {
+      inputs += 1
       function.get(FRAME)
       function.mem(0x29, 3, slot * 8)
       function.set(self.locals[VALUE + slot])
@@ -459,11 +461,17 @@ fn Code::finish(
   }
   m.op(10)
   m.payload(functions)
-  if preserved != 0 {
+  if contract is Some((preserved, outputs)) {
     // Derive this from the stores in the common epilogue. Every entry
     // shares the same conservative contract, including early exits.
-    m.raw(b"\x00\x0c\x0apulmu:keep")
+    // The trailing layout can be weighted by the actual number of
+    // entries even for a cache hit or a module shared between CPUs.
+    m.raw(b"\x00\x10\x0apulmu:keep")
     m.op(preserved)
+    m.op(inputs)
+    m.op(outputs)
+    m.op((self.next_local - 5) & 255)
+    m.op((self.next_local - 5) >> 8)
   }
   Bytes::from_array(m.bytes[:])
 }
