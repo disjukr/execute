@@ -1,6 +1,49 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Keep the first entry first. For an observed baseline containing
+/// calls, lay out the callee and its observed return path before the
+/// rest of the roots. Forward edges reach Wasm labels directly. This
+/// only changes the order of labels, never the set of accepted PCs.
+fn call_layout(blocks : Array[@cfg.Block]) -> Array[@cfg.Block] {
+  if blocks.length() < 4 ||
+    !blocks.any(b => {
+      let last = b.steps[b.steps.length() - 1]
+      last.branches && !last.stores.is_empty()
+    }) {
+    return blocks
+  }
+  let remaining = Map([])
+  for block in blocks {
+    remaining[block.pc] = block
+  }
+  let result = []
+  for root in blocks {
+    for block = root {
+      guard remaining.contains(block.pc) else { break }
+      remaining.remove(block.pc)
+      result.push(block)
+      let last = block.steps[block.steps.length() - 1]
+      let mut next = None
+      for to in block.successors {
+        if last.branches && to == last.next && !last.stores.is_empty() {
+          continue
+        }
+        if remaining.get(to) is Some(fwd) {
+          next = Some(fwd)
+          if to == last.next {
+            break
+          }
+        }
+      }
+      guard next is Some(chosen) else { break }
+      continue chosen
+    }
+  }
+  result
+}
+
+///|
 /// Unknown entries (including indirect calls and returns) enter through
 /// a balanced search. The resulting table index is private to this module.
 fn Code::lookup(
@@ -202,6 +245,18 @@ fn Code::link(
   // dispatch label, including interior entries on this page.
   let mut tested = false
   for target in block.successors {
+    // CALL puts its continuation in the graph for discovery. Test
+    // observed callees here. Even a call to the next instruction
+    // still reaches its exact PC through the ordinary lookup below.
+    if c.short_access &&
+      fixed is None &&
+      !repeating &&
+      !closed &&
+      last.branches &&
+      !last.stores.is_empty() &&
+      target == last.next {
+      continue
+    }
     if fixed is Some(goal) && target != goal {
       continue
     }

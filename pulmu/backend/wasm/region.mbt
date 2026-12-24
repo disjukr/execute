@@ -445,7 +445,13 @@ pub fn emit(
   paged~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
 ) -> Bytes {
-  let blocks = if optimize { @cfg.layout(blocks) } else { blocks }
+  let blocks = if optimize {
+    @cfg.layout(blocks)
+  } else if outline && deopt && series is None {
+    call_layout(blocks)
+  } else {
+    blocks
+  }
   let short_access = paged && deopt && !optimize
   let span = if short_access && records && versioned {
     @optimize.record_span(blocks)
