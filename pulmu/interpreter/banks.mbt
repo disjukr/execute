@@ -125,7 +125,7 @@ fn prepared_state(
         // The descriptor replaces the first action of the group.
         // The remaining register actions still follow in the array.
         let first = regs.to_int() & 15
-        if (code & 7) == 0 {
+        if (code & 7) is (0 | 3) {
           write(first)
         } else {
           read(first)

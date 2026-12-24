@@ -369,7 +369,7 @@ priv enum TransferKind {
 /// A descriptor holds sixteen four-bit GPR numbers. Longer sequences
 /// continue in the next descriptor. Retain instruction indices so a
 /// miss can resume at the first unexecuted instruction with no adjustment.
-fn combine_transfers(steps : Array[Action]) -> Unit {
+fn combine_transfers(steps : Array[Action], exit : Exit) -> Unit {
   let mut i = 0
   while i + 1 < steps.length() {
     let (pc, kind, base, d) = match steps[i] {
@@ -405,10 +405,13 @@ fn combine_transfers(steps : Array[Action]) -> Unit {
       n += 1
     }
     if n > 1 {
+      let returning = kind is Pop &&
+        i + n == steps.length() &&
+        exit is Ret(_, _, _)
       let bytes = (8 * n).to_uint64()
       let (tag, low, adjust) = match kind {
         Push => (2, 0UL - bytes, 0UL - bytes)
-        Pop => (0, 0UL, bytes)
+        Pop => (if returning { 3 } else { 0 }, 0UL, bytes)
         Save => (1, d, 0UL)
         Restore => (0, d, 0UL)
       }
@@ -520,7 +523,7 @@ fn WarmPage::record(
     return false
   }
   if transfers {
-    combine_transfers(steps)
+    combine_transfers(steps, exit)
   }
   let repeat = repetition(steps, exit, pc, transfers)
   simplify_flags(steps)
@@ -749,11 +752,22 @@ fn[M : ReplayMemory] Cpu::replay(
       Transfer(pc, base, low, code, regs, adjust) => {
         guard bus.transfer is Some(transfer) &&
           transfer(bus.frame, v[base] + low, code, regs, v) != 0UL else {
+          // On a split or a cold stack the first POP may still succeed.
+          // The remaining POPs and RET retain their own fault PCs.
+          if (code & 7) == 3 && self.pop(bus, regs.to_int() & 15, 0) {
+            continue i + 1
+          }
           v[@ir.PC] = pc
           return i.to_uint64()
         }
         if adjust != 0UL {
           v[@ir.SP] += adjust
+        }
+        if (code & 7) == 3 && run.exit is Ret(_, extra, history) {
+          // The helper read the actual return PC under the same lock.
+          v[@ir.SP] += (8 + extra).to_uint64()
+          history.observe(v[@ir.PC])
+          return run.size
         }
         continue i + (code >> 3)
       }
