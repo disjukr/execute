@@ -207,18 +207,16 @@ fn prepare(ins : @x86.Instruction, pc : UInt64, next : UInt64) -> Action {
         },
         @ir.mask(w),
       )
-    Extend(Reg(i), Mem(a), bits, signed) if w >= 32 && flat(a) =>
+    Extend(Reg(i), Mem(a), bits, false) if w >= 32 && flat(a) =>
+      Load(pc, i, mode(a), bias(a, next), bits / 8)
+    Extend(Reg(i), Mem(a), bits, true) if w >= 32 && flat(a) =>
       ReadExtend(
         pc,
         i,
         mode(a),
         bias(a, next),
         bits / 8,
-        if signed {
-          1UL << (bits - 1)
-        } else {
-          0UL
-        },
+        1UL << (bits - 1),
         @ir.mask(w),
       )
     Unary(op, Reg(i)) if op is (Inc | Dec | Neg | Not) => Unary(op, i, w)

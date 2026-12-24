@@ -82,7 +82,7 @@ Use `--tier1` to include baseline compilation. For a controlled comparison
 with a local kwemu build, run the following from the repository root.
 
 ```sh
-node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --browser --peer --interpreter --detail --rounds 5 add-mem store pushes jump-far f32 f32x4 scene-tree handlers-mixed startup-1 startup-8
+node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --browser --peer --interpreter --detail --rounds 5 add-mem load-linked store pushes jump-far f32 f32x4 scene-tree handlers-mixed startup-1 startup-8
 ```
 
 The benchmark alternates the engines and checks the retired instruction

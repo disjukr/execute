@@ -101,6 +101,19 @@ done:`,"cmpl $12000000, %eax"),
   "cmp-next":()=>editFixture("pages",".fill 4088,",".fill 4096,"),
   "add-reg":()=>memory("addq %r8, %rax"),
   "add-mem":()=>memory("addq (%rdx), %rax"),
+  // Alternate between two nodes in Win64 home space. Each pair adds
+  // (1 + 0x8101) + (2 + 0x0202) after zero-extending the byte and word.
+  "load-linked":()=>loop(`leaq 8(%rsp), %rdx
+    leaq 24(%rsp), %r8
+    movq %r8, (%rdx)
+    movq %rdx, (%r8)
+    movq $-32511, 8(%rdx)
+    movq $-65022, 8(%r8)
+    movabsq $134168000000, %r9`,`movq (%rdx), %rdx
+    movzbl 8(%rdx), %r8d
+    addq %r8, %rax
+    movzwl 8(%rdx), %r8d
+    addq %r8, %rax`,"cmpq %r9, %rax"),
   store:()=>memory("addq %r8, %rax\n    movq %rax, (%rdx)",1,true),
   // Exercise both descending PUSH and ascending Win64 register spills.
   pushes:()=>loop("movl $1, %edx",`pushq %rax
