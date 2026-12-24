@@ -7,6 +7,8 @@ pub struct WarmPage {
   priv image : @ir.Image
   priv counts : Map[UInt64, Ref[Int32]]
   priv groups : FixedArray[FixedArray[Run?]?]
+  priv mut retained : Int32
+  priv mut cursor : Int32
 }
 
 ///|
@@ -14,7 +16,7 @@ pub fn WarmPage::new(
   image : @ir.Image,
   counts : Map[UInt64, Ref[Int32]],
 ) -> WarmPage {
-  { image, counts, groups: FixedArray::make(32, None), }
+  { image, counts, groups: FixedArray::make(32, None), retained: 0, cursor: 0, }
 }
 
 ///|
@@ -234,9 +236,42 @@ fn prepare(ins : @x86.Instruction, pc : UInt64, next : UInt64) -> Action {
 /// Installing code replaces the counter even if the image is unchanged.
 pub fn WarmPage::discard(self : WarmPage, pc : UInt64) -> Unit {
   let pos = pc - self.image.base
-  if pos < 4096UL && self.groups[pos.to_int() >> 7] is Some(group) {
+  if pos < 4096UL &&
+    self.groups[pos.to_int() >> 7] is Some(group) &&
+    group[pos.to_int() & 127] is Some(run) {
+    self.retained -= run.size.to_int()
     group[pos.to_int() & 127] = None
   }
+}
+
+///|
+/// A page has at most one distinct instruction start per byte. Without
+/// recycling, entering every suffix of a straight line would retain
+/// quadratically many actions. Only overlapping runs can exhaust the
+/// page's slots. Their decoded instructions and visit counts stay live.
+fn WarmPage::remember(self : WarmPage, pos : Int32, run : Run) -> Unit {
+  self.retained += run.size.to_int()
+  while self.retained > self.groups.length() * 128 {
+    let index = self.cursor
+    self.cursor = (index + 1) % self.groups.length()
+    if self.groups[index] is Some(group) {
+      for item in group {
+        if item is Some(old) {
+          self.retained -= old.size.to_int()
+        }
+      }
+      self.groups[index] = None
+    }
+  }
+  let group = match self.groups[pos >> 7] {
+    Some(group) => group
+    None => {
+      let group = FixedArray::make(128, None)
+      self.groups[pos >> 7] = Some(group)
+      group
+    }
+  }
+  group[pos & 127] = Some(run)
 }
 
 ///|
@@ -357,15 +392,7 @@ fn WarmPage::record(
   transfers : Bool,
 ) -> Bool {
   let pos = (pc - self.image.base).to_int()
-  let group = match self.groups[pos >> 7] {
-    Some(group) => group
-    None => {
-      let group = FixedArray::make(128, None)
-      self.groups[pos >> 7] = Some(group)
-      group
-    }
-  }
-  if group[pos & 127] is Some(_) {
+  if self.groups[pos >> 7] is Some(group) && group[pos & 127] is Some(_) {
     return false
   }
   let mut at = pc
@@ -419,7 +446,7 @@ fn WarmPage::record(
     exit,
     induction,
   }
-  group[pos & 127] = Some(run)
+  self.remember(pos, run)
   true
 }
 
