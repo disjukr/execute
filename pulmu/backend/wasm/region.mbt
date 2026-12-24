@@ -632,6 +632,7 @@ pub fn emit(
   let mut path_blocks = 0
   let mut path_guards = 0
   let mut path_loops = 0
+  let mut inductions = 0
   for index, block in blocks {
     c.pinned = false
     c.op(0x0b)
@@ -677,6 +678,15 @@ pub fn emit(
       @optimize.loop_invariants(flow[index].parts, compact=short_access)
     } else {
       None
+    }
+    if cycle &&
+      !batch &&
+      parameters == 0 &&
+      series is None &&
+      image is Some(snapshot) &&
+      @optimize.induction(snapshot, block) is Some(plan) {
+      c.induction(plan, block.steps.length())
+      inductions += 1
     }
     // All incoming edges pass through the preheader. Only a direct
     // branch to the current block can skip these initializations.
@@ -1118,6 +1128,7 @@ pub fn emit(
     mark(33, path_blocks)
     mark(34, path_guards)
     mark(35, path_loops)
+    mark(36, inductions)
     mark(6, 0)
   }
   let wasm = c.finish(maximum, private_memory)

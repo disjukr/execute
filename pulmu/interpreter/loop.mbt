@@ -2,7 +2,7 @@
 
 ///|
 priv enum Repeat {
-  Sum(Induction)
+  Sum(@ir.Induction)
   Local(Span)
 }
 
