@@ -433,6 +433,49 @@ fn Cpu::scalar_math(
 }
 
 ///|
+/// SHUFPS, SHUFPD, PSHUFD and some unpacks only permute whole dwords.
+/// Verify the byte selectors before resolving them to frame lanes.
+fn dword_lanes(
+  dst : Int32,
+  src : Int32,
+  lo : UInt64,
+  hi : UInt64,
+) -> (Int32, Int32, Int32, Int32)? {
+  fn dwords(mask : UInt64) -> Bool {
+    let starts = mask & 0x0000001c0000001cUL
+    mask == starts * 0x01010101UL + 0x0302010003020100UL
+  }
+  guard dwords(lo) && dwords(hi) else { return None }
+  fn lane(mask : UInt64) -> Int32 {
+    let index = (mask.to_int() >> 2) & 7
+    let reg = if index < 4 { dst } else { src }
+    @ir.XMM * 2 + reg * 4 + (index & 3)
+  }
+  Some((lane(lo), lane(lo >> 32), lane(hi), lane(hi >> 32)))
+}
+
+///|
+fn shuffle_dwords(
+  v : FixedArray[UInt64],
+  slot : Int32,
+  a : Int32,
+  b : Int32,
+  c : Int32,
+  d : Int32,
+) -> Unit {
+  fn pair(x : Int32, y : Int32) -> UInt64 {
+    let lo = v[x >> 1] >> ((x & 1) * 32)
+    let hi = v[y >> 1] >> ((y & 1) * 32)
+    (lo & 0xffffffffUL) | (hi << 32)
+  }
+  // Either half may read the old destination.
+  let first = pair(a, b)
+  let second = pair(c, d)
+  v[slot] = first
+  v[slot + 1] = second
+}
+
+///|
 /// Common Win64 warmup instructions need no graph. Commit registers
 /// only after every faulting operand has succeeded.
 fn Cpu::direct(
@@ -487,6 +530,12 @@ fn Cpu::direct(
     Push(Reg(i)) if w == 64 => if !self.push(bus, v[i]) { return Faulted }
     Pop(Reg(i)) if w == 64 => if !self.pop(bus, i, 0) { return Faulted }
     Lea(Reg(i), a) if w >= 32 => v[i] = offset(v, a, next, true) & @ir.mask(w)
+    Shuffle(i, Xmm(j), lo, hi) => {
+      guard dword_lanes(i, j, lo, hi) is Some((a, b, c, d)) else {
+        return Graph
+      }
+      shuffle_dwords(v, @ir.XMM + i * 2, a, b, c, d)
+    }
     FloatMath(op, i, src, false) => {
       guard @ir.packed_arithmetic(op, w) is Some(action) else { return Graph }
       let slot = match src {

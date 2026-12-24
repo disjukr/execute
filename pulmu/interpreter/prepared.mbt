@@ -78,6 +78,7 @@ priv enum Action {
   Wide(UInt64, UInt64, Int32, Int32, UInt64, Bool, Bool)
   CopyWide(Int32, Int32)
   ClearWide(Int32)
+  ShuffleDwords(Int32, Int32, Int32, Int32, Int32)
   Store(UInt64, UInt64, Int32, Int32, UInt64, Int32)
   StoreImmediate(UInt64, UInt64, UInt64, Int32, UInt64, Int32)
   Copy(Int32, Int32, UInt64)
@@ -172,6 +173,8 @@ fn prepare(ins : @x86.Instruction, pc : UInt64, next : UInt64) -> Action {
       Store(pc, next, @ir.XMM + 2 * i, mode(a), bias(a, next), w / 8)
     VectorMove(Xmm(i), Xmm(j), _) => CopyWide(@ir.XMM + 2 * i, @ir.XMM + 2 * j)
     PackedOp(Xor, i, Xmm(j)) if i == j => ClearWide(@ir.XMM + 2 * i)
+    Shuffle(i, Xmm(j), lo, hi) if dword_lanes(i, j, lo, hi)
+      is Some((a, b, c, d)) => ShuffleDwords(@ir.XMM + 2 * i, a, b, c, d)
     VectorMove(Xmm(i), Mem(a), aligned) | VectorMove(Mem(a), Xmm(i), aligned) if flat(
         a,
       ) =>
@@ -406,6 +409,7 @@ fn simplify_flags(steps : Array[Action]) -> Unit {
       Copy(_, _, _)
       | CopyWide(_, _)
       | ClearWide(_)
+      | ShuffleDwords(_, _, _, _, _)
       | Set(_, _)
       | Address(_, _, _, _)
       | Extend(_, _, _, _, _)
@@ -498,6 +502,7 @@ fn[M : ReplayMemory] Cpu::replay(
         v[dst] = v[src]
         v[dst + 1] = v[src + 1]
       }
+      ShuffleDwords(dst, a, b, c, d) => shuffle_dwords(v, dst, a, b, c, d)
       ClearWide(dst) => {
         v[dst] = 0UL
         v[dst + 1] = 0UL
