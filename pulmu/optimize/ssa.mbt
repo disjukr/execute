@@ -191,6 +191,31 @@ fn fuse(
 }
 
 ///|
+/// Resolve all source operands before updating any destination (XCHG).
+/// The next instruction reads the new versions, including stack updates.
+fn commit_versions(
+  args : FixedArray[Int32],
+  step : @ir.Step,
+  resolve : (Int32) -> Int32,
+) -> Unit {
+  let updates = step.writes.map(pair => resolve(pair.1))
+  for j, pair in step.writes {
+    args[pair.0] = updates[j]
+  }
+}
+
+///|
+fn changed_versions(args : FixedArray[Int32]) -> Array[(Int32, Int32)] {
+  let writes = []
+  for slot, value in args {
+    if slot != value {
+      writes.push((slot, value))
+    }
+  }
+  writes
+}
+
+///|
 /// A baseline region has a single budget guard. Keep every fault and
 /// code-store boundary, but only compute register versions that can
 /// escape between those boundaries. No value numbering or dataflow
@@ -223,7 +248,6 @@ fn baseline_parts(
       end == start + 1 &&
       end < steps.length() &&
       !steps[start].stores.is_empty() &&
-      !steps[end].stores.is_empty() &&
       covered_stores(steps, start, group_fields) is Some(group) {
       parts.push(group)
       start = group.end
@@ -296,17 +320,7 @@ fn baseline_parts(
             value: resolve(s.value),
           })
         }
-        // Read every old version before replacing any (e.g. XCHG).
-        let updates = steps[i].writes.map(pair => resolve(pair.1))
-        for j, pair in steps[i].writes {
-          args[pair.0] = updates[j]
-        }
-      }
-      let writes = []
-      for slot, value in args {
-        if slot != value {
-          writes.push((slot, value))
-        }
+        commit_versions(args, steps[i], resolve)
       }
       compact(
         {
@@ -314,7 +328,7 @@ fn baseline_parts(
           barrier: steps[start].barrier,
           pc: steps[start].pc,
           nodes,
-          writes,
+          writes: changed_versions(args),
           stores,
         },
         None,

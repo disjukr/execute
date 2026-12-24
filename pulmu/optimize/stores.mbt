@@ -70,7 +70,12 @@ fn covered_stores(
   let mut high = first.width
   let offsets = [0]
   for j = start + 1; j < steps.length(); j = j + 1 {
-    guard spill(steps[j]) is Some(next) &&
+    let step = steps[j]
+    if between_fields(step) &&
+      !step.writes.any(p => p.0 == first.base || p.0 == first.index) {
+      continue
+    }
+    guard spill(step) is Some(next) &&
       next.base == first.base &&
       next.index == first.index &&
       next.scale == first.scale else {
@@ -95,6 +100,10 @@ fn covered_stores(
     low = a
     high = b
     shift += next.advance
+    // Only include intervening instructions once another store fits.
+    while offsets.length() < j - start {
+      offsets.push(0)
+    }
     offsets.push(delta.to_int())
   }
   guard offsets.length() > 1 else { return None }
@@ -117,20 +126,15 @@ fn covered_stores(
   let check = @ir.SLOTS + nodes.length()
   nodes.push(Check(address, high - low, false, true))
   let stores = []
-  let mut sp = @ir.SP
-  let mut pc = @ir.PC
+  let values = FixedArray::makei(@ir.SLOTS, i => i)
   for i, offset in offsets {
     let step = steps[start + i]
     let delta = nodes.length()
     fn resolve(id : Int32) -> Int32 {
-      if id == @ir.SP {
-        sp
-      } else if id == @ir.PC {
-        pc
-      } else if id >= @ir.SLOTS {
+      if id >= @ir.SLOTS {
         id + delta
       } else {
-        id
+        values[id]
       }
     }
     for n in step.nodes {
@@ -142,27 +146,24 @@ fn covered_stores(
         },
       )
     }
-    let store = step.stores[0]
-    stores.push(@ir.Store::{
-      ..store,
-      address: check,
-      offset: offset - low,
-      value: resolve(store.value),
-    })
-    for (slot, id) in step.writes {
-      if slot == @ir.SP {
-        sp = resolve(id)
-      } else {
-        pc = resolve(id)
-      }
+    for store in step.stores {
+      stores.push(@ir.Store::{
+        ..store,
+        address: check,
+        offset: offset - low,
+        value: resolve(store.value),
+      })
     }
-  }
-  let writes = [(@ir.PC, pc)]
-  if sp != @ir.SP {
-    writes.push((@ir.SP, sp))
+    commit_versions(values, step, resolve)
   }
   let step = compact(
-    { ..steps[end - 1], pc: steps[start].pc, nodes, writes, stores, },
+    {
+      ..steps[end - 1],
+      pc: steps[start].pc,
+      nodes,
+      writes: changed_versions(values),
+      stores,
+    },
     None,
     [],
     None,

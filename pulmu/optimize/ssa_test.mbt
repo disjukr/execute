@@ -317,6 +317,27 @@ test "baseline combines field loads across pure arithmetic with unchanged addres
 }
 
 ///|
+test "store groups use the right register version across arithmetic and register swaps" {
+  // MOV [RBX],EAX / INC EAX / MOV [RBX+4],EAX / XCHG EAX,EDX / MOV [RBX+8],EAX
+  let parts = @optimize.baseline(
+    sequence(b"\x89\x03\xff\xc0\x89\x43\x04\x92\x89\x43\x08"),
+    group_stores=true,
+  )
+  assert_eq(parts.length(), 1)
+  assert_true(parts[0].grouped_stores)
+  assert_eq(parts[0].step.stores.map(s => s.offset), [0, 4, 8])
+  assert_true(parts[0].step.nodes.any(n => n is Check(_, 12, false, true)))
+  for
+    code in [
+      b"\x89\x03\xff\xc3\x89\x43\x04", b"\x89\x04\x8b\xff\xc1\x89\x44\x8b\x04", b"\x89\x03\x8b\x13\x89\x43\x04",
+      b"\x89\x03\xf7\xf1\x89\x43\x04", b"\x50\x48\x89\xcc\x53",
+    ] {
+    let split = @optimize.baseline(sequence(code), group_stores=true)
+    assert_false(split[0].grouped_stores)
+  }
+}
+
+///|
 test "baseline guards a whole stack restore up to RET and respects replacement stack pointers" {
   let parts = @optimize.baseline(
     sequence(b"\x5b\x41\x5c\x5f\xc3"),
