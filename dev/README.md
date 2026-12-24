@@ -326,8 +326,11 @@ The `--controls` cases need Zig. Compare `jump-near` with `jump-far`
 to move the same loop across a code page without accessing the stack.
 `call-near` moves the leaf in `cycle` onto its caller's page. `cmp-fit`,
 `pages` and `cmp-next` place CMP immediately before, across and after
-a page boundary. `add-reg` and `add-mem` differ in the source of each
-addition. `f32` and `f32x4` check both the active and untouched lanes.
+a page boundary. `test-branch` alternates the outcomes of 32-bit and
+64-bit zero tests. `add-reg` can summarize an entire register-only
+countdown in the interpreter. Use `add-mem` for additions that read
+guest memory on every iteration. `f32` and `f32x4` check both the active
+and untouched lanes.
 
 `--cold` uses Zig to generate 256 distinct integer loops per program.
 Only the trip count changes between programs. This includes loops that

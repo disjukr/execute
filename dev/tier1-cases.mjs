@@ -85,6 +85,17 @@ expected:
 const variants={
   "jump-near":()=>jumps(8),
   "jump-far":()=>jumps(12),
+  // Alternate the direction of both zero tests. The second branch also
+  // has an independent entry with only the test and jump in its block.
+  "test-branch":()=>loop("xorl %edx, %edx",`xorl $1, %edx
+    testl %edx, %edx
+    je even
+    incl %eax
+even:
+    testq %rdx, %rdx
+    jne done
+    addl $2, %eax
+done:`,"cmpl $12000000, %eax"),
   "call-near":()=>editFixture("cycle",".p2align 12",".p2align 8"),
   "cmp-fit":()=>editFixture("pages",".fill 4088,",".fill 4087,"),
   "cmp-next":()=>editFixture("pages",".fill 4088,",".fill 4096,"),
