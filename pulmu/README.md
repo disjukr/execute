@@ -120,6 +120,26 @@ executes. Compare the wall time to first dialogue separately from the
 interpreter measurements since the application also waits for input,
 workers and graphics.
 
+### Paired Helltaker measurements
+
+Use a local game installation and fresh runtime directories for each
+compiler build. From the repository root, run
+
+```sh
+node dev/bench-helltaker.mjs --engine ref=kwemu=build/kwemu-process --engine base=worker=build/pulmu-process --engine opt=promote=build/pulmu-process --rounds 6 --repeat 2 --measure 10 --out build/puzzle
+```
+
+Each engine gets a new Chrome profile in each round. Launches within a
+round for that engine reuse the profile. The driver rotates the order,
+verifies two moves and writes paired ratios against the first engine to
+`summary.json`. Each launch number has its own table. Use `--resume` to
+finish or extend a matching experiment. Keep `--trace-pulmu` in a separate
+experiment because tracing changes the dispatch path.
+
+The `kwemu` mode uses kwemu JIT. Pulmu modes include `tier0`, `sync`,
+`module`, `worker`, `promote` (automatic Tier 2), `aot` (packs with Tier 1)
+and `full` (packs and automatic Tier 2). Only the last two enable packs.
+
 ## Differential tests
 
 Run `pnpm test:pulmu:moonbit` from the repository root with MoonBit and

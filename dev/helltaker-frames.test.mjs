@@ -2,6 +2,41 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {measurementOptions,openingScene,puzzlePosition} from "./helltaker-frames.mjs";
+import {launchOrder,summarizeRounds} from "./bench-helltaker.mjs";
+
+test("comparison rounds balance positions and adjacent pairs across even and odd engine counts",()=>{
+  for (let n=2;n<=7;++n) {
+    const labels=Array.from({length:n},(_,i)=>i), copies=n%2 ? 2 : 1;
+    const positions=new Uint8Array(n*n),pairs=new Uint8Array(n*n);
+    for (let i=0;i<n*copies;++i) {
+      const order=launchOrder(labels,i);
+      assert.deepEqual(order.toSorted((a,b)=>a-b),labels);
+      for (let j=0;j<n;++j) {
+        ++positions[order[j]*n+j];
+        if (j) ++pairs[order[j-1]*n+order[j]];
+      }
+    }
+    assert(positions.every(v=>v===copies));
+    assert(pairs.every((v,i)=>v===(i%(n+1)===0 ? 0 : copies)));
+  }
+});
+
+test("puzzle comparisons pair each launch with its own reference and require verified moves",()=>{
+  function row(boardMs,run=1) {
+    return {run,windowMs:1,firstFrameMs:2,promptMs:3,dialogueMs:4,boardMs,leftMs:boardMs+1,downMs:boardMs+2,
+      perSecond:23,medianGapMs:41,p95GapMs:61};
+  }
+  const rounds=[[10,20],[20,21],[50,45]].map(([a,b])=>({a:[row(a),row(17,2)],b:[row(b),row(14,2)]}));
+  const [[,cold],[,warm]]=summarizeRounds(["a","b"],rounds,2);
+  assert.equal(cold.pairedRatio,1.05);
+  assert.equal(cold.pairedMs,1);
+  assert.equal(cold.wins,1);
+  assert.equal(warm.pairedMs,-3);
+  assert.equal(warm.wins,3);
+  assert.equal(warm.rounds,3);
+  delete rounds[1].a[0].downMs;
+  assert.throws(()=>summarizeRounds(["a","b"],rounds,2),/Incomplete/);
+});
 
 test("the first-frame and interactive Helltaker measurements have distinct stop conditions",()=>{
   assert.deepEqual(measurementOptions({"first-frame":true}),{repeat:1,durationMs:0});
