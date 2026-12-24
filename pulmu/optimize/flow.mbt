@@ -50,10 +50,14 @@ pub fn specialize(
   grouped~ : Bool = false,
   group_reads~ : Bool = false,
   group_stores~ : Bool = false,
+  reuse~ : (WorkerCache, Array[BlockFacts])? = None,
 ) -> Array[Plan] {
   let n = blocks.length()
   let labels = Map([])
-  let args = blocks.map(arguments)
+  let args = match reuse {
+    Some((_, facts)) => facts.map(f => f.arguments())
+    None => blocks.map(arguments)
+  }
   let pending = FixedArray::make(n, false)
   let visited = FixedArray::make(n, false)
   let incoming = FixedArray::makei(n, _ => FixedArray::make(@ir.SLOTS, any_bits))
@@ -61,7 +65,9 @@ pub fn specialize(
   // Select fault and store boundaries once, even if a loop changes the
   // incoming facts. The guided JIT must preserve the checked access
   // widths, store order and replay PCs chosen for the baseline.
-  let groups = if grouped {
+  let groups = if grouped && reuse is Some((cache, facts)) {
+    Some(facts.map(f => cache.baseline(f, group_reads~, group_stores~)))
+  } else if grouped {
     Some(
       blocks.map(b => {
         baseline(

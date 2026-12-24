@@ -157,6 +157,9 @@ pub fn successor(index : Int32) -> UInt64 {
 }
 
 ///|
+let worker_cache : Ref[@optimize.WorkerCache?] = Ref(None)
+
+///|
 #export_name("compile")
 pub fn compile(
   follow : Bool,
@@ -346,6 +349,14 @@ pub fn compile(
       return 0
     }
   }
+  let cache = if keep && !regional && series is None && outline && deopt {
+    if worker_cache.val is None {
+      worker_cache.val = Some(@optimize.WorkerCache::new())
+    }
+    worker_cache.val
+  } else {
+    None
+  }
   product.bytes = if blocks.is_empty() {
     b""
   } else {
@@ -353,6 +364,7 @@ pub fn compile(
       blocks,
       maximum,
       weights~,
+      cache~,
       optimize=tier >= 2,
       measure~,
       epoch_address=process_epoch.val,

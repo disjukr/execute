@@ -457,6 +457,7 @@ pub fn emit(
   maximum : UInt64,
   optimize~ : Bool = false,
   weights~ : Map[UInt64, @ir.BlockWeight]? = None,
+  cache~ : @optimize.WorkerCache? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
   epoch_address~ : UInt64 = 0UL,
   epoch_global~ : Bool = false,
@@ -490,6 +491,14 @@ pub fn emit(
   // An observed promotion still has a live interpreter for splits and
   // short tails. Offline and unprofiled code keeps full split handlers.
   let short_access = paged && deopt && (!optimize || outline)
+  let reuse = if short_access &&
+    cache is Some(memo) &&
+    image is Some(source) &&
+    blocks.all(b => source.contains(b.pc)) {
+    Some((memo, memo.analyze(blocks, source)))
+  } else {
+    None
+  }
   let looping = !records &&
     outline &&
     series is None &&
@@ -511,7 +520,10 @@ pub fn emit(
       blocks.any(b => {
         b.successors.contains(b.pc) || b.successors.contains(blocks[0].pc)
       }) &&
-      blocks.any(has_store)
+      (match reuse {
+        Some((_, facts)) => facts.any(f => f.stores)
+        None => blocks.any(has_store)
+      })
     )
   let banks = if batch { memory_loop(blocks) } else { None }
   let stripes = banks.unwrap_or(Single)
@@ -599,6 +611,7 @@ pub fn emit(
     Some(
       @optimize.specialize(
         blocks,
+        reuse~,
         grouped=short_access,
         group_reads~,
         group_stores~,
@@ -651,11 +664,14 @@ pub fn emit(
     c.op(0x0b)
     // A self edge can stay in its own Wasm loop, bypassing the region
     // dispatch table. Other entries still have their usual labels.
-    let cycle = block.successors.contains(block.pc)
+    let (cycle, writes) = match reuse {
+      Some((_, facts)) => (facts[index].cycle, facts[index].stores)
+      None => (block.successors.contains(block.pc), batch && has_store(block))
+    }
     // Independent entries can share this function with a hot loop.
     // Keep their memory helpers compact and batch only their own stores.
     let separate = inputs is Some(incoming) && incoming[index] == 0
-    c.batch = batch && (!separate || (cycle && has_store(block)))
+    c.batch = batch && (!separate || (cycle && writes))
     if separate {
       // An unbatched access uses the general bank, even after a block
       // that assigned a register-specific bank to its last operand.
@@ -810,6 +826,8 @@ pub fn emit(
       }
       let parts = if plans is Some(flow) {
         flow[index].parts
+      } else if reuse is Some((memo, facts)) {
+        memo.baseline(facts[index], group_reads~, group_stores~)
       } else {
         @optimize.baseline(
           block.steps,
@@ -1167,6 +1185,11 @@ pub fn emit(
     }
     mark(43, inputs)
     mark(44, outputs)
+    if reuse is Some((memo, _)) {
+      let (blocks, groups) = memo.counts()
+      mark(45, blocks)
+      mark(46, groups)
+    }
     mark(6, 0)
   }
   let wasm = c.finish(maximum, private_memory)
