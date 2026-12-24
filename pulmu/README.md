@@ -154,6 +154,20 @@ operand fits on that page. A split resumes at the faulting instruction
 before either translation. Repeated splits replace the responsible
 entry with a version that handles both pages directly.
 
+At a direct branch, Tier 1 can skip register and flag results that the
+destination overwrites before reading them or reaching a possible fault.
+This requires enough budget for the destination block. The other arm and
+short slices still see the complete state. A comparison against memory
+always checks the address and reads the operand before the branch.
+
+Within a block, a single page check can cover several loads or several
+stores separated by integer operations that cannot trap. Each access
+keeps its original width and register inputs. A change to the base or
+index ends the group unless it is a tracked stack adjustment. A split
+or a store through an executable alias resumes at the first instruction
+in the group, so the interpreter can stop at the exact fault or refetch
+the next instruction after a write.
+
 Use `{ tier: 2 }` for local
 SSA, constant folding, value numbering and dead value elimination. A
 fragment can have memory effects only in its first instruction. A
@@ -354,7 +368,9 @@ faults and retired count are preserved across transitions. A worker
 can enter validated links directly from process Wasm on the next CPU
 invocation. A frame change, pending upgrade or promotion returns to the
 dispatcher. A partial chain passes back its exact count and original
-epoch, including when the first memory guard fails. Explicit tracing
+epoch, including when the first memory guard fails. Consecutive compiled
+hits stay in a typed loop that checks each target PC and its code or
+mapping generation. A miss returns to the mixed dispatcher. Explicit tracing
 uses the instrumented dispatcher for every invocation. With
 `follow: "observed"`, the baseline can return to the interpreter on an
 already visited page and resume compiled code in the same chain. This
