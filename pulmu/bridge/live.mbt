@@ -141,6 +141,7 @@ priv struct Live {
   records : Array[Sample]
   edges : Array[UInt64]
   mut clock : FuncRef[() -> Double]?
+  mut price_loops : Bool
   mut timer : DispatchTimer?
   assessed : Array[(UInt64, Trial)]
 }
@@ -230,6 +231,7 @@ pub fn connect(
     records: [],
     edges: [],
     clock: None,
+    price_loops: false,
     timer: None,
     assessed: [],
     counters: if trace {
@@ -1414,7 +1416,8 @@ fn Live::account(l : Live, link : Link, n : UInt64) -> Unit {
   }
   if entry.remaining != 0UL {
     if n >= MIN_TIMED && entry.trial is None && l.clock is Some(clock) {
-      entry.trial = Some(Trial::new(clock, 0.0))
+      let budget = if l.price_loops { entry.remaining } else { 0UL }
+      entry.trial = Some(Trial::new(clock, 0.0, budget~))
     }
     entry.remaining = @bounds.remaining(entry.remaining, n)
     if entry.remaining == 0UL {

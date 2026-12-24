@@ -212,6 +212,7 @@ export class PagedCpu {
       this.#offload = this.#baseline?.offload && this.#warmGroups && options.deopt;
       if (this.#next && this.#options.pages?.promotions && options.promotionClock !== false)
         this.#timed = this.#compiler.connectClock(options.promotionClock ?? (() => performance.now()));
+      if (this.#timed && options.promoteAfter===undefined) this.#live.priceLoops?.();
       if (this.#warmGroups && this.#options.pages?.sharedHeat && typeof options.warmup === "function")
         this.#compiler.connectHeat(this.#charge.bind(this));
       if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
@@ -918,7 +919,7 @@ export class PagedCpu {
   // One private subscription per joined body. Use the triggering page
   // as the relocation anchor and send only relative addresses. The
   // worker never gets a guest frame or a view of mutable guest memory.
-  #promoteRegion(pc, owner, entry) {
+  #promoteRegion(pc, owner, entry, forecast) {
     if (entry.requested) return;
     entry.requested = true;
     const origin = pc & MASK, chunks = new Map([[origin, owner]]);
@@ -933,6 +934,7 @@ export class PagedCpu {
       chunks.set(base, other);
     }
     const message = this.#regionJob(origin, chunks, roots, entry.edges, "tier2");
+    if (forecast) message.forecast=forecast;
     let ticket, active = true;
     function release() {
       active = false;
@@ -1186,8 +1188,10 @@ export class PagedCpu {
         const base = pc & MASK, region = this.#regions.get(base);
         const entry = region?.entries.get(pc);
         if (entry?.tier !== 1 || !region.channel?.promote) continue;
+        const costMs=this.#live.promotionEstimate?.(pc,0);
+        const forecast=costMs ? {costMs,savedMs:this.#live.promotionEstimate(pc,1)} : undefined;
         if (entry.edges) {
-          this.#promoteRegion(pc, region, entry);
+          this.#promoteRegion(pc, region, entry, forecast);
           continue;
         }
         let hints;
@@ -1199,7 +1203,7 @@ export class PagedCpu {
           const edges = n ? Array.from({length:n}, (_, k) => this.#live.baselineHint(k)) : entry.indirect?.get(base) ?? [];
           hints = Uint32Array.from([...starts, ...edges]);
         }
-        region.channel.promote(Number(pc - base), hints);
+        region.channel.promote(Number(pc - base), hints, forecast);
       }
     }
     return retired;

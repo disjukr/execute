@@ -7,6 +7,8 @@
 priv struct Trial {
   clock : FuncRef[() -> Double]
   baseline : Double
+  budget : UInt64
+  mut goal : UInt64
   rates : Array[Double]
   mut skip : Int32
   mut left : Int32
@@ -18,8 +20,22 @@ priv struct Trial {
 const MIN_TIMED = 8192UL
 
 ///|
-fn Trial::new(clock : FuncRef[() -> Double], baseline : Double) -> Trial {
-  { clock, baseline, rates: [], skip: 2, left: 64, retired: 0UL, ms: 0.0, }
+fn Trial::new(
+  clock : FuncRef[() -> Double],
+  baseline : Double,
+  budget~ : UInt64 = 0UL,
+) -> Trial {
+  {
+    clock,
+    baseline,
+    budget,
+    goal: 0UL,
+    rates: [],
+    skip: 2,
+    left: 64,
+    retired: 0UL,
+    ms: 0.0,
+  }
 }
 
 ///|
@@ -65,6 +81,52 @@ pub fn connect_clock(clock : FuncRef[() -> Double]) -> Unit {
 }
 
 ///|
+/// Enable only with the automatic budget. Explicit instruction
+/// thresholds and deterministic differential tests keep their units.
+#export_name("priceLoops")
+pub fn price_loops() -> Unit {
+  if live.val is Some(l) {
+    l.price_loops = true
+  }
+}
+
+///|
+/// The default budget assumes a saving of 0.125 ns per instruction.
+/// Once we have a robust rate, use a tenth of actual Tier 1 time as
+/// the candidate saving. Limit the adjustment in both directions.
+/// Keep credit for earlier slices. account() charges the latest call.
+fn Trial::price(t : Trial, entry : Entry) -> Unit {
+  guard t.budget > 0UL && entry.remaining > 0UL && entry.remaining <= t.budget else {
+    return
+  }
+  let rate = t.rate()
+  guard rate > 0.0 else { return }
+  let factor = (1.25 / rate).clamp(min=0.5, max=4.0)
+  t.goal = (t.budget.to_double() * factor).to_uint64()
+  let prior = t.budget - entry.remaining
+  entry.remaining = if t.goal > prior { t.goal - prior } else { 1UL }
+}
+
+///|
+/// Recheck the entry at handoff. An evicted or superseded body has
+/// no current estimate, even if a previous nomination is still queued.
+#export_name("promotionEstimate")
+pub fn promotion_estimate(pc : UInt64, savings : Bool) -> Double {
+  guard live.val is Some(l) &&
+    l.pages.get(pc & 0xfffffffffffff000UL) is Some(page) &&
+    page.entries.get(pc)
+    is Some({ tier: 1, remaining: 0UL, trial: Some(t), .. }) &&
+    t.goal > 0UL else {
+    return 0.0
+  }
+  if savings {
+    t.goal.to_double() * t.rate() * 1.0e-7
+  } else {
+    t.budget.to_double() / 8000000.0
+  }
+}
+
+///|
 fn Live::timed(
   l : Live,
   current : Link,
@@ -76,6 +138,9 @@ fn Live::timed(
   let start = (trial.clock)()
   let n = (current.code)(frame, current.origin, epoch, current.arg, budget)
   trial.record(n, (trial.clock)() - start)
+  if trial.left == 0 && trial.baseline == 0.0 {
+    trial.price(current.target)
+  }
   if trial.left == 0 && trial.baseline > 0.0 {
     current.account = l.counters is Some(_)
     if trial.rate() > 0.0 {
