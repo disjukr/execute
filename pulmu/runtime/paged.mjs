@@ -452,6 +452,11 @@ export class PagedCpu {
     // private cross-page links. Keep them until the whole region is ready.
     if (previous?.edges && entry.tier === 2) return false;
     if ((previous?.rank ?? 0) >= entry.rank || this.#hostBlock(start, base, region)) return false;
+    if (entry.tier === 2 && previous?.tier === 1 && !previous.bound) {
+      // Retain only the callable body. Page validation still covers
+      // the baseline's dependencies, even during an optimized run.
+      (entry.baselines ??= new Map()).set(start, previous.run);
+    }
     if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
     region.failures?.delete(start);
     region.entries.set(start, entry, dense);
@@ -798,11 +803,12 @@ export class PagedCpu {
         for (const [base, region] of chunks) if (this.#regions.get(base) !== region) return;
         const begin = this.#options.onInstall && performance.now();
         const run = new WebAssembly.Instance(result.module, {env:this.#env}).exports.f;
-        const optimized = {run, tier:2, rank:2};
+        const optimized = {run, tier:2, rank:2, baselines:new Map()};
         const installed = new Map();
         for (const start of roots) {
           const base = start & MASK, region = chunks.get(base);
           if (region.entries.get(start) !== entry) continue;
+          optimized.baselines.set(start, entry.run);
           region.failures?.delete(start);
           region.entries.set(start, optimized, false);
           this.#live.markRegion(base, start, run, origin);
@@ -825,6 +831,20 @@ export class PagedCpu {
     catch { if (active) release(); }
   }
 
+  // Reactivate exactly one existing entry at a committed boundary.
+  // Retaining the rank suppresses redelivery and promotion oscillation.
+  #restoreBaseline(base, region, pc, entry) {
+    const run = entry.baselines?.get(pc);
+    if (!run) return false;
+    entry.baselines.delete(pc);
+    region.failures?.delete(pc);
+    region.entries.set(pc, {run, tier:1, rank:entry.rank}, false);
+    this.#live.markJit(base, pc, run, 0n, 1, false, false);
+    this.#samples?.push({pc, tier:1, cache:"fallback"});
+    ++this.#repairs;
+    return true;
+  }
+
   // Specialization is still valid along the module's direct edges. Only
   // replace the external link for the repeatedly mismatched PC. A repair
   // is local to this worker and has the old rank to prevent the same
@@ -839,6 +859,9 @@ export class PagedCpu {
     record.ms += elapsed;
     if (record.count < 2 || (record.count < this.#warmup &&
         (this.#cost === undefined || record.ms < this.#cost))) return;
+    // The original short baseline can also split. Only reuse it on
+    // an assumption failure. A split requires full memory handlers.
+    if (!split && this.#restoreBaseline(base, region, pc, entry)) return;
     this.#activate(base, region);
     // A split can occur after several internal branches. Rebuild the
     // same group of local entries together so that handling a split
@@ -857,7 +880,7 @@ export class PagedCpu {
     this.#recordCost(compileMs);
     for (const start of starts) region.entries.delete(start);
     this.#install(base, region, { module, starts: starts.map(start => Number(start - base)), tier: 1,
-      compileMs, rank: split && entry.tier === 1 ? undefined : entry.rank });
+      compileMs, rank: split && entry.rank === 1 ? undefined : entry.rank });
     ++this.#repairs;
   }
 
