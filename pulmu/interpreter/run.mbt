@@ -229,7 +229,7 @@ pub fn Cpu::run(
           break
         }
         run.visits.val = count + 1
-        let n = self.replay(bus, image, pc, run)
+        let n = self.replay(bus, image, run)
         retired += n
         if retired == budget || !(self.stop is Budget) {
           return retired

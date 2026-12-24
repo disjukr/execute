@@ -20,39 +20,35 @@ pub fn WarmPage::new(
 ///|
 priv struct Run {
   visits : Ref[Int32]
-  steps : FixedArray[Prepared]
+  steps : FixedArray[Action]
   branches : Bool
-}
-
-///|
-priv struct Prepared {
   next : UInt64
-  op : Action
 }
 
 ///|
-/// Resolve the common Win64 operand shapes once. Unusual forms keep
-/// their original decoder output and use the same single-step path.
+/// Each entry represents one instruction. Only operations that can
+/// fault, stop or branch need to carry a guest PC. Unusual forms keep
+/// their original decoder output for the same single-step path.
 priv enum Action {
-  Load(Int32, Int32, UInt64, Int32)
-  Store(Int32, Int32, UInt64, Int32)
+  Load(UInt64, Int32, Int32, UInt64, Int32)
+  Store(UInt64, UInt64, Int32, Int32, UInt64, Int32)
   Copy(Int32, Int32, UInt64)
   Set(Int32, UInt64)
   Address(Int32, Int32, UInt64, UInt64)
   AluReg(@x86.Alu, Int32, Int32, Int32)
   AluImm(@x86.Alu, Int32, UInt64, Int32)
-  Branch(Int32, UInt64)
+  Branch(UInt64, Int32, UInt64)
   Go(UInt64)
-  Push(Int32)
-  Pop(Int32)
-  Call(UInt64)
-  Ret(Int32, @ir.BranchHistory)
+  Push(UInt64, UInt64, Int32)
+  Pop(UInt64, Int32)
+  Call(UInt64, UInt64, UInt64)
+  Ret(UInt64, Int32, @ir.BranchHistory)
   Extend(Int32, Int32, UInt64, UInt64, UInt64)
-  ReadExtend(Int32, Int32, UInt64, Int32, UInt64, UInt64)
+  ReadExtend(UInt64, Int32, Int32, UInt64, Int32, UInt64, UInt64)
   Unary(@x86.Alu, Int32, Int32)
-  AluLoad(@x86.Alu, Int32, Int32, UInt64, Int32)
-  CompareMem(@x86.Alu, Int32, UInt64, Int32, UInt64)
-  Other(@x86.Instruction)
+  AluLoad(UInt64, @x86.Alu, Int32, Int32, UInt64, Int32)
+  CompareMem(UInt64, @x86.Alu, Int32, UInt64, Int32, UInt64)
+  Other(UInt64, UInt64, @x86.Instruction)
 }
 
 ///|
@@ -65,16 +61,34 @@ fn simple(a : @x86.Address) -> Bool {
 }
 
 ///|
-fn prepare(image : @ir.Image, ins : @x86.Instruction, next : UInt64) -> Action {
+fn prepare(
+  image : @ir.Image,
+  ins : @x86.Instruction,
+  pc : UInt64,
+  next : UInt64,
+) -> Action {
   if ins.locked {
-    return Other(ins)
+    return Other(pc, next, ins)
   }
   let w = ins.bits
   match ins.op {
     Move(Reg(i), Mem(a)) if w >= 32 && simple(a) =>
-      Load(i, a.base, a.displacement.to_int64().reinterpret_as_uint64(), w / 8)
+      Load(
+        pc,
+        i,
+        a.base,
+        a.displacement.to_int64().reinterpret_as_uint64(),
+        w / 8,
+      )
     Move(Mem(a), Reg(i)) if simple(a) =>
-      Store(i, a.base, a.displacement.to_int64().reinterpret_as_uint64(), w / 8)
+      Store(
+        pc,
+        next,
+        i,
+        a.base,
+        a.displacement.to_int64().reinterpret_as_uint64(),
+        w / 8,
+      )
     Move(Reg(i), Reg(j)) if w >= 32 => Copy(i, j, @ir.mask(w))
     Move(Reg(i), Imm(n)) if w >= 32 => Set(i, n & @ir.mask(w))
     Lea(Reg(i), a) if w >= 32 && simple(a) =>
@@ -88,12 +102,11 @@ fn prepare(image : @ir.Image, ins : @x86.Instruction, next : UInt64) -> Action {
       is (And | Or | Xor | Add | Sub | Cmp | Test) => AluReg(op, i, j, w)
     Binary(op, Reg(i), Imm(n)) if op
       is (And | Or | Xor | Add | Sub | Cmp | Test) => AluImm(op, i, n, w)
-    Push(Reg(i)) if w == 64 => Push(i)
-    Pop(Reg(i)) if w == 64 => Pop(i)
+    Push(Reg(i)) if w == 64 => Push(pc, next, i)
+    Pop(Reg(i)) if w == 64 => Pop(pc, i)
     Call(delta) if w == 64 =>
-      Call(next + delta.to_int64().reinterpret_as_uint64())
-    Ret(extra) if w == 64 &&
-      image.history(next - ins.len.to_uint64()) is Some(h) => Ret(extra, h)
+      Call(pc, next, next + delta.to_int64().reinterpret_as_uint64())
+    Ret(extra) if w == 64 && image.history(pc) is Some(h) => Ret(pc, extra, h)
     Extend(Reg(i), Reg(j), bits, signed) if w >= 32 =>
       Extend(
         i,
@@ -108,6 +121,7 @@ fn prepare(image : @ir.Image, ins : @x86.Instruction, next : UInt64) -> Action {
       )
     Extend(Reg(i), Mem(a), bits, signed) if w >= 32 && simple(a) =>
       ReadExtend(
+        pc,
         i,
         a.base,
         a.displacement.to_int64().reinterpret_as_uint64(),
@@ -124,6 +138,7 @@ fn prepare(image : @ir.Image, ins : @x86.Instruction, next : UInt64) -> Action {
       is (And | Or | Xor | Add | Sub | Cmp | Test) &&
       simple(a) =>
       AluLoad(
+        pc,
         op,
         i,
         a.base,
@@ -132,6 +147,7 @@ fn prepare(image : @ir.Image, ins : @x86.Instruction, next : UInt64) -> Action {
       )
     Binary(op, Mem(a), Imm(n)) if op is (Cmp | Test) && simple(a) =>
       CompareMem(
+        pc,
         op,
         a.base,
         a.displacement.to_int64().reinterpret_as_uint64(),
@@ -139,9 +155,9 @@ fn prepare(image : @ir.Image, ins : @x86.Instruction, next : UInt64) -> Action {
         n,
       )
     JumpIf(cc, delta) =>
-      Branch(cc, next + delta.to_int64().reinterpret_as_uint64())
+      Branch(next, cc, next + delta.to_int64().reinterpret_as_uint64())
     Jump(delta) => Go(next + delta.to_int64().reinterpret_as_uint64())
-    _ => Other(ins)
+    _ => Other(pc, next, ins)
   }
 }
 
@@ -176,7 +192,7 @@ fn WarmPage::record(self : WarmPage, pc : UInt64, visits : Ref[Int32]) -> Unit {
   while at - self.image.base < 4096UL &&
         self.image.known(at) is Some(Decoded(ins)) {
     let next = at + ins.len.to_uint64()
-    steps.push({ next, op: prepare(self.image, ins, next), })
+    steps.push(prepare(self.image, ins, at, next))
     if ins.op is (Jump(_) | JumpIf(_, _) | Ret(_) | Call(_) | Indirect(_, _)) {
       branches = true
       break
@@ -187,6 +203,7 @@ fn WarmPage::record(self : WarmPage, pc : UInt64, visits : Ref[Int32]) -> Unit {
     visits,
     steps: FixedArray::makei(steps.length(), i => steps[i]),
     branches,
+    next: at,
   }
   group[pos & 127] = Some(run)
 }
@@ -194,21 +211,14 @@ fn WarmPage::record(self : WarmPage, pc : UInt64, visits : Ref[Int32]) -> Unit {
 ///|
 /// The caller reserves enough budget for the whole run. Commit PC at
 /// the boundary, a faulting instruction, or a store to executable memory.
-fn Cpu::replay(
-  self : Cpu,
-  bus : Bus,
-  image : @ir.Image,
-  start : UInt64,
-  run : Run,
-) -> UInt64 {
+fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
   let v = self.values
-  let mut pc = start
   for i, step in run.steps {
-    match step.op {
+    match step {
       Copy(dst, src, mask) => v[dst] = v[src] & mask
       Set(dst, n) => v[dst] = n
       Address(dst, base, d, mask) => v[dst] = (v[base] + d) & mask
-      Load(dst, base, d, bytes) => {
+      Load(pc, dst, base, d, bytes) => {
         let n = self.word(bus, v[base] + d, bytes)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
@@ -216,13 +226,13 @@ fn Cpu::replay(
         }
         v[dst] = n
       }
-      Store(src, base, d, bytes) => {
+      Store(pc, next, src, base, d, bytes) => {
         if !self.put_word(bus, v[base] + d, bytes, v[src] & @ir.mask(bytes * 8)) {
           v[@ir.PC] = pc
           return i.to_uint64()
         }
         if self.stop is CodeChanged {
-          v[@ir.PC] = step.next
+          v[@ir.PC] = next
           return i.to_uint64() + 1UL
         }
       }
@@ -232,7 +242,7 @@ fn Cpu::replay(
         binary(v, op, dst, bits, v[dst] & @ir.mask(bits), n)
       Extend(dst, src, mask, sign, limit) =>
         v[dst] = (((v[src] & mask) ^ sign) - sign) & limit
-      ReadExtend(dst, base, d, bytes, sign, limit) => {
+      ReadExtend(pc, dst, base, d, bytes, sign, limit) => {
         let n = self.word(bus, v[base] + d, bytes)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
@@ -240,7 +250,7 @@ fn Cpu::replay(
         }
         v[dst] = ((n ^ sign) - sign) & limit
       }
-      AluLoad(op, dst, base, d, bits) => {
+      AluLoad(pc, op, dst, base, d, bits) => {
         let n = self.word(bus, v[base] + d, bits / 8)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
@@ -248,7 +258,7 @@ fn Cpu::replay(
         }
         binary(v, op, dst, bits, v[dst] & @ir.mask(bits), n)
       }
-      CompareMem(op, base, d, bits, n) => {
+      CompareMem(pc, op, base, d, bits, n) => {
         let x = self.word(bus, v[base] + d, bits / 8)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
@@ -257,30 +267,30 @@ fn Cpu::replay(
         binary(v, op, -1, bits, x, n)
       }
       Unary(op, dst, bits) => unary(v, op, dst, bits)
-      Push(src) => {
+      Push(pc, next, src) => {
         if !self.push(bus, v[src]) {
           v[@ir.PC] = pc
           return i.to_uint64()
         }
         if self.stop is CodeChanged {
-          v[@ir.PC] = step.next
+          v[@ir.PC] = next
           return i.to_uint64() + 1UL
         }
       }
-      Pop(dst) =>
+      Pop(pc, dst) =>
         if !self.pop(bus, dst, 0) {
           v[@ir.PC] = pc
           return i.to_uint64()
         }
-      Call(target) => {
-        if !self.push(bus, step.next) {
+      Call(pc, next, target) => {
+        if !self.push(bus, next) {
           v[@ir.PC] = pc
           return i.to_uint64()
         }
         v[@ir.PC] = target
         return i.to_uint64() + 1UL
       }
-      Ret(extra, history) => {
+      Ret(pc, extra, history) => {
         if !self.pop(bus, @ir.PC, extra) {
           v[@ir.PC] = pc
           return i.to_uint64()
@@ -288,17 +298,17 @@ fn Cpu::replay(
         history.observe(v[@ir.PC])
         return i.to_uint64() + 1UL
       }
-      Branch(cc, target) => {
-        v[@ir.PC] = if taken(v, cc) { target } else { step.next }
+      Branch(next, cc, target) => {
+        v[@ir.PC] = if taken(v, cc) { target } else { next }
         return i.to_uint64() + 1UL
       }
       Go(target) => {
         v[@ir.PC] = target
         return i.to_uint64() + 1UL
       }
-      Other(ins) => {
+      Other(pc, next, ins) => {
         v[@ir.PC] = pc
-        match self.direct(bus, ins, step.next) {
+        match self.direct(bus, ins, next) {
           Faulted | Graph => return i.to_uint64()
           Returned | Indirect => {
             if !(self.stop is CodeChanged) {
@@ -314,8 +324,7 @@ fn Cpu::replay(
         }
       }
     }
-    pc = step.next
   }
-  v[@ir.PC] = pc
+  v[@ir.PC] = run.next
   run.steps.length().to_uint64()
 }
