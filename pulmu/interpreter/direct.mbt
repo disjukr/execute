@@ -534,10 +534,12 @@ fn Cpu::direct(
       guard dword_lanes(i, j, lo, hi) is Some((a, b, c, d)) else {
         return Graph
       }
+      self.ensure_state(bus, @ir.VECTOR_STATE)
       shuffle_dwords(v, @ir.XMM + i * 2, a, b, c, d)
     }
     FloatMath(op, i, src, false) => {
       guard @ir.packed_arithmetic(op, w) is Some(action) else { return Graph }
+      self.ensure_state(bus, @ir.VECTOR_STATE)
       let slot = match src {
         Xmm(j) => @ir.XMM + 2 * j
         Mem(a) => {
@@ -554,6 +556,7 @@ fn Cpu::direct(
     }
     FloatMath(op, i, src, true) => {
       guard @ir.scalar_arithmetic(op, w) is Some(desc) else { return Graph }
+      self.ensure_state(bus, @ir.VECTOR_STATE)
       let mask = @ir.mask(w)
       let dest = @ir.XMM + i * 2
       let b = match src {
@@ -573,6 +576,7 @@ fn Cpu::direct(
       }
     }
     ScalarMove(Xmm(i), Xmm(j), clear) => {
+      self.ensure_state(bus, @ir.VECTOR_STATE)
       let slot = @ir.XMM + i * 2
       let mask = @ir.mask(w)
       let low = v[@ir.XMM + j * 2] & mask
@@ -584,10 +588,12 @@ fn Cpu::direct(
       }
     }
     Move(Xmm(i), Reg(j)) => {
+      self.ensure_state(bus, @ir.VECTOR_STATE)
       v[@ir.XMM + i * 2] = v[j] & @ir.mask(w)
       v[@ir.XMM + i * 2 + 1] = 0UL
     }
     Move(Xmm(i), Mem(a)) | ScalarMove(Xmm(i), Mem(a), _) => {
+      self.ensure_state(bus, @ir.VECTOR_STATE)
       let n = self.word(bus, offset(v, a, next, false), w / 8)
       if self.stop is ReadFault(_) {
         return Faulted
@@ -595,7 +601,8 @@ fn Cpu::direct(
       v[@ir.XMM + i * 2] = n
       v[@ir.XMM + i * 2 + 1] = 0UL
     }
-    Move(Mem(a), Xmm(i)) | ScalarMove(Mem(a), Xmm(i), _) =>
+    Move(Mem(a), Xmm(i)) | ScalarMove(Mem(a), Xmm(i), _) => {
+      self.ensure_state(bus, @ir.VECTOR_STATE)
       if !self.put_word(
           bus,
           offset(v, a, next, false),
@@ -604,15 +611,19 @@ fn Cpu::direct(
         ) {
         return Faulted
       }
+    }
     PackedOp(Xor, i, Xmm(j)) if i == j => {
+      self.ensure_state(bus, @ir.VECTOR_STATE)
       v[@ir.XMM + i * 2] = 0UL
       v[@ir.XMM + i * 2 + 1] = 0UL
     }
     VectorMove(Xmm(i), Xmm(j), _) => {
+      self.ensure_state(bus, @ir.VECTOR_STATE)
       v[@ir.XMM + i * 2] = v[@ir.XMM + j * 2]
       v[@ir.XMM + i * 2 + 1] = v[@ir.XMM + j * 2 + 1]
     }
     VectorMove(Xmm(i), Mem(a), aligned) | VectorMove(Mem(a), Xmm(i), aligned) => {
+      self.ensure_state(bus, @ir.VECTOR_STATE)
       let store = ins.op is VectorMove(Mem(_), _, _)
       let result = self.wide_move(
         bus,
@@ -636,7 +647,10 @@ fn Cpu::direct(
     Move(Reg(i), src) => {
       let n = match src {
         Reg(j) => v[j]
-        Xmm(j) => v[@ir.XMM + j * 2]
+        Xmm(j) => {
+          self.ensure_state(bus, @ir.VECTOR_STATE)
+          v[@ir.XMM + j * 2]
+        }
         High(j) => v[j] >> 8
         Imm(n) => n
         Mem(a) => {

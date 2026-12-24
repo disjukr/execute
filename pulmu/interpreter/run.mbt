@@ -424,11 +424,6 @@ fn Cpu::advance(
         }
       }
     }
-    // Cold instructions and the precise tail of a prepared block may
-    // use any bank. A promotion stop above transfers no extra state.
-    if self.loaded != @ir.ALL_STATE && self.bus is Some(bus) {
-      self.ensure_state(bus, @ir.ALL_STATE)
-    }
     let mut fetched = if cached is Some(ins) {
       ins
     } else {
@@ -470,6 +465,11 @@ fn Cpu::advance(
     }
     match op {
       Graph => {
+        // A lifted instruction can read any bank. Cold decoded integer
+        // paths and the precise tail of a prepared run only need GPRs.
+        if self.loaded != @ir.ALL_STATE && self.bus is Some(bus) {
+          self.ensure_state(bus, @ir.ALL_STATE)
+        }
         let step = image.resolve(pc, fetched, retain, self.scratch)
         entry = step.branches
         let ok = self.execute(step)
