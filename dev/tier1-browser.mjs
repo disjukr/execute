@@ -110,7 +110,7 @@ export async function inBrowser({engines,files,libraries,probe,peer,background},
   const config={dlls:Object.keys(libraries),detail:!!probe,peer,background,
     cpus:engines.map(({standalone,tier,promote})=>({standalone,tier,promote}))};
   if (background) {
-    for (const name of ["process/pulmu-baseline.js","process/pulmu-pages.js","process/pulmu-page-cache.js",
+    for (const name of ["process/pulmu-baseline.js","process/pulmu-pages.js","process/pulmu-page-cache.js","process/pulmu-history.js",
       "pulmu/scheduler.js","browser/shared-jit.js"])
       assets.set("/"+name,["text/javascript",readFileSync(new URL("../lib/"+name,import.meta.url))]);
     assets.set("/broker.mjs",["text/javascript",

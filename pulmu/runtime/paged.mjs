@@ -600,12 +600,19 @@ export class PagedCpu {
     catch { receive(); }
   }
 
-  #accept(base, region, artifact) {
+  #accept(pc, base, region, artifact) {
     if (artifact.tier === 1) this.#recordCost(artifact.compileMs);
     this.#install(base, region, artifact);
     // Private bindings and cross-page dependencies cannot be described
     // by one shared page key.
-    if (!artifact.pcs && !this.#options.soleThread) region.channel?.publish(artifact);
+    if (!artifact.pcs && !this.#options.soleThread) {
+      if (artifact.tier === 1 && region.channel?.promote) {
+        artifact.root = Number(pc - base);
+        artifact.work = region.work?.get(pc) ?? this.#warmup;
+        region.work?.delete(pc);
+      }
+      region.channel?.publish(artifact);
+    }
   }
 
   #compile(pc, base, region) {
@@ -634,7 +641,7 @@ export class PagedCpu {
         ? profile.hints.filter(hint => hint & (1 << 24)) : undefined;
       const request = { ...profile, bytes:region.code, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
       this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
-        this.#accept(base, region, { module, starts, deopt, tier:1, compileMs, indirect, cache });
+        this.#accept(pc, base, region, { module, starts, deopt, tier:1, compileMs, indirect, cache });
         this.#options.onCompile?.({ pc, base, size:wasmBytes, entries:region.entries.size });
       });
       this.#requested(pc, base, region);
@@ -668,7 +675,7 @@ export class PagedCpu {
       const finish = ({module, compileMs}) => {
         const artifact = { module, starts, deopt, tier: this.#options.tier ?? 1, compileMs };
         if (!local) artifact.pcs = pcs;
-        this.#accept(base, region, artifact);
+        this.#accept(pc, base, region, artifact);
       };
       if (this.#baseline) {
         if (!starts.includes(Number(pc - base))) throw Error("Missing baseline root");
@@ -690,6 +697,7 @@ export class PagedCpu {
     const region = this.#regions.get(base), channel = region?.channel;
     if (region?.offers.has(pc)) return visits;
     const total = channel?.charge?.(Number(pc - base), visits) ?? visits;
+    if (channel?.promote) (region.work ??= new Map()).set(pc, total * work);
     // Keep the first cheap loops on the normal ramp. Once the working
     // set expands, let costly interpreted blocks earn a request sooner.
     const goal = Math.min(threshold, Math.max(512, Math.ceil(threshold * 12 / work)));
@@ -785,6 +793,9 @@ export class PagedCpu {
         ms = 0;
       }
     }
+    if ((a & MASK) === (b & MASK)) chunks.get(a & MASK).channel?.feedback?.({
+      pc:Number(a & 4095n), peer:Number(b & 4095n),
+    });
     this.#options.onCompile?.({ pc: a, base: a & MASK, size: bytes.length, entries: blocks.length });
   }
 
@@ -921,6 +932,7 @@ export class PagedCpu {
         (this.#cost === undefined || record.ms < this.#cost))) return;
     // The original short baseline can also split. Only reuse it on
     // an assumption failure. A split requires full memory handlers.
+    if (entry.tier === 2) region.channel?.feedback?.({pc:Number(pc-base), reason:split?"split":"guard"});
     if (!split && this.#restoreBaseline(base, region, pc, entry)) return;
     this.#activate(base, region);
     // A split can occur after several internal branches. Rebuild the
@@ -1053,6 +1065,7 @@ export class PagedCpu {
       if (reverted) ++this.#reverted;
       const sample = this.#samples?.findLast(e => e.pc === pc && e.tier === 2);
       if (sample) sample.trial = {before, after, reverted};
+      region.channel?.feedback?.({pc:Number(pc-base),before,after,reason:reverted?"slower":"trial"});
       this.#options.onTrial?.({pc, before, after, reverted});
     }
     if (this.#warmGroups) {

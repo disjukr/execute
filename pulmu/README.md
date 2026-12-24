@@ -383,6 +383,29 @@ before and after promotion. Sustained slowdowns over 25% can restore
 the previous baseline at the next slice boundary. Short calls do not
 read a clock. Restored entries keep their rank to suppress redelivery.
 
+### Reusing observations on the next launch
+
+With automatic promotion enabled, the browser can retain file-relative
+entry offsets, local indirect destinations, pairs of joined entries,
+estimated work and compilation cost, and the results of promotion trials.
+The [history](../lib/process/pulmu-history.js) groups observations by
+application and mapped image. Writes are batched. Only a matching
+executable window from the mapped file can supply a record. A new
+compiler may reuse positive hints, while a guard failure or slow trial
+suppresses that PC for at most seven days on the same compiler.
+
+The next launch starts at most two speculative baseline jobs at a time,
+up to 64 pages per image and 128 per launch. An active request can join a
+matching job. Cached Tier 2 pages and application packs take precedence.
+Matching entry metadata, compiler build, complete input bytes and Wasm
+are checked before linking a cached module. The normal CPU can always
+continue without IndexedDB. The [page cache](../lib/process/pulmu-page-cache.js)
+retains up to 1,024 modules (256 KiB each) and 2,048 page histories. It
+evicts older records in batches. A Tier 1-only benchmark bypasses this
+learning path.
+
+### Parking idle workers
+
 In the standalone Windows adapter a long wait can outlive the browser
 worker that started it. After one second, an idle x64 secondary thread
 can release its worker at a top-level thread-pool wait or a non-alertable
