@@ -115,6 +115,46 @@ done:`,"cmpl $12000000, %eax"),
     movzwl 8(%rdx), %r8d
     addq %r8, %rax`,"cmpq %r9, %rax"),
   store:()=>memory("addq %r8, %rax\n    movq %rax, (%rdx)",1,true),
+  // Integer work separates the three fields in Win64 home space.
+  // Each iteration adds 3 + 1 + 5 - 2 + 7 to the accumulator.
+  "field-read":()=>loop(`leaq 8(%rsp), %rdx
+    movl $3, (%rdx)
+    movl $5, 4(%rdx)
+    movl $7, 8(%rdx)`,`addl (%rdx), %eax
+    incl %eax
+    addl 4(%rdx), %eax
+    subl $2, %eax
+    addl 8(%rdx), %eax`,"cmpl $112000000, %eax"),
+  // The three stores read different versions of EAX. Check all three.
+  "field-store":()=>loop("leaq 8(%rsp), %rdx",`movl %eax, (%rdx)
+    incl %eax
+    movl %eax, 4(%rdx)
+    incl %eax
+    movl %eax, 8(%rdx)`,`cmpl $15999998, (%rdx)
+    jne fail
+    cmpl $15999999, 4(%rdx)
+    jne fail
+    cmpl $16000000, 8(%rdx)`),
+  // A direct edge separates the store and reload of an invariant record.
+  "record-loop":()=>loop(`leaq 8(%rsp), %rdx
+    movl $1, (%rdx)
+    movl $2, 8(%rdx)`,`addl (%rdx), %eax
+    movl %eax, 4(%rdx)
+    jmp reload
+reload:
+    movl 4(%rdx), %eax
+    addl 8(%rdx), %eax`,"cmpl $24000000, %eax"),
+  // Rotate over eight dwords with a separate block for the index update.
+  "scaled-loop":()=>loop(`leaq 8(%rsp), %rdx
+    xorl %r8d, %r8d`,`movl %eax, (%rdx,%r8,4)
+    jmp reload
+reload:
+    movl (%rdx,%r8,4), %eax
+    incl %eax
+    jmp advance
+advance:
+    incl %r8d
+    andl $7, %r8d`,"cmpl $7999999, 28(%rdx)"),
   // Exercise both descending PUSH and ascending Win64 register spills.
   pushes:()=>loop("movl $1, %edx",`pushq %rax
     pushq %rcx

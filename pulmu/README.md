@@ -89,7 +89,12 @@ from the repository root.
 ```sh
 node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --browser --peer --interpreter --detail --rounds 5 add-mem load-linked store pushes jump-far f32 f32x4 scene-tree handlers-mixed startup-1 startup-8
 node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --async --detail --rounds 5 --all
+node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --async --peer --detail --rounds 9 field-read field-store record-loop scaled-loop
 ```
+
+The field tests put arithmetic between neighboring loads or stores.
+The record and scaled loops split the store and reload across blocks.
+Use `--peer` to exercise shared memory with a suspended second thread.
 
 The benchmark alternates the engines and checks the retired instruction
 count. In interpreter mode a separate trace verifies that neither engine
