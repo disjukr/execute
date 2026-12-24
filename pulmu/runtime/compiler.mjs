@@ -49,7 +49,8 @@ export class Compiler {
     const timings = {}, metrics = {timings};
     const stages = ["input","discover","prepare","layout","specialize","describe","emit","assemble"];
     const counts = ["nodes","checks","loops","branches","writes","instructions","live","guards","groups","hoisted",
-      "pointerLoops","reads","loads","stores","helpers"];
+      "pointerLoops","reads","loads","stores","helpers",
+      "weightedBlocks","slowBlocks","weightedInstructions","sampledBranches","preferredPaths"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))
@@ -169,10 +170,11 @@ export class Compiler {
   }
 
   compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false,
-    deopt = false, privateMemory = false, installed, hints, across = false, regroup = false,
+    deopt = false, privateMemory = false, installed, hints, weights, across = false, regroup = false,
     bindTemplates = false, planRegion = false } = {}) {
     const vm = this.#vm;
     if (hints) for (const hint of hints) vm.applyBaselineHint(hint);
+    if (weights && vm.applyWeight) for (const weight of weights) vm.applyWeight(weight);
     if (installed) for (const pc of installed) vm.installed(pc);
     for (const pc of entries) vm.entry(pc);
     if (follow === "observed") vm.observeBranches?.(Number(across && paged && tier <= 2), Number(regroup));

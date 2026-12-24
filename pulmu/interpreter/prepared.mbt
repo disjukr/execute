@@ -23,6 +23,8 @@ pub fn WarmPage::new(
 priv struct Run {
   visits : Ref[Int32]
   mut check_at : Int32
+  mut samples : Int32
+  mut taken : Int32
   steps : FixedArray[Action]
   banks : Int32
   work : Int32
@@ -30,6 +32,27 @@ priv struct Run {
   branches : Bool
   exit : Exit
   repeat : Repeat?
+}
+
+///|
+/// Read only the live run for this immutable code window. An entry
+/// being compiled or displaced cannot contribute a negative sentinel.
+pub fn WarmPage::weight(self : WarmPage, offset : Int32) -> UInt64 {
+  guard offset >= 0 &&
+    offset < 4096 &&
+    self.groups[offset >> 7] is Some(group) &&
+    group[offset & 127] is Some(run) &&
+    run.visits.val > 0 else {
+    return 0UL
+  }
+  let weight : @ir.BlockWeight = {
+    visits: run.visits.val,
+    size: run.size.to_int(),
+    slow: run.work > run.size.to_int(),
+    taken: run.taken,
+    samples: run.samples,
+  }
+  weight.pack(offset)
 }
 
 ///|
@@ -498,6 +521,8 @@ fn WarmPage::record(
   }
   let run = {
     visits,
+    samples: 0,
+    taken: 0,
     check_at: if shared_heat {
       64
     } else {
@@ -760,8 +785,16 @@ fn[M : ReplayMemory] Cpu::replay(
   }
   match run.exit {
     Next(pc) | Go(pc) => v[@ir.PC] = pc
-    Branch(next, cc, target) =>
-      v[@ir.PC] = if taken(v, cc) { target } else { next }
+    Branch(next, cc, target) => {
+      let yes = taken(v, cc)
+      v[@ir.PC] = if yes { target } else { next }
+      // Count only evaluated conditions. A collapsed induction loop
+      // retires additional trips without evaluating their flags.
+      if run.samples < 16383 {
+        run.samples += 1
+        run.taken += yes.to_int()
+      }
+    }
     Call(pc, next, target) => {
       if !self.push(bus, next) {
         v[@ir.PC] = pc

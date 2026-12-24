@@ -658,9 +658,23 @@ export class PagedCpu {
       ? profile.hints.filter(hint => hint & (1 << 24)) : undefined;
     const input = this.#baseline.pageRefs && !this.#options.soleThread && region.channel?.reference
       ? {channels:[region.channel]} : {bytes:region.code};
-    const request = { ...profile, ...input, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
+    // Snapshot before deferJit replaces local counts with a sentinel.
+    // Keep the frequencies independent of entry and edge identities.
+    // Distinct histories can still subscribe to the same verified job.
+    let weights;
+    if (this.#live.blockWeight) {
+      const rows = [];
+      for (const offset of new Set([...profile.entries,...profile.hints])) {
+        if (offset >= 4096 || rows.length >= 128) continue;
+        const weight = this.#live.blockWeight(base, offset);
+        if (weight) rows.push(weight);
+      }
+      if (rows.length) weights = BigUint64Array.from(rows);
+    }
+    const request = { ...profile, ...input, weights, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
     this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
-      this.#accept(pc, base, region, { module, starts, deopt:true, tier:1, compileMs:planMs + compileMs, indirect, cache });
+      this.#accept(pc, base, region, { module, starts, deopt:true, tier:1, compileMs:planMs + compileMs,
+        weights:region.channel?.promote ? weights : undefined, indirect, cache });
       this.#options.onCompile?.({ pc, base, size:wasmBytes, entries:region.entries.size });
     });
     this.#requested(pc, base, region);

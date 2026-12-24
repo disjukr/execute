@@ -156,7 +156,10 @@ fn control(blocks : Array[Block]) -> Control {
 /// Forward Wasm branches select a label directly. A backwards branch
 /// goes through the dispatch table, except for a self-loop. Lay out the
 /// hot loop body before a cold exit without changing any guest targets.
-pub fn layout(blocks : Array[Block]) -> Array[Block] {
+pub fn layout(
+  blocks : Array[Block],
+  preferred~ : Map[UInt64, UInt64]? = None,
+) -> Array[Block] {
   let n = blocks.length()
   if n < 2 {
     return blocks
@@ -165,7 +168,15 @@ pub fn layout(blocks : Array[Block]) -> Array[Block] {
   let mut changed = false
   for i in 0..<n {
     let edges = g.succ[i]
-    if edges.length() == 2 && g.depth[edges[0]] < g.depth[edges[1]] {
+    if edges.length() == 2 &&
+      (
+        g.depth[edges[0]] < g.depth[edges[1]] ||
+        (
+          g.depth[edges[0]] == g.depth[edges[1]] &&
+          preferred is Some(paths) &&
+          paths.get(blocks[i].pc) == Some(blocks[edges[1]].pc)
+        )
+      ) {
       let first = edges[0]
       edges[0] = edges[1]
       edges[1] = first

@@ -5,12 +5,18 @@
 /// calls, lay out the callee and its observed return path before the
 /// rest of the roots. Forward edges reach Wasm labels directly. This
 /// only changes the order of labels, never the set of accepted PCs.
-fn call_layout(blocks : Array[@cfg.Block]) -> Array[@cfg.Block] {
-  if blocks.length() < 4 ||
-    !blocks.any(b => {
-      let last = b.steps[b.steps.length() - 1]
-      last.branches && !last.stores.is_empty()
-    }) {
+fn call_layout(
+  blocks : Array[@cfg.Block],
+  preferred : Map[UInt64, UInt64]?,
+) -> Array[@cfg.Block] {
+  if preferred is None &&
+    (
+      blocks.length() < 4 ||
+      !blocks.any(b => {
+        let last = b.steps[b.steps.length() - 1]
+        last.branches && !last.stores.is_empty()
+      })
+    ) {
     return blocks
   }
   let remaining = Map([])
@@ -24,6 +30,11 @@ fn call_layout(blocks : Array[@cfg.Block]) -> Array[@cfg.Block] {
       remaining.remove(block.pc)
       result.push(block)
       let last = block.steps[block.steps.length() - 1]
+      if preferred is Some(paths) &&
+        paths.get(block.pc) is Some(to) &&
+        remaining.get(to) is Some(fwd) {
+        continue fwd
+      }
       let mut next = None
       for to in block.successors {
         if last.branches && to == last.next && !last.stores.is_empty() {

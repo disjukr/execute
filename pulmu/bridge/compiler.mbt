@@ -6,6 +6,7 @@ priv struct Translation {
   installed : Map[UInt64, Bool]
   starts : Array[UInt64]
   mut observed : Map[UInt64, Ref[Int32]]?
+  mut weights : Map[UInt64, @ir.BlockWeight]?
   mut neighbor : ((UInt64) -> @ir.Image?)?
   mut leaf : ((UInt64) -> @ir.Image?)?
   mut borrowed : Array[UInt64]?
@@ -19,6 +20,7 @@ let product : Translation = {
   installed: Map([]),
   starts: [],
   observed: None,
+  weights: None,
   neighbor: None,
   leaf: None,
   borrowed: None,
@@ -42,6 +44,18 @@ let region_pages : Map[UInt64, @ir.Image] = Map([])
 
 ///|
 let region_atomic : Ref[Bool] = Ref(false)
+
+///|
+/// Execution frequencies influence a single compilation. Do not put
+/// them on an image that a later worker job could retrieve by content.
+#export_name("applyWeight")
+pub fn apply_weight(word : UInt64) -> Unit {
+  guard @ir.BlockWeight::unpack(word) is Some(weight) else { return }
+  if product.weights is None {
+    product.weights = Some(Map([]))
+  }
+  product.weights.unwrap()[session.image.base + (word & 4095UL)] = weight
+}
 
 ///|
 #export_name("regionPage")
@@ -159,6 +173,8 @@ pub fn compile(
   template_cache.variants.clear()
   let measure = observe_compile.val
   observe_compile.val = None
+  let weights = product.weights
+  product.weights = None
   if measure is Some(mark) {
     mark(0, 0)
   }
@@ -336,6 +352,7 @@ pub fn compile(
     @wasm.emit(
       blocks,
       maximum,
+      weights~,
       optimize=tier >= 2,
       measure~,
       epoch_address=process_epoch.val,

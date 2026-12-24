@@ -456,6 +456,7 @@ pub fn emit(
   blocks : Array[@cfg.Block],
   maximum : UInt64,
   optimize~ : Bool = false,
+  weights~ : Map[UInt64, @ir.BlockWeight]? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
   epoch_address~ : UInt64 = 0UL,
   epoch_global~ : Bool = false,
@@ -471,10 +472,18 @@ pub fn emit(
   paged~ : Bool = false,
   relocate~ : (UInt64, Bool)? = None,
 ) -> Bytes {
+  let preferred = if outline &&
+    deopt &&
+    series is None &&
+    weights is Some(profile) {
+    @cfg.preferred_paths(blocks, profile, measure~)
+  } else {
+    None
+  }
   let blocks = if optimize {
-    @cfg.layout(blocks)
+    @cfg.layout(blocks, preferred~)
   } else if outline && deopt && series is None {
-    call_layout(blocks)
+    call_layout(blocks, preferred)
   } else {
     blocks
   }

@@ -34,6 +34,7 @@ pub fn begin_code(size : Int32) -> Unit {
   session.input_slot = -1
   product.entries.clear()
   product.installed.clear()
+  product.weights = None
   product.starts.clear()
   product.bytes = b""
   if session.code.length() != size {
