@@ -338,6 +338,28 @@ test "an accumulating field read can check its invariant address before the loop
 }
 
 ///|
+test "a reduced store cycle needs one invariant checked destination" {
+  fn plan(code : Bytes) -> (@ir.Step, @optimize.Cycle)? {
+    let steps = sequence(code)
+    let parts = @optimize.baseline(steps, group_stores=true, group_fields=true)
+    @optimize.store_cycle(steps, parts)
+  }
+  // Store three successive values of EAX at descending offsets.
+  let body = plan(
+    b"\x89\x43\x08\xff\xc0\x89\x43\x04\xff\xc0\x89\x03\xff\xc9\x75\xf0",
+  )
+  guard body is Some((s, cycle)) else { fail("no back edge") }
+  assert_eq(s.stores.map(w => w.offset), [8, 4, 0])
+  assert_true(s.stores.all(w => w.address == s.stores[0].address))
+  assert_true(cycle.carry.any(w => w.0 == 0))
+  // Independent pointer, changed pointer, intervening read, stack movement.
+  assert_true(plan(b"\x89\x03\x89\x43\x04\x89\x02\xff\xc9\x75\xf5") is None)
+  assert_true(plan(b"\x89\x03\x89\x43\x04\xff\xc3\xff\xc9\x75\xf5") is None)
+  assert_true(plan(b"\x89\x03\x89\x43\x04\x8b\x13\xff\xc9\x75\xf5") is None)
+  assert_true(plan(b"\x50\x53\xff\xc9\x75\xfa") is None)
+}
+
+///|
 test "store groups use the right register version across arithmetic and register swaps" {
   // MOV [RBX],EAX / INC EAX / MOV [RBX+4],EAX / XCHG EAX,EDX / MOV [RBX+8],EAX
   let parts = @optimize.baseline(

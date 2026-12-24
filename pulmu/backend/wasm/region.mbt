@@ -830,7 +830,7 @@ pub fn emit(
         (!c.shared || c.batch) &&
         parts.length() > 1 &&
         compare is None {
-        @optimize.store_cycle(block.steps)
+        @optimize.store_cycle(block.steps, parts)
       } else {
         None
       }

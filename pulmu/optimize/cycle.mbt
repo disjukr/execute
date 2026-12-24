@@ -117,8 +117,11 @@ pub fn pointer_cycle(steps : Array[@ir.Step]) -> PointerCycle? {
 ///|
 /// The first iteration established a writable translation and excluded
 /// code aliases. Shared callers must also hold its stripe. Keep every
-/// store, reusing the pointer only when it is invariant and the only effect.
-pub fn store_cycle(steps : Array[@ir.Step]) -> (@ir.Step, Cycle)? {
+/// store, reusing the pointer only when one check covers all effects.
+pub fn store_cycle(
+  steps : Array[@ir.Step],
+  parts : Array[Fragment],
+) -> (@ir.Step, Cycle)? {
   guard steps.length() > 1 else { return None }
   let mut count = 0
   for step in steps {
@@ -126,12 +129,24 @@ pub fn store_cycle(steps : Array[@ir.Step]) -> (@ir.Step, Cycle)? {
       return None
     }
     count += step.stores.length()
-    if count > 1 {
+  }
+  guard count > 0 else { return None }
+  let body = if count == 1 {
+    steps
+  } else {
+    // The checked path chose the base (including negative offsets)
+    // and the order of the stores. Reuse exactly that group. A second
+    // store fragment would require another saved translation and lock.
+    guard parts.any(p => p.grouped_stores && p.step.stores.length() == count) else {
       return None
     }
+    parts.map(p => p.step)
   }
-  guard count == 1 else { return None }
-  let s = baseline_parts(steps, false, true)[0].step
+  let s = baseline_parts(body, false, true)[0].step
+  guard s.stores.length() == count &&
+    s.stores.all(w => w.address == s.stores[0].address) else {
+    return None
+  }
   guard plan_cycle(s, true) is Some(plan) else { return None }
   Some((s, plan))
 }
