@@ -140,6 +140,37 @@ The `kwemu` mode uses kwemu JIT. Pulmu modes include `tier0`, `sync`,
 `module`, `worker`, `promote` (automatic Tier 2), `aot` (packs with Tier 1)
 and `full` (packs and automatic Tier 2). Only the last two enable packs.
 
+### Local application packs
+
+After a traced launch, select hot executable pages from an application
+and its DLLs. Use the same runtime that produced the trace. For example,
+from the repository root, run
+
+```sh
+node dev/pulmu-app.mjs --runtime build/pulmu-process --trace build/trace/pulmu.json --image build/graphics/helltaker/UnityPlayer.dll --image build/graphics/helltaker/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll --out build/local-app --pages 64 --cache build/local-app-cache
+```
+
+The output is a new runtime directory. **Keep it and the cache private.**
+The pack contains executable bytes from the files you supplied. No image
+is added to a normal build. Supply multiple `--trace` or `--image` arguments
+to merge training runs or libraries. Use `--only` to disable the built-in
+pack routes for the comparison. Choose `aot` or `full` in the launch driver.
+
+The page budget applies across images. Each page can have up to `--roots`
+observed offsets (default 64). Retired instructions and the cost of frequent
+transfers determine priority. The first `--primary` pages (default 8) go in
+the initial pack, with the rest loaded in chunks. Compare `--passes none`,
+`default` and `compact` to measure the cost of additional Binaryen passes.
+The cache key includes the compiler, settings, ABI, fetch bytes and offsets.
+Every body, including cache hits, is checked against the interpreter at a
+different image base. The live loader verifies the whole fetch window after
+relocations. A changed window falls back to dynamic translation.
+
+`pulmu-application.json` reports training coverage, missing roots, verified
+blocks, incremental reuse, translation time and size. Measure actual
+coverage separately on another launch. An entry can be inlined into a
+dynamic module or skipped entirely on a different path.
+
 ## Differential tests
 
 Run `pnpm test:pulmu:moonbit` from the repository root with MoonBit and
