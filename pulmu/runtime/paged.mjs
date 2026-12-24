@@ -7,6 +7,15 @@ const MASK = ~4095n;
 const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n, SPLIT = 26n;
 const unsigned = n => BigInt.asUintN(64, n);
 
+// A single contract covers all exits of this function. Hosts, repaired
+// entries and modules without a contract force a complete reload.
+function preservedBanks(module) {
+  const sections = WebAssembly.Module.customSections(module, "pulmu:keep");
+  if (sections.length !== 1 || sections[0].byteLength !== 1) return 0;
+  const mask = new Uint8Array(sections[0])[0];
+  return mask & 0x90 ? 0 : mask;
+}
+
 function coversRegion(entries, starts) {
   return starts?.length === entries.length && entries.every(at => starts.includes(at));
 }
@@ -350,7 +359,7 @@ export class PagedCpu {
       restores:read(8), saves:read(9), loaded:read(10), stored:read(11),
       prepared:read(12), pendingPrepared:read(13), batched:read(14), fullState:read(15),
       vectorState:read(16), replays:read(17), partialReplays:read(18), liftedAttempts:read(19),
-      systemState:read(20),
+      systemState:read(20), carriedSlots:read(47),
       trials:this.#trials, reverted:this.#reverted,
       redundant:this.#redundant, linkFailures:this.#linkFailures,
       joinsRequested:this.#joinsRequested, joinsInstalled:this.#joinsInstalled, joinCompileMs:this.#joinCompileMs};
@@ -614,7 +623,7 @@ export class PagedCpu {
     region.offers.delete(pc);
     region.entries.set(pc, entry, false);
     this.#live?.linkPage(base, region.epoch, run, false);
-    this.#live?.markJit(base, pc, run, 0n, entry.tier, false);
+    this.#live?.markJit(base, pc, run, 0n, entry.tier, false, false, 0);
     this.#note(pc, entry.tier, "host", run);
     return entry;
   }
@@ -672,6 +681,7 @@ export class PagedCpu {
     const entry = { run, tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
     const dense = denseArtifact(artifact);
     const packed = this.#live?.linkPage(base, region.epoch, run, dense, !!region.dependencies);
+    const preserved = this.#live && !packed ? preservedBanks(artifact.module) : 0;
     // A fast baseline leaves a small margin for a second translation.
     // Estimate an eighth of a nanosecond saved per retired instruction.
     // Count actual compiler work, independently of delivery latency.
@@ -693,7 +703,7 @@ export class PagedCpu {
       if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
       const start = base + BigInt(offset);
       if (!this.#claim(start, base, region, entry, dense)) continue;
-      this.#live?.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks);
+      this.#live?.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks, preserved);
       this.#note(start, entry.tier, artifact.cache, run, artifact.wasmBytes);
     }
     this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
@@ -1001,7 +1011,7 @@ export class PagedCpu {
       }
       chunks.set(base, region);
     }
-    if (this.#offload && this.#live.markJoined.length === 4) {
+    if (this.#offload && this.#live.markJoined.length >= 4) {
       if (chunks.size > 8) return;
       const origin = a & MASK;
       const plan = {blocks:roots};
@@ -1041,6 +1051,7 @@ export class PagedCpu {
     const installed = this.#options.onInstall && performance.now();
     const run = this.#instantiate(mod, origin !== undefined);
     if (!run) return false;
+    const preserved = preservedBanks(mod);
     const entry = { run, tier, rank: tier, blocks, origin };
     if (tier === 1 && chunks.size > 1 && chunks.get(a & MASK).channel?.promote) {
       if (edges) entry.edges = edges;
@@ -1070,7 +1081,7 @@ export class PagedCpu {
       const baseline = old.baselines?.get(pc);
       if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
       region.entries.set(pc, entry, false);
-      this.#live.markJoined(base, pc, run, origin ?? base);
+      this.#live.markJoined(base, pc, run, origin ?? base, preserved);
       this.#note(pc, tier, "joined", run, size);
     }
     if (this.#options.onInstall) {
@@ -1129,6 +1140,7 @@ export class PagedCpu {
       const begin = this.#options.onInstall && performance.now();
       const run = this.#instantiate(result.module, true);
       if (!run) return;
+      const preserved = preservedBanks(result.module);
       const optimized = {run, tier:2, rank:2, baselines:new Map()};
       const installed = new Map();
       for (const start of roots) {
@@ -1140,7 +1152,7 @@ export class PagedCpu {
           ? {run:entry.run, origin:entry.origin, arg:0n} : entry.run);
         region.failures?.delete(start);
         region.entries.set(start, optimized, false);
-        this.#live.markRegion(base, start, run, origin);
+        this.#live.markRegion(base, start, run, origin, preserved);
         this.#note(start, 2, "region", run, result.wasmBytes);
         if (this.#options.onInstall) {
           if (!installed.has(base)) installed.set(base, []);
@@ -1238,7 +1250,7 @@ export class PagedCpu {
     const run = bound ? baseline.run : baseline;
     region.entries.set(pc, {run, tier:1, rank:entry.rank, bound}, false);
     if (bound) this.#live.restoreBound(base, pc, run, baseline.origin, baseline.arg);
-    else this.#live.markJit(base, pc, run, 0n, 1, false, false);
+    else this.#live.markJit(base, pc, run, 0n, 1, false, false, 0);
     this.#note(pc, 1, "fallback", run);
     ++this.#repairs;
     return true;

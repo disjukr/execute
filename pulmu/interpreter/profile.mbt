@@ -4,7 +4,7 @@
 /// Slots 0..12 count frame traffic and completed instructions. Only a
 /// detailed CPU trace allocates this array. Inspect a complete single
 /// trip every 1,021 replays. Vary the phase on power-of-two loops.
-pub const REPLAY_COUNTERS = 39
+pub const REPLAY_COUNTERS = 40
 
 ///|
 fn sample_actions(c : FixedArray[UInt64], run : Run) -> Unit {

@@ -233,13 +233,21 @@ pub fn Cpu::restore(self : Cpu, bus : Bus) -> Unit {
 ///|
 /// A validated warm link knows the current PC. Pull any other banks
 /// from the bound frame on demand before their first prepared use.
-pub fn Cpu::resume_at(self : Cpu, bus : Bus, pc : UInt64) -> Unit {
+pub fn Cpu::resume_at(self : Cpu, bus : Bus, pc : UInt64, kept : Int32) -> Unit {
   self.values[@ir.PC] = pc
-  self.loaded = @ir.PC_STATE
+  self.loaded = @ir.PC_STATE | kept
   self.changed = @ir.PC_STATE
   if bus.copies is Some(c) {
     c[0] += 1UL
+    c[39] += slots(kept)
   }
+}
+
+///|
+/// A save publishes the dirty slots without invalidating the local copy.
+#inline
+pub fn Cpu::loaded_banks(self : Cpu) -> Int32 {
+  self.loaded
 }
 
 ///|

@@ -226,7 +226,12 @@ fn Code::payload(self : Code, contents : Code) -> Unit {
 /// (frame, guest base, mapping in host memory, size, budget) -> retired.
 /// The caller supplies the actual memory descriptor and disjoint frame
 /// and guest storage inside the imported memory.
-fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
+fn Code::finish(
+  self : Code,
+  maximum : UInt64,
+  private_memory : Bool,
+  preserved : Int32,
+) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let imports = Code::new()
@@ -454,6 +459,12 @@ fn Code::finish(self : Code, maximum : UInt64, private_memory : Bool) -> Bytes {
   }
   m.op(10)
   m.payload(functions)
+  if preserved != 0 {
+    // Derive this from the stores in the common epilogue. Every entry
+    // shares the same conservative contract, including early exits.
+    m.raw(b"\x00\x0c\x0apulmu:keep")
+    m.op(preserved)
+  }
   Bytes::from_array(m.bytes[:])
 }
 

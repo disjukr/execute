@@ -466,6 +466,7 @@ pub fn emit(
   parameters~ : Int32 = 0,
   records~ : Bool = false,
   deopt~ : Bool = false,
+  retain_banks~ : Bool = false,
   image~ : @ir.Image? = None,
   shared~ : Bool = false,
   versioned~ : Bool = false,
@@ -1154,9 +1155,15 @@ pub fn emit(
   // Faults and short budgets can leave the loop without taking an edge.
   c.batch = batch
   c.publish_word()
+  let mut preserved = if retain_banks && short_access {
+    @ir.ALL_STATE & @ir.PC_STATE.lnot()
+  } else {
+    0
+  }
   for slot, changed in dirty {
     if changed {
       c.save(slot, VALUE + slot)
+      preserved = preserved & @ir.state_group(slot).lnot()
     }
   }
   c.save(@ir.SLOTS, STOP)
@@ -1192,7 +1199,7 @@ pub fn emit(
     }
     mark(6, 0)
   }
-  let wasm = c.finish(maximum, private_memory)
+  let wasm = c.finish(maximum, private_memory, preserved)
   if measure is Some(mark) {
     mark(7, 0)
   }

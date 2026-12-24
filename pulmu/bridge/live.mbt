@@ -20,6 +20,7 @@ priv struct Sample {
 priv struct Entry {
   origin : UInt64
   arg : UInt64
+  preserved : Int32
   code : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64]
   mut remaining : UInt64
   mut samples_left : Int32
@@ -68,6 +69,7 @@ priv struct Page {
 priv struct Link {
   mut origin : UInt64
   mut arg : UInt64
+  mut preserved : Int32
   mut pc : UInt64
   mut epoch : UInt64
   mut immutable_at : UInt64
@@ -433,6 +435,7 @@ fn Live::refill(
     c.code = target.code
     c.origin = target.origin
     c.arg = target.arg
+    c.preserved = target.preserved
     c.account = account
   } else {
     self.links[slot] = Some({
@@ -444,6 +447,7 @@ fn Live::refill(
       code: target.code,
       origin: target.origin,
       arg: target.arg,
+      preserved: target.preserved,
       account,
     })
   }
@@ -493,6 +497,7 @@ pub fn link_page(
         code: run,
         origin: base,
         arg: 0UL,
+        preserved: 0,
         remaining: 0UL,
         tier: 3,
         samples_left: -1,
@@ -961,8 +966,20 @@ pub fn mark_jit(
   tier : Int32,
   packed : Bool,
   sample_edges : Bool,
+  preserved : Int32,
 ) -> Unit {
-  install_entry(base, pc, run, remaining, tier, packed, sample_edges, base, 0UL)
+  install_entry(
+    base,
+    pc,
+    run,
+    remaining,
+    tier,
+    packed,
+    sample_edges,
+    base,
+    0UL,
+    preserved~,
+  )
 }
 
 ///|
@@ -974,6 +991,7 @@ pub fn mark_joined(
   pc : UInt64,
   run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
   origin : UInt64,
+  preserved : Int32,
 ) -> Unit {
   guard live.val is Some(l) &&
     l.pages.get(base) is Some(page) &&
@@ -990,6 +1008,7 @@ pub fn mark_joined(
     true,
     origin,
     0UL,
+    preserved~,
   )
   if page.entries.get(pc) is Some(joined) {
     joined.trial = old.trial
@@ -1005,8 +1024,9 @@ pub fn mark_region(
   pc : UInt64,
   run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
   origin : UInt64,
+  preserved : Int32,
 ) -> Unit {
-  install_entry(base, pc, run, 0UL, 2, false, false, origin, 0UL)
+  install_entry(base, pc, run, 0UL, 2, false, false, origin, 0UL, preserved~)
 }
 
 ///|
@@ -1079,6 +1099,7 @@ fn install_entry(
   sample_edges : Bool,
   origin : UInt64,
   arg : UInt64,
+  preserved~ : Int32 = 0,
 ) -> Unit {
   if live.val is Some(l) && l.pages.get(base) is Some(page) {
     // Upgrades and speculative guard repairs replace a single entry
@@ -1136,6 +1157,7 @@ fn install_entry(
     page.entries[pc] = {
       origin,
       arg,
+      preserved,
       code: run,
       remaining,
       tier,
@@ -1278,13 +1300,26 @@ pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
       stop is Outside ||
       (stop is Promote && page.lookup(l.cpu.read(@ir.PC)) is Some(_))
     ) {
+    // The interpreter can pass its resident banks straight to a warm
+    // successor when the process publishes the epoch in shared memory.
+    // A generation mismatch still leaves a complete frame for refetch.
+    let addr = process_epoch.val
+    if addr != 0UL {
+      let pc = l.cpu.read(@ir.PC)
+      if n < budget &&
+        pc != 0xffffffffffffffffUL &&
+        (l.bus.sync)(addr, 3) == page.epoch {
+        return n + l.chain(budget - n, page.epoch, l.next, pc, true)
+      }
+      l.cpu.save(l.bus, reason(Outside), 0UL)
+      return n
+    }
     l.cpu.save(l.bus, reason(Outside), 0UL)
     let pc = (l.next)(l.bus.frame, page.epoch)
     if pc == 0xffffffffffffffffUL {
       return n
     }
-    return n +
-      run_chain(budget - n, page.epoch, l.next, pc & 0xfffffffffffff000UL, pc)
+    return n + l.chain(budget - n, page.epoch, l.next, pc, false)
   }
   l.cpu.save(l.bus, reason(stop), fault_address(stop))
   n
@@ -1328,11 +1363,12 @@ fn Live::revisit(
   budget : UInt64,
   resident : Bool,
   continuous : Bool,
+  kept : Int32,
 ) -> UInt64 {
   let page = w.page
   page.interpreted = true
   if !resident {
-    l.cpu.resume_at(l.bus, w.pc)
+    l.cpu.resume_at(l.bus, w.pc, kept)
   }
   let n = l.interpret(
     page,
@@ -1428,7 +1464,7 @@ pub fn run_warm(
     l.counters is None else {
     return 0UL
   }
-  run_chain(budget, epoch, l.next, pc & 0xfffffffffffff000UL, pc)
+  l.chain(budget, epoch, l.next, pc, false)
 }
 
 ///|
@@ -1530,6 +1566,18 @@ pub fn run_chain(
   start : UInt64,
 ) -> UInt64 {
   guard live.val is Some(l) else { abort("CPU not connected") }
+  l.chain(budget, epoch, next, start, false)
+}
+
+///|
+fn Live::chain(
+  l : Live,
+  budget : UInt64,
+  epoch : UInt64,
+  next : FuncRef[(UInt64, UInt64) -> UInt64],
+  start : UInt64,
+  from_page : Bool,
+) -> UInt64 {
   let bus = l.bus
   let frame = bus.frame
   let mut retired = 0UL
@@ -1543,7 +1591,11 @@ pub fn run_chain(
     // scheduling delay between invocations belongs to neither body.
     t.previous = -1
   }
-  let mut resident = false
+  let mut resident = from_page
+  // Start empty at every host boundary. A warm interpreter can keep
+  // clean banks across any number of linked bodies that leave them
+  // untouched. A host, packed or older entry clears all of them.
+  let mut kept = 0
   // Only the direct epoch source can validate a transition without
   // consulting the frame. Keep the interpreter's registers live until
   // a compiled entry, a precise stop or a return to the dispatcher.
@@ -1588,11 +1640,13 @@ pub fn run_chain(
     if resolved is Some(entry) {
       if resident {
         l.cpu.save(bus, reason(Outside), 0UL)
+        kept = l.cpu.loaded_banks()
         resident = false
       }
       // Keep a chain of compiled hits in one typed loop. Only resume
       // the mixed dispatcher when the next link needs resolution.
       for current = entry {
+        kept = kept & current.preserved
         let started = if timer is Some(t) {
           t.begin(current.target.tier)
         } else {
@@ -1656,7 +1710,7 @@ pub fn run_chain(
       break
     }
     let started = if timer is Some(t) { t.begin(0) } else { -1.0 }
-    let n = l.revisit(w, image, budget - retired, resident, continuous)
+    let n = l.revisit(w, image, budget - retired, resident, continuous, kept)
     if started >= 0.0 && timer is Some(t) {
       t.finish(started, 0, n, None)
     }

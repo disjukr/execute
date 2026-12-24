@@ -381,6 +381,9 @@ pub fn compile(
       outline~,
       series~,
       deopt=paged && deopt,
+      // Only live compiled links carry clean interpreter registers.
+      // Offline page batches must end at the original code section.
+      retain_banks=tier < 3,
       private_memory=private_memory && !paged && sharing == 0,
       image=Some(session.image),
       shared=sharing != 0,

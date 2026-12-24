@@ -562,6 +562,13 @@ and new compilation requests still go through the page dispatcher.
 With a direct epoch word, consecutive interpreted pages can share the
 register array. The adapter checks the epoch at every transition. A
 fault, a compiled successor or a dispatcher exit commits the frame.
+The interpreter can keep a clean copy of a register bank across compiled
+calls in that chain. Each live JIT body records banks that its common
+exit leaves untouched in the optional one-byte `pulmu:keep` section.
+The dispatcher intersects these masks across all intervening functions.
+The contract expires on a return to the host, a frame switch or any
+module without that section. The `--timings` report counts slots read
+and written separately from the slots still available on reentry.
 
 On Win64, a wide sweep of returning indirect callees can share a
 baseline function even when their addresses are irregular. The compiler

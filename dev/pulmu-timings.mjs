@@ -34,7 +34,7 @@ export function pulmuTimings({threads,entries},limit) {
   if (!Array.isArray(threads) || !threads.some(t=>t.timings?.length===21))
     throw Error("Expected a standalone Pulmu trace with linked timing samples");
   const clocks=new Map(), workers=[], bodies=[], transfers=[], images=new Map();
-  const moves=[],translations=[],replay=[];
+  const moves=[],translations=[],replay=[],registers=[];
   const tiers=["tier0","tier1","tier2","aot"];
   const estimate=(clock,{samples,ns,calls})=>{
     const avgNs=samples ? Math.max(0,ns/samples-clock) : null;
@@ -58,6 +58,12 @@ export function pulmuTimings({threads,entries},limit) {
     // The same adapter serves interpreter and compiled moves. Inlined
     // and grouped operations bypass it, so these are a separate table.
     const m=row.transfers;
+    if (m?.loaded!==undefined && m?.stored!==undefined) {
+      const {restores,saves,loaded,stored,carriedSlots}=m;
+      registers.push({thread,restores,saves,loaded,stored,carriedSlots,
+        slotsPerRestore:restores ? loaded/restores : null,
+        slotsPerSave:saves ? stored/saves : null});
+    }
     if (m?.sampleRuns!==undefined) {
       const {completedLoops,loopTrips,maxTrips,selfWork}=m;
       const counts=Object.fromEntries(Object.entries(m).filter(([key])=>/^sample[A-Z]/.test(key)));
@@ -105,6 +111,7 @@ export function pulmuTimings({threads,entries},limit) {
   }));
   const rank=(a,b)=>(b.estimatedMs??-1)-(a.estimatedMs??-1);
   return {workers:workers.sort((a,b)=>b.cpuMs-a.cpuMs).slice(0,limit),
+    registers:registers.sort((a,b)=>(b.loaded+b.stored)-(a.loaded+a.stored)).slice(0,limit),
     replay:replay.sort((a,b)=>b.sampleRuns-a.sampleRuns).slice(0,limit),
     outlinedMoves:moves.sort((a,b)=>b.attempts-a.attempts).slice(0,limit),
     translations:translations.sort((a,b)=>b.wasmBytes-a.wasmBytes).slice(0,limit),
