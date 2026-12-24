@@ -78,6 +78,8 @@ first bitmap or check the first Enter response before sampling dialogue.
 To time the Win64 interpreter with the same settings used before JIT
 promotion, add `--interpreter`. This mode disables DLL packs and background
 optimization and raises the promotion threshold for the measurement.
+To test standalone Tier 0 with no host leaf shortcuts, run
+`pnpm dev:helltaker --tier0 --measure 3 --puzzle`.
 Use `--tier1` to include baseline compilation. For a controlled comparison
 with a local kwemu build, run the following from the repository root.
 

@@ -32,12 +32,13 @@ export function helltakerInputs({game=resolve("build/graphics/helltaker")}={}) {
 
 if (import.meta.main) {
   const options=parseWindowsTestArgs({game:{type:"string"},"first-frame":{type:"boolean"},"live-cpu":{type:"boolean"},
-    tier1:{type:"boolean"},interpreter:{type:"boolean"},puzzle:{type:"boolean"},measure:{type:"string"},out:{type:"string"},repeat:{type:"string"}});
+    tier0:{type:"boolean"},tier1:{type:"boolean"},interpreter:{type:"boolean"},puzzle:{type:"boolean"},measure:{type:"string"},out:{type:"string"},repeat:{type:"string"}});
   if (options.help) {
-    console.log("pnpm dev:helltaker [--game DIR] [--runtime PATH | --pulmu-cpu] [--live-cpu] [--tier1 | --interpreter | --no-pulmu] [--trace-pulmu]\n"+
+    console.log("pnpm dev:helltaker [--game DIR] [--runtime PATH | --pulmu-cpu] [--live-cpu] [--tier0 | --tier1 | --interpreter | --no-pulmu] [--trace-pulmu]\n"+
       "                    [--port NUMBER] [--rebuild] [--first-frame | --measure SECONDS [--puzzle]] [--repeat N] [--out DIR]\n"+
       "Uses your local Windows game in build/graphics/helltaker by default. The guest has no external network.\n"+
       "--live-cpu builds the current MoonBit CPU over a compatible Windows runtime for this launch.\n"+
+      "--tier0 selects Pulmu's standalone interpreter without JIT promotion, DLL packs or host leaf shortcuts.\n"+
       "--tier1 compares the baseline JITs with DLL packs and background optimization disabled.\n"+
       "--interpreter uses the same setup and keeps the CPU on the pre-JIT path.\n"+
       "--first-frame stops at the first WebGPU bitmap. --measure checks Enter and measures the first dialogue.\n"+
@@ -52,7 +53,7 @@ if (import.meta.main) {
     data.manifest.pulmu=options.pulmu;
     const runtime=realpathSync(windowsTestRuntime(options));
     let assets=options["live-cpu"] ? (await import("./pulmu-live.mjs")).liveCpuAssets(runtime) : undefined;
-    if (options.tier1 || options.interpreter)
+    if (options.tier0 || options.tier1 || options.interpreter)
       assets=(await import("./pulmu-live.mjs")).tier1Assets(runtime,data.manifest,assets,options);
     const {server,entry}=appServer(runtime,data,assets);
     if (meter) await meter.measureHelltaker({server,entry},options,sample);

@@ -26,6 +26,13 @@ test("Windows launchers inherit Pulmu defaults and forward explicit overrides",(
   const live=(...args)=>parseWindowsTestArgs({"live-cpu":{type:"boolean"}},["--live-cpu",...args]);
   assert.equal(live()["pulmu-cpu"],true);
   assert.equal(live("--runtime",".").runtime,".");
+  const solo=(...args)=>parseWindowsTestArgs({
+    tier0:{type:"boolean"},tier1:{type:"boolean"},interpreter:{type:"boolean"},
+  },["--tier0",...args]);
+  assert.equal(solo()["pulmu-cpu"],true);
+  assert.equal(solo("--runtime",".")["pulmu-cpu"],undefined);
+  for (const mode of ["--tier1","--interpreter","--pulmu"])
+    assert.throws(()=>solo(mode),/Choose --tier0/);
   assert.equal(windowsTestRuntime(parse("--runtime",".")),process.cwd());
   assert.throws(()=>parse("--runtime",".","--pulmu-cpu"),/Choose --runtime/);
   const server={address:()=>({port:1234})};
@@ -319,6 +326,14 @@ test("interpreter measurements preserve host services and isolate both warmup ov
   assert.match(pulmu,/warmup: 0x7fffffff/);
   assert.match(pulmu,/throw Error\("Unexpected Pulmu promotion"\)/);
   assert.match(pulmu,/space\.lookupBlock/);
+  assert.match(pulmu,/longMode: !compat, tier: 1,/);
+  const solo={tier0:true};
+  const tier0=tier1Assets(root,{},live,solo).get("run.js").toString();
+  assert.match(tier0,/longMode: !compat, tier: 0,/);
+  assert.doesNotMatch(tier0,/warmup: 0x7fffffff/);
+  assert.match(tier0,/throw Error\("Unexpected Pulmu promotion"\)/);
+  assert.throws(()=>tier1Assets(root,{},undefined,solo),/requires a Pulmu CPU/);
+  assert.throws(()=>tier1Assets(root,{pulmu:true},live,solo),/Choose --tier0/);
   assert.equal(live.get("run.js").toString(),cpu+run);
   live.set("run.js",Buffer.from(run));
   assert.throws(()=>tier1Assets(root,{},live,options),/Unknown Tier 1 adapter/);
