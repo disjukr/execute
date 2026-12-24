@@ -50,7 +50,8 @@ priv struct Page {
   // can certify private immutable code. Zero disables reuse.
   mut immutable_at : UInt64
   mut interpreted : Bool
-  mut exit_pc : UInt64?
+  mut exit_pc : UInt64
+  mut has_exit : Bool
   mut dependencies : Bool
   borrowed : Array[UInt64]
 }
@@ -261,7 +262,8 @@ fn Live::ensure(self : Live, base : UInt64, epoch : UInt64) -> Page {
     entries: Map([]),
     packed: None,
     interpreted: false,
-    exit_pc: None,
+    exit_pc: 0UL,
+    has_exit: false,
     linked_epoch: epoch,
     immutable_at: 0UL,
     dependencies: false,
@@ -295,6 +297,11 @@ fn Live::refill(
   // target after proving that this page still names the same code.
   let index = warm_index(slot)
   let warm = self.warm[index]
+  // A warm hit has no compiled target. Entry installation unlinks
+  // this exact address before it changes either table.
+  if warm is Some(w) && w.pc == pc && w.page.linked_epoch == epoch {
+    return None
+  }
   let page = if link is Some(c) && c.pc == pc {
     c.page
   } else if warm is Some(w) && w.pc == pc {
@@ -582,8 +589,8 @@ pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
       // The last compiled entry may itself have inlined a different
       // caller. A regular sweep also has the last actual interpreter
       // exit on this page as evidence for a common continuation.
-      let caller = if sweep && page.exit_pc is Some(pc) {
-        Some(pc)
+      let caller = if sweep && page.has_exit {
+        Some(page.exit_pc)
       } else if l.callee == root &&
         l.edge_epoch == page.epoch &&
         l.caller != root {
@@ -854,7 +861,8 @@ pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
   }
   let stop = l.cpu.stop
   if sweep && n != 0UL && stop is Outside {
-    page.exit_pc = Some(l.cpu.read(@ir.PC))
+    page.exit_pc = l.cpu.read(@ir.PC)
+    page.has_exit = true
   }
   // A known link can finish this same slice, even if the first
   // instructions required interpretation. Only the original page
@@ -910,22 +918,12 @@ fn Live::interpret(
 /// First use still checks for host entries and ready page modules.
 fn Live::revisit(
   l : Live,
-  pc : UInt64,
-  slot : Int32,
-  epoch : UInt64,
+  w : WarmLink,
+  image : @ir.Image,
   budget : UInt64,
   resident : Bool,
   continuous : Bool,
-) -> UInt64? {
-  let base = pc & 0xfffffffffffff000UL
-  guard l.warm[warm_index(slot)] is Some(w) &&
-    w.pc == pc &&
-    w.page.linked_epoch == epoch &&
-    w.page.image is Some(image) &&
-    w.visits.val > 0 &&
-    w.visits.val < l.warmup else {
-    return None
-  }
+) -> UInt64 {
   let page = w.page
   page.interpreted = true
   if !resident {
@@ -940,22 +938,23 @@ fn Live::revisit(
     first_visit=Some(w.visits),
   )
   if l.cpu.stop is Outside && n != 0UL {
-    page.exit_pc = Some(l.cpu.read(@ir.PC))
+    page.exit_pc = l.cpu.read(@ir.PC)
+    page.has_exit = true
   }
   match l.cpu.stop {
     // Only the host knows which page to compile. Leave an untouched
     // frame on a miss at the first instruction. After making progress,
     // look for a compiled successor before returning to the host.
-    Promote if n == 0UL => return None
+    Promote if n == 0UL => return 0UL
     Outside | Promote if continuous => ()
     Promote => l.cpu.save(l.bus, reason(Outside), 0UL)
     // The caller may have entered on a different page. Resolve its
     // missing suffix against the actual decoder's window.
     Decode(Truncated) if image.code.length() == 4096 =>
-      l.cpu.save(l.bus, 10, base + 4096UL)
+      l.cpu.save(l.bus, 10, image.base + 4096UL)
     stop => l.cpu.save(l.bus, reason(stop), fault_address(stop))
   }
-  Some(n)
+  n
 }
 
 ///|
@@ -1118,16 +1117,30 @@ pub fn run_chain(
         l.account(entry, count)
       }
       count
-    } else if l.warmup > 0 &&
-      l.revisit(pc, slot, epoch, budget - retired, resident, continuous)
-      is Some(delta) {
+    } else {
+      guard l.warmup > 0 &&
+        l.warm[warm_index(slot)] is Some(w) &&
+        w.pc == pc &&
+        w.page.linked_epoch == epoch &&
+        w.page.image is Some(image) &&
+        w.visits.val > 0 &&
+        w.visits.val < l.warmup else {
+        l.caller = previous
+        l.callee = pc
+        l.edge_epoch = epoch
+        break
+      }
+      let delta = l.revisit(w, image, budget - retired, resident, continuous)
+      // A valid instruction can fault without retiring. Only promotion
+      // at the initial PC means the entry needs dispatcher assistance.
+      if delta == 0UL && l.cpu.stop is Promote {
+        l.caller = previous
+        l.callee = pc
+        l.edge_epoch = epoch
+        break
+      }
       resident = continuous && l.cpu.stop is (Outside | Promote)
       delta
-    } else {
-      l.caller = previous
-      l.callee = pc
-      l.edge_epoch = epoch
-      break
     }
     retired += n
     if n == 0UL || retired >= budget {
