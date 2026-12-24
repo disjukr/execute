@@ -242,15 +242,29 @@ fn Step::sse(s : Step, desc : Int32, a : Int32, b : Int32) -> Int32 {
 
 ///|
 fn Step::sse_status(s : Step, flags : Int32) -> Unit {
-  let masks = s.bin(Shr, MXCSR, s.lit(7UL))
-  ignore(s.node(TrapIf(s.bin(And, flags, s.bin(Xor, masks, s.lit(63UL))), 19)))
-  let mut previous = MXCSR
-  for (slot, value) in s.writes {
+  for i, (slot, value) in s.writes {
     if slot == MXCSR {
-      previous = value
+      s.writes[i] = (slot, s.bin(Or, value, flags))
+      return
     }
   }
-  s.put(MXCSR, s.bin(Or, previous, flags))
+  s.writes.push((MXCSR, flags))
+}
+
+///|
+/// All operands are checked before any lane is evaluated. A step commits
+/// atomically, so the union of *new* exceptions needs just one mask test.
+/// Sticky bits from earlier instructions must never trigger that test.
+fn Step::finish_sse(s : Step) -> Unit {
+  for i, (slot, flags) in s.writes {
+    if slot == MXCSR {
+      let masks = s.bin(Shr, MXCSR, s.lit(7UL))
+      let raised = s.bin(And, flags, s.bin(Xor, masks, s.lit(63UL)))
+      ignore(s.node(TrapIf(raised, 19)))
+      s.writes[i] = (slot, s.bin(Or, MXCSR, flags))
+      return
+    }
+  }
 }
 
 ///|

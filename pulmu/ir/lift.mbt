@@ -378,14 +378,27 @@ fn lift_into(
         s.write(dst, value, w)
       }
     }
-    Convert(dst, src, from, to, n, truncate) =>
+    Convert(dst, src, from, to, n, truncate) => {
       s.convert(dst, src, from, to, n, truncate)
+      s.finish_sse()
+    }
     CompareFloat(dst, src, quiet) => s.compare_float(dst, src, w, quiet)
-    Dot(dst, src, keep) => s.dot(dst, src, keep, w)
-    HorizontalFloat(dst, src, op) => s.horizontal_float(dst, src, op, w)
-    RoundFloat(dst, src, mode, scalar) =>
+    Dot(dst, src, keep) => {
+      s.dot(dst, src, keep, w)
+      s.finish_sse()
+    }
+    HorizontalFloat(dst, src, op) => {
+      s.horizontal_float(dst, src, op, w)
+      s.finish_sse()
+    }
+    RoundFloat(dst, src, mode, scalar) => {
       s.round_float(dst, src, mode, w, scalar)
-    FloatMath(op, dst, src, scalar) => s.float_math(op, dst, src, w, scalar)
+      s.finish_sse()
+    }
+    FloatMath(op, dst, src, scalar) => {
+      s.float_math(op, dst, src, w, scalar)
+      s.finish_sse()
+    }
     ScalarMove(dst, src, clear) => s.scalar_move(dst, src, w, clear)
     ExtractLane(dst, src, lane) => {
       let offset = lane * w
