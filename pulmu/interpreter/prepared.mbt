@@ -180,7 +180,7 @@ pub fn WarmPage::discard(self : WarmPage, pc : UInt64) -> Unit {
 ///|
 /// Only walk instructions already decoded by the normal execution path.
 /// A fetch window beyond the current page can finish the last one.
-fn WarmPage::record(self : WarmPage, pc : UInt64, visits : Ref[Int32]) -> Unit {
+fn WarmPage::record(self : WarmPage, pc : UInt64, visits : Ref[Int32]) -> Bool {
   let pos = (pc - self.image.base).to_int()
   let group = match self.groups[pos >> 7] {
     Some(group) => group
@@ -191,7 +191,7 @@ fn WarmPage::record(self : WarmPage, pc : UInt64, visits : Ref[Int32]) -> Unit {
     }
   }
   if group[pos & 127] is Some(_) {
-    return
+    return false
   }
   let mut at = pc
   let mut branches = false
@@ -220,7 +220,7 @@ fn WarmPage::record(self : WarmPage, pc : UInt64, visits : Ref[Int32]) -> Unit {
     }
   }
   if steps.is_empty() {
-    return
+    return false
   }
   let run = {
     visits,
@@ -229,6 +229,7 @@ fn WarmPage::record(self : WarmPage, pc : UInt64, visits : Ref[Int32]) -> Unit {
     next: at,
   }
   group[pos & 127] = Some(run)
+  true
 }
 
 ///|

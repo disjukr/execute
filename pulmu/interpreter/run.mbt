@@ -325,15 +325,15 @@ fn Cpu::advance(
         retain = count > 0
         head = pc
         if slot is Some(v) {
-          v.val = count + 1
-          // First visit decodes, second retains, third confirms reuse.
-          // Only prepare previously executed code on subsequent visits.
-          if count >= 3 &&
-            self.bus is Some(_) &&
+          // Prepare on demand after repeated visits. Let the replay
+          // loop charge this visit only if the whole run fits.
+          if count >= 5 &&
             warm is Some(page) &&
-            cached is Some(_) {
-            page.record(pc, v)
+            cached is Some(_) &&
+            page.record(pc, v) {
+            return retired
           }
+          v.val = count + 1
         } else {
           counts[pc] = Ref(1)
         }
