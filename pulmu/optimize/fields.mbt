@@ -92,7 +92,11 @@ fn baseline_value(nodes : Array[@ir.Node], node : @ir.Node) -> Int32 {
     Bin(And, a, k) if a >= @ir.SLOTS &&
       k >= @ir.SLOTS &&
       nodes[k - @ir.SLOTS] is Literal(mask) => {
-      let x = field_source(nodes, a, mask)
+      let x = if combine_truncated(nodes, a, mask) is Some((base, op, n)) {
+        append_immediate(nodes, base, op, n & mask)
+      } else {
+        field_source(nodes, a, mask)
+      }
       let may = field_mask(nodes, x)
       if (may & mask.lnot()) == 0UL {
         return x
@@ -104,7 +108,13 @@ fn baseline_value(nodes : Array[@ir.Node], node : @ir.Node) -> Int32 {
       } else {
         nodes.push(if a == x { node } else { Bin(And, x, k) })
       }
+      return @ir.SLOTS + nodes.length() - 1
     }
+    Bin(op, a, k) if a >= @ir.SLOTS &&
+      k >= @ir.SLOTS &&
+      nodes[k - @ir.SLOTS] is Literal(n) &&
+      combine_immediate(nodes, op, a, n) is Some((base, kind, imm)) =>
+      return append_immediate(nodes, base, kind, imm)
     SignExtend(a, w) if a >= @ir.SLOTS => {
       let x = field_source(nodes, a, @ir.mask(w))
       if x >= @ir.SLOTS &&

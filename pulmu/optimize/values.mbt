@@ -104,6 +104,16 @@ fn Values::constant(self : Values, id : Int32) -> UInt64? {
 }
 
 ///|
+fn Values::immediate(
+  self : Values,
+  x : Int32,
+  op : @ir.Binary,
+  c : UInt64,
+) -> Int32 {
+  emit_immediate(node => self.add(node), x, op, c)
+}
+
+///|
 fn Values::binary(
   self : Values,
   op : @ir.Binary,
@@ -136,11 +146,11 @@ fn Values::binary(
         _ => return a
       }
     }
+    if combine_immediate(self.nodes, op, a, y) is Some((x, kind, imm)) {
+      return self.immediate(x, kind, imm)
+    }
     if op == Mul && y.popcnt() == 1 {
-      if y == 1UL {
-        return a
-      }
-      return self.add(Bin(Shl, a, self.add(Literal(y.ctz().to_uint64()))))
+      return self.immediate(a, op, y)
     }
     if op == Or && (self.bits(a).must & y) == y {
       return a
@@ -150,7 +160,12 @@ fn Values::binary(
         return a
       }
       if a >= @ir.SLOTS {
-        let x = field_source(self.nodes, a, y)
+        let x = if combine_truncated(self.nodes, a, y)
+          is Some((base, kind, imm)) {
+          self.immediate(base, kind, imm & y)
+        } else {
+          field_source(self.nodes, a, y)
+        }
         if x != a {
           if (self.bits(x).may & y.lnot()) == 0UL {
             return x

@@ -480,6 +480,25 @@ test "reading a just written field bypasses the rest of the register" {
 }
 
 ///|
+test "immediates coalesce only within the observed arithmetic width" {
+  // Forget flags with xor edx,edx. The second pair widens before the
+  // subtraction, so a carry out of bit 31 must first be discarded.
+  for
+    (bytes, count) in [
+      (b"\x48\x83\xc0\x13\x48\x83\xe8\x13\x31\xd2", 0),
+      (b"\x83\xc0\x13\x83\xe8\x13\x31\xd2", 0),
+      (b"\x83\xc0\x13\x48\x83\xe8\x13\x31\xd2", 2),
+      (b"\x83\xc0\x13\x83\xe8\x14\x31\xd2", 1),
+    ] {
+    let steps = sequence(bytes)
+    for parts in [@optimize.baseline(steps), @optimize.optimize(steps)] {
+      let nodes = parts[0].step.nodes
+      assert_eq(nodes.filter(n => n is Bin(Add | Sub, _, _)).length(), count)
+    }
+  }
+}
+
+///|
 test "alignment and disjoint masks survive integer calculations" {
   // and rax,-16 / add rax,8 / test al,7 / jz target
   let steps = sequence(b"\x48\x83\xe0\xf0\x48\x83\xc0\x08\xa8\x07\x74\x01")
