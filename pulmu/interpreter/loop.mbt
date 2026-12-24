@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: MIT
+
+///|
+priv enum Repeat {
+  Sum(Induction)
+  Local(Span)
+}
+
+///|
+/// All memory operations address fixed offsets from one unmodified
+/// register. low and high are inclusive displacements. No translation
+/// is saved here, even for a second visit at the same guest address.
+priv struct Span {
+  base : Int32
+  low : UInt64
+  high : UInt64
+  access : UInt64
+  period : UInt64
+}
+
+///|
+fn repetition(
+  steps : Array[Action],
+  exit : Exit,
+  pc : UInt64,
+  leases : Bool,
+) -> Repeat? {
+  guard exit is Branch(_, cc, target) && target == pc else { return None }
+  if cc == 5 && induction(steps) is Some(sum) {
+    return Some(Sum(sum))
+  }
+  guard leases else { return None }
+  let period = @ir.PUBLISH_INTERVAL / (steps.length() + 1).to_uint64()
+  guard period > 1UL else { return None }
+  let mut written = 0
+  let mut base = -1
+  let mut low = 0L
+  let mut high = 0L
+  let mut access = 0
+  for op in steps {
+    let (reg, d, n, kind) = match op {
+      Load(_, dst, r, d, n) | ReadExtend(_, dst, r, d, n, _, _) => {
+        written = written | (1 << dst)
+        (r, d, n, @mmu.READ)
+      }
+      Store(_, _, _, r, d, n) | StoreImmediate(_, _, _, r, d, n) =>
+        (r, d, n, @mmu.WRITE)
+      AluLoad(_, alu, dst, r, d, bits) => {
+        if !(alu is (Test | Cmp)) {
+          written = written | (1 << dst)
+        }
+        (r, d, bits / 8, @mmu.READ)
+      }
+      CompareMem(_, _, r, d, bits, _) | CompareReg(_, _, r, d, bits, _) =>
+        (r, d, bits / 8, @mmu.READ)
+      AluReg(Test | Cmp, _, _, _) | AluImm(Test | Cmp, _, _, _) | Nop =>
+        continue
+      Copy(dst, _, _)
+      | Set(dst, _)
+      | AluReg(_, dst, _, _)
+      | AluImm(_, dst, _, _)
+      | Unary(_, dst, _)
+      | Address(dst, _, _, _)
+      | Extend(dst, _, _, _, _)
+      | Shift(_, dst, _, _, _)
+      | MoveIf(_, dst, _, _)
+      | SetIf(_, dst)
+      | Multiply(dst, _, _, _, _) => {
+        written = written | (1 << dst)
+        continue
+      }
+      // Reject other transfers, calls, helpers, barriers and traps.
+      _ => return None
+    }
+    guard reg < 16 && (base < 0 || reg == base) else { return None }
+    let first = d.reinterpret_as_int64()
+    let last = first + n.to_int64() - 1L
+    if base < 0 || first < low {
+      low = first
+    }
+    if base < 0 || last > high {
+      high = last
+    }
+    access = access | kind
+    base = reg
+  }
+  guard base >= 0 && (written & (1 << base)) == 0 && high - low < 4096L else {
+    return None
+  }
+  Some(
+    Local({
+      base,
+      low: low.reinterpret_as_uint64(),
+      high: high.reinterpret_as_uint64(),
+      access: access.to_uint64(),
+      period,
+    }),
+  )
+}
+
+///|
+/// Only a live process lease for the whole span can bypass a page
+/// callback. An executable alias or a miss resumes ordinary replay.
+/// Publish periodically even on a back edge so a polling peer can run.
+/// Return the exact instruction count. A miss retires nothing and
+/// leaves both the guest frame and the visit count unchanged.
+fn Cpu::repeat_local(
+  self : Cpu,
+  bus : Bus,
+  image : @ir.Image,
+  run : Run,
+  pc : UInt64,
+  span : Span,
+  limit : UInt64,
+  count_visits : Bool,
+) -> UInt64 {
+  guard limit > 1UL && bus.probe is Some(probe) else { return 0UL }
+  let base = self.values[span.base]
+  let page = (base + span.low) & @mmu.PAGE_MASK
+  guard ((base + span.high) & @mmu.PAGE_MASK) == page else { return 0UL }
+  let host = probe(bus.frame, page | span.access)
+  guard (host & 4095UL) == 0UL else { return 0UL }
+  self.values[@ir.SLOTS] = host
+  self.second[@ir.SLOTS] = host
+  self.acquire(bus, @ir.SLOTS)
+  let cap = if limit < span.period { limit } else { span.period }
+  let lease = Lease(host - page)
+  let mut count = 0UL
+  let mut retired = 0UL
+  while count < cap {
+    // Every accepted action above is non-faulting once the page has
+    // been checked. Run the same operations and branch on live flags.
+    let n = self.replay(bus, image, run, lease)
+    retired += n
+    count += 1UL
+    if n != run.size || !(self.stop is Budget) || self.values[@ir.PC] != pc {
+      break
+    }
+  }
+  self.release()
+  if count_visits {
+    run.visits.val += count.to_int()
+  }
+  retired
+}
+
+///|
+/// Specialize the same instruction semantics at build time. The normal
+/// path must not pay a per-operand cost for the loop-only translation.
+priv trait ReplayMemory {
+  fn read_at(Self, Bus, UInt64, Int32) -> UInt64
+  fn write_at(Self, Bus, UInt64, Int32, UInt64) -> Bool
+}
+
+///|
+impl ReplayMemory for Cpu with fn read_at(self, bus, addr, width) {
+  self.word(bus, addr, width)
+}
+
+///|
+impl ReplayMemory for Cpu with fn write_at(self, bus, addr, width, n) {
+  self.put_word(bus, addr, width, n)
+}
+
+///|
+/// The displacement from the current guest page to its host mapping
+/// is valid only while holding the proven span's stripe.
+priv struct Lease(UInt64)
+
+///|
+impl ReplayMemory for Lease with fn read_at(self, bus, addr, width) {
+  (bus.load)(addr + self.0, width)
+}
+
+///|
+impl ReplayMemory for Lease with fn write_at(self, bus, addr, width, n) {
+  ignore((bus.store)(addr + self.0, width, n))
+  true
+}

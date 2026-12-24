@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Both execution tiers periodically release data locks, measured
+/// in guest instructions, even if a polling loop keeps branching.
+pub const PUBLISH_INTERVAL = 1024UL
+
+///|
 /// Scalar slots are unsigned 64-bit values. Flags that frequently have
 /// different lifetimes are separate. Each XMM occupies two adjacent slots.
 pub const SP = 4

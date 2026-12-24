@@ -192,6 +192,16 @@ the CPU resumes at the first transfer and checks each instruction.
 Scalar SSE and packed binary32 arithmetic use guarded Wasm operations.
 The regular evaluator handles uncertain rounding and observable exceptions.
 
+For a [loop on a single data page](interpreter/loop.mbt), Tier 0 can use
+one translation and lock for several visits. Every memory operand must
+have a fixed displacement from the same unchanged register. Before each
+batch the interpreter checks both ends of the span, all required access
+bits and the current mapping. It excludes executable aliases, explicit
+barriers and instructions that could call the page service. The ordinary
+and checked accesses use the same instruction logic, specialized when
+building the bridge. The loop releases the lock on exit and periodically
+on back edges, within the same publication interval as Tier 1.
+
 For a register-only countdown loop with independent additions, the
 [loop analysis](interpreter/induction.mbt) can sum complete iterations up
 to the next budget or promotion boundary. The last iteration executes

@@ -58,7 +58,7 @@ export class Compiler {
     if (env.codeCurrent) vm.connectCode?.(env.codeCurrent);
     if (env.mappingEpoch && env.codeCurrent) vm.connectMapping?.(env.mappingEpoch);
     if (move) vm.connectMove(move);
-    if (transfer) vm.connectTransfer(transfer);
+    if (transfer) vm.connectTransfer(transfer, moves.probe);
     if (packed) vm.connectPacked(packed);
     return vm;
   }

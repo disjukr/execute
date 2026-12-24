@@ -7,11 +7,6 @@ const LOCK_LOW = 19
 const LOCK_HIGH = 20
 
 ///|
-/// Recheck ownership between short batches even when a back edge
-/// never leaves the generated code.
-const PUBLISH_INTERVAL = 1024UL
-
-///|
 /// Use a read-only poll while another thread owns the word. Repeated
 /// failed exchanges would bounce the cache line between all contenders.
 fn Code::spin(self : Code, word : Int32, stamp~ : Int32 = STAMP) -> Unit {
@@ -280,7 +275,7 @@ fn Code::release_if_due(c : Code) -> Unit {
     c.get(ACQUIRED_FUEL)
     c.get(FUEL)
     c.op(0x7d)
-    c.lit(PUBLISH_INTERVAL)
+    c.lit(@ir.PUBLISH_INTERVAL)
     c.raw(b"\x5a\x04\x40")
     c.publish_word()
     c.op(0x0b)

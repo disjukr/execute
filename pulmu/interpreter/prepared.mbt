@@ -26,7 +26,7 @@ priv struct Run {
   size : UInt64
   branches : Bool
   exit : Exit
-  induction : Induction?
+  repeat : Repeat?
 }
 
 ///|
@@ -459,11 +459,7 @@ fn WarmPage::record(
   if transfers {
     combine_transfers(steps)
   }
-  let induction = if exit is Branch(_, 5, target) && target == pc {
-    induction(steps)
-  } else {
-    None
-  }
+  let repeat = repetition(steps, exit, pc, transfers)
   simplify_flags(steps)
   let run = {
     visits,
@@ -471,7 +467,7 @@ fn WarmPage::record(
     size: steps.length().to_uint64() + branches.to_uint64(),
     branches,
     exit,
-    induction,
+    repeat,
   }
   self.remember(pos, run)
   true
@@ -480,7 +476,13 @@ fn WarmPage::record(
 ///|
 /// The caller reserves enough budget for the whole run. Commit PC at
 /// the boundary, a faulting instruction, or a store to executable memory.
-fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
+fn[M : ReplayMemory] Cpu::replay(
+  self : Cpu,
+  bus : Bus,
+  image : @ir.Image,
+  run : Run,
+  memory : M,
+) -> UInt64 {
   let mut v = self.values
   for i = 0; i < run.steps.length(); i = i + 1 {
     match run.steps[i] {
@@ -522,7 +524,7 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
       }
       Address(dst, base, d, mask) => v[dst] = effective(v, base, d) & mask
       Load(pc, dst, base, d, bytes) => {
-        let n = self.word(bus, effective(v, base, d), bytes)
+        let n = memory.read_at(bus, effective(v, base, d), bytes)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
           return i.to_uint64()
@@ -530,7 +532,7 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
         v[dst] = n
       }
       Store(pc, next, src, base, d, bytes) => {
-        if !self.put_word(
+        if !memory.write_at(
             bus,
             effective(v, base, d),
             bytes,
@@ -545,7 +547,7 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
         }
       }
       StoreImmediate(pc, next, n, base, d, bytes) => {
-        if !self.put_word(bus, effective(v, base, d), bytes, n) {
+        if !memory.write_at(bus, effective(v, base, d), bytes, n) {
           v[@ir.PC] = pc
           return i.to_uint64()
         }
@@ -574,7 +576,7 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
       Extend(dst, src, mask, sign, limit) =>
         v[dst] = (((v[src] & mask) ^ sign) - sign) & limit
       ReadExtend(pc, dst, base, d, bytes, sign, limit) => {
-        let n = self.word(bus, effective(v, base, d), bytes)
+        let n = memory.read_at(bus, effective(v, base, d), bytes)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
           return i.to_uint64()
@@ -582,7 +584,7 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
         v[dst] = ((n ^ sign) - sign) & limit
       }
       AluLoad(pc, op, dst, base, d, bits) => {
-        let n = self.word(bus, effective(v, base, d), bits / 8)
+        let n = memory.read_at(bus, effective(v, base, d), bits / 8)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
           return i.to_uint64()
@@ -590,7 +592,7 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
         binary(v, op, dst, bits, v[dst] & @ir.mask(bits), n)
       }
       CompareMem(pc, op, base, d, bits, n) => {
-        let x = self.word(bus, effective(v, base, d), bits / 8)
+        let x = memory.read_at(bus, effective(v, base, d), bits / 8)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
           return i.to_uint64()
@@ -598,7 +600,7 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
         binary(v, op, -1, bits, x, n)
       }
       CompareReg(pc, op, base, d, bits, src) => {
-        let x = self.word(bus, effective(v, base, d), bits / 8)
+        let x = memory.read_at(bus, effective(v, base, d), bits / 8)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
           return i.to_uint64()

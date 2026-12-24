@@ -405,11 +405,11 @@ fn Code::save(self : Code, slot : Int32, index : Int32) -> Unit {
 fn Code::loop_limit(c : Code, count : Int32) -> Unit {
   if c.shared {
     c.get(ACQUIRED_FUEL)
-    c.lit(PUBLISH_INTERVAL - 1UL)
+    c.lit(@ir.PUBLISH_INTERVAL - 1UL)
     c.op(0x7d)
     c.lit(count.to_uint64())
     c.get(ACQUIRED_FUEL)
-    c.lit(PUBLISH_INTERVAL - 1UL + count.to_uint64())
+    c.lit(@ir.PUBLISH_INTERVAL - 1UL + count.to_uint64())
     c.raw(b"\x56\x1b")
   } else {
     c.lit(count.to_uint64())

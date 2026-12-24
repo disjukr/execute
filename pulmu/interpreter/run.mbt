@@ -237,14 +237,36 @@ pub fn Cpu::run(
         (packed is Some(bits) && linked(bits, pc)) {
         break
       }
-      if run.induction is Some(series) {
+      if run.repeat is Some(series) {
         let room = (budget - retired) / size
         let limit = if threshold > 0 && room > (threshold - count).to_uint64() {
           (threshold - count).to_uint64()
         } else {
           room
         }
-        let extra = series.skip(self.values, limit)
+        let extra = match series {
+          Sum(add) => add.skip(self.values, limit)
+          Local(span) => {
+            let n = self.repeat_local(
+              bus,
+              image,
+              run,
+              pc,
+              span,
+              limit,
+              threshold > 0,
+            )
+            retired += n
+            if retired == budget || !(self.stop is Budget) {
+              return retired
+            }
+            if n != 0UL {
+              pc = self.values[@ir.PC]
+              continue
+            }
+            0UL
+          }
+        }
         retired += extra * size
         if threshold > 0 {
           run.visits.val = count + extra.to_int() + 1
@@ -252,7 +274,7 @@ pub fn Cpu::run(
       } else if threshold > 0 {
         run.visits.val = count + 1
       }
-      let n = self.replay(bus, image, run)
+      let n = self.replay(bus, image, run, self)
       retired += n
       if retired == budget || !(self.stop is Budget) {
         return retired
