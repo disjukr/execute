@@ -34,6 +34,8 @@ fn record_replay(
   run : Run,
   retired : UInt64,
   batched : UInt64,
+  pc : UInt64,
+  next : UInt64,
 ) -> Unit {
   counters[4] += retired
   if count == COMPILING {
@@ -51,6 +53,7 @@ fn record_replay(
   if retired < run.size {
     counters[10] += 1UL
   }
+  profile_run(counters, run, retired, pc, next)
 }
 
 ///|

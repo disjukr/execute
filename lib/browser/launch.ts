@@ -164,6 +164,14 @@ export type PulmuEvent = {group:number; pid:number} & (
        /** Retired by prepared Tier 0 blocks. Pending, batched and bank counts are overlapping subsets. */
        prepared:number; pendingPrepared:number; batched:number; fullState:number; vectorState:number; systemState:number;
        replays:number; partialReplays:number; liftedAttempts:number;
+       /** Completed sequences of prepared self-loop trips, plus sampled single trips. */
+       completedLoops?:number; loopTrips?:number; maxTrips?:number; selfWork?:number;
+       sampleRuns?:number; sampleSteps?:number; sampleJumps?:number; sampleBranches?:number;
+       sampleCalls?:number; sampleReturns?:number; sampleIndirect?:number; sampleIndirectCalls?:number;
+       sampleLoads?:number; sampleStores?:number; sampleGrouped?:number; sampleStackOps?:number;
+       sampleCopies?:number; sampleAddresses?:number; sampleVector?:number; sampleGraphs?:number;
+       sampleOther?:number; sampleTestBranches?:number; sampleMemBranches?:number; sampleLeaves?:number;
+       sampleStackFields?:number; sampleAlu?:number;
        /** Outlined memory moves only. Locality compares successive successful translations. */
        load1?:number; load2?:number; load4?:number; load8?:number; load16?:number;
        store1?:number; store2?:number; store4?:number; store8?:number; store16?:number;

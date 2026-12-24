@@ -31,6 +31,7 @@ priv struct Run {
   mut check_at : Int32
   mut samples : Int32
   mut taken : Int32
+  mut trips : UInt64
   steps : FixedArray[Action]
   banks : Int32
   work : Int32
@@ -534,6 +535,7 @@ fn WarmPage::record(
     visits,
     samples: 0,
     taken: 0,
+    trips: 0UL,
     check_at: if shared_heat {
       64
     } else {

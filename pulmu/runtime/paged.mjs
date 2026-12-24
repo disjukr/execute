@@ -342,6 +342,12 @@ export class PagedCpu {
       vectorState:read(16), replays:read(17), partialReplays:read(18), liftedAttempts:read(19),
       systemState:read(20),
       trials:this.#trials, reverted:this.#reverted};
+    const replayKeys=["completedLoops","loopTrips","maxTrips","sampleRuns","sampleSteps",
+      "sampleJumps","sampleBranches","sampleCalls","sampleReturns","sampleIndirect","sampleIndirectCalls",
+      "sampleLoads","sampleStores","sampleGrouped","sampleStackOps","sampleCopies","sampleAddresses",
+      "sampleVector","sampleGraphs","sampleOther","sampleTestBranches","sampleMemBranches","sampleLeaves",
+      "sampleStackFields","sampleAlu","selfWork"];
+    replayKeys.forEach((key,i)=>{result[key]=read(21+i)});
     // The live adapter owns these globals. No shared guest memory or
     // callbacks are needed for the optional outlined-move profile.
     if (this.#env.aA) {

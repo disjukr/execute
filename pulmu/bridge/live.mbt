@@ -192,7 +192,7 @@ pub fn connect(
     shared,
     versioned,
     copies: if trace {
-      Some(FixedArray::make(13, 0UL))
+      Some(FixedArray::make(@interpreter.REPLAY_COUNTERS, 0UL))
     } else {
       None
     },
@@ -1129,9 +1129,16 @@ fn install_entry(
 /// Calls, retired baseline instructions, optimized instructions and AOT.
 #export_name("jitCounter")
 pub fn jit_counter(slot : Int32) -> UInt64 {
-  guard live.val is Some(l) && l.counters is Some(c) else { return 0UL }
+  guard slot >= 0 && live.val is Some(l) && l.counters is Some(c) else {
+    return 0UL
+  }
   if slot >= 8 {
-    l.bus.copies.unwrap()[slot - 8]
+    let copies = l.bus.copies.unwrap()
+    if slot - 8 < copies.length() {
+      copies[slot - 8]
+    } else {
+      0UL
+    }
   } else {
     c[slot]
   }

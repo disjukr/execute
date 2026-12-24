@@ -252,6 +252,11 @@ pub fn Cpu::run(
         count == INSTALLED ||
         (threshold > 0 && count >= threshold) ||
         (packed is Some(bits) && linked(bits, pc)) {
+        // A fallback can complete or abandon the loop without going
+        // through record_replay. Never join its trips to a later run.
+        if bus.copies is Some(_) {
+          run.trips = 0UL
+        }
         break
       }
       // Batch execution counts only at complete block boundaries. A
@@ -287,7 +292,7 @@ pub fn Cpu::run(
               bus, image, run, pc, span, limit, counting,
             )
             if n != 0UL && bus.copies is Some(counters) {
-              record_replay(counters, count, run, n, n)
+              record_replay(counters, count, run, n, n, pc, self.values[@ir.PC])
             }
             retired += n
             if retired == budget || !(self.stop is Budget) {
@@ -315,6 +320,8 @@ pub fn Cpu::run(
           run,
           retired - before + n,
           retired - before,
+          pc,
+          self.values[@ir.PC],
         )
       }
       retired += n
