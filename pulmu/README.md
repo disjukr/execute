@@ -331,6 +331,14 @@ across blocks. Each access still checks its page tag and permissions.
 Different indexed streams and loops with stack stores keep the usual
 fallback when a register-specific bank is unavailable.
 
+A multi-block loop that reads and writes fields of one unchanged
+record can bind its translation once per invocation. The whole range
+must fit on one page. A cached lease must cover both read and write.
+On a miss, each operand takes its usual permission and split checks
+until the read and write translations agree on the page and host frame.
+Back edges still publish the stripe periodically, and a write through
+an executable alias still ends the invocation.
+
 For loops writing both stack and data, a nonblocking exchange can
 acquire a second stripe.
 When the destination follows a pointer loaded from memory, Tier 1 may

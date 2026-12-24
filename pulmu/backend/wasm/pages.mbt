@@ -28,7 +28,12 @@ fn Code::slot(self : Code, id : Int32) -> Int32 {
 ///|
 /// The nonblocking probe neither grants permissions nor enters a
 /// section callback. Fall back before touching any guest state.
-fn Code::record_page(c : Code, base : Int32, extent : Int32) -> Unit {
+fn Code::record_page(
+  c : Code,
+  base : Int32,
+  extent : Int32,
+  looping : Bool,
+) -> Unit {
   c.raw(b"\x02\x40\x02\x40")
   c.value(base)
   c.lit(4095UL)
@@ -52,9 +57,74 @@ fn Code::record_page(c : Code, base : Int32, extent : Int32) -> Unit {
   c.stripe(FRAME, FIRST)
   c.set(SECOND_WORD)
   c.raw(b"\x0c\x01\x0b")
-  c.lit(25UL)
-  c.set(STOP)
-  c.raw(b"\x0c\x02\x0b")
+  if looping {
+    // Fall through to the ordinary translations. This also works
+    // with an adapter that provides no process translation cache.
+    c.lit(0UL)
+    c.set(SECOND_WORD)
+  } else {
+    c.lit(25UL)
+    c.set(STOP)
+    c.raw(b"\x0c\x02")
+  }
+  c.op(0x0b)
+}
+
+///|
+/// Only a full read/write lease can take the cached path. A zero
+/// stripe address conservatively uses the normal permission checks.
+fn Code::record_operand(
+  c : Code,
+  ptr : Int32,
+  addr : Int32,
+  bytes : Int32,
+  write : Bool,
+  depth : Int32,
+  loop_span : (Int32, Int32)?,
+) -> Unit {
+  if loop_span is Some(_) {
+    c.get(SECOND_WORD)
+    c.raw(b"\x50\x45\x04\x40")
+  }
+  c.get(SAVED_PTR)
+  c.value(addr)
+  c.op(0x7c)
+  c.set(c.slot(ptr))
+  if !c.pinned {
+    c.get(SECOND_WORD)
+    c.set(c.slot(ptr) + 1)
+    c.acquire(ptr)
+  }
+  if loop_span is Some((base, extent)) {
+    c.op(0x05)
+    c.bank = 0
+    c.map_operand(depth + 1, addr, bytes, write, ptr)
+    c.set(c.slot(ptr))
+    c.acquire(ptr)
+    // A cold adapter may learn each right separately. Promote a
+    // matching pair only after resolving the actual store. Its tag
+    // cannot be zero, and both translations must name the same frame.
+    if write {
+      c.get(BASE)
+      c.get(SIZE)
+      c.op(0x51)
+      c.get(DATA)
+      c.get(WRITE_FRAME)
+      c.raw(b"\x51\x71")
+      c.crosses(base, extent)
+      c.raw(b"\x45\x71\x04\x40")
+      c.get(WRITE_FRAME)
+      c.set(SAVED_PTR)
+      c.get(WRITE_WORD)
+      c.set(SECOND_WORD)
+      c.op(0x0b)
+    }
+    c.op(0x0b)
+  }
+  // On the leased path the stripe stays pinned up to publication.
+  // The slow path tests ownership independently for every operand.
+  c.pinned = true
+  c.held = true
 }
 
 ///|

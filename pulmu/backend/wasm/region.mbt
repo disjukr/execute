@@ -24,6 +24,7 @@ fn Code::step(
   remember_store~ : Bool = false,
   owned~ : Bool = false,
   span~ : (Int32, Int32)? = None,
+  looping~ : Bool = false,
 ) -> Unit {
   self.single_page = single
   self.vector_source = -1
@@ -64,21 +65,22 @@ fn Code::step(
     // Recheck the address after combining steps. A stack access or
     // any unrelated translation must still run its regular checks.
     if span is Some(field) &&
-      node is Check(addr, bytes, false, _) &&
+      node is Check(addr, bytes, false, write) &&
       @optimize.covered_field(step, addr, bytes, field) {
-      let ptr = @ir.SLOTS + i
-      self.get(SAVED_PTR)
-      self.value(addr)
-      self.op(0x7c)
-      self.set(self.slot(ptr))
-      if !self.pinned {
-        self.get(SECOND_WORD)
-        self.set(self.slot(ptr) + 1)
-        self.acquire(ptr)
-        self.pinned = true
-      }
-      self.held = true
-      field_access = true
+      self.record_operand(
+        @ir.SLOTS + i,
+        addr,
+        bytes,
+        write,
+        depth,
+        if looping {
+          span
+        } else {
+          None
+        },
+      )
+      // Uncached writes in a loop can still notify a code alias.
+      field_access = !looping
       i += 1
       continue
     }
@@ -453,8 +455,13 @@ pub fn emit(
     blocks
   }
   let short_access = paged && deopt && !optimize
-  let span = if short_access && records && versioned {
-    @optimize.record_span(blocks)
+  let looping = !records &&
+    outline &&
+    series is None &&
+    blocks.length() > 1 &&
+    blocks.any(b => b.successors.contains(blocks[0].pc))
+  let span = if short_access && (records || looping) && versioned {
+    @optimize.record_span(blocks, looping~)
   } else {
     None
   }
@@ -533,7 +540,7 @@ pub fn emit(
   c.raw(b"\x02\x40\x03\x40")
   c.yield_if_spent(1)
   if span is Some((base, extent)) {
-    c.record_page(base, extent)
+    c.record_page(base, extent, looping)
   }
   let plans = if optimize && paged && deopt {
     Some(@optimize.specialize(blocks))
@@ -746,6 +753,7 @@ pub fn emit(
           count,
           scan~,
           span~,
+          looping~,
           single=Some(fragment.single_page),
           grouped_reads=fragment.grouped_reads,
           grouped_stores=fragment.grouped_stores,
@@ -894,7 +902,7 @@ pub fn emit(
         } else {
           None
         }
-        c.step(step, depth, 1, flags~, span~)
+        c.step(step, depth, 1, flags~, span~, looping~)
       }
     }
     for step in block.steps {

@@ -51,18 +51,26 @@ fn address_terms(s : @ir.Step, a : Int32) -> (Int32, Int32, Int32, UInt64)? {
 }
 
 ///|
-/// A forward-only group can cover several stores with one page check
-/// if the non-stack operands use the same unchanged base. Pushes,
-/// pops and returns always get independent stack translations.
-pub fn record_span(blocks : Array[@cfg.Block]) -> (Int32, Int32)? {
+/// A template can have independent stack accesses. A multi-block
+/// loop must use a single unchanged record for every memory operand.
+/// Self loops have their own pointer cache and retry scheme.
+pub fn record_span(
+  blocks : Array[@cfg.Block],
+  looping~ : Bool = false,
+) -> (Int32, Int32)? {
   let mut reg = -1
   let mut extent = 0
   let mut stores = 0
+  let mut fields = 0
   let mut dirty = 0
   for b in blocks {
     let last = b.steps[b.steps.length() - 1]
     let dynamic = @cfg.fixed_target(last) is None && !@cfg.two_targets(b)
-    if b.successors.any(pc => pc <= b.pc) ||
+    if looping {
+      if dynamic || b.successors.contains(b.pc) {
+        return None
+      }
+    } else if b.successors.any(pc => pc <= b.pc) ||
       (dynamic && !b.successors.is_empty()) {
       return None
     }
@@ -81,8 +89,14 @@ pub fn record_span(blocks : Array[@cfg.Block]) -> (Int32, Int32)? {
           Check(a, bytes, false, write) => {
             guard !checked else { return None }
             checked = true
-            if a == @ir.SP ||
-              (a >= @ir.SLOTS && s.nodes[a - @ir.SLOTS] is Bin(Sub, @ir.SP, _)) {
+            if !looping &&
+              (
+                a == @ir.SP ||
+                (
+                  a >= @ir.SLOTS &&
+                  s.nodes[a - @ir.SLOTS] is Bin(Sub, @ir.SP, _)
+                )
+              ) {
               continue
             }
             guard address_terms(s, a) is Some((base, -1, _, d)) &&
@@ -93,6 +107,7 @@ pub fn record_span(blocks : Array[@cfg.Block]) -> (Int32, Int32)? {
             }
             reg = base
             extent = extent.max(d.to_int() + bytes)
+            fields += 1
             if write {
               stores += 1
             }
@@ -109,7 +124,8 @@ pub fn record_span(blocks : Array[@cfg.Block]) -> (Int32, Int32)? {
       }
     }
   }
-  guard stores >= 2 && (dirty & (1 << reg)) == 0 else { return None }
+  let useful = if looping { stores > 0 && fields >= 3 } else { stores >= 2 }
+  guard useful && (dirty & (1 << reg)) == 0 else { return None }
   Some((reg, extent))
 }
 
