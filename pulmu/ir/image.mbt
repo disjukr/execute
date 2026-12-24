@@ -10,7 +10,7 @@ pub struct Image {
   priv cache : FixedArray[FixedArray[Fetched?]?]
   priv mut step_count : Int32
   priv mut returns : Int32
-  priv jumps : Map[Int32, (UInt64, UInt64)]
+  priv jumps : Map[Int32, BranchHistory]
 }
 
 ///|
@@ -50,24 +50,45 @@ pub fn Image::observe(self : Image, step : Step, target : UInt64) -> Unit {
 }
 
 ///|
+/// Prepared return sites may retain this cell for the lifetime of the
+/// snapshot. Only actual executions change which targets are visible.
+pub struct BranchHistory {
+  priv mut first : UInt64
+  priv mut second : UInt64
+}
+
+///|
+pub fn BranchHistory::observe(self : BranchHistory, target : UInt64) -> Unit {
+  if self.first != target {
+    self.second = self.first
+    self.first = target
+  }
+}
+
+///|
+pub fn Image::history(self : Image, pc : UInt64) -> BranchHistory? {
+  self.jumps.get((pc - self.base).to_int())
+}
+
+///|
 pub fn Image::observe_indirect(
   self : Image,
   pc : UInt64,
   target : UInt64,
 ) -> Unit {
-  let offset = (pc - self.base).to_int()
-  match self.jumps.get(offset) {
-    Some((first, _)) =>
-      if first != target {
-        self.jumps[offset] = (target, first)
-      }
-    None => self.jumps[offset] = (target, target)
+  match self.history(pc) {
+    Some(cell) => cell.observe(target)
+    None =>
+      self.jumps[(pc - self.base).to_int()] = { first: target, second: target, }
   }
 }
 
 ///|
 pub fn Image::destinations(self : Image, pc : UInt64) -> (UInt64, UInt64)? {
-  self.jumps.get((pc - self.base).to_int())
+  match self.history(pc) {
+    Some(cell) => Some((cell.first, cell.second))
+    None => None
+  }
 }
 
 ///|

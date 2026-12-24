@@ -42,3 +42,23 @@ test "cached fetch compares full addresses before using byte offsets" {
   image.discard(base)
   assert_true(image.known(base) is None)
 }
+
+///|
+test "prepared and decoded branches update one history per instruction and snapshot" {
+  let image = @ir.Image::new(b"\xc3\xc3", 0x140001000UL)
+  let pc = image.base
+  assert_true(image.history(pc) is None)
+  image.observe_indirect(pc, 10UL)
+  let cell = image.history(pc).unwrap()
+  assert_eq(image.destinations(pc), Some((10UL, 10UL)))
+  cell.observe(11UL)
+  cell.observe(11UL)
+  assert_eq(image.destinations(pc), Some((11UL, 10UL)))
+  image.observe_indirect(pc + 1UL, 15UL)
+  image.observe_indirect(pc, 12UL)
+  cell.observe(11UL)
+  assert_eq(image.destinations(pc), Some((11UL, 12UL)))
+  assert_eq(image.destinations(pc + 1UL), Some((15UL, 15UL)))
+  let replacement = @ir.Image::new(image.code, pc)
+  assert_true(replacement.destinations(pc) is None)
+}

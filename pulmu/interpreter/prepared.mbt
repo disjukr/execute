@@ -46,7 +46,7 @@ priv enum Action {
   Push(Int32)
   Pop(Int32)
   Call(UInt64)
-  Ret(Int32)
+  Ret(Int32, @ir.BranchHistory)
   Extend(Int32, Int32, UInt64, UInt64, UInt64)
   ReadExtend(Int32, Int32, UInt64, Int32, UInt64, UInt64)
   Unary(@x86.Alu, Int32, Int32)
@@ -65,7 +65,7 @@ fn simple(a : @x86.Address) -> Bool {
 }
 
 ///|
-fn prepare(ins : @x86.Instruction, next : UInt64) -> Action {
+fn prepare(image : @ir.Image, ins : @x86.Instruction, next : UInt64) -> Action {
   if ins.locked {
     return Other(ins)
   }
@@ -92,7 +92,8 @@ fn prepare(ins : @x86.Instruction, next : UInt64) -> Action {
     Pop(Reg(i)) if w == 64 => Pop(i)
     Call(delta) if w == 64 =>
       Call(next + delta.to_int64().reinterpret_as_uint64())
-    Ret(extra) if w == 64 => Ret(extra)
+    Ret(extra) if w == 64 &&
+      image.history(next - ins.len.to_uint64()) is Some(h) => Ret(extra, h)
     Extend(Reg(i), Reg(j), bits, signed) if w >= 32 =>
       Extend(
         i,
@@ -175,7 +176,7 @@ fn WarmPage::record(self : WarmPage, pc : UInt64, visits : Ref[Int32]) -> Unit {
   while at - self.image.base < 4096UL &&
         self.image.known(at) is Some(Decoded(ins)) {
     let next = at + ins.len.to_uint64()
-    steps.push({ next, op: prepare(ins, next), })
+    steps.push({ next, op: prepare(self.image, ins, next), })
     if ins.op is (Jump(_) | JumpIf(_, _) | Ret(_) | Call(_) | Indirect(_, _)) {
       branches = true
       break
@@ -279,12 +280,12 @@ fn Cpu::replay(
         v[@ir.PC] = target
         return i.to_uint64() + 1UL
       }
-      Ret(extra) => {
+      Ret(extra, history) => {
         if !self.pop(bus, @ir.PC, extra) {
           v[@ir.PC] = pc
           return i.to_uint64()
         }
-        image.observe_indirect(pc, v[@ir.PC])
+        history.observe(v[@ir.PC])
         return i.to_uint64() + 1UL
       }
       Branch(cc, target) => {
