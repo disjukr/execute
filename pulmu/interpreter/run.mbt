@@ -337,7 +337,7 @@ fn Cpu::advance(
           if count >= PREPARE_AFTER &&
             warm is Some(page) &&
             cached is Some(_) &&
-            page.record(pc, v, self.bus is Some(bus) && bus.stack is Some(_)) {
+            page.record(pc, v, self.bus is Some(bus) && bus.transfer is Some(_)) {
             return retired
           }
           if threshold > 0 || count < PREPARE_AFTER {

@@ -42,7 +42,7 @@ priv enum Action {
   Go(UInt64)
   Push(UInt64, UInt64, Int32)
   Pop(UInt64, Int32)
-  Stack(UInt64, Int32, UInt64)
+  Transfer(UInt64, Int32, UInt64, Int32, UInt64, UInt64)
   Call(UInt64, UInt64, UInt64)
   Ret(UInt64, Int32, @ir.BranchHistory)
   Extend(Int32, Int32, UInt64, UInt64, UInt64)
@@ -194,15 +194,26 @@ pub fn WarmPage::discard(self : WarmPage, pc : UInt64) -> Unit {
 }
 
 ///|
+priv enum TransferKind {
+  Save
+  Restore
+  Push
+  Pop
+}
+
+///|
 /// A descriptor holds sixteen four-bit GPR numbers. Longer sequences
 /// continue in the next descriptor. Retain instruction indices so a
 /// miss can resume at the first unexecuted instruction with no adjustment.
-fn combine_stack(steps : Array[Action]) -> Unit {
+fn combine_transfers(steps : Array[Action]) -> Unit {
   let mut i = 0
   while i + 1 < steps.length() {
-    let (pc, push) = match steps[i] {
-      Push(pc, _, _) => (pc, true)
-      Pop(pc, reg) if reg != @ir.SP => (pc, false)
+    let (pc, kind, base, d) = match steps[i] {
+      Push(pc, _, _) => (pc, TransferKind::Push, @ir.SP, 0UL)
+      Pop(pc, reg) if reg != @ir.SP => (pc, TransferKind::Pop, @ir.SP, 0UL)
+      Store(pc, _, _, b, disp, 8) if b < 16 => (pc, TransferKind::Save, b, disp)
+      Load(pc, dst, b, disp, 8) if b < 16 && dst != b =>
+        (pc, TransferKind::Restore, b, disp)
       _ => {
         i += 1
         continue
@@ -212,15 +223,30 @@ fn combine_stack(steps : Array[Action]) -> Unit {
     let mut regs = 0UL
     while n < 16 && i + n < steps.length() {
       let reg = match steps[i + n] {
-        Push(_, _, reg) if push => reg
-        Pop(_, reg) if !push && reg != @ir.SP => reg
+        Push(_, _, reg) if kind is Push => reg
+        Pop(_, reg) if kind is Pop && reg != @ir.SP => reg
+        Store(_, _, reg, b, disp, 8) if kind is Save &&
+          b == base &&
+          disp == d + (8 * n).to_uint64() => reg
+        // Loading the base register changes the next effective address.
+        Load(_, reg, b, disp, 8) if kind is Restore &&
+          b == base &&
+          reg != b &&
+          disp == d + (8 * n).to_uint64() => reg
         _ => break
       }
       regs = regs | (reg.to_uint64() << (4 * n))
       n += 1
     }
     if n > 1 {
-      steps[i] = Stack(pc, if push { -8 * n } else { 8 * n }, regs)
+      let bytes = (8 * n).to_uint64()
+      let (tag, low, adjust) = match kind {
+        Push => (2, 0UL - bytes, 0UL - bytes)
+        Pop => (0, 0UL, bytes)
+        Save => (1, d, 0UL)
+        Restore => (0, d, 0UL)
+      }
+      steps[i] = Transfer(pc, base, low, (8 * n) | tag, regs, adjust)
     }
     i += n
   }
@@ -233,7 +259,7 @@ fn WarmPage::record(
   self : WarmPage,
   pc : UInt64,
   visits : Ref[Int32],
-  stack : Bool,
+  transfers : Bool,
 ) -> Bool {
   let pos = (pc - self.image.base).to_int()
   let group = match self.groups[pos >> 7] {
@@ -276,8 +302,8 @@ fn WarmPage::record(
   if steps.is_empty() {
     return false
   }
-  if stack {
-    combine_stack(steps)
+  if transfers {
+    combine_transfers(steps)
   }
   let run = {
     visits,
@@ -382,17 +408,16 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
         write_gpr(v, dst, bits, if taken(v, cc) { v[src] } else { v[dst] })
       SetIf(cc, dst) => write_gpr(v, dst, 8, taken(v, cc).to_uint64())
       Nop => ()
-      Stack(pc, bytes, regs) => {
-        let sp = v[@ir.SP]
-        let end = sp + bytes.to_int64().reinterpret_as_uint64()
-        let addr = if bytes < 0 { end } else { sp }
-        guard bus.stack is Some(transfer) &&
-          transfer(bus.frame, addr, bytes, regs, v) != 0UL else {
+      Transfer(pc, base, low, code, regs, adjust) => {
+        guard bus.transfer is Some(transfer) &&
+          transfer(bus.frame, v[base] + low, code, regs, v) != 0UL else {
           v[@ir.PC] = pc
           return i.to_uint64()
         }
-        v[@ir.SP] = end
-        continue i + (if bytes < 0 { -bytes } else { bytes }) / 8
+        if adjust != 0UL {
+          v[@ir.SP] += adjust
+        }
+        continue i + (code >> 3)
       }
       Push(pc, next, src) => {
         if !self.push(bus, v[src]) {

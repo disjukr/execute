@@ -32,8 +32,14 @@ pub fn adapter(
   m.op(2)
   m.payload(imports)
   let moves = if versioned { 10 } else { 0 }
-  let stack = versioned && cache_offset != 0
-  let extra = if stack { moves + 2 } else if versioned { moves + 1 } else { 0 }
+  let transfers = versioned && cache_offset != 0
+  let extra = if transfers {
+    moves + 2
+  } else if versioned {
+    moves + 1
+  } else {
+    0
+  }
   m.op(3)
   m.op(8 + extra)
   m.op(7 + extra)
@@ -45,7 +51,7 @@ pub fn adapter(
   if versioned {
     m.op(8)
   }
-  if stack {
+  if transfers {
     m.op(8)
   }
   let exports = Code::new()
@@ -66,8 +72,8 @@ pub fn adapter(
     exports.raw(b"\x04move\x00")
     exports.op(9 + moves)
   }
-  if stack {
-    exports.raw(b"\x05stack\x00")
+  if transfers {
+    exports.raw(b"\x08transfer\x00")
     exports.op(10 + moves)
   }
   m.op(7)
@@ -176,8 +182,8 @@ pub fn adapter(
   if versioned {
     bodies.payload(direct_move())
   }
-  if stack {
-    bodies.payload(stack_transfer(cache_offset))
+  if transfers {
+    bodies.payload(register_transfer(cache_offset))
   }
   m.op(10)
   m.payload(bodies)
