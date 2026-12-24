@@ -112,6 +112,23 @@ EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
     return host;
 }
 
+/* Private executable translations follow the same mapping lease and
+ * flushes as the data cache. Never cache a section, a failed lookup or
+ * any instruction bytes. Outside the CPU lease always do a fresh walk. */
+static uint64_t leaf_page(process_cpu *cpu, unsigned slot, uint64_t pc)
+{
+    const uint64_t tag=(pc&~(uint64_t)(PAGE-1))|EXEC;
+    if (cpu && cpu->leaf_tags[slot]==tag) return cpu->leaf_hosts[slot];
+    unsigned flags=0;
+    const uint64_t host=pulmu_page_lookup(pc,EXEC,&flags);
+    if (host==UINT64_MAX || (flags&1)) return UINT64_MAX;
+    if (cpu) {
+        cpu->leaf_tags[slot]=tag;
+        cpu->leaf_hosts[slot]=host;
+    }
+    return host;
+}
+
 /* A loader hint only identifies a candidate. Check both private executable
  * mappings and the complete relocated sequence on every entry, including
  * linked calls which do not go through the JavaScript dispatcher. */
@@ -122,16 +139,16 @@ EXPORT("pulmuLeafTarget") uint64_t pulmu_leaf_target(uint64_t pc)
     const uint64_t page=__atomic_load_n(&builtin_leaves.gates,__ATOMIC_ACQUIRE);
     if (!page) return 0;
     const uint64_t gate=page+(hint>>48);
-    unsigned flags=0;
-    const uint64_t code=pulmu_page_lookup(pc,EXEC,&flags);
-    if (code==UINT64_MAX || (flags&1)) return 0;
+    process_cpu *cpu=active ? active->executing : NULL;
+    const uint64_t code=leaf_page(cpu,0,pc);
+    if (code==UINT64_MAX) return 0;
     const unsigned char *stub=(const unsigned char *)(uintptr_t)(code+(pc&(PAGE-1)));
     uint64_t target;
     __builtin_memcpy(&target,stub+2,sizeof(target));
     if (stub[0]!=0x48 || stub[1]!=0xb8 || target!=gate ||
         stub[10]!=0xff || stub[11]!=0xe0) return 0;
-    const uint64_t service=pulmu_page_lookup(gate,EXEC,&flags);
-    if (service==UINT64_MAX || (flags&1)) return 0;
+    const uint64_t service=leaf_page(cpu,1,gate);
+    if (service==UINT64_MAX) return 0;
     const unsigned char *pair=(const unsigned char *)(uintptr_t)(service+(gate&(PAGE-1)));
     return pair[0]==0xcc && pair[1]==0xc3 ? gate : 0;
 }

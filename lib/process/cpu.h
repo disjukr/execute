@@ -28,6 +28,9 @@ typedef struct {
     /* Non-executable private translations, protected by the mapping
      * read lease and invalidated on every change to the page table. */
     uint64_t page_tags[64], page_hosts[64], page_locks[64];
+    /* Separate translations for the last builtin thunk and gate.
+     * Their bytes and the loader binding are still checked on every use. */
+    uint64_t leaf_tags[2], leaf_hosts[2];
 } process_cpu;
 #define PROCESS_CPU_SIZE sizeof(process_cpu)
 
@@ -50,6 +53,7 @@ static inline void cpu_flush(process_cpu *p,uint64_t start,uint64_t end)
 {
     (void)start; (void)end;
     __builtin_memset(p->page_tags,0,sizeof(p->page_tags));
+    p->leaf_tags[0]=p->leaf_tags[1]=0;
 }
 static inline void cpu_set_root(process_cpu *p,uintptr_t root) { (void)root; cpu_flush(p,0,0); }
 #else
