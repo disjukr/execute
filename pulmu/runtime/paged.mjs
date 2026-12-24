@@ -624,6 +624,22 @@ export class PagedCpu {
     }
   }
 
+  #deferPage(pc, base, region, profile, shared, planMs = 0) {
+    const installed = Array.from(region.entries.keys(), start => Number(start - base))
+      .filter(offset => !profile.entries.includes(offset));
+    // The client's postMessage transfers the hints buffer. Keep only
+    // local indirect predictions for upgrades after the CPU is parked.
+    const indirect = region.channel?.promote
+      ? profile.hints.filter(hint => hint & (1 << 24)) : undefined;
+    const request = { ...profile, bytes:region.code, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
+    this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
+      this.#accept(pc, base, region, { module, starts, deopt:true, tier:1, compileMs:planMs + compileMs, indirect, cache });
+      this.#options.onCompile?.({ pc, base, size:wasmBytes, entries:region.entries.size });
+    });
+    this.#requested(pc, base, region);
+    return true;
+  }
+
   #compile(pc, base, region) {
     if (region.offers.has(pc)) {
       this.#install(base, region, region.offers.get(pc));
@@ -642,20 +658,7 @@ export class PagedCpu {
     const shared = this.#options.soleThread ? false : this.#options.shared;
     const bindTemplates = this.#mayBind();
     const profile = this.#offload && this.#compiler.baselineProfile(pc, base, bindTemplates);
-    if (profile) {
-      const installed = Array.from(region.entries.keys(), start => Number(start - base));
-      // The client's postMessage transfers the hints buffer. Keep only
-      // local indirect predictions for upgrades after the CPU is parked.
-      const indirect = region.channel?.promote
-        ? profile.hints.filter(hint => hint & (1 << 24)) : undefined;
-      const request = { ...profile, bytes:region.code, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
-      this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
-        this.#accept(pc, base, region, { module, starts, deopt, tier:1, compileMs, indirect, cache });
-        this.#options.onCompile?.({ pc, base, size:wasmBytes, entries:region.entries.size });
-      });
-      this.#requested(pc, base, region);
-      return true;
-    }
+    if (profile) return this.#deferPage(pc, base, region, profile, shared);
     const bytes = this.#compiler.compile([pc], this.#maximum, {
       ...this.#options, deopt, installed: region.entries.keys(), across: !!this.#next,
       bindTemplates, shared, planRegion:!!this.#offload && !!this.#live.markRegion,
@@ -681,6 +684,15 @@ export class PagedCpu {
         }
       }
       if (bytes.planned) {
+        if (local) {
+          // Discovery declined every cross-page edge. This body is now
+          // eligible for the ordinary single-page cache and worker IR.
+          const count = this.#live.localEdges(base);
+          const hints = new Uint32Array(1 + count);
+          hints[0] = starts[0];
+          for (let i = 0; i < count; ++i) hints[i+1] = this.#live.baselineHint(i);
+          return this.#deferPage(pc, base, region, {entries:starts, hints}, shared, performance.now() - begin);
+        }
         // Live discovery has already selected every entry. Capture the
         // predictions before parking can release the active images.
         const plan = {blocks:pcs};

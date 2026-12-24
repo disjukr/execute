@@ -307,7 +307,7 @@ pub fn compile(
     product.bytes = b""
     return template_cache.emit(groups, session.image, sharing, maximum)
   }
-  // Discovery needed live observations on several pages. The resulting
+  // Discovery needed live observations or a private template probe. The
   // block boundaries and checked inputs suffice for worker code generation.
   // A zero size with nonempty starts represents an accepted region plan.
   if plan_region &&
@@ -325,7 +325,7 @@ pub fn compile(
         pages.push(page)
       }
     }
-    if !pages.is_empty() && pages.length() < 8 {
+    if !blocks.is_empty() && pages.length() < 8 {
       product.bytes = b""
       return 0
     }
