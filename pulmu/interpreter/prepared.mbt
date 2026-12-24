@@ -32,6 +32,7 @@ priv struct Run {
 priv enum Action {
   Load(UInt64, Int32, Int32, UInt64, Int32)
   Store(UInt64, UInt64, Int32, Int32, UInt64, Int32)
+  StoreImmediate(UInt64, UInt64, UInt64, Int32, UInt64, Int32)
   Copy(Int32, Int32, UInt64)
   Set(Int32, UInt64)
   Address(Int32, Int32, UInt64, UInt64)
@@ -48,17 +49,51 @@ priv enum Action {
   Unary(@x86.Alu, Int32, Int32)
   AluLoad(UInt64, @x86.Alu, Int32, Int32, UInt64, Int32)
   CompareMem(UInt64, @x86.Alu, Int32, UInt64, Int32, UInt64)
+  CompareReg(UInt64, @x86.Alu, Int32, UInt64, Int32, Int32)
   Lifted(UInt64)
   Other(UInt64, UInt64, @x86.Instruction)
 }
 
 ///|
-fn simple(a : @x86.Address) -> Bool {
-  a.address_bits == 64 &&
-  a.segment is Flat &&
-  a.index < 0 &&
-  a.base >= 0 &&
-  a.base != @ir.PC
+fn flat(a : @x86.Address) -> Bool {
+  a.address_bits == 64 && a.segment is Flat
+}
+
+///|
+/// Fold RIP into the constant before recording the address. A simple
+/// base register keeps its native slot number (0..15). Bit 4 marks a
+/// missing base, bit 5 a scaled index, then four index and two scale bits.
+fn mode(a : @x86.Address) -> Int32 {
+  let base = if a.base < 0 { 16 } else { a.base }
+  if a.index < 0 {
+    base
+  } else {
+    base | 32 | (a.index << 6) | (a.shift << 10)
+  }
+}
+
+///|
+fn bias(a : @x86.Address, next : UInt64) -> UInt64 {
+  let d = a.displacement.to_int64().reinterpret_as_uint64()
+  if a.base == @ir.PC {
+    next + d
+  } else {
+    d
+  }
+}
+
+///|
+#inline
+fn effective(v : FixedArray[UInt64], mode : Int32, d : UInt64) -> UInt64 {
+  if mode < 16 {
+    return v[mode] + d
+  }
+  let n = if (mode & 16) == 0 { v[mode & 15] + d } else { d }
+  if (mode & 32) != 0 {
+    n + (v[(mode >> 6) & 15] << (mode >> 10))
+  } else {
+    n
+  }
 }
 
 ///|
@@ -73,32 +108,16 @@ fn prepare(
   }
   let w = ins.bits
   match ins.op {
-    Move(Reg(i), Mem(a)) if w >= 32 && simple(a) =>
-      Load(
-        pc,
-        i,
-        a.base,
-        a.displacement.to_int64().reinterpret_as_uint64(),
-        w / 8,
-      )
-    Move(Mem(a), Reg(i)) if simple(a) =>
-      Store(
-        pc,
-        next,
-        i,
-        a.base,
-        a.displacement.to_int64().reinterpret_as_uint64(),
-        w / 8,
-      )
+    Move(Reg(i), Mem(a)) if w >= 32 && flat(a) =>
+      Load(pc, i, mode(a), bias(a, next), w / 8)
+    Move(Mem(a), Reg(i)) if flat(a) =>
+      Store(pc, next, i, mode(a), bias(a, next), w / 8)
+    Move(Mem(a), Imm(n)) if flat(a) =>
+      StoreImmediate(pc, next, n & @ir.mask(w), mode(a), bias(a, next), w / 8)
     Move(Reg(i), Reg(j)) if w >= 32 => Copy(i, j, @ir.mask(w))
     Move(Reg(i), Imm(n)) if w >= 32 => Set(i, n & @ir.mask(w))
-    Lea(Reg(i), a) if w >= 32 && simple(a) =>
-      Address(
-        i,
-        a.base,
-        a.displacement.to_int64().reinterpret_as_uint64(),
-        @ir.mask(w),
-      )
+    Lea(Reg(i), a) if w >= 32 && flat(a) =>
+      Address(i, mode(a), bias(a, next), @ir.mask(w))
     Binary(op, Reg(i), Reg(j)) if op
       is (And | Or | Xor | Add | Sub | Cmp | Test) => AluReg(op, i, j, w)
     Binary(op, Reg(i), Imm(n)) if op
@@ -120,12 +139,12 @@ fn prepare(
         },
         @ir.mask(w),
       )
-    Extend(Reg(i), Mem(a), bits, signed) if w >= 32 && simple(a) =>
+    Extend(Reg(i), Mem(a), bits, signed) if w >= 32 && flat(a) =>
       ReadExtend(
         pc,
         i,
-        a.base,
-        a.displacement.to_int64().reinterpret_as_uint64(),
+        mode(a),
+        bias(a, next),
         bits / 8,
         if signed {
           1UL << (bits - 1)
@@ -137,24 +156,11 @@ fn prepare(
     Unary(op, Reg(i)) if op is (Inc | Dec | Neg | Not) => Unary(op, i, w)
     Binary(op, Reg(i), Mem(a)) if op
       is (And | Or | Xor | Add | Sub | Cmp | Test) &&
-      simple(a) =>
-      AluLoad(
-        pc,
-        op,
-        i,
-        a.base,
-        a.displacement.to_int64().reinterpret_as_uint64(),
-        w,
-      )
-    Binary(op, Mem(a), Imm(n)) if op is (Cmp | Test) && simple(a) =>
-      CompareMem(
-        pc,
-        op,
-        a.base,
-        a.displacement.to_int64().reinterpret_as_uint64(),
-        w,
-        n,
-      )
+      flat(a) => AluLoad(pc, op, i, mode(a), bias(a, next), w)
+    Binary(op, Mem(a), Imm(n)) if op is (Cmp | Test) && flat(a) =>
+      CompareMem(pc, op, mode(a), bias(a, next), w, n)
+    Binary(op, Mem(a), Reg(j)) if op is (Cmp | Test) && flat(a) =>
+      CompareReg(pc, op, mode(a), bias(a, next), w, j)
     JumpIf(cc, delta) =>
       Branch(next, cc, next + delta.to_int64().reinterpret_as_uint64())
     Jump(delta) => Go(next + delta.to_int64().reinterpret_as_uint64())
@@ -234,9 +240,9 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
     match step {
       Copy(dst, src, mask) => v[dst] = v[src] & mask
       Set(dst, n) => v[dst] = n
-      Address(dst, base, d, mask) => v[dst] = (v[base] + d) & mask
+      Address(dst, base, d, mask) => v[dst] = effective(v, base, d) & mask
       Load(pc, dst, base, d, bytes) => {
-        let n = self.word(bus, v[base] + d, bytes)
+        let n = self.word(bus, effective(v, base, d), bytes)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
           return i.to_uint64()
@@ -244,7 +250,22 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
         v[dst] = n
       }
       Store(pc, next, src, base, d, bytes) => {
-        if !self.put_word(bus, v[base] + d, bytes, v[src] & @ir.mask(bytes * 8)) {
+        if !self.put_word(
+            bus,
+            effective(v, base, d),
+            bytes,
+            v[src] & @ir.mask(bytes * 8),
+          ) {
+          v[@ir.PC] = pc
+          return i.to_uint64()
+        }
+        if self.stop is CodeChanged {
+          v[@ir.PC] = next
+          return i.to_uint64() + 1UL
+        }
+      }
+      StoreImmediate(pc, next, n, base, d, bytes) => {
+        if !self.put_word(bus, effective(v, base, d), bytes, n) {
           v[@ir.PC] = pc
           return i.to_uint64()
         }
@@ -260,7 +281,7 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
       Extend(dst, src, mask, sign, limit) =>
         v[dst] = (((v[src] & mask) ^ sign) - sign) & limit
       ReadExtend(pc, dst, base, d, bytes, sign, limit) => {
-        let n = self.word(bus, v[base] + d, bytes)
+        let n = self.word(bus, effective(v, base, d), bytes)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
           return i.to_uint64()
@@ -268,7 +289,7 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
         v[dst] = ((n ^ sign) - sign) & limit
       }
       AluLoad(pc, op, dst, base, d, bits) => {
-        let n = self.word(bus, v[base] + d, bits / 8)
+        let n = self.word(bus, effective(v, base, d), bits / 8)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
           return i.to_uint64()
@@ -276,12 +297,20 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
         binary(v, op, dst, bits, v[dst] & @ir.mask(bits), n)
       }
       CompareMem(pc, op, base, d, bits, n) => {
-        let x = self.word(bus, v[base] + d, bits / 8)
+        let x = self.word(bus, effective(v, base, d), bits / 8)
         if self.stop is ReadFault(_) {
           v[@ir.PC] = pc
           return i.to_uint64()
         }
         binary(v, op, -1, bits, x, n)
+      }
+      CompareReg(pc, op, base, d, bits, src) => {
+        let x = self.word(bus, effective(v, base, d), bits / 8)
+        if self.stop is ReadFault(_) {
+          v[@ir.PC] = pc
+          return i.to_uint64()
+        }
+        binary(v, op, -1, bits, x, v[src])
       }
       Unary(op, dst, bits) => unary(v, op, dst, bits)
       Push(pc, next, src) => {
