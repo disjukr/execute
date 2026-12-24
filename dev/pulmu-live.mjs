@@ -39,9 +39,13 @@ export function tier1Assets(runtime,manifest,overrides,{tier0=false,interpreter=
   const flag=tier0?"--tier0":interpreter?"--interpreter":"--tier1";
   if (manifest.pulmu) throw Error("Choose "+flag+" or --pulmu.");
   const assets=new Map(overrides);
-  const server=assets.get("server-worker.js")??asset(runtime,"server-worker.js");
+  let server=assets.get("server-worker.js")??asset(runtime,"server-worker.js");
   for (const name of ["pulmuManifest","precompiledLibraries"])
     if (!server.includes("const "+name+" = ")) throw Error("Missing runtime table "+name);
+  // Only the worker comparison needs a warm translator. A broker with
+  // no pool still supports asynchronous compilation of local Wasm bytes.
+  if (tier0 || interpreter || mode==="sync" || mode==="module")
+    server=Buffer.from(server.toString().replace("createPulmuBaselineBroker(compilePage)","createPulmuBaselineBroker()"));
   if (mode) {
     // Keep every comparison on the same process image and promotion
     // policy. Only the asynchronous compiler client changes.

@@ -326,7 +326,7 @@ test("Helltaker compares three baseline schedulers with a single standalone proc
   for (const flag of ["--tier0","--pulmu","--interpreter"])
     assert.throws(()=>mode("worker",flag),/--tier1-mode/);
   const server="const pulmuManifest = {};\nconst precompiledLibraries = {};\n";
-  file("assets/server-worker.js",server+"const standalonePulmu = true;");
+  file("assets/server-worker.js",server+"const standalonePulmu = true;\ncreatePulmuBaselineBroker(compilePage);");
   const read=name=>readFileSync(new URL("../lib/"+name,import.meta.url),"utf8");
   const proc=read("process/pulmu-baseline.js")+read("browser/process-worker.js");
   const path=file("assets/process-worker.js",proc);
@@ -340,6 +340,7 @@ test("Helltaker compares three baseline schedulers with a single standalone proc
     const worker=assets.get("process-worker.js")?.toString()??proc;
     assert.equal(worker.includes("const baseline = data.cpuCompiler ?"),name!=="sync");
     assert.equal(worker.includes("baseline.offload=false;"),name==="module");
+    assert.equal(assets.get("server-worker.js").includes("createPulmuBaselineBroker(compilePage)"),name==="worker");
     assert.equal(manifest.pulmu,false);
     assert.equal(assets.has("process.wasm"),false);
     assert.equal(assets.has("run.js"),false);
@@ -361,17 +362,21 @@ test("interpreter measurements preserve host services and isolate both warmup ov
   assert.match(kw,/core\.setSharedJitThreshold\(0x7fffffff\)/);
   assert.match(kw,/throw Error\("Unexpected kwemu promotion"\)/);
   assert.equal(readFileSync(path,"utf8"),run);
-  const live=new Map([["server-worker.js",Buffer.from(server+"const standalonePulmu = true;\n")],
+  const live=new Map([["server-worker.js",Buffer.from(server+"const standalonePulmu = true;\ncreatePulmuBaselineBroker(compilePage);")],
     ["run.js",Buffer.from(cpu+run)]]);
   const manifest={};
-  const pulmu=tier1Assets(root,manifest,live,options).get("run.js").toString();
+  const unpromoted=tier1Assets(root,manifest,live,options);
+  assert.ok(unpromoted.get("server-worker.js").includes("createPulmuBaselineBroker()"));
+  const pulmu=unpromoted.get("run.js").toString();
   assert.equal(manifest.pulmu,false);
   assert.match(pulmu,/warmup: 0x7fffffff/);
   assert.match(pulmu,/throw Error\("Unexpected Pulmu promotion"\)/);
   assert.match(pulmu,/space\.lookupBlock/);
   assert.match(pulmu,/longMode: !compat, tier: 1,/);
   const solo={tier0:true};
-  const tier0=tier1Assets(root,{},live,solo).get("run.js").toString();
+  const interpreter=tier1Assets(root,{},live,solo);
+  assert.ok(interpreter.get("server-worker.js").includes("createPulmuBaselineBroker()"));
+  const tier0=interpreter.get("run.js").toString();
   assert.match(tier0,/longMode: !compat, tier: 0,/);
   assert.doesNotMatch(tier0,/warmup: 0x7fffffff/);
   assert.match(tier0,/throw Error\("Unexpected Pulmu promotion"\)/);

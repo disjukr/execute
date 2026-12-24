@@ -253,9 +253,12 @@ still pending. It borrows only the original image at the same epoch.
 The broker runs `WebAssembly.compile` separately for locally emitted
 modules. Private regions never enter the single-page cache.
 
+The broker starts one compiler alongside the guest and reuses it for
+the first request. The CPU does not wait for the worker to start.
 While a request is pending, its entry cells keep the prepared Tier 0
-paths active and suppress duplicate requests. Completion wakes the
-execution worker. It queues the result until the next committed CPU
+paths active and suppress duplicate requests. At a committed step a
+pending CPU checks for notifications and can end the slice early.
+The execution worker queues the result until the next committed CPU
 boundary, where the owner validates the page and any private dependencies
 before linking. A replacement mapping cancels the old subscription.
 A later Tier 1 result cannot displace a higher tier or a host entry.

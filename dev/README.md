@@ -322,9 +322,10 @@ engines can execute very different numbers of instructions per entry.
 Both keep their verified host service paths.
 
 `--async` runs in Chrome with a fresh broker for each launch. The broker
-starts before the timed interval. The execution time includes actual
-publication, compiler worker startup on demand, background translation
-overlapping execution, and delivery to the running CPU. Each engine uses
+starts before the timed interval. Pulmu starts one compiler alongside
+the CPU without waiting for it to load. More workers start on demand.
+Execution time includes publication, background translation overlapping
+execution and delivery to the running CPU. Each engine uses
 its own production scheduling code. A short program can exit before a
 compilation finishes. The extra diagnostic run records the Pulmu request
 counts under `pulmu.trace.baseline`. Use the Helltaker commands below
@@ -334,6 +335,8 @@ Each JSON sample also records `slices`, `p95SliceMs` and `maxSliceMs`.
 These are the number of execution slices, the 95th percentile and the
 longest wall time between normal CPU checkpoints, including the last
 partial slice. Gaps include scheduling, message delivery and installation.
+A notification for a pending baseline can end a slice early. The
+number of samples and their distribution can therefore change too.
 The engine summary takes medians across launches. For programs that
 finish in a single slice both values equal the execution time.
 
