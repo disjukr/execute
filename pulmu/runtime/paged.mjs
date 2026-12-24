@@ -624,7 +624,13 @@ export class PagedCpu {
         }
       }});
     };
-    try { job.request = this.#baseline(message, receive); }
+    try {
+      job.request = this.#baseline(message, receive);
+      if (stats && job.request?.sourceBytes !== undefined) {
+        stats.sourceBytes = (stats.sourceBytes ?? 0) + job.request.sourceBytes;
+        stats.referenceBytes = (stats.referenceBytes ?? 0) + job.request.referenceBytes;
+      }
+    }
     catch { receive(); }
   }
 
@@ -650,7 +656,9 @@ export class PagedCpu {
     // local indirect predictions for upgrades after the CPU is parked.
     const indirect = region.channel?.promote
       ? profile.hints.filter(hint => hint & (1 << 24)) : undefined;
-    const request = { ...profile, bytes:region.code, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
+    const input = this.#baseline.pageRefs && !this.#options.soleThread && region.channel?.reference
+      ? {channels:[region.channel]} : {bytes:region.code};
+    const request = { ...profile, ...input, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
     this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
       this.#accept(pc, base, region, { module, starts, deopt:true, tier:1, compileMs:planMs + compileMs, indirect, cache });
       this.#options.onCompile?.({ pc, base, size:wasmBytes, entries:region.entries.size });
@@ -954,15 +962,20 @@ export class PagedCpu {
       windows.push({delta:relative(base), length:code.length});
       size += code.length;
     }
+    const request = {tier, entries, windows, edges, atomicEpoch:!!this.#env.epochAddress,
+      maximum:this.#maximum, longMode:this.#longMode,
+      shared:this.#options.soleThread ? false : this.#options.shared};
+    if (this.#baseline.pageRefs && !this.#options.soleThread) {
+      const channels = Array.from(chunks.values(), region => region.channel);
+      if (channels.every(channel => channel?.reference)) return {...request, channels};
+    }
     const bytes = new Uint8Array(size);
     let offset = 0;
     for (const {code} of chunks.values()) {
       bytes.set(code, offset);
       offset += code.length;
     }
-    return {tier, bytes, entries, windows, edges, atomicEpoch:!!this.#env.epochAddress,
-      maximum:this.#maximum, longMode:this.#longMode,
-      shared:this.#options.soleThread ? false : this.#options.shared};
+    return {...request, bytes};
   }
 
   // Reactivate exactly one existing entry at a committed boundary.

@@ -22,7 +22,7 @@ async function startBroker({data:{module,jitNotifications,promote}}) {
     onmessage=({data})=>{
       // No file-backed cache. A previous run must never seed this one.
       if (data.kind==="pulmuPage") pages.handle(cpu,data);
-      else if (data.kind==="pulmuBaseline") broker.handle(cpu,data);
+      else if (data.kind==="pulmuBaseline") broker.handle(cpu,data,pages);
     };
     postMessage({ready:true,index:pages.index,heat:pages.heat});
     return;
@@ -53,7 +53,7 @@ async function workerMain({dlls,peer,detail,background,cpus}) {
     const worker=new Worker("/broker.mjs",{type:"module"});
     const jitNotifications=new Int32Array(new SharedArrayBuffer(4));
     const send=(...args)=>worker.postMessage(...args);
-    const broker={baseline:module && client(send),send,close:()=>worker.terminate(),
+    const broker={baseline:module && client(send,true),send,close:()=>worker.terminate(),
       hasNotifications:()=>Atomics.load(jitNotifications,0)>0};
     await new Promise((resolve,reject)=>{
       worker.onerror=event=>reject(Error(event.message));

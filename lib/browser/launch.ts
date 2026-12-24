@@ -140,7 +140,7 @@ export type PulmuEvent = {group:number; pid:number} & (
       * and compilation. Link delay includes time parked after receipt. */
      baseline?:{worker:number;module:number;received:number;installed:number;failed:number;
        cancelled:number;superseded:number;compileMs:number;deliveryMs:number;linkDelayMs:number;
-       memory:number;joined:number};
+       memory:number;joined:number;sourceBytes:number;referenceBytes:number};
      /** Cumulative samples by translation, on exit and periodically during execution.
       * traced is the subset retired by a cycle or inline path. */
     entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string; linked:boolean;
