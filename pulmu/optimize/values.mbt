@@ -37,6 +37,7 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
       Float4(op, rename(a), rename(ah), rename(b), rename(bh), rename(ctrl))
     Float4Half(a, high) => Float4Half(rename(a), high)
     FloatBinary(op, w, a, b) => FloatBinary(op, w, rename(a), rename(b))
+    Int32ToDouble(a, high) => Int32ToDouble(rename(a), high)
     Quotient(hi, lo, d) => Quotient(rename(hi), rename(lo), rename(d))
     Bin(op, a, b) => Bin(op, rename(a), rename(b))
     Select(c, y, z) => Select(rename(c), rename(y), rename(z))
@@ -230,6 +231,10 @@ fn Values::fold(self : Values, n : @ir.Node) -> Int32 {
     Count(kind, a) =>
       if self.constant(a) is Some(x) {
         return self.add(Literal(@ir.count(kind, x)))
+      }
+    Int32ToDouble(a, high) =>
+      if self.constant(a) is Some(x) {
+        return self.add(Literal(@ir.int32_to_double(x, high)))
       }
     ByteSwap(a, w) =>
       if self.constant(a) is Some(x) {

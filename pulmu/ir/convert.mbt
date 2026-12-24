@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+pub fn int32_to_double(bits : UInt64, high : Bool) -> UInt64 {
+  let v = if high { bits >> 32 } else { bits }
+  v.to_int().to_double().reinterpret_as_uint64()
+}
+
+///|
 /// Legacy scalar conversions preserve the other XMM lanes. Conversions
 /// from two doubles to two dwords clear the unused high half.
 fn Step::convert(
@@ -14,6 +20,17 @@ fn Step::convert(
 ) -> Unit {
   let source = fp_bytes(from) * 8
   let result = fp_bytes(to) * 8
+  // Every signed dword is exactly representable as a double. Neither
+  // form reads the rounding mode or raises any floating-point exception.
+  if from == @fp.I32 && to == @fp.F64 && dst is Xmm(index) {
+    let word = s.read(src, n * 32)
+    let slot = XMM + 2 * index
+    s.put(slot, s.node(Int32ToDouble(word, false)))
+    if n == 2 {
+      s.put(slot + 1, s.node(Int32ToDouble(word, true)))
+    }
+    return
+  }
   let code = @fp.code(
     if truncate {
       @fp.TRUNCATE

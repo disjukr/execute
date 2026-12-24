@@ -70,6 +70,7 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       }
       Float4Half(_, high) => if high { fp_high } else { fp_low }
       FloatBinary(op, w, a, b) => @ir.float_binary(op, w, v[a], v[b])
+      Int32ToDouble(a, high) => @ir.int32_to_double(v[a], high)
       Quotient(hi, lo, d) => @ir.quotient(v[hi], v[lo], v[d])
       Bin(op, a, b) => @ir.eval(op, v[a], v[b])
       Select(cond, yes, no) => if v[cond] != 0UL { v[yes] } else { v[no] }

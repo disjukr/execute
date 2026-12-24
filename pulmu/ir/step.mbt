@@ -173,6 +173,7 @@ pub(all) enum Node {
   Float4(Int32, Int32, Int32, Int32, Int32, Int32)
   Float4Half(Int32, Bool)
   FloatBinary(@x86.FloatOp, Int32, Int32, Int32)
+  Int32ToDouble(Int32, Bool)
   Quotient(Int32, Int32, Int32)
   Bin(Binary, Int32, Int32)
   Select(Int32, Int32, Int32)

@@ -328,6 +328,14 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
       self.op(high.to_int())
     }
     FloatBinary(op, w, a, b) => self.float_binary(op, w, a, b)
+    Int32ToDouble(a, high) => {
+      self.value(a)
+      if high {
+        self.lit(32UL)
+        self.op(0x88)
+      }
+      self.raw(b"\xa7\xb7\xbd")
+    }
     Quotient(hi, lo, d) => self.quotient(hi, lo, d)
     Bin(op, a, b) => {
       if self.constants is Some(nodes) {

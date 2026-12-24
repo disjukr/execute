@@ -173,6 +173,11 @@ fn Code::pair(
       }
       return true
     }
+    (Int32ToDouble(a, false), Int32ToDouble(b, true)) if a == b => {
+      self.value(a)
+      // i64x2.splat, f64x2.convert_low_i32x4_s
+      self.raw(b"\xfd\x12\xfd\xfe\x01")
+    }
     (Swizzle(a, ah, b), Swizzle(c, ch, bh)) if a == c &&
       ah == ch &&
       bh < @ir.SLOTS + i => self.swizzle(a, ah, b, bh)

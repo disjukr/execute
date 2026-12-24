@@ -12,6 +12,7 @@ test "read-only IR walks and SSA renaming visit the same operands in order" {
     Float4(37, 1, 2, 3, 4, 5),
     Float4Half(1, false),
     FloatBinary(FAdd, 32, 1, 2),
+    Int32ToDouble(1, true),
     Quotient(1, 2, 3),
     Bin(Add, 1, 2),
     Select(1, 2, 3),
