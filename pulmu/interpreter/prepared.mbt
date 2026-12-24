@@ -48,6 +48,7 @@ priv enum Action {
   Transfer(UInt64, Int32, UInt64, Int32, UInt64, UInt64)
   Call(UInt64, UInt64, UInt64)
   Ret(UInt64, Int32, @ir.BranchHistory)
+  Indirect(UInt64, UInt64, Int32, UInt64, Bool, Bool, @ir.BranchHistory)
   Extend(Int32, Int32, UInt64, UInt64, UInt64)
   ReadExtend(UInt64, Int32, Int32, UInt64, Int32, UInt64, UInt64)
   Unary(@x86.Alu, Int32, Int32)
@@ -136,6 +137,10 @@ fn prepare(
     Call(delta) if w == 64 =>
       Call(pc, next, next + delta.to_int64().reinterpret_as_uint64())
     Ret(extra) if w == 64 && image.history(pc) is Some(h) => Ret(pc, extra, h)
+    Indirect(Reg(i), call) if w == 64 && image.history(pc) is Some(h) =>
+      Indirect(pc, next, i, 0UL, false, call, h)
+    Indirect(Mem(a), call) if w == 64 && flat(a) && image.history(pc) is Some(h) =>
+      Indirect(pc, next, mode(a), bias(a, next), true, call, h)
     Extend(Reg(i), Reg(j), bits, signed) if w >= 32 =>
       Extend(
         i,
@@ -514,6 +519,29 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
           return i.to_uint64()
         }
         history.observe(v[@ir.PC])
+        return i.to_uint64() + 1UL
+      }
+      Indirect(pc, next, base, d, load, call, history) => {
+        // Both CALL RSP and CALL [RSP] consume the old stack pointer.
+        // Re-read the actual target before committing a return address.
+        let target = if load {
+          let addr = self.word(bus, effective(v, base, d), 8)
+          if self.stop is ReadFault(_) {
+            v[@ir.PC] = pc
+            return i.to_uint64()
+          }
+          addr
+        } else {
+          v[base]
+        }
+        if call && !self.push(bus, next) {
+          v[@ir.PC] = pc
+          return i.to_uint64()
+        }
+        v[@ir.PC] = target
+        if !(self.stop is CodeChanged) {
+          history.observe(target)
+        }
         return i.to_uint64() + 1UL
       }
       Branch(next, cc, target) => {
