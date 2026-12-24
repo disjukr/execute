@@ -75,6 +75,23 @@ in an isolated guest and samples WebGPU frames after startup.
 [Helltaker](../dev/README.md#helltaker-on-direct3d-11) can stop at the
 first bitmap or check the first Enter response before sampling dialogue.
 
+To time the Win64 interpreter with the same settings used before JIT
+promotion, add `--interpreter`. This mode disables DLL packs and background
+optimization and raises the promotion threshold for the measurement.
+Use `--tier1` to include baseline compilation. For a controlled comparison
+with a local kwemu build, run the following from the repository root.
+
+```sh
+node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --browser --peer --interpreter --detail --rounds 5 add-mem store pushes jump-far f32 f32x4 scene-tree handlers-mixed startup-1 startup-8
+```
+
+The benchmark alternates the engines and checks the retired instruction
+count. A separate trace verifies that neither engine entered generated
+code. `--peer` keeps a second guest thread suspended while the main thread
+executes. Compare the wall time to first dialogue separately from the
+interpreter measurements since the application also waits for input,
+workers and graphics.
+
 ## Differential tests
 
 Run `pnpm test:pulmu:moonbit` from the repository root with MoonBit and
@@ -153,13 +170,34 @@ to compare the interpreter against single-instruction IR execution.
 Win64 uses the same interpreter during JIT warmup and standalone execution.
 The first visit decodes instructions on demand. Later visits can reuse
 decoded operands and prepare a sequence up to a branch or page boundary.
+Short instruction encodings can share a decoded operand across PCs. The
+cache compares all four prefix bytes and keeps relative targets unresolved.
 Preparation reads only instructions already cached in the current code
 snapshot. Each entry keeps its own visit count, even for overlapping code.
+Overlapping sequences recycle storage once their total length exceeds
+one instruction per byte of code. Decoded instructions and counters survive
+this eviction.
 Standalone counters stop growing once the entry qualifies for preparation.
 Short slices still stop at individual instruction boundaries. Faults
 leave the PC at the unretired instruction. A store through an executable
 alias stops the sequence before the next instruction. Dropping an image
 also drops its prepared sequences.
+
+The [prepared interpreter](interpreter/prepared.mbt) records addressing
+modes, register slots and terminal branches. It skips flag calculations
+only when a later operation replaces them before any use or possible
+fault. Contiguous stack and register transfers can share a single lock
+on an ordinary versioned page. If the entire span cannot be validated,
+the CPU resumes at the first transfer and checks each instruction.
+Scalar SSE and packed binary32 arithmetic use guarded Wasm operations.
+The regular evaluator handles uncertain rounding and observable exceptions.
+
+For a register-only countdown loop with independent additions, the
+[loop analysis](interpreter/induction.mbt) can sum complete iterations up
+to the next budget or promotion boundary. The last iteration executes
+normally to produce the final flags. Benchmarks of such loops measure
+this shortcut, so include memory, branches and application workloads
+when comparing dispatch costs.
 
 With a positive `warmup` value and a JIT tier, entries start in the interpreter and become
 compilation candidates after that many visits. A warmup function can also
