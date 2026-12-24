@@ -7,6 +7,10 @@ const MASK = ~4095n;
 const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n, SPLIT = 26n;
 const unsigned = n => BigInt.asUintN(64, n);
 
+function coversRegion(entries, starts) {
+  return starts?.length === entries.length && entries.every(at => starts.includes(at));
+}
+
 // Standalone page service. An embedder with its own page tables may
 // supply the same page, epoch and memory interface instead.
 export class PageSpace {
@@ -511,7 +515,10 @@ export class PagedCpu {
     // include private code borrowed from other pages.
     if (this.#warmGroups && artifact.tier <= 2 && !artifact.rank && artifact.deopt && this.#live.pairCount) {
       entry.blocks = artifact.pcs ?? Array.from(artifact.starts, offset => base + BigInt(offset));
-      if (threshold && artifact.pcs) this.#regionEdges(entry);
+      if (threshold && artifact.pcs) {
+        if (artifact.edges) entry.edges = artifact.edges;
+        else this.#regionEdges(entry);
+      }
     }
     for (const offset of artifact.starts) {
       if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
@@ -567,7 +574,8 @@ export class PagedCpu {
     if (!held.length) throw Error("Missing deferred entry");
     const stats = this.#options.baselineStats;
     const start = stats && performance.now();
-    if (stats) ++stats[message.hints ? "worker" : "module"];
+    const offloaded = !!(message.hints || message.windows);
+    if (stats) ++stats[offloaded ? "worker" : "module"];
     const receive = result => {
       if (job.done || this.#regions.get(base) !== region || waiting.get(held[0]) !== job) return;
       job.done = true;
@@ -581,9 +589,10 @@ export class PagedCpu {
       }
       this.#queue(base, region, { finish: () => {
         if (stats) stats.linkDelayMs += performance.now() - received;
-        if (!result?.module || (message.hints && !result.starts?.includes(starts[0]))) {
+        if (!result?.module || (message.hints && !result.starts?.includes(starts[0])) ||
+            (message.windows && !coversRegion(message.entries, result.starts))) {
           if (stats) ++stats.failed;
-          if (message.hints) this.#offload = false;
+          if (offloaded) this.#offload = false;
         } else if (held.some(pc => !region.entries.has(pc))) {
           finish(result);
           if (stats) ++stats.installed;
@@ -649,7 +658,7 @@ export class PagedCpu {
     }
     const bytes = this.#compiler.compile([pc], this.#maximum, {
       ...this.#options, deopt, installed: region.entries.keys(), across: !!this.#next,
-      bindTemplates, shared,
+      bindTemplates, shared, planRegion:!!this.#offload && !!this.#live.markRegion,
     });
     if (bytes.templates) {
       this.#bindTemplates(base, region, bytes.templates, begin);
@@ -670,6 +679,29 @@ export class PagedCpu {
           (region.dependencies ??= new Map()).set(page, other.code);
           local = false;
         }
+      }
+      if (bytes.planned) {
+        // Live discovery has already selected every entry. Capture the
+        // predictions before parking can release the active images.
+        const plan = {blocks:pcs};
+        this.#regionEdges(plan);
+        const chunks = new Map([[base, region]]);
+        for (const start of pcs) {
+          const page = start & MASK;
+          if (!chunks.has(page)) chunks.set(page, this.#regions.get(page));
+        }
+        const message = this.#regionJob(base, chunks, pcs, plan.edges, "tier1");
+        // Do not decode through a fallthrough into an existing entry.
+        if (region.entries.size) message.installed = Array.from(region.entries.keys(), start => Number(start - base))
+          .filter(offset => !starts.includes(offset));
+        const planMs = performance.now() - begin;
+        this.#defer(base, region, starts, message, ({module, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
+          this.#accept(pc, base, region, {module, pcs, starts, edges:plan.edges, deopt, tier:1, cache,
+            compileMs:planMs + compileMs});
+          this.#options.onCompile?.({pc, base, size:wasmBytes, entries:region.entries.size});
+        });
+        this.#requested(pc, base, region);
+        return true;
       }
       const size = bytes.length;
       const finish = ({module, compileMs}) => {
@@ -834,23 +866,7 @@ export class PagedCpu {
       if (!other || owner.dependencies?.get(base) !== other.code || chunks.size >= 8) return;
       chunks.set(base, other);
     }
-    const relative = at => BigInt.asIntN(this.#longMode ? 64 : 32, at - origin);
-    const entries = roots.map(relative), edges = entry.edges.map(relative);
-    const windows = [];
-    let size = 0;
-    for (const [base, {code}] of chunks) {
-      windows.push({delta:relative(base), length:code.length});
-      size += code.length;
-    }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const {code} of chunks.values()) {
-      bytes.set(code, offset);
-      offset += code.length;
-    }
-    const message = {bytes, entries, windows, edges, atomicEpoch:!!this.#env.epochAddress,
-      maximum:this.#maximum, longMode:this.#longMode,
-      shared:this.#options.soleThread ? false : this.#options.shared};
+    const message = this.#regionJob(origin, chunks, roots, entry.edges, "tier2");
     let ticket, active = true;
     function release() {
       active = false;
@@ -862,8 +878,7 @@ export class PagedCpu {
       if (!active) return;
       release();
       // A failed or partial build leaves the old links callable.
-      if (!result?.module || result.starts?.length !== entries.length ||
-          !entries.every(at => result.starts.includes(at))) return;
+      if (!result?.module || !coversRegion(message.entries, result.starts)) return;
       this.#queue(origin, owner, {finish:() => {
         // The normal page upgrade checks the owner's complete dependency
         // set. Also check identities before touching links on other pages.
@@ -897,6 +912,26 @@ export class PagedCpu {
     };
     try { ticket = this.#baseline(message, receive); }
     catch { if (active) release(); }
+  }
+
+  #regionJob(origin, chunks, roots, links, tier) {
+    const relative = at => BigInt.asIntN(this.#longMode ? 64 : 32, at - origin);
+    const entries = roots.map(relative), edges = links.map(relative);
+    const windows = [];
+    let size = 0;
+    for (const [base, {code}] of chunks) {
+      windows.push({delta:relative(base), length:code.length});
+      size += code.length;
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const {code} of chunks.values()) {
+      bytes.set(code, offset);
+      offset += code.length;
+    }
+    return {tier, bytes, entries, windows, edges, atomicEpoch:!!this.#env.epochAddress,
+      maximum:this.#maximum, longMode:this.#longMode,
+      shared:this.#options.soleThread ? false : this.#options.shared};
   }
 
   // Reactivate exactly one existing entry at a committed boundary.

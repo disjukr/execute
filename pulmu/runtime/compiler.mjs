@@ -149,7 +149,7 @@ export class Compiler {
 
   // Load the origin last. Its base is the relocation anchor for all
   // emitted code, including calls made through a different page.
-  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch }) {
+  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 2, installed }) {
     const vm = this.#vm;
     let end = bytes.length;
     try {
@@ -160,21 +160,23 @@ export class Compiler {
         end -= length;
       }
       for (let i = 0; i < edges.length; i += 2) vm.regionJump(edges[i], edges[i+1]);
-      return this.compile(entries, maximum, { tier: 2, shared, paged: true, relocate: true, deopt: true });
+      return this.compile(entries, maximum, { tier, shared, paged: true, relocate: true, deopt: true, installed });
     } finally {
       vm.clearRegion();
     }
   }
 
   compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false,
-    deopt = false, privateMemory = false, installed, hints, across = false, regroup = false, bindTemplates = false } = {}) {
+    deopt = false, privateMemory = false, installed, hints, across = false, regroup = false,
+    bindTemplates = false, planRegion = false } = {}) {
     const vm = this.#vm;
     if (hints) for (const hint of hints) vm.applyBaselineHint(hint);
     if (installed) for (const pc of installed) vm.installed(pc);
     for (const pc of entries) vm.entry(pc);
     if (follow === "observed") vm.observeBranches?.(Number(across && paged && tier <= 2), Number(regroup));
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
-      Number(deopt), Number(privateMemory), Number(bindTemplates));
+      Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion));
+    if (planRegion && size === 0 && vm.blockCount()) return { planned:true };
     // Only a live Tier 1 caller can opt in to a batch of private
     // bindings. A zero-length body refers to an existing instance.
     if (size < 0) {

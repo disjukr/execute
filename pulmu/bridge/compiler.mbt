@@ -154,6 +154,7 @@ pub fn compile(
   deopt : Bool,
   private_memory : Bool,
   bind_templates : Bool,
+  plan_region : Bool,
 ) -> Int32 {
   template_cache.variants.clear()
   let measure = observe_compile.val
@@ -194,6 +195,7 @@ pub fn compile(
   }
   let series = if paged &&
     deopt &&
+    !regional &&
     tier == 1 &&
     outline &&
     product.installed.is_empty() {
@@ -304,6 +306,29 @@ pub fn compile(
   if templates is Some(groups) {
     product.bytes = b""
     return template_cache.emit(groups, session.image, sharing, maximum)
+  }
+  // Discovery needed live observations on several pages. The resulting
+  // block boundaries and checked inputs suffice for worker code generation.
+  // A zero size with nonempty starts represents an accepted region plan.
+  if plan_region &&
+    tier == 1 &&
+    paged &&
+    deopt &&
+    outline &&
+    series is None &&
+    !regional &&
+    blocks.length() <= 128 {
+    let pages = []
+    for block in blocks {
+      let page = block.pc & 0xfffffffffffff000UL
+      if page != session.image.base && !pages.contains(page) {
+        pages.push(page)
+      }
+    }
+    if !pages.is_empty() && pages.length() < 8 {
+      product.bytes = b""
+      return 0
+    }
   }
   product.bytes = if blocks.is_empty() {
     b""

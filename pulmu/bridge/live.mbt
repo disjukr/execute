@@ -656,8 +656,8 @@ pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
     (bind && image.many_returns() && page.visits.length() >= 32) {
     return -1
   }
-  // A single-page job cannot borrow a hot neighbor. Emit that private
-  // region with the original observations, then offload Wasm compilation.
+  // A single-page job cannot borrow a hot neighbor. Discover the private
+  // region here so the worker receives all required page snapshots.
   fn private_edge(pc : UInt64) -> Bool {
     let other_base = pc & 0xfffffffffffff000UL
     guard other_base != image.base &&
