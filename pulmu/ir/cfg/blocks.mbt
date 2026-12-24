@@ -94,6 +94,7 @@ pub fn discover(
   observed~ : Map[UInt64, Ref[Int32]]? = None,
   neighbor~ : ((UInt64) -> @ir.Image?)? = None,
   continuation~ : UInt64? = None,
+  restore~ : ((@ir.Image, UInt64) -> Unit)? = None,
   installed~ : Map[UInt64, Bool] = Map([]),
 ) -> Array[Block] {
   let starts : Map[UInt64, Bool] = Map([])
@@ -166,6 +167,11 @@ pub fn discover(
   for i = 0; i < work.length(); i = i + 1 {
     let mut pc = work[i]
     let source = windows[i]
+    // Reuse only verified lifts. Walk the current roots, exclusions
+    // and observed destinations even when all instructions survived.
+    if restore is Some(seed) && source.known(pc) is None {
+      seed(source, pc)
+    }
     while can_enter(source, pc) && !installed.contains(pc) {
       if decoded.contains(pc) {
         enqueue(pc)

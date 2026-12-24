@@ -54,7 +54,8 @@ export class Compiler {
       "mixedBlocks","mixedStack","forwardedLoads","reusedLoads",
       "integerPaths","pathBlocks","pathGuards","pathLoops","inductions",
       "sampledIndirect","twoDestinations","directDispatch","guardedDispatch",
-      "backwardDispatch","generalDispatch","frameInputs","frameOutputs","cachedBlocks","cachedGroups"];
+      "backwardDispatch","generalDispatch","frameInputs","frameOutputs","cachedBlocks","cachedGroups",
+      "restoredRanges"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))

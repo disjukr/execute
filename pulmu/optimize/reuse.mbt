@@ -21,6 +21,7 @@ pub fn WorkerCache::new() -> WorkerCache {
 /// all inter-block facts from this job's roots and observed edges.
 pub struct BlockFacts {
   priv block : @cfg.Block
+  priv range : @ir.LiftedRange?
   cycle : Bool
   stores : Bool
   priv mut inputs : Array[Int32]?
@@ -47,6 +48,19 @@ fn bucket(image : @ir.Image, pc : UInt64) -> Int32 {
 }
 
 ///|
+pub fn WorkerCache::restore(
+  cache : WorkerCache,
+  image : @ir.Image,
+  pc : UInt64,
+) -> Bool {
+  image.contains(pc) &&
+  cache.slots[bucket(image, pc)] is Some(old) &&
+  old.block.pc == pc &&
+  old.range is Some(saved) &&
+  image.reuse_range(saved)
+}
+
+///|
 pub fn WorkerCache::analyze(
   cache : WorkerCache,
   blocks : Array[@cfg.Block],
@@ -63,8 +77,14 @@ pub fn WorkerCache::analyze(
       cache.hits += 1
       old
     } else {
+      let retain = b.steps.length() <= 24
       let facts = {
         block: b,
+        range: if retain {
+          image.capture_range(b.steps)
+        } else {
+          None
+        },
         cycle: b.successors.contains(b.pc),
         stores: b.steps.any(s => !s.barrier && !s.stores.is_empty()),
         inputs: None,
@@ -72,7 +92,7 @@ pub fn WorkerCache::analyze(
         parts: None,
       }
       // Large generated routines must not pin unbounded IR.
-      if b.steps.length() <= 24 {
+      if retain {
         cache.slots[index] = Some(facts)
       }
       facts

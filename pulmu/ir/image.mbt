@@ -288,19 +288,74 @@ pub fn Image::fetch(
     Decoded(@x86.decode(self.code, offset, long_mode=self.long_mode))
   }
   if retain {
-    // Only repeated visits allocate a group of cache slots.
-    let group = match self.cache[offset >> 7] {
-      Some(cells) => cells
-      None => {
-        let cells = FixedArray::make(128, None)
-        self.cache[offset >> 7] = Some(cells)
-        cells
-      }
-    }
-    group[offset & 127] = Some(decoded)
-    self.step_count += 1
+    self.remember(offset, decoded)
   }
   decoded
+}
+
+///|
+#inline
+fn Image::remember(self : Image, offset : Int32, fetched : Fetched) -> Unit {
+  let group = match self.cache[offset >> 7] {
+    Some(cells) => cells
+    None => {
+      let cells = FixedArray::make(128, None)
+      self.cache[offset >> 7] = Some(cells)
+      cells
+    }
+  }
+  group[offset & 127] = Some(fetched)
+  self.step_count += 1
+}
+
+///|
+/// Copied instruction bytes and their immutable raw IR. Only compiler
+/// workers create these ranges. Decoded branches and relocations are
+/// usable only at the original PC and in the original instruction mode.
+pub struct LiftedRange {
+  priv code : Bytes
+  priv long_mode : Bool
+  priv steps : Array[Step]
+}
+
+///|
+pub fn Image::capture_range(self : Image, steps : Array[Step]) -> LiftedRange? {
+  guard !steps.is_empty() && self.contains(steps[0].pc) else { return None }
+  let first = steps[0].pc
+  let mut pc = first
+  for step in steps {
+    guard step.pc == pc &&
+      self.known(pc) is Some(Lifted(saved)) &&
+      physical_equal(step, saved) else {
+      return None
+    }
+    pc = step.next
+  }
+  let start = (first - self.base).to_int()
+  guard pc > first && pc - self.base <= self.code.length().to_uint64() else {
+    return None
+  }
+  let code = self.code[start:(pc - self.base).to_int()].to_owned()
+  Some({ code, long_mode: self.long_mode, steps: steps.copy(), })
+}
+
+///|
+pub fn Image::reuse_range(self : Image, saved : LiftedRange) -> Bool {
+  let pc = saved.steps[0].pc
+  guard self.long_mode == saved.long_mode && self.contains(pc) else {
+    return false
+  }
+  let start = (pc - self.base).to_int()
+  let end = start + saved.code.length()
+  guard end <= self.code.length() && self.code[start:end] == saved.code[:] else {
+    return false
+  }
+  for step in saved.steps {
+    if self.known(step.pc) is None {
+      self.remember((step.pc - self.base).to_int(), Lifted(step))
+    }
+  }
+  true
 }
 
 ///|

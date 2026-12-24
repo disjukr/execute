@@ -200,6 +200,20 @@ pub fn compile(
     })
   }
   let outline = product.observed is Some(_)
+  let worker = if session.input_slot >= 0 && !regional && outline && deopt {
+    if worker_cache.val is None {
+      worker_cache.val = Some(@optimize.WorkerCache::new())
+    }
+    worker_cache.val
+  } else {
+    None
+  }
+  let mut restored = 0
+  let restore = if worker is Some(memo) {
+    Some(fn(image, pc) { if memo.restore(image, pc) { restored += 1 } })
+  } else {
+    None
+  }
   fn discover(entries : Array[UInt64]) -> Array[@cfg.Block] {
     @cfg.discover(
       session.image,
@@ -207,6 +221,7 @@ pub fn compile(
       follow~,
       paged~,
       observed=product.observed,
+      restore~,
       neighbor=product.neighbor,
       continuation=product.continuation,
       installed=product.installed,
@@ -254,6 +269,7 @@ pub fn compile(
   let reused = !template_cache.variants.is_empty()
   if measure is Some(mark) {
     mark(1, blocks.length())
+    mark(47, restored)
   }
   if regional && tier == 2 {
     // Specialize along the hot entry. Any direct entry into an interior
@@ -349,14 +365,7 @@ pub fn compile(
       return 0
     }
   }
-  let cache = if keep && !regional && series is None && outline && deopt {
-    if worker_cache.val is None {
-      worker_cache.val = Some(@optimize.WorkerCache::new())
-    }
-    worker_cache.val
-  } else {
-    None
-  }
+  let cache = if keep && series is None { worker } else { None }
   product.bytes = if blocks.is_empty() {
     b""
   } else {
