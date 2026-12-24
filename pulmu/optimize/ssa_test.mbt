@@ -323,6 +323,21 @@ test "baseline combines field loads across pure arithmetic with unchanged addres
 }
 
 ///|
+test "an accumulating field read can check its invariant address before the loop" {
+  // ADD EAX,[RBX] / INC EAX / ADD EAX,[RBX+4] / SUB EAX,2 /
+  // ADD EAX,[RBX+8] / DEC ECX / JNZ
+  let parts = @optimize.baseline(
+    sequence(
+      b"\x03\x03\xff\xc0\x03\x43\x04\x83\xe8\x02\x03\x43\x08\xff\xc9\x75\xef",
+    ),
+    group_reads=true,
+  )
+  assert_eq(parts.length(), 1)
+  assert_true(parts[0].grouped_reads)
+  assert_true(@optimize.cycle(parts[0].step) is Some(plan) && plan.header > 0)
+}
+
+///|
 test "store groups use the right register version across arithmetic and register swaps" {
   // MOV [RBX],EAX / INC EAX / MOV [RBX+4],EAX / XCHG EAX,EDX / MOV [RBX+8],EAX
   let parts = @optimize.baseline(

@@ -254,6 +254,12 @@ fn lift_into(
         s.write(dst, s.node(Select(success, v, b)), w)
       }
     }
+    Binary(kind, dst, src) if src is Mem(_) && dst is (Reg(_) | High(_)) => {
+      // Keep an invariant source check ahead of any narrowing of the
+      // loop-carried register. Reading the register cannot fault.
+      let right = s.read(src, w)
+      s.alu(kind, dst, s.read(dst, w), right, w)
+    }
     Binary(kind, dst, src) => {
       let left = s.read(dst, w, write=!(kind is (Cmp | Test)))
       let right = if dst is (Reg(_) | High(_)) && dst == src {
