@@ -603,6 +603,7 @@ pub fn emit(
     mark(5, 0)
   }
   let mut hoisted = 0
+  let mut pointer_loops = 0
   for index, block in blocks {
     c.pinned = false
     c.op(0x0b)
@@ -631,7 +632,18 @@ pub fn emit(
       })
     // Multi-fragment private and batched loops can use an additional
     // body with its own saved pointer slots. Leave that namespace free.
+    let walk = if cycle &&
+      short_access &&
+      versioned &&
+      shared &&
+      !batch &&
+      series is None {
+      @optimize.pointer_cycle(block.steps)
+    } else {
+      None
+    }
     let motion = if cycle &&
+      walk is None &&
       plans is Some(flow) &&
       (!short_access || flow[index].parts.length() == 1 || (shared && !c.batch)) {
       @optimize.loop_invariants(flow[index].parts, compact=short_access)
@@ -946,6 +958,10 @@ pub fn emit(
         c.step(body, depth + 1, count, cycle=Some(plan), owned=c.shared)
         c.op(0x0b)
       }
+      if walk is Some(body) && compare is None && search is None {
+        pointer_loops += 1
+        c.pointer_cycle(body, block.steps.length())
+      }
     } else {
       for i, step in block.steps {
         if i != 0 {
@@ -1023,6 +1039,7 @@ pub fn emit(
   c.op(0x0b)
   if measure is Some(mark) {
     mark(17, hoisted)
+    mark(18, pointer_loops)
     mark(6, 0)
   }
   let wasm = c.finish(maximum, private_memory)
@@ -1046,6 +1063,10 @@ fn describe(
   let mut branches = 0
   let mut writes = 0
   let mut instructions = 0
+  let mut reads = 0
+  let mut loads = 0
+  let mut stores = 0
+  let mut helpers = 0
   for block in blocks {
     if block.successors.contains(block.pc) {
       loops += 1
@@ -1055,9 +1076,15 @@ fn describe(
       nodes += step.nodes.length()
       writes += step.writes.length()
       branches += step.branches.to_int()
+      stores += step.stores.length()
+      step.each_input(id => if id < @ir.SLOTS { reads += 1 })
       for node in step.nodes {
-        if node is Check(_, _, _, _) {
-          checks += 1
+        match node {
+          Check(_, _, _, _) => checks += 1
+          Load(_, _, _) => loads += 1
+          Assist(_, _, _, _, _, _, _) | FloatEval(_, _, _, _, _, _) =>
+            helpers += 1
+          _ => ()
         }
       }
     }
@@ -1068,6 +1095,10 @@ fn describe(
   mark(11, branches)
   mark(12, writes)
   mark(13, instructions)
+  mark(19, reads)
+  mark(20, loads)
+  mark(21, stores)
+  mark(22, helpers)
   if plans is Some(flow) {
     let mut live = 0
     let mut guards = 0

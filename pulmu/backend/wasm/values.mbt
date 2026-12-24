@@ -91,7 +91,10 @@ const VECTOR_SOURCE : Int32 = SECOND_STAMP + 1
 const PARAM : Int32 = VECTOR_SOURCE + 1
 
 ///|
-const VALUE : Int32 = PARAM + 2
+const WALK_RETRY : Int32 = PARAM + 2
+
+///|
+const VALUE : Int32 = WALK_RETRY + 1
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

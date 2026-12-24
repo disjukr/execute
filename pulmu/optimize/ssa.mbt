@@ -232,7 +232,7 @@ pub fn baseline(
 fn baseline_parts(
   steps : Array[@ir.Step],
   group_reads : Bool,
-  repeat_store : Bool,
+  whole_iteration : Bool,
   group_stores~ : Bool = false,
   group_fields~ : Bool = false,
 ) -> Array[Fragment] {
@@ -252,7 +252,7 @@ fn baseline_parts(
       start = group.end
       continue
     }
-    if repeat_store && end < steps.length() {
+    if whole_iteration && end < steps.length() {
       continue
     }
     // Keep the last packed operation in a register chain separate
@@ -273,8 +273,8 @@ fn baseline_parts(
     let step = if end == start + 1 {
       steps[start]
     } else {
-      // Normally a store ends a fragment. Only a repeated, proven
-      // store can cross its original instruction boundary here.
+      // Normally a possible fault ends a fragment. A guarded iteration
+      // either proves all accesses or re-enters the precise path.
       let args = FixedArray::makei(@ir.SLOTS, i => i)
       let nodes = []
       let mut stores = steps[end - 1].stores
@@ -312,7 +312,7 @@ fn baseline_parts(
           }
           nodes.push(map_inputs(n, resolve))
         }
-        if repeat_store && !steps[i].stores.is_empty() {
+        if whole_iteration && !steps[i].stores.is_empty() {
           stores = steps[i].stores.map(s => {
             ..s,
             address: resolve(s.address),

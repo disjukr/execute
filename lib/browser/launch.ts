@@ -85,6 +85,11 @@ interface PulmuMetrics {
   groups?:number;
   cachedInputs?:number;
   cachedSteps?:number;
+  pointerLoops?:number;
+  reads?:number;
+  loads?:number;
+  stores?:number;
+  helpers?:number;
   lookupMs?:number;
   blocks?:number;
   nodes?:number;
