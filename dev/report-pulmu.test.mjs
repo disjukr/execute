@@ -51,6 +51,21 @@ test("linked timing estimates use local clock cost and leave unsampled images un
   assert.throws(()=>report("--trace",path,"--timings","--since",path));
 });
 
+test("dispatch bins use installation order and count each called function once per thread", t=>{
+  const path=join(fixture(t),"trace.json");
+  const timings=Array.from({length:21},()=>({samples:0,ns:0}));
+  const threads=["A","B"].map(thread=>({thread,timings,charged:"10",retired:"10"}));
+  const entry=(bodyId,linkIndex,n,thread="A")=>({thread,bodyId,linkIndex,calls:String(n),retired:String(n),
+    tier:"tier1",links:5,bodyBytes:500});
+  const entries=[entry(0,0,4),entry(0,2,11),entry(6,1,5),entry(0,0,8,"B"),entry(9,0,0)];
+  writeFileSync(path,JSON.stringify({threads,entries}));
+  const {dispatch}=report("--trace",path,"--timings");
+  assert.equal(dispatch.length,2);
+  assert.deepEqual(dispatch[0],{thread:"A",tier:"tier1",range:"4-7",functions:2,entered:3,
+    wasmBytes:1000,calls:"20",retired:"20",firstPercent:20,hottestPercent:80});
+  assert.equal(dispatch[1].firstPercent,100);
+});
+
 test("pack coverage distinguishes host shortcuts, mixed tiers, active pages and unserved blocks", t=>{
   const runtime=fixture(t), path=join(runtime,"trace.json");
   const image={name:"test.dll",functions:[{rva:4096,end:4128,names:["loop"]}],

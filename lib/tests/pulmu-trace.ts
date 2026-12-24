@@ -46,6 +46,7 @@ export function collectPulmu(target: object) {
       // The classic broker appends entries in first-seen order.
       return Array.from(details, ([thread,{entries=[]}]) => entries.map((e,instance) => ({
         thread, instance:e.instance ?? instance, image:e.image, rva:e.rva, pc:String(e.pc), tier:e.tier, cache:e.cache, linked:e.linked,
+        ...(e.bodyId!==undefined && {bodyId:e.bodyId, bodyBytes:e.bodyBytes, links:e.links, linkIndex:e.linkIndex}),
         calls:String(e.calls), retired:String(e.retired), misses:String(e.misses), traced:String(e.traced),
         skipped:String(e.skipped ?? 0), shortBudget:String(e.shortBudget ?? 0),
         longest:String(e.longest), elapsed:e.elapsed, trial:e.trial, timing:e.timing,

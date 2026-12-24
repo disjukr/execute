@@ -258,11 +258,11 @@ export class PagedCpu {
       this.#bodies ??= new WeakMap();
       body = this.#bodies.get(run);
       if (!body) {
-        body = { bytes:Number.isSafeInteger(size) && size > 0 ? size : 0 };
+        body = { id:this.#samples.length, links:0, bytes:Number.isSafeInteger(size) && size > 0 ? size : 0 };
         this.#bodies.set(run, body);
       }
     }
-    this.#samples.push({pc, tier, cache, body});
+    this.#samples.push({pc, tier, cache, body, linkIndex:body && body.links++});
   }
 
   profile(usage) {
@@ -284,6 +284,7 @@ export class PagedCpu {
       const count = this.#measured && Number(unsigned(this.#live.jitMetric(i, 5)));
       const {body,...row}=sample;
       result.push({ ...row, instance: i, calls, retired: unsigned(this.#live.jitMetric(i, 1)),
+        ...(body && {bodyId:body.id,bodyBytes:body.bytes,links:body.links}),
         ...(count && { timing: {samples:count, ns:Number(unsigned(this.#live.jitMetric(i, 6))),
           retired:Number(unsigned(this.#live.jitMetric(i, 7)))} }),
         longest: unsigned(this.#live.jitMetric(i, 2)), misses: unsigned(this.#live.jitMetric(i, 3)),

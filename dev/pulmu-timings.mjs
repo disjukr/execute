@@ -1,4 +1,31 @@
 // SPDX-License-Identifier: MIT
+// Count only links that actually ran. Bodies share code but have
+// separate PC counters. Their identity is local to one CPU thread.
+function entryDistribution(entries) {
+  const bins=new Map();
+  for(const {thread,tier,bodyId,links,bodyBytes,linkIndex,calls,retired} of entries) {
+    if (bodyId===undefined || !links || !BigInt(calls)) continue;
+    const range=links===1?"1":links<=3?"2-3":links<=7?"4-7":links<=15?"8-15":links<=31?"16-31":"32+";
+    const key=JSON.stringify([thread,tier,range]);
+    let bin=bins.get(key);
+    if(!bin) bins.set(key,bin={thread,tier,range,bodies:new Map(),entered:0,wasmBytes:0,calls:0n,retired:0n,first:0n});
+    if(!bin.bodies.has(bodyId)) bin.wasmBytes+=bodyBytes??0;
+    const n=BigInt(calls);
+    if(n>(bin.bodies.get(bodyId)??0n)) bin.bodies.set(bodyId,n);
+    ++bin.entered;
+    bin.calls+=n;
+    bin.retired+=BigInt(retired);
+    if(linkIndex===0) bin.first+=n;
+  }
+  return Array.from(bins.values(),({bodies,calls,first,retired,...bin})=>{
+    let hottest=0n;
+    for(const n of bodies.values()) hottest+=n;
+    const percent=n=>Number(10000n*n/calls)/100;
+    return {...bin,functions:bodies.size,calls:String(calls),retired:String(retired),
+      firstPercent:percent(first),hottestPercent:percent(hottest)};
+  }).sort((a,b)=>Number(BigInt(b.calls)-BigInt(a.calls)));
+}
+
 // Report linked execution only. These are sampled elapsed intervals on
 // a worker thread. Page discovery, guest waits and host calls are outside
 // the linked dispatcher. Never scale an absent sample or mix clock rates
@@ -81,6 +108,7 @@ export function pulmuTimings({threads,entries},limit) {
     replay:replay.sort((a,b)=>b.sampleRuns-a.sampleRuns).slice(0,limit),
     outlinedMoves:moves.sort((a,b)=>b.attempts-a.attempts).slice(0,limit),
     translations:translations.sort((a,b)=>b.wasmBytes-a.wasmBytes).slice(0,limit),
+    dispatch:entryDistribution(entries).slice(0,limit),
     bodies:bodies.sort(rank).slice(0,limit),images:groups.sort(rank).slice(0,limit),
     transfers:transfers.sort((a,b)=>b.samples-a.samples).slice(0,limit)};
 }
