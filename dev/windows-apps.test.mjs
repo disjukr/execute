@@ -257,6 +257,17 @@ test("the guest fetches each source once and keeps edits, moves and deletions lo
   assert.equal(loads,1);
 });
 
+test("a clean app profile exposes empty user and machine policy keys for notification",()=>{
+  const registry=profileRegistry({});
+  for (const view of [32,64]) for (const hive of ["HKEY_CURRENT_USER","HKEY_LOCAL_MACHINE"]) {
+    const key={view,hive,path:"Software\\Policies"};
+    assert.equal(registry.hasKey(key),true);
+    assert.equal(registry.enumerateKey(key,0),undefined);
+    assert.equal(registry.enumerateValue(key,0),undefined);
+    assert.equal(registry.hasKey({...key,path:key.path+"\\Nonexistent"}),false);
+  }
+});
+
 test("guest profile registry points to writable local folders in both views",()=>{
   const {storage}=installedFiles([{path:"C:\\Program Files\\app.exe",size:1}],
     async()=>assert.fail("unexpected program read"));

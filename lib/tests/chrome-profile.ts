@@ -41,6 +41,10 @@ export function profileRegistry(fonts: Record<string, string>,
     return node;
   }
   for (const view of [32,64] as const) {
+    // RegisterGPNotification opens the parent for KEY_NOTIFY even in
+    // a clean profile with no policy values installed.
+    for (const hive of ["HKEY_CURRENT_USER","HKEY_LOCAL_MACHINE"] as const)
+      lookup({hive,view,path:"Software\\Policies"},true);
     function setString(hive: RegistryKey["hive"], path: string, name: string, value: string) {
       const key = lookup({hive, view, path}, true)!;
       const bytes = new Uint8Array(Uint16Array.from(value + "\0", c => c.charCodeAt(0)).buffer);
