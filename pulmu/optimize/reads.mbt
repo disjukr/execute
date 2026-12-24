@@ -206,7 +206,18 @@ fn advance(s : @ir.Step, base : Int32, index : Int32) -> UInt64? {
 }
 
 ///|
-/// Only the single-page baseline may combine adjacent reads. Its
+/// A field group can include arithmetic that cannot fault, leave the
+/// block or observe memory. Address inputs are checked separately.
+fn between_fields(step : @ir.Step) -> Bool {
+  !step.barrier &&
+  !step.branches &&
+  step.event is None &&
+  step.stores.is_empty() &&
+  step.nodes.all(pure_integer)
+}
+
+///|
+/// Only the single-page baseline may combine nearby reads. Its
 /// guard covers the entire interval before translating the first
 /// address. If it crosses a page, replay from the first instruction.
 fn covered_reads(
@@ -219,15 +230,26 @@ fn covered_reads(
   let mut span = first.width.to_uint64()
   let mut displacement = 0UL
   for i = start + 1; i < steps.length(); i = i + 1 {
-    guard !steps[i - 1].branches &&
-      advance(steps[i - 1], first.base, first.index) is Some(delta_base) &&
-      scalar_read(steps[i]) is Some(next) &&
-      next.base == first.base &&
+    let previous = steps[i - 1]
+    guard !previous.branches &&
+      advance(previous, first.base, first.index) is Some(delta_base) else {
+      break
+    }
+    displacement += delta_base
+    // Integer work between loads needs no second snapshot. Its writes
+    // still participate in SSA and in the address check above.
+    let step = steps[i]
+    guard scalar_read(step) is Some(next) else {
+      if between_fields(step) {
+        continue
+      }
+      break
+    }
+    guard next.base == first.base &&
       next.index == first.index &&
       next.scale == first.scale else {
       break
     }
-    displacement += delta_base
     let delta = displacement + next.displacement - first.displacement
     // A gap extends only the single-page proof. Keep the original
     // offset and width of every load.
@@ -236,11 +258,16 @@ fn covered_reads(
       break
     }
     span = span.max(delta + next.width.to_uint64())
-    if offsets is Some(list) {
-      list.push(delta.to_int())
-    } else {
-      offsets = Some([0, delta.to_int()])
+    let list = match offsets {
+      Some(list) => list
+      None => []
     }
+    // Index offsets by instruction. A pure step has no Load to rewrite.
+    while list.length() < i - start {
+      list.push(0)
+    }
+    list.push(delta.to_int())
+    offsets = Some(list)
   }
   offsets.map(list => (first.ptr, list, span.to_int()))
 }

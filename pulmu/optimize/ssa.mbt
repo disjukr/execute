@@ -240,7 +240,7 @@ fn baseline_parts(
       steps[end - 2].nodes is [Float4(_, _, _, _, _, _), ..]) {
       continue
     }
-    if group_reads && end == start + 1 && end < steps.length() {
+    if group_reads && reads is None && end < steps.length() {
       reads = covered_reads(steps, start, group_fields)
     }
     if reads is Some((_, offsets, _)) && end - start < offsets.length() {

@@ -287,6 +287,36 @@ test "baseline groups contained reads but keeps all widths, offsets and fault bo
 }
 
 ///|
+test "baseline combines field loads across pure arithmetic with unchanged address inputs" {
+  // MOV EAX,[RBX] / INC EAX / ADD EAX,[RBX+4] / SHL EAX,1 / XOR EAX,[RBX+8]
+  let parts = @optimize.baseline(
+    sequence(b"\x8b\x03\xff\xc0\x03\x43\x04\xd1\xe0\x33\x43\x08"),
+    group_reads=true,
+  )
+  assert_eq(parts.length(), 1)
+  assert_true(parts[0].grouped_reads)
+  let accesses = parts[0].step.nodes.filter(n => {
+    n is Check(_, _, _, _) || n is Load(_, _, _)
+  })
+  assert_true(
+    accesses
+    is [Check(_, 12, false, false), Load(a, 0, 4), Load(b, 4, 4), Load(c, 8, 4)] &&
+    a == b &&
+    b == c,
+  )
+  for
+    code in [
+      b"\x8b\x03\xff\xc3\x03\x43\x04", // INC EBX
+       b"\x8b\x04\x8b\xff\xc1\x03\x44\x8b\x04", // INC ECX changes index
+       b"\x8b\x03\x89\x43\x04\x03\x43\x04", // intervening store
+       b"\x8b\x03\xf7\xf1\x03\x43\x04", // division may trap
+    ] {
+    let split = @optimize.baseline(sequence(code), group_reads=true)
+    assert_false(split[0].grouped_reads)
+  }
+}
+
+///|
 test "baseline guards a whole stack restore up to RET and respects replacement stack pointers" {
   let parts = @optimize.baseline(
     sequence(b"\x5b\x41\x5c\x5f\xc3"),
