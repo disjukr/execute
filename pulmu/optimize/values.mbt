@@ -150,6 +150,13 @@ fn Values::binary(
         return a
       }
       if a >= @ir.SLOTS {
+        let x = field_source(self.nodes, a, y)
+        if x != a {
+          if (self.bits(x).may & y.lnot()) == 0UL {
+            return x
+          }
+          return self.add(Bin(And, x, b))
+        }
         match self.nodes[a - @ir.SLOTS] {
           Bin(And, x, m) if self.constant(m) is Some(mask) =>
             return self.add(Bin(And, x, self.add(Literal(mask & y))))
@@ -242,12 +249,16 @@ fn Values::fold(self : Values, n : @ir.Node) -> Int32 {
         return a
       }
       if a >= @ir.SLOTS {
-        match self.nodes[a - @ir.SLOTS] {
+        let field = field_source(self.nodes, a, @ir.mask(w))
+        if field < @ir.SLOTS {
+          return self.add(SignExtend(field, w))
+        }
+        match self.nodes[field - @ir.SLOTS] {
           SignExtend(x, bits) =>
-            return if bits <= w { a } else { self.add(SignExtend(x, w)) }
+            return if bits <= w { field } else { self.add(SignExtend(x, w)) }
           Bin(And, x, b) if (self.bits(b).must & @ir.mask(w)) == @ir.mask(w) =>
             return self.add(SignExtend(x, w))
-          _ => ()
+          _ => return self.add(SignExtend(field, w))
         }
       }
     }

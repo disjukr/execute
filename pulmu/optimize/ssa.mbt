@@ -277,7 +277,7 @@ fn baseline_parts(
     if group_reads && reads is None && end < steps.length() {
       reads = covered_reads(steps, start, group_fields)
     }
-    if reads is Some((_, offsets, _)) && end - start < offsets.length() {
+    if reads is Some((offsets, _)) && end - start < offsets.length() {
       continue
     }
     let single_page = []
@@ -294,34 +294,42 @@ fn baseline_parts(
       } else {
         None
       }
+      let mut scratch = 0
       for i = start; i < end; i = i + 1 {
-        let offset = nodes.length()
+        scratch = scratch.max(steps[i].nodes.length())
+      }
+      let ids = FixedArray::make(scratch, 0)
+      let mut shared_ptr = -1
+      for i = start; i < end; i = i + 1 {
         fn resolve(id : Int32) -> Int32 {
           if id < @ir.SLOTS {
             args[id]
           } else {
-            id + offset
+            ids[id - @ir.SLOTS]
           }
         }
-        for n in steps[i].nodes {
+        for k, n in steps[i].nodes {
           if i == start &&
-            reads is Some((_, _, span)) &&
+            reads is Some((_, span)) &&
             n is Check(a, _, false, false) {
-            nodes.push(@ir.Node::Check(a, span, false, false))
+            shared_ptr = @ir.SLOTS + nodes.length()
+            ids[k] = shared_ptr
+            nodes.push(@ir.Node::Check(resolve(a), span, false, false))
             continue
           }
           if i > start &&
-            reads is Some((ptr, offsets, _)) &&
+            reads is Some((offsets, _)) &&
             i - start < offsets.length() &&
             redundant is Some(dead) {
             if n is Check(_, _, _, _) {
               dead[@ir.SLOTS + nodes.length()] = true
             } else if n is Load(_, _, width) {
-              nodes.push(@ir.Node::Load(ptr, offsets[i - start], width))
+              ids[k] = @ir.SLOTS + nodes.length()
+              nodes.push(@ir.Node::Load(shared_ptr, offsets[i - start], width))
               continue
             }
           }
-          nodes.push(map_inputs(n, resolve))
+          ids[k] = baseline_value(nodes, map_inputs(n, resolve))
         }
         if whole_iteration && !steps[i].stores.is_empty() {
           stores = steps[i].stores.map(s => {

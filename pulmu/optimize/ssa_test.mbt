@@ -458,6 +458,28 @@ test "sign extension consumes only the source field and keeps scalar read groups
 }
 
 ///|
+test "reading a just written field bypasses the rest of the register" {
+  for
+    bytes in [
+      b"\x88\xc8\x0f\xb6\xc0", // mov al,cl / movzx eax,al
+       b"\x88\xcc\x0f\xb6\xc4", // mov ah,cl / movzx eax,ah
+       b"\x66\x89\xc8\x0f\xb7\xc0", // mov ax,cx / movzx eax,ax
+       b"\x88\xd0\x88\xc8\x0f\xb6\xc0", // overwrite AL twice
+    ] {
+    let steps = sequence(bytes)
+    for parts in [@optimize.baseline(steps), @optimize.optimize(steps)] {
+      let nodes = parts[0].step.nodes
+      assert_true(nodes.filter(n => n is Bin(_, _, _)) is [Bin(And, 1, _)])
+    }
+  }
+  // AH still belongs to the incoming RAX after an AL write.
+  let steps = sequence(b"\x88\xc8\x0f\xb6\xc4")
+  for parts in [@optimize.baseline(steps), @optimize.optimize(steps)] {
+    assert_true(parts[0].step.nodes.any(n => n is Bin(Shr, _, _)))
+  }
+}
+
+///|
 test "alignment and disjoint masks survive integer calculations" {
   // and rax,-16 / add rax,8 / test al,7 / jz target
   let steps = sequence(b"\x48\x83\xe0\xf0\x48\x83\xc0\x08\xa8\x07\x74\x01")

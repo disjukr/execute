@@ -231,7 +231,7 @@ fn covered_reads(
   steps : Array[@ir.Step],
   start : Int32,
   group_fields : Bool,
-) -> (Int32, Array[Int32], Int32)? {
+) -> (Array[Int32], Int32)? {
   guard scalar_read(steps[start]) is Some(first) else { return None }
   let mut offsets : Array[Int32]? = None
   let mut span = first.width.to_uint64()
@@ -276,5 +276,5 @@ fn covered_reads(
     list.push(delta.to_int())
     offsets = Some(list)
   }
-  offsets.map(list => (first.ptr, list, span.to_int()))
+  offsets.map(list => (list, span.to_int()))
 }
