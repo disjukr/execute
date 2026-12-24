@@ -8,6 +8,7 @@ pub fn adapter(
   versioned~ : Bool = false,
   epoch_address~ : UInt64 = 0UL,
   cache_offset~ : Int32 = 0,
+  trace~ : Bool = false,
 ) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
@@ -59,8 +60,12 @@ pub fn adapter(
     m.op(8)
   }
   m.op(9)
+  let profile = trace && versioned
+  if profile {
+    m.move_globals()
+  }
   let exports = Code::new()
-  exports.op(9 + extra)
+  exports.op(9 + extra + (if profile { MOVE_COUNTERS } else { 0 }))
   exports.raw(
     b"\x04page\x00\x00\x04load\x00\x02\x05store\x00\x03\x04sync\x00\x04\x07restore\x00\x05\x04save\x00\x06\x04next\x00\x07",
   )
@@ -83,6 +88,9 @@ pub fn adapter(
   }
   exports.raw(b"\x06packed\x00")
   exports.op(9 + extra)
+  if profile {
+    exports.move_exports()
+  }
   m.op(7)
   m.payload(exports)
   let bodies = Code::new()
@@ -210,7 +218,7 @@ pub fn adapter(
   bodies.payload(next)
   bodies.payload(probe_page(cache_offset))
   for i in 0..<moves {
-    bodies.payload(move_access(i, cache_offset))
+    bodies.payload(move_access(i, cache_offset, profile))
   }
   if versioned {
     bodies.payload(direct_move())

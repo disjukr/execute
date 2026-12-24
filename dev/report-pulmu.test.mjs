@@ -31,10 +31,14 @@ test("linked timing estimates use local clock cost and leave unsampled images un
   }
   const a={thread:"A",image:"x.dll",tier:"tier1",calls:"25000",retired:"50000",
     timing:{samples:50,ns:3000,retired:450}};
-  writeFileSync(path,JSON.stringify({threads:[worker("A",20),worker("B",40)],
+  writeFileSync(path,JSON.stringify({threads:[{...worker("A",20),
+    transfers:{load1:0,store8:3,load16:4,split:1,pageFaults:1,tagHits:4,samePage:2}},worker("B",40)],
     entries:[a,a,{...a,thread:"B"},{...a,image:"y.dll",timing:undefined}]}));
   const result=report("--trace",path,"--timings");
   assert.equal(result.workers[0].interpreted,"2");
+  assert.equal(result.outlinedMoves.length,1);
+  assert.equal(result.outlinedMoves[0].attempts,7);
+  assert.equal(result.outlinedMoves[0].hitPercent,80);
   assert.deepEqual(result.bodies.map(b=>b.estimatedMs),[2,1]);
   assert.deepEqual(result.images.map(b=>b.estimatedMs),[2,0.5,null]);
   assert.deepEqual(result.transfers[0],{thread:"A",from:"tier1",to:"tier0",samples:50,avgNs:0});

@@ -7,6 +7,7 @@ export function pulmuTimings({threads,entries},limit) {
   if (!Array.isArray(threads) || !threads.some(t=>t.timings?.length===21))
     throw Error("Expected a standalone Pulmu trace with linked timing samples");
   const clocks=new Map(), workers=[], bodies=[], transfers=[], images=new Map();
+  const moves=[];
   const tiers=["tier0","tier1","tier2","aot"];
   const estimate=(clock,{samples,ns,calls})=>{
     const avgNs=samples ? Math.max(0,ns/samples-clock) : null;
@@ -20,6 +21,19 @@ export function pulmuTimings({threads,entries},limit) {
     const {prepared=0,pendingPrepared=0,batched=0,fullState=0,vectorState=0,systemState=0,liftedAttempts=0}=row.transfers??{};
     workers.push({thread,cpuMs,serviceMs,installMs,clockNs:clock,
       interpreted:String(BigInt(row.charged)-BigInt(row.retired)),prepared,pendingPrepared,batched,fullState,vectorState,systemState,liftedAttempts});
+    // The same adapter serves interpreter and compiled moves. Inlined
+    // and grouped operations bypass it, so these are a separate table.
+    const m=row.transfers;
+    if (m?.load1!==undefined) {
+      const sum=key=>[1,2,4,8,16].reduce((s,n)=>s+(m[key+n]??0),0);
+      const loads=sum("load"),stores=sum("store"),attempts=loads+stores;
+      const {unaligned=0,split=0,tagHits=0,readWriteHits=0,pageFaults=0,
+        codeWrites=0,samePage=0,sameStripe=0,readLocks=0}=m;
+      const successful=attempts-split-pageFaults;
+      if (attempts) moves.push({thread,attempts,loads,stores,unaligned,split,tagHits,
+        readWriteHits,pageFaults,codeWrites,samePage,sameStripe,readLocks,
+        hitPercent:successful ? 100*tagHits/successful : null});
+    }
     for (let i=0;i<4;i++) {
       const {calls,retired}=t[i];
       if (calls) bodies.push({thread,tier:tiers[i],calls,sampledRetired:retired,...estimate(clock,t[i])});
@@ -51,6 +65,7 @@ export function pulmuTimings({threads,entries},limit) {
   }));
   const rank=(a,b)=>(b.estimatedMs??-1)-(a.estimatedMs??-1);
   return {workers:workers.sort((a,b)=>b.cpuMs-a.cpuMs).slice(0,limit),
+    outlinedMoves:moves.sort((a,b)=>b.attempts-a.attempts).slice(0,limit),
     bodies:bodies.sort(rank).slice(0,limit),images:groups.sort(rank).slice(0,limit),
     transfers:transfers.sort((a,b)=>b.samples-a.samples).slice(0,limit)};
 }

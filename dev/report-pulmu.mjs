@@ -21,7 +21,7 @@ if (values.help) {
     "Sort traces by workerMs (default), calls, misses, retired, aot or traces. --functions also has skipped and shortBudget.\n"+
     "Totals include all matching rows.\n"+
     "pnpm report:pulmu --timings --trace pulmu.json [--limit N] [--json]\n"+
-    "Report sampled body and transition times per thread, tier and image.\n"+
+    "Report sampled body and transition times per thread, tier and image, plus outlined memory moves.\n"+
     "pnpm report:pulmu --coverage --trace pulmu.json [--runtime DIR] [--dll NAME] [--limit N] [--json]\n"+
     "Measure actual pack use and list the hottest dynamically executed RVAs. The runtime adds static page and function data.\n"+
     "pnpm report:pulmu --passes [--tier tier1|tier2|aot] [--rounds N] [--dll NAME] [--runtime DIR] [--json]\n"+
@@ -155,7 +155,8 @@ if (values.timings) {
   const result=pulmuTimings(data,limit);
   if (values.json) console.log(JSON.stringify(result));
   else {
-    console.log("Sampled linked execution only. Times subtract the thread's clock cost. Small samples can be noisy.");
+    console.log("Sampled linked timings subtract the thread's clock cost. Small samples can be noisy.");
+    if (result.outlinedMoves.length) console.log("Move totals cover outlined helpers across tiers. Hit rates exclude splits and faults.");
     for (const [name,rows] of Object.entries(result)) if (rows.length) {
       console.log(name);
       console.table(rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>

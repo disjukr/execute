@@ -275,12 +275,20 @@ export class PagedCpu {
   transfers() {
     if (!this.#samples || !this.#live.edgeCount) return;
     const read = i => Number(unsigned(this.#live.jitCounter(i)));
-    return {refills:read(4), revisits:read(5), revisited:read(6), samples:read(7),
+    const result = {refills:read(4), revisits:read(5), revisited:read(6), samples:read(7),
       restores:read(8), saves:read(9), loaded:read(10), stored:read(11),
       prepared:read(12), pendingPrepared:read(13), batched:read(14), fullState:read(15),
       vectorState:read(16), replays:read(17), partialReplays:read(18), liftedAttempts:read(19),
       systemState:read(20),
       trials:this.#trials, reverted:this.#reverted};
+    // The live adapter owns these globals. No shared guest memory or
+    // callbacks are needed for the optional outlined-move profile.
+    if (this.#env.aA) {
+      const keys = ["load1","load2","load4","load8","store1","store2","store4","store8","load16","store16",
+        "unaligned","split","tagHits","readWriteHits","pageFaults","codeWrites","samePage","sameStripe","readLocks"];
+      keys.forEach((key,i) => {result[key] = Number(this.#env["a"+String.fromCharCode(65+i)].value)});
+    }
+    return result;
   }
 
   drainEdges(visit) {

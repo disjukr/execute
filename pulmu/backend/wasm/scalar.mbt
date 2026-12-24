@@ -62,7 +62,7 @@ fn probe_page(cache_offset : Int32) -> Code {
 ///|
 /// Outlined moves use a typed Wasm call. A successful read returns its
 /// value, a write the alias bit. Failure returns a fault address instead.
-fn move_access(index : Int32, cache_offset : Int32) -> Code {
+fn move_access(index : Int32, cache_offset : Int32, trace : Bool) -> Code {
   let wide = index >= 8
   let write = index == 9 || (index >= 4 && index < 8)
   let width = if wide { 16 } else { 1 << (index & 3) }
@@ -74,12 +74,24 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
   } else {
     c.raw(b"\x01\x05\x7e")
   }
+  if trace {
+    c.count_move(index)
+    if width > 1 {
+      c.get(1)
+      c.lit((width - 1).to_uint64())
+      c.raw(b"\x83\xa7")
+      c.count_move(MOVE_UNALIGNED, condition=true)
+    }
+  }
   if width > 1 {
     c.get(1)
     c.lit(4095UL)
     c.op(0x83)
     c.lit((4096 - width).to_uint64())
     c.raw(b"\x56\x04\x40")
+    if trace {
+      c.count_move(MOVE_SPLIT)
+    }
     c.get(0)
     c.mem(0x29, 3, @ir.PC * 8)
     if wide {
@@ -96,6 +108,13 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
     c.raw(b"\x02\x40\x02\x40")
     c.cached_frame(cache_offset, 4, Some(access))
     c.set(3)
+    if trace {
+      c.count_move(MOVE_HIT)
+      c.get(4)
+      c.mem(0x29, 3, cache_offset)
+      c.raw(b"\x42\x03\x83\x42\x03\x51")
+      c.count_move(MOVE_SHARED_RIGHTS, condition=true)
+    }
     c.get(4)
     c.mem(0x29, 3, cache_offset + 1024)
     c.set(4)
@@ -106,6 +125,9 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
   c.raw(b"\x10\x00")
   c.tee(3)
   c.raw(b"\x42\x7f\x51\x04\x40")
+  if trace {
+    c.count_move(MOVE_FAULT)
+  }
   c.get(1)
   if wide {
     c.raw(b"\xfd\x12")
@@ -116,6 +138,14 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
   c.set(4)
   if cache_offset != 0 {
     c.op(0x0b)
+  }
+  if trace {
+    c.move_locality()
+    if write {
+      c.get(3)
+      c.raw(b"\xa7\x41\x01\x71")
+      c.count_move(MOVE_EXECUTABLE, condition=true)
+    }
   }
   c.get(3)
   if write {
@@ -160,6 +190,9 @@ fn move_access(index : Int32, cache_offset : Int32) -> Code {
     c.raw(b"\x04\x40")
     c.get(7)
     c.raw(b"\x42\x00\x0f\x0b\x0b")
+    if trace {
+      c.count_move(MOVE_READ_LOCK)
+    }
     c.spin(4, stamp=5)
     read()
     c.unlock(4, scratch=5, stamp=5)
