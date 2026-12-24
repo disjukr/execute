@@ -364,6 +364,9 @@ On a miss, each operand takes its usual permission and split checks
 until the read and write translations agree on the page and host frame.
 Back edges still publish the stripe periodically, and a write through
 an executable alias still ends the invocation.
+For a short pair of blocks on one code page, a fixed jump and a return
+edge can share an inner loop while the CPU owns that stripe. Both
+original entries handle shorter budgets and uncached accesses.
 
 For loops writing both stack and data, a nonblocking exchange can
 acquire a second stripe.

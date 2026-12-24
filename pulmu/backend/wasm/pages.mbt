@@ -128,6 +128,63 @@ fn Code::record_operand(
 }
 
 ///|
+/// Repeat a short pair of blocks while the entire record is covered
+/// and its stripe is ours. Both original labels stay available for
+/// independent entries, faults and budgets shorter than a whole trip.
+fn Code::record_cycle(
+  c : Code,
+  blocks : Array[@cfg.Block],
+  index : Int32,
+  depth : Int32,
+  span : (Int32, Int32),
+) -> Unit {
+  guard blocks.length() == 2 && c.batch && c.stripes is Single else { return }
+  let head = blocks[1 - index]
+  let tail = blocks[index]
+  let count = head.steps.length() + tail.steps.length()
+  // Only the last edge can be conditional. If both edges are fixed,
+  // emit one copy on the backward edge. Never skip an epoch check.
+  guard count <= 16 &&
+    head.pc >> 12 == tail.pc >> 12 &&
+    tail.successors.contains(head.pc) &&
+    @cfg.fixed_target(head.steps[head.steps.length() - 1]) == Some(tail.pc) &&
+    (index == 1 || @cfg.two_targets(tail)) else {
+    return
+  }
+  c.raw(b"\x02\x40")
+  c.get(SECOND_WORD)
+  c.raw(b"\x50\x0d\x00")
+  c.get(SECOND_WORD)
+  c.lit(1UL)
+  c.op(0x7c)
+  c.get(OWNER)
+  c.raw(b"\x52\x0d\x00")
+  c.loop_limit(count)
+  c.raw(b"\x03\x40")
+  c.value(@ir.PC)
+  c.address(head.pc)
+  c.raw(b"\x52\x0d\x01")
+  c.get(FUEL)
+  c.get(LOOP_LIMIT)
+  c.raw(b"\x54\x0d\x01")
+  // record_span excluded changes of base, barriers and traps. Keep
+  // the original operand widths and the order of all loads and stores.
+  c.pinned = true
+  for b in [head, tail] {
+    for part in @optimize.baseline(b.steps) {
+      c.step(
+        part.step,
+        depth + 2,
+        part.end - part.start,
+        span=Some(span),
+        owned=true,
+      )
+    }
+  }
+  c.raw(b"\x0c\x00\x0b\x0b")
+}
+
+///|
 fn Code::page_tag(self : Code) -> Unit {
   self.get(TARGET)
   self.lit(4095UL)

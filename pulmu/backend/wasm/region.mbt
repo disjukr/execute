@@ -949,6 +949,9 @@ pub fn emit(
       c.with_index(0x0c, depth)
       continue
     }
+    if looping && span is Some(field) {
+      c.record_cycle(blocks, index, depth, field)
+    }
     c.link(
       exit,
       terminal,
