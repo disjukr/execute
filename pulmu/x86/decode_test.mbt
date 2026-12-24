@@ -57,6 +57,20 @@ test "all truncations, including trailing SIB and immediates" {
   }
   let overlong = b"\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x90"
   assert_true(failure(overlong) is Some(TooLong))
+  // MOV r64,imm64 can run out of input and instruction bytes at
+  // different points. Even an unaligned offset can use all 15 bytes.
+  let wide = b"\xcc\x48\x48\x48\x48\x48\x48\x48\xb8\x01\x02\x03\x04\x05\x06\x07\x88"
+  let valid = @x86.decode(wide, 2)
+  assert_eq(valid.len, 15)
+  assert_true(valid.op == Move(Reg(0), Imm(0x8807060504030201UL)))
+  for size in 8..<=16 {
+    let result = failure(wide[1:1 + size].to_owned())
+    if size < 15 {
+      assert_true(result is Some(Truncated))
+    } else {
+      assert_true(result is Some(TooLong))
+    }
+  }
   assert_true(@x86.decode(b"\xf0\x01\x10", 0).locked)
   assert_true(@x86.decode(b"\x48\x87\x08", 0).locked)
   assert_false(@x86.decode(b"\x48\x87\xc8", 0).locked)

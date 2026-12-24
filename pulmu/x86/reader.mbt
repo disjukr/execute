@@ -30,11 +30,28 @@ fn Reader::byte(self : Reader) -> Int32 raise DecodeError {
 
 ///|
 fn Reader::imm(self : Reader, bits : Int32) -> UInt64 raise DecodeError {
-  let mut n = 0UL
-  for i = 0; i < bits; i = i + 8 {
-    n = n | (self.byte().to_uint64() << i)
+  if bits == 8 {
+    return self.byte().to_uint64()
   }
-  n
+  let at = self.pos
+  let width = bits >> 3
+  let left = 15 - (at - self.begin)
+  let available = self.code.length() - at
+  // The first missing byte wins. At byte 16 the architectural limit
+  // precedes the fetch, including when the input ends at byte 15.
+  if at < 0 || available < width || left < width {
+    if at < 0 || available < left {
+      raise Truncated
+    }
+    raise TooLong
+  }
+  self.pos += width
+  match bits {
+    16 => self.code.unsafe_read_uint16_le(at).to_uint64()
+    32 => self.code.unsafe_read_uint32_le(at).to_uint64()
+    64 => self.code.unsafe_read_uint64_le(at)
+    _ => abort("invalid immediate width")
+  }
 }
 
 ///|
