@@ -330,6 +330,13 @@ compilation finishes. The extra diagnostic run records the Pulmu request
 counts under `pulmu.trace.baseline`. Use the Helltaker commands below
 to include graphics, multiple active guest threads and shared pages.
 
+Each JSON sample also records `slices`, `p95SliceMs` and `maxSliceMs`.
+These are the number of execution slices, the 95th percentile and the
+longest wall time between normal CPU checkpoints, including the last
+partial slice. Gaps include scheduling, message delivery and installation.
+The engine summary takes medians across launches. For programs that
+finish in a single slice both values equal the execution time.
+
 The `--controls` cases need Zig. Compare `jump-near` with `jump-far`
 to move the same loop across a code page without accessing the stack.
 `call-near` moves the leaf in `cycle` onto its caller's page. `cmp-fit`,

@@ -123,5 +123,9 @@ export async function launch({module,cpuCompiler,run,create},file,libraries,prob
   const a=middle[0],b=middle.at(-1);
   const ns=middle.length>=3 && b.charged-a.charged>=charged*.4
     ? (b.ms-a.ms)*1e6/(b.charged-a.charged) : null;
-  return {charged,setupMs:first-begin,executionMs:end-first,totalMs:end-begin,middleNs:ns};
+  // Time between ordinary CPU checkpoints, including the final partial
+  // slice. Reuse the existing samples so the timed path stays identical.
+  const gaps=slices.map(({ms},i)=>(slices[i+1]?.ms ?? end)-ms).sort((a,b)=>a-b);
+  return {charged,setupMs:first-begin,executionMs:end-first,totalMs:end-begin,middleNs:ns,
+    slices:gaps.length,p95SliceMs:gaps[Math.ceil(gaps.length*.95)-1],maxSliceMs:gaps.at(-1)};
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Compare the shipping process adapters with identical
-// Windows programs. No Pulmu broker, higher-tier compiler or DLL pack.
+// Windows programs. No higher-tier compiler or DLL pack.
 // The in-process control compiles synchronously. --async uses the
 // production broker for each CPU and a fresh pool for each launch.
 import assert from "node:assert/strict";
@@ -38,7 +38,8 @@ function median(values) {
 function summarize(samples) {
   const ms=median(samples.map(s=>s.executionMs));
   return {ms,madMs:median(samples.map(s=>Math.abs(s.executionMs-ms))),
-    middleNs:median(samples.map(s=>s.middleNs)),samples};
+    middleNs:median(samples.map(s=>s.middleNs)),
+    p95SliceMs:median(samples.map(s=>s.p95SliceMs)),maxSliceMs:median(samples.map(s=>s.maxSliceMs)),samples};
 }
 
 async function compare(name,file,sample,rounds,detail,reverse) {
@@ -82,7 +83,7 @@ const {values:options,positionals}=parseArgs({allowPositionals:true,options:{
   browser:{type:"boolean"},async:{type:"boolean"},handlers:{type:"boolean"},interpreter:{type:"boolean"},detail:{type:"boolean"},help:{type:"boolean"},
 }});
 if (options.help) {
-  console.log("node dev/bench-tier1.mjs [--kwemu DIR] [--pulmu DIR] [--rounds N] [--detail] [--peer] [--browser] [--interpreter] [--out JSON] [--all | --controls | --cold | --startup | --fanout | --scene | --handlers | CASE...]\n"+
+  console.log("node dev/bench-tier1.mjs [--kwemu DIR] [--pulmu DIR] [--rounds N] [--detail] [--peer] [--browser] [--async | --interpreter] [--out JSON] [--all | --controls | --cold | --startup | --fanout | --scene | --handlers | CASE...]\n"+
     "Both directories must be built with --with-tests. Omit to use the Windows development runtimes.\n"+
     "--detail uses wat2wasm for a separate call-count run. --all runs "+fixtures.join(", ")+".\n"+
     "--browser measures the same binaries in a dedicated headless Chrome worker.\n"+
