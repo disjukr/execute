@@ -125,6 +125,7 @@ priv enum Action {
   Address(Int32, Int32, UInt64, UInt64)
   AluReg(@x86.Alu, Int32, Int32, Int32)
   AluImm(@x86.Alu, Int32, UInt64, Int32)
+  CarryAlu(@x86.Alu, Int32, Int32, UInt64, Int32, FlagUse)
   Calculate(@x86.Alu, Int32, Int32, UInt64, Int32)
   TestReg(Int32, UInt64, Int32)
   TestJump(Int32, UInt64, Int32, Bool, UInt64, UInt64)
@@ -245,6 +246,10 @@ fn prepare(ins : @x86.Instruction, pc : UInt64, next : UInt64) -> Action {
       is (And | Or | Xor | Add | Sub | Cmp | Test) => AluReg(op, i, j, w)
     Binary(op, Reg(i), Imm(n)) if op
       is (And | Or | Xor | Add | Sub | Cmp | Test) => AluImm(op, i, n, w)
+    Binary(op, Reg(i), Reg(j)) if op is (Adc | Sbb) =>
+      CarryAlu(op, i, j, 0UL, w, AllFlags)
+    Binary(op, Reg(i), Imm(n)) if op is (Adc | Sbb) =>
+      CarryAlu(op, i, -1, n, w, AllFlags)
     Push(Reg(i)) if w == 64 => Push(pc, next, i)
     Pop(Reg(i)) if w == 64 => Pop(pc, i)
     Extend(Reg(i), Reg(j), bits, signed) if w >= 32 =>
@@ -426,11 +431,13 @@ fn combine_transfers(steps : Array[Action], exit : Exit) -> Unit {
 /// if every path to a fault, branch or observer passes through another
 /// full flag definition. Even INC and DEC preserve the previous carry.
 fn simplify_flags(steps : Array[Action]) -> Unit {
-  let mut overwritten = false
+  let mut demand = FlagUse::AllFlags
   for i = steps.length() - 1; i >= 0; i = i - 1 {
     match steps[i] {
       AluReg(op, dst, src, w) => {
-        if overwritten {
+        if demand is OnlyCarry {
+          steps[i] = CarryAlu(op, dst, src, 0UL, w, OnlyCarry)
+        } else if demand is NoFlags {
           steps[i] = if op is (Test | Cmp) {
             Nop
           } else {
@@ -444,10 +451,12 @@ fn simplify_flags(steps : Array[Action]) -> Unit {
             steps[i] = Clear(dst, keep)
           }
         }
-        overwritten = true
+        demand = NoFlags
       }
       AluImm(op, dst, n, w) => {
-        if overwritten {
+        if demand is OnlyCarry {
+          steps[i] = CarryAlu(op, dst, -1, n, w, OnlyCarry)
+        } else if demand is NoFlags {
           steps[i] = if op is (Test | Cmp) {
             Nop
           } else {
@@ -457,8 +466,21 @@ fn simplify_flags(steps : Array[Action]) -> Unit {
           // Subtracting zero preserves the value and clears OF/AF/CF.
           steps[i] = TestReg(dst, @ir.mask(w), w)
         }
-        overwritten = true
+        demand = NoFlags
       }
+      CarryAlu(op, dst, src, n, w, _) => {
+        if !(demand is AllFlags) {
+          steps[i] = CarryAlu(op, dst, src, n, w, demand)
+        }
+        demand = OnlyCarry
+      }
+      Unary(op, dst, w) if op is (Inc | Dec) =>
+        if demand is AllFlags {
+          demand = OnlyCarry
+        } else {
+          let kind : @x86.Alu = if op is Inc { Add } else { Sub }
+          steps[i] = Calculate(kind, dst, -1, 1UL, w)
+        }
       Copy(_, _, _)
       | CopyWide(_, _)
       | ClearWide(_)
@@ -468,7 +490,7 @@ fn simplify_flags(steps : Array[Action]) -> Unit {
       | Extend(_, _, _, _, _)
       | Nop
       | Unary(Not, _, _) => ()
-      _ => overwritten = false
+      _ => demand = AllFlags
     }
   }
 }
@@ -643,6 +665,10 @@ fn[M : ReplayMemory] Cpu::replay(
         binary(v, op, dst, bits, v[dst] & @ir.mask(bits), v[src])
       AluImm(op, dst, n, bits) =>
         binary(v, op, dst, bits, v[dst] & @ir.mask(bits), n)
+      CarryAlu(op, dst, src, n, bits, demand) => {
+        let rhs = if src < 0 { n } else { v[src] }
+        carry_alu(v, op, dst, rhs, bits, demand)
+      }
       TestReg(dst, mask, bits) => {
         set_szp(v, v[dst] & mask, bits)
         clear_carries(v)

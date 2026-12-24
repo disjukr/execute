@@ -63,6 +63,12 @@ fn prepared_state(
         binary(op, dst)
       }
       AluImm(op, dst, _, _) => binary(op, dst)
+      CarryAlu(op, dst, src, _, _, _) => {
+        if src >= 0 {
+          read(src)
+        }
+        binary(op, dst)
+      }
       AluLoad(_, op, dst, base, _, _) => {
         address(base)
         binary(op, dst)

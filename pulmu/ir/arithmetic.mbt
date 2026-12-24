@@ -35,6 +35,18 @@ fn Step::alu(
   bits : Int32,
 ) -> Unit {
   let zero = self.lit(0UL)
+  if left == right && op is Sbb {
+    // SBB r,r turns the incoming carry into a zero or all-ones mask.
+    // Both low bytes have even parity. CF itself is unchanged.
+    let one = self.lit(1UL)
+    self.write(dst, self.bin(Sub, zero, CF), bits)
+    self.put(PF, one)
+    self.put(AF, CF)
+    self.put(ZF, self.bin(Xor, CF, one))
+    self.put(SF, CF)
+    self.put(OF, zero)
+    return
+  }
   if left == right && op is (Xor | Sub | Cmp) {
     if op != Cmp {
       self.write(dst, zero, bits)
@@ -96,6 +108,13 @@ fn Step::alu(
       } else {
         Bin(Lt, result, left)
       }
+    } else if !subtract && left == right {
+      // Doubling shifts the top bit into CF regardless of carry-in.
+      Bit(left, bits - 1)
+    } else if bits < 64 {
+      // Inputs were narrowed before the operation. Its extra bit is
+      // the carry for ADC and the sign of the exact difference for SBB.
+      Bit(value, bits)
     } else if subtract {
       Borrow(left, right, cin)
     } else {

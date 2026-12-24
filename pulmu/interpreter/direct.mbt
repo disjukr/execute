@@ -183,6 +183,55 @@ fn binary(
 }
 
 ///|
+priv enum FlagUse {
+  AllFlags
+  OnlyCarry
+  NoFlags
+}
+
+///|
+/// ADC/SBB always consume the old carry. A preceding ordinary ALU
+/// instruction can also use this path if only its carry is needed.
+fn carry_alu(
+  v : FixedArray[UInt64],
+  op : @x86.Alu,
+  dst : Int32,
+  rhs : UInt64,
+  w : Int32,
+  demand : FlagUse,
+) -> Unit {
+  let mask = @ir.mask(w)
+  let a = v[dst] & mask
+  let b = rhs & mask
+  let cin = if op is (Adc | Sbb) { v[@ir.CF] } else { 0UL }
+  let sub = op is (Sub | Cmp | Sbb)
+  let value = match op {
+    Adc => a + b + cin
+    Sbb => a - b - cin
+    _ => binary_result(op, a, b)
+  }
+  let r = value & mask
+  if !(op is (Cmp | Test)) {
+    write_gpr(v, dst, w, r)
+  }
+  if demand is NoFlags {
+    return
+  }
+  v[@ir.CF] = if sub {
+    @flags.borrow(a, b, cin != 0UL).to_uint64()
+  } else if op is (Add | Adc) {
+    @flags.carry(a, b, mask, cin != 0UL).to_uint64()
+  } else {
+    0UL
+  }
+  if demand is AllFlags {
+    set_szp(v, r, w)
+    v[@ir.AF] = @ir.auxiliary(a, b, r)
+    v[@ir.OF] = @ir.overflow(a, b, r, w - 1, sub)
+  }
+}
+
+///|
 #inline
 fn clear_carries(v : FixedArray[UInt64]) -> Unit {
   v[@ir.CF] = 0UL
@@ -719,6 +768,13 @@ fn Cpu::direct(
         return Faulted
       }
       signed_product(v, i, a, b, w)
+    }
+    Binary(op, Reg(i), src) if op is (Adc | Sbb) => {
+      let rhs = self.source(bus, src, w, next)
+      if self.stop is ReadFault(_) {
+        return Faulted
+      }
+      carry_alu(v, op, i, rhs, w, AllFlags)
     }
     Binary(op, dst, src) if op is (And | Or | Xor | Add | Sub | Cmp | Test) => {
       let mask = @ir.mask(w)
