@@ -583,6 +583,11 @@ let baseline_hints : Array[Int32] = []
 const INDIRECT_HINT : Int32 = 1 << 24
 
 ///|
+/// On a sweep every visited PC is a root. One hint preserves the
+/// original visit count without copying the entire list twice.
+const SWEEP_HINT : Int32 = 1 << 25
+
+///|
 /// A pending baseline has no callable entry. Its original image is
 /// nevertheless available for private, epoch-checked inlining.
 fn Page::baseline_candidate(self : Page, pc : UInt64) -> Bool {
@@ -600,9 +605,14 @@ pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
     return -1
   }
   let heat = cell.val
-  // A first sweep can bind a private template with per-entry arguments.
-  // Its bindings and the reuse table belong to this interpreter.
-  if heat <= 1 || (bind && image.many_returns() && page.visits.length() >= 32) {
+  // A regular sequence of non-returning blocks can be verified from
+  // page bytes alone. A table of callees can instead bind a private
+  // template, whose per-entry arguments belong to this interpreter.
+  let sweep = heat == 1 &&
+    !image.many_returns() &&
+    @interpreter.first_sweep(page.visits, image)
+  if (heat <= 1 && !sweep) ||
+    (bind && image.many_returns() && page.visits.length() >= 32) {
     return -1
   }
   // A single-page job cannot borrow a hot neighbor. Emit that private
@@ -629,12 +639,15 @@ pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
   product.starts.clear()
   product.starts.push(root)
   baseline_hints.clear()
+  if sweep {
+    baseline_hints.push(SWEEP_HINT | (root - image.base).to_int())
+  }
   for pc, visits in page.visits {
     if visits.val >= 2 {
       baseline_hints.push((pc - image.base).to_int())
-      if pc != root && warmed_together(visits.val, heat) {
-        product.starts.push(pc)
-      }
+    }
+    if pc != root && (sweep || warmed_together(visits.val, heat)) {
+      product.starts.push(pc)
     }
   }
   let mut private_target = false
@@ -672,7 +685,8 @@ pub fn apply_baseline_hint(hint : Int32) -> Unit {
     if product.observed is None {
       product.observed = Some(Map([]))
     }
-    product.observed.unwrap()[pc] = Ref(2)
+    let visits = if (hint & SWEEP_HINT) != 0 { 1 } else { 2 }
+    product.observed.unwrap()[pc] = Ref(visits)
   }
 }
 

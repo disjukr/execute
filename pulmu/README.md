@@ -243,6 +243,9 @@ It gives live Tier 1 requests priority over speculative optimization.
 Workers translate at an arbitrary base with no guest memory or register
 imports. Matching in-flight jobs share work only after comparing the
 complete instruction bytes, profile, execution mode and memory layout.
+On the second pass over a regular sequence of blocks the worker can
+verify the sequence from its offsets and original bytes. One marker
+distinguishes these first-pass observations from repeated branches.
 Private templates stay with the CPU that verified their bindings. If a
 hot call or return crosses a page, the CPU can emit a private region
 including the other page's instructions even when its translation is
