@@ -19,6 +19,9 @@ fn eval_float4(
 
 ///|
 fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
+  if self.bus is Some({ copies: Some(counters), .. }) {
+    counters[11] += 1UL
+  }
   let count = @ir.SLOTS + step.nodes.length()
   if count > self.values.length() {
     self.values = self.values.make_and_blit(
@@ -265,6 +268,7 @@ pub fn Cpu::run(
         run.check_at = next
       }
       self.ensure_state(bus, run.banks)
+      let before = retired
       if run.repeat is Some(series) {
         let counting = threshold > 0 && count != COMPILING
         let credit = if counting {
@@ -284,6 +288,9 @@ pub fn Cpu::run(
             let n = self.repeat_local(
               bus, image, run, pc, span, limit, counting,
             )
+            if n != 0UL && bus.copies is Some(counters) {
+              record_replay(counters, count, run, n, n)
+            }
             retired += n
             if retired == budget || !(self.stop is Budget) {
               return retired
@@ -303,6 +310,15 @@ pub fn Cpu::run(
         run.visits.val = count + 1
       }
       let n = self.replay(bus, image, run, self)
+      if bus.copies is Some(counters) {
+        record_replay(
+          counters,
+          count,
+          run,
+          retired - before + n,
+          retired - before,
+        )
+      }
       retired += n
       if retired == budget || !(self.stop is Budget) {
         return retired

@@ -25,6 +25,33 @@ pub(all) struct Bus {
 }
 
 ///|
+/// Trace-only totals. Count retired work including partial blocks, never
+/// the nominal size of an interrupted replay. Shared accounting for
+/// repeated memory spans and collapsed arithmetic iterations.
+fn record_replay(
+  counters : FixedArray[UInt64],
+  count : Int32,
+  run : Run,
+  retired : UInt64,
+  batched : UInt64,
+) -> Unit {
+  counters[4] += retired
+  if count == COMPILING {
+    counters[5] += retired
+  }
+  counters[6] += batched
+  if run.banks == @ir.ALL_STATE {
+    counters[7] += retired
+  } else if run.banks != @ir.SCALAR_STATE {
+    counters[8] += retired
+  }
+  counters[9] += 1UL
+  if retired < run.size {
+    counters[10] += 1UL
+  }
+}
+
+///|
 fn Cpu::release(self : Cpu) -> Unit {
   if self.held && self.bus is Some(bus) {
     if self.high_lock != 0UL {

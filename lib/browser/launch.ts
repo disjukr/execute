@@ -129,7 +129,10 @@ export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
      /** Linked transfers are sampled. Register traffic counts 64-bit slots. */
      transfers?:{refills:number; revisits:number; revisited:number; samples:number;
-       restores:number; saves:number; loaded:number; stored:number; trials:number; reverted:number};
+       restores:number; saves:number; loaded:number; stored:number; trials:number; reverted:number;
+       /** Retired by prepared Tier 0 blocks. Pending, batched and bank counts are overlapping subsets. */
+       prepared:number; pendingPrepared:number; batched:number; fullState:number; vectorState:number;
+       replays:number; partialReplays:number; liftedAttempts:number};
      edges?:{source:string;target:string;tier:number;samples:number;retired:number}[];
      /** Asynchronous baseline requests per CPU. Delivery includes queue
       * and compilation. Link delay includes time parked after receipt. */

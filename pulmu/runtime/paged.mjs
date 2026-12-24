@@ -260,6 +260,8 @@ export class PagedCpu {
     const read = i => Number(unsigned(this.#live.jitCounter(i)));
     return {refills:read(4), revisits:read(5), revisited:read(6), samples:read(7),
       restores:read(8), saves:read(9), loaded:read(10), stored:read(11),
+      prepared:read(12), pendingPrepared:read(13), batched:read(14), fullState:read(15),
+      vectorState:read(16), replays:read(17), partialReplays:read(18), liftedAttempts:read(19),
       trials:this.#trials, reverted:this.#reverted};
   }
 
