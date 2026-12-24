@@ -289,7 +289,7 @@ pub fn Cpu::run(
           if count >= 3 &&
             self.bus is Some(_) &&
             warm is Some(page) &&
-            cached is Some(Decoded(_)) {
+            cached is Some(_) {
             page.record(pc, v)
           }
         } else {

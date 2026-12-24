@@ -48,6 +48,7 @@ priv enum Action {
   Unary(@x86.Alu, Int32, Int32)
   AluLoad(UInt64, @x86.Alu, Int32, Int32, UInt64, Int32)
   CompareMem(UInt64, @x86.Alu, Int32, UInt64, Int32, UInt64)
+  Lifted(UInt64)
   Other(UInt64, UInt64, @x86.Instruction)
 }
 
@@ -189,15 +190,31 @@ fn WarmPage::record(self : WarmPage, pc : UInt64, visits : Ref[Int32]) -> Unit {
   let mut at = pc
   let mut branches = false
   let steps = []
-  while at - self.image.base < 4096UL &&
-        self.image.known(at) is Some(Decoded(ins)) {
-    let next = at + ins.len.to_uint64()
-    steps.push(prepare(self.image, ins, at, next))
-    if ins.op is (Jump(_) | JumpIf(_, _) | Ret(_) | Call(_) | Indirect(_, _)) {
-      branches = true
-      break
+  while at - self.image.base < 4096UL && self.image.known(at) is Some(fetched) {
+    match fetched {
+      Lifted(step) => {
+        if step.branches || step.event is Some(_) {
+          break
+        }
+        // The compiler may discard the graph after promotion. Keep only
+        // its location so this run never extends the graph's lifetime.
+        steps.push(Lifted(at))
+        at = step.next
+      }
+      Decoded(ins) => {
+        let next = at + ins.len.to_uint64()
+        steps.push(prepare(self.image, ins, at, next))
+        if ins.op
+          is (Jump(_) | JumpIf(_, _) | Ret(_) | Call(_) | Indirect(_, _)) {
+          branches = true
+          break
+        }
+        at = next
+      }
     }
-    at = next
+  }
+  if steps.is_empty() {
+    return
   }
   let run = {
     visits,
@@ -212,7 +229,7 @@ fn WarmPage::record(self : WarmPage, pc : UInt64, visits : Ref[Int32]) -> Unit {
 /// The caller reserves enough budget for the whole run. Commit PC at
 /// the boundary, a faulting instruction, or a store to executable memory.
 fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
-  let v = self.values
+  let mut v = self.values
   for i, step in run.steps {
     match step {
       Copy(dst, src, mask) => v[dst] = v[src] & mask
@@ -305,6 +322,22 @@ fn Cpu::replay(self : Cpu, bus : Bus, image : @ir.Image, run : Run) -> UInt64 {
       Go(target) => {
         v[@ir.PC] = target
         return i.to_uint64() + 1UL
+      }
+      Lifted(pc) => {
+        v[@ir.PC] = pc
+        guard image.known(pc) is Some(Lifted(step)) else {
+          return i.to_uint64()
+        }
+        let ok = self.execute(step)
+        self.release()
+        if !ok {
+          return i.to_uint64()
+        }
+        if self.stop is CodeChanged {
+          return i.to_uint64() + 1UL
+        }
+        // A larger graph may have grown the temporary register file.
+        v = self.values
       }
       Other(pc, next, ins) => {
         v[@ir.PC] = pc
