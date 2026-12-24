@@ -195,6 +195,12 @@ test "an exit can skip only flags killed before the next possible observation" {
   let one = plan(b"\x83\xf8\x03\x74\x03\x11\xd6\xcc\x13\x0b\xcc").unwrap()
   assert_eq(one.arm, Some(5UL))
   assert_true(one.live.any(p => p.0 == @ir.CF))
+  // MOV on the fallthrough kills EAX but CMP never wrote it. Only the
+  // taken ADD can discard flags. The fallthrough load can still fault.
+  let taken = plan(b"\x83\xf8\x03\x74\x05\x89\xd0\x8b\x03\xcc\x01\xf2\xcc").unwrap()
+  assert_eq(taken.arm, Some(10UL))
+  assert_eq(taken.needed, 2)
+  assert_true(taken.late.any(p => p.0 == @ir.OF))
   assert_true(plan(b"\x83\xf8\x03\xeb\x00\x13\x0b\xcc") is None)
   assert_true(plan(b"\x83\xf8\x03\xeb\x00\x9f\xcc") is None)
   // ADD EAX,3 / JMP / MOV EAX,EDX / ADD EDX,ESI. A copy of the

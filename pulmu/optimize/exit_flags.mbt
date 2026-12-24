@@ -87,7 +87,9 @@ pub fn exit_flags(
     return None
   }
   let mut target = -1
+  let mut written = 0
   for (slot, id) in s.writes {
+    written = written | write_bit(slot)
     if slot == @ir.PC {
       target = id
     }
@@ -96,31 +98,30 @@ pub fn exit_flags(
   let mut mask = 0
   let mut needed = 0
   let mut arm = None
-  // For a conditional branch use the intersection if both arms kill
-  // flags. Never assume anything about a missing or foreign target.
+  // Only count results this fragment actually produced. A register
+  // move on one arm must not obscure the flag savings on the other.
   for pc in block.successors {
     guard pc >> 12 == block.pc >> 12 && labels.get(pc) is Some(dst) else {
       continue
     }
     let next = blocks[dst]
-    let dead = replaced(next.steps)
-    if dead == 0 {
+    let dead = replaced(next.steps) & written
+    let common = if mask == 0 { dead } else { mask & dead }
+    // Keep a guarded single arm when extending the plan to both
+    // destinations would leave too few results to pay for the guard.
+    if common.popcnt() < 3 {
       continue
     }
     if mask != 0 {
-      mask = mask & dead
       arm = None
-    } else {
-      mask = dead
-      if closed {
-        arm = Some(pc)
-      }
+    } else if closed {
+      arm = Some(pc)
     }
+    mask = common
     needed = needed.max(next.steps.length())
   }
   guard mask != 0 else { return None }
   let late = s.writes.filter(p => (write_bit(p.0) & mask) != 0)
-  guard late.length() >= 3 else { return None }
   let live = s.writes.filter(p => (write_bit(p.0) & mask) == 0)
   let early = FixedArray::make(@ir.SLOTS + s.nodes.length(), false)
   fn mark(id : Int32) -> Int32 {
