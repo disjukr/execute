@@ -24,7 +24,8 @@ test("pack coverage distinguishes host shortcuts, mixed tiers, active pages and 
   const runtime=fixture(t), path=join(runtime,"trace.json");
   const image={name:"test.dll",functions:[{rva:4096,end:4128,names:["loop"]}],
     pages:[{base:4096,entries:[0,16],missing:[16]}]};
-  writeFileSync(join(runtime,"tests/pulmu-libraries.json"),JSON.stringify({images:[image]}));
+  const variant={name:"alternate/TEST.DLL",functions:[],pages:[{base:8192,entries:[0],missing:[]}]};
+  writeFileSync(join(runtime,"tests/pulmu-libraries.json"),JSON.stringify({images:[image,variant]}));
   const entry=(rva,cache,retired,image="TEST.DLL")=>({image,rva,cache,calls:"1",retired,tier:cache?"aot":"tier1"});
   writeFileSync(path,JSON.stringify({entries:[
     entry(4096,"aot",12),entry(4096,undefined,2,"test.dll"),entry(4112,undefined,8),
@@ -32,7 +33,7 @@ test("pack coverage distinguishes host shortcuts, mixed tiers, active pages and 
     entry(10,undefined,80,""),{...entry(12288,"aot",0),calls:"0"},
   ]}));
   const result=report("--coverage","--trace",path,"--runtime",runtime,"--limit","2","--dll","test");
-  assert.deepEqual(result.total,{image:"Total",pages:2,planned:1,hitPages:1,entries:3,hitEntries:1,
+  assert.deepEqual(result.total,{image:"Total",pages:2,planned:2,hitPages:1,entries:3,hitEntries:1,
     calls:"4",hits:"1",retired:"24",aot:"12",percent:50});
   assert.equal(result.host,"900");
   assert.equal(result.unattributed,"80");

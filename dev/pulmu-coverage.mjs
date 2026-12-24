@@ -13,8 +13,12 @@ export function pulmuCoverage({entries}, {runtime, matches=()=>true, limit=20}={
     const builtin=!app?.only && read(join(runtime,"tests/pulmu-libraries.json"));
     if (!app && !builtin) throw Error("Missing standalone Pulmu build report");
     for (const image of [...(builtin?.images??[]),...(app?.images??[])]) {
-      const pages=new Map(image.pages.map(page=>[page.base,page]));
-      catalog.set(leaf(image.name),{pages,functions:image.functions});
+      // Several bundled variants can have the same mapped name (e.g.
+      // dxgi.dll and d3d11/dxgi.dll). A trace only supplies a basename.
+      // Report the union of possible pages and keep actual hits separate.
+      const name=leaf(image.name);
+      if (!catalog.has(name)) catalog.set(name,[]);
+      catalog.get(name).push({pages:new Map(image.pages.map(page=>[page.base,page])),functions:image.functions});
     }
   }
   let host=0n, unattributed=0n;
@@ -43,7 +47,7 @@ export function pulmuCoverage({entries}, {runtime, matches=()=>true, limit=20}={
     for (const pc of sites.values()) {
       const base=pc.rva-pc.rva%4096;
       pages.add(base);
-      if (build?.pages.has(base)) packed.add(base);
+      if (build?.some(item=>item.pages.has(base))) packed.add(base);
       if (pc.hits>0n) { used.add(base); ++blocks; }
       calls+=pc.calls;
       hits+=pc.hits;
@@ -61,11 +65,15 @@ export function pulmuCoverage({entries}, {runtime, matches=()=>true, limit=20}={
   for (const row of rows) for (const key of Object.keys(total)) if (key!=="image") total[key]+=row[key];
   total.percent=percent(total.aot,total.retired);
   const unserved=missing.sort((a,b)=>desc(a.missed,b.missed)).slice(0,limit).map(({image,rva,missed})=>{
-    const build=catalog.get(image), page=build?.pages.get(rva-rva%4096);
-    const fn=build?.functions.findLast(fn=>rva>=fn.rva && (fn.rva===rva || rva<fn.end));
-    const plan=!build ? "image" : !page ? "page" : page.missing?.includes(rva%4096) ? "excluded" :
-      page.entries.includes(rva%4096) ? "root" : "interior";
-    return {image,rva:"0x"+rva.toString(16),...(runtime && {plan,fn:fn?.names?.[0]??""}),missed};
+    const build=catalog.get(image), base=rva-rva%4096;
+    const owners=build?.filter(item=>item.pages.has(base))??[];
+    const pages=owners.map(item=>item.pages.get(base));
+    const names=owners.map(({functions})=>functions.findLast(fn=>
+      rva>=fn.rva && (fn.rva===rva || rva<fn.end))?.names?.[0]).filter(Boolean);
+    const plan=!build ? "image" : !owners.length ? "page" :
+      pages.some(p=>p.entries.includes(rva%4096) && !p.missing?.includes(rva%4096)) ? "root" :
+      pages.some(p=>p.missing?.includes(rva%4096)) ? "excluded" : "interior";
+    return {image,rva:"0x"+rva.toString(16),...(runtime && {plan,fn:[...new Set(names)].join("|")}),missed};
   });
   return {rows,total,unserved,host,unattributed};
 }
