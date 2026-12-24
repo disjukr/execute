@@ -12,7 +12,7 @@
 fn register_transfer(cache_offset : Int32) -> Code {
   let c = Code::new(short_access=true, versioned=true)
   // 5 stripe, 6 host pointer, 7 remaining bytes, 8 stamp, 9 register.
-  c.raw(b"\x02\x04\x7e\x01\x7f")
+  c.raw(b"\x03\x04\x7e\x01\x7f\x11\x7e")
   for direction in 0..<4 {
     let load = direction == 0 || direction == 3
     c.get(2)
@@ -43,6 +43,9 @@ fn register_transfer(cache_offset : Int32) -> Code {
     c.get(5)
     c.mem(0x29, 3, cache_offset + 1024)
     c.set(5)
+    if load {
+      c.sample_transfer(direction == 3)
+    }
     c.spin(5, stamp=8)
     c.raw(b"\x03\x40")
     c.get(3)
@@ -100,4 +103,60 @@ fn register_transfer(cache_offset : Int32) -> Code {
   }
   c.raw(b"\x42\x00\x0b")
   c
+}
+
+///|
+/// As with grouped loads in a JIT, stage all words before updating
+/// the registers. A changed, owned or saturated stripe falls through
+/// to the original locked loop, with the descriptor still intact.
+fn Code::sample_transfer(c : Code, returning : Bool) -> Unit {
+  // Up to sixteen register words, then an optional return address.
+  // Generation checks may fail before or after any of the loads.
+  fn visit(emit : (Int32) -> Unit) -> Unit {
+    c.raw(b"\x02\x40")
+    for i in 0..<16 {
+      if i > 0 {
+        c.get(7)
+        c.lit((8 * i).to_uint64())
+        c.raw(b"\x51\x0d\x00")
+      }
+      emit(i)
+    }
+    c.op(0x0b)
+  }
+  c.raw(b"\x02\x40")
+  c.get(5)
+  c.start_generation(5, 8)
+  visit(fn(i) {
+    c.get(6)
+    c.mem(0x29, 0, 8 * i)
+    c.set(10 + i)
+  })
+  if returning {
+    c.get(6)
+    c.get(7)
+    c.op(0x7c)
+    c.mem(0x29, 0, 0)
+    c.set(26)
+  }
+  c.end_sample(word=5, generation=8)
+  c.raw(b"\x45\x0d\x00")
+  visit(fn(i) {
+    c.get(4)
+    c.get(3)
+    if i != 0 {
+      c.lit((4 * i).to_uint64())
+      c.op(0x88)
+    }
+    c.raw(b"\xa7\x41\x0f\x71")
+    c.get(10 + i)
+    c.raw(b"\xfb\x0e\x02")
+  })
+  if returning {
+    c.get(4)
+    c.with_index(0x41, @ir.PC)
+    c.get(26)
+    c.raw(b"\xfb\x0e\x02")
+  }
+  c.raw(b"\x42\x01\x0f\x0b")
 }
