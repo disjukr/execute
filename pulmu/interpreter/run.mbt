@@ -237,7 +237,19 @@ pub fn Cpu::run(
         (packed is Some(bits) && linked(bits, pc)) {
         break
       }
-      if threshold > 0 {
+      if run.induction is Some(series) {
+        let room = (budget - retired) / size
+        let limit = if threshold > 0 && room > (threshold - count).to_uint64() {
+          (threshold - count).to_uint64()
+        } else {
+          room
+        }
+        let extra = series.skip(self.values, limit)
+        retired += extra * size
+        if threshold > 0 {
+          run.visits.val = count + extra.to_int() + 1
+        }
+      } else if threshold > 0 {
         run.visits.val = count + 1
       }
       let n = self.replay(bus, image, run)

@@ -24,6 +24,7 @@ priv struct Run {
   size : UInt64
   branches : Bool
   exit : Exit
+  induction : Induction?
 }
 
 ///|
@@ -404,6 +405,11 @@ fn WarmPage::record(
   if transfers {
     combine_transfers(steps)
   }
+  let induction = if exit is Branch(_, 5, target) && target == pc {
+    induction(steps)
+  } else {
+    None
+  }
   simplify_flags(steps)
   let run = {
     visits,
@@ -411,6 +417,7 @@ fn WarmPage::record(
     size: steps.length().to_uint64() + branches.to_uint64(),
     branches,
     exit,
+    induction,
   }
   group[pos & 127] = Some(run)
   true
