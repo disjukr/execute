@@ -136,6 +136,41 @@ fn write_gpr(v : FixedArray[UInt64], i : Int32, w : Int32, n : UInt64) -> Unit {
 }
 
 ///|
+#inline
+fn set_szp(v : FixedArray[UInt64], r : UInt64, w : Int32) -> Unit {
+  v[@ir.PF] = (((r & 255UL).popcnt() & 1) == 0).to_uint64()
+  v[@ir.SF] = r >> (w - 1)
+  v[@ir.ZF] = (r == 0UL).to_uint64()
+}
+
+///|
+/// IMUL with a destination register needs only the low half and the
+/// overflow bit. Use unsigned magnitudes for 64 bits, including INT64_MIN.
+fn signed_product(
+  v : FixedArray[UInt64],
+  i : Int32,
+  a : UInt64,
+  b : UInt64,
+  w : Int32,
+) -> Unit {
+  let sign = 1UL << (w - 1)
+  let x = (a ^ sign) - sign
+  let y = (b ^ sign) - sign
+  let product = x * y
+  let overflow = if w == 64 {
+    let ax = if x >= sign { 0UL - x } else { x }
+    let ay = if y >= sign { 0UL - y } else { y }
+    let bound = if (x ^ y) >= sign { sign } else { sign - 1UL }
+    ay != 0UL && ax > bound / ay
+  } else {
+    ((product & @ir.mask(w)) ^ sign) - sign != product
+  }
+  write_gpr(v, i, w, product)
+  v[@ir.CF] = overflow.to_uint64()
+  v[@ir.OF] = v[@ir.CF]
+}
+
+///|
 /// The versioned adapter takes an XMM slot number for a full-width
 /// transfer. Split operands still use the lifted two-page checks.
 fn Cpu::wide_move(
@@ -330,6 +365,78 @@ fn Cpu::direct(
         return Faulted
       }
     }
+    SetIf(cc, Reg(i)) => write_gpr(v, i, 8, taken(v, cc).to_uint64())
+    Unary(op, Reg(i)) if op is (Inc | Dec | Neg | Not) => {
+      let mask = @ir.mask(w)
+      let x = v[i] & mask
+      if op is Not {
+        write_gpr(v, i, w, x ^ mask)
+      } else {
+        let a = if op is Neg { 0UL } else { x }
+        let b = if op is Neg { x } else { 1UL }
+        let sub = !(op is Inc)
+        let r = (if sub { a - b } else { a + b }) & mask
+        write_gpr(v, i, w, r)
+        set_szp(v, r, w)
+        if op is Neg {
+          v[@ir.CF] = (x != 0UL).to_uint64()
+        }
+        v[@ir.AF] = @ir.auxiliary(a, b, r)
+        v[@ir.OF] = @ir.overflow(a, b, r, w - 1, sub)
+      }
+    }
+    Shift(kind, Reg(i), count, None) if kind is (Left | Right | Arithmetic) => {
+      let mask = @ir.mask(w)
+      let x = v[i] & mask
+      let raw = match count {
+        Reg(j) => v[j]
+        Imm(n) => n
+        _ => return Graph
+      }
+      let n = raw.to_int() & (if w == 64 { 63 } else { 31 })
+      if n == 0 {
+        // The destination is still written, including EAX zero extension.
+        write_gpr(v, i, w, x)
+      } else {
+        let sign = 1UL << (w - 1)
+        let src = if kind is Arithmetic { (x ^ sign) - sign } else { x }
+        let r = match kind {
+          Left => (x << n) & mask
+          Arithmetic =>
+            (src.reinterpret_as_int64() >> n).reinterpret_as_uint64() & mask
+          _ => x >> n
+        }
+        let carry = if kind is Left {
+          if n > w {
+            0UL
+          } else {
+            (x >> (w - n)) & 1UL
+          }
+        } else {
+          (src >> (n - 1)) & 1UL
+        }
+        write_gpr(v, i, w, r)
+        set_szp(v, r, w)
+        v[@ir.CF] = carry
+        v[@ir.OF] = if n == 1 {
+          v[@ir.SF] ^ (if kind is Left { carry } else { x >> (w - 1) })
+        } else {
+          0UL
+        }
+        v[@ir.AF] = 0UL
+      }
+    }
+    SignedProduct(Reg(i), left, right) => {
+      let a = self.source(bus, left, w, next)
+      if self.stop is ReadFault(_) {
+        return Faulted
+      }
+      let b = self.source(bus, right, w, next)
+      if self.stop is ReadFault(_) {
+        return Faulted
+      }
+      signed_product(v, i, a, b, w)
+    }
     Binary(op, dst, src) if op is (And | Or | Xor | Add | Sub | Cmp | Test) => {
       let mask = @ir.mask(w)
       let a = match dst {
@@ -367,9 +474,7 @@ fn Cpu::direct(
       if dst is Reg(i) && !(op is (Cmp | Test)) {
         v[i] = if w >= 32 { r } else { (v[i] & mask.lnot()) | r }
       }
-      v[@ir.PF] = (((r & 255UL).popcnt() & 1) == 0).to_uint64()
-      v[@ir.SF] = r >> (w - 1)
-      v[@ir.ZF] = (r == 0UL).to_uint64()
+      set_szp(v, r, w)
       if op is (Cmp | Sub | Add) {
         let sub = !(op is Add)
         v[@ir.CF] = (if sub { a < b } else { r < a }).to_uint64()
