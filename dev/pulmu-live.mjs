@@ -45,7 +45,9 @@ export function tier1Assets(runtime,manifest,overrides,{tier0=false,interpreter=
   // Only the worker comparison needs a warm translator. A broker with
   // no pool still supports asynchronous compilation of local Wasm bytes.
   if (tier0 || interpreter || mode==="sync" || mode==="module")
-    server=Buffer.from(server.toString().replace("createPulmuBaselineBroker(compilePage)","createPulmuBaselineBroker()"));
+    server=Buffer.from(server.toString()
+      .replace("createPulmuBaselineBroker(compilePage,notifyCpu)","createPulmuBaselineBroker(undefined,notifyCpu)")
+      .replace("createPulmuBaselineBroker(compilePage)","createPulmuBaselineBroker()"));
   if (mode) {
     // Keep every comparison on the same process image and promotion
     // policy. Only the asynchronous compiler client changes.
