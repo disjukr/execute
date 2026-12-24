@@ -161,6 +161,7 @@ export class PagedCpu {
   #shortBudget = 0n;
   #repairs = 0n;
   #timed = false;
+  #measured = false;
   #trials = 0;
   #reverted = 0;
   constructor(module, { space, frame = 0n, maximum, lock = null, lockMask = 0n, versionedLocks = false, longMode = true, ...options }) {
@@ -200,6 +201,8 @@ export class PagedCpu {
     if (this.#warmup || options.tier === 0) {
       this.#live = this.#compiler.connect(frame, maximum, this.#env, this.#options.shared, options.trace, space.codeVersion);
       if (this.#live && options.trace) this.#samples = [];
+      if (this.#samples && options.sampleClock)
+        this.#measured = this.#compiler.connectClock(options.sampleClock, true);
       if (this.#live && options.linked !== false) this.#next = this.#compiler.next;
       this.#warmGroups = !!this.#next && (options.tier === 0
         ? longMode && !options.reference
@@ -239,7 +242,10 @@ export class PagedCpu {
     for (let i = 0; i < (this.#samples?.length ?? 0); ++i) {
       const calls = unsigned(this.#live.jitMetric(i, 0));
       if (!calls) continue;
+      const count = this.#measured && Number(unsigned(this.#live.jitMetric(i, 5)));
       result.push({ ...this.#samples[i], instance: i, calls, retired: unsigned(this.#live.jitMetric(i, 1)),
+        ...(count && { timing: {samples:count, ns:Number(unsigned(this.#live.jitMetric(i, 6))),
+          retired:Number(unsigned(this.#live.jitMetric(i, 7)))} }),
         longest: unsigned(this.#live.jitMetric(i, 2)), misses: unsigned(this.#live.jitMetric(i, 3)),
         shortBudget: unsigned(this.#live.jitMetric(i, 4)) });
     }
@@ -251,6 +257,16 @@ export class PagedCpu {
     const calls = read(0), baseline = read(1), tier2Retired = read(2), precompiledRetired = read(3);
     return { calls, retired: baseline + tier2Retired + precompiledRetired, tier2Retired, precompiledRetired,
       misses: this.#misses, shortBudget: this.#shortBudget, repairs: this.#repairs };
+  }
+
+  // Summable across CPUs with different sample counts. These are
+  // observed intervals, including the cost of a clock read.
+  timings() {
+    if (!this.#measured) return;
+    const read = i => Number(unsigned(this.#live.sampleMetric(i)));
+    const windows = Array.from({length:21}, (_, i) => ({samples:read(i*2),ns:read(i*2+1)}));
+    for (let i = 0; i < 4; ++i) Object.assign(windows[i], {retired:read(42+i),calls:read(46+i)});
+    return windows;
   }
 
   // Register traffic is exact. Edges are sampled in the linked

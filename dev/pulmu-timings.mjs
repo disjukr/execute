@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT
+// Report linked execution only. These are sampled elapsed intervals on
+// a worker thread. Page discovery, guest waits and host calls are outside
+// the linked dispatcher. Never scale an absent sample or mix clock rates
+// between threads.
+export function pulmuTimings({threads,entries},limit) {
+  if (!Array.isArray(threads) || !threads.some(t=>t.timings?.length===21))
+    throw Error("Expected a standalone Pulmu trace with linked timing samples");
+  const clocks=new Map(), workers=[], bodies=[], transfers=[], images=new Map();
+  const tiers=["tier0","tier1","tier2","aot"];
+  const estimate=(clock,{samples,ns,calls})=>{
+    const avgNs=samples ? Math.max(0,ns/samples-clock) : null;
+    return {samples,avgNs,estimatedMs:samples && calls!==undefined ? avgNs*calls/1e6 : null};
+  };
+  for (const row of threads) {
+    const {thread,timings:t,cpuMs,serviceMs,installMs}=row;
+    if (!t || t.length!==21) continue;
+    const clock=t[20].samples ? t[20].ns/t[20].samples : 0;
+    clocks.set(thread,clock);
+    const {prepared=0,pendingPrepared=0,batched=0,fullState=0,vectorState=0,liftedAttempts=0}=row.transfers??{};
+    workers.push({thread,cpuMs,serviceMs,installMs,clockNs:clock,
+      interpreted:String(BigInt(row.charged)-BigInt(row.retired)),prepared,pendingPrepared,batched,fullState,vectorState,liftedAttempts});
+    for (let i=0;i<4;i++) {
+      const {calls,retired}=t[i];
+      if (calls) bodies.push({thread,tier:tiers[i],calls,sampledRetired:retired,...estimate(clock,t[i])});
+      for (let j=0;j<4;j++) {
+        const edge=t[4+i*4+j];
+        if (!edge.samples) continue;
+        const {samples,avgNs}=estimate(clock,edge);
+        transfers.push({thread,from:tiers[i],to:tiers[j],samples,avgNs});
+      }
+    }
+  }
+  for (const entry of entries) {
+    if (!clocks.has(entry.thread)) continue;
+    const {thread,image="<anonymous>",timing}=entry;
+    const tier=entry.cache==="host" ? "host" : entry.tier;
+    const key=JSON.stringify([thread,image,tier]);
+    let group=images.get(key);
+    if (!group) images.set(key,group={thread,image,tier,calls:0n,retired:0n,ns:0,samples:0,sampledRetired:0});
+    group.calls+=BigInt(entry.calls);
+    group.retired+=BigInt(entry.retired);
+    if (!timing) continue;
+    group.samples+=timing.samples;
+    group.ns+=timing.ns;
+    group.sampledRetired+=timing.retired;
+  }
+  const groups=Array.from(images.values(),({calls,retired,ns,samples,...group})=>({
+    ...group,calls:String(calls),retired:String(retired),
+    ...estimate(clocks.get(group.thread),{ns,samples,calls:Number(calls)}),
+  }));
+  const rank=(a,b)=>(b.estimatedMs??-1)-(a.estimatedMs??-1);
+  return {workers:workers.sort((a,b)=>b.cpuMs-a.cpuMs).slice(0,limit),
+    bodies:bodies.sort(rank).slice(0,limit),images:groups.sort(rank).slice(0,limit),
+    transfers:transfers.sort((a,b)=>b.samples-a.samples).slice(0,limit)};
+}

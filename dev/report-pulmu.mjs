@@ -5,13 +5,14 @@ import { parseArgs } from "node:util";
 import { pulmuPipeline } from "../lib/pulmu/compile.js";
 import { replayPasses } from "./pulmu-passes.mjs";
 import { pulmuCoverage } from "./pulmu-coverage.mjs";
+import { pulmuTimings } from "./pulmu-timings.mjs";
 import { windowsTestRuntime } from "./windows-test-runtime.mjs";
 
 const {values} = parseArgs({options:{
   runtime:{type:"string"}, trace:{type:"string"}, since:{type:"string"}, dll:{type:"string"},
   functions:{type:"boolean"}, sort:{type:"string"}, limit:{type:"string"},
   passes:{type:"boolean"}, tier:{type:"string"}, rounds:{type:"string"},
-  coverage:{type:"boolean"}, json:{type:"boolean"}, help:{type:"boolean"},
+  coverage:{type:"boolean"}, timings:{type:"boolean"}, json:{type:"boolean"}, help:{type:"boolean"},
 }});
 if (values.help) {
   console.log("pnpm report:pulmu [--runtime DIR | --trace pulmu.json [--since START] [--functions] [--sort KEY] [--limit N]] [--dll NAME] [--json]\n"+
@@ -19,12 +20,16 @@ if (values.help) {
     "--since compares two pulmuSnapshot() files from the same session. Only active instances are counted.\n"+
     "Sort traces by workerMs (default), calls, misses, retired, aot or traces. --functions also has skipped and shortBudget.\n"+
     "Totals include all matching rows.\n"+
+    "pnpm report:pulmu --timings --trace pulmu.json [--limit N] [--json]\n"+
+    "Report sampled body and transition times per thread, tier and image.\n"+
     "pnpm report:pulmu --coverage --trace pulmu.json [--runtime DIR] [--dll NAME] [--limit N] [--json]\n"+
     "Measure actual pack use and list the hottest dynamically executed RVAs. The runtime adds static page and function data.\n"+
     "pnpm report:pulmu --passes [--tier tier1|tier2|aot] [--rounds N] [--dll NAME] [--runtime DIR] [--json]\n"+
     "Recompile standalone packed entries with one optional pass disabled at a time (default aot, 3 rounds).");
   process.exit(0);
 }
+if (values.timings && (!values.trace || values.coverage || values.functions || values.sort || values.dll || values.since))
+  throw Error("--timings requires one complete --trace file");
 if (values.coverage && (!values.trace || values.functions || values.sort))
   throw Error("--coverage needs --trace and ranks missed RVAs by retired instructions");
 if (values.runtime && values.trace && !values.coverage) throw Error("Choose a test build or an execution trace");
@@ -146,6 +151,19 @@ const runtime = values.trace ? undefined : values.runtime ?? windowsTestRuntime(
 const path = values.trace ?? join(runtime,"tests/pulmu-libraries.json");
 const read = path => JSON.parse(readFileSync(path));
 const data = values.since === undefined ? read(path) : interval(read(values.since),read(path));
+if (values.timings) {
+  const result=pulmuTimings(data,limit);
+  if (values.json) console.log(JSON.stringify(result));
+  else {
+    console.log("Sampled linked execution only. Times subtract the thread's clock cost. Small samples can be noisy.");
+    for (const [name,rows] of Object.entries(result)) if (rows.length) {
+      console.log(name);
+      console.table(rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>
+        [key,typeof value==="number" && !Number.isInteger(value) ? Number(value.toFixed(2)) : value]))));
+    }
+  }
+  process.exit(0);
+}
 if (values.coverage) {
   const result=pulmuCoverage(data,{runtime:values.runtime,matches,limit});
   if (values.json) console.log(JSON.stringify(result,(_,v)=>typeof v==="bigint" ? String(v) : v));

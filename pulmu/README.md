@@ -144,6 +144,21 @@ mode, for example `--engine one=worker@1=build/pulmu-process` and
 `--engine two=worker@2=build/pulmu-process`. Guest CPU pressure and the
 queue length can still reduce concurrency below that cap.
 
+With `--trace-pulmu`, the standalone CPU samples execution time at
+irregular intervals inside the linked dispatcher. Run
+`node dev/report-pulmu.mjs --timings --trace path/to/pulmu.json --limit 12`
+to see worker totals, bodies by tier and image, and the time between
+successive bodies. The report subtracts the average cost of a clock
+read on that thread. An estimate multiplies the mean sampled interval
+by the corresponding call count. Missing estimates have no samples.
+
+The Tier 0 timing covers warm re-entry. Host calls, scheduling gaps
+between slices, page discovery, compilation and installation are outside
+the sampled intervals. Transfers include dispatcher accounting in the
+instrumented build. AOT totals include host shortcuts, which have their
+own image rows. Compare the sample counts before drawing conclusions
+about small differences. Worker times overlap and can include stalls.
+
 ### Local application packs
 
 After a traced launch, select hot executable pages from an application

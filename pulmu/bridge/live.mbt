@@ -9,6 +9,9 @@ priv struct Sample {
   mut longest : UInt64
   mut misses : UInt64
   mut short : UInt64
+  mut samples : UInt64
+  mut ns : UInt64
+  mut measured : UInt64
 }
 
 ///|
@@ -138,6 +141,7 @@ priv struct Live {
   records : Array[Sample]
   edges : Array[UInt64]
   mut clock : FuncRef[() -> Double]?
+  mut timer : DispatchTimer?
   assessed : Array[(UInt64, Trial)]
 }
 
@@ -226,6 +230,7 @@ pub fn connect(
     records: [],
     edges: [],
     clock: None,
+    timer: None,
     assessed: [],
     counters: if trace {
       Some(FixedArray::make(8, 0UL))
@@ -1067,6 +1072,9 @@ fn install_entry(
         longest: 0UL,
         misses: 0UL,
         short: 0UL,
+        samples: 0UL,
+        ns: 0UL,
+        measured: 0UL,
       }
       l.records.push(s)
       Some(s)
@@ -1139,6 +1147,9 @@ pub fn jit_metric(index : Int32, slot : Int32) -> UInt64 {
     1 => s.retired
     3 => s.misses
     4 => s.short
+    5 => s.samples
+    6 => s.ns
+    7 => s.measured
     _ => s.longest
   }
 }
@@ -1462,6 +1473,12 @@ pub fn run_chain(
   let mut previous = start
   let links = l.links
   let mut tick = l.tick
+  let timer = l.timer
+  if timer is Some(t) {
+    // Time transfers within this call only. A syscall, park or host
+    // scheduling delay between invocations belongs to neither body.
+    t.previous = -1
+  }
   let mut resident = false
   // Only the direct epoch source can validate a transition without
   // consulting the frame. Keep the interpreter's registers live until
@@ -1506,6 +1523,11 @@ pub fn run_chain(
       // Keep a chain of compiled hits in one typed loop. Only resume
       // the mixed dispatcher when the next link needs resolution.
       for current = entry {
+        let started = if timer is Some(t) {
+          t.begin(current.target.tier)
+        } else {
+          -1.0
+        }
         let count = if current.account &&
           budget - retired >= MIN_TIMED &&
           current.target.trial is Some(t) &&
@@ -1519,6 +1541,9 @@ pub fn run_chain(
             current.arg,
             budget - retired,
           )
+        }
+        if started >= 0.0 && timer is Some(t) {
+          t.finish(started, current.target.tier, count, current.target.sample)
         }
         if current.account {
           l.account(current, count)
@@ -1560,7 +1585,11 @@ pub fn run_chain(
       l.edge_epoch = epoch
       break
     }
+    let started = if timer is Some(t) { t.begin(0) } else { -1.0 }
     let n = l.revisit(w, image, budget - retired, resident, continuous)
+    if started >= 0.0 && timer is Some(t) {
+      t.finish(started, 0, n, None)
+    }
     // A valid instruction can fault without retiring. Only promotion
     // at the initial PC means the entry needs dispatcher assistance.
     if n == 0UL && l.cpu.stop is Promote {

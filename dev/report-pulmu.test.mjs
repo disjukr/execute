@@ -20,6 +20,28 @@ function report(...args) {
     {encoding:"utf8",windowsHide:true,stdio:"pipe"}));
 }
 
+test("linked timing estimates use local clock cost and leave unsampled images unpriced", t=>{
+  const path=join(fixture(t),"trace.json");
+  function worker(thread,clock) {
+    const timings=Array.from({length:21},()=>({samples:0,ns:0}));
+    timings[1]={calls:50000,samples:100,retired:900,ns:6000};
+    timings[8]={samples:50,ns:500};
+    timings[20]={samples:100,ns:clock*100};
+    return {thread,timings,charged:"9007199254740994",retired:"9007199254740992",cpuMs:10,serviceMs:2,installMs:1};
+  }
+  const a={thread:"A",image:"x.dll",tier:"tier1",calls:"25000",retired:"50000",
+    timing:{samples:50,ns:3000,retired:450}};
+  writeFileSync(path,JSON.stringify({threads:[worker("A",20),worker("B",40)],
+    entries:[a,a,{...a,thread:"B"},{...a,image:"y.dll",timing:undefined}]}));
+  const result=report("--trace",path,"--timings");
+  assert.equal(result.workers[0].interpreted,"2");
+  assert.deepEqual(result.bodies.map(b=>b.estimatedMs),[2,1]);
+  assert.deepEqual(result.images.map(b=>b.estimatedMs),[2,0.5,null]);
+  assert.deepEqual(result.transfers[0],{thread:"A",from:"tier1",to:"tier0",samples:50,avgNs:0});
+  assert.equal(report("--trace",path,"--timings","--limit","1").workers.length,1);
+  assert.throws(()=>report("--trace",path,"--timings","--since",path));
+});
+
 test("pack coverage distinguishes host shortcuts, mixed tiers, active pages and unserved blocks", t=>{
   const runtime=fixture(t), path=join(runtime,"trace.json");
   const image={name:"test.dll",functions:[{rva:4096,end:4128,names:["loop"]}],

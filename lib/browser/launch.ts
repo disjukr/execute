@@ -127,6 +127,8 @@ export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean; inline?:boolean; forward?:boolean;
      cache?:"joined"|"memory"|"disk"; metrics?:PulmuMetrics}
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
+     /** Body timings for tiers 0..3, then 4x4 transitions in source order, then clock overhead. */
+     timings?:{samples:number; ns:number; calls?:number; retired?:number}[];
      /** Linked transfers are sampled. Register traffic counts 64-bit slots. */
      transfers?:{refills:number; revisits:number; revisited:number; samples:number;
        restores:number; saves:number; loaded:number; stored:number; trials:number; reverted:number;
@@ -142,6 +144,7 @@ export type PulmuEvent = {group:number; pid:number} & (
      /** Cumulative samples by translation, on exit and periodically during execution.
       * traced is the subset retired by a cycle or inline path. */
     entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string; linked:boolean;
+       timing?:{samples:number; ns:number; retired:number};
        /** Median ns per retired instruction in long runs of the same entry. */
        trial?:{before:number; after:number; reverted:boolean};
        /** Bundled DLLs can report hot interior RVAs. Unlinked pack entries

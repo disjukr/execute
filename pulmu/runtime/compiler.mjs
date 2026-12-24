@@ -78,14 +78,15 @@ export class Compiler {
   // generation source disables linked execution on both adapters.
   get next() { return this.#next; }
 
-  connectClock(clock) {
-    if (!this.#vm.connectClock) return false;
+  connectClock(clock, sampling = false) {
+    const connect = sampling ? this.#vm.connectSampleClock : this.#vm.connectClock;
+    if (!connect) return false;
     // (module (import "e" "t" (func (result f64))) (export "t" (func 0)))
     Compiler.#clock ??= new WebAssembly.Module(Uint8Array.of(
       0,97,115,109,1,0,0,0, 1,5,1,96,0,1,124,
       2,7,1,1,101,1,116,0,0, 7,5,1,1,116,0,0));
     const {t} = new WebAssembly.Instance(Compiler.#clock,{e:{t:clock}}).exports;
-    this.#vm.connectClock(t);
+    connect(t);
     return true;
   }
 

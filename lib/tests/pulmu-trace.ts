@@ -25,8 +25,9 @@ export function collectPulmu(target: object) {
       return Array.from(reports, ([thread,t]) => {
         const entries = details.get(thread)?.entries ?? [];
         const attributed = entries.reduce((n,e) => n + e.retired,0n);
-        return {thread,final:t.final,cpuMs:t.cpuMs,pulmuMs:t.pulmuMs,serviceMs:t.serviceMs,
+        return {thread,final:t.final,cpuMs:t.cpuMs,pulmuMs:t.pulmuMs,serviceMs:t.serviceMs,installMs:t.installMs,
           ...(t.baseline && {baseline:t.baseline}),
+          ...(t.timings && {timings:t.timings}),
           ...(t.transfers && {transfers:t.transfers,edges:details.get(thread)?.edges}),
           entries:entries.length,charged:String(t.charged),retired:String(t.retired),attributed:String(attributed)};
       });
@@ -39,7 +40,7 @@ export function collectPulmu(target: object) {
         thread, instance:e.instance ?? instance, image:e.image, rva:e.rva, pc:String(e.pc), tier:e.tier, cache:e.cache, linked:e.linked,
         calls:String(e.calls), retired:String(e.retired), misses:String(e.misses), traced:String(e.traced),
         skipped:String(e.skipped ?? 0), shortBudget:String(e.shortBudget ?? 0),
-        longest:String(e.longest), elapsed:e.elapsed, trial:e.trial,
+        longest:String(e.longest), elapsed:e.elapsed, trial:e.trial, timing:e.timing,
         training:e.training && {...e.training,balance:String(e.training.balance)},
       }))).flat().sort((a,b) => b.elapsed-a.elapsed);
     },
