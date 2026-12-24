@@ -43,6 +43,11 @@ fn Code::step(
   if step.barrier && !rmw {
     self.raw(b"\xfe\x03\x00")
   }
+  let repeat_reads = grouped_reads &&
+    self.shared &&
+    !self.batch &&
+    cycle is Some({ header, .. }) &&
+    header > 0
   let mut i = 0
   let mut sampled = false
   let mut field_access = false
@@ -55,6 +60,15 @@ fn Code::step(
   }
   while i < step.nodes.length() {
     if cycle is Some(plan) && i == plan.header {
+      if repeat_reads {
+        // The header immediately follows the only check. A read-only
+        // cycle has no other memory access, trap or callback.
+        self.get(FUEL)
+        self.set(ACQUIRED_FUEL)
+        self.loop_limit(count)
+        self.sample_group(step, @ir.SLOTS + i - 1, repeat=true)
+        sampled = true
+      }
       self.raw(b"\x03\x40")
     }
     if self.aliases is Some(table) && table[i] != 0 {
@@ -306,7 +320,13 @@ fn Code::step(
     self.value(plan.target)
     self.address(step.pc)
     self.op(0x51)
-    if owned {
+    if repeat_reads {
+      // This atomic observation is the next iteration's read. A
+      // changed stripe ends the cycle with the current trip committed.
+      self.end_sample(word=LOCK_HIGH, generation=CARRY_OUT)
+      self.op(0x71)
+    }
+    if owned || repeat_reads {
       self.get(FUEL)
       self.lit(count.to_uint64())
       self.op(0x7d)

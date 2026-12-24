@@ -326,6 +326,13 @@ always use the exclusive path. Generated page keys
 include the sharing mode, so modules compiled for four-byte words
 cannot enter a versioned process.
 
+When a read-only Tier 1 loop checks one invariant group of fields,
+it can reuse the sample on the next trip if an atomic read still sees
+the same unsaturated generation. A change ends the inner loop after
+the current trip. A sample taken under a lock is good for one trip
+only. Even without a change, the loop periodically reads the fields
+again at the regular publication interval.
+
 The Windows host certifies a sole guest thread under its mapping read
 lease. Only that invocation can select a worker-local CPU whose baseline
 modules omit the data locks. These modules never enter the page registry.

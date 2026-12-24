@@ -470,7 +470,12 @@ fn Code::end_sample(
 ///|
 /// Validate one read-only interval, preserving the original widths and
 /// order. No result escapes before the final generation check.
-fn Code::sample_group(self : Code, step : @ir.Step, ptr : Int32) -> Unit {
+fn Code::sample_group(
+  self : Code,
+  step : @ir.Step,
+  ptr : Int32,
+  repeat~ : Bool = false,
+) -> Unit {
   fn read() -> Unit {
     for i, n in step.nodes {
       if n is Load(_, offset, bytes) {
@@ -498,6 +503,12 @@ fn Code::sample_group(self : Code, step : @ir.Step, ptr : Int32) -> Unit {
   self.spin(LOCK_LOW)
   read()
   self.unlock(LOCK_LOW)
+  if repeat {
+    // The exclusive fallback validates just one trip. In particular,
+    // a saturated word can stay equal across arbitrarily many writes.
+    self.get(FUEL)
+    self.set(LOOP_LIMIT)
+  }
   self.op(0x0b)
   if self.batch {
     self.op(0x0b)
