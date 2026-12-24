@@ -262,6 +262,18 @@ time are tracked separately. The default estimate assumes an additional
 eighth of a nanosecond saved per retired instruction. A paged embedder
 can supply an explicit instruction count with `promoteAfter`.
 
+In the standalone Windows adapter a long wait can outlive the browser
+worker that started it. After one second, an idle x64 secondary thread
+can release its worker at a top-level thread-pool wait or a non-alertable
+single-object wait. The Wine server still owns the original deadline,
+object and thread. A reply starts a fresh worker with the same register
+file, TLS, stack pointers and CPU accounting. It gets a new notification
+counter and subscribes to shared code again as it runs. A resumed thread
+keeps its worker for ten seconds of inactivity to avoid repeatedly
+creating workers during bursts of work. Nested calls,
+active leases, private I/O state and traced threads keep their workers.
+No guest thread is terminated or assigned a new ID by this mechanism.
+
 ### Memory access
 
 A small Wasm module provides typed functions for mapping,

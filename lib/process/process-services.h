@@ -2,6 +2,11 @@
 #define EXECUTE_PROCESS_SERVICES_H
 #define COMPOSITION_CHANNEL_LIMIT 64
 #define WARP_KMT_HANDLE_LIMIT 256
+/* Resumable top-level step results, after the guest has entered the gate. */
+enum process_step_wait {
+    STEP_WAIT_PAIR = 4,
+    STEP_WAIT_SINGLE = 5,
+};
 /* Worker RPC operations. Windows handles and object state live in the Wine server. */
 enum process_service {
     RPC_PROCESS_CREATE = 0,

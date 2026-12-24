@@ -3285,7 +3285,8 @@ static int deliver_memory_fault(uint64_t address,unsigned access);
 WINE_IMPORT("deferred_import_at") extern uintptr_t deferred_import_at(uintptr_t address);
 static void unhandled_memory_fault(void);
 
-static int step(int allow_breakpoint_dispatch, int batch_leaves) {
+enum { BATCH_LEAVES = 1, YIELD_WORKER_WAITS = 2 };
+static int step(int allow_breakpoint_dispatch, unsigned flags) {
     const uint64_t start = active->icount;
     const uint64_t quantum = 50000;
 resume:
@@ -3995,7 +3996,21 @@ resume:
 dispatch_service:;
     const char *str = (const char *)(uintptr_t)regs.gpr[1];
     unsigned service = (slot-2)/2;
-    const int resume_leaf = batch_leaves && event == CPU_BREAKPOINT && active->builtin_leaf_calls != leaves;
+    const int resume_leaf = (flags & BATCH_LEAVES) && event == CPU_BREAKPOINT && active->builtin_leaf_calls != leaves;
+#ifdef EXECUTE_PULMU_CPU
+    /* Only yield at an outer gate, before entering Wine. No callbacks,
+     * pinned output buffers or native stacks may span a worker change.
+     * Leave standard handle normalization and alertable waits to Wine. */
+    if ((flags & YIELD_WORKER_WAITS) && !regs.is_compat) {
+        if (service==GUI_REQUEST && (uint32_t)regs.gpr[2]==GUI_WAIT_PAIR && regs.gpr[9])
+            return STEP_WAIT_PAIR;
+        /* STD_ERROR_HANDLE (-12) starts the range of standard and
+         * special handles. Polls cannot release an idle worker. */
+        if ((service==WAIT_SINGLE || (service==WAIT_SINGLE_EX && !regs.gpr[8])) &&
+            regs.gpr[1]<(uint32_t)-12 && (uint32_t)regs.gpr[2])
+            return STEP_WAIT_SINGLE;
+    }
+#endif
     /* A service can call guest code which dispatches more services.
      * Charge only the outer invocation and exclude reentrant CPU time. */
     const int trace_service = active->trace_pulmu && !active->service_depth++;
@@ -4941,7 +4956,24 @@ dispatch_service:;
     if (resume_leaf && active->icount - start < quantum) goto resume;
     return 0;
 }
-EXPORT("step") int worker_step(void) { return step(1,1); }
+EXPORT("step") int worker_step(void) { return step(1,BATCH_LEAVES); }
+#ifdef EXECUTE_PULMU_CPU
+EXPORT("stepWorker") int idle_worker_step(void) { return step(1,BATCH_LEAVES|YIELD_WORKER_WAITS); }
+EXPORT("workerWaitHandle") uint32_t worker_wait_handle(unsigned kind) {
+    return regs.gpr[kind==STEP_WAIT_PAIR ? 8 : 1];
+}
+EXPORT("workerWaitArg") uint64_t worker_wait_arg(unsigned kind) {
+    return kind==STEP_WAIT_PAIR ? regs.gpr[9] : (uint32_t)regs.gpr[2];
+}
+EXPORT("finishWorkerWait") void finish_worker_wait(unsigned kind, uint32_t status) {
+    /* Match kernelbase's WaitForSingleObjectEx NT_ERROR conversion. */
+    if (kind==STEP_WAIT_SINGLE && (status>>30)==3) {
+        set_last_error(wine_error_teb(status));
+        status=UINT32_MAX;
+    }
+    regs.gpr[0]=status;
+}
+#endif
 EXPORT("exitCode") uint32_t get_exit_code(void) { return active->return_value; }
 EXPORT("pc") uint64_t get_pc(void) { return regs.rip; }
 /* Same virtual counter as kwemu's RDTSC. */

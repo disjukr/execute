@@ -655,6 +655,10 @@ for synchronous compilation, `module` to send emitted Wasm to the browser
 broker, and `worker` to move page translation to the compiler pool too.
 All three accept the same `--runtime` and leave it unchanged. Use a
 separate run with `--trace-pulmu --out DIR` for detailed counters.
+Tracing keeps the worker for each Windows thread alive to preserve its
+per-thread counters. Ordinary standalone runs can release the host worker
+while a secondary x64 thread sleeps in a supported wait. Measure time and
+memory in an untraced run, especially for applications with large pools.
 `pulmu.json` contains per-thread and total `baseline` statistics. Delivery
 time includes queueing and compilation. The time from receipt to linking
 can include a long wait for a parked guest to return to the page.
