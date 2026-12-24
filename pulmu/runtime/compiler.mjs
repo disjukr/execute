@@ -68,6 +68,17 @@ export class Compiler {
     return Array.from({ length: vm.blockCount() }, (_, i) => BigInt.asUintN(64, vm.blockPc(i)));
   }
 
+  // The worker sees offsets into a copy of one immutable fetch window.
+  // Never serialize a frame, a guest address or a live code pointer.
+  baselineProfile(pc, base, bind) {
+    const vm = this.#vm;
+    const count = vm.baselineProfile?.(pc, Number(bind)) ?? -1;
+    if (count < 0) return;
+    const hints = new Uint32Array(count);
+    for (let i = 0; i < count; ++i) hints[i] = vm.baselineHint(i);
+    return { entries: this.blocks().map(pc => Number(pc - base)), hints };
+  }
+
   discover(entries, installed = []) {
     const vm = this.#vm;
     for (const pc of installed) vm.installed(pc);
@@ -78,8 +89,9 @@ export class Compiler {
   }
 
   compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false,
-    deopt = false, privateMemory = false, installed, across = false, regroup = false, bindTemplates = false } = {}) {
+    deopt = false, privateMemory = false, installed, hints, across = false, regroup = false, bindTemplates = false } = {}) {
     const vm = this.#vm;
+    if (hints) for (const hint of hints) vm.applyBaselineHint(hint);
     if (installed) for (const pc of installed) vm.installed(pc);
     for (const pc of entries) vm.entry(pc);
     if (follow === "observed") vm.observeBranches?.(Number(across && paged && tier === 1), Number(regroup));

@@ -567,6 +567,78 @@ pub fn select_page(base : UInt64) -> Bool {
 }
 
 ///|
+fn warmed_together(seen : Int32, heat : Int32) -> Bool {
+  seen >= 2 && seen.to_int64() * 4L >= heat.to_int64()
+}
+
+///|
+/// Page-relative hints for a background compiler. A local destination
+/// needs two visits to join a region. Counts beyond that only affect
+/// root selection, which still happens on the CPU that observed them.
+let baseline_hints : Array[Int32] = []
+
+///|
+const INDIRECT_HINT : Int32 = 1 << 24
+
+///|
+#export_name("baselineProfile")
+pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
+  let image = session.image
+  guard live.val is Some(l) &&
+    l.pages.get(image.base) is Some(page) &&
+    page.visits.get(root) is Some(cell) else {
+    return -1
+  }
+  let heat = cell.val
+  // A first sweep can bind a private template with per-entry arguments.
+  // Its bindings and the reuse table belong to this interpreter.
+  if heat <= 1 || (bind && image.many_returns() && page.visits.length() >= 32) {
+    return -1
+  }
+  product.starts.clear()
+  product.starts.push(root)
+  baseline_hints.clear()
+  for pc, visits in page.visits {
+    if visits.val >= 2 {
+      baseline_hints.push((pc - image.base).to_int())
+      if pc != root && warmed_together(visits.val, heat) {
+        product.starts.push(pc)
+      }
+    }
+  }
+  image.each_indirect(fn(offset, target) {
+    let delta = target - image.base
+    if delta < 4096UL {
+      baseline_hints.push(INDIRECT_HINT | (offset << 12) | delta.to_int())
+    }
+  })
+  baseline_hints.length()
+}
+
+///|
+#export_name("baselineHint")
+pub fn baseline_hint(i : Int32) -> Int32 {
+  baseline_hints[i]
+}
+
+///|
+/// Reconstruct only local control flow. An unpredicted destination
+/// always exits through the actual PC in the architectural frame.
+#export_name("applyBaselineHint")
+pub fn apply_baseline_hint(hint : Int32) -> Unit {
+  let image = session.image
+  let pc = image.base + (hint & 4095).to_uint64()
+  if (hint & INDIRECT_HINT) != 0 {
+    image.observe_indirect(image.base + ((hint >> 12) & 4095).to_uint64(), pc)
+  } else {
+    if product.observed is None {
+      product.observed = Some(Map([]))
+    }
+    product.observed.unwrap()[pc] = Ref(2)
+  }
+}
+
+///|
 /// Only the next synchronous compile may use this page's observations.
 #export_name("observeBranches")
 pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
@@ -603,8 +675,7 @@ pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
       // one-off code and much colder paths in the interpreter.
       for other, cell in page.visits {
         let seen = cell.val
-        if other != root &&
-          (sweep || (seen >= 2 && seen.to_int64() * 4L >= heat.to_int64())) {
+        if other != root && (sweep || warmed_together(seen, heat)) {
           product.entries.push(other)
         }
       }

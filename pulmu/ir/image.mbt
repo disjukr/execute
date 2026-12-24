@@ -92,6 +92,21 @@ pub fn Image::destinations(self : Image, pc : UInt64) -> (UInt64, UInt64)? {
 }
 
 ///|
+/// Replay older predictions first so the most recent target still wins
+/// when rebuilding a profile against another copy of this image.
+pub fn Image::each_indirect(
+  self : Image,
+  visit : (Int32, UInt64) -> Unit,
+) -> Unit {
+  for offset, pair in self.jumps {
+    if pair.first != pair.second {
+      visit(offset, pair.second)
+    }
+    visit(offset, pair.first)
+  }
+}
+
+///|
 #inline
 pub fn Image::contains(self : Image, pc : UInt64) -> Bool {
   @bounds.contains(self.base, self.code.length().to_uint64(), pc, 1UL)

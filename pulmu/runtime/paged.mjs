@@ -150,6 +150,7 @@ export class PagedCpu {
   #templates = new Map();
   #next;
   #baseline;
+  #offload;
   #sweep;
   #cost;
   #misses = 0n;
@@ -198,6 +199,7 @@ export class PagedCpu {
         : (options.tier ?? 1) === 1 && options.follow === "observed");
       if (this.#live?.deferJit && this.#warmup > 0 && (options.tier ?? 1) === 1)
         this.#baseline = options.baseline;
+      this.#offload = this.#baseline?.offload && this.#warmGroups && options.deopt;
       if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
     }
   }
@@ -501,6 +503,7 @@ export class PagedCpu {
       job.done = true;
       this.#queue(base, region, { finish: () => {
         if (result?.module && held.some(pc => !region.entries.has(pc))) finish(result);
+        if (!result?.module && message.hints) this.#offload = false;
         // A worker can fail, or a higher tier may already own a PC.
         // Leave all unclaimed entries runnable, even after a park.
         for (const pc of held) {
@@ -511,6 +514,14 @@ export class PagedCpu {
     };
     try { job.request = this.#baseline(message, receive); }
     catch { receive(); }
+  }
+
+  #accept(base, region, artifact) {
+    if (artifact.tier === 1) this.#recordCost(artifact.compileMs);
+    this.#install(base, region, artifact);
+    // Private bindings and cross-page dependencies cannot be described
+    // by one shared page key.
+    if (!artifact.pcs && !this.#options.soleThread) region.channel?.publish(artifact);
   }
 
   #compile(pc, base, region) {
@@ -528,10 +539,22 @@ export class PagedCpu {
     }
     const begin = performance.now();
     const deopt = !!this.#live && !!this.#options.deopt;
+    const shared = this.#options.soleThread ? false : this.#options.shared;
+    const bindTemplates = this.#mayBind(region);
+    const profile = this.#offload && this.#compiler.baselineProfile(pc, base, bindTemplates);
+    if (profile) {
+      const installed = Array.from(region.entries.keys(), start => Number(start - base));
+      const request = { ...profile, bytes:region.code, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
+      this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, wasmBytes}) => {
+        this.#accept(base, region, { module, starts, deopt, tier:1, compileMs:elapsed });
+        this.#options.onCompile?.({ pc, base, size:wasmBytes, entries:region.entries.size });
+      });
+      this.#requested(pc, base, region);
+      return true;
+    }
     const bytes = this.#compiler.compile([pc], this.#maximum, {
       ...this.#options, deopt, installed: region.entries.keys(), across: !!this.#next,
-      bindTemplates: this.#mayBind(region),
-      shared: this.#options.soleThread ? false : this.#options.shared,
+      bindTemplates, shared,
     });
     if (bytes.templates) {
       this.#bindTemplates(base, region, bytes.templates);
@@ -557,11 +580,7 @@ export class PagedCpu {
       const finish = ({module, compileMs}) => {
         const artifact = { module, starts, deopt, tier: this.#options.tier ?? 1, compileMs };
         if (!local) artifact.pcs = pcs;
-        if (artifact.tier === 1) this.#recordCost(compileMs);
-        this.#install(base, region, artifact);
-        // Private bindings and cross-page dependencies cannot be
-        // described by one shared page key.
-        if (local && !this.#options.soleThread) region.channel?.publish(artifact);
+        this.#accept(base, region, artifact);
       };
       if (this.#baseline) {
         if (!starts.includes(Number(pc - base))) throw Error("Missing baseline root");
@@ -583,7 +602,7 @@ export class PagedCpu {
     // policy. Shared modules, DLL pack hits and repairs cost differently.
     if ((this.#options.tier ?? 1) === 1 && typeof this.#options.warmup === "function")
       this.#warmup = this.#options.warmup(++this.#compiled);
-    this.#options.onCompile?.({ pc, base, size, entries: region.entries.size });
+    if (size !== undefined) this.#options.onCompile?.({ pc, base, size, entries: region.entries.size });
   }
 
   // A recurrent transfer between existing Tier 1 functions can stay in
