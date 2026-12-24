@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MIT
 # These overlapping loads must observe guest memory independently.
 # Tier 2 can reuse the first address translation for the smaller reads.
+# Keep the loop hot long enough to amortize worker startup on a busy
+# browser. At 9 instructions per iteration the promotion budget is 36 ms.
+.set iterations, 32000000
 .text
 .globl start
 .seh_proc start
@@ -10,7 +13,7 @@ start:
     movabsq $0x0101010101010101, %r8
     movq %r8, (%rdx)
     xorl %eax, %eax
-    movl $8000000, %ecx
+    movl $iterations, %ecx
 .p2align 5
 loop:
     movq (%rdx), %r8
@@ -22,7 +25,7 @@ loop:
     addl %r8d, %eax
     decl %ecx
     jne loop
-    cmpl $40000000, %eax
+    cmpl $(iterations * 5), %eax
     jne fail
     movl $42, %eax
     retq
