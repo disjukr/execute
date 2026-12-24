@@ -317,11 +317,6 @@ fn Live::refill(
   // generation miss can therefore reuse the exact cached page and
   // target after proving that this page still names the same code.
   let warm = self.warm[slot]
-  // A warm hit has no compiled target. Entry installation unlinks
-  // this exact address before it changes either table.
-  if warm is Some(w) && w.pc == pc && w.page.linked_epoch == epoch {
-    return None
-  }
   let page = if link is Some(c) && c.pc == pc {
     c.page
   } else if warm is Some(w) && w.pc == pc {
@@ -1117,13 +1112,24 @@ pub fn run_chain(
     // Keep a hit in the loop. Only cross the map and allocate a link
     // when this slot cannot prove the PC's executable bytes are current.
     let slot = link_index(pc)
-    let link = links[slot]
-    let resolved = if link is Some(c) &&
-      c.pc == pc &&
-      (c.epoch == epoch || (mapping != 0UL && c.immutable_at == mapping)) {
-      link
+    // While the interpreter owns the registers, check its exact link
+    // first. Installing code always unlinks this PC before publication.
+    let mut warm = if resident { l.warm[slot] } else { None }
+    let resolved = if warm is Some(w) &&
+      w.pc == pc &&
+      w.page.linked_epoch == epoch {
+      None
     } else {
-      l.refill(pc, epoch, slot, link, mapping)
+      let link = links[slot]
+      if link is Some(c) &&
+        c.pc == pc &&
+        (c.epoch == epoch || (mapping != 0UL && c.immutable_at == mapping)) {
+        link
+      } else {
+        let entry = l.refill(pc, epoch, slot, link, mapping)
+        warm = l.warm[slot]
+        entry
+      }
     }
     let n = if resolved is Some(entry) {
       if resident {
@@ -1143,7 +1149,7 @@ pub fn run_chain(
       count
     } else {
       guard l.warmup >= 0 &&
-        l.warm[slot] is Some(w) &&
+        warm is Some(w) &&
         w.pc == pc &&
         w.page.linked_epoch == epoch &&
         w.page.image is Some(image) &&
