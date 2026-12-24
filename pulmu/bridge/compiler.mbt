@@ -31,6 +31,31 @@ let product : Translation = {
 let process_epoch : Ref[UInt64] = Ref(0UL)
 
 ///|
+/// One background job can reconstruct a hot region from several fetch
+/// windows. All addresses in this map use the worker's synthetic origin.
+let region_pages : Map[UInt64, @ir.Image] = Map([])
+
+///|
+#export_name("regionPage")
+pub fn region_page() -> Unit {
+  region_pages[session.image.base] = session.image
+}
+
+///|
+#export_name("regionJump")
+pub fn region_jump(from : UInt64, to : UInt64) -> Unit {
+  if region_pages.get(from & 0xfffffffffffff000UL) is Some(source) {
+    source.observe_indirect(from, to)
+  }
+}
+
+///|
+#export_name("clearRegion")
+pub fn clear_region() -> Unit {
+  region_pages.clear()
+}
+
+///|
 #export_name("probe")
 pub fn probe(pc : UInt64) -> Int32 {
   if !session.image.contains(pc) {
@@ -121,6 +146,24 @@ pub fn compile(
   bind_templates : Bool,
 ) -> Int32 {
   template_cache.variants.clear()
+  let regional = !region_pages.is_empty()
+  if regional {
+    // Entries give all block boundaries. A cross-page branch can only
+    // select another one of those blocks, never the suffix used to decode
+    // a split instruction or a new path in an adjacent snapshot.
+    let roots = Map([])
+    for pc in product.entries {
+      roots[pc] = true
+    }
+    product.observed = Some(Map([]))
+    product.neighbor = Some(fn(pc) {
+      if roots.contains(pc) {
+        region_pages.get(pc & 0xfffffffffffff000UL)
+      } else {
+        None
+      }
+    })
+  }
   let outline = product.observed is Some(_)
   fn discover(entries : Array[UInt64]) -> Array[@cfg.Block] {
     @cfg.discover(
@@ -173,6 +216,13 @@ pub fn compile(
     None => discover(product.entries)
   }
   let reused = !template_cache.variants.is_empty()
+  if regional && tier == 2 {
+    // Specialize along the hot entry. Any direct entry into an interior
+    // block still goes through the dispatcher's independent guards.
+    for i = 1; i < blocks.length(); i = i + 1 {
+      blocks[i] = { ..blocks[i], root: false, }
+    }
+  }
   let templates = if bind && (blocks.length() >= 32 || reused) {
     @optimize.templates(
       blocks.filter(b => b.pc - session.image.base < 4096UL),

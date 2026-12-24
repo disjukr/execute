@@ -88,6 +88,25 @@ export class Compiler {
       (_, i) => BigInt.asUintN(64, vm.successor(i))) };
   }
 
+  // Load the origin last. Its base is the relocation anchor for all
+  // emitted code, including calls made through a different page.
+  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode }) {
+    const vm = this.#vm;
+    let end = bytes.length;
+    try {
+      for (let i = windows.length - 1; i >= 0; --i) {
+        const { base, length } = windows[i];
+        this.load(bytes.subarray(end - length, end), base, longMode);
+        vm.regionPage();
+        end -= length;
+      }
+      for (let i = 0; i < edges.length; i += 2) vm.regionJump(edges[i], edges[i+1]);
+      return this.compile(entries, maximum, { tier: 2, shared, paged: true, relocate: true, deopt: true });
+    } finally {
+      vm.clearRegion();
+    }
+  }
+
   compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false,
     deopt = false, privateMemory = false, installed, hints, across = false, regroup = false, bindTemplates = false } = {}) {
     const vm = this.#vm;

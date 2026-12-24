@@ -267,6 +267,7 @@ export class PagedCpu {
 
   #close(region) {
     region.channel?.close();
+    if (region.promotions) for (const job of region.promotions) job.cancel();
     if (region.waiting) {
       const jobs = new Set(region.waiting.values());
       region.waiting.clear();
@@ -446,7 +447,11 @@ export class PagedCpu {
   }
 
   #claim(start, base, region, entry, dense) {
-    if ((region.entries.get(start)?.rank ?? 0) >= entry.rank || this.#hostBlock(start, base, region)) return false;
+    const previous = region.entries.get(start);
+    // A page-level upgrade from a sibling cannot cover this CPU's
+    // private cross-page links. Keep them until the whole region is ready.
+    if (previous?.edges && entry.tier === 2) return false;
+    if ((previous?.rank ?? 0) >= entry.rank || this.#hostBlock(start, base, region)) return false;
     if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
     region.failures?.delete(start);
     region.entries.set(start, entry, dense);
@@ -471,6 +476,7 @@ export class PagedCpu {
     // include private code borrowed from other pages.
     if (this.#warmGroups && artifact.tier === 1 && !artifact.rank && artifact.deopt && this.#live.pairCount) {
       entry.blocks = artifact.pcs ?? Array.from(artifact.starts, offset => base + BigInt(offset));
+      if (threshold && artifact.pcs) this.#regionEdges(entry);
     }
     for (const offset of artifact.starts) {
       if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
@@ -683,6 +689,7 @@ export class PagedCpu {
     this.#recordCost(installed - begin);
     const run = new WebAssembly.Instance(mod, { env: this.#env }).exports.f;
     const entry = { run, tier: 1, rank: 1, blocks };
+    if (chunks.size > 1 && chunks.get(a & MASK).channel?.promote) this.#regionEdges(entry);
     if (one.indirect || two.indirect) {
       entry.indirect = new Map(one.indirect);
       for (const [base, edges] of two.indirect ?? []) {
@@ -719,6 +726,100 @@ export class PagedCpu {
 
   #recordCost(ms) {
     this.#cost = this.#cost === undefined ? ms : this.#cost * 0.875 + ms * 0.125;
+  }
+
+  // A parked CPU releases decoded images. Keep just the predictions
+  // internal to this particular body, while all images are still live.
+  #regionEdges(entry) {
+    if (!this.#offload || !this.#live.markRegion) return;
+    const blocks = new Set(entry.blocks), edges = entry.edges = [];
+    for (const base of new Set(entry.blocks.map(pc => pc & MASK))) {
+      const n = this.#live.regionEdges(base);
+      for (let i = 0; i < n; i += 2) {
+        const to = unsigned(this.#live.regionEdge(i + 1));
+        if (blocks.has(to)) edges.push(unsigned(this.#live.regionEdge(i)), to);
+      }
+    }
+  }
+
+  // One private subscription per joined body. Use the triggering page
+  // as the relocation anchor and send only relative addresses. The
+  // worker never gets a guest frame or a view of mutable guest memory.
+  #promoteRegion(pc, owner, entry) {
+    if (entry.requested) return;
+    entry.requested = true;
+    const origin = pc & MASK, chunks = new Map([[origin, owner]]);
+    const roots = [...new Set([pc, ...entry.blocks])];
+    // Bound copying and IR expansion for very wide indirect fanout.
+    if (roots.length > 128) return;
+    for (const start of roots) {
+      const base = start & MASK;
+      if (chunks.has(base)) continue;
+      const other = this.#regions.get(base);
+      if (!other || owner.dependencies?.get(base) !== other.code || chunks.size >= 8) return;
+      chunks.set(base, other);
+    }
+    const relative = at => BigInt.asIntN(this.#longMode ? 64 : 32, at - origin);
+    const entries = roots.map(relative), edges = entry.edges.map(relative);
+    const windows = [];
+    let size = 0;
+    for (const [base, {code}] of chunks) {
+      windows.push({delta:relative(base), length:code.length});
+      size += code.length;
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const {code} of chunks.values()) {
+      bytes.set(code, offset);
+      offset += code.length;
+    }
+    const message = {bytes, entries, windows, edges, maximum:this.#maximum, longMode:this.#longMode,
+      shared:this.#options.soleThread ? false : this.#options.shared};
+    let ticket, active = true;
+    function release() {
+      active = false;
+      for (const region of chunks.values()) region.promotions.delete(job);
+    }
+    const job = { cancel() { release(); ticket?.cancel?.(); } };
+    for (const region of chunks.values()) (region.promotions ??= new Set()).add(job);
+    const receive = result => {
+      if (!active) return;
+      release();
+      // A failed or partial build leaves the old links callable.
+      if (!result?.module || result.starts?.length !== entries.length ||
+          !entries.every(at => result.starts.includes(at))) return;
+      this.#queue(origin, owner, {finish:() => {
+        // The normal page upgrade checks the owner's complete dependency
+        // set. Also check identities before touching links on other pages.
+        if (owner.entries.get(pc) !== entry) return;
+        for (const [base, region] of chunks) if (this.#regions.get(base) !== region) return;
+        const begin = this.#options.onInstall && performance.now();
+        const run = new WebAssembly.Instance(result.module, {env:this.#env}).exports.f;
+        const optimized = {run, tier:2, rank:2};
+        const installed = new Map();
+        for (const start of roots) {
+          const base = start & MASK, region = chunks.get(base);
+          if (region.entries.get(start) !== entry) continue;
+          region.failures?.delete(start);
+          region.entries.set(start, optimized, false);
+          this.#live.markRegion(base, start, run, origin);
+          this.#samples?.push({pc:start, tier:2, cache:"region"});
+          if (this.#options.onInstall) {
+            if (!installed.has(base)) installed.set(base, []);
+            installed.get(base).push(Number(start - base));
+          }
+        }
+        if (this.#options.onInstall) {
+          let ms = performance.now() - begin;
+          for (const [base, starts] of installed) {
+            this.#options.onInstall({base, starts, tier:2, ms});
+            ms = 0;
+          }
+        }
+      }});
+    };
+    try { ticket = this.#baseline(message, receive); }
+    catch { if (active) release(); }
   }
 
   // Specialization is still valid along the module's direct edges. Only
@@ -865,6 +966,10 @@ export class PagedCpu {
         const base = pc & MASK, region = this.#regions.get(base);
         const entry = region?.entries.get(pc);
         if (entry?.tier !== 1 || !region.channel?.promote) continue;
+        if (entry.edges) {
+          this.#promoteRegion(pc, region, entry);
+          continue;
+        }
         let hints;
         if (entry.blocks) {
           // Preserve the observed graph without making every block an

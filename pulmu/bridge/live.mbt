@@ -703,6 +703,32 @@ pub fn local_edges(base : UInt64) -> Int32 {
 }
 
 ///|
+let region_edges : Array[UInt64] = []
+
+///|
+/// Only the active CPU collects these pairs. The adapter filters out
+/// unrelated targets and converts the rest to offsets before sending.
+#export_name("regionEdges")
+pub fn read_region_edges(base : UInt64) -> Int32 {
+  region_edges.clear()
+  if live.val is Some(l) &&
+    l.pages.get(base) is Some(page) &&
+    page.image is Some(image) {
+    image.each_indirect(fn(offset, target) {
+      region_edges.push(base + offset.to_uint64())
+      region_edges.push(target)
+    })
+  }
+  region_edges.length()
+}
+
+///|
+#export_name("regionEdge")
+pub fn region_edge(i : Int32) -> UInt64 {
+  region_edges[i]
+}
+
+///|
 /// Reconstruct only local control flow. An unpredicted destination
 /// always exits through the actual PC in the architectural frame.
 #export_name("applyBaselineHint")
@@ -883,6 +909,19 @@ pub fn mark_joined(
     return
   }
   install_entry(base, pc, run, old.remaining, 1, false, true, base, 0UL)
+}
+
+///|
+/// Every externally callable entry in a relocated multi-page module
+/// shares the same origin, even if the PC belongs to a different page.
+#export_name("markRegion")
+pub fn mark_region(
+  base : UInt64,
+  pc : UInt64,
+  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  origin : UInt64,
+) -> Unit {
+  install_entry(base, pc, run, 0UL, 2, false, false, origin, 0UL)
 }
 
 ///|
