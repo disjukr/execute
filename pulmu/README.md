@@ -432,6 +432,13 @@ to a bounded table keyed by page contents, mode and offset. After the
 first 64 visits, updates back off to at most 1,024 visits per batch.
 Long or expensive prepared blocks can qualify earlier on the later parts
 of the ramp. A table collision can only change when to request code.
+At thresholds of at least 1,024, the adaptive worker policy checks the
+decoded operations after 128 local visits. When the queue is empty it
+also credits the work of up to three distinct successors on the same
+page. Each must have at least half the root's visits. Conditional jumps
+need 16 observations with one arm taken at least 75% of the time.
+This estimate changes the request time only. The shared visit table and
+Tier 2 block weights still measure the actual work of each block.
 The same threshold delays the first invocation of a
 large precompiled DLL page (16 or more entries), since Wasm engines can
 compile the entire page on that call. Promotion links all its entries
