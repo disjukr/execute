@@ -223,7 +223,10 @@ final return in every program and expand the decoder matrix.
   [standalone MoonBit reference](reference/paged.mbt) in both modes,
   checking the entire frame, retired count, memory and lock release.
   Fetch tests split instructions at every byte with and without an
-  executable successor page.
+  executable successor page. Seeded block graphs revisit 32 entries with
+  different budgets, direct and indirect branches, calls and
+  split loads and stores. Half the graphs drop their decoded pages before
+  the second pass. Set `PULMU_FULL=1` to exercise 2,048 graphs per mode.
 * The PE tests run self-contained AMD64 programs at their image addresses
   against a separate kwemu test instance. They compare the reference
   interpreter, compiled regions from both compiler targets, Tier 0 and
