@@ -10,6 +10,7 @@
   (import "registry" "targets" (table $targets 1 funcref))
   (import "adapter" "epochAddress" (global $epochAddress i64))
   (import "adapter" "trace" (global $trace i32))
+  (import "env" "chaining" (global $chaining i32))
   (import "env" "version" (func $version (result i64)))
   (import "env" "mappingEpoch" (func $mappingEpoch (result i64)))
   (import "tier0" "f" (func $tier0 (type $entry)))
@@ -33,6 +34,7 @@
     (global.set $tick (i32.const 4093)))
 
   (func $next (export "next") (param $frame i64) (param $epoch i64) (result i64)
+    (if (i32.eqz (global.get $chaining)) (then (return (i64.const -1))))
     (if (i64.ne (i64.load $guest offset=992 (local.get $frame)) (i64.const 1))
       (then (return (i64.const -1))))
     (if (i64.ne (local.get $epoch)
