@@ -698,6 +698,11 @@ export class PagedCpu {
     }
   }
 
+  #promotionBudget(ms, count) {
+    const predicted = BaselineDemand.estimate(ms, count);
+    return BigInt(this.#options.promoteAfter ?? Math.max(1, Math.ceil(predicted * 8e6)));
+  }
+
   #install(base, region, artifact, optional = false) {
     const begin = this.#options.onInstall && performance.now();
     const run = this.#instantiate(artifact.module, optional);
@@ -717,7 +722,7 @@ export class PagedCpu {
     // Estimate an eighth of a nanosecond saved per retired instruction.
     // Count actual compiler work, independently of delivery latency.
     const threshold = this.#linked && region.channel?.promote && artifact.tier === 1 && !artifact.rank
-      ? BigInt(this.#options.promoteAfter ?? Math.max(1, Math.ceil(artifact.compileMs * 8e6)))
+      ? this.#promotionBudget(artifact.compileMs, artifact.pcs?.length ?? artifact.starts.length)
       : 0n;
     if (threshold && this.#warmGroups && artifact.indirect?.length)
       entry.indirect = new Map([[base, artifact.indirect]]);
@@ -747,9 +752,9 @@ export class PagedCpu {
   #bindTemplates(base, region, templates, beginCompile) {
     // A shared upgrade compiles the requested PC from the page bytes.
     // The private bindings are never submitted to another worker.
+    const count = templates.reduce((n, template) => n + template.pcs.length, 0);
     const threshold = region.channel?.promote
-      ? BigInt(this.#options.promoteAfter ?? Math.ceil(Math.max(0.125, performance.now() - beginCompile) * 8e6))
-      : 0n;
+      ? this.#promotionBudget(Math.max(0.125, performance.now() - beginCompile), count) : 0n;
     for (const { key, pcs, bytes, origins, args } of templates) {
       const begin = this.#options.onInstall && performance.now();
       let run = this.#templates.get(key);
@@ -768,6 +773,7 @@ export class PagedCpu {
       }
       this.#options.onInstall?.({ base, tier: 1, starts: pcs.map(pc => Number(pc - base)), ms: performance.now() - begin });
     }
+    this.#recordCost(performance.now() - beginCompile, count);
   }
 
   // Keep each pending PC in Tier 0 until an execution boundary. Retain
@@ -843,7 +849,7 @@ export class PagedCpu {
 
   #accept(pc, base, region, artifact, optional = false) {
     if (!this.#install(base, region, artifact, optional)) return false;
-    if (artifact.tier === 1) this.#recordCost(artifact.compileMs);
+    if (artifact.tier === 1) this.#recordCost(artifact.compileMs, artifact.pcs?.length ?? artifact.starts.length);
     // Private bindings and cross-page dependencies cannot be described
     // by one shared page key.
     if (!artifact.pcs && !this.#options.soleThread) {
@@ -962,7 +968,6 @@ export class PagedCpu {
     });
     if (bytes.templates) {
       this.#bindTemplates(base, region, bytes.templates, begin);
-      this.#recordCost(performance.now() - begin);
     } else {
       const starts = [];
       let local = true;
@@ -1098,7 +1103,7 @@ export class PagedCpu {
       ++this.#joinsRequested;
       this.#compileRegion(origin, chunks, message, result => {
         if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
-        if (tier === 1 && result.compileMs > 0) this.#recordCost(result.compileMs);
+        if (tier === 1 && result.compileMs > 0) this.#recordCost(result.compileMs, roots.length);
         if (!this.#installJoin(a, b, one, two, chunks, roots, result.module, result.wasmBytes, origin, plan.edges)) return;
         ++this.#joinsInstalled;
         this.#joinCompileMs += result.elapsed ?? 0;
@@ -1117,7 +1122,7 @@ export class PagedCpu {
     const blocks = this.#compiler.blocks();
     if (!roots.every(pc => blocks.includes(pc)) || !blocks.every(pc => chunks.has(pc & MASK))) return;
     const mod = new WebAssembly.Module(bytes);
-    if (tier === 1) this.#recordCost(performance.now() - begin);
+    if (tier === 1) this.#recordCost(performance.now() - begin, blocks.length);
     this.#installJoin(a, b, one, two, chunks, blocks, mod, bytes.length);
   }
 
@@ -1174,8 +1179,9 @@ export class PagedCpu {
     return true;
   }
 
-  #recordCost(ms) {
-    this.#cost = this.#cost === undefined ? ms : this.#cost * 0.875 + ms * 0.125;
+  #recordCost(ms, entries = 1) {
+    const cost = BaselineDemand.estimate(ms, entries);
+    this.#cost = this.#cost === undefined ? cost : this.#cost * 0.875 + cost * 0.125;
   }
 
   // A parked CPU releases decoded images. Keep just the predictions
@@ -1367,7 +1373,7 @@ export class PagedCpu {
     if (!bytes) return;
     const module = new WebAssembly.Module(bytes);
     const compileMs = performance.now() - begin;
-    this.#recordCost(compileMs);
+    this.#recordCost(compileMs, starts.length);
     for (const start of starts) region.entries.delete(start);
     this.#install(base, region, { module, starts: starts.map(start => Number(start - base)), tier: 1,
       compileMs, rank: split && entry.rank === 1 ? undefined : entry.rank });

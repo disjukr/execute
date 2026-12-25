@@ -21,6 +21,13 @@ export class BaselineDemand {
     }
   }
 
+  // A first translation also pays for lazy compilation of the worker's
+  // own code. Bound the prediction for the *next* job, leaving elapsed
+  // time and the original compilation cost intact for reporting.
+  static estimate(ms, entries) {
+    return Math.min(ms, 4 * Math.sqrt(entries));
+  }
+
   // Keep time spent waiting for the worker apart from the cost of
   // producing the module. A second subscriber, cache hit or failed
   // installation cannot make a new translation look free.
@@ -29,7 +36,7 @@ export class BaselineDemand {
     if (result.cache || !starts?.length || !(elapsed > 0) || !Number.isFinite(elapsed)) return;
     const mix = (last, value) => last === undefined ? value : (7 * last + value) / 8;
     const scale = Math.sqrt(starts.length);
-    this.#unit = mix(this.#unit, Math.min(4, elapsed / scale));
+    this.#unit = mix(this.#unit, BaselineDemand.estimate(elapsed, starts.length) / scale);
     if (Number.isFinite(installMs) && installMs >= 0)
       this.#install = mix(this.#install, Math.min(2, installMs / scale));
     if (Number.isFinite(queueMs) && queueMs >= 0) {

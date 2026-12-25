@@ -426,8 +426,11 @@ the broker to compile Wasm. Embedders without a broker use the synchronous
 path. An explicit Tier 0 CPU ignores both paths.
 
 The cost estimate for Tier 2 promotion uses the original compilation
-time even when several CPUs share one physical job. Queue and delivery
-time are tracked separately. The default estimate assumes an additional
+time even when several CPUs share one physical job. A first job can
+include lazy worker initialization. Both baseline scheduling and
+promotion cap the predicted cost at 4 ms times the square root of the
+entry count. Traces keep the actual compilation time, with queue and
+delivery time tracked separately. The default estimate assumes an additional
 eighth of a nanosecond saved per retired instruction. A paged embedder
 can supply an explicit instruction count with `promoteAfter`.
 Recurring transfers can join functions of the same tier without resetting
