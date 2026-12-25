@@ -84,7 +84,9 @@ function attachBlockCounts(rows, readers) {
   }
 }
 
-function packTransfer(pc, size, visits, branch) {
+// The upper counter is zero for plain transfers, visits + taken
+// for a conditional. Use the same saturation for promotion and AOT.
+export function packTransfer(pc, size, visits, branch) {
   if (!visits) return 0n;
   const count = Math.min(visits, 16383), samples = branch ? count : 0;
   const taken = samples ? Math.round((branch-visits)*samples/visits) : 0;

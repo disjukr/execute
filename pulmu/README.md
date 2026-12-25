@@ -129,10 +129,13 @@ workers and graphics.
 ### Paired Helltaker measurements
 
 Use a local game installation and fresh runtime directories for each
-compiler build. From the repository root, run
+compiler build. Compare kwemu JIT with asynchronous Tier 1 first. Run a
+second comparison on that same Pulmu build to isolate automatic Tier 2
+promotion. From the repository root, run
 
 ```sh
-node dev/bench-helltaker.mjs --engine ref=kwemu=build/kwemu-process --engine base=worker=build/pulmu-process --engine opt=promote=build/pulmu-process --rounds 6 --repeat 2 --measure 10 --out build/puzzle
+node dev/bench-helltaker.mjs --engine ref=kwemu=build/kwemu-process --engine base=worker=build/pulmu-process --rounds 8 --out build/puzzle-jit
+node dev/bench-helltaker.mjs --engine base=worker=build/pulmu-process --engine opt=promote=build/pulmu-process --rounds 8 --out build/puzzle-promotion
 ```
 
 Each engine gets a new Chrome profile in each round. Launches within a
@@ -147,7 +150,11 @@ interpreter comparison. It keeps kwemu's built-in leaf calls, raises the
 promotion threshold and fails the run on a JIT publication. The runtime
 on disk stays unchanged. Pulmu modes include `tier0`, `sync`,
 `module`, `worker`, `promote` (automatic Tier 2), `aot` (packs with Tier 1)
-and `full` (packs and automatic Tier 2). Only the last two enable packs.
+and `full` (packs and automatic Tier 2). For replay comparisons, `profile`
+and `profile-aot` keep automatic promotion and learned profiles enabled.
+Both disable the persistent cache of compiled pages. Only `profile-aot`
+enables packs after the first launch. Pass `--repeat 2` to compare the
+second launches separately from the first.
 For compiler contention experiments, append a worker cap to a background
 mode, for example `--engine one=worker@1=build/pulmu-process` and
 `--engine two=worker@2=build/pulmu-process`. Guest CPU pressure and the
@@ -216,34 +223,48 @@ shrinking the underlying linear memory.
 
 ### Local application packs
 
-After a traced launch, select hot executable pages from an application
-and its DLLs. Use the same runtime that produced the trace. For example,
-from the repository root, run
+Select hot executable pages from an application and its DLLs. Use the
+same runtime that produced the trace. Tracing with automatic promotion
+records completed Tier 1 blocks and branch outcomes in `blockCounts`.
+Tier 1 alone leaves these counters disabled. From the repository root, run
 
 ```sh
-node dev/pulmu-app.mjs --runtime build/pulmu-process --trace build/trace/pulmu.json --image build/graphics/helltaker/UnityPlayer.dll --image build/graphics/helltaker/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll --out build/local-app --pages 64 --cache build/local-app-cache
+node dev/bench-helltaker.mjs --engine learn=profile=build/pulmu-process --engine base=worker=build/pulmu-process --rounds 1 --trace-pulmu --out build/trace
+node dev/pulmu-app.mjs --runtime build/pulmu-process --trace build/trace/round-1/engine-learn/pulmu.json --image build/graphics/helltaker/UnityPlayer.dll --image build/graphics/helltaker/MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll --out build/local-app --pages 64 --cache build/local-app-cache --only
+node dev/bench-helltaker.mjs --engine history=profile=build/local-app --engine pack=profile-aot=build/local-app --repeat 2 --rounds 6 --out build/replay
 ```
 
 The output is a new runtime directory. **Keep it and the cache private.**
 The pack contains executable bytes from the files you supplied. No image
 is added to a normal build. Supply multiple `--trace` or `--image` arguments
 to merge training runs or libraries. Use `--only` to disable the built-in
-pack routes for the comparison. Choose `aot` or `full` in the launch driver.
+pack routes as in this example. Omit it to append an application pack to
+the DLL packs in your original runtime.
+
+A block row contains its offset within the page, instruction count, visits
+and taken branches. The last field is -1 for a block without a conditional branch.
+At each offset the builder combines compatible observations and discards
+conflicting sizes or branch kinds. It sends up to 128 frequently visited
+blocks per page to the Tier 3 compiler. The totals `observed` and
+`conditional` count supplied hints. A match requires a compatible decoded
+block. Traces without these rows still select pages by entry activity.
 
 The page budget applies across images. Each page can have up to `--roots`
 observed offsets (default 64). Retired instructions and the cost of frequent
 transfers determine priority. The first `--primary` pages (default 8) go in
 the initial pack, with the rest loaded in chunks. Compare `--passes none`,
 `default` and `compact` to measure the cost of additional Binaryen passes.
-The cache key includes the compiler, settings, ABI, fetch bytes and offsets.
+The cache key covers the compiler, settings, ABI, fetch bytes, offsets and
+block weights.
 Every body, including cache hits, is checked against the interpreter at a
 different image base. The live loader verifies the whole fetch window after
 relocations. A changed window falls back to dynamic translation.
 
 `pulmu-application.json` reports training coverage, missing roots, verified
-blocks, incremental reuse, translation time and size. Measure actual
-coverage separately on another traced launch using
-`node dev/report-pulmu.mjs --coverage --trace build/replay/pulmu.json --runtime build/local-app`.
+blocks, incremental reuse, build time and size. To check actual coverage,
+run the replay benchmark separately with `--trace-pulmu` and change its
+output to `--out build/replay-traced`. Read the second launch with
+`node dev/report-pulmu.mjs --coverage --trace build/replay-traced/round-1/engine-pack/run-2/pulmu.json --runtime build/local-app`.
 The report counts instructions attributed to actual pack bodies, excludes
 host shortcuts and lists the hottest unserved entry RVAs. An entry can be
 inlined into a dynamic module or skipped entirely on a different path.
