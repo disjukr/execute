@@ -10,6 +10,7 @@ priv struct Snapshot {
   wide : Bool
   history : @ir.Observations
   groups : FixedArray[FixedArray[Block?]?]
+  mut retained : Int32
   programs : Map[Int32, FixedArray[UInt64]]
 }
 
@@ -82,6 +83,7 @@ pub fn keep_page(
     wide,
     history,
     groups: FixedArray::make(32, None),
+    retained: 0,
     programs: {},
   })
   input.val = b""
@@ -108,7 +110,32 @@ fn Snapshot::block(self : Snapshot, offset : Int32) -> Block? {
 }
 
 ///|
+/// Many interior entries can describe the same long suffix. Limit
+/// cached tapes to one instruction per page byte. The previous tape
+/// has been released by finish() before we start preparing another.
+/// Keep the profile and the per-PC general programs, each already
+/// bounded by the number of distinct entry addresses.
+fn Snapshot::release_tapes(self : Snapshot) -> Unit {
+  let empty : FixedArray[UInt64] = []
+  for group in self.groups {
+    if group is Some(g) {
+      for item in g {
+        if item is Some(block) {
+          block.words = empty
+          block.batch = None
+        }
+      }
+    }
+  }
+  self.retained = 0
+}
+
+///|
 fn Snapshot::remember(self : Snapshot, offset : Int32, block : Block) -> Unit {
+  if self.retained + block.size.to_int() > 4096 {
+    self.release_tapes()
+  }
+  self.retained += block.size.to_int()
   let slot = offset >> 7
   let group = match self.groups[slot] {
     Some(group) => group
@@ -117,6 +144,12 @@ fn Snapshot::remember(self : Snapshot, offset : Int32, block : Block) -> Unit {
       self.groups[slot] = Some(group)
       group
     }
+  }
+  if group[offset & 127] is Some(prior) {
+    block.check_at = prior.check_at
+    block.trips = prior.trips
+    block.samples = prior.samples
+    block.taken = prior.taken
   }
   group[offset & 127] = Some(block)
 }

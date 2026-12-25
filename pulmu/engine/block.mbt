@@ -15,8 +15,8 @@ priv struct Block {
   pc : UInt64
   tail : UInt64
   exit : Exit
-  words : FixedArray[UInt64]
-  batch : Batch?
+  mut words : FixedArray[UInt64]
+  mut batch : Batch?
   count : Ref[Int32]
   size : UInt64
   work : Int32

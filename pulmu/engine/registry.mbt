@@ -71,6 +71,9 @@ fn Entry::release(self : Entry) -> Unit {
 ///|
 fn Snapshot::discard(self : Snapshot, offset : Int32) -> Unit {
   if self.groups[offset >> 7] is Some(g) {
+    if g[offset & 127] is Some(b) && b.words.length() > 0 {
+      self.retained -= b.size.to_int()
+    }
     g[offset & 127] = None
   }
   self.programs.remove(offset)
@@ -337,18 +340,7 @@ pub fn resident(kind : Int32) -> Int32 {
       0 => if page.image is Some(_) { count += 1 }
       1 => if page.image is Some(image) { count += image.programs.length() }
       2 => count += page.visits.length()
-      4 =>
-        if page.image is Some(image) {
-          for group in image.groups {
-            if group is Some(g) {
-              for b in g {
-                if b is Some(block) {
-                  count += block.size.to_int()
-                }
-              }
-            }
-          }
-        }
+      4 => if page.image is Some(image) { count += image.retained }
       _ => count += page.entries.length()
     }
   }

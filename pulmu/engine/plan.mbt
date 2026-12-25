@@ -164,8 +164,8 @@ pub fn plan_block(
     return 22UL
   }
   let block = match existing {
-    Some(b) => b
-    None => {
+    Some(b) if b.words.length() > 0 => b
+    _ => {
       let b = image.build(pc, cell)
       if tracked {
         image.remember(offset, b)
