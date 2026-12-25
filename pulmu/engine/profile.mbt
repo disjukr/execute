@@ -95,7 +95,7 @@ fn Block::sample(b : Block) -> Unit {
       | @tape.FLOAT
       | @tape.FLOAT4
       | @tape.COMPARE_FLOAT => 38
-      @tape.STEP => 39
+      @tape.HANDLER => 39
       @tape.DECODE | @tape.SYSTEM | @tape.TRAP => 40
       @tape.GO
       | @tape.BRANCH

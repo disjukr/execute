@@ -5,7 +5,7 @@
 /// first carries the opcode, two slot numbers, width, addressing mode,
 /// detail and byte length. The next two are literal operands. The
 /// stream never holds a host address, a frame or a reference to code.
-pub const STEP = 0
+pub const HANDLER = 0
 
 ///|
 pub const NOP = 1

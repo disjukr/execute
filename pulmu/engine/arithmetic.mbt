@@ -54,7 +54,7 @@ let fp_high : Ref[UInt64] = Ref(0UL)
 ///|
 /// One status covers four lanes. A trap is checked before committing
 /// either destination half.
-#export_name("microFloat4")
+#export_name("handlerFloat4")
 pub fn float4(
   op : Int32,
   a : UInt64,
@@ -74,58 +74,110 @@ pub fn float4(
 }
 
 ///|
-#export_name("microLow")
+#export_name("handlerLow")
 pub fn low() -> UInt64 {
   fp_low.val
 }
 
 ///|
-#export_name("microHigh")
+#export_name("handlerHigh")
 pub fn high() -> UInt64 {
   fp_high.val
 }
 
 ///|
-#export_name("microPair")
-pub fn pair(
-  op : Int32,
-  width : Int32,
+#export_name("handlerFloat")
+pub fn handler_float(
   kind : Int32,
+  width : Int32,
   a : UInt64,
   b : UInt64,
 ) -> UInt64 {
-  match op {
-    @micro.BINARY_FLOAT => @ir.float_binary(@micro.floats[kind], width, a, b)
-    @micro.DOUBLE => @ir.int32_to_double(a, kind != 0)
-    @micro.BSWAP => @ir.swap(a, width)
-    @micro.NARROW => @ir.narrow(width, kind != 0, a, b)
-    @micro.MOVE_MASK => @ir.move_mask(width, a, b)
-    @micro.PACKED_SHIFT => @ir.packed_shift(@micro.shifts[kind], width, a, b)
-    @micro.LANES => @ir.lanes(@micro.packed[kind], width, a, b)
-    _ => abort("unknown pair operation")
-  }
+  @ir.float_binary(@handler.floats[kind], width, a, b)
 }
 
 ///|
-#export_name("microTriple")
-pub fn triple(
-  op : Int32,
+#export_name("handlerDouble")
+pub fn handler_double(a : UInt64, high : Bool) -> UInt64 {
+  @ir.int32_to_double(a, high)
+}
+
+///|
+#export_name("handlerSwap")
+pub fn handler_swap(a : UInt64, width : Int32) -> UInt64 {
+  @ir.swap(a, width)
+}
+
+///|
+#export_name("handlerNarrow")
+pub fn handler_narrow(
+  width : Int32,
+  signed : Bool,
   a : UInt64,
   b : UInt64,
+) -> UInt64 {
+  @ir.narrow(width, signed, a, b)
+}
+
+///|
+#export_name("handlerMask")
+pub fn handler_mask(width : Int32, a : UInt64, b : UInt64) -> UInt64 {
+  @ir.move_mask(width, a, b)
+}
+
+///|
+#export_name("handlerShift")
+pub fn handler_shift(
+  kind : Int32,
+  width : Int32,
+  a : UInt64,
+  b : UInt64,
+) -> UInt64 {
+  @ir.packed_shift(@handler.shifts[kind], width, a, b)
+}
+
+///|
+#export_name("handlerLanes")
+pub fn handler_lanes(
+  kind : Int32,
+  width : Int32,
+  a : UInt64,
+  b : UInt64,
+) -> UInt64 {
+  @ir.lanes(@handler.packed[kind], width, a, b)
+}
+
+///|
+#export_name("handlerCarry")
+pub fn handler_carry(
+  a : UInt64,
+  b : UInt64,
+  mask : UInt64,
   c : UInt64,
-  literal : UInt64,
 ) -> UInt64 {
-  match op {
-    @micro.CARRY => @flags.carry(a, b, literal, c != 0UL).to_uint64()
-    @micro.BORROW => @flags.borrow(a, b, c != 0UL).to_uint64()
-    @micro.QUOTIENT => @ir.quotient(a, b, c)
-    @micro.SWIZZLE => @ir.swizzle(a, b, c)
-    _ => abort("unknown triple operation")
-  }
+  @flags.carry(a, b, mask, c != 0UL).to_uint64()
 }
 
 ///|
-#export_name("microShuffle")
+#export_name("handlerBorrow")
+pub fn handler_borrow(a : UInt64, b : UInt64, c : UInt64) -> UInt64 {
+  @flags.borrow(a, b, c != 0UL).to_uint64()
+}
+
+///|
+#export_name("handlerQuotient")
+pub fn handler_quotient(a : UInt64, b : UInt64, c : UInt64) -> UInt64 {
+  @ir.quotient(a, b, c)
+}
+
+///|
+#export_name("handlerSwizzle")
+pub fn handler_swizzle(a : UInt64, b : UInt64, c : UInt64) -> UInt64 {
+  @ir.swizzle(a, b, c)
+}
+
+///|
+#export_name("handlerShuffle")
 pub fn shuffle(
   a : UInt64,
   b : UInt64,

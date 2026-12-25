@@ -48,8 +48,8 @@ fn mark_zero_consumer(words : Array[UInt64], branch : UInt64) -> Unit {
 
 ///|
 /// Decode exactly one basic block. Common operations go straight to
-/// the compact tape. Shared IR supplies the general operations, whose
-/// only retained form is linear microcode.
+/// the compact tape. Other operations carry a direct pointer to the
+/// handler and operands bound by the decoder.
 fn Snapshot::build(self : Snapshot, pc : UInt64, count : Ref[Int32]) -> Block {
   let words = []
   let mut at = pc
@@ -68,7 +68,7 @@ fn Snapshot::build(self : Snapshot, pc : UInt64, count : Ref[Int32]) -> Block {
     }
     let next = at + ins.len.to_uint64()
     let (word, a, b) = if next > mask {
-      (@tape.encode(@tape.STEP, ins.len), 0UL, 0UL)
+      (@tape.encode(@tape.HANDLER, ins.len), 0UL, 0UL)
     } else {
       prepare(ins, next)
     }
@@ -77,17 +77,16 @@ fn Snapshot::build(self : Snapshot, pc : UInt64, count : Ref[Int32]) -> Block {
       mark_zero_consumer(words, word)
     }
     words.push(word)
-    words.push(if op is (@tape.GO | @tape.BRANCH) { a & mask } else { a })
-    words.push(b)
     let mut terminal = false
-    if op == @tape.STEP {
-      let step = @ir.lift(ins, at, long_mode=self.wide)
-      terminal = step.branches
-      if !self.programs.contains(offset) {
-        self.programs[offset] = @micro.prepare(step)
-      }
+    if op == @tape.HANDLER {
+      let record = self.bind(at, ins)
+      terminal = (record[0] & TERMINAL) != 0UL
+      words.push(words_pointer(record).reinterpret_as_uint().to_uint64())
       complex = true
+    } else {
+      words.push(if op is (@tape.GO | @tape.BRANCH) { a & mask } else { a })
     }
+    words.push(b)
     fn target(delta : Int32) -> UInt64 {
       (next + delta.to_int64().reinterpret_as_uint64()) & mask
     }

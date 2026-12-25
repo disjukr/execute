@@ -91,6 +91,7 @@ fn Body::literal(self : Body, v : UInt64) -> String {
       v <= (EXTRA + 40).to_uint64() =>
       "(i64.add \{immediate(0)} (i64.const \{v - EXTRA.to_uint64()}))"
     BitTest(_, _, Imm(_))
+    | X87(_, _)
     | PackedShift(_, _, Imm(_))
     | MoveOffset(_, _, _)
     | FarImmediate(_, _) if v == FIELD => immediate(0)

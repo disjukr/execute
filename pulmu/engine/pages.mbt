@@ -11,7 +11,7 @@ priv struct Snapshot {
   history : @ir.Observations
   groups : FixedArray[FixedArray[Block?]?]
   mut retained : Int32
-  programs : Map[Int32, FixedArray[UInt64]]
+  operands : Map[Int32, FixedArray[UInt64]]
 }
 
 ///|
@@ -86,7 +86,7 @@ pub fn keep_page(
     history,
     groups: FixedArray::make(32, None),
     retained: 0,
-    programs: {},
+    operands: {},
   })
   input.val = b""
   selected.val = Some(page)
@@ -116,7 +116,7 @@ fn Snapshot::block(self : Snapshot, offset : Int32) -> Block? {
 /// Many interior entries can describe the same long suffix. Limit
 /// cached tapes to one instruction per page byte. The previous tape
 /// has been released by finish() before we start preparing another.
-/// Keep the profile and the per-PC general programs, each already
+/// Keep the profile and the bound operands, each already
 /// bounded by the number of distinct entry addresses.
 fn Snapshot::release_tapes(self : Snapshot) -> Unit {
   let empty : FixedArray[UInt64] = []
@@ -155,31 +155,4 @@ fn Snapshot::remember(self : Snapshot, offset : Int32, block : Block) -> Unit {
     block.taken = prior.taken
   }
   group[offset & 127] = Some(block)
-}
-
-///|
-/// A split or grouped access can enter here after a fast check failed
-/// before any side effect. Lower only that original guest instruction.
-/// A general operation already owns this program from block preparation.
-#export_name("general")
-pub fn general(frame : UInt64, pc : UInt64) -> UInt64 {
-  let image = selected.val.unwrap().image.unwrap()
-  let offset = (pc - image.base).to_int()
-  let program = match image.programs.get(offset) {
-    Some(program) => program
-    None => {
-      let ins = decode(image.code, offset, image.wide) catch {
-        e => return decode_error(e).to_uint64() << 1
-      }
-      let program = @micro.prepare(@ir.lift(ins, pc, long_mode=image.wide))
-      image.programs[offset] = program
-      program
-    }
-  }
-  let result = run_program(frame, program)
-  if plan.trace {
-    direct[2] += result & 1UL
-    counters[19] += 1UL
-  }
-  result
 }

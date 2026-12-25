@@ -1,6 +1,5 @@
 import {
   "disjukr/pulmu/backend/wasm",
-  "disjukr/pulmu/cpu/micro",
   "disjukr/pulmu/cpu/handler",
   "disjukr/pulmu/x86",
   "disjukr/pulmu/x86/fp",

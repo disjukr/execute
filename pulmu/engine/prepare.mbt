@@ -41,7 +41,7 @@ fn encode_integer(
   let mut base = 0
   let mut displacement = 0UL
   let mut immediate = 0UL
-  let general = (@tape.encode(@tape.STEP, ins.len), 0UL, 0UL)
+  let general = (@tape.encode(@tape.HANDLER, ins.len), 0UL, 0UL)
   let a = match lhs {
     Reg(i) => i
     High(i) => {
@@ -122,14 +122,14 @@ fn encode_scalar(
         bias(addr, next),
         aux,
       )
-    _ => (@tape.encode(@tape.STEP, n), 0UL, 0UL)
+    _ => (@tape.encode(@tape.HANDLER, n), 0UL, 0UL)
   }
 }
 
 ///|
 fn prepare(ins : @x86.Instruction, next : UInt64) -> (UInt64, UInt64, UInt64) {
   let n = ins.len
-  let general = (@tape.encode(@tape.STEP, n), 0UL, 0UL)
+  let general = (@tape.encode(@tape.HANDLER, n), 0UL, 0UL)
   if ins.locked {
     return general
   }
@@ -584,6 +584,6 @@ fn field(
         bias(addr, next),
         sign,
       )
-    _ => (@tape.encode(@tape.STEP, n), 0UL, 0UL)
+    _ => (@tape.encode(@tape.HANDLER, n), 0UL, 0UL)
   }
 }

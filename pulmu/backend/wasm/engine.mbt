@@ -89,22 +89,23 @@ pub fn engine_tier0(maximum : UInt64) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let types = Code::new()
-  types.op(9)
+  types.op(10)
   types.entry_type()
   types.raw(b"\x60\x04\x7e\x7e\x7e\x7f\x01\x7e") // plan
-  types.raw(b"\x60\x02\x7e\x7e\x01\x7e") // general, probe
+  types.raw(b"\x60\x02\x7e\x7e\x01\x7e") // probe
   types.raw(b"\x60\x03\x7e\x7e\x7e\x00") // finish
   types.raw(b"\x60\x03\x7e\x7e\x7e\x02\x7e\x7e") // scalar
   types.raw(b"\x60\x03\x7e\x7e\x7b\x02\x7b\x7e") // vector
   types.raw(b"\x60\x06\x7f\x7e\x7e\x7e\x7e\x7e\x01\x7e") // sse
   types.raw(b"\x60\x00\x01\x7e") // upper, status
   types.raw(b"\x60\x04\x7e\x7e\x7f\x7e\x01\x7e") // transfer
+  types.raw(b"\x60\x03\x7e\x7e\x7f\x01\x7e") // bound handler
   m.op(1)
   m.payload(types)
   let imports = Code::new()
   imports.op(20)
   imports.raw(b"\x06engine\x09planBlock\x00\x01")
-  imports.raw(b"\x06engine\x07general\x00\x02")
+  imports.raw(b"\x06engine\x0eexecuteDecoded\x00\x09")
   imports.raw(b"\x06engine\x0bfinishBlock\x00\x03")
   for i in 0..<10 {
     imports.raw(b"\x07adapter\x02t")
@@ -112,7 +113,7 @@ pub fn engine_tier0(maximum : UInt64) -> Bytes {
     imports.with_index(0, if i < 8 { 4 } else { 5 })
   }
   imports.raw(b"\x06engine\x08frameSse\x00\x06")
-  imports.raw(b"\x06engine\x09microHigh\x00\x07")
+  imports.raw(b"\x06engine\x0bhandlerHigh\x00\x07")
   imports.raw(b"\x06engine\x09sseStatus\x00\x07")
   imports.raw(b"\x07adapter\x0dtransferFrame\x00\x08")
   imports.raw(b"\x07adapter\x08cpuProbe\x00\x02")

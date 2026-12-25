@@ -86,10 +86,6 @@ fn Body::emit(self : Body) -> String {
     let (slot, id) = change
     let value = if id < @ir.SLOTS {
       "(local.get $save\{i})"
-    } else if slot == @ir.FOP &&
-      step.nodes[id - @ir.SLOTS] is Literal(_) &&
-      self.ins.op is X87(_, _) {
-      immediate(0)
     } else {
       self.value(id)
     }
@@ -131,7 +127,13 @@ pub fn handlers() -> Int32 {
   let bodies : Map[String, Int32] = Map([])
   for key in keys {
     let (ins, wide) = catalog.forms[key]
-    let step = @ir.lift(ins, BASE_PC, long_mode=wide)
+    // Parameterize the decoded x87 opcode, leaving explicit FOP
+    // resets from FNINIT and FNSAVE as literal zero.
+    let template = match ins.op {
+      X87(op, _) => { ..ins, op: X87(op, FIELD.to_int()), }
+      _ => ins
+    }
+    let step = @ir.lift(template, BASE_PC, long_mode=wide)
     let body : Body = { ins, step, pointers: {}, }
     let wat = body.emit()
     let index = match bodies.get(wat) {

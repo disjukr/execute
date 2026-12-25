@@ -37,10 +37,13 @@ const T_INDEX = 17
 const T_LENGTH = 34
 
 ///|
+const T_OPERANDS = 35
+
+///|
 const T_PLAN = 0
 
 ///|
-const T_STEP = 1
+const T_EXECUTE = 1
 
 ///|
 const T_DONE = 2
@@ -305,7 +308,12 @@ fn Code::t_transfer(c : Code, slow : Int32) -> Unit {
 ///|
 fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
   match op {
-    @tape.STEP => c.with_index(0x0c, slow)
+    @tape.HANDLER => {
+      c.t_operand(1)
+      c.op(0xa7)
+      c.set(T_OPERANDS)
+      c.with_index(0x0c, slow)
+    }
     @tape.TRANSFER => c.t_transfer(slow)
     @tape.ALU => c.t_alu(slow)
     @tape.TEST_REG => c.t_test_reg()
@@ -455,8 +463,9 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
 fn tier0_loop() -> Code {
   let c = Code::new(short_access=true, versioned=true)
   // 5..15 i64, 16 stream, 17 index, 18..23 integer scratch,
-  // 24..26 vector operands, 27..33 leased loop state, 34 word count.
-  c.raw(b"\x06\x0b\x7e\x02\x7f\x06\x7e\x03\x7b\x07\x7e\x01\x7f")
+  // 24..26 vector operands, 27..33 leased loop state, 34 word count,
+  // 35 decoded arguments (zero for a checked single-instruction retry).
+  c.raw(b"\x06\x0b\x7e\x02\x7f\x06\x7e\x03\x7b\x07\x7e\x02\x7f")
   c.t_read(@ir.PC)
   c.set(T_PC)
   c.get(BUDGET)
@@ -533,7 +542,10 @@ fn tier0_loop() -> Code {
   c.save(@ir.PC, T_PC)
   c.get(FRAME)
   c.get(T_PC)
-  c.with_index(0x10, T_STEP)
+  c.get(T_OPERANDS)
+  c.with_index(0x10, T_EXECUTE)
+  c.raw(b"\x41\x00")
+  c.set(T_OPERANDS)
   c.tee(T_RIGHT)
   c.raw(b"\x42\x01\x88")
   c.tee(STOP)

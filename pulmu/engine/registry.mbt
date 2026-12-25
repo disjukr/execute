@@ -76,7 +76,8 @@ fn Snapshot::discard(self : Snapshot, offset : Int32) -> Unit {
     }
     g[offset & 127] = None
   }
-  self.programs.remove(offset)
+  // An overlapping tape can still enter this instruction. Its bound
+  // operands live until the whole snapshot is discarded.
 }
 
 ///|
@@ -271,7 +272,6 @@ pub fn clear_pages() -> Unit {
   selected.val = None
   plan.current = None
   input.val = b""
-  scratch.val = []
   clear_links()
   pairs.clear()
   assessed.clear()
@@ -311,7 +311,6 @@ pub fn park() -> Int32 {
       released += 1
     }
   }
-  scratch.val = []
   input.val = b""
   released
 }
@@ -338,7 +337,7 @@ pub fn resident(kind : Int32) -> Int32 {
     }
     match kind {
       0 => if page.image is Some(_) { count += 1 }
-      1 => if page.image is Some(image) { count += image.programs.length() }
+      1 => if page.image is Some(image) { count += image.operands.length() }
       2 => count += page.visits.length()
       4 => if page.image is Some(image) { count += image.retained }
       _ => count += page.entries.length()
