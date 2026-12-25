@@ -148,6 +148,9 @@ interface PulmuMetrics {
   recordCalls?:number;
   deadStores?:number;
   recordLoops?:number;
+  workerStarts?:number;
+  startupMs?:number;
+  coldJobs?:number;
   reads?:number;
   loads?:number;
   stores?:number;

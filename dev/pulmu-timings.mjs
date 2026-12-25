@@ -8,7 +8,8 @@ function compilerDecisions(stats) {
     if (!m.jobs) continue;
     const {jobs,wasmBytes,browserMs,queueMs,subscribers,frameInputs,frameOutputs,wasmLocals}=m;
     const emitMs=Object.values(m.timings??{}).reduce((sum,t)=>sum+t,0);
-    generation.push({tier,jobs,subscribers,wasmBytes,emitMs,browserMs,queueMs,frameInputs,frameOutputs,wasmLocals});
+    generation.push({tier,jobs,subscribers,wasmBytes,emitMs,browserMs,queueMs,frameInputs,frameOutputs,wasmLocals,
+      workerStarts:m.workerStarts,startupMs:m.startupMs,coldJobs:m.coldJobs,dispatchMs:m.dispatchMs});
     const {mixedBlocks,cachedMixed,integerPaths,pathLoops,forwardedLoads,reusedLoads,restoredRanges,
       x87Groups,hoisted,inductions,sampledLoops,sustainedLoops,unrolledLoops,unrolledDeadWrites}=m;
     passes.push({tier,mixedBlocks,cachedMixed,integerPaths,pathLoops,forwardedLoads,reusedLoads,restoredRanges,
