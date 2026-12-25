@@ -89,7 +89,7 @@ export function pulmuTimings({threads,entries,stats},limit) {
   if (!Array.isArray(threads) || !threads.some(t=>t.timings?.length===21))
     throw Error("Expected a standalone Pulmu trace with linked timing samples");
   const clocks=new Map(), workers=[], bodies=[], transfers=[], images=new Map();
-  const moves=[],translations=[],replay=[],registers=[],tier0=[],warmup=[],retries=[],hostWaits=[];
+  const moves=[],translations=[],replay=[],registers=[],tier0=[],warmup=[],retries=[],hostWaits=[],baselines=[];
   const addressGuards=[],wakeSources=[];
   const tiers=["tier0","tier1","tier2","aot"];
   const estimate=(clock,{samples,ns,calls})=>{
@@ -106,8 +106,14 @@ export function pulmuTimings({threads,entries,stats},limit) {
         wakeSources.push({thread,operation:wait.operation,...wake});
     }
     if (row.usage) {
-      const {functions,called}=row.usage;
-      translations.push({thread,...row.usage,calledPercent:functions ? 100*called/functions : null});
+      const {baselines:bins,...usage}=row.usage;
+      const {functions,called}=usage;
+      translations.push({thread,...usage,calledPercent:functions ? 100*called/functions : null});
+      for (const [group,data] of Object.entries(bins??{})) {
+        const {functions,executed,firstMs,waitMs}=data;
+        baselines.push({thread,group,...data,unused:functions-executed,
+          meanFirstMs:executed ? firstMs/executed : null,meanWaitMs:executed ? waitMs/executed : null});
+      }
     }
     if (!t || t.length!==21) continue;
     const clock=t[20].samples ? t[20].ns/t[20].samples : 0;
@@ -207,6 +213,7 @@ export function pulmuTimings({threads,entries,stats},limit) {
     workers:workers.sort((a,b)=>b.cpuMs-a.cpuMs).slice(0,limit),
     tier0:tier0.sort((a,b)=>b.retired-a.retired).slice(0,limit),
     hostWaits:hostWaits.sort((a,b)=>b.ms-a.ms).slice(0,limit),
+    baselines:baselines.sort((a,b)=>b.functions-a.functions).slice(0,limit),
     wakeSources:wakeSources.sort((a,b)=>b.ms-a.ms).slice(0,limit),
     retries:retries.sort((a,b)=>b.exits-a.exits).slice(0,limit),
     warmup:warmup.sort((a,b)=>b.prepared-a.prepared).slice(0,limit),

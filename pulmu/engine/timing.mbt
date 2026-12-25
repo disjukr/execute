@@ -163,6 +163,17 @@ pub fn begin_body(slot : Int32, budget : UInt64) -> Unit {
   let entry = targets[slot].unwrap()
   if timing.timer is Some(timer) {
     timing.sampled = timer.begin(entry.tier)
+    // The first call can have a short budget. Replace its entry
+    // timestamp until this PC actually retires work. Use the timer's
+    // own sample when it is already measuring the current call.
+    if entry.tier == 1 && entry.sample is Some(row) && row[1] == 0UL {
+      let now = if timing.sampled >= 0.0 {
+        timing.sampled
+      } else {
+        sample_time()
+      }
+      row[8] = (now * 1000000.0).to_uint64()
+    }
   }
   timing.start = if budget >= MIN_TIMED && entry.trial is Some(t) && t.left > 0 {
     clock()

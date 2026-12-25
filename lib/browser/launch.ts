@@ -223,7 +223,13 @@ export type PulmuEvent = {group:number; pid:number} & (
        liveFunctions:number; liveBytes:number; fallbackFunctions:number; fallbackBytes:number;
        /** Private engine Wasm memory, including free allocator space. */
        engineBytes:number;
-       snapshots:number; snapshotBytes:number; decoded:number; prepared:number};
+       snapshots:number; snapshotBytes:number; decoded:number; prepared:number;
+       /** CPU-local asynchronous bodies. First and wait times sum over executed bodies. */
+       baselines?:Partial<Record<"lookahead"|"pending"|"single",{
+         functions:number; executed:number; bytes:number; unusedBytes:number;
+         compileMs:number; unusedCompileMs:number; firstMs:number; waitMs:number;
+         withinFrame:number; cached:number;
+       }>>};
      /** Linked transfers are sampled. Register traffic counts 64-bit slots. */
      transfers?:{refills:number; revisits:number; revisited:number; samples:number;
        restores:number; saves:number; loaded:number; stored:number; trials:number; reverted:number;

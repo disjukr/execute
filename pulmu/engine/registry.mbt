@@ -176,7 +176,7 @@ pub fn register_entry(
     candidate: 0UL,
     stable: None,
     sample: if plan.trace {
-      let row = FixedArray::make(8, 0UL)
+      let row = FixedArray::make(9, 0UL)
       records.push(row)
       Some(row)
     } else {

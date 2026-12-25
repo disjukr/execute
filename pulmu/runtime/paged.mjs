@@ -9,6 +9,31 @@ const MASK = ~4095n;
 const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n, SPLIT = 26n;
 const unsigned = n => BigInt.asUintN(64, n);
 
+// A body can have many entry points. Attribute its cost once and
+// use the first entry that actually retired an instruction. Latencies
+// on different workers overlap, so these are samples, not wall time.
+function recordBaselineUse(usage, body) {
+  const job = body.job;
+  if (!job) return;
+  const bins = usage.baselines ??= {};
+  const row = bins[job.group] ??= {functions:0, executed:0, bytes:0, unusedBytes:0, compileMs:0,
+    unusedCompileMs:0, firstMs:0, waitMs:0, withinFrame:0, cached:0};
+  ++row.functions;
+  row.bytes += body.bytes;
+  row.compileMs += job.compileMs;
+  if (job.cached) ++row.cached;
+  if (job.first === undefined) {
+    row.unusedBytes += body.bytes;
+    row.unusedCompileMs += job.compileMs;
+  } else {
+    ++row.executed;
+    const elapsed = Math.max(0, job.first - job.queued);
+    row.firstMs += elapsed;
+    row.waitMs += Math.max(0, job.first - job.installed);
+    if (elapsed <= 1000 / 60) ++row.withinFrame;
+  }
+}
+
 // Read full Tier 1 counts at a promotion boundary. Page advice uses
 // offsets. A private region uses the original order of the request,
 // even if a later promotion chooses a different anchor.
@@ -390,7 +415,12 @@ export class PagedCpu {
       if (!calls) continue;
       const count = this.#measured && Number(unsigned(this.#engine.jitMetric(i, 5)));
       const {body,...row}=sample;
-      result.push({ ...row, instance: i, calls, retired: unsigned(this.#engine.jitMetric(i, 1)),
+      const retired = unsigned(this.#engine.jitMetric(i, 1));
+      if (body?.job && retired) {
+        const ms = Number(unsigned(this.#engine.jitMetric(i, 8))) / 1e6;
+        body.job.first = Math.min(body.job.first ?? ms, ms);
+      }
+      result.push({ ...row, instance: i, calls, retired,
         ...(body && {bodyId:body.id,bodyBytes:body.bytes,links:body.links,...body.layout}),
         ...(count && { timing: {samples:count, ns:Number(unsigned(this.#engine.jitMetric(i, 6))),
           retired:Number(unsigned(this.#engine.jitMetric(i, 7)))} }),
@@ -412,6 +442,7 @@ export class PagedCpu {
         }
       }
       for (const body of active) backups.delete(body);
+      for (const body of all) recordBaselineUse(usage, body);
       const sum=(set,key)=>{
         let n=0;
         for (const item of set) n+=item[key];
@@ -901,6 +932,9 @@ export class PagedCpu {
     const stats = this.#options.baselineStats;
     const start = stats && performance.now();
     const offloaded = !!(message.hints || message.windows);
+    const queued = offloaded && stats && this.#measured ? this.#options.sampleClock() : undefined;
+    const group = queued === undefined ? undefined : speculative ? "lookahead" :
+      this.#baseline.depth?.() ? "pending" : "single";
     const demand = offloaded && this.#demand;
     if (demand) {
       message.queueTime = true;
@@ -927,6 +961,7 @@ export class PagedCpu {
           if (offloaded && !speculative) this.#offload = false;
         } else if (held.some(pc => !region.entries.has(pc))) {
           const install = demand && demand.now();
+          const cursor = queued !== undefined && this.#samples.length;
           if (finish(result) === false) {
             // The worker's ABI was incompatible. Retry on this CPU
             // after releasing the PCs, without re-requesting that job.
@@ -936,6 +971,16 @@ export class PagedCpu {
           } else {
             if (demand) demand.complete(result, demand.now() - install);
             if (stats) ++stats.installed;
+            if (queued !== undefined) {
+              // One new body per successful worker result. Later joins
+              // and restorations of this baseline keep its first use.
+              const body = this.#samples[cursor]?.body;
+              if (body?.id === cursor) {
+                const cached = !!result.cache;
+                body.job = {queued, group, cached, installed:this.#options.sampleClock(),
+                  compileMs:cached ? 0 : result.compileMs ?? result.elapsed ?? 0};
+              }
+            }
           }
         } else if (stats) ++stats.superseded;
         // A worker can fail, or a higher tier may already own a PC.

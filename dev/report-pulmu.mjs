@@ -187,6 +187,7 @@ if (values.timings) {
     if (result.workers.some(row=>row.leaseAttempts)) console.log("Lease totals count attempted chains, instructions completed under exclusive access and releases that woke other workers.");
     if (result.warmup.length) console.log("Warmup counts retired instructions by prior block visits. Each lower bound runs to the next. Batches use the entry count. Pending work is separate.");
     if (result.hostWaits.length) console.log("Completed worker waits use elapsed time. They include broker round trips and exclude time spent reacquiring a mapping lease. Waits on different threads can overlap.");
+    if (result.baselines.length) console.log("Baseline times run from worker submission and installation to first retired work per body. Pending means this CPU had other requests. Lookahead counts speculative successors. Cached and shared results have no new compiler charge.");
     if (result.wakeSources.length) console.log("Object service, pending and resume times use the broker clock. Wake sources attribute pending time to the signaling process, thread and operation or to a completion status.");
     if (result.retries.length) console.log("Retries count JIT exits to Tier 0, including faults. Eligible retries reached a repairable entry. Retry time excludes recompilation.");
     if (result.replay.length) console.log("Trip counts cover completed prepared self loops. Action samples omit multi-trip batches.");

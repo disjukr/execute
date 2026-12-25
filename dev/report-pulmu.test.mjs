@@ -263,6 +263,27 @@ test("broker summaries keep signal identities distinct from timeouts and other w
   ]);
 });
 
+test("the baseline report averages latencies over used bodies and keeps unused work", t=>{
+  const thread="1/8/12";
+  const path=join(fixture(t),"latency.json");
+  const single={functions:4,executed:3,bytes:48,unusedBytes:6,compileMs:11,unusedCompileMs:2,
+    firstMs:108,waitMs:72,withinFrame:1,cached:1};
+  const pending={functions:1,executed:0,bytes:7,unusedBytes:7,compileMs:3,unusedCompileMs:3,
+    firstMs:0,waitMs:0,withinFrame:0,cached:0};
+  const usage={functions:7,called:4,wasmBytes:57,baselines:{single,pending}};
+  writeFileSync(path,JSON.stringify({stats:{},entries:[],threads:[{
+    thread,cpuMs:10,charged:"12",retired:"10",usage,
+    timings:Array.from({length:21},()=>({samples:0,ns:0})),
+  }]}));
+  const {baselines,translations}=report("--trace",path,"--timings");
+  assert.deepEqual(baselines,[
+    {thread,group:"single",...single,unused:1,meanFirstMs:36,meanWaitMs:24},
+    {thread,group:"pending",...pending,unused:1,meanFirstMs:null,meanWaitMs:null},
+  ]);
+  assert.equal(translations[0].baselines,undefined);
+  assert.equal(translations[0].called,4);
+});
+
 test("linked timing estimates use local clock cost and leave unsampled images unpriced", t=>{
   const path=join(fixture(t),"trace.json");
   function worker(thread,clock) {
