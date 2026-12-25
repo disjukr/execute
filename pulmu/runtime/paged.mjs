@@ -51,6 +51,39 @@ function forEachTransfer({module, read}, version, accept) {
   }
 }
 
+// A trace can seed a later application build. Reuse the optimizing
+// compiler's completed-block counters, once per body and source page.
+// A private region needs its original entry order. With no such order,
+// forEachTransfer rejects a version 2 table instead of guessing PCs.
+function attachBlockCounts(rows, readers) {
+  if (!readers.size) return;
+  const counts = new Map();
+  for (const row of rows) {
+    const {bodyId, pc} = row;
+    if (row.tier !== 1 || !row.retired || bodyId === undefined) continue;
+    const base = pc & MASK;
+    const reader = readers.get(bodyId);
+    if (reader) {
+      readers.delete(bodyId);
+      const pages = new Map(), {observer, order} = reader;
+      forEachTransfer(observer, order ? 2 : 1, (word, size, visits, branch) => {
+        const key = word & 4095, at = order ? order[key] : base + BigInt(key);
+        if (at === undefined || !visits) return;
+        const page = at & MASK;
+        let blocks = pages.get(page);
+        if (!blocks) pages.set(page, blocks = []);
+        blocks.push([Number(at - page), size, visits, branch ? branch - visits : -1]);
+      });
+      if (pages.size) counts.set(bodyId, pages);
+    }
+    const pages = counts.get(bodyId);
+    if (pages?.has(base)) {
+      row.blockCounts = pages.get(base);
+      pages.delete(base);
+    }
+  }
+}
+
 function packTransfer(pc, size, visits, branch) {
   if (!visits) return 0n;
   const count = Math.min(visits, 16383), samples = branch ? count : 0;
@@ -428,19 +461,27 @@ export class PagedCpu {
         shortBudget: unsigned(this.#engine.jitMetric(i, 4)) });
     }
     if (usage && this.#samples) {
-      const inputs=new Set(), active=new Set(), backups=new Set();
+      const inputs=new Set(), active=new Set(), backups=new Set(), readers=new Map();
       for (const region of this.#regions.values()) {
         inputs.add(region.code);
         for (const code of region.dependencies?.values() ?? []) inputs.add(code);
         for (const pc of region.entries.keys()) {
           const entry=region.entries.get(pc);
           const current=this.#bodies?.get(entry.run);
-          if (current) active.add(current);
+          if (current && !active.has(current)) {
+            active.add(current);
+            if (entry.observer) readers.set(current.id, {observer:entry.observer, order:entry.edges && entry.blocks});
+          }
           const before=entry.baselines?.get(pc);
           const fallback=before && this.#bodies?.get(before.run ?? before);
-          if (fallback) backups.add(fallback);
+          if (fallback && !backups.has(fallback)) {
+            backups.add(fallback);
+            const observer=this.#joinedReaders?.get(before);
+            if (observer && !readers.has(fallback.id)) readers.set(fallback.id, {observer});
+          }
         }
       }
+      attachBlockCounts(result, readers);
       for (const body of active) backups.delete(body);
       for (const body of all) recordBaselineUse(usage, body);
       const sum=(set,key)=>{

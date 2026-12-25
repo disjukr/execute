@@ -281,6 +281,9 @@ export type PulmuEvent = {group:number; pid:number} & (
     entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string; linked:boolean;
        /** Per-thread function and installation order. Reinstalls count as new links. */
        bodyId?:number; bodyBytes?:number; links?:number; linkIndex?:number;
+       /** Page offset, instructions per block, completed visits and taken
+        * branches (-1 for a block without a conditional transfer). */
+       blockCounts?:[number,number,number,number][];
        /** Shared prologue and epilogue slots. Excludes accesses inside individual blocks. */
        frameInputs?:number; frameOutputs?:number; wasmLocals?:number;
        timing?:{samples:number; ns:number; retired:number};
