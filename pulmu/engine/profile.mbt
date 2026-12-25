@@ -13,6 +13,27 @@ fn Block::record(
     counters[12] += retired
     if visits == COMPILING {
       counters[13] += retired
+    } else {
+      // The prior visit count is sampled at block entry. Charge the
+      // committed prefix only, including any complete batched trips.
+      let band = if visits < 4 {
+        48
+      } else if visits < 16 {
+        49
+      } else if visits < 64 {
+        50
+      } else if visits < 256 {
+        51
+      } else if visits < 512 {
+        52
+      } else if visits < 1024 {
+        53
+      } else if visits < 2048 {
+        54
+      } else {
+        55
+      }
+      counters[band] += retired
     }
     counters[17] += 1UL
     if retired < b.size {

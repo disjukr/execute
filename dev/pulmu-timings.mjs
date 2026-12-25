@@ -76,7 +76,7 @@ export function pulmuTimings({threads,entries,stats},limit) {
   if (!Array.isArray(threads) || !threads.some(t=>t.timings?.length===21))
     throw Error("Expected a standalone Pulmu trace with linked timing samples");
   const clocks=new Map(), workers=[], bodies=[], transfers=[], images=new Map();
-  const moves=[],translations=[],replay=[],registers=[],tier0=[];
+  const moves=[],translations=[],replay=[],registers=[],tier0=[],warmup=[];
   const tiers=["tier0","tier1","tier2","aot"];
   const estimate=(clock,{samples,ns,calls})=>{
     const avgNs=samples ? Math.max(0,ns/samples-clock) : null;
@@ -93,8 +93,10 @@ export function pulmuTimings({threads,entries,stats},limit) {
     clocks.set(thread,clock);
     const {prepared=0,pendingPrepared=0,batched=0,fullState=0,vectorState=0,systemState=0,
       handlerAttempts=row.transfers?.liftedAttempts??0,
-      joinsRequested,joinsInstalled,joinCompileMs,redundant,linkFailures}=row.transfers??{};
+      joinsRequested,joinsInstalled,joinCompileMs,redundant,linkFailures,
+      leaseAttempts,leaseRetired,leaseContended}=row.transfers??{};
     workers.push({thread,cpuMs,serviceMs,installMs,clockNs:clock,
+      ...(leaseAttempts===undefined ? {} : {leaseAttempts,leaseRetired,leaseContended}),
       ...(joinsRequested===undefined ? {} : {joinsRequested,joinsInstalled,joinCompileMs}),
       ...(redundant===undefined ? {} : {redundant,linkFailures}),
       interpreted:String(BigInt(row.charged)-BigInt(row.retired)),prepared,pendingPrepared,batched,fullState,vectorState,systemState,handlerAttempts});
@@ -108,6 +110,10 @@ export function pulmuTimings({threads,entries,stats},limit) {
         linkedCalls,linkedRetired,pendingPrepared,
         pendingPercent:retired ? 100*pendingPrepared/retired : null,
         general,decodeBlocks,decodeSteps,decodeDeopt});
+    }
+    if (m?.warm1!==undefined) {
+      const {warm1,warm4,warm16,warm64,warm256,warm512,warm1024,warm2048}=m;
+      warmup.push({thread,prepared,pendingPrepared,warm1,warm4,warm16,warm64,warm256,warm512,warm1024,warm2048});
     }
     if (m?.loaded!==undefined && m?.stored!==undefined) {
       const {restores,saves,loaded,stored,carriedSlots}=m;
@@ -166,6 +172,7 @@ export function pulmuTimings({threads,entries,stats},limit) {
   return {...compilerDecisions(stats),
     workers:workers.sort((a,b)=>b.cpuMs-a.cpuMs).slice(0,limit),
     tier0:tier0.sort((a,b)=>b.retired-a.retired).slice(0,limit),
+    warmup:warmup.sort((a,b)=>b.prepared-a.prepared).slice(0,limit),
     registers:registers.sort((a,b)=>(b.loaded+b.stored)-(a.loaded+a.stored)).slice(0,limit),
     replay:replay.sort((a,b)=>b.sampleRuns-a.sampleRuns).slice(0,limit),
     outlinedMoves:moves.sort((a,b)=>b.attempts-a.attempts).slice(0,limit),

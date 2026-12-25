@@ -394,6 +394,8 @@ export class PagedCpu {
       "sampleVector","sampleGraphs","sampleOther","sampleTestBranches","sampleMemBranches","sampleLeaves",
       "sampleStackFields","sampleAlu","selfWork"];
     replayKeys.forEach((key,i)=>{result[key]=read(21+i)});
+    const warm=["warm1","warm4","warm16","warm64","warm256","warm512","warm1024","warm2048"];
+    warm.forEach((key,i)=>{result[key]=read(48+i)});
     const direct=["directCalls","directRetired","directSteps","decodeBlocks","decodeSteps",
       "decodeDeopt","decodeCold","decodeRetained","decodeUncached","uncachedSteps"];
     direct.forEach((key,i)=>{result[key]=Number(this.#engine.directMetric(i))});

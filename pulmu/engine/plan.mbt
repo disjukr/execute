@@ -45,7 +45,7 @@ let plan : Plan = {
 let direct : FixedArray[UInt64] = FixedArray::make(10, 0UL)
 
 ///|
-let counters : FixedArray[UInt64] = FixedArray::make(48, 0UL)
+let counters : FixedArray[UInt64] = FixedArray::make(56, 0UL)
 
 ///|
 extern "wasm" fn charge(
