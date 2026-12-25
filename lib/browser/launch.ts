@@ -248,6 +248,9 @@ export type PulmuEvent = {group:number; pid:number} & (
        sampleCopies?:number; sampleAddresses?:number; sampleVector?:number; sampleGraphs?:number;
        sampleOther?:number; sampleTestBranches?:number; sampleMemBranches?:number; sampleLeaves?:number;
        sampleStackFields?:number; sampleAlu?:number;
+       /** Nonblocking translation probes performed by grouped paths. */
+       probeReadHits?:number; probeWriteHits?:number; probeBothHits?:number;
+       probeReadMisses?:number; probeWriteMisses?:number; probeBothMisses?:number;
        /** Outlined memory moves only. Locality compares successive successful translations. */
        load1?:number; load2?:number; load4?:number; load8?:number; load16?:number;
        store1?:number; store2?:number; store4?:number; store8?:number; store16?:number;

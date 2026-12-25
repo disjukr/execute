@@ -103,6 +103,7 @@ test("linked timing estimates use local clock cost and leave unsampled images un
     timing:{samples:50,ns:3000,retired:450}};
   writeFileSync(path,JSON.stringify({threads:[{...worker("A",20),usage:{functions:20,called:16,wasmBytes:823,engineBytes:65536},
     transfers:{load1:0,store8:3,load16:4,split:1,pageFaults:1,tagHits:4,readOnlyHits:2,samePage:2,
+      probeReadHits:3,probeReadMisses:1,probeBothHits:0,probeBothMisses:2,
       restores:8,saves:6,loaded:88,stored:60,carriedSlots:42,
       samples:300,sampleRuns:5,sampleSteps:25,sampleReturns:1,completedLoops:2,loopTrips:9,maxTrips:6,selfWork:21}},worker("B",40)],
     entries:[a,a,{...a,thread:"B"},{...a,image:"y.dll",timing:undefined}]}));
@@ -110,6 +111,10 @@ test("linked timing estimates use local clock cost and leave unsampled images un
   assert.equal(result.workers[0].interpreted,"2");
   assert.deepEqual(result.registers,[{thread:"A",restores:8,saves:6,loaded:88,stored:60,
     carriedSlots:42,slotsPerRestore:11,slotsPerSave:10}]);
+  assert.deepEqual(result.addressGuards,[
+    {thread:"A",access:"Read",hits:3,misses:1,checks:4,hitPercent:75},
+    {thread:"A",access:"Both",hits:0,misses:2,checks:2,hitPercent:0},
+  ]);
   assert.equal(result.outlinedMoves.length,1);
   assert.equal(result.translations[0].calledPercent,80);
   assert.equal(result.translations[0].engineBytes,65536);

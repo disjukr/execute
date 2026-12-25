@@ -480,6 +480,8 @@ export class PagedCpu {
       const keys = ["load1","load2","load4","load8","store1","store2","store4","store8","load16","store16",
         "unaligned","split","tagHits","readWriteHits","pageFaults","codeWrites","samePage","sameStripe","readLocks"];
       if (this.#env.aT) keys.push("readOnlyHits");
+      if (this.#env.aZ) keys.push("probeReadHits","probeWriteHits","probeBothHits",
+        "probeReadMisses","probeWriteMisses","probeBothMisses");
       keys.forEach((key,i) => {result[key] = Number(this.#env["a"+String.fromCharCode(65+i)].value)});
     }
     return result;

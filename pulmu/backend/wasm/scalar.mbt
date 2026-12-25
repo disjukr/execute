@@ -63,11 +63,16 @@ fn probe_page(cache_offset : Int32) -> Code {
   let c = Code::new()
   c.raw(b"\x01\x01\x7e")
   if cache_offset != 0 {
-    c.raw(b"\x02\x40")
+    c.raw(b"\x02\x7e\x02\x40")
     c.cached_frame(cache_offset, 2, None)
-    c.raw(b"\x0f\x0b")
+    c.raw(b"\x0c\x01\x0b\x42\x7f\x0b")
+    if cache_offset == RUNTIME_TAGS {
+      c.probe_status(2)
+    }
+  } else {
+    c.raw(b"\x42\x7f")
   }
-  c.raw(b"\x42\x7f\x0b")
+  c.op(0x0b)
   c
 }
 

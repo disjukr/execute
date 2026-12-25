@@ -163,6 +163,7 @@ if (values.timings) {
     if (result.profileCoverage.some(row=>row.regionBlocks)) console.log("Region columns cover the subset compiled from multiple pages. Their percentages use only those blocks.");
     if (result.tier0.length) console.log("Tier 0 counts include cold starts, linked revisits and deoptimizations. General counts guest instructions retired through general handlers. Pending work is a share of Tier 0 retirement.");
     if (result.registers.length) console.log("Register traffic counts interpreter bank copies in 64-bit slots. Generated Tier 0 accesses the shared frame directly.");
+    if (result.addressGuards.length) console.log("Address guards count nonblocking translation probes by permission. A hit can still fail a later generation check.");
     if (result.outlinedMoves.length) console.log("Move totals cover outlined helpers across tiers. Hit rates exclude splits and faults.");
     if (result.translations.length) console.log("Translations count entry from the dispatcher. Binary sizes exclude native code and unknown sizes.");
     if (result.dispatch.length) console.log("Dispatch groups functions by installed link count. Shares count calls at the first or busiest link of each function.");

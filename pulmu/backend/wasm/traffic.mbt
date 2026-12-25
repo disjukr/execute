@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// Per-instance counters for *outlined* moves shared by the baseline
-/// compiler and live interpreter. In the ordinary adapter no globals or
-/// instrumentation are emitted. Never export the previous page or stripe.
+/// Per-instance counters for outlined moves and nonblocking probes.
+/// Trace mode controls updates. The previous page and stripe stay private.
 const MOVE_UNALIGNED = 10
 
 ///|
@@ -34,7 +33,13 @@ const MOVE_READ_LOCK = 18
 const MOVE_READ_ONLY = 19
 
 ///|
-const MOVE_COUNTERS = 20
+const PROBE_HITS = 20
+
+///|
+const PROBE_MISSES = 23
+
+///|
+const MOVE_COUNTERS = 26
 
 ///|
 const SHARING = 3
@@ -72,7 +77,7 @@ fn Code::move_globals(c : Code) -> Unit {
 ///|
 fn Code::move_exports(c : Code) -> Unit {
   for i in 0..<MOVE_COUNTERS {
-    // aA..aT in the order read by PagedCpu.transfers().
+    // aA..aZ in the order read by PagedCpu.transfers().
     c.raw(b"\x02a")
     c.op(65 + i)
     c.with_index(3, FIRST_COUNTER + i)
@@ -109,4 +114,32 @@ fn Code::move_locality(c : Code) -> Unit {
   c.count_move(MOVE_SAME_STRIPE, condition=true)
   c.get(4)
   c.with_index(0x24, LAST_STRIPE)
+}
+
+///|
+/// A region or Tier 0 batch can probe an existing translation while it
+/// owns a stripe. Count only usable page-aligned results as successes.
+/// The counters use private Wasm globals and cannot re-enter the host.
+fn Code::probe_status(c : Code, scratch : Int32) -> Unit {
+  c.tee(scratch)
+  c.raw(b"\x23\x00\x04\x40")
+  c.get(scratch)
+  c.lit(4095UL)
+  c.raw(b"\x83\x50\x04\x40")
+  c.count_probe(PROBE_HITS)
+  c.op(0x05)
+  c.count_probe(PROBE_MISSES)
+  c.raw(b"\x0b\x0b")
+}
+
+///|
+fn Code::count_probe(c : Code, base : Int32) -> Unit {
+  for kind in 1..<4 {
+    c.get(1)
+    c.lit(4095UL)
+    c.op(0x83)
+    c.lit(kind.to_uint64())
+    c.op(0x51)
+    c.count_move(base + kind - 1, condition=true)
+  }
 }
