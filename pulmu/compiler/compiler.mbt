@@ -391,7 +391,7 @@ pub fn compile(
       deopt=paged && deopt,
       // JIT entry labels are private to one layout. Offline batches
       // must end at the original code section.
-      retain_banks=tier < 3,
+      entry_layout=tier < 3,
       private_memory=private_memory && !paged && sharing == 0,
       image=Some(session.image),
       shared=sharing != 0,

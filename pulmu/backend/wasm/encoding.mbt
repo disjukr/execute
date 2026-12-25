@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// Match bridge.FrameEntry. In paged code these are the frame, origin,
-/// validated code epoch, entry argument and budget, returning retired.
+/// Every tier accepts the frame, origin, validated code epoch, entry
+/// argument and budget. The result is the number of retired instructions.
 fn Code::entry_type(types : Code) -> Unit {
   types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
 }
@@ -17,7 +17,6 @@ priv struct Code {
   paged : Bool
   epoch_global : Bool
   short_access : Bool
-  linear_tape : Bool
   // Whether the current block can own stripes across instructions.
   mut batch : Bool
   stripes : StripePlan
@@ -61,7 +60,6 @@ fn Code::new(
   paged~ : Bool = false,
   epoch_global~ : Bool = false,
   short_access~ : Bool = false,
-  linear_tape~ : Bool = false,
   batch~ : Bool = false,
   stripes~ : StripePlan = Single,
   probe~ : Bool = false,
@@ -75,7 +73,6 @@ fn Code::new(
     paged,
     epoch_global,
     short_access,
-    linear_tape,
     batch,
     stripes,
     probe,
@@ -242,7 +239,7 @@ fn Code::finish(
   self : Code,
   maximum : UInt64,
   private_memory : Bool,
-  contract : (Int32, Int32)?,
+  layout : Int32?,
   indexed : Array[@cfg.Block]?,
   summary~ : Array[Int32]? = None,
 ) -> Bytes {
@@ -499,17 +496,12 @@ fn Code::finish(
   }
   m.op(10)
   m.payload(functions)
-  if contract is Some((preserved, outputs)) {
-    // Derive this from the stores in the common epilogue. Every entry
-    // shares the same conservative contract, including early exits.
-    // The trailing layout can be weighted by the actual number of
-    // entries even for a cache hit or a module shared between CPUs.
+  if layout is Some(outputs) {
+    // Four bytes of layout statistics precede the optional ordered
+    // labels. No register-validity mask is needed on a frame-only CPU.
     m.op(0)
-    m.uint(
-      16 + (if indexed is Some(blocks) { 1 + 4 * blocks.length() } else { 0 }),
-    )
-    m.raw(b"\x0apulmu:keep")
-    m.op(preserved)
+    m.uint(17 + (if indexed is Some(blocks) { 4 * blocks.length() } else { 0 }))
+    m.raw(b"\x0cpulmu:layout")
     m.op(inputs)
     m.op(outputs)
     m.op((self.next_local - 5) & 255)
@@ -517,7 +509,6 @@ fn Code::finish(
     if indexed is Some(blocks) && self.relocate is Some((origin, _)) {
       // Labels follow final code layout, not the order of discovery.
       // A signed offset covers code both above and below a joined root.
-      m.op(1)
       for b in blocks {
         let delta = (b.pc - origin).to_int()
         for i in 0..<4 {

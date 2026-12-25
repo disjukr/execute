@@ -61,69 +61,6 @@ const T_STATUS = 15
 const T_TRANSFER = 16
 
 ///|
-/// This module is emitted once during the build. The linker resolves
-/// typed calls to the guest decoder, slow step and memory helpers before
-/// the bytes are packaged. There are no per-image executable templates.
-pub fn tier0(maximum : UInt64) -> Bytes {
-  let m = Code::new()
-  m.raw(b"\x00asm\x01\x00\x00\x00")
-  let types = Code::new()
-  types.op(13)
-  types.entry_type()
-  // FixedArray[UInt64], plan(pc, remaining, threshold), step(pc)
-  types.raw(b"\x5e\x7e\x01\x60\x03\x7e\x7e\x7f\x01\x64\x01")
-  types.raw(b"\x60\x01\x7e\x01\x7e")
-  // finish(pc, remaining, reason), m0..7(frame, addr, value)
-  types.raw(b"\x60\x03\x7e\x7e\x7e\x00\x60\x03\x7e\x7e\x7e\x02\x7e\x7e")
-  // m8, m9 and the precise arithmetic fallback. Keep the original
-  // snapshot across either half of the SSE calculation.
-  types.raw(b"\x60\x03\x7e\x7e\x7b\x02\x7b\x7e")
-  types.raw(b"\x60\x06\x7f\x7e\x7e\x7e\x7e\x7e\x01\x7e\x60\x00\x01\x7e")
-  types.raw(b"\x60\x04\x7e\x7e\x7f\x7e\x01\x7e")
-  types.raw(b"\x60\x02\x7e\x7e\x01\x7e")
-  types.raw(b"\x60\x04\x7e\x7f\x7f\x7f\x01\x7f\x60\x00\x01\x7c")
-  m.op(1)
-  m.payload(types)
-  let imports = Code::new()
-  imports.op(22)
-  imports.raw(b"\x06bridge\x09tier0Plan\x00\x02")
-  imports.raw(b"\x06bridge\x09tier0Step\x00\x03")
-  imports.raw(b"\x06bridge\x09tier0Done\x00\x04")
-  for i in 0..<10 {
-    imports.raw(b"\x07adapter\x02m")
-    imports.op(48 + i)
-    imports.op(0)
-    imports.op(if i < 8 { 5 } else { 6 })
-  }
-  imports.raw(b"\x06bridge\x08tier0Sse\x00\x07")
-  imports.raw(b"\x06bridge\x0atier0Upper\x00\x08")
-  imports.raw(b"\x06bridge\x0btier0Status\x00\x08")
-  imports.raw(b"\x07adapter\x0dtransferFrame\x00\x09")
-  imports.raw(b"\x07adapter\x08cpuProbe\x00\x0a")
-  // The driver can register these typed callback references with
-  // MoonBit without compiling any per-process adapter modules.
-  imports.raw(b"\x03env\x04heat\x00\x0b")
-  imports.raw(b"\x03env\x05clock\x00\x0c")
-  imports.raw(b"\x03env\x06sample\x00\x0c")
-  imports.memory(maximum, adapter=true)
-  m.op(2)
-  m.payload(imports)
-  // Export the same five-argument function as a JIT or AOT body.
-  m.raw(b"\x03\x02\x01\x00")
-  let exports = Code::new()
-  exports.raw(b"\x04\x01f\x00\x15")
-  exports.raw(b"\x07cpuHeat\x00\x12\x08cpuClock\x00\x13\x09cpuSample\x00\x14")
-  m.op(7)
-  m.payload(exports)
-  let bodies = Code::new()
-  bodies.op(1)
-  bodies.payload(tier0_loop())
-  m.op(10)
-  m.payload(bodies)
-  Bytes::from_array(m.bytes[:])
-}
-
-///|
 fn Code::t_read(c : Code, slot : Int32) -> Unit {
   c.get(FRAME)
   c.mem(0x29, 3, slot * 8)
@@ -144,27 +81,14 @@ fn Code::t_word(c : Code, shift : Int32, mask : UInt64) -> Unit {
 fn Code::t_operand(c : Code, offset : Int32) -> Unit {
   c.get(T_CODE)
   c.get(T_INDEX)
-  if c.linear_tape {
-    // Memory 0 is the guest, memory 1 the CPU's private words.
-    c.raw(b"\x41\x03\x74\x6a\x29\x43\x01")
-    c.uint(8 * offset)
-    return
-  }
-  if offset != 0 {
-    c.with_index(0x41, offset)
-    c.op(0x6a)
-  }
-  c.raw(b"\xfb\x0b\x01")
+  // Memory 0 is the guest, memory 1 the CPU's private words.
+  c.raw(b"\x41\x03\x74\x6a\x29\x43\x01")
+  c.uint(8 * offset)
 }
 
 ///|
 fn Code::t_length(c : Code) -> Unit {
-  if c.linear_tape {
-    c.get(T_LENGTH)
-  } else {
-    c.get(T_CODE)
-    c.raw(b"\xfb\x0f")
-  }
+  c.get(T_LENGTH)
 }
 
 ///|
@@ -528,15 +452,11 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
 }
 
 ///|
-fn tier0_loop(linear_tape~ : Bool = false) -> Code {
-  let c = Code::new(short_access=true, versioned=true, linear_tape~)
+fn tier0_loop() -> Code {
+  let c = Code::new(short_access=true, versioned=true)
   // 5..15 i64, 16 stream, 17 index, 18..23 integer scratch,
   // 24..26 vector operands, 27..33 leased loop state, 34 word count.
-  if linear_tape {
-    c.raw(b"\x06\x0b\x7e\x02\x7f\x06\x7e\x03\x7b\x07\x7e\x01\x7f")
-  } else {
-    c.raw(b"\x06\x0b\x7e\x01\x64\x01\x01\x7f\x06\x7e\x03\x7b\x07\x7e")
-  }
+  c.raw(b"\x06\x0b\x7e\x02\x7f\x06\x7e\x03\x7b\x07\x7e\x01\x7f")
   c.t_read(@ir.PC)
   c.set(T_PC)
   c.get(BUDGET)
@@ -551,31 +471,22 @@ fn tier0_loop(linear_tape~ : Bool = false) -> Code {
   c.raw(b"\x5a\x04\x40\x42\x01")
   c.set(STOP)
   c.raw(b"\x0c\x02\x0b")
-  if linear_tape {
-    c.get(FRAME)
-  }
+  c.get(FRAME)
   c.get(T_PC)
   c.get(FUEL)
   c.get(SIZE)
   c.op(0xa7)
   c.with_index(0x10, T_PLAN)
-  if linear_tape {
-    c.tee(T_RIGHT)
-    c.op(0xa7)
-    c.set(T_CODE)
-    c.get(T_RIGHT)
-    c.raw(b"\x42\x20\x88\xa7")
-    c.tee(T_LENGTH)
-    // With zero words the low half is a stop code, never a pointer.
-    c.raw(b"\x45\x04\x40")
-    c.get(T_CODE)
-    c.op(0xad)
-  } else {
-    c.tee(T_CODE)
-    c.raw(b"\xfb\x0f\x41\x01\x46\x04\x40")
-    c.get(T_CODE)
-    c.raw(b"\x41\x00\xfb\x0b\x01")
-  }
+  c.tee(T_RIGHT)
+  c.op(0xa7)
+  c.set(T_CODE)
+  c.get(T_RIGHT)
+  c.raw(b"\x42\x20\x88\xa7")
+  c.tee(T_LENGTH)
+  // With zero words the low half is a stop code, never a pointer.
+  c.raw(b"\x45\x04\x40")
+  c.get(T_CODE)
+  c.op(0xad)
   c.set(STOP)
   // A linked entry can become hot before its first instruction. Let
   // the caller handle promotion without turning a zero-length native
@@ -620,9 +531,7 @@ fn tier0_loop(linear_tape~ : Bool = false) -> Code {
   }
   c.op(0x0b)
   c.save(@ir.PC, T_PC)
-  if linear_tape {
-    c.get(FRAME)
-  }
+  c.get(FRAME)
   c.get(T_PC)
   c.with_index(0x10, T_STEP)
   c.tee(T_RIGHT)

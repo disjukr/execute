@@ -17,27 +17,28 @@ pub fn engine_adapter(maximum : UInt64) -> Bytes {
   m.op(1)
   m.payload(types)
   let imports = Code::new()
-  imports.op(6)
+  imports.op(7)
   imports.raw(b"\x03env\x04page\x00\x00")
   imports.raw(b"\x03env\x05trace\x03\x7f\x00")
   imports.raw(b"\x03env\x0cepochAddress\x03\x7e\x00")
   imports.raw(b"\x03env\x09tagOffset\x03\x7f\x00")
   imports.raw(b"\x03env\x07sharing\x03\x7f\x00")
+  imports.raw(b"\x03env\x04sole\x03\x7f\x00")
   imports.memory(maximum)
   m.op(2)
   m.payload(imports)
   let funcs = Code::new()
-  funcs.raw(b"\x16\x01\x02")
-  for _ in 0..<2 {
+  funcs.raw(b"\x20\x01\x02")
+  for _ in 0..<3 {
     for i in 0..<10 {
       funcs.op(if i < 8 { 3 } else { 4 })
     }
   }
   m.op(3)
   m.payload(funcs)
-  m.move_globals(true, engine=true)
+  m.move_globals()
   let exports = Code::new()
-  exports.op(18 + MOVE_COUNTERS)
+  exports.op(28 + MOVE_COUNTERS)
   exports.raw(b"\x06memory\x02\x00\x07cpuPage\x00\x00")
   exports.raw(b"\x05trace\x03\x00\x0cepochAddress\x03\x01")
   exports.raw(b"\x09tagOffset\x03\x02\x07sharing\x03\x03")
@@ -46,14 +47,17 @@ pub fn engine_adapter(maximum : UInt64) -> Bytes {
     exports.raw(b"\x02m")
     exports.op(48 + i)
     exports.with_index(0, 3 + i)
+    exports.raw(b"\x02t")
+    exports.op(48 + i)
+    exports.with_index(0, 23 + i)
   }
   exports.move_exports()
   m.op(7)
   m.payload(exports)
   let bodies = Code::new()
-  bodies.op(22)
+  bodies.op(32)
   bodies.payload(probe_page(RUNTIME_TAGS))
-  bodies.payload(register_transfer(RUNTIME_TAGS, direct=true, configured=true))
+  bodies.payload(register_transfer(RUNTIME_TAGS))
   for trace in [false, true] {
     for i in 0..<10 {
       bodies.payload(
@@ -62,10 +66,14 @@ pub fn engine_adapter(maximum : UInt64) -> Bytes {
           RUNTIME_TAGS,
           trace,
           measured=if trace { -1 } else { 13 + i },
-          configured=true,
         ),
       )
     }
+  }
+  // Only private Tier 0 calls can use a sole-thread lease. The public
+  // m0..m9 imports always retain the configured synchronization policy.
+  for i in 0..<10 {
+    bodies.payload(move_access(i, RUNTIME_TAGS, true, sole=true))
   }
   m.op(10)
   m.payload(bodies)
@@ -99,7 +107,7 @@ pub fn engine_tier0(maximum : UInt64) -> Bytes {
   imports.raw(b"\x06engine\x07general\x00\x02")
   imports.raw(b"\x06engine\x0bfinishBlock\x00\x03")
   for i in 0..<10 {
-    imports.raw(b"\x07adapter\x02m")
+    imports.raw(b"\x07adapter\x02t")
     imports.op(48 + i)
     imports.with_index(0, if i < 8 { 4 } else { 5 })
   }
@@ -115,7 +123,7 @@ pub fn engine_tier0(maximum : UInt64) -> Bytes {
   m.raw(b"\x03\x02\x01\x00\x07\x05\x01\x01f\x00\x12")
   let bodies = Code::new()
   bodies.op(1)
-  bodies.payload(tier0_loop(linear_tape=true))
+  bodies.payload(tier0_loop())
   m.op(10)
   m.payload(bodies)
   Bytes::from_array(m.bytes[:])

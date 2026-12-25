@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { withDesktopBrowser } from "../lib/tests/desktop-browser.mjs";
-import { bridge, fixture, names } from "../lib/tests/pulmu-moonbit-fixtures.mjs";
+import { fixture, names } from "../lib/tests/pulmu-moonbit-fixtures.mjs";
+import { buildCompilerImage } from "../lib/process/pulmu-build.js";
 
 const root = resolve(import.meta.dirname, "../pulmu");
 const files = new Map([["/", ["text/html", "<!doctype html><title>Pulmu</title>"]]]);
@@ -12,9 +13,7 @@ for (const file of ["compiler.mjs", "flat.mjs"])
   files.set("/" + file, ["text/javascript", readFileSync(join(root, "runtime", file))]);
 const targets = ["wasm", "wasm-gc"];
 for (const target of targets) {
-  bridge(target);
-  files.set("/" + target, ["application/wasm",
-    readFileSync(join(root, "_build", target, "release/build/bridge/bridge.wasm"))]);
+  files.set("/" + target, ["application/wasm", buildCompilerImage(target)]);
 }
 const inputs = names.map(name => {
   const { start, bytes, entry, dataBase, data, sp } = fixture(name);

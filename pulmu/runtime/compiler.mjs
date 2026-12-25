@@ -8,28 +8,26 @@ export const VERSIONED_LOCKS = 2;
 // Guest state and the guest's Memory64 are separate from compiler memory.
 export class Compiler {
   #vm;
-  #next;
-  #hooks;
+  #profiles;
   static #observer;
-  static #heat;
-  static #clock;
   static #engines = new WeakMap();
+
   static execution(module) {
     if (!this.#engines.has(module)) {
-      const [bytes] = WebAssembly.Module.customSections(module, "pulmu.execution");
-      this.#engines.set(module, bytes && new WebAssembly.Module(bytes));
+      const sections = WebAssembly.Module.customSections(module, "pulmu.execution");
+      if (sections.length !== 1) throw Error("Expected one Pulmu execution module");
+      this.#engines.set(module, new WebAssembly.Module(sections[0]));
     }
     return this.#engines.get(module);
   }
-  constructor(module, execution, space, trace = false) {
-    const hooks = this.#hooks = execution && {};
-    this.#vm = execution ? new WebAssembly.Instance(execution, {env:{
-      memory:space.memory, page:space.page, version:space.codeVersion ?? (()=>0n),
-      epochAddress:space.codeVersion ? space.epochAddress ?? 0n : 0n,
-      tagOffset:space.tagOffset ?? 0, trace:Number(!!trace),
-      heat:(pc,visits,work,limit)=>hooks.heat(pc,visits,work,limit),
-      clock:()=>hooks.clock(), sample:()=>hooks.sample(),
-    }}).exports : new WebAssembly.Instance(module).exports;
+
+  constructor(module, {readProfile, epochAddress = 0n, tagOffset = 0} = {}) {
+    this.#vm = new WebAssembly.Instance(module).exports;
+    this.#profiles = !!readProfile;
+    if (readProfile) {
+      this.#vm.connectProfile(readProfile);
+      this.#vm.configureProcess(epochAddress, tagOffset);
+    }
   }
 
   load(bytes, base, longMode = true, inputHash) {
@@ -50,7 +48,7 @@ export class Compiler {
     return 0;
   }
 
-  // These Wasm-to-Wasm calls use the same arithmetic as the interpreter.
+  // Flat translations use the compiler's arithmetic instance.
   get arithmetic() {
     const { fp, fpMeta, assist } = this.#vm;
     return { fp, fpMeta, assist };
@@ -105,97 +103,12 @@ export class Compiler {
     };
   }
 
-  // Older adapters take the version callback directly. A missing
-  // generation source disables linked execution on both adapters.
-  get next() { return this.#next; }
-
-  connectClock(clock, sampling = false) {
-    const connect = sampling ? this.#vm.connectSampleClock : this.#vm.connectClock;
-    if (!connect) return false;
-    if (this.#vm.cpuClock) {
-      this.#hooks[sampling ? "sample" : "clock"] = clock;
-      connect(sampling ? this.#vm.cpuSample : this.#vm.cpuClock);
-      return true;
-    }
-    // (module (import "e" "t" (func (result f64))) (export "t" (func 0)))
-    Compiler.#clock ??= new WebAssembly.Module(Uint8Array.of(
-      0,97,115,109,1,0,0,0, 1,5,1,96,0,1,124,
-      2,7,1,1,101,1,116,0,0, 7,5,1,1,116,0,0));
-    const {t} = new WebAssembly.Instance(Compiler.#clock,{e:{t:clock}}).exports;
-    connect(t);
-    return true;
-  }
-
-  // (i64 pc, i32 visits, i32 work, i32 threshold) -> next local visit.
-  // A CPU without a shared page registry has no host callback here.
-  connectHeat(charge) {
-    if (!this.#vm.connectHeat) return;
-    if (this.#vm.cpuHeat) {
-      this.#hooks.heat = charge;
-      this.#vm.connectHeat(this.#vm.cpuHeat);
-      return;
-    }
-    Compiler.#heat ??= new WebAssembly.Module(Uint8Array.of(
-      0,97,115,109,1,0,0,0, 1,9,1,96,4,126,127,127,127,1,127,
-      2,7,1,1,101,1,116,0,0, 7,5,1,1,116,0,0));
-    const {t} = new WebAssembly.Instance(Compiler.#heat,{e:{t:charge}}).exports;
-    this.#vm.connectHeat(t);
-  }
-
-  // The flat compiler has no imports. A live interpreter is connected
-  // explicitly to the same mapping, page callback and lock as its JIT.
-  connect(frame, maximum, env, shared, trace = false, version, soleThread = false, direct = false) {
-    const vm = this.#vm;
-    if (!vm.connect) return;
-    const epoch = version ? env.epochAddress ?? 0n : 0n;
-    let adapter;
-    if (vm.cpuPage) {
-      vm.bindAdapter(epoch,env.tagOffset ?? 0);
-      adapter = vm;
-    } else {
-      // Portable compiler builds and non-versioned embeddings can still
-      // request the original self-contained, specialized memory adapter.
-      const bytes = this.#output(vm.adapter(maximum, Number(shared === VERSIONED_LOCKS),
-        epoch, env.tagOffset ?? 0, Number(trace), Number(soleThread)));
-      adapter = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
-        env: { ...env, version: version ?? (() => 0n) },
-      }).exports;
-    }
-    const {load,store,sync,restore,save,next,transfer,packed}=adapter;
-    const page=adapter.cpuPage ?? adapter.page;
-    const move=soleThread && adapter.soleMove || adapter.move;
-    this.#next = version && (next ?? version);
-    env.probe=adapter.cpuProbe ?? adapter.probe;
-    for (let i=0;i<10;i++) if (adapter["m"+i]) env["m"+i]=adapter["m"+i];
-    if (trace) for (let i=0;i<20;i++) {
-      const name="a"+String.fromCharCode(65+i);
-      if (adapter[name]) env[name]=adapter[name];
-    }
-    vm.connect(frame, Number(!!shared), page, load, store, sync, Number(trace), restore, save,
-      Number(shared === VERSIONED_LOCKS), next);
-    if (env.codeCurrent) vm.connectCode?.(env.codeCurrent);
-    if (env.mappingEpoch && env.codeCurrent) vm.connectMapping?.(env.mappingEpoch);
-    if (move) vm.connectMove(move);
-    if (transfer && env.tagOffset) vm.connectTransfer(transfer, env.probe);
-    if (packed) vm.connectPacked(packed);
-    if (direct && vm.f && vm.connectTier0) vm.connectTier0(vm.f);
-    return vm;
-  }
+  releaseInput() { this.#vm.releaseInput(); }
+  clearTemplates() { this.#vm.clearTemplates(); }
 
   blocks() {
     const vm = this.#vm;
     return Array.from({ length: vm.blockCount() }, (_, i) => BigInt.asUintN(64, vm.blockPc(i)));
-  }
-
-  // The worker sees offsets into a copy of one immutable fetch window.
-  // Never serialize a frame, a guest address or a live code pointer.
-  baselineProfile(pc, base, bind) {
-    const vm = this.#vm;
-    const count = vm.baselineProfile?.(pc, Number(bind)) ?? -1;
-    if (count < 0) return;
-    const hints = new Uint32Array(count);
-    for (let i = 0; i < count; ++i) hints[i] = vm.baselineHint(i);
-    return { entries: this.blocks().map(pc => Number(pc - base)), hints };
   }
 
   discover(entries, installed = []) {
@@ -239,7 +152,8 @@ export class Compiler {
     }
     if (installed) for (const pc of installed) vm.installed(pc);
     for (const pc of entries) vm.entry(pc);
-    if (follow === "observed") vm.observeBranches?.(Number(across && paged && tier <= 2), Number(regroup));
+    if (follow === "observed" && this.#profiles)
+      vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
       Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion));
     if (planRegion && size === 0 && vm.blockCount()) return { planned:true };
@@ -252,8 +166,14 @@ export class Compiler {
         const n = vm.templateCode(i);
         length += n;
         const pcs = Array.from({ length: vm.templateCount(i) }, (_, k) => BigInt.asUintN(64, vm.templatePc(i, k)));
-        templates.push({ key: vm.templateId(i), pcs, bytes: n ? this.#output(n) : null });
+        const origins = new BigUint64Array(pcs.length), args = new BigUint64Array(pcs.length);
+        for (let k = 0; k < pcs.length; ++k) {
+          origins[k] = vm.templateBinding(i, k, true);
+          args[k] = vm.templateBinding(i, k, false);
+        }
+        templates.push({ key: vm.templateId(i), pcs, origins, args, bytes: n ? this.#output(n) : null });
       }
+      vm.finishTemplates();
       return { templates, length };
     }
     return size ? this.#output(size) : null;

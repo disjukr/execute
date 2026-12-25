@@ -11,6 +11,8 @@ import {
 
 pkgtype(kind: "foreign_library")
 
+supported_targets = "-all+wasm+wasm-gc"
+
 options(
   targets: { "measure.mbt": [ "wasm-gc" ] },
 )

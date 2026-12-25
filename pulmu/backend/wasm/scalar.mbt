@@ -80,7 +80,6 @@ fn move_access(
   trace : Bool,
   sole~ : Bool = false,
   measured~ : Int32 = -1,
-  configured~ : Bool = false,
 ) -> Code {
   let wide = index >= 8
   let write = index == 9 || (index >= 4 && index < 8)
@@ -92,6 +91,14 @@ fn move_access(
     c.raw(b"\x02\x04\x7e\x01\x7b")
   } else {
     c.raw(b"\x01\x05\x7e")
+  }
+  if sole {
+    // A flag is fixed for the lifetime of this CPU. A nonexclusive
+    // thread always tail-calls the synchronized public move.
+    c.with_index(0x23, SOLE)
+    c.raw(b"\x45\x04\x40\x20\x00\x20\x01\x20\x02")
+    c.with_index(0x12, 3 + index)
+    c.op(0x0b)
   }
   if measured >= 0 {
     c.raw(b"\x23\x00\x04\x40\x20\x00\x20\x01\x20\x02")
@@ -180,8 +187,7 @@ fn move_access(
     c.get(0)
     c.get(1)
     c.get(2)
-    c.with_index(0x10, 9 + index)
-    c.op(0x0f)
+    c.with_index(0x12, 3 + index)
   } else {
     c.get(1)
     c.with_index(0x41, if write { 2 } else { 1 })
@@ -241,7 +247,7 @@ fn move_access(
       c.raw(b"\xfd\x12")
     }
   }
-  if configured {
+  if !sole {
     // Private and word-locked embeddings share translation, operand
     // widths and fault handling with a versioned Windows CPU.
     c.with_index(0x23, SHARING)
@@ -291,90 +297,6 @@ fn move_access(
     c.unlock(4, scratch=5, stamp=5)
   }
   c.raw(b"\x42\x00\x0b")
-  c
-}
-
-///|
-/// Reuse the JIT's versioned helpers for single-access Win64 warmup.
-/// Scalar reads put the word in the first scratch slot. Return only
-/// the status or the write alias bit through the typed call boundary.
-fn direct_move(first : Int32) -> Code {
-  let c = Code::new()
-  c.raw(b"\x02\x01\x7e\x01\x7b")
-  for index in [3, 7, 2, 6, 0, 4, 1, 5] {
-    let width = 1 << (index & 3)
-    let write = index >= 4
-    c.get(2)
-    c.with_index(0x41, if write { 128 - width } else { width })
-    c.raw(b"\x46\x04\x40")
-    if !write {
-      c.get(4)
-      c.lit(@ir.SLOTS.to_uint64())
-      c.op(0xa7)
-    }
-    c.get(0)
-    c.get(1)
-    c.get(3)
-    c.with_index(0x10, first + index)
-    c.set(5)
-    if write {
-      // Select the alias bit only when the helper succeeded.
-      c.get(5)
-      c.get(5)
-      c.raw(b"\x50\x1b")
-    } else {
-      c.raw(b"\xfb\x0e\x02")
-      c.get(5)
-    }
-    c.raw(b"\x0f\x0b")
-  }
-  // For m8 / m9 the value parameter is the low XMM slot. Keep both
-  // halves out of the register file until the entire load succeeds.
-  fn slot(high : Bool) -> Unit {
-    c.get(4)
-    c.get(3)
-    c.op(0xa7)
-    if high {
-      c.raw(b"\x41\x01\x6a")
-    }
-  }
-  for store in [false, true] {
-    c.get(2)
-    c.with_index(0x41, if store { 128 - 16 } else { 16 })
-    c.raw(b"\x46\x04\x40")
-    c.get(0)
-    c.get(1)
-    if store {
-      slot(false)
-      c.raw(b"\xfb\x0b\x02\xfd\x12")
-      slot(true)
-      c.raw(b"\xfb\x0b\x02\xfd\x1e\x01")
-      c.with_index(0x10, first + 9)
-      c.set(5)
-      c.raw(b"\xfd\x1d\x00")
-      c.get(5)
-      c.get(5)
-      c.raw(b"\x50\x1b")
-    } else {
-      c.raw(b"\x42\x00\xfd\x12")
-      c.with_index(0x10, first + 8)
-      c.set(5)
-      c.set(6)
-      c.get(5)
-      c.raw(b"\x50\x04\x40")
-      for lane in 0..<2 {
-        slot(lane == 1)
-        c.get(6)
-        c.raw(b"\xfd\x1d")
-        c.op(lane)
-        c.raw(b"\xfb\x0e\x02")
-      }
-      c.op(0x0b)
-      c.get(5)
-    }
-    c.raw(b"\x0f\x0b")
-  }
-  c.raw(b"\x00\x0b")
   c
 }
 

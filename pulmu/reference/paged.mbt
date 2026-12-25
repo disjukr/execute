@@ -43,6 +43,12 @@ pub fn bind(
 }
 
 ///|
+#export_name("bindFrame")
+pub fn bind_frame(frame : UInt64) -> Unit {
+  memory.val.unwrap().frame = frame
+}
+
+///|
 #export_name("clearPages")
 pub fn clear_pages() -> Unit {
   pages.clear()

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
+import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "./demand.mjs";
 import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
@@ -8,26 +9,20 @@ const MASK = ~4095n;
 const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n, SPLIT = 26n;
 const unsigned = n => BigInt.asUintN(64, n);
 
-// A single contract covers all exits of this function. Hosts, repaired
-// entries and modules without a contract force a complete reload.
-function frameContract(module) {
-  const sections = WebAssembly.Module.customSections(module, "pulmu:keep");
+// The optional layout records frame I/O, Wasm locals and the signed
+// offsets of indexed entry labels in their final emitted order.
+function entryLayout(module) {
+  const sections = WebAssembly.Module.customSections(module, "pulmu:layout");
   if (sections.length !== 1) return;
-  const data = new Uint8Array(sections[0]);
-  if (data[0] & 0x90) return;
-  if (data.length === 1 || data.length === 5) return data;
-  if (data[5] !== 1 || data.length < 10 || (data.length - 6) % 4) return;
-  const words = new DataView(data.buffer);
-  const labels = new Map();
-  for (let i = 6; i < data.length; i += 4) {
-    const offset = words.getInt32(i, true);
+  const data = new DataView(sections[0]);
+  if (data.byteLength < 4 || data.byteLength % 4) return;
+  const labels = data.byteLength > 4 ? new Map() : undefined;
+  for (let i = 4; i < data.byteLength; i += 4) {
+    const offset = data.getInt32(i, true);
     if (labels.has(offset)) return;
     labels.set(offset, labels.size + 1);
   }
-  // The layout is specific to this module, including its PC ordering.
-  // Never share a label between a baseline, a join and a promotion.
-  data.labels = labels;
-  return data;
+  return { labels, frameInputs: data.getUint8(0), frameOutputs: data.getUint8(1), wasmLocals: data.getUint16(2,true) };
 }
 
 function coversRegion(entries, starts) {
@@ -155,7 +150,8 @@ class PageEntries {
 // independent entry. No extra execute permission is needed for a RET at
 // the end of the first page.
 export class PagedCpu {
-  #compiler;
+  #module;
+  #translator;
   #regions = new Map();
   #pending = new Map();
   #samples;
@@ -173,12 +169,12 @@ export class PagedCpu {
   #word;
   #maximum;
   #longMode;
-  #live;
+  #engine;
   #warmup;
   #compiled = 0;
   #warmGroups;
   #templates = new Map();
-  #next;
+  #linked;
   #baseline;
   #offload;
   #demand;
@@ -212,16 +208,13 @@ export class PagedCpu {
     if (epochAddress) space.reserve?.(epochAddress, 8n);
     space.reserve?.(frame, BigInt(FRAME_BYTES));
     if (lock !== null) space.reserve?.(lock, lockMask + word);
-    const execution = versionedLocks && maximum <= 262144n && !options.reference
-      ? options.execution ?? Compiler.execution(module) : undefined;
-    this.#compiler = new Compiler(module, execution, space, options.trace);
+    this.#module = module;
     this.#space = space;
     this.#env = { memory, page: space.page, version: space.codeVersion, epochAddress,
-      codeCurrent: space.codeCurrent, mappingEpoch: space.mappingEpoch,
-      tagOffset: space.tagOffset, ...this.#compiler.arithmetic };
-    this.#options = { ...options, shared: versionedLocks ? VERSIONED_LOCKS : lock !== null, paged: true, relocate: true };
-    // Tier 0 must never install code, including a page published by a
-    // different CPU. The IR-only reference remains available for tests.
+      codeCurrent: space.codeCurrent, mappingEpoch: space.mappingEpoch, tagOffset: space.tagOffset };
+    const shared = versionedLocks ? VERSIONED_LOCKS : lock !== null;
+    this.#options = { ...options, shared, paged: true, relocate: true };
+    // Tier 0 never installs code, including offers from other CPUs.
     if (options.tier === 0) this.#options.pages = undefined;
     this.#maximum = maximum;
     this.#frame = frame;
@@ -231,31 +224,35 @@ export class PagedCpu {
     this.frame = new BigUint64Array(memory.buffer, Number(frame), FRAME_BYTES / 8);
     this.frame[LOCK] = lock ?? 0n;
     this.frame[LOCK_MASK] = lockMask;
-    this.#warmup = options.tier === 0 ? (options.reference ? -1 : 0) :
+    this.#warmup = options.tier === 0 ? 0 :
       typeof options.warmup === "function" ? options.warmup(0) : options.warmup ?? 0;
-    if (this.#warmup || options.tier === 0) {
-      this.#live = this.#compiler.connect(frame, maximum, this.#env, this.#options.shared, options.trace,
-        space.codeVersion, options.soleThread, options.direct !== false);
-      if (this.#live && options.trace) this.#samples = [];
-      if (this.#samples && options.sampleClock)
-        this.#measured = this.#compiler.connectClock(options.sampleClock, true);
-      if (this.#live && options.linked !== false) this.#next = this.#compiler.next;
-      this.#warmGroups = !!this.#next && (options.tier === 0
-        ? longMode && !options.reference
-        : (options.tier ?? 1) <= 2 && options.follow === "observed");
-      if (this.#live?.deferJit && this.#warmup > 0 && (options.tier ?? 1) === 1)
-        this.#baseline = options.baseline;
-      this.#offload = this.#baseline?.offload && this.#warmGroups && options.deopt;
-      if (this.#offload && options.adaptiveBaseline && this.#options.pages?.sharedHeat &&
-          typeof options.warmup === "function")
-        this.#demand = new BaselineDemand(options.baselineStats, options.demandClock);
-      if (this.#next && this.#options.pages?.promotions && options.promotionClock !== false)
-        this.#timed = this.#compiler.connectClock(options.promotionClock ?? (() => performance.now()));
-      if (this.#timed && options.promoteAfter===undefined) this.#live.priceLoops?.();
-      if (this.#warmGroups && this.#options.pages?.sharedHeat && typeof options.warmup === "function")
-        this.#compiler.connectHeat(this.#charge.bind(this));
-      if (!this.#live && options.tier === 0) throw Error("Live interpretation requires the WasmGC compiler");
-    }
+    this.#linked = !!space.codeVersion && options.linked !== false;
+    this.#warmGroups = this.#linked && (options.tier === 0 ||
+      (this.#warmup > 0 && (options.tier ?? 1) <= 2 && options.follow === "observed"));
+    if (options.trace) this.#samples = [];
+    if (this.#warmup > 0 && (options.tier ?? 1) === 1) this.#baseline = options.baseline;
+    this.#offload = this.#baseline?.offload && this.#warmGroups && options.deopt;
+    const charge = this.#warmGroups && this.#options.pages?.sharedHeat && typeof options.warmup === "function";
+    if (this.#offload && options.adaptiveBaseline && charge)
+      this.#demand = new BaselineDemand(options.baselineStats, options.demandClock);
+    this.#measured = !!(options.trace && options.sampleClock);
+    this.#timed = !!(this.#linked && this.#options.pages?.promotions && options.promotionClock !== false);
+    this.#engine = bindEngine(options.execution ?? Compiler.execution(module), this.#env, {
+      frame, shared, soleThread: options.soleThread, trace: options.trace, linked: this.#linked,
+      heat: charge ? this.#charge.bind(this) : undefined,
+      clock: this.#timed ? options.promotionClock ?? (() => performance.now()) : undefined,
+      sample: this.#measured ? options.sampleClock : undefined,
+      price: this.#timed && options.promoteAfter === undefined,
+    });
+  }
+
+  // A CPU running Tier 0, cached code and asynchronous page jobs needs
+  // no private compiler until it discovers or repairs a local region.
+  get #compiler() {
+    return this.#translator ??= new Compiler(this.#module, {
+      readProfile: this.#engine.readProfile, tagOffset: this.#env.tagOffset,
+      epochAddress: this.#env.version ? this.#env.epochAddress : 0n,
+    });
   }
 
   // The Windows scheduler leases CPU frames independently of worker
@@ -274,13 +271,13 @@ export class PagedCpu {
     this.#frame = frame;
     this.frame[LOCK] = this.#lock ?? 0n;
     this.frame[LOCK_MASK] = this.#lockMask;
-    this.#live?.bindFrame(frame);
+    this.#engine.bindFrame(frame);
   }
 
   // Count a function once even when a template, a merged module or
   // an old baseline restored after a guard failure has several roots.
   // Trace rows retain only this small token, never the function itself.
-  #note(pc, tier, cache, run, size, contract) {
+  #note(pc, tier, cache, run, size, layout) {
     if (!this.#samples) return;
     let body;
     if (cache !== "host") {
@@ -288,8 +285,9 @@ export class PagedCpu {
       body = this.#bodies.get(run);
       if (!body) {
         body = { id:this.#samples.length, links:0, bytes:Number.isSafeInteger(size) && size > 0 ? size : 0 };
-        if (contract?.length >= 5) {
-          body.layout = {frameInputs:contract[1],frameOutputs:contract[2],wasmLocals:contract[3] | (contract[4]<<8)};
+        if (layout) {
+          const {frameInputs, frameOutputs, wasmLocals} = layout;
+          body.layout = {frameInputs, frameOutputs, wasmLocals};
         }
         this.#bodies.set(run, body);
       }
@@ -302,7 +300,7 @@ export class PagedCpu {
     const all = usage && new Set(), used = usage && new Set();
     let entries=0, entered=0;
     for (let i = 0; i < (this.#samples?.length ?? 0); ++i) {
-      const calls = unsigned(this.#live.jitMetric(i, 0));
+      const calls = unsigned(this.#engine.jitMetric(i, 0));
       const sample = this.#samples[i];
       if (usage && sample.body) {
         all.add(sample.body);
@@ -313,14 +311,14 @@ export class PagedCpu {
         }
       }
       if (!calls) continue;
-      const count = this.#measured && Number(unsigned(this.#live.jitMetric(i, 5)));
+      const count = this.#measured && Number(unsigned(this.#engine.jitMetric(i, 5)));
       const {body,...row}=sample;
-      result.push({ ...row, instance: i, calls, retired: unsigned(this.#live.jitMetric(i, 1)),
+      result.push({ ...row, instance: i, calls, retired: unsigned(this.#engine.jitMetric(i, 1)),
         ...(body && {bodyId:body.id,bodyBytes:body.bytes,links:body.links,...body.layout}),
-        ...(count && { timing: {samples:count, ns:Number(unsigned(this.#live.jitMetric(i, 6))),
-          retired:Number(unsigned(this.#live.jitMetric(i, 7)))} }),
-        longest: unsigned(this.#live.jitMetric(i, 2)), misses: unsigned(this.#live.jitMetric(i, 3)),
-        shortBudget: unsigned(this.#live.jitMetric(i, 4)) });
+        ...(count && { timing: {samples:count, ns:Number(unsigned(this.#engine.jitMetric(i, 6))),
+          retired:Number(unsigned(this.#engine.jitMetric(i, 7)))} }),
+        longest: unsigned(this.#engine.jitMetric(i, 2)), misses: unsigned(this.#engine.jitMetric(i, 3)),
+        shortBudget: unsigned(this.#engine.jitMetric(i, 4)) });
     }
     if (usage && this.#samples) {
       const inputs=new Set(), active=new Set(), backups=new Set();
@@ -350,14 +348,14 @@ export class PagedCpu {
         liveFunctions:active.size, liveBytes:sum(active,"bytes"),
         fallbackFunctions:backups.size, fallbackBytes:sum(backups,"bytes"),
         snapshots:inputs.size, snapshotBytes:sum(inputs,"length"),
-        decoded:this.#live.resident(1), prepared:this.#live.resident(4)};
+        decoded:this.#engine.resident(1), prepared:this.#engine.resident(4)};
       for (const [key,n] of Object.entries(sizes)) usage[key]=(usage[key]??0)+n;
     }
     return result;
   }
 
   counters() {
-    const read = i => unsigned(this.#live.jitCounter(i));
+    const read = i => unsigned(this.#engine.jitCounter(i));
     const calls = read(0), baseline = read(1), tier2Retired = read(2), precompiledRetired = read(3);
     return { calls, retired: baseline + tier2Retired + precompiledRetired, tier2Retired, precompiledRetired,
       misses: this.#misses, shortBudget: this.#shortBudget, repairs: this.#repairs };
@@ -367,7 +365,7 @@ export class PagedCpu {
   // observed intervals, including the cost of a clock read.
   timings() {
     if (!this.#measured) return;
-    const read = i => Number(unsigned(this.#live.sampleMetric(i)));
+    const read = i => Number(unsigned(this.#engine.sampleMetric(i)));
     const windows = Array.from({length:21}, (_, i) => ({samples:read(i*2),ns:read(i*2+1)}));
     for (let i = 0; i < 4; ++i) Object.assign(windows[i], {retired:read(42+i),calls:read(46+i)});
     return windows;
@@ -376,8 +374,8 @@ export class PagedCpu {
   // Register traffic is exact. Edges are sampled in the linked
   // dispatcher and intentionally exclude branches within one body.
   transfers() {
-    if (!this.#samples || !this.#live.edgeCount) return;
-    const read = i => Number(unsigned(this.#live.jitCounter(i)));
+    if (!this.#samples) return;
+    const read = i => Number(unsigned(this.#engine.jitCounter(i)));
     const result = {refills:read(4), revisits:read(5), revisited:read(6), samples:read(7),
       restores:read(8), saves:read(9), loaded:read(10), stored:read(11),
       prepared:read(12), pendingPrepared:read(13), batched:read(14), fullState:read(15),
@@ -392,11 +390,9 @@ export class PagedCpu {
       "sampleVector","sampleGraphs","sampleOther","sampleTestBranches","sampleMemBranches","sampleLeaves",
       "sampleStackFields","sampleAlu","selfWork"];
     replayKeys.forEach((key,i)=>{result[key]=read(21+i)});
-    if (this.#live.directMetric) {
-      const direct=["directCalls","directRetired","directSteps","decodeBlocks","decodeSteps",
-        "decodeDeopt","decodeCold","decodeRetained","decodeUncached","uncachedSteps"];
-      direct.forEach((key,i)=>{result[key]=Number(this.#live.directMetric(i))});
-    }
+    const direct=["directCalls","directRetired","directSteps","decodeBlocks","decodeSteps",
+      "decodeDeopt","decodeCold","decodeRetained","decodeUncached","uncachedSteps"];
+    direct.forEach((key,i)=>{result[key]=Number(this.#engine.directMetric(i))});
     // The live adapter owns these globals. No shared guest memory or
     // callbacks are needed for the optional outlined-move profile.
     if (this.#env.aA) {
@@ -410,34 +406,38 @@ export class PagedCpu {
 
   drainEdges(visit) {
     if (!this.#samples) return;
-    for (let i = this.#live.edgeCount?.(); i; --i) {
-      const retired = Number(unsigned(this.#live.takeEdge())), tier = Number(this.#live.takeEdge());
-      const to = unsigned(this.#live.takeEdge()), from = unsigned(this.#live.takeEdge());
+    for (let i = this.#engine.edgeCount(); i; --i) {
+      const retired = Number(unsigned(this.#engine.takeEdge())), tier = Number(this.#engine.takeEdge());
+      const to = unsigned(this.#engine.takeEdge()), from = unsigned(this.#engine.takeEdge());
       visit(from, to, tier, retired);
     }
   }
 
   residency() {
-    const read = kind => this.#live?.resident(kind) ?? 0;
-    return { snapshots: this.#regions.size, images: read(0), steps: read(1), visits: read(2), entries: read(3) };
+    const read = kind => this.#engine.resident(kind);
+    // Every cached instruction has a tape entry, even when there is
+    // no extra general-purpose program for it.
+    return { snapshots: this.#regions.size, images: read(0), steps: read(4), visits: read(2), entries: read(3) };
   }
 
   // Use the host clock only to reclaim inactive IR. A page must go
   // unused for a whole interval. No CPU state or hotness is evicted.
   trimCold() {
     this.#templates.clear();
-    this.#live?.trimCold();
+    this.#translator?.clearTemplates();
+    this.#engine.trimCold();
     this.#active = undefined;
   }
 
   // Called between CPU slices after a blocking wait. A retained link
   // uses its original epoch, even while the decoded graph is absent.
   park() {
-    if (!this.#live || !this.#decoded) return 0;
+    if (!this.#decoded) return 0;
     this.#decoded = false;
     this.#active = undefined;
     this.#templates.clear();
-    return this.#live.park();
+    this.#translator?.releaseInput();
+    return this.#engine.park();
   }
 
   #close(region) {
@@ -460,7 +460,8 @@ export class PagedCpu {
     this.#pending.clear();
     this.#active = undefined;
     this.#decoded = false;
-    this.#live?.clearPages();
+    this.#translator?.releaseInput();
+    this.#engine.clearPages();
   }
 
   #snapshot(pc, base, cached, checkOnly = false) {
@@ -524,7 +525,7 @@ export class PagedCpu {
     region.epoch = epoch;
     const mapping = !region.dependencies && this.#mappingEpoch === epoch &&
       region.immutableAt === this.#mapping ? this.#mapping : 0n;
-    this.#live?.validatePage(base, epoch, mapping);
+    this.#engine.validatePage(base, epoch, mapping);
   }
 
   // A private region may have inlined instructions from other pages.
@@ -552,7 +553,7 @@ export class PagedCpu {
     }
     if (previous) {
       this.#close(previous);
-      this.#live?.dropPage(base);
+      this.#engine.dropPage(base);
     }
     if (!code) {
       this.#regions.delete(base);
@@ -560,7 +561,7 @@ export class PagedCpu {
     }
     const region = { code, epoch, entries: new PageEntries(base), offers: new PageEntries(base) };
     region.channel = this.#options.pages?.observe(code, this.#longMode, this.#maximum, artifact => {
-      if (region.closed || (artifact.deopt && !this.#live) || this.#unusable?.has(artifact.module)) return;
+      if (region.closed || this.#unusable?.has(artifact.module)) return;
       for (const offset of artifact.starts) {
         if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
         const pc = base + BigInt(offset);
@@ -583,25 +584,24 @@ export class PagedCpu {
   }
 
   #activate(base, region) {
-    if (this.#active === region) return;
-    if (this.#live && this.#warmup >= 0) {
+    if (this.#active !== region) {
       const now = performance.now();
       if (this.#sweep === undefined || now >= this.#sweep) {
         if (this.#sweep !== undefined) this.trimCold();
         this.#sweep = now + 250;
       }
     }
-    if (!this.#live?.selectPage(base)) {
-      this.#compiler.load(region.code, base, this.#longMode);
-      this.#live?.keepPage(region.epoch, this.#mayBind());
-    }
+    // A Wasm chain can finish in a different Tier 0 page without a
+    // host callback. Always check the engine's current selection.
+    if (!this.#engine.selectPage(base))
+      keepPage(this.#engine, region.code, base, region.epoch, this.#longMode, this.#mayBind());
     this.#decoded = true;
     this.#active = region;
   }
 
   #queue(base, region, artifact) {
     (region.upgrades ??= new Set()).add(artifact);
-    if (!this.#pending.size) this.#live?.pendingLinks?.(1);
+    if (!this.#pending.size) this.#engine.pendingLinks(1);
     this.#pending.set(base, region);
   }
 
@@ -650,8 +650,8 @@ export class PagedCpu {
     const entry = { run, tier: 3, rank: Infinity };
     region.offers.delete(pc);
     region.entries.set(pc, entry, false);
-    this.#live?.linkPage(base, region.epoch, run, false);
-    this.#live?.markJit(base, pc, run, 0n, entry.tier, false, false, 0);
+    this.#engine.linkPage(base, region.epoch, run, false, false);
+    this.#engine.markJit(base, pc, run, 0n, entry.tier, false, false, 0);
     this.#note(pc, entry.tier, "host", run);
     return entry;
   }
@@ -669,8 +669,8 @@ export class PagedCpu {
       // Page validation still covers the baseline's dependencies.
       // Bound templates also need the exact original private arguments.
       const baseline = previous.bound ? {
-        run:previous.run, origin:this.#live.boundValue(base,start,true),
-        arg:this.#live.boundValue(base,start,false),
+        run:previous.run, origin:this.#engine.boundValue(base,start,true),
+        arg:this.#engine.boundValue(base,start,false),
       } : previous.run;
       (entry.baselines ??= new Map()).set(start, baseline);
     }
@@ -689,7 +689,7 @@ export class PagedCpu {
       // Both entries accept zero as an unhinted lookup. Only linked
       // calls can provide a label, after matching the installed PC.
       const run = j ?? f;
-      if (typeof run !== "function") throw new WebAssembly.LinkError("Missing Pulmu entry");
+      if (typeof run !== "function" || run.length !== 5) throw new WebAssembly.LinkError("Invalid Pulmu entry");
       return run;
     } catch (error) {
       if (!optional || !(error instanceof WebAssembly.LinkError)) throw error;
@@ -711,19 +711,19 @@ export class PagedCpu {
     }
     const entry = { run, tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
     const dense = denseArtifact(artifact);
-    const packed = this.#live?.linkPage(base, region.epoch, run, dense, !!region.dependencies);
-    const contract = this.#live && !packed ? frameContract(artifact.module) : undefined;
+    const packed = this.#engine.linkPage(base, region.epoch, run, dense, !!region.dependencies);
+    const layout = !packed ? entryLayout(artifact.module) : undefined;
     // A fast baseline leaves a small margin for a second translation.
     // Estimate an eighth of a nanosecond saved per retired instruction.
     // Count actual compiler work, independently of delivery latency.
-    const threshold = region.channel?.promote && artifact.tier === 1 && !artifact.rank
+    const threshold = this.#linked && region.channel?.promote && artifact.tier === 1 && !artifact.rank
       ? BigInt(this.#options.promoteAfter ?? Math.max(1, Math.ceil(artifact.compileMs * 8e6)))
       : 0n;
     if (threshold && this.#warmGroups && artifact.indirect?.length)
       entry.indirect = new Map([[base, artifact.indirect]]);
     // Published modules carry page-relative starts. Local ones can also
     // include private code borrowed from other pages.
-    if (this.#warmGroups && artifact.tier <= 2 && !artifact.rank && artifact.deopt && this.#live.pairCount) {
+    if (this.#warmGroups && artifact.tier <= 2 && !artifact.rank && artifact.deopt) {
       entry.blocks = artifact.pcs ?? Array.from(artifact.starts, offset => base + BigInt(offset));
       if (threshold && artifact.pcs) {
         if (artifact.edges) entry.edges = artifact.edges;
@@ -734,9 +734,9 @@ export class PagedCpu {
       if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
       const start = base + BigInt(offset);
       if (!this.#claim(start, base, region, entry, dense)) continue;
-      this.#live?.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks, contract?.[0] ?? 0,
-        contract?.labels?.get(offset) ?? 0);
-      this.#note(start, entry.tier, artifact.cache, run, artifact.wasmBytes, contract);
+      this.#engine.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks,
+        layout?.labels?.get(offset) ?? 0);
+      this.#note(start, entry.tier, artifact.cache, run, artifact.wasmBytes, layout);
     }
     this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
     return true;
@@ -750,7 +750,7 @@ export class PagedCpu {
     const threshold = region.channel?.promote
       ? BigInt(this.#options.promoteAfter ?? Math.ceil(Math.max(0.125, performance.now() - beginCompile) * 8e6))
       : 0n;
-    for (const [index, { key, pcs, bytes }] of templates.entries()) {
+    for (const { key, pcs, bytes, origins, args } of templates) {
       const begin = this.#options.onInstall && performance.now();
       let run = this.#templates.get(key);
       if (bytes) {
@@ -759,16 +759,15 @@ export class PagedCpu {
       }
       if (!run) throw Error("Missing Pulmu template");
       const entry = { run, tier: 1, rank: 1, bound: true };
-      this.#live.linkPage(base, region.epoch, run, false, !!region.dependencies);
+      this.#engine.linkPage(base, region.epoch, run, false, !!region.dependencies);
       for (const [i, pc] of pcs.entries()) {
         if ((pc & MASK) !== base) throw Error("Template crossed a page boundary");
         if (!this.#claim(pc, base, region, entry, false)) continue;
-        this.#live.markBound(base, pc, run, index, i, threshold);
+        this.#engine.markBound(base, pc, run, origins[i], args[i], threshold);
         this.#note(pc, 1, "template", run, bytes?.length);
       }
       this.#options.onInstall?.({ base, tier: 1, starts: pcs.map(pc => Number(pc - base)), ms: performance.now() - begin });
     }
-    this.#live.finishTemplates();
   }
 
   // Keep each pending PC in Tier 0 until an execution boundary. Retain
@@ -781,7 +780,7 @@ export class PagedCpu {
       if (waiting.has(pc) || region.entries.has(pc)) continue;
       held.push(pc);
       waiting.set(pc, job);
-      this.#live.deferJit(base, pc, true);
+      this.#engine.deferJit(base, pc, true);
     }
     if (!held.length) throw Error("Missing deferred entry");
     const stats = this.#options.baselineStats;
@@ -828,7 +827,7 @@ export class PagedCpu {
         // Leave all unclaimed entries runnable, even after a park.
         for (const pc of held) {
           waiting.delete(pc);
-          if (!region.entries.has(pc)) this.#live.deferJit(base, pc, false);
+          if (!region.entries.has(pc)) this.#engine.deferJit(base, pc, false);
         }
       }});
     };
@@ -861,13 +860,13 @@ export class PagedCpu {
   // Keep an observed side exit with its producer or start one independent
   // job for a nearby warm page. Never fetch or change mappings here.
   #anticipate(base, region, profile) {
-    if (!this.#demand || this.#warmup < 192 || !this.#live.warmSuccessor ||
+    if (!this.#demand || this.#warmup < 192 ||
         !this.#demand.available(this.#baseline.depth?.() ?? 0)) return;
     const stats = this.#options.baselineStats;
     const limit = Math.min(8, profile.entries.length);
     for (let i = 0; i < limit; ++i) {
       const offset = profile.entries[i];
-      const target = unsigned(this.#live.warmSuccessor(base, offset)), page = target & MASK;
+      const target = unsigned(this.#engine.warmSuccessor(base, offset)), page = target & MASK;
       if (target === base + BigInt(offset)) continue;
       const peer = this.#regions.get(page);
       if (!peer || peer.epoch !== region.epoch || peer.waiting?.has(target) ||
@@ -879,7 +878,7 @@ export class PagedCpu {
         if (stats) ++stats.earlyEntries;
         return;
       }
-      const candidate = this.#compiler.baselineProfile(target, page, this.#mayBind());
+      const candidate = baselineProfile(this.#engine, target, page, this.#mayBind());
       if (candidate) return {target, page, peer, candidate};
     }
   }
@@ -898,21 +897,19 @@ export class PagedCpu {
     // Keep the frequencies independent of entry and edge identities.
     // Distinct histories can still subscribe to the same verified job.
     let weights, sites;
-    if (this.#live.blockWeight) {
-      const rows = [], exits = [];
-      for (const offset of new Set([...profile.entries,...profile.hints])) {
-        if (offset >= 4096 || rows.length >= 128) continue;
-        const weight = this.#live.blockWeight(base, offset);
-        if (!weight) continue;
-        rows.push(weight);
-        if (region.channel?.promote && weight >> 49n) {
-          const site = this.#live.indirectSite?.(base, offset);
-          if (site >= 0) exits.push((offset << 12) | site);
-        }
+    const rows = [], exits = [];
+    for (const offset of new Set([...profile.entries,...profile.hints])) {
+      if (offset >= 4096 || rows.length >= 128) continue;
+      const weight = this.#engine.blockWeight(base, offset);
+      if (!weight) continue;
+      rows.push(weight);
+      if (region.channel?.promote && weight >> 49n) {
+        const site = this.#engine.indirectSite(base, offset);
+        if (site >= 0) exits.push((offset << 12) | site);
       }
-      if (rows.length) weights = BigUint64Array.from(rows);
-      if (exits.length) sites = Uint32Array.from(exits);
     }
+    if (rows.length) weights = BigUint64Array.from(rows);
+    if (exits.length) sites = Uint32Array.from(exits);
     let forecast;
     if (weights && this.#cost>0) {
       // Give the next comparable window of execution a conservative
@@ -945,7 +942,7 @@ export class PagedCpu {
     const offer = region.offers.get(pc);
     if (offer && this.#install(base, region, offer, true)) return true;
     this.#activate(base, region);
-    const reason = BigInt(this.#compiler.probe(pc));
+    const reason = BigInt(this.#engine.probeCode(pc));
     if (reason === TRUNCATED && region.code.length === 4096)
       return this.#fetchFault(base + 4096n);
     if (reason) {
@@ -953,14 +950,15 @@ export class PagedCpu {
       return false;
     }
     const begin = performance.now();
-    const deopt = !!this.#live && !!this.#options.deopt;
+    const deopt = !!this.#options.deopt;
     const shared = this.#options.soleThread ? false : this.#options.shared;
     const bindTemplates = this.#mayBind();
-    const profile = this.#offload && this.#compiler.baselineProfile(pc, base, bindTemplates);
+    const profile = this.#offload && baselineProfile(this.#engine, pc, base, bindTemplates);
     if (profile) return this.#deferPage(pc, base, region, profile, shared);
+    if (this.#options.follow !== "observed") this.#compiler.load(region.code, base, this.#longMode);
     const bytes = this.#compiler.compile([pc], this.#maximum, {
-      ...this.#options, deopt, installed: region.entries.keys(), across: !!this.#next,
-      bindTemplates, shared, planRegion:!!this.#offload && !!this.#live.markRegion,
+      ...this.#options, deopt, installed: region.entries.keys(), across: this.#linked,
+      bindTemplates, shared, planRegion:!!this.#offload,
     });
     if (bytes.templates) {
       this.#bindTemplates(base, region, bytes.templates, begin);
@@ -978,6 +976,7 @@ export class PagedCpu {
           // base. No other worker can reuse this module by one page key.
           const other = this.#regions.get(page);
           if (other?.epoch !== region.epoch) throw Error("Unvalidated Pulmu code page");
+          if (!region.dependencies?.has(page)) this.#engine.borrow(base, page);
           (region.dependencies ??= new Map()).set(page, other.code);
           local = false;
         }
@@ -986,10 +985,10 @@ export class PagedCpu {
         if (local) {
           // Discovery declined every cross-page edge. This body is now
           // eligible for the ordinary single-page cache and worker IR.
-          const count = this.#live.localEdges(base);
+          const count = this.#engine.localEdges(base);
           const hints = new Uint32Array(1 + count);
           hints[0] = starts[0];
-          for (let i = 0; i < count; ++i) hints[i+1] = this.#live.baselineHint(i);
+          for (let i = 0; i < count; ++i) hints[i+1] = this.#engine.baselineHint(i);
           return this.#deferPage(pc, base, region, {entries:starts, hints}, shared, performance.now() - begin);
         }
         // Live discovery has already selected every entry. Capture the
@@ -1060,11 +1059,10 @@ export class PagedCpu {
     if (size !== undefined) this.#options.onCompile?.({ pc, base, size, entries: region.entries.size });
   }
 
-  // A recurrent transfer between functions of the same tier can stay in
-  // Wasm without saving the register file and resolving the next link.
+  // A recurrent transfer between functions of the same tier can keep
+  // live values in one set of Wasm locals and skip the dispatch lookup.
   // Compile at a slice boundary and only from already current snapshots.
   #join(a, b) {
-    if (!this.#live.markJoined) return;
     const one = this.#regions.get(a & MASK)?.entries.get(a);
     const two = this.#regions.get(b & MASK)?.entries.get(b);
     if (!one?.blocks || !two?.blocks || one === two || one.tier !== two.tier) return;
@@ -1088,7 +1086,7 @@ export class PagedCpu {
       }
       chunks.set(base, region);
     }
-    if (this.#offload && this.#live.markJoined.length >= 4) {
+    if (this.#offload) {
       if (chunks.size > 8) return;
       const origin = a & MASK;
       const plan = {blocks:roots};
@@ -1128,7 +1126,7 @@ export class PagedCpu {
     const installed = this.#options.onInstall && performance.now();
     const run = this.#instantiate(mod, origin !== undefined);
     if (!run) return false;
-    const contract = frameContract(mod);
+    const layout = entryLayout(mod);
     const entry = { run, tier, rank: tier, blocks, origin };
     if (tier === 1 && chunks.size > 1 && chunks.get(a & MASK).channel?.promote) {
       if (edges) entry.edges = edges;
@@ -1148,7 +1146,7 @@ export class PagedCpu {
       if (old !== one && old !== two) continue;
       if (!bound.has(base)) {
         for (const [other, snapshot] of chunks) if (other !== base) {
-          this.#live.borrow(base, other);
+          this.#engine.borrow(base, other);
           (region.dependencies ??= new Map()).set(other, snapshot.code);
         }
         bound.set(base, []);
@@ -1158,9 +1156,9 @@ export class PagedCpu {
       const baseline = old.baselines?.get(pc);
       if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
       region.entries.set(pc, entry, false);
-      this.#live.markJoined(base, pc, run, origin ?? base, contract?.[0] ?? 0,
-        contract?.labels?.get(Number(pc - (origin ?? base))) ?? 0);
-      this.#note(pc, tier, "joined", run, size, contract);
+      this.#engine.markJoined(base, pc, run, origin ?? base,
+        layout?.labels?.get(Number(pc - (origin ?? base))) ?? 0);
+      this.#note(pc, tier, "joined", run, size, layout);
     }
     if (this.#options.onInstall) {
       let ms = performance.now() - installed;
@@ -1183,13 +1181,13 @@ export class PagedCpu {
   // A parked CPU releases decoded images. Keep just the predictions
   // internal to this particular body, while all images are still live.
   #regionEdges(entry) {
-    if (!this.#offload || !this.#live.markRegion) return;
+    if (!this.#offload) return;
     const blocks = new Set(entry.blocks), edges = entry.edges = [];
     for (const base of new Set(entry.blocks.map(pc => pc & MASK))) {
-      const n = this.#live.regionEdges(base);
+      const n = this.#engine.regionEdges(base);
       for (let i = 0; i < n; i += 2) {
-        const to = unsigned(this.#live.regionEdge(i + 1));
-        if (blocks.has(to)) edges.push(unsigned(this.#live.regionEdge(i)), to);
+        const to = unsigned(this.#engine.regionEdge(i + 1));
+        if (blocks.has(to)) edges.push(unsigned(this.#engine.regionEdge(i)), to);
       }
     }
   }
@@ -1218,7 +1216,7 @@ export class PagedCpu {
       const begin = this.#options.onInstall && performance.now();
       const run = this.#instantiate(result.module, true);
       if (!run) return;
-      const contract = frameContract(result.module);
+      const layout = entryLayout(result.module);
       const optimized = {run, tier:2, rank:2, baselines:new Map()};
       const installed = new Map();
       for (const start of roots) {
@@ -1230,9 +1228,9 @@ export class PagedCpu {
           ? {run:entry.run, origin:entry.origin, arg:0n} : entry.run);
         region.failures?.delete(start);
         region.entries.set(start, optimized, false);
-        this.#live.markRegion(base, start, run, origin, contract?.[0] ?? 0,
-          contract?.labels?.get(Number(start - origin)) ?? 0);
-        this.#note(start, 2, "region", run, result.wasmBytes, contract);
+        this.#engine.markRegion(base, start, run, origin,
+          layout?.labels?.get(Number(start - origin)) ?? 0);
+        this.#note(start, 2, "region", run, result.wasmBytes, layout);
         if (this.#options.onInstall) {
           if (!installed.has(base)) installed.set(base, []);
           installed.get(base).push(Number(start - base));
@@ -1328,8 +1326,8 @@ export class PagedCpu {
     const bound = typeof baseline !== "function";
     const run = bound ? baseline.run : baseline;
     region.entries.set(pc, {run, tier:1, rank:entry.rank, bound}, false);
-    if (bound) this.#live.restoreBound(base, pc, run, baseline.origin, baseline.arg);
-    else this.#live.markJit(base, pc, run, 0n, 1, false, false, 0);
+    if (bound) this.#engine.markBound(base, pc, run, baseline.origin, baseline.arg, 0n);
+    else this.#engine.markJit(base, pc, run, 0n, 1, false, false, 0);
     this.#note(pc, 1, "fallback", run);
     ++this.#repairs;
     return true;
@@ -1361,6 +1359,7 @@ export class PagedCpu {
       ? [...region.entries.keys()].filter(key => region.entries.get(key) === entry)
       : [pc];
     const begin = performance.now();
+    this.#compiler.load(region.code, base, this.#longMode);
     const bytes = this.#compiler.compile(starts, this.#maximum, {
       ...this.#options, tier: 1, deopt: false, follow: false,
       shared: this.#options.soleThread ? false : this.#options.shared,
@@ -1381,7 +1380,7 @@ export class PagedCpu {
     return false;
   }
 
-  get warmChain() { return this.#next && this.#live?.runWarm; }
+  get warmChain() { return this.#linked ? this.#engine.runWarm : undefined; }
 
   run(budget, advanced, generation) {
     if (budget < 0n || budget >= (1n << 64n)) throw new RangeError("Invalid instruction budget");
@@ -1398,7 +1397,7 @@ export class PagedCpu {
         this.#upgrade(base, region);
       }
       this.#pending.clear();
-      this.#live?.pendingLinks?.(0);
+      this.#engine.pendingLinks(0);
     }
     const f = this.frame;
     // A native prefix may have used a smaller quantum to stop at a
@@ -1430,9 +1429,9 @@ export class PagedCpu {
         // First use of a large Wasm function may compile the whole page
         // synchronously. Let cold DLL calls warm up like local code. On
         // promotion #compile installs the ready module without recompiling.
-        if (this.#live && !entry && (!offer || (this.#warmup && denseArtifact(offer)))) {
+        if (!entry && (this.#options.tier === 0 || (this.#warmup && (!offer || denseArtifact(offer))))) {
           this.#activate(base, region);
-          n = unsigned(this.#live.runPage(budget - retired, this.#warmup, this.#warmGroups));
+          n = unsigned(this.#engine.runPage(budget - retired, this.#warmup, this.#warmGroups));
           if (f[STOP] === PROMOTE) {
             retired += n;
             const target = f[PC];
@@ -1448,10 +1447,7 @@ export class PagedCpu {
             // asynchronous baseline. Resume Tier 0 while it compiles.
             if (!entry) continue;
           }
-          const { run } = entry;
-          n = unsigned(this.#next
-            ? this.#live.runChain(budget - retired, epoch, this.#next, base, pc)
-            : run(this.#frame, base, 0n, 0n, budget - retired));
+          n = unsigned(this.#engine.runChain(this.#frame, budget - retired, epoch, pc));
         }
       }
       retired += n;
@@ -1464,10 +1460,10 @@ export class PagedCpu {
         const at = fallback & MASK, current = this.#regions.get(at);
         if (guard) ++this.#misses;
         else ++this.#shortBudget;
-        if (!current || !this.#live || retired >= budget) throw Error("Invalid Pulmu deoptimization");
+        if (!current || retired >= budget) throw Error("Invalid Pulmu deoptimization");
         this.#activate(at, current);
         const begin = guard && performance.now();
-        const resumed = unsigned(this.#live.runPage(budget-retired, guard ? -2 : -1));
+        const resumed = unsigned(this.#engine.runPage(budget-retired, guard ? -2 : -1, false));
         if (guard && resumed && f[STOP] !== CODE_CHANGED && this.#space.epoch() === epoch) {
           const base = source & MASK, owner = this.#regions.get(base);
           if (owner) this.#recover(base, owner, source, performance.now() - begin, split);
@@ -1486,9 +1482,9 @@ export class PagedCpu {
     // Apply timing decisions after the last instruction of the slice.
     // Reuse a callable original only when the same PC still owns the
     // measured version. Small timing differences are inconclusive.
-    if (this.#timed) for (let i = this.#live.trialCount(); i; --i) {
-      const before = this.#live.trialCost(1), after = this.#live.trialCost(0);
-      const pc = unsigned(this.#live.takeTrial()), base = pc & MASK;
+    if (this.#timed) for (let i = this.#engine.trialCount(); i; --i) {
+      const before = this.#engine.trialCost(1), after = this.#engine.trialCost(0);
+      const pc = unsigned(this.#engine.takeTrial()), base = pc & MASK;
       const region = this.#regions.get(base), entry = region?.entries.get(pc);
       if (entry?.tier !== 2 || !entry.baselines?.has(pc)) continue;
       ++this.#trials;
@@ -1500,26 +1496,26 @@ export class PagedCpu {
       this.#options.onTrial?.({pc, before, after, reverted});
     }
     if (this.#warmGroups) {
-      const count = this.#live.pairCount?.();
+      const count = this.#engine.pairCount();
       // A hot two-way edge can nominate both directions in one slice.
       // Avoid a second request even if a worker rejects the first inline.
       const pairs = count > 1 ? new Map() : undefined;
       for (let i = count; i; --i) {
-        const to = unsigned(this.#live.takePair());
-        const from = unsigned(this.#live.takePair());
+        const to = unsigned(this.#engine.takePair());
+        const from = unsigned(this.#engine.takePair());
         if (pairs?.get(to) === from) continue;
         pairs?.set(from, to);
         this.#join(from, to);
       }
     }
-    if (this.#next && this.#options.pages && this.#options.pages.promotions !== false) {
-      for (let i = this.#live.hotCount(); i; --i) {
-        const pc = unsigned(this.#live.takeHot());
+    if (this.#linked && this.#options.pages && this.#options.pages.promotions !== false) {
+      for (let i = this.#engine.hotCount(); i; --i) {
+        const pc = unsigned(this.#engine.takeHot());
         const base = pc & MASK, region = this.#regions.get(base);
         const entry = region?.entries.get(pc);
         if (entry?.tier !== 1 || !region.channel?.promote) continue;
-        const costMs=this.#live.promotionEstimate?.(pc,0);
-        const forecast=costMs ? {costMs,savedMs:this.#live.promotionEstimate(pc,1)} : undefined;
+        const costMs=this.#engine.promotionEstimate(pc,0);
+        const forecast=costMs ? {costMs,savedMs:this.#engine.promotionEstimate(pc,1)} : undefined;
         if (entry.edges) {
           this.#promoteRegion(pc, region, entry, forecast);
           continue;
@@ -1529,8 +1525,8 @@ export class PagedCpu {
           // Preserve the observed graph without making every block an
           // independent root. Shared promotions describe one page only.
           const starts = entry.blocks.filter(at => (at & MASK) === base).map(at => Number(at - base));
-          const n = this.#live.localEdges?.(base) ?? 0;
-          const edges = n ? Array.from({length:n}, (_, k) => this.#live.baselineHint(k)) : entry.indirect?.get(base) ?? [];
+          const n = this.#engine.localEdges(base);
+          const edges = n ? Array.from({length:n}, (_, k) => this.#engine.baselineHint(k)) : entry.indirect?.get(base) ?? [];
           hints = Uint32Array.from([...starts, ...edges]);
         }
         // A preheader can spend its entire slice in a nested loop.

@@ -149,7 +149,7 @@ test("Chrome and apps reuse a complete runtime without overwriting live sessions
   const standalone=start(cpu);
   assert.notEqual(first,standalone);
   assert.equal(start(cpu),standalone);
-  file("pulmu/bridge/compile.mbt","updated compiler");
+  file("pulmu/compiler/compiler.mbt","updated compiler");
   const live={...cpu,"live-cpu":true};
   assert.equal(start(live),standalone);
   assert.notEqual(start(cpu),standalone);

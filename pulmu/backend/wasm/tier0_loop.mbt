@@ -95,9 +95,6 @@ fn Code::t_release(c : Code) -> Unit {
 ///|
 fn Code::t_record_work(c : Code, completed : Bool) -> Unit {
   c.get(T_CODE)
-  if !c.linear_tape {
-    c.raw(b"\x41\x03")
-  }
   if completed {
     c.get(T_BEFORE)
     c.get(FUEL)
@@ -105,7 +102,7 @@ fn Code::t_record_work(c : Code, completed : Bool) -> Unit {
   } else {
     c.lit(0UL)
   }
-  c.raw(if c.linear_tape { b"\x37\x43\x01\x18" } else { b"\xfb\x0e\x01" })
+  c.raw(b"\x37\x43\x01\x18")
 }
 
 ///|

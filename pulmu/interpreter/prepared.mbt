@@ -20,7 +20,7 @@ pub fn WarmPage::new(
 }
 
 ///|
-/// Number of retained instructions, including terminal transfers.
+/// Number of retained actions, including terminal transfers.
 pub fn WarmPage::retained_steps(self : WarmPage) -> Int32 {
   self.retained
 }
@@ -28,7 +28,6 @@ pub fn WarmPage::retained_steps(self : WarmPage) -> Int32 {
 ///|
 priv struct Run {
   visits : Ref[Int32]
-  tape : Tape?
   mut check_at : Int32
   mut samples : Int32
   mut taken : Int32
@@ -608,9 +607,6 @@ fn simplify_flags(steps : Array[Action]) -> Unit {
 }
 
 ///|
-let no_actions : FixedArray[Action] = []
-
-///|
 /// Only walk instructions already decoded by the normal execution path.
 /// A fetch window beyond the current page can finish the last one.
 fn WarmPage::record(
@@ -619,8 +615,6 @@ fn WarmPage::record(
   visits : Ref[Int32],
   transfers : Bool,
   shared_heat~ : Bool = false,
-  tape~ : Tape? = None,
-  profile~ : Bool = false,
 ) -> Bool {
   let pos = (pc - self.image.base).to_int()
   if self.groups[pos >> 7] is Some(group) && group[pos & 127] is Some(_) {
@@ -631,9 +625,6 @@ fn WarmPage::record(
   let steps = []
   let mut graphs = 0
   while at - self.image.base < 4096UL && self.image.known(at) is Some(fetched) {
-    if tape is Some(t) && steps.length() * 3 >= t.words.length() {
-      break
-    }
     match fetched {
       Lifted(step) => {
         if step.branches || step.event is Some(_) {
@@ -646,9 +637,6 @@ fn WarmPage::record(
       }
       Decoded(ins) => {
         let next = at + ins.len.to_uint64()
-        if tape is Some(_) && ins.op is (System(_) | Ud2) {
-          break
-        }
         if ins.op
           is (Jump(_) | JumpIf(_, _) | Ret(_) | Call(_) | Indirect(_, _)) {
           tail = Some(prepare_exit(self.image, ins, at, next))
@@ -664,44 +652,20 @@ fn WarmPage::record(
     None => Next(at)
   }
   let branches = !(exit is Next(_))
-  if steps.is_empty() && !branches && tape is None {
+  if steps.is_empty() && !branches {
     return false
   }
   if transfers {
     combine_transfers(steps, exit)
-    if tape is Some(code) {
-      code.group_transfers(steps)
-    }
   }
   let repeat = repetition(steps, exit, pc, transfers)
-  if tape is Some(code) {
-    match repeat {
-      Some(Local(span)) => code.prepare_span(span)
-      Some(Sum(_)) => code.prepare_window(0UL, 0UL, 0UL)
-      None => ()
-    }
+  simplify_flags(steps)
+  if repeat is None {
+    fuse_zero_jump(steps, exit)
   }
-  // The frame loop consumes only its instruction words. Keep actions
-  // for reference execution and for the trace sampler. Preserve the
-  // same work estimate when there is no register bank to restore.
-  let keep = tape is None || profile
-  let (banks, changed, complex) = if keep {
-    simplify_flags(steps)
-    if repeat is None {
-      fuse_zero_jump(steps, exit)
-    }
-    prepared_state(steps, exit, graphs)
-  } else {
-    (0, 0, graphs != 0 || steps.any(a => a is Other(_, _, _)))
-  }
-  // The generated interpreter owns the final checked step too. A
-  // terminal event, failed decode or IR branch is not a replay action.
-  // Keep the whole stream and account for its actual retained size.
-  let replay = steps.length() + branches.to_int()
-  let size = if tape is Some(t) { t.words.length() / 3 } else { replay }
+  let (banks, changed, complex) = prepared_state(steps, exit, graphs)
   let run = {
     visits,
-    tape,
     samples: 0,
     taken: 0,
     trips: 0UL,
@@ -710,15 +674,11 @@ fn WarmPage::record(
     } else {
       0x7fffffff
     },
-    steps: if keep {
-      FixedArray::makei(steps.length(), i => steps[i])
-    } else {
-      no_actions
-    },
+    steps: FixedArray::makei(steps.length(), i => steps[i]),
     banks,
     changed,
-    work: size + (if complex || size > replay { 8 } else { 0 }),
-    size: size.to_uint64(),
+    work: steps.length() + branches.to_int() + (if complex { 8 } else { 0 }),
+    size: steps.length().to_uint64() + branches.to_uint64(),
     branches,
     exit,
     repeat,

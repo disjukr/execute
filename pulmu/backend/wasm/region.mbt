@@ -473,7 +473,7 @@ pub fn emit(
   parameters~ : Int32 = 0,
   records~ : Bool = false,
   deopt~ : Bool = false,
-  retain_banks~ : Bool = false,
+  entry_layout~ : Bool = false,
   image~ : @ir.Image? = None,
   shared~ : Bool = false,
   versioned~ : Bool = false,
@@ -589,7 +589,7 @@ pub fn emit(
   // The linked entry receives a 1-based label for this exact body.
   // Parameterized templates, folded series, guarded plans and offline
   // images keep their normal PC dispatch.
-  let indexed = retain_banks &&
+  let indexed = entry_layout &&
     short_access &&
     parameters == 0 &&
     series is None &&
@@ -1410,17 +1410,11 @@ pub fn emit(
   // Faults and short budgets can leave the loop without taking an edge.
   c.batch = batch
   c.publish_word()
-  let mut preserved = if retain_banks && short_access {
-    @ir.ALL_STATE & @ir.PC_STATE.lnot()
-  } else {
-    0
-  }
   let mut outputs = 0
   for slot, changed in dirty {
     if changed {
       c.save(slot, VALUE + slot)
       outputs += 1
-      preserved = preserved & @ir.state_group(slot).lnot()
     }
   }
   c.save(@ir.SLOTS, STOP)
@@ -1493,8 +1487,8 @@ pub fn emit(
   let wasm = c.finish(
     maximum,
     private_memory,
-    if retain_banks && short_access {
-      Some((preserved, outputs))
+    if entry_layout && short_access {
+      Some(outputs)
     } else {
       None
     },

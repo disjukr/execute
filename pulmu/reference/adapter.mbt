@@ -8,7 +8,7 @@ let adapter : Ref[Bytes] = Ref(b"")
 ///|
 #export_name("memoryAdapter")
 pub fn memory_adapter(maximum : UInt64, versioned : Bool) -> Int32 {
-  adapter.val = @wasm.adapter(maximum, versioned~)
+  adapter.val = @wasm.reference_adapter(maximum, versioned~)
   adapter.val.length()
 }
 

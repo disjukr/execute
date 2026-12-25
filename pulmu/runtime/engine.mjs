@@ -3,11 +3,12 @@
 // and ownership policy. The environment is also the import object for
 // every compiled body. It never contains a second execution engine.
 export function bindEngine(module, env, {
-  frame = 0n, shared = false, linked = !!env.version, heat, trace = false, clock, price = false, sample,
+  frame = 0n, shared = false, soleThread = false, linked = !!env.version, heat, trace = false, clock, price = false, sample,
 } = {}) {
   const engine = new WebAssembly.Instance(module, { env: {
     memory: env.memory, page: env.page,
     sharing: Number(shared), trace: Number(!!trace), chaining: Number(!!linked),
+    sole: Number(!!soleThread && shared === 2 && !!env.tagOffset),
     epochAddress: env.version ? env.epochAddress ?? 0n : 0n, tagOffset: env.tagOffset ?? 0,
     version: env.version ?? (() => 0n),
     codeCurrent: env.codeCurrent ?? (() => false),
