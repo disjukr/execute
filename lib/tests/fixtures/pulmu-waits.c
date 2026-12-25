@@ -5,7 +5,9 @@
 /* The same private call used by the Windows thread pool dispatcher. */
 unsigned GuiRequest(HWND, unsigned, unsigned, const void *);
 static HANDLE never, signal, ready[4];
+static HANDLE arrived, permits, guard;
 static DWORD slot;
+static volatile LONG resumed;
 
 __declspec(noinline) static unsigned hot(unsigned x) {
     volatile unsigned n = x;
@@ -43,6 +45,15 @@ static DWORD WINAPI waiter(void *arg) {
     if (GuiRequest(NULL, GUI_WAIT_PAIR, (unsigned)(ULONG_PTR)ready[i], &pair) != WAIT_OBJECT_0) return 16;
     if (WaitForSingleObject(NULL, 1234) != WAIT_FAILED || GetLastError() != ERROR_INVALID_HANDLE) return 17;
     if (WaitForSingleObjectEx(never, 1, TRUE) != WAIT_TIMEOUT) return 18;
+
+    /* A released worker must keep its old Wine thread identity. Use
+       both kinds of waiting and acquire a recursive mutex on that ID. */
+    if (!ReleaseSemaphore(arrived, 1, NULL)) return 19;
+    if (WaitForSingleObjectEx(permits, 15000, i & 1) != WAIT_OBJECT_0) return 20;
+    if (WaitForSingleObject(guard, 15000) != WAIT_OBJECT_0 ||
+        WaitForSingleObjectEx(guard, 0, TRUE) != WAIT_OBJECT_0) return 21;
+    ++resumed;
+    if (!ReleaseMutex(guard) || !ReleaseMutex(guard)) return 22;
     return hot(42) - 1200000;
 }
 
@@ -50,6 +61,10 @@ void start(void) {
     HANDLE threads[4];
     never = CreateEventW(NULL, TRUE, FALSE, NULL);
     signal = CreateEventW(NULL, TRUE, FALSE, NULL);
+    arrived = CreateSemaphoreW(NULL, 0, 4, NULL);
+    permits = CreateSemaphoreW(NULL, 0, 4, NULL);
+    guard = CreateMutexW(NULL, FALSE, NULL);
+    if (!arrived || !permits || !guard) ExitProcess(23);
     slot = TlsAlloc();
     if (!never || !signal || slot == TLS_OUT_OF_INDEXES) ExitProcess(1);
     for (unsigned i = 0; i < 4; ++i) {
@@ -59,13 +74,24 @@ void start(void) {
     }
     if (WaitForMultipleObjects(4, ready, TRUE, 30000) != WAIT_OBJECT_0) ExitProcess(3);
     Sleep(1800);
-    if (!SetEvent(signal) || WaitForMultipleObjects(4, threads, TRUE, 30000) != WAIT_OBJECT_0) ExitProcess(4);
+    if (!SetEvent(signal)) ExitProcess(4);
+    for (unsigned i = 0; i < 4; ++i)
+        if (WaitForSingleObjectEx(arrived, 15000, TRUE) != WAIT_OBJECT_0) ExitProcess(24);
+    LONG prior = -1;
+    if (!ReleaseSemaphore(permits, 4, &prior) || prior != 0) ExitProcess(25);
+    if (WaitForMultipleObjects(4, threads, TRUE, 30000) != WAIT_OBJECT_0) ExitProcess(26);
     for (unsigned i = 0; i < 4; ++i) {
         DWORD code;
         if (!GetExitCodeThread(threads[i], &code)) ExitProcess(5);
         if (code != 42) ExitProcess(code);
         if (!CloseHandle(threads[i]) || !CloseHandle(ready[i])) ExitProcess(6);
     }
+    if (resumed != 4 || WaitForSingleObject(permits, 0) != WAIT_TIMEOUT) ExitProcess(27);
+    if (!ReleaseSemaphore(permits, 2, &prior) || prior != 0 ||
+        !ReleaseSemaphore(permits, 2, &prior) || prior != 2) ExitProcess(28);
+    if (ReleaseSemaphore(permits, 1, NULL) || GetLastError() != ERROR_TOO_MANY_POSTS) ExitProcess(29);
+    if (ReleaseMutex(guard) || GetLastError() != ERROR_NOT_OWNER) ExitProcess(30);
+    if (!CloseHandle(permits) || !CloseHandle(arrived) || !CloseHandle(guard)) ExitProcess(31);
     if (!CloseHandle(never) || !CloseHandle(signal) || !TlsFree(slot)) ExitProcess(7);
     ExitProcess(42);
 }
