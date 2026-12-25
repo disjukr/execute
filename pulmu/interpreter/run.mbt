@@ -18,7 +18,49 @@ pub fn eval_float4(
 }
 
 ///|
+/// The reference CPU owns its registers in the same array as the IR
+/// temporaries. The generated CPU owns them in the live Memory64 frame.
+/// Specialize only operand access and keep the checked semantics shared.
+priv trait OperandFile {
+  fn operand(Self, FixedArray[UInt64], Int32) -> UInt64
+  fn commit(Self, FixedArray[UInt64], Int32, UInt64) -> Unit
+}
+
+///|
+impl OperandFile for Unit with fn operand(_, v, i) {
+  v[i]
+}
+
+///|
+impl OperandFile for Unit with fn commit(_, v, i, n) {
+  v[i] = n
+}
+
+///|
+impl OperandFile for Bus with fn operand(bus, v, i) {
+  if i < @ir.SLOTS {
+    (bus.load)(bus.frame + (i * 8).to_uint64(), 8)
+  } else {
+    v[i]
+  }
+}
+
+///|
+impl OperandFile for Bus with fn commit(bus, _, i, n) {
+  ignore((bus.store)(bus.frame + (i * 8).to_uint64(), 8, n))
+}
+
+///|
 fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
+  self.interpret_step(step, ())
+}
+
+///|
+fn[S : OperandFile] Cpu::interpret_step(
+  self : Cpu,
+  step : @ir.Step,
+  source : S,
+) -> Bool {
   if self.bus is Some({ copies: Some(counters), .. }) {
     counters[11] += 1UL
   }
@@ -39,6 +81,9 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
     }
   }
   let v = self.values
+  fn read(i : Int32) -> UInt64 {
+    source.operand(v, i)
+  }
   let mut fp_meta = 0UL
   let mut fp_low = 0UL
   let mut fp_high = 0UL
@@ -46,11 +91,18 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
     v[@ir.SLOTS + i] = match node {
       Parameter(_) => abort("unbound compiler parameter")
       Literal(n) | CodeAddress(n) => n
-      Lanes(op, w, a, b) => @ir.lanes(op, w, v[a], v[b])
+      Lanes(op, w, a, b) => @ir.lanes(op, w, read(a), read(b))
       Assist(code, a, ah, b, bh, n, m) =>
-        @ir.assist(code, v[a], v[ah], v[b], v[bh], v[n], v[m])
+        @ir.assist(code, read(a), read(ah), read(b), read(bh), read(n), read(m))
       FloatEval(code, a, ah, b, bh, ctrl) => {
-        let (bits, extra) = @fp.apply(code, v[a], v[ah], v[b], v[bh], v[ctrl])
+        let (bits, extra) = @fp.apply(
+          code,
+          read(a),
+          read(ah),
+          read(b),
+          read(bh),
+          read(ctrl),
+        )
         fp_meta = extra
         bits
       }
@@ -58,53 +110,61 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       Float4(op, a, ah, b, bh, ctrl) => {
         let (lo, hi, status) = eval_float4(
           op,
-          v[a],
-          v[ah],
-          v[b],
-          v[bh],
-          v[ctrl],
+          read(a),
+          read(ah),
+          read(b),
+          read(bh),
+          read(ctrl),
         )
         fp_low = lo
         fp_high = hi
         status
       }
       Float4Half(_, high) => if high { fp_high } else { fp_low }
-      FloatBinary(op, w, a, b) => @ir.float_binary(op, w, v[a], v[b])
-      Int32ToDouble(a, high) => @ir.int32_to_double(v[a], high)
-      SignExtend(a, w) => @ir.sign_extend(v[a], w)
-      Quotient(hi, lo, d) => @ir.quotient(v[hi], v[lo], v[d])
-      Bin(op, a, b) => @ir.eval(op, v[a], v[b])
-      Select(cond, yes, no) => if v[cond] != 0UL { v[yes] } else { v[no] }
-      Bit(a, pos) => (v[a] >> pos) & 1UL
-      EvenParity(a) => (((v[a] & 255UL).popcnt() & 1) == 0).to_uint64()
-      Auxiliary(a, b, r) => @ir.auxiliary(v[a], v[b], v[r])
-      Overflow(a, b, r, sign, sub) => @ir.overflow(v[a], v[b], v[r], sign, sub)
-      Swizzle(a, ah, b) => @ir.swizzle(v[a], v[ah], v[b])
-      Shuffle(a, b, c, d, m) => @ir.shuffle(v[a], v[b], v[c], v[d], m)
-      PackedShift(kind, w, a, n) => @ir.packed_shift(kind, w, v[a], v[n])
-      Narrow(w, signed, a, b) => @ir.narrow(w, signed, v[a], v[b])
-      MoveMask(w, a, b) => @ir.move_mask(w, v[a], v[b])
-      Count(kind, a) => @ir.count(kind, v[a])
-      ByteSwap(a, bits) => @ir.swap(v[a], bits)
+      FloatBinary(op, w, a, b) => @ir.float_binary(op, w, read(a), read(b))
+      Int32ToDouble(a, high) => @ir.int32_to_double(read(a), high)
+      SignExtend(a, w) => @ir.sign_extend(read(a), w)
+      Quotient(hi, lo, d) => @ir.quotient(read(hi), read(lo), read(d))
+      Bin(op, a, b) => @ir.eval(op, read(a), read(b))
+      Select(cond, yes, no) =>
+        if read(cond) != 0UL {
+          read(yes)
+        } else {
+          read(no)
+        }
+      Bit(a, pos) => (read(a) >> pos) & 1UL
+      EvenParity(a) => (((read(a) & 255UL).popcnt() & 1) == 0).to_uint64()
+      Auxiliary(a, b, r) => @ir.auxiliary(read(a), read(b), read(r))
+      Overflow(a, b, r, sign, sub) =>
+        @ir.overflow(read(a), read(b), read(r), sign, sub)
+      Swizzle(a, ah, b) => @ir.swizzle(read(a), read(ah), read(b))
+      Shuffle(a, b, c, d, m) =>
+        @ir.shuffle(read(a), read(b), read(c), read(d), m)
+      PackedShift(kind, w, a, n) => @ir.packed_shift(kind, w, read(a), read(n))
+      Narrow(w, signed, a, b) => @ir.narrow(w, signed, read(a), read(b))
+      MoveMask(w, a, b) => @ir.move_mask(w, read(a), read(b))
+      Count(kind, a) => @ir.count(kind, read(a))
+      ByteSwap(a, bits) => @ir.swap(read(a), bits)
       Carry(a, b, mask, cin) =>
-        @flags.carry(v[a], v[b], mask, v[cin] != 0UL).to_uint64()
-      Borrow(a, b, cin) => @flags.borrow(v[a], v[b], v[cin] != 0UL).to_uint64()
+        @flags.carry(read(a), read(b), mask, read(cin) != 0UL).to_uint64()
+      Borrow(a, b, cin) =>
+        @flags.borrow(read(a), read(b), read(cin) != 0UL).to_uint64()
       SkipIfZero(a, next) => {
-        if v[a] == 0UL {
-          v[@ir.PC] = next
+        if read(a) == 0UL {
+          source.commit(v, @ir.PC, next)
           return true
         }
         0UL
       }
       TrapIf(a, reason) => {
-        if v[a] != 0UL {
+        if read(a) != 0UL {
           self.stop = Trap(reason, step.pc)
           return false
         }
         0UL
       }
       Check(a, bytes, aligned, write) => {
-        let addr = v[a]
+        let addr = read(a)
         if aligned && (addr & (bytes - 1).to_uint64()) != 0UL {
           self.stop = Unaligned(addr)
           return false
@@ -137,7 +197,7 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       Load(ptr, offset, bytes) if self.bus is Some(bus) =>
         self.read_operand(bus, ptr, offset, bytes, step.barrier)
       Load(ptr, offset, bytes) => {
-        let addr = v[ptr] + offset.to_uint64()
+        let addr = read(ptr) + offset.to_uint64()
         let mut n = 0UL
         for k in 0..<bytes {
           n = n |
@@ -158,15 +218,15 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
         store.address,
         store.offset,
         store.bytes,
-        v[store.value],
+        read(store.value),
       )
       if !step.barrier {
         self.release()
       }
       continue
     }
-    let address = v[store.address] + store.offset.to_uint64()
-    let value = v[store.value]
+    let address = read(store.address) + store.offset.to_uint64()
+    let value = read(store.value)
     for k in 0..<store.bytes {
       let idx = self.physical(address + k.to_uint64())
       if self.pages is Some(space) &&
@@ -178,10 +238,10 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
     }
   }
   for i, entry in step.writes {
-    self.pending[i] = v[entry.1]
+    self.pending[i] = read(entry.1)
   }
   for i, entry in step.writes {
-    v[entry.0] = self.pending[i]
+    source.commit(v, entry.0, self.pending[i])
   }
   true
 }

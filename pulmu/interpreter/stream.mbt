@@ -823,15 +823,10 @@ pub fn Cpu::frame_step(
       return 0UL
     }
   }
-  self.resume_at(bus, pc, 0)
-  self.ensure_state(bus, step.state_banks())
-  let ok = self.execute(step)
+  let ok = self.interpret_step(step, bus)
   self.release()
   if !ok {
     return 0UL
-  }
-  for (slot, _) in step.writes {
-    self.changed = self.changed | @ir.state_group(slot)
   }
   if step.event is Some(event) {
     self.stop = System(event)

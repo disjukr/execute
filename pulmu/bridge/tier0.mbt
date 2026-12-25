@@ -165,11 +165,20 @@ pub fn tier0_step(pc : UInt64) -> UInt64 {
   let l = live.val.unwrap()
   let t = l.direct.unwrap()
   let n = l.cpu.frame_step(l.bus, t.page.unwrap().image.unwrap(), pc)
-  l.cpu.save(l.bus, reason(l.cpu.stop), fault_address(l.cpu.stop))
+  let stop = reason(l.cpu.stop)
+  if stop != 0 {
+    ignore(
+      (l.bus.store)(
+        l.bus.frame + ((@ir.SLOTS + 1) * 8).to_uint64(),
+        8,
+        fault_address(l.cpu.stop),
+      ),
+    )
+  }
   if t.counters is Some(c) {
     c[2] += n
   }
-  n
+  (stop.to_uint64() << 1) | n
 }
 
 ///|
