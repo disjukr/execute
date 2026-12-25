@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
-import { BaselineDemand } from "./demand.mjs";
+import { BaselineDemand, TransferDemand } from "./demand.mjs";
 import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
@@ -9,32 +9,40 @@ const MASK = ~4095n;
 const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n, SPLIT = 26n;
 const unsigned = n => BigInt.asUintN(64, n);
 
-// The optional Tier 1 reader follows the final order of pulmu:advice.
-// Read it only at promotion. Count completed transfers, excluding any
-// short prefix, and scale both branch counts by the same factor.
-function observedTransfers({module,read}, order, version=order ? 2 : 1) {
-  const sections=WebAssembly.Module.customSections(module,"pulmu:advice");
-  if (sections.length!==1) return;
-  const data=new DataView(sections[0]);
-  if (data.byteLength<5 || data.byteLength>513 || data.byteLength%4!==1 || data.getUint8(0)!==version) return;
-  const rows=[], advice=order && [];
-  for (let i=1;i<data.byteLength;i+=4) {
-    const word=data.getUint32(i,true), key=word&4095, size=(word>>>12)&255;
-    const pc=order ? order[key] : key;
-    if (!size || pc===undefined || pc<0) continue;
-    const raw=unsigned(read((i-1)/4)), visits=Number(raw&0xffffffffn), branch=Number(raw>>32n);
-    if (branch && (branch<visits || branch>2*visits)) continue;
-    if (order) advice.push((word&~4095)|pc);
-    if (!visits) {
-      if (order) rows.push(0n);
-      continue;
-    }
-    const count=Math.min(visits,16383), samples=branch ? count : 0;
-    const taken=samples ? Math.round((branch-visits)*samples/visits) : 0;
-    rows.push(BigInt(pc+count*4096+size*2**26) | BigInt(taken)<<35n | BigInt(samples)<<49n);
+// Read full Tier 1 counts at a promotion boundary. Page advice uses
+// offsets. A private region uses the original order of the request,
+// even if a later promotion chooses a different anchor.
+function forEachTransfer({module, read}, version, accept) {
+  const sections = WebAssembly.Module.customSections(module, "pulmu:advice");
+  if (sections.length !== 1) return;
+  const data = new DataView(sections[0]);
+  if (data.byteLength < 5 || data.byteLength > 513 || data.byteLength % 4 !== 1 || data.getUint8(0) !== version) return;
+  for (let i = 1; i < data.byteLength; i += 4) {
+    const word = data.getUint32(i, true), size = word >>> 12 & 255;
+    if (!size) continue;
+    const raw = unsigned(read((i-1)/4)), visits = Number(raw & 0xffffffffn), branch = Number(raw >> 32n);
+    if (branch && (branch < visits || branch > 2 * visits)) continue;
+    accept(word, size, visits, branch);
   }
+}
+
+function packTransfer(pc, size, visits, branch) {
+  if (!visits) return 0n;
+  const count = Math.min(visits, 16383), samples = branch ? count : 0;
+  const taken = samples ? Math.round((branch-visits)*samples/visits) : 0;
+  return BigInt(pc+count*4096+size*2**26) | BigInt(taken)<<35n | BigInt(samples)<<49n;
+}
+
+function observedTransfers(observer, order, version=order ? 2 : 1) {
+  const rows = [], advice = order && [];
+  forEachTransfer(observer, version, (word, size, visits, branch) => {
+    const key = word & 4095, pc = order ? order[key] : key;
+    if (pc === undefined || pc < 0 || (!visits && !order)) return;
+    if (order) advice.push((word & ~4095) | pc);
+    rows.push(packTransfer(pc, size, visits, branch));
+  });
   if (!rows.length) return;
-  const weights=BigUint64Array.from(rows);
+  const weights = BigUint64Array.from(rows);
   return order ? {advice:Uint32Array.from(advice), weights} : weights;
 }
 
@@ -76,6 +84,11 @@ function entryLayout(module) {
     labels.set(offset, labels.size + 1);
   }
   return { labels, frameInputs: data.getUint8(0), frameOutputs: data.getUint8(1), wasmLocals: data.getUint16(2,true) };
+}
+
+function baselineBinding(entry, base) {
+  return entry.origin !== undefined && entry.origin !== base
+    ? {run:entry.run, origin:entry.origin, arg:0n} : entry.run;
 }
 
 function coversRegion(entries, starts) {
@@ -245,6 +258,8 @@ export class PagedCpu {
   #joinsRequested = 0;
   #joinsInstalled = 0;
   #joinCompileMs = 0;
+  #pathDemand;
+  #paths;
   #redundant = 0;
   #linkFailures = 0;
   #unusable;
@@ -450,7 +465,8 @@ export class PagedCpu {
       leaseContended:Number(this.#engine.leaseContended.value),
       trials:this.#trials, reverted:this.#reverted,
       redundant:this.#redundant, linkFailures:this.#linkFailures,
-      joinsRequested:this.#joinsRequested, joinsInstalled:this.#joinsInstalled, joinCompileMs:this.#joinCompileMs};
+      joinsRequested:this.#joinsRequested, joinsInstalled:this.#joinsInstalled, joinCompileMs:this.#joinCompileMs,
+      ...this.#paths};
     // The browser sums these flat counters across the CPU's modes.
     for (const [reason, row] of Object.entries(this.#retries)) {
       result[reason+"Exits"] = row.exits;
@@ -1162,21 +1178,69 @@ export class PagedCpu {
     if (size !== undefined) this.#options.onCompile?.({ pc, base, size, entries: region.entries.size });
   }
 
-  // A recurrent transfer between functions of the same tier can keep
-  // live values in one set of Wasm locals and skip the dispatch lookup.
-  // Compile at a slice boundary and only from already current snapshots.
+  // After a stable inter-module transfer, use completed baseline
+  // counters to select the frequently executed portion of the two
+  // graphs. Keep skipped labels as discovery boundaries. All other
+  // code, including the cold arms, stays on its current binding.
+  #hotPath(a, b, one, two) {
+    if (!this.#offload || this.#options.pages?.promotions === false ||
+        one.tier !== 1 || !one.observer || !two.observer ||
+        one.requested || two.requested || !this.#regions.get(a & MASK)?.channel?.promote ||
+        !this.#regions.get(b & MASK)?.channel?.promote) return;
+    const rows = new Map(), starts = new Set();
+    for (const [entry, start] of [[one, a], [two, b]]) {
+      const members = new Set(entry.blocks);
+      for (const pc of members) starts.add(pc);
+      const regional = !!entry.edges;
+      forEachTransfer(entry.observer, regional ? 2 : 1, (word, size, visits, branch) => {
+        const key = word & 4095;
+        const pc = regional ? entry.blocks[key] : (start & MASK) + BigInt(key);
+        if (!visits || pc === undefined || !members.has(pc) ||
+            ((pc === a || pc === b) && pc !== start)) return;
+        // A borrowed continuation and the page that owns the public
+        // label may both report this PC. Never add the two counts.
+        const prior = rows.get(pc);
+        if (prior && prior.visits >= visits) return;
+        rows.set(pc, {pc, word, size, visits, branch});
+      });
+    }
+    const first = rows.get(a), second = rows.get(b);
+    if (!first || !second) return;
+    const demand = this.#pathDemand ??= new TransferDemand();
+    const proposal = demand.forecast(first, second, [...rows.values()]);
+    if (!proposal) return;
+    const {selected, forecast} = proposal;
+    const roots = selected.map(row => row.pc);
+    for (const pc of roots) starts.delete(pc);
+    const advice = Uint32Array.from(selected, ({word}, i) => (word & ~4095) | i);
+    const weights = BigUint64Array.from(selected, (row, i) =>
+      packTransfer(i, row.size, row.visits, row.branch));
+    return {roots, starts, advice, weights, forecast};
+  }
+
+  // A recurrent transfer can keep live values in one set of Wasm
+  // locals and skip the dispatch lookup. Compile at a slice boundary.
   #join(a, b) {
     const one = this.#regions.get(a & MASK)?.entries.get(a);
     const two = this.#regions.get(b & MASK)?.entries.get(b);
     if (!one?.blocks || !two?.blocks || one === two || one.tier !== two.tier) return;
     if (one.joining || two.joining) return;
-    const tier = one.tier;
-    // Fold small callees and return paths. Combining two large loop
-    // bodies increases the live register set on both paths and can
-    // cost much more than the call saved at the end of each loop.
-    if (one.blocks.length > 8 && two.blocks.length > 8) return;
-    const roots = [...new Set([a, b, ...one.blocks, ...two.blocks])];
-    if (roots.length > 40) return;
+    // Small functions amortize a whole-body merge. For larger graphs
+    // keep the baseline intact until a measured path can pay for Tier 2.
+    let roots, path;
+    if (one.blocks.length <= 8 || two.blocks.length <= 8)
+      roots = [...new Set([a, b, ...one.blocks, ...two.blocks])];
+    if (!roots || roots.length > 40) {
+      if (this.#samples && one.tier === 1) {
+        this.#paths ??= {pathLarge:0, pathRequested:0, pathInstalled:0, pathInputs:0, pathOutputs:0,
+          pathEstimatedMs:0, pathSavingsMs:0, pathCompileMs:0, pathInstallMs:0};
+        ++this.#paths.pathLarge;
+      }
+      path = this.#hotPath(a, b, one, two);
+      if (!path) return;
+      roots = path.roots;
+    }
+    const tier = path ? 2 : one.tier;
     const epoch = this.#space.epoch(), chunks = new Map();
     for (const pc of roots) {
       const base = pc & MASK;
@@ -1195,7 +1259,20 @@ export class PagedCpu {
       const plan = {blocks:roots};
       this.#regionEdges(plan);
       const message = this.#regionJob(origin, chunks, roots, plan.edges, tier === 1 ? "tier1" : "tier2");
-      if (tier === 2 && this.#joinedReaders) {
+      if (path) {
+        const {advice, weights, forecast, starts} = path;
+        Object.assign(message, {advice, weights, forecast});
+        const width = this.#longMode ? 64 : 32;
+        message.installed = [...starts].filter(pc => chunks.has(pc & MASK))
+          .map(pc => BigInt.asIntN(width, pc - origin));
+        if (this.#paths) {
+          ++this.#paths.pathRequested;
+          this.#paths.pathInputs += starts.size + roots.length;
+          this.#paths.pathOutputs += roots.length;
+          this.#paths.pathEstimatedMs += forecast.costMs;
+          this.#paths.pathSavingsMs += forecast.savedMs;
+        }
+      } else if (tier === 2 && this.#joinedReaders) {
         const info = joinedTransfers(roots, chunks, this.#joinedReaders);
         if (info) Object.assign(message, info);
       }
@@ -1206,7 +1283,18 @@ export class PagedCpu {
       this.#compileRegion(origin, chunks, message, result => {
         if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
         if (tier === 1 && result.compileMs > 0) this.#recordCost(result.compileMs, roots.length);
-        if (!this.#installJoin(a, b, one, two, chunks, roots, result.module, result.wasmBytes, origin, plan.edges)) return;
+        const begin = path && performance.now();
+        if (!this.#installJoin(a, b, one, two, chunks, roots, result.module, result.wasmBytes, origin, plan.edges, !!path)) return;
+        if (path) {
+          const ms = performance.now() - begin;
+          const elapsed = result.compileMs ?? result.elapsed;
+          this.#pathDemand.complete(elapsed, ms, roots.length);
+          if (this.#paths) {
+            ++this.#paths.pathInstalled;
+            this.#paths.pathCompileMs += elapsed ?? 0;
+            this.#paths.pathInstallMs += ms;
+          }
+        }
         ++this.#joinsInstalled;
         this.#joinCompileMs += result.elapsed ?? 0;
       }, () => { one.joining = two.joining = false; });
@@ -1228,10 +1316,10 @@ export class PagedCpu {
     this.#installJoin(a, b, one, two, chunks, blocks, mod, bytes.length);
   }
 
-  #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges) {
-    const tier = one.tier;
+  #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges, path = false) {
+    const tier = path ? 2 : one.tier;
     const installed = this.#options.onInstall && performance.now();
-    const entry = { tier, rank: tier, blocks, origin };
+    const entry = path ? {tier, rank:tier, path:true, baselines:new Map()} : {tier, rank:tier, blocks, origin};
     const profile = tier === 1 && chunks.size > 1 && chunks.get(a & MASK).channel?.promote;
     const run = this.#instantiate(mod, origin !== undefined, profile ? entry : undefined);
     if (!run) return false;
@@ -1241,7 +1329,7 @@ export class PagedCpu {
       if (edges) entry.edges = edges;
       else this.#regionEdges(entry);
     }
-    if (one.indirect || two.indirect) {
+    if (!path && (one.indirect || two.indirect)) {
       entry.indirect = new Map(one.indirect);
       for (const [base, edges] of two.indirect ?? []) {
         const prior = entry.indirect.get(base);
@@ -1261,13 +1349,20 @@ export class PagedCpu {
         bound.set(base, []);
       }
       bound.get(base).push(Number(pc - base));
-      // The two optimized bodies may have different fallback modules.
-      const baseline = old.baselines?.get(pc);
-      if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
+      // Preserve the owner and relocation of each recovery point.
+      const label = layout?.labels?.get(Number(pc - (origin ?? base))) ?? 0;
+      if (path) {
+        entry.baselines.set(pc, baselineBinding(old, base));
+        region.failures?.delete(pc);
+        if ((region.offers.get(pc)?.tier ?? 0) <= tier) region.offers.delete(pc);
+        this.#engine.markRegion(base, pc, run, origin, label);
+      } else {
+        const baseline = old.baselines?.get(pc);
+        if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
+        this.#engine.markJoined(base, pc, run, origin ?? base, label);
+      }
       region.entries.set(pc, entry, false);
-      this.#engine.markJoined(base, pc, run, origin ?? base,
-        layout?.labels?.get(Number(pc - (origin ?? base))) ?? 0);
-      this.#note(pc, tier, "joined", run, size, layout);
+      this.#note(pc, tier, path ? "path" : "joined", run, size, layout);
     }
     if (this.#options.onInstall) {
       let ms = performance.now() - installed;
@@ -1276,7 +1371,7 @@ export class PagedCpu {
         ms = 0;
       }
     }
-    if ((a & MASK) === (b & MASK)) chunks.get(a & MASK).channel?.feedback?.({
+    if (!path && (a & MASK) === (b & MASK)) chunks.get(a & MASK).channel?.feedback?.({
       pc:Number(a & 4095n), peer:Number(b & 4095n),
     });
     this.#options.onCompile?.({ pc: a, base: a & MASK, size, entries: blocks.length });
@@ -1341,8 +1436,7 @@ export class PagedCpu {
         if (region.entries.get(start) !== entry) continue;
         // An asynchronous join can have a different origin on
         // every page except its anchor. Restore that exact binding.
-        optimized.baselines.set(start, entry.origin !== undefined && entry.origin !== base
-          ? {run:entry.run, origin:entry.origin, arg:0n} : entry.run);
+        optimized.baselines.set(start, baselineBinding(entry, base));
         region.failures?.delete(start);
         region.entries.set(start, optimized, false);
         this.#engine.markRegion(base, start, run, origin,
@@ -1465,6 +1559,7 @@ export class PagedCpu {
     if (!record) failures.set(pc,record={count:0,ms:0});
     ++record.count;
     record.ms += elapsed;
+    if (entry.path) this.#pathDemand.recover(elapsed);
     if (record.count < 2 || (record.count < this.#warmup &&
         (this.#cost === undefined || record.ms < this.#cost))) return;
     // The original short baseline can also split. Only reuse it on
@@ -1626,7 +1721,10 @@ export class PagedCpu {
       if (entry?.tier !== 2 || !entry.baselines?.has(pc)) continue;
       ++this.#trials;
       const reverted = after > before * 1.25 && this.#restoreBaseline(base, region, pc, entry);
-      if (reverted) ++this.#reverted;
+      if (reverted) {
+        ++this.#reverted;
+        if (entry.path) this.#pathDemand.recover();
+      }
       const sample = this.#samples?.findLast(e => e.pc === pc && e.tier === 2);
       if (sample) sample.trial = {before, after, reverted};
       region.channel?.feedback?.({pc:Number(pc-base),before,after,reason:reverted?"slower":"trial"});
