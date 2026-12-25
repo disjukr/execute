@@ -627,6 +627,9 @@ fn WarmPage::record(
   let steps = []
   let mut graphs = 0
   while at - self.image.base < 4096UL && self.image.known(at) is Some(fetched) {
+    if tape is Some(t) && steps.length() * 3 >= t.words.length() {
+      break
+    }
     match fetched {
       Lifted(step) => {
         if step.branches || step.event is Some(_) {
@@ -639,6 +642,9 @@ fn WarmPage::record(
       }
       Decoded(ins) => {
         let next = at + ins.len.to_uint64()
+        if tape is Some(_) && ins.op is (System(_) | Ud2) {
+          break
+        }
         if ins.op
           is (Jump(_) | JumpIf(_, _) | Ret(_) | Call(_) | Indirect(_, _)) {
           tail = Some(prepare_exit(self.image, ins, at, next))

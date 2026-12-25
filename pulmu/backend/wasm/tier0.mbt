@@ -462,7 +462,30 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
       c.get(T_TARGET)
       c.set(T_NEXT)
     }
-    @tape.DECODE => {
+    @tape.SYSTEM => {
+      c.t_operand(1)
+      c.tee(STOP)
+      c.raw(b"\x42\x0c\x51\x04\x40")
+      // SYSCALL exposes the return address and the incoming flags.
+      c.save(1, T_NEXT)
+      c.get(FRAME)
+      c.t_read(@ir.REST)
+      for i, bit in [0, 2, 4, 6, 7, 11] {
+        c.t_read(@ir.CF + i)
+        if bit != 0 {
+          c.lit(bit.to_uint64())
+          c.op(0x86)
+        }
+        c.op(0x84)
+      }
+      c.mem(0x37, 3, 11 * 8)
+      c.op(0x0b)
+    }
+    @tape.DECODE | @tape.TRAP => {
+      if op == @tape.TRAP {
+        c.get(T_PC)
+        c.set(FAULT)
+      }
       c.t_operand(1)
       c.set(STOP)
       c.with_index(0x0c, slow + 4)

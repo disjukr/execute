@@ -107,7 +107,13 @@ pub const FLOAT4 = 32
 pub const TRANSFER = 33
 
 ///|
-pub const COUNT = 34
+pub const SYSTEM = 34
+
+///|
+pub const TRAP = 35
+
+///|
+pub const COUNT = 36
 
 ///|
 /// Integer detail bits. The low three select the calculation independently

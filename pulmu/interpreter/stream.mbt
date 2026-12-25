@@ -114,6 +114,9 @@ fn encode_action(
     return slow
   }
   match ins.op {
+    System(event) =>
+      (@tape.encode(@tape.SYSTEM, n), event.code().to_uint64(), 0UL)
+    Ud2 => (@tape.encode(@tape.TRAP, n), 23UL, 0UL)
     MoveIf(cc, Reg(i), Reg(j)) =>
       (
         @tape.encode(@tape.CMOV, n, a=i, b=j, width=ins.bits / 8, detail=cc),
@@ -479,7 +482,14 @@ fn Stream::decode(
         break
       }
     } else if fetched is Decoded(ins) &&
-      ins.op is (Jump(_) | JumpIf(_, _) | Call(_) | Ret(_) | Indirect(_, _)) {
+      ins.op
+      is (Jump(_)
+      | JumpIf(_, _)
+      | Call(_)
+      | Ret(_)
+      | Indirect(_, _)
+      | System(_)
+      | Ud2) {
       break
     }
     at = next
