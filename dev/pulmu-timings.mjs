@@ -76,7 +76,7 @@ export function pulmuTimings({threads,entries,stats},limit) {
   if (!Array.isArray(threads) || !threads.some(t=>t.timings?.length===21))
     throw Error("Expected a standalone Pulmu trace with linked timing samples");
   const clocks=new Map(), workers=[], bodies=[], transfers=[], images=new Map();
-  const moves=[],translations=[],replay=[],registers=[];
+  const moves=[],translations=[],replay=[],registers=[],tier0=[];
   const tiers=["tier0","tier1","tier2","aot"];
   const estimate=(clock,{samples,ns,calls})=>{
     const avgNs=samples ? Math.max(0,ns/samples-clock) : null;
@@ -97,9 +97,17 @@ export function pulmuTimings({threads,entries,stats},limit) {
       ...(joinsRequested===undefined ? {} : {joinsRequested,joinsInstalled,joinCompileMs}),
       ...(redundant===undefined ? {} : {redundant,linkFailures}),
       interpreted:String(BigInt(row.charged)-BigInt(row.retired)),prepared,pendingPrepared,batched,fullState,vectorState,systemState,liftedAttempts});
-    // The same adapter serves interpreter and compiled moves. Inlined
-    // and grouped operations bypass it, so these are a separate table.
     const m=row.transfers;
+    if (m?.directRetired !== undefined) {
+      // Linked samples cover only revisits. Use exact frame counters
+      // for totals, including cold starts and deoptimization.
+      const {directCalls:calls,directRetired:retired,directSteps:general,
+        revisits:linkedCalls,revisited:linkedRetired,decodeBlocks,decodeSteps,decodeDeopt}=m;
+      tier0.push({thread,calls,retired,perCall:calls ? retired/calls : null,
+        linkedCalls,linkedRetired,pendingPrepared,
+        pendingPercent:retired ? 100*pendingPrepared/retired : null,
+        general,decodeBlocks,decodeSteps,decodeDeopt});
+    }
     if (m?.loaded!==undefined && m?.stored!==undefined) {
       const {restores,saves,loaded,stored,carriedSlots}=m;
       registers.push({thread,restores,saves,loaded,stored,carriedSlots,
@@ -112,6 +120,8 @@ export function pulmuTimings({threads,entries,stats},limit) {
       replay.push({thread,completedLoops,loopTrips,maxTrips,selfWork,
         meanTrips:completedLoops ? loopTrips/completedLoops : null,...counts});
     }
+    // The same adapter serves interpreter and compiled moves. Inlined
+    // and grouped operations bypass it, so these are a separate table.
     if (m?.load1!==undefined) {
       const sum=key=>[1,2,4,8,16].reduce((s,n)=>s+(m[key+n]??0),0);
       const loads=sum("load"),stores=sum("store"),attempts=loads+stores;
@@ -154,6 +164,7 @@ export function pulmuTimings({threads,entries,stats},limit) {
   const rank=(a,b)=>(b.estimatedMs??-1)-(a.estimatedMs??-1);
   return {...compilerDecisions(stats),
     workers:workers.sort((a,b)=>b.cpuMs-a.cpuMs).slice(0,limit),
+    tier0:tier0.sort((a,b)=>b.retired-a.retired).slice(0,limit),
     registers:registers.sort((a,b)=>(b.loaded+b.stored)-(a.loaded+a.stored)).slice(0,limit),
     replay:replay.sort((a,b)=>b.sampleRuns-a.sampleRuns).slice(0,limit),
     outlinedMoves:moves.sort((a,b)=>b.attempts-a.attempts).slice(0,limit),

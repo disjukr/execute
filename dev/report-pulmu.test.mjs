@@ -54,6 +54,21 @@ test("linked timing estimates use local clock cost and leave unsampled images un
   assert.throws(()=>report("--trace",path,"--timings","--since",path));
 });
 
+test("Tier 0 retirement counts include unlinked work and keep pending execution separate",t=>{
+  const path=join(fixture(t),"trace.json");
+  const timings=Array.from({length:21},()=>({samples:0,ns:0}));
+  const worker={timings,charged:"128",retired:"48",transfers:{directCalls:10,directRetired:80,
+    directSteps:3,revisits:4,revisited:32,pendingPrepared:20,decodeBlocks:12,decodeSteps:100,decodeDeopt:2}};
+  writeFileSync(path,JSON.stringify({threads:[{...worker,thread:"A"},{...worker,thread:"B",
+    charged:"0",retired:"0",transfers:{directCalls:0,directRetired:0}}],entries:[]}));
+  const {tier0}=report("--trace",path,"--timings");
+  assert.deepEqual(tier0[0],{thread:"A",calls:10,retired:80,perCall:8,
+    linkedCalls:4,linkedRetired:32,pendingPrepared:20,pendingPercent:25,
+    general:3,decodeBlocks:12,decodeSteps:100,decodeDeopt:2});
+  assert.equal(tier0[1].perCall,null);
+  assert.equal(tier0[1].pendingPercent,null);
+});
+
 test("compiler reports keep per-tier passes and rejection reasons stable across snapshots",t=>{
   const target={}, send=collectPulmu(target);
   const record=(tier,metrics)=>send({kind:"pulmuJob",tier,elapsed:2,subscribers:3,outcome:"built",
