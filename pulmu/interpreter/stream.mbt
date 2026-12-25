@@ -109,6 +109,145 @@ fn encode_action(
     return slow
   }
   match ins.op {
+    MoveIf(cc, Reg(i), Reg(j)) =>
+      (
+        @tape.encode(@tape.CMOV, n, a=i, b=j, width=ins.bits / 8, detail=cc),
+        0UL,
+        0UL,
+      )
+    MoveIf(cc, Reg(i), Mem(a)) if flat(a) =>
+      (
+        @tape.encode(
+          @tape.CMOV,
+          n,
+          a=i,
+          width=ins.bits / 8,
+          mode=mode(a),
+          detail=cc | @tape.MEMORY_RIGHT,
+        ),
+        bias(a, next),
+        0UL,
+      )
+    SetIf(cc, Reg(i) | High(i) as dst) =>
+      (
+        @tape.encode(
+          @tape.SETCC,
+          n,
+          a=i,
+          width=1,
+          detail=cc | (if dst is High(_) { @tape.HIGH_LEFT } else { 0 }),
+        ),
+        0UL,
+        0UL,
+      )
+    ScalarMove(Xmm(i), Xmm(j), clear) =>
+      (
+        @tape.encode(
+          @tape.LANE_COPY,
+          n,
+          a=@ir.XMM + i * 2,
+          b=@ir.XMM + j * 2,
+          width=ins.bits / 8,
+          detail=clear.to_int(),
+        ),
+        0UL,
+        0UL,
+      )
+    Move(Xmm(i), Reg(j)) =>
+      (
+        @tape.encode(
+          @tape.LANE_COPY,
+          n,
+          a=@ir.XMM + i * 2,
+          b=j,
+          width=ins.bits / 8,
+          detail=1,
+        ),
+        0UL,
+        0UL,
+      )
+    Shuffle(i, Xmm(j), lo, hi) =>
+      (
+        @tape.encode(@tape.SHUFFLE, n, a=@ir.XMM + i * 2, b=@ir.XMM + j * 2),
+        lo & 0x1f1f1f1f1f1f1f1fUL,
+        hi & 0x1f1f1f1f1f1f1f1fUL,
+      )
+    FloatMath(op, i, src, scalar) => {
+      let desc = if scalar {
+        @ir.scalar_arithmetic(op, ins.bits)
+      } else {
+        @ir.packed_arithmetic(op, ins.bits)
+      }
+      guard desc is Some(code) else { return slow }
+      let opcode = if scalar { @tape.FLOAT } else { @tape.FLOAT4 }
+      let detail = (op is FSqrt).to_int()
+      let dst = @ir.XMM + i * 2
+      match src {
+        Xmm(j) =>
+          (
+            @tape.encode(
+              opcode,
+              n,
+              a=dst,
+              b=@ir.XMM + j * 2,
+              width=ins.bits / 8,
+              detail~,
+            ),
+            0UL,
+            code.to_uint64(),
+          )
+        Mem(addr) if flat(addr) =>
+          (
+            @tape.encode(
+              opcode,
+              n,
+              a=dst,
+              width=ins.bits / 8,
+              mode=mode(addr),
+              detail=detail | @tape.MEMORY_RIGHT,
+            ),
+            bias(addr, next),
+            code.to_uint64(),
+          )
+        _ => slow
+      }
+    }
+    PackedOp(op, i, src) if op is (Xor | And | Or | AndNot) => {
+      let detail = match op {
+        Xor => 0
+        And => 1
+        Or => 2
+        _ => 3
+      }
+      let dst = @ir.XMM + i * 2
+      match src {
+        Xmm(j) =>
+          (
+            @tape.encode(
+              @tape.VECTOR_LOGIC,
+              n,
+              a=dst,
+              b=@ir.XMM + j * 2,
+              detail~,
+            ),
+            0UL,
+            0UL,
+          )
+        Mem(addr) if flat(addr) =>
+          (
+            @tape.encode(
+              @tape.VECTOR_LOGIC,
+              n,
+              a=dst,
+              mode=mode(addr),
+              detail=detail | @tape.MEMORY_RIGHT,
+            ),
+            bias(addr, next),
+            0UL,
+          )
+        _ => slow
+      }
+    }
     Binary(op, lhs, rhs) => {
       let detail = match op {
         Add => @tape.ADD
@@ -233,6 +372,30 @@ fn encode_action(
             sign,
           )
         }
+        Wide(_, _, slot, base, d, aligned, store) =>
+          (
+            @tape.encode(
+              if store {
+                @tape.WIDE_STORE
+              } else {
+                @tape.WIDE_LOAD
+              },
+              n,
+              a=slot,
+              mode=base,
+              detail=aligned.to_int(),
+            ),
+            d,
+            0UL,
+          )
+        LoadLane(_, dst, base, d, bytes) =>
+          (
+            @tape.encode(@tape.LANE_LOAD, n, a=dst, width=bytes, mode=base),
+            d,
+            0UL,
+          )
+        CopyWide(dst, src) =>
+          (@tape.encode(@tape.WIDE_COPY, n, a=dst, b=src), 0UL, 0UL)
         Copy(dst, src, mask) =>
           (@tape.encode(@tape.COPY, n, a=dst, b=src), mask, 0UL)
         Set(dst, x) => (@tape.encode(@tape.SET, n, a=dst), x, 0UL)

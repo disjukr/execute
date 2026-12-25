@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: MIT
+
+///|
+const T_VA = 24
+
+///|
+const T_VB = 25
+
+///|
+const T_VOUT = 26
+
+///|
+fn Code::t_select(c : Code, op : Int32, slow : Int32) -> Unit {
+  c.t_width(24)
+  if op == @tape.CMOV {
+    // CMOV always reads the source. Even a false condition zero-extends
+    // the old destination on a 32-bit operation.
+    c.t_detail(@tape.MEMORY_RIGHT)
+    c.raw(b"\x04\x7e")
+    c.t_address()
+    c.t_access(false, slow + 1)
+    c.get(T_DATA)
+    c.op(0x05)
+    c.t_get(16)
+    c.op(0x0b)
+    c.t_get(8)
+    c.t_condition(shift=44)
+    c.op(0x1b)
+    c.get(T_MASK)
+    c.op(0x83)
+  } else {
+    c.t_condition(shift=44)
+    c.op(0xad)
+  }
+  c.set(T_RESULT)
+  c.t_write()
+}
+
+///|
+fn Code::t_vget(c : Code, shift : Int32) -> Unit {
+  c.t_slot(shift)
+  c.raw(b"\xfd\x00\x03\x00")
+}
+
+///|
+fn Code::t_vput(c : Code, src : Int32) -> Unit {
+  c.t_slot(8)
+  c.get(src)
+  c.raw(b"\xfd\x0b\x03\x00")
+}
+
+///|
+fn Code::t_zero_vector(c : Code) -> Unit {
+  c.raw(b"\x42\x00\xfd\x12")
+}
+
+///|
+/// Like the scalar move helpers, m8 and m9 return a fault address
+/// (or a write alias bit) in the low lane. A split has no effects.
+fn Code::t_wide(c : Code, slow : Int32, write : Bool, aligned : Bool) -> Unit {
+  c.t_address()
+  c.get(T_ADDR)
+  c.raw(b"\x42\x0f\x83\xa7")
+  if !aligned {
+    c.t_detail(1)
+    c.raw(b"\x45\x45\x6c")
+  }
+  c.raw(b"\x04\x40")
+  c.get(T_ADDR)
+  c.set(FAULT)
+  c.lit(6UL)
+  c.set(STOP)
+  c.with_index(0x0c, slow + 5)
+  c.op(0x0b)
+  c.get(FRAME)
+  c.get(T_ADDR)
+  if write {
+    c.t_vget(8)
+    c.with_index(0x10, T_MOVE + 9)
+  } else {
+    c.t_zero_vector()
+    c.with_index(0x10, T_MOVE + 8)
+  }
+  c.set(STOP)
+  c.set(T_VB)
+  c.get(STOP)
+  c.raw(b"\x50\x45\x04\x40")
+  c.get(STOP)
+  c.lit(26UL)
+  c.op(0x51)
+  c.with_index(0x0d, slow + 1)
+  c.get(T_VB)
+  c.raw(b"\xfd\x1d\x00")
+  c.set(FAULT)
+  c.with_index(0x0c, slow + 5)
+  c.op(0x0b)
+  if write {
+    c.get(T_VB)
+    c.raw(b"\xfd\x1d\x00\x42\x09\x7e")
+    c.set(STOP)
+  }
+}
+
+///|
+fn Code::t_vsource(c : Code, slow : Int32) -> Unit {
+  c.t_detail(@tape.MEMORY_RIGHT)
+  c.raw(b"\x04\x40")
+  c.t_wide(slow + 1, false, true)
+  c.op(0x05)
+  c.t_vget(16)
+  c.set(T_VB)
+  c.op(0x0b)
+}
+
+///|
+fn Code::t_store_lane(c : Code) -> Unit {
+  c.t_word(24, 255UL)
+  c.raw(b"\x42\x04\x51\x04\x40")
+  c.t_slot(8)
+  c.get(T_DATA)
+  c.mem(0x3e, 2, 0)
+  c.op(0x05)
+  c.t_slot(8)
+  c.get(T_DATA)
+  c.mem(0x37, 3, 0)
+  c.op(0x0b)
+}
+
+///|
+fn Code::t_vector(c : Code, op : Int32, slow : Int32) -> Unit {
+  match op {
+    @tape.WIDE_LOAD => {
+      c.t_wide(slow, false, false)
+      c.t_vput(T_VB)
+    }
+    @tape.WIDE_STORE => c.t_wide(slow, true, false)
+    @tape.WIDE_COPY => {
+      c.t_vget(16)
+      c.set(T_VB)
+      c.t_vput(T_VB)
+    }
+    @tape.LANE_LOAD | @tape.LANE_COPY => {
+      if op == @tape.LANE_LOAD {
+        c.t_address()
+        c.t_access(false, slow)
+      } else {
+        c.t_get(16)
+        c.set(T_DATA)
+        c.t_detail(1)
+        c.raw(b"\x04\x40")
+      }
+      c.t_slot(8)
+      c.t_zero_vector()
+      c.raw(b"\xfd\x0b\x03\x00")
+      if op == @tape.LANE_COPY {
+        c.op(0x0b)
+      }
+      c.t_store_lane()
+    }
+    @tape.SHUFFLE => {
+      // Byte indices <16 address the old dst. The other 16 address
+      // src. Swizzling out-of-range bytes gives zero on both sides.
+      c.t_vget(8)
+      c.t_operand(1)
+      c.raw(b"\xfd\x12")
+      c.t_operand(2)
+      c.raw(b"\xfd\x1e\x01")
+      c.tee(T_VA)
+      c.raw(b"\xfd\x0e")
+      c.t_vget(16)
+      c.get(T_VA)
+      c.raw(b"\x41\x10\xfd\x0f\xfd\x71\xfd\x0e\xfd\x50")
+      c.set(T_VOUT)
+      c.t_vput(T_VOUT)
+    }
+    @tape.VECTOR_LOGIC => {
+      c.t_vsource(slow)
+      c.t_vget(8)
+      c.set(T_VA)
+      for i in 0..<4 {
+        if i < 3 {
+          c.t_word(44, 3UL)
+          c.lit(i.to_uint64())
+          c.raw(b"\x51\x04\x7b")
+        }
+        c.get(if i == 3 { T_VB } else { T_VA })
+        c.get(if i == 3 { T_VA } else { T_VB })
+        c.with_index(0xfd, [0x51, 0x4e, 0x50, 0x4f][i])
+        if i < 3 {
+          c.op(0x05)
+        }
+      }
+      c.raw(b"\x0b\x0b\x0b")
+      c.set(T_VOUT)
+      c.t_vput(T_VOUT)
+    }
+    _ => abort("bad Tier 0 vector opcode")
+  }
+}
+
+///|
+fn Code::t_fast_packed(c : Code, slow : Int32) -> Unit {
+  // The same rounding, exception and lane guards as the compiler.
+  c.get(T_TEMP)
+  c.lit(0x7020UL)
+  c.op(0x83)
+  c.lit(0x1020UL)
+  c.raw(b"\x51\x04\x40")
+  for op in [@fp.ADD, @fp.SUB, @fp.MUL, @fp.DIV, @fp.SQRT] {
+    c.t_operand(2)
+    c.lit(op.to_uint64())
+    c.raw(b"\x51\x04\x40")
+    c.checked_float4(op, () => c.get(T_VA), () => c.get(T_VB), false, T_VOUT)
+    c.raw(b"\x45\x04\x40")
+    c.t_vput(T_VOUT)
+    c.with_index(0x0c, slow + 4)
+    c.raw(b"\x0b\x0b")
+  }
+  c.op(0x0b)
+}
+
+///|
+fn Code::t_float(c : Code, packed : Bool, slow : Int32) -> Unit {
+  c.t_read(@ir.MXCSR)
+  c.set(T_TEMP)
+  if packed {
+    c.t_vsource(slow)
+    c.get(T_VB)
+    c.t_vget(8)
+    c.t_detail(1)
+    c.op(0x1b)
+    c.set(T_VA)
+    c.t_fast_packed(slow)
+    c.t_operand(2)
+    c.raw(b"\xa7\x41\x7f\x73")
+    for src in [T_VA, T_VB] {
+      c.get(src)
+      c.raw(b"\xfd\x1d\x00")
+      c.get(src)
+      c.raw(b"\xfd\x1d\x01")
+    }
+  } else {
+    c.t_width(24)
+    c.t_detail(@tape.MEMORY_RIGHT)
+    c.raw(b"\x04\x40")
+    c.t_address()
+    c.t_access(false, slow + 1)
+    c.op(0x05)
+    c.t_get(16)
+    c.get(T_MASK)
+    c.op(0x83)
+    c.set(T_DATA)
+    c.op(0x0b)
+    c.t_operand(2)
+    c.op(0xa7)
+    c.get(T_DATA)
+    c.t_get(8)
+    c.get(T_MASK)
+    c.op(0x83)
+    c.t_detail(1)
+    c.op(0x1b)
+    c.lit(0UL)
+    c.get(T_DATA)
+    c.lit(0UL)
+  }
+  c.get(T_TEMP)
+  c.with_index(0x10, T_FLOAT)
+  c.set(T_DATA)
+  c.with_index(0x10, T_STATUS)
+  c.tee(T_RESULT)
+  c.get(T_TEMP)
+  c.raw(b"\x42\x07\x88\x42\x3f\x85\x83\xa7\x04\x40")
+  c.lit(19UL)
+  c.set(STOP)
+  c.get(T_PC)
+  c.set(FAULT)
+  c.with_index(0x0c, slow + 5)
+  c.op(0x0b)
+  c.get(FRAME)
+  c.get(T_TEMP)
+  c.get(T_RESULT)
+  c.op(0x84)
+  c.mem(0x37, 3, @ir.MXCSR * 8)
+  if packed {
+    c.get(T_DATA)
+    c.raw(b"\xfd\x12")
+    c.with_index(0x10, T_UPPER)
+    c.raw(b"\xfd\x1e\x01")
+    c.set(T_VOUT)
+    c.t_vput(T_VOUT)
+  } else {
+    c.t_store_lane()
+  }
+}

@@ -46,6 +46,15 @@ const T_DONE = 2
 const T_MOVE = 3
 
 ///|
+const T_FLOAT = 13
+
+///|
+const T_UPPER = 14
+
+///|
+const T_STATUS = 15
+
+///|
 /// This module is emitted once during the build. The linker resolves
 /// typed calls to the guest decoder, slow step and memory helpers before
 /// the bytes are packaged. There are no per-image executable templates.
@@ -53,30 +62,38 @@ pub fn tier0(maximum : UInt64) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let types = Code::new()
-  types.op(6)
+  types.op(9)
   types.entry_type()
   // FixedArray[UInt64], plan(pc, remaining, threshold), step(pc)
   types.raw(b"\x5e\x7e\x01\x60\x03\x7e\x7e\x7f\x01\x64\x01")
   types.raw(b"\x60\x01\x7e\x01\x7e")
   // finish(pc, remaining, reason), m0..7(frame, addr, value)
   types.raw(b"\x60\x03\x7e\x7e\x7e\x00\x60\x03\x7e\x7e\x7e\x02\x7e\x7e")
+  // m8, m9 and the precise arithmetic fallback. Keep the original
+  // snapshot across either half of the SSE calculation.
+  types.raw(b"\x60\x03\x7e\x7e\x7b\x02\x7b\x7e")
+  types.raw(b"\x60\x06\x7f\x7e\x7e\x7e\x7e\x7e\x01\x7e\x60\x00\x01\x7e")
   m.op(1)
   m.payload(types)
   let imports = Code::new()
-  imports.op(12)
+  imports.op(17)
   imports.raw(b"\x06bridge\x09tier0Plan\x00\x02")
   imports.raw(b"\x06bridge\x09tier0Step\x00\x03")
   imports.raw(b"\x06bridge\x09tier0Done\x00\x04")
-  for i in 0..<8 {
+  for i in 0..<10 {
     imports.raw(b"\x07adapter\x02m")
     imports.op(48 + i)
-    imports.raw(b"\x00\x05")
+    imports.op(0)
+    imports.op(if i < 8 { 5 } else { 6 })
   }
+  imports.raw(b"\x06bridge\x08tier0Sse\x00\x07")
+  imports.raw(b"\x06bridge\x0atier0Upper\x00\x08")
+  imports.raw(b"\x06bridge\x0btier0Status\x00\x08")
   imports.memory(maximum, adapter=true)
   m.op(2)
   m.payload(imports)
   // Export the same five-argument function as a JIT or AOT body.
-  m.raw(b"\x03\x02\x01\x00\x07\x05\x01\x01f\x00\x0b")
+  m.raw(b"\x03\x02\x01\x00\x07\x05\x01\x01f\x00\x10")
   let bodies = Code::new()
   bodies.op(1)
   bodies.payload(tier0_loop())
@@ -160,9 +177,9 @@ fn Code::t_get_mode(c : Code, shift : Int32) -> Unit {
 }
 
 ///|
-fn Code::t_condition(c : Code) -> Unit {
+fn Code::t_condition(c : Code, shift~ : Int32 = 8) -> Unit {
   // x86 conditions come in positive/negative pairs.
-  c.t_word(8, 15UL)
+  c.t_word(shift, 15UL)
   c.set(T_LEFT)
   for i in 0..<8 {
     if i < 7 {
@@ -269,6 +286,15 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
     @tape.ALU => c.t_alu(slow)
     @tape.SHIFT => c.t_shift()
     @tape.FIELD => c.t_field(slow)
+    @tape.CMOV | @tape.SETCC => c.t_select(op, slow)
+    @tape.WIDE_COPY
+    | @tape.WIDE_LOAD
+    | @tape.WIDE_STORE
+    | @tape.LANE_COPY
+    | @tape.LANE_LOAD
+    | @tape.SHUFFLE
+    | @tape.VECTOR_LOGIC => c.t_vector(op, slow)
+    @tape.FLOAT | @tape.FLOAT4 => c.t_float(op == @tape.FLOAT4, slow)
     @tape.NOP => ()
     @tape.COPY => {
       c.t_slot(8)
@@ -379,7 +405,7 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
 fn tier0_loop() -> Code {
   let c = Code::new()
   // 5..15 i64, 16 non-null stream, 17 i32, 18..23 integer scratch
-  c.raw(b"\x04\x0b\x7e\x01\x64\x01\x01\x7f\x06\x7e")
+  c.raw(b"\x05\x0b\x7e\x01\x64\x01\x01\x7f\x06\x7e\x03\x7b")
   c.t_read(@ir.PC)
   c.set(T_PC)
   c.get(BUDGET)

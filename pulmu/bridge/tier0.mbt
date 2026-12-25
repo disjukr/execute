@@ -12,6 +12,59 @@ priv struct Tier0 {
 }
 
 ///|
+let upper_lane : Ref[UInt64] = Ref(0UL)
+
+///|
+let pending_status : Ref[UInt64] = Ref(0UL)
+
+///|
+/// An assist receives values, never a CPU. The generated caller checks
+/// the combined status before writing either half of the destination.
+#export_name("tier0Sse")
+pub fn tier0_sse(
+  code : Int32,
+  a : UInt64,
+  ah : UInt64,
+  b : UInt64,
+  bh : UInt64,
+  control : UInt64,
+) -> UInt64 {
+  if code < 0 {
+    let (lo, hi, status) = @interpreter.eval_float4(
+      code.lnot(),
+      a,
+      ah,
+      b,
+      bh,
+      control,
+    )
+    upper_lane.val = hi
+    pending_status.val = status
+    return lo
+  }
+  let fast = @fp.sticky_result(code, a, b, control)
+  if fast != 0xffffffffffffffffUL {
+    pending_status.val = 0UL
+    return fast
+  }
+  let (result, meta) = @fp.apply(code, a, 0UL, b, 0UL, control)
+  pending_status.val = meta >> 16
+  result
+}
+
+///|
+#export_name("tier0Upper")
+pub fn tier0_upper() -> UInt64 {
+  upper_lane.val
+}
+
+///|
+#export_name("tier0Status")
+pub fn tier0_status() -> UInt64 {
+  pending_status.val
+}
+
+///|
 #export_name("buildTier0")
 pub fn build_tier0(maximum : UInt64) -> Int32 {
   product.bytes = @wasm.tier0(maximum)

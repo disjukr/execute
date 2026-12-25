@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-fn eval_float4(
+pub fn eval_float4(
   op : Int32,
   a : UInt64,
   ah : UInt64,

@@ -71,7 +71,40 @@ pub const SHIFT = 20
 pub const FIELD = 21
 
 ///|
-pub const COUNT = 22
+pub const WIDE_LOAD = 22
+
+///|
+pub const WIDE_STORE = 23
+
+///|
+pub const WIDE_COPY = 24
+
+///|
+pub const LANE_LOAD = 25
+
+///|
+pub const LANE_COPY = 26
+
+///|
+pub const SHUFFLE = 27
+
+///|
+pub const VECTOR_LOGIC = 28
+
+///|
+pub const CMOV = 29
+
+///|
+pub const SETCC = 30
+
+///|
+pub const FLOAT = 31
+
+///|
+pub const FLOAT4 = 32
+
+///|
+pub const COUNT = 33
 
 ///|
 /// Integer detail bits. The low three select the calculation independently
