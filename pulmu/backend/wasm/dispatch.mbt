@@ -129,8 +129,9 @@ fn Code::dispatch(
   plans : Array[@optimize.Plan]?,
   series : @optimize.Series?,
   measure : ((Int32, Int32) -> Unit)?,
+  indexed~ : Bool,
   track_inputs~ : Bool,
-) -> (Map[UInt64, Int32], Bool, FixedArray[Int32]?) {
+) -> (Map[UInt64, Int32], Bool, FixedArray[Int32]?, Bool) {
   let labels = Map([])
   let ordered = []
   let foreign = []
@@ -165,6 +166,9 @@ fn Code::dispatch(
   let backward = check && !(incoming is Some(counts) && counts.all(n => n == 0))
   let inputs = if track_inputs { incoming } else { None }
   let direct = c.short_access && series is None && !guarded && !backward
+  // Reuse the loop table. An extra indirect jump on a forward-only
+  // graph is more expensive than the direct search it would replace.
+  let indexed = indexed && backward
   if measure is Some(mark) {
     mark(39, direct.to_int())
     mark(40, guarded.to_int())
@@ -182,6 +186,18 @@ fn Code::dispatch(
     open_labels()
   } else {
     c.raw(b"\x02\x40")
+    if indexed {
+      // Consume the 1-based label exactly once. A zero label, an
+      // unbound call through f, or a new indirect PC must run lookup.
+      c.get(PARAM)
+      c.lit(1UL)
+      c.op(0x7d)
+      c.tee(DISPATCH)
+      c.lit(0UL)
+      c.set(PARAM)
+      c.lit(blocks.length().to_uint64())
+      c.raw(b"\x54\x0d\x00")
+    }
   }
   if series is Some(_) ||
     (
@@ -223,7 +239,7 @@ fn Code::dispatch(
   c.set(STOP)
   if direct {
     c.with_index(0x0c, blocks.length() + 2)
-    return (labels, true, inputs)
+    return (labels, true, inputs, indexed)
   }
   c.raw(b"\x0c\x02\x0b")
   open_labels()
@@ -234,7 +250,7 @@ fn Code::dispatch(
     c.uint(i)
   }
   c.uint(blocks.length() + 1)
-  (labels, false, inputs)
+  (labels, false, inputs, indexed)
 }
 
 ///|

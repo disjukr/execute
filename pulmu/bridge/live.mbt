@@ -967,6 +967,7 @@ pub fn mark_jit(
   packed : Bool,
   sample_edges : Bool,
   preserved : Int32,
+  label : Int32,
 ) -> Unit {
   install_entry(
     base,
@@ -977,7 +978,7 @@ pub fn mark_jit(
     packed,
     sample_edges,
     base,
-    0UL,
+    label.to_uint64(),
     preserved~,
   )
 }
@@ -992,6 +993,7 @@ pub fn mark_joined(
   run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
   origin : UInt64,
   preserved : Int32,
+  label : Int32,
 ) -> Unit {
   guard live.val is Some(l) &&
     l.pages.get(base) is Some(page) &&
@@ -1007,7 +1009,7 @@ pub fn mark_joined(
     false,
     true,
     origin,
-    0UL,
+    label.to_uint64(),
     preserved~,
   )
   if page.entries.get(pc) is Some(joined) {
@@ -1025,8 +1027,20 @@ pub fn mark_region(
   run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
   origin : UInt64,
   preserved : Int32,
+  label : Int32,
 ) -> Unit {
-  install_entry(base, pc, run, 0UL, 2, false, false, origin, 0UL, preserved~)
+  install_entry(
+    base,
+    pc,
+    run,
+    0UL,
+    2,
+    false,
+    false,
+    origin,
+    label.to_uint64(),
+    preserved~,
+  )
 }
 
 ///|

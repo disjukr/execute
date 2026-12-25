@@ -585,6 +585,19 @@ pub fn emit(
       c.set(PARAM + 1)
     }
   }
+  // The linked entry receives a 1-based label for this exact body.
+  // Parameterized templates, folded series, guarded plans and offline
+  // images keep their normal PC dispatch.
+  let indexed = retain_banks &&
+    short_access &&
+    parameters == 0 &&
+    series is None &&
+    blocks.length() >= 6 &&
+    relocate is Some((origin, true)) &&
+    blocks.all(b => {
+      (b.pc - origin).to_int().to_int64().reinterpret_as_uint64() ==
+      b.pc - origin
+    })
   if paged {
     c.lit(0UL)
     c.set(BASE)
@@ -627,11 +640,12 @@ pub fn emit(
   } else {
     None
   }
-  let (labels, direct, inputs) = c.dispatch(
+  let (labels, direct, inputs, indexed) = c.dispatch(
     blocks,
     plans,
     series,
     measure,
+    indexed~,
     track_inputs=batch && outline && !mapped && blocks.length() > 1,
   )
   let returns = if optimize {
@@ -1228,6 +1242,7 @@ pub fn emit(
     mark(48, x87_groups)
     mark(49, x87_steps)
     mark(50, c.next_local - 5)
+    mark(51, if indexed { blocks.length() } else { 0 })
     mark(6, 0)
   }
   let wasm = c.finish(
@@ -1235,6 +1250,11 @@ pub fn emit(
     private_memory,
     if retain_banks && short_access {
       Some((preserved, outputs))
+    } else {
+      None
+    },
+    if indexed {
+      Some(blocks)
     } else {
       None
     },

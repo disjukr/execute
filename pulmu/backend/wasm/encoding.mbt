@@ -233,6 +233,7 @@ fn Code::finish(
   maximum : UInt64,
   private_memory : Bool,
   contract : (Int32, Int32)?,
+  indexed : Array[@cfg.Block]?,
 ) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
@@ -362,8 +363,9 @@ fn Code::finish(
   m.op(2)
   m.payload(imports)
   m.op(3)
-  m.op(1 + count)
-  m.op(count)
+  let total = count + (indexed is Some(_)).to_int()
+  m.op(1 + total)
+  m.op(total)
   m.op(0)
   if pair {
     m.op(move_index + 1)
@@ -381,8 +383,16 @@ fn Code::finish(
     m.op(guard_type)
     m.op(guard_type + 1)
   }
-  m.raw(b"\x07\x05\x01\x01f\x00")
-  m.op(imported)
+  if indexed is Some(_) {
+    m.op(0)
+    m.raw(b"\x07\x09\x02\x01f\x00")
+    m.op(imported + count)
+    m.raw(b"\x01j\x00")
+    m.op(imported)
+  } else {
+    m.raw(b"\x07\x05\x01\x01f\x00")
+    m.op(imported)
+  }
   let function = Code::new()
   // Vector temporaries receive ascending local numbers on first use.
   // The separate scratch vector can appear anywhere among them.
@@ -432,9 +442,14 @@ fn Code::finish(
       function.set(self.locals[VALUE + slot])
     }
   }
+  if indexed is Some(_) {
+    // Capture the label before SIZE becomes the write cache tag.
+    function.get(SIZE)
+    function.set(self.locals[PARAM])
+  }
   function.bytes.append(self.bytes)
   let functions = Code::new()
-  functions.op(count)
+  functions.op(total)
   functions.payload(function)
   if pair {
     functions.payload(lock_pair(self.versioned))
@@ -461,6 +476,16 @@ fn Code::finish(
     drop.op(0x0b)
     functions.payload(drop)
   }
+  if indexed is Some(_) {
+    // The public function f still accepts an arbitrary fourth argument.
+    // Only the runtime linker calls j with an entry label. Zero asks
+    // for normal PC lookup and is safe for cold or unlinked callers.
+    let entry = Code::new()
+    entry.raw(b"\x00\x20\x00\x20\x01\x20\x02\x42\x00\x20\x04")
+    entry.with_index(0x10, imported)
+    entry.op(0x0b)
+    functions.payload(entry)
+  }
   m.op(10)
   m.payload(functions)
   if contract is Some((preserved, outputs)) {
@@ -468,12 +493,27 @@ fn Code::finish(
     // shares the same conservative contract, including early exits.
     // The trailing layout can be weighted by the actual number of
     // entries even for a cache hit or a module shared between CPUs.
-    m.raw(b"\x00\x10\x0apulmu:keep")
+    m.op(0)
+    m.uint(
+      16 + (if indexed is Some(blocks) { 1 + 4 * blocks.length() } else { 0 }),
+    )
+    m.raw(b"\x0apulmu:keep")
     m.op(preserved)
     m.op(inputs)
     m.op(outputs)
     m.op((self.next_local - 5) & 255)
     m.op((self.next_local - 5) >> 8)
+    if indexed is Some(blocks) && self.relocate is Some((origin, _)) {
+      // Labels follow final code layout, not the order of discovery.
+      // A signed offset covers code both above and below a joined root.
+      m.op(1)
+      for b in blocks {
+        let delta = (b.pc - origin).to_int()
+        for i in 0..<4 {
+          m.op((delta >> (i * 8)) & 255)
+        }
+      }
+    }
   }
   Bytes::from_array(m.bytes[:])
 }

@@ -13,7 +13,20 @@ function frameContract(module) {
   const sections = WebAssembly.Module.customSections(module, "pulmu:keep");
   if (sections.length !== 1) return;
   const data = new Uint8Array(sections[0]);
-  if ((data.length === 1 || data.length === 5) && !(data[0] & 0x90)) return data;
+  if (data[0] & 0x90) return;
+  if (data.length === 1 || data.length === 5) return data;
+  if (data[5] !== 1 || data.length < 10 || (data.length - 6) % 4) return;
+  const words = new DataView(data.buffer);
+  const labels = new Map();
+  for (let i = 6; i < data.length; i += 4) {
+    const offset = words.getInt32(i, true);
+    if (labels.has(offset)) return;
+    labels.set(offset, labels.size + 1);
+  }
+  // The layout is specific to this module, including its PC ordering.
+  // Never share a label between a baseline, a join and a promotion.
+  data.labels = labels;
+  return data;
 }
 
 function coversRegion(entries, starts) {
@@ -268,7 +281,7 @@ export class PagedCpu {
       body = this.#bodies.get(run);
       if (!body) {
         body = { id:this.#samples.length, links:0, bytes:Number.isSafeInteger(size) && size > 0 ? size : 0 };
-        if (contract?.length === 5) {
+        if (contract?.length >= 5) {
           body.layout = {frameInputs:contract[1],frameOutputs:contract[2],wasmLocals:contract[3] | (contract[4]<<8)};
         }
         this.#bodies.set(run, body);
@@ -660,7 +673,10 @@ export class PagedCpu {
   #instantiate(module, optional) {
     if (optional && this.#unusable?.has(module)) return;
     try {
-      const run = new WebAssembly.Instance(module, { env: this.#env }).exports.f;
+      const { f, j } = new WebAssembly.Instance(module, { env: this.#env }).exports;
+      // Both entries accept zero as an unhinted lookup. Only linked
+      // calls can provide a label, after matching the installed PC.
+      const run = j ?? f;
       if (typeof run !== "function") throw new WebAssembly.LinkError("Missing Pulmu entry");
       return run;
     } catch (error) {
@@ -706,7 +722,8 @@ export class PagedCpu {
       if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
       const start = base + BigInt(offset);
       if (!this.#claim(start, base, region, entry, dense)) continue;
-      this.#live?.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks, contract?.[0] ?? 0);
+      this.#live?.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks, contract?.[0] ?? 0,
+        contract?.labels?.get(offset) ?? 0);
       this.#note(start, entry.tier, artifact.cache, run, artifact.wasmBytes, contract);
     }
     this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
@@ -1084,7 +1101,8 @@ export class PagedCpu {
       const baseline = old.baselines?.get(pc);
       if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
       region.entries.set(pc, entry, false);
-      this.#live.markJoined(base, pc, run, origin ?? base, contract?.[0] ?? 0);
+      this.#live.markJoined(base, pc, run, origin ?? base, contract?.[0] ?? 0,
+        contract?.labels?.get(Number(pc - (origin ?? base))) ?? 0);
       this.#note(pc, tier, "joined", run, size, contract);
     }
     if (this.#options.onInstall) {
@@ -1155,7 +1173,8 @@ export class PagedCpu {
           ? {run:entry.run, origin:entry.origin, arg:0n} : entry.run);
         region.failures?.delete(start);
         region.entries.set(start, optimized, false);
-        this.#live.markRegion(base, start, run, origin, contract?.[0] ?? 0);
+        this.#live.markRegion(base, start, run, origin, contract?.[0] ?? 0,
+          contract?.labels?.get(Number(start - origin)) ?? 0);
         this.#note(start, 2, "region", run, result.wasmBytes, contract);
         if (this.#options.onInstall) {
           if (!installed.has(base)) installed.set(base, []);
