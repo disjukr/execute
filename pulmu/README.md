@@ -165,6 +165,15 @@ instrumented build. AOT totals include host shortcuts, which have their
 own image rows. Compare the sample counts before drawing conclusions
 about small differences. Worker times overlap and can include stalls.
 
+The `retries` rows count exits to Tier 0 for a short remaining budget
+(`budget`), a failed specialization (`guard`) or a cross-page operand
+(`split`). One exit can retire several instructions or fault before the
+first one commits. `retryMs` measures that replay. `eligible` counts
+retries that made progress and reached a repairable entry at the same epoch.
+A guard can reactivate a saved baseline (`restored`). `recompiled` and
+`compileMs` cover new local translations. Use the raw thread counters
+for totals since the report limits its output to the busiest rows.
+
 The `profileCoverage` rows count blocks produced by physical compiler
 jobs. `regionBlocks` counts the subset compiled from multiple pages.
 Within that subset, `regionAdvised` counts matching Tier 1 summaries,
