@@ -18,6 +18,7 @@ let ready : Array[UInt64] = []
 #export_name("account")
 pub fn account(slot : Int32, n : UInt64, stop : Int32) -> Unit {
   let entry = targets[slot].unwrap()
+  entry.measure(slot, n)
   if plan.trace {
     counters[0] += 1UL
     counters[entry.tier] += n

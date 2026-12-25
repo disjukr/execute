@@ -78,11 +78,15 @@ fn Page::validate(self : Page, epoch : UInt64, mapping : UInt64) -> Bool {
 
 ///|
 fn Entry::descriptor(self : Entry) -> UInt64 {
-  let account = plan.trace || self.remaining != 0UL
+  let trial = (self.remaining != 0UL || self.tier == 2) &&
+    self.trial is Some(t) &&
+    t.left > 0
+  let account = plan.trace || self.remaining != 0UL || trial
   self.slot.to_uint64() |
   (self.tier.to_uint64() << 32) |
   (account.to_uint64() << 40) |
-  ((self.samples_left >= 0).to_uint64() << 41)
+  ((self.samples_left >= 0).to_uint64() << 41) |
+  ((trial || timing.timer is Some(_)).to_uint64() << 42)
 }
 
 ///|

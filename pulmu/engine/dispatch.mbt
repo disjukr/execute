@@ -50,6 +50,7 @@ pub fn may_enter(address : UInt64) -> Bool {
   address == frame.val &&
   !pending.val &&
   !plan.trace &&
+  assessed.is_empty() &&
   ready.is_empty() &&
   pairs.is_empty()
 }
@@ -77,6 +78,9 @@ pub fn select_warm(slot : Int32) -> Int32 {
     return -1
   }
   selected.val = Some(page)
+  if timing.timer is Some(timer) {
+    timing.sampled = timer.begin(0)
+  }
   warmup.val
 }
 
@@ -116,6 +120,10 @@ fn complete(page : Page, n : UInt64, linked : Bool, sweep : Bool) -> Bool {
 ///|
 #export_name("completeWarm")
 pub fn complete_warm(n : UInt64) -> Bool {
+  if timing.sampled >= 0.0 && timing.timer is Some(timer) {
+    timer.finish(timing.sampled, 0, n, None)
+    timing.sampled = -1.0
+  }
   complete(selected.val.unwrap(), n, true, true)
 }
 

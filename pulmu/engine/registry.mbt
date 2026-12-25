@@ -10,6 +10,7 @@ priv struct Entry {
   arg : UInt64
   tier : Int32
   mut remaining : UInt64
+  mut trial : Trial?
   mut samples_left : Int32
   mut candidate : UInt64
   mut stable : UInt64?
@@ -100,6 +101,7 @@ pub fn register_page(
       arg: 0UL,
       tier: 3,
       remaining: 0UL,
+      trial: None,
       samples_left: -1,
       candidate: 0UL,
       stable: None,
@@ -186,6 +188,7 @@ pub fn register_entry(
     } else {
       remaining
     },
+    trial: next_trial(old, joined, tier),
     samples_left: if observe {
       STABLE_SAMPLES
     } else {
@@ -264,6 +267,11 @@ pub fn clear_pages() -> Unit {
   scratch.val = []
   clear_links()
   pairs.clear()
+  assessed.clear()
+  pending.val = false
+  edge.fill(0UL)
+  timing.start = -1.0
+  timing.sampled = -1.0
   ready.clear()
   pages.clear()
   next_slot.val = 1
