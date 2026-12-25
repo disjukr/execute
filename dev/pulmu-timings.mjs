@@ -13,7 +13,8 @@ function compilerDecisions(stats) {
       x87Groups,hoisted,inductions,sampledLoops,sustainedLoops,unrolledLoops,unrolledDeadWrites}=m;
     passes.push({tier,mixedBlocks,cachedMixed,integerPaths,pathLoops,forwardedLoads,reusedLoads,restoredRanges,
       x87Groups,hoisted,inductions,sampledLoops,sustainedLoops,unrolledLoops,unrolledDeadWrites,
-      arrayLoops:m.arrayLoops,alignedArrays:m.alignedArrays,sampledArrays:m.sampledArrays});
+      arrayLoops:m.arrayLoops,alignedArrays:m.alignedArrays,sampledArrays:m.sampledArrays,
+      vectorReductions:m.vectorReductions});
     for (const [pass,reasons] of [
       ["mixed",["mixedPolicy","mixedCold","mixedShape","mixedBarrier","mixedAddress","mixedExtent",
         "mixedAccess","mixedOverlap","mixedEffect"]],

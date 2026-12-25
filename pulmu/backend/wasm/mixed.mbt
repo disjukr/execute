@@ -5,7 +5,12 @@
 /// alias. No callback after taking the stripe. The caller has reserved
 /// the budget for every instruction, including the terminal transfer.
 /// Leave one open label around the slow path.
-fn Code::mixed(c : Code, plan : @optimize.Mixed, count : Int32) -> Unit {
+fn Code::mixed(
+  c : Code,
+  plan : @optimize.Mixed,
+  count : Int32,
+  reduction : @optimize.Reduction?,
+) -> Unit {
   let s = plan.step
   c.raw(b"\x02\x40\x02\x40")
   let stream = plan.stride != 0
@@ -53,7 +58,9 @@ fn Code::mixed(c : Code, plan : @optimize.Mixed, count : Int32) -> Unit {
     c.set(LOCK_LOW)
     c.spin(LOCK_LOW)
   }
-  if stream {
+  if reduction is Some(red) {
+    c.reduce_array(plan, red)
+  } else if stream {
     c.raw(b"\x02\x40\x03\x40")
   }
   c.constants = Some(s.nodes)
@@ -71,13 +78,14 @@ fn Code::mixed(c : Code, plan : @optimize.Mixed, count : Int32) -> Unit {
         c.op(0x7c)
       }
       _ if !checked => continue
+      Load(_, _, _) if reduction is Some(_) => c.get(CARRY_OUT)
       Load(ptr, offset, bytes) =>
         c.scalar_load(ptr, offset, bytes, aligned=plan.alignment >= bytes)
       _ => c.node(node, 0, id)
     }
     c.set(c.slot(id))
   }
-  if sampled {
+  if sampled && reduction is None {
     // Speculative values stay in scratch locals until the generation
     // agrees. Re-enter the scalar path for this trip on a conflict.
     c.end_sample(word=LOCK_LOW, generation=STAMP)
@@ -92,7 +100,7 @@ fn Code::mixed(c : Code, plan : @optimize.Mixed, count : Int32) -> Unit {
   c.assign(s.writes)
   c.retire(count)
   c.constants = None
-  if stream {
+  if stream && reduction is None {
     // Each next offset is an unsigned displacement inside the original
     // page. A negative stride that underflows is also out of range.
     c.value(@ir.PC)

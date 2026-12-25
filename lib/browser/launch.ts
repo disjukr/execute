@@ -142,6 +142,7 @@ interface PulmuMetrics {
   alignedArrays?:number;
   sampledArrays?:number;
   skippedArrays?:number;
+  vectorReductions?:number;
   reads?:number;
   loads?:number;
   stores?:number;

@@ -700,6 +700,7 @@ pub fn emit(
   let mut aligned_arrays = 0
   let mut sampled_arrays = 0
   let mut skipped_arrays = 0
+  let mut vector_reductions = 0
   let mut measured_loops = 0
   let mut observed_trips = 0
   let mut sustained_loops = 0
@@ -788,6 +789,7 @@ pub fn emit(
     } else {
       None
     }
+    let mut reduction = None
     if cycle &&
       !batch &&
       parameters == 0 &&
@@ -797,6 +799,8 @@ pub fn emit(
         if countdown.induction(snapshot) is Some(plan) {
           c.induction(plan, block.steps.length())
           inductions += 1
+        } else if optimize && stream is Some(plan) && trips >= 16 {
+          reduction = countdown.reduction(snapshot, plan)
         } else if optimize {
           if plans is Some(flow) && !flow[index].guards.is_empty() {
             restricted_loops += 1
@@ -1043,7 +1047,8 @@ pub fn emit(
         None
       }
       let depth = if combined is Some(plan) {
-        c.mixed(plan, block.steps.length())
+        c.mixed(plan, block.steps.length(), reduction)
+        vector_reductions += (reduction is Some(_)).to_int()
         if plan.stride == 0 {
           mixed_blocks += 1
           mixed_stack += (plan.base == @ir.SP).to_int()
@@ -1388,6 +1393,7 @@ pub fn emit(
     mark(75, aligned_arrays)
     mark(76, sampled_arrays)
     mark(77, skipped_arrays)
+    mark(78, vector_reductions)
     mark(6, 0)
   }
   let wasm = c.finish(
