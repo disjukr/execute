@@ -5,6 +5,7 @@
 /// the Memory64 frame. They remain valid across frame rebinding.
 priv struct Tape {
   words : FixedArray[UInt64]
+  mut window : FixedArray[UInt64]?
   pc : UInt64
   end : UInt64
   indirect : Bool
@@ -20,6 +21,8 @@ pub struct Stream {
   priv mut remaining : UInt64
   priv mut visits : Int32
   priv mut tracked : Bool
+  priv mut batching : Bool
+  priv mut counting : Bool
   priv cache : @ir.DecodeCache
 }
 
@@ -31,6 +34,8 @@ pub fn Stream::new() -> Stream {
     remaining: 0UL,
     visits: 0,
     tracked: false,
+    batching: false,
+    counting: false,
     cache: @ir.DecodeCache::new(),
   }
 }
@@ -481,11 +486,115 @@ fn Stream::decode(
   }
   {
     words: FixedArray::makei(words.length(), i => words[i]),
+    window: None,
     pc,
     end: at,
     indirect,
     returns,
   }
+}
+
+///|
+/// Rewrite the first operation only, before publishing a retained
+/// stream. Later PCs stay individually executable after a short
+/// budget or a translation miss. The encoded width carries the byte
+/// count and direction. A terminal RET retains its own stack delta.
+fn Tape::group_transfers(self : Tape, steps : Array[Action]) -> Unit {
+  let words = self.words
+  for i, action in steps {
+    guard action is Transfer(_, base, low, code, regs, adjust) else { continue }
+    let count = code >> 3
+    let returning = (code & 7) == 3
+    let start = i * 3
+    let end = start + count * 3
+    guard end <= words.length() &&
+      (
+        !returning ||
+        (end < words.length() && (words[end] & 255UL).to_int() == @tape.RETURN)
+      ) else {
+      continue
+    }
+    let mut span = 0
+    for j in 0..<count {
+      span += (words[start + j * 3] >> 60).to_int()
+    }
+    let stack = if adjust == 0UL { 0 } else if (code & 7) == 2 { 2 } else { 1 }
+    words[start] = @tape.encode(
+      @tape.TRANSFER,
+      (words[start] >> 60).to_int(),
+      a=base,
+      b=count - 1 + returning.to_int(),
+      width=code,
+      mode=stack,
+      detail=span,
+    )
+    words[start + 1] = low
+    words[start + 2] = regs
+  }
+}
+
+///|
+/// The first three words describe the checked record. Only the fourth
+/// belongs to the current invocation. The planner writes a trip cap and
+/// the interpreter returns the number of instructions executed under it.
+fn Tape::prepare_span(self : Tape, span : Span) -> Unit {
+  for i = 0; i < self.words.length(); i = i + 3 {
+    match (self.words[i] & 255UL).to_int() {
+      @tape.LOAD
+      | @tape.STORE
+      | @tape.STORE_IMM
+      | @tape.ALU
+      | @tape.FIELD
+      | @tape.SET
+      | @tape.NOP
+      | @tape.ADDR
+      | @tape.SETCC
+      | @tape.CMOV
+      | @tape.SHIFT
+      | @tape.COPY
+      | @tape.BRANCH => ()
+      _ => return
+    }
+  }
+  let body = FixedArray::make(self.words.length() + 4, 0UL)
+  body[0] = (span.base.to_uint64() << 8) | span.access
+  body[1] = span.low
+  body[2] = 4095UL - (span.high - span.low)
+  for i, word in self.words {
+    body[4 + i] = word
+  }
+  self.window = Some(body)
+}
+
+///|
+fn Stream::batch(
+  self : Stream,
+  t : Tape,
+  r : Run,
+  threshold : Int32,
+) -> FixedArray[UInt64] {
+  guard t.window is Some(body) &&
+    r.repeat is Some(Local(span)) &&
+    (self.visits >= PREPARE_AFTER || self.visits == COMPILING) &&
+    self.remaining >= r.size * 2UL else {
+    return t.words
+  }
+  let counting = threshold > 0 && self.visits != COMPILING
+  let credit = if counting {
+    (threshold.min(r.check_at) - self.visits).to_uint64()
+  } else {
+    0UL
+  }
+  let trips = @bounds.replay_limit(self.remaining, r.size, credit).min(
+    span.period,
+  )
+  if trips < 2UL {
+    return t.words
+  }
+  self.batching = true
+  self.counting = counting
+  body[3] = trips
+  body
 }
 
 ///|
@@ -514,7 +623,23 @@ pub fn Stream::finish(
     page.image.observe_indirect(t.end, pc)
   }
   if self.run is Some(run) {
-    if full && run.samples < 255 && run.exit is Branch(_, _, target) {
+    let batched = if self.batching { t.window.unwrap()[3] } else { 0UL }
+    if self.batching && n > run.size {
+      // Charge each block entered, including the last partial trip.
+      let extra = ((n - 1UL) / run.size).to_int()
+      if self.counting {
+        run.visits.val += extra
+      }
+      let sampled = extra.min(255 - run.samples)
+      run.samples += sampled
+      run.taken += sampled
+    }
+    if (
+        full ||
+        (self.batching && n > run.size && n % run.size == 0UL && stop <= 1UL)
+      ) &&
+      run.samples < 255 &&
+      run.exit is Branch(_, _, target) {
       run.samples += 1
       if target == pc {
         run.taken += 1
@@ -522,11 +647,12 @@ pub fn Stream::finish(
     }
     if bus.copies is Some(counters) &&
       (self.visits >= PREPARE_AFTER || self.visits == COMPILING) {
-      record_replay(counters, self.visits, run, n, 0UL, t.pc, pc)
+      record_replay(counters, self.visits, run, n, batched, t.pc, pc)
     }
   }
   self.run = None
   self.current = None
+  self.batching = false
 }
 
 ///|
@@ -562,7 +688,13 @@ pub fn Stream::ready(
   self.remaining = remaining
   self.visits = count
   self.tracked = true
-  Some(code.words)
+  Some(
+    if code.window is Some(_) {
+      self.batch(code, r, threshold)
+    } else {
+      code.words
+    },
+  )
 }
 
 ///|
@@ -658,6 +790,9 @@ pub fn Stream::plan(
   self.tracked = tracked
   if tracked && run is Some(r) && r.tape is Some(_) {
     self.run = run
+    if stream.window is Some(_) {
+      return self.batch(stream, r, threshold)
+    }
   }
   stream.words
 }

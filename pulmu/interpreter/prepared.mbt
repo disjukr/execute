@@ -659,8 +659,14 @@ fn WarmPage::record(
   }
   if transfers {
     combine_transfers(steps, exit)
+    if tape is Some(code) {
+      code.group_transfers(steps)
+    }
   }
   let repeat = repetition(steps, exit, pc, transfers)
+  if repeat is Some(Local(span)) && tape is Some(code) {
+    code.prepare_span(span)
+  }
   simplify_flags(steps)
   if repeat is None {
     fuse_zero_jump(steps, exit)

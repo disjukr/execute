@@ -104,7 +104,10 @@ pub const FLOAT = 31
 pub const FLOAT4 = 32
 
 ///|
-pub const COUNT = 33
+pub const TRANSFER = 33
+
+///|
+pub const COUNT = 34
 
 ///|
 /// Integer detail bits. The low three select the calculation independently

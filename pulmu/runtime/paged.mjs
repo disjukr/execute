@@ -235,7 +235,7 @@ export class PagedCpu {
       typeof options.warmup === "function" ? options.warmup(0) : options.warmup ?? 0;
     if (this.#warmup || options.tier === 0) {
       this.#live = this.#compiler.connect(frame, maximum, this.#env, this.#options.shared, options.trace,
-        space.codeVersion, options.soleThread, options.direct);
+        space.codeVersion, options.soleThread, options.direct !== false);
       if (this.#live && options.trace) this.#samples = [];
       if (this.#samples && options.sampleClock)
         this.#measured = this.#compiler.connectClock(options.sampleClock, true);

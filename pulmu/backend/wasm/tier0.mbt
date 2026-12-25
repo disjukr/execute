@@ -55,6 +55,9 @@ const T_UPPER = 14
 const T_STATUS = 15
 
 ///|
+const T_TRANSFER = 16
+
+///|
 /// This module is emitted once during the build. The linker resolves
 /// typed calls to the guest decoder, slow step and memory helpers before
 /// the bytes are packaged. There are no per-image executable templates.
@@ -62,7 +65,7 @@ pub fn tier0(maximum : UInt64) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
   let types = Code::new()
-  types.op(9)
+  types.op(11)
   types.entry_type()
   // FixedArray[UInt64], plan(pc, remaining, threshold), step(pc)
   types.raw(b"\x5e\x7e\x01\x60\x03\x7e\x7e\x7f\x01\x64\x01")
@@ -73,10 +76,12 @@ pub fn tier0(maximum : UInt64) -> Bytes {
   // snapshot across either half of the SSE calculation.
   types.raw(b"\x60\x03\x7e\x7e\x7b\x02\x7b\x7e")
   types.raw(b"\x60\x06\x7f\x7e\x7e\x7e\x7e\x7e\x01\x7e\x60\x00\x01\x7e")
+  types.raw(b"\x60\x04\x7e\x7e\x7f\x7e\x01\x7e")
+  types.raw(b"\x60\x02\x7e\x7e\x01\x7e")
   m.op(1)
   m.payload(types)
   let imports = Code::new()
-  imports.op(17)
+  imports.op(19)
   imports.raw(b"\x06bridge\x09tier0Plan\x00\x02")
   imports.raw(b"\x06bridge\x09tier0Step\x00\x03")
   imports.raw(b"\x06bridge\x09tier0Done\x00\x04")
@@ -89,11 +94,13 @@ pub fn tier0(maximum : UInt64) -> Bytes {
   imports.raw(b"\x06bridge\x08tier0Sse\x00\x07")
   imports.raw(b"\x06bridge\x0atier0Upper\x00\x08")
   imports.raw(b"\x06bridge\x0btier0Status\x00\x08")
+  imports.raw(b"\x07adapter\x0dtransferFrame\x00\x09")
+  imports.raw(b"\x07adapter\x08cpuProbe\x00\x0a")
   imports.memory(maximum, adapter=true)
   m.op(2)
   m.payload(imports)
   // Export the same five-argument function as a JIT or AOT body.
-  m.raw(b"\x03\x02\x01\x00\x07\x05\x01\x01f\x00\x10")
+  m.raw(b"\x03\x02\x01\x00\x07\x05\x01\x01f\x00\x12")
   let bodies = Code::new()
   bodies.op(1)
   bodies.payload(tier0_loop())
@@ -243,6 +250,8 @@ fn Code::t_access(
   if stack {
     call(3)
   } else {
+    c.raw(b"\x02\x40")
+    c.t_leased_access(write)
     for i in [3, 2, 0] {
       c.t_word(24, 255UL)
       c.lit(1UL << i)
@@ -253,6 +262,7 @@ fn Code::t_access(
     call(1)
     c.raw(b"\x0b\x0b\x0b")
   }
+  let slow = if stack { slow } else { slow + 1 }
   c.get(STOP)
   c.raw(b"\x50\x45\x04\x40")
   c.get(STOP)
@@ -268,6 +278,9 @@ fn Code::t_access(
     c.raw(b"\x42\x09\x7e")
     c.set(STOP)
   }
+  if !stack {
+    c.op(0x0b)
+  }
 }
 
 ///|
@@ -280,9 +293,66 @@ fn Code::t_push(c : Code, slow : Int32) -> Unit {
 }
 
 ///|
+/// Grouped GPR, stack and return transfers leave the frame untouched
+/// on a miss. A single checked step then handles the original first PC.
+fn Code::t_transfer(c : Code, slow : Int32) -> Unit {
+  c.t_word(16, 255UL)
+  c.tee(T_LEFT)
+  c.get(FUEL)
+  c.op(0x5a)
+  c.with_index(0x0d, slow)
+  c.get(FRAME)
+  c.t_get(8)
+  c.t_operand(1)
+  c.op(0x7c)
+  c.t_word(24, 255UL)
+  c.op(0xa7)
+  c.t_operand(2)
+  c.with_index(0x10, T_TRANSFER)
+  c.op(0x50)
+  c.with_index(0x0d, slow)
+  // Skip only the *additional* instructions. The main loop accounts
+  // for the first word exactly as for a normal move.
+  c.get(FUEL)
+  c.get(T_LEFT)
+  c.op(0x7d)
+  c.set(FUEL)
+  c.get(T_INDEX)
+  c.get(T_LEFT)
+  c.raw(b"\xa7\x41\x03\x6c\x6a")
+  c.set(T_INDEX)
+  c.t_word(32, 3UL)
+  c.raw(b"\xa7\x04\x40")
+  c.get(FRAME)
+  c.t_read(@ir.SP)
+  c.t_word(32, 2UL)
+  c.raw(b"\xa7\x04\x7e\x42\x00")
+  c.t_word(24, 248UL)
+  c.raw(b"\x7d\x05")
+  c.t_word(24, 248UL)
+  c.raw(b"\x0b\x7c")
+  c.mem(0x37, 3, @ir.SP * 8)
+  c.op(0x0b)
+  c.t_word(24, 7UL)
+  c.raw(b"\x42\x03\x51\x04\x7e")
+  c.get(FRAME)
+  c.t_read(@ir.SP)
+  c.t_operand(1)
+  c.op(0x7c)
+  c.mem(0x37, 3, @ir.SP * 8)
+  c.t_read(@ir.PC)
+  c.op(0x05)
+  c.get(T_PC)
+  c.t_word(44, 255UL)
+  c.raw(b"\x7c\x0b")
+  c.set(T_NEXT)
+}
+
+///|
 fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
   match op {
     @tape.STEP => c.with_index(0x0c, slow)
+    @tape.TRANSFER => c.t_transfer(slow)
     @tape.ALU => c.t_alu(slow)
     @tape.SHIFT => c.t_shift()
     @tape.FIELD => c.t_field(slow)
@@ -403,9 +473,10 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
 
 ///|
 fn tier0_loop() -> Code {
-  let c = Code::new()
+  let c = Code::new(short_access=true, versioned=true)
   // 5..15 i64, 16 non-null stream, 17 i32, 18..23 integer scratch
-  c.raw(b"\x05\x0b\x7e\x01\x64\x01\x01\x7f\x06\x7e\x03\x7b")
+  // 24..26 vector operands, 27..33 leased loop state.
+  c.raw(b"\x06\x0b\x7e\x01\x64\x01\x01\x7f\x06\x7e\x03\x7b\x07\x7e")
   c.t_read(@ir.PC)
   c.set(T_PC)
   c.get(BUDGET)
@@ -445,6 +516,7 @@ fn tier0_loop() -> Code {
   c.raw(b"\x42\x00\x0f\x0b")
   c.raw(b"\x0c\x02\x0b\x41\x00")
   c.set(T_INDEX)
+  c.t_begin_loop()
   c.raw(b"\x03\x40")
   c.t_operand(0)
   c.tee(T_WORD)
@@ -489,14 +561,20 @@ fn tier0_loop() -> Code {
   c.get(FUEL)
   c.raw(b"\x42\x01\x7d")
   c.tee(FUEL)
-  c.raw(b"\x50\x0d\x02")
+  c.raw(b"\x50\x04\x40")
+  c.get(T_TRIPS)
+  c.raw(b"\x50\x45\x04\x40")
+  c.t_release()
+  c.raw(b"\x0b\x0c\x03\x0b")
   c.get(STOP)
   c.raw(b"\x50\x45\x0d\x02")
   c.get(T_INDEX)
   c.raw(b"\x41\x03\x6a")
   c.tee(T_INDEX)
   c.get(T_CODE)
-  c.raw(b"\xfb\x0f\x49\x0d\x00\x0b")
+  c.raw(b"\xfb\x0f\x49\x0d\x00")
+  c.t_continue()
+  c.op(0x0b)
   c.get(SIZE)
   c.raw(b"\xa7\x41\x7e\x46\x04\x40\x42\x01")
   c.set(STOP)
