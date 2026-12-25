@@ -85,7 +85,7 @@ test("CPU trace reports completed broker waits per operation and keeps them with
     const path=join(fixture(t),"worker-waits.json");
     writeFileSync(path,JSON.stringify(snapshot));
     assert.deepEqual(report("--trace",path,"--timings").hostWaits,[
-      {thread,...waits[1],meanMs:17},{thread,...waits[0],meanMs:5},
+      {thread,...waits[1],meanMs:17,service:"RPC_WARP_QUERY_RESOURCE"},{thread,...waits[0],meanMs:5},
     ]);
   }
 });

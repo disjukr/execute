@@ -153,6 +153,17 @@ const read = path => JSON.parse(readFileSync(path));
 const data = values.since === undefined ? read(path) : interval(read(values.since),read(path));
 if (values.timings) {
   const result=pulmuTimings(data,limit);
+  if (result.hostWaits.some(row => /^broker\/\d+$/.test(row.operation))) {
+    // Keep the captured operation number even when reading a trace
+    // produced by a different revision of the Windows runtime.
+    const header = readFileSync(new URL("../lib/process/process-services.h",import.meta.url),"utf8");
+    const names = new Map(Array.from(header.matchAll(/^    (RPC_[A-Z_0-9]+) = (\d+)/gm),
+      ([,name,value]) => ["broker/"+value,name]));
+    for (const row of result.hostWaits) {
+      const service = names.get(row.operation);
+      if (service) row.service = service;
+    }
+  }
   if (values.json) console.log(JSON.stringify(result));
   else {
     console.log("Sampled linked timings subtract the thread's clock cost. Small samples can be noisy.");
