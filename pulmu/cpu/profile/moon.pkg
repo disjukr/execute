@@ -1,1 +1,3 @@
-// Scalar interface shared by the CPU and its synchronous compiler.
+import {
+  "disjukr/pulmu/ir",
+}

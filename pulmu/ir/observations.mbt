@@ -77,8 +77,11 @@ pub fn Observations::each_indirect(
 ///|
 /// A private compiler can reuse a first sweep of returning callees.
 /// Leave shared promotion channels on the usual hotness policy.
-pub fn Observations::track_returns(self : Observations) -> Unit {
-  self.returns = 0
+pub fn Observations::track_returns(
+  self : Observations,
+  many~ : Bool = false,
+) -> Unit {
+  self.returns = if many { 16 } else { 0 }
 }
 
 ///|
