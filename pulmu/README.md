@@ -557,6 +557,16 @@ split operands, locked operations and imports of incoming shared modules
 keep the usual synchronization. Registering a second thread requires the mapping writer lease,
 and even a suspended peer selects the synchronized CPU on the next call.
 
+On a synchronized Windows CPU the dispatcher can also claim exclusive
+access for a chain of at most 50,000 guest instructions. It atomically
+changes the sole mapping reader count from 1 to −2 when no writer is
+waiting. New readers and writers wait until the owner restores the
+count to 1. Only a private translation hit with the requested permission
+lets the shared move helper skip a stripe. A blocking broker callback
+ends that privilege before it waits. The dispatcher releases the lease
+on exit and skips the next 32 attempts if the release woke a peer.
+Other hosts leave this mechanism disabled.
+
 Baseline loops may retain a versioned stripe across ordinary stores
 and sample reads of another stripe without waiting. Several independently
 entered blocks can share one observed Tier 1 module. The compiler tracks
@@ -690,8 +700,8 @@ and names the physical page and its synchronization stripe. The CPU
 can reuse a translation across slices. Mapping changes queue a flush
 that runs before the CPU can use its next mapping lease. Sections and
 executable aliases bypass this cache. Win64 warmup shares the JIT's
-scalar and XMM helpers on versioned pages except for the sole-thread
-hits described above. Split operands still check
+scalar and XMM helpers on versioned pages, with the exclusive access
+rules described above. Split operands still check
 both mappings before any write.
 
 Windows supplies private x64 entries through `space.lookupBlock` for
