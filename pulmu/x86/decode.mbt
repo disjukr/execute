@@ -20,8 +20,8 @@ fn alu(group : Int32) -> Alu {
 }
 
 ///|
-fn Reader::done(
-  self : Reader,
+fn[S : Encoding] Reader::done(
+  self : Reader[S],
   op : Op,
   bits : Int32,
 ) -> Instruction raise DecodeError {
@@ -38,12 +38,12 @@ fn Reader::done(
     }
   }
   let locked = self.locked || op is Exchange(Mem(_), _)
-  { op, bits, len: self.pos - self.begin, locked, }
+  { op, bits, len: self.source.consumed(), locked, }
 }
 
 ///|
-fn Reader::extended(
-  self : Reader,
+fn[S : Encoding] Reader::extended(
+  self : Reader[S],
   width : Int32,
 ) -> Instruction raise DecodeError {
   let b = self.byte()
@@ -419,10 +419,8 @@ pub fn decode(
   at : Int32,
   long_mode~ : Bool = true,
 ) -> Instruction raise DecodeError {
-  let r : Reader = {
-    code,
-    begin: at,
-    pos: at,
+  let r : Reader[Slice] = {
+    source: { code, begin: at, pos: at, },
     long_mode,
     addr: false,
     op16: false,
@@ -432,6 +430,42 @@ pub fn decode(
     segment: Flat,
   }
   let b = r.prefixes()
+  r.opcode(b)
+}
+
+///|
+/// Enter the shared rules after an independent prefix scan. The source
+/// owns the bounded cursor, including the already consumed opcode.
+pub fn[S : Encoding] match_opcode(
+  source : S,
+  b : Int32,
+  long_mode : Bool,
+  addr : Bool,
+  op16 : Bool,
+  rex : Int32,
+  rep : Int32,
+  locked : Bool,
+  segment : Segment,
+) -> Instruction raise DecodeError {
+  let r : Reader[S] = {
+    source,
+    long_mode,
+    addr,
+    op16,
+    rex,
+    rep,
+    locked,
+    segment,
+  }
+  r.opcode(b)
+}
+
+///|
+fn[S : Encoding] Reader::opcode(
+  r : Reader[S],
+  b : Int32,
+) -> Instruction raise DecodeError {
+  let long_mode = r.long_mode
   let w = if (r.rex & 8) != 0 { 64 } else if r.op16 { 16 } else { 32 }
   let stack = if r.op16 { 16 } else if long_mode { 64 } else { 32 }
   let short = if (b & 1) == 0 { 8 } else { w }

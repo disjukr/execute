@@ -3,7 +3,10 @@
 ///|
 /// Decode the non-destructive packed forms. Unimplemented opcode maps
 /// (including valid scalar instructions) must remain side exits.
-fn Reader::vex(self : Reader, lead : Int32) -> Instruction raise DecodeError {
+fn[S : Encoding] Reader::vex(
+  self : Reader[S],
+  lead : Int32,
+) -> Instruction raise DecodeError {
   let prefix = self.byte()
   if !self.long_mode && (prefix & 0xc0) != 0xc0 {
     // These are legacy LES/LDS encodings.

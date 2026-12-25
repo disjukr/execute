@@ -1,10 +1,26 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-priv struct Reader {
+/// x86 opcode rules are specialized for the compiler's byte slice
+/// and for the generated execution decoder. A source consumes exactly
+/// the bytes requested by the rule, including on a failed decode.
+pub(open) trait Encoding {
+  fn octet(Self) -> Int32 raise DecodeError
+  fn immediate(Self, Int32) -> UInt64 raise DecodeError
+  fn consumed(Self) -> Int32
+  fn address(Self, Int32, Int32, Int32, Bool) -> (Int32, Int32, Int32, Int32) raise DecodeError
+}
+
+///|
+priv struct Slice {
   code : Bytes
   begin : Int32
   mut pos : Int32
+}
+
+///|
+priv struct Reader[S] {
+  source : S
   long_mode : Bool
   mut addr : Bool
   mut op16 : Bool
@@ -16,7 +32,7 @@ priv struct Reader {
 
 ///|
 /// The architectural limit includes prefixes and immediate bytes.
-fn Reader::byte(self : Reader) -> Int32 raise DecodeError {
+fn Slice::byte(self : Slice) -> Int32 raise DecodeError {
   if self.pos - self.begin >= 15 {
     raise TooLong
   }
@@ -29,7 +45,7 @@ fn Reader::byte(self : Reader) -> Int32 raise DecodeError {
 }
 
 ///|
-fn Reader::imm(self : Reader, bits : Int32) -> UInt64 raise DecodeError {
+fn Slice::imm(self : Slice, bits : Int32) -> UInt64 raise DecodeError {
   if bits == 8 {
     return self.byte().to_uint64()
   }
@@ -55,13 +71,53 @@ fn Reader::imm(self : Reader, bits : Int32) -> UInt64 raise DecodeError {
 }
 
 ///|
-fn Reader::signed(self : Reader, bits : Int32) -> Int32 raise DecodeError {
+impl Encoding for Slice with fn consumed(self) {
+  self.pos - self.begin
+}
+
+///|
+impl Encoding for Slice with fn octet(self) {
+  self.byte()
+}
+
+///|
+impl Encoding for Slice with fn immediate(self, bits) {
+  self.imm(bits)
+}
+
+///|
+fn Slice::take_signed(self : Slice, bits : Int32) -> Int32 raise DecodeError {
   let shift = 32 - bits
   self.imm(bits).to_int() << shift >> shift
 }
 
 ///|
-fn Reader::literal(self : Reader, width : Int32) -> Operand raise DecodeError {
+fn[S : Encoding] Reader::byte(self : Reader[S]) -> Int32 raise DecodeError {
+  self.source.octet()
+}
+
+///|
+fn[S : Encoding] Reader::imm(
+  self : Reader[S],
+  bits : Int32,
+) -> UInt64 raise DecodeError {
+  self.source.immediate(bits)
+}
+
+///|
+fn[S : Encoding] Reader::signed(
+  self : Reader[S],
+  bits : Int32,
+) -> Int32 raise DecodeError {
+  let shift = 32 - bits
+  self.imm(bits).to_int() << shift >> shift
+}
+
+///|
+fn[S : Encoding] Reader::literal(
+  self : Reader[S],
+  width : Int32,
+) -> Operand raise DecodeError {
   if width == 64 {
     Imm(self.signed(32).to_int64().reinterpret_as_uint64())
   } else {
@@ -70,7 +126,7 @@ fn Reader::literal(self : Reader, width : Int32) -> Operand raise DecodeError {
 }
 
 ///|
-fn Reader::prefixes(self : Reader) -> Int32 raise DecodeError {
+fn[S : Encoding] Reader::prefixes(self : Reader[S]) -> Int32 raise DecodeError {
   while true {
     let b = self.byte()
     if self.long_mode && b >= 0x40 && b <= 0x4f {
@@ -104,7 +160,11 @@ fn Reader::prefixes(self : Reader) -> Int32 raise DecodeError {
 }
 
 ///|
-fn Reader::register(self : Reader, index : Int32, bits : Int32) -> Operand {
+fn[S] Reader::register(
+  self : Reader[S],
+  index : Int32,
+  bits : Int32,
+) -> Operand {
   if bits == 8 && self.rex == 0 && index >= 4 && index < 8 {
     High(index - 4)
   } else {
@@ -113,17 +173,17 @@ fn Reader::register(self : Reader, index : Int32, bits : Int32) -> Operand {
 }
 
 ///|
-fn Reader::reg(self : Reader, m : Int32, bits : Int32) -> Operand {
+fn[S] Reader::reg(self : Reader[S], m : Int32, bits : Int32) -> Operand {
   self.register(((m >> 3) & 7) | ((self.rex & 4) << 1), bits)
 }
 
 ///|
-fn Reader::low(self : Reader, m : Int32, bits : Int32) -> Operand {
+fn[S] Reader::low(self : Reader[S], m : Int32, bits : Int32) -> Operand {
   self.register((m & 7) | ((self.rex & 1) << 3), bits)
 }
 
 ///|
-fn Reader::address_bits(self : Reader) -> Int32 {
+fn[S] Reader::address_bits(self : Reader[S]) -> Int32 {
   if self.long_mode {
     if self.addr {
       32
@@ -138,8 +198,8 @@ fn Reader::address_bits(self : Reader) -> Int32 {
 }
 
 ///|
-fn Reader::rm(
-  self : Reader,
+fn[S : Encoding] Reader::rm(
+  self : Reader[S],
   m : Int32,
   bits : Int32,
 ) -> Operand raise DecodeError {
@@ -148,6 +208,25 @@ fn Reader::rm(
     return self.low(m, bits)
   }
   let address_bits = self.address_bits()
+  let (base, index, shift, displacement) = self.source.address(
+    m,
+    address_bits,
+    self.rex,
+    self.long_mode,
+  )
+  Mem({
+    base,
+    index,
+    shift,
+    displacement,
+    address_bits,
+    segment: self.data_segment(base),
+  })
+}
+
+///|
+impl Encoding for Slice with fn address(self, m, address_bits, rex, long_mode) {
+  let mode = m >> 6
   let mut base = m & 7
   let mut index = -1
   let mut shift = 0
@@ -159,7 +238,7 @@ fn Reader::rm(
       base = if base < 2 { 3 } else { 5 }
     } else if base == 6 && mode == 0 {
       base = -1
-      displacement = self.signed(16)
+      displacement = self.take_signed(16)
     } else {
       base = match base {
         4 => 6
@@ -173,7 +252,7 @@ fn Reader::rm(
     if sib {
       let s = self.byte()
       shift = s >> 6
-      index = ((s >> 3) & 7) | ((self.rex & 2) << 2)
+      index = ((s >> 3) & 7) | ((rex & 2) << 2)
       if index == 4 {
         index = -1
       }
@@ -181,29 +260,22 @@ fn Reader::rm(
     }
     if mode == 0 && base == 5 {
       // A SIB without a base is never RIP-relative.
-      base = if self.long_mode && !sib { 16 } else { -1 }
-      displacement = self.signed(32)
+      base = if long_mode && !sib { 16 } else { -1 }
+      displacement = self.take_signed(32)
     } else {
-      base = base | ((self.rex & 1) << 3)
+      base = base | ((rex & 1) << 3)
     }
   }
   if mode == 1 {
-    displacement = self.signed(8)
+    displacement = self.take_signed(8)
   } else if mode == 2 {
-    displacement = self.signed(if address_bits == 16 { 16 } else { 32 })
+    displacement = self.take_signed(if address_bits == 16 { 16 } else { 32 })
   }
-  Mem({
-    base,
-    index,
-    shift,
-    displacement,
-    address_bits,
-    segment: self.data_segment(base),
-  })
+  (base, index, shift, displacement)
 }
 
 ///|
-fn Reader::data_segment(self : Reader, base : Int32) -> Segment {
+fn[S] Reader::data_segment(self : Reader[S], base : Int32) -> Segment {
   if self.long_mode || self.segment != Flat {
     self.segment
   } else if base == 4 || base == 5 {

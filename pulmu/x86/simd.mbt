@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-fn Reader::xmm_pair(self : Reader) -> (Int32, Operand) raise DecodeError {
+fn[S : Encoding] Reader::xmm_pair(
+  self : Reader[S],
+) -> (Int32, Operand) raise DecodeError {
   let m = self.byte()
   let dst = group(m) | ((self.rex & 4) << 1)
   let src = match self.rm(m, 128) {
@@ -12,7 +14,10 @@ fn Reader::xmm_pair(self : Reader) -> (Int32, Operand) raise DecodeError {
 }
 
 ///|
-fn Reader::lane_move(self : Reader, b : Int32) -> Instruction raise DecodeError {
+fn[S : Encoding] Reader::lane_move(
+  self : Reader[S],
+  b : Int32,
+) -> Instruction raise DecodeError {
   if b == 0xc5 {
     let m = self.byte()
     guard m >= 192 else { raise Invalid }
@@ -96,7 +101,10 @@ fn Reader::lane_move(self : Reader, b : Int32) -> Instruction raise DecodeError 
 }
 
 ///|
-fn Reader::half_move(self : Reader, b : Int32) -> Instruction raise DecodeError {
+fn[S : Encoding] Reader::half_move(
+  self : Reader[S],
+  b : Int32,
+) -> Instruction raise DecodeError {
   let (reg, rm) = self.xmm_pair()
   let high = (b & 4) != 0
   if self.rep != 0 {
@@ -125,8 +133,8 @@ fn Reader::half_move(self : Reader, b : Int32) -> Instruction raise DecodeError 
 }
 
 ///|
-fn Reader::vector_move(
-  self : Reader,
+fn[S : Encoding] Reader::vector_move(
+  self : Reader[S],
   b : Int32,
 ) -> Instruction raise DecodeError {
   if self.op16 && self.rep != 0 {
@@ -233,15 +241,18 @@ fn packed_kind(b : Int32) -> (Packed, Int32)? {
 }
 
 ///|
-fn Reader::packed(self : Reader, b : Int32) -> Instruction raise DecodeError {
+fn[S : Encoding] Reader::packed(
+  self : Reader[S],
+  b : Int32,
+) -> Instruction raise DecodeError {
   guard packed_kind(b) is Some((op, width)) else { raise Unsupported }
   let (dst, src) = self.xmm_pair()
   self.done(PackedOp(op, dst, src), width)
 }
 
 ///|
-fn Reader::mmx(
-  self : Reader,
+fn[S : Encoding] Reader::mmx(
+  self : Reader[S],
   b : Int32,
   w : Int32,
 ) -> Instruction raise DecodeError {
@@ -267,7 +278,9 @@ fn Reader::mmx(
 }
 
 ///|
-fn Reader::mm_pair(self : Reader) -> (Operand, Operand) raise DecodeError {
+fn[S : Encoding] Reader::mm_pair(
+  self : Reader[S],
+) -> (Operand, Operand) raise DecodeError {
   let m = self.byte()
   let src = match self.rm(m, 64) {
     Reg(i) => Mm(i & 7)
@@ -277,8 +290,8 @@ fn Reader::mm_pair(self : Reader) -> (Operand, Operand) raise DecodeError {
 }
 
 ///|
-fn Reader::supplemental(
-  self : Reader,
+fn[S : Encoding] Reader::supplemental(
+  self : Reader[S],
   op : Int32,
 ) -> Instruction raise DecodeError {
   let (dst, src) = if self.op16 {

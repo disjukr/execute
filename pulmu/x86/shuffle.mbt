@@ -3,8 +3,8 @@
 ///|
 /// Select bytes from the concatenated destination and source registers.
 /// The two selectors map directly to the immediate of i8x16.shuffle.
-fn Reader::shuffle(
-  self : Reader,
+fn[S : Encoding] Reader::shuffle(
+  self : Reader[S],
   dst : Int32,
   src : Operand,
   select : (Int32) -> Int32,
@@ -67,7 +67,10 @@ fn rearrange_masks(
 }
 
 ///|
-fn Reader::rearrange(self : Reader, b : Int32) -> Instruction raise DecodeError {
+fn[S : Encoding] Reader::rearrange(
+  self : Reader[S],
+  b : Int32,
+) -> Instruction raise DecodeError {
   if b is (0x71 | 0x72 | 0x73) {
     let m = self.byte()
     guard self.rm(m, 128) is Reg(dst) else { raise Invalid }

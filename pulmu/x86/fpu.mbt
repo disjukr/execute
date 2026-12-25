@@ -51,8 +51,8 @@ fn arithmetic(
 }
 
 ///|
-fn Reader::x87(
-  self : Reader,
+fn[S : Encoding] Reader::x87(
+  self : Reader[S],
   b : Int32,
   width : Int32,
 ) -> Instruction raise DecodeError {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-fn Reader::convert(
-  self : Reader,
+fn[S : Encoding] Reader::convert(
+  self : Reader[S],
   b : Int32,
   w : Int32,
 ) -> Instruction raise DecodeError {
