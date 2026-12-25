@@ -46,11 +46,13 @@ fn Code::mixed(
   c.tee(FIRST)
   c.lit(4095UL)
   c.raw(b"\x83\x50\x45\x0d\x00")
-  if stream {
+  if stream || c.batch {
     // A parent block may still own several stripes. Never attempt
     // a blocking acquisition with that set held. The probe above
     // cannot fill a translation, notify a writer or enter the host.
     c.publish_word()
+  }
+  if stream {
     c.get(FUEL)
     c.set(ACQUIRED_FUEL)
     c.loop_limit(count)

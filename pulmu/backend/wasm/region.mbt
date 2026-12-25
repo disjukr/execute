@@ -1061,6 +1061,16 @@ pub fn emit(
       if plans is Some(_) {
         terminal = parts[parts.length() - 1].step
       }
+      // A hot acyclic block may share a Tier 2 function with a loop
+      // that batches stores. Its successful probe drops inherited stripes
+      // before taking its own. Record mappings have their own protocol.
+      let retry_mixed = optimize &&
+        short_access &&
+        outline &&
+        versioned &&
+        !mapped &&
+        !across &&
+        parameters == 0
       let combined = if stream is Some(plan) &&
         search is None &&
         compare is None &&
@@ -1070,8 +1080,7 @@ pub fn emit(
         aligned_arrays += (plan.alignment > 1).to_int()
         sampled_arrays += (plan.rights == 1).to_int()
         Some(plan)
-      } else if !c.outline ||
-        batch ||
+      } else if ((!c.outline || batch) && !retry_mixed) ||
         cycle ||
         !shared ||
         series is Some(_) ||
@@ -1081,10 +1090,13 @@ pub fn emit(
           skips[0] += 1
         }
         None
-      } else if weights is Some(profile) &&
-        profile.get(block.pc) is Some(w) &&
-        w.visits >= 32 &&
-        w.size == block.steps.length() {
+      } else if (retry_mixed && hint > 0 && ((hint >> 24) & 15) == 1) ||
+        (
+          weights is Some(profile) &&
+          profile.get(block.pc) is Some(w) &&
+          w.visits >= 32 &&
+          w.size == block.steps.length()
+        ) {
         if failed || ((hint >> 24) & 15) >= 2 {
           avoided_mixed += 1
           None

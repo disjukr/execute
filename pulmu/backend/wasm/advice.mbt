@@ -33,7 +33,7 @@ fn summary_word(
 }
 
 ///|
-/// Even an invalid or stale hint can only suppress an optional pass.
+/// Advice can change which passes we retry, never their proofs.
 /// Unknown codes, mismatched block boundaries and nonlocal records
 /// are ignored. Rebuild every successful proof for this actual job.
 fn matching_advice(block : @cfg.Block, input : Map[UInt64, Int32]?) -> Int32 {
