@@ -12,8 +12,20 @@ export class Compiler {
   static #observer;
   static #heat;
   static #clock;
-  constructor(module) {
-    this.#vm = new WebAssembly.Instance(module).exports;
+  static #engines = new WeakMap();
+  static execution(module) {
+    if (!this.#engines.has(module)) {
+      const [bytes] = WebAssembly.Module.customSections(module, "pulmu.execution");
+      this.#engines.set(module, bytes && new WebAssembly.Module(bytes));
+    }
+    return this.#engines.get(module);
+  }
+  constructor(module, execution, space, trace = false) {
+    this.#vm = execution ? new WebAssembly.Instance(execution, {env:{
+      memory:space.memory, page:space.page, version:space.codeVersion ?? (()=>0n),
+      epochAddress:space.codeVersion ? space.epochAddress ?? 0n : 0n,
+      tagOffset:space.tagOffset ?? 0, trace:Number(!!trace),
+    }}).exports : new WebAssembly.Instance(module).exports;
   }
 
   load(bytes, base, longMode = true, inputHash) {
@@ -121,19 +133,36 @@ export class Compiler {
   connect(frame, maximum, env, shared, trace = false, version, soleThread = false) {
     const vm = this.#vm;
     if (!vm.connect) return;
-    const adapter = new WebAssembly.Module(this.#output(vm.adapter(maximum, Number(shared === VERSIONED_LOCKS),
-      version ? env.epochAddress ?? 0n : 0n, env.tagOffset ?? 0, Number(trace), Number(soleThread))));
-    const { page, load, store, sync, restore, save, next, move, transfer, packed, ...moves } = new WebAssembly.Instance(adapter, {
-      env: { ...env, version: version ?? (() => 0n) },
-    }).exports;
+    const epoch = version ? env.epochAddress ?? 0n : 0n;
+    let adapter;
+    if (vm.cpuPage) {
+      vm.bindAdapter(epoch,env.tagOffset ?? 0);
+      adapter = vm;
+    } else {
+      // Portable compiler builds and non-versioned embeddings can still
+      // request the original self-contained, specialized memory adapter.
+      const bytes = this.#output(vm.adapter(maximum, Number(shared === VERSIONED_LOCKS),
+        epoch, env.tagOffset ?? 0, Number(trace), Number(soleThread)));
+      adapter = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+        env: { ...env, version: version ?? (() => 0n) },
+      }).exports;
+    }
+    const {load,store,sync,restore,save,next,transfer,packed}=adapter;
+    const page=adapter.cpuPage ?? adapter.page;
+    const move=soleThread && adapter.soleMove || adapter.move;
     this.#next = version && (next ?? version);
-    Object.assign(env, moves);
+    env.probe=adapter.cpuProbe ?? adapter.probe;
+    for (let i=0;i<10;i++) if (adapter["m"+i]) env["m"+i]=adapter["m"+i];
+    if (trace) for (let i=0;i<20;i++) {
+      const name="a"+String.fromCharCode(65+i);
+      if (adapter[name]) env[name]=adapter[name];
+    }
     vm.connect(frame, Number(!!shared), page, load, store, sync, Number(trace), restore, save,
       Number(shared === VERSIONED_LOCKS), next);
     if (env.codeCurrent) vm.connectCode?.(env.codeCurrent);
     if (env.mappingEpoch && env.codeCurrent) vm.connectMapping?.(env.mappingEpoch);
     if (move) vm.connectMove(move);
-    if (transfer) vm.connectTransfer(transfer, moves.probe);
+    if (transfer && env.tagOffset) vm.connectTransfer(transfer, env.probe);
     if (packed) vm.connectPacked(packed);
     return vm;
   }

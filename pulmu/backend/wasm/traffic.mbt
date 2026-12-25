@@ -37,15 +37,22 @@ const MOVE_READ_ONLY = 19
 const MOVE_COUNTERS = 20
 
 ///|
-const LAST_PAGE : Int32 = MOVE_COUNTERS
+const FIRST_COUNTER = 3
 
 ///|
-const LAST_STRIPE : Int32 = MOVE_COUNTERS + 1
+const LAST_PAGE : Int32 = FIRST_COUNTER + MOVE_COUNTERS
 
 ///|
-fn Code::move_globals(c : Code) -> Unit {
+const LAST_STRIPE : Int32 = LAST_PAGE + 1
+
+///|
+fn Code::move_globals(c : Code, bundled : Bool) -> Unit {
   let globals = Code::new()
-  globals.op(MOVE_COUNTERS + 2)
+  globals.op(MOVE_COUNTERS + 2 + (if bundled { 0 } else { FIRST_COUNTER }))
+  if !bundled {
+    // Keep the same global indices as the three immutable CPU imports.
+    globals.raw(b"\x7f\x00\x41\x01\x0b\x7e\x00\x42\x00\x0b\x7f\x00\x41\x00\x0b")
+  }
   for i in 0..<(MOVE_COUNTERS + 2) {
     globals.raw(b"\x7e\x01")
     globals.lit(if i < MOVE_COUNTERS { 0UL } else { 0xffffffffffffffffUL })
@@ -61,7 +68,7 @@ fn Code::move_exports(c : Code) -> Unit {
     // aA..aT in the order read by PagedCpu.transfers().
     c.raw(b"\x02a")
     c.op(65 + i)
-    c.with_index(3, i)
+    c.with_index(3, FIRST_COUNTER + i)
   }
 }
 
@@ -70,9 +77,9 @@ fn Code::count_move(c : Code, index : Int32, condition~ : Bool = false) -> Unit 
   if condition {
     c.raw(b"\x04\x40")
   }
-  c.with_index(0x23, index)
+  c.with_index(0x23, FIRST_COUNTER + index)
   c.raw(b"\x42\x01\x7c")
-  c.with_index(0x24, index)
+  c.with_index(0x24, FIRST_COUNTER + index)
   if condition {
     c.op(0x0b)
   }

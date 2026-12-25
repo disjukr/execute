@@ -185,6 +185,20 @@ pub fn adapter(
 }
 
 ///|
+#export_name("buildAdapter")
+pub fn build_adapter(maximum : UInt64) -> Int32 {
+  product.bytes = @wasm.adapter(maximum, versioned=true, bundled=true)
+  product.bytes.length()
+}
+
+///|
+#export_name("bindAdapter")
+pub fn bind_adapter(epoch_address : UInt64, cache_offset : Int32) -> Unit {
+  process_epoch.val = epoch_address
+  translation_tags.val = cache_offset != 0
+}
+
+///|
 /// Native function references are typed Wasm references on the GC backend.
 /// The portable compiler and interpreter stay usable on other targets.
 #export_name("connect")

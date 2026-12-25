@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// The packaged adapter uses immutable global 2 for the offset from
+/// the bound CPU frame. The generic adapter specializes a known offset.
+const RUNTIME_TAGS : Int32 = -1
+
+///|
 /// Probe the process CPU's current lease. Locals 0 and 1 hold the
 /// frame and virtual address. A known access comes from a move opcode.
 /// Otherwise the caller passes the full (page | access) tag in local 1.
@@ -13,6 +18,9 @@ fn Code::cached_frame(
   access : Int32?,
 ) -> Unit {
   // ((va >> 12) ^ (va >> 18)) & 63 in units of eight bytes.
+  if offset == RUNTIME_TAGS {
+    c.raw(b"\x23\x02\x45\x0d\x00")
+  }
   c.get(1)
   c.raw(b"\x42\x09\x88")
   c.get(1)
@@ -21,6 +29,10 @@ fn Code::cached_frame(
   c.op(0x83)
   c.get(0)
   c.op(0x7c)
+  if offset == RUNTIME_TAGS {
+    c.raw(b"\x23\x02\xad\x7c")
+  }
+  let offset = offset.max(0)
   c.tee(scratch)
   c.mem(0x29, 3, offset)
   // Ignore only the other access bit. Neither a hash collision nor
@@ -88,8 +100,19 @@ fn move_access(
       c.count_move(MOVE_UNALIGNED, condition=true)
     }
   }
-  if trace && !sole {
-    count()
+  fn measure(f : () -> Unit) -> Unit {
+    if trace {
+      if cache_offset == RUNTIME_TAGS {
+        c.raw(b"\x23\x00\x04\x40")
+      }
+      f()
+      if cache_offset == RUNTIME_TAGS {
+        c.op(0x0b)
+      }
+    }
+  }
+  if !sole {
+    measure(count)
   }
   if width > 1 {
     c.get(1)
@@ -97,12 +120,12 @@ fn move_access(
     c.op(0x83)
     c.lit((4096 - width).to_uint64())
     c.raw(b"\x56\x04\x40")
-    if trace {
+    measure(fn() {
       if sole {
         count()
       }
       c.count_move(MOVE_SPLIT)
-    }
+    })
     c.get(0)
     c.mem(0x29, 3, @ir.PC * 8)
     if wide {
@@ -119,27 +142,27 @@ fn move_access(
     c.raw(b"\x02\x40\x02\x40")
     c.cached_frame(cache_offset, 4, Some(access))
     c.set(3)
-    if trace {
+    measure(fn() {
       if sole {
         count()
       }
       c.count_move(MOVE_HIT)
       c.get(4)
-      c.mem(0x29, 3, cache_offset)
+      c.mem(0x29, 3, cache_offset.max(0))
       c.raw(b"\x42\x03\x83\x42\x03\x51")
       c.count_move(MOVE_SHARED_RIGHTS, condition=true)
       if !write {
         // This includes a clean write-watch page. It describes the
         // current translation, not the allocation's maximum rights.
         c.get(4)
-        c.mem(0x29, 3, cache_offset)
+        c.mem(0x29, 3, cache_offset.max(0))
         c.raw(b"\x42\x02\x83\x50")
         c.count_move(MOVE_READ_ONLY, condition=true)
       }
-    }
+    })
     if !sole || trace {
       c.get(4)
-      c.mem(0x29, 3, cache_offset + 1024)
+      c.mem(0x29, 3, cache_offset.max(0) + 1024)
       c.set(4)
     }
     c.raw(b"\x0c\x01\x0b")
@@ -158,9 +181,7 @@ fn move_access(
     c.raw(b"\x10\x00")
     c.tee(3)
     c.raw(b"\x42\x7f\x51\x04\x40")
-    if trace {
-      c.count_move(MOVE_FAULT)
-    }
+    measure(fn() { c.count_move(MOVE_FAULT) })
     c.get(1)
     if wide {
       c.raw(b"\xfd\x12")
@@ -173,14 +194,14 @@ fn move_access(
   if cache_offset != 0 {
     c.op(0x0b)
   }
-  if trace {
+  measure(fn() {
     c.move_locality()
     if write {
       c.get(3)
       c.raw(b"\xa7\x41\x01\x71")
       c.count_move(MOVE_EXECUTABLE, condition=true)
     }
-  }
+  })
   c.get(3)
   if write {
     c.lit(0xfffffffffffff000UL)
@@ -231,9 +252,7 @@ fn move_access(
       c.raw(b"\x04\x40")
       c.get(7)
       c.raw(b"\x42\x00\x0f\x0b\x0b")
-      if trace {
-        c.count_move(MOVE_READ_LOCK)
-      }
+      measure(fn() { c.count_move(MOVE_READ_LOCK) })
       c.spin(4, stamp=5)
       read()
       c.unlock(4, scratch=5, stamp=5)

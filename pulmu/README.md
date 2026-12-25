@@ -30,11 +30,13 @@ node lib/tests/pulmu-process.mjs build/pulmu-process
 Use a separate output directory for each engine. The standalone build
 uses Execute's existing PE loader, virtual memory, services and Wine
 libraries. It skips the kwemu build, the Zig CPU and the legacy AOT packs.
-The build and CPU tests run Binaryen's `wasm-opt -O3` once on the
-MoonBit WasmGC bridge, which contains the interpreter and compiler.
-The standalone build embeds that module in the
-`execute.pulmu` section of `assets/process.wasm`. Workers receive it with
-the process image. The process test reads only that build, checks the
+The build and CPU tests use Binaryen's `wasm-opt -O3` and `wasm-merge`.
+The `execute.pulmu` custom section of `assets/process.wasm` contains an
+import-free compiler. Its `pulmu.execution` section holds the live
+dispatcher and Memory64 adapter linked at build time. The server sends
+the compiled execution module to CPU workers. Each instance binds its own
+memory, translation cache layout, epoch word and trace setting. Compiler
+workers need no guest memory. The process test reads only that build, checks the
 CPU imports and runs PE files including the UCRT, heap, dispatch and
 Media Foundation fixtures. The tests need no installed Windows DLLs or
 proof tools. Unsupported instructions report the guest module, offset

@@ -212,7 +212,9 @@ export class PagedCpu {
     if (epochAddress) space.reserve?.(epochAddress, 8n);
     space.reserve?.(frame, BigInt(FRAME_BYTES));
     if (lock !== null) space.reserve?.(lock, lockMask + word);
-    this.#compiler = new Compiler(module);
+    const execution = versionedLocks && maximum <= 262144n && !options.reference
+      ? options.execution ?? Compiler.execution(module) : undefined;
+    this.#compiler = new Compiler(module, execution, space, options.trace);
     this.#space = space;
     this.#env = { memory, page: space.page, version: space.codeVersion, epochAddress,
       codeCurrent: space.codeCurrent, mappingEpoch: space.mappingEpoch,

@@ -41,7 +41,7 @@ fn register_transfer(cache_offset : Int32) -> Code {
     c.raw(b"\x83\x7c")
     c.set(6)
     c.get(5)
-    c.mem(0x29, 3, cache_offset + 1024)
+    c.mem(0x29, 3, cache_offset.max(0) + 1024)
     c.set(5)
     if load {
       c.sample_transfer(direction == 3)
