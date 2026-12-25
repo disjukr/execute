@@ -758,7 +758,13 @@ pub fn Stream::finish(
     if self.visits == 0 && t.returns {
       page.image.note_return()
     }
-    page.image.observe_indirect(t.end, pc)
+    // The prepared exit already owns the history for this instruction
+    // in the immutable image. A cold or checked exit can lack that cell.
+    match self.run {
+      Some({ exit: Ret(_, _, h) | Indirect(_, _, _, _, _, _, h), .. }) =>
+        h.observe(pc)
+      _ => page.image.observe_indirect(t.end, pc)
+    }
   }
   if self.run is Some(run) {
     let batched = if self.batching { t.window.unwrap()[3] } else { 0UL }
@@ -806,6 +812,7 @@ pub fn Stream::ready(
   remaining : UInt64,
   threshold : Int32,
   packed : FixedArray[UInt64]?,
+  trace : Bool,
 ) -> FixedArray[UInt64]? {
   guard page.at(pc) is Some(r) && r.tape is Some(code) else { return None }
   let count = r.visits.val
@@ -820,6 +827,15 @@ pub fn Stream::ready(
   }
   if count != COMPILING && (threshold > 0 || count < PREPARE_AFTER) {
     r.visits.val = count + 1
+  }
+  // Branch bias saturates, but an indirect target can always change.
+  // With no outstanding observation or batched trips, the frame alone
+  // describes the whole exit (even on a partial budget or a fault).
+  if !trace &&
+    !code.indirect &&
+    code.window is None &&
+    (r.samples >= 255 || !(r.exit is Branch(_, _, _))) {
+    return Some(code.words)
   }
   self.run = Some(r)
   self.current = Some(code)
