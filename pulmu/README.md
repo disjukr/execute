@@ -18,9 +18,9 @@ moon test --target native
 
 ## Run the Windows process tests
 
-From the repository root, with the normal Execute build tools and `moon`
-on PATH, run `pnpm test:pulmu:process`. To keep a build and run the tests
-separately, use the following commands.
+From the repository root, use the Execute build tools, MoonBit and
+WABT's `wat2wasm` on PATH. Run `pnpm test:pulmu:process`. To keep a build
+and run the tests separately, use the following commands.
 
 ```sh
 node lib/build.js --pulmu-cpu --with-tests build/pulmu-process
@@ -30,13 +30,17 @@ node lib/tests/pulmu-process.mjs build/pulmu-process
 Use a separate output directory for each engine. The standalone build
 uses Execute's existing PE loader, virtual memory, services and Wine
 libraries. It skips the kwemu build, the Zig CPU and the legacy AOT packs.
-The build and CPU tests use Binaryen's `wasm-opt -O3` and `wasm-merge`.
-The `execute.pulmu` custom section of `assets/process.wasm` contains an
-import-free compiler. Its `pulmu.execution` section holds the live
-dispatcher and Memory64 adapter linked at build time. The server sends
-the compiled execution module to CPU workers. Each instance binds its own
-memory, translation cache layout, epoch word and trace setting. Compiler
-workers need no guest memory. The process test reads only that build, checks the
+[The engine build](../lib/process/pulmu-engine.js) compiles the MoonBit
+decoder and planner to linear Wasm, generates the Tier 0 handlers, and
+assembles the dispatch, memory and instruction helpers. Binaryen links
+the components with `wasm-merge` and optimizes the result with
+`wasm-opt -O3`. The `execute.pulmu` section of `assets/process.wasm`
+contains an import-free compiler. Its single `pulmu.execution` section
+holds the complete execution module for both AMD64 and i386.
+The server compiles that image once and sends it to the CPU workers.
+Each instance binds its own Memory64, translation cache layout, epoch
+word, ownership policy and trace setting. Compiler workers need no guest
+memory. The process test reads only that build, checks the
 CPU imports and runs PE files including the UCRT, heap, dispatch and
 Media Foundation fixtures. The tests need no installed Windows DLLs or
 proof tools. Unsupported instructions report the guest module, offset
@@ -197,37 +201,56 @@ inlined into a dynamic module or skipped entirely on a different path.
 
 ## Differential tests
 
-Run `pnpm test:pulmu:moonbit` from the repository root with MoonBit and
-the project's normal Zig toolchain on PATH. Set `PULMU_FULL=1` to continue
-through the final return in every program. The test loads self-contained
-AMD64 PE fixtures at their image addresses and compares the Wasm and WasmGC
-interpreters and their generated Memory64 code with a separate kwemu test
-instance at instruction boundaries.
-It checks registers, flags, XMM, the stack and writable data. The standalone
-interpreter modules have no host imports.
+Run `pnpm test:pulmu:moonbit` from the repository root with the build
+tools above and Zig on PATH. Set `PULMU_FULL=1` to continue through the
+final return in every program and expand the decoder matrix.
+
+* [Engine tests](../lib/tests/pulmu-engine.mjs) exercise the generated
+  CPU, including the common entry ABI, branch accounting, invalidation,
+  leases, split operands and precise exits.
+* [Differential tests](../lib/tests/pulmu-differential.mjs) instantiate
+  the production CPU without a compiler. They compare it to the
+  [standalone MoonBit reference](reference/paged.mbt) in both modes,
+  checking the entire frame, retired count, memory and lock release.
+  Fetch tests split instructions at every byte with and without an
+  executable successor page.
+* The PE tests run self-contained AMD64 programs at their image addresses
+  against a separate kwemu test instance. They compare the reference
+  interpreter, compiled regions from both compiler targets, Tier 0 and
+  live promotion at instruction boundaries.
+
+The reference modules are test fixtures. The process image and CPU
+workers contain no reference interpreter or switching path to one.
 
 These tests cover the CPU at the entry point. The fixture loader supplies
 a writable mapping and a zero return address in place of Windows startup.
 
 ## Generated code
 
-`moon build bridge --target wasm-gc --release` builds the compiler. The
-same bridge can be built for `wasm`. Pass the resulting WebAssembly.Module
-to [Compiler](runtime/compiler.mjs) or [FlatCpu](runtime/flat.mjs). The
+Use `buildCompilerImage("wasm-gc")` or `buildCompilerImage("wasm")` from
+[the build helpers](../lib/process/pulmu-build.js) for a standalone
+compiler. This also binds the optional synchronous profile reader.
+Pass the resulting bytes through `new WebAssembly.Module(bytes)` to
+[Compiler](runtime/compiler.mjs) or [FlatCpu](runtime/flat.mjs). The
 compiler takes a snapshot of the instructions. Call `load` again to replace
-it, even when new bytes are mapped at the same address.
+it, even when new bytes are mapped at the same address. For a paged CPU,
+use `buildPulmuCompiler()` to package the compiler and execution image
+together. Both compiler targets use the same execution ABI.
 
-Generated modules import `env.memory`, a shared Memory64. Floating-point
-regions also import `env.fp` and `env.fpMeta` from `compiler.arithmetic`.
-These call the same MoonBit implementation as the interpreter directly
-from Wasm. For an adjacent SSE binary32 result and status pair, a
+Generated modules import `env.memory`. Paged calls use shared Memory64.
+Floating-point regions import helpers from the execution module, or
+from `compiler.arithmetic` in flat mode. These helpers use the same MoonBit
+arithmetic as the reference interpreter. For an adjacent SSE binary32
+result and status pair, a
 complemented descriptor requests the status in the upper 32 bits of
 the result. For scalar SSE and packed binary64 arithmetic the emitter
 uses Wasm directly when precision is masked and sticky, rounding is to
 nearest and the data cannot raise another exception. Binary64 fallback
-and x87 keep the separate metadata call. Supply a
-separate compiler instance to each execution worker.
-Paged regions additionally import `env.page`. The memory's
+and x87 keep the separate metadata call. Each CPU creates its own
+synchronous compiler on demand. A [read-only port](engine/view.mbt)
+supplies code bytes, visit counts and observed branch targets from the
+same validated generation. Background compilers receive page-relative
+hints with each job. Paged regions additionally import `env.page`. The memory's
 maximum comes from the memory descriptor supplied by the caller. Paged
 entries use `f(frame, origin, epoch, argument, budget) -> retired`.
 These are five i64 arguments and one i64 result. Origin relocates the
@@ -283,39 +306,37 @@ module set `shared: true` at compile time and put the lock address in
 the `LOCK` slot in [the frame layout](runtime/flat.mjs). Omit it only for
 single-owner data. The flat reference interpreter uses private storage.
 
-The WasmGC compiler can also connect the interpreter directly to Memory64.
+### Tier 0
+
 Pass `{tier: 0}` to `PagedCpu` for interpretation alone. This mode ignores
-JIT thresholds and shared code offers. Use `{tier: 0, reference: true}`
-to compare the interpreter against single-instruction IR execution.
+JIT thresholds and shared code offers. The same [generated loop](backend/wasm/tier0.mbt)
+handles warmup, standalone execution and precise exits from compiled code.
 
-Win64 uses the same interpreter during JIT warmup and standalone execution.
-The first visit decodes instructions on demand. Later visits can reuse
-decoded operands and prepare a sequence up to a branch or page boundary.
-Short instruction encodings can share a decoded operand across PCs. The
-cache compares all four prefix bytes and keeps relative targets unresolved.
-Preparation reads only instructions already cached in the current code
-snapshot. Each entry keeps its own visit count, even for overlapping code.
-Overlapping sequences recycle storage once their total length exceeds
-one instruction per byte of code. Decoded instructions and counters survive
-this eviction.
-Standalone counters stop growing once the entry qualifies for preparation.
-Short slices still stop at individual instruction boundaries. Faults
-leave the PC at the unretired instruction. A store through an executable
-alias stops the sequence before the next instruction. Dropping an image
-also drops its prepared sequences.
+When an entry first runs, the [decoder](engine/decode.mbt) reads a private
+page snapshot and up to 14 executable bytes of the next page.
+A [bounded cursor](engine/decoder.wat) handles prefixes, ModR/M, SIB,
+displacements and immediates. Both decoders use the x86 opcode definitions.
+The planner stops at a control transfer, terminal event, decode error
+or the end of the starting page. Each entry has an independent visit
+count. Overlapping entries share a limit of 4,096 prepared instructions
+per page. Reclaiming the instruction sequences preserves heat, observed
+targets and branch counts.
 
-The [prepared interpreter](interpreter/prepared.mbt) records addressing
-modes, register slots and terminal branches. It skips flag calculations
-only when a later operation replaces them before any use or possible
-fault. Contiguous stack and register transfers can share a single lock
-on an ordinary versioned page. If the entire span cannot be validated,
-the CPU resumes at the first transfer and checks each instruction.
-Scalar SSE and packed binary32 arithmetic use guarded Wasm operations.
-The regular evaluator handles uncertain rounding and observable exceptions.
-For a packed memory source the interpreter checks alignment and reads
-the vector into two private slots. Both paths consume this same snapshot,
-including when a single lane requires precise arithmetic. An unmasked
-exception leaves the destination and MXCSR untouched.
+[Preparation](engine/prepare.mbt) encodes common instructions in three
+64-bit words. For other instructions the planner lowers shared IR to
+[linear microcode](cpu/micro/program.mbt) and caches it by byte offset.
+The generated handlers operate on the same architectural frame in both
+cases. The engine's private linear memory holds snapshots, prepared
+instructions, dispatch tables and temporary operands.
+
+A short slice can stop between any two instructions, including a flag
+definition and its conditional jump. A fault leaves the PC at the first
+unretired instruction. A write through an executable alias ends the slice
+at a committed boundary. Contiguous stack and register transfers can
+share a single lock on a validated versioned page. If the check fails,
+the CPU handles the original transfers individually. Guarded arithmetic
+uses precise helpers when rounding or observable exceptions require them.
+An unmasked SSE exception leaves the destination and MXCSR untouched.
 
 The [VEX decoder](x86/vex.mbt) handles packed integer arithmetic and
 logic, packed floating add, subtract, multiply, divide and square root,
@@ -330,22 +351,19 @@ The Wasm emitter keeps up to eight packed intermediates in vector locals
 and extracts individual words on demand. Signed dword to double conversion
 is exact and requires no floating-point status calls.
 
-For a [loop on a single data page](interpreter/loop.mbt), Tier 0 can use
-one translation and lock for several visits. Every memory operand must
-have a fixed displacement from the same unchanged register. Before each
-batch the interpreter checks both ends of the span, all required access
-bits and the current mapping. It excludes executable aliases, explicit
-barriers and instructions that could call the page service. The ordinary
-and checked accesses use the same instruction logic, specialized when
-building the bridge. The loop releases the lock on exit and periodically
-on back edges, within the same publication interval as Tier 1.
+For a [loop on a single data page](engine/batch.mbt), Tier 0 can reuse
+one translation and lock across several visits. Before each batch the
+planner checks the static span, permissions and mapping. The generated
+loop rechecks each effective address, even after a load changes the
+base register. It publishes before a page miss or callback, on exit and
+periodically on back edges.
 
-For a register-only countdown loop with independent additions, the
-[loop analysis](interpreter/induction.mbt) can sum complete iterations up
-to the next budget or promotion boundary. The last iteration executes
-normally to produce the final flags. Benchmarks of such loops measure
-this shortcut, so include memory, branches and application workloads
-when comparing dispatch costs.
+For a register-only countdown, the [induction proof](ir/induction.mbt)
+can summarize complete iterations up to the budget or promotion boundary.
+A short loop with independent updates can finish in Tier 0 after its
+first observed back edge when the whole countdown fits in the slice.
+The last iteration executes normally to reconstruct the flags. The
+profile includes the summarized iterations.
 
 With a positive `warmup` value and a JIT tier, entries start in the interpreter and become
 compilation candidates after that many visits. A warmup function can also
@@ -477,8 +495,8 @@ No guest thread is terminated or assigned a new ID by this mechanism.
 
 ### Memory access
 
-A small Wasm module provides typed functions for mapping,
-loading, storing and acquiring the same memory locks used by the JIT.
+The execution module provides typed helpers for mapping, loading,
+storing and acquiring the same memory locks used by the JIT.
 The Windows adapter distributes accesses across a cache-line-aligned table.
 Paged embedders using that layout pass the same byte mask in `lockMask`
 to every CPU sharing the address space. A zero mask uses one lock. The
@@ -552,29 +570,28 @@ a page callback, a blocking acquisition, a barrier or any exit.
 Backedges periodically publish
 even in a polling loop, independently of the remaining CPU budget.
 
-Each page caches decoded instructions. The committed frame, pending
-faults and retired count are preserved across transitions. A worker
-can enter validated links directly from process Wasm on the next CPU
-invocation. A frame change, pending upgrade or promotion returns to the
+### Dispatch and frame ownership
+
+The [Wasm dispatcher](engine/dispatch.wat) resolves the current PC against
+a generation-checked link cache. One Memory64 frame stays authoritative
+across every Tier 0, Tier 1, Tier 2 and Tier 3 call. The dispatcher passes
+its address through the common five-argument ABI. No transition copies
+banks into a separate interpreter register file. A compiled body can
+use Wasm locals internally and must publish all live state on exit.
+
+A worker can enter validated links directly from process Wasm. A frame
+change, pending upgrade or promotion returns control to the page
 dispatcher. A partial chain passes back its exact count and original
-epoch, including when the first memory guard fails. Consecutive compiled
-hits stay in a typed loop that checks each target PC and its code or
-mapping generation. A miss returns to the mixed dispatcher. Explicit tracing
-uses the instrumented dispatcher for every invocation. With
-`follow: "observed"`, the baseline can return to the interpreter on an
-already visited page and resume compiled code in the same chain. This
-requires a retained snapshot for the current generation. First visits
-and new compilation requests still go through the page dispatcher.
-With a direct epoch word, consecutive interpreted pages can share the
-register array. The adapter checks the epoch at every transition. A
-fault, a compiled successor or a dispatcher exit commits the frame.
-The interpreter can keep a clean copy of a register bank across compiled
-calls in that chain. Each live JIT body records banks that its common
-exit leaves untouched in the optional one-byte `pulmu:keep` section.
-The dispatcher intersects these masks across all intervening functions.
-The contract expires on a return to the host, a frame switch or any
-module without that section. The `--timings` report counts slots read
-and written separately from the slots still available on reentry.
+epoch, including when the first memory guard fails. With
+`follow: "observed"`, a compiled body can return to an already visited
+Tier 0 page and resume compiled code in the same chain. A retained
+snapshot from the current generation is required. First visits and new
+compilation requests still go through the page dispatcher.
+
+The optional `pulmu:layout` section records frame inputs, frame outputs
+and the number of Wasm locals in four bytes. Indexed entries append the
+signed 32-bit offsets in label order. These labels select the optional
+`j` entry with the same signature as `f`.
 
 On Win64, a wide sweep of returning indirect callees can share a
 baseline function even when their addresses are irregular. The compiler
@@ -607,9 +624,7 @@ The baseline can link observed indirect targets and fuse a recurring
 round trip across two pages. The latter module
 stays local to its worker. It checks the generation on page transitions
 and revalidates both executable snapshots, including any instruction
-suffix on the following page, after a mapping change. On targets
-without typed function references the runtime uses the selected JIT tier
-immediately.
+suffix on the following page, after a mapping change.
 
 ## Paged execution
 
