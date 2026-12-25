@@ -1269,6 +1269,18 @@ export class PagedCpu {
     if (size !== undefined) this.#options.onCompile?.({ pc, base, size, entries: region.entries.size });
   }
 
+  // A label can still execute inside the old graph after its public
+  // binding has changed. Losing such a label at installation can turn
+  // a loop into several one-instruction dispatches. Keep the old graph
+  // intact unless every selected entry can move together.
+  #ownsPath(roots, one, two) {
+    for (const pc of roots) {
+      const owner = this.#regions.get(pc & MASK)?.entries.get(pc);
+      if (owner !== one && owner !== two) return false;
+    }
+    return true;
+  }
+
   // After a stable inter-module transfer, use completed baseline
   // counters to select the frequently executed portion of the two
   // graphs. Keep skipped labels as discovery boundaries. All other
@@ -1302,6 +1314,7 @@ export class PagedCpu {
     if (!proposal) return;
     const {selected, forecast} = proposal;
     const roots = selected.map(row => row.pc);
+    if (!this.#ownsPath(roots, one, two)) return;
     for (const pc of roots) starts.delete(pc);
     const advice = Uint32Array.from(selected, ({word}, i) => (word & ~4095) | i);
     // Price the crossing at full precision above. Independent saturation
@@ -1376,6 +1389,7 @@ export class PagedCpu {
       ++this.#joinsRequested;
       this.#compileRegion(origin, chunks, message, result => {
         if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
+        if (path && !this.#ownsPath(roots, one, two)) return;
         if (tier === 1 && result.compileMs > 0) this.#recordCost(result.compileMs, roots.length);
         const begin = path && performance.now();
         if (!this.#installJoin(a, b, one, two, chunks, roots, result.module, result.wasmBytes, origin, plan.edges, !!path)) return;
