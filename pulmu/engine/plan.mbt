@@ -119,8 +119,12 @@ pub fn plan_block(
   let page = selected.val.unwrap()
   let image = page.image.unwrap()
   guard pc - page.base < 4096UL else { return 1UL }
+  page.interpreted = true
   let offset = (pc - page.base).to_int()
   let tracked = threshold >= 0
+  if tracked && page.dense is Some(d) && d.contains(pc) {
+    return 22UL
+  }
   let existing = image.block(offset)
   let cell = match existing {
     Some(b) => b.count
@@ -240,7 +244,11 @@ pub fn indirect_site(base : UInt64, offset : Int32) -> Int32 {
 ///|
 #export_name("deferJit")
 pub fn defer_jit(base : UInt64, pc : UInt64, pending : Bool) -> Unit {
-  guard pages.get(base) is Some(page) && pc - base < 4096UL else { return }
+  guard pages.get(base) is Some(page) &&
+    pc - base < 4096UL &&
+    page.lookup(pc) is None else {
+    return
+  }
   if page.visits.get(pc) is Some(cell) {
     if cell.val == INSTALLED {
       return

@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Trace rows survive invalidation, but never keep functions or pages
+/// alive. The executing CPU has at most one pending observation.
+let records : Array[FixedArray[UInt64]] = []
+
+///|
+let edges : Array[UInt64] = []
+
+///|
+let pairs : Array[UInt64] = []
+
+///|
+let ready : Array[UInt64] = []
+
+///|
+#export_name("account")
+pub fn account(slot : Int32, n : UInt64, stop : Int32) -> Unit {
+  let entry = targets[slot].unwrap()
+  if plan.trace {
+    counters[0] += 1UL
+    counters[entry.tier] += n
+    if entry.sample is Some(row) {
+      row[0] += 1UL
+      row[1] += n
+      row[2] = row[2].max(n)
+      if stop == 24 {
+        row[4] += 1UL
+      } else if stop is (25 | 26) {
+        row[3] += 1UL
+      }
+    }
+  }
+  if entry.remaining != 0UL {
+    entry.remaining = @bounds.remaining(entry.remaining, n)
+    if entry.remaining == 0UL {
+      ready.push(links[slot * LINE])
+      links[slot * LINE + 5] = entry.descriptor()
+    }
+  }
+}
+
+///|
+#export_name("sampleEdge")
+pub fn sample_edge(
+  slot : Int32,
+  from : UInt64,
+  to : UInt64,
+  tier : Int32,
+  retired : UInt64,
+) -> Unit {
+  if plan.trace {
+    counters[7] += 1UL
+    if edges.length() < 4 * 4096 {
+      edges.push(from)
+      edges.push(to)
+      edges.push(tier.to_uint64())
+      edges.push(retired)
+    }
+  }
+  guard targets[slot] is Some(e) && links[slot * LINE] == from else { return }
+  if e.samples_left < 0 || (e.samples_left == 0 && e.candidate == to) {
+    return
+  }
+  if e.stable is Some(previous) && previous == to {
+    e.candidate = to
+    e.samples_left = 0
+    return
+  }
+  if e.samples_left == STABLE_SAMPLES || e.candidate != to {
+    e.candidate = to
+    e.samples_left = STABLE_SAMPLES
+  }
+  e.samples_left -= 1
+  if e.samples_left == 0 {
+    e.stable = Some(to)
+    if from != to {
+      pairs.push(from)
+      pairs.push(to)
+    }
+  }
+}
+
+///|
+#export_name("jitMetric")
+pub fn jit_metric(index : Int32, slot : Int32) -> UInt64 {
+  records[index][slot]
+}
+
+///|
+#export_name("edgeCount")
+pub fn edge_count() -> Int32 {
+  edges.length() / 4
+}
+
+///|
+#export_name("takeEdge")
+pub fn take_edge() -> UInt64 {
+  edges.pop().unwrap()
+}
+
+///|
+#export_name("hotCount")
+pub fn hot_count() -> Int32 {
+  ready.length()
+}
+
+///|
+#export_name("takeHot")
+pub fn take_hot() -> UInt64 {
+  ready.pop().unwrap()
+}
+
+///|
+#export_name("pairCount")
+pub fn pair_count() -> Int32 {
+  pairs.length() / 2
+}
+
+///|
+#export_name("takePair")
+pub fn take_pair() -> UInt64 {
+  pairs.pop().unwrap()
+}

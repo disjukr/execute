@@ -19,6 +19,13 @@ priv struct Page {
   mut epoch : UInt64
   mut image : Snapshot?
   visits : Map[UInt64, Ref[Int32]]
+  entries : Map[UInt64, Entry]
+  mut dense : Dense?
+  mut linked_epoch : UInt64
+  mut immutable_at : UInt64
+  mut dependencies : Bool
+  borrowed : Array[UInt64]
+  mut interpreted : Bool
 }
 
 ///|
@@ -32,7 +39,19 @@ fn ensure_page(base : UInt64, epoch : UInt64) -> Page {
   if pages.get(base) is Some(p) {
     return p
   }
-  let p : Page = { base, epoch, image: None, visits: {}, }
+  let p : Page = {
+    base,
+    epoch,
+    image: None,
+    visits: {},
+    entries: {},
+    dense: None,
+    linked_epoch: epoch,
+    immutable_at: 0UL,
+    dependencies: false,
+    borrowed: [],
+    interpreted: false,
+  }
   pages[base] = p
   p
 }
@@ -47,6 +66,7 @@ pub fn keep_page(
 ) -> Unit {
   let page = ensure_page(base, epoch)
   page.epoch = epoch
+  page.linked_epoch = epoch
   let history = @ir.Observations::new(base)
   if track && wide {
     history.track_returns()
