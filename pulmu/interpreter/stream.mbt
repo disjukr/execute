@@ -961,6 +961,7 @@ pub fn Stream::plan(
         bus.transfer is Some(_),
         shared_heat=bus.heat is Some(_),
         tape=Some(decoded),
+        profile=counters is Some(_),
       ) {
       run = page.at(pc)
     }

@@ -20,7 +20,7 @@ pub fn WarmPage::new(
 }
 
 ///|
-/// Number of retained actions, including terminal transfers.
+/// Number of retained instructions, including terminal transfers.
 pub fn WarmPage::retained_steps(self : WarmPage) -> Int32 {
   self.retained
 }
@@ -608,6 +608,9 @@ fn simplify_flags(steps : Array[Action]) -> Unit {
 }
 
 ///|
+let no_actions : FixedArray[Action] = []
+
+///|
 /// Only walk instructions already decoded by the normal execution path.
 /// A fetch window beyond the current page can finish the last one.
 fn WarmPage::record(
@@ -617,6 +620,7 @@ fn WarmPage::record(
   transfers : Bool,
   shared_heat~ : Bool = false,
   tape~ : Tape? = None,
+  profile~ : Bool = false,
 ) -> Bool {
   let pos = (pc - self.image.base).to_int()
   if self.groups[pos >> 7] is Some(group) && group[pos & 127] is Some(_) {
@@ -677,11 +681,19 @@ fn WarmPage::record(
       None => ()
     }
   }
-  simplify_flags(steps)
-  if repeat is None {
-    fuse_zero_jump(steps, exit)
+  // The frame loop consumes only its instruction words. Keep actions
+  // for reference execution and for the trace sampler. Preserve the
+  // same work estimate when there is no register bank to restore.
+  let keep = tape is None || profile
+  let (banks, changed, complex) = if keep {
+    simplify_flags(steps)
+    if repeat is None {
+      fuse_zero_jump(steps, exit)
+    }
+    prepared_state(steps, exit, graphs)
+  } else {
+    (0, 0, graphs != 0 || steps.any(a => a is Other(_, _, _)))
   }
-  let (banks, changed, complex) = prepared_state(steps, exit, graphs)
   // The generated interpreter owns the final checked step too. A
   // terminal event, failed decode or IR branch is not a replay action.
   // Keep the whole stream and account for its actual retained size.
@@ -698,7 +710,11 @@ fn WarmPage::record(
     } else {
       0x7fffffff
     },
-    steps: FixedArray::makei(steps.length(), i => steps[i]),
+    steps: if keep {
+      FixedArray::makei(steps.length(), i => steps[i])
+    } else {
+      no_actions
+    },
     banks,
     changed,
     work: size + (if complex || size > replay { 8 } else { 0 }),
