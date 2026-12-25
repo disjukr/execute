@@ -222,6 +222,14 @@ final return in every program and expand the decoder matrix.
 The reference modules are test fixtures. The process image and CPU
 workers contain no reference interpreter or switching path to one.
 
+To compare the packed DLL snapshots directly with the reference CPU, run
+`node lib/tests/pulmu-dll-differential.mjs build/pulmu-process` after the
+Windows test build. This loads each verified pack, reads the actual
+`pulmu.starts` section, then exercises Tier 0 at every listed address
+with budgets of one and 23 instructions. The scratch address space has
+two data pages and no OS services. The build separately compares the
+postprocessed Tier 3 bodies against Tier 0.
+
 These tests cover the CPU at the entry point. The fixture loader supplies
 a writable mapping and a zero return address in place of Windows startup.
 
