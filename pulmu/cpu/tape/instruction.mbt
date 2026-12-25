@@ -62,7 +62,64 @@ pub const BRANCH = 17
 pub const DECODE = 18
 
 ///|
-pub const COUNT = 19
+pub const ALU = 19
+
+///|
+pub const SHIFT = 20
+
+///|
+pub const FIELD = 21
+
+///|
+pub const COUNT = 22
+
+///|
+/// Integer detail bits. The low three select the calculation independently
+/// of carry input, flag writes and destination. The immediate always
+/// follows the address bias so a memory comparison can use both.
+pub const ADD = 0
+
+///|
+pub const SUB = 1
+
+///|
+pub const AND = 2
+
+///|
+pub const OR = 3
+
+///|
+pub const XOR = 4
+
+///|
+pub const FLAGS_ONLY = 8
+
+///|
+pub const KEEP_CF = 16
+
+///|
+pub const USE_CF = 32
+
+///|
+pub const KEEP_FLAGS = 64
+
+///|
+pub const NEGATE = 128
+
+///|
+pub const IMMEDIATE = 256
+
+///|
+pub const MEMORY_LEFT = 512
+
+///|
+pub const MEMORY_RIGHT = 1024
+
+///|
+pub const HIGH_LEFT = 2048
+
+///|
+pub const HIGH_RIGHT = 4096
 
 ///|
 pub fn encode(

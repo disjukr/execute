@@ -36,6 +36,68 @@ pub fn Stream::new() -> Stream {
 }
 
 ///|
+fn encode_integer(
+  ins : @x86.Instruction,
+  next : UInt64,
+  opcode : Int32,
+  operation : Int32,
+  lhs : @x86.Operand,
+  rhs : @x86.Operand,
+) -> (UInt64, UInt64, UInt64) {
+  let mut detail = operation
+  let mut base = 0
+  let mut displacement = 0UL
+  let mut immediate = 0UL
+  let slow = (@tape.encode(@tape.STEP, ins.len), 0UL, 0UL)
+  let a = match lhs {
+    Reg(i) => i
+    High(i) => {
+      detail = detail | @tape.HIGH_LEFT
+      i
+    }
+    Mem(addr) if flat(addr) && (operation & @tape.FLAGS_ONLY) != 0 => {
+      detail = detail | @tape.MEMORY_LEFT
+      base = mode(addr)
+      displacement = bias(addr, next)
+      0
+    }
+    _ => return slow
+  }
+  let b = match rhs {
+    Reg(i) => i
+    High(i) => {
+      detail = detail | @tape.HIGH_RIGHT
+      i
+    }
+    Imm(x) => {
+      detail = detail | @tape.IMMEDIATE
+      immediate = x
+      0
+    }
+    Mem(addr) if flat(addr) => {
+      detail = detail | @tape.MEMORY_RIGHT
+      base = mode(addr)
+      displacement = bias(addr, next)
+      0
+    }
+    _ => return slow
+  }
+  (
+    @tape.encode(
+      opcode,
+      ins.len,
+      a~,
+      b~,
+      mode=base,
+      width=ins.bits / 8,
+      detail~,
+    ),
+    displacement,
+    immediate,
+  )
+}
+
+///|
 fn encode_action(
   ins : @x86.Instruction,
   pc : UInt64,
@@ -47,6 +109,40 @@ fn encode_action(
     return slow
   }
   match ins.op {
+    Binary(op, lhs, rhs) => {
+      let detail = match op {
+        Add => @tape.ADD
+        Sub => @tape.SUB
+        Adc => @tape.ADD | @tape.USE_CF
+        Sbb => @tape.SUB | @tape.USE_CF
+        And => @tape.AND
+        Test => @tape.AND | @tape.FLAGS_ONLY
+        Cmp => @tape.SUB | @tape.FLAGS_ONLY
+        Or => @tape.OR
+        Xor => @tape.XOR
+        _ => return slow
+      }
+      encode_integer(ins, next, @tape.ALU, detail, lhs, rhs)
+    }
+    Unary(op, dst) => {
+      let detail = match op {
+        Inc => @tape.ADD | @tape.KEEP_CF
+        Dec => @tape.SUB | @tape.KEEP_CF
+        Not => @tape.XOR | @tape.KEEP_FLAGS
+        Neg => @tape.SUB | @tape.NEGATE
+        _ => return slow
+      }
+      let x = if op is Not { @ir.mask(ins.bits) } else { 1UL }
+      encode_integer(ins, next, @tape.ALU, detail, dst, Imm(x))
+    }
+    Shift(kind, dst, count, None) if kind is (Left | Right | Arithmetic) => {
+      let detail = match kind {
+        Left => 0
+        Right => 1
+        _ => 2
+      }
+      encode_integer(ins, next, @tape.SHIFT, detail, dst, count)
+    }
     Jump(d) =>
       (
         @tape.encode(@tape.GO, n),
@@ -89,6 +185,54 @@ fn encode_action(
       )
     _ =>
       match prepare(ins, pc, next) {
+        Field(dst, high, src, shift, x, mask, sign, w) => {
+          let flags = (if src < 0 { @tape.IMMEDIATE } else { 0 }) |
+            (if high { @tape.HIGH_LEFT } else { 0 }) |
+            (if shift == 8 { @tape.HIGH_RIGHT } else { 0 })
+          (
+            @tape.encode(
+              @tape.FIELD,
+              n,
+              a=dst,
+              b=if src < 0 { 0 } else { src },
+              detail=flags | (w / 8),
+            ),
+            mask,
+            if src < 0 {
+              x
+            } else {
+              sign
+            },
+          )
+        }
+        Extend(dst, src, mask, sign, limit) =>
+          (
+            @tape.encode(
+              @tape.FIELD,
+              n,
+              a=dst,
+              b=src,
+              detail=if limit == 0xffffffffUL { 4 } else { 8 },
+            ),
+            mask,
+            sign,
+          )
+        ReadExtend(_, dst, base, d, bytes, sign, w, high) => {
+          let flags = @tape.MEMORY_RIGHT |
+            (if high { @tape.HIGH_LEFT } else { 0 })
+          (
+            @tape.encode(
+              @tape.FIELD,
+              n,
+              a=dst,
+              width=bytes,
+              mode=base,
+              detail=flags | (w / 8),
+            ),
+            d,
+            sign,
+          )
+        }
         Copy(dst, src, mask) =>
           (@tape.encode(@tape.COPY, n, a=dst, b=src), mask, 0UL)
         Set(dst, x) => (@tape.encode(@tape.SET, n, a=dst), x, 0UL)

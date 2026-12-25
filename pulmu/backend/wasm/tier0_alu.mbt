@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Slots in the interpreter function, private to one instruction.
+const T_SIGN = 18
+
+///|
+const T_MASK = 19
+
+///|
+const T_KIND = 20
+
+///|
+const T_CARRY = 21
+
+///|
+const T_RESULT = 22
+
+///|
+const T_TEMP = 23
+
+///|
+fn Code::t_detail(c : Code, mask : Int32) -> Unit {
+  c.t_word(44, mask.to_uint64())
+  c.op(0xa7)
+}
+
+///|
+fn Code::t_width(c : Code, shift : Int32) -> Unit {
+  // Shift a byte count directly into its bit-count position.
+  c.t_word(shift - 3, 120UL)
+  c.raw(b"\x42\x01\x7d")
+  c.set(T_SIGN)
+  c.raw(b"\x42\x7f\x42\x3f")
+  c.get(T_SIGN)
+  c.raw(b"\x7d\x88")
+  c.set(T_MASK)
+}
+
+///|
+fn Code::t_reg(c : Code, left : Bool) -> Unit {
+  c.t_get(if left { 8 } else { 16 })
+  c.t_word(if left { 44 + 11 - 3 } else { 44 + 12 - 3 }, 8UL)
+  c.op(0x88)
+}
+
+///|
+/// T_RESULT is already masked. A 32-bit write clears the high word.
+/// Narrow writes affect exactly their byte range, including AH..BH.
+fn Code::t_write(c : Code) -> Unit {
+  c.get(T_SIGN)
+  c.raw(b"\x42\x1f\x5a\x04\x40")
+  c.t_slot(8)
+  c.get(T_RESULT)
+  c.mem(0x37, 3, 0)
+  c.op(0x05)
+  c.get(T_SIGN)
+  c.raw(b"\x42\x0f\x51\x04\x40")
+  c.t_slot(8)
+  c.get(T_RESULT)
+  c.mem(0x3d, 1, 0)
+  c.op(0x05)
+  c.t_slot(8)
+  c.t_word(44 + 11, 1UL)
+  c.op(0x7c)
+  c.get(T_RESULT)
+  c.mem(0x3c, 0, 0)
+  c.raw(b"\x0b\x0b")
+}
+
+///|
+fn Code::t_szp(c : Code) -> Unit {
+  c.get(FRAME)
+  c.get(T_RESULT)
+  c.raw(b"\x50\xad")
+  c.mem(0x37, 3, @ir.ZF * 8)
+  c.get(FRAME)
+  c.get(T_RESULT)
+  c.get(T_SIGN)
+  c.op(0x88)
+  c.mem(0x37, 3, @ir.SF * 8)
+  c.get(FRAME)
+  c.get(T_RESULT)
+  c.lit(255UL)
+  c.raw(b"\x83\x7b\x42\x01\x83\x42\x01\x85")
+  c.mem(0x37, 3, @ir.PF * 8)
+}
+
+///|
+fn Code::t_clear(c : Code, slot : Int32) -> Unit {
+  c.get(FRAME)
+  c.lit(0UL)
+  c.mem(0x37, 3, slot * 8)
+}
+
+///|
+fn Code::t_field(c : Code, slow : Int32) -> Unit {
+  c.t_width(44)
+  c.t_detail(@tape.IMMEDIATE)
+  c.raw(b"\x04\x7e")
+  c.t_operand(2)
+  c.op(0x05)
+  c.t_detail(@tape.MEMORY_RIGHT)
+  c.raw(b"\x04\x7e")
+  c.t_address()
+  c.t_access(false, slow + 2)
+  c.get(T_DATA)
+  c.op(0x05)
+  c.t_reg(false)
+  c.t_operand(1)
+  c.raw(b"\x83\x0b")
+  // Zero-extension uses a zero sign bit.
+  c.t_operand(2)
+  c.tee(T_TEMP)
+  c.op(0x85)
+  c.get(T_TEMP)
+  c.raw(b"\x7d\x0b")
+  c.get(T_MASK)
+  c.op(0x83)
+  c.set(T_RESULT)
+  c.t_write()
+}
+
+///|
+fn Code::t_rhs(c : Code) -> Unit {
+  c.t_detail(@tape.IMMEDIATE)
+  c.raw(b"\x04\x7e")
+  c.t_operand(2)
+  c.op(0x05)
+  c.t_reg(false)
+  c.op(0x0b)
+}
+
+///|
+fn Code::t_arithmetic_flags(c : Code) -> Unit {
+  // Addition compares result and lhs. Subtraction compares lhs and
+  // rhs. Equality also carries (borrows) when the old carry was set.
+  c.t_detail(@tape.KEEP_CF)
+  c.raw(b"\x45\x04\x40")
+  c.get(FRAME)
+  c.get(T_KIND)
+  c.raw(b"\x50\x04\x7f")
+  c.get(T_RESULT)
+  c.get(T_LEFT)
+  c.op(0x54)
+  c.get(T_RESULT)
+  c.get(T_LEFT)
+  c.op(0x51)
+  c.get(T_CARRY)
+  c.raw(b"\xa7\x71\x72\x05")
+  c.get(T_LEFT)
+  c.get(T_RIGHT)
+  c.op(0x54)
+  c.get(T_LEFT)
+  c.get(T_RIGHT)
+  c.op(0x51)
+  c.get(T_CARRY)
+  c.raw(b"\xa7\x71\x72\x0b\xad")
+  c.mem(0x37, 3, @ir.CF * 8)
+  c.op(0x0b)
+  c.get(FRAME)
+  c.get(T_LEFT)
+  c.get(T_RIGHT)
+  c.op(0x85)
+  c.tee(T_TEMP)
+  c.get(T_RESULT)
+  c.raw(b"\x85\x42\x04\x88\x42\x01\x83")
+  c.mem(0x37, 3, @ir.AF * 8)
+  c.get(FRAME)
+  c.get(T_TEMP)
+  c.get(T_KIND)
+  c.raw(b"\x42\x01\x7d\x85")
+  c.get(T_RESULT)
+  c.get(T_LEFT)
+  c.raw(b"\x85\x83")
+  c.get(T_SIGN)
+  c.op(0x88)
+  c.mem(0x37, 3, @ir.OF * 8)
+}
+
+///|
+fn Code::t_alu(c : Code, slow : Int32) -> Unit {
+  c.t_width(24)
+  c.t_word(44, 7UL)
+  c.set(T_KIND)
+  c.t_detail(@tape.MEMORY_LEFT | @tape.MEMORY_RIGHT)
+  c.raw(b"\x04\x40")
+  c.t_address()
+  c.t_access(false, slow + 1)
+  c.op(0x0b)
+  c.t_detail(@tape.MEMORY_LEFT)
+  c.raw(b"\x04\x7e")
+  c.get(T_DATA)
+  c.op(0x05)
+  c.t_reg(true)
+  c.get(T_MASK)
+  c.raw(b"\x83\x0b")
+  c.set(T_LEFT)
+  c.t_detail(@tape.MEMORY_RIGHT)
+  c.raw(b"\x04\x7e")
+  c.get(T_DATA)
+  c.op(0x05)
+  c.t_rhs()
+  c.get(T_MASK)
+  c.raw(b"\x83\x0b")
+  c.set(T_RIGHT)
+  c.get(T_KIND)
+  c.raw(b"\x42\x02\x54\x04\x7e")
+  c.t_detail(@tape.NEGATE)
+  c.raw(b"\x04\x40")
+  c.get(T_LEFT)
+  c.set(T_RIGHT)
+  c.lit(0UL)
+  c.set(T_LEFT)
+  c.op(0x0b)
+  c.t_detail(@tape.USE_CF)
+  c.raw(b"\x04\x7e")
+  c.t_read(@ir.CF)
+  c.raw(b"\x05\x42\x00\x0b")
+  c.set(T_CARRY)
+  c.get(T_KIND)
+  c.raw(b"\x50\x04\x7e")
+  c.get(T_LEFT)
+  c.get(T_RIGHT)
+  c.op(0x7c)
+  c.get(T_CARRY)
+  c.raw(b"\x7c\x05")
+  c.get(T_LEFT)
+  c.get(T_RIGHT)
+  c.op(0x7d)
+  c.get(T_CARRY)
+  c.raw(b"\x7d\x0b")
+  c.get(T_MASK)
+  c.raw(b"\x83\x05")
+  for i in 2..<5 {
+    if i < 4 {
+      c.get(T_KIND)
+      c.lit(i.to_uint64())
+      c.raw(b"\x51\x04\x7e")
+    }
+    c.get(T_LEFT)
+    c.get(T_RIGHT)
+    c.op(0x83 + i - 2)
+    if i < 4 {
+      c.op(0x05)
+    }
+  }
+  c.raw(b"\x0b\x0b\x0b")
+  c.set(T_RESULT)
+  c.t_detail(@tape.FLAGS_ONLY)
+  c.raw(b"\x45\x04\x40")
+  c.t_write()
+  c.op(0x0b)
+  c.t_detail(@tape.KEEP_FLAGS)
+  c.raw(b"\x45\x04\x40")
+  c.t_szp()
+  c.get(T_KIND)
+  c.raw(b"\x42\x02\x54\x04\x40")
+  c.t_arithmetic_flags()
+  c.op(0x05)
+  c.t_clear(@ir.CF)
+  c.t_clear(@ir.AF)
+  c.t_clear(@ir.OF)
+  c.raw(b"\x0b\x0b")
+}
+
+///|
+fn Code::t_shift(c : Code) -> Unit {
+  c.t_width(24)
+  c.t_word(44, 7UL)
+  c.set(T_KIND)
+  c.t_reg(true)
+  c.get(T_MASK)
+  c.op(0x83)
+  c.set(T_LEFT)
+  c.t_rhs()
+  c.get(T_SIGN)
+  c.raw(b"\x42\x1f\x84\x83")
+  c.tee(T_RIGHT)
+  c.raw(b"\x50\x04\x40")
+  // A zero count still zero-extends a 32-bit destination.
+  c.get(T_LEFT)
+  c.set(T_RESULT)
+  c.op(0x05)
+  c.get(T_KIND)
+  c.raw(b"\x50\x04\x40")
+  c.get(T_LEFT)
+  c.get(T_RIGHT)
+  c.op(0x86)
+  c.get(T_MASK)
+  c.op(0x83)
+  c.set(T_RESULT)
+  // Including shifts by the full operand width, avoiding Wasm's
+  // implicit modulo on the negative shift when count > width.
+  c.get(T_SIGN)
+  c.raw(b"\x42\x01\x7c")
+  c.get(T_RIGHT)
+  c.op(0x7d)
+  c.tee(T_TEMP)
+  c.raw(b"\x42\x00\x53\x04\x7e\x42\x00\x05")
+  c.get(T_LEFT)
+  c.get(T_TEMP)
+  c.raw(b"\x88\x42\x01\x83\x0b")
+  c.set(T_CARRY)
+  c.op(0x05)
+  c.get(T_KIND)
+  c.raw(b"\x42\x02\x51\x04\x7e")
+  c.get(T_LEFT)
+  c.lit(1UL)
+  c.get(T_SIGN)
+  c.op(0x86)
+  c.tee(T_TEMP)
+  c.op(0x85)
+  c.get(T_TEMP)
+  c.op(0x7d)
+  c.tee(T_TEMP)
+  c.get(T_RIGHT)
+  c.raw(b"\x87\x05")
+  c.get(T_LEFT)
+  c.tee(T_TEMP)
+  c.get(T_RIGHT)
+  c.raw(b"\x88\x0b")
+  c.get(T_MASK)
+  c.op(0x83)
+  c.set(T_RESULT)
+  c.get(T_TEMP)
+  c.get(T_RIGHT)
+  c.raw(b"\x42\x01\x7d\x88\x42\x01\x83")
+  c.set(T_CARRY)
+  c.op(0x0b)
+  c.t_szp()
+  c.save(@ir.CF, T_CARRY)
+  c.t_clear(@ir.AF)
+  c.get(FRAME)
+  c.get(T_RIGHT)
+  c.raw(b"\x42\x01\x51\x04\x7e")
+  c.t_read(@ir.SF)
+  c.get(T_CARRY)
+  c.get(T_LEFT)
+  c.get(T_SIGN)
+  c.op(0x88)
+  c.get(T_KIND)
+  c.raw(b"\x50\x1b\x85\x05\x42\x00\x0b")
+  c.mem(0x37, 3, @ir.OF * 8)
+  c.op(0x0b)
+  c.t_write()
+}

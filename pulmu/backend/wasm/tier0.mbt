@@ -266,6 +266,9 @@ fn Code::t_push(c : Code, slow : Int32) -> Unit {
 fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
   match op {
     @tape.STEP => c.with_index(0x0c, slow)
+    @tape.ALU => c.t_alu(slow)
+    @tape.SHIFT => c.t_shift()
+    @tape.FIELD => c.t_field(slow)
     @tape.NOP => ()
     @tape.COPY => {
       c.t_slot(8)
@@ -375,8 +378,8 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
 ///|
 fn tier0_loop() -> Code {
   let c = Code::new()
-  // 5..15 i64, 16 non-null stream, 17 i32
-  c.raw(b"\x03\x0b\x7e\x01\x64\x01\x01\x7f")
+  // 5..15 i64, 16 non-null stream, 17 i32, 18..23 integer scratch
+  c.raw(b"\x04\x0b\x7e\x01\x64\x01\x01\x7f\x06\x7e")
   c.t_read(@ir.PC)
   c.set(T_PC)
   c.get(BUDGET)
