@@ -42,6 +42,10 @@ fn register_transfer(cache_offset : Int32) -> Code {
     c.lit(4095UL)
     c.raw(b"\x83\x7c")
     c.set(6)
+    // The tag covers ordinary private bytes. No calls inside this
+    // group can revoke a sole-reader lease before the last store.
+    c.with_index(0x23, MOVE_EXCLUSIVE)
+    c.raw(b"\x45\x04\x40")
     c.get(5)
     c.mem(0x29, 3, cache_offset.max(0) + 1024)
     c.set(5)
@@ -49,6 +53,7 @@ fn register_transfer(cache_offset : Int32) -> Code {
       c.sample_transfer(direction == 3)
     }
     c.spin(5, stamp=8)
+    c.op(0x0b)
     c.raw(b"\x03\x40")
     c.get(3)
     c.raw(b"\xa7\x41\x0f\x71")
@@ -97,7 +102,10 @@ fn register_transfer(cache_offset : Int32) -> Code {
       c.mem(0x29, 0, 0)
       c.mem(0x37, 3, 0)
     }
+    c.with_index(0x23, MOVE_EXCLUSIVE)
+    c.raw(b"\x45\x04\x40")
     c.unlock(5, scratch=8, stamp=8)
+    c.op(0x0b)
     c.raw(b"\x42\x01\x0f\x0b")
   }
   c.raw(b"\x42\x00\x0b")
