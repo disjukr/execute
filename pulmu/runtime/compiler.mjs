@@ -62,7 +62,8 @@ export class Compiler {
       "unrolledLoops","unrolledTrips","unrolledDeadWrites","nonCountedLoops",
       "shortLoops","largeLoops","effectLoops","changedCounters","restrictedLoops",
       "arrayLoops","alignedArrays","sampledArrays","skippedArrays","vectorReductions",
-      "recordPaths","recordBlocks","recordCalls","deadStores","recordLoops"];
+      "recordPaths","recordBlocks","recordCalls","deadStores","recordLoops",
+      "advisedBlocks","avoidedMixed","avoidedArrays","failedGuards","avoidedPaths"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))
@@ -182,11 +183,16 @@ export class Compiler {
   }
 
   compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false,
-    deopt = false, privateMemory = false, installed, hints, weights, across = false, regroup = false,
+    deopt = false, privateMemory = false, installed, hints, weights, advice, across = false, regroup = false,
     bindTemplates = false, planRegion = false } = {}) {
     const vm = this.#vm;
     if (hints) for (const hint of hints) vm.applyBaselineHint(hint);
     if (weights && vm.applyWeight) for (const weight of weights) vm.applyWeight(weight);
+    if (vm.applyAdvice) {
+      if (tier === 1 && advice === true) vm.applyAdvice(0);
+      else if (tier === 2 && advice instanceof Uint32Array && advice.length <= 128)
+        for (const word of advice) vm.applyAdvice(word);
+    }
     if (installed) for (const pc of installed) vm.installed(pc);
     for (const pc of entries) vm.entry(pc);
     if (follow === "observed") vm.observeBranches?.(Number(across && paged && tier <= 2), Number(regroup));

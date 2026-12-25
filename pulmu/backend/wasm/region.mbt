@@ -463,6 +463,7 @@ pub fn emit(
   maximum : UInt64,
   optimize~ : Bool = false,
   weights~ : Map[UInt64, @ir.BlockWeight]? = None,
+  advice~ : Map[UInt64, Int32]? = None,
   cache~ : @optimize.WorkerCache? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
   epoch_address~ : UInt64 = 0UL,
@@ -706,11 +707,37 @@ pub fn emit(
   let mut record_calls = 0
   let mut dead_stores = 0
   let mut record_loops = 0
+  let summary = if !optimize &&
+    advice is Some(_) &&
+    short_access &&
+    !across &&
+    relocate is Some(_) &&
+    blocks.length() <= 128 {
+    Some([])
+  } else {
+    None
+  }
+  let mut advised_blocks = 0
+  let mut avoided_mixed = 0
+  let mut avoided_arrays = 0
+  let mut failed_guards = 0
+  let mut avoided_paths = 0
   let mut measured_loops = 0
   let mut observed_trips = 0
   let mut sustained_loops = 0
   for index, block in blocks {
     c.pinned = false
+    let hint = if optimize { matching_advice(block, advice) } else { 0 }
+    let failed = hint < 0
+    let skip_integer = failed || (hint & (15 << 20)) != 0
+    let skip_record = failed || (hint != 0 && (hint & (1 << 28)) == 0)
+    let skip_array = failed || (hint & (1 << 30)) != 0
+    let mut mixed_result = 0
+    let mut array_refused = false
+    if hint != 0 {
+      advised_blocks += 1
+      failed_guards += failed.to_int()
+    }
     c.op(0x0b)
     // A self edge can stay in its own Wasm loop, bypassing the region
     // dispatch table. Other entries still have their usual labels.
@@ -775,11 +802,17 @@ pub fn emit(
       trips >= (if optimize { 8 } else { 16 }) &&
       !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
       block.steps.any(s => s.nodes.any(n => n is Check(_, _, _, _))) {
-      match @optimize.array_loop(block.steps) {
-        Ok(plan) => Some(plan)
-        Err(_) => {
-          skipped_arrays += 1
-          None
+      if skip_array {
+        avoided_arrays += 1
+        None
+      } else {
+        match @optimize.array_loop(block.steps) {
+          Ok(plan) => Some(plan)
+          Err(_) => {
+            array_refused = true
+            skipped_arrays += 1
+            None
+          }
         }
       }
     } else {
@@ -847,6 +880,14 @@ pub fn emit(
     }
     let depth = blocks.length() - index + 1 + cycle.to_int()
     if !cycle &&
+      skip_integer &&
+      path_count < 4 &&
+      paths is Some(_) &&
+      !(plans is Some(flow) && !flow[index].guards.is_empty()) {
+      avoided_paths += 1
+    }
+    if !cycle &&
+      !skip_integer &&
       path_count < 4 &&
       paths is Some(covered) &&
       !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
@@ -861,6 +902,7 @@ pub fn emit(
       c.integer_path(path, depth)
     } else if optimize &&
       !cycle &&
+      !skip_record &&
       short_access &&
       outline &&
       !across &&
@@ -1043,29 +1085,29 @@ pub fn emit(
         profile.get(block.pc) is Some(w) &&
         w.visits >= 32 &&
         w.size == block.steps.length() {
-        let (result, cached) = match reuse {
-          Some((_, facts)) => facts[index].mixed_plan()
-          None => (@optimize.mixed_block(block.steps), false)
-        }
-        if cached && mixed_skips is Some(skips) {
-          skips[9] += 1
-        }
-        match result {
-          Ok(plan) => Some(plan)
-          Err(reason) => {
-            if mixed_skips is Some(skips) {
-              let category = match reason {
-                Shape => 2
-                Barrier => 3
-                Address => 4
-                Extent => 5
-                Access => 6
-                Overlap => 7
-                Effect => 8
-              }
-              skips[category] += 1
+        if failed || ((hint >> 24) & 15) >= 2 {
+          avoided_mixed += 1
+          None
+        } else {
+          let (result, cached) = match reuse {
+            Some((_, facts)) => facts[index].mixed_plan()
+            None => (@optimize.mixed_block(block.steps), false)
+          }
+          if cached && mixed_skips is Some(skips) {
+            skips[9] += 1
+          }
+          match result {
+            Ok(plan) => {
+              mixed_result = 1
+              Some(plan)
             }
-            None
+            Err(reason) => {
+              mixed_result = rejection_code(reason)
+              if mixed_skips is Some(skips) {
+                skips[mixed_result] += 1
+              }
+              None
+            }
           }
         }
       } else {
@@ -1299,6 +1341,20 @@ pub fn emit(
         dirty[slot] = true
       }
     }
+    if summary is Some(words) &&
+      relocate is Some((base, _)) &&
+      block.pc - base < 4096UL &&
+      block.steps.length() < 256 {
+      words.push(
+        summary_word(
+          block,
+          (block.pc - base).to_int(),
+          mixed_result,
+          cycle,
+          array_refused,
+        ),
+      )
+    }
     // The committed PC is compared by link, including after a POP of
     // an overwritten return address. Never bypass an independent guard.
     let exit = if returns is Some(sites) &&
@@ -1427,6 +1483,11 @@ pub fn emit(
     mark(81, record_calls)
     mark(82, dead_stores)
     mark(83, record_loops)
+    mark(84, advised_blocks)
+    mark(85, avoided_mixed)
+    mark(86, avoided_arrays)
+    mark(87, failed_guards)
+    mark(88, avoided_paths)
     mark(6, 0)
   }
   let wasm = c.finish(
@@ -1442,6 +1503,7 @@ pub fn emit(
     } else {
       None
     },
+    summary~,
   )
   if measure is Some(mark) {
     mark(7, 0)

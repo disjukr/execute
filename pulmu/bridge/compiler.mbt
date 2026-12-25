@@ -7,6 +7,7 @@ priv struct Translation {
   starts : Array[UInt64]
   mut observed : Map[UInt64, Ref[Int32]]?
   mut weights : Map[UInt64, @ir.BlockWeight]?
+  mut advice : Map[UInt64, Int32]?
   mut neighbor : ((UInt64) -> @ir.Image?)?
   mut leaf : ((UInt64) -> @ir.Image?)?
   mut borrowed : Array[UInt64]?
@@ -21,6 +22,7 @@ let product : Translation = {
   starts: [],
   observed: None,
   weights: None,
+  advice: None,
   neighbor: None,
   leaf: None,
   borrowed: None,
@@ -55,6 +57,19 @@ pub fn apply_weight(word : UInt64) -> Unit {
     product.weights = Some(Map([]))
   }
   product.weights.unwrap()[session.image.base + (word & 4095UL)] = weight
+}
+
+///|
+/// Zero requests a short plan summary from a baseline. Nonzero words
+/// belong only to the following promotion, even on a worker cache hit.
+#export_name("applyAdvice")
+pub fn apply_advice(word : Int32) -> Unit {
+  if product.advice is None {
+    product.advice = Some(Map([]))
+  }
+  if word != 0 {
+    product.advice.unwrap()[session.image.base + (word & 4095).to_uint64()] = word
+  }
 }
 
 ///|
@@ -178,6 +193,8 @@ pub fn compile(
   observe_compile.val = None
   let weights = product.weights
   product.weights = None
+  let advice = product.advice
+  product.advice = None
   if measure is Some(mark) {
     mark(0, 0)
   }
@@ -373,6 +390,7 @@ pub fn compile(
       blocks,
       maximum,
       weights~,
+      advice~,
       cache~,
       optimize=tier >= 2,
       measure~,

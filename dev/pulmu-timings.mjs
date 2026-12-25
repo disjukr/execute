@@ -16,7 +16,9 @@ function compilerDecisions(stats) {
       x87Groups,hoisted,inductions,sampledLoops,sustainedLoops,unrolledLoops,unrolledDeadWrites,
       arrayLoops:m.arrayLoops,alignedArrays:m.alignedArrays,sampledArrays:m.sampledArrays,
       vectorReductions:m.vectorReductions,recordPaths:m.recordPaths,recordBlocks:m.recordBlocks,
-      recordCalls:m.recordCalls,deadStores:m.deadStores,recordLoops:m.recordLoops});
+      recordCalls:m.recordCalls,deadStores:m.deadStores,recordLoops:m.recordLoops,
+      advisedBlocks:m.advisedBlocks,avoidedMixed:m.avoidedMixed,avoidedArrays:m.avoidedArrays,
+      avoidedPaths:m.avoidedPaths,failedGuards:m.failedGuards});
     for (const [pass,reasons] of [
       ["mixed",["mixedPolicy","mixedCold","mixedShape","mixedBarrier","mixedAddress","mixedExtent",
         "mixedAccess","mixedOverlap","mixedEffect"]],

@@ -234,6 +234,7 @@ fn Code::finish(
   private_memory : Bool,
   contract : (Int32, Int32)?,
   indexed : Array[@cfg.Block]?,
+  summary~ : Array[Int32]? = None,
 ) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
@@ -512,6 +513,18 @@ fn Code::finish(
         for i in 0..<4 {
           m.op((delta >> (i * 8)) & 255)
         }
+      }
+    }
+  }
+  if summary is Some(words) && !words.is_empty() {
+    // A separate, optional section leaves the frame ABI unchanged.
+    // Read only on promotion. Consumers never trust a word for safety.
+    m.op(0)
+    m.uint(14 + words.length() * 4)
+    m.raw(b"\x0cpulmu:advice\x01")
+    for word in words {
+      for i in 0..<4 {
+        m.op((word >> (i * 8)) & 255)
       }
     }
   }

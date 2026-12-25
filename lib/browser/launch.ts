@@ -148,6 +148,11 @@ interface PulmuMetrics {
   recordCalls?:number;
   deadStores?:number;
   recordLoops?:number;
+  advisedBlocks?:number;
+  avoidedMixed?:number;
+  avoidedArrays?:number;
+  failedGuards?:number;
+  avoidedPaths?:number;
   workerStarts?:number;
   startupMs?:number;
   coldJobs?:number;

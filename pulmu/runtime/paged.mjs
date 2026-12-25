@@ -920,6 +920,7 @@ export class PagedCpu {
       forecast={costMs:this.#cost,savedMs:work*16e-6};
     }
     const request = { ...profile, ...input, weights, forecast, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
+    if (region.channel?.promote) request.advice = true;
     this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
       if (!this.#accept(pc, base, region, { module, starts, wasmBytes, deopt:true, tier:1, compileMs:planMs + compileMs,
         weights:region.channel?.promote ? weights : undefined, sites, indirect, cache }, true)) return false;
