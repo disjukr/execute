@@ -337,8 +337,15 @@ displacements and immediates. Both decoders use the x86 opcode definitions.
 The planner stops at a control transfer, terminal event, decode error
 or the end of the starting page. Each entry has an independent visit
 count. Overlapping entries share a limit of 4,096 prepared instructions
-per page. Reclaiming the instruction sequences preserves heat, observed
-targets and branch counts.
+per page. Reclaiming the instruction sequences at this limit preserves
+heat, observed targets and branch counts.
+
+When changing active pages, the runtime [checks for a sweep](runtime/paged.mjs)
+every four seconds. The [engine](engine/registry.mbt) drops decoded pages
+that went unused for a full interval, including their operands and local
+branch history. Visit counters and installed JIT entries survive a sweep.
+Parking a CPU can drop all its decoded pages immediately. Neither operation
+changes when code is checked for writes and mapping changes.
 
 At build time the [generator](generator/handler.mbt) feeds representative
 [instruction forms](generator/prototypes.mbt) to the shared IR lifter.

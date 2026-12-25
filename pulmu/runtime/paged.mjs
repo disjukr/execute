@@ -618,7 +618,10 @@ export class PagedCpu {
       const now = performance.now();
       if (this.#sweep === undefined || now >= this.#sweep) {
         if (this.#sweep !== undefined) this.trimCold();
-        this.#sweep = now + 250;
+        // Re-decoding active code after brief gaps costs more than
+        // retaining it for another sweep. Code validation is independent
+        // of the timer. park() drops decoded blocks when a worker waits.
+        this.#sweep = now + 4000;
       }
     }
     // A Wasm chain can finish in a different Tier 0 page without a
