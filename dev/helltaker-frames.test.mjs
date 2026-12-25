@@ -1,15 +1,52 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {test} from "node:test";
+import {runInNewContext} from "node:vm";
 import {measurementOptions,openingScene,puzzlePosition} from "./helltaker-frames.mjs";
-import {launchOrder,parseEngine,summarizeRounds} from "./bench-helltaker.mjs";
+import {launchOrder,parseEngine,profileCompiler,replayWorker,summarizeRounds} from "./bench-helltaker.mjs";
 
 test("only a background Pulmu compiler accepts a positive worker cap",()=>{
   assert.deepEqual(parseEngine("two=worker@2=a=b"),{label:"two",mode:"worker",maxWorkers:2,path:"a=b"});
   assert.equal(parseEngine("automatic=promote=build").maxWorkers,undefined);
   assert.equal(parseEngine("ref=kwemu-nojit=build").mode,"kwemu-nojit");
+  assert.equal(parseEngine("history=profile=build").mode,"profile");
+  assert.equal(parseEngine("packs=profile-aot@2=build").maxWorkers,2);
   for (const mode of ["kwemu@1","kwemu-nojit@1","tier0@1","module@1","worker@-1","worker@0","promote@2.5","full@9007199254740992"])
     assert.throws(()=>parseEngine("bad="+mode+"=build"));
+});
+
+test("the AOT replay requires a pack matching the embedded compiler",()=>{
+  const worker=(pages,suffix="")=>Buffer.from("const pulmuManifest = "+JSON.stringify({pages})+";\n"+suffix);
+  const routes={application:[["key",1]]};
+  const valid=worker(routes);
+  assert.equal(replayWorker(valid),valid);
+  for (const input of [worker(),worker({application:[]}),worker(routes,"delete pulmuManifest.pages;")])
+    assert.throws(()=>replayWorker(input),/requires an enabled/);
+});
+
+test("the profile compiler preserves live hints without reading or writing persistent code",async()=>{
+  const source=readFileSync(new URL("../lib/process/pulmu-compiler-worker.js",import.meta.url),"utf8");
+  assert.throws(()=>profileCompiler(""),/Runtime lacks/);
+  const events=[];
+  const send=runInNewContext(profileCompiler(source)+"\nonmessage",{
+    createPulmuPageCache(){return {};},
+    createPulmuOptimizer:()=>({hints,disk})=>{
+      events.push(["compile",...hints,disk]);
+      return {starts:[0],wasm:new Uint8Array(1)};
+    },
+    resolvePulmuInput(){return {resolved:true};},
+    restorePulmuPage(){events.push("read");},
+    storePulmuPage(){events.push("write");},
+    postMessage:message=>events.push(structuredClone(message)),
+    pulmuBuild:"test",
+  });
+  await send({data:{kind:"pulmuInit"}});
+  await send({data:{id:1,disk:["image",0],hints:[9,31]}});
+  assert.deepEqual(events,[
+    ["compile",9,31,undefined],
+    {id:1,resolved:true,starts:[0]},
+  ]);
 });
 
 test("comparison rounds balance positions and adjacent pairs across even and odd engine counts",()=>{

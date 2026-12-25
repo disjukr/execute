@@ -137,11 +137,12 @@ export function appServer(runtime,{inputs,manifest},overrides) {
     const root=join(runtime,folder);
     walk(root,()=>true,(name,file)=>routes.set(folder+"/"+name,file));
   }
-  if (overrides) for (const [name,bytes] of overrides) {
+  function setAsset(name,bytes) {
     const route="assets/"+name;
     if (!routes.has(route) || !Buffer.isBuffer(bytes)) throw Error("Invalid runtime override "+name);
     routes.set(route,bytes);
   }
+  if (overrides) for (const [name,bytes] of overrides) setAsset(name,bytes);
   const prefix="/"+randomUUID()+"/";
   const server=createServer((req,res)=>{
     if (req.method!=="GET" || req.headers.host!=="127.0.0.1:"+server.address().port || !req.url.startsWith(prefix))
@@ -173,7 +174,7 @@ export function appServer(runtime,{inputs,manifest},overrides) {
     res.on("close",()=>stream.destroy());
     stream.pipe(res);
   });
-  return {server,entry:prefix+page};
+  return {server,entry:prefix+page,setAsset};
 }
 
 if (import.meta.main) {

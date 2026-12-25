@@ -127,6 +127,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
       if (i>1) {
         await call("Page.navigate",{url:"about:blank"});
         await until(()=>evaluate("location.href==='about:blank'"));
+        options.beforeRepeat?.(i);
       }
       console.log("Launch",i,"of",repeat);
       await call("Page.navigate",{url});

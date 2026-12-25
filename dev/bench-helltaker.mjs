@@ -50,13 +50,41 @@ export function summarizeRounds(labels,rounds,repeat) {
 }
 
 export function parseEngine(spec) {
-  const parts=/^([a-zA-Z0-9_-]+)=(kwemu|kwemu-nojit|tier0|sync|module|worker|promote|aot|full)(?:@([1-9]\d*))?=(.+)$/.exec(spec);
+  const parts=/^([a-zA-Z0-9_-]+)=(kwemu|kwemu-nojit|tier0|sync|module|worker|promote|aot|full|profile|profile-aot)(?:@([1-9]\d*))?=(.+)$/.exec(spec);
   if (!parts) throw Error("Expected --engine NAME=MODE=DIR");
   const [,label,mode,limit,path]=parts;
   const maxWorkers=limit && Number(limit);
-  if (limit && (!Number.isSafeInteger(maxWorkers) || !["worker","promote","aot","full"].includes(mode)))
+  if (limit && (!Number.isSafeInteger(maxWorkers) || !["worker","promote","aot","full","profile","profile-aot"].includes(mode)))
     throw Error("Invalid compiler worker limit");
   return {label,mode,maxWorkers,path};
+}
+
+// Keep IndexedDB history and asynchronous promotion active, but never
+// restore or persist compiled bodies during a profile comparison.
+export function profileCompiler(source) {
+  const ack="const ack=resolvePulmuInput(windows,data);";
+  if (source.split(ack).length!==2 || !source.includes("data.disk && await restorePulmuPage") ||
+      !source.includes("data.disk && result.wasm"))
+    throw Error("Runtime lacks separate executable profiles and compiled pages");
+  return source.replace(ack,ack+"\n    delete data.disk;");
+}
+
+// A live-CPU overlay invalidates old packs. Refuse an AOT comparison
+// with such a build, even if its original manifest is still in the file.
+export function replayWorker(source) {
+  const tables=[...source.toString().matchAll(/^const pulmuManifest = (.+);$/gm)];
+  if (tables.length!==1 || source.includes("delete pulmuManifest.pages;") ||
+      !Object.values(JSON.parse(tables[0][1]).pages??{}).some(rows=>rows.length))
+    throw Error("profile-aot requires an enabled Pulmu CPU pack");
+  return source;
+}
+
+function compilerCap(source,maxWorkers) {
+  if (!maxWorkers) return source;
+  const target="onJob:tracePool}) : undefined;";
+  if (!source.includes("Math.min(maxWorkers, available,") || source.toString().split(target).length!==2)
+    throw Error("Runtime lacks a configurable compiler pool");
+  return Buffer.from(source.toString().replace(target,"maxWorkers:"+maxWorkers+", "+target));
 }
 
 function prepare(spec) {
@@ -68,18 +96,23 @@ function prepare(spec) {
     interpreter:mode==="kwemu-nojit",
     tier0:mode==="tier0","tier1-mode":["sync","module","worker"].includes(mode) ? mode : undefined,
   });
-  if (maxWorkers) {
-    const name="server-worker.js",source=(override.get(name)??readFileSync(file(name))).toString();
-    const target="onJob:tracePool}) : undefined;";
-    if (!source.includes("Math.min(maxWorkers, available,") || source.split(target).length!==2)
-      throw Error("Runtime lacks a configurable compiler pool");
-    override.set(name,Buffer.from(source.replace(target,"maxWorkers:"+maxWorkers+", "+target)));
+  // Both study modes learn with the very same packs disabled. The
+  // browser keeps that origin's history through the next navigation.
+  const name="server-worker.js";
+  if (maxWorkers) override.set(name,compilerCap(override.get(name)??readFileSync(file(name)),maxWorkers));
+  if (mode==="profile" || mode==="profile-aot") {
+    const worker="pulmu-compiler-worker.js";
+    const source=override.get(worker)??readFileSync(file(worker));
+    override.set(worker,Buffer.from(profileCompiler(source.toString())));
   }
+  const replay=mode==="profile-aot" ? compilerCap(replayWorker(readFileSync(file(name))),maxWorkers) : undefined;
   const hash=createHash("sha256");
-  for (const name of ["process.wasm","server-worker.js","process-worker.js","run.js","pulmu-compiler-worker.js"]) {
+  for (const name of ["process.wasm","server-worker.js","process-worker.js","process-services.js","threads.js",
+    "run.js","pulmu-compiler-worker.js"]) {
     if (override.has(name) || existsSync(file(name))) hash.update(name).update(override.get(name)??readFileSync(file(name)));
   }
-  return {root,override,config:{label,mode,maxWorkers,sha256:hash.digest("hex")}};
+  if (replay) hash.update("replay").update(replay);
+  return {root,override,replay,config:{label,mode,maxWorkers,sha256:hash.digest("hex")}};
 }
 
 const json=value=>JSON.stringify(value,null,2)+"\n";
@@ -94,7 +127,8 @@ async function main() {
     console.log("node dev/bench-helltaker.mjs --engine NAME=MODE=DIR --engine NAME=MODE=DIR --out DIR\n"+
       "  [--game DIR] [--rounds N] [--repeat N] [--measure SECONDS] [--trace-pulmu] [--resume]\n"+
       "Modes include kwemu, kwemu-nojit, tier0, sync, module, worker, promote, aot and full. The first engine is the reference.\n"+
-      "Append @N to worker, promote, aot or full to cap concurrent compilers, e.g. --engine two=worker@2=DIR.");
+      "Use profile and profile-aot with --repeat 2 for history replay without a compiled page cache. Only profile-aot enables packs after launch 1.\n"+
+      "Append @N to a background mode to cap concurrent compilers, e.g. --engine two=worker@2=DIR.");
     return;
   }
   const {out,game}=values, count=Number(values.rounds??4);
@@ -105,6 +139,8 @@ async function main() {
   if (new Set(labels.map(name=>name.toLowerCase())).size!==labels.length) throw Error("Duplicate engine label");
   const options={puzzle:true,measure:values.measure??"5",repeat:values.repeat,"trace-pulmu":!!values["trace-pulmu"]};
   const sample=measurementOptions(options);
+  if (sample.repeat<2 && engines.some(e=>e.config.mode==="profile-aot"))
+    throw Error("profile-aot requires --repeat 2 or more");
   const data=helltakerInputs({game});
   const inputsHash=createHash("sha256").update(json(data.manifest.files));
   for (const file of data.inputs) if (/\.(dll|exe)$/i.test(file)) inputsHash.update(readFileSync(file));
@@ -123,7 +159,7 @@ async function main() {
   for (let i=0;i<count;++i) {
     const rows=Object.create(null);
     let changed=false;
-    for (const {root,override,config:{label,mode}} of launchOrder(engines,i)) {
+    for (const {root,override,replay,config:{label,mode}} of launchOrder(engines,i)) {
       const dir=join(out,"round-"+(i+1),"engine-"+label);
       const path=join(dir,"completed.json");
       if (existsSync(path)) {
@@ -132,8 +168,11 @@ async function main() {
       }
       console.log("Round",i+1,"of",count,label);
       changed=true;
-      const inputs={...data,manifest:{...data.manifest,pulmu:mode==="promote" || mode==="full"}};
-      const reports=await measureHelltaker(appServer(root,inputs,override),{...options,out:dir},sample);
+      const pulmu=["promote","full","profile","profile-aot"].includes(mode);
+      const inputs={...data,manifest:{...data.manifest,pulmu}};
+      const app=appServer(root,inputs,override);
+      const beforeRepeat=replay && (()=>app.setAsset("server-worker.js",replay));
+      const reports=await measureHelltaker(app,{...options,out:dir,beforeRepeat},sample);
       rows[label]=reports.map(({frames,...row})=>row);
       summarizeRounds([label],[rows],sample.repeat);
       writeFileSync(path,json(rows[label]),{flag:"wx"});

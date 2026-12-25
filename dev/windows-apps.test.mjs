@@ -428,6 +428,25 @@ test("a live CPU launch keeps matching packs and isolates a changed compiler fro
   assert.equal(readFileSync(js,"utf8"),"const pulmuManifest = {pages:{old:1}};");
 });
 
+test("a repeat launch can change a registered asset on the same origin",async t=>{
+  const {root,file}=setup(t);
+  file("tests/windows-apps.html");
+  file("demo/demo.js");
+  const name="server-worker.js",original=file("assets/"+name,"normal");
+  const {server,entry,setAsset}=appServer(root,{inputs:[],manifest:{}},new Map([[name,Buffer.from("cold")]]));
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>{server.closeAllConnections();server.close();});
+  const url=new URL("../assets/"+name,new URL(entry,"http://127.0.0.1:"+server.address().port));
+  const cold=await fetch(url);
+  assert.equal(cold.headers.get("cache-control"),"no-store");
+  assert.equal(await cold.text(),"cold");
+  assert.throws(()=>setAsset("missing",Buffer.alloc(0)),/Invalid runtime override/);
+  assert.throws(()=>setAsset(name,"other"),/Invalid runtime override/);
+  setAsset(name,Buffer.from("replay"));
+  assert.equal(await (await fetch(url)).text(),"replay");
+  assert.equal(readFileSync(original,"utf8"),"normal");
+});
+
 test("isolated Blender restricts the guest page and its workers to local assets",async t=>{
   const {root,file}=setup(t);
   file("tests/windows-apps.html");
