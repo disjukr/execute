@@ -488,7 +488,7 @@ pub fn keep_page(epoch : UInt64, bind_templates : Bool) -> Unit {
     }
     let page = l.ensure(session.image.base, epoch)
     page.image = Some(session.image)
-    page.warm = if session.image.long_mode {
+    page.warm = if session.image.long_mode || l.direct is Some(_) {
       Some(@interpreter.WarmPage::new(session.image, page.visits))
     } else {
       None

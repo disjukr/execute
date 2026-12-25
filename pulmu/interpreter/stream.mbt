@@ -465,18 +465,29 @@ fn Stream::decode(
       Decoded(ins) => at + ins.len.to_uint64()
       Lifted(step) => step.next
     }
+    // The scalar register operations are mode-independent. Compatibility
+    // addressing and stack operations fail the flat/64-bit guards and
+    // use a checked step. Let that step also handle EIP wrapping to zero.
     let (word, a, b) = match fetched {
-      Decoded(ins) if image.long_mode => encode_action(ins, at, next)
+      Decoded(ins) if image.long_mode || next <= 0xffffffffUL =>
+        encode_action(ins, at, next)
       _ => (@tape.encode(@tape.STEP, (next - at).to_int()), 0UL, 0UL)
     }
     words.push(word)
-    words.push(a)
+    let opcode = (word & 255UL).to_int()
+    words.push(
+      if !image.long_mode && (opcode == @tape.GO || opcode == @tape.BRANCH) {
+        a & 0xffffffffUL
+      } else {
+        a
+      },
+    )
     words.push(b)
     if fetched is Decoded(ins) && ins.op is (Ret(_) | Indirect(_, _)) {
       indirect = true
       returns = ins.op is Ret(_)
     }
-    if (word & 255UL) == @tape.STEP.to_uint64() {
+    if opcode == @tape.STEP {
       let step = image.resolve(at, fetched, retain, None)
       if step.branches || step.event is Some(_) {
         break
