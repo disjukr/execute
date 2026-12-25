@@ -117,7 +117,7 @@ export async function instrumentWorkers(source, destination) {
     ["\n  close();","\n  profile.flush(true); close();"],
   ]);
   await patch("run.js",[
-    ["const result=core.step();","const result=core.step(); if (!result) options.timing?.profile.service(core.pc());"],
+    ["const result=step();","const result=step(); if (!result) options.timing?.profile.service(core.pc());"],
     ["readingLoader || !options.thread || !core.NtCurrentTeb", "readingLoader || !core.NtCurrentTeb"],
     ["finally { options.timing?.pause(); }",
      "finally { options.timing?.pause(); } options.timing?.profile.sample(core.pc(),location);"],
