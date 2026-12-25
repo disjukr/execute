@@ -152,6 +152,8 @@ pub const KEEP_CF = 16
 pub const USE_CF = 32
 
 ///|
+/// Retain the incoming flags. For a register ALU, a nonzero mode
+/// limits this to slices longer than that many instructions.
 pub const KEEP_FLAGS = 64
 
 ///|

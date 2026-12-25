@@ -127,6 +127,9 @@ fn Snapshot::build(self : Snapshot, pc : UInt64, count : Ref[Int32]) -> Block {
     group_transfers(code)
   }
   let group = batch(code, pc, exit, leases)
+  if group is None && code.length() > 3 {
+    plan_flags(code)
+  }
   {
     pc,
     tail: at,
@@ -217,5 +220,103 @@ fn Block::successor(self : Block, image : Snapshot) -> UInt64? {
     Indirect(_) | Return if image.history.history(self.tail) is Some(h) =>
       h.frequent()
     _ => None
+  }
+}
+
+///|
+/// Return the overwrite bound on a prepared register ALU. The
+/// inspection surface is stripped from the production engine.
+#export_name("inspectFlagDistance")
+pub fn inspect_flag_distance(offset : Int32, index : Int32) -> Int32 {
+  guard selected.val is Some({ image: Some(image), .. }) &&
+    image.block(offset) is Some(b) &&
+    index >= 0 &&
+    index < b.words.length() / 3 else {
+    return -1
+  }
+  let word = b.words[index * 3]
+  if kind(word) == @tape.ALU && (detail(word) & @tape.KEEP_FLAGS) != 0 {
+    base_reg(word)
+  } else {
+    -1
+  }
+}
+
+///|
+/// EFLAGS bits read by CMOVcc and SETcc. Inverting a condition does
+/// not change which flags it needs.
+fn condition_flags(cc : Int32) -> Int32 {
+  match cc & 14 {
+    0 => 0x800
+    2 => 0x001
+    4 => 0x040
+    6 => 0x041
+    8 => 0x080
+    10 => 0x004
+    12 => 0x880
+    _ => 0x8c0
+  }
+}
+
+///|
+/// Walk the register-only stretches of one decoded block backwards.
+/// Every exit, call, unclassified handler and possible fault observes
+/// all six arithmetic flags. The bound covers every dead flag, even if
+/// several different partial writes must run to kill the entire set.
+fn plan_flags(code : FixedArray[UInt64]) -> Unit {
+  let all = 0x8d5
+  let mut live = all
+  let mut bound = code.length()
+  for i = code.length() - 3; i >= 0; i = i - 3 {
+    let word = code[i]
+    let op = kind(word)
+    let bits = detail(word)
+    let register = (bits & (@tape.MEMORY_LEFT | @tape.MEMORY_RIGHT)) == 0
+    let writes = match op {
+      @tape.ALU if register => {
+        if (bits & @tape.KEEP_FLAGS) != 0 {
+          continue
+        }
+        let writes = if (bits & @tape.KEEP_CF) != 0 { all - 1 } else { all }
+        if (live & writes) == 0 {
+          // A register ALU has no address. Use its 12 mode bits for
+          // the distance to the last required overwrite. The first
+          // and last starts lie in one 4 KiB window.
+          let distance = (bound - i) / 3
+          code[i] = word |
+            (@tape.KEEP_FLAGS.to_uint64() << 44) |
+            (distance.to_uint64() << 32)
+        }
+        writes
+      }
+      @tape.TEST_REG => all
+      @tape.PRODUCT if register => 0x801
+      @tape.SHIFT if register => {
+        // CL can be zero. Only a known nonzero count kills the flags.
+        let mask = if bytes(word) == 8 { 63UL } else { 31UL }
+        if (bits & @tape.IMMEDIATE) == 0 || (code[i + 2] & mask) == 0UL {
+          continue
+        }
+        all
+      }
+      @tape.SETCC | @tape.CMOV if register => {
+        live = live | condition_flags(bits)
+        continue
+      }
+      @tape.FIELD if register => continue
+      @tape.COPY | @tape.SET | @tape.NOP | @tape.ADDR => continue
+      _ => {
+        live = all
+        continue
+      }
+    }
+    let preserved = all ^ writes
+    if (live & preserved) == preserved {
+      bound = i
+    }
+    live = live & preserved
+    if op == @tape.ALU && (bits & @tape.USE_CF) != 0 {
+      live = live | 1
+    }
   }
 }

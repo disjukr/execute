@@ -251,8 +251,16 @@ fn Code::t_alu(c : Code, slow : Int32) -> Unit {
   c.raw(b"\x45\x04\x40")
   c.t_write()
   c.op(0x0b)
+  // KEEP_FLAGS is unconditional for NOT (distance zero). An elided
+  // producer must publish its real flags if this slice can finish
+  // before the overwrites. Neither case can feed a fused branch.
   c.t_detail(@tape.KEEP_FLAGS)
-  c.raw(b"\x45\x04\x40")
+  c.raw(b"\x04\x40")
+  c.get(FUEL)
+  c.t_word(32, 4095UL)
+  c.op(0x56)
+  c.with_index(0x0d, slow + 2)
+  c.op(0x0b)
   c.t_szp()
   c.get(T_KIND)
   c.raw(b"\x42\x02\x54\x04\x40")
@@ -261,7 +269,7 @@ fn Code::t_alu(c : Code, slow : Int32) -> Unit {
   c.t_clear(@ir.CF)
   c.t_clear(@ir.AF)
   c.t_clear(@ir.OF)
-  c.raw(b"\x0b\x0b")
+  c.op(0x0b)
   c.t_follow_zero()
 }
 
