@@ -12,11 +12,11 @@ const unsigned = n => BigInt.asUintN(64, n);
 // The optional Tier 1 reader follows the final order of pulmu:advice.
 // Read it only at promotion. Count completed transfers, excluding any
 // short prefix, and scale both branch counts by the same factor.
-function observedTransfers({module,read}, order) {
+function observedTransfers({module,read}, order, version=order ? 2 : 1) {
   const sections=WebAssembly.Module.customSections(module,"pulmu:advice");
   if (sections.length!==1) return;
   const data=new DataView(sections[0]);
-  if (data.byteLength<5 || data.byteLength>513 || data.byteLength%4!==1 || data.getUint8(0)!==(order ? 2 : 1)) return;
+  if (data.byteLength<5 || data.byteLength>513 || data.byteLength%4!==1 || data.getUint8(0)!==version) return;
   const rows=[], advice=order && [];
   for (let i=1;i<data.byteLength;i+=4) {
     const word=data.getUint32(i,true), key=word&4095, size=(word>>>12)&255;
@@ -36,6 +36,30 @@ function observedTransfers({module,read}, order) {
   if (!rows.length) return;
   const weights=BigUint64Array.from(rows);
   return order ? {advice:Uint32Array.from(advice), weights} : weights;
+}
+
+// A later join can combine independently promoted modules. Recover
+// only the counters belonging to each still installed baseline. A page
+// offset is meaningful within that reader, never across instances.
+function joinedTransfers(roots, regions, readers) {
+  const byReader = new Map();
+  for (let i = 0; i < roots.length; ++i) {
+    const pc = roots[i];
+    const run = regions.get(pc & MASK).entries.get(pc)?.baselines?.get(pc);
+    const observer = run && readers.get(run);
+    if (!observer) continue;
+    let order = byReader.get(observer);
+    if (!order) byReader.set(observer, order = Object.create(null));
+    order[Number(pc & 4095n)] = i;
+  }
+  const advice = [], weights = [];
+  for (const [observer, order] of byReader) {
+    const row = observedTransfers(observer, order, 1);
+    if (!row) continue;
+    advice.push(...row.advice);
+    weights.push(...row.weights);
+  }
+  if (advice.length) return {advice:Uint32Array.from(advice), weights:BigUint64Array.from(weights)};
 }
 
 // The optional layout records frame I/O, Wasm locals and the signed
@@ -216,6 +240,7 @@ export class PagedCpu {
   #measured = false;
   #trials = 0;
   #reverted = 0;
+  #joinedReaders;
   #joinsRequested = 0;
   #joinsInstalled = 0;
   #joinCompileMs = 0;
@@ -714,6 +739,10 @@ export class PagedCpu {
         arg:this.#engine.boundValue(base,start,false),
       } : previous.run;
       (entry.baselines ??= new Map()).set(start, baseline);
+      // The retained entry keeps its own counters alive. Releasing
+      // the last recovery binding also releases its reader.
+      if (this.#offload && entry.blocks && previous.observer)
+        (this.#joinedReaders ??= new WeakMap()).set(baseline, previous.observer);
     }
     if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
     region.failures?.delete(start);
@@ -1141,6 +1170,10 @@ export class PagedCpu {
       const plan = {blocks:roots};
       this.#regionEdges(plan);
       const message = this.#regionJob(origin, chunks, roots, plan.edges, tier === 1 ? "tier1" : "tier2");
+      if (tier === 2 && this.#joinedReaders) {
+        const info = joinedTransfers(roots, chunks, this.#joinedReaders);
+        if (info) Object.assign(message, info);
+      }
       // A merge is optional. Leave both installed bodies runnable,
       // including their remaining promotion budgets and measurements.
       one.joining = two.joining = true;

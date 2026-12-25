@@ -477,7 +477,8 @@ reader reports completed transfers in the same order. The low word is
 the visit count. For a conditional branch with two literal successors,
 the high word is visits plus taken branches. Other blocks leave it zero.
 A loop that summarizes multiple trips counts the committed trips.
-The instance owns the counters. The CPU reads them only on promotion.
+The instance owns the counters. The CPU reads them on promotion and
+when joining two separately promoted regions.
 Tier 1-only launches omit both the reader and the counters.
 
 Version 1 identifies each entry by a 12-bit page offset. Version 2 uses
@@ -486,6 +487,12 @@ to the front and change the origin page at promotion. The CPU reorders
 the indices for the new request before the compiler looks up each PC.
 This keeps equal offsets on different pages distinct. These profiles
 remain private to the worker and do not enter the shared page registry.
+
+When a later Tier 2 join uses entries from independent page promotions,
+the CPU looks up each retained Tier 1 reader by its instance's recovery
+binding. It translates offsets from that reader alone into the new
+entry order. Releasing the binding also lets the reader be collected.
+An absent row leaves the compiler's normal checks in place.
 
 For single pages the registry checks the module, offset, instruction count
 and guard history before passing the observations to Tier 2. These
