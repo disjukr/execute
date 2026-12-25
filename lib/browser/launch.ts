@@ -210,6 +210,8 @@ export type PulmuEvent = {group:number; pid:number} & (
      usage?:{entries:number; entered:number; functions:number; called:number;
        wasmBytes:number; calledBytes:number; unknownSizes:number;
        liveFunctions:number; liveBytes:number; fallbackFunctions:number; fallbackBytes:number;
+       /** Private engine Wasm memory, including free allocator space. */
+       engineBytes:number;
        snapshots:number; snapshotBytes:number; decoded:number; prepared:number};
      /** Linked transfers are sampled. Register traffic counts 64-bit slots. */
      transfers?:{refills:number; revisits:number; revisited:number; samples:number;

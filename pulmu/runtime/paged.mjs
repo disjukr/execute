@@ -371,6 +371,9 @@ export class PagedCpu {
         liveFunctions:active.size, liveBytes:sum(active,"bytes"),
         fallbackFunctions:backups.size, fallbackBytes:sum(backups,"bytes"),
         snapshots:inputs.size, snapshotBytes:sum(inputs,"length"),
+        // Capacity of the CPU's private linear memory, including space
+        // the allocator can reuse after a snapshot has been released.
+        engineBytes:this.#engine.state.buffer.byteLength,
         decoded:this.#engine.resident(1), prepared:this.#engine.resident(4)};
       for (const [key,n] of Object.entries(sizes)) usage[key]=(usage[key]??0)+n;
     }

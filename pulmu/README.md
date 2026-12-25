@@ -165,6 +165,13 @@ instrumented build. AOT totals include host shortcuts, which have their
 own image rows. Compare the sample counts before drawing conclusions
 about small differences. Worker times overlap and can include stalls.
 
+In each thread's translation summary, `engineBytes` measures the capacity
+of the execution modules' private linear memories. This includes the
+decoder, prepared blocks, link tables and space the allocator can reuse.
+It excludes shared guest RAM, JavaScript objects and browser-generated
+machine code. A page sweep can lower `prepared` and `decoded` without
+shrinking the underlying linear memory.
+
 ### Local application packs
 
 After a traced launch, select hot executable pages from an application
