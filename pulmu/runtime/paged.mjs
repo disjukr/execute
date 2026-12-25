@@ -85,10 +85,13 @@ function attachBlockCounts(rows, readers) {
 }
 
 // The upper counter is zero for plain transfers, visits + taken
-// for a conditional. Use the same saturation for promotion and AOT.
-export function packTransfer(pc, size, visits, branch) {
+// for a conditional. Private paths can scale relative visit weights
+// and branch samples together, retaining the original direction ratio.
+// Shared page observations and AOT retain the ordinary absolute count.
+export function packTransfer(pc, size, visits, branch, scale = 1) {
   if (!visits) return 0n;
-  const count = Math.min(visits, 16383), samples = branch ? count : 0;
+  const count = Math.min(16383, Math.max(1, Math.round(visits / scale)));
+  const samples = branch ? count : 0;
   const taken = samples ? Math.round((branch-visits)*samples/visits) : 0;
   return BigInt(pc+count*4096+size*2**26) | BigInt(taken)<<35n | BigInt(samples)<<49n;
 }
@@ -1301,8 +1304,11 @@ export class PagedCpu {
     const roots = selected.map(row => row.pc);
     for (const pc of roots) starts.delete(pc);
     const advice = Uint32Array.from(selected, ({word}, i) => (word & ~4095) | i);
+    // Price the crossing at full precision above. Independent saturation
+    // would make a busy path and all its side exits look equally hot.
+    const scale = Math.max(1, ...selected.map(row => row.visits / 16383));
     const weights = BigUint64Array.from(selected, (row, i) =>
-      packTransfer(i, row.size, row.visits, row.branch));
+      packTransfer(i, row.size, row.visits, row.branch, scale));
     return {roots, starts, advice, weights, forecast};
   }
 

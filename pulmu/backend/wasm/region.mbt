@@ -478,10 +478,61 @@ fn Code::yield_if_spent(self : Code, depth : Int32) -> Unit {
 const FRAME_WRITE_LIMIT = 1
 
 ///|
+/// Count the frame accesses paid on individual blocks before committing
+/// a slot to an unconditional load or store at the body boundary.
+/// A self edge can repeat inside a single dispatch. Never use it as
+/// evidence that a different block is cold.
+fn profiled_slots(
+  blocks : Array[@cfg.Block],
+  writes : FixedArray[Int32],
+  rows : Map[UInt64, @ir.BlockWeight],
+) -> FixedArray[Int32] {
+  // A 14-bit visit count can never reach this bound. Use it to
+  // exclude unknown or excessively frequent operands.
+  let unknown = 1 << 14
+  let hits = FixedArray::make(@ir.SLOTS, 0)
+  let mut busiest = 0
+  for block in blocks {
+    let loop_head = block.successors.contains(block.pc)
+    let visits = if !loop_head &&
+      rows.get(block.pc) is Some(row) &&
+      row.size == block.steps.length() &&
+      row.visits > 0 {
+      busiest = busiest.max(row.visits)
+      row.visits
+    } else {
+      unknown
+    }
+    for step in block.steps {
+      step.each_input(slot => {
+        if slot >= 0 && slot < @ir.SLOTS {
+          hits[slot] = (hits[slot] + visits).min(unknown)
+        }
+      })
+      for (slot, _) in step.writes {
+        hits[slot] = (hits[slot] + visits).min(unknown)
+      }
+    }
+  }
+  guard busiest >= 32 else { return writes }
+  // Reuse the scratch array as the placement table. Keep the original
+  // write set intact for the region exit, including partial executions.
+  for slot in 0..<@ir.SLOTS {
+    hits[slot] = if slot != @ir.PC && hits[slot] > 0 && hits[slot] < busiest {
+      FRAME_WRITE_LIMIT
+    } else {
+      writes[slot]
+    }
+  }
+  hits
+}
+
+///|
 fn Code::plan_slots(
   c : Code,
   blocks : Array[@cfg.Block],
   sparse~ : Bool,
+  profile~ : Map[UInt64, @ir.BlockWeight]?,
 ) -> FixedArray[Int32] {
   let writes = FixedArray::make(@ir.SLOTS, 0)
   for block in blocks {
@@ -497,7 +548,12 @@ fn Code::plan_slots(
     }
   }
   if sparse {
-    c.sparse = Some(writes)
+    c.sparse = Some(
+      match profile {
+        Some(rows) => profiled_slots(blocks, writes, rows)
+        None => writes
+      },
+    )
   }
   writes
 }
@@ -676,6 +732,7 @@ pub fn emit(
   }
   let dirty = c.plan_slots(
     blocks,
+    profile=weights,
     sparse=short_access &&
       outline &&
       !mapped &&
