@@ -133,15 +133,36 @@ pub fn plan_block(
   if plan.current is Some(_) {
     finish(pc, left, 0UL)
   }
-  let page = selected.val.unwrap()
-  guard pc - page.base < 4096UL else { return 1UL }
+  guard selected.val is Some(page) else { abort("missing code page") }
+  guard page.image is Some(image) else { abort("missing code window") }
   page.interpreted = true
+  // Fast entries belong to this snapshot. A PC match proves the page
+  // range, and installing an entry always invalidates its slot.
+  if threshold >= 0 &&
+    !plan.trace &&
+    image.ready[ready_slot(pc.to_int())] is Some(block) &&
+    block.pc == pc {
+    let tries = block.count.val
+    if tries == COMPILING {
+      return block.stream
+    }
+    if tries >= 2 &&
+      (
+        threshold == 0 ||
+        (tries < threshold && (!plan.shared_heat || tries < block.check_at))
+      ) {
+      if threshold > 0 || tries < PREPARE_AFTER {
+        block.count.val = tries + 1
+      }
+      return block.stream
+    }
+  }
+  guard pc - page.base < 4096UL else { return 1UL }
   let tracked = threshold >= 0
   if tracked && page.dense is Some(d) && d.contains(pc) {
     return 22UL
   }
   let offset = (pc - page.base).to_int()
-  let image = page.image.unwrap()
   if tracked {
     let stream = image.replay(offset, left, threshold)
     if stream != 0UL {
@@ -185,11 +206,17 @@ fn Snapshot::replay(
     plan.tracked = true
     plan.remaining = left
     plan.visits = count
+  } else {
+    let slot = ready_slot(offset)
+    if image.ready[slot] is None {
+      image.ready[slot] = Some(b)
+    }
   }
   b.stream
 }
 
 ///|
+#borrow(page, image)
 fn plan_visit(
   page : Page,
   image : Snapshot,

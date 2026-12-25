@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Mix the page's two offset fields so equally aligned targets can
+/// coexist. The fast path may pass a full PC before its page check.
+#inline
+fn ready_slot(address : Int32) -> Int32 {
+  (address ^ ((address & 4095) >> 8)) & 255
+}
+
+///|
 /// Each snapshot has its own immutable code window and private prepared
 /// blocks. A suffix of at most 14 bytes can finish the last instruction.
 /// No instruction can *start* in that suffix.
@@ -10,6 +18,9 @@ priv struct Snapshot {
   wide : Bool
   history : @ir.Observations
   groups : FixedArray[FixedArray[Block?]?]
+  // Only single-trip streams whose exits need no further samples.
+  // Snapshot ownership bounds the references and keeps them acyclic.
+  ready : FixedArray[Block?]
   mut retained : Int32
   operands : Map[Int32, FixedArray[UInt64]]
 }
@@ -85,6 +96,7 @@ pub fn keep_page(
     wide,
     history,
     groups: FixedArray::make(32, None),
+    ready: FixedArray::make(256, None),
     retained: 0,
     operands: {},
   })
@@ -131,6 +143,7 @@ fn Snapshot::release_tapes(self : Snapshot) -> Unit {
       }
     }
   }
+  self.ready.fill(None)
   self.retained = 0
 }
 
