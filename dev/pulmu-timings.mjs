@@ -11,8 +11,10 @@ function compilerDecisions(stats) {
     if (m.blocks) {
       const {blocks,weightedBlocks,sampledBranches,sampledIndirect,preferredPaths,advisedBlocks,mixedBlocks}=m;
       const percent=n=>n===undefined ? null : 100*n/blocks;
+      const groups=(m.profiledReadGroups??0)+(m.profiledWriteGroups??0)+(m.profiledSections??0);
       profileCoverage.push({tier,blocks,weightedBlocks,weightedPercent:percent(weightedBlocks),
         sampledBranches,sampledIndirect,preferredPaths,advisedBlocks,mixedBlocks,mixedPercent:percent(mixedBlocks),
+        ...(groups && {profiledGroups:groups,profiledGroupPercent:percent(groups)}),
         ...(m.regionBlocks && {regionBlocks:m.regionBlocks,regionAdvised:m.regionAdvised,
           regionWeighted:m.regionWeighted,regionPaths:m.regionPaths,
           regionWeightedPercent:m.regionWeighted===undefined ? null : 100*m.regionWeighted/m.regionBlocks})});
@@ -28,7 +30,9 @@ function compilerDecisions(stats) {
       vectorReductions:m.vectorReductions,recordPaths:m.recordPaths,recordBlocks:m.recordBlocks,
       recordCalls:m.recordCalls,deadStores:m.deadStores,recordLoops:m.recordLoops,
       advisedBlocks:m.advisedBlocks,avoidedMixed:m.avoidedMixed,avoidedArrays:m.avoidedArrays,
-      avoidedPaths:m.avoidedPaths,failedGuards:m.failedGuards});
+      avoidedPaths:m.avoidedPaths,failedGuards:m.failedGuards,
+      profiledReadGroups:m.profiledReadGroups,profiledWriteGroups:m.profiledWriteGroups,
+      profiledSections:m.profiledSections,profiledChecksSaved:m.profiledChecksSaved});
     for (const [pass,reasons] of [
       ["mixed",["mixedPolicy","mixedCold","mixedShape","mixedBarrier","mixedAddress","mixedExtent",
         "mixedAccess","mixedOverlap","mixedEffect"]],

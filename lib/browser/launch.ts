@@ -157,6 +157,10 @@ interface PulmuMetrics {
   avoidedArrays?:number;
   failedGuards?:number;
   avoidedPaths?:number;
+  profiledReadGroups?:number;
+  profiledWriteGroups?:number;
+  profiledSections?:number;
+  profiledChecksSaved?:number;
   workerStarts?:number;
   startupMs?:number;
   coldJobs?:number;

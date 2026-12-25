@@ -80,11 +80,12 @@ fn record_block(
   steps : Array[@ir.Step],
   stream : Bool,
   path~ : Bool = false,
+  fields~ : Bool = false,
 ) -> Result[Mixed, MixedSkip] {
   guard steps.length() >= 2 && steps.length() <= 24 else { return Err(Shape) }
   let writes = steps.any(s => !s.stores.is_empty())
   let loads = steps.any(s => s.nodes.any(n => n is Load(_, _, _)))
-  guard (writes && (loads || path)) || (stream && (writes || loads)) else {
+  guard (writes && (loads || path)) || ((stream || fields) && (writes || loads)) else {
     return Err(Shape)
   }
   let mut scratch = 0
@@ -298,4 +299,75 @@ fn record_block(
     removed: stores.length() - committed.length(),
     repeats,
   })
+}
+
+///|
+/// An optional fast path between two existing fragment boundaries.
+/// The original fragments remain executable from the same first PC.
+pub(all) struct RecordGroup {
+  plan : Mixed
+  first : Int32
+  last : Int32
+  checks : Int32
+}
+
+///|
+/// Tier 1 attempts mixed reads and writes over complete blocks. After
+/// promotion, try its checked-address proof on the remaining single-
+/// direction accesses, or on a section ending before a second base.
+/// Work only on an integer schedule with no cross-fragment vector group.
+pub fn profiled_record(
+  steps : Array[@ir.Step],
+  parts : Array[Fragment],
+  single_direction~ : Bool,
+) -> RecordGroup? {
+  guard steps.length() <= 48 else { return None }
+  let checked : Array[(Int32, Int32)] = []
+  let mut total = 0
+  for i, part in parts {
+    let before = total
+    for n in part.step.nodes {
+      match n {
+        Check(_, _, _, _) => total += 1
+        Load(_, _, _) => ()
+        _ if pure_integer(n) => ()
+        _ => return None
+      }
+    }
+    if total > before {
+      checked.push((i, total))
+    }
+  }
+  // Adjacent loads and spills may already have one check in baseline SSA.
+  guard total >= 2 else { return None }
+  if single_direction &&
+    record_block(steps, false, fields=true) is Ok(plan) &&
+    plan.rights is (1 | 2) {
+    return Some({ plan, first: 0, last: parts.length() - 1, checks: total, })
+  }
+  // A failing base, extent or overlap proof is common. Bound the number
+  // of shorter proofs and prefer sections with the most checked fragments.
+  guard parts.length() >= 3 else { return None }
+  let mut attempts = 0
+  for width = checked.length().min(5); width >= 2; width = width - 1 {
+    for start = 0; start + width <= checked.length(); start = start + 1 {
+      let first = checked[start].0
+      let (last, end_checks) = checked[start + width - 1]
+      let low = parts[first].start
+      let high = parts[last].end
+      if (low == 0 && high == steps.length()) || high - low > 24 {
+        continue
+      }
+      attempts += 1
+      let group = steps[low:high].to_owned()
+      if record_block(group, false, fields=true) is Ok(plan) {
+        let before = if start == 0 { 0 } else { checked[start - 1].1 }
+        return Some({ plan, first, last, checks: end_checks - before, })
+      }
+      if attempts >= 6 {
+        return None
+      }
+    }
+  }
+  None
 }

@@ -689,6 +689,10 @@ pub fn emit(
   let mut pointer_loops = 0
   let mut mixed_blocks = 0
   let mut mixed_stack = 0
+  let mut profiled_read_groups = 0
+  let mut profiled_write_groups = 0
+  let mut profiled_sections = 0
+  let mut profiled_checks_saved = 0
   let mixed_skips = if measure is Some(_) {
     Some(FixedArray::make(10, 0))
   } else {
@@ -1158,6 +1162,30 @@ pub fn emit(
         }
         None
       }
+      // Only retry on matching live Tier 1 evidence. Keep blocks which
+      // already hold their stores across instructions on that path.
+      let record = if combined is None &&
+        retry_mixed &&
+        !c.batch &&
+        !cycle &&
+        shared &&
+        series is None &&
+        compare is None &&
+        search is None &&
+        hint > 0 &&
+        ((hint >> 20) & 15) >= 2 &&
+        weights is Some(profile) &&
+        profile.get(block.pc) is Some(w) &&
+        w.visits >= 32 &&
+        w.size == block.steps.length() {
+        @optimize.profiled_record(
+          block.steps,
+          parts,
+          single_direction=((hint >> 24) & 15) is (0 | 2),
+        )
+      } else {
+        None
+      }
       let depth = if combined is Some(plan) {
         c.mixed(plan, block.steps.length(), reduction)
         vector_reductions += (reduction is Some(_)).to_int()
@@ -1175,7 +1203,30 @@ pub fn emit(
         if i < processed {
           continue
         }
-        if series is None && c.short_access && compare is None {
+        // A successful probe skips exactly the original fragments. On
+        // failure, their usual fault PCs, lock and budget rules apply.
+        let depth = if record is Some(group) &&
+          i >= group.first &&
+          i <= group.last {
+          if i == group.first {
+            if group.first != 0 || group.last + 1 != parts.length() {
+              profiled_sections += 1
+            } else if group.plan.rights == 1 {
+              profiled_read_groups += 1
+            } else {
+              profiled_write_groups += 1
+            }
+            profiled_checks_saved += group.checks - 1
+            let count = parts[group.last].end - fragment.start
+            c.mixed(group.plan, count, None)
+            forwarded_loads += group.plan.forwarded
+            reused_loads += group.plan.reused
+          }
+          depth + 1
+        } else {
+          depth
+        }
+        if record is None && series is None && c.short_access && compare is None {
           if paged &&
             motion is None &&
             known is None &&
@@ -1243,6 +1294,9 @@ pub fn emit(
           },
         )
         c.aliases = None
+        if record is Some(group) && i == group.last {
+          c.op(0x0b)
+        }
         if known is Some({ starts, .. }) {
           let mut saved = starts[i]
           for j, node in fragment.step.nodes {
@@ -1526,6 +1580,10 @@ pub fn emit(
     mark(86, avoided_arrays)
     mark(87, failed_guards)
     mark(88, avoided_paths)
+    mark(89, profiled_read_groups)
+    mark(90, profiled_write_groups)
+    mark(91, profiled_sections)
+    mark(92, profiled_checks_saved)
     mark(6, 0)
   }
   let wasm = c.finish(

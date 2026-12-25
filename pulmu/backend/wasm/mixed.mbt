@@ -15,7 +15,7 @@ fn Code::mixed(
   let s = plan.step
   c.raw(b"\x02\x40\x02\x40")
   let stream = plan.stride != 0 || plan.repeats
-  let sampled = stream && plan.rights == 1
+  let sampled = plan.rights == 1
   if path_depth is Some(_) {
     c.get(FUEL)
     c.lit(count.to_uint64())
@@ -95,12 +95,13 @@ fn Code::mixed(
     // Speculative values stay in scratch locals until the generation
     // agrees. Re-enter the scalar path for this trip on a conflict.
     c.end_sample(word=LOCK_LOW, generation=STAMP)
-    c.raw(b"\x45\x0d\x02")
+    c.op(0x45)
+    c.with_index(0x0d, if stream { 2 } else { 0 })
   }
   for store in s.stores {
     c.store(store, aligned=plan.alignment >= store.bytes)
   }
-  if !stream {
+  if !stream && !sampled {
     c.unlock(LOCK_LOW)
   }
   c.assign(s.writes)
