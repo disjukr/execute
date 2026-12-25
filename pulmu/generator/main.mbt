@@ -22,3 +22,10 @@ pub fn adapter(maximum : UInt64) -> Int32 {
   component.val = @wasm.engine_adapter(maximum)
   component.val.length()
 }
+
+///|
+#export_name("tier0")
+pub fn tier0(maximum : UInt64) -> Int32 {
+  component.val = @wasm.engine_tier0(maximum)
+  component.val.length()
+}

@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: MIT
+
+///|
+const COMPILING = -2
+
+///|
+const INSTALLED = -1
+
+///|
+const PREPARE_AFTER = 5
+
+///|
+/// A borrowed pointer returned to Wasm is pinned by its owning block
+/// until finishBlock. No pointer can outlive its source snapshot.
+priv struct Plan {
+  mut current : Block?
+  mut remaining : UInt64
+  mut visits : Int32
+  mut tracked : Bool
+  mut trace : Bool
+  mut shared_heat : Bool
+  mut sweep_after : Int32
+}
+
+///|
+let plan : Plan = {
+  current: None,
+  remaining: 0UL,
+  visits: 0,
+  tracked: false,
+  trace: false,
+  shared_heat: false,
+  sweep_after: -1,
+}
+
+///|
+let direct : FixedArray[UInt64] = FixedArray::make(10, 0UL)
+
+///|
+let counters : FixedArray[UInt64] = FixedArray::make(48, 0UL)
+
+///|
+extern "wasm" fn charge(
+  pc : UInt64,
+  count : Int32,
+  work : Int32,
+  limit : Int32,
+) -> Int32 = "env" "heat"
+
+///|
+#export_name("configure")
+pub fn configure(trace : Bool, heat : Bool, sweep_after : Int32) -> Unit {
+  plan.trace = trace
+  plan.shared_heat = heat
+  plan.sweep_after = sweep_after
+}
+
+///|
+#export_name("directMetric")
+pub fn direct_metric(index : Int32) -> UInt64 {
+  direct[index]
+}
+
+///|
+#export_name("jitCounter")
+pub fn jit_counter(index : Int32) -> UInt64 {
+  counters[index]
+}
+
+///|
+fn finish(pc : UInt64, left : UInt64, reason : UInt64) -> Unit {
+  guard plan.current is Some(block) else { return }
+  let n = plan.remaining - left
+  if plan.tracked && n == block.size && reason <= 1UL {
+    block.observe(selected.val.unwrap().image.unwrap(), pc, plan.visits == 0)
+  }
+  if plan.trace && plan.tracked {
+    block.record(n, pc, plan.visits)
+  }
+  plan.current = None
+}
+
+///|
+#export_name("finishBlock")
+pub fn finish_block(pc : UInt64, left : UInt64, reason : UInt64) -> Unit {
+  finish(pc, left, reason)
+}
+
+///|
+/// Zero words signal a boundary. The low word then contains the stop
+/// reason. Otherwise it contains the first private tape address.
+#export_name("planBlock")
+pub fn plan_block(pc : UInt64, left : UInt64, threshold : Int32) -> UInt64 {
+  finish(pc, left, 0UL)
+  let page = selected.val.unwrap()
+  let image = page.image.unwrap()
+  guard pc - page.base < 4096UL else { return 1UL }
+  let offset = (pc - page.base).to_int()
+  let tracked = threshold >= 0
+  let existing = image.block(offset)
+  let cell = match existing {
+    Some(b) => b.count
+    None =>
+      match page.visits.get(pc) {
+        Some(v) => v
+        None => {
+          let v = Ref(0)
+          if tracked {
+            page.visits[pc] = v
+          }
+          v
+        }
+      }
+  }
+  let count = cell.val
+  if tracked &&
+    (
+      count == INSTALLED ||
+      (
+        threshold > 0 &&
+        (
+          count >= threshold ||
+          (
+            count == 1 &&
+            plan.sweep_after >= 0 &&
+            page.visits.length() >= plan.sweep_after &&
+            image.history.first_sweep(page.visits)
+          )
+        )
+      )
+    ) {
+    return 22UL
+  }
+  let block = match existing {
+    Some(b) => b
+    None => {
+      let b = image.build(pc, cell)
+      if tracked {
+        image.remember(offset, b)
+      }
+      if plan.trace {
+        direct[3] += 1UL
+        direct[4] += b.size
+        if !tracked {
+          direct[5] += 1UL
+        } else {
+          if count == 0 {
+            direct[6] += 1UL
+          }
+          direct[7] += 1UL
+        }
+      }
+      b
+    }
+  }
+  if threshold > 0 && plan.shared_heat && count >= block.check_at {
+    let next = charge(pc, count, block.work, threshold)
+    if next <= count {
+      return 22UL
+    }
+    block.check_at = next
+  }
+  if tracked && count != COMPILING && (threshold > 0 || count < PREPARE_AFTER) {
+    cell.val = count + 1
+  }
+  plan.current = Some(block)
+  plan.remaining = left
+  plan.visits = count
+  plan.tracked = tracked
+  (block.words.length().to_uint64() << 32) |
+  words_pointer(block.words).reinterpret_as_uint().to_uint64()
+}
+
+///|
+#export_name("blockWeight")
+pub fn block_weight(base : UInt64, offset : Int32) -> UInt64 {
+  guard pages.get(base) is Some({ image: Some(image), .. }) &&
+    image.block(offset) is Some(b) else {
+    return 0UL
+  }
+  b.weight(image)
+}
+
+///|
+#export_name("warmSuccessor")
+pub fn warm_successor(base : UInt64, offset : Int32) -> UInt64 {
+  let pc = base + offset.to_uint64()
+  guard pages.get(base) is Some(page) &&
+    page.image is Some(image) &&
+    image.block(offset) is Some(b) &&
+    b.successor(image) is Some(target) &&
+    target != pc &&
+    pages.get(target & 0xfffffffffffff000UL) is Some(peer) &&
+    peer.epoch == page.epoch &&
+    peer.image is Some(_) &&
+    peer.visits.get(target) is Some(v) &&
+    v.val >= 16 &&
+    v.val.to_int64() * 8L >= b.count.val.to_int64() else {
+    return pc
+  }
+  target
+}
+
+///|
+#export_name("indirectSite")
+pub fn indirect_site(base : UInt64, offset : Int32) -> Int32 {
+  guard pages.get(base) is Some({ image: Some(image), .. }) &&
+    image.block(offset) is Some(b) &&
+    b.exit is (Return | Indirect(_)) else {
+    return -1
+  }
+  (b.tail - base).to_int()
+}
+
+///|
+#export_name("deferJit")
+pub fn defer_jit(base : UInt64, pc : UInt64, pending : Bool) -> Unit {
+  guard pages.get(base) is Some(page) && pc - base < 4096UL else { return }
+  if page.visits.get(pc) is Some(cell) {
+    if cell.val == INSTALLED {
+      return
+    }
+    if pending {
+      cell.val = COMPILING
+    } else if cell.val == COMPILING {
+      cell.val = 0
+    }
+  } else if pending {
+    page.visits[pc] = Ref(COMPILING)
+  }
+}

@@ -135,3 +135,36 @@ pub fn shuffle(
 ) -> UInt64 {
   @ir.shuffle(a, b, c, d, m)
 }
+
+///|
+let pending_status : Ref[UInt64] = Ref(0UL)
+
+///|
+#export_name("frameSse")
+pub fn frame_sse(
+  code : Int32,
+  a : UInt64,
+  ah : UInt64,
+  b : UInt64,
+  bh : UInt64,
+  control : UInt64,
+) -> UInt64 {
+  if code < 0 {
+    pending_status.val = float4(code.lnot(), a, ah, b, bh, control)
+    return fp_low.val
+  }
+  let fast = @fp.sticky_result(code, a, b, control)
+  if fast != 0xffffffffffffffffUL {
+    pending_status.val = 0UL
+    return fast
+  }
+  let (result, meta) = @fp.apply(code, a, 0UL, b, 0UL, control)
+  pending_status.val = meta >> 16
+  result
+}
+
+///|
+#export_name("sseStatus")
+pub fn sse_status() -> UInt64 {
+  pending_status.val
+}

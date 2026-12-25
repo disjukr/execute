@@ -4,6 +4,7 @@ import {
   "disjukr/pulmu/x86/flags",
   "disjukr/pulmu/ir",
   "disjukr/pulmu/cpu/micro",
+  "disjukr/pulmu/cpu/tape",
 }
 
 pkgtype(kind: "foreign_library")

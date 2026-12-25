@@ -17,6 +17,7 @@ priv struct Code {
   paged : Bool
   epoch_global : Bool
   short_access : Bool
+  linear_tape : Bool
   // Whether the current block can own stripes across instructions.
   mut batch : Bool
   stripes : StripePlan
@@ -60,6 +61,7 @@ fn Code::new(
   paged~ : Bool = false,
   epoch_global~ : Bool = false,
   short_access~ : Bool = false,
+  linear_tape~ : Bool = false,
   batch~ : Bool = false,
   stripes~ : StripePlan = Single,
   probe~ : Bool = false,
@@ -73,6 +75,7 @@ fn Code::new(
     paged,
     epoch_global,
     short_access,
+    linear_tape,
     batch,
     stripes,
     probe,

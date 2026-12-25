@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: MIT
+
+///|
+priv enum Exit {
+  Next
+  Jump(UInt64)
+  Branch(UInt64, UInt64)
+  Call(UInt64)
+  Indirect(Bool)
+  Return
+}
+
+///|
+priv struct Block {
+  pc : UInt64
+  tail : UInt64
+  exit : Exit
+  words : FixedArray[UInt64]
+  count : Ref[Int32]
+  size : UInt64
+  work : Int32
+  mut check_at : Int32
+  mut trips : UInt64
+  mut samples : Int32
+  mut taken : Int32
+}
+
+///|
+/// The branch remains a separate word triple. A partial slice ending
+/// between a flag definition and its consumer can resume at that PC.
+fn mark_zero_consumer(words : Array[UInt64], branch : UInt64) -> Unit {
+  if words.length() < 3 {
+    return
+  }
+  let cc = ((branch >> 8) & 15UL).to_int()
+  let i = words.length() - 3
+  let prev = words[i]
+  if (cc == 4 || cc == 5) &&
+    (prev & 255UL).to_int() is (@tape.ALU | @tape.TEST_REG) &&
+    ((prev >> 44).to_int() & @tape.KEEP_FLAGS) == 0 {
+    let flags = @tape.FOLLOW_ZERO |
+      (if cc == 5 { @tape.INVERT_ZERO } else { 0 })
+    words[i] = prev | (flags.to_uint64() << 44)
+  }
+}
+
+///|
+/// Decode exactly one basic block. Common operations go straight to
+/// the compact tape. Shared IR supplies the general operations, whose
+/// only retained form is linear microcode.
+fn Snapshot::build(self : Snapshot, pc : UInt64, count : Ref[Int32]) -> Block {
+  let words = []
+  let mut at = pc
+  let mut exit = Exit::Next
+  let mut complex = false
+  let mask = if self.wide { 0xffffffffffffffffUL } else { 0xffffffffUL }
+  while at - self.base < 4096UL {
+    let offset = (at - self.base).to_int()
+    let ins = decode(self.code, offset, self.wide) catch {
+      e => {
+        words.push(@tape.encode(@tape.DECODE, 0))
+        words.push(decode_error(e).to_uint64())
+        words.push(0UL)
+        break
+      }
+    }
+    let next = at + ins.len.to_uint64()
+    let (word, a, b) = if next > mask {
+      (@tape.encode(@tape.STEP, ins.len), 0UL, 0UL)
+    } else {
+      prepare(ins, next)
+    }
+    let op = (word & 255UL).to_int()
+    if op == @tape.BRANCH {
+      mark_zero_consumer(words, word)
+    }
+    words.push(word)
+    words.push(if op is (@tape.GO | @tape.BRANCH) { a & mask } else { a })
+    words.push(b)
+    let mut terminal = false
+    if op == @tape.STEP {
+      let step = @ir.lift(ins, at, long_mode=self.wide)
+      terminal = step.branches
+      if !self.programs.contains(offset) {
+        self.programs[offset] = @micro.prepare(step)
+      }
+      complex = true
+    }
+    fn target(delta : Int32) -> UInt64 {
+      (next + delta.to_int64().reinterpret_as_uint64()) & mask
+    }
+    match ins.op {
+      Jump(d) => {
+        exit = Jump(target(d))
+        break
+      }
+      JumpIf(_, d) => {
+        exit = Branch(next & mask, target(d))
+        break
+      }
+      Call(d) => {
+        exit = Call(target(d))
+        break
+      }
+      Ret(_) => {
+        exit = Return
+        break
+      }
+      Indirect(_, call) => {
+        exit = Indirect(call)
+        break
+      }
+      System(_) | Ud2 => {
+        complex = true
+        break
+      }
+      _ if terminal => break
+      _ => at = next & mask
+    }
+  }
+  let size = words.length() / 3
+  {
+    pc,
+    tail: at,
+    exit,
+    count,
+    words: FixedArray::makei(words.length(), i => words[i]),
+    size: size.to_uint64(),
+    work: size + (if complex { 8 } else { 0 }),
+    samples: 0,
+    check_at: 64,
+    trips: 0UL,
+    taken: 0,
+  }
+}
+
+///|
+fn Block::observe(
+  self : Block,
+  image : Snapshot,
+  pc : UInt64,
+  first : Bool,
+) -> Unit {
+  match self.exit {
+    Return | Indirect(_) => {
+      if first && self.exit is Return {
+        image.history.note_return()
+      }
+      image.history.observe_indirect(self.tail, pc)
+    }
+    Branch(_, dst) if self.samples < 255 => {
+      self.samples += 1
+      if pc == dst {
+        self.taken += 1
+      }
+    }
+    _ => ()
+  }
+}
+
+///|
+fn Block::weight(self : Block, image : Snapshot) -> UInt64 {
+  if self.count.val <= 0 {
+    return 0UL
+  }
+  let (taken, samples) = match image.history.history(self.tail) {
+    Some(h) => h.bias(image.base)
+    None => (self.taken, self.samples)
+  }
+  let w : @ir.BlockWeight = {
+    visits: self.count.val,
+    size: self.size.to_int(),
+    slow: self.work > self.size.to_int(),
+    taken,
+    samples,
+  }
+  w.pack((self.pc - image.base).to_int())
+}
+
+///|
+fn Block::successor(self : Block, image : Snapshot) -> UInt64? {
+  guard self.count.val >= 16 else { return None }
+  match self.exit {
+    Jump(dst) | Call(dst) => Some(dst)
+    Branch(next, dst) if self.samples >= 8 => {
+      let n = self.taken
+      let m = self.samples - n
+      if n * 8 >= self.samples && n * 4 < self.samples {
+        Some(dst)
+      } else if m * 8 >= self.samples && m * 4 < self.samples {
+        Some(next)
+      } else {
+        Some(if n > m { dst } else { next })
+      }
+    }
+    Indirect(_) | Return if image.history.history(self.tail) is Some(h) =>
+      h.frequent()
+    _ => None
+  }
+}

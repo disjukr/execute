@@ -30,8 +30,8 @@ const T_PROBE = 17
 fn Code::t_begin_loop(c : Code) -> Unit {
   // A plain stream has exactly three words per instruction. A
   // repeatable one carries four extra words before the first triple.
-  c.get(T_CODE)
-  c.raw(b"\xfb\x0f\x41\x03\x70\x04\x40")
+  c.t_length()
+  c.raw(b"\x41\x03\x70\x04\x40")
   c.t_operand(0)
   c.set(T_WORD)
   c.t_operand(3)
@@ -45,8 +45,7 @@ fn Code::t_begin_loop(c : Code) -> Unit {
   c.op(0x7d)
   c.set(FUEL)
   c.op(0x05)
-  c.get(T_CODE)
-  c.raw(b"\x41\x03\x42\x00\xfb\x0e\x01")
+  c.t_record_work(false)
   c.raw(b"\x02\x40")
   c.t_get(8)
   c.t_operand(1)
@@ -88,13 +87,25 @@ fn Code::t_begin_loop(c : Code) -> Unit {
 ///|
 fn Code::t_release(c : Code) -> Unit {
   c.unlock(T_LOCK, scratch=T_STAMP, stamp=T_STAMP)
-  c.get(T_CODE)
-  c.raw(b"\x41\x03")
-  c.get(T_BEFORE)
-  c.get(FUEL)
-  c.raw(b"\x7d\xfb\x0e\x01")
+  c.t_record_work(true)
   c.lit(0UL)
   c.set(T_TRIPS)
+}
+
+///|
+fn Code::t_record_work(c : Code, completed : Bool) -> Unit {
+  c.get(T_CODE)
+  if !c.linear_tape {
+    c.raw(b"\x41\x03")
+  }
+  if completed {
+    c.get(T_BEFORE)
+    c.get(FUEL)
+    c.op(0x7d)
+  } else {
+    c.lit(0UL)
+  }
+  c.raw(if c.linear_tape { b"\x37\x43\x01\x18" } else { b"\xfb\x0e\x01" })
 }
 
 ///|

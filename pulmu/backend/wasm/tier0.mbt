@@ -34,6 +34,9 @@ const T_CODE = 16
 const T_INDEX = 17
 
 ///|
+const T_LENGTH = 34
+
+///|
 const T_PLAN = 0
 
 ///|
@@ -141,11 +144,27 @@ fn Code::t_word(c : Code, shift : Int32, mask : UInt64) -> Unit {
 fn Code::t_operand(c : Code, offset : Int32) -> Unit {
   c.get(T_CODE)
   c.get(T_INDEX)
+  if c.linear_tape {
+    // Memory 0 is the guest, memory 1 the CPU's private words.
+    c.raw(b"\x41\x03\x74\x6a\x29\x43\x01")
+    c.uint(8 * offset)
+    return
+  }
   if offset != 0 {
     c.with_index(0x41, offset)
     c.op(0x6a)
   }
   c.raw(b"\xfb\x0b\x01")
+}
+
+///|
+fn Code::t_length(c : Code) -> Unit {
+  if c.linear_tape {
+    c.get(T_LENGTH)
+  } else {
+    c.get(T_CODE)
+    c.raw(b"\xfb\x0f")
+  }
 }
 
 ///|
@@ -509,11 +528,15 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
 }
 
 ///|
-fn tier0_loop() -> Code {
-  let c = Code::new(short_access=true, versioned=true)
-  // 5..15 i64, 16 non-null stream, 17 i32, 18..23 integer scratch
-  // 24..26 vector operands, 27..33 leased loop state.
-  c.raw(b"\x06\x0b\x7e\x01\x64\x01\x01\x7f\x06\x7e\x03\x7b\x07\x7e")
+fn tier0_loop(linear_tape~ : Bool = false) -> Code {
+  let c = Code::new(short_access=true, versioned=true, linear_tape~)
+  // 5..15 i64, 16 stream, 17 index, 18..23 integer scratch,
+  // 24..26 vector operands, 27..33 leased loop state, 34 word count.
+  if linear_tape {
+    c.raw(b"\x06\x0b\x7e\x02\x7f\x06\x7e\x03\x7b\x07\x7e\x01\x7f")
+  } else {
+    c.raw(b"\x06\x0b\x7e\x01\x64\x01\x01\x7f\x06\x7e\x03\x7b\x07\x7e")
+  }
   c.t_read(@ir.PC)
   c.set(T_PC)
   c.get(BUDGET)
@@ -533,10 +556,23 @@ fn tier0_loop() -> Code {
   c.get(SIZE)
   c.op(0xa7)
   c.with_index(0x10, T_PLAN)
-  c.tee(T_CODE)
-  c.raw(b"\xfb\x0f\x41\x01\x46\x04\x40")
-  c.get(T_CODE)
-  c.raw(b"\x41\x00\xfb\x0b\x01")
+  if linear_tape {
+    c.tee(T_RIGHT)
+    c.op(0xa7)
+    c.set(T_CODE)
+    c.get(T_RIGHT)
+    c.raw(b"\x42\x20\x88\xa7")
+    c.tee(T_LENGTH)
+    // With zero words the low half is a stop code, never a pointer.
+    c.raw(b"\x45\x04\x40")
+    c.get(T_CODE)
+    c.op(0xad)
+  } else {
+    c.tee(T_CODE)
+    c.raw(b"\xfb\x0f\x41\x01\x46\x04\x40")
+    c.get(T_CODE)
+    c.raw(b"\x41\x00\xfb\x0b\x01")
+  }
   c.set(STOP)
   // A linked entry can become hot before its first instruction. Let
   // the caller handle promotion without turning a zero-length native
@@ -581,6 +617,9 @@ fn tier0_loop() -> Code {
   }
   c.op(0x0b)
   c.save(@ir.PC, T_PC)
+  if linear_tape {
+    c.get(FRAME)
+  }
   c.get(T_PC)
   c.with_index(0x10, T_STEP)
   c.tee(T_RIGHT)
@@ -610,8 +649,8 @@ fn tier0_loop() -> Code {
   c.get(T_INDEX)
   c.raw(b"\x41\x03\x6a")
   c.tee(T_INDEX)
-  c.get(T_CODE)
-  c.raw(b"\xfb\x0f\x49\x0d\x00")
+  c.t_length()
+  c.raw(b"\x49\x0d\x00")
   c.t_continue()
   c.op(0x0b)
   c.get(SIZE)
