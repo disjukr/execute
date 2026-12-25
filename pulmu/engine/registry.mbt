@@ -261,6 +261,10 @@ pub fn drop_page(base : UInt64) -> Unit {
 ///|
 #export_name("clearPages")
 pub fn clear_pages() -> Unit {
+  starts.clear()
+  baseline_hints.clear()
+  region_edges.clear()
+  view.clear()
   selected.val = None
   plan.current = None
   input.val = b""
@@ -296,6 +300,7 @@ fn Page::evict(self : Page) -> Unit {
 ///|
 #export_name("park")
 pub fn park() -> Int32 {
+  view.clear()
   let mut released = 0
   for _, page in pages {
     if page.image is Some(_) {

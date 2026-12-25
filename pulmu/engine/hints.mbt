@@ -16,11 +16,6 @@ pub fn root_pc(i : Int32) -> UInt64 {
 }
 
 ///|
-fn warmed_together(seen : Int32, heat : Int32) -> Bool {
-  seen >= 2 && seen.to_int64() * 4L >= heat.to_int64()
-}
-
-///|
 /// Page-relative hints for a background compiler. A local destination
 /// needs two visits to join a region. Counts beyond that only affect
 /// root selection, which still happens on the CPU that observed them.
@@ -94,7 +89,7 @@ pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
     if visits.val >= 2 {
       baseline_hints.push((pc - image.base).to_int())
     }
-    if pc != root && (sweep || warmed_together(visits.val, heat)) {
+    if pc != root && (sweep || @profile.warmed_together(visits.val, heat)) {
       starts.push(pc)
     }
   }

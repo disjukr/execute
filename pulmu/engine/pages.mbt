@@ -66,6 +66,9 @@ pub fn keep_page(
   wide : Bool,
   track : Bool,
 ) -> Unit {
+  guard (base & 4095UL) == 0UL && input.val.length() <= 4110 else {
+    abort("invalid code window")
+  }
   let page = ensure_page(base, epoch)
   page.epoch = epoch
   page.linked_epoch = epoch
