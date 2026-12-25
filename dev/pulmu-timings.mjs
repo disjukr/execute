@@ -12,7 +12,10 @@ function compilerDecisions(stats) {
       const {blocks,weightedBlocks,sampledBranches,sampledIndirect,preferredPaths,advisedBlocks,mixedBlocks}=m;
       const percent=n=>n===undefined ? null : 100*n/blocks;
       profileCoverage.push({tier,blocks,weightedBlocks,weightedPercent:percent(weightedBlocks),
-        sampledBranches,sampledIndirect,preferredPaths,advisedBlocks,mixedBlocks,mixedPercent:percent(mixedBlocks)});
+        sampledBranches,sampledIndirect,preferredPaths,advisedBlocks,mixedBlocks,mixedPercent:percent(mixedBlocks),
+        ...(m.regionBlocks && {regionBlocks:m.regionBlocks,regionAdvised:m.regionAdvised,
+          regionWeighted:m.regionWeighted,regionPaths:m.regionPaths,
+          regionWeightedPercent:m.regionWeighted===undefined ? null : 100*m.regionWeighted/m.regionBlocks})});
     }
     generation.push({tier,jobs,subscribers,wasmBytes,emitMs,browserMs,queueMs,frameInputs,frameOutputs,wasmLocals,
       workerStarts:m.workerStarts,startupMs:m.startupMs,coldJobs:m.coldJobs,dispatchMs:m.dispatchMs});

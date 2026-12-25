@@ -149,6 +149,10 @@ interface PulmuMetrics {
   deadStores?:number;
   recordLoops?:number;
   advisedBlocks?:number;
+  regionBlocks?:number;
+  regionWeighted?:number;
+  regionAdvised?:number;
+  regionPaths?:number;
   avoidedMixed?:number;
   avoidedArrays?:number;
   failedGuards?:number;

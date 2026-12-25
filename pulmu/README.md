@@ -165,6 +165,13 @@ instrumented build. AOT totals include host shortcuts, which have their
 own image rows. Compare the sample counts before drawing conclusions
 about small differences. Worker times overlap and can include stalls.
 
+The `profileCoverage` rows count blocks produced by physical compiler
+jobs. `regionBlocks` counts the subset compiled from multiple pages.
+Within that subset, `regionAdvised` counts matching Tier 1 summaries,
+`regionWeighted` counts matching execution profiles, and `regionPaths`
+counts preferred branch targets. The percentage uses `regionBlocks` as
+the denominator. These counters do not measure time spent in the code.
+
 In each thread's translation summary, `engineBytes` measures the capacity
 of the execution modules' private linear memories. This includes the
 decoder, prepared blocks, link tables and space the allocator can reuse.

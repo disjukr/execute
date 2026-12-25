@@ -14,6 +14,7 @@ export function collectPulmu(target: object) {
     "reused","transfers","guards","memoryPhis","subranges","hoisted","hoistedProbes",
     "checks","writes","instructions","groups","cachedInputs","cachedSteps","pointerLoops",
     "reads","loads","stores","helpers","weightedBlocks","slowBlocks",
+    "regionBlocks","regionWeighted","regionAdvised","regionPaths",
     "weightedInstructions","sampledBranches","preferredPaths","referencedInputBytes",
     "mixedBlocks","mixedStack","forwardedLoads","reusedLoads",
     "integerPaths","pathBlocks","pathGuards","pathLoops","inductions",
