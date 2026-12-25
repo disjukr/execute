@@ -12,11 +12,13 @@ function compilerDecisions(stats) {
     const {mixedBlocks,cachedMixed,integerPaths,pathLoops,forwardedLoads,reusedLoads,restoredRanges,
       x87Groups,hoisted,inductions,sampledLoops,sustainedLoops,unrolledLoops,unrolledDeadWrites}=m;
     passes.push({tier,mixedBlocks,cachedMixed,integerPaths,pathLoops,forwardedLoads,reusedLoads,restoredRanges,
-      x87Groups,hoisted,inductions,sampledLoops,sustainedLoops,unrolledLoops,unrolledDeadWrites});
+      x87Groups,hoisted,inductions,sampledLoops,sustainedLoops,unrolledLoops,unrolledDeadWrites,
+      arrayLoops:m.arrayLoops,alignedArrays:m.alignedArrays,sampledArrays:m.sampledArrays});
     for (const [pass,reasons] of [
       ["mixed",["mixedPolicy","mixedCold","mixedShape","mixedBarrier","mixedAddress","mixedExtent",
         "mixedAccess","mixedOverlap","mixedEffect"]],
       ["countdown",["nonCountedLoops","shortLoops","largeLoops","effectLoops","changedCounters","restrictedLoops"]],
+      ["array",["skippedArrays"]],
     ]) {
       for (const reason of reasons) if (m[reason]>0) skipped.push({tier,pass,reason,count:m[reason]});
     }

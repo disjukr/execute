@@ -696,6 +696,10 @@ pub fn emit(
   let mut effect_loops = 0
   let mut changed_counters = 0
   let mut restricted_loops = 0
+  let mut array_loops = 0
+  let mut aligned_arrays = 0
+  let mut sampled_arrays = 0
+  let mut skipped_arrays = 0
   let mut measured_loops = 0
   let mut observed_trips = 0
   let mut sustained_loops = 0
@@ -752,8 +756,32 @@ pub fn emit(
     } else {
       None
     }
+    // A failed speculative read can re-enter the ordinary body after
+    // several trips. Reserve its scratch locals independently of LICM.
+    let stream = if cycle &&
+      walk is None &&
+      short_access &&
+      shared &&
+      versioned &&
+      !mapped &&
+      parameters == 0 &&
+      series is None &&
+      trips >= (if optimize { 8 } else { 16 }) &&
+      !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
+      block.steps.any(s => s.nodes.any(n => n is Check(_, _, _, _))) {
+      match @optimize.array_loop(block.steps) {
+        Ok(plan) => Some(plan)
+        Err(_) => {
+          skipped_arrays += 1
+          None
+        }
+      }
+    } else {
+      None
+    }
     let motion = if cycle &&
       walk is None &&
+      stream is None &&
       plans is Some(flow) &&
       (!short_access || flow[index].parts.length() == 1 || (shared && !c.batch)) {
       @optimize.loop_invariants(flow[index].parts, compact=short_access)
@@ -959,7 +987,16 @@ pub fn emit(
       if plans is Some(_) {
         terminal = parts[parts.length() - 1].step
       }
-      let combined = if !c.outline ||
+      let combined = if stream is Some(plan) &&
+        search is None &&
+        compare is None &&
+        repeated is None &&
+        known is None {
+        array_loops += 1
+        aligned_arrays += (plan.alignment > 1).to_int()
+        sampled_arrays += (plan.rights == 1).to_int()
+        Some(plan)
+      } else if !c.outline ||
         batch ||
         cycle ||
         !shared ||
@@ -1007,8 +1044,10 @@ pub fn emit(
       }
       let depth = if combined is Some(plan) {
         c.mixed(plan, block.steps.length())
-        mixed_blocks += 1
-        mixed_stack += (plan.base == @ir.SP).to_int()
+        if plan.stride == 0 {
+          mixed_blocks += 1
+          mixed_stack += (plan.base == @ir.SP).to_int()
+        }
         forwarded_loads += plan.forwarded
         reused_loads += plan.reused
         depth + 1
@@ -1345,6 +1384,10 @@ pub fn emit(
     mark(71, effect_loops)
     mark(72, changed_counters)
     mark(73, restricted_loops)
+    mark(74, array_loops)
+    mark(75, aligned_arrays)
+    mark(76, sampled_arrays)
+    mark(77, skipped_arrays)
     mark(6, 0)
   }
   let wasm = c.finish(

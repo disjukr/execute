@@ -8,6 +8,8 @@
 fn Code::mixed(c : Code, plan : @optimize.Mixed, count : Int32) -> Unit {
   let s = plan.step
   c.raw(b"\x02\x40\x02\x40")
+  let stream = plan.stride != 0
+  let sampled = stream && plan.rights == 1
   c.value(plan.base)
   if plan.low != 0UL {
     c.lit(plan.low)
@@ -19,19 +21,41 @@ fn Code::mixed(c : Code, plan : @optimize.Mixed, count : Int32) -> Unit {
   c.tee(SAVED_PTR)
   c.lit((4096 - plan.extent).to_uint64())
   c.raw(b"\x56\x0d\x00")
+  if plan.alignment > 1 {
+    c.get(SAVED_PTR)
+    c.lit((plan.alignment - 1).to_uint64())
+    c.raw(b"\x83\xa7\x0d\x00")
+  }
   c.get(FRAME)
   c.get(TARGET)
   c.lit(0xfffffffffffff000UL)
   c.op(0x83)
-  c.raw(b"\x42\x03\x84\x10")
+  c.lit(plan.rights.to_uint64())
+  c.raw(b"\x84\x10")
   c.probe_calls.push(c.bytes.length())
   c.op(0)
   c.tee(FIRST)
   c.lit(4095UL)
   c.raw(b"\x83\x50\x45\x0d\x00")
+  if stream {
+    // A parent block may still own several stripes. Never attempt
+    // a blocking acquisition with that set held. The probe above
+    // cannot fill a translation, notify a writer or enter the host.
+    c.publish_word()
+    c.get(FUEL)
+    c.set(ACQUIRED_FUEL)
+    c.loop_limit(count)
+  }
   c.stripe(FRAME, FIRST)
-  c.set(LOCK_LOW)
-  c.spin(LOCK_LOW)
+  if sampled {
+    c.start_generation(LOCK_LOW, STAMP)
+  } else {
+    c.set(LOCK_LOW)
+    c.spin(LOCK_LOW)
+  }
+  if stream {
+    c.raw(b"\x02\x40\x03\x40")
+  }
   c.constants = Some(s.nodes)
   // All nodes before the single Check compute its guest address.
   // We already have the host page and the checked byte offset.
@@ -47,17 +71,45 @@ fn Code::mixed(c : Code, plan : @optimize.Mixed, count : Int32) -> Unit {
         c.op(0x7c)
       }
       _ if !checked => continue
-      Load(ptr, offset, bytes) => c.scalar_load(ptr, offset, bytes)
+      Load(ptr, offset, bytes) =>
+        c.scalar_load(ptr, offset, bytes, aligned=plan.alignment >= bytes)
       _ => c.node(node, 0, id)
     }
     c.set(c.slot(id))
   }
-  for store in s.stores {
-    c.store(store)
+  if sampled {
+    // Speculative values stay in scratch locals until the generation
+    // agrees. Re-enter the scalar path for this trip on a conflict.
+    c.end_sample(word=LOCK_LOW, generation=STAMP)
+    c.raw(b"\x45\x0d\x02")
   }
-  c.unlock(LOCK_LOW)
+  for store in s.stores {
+    c.store(store, aligned=plan.alignment >= store.bytes)
+  }
+  if !stream {
+    c.unlock(LOCK_LOW)
+  }
   c.assign(s.writes)
   c.retire(count)
   c.constants = None
+  if stream {
+    // Each next offset is an unsigned displacement inside the original
+    // page. A negative stride that underflows is also out of range.
+    c.value(@ir.PC)
+    c.address(s.pc)
+    c.raw(b"\x52\x0d\x01")
+    c.get(FUEL)
+    c.get(LOOP_LIMIT)
+    c.raw(b"\x54\x0d\x01")
+    c.get(SAVED_PTR)
+    c.lit(plan.stride.to_int64().reinterpret_as_uint64())
+    c.op(0x7c)
+    c.tee(SAVED_PTR)
+    c.lit((4096 - plan.extent).to_uint64())
+    c.raw(b"\x58\x0d\x00\x0b\x0b")
+    if !sampled {
+      c.unlock(LOCK_LOW)
+    }
+  }
   c.raw(b"\x0c\x01\x0b")
 }

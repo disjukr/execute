@@ -475,6 +475,7 @@ fn Code::scalar_load(
   ptr : Int32,
   offset : Int32,
   bytes : Int32,
+  aligned~ : Bool = false,
 ) -> Unit {
   self.value(ptr)
   self.mem(
@@ -484,7 +485,11 @@ fn Code::scalar_load(
       4 => 0x35
       _ => 0x29
     },
-    0,
+    if aligned && (offset & (bytes - 1)) == 0 {
+      bytes.ctz()
+    } else {
+      0
+    },
     offset,
   )
 }
@@ -510,7 +515,7 @@ fn Code::checked_load(
 }
 
 ///|
-fn Code::store(self : Code, store : @ir.Store) -> Unit {
+fn Code::store(self : Code, store : @ir.Store, aligned~ : Bool = false) -> Unit {
   let split = self.may_split(store.address, store.offset + store.bytes)
   if split {
     self.crosses(store.address, store.offset + store.bytes)
@@ -527,7 +532,11 @@ fn Code::store(self : Code, store : @ir.Store) -> Unit {
       4 => 0x3e
       _ => 0x37
     },
-    0,
+    if aligned && (store.offset & (store.bytes - 1)) == 0 {
+      store.bytes.ctz()
+    } else {
+      0
+    },
     store.offset,
   )
   if split {

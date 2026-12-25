@@ -138,6 +138,10 @@ interface PulmuMetrics {
   effectLoops?:number;
   changedCounters?:number;
   restrictedLoops?:number;
+  arrayLoops?:number;
+  alignedArrays?:number;
+  sampledArrays?:number;
+  skippedArrays?:number;
   reads?:number;
   loads?:number;
   stores?:number;

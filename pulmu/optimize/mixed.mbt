@@ -10,6 +10,9 @@ pub(all) struct Mixed {
   extent : Int32
   forwarded : Int32
   reused : Int32
+  stride : Int32
+  rights : Int32
+  alignment : Int32
 }
 
 ///|
@@ -59,10 +62,26 @@ pub(all) enum MixedSkip {
 /// needs ordinary instruction order and rejects this plan. Keep every
 /// store and its original width, including writes to the same field.
 pub fn mixed_block(steps : Array[@ir.Step]) -> Result[Mixed, MixedSkip] {
-  guard steps.length() >= 2 &&
-    steps.length() <= 24 &&
-    steps.any(s => !s.stores.is_empty()) &&
-    steps.any(s => s.nodes.any(n => n is Load(_, _, _))) else {
+  record_block(steps, false)
+}
+
+///|
+/// Consecutive trips cover disjoint records. The new cursor must equal
+/// the old one plus a fixed full-width displacement after SSA renaming.
+/// Branch prediction can choose this path but never proves a trip count.
+pub fn array_loop(steps : Array[@ir.Step]) -> Result[Mixed, MixedSkip] {
+  record_block(steps, true)
+}
+
+///|
+fn record_block(
+  steps : Array[@ir.Step],
+  stream : Bool,
+) -> Result[Mixed, MixedSkip] {
+  guard steps.length() >= 2 && steps.length() <= 24 else { return Err(Shape) }
+  let writes = steps.any(s => !s.stores.is_empty())
+  let loads = steps.any(s => s.nodes.any(n => n is Load(_, _, _)))
+  guard (writes && loads) || (stream && (writes || loads)) else {
     return Err(Shape)
   }
   let mut scratch = 0
@@ -90,6 +109,7 @@ pub fn mixed_block(steps : Array[@ir.Step]) -> Result[Mixed, MixedSkip] {
   let mut high = -4096
   let mut forwarded = 0
   let mut reused = 0
+  let mut rights = loads.to_int() | (writes.to_int() << 1)
   fn resolve(id : Int32) -> Int32 {
     if id < @ir.SLOTS {
       args[id]
@@ -102,6 +122,7 @@ pub fn mixed_block(steps : Array[@ir.Step]) -> Result[Mixed, MixedSkip] {
       let n = map_inputs(node, resolve)
       ids[@ir.SLOTS + i] = match n {
         Check(a, 1 | 2 | 4 | 8 as width, false, write) => {
+          rights = rights | (if write { 2 } else { 1 })
           guard v.relative(a) is Some((reg, d)) && (base == -1 || base == reg) else {
             return Err(Address)
           }
@@ -170,7 +191,21 @@ pub fn mixed_block(steps : Array[@ir.Step]) -> Result[Mixed, MixedSkip] {
     }
     commit_versions(args, s, resolve)
   }
-  guard base >= 0 && offsets.length() >= 2 else { return Err(Shape) }
+  guard base >= 0 && (stream || offsets.length() >= 2) else {
+    return Err(Shape)
+  }
+  let stride = if stream {
+    guard v.relative(args[base]) is Some((source, delta)) &&
+      source == base &&
+      delta != 0 else {
+      return Err(Address)
+    }
+    let distance = if delta < 0 { -delta } else { delta }
+    guard distance >= high - low && distance <= 256 else { return Err(Extent) }
+    delta
+  } else {
+    0
+  }
   // All displacements are now known. Move every surviving access
   // onto one check so the backend can encode the offsets directly
   // in load/store instructions. Remove unused address expressions.
@@ -185,7 +220,7 @@ pub fn mixed_block(steps : Array[@ir.Step]) -> Result[Mixed, MixedSkip] {
     @ir.SLOTS + 1
   }
   let first = @ir.SLOTS + nodes.length()
-  nodes.push(Check(address, extent, false, true))
+  nodes.push(Check(address, extent, false, writes))
   let mapped = FixedArray::make(v.nodes.length(), first)
   fn remap(id : Int32) -> Int32 {
     if id < @ir.SLOTS {
@@ -222,5 +257,27 @@ pub fn mixed_block(steps : Array[@ir.Step]) -> Result[Mixed, MixedSkip] {
     [],
     None,
   )
-  Ok({ step, base, low: displacement, extent, forwarded, reused, })
+  // A stride divisible by every width preserves the first alignment.
+  // Packed records and odd strides still work with unaligned Wasm ops.
+  let mut alignment = 1
+  if stream {
+    for _, (delta, width, _) in offsets {
+      if (((delta - low) | stride) & (width - 1)) != 0 {
+        alignment = 1
+        break
+      }
+      alignment = alignment.max(width)
+    }
+  }
+  Ok({
+    step,
+    base,
+    low: displacement,
+    extent,
+    forwarded,
+    reused,
+    stride,
+    rights,
+    alignment,
+  })
 }

@@ -60,7 +60,8 @@ export class Compiler {
       "mixedExtent","mixedAccess","mixedOverlap","mixedEffect","cachedMixed",
       "sampledLoops","sampledTrips","sustainedLoops",
       "unrolledLoops","unrolledTrips","unrolledDeadWrites","nonCountedLoops",
-      "shortLoops","largeLoops","effectLoops","changedCounters","restrictedLoops"];
+      "shortLoops","largeLoops","effectLoops","changedCounters","restrictedLoops",
+      "arrayLoops","alignedArrays","sampledArrays","skippedArrays"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))
