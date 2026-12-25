@@ -25,6 +25,54 @@
   (import "engine" "miss" (func $miss (param i64 i64 i64)))
   (import "engine" "mayEnter" (func $mayEnter (param i64) (result i32)))
 
+  (import "adapter" "exclusive" (global $exclusive (mut i32)))
+
+  ;; ProcessExecution holds one mapping reader for this CPU. Converting
+  ;; 1 to -2 excludes new readers and writers without waiting for peers.
+  ;; An address of zero disables the lease on other embeddings. The
+  ;; Windows quantum is 50,000 instructions, including linked prefixes.
+  (global $readers (mut i64) (i64.const 0))
+  (global $yield (mut i32) (i32.const 0))
+  (global $attempts (export "leaseAttempts") (mut i64) (i64.const 0))
+  (global $retired (export "leaseRetired") (mut i64) (i64.const 0))
+  (global $contended (export "leaseContended") (mut i64) (i64.const 0))
+
+  (func (export "useMappingLease") (param $word i64)
+    (global.set $readers (local.get $word)))
+
+  (func $beginLease (param $budget i64)
+    (if (i64.eqz (global.get $readers)) (then (return)))
+    (if (i64.gt_u (local.get $budget) (i64.const 50000)) (then (return)))
+    (if (global.get $yield) (then
+      (global.set $yield (i32.sub (global.get $yield) (i32.const 1)))
+      (return)))
+    (if (i32.atomic.load offset=4 (global.get $readers)) (then (return)))
+    (if (global.get $trace)
+      (then (global.set $attempts (i64.add (global.get $attempts) (i64.const 1)))))
+    (if (i32.ne (i32.atomic.load (global.get $readers)) (i32.const 1)) (then (return)))
+    (if (i32.eq (i32.atomic.rmw.cmpxchg (global.get $readers)
+          (i32.const 1) (i32.const -2)) (i32.const 1))
+      (then (global.set $exclusive (i32.const 1)))))
+
+  ;; Drop the fast path before publishing the reader. A section or
+  ;; library call can relinquish the lease in the middle of a chain.
+  ;; That CPU finishes the chain using normal synchronized accesses.
+  (func $endLease (param $n i64)
+    (if (i32.eqz (global.get $exclusive)) (then (return)))
+    (global.set $exclusive (i32.const 0))
+    (if (global.get $trace)
+      (then (global.set $retired (i64.add (global.get $retired) (local.get $n)))))
+    (i32.atomic.store (global.get $readers) (i32.const 1))
+    (if (memory.atomic.notify (global.get $readers) (i32.const -1))
+      (then
+        ;; Give blocked workers a chance to acquire a reader first.
+        (global.set $yield (i32.const 32))
+        (if (global.get $trace)
+          (then (global.set $contended (i64.add (global.get $contended) (i64.const 1))))))))
+
+  (func (export "releaseMappingLease")
+    (call $endLease (i64.const 0)))
+
   (global $tick (mut i32) (i32.const 4093))
   (global $lastEpoch (mut i64) (i64.const 0))
   (global $lastMapping (mut i64) (i64.const 0))
@@ -62,6 +110,7 @@
         (global.set $lastMapping (call $mappingEpoch))))
     (local.set $mapping (global.get $lastMapping))
     (local.set $base (call $links))
+    (call $beginLease (local.get $budget))
     (local.set $tick (global.get $tick))
     (local.set $left (local.get $budget))
     (local.set $previous (local.get $pc))
@@ -112,6 +161,7 @@
                   (i32.load8_u $state offset=44 (local.get $p)) (local.get $n))))))
           (br $edge)))
       (call $miss (local.get $previous) (local.get $pc) (local.get $epoch)))
+    (call $endLease (i64.sub (local.get $budget) (local.get $left)))
     (global.set $tick (local.get $tick))
     (i64.sub (local.get $budget) (local.get $left)))
 

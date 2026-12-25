@@ -125,6 +125,21 @@ fn move_access(
       }
     }
   }
+  fn access() -> Unit {
+    c.get(6)
+    if write {
+      c.get(2)
+      if wide {
+        c.raw(b"\xfd\x0b\x00\x00")
+      } else {
+        c.mem([0x3c, 0x3d, 0x3e, 0x37][index - 4], 0, 0)
+      }
+    } else if wide {
+      c.raw(b"\xfd\x00\x00\x00")
+    } else {
+      c.mem([0x31, 0x33, 0x35, 0x29][index], 0, 0)
+    }
+  }
   if !sole {
     measure(count)
   }
@@ -152,9 +167,9 @@ fn move_access(
     // The process owns these private data translations until the
     // mapping lease ends. Match pulmu_page's 64 slots and compare the
     // full page and requested access. All fills and side effects stay there.
-    let access = if write { 2 } else { 1 }
+    let permission = if write { 2 } else { 1 }
     c.raw(b"\x02\x40\x02\x40")
-    c.cached_frame(cache_offset, 4, Some(access))
+    c.cached_frame(cache_offset, 4, Some(permission))
     c.set(3)
     measure(fn() {
       if sole {
@@ -178,6 +193,34 @@ fn move_access(
       c.get(4)
       c.mem(0x29, 3, cache_offset.max(0) + 1024)
       c.set(4)
+    }
+    if cache_offset == RUNTIME_TAGS && !sole {
+      // A private, permission-checked translation stays valid under
+      // the exclusive reader. Misses, splits and executable writes
+      // still use the synchronized path below.
+      c.with_index(0x23, MOVE_EXCLUSIVE)
+      if write {
+        c.get(3)
+        c.lit(4095UL)
+        c.raw(b"\x83\x50\x71")
+      }
+      c.raw(b"\x04\x40")
+      if trace {
+        c.move_locality()
+      }
+      c.get(3)
+      c.get(1)
+      c.lit(4095UL)
+      c.raw(b"\x83\x7c")
+      c.set(6)
+      access()
+      if write {
+        c.lit(0UL)
+        if wide {
+          c.raw(b"\xfd\x12")
+        }
+      }
+      c.raw(b"\x42\x00\x0f\x0b")
     }
     c.raw(b"\x0c\x01\x0b")
   }
@@ -224,21 +267,6 @@ fn move_access(
   c.lit(4095UL)
   c.raw(b"\x83\x7c")
   c.set(6)
-  fn access() -> Unit {
-    c.get(6)
-    if write {
-      c.get(2)
-      if wide {
-        c.raw(b"\xfd\x0b\x00\x00")
-      } else {
-        c.mem([0x3c, 0x3d, 0x3e, 0x37][index - 4], 0, 0)
-      }
-    } else if wide {
-      c.raw(b"\xfd\x00\x00\x00")
-    } else {
-      c.mem([0x31, 0x33, 0x35, 0x29][index], 0, 0)
-    }
-  }
   fn alias_flag() -> Unit {
     c.get(3)
     c.lit(1UL)

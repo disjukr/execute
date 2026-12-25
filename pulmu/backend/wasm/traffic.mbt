@@ -52,14 +52,19 @@ const LAST_PAGE : Int32 = FIRST_COUNTER + MOVE_COUNTERS
 const LAST_STRIPE : Int32 = LAST_PAGE + 1
 
 ///|
+const MOVE_EXCLUSIVE : Int32 = LAST_STRIPE + 1
+
+///|
 fn Code::move_globals(c : Code) -> Unit {
   let globals = Code::new()
-  globals.op(MOVE_COUNTERS + 2)
+  globals.op(MOVE_COUNTERS + 3)
   for i in 0..<(MOVE_COUNTERS + 2) {
     globals.raw(b"\x7e\x01")
     globals.lit(if i < MOVE_COUNTERS { 0UL } else { 0xffffffffffffffffUL })
     globals.op(0x0b)
   }
+  // The dispatcher owns the transient mapping lease.
+  globals.raw(b"\x7f\x01\x41\x00\x0b")
   c.op(6)
   c.payload(globals)
 }

@@ -38,7 +38,7 @@ pub fn engine_adapter(maximum : UInt64) -> Bytes {
   m.payload(funcs)
   m.move_globals()
   let exports = Code::new()
-  exports.op(28 + MOVE_COUNTERS)
+  exports.op(29 + MOVE_COUNTERS)
   exports.raw(b"\x06memory\x02\x00\x07cpuPage\x00\x00")
   exports.raw(b"\x05trace\x03\x00\x0cepochAddress\x03\x01")
   exports.raw(b"\x09tagOffset\x03\x02\x07sharing\x03\x03")
@@ -51,6 +51,8 @@ pub fn engine_adapter(maximum : UInt64) -> Bytes {
     exports.op(48 + i)
     exports.with_index(0, 23 + i)
   }
+  exports.raw(b"\x09exclusive")
+  exports.with_index(3, MOVE_EXCLUSIVE)
   exports.move_exports()
   m.op(7)
   m.payload(exports)

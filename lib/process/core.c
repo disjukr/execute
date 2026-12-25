@@ -1241,7 +1241,8 @@ EXPORT("freeThread") void free_thread(void) {
 
 __attribute__((import_module("browser"),import_name("yieldCpu"))) void yield_cpu(void);
 __attribute__((import_module("browser"),import_name("pollMapping"))) void poll_mapping(void);
-/* Shared with ProcessExecution. Reader count is -1 during a mapping update. */
+/* Shared with ProcessExecution. A mapping writer holds -1.
+ * Pulmu can convert the sole active reader to -2 for one CPU chain. */
 struct mapping_control { int32_t readers, writers, exiting_tid; };
 static struct mapping_control mapping;
 EXPORT("mappingControl") struct mapping_control *mapping_control(void) { return &mapping; }

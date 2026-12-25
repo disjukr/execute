@@ -244,6 +244,8 @@ export class PagedCpu {
       sample: this.#measured ? options.sampleClock : undefined,
       price: this.#timed && options.promoteAfter === undefined,
     });
+    if (this.#linked && shared === VERSIONED_LOCKS && space.tagOffset && !options.soleThread)
+      space.bindCpuLease?.(this.#engine.useMappingLease, this.#engine.releaseMappingLease);
   }
 
   // A CPU running Tier 0, cached code and asynchronous page jobs needs
@@ -381,6 +383,8 @@ export class PagedCpu {
       prepared:read(12), pendingPrepared:read(13), batched:read(14), fullState:read(15),
       vectorState:read(16), replays:read(17), partialReplays:read(18), handlerAttempts:read(19),
       systemState:read(20), carriedSlots:read(47),
+      leaseAttempts:Number(this.#engine.leaseAttempts.value), leaseRetired:Number(this.#engine.leaseRetired.value),
+      leaseContended:Number(this.#engine.leaseContended.value),
       trials:this.#trials, reverted:this.#reverted,
       redundant:this.#redundant, linkFailures:this.#linkFailures,
       joinsRequested:this.#joinsRequested, joinsInstalled:this.#joinsInstalled, joinCompileMs:this.#joinCompileMs};
