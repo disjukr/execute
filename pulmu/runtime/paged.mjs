@@ -392,10 +392,10 @@ export class PagedCpu {
       "sampleVector","sampleGraphs","sampleOther","sampleTestBranches","sampleMemBranches","sampleLeaves",
       "sampleStackFields","sampleAlu","selfWork"];
     replayKeys.forEach((key,i)=>{result[key]=read(21+i)});
-    if (this.#live.directMetric) {
-      result.directCalls=Number(this.#live.directMetric(0));
-      result.directRetired=Number(this.#live.directMetric(1));
-      result.directSteps=Number(this.#live.directMetric(2));
+    if (this.#live.tier0Prepare) {
+      const direct=["directCalls","directRetired","directSteps","decodeBlocks","decodeSteps",
+        "decodeDeopt","decodeCold","decodeRetained","decodeUncached","uncachedSteps"];
+      direct.forEach((key,i)=>{result[key]=Number(this.#live.directMetric(i))});
     }
     // The live adapter owns these globals. No shared guest memory or
     // callbacks are needed for the optional outlined-move profile.

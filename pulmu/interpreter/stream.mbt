@@ -533,6 +533,39 @@ pub fn Stream::finish(
 let promote_tape : FixedArray[UInt64] = [22UL]
 
 ///|
+/// A retained run owns the same counter used by promotion, deferred
+/// compilation and installation. Re-read it even on a cache hit.
+pub fn Stream::ready(
+  self : Stream,
+  page : WarmPage,
+  pc : UInt64,
+  remaining : UInt64,
+  threshold : Int32,
+  packed : FixedArray[UInt64]?,
+) -> FixedArray[UInt64]? {
+  guard page.at(pc) is Some(r) && r.tape is Some(code) else { return None }
+  let count = r.visits.val
+  if count == INSTALLED ||
+    (threshold > 0 && count >= threshold) ||
+    (packed is Some(bits) && linked(bits, pc)) {
+    return Some(promote_tape)
+  }
+  if threshold > 0 &&
+    ((count <= 1 && count != COMPILING) || count >= r.check_at) {
+    return None
+  }
+  if count != COMPILING && (threshold > 0 || count < PREPARE_AFTER) {
+    r.visits.val = count + 1
+  }
+  self.run = Some(r)
+  self.current = Some(code)
+  self.remaining = remaining
+  self.visits = count
+  self.tracked = true
+  Some(code.words)
+}
+
+///|
 pub fn Stream::plan(
   self : Stream,
   page : WarmPage,
@@ -542,8 +575,8 @@ pub fn Stream::plan(
   threshold : Int32,
   sweep_after : Int32,
   packed : FixedArray[UInt64]?,
+  counters : FixedArray[UInt64]?,
 ) -> FixedArray[UInt64] {
-  self.finish(page, bus, pc, remaining, 0UL)
   let tracked = threshold >= 0
   let mut run = page.at(pc)
   let slot = if run is Some(r) { Some(r.visits) } else { page.counts.get(pc) }
@@ -590,11 +623,23 @@ pub fn Stream::plan(
         cell,
         bus.transfer is Some(_),
         shared_heat=bus.heat is Some(_),
+        tape=Some(decoded),
       ) {
       run = page.at(pc)
     }
-    if run is Some(r) && r.size == (decoded.words.length() / 3).to_uint64() {
-      r.tape = Some(decoded)
+    if counters is Some(c) {
+      c[3] += 1UL
+      c[4] += (decoded.words.length() / 3).to_uint64()
+      if !tracked {
+        c[5] += 1UL
+      } else if !retain {
+        c[6] += 1UL
+      } else if run is Some({ tape: Some(_), .. }) {
+        c[7] += 1UL
+      } else {
+        c[8] += 1UL
+        c[9] += (decoded.words.length() / 3).to_uint64()
+      }
     }
     decoded
   }

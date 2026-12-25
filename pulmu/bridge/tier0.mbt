@@ -83,7 +83,7 @@ pub fn connect_tier0(run : FrameEntry) -> Unit {
     stop: 0UL,
     pc: 0UL,
     counters: if l.counters is Some(_) {
-      Some(FixedArray::make(3, 0UL))
+      Some(FixedArray::make(10, 0UL))
     } else {
       None
     },
@@ -110,6 +110,36 @@ pub fn tier0_plan(
   let l = live.val.unwrap()
   let t = l.direct.unwrap()
   let page = t.page.unwrap()
+  let warm = page.warm.unwrap()
+  t.stream.finish(warm, l.bus, pc, remaining, 0UL)
+  if threshold >= 0 &&
+    t.stream.ready(
+      warm,
+      pc,
+      remaining,
+      threshold,
+      match page.packed {
+        Some(p) => Some(p.bits)
+        None => None
+      },
+    )
+    is Some(code) {
+    return code
+  }
+  tier0_prepare(pc, remaining, threshold)
+}
+
+///|
+/// Keep decoding and first-sweep checks out of the hot lookup.
+#export_name("tier0Prepare")
+pub fn tier0_prepare(
+  pc : UInt64,
+  remaining : UInt64,
+  threshold : Int32,
+) -> FixedArray[UInt64] {
+  let l = live.val.unwrap()
+  let t = l.direct.unwrap()
+  let page = t.page.unwrap()
   t.stream.plan(
     page.warm.unwrap(),
     l.bus,
@@ -125,6 +155,7 @@ pub fn tier0_plan(
       Some(p) => Some(p.bits)
       None => None
     },
+    t.counters,
   )
 }
 

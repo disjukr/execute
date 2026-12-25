@@ -28,7 +28,7 @@ pub fn WarmPage::retained_steps(self : WarmPage) -> Int32 {
 ///|
 priv struct Run {
   visits : Ref[Int32]
-  mut tape : Tape?
+  tape : Tape?
   mut check_at : Int32
   mut samples : Int32
   mut taken : Int32
@@ -616,6 +616,7 @@ fn WarmPage::record(
   visits : Ref[Int32],
   transfers : Bool,
   shared_heat~ : Bool = false,
+  tape~ : Tape? = None,
 ) -> Bool {
   let pos = (pc - self.image.base).to_int()
   if self.groups[pos >> 7] is Some(group) && group[pos & 127] is Some(_) {
@@ -653,7 +654,7 @@ fn WarmPage::record(
     None => Next(at)
   }
   let branches = !(exit is Next(_))
-  if steps.is_empty() && !branches {
+  if steps.is_empty() && !branches && tape is None {
     return false
   }
   if transfers {
@@ -665,9 +666,14 @@ fn WarmPage::record(
     fuse_zero_jump(steps, exit)
   }
   let (banks, changed, complex) = prepared_state(steps, exit, graphs)
+  // The generated interpreter owns the final checked step too. A
+  // terminal event, failed decode or IR branch is not a replay action.
+  // Keep the whole stream and account for its actual retained size.
+  let replay = steps.length() + branches.to_int()
+  let size = if tape is Some(t) { t.words.length() / 3 } else { replay }
   let run = {
     visits,
-    tape: None,
+    tape,
     samples: 0,
     taken: 0,
     trips: 0UL,
@@ -679,8 +685,8 @@ fn WarmPage::record(
     steps: FixedArray::makei(steps.length(), i => steps[i]),
     banks,
     changed,
-    work: steps.length() + branches.to_int() + (if complex { 8 } else { 0 }),
-    size: steps.length().to_uint64() + branches.to_uint64(),
+    work: size + (if complex || size > replay { 8 } else { 0 }),
+    size: size.to_uint64(),
     branches,
     exit,
     repeat,
