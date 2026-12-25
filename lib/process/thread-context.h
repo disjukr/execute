@@ -46,7 +46,11 @@ static void get_fx_state(const process_regs *r, __typeof__(((struct thread_conte
         if (((r->fpu_tw>>(2*i))&3)!=3) fp->tags|=1u<<i;
         __builtin_memcpy(fp->st[i],&r->st[(top+i)&7],10);
     }
+#ifdef EXECUTE_PULMU_CPU
+    __builtin_memcpy(fp->xmm,r->xmm,16*xmm_count);
+#else
     for (unsigned i=0;i<xmm_count;i++) __builtin_memcpy(fp->xmm[i],r->ymm[i],16);
+#endif
 }
 
 /* Wine ntdll/unix/unix_private.h, set_context_exception_reporting_flags.

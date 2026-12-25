@@ -4,15 +4,50 @@
 
 /* Windows process state is independent of the selected execution engine. */
 #ifdef EXECUTE_PULMU_CPU
+/* The Windows register file is also the live execution frame. A host
+ * callback can save the architectural context without saving private
+ * address translations. Only RFLAGS has a different host encoding. */
 typedef struct {
-    uint64_t gpr[16], rip, rflags, fs_base, gs_base;
-    uint64_t xcr0, fpu_rip, fpu_rdp;
-    uint16_t cs, ds, es, fs, gs, ss, fpu_cw, fpu_sw, fpu_tw, fpu_fop;
-    uint32_t is_compat, mxcsr;
+    union {
+        uint64_t frame[128];
+        struct {
+            uint64_t gpr[16], rip, arithmetic[6], other_flags;
+            uint64_t fs_base, gs_base;
+            unsigned char xmm[16][16];
+            uint64_t mxcsr, fpu_cw, fpu_sw, fpu_tw;
+            uint64_t es, cs, ss, ds, fs, gs;
+            uint64_t fpu_rip, fpu_rdp, fpu_fop, selectors;
+            unsigned char st[8][16], ymm_high[16][16];
+            uint64_t segment_bases[4], stop, fault, locks, lock_mask;
+        };
+    };
+    uint64_t rflags, xcr0;
+    uint32_t is_compat;
     uint64_t tls_base[1];
     uint32_t tls_limit[1], tls_flags[1];
-    unsigned char st[8][16], ymm[16][32];
 } process_regs;
+
+#define PULMU_SLOT(field, slot) _Static_assert(__builtin_offsetof(process_regs,field)==(slot)*8, "Pulmu frame: " #field)
+PULMU_SLOT(gpr,0);
+PULMU_SLOT(rip,16);
+PULMU_SLOT(arithmetic,17);
+PULMU_SLOT(other_flags,23);
+PULMU_SLOT(fs_base,24);
+PULMU_SLOT(xmm,26);
+PULMU_SLOT(mxcsr,58);
+PULMU_SLOT(fpu_tw,61);
+PULMU_SLOT(es,62);
+PULMU_SLOT(fs,66);
+PULMU_SLOT(fpu_rip,68);
+PULMU_SLOT(selectors,71);
+PULMU_SLOT(st,72);
+PULMU_SLOT(ymm_high,88);
+PULMU_SLOT(segment_bases,120);
+PULMU_SLOT(stop,124);
+PULMU_SLOT(locks,126);
+PULMU_SLOT(lock_mask,127);
+PULMU_SLOT(rflags,128);
+#undef PULMU_SLOT
 
 typedef struct {
     unsigned access, insn;
@@ -22,12 +57,7 @@ typedef struct {
 typedef struct {
     uint64_t budget, icount;
     process_event ev;
-    /* Architectural slots, stop reason, fault address, lock base and mask. */
-    uint64_t frame[128];
     unsigned section_code;
-    /* Non-executable private translations, protected by the mapping
-     * read lease and invalidated on every change to the page table. */
-    uint64_t page_tags[64], page_hosts[64], page_locks[64];
     /* Separate translations for the last builtin thunk and gate.
      * Their bytes and the loader binding are still checked on every use. */
     uint64_t leaf_tags[2], leaf_hosts[2];
@@ -47,12 +77,11 @@ static inline void cpu_load_segment(process_regs *r,unsigned index,uint16_t sele
     case 5: r->gs=selector; break;
     }
 }
-/* Drop every cached permission before reusing this CPU under a new
- * mapping. A zero tag grants no rights, even on virtual page zero. */
+/* Executable translations belong to the pooled CPU. Private data
+ * translations follow the thread and check the mapping generation. */
 static inline void cpu_flush(process_cpu *p,uint64_t start,uint64_t end)
 {
     (void)start; (void)end;
-    __builtin_memset(p->page_tags,0,sizeof(p->page_tags));
     p->leaf_tags[0]=p->leaf_tags[1]=0;
 }
 static inline void cpu_set_root(process_cpu *p,uintptr_t root) { (void)root; cpu_flush(p,0,0); }

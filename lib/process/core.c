@@ -69,6 +69,11 @@ struct guest_thread {
     unsigned wine_polls;
     uint32_t wow_leaf_gate, wow_context;
 #ifdef EXECUTE_PULMU_CPU
+    /* A CPU from the pool can serve different threads in adjacent slices.
+     * Keep the memory adapter's three tables relative to this thread's
+     * frame. The mapping writer invalidates them via mapping_version. */
+    uint64_t page_tags[64], page_hosts[64], page_locks[64];
+    uint64_t page_version;
     process_cpu *executing;
 #else
     uint64_t jit_versions[KW_SHARED_JIT_SLOTS];

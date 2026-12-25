@@ -69,10 +69,10 @@ extern void pulmu_code_changed(void);
 
 EXPORT("pulmuTagOffset") unsigned pulmu_tag_offset(void)
 {
-    _Static_assert(__builtin_offsetof(process_cpu,page_hosts)==__builtin_offsetof(process_cpu,page_tags)+512 &&
-                   __builtin_offsetof(process_cpu,page_locks)==__builtin_offsetof(process_cpu,page_tags)+1024,
+    _Static_assert(__builtin_offsetof(struct guest_thread,page_hosts)==__builtin_offsetof(struct guest_thread,page_tags)+512 &&
+                   __builtin_offsetof(struct guest_thread,page_locks)==__builtin_offsetof(struct guest_thread,page_tags)+1024,
                    "memory adapter expects parallel tag, host and stripe arrays");
-    return __builtin_offsetof(process_cpu,page_tags)-__builtin_offsetof(process_cpu,frame);
+    return __builtin_offsetof(struct guest_thread,page_tags)-__builtin_offsetof(struct guest_thread,context.frame);
 }
 
 EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
@@ -80,27 +80,28 @@ EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
     /* Keep private data translations across calls and returns between
      * generated regions. Check read and write permissions independently.
      * Never cache a fault, section lease or executable write notification. */
-    process_cpu *cpu=active ? active->executing : NULL;
+    struct guest_thread *thread=active;
+    process_cpu *cpu=thread ? thread->executing : NULL;
     const uint64_t tag=(va&~(uint64_t)(PAGE-1))|access;
     /* Both permissions share one slot. A hit still needs the complete
      * page number and the bit for this specific access. */
     const unsigned slot=(unsigned)((va>>12)^(va>>18))&63;
     const int cache=cpu && (access==READ || access==WRITE);
-    if (cache && (cpu->page_tags[slot]&(tag|~UINT64_C(3)))==tag)
-        return cpu->page_hosts[slot];
+    if (cache && (thread->page_tags[slot]&(tag|~UINT64_C(3)))==tag)
+        return thread->page_hosts[slot];
     const uint64_t translation=pulmu_page_lookup(va,access);
     if (translation==UINT64_MAX) return translation;
     const uint64_t host=translation&~(uint64_t)(PAGE-1);
     if (cache && (translation&access)) {
         /* Never infer one right from another. Both bits come from the
          * same current page table entry, including its write-watch state. */
-        cpu->page_hosts[slot]=host;
-        cpu->page_locks[slot]=(uintptr_t)pulmu_atomic_word(host);
-        cpu->page_tags[slot]=(tag&~UINT64_C(3))|(translation&(READ|WRITE));
+        thread->page_hosts[slot]=host;
+        thread->page_locks[slot]=(uintptr_t)pulmu_atomic_word(host);
+        thread->page_tags[slot]=(tag&~UINT64_C(3))|(translation&(READ|WRITE));
     }
     if (translation&PULMU_SECTION) {
-        execute_section_access(active->executing,va,host,access==WRITE);
-        if (access==EXEC) active->executing->section_code=1;
+        execute_section_access(cpu,va,host,access==WRITE);
+        if (access==EXEC) cpu->section_code=1;
     }
     if (access==WRITE && (translation&PULMU_CODE)) {
         pulmu_code_changed();
@@ -185,28 +186,20 @@ extern uint64_t pulmu_epoch(void);
 static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *offset)
 {
     static const unsigned bits[6]={0,2,4,6,7,11};
-    uint64_t *f=cpu->frame;
-    __builtin_memcpy(f,r->gpr,sizeof(r->gpr));
-    f[16]=r->rip;
+    struct guest_thread *thread=active;
+    uint64_t *f=r->frame;
+    /* The version is stable under the process mapping read lease,
+     * even when the previous slice ran on another pool entry. */
+    if (thread->page_version!=mapping_version) {
+        __builtin_memset(thread->page_tags,0,sizeof(thread->page_tags));
+        thread->page_version=mapping_version;
+    }
     for (unsigned i=0;i<6;i++) f[17+i]=(r->rflags>>bits[i])&1;
     f[23]=r->rflags&~UINT64_C(0x8d5);
-    f[24]=r->fs_base;
-    f[25]=r->gs_base;
-    for (unsigned i=0;i<16;i++) __builtin_memcpy(f+26+2*i,r->ymm[i],16);
-    f[58]=r->mxcsr;
-    f[59]=r->fpu_cw;
-    f[60]=r->fpu_sw;
-    f[61]=r->fpu_tw;
-    f[62]=r->es; f[63]=r->cs; f[64]=r->ss; f[65]=r->ds; f[66]=r->fs; f[67]=r->gs;
-    f[68]=r->fpu_rip; f[69]=r->fpu_rdp; f[70]=r->fpu_fop;
     f[71]=0x00330023;
-    __builtin_memcpy(f+72,r->st,sizeof(r->st));
-    for (unsigned i=0;i<16;i++) __builtin_memcpy(f+88+2*i,r->ymm[i]+16,16);
     f[126]=(uintptr_t)&pulmu_memory_locks[0][0];
     f[127]=(PULMU_STRIPES-1)*sizeof(pulmu_memory_locks[0]);
-    /* The mapping writer queues a flush on every CPU. A service return
-     * with unchanged mappings can reuse the previous translations. */
-    active->executing=cpu;
+    thread->executing=cpu;
     unsigned reason=0;
     while (cpu->budget) {
         if (r->is_compat) {
@@ -215,7 +208,8 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
         /* The registration list changes under the mapping writer lock,
          * before a new guest worker can run. A sleeping or suspended peer
          * still counts. Keep the decision local to this CPU invocation. */
-        const unsigned sole=active==&main_thread && !main_thread.next;
+        const unsigned sole=thread==&main_thread && !main_thread.next;
+        const uint16_t old_fs=r->fs;
         /* Try this worker's validated links without a JS round trip.
          * The normal dispatcher handles cold PCs, repairs and generation
          * changes using the exact frame and the remaining quantum. */
@@ -251,27 +245,13 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
             else if (leaf==0x80000001) f[2]=(1u<<11)|(1u<<27)|(1u<<29);
         } else if (reason==20) {
             cpu_load_segment(r,1,(uint16_t)f[63]);
-            if (r->fs!=(uint16_t)f[66]) {
-                cpu_load_segment(r,4,(uint16_t)f[66]);
-                f[24]=r->fs_base;
-            }
+            if (old_fs!=(uint16_t)f[66]) cpu_load_segment(r,4,(uint16_t)f[66]);
         } else break;
         reason=0;
     }
-    active->executing=NULL;
-    __builtin_memcpy(r->gpr,f,sizeof(r->gpr));
-    r->rip=f[16];
+    thread->executing=NULL;
     r->rflags=f[23];
     for (unsigned i=0;i<6;i++) r->rflags|=f[17+i]<<bits[i];
-    for (unsigned i=0;i<16;i++) __builtin_memcpy(r->ymm[i],f+26+2*i,16);
-    r->mxcsr=f[58];
-    r->fpu_cw=f[59];
-    r->fpu_sw=f[60];
-    r->fpu_tw=f[61];
-    r->es=f[62]; r->cs=f[63]; r->ss=f[64]; r->ds=f[65]; r->fs=f[66]; r->gs=f[67];
-    r->fpu_rip=f[68]; r->fpu_rdp=f[69]; r->fpu_fop=f[70];
-    __builtin_memcpy(r->st,f+72,sizeof(r->st));
-    for (unsigned i=0;i<16;i++) __builtin_memcpy(r->ymm[i]+16,f+88+2*i,16);
     cpu->ev=(process_event){0};
     switch (reason) {
     case 0: return CPU_BUDGET;
