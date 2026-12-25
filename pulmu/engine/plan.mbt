@@ -10,6 +10,12 @@ const INSTALLED = -1
 const PREPARE_AFTER = 5
 
 ///|
+const FIRST_CHECK = 64
+
+///|
+const HEAT_READY = 0
+
+///|
 /// A borrowed pointer returned to Wasm is pinned by its owning block
 /// until finishBlock. No pointer can outlive its source snapshot.
 priv struct Plan {
@@ -250,8 +256,15 @@ fn plan_visit(
     }
   }
   if threshold > 0 && plan.shared_heat && count >= block.check_at {
+    // A linked visit hands the same PC back to runPage. Its visit
+    // count has not changed, so a rate estimate there would see zero
+    // progress. Keep the decision through that handoff.
+    if block.check_at == HEAT_READY {
+      return 22UL
+    }
     let next = charge(pc, count, block.work, threshold)
     if next <= count {
+      block.check_at = HEAT_READY
       return 22UL
     }
     block.check_at = next
@@ -328,6 +341,10 @@ pub fn defer_jit(base : UInt64, pc : UInt64, pending : Bool) -> Unit {
       // again, even when it populated a dispatch line while pending.
       unlink(pc)
       cell.val = 0
+      if page.image is Some(image) &&
+        image.block((pc - base).to_int()) is Some(b) {
+        b.check_at = FIRST_CHECK
+      }
     }
   } else if pending {
     page.visits[pc] = Ref(COMPILING)

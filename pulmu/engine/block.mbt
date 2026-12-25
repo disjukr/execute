@@ -145,7 +145,7 @@ fn Snapshot::build(self : Snapshot, pc : UInt64, count : Ref[Int32]) -> Block {
     size: size.to_uint64(),
     work: size + (if complex { 8 } else { 0 }),
     samples: 0,
-    check_at: 64,
+    check_at: FIRST_CHECK,
     trips: 0UL,
     taken: 0,
     indirect: None,
