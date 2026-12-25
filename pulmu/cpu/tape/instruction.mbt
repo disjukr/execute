@@ -119,7 +119,10 @@ pub const COMPARE_FLOAT = 36
 pub const PRODUCT = 37
 
 ///|
-pub const COUNT = 38
+pub const TEST_REG = 38
+
+///|
+pub const COUNT = 39
 
 ///|
 /// Integer detail bits. The low three select the calculation independently
@@ -168,6 +171,13 @@ pub const HIGH_LEFT = 2048
 
 ///|
 pub const HIGH_RIGHT = 4096
+
+///|
+/// Consume an immediately following JZ/JNZ if another step is available.
+pub const FOLLOW_ZERO = 8192
+
+///|
+pub const INVERT_ZERO = 16384
 
 ///|
 pub fn encode(

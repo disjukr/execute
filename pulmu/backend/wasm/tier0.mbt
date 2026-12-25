@@ -365,6 +365,7 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
     @tape.STEP => c.with_index(0x0c, slow)
     @tape.TRANSFER => c.t_transfer(slow)
     @tape.ALU => c.t_alu(slow)
+    @tape.TEST_REG => c.t_test_reg()
     @tape.SHIFT => c.t_shift()
     @tape.FIELD => c.t_field(slow)
     @tape.COMPARE_FLOAT => c.t_compare(slow)

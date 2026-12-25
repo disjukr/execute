@@ -373,6 +373,10 @@ fn encode_action(
         _ => slow
       }
     }
+    Binary(Test, Reg(i), Reg(j)) if i == j =>
+      (@tape.encode(@tape.TEST_REG, n, a=i, width=ins.bits / 8), 0UL, 0UL)
+    Binary(Cmp, Reg(i), Imm(0UL)) =>
+      (@tape.encode(@tape.TEST_REG, n, a=i, width=ins.bits / 8), 0UL, 0UL)
     Binary(op, lhs, rhs) => {
       let detail = match op {
         Add => @tape.ADD
@@ -590,8 +594,22 @@ fn Stream::decode(
         encode_action(ins, at, next)
       _ => (@tape.encode(@tape.STEP, (next - at).to_int()), 0UL, 0UL)
     }
-    words.push(word)
     let opcode = (word & 255UL).to_int()
+    // Keep the branch in the stream. A short slice can end after the
+    // flags, and a checked memory operation still needs to resume there.
+    if opcode == @tape.BRANCH && words.length() >= 3 {
+      let cc = ((word >> 8) & 15UL).to_int()
+      let i = words.length() - 3
+      let prev = words[i]
+      if (cc == 4 || cc == 5) &&
+        (prev & 255UL).to_int() is (@tape.ALU | @tape.TEST_REG) &&
+        ((prev >> 44).to_int() & @tape.KEEP_FLAGS) == 0 {
+        let flags = @tape.FOLLOW_ZERO |
+          (if cc == 5 { @tape.INVERT_ZERO } else { 0 })
+        words[i] = prev | (flags.to_uint64() << 44)
+      }
+    }
+    words.push(word)
     words.push(
       if !image.long_mode && (opcode == @tape.GO || opcode == @tape.BRANCH) {
         a & 0xffffffffUL
@@ -682,6 +700,7 @@ fn Tape::prepare_span(self : Tape, span : Span) -> Unit {
       | @tape.STORE
       | @tape.STORE_IMM
       | @tape.ALU
+      | @tape.TEST_REG
       | @tape.FIELD
       | @tape.SET
       | @tape.NOP

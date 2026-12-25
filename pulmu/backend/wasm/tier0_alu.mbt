@@ -262,6 +262,48 @@ fn Code::t_alu(c : Code, slow : Int32) -> Unit {
   c.t_clear(@ir.AF)
   c.t_clear(@ir.OF)
   c.raw(b"\x0b\x0b")
+  c.t_follow_zero()
+}
+
+///|
+fn Code::t_test_reg(c : Code) -> Unit {
+  c.t_width(24)
+  c.t_get(8)
+  c.get(T_MASK)
+  c.op(0x83)
+  c.set(T_RESULT)
+  c.t_szp()
+  c.t_clear(@ir.CF)
+  c.t_clear(@ir.AF)
+  c.t_clear(@ir.OF)
+  c.t_follow_zero()
+}
+
+///|
+/// Reuse the masked result after publishing every flag. The common
+/// commit will charge one more instruction for the arithmetic itself.
+fn Code::t_follow_zero(c : Code) -> Unit {
+  c.t_detail(@tape.FOLLOW_ZERO)
+  c.raw(b"\x04\x40")
+  c.get(FUEL)
+  c.raw(b"\x42\x01\x56\x04\x40")
+  c.get(FUEL)
+  c.raw(b"\x42\x01\x7d")
+  c.set(FUEL)
+  c.get(T_INDEX)
+  c.raw(b"\x41\x03\x6a")
+  c.set(T_INDEX)
+  c.t_operand(1)
+  c.t_operand(0)
+  c.raw(b"\x42\x3c\x88")
+  c.get(T_NEXT)
+  c.op(0x7c)
+  c.get(T_RESULT)
+  c.op(0x50)
+  c.t_detail(@tape.INVERT_ZERO)
+  c.raw(b"\x45\x45\x73\x1b")
+  c.set(T_NEXT)
+  c.raw(b"\x0b\x0b")
 }
 
 ///|
