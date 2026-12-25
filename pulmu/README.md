@@ -629,6 +629,20 @@ its address through the common five-argument ABI. No transition copies
 banks into a separate interpreter register file. A compiled body can
 use Wasm locals internally and must publish all live state on exit.
 
+The Windows host keeps this frame in each guest thread's
+[register file](../lib/process/cpu.h). General registers, XMM and YMM
+halves, and x87 registers stay in place across service calls. Only Windows
+contexts and exception delivery need the packed status flags. The thread
+also owns its private translations. Under the mapping read lease, a change
+of mapping generation invalidates both data and executable tags before
+the next CPU entry.
+
+`node dev/bench-pulmu-frame.mjs build/before build/after` compares
+the fixed cost of a Windows process step between Pulmu CPU builds.
+It uses WABT's `wat2wasm` to drive the process and supply a linked
+Wasm body which updates several registers and consumes the full budget.
+The timing excludes guest code and compilation.
+
 A worker can enter validated links directly from process Wasm. A frame
 change, pending upgrade or promotion returns control to the page
 dispatcher. A partial chain passes back its exact count and original
