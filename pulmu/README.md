@@ -180,6 +180,12 @@ Within that subset, `regionAdvised` counts matching Tier 1 summaries,
 `regionWeighted` counts matching execution profiles, and `regionPaths`
 counts preferred branch targets. The percentage uses `regionBlocks` as
 the denominator. These counters do not measure time spent in the code.
+The same report counts blocks with a profile-driven memory group as
+`profiledGroups`. The denominator for this percentage is all compiled
+blocks at that tier. The `passes` rows separate complete read and write
+groups (`profiledReadGroups`, `profiledWriteGroups`) from shorter
+sections (`profiledSections`). `profiledChecksSaved` counts the checks
+eliminated on one successful trip through each generated group.
 
 In each thread's translation summary, `engineBytes` measures the capacity
 of the execution modules' private linear memories. This includes the
@@ -528,6 +534,15 @@ and guard history before passing the observations to Tier 2. These
 weights can select existing optimizations. They cannot grant access,
 create a successor, or replace a proof. They stay out of the cache key
 and persistent history.
+
+With a matching Tier 1 summary, at least 32 visits and no recorded
+guard failure, Tier 2 can reuse the record proof for a block of reads
+or writes. It can also cover part of an integer block, for example a
+sequence of field loads before a return through the stack. It requires
+at least two remaining checks and skips loops that already batch stores.
+On a hit, readers validate the page generation before committing results.
+Writers hold one stripe for the proven span. A split, a permission miss
+or an unstable read resumes at the same fragment in the ordinary path.
 
 The cost estimate for Tier 2 promotion uses the original compilation
 time even when several CPUs share one physical job. A first job can
