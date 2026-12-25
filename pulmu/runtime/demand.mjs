@@ -15,7 +15,8 @@ export class BaselineDemand {
     this.#stats = stats;
     this.now = now;
     if (stats) {
-      for (const name of ["queueMs","advanced","deferred","priced","expectedCostMs","expectedSavingsMs"])
+      for (const name of ["queueMs","advanced","deferred","priced","expectedCostMs","expectedSavingsMs",
+        "earlyEntries","earlyPages"])
         stats[name] ??= 0;
     }
   }
@@ -77,6 +78,10 @@ export class BaselineDemand {
       return total;
     }
     return fallback;
+  }
+
+  available(pending) {
+    return !pending && !this.#busy(this.now(), pending);
   }
 
   // Price the actual covered entry set once it is known. A cold

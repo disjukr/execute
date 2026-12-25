@@ -657,9 +657,11 @@ fn Page::jit_candidate(self : Page, pc : UInt64) -> Bool {
 ///|
 #export_name("baselineProfile")
 pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
-  let image = session.image
+  // A second, speculative request may refer to a different warm page.
+  // Keep the current decoder selected for the interpreter resuming here.
   guard live.val is Some(l) &&
-    l.pages.get(image.base) is Some(page) &&
+    l.pages.get(root & 0xfffffffffffff000UL) is Some(page) &&
+    page.image is Some(image) &&
     page.visits.get(root) is Some(cell) else {
     return -1
   }
@@ -740,6 +742,27 @@ pub fn block_weight(base : UInt64, offset : Int32) -> UInt64 {
     return 0UL
   }
   warm.weight(offset)
+}
+
+///|
+#export_name("warmSuccessor")
+pub fn warm_successor(base : UInt64, offset : Int32) -> UInt64 {
+  let pc = base + offset.to_uint64()
+  guard live.val is Some(l) &&
+    l.pages.get(base) is Some(page) &&
+    page.warm is Some(warm) &&
+    warm.successor(offset) is Some(target) &&
+    target != pc &&
+    l.pages.get(target & 0xfffffffffffff000UL) is Some(peer) &&
+    peer.epoch == page.epoch &&
+    peer.image is Some(_) &&
+    peer.visits.get(target) is Some(v) &&
+    v.val >= 16 &&
+    page.visits.get(pc) is Some(source) &&
+    v.val.to_int64() * 8L >= source.val.to_int64() else {
+    return pc
+  }
+  target
 }
 
 ///|

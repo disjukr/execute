@@ -766,7 +766,7 @@ export class PagedCpu {
 
   // Keep each pending PC in Tier 0 until an execution boundary. Retain
   // the actual visit cell so prepared loops and warm links see the change.
-  #defer(base, region, starts, message, finish) {
+  #defer(base, region, starts, message, finish, speculative = false) {
     const waiting = region.waiting ??= new Map();
     const held = [], job = { held };
     for (const offset of starts) {
@@ -803,7 +803,7 @@ export class PagedCpu {
         if (!result?.module || (message.hints && !result.starts?.includes(starts[0])) ||
             (message.windows && !coversRegion(message.entries, result.starts))) {
           if (stats) ++stats.failed;
-          if (offloaded) this.#offload = false;
+          if (offloaded && !speculative) this.#offload = false;
         } else if (held.some(pc => !region.entries.has(pc))) {
           const install = demand && demand.now();
           if (finish(result) === false) {
@@ -851,7 +851,34 @@ export class PagedCpu {
     return true;
   }
 
-  #deferPage(pc, base, region, profile, shared, planMs = 0) {
+  // Keep an observed side exit with its producer or start one independent
+  // job for a nearby warm page. Never fetch or change mappings here.
+  #anticipate(base, region, profile) {
+    if (!this.#demand || this.#warmup < 192 || !this.#live.warmSuccessor ||
+        !this.#demand.available(this.#baseline.depth?.() ?? 0)) return;
+    const stats = this.#options.baselineStats;
+    const limit = Math.min(8, profile.entries.length);
+    for (let i = 0; i < limit; ++i) {
+      const offset = profile.entries[i];
+      const target = unsigned(this.#live.warmSuccessor(base, offset)), page = target & MASK;
+      if (target === base + BigInt(offset)) continue;
+      const peer = this.#regions.get(page);
+      if (!peer || peer.epoch !== region.epoch || peer.waiting?.has(target) ||
+          peer.entries.has(target) || peer.offers.has(target)) continue;
+      if (page === base) {
+        const next = Number(target - base);
+        if (profile.entries.includes(next)) continue;
+        profile.entries.push(next);
+        if (stats) ++stats.earlyEntries;
+        return;
+      }
+      const candidate = this.#compiler.baselineProfile(target, page, this.#mayBind());
+      if (candidate) return {target, page, peer, candidate};
+    }
+  }
+
+  #deferPage(pc, base, region, profile, shared, planMs = 0, speculative = false) {
+    const next = !speculative && !planMs && this.#anticipate(base, region, profile);
     const installed = Array.from(region.entries.keys(), start => Number(start - base))
       .filter(offset => !profile.entries.includes(offset));
     // The client's postMessage transfers the hints buffer. Keep only
@@ -897,8 +924,12 @@ export class PagedCpu {
       if (!this.#accept(pc, base, region, { module, starts, wasmBytes, deopt:true, tier:1, compileMs:planMs + compileMs,
         weights:region.channel?.promote ? weights : undefined, sites, indirect, cache }, true)) return false;
       this.#options.onCompile?.({ pc, base, size:wasmBytes, entries:region.entries.size });
-    });
-    this.#requested(pc, base, region);
+    }, speculative);
+    if (!speculative) this.#requested(pc, base, region);
+    if (next && this.#offload) {
+      if (this.#options.baselineStats) ++this.#options.baselineStats.earlyPages;
+      this.#deferPage(next.target, next.page, next.peer, next.candidate, shared, 0, true);
+    }
     return true;
   }
 

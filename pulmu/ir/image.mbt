@@ -106,6 +106,17 @@ pub fn BranchHistory::bias(
 }
 
 ///|
+/// A frequent destination is useful even when the target lives on
+/// another page. The consumer must check its code snapshot separately.
+pub fn BranchHistory::frequent(self : BranchHistory) -> UInt64? {
+  if self.samples >= 8 && self.hits * 4 >= self.samples * 3 {
+    Some(self.first)
+  } else {
+    None
+  }
+}
+
+///|
 pub fn Image::history(self : Image, pc : UInt64) -> BranchHistory? {
   self.jumps.get((pc - self.base).to_int())
 }

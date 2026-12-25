@@ -69,6 +69,37 @@ pub fn WarmPage::weight(self : WarmPage, offset : Int32) -> UInt64 {
 }
 
 ///|
+/// The common branch arm normally qualifies as a root on its own.
+/// Prefer an observed side exit just below that threshold. An unobserved
+/// arm or an unstable indirect exit cannot sponsor an early request.
+pub fn WarmPage::successor(self : WarmPage, offset : Int32) -> UInt64? {
+  guard offset >= 0 &&
+    offset < 4096 &&
+    self.groups[offset >> 7] is Some(group) &&
+    group[offset & 127] is Some(run) &&
+    run.visits.val >= 16 else {
+    return None
+  }
+  match run.exit {
+    Go(dst) | Call(_, _, dst) => Some(dst)
+    Branch(next, _, dst) if run.samples >= 8 => {
+      let n = run.taken
+      let m = run.samples - n
+      if n * 8 >= run.samples && n * 4 < run.samples {
+        Some(dst)
+      } else if m * 8 >= run.samples && m * 4 < run.samples {
+        Some(next)
+      } else {
+        Some(if n > m { dst } else { next })
+      }
+    }
+    Ret(_, _, history) | Indirect(_, _, _, _, _, _, history) =>
+      history.frequent()
+    _ => None
+  }
+}
+
+///|
 /// The bias of an indirect exit belongs to the last local hint at its
 /// instruction PC. Keep that PC separate from the block's first byte.
 pub fn WarmPage::indirect_site(self : WarmPage, offset : Int32) -> Int32 {
