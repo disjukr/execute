@@ -59,6 +59,7 @@ extern "wasm" fn charge(
   count : Int32,
   work : Int32,
   limit : Int32,
+  extra : Int32,
 ) -> Int32 = "env" "heat"
 
 ///|
@@ -262,7 +263,14 @@ fn plan_visit(
     if block.check_at == HEAT_READY {
       return 22UL
     }
-    let next = charge(pc, count, block.work, threshold)
+    // Wait for a second sample on the longer warmup ramp. Work is
+    // estimated at existing heat checks, never on a normal replay.
+    let extra = if threshold >= 1024 && count >= 128 {
+      image.path_work(block) + block.extra_work()
+    } else {
+      0
+    }
+    let next = charge(pc, count, block.work, threshold, extra)
     if next <= count {
       block.check_at = HEAT_READY
       return 22UL
@@ -349,4 +357,77 @@ pub fn defer_jit(base : UInt64, pc : UInt64, pending : Bool) -> Unit {
   } else if pending {
     page.visits[pc] = Ref(COMPILING)
   }
+}
+
+///|
+/// Estimate the work eliminated by one compilation using only observed
+/// successors which can join the same page-local request. Limit the walk
+/// so a short cycle cannot multiply one block's contribution.
+fn Snapshot::path_work(image : Snapshot, root : Block) -> Int32 {
+  let mut current = root
+  let visited = [root.pc]
+  let mut extra = 0
+  let heat = root.count.val
+  for _ in 0..<3 {
+    let next = match current.exit {
+      Jump(target) | Call(target) => target
+      Branch(fall, target) if current.samples >= 16 =>
+        if current.taken * 4 >= current.samples * 3 {
+          target
+        } else if current.taken * 4 <= current.samples {
+          fall
+        } else {
+          break
+        }
+      _ => break
+    }
+    guard next - image.base < 4096UL &&
+      !visited.contains(next) &&
+      image.block((next - image.base).to_int()) is Some(other) else {
+      break
+    }
+    let count = other.count.val
+    guard count >= heat / 2 && other.words.length() > 0 else { break }
+    extra += if count < heat { other.work / 2 } else { other.work }
+    if extra >= 64 {
+      break
+    }
+    visited.push(next)
+    current = other
+  }
+  extra
+}
+
+///|
+/// Use the decoded work at an existing heat check. Charge a grouped
+/// transfer once and preserve the original per-block profile weight.
+fn Block::extra_work(self : Block) -> Int32 {
+  // Extra instruction equivalents for Tier 0 dispatch and arithmetic.
+  // Keep the weights independent of the compact slow-operation flag.
+  let mut extra = 0
+  for i = 0; i < self.words.length(); i = i + 3 {
+    let word = self.words[i]
+    match kind(word) {
+      @tape.TRANSFER => {
+        let n = ((word >> 16).to_int() & 255) + 1
+        extra += 1
+        continue i + n * 3
+      }
+      @tape.HANDLER => extra += 6
+      @tape.ALU | @tape.TEST_REG | @tape.FIELD | @tape.SHIFT | @tape.PRODUCT =>
+        extra += 2
+      @tape.FLOAT | @tape.FLOAT4 | @tape.COMPARE_FLOAT => extra += 4
+      @tape.LOAD
+      | @tape.STORE
+      | @tape.STORE_IMM
+      | @tape.CALL
+      | @tape.PUSH
+      | @tape.RETURN
+      | @tape.POP
+      | @tape.WIDE_LOAD
+      | @tape.WIDE_STORE => extra += 1
+      _ => ()
+    }
+  }
+  extra
 }

@@ -1130,17 +1130,22 @@ export class PagedCpu {
     return true;
   }
 
-  #charge(address, visits, work, threshold) {
+  #charge(address, visits, work, threshold, extra = 0) {
     const pc = unsigned(address), base = pc & MASK;
     const region = this.#regions.get(base), channel = region?.channel;
     if (region?.offers.has(pc)) return visits;
     const total = channel?.charge?.(Number(pc - base), visits) ?? visits;
     if (channel?.promote) (region.work ??= new Map()).set(pc, total * work);
+    // Only an idle compiler gets credit for the observed path. The
+    // shared count and the promotion profile above stay per block.
+    const demand = this.#offload && region && this.#demand;
+    const pending = demand ? this.#baseline.depth?.() ?? 0 : 0;
+    if (demand && !pending && extra > 0) work += extra;
     // Keep the first cheap loops on the normal ramp. Once the working
     // set expands, let costly interpreted blocks earn a request sooner.
     const fallback = Math.min(threshold, Math.max(512, Math.ceil(threshold * 12 / work)));
-    const goal = this.#offload && this.#demand && region
-      ? this.#demand.goal(region, Number(pc - base), visits, total, work, fallback, threshold, this.#baseline.depth?.() ?? 0)
+    const goal = demand
+      ? demand.goal(region, Number(pc - base), visits, total, work, fallback, threshold, pending)
       : fallback;
     if (total >= goal) return visits;
     // Exponential backoff limits crossings on a long-running local loop.
