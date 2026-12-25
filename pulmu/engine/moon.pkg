@@ -1,0 +1,11 @@
+import {
+  "disjukr/pulmu/x86",
+}
+
+pkgtype(kind: "foreign_library")
+
+supported_targets = "-all+wasm"
+
+options(
+  link: { "wasm": { "export-memory-name": "state" } },
+)
