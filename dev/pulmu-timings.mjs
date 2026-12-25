@@ -1,4 +1,29 @@
 // SPDX-License-Identifier: MIT
+// These are compiler decisions, including work later superseded or
+// discarded. Each physical job contributes once regardless of subscribers.
+function compilerDecisions(stats) {
+  const generation=[],passes=[],skipped=[];
+  const tiers=stats?.compilationByTier ?? (stats?.compilation && {all:stats.compilation});
+  for (const [tier,m] of Object.entries(tiers??{})) {
+    if (!m.jobs) continue;
+    const {jobs,wasmBytes,browserMs,queueMs,subscribers,frameInputs,frameOutputs,wasmLocals}=m;
+    const emitMs=Object.values(m.timings??{}).reduce((sum,t)=>sum+t,0);
+    generation.push({tier,jobs,subscribers,wasmBytes,emitMs,browserMs,queueMs,frameInputs,frameOutputs,wasmLocals});
+    const {mixedBlocks,cachedMixed,integerPaths,pathLoops,forwardedLoads,reusedLoads,restoredRanges,
+      x87Groups,hoisted,inductions,sampledLoops,sustainedLoops,unrolledLoops,unrolledDeadWrites}=m;
+    passes.push({tier,mixedBlocks,cachedMixed,integerPaths,pathLoops,forwardedLoads,reusedLoads,restoredRanges,
+      x87Groups,hoisted,inductions,sampledLoops,sustainedLoops,unrolledLoops,unrolledDeadWrites});
+    for (const [pass,reasons] of [
+      ["mixed",["mixedPolicy","mixedCold","mixedShape","mixedBarrier","mixedAddress","mixedExtent",
+        "mixedAccess","mixedOverlap","mixedEffect"]],
+      ["countdown",["nonCountedLoops","shortLoops","largeLoops","effectLoops","changedCounters","restrictedLoops"]],
+    ]) {
+      for (const reason of reasons) if (m[reason]>0) skipped.push({tier,pass,reason,count:m[reason]});
+    }
+  }
+  return {generation,passes,skipped:skipped.sort((a,b)=>b.count-a.count)};
+}
+
 // Count only links that actually ran. Bodies share code but have
 // separate PC counters. Their identity is local to one CPU thread.
 function entryDistribution(entries) {
@@ -40,7 +65,7 @@ function entryDistribution(entries) {
 // a worker thread. Page discovery, guest waits and host calls are outside
 // the linked dispatcher. Never scale an absent sample or mix clock rates
 // between threads.
-export function pulmuTimings({threads,entries},limit) {
+export function pulmuTimings({threads,entries,stats},limit) {
   if (!Array.isArray(threads) || !threads.some(t=>t.timings?.length===21))
     throw Error("Expected a standalone Pulmu trace with linked timing samples");
   const clocks=new Map(), workers=[], bodies=[], transfers=[], images=new Map();
@@ -120,7 +145,8 @@ export function pulmuTimings({threads,entries},limit) {
     ...estimate(clocks.get(group.thread),{ns,samples,calls:Number(calls)}),
   }));
   const rank=(a,b)=>(b.estimatedMs??-1)-(a.estimatedMs??-1);
-  return {workers:workers.sort((a,b)=>b.cpuMs-a.cpuMs).slice(0,limit),
+  return {...compilerDecisions(stats),
+    workers:workers.sort((a,b)=>b.cpuMs-a.cpuMs).slice(0,limit),
     registers:registers.sort((a,b)=>(b.loaded+b.stored)-(a.loaded+a.stored)).slice(0,limit),
     replay:replay.sort((a,b)=>b.sampleRuns-a.sampleRuns).slice(0,limit),
     outlinedMoves:moves.sort((a,b)=>b.attempts-a.attempts).slice(0,limit),

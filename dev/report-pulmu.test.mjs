@@ -54,6 +54,37 @@ test("linked timing estimates use local clock cost and leave unsampled images un
   assert.throws(()=>report("--trace",path,"--timings","--since",path));
 });
 
+test("compiler reports keep per-tier passes and rejection reasons stable across snapshots",t=>{
+  const target={}, send=collectPulmu(target);
+  const record=(tier,metrics)=>send({kind:"pulmuJob",tier,elapsed:2,subscribers:3,outcome:"built",
+    metrics:{timings:{prepare:0.2,emit:0.5},browserMs:0.25,queueMs:0.5,wasmBytes:512,
+      frameInputs:11,frameOutputs:6,wasmLocals:49,...metrics}});
+  record("tier1",{mixedBlocks:5,mixedCold:18,cachedMixed:2});
+  record("tier2",{mixedAddress:7,shortLoops:2,unrolledLoops:1,unrolledDeadWrites:4});
+  const stats=target.pulmuStats();
+  record("tier1",{mixedCold:100});
+  assert.equal(stats.compilation.jobs,2);
+  assert.equal(stats.compilation.subscribers,6);
+  assert.equal(stats.compilationByTier.tier1.timings.prepare,0.2);
+  const path=join(fixture(t),"trace.json");
+  const timings=Array.from({length:21},()=>({samples:0,ns:0}));
+  writeFileSync(path,JSON.stringify({threads:[{thread:"A",timings,charged:"8",retired:"8"}],entries:[],stats}));
+  const rows=report("--trace",path,"--timings");
+  assert.deepEqual(rows.generation.map(r=>[r.tier,r.jobs,r.subscribers,r.wasmBytes,r.emitMs,r.frameInputs]),
+    [["tier1",1,3,512,0.7,11],["tier2",1,3,512,0.7,11]]);
+  assert.deepEqual(rows.passes.map(r=>[r.cachedMixed,r.unrolledLoops,r.unrolledDeadWrites]),[[2,0,0],[0,1,4]]);
+  assert.deepEqual(rows.skipped,[
+    {tier:"tier1",pass:"mixed",reason:"mixedCold",count:18},
+    {tier:"tier2",pass:"mixed",reason:"mixedAddress",count:7},
+    {tier:"tier2",pass:"countdown",reason:"shortLoops",count:2},
+  ]);
+  delete stats.compilationByTier;
+  writeFileSync(path,JSON.stringify({threads:[{thread:"A",timings,charged:"8",retired:"8"}],entries:[],stats}));
+  const legacy=report("--trace",path,"--timings");
+  assert.equal(legacy.generation[0].tier,"all");
+  assert.equal(legacy.generation[0].wasmBytes,1024);
+});
+
 test("dispatch bins use installation order and count each called function once per thread", t=>{
   const path=join(fixture(t),"trace.json");
   const timings=Array.from({length:21},()=>({samples:0,ns:0}));

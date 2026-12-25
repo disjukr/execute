@@ -22,10 +22,14 @@ export function collectPulmu(target: object) {
     "restoredRanges","x87Groups","x87Steps","wasmLocals","indexedLabels",
     "mixedPolicy","mixedCold","mixedShape","mixedBarrier","mixedAddress",
     "mixedExtent","mixedAccess","mixedOverlap","mixedEffect","cachedMixed",
-    "sampledLoops","sampledTrips","sustainedLoops"] as const;
-  const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, dispatchMs:0, sourceBytes:0, subscribers:0,
+    "sampledLoops","sampledTrips","sustainedLoops",
+    "unrolledLoops","unrolledTrips","unrolledDeadWrites","nonCountedLoops",
+    "shortLoops","largeLoops","effectLoops","changedCounters","restrictedLoops"] as const;
+  const empty = () => ({jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, dispatchMs:0, sourceBytes:0, subscribers:0,
     ...Object.fromEntries(counts.map(name => [name,0])) as Record<typeof counts[number],number>,
-    timings:{} as Record<string,number>};
+    timings:{} as Record<string,number>});
+  const compilation = empty(), byTier = new Map<string,typeof compilation>();
+  const copy = (row:typeof compilation) => ({...row,timings:{...row.timings}});
   const pool = {jobs:0,elapsed:0,built:0,restored:0,unsupported:0,unchanged:0,failed:0,cancelled:0,abandoned:0,
     discardedMs:0, promotions:0,promotionMs:0,expectedCostMs:0,expectedSavingsMs:0};
   const cache = {joined:0, memory:0, disk:0, inline:0, pack:0, stored:0, lookups:0, lookupMs:0, traceHits:0, traceStores:0};
@@ -90,7 +94,8 @@ export function collectPulmu(target: object) {
         misses:String(misses), packedRetired:String(packedRetired), tier2Retired:String(tier2Retired),
         threads:reports.size, learned, cycles, paths, forwards, inlinedRetired:String(inlinedRetired), replayed, folded, unrolled, precompiled,
         reasons:{...reasons}, startup:{...startup}, packs:{...packs,files:[...packs.files]},
-        tiers:{...tiers}, cache:{...cache}, execution, pool:{...pool}, compilation:{...compilation, timings:{...compilation.timings}},
+        tiers:{...tiers}, cache:{...cache}, execution, pool:{...pool}, compilation:copy(compilation),
+        compilationByTier:Object.fromEntries(Array.from(byTier, ([tier,row]) => [tier,copy(row)])),
         ...(baseline && {baseline}),
       };
     },
@@ -131,24 +136,31 @@ export function collectPulmu(target: object) {
         pool.promotionMs += event.elapsed;
       }
       if (!event.metrics) return;
-      compilation.subscribers += event.subscribers ?? 0;
-      compilation.sourceBytes += event.sourceBytes ?? 0;
     }
     if ((event.kind === "pulmuCompiled" || event.kind === "pulmuCycle" || event.kind === "pulmuJob") && event.metrics) {
       const m = event.metrics;
-      ++compilation.jobs;
-      compilation.wasmBytes += m.wasmBytes;
-      compilation.browserMs += m.browserMs;
-      compilation.queueMs += m.queueMs ?? 0;
-      compilation.dispatchMs += m.dispatchMs ?? 0;
-      compilation.peak = Math.max(compilation.peak, m.parallel ?? 0);
+      const tier = event.kind==="pulmuCycle" ? "cycle" : event.tier ?? "unknown";
+      let row = byTier.get(tier);
+      if (!row) byTier.set(tier, row=empty());
+      for (const totals of [compilation,row]) {
+        ++totals.jobs;
+        if (event.kind === "pulmuJob") {
+          totals.subscribers += event.subscribers ?? 0;
+          totals.sourceBytes += event.sourceBytes ?? 0;
+        }
+        totals.wasmBytes += m.wasmBytes;
+        totals.browserMs += m.browserMs;
+        totals.queueMs += m.queueMs ?? 0;
+        totals.dispatchMs += m.dispatchMs ?? 0;
+        totals.peak = Math.max(totals.peak, m.parallel ?? 0);
+        for (const name of counts) totals[name] += m[name] ?? 0;
+        for (const [pass,ms] of Object.entries(m.timings))
+          totals.timings[pass] = (totals.timings[pass] ?? 0) + ms;
+      }
       if (m.lookupMs !== undefined) {
         ++cache.lookups;
         cache.lookupMs += m.lookupMs;
       }
-      for (const name of counts) compilation[name] += m[name] ?? 0;
-      for (const [pass,ms] of Object.entries(m.timings))
-        compilation.timings[pass] = (compilation.timings[pass] ?? 0) + ms;
     }
     if (event.kind === "pulmuJob") return;
     if (event.kind === "pulmuStats") {

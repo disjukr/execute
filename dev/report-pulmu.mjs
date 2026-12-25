@@ -156,6 +156,7 @@ if (values.timings) {
   if (values.json) console.log(JSON.stringify(result));
   else {
     console.log("Sampled linked timings subtract the thread's clock cost. Small samples can be noisy.");
+    if (result.generation.length) console.log("Compiler totals include superseded work. Each job counts once. Frame layout totals count static slots across generated modules.");
     if (result.registers.length) console.log("Register traffic counts 64-bit frame slots. Carried slots were available on interpreter reentry and may go unused.");
     if (result.outlinedMoves.length) console.log("Move totals cover outlined helpers across tiers. Hit rates exclude splits and faults.");
     if (result.translations.length) console.log("Translations count entry from the dispatcher. Binary sizes exclude native code and unknown sizes.");
