@@ -754,10 +754,17 @@ Tier 0 page and resume compiled code in the same chain. A retained
 snapshot from the current generation is required. First visits and new
 compilation requests still go through the page dispatcher.
 
-The optional `pulmu:layout` section records frame inputs, frame outputs
-and the number of Wasm locals in four bytes. Indexed entries append the
-signed 32-bit offsets in label order. These labels select the optional
-`j` entry with the same signature as `f`.
+The optional `pulmu:layout` section records common entry loads, common
+exit stores and the number of Wasm locals in four bytes. Indexed entries
+append signed 32-bit offsets in label order. These labels select the
+optional `j` entry with the same signature as `f`.
+
+In a multi-entry JIT function, a slot with a single definition can stay
+in the frame. An instruction reads or writes that slot directly.
+Those accesses are excluded from the layout counts. The PC and
+slots updated in a block with a self edge stay in locals. Parallel copies
+read all sources before the first store, even when one destination is in
+the frame and the other is in a local.
 
 On Win64, a wide sweep of returning indirect callees can share a
 baseline function even when their addresses are irregular. The compiler

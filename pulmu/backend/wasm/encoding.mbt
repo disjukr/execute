@@ -12,6 +12,7 @@ fn Code::entry_type(types : Code) -> Unit {
 priv struct Code {
   bytes : Array[Byte]
   used : FixedArray[Bool]
+  mut sparse : FixedArray[Int32]?
   shared : Bool
   versioned : Bool
   paged : Bool
@@ -68,6 +69,7 @@ fn Code::new(
   {
     bytes: [],
     used: FixedArray::make(@ir.SLOTS, false),
+    sparse: None,
     shared,
     versioned,
     paged,
@@ -187,14 +189,34 @@ fn Code::local_index(self : Code, id : Int32) -> Int32 {
 }
 
 ///|
+/// Frame slots accessed by the instruction that needs them have
+/// no load in the prologue and no store in the common epilogue.
+fn Code::in_frame(self : Code, slot : Int32) -> Bool {
+  self.sparse is Some(slots) &&
+  slots[slot] > 0 &&
+  slots[slot] <= FRAME_WRITE_LIMIT
+}
+
+///|
 fn Code::tee(self : Code, idx : Int32) -> Unit {
+  if idx >= VALUE && idx < VALUE + @ir.SLOTS && self.in_frame(idx - VALUE) {
+    self.set(idx)
+    self.with_index(0x20, self.local_index(idx))
+    return
+  }
   self.with_index(0x22, self.local_index(idx))
 }
 
 ///|
 fn Code::get(self : Code, idx : Int32) -> Unit {
   if idx >= VALUE && idx < VALUE + @ir.SLOTS {
-    self.used[idx - VALUE] = true
+    let slot = idx - VALUE
+    if self.in_frame(slot) {
+      self.with_index(0x20, FRAME)
+      self.mem(0x29, 3, slot * 8)
+      return
+    }
+    self.used[slot] = true
   }
   // Only a consecutive local.set / local.get of the same slot can
   // become local.tee. A label or another use ends the opportunity.
@@ -212,6 +234,13 @@ fn Code::set(self : Code, idx : Int32) -> Unit {
   self.set_offset = self.bytes.length()
   self.with_index(0x21, self.local_index(idx))
   self.after_set = self.bytes.length()
+  if idx >= VALUE && idx < VALUE + @ir.SLOTS && self.in_frame(idx - VALUE) {
+    // Special emitters can assign a single register without
+    // commit_values. Store the result without tracking an input.
+    self.with_index(0x20, FRAME)
+    self.with_index(0x20, self.local_index(idx))
+    self.mem(0x37, 3, (idx - VALUE) * 8)
+  }
 }
 
 ///|
@@ -494,6 +523,7 @@ fn Code::finish(
     function.get(BUDGET)
     function.raw(b"\x50\x04\x40\x42\x00\x0f\x0b")
   }
+  // Frame-backed slots read their current value at the use site.
   // Propagate a slot through every exit only when it can participate in
   // this region. A dirty slot can still be read at a side exit before
   // its first write. The epilogue's local.get marks those slots too.
@@ -556,6 +586,7 @@ fn Code::finish(
   m.op(10)
   m.payload(functions)
   if layout is Some(outputs) {
+    // Counts cover the common prologue and epilogue only.
     // Four bytes of layout statistics precede the optional ordered
     // labels. No register-validity mask is needed on a frame-only CPU.
     m.op(0)

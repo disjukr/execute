@@ -178,7 +178,7 @@ if (values.timings) {
     if (result.outlinedMoves.length) console.log("Move totals cover outlined helpers across tiers. Hit rates exclude splits and faults.");
     if (result.translations.length) console.log("Translations count entry from the dispatcher. Binary sizes exclude native code and unknown sizes.");
     if (result.dispatch.length) console.log("Dispatch groups functions by installed link count. Shares count calls at the first or busiest link of each function.");
-    if (result.dispatch.some(row=>row.layoutCalls)) console.log("Frame reads, writes and Wasm local counts are weighted by calls to functions with a known layout. Frame slots exclude the stop and fault fields.");
+    if (result.dispatch.some(row=>row.layoutCalls)) console.log("Frame reads at entry, writes at the common exit and Wasm local counts are weighted by calls with a known layout. Counts exclude path-specific accesses, stop and fault fields.");
     if (result.workers.some(row=>row.leaseAttempts)) console.log("Lease totals count attempted chains, instructions completed under exclusive access and releases that woke other workers.");
     if (result.warmup.length) console.log("Warmup counts retired instructions by prior block visits. Each lower bound runs to the next. Batches use the entry count. Pending work is separate.");
     if (result.hostWaits.length) console.log("Completed worker waits use elapsed time. They include broker round trips and exclude time spent reacquiring a mapping lease. Waits on different threads can overlap.");

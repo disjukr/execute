@@ -91,6 +91,37 @@ test "sparse slots, split operands and SIMD use distinct dense locals" {
 }
 
 ///|
+test "frame destinations read all swap operands before the first store" {
+  let c = Code::new(compact=true, paged=true)
+  let writes = FixedArray::make(@ir.SLOTS, 0)
+  writes[1] = 1
+  writes[2] = 1
+  c.sparse = Some(writes)
+  c.assign([(1, 2), (2, 1)])
+  // Two address/value pairs on the stack. No entry loads, scratch
+  // locals or stores until both old values have been read.
+  assert_eq(
+    Bytes::from_array(c.bytes[:]),
+    b"\x20\x00\x20\x00\x29\x03\x10\x20\x00\x20\x00\x29\x03\x08\x37\x03\x10\x37\x03\x08",
+  )
+  assert_eq(c.next_local, 5)
+  assert_false(c.used[1])
+  assert_false(c.used[2])
+  let start = c.bytes.length()
+  // An individual assignment outside the parallel copy also writes
+  // the slot and leaves the value on the stack for local.tee.
+  c.tee(VALUE + 1)
+  c.get(VALUE + 1)
+  assert_eq(
+    Bytes::from_array(c.bytes[start:]),
+    b"\x21\x05\x20\x00\x20\x05\x37\x03\x08\x20\x05\x20\x00\x29\x03\x08",
+  )
+  assert_false(c.used[1])
+  c.get(VALUE + 3)
+  assert_true(c.used[3])
+}
+
+///|
 test "local IDs grow beyond a single LEB without changing the parameter ABI" {
   let c = Code::new(compact=true)
   for i = 0; i < 150; i = i + 1 {
@@ -99,4 +130,47 @@ test "local IDs grow beyond a single LEB without changing the parameter ABI" {
   c.set(77)
   c.get(FRAME)
   assert_eq(Bytes::from_array(c.bytes[:]), b"\x21\x80\x01\x20\x00")
+}
+
+///|
+test "frame placement excludes PC and values written on a self edge" {
+  // Read RAX three times, write RCX twice, then loop copying RBX to RDX.
+  let image = @ir.Image::new(
+    b"\x4c\x89\xd8\x48\x89\xc6\x48\x89\xc3\x48\x89\xc7\x48\x89\xd1\x48\x89\xd1\x48\x89\xda\xeb\xfb",
+    0UL,
+  )
+  let blocks : Array[@cfg.Block] = [
+    {
+      pc: 0UL,
+      root: true,
+      steps: [
+        image.step(0UL),
+        image.step(3UL),
+        image.step(6UL),
+        image.step(9UL),
+        image.step(12UL),
+        image.step(15UL),
+      ],
+      successors: [18UL],
+    },
+    {
+      pc: 18UL,
+      root: true,
+      steps: [image.step(18UL), image.step(21UL)],
+      successors: [18UL],
+    },
+  ]
+  let c = Code::new()
+  let dirty = c.plan_slots(blocks, sparse=true)
+  assert_true(dirty[@ir.PC] > 0)
+  assert_false(c.in_frame(@ir.PC))
+  assert_true(c.in_frame(0))
+  assert_false(c.in_frame(1))
+  assert_false(c.in_frame(2))
+  assert_true(c.in_frame(6))
+  assert_false(c.in_frame(11))
+  let plain = Code::new()
+  let ordinary = plain.plan_slots(blocks, sparse=false)
+  assert_true(ordinary[6] > 0)
+  assert_false(plain.in_frame(6))
 }

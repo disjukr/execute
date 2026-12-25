@@ -70,7 +70,7 @@ function joinedTransfers(roots, regions, readers) {
   if (advice.length) return {advice:Uint32Array.from(advice), weights:BigUint64Array.from(weights)};
 }
 
-// The optional layout records frame I/O, Wasm locals and the signed
+// The optional layout records common frame I/O, Wasm locals and the signed
 // offsets of indexed entry labels in their final emitted order.
 function entryLayout(module) {
   const sections = WebAssembly.Module.customSections(module, "pulmu:layout");

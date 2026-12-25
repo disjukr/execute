@@ -352,9 +352,7 @@ fn Code::step(
   }
   if flags is Some(plan) {
     // Keep direct register copies live across the optional flag writes.
-    for (_, id) in plan.live {
-      self.value(id)
-    }
+    self.push_values(plan.live)
     self.get(FUEL)
     self.lit((count + plan.needed).to_uint64())
     self.op(0x54)
@@ -411,16 +409,31 @@ fn Code::exit_values(
 /// Keep all right-hand sides on the stack until every source register
 /// has been read. This also handles overlapping destinations.
 fn Code::assign(self : Code, writes : Array[(Int32, Int32)]) -> Unit {
-  for (_, id) in writes {
+  self.push_values(writes)
+  self.commit_values(writes)
+}
+
+///|
+/// A frame destination keeps its address below the value until
+/// every right-hand side is ready, including overlapping swaps.
+fn Code::push_values(self : Code, writes : Array[(Int32, Int32)]) -> Unit {
+  for (slot, id) in writes {
+    if self.in_frame(slot) {
+      self.get(FRAME)
+    }
     self.value(id)
   }
-  self.commit_values(writes)
 }
 
 ///|
 fn Code::commit_values(self : Code, writes : Array[(Int32, Int32)]) -> Unit {
   for j = writes.length() - 1; j >= 0; j = j - 1 {
-    self.set(VALUE + writes[j].0)
+    let slot = writes[j].0
+    if self.in_frame(slot) {
+      self.mem(0x37, 3, slot * 8)
+    } else {
+      self.set(VALUE + slot)
+    }
   }
 }
 
@@ -455,6 +468,38 @@ fn Code::yield_if_spent(self : Code, depth : Int32) -> Unit {
   self.get(FUEL)
   self.op(0x50)
   self.with_index(0x0d, depth)
+}
+
+///|
+/// A frame slot written only on a few arms can stay in the frame.
+/// Save common entry and exit traffic without adding a runtime test.
+/// Keep the PC and slots written on self edges local. Counts affect
+/// placement only. Every write must still be visible on exit.
+const FRAME_WRITE_LIMIT = 1
+
+///|
+fn Code::plan_slots(
+  c : Code,
+  blocks : Array[@cfg.Block],
+  sparse~ : Bool,
+) -> FixedArray[Int32] {
+  let writes = FixedArray::make(@ir.SLOTS, 0)
+  for block in blocks {
+    let cycle = sparse && block.successors.contains(block.pc)
+    for step in block.steps {
+      for (slot, _) in step.writes {
+        if cycle || slot == @ir.PC {
+          writes[slot] = FRAME_WRITE_LIMIT + 1
+        } else {
+          writes[slot] += 1
+        }
+      }
+    }
+  }
+  if sparse {
+    c.sparse = Some(writes)
+  }
+  writes
 }
 
 ///|
@@ -629,7 +674,15 @@ pub fn emit(
     c.lit(0UL)
     c.set(SIZE)
   }
-  let dirty = FixedArray::make(@ir.SLOTS, false)
+  let dirty = c.plan_slots(
+    blocks,
+    sparse=short_access &&
+      outline &&
+      !mapped &&
+      series is None &&
+      entry_layout &&
+      blocks.length() >= 4,
+  )
   // Several checked blocks can share one short-slice exit. Keep it
   // outside both dispatch loops, next to the common register save.
   let checked = if short_access && blocks.length() > 1 {
@@ -1432,11 +1485,6 @@ pub fn emit(
         c.step(step, depth, 1, flags~, span~, looping~)
       }
     }
-    for step in block.steps {
-      for (slot, _) in step.writes {
-        dirty[slot] = true
-      }
-    }
     if summary is Some(words) &&
       relocate is Some((base, _)) &&
       block.steps.length() < 256 &&
@@ -1510,7 +1558,7 @@ pub fn emit(
   c.publish_word()
   let mut outputs = 0
   for slot, changed in dirty {
-    if changed {
+    if changed > 0 && !c.in_frame(slot) {
       c.save(slot, VALUE + slot)
       outputs += 1
     }

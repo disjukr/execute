@@ -107,6 +107,7 @@ interface PulmuMetrics {
   guardedDispatch?:number;
   backwardDispatch?:number;
   generalDispatch?:number;
+  /** Frame slots in the common entry and exit code across compiled modules. */
   frameInputs?:number;
   frameOutputs?:number;
   cachedBlocks?:number;
@@ -270,6 +271,7 @@ export type PulmuEvent = {group:number; pid:number} & (
     entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string; linked:boolean;
        /** Per-thread function and installation order. Reinstalls count as new links. */
        bodyId?:number; bodyBytes?:number; links?:number; linkIndex?:number;
+       /** Shared prologue and epilogue slots. Excludes accesses inside individual blocks. */
        frameInputs?:number; frameOutputs?:number; wasmLocals?:number;
        timing?:{samples:number; ns:number; retired:number};
        /** Median ns per retired instruction in long runs of the same entry. */
