@@ -236,6 +236,7 @@ export class PagedCpu {
   #misses = 0n;
   #shortBudget = 0n;
   #repairs = 0n;
+  #retries;
   #timed = false;
   #measured = false;
   #trials = 0;
@@ -283,7 +284,12 @@ export class PagedCpu {
     this.#linked = !!space.codeVersion && options.linked !== false;
     this.#warmGroups = this.#linked && (options.tier === 0 ||
       (this.#warmup > 0 && (options.tier ?? 1) <= 2 && options.follow === "observed"));
-    if (options.trace) this.#samples = [];
+    if (options.trace) {
+      this.#samples = [];
+      const retry = () => ({exits:0, retired:0, retryMs:0});
+      const repair = () => ({...retry(), eligible:0, recompiled:0, compileMs:0});
+      this.#retries = {budget:retry(), guard:{...repair(), restored:0}, split:repair()};
+    }
     if (this.#warmup > 0 && (options.tier ?? 1) === 1) this.#baseline = options.baseline;
     this.#offload = this.#baseline?.offload && this.#warmGroups && options.deopt;
     const charge = this.#warmGroups && this.#options.pages?.sharedHeat && typeof options.warmup === "function";
@@ -445,6 +451,18 @@ export class PagedCpu {
       trials:this.#trials, reverted:this.#reverted,
       redundant:this.#redundant, linkFailures:this.#linkFailures,
       joinsRequested:this.#joinsRequested, joinsInstalled:this.#joinsInstalled, joinCompileMs:this.#joinCompileMs};
+    // The browser sums these flat counters across the CPU's modes.
+    for (const [reason, row] of Object.entries(this.#retries)) {
+      result[reason+"Exits"] = row.exits;
+      result[reason+"Retired"] = row.retired;
+      result[reason+"RetryMs"] = row.retryMs;
+      if (reason !== "budget") {
+        result[reason+"Eligible"] = row.eligible;
+        result[reason+"Recompiled"] = row.recompiled;
+        result[reason+"CompileMs"] = row.compileMs;
+      }
+    }
+    result.guardRestored = this.#retries.guard.restored;
     const replayKeys=["completedLoops","loopTrips","maxTrips","sampleRuns","sampleSteps",
       "sampleJumps","sampleBranches","sampleCalls","sampleReturns","sampleIndirect","sampleIndirectCalls",
       "sampleLoads","sampleStores","sampleGrouped","sampleStackOps","sampleCopies","sampleAddresses",
@@ -1431,9 +1449,10 @@ export class PagedCpu {
   // replace the external link for the repeatedly mismatched PC. A repair
   // is local to this worker and has the old rank to prevent the same
   // shared module from replacing it on the next delivery.
-  #recover(base, region, pc, elapsed, split) {
+  #recover(base, region, pc, elapsed, split, retry) {
     const entry = region.entries.get(pc);
     if (!entry || (split ? entry.tier > 2 : entry.tier < 2 && !entry.bound)) return;
+    if (retry) ++retry.eligible;
     const failures = region.failures ??= new Map();
     let record = failures.get(pc);
     if (!record) failures.set(pc,record={count:0,ms:0});
@@ -1444,7 +1463,10 @@ export class PagedCpu {
     // The original short baseline can also split. Only reuse it on
     // an assumption failure. A split requires full memory handlers.
     if (entry.tier === 2) region.channel?.feedback?.({pc:Number(pc-base), reason:split?"split":"guard"});
-    if (!split && this.#restoreBaseline(base, region, pc, entry)) return;
+    if (!split && this.#restoreBaseline(base, region, pc, entry)) {
+      if (retry) ++retry.restored;
+      return;
+    }
     this.#activate(base, region);
     // A split can occur after several internal branches. Rebuild the
     // same group of local entries together so that handling a split
@@ -1465,6 +1487,10 @@ export class PagedCpu {
     for (const start of starts) region.entries.delete(start);
     this.#install(base, region, { module, starts: starts.map(start => Number(start - base)), tier: 1,
       compileMs, rank: split && entry.rank === 1 ? undefined : entry.rank });
+    if (retry) {
+      ++retry.recompiled;
+      retry.compileMs += compileMs;
+    }
     ++this.#repairs;
   }
 
@@ -1556,11 +1582,21 @@ export class PagedCpu {
         else ++this.#shortBudget;
         if (!current || retired >= budget) throw Error("Invalid Pulmu deoptimization");
         this.#activate(at, current);
-        const begin = guard && performance.now();
+        const retry = this.#retries?.[split ? "split" : guard ? "guard" : "budget"];
+        const begin = (guard || retry) && performance.now();
         const resumed = unsigned(this.#engine.runPage(budget-retired, guard ? -2 : -1, false));
+        let elapsed;
         if (guard && resumed && f[STOP] !== CODE_CHANGED && this.#space.epoch() === epoch) {
           const base = source & MASK, owner = this.#regions.get(base);
-          if (owner) this.#recover(base, owner, source, performance.now() - begin, split);
+          if (owner) {
+            elapsed = performance.now() - begin;
+            this.#recover(base, owner, source, elapsed, split, retry);
+          }
+        }
+        if (retry) {
+          ++retry.exits;
+          retry.retired += Number(resumed);
+          retry.retryMs += elapsed ?? (performance.now() - begin);
         }
         retired += resumed;
         n += resumed;

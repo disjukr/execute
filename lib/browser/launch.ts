@@ -221,6 +221,16 @@ export type PulmuEvent = {group:number; pid:number} & (
      transfers?:{refills:number; revisits:number; revisited:number; samples:number;
        restores:number; saves:number; loaded:number; stored:number; trials:number; reverted:number;
        joinsRequested?:number; joinsInstalled?:number; joinCompileMs?:number;
+       /** Tier 0 includes cold execution, already prepared code and JIT retries. */
+       directCalls?:number; directRetired?:number; directSteps?:number;
+       decodeBlocks?:number; decodeSteps?:number; decodeDeopt?:number; decodeCold?:number;
+       decodeRetained?:number; decodeUncached?:number; uncachedSteps?:number;
+       /** Retry counts include faults. A faulting instruction contributes no retired work. */
+       budgetExits?:number; budgetRetired?:number; budgetRetryMs?:number;
+       guardExits?:number; guardRetired?:number; guardRetryMs?:number;
+       guardEligible?:number; guardRecompiled?:number; guardCompileMs?:number; guardRestored?:number;
+       splitExits?:number; splitRetired?:number; splitRetryMs?:number;
+       splitEligible?:number; splitRecompiled?:number; splitCompileMs?:number;
        /** Retired by prepared Tier 0 blocks. Pending, batched and bank counts are overlapping subsets. */
        prepared:number; pendingPrepared:number; batched:number; fullState:number; vectorState:number; systemState:number;
        replays:number; partialReplays:number; handlerAttempts:number;

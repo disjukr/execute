@@ -77,15 +77,14 @@ function entryDistribution(entries) {
   }).sort((a,b)=>Number(BigInt(b.calls)-BigInt(a.calls)));
 }
 
-// Report linked execution only. These are sampled elapsed intervals on
-// a worker thread. Page discovery, guest waits and host calls are outside
-// the linked dispatcher. Never scale an absent sample or mix clock rates
-// between threads.
+// Linked timing samples exclude page discovery, guest waits and host
+// calls. Keep exact execution counts and time spent in Tier 0 retries
+// separate. Never scale an absent sample or mix clocks between threads.
 export function pulmuTimings({threads,entries,stats},limit) {
   if (!Array.isArray(threads) || !threads.some(t=>t.timings?.length===21))
     throw Error("Expected a standalone Pulmu trace with linked timing samples");
   const clocks=new Map(), workers=[], bodies=[], transfers=[], images=new Map();
-  const moves=[],translations=[],replay=[],registers=[],tier0=[],warmup=[];
+  const moves=[],translations=[],replay=[],registers=[],tier0=[],warmup=[],retries=[];
   const tiers=["tier0","tier1","tier2","aot"];
   const estimate=(clock,{samples,ns,calls})=>{
     const avgNs=samples ? Math.max(0,ns/samples-clock) : null;
@@ -119,6 +118,14 @@ export function pulmuTimings({threads,entries,stats},limit) {
         linkedCalls,linkedRetired,pendingPrepared,
         pendingPercent:retired ? 100*pendingPrepared/retired : null,
         general,decodeBlocks,decodeSteps,decodeDeopt});
+    }
+    for (const reason of ["budget","guard","split"]) {
+      const exits=m?.[reason+"Exits"];
+      if (!exits) continue;
+      retries.push({thread,reason,exits,retired:m[reason+"Retired"],retryMs:m[reason+"RetryMs"],
+        ...(reason==="budget" ? {} : {eligible:m[reason+"Eligible"],
+          recompiled:m[reason+"Recompiled"],compileMs:m[reason+"CompileMs"]}),
+        ...(reason==="guard" && {restored:m.guardRestored})});
     }
     if (m?.warm1!==undefined) {
       const {warm1,warm4,warm16,warm64,warm256,warm512,warm1024,warm2048}=m;
@@ -181,6 +188,7 @@ export function pulmuTimings({threads,entries,stats},limit) {
   return {...compilerDecisions(stats),
     workers:workers.sort((a,b)=>b.cpuMs-a.cpuMs).slice(0,limit),
     tier0:tier0.sort((a,b)=>b.retired-a.retired).slice(0,limit),
+    retries:retries.sort((a,b)=>b.exits-a.exits).slice(0,limit),
     warmup:warmup.sort((a,b)=>b.prepared-a.prepared).slice(0,limit),
     registers:registers.sort((a,b)=>(b.loaded+b.stored)-(a.loaded+a.stored)).slice(0,limit),
     replay:replay.sort((a,b)=>b.sampleRuns-a.sampleRuns).slice(0,limit),

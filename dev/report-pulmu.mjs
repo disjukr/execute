@@ -167,6 +167,7 @@ if (values.timings) {
     if (result.dispatch.some(row=>row.layoutCalls)) console.log("Frame reads, writes and Wasm local counts are weighted by calls to functions with a known layout. Frame slots exclude the stop and fault fields.");
     if (result.workers.some(row=>row.leaseAttempts)) console.log("Lease totals count attempted chains, instructions completed under exclusive access and releases that woke other workers.");
     if (result.warmup.length) console.log("Warmup counts retired instructions by prior block visits. Each lower bound runs to the next. Batches use the entry count. Pending work is separate.");
+    if (result.retries.length) console.log("Retries count JIT exits to Tier 0, including faults. Eligible retries reached a repairable entry. Retry time excludes recompilation.");
     if (result.replay.length) console.log("Trip counts cover completed prepared self loops. Action samples omit multi-trip batches.");
     for (const [name,rows] of Object.entries(result)) if (rows.length) {
       console.log(name);
