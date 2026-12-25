@@ -285,6 +285,12 @@ with budgets of one and 23 instructions. The scratch address space has
 two data pages and no OS services. The build separately compares the
 postprocessed Tier 3 bodies against Tier 0.
 
+For a local application pack, run
+`node lib/tests/pulmu-dll-differential.mjs build/local-app --application`.
+This reads the application routes from the packaged server worker. It
+checks both Tier 0 and the installed Tier 3 module against the reference
+CPU at every packaged entry with the same two instruction budgets.
+
 These tests cover the CPU at the entry point. The fixture loader supplies
 a writable mapping and a zero return address in place of Windows startup.
 
