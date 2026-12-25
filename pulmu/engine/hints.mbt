@@ -22,14 +22,6 @@ pub fn root_pc(i : Int32) -> UInt64 {
 let baseline_hints : Array[Int32] = []
 
 ///|
-const INDIRECT_HINT : Int32 = 1 << 24
-
-///|
-/// On a sweep every visited PC is a root. One hint preserves the
-/// original visit count without copying the entire list twice.
-const SWEEP_HINT : Int32 = 1 << 25
-
-///|
 /// Private inlining uses the original checked instructions. A pending
 /// baseline and a promoted callee can both contribute those bytes.
 fn Page::jit_candidate(self : Page, pc : UInt64) -> Bool {
@@ -83,7 +75,7 @@ pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
   }
   starts.push(root)
   if sweep {
-    baseline_hints.push(SWEEP_HINT | (root - image.base).to_int())
+    baseline_hints.push(@profile.SWEEP_HINT | (root - image.base).to_int())
   }
   for pc, visits in page.visits {
     if visits.val >= 2 {
@@ -97,7 +89,9 @@ pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
   image.history.each_indirect(fn(offset, target) {
     let delta = target - image.base
     if delta < 4096UL {
-      baseline_hints.push(INDIRECT_HINT | (offset << 12) | delta.to_int())
+      baseline_hints.push(
+        @profile.INDIRECT_HINT | (offset << 12) | delta.to_int(),
+      )
     } else if private_edge(target) {
       private_target = true
     }
@@ -127,7 +121,9 @@ pub fn local_edges(base : UInt64) -> Int32 {
     image.history.each_indirect(fn(offset, target) {
       let delta = target - base
       if delta < 4096UL {
-        baseline_hints.push(INDIRECT_HINT | (offset << 12) | delta.to_int())
+        baseline_hints.push(
+          @profile.INDIRECT_HINT | (offset << 12) | delta.to_int(),
+        )
       }
     })
   }

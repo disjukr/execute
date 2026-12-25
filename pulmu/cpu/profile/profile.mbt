@@ -59,3 +59,11 @@ pub fn visit(offset : Int32, count : Int32) -> UInt64 {
 pub fn warmed_together(seen : Int32, heat : Int32) -> Bool {
   seen >= 2 && seen.to_int64() * 4L >= heat.to_int64()
 }
+
+///|
+/// Single-page worker messages pack branch and sweep evidence in
+/// page-relative words. They contain no live guest address or handle.
+pub const INDIRECT_HINT : Int32 = 1 << 24
+
+///|
+pub const SWEEP_HINT : Int32 = 1 << 25
