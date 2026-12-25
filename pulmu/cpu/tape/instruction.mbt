@@ -113,7 +113,13 @@ pub const SYSTEM = 34
 pub const TRAP = 35
 
 ///|
-pub const COUNT = 36
+pub const COMPARE_FLOAT = 36
+
+///|
+pub const PRODUCT = 37
+
+///|
+pub const COUNT = 38
 
 ///|
 /// Integer detail bits. The low three select the calculation independently

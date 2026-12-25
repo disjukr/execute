@@ -265,6 +265,87 @@ fn Code::t_alu(c : Code, slow : Int32) -> Unit {
 }
 
 ///|
+/// IMUL writes the truncated product and the two overflow flags.
+/// Magnitudes avoid a trapping signed division for INT64_MIN / -1.
+fn Code::t_product(c : Code, slow : Int32) -> Unit {
+  c.t_width(24)
+  c.lit(1UL)
+  c.get(T_SIGN)
+  c.op(0x86)
+  c.set(T_TEMP)
+  c.t_detail(@tape.MEMORY_LEFT | @tape.MEMORY_RIGHT)
+  c.raw(b"\x04\x40")
+  c.t_address()
+  c.t_access(false, slow + 1)
+  c.op(0x0b)
+  for
+    (slot, location) in [
+      (T_LEFT, @tape.MEMORY_LEFT),
+      (T_RIGHT, @tape.MEMORY_RIGHT),
+    ] {
+    c.t_detail(location)
+    c.raw(b"\x04\x7e")
+    c.get(T_DATA)
+    c.op(0x05)
+    if slot == T_RIGHT {
+      c.t_detail(@tape.IMMEDIATE)
+      c.raw(b"\x04\x7e")
+      c.t_operand(2)
+      c.op(0x05)
+      c.t_get(44)
+      c.op(0x0b)
+    } else {
+      c.t_get(16)
+    }
+    c.op(0x0b)
+    c.get(T_MASK)
+    c.op(0x83)
+    c.get(T_TEMP)
+    c.op(0x85)
+    c.get(T_TEMP)
+    c.op(0x7d)
+    c.set(slot)
+  }
+  c.get(T_LEFT)
+  c.get(T_RIGHT)
+  c.op(0x7e)
+  c.tee(T_DATA)
+  c.get(T_MASK)
+  c.op(0x83)
+  c.set(T_RESULT)
+  c.get(T_SIGN)
+  c.raw(b"\x42\x3f\x51\x04\x7f")
+  c.get(T_RIGHT)
+  c.raw(b"\x50\x04\x7f\x41\x00\x05")
+  fn magnitude(i : Int32) -> Unit {
+    c.lit(0UL)
+    c.get(i)
+    c.op(0x7d)
+    c.get(i)
+    c.get(i)
+    c.raw(b"\x42\x00\x53\x1b")
+  }
+  magnitude(T_LEFT)
+  c.lit(0x7fffffffffffffffUL)
+  c.get(T_LEFT)
+  c.get(T_RIGHT)
+  c.raw(b"\x85\x42\x3f\x88\x7c")
+  magnitude(T_RIGHT)
+  c.raw(b"\x80\x56\x0b\x05")
+  c.get(T_RESULT)
+  c.get(T_TEMP)
+  c.op(0x85)
+  c.get(T_TEMP)
+  c.op(0x7d)
+  c.get(T_DATA)
+  c.raw(b"\x52\x0b\xad")
+  c.set(T_CARRY)
+  c.save(@ir.CF, T_CARRY)
+  c.save(@ir.OF, T_CARRY)
+  c.t_write()
+}
+
+///|
 fn Code::t_shift(c : Code) -> Unit {
   c.t_width(24)
   c.t_word(44, 7UL)

@@ -103,6 +103,42 @@ fn encode_integer(
 }
 
 ///|
+fn encode_scalar(
+  op : Int32,
+  n : Int32,
+  dst : Int32,
+  src : @x86.Operand,
+  next : UInt64,
+  bytes : Int32,
+  detail : Int32,
+  aux : UInt64,
+) -> (UInt64, UInt64, UInt64) {
+  match src {
+    Xmm(j) =>
+      (
+        @tape.encode(op, n, a=dst, b=@ir.XMM + j * 2, width=bytes, detail~),
+        0UL,
+        aux,
+      )
+    Reg(j) => (@tape.encode(op, n, a=dst, b=j, width=bytes, detail~), 0UL, aux)
+    Mem(addr) if flat(addr) =>
+      (
+        @tape.encode(
+          op,
+          n,
+          a=dst,
+          mode=mode(addr),
+          width=bytes,
+          detail=detail | @tape.MEMORY_RIGHT,
+        ),
+        bias(addr, next),
+        aux,
+      )
+    _ => (@tape.encode(@tape.STEP, n), 0UL, 0UL)
+  }
+}
+
+///|
 fn encode_action(
   ins : @x86.Instruction,
   pc : UInt64,
@@ -114,6 +150,106 @@ fn encode_action(
     return slow
   }
   match ins.op {
+    SignedProduct(Reg(dst), Reg(lhs), Reg(rhs)) =>
+      (
+        @tape.encode(
+          @tape.PRODUCT,
+          n,
+          a=dst,
+          b=lhs,
+          width=ins.bits / 8,
+          detail=rhs,
+        ),
+        0UL,
+        0UL,
+      )
+    SignedProduct(Reg(dst), Reg(lhs), Imm(x)) =>
+      (
+        @tape.encode(
+          @tape.PRODUCT,
+          n,
+          a=dst,
+          b=lhs,
+          width=ins.bits / 8,
+          detail=@tape.IMMEDIATE,
+        ),
+        0UL,
+        x,
+      )
+    SignedProduct(Reg(dst), Reg(lhs), Mem(addr)) if flat(addr) =>
+      (
+        @tape.encode(
+          @tape.PRODUCT,
+          n,
+          a=dst,
+          b=lhs,
+          width=ins.bits / 8,
+          mode=mode(addr),
+          detail=@tape.MEMORY_RIGHT,
+        ),
+        bias(addr, next),
+        0UL,
+      )
+    SignedProduct(Reg(dst), Mem(addr), Imm(x)) if flat(addr) =>
+      (
+        @tape.encode(
+          @tape.PRODUCT,
+          n,
+          a=dst,
+          width=ins.bits / 8,
+          mode=mode(addr),
+          detail=@tape.MEMORY_LEFT | @tape.IMMEDIATE,
+        ),
+        bias(addr, next),
+        x,
+      )
+    CompareFloat(i, src, quiet) =>
+      encode_scalar(
+        @tape.COMPARE_FLOAT,
+        n,
+        @ir.XMM + 2 * i,
+        src,
+        next,
+        ins.bits / 8,
+        quiet.to_int(),
+        0UL,
+      )
+    Convert(dst, src, from, to, 1, truncate) if from
+      is (@fp.F32 | @fp.F64 | @fp.I32 | @fp.I64) &&
+      to is (@fp.F32 | @fp.F64 | @fp.I32 | @fp.I64) => {
+      let dest = match dst {
+        Xmm(i) => @ir.XMM + 2 * i
+        Reg(i) => i
+        _ => return slow
+      }
+      let code = @fp.code(
+        if truncate {
+          @fp.TRUNCATE
+        } else {
+          @fp.COPY
+        },
+        from,
+        from,
+        to,
+        sse=true,
+      )
+      let bytes = if from is (@fp.F32 | @fp.I32) { 4 } else { 8 }
+      // Read both inputs from src. Preserve the upper XMM lanes, or
+      // zero-extend a dword converted to an integer register.
+      let detail = 1 |
+        (if to == @fp.F32 { 2 } else { 4 }) |
+        (if to == @fp.I32 { 8 } else { 0 })
+      encode_scalar(
+        @tape.FLOAT,
+        n,
+        dest,
+        src,
+        next,
+        bytes,
+        detail,
+        code.to_uint64(),
+      )
+    }
     System(event) =>
       (@tape.encode(@tape.SYSTEM, n), event.code().to_uint64(), 0UL)
     Ud2 => (@tape.encode(@tape.TRAP, n), 23UL, 0UL)
@@ -190,35 +326,16 @@ fn encode_action(
       let opcode = if scalar { @tape.FLOAT } else { @tape.FLOAT4 }
       let detail = (op is FSqrt).to_int()
       let dst = @ir.XMM + i * 2
-      match src {
-        Xmm(j) =>
-          (
-            @tape.encode(
-              opcode,
-              n,
-              a=dst,
-              b=@ir.XMM + j * 2,
-              width=ins.bits / 8,
-              detail~,
-            ),
-            0UL,
-            code.to_uint64(),
-          )
-        Mem(addr) if flat(addr) =>
-          (
-            @tape.encode(
-              opcode,
-              n,
-              a=dst,
-              width=ins.bits / 8,
-              mode=mode(addr),
-              detail=detail | @tape.MEMORY_RIGHT,
-            ),
-            bias(addr, next),
-            code.to_uint64(),
-          )
-        _ => slow
-      }
+      encode_scalar(
+        opcode,
+        n,
+        dst,
+        src,
+        next,
+        ins.bits / 8,
+        detail,
+        code.to_uint64(),
+      )
     }
     PackedOp(op, i, src) if op is (Xor | And | Or | AndNot) => {
       let detail = match op {

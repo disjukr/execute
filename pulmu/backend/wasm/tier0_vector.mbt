@@ -113,9 +113,25 @@ fn Code::t_vsource(c : Code, slow : Int32) -> Unit {
 }
 
 ///|
-fn Code::t_store_lane(c : Code) -> Unit {
+fn Code::t_store_lane(c : Code, convert~ : Bool = false) -> Unit {
+  if convert {
+    c.t_detail(8)
+    c.raw(b"\x04\x40")
+    c.get(T_DATA)
+    c.raw(b"\xa7\xad")
+    c.set(T_DATA)
+    c.op(0x0b)
+    c.t_detail(6)
+    c.raw(b"\x04\x7f")
+    c.t_detail(2)
+    c.op(0x05)
+  }
   c.t_word(24, 255UL)
-  c.raw(b"\x42\x04\x51\x04\x40")
+  c.raw(b"\x42\x04\x51")
+  if convert {
+    c.op(0x0b)
+  }
+  c.raw(b"\x04\x40")
   c.t_slot(8)
   c.get(T_DATA)
   c.mem(0x3e, 2, 0)
@@ -220,6 +236,98 @@ fn Code::t_fast_packed(c : Code, slow : Int32) -> Unit {
 }
 
 ///|
+fn Code::t_scalar_source(c : Code, slow : Int32) -> Unit {
+  c.t_width(24)
+  c.t_detail(@tape.MEMORY_RIGHT)
+  c.raw(b"\x04\x40")
+  c.t_address()
+  c.t_access(false, slow + 1)
+  c.op(0x05)
+  c.t_get(16)
+  c.get(T_MASK)
+  c.op(0x83)
+  c.set(T_DATA)
+  c.op(0x0b)
+}
+
+///|
+/// Quiet comparisons raise invalid only for a signalling NaN. Inspect
+/// the original bits before any host floating-point operation. Publish
+/// all six arithmetic flags only after the MXCSR trap check succeeds.
+fn Code::t_compare(c : Code, slow : Int32) -> Unit {
+  c.t_scalar_source(slow)
+  c.t_get(8)
+  c.set(T_LEFT)
+  c.get(T_SIGN)
+  c.raw(b"\x42\x1f\x51\x04\x40")
+  for width in [32, 64] {
+    if width == 64 {
+      c.op(0x05)
+    }
+    let inf = if width == 32 { 0x7f800000UL } else { 0x7ff0000000000000UL }
+    let quiet = if width == 32 { 1UL << 22 } else { 1UL << 51 }
+    for (src, dest) in [(T_LEFT, T_KIND), (T_DATA, T_RIGHT)] {
+      c.get(src)
+      c.lit(@ir.mask(width - 1))
+      c.op(0x83)
+      c.lit(inf)
+      c.raw(b"\x56\xad")
+      c.set(dest)
+    }
+    c.get(T_KIND)
+    c.get(T_RIGHT)
+    c.op(0x84)
+    c.tee(T_CARRY)
+    c.raw(b"\xa7\x04\x40")
+    c.t_detail(1)
+    c.raw(b"\x04\x7f")
+    for (src, is_nan) in [(T_LEFT, T_KIND), (T_DATA, T_RIGHT)] {
+      c.get(src)
+      c.lit(quiet)
+      c.raw(b"\x83\x50")
+      c.get(is_nan)
+      c.raw(b"\xa7\x71")
+    }
+    c.raw(b"\x72\x05\x41\x01\x0b\x04\x40")
+    c.t_read(@ir.MXCSR)
+    c.tee(T_TEMP)
+    c.lit(128UL)
+    c.raw(b"\x83\x50\x04\x40")
+    c.lit(19UL)
+    c.set(STOP)
+    c.get(T_PC)
+    c.set(FAULT)
+    c.with_index(0x0c, slow + 8)
+    c.op(0x0b)
+    c.get(FRAME)
+    c.get(T_TEMP)
+    c.raw(b"\x42\x01\x84")
+    c.mem(0x37, 3, @ir.MXCSR * 8)
+    c.raw(b"\x0b\x0b")
+    for (flag, predicate) in [(@ir.ZF, 0), (@ir.CF, 2)] {
+      c.get(FRAME)
+      c.get(T_CARRY)
+      for input in [T_LEFT, T_DATA] {
+        c.get(input)
+        if width == 32 {
+          c.raw(b"\xa7\xbe")
+        } else {
+          c.op(0xbf)
+        }
+      }
+      c.op((if width == 32 { 0x5b } else { 0x61 }) + predicate)
+      c.raw(b"\xad\x84")
+      c.mem(0x37, 3, flag * 8)
+    }
+  }
+  c.op(0x0b)
+  c.save(@ir.PF, T_CARRY)
+  c.t_clear(@ir.OF)
+  c.t_clear(@ir.AF)
+  c.t_clear(@ir.SF)
+}
+
+///|
 fn Code::t_float(c : Code, packed : Bool, slow : Int32) -> Unit {
   c.t_read(@ir.MXCSR)
   c.set(T_TEMP)
@@ -240,17 +348,7 @@ fn Code::t_float(c : Code, packed : Bool, slow : Int32) -> Unit {
       c.raw(b"\xfd\x1d\x01")
     }
   } else {
-    c.t_width(24)
-    c.t_detail(@tape.MEMORY_RIGHT)
-    c.raw(b"\x04\x40")
-    c.t_address()
-    c.t_access(false, slow + 1)
-    c.op(0x05)
-    c.t_get(16)
-    c.get(T_MASK)
-    c.op(0x83)
-    c.set(T_DATA)
-    c.op(0x0b)
+    c.t_scalar_source(slow)
     c.t_operand(2)
     c.op(0xa7)
     c.get(T_DATA)
@@ -289,6 +387,6 @@ fn Code::t_float(c : Code, packed : Bool, slow : Int32) -> Unit {
     c.set(T_VOUT)
     c.t_vput(T_VOUT)
   } else {
-    c.t_store_lane()
+    c.t_store_lane(convert=true)
   }
 }

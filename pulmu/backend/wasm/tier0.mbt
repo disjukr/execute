@@ -367,6 +367,8 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
     @tape.ALU => c.t_alu(slow)
     @tape.SHIFT => c.t_shift()
     @tape.FIELD => c.t_field(slow)
+    @tape.COMPARE_FLOAT => c.t_compare(slow)
+    @tape.PRODUCT => c.t_product(slow)
     @tape.CMOV | @tape.SETCC => c.t_select(op, slow)
     @tape.WIDE_COPY
     | @tape.WIDE_LOAD
