@@ -171,7 +171,7 @@ fn Live::execute_frame(
     l.bus.frame,
     image.base,
     page.epoch,
-    threshold.to_int64().reinterpret_as_uint64(),
+    threshold.reinterpret_as_uint().to_uint64() | (linked.to_uint64() << 32),
     budget,
   )
   t.page = None
@@ -183,7 +183,9 @@ fn Live::execute_frame(
     page.has_exit = true
     page.exit_pc = t.pc
   }
-  if t.stop == 22UL && (linked || (sweep && page.lookup(t.pc) is Some(_))) {
+  if n != 0UL &&
+    t.stop == 22UL &&
+    (linked || (sweep && page.lookup(t.pc) is Some(_))) {
     // Promotion at another page belongs to the outer dispatcher.
     ignore((l.bus.store)(l.bus.frame + (@ir.SLOTS * 8).to_uint64(), 8, 1UL))
     if !linked {

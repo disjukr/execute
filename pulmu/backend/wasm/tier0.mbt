@@ -430,6 +430,19 @@ fn tier0_loop() -> Code {
   c.get(T_CODE)
   c.raw(b"\x41\x00\xfb\x0b\x01")
   c.set(STOP)
+  // A linked entry can become hot before its first instruction. Let
+  // the caller handle promotion without turning a zero-length native
+  // prefix into an Outside exit or disturbing a previous committed PC.
+  c.get(SIZE)
+  c.raw(b"\x42\x20\x88\xa7")
+  c.get(BUDGET)
+  c.get(FUEL)
+  c.raw(b"\x51\x71\x04\x40")
+  c.get(T_PC)
+  c.get(FUEL)
+  c.get(STOP)
+  c.with_index(0x10, T_DONE)
+  c.raw(b"\x42\x00\x0f\x0b")
   c.raw(b"\x0c\x02\x0b\x41\x00")
   c.set(T_INDEX)
   c.raw(b"\x03\x40")
