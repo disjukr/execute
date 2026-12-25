@@ -95,7 +95,7 @@ fn finish(pc : UInt64, left : UInt64, reason : UInt64) -> Unit {
   if plan.tracked &&
     reason <= 1UL &&
     (n == block.size || (n > block.size && n % block.size == 0UL)) {
-    block.observe(selected.val.unwrap().image.unwrap(), pc, plan.visits == 0)
+    block.observe(pc, plan.visits == 0)
   }
   if plan.trace && plan.tracked {
     block.record(n, pc, plan.visits)
@@ -127,45 +127,73 @@ pub fn plan_block(
     finish(pc, left, 0UL)
   }
   let page = selected.val.unwrap()
-  let image = page.image.unwrap()
   guard pc - page.base < 4096UL else { return 1UL }
   page.interpreted = true
-  let offset = (pc - page.base).to_int()
   let tracked = threshold >= 0
   if tracked && page.dense is Some(d) && d.contains(pc) {
     return 22UL
   }
-  let existing = image.block(offset)
-  // A prepared tape remains owned by this snapshot through its last
-  // instruction. A single trip needs no retained plan once its branch
-  // evidence is complete. Keep first-sweep and shared heat boundaries
-  // on the same path as a cold visit.
-  if tracked && existing is Some(b) && b.words.length() != 0 && b.batch is None {
-    let count = b.count.val
-    if count != INSTALLED &&
-      (
-        threshold == 0 ||
-        (
-          count != 1 &&
-          count < threshold &&
-          (!plan.shared_heat || count < b.check_at)
-        )
-      ) {
-      if count != COMPILING && (threshold > 0 || count < PREPARE_AFTER) {
-        b.count.val = count + 1
-      }
-      if plan.trace ||
-        b.exit is (Return | Indirect(_)) ||
-        (b.samples < 255 && b.exit is Branch(_, _)) {
-        plan.current = Some(b)
-        plan.tracked = true
-        plan.remaining = left
-        plan.visits = count
-      }
-      return (b.words.length().to_uint64() << 32) |
-        words_pointer(b.words).reinterpret_as_uint().to_uint64()
+  let offset = (pc - page.base).to_int()
+  let image = page.image.unwrap()
+  if tracked {
+    let stream = image.replay(offset, left, threshold)
+    if stream != 0UL {
+      return stream
     }
   }
+  plan_visit(page, image, frame, pc, offset, left, threshold)
+}
+
+///|
+/// Most visits only charge a counter and borrow the already bound
+/// stream. Keep allocation, decoding, sweep detection and promotion
+/// outside this path so it borrows the snapshot across all reads.
+#borrow(image)
+fn Snapshot::replay(
+  image : Snapshot,
+  offset : Int32,
+  left : UInt64,
+  threshold : Int32,
+) -> UInt64 {
+  guard image.block(offset) is Some(b) && b.stream != 0UL else { return 0UL }
+  let count = b.count.val
+  if count == INSTALLED ||
+    (
+      threshold > 0 &&
+      (
+        count == 1 ||
+        count >= threshold ||
+        (plan.shared_heat && count >= b.check_at)
+      )
+    ) {
+    return 0UL
+  }
+  if count != COMPILING && (threshold > 0 || count < PREPARE_AFTER) {
+    b.count.val = count + 1
+  }
+  if plan.trace ||
+    b.exit is (Return | Indirect(_)) ||
+    (b.samples < 255 && b.exit is Branch(_, _)) {
+    plan.current = Some(b)
+    plan.tracked = true
+    plan.remaining = left
+    plan.visits = count
+  }
+  b.stream
+}
+
+///|
+fn plan_visit(
+  page : Page,
+  image : Snapshot,
+  frame : UInt64,
+  pc : UInt64,
+  offset : Int32,
+  left : UInt64,
+  threshold : Int32,
+) -> UInt64 {
+  let existing = image.block(offset)
+  let tracked = threshold >= 0
   let cell = match existing {
     Some(b) => b.count
     None =>

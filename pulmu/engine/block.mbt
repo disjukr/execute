@@ -16,6 +16,7 @@ priv struct Block {
   tail : UInt64
   exit : Exit
   mut words : FixedArray[UInt64]
+  mut stream : UInt64
   mut batch : Batch?
   count : Ref[Int32]
   size : UInt64
@@ -125,13 +126,22 @@ fn Snapshot::build(self : Snapshot, pc : UInt64, count : Ref[Int32]) -> Block {
   if leases {
     group_transfers(code)
   }
+  let group = batch(code, pc, exit, leases)
   {
     pc,
     tail: at,
     exit,
     count,
     words: code,
-    batch: batch(code, pc, exit, leases),
+    batch: group,
+    // A single-trip plan can borrow its stream directly until the
+    // snapshot releases these words. Batches have a varying window.
+    stream: if group is None {
+      (code.length().to_uint64() << 32) |
+      words_pointer(code).reinterpret_as_uint().to_uint64()
+    } else {
+      0UL
+    },
     size: size.to_uint64(),
     work: size + (if complex { 8 } else { 0 }),
     samples: 0,
@@ -143,24 +153,20 @@ fn Snapshot::build(self : Snapshot, pc : UInt64, count : Ref[Int32]) -> Block {
 }
 
 ///|
-fn Block::observe(
-  self : Block,
-  image : Snapshot,
-  pc : UInt64,
-  first : Bool,
-) -> Unit {
+fn Block::observe(self : Block, pc : UInt64, first : Bool) -> Unit {
   match self.exit {
     Return | Indirect(_) => {
       if first && self.exit is Return {
-        image.history.note_return()
+        selected.val.unwrap().image.unwrap().history.note_return()
       }
       // A tail shared by overlapping entry windows has one live
       // history. Keep the cell, never a copy of its two targets.
       if self.indirect is Some(cell) {
         cell.observe(pc)
       } else {
-        image.history.observe_indirect(self.tail, pc)
-        self.indirect = image.history.history(self.tail)
+        let history = selected.val.unwrap().image.unwrap().history
+        history.observe_indirect(self.tail, pc)
+        self.indirect = history.history(self.tail)
       }
     }
     Branch(_, dst) if self.samples < 255 => {

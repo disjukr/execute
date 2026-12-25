@@ -124,6 +124,7 @@ fn Snapshot::release_tapes(self : Snapshot) -> Unit {
     if group is Some(g) {
       for item in g {
         if item is Some(block) {
+          block.stream = 0UL
           block.words = empty
           block.batch = None
         }
