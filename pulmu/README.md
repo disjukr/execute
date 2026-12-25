@@ -207,7 +207,10 @@ final return in every program and expand the decoder matrix.
 
 * [Engine tests](../lib/tests/pulmu-engine.mjs) exercise the generated
   CPU, including the common entry ABI, branch accounting, invalidation,
-  leases, split operands and precise exits.
+  leases, split operands and precise exits. They also invoke the bound
+  handlers directly for instructions usually handled inline. Set
+  `PULMU_FORM_SWEEP=1` to add a larger matrix of prefixes, ModR/M
+  groups, x87 escapes, VEX forms and vector immediates in both modes.
 * [Differential tests](../lib/tests/pulmu-differential.mjs) instantiate
   the production CPU without a compiler. They compare it to the
   [standalone MoonBit reference](reference/paged.mbt) in both modes,
@@ -330,12 +333,23 @@ count. Overlapping entries share a limit of 4,096 prepared instructions
 per page. Reclaiming the instruction sequences preserves heat, observed
 targets and branch counts.
 
-[Preparation](engine/prepare.mbt) encodes common instructions in three
-64-bit words. For other instructions the planner lowers shared IR to
-[linear microcode](cpu/micro/program.mbt) and caches it by byte offset.
-The generated handlers operate on the same architectural frame in both
-cases. The engine's private linear memory holds snapshots, prepared
-instructions, dispatch tables and temporary operands.
+At build time the [generator](generator/handler.mbt) feeds representative
+[instruction forms](generator/prototypes.mbt) to the shared IR lifter.
+It emits straight-line Wasm for each distinct body. The linked execution
+module includes a private function table and a sorted index of forms.
+Tier 0 never constructs IR or interprets a second instruction language.
+The compiler still lifts actual guest instructions for Tiers 1 through 3.
+
+[Preparation](engine/prepare.mbt) encodes each instruction in three
+64-bit words. Common operations execute inline in the generated loop.
+Other instructions point to [bound operands](cpu/handler/bind.mbt) with
+the handler index, next PC, register numbers, addressing fields and
+immediates. The handler reads the live frame, checks the complete access
+and commits the effects for one guest instruction. A split access on an
+inline path can also invoke that instruction's handler before committing.
+Overlapping blocks share records by byte offset. The [code snapshot](engine/pages.mbt)
+owns these records until invalidation, including when individual entries
+have been promoted. A record holds no frame pointer or translated address.
 
 A short slice can stop between any two instructions, including a flag
 definition and its conditional jump. A fault leaves the PC at the first
