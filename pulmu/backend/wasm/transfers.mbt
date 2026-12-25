@@ -9,13 +9,21 @@
 /// Only cached ordinary pages qualify. Never call the page service or
 /// touch any state on a miss. Single steps must report the first fault
 /// or executable alias and commit any preceding stack adjustments.
-fn register_transfer(cache_offset : Int32, direct~ : Bool = false) -> Code {
+fn register_transfer(
+  cache_offset : Int32,
+  direct~ : Bool = false,
+  configured~ : Bool = false,
+) -> Code {
   let c = Code::new(short_access=true, versioned=true)
   // 5 stripe, 6 host pointer, 7 remaining bytes, 8 stamp, 9 register.
   // The frame variant takes only four arguments. Keep the same
   // numbering for the shared validation and stripe operations.
   c.raw(if direct { b"\x03\x05\x7e" } else { b"\x03\x04\x7e" })
   c.raw(b"\x01\x7f\x11\x7e")
+  if configured {
+    c.with_index(0x23, SHARING)
+    c.raw(b"\x41\x02\x47\x04\x40\x42\x00\x0f\x0b")
+  }
   for direction in 0..<4 {
     let load = direction == 0 || direction == 3
     c.get(2)

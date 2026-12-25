@@ -37,7 +37,10 @@ const MOVE_READ_ONLY = 19
 const MOVE_COUNTERS = 20
 
 ///|
-const FIRST_COUNTER = 3
+const SHARING = 3
+
+///|
+const FIRST_COUNTER = 4
 
 ///|
 const LAST_PAGE : Int32 = FIRST_COUNTER + MOVE_COUNTERS
@@ -46,12 +49,16 @@ const LAST_PAGE : Int32 = FIRST_COUNTER + MOVE_COUNTERS
 const LAST_STRIPE : Int32 = LAST_PAGE + 1
 
 ///|
-fn Code::move_globals(c : Code, bundled : Bool) -> Unit {
+fn Code::move_globals(c : Code, bundled : Bool, engine~ : Bool = false) -> Unit {
   let globals = Code::new()
-  globals.op(MOVE_COUNTERS + 2 + (if bundled { 0 } else { FIRST_COUNTER }))
+  let reserved = if engine { 0 } else if bundled { 1 } else { FIRST_COUNTER }
+  globals.op(MOVE_COUNTERS + 2 + reserved)
   if !bundled {
-    // Keep the same global indices as the three immutable CPU imports.
+    // Keep the same global indices as the immutable CPU imports.
     globals.raw(b"\x7f\x00\x41\x01\x0b\x7e\x00\x42\x00\x0b\x7f\x00\x41\x00\x0b")
+  }
+  if !engine {
+    globals.raw(b"\x7f\x00\x41\x02\x0b")
   }
   for i in 0..<(MOVE_COUNTERS + 2) {
     globals.raw(b"\x7e\x01")

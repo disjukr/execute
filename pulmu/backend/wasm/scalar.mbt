@@ -80,6 +80,7 @@ fn move_access(
   trace : Bool,
   sole~ : Bool = false,
   measured~ : Int32 = -1,
+  configured~ : Bool = false,
 ) -> Code {
   let wide = index >= 8
   let write = index == 9 || (index >= 4 && index < 8)
@@ -217,52 +218,77 @@ fn move_access(
   c.lit(4095UL)
   c.raw(b"\x83\x7c")
   c.set(6)
-  if write {
-    if !sole {
-      c.spin(4, stamp=5)
-    }
+  fn access() -> Unit {
     c.get(6)
-    c.get(2)
-    if wide {
-      c.raw(b"\xfd\x0b\x00\x00")
+    if write {
+      c.get(2)
+      if wide {
+        c.raw(b"\xfd\x0b\x00\x00")
+      } else {
+        c.mem([0x3c, 0x3d, 0x3e, 0x37][index - 4], 0, 0)
+      }
+    } else if wide {
+      c.raw(b"\xfd\x00\x00\x00")
     } else {
-      c.mem([0x3c, 0x3d, 0x3e, 0x37][index - 4], 0, 0)
+      c.mem([0x31, 0x33, 0x35, 0x29][index], 0, 0)
     }
-    if !sole {
-      c.unlock(4, scratch=5, stamp=5)
-    }
+  }
+  fn alias_flag() -> Unit {
     c.get(3)
     c.lit(1UL)
     c.op(0x83)
     if wide {
       c.raw(b"\xfd\x12")
     }
-  } else {
-    fn read() -> Unit {
-      c.get(6)
-      if wide {
-        c.raw(b"\xfd\x00\x00\x00")
-      } else {
-        c.mem([0x31, 0x33, 0x35, 0x29][index], 0, 0)
-      }
+  }
+  if configured {
+    // Private and word-locked embeddings share translation, operand
+    // widths and fault handling with a versioned Windows CPU.
+    c.with_index(0x23, SHARING)
+    c.raw(b"\x41\x02\x47\x04\x40")
+    let word = Code::new()
+    word.with_index(0x23, SHARING)
+    word.raw(b"\x04\x40")
+    word.spin(4)
+    word.op(0x0b)
+    c.bytes.append(word.bytes)
+    access()
+    let release = Code::new()
+    release.with_index(0x23, SHARING)
+    release.raw(b"\x04\x40")
+    release.unlock(4)
+    release.op(0x0b)
+    c.bytes.append(release.bytes)
+    if write {
+      alias_flag()
     }
-    if sole {
-      read()
-    } else {
-      c.raw(b"\x02\x40")
-      c.get(4)
-      c.start_generation(4, 5)
-      read()
-      c.set(7)
-      c.end_sample(word=4, generation=5)
-      c.raw(b"\x04\x40")
-      c.get(7)
-      c.raw(b"\x42\x00\x0f\x0b\x0b")
-      measure(fn() { c.count_move(MOVE_READ_LOCK) })
+    c.raw(b"\x42\x00\x0f\x0b")
+  }
+  if write {
+    if !sole {
       c.spin(4, stamp=5)
-      read()
+    }
+    access()
+    if !sole {
       c.unlock(4, scratch=5, stamp=5)
     }
+    alias_flag()
+  } else if sole {
+    access()
+  } else {
+    c.raw(b"\x02\x40")
+    c.get(4)
+    c.start_generation(4, 5)
+    access()
+    c.set(7)
+    c.end_sample(word=4, generation=5)
+    c.raw(b"\x04\x40")
+    c.get(7)
+    c.raw(b"\x42\x00\x0f\x0b\x0b")
+    measure(fn() { c.count_move(MOVE_READ_LOCK) })
+    c.spin(4, stamp=5)
+    access()
+    c.unlock(4, scratch=5, stamp=5)
   }
   c.raw(b"\x42\x00\x0b")
   c
