@@ -640,20 +640,7 @@ fn Cpu::advance(
 /// be part of a whole group that warmed together. A prior promotion
 /// or more recent repeat disqualifies the rest of the page.
 pub fn first_sweep(counts : Map[UInt64, Ref[Int32]], image : @ir.Image) -> Bool {
-  if counts.length() < 32 {
-    return false
-  }
-  for _, n in counts {
-    if n.val != 1 {
-      return false
-    }
-  }
-  if image.many_returns() {
-    return true
-  }
-  let keys = counts.keys().to_array()
-  keys.sort()
-  !@ir.periods(keys).is_empty()
+  image.observations.first_sweep(counts)
 }
 
 ///|

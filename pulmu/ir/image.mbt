@@ -10,8 +10,7 @@ pub struct Image {
   priv decoder : DecodeCache?
   priv cache : FixedArray[FixedArray[Fetched?]?]
   priv mut step_count : Int32
-  priv mut returns : Int32
-  priv jumps : Map[Int32, BranchHistory]
+  observations : Observations
 }
 
 ///|
@@ -28,8 +27,7 @@ pub fn Image::new(
     decoder,
     cache: FixedArray::make((code.length() >> 7) + 1, None),
     step_count: 0,
-    returns: -1,
-    jumps: {},
+    observations: Observations::new(base),
   }
 }
 
@@ -118,7 +116,7 @@ pub fn BranchHistory::frequent(self : BranchHistory) -> UInt64? {
 
 ///|
 pub fn Image::history(self : Image, pc : UInt64) -> BranchHistory? {
-  self.jumps.get((pc - self.base).to_int())
+  self.observations.history(pc)
 }
 
 ///|
@@ -127,40 +125,20 @@ pub fn Image::observe_indirect(
   pc : UInt64,
   target : UInt64,
 ) -> Unit {
-  match self.history(pc) {
-    Some(cell) => cell.observe(target)
-    None =>
-      self.jumps[(pc - self.base).to_int()] = {
-        first: target,
-        second: target,
-        hits: 1,
-        other: 0,
-        samples: 1,
-      }
-  }
+  self.observations.observe_indirect(pc, target)
 }
 
 ///|
 pub fn Image::destinations(self : Image, pc : UInt64) -> (UInt64, UInt64)? {
-  match self.history(pc) {
-    Some(cell) => Some((cell.first, cell.second))
-    None => None
-  }
+  self.observations.destinations(pc)
 }
 
 ///|
-/// Replay the second choice first so the preferred target wins the
-/// tie when rebuilding a profile against another copy of this image.
 pub fn Image::each_indirect(
   self : Image,
   visit : (Int32, UInt64) -> Unit,
 ) -> Unit {
-  for offset, pair in self.jumps {
-    if pair.first != pair.second {
-      visit(offset, pair.second)
-    }
-    visit(offset, pair.first)
-  }
+  self.observations.each_indirect(visit)
 }
 
 ///|
@@ -170,24 +148,18 @@ pub fn Image::contains(self : Image, pc : UInt64) -> Bool {
 }
 
 ///|
-/// A private compiler can reuse a first sweep of returning callees.
-/// Leave shared promotion channels on the usual hotness policy.
 pub fn Image::track_returns(self : Image) -> Unit {
-  self.returns = 0
+  self.observations.track_returns()
 }
 
 ///|
 pub fn Image::note_return(self : Image) -> Unit {
-  if self.returns >= 0 && self.returns < 16 {
-    self.returns += 1
-  }
+  self.observations.note_return()
 }
 
 ///|
-/// A long run of calls to other pages can visit as many addresses as
-/// a table of small independent routines. Look for the returning side.
 pub fn Image::many_returns(self : Image) -> Bool {
-  self.returns >= 16
+  self.observations.many_returns()
 }
 
 ///|
@@ -436,8 +408,7 @@ pub fn Image::clear_steps(self : Image) -> Unit {
 /// The background compiler can reuse decoded instructions and immutable
 /// steps, but every job supplies its own branch and return observations.
 pub fn Image::clear_observations(self : Image) -> Unit {
-  self.jumps.clear()
-  self.returns = -1
+  self.observations.clear()
 }
 
 ///|
