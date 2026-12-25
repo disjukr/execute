@@ -9,6 +9,27 @@ const MASK = ~4095n;
 const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n, SPLIT = 26n;
 const unsigned = n => BigInt.asUintN(64, n);
 
+// The optional Tier 1 reader follows the final order of pulmu:advice.
+// Read it only at promotion. Count completed transfers, excluding any
+// short prefix, and scale both branch counts by the same factor.
+function observedTransfers({module,read}) {
+  const sections=WebAssembly.Module.customSections(module,"pulmu:advice");
+  if (sections.length!==1) return;
+  const data=new DataView(sections[0]);
+  if (data.byteLength<5 || data.byteLength>513 || data.byteLength%4!==1 || data.getUint8(0)!==1) return;
+  const rows=[];
+  for (let i=1;i<data.byteLength;i+=4) {
+    const word=data.getUint32(i,true), pc=word&4095, size=(word>>>12)&255;
+    if (!size) continue;
+    const raw=unsigned(read((i-1)/4)), visits=Number(raw&0xffffffffn), branch=Number(raw>>32n);
+    if (!visits || (branch && (branch<visits || branch>2*visits))) continue;
+    const count=Math.min(visits,16383), samples=branch ? count : 0;
+    const taken=samples ? Math.round((branch-visits)*samples/visits) : 0;
+    rows.push(BigInt(pc+count*4096+size*2**26) | BigInt(taken)<<35n | BigInt(samples)<<49n);
+  }
+  if (rows.length) return BigUint64Array.from(rows);
+}
+
 // The optional layout records frame I/O, Wasm locals and the signed
 // offsets of indexed entry labels in their final emitted order.
 function entryLayout(module) {
@@ -688,14 +709,15 @@ export class PagedCpu {
 
   // Only external results can outlive their producer or the adapter
   // that supplied their imports. Never mask an error in local emission.
-  #instantiate(module, optional) {
+  #instantiate(module, optional, entry) {
     if (optional && this.#unusable?.has(module)) return;
     try {
-      const { f, j } = new WebAssembly.Instance(module, { env: this.#env }).exports;
+      const { f, j, p } = new WebAssembly.Instance(module, { env: this.#env }).exports;
       // Both entries accept zero as an unhinted lookup. Only linked
       // calls can provide a label, after matching the installed PC.
       const run = j ?? f;
       if (typeof run !== "function" || run.length !== 5) throw new WebAssembly.LinkError("Invalid Pulmu entry");
+      if (entry && typeof p === "function" && p.length === 1) entry.observer = {module,read:p};
       return run;
     } catch (error) {
       if (!optional || !(error instanceof WebAssembly.LinkError)) throw error;
@@ -711,7 +733,9 @@ export class PagedCpu {
 
   #install(base, region, artifact, optional = false) {
     const begin = this.#options.onInstall && performance.now();
-    const run = this.#instantiate(artifact.module, optional);
+    const entry = { tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
+    const run = this.#instantiate(artifact.module, optional,
+      artifact.tier === 1 && region.channel?.promote ? entry : undefined);
     if (!run) {
       for (const offset of artifact.starts) {
         if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
@@ -720,7 +744,7 @@ export class PagedCpu {
       }
       return false;
     }
-    const entry = { run, tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
+    entry.run = run;
     const dense = denseArtifact(artifact);
     const packed = this.#engine.linkPage(base, region.epoch, run, dense, !!region.dependencies);
     const layout = !packed ? entryLayout(artifact.module) : undefined;
@@ -1547,7 +1571,8 @@ export class PagedCpu {
         const resume = f[PC];
         const header = resume !== pc && (resume & MASK) === base &&
           region.entries.get(resume) === entry ? Number(resume-base) : undefined;
-        region.channel.promote(Number(pc - base), hints, forecast, header);
+        const observed = entry.observer && observedTransfers(entry.observer);
+        region.channel.promote(Number(pc - base), hints, forecast, header, observed);
       }
     }
     return retired;

@@ -745,6 +745,10 @@ pub fn emit(
       Some((_, facts)) => (facts[index].cycle, facts[index].stores)
       None => (block.successors.contains(block.pc), batch && has_store(block))
     }
+    if cycle && summary is Some(_) {
+      c.get(FUEL)
+      c.set(ROUTE_FUEL)
+    }
     let trips = if cycle &&
       weights is Some(profile) &&
       profile.get(block.pc) is Some(w) {
@@ -1357,6 +1361,7 @@ pub fn emit(
       relocate is Some((base, _)) &&
       block.pc - base < 4096UL &&
       block.steps.length() < 256 {
+      c.observe_transfer(block, words.length(), cycle)
       words.push(
         summary_word(
           block,

@@ -232,6 +232,29 @@ fn Code::payload(self : Code, contents : Code) -> Unit {
 }
 
 ///|
+/// The order matches pulmu:advice. Keep global wrappers private to Wasm.
+/// Only CPUs nominating a promotion call the reader.
+fn route_reader(n : Int32, epoch_global : Bool) -> Code {
+  let body = Code::new()
+  body.op(0)
+  for _ in 0..<(n + 1) {
+    body.raw(b"\x02\x40")
+  }
+  body.raw(b"\x20\x00\x0e")
+  body.uint(n)
+  for i in 0..<(n + 1) {
+    body.uint(i)
+  }
+  for i in 0..<n {
+    body.op(0x0b)
+    body.with_index(0x23, i + epoch_global.to_int())
+    body.op(0x0f)
+  }
+  body.raw(b"\x0b\x42\x00\x0b")
+  body
+}
+
+///|
 /// (frame, guest base, mapping in host memory, size, budget) -> retired.
 /// The caller supplies the actual memory descriptor and disjoint frame
 /// and guest storage inside the imported memory.
@@ -295,7 +318,12 @@ fn Code::finish(
   let three_args = pair || !self.move_calls.is_empty()
   let wide = move_ids[8] >= 0 || move_ids[9] >= 0
   let guard_type = move_index + 1 + three_args.to_int() + wide.to_int()
-  types.op(guard_type + 2 * guards.to_int())
+  let routes = match summary {
+    Some(words) => words.length()
+    None => 0
+  }
+  let reader_type = guard_type + 2 * guards.to_int()
+  types.op(reader_type + (routes > 0).to_int())
   types.entry_type()
   imports.op(imported + 1 + self.epoch_global.to_int())
   if self.paged {
@@ -360,6 +388,9 @@ fn Code::finish(
   if guards {
     types.raw(b"\x60\x01\x7e\x01\x7e\x60\x02\x7e\x7e\x00")
   }
+  if routes > 0 {
+    types.raw(b"\x60\x01\x7f\x01\x7e")
+  }
   m.op(1)
   m.payload(types)
   if self.epoch_global {
@@ -371,7 +402,8 @@ fn Code::finish(
   m.op(2)
   m.payload(imports)
   m.op(3)
-  let total = count + (indexed is Some(_)).to_int()
+  let with_entry = count + (indexed is Some(_)).to_int()
+  let total = with_entry + (routes > 0).to_int()
   m.op(1 + total)
   m.op(total)
   m.op(0)
@@ -393,13 +425,30 @@ fn Code::finish(
   }
   if indexed is Some(_) {
     m.op(0)
-    m.raw(b"\x07\x09\x02\x01f\x00")
+  }
+  if routes > 0 {
+    m.op(reader_type)
+    let globals = Code::new()
+    globals.uint(routes)
+    for _ in 0..<routes {
+      globals.raw(b"\x7e\x01\x42\x00\x0b")
+    }
+    m.op(6)
+    m.payload(globals)
+  }
+  let exported = 1 + (indexed is Some(_)).to_int() + (routes > 0).to_int()
+  m.op(7)
+  m.op(1 + 4 * exported)
+  m.op(exported)
+  m.raw(b"\x01f\x00")
+  if indexed is Some(_) {
     m.op(imported + count)
     m.raw(b"\x01j\x00")
-    m.op(imported)
-  } else {
-    m.raw(b"\x07\x05\x01\x01f\x00")
-    m.op(imported)
+  }
+  m.op(imported)
+  if routes > 0 {
+    m.raw(b"\x01p\x00")
+    m.op(imported + with_entry)
   }
   let function = Code::new()
   // Vector temporaries receive ascending local numbers on first use.
@@ -493,6 +542,9 @@ fn Code::finish(
     entry.with_index(0x10, imported)
     entry.op(0x0b)
     functions.payload(entry)
+  }
+  if routes > 0 {
+    functions.payload(route_reader(routes, self.epoch_global))
   }
   m.op(10)
   m.payload(functions)

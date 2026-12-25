@@ -58,3 +58,51 @@ fn rejection_code(reason : @optimize.MixedSkip) -> Int32 {
     Effect => 8
   }
 }
+
+///|
+/// Per-instance Tier 1 counts never cross the guest ABI. Only a complete
+/// block reaching its transfer gets a vote. The high word is zero without
+/// a literal branch, or the sample count plus non-fallthrough transfers.
+/// Counts are hints for the next compiler, never a source of successors.
+fn Code::observe_transfer(
+  c : Code,
+  block : @cfg.Block,
+  index : Int32,
+  cycle : Bool,
+) -> Unit {
+  let id = c.epoch_global.to_int() + index
+  c.with_index(0x23, id)
+  let fallthrough = block.steps[block.steps.length() - 1].next
+  let branch = @cfg.two_targets(block) && block.successors.contains(fallthrough)
+  if cycle {
+    // Induction and array paths can commit many complete trips in
+    // one pass. Every transfer but the last must be a self edge.
+    c.get(ROUTE_FUEL)
+    c.get(FUEL)
+    c.op(0x7d)
+    c.lit(block.steps.length().to_uint64())
+    c.op(0x80)
+    if branch {
+      let back = block.pc != fallthrough
+      c.lit(if back { 0x200000001UL } else { 0x100000001UL })
+      c.op(0x7e)
+      c.value(@ir.PC)
+      c.address(fallthrough)
+      c.op(if back { 0x51 } else { 0x52 })
+      c.raw(b"\xad\x42\x20\x86")
+      c.op(if back { 0x7d } else { 0x7c })
+    }
+    c.get(FUEL)
+    c.set(ROUTE_FUEL)
+  } else if branch {
+    c.lit(0x200000001UL)
+    c.lit(0x100000001UL)
+    c.value(@ir.PC)
+    c.address(fallthrough)
+    c.raw(b"\x52\x1b")
+  } else {
+    c.lit(1UL)
+  }
+  c.op(0x7c)
+  c.with_index(0x24, id)
+}

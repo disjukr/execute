@@ -97,7 +97,10 @@ const PARAM : Int32 = VECTOR_SOURCE + VECTOR_TEMPS
 const WALK_RETRY : Int32 = PARAM + 2
 
 ///|
-const VALUE : Int32 = WALK_RETRY + 1
+const ROUTE_FUEL : Int32 = WALK_RETRY + 1
+
+///|
+const VALUE : Int32 = ROUTE_FUEL + 1
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

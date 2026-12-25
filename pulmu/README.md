@@ -447,6 +447,21 @@ After a compiler worker failure the CPU can emit locally and still ask
 the broker to compile Wasm. Embedders without a broker use the synchronous
 path. An explicit Tier 0 CPU ignores both paths.
 
+A single-page Tier 1 job with automatic promotion can include a
+`pulmu:advice` section for up to 128 blocks. Its optional `p(i32) -> i64`
+reader reports completed transfers in the same order. The low word is
+the visit count. For a conditional branch with two literal successors,
+the high word is visits plus taken branches. Other blocks leave it zero.
+A loop that summarizes multiple trips counts the committed trips.
+The instance owns the counters. The CPU reads them only on promotion.
+Tier 1-only launches omit both the reader and the counters.
+
+The registry checks the published module, offset, instruction count
+and guard history before passing the observations to Tier 2. These
+weights can select existing optimizations. They cannot grant access,
+create a successor, or replace a proof. They stay out of the cache key
+and persistent history.
+
 The cost estimate for Tier 2 promotion uses the original compilation
 time even when several CPUs share one physical job. A first job can
 include lazy worker initialization. Both baseline scheduling and
