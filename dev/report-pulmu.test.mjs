@@ -82,7 +82,8 @@ test("compiler reports keep per-tier passes and rejection reasons stable across 
     metrics:{timings:{prepare:0.2,emit:0.5},browserMs:0.25,queueMs:0.5,wasmBytes:512,
       frameInputs:11,frameOutputs:6,wasmLocals:49,...metrics}});
   record("tier1",{mixedBlocks:5,mixedCold:18,cachedMixed:2,workerStarts:1,startupMs:8.2,coldJobs:1});
-  record("tier2",{mixedAddress:7,shortLoops:2,unrolledLoops:1,unrolledDeadWrites:4});
+  record("tier2",{blocks:32,weightedBlocks:24,sampledBranches:7,sampledIndirect:4,preferredPaths:9,
+    advisedBlocks:17,mixedBlocks:2,mixedAddress:7,shortLoops:2,unrolledLoops:1,unrolledDeadWrites:4});
   const stats=target.pulmuStats();
   record("tier1",{mixedCold:100});
   assert.equal(stats.compilation.jobs,2);
@@ -95,6 +96,8 @@ test("compiler reports keep per-tier passes and rejection reasons stable across 
   assert.deepEqual(rows.generation.map(r=>[r.tier,r.jobs,r.subscribers,r.wasmBytes,r.emitMs,r.frameInputs]),
     [["tier1",1,3,512,0.7,11],["tier2",1,3,512,0.7,11]]);
   assert.deepEqual(rows.passes.map(r=>[r.cachedMixed,r.unrolledLoops,r.unrolledDeadWrites]),[[2,0,0],[0,1,4]]);
+  assert.deepEqual(rows.profileCoverage,[{tier:"tier2",blocks:32,weightedBlocks:24,weightedPercent:75,
+    sampledBranches:7,sampledIndirect:4,preferredPaths:9,advisedBlocks:17,mixedBlocks:2,mixedPercent:6.25}]);
   assert.deepEqual(rows.generation.map(r=>[r.workerStarts,r.startupMs,r.coldJobs]),[[1,8.2,1],[0,0,0]]);
   assert.deepEqual(rows.skipped,[
     {tier:"tier1",pass:"mixed",reason:"mixedCold",count:18},

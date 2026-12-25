@@ -157,6 +157,7 @@ if (values.timings) {
   else {
     console.log("Sampled linked timings subtract the thread's clock cost. Small samples can be noisy.");
     if (result.generation.length) console.log("Compiler totals include superseded work. Each job counts once. Frame layout totals count static slots across generated modules.");
+    if (result.profileCoverage.length) console.log("Profile coverage uses compiled blocks as the denominator. Weighted blocks matched a visit profile. Mixed blocks combine reads and writes under one check.");
     if (result.tier0.length) console.log("Tier 0 counts include cold starts, linked revisits and deoptimizations. General counts guest instructions retired through general handlers. Pending work is a share of Tier 0 retirement.");
     if (result.registers.length) console.log("Register traffic counts interpreter bank copies in 64-bit slots. Generated Tier 0 accesses the shared frame directly.");
     if (result.outlinedMoves.length) console.log("Move totals cover outlined helpers across tiers. Hit rates exclude splits and faults.");

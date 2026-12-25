@@ -2,12 +2,18 @@
 // These are compiler decisions, including work later superseded or
 // discarded. Each physical job contributes once regardless of subscribers.
 function compilerDecisions(stats) {
-  const generation=[],passes=[],skipped=[];
+  const generation=[],passes=[],skipped=[],profileCoverage=[];
   const tiers=stats?.compilationByTier ?? (stats?.compilation && {all:stats.compilation});
   for (const [tier,m] of Object.entries(tiers??{})) {
     if (!m.jobs) continue;
     const {jobs,wasmBytes,browserMs,queueMs,subscribers,frameInputs,frameOutputs,wasmLocals}=m;
     const emitMs=Object.values(m.timings??{}).reduce((sum,t)=>sum+t,0);
+    if (m.blocks) {
+      const {blocks,weightedBlocks,sampledBranches,sampledIndirect,preferredPaths,advisedBlocks,mixedBlocks}=m;
+      const percent=n=>n===undefined ? null : 100*n/blocks;
+      profileCoverage.push({tier,blocks,weightedBlocks,weightedPercent:percent(weightedBlocks),
+        sampledBranches,sampledIndirect,preferredPaths,advisedBlocks,mixedBlocks,mixedPercent:percent(mixedBlocks)});
+    }
     generation.push({tier,jobs,subscribers,wasmBytes,emitMs,browserMs,queueMs,frameInputs,frameOutputs,wasmLocals,
       workerStarts:m.workerStarts,startupMs:m.startupMs,coldJobs:m.coldJobs,dispatchMs:m.dispatchMs});
     const {mixedBlocks,cachedMixed,integerPaths,pathLoops,forwardedLoads,reusedLoads,restoredRanges,
@@ -28,7 +34,7 @@ function compilerDecisions(stats) {
       for (const reason of reasons) if (m[reason]>0) skipped.push({tier,pass,reason,count:m[reason]});
     }
   }
-  return {generation,passes,skipped:skipped.sort((a,b)=>b.count-a.count)};
+  return {generation,profileCoverage,passes,skipped:skipped.sort((a,b)=>b.count-a.count)};
 }
 
 // Count only links that actually ran. Bodies share code but have
