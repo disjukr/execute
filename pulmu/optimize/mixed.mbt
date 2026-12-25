@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// A straight-line fragment with both loads and stores on one record.
-/// It is valid only inside a single exclusive lease on the entire span.
+/// A straight-line fragment on one record. Writers require an exclusive
+/// lease on its entire span. Readers can validate a generation instead.
 pub(all) struct Mixed {
   step : @ir.Step
   base : Int32
@@ -274,7 +274,7 @@ fn record_block(
     None,
   )
   // A stride divisible by every width preserves the first alignment.
-  // Packed records and odd strides still work with unaligned Wasm ops.
+  // Use conservative Wasm hints for packed fields and odd strides.
   let mut alignment = 1
   if stream {
     for _, (delta, width, _) in offsets {

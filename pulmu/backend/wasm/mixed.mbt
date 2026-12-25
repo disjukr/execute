@@ -32,11 +32,9 @@ fn Code::mixed(
   c.tee(SAVED_PTR)
   c.lit((4096 - plan.extent).to_uint64())
   c.raw(b"\x56\x0d\x00")
-  if plan.alignment > 1 {
-    c.get(SAVED_PTR)
-    c.lit((plan.alignment - 1).to_uint64())
-    c.raw(b"\x83\xa7\x0d\x00")
-  }
+  // Non-atomic Wasm alignment is a hint. The range above, plus a
+  // generation check or one exclusive stripe, covers every byte even
+  // when the first record is unaligned. Only the lock itself is atomic.
   c.get(FRAME)
   c.get(TARGET)
   c.lit(0xfffffffffffff000UL)
