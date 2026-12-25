@@ -392,7 +392,7 @@ export class PagedCpu {
       "sampleVector","sampleGraphs","sampleOther","sampleTestBranches","sampleMemBranches","sampleLeaves",
       "sampleStackFields","sampleAlu","selfWork"];
     replayKeys.forEach((key,i)=>{result[key]=read(21+i)});
-    if (this.#live.tier0Prepare) {
+    if (this.#live.directMetric) {
       const direct=["directCalls","directRetired","directSteps","decodeBlocks","decodeSteps",
         "decodeDeopt","decodeCold","decodeRetained","decodeUncached","uncachedSteps"];
       direct.forEach((key,i)=>{result[key]=Number(this.#live.directMetric(i))});
