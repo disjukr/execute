@@ -18,6 +18,7 @@
   (import "engine" "refill" (func $refill (param i64 i64 i64) (result i32)))
   (import "engine" "selectWarm" (func $selectWarm (param i32) (result i32)))
   (import "engine" "completeWarm" (func $completeWarm (param i64) (result i32)))
+  (import "engine" "chargeShort" (func $charge (param i32 i64) (result i32)))
   (import "engine" "account" (func $account (param i32 i64 i32)))
   (import "engine" "beginSamples" (func $beginSamples))
   (import "engine" "beginBody" (func $begin (param i32 i64)))
@@ -137,8 +138,15 @@
                 (local.get $frame) (i64.load $state offset=24 (local.get $p)) (local.get $epoch)
                 (i64.load $state offset=32 (local.get $p)) (local.get $left) (local.get $id)))
               (if (i32.and (local.get $flags) (i32.const 1))
-                (then (call $account (local.get $slot) (local.get $n)
-                  (i32.load $guest offset=992 (local.get $frame))))))
+                (then
+                  (block $charged
+                    ;; With no active trial or trace, a short call can
+                    ;; leave the promotion balance strictly positive.
+                    ;; All other cases go through full accounting.
+                    (if (i32.and (local.get $flags) (i32.const 8))
+                      (then (br_if $charged (call $charge (local.get $slot) (local.get $n)))))
+                    (call $account (local.get $slot) (local.get $n)
+                      (i32.load $guest offset=992 (local.get $frame)))))))
             (else
               (local.set $limit (call $selectWarm (local.get $slot)))
               (br_if $unresolved (i32.lt_s (local.get $limit) (i32.const 0)))

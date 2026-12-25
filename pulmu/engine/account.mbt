@@ -15,6 +15,18 @@ let pairs : Array[UInt64] = []
 let ready : Array[UInt64] = []
 
 ///|
+/// A short untimed call cannot start a trial. Charge it only if
+/// the exact balance stays positive. account() handles the crossing.
+#export_name("chargeShort")
+pub fn charge_short(slot : Int32, n : UInt64) -> Bool {
+  guard n < MIN_TIMED && targets[slot] is Some(entry) && entry.remaining > n else {
+    return false
+  }
+  entry.remaining -= n
+  true
+}
+
+///|
 #export_name("account")
 pub fn account(slot : Int32, n : UInt64, stop : Int32) -> Unit {
   let entry = targets[slot].unwrap()

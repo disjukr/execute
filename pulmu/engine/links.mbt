@@ -86,7 +86,9 @@ fn Entry::descriptor(self : Entry) -> UInt64 {
   (self.tier.to_uint64() << 32) |
   (account.to_uint64() << 40) |
   ((self.samples_left >= 0).to_uint64() << 41) |
-  ((trial || timing.timer is Some(_)).to_uint64() << 42)
+  ((trial || timing.timer is Some(_)).to_uint64() << 42) |
+  // Bit 3 in the dispatch flag byte permits chargeShort.
+  ((self.remaining != 0UL && !plan.trace && !trial).to_uint64() << 43)
 }
 
 ///|
