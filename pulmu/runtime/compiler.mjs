@@ -9,6 +9,7 @@ export const VERSIONED_LOCKS = 2;
 export class Compiler {
   #vm;
   #next;
+  #hooks;
   static #observer;
   static #heat;
   static #clock;
@@ -21,10 +22,13 @@ export class Compiler {
     return this.#engines.get(module);
   }
   constructor(module, execution, space, trace = false) {
+    const hooks = this.#hooks = execution && {};
     this.#vm = execution ? new WebAssembly.Instance(execution, {env:{
       memory:space.memory, page:space.page, version:space.codeVersion ?? (()=>0n),
       epochAddress:space.codeVersion ? space.epochAddress ?? 0n : 0n,
       tagOffset:space.tagOffset ?? 0, trace:Number(!!trace),
+      heat:(pc,visits,work,limit)=>hooks.heat(pc,visits,work,limit),
+      clock:()=>hooks.clock(), sample:()=>hooks.sample(),
     }}).exports : new WebAssembly.Instance(module).exports;
   }
 
@@ -108,6 +112,11 @@ export class Compiler {
   connectClock(clock, sampling = false) {
     const connect = sampling ? this.#vm.connectSampleClock : this.#vm.connectClock;
     if (!connect) return false;
+    if (this.#vm.cpuClock) {
+      this.#hooks[sampling ? "sample" : "clock"] = clock;
+      connect(sampling ? this.#vm.cpuSample : this.#vm.cpuClock);
+      return true;
+    }
     // (module (import "e" "t" (func (result f64))) (export "t" (func 0)))
     Compiler.#clock ??= new WebAssembly.Module(Uint8Array.of(
       0,97,115,109,1,0,0,0, 1,5,1,96,0,1,124,
@@ -121,6 +130,11 @@ export class Compiler {
   // A CPU without a shared page registry has no host callback here.
   connectHeat(charge) {
     if (!this.#vm.connectHeat) return;
+    if (this.#vm.cpuHeat) {
+      this.#hooks.heat = charge;
+      this.#vm.connectHeat(this.#vm.cpuHeat);
+      return;
+    }
     Compiler.#heat ??= new WebAssembly.Module(Uint8Array.of(
       0,97,115,109,1,0,0,0, 1,9,1,96,4,126,127,127,127,1,127,
       2,7,1,1,101,1,116,0,0, 7,5,1,1,116,0,0));
