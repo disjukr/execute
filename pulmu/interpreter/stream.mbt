@@ -713,10 +713,25 @@ fn Tape::prepare_span(self : Tape, span : Span) -> Unit {
       _ => return
     }
   }
+  self.prepare_window(
+    (span.base.to_uint64() << 8) | span.access,
+    span.low,
+    4095UL - (span.high - span.low),
+  )
+}
+
+///|
+/// A zero access descriptor marks a register-only folded prefix.
+fn Tape::prepare_window(
+  self : Tape,
+  descriptor : UInt64,
+  low : UInt64,
+  room : UInt64,
+) -> Unit {
   let body = FixedArray::make(self.words.length() + 4, 0UL)
-  body[0] = (span.base.to_uint64() << 8) | span.access
-  body[1] = span.low
-  body[2] = 4095UL - (span.high - span.low)
+  body[0] = descriptor
+  body[1] = low
+  body[2] = room
   for i, word in self.words {
     body[4 + i] = word
   }
@@ -729,9 +744,10 @@ fn Stream::batch(
   t : Tape,
   r : Run,
   threshold : Int32,
+  bus : Bus,
 ) -> FixedArray[UInt64] {
   guard t.window is Some(body) &&
-    r.repeat is Some(Local(span)) &&
+    r.repeat is Some(series) &&
     (self.visits >= PREPARE_AFTER || self.visits == COMPILING) &&
     self.remaining >= r.size * 2UL else {
     return t.words
@@ -742,15 +758,31 @@ fn Stream::batch(
   } else {
     0UL
   }
-  let trips = @bounds.replay_limit(self.remaining, r.size, credit).min(
-    span.period,
-  )
-  if trips < 2UL {
-    return t.words
+  let limit = @bounds.replay_limit(self.remaining, r.size, credit)
+  match series {
+    Local(span) => {
+      let trips = limit.min(span.period)
+      if trips < 2UL {
+        return t.words
+      }
+      body[3] = trips
+    }
+    Sum(add) => {
+      // Leave the last trip for exact flags and the exit branch. No
+      // fault, memory operand or intermediate promotion is possible.
+      let skipped = add.fold_prefix(
+        limit,
+        i => (bus.load)(bus.frame + (i * 8).to_uint64(), 8),
+        (i, x) => ignore((bus.store)(bus.frame + (i * 8).to_uint64(), 8, x)),
+      )
+      if skipped == 0UL {
+        return t.words
+      }
+      body[3] = skipped * r.size
+    }
   }
   self.batching = true
   self.counting = counting
-  body[3] = trips
   body
 }
 
@@ -789,11 +821,11 @@ pub fn Stream::finish(
     let batched = if self.batching { t.window.unwrap()[3] } else { 0UL }
     if self.batching && n > run.size {
       // Charge each block entered, including the last partial trip.
-      let extra = ((n - 1UL) / run.size).to_int()
+      let extra = (n - 1UL) / run.size
       if self.counting {
-        run.visits.val += extra
+        run.visits.val += extra.to_int()
       }
-      let sampled = extra.min(255 - run.samples)
+      let sampled = extra.min((255 - run.samples).to_uint64()).to_int()
       run.samples += sampled
       run.taken += sampled
     }
@@ -831,7 +863,7 @@ pub fn Stream::ready(
   remaining : UInt64,
   threshold : Int32,
   packed : FixedArray[UInt64]?,
-  trace : Bool,
+  bus : Bus,
 ) -> FixedArray[UInt64]? {
   guard page.at(pc) is Some(r) && r.tape is Some(code) else { return None }
   let count = r.visits.val
@@ -850,7 +882,7 @@ pub fn Stream::ready(
   // Branch bias saturates, but an indirect target can always change.
   // With no outstanding observation or batched trips, the frame alone
   // describes the whole exit (even on a partial budget or a fault).
-  if !trace &&
+  if bus.copies is None &&
     !code.indirect &&
     code.window is None &&
     (r.samples >= 255 || !(r.exit is Branch(_, _, _))) {
@@ -863,7 +895,7 @@ pub fn Stream::ready(
   self.tracked = true
   Some(
     if code.window is Some(_) {
-      self.batch(code, r, threshold)
+      self.batch(code, r, threshold, bus)
     } else {
       code.words
     },
@@ -964,7 +996,7 @@ pub fn Stream::plan(
   if tracked && run is Some(r) && r.tape is Some(_) {
     self.run = run
     if stream.window is Some(_) {
-      return self.batch(stream, r, threshold)
+      return self.batch(stream, r, threshold, bus)
     }
   }
   stream.words

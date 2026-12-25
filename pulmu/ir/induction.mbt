@@ -74,7 +74,20 @@ pub fn Induction::skip(
   v : FixedArray[UInt64],
   limit : UInt64,
 ) -> UInt64 {
-  let start = v[self.counter] & self.mask
+  self.fold_prefix(limit, i => v[i], (i, x) => v[i] = x)
+}
+
+///|
+/// Only the proven register inputs and destinations are needed, whether
+/// they live in the reference array or the current Memory64 frame.
+#inline
+pub fn Induction::fold_prefix(
+  self : Induction,
+  limit : UInt64,
+  read : (Int32) -> UInt64,
+  write : (Int32, UInt64) -> Unit,
+) -> UInt64 {
+  let start = read(self.counter) & self.mask
   let n = @bounds.induction_prefix(start, limit)
   guard n != 0UL else { return 0UL }
   for change in self.changes {
@@ -89,11 +102,11 @@ pub fn Induction::skip(
       }
       start * n - drop
     } else {
-      v[change.src] * n
+      read(change.src) * n
     }
     let dst = change.dst
-    v[dst] = (v[dst] + sum * change.scale) & change.mask
+    write(dst, (read(dst) + sum * change.scale) & change.mask)
   }
-  v[self.counter] = start - n
+  write(self.counter, start - n)
   n
 }

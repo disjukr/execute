@@ -36,6 +36,15 @@ fn Code::t_begin_loop(c : Code) -> Unit {
   c.set(T_WORD)
   c.t_operand(3)
   c.set(T_TARGET)
+  // A zero descriptor has already folded whole register-only trips
+  // into the frame. Charge their instructions before the final trip.
+  c.get(T_WORD)
+  c.raw(b"\x50\x04\x40")
+  c.get(FUEL)
+  c.get(T_TARGET)
+  c.op(0x7d)
+  c.set(FUEL)
+  c.op(0x05)
   c.get(T_CODE)
   c.raw(b"\x41\x03\x42\x00\xfb\x0e\x01")
   c.raw(b"\x02\x40")
@@ -71,7 +80,7 @@ fn Code::t_begin_loop(c : Code) -> Unit {
   c.get(T_TARGET)
   c.set(T_TRIPS)
   c.spin(T_LOCK, stamp=T_STAMP)
-  c.raw(b"\x0b\x41\x04")
+  c.raw(b"\x0b\x0b\x41\x04")
   c.set(T_INDEX)
   c.op(0x0b)
 }

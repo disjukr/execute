@@ -122,7 +122,7 @@ pub fn tier0_plan(
         Some(p) => Some(p.bits)
         None => None
       },
-      t.counters is Some(_),
+      l.bus,
     )
     is Some(code) {
     return code

@@ -670,8 +670,12 @@ fn WarmPage::record(
     }
   }
   let repeat = repetition(steps, exit, pc, transfers)
-  if repeat is Some(Local(span)) && tape is Some(code) {
-    code.prepare_span(span)
+  if tape is Some(code) {
+    match repeat {
+      Some(Local(span)) => code.prepare_span(span)
+      Some(Sum(_)) => code.prepare_window(0UL, 0UL, 0UL)
+      None => ()
+    }
   }
   simplify_flags(steps)
   if repeat is None {
