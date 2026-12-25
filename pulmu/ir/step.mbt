@@ -161,7 +161,9 @@ pub(all) enum Binary {
 #derive(Eq, Hash)
 pub(all) enum Node {
   Literal(UInt64)
-  // A compiler-only input bound by the exact entry PC.
+  // A compiler input. Entry templates bind a register or a constant.
+  // Tier 0 address templates bind an effective address plus an
+  // optional SSA adjustment before address-size truncation.
   Parameter(Int32)
   // Relative to the image when code is relocated. Never an ordinary integer constant.
   CodeAddress(UInt64)
@@ -290,6 +292,12 @@ fn Step::address(
   lea~ : Bool = false,
   delta~ : Int32? = None,
 ) -> Int32 {
+  // Only a build-time handler prototype has a symbolic address size.
+  // The x86 decoder always supplies 16, 32 or 64. Retain the lifter's
+  // signed bit-string adjustment and the post-POP stack increment.
+  if addr.address_bits == 0 {
+    return self.node(Parameter(delta.unwrap_or(-1)))
+  }
   // Keep a bare register as an input. Rebuilding it as 0 + base
   // costs two nodes on every ordinary load and store.
   let displacement = addr.displacement.to_int64().reinterpret_as_uint64()

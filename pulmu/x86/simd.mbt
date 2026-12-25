@@ -185,7 +185,7 @@ fn[S : Encoding] Reader::vector_move(
 // operations need a 66 prefix to distinguish them from MMX.
 
 ///|
-fn packed_kind(b : Int32) -> (Packed, Int32)? {
+pub fn packed_kind(b : Int32) -> (Packed, Int32)? {
   match b {
     0x54 | 0xdb => Some((And, 64))
     0x55 | 0xdf => Some((AndNot, 64))
