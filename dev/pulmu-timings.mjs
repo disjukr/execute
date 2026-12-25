@@ -90,7 +90,7 @@ export function pulmuTimings({threads,entries,stats},limit) {
     throw Error("Expected a standalone Pulmu trace with linked timing samples");
   const clocks=new Map(), workers=[], bodies=[], transfers=[], images=new Map();
   const moves=[],translations=[],replay=[],registers=[],tier0=[],warmup=[],retries=[],hostWaits=[];
-  const addressGuards=[];
+  const addressGuards=[],wakeSources=[];
   const tiers=["tier0","tier1","tier2","aot"];
   const estimate=(clock,{samples,ns,calls})=>{
     const avgNs=samples ? Math.max(0,ns/samples-clock) : null;
@@ -99,7 +99,11 @@ export function pulmuTimings({threads,entries,stats},limit) {
   for (const row of threads) {
     const {thread,timings:t,cpuMs,serviceMs,installMs}=row;
     for (const wait of row.hostWaits ?? []) {
-      hostWaits.push({thread,...wait,meanMs:wait.calls ? wait.ms/wait.calls : null});
+      const {broker,...worker}=wait;
+      const {wakes=[],...times}=broker??{};
+      hostWaits.push({thread,...worker,...times,meanMs:wait.calls ? wait.ms/wait.calls : null});
+      for (const wake of wakes)
+        wakeSources.push({thread,operation:wait.operation,...wake});
     }
     if (row.usage) {
       const {functions,called}=row.usage;
@@ -203,6 +207,7 @@ export function pulmuTimings({threads,entries,stats},limit) {
     workers:workers.sort((a,b)=>b.cpuMs-a.cpuMs).slice(0,limit),
     tier0:tier0.sort((a,b)=>b.retired-a.retired).slice(0,limit),
     hostWaits:hostWaits.sort((a,b)=>b.ms-a.ms).slice(0,limit),
+    wakeSources:wakeSources.sort((a,b)=>b.ms-a.ms).slice(0,limit),
     retries:retries.sort((a,b)=>b.exits-a.exits).slice(0,limit),
     warmup:warmup.sort((a,b)=>b.prepared-a.prepared).slice(0,limit),
     registers:registers.sort((a,b)=>(b.loaded+b.stored)-(a.loaded+a.stored)).slice(0,limit),

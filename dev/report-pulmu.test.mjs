@@ -21,6 +21,69 @@ function report(...args) {
     {encoding:"utf8",windowsHide:true,stdio:"pipe"}));
 }
 
+test("object wait tracing attributes the wake before the completion microtask", () => {
+  const worker=readFileSync(new URL("../lib/browser/server-worker.js",import.meta.url),"utf8");
+  const create=runInNewContext(worker+"\ncreateObjectTimings",{amd64Libraries:[],amd64DeferredLibraries:[]});
+  let at=0;
+  const trace=create(()=>at);
+  const waiter={owner:{pid:15},tid:20},signal={owner:{pid:15},tid:24};
+  const rows=[{operation:"broker/57"},{operation:"broker/fileOpen"}];
+  const calls=[];
+  trace.enter(waiter,57);
+  at=2;
+  const resumed=trace.leave(waiter,true,s=>calls.push(s));
+  at=9;
+  trace.enter(signal,21);
+  trace.wake(resumed);
+  at=11;
+  trace.leave(signal,false,s=>calls.push(s))(0);
+  at=12;
+  resumed(0);
+  trace.enter(waiter,57);
+  at=14;
+  trace.leave(waiter,false,s=>calls.push(s))(0);
+  trace.attach(waiter,rows);
+  assert.deepEqual(calls,[0,0,0]);
+  const report=structuredClone(rows[0].broker);
+  assert.deepEqual(report,{immediate:1,deferred:1,serviceMs:4,pendingMs:7,resumeMs:3,
+    wakes:[{source:"15/24/21",calls:1,ms:7,maxMs:7}]});
+  assert.equal(rows[1].broker,undefined);
+  trace.enter(waiter,57);
+  const timed=trace.leave(waiter,true,s=>calls.push(s));
+  at=18;
+  trace.wake(timed);
+  timed(258);
+  assert.equal(rows[0].broker.deferred,1);
+  trace.attach(waiter,rows);
+  assert.equal(rows[0].broker.deferred,2);
+  assert.equal(rows[0].broker.pendingMs,11);
+  assert.equal(rows[0].broker.wakes[1].source,"status/258");
+  for (let tid=100;tid<200;++tid) {
+    trace.enter(waiter,57);
+    const finish=trace.leave(waiter,true,()=>{});
+    trace.enter({...signal,tid},21);
+    trace.wake(finish);
+    trace.leave(signal,false);
+    finish(0);
+  }
+  trace.attach(waiter,rows);
+  const {wakes,deferred}=rows[0].broker;
+  assert.equal(wakes.length,65);
+  assert.equal(wakes.at(-1).source,"other");
+  assert.equal(wakes.reduce((n,w)=>n+w.calls,0),deferred);
+  trace.restart(waiter);
+  const fresh=[{operation:"broker/57"}];
+  trace.attach(waiter,fresh);
+  assert.equal(fresh[0].broker,undefined);
+  trace.enter(waiter,57);
+  at=23;
+  trace.leave(waiter,false);
+  trace.attach(waiter,fresh);
+  assert.equal(fresh[0].broker.immediate,1);
+  assert.equal(fresh[0].broker.deferred,0);
+  assert.equal(fresh[0].broker.serviceMs,5);
+});
+
 test("CPU trace reports completed broker waits per operation and keeps them with the detailed snapshot", async t=>{
   // Exercise the actual classic worker with a synchronous mailbox. Mapping
   // reacquisition takes 20ms and is deliberately outside the broker time.
@@ -88,6 +151,25 @@ test("CPU trace reports completed broker waits per operation and keeps them with
       {thread,...waits[1],meanMs:17,service:"RPC_WARP_QUERY_RESOURCE"},{thread,...waits[0],meanMs:5},
     ]);
   }
+});
+
+test("broker summaries keep signal identities distinct from timeouts and other worker groups", t=>{
+  const path=join(fixture(t),"wake.json");
+  const thread="9/10/11",operation="broker/57";
+  const broker={immediate:1,deferred:2,serviceMs:0.5,pendingMs:17,resumeMs:1,
+    wakes:[{source:"status/258",calls:1,ms:3,maxMs:3},{source:"10/16/21",calls:1,ms:14,maxMs:14}]};
+  writeFileSync(path,JSON.stringify({stats:{},entries:[],threads:[{
+    thread,cpuMs:10,charged:"0",retired:"0",hostWaits:[{operation,calls:3,ms:21,maxMs:15,broker}],
+    timings:Array.from({length:21},()=>({samples:0,ns:0})),
+  }]}));
+  const {hostWaits,wakeSources}=report("--trace",path,"--timings");
+  const service="RPC_OBJECT_WAIT_ALERTABLE";
+  assert.deepEqual(hostWaits,[{thread,operation,service,calls:3,ms:21,maxMs:15,meanMs:7,
+    immediate:1,deferred:2,serviceMs:0.5,pendingMs:17,resumeMs:1}]);
+  assert.deepEqual(wakeSources,[
+    {thread,operation,service,...broker.wakes[1],waker:"9/10/16",signal:"RPC_RELEASE_SEMAPHORE"},
+    {thread,operation,service,...broker.wakes[0]},
+  ]);
 });
 
 test("linked timing estimates use local clock cost and leave unsampled images unpriced", t=>{

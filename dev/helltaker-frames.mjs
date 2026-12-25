@@ -109,6 +109,16 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
     for (let i=1; i<=repeat; ++i) {
       const dir=out && (repeat>1 ? join(out,"run-"+i) : out);
       if (dir) mkdirSync(dir,{recursive:true});
+      // Complete worker snapshots arrive at different times. Keep
+      // cumulative waits at the scene boundaries so puzzle movement
+      // and the later frame-rate sample do not enter startup totals.
+      const milestones=[];
+      async function sampleWaits(scene,ms) {
+        const threads=await evaluate(`pulmuThreads().filter(t=>t.hostWaits).map(
+          ({thread,cpuMs,hostWaits})=>({thread,cpuMs,hostWaits}))`);
+        milestones.push({scene,ms,threads});
+      }
+      const tracing=dir && options["trace-pulmu"];
       const shot=async name=>{
         if (!dir) return;
         const {data}=await call("Page.captureScreenshot",{format:"png"});
@@ -158,9 +168,11 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
         const first=await milestone("frame");
         console.log("First WebGPU bitmap",Math.round(first.first),"ms");
         const result={run:i,windowMs,firstFrameMs:first.first};
+        if (tracing) await sampleWaits("frame",result.firstFrameMs);
         if (durationMs) {
           const prompt=await milestone("prompt");
           result.promptMs=prompt.latest;
+          if (tracing) await sampleWaits("prompt",result.promptMs);
           console.log("Enter prompt",Math.round(prompt.latest),"ms");
           // The prompt starts fading in before the input handler is ready.
           // Wait in presented frames so even a slow guest sees the key held.
@@ -169,6 +181,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
           result.enterMs=await evaluate("performance.now()");
           let scene=await milestone("dialogue",await press("Enter",13,3,3));
           result.dialogueMs=scene.latest;
+          if (tracing) await sampleWaits("dialogue",result.dialogueMs);
           console.log("First dialogue",Math.round(scene.latest),"ms");
           if (options.puzzle) {
             scene=await until(async()=>{
@@ -177,6 +190,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
               await press("Enter",13,3,17);
             },30);
             result.boardMs=scene.latest;
+            if (tracing) await sampleWaits("board",result.boardMs);
             console.log("First puzzle",Math.round(scene.latest),"ms");
             await shot("board");
             // The starting tile can be visible while Unity is still taking
@@ -207,7 +221,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
         if (dir) {
           json(dir,"frames.json",result);
           await shot("window");
-          if (options["trace-pulmu"]) json(dir,"pulmu.json",await evaluate("pulmuSnapshot()"));
+          if (tracing) json(dir,"pulmu.json",{...await evaluate("pulmuSnapshot()"),milestones});
         }
       } catch (error) {
         await shot("failure").catch(()=>{});
