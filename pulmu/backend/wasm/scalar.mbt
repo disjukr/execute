@@ -79,6 +79,7 @@ fn move_access(
   cache_offset : Int32,
   trace : Bool,
   sole~ : Bool = false,
+  measured~ : Int32 = -1,
 ) -> Code {
   let wide = index >= 8
   let write = index == 9 || (index >= 4 && index < 8)
@@ -91,6 +92,11 @@ fn move_access(
   } else {
     c.raw(b"\x01\x05\x7e")
   }
+  if measured >= 0 {
+    c.raw(b"\x23\x00\x04\x40\x20\x00\x20\x01\x20\x02")
+    c.with_index(0x12, measured)
+    c.op(0x0b)
+  }
   fn count() -> Unit {
     c.count_move(index)
     if width > 1 {
@@ -102,11 +108,11 @@ fn move_access(
   }
   fn measure(f : () -> Unit) -> Unit {
     if trace {
-      if cache_offset == RUNTIME_TAGS {
+      if cache_offset == RUNTIME_TAGS && sole {
         c.raw(b"\x23\x00\x04\x40")
       }
       f()
-      if cache_offset == RUNTIME_TAGS {
+      if cache_offset == RUNTIME_TAGS && sole {
         c.op(0x0b)
       }
     }

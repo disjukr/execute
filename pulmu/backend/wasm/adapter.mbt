@@ -67,7 +67,10 @@ pub fn adapter(
   } else {
     0
   }
-  let variants = if bundled { 2 } else { 0 }
+  // Keep counter updates in separate functions. Every access in an
+  // ordinary CPU pays a single trace guard and shares the same helpers.
+  let variants = if bundled { 2 + moves } else { 0 }
+  let traced = 12 + extra + local_moves
   m.op(3)
   m.op(9 + extra + local_moves + variants)
   m.op(8 + extra + local_moves + variants)
@@ -89,6 +92,9 @@ pub fn adapter(
   if bundled {
     m.op(8)
     m.op(11)
+    for i in 0..<moves {
+      m.op(if i < 8 { 6 } else { 7 })
+    }
   }
   let profile = (trace || bundled) && versioned
   if profile {
@@ -98,8 +104,7 @@ pub fn adapter(
   exports.op(
     9 +
     extra +
-    variants +
-    bundled.to_int() +
+    (if bundled { 3 } else { 0 }) +
     (if profile { MOVE_COUNTERS } else { 0 }),
   )
   exports.raw(if bundled { b"\x07cpuPage" } else { b"\x04page" })
@@ -264,7 +269,14 @@ pub fn adapter(
   bodies.payload(next)
   bodies.payload(probe_page(cache_offset))
   for i in 0..<moves {
-    bodies.payload(move_access(i, cache_offset, profile))
+    bodies.payload(
+      move_access(
+        i,
+        cache_offset,
+        trace && !bundled,
+        measured=if bundled { traced + i } else { -1 },
+      ),
+    )
   }
   if versioned {
     bodies.payload(
@@ -281,6 +293,9 @@ pub fn adapter(
   if bundled {
     bodies.payload(direct_move(10 + extra))
     bodies.payload(register_transfer(cache_offset, direct=true))
+    for i in 0..<moves {
+      bodies.payload(move_access(i, cache_offset, true))
+    }
   }
   m.op(10)
   m.payload(bodies)
