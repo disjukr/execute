@@ -687,6 +687,15 @@ pub fn emit(
   let mut path_guards = 0
   let mut path_loops = 0
   let mut inductions = 0
+  let mut unrolled = 0
+  let mut copies = 0
+  let mut omitted = 0
+  let mut non_counted = 0
+  let mut short_loops = 0
+  let mut large_loops = 0
+  let mut effect_loops = 0
+  let mut changed_counters = 0
+  let mut restricted_loops = 0
   let mut measured_loops = 0
   let mut observed_trips = 0
   let mut sustained_loops = 0
@@ -755,10 +764,35 @@ pub fn emit(
       !batch &&
       parameters == 0 &&
       series is None &&
-      image is Some(snapshot) &&
-      @optimize.induction(snapshot, block) is Some(plan) {
-      c.induction(plan, block.steps.length())
-      inductions += 1
+      image is Some(snapshot) {
+      if @optimize.countdown(snapshot, block) is Some(countdown) {
+        if countdown.induction(snapshot) is Some(plan) {
+          c.induction(plan, block.steps.length())
+          inductions += 1
+        } else if optimize {
+          if plans is Some(flow) && !flow[index].guards.is_empty() {
+            restricted_loops += 1
+          } else if trips < 8 {
+            short_loops += 1
+          } else {
+            match countdown.unroll(trips) {
+              Ok(plan) => {
+                c.unroll(countdown, plan)
+                unrolled += 1
+                copies += plan.factor
+                omitted += plan.removed
+              }
+              Err(Size) => large_loops += 1
+              Err(Effect) => effect_loops += 1
+              Err(Counter) => changed_counters += 1
+            }
+          }
+        }
+      } else {
+        non_counted += 1
+      }
+    } else if cycle && optimize {
+      restricted_loops += 1
     }
     // All incoming edges pass through the preheader. Only a direct
     // branch to the current block can skip these initializations.
@@ -1302,6 +1336,15 @@ pub fn emit(
     mark(62, measured_loops)
     mark(63, observed_trips)
     mark(64, sustained_loops)
+    mark(65, unrolled)
+    mark(66, copies)
+    mark(67, omitted)
+    mark(68, non_counted)
+    mark(69, short_loops)
+    mark(70, large_loops)
+    mark(71, effect_loops)
+    mark(72, changed_counters)
+    mark(73, restricted_loops)
     mark(6, 0)
   }
   let wasm = c.finish(

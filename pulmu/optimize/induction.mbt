@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+pub struct Countdown {
+  counter : Int32
+  bits : Int32
+  priv block : @cfg.Block
+}
+
+///|
 /// Recognize only the complete decoded loop in this image. This also
 /// excludes borrowed instructions, interior roots and alternative
 /// instruction streams. The counter and sources obey Tier 0's proof.
-pub fn induction(image : @ir.Image, b : @cfg.Block) -> @ir.Induction? {
+pub fn countdown(image : @ir.Image, b : @cfg.Block) -> Countdown? {
   let size = b.steps.length()
   guard image.long_mode &&
     size >= 2 &&
@@ -30,6 +37,18 @@ pub fn induction(image : @ir.Image, b : @cfg.Block) -> @ir.Induction? {
       @ir.mask(last.bits) => r
     _ => return None
   }
+  Some({ counter, bits: last.bits, block: b, })
+}
+
+///|
+/// Both induction reduction and unrolling use the same verified
+/// decrement and terminal JNZ. Prefer the closed form when available.
+pub fn Countdown::induction(
+  self : Countdown,
+  image : @ir.Image,
+) -> @ir.Induction? {
+  let b = self.block
+  let size = b.steps.length()
   let changes : Array[@ir.Increment] = []
   for i in 0..<(size - 2) {
     let s = b.steps[i]
@@ -52,5 +71,5 @@ pub fn induction(image : @ir.Image, b : @cfg.Block) -> @ir.Induction? {
     }
     changes.push({ dst, src, scale, mask: @ir.mask(ins.bits), })
   }
-  @ir.Induction::new(counter, last.bits, changes)
+  @ir.Induction::new(self.counter, self.bits, changes)
 }

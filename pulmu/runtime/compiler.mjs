@@ -58,7 +58,9 @@ export class Compiler {
       "restoredRanges","x87Groups","x87Steps","wasmLocals","indexedLabels",
       "mixedPolicy","mixedCold","mixedShape","mixedBarrier","mixedAddress",
       "mixedExtent","mixedAccess","mixedOverlap","mixedEffect","cachedMixed",
-      "sampledLoops","sampledTrips","sustainedLoops"];
+      "sampledLoops","sampledTrips","sustainedLoops",
+      "unrolledLoops","unrolledTrips","unrolledDeadWrites","nonCountedLoops",
+      "shortLoops","largeLoops","effectLoops","changedCounters","restrictedLoops"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))
