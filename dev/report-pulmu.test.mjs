@@ -21,6 +21,97 @@ function report(...args) {
     {encoding:"utf8",windowsHide:true,stdio:"pipe"}));
 }
 
+const objectServices={
+  RPC_OBJECT_WAIT:2, RPC_OBJECT_WAIT_ALERTABLE:57, RPC_RELEASE_SEMAPHORE:21,
+  RPC_EVENT_CHANGE:16, RPC_RELEASE_MUTANT:20, RPC_PROCESS_TERMINATE:7,
+};
+objectServices.objectOperation=runInNewContext(
+  readFileSync(new URL("../lib/browser/object-rpc.js",import.meta.url),"utf8")+"\nobjectOperation",objectServices);
+
+test("Wine object requests keep independent results across deferred and immediate replies", () => {
+  const source=readFileSync(new URL("../lib/browser/server-worker.js",import.meta.url),"utf8");
+  const create=runInNewContext(source+"\ncreateObjectRequest",{amd64Libraries:[],amd64DeferredLibraries:[],...objectServices});
+  const pending=0x103, log=[], memory=new Uint32Array(8);
+  const owner={pid:37,sectionTable:{synchronize(){log.push("sync");}}};
+  const first={tid:9,owner},second={tid:10,owner},dead={tid:17,owner};
+  const server={
+    memory, result(){ return 16; },
+    liveThread(pid,tid) {assert.equal(pid,37);return tid!==17;},
+    call(tid,op,handle,timeout) {
+      log.push([tid,op,handle,timeout]);
+      memory.set([op,handle,timeout,tid],4);
+      return tid===9 ? pending : 0;
+    },
+  };
+  let resume;
+  const poll=()=>log.push("poll");
+  const wait=(caller,status,finish)=>{
+    assert.equal(caller,first);
+    assert.equal(status,pending);
+    resume=finish;
+    poll();
+  };
+  const respond=(caller,status,result=[])=>log.push([caller.tid,status,...result]);
+  const request=create(server,poll,wait,respond,pending);
+  request(first,57,0xabc,0xffffffff);
+  request(dead,16,3,4);
+  request(second,21,1,7);
+  memory.fill(0);
+  resume(258);
+  assert.deepEqual(log,[
+    "poll",[9,57,0xabc,0xffffffff],"poll",
+    [17,0xc000004b],
+    "poll","sync",[10,21,1,7],[10,0,21,1,7,10],"poll",
+    [9,258,57,0xabc,0xffffffff,9],
+  ]);
+});
+
+test("scalar object requests reuse reply words only until the broker posts the status", async () => {
+  const source=readFileSync(new URL("../lib/browser/process-worker.js",import.meta.url),"utf8");
+  const data={cpuCompiler:true,tid:9,mailbox:new SharedArrayBuffer(284),
+    userTime:new SharedArrayBuffer(16),jitNotifications:new SharedArrayBuffer(4),
+    keyGeneration:new SharedArrayBuffer(4),windowGeneration:new SharedArrayBuffer(4)};
+  const box=new Int32Array(data.mailbox);
+  let acquire=0,release=0,sent=0,finished=false;
+  const requests=[2,57,21,16,20,42,"fileOpen"].map((op,index)=>({
+    op,handle:0xe123bcda+index,timeout:index===1 ? 0xffffffff : 0xc0000000+index,
+  }));
+  const status=[258,0xc0000008,0,0,0,0,0];
+  const start=runInNewContext(source+"\nonmessage",{
+    ...objectServices,importScripts(){},close(){},performance:{now:()=>0},
+    createPulmuBaselineClient(){return {};},
+    ProcessExecution:class {
+      acquire(){++acquire;}
+      release(){++release;}
+    },
+    postMessage(msg) {
+      if (msg.error) assert.fail(msg.error);
+      if (typeof msg!=="number" && msg.kind!=="request") return;
+      assert.equal(Atomics.load(box,0),0);
+      if (sent<5) {
+        assert.equal(msg,requests[sent].op);
+        assert.equal(box[2]>>>0,requests[sent].handle);
+        assert.equal(box[3]>>>0,requests[sent].timeout);
+      } else assert.equal(msg.message,requests[sent]);
+      box.set([status[sent],sent,-1,0,7],1);
+      ++sent;
+      Atomics.store(box,0,1);
+    },
+    runExecutable(_module,_src,_out,{request,timing}) {
+      timing.resume();
+      const replies=requests.map(req=>request(req));
+      for (const [index,reply] of replies.entries()) {
+        assert.equal(reply.status,status[index]);
+        assert.deepEqual([...reply.values],[index,0xffffffff,0,7]);
+      }
+      finished=true;
+    },
+  });
+  await start({data});
+  assert(finished);
+  assert.deepEqual([acquire,release,sent],[7,8,7]);
+});
+
 test("object wait tracing attributes the wake before the completion microtask", () => {
   const worker=readFileSync(new URL("../lib/browser/server-worker.js",import.meta.url),"utf8");
   const create=runInNewContext(worker+"\ncreateObjectTimings",{amd64Libraries:[],amd64DeferredLibraries:[]});
@@ -96,7 +187,7 @@ test("CPU trace reports completed broker waits per operation and keeps them with
     const reports=[];
     let now=0, finished=false;
     const start=runInNewContext(source+"\nonmessage",{
-      importScripts(){},close(){},RPC_PROCESS_TERMINATE:7,
+      importScripts(){},close(){},...objectServices,
       performance:{now:()=>now},createPulmuBaselineClient(){return {};},
       ProcessExecution:class {
         acquire(){now+=20;}
