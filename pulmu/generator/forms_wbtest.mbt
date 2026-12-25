@@ -15,6 +15,9 @@ test "every instruction prototype lifts with at most two checked operands" {
       }
     }
     assert_true(checks <= 2)
+    let body : Body = { ins, step, pointers: {}, }
+    assert_true(body.emit().length() > 0)
+    assert_eq(body.pointers.length(), checks)
     count += 1
   }
   assert_true(count >= 1000)
