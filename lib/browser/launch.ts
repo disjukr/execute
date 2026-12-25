@@ -217,7 +217,7 @@ export type PulmuEvent = {group:number; pid:number} & (
        joinsRequested?:number; joinsInstalled?:number; joinCompileMs?:number;
        /** Retired by prepared Tier 0 blocks. Pending, batched and bank counts are overlapping subsets. */
        prepared:number; pendingPrepared:number; batched:number; fullState:number; vectorState:number; systemState:number;
-       replays:number; partialReplays:number; liftedAttempts:number;
+       replays:number; partialReplays:number; handlerAttempts:number;
        /** Completed sequences of prepared self-loop trips, plus sampled single trips. */
        completedLoops?:number; loopTrips?:number; maxTrips?:number; selfWork?:number;
        sampleRuns?:number; sampleSteps?:number; sampleJumps?:number; sampleBranches?:number;

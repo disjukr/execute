@@ -379,7 +379,7 @@ export class PagedCpu {
     const result = {refills:read(4), revisits:read(5), revisited:read(6), samples:read(7),
       restores:read(8), saves:read(9), loaded:read(10), stored:read(11),
       prepared:read(12), pendingPrepared:read(13), batched:read(14), fullState:read(15),
-      vectorState:read(16), replays:read(17), partialReplays:read(18), liftedAttempts:read(19),
+      vectorState:read(16), replays:read(17), partialReplays:read(18), handlerAttempts:read(19),
       systemState:read(20), carriedSlots:read(47),
       trials:this.#trials, reverted:this.#reverted,
       redundant:this.#redundant, linkFailures:this.#linkFailures,
@@ -415,12 +415,12 @@ export class PagedCpu {
 
   residency() {
     const read = kind => this.#engine.resident(kind);
-    // Every cached instruction has a tape entry, even when there is
-    // no extra general-purpose program for it.
+    // Count prepared tape entries. Overlapping entries can share
+    // one bound operand record in the snapshot.
     return { snapshots: this.#regions.size, images: read(0), steps: read(4), visits: read(2), entries: read(3) };
   }
 
-  // Use the host clock only to reclaim inactive IR. A page must go
+  // Use the host clock only to reclaim inactive snapshots. A page must go
   // unused for a whole interval. No CPU state or hotness is evicted.
   trimCold() {
     this.#templates.clear();

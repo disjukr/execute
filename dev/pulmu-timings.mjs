@@ -91,12 +91,13 @@ export function pulmuTimings({threads,entries,stats},limit) {
     if (!t || t.length!==21) continue;
     const clock=t[20].samples ? t[20].ns/t[20].samples : 0;
     clocks.set(thread,clock);
-    const {prepared=0,pendingPrepared=0,batched=0,fullState=0,vectorState=0,systemState=0,liftedAttempts=0,
+    const {prepared=0,pendingPrepared=0,batched=0,fullState=0,vectorState=0,systemState=0,
+      handlerAttempts=row.transfers?.liftedAttempts??0,
       joinsRequested,joinsInstalled,joinCompileMs,redundant,linkFailures}=row.transfers??{};
     workers.push({thread,cpuMs,serviceMs,installMs,clockNs:clock,
       ...(joinsRequested===undefined ? {} : {joinsRequested,joinsInstalled,joinCompileMs}),
       ...(redundant===undefined ? {} : {redundant,linkFailures}),
-      interpreted:String(BigInt(row.charged)-BigInt(row.retired)),prepared,pendingPrepared,batched,fullState,vectorState,systemState,liftedAttempts});
+      interpreted:String(BigInt(row.charged)-BigInt(row.retired)),prepared,pendingPrepared,batched,fullState,vectorState,systemState,handlerAttempts});
     const m=row.transfers;
     if (m?.directRetired !== undefined) {
       // Linked samples cover only revisits. Use exact frame counters

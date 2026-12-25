@@ -58,10 +58,11 @@ test("Tier 0 retirement counts include unlinked work and keep pending execution 
   const path=join(fixture(t),"trace.json");
   const timings=Array.from({length:21},()=>({samples:0,ns:0}));
   const worker={timings,charged:"128",retired:"48",transfers:{directCalls:10,directRetired:80,
-    directSteps:3,revisits:4,revisited:32,pendingPrepared:20,decodeBlocks:12,decodeSteps:100,decodeDeopt:2}};
+    directSteps:3,handlerAttempts:4,revisits:4,revisited:32,pendingPrepared:20,decodeBlocks:12,decodeSteps:100,decodeDeopt:2}};
   writeFileSync(path,JSON.stringify({threads:[{...worker,thread:"A"},{...worker,thread:"B",
-    charged:"0",retired:"0",transfers:{directCalls:0,directRetired:0}}],entries:[]}));
-  const {tier0}=report("--trace",path,"--timings");
+    charged:"0",retired:"0",transfers:{directCalls:0,directRetired:0,liftedAttempts:2}}],entries:[]}));
+  const {tier0,workers}=report("--trace",path,"--timings");
+  assert.deepEqual(workers.map(row=>row.handlerAttempts),[4,2]);
   assert.deepEqual(tier0[0],{thread:"A",calls:10,retired:80,perCall:8,
     linkedCalls:4,linkedRetired:32,pendingPrepared:20,pendingPercent:25,
     general:3,decodeBlocks:12,decodeSteps:100,decodeDeopt:2});
