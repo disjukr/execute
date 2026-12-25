@@ -1655,6 +1655,45 @@ fn Live::chain(
   start : UInt64,
   from_page : Bool,
 ) -> UInt64 {
+  if !from_page &&
+    l.direct is Some(t) &&
+    process_epoch.val != 0UL &&
+    l.counters is None &&
+    l.timer is None {
+    return l.dispatch(t, budget, epoch, next, start, false)
+  }
+  l.dispatch((), budget, epoch, next, start, from_page)
+}
+
+///|
+/// Specialize the same link validation, accounting, and promotion
+/// loop for a process that keeps every tier in the frame. The generic
+/// path also supports timing and a resident reference interpreter.
+priv trait Dispatch {
+  fn frame_cpu(Self) -> Tier0?
+}
+
+///|
+impl Dispatch for Tier0 with fn frame_cpu(t) {
+  Some(t)
+}
+
+///|
+impl Dispatch for Unit with fn frame_cpu(_) {
+  None
+}
+
+///|
+fn[M : Dispatch] Live::dispatch(
+  l : Live,
+  mode : M,
+  budget : UInt64,
+  epoch : UInt64,
+  next : FuncRef[(UInt64, UInt64) -> UInt64],
+  start : UInt64,
+  from_page : Bool,
+) -> UInt64 {
+  let process = mode.frame_cpu()
   let bus = l.bus
   let frame = bus.frame
   let mut retired = 0UL
@@ -1662,13 +1701,13 @@ fn Live::chain(
   let mut previous = start
   let links = l.links
   let mut tick = l.tick
-  let timer = l.timer
+  let timer = if process is None { l.timer } else { None }
   if timer is Some(t) {
     // Time transfers within this call only. A syscall, park or host
     // scheduling delay between invocations belongs to neither body.
     t.previous = -1
   }
-  let mut resident = from_page
+  let mut resident = process is None && from_page
   // Start empty at every host boundary. A warm interpreter can keep
   // clean banks across any number of linked bodies that leave them
   // untouched. A host, packed or older entry clears all of them.
@@ -1723,7 +1762,9 @@ fn Live::chain(
       // Keep a chain of compiled hits in one typed loop. Only resume
       // the mixed dispatcher when the next link needs resolution.
       for current = entry {
-        kept = kept & current.preserved
+        if process is None {
+          kept = kept & current.preserved
+        }
         let started = if timer is Some(t) {
           t.begin(current.target.tier)
         } else {
@@ -1787,14 +1828,18 @@ fn Live::chain(
       break
     }
     let started = if timer is Some(t) { t.begin(0) } else { -1.0 }
-    let direct = l.direct is Some(_) && w.page.warm is Some(_)
+    let direct = process is Some(_) ||
+      (l.direct is Some(_) && w.page.warm is Some(_))
     let n = if direct {
       if resident {
         l.cpu.save(bus, reason(Outside), 0UL)
       }
       kept = 0
       let n = l.execute_frame(
-        l.direct.unwrap(),
+        match process {
+          Some(t) => t
+          None => l.direct.unwrap()
+        },
         w.page,
         image,
         budget - retired,
@@ -1802,7 +1847,7 @@ fn Live::chain(
         true,
         true,
       )
-      if l.counters is Some(c) {
+      if process is None && l.counters is Some(c) {
         c[5] += 1UL
         c[6] += n
       }
@@ -1835,7 +1880,14 @@ fn Live::chain(
       break
     }
     previous = pc
-    pc = if resident {
+    pc = if process is Some(t) {
+      // The generated loop just reported its committed PC and stop
+      // reason. Only the generation has to be read again at this edge.
+      if (t.stop != 1UL && t.stop != 22UL) || (bus.sync)(epoch_word, 3) != epoch {
+        break
+      }
+      t.pc
+    } else if resident {
       if (bus.sync)(epoch_word, 3) != epoch {
         break
       }
