@@ -226,9 +226,13 @@ nearest and the data cannot raise another exception. Binary64 fallback
 and x87 keep the separate metadata call. Supply a
 separate compiler instance to each execution worker.
 Paged regions additionally import `env.page`. The memory's
-maximum comes from the memory descriptor supplied by the caller. The
-export `f(frame, base, offset, size, budget)` takes five i64s and returns
-the number of instructions retired as an i64. The frame holds the slots
+maximum comes from the memory descriptor supplied by the caller. Paged
+entries use `f(frame, origin, epoch, argument, budget) -> retired`.
+These are five i64 arguments and one i64 result. Origin relocates the
+code, epoch identifies the validated snapshot, and the entry argument
+is private to the selected body. A plain entry accepts zero. The same
+type in flat mode takes data offset and size in place of epoch and
+argument. Only committed instructions count. The frame holds the slots
 from [the IR](ir/step.mbt), then a stop reason, a fault address, a lock pointer and a stripe mask.
 ABI 5 includes segment selectors and bases, floating-point control and status,
 the physical x87 stack and both halves of YMM registers. Only slots

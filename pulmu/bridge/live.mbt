@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Paged entry ABI, shared by all execution tiers. The fourth argument
+/// is private to the installed entry. A caller may always use zero for
+/// ordinary PC dispatch. Only committed instructions contribute to the
+/// returned count. PC, stop and fault remain in the Memory64 frame.
+pub type FrameEntry = FuncRef[
+  (UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64,
+]
+
+///|
 /// Trace-only storage never retains an executable function or page after
 /// invalidation. Keep successive translations at the same PC distinct.
 priv struct Sample {
@@ -21,7 +30,7 @@ priv struct Entry {
   origin : UInt64
   arg : UInt64
   preserved : Int32
-  code : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64]
+  code : FrameEntry
   mut remaining : UInt64
   mut samples_left : Int32
   mut candidate : UInt64
@@ -75,7 +84,7 @@ priv struct Link {
   mut immutable_at : UInt64
   mut page : Page
   mut target : Entry
-  mut code : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64]
+  mut code : FrameEntry
   mut account : Bool
 }
 
@@ -479,7 +488,7 @@ pub fn keep_page(epoch : UInt64, bind_templates : Bool) -> Unit {
 pub fn link_page(
   base : UInt64,
   epoch : UInt64,
-  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  run : FrameEntry,
   packed : Bool,
   dependencies : Bool,
 ) -> Bool {
@@ -984,7 +993,7 @@ pub fn take_pair() -> UInt64 {
 pub fn mark_jit(
   base : UInt64,
   pc : UInt64,
-  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  run : FrameEntry,
   remaining : UInt64,
   tier : Int32,
   packed : Bool,
@@ -1013,7 +1022,7 @@ pub fn mark_jit(
 pub fn mark_joined(
   base : UInt64,
   pc : UInt64,
-  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  run : FrameEntry,
   origin : UInt64,
   preserved : Int32,
   label : Int32,
@@ -1047,7 +1056,7 @@ pub fn mark_joined(
 pub fn mark_region(
   base : UInt64,
   pc : UInt64,
-  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  run : FrameEntry,
   origin : UInt64,
   preserved : Int32,
   label : Int32,
@@ -1073,7 +1082,7 @@ pub fn mark_region(
 pub fn mark_bound(
   base : UInt64,
   pc : UInt64,
-  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  run : FrameEntry,
   index : Int32,
   entry : Int32,
   remaining : UInt64,
@@ -1118,7 +1127,7 @@ pub fn bound_value(base : UInt64, pc : UInt64, origin : Bool) -> UInt64 {
 pub fn restore_bound(
   base : UInt64,
   pc : UInt64,
-  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  run : FrameEntry,
   origin : UInt64,
   arg : UInt64,
 ) -> Unit {
@@ -1129,7 +1138,7 @@ pub fn restore_bound(
 fn install_entry(
   base : UInt64,
   pc : UInt64,
-  run : FuncRef[(UInt64, UInt64, UInt64, UInt64, UInt64) -> UInt64],
+  run : FrameEntry,
   remaining : UInt64,
   tier : Int32,
   packed : Bool,

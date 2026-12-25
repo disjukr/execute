@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Match bridge.FrameEntry. In paged code these are the frame, origin,
+/// validated code epoch, entry argument and budget, returning retired.
+fn Code::entry_type(types : Code) -> Unit {
+  types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
+}
+
+///|
 /// The compiler's own memory is never part of the generated module.
 priv struct Code {
   bytes : Array[Byte]
@@ -289,7 +296,7 @@ fn Code::finish(
   let wide = move_ids[8] >= 0 || move_ids[9] >= 0
   let guard_type = move_index + 1 + three_args.to_int() + wide.to_int()
   types.op(guard_type + 2 * guards.to_int())
-  types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x01\x7e")
+  types.entry_type()
   imports.op(imported + 1 + self.epoch_global.to_int())
   if self.paged {
     types.raw(b"\x60\x02\x7e\x7f\x01\x7e")
