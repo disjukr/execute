@@ -12,22 +12,30 @@ const unsigned = n => BigInt.asUintN(64, n);
 // The optional Tier 1 reader follows the final order of pulmu:advice.
 // Read it only at promotion. Count completed transfers, excluding any
 // short prefix, and scale both branch counts by the same factor.
-function observedTransfers({module,read}) {
+function observedTransfers({module,read}, order) {
   const sections=WebAssembly.Module.customSections(module,"pulmu:advice");
   if (sections.length!==1) return;
   const data=new DataView(sections[0]);
-  if (data.byteLength<5 || data.byteLength>513 || data.byteLength%4!==1 || data.getUint8(0)!==1) return;
-  const rows=[];
+  if (data.byteLength<5 || data.byteLength>513 || data.byteLength%4!==1 || data.getUint8(0)!==(order ? 2 : 1)) return;
+  const rows=[], advice=order && [];
   for (let i=1;i<data.byteLength;i+=4) {
-    const word=data.getUint32(i,true), pc=word&4095, size=(word>>>12)&255;
-    if (!size) continue;
+    const word=data.getUint32(i,true), key=word&4095, size=(word>>>12)&255;
+    const pc=order ? order[key] : key;
+    if (!size || pc===undefined || pc<0) continue;
     const raw=unsigned(read((i-1)/4)), visits=Number(raw&0xffffffffn), branch=Number(raw>>32n);
-    if (!visits || (branch && (branch<visits || branch>2*visits))) continue;
+    if (branch && (branch<visits || branch>2*visits)) continue;
+    if (order) advice.push((word&~4095)|pc);
+    if (!visits) {
+      if (order) rows.push(0n);
+      continue;
+    }
     const count=Math.min(visits,16383), samples=branch ? count : 0;
     const taken=samples ? Math.round((branch-visits)*samples/visits) : 0;
     rows.push(BigInt(pc+count*4096+size*2**26) | BigInt(taken)<<35n | BigInt(samples)<<49n);
   }
-  if (rows.length) return BigUint64Array.from(rows);
+  if (!rows.length) return;
+  const weights=BigUint64Array.from(rows);
+  return order ? {advice:Uint32Array.from(advice), weights} : weights;
 }
 
 // The optional layout records frame I/O, Wasm locals and the signed
@@ -1165,11 +1173,13 @@ export class PagedCpu {
   #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges) {
     const tier = one.tier;
     const installed = this.#options.onInstall && performance.now();
-    const run = this.#instantiate(mod, origin !== undefined);
+    const entry = { tier, rank: tier, blocks, origin };
+    const profile = tier === 1 && chunks.size > 1 && chunks.get(a & MASK).channel?.promote;
+    const run = this.#instantiate(mod, origin !== undefined, profile ? entry : undefined);
     if (!run) return false;
+    entry.run = run;
     const layout = entryLayout(mod);
-    const entry = { run, tier, rank: tier, blocks, origin };
-    if (tier === 1 && chunks.size > 1 && chunks.get(a & MASK).channel?.promote) {
+    if (profile) {
       if (edges) entry.edges = edges;
       else this.#regionEdges(entry);
     }
@@ -1252,6 +1262,13 @@ export class PagedCpu {
       chunks.set(base, other);
     }
     const message = this.#regionJob(origin, chunks, roots, entry.edges, "tier2");
+    if (entry.observer) {
+      // Version 2 uses the baseline's original request order. Promotion
+      // moves the hot PC to the front and may change the anchor page.
+      const order = entry.blocks.map(start => roots.indexOf(start));
+      const profile = observedTransfers(entry.observer, order);
+      if (profile) Object.assign(message, profile);
+    }
     if (forecast) message.forecast=forecast;
     this.#compileRegion(origin, chunks, message, result => {
       if (owner.entries.get(pc) !== entry) return;
@@ -1345,6 +1362,8 @@ export class PagedCpu {
     const request = {tier, entries, windows, edges, atomicEpoch:!!this.#env.epochAddress,
       maximum:this.#maximum, longMode:this.#longMode,
       shared:this.#options.soleThread ? false : this.#options.shared};
+    if (tier === "tier1" && chunks.size > 1 && chunks.get(origin).channel?.promote)
+      request.advice = true;
     if (this.#baseline.pageRefs && !this.#options.soleThread) {
       const channels = Array.from(chunks.values(), region => region.channel);
       if (channels.every(channel => channel?.reference)) return {...request, channels};

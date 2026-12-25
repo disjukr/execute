@@ -51,10 +51,15 @@ let region_atomic : Ref[Bool] = Ref(false)
 #export_name("applyWeight")
 pub fn apply_weight(word : UInt64) -> Unit {
   guard @ir.BlockWeight::unpack(word) is Some(weight) else { return }
+  remember_weight(session.image.base + (word & 4095UL), weight)
+}
+
+///|
+fn remember_weight(pc : UInt64, weight : @ir.BlockWeight) -> Unit {
   if product.weights is None {
     product.weights = Some(Map([]))
   }
-  product.weights.unwrap()[session.image.base + (word & 4095UL)] = weight
+  product.weights.unwrap()[pc] = weight
 }
 
 ///|
@@ -62,12 +67,45 @@ pub fn apply_weight(word : UInt64) -> Unit {
 /// belong only to the following promotion, even on a worker cache hit.
 #export_name("applyAdvice")
 pub fn apply_advice(word : Int32) -> Unit {
+  remember_advice(session.image.base + (word & 4095).to_uint64(), word)
+}
+
+///|
+fn remember_advice(pc : UInt64, word : Int32) -> Unit {
   if product.advice is None {
     product.advice = Some(Map([]))
   }
   if word != 0 {
-    product.advice.unwrap()[session.image.base + (word & 4095).to_uint64()] = word
+    product.advice.unwrap()[pc] = word
   }
+}
+
+///|
+/// Private regions can contain identical offsets on different pages.
+/// Version 2 encodes the ordinal of an existing root. Resolve that
+/// ordinal only against the list for this compilation, before discovery
+/// reorders the blocks. No profile can add an entry or an edge.
+#export_name("applyRegionProfile")
+pub fn apply_region_profile(word : Int32, row : UInt64) -> Unit {
+  let index = word & 4095
+  let size = (word >> 12) & 255
+  guard word > 0 &&
+    size > 0 &&
+    ((word >> 24) & 15) <= 8 &&
+    index < product.entries.length() else {
+    return
+  }
+  let pc = product.entries[index]
+  guard region_pages.contains(pc & 0xfffffffffffff000UL) else { return }
+  remember_advice(pc, (word & -4096) | (pc.to_int() & 4095))
+  guard (row & 4095UL).to_int() == index &&
+    @ir.BlockWeight::unpack(row) is Some(w) &&
+    w.size == size &&
+    !w.slow &&
+    (w.samples == 0 || w.samples == w.visits) else {
+    return
+  }
+  remember_weight(pc, w)
 }
 
 ///|
@@ -197,13 +235,20 @@ pub fn compile(
     mark(0, 0)
   }
   let regional = !region_pages.is_empty()
+  let mut region_order = None
   if regional {
     // Entries give all block boundaries. A cross-page branch can only
     // select another one of those blocks, never the suffix used to decode
     // a split instruction or a new path in an adjacent snapshot.
     let roots = Map([])
-    for pc in product.entries {
-      roots[pc] = true
+    for index, pc in product.entries {
+      roots[pc] = index
+    }
+    if tier == 1 &&
+      advice is Some(_) &&
+      product.entries.length() <= 128 &&
+      roots.length() == product.entries.length() {
+      region_order = Some(roots)
     }
     product.observed = Some(Map([]))
     product.neighbor = Some(fn(pc) {
@@ -381,6 +426,7 @@ pub fn compile(
       maximum,
       weights~,
       advice~,
+      region_order~,
       cache~,
       optimize=tier >= 2,
       measure~,

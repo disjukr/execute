@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// Version 1 of pulmu:advice. One little-endian word per baseline
-/// block. This does not encode an entry, edge, permission or value.
-/// Bits 0..11 are the offset, 12..19 the instruction count, 20..23
+/// One little-endian word per baseline block. Bits 0..11 identify
+/// the page offset (version 1) or the root's index in a private
+/// region request (version 2). Bits 12..19 hold the instruction count, 20..23
 /// the saturating check count, 24..27 the mixed pass result, then
 /// store, cycle, array refusal and a failure added by the registry.
 fn summary_word(

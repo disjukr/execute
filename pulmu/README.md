@@ -464,7 +464,7 @@ After a compiler worker failure the CPU can emit locally and still ask
 the broker to compile Wasm. Embedders without a broker use the synchronous
 path. An explicit Tier 0 CPU ignores both paths.
 
-A single-page Tier 1 job with automatic promotion can include a
+A Tier 1 job with automatic promotion can include a
 `pulmu:advice` section for up to 128 blocks. Its optional `p(i32) -> i64`
 reader reports completed transfers in the same order. The low word is
 the visit count. For a conditional branch with two literal successors,
@@ -473,7 +473,14 @@ A loop that summarizes multiple trips counts the committed trips.
 The instance owns the counters. The CPU reads them only on promotion.
 Tier 1-only launches omit both the reader and the counters.
 
-The registry checks the published module, offset, instruction count
+Version 1 identifies each entry by a 12-bit page offset. Version 2 uses
+the entry's index in a private multi-page request. A hot entry can move
+to the front and change the origin page at promotion. The CPU reorders
+the indices for the new request before the compiler looks up each PC.
+This keeps equal offsets on different pages distinct. These profiles
+remain private to the worker and do not enter the shared page registry.
+
+For single pages the registry checks the module, offset, instruction count
 and guard history before passing the observations to Tier 2. These
 weights can select existing optimizations. They cannot grant access,
 create a successor, or replace a proof. They stay out of the cache key

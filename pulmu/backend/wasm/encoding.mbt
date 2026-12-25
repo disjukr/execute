@@ -265,6 +265,7 @@ fn Code::finish(
   layout : Int32?,
   indexed : Array[@cfg.Block]?,
   summary~ : Array[Int32]? = None,
+  regional~ : Bool = false,
 ) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
@@ -574,7 +575,10 @@ fn Code::finish(
     // Read only on promotion. Consumers never trust a word for safety.
     m.op(0)
     m.uint(14 + words.length() * 4)
-    m.raw(b"\x0cpulmu:advice\x01")
+    m.raw(b"\x0cpulmu:advice")
+    // Version 2 identifies private roots by request order. A page
+    // registry accepting only page offsets cannot import those rows.
+    m.op(if regional { 2 } else { 1 })
     for word in words {
       for i in 0..<4 {
         m.op((word >> (i * 8)) & 255)

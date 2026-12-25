@@ -467,6 +467,7 @@ pub fn emit(
   optimize~ : Bool = false,
   weights~ : Map[UInt64, @ir.BlockWeight]? = None,
   advice~ : Map[UInt64, Int32]? = None,
+  region_order~ : Map[UInt64, Int32]? = None,
   cache~ : @optimize.WorkerCache? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
   epoch_address~ : UInt64 = 0UL,
@@ -733,7 +734,7 @@ pub fn emit(
   let summary = if !optimize &&
     advice is Some(_) &&
     short_access &&
-    !across &&
+    (!across || region_order is Some(_)) &&
     relocate is Some(_) &&
     blocks.length() <= 128 {
     Some([])
@@ -1385,18 +1386,19 @@ pub fn emit(
     }
     if summary is Some(words) &&
       relocate is Some((base, _)) &&
-      block.pc - base < 4096UL &&
-      block.steps.length() < 256 {
+      block.steps.length() < 256 &&
+      (match region_order {
+        Some(order) => order.get(block.pc)
+        None =>
+          if block.pc - base < 4096UL {
+            Some((block.pc - base).to_int())
+          } else {
+            None
+          }
+      })
+      is Some(key) {
       c.observe_transfer(block, words.length(), cycle)
-      words.push(
-        summary_word(
-          block,
-          (block.pc - base).to_int(),
-          mixed_result,
-          cycle,
-          array_refused,
-        ),
-      )
+      words.push(summary_word(block, key, mixed_result, cycle, array_refused))
     }
     // The committed PC is compared by link, including after a POP of
     // an overwritten return address. Never bypass an independent guard.
@@ -1541,6 +1543,7 @@ pub fn emit(
       None
     },
     summary~,
+    regional=region_order is Some(_),
   )
   if measure is Some(mark) {
     mark(7, 0)
