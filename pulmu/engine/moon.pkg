@@ -5,6 +5,7 @@ import {
   "disjukr/pulmu/ir",
   "disjukr/pulmu/cpu/micro",
   "disjukr/pulmu/cpu/tape",
+  "disjukr/pulmu/cpu/bounds",
 }
 
 pkgtype(kind: "foreign_library")

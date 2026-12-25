@@ -17,6 +17,8 @@ priv struct Plan {
   mut remaining : UInt64
   mut visits : Int32
   mut tracked : Bool
+  mut batching : Bool
+  mut counting : Bool
   mut trace : Bool
   mut shared_heat : Bool
   mut sweep_after : Int32
@@ -28,6 +30,8 @@ let plan : Plan = {
   remaining: 0UL,
   visits: 0,
   tracked: false,
+  batching: false,
+  counting: false,
   trace: false,
   shared_heat: false,
   sweep_after: -1,
@@ -71,7 +75,22 @@ pub fn jit_counter(index : Int32) -> UInt64 {
 fn finish(pc : UInt64, left : UInt64, reason : UInt64) -> Unit {
   guard plan.current is Some(block) else { return }
   let n = plan.remaining - left
-  if plan.tracked && n == block.size && reason <= 1UL {
+  if plan.batching {
+    if n > block.size {
+      let extra = (n - 1UL) / block.size
+      if plan.counting {
+        block.count.val += extra.to_int()
+      }
+      let observed = extra.min((255 - block.samples).to_uint64()).to_int()
+      block.samples += observed
+      block.taken += observed
+    }
+    if plan.trace {
+      counters[14] += block.batch.unwrap().words[3]
+    }
+    plan.batching = false
+  }
+  if plan.tracked && n >= block.size && n % block.size == 0UL && reason <= 1UL {
     block.observe(selected.val.unwrap().image.unwrap(), pc, plan.visits == 0)
   }
   if plan.trace && plan.tracked {
@@ -90,7 +109,12 @@ pub fn finish_block(pc : UInt64, left : UInt64, reason : UInt64) -> Unit {
 /// Zero words signal a boundary. The low word then contains the stop
 /// reason. Otherwise it contains the first private tape address.
 #export_name("planBlock")
-pub fn plan_block(pc : UInt64, left : UInt64, threshold : Int32) -> UInt64 {
+pub fn plan_block(
+  frame : UInt64,
+  pc : UInt64,
+  left : UInt64,
+  threshold : Int32,
+) -> UInt64 {
   finish(pc, left, 0UL)
   let page = selected.val.unwrap()
   let image = page.image.unwrap()
@@ -167,8 +191,9 @@ pub fn plan_block(pc : UInt64, left : UInt64, threshold : Int32) -> UInt64 {
   plan.remaining = left
   plan.visits = count
   plan.tracked = tracked
-  (block.words.length().to_uint64() << 32) |
-  words_pointer(block.words).reinterpret_as_uint().to_uint64()
+  let words = block.window(frame, left, threshold)
+  (words.length().to_uint64() << 32) |
+  words_pointer(words).reinterpret_as_uint().to_uint64()
 }
 
 ///|

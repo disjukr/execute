@@ -7,7 +7,7 @@
   (import "engine" "state" (memory $state 1))
   (import "adapter" "cpuPage" (func $page (param i64 i32) (result i64)))
   (import "adapter" "cpuProbe" (func $probe (param i64 i64) (result i64)))
-  (import "env" "sharing" (global $sharing i32))
+  (import "adapter" "sharing" (global $sharing i32))
   (global $held (mut i32) (i32.const 0))
   (global $low (mut i64) (i64.const 0))
   (global $high (mut i64) (i64.const 0))

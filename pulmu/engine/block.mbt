@@ -16,6 +16,7 @@ priv struct Block {
   tail : UInt64
   exit : Exit
   words : FixedArray[UInt64]
+  batch : Batch?
   count : Ref[Int32]
   size : UInt64
   work : Int32
@@ -119,12 +120,18 @@ fn Snapshot::build(self : Snapshot, pc : UInt64, count : Ref[Int32]) -> Block {
     }
   }
   let size = words.length() / 3
+  let code = FixedArray::makei(words.length(), i => words[i])
+  let leases = can_lease()
+  if leases {
+    group_transfers(code)
+  }
   {
     pc,
     tail: at,
     exit,
     count,
-    words: FixedArray::makei(words.length(), i => words[i]),
+    words: code,
+    batch: batch(code, pc, exit, leases),
     size: size.to_uint64(),
     work: size + (if complex { 8 } else { 0 }),
     samples: 0,

@@ -9,19 +9,18 @@ fn Block::record(
   next : UInt64,
   visits : Int32,
 ) -> Unit {
-  if visits == 0 {
-    return
-  }
-  counters[12] += retired
-  if visits == COMPILING {
-    counters[13] += retired
-  }
-  counters[17] += 1UL
-  if retired < b.size {
-    counters[18] += 1UL
-  }
-  if retired == b.size && counters[17] % 1021UL == 1UL {
-    b.sample()
+  if visits != 0 {
+    counters[12] += retired
+    if visits == COMPILING {
+      counters[13] += retired
+    }
+    counters[17] += 1UL
+    if retired < b.size {
+      counters[18] += 1UL
+    }
+    if retired == b.size && counters[17] % 1021UL == 1UL {
+      b.sample()
+    }
   }
   if b.exit is Branch(_, dst) && dst == b.pc {
     if retired < b.size || retired % b.size != 0UL {

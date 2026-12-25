@@ -551,6 +551,9 @@ fn tier0_loop(linear_tape~ : Bool = false) -> Code {
   c.raw(b"\x5a\x04\x40\x42\x01")
   c.set(STOP)
   c.raw(b"\x0c\x02\x0b")
+  if linear_tape {
+    c.get(FRAME)
+  }
   c.get(T_PC)
   c.get(FUEL)
   c.get(SIZE)

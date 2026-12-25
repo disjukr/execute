@@ -37,8 +37,10 @@ pub fn engine_adapter(maximum : UInt64) -> Bytes {
   m.payload(funcs)
   m.move_globals(true, engine=true)
   let exports = Code::new()
-  exports.op(14 + MOVE_COUNTERS)
+  exports.op(18 + MOVE_COUNTERS)
   exports.raw(b"\x06memory\x02\x00\x07cpuPage\x00\x00")
+  exports.raw(b"\x05trace\x03\x00\x0cepochAddress\x03\x01")
+  exports.raw(b"\x09tagOffset\x03\x02\x07sharing\x03\x03")
   exports.raw(b"\x08cpuProbe\x00\x01\x0dtransferFrame\x00\x02")
   for i in 0..<10 {
     exports.raw(b"\x02m")
@@ -81,7 +83,7 @@ pub fn engine_tier0(maximum : UInt64) -> Bytes {
   let types = Code::new()
   types.op(9)
   types.entry_type()
-  types.raw(b"\x60\x03\x7e\x7e\x7f\x01\x7e") // plan
+  types.raw(b"\x60\x04\x7e\x7e\x7e\x7f\x01\x7e") // plan
   types.raw(b"\x60\x02\x7e\x7e\x01\x7e") // general, probe
   types.raw(b"\x60\x03\x7e\x7e\x7e\x00") // finish
   types.raw(b"\x60\x03\x7e\x7e\x7e\x02\x7e\x7e") // scalar
