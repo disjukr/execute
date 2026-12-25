@@ -27,6 +27,7 @@ pub struct BlockFacts {
   priv mut inputs : Array[Int32]?
   priv mut options : Int32
   priv mut parts : Array[Fragment]?
+  priv mut mixed : Result[Mixed, MixedSkip]?
 }
 
 ///|
@@ -90,6 +91,7 @@ pub fn WorkerCache::analyze(
         inputs: None,
         options: -1,
         parts: None,
+        mixed: None,
       }
       // Large generated routines must not pin unbounded IR.
       if retain {
@@ -139,4 +141,18 @@ pub fn WorkerCache::baseline(
   facts.options = flags
   facts.parts = Some(parts)
   parts
+}
+
+///|
+/// This local plan is derived from the original steps alone. Cache
+/// both answers. Eligibility, weight and lease checks stay at use sites.
+pub fn BlockFacts::mixed_plan(
+  self : BlockFacts,
+) -> (Result[Mixed, MixedSkip], Bool) {
+  if self.mixed is Some(plan) {
+    return (plan, true)
+  }
+  let plan = mixed_block(self.block.steps)
+  self.mixed = Some(plan)
+  (plan, false)
 }

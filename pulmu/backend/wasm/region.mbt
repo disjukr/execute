@@ -664,6 +664,11 @@ pub fn emit(
   let mut pointer_loops = 0
   let mut mixed_blocks = 0
   let mut mixed_stack = 0
+  let mixed_skips = if measure is Some(_) {
+    Some(FixedArray::make(10, 0))
+  } else {
+    None
+  }
   let mut forwarded_loads = 0
   let mut reused_loads = 0
   let paths = if short_access &&
@@ -905,19 +910,50 @@ pub fn emit(
       if plans is Some(_) {
         terminal = parts[parts.length() - 1].step
       }
-      let combined = if c.outline &&
-        !batch &&
-        !cycle &&
-        shared &&
-        series is None &&
-        compare is None &&
-        search is None &&
-        weights is Some(profile) &&
+      let combined = if !c.outline ||
+        batch ||
+        cycle ||
+        !shared ||
+        series is Some(_) ||
+        compare is Some(_) ||
+        search is Some(_) {
+        if mixed_skips is Some(skips) {
+          skips[0] += 1
+        }
+        None
+      } else if weights is Some(profile) &&
         profile.get(block.pc) is Some(w) &&
         w.visits >= 32 &&
         w.size == block.steps.length() {
-        @optimize.mixed_block(block.steps)
+        let (result, cached) = match reuse {
+          Some((_, facts)) => facts[index].mixed_plan()
+          None => (@optimize.mixed_block(block.steps), false)
+        }
+        if cached && mixed_skips is Some(skips) {
+          skips[9] += 1
+        }
+        match result {
+          Ok(plan) => Some(plan)
+          Err(reason) => {
+            if mixed_skips is Some(skips) {
+              let category = match reason {
+                Shape => 2
+                Barrier => 3
+                Address => 4
+                Extent => 5
+                Access => 6
+                Overlap => 7
+                Effect => 8
+              }
+              skips[category] += 1
+            }
+            None
+          }
+        }
       } else {
+        if mixed_skips is Some(skips) {
+          skips[1] += 1
+        }
         None
       }
       let depth = if combined is Some(plan) {
@@ -1243,6 +1279,11 @@ pub fn emit(
     mark(49, x87_steps)
     mark(50, c.next_local - 5)
     mark(51, if indexed { blocks.length() } else { 0 })
+    if mixed_skips is Some(skips) {
+      for i, n in skips {
+        mark(52 + i, n)
+      }
+    }
     mark(6, 0)
   }
   let wasm = c.finish(

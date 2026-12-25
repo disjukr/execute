@@ -41,23 +41,36 @@ fn Values::relative(v : Values, address : Int32) -> (Int32, Int32)? {
 }
 
 ///|
+/// A proof failure is local to the original steps, not the profile.
+/// In particular an overlap is different from two unrelated bases.
+pub(all) enum MixedSkip {
+  Shape
+  Barrier
+  Address
+  Extent
+  Access
+  Overlap
+  Effect
+}
+
+///|
 /// Delay the physical stores until all register values are known.
 /// A later load may use a fully covering older store. A partial overlap
 /// needs ordinary instruction order and rejects this plan. Keep every
 /// store and its original width, including writes to the same field.
-pub fn mixed_block(steps : Array[@ir.Step]) -> Mixed? {
+pub fn mixed_block(steps : Array[@ir.Step]) -> Result[Mixed, MixedSkip] {
   guard steps.length() >= 2 &&
     steps.length() <= 24 &&
     steps.any(s => !s.stores.is_empty()) &&
     steps.any(s => s.nodes.any(n => n is Load(_, _, _))) else {
-    return None
+    return Err(Shape)
   }
   let mut scratch = 0
   for i, s in steps {
     guard !s.barrier &&
       s.event is None &&
       (!s.branches || i + 1 == steps.length()) else {
-      return None
+      return Err(Barrier)
     }
     scratch = scratch.max(s.nodes.length())
   }
@@ -90,12 +103,12 @@ pub fn mixed_block(steps : Array[@ir.Step]) -> Mixed? {
       ids[@ir.SLOTS + i] = match n {
         Check(a, 1 | 2 | 4 | 8 as width, false, write) => {
           guard v.relative(a) is Some((reg, d)) && (base == -1 || base == reg) else {
-            return None
+            return Err(Address)
           }
           base = reg
           low = low.min(d)
           high = high.max(d + width)
-          guard high - low <= 4096 else { return None }
+          guard high - low <= 4096 else { return Err(Extent) }
           let ptr = v.add(n)
           offsets[ptr] = (d, width, write)
           ptr
@@ -104,7 +117,7 @@ pub fn mixed_block(steps : Array[@ir.Step]) -> Mixed? {
           guard offsets.get(ptr) is Some((d, span, _)) &&
             offset >= 0 &&
             offset + width <= span else {
-            return None
+            return Err(Access)
           }
           let at = d + offset
           let mut source = None
@@ -115,7 +128,7 @@ pub fn mixed_block(steps : Array[@ir.Step]) -> Mixed? {
               continue
             }
             guard at >= start && at + width <= start + store.bytes else {
-              return None
+              return Err(Overlap)
             }
             let mut id = store.value
             if at != start {
@@ -142,7 +155,7 @@ pub fn mixed_block(steps : Array[@ir.Step]) -> Mixed? {
           }
         }
         _ if pure_integer(n) => v.fold(n)
-        _ => return None
+        _ => return Err(Effect)
       }
     }
     for store in s.stores {
@@ -151,13 +164,13 @@ pub fn mixed_block(steps : Array[@ir.Step]) -> Mixed? {
         offsets.get(ptr) is Some((_, span, true)) &&
         store.offset >= 0 &&
         store.offset + store.bytes <= span else {
-        return None
+        return Err(Access)
       }
       stores.push({ ..store, address: ptr, value: resolve(store.value), })
     }
     commit_versions(args, s, resolve)
   }
-  guard base >= 0 && offsets.length() >= 2 else { return None }
+  guard base >= 0 && offsets.length() >= 2 else { return Err(Shape) }
   // All displacements are now known. Move every surviving access
   // onto one check so the backend can encode the offsets directly
   // in load/store instructions. Remove unused address expressions.
@@ -209,5 +222,5 @@ pub fn mixed_block(steps : Array[@ir.Step]) -> Mixed? {
     [],
     None,
   )
-  Some({ step, base, low: displacement, extent, forwarded, reused, })
+  Ok({ step, base, low: displacement, extent, forwarded, reused, })
 }
