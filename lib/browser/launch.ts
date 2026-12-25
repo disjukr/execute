@@ -160,6 +160,8 @@ interface PulmuMetrics {
   workerStarts?:number;
   startupMs?:number;
   coldJobs?:number;
+  preparedModules?:number;
+  entrySetupMs?:number;
   reads?:number;
   loads?:number;
   stores?:number;

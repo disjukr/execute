@@ -488,6 +488,12 @@ fn Code::finish(
   }
   vector_at(self.next_local) // trailing i64 locals
   function.bytes[0] = groups.to_byte()
+  // The background compiler can make a no-work call to the emitted
+  // body before dispatch. This must precede even the first frame load.
+  if self.paged && self.relocate is Some(_) {
+    function.get(BUDGET)
+    function.raw(b"\x50\x04\x40\x42\x00\x0f\x0b")
+  }
   // Propagate a slot through every exit only when it can participate in
   // this region. A dirty slot can still be read at a side exit before
   // its first write. The epilogue's local.get marks those slots too.

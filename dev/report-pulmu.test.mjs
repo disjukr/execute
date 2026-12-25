@@ -90,7 +90,8 @@ test("compiler reports keep per-tier passes and rejection reasons stable across 
   const record=(tier,metrics)=>send({kind:"pulmuJob",tier,elapsed:2,subscribers:3,outcome:"built",
     metrics:{timings:{prepare:0.2,emit:0.5},browserMs:0.25,queueMs:0.5,wasmBytes:512,
       frameInputs:11,frameOutputs:6,wasmLocals:49,...metrics}});
-  record("tier1",{mixedBlocks:5,mixedCold:18,cachedMixed:2,workerStarts:1,startupMs:8.2,coldJobs:1});
+  record("tier1",{mixedBlocks:5,mixedCold:18,cachedMixed:2,workerStarts:1,startupMs:8.2,coldJobs:1,
+    preparedModules:1,entrySetupMs:0.1});
   record("tier2",{blocks:32,weightedBlocks:24,sampledBranches:7,sampledIndirect:4,preferredPaths:9,
     regionBlocks:12,regionAdvised:11,regionWeighted:6,regionPaths:3,
     advisedBlocks:17,mixedBlocks:2,mixedAddress:7,shortLoops:2,unrolledLoops:1,unrolledDeadWrites:4});
@@ -110,6 +111,7 @@ test("compiler reports keep per-tier passes and rejection reasons stable across 
     sampledBranches:7,sampledIndirect:4,preferredPaths:9,advisedBlocks:17,mixedBlocks:2,mixedPercent:6.25,
     regionBlocks:12,regionAdvised:11,regionWeighted:6,regionPaths:3,regionWeightedPercent:50}]);
   assert.deepEqual(rows.generation.map(r=>[r.workerStarts,r.startupMs,r.coldJobs]),[[1,8.2,1],[0,0,0]]);
+  assert.deepEqual(rows.generation.map(r=>[r.preparedModules,r.entrySetupMs,r.browserMs]),[[1,0.1,0.25],[0,0,0.25]]);
   assert.deepEqual(rows.skipped,[
     {tier:"tier1",pass:"mixed",reason:"mixedCold",count:18},
     {tier:"tier2",pass:"mixed",reason:"mixedAddress",count:7},

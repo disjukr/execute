@@ -18,7 +18,8 @@ function compilerDecisions(stats) {
           regionWeightedPercent:m.regionWeighted===undefined ? null : 100*m.regionWeighted/m.regionBlocks})});
     }
     generation.push({tier,jobs,subscribers,wasmBytes,emitMs,browserMs,queueMs,frameInputs,frameOutputs,wasmLocals,
-      workerStarts:m.workerStarts,startupMs:m.startupMs,coldJobs:m.coldJobs,dispatchMs:m.dispatchMs});
+      workerStarts:m.workerStarts,startupMs:m.startupMs,coldJobs:m.coldJobs,dispatchMs:m.dispatchMs,
+      preparedModules:m.preparedModules,entrySetupMs:m.entrySetupMs});
     const {mixedBlocks,cachedMixed,integerPaths,pathLoops,forwardedLoads,reusedLoads,restoredRanges,
       x87Groups,hoisted,inductions,sampledLoops,sustainedLoops,unrolledLoops,unrolledDeadWrites}=m;
     passes.push({tier,mixedBlocks,cachedMixed,integerPaths,pathLoops,forwardedLoads,reusedLoads,restoredRanges,

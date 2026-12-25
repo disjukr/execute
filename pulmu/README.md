@@ -467,6 +467,19 @@ immutable fetch windows and 128 roots relative to a common origin.
 Each entry checks all dependencies. Private regions never enter the
 single-page cache.
 
+A freshly generated Tier 1 module can incur additional browser compilation
+cost on its first call. The compiler worker instantiates the new module
+with an empty, zero-maximum Memory64 and calls the entry with zero budget
+before delivering it. Generated paged functions return zero before the
+first frame load in this case. The worker has no guest memory and its
+preparation imports reject every service call. A real CPU still validates
+the snapshot and binds its own imports at installation.
+
+The `generation` rows in the timing report count `preparedModules` once
+per compiler job. `entrySetupMs` includes the temporary instance and its
+first call. It is part of `browserMs`, so adding it to that column would
+count the same work twice.
+
 The broker starts one compiler alongside the guest and reuses it for
 the first request. The CPU does not wait for the worker to start.
 While a request is pending, its entry cells keep the prepared Tier 0
