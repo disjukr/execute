@@ -174,6 +174,23 @@ A guard can reactivate a saved baseline (`restored`). `recompiled` and
 `compileMs` cover new local translations. Use the raw thread counters
 for totals since the report limits its output to the busiest rows.
 
+The `addressGuards` rows count nonblocking translation probes by thread
+and requested permission. A usable hit has a matching tag and rights
+and returns a page-aligned host address. A later version check can
+still fail. A miss can use the ordinary instruction path in the same
+tier. These are separate from interpreter retries.
+
+The `hostWaits` rows use wall time through the last detailed thread
+snapshot. They count completed broker round trips by operation, OpenAL
+requests and waits for mappings, suspension, futexes or network events.
+They exclude local cache hits. Reacquiring a mapping after a request
+can add a separate mapping wait. The time includes scheduling delays,
+and waits on different threads can overlap. Avoid adding them to the
+estimated CPU time. Traces retain counts, totals and maximum durations
+without copying request arguments. For numeric broker requests the CLI
+keeps the original operation and adds the service name from the current
+Windows service header where available.
+
 The `profileCoverage` rows count blocks produced by physical compiler
 jobs. `regionBlocks` counts the subset compiled from multiple pages.
 Within that subset, `regionAdvised` counts matching Tier 1 summaries,
