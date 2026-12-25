@@ -254,6 +254,67 @@ fn Code::dispatch(
 }
 
 ///|
+/// A multi-block proof never crosses a page internally. Its final PC
+/// can still select a different snapshot, including via a return. Use
+/// the same epoch check as an ordinary edge before re-entering dispatch.
+fn Code::path_exit(
+  c : Code,
+  pc : UInt64,
+  depth : Int32,
+  epoch : UInt64?,
+) -> Unit {
+  if epoch is Some(address) {
+    c.yield_if_spent(depth)
+    c.check_transition(pc & 0xfffffffffffff000UL, None, address, depth)
+  }
+  c.with_index(0x0c, depth - 1)
+}
+
+///|
+fn Code::check_transition(
+  c : Code,
+  base : UInt64,
+  fixed : UInt64?,
+  epoch_address : UInt64,
+  depth : Int32,
+) -> Unit {
+  let indirect = fixed is None
+  if indirect {
+    c.value(@ir.PC)
+    c.address(base)
+    c.op(0x7d)
+    c.lit(4096UL)
+    c.raw(b"\x5a\x04\x40")
+  }
+  if indirect || (fixed is Some(goal) && goal - base >= 4096UL) {
+    if c.epoch_global || epoch_address != 0UL {
+      // Both forms read the CPU's reserved epoch word without
+      // entering the host or waiting for another lock.
+      if c.epoch_global {
+        c.raw(b"\x23\x00")
+      } else {
+        c.lit(epoch_address)
+      }
+      c.raw(b"\xfe\x11\x03\x00")
+    } else {
+      c.publish_word()
+      c.op(0x10)
+      c.version_calls.push(c.bytes.length())
+      c.op(0)
+    }
+    c.get(EPOCH)
+    c.raw(b"\x52\x04\x40")
+    c.lit(9UL)
+    c.set(STOP)
+    c.with_index(0x0c, depth + 1 + indirect.to_int())
+    c.op(0x0b)
+  }
+  if indirect {
+    c.op(0x0b)
+  }
+}
+
+///|
 /// A forward edge branches straight to its label. A back edge only
 /// needs the table index. Keep the committed PC for faults and exits.
 fn Code::link(
@@ -311,42 +372,7 @@ fn Code::link(
     closed &&
     block.successors.all(target => target - base < 4096UL)
   if across && !stays {
-    // A same-page jump needs no new check. On a page transition the
-    // committed PC must still select bytes from the validated snapshot.
-    let indirect = fixed is None
-    if indirect {
-      c.value(@ir.PC)
-      c.address(base)
-      c.op(0x7d)
-      c.lit(4096UL)
-      c.raw(b"\x5a\x04\x40")
-    }
-    if indirect || (fixed is Some(goal) && goal - base >= 4096UL) {
-      if c.epoch_global || epoch_address != 0UL {
-        // Both forms read the CPU's reserved epoch word without
-        // entering the host or waiting for another lock.
-        if c.epoch_global {
-          c.raw(b"\x23\x00")
-        } else {
-          c.lit(epoch_address)
-        }
-        c.raw(b"\xfe\x11\x03\x00")
-      } else {
-        c.publish_word()
-        c.op(0x10)
-        c.version_calls.push(c.bytes.length())
-        c.op(0)
-      }
-      c.get(EPOCH)
-      c.raw(b"\x52\x04\x40")
-      c.lit(9UL)
-      c.set(STOP)
-      c.with_index(0x0c, depth + 1 + indirect.to_int())
-      c.op(0x0b)
-    }
-    if indirect {
-      c.op(0x0b)
-    }
+    c.check_transition(base, fixed, epoch_address, depth)
   }
   // For an ordinary conditional jump, the second arm is implied by
   // missing the first. A known external destination cannot match any

@@ -10,7 +10,7 @@ fn Code::mixed(
   plan : @optimize.Mixed,
   count : Int32,
   reduction : @optimize.Reduction?,
-  path_depth~ : Int32? = None,
+  path_depth~ : (Int32, UInt64?)? = None,
 ) -> Unit {
   let s = plan.step
   c.raw(b"\x02\x40\x02\x40")
@@ -131,10 +131,10 @@ fn Code::mixed(
       c.unlock(LOCK_LOW)
     }
   }
-  if path_depth is Some(depth) {
+  if path_depth is Some((depth, epoch)) {
     // Continue through dispatch with the actual final PC. An independent
     // entry into any inlined block still executes its original code.
-    c.with_index(0x0c, depth + 1)
+    c.path_exit(s.pc, depth + 2, epoch)
     c.raw(b"\x0b\x0b")
   } else {
     c.raw(b"\x0c\x01\x0b")

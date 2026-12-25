@@ -8,6 +8,7 @@ fn Code::integer_path(
   c : Code,
   path : @optimize.IntegerPath,
   depth : Int32,
+  epoch : UInt64?,
 ) -> Unit {
   let s = path.step
   let cycle = if path.repeats && path.guards.is_empty() {
@@ -57,6 +58,6 @@ fn Code::integer_path(
   }
   // One label is still open around the regular head. The outer
   // dispatch loop checks both the remaining budget and the actual PC.
-  c.with_index(0x0c, depth)
+  c.path_exit(s.pc, depth + 1, epoch)
   c.op(0x0b)
 }

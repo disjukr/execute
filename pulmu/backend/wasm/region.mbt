@@ -696,10 +696,11 @@ pub fn emit(
   }
   let mut forwarded_loads = 0
   let mut reused_loads = 0
+  let path_epoch = if across { Some(epoch_address) } else { None }
   let paths = if short_access &&
     outline &&
     !batch &&
-    !across &&
+    (!across || optimize) &&
     series is None &&
     blocks.length() >= 2 &&
     (optimize || weights is Some(_)) {
@@ -930,13 +931,12 @@ pub fn emit(
       path_blocks += path.blocks
       path_guards += path.guards.length()
       path_loops += path.repeats.to_int()
-      c.integer_path(path, depth)
+      c.integer_path(path, depth, path_epoch)
     } else if optimize &&
       !cycle &&
       !skip_record &&
       short_access &&
       outline &&
-      !across &&
       series is None &&
       !mapped &&
       blocks.length() > 1 &&
@@ -954,7 +954,7 @@ pub fn emit(
       record_loops += path.plan.repeats.to_int()
       forwarded_loads += path.plan.forwarded
       reused_loads += path.plan.reused
-      c.mixed(path.plan, path.count, None, path_depth=Some(depth))
+      c.mixed(path.plan, path.count, None, path_depth=Some((depth, path_epoch)))
     }
     let mut terminal = block.steps[block.steps.length() - 1]
     if optimize && !short_access {
@@ -1100,7 +1100,6 @@ pub fn emit(
         outline &&
         versioned &&
         !mapped &&
-        !across &&
         parameters == 0
       let combined = if stream is Some(plan) &&
         search is None &&
