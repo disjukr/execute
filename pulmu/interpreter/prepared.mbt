@@ -28,6 +28,7 @@ pub fn WarmPage::retained_steps(self : WarmPage) -> Int32 {
 ///|
 priv struct Run {
   visits : Ref[Int32]
+  mut tape : Tape?
   mut check_at : Int32
   mut samples : Int32
   mut taken : Int32
@@ -666,6 +667,7 @@ fn WarmPage::record(
   let (banks, changed, complex) = prepared_state(steps, exit, graphs)
   let run = {
     visits,
+    tape: None,
     samples: 0,
     taken: 0,
     trips: 0UL,

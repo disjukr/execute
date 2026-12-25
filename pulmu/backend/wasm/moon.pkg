@@ -1,5 +1,6 @@
 import {
   "disjukr/pulmu/cpu/bounds",
+  "disjukr/pulmu/cpu/tape",
   "disjukr/pulmu/x86",
   "disjukr/pulmu/x86/fp",
   "disjukr/pulmu/optimize",

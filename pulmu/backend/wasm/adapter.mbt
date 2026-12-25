@@ -90,7 +90,9 @@ pub fn adapter(
     m.move_globals(bundled)
   }
   let exports = Code::new()
-  exports.op(9 + extra + variants + (if profile { MOVE_COUNTERS } else { 0 }))
+  exports.op(
+    9 + extra + 2 * variants + (if profile { MOVE_COUNTERS } else { 0 }),
+  )
   exports.raw(if bundled { b"\x07cpuPage" } else { b"\x04page" })
   exports.raw(
     b"\x00\x00\x04load\x00\x02\x05store\x00\x03\x04sync\x00\x04\x07restore\x00\x05\x04save\x00\x06\x04next\x00\x07",
@@ -121,6 +123,7 @@ pub fn adapter(
   exports.raw(b"\x06packed\x00")
   exports.op(9 + extra)
   if bundled {
+    exports.raw(b"\x06memory\x02\x00")
     exports.raw(b"\x08soleMove\x00")
     exports.op(10 + extra + local_moves)
   }

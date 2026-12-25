@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: MIT
+
+///|
+priv struct Tier0 {
+  run : FrameEntry
+  stream : @interpreter.Stream
+  mut page : Page?
+  mut sweep : Bool
+  mut stop : UInt64
+  mut pc : UInt64
+  counters : FixedArray[UInt64]?
+}
+
+///|
+#export_name("buildTier0")
+pub fn build_tier0(maximum : UInt64) -> Int32 {
+  product.bytes = @wasm.tier0(maximum)
+  product.bytes.length()
+}
+
+///|
+#export_name("connectTier0")
+pub fn connect_tier0(run : FrameEntry) -> Unit {
+  guard live.val is Some(l) else { abort("CPU not connected") }
+  l.direct = Some({
+    run,
+    stream: @interpreter.Stream::new(),
+    page: None,
+    sweep: false,
+    stop: 0UL,
+    pc: 0UL,
+    counters: if l.counters is Some(_) {
+      Some(FixedArray::make(3, 0UL))
+    } else {
+      None
+    },
+  })
+}
+
+///|
+#export_name("directMetric")
+pub fn direct_metric(index : Int32) -> UInt64 {
+  if live.val is Some({ direct: Some({ counters: Some(c), .. }), .. }) {
+    c[index]
+  } else {
+    0UL
+  }
+}
+
+///|
+#export_name("tier0Plan")
+pub fn tier0_plan(
+  pc : UInt64,
+  remaining : UInt64,
+  threshold : Int32,
+) -> FixedArray[UInt64] {
+  let l = live.val.unwrap()
+  let t = l.direct.unwrap()
+  let page = t.page.unwrap()
+  t.stream.plan(
+    page.warm.unwrap(),
+    l.bus,
+    pc,
+    remaining,
+    threshold,
+    if t.sweep {
+      l.sweep_after
+    } else {
+      -1
+    },
+    match page.packed {
+      Some(p) => Some(p.bits)
+      None => None
+    },
+  )
+}
+
+///|
+#export_name("tier0Step")
+pub fn tier0_step(pc : UInt64) -> UInt64 {
+  let l = live.val.unwrap()
+  let t = l.direct.unwrap()
+  let n = l.cpu.frame_step(l.bus, t.page.unwrap().image.unwrap(), pc)
+  l.cpu.save(l.bus, reason(l.cpu.stop), fault_address(l.cpu.stop))
+  if t.counters is Some(c) {
+    c[2] += n
+  }
+  n
+}
+
+///|
+#export_name("tier0Done")
+pub fn tier0_done(pc : UInt64, remaining : UInt64, stop : UInt64) -> Unit {
+  let l = live.val.unwrap()
+  let t = l.direct.unwrap()
+  t.stream.finish(t.page.unwrap().warm.unwrap(), l.bus, pc, remaining, stop)
+  t.pc = pc
+  t.stop = stop
+}
+
+///|
+/// Constrain each pass to one immutable snapshot. The generated function
+/// owns the frame throughout. A private step cannot outlive this call.
+fn Live::execute_frame(
+  l : Live,
+  t : Tier0,
+  page : Page,
+  image : @ir.Image,
+  budget : UInt64,
+  threshold : Int32,
+  sweep : Bool,
+  linked : Bool,
+) -> UInt64 {
+  t.page = Some(page)
+  t.sweep = sweep
+  page.interpreted = true
+  let n = (t.run)(
+    l.bus.frame,
+    image.base,
+    page.epoch,
+    threshold.to_int64().reinterpret_as_uint64(),
+    budget,
+  )
+  t.page = None
+  if t.counters is Some(c) {
+    c[0] += 1UL
+    c[1] += n
+  }
+  if n != 0UL && sweep && t.stop == 1UL {
+    page.has_exit = true
+    page.exit_pc = t.pc
+  }
+  if t.stop == 22UL && (linked || (sweep && page.lookup(t.pc) is Some(_))) {
+    // Promotion at another page belongs to the outer dispatcher.
+    ignore((l.bus.store)(l.bus.frame + (@ir.SLOTS * 8).to_uint64(), 8, 1UL))
+    if !linked {
+      t.stop = 1UL
+    }
+  } else if linked && t.stop == 2UL && image.code.length() == 4096 {
+    ignore((l.bus.store)(l.bus.frame + (@ir.SLOTS * 8).to_uint64(), 8, 10UL))
+    ignore(
+      (l.bus.store)(
+        l.bus.frame + ((@ir.SLOTS + 1) * 8).to_uint64(),
+        8,
+        image.base + 4096UL,
+      ),
+    )
+  }
+  n
+}

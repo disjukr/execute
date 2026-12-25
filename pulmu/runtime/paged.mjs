@@ -235,7 +235,7 @@ export class PagedCpu {
       typeof options.warmup === "function" ? options.warmup(0) : options.warmup ?? 0;
     if (this.#warmup || options.tier === 0) {
       this.#live = this.#compiler.connect(frame, maximum, this.#env, this.#options.shared, options.trace,
-        space.codeVersion, options.soleThread);
+        space.codeVersion, options.soleThread, options.direct);
       if (this.#live && options.trace) this.#samples = [];
       if (this.#samples && options.sampleClock)
         this.#measured = this.#compiler.connectClock(options.sampleClock, true);
@@ -392,6 +392,11 @@ export class PagedCpu {
       "sampleVector","sampleGraphs","sampleOther","sampleTestBranches","sampleMemBranches","sampleLeaves",
       "sampleStackFields","sampleAlu","selfWork"];
     replayKeys.forEach((key,i)=>{result[key]=read(21+i)});
+    if (this.#live.directMetric) {
+      result.directCalls=Number(this.#live.directMetric(0));
+      result.directRetired=Number(this.#live.directMetric(1));
+      result.directSteps=Number(this.#live.directMetric(2));
+    }
     // The live adapter owns these globals. No shared guest memory or
     // callbacks are needed for the optional outlined-move profile.
     if (this.#env.aA) {

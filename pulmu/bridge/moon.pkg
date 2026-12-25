@@ -14,6 +14,7 @@ pkgtype(kind: "foreign_library")
 options(
   targets: {
     "live.mbt": [ "wasm-gc" ],
+    "tier0.mbt": [ "wasm-gc" ],
     "timing.mbt": [ "wasm-gc" ],
     "sampling.mbt": [ "wasm-gc" ],
   },

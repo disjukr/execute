@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// The ABI parameters at 0..4 and fuel, stop, fault at 6..8 have the
+/// same meanings as in a translated region. Keep the decoded stream
+/// separate from mutable CPU state. It never points into guest memory.
+const T_PC = 5
+
+///|
+const T_NEXT = 9
+
+///|
+const T_WORD = 10
+
+///|
+const T_LEFT = 11
+
+///|
+const T_RIGHT = 12
+
+///|
+const T_DATA = 13
+
+///|
+const T_ADDR = 14
+
+///|
+const T_TARGET = 15
+
+///|
+const T_CODE = 16
+
+///|
+const T_INDEX = 17
+
+///|
+const T_PLAN = 0
+
+///|
+const T_STEP = 1
+
+///|
+const T_DONE = 2
+
+///|
+const T_MOVE = 3
+
+///|
+/// This module is emitted once during the build. The linker resolves
+/// typed calls to the guest decoder, slow step and memory helpers before
+/// the bytes are packaged. There are no per-image executable templates.
+pub fn tier0(maximum : UInt64) -> Bytes {
+  let m = Code::new()
+  m.raw(b"\x00asm\x01\x00\x00\x00")
+  let types = Code::new()
+  types.op(6)
+  types.entry_type()
+  // FixedArray[UInt64], plan(pc, remaining, threshold), step(pc)
+  types.raw(b"\x5e\x7e\x01\x60\x03\x7e\x7e\x7f\x01\x64\x01")
+  types.raw(b"\x60\x01\x7e\x01\x7e")
+  // finish(pc, remaining, reason), m0..7(frame, addr, value)
+  types.raw(b"\x60\x03\x7e\x7e\x7e\x00\x60\x03\x7e\x7e\x7e\x02\x7e\x7e")
+  m.op(1)
+  m.payload(types)
+  let imports = Code::new()
+  imports.op(12)
+  imports.raw(b"\x06bridge\x09tier0Plan\x00\x02")
+  imports.raw(b"\x06bridge\x09tier0Step\x00\x03")
+  imports.raw(b"\x06bridge\x09tier0Done\x00\x04")
+  for i in 0..<8 {
+    imports.raw(b"\x07adapter\x02m")
+    imports.op(48 + i)
+    imports.raw(b"\x00\x05")
+  }
+  imports.memory(maximum, adapter=true)
+  m.op(2)
+  m.payload(imports)
+  // Export the same five-argument function as a JIT or AOT body.
+  m.raw(b"\x03\x02\x01\x00\x07\x05\x01\x01f\x00\x0b")
+  let bodies = Code::new()
+  bodies.op(1)
+  bodies.payload(tier0_loop())
+  m.op(10)
+  m.payload(bodies)
+  Bytes::from_array(m.bytes[:])
+}
+
+///|
+fn Code::t_read(c : Code, slot : Int32) -> Unit {
+  c.get(FRAME)
+  c.mem(0x29, 3, slot * 8)
+}
+
+///|
+fn Code::t_word(c : Code, shift : Int32, mask : UInt64) -> Unit {
+  c.get(T_WORD)
+  if shift > 0 {
+    c.lit(shift.to_uint64())
+    c.op(0x88)
+  }
+  c.lit(mask)
+  c.op(0x83)
+}
+
+///|
+fn Code::t_operand(c : Code, offset : Int32) -> Unit {
+  c.get(T_CODE)
+  c.get(T_INDEX)
+  if offset != 0 {
+    c.with_index(0x41, offset)
+    c.op(0x6a)
+  }
+  c.raw(b"\xfb\x0b\x01")
+}
+
+///|
+fn Code::t_slot(c : Code, shift : Int32) -> Unit {
+  c.get(FRAME)
+  c.t_word(shift - 3, 2040UL)
+  c.op(0x7c)
+}
+
+///|
+fn Code::t_get(c : Code, shift : Int32) -> Unit {
+  c.t_slot(shift)
+  c.mem(0x29, 3, 0)
+}
+
+///|
+fn Code::t_address(c : Code) -> Unit {
+  // Low four bits select a base, bit 4 suppresses it, bit 5
+  // enables a scaled index. RIP has already been folded into bias.
+  c.t_operand(1)
+  c.t_word(32, 16UL)
+  c.raw(b"\x50\x04\x40")
+  c.t_get_mode(32)
+  c.set(T_ADDR)
+  c.raw(b"\x05\x42\x00")
+  c.set(T_ADDR)
+  c.op(0x0b)
+  c.get(T_ADDR)
+  c.op(0x7c)
+  c.set(T_ADDR)
+  c.t_word(32, 32UL)
+  c.raw(b"\xa7\x04\x40")
+  c.get(T_ADDR)
+  c.t_get_mode(38)
+  c.t_word(42, 3UL)
+  c.raw(b"\x86\x7c")
+  c.set(T_ADDR)
+  c.op(0x0b)
+}
+
+///|
+fn Code::t_get_mode(c : Code, shift : Int32) -> Unit {
+  c.get(FRAME)
+  c.t_word(shift - 3, 120UL)
+  c.op(0x7c)
+  c.mem(0x29, 3, 0)
+}
+
+///|
+fn Code::t_condition(c : Code) -> Unit {
+  // x86 conditions come in positive/negative pairs.
+  c.t_word(8, 15UL)
+  c.set(T_LEFT)
+  for i in 0..<8 {
+    if i < 7 {
+      c.get(T_LEFT)
+      c.lit((2 * i + 1).to_uint64())
+      c.raw(b"\x58\x04\x7e")
+    }
+    match i {
+      0 => c.t_read(@ir.OF)
+      1 => c.t_read(@ir.CF)
+      2 => c.t_read(@ir.ZF)
+      3 => {
+        c.t_read(@ir.CF)
+        c.t_read(@ir.ZF)
+        c.op(0x84)
+      }
+      4 => c.t_read(@ir.SF)
+      5 => c.t_read(@ir.PF)
+      _ => {
+        c.t_read(@ir.SF)
+        c.t_read(@ir.OF)
+        c.op(0x85)
+        if i == 7 {
+          c.t_read(@ir.ZF)
+          c.op(0x84)
+        }
+      }
+    }
+    if i < 7 {
+      c.op(0x05)
+    }
+  }
+  for _ in 0..<7 {
+    c.op(0x0b)
+  }
+  c.get(T_LEFT)
+  c.raw(b"\x42\x01\x83\x85\xa7")
+}
+
+///|
+/// The single-access helpers validate the entire operand before any
+/// write. On a split the general step restarts at the same guest PC.
+fn Code::t_access(
+  c : Code,
+  write : Bool,
+  slow : Int32,
+  stack~ : Bool = false,
+) -> Unit {
+  fn call(index : Int32) -> Unit {
+    c.get(FRAME)
+    c.get(T_ADDR)
+    if write {
+      c.get(T_DATA)
+    } else {
+      c.lit(0UL)
+    }
+    c.with_index(0x10, T_MOVE + (if write { 4 } else { 0 }) + index)
+    c.set(STOP)
+    c.set(T_DATA)
+  }
+  if stack {
+    call(3)
+  } else {
+    for i in [3, 2, 0] {
+      c.t_word(24, 255UL)
+      c.lit(1UL << i)
+      c.raw(b"\x51\x04\x40")
+      call(i)
+      c.op(0x05)
+    }
+    call(1)
+    c.raw(b"\x0b\x0b\x0b")
+  }
+  c.get(STOP)
+  c.raw(b"\x50\x45\x04\x40")
+  c.get(STOP)
+  c.lit(26UL)
+  c.op(0x51)
+  c.with_index(0x0d, slow + 1)
+  c.get(T_DATA)
+  c.set(FAULT)
+  c.with_index(0x0c, slow + 5)
+  c.op(0x0b)
+  if write {
+    c.get(T_DATA)
+    c.raw(b"\x42\x09\x7e")
+    c.set(STOP)
+  }
+}
+
+///|
+fn Code::t_push(c : Code, slow : Int32) -> Unit {
+  c.t_read(@ir.SP)
+  c.raw(b"\x42\x08\x7d")
+  c.set(T_ADDR)
+  c.t_access(true, slow, stack=true)
+  c.save(@ir.SP, T_ADDR)
+}
+
+///|
+fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
+  match op {
+    @tape.STEP => c.with_index(0x0c, slow)
+    @tape.NOP => ()
+    @tape.COPY => {
+      c.t_slot(8)
+      c.t_get(16)
+      c.t_operand(1)
+      c.op(0x83)
+      c.mem(0x37, 3, 0)
+    }
+    @tape.SET => {
+      c.t_slot(8)
+      c.t_operand(1)
+      c.mem(0x37, 3, 0)
+    }
+    @tape.GO => {
+      c.t_operand(1)
+      c.set(T_NEXT)
+    }
+    @tape.BRANCH => {
+      c.t_condition()
+      c.raw(b"\x04\x40")
+      c.t_operand(1)
+      c.set(T_NEXT)
+      c.op(0x0b)
+    }
+    @tape.ADDR => {
+      c.t_address()
+      c.t_slot(8)
+      c.get(T_ADDR)
+      c.t_operand(2)
+      c.op(0x83)
+      c.mem(0x37, 3, 0)
+    }
+    @tape.LOAD => {
+      c.t_address()
+      c.t_access(false, slow)
+      c.t_slot(8)
+      c.get(T_DATA)
+      c.mem(0x37, 3, 0)
+    }
+    @tape.STORE | @tape.STORE_IMM => {
+      c.t_address()
+      if op == @tape.STORE {
+        c.t_get(8)
+        c.t_word(44, 63UL)
+        c.op(0x88)
+      } else {
+        c.t_operand(2)
+      }
+      c.set(T_DATA)
+      c.t_access(true, slow)
+    }
+    @tape.PUSH => {
+      c.t_get(8)
+      c.set(T_DATA)
+      c.t_push(slow)
+    }
+    @tape.POP | @tape.RETURN => {
+      c.t_read(@ir.SP)
+      c.set(T_ADDR)
+      c.t_access(false, slow, stack=true)
+      c.get(FRAME)
+      c.get(T_ADDR)
+      c.t_operand(1)
+      c.op(0x7c)
+      c.mem(0x37, 3, @ir.SP * 8)
+      if op == @tape.POP {
+        c.t_slot(8)
+        c.get(T_DATA)
+        c.mem(0x37, 3, 0)
+      } else {
+        c.get(T_DATA)
+        c.set(T_NEXT)
+      }
+    }
+    @tape.CALL
+    | @tape.INDIRECT
+    | @tape.PUSH_IP
+    | @tape.INDIRECT_MEM
+    | @tape.CALL_MEM => {
+      if op == @tape.CALL {
+        c.t_operand(1)
+      } else if op == @tape.INDIRECT_MEM || op == @tape.CALL_MEM {
+        c.t_address()
+        c.t_access(false, slow, stack=true)
+        c.get(T_DATA)
+      } else {
+        c.t_get(8)
+      }
+      c.set(T_TARGET)
+      if op == @tape.CALL || op == @tape.PUSH_IP || op == @tape.CALL_MEM {
+        c.get(T_NEXT)
+        c.set(T_DATA)
+        c.t_push(slow)
+      }
+      c.get(T_TARGET)
+      c.set(T_NEXT)
+    }
+    @tape.DECODE => {
+      c.t_operand(1)
+      c.set(STOP)
+      c.with_index(0x0c, slow + 4)
+    }
+    _ => abort("bad Tier 0 opcode")
+  }
+}
+
+///|
+fn tier0_loop() -> Code {
+  let c = Code::new()
+  // 5..15 i64, 16 non-null stream, 17 i32
+  c.raw(b"\x03\x0b\x7e\x01\x64\x01\x01\x7f")
+  c.t_read(@ir.PC)
+  c.set(T_PC)
+  c.get(BUDGET)
+  c.set(FUEL)
+  c.raw(b"\x02\x40\x03\x40")
+  c.get(FUEL)
+  c.raw(b"\x50\x0d\x01")
+  c.get(T_PC)
+  c.get(BASE)
+  c.op(0x7d)
+  c.lit(4096UL)
+  c.raw(b"\x5a\x04\x40\x42\x01")
+  c.set(STOP)
+  c.raw(b"\x0c\x02\x0b")
+  c.get(T_PC)
+  c.get(FUEL)
+  c.get(SIZE)
+  c.op(0xa7)
+  c.with_index(0x10, T_PLAN)
+  c.tee(T_CODE)
+  c.raw(b"\xfb\x0f\x41\x01\x46\x04\x40")
+  c.get(T_CODE)
+  c.raw(b"\x41\x00\xfb\x0b\x01")
+  c.set(STOP)
+  c.raw(b"\x0c\x02\x0b\x41\x00")
+  c.set(T_INDEX)
+  c.raw(b"\x03\x40")
+  c.t_operand(0)
+  c.tee(T_WORD)
+  c.raw(b"\x42\x3c\x88")
+  c.get(T_PC)
+  c.op(0x7c)
+  c.set(T_NEXT)
+  // Common commit, then the slow single-step exit, then opcode labels.
+  c.raw(b"\x02\x40\x02\x40")
+  for _ in 0..<@tape.COUNT {
+    c.raw(b"\x02\x40")
+  }
+  c.t_word(0, 255UL)
+  c.op(0xa7)
+  c.with_index(0x0e, @tape.COUNT)
+  for i in 0..<@tape.COUNT {
+    c.uint(i)
+  }
+  c.uint(@tape.COUNT)
+  for i in 0..<@tape.COUNT {
+    c.op(0x0b)
+    let slow = @tape.COUNT - 1 - i
+    c.t_action(i, slow)
+    c.with_index(0x0c, slow + 1)
+  }
+  c.op(0x0b)
+  c.save(@ir.PC, T_PC)
+  c.get(T_PC)
+  c.with_index(0x10, T_STEP)
+  c.set(T_RIGHT)
+  c.t_read(@ir.SLOTS)
+  c.set(STOP)
+  c.t_read(@ir.SLOTS + 1)
+  c.set(FAULT)
+  c.get(T_RIGHT)
+  c.raw(b"\x50\x0d\x03")
+  c.t_read(@ir.PC)
+  c.set(T_NEXT)
+  c.op(0x0b)
+  c.get(T_NEXT)
+  c.set(T_PC)
+  c.get(FUEL)
+  c.raw(b"\x42\x01\x7d")
+  c.tee(FUEL)
+  c.raw(b"\x50\x0d\x02")
+  c.get(STOP)
+  c.raw(b"\x50\x45\x0d\x02")
+  c.get(T_INDEX)
+  c.raw(b"\x41\x03\x6a")
+  c.tee(T_INDEX)
+  c.get(T_CODE)
+  c.raw(b"\xfb\x0f\x49\x0d\x00\x0b")
+  c.get(SIZE)
+  c.raw(b"\xa7\x41\x7e\x46\x04\x40\x42\x01")
+  c.set(STOP)
+  c.raw(b"\x0c\x02\x0b\x0c\x00\x0b\x0b")
+  c.save(@ir.PC, T_PC)
+  c.save(@ir.SLOTS, STOP)
+  c.save(@ir.SLOTS + 1, FAULT)
+  c.get(T_PC)
+  c.get(FUEL)
+  c.get(STOP)
+  c.with_index(0x10, T_DONE)
+  c.get(BUDGET)
+  c.get(FUEL)
+  c.raw(b"\x7d\x0b")
+  c
+}

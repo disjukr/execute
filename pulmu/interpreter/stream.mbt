@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Immutable, CPU-local operands for one block. Slot numbers refer to
+/// the Memory64 frame. They remain valid across frame rebinding.
+priv struct Tape {
+  words : FixedArray[UInt64]
+  pc : UInt64
+  end : UInt64
+  indirect : Bool
+  returns : Bool
+}
+
+///|
+/// Mutable state belongs to one dispatch invocation. Do not pin a cold
+/// page through the last completed block.
+pub struct Stream {
+  priv mut current : Tape?
+  priv mut run : Run?
+  priv mut remaining : UInt64
+  priv mut visits : Int32
+  priv mut tracked : Bool
+  priv cache : @ir.DecodeCache
+}
+
+///|
+pub fn Stream::new() -> Stream {
+  {
+    current: None,
+    run: None,
+    remaining: 0UL,
+    visits: 0,
+    tracked: false,
+    cache: @ir.DecodeCache::new(),
+  }
+}
+
+///|
+fn encode_action(
+  ins : @x86.Instruction,
+  pc : UInt64,
+  next : UInt64,
+) -> (UInt64, UInt64, UInt64) {
+  let n = ins.len
+  let slow = (@tape.encode(@tape.STEP, n), 0UL, 0UL)
+  if ins.locked {
+    return slow
+  }
+  match ins.op {
+    Jump(d) =>
+      (
+        @tape.encode(@tape.GO, n),
+        next + d.to_int64().reinterpret_as_uint64(),
+        0UL,
+      )
+    JumpIf(cc, d) =>
+      (
+        @tape.encode(@tape.BRANCH, n, a=cc),
+        next + d.to_int64().reinterpret_as_uint64(),
+        0UL,
+      )
+    Call(d) if ins.bits == 64 =>
+      (
+        @tape.encode(@tape.CALL, n),
+        next + d.to_int64().reinterpret_as_uint64(),
+        0UL,
+      )
+    Ret(delta) if ins.bits == 64 =>
+      (@tape.encode(@tape.RETURN, n), (delta + 8).to_uint64(), 0UL)
+    Indirect(Reg(i), call) if ins.bits == 64 =>
+      (
+        @tape.encode(if call { @tape.PUSH_IP } else { @tape.INDIRECT }, n, a=i),
+        0UL,
+        0UL,
+      )
+    Indirect(Mem(a), call) if ins.bits == 64 && flat(a) =>
+      (
+        @tape.encode(
+          if call {
+            @tape.CALL_MEM
+          } else {
+            @tape.INDIRECT_MEM
+          },
+          n,
+          mode=mode(a),
+        ),
+        bias(a, next),
+        0UL,
+      )
+    _ =>
+      match prepare(ins, pc, next) {
+        Copy(dst, src, mask) =>
+          (@tape.encode(@tape.COPY, n, a=dst, b=src), mask, 0UL)
+        Set(dst, x) => (@tape.encode(@tape.SET, n, a=dst), x, 0UL)
+        Nop => (@tape.encode(@tape.NOP, n), 0UL, 0UL)
+        Load(_, dst, base, d, w) =>
+          (@tape.encode(@tape.LOAD, n, a=dst, width=w, mode=base), d, 0UL)
+        Store(_, _, src, base, d, w, shift) =>
+          (
+            @tape.encode(
+              @tape.STORE,
+              n,
+              a=src,
+              width=w,
+              mode=base,
+              detail=shift,
+            ),
+            d,
+            0UL,
+          )
+        StoreImmediate(_, _, x, base, d, w) =>
+          (@tape.encode(@tape.STORE_IMM, n, width=w, mode=base), d, x)
+        Address(dst, base, d, mask) =>
+          (@tape.encode(@tape.ADDR, n, a=dst, mode=base), d, mask)
+        Push(_, _, src) => (@tape.encode(@tape.PUSH, n, a=src), 0UL, 0UL)
+        Pop(_, dst) => (@tape.encode(@tape.POP, n, a=dst), 8UL, 0UL)
+        _ => slow
+      }
+  }
+}
+
+///|
+fn Stream::decode(
+  self : Stream,
+  image : @ir.Image,
+  pc : UInt64,
+  retain : Bool,
+) -> Tape {
+  let words = []
+  let mut at = pc
+  let mut indirect = false
+  let mut returns = false
+  while at - image.base < 4096UL {
+    let fetched = image.fetch(at, retain, cache=Some(self.cache)) catch {
+      e => {
+        // Report a bad instruction only if execution reaches its slot.
+        let reason = match e {
+          Truncated => 2UL
+          TooLong => 3UL
+          Unsupported => 4UL
+          Invalid => 5UL
+        }
+        words.push(@tape.encode(@tape.DECODE, 0))
+        words.push(reason)
+        words.push(0UL)
+        break
+      }
+    }
+    let next = match fetched {
+      Decoded(ins) => at + ins.len.to_uint64()
+      Lifted(step) => step.next
+    }
+    let (word, a, b) = match fetched {
+      Decoded(ins) if image.long_mode => encode_action(ins, at, next)
+      _ => (@tape.encode(@tape.STEP, (next - at).to_int()), 0UL, 0UL)
+    }
+    words.push(word)
+    words.push(a)
+    words.push(b)
+    if fetched is Decoded(ins) && ins.op is (Ret(_) | Indirect(_, _)) {
+      indirect = true
+      returns = ins.op is Ret(_)
+    }
+    if (word & 255UL) == @tape.STEP.to_uint64() {
+      let step = image.resolve(at, fetched, retain, None)
+      if step.branches || step.event is Some(_) {
+        break
+      }
+    } else if fetched is Decoded(ins) &&
+      ins.op is (Jump(_) | JumpIf(_, _) | Call(_) | Ret(_) | Indirect(_, _)) {
+      break
+    }
+    at = next
+  }
+  {
+    words: FixedArray::makei(words.length(), i => words[i]),
+    pc,
+    end: at,
+    indirect,
+    returns,
+  }
+}
+
+///|
+fn WarmPage::at(self : WarmPage, pc : UInt64) -> Run? {
+  let offset = (pc - self.image.base).to_int()
+  guard self.groups[offset >> 7] is Some(group) else { return None }
+  group[offset & 127]
+}
+
+///|
+pub fn Stream::finish(
+  self : Stream,
+  page : WarmPage,
+  bus : Bus,
+  pc : UInt64,
+  remaining : UInt64,
+  stop : UInt64,
+) -> Unit {
+  guard self.current is Some(t) else { return }
+  let n = self.remaining - remaining
+  let full = n == (t.words.length() / 3).to_uint64() && stop <= 1UL
+  if full && self.tracked && t.indirect {
+    if self.visits == 0 && t.returns {
+      page.image.note_return()
+    }
+    page.image.observe_indirect(t.end, pc)
+  }
+  if self.run is Some(run) {
+    if full && run.samples < 255 && run.exit is Branch(_, _, target) {
+      run.samples += 1
+      if target == pc {
+        run.taken += 1
+      }
+    }
+    if bus.copies is Some(counters) &&
+      (self.visits >= PREPARE_AFTER || self.visits == COMPILING) {
+      record_replay(counters, self.visits, run, n, 0UL, t.pc, pc)
+    }
+  }
+  self.run = None
+  self.current = None
+}
+
+///|
+let promote_tape : FixedArray[UInt64] = [22UL]
+
+///|
+pub fn Stream::plan(
+  self : Stream,
+  page : WarmPage,
+  bus : Bus,
+  pc : UInt64,
+  remaining : UInt64,
+  threshold : Int32,
+  sweep_after : Int32,
+  packed : FixedArray[UInt64]?,
+) -> FixedArray[UInt64] {
+  self.finish(page, bus, pc, remaining, 0UL)
+  let tracked = threshold >= 0
+  let mut run = page.at(pc)
+  let slot = if run is Some(r) { Some(r.visits) } else { page.counts.get(pc) }
+  let count = if slot is Some(v) { v.val } else { 0 }
+  if tracked &&
+    (
+      count == INSTALLED ||
+      (packed is Some(bits) && linked(bits, pc)) ||
+      (
+        threshold > 0 &&
+        (
+          count >= threshold ||
+          (
+            count == 1 &&
+            sweep_after >= 0 &&
+            page.counts.length() >= sweep_after &&
+            first_sweep(page.counts, page.image)
+          )
+        )
+      )
+    ) {
+    return promote_tape
+  }
+  if threshold > 0 &&
+    run is Some(r) &&
+    count >= r.check_at &&
+    bus.heat is Some(charge) {
+    let next = charge(pc, count, r.work, threshold)
+    if next <= count {
+      return promote_tape
+    }
+    r.check_at = next
+  }
+  let stream = if run is Some({ tape: Some(code), .. }) {
+    code
+  } else {
+    let retain = tracked && count != 0
+    let decoded = self.decode(page.image, pc, retain)
+    if retain &&
+      run is None &&
+      slot is Some(cell) &&
+      page.record(
+        pc,
+        cell,
+        bus.transfer is Some(_),
+        shared_heat=bus.heat is Some(_),
+      ) {
+      run = page.at(pc)
+    }
+    if run is Some(r) && r.size == (decoded.words.length() / 3).to_uint64() {
+      r.tape = Some(decoded)
+    }
+    decoded
+  }
+  if tracked {
+    if slot is Some(v) {
+      if count != COMPILING && (threshold > 0 || count < PREPARE_AFTER) {
+        v.val = count + 1
+      }
+    } else {
+      page.counts[pc] = Ref(1)
+    }
+  }
+  self.current = Some(stream)
+  self.remaining = remaining
+  self.visits = count
+  self.tracked = tracked
+  if tracked && run is Some(r) && r.tape is Some(_) {
+    self.run = run
+  }
+  stream.words
+}
+
+///|
+/// The slow operation runs one checked IR instruction, including a
+/// crossing operand that the outlined memory helper could not handle.
+pub fn Cpu::frame_step(
+  self : Cpu,
+  bus : Bus,
+  image : @ir.Image,
+  pc : UInt64,
+) -> UInt64 {
+  self.stop = Budget
+  let step = image.step(pc, retain=false, scratch=self.scratch) catch {
+    e => {
+      self.stop = Decode(e)
+      return 0UL
+    }
+  }
+  self.resume_at(bus, pc, 0)
+  self.ensure_state(bus, step.state_banks())
+  let ok = self.execute(step)
+  self.release()
+  if !ok {
+    return 0UL
+  }
+  for (slot, _) in step.writes {
+    self.changed = self.changed | @ir.state_group(slot)
+  }
+  if step.event is Some(event) {
+    self.stop = System(event)
+  }
+  1UL
+}

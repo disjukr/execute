@@ -131,6 +131,7 @@ priv struct WarmLink {
 ///|
 priv struct Live {
   cpu : @interpreter.Cpu
+  mut direct : Tier0?
   bus : @interpreter.Bus
   pages : Map[UInt64, Page]
   links : FixedArray[Link?]
@@ -239,6 +240,7 @@ pub fn connect(
   let cpu = @interpreter.Cpu::new(0UL, 0, bus=Some(bus))
   live.val = Some({
     cpu,
+    direct: None,
     bus,
     pages: Map([]),
     links: FixedArray::make(LINK_COUNT, None),
@@ -1327,6 +1329,30 @@ pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
   guard live.val is Some(l) else { abort("interpreter not bound") }
   let page = l.pages[session.image.base]
   page.interpreted = true
+  if sweep && threshold >= 0 {
+    if l.sweep_after < 0 {
+      l.sweep_after = threshold
+    }
+    l.warmup = threshold
+  }
+  if l.direct is Some(t) && page.warm is Some(_) {
+    let n = l.execute_frame(
+      t,
+      page,
+      session.image,
+      budget,
+      threshold,
+      sweep,
+      false,
+    )
+    if sweep && threshold >= 0 && n > 0UL && n < budget && t.stop == 1UL {
+      let pc = (l.next)(l.bus.frame, page.epoch)
+      if pc != 0xffffffffffffffffUL {
+        return n + l.chain(budget - n, page.epoch, l.next, pc, false)
+      }
+    }
+    return n
+  }
   l.cpu.restore(l.bus)
   let n = if threshold < 0 {
     // A short slice finishes inside the current fragment (-1). For an
@@ -1334,15 +1360,6 @@ pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
     // an unrelated hot loop on the same page can re-enter compiled code.
     l.cpu.run(session.image, budget, one_block=threshold == -2)
   } else {
-    if sweep {
-      // The initial threshold also qualifies a set of distinct PCs.
-      // A higher threshold for a single loop must not make a page of
-      // independent returning routines ineligible for a common body.
-      if l.sweep_after < 0 {
-        l.sweep_after = threshold
-      }
-      l.warmup = threshold
-    }
     l.interpret(page, session.image, budget, threshold, sweep)
   }
   let stop = l.cpu.stop
@@ -1770,19 +1787,49 @@ fn Live::chain(
       break
     }
     let started = if timer is Some(t) { t.begin(0) } else { -1.0 }
-    let n = l.revisit(w, image, budget - retired, resident, continuous, kept)
+    let direct = l.direct is Some(_) && w.page.warm is Some(_)
+    let n = if direct {
+      if resident {
+        l.cpu.save(bus, reason(Outside), 0UL)
+      }
+      kept = 0
+      let n = l.execute_frame(
+        l.direct.unwrap(),
+        w.page,
+        image,
+        budget - retired,
+        l.warmup,
+        true,
+        true,
+      )
+      if l.counters is Some(c) {
+        c[5] += 1UL
+        c[6] += n
+      }
+      n
+    } else {
+      l.revisit(w, image, budget - retired, resident, continuous, kept)
+    }
     if started >= 0.0 && timer is Some(t) {
       t.finish(started, 0, n, None)
     }
     // A valid instruction can fault without retiring. Only promotion
     // at the initial PC means the entry needs dispatcher assistance.
-    if n == 0UL && l.cpu.stop is Promote {
+    if n == 0UL &&
+      (if direct {
+        l.direct.unwrap().stop == 22UL
+      } else {
+        l.cpu.stop is Promote
+      }) {
       l.caller = previous
       l.callee = pc
       l.edge_epoch = epoch
+      if direct {
+        resident = false
+      }
       break
     }
-    resident = continuous && l.cpu.stop is (Outside | Promote)
+    resident = !direct && continuous && l.cpu.stop is (Outside | Promote)
     retired += n
     if n == 0UL || retired >= budget {
       break

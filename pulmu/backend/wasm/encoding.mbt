@@ -543,8 +543,10 @@ fn Code::memory(
   self : Code,
   maximum : UInt64,
   private_memory~ : Bool = false,
+  adapter~ : Bool = false,
 ) -> Unit {
-  self.raw(b"\x03env\x06memory\x02")
+  self.raw(if adapter { b"\x07adapter" } else { b"\x03env" })
+  self.raw(b"\x06memory\x02")
   self.op(if private_memory { 5 } else { 7 })
   self.op(0)
   let mut pages = maximum

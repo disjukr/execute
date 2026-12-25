@@ -130,7 +130,7 @@ export class Compiler {
 
   // The flat compiler has no imports. A live interpreter is connected
   // explicitly to the same mapping, page callback and lock as its JIT.
-  connect(frame, maximum, env, shared, trace = false, version, soleThread = false) {
+  connect(frame, maximum, env, shared, trace = false, version, soleThread = false, direct = false) {
     const vm = this.#vm;
     if (!vm.connect) return;
     const epoch = version ? env.epochAddress ?? 0n : 0n;
@@ -164,6 +164,7 @@ export class Compiler {
     if (move) vm.connectMove(move);
     if (transfer && env.tagOffset) vm.connectTransfer(transfer, env.probe);
     if (packed) vm.connectPacked(packed);
+    if (direct && vm.f && vm.connectTier0) vm.connectTier0(vm.f);
     return vm;
   }
 
