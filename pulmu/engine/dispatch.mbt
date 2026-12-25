@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: MIT
+
+///|
+let frame : Ref[UInt64] = Ref(0UL)
+
+///|
+let pending : Ref[Bool] = Ref(false)
+
+///|
+let edge : FixedArray[UInt64] = FixedArray::make(3, 0UL)
+
+///|
+extern "wasm" fn reset_dispatch() -> Unit = "dispatch" "resetDispatch"
+
+///|
+extern "wasm" fn tier0_entry(
+  frame : UInt64,
+  origin : UInt64,
+  epoch : UInt64,
+  arg : UInt64,
+  budget : UInt64,
+) -> UInt64 = "tier0" "f"
+
+///|
+extern "wasm" fn chain(
+  frame : UInt64,
+  budget : UInt64,
+  epoch : UInt64,
+  start : UInt64,
+) -> UInt64 = "dispatch" "runChain"
+
+///|
+extern "wasm" fn next_pc(frame : UInt64, epoch : UInt64) -> UInt64 = "dispatch" "next"
+
+///|
+#export_name("bindFrame")
+pub fn bind_frame(address : UInt64) -> Unit {
+  frame.val = address
+}
+
+///|
+#export_name("pendingLinks")
+pub fn pending_links(value : Bool) -> Unit {
+  pending.val = value
+}
+
+///|
+#export_name("mayEnter")
+pub fn may_enter(address : UInt64) -> Bool {
+  address == frame.val &&
+  !pending.val &&
+  !plan.trace &&
+  ready.is_empty() &&
+  pairs.is_empty()
+}
+
+///|
+#export_name("miss")
+pub fn miss(previous : UInt64, pc : UInt64, epoch : UInt64) -> Unit {
+  edge[0] = previous
+  edge[1] = pc
+  edge[2] = epoch
+}
+
+///|
+/// A linked Tier 0 entry must have executed on this snapshot already.
+/// The first call goes through the host to look for AOT or host blocks.
+#export_name("selectWarm")
+pub fn select_warm(slot : Int32) -> Int32 {
+  guard warmup.val >= 0 &&
+    warm[slot] is Some(page) &&
+    page.image is Some(_) &&
+    page.visits.get(links[slot * LINE]) is Some(cell) &&
+    cell.val != 0 &&
+    cell.val != INSTALLED &&
+    (warmup.val == 0 || cell.val < warmup.val) else {
+    return -1
+  }
+  selected.val = Some(page)
+  warmup.val
+}
+
+///|
+/// Only the caller of the original warm page can schedule its upgrade.
+/// A chained promotion returns a committed NEXT or leaves the previous
+/// frame untouched if it retired nothing.
+fn complete(page : Page, n : UInt64, linked : Bool, sweep : Bool) -> Bool {
+  if plan.trace {
+    direct[0] += 1UL
+    direct[1] += n
+    if linked {
+      counters[5] += 1UL
+      counters[6] += n
+    }
+  }
+  if n != 0UL && sweep && plan.stop == 1UL {
+    page.exit_pc = Some(plan.pc)
+  }
+  if plan.stop == 22UL {
+    if n == 0UL {
+      return linked
+    }
+    if linked || (sweep && page.lookup(plan.pc) is Some(_)) {
+      write_slot(frame.val, @ir.SLOTS, 1UL)
+      plan.stop = 1UL
+    }
+  } else if linked &&
+    plan.stop == 2UL &&
+    page.image.unwrap().code.length() == 4096 {
+    write_slot(frame.val, @ir.SLOTS, 10UL)
+    write_slot(frame.val, @ir.SLOTS + 1, page.base + 4096UL)
+  }
+  false
+}
+
+///|
+#export_name("completeWarm")
+pub fn complete_warm(n : UInt64) -> Bool {
+  complete(selected.val.unwrap(), n, true, true)
+}
+
+///|
+#export_name("runPage")
+pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
+  let page = selected.val.unwrap()
+  if sweep && threshold >= 0 {
+    if plan.sweep_after < 0 {
+      plan.sweep_after = threshold
+    }
+    warmup.val = threshold
+  }
+  let n = tier0_entry(
+    frame.val,
+    page.base,
+    page.epoch,
+    threshold.reinterpret_as_uint().to_uint64(),
+    budget,
+  )
+  ignore(complete(page, n, false, sweep))
+  if sweep && threshold >= 0 && n > 0UL && n < budget && plan.stop == 1UL {
+    let pc = next_pc(frame.val, page.epoch)
+    if pc != 0xffffffffffffffffUL {
+      return n + chain(frame.val, budget - n, page.epoch, pc)
+    }
+  }
+  n
+}
+
+///|
+#export_name("continuation")
+pub fn continuation(pc : UInt64, sweep : Bool) -> UInt64 {
+  guard pages.get(pc & 0xfffffffffffff000UL) is Some(page) else { return pc }
+  if sweep && page.exit_pc is Some(at) {
+    return at
+  }
+  if edge[1] == pc && edge[2] == page.epoch && edge[0] != pc {
+    return edge[0]
+  }
+  if page.exit_pc is Some(at) &&
+    pages.get(at & 0xfffffffffffff000UL) is Some(other) &&
+    other.epoch == page.epoch &&
+    other.visits.get(at) is Some(site) &&
+    site.val == COMPILING {
+    return at
+  }
+  pc
+}

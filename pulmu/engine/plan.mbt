@@ -22,6 +22,8 @@ priv struct Plan {
   mut trace : Bool
   mut shared_heat : Bool
   mut sweep_after : Int32
+  mut pc : UInt64
+  mut stop : UInt64
 }
 
 ///|
@@ -35,6 +37,8 @@ let plan : Plan = {
   trace: false,
   shared_heat: false,
   sweep_after: -1,
+  pc: 0UL,
+  stop: 0UL,
 }
 
 ///|
@@ -103,6 +107,8 @@ fn finish(pc : UInt64, left : UInt64, reason : UInt64) -> Unit {
 #export_name("finishBlock")
 pub fn finish_block(pc : UInt64, left : UInt64, reason : UInt64) -> Unit {
   finish(pc, left, reason)
+  plan.pc = pc
+  plan.stop = reason
 }
 
 ///|

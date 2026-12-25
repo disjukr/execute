@@ -269,6 +269,7 @@ pub fn clear_pages() -> Unit {
   next_slot.val = 1
   free_slots.clear()
   reset_table()
+  reset_dispatch()
 }
 
 ///|

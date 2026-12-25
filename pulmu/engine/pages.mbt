@@ -26,6 +26,7 @@ priv struct Page {
   mut dependencies : Bool
   borrowed : Array[UInt64]
   mut interpreted : Bool
+  mut exit_pc : UInt64?
 }
 
 ///|
@@ -51,6 +52,7 @@ fn ensure_page(base : UInt64, epoch : UInt64) -> Page {
     dependencies: false,
     borrowed: [],
     interpreted: false,
+    exit_pc: None,
   }
   pages[base] = p
   p
