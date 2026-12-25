@@ -7,7 +7,8 @@ import {launchOrder,parseEngine,summarizeRounds} from "./bench-helltaker.mjs";
 test("only a background Pulmu compiler accepts a positive worker cap",()=>{
   assert.deepEqual(parseEngine("two=worker@2=a=b"),{label:"two",mode:"worker",maxWorkers:2,path:"a=b"});
   assert.equal(parseEngine("automatic=promote=build").maxWorkers,undefined);
-  for (const mode of ["kwemu@1","tier0@1","module@1","worker@-1","worker@0","promote@2.5","full@9007199254740992"])
+  assert.equal(parseEngine("ref=kwemu-nojit=build").mode,"kwemu-nojit");
+  for (const mode of ["kwemu@1","kwemu-nojit@1","tier0@1","module@1","worker@-1","worker@0","promote@2.5","full@9007199254740992"])
     assert.throws(()=>parseEngine("bad="+mode+"=build"));
 });
 

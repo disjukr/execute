@@ -50,7 +50,7 @@ export function summarizeRounds(labels,rounds,repeat) {
 }
 
 export function parseEngine(spec) {
-  const parts=/^([a-zA-Z0-9_-]+)=(kwemu|tier0|sync|module|worker|promote|aot|full)(?:@([1-9]\d*))?=(.+)$/.exec(spec);
+  const parts=/^([a-zA-Z0-9_-]+)=(kwemu|kwemu-nojit|tier0|sync|module|worker|promote|aot|full)(?:@([1-9]\d*))?=(.+)$/.exec(spec);
   if (!parts) throw Error("Expected --engine NAME=MODE=DIR");
   const [,label,mode,limit,path]=parts;
   const maxWorkers=limit && Number(limit);
@@ -63,8 +63,9 @@ function prepare(spec) {
   const {label,mode,maxWorkers,path}=parseEngine(spec),root=realpathSync(path);
   const file=name=>join(root,"assets",name);
   const standalone=readFileSync(file("server-worker.js"),"utf8").includes("const standalonePulmu = true;");
-  if (standalone===(mode==="kwemu")) throw Error("Runtime does not match "+mode+" in "+root);
+  if (standalone===(mode==="kwemu" || mode==="kwemu-nojit")) throw Error("Runtime does not match "+mode+" in "+root);
   const override=mode==="aot" || mode==="full" ? new Map() : tier1Assets(root,{},undefined,{
+    interpreter:mode==="kwemu-nojit",
     tier0:mode==="tier0","tier1-mode":["sync","module","worker"].includes(mode) ? mode : undefined,
   });
   if (maxWorkers) {
@@ -92,7 +93,7 @@ async function main() {
   if (values.help) {
     console.log("node dev/bench-helltaker.mjs --engine NAME=MODE=DIR --engine NAME=MODE=DIR --out DIR\n"+
       "  [--game DIR] [--rounds N] [--repeat N] [--measure SECONDS] [--trace-pulmu] [--resume]\n"+
-      "Modes include kwemu, tier0, sync, module, worker, promote, aot and full. The first engine is the reference.\n"+
+      "Modes include kwemu, kwemu-nojit, tier0, sync, module, worker, promote, aot and full. The first engine is the reference.\n"+
       "Append @N to worker, promote, aot or full to cap concurrent compilers, e.g. --engine two=worker@2=DIR.");
     return;
   }

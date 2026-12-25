@@ -142,7 +142,10 @@ verifies two moves and writes paired ratios against the first engine to
 finish or extend a matching experiment. Keep `--trace-pulmu` in a separate
 experiment because tracing changes the dispatch path.
 
-The `kwemu` mode uses kwemu JIT. Pulmu modes include `tier0`, `sync`,
+The `kwemu` mode uses kwemu JIT. Pair `kwemu-nojit` with `tier0` for an
+interpreter comparison. It keeps kwemu's built-in leaf calls, raises the
+promotion threshold and fails the run on a JIT publication. The runtime
+on disk stays unchanged. Pulmu modes include `tier0`, `sync`,
 `module`, `worker`, `promote` (automatic Tier 2), `aot` (packs with Tier 1)
 and `full` (packs and automatic Tier 2). Only the last two enable packs.
 For compiler contention experiments, append a worker cap to a background
