@@ -142,7 +142,9 @@ fn Code::step(
       i += 1
       continue
     }
+    // Never consume the load that opens a cycle header.
     if self.outline &&
+      cycle is None &&
       grouped_reads &&
       !step.barrier &&
       node is Check(a, 16, false, false) &&
@@ -153,6 +155,7 @@ fn Code::step(
       continue
     }
     if self.outline &&
+      cycle is None &&
       !step.barrier &&
       scan is None &&
       !grouped_reads &&
@@ -521,8 +524,31 @@ pub fn emit(
   fn has_store(block : @cfg.Block) -> Bool {
     block.steps.any(s => !s.barrier && !s.stores.is_empty())
   }
+  let across = paged &&
+    image is Some(source) &&
+    blocks.any(b => b.pc - source.base >= 4096UL)
+  // Keep a wide baseline compact. The process adapter already has
+  // the current tags and the exclusive-reader fast path. Narrow loops
+  // and the optimized tiers can still keep their private banks.
+  let compact_moves = outline &&
+    !optimize &&
+    !mapped &&
+    short_access &&
+    versioned &&
+    shared &&
+    !across &&
+    parameters == 0 &&
+    series is None &&
+    blocks.length() >= 4 &&
+    weights is Some(profile) &&
+    !blocks.any(b => {
+      b.successors.contains(b.pc) &&
+      profile.get(b.pc) is Some(w) &&
+      @cfg.observed_trips(b, w) >= 12
+    })
   let batch = mapped ||
     (
+      !compact_moves &&
       short_access &&
       versioned &&
       blocks.any(b => {
@@ -547,9 +573,6 @@ pub fn emit(
     stripes~,
     probe=outline && stripes is (Pair | Window),
   )
-  let across = paged &&
-    image is Some(source) &&
-    blocks.any(b => b.pc - source.base >= 4096UL)
   c.get(BUDGET)
   c.set(FUEL)
   if batch {
@@ -772,15 +795,18 @@ pub fn emit(
     }
     // A two-block loop can also reuse a translation. In particular
     // the next string comparison can reuse the preceding cursor load.
-    c.outline = outline &&
-      short_access &&
-      versioned &&
-      !cycle &&
-      (separate || banks is None) &&
-      !block.successors.any(pc => {
-        labels.get(pc) is Some(partner) &&
-        blocks[partner].successors.contains(block.pc)
-      })
+    c.outline = compact_moves ||
+      (
+        outline &&
+        short_access &&
+        versioned &&
+        !cycle &&
+        (separate || banks is None) &&
+        !block.successors.any(pc => {
+          labels.get(pc) is Some(partner) &&
+          blocks[partner].successors.contains(block.pc)
+        })
+      )
     // Multi-fragment private and batched loops can use an additional
     // body with its own saved pointer slots. Leave that namespace free.
     let walk = if cycle &&
