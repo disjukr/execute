@@ -21,7 +21,8 @@ export function collectPulmu(target: object) {
     "backwardDispatch","generalDispatch","frameInputs","frameOutputs","cachedBlocks","cachedGroups",
     "restoredRanges","x87Groups","x87Steps","wasmLocals","indexedLabels",
     "mixedPolicy","mixedCold","mixedShape","mixedBarrier","mixedAddress",
-    "mixedExtent","mixedAccess","mixedOverlap","mixedEffect","cachedMixed"] as const;
+    "mixedExtent","mixedAccess","mixedOverlap","mixedEffect","cachedMixed",
+    "sampledLoops","sampledTrips","sustainedLoops"] as const;
   const compilation = {jobs:0, wasmBytes:0, browserMs:0, queueMs:0, peak:0, dispatchMs:0, sourceBytes:0, subscribers:0,
     ...Object.fromEntries(counts.map(name => [name,0])) as Record<typeof counts[number],number>,
     timings:{} as Record<string,number>};

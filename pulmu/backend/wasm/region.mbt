@@ -687,6 +687,9 @@ pub fn emit(
   let mut path_guards = 0
   let mut path_loops = 0
   let mut inductions = 0
+  let mut measured_loops = 0
+  let mut observed_trips = 0
+  let mut sustained_loops = 0
   for index, block in blocks {
     c.pinned = false
     c.op(0x0b)
@@ -695,6 +698,18 @@ pub fn emit(
     let (cycle, writes) = match reuse {
       Some((_, facts)) => (facts[index].cycle, facts[index].stores)
       None => (block.successors.contains(block.pc), batch && has_store(block))
+    }
+    let trips = if cycle &&
+      weights is Some(profile) &&
+      profile.get(block.pc) is Some(w) {
+      @cfg.observed_trips(block, w)
+    } else {
+      0
+    }
+    if trips != 0 {
+      measured_loops += 1
+      observed_trips += trips
+      sustained_loops += (trips >= 8).to_int()
     }
     // Independent entries can share this function with a hot loop.
     // Keep their memory helpers compact and batch only their own stores.
@@ -1284,6 +1299,9 @@ pub fn emit(
         mark(52 + i, n)
       }
     }
+    mark(62, measured_loops)
+    mark(63, observed_trips)
+    mark(64, sustained_loops)
     mark(6, 0)
   }
   let wasm = c.finish(

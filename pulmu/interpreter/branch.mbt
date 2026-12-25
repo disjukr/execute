@@ -62,8 +62,8 @@ fn Run::branch(
   target : UInt64,
 ) -> UInt64 {
   v[@ir.PC] = if yes { target } else { next }
-  // Count only evaluated conditions. A collapsed induction loop
-  // retires additional trips without evaluating their flags.
+  // Count the actual condition separately from any proven backedges
+  // already credited by the induction prefix.
   if run.samples == 256 &&
     ((yes && run.taken != 256) || (!yes && run.taken != 0)) {
     run.samples = 128

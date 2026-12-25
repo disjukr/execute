@@ -57,7 +57,8 @@ export class Compiler {
       "backwardDispatch","generalDispatch","frameInputs","frameOutputs","cachedBlocks","cachedGroups",
       "restoredRanges","x87Groups","x87Steps","wasmLocals","indexedLabels",
       "mixedPolicy","mixedCold","mixedShape","mixedBarrier","mixedAddress",
-      "mixedExtent","mixedAccess","mixedOverlap","mixedEffect","cachedMixed"];
+      "mixedExtent","mixedAccess","mixedOverlap","mixedEffect","cachedMixed",
+      "sampledLoops","sampledTrips","sustainedLoops"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))

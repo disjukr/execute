@@ -1,6 +1,21 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// A self jump with a distinct fallthrough exits once per complete
+/// invocation. At a promotion boundary use one exit as a lower bound
+/// on the divisor, even if the observed loop is still running.
+pub fn observed_trips(b : Block, w : @ir.BlockWeight) -> Int32 {
+  guard w.size == b.steps.length() &&
+    w.samples >= 8 &&
+    two_targets(b) &&
+    b.successors.contains(b.pc) &&
+    b.steps[w.size - 1].next != b.pc else {
+    return 0
+  }
+  w.samples / (w.samples - w.taken).max(1)
+}
+
+///|
 /// Match a prepared block to the decoded graph. A new entry can split
 /// a block, so check the instruction count and both literal successors
 /// before interpreting its taken count. Layout and speculative paths

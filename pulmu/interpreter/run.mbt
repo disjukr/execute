@@ -289,7 +289,20 @@ pub fn Cpu::run(
         }
         let limit = @bounds.replay_limit(budget - retired, size, credit)
         let extra = match series {
-          Sum(add) => add.skip(self.values, limit)
+          Sum(add) => {
+            let skipped = add.skip(self.values, limit)
+            // The folded prefix contains only proven taken backedges.
+            // Reserve room in the bounded history for the real branch
+            // in the last iteration, which might exit the loop.
+            if counting && skipped != 0UL && run.samples < 255 {
+              let sampled = skipped
+                .min((255 - run.samples).to_uint64())
+                .to_int()
+              run.taken += sampled
+              run.samples += sampled
+            }
+            skipped
+          }
           Local(span) => {
             let n = self.repeat_local(
               bus, image, run, pc, span, limit, counting,
