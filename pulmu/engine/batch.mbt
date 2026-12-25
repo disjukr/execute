@@ -15,7 +15,8 @@ extern "wasm" fn write_slot(
 
 ///|
 priv enum Repeat {
-  Sum(@ir.Induction)
+  Sum(@ir.Induction, Bool)
+  Masked(Int32, UInt64)
   Local(UInt64)
 }
 
@@ -126,7 +127,7 @@ fn group_transfers(code : FixedArray[UInt64]) -> Unit {
 /// Only a unit decrement followed by JNZ can summarize an induction.
 /// Derive the candidate from the tape and reuse the compiler's proof of
 /// width, dependency and counter invariants before applying any change.
-fn induction(code : FixedArray[UInt64]) -> @ir.Induction? {
+fn induction(code : FixedArray[UInt64]) -> Repeat? {
   let tail = code.length() - 6
   guard tail >= 0 && dst(code[tail + 3]) == 5 else { return None }
   let end = code[tail]
@@ -142,9 +143,14 @@ fn induction(code : FixedArray[UInt64]) -> @ir.Induction? {
     return None
   }
   let changes : Array[@ir.Increment] = []
+  let mut written = 1 << dst(end)
+  let mut inputs = 0
+  let mut independent = true
+  let mut masked = false
   for i = 0; i < tail; i = i + 3 {
     let word = code[i]
     if kind(word) == @tape.NOP {
+      independent = false
       continue
     }
     if kind(word) != @tape.ALU || bytes(word) < 4 {
@@ -152,11 +158,23 @@ fn induction(code : FixedArray[UInt64]) -> @ir.Induction? {
     }
     let info = detail(word)
     let op = info & (@tape.IMMEDIATE | @tape.KEEP_CF).lnot()
-    if !(op is (@tape.ADD | @tape.SUB)) {
+    if !(op is (@tape.ADD | @tape.SUB | @tape.AND | @tape.OR | @tape.XOR)) {
       return None
     }
     let immediate = (info & @tape.IMMEDIATE) != 0
     let src = if immediate { -1 } else { (word.to_int() >> 16) & 255 }
+    let bit = 1 << dst(word)
+    if (written & bit) != 0 {
+      independent = false
+    }
+    written = written | bit
+    if src >= 0 {
+      inputs = inputs | (1 << src)
+    }
+    if op is (@tape.AND | @tape.OR | @tape.XOR) {
+      masked = true
+      continue
+    }
     let scale = if immediate { code[i + 2] } else { 1UL }
     changes.push({
       dst: dst(word),
@@ -169,7 +187,39 @@ fn induction(code : FixedArray[UInt64]) -> @ir.Induction? {
       mask: @ir.mask(bytes(word) * 8),
     })
   }
-  @ir.Induction::new(dst(end), width, changes)
+  independent = independent && (inputs & written) == 0
+  if masked {
+    guard independent else { return None }
+    return Some(Masked(dst(end), @ir.mask(width)))
+  }
+  @ir.Induction::new(dst(end), width, changes).map(fn(plan) {
+    Sum(plan, independent)
+  })
+}
+
+///|
+/// No register is written twice or used as a changing source. Leave
+/// the final trip to the native handlers for all flags, including the
+/// incoming carry preserved by a chain of INC and DEC instructions.
+fn Block::fold_masks(self : Block, frame : UInt64, n : UInt64) -> Unit {
+  for i = 0; i < self.words.length() - 6; i = i + 3 {
+    let word = self.words[i]
+    let flags = detail(word)
+    let x = read_slot(frame, dst(word))
+    let y = if (flags & @tape.IMMEDIATE) != 0 {
+      self.words[i + 2]
+    } else {
+      read_slot(frame, (word.to_int() >> 16) & 255)
+    }
+    let value = match flags & 7 {
+      @tape.ADD => x + n * y
+      @tape.SUB => x - n * y
+      @tape.OR => x | y
+      @tape.AND => x & y
+      _ => if (n & 1UL) != 0UL { x ^ y } else { x }
+    }
+    write_slot(frame, dst(word), value & @ir.mask(bytes(word) * 8))
+  }
 }
 
 ///|
@@ -195,8 +245,8 @@ fn batch(
     }
     copy
   }
-  if induction(code) is Some(sum) {
-    return Some({ words: body(), kind: Sum(sum), })
+  if induction(code) is Some(repeat) {
+    return Some({ words: body(), kind: repeat, })
   }
   let period = @ir.PUBLISH_INTERVAL / (code.length() / 3).to_uint64()
   guard leases && period > 1UL else { return None }
@@ -256,14 +306,26 @@ fn Block::window(
   left : UInt64,
   threshold : Int32,
 ) -> FixedArray[UInt64] {
-  guard self.batch is Some(group) &&
-    threshold >= 0 &&
-    (plan.visits >= PREPARE_AFTER || plan.visits == COMPILING) &&
-    left >= self.size * 2UL else {
+  guard self.batch is Some(group) && threshold >= 0 && left >= self.size * 2UL else {
     return self.words
   }
-  let counting = threshold > 0 && plan.visits != COMPILING
-  let credit = if counting {
+  // After one confirmed back edge, a complete short countdown costs
+  // only one final trip. Avoid a compilation solely for its last few
+  // iterations. Partial countdowns still respect the promotion credit.
+  let cold = plan.visits == 1 && self.taken == 1
+  if cold {
+    let remaining = match group.kind {
+      Sum(add, true) => read_slot(frame, add.counter) & add.mask
+      Masked(counter, mask) => read_slot(frame, counter) & mask
+      _ => return self.words
+    }
+    if remaining < 2UL || remaining > left / self.size {
+      return self.words
+    }
+  } else if plan.visits < PREPARE_AFTER && plan.visits != COMPILING {
+    return self.words
+  }
+  let credit = if threshold > 0 && plan.visits != COMPILING {
     let limit = if plan.shared_heat {
       threshold.min(self.check_at)
     } else {
@@ -273,11 +335,29 @@ fn Block::window(
   } else {
     0UL
   }
-  let limit = @bounds.replay_limit(left, self.size, credit)
+  let limit = @bounds.replay_limit(
+    left,
+    self.size,
+    if cold {
+      0UL
+    } else {
+      credit
+    },
+  )
   guard limit > 1UL else { return self.words }
   match group.kind {
     Local(period) => group.words[3] = limit.min(period)
-    Sum(add) => {
+    Masked(counter, mask) => {
+      let start = read_slot(frame, counter) & mask
+      let n = @bounds.induction_prefix(start, limit)
+      if n == 0UL {
+        return self.words
+      }
+      self.fold_masks(frame, n)
+      write_slot(frame, counter, start - n)
+      group.words[3] = n * self.size
+    }
+    Sum(add, _) => {
       let n = add.fold_prefix(limit, i => read_slot(frame, i), (i, x) => {
         write_slot(frame, i, x)
       })
@@ -288,6 +368,8 @@ fn Block::window(
     }
   }
   plan.batching = true
-  plan.counting = counting
+  // The first visit was charged by plan_block. Saturate the rest at
+  // the next heat check even if a cold reduction completed the loop.
+  plan.credit = if credit == 0UL { 0UL } else { credit - 1UL }
   group.words
 }

@@ -18,7 +18,7 @@ priv struct Plan {
   mut visits : Int32
   mut tracked : Bool
   mut batching : Bool
-  mut counting : Bool
+  mut credit : UInt64
   mut trace : Bool
   mut shared_heat : Bool
   mut sweep_after : Int32
@@ -33,7 +33,7 @@ let plan : Plan = {
   visits: 0,
   tracked: false,
   batching: false,
-  counting: false,
+  credit: 0UL,
   trace: false,
   shared_heat: false,
   sweep_after: -1,
@@ -82,9 +82,7 @@ fn finish(pc : UInt64, left : UInt64, reason : UInt64) -> Unit {
   if plan.batching {
     if n > block.size {
       let extra = (n - 1UL) / block.size
-      if plan.counting {
-        block.count.val += extra.to_int()
-      }
+      block.count.val += extra.min(plan.credit).to_int()
       let observed = extra.min((255 - block.samples).to_uint64()).to_int()
       block.samples += observed
       block.taken += observed
