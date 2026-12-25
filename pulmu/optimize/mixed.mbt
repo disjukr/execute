@@ -13,6 +13,8 @@ pub(all) struct Mixed {
   stride : Int32
   rights : Int32
   alignment : Int32
+  removed : Int32
+  repeats : Bool
 }
 
 ///|
@@ -77,18 +79,19 @@ pub fn array_loop(steps : Array[@ir.Step]) -> Result[Mixed, MixedSkip] {
 fn record_block(
   steps : Array[@ir.Step],
   stream : Bool,
+  path~ : Bool = false,
 ) -> Result[Mixed, MixedSkip] {
   guard steps.length() >= 2 && steps.length() <= 24 else { return Err(Shape) }
   let writes = steps.any(s => !s.stores.is_empty())
   let loads = steps.any(s => s.nodes.any(n => n is Load(_, _, _)))
-  guard (writes && loads) || (stream && (writes || loads)) else {
+  guard (writes && (loads || path)) || (stream && (writes || loads)) else {
     return Err(Shape)
   }
   let mut scratch = 0
   for i, s in steps {
     guard !s.barrier &&
       s.event is None &&
-      (!s.branches || i + 1 == steps.length()) else {
+      (path || !s.branches || i + 1 == steps.length()) else {
       return Err(Barrier)
     }
     scratch = scratch.max(s.nodes.length())
@@ -117,7 +120,7 @@ fn record_block(
       ids[id]
     }
   }
-  for s in steps {
+  for position, s in steps {
     for i, node in s.nodes {
       let n = map_inputs(node, resolve)
       ids[@ir.SLOTS + i] = match n {
@@ -190,6 +193,14 @@ fn record_block(
       stores.push({ ..store, address: ptr, value: resolve(store.value), })
     }
     commit_versions(args, s, resolve)
+    if path && position + 1 < steps.length() {
+      let pc = args[@ir.PC]
+      guard pc >= @ir.SLOTS &&
+        v.nodes[pc - @ir.SLOTS] is CodeAddress(dest) &&
+        dest == steps[position + 1].pc else {
+        return Err(Barrier)
+      }
+    }
   }
   guard base >= 0 && (stream || offsets.length() >= 2) else {
     return Err(Shape)
@@ -206,6 +217,9 @@ fn record_block(
   } else {
     0
   }
+  let repeats = path &&
+    @cfg.targets(steps[steps.length() - 1]).contains(steps[0].pc) &&
+    v.relative(args[base]) == Some((base, 0))
   // All displacements are now known. Move every surviving access
   // onto one check so the backend can encode the offsets directly
   // in load/store instructions. Remove unused address expressions.
@@ -240,18 +254,20 @@ fn record_block(
       nodes.push(map_inputs(n, remap))
     }
   }
+  let writes = stores.map(s => {
+    ..s,
+    address: first,
+    offset: offsets[s.address].0 - low + s.offset,
+    value: remap(s.value),
+  })
+  let committed = if path { remaining_stores(writes) } else { writes }
   let step = compact(
     {
       ..steps[steps.length() - 1],
       pc: steps[0].pc,
       writes: changed_versions(args).map(p => (p.0, remap(p.1))),
       nodes,
-      stores: stores.map(s => {
-        ..s,
-        address: first,
-        offset: offsets[s.address].0 - low + s.offset,
-        value: remap(s.value),
-      }),
+      stores: committed,
     },
     None,
     [],
@@ -279,5 +295,7 @@ fn record_block(
     stride,
     rights,
     alignment,
+    removed: stores.length() - committed.length(),
+    repeats,
   })
 }

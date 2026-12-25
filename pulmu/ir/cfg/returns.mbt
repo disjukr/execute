@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-fn call(step : @ir.Step) -> Bool {
+pub fn call(step : @ir.Step) -> Bool {
   step.branches &&
   step.stores.length() == 1 &&
   literal(step, step.stores[0].value) == Some(step.next)
 }
 
 ///|
-fn returns(step : @ir.Step) -> Bool {
+pub fn returns(step : @ir.Step) -> Bool {
   if !step.branches || step.event is Some(_) || !step.stores.is_empty() {
     return false
   }

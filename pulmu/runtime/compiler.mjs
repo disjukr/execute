@@ -61,7 +61,8 @@ export class Compiler {
       "sampledLoops","sampledTrips","sustainedLoops",
       "unrolledLoops","unrolledTrips","unrolledDeadWrites","nonCountedLoops",
       "shortLoops","largeLoops","effectLoops","changedCounters","restrictedLoops",
-      "arrayLoops","alignedArrays","sampledArrays","skippedArrays","vectorReductions"];
+      "arrayLoops","alignedArrays","sampledArrays","skippedArrays","vectorReductions",
+      "recordPaths","recordBlocks","recordCalls","deadStores","recordLoops"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))

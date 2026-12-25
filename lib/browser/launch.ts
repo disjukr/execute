@@ -143,6 +143,11 @@ interface PulmuMetrics {
   sampledArrays?:number;
   skippedArrays?:number;
   vectorReductions?:number;
+  recordPaths?:number;
+  recordBlocks?:number;
+  recordCalls?:number;
+  deadStores?:number;
+  recordLoops?:number;
   reads?:number;
   loads?:number;
   stores?:number;

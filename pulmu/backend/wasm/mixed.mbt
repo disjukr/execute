@@ -10,11 +10,17 @@ fn Code::mixed(
   plan : @optimize.Mixed,
   count : Int32,
   reduction : @optimize.Reduction?,
+  path_depth~ : Int32? = None,
 ) -> Unit {
   let s = plan.step
   c.raw(b"\x02\x40\x02\x40")
-  let stream = plan.stride != 0
+  let stream = plan.stride != 0 || plan.repeats
   let sampled = stream && plan.rights == 1
+  if path_depth is Some(_) {
+    c.get(FUEL)
+    c.lit(count.to_uint64())
+    c.raw(b"\x54\x0d\x00")
+  }
   c.value(plan.base)
   if plan.low != 0UL {
     c.lit(plan.low)
@@ -109,15 +115,28 @@ fn Code::mixed(
     c.get(FUEL)
     c.get(LOOP_LIMIT)
     c.raw(b"\x54\x0d\x01")
-    c.get(SAVED_PTR)
-    c.lit(plan.stride.to_int64().reinterpret_as_uint64())
-    c.op(0x7c)
-    c.tee(SAVED_PTR)
-    c.lit((4096 - plan.extent).to_uint64())
-    c.raw(b"\x58\x0d\x00\x0b\x0b")
+    if plan.repeats {
+      // SSA proved the next trip uses the same record, including
+      // the stack pointer restored by an inlined return.
+      c.raw(b"\x0c\x00\x0b\x0b")
+    } else {
+      c.get(SAVED_PTR)
+      c.lit(plan.stride.to_int64().reinterpret_as_uint64())
+      c.op(0x7c)
+      c.tee(SAVED_PTR)
+      c.lit((4096 - plan.extent).to_uint64())
+      c.raw(b"\x58\x0d\x00\x0b\x0b")
+    }
     if !sampled {
       c.unlock(LOCK_LOW)
     }
   }
-  c.raw(b"\x0c\x01\x0b")
+  if path_depth is Some(depth) {
+    // Continue through dispatch with the actual final PC. An independent
+    // entry into any inlined block still executes its original code.
+    c.with_index(0x0c, depth + 1)
+    c.raw(b"\x0b\x0b")
+  } else {
+    c.raw(b"\x0c\x01\x0b")
+  }
 }

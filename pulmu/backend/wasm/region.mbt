@@ -701,6 +701,11 @@ pub fn emit(
   let mut sampled_arrays = 0
   let mut skipped_arrays = 0
   let mut vector_reductions = 0
+  let mut record_paths = 0
+  let mut record_blocks = 0
+  let mut record_calls = 0
+  let mut dead_stores = 0
+  let mut record_loops = 0
   let mut measured_loops = 0
   let mut observed_trips = 0
   let mut sustained_loops = 0
@@ -854,6 +859,29 @@ pub fn emit(
       path_guards += path.guards.length()
       path_loops += path.repeats.to_int()
       c.integer_path(path, depth)
+    } else if optimize &&
+      !cycle &&
+      short_access &&
+      outline &&
+      !across &&
+      series is None &&
+      !mapped &&
+      blocks.length() > 1 &&
+      shared &&
+      versioned &&
+      parameters == 0 &&
+      record_paths < 4 &&
+      !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
+      @optimize.record_path(blocks, labels, index, weights) is Some(path) &&
+      (!batch || path.plan.repeats) {
+      record_paths += 1
+      record_blocks += path.blocks
+      record_calls += path.calls
+      dead_stores += path.plan.removed
+      record_loops += path.plan.repeats.to_int()
+      forwarded_loads += path.plan.forwarded
+      reused_loads += path.plan.reused
+      c.mixed(path.plan, path.count, None, path_depth=Some(depth))
     }
     let mut terminal = block.steps[block.steps.length() - 1]
     if optimize && !short_access {
@@ -1394,6 +1422,11 @@ pub fn emit(
     mark(76, sampled_arrays)
     mark(77, skipped_arrays)
     mark(78, vector_reductions)
+    mark(79, record_paths)
+    mark(80, record_blocks)
+    mark(81, record_calls)
+    mark(82, dead_stores)
+    mark(83, record_loops)
     mark(6, 0)
   }
   let wasm = c.finish(
