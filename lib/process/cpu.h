@@ -2,7 +2,7 @@
 #ifndef EXECUTE_CPU_H
 #define EXECUTE_CPU_H
 
-/* Windows process state is independent of the selected execution engine. */
+/* The Windows host uses the selected CPU's register layout. */
 #ifdef EXECUTE_PULMU_CPU
 /* The Windows register file is also the live execution frame. A host
  * callback can save the architectural context without saving private
@@ -92,8 +92,7 @@ static inline void cpu_load_segment(process_regs *r,unsigned index,uint16_t sele
     case 5: r->gs=selector; break;
     }
 }
-/* Executable translations belong to the pooled CPU. Private data
- * translations follow the thread and check the mapping generation. */
+/* Revoked along with the thread's data tags on a mapping change. */
 static inline void cpu_flush(process_cpu *p,uint64_t start,uint64_t end)
 {
     (void)start; (void)end;

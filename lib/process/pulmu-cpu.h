@@ -187,9 +187,10 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
 {
     struct guest_thread *thread=active;
     uint64_t *f=r->frame;
-    /* The version is stable under the process mapping read lease,
-     * even when the previous slice ran on another pool entry. */
+    /* One generation covers data and executable translations. The
+     * mapping read lease keeps it stable for the current invocation. */
     if (thread->page_version!=mapping_version) {
+        cpu_flush(cpu,0,0);
         __builtin_memset(thread->page_tags,0,sizeof(thread->page_tags));
         thread->page_version=mapping_version;
     }

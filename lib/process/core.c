@@ -36,18 +36,22 @@ EXPORT("builtinSize") unsigned builtin_size(unsigned i) {
 }
 
 struct execution_cpu {
+#ifndef EXECUTE_PULMU_CPU
     struct execution_cpu *next;
     uint64_t flush_start, flush_end;
     unsigned busy;
+#endif
     unsigned section_count;
 #ifndef EXECUTE_PULMU_CPU
     uint64_t section_pages[64];
 #endif
     _Alignas(32) unsigned char storage[PROCESS_CPU_SIZE];
 };
+#ifndef EXECUTE_PULMU_CPU
 #define CPU_BYTES ((sizeof(struct execution_cpu) + PAGE-1) & ~(size_t)(PAGE-1))
 static struct execution_cpu first_cpu;
 static struct execution_cpu *cpu_list;
+#endif
 
 struct guest_thread {
     process_regs context;
@@ -69,11 +73,12 @@ struct guest_thread {
     unsigned wine_polls;
     uint32_t wow_leaf_gate, wow_context;
 #ifdef EXECUTE_PULMU_CPU
-    /* A CPU from the pool can serve different threads in adjacent slices.
-     * Keep the memory adapter's three tables relative to this thread's
-     * frame. The mapping writer invalidates them via mapping_version. */
+    /* One thread owns the register file and translation cache, even
+     * after its browser worker is replaced. The mapping writer advances
+     * mapping_version to revoke data and executable translations. */
     uint64_t page_tags[64], page_hosts[64], page_locks[64];
     uint64_t page_version;
+    struct execution_cpu processor;
     process_cpu *executing;
 #else
     uint64_t jit_versions[KW_SHARED_JIT_SLOTS];
@@ -430,8 +435,12 @@ static size_t stack_reservation(size_t reserve, size_t commit) {
 
 EXPORT("init") unsigned init(uint64_t image_base, uint64_t entry_pc, uint32_t pid, uint32_t tid,
                              size_t reserve, size_t commit) {
+#ifdef EXECUTE_PULMU_CPU
+    process_cpu *cpu = (process_cpu *)main_thread.processor.storage;
+#else
     cpu_list = &first_cpu;
     process_cpu *cpu = (process_cpu *)first_cpu.storage;
+#endif
     set_current_thread(&main_thread);
     active->pid = pid;
     active->tid = tid;
@@ -463,16 +472,18 @@ EXPORT("init") unsigned init(uint64_t image_base, uint64_t entry_pc, uint32_t pi
     regs.gpr[4] = active->stack_top - 40; // Win64 return PC and shadow space
     return 0;
 }
-/* Page table changes hold the mapping writer lease. Accumulate the affected
- * half-open span on every existing CPU, including idle ones. A new CPU has
- * empty TLBs. kwemu falls back to a full flush for widely separated changes. */
+/* Page table changes hold the mapping writer lease. Pulmu checks the
+ * generation at the next entry on each thread. kwemu needs the affected
+ * half-open span queued on every pooled CPU, including idle ones. */
 static uint64_t mapping_version;
 void invalidate_pages(uint64_t start, uint64_t end) {
     ++mapping_version;  /* Also invalidates outstanding software-entry proofs. */
+#ifndef EXECUTE_PULMU_CPU
     for (struct execution_cpu *entry=cpu_list; entry; entry=entry->next) {
         if (!entry->flush_end || start<entry->flush_start) entry->flush_start=start;
         if (end>entry->flush_end) entry->flush_end=end;
     }
+#endif
 }
 static uint64_t stack_argument(unsigned offset) {
     uint64_t value=0;
@@ -1201,6 +1212,9 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t reserve, size_t comm
     t->context.gs_base = allocation;
     process_write_flags(&t->context,0x202);
     init_fp_state(&t->context);
+#ifdef EXECUTE_PULMU_CPU
+    cpu_init((process_cpu *)t->processor.storage);
+#endif
     t->context.rip = start;
     t->context.gpr[1] = arg;
     t->context.gpr[4] = t->stack_top-40;
@@ -1231,6 +1245,7 @@ EXPORT("freeThread") void free_thread(void) {
     if (t->pulmu) pulmu_free(t->pulmu);
 #endif
     vm_release_frames(t,WORKER_BYTES);
+#ifndef EXECUTE_PULMU_CPU
     /* No reader can be scanning the list under the mapping writer lock. */
     struct execution_cpu **link = &cpu_list;
     while (*link != &first_cpu) {
@@ -1242,6 +1257,7 @@ EXPORT("freeThread") void free_thread(void) {
         }
         link = &entry->next;
     }
+#endif
 }
 
 __attribute__((import_module("browser"),import_name("yieldCpu"))) void yield_cpu(void);
@@ -1259,6 +1275,7 @@ static void mapping_checkpoint(void) {
 EXPORT("pollWine") void poll_wine(void) {
     if (!(++active->wine_polls & 255)) mapping_checkpoint();
 }
+#ifndef EXECUTE_PULMU_CPU
 static struct execution_cpu *try_cpu(void) {
     for (struct execution_cpu *entry=cpu_list; entry; entry=entry->next) {
         if (!__atomic_exchange_n(&entry->busy,1,__ATOMIC_ACQUIRE)) return entry;
@@ -1294,6 +1311,7 @@ static struct execution_cpu *acquire_cpu(void) {
     }
     return entry;
 }
+#endif
 
 #ifdef EXECUTE_PULMU_CPU
 #include "pulmu-cpu.h"
@@ -3309,12 +3327,17 @@ resume:
     const uint64_t leaves = active->builtin_leaf_calls;
     uint64_t breakpoint_opcode=0,slot;
     {
+#ifdef EXECUTE_PULMU_CPU
+        struct execution_cpu *entry = &active->processor;
+        process_cpu *cpu = (process_cpu *)entry->storage;
+#else
         struct execution_cpu *entry = acquire_cpu();
         process_cpu *cpu = (process_cpu *)entry->storage;
         if (entry->flush_end) {
             cpu_flush(cpu,entry->flush_start,entry->flush_end);
             entry->flush_end=0;
         }
+#endif
         cpu->budget = quantum - (active->icount - start);
         cpu->icount = active->icount;
         entry->section_count=0;
@@ -3336,8 +3359,9 @@ resume:
 #endif
         process_event detail = cpu->ev;
         if (event==CPU_BREAKPOINT) breakpoint_opcode=detail.insn;
+#ifndef EXECUTE_PULMU_CPU
         __atomic_store_n(&entry->busy,0,__ATOMIC_RELEASE);
-#ifdef EXECUTE_PULMU_CPU
+#else
         if (event==CPU_EXCEPTION) {
             if (!allow_breakpoint_dispatch || regs.is_compat || active->software_dispatching)
                 exit_process(detail.insn);
