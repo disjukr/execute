@@ -14,26 +14,38 @@ fn Block::record(
     if visits == COMPILING {
       counters[13] += retired
     } else {
-      // The prior visit count is sampled at block entry. Charge the
-      // committed prefix only, including any complete batched trips.
-      let band = if visits < 4 {
-        48
-      } else if visits < 16 {
-        49
-      } else if visits < 64 {
-        50
-      } else if visits < 256 {
-        51
-      } else if visits < 512 {
-        52
-      } else if visits < 1024 {
-        53
-      } else if visits < 2048 {
-        54
-      } else {
-        55
+      // One tape can cover visits in several sampling bands.
+      // Split at each band it actually entered. When visits saturate,
+      // any remaining work belongs to the final charged visit.
+      let mut at = visits
+      let mut left = retired
+      while true {
+        let (band, limit) = if at < 4 {
+          (48, 4)
+        } else if at < 16 {
+          (49, 16)
+        } else if at < 64 {
+          (50, 64)
+        } else if at < 256 {
+          (51, 256)
+        } else if at < 512 {
+          (52, 512)
+        } else if at < 1024 {
+          (53, 1024)
+        } else if at < 2048 {
+          (54, 2048)
+        } else {
+          (55, 0)
+        }
+        if limit == 0 || b.count.val <= limit {
+          counters[band] += left
+          break
+        }
+        let n = (limit - at).to_uint64() * b.size
+        counters[band] += n
+        left -= n
+        at = limit
       }
-      counters[band] += retired
     }
     counters[17] += 1UL
     if retired < b.size {
