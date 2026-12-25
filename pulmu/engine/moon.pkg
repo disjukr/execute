@@ -1,5 +1,9 @@
 import {
   "disjukr/pulmu/x86",
+  "disjukr/pulmu/x86/fp",
+  "disjukr/pulmu/x86/flags",
+  "disjukr/pulmu/ir",
+  "disjukr/pulmu/cpu/micro",
 }
 
 pkgtype(kind: "foreign_library")

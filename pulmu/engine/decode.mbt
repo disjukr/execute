@@ -74,6 +74,7 @@ impl @x86.Encoding for Cursor with fn address(_, m, bits, rex, wide) {
 }
 
 ///|
+#borrow(code)
 fn decode(
   code : Bytes,
   offset : Int32,
