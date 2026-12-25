@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
+import { BaselineDemand } from "./demand.mjs";
 import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
@@ -180,6 +181,7 @@ export class PagedCpu {
   #next;
   #baseline;
   #offload;
+  #demand;
   #sweep;
   #cost;
   #misses = 0n;
@@ -242,6 +244,9 @@ export class PagedCpu {
       if (this.#live?.deferJit && this.#warmup > 0 && (options.tier ?? 1) === 1)
         this.#baseline = options.baseline;
       this.#offload = this.#baseline?.offload && this.#warmGroups && options.deopt;
+      if (this.#offload && options.adaptiveBaseline && this.#options.pages?.sharedHeat &&
+          typeof options.warmup === "function")
+        this.#demand = new BaselineDemand(options.baselineStats, options.demandClock);
       if (this.#next && this.#options.pages?.promotions && options.promotionClock !== false)
         this.#timed = this.#compiler.connectClock(options.promotionClock ?? (() => performance.now()));
       if (this.#timed && options.promoteAfter===undefined) this.#live.priceLoops?.();
@@ -775,6 +780,12 @@ export class PagedCpu {
     const stats = this.#options.baselineStats;
     const start = stats && performance.now();
     const offloaded = !!(message.hints || message.windows);
+    const demand = offloaded && this.#demand;
+    if (demand) {
+      message.queueTime = true;
+      const forecast = demand.forecast(region, starts);
+      if (forecast) message.forecast = forecast;
+    }
     if (stats) ++stats[offloaded ? "worker" : "module"];
     const receive = result => {
       if (job.done || this.#regions.get(base) !== region || waiting.get(held[0]) !== job) return;
@@ -794,13 +805,17 @@ export class PagedCpu {
           if (stats) ++stats.failed;
           if (offloaded) this.#offload = false;
         } else if (held.some(pc => !region.entries.has(pc))) {
+          const install = demand && demand.now();
           if (finish(result) === false) {
             // The worker's ABI was incompatible. Retry on this CPU
             // after releasing the PCs, without re-requesting that job.
             this.#offload = false;
             this.#baseline = undefined;
             if (stats) ++stats.failed;
-          } else if (stats) ++stats.installed;
+          } else {
+            if (demand) demand.complete(result, demand.now() - install);
+            if (stats) ++stats.installed;
+          }
         } else if (stats) ++stats.superseded;
         // A worker can fail, or a higher tier may already own a PC.
         // Leave all unclaimed entries runnable, even after a park.
@@ -989,7 +1004,10 @@ export class PagedCpu {
     if (channel?.promote) (region.work ??= new Map()).set(pc, total * work);
     // Keep the first cheap loops on the normal ramp. Once the working
     // set expands, let costly interpreted blocks earn a request sooner.
-    const goal = Math.min(threshold, Math.max(512, Math.ceil(threshold * 12 / work)));
+    const fallback = Math.min(threshold, Math.max(512, Math.ceil(threshold * 12 / work)));
+    const goal = this.#offload && this.#demand && region
+      ? this.#demand.goal(region, Number(pc - base), visits, total, work, fallback, threshold, this.#baseline.depth?.() ?? 0)
+      : fallback;
     if (total >= goal) return visits;
     // Exponential backoff limits crossings on a long-running local loop.
     return visits + Math.min(goal - total, visits, 1024);
