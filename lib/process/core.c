@@ -457,7 +457,7 @@ EXPORT("init") unsigned init(uint64_t image_base, uint64_t entry_pc, uint32_t pi
     cpu_load_segment(&regs, 2, 0x2b);
     cpu_load_segment(&regs, 0, 0x2b);
     cpu_load_segment(&regs, 3, 0x2b);
-    regs.rflags = 0x202;
+    process_write_flags(&regs,0x202);
     init_fp_state(&regs);
     regs.rip = entry_pc;
     regs.gpr[4] = active->stack_top - 40; // Win64 return PC and shadow space
@@ -1199,7 +1199,7 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t reserve, size_t comm
     cpu_load_segment(&t->context,0,0x2b);
     cpu_load_segment(&t->context,3,0x2b);
     t->context.gs_base = allocation;
-    t->context.rflags = 0x202;
+    process_write_flags(&t->context,0x202);
     init_fp_state(&t->context);
     t->context.rip = start;
     t->context.gpr[1] = arg;
@@ -5100,7 +5100,7 @@ static void save_exception_context(struct amd64_guest_context *saved,uintptr_t i
     saved->fs=regs.fs;
     saved->gs=regs.gs;
     saved->ss=regs.ss;
-    saved->eflags=regs.rflags;
+    saved->eflags=process_read_flags(&regs);
     for (unsigned i=0;i<16;i++) saved->gpr[i]=regs.gpr[i];
     saved->rip=ip;
 }
@@ -5133,7 +5133,7 @@ static int deliver_memory_fault(uint64_t address,unsigned access)
     struct memory_fault_frame frame={
         .record={.code=0xc0000005u,.address=regs.rip,.argument_count=2,
                  .arguments={access==EXEC ? 8u : access==WRITE, address}},
-        .machine={regs.rip,regs.cs,regs.rflags,regs.gpr[4],regs.ss}
+        .machine={regs.rip,regs.cs,process_read_flags(&regs),regs.gpr[4],regs.ss}
     };
     save_exception_context(&frame.context,regs.rip);
     frame.context.flags|=8; /* The guest entry saves CONTEXT_FLOATING_POINT. */
@@ -5216,7 +5216,7 @@ static void dispatch_guest_exception(unsigned code,uintptr_t ip)
     for (unsigned i=0;i<16;i++) regs.gpr[i]=saved.gpr[i];
     regs.rip=saved.rip;
     const uint32_t user_flags=0x240dd5;
-    regs.rflags=(regs.rflags&~(uint64_t)user_flags)|(saved.eflags&user_flags);
+    process_write_flags(&regs,(process_read_flags(&regs)&~(uint64_t)user_flags)|(saved.eflags&user_flags));
     thread->software_dispatching=0;
 }
 

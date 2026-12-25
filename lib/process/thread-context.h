@@ -95,7 +95,7 @@ static unsigned restore_wow64_registers(struct guest_thread *t,struct thread_con
     if (!(flags&3)) return 0;
     if (r->is_compat) {
         if (flags&1) {
-            r->rip=saved->eip; r->rflags=saved->eflags;
+            r->rip=saved->eip; process_write_flags(r,saved->eflags);
             r->gpr[4]=saved->esp; r->gpr[5]=saved->ebp;
         }
         if (flags&2) {
@@ -134,7 +134,7 @@ static unsigned wow64_thread_context(uint64_t handle,uintptr_t address,unsigned 
      * During PE32 execution the emulator register file is authoritative. */
     guest_read(&saved,t->wow_context,required);
     if (r->is_compat) {
-        saved.eip=r->rip; saved.eflags=r->rflags;
+        saved.eip=r->rip; saved.eflags=process_read_flags(r);
         saved.eax=r->gpr[0]; saved.ecx=r->gpr[1]; saved.edx=r->gpr[2]; saved.ebx=r->gpr[3];
         saved.esp=r->gpr[4]; saved.ebp=r->gpr[5]; saved.esi=r->gpr[6]; saved.edi=r->gpr[7];
         saved.cs=r->cs; saved.ss=r->ss; saved.ds=r->ds; saved.es=r->es; saved.fs=r->fs; saved.gs=r->gs;
@@ -192,7 +192,7 @@ static unsigned get_thread_context(uint64_t handle, uintptr_t address)
             if (flags&1) {
                 ctx.cs=r->cs;
                 ctx.ss=r->ss;
-                ctx.eflags=r->rflags;
+                ctx.eflags=process_read_flags(r);
                 ctx.gpr[4]=r->gpr[4];
                 ctx.rip=r->rip;
             }

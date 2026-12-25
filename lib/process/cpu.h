@@ -6,7 +6,7 @@
 #ifdef EXECUTE_PULMU_CPU
 /* The Windows register file is also the live execution frame. A host
  * callback can save the architectural context without saving private
- * address translations. Only RFLAGS has a different host encoding. */
+ * address translations. RFLAGS is packed only for host consumers. */
 typedef struct {
     union {
         uint64_t frame[128];
@@ -21,7 +21,7 @@ typedef struct {
             uint64_t segment_bases[4], stop, fault, locks, lock_mask;
         };
     };
-    uint64_t rflags, xcr0;
+    uint64_t xcr0;
     uint32_t is_compat;
     uint64_t tls_base[1];
     uint32_t tls_limit[1], tls_flags[1];
@@ -46,8 +46,23 @@ PULMU_SLOT(segment_bases,120);
 PULMU_SLOT(stop,124);
 PULMU_SLOT(locks,126);
 PULMU_SLOT(lock_mask,127);
-PULMU_SLOT(rflags,128);
+PULMU_SLOT(xcr0,128);
 #undef PULMU_SLOT
+
+/* Host services need the packed flags only for thread contexts and
+ * exception dispatch. Keep arithmetic flags split between calls. */
+static inline uint64_t process_read_flags(const process_regs *r) {
+    static const unsigned bits[6]={0,2,4,6,7,11};
+    uint64_t value=r->other_flags;
+    for (unsigned i=0;i<6;i++) value |= r->arithmetic[i]<<bits[i];
+    return value;
+}
+
+static inline void process_write_flags(process_regs *r,uint64_t value) {
+    static const unsigned bits[6]={0,2,4,6,7,11};
+    for (unsigned i=0;i<6;i++) r->arithmetic[i]=(value>>bits[i])&1;
+    r->other_flags=value&~UINT64_C(0x8d5);
+}
 
 typedef struct {
     unsigned access, insn;
@@ -99,5 +114,7 @@ typedef struct kw_cpu process_cpu;
 #define cpu_load_segment kw_x64_load_segment
 #define cpu_set_root kw_set_pgd
 #define cpu_flush kw_flush_tlb_range
+static inline uint64_t process_read_flags(const process_regs *r) { return r->rflags; }
+static inline void process_write_flags(process_regs *r,uint64_t value) { r->rflags=value; }
 #endif
 #endif

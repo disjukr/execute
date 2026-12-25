@@ -185,7 +185,6 @@ extern uint64_t pulmu_epoch(void);
 
 static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *offset)
 {
-    static const unsigned bits[6]={0,2,4,6,7,11};
     struct guest_thread *thread=active;
     uint64_t *f=r->frame;
     /* The version is stable under the process mapping read lease,
@@ -194,8 +193,6 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
         __builtin_memset(thread->page_tags,0,sizeof(thread->page_tags));
         thread->page_version=mapping_version;
     }
-    for (unsigned i=0;i<6;i++) f[17+i]=(r->rflags>>bits[i])&1;
-    f[23]=r->rflags&~UINT64_C(0x8d5);
     f[71]=0x00330023;
     f[126]=(uintptr_t)&pulmu_memory_locks[0][0];
     f[127]=(PULMU_STRIPES-1)*sizeof(pulmu_memory_locks[0]);
@@ -250,8 +247,6 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
         reason=0;
     }
     thread->executing=NULL;
-    r->rflags=f[23];
-    for (unsigned i=0;i<6;i++) r->rflags|=f[17+i]<<bits[i];
     cpu->ev=(process_event){0};
     switch (reason) {
     case 0: return CPU_BUDGET;
