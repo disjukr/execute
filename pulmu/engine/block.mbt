@@ -24,6 +24,7 @@ priv struct Block {
   mut trips : UInt64
   mut samples : Int32
   mut taken : Int32
+  mut indirect : @ir.BranchHistory?
 }
 
 ///|
@@ -138,6 +139,7 @@ fn Snapshot::build(self : Snapshot, pc : UInt64, count : Ref[Int32]) -> Block {
     check_at: 64,
     trips: 0UL,
     taken: 0,
+    indirect: None,
   }
 }
 
@@ -153,7 +155,14 @@ fn Block::observe(
       if first && self.exit is Return {
         image.history.note_return()
       }
-      image.history.observe_indirect(self.tail, pc)
+      // A tail shared by overlapping entry windows has one live
+      // history. Keep the cell, never a copy of its two targets.
+      if self.indirect is Some(cell) {
+        cell.observe(pc)
+      } else {
+        image.history.observe_indirect(self.tail, pc)
+        self.indirect = image.history.history(self.tail)
+      }
     }
     Branch(_, dst) if self.samples < 255 => {
       self.samples += 1

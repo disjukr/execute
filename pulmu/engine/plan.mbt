@@ -92,7 +92,9 @@ fn finish(pc : UInt64, left : UInt64, reason : UInt64) -> Unit {
     }
     plan.batching = false
   }
-  if plan.tracked && n >= block.size && n % block.size == 0UL && reason <= 1UL {
+  if plan.tracked &&
+    reason <= 1UL &&
+    (n == block.size || (n > block.size && n % block.size == 0UL)) {
     block.observe(selected.val.unwrap().image.unwrap(), pc, plan.visits == 0)
   }
   if plan.trace && plan.tracked {
@@ -104,7 +106,9 @@ fn finish(pc : UInt64, left : UInt64, reason : UInt64) -> Unit {
 ///|
 #export_name("finishBlock")
 pub fn finish_block(pc : UInt64, left : UInt64, reason : UInt64) -> Unit {
-  finish(pc, left, reason)
+  if plan.current is Some(_) {
+    finish(pc, left, reason)
+  }
   plan.pc = pc
   plan.stop = reason
 }
@@ -119,7 +123,9 @@ pub fn plan_block(
   left : UInt64,
   threshold : Int32,
 ) -> UInt64 {
-  finish(pc, left, 0UL)
+  if plan.current is Some(_) {
+    finish(pc, left, 0UL)
+  }
   let page = selected.val.unwrap()
   let image = page.image.unwrap()
   guard pc - page.base < 4096UL else { return 1UL }
@@ -130,6 +136,36 @@ pub fn plan_block(
     return 22UL
   }
   let existing = image.block(offset)
+  // A prepared tape remains owned by this snapshot through its last
+  // instruction. A single trip needs no retained plan once its branch
+  // evidence is complete. Keep first-sweep and shared heat boundaries
+  // on the same path as a cold visit.
+  if tracked && existing is Some(b) && b.words.length() != 0 && b.batch is None {
+    let count = b.count.val
+    if count != INSTALLED &&
+      (
+        threshold == 0 ||
+        (
+          count != 1 &&
+          count < threshold &&
+          (!plan.shared_heat || count < b.check_at)
+        )
+      ) {
+      if count != COMPILING && (threshold > 0 || count < PREPARE_AFTER) {
+        b.count.val = count + 1
+      }
+      if plan.trace ||
+        b.exit is (Return | Indirect(_)) ||
+        (b.samples < 255 && b.exit is Branch(_, _)) {
+        plan.current = Some(b)
+        plan.tracked = true
+        plan.remaining = left
+        plan.visits = count
+      }
+      return (b.words.length().to_uint64() << 32) |
+        words_pointer(b.words).reinterpret_as_uint().to_uint64()
+    }
+  }
   let cell = match existing {
     Some(b) => b.count
     None =>
@@ -260,6 +296,9 @@ pub fn defer_jit(base : UInt64, pc : UInt64, pending : Bool) -> Unit {
     if pending {
       cell.val = COMPILING
     } else if cell.val == COMPILING {
+      // A cancelled cold request must pass through first-use discovery
+      // again, even when it populated a dispatch line while pending.
+      unlink(pc)
       cell.val = 0
     }
   } else if pending {

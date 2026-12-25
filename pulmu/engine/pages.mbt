@@ -27,7 +27,8 @@ priv struct Page {
   mut dependencies : Bool
   borrowed : Array[UInt64]
   mut interpreted : Bool
-  mut exit_pc : UInt64?
+  mut has_exit : Bool
+  mut exit_pc : UInt64
 }
 
 ///|
@@ -53,7 +54,8 @@ fn ensure_page(base : UInt64, epoch : UInt64) -> Page {
     dependencies: false,
     borrowed: [],
     interpreted: false,
-    exit_pc: None,
+    has_exit: false,
+    exit_pc: 0UL,
   }
   pages[base] = p
   p
@@ -101,6 +103,7 @@ pub fn select_page(base : UInt64) -> Bool {
 }
 
 ///|
+#inline
 fn Snapshot::block(self : Snapshot, offset : Int32) -> Block? {
   if offset >= 0 && offset < 4096 && self.groups[offset >> 7] is Some(group) {
     group[offset & 127]

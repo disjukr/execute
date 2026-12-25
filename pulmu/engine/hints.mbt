@@ -70,7 +70,7 @@ pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
     v.val >= heat - 1 &&
     v.val <= heat
   }
-  if page.exit_pc is Some(exit) && private_edge(exit) {
+  if page.has_exit && private_edge(page.exit_pc) {
     return -1
   }
   starts.push(root)

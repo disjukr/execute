@@ -66,15 +66,12 @@ pub fn miss(previous : UInt64, pc : UInt64, epoch : UInt64) -> Unit {
 ///|
 /// A linked Tier 0 entry must have executed on this snapshot already.
 /// The first call goes through the host to look for AOT or host blocks.
+/// Refill checks the visit cell. Cancellation, installation and eviction
+/// unlink that PC. The planner reads the live threshold on entry and
+/// returns a zero-length promotion without changing the previous frame.
 #export_name("selectWarm")
 pub fn select_warm(slot : Int32) -> Int32 {
-  guard warmup.val >= 0 &&
-    warm[slot] is Some(page) &&
-    page.image is Some(_) &&
-    page.visits.get(links[slot * LINE]) is Some(cell) &&
-    cell.val != 0 &&
-    cell.val != INSTALLED &&
-    (warmup.val == 0 || cell.val < warmup.val) else {
+  guard warmup.val >= 0 && warm[slot] is Some(page) && page.image is Some(_) else {
     return -1
   }
   selected.val = Some(page)
@@ -98,7 +95,8 @@ fn complete(page : Page, n : UInt64, linked : Bool, sweep : Bool) -> Bool {
     }
   }
   if n != 0UL && sweep && plan.stop == 1UL {
-    page.exit_pc = Some(plan.pc)
+    page.exit_pc = plan.pc
+    page.has_exit = true
   }
   if plan.stop == 22UL {
     if n == 0UL {
@@ -158,13 +156,14 @@ pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
 #export_name("continuation")
 pub fn continuation(pc : UInt64, sweep : Bool) -> UInt64 {
   guard pages.get(pc & 0xfffffffffffff000UL) is Some(page) else { return pc }
-  if sweep && page.exit_pc is Some(at) {
-    return at
+  if sweep && page.has_exit {
+    return page.exit_pc
   }
   if edge[1] == pc && edge[2] == page.epoch && edge[0] != pc {
     return edge[0]
   }
-  if page.exit_pc is Some(at) &&
+  let at = page.exit_pc
+  if page.has_exit &&
     pages.get(at & 0xfffffffffffff000UL) is Some(other) &&
     other.epoch == page.epoch &&
     other.visits.get(at) is Some(site) &&
