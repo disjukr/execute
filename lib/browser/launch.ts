@@ -254,6 +254,7 @@ export type PulmuEvent = {group:number; pid:number} & (
        unaligned?:number; split?:number; tagHits?:number; readWriteHits?:number; pageFaults?:number;
        codeWrites?:number; samePage?:number; sameStripe?:number; readLocks?:number};
      edges?:{source:string;target:string;tier:number;samples:number;retired:number}[];
+     hostWaits?:{operation:string;calls:number;ms:number;maxMs:number}[];
      /** Asynchronous baseline requests per CPU. Delivery includes queue
       * and compilation. Link delay includes time parked after receipt. */
      baseline?:{worker:number;module:number;received:number;installed:number;failed:number;

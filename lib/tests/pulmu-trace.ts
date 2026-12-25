@@ -49,6 +49,7 @@ export function collectPulmu(target: object) {
           ...(t.baseline && {baseline:t.baseline}),
           ...(t.timings && {timings:t.timings}),
           ...(details.get(thread)?.usage && {usage:details.get(thread)?.usage}),
+          ...(details.get(thread)?.hostWaits && {hostWaits:details.get(thread)?.hostWaits}),
           ...(t.transfers && {transfers:t.transfers,edges:details.get(thread)?.edges}),
           entries:entries.length,charged:String(t.charged),retired:String(t.retired),attributed:String(attributed)};
       });

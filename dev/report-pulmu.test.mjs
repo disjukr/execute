@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -19,6 +20,75 @@ function report(...args) {
   return JSON.parse(execFileSync(process.execPath,[join(import.meta.dirname,"report-pulmu.mjs"),"--json",...args],
     {encoding:"utf8",windowsHide:true,stdio:"pipe"}));
 }
+
+test("CPU trace reports completed broker waits per operation and keeps them with the detailed snapshot", async t=>{
+  // Exercise the actual classic worker with a synchronous mailbox. Mapping
+  // reacquisition takes 20ms and is deliberately outside the broker time.
+  const source=readFileSync(new URL("../lib/browser/process-worker.js",import.meta.url),"utf8");
+  for (const tracePulmu of [false,true]) {
+    const data={cpuCompiler:true,tracePulmu,tid:9,mailbox:new SharedArrayBuffer(288),
+      userTime:new SharedArrayBuffer(16),jitNotifications:new SharedArrayBuffer(4),
+      keyGeneration:new SharedArrayBuffer(4),windowGeneration:new SharedArrayBuffer(4)};
+    const replies=new Int32Array(data.mailbox), target={}, trace=collectPulmu(target);
+    const reports=[];
+    let now=0, finished=false;
+    const start=runInNewContext(source+"\nonmessage",{
+      importScripts(){},close(){},RPC_PROCESS_TERMINATE:7,
+      performance:{now:()=>now},createPulmuBaselineClient(){return {};},
+      ProcessExecution:class {
+        acquire(){now+=20;}
+        release(){}
+      },
+      postMessage(event) {
+        if(event.kind==="request") {
+          now+=event.message.delay;
+          Atomics.store(replies,0,1);
+        } else if(event.kind==="pulmuStats") {
+          const row=structuredClone({...event,group:1,pid:4,tid:9});
+          reports.push(row);
+          trace(row);
+        } else if(event.error) assert.fail(event.error);
+      },
+      runExecutable(_module,_file,_print,{request,jit,timing}) {
+        assert.equal(!!jit.traceCpu,tracePulmu);
+        assert.equal(!!timing.waits,tracePulmu);
+        timing.resume();
+        const send=entries=>jit.traceCpu?.({kind:"pulmuStats",calls:1n,retired:1n,
+          charged:1n,cycleRetired:0n,precompiledRetired:0n,builtinCalls:0n,misses:0n,
+          entries,timings:Array.from({length:21},()=>({samples:0,ns:0}))});
+        // A local cache hit needs no broker round trip.
+        request({op:"getKeyboardState",key:1});
+        request({op:"fileOpen",path:"ignore",delay:8});
+        request({op:"fileOpen",path:"different",delay:2});
+        request({op:42,delay:17});
+        send([]);
+        request({op:"fileOpen",path:"later",delay:9});
+        send(undefined);
+        assert.equal(timing.elapsed(),0);
+        finished=true;
+      },
+    });
+    await start({data});
+    assert(finished);
+    if(!tracePulmu) {
+      assert.equal(reports.length,0);
+      continue;
+    }
+    const waits=[{operation:"broker/fileOpen",calls:2,ms:10,maxMs:8},
+      {operation:"broker/42",calls:1,ms:17,maxMs:17}];
+    assert.equal(reports.length,2);
+    assert.deepEqual(reports[0].hostWaits,waits);
+    assert.equal(reports[1].hostWaits,undefined);
+    const snapshot=target.pulmuSnapshot();
+    const [{thread,hostWaits}]=snapshot.threads;
+    assert.deepEqual(hostWaits,waits);
+    const path=join(fixture(t),"worker-waits.json");
+    writeFileSync(path,JSON.stringify(snapshot));
+    assert.deepEqual(report("--trace",path,"--timings").hostWaits,[
+      {thread,...waits[1],meanMs:17},{thread,...waits[0],meanMs:5},
+    ]);
+  }
+});
 
 test("linked timing estimates use local clock cost and leave unsampled images unpriced", t=>{
   const path=join(fixture(t),"trace.json");
