@@ -268,7 +268,7 @@ fn precise(
   }
   let f = format(dst, ctrl, sse)
   if op == CMP || op == UCMP {
-    let inputs = if !sse && (a.nan() || b.nan()) {
+    let inputs = if a.nan() || b.nan() {
       (fa | fb) & DENORMAL.lnot()
     } else {
       fa | fb
@@ -293,8 +293,8 @@ fn precise(
     let invalid = unsupported || a.signaling() || b.signaling()
     return (lo, hi | (invalid.to_uint64() << 16))
   }
-  let priority = !sse &&
-    ((op == DIV && b.exp == ZERO) || (op == SQRT && a.neg && a.exp != ZERO))
+  let priority = (op == DIV && b.exp == ZERO) ||
+    (op == SQRT && a.neg && a.exp != ZERO)
   if !sse &&
     !priority &&
     op != COPY &&
@@ -321,8 +321,9 @@ fn precise(
     } else {
       flags
     }
-  } else if priority {
-    // Invalid square root and division by zero precede the input DE.
+  } else if priority || (sse && (a.nan() || b.nan())) {
+    // An invalid square root, division by zero, or NaN selection
+    // takes precedence over a denormal operand in the same lane.
     flags
   } else if !sse && dst != EXT {
     // FST and the integer stores do not signal a denormal operand.
@@ -343,8 +344,7 @@ fn precise(
       }
       let flush = sse &&
         (ctrl & 0x8000) != 0 &&
-        result.exp != ZERO &&
-        result.exp < 1 - f.limit
+        ((raised & UNDERFLOW) != 0 || (result.exp != ZERO && result.exp < 1 - f.limit))
       if flush {
         raised = raised | UNDERFLOW | INEXACT
       }

@@ -24,7 +24,7 @@
 | `alu`, `intops`, `ops*`, `jit/{alu,intx,flags}` | [산술](ir/arithmetic.mbt)·[시프트](ir/shift.mbt)·[나눗셈](ir/divide.mbt), [Tier 0 ALU](backend/wasm/tier0_alu.mbt) | `partial registers and shift counts`, `narrow carry chains` |
 | `segment`, `ctrl`, `jit/branch` · 0001 | [세그먼트](ir/segments.mbt)와 [원거리 분기](ir/lift.mbt)에서 모드 변경 전에 실행 영역을 닫는다. | `far transfers terminate`, `relocatable code preserves RIP`, `live CS limit` |
 | 0020 | [역방향 분석](engine/block.mbt)에서 Carry 소비까지 필요한 명령 수를 구한다. 짧은 예산은 현재 명령의 플래그를 남긴다. | `Tier 0 forwards carry`, `elides only flags` |
-| `simd_ops`, `sse_avx`, `jit/{mmx,vec,vecf,vech}` · 0021 | [VEX](ir/vex.mbt), [정수 벡터](backend/wasm/simd.mbt), [부동소수점](backend/wasm/float4.mbt), [Tier 0 벡터](backend/wasm/tier0_vector.mbt) | `VEX packed`, `MMX refers to physical`, `packed arithmetic`, `f32x4` |
+| `simd_ops`, `sse_avx`, `jit/{mmx,vec,vecf,vech}` · 0021 | [VEX](ir/vex.mbt), [정수 벡터](backend/wasm/simd.mbt), [부동소수점](backend/wasm/float4.mbt), [Tier 0 벡터](backend/wasm/tier0_vector.mbt) | `VEX packed`, `MMX refers to physical`, `packed arithmetic`, `f32x4`, [실제 x86-64 상태](../lib/tests/pulmu-sse.mjs)와 양쪽 모드의 참조 실행기·Tier 0~3 산술 결과 및 MXCSR 비교 |
 | `state`, `x87`, `jit/x87` | [스택](ir/fpu_stack.mbt)·[환경](ir/fpu_state.mbt), [수치 연산](x86/fp), [한 묶음의 실행](backend/wasm/x87.mbt) | `native 80-bit snapshots`, `masked x87 groups`와 아래 x87 표 |
 | `jit/{common,emit,mem}`과 `src/emu/{kwemu,jitcore}` | [등록](engine/registry.mbt)·[호출](engine/dispatch.wat), [프레임](engine/frame.wat), [메모리](engine/memory.wat), [JIT](backend/wasm/region.mbt) | `dispatcher passes origin`, `common entry ABI`, `aliased`, `live epoch` |
 

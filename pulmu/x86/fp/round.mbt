@@ -76,8 +76,20 @@ fn rounded(
   }
   if lost != 0UL {
     flags = flags | INEXACT
-    if tiny && sig < TOP {
-      flags = flags | UNDERFLOW
+    if tiny {
+      // Detect tininess after precision rounding with an unrestricted
+      // exponent. Gradual underflow uses a coarser spacing, so
+      // a result packed as the smallest normal can still signal UE.
+      if sig < TOP {
+        flags = flags | UNDERFLOW
+      } else {
+        let (full, tail) = shift(h, l, cut)
+        if e < min - 1 ||
+          full != (0xffffffffffffffffUL >> cut) ||
+          !up(f.mode, neg, tail, true) {
+          flags = flags | UNDERFLOW
+        }
+      }
     }
   }
   (normalized(neg, exp, sig), flags)
