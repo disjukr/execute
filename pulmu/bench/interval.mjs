@@ -80,6 +80,8 @@ function decodePart(value) {
 
 export function decodeRecording(value) {
   requireField(value.version === 1 && value.abi === ABI && typeof value.wide === "boolean", "version or mode");
+  if (value.retiredBefore !== undefined)
+    requireField(typeof value.retiredBefore === "string" && /^(0|[1-9]\d*)$/.test(value.retiredBefore), "stage position");
   requireField(Array.isArray(value.parts) && value.parts.length >= 1 && value.parts.length <= 2, "part count");
   const parts = value.parts.map(decodePart);
   if (parts.length > 1) requireField(eventStops.includes(parts[0].stop), "missing host transition");

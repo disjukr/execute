@@ -6,7 +6,7 @@ import {recordSlice} from "../pulmu/bench/record.mjs";
 
 // Inlined only into the selected test server's in-memory runner. A recording
 // consumes part of the existing instruction budget. Never run the prefix twice.
-function recordProcess(name, image, compiler, execution, space, maximum, images, tid, control) {
+function recordProcess(name, image, compiler, execution, space, maximum, images, tid, control, spacing) {
   if (!control) throw Error("Missing recording control");
   const stages = ["","unity","loading","driving"];
   // A shared cap bounds both work and memory, even with many guest
@@ -20,9 +20,18 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
       postMessage({kind:name,sample});
   }
   const session = {};
-  let next = 0, range, pending;
+  let current = 0, position = 0n, due = 0n, next = 0, range, pending;
+  function charge(retired) {
+    position += retired;
+    return retired;
+  }
   return function run(machine, frame, budget, compat, advanced, epoch) {
     const stage = Atomics.load(control,0);
+    if (current !== stage) {
+      current = stage;
+      position = due = 0n;
+      next = 0;
+    }
     const state = machine.frame;
     const ready = !advanced && !state[STOP] && budget > 0n;
     const previous = pending;
@@ -34,7 +43,7 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
     let sample;
     if (resumed) {
       sample = previous.sample;
-    } else if (stage && ready && budget >= 256n && performance.now() >= next &&
+    } else if (stage && ready && budget >= 256n && position >= due && performance.now() >= next &&
         Atomics.load(control,stage * 3 - 2) < 128 &&
         (Atomics.load(control,stage * 3 - 1) < 16 || Atomics.load(control,stage * 3) < 4)) {
       if (!range) {
@@ -44,10 +53,10 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
       const pc = state[PC];
       if (range && pc >= range.base && pc < range.end && Atomics.add(control,stage * 3 - 2,1) < 128) {
         sample = {version:1, abi:ABI, image, rva:Number(pc - range.base),
-          stage:stages[stage], thread:String(tid), wide:!compat, parts:[]};
+          stage:stages[stage], thread:String(tid), retiredBefore:String(position), wide:!compat, parts:[]};
       }
     }
-    if (!sample) return machine.run(budget, advanced, epoch);
+    if (!sample) return charge(machine.run(budget, advanced, epoch));
     const {retired, stop, slice} = recordSlice(compiler, {
       space, frame, maximum, execution, longMode:!compat, session,
       lock:state[LOCK], lockMask:state[LOCK_MASK], versionedLocks:true,
@@ -59,10 +68,17 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
     } else if (sample.parts.length) {
       submit(stage,sample);
     }
-    const delay = stage === 2 ? 1200 : 450;
-    next = performance.now() + (slice && slice.retired >= 256 ? delay : 170);
-    if (stop || retired === budget) return retired;
-    return retired + machine.run(budget - retired);
+    // Spread A01 samples across the guest work in each phase. Host
+    // speed, trace overhead and time spent asleep should not use up the
+    // sample cap early. A resumed service always bypasses this gate.
+    if (slice && slice.retired >= 256 && stage >= 2) {
+      due = position + BigInt(spacing[stage-2]);
+      next = 0;
+    } else {
+      next = performance.now() + (slice && slice.retired >= 256 ? 450 : 170);
+    }
+    if (stop || retired === budget) return charge(retired);
+    return charge(retired + machine.run(budget - retired));
   };
 }
 
@@ -100,7 +116,12 @@ function receive(name, game) {
   };
 }
 
-export function instrumentRecording(runtime, assets, game) {
+export function instrumentRecording(runtime, assets, game, {
+  loading = 500_000_000, driving = 100_000_000,
+} = {}) {
+  const spacing = [loading,driving];
+  if (spacing.some(n => !Number.isSafeInteger(n) || n <= 0))
+    throw new RangeError("Expected a positive instruction interval");
   const name = randomUUID();
   const image = game === "tm" ? "tmforever.exe" : "unityplayer.dll";
   let target = "run.js";
@@ -111,7 +132,8 @@ export function instrumentRecording(runtime, assets, game) {
   }
   const anchor = "const instances = new Map();";
   edit(anchor,anchor+"\n"+recordSlice+"\nconst record=("+recordProcess+")("+
-    JSON.stringify(name)+","+JSON.stringify(image)+",compiler,execution,space,maximum,traceImages,options.tid,options.recordControl);");
+    JSON.stringify(name)+","+JSON.stringify(image)+",compiler,execution,space,maximum,traceImages,options.tid,options.recordControl,"+
+    JSON.stringify(spacing)+");");
   // Let all initial slice entries reach the sampler, even on warm pages.
   edit("if (!trace && machine.warmChain) {","if (false) {");
   edit("try { retired = machine.run(budget, advanced, epoch); }",

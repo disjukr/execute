@@ -158,6 +158,7 @@ export function replay(module, sample, {rounds=9, edges=true, transfers=false, m
   const descriptions = parts.map(p=>describePart(p,wide));
   const result = {image:sample.image, rva:sample.rva, stage:sample.stage, wide, memory, observed,
     response:boundary(parts), parts:[], retired:0, timings:[]};
+  if (sample.retiredBefore !== undefined) result.retiredBefore = sample.retiredBefore;
   for (const [i,part] of parts.entries()) {
     const desc = descriptions[i];
     const row = {retired:part.retired, stop:part.stop, distinct:desc.distinct,

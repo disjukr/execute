@@ -319,7 +319,12 @@ pnpm replay:pulmu --runtime build/pulmu-process --rounds 12 --out build/unity-co
 
 Add `--record-pulmu` to a [fixed A01 drive](../dev/README.md#fixed-a01-drive)
 using `--tm-engine worker --tm-roundtrip --tm-fixed-step --out build/a01-capture`.
-Select course loading or driving separately.
+The recorder spaces regular samples on each worker by 500 million retired guest
+instructions during course loading and by 100 million while driving.
+Each stage starts a fresh counter. A sample waits for an eligible instruction
+in the game executable. Immediate service responses are kept with their
+requests. The optional `retiredBefore` field gives the worker's
+position in that stage. Select course loading or driving separately.
 
 ```sh
 pnpm replay:pulmu --runtime build/pulmu-process --stage loading build/a01-capture/segments
