@@ -1732,7 +1732,9 @@ export class PagedCpu {
   // shared module from replacing it on the next delivery.
   #recover(base, region, pc, elapsed, split, retry, expression, skipped) {
     const entry = region.entries.get(pc);
-    if (!entry || (split ? entry.tier > 2 : entry.tier < 2 && !entry.bound)) return;
+    // A deoptimizing Tier 3 update loop can take the same recurrent
+    // split as Tier 2. The repair keeps the original installation rank.
+    if (!entry || (!split && entry.tier < 2 && !entry.bound)) return;
     // A two-page body already checks both mappings. A later operand
     // fault in an x87 expression only needs precise instruction replay.
     if (entry.splitRepair && split && expression === undefined) return;

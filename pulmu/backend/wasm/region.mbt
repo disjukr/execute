@@ -612,9 +612,20 @@ pub fn emit(
   } else {
     blocks
   }
-  // An observed promotion still has a live interpreter for splits and
-  // short tails. Offline and unprofiled code keeps full split handlers.
-  let short_access = paged && deopt && (!optimize || outline)
+  fn has_store(block : @cfg.Block) -> Bool {
+    block.steps.any(s => !s.barrier && !s.stores.is_empty())
+  }
+  // A one-block loop that updates memory can hold its stripe until
+  // the publication bound even before branch weights are available.
+  // Only opt into replay when the caller has provided a deopt target.
+  let updates = optimize &&
+    !outline &&
+    versioned &&
+    series is None &&
+    blocks.length() == 1 &&
+    blocks[0].successors.contains(blocks[0].pc) &&
+    has_store(blocks[0])
+  let short_access = paged && deopt && (!optimize || outline || updates)
   // Changes to segment descriptors terminate a region. Check the
   // selected bases and limit once on every entry, including linked
   // labels. A short isolated transfer rarely pays for a base guard.
@@ -640,9 +651,6 @@ pub fn emit(
     None
   }
   let mapped = span is Some(_)
-  fn has_store(block : @cfg.Block) -> Bool {
-    block.steps.any(s => !s.barrier && !s.stores.is_empty())
-  }
   let across = paged &&
     image is Some(source) &&
     blocks.any(b => b.pc - source.base >= 4096UL)
