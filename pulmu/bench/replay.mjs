@@ -53,13 +53,17 @@ function ahead(module, part, roots, wide, maximum) {
 function bind(module, part, wide, tier, desc, trace, mode="checked", observed=false, countPages=false) {
   const {config,pages,calls:lookups} = memoryFor(module,part,wide,mode,countPages);
   const label = tier === -1 ? "Reference" : "Tier "+tier;
-  let installed = 0;
+  let installed = 0, compiled = 0, emittedBytes = 0;
   const cpu = tier === -1 ? new ReferenceCpu(config) : new PagedCpu(module,{
     ...config, tier, trace, deopt:true,
     ...(observed && (tier === 1 || tier === 2) && {follow:"observed",warmup:2}),
     pages:tier === 3 ? ahead(module,part,desc.roots,wide,config.maximum) : undefined,
     onInstall:({tier:actual}) => { if (actual === tier) ++installed; },
-    onCompile:tier === 3 ? ({pc}) => {throw Error("Dynamic compilation in AOT replay at "+hex(pc));} : undefined,
+    onCompile:({pc,size}) => {
+      if (tier === 3) throw Error("Dynamic compilation in AOT replay at "+hex(pc));
+      ++compiled;
+      emittedBytes += size;
+    },
   });
   function reset() {
     cpu.frame.set(part.before);
@@ -136,7 +140,7 @@ function bind(module, part, wide, tier, desc, trace, mode="checked", observed=fa
   }
   function metrics() {
     const {calls,retired,tier2Retired,precompiledRetired,repairs} = cpu.counters();
-    return {installed, calls:Number(calls), jit:Number(retired), tier2:Number(tier2Retired),
+    return {installed, compiled, emittedBytes, calls:Number(calls), jit:Number(retired), tier2:Number(tier2Retired),
       aot:Number(precompiledRetired), repairs:Number(repairs)};
   }
   function traffic() {
