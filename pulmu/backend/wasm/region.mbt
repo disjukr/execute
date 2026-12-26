@@ -1686,8 +1686,15 @@ pub fn emit(
   c.publish_word()
   let mut outputs = 0
   for slot, changed in dirty {
-    if changed > 0 && !c.in_frame(slot) {
-      c.save(slot, VALUE + slot)
+    // Raw IR includes complete stack rotations for FLD and FSTP. A
+    // fused expression can leave most physical cells untouched. Only
+    // an allocated local can hold a change on any emitted path.
+    let id = VALUE + slot
+    if changed > 0 &&
+      !c.in_frame(slot) &&
+      id < c.locals.length() &&
+      c.locals[id] >= 0 {
+      c.save(slot, id)
       outputs += 1
     }
   }
