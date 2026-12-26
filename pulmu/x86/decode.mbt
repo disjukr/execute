@@ -718,8 +718,11 @@ fn[S : Encoding] Reader::opcode(
             Unary(if group(m) == 0 { Inc } else { Dec }, r.rm(m, short)),
             short,
           )
-        2 | 4 if b == 0xff && stack != 16 =>
-          r.done(Indirect(r.rm(m, stack), group(m) == 2), stack)
+        2 | 4 if b == 0xff && (long_mode || stack != 16) => {
+          // As for E8/E9, a near target in long mode is a full RIP.
+          let bits = if long_mode { 64 } else { stack }
+          r.done(Indirect(r.rm(m, bits), group(m) == 2), bits)
+        }
         5 if b == 0xff => {
           guard r.rm(m, w) is Mem(addr) else { raise Invalid }
           r.done(FarJump(addr), w)

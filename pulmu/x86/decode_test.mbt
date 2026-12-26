@@ -42,6 +42,19 @@ test "REX is effective only immediately before the opcode" {
 }
 
 ///|
+test "operand overrides preserve full near targets in long mode" {
+  let call = @x86.decode(b"\x66\xff\xd1", 0)
+  assert_eq(call.op, Indirect(Reg(1), true))
+  assert_eq(call.bits, 64)
+  let jump = @x86.decode(b"\x66\x41\xff\xe2", 0)
+  assert_eq(jump.op, Indirect(Reg(10), false))
+  assert_eq(jump.bits, 64)
+  assert_eq(@x86.decode(b"\x66\xff\x10", 0).bits, 64)
+  assert_eq(@x86.decode(b"\x66\xff\x30", 0).bits, 16)
+  assert_eq(@x86.decode(b"\xff\xd1", 0, long_mode=false).bits, 32)
+}
+
+///|
 test "RIP relative, no base, extended index, negative disp8" {
   let rip = @x86.decode(b"\x4c\x8d\x05\xfc\xff\xff\xff", 0)
   let addr : @x86.Address = {
