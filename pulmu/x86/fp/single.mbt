@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Return the exact, normal binary32 operand (or signed zero). -1 is
+/// a NaN pattern, never an accepted input. Checking the low bits avoids
+/// rounding an extended register or an integer before the operation.
+fn single_input(kind : Int32, lo : UInt64, hi : UInt64) -> Int32 {
+  match kind {
+    EXT => {
+      let e = hi.to_int() & 32767
+      let sign = (hi.to_int() << 16) & 0x80000000
+      if e == 0 && lo == 0UL {
+        return sign
+      }
+      if e < 16257 || e > 16510 || lo < TOP || (lo & 0xffffffffffUL) != 0UL {
+        return -1
+      }
+      sign | ((e - 16256) << 23) | ((lo >> 40).to_int() & 0x7fffff)
+    }
+    F32 => {
+      let magnitude = lo.to_int() & 0x7fffffff
+      if magnitude == 0 || (magnitude >= 0x00800000 && magnitude < 0x7f800000) {
+        lo.to_int()
+      } else {
+        -1
+      }
+    }
+    I16 | I32 => {
+      let n = if kind == I16 { lo.to_int() << 16 >> 16 } else { lo.to_int() }
+      if n < -16777216 || n > 16777216 {
+        return -1
+      }
+      @float.Float::from_int(n).reinterpret_as_uint().reinterpret_as_int()
+    }
+    F64 => {
+      let sign = (lo >> 32).to_int() & 0x80000000
+      let e = (lo >> 52).to_int() & 2047
+      if lo << 1 == 0UL {
+        return sign
+      }
+      if e < 897 || e > 1150 || (lo & 0x1fffffffUL) != 0UL {
+        return -1
+      }
+      sign | ((e - 896) << 23) | ((lo >> 29).to_int() & 0x7fffff)
+    }
+    _ => -1
+  }
+}
+
+///|
+/// Work in single precision only when both inputs are exactly
+/// representable. x87 keeps the wider exponent range, so a zero from
+/// underflow, a subnormal or an overflow must use the extended path.
+/// The result carries PE and C1 above the low word, or an all-ones
+/// sentinel if there is no usable result.
+fn x87_single(op : Int32, a : Int32, b : Int32) -> UInt64 {
+  let x = @float.Float::reinterpret_from_int(a)
+  let y = @float.Float::reinterpret_from_int(b)
+  let z = match op {
+    ADD => x + y
+    SUB => x - y
+    MUL => x * y
+    DIV => x / y
+    _ => x.sqrt()
+  }
+  let raw = z.reinterpret_as_uint().to_uint64()
+  let mag = raw & 0x7fffffffUL
+  let ax = a & 0x7fffffff
+  let ay = b & 0x7fffffff
+  if mag == 0UL && (op == ADD || op == SUB || ax == 0 || (op == MUL && ay == 0)) {
+    return raw
+  }
+  if mag <= 0x00800000UL || mag >= 0x7f800000UL {
+    return 0xffffffffffffffffUL
+  }
+  // Each product has at most 48 significant bits. For addition and
+  // subtraction, subtract the larger input before comparing with the
+  // smaller one. A very small addend can even disappear in a double
+  // sum; comparing with that sum would lose PE and C1.
+  let dx = x.to_double()
+  let dy = y.to_double()
+  let dz = z.to_double()
+  let (lhs, rhs) = match op {
+    ADD => if ax >= ay { (dz - dx, dy) } else { (dz - dy, dx) }
+    SUB => if ax >= ay { (dz - dx, -dy) } else { (dz + dy, dx) }
+    MUL => (dz, dx * dy)
+    DIV => (dz * dy, dx)
+    _ => (dz * dz, dx)
+  }
+  if lhs == rhs {
+    return raw
+  }
+  // DIV compares the product to the original dividend. All other
+  // comparisons use the sign of the result. C1 is an increment in
+  // magnitude, including for a negative result.
+  let negative = if op == DIV { a < 0 } else { raw >= 0x80000000UL }
+  let raised = if (lhs > rhs) != negative {
+    INEXACT | INCREMENT
+  } else {
+    INEXACT
+  }
+  raw | (raised.to_uint64() << 32)
+}
+
+///|
+fn x87_binary(
+  desc : Int32,
+  x : UInt64,
+  xh : UInt64,
+  y : UInt64,
+  yh : UInt64,
+  control : UInt64,
+) -> (UInt64, UInt64, Int32) {
+  let op = desc & 31
+  let mut route = 5
+  if (control & 0xf3fUL) == 0x3fUL {
+    let a = single_input((desc >> 5) & 7, x, xh)
+    let b = if op == SQRT { a } else { single_input((desc >> 8) & 7, y, yh) }
+    if a != -1 && b != -1 {
+      let packed = x87_single(op, a, b)
+      if packed != 0xffffffffffffffffUL {
+        let exp = (packed >> 23) & 255UL
+        let high = ((packed >> 16) & 0x8000UL) | (packed >> 32 << 16)
+        if exp == 0UL {
+          return (0UL, high, 6)
+        }
+        return (TOP | (packed << 40), high | (exp + 16256UL), 6)
+      }
+      route = 8
+    } else {
+      route = 7
+    }
+  }
+  let (lo, hi) = precise(desc, x, xh, y, yh, control)
+  (lo, hi, route)
+}

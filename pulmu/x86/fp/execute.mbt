@@ -144,6 +144,10 @@ pub fn x87(
   if (desc & 31) == COPY {
     return x87_copy(desc, x, xh, control)
   }
+  let op = desc & 31
+  if op >= ADD && op <= SQRT {
+    return x87_binary(desc, x, xh, y, yh, control)
+  }
   let (lo, hi) = precise(desc, x, xh, y, yh, control)
   (lo, hi, 4)
 }

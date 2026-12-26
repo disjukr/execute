@@ -1527,7 +1527,9 @@ seconds, so compare performance only with tracing off.
 The `x87` arrays group stack operations by tier, opcode (without memory
 address bits), precision and rounding controls, exception mask, raised
 flags and C1. Path 0 is stack-only work, 1 and 2 are exact loads and
-stores, 3 and 4 are general conversions and arithmetic. Each row with an
+stores, 3 and 4 are general conversions and arithmetic. Path 6 uses
+single-precision arithmetic. Paths 5, 7 and 8 use extended arithmetic
+due to control settings, input encoding or result range. Each row with an
 arithmetic descriptor retains one raw operand pair in hexadecimal. The
 pair table marks consecutive instruction addresses with `adjacent`.
 Counters describe attempts at the status update, before the destination
