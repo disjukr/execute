@@ -488,15 +488,10 @@ fn[S : Encoding] Reader::opcode(
       short,
     )
   }
-  // With MPX disabled the BND prefix on a near control transfer
-  // contributes to its length but has no effect on the branch.
-  let bnd = r.rep == 0xf2 &&
-    ((b >= 0x70 && b <= 0x7f) || b is (0xc2 | 0xc3 | 0xe8 | 0xe9 | 0xeb | 0xff))
-  if r.rep != 0 &&
-    !bnd &&
-    !(r.rep == 0xf3 && (b == 0xc3 || (b == 0x90 && (r.rex & 1) == 0))) {
-    raise Unsupported
-  }
+  // String, VEX and multi-byte opcodes consumed their mandatory
+  // prefixes above. On the remaining legacy forms, REPNE/REP add
+  // to the instruction length but introduce no count or flag update.
+  // LOCK is still checked independently by done().
   if b < 0x40 && (b & 7) < 6 {
     let op = alu(group(b))
     if (b & 4) != 0 {
@@ -595,9 +590,15 @@ fn[S : Encoding] Reader::opcode(
     0xfc | 0xfd => r.done(Direction(b == 0xfd), w)
     0xcc => r.done(System(Breakpoint), w)
     0xcd if r.byte() == 3 => r.done(System(Interrupt3), w)
-    0x63 if long_mode && w == 64 => {
+    0x63 if long_mode => {
       let m = r.byte()
-      r.done(Extend(r.reg(m, 64), r.rm(m, 32), 32, true), 64)
+      let dst = r.reg(m, w)
+      if w == 64 {
+        r.done(Extend(dst, r.rm(m, 32), 32, true), 64)
+      } else {
+        // Without REX.W the source and destination widths match.
+        r.done(Move(dst, r.rm(m, w)), w)
+      }
     }
     0x69 | 0x6b => {
       let m = r.byte()
@@ -612,7 +613,10 @@ fn[S : Encoding] Reader::opcode(
     0x68 => r.done(Push(r.literal(stack)), stack)
     0x6a =>
       r.done(Push(Imm(r.signed(8).to_int64().reinterpret_as_uint64())), stack)
-    0x80 | 0x81 | 0x83 => {
+    0x80 | 0x81 | 0x82 | 0x83 => {
+      if b == 0x82 && long_mode {
+        raise Invalid
+      }
       let m = r.byte()
       let dst = r.rm(m, short)
       let src = if b == 0x83 {
@@ -683,9 +687,6 @@ fn[S : Encoding] Reader::opcode(
     }
     0xfe | 0xff => {
       let m = r.byte()
-      if bnd && !(group(m) is (2 | 4)) {
-        raise Unsupported
-      }
       match group(m) {
         0 | 1 =>
           r.done(
