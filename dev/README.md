@@ -1580,6 +1580,25 @@ distance gain invalidates this score. The displayed speed and distance
 are rounded observations. Agreement does not establish equality of
 internal vehicle state or the exact tick of keyboard consumption.
 
+Pass the `tm.json` files to the comparison tool in launch order. The
+first pair defines A and B. Reverse the order every other pair. Use
+fresh runs with one fixed start and a full menu round trip each time.
+
+```powershell
+node dev/compare-trackmania.mjs build/kw1/tm.json build/worker1/tm.json build/worker2/tm.json build/kw2/tm.json
+```
+
+The tool verifies the CPU policies, settings, game, controls, clock and
+stage sequence. It reports B minus A, B divided by A and the median
+absolute deviation. A win means B took less wall time. `loadMs` spans
+White to ready and `gridMs` spans opponent selection to the starting
+grid. `motionMs` measures the time to confirmed movement from launch.
+`wallMs` measures the fixed drive. Check `hud` for the earliest speed and
+distance differences, the largest spread within each engine and the
+first time the two observed ranges do not overlap. A single pair cannot
+measure repeatability. Run additional pairs before interpreting small
+differences.
+
 Add `--tm-steer` with `--tm-drive-ms` to compare the A01 opening turns.
 The driver sends left and right arrow events on fixed presentation counts.
 `drive.opening` measures the 67 gaps from the first to the 68th delivered

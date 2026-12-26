@@ -87,7 +87,11 @@ const regularSteering=new Map([[11,39],[19,-39],[21,37],[27,-37],[51,37],[57,-37
 const fixedSteering=new Map([[7,39],[14,-39],[17,37],[23,-37],[49,39],[66,-39],[68,37],[86,-37]]);
 const fixedFrames=161;
 
-function frameGaps(frames) {
+export function fixedInputs() {
+  return [...fixedSteering].map(([frame,key])=>({frame,timeMs:1600+40*(frame-1),key}));
+}
+
+export function frameGaps(frames) {
   const gaps=frames.slice(1).map((t,i)=>t-frames[i]).sort((a,b)=>a-b);
   const percentile=q=>gaps[Math.ceil(q*gaps.length)-1] ?? null;
   return {medianMs:percentile(0.5),p90Ms:percentile(0.9),worstMs:gaps.at(-1) ?? null};
