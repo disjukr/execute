@@ -19,7 +19,9 @@ let ready : Array[UInt64] = []
 /// the exact balance stays positive. account() handles the crossing.
 #export_name("chargeShort")
 pub fn charge_short(slot : Int32, n : UInt64) -> Bool {
-  guard n < MIN_TIMED && targets[slot] is Some(entry) && entry.remaining > n else {
+  guard n < @promotion.MIN_TIMED &&
+    targets[slot] is Some(entry) &&
+    entry.remaining > n else {
     return false
   }
   entry.remaining -= n

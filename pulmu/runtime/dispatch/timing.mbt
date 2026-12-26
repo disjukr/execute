@@ -1,76 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// Compare only long executions of the same external PC. Tiny entries
-/// would measure the host clock itself. A limited number of calls also
-/// bounds the cost when a loop suddenly becomes a short path.
-priv struct Trial {
-  baseline : Double
-  budget : UInt64
-  mut goal : UInt64
-  rates : Array[Double]
-  mut skip : Int32
-  mut left : Int32
-  mut retired : UInt64
-  mut ms : Double
-}
-
-///|
-const MIN_TIMED = 8192UL
-
-///|
-fn Trial::new(baseline : Double, budget~ : UInt64 = 0UL) -> Trial {
-  {
-    baseline,
-    budget,
-    goal: 0UL,
-    rates: [],
-    skip: 2,
-    left: 64,
-    retired: 0UL,
-    ms: 0.0,
-  }
-}
-
-///|
-fn Trial::record(t : Trial, count : UInt64, elapsed : Double) -> Unit {
-  t.left -= 1
-  if count < MIN_TIMED || !(elapsed >= 0.0 && elapsed < 50.0) {
-    return
-  }
-  if t.skip > 0 {
-    t.skip -= 1
-    return
-  }
-  t.retired += count
-  t.ms += elapsed
-  if t.retired >= 65536UL && t.ms > 0.0 {
-    t.rates.push(t.ms * 1000000.0 / t.retired.to_double())
-    t.retired = 0UL
-    t.ms = 0.0
-    if t.rates.length() == 5 {
-      t.left = 0
-    }
-  }
-}
-
-///|
-/// Require several independent windows before treating a rate as a
-/// reference. Ignore single stalls from GC, compilation and preemption.
-fn Trial::rate(t : Trial) -> Double {
-  let n = t.rates.length()
-  if n < 3 {
-    return 0.0
-  }
-  t.rates.sort()
-  t.rates[n / 2]
-}
-
-///|
 extern "wasm" fn clock() -> Double = "env" "clock"
 
 ///|
-let assessed : Array[(UInt64, Trial)] = []
+let assessed : Array[(UInt64, @promotion.Trial)] = []
 
 ///|
 priv struct Timing {
@@ -109,49 +43,27 @@ pub fn configure_timing(enabled : Bool, price : Bool, sampling : Bool) -> Unit {
 }
 
 ///|
-/// The default budget assumes a saving of 0.125 ns per instruction.
-/// Once we have a robust rate, use a tenth of actual Tier 1 time as
-/// the candidate saving. Limit the adjustment in both directions.
-/// Keep credit for earlier slices. account() charges the latest call.
-fn Trial::price(t : Trial, entry : Entry) -> Unit {
-  guard t.budget > 0UL && entry.remaining > 0UL && entry.remaining <= t.budget else {
-    return
-  }
-  let rate = t.rate()
-  guard rate > 0.0 else { return }
-  let factor = (1.25 / rate).clamp(min=0.5, max=4.0)
-  t.goal = (t.budget.to_double() * factor).to_uint64()
-  let prior = t.budget - entry.remaining
-  entry.remaining = if t.goal > prior { t.goal - prior } else { 1UL }
-}
-
-///|
 /// Recheck the entry at handoff. An evicted or superseded body has
 /// no current estimate, even if a previous nomination is still queued.
 #export_name("promotionEstimate")
 pub fn promotion_estimate(pc : UInt64, savings : Bool) -> Double {
   guard pages.get(pc & 0xfffffffffffff000UL) is Some(page) &&
     page.entries.get(pc)
-    is Some({ tier: 1, remaining: 0UL, trial: Some(t), .. }) &&
-    t.goal > 0UL else {
+    is Some({ tier: 1, remaining: 0UL, trial: Some(t), .. }) else {
     return 0.0
   }
-  if savings {
-    t.goal.to_double() * t.rate() * 1.0e-7
-  } else {
-    t.budget.to_double() / 8000000.0
-  }
+  t.estimate(savings)
 }
 
 ///|
-fn next_trial(old : Entry?, joined : Bool, tier : Int32) -> Trial? {
+fn next_trial(old : Entry?, joined : Bool, tier : Int32) -> @promotion.Trial? {
   if joined {
     return old.unwrap().trial
   }
   if tier == 2 && old is Some({ tier: 1, trial: Some(t), .. }) {
     let rate = t.rate()
     if rate > 0.0 {
-      return Some(Trial::new(rate))
+      return Some(@promotion.Trial::new(rate))
     }
   }
   None
@@ -178,7 +90,9 @@ pub fn begin_body(slot : Int32, budget : UInt64) -> Unit {
       row[8] = (now * 1000000.0).to_uint64()
     }
   }
-  timing.start = if budget >= MIN_TIMED && entry.trial is Some(t) && t.left > 0 {
+  timing.start = if budget >= @promotion.MIN_TIMED &&
+    entry.trial is Some(t) &&
+    t.left > 0 {
     clock()
   } else {
     -1.0
@@ -195,7 +109,7 @@ fn Entry::measure(entry : Entry, slot : Int32, n : UInt64) -> Unit {
     timing.start = -1.0
     if t.left == 0 {
       if t.baseline == 0.0 {
-        t.price(entry)
+        entry.remaining = t.price(entry.remaining)
       } else if t.rate() > 0.0 {
         assessed.push((links[slot * LINE], t))
       }
@@ -206,12 +120,12 @@ fn Entry::measure(entry : Entry, slot : Int32, n : UInt64) -> Unit {
     timer.finish(timing.sampled, entry.tier, n, entry.sample)
     timing.sampled = -1.0
   }
-  if n >= MIN_TIMED &&
+  if n >= @promotion.MIN_TIMED &&
     entry.remaining != 0UL &&
     entry.trial is None &&
     timing.enabled {
     let budget = if timing.price { entry.remaining } else { 0UL }
-    entry.trial = Some(Trial::new(0.0, budget~))
+    entry.trial = Some(@promotion.Trial::new(0.0, budget~))
     links[slot * LINE + 5] = entry.descriptor()
   }
 }

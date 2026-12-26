@@ -11,7 +11,7 @@ priv struct Entry {
   tier : Int32
   polls : Bool
   mut remaining : UInt64
-  mut trial : Trial?
+  mut trial : @promotion.Trial?
   mut samples_left : Int32
   mut candidate : UInt64
   mut stable : UInt64?

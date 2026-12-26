@@ -1,4 +1,5 @@
 import {
+  "disjukr/pulmu/tier2/promotion",
   "disjukr/pulmu/tier0/decoder",
   "disjukr/pulmu/tier0/cache",
   "disjukr/pulmu/tier0/prepare",
