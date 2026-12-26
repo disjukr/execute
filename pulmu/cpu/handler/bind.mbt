@@ -357,15 +357,15 @@ pub fn bind(
     MultipleSad(i, s, k) => form.two(70, Xmm(i), s, p=k)
     AlignMmx(d, s, k) => form.two(71, d, s, p=k.min(16))
     PackedOp(k, i, s) => form.two(72, Xmm(i), s, p=tag(packed, k))
-    Narrow(i, s, signed) => form.two(73, Xmm(i), s, p=signed.to_int())
-    MoveMask(i, j) => form.two(74, Reg(i), Xmm(j))
+    Narrow(i, s, signed) => form.two(73, i, s, p=signed.to_int())
+    MoveMask(i, j) => form.two(74, Reg(i), j)
     Shuffle(i, s, lo, hi) => {
-      let key = form.two(75, Xmm(i), s)
+      let key = form.two(75, i, s)
       out[IMMEDIATE] = lo
       out[IMMEDIATE + 1] = hi
       key
     }
-    PackedShift(k, i, s) => form.two(76, Xmm(i), s, p=tag(shifts, k))
+    PackedShift(k, i, s) => form.two(76, i, s, p=tag(shifts, k))
     Vex(op, d, l, s, both) => {
       let variant = match op {
         Copy(aligned) => aligned.to_int()

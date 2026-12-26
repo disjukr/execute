@@ -40,7 +40,7 @@ fn vectors(c : Catalog) -> Unit {
   c.add(Mmx(mm0, mm1, None), 64)
   for w in [8, 16, 32, 64] {
     if w != 16 {
-      c.add(MoveMask(d, l), w)
+      c.add(MoveMask(d, x1), w)
     }
     for i in 0..<(128 / w) {
       for dst in [r0, mem] {
@@ -62,7 +62,7 @@ fn vectors(c : Catalog) -> Unit {
     c.add(TestVector(d, s), 128)
     c.add(MinPosition(d, s), 16)
     c.add(Swizzle(x0, s), 128)
-    c.add(Shuffle(d, s, MAP0, MAP1), 128)
+    c.add(Shuffle(x0, s, MAP0, MAP1), 128)
     for k in 0..<8 {
       c.add(MultipleSad(d, s, k), 16)
     }
@@ -77,7 +77,7 @@ fn vectors(c : Catalog) -> Unit {
     }
     for signed in [false, true] {
       for w in [8, 16] {
-        c.add(Narrow(d, s, signed), w)
+        c.add(Narrow(x0, s, signed), w)
       }
       for from in [8, 16, 32] {
         for to in [16, 32, 64] {
@@ -96,17 +96,26 @@ fn vectors(c : Catalog) -> Unit {
       }
     }
   }
-  c.add(Shuffle(d, Imm(0UL), MAP0, MAP1), 128)
+  c.add(Shuffle(x0, Imm(0UL), MAP0, MAP1), 128)
+  c.add(MoveMask(d, mm1), 8)
   for s in [mm1, mem] {
     c.add(Swizzle(mm0, s), 64)
+    for w in [32, 64] {
+      c.add(Shuffle(mm0, s, MAP0, 0UL), w)
+    }
+    c.add(Narrow(mm0, s, true), 8)
+    c.add(Narrow(mm0, s, false), 8)
+    c.add(Narrow(mm0, s, true), 16)
     for n in 0..<17 {
       c.add(AlignMmx(mm0, s, n), 64)
     }
   }
-  for s in [x1, mem, @x86.Imm(FIELD)] {
-    for w in [16, 32, 64] {
-      for i in 0..<3 {
-        c.add(PackedShift(@handler.shifts[i], d, s), w)
+  for (dst, reg) in [(x0, x1), (mm0, mm1)] {
+    for s in [reg, mem, @x86.Imm(FIELD)] {
+      for w in [16, 32, 64] {
+        for i in 0..<(if w == 64 { 2 } else { 3 }) {
+          c.add(PackedShift(@handler.shifts[i], dst, s), w)
+        }
       }
     }
   }

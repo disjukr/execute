@@ -10,7 +10,7 @@ fn[S : Encoding] Reader::shuffle(
   select : (Int32) -> Int32,
 ) -> Instruction raise DecodeError {
   let (lo, hi) = shuffle_masks(select)
-  self.done(Shuffle(dst, src, lo, hi), 128)
+  self.done(Shuffle(Xmm(dst), src, lo, hi), 128)
 }
 
 ///|
@@ -31,6 +31,7 @@ fn rearrange_masks(
   op16 : Bool,
   rep : Int32,
   imm : Int32,
+  half~ : Int32 = 8,
 ) -> (UInt64, UInt64) {
   match b {
     0x70 =>
@@ -55,7 +56,7 @@ fn rearrange_masks(
       })
     }
     _ => {
-      let start = if b is (0x15 | 0x68 | 0x69 | 0x6a | 0x6d) { 8 } else { 0 }
+      let start = if b is (0x15 | 0x68 | 0x69 | 0x6a | 0x6d) { half } else { 0 }
       let w = match b {
         0x14 | 0x15 => if op16 { 8 } else { 4 }
         0x6c | 0x6d => 8
@@ -71,12 +72,20 @@ fn[S : Encoding] Reader::rearrange(
   self : Reader[S],
   b : Int32,
 ) -> Instruction raise DecodeError {
+  let mmx = !self.op16 && self.rep == 0 && b >= 0x60 && b != 0xc6
+  fn vector(i : Int32) -> Operand {
+    if mmx {
+      Mm(i & 7)
+    } else {
+      Xmm(i)
+    }
+  }
   if b is (0x71 | 0x72 | 0x73) {
     let m = self.byte()
     guard self.rm(m, 128) is Reg(dst) else { raise Invalid }
     let sub = group(m)
     let n = self.byte()
-    if b == 0x73 && (sub == 3 || sub == 7) {
+    if !mmx && b == 0x73 && (sub == 3 || sub == 7) {
       let delta = if sub == 3 { n } else { -n }
       return self.shuffle(dst, Imm(0UL), i => {
         if i + delta < 0 || i + delta >= 16 {
@@ -93,7 +102,7 @@ fn[S : Encoding] Reader::rearrange(
       _ => raise Invalid
     }
     return self.done(
-      PackedShift(kind, dst, Imm(n.to_uint64())),
+      PackedShift(kind, vector(dst), Imm(n.to_uint64())),
       16 << (b - 0x71),
     )
   }
@@ -102,7 +111,7 @@ fn[S : Encoding] Reader::rearrange(
     0x50 | 0xd7 => {
       guard src is Xmm(i) else { raise Invalid }
       self.done(
-        MoveMask(dst, i),
+        MoveMask(dst, vector(i)),
         if b == 0xd7 {
           8
         } else if self.op16 {
@@ -120,15 +129,28 @@ fn[S : Encoding] Reader::rearrange(
       } else {
         Right
       }
-      self.done(PackedShift(kind, dst, src), 8 << (b & 3))
+      let count = if src is Xmm(i) { vector(i) } else { src }
+      self.done(PackedShift(kind, vector(dst), count), 8 << (b & 3))
     }
     _ => {
       if b == 0x70 && self.op16 && self.rep != 0 {
         raise Unsupported
       }
       let imm = if b is (0x70 | 0xc6) { self.byte() } else { 0 }
+      if mmx {
+        let source = if src is Xmm(i) { vector(i) } else { src }
+        // PSHUFW uses the same four selectors as the low half of PSHUFLW.
+        // PUNPCKL consumes only the low dword, even from memory.
+        let (map, width) = if b == 0x70 {
+          (rearrange_masks(b, false, 0xf2, imm).0, 64)
+        } else {
+          let size = if b >= 0x68 { 64 } else { 32 }
+          (rearrange_masks(b, false, 0, 0, half=4).0, size)
+        }
+        return self.done(Shuffle(vector(dst), source, map, 0UL), width)
+      }
       let (lo, hi) = rearrange_masks(b, self.op16, self.rep, imm)
-      self.done(Shuffle(dst, src, lo, hi), 128)
+      self.done(Shuffle(Xmm(dst), src, lo, hi), 128)
     }
   }
 }

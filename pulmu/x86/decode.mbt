@@ -91,35 +91,34 @@ fn[S : Encoding] Reader::extended(
     (b == 0xd6 && self.op16) {
     return self.vector_move(b)
   }
-  if (b == 0x70 && (self.op16 || self.rep != 0)) ||
+  if b == 0x70 ||
     (
       self.rep == 0 &&
       (
-        b is (0x14 | 0x15 | 0xc6 | 0x50) ||
-        (
-          self.op16 &&
-          b
-          is (0x60
-          | 0x61
-          | 0x62
-          | 0x68
-          | 0x69
-          | 0x6a
-          | 0x6c
-          | 0x6d
-          | 0x71
-          | 0x72
-          | 0x73
-          | 0xd1
-          | 0xd2
-          | 0xd3
-          | 0xd7
-          | 0xe1
-          | 0xe2
-          | 0xf1
-          | 0xf2
-          | 0xf3)
-        )
+        b
+        is (0x14
+        | 0x15
+        | 0xc6
+        | 0x50
+        | 0x60
+        | 0x61
+        | 0x62
+        | 0x68
+        | 0x69
+        | 0x6a
+        | 0x71
+        | 0x72
+        | 0x73
+        | 0xd1
+        | 0xd2
+        | 0xd3
+        | 0xd7
+        | 0xe1
+        | 0xe2
+        | 0xf1
+        | 0xf2
+        | 0xf3) ||
+        (self.op16 && b is (0x6c | 0x6d))
       )
     ) {
     return self.rearrange(b)
@@ -240,12 +239,17 @@ fn[S : Encoding] Reader::extended(
     }
     if ext == 0x2b {
       let (dst, src) = self.xmm_pair()
-      return self.done(Narrow(dst, src, false), 16)
+      return self.done(Narrow(Xmm(dst), src, false), 16)
     }
     return self.packed(0x100 + ext)
   }
-  if self.op16 && b is (0x63 | 0x67 | 0x6b) {
-    let (dst, src) = self.xmm_pair()
+  if (self.op16 || self.rep == 0) && b is (0x63 | 0x67 | 0x6b) {
+    let (dst, src) = if self.op16 {
+      let (i, s) = self.xmm_pair()
+      (Xmm(i), s)
+    } else {
+      self.mm_pair()
+    }
     return self.done(
       Narrow(dst, src, b != 0x67),
       if b == 0x6b {

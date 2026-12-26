@@ -294,7 +294,7 @@ fn prepare(ins : @x86.Instruction, next : UInt64) -> (UInt64, UInt64, UInt64) {
         0UL,
         0UL,
       )
-    Shuffle(i, Xmm(j), lo, hi) =>
+    Shuffle(Xmm(i), Xmm(j), lo, hi) =>
       (
         @tape.encode(@tape.SHUFFLE, n, a=@ir.XMM + i * 2, b=@ir.XMM + j * 2),
         lo & 0x1f1f1f1f1f1f1f1fUL,

@@ -309,7 +309,7 @@ fn prepare(ins : @x86.Instruction, pc : UInt64, next : UInt64) -> Action {
       Store(pc, next, @ir.XMM + 2 * i, mode(a), bias(a, next), w / 8, 0)
     VectorMove(Xmm(i), Xmm(j), _) => CopyWide(@ir.XMM + 2 * i, @ir.XMM + 2 * j)
     PackedOp(Xor, i, Xmm(j)) if i == j => ClearWide(@ir.XMM + 2 * i)
-    Shuffle(i, Xmm(j), lo, hi) if dword_lanes(i, j, lo, hi)
+    Shuffle(Xmm(i), Xmm(j), lo, hi) if dword_lanes(i, j, lo, hi)
       is Some((a, b, c, d)) => ShuffleDwords(@ir.XMM + 2 * i, a, b, c, d)
     VectorMove(Xmm(i), Mem(a), aligned) | VectorMove(Mem(a), Xmm(i), aligned) if flat(
         a,

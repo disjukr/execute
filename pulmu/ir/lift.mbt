@@ -546,11 +546,16 @@ fn lift_into(
       s.put(XMM + 2 * dst, value)
       s.put(XMM + 2 * dst + 1, value)
     }
-    Narrow(dst, src, signed) => {
+    Narrow(Xmm(dst), src, signed) => {
       let slot = XMM + dst * 2
       let (lo, hi) = s.read_vector(src, true)
       s.put(slot, s.node(Narrow(w, signed, slot, slot + 1)))
       s.put(slot + 1, s.node(Narrow(w, signed, lo, hi)))
+    }
+    Narrow(dst, src, signed) => {
+      s.enter_mmx()
+      let value = s.node(Narrow(w, signed, s.read(dst, 64), s.read(src, 64)))
+      s.write(dst, value, 64)
     }
     Crc32(dst, src) => {
       let z = s.lit(0UL)
@@ -560,9 +565,13 @@ fn lift_into(
       s.write(dst, sum, 32)
     }
     CompareText(dst, src, code) => s.compare_text(dst, src, code, w)
-    MoveMask(dst, src) =>
+    MoveMask(dst, Xmm(src)) =>
       s.put(dst, s.node(MoveMask(w, XMM + src * 2, XMM + src * 2 + 1)))
-    Shuffle(dst, src, lo, hi) => {
+    MoveMask(dst, src) => {
+      s.enter_mmx()
+      s.put(dst, s.node(MoveMask(w, s.read(src, 64), s.lit(0UL))))
+    }
+    Shuffle(Xmm(dst), src, lo, hi) => {
       let slot = XMM + dst * 2
       let (c, d) = if src is Imm(_) {
         let zero = s.lit(0UL)
@@ -573,25 +582,37 @@ fn lift_into(
       s.put(slot, s.select_bytes(slot, slot + 1, c, d, lo))
       s.put(slot + 1, s.select_bytes(slot, slot + 1, c, d, hi))
     }
+    Shuffle(dst, src, lo, _) => {
+      s.enter_mmx()
+      let a = s.read(dst, 64)
+      let b = s.read(src, w)
+      s.write(dst, s.select_bytes(a, a, b, b, lo), 64)
+    }
     PackedShift(kind, dst, src) => {
-      let slot = XMM + dst * 2
-      let count = if src is Imm(n) {
+      let count = if dst is Mm(_) {
+        s.enter_mmx()
+        s.read(src, 64)
+      } else if src is Imm(n) {
         s.lit(n)
       } else {
         s.read_vector(src, true).0
       }
       let valid = s.bin(Lt, count, s.lit(w.to_uint64()))
       let n = s.node(Select(valid, count, s.lit((w - 1).to_uint64())))
-      for i in 0..<2 {
-        let value = s.node(PackedShift(kind, w, slot + i, n))
-        s.put(
-          slot + i,
-          if kind == Arithmetic {
-            value
-          } else {
-            s.node(Select(valid, value, s.lit(0UL)))
-          },
-        )
+      fn shifted(input : Int32) -> Int32 {
+        let value = s.node(PackedShift(kind, w, input, n))
+        if kind == Arithmetic {
+          value
+        } else {
+          s.node(Select(valid, value, s.lit(0UL)))
+        }
+      }
+      if dst is Xmm(i) {
+        let slot = XMM + i * 2
+        s.put(slot, shifted(slot))
+        s.put(slot + 1, shifted(slot + 1))
+      } else {
+        s.write(dst, shifted(s.read(dst, 64)), 64)
       }
     }
     Blend(dst, src) => s.blend(dst, src, w)

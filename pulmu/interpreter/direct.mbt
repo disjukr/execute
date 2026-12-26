@@ -612,7 +612,7 @@ fn Cpu::direct(
     Push(Reg(i)) if w == 64 => if !self.push(bus, v[i]) { return Faulted }
     Pop(Reg(i)) if w == 64 => if !self.pop(bus, i, 0) { return Faulted }
     Lea(Reg(i), a) if w >= 32 => v[i] = offset(v, a, next, true) & @ir.mask(w)
-    Shuffle(i, Xmm(j), lo, hi) => {
+    Shuffle(Xmm(i), Xmm(j), lo, hi) => {
       guard dword_lanes(i, j, lo, hi) is Some((a, b, c, d)) else {
         return Graph
       }
