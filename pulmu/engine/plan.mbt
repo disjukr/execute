@@ -226,8 +226,13 @@ fn plan_visit(
   left : UInt64,
   threshold : Int32,
 ) -> UInt64 {
-  let existing = image.block(offset)
   let tracked = threshold >= 0
+  let regular = image.block(offset)
+  let existing = if !tracked && !(regular is Some(b) && b.words.length() > 0) {
+    image.retry_at(pc)
+  } else {
+    regular
+  }
   let cell = match existing {
     Some(b) => b.count
     None =>
@@ -267,6 +272,8 @@ fn plan_visit(
       let b = image.build(pc, cell, frame, threshold > 0, tracked)
       if tracked {
         image.remember(offset, b)
+      } else {
+        image.remember_retry(b)
       }
       if plan.trace {
         direct[3] += 1UL

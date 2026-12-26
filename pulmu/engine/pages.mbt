@@ -22,6 +22,7 @@ priv struct Snapshot {
   // Snapshot ownership bounds the references and keeps them acyclic.
   ready : FixedArray[Block?]
   mut retained : Int32
+  mut retries : FixedArray[Block?]?
   mut hand : Int32
   mut x87 : Map[Int32, Int32]?
   operands : Map[Int32, FixedArray[UInt64]]
@@ -106,6 +107,7 @@ pub fn keep_page(
     groups: FixedArray::make(32, None),
     ready: FixedArray::make(256, None),
     retained: 0,
+    retries: None,
     hand: 0,
     x87: None,
     operands: {},
@@ -144,6 +146,46 @@ fn Snapshot::forget_ready(self : Snapshot, pc : UInt64) -> Unit {
 }
 
 ///|
+/// A budget tail or guard retry never updates normal entry counts or
+/// profiles. Keep a few decoded tails under the same instruction cap,
+/// with lower priority than any ordinary warmup tape.
+fn retry_index(pc : UInt64) -> Int32 {
+  let i = pc.to_int()
+  (i ^ (i >> 4) ^ (i >> 8)) & 7
+}
+
+///|
+fn Snapshot::retry_at(self : Snapshot, pc : UInt64) -> Block? {
+  if self.retries is Some(slots) &&
+    slots[retry_index(pc)] is Some(block) &&
+    block.pc == pc {
+    Some(block)
+  } else {
+    None
+  }
+}
+
+///|
+fn Snapshot::remember_retry(self : Snapshot, block : Block) -> Unit {
+  let n = block.size.to_int()
+  guard n <= 128 && self.retained + n <= 4096 else { return }
+  let slots = match self.retries {
+    Some(a) => a
+    None => {
+      let a = FixedArray::make(8, None)
+      self.retries = Some(a)
+      a
+    }
+  }
+  let slot = retry_index(block.pc)
+  if slots[slot] is Some(prior) {
+    self.retained -= prior.size.to_int()
+  }
+  slots[slot] = Some(block)
+  self.retained += n
+}
+
+///|
 /// Overlapping entries can retain many copies of a suffix. Reclaim
 /// single-use tapes first, then short-lived ones and finally even
 /// pending or frequently executed tapes if a long suffix needs them.
@@ -152,6 +194,17 @@ fn Snapshot::forget_ready(self : Snapshot, pc : UInt64) -> Unit {
 fn Snapshot::make_room(self : Snapshot, size : Int32) -> Unit {
   let empty : FixedArray[UInt64] = []
   let limit = 4096 - size
+  if self.retries is Some(slots) {
+    for item in slots {
+      if item is Some(block) {
+        self.retained -= block.size.to_int()
+      }
+    }
+    self.retries = None
+    if self.retained <= limit {
+      return
+    }
+  }
   // Reclaim a little slack on the cold pass. Only reclaim hot tapes
   // when necessary. Rotate among allocated groups without a hit cost.
   for pass in 0..<3 {
