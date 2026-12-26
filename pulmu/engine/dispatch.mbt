@@ -118,13 +118,18 @@ fn complete(page : Page, n : UInt64, linked : Bool, sweep : Bool) -> Bool {
       write_slot(frame.val, @ir.SLOTS, 1UL)
       plan.stop = 1UL
     }
-  } else if linked &&
-    plan.stop == 2UL &&
-    page.image.unwrap().code.length() == 4096 {
+  } else if linked {
+    check_truncation(page)
+  }
+  false
+}
+
+///|
+fn check_truncation(page : Page) -> Unit {
+  if plan.stop == 2UL && page.image.unwrap().code.length() == 4096 {
     write_slot(frame.val, @ir.SLOTS, 10UL)
     write_slot(frame.val, @ir.SLOTS + 1, page.base + 4096UL)
   }
-  false
 }
 
 ///|
@@ -135,6 +140,77 @@ pub fn complete_warm(n : UInt64) -> Bool {
     timing.sampled = -1.0
   }
   complete(selected.val.unwrap(), n, true, true)
+}
+
+///|
+/// A retry is a Tier 0 revisit outside the promotion history. Only a
+/// temporary link has a remaining count in its argument word.
+let skipped : Ref[Int32] = Ref(0)
+
+///|
+#export_name("retryVisits")
+pub fn retry_visits() -> Int32 {
+  skipped.val
+}
+
+///|
+fn skipped_block(n : UInt64) -> Unit {
+  skipped.val += 1
+  if plan.trace {
+    counters[56] += 1UL
+    counters[57] += n
+  }
+}
+
+///|
+#export_name("retryWarm")
+pub fn retry_warm(slot : Int32, budget : UInt64) -> UInt64 {
+  let i = slot * LINE
+  let page = warm[slot].unwrap()
+  selected.val = Some(page)
+  links[i + 4] -= 1UL
+  if links[i + 4] == 0UL {
+    unlink(links[i])
+  }
+  let n = run_page(budget, -2, false)
+  skipped_block(n)
+  check_truncation(page)
+  n
+}
+
+///|
+/// Shadow one already validated JIT link for this chain only. A hash
+/// collision loses the remaining delay. The region's actual entries,
+/// their accounting and all other targets stay installed.
+#export_name("retryChain")
+pub fn retry_chain(
+  budget : UInt64,
+  epoch : UInt64,
+  start : UInt64,
+  pc : UInt64,
+  visits : Int32,
+) -> UInt64 {
+  skipped.val = 0
+  let slot = link_index(pc)
+  let i = slot * LINE
+  guard visits > 0 &&
+    links[i] == pc &&
+    links[i + 1] == epoch &&
+    targets[slot] is Some(_) &&
+    pages.get(pc & 0xfffffffffffff000UL) is Some(page) &&
+    page.image is Some(_) else {
+    return chain(frame.val, budget, epoch, start)
+  }
+  targets[slot] = None
+  warm[slot] = Some(page)
+  links[i + 3] = page.base
+  links[i + 4] = visits.to_uint64()
+  links[i + 5] = 0xffffffffUL
+  let n = chain(frame.val, budget, epoch, start)
+  if links[i] == pc && links[i + 5] == 0xffffffffUL {
+    unlink(pc)
+  }
+  n
 }
 
 ///|
@@ -149,12 +225,12 @@ pub fn retry_block(
   extra : Int32,
 ) -> UInt64 {
   let page = selected.val.unwrap()
+  skipped.val = 0
   let mut done = 0UL
   for visit in 0..<(extra + 1) {
     let n = run_page(budget - done, -2, false)
-    if visit > 0 && plan.trace {
-      counters[56] += 1UL
-      counters[57] += n
+    if visit > 0 {
+      skipped_block(n)
     }
     done += n
     if visit == extra ||

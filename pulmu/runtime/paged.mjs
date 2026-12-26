@@ -1746,7 +1746,7 @@ export class PagedCpu {
     record.ms += elapsed;
     if (entry.path) this.#pathDemand.recover(elapsed);
     if (record.count < 2 || (record.count < this.#warmup &&
-        (this.#cost === undefined || record.ms < this.#cost))) return;
+        (this.#cost === undefined || record.ms < this.#cost))) return record;
     // The original short baseline can also split. Only reuse it on
     // an assumption failure. A split requires full memory handlers.
     const numeric = expression !== undefined && (expression & MASK) === base;
@@ -1868,7 +1868,21 @@ export class PagedCpu {
             // asynchronous baseline. Resume Tier 0 while it compiles.
             if (!entry) continue;
           }
-          n = unsigned(this.#engine.runChain(this.#frame, budget - retired, epoch, pc));
+          if (blocked?.pending && blocked.epoch === epoch &&
+              this.#regions.get(blocked.pc & MASK)?.entries.get(blocked.pc) === blocked.entry) {
+            // Keep all intervening JIT entries, accounting and epoch checks.
+            // Only the previously failing entry may revisit Tier 0 here.
+            const before = blocked.retry && this.#engine.jitCounter(57);
+            n = unsigned(this.#engine.retryChain(budget - retired, epoch, pc, blocked.pc, blocked.pending));
+            const visits = this.#engine.retryVisits();
+            blocked.pending = 0;
+            blocked.visits += visits;
+            if (blocked.retry) blocked.retry.retired += Number(this.#engine.jitCounter(57) - before);
+            if (visits && blocked.record && f[STOP] !== CODE_CHANGED && this.#space.epoch() === epoch)
+              blocked.record.count += visits;
+          } else {
+            n = unsigned(this.#engine.runChain(this.#frame, budget - retired, epoch, pc));
+          }
         }
       }
       retired += n;
@@ -1892,27 +1906,33 @@ export class PagedCpu {
         this.#activate(at, current);
         const retry = this.#retries?.[numeric ? "x87" : split ? "split" : guard ? "guard" : "budget"];
         const begin = (guard || retry) && performance.now();
-        // A cold operand gets an immediate second try. Back off only
-        // after the exact same entry repeatedly retires nothing, and
-        // only for as long as the checked block branches back to it.
-        const stalled = guard && !n && source === fallback && this.#linked &&
-          current.entries.get(fallback);
-        const extra = stalled && blocked?.entry === stalled && blocked.pc === fallback &&
-          blocked.epoch === epoch && blocked.reason === f[STOP]
+        // A guard can follow successful blocks in the same chain.
+        // Delay another attempt only if the failing entry itself
+        // retired nothing. Never carry a delay past this CPU slice.
+        const stalled = guard && source === fallback && this.#linked &&
+          (!n || this.#engine.emptyEntry(fallback)) && current.entries.get(fallback);
+        const repeated = stalled && blocked?.entry === stalled && blocked.pc === fallback &&
+          blocked.epoch === epoch && blocked.reason === f[STOP];
+        const extra = repeated
           ? Math.min(255, blocked.extra + 1, Math.max(0, this.#warmup - blocked.visits - 1)) : 0;
         blocked = stalled ? {entry:stalled, pc:fallback, reason:f[STOP], epoch, extra,
-          visits:extra ? blocked.visits + extra + 1 : 1} : undefined;
+          visits:repeated ? blocked.visits + 1 : 1, pending:0, retry} : undefined;
         const resumed = unsigned(extra
           ? this.#engine.retryBlock(fallback,budget-retired,extra)
           : this.#engine.runPage(budget-retired, guard ? -2 : -1, false));
-        if (blocked && (f[STOP] !== NEXT || f[PC] !== fallback)) blocked = undefined;
+        const skipped = extra ? this.#engine.retryVisits() : 0;
+        if (blocked) {
+          blocked.visits += skipped;
+          if (f[STOP] === NEXT && f[PC] !== fallback) blocked.pending = extra - skipped;
+        }
         let elapsed;
         if (guard && resumed && f[STOP] !== CODE_CHANGED && this.#space.epoch() === epoch) {
           const base = source & MASK, owner = this.#regions.get(base);
           if (owner) {
             elapsed = performance.now() - begin;
-            this.#recover(base, owner, source, elapsed, split, retry,
-              numeric ? fallback : undefined, blocked ? extra : 0);
+            const record = this.#recover(base, owner, source, elapsed, split, retry,
+              numeric ? fallback : undefined, skipped);
+            if (blocked) blocked.record = record;
           }
         }
         if (retry) {

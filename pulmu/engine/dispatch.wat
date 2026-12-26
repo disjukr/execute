@@ -19,6 +19,7 @@
   (import "engine" "selectWarm" (func $selectWarm (param i32) (result i32)))
   (import "engine" "completeWarm" (func $completeWarm (param i64) (result i32)))
   (import "engine" "chargeShort" (func $charge (param i32 i64) (result i32)))
+  (import "engine" "retryWarm" (func $retryWarm (param i32 i64) (result i64)))
   (import "engine" "account" (func $account (param i32 i64 i32)))
   (import "engine" "beginSamples" (func $beginSamples))
   (import "engine" "beginBody" (func $begin (param i32 i64)))
@@ -102,6 +103,11 @@
     (call $endLease (i64.const 0)))
 
   (global $tick (mut i32) (i32.const 4093))
+  ;; A zero-length stop can follow successful entries in this chain.
+  ;; Save only the PC of an entry that made no progress.
+  (global $empty (mut i64) (i64.const -1))
+  (func (export "emptyEntry") (param $pc i64) (result i32)
+    (i64.eq (global.get $empty) (local.get $pc)))
   (global $lastEpoch (mut i64) (i64.const 0))
   (global $lastMapping (mut i64) (i64.const 0))
   (func (export "resetDispatch")
@@ -191,12 +197,16 @@
                     (call $account (local.get $slot) (local.get $n)
                       (i32.load $guest offset=992 (local.get $frame)))))))
             (else
-              (local.set $limit (call $selectWarm (local.get $slot)))
-              (br_if $unresolved (i32.lt_s (local.get $limit) (i32.const 0)))
-              (local.set $n (call $tier0 (local.get $frame) (i64.load $state offset=24 (local.get $p))
-                (local.get $epoch) (i64.or (i64.extend_i32_u (local.get $limit)) (i64.const 0x100000000))
-                (local.get $slice)))
-              (br_if $unresolved (call $completeWarm (local.get $n)))))
+              (if (i32.load $state offset=32 (local.get $p))
+                (then
+                  (local.set $n (call $retryWarm (local.get $slot) (local.get $slice))))
+                (else
+                  (local.set $limit (call $selectWarm (local.get $slot)))
+                  (br_if $unresolved (i32.lt_s (local.get $limit) (i32.const 0)))
+                  (local.set $n (call $tier0 (local.get $frame) (i64.load $state offset=24 (local.get $p))
+                    (local.get $epoch) (i64.or (i64.extend_i32_u (local.get $limit)) (i64.const 0x100000000))
+                    (local.get $slice)))
+                  (br_if $unresolved (call $completeWarm (local.get $n)))))))
           ;; Only an artificial budget stop becomes NEXT. A trap,
           ;; promotion or guard on instruction 64 retains its exact exit.
           (if (i64.ne (local.get $slice) (local.get $left))
@@ -219,6 +229,7 @@
                   (i32.load8_u $state offset=44 (local.get $p)) (local.get $n))))))
           (br $edge)))
       (call $miss (local.get $previous) (local.get $pc) (local.get $epoch)))
+    (global.set $empty (select (local.get $pc) (i64.const -1) (i64.eqz (local.get $n))))
     (call $endLease (i64.sub (local.get $budget) (local.get $left)))
     (global.set $tick (local.get $tick))
     (i64.sub (local.get $budget) (local.get $left)))
