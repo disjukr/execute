@@ -9,6 +9,7 @@
   (import "adapter" "cpuProbe" (func $probe (param i64 i64) (result i64)))
   (import "adapter" "sharing" (global $sharing i32))
   (import "adapter" "exclusive" (global $exclusive (mut i32)))
+  (import "env" "lowPages" (global $lowPages i64))
   (global $held (mut i32) (i32.const 0))
   (global $low (mut i64) (i64.const 0))
   (global $high (mut i64) (i64.const 0))
@@ -36,6 +37,23 @@
       (then
         (if (i64.ne (i64.and (local.get $va) (local.get $mask)) (i64.const 0))
           (then (return (call $fault (local.get $frame) (local.get $va) (i32.const 6)))))))
+    ;; The index exposes resident private RW pages, excluding executable
+    ;; aliases and clean write-watch entries. The low bit of the aligned
+    ;; last page is free in this two-word, instruction-local record.
+    (block $ordinary
+      (br_if $ordinary (i64.eqz (global.get $lowPages)))
+      (br_if $ordinary (i32.eqz (global.get $exclusive)))
+      (br_if $ordinary (i64.gt_u
+        (i64.add (i64.and (local.get $va) (i64.const 0xffffffff00000fff)) (local.get $mask))
+        (i64.const 4095)))
+      (local.set $first (i64.load32_u $guest (i64.add (global.get $lowPages)
+        (i64.and (i64.shr_u (local.get $va) (i64.const 10)) (i64.const -4)))))
+      (br_if $ordinary (i64.eqz (local.get $first)))
+      (local.set $first (i64.shl (local.get $first) (i64.const 12)))
+      (i64.store $state (local.get $out) (i64.or (local.get $first)
+        (i64.and (local.get $va) (i64.const 4095))))
+      (i64.store $state offset=8 (local.get $out) (i64.or (local.get $first) (i64.const 1)))
+      (return (i32.const 0)))
     (local.set $access (i32.add (i32.const 1) (i32.and (local.get $flags) (i32.const 1))))
     (local.set $err (i32.add (i32.const 6) (local.get $access)))
     (local.set $end (i64.add (local.get $va) (local.get $mask)))
@@ -194,6 +212,13 @@
     (local $p i64) (local $last i64) (local $s i64) (local $before i64) (local $v i64)
     (local.set $p (i64.load $state (local.get $slot)))
     (local.set $last (i64.load $state offset=8 (local.get $slot)))
+    ;; A different operand may have visited a page service since check.
+    (if (i32.and (i32.wrap_i64 (local.get $last)) (i32.const 1))
+      (then
+        (local.set $last (i64.and (local.get $last) (i64.const -4096)))
+        (if (i32.and (global.get $exclusive) (i32.eqz (local.get $locked)))
+          (then (return_call $pieces (local.get $p) (local.get $last)
+            (local.get $off) (local.get $size) (i32.const 0) (i64.const 0))))))
     (block $exclusive
       (br_if $exclusive (local.get $locked))
       (br_if $exclusive (i32.ne (global.get $sharing) (i32.const 2)))
@@ -217,6 +242,14 @@
     (local $p i64) (local $last i64)
     (local.set $p (i64.load $state (local.get $slot)))
     (local.set $last (i64.load $state offset=8 (local.get $slot)))
+    (if (i32.and (i32.wrap_i64 (local.get $last)) (i32.const 1))
+      (then
+        (local.set $last (i64.and (local.get $last) (i64.const -4096)))
+        (if (i32.and (global.get $exclusive) (i32.eqz (i32.or (global.get $held) (local.get $locked))))
+          (then
+            (drop (call $pieces (local.get $p) (local.get $last)
+              (local.get $off) (local.get $size) (i32.const 1) (local.get $v)))
+            (return)))))
     (call $acquire (local.get $frame) (local.get $p) (local.get $last))
     (drop (call $pieces (local.get $p) (local.get $last)
       (local.get $off) (local.get $size) (i32.const 1) (local.get $v)))

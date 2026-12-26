@@ -80,6 +80,26 @@ fn Code::private_span(c : Code, tags : Int32, width : Int32?) -> Unit {
 }
 
 ///|
+/// A nonzero entry certifies a resident private RW data page. Both
+/// callers check the whole address and the lifetime of the lease first.
+fn Code::low_frame(
+  c : Code,
+  table : Int32,
+  scratch : Int32,
+  exit : Int32,
+) -> Unit {
+  c.with_index(0x23, table)
+  c.get(1)
+  c.raw(b"\x42\x0a\x88\x42\x7c\x83\x7c")
+  c.mem(0x35, 2, 0)
+  c.tee(scratch)
+  c.op(0x50)
+  c.with_index(0x0d, exit)
+  c.get(scratch)
+  c.raw(b"\x42\x0c\x86")
+}
+
+///|
 /// Frame-relative tags can certify access on either side of 4 GiB.
 /// Check the high bits before deriving an offset into the optional
 /// low page index. Four bytes per frame give (address >> 10) & -4.
@@ -106,15 +126,8 @@ fn Code::private_frame(
   c.get(scratch)
   if low {
     c.op(0x05)
-    c.with_index(0x23, tags + 1)
-    c.get(1)
-    c.raw(b"\x42\x0a\x88\x42\x7c\x83\x7c")
-    c.mem(0x35, 2, 0)
-    c.tee(scratch)
-    c.op(0x50)
-    c.with_index(0x0d, exit)
-    c.get(scratch)
-    c.raw(b"\x42\x0c\x86\x0b")
+    c.low_frame(tags + 1, scratch, exit)
+    c.op(0x0b)
   }
 }
 
@@ -365,6 +378,31 @@ fn move_access(
       c.with_index(0x12, 1)
     }
     c.op(0x0b)
+  }
+  if !trace && cache_offset == RUNTIME_TAGS {
+    // The split guard above has already checked the last byte. The
+    // index is optional and must never truncate a high segment base.
+    c.raw(b"\x02\x40")
+    c.with_index(0x23, LOW_PAGES)
+    c.raw(b"\x50\x0d\x00")
+    c.with_index(0x23, MOVE_EXCLUSIVE)
+    c.raw(b"\x45\x0d\x00")
+    c.get(1)
+    c.lit(0xffffffffUL)
+    c.raw(b"\x56\x0d\x00")
+    c.low_frame(LOW_PAGES, 3, 0)
+    c.get(1)
+    c.lit(4095UL)
+    c.raw(b"\x83\x7c")
+    c.set(6)
+    access()
+    if write {
+      c.lit(0UL)
+      if wide {
+        c.raw(b"\xfd\x12")
+      }
+    }
+    c.raw(b"\x42\x00\x0f\x0b")
   }
   if cache_offset != 0 {
     // The process owns these private data translations until the

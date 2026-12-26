@@ -48,7 +48,10 @@ const SHARING = 3
 const SOLE = 4
 
 ///|
-const FIRST_COUNTER = 5
+const LOW_PAGES = 5
+
+///|
+const FIRST_COUNTER : Int32 = LOW_PAGES + 1
 
 ///|
 const LAST_PAGE : Int32 = FIRST_COUNTER + MOVE_COUNTERS

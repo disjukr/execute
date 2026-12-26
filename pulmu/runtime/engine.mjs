@@ -10,6 +10,7 @@ export function bindEngine(module, env, {
     sharing: Number(shared), trace: Number(!!trace), chaining: Number(!!linked),
     sole: Number(!!soleThread && shared === 2 && !!env.tagOffset),
     epochAddress: env.version ? env.epochAddress ?? 0n : 0n, tagOffset: env.tagOffset ?? 0,
+    lowPages: shared === 2 && env.tagOffset ? env.lowPages ?? 0n : 0n,
     version: env.version ?? (() => 0n),
     codeCurrent: env.codeCurrent ?? (() => false),
     mappingEpoch: env.mappingEpoch && env.codeCurrent ? env.mappingEpoch : () => 0n,
