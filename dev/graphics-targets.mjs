@@ -10,13 +10,14 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {sampleAio, createAioDriver} from "./aio-gui.mjs";
-import {installDriveClock, receiveDriveClock, readRaceHud, scheduleDriveKeys} from "./trackmania-clock.mjs";
+import {installDriveClock, receiveDriveClock, readRaceHud, scheduleDriveKeys, attachViewRecorder} from "./trackmania-clock.mjs";
 import {sampleSolo, createSoloDriver, SoloDriveError, fixedInputs} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 import {prepareEngine, promotionsEnabled} from "./bench-cpu.mjs";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-fixed-step":{type:"boolean"},"tm-engine":{type:"string"},"trace-pulmu":{type:"boolean"},
+  "tm-views":{type:"boolean"},
   "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},"tm-steer":{type:"boolean"},...Object.fromEntries(
   ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","system-dir","tm-frame-ms","tm-drive-ms","tm-openings","tm-system-config"].map(name=>[name,{type:"string"}]))}});
 const interactive=!!values.interactive;
@@ -45,6 +46,9 @@ const realTime=!!values["tm-real-time"];
 if (realTime && (!solo || values["tm-frame-ms"]!==undefined))
   throw Error("--tm-real-time requires solo or interactive TrackMania without --tm-frame-ms");
 const fixed=!!values["tm-fixed-step"];
+const views=!!values["tm-views"];
+if (views && (!fixed || !values.out || !engine || !roundtrip))
+  throw Error("--tm-views requires --tm-fixed-step, --tm-engine, --tm-roundtrip and --out");
 const frameMs=values["tm-frame-ms"]===undefined ? (fixed ? 40 : undefined) : Number(values["tm-frame-ms"]);
 if (frameMs!==undefined && (!solo || !Number.isFinite(frameMs) || frameMs<1 || frameMs>1000))
   throw Error("--tm-frame-ms requires --tm-solo, --tm-roundtrip or interactive --tm, and a frame budget between 1 and 1000 ms");
@@ -161,11 +165,12 @@ const clockChannel=fixed && randomUUID();
 if (fixed) {
   const worker="assets/server-worker.js",entry=files.get(worker);
   const keys=fixedInputs();
-  files.set(worker,Buffer.from(scheduleDriveKeys((typeof entry==="string"?readFileSync(entry):entry).toString(),keys)));
+  const scheduled=scheduleDriveKeys((typeof entry==="string"?readFileSync(entry):entry).toString(),keys);
+  files.set(worker,Buffer.from(views?attachViewRecorder(scheduled):scheduled));
   const path="assets/process-services.js";
   const source=files.get(path);
   files.set(path,Buffer.concat([typeof source==="string"?readFileSync(source):source,
-    Buffer.from("\n;("+installDriveClock.toString()+")("+JSON.stringify(clockChannel)+","+keys.length+");\n")]));
+    Buffer.from("\n;("+installDriveClock.toString()+")("+JSON.stringify(clockChannel)+","+keys.length+","+views+");\n")]));
 }
 const prefix="/"+randomUUID()+"/";
 const server=createServer((req,res)=>{
@@ -331,6 +336,7 @@ async function run(call) {
   if (engine || fixed) {
     report.engine=engine?.config;
     report.detailed=detailed;
+    if (views) report.views=true;
     report.inputs={driveMs,steer,openings,roundtrip,fixed,presentKeys:fixed||undefined};
   }
   if (fixed) await call("Page.enable");

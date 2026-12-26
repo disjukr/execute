@@ -4,13 +4,18 @@
 
 // Install in the test server's copy of process-services.js. The normal
 // launcher and both CPU builds retain exactly the same clock code.
-export function installDriveClock(channel,transitions=0) {
+export function installDriveClock(channel,transitions=0,views=false) {
   const create=createFrameClock, read=frameClockTime, update=updateFrameClock;
   const fixed=-2, limitMs=8000;
   createFrameClock=function(budget) {
     const clock=create(budget);
     const control=clock.driveControl=new Int32Array(new SharedArrayBuffer(4*(5+transitions)));
-    postMessage({kind:channel,control});
+    const view=views ? new Uint32Array(new SharedArrayBuffer(4*21)) : undefined;
+    if (view) {
+      Atomics.store(view,0,-1);
+      clock.driveView=view;
+    }
+    postMessage({kind:channel,control,view});
     return clock;
   };
   frameClockTime=function(clock,now) {
@@ -124,11 +129,74 @@ export function receiveDriveClock(channel,readHud) {
           event.stopImmediatePropagation();
           this.removeEventListener("message",receive,true);
           window.driveClock=event.data.control;
+          if (event.data.view) {
+            const words=event.data.view, read=window.raceHud;
+            window.raceHud=canvas=>{
+              const hud=read(canvas),tick=Atomics.load(window.driveClock,1);
+              if (Atomics.load(words,0)===tick) {
+                const [draws,perspective,count,next,...bits]=Array.from(words.slice(1));
+                if (Atomics.load(words,0)===tick)
+                  hud.view={draws,perspective,count,next,bits:count>next?bits:undefined};
+              }
+              return hud;
+            };
+          }
         };
         this.addEventListener("message",receive,true);
       }
     }
   };
+}
+
+// Serialized only for diagnostic runs. Take the most frequent view
+// matrix used for perspective geometry before each successful Present.
+// Draw buffers can be transferred, so retain the 16 words immediately.
+export function createViewRecorder(clock) {
+  const buffer=clock?.driveView, control=clock?.driveControl;
+  const views=[];
+  let draws=0,perspective=0;
+  return q=>{
+    if (!buffer || !Atomics.load(control,0)) return;
+    if (q.command===23) {
+      ++draws;
+      // lib/wine/d3d9/d3d9-fixed.h, struct fixed_draw. Ignore the HUD,
+      // pretransformed vertices and orthographic render targets.
+      const bytes=q.bytes;
+      if (bytes?.byteLength!==476*4 || bytes.byteOffset%4) return;
+      const words=new Uint32Array(bytes.buffer,bytes.byteOffset,80);
+      if ((words[2]&0x400e)!==2 || (words[79]&0x7fffffff) || !(words[75]&0x7fffffff)) return;
+      ++perspective;
+      for (const v of views) {
+        let i=0;
+        while (i<16 && v.bits[i]===words[48+i]) ++i;
+        if (i===16) { ++v.count; return; }
+      }
+      views.push({bits:words.slice(48,64),count:1});
+    } else if (q.command===4) {
+      // The window copies the image before the present call returns
+      // and advances the guest clock. Publish against the old tick.
+      const tick=Atomics.load(control,1);
+      views.sort((a,b)=>b.count-a.count);
+      const best=views[0];
+      Atomics.store(buffer,0,-1);
+      buffer[1]=draws;
+      buffer[2]=perspective;
+      buffer[3]=best?.count??0;
+      buffer[4]=views[1]?.count??0;
+      if (best) buffer.set(best.bits,5);
+      Atomics.store(buffer,0,tick);
+      draws=perspective=views.length=0;
+    }
+  };
+}
+
+export function attachViewRecorder(source) {
+  const clock="const presenting=frameClock && new Map();";
+  const draw="return renderer9.transfer(q);";
+  if (source.split(clock).length!==2 || source.split(draw).length!==2)
+    throw Error("Missing or ambiguous A01 view hook");
+  return source.replace(clock,()=>clock+"\n  const recordView=("+createViewRecorder.toString()+")(frameClock);")
+    .replace(draw,()=>"recordView(q);\n    "+draw);
 }
 
 // The racing HUD uses segmented digits. Return null on an ambiguous

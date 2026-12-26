@@ -3,7 +3,49 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
-import {createDriveKeys, scheduleDriveKeys, installDriveClock, receiveDriveClock, readRaceHud} from "./trackmania-clock.mjs";
+import {createDriveKeys, scheduleDriveKeys, installDriveClock, receiveDriveClock, readRaceHud,
+  createViewRecorder, attachViewRecorder} from "./trackmania-clock.mjs";
+
+test("view sampling copies only perspective draws for the matching present",()=>{
+  const source=readFileSync(new URL("../lib/browser/server-worker.js",import.meta.url),"utf8");
+  assert.throws(()=>attachViewRecorder(source+source),/ambiguous/);
+  const patched=attachViewRecorder(source);
+  assert.equal(patched.split("recordView(q)").length,2);
+  const control=new Int32Array(new SharedArrayBuffer(20));
+  const words=new Uint32Array(new SharedArrayBuffer(21*4));
+  const record=createViewRecorder({driveControl:control,driveView:words});
+  const values=new Uint32Array(476);
+  const f=new Float32Array(values.buffer);
+  const draw=()=>record({command:23,bytes:new Uint8Array(values.buffer)});
+  const present=()=>record({command:4});
+  values[2]=0x112;
+  f[48]=1;
+  f[61]=-0;
+  f[75]=1;
+  draw();
+  present();
+  assert.equal(words[1],0);
+  control[0]=1;
+  control[1]=17;
+  draw();
+  draw();
+  values[2]=4;
+  draw();
+  values[2]=2;
+  f[79]=1;
+  draw();
+  f[79]=0;
+  f[61]=0;
+  draw();
+  values.fill(0);
+  present();
+  assert.deepEqual([...words.slice(0,5)],[17,5,3,2,1]);
+  assert.equal(words[5],0x3f800000);
+  assert.equal(words[18],0x80000000);
+  control[1]++;
+  present();
+  assert.deepEqual([...words.slice(0,5)],[18,0,0,0,0]);
+});
 
 function clockFixture() {
   const src=readFileSync(new URL("../lib/browser/frame-clock.js",import.meta.url),"utf8");
