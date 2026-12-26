@@ -52,7 +52,7 @@ Pulmu executes the application's x86 instructions. Guest graphics DLLs pass rend
 | Direct3D 12 | WebGPU | The [D3D12 runtime](lib/wine/dxgi/d3d12.c) records command lists in guest memory and submits them in queue order. |
 | Vulkan | WebGPU | The [unkernel submodule](vendor/unkernel) supplies the Win64 driver and renderer. Execute's [Vulkan integration](lib/browser/graphics/vulkan-runtime.js) translates SPIR-V shaders to WGSL. |
 
-Support varies by operation and shader. See [graphics and Windows API coverage](lib/README.md#graphics-and-windows-api-coverage) for details.
+Support varies by operation and shader. See the [graphics backend design](docs/graphics-backends.md#guest-api-routes) and [graphics and Windows API coverage](lib/README.md#graphics-and-windows-api-coverage) for details.
 
 ## Architecture comparison
 

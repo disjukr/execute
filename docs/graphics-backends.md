@@ -16,19 +16,33 @@ The Calculator route uses DirectWrite glyph analysis, shared device brushes and 
 
 Packaged Notepad uses the same composition path for its XAML controls. The editor binds a Direct2D DC render target to a guest HDC. DirectWrite supplies the glyph coverage. The WebGPU glyph pass blends that coverage over the destination pixels in tiles of up to 128 × 128 pixels. Each tile returns through a staging texture before GDI copies the clipped result back to the DC. This keeps immediate GDI reads coherent at the cost of a synchronous readback. If the graphics bridge cannot complete a tile, the DC blends it locally.
 
-## Targets
+## Guest API routes
 
-| Guest API | Primary backend | Baseline |
+The [runtime diagram](../README.md#directx-and-vulkan) shows how each
+guest API reaches the browser. The [coverage guide](../lib/README.md#graphics-and-windows-api-coverage)
+lists the implemented operations and limits.
+
+| Guest API | Browser API | Execution path |
 | --- | --- | --- |
-| DirectDraw and Direct3D through 9 | WebGL2 | Begin with fixed function, then cover D3D8/9 programmable rasterization and presentation. CPU paths remain useful as a reference. |
-| Direct3D 10 and 11 | WebGPU | Begin with resource management, vertex/pixel draws and presentation, then compute and additional features. |
-| Direct3D 12 | WebGPU direction, separate milestone | A distinct guest command/queue frontend; do not try to implement it by adding methods to D3D11. |
+| DirectDraw and Direct3D 7–9 | WebGL2 | The [legacy devices](../lib/wine/d3d9/) route supported surface, fixed-function and programmable operations to the [D3D9 renderer](../lib/browser/graphics/d3d9-runtime.js). Supported WGL operations use the same renderer. |
+| Direct3D 10–11 and Direct2D | WebGPU | [DXGI](../lib/wine/dxgi/) manages swap chains and surfaces. The [D3D11 renderer](../lib/browser/graphics/d3d11-runtime.js) consumes resource and draw commands and translates supported DXBC shaders. |
+| Direct3D 12 | WebGPU | The [command list implementation](../lib/wine/dxgi/d3d12-commands.inc) records work for the [guest command queue](../lib/wine/dxgi/d3d12.c). The queue submits it in order. |
+| Vulkan | WebGPU | The [unkernel submodule](../vendor/unkernel) provides the Win64 driver and WebGPU renderer. Execute's [Vulkan runtime](../lib/browser/graphics/vulkan-runtime.js) handles the integration and SPIR-V translation. |
 
-Choose the backend by the guest API and available capabilities at device creation, not per draw. Missing WebGPU does not trigger a silent D3D10+ fallback to WebGL. Do not advertise a D3D feature level until its required behavior is implemented; a working triangle is not feature-level conformance. Geometry and tessellation need separate lowering or emulation and validation. Wine compatibility is the baseline; Windows-only behavior is an additional target. Installed Windows Notepad is one WinUI integration test, not the compatibility target.
+Device creation selects the backend by API and available capabilities.
+D3D10 and later require WebGPU for these routes. The DirectX paths issue
+commands independently of the Vulkan driver. Verify the required behavior
+before advertising a feature level. Geometry and tessellation need separate
+lowering or emulation and validation. Use Wine as the compatibility baseline
+and Windows applications such as Notepad as integration tests.
 
 ## Runtime boundary
 
-Reuse pinned Wine's public guest COM and API behavior where possible: the DirectDraw and D3D frontends, resource and context identity, DXGI enumeration and swap-chain contracts. Make a browser backend for the required `wined3d` behavior. Carry the API-family selection explicitly from the DDraw/D3D8/9 entry points or the DXGI factory; do not overload Wine's process-global renderer setting. Wine Direct2D can use D3D10.1/DXGI, so it belongs on the modern route. Keep Execute's existing window broker and DirectComposition implementation; no Linux guest or Vulkan runtime is required for either browser backend.
+Reuse pinned Wine's public COM and API behavior where possible. Preserve
+resource and context identity, DXGI enumeration and swap-chain contracts.
+Choose the API family at the DirectDraw, D3D8 and D3D9 entry points or
+the DXGI factory. Direct2D can use D3D10.1 and DXGI. Use Execute's window
+broker and DirectComposition implementation for presentation.
 
 Use a small versioned renderer-worker protocol, based on the separation in WebWindows and Berrry Wine but not their guest-memory ABIs. Share resource allocation and lifetime, uploads/copies, synchronization, and presentation. Keep backend-specific draw, pipeline, and capability records where semantics diverge; do not let WebGL2's common denominator constrain WebGPU. Keep the API-specific state machines in the frontends. Translate legacy fixed-function state into shader variants instead of forwarding the Win32 call surface to the browser.
 
