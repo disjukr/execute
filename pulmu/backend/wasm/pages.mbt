@@ -502,6 +502,7 @@ fn Code::map_operand(
   id : Int32,
   first_offset~ : Int32 = 0,
   aligned~ : Bool = false,
+  on_crossing~ : Int32? = None,
 ) -> Unit {
   // A baseline fragment starts at the precise PC of its memory access.
   // Resume possible splits there before invoking either page callback.
@@ -512,7 +513,11 @@ fn Code::map_operand(
     !(aligned && bytes <= 4096 && (bytes & (bytes - 1)) == 0) &&
     !(self.single_page is Some(single) && single.contains(id)) {
     self.crosses(a, bytes)
-    self.replay_if(depth)
+    if on_crossing is Some(label) {
+      self.with_index(0x0d, label)
+    } else {
+      self.replay_if(depth)
+    }
   }
   if self.may_split(id, bytes) {
     self.value(a)

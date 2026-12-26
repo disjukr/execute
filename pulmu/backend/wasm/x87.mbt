@@ -136,11 +136,19 @@ fn Code::fp_read_span(
   step : @ir.Step,
   id : Int32,
   reads : @optimize.SingleReads,
+  values : Array[@optimize.SingleValue],
 ) -> Int32 {
   c.fp_address(step, id)
   c.set(c.slot(FP_ADDRESS))
   c.pinned = false
   c.single_page = None
+  // A group can span two pages without any individual load doing so.
+  // Keep the rest of the hot region on its single-page path. Only the
+  // crossing arm recomputes the original effective addresses.
+  let fast = c.leased && c.outline && !c.batch
+  if fast {
+    c.raw(b"\x02\x40\x02\x40")
+  }
   if reads.segment >= 0 {
     // An unaligned segment base can hide a wrap in the guest offset
     // even when the final linear address stays on the same page.
@@ -151,7 +159,11 @@ fn Code::fp_read_span(
     c.op(0x83)
     c.lit((4096 - reads.extent).to_uint64())
     c.op(0x56)
-    c.replay_if(0)
+    if fast {
+      c.with_index(0x0d, 0)
+    } else {
+      c.replay_if(0)
+    }
   }
   fn read() -> Unit {
     for (i, offset, bytes) in reads.loads {
@@ -161,7 +173,6 @@ fn Code::fp_read_span(
   }
   // The same private mapping can cover every operand and a later
   // scalar store. No service can run between the check and these loads.
-  let fast = c.leased && c.outline && !c.batch
   if fast {
     c.value(FP_ADDRESS)
     c.set(MOVE_ADDRESS)
@@ -171,7 +182,18 @@ fn Code::fp_read_span(
     c.private_slow()
   }
   c.bank = if c.batch { translation_bank(step, id) } else { 0 }
-  c.map_operand(fast.to_int(), FP_ADDRESS, reads.extent, false, FP_POINTER)
+  c.map_operand(
+    if fast {
+      3
+    } else {
+      0
+    },
+    FP_ADDRESS,
+    reads.extent,
+    false,
+    FP_POINTER,
+    on_crossing=if fast { Some(1) } else { None },
+  )
   c.set(c.slot(FP_POINTER))
   c.sample_values(FP_POINTER, false, read)
   if fast {
@@ -183,6 +205,18 @@ fn Code::fp_read_span(
     c.lit(delta.to_uint64())
     c.op(0x7c)
     c.set(c.slot(FP_ADDRESS))
+  }
+  if fast {
+    c.raw(b"\x0c\x01\x0b")
+    for (i, _, width) in reads.loads {
+      guard values[i] is Memory(source, address, _) else {
+        abort("expected an x87 memory input")
+      }
+      c.fp_address(source, address)
+      c.set(c.slot(FP_ADDRESS))
+      c.move_call(FP_ADDRESS, width, None, FP_VALUE + i, 1)
+    }
+    c.op(0x0b)
   }
   last
 }
@@ -830,7 +864,7 @@ fn Code::fp_expression(
         v is Memory(step, id, _) &&
         @optimize.single_reads(plan.values, i, stage.limit) is Some(span) {
         shared_reads += span.loads.length() - 1
-        loaded = c.fp_read_span(step, id, span)
+        loaded = c.fp_read_span(step, id, span, plan.values)
       }
       c.fp_result(i, v, i <= loaded, double)
       if v is Memory(_, _, _) {
