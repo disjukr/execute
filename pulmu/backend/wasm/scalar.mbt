@@ -16,10 +16,12 @@ fn Code::cached_frame(
   offset : Int32,
   scratch : Int32,
   access : Int32?,
+  lease_tags~ : Int32? = None,
 ) -> Unit {
   // ((va >> 12) ^ (va >> 18)) & 63 in units of eight bytes.
-  if offset == RUNTIME_TAGS {
-    c.raw(b"\x23\x02\x45\x0d\x00")
+  if offset == RUNTIME_TAGS && lease_tags is None {
+    c.with_index(0x23, 2)
+    c.raw(b"\x45\x0d\x00")
   }
   c.get(1)
   c.raw(b"\x42\x09\x88")
@@ -30,7 +32,8 @@ fn Code::cached_frame(
   c.get(0)
   c.op(0x7c)
   if offset == RUNTIME_TAGS {
-    c.raw(b"\x23\x02\xad\x7c")
+    c.with_index(0x23, lease_tags.unwrap_or(2))
+    c.raw(b"\xad\x7c")
   }
   let offset = offset.max(0)
   c.tee(scratch)
@@ -54,6 +57,45 @@ fn Code::cached_frame(
   c.raw(b"\x52\x0d\x00")
   c.get(scratch)
   c.mem(0x29, 3, offset + 512)
+}
+
+///|
+/// Keep the cache hit close to its JIT caller. A missed permission,
+/// page split or executable alias tail-calls the regular adapter with
+/// all three original arguments. No service can revoke the exclusive
+/// lease between the live global check and the memory instruction.
+fn local_move(tags : Int32, slow : Int32, write : Bool) -> Code {
+  let c = Code::new()
+  c.raw(b"\x01\x01\x7e\x02\x40")
+  c.get(1)
+  c.lit(4095UL)
+  c.op(0x83)
+  c.lit(4092UL)
+  c.raw(b"\x56\x0d\x00")
+  c.cached_frame(
+    RUNTIME_TAGS,
+    3,
+    Some(if write { 2 } else { 1 }),
+    lease_tags=Some(tags),
+  )
+  c.tee(3)
+  c.lit(4095UL)
+  c.raw(b"\x83\x50\x45\x0d\x00")
+  c.get(3)
+  c.get(1)
+  c.lit(4095UL)
+  c.raw(b"\x83\x7c")
+  if write {
+    c.get(2)
+    c.mem(0x3e, 0, 0)
+    c.lit(0UL)
+  } else {
+    c.mem(0x35, 0, 0)
+  }
+  c.raw(b"\x42\x00\x0f\x0b\x20\x00\x20\x01\x20\x02")
+  c.with_index(0x12, slow)
+  c.op(0x0b)
+  c
 }
 
 ///|
@@ -384,6 +426,17 @@ fn Code::move_call(
       c.raw(b"\xfd\x12")
     }
   }
+  // Both arms consume the same three arguments and return the same
+  // pair. Check at each use since a page service may yield mid-block.
+  let branch = if c.leased && bytes == 4 {
+    c.with_index(0x23, c.epoch_global.to_int())
+    c.op(0x04)
+    let at = c.bytes.length()
+    c.raw(b"\x00\x10\x00\x05")
+    at
+  } else {
+    -1
+  }
   c.op(0x10)
   let index = if bytes == 16 {
     if store is Some(_) {
@@ -394,8 +447,11 @@ fn Code::move_call(
   } else {
     bytes.ctz() + (if store is Some(_) { 4 } else { 0 })
   }
-  c.move_calls.push((c.bytes.length(), index))
+  c.move_calls.push((c.bytes.length(), index, branch))
   c.op(0)
+  if branch >= 0 {
+    c.op(0x0b)
+  }
   c.set(STOP)
   if store is None {
     if high is Some(hi) {

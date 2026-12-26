@@ -675,6 +675,11 @@ pub fn emit(
   let c = Code::new(
     compact=true,
     epoch_global~,
+    leased=outline &&
+      short_access &&
+      shared &&
+      versioned &&
+      blocks.length() >= 4,
     shared~,
     versioned~,
     paged~,

@@ -27,6 +27,8 @@
   (import "engine" "mayEnter" (func $mayEnter (param i64) (result i32)))
 
   (import "adapter" "exclusive" (global $exclusive (mut i32)))
+  (import "adapter" "tagOffset" (global $tagOffset i32))
+  (global $leaseTags (export "leaseTags") (mut i32) (i32.const 0))
 
   ;; ProcessExecution holds one mapping reader for this CPU. Converting
   ;; 1 to -2 excludes new readers and writers without waiting for peers.
@@ -57,13 +59,18 @@
     (if (i32.ne (i32.atomic.load (global.get $readers)) (i32.const 1)) (then (return)))
     (if (i32.eq (i32.atomic.rmw.cmpxchg (global.get $readers)
           (i32.const 1) (i32.const -2)) (i32.const 1))
-      (then (global.set $exclusive (i32.const 1)))))
+      (then
+        (global.set $exclusive (i32.const 1))
+        ;; A detailed trace counts every move in the shared adapter.
+        (if (i32.eqz (global.get $trace))
+          (then (global.set $leaseTags (global.get $tagOffset)))))))
 
   ;; Drop the fast path before publishing the reader. A section or
   ;; library call can relinquish the lease in the middle of a chain.
   ;; That CPU finishes the chain using normal synchronized accesses.
   (func $endLease (param $n i64)
     (if (i32.eqz (global.get $exclusive)) (then (return)))
+    (global.set $leaseTags (i32.const 0))
     (global.set $exclusive (i32.const 0))
     (if (global.get $trace)
       (then (global.set $retired (i64.add (global.get $retired) (local.get $n)))))

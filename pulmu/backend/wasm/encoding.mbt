@@ -17,6 +17,7 @@ priv struct Code {
   versioned : Bool
   paged : Bool
   epoch_global : Bool
+  leased : Bool
   short_access : Bool
   // Whether the current block can own stripes across instructions.
   mut batch : Bool
@@ -49,7 +50,8 @@ priv struct Code {
   read_calls : Array[Int32]
   version_calls : Array[Int32]
   probe_calls : Array[Int32]
-  move_calls : Array[(Int32, Int32)]
+  // Adapter call index, move kind and optional typed if for a local hit.
+  move_calls : Array[(Int32, Int32, Int32)]
   mut outline : Bool
 }
 
@@ -60,6 +62,7 @@ fn Code::new(
   versioned~ : Bool = false,
   paged~ : Bool = false,
   epoch_global~ : Bool = false,
+  leased~ : Bool = false,
   short_access~ : Bool = false,
   batch~ : Bool = false,
   stripes~ : StripePlan = Single,
@@ -74,6 +77,7 @@ fn Code::new(
     versioned,
     paged,
     epoch_global,
+    leased,
     short_access,
     batch,
     stripes,
@@ -263,7 +267,7 @@ fn Code::payload(self : Code, contents : Code) -> Unit {
 ///|
 /// The order matches pulmu:advice. Keep global wrappers private to Wasm.
 /// Only CPUs nominating a promotion call the reader.
-fn route_reader(n : Int32, epoch_global : Bool) -> Code {
+fn route_reader(n : Int32, first : Int32) -> Code {
   let body = Code::new()
   body.op(0)
   for _ in 0..<(n + 1) {
@@ -276,7 +280,7 @@ fn route_reader(n : Int32, epoch_global : Bool) -> Code {
   }
   for i in 0..<n {
     body.op(0x0b)
-    body.with_index(0x23, i + epoch_global.to_int())
+    body.with_index(0x23, i + first)
     body.op(0x0f)
   }
   body.raw(b"\x0b\x42\x00\x0b")
@@ -308,7 +312,7 @@ fn Code::finish(
   let move_index = probe_index + (!self.probe_calls.is_empty()).to_int()
   let mut imported = move_index
   let move_ids = FixedArray::make(10, -1)
-  for (offset, index) in self.move_calls {
+  for (offset, index, _) in self.move_calls {
     if move_ids[index] < 0 {
       move_ids[index] = imported
       imported += 1
@@ -355,7 +359,8 @@ fn Code::finish(
   let reader_type = guard_type + 2 * guards.to_int()
   types.op(reader_type + (routes > 0).to_int())
   types.entry_type()
-  imports.op(imported + 1 + self.epoch_global.to_int())
+  let globals_count = self.epoch_global.to_int() + self.leased.to_int()
+  imports.op(imported + 1 + globals_count)
   if self.paged {
     types.raw(b"\x60\x02\x7e\x7f\x01\x7e")
     imports.raw(b"\x03env\x04page\x00\x01")
@@ -428,12 +433,34 @@ fn Code::finish(
     // function indices and the shared-memory descriptor are unchanged.
     imports.raw(b"\x03env\x0cepochAddress\x03\x7e\x00")
   }
+  if self.leased {
+    imports.raw(b"\x03env\x09leaseTags\x03\x7f\x01")
+  }
   imports.memory(maximum, private_memory~)
   m.op(2)
   m.payload(imports)
   m.op(3)
   let with_entry = count + (indexed is Some(_)).to_int()
-  let total = with_entry + (routes > 0).to_int()
+  let helpers = []
+  let start = with_entry + (routes > 0).to_int()
+  if self.leased {
+    for kind in [2, 6] {
+      if move_ids[kind] < 0 {
+        continue
+      }
+      for (_, index, branch) in self.move_calls {
+        if index == kind {
+          // The typed if begins with its signature and a direct call.
+          self.bytes[branch] = (move_index + 1).to_byte()
+          self.bytes[branch + 2] = (imported + start + helpers.length()).to_byte()
+        }
+      }
+      helpers.push(
+        local_move(self.epoch_global.to_int(), move_ids[kind], kind == 6),
+      )
+    }
+  }
+  let total = start + helpers.length()
   m.op(1 + total)
   m.op(total)
   m.op(0)
@@ -458,6 +485,11 @@ fn Code::finish(
   }
   if routes > 0 {
     m.op(reader_type)
+  }
+  for _ in helpers {
+    m.op(move_index + 1)
+  }
+  if routes > 0 {
     let globals = Code::new()
     globals.uint(routes)
     for _ in 0..<routes {
@@ -581,7 +613,10 @@ fn Code::finish(
     functions.payload(entry)
   }
   if routes > 0 {
-    functions.payload(route_reader(routes, self.epoch_global))
+    functions.payload(route_reader(routes, globals_count))
+  }
+  for helper in helpers {
+    functions.payload(helper)
   }
   m.op(10)
   m.payload(functions)
