@@ -128,6 +128,51 @@ fn Code::fp_memory(
 }
 
 ///|
+/// Use one page translation and one consistent generation snapshot.
+/// Preserve each operand's width and order. The next store, numerical
+/// check or guard exit can only observe validated values.
+fn Code::fp_read_span(
+  c : Code,
+  step : @ir.Step,
+  id : Int32,
+  reads : @optimize.SingleReads,
+) -> Int32 {
+  c.fp_address(step, id)
+  c.set(c.slot(FP_ADDRESS))
+  c.pinned = false
+  c.single_page = None
+  if reads.segment >= 0 {
+    // An unaligned segment base can hide a wrap in the guest offset
+    // even when the final linear address stays on the same page.
+    c.value(FP_ADDRESS)
+    c.value(reads.segment)
+    c.op(0x7d)
+    c.lit(4095UL)
+    c.op(0x83)
+    c.lit((4096 - reads.extent).to_uint64())
+    c.op(0x56)
+    c.replay_if(0)
+  }
+  c.bank = if c.batch { translation_bank(step, id) } else { 0 }
+  c.map_operand(0, FP_ADDRESS, reads.extent, false, FP_POINTER)
+  c.set(c.slot(FP_POINTER))
+  c.sample_values(FP_POINTER, false, () => {
+    for (i, offset, bytes) in reads.loads {
+      c.scalar_load(FP_POINTER, offset, bytes)
+      c.set(c.slot(FP_VALUE + i))
+    }
+  })
+  let (last, delta, _) = reads.loads[reads.loads.length() - 1]
+  if delta != 0 {
+    c.value(FP_ADDRESS)
+    c.lit(delta.to_uint64())
+    c.op(0x7c)
+    c.set(c.slot(FP_ADDRESS))
+  }
+  last
+}
+
+///|
 fn Code::fp_number(c : Code, id : Int32) -> Unit {
   c.value(FP_VALUE + id)
   c.raw(b"\xa7\xbe") // wrap i64, reinterpret f32
@@ -196,8 +241,8 @@ fn Code::fp_source(c : Code, i : Int32) -> Unit {
 }
 
 ///|
-fn Code::fp_convert(c : Code, fmt : Int32) -> Unit {
-  c.value(FP_BITS)
+fn Code::fp_convert(c : Code, fmt : Int32, bits : Int32) -> Unit {
+  c.value(bits)
   match fmt {
     @fp.F32 => ()
     @fp.F64 => {
@@ -206,7 +251,7 @@ fn Code::fp_convert(c : Code, fmt : Int32) -> Unit {
       c.raw(b"\xbf\xb6\xbc\xad")
       c.tee(c.slot(FP_TEMP))
       c.raw(b"\xa7\xbe\xbb\xbd")
-      c.value(FP_BITS)
+      c.value(bits)
       c.raw(b"\x52\x0d\x00")
       c.value(FP_TEMP)
     }
@@ -220,7 +265,7 @@ fn Code::fp_convert(c : Code, fmt : Int32) -> Unit {
         c.raw(b"\xa7\x6a")
         c.lit(0x2000000UL)
         c.raw(b"\xa7\x4b\x0d\x00")
-        c.value(FP_BITS)
+        c.value(bits)
         c.op(0xa7)
       }
       c.raw(b"\xb2\xbc\xad")
@@ -253,7 +298,12 @@ fn Code::fp_calculation(
 }
 
 ///|
-fn Code::fp_result(c : Code, i : Int32, v : @optimize.SingleValue) -> Unit {
+fn Code::fp_result(
+  c : Code,
+  i : Int32,
+  v : @optimize.SingleValue,
+  loaded : Bool,
+) -> Unit {
   let slot = c.slot(FP_VALUE + i)
   match v {
     Source(cell) => c.fp_source(cell)
@@ -264,8 +314,10 @@ fn Code::fp_result(c : Code, i : Int32, v : @optimize.SingleValue) -> Unit {
       c.op(if abs { 0x83 } else { 0x85 })
     }
     Memory(step, addr, fmt) => {
-      c.fp_memory(step, addr, fmt, false)
-      c.fp_convert(fmt)
+      if !loaded {
+        c.fp_memory(step, addr, fmt, false)
+      }
+      c.fp_convert(fmt, if loaded { FP_VALUE + i } else { FP_BITS })
     }
     Calculate(op, left, right) => c.fp_calculation(op, left, right)
   }
@@ -546,7 +598,8 @@ fn Code::fp_expression(
   depth : Int32,
   steps : Array[@ir.Step],
   start : Int32,
-) -> Unit {
+) -> Int32 {
+  let mut shared_reads = 0
   c.held = false
   c.vector_count = 0
   let last = plan.stages.length() - 1
@@ -557,6 +610,7 @@ fn Code::fp_expression(
   let mut first = 0
   let mut memory = None
   for k, stage in plan.stages {
+    let mut loaded = -1
     for i = first; i < stage.limit; i = i + 1 {
       let v = plan.values[i]
       if @ir.x87_observation() {
@@ -574,7 +628,15 @@ fn Code::fp_expression(
           _ => ()
         }
       }
-      c.fp_result(i, v)
+      if i > loaded &&
+        c.shared &&
+        c.versioned &&
+        v is Memory(step, id, _) &&
+        @optimize.single_reads(plan.values, i, stage.limit) is Some(span) {
+        shared_reads += span.loads.length() - 1
+        loaded = c.fp_read_span(step, id, span)
+      }
+      c.fp_result(i, v, i <= loaded)
       if v is Memory(_, _, _) {
         memory = Some(FP_ADDRESS)
       }
@@ -633,4 +695,5 @@ fn Code::fp_expression(
   }
   c.replay(depth + 1, expression=true)
   c.op(0x0b)
+  shared_reads
 }

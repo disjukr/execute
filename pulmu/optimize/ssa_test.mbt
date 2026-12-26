@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-fn sequence(code : Bytes) -> Array[@ir.Step] {
-  let image = @ir.Image::new(code, 0UL)
+fn sequence(code : Bytes, long_mode~ : Bool = true) -> Array[@ir.Step] {
+  let image = @ir.Image::new(code, 0UL, long_mode~)
   let mut pc = 0UL
   let steps = []
   while image.contains(pc) {
@@ -115,6 +115,42 @@ test "binary32 x87 expressions preserve only the last rounding direction" {
     assert_true(
       @optimize.single_x87(steps, @optimize.baseline(steps), 0) is None,
     )
+  }
+}
+
+///|
+test "x87 snapshots cover ordered reads with identical address terms and trims" {
+  fn window(code : Bytes, long_mode : Bool) -> @optimize.SingleReads? {
+    let steps = sequence(code, long_mode~)
+    let (_, expr) = @optimize.single_x87(steps, @optimize.baseline(steps), 0).unwrap()
+    @optimize.single_reads(expr.values, 0, expr.stages[0].limit)
+  }
+  for
+    code in [
+      b"\xd9\x03\xd8\x43\x08", // base + 8
+       b"\x67\xd9\x03\x67\xd8\x43\x08", // wrapped PE32 address
+       b"\xd9\x04\x8b\xd8\x44\x8b\x08", // matching scaled index
+    ] {
+    let group = window(code, true).unwrap()
+    assert_eq(group.extent, 12)
+    assert_eq(group.loads, [(0, 0, 4), (1, 8, 4)])
+  }
+  let pe = window(b"\xd9\x03\xd8\x43\x08", false).unwrap()
+  assert_eq(pe.segment, @ir.DATA_BASES + 3)
+  assert_eq(pe.extent, 12)
+  let mixed = window(b"\xdf\x03\xdc\x43\x04\xda\x43\x0c", true).unwrap()
+  assert_eq(mixed.extent, 16)
+  assert_eq(mixed.loads, [(0, 0, 2), (1, 4, 8), (3, 12, 4)])
+  for
+    code in [
+      b"\xd9\x03\x67\xd8\x43\x08", // different truncations
+       b"\xd9\x03\xd8\x46\x08", // different base
+       b"\x64\xd9\x03\x64\xd8\x43\x08", // segmented
+       b"\xd9\x03\xd8\x43\xfc", // preceding field
+       b"\xd9\x03\xd8\x83\xfd\x0f\x00\x00", // extent 4097
+       b"\xd9\x03\xd9\x53\x04\xd8\x43\x08", // intervening store
+    ] {
+    assert_true(window(code, true) is None)
   }
 }
 

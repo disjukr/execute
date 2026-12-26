@@ -818,6 +818,7 @@ pub fn emit(
   let mut x87_steps = 0
   let mut single_groups = 0
   let mut single_steps = 0
+  let mut single_reads = 0
   let mut pointer_loops = 0
   let mut mixed_blocks = 0
   let mut mixed_stack = 0
@@ -1366,7 +1367,12 @@ pub fn emit(
             block.steps[fragment.start].x87 is Some(_) &&
             @optimize.single_x87(block.steps, parts, i, x87~)
             is Some((until, plan)) {
-            c.fp_expression(plan, depth, block.steps, fragment.start)
+            single_reads += c.fp_expression(
+              plan,
+              depth,
+              block.steps,
+              fragment.start,
+            )
             x87_groups += 1
             x87_steps += until - i
             single_groups += 1
@@ -1746,6 +1752,7 @@ pub fn emit(
     mark(92, profiled_checks_saved)
     mark(93, single_groups)
     mark(94, single_steps)
+    mark(95, single_reads)
     mark(6, 0)
   }
   let wasm = c.finish(

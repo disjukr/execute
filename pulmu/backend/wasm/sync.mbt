@@ -484,6 +484,16 @@ fn Code::sample_group(
       }
     }
   }
+  self.sample_values(ptr, repeat, read)
+}
+
+///|
+fn Code::sample_values(
+  self : Code,
+  ptr : Int32,
+  repeat : Bool,
+  read : () -> Unit,
+) -> Unit {
   if self.batch {
     self.owned(ptr)
     self.raw(b"\x04\x40")

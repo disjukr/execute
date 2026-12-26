@@ -298,3 +298,92 @@ pub fn single_x87(
   }
   Some((first + last.count, { values: s.values, stages, }))
 }
+
+///|
+/// A run of loads within one store-free part of an x87 expression.
+/// Each entry has its original SSA id, displacement and byte width.
+/// No instructions in a single expression can change an address input.
+pub(all) struct SingleReads {
+  segment : Int32
+  extent : Int32
+  loads : Array[(Int32, Int32, Int32)]
+}
+
+///|
+/// A 16 or 32 bit address can wrap, but the wrap boundary coincides
+/// with a page boundary. A one-page proof from the first effective
+/// address applies to matching trims before segment addition. Check
+/// the segmented span separately. Keep FS, GS and RIP-relative loads
+/// on their regular paths.
+fn single_terms(
+  step : @ir.Step,
+  id : Int32,
+) -> (Int32, Int32, Int32, Int32, UInt64, UInt64)? {
+  let (segment, id) = if id >= @ir.SLOTS &&
+    step.nodes[id - @ir.SLOTS] is Bin(Add, seg, inner) &&
+    seg >= @ir.DATA_BASES &&
+    seg < @ir.DATA_BASES + 4 {
+    (seg, inner)
+  } else {
+    (-1, id)
+  }
+  let (address, mask) = if id >= @ir.SLOTS &&
+    step.nodes[id - @ir.SLOTS] is Bin(And, a, m) &&
+    m >= @ir.SLOTS &&
+    step.nodes[m - @ir.SLOTS] is Literal(k) &&
+    k is (0xffffUL | 0xffffffffUL) {
+    (a, k)
+  } else {
+    (id, 0xffffffffffffffffUL)
+  }
+  guard address_terms(step, address) is Some((base, index, scale, d)) else {
+    return None
+  }
+  Some((segment, base, index, scale, d, mask))
+}
+
+///|
+pub fn single_reads(
+  values : Array[SingleValue],
+  first : Int32,
+  limit : Int32,
+) -> SingleReads? {
+  guard first + 1 < limit &&
+    values[first] is Memory(step, id, _) &&
+    single_terms(step, id) is Some((segment, base, index, scale, start, mask)) else {
+    return None
+  }
+  let loads = []
+  let mut extent = 0
+  for i = first; i < limit; i = i + 1 {
+    guard values[i] is Memory(s, a, fmt) else { continue }
+    let offset = if i == first {
+      0
+    } else {
+      guard single_terms(s, a) is Some((seg, b, x, shift, d, m)) &&
+        seg == segment &&
+        b == base &&
+        x == index &&
+        shift == scale &&
+        m == mask else {
+        break
+      }
+      let delta = (d - start) & mask
+      guard delta < 4096UL else { break }
+      delta.to_int()
+    }
+    let width = match fmt {
+      @fp.I16 => 2
+      @fp.F64 => 8
+      _ => 4
+    }
+    guard offset + width <= 4096 else { break }
+    extent = extent.max(offset + width)
+    loads.push((i, offset, width))
+  }
+  if loads.length() >= 2 {
+    Some({ segment, extent, loads, })
+  } else {
+    None
+  }
+}
