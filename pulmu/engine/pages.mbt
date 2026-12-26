@@ -37,6 +37,7 @@ priv struct Page {
   mut dense : Dense?
   mut linked_epoch : UInt64
   mut immutable_at : UInt64
+  mut probed : Bool
   mut dependencies : Bool
   borrowed : Array[UInt64]
   mut interpreted : Bool
@@ -64,6 +65,7 @@ fn ensure_page(base : UInt64, epoch : UInt64) -> Page {
     dense: None,
     linked_epoch: epoch,
     immutable_at: 0UL,
+    probed: false,
     dependencies: false,
     borrowed: [],
     interpreted: false,
@@ -86,6 +88,10 @@ pub fn keep_page(
     abort("invalid code window")
   }
   let page = ensure_page(base, epoch)
+  if page.epoch != epoch {
+    page.probed = false
+    page.immutable_at = 0UL
+  }
   page.epoch = epoch
   page.linked_epoch = epoch
   let history = @ir.Observations::new(base)

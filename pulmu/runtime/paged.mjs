@@ -918,15 +918,16 @@ export class PagedCpu {
 
   // Only external results can outlive their producer or the adapter
   // that supplied their imports. Never mask an error in local emission.
-  #instantiate(module, optional, entry) {
+  #instantiate(module, optional, entry, profile = false) {
     if (optional && this.#unusable?.has(module)) return;
     try {
-      const { f, j, p } = new WebAssembly.Instance(module, { env: this.#env }).exports;
+      const { f, j, p, v } = new WebAssembly.Instance(module, { env: this.#env }).exports;
       // Both entries accept zero as an unhinted lookup. Only linked
       // calls can provide a label, after matching the installed PC.
       const run = j ?? f;
       if (typeof run !== "function" || run.length !== 5) throw new WebAssembly.LinkError("Invalid Pulmu entry");
-      if (entry && typeof p === "function" && p.length === 1) entry.observer = {module,read:p};
+      if (run === v) entry.polls = true;
+      if (profile && typeof p === "function" && p.length === 1) entry.observer = {module,read:p};
       return run;
     } catch (error) {
       if (!optional || !(error instanceof WebAssembly.LinkError)) throw error;
@@ -944,8 +945,8 @@ export class PagedCpu {
     const begin = this.#options.onInstall && performance.now();
     const entry = { tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
     if (artifact.splitRepair) entry.splitRepair = true;
-    const run = this.#instantiate(artifact.module, optional,
-      artifact.tier === 1 && region.channel?.promote ? entry : undefined);
+    const run = this.#instantiate(artifact.module, optional, entry,
+      artifact.tier === 1 && region.channel?.promote);
     if (!run) {
       for (const offset of artifact.starts) {
         if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
@@ -980,7 +981,7 @@ export class PagedCpu {
       const start = base + BigInt(offset);
       if (!this.#claim(start, base, region, entry, dense)) continue;
       this.#engine.markJit(base, start, run, threshold, entry.tier, packed, !!entry.blocks,
-        layout?.labels?.get(offset) ?? 0);
+        layout?.labels?.get(offset) ?? 0, !!entry.polls);
       this.#note(start, entry.tier, artifact.cache, run, artifact.wasmBytes, layout);
     }
     this.#options.onInstall?.({ base, tier: artifact.tier, starts: artifact.starts, ms: performance.now() - begin });
@@ -1498,7 +1499,7 @@ export class PagedCpu {
     const installed = this.#options.onInstall && performance.now();
     const entry = path ? {tier, rank:tier, path:true, baselines:new Map()} : {tier, rank:tier, blocks, origin};
     const profile = tier === 1 && chunks.size > 1 && chunks.get(a & MASK).channel?.promote;
-    const run = this.#instantiate(mod, origin !== undefined, profile ? entry : undefined);
+    const run = this.#instantiate(mod, origin !== undefined, entry, profile);
     if (!run) return false;
     entry.run = run;
     const layout = entryLayout(mod);
@@ -1532,11 +1533,11 @@ export class PagedCpu {
         entry.baselines.set(pc, baselineBinding(old, base));
         region.failures?.delete(pc);
         if ((region.offers.get(pc)?.tier ?? 0) <= tier) region.offers.delete(pc);
-        this.#engine.markRegion(base, pc, run, origin, label);
+        this.#engine.markRegion(base, pc, run, origin, label, !!entry.polls);
       } else {
         const baseline = old.baselines?.get(pc);
         if (baseline) (entry.baselines ??= new Map()).set(pc, baseline);
-        this.#engine.markJoined(base, pc, run, origin ?? base, label);
+        this.#engine.markJoined(base, pc, run, origin ?? base, label, !!entry.polls);
       }
       region.entries.set(pc, entry, false);
       this.#note(pc, tier, path ? "path" : "joined", run, size, layout);
@@ -1603,10 +1604,11 @@ export class PagedCpu {
     this.#compileRegion(origin, chunks, message, result => {
       if (owner.entries.get(pc) !== entry) return;
       const begin = this.#options.onInstall && performance.now();
-      const run = this.#instantiate(result.module, true);
+      const optimized = {tier:2, rank:2, baselines:new Map()};
+      const run = this.#instantiate(result.module, true, optimized);
       if (!run) return;
+      optimized.run = run;
       const layout = entryLayout(result.module);
-      const optimized = {run, tier:2, rank:2, baselines:new Map()};
       const installed = new Map();
       for (const start of roots) {
         const base = start & MASK, region = chunks.get(base);
@@ -1617,7 +1619,7 @@ export class PagedCpu {
         region.failures?.delete(start);
         region.entries.set(start, optimized, false);
         this.#engine.markRegion(base, start, run, origin,
-          entryLabel(layout, start, origin, this.#longMode));
+          entryLabel(layout, start, origin, this.#longMode), !!optimized.polls);
         this.#note(start, 2, "region", run, result.wasmBytes, layout);
         if (this.#options.onInstall) {
           if (!installed.has(base)) installed.set(base, []);
@@ -1872,6 +1874,12 @@ export class PagedCpu {
         // A typed chain can stop in a different module than its entry.
         // The current PC and the exact remaining budget belong to that
         // page. Neither the failing instruction nor its effects ran yet.
+        // A guard may land on an old snapshot even when the retry
+        // would stay on this page. Revalidate before any Tier 0 repair.
+        if (this.#env.epochAddress && this.#space.epoch() !== epoch) {
+          f[STOP] = f[FAULT] = 0n;
+          continue;
+        }
         const numeric = f[STOP] === X87_GUARD;
         const fallback = f[PC], split = numeric || f[STOP] === SPLIT, guard = f[STOP] !== DEOPT;
         const source = split ? f[FAULT] : fallback;

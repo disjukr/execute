@@ -13,6 +13,18 @@ let edge : FixedArray[UInt64] = FixedArray::make(3, 0UL)
 extern "wasm" fn reset_dispatch() -> Unit = "dispatch" "resetDispatch"
 
 ///|
+extern "wasm" fn shared_code() -> Bool = "dispatch" "sharedEpoch"
+
+///|
+extern "wasm" fn mapping_epoch() -> UInt64 = "env" "mappingEpoch"
+
+///|
+extern "wasm" fn poll_budget(
+  budget : UInt64,
+  immutable_at : UInt64,
+) -> UInt64 = "dispatch" "pollBudget"
+
+///|
 extern "wasm" fn tier0_entry(
   frame : UInt64,
   origin : UInt64,
@@ -135,13 +147,21 @@ pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
     }
     warmup.val = threshold
   }
+  if !page.probed && shared_code() {
+    page.probe(mapping_epoch())
+  }
+  let window = poll_budget(budget, page.immutable_at)
   let n = tier0_entry(
     frame.val,
     page.base,
     page.epoch,
     threshold.reinterpret_as_uint().to_uint64(),
-    budget,
+    window,
   )
+  if n == window && window < budget && plan.stop == 0UL {
+    plan.stop = 1UL
+    write_slot(frame.val, @ir.SLOTS, 1UL)
+  }
   ignore(complete(page, n, false, sweep))
   if sweep && threshold >= 0 && n > 0UL && n < budget && plan.stop == 1UL {
     let pc = next_pc(frame.val, page.epoch)

@@ -109,6 +109,17 @@
     (global.set $lastMapping (i64.const 0))
     (global.set $tick (i32.const 4093)))
 
+  ;; Only an embedding with a live, aligned epoch word can change
+  ;; code asynchronously. Mapping leases prove private RX pages stable.
+  ;; Bound all other paths, including internal JIT loops and Tier 0
+  ;; batches, with the same entry budget and ordinary committed exit.
+  (func $concurrent (export "sharedEpoch") (result i32)
+    (i64.ne (global.get $epochAddress) (i64.const 0)))
+  (func $window (export "pollBudget") (param $budget i64) (param $stable i64) (result i64)
+    (select (i64.const 64) (local.get $budget)
+      (i32.and (call $concurrent)
+        (i32.and (i64.eqz (local.get $stable)) (i64.gt_u (local.get $budget) (i64.const 64))))))
+
   (func $next (export "next") (param $frame i64) (param $epoch i64) (result i64)
     (if (i32.eqz (global.get $chaining)) (then (return (i64.const -1))))
     (if (i64.ne (i64.load $guest offset=992 (local.get $frame)) (i64.const 1))
@@ -129,7 +140,7 @@
       (param $epoch i64) (param $pc i64) (result i64)
     (local $base i32) (local $slot i32) (local $p i32) (local $id i32)
     (local $left i64) (local $previous i64) (local $mapping i64) (local $n i64)
-    (local $limit i32) (local $tick i32) (local $flags i32)
+    (local $limit i32) (local $tick i32) (local $flags i32) (local $slice i64)
     (if (i64.eqz (local.get $budget)) (then (return (i64.const 0))))
     (if (global.get $trace) (then (call $beginSamples)))
     (if (i64.ne (local.get $epoch) (global.get $lastEpoch))
@@ -156,14 +167,19 @@
               (br_if $ready (i64.eq (i64.load $state offset=16 (local.get $p)) (local.get $mapping))))
             (local.set $id (call $refill (local.get $pc) (local.get $epoch) (local.get $mapping)))
             (br_if $unresolved (i32.eqz (local.get $id))))
+          (local.set $flags (i32.load8_u $state offset=45 (local.get $p)))
+          ;; A version-checking JIT body can consume the full quantum
+          ;; without implying anything about the next code generation.
+          (local.set $slice (call $window (local.get $left)
+            (i64.or (i64.load $state offset=16 (local.get $p))
+              (i64.extend_i32_u (i32.and (local.get $flags) (i32.const 16))))))
           (if (i32.ne (local.get $id) (i32.const -1))
             (then
-              (local.set $flags (i32.load8_u $state offset=45 (local.get $p)))
               (if (i32.and (local.get $flags) (i32.const 4))
-                (then (call $begin (local.get $slot) (local.get $left))))
+                (then (call $begin (local.get $slot) (local.get $slice))))
               (local.set $n (call_indirect $targets (type $entry)
                 (local.get $frame) (i64.load $state offset=24 (local.get $p)) (local.get $epoch)
-                (i64.load $state offset=32 (local.get $p)) (local.get $left) (local.get $id)))
+                (i64.load $state offset=32 (local.get $p)) (local.get $slice) (local.get $id)))
               (if (i32.and (local.get $flags) (i32.const 1))
                 (then
                   (block $charged
@@ -179,8 +195,15 @@
               (br_if $unresolved (i32.lt_s (local.get $limit) (i32.const 0)))
               (local.set $n (call $tier0 (local.get $frame) (i64.load $state offset=24 (local.get $p))
                 (local.get $epoch) (i64.or (i64.extend_i32_u (local.get $limit)) (i64.const 0x100000000))
-                (local.get $left)))
+                (local.get $slice)))
               (br_if $unresolved (call $completeWarm (local.get $n)))))
+          ;; Only an artificial budget stop becomes NEXT. A trap,
+          ;; promotion or guard on instruction 64 retains its exact exit.
+          (if (i64.ne (local.get $slice) (local.get $left))
+            (then
+              (if (i32.and (i64.eq (local.get $n) (local.get $slice))
+                    (i64.eqz (i64.load $guest offset=992 (local.get $frame))))
+                (then (i64.store $guest offset=992 (local.get $frame) (i64.const 1))))))
           (br_if $done (i64.eqz (local.get $n)))
           (br_if $done (i64.eqz (local.tee $left (i64.sub (local.get $left) (local.get $n)))))
           (local.set $previous (local.get $pc))

@@ -9,6 +9,7 @@ priv struct Entry {
   origin : UInt64
   arg : UInt64
   tier : Int32
+  polls : Bool
   mut remaining : UInt64
   mut trial : Trial?
   mut samples_left : Int32
@@ -94,6 +95,7 @@ pub fn register_page(
   let page = ensure_page(base, epoch)
   if dependencies {
     page.dependencies = true
+    page.probed = false
     page.immutable_at = 0UL
   }
   guard dense && !plan.trace && page.dense is None else { return 0 }
@@ -105,6 +107,7 @@ pub fn register_page(
       origin: base,
       arg: 0UL,
       tier: 3,
+      polls: false,
       remaining: 0UL,
       trial: None,
       samples_left: -1,
@@ -132,6 +135,7 @@ pub fn register_entry(
   dense : Bool,
   observe : Bool,
   joined : Bool,
+  polls : Bool,
 ) -> Int32 {
   guard pc - base < 4096UL && pages.get(base) is Some(page) else {
     abort("entry outside registered page")
@@ -172,6 +176,7 @@ pub fn register_entry(
   }
   let entry : Entry = {
     slot,
+    polls,
     origin,
     arg,
     candidate: 0UL,
@@ -222,6 +227,7 @@ pub fn borrow(base : UInt64, other : UInt64) -> Unit {
     if !page.borrowed.contains(other) {
       page.borrowed.push(other)
     }
+    page.probed = false
     page.dependencies = true
     page.immutable_at = 0UL
   }
@@ -234,6 +240,7 @@ pub fn validate_page(base : UInt64, epoch : UInt64, mapping : UInt64) -> Unit {
     page.epoch = epoch
     page.linked_epoch = epoch
     page.immutable_at = if page.dependencies { 0UL } else { mapping }
+    page.probed = page.immutable_at != 0UL
   }
 }
 

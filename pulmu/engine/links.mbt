@@ -56,22 +56,40 @@ pub fn link_base() -> Int32 {
 }
 
 ///|
-/// A validated mapping can certify several epochs. A page that inlines
-/// any other image must revalidate all original dependencies together,
-/// using the epoch of that page's last complete snapshot.
+/// The mapping read lease pins the complete fetch window, including
+/// the suffix and all pages inlined into the selected entry.
+fn Page::immutable(self : Page) -> Bool {
+  guard code_current(self.base, self.epoch) else { return false }
+  if self.dependencies {
+    guard !self.borrowed.is_empty() else { return false }
+    for other in self.borrowed {
+      guard code_current(other, self.epoch) else { return false }
+    }
+  }
+  true
+}
+
+///|
+/// The first visit at a new epoch has a valid snapshot but not
+/// necessarily a proof that another CPU cannot write to it.
+fn Page::probe(self : Page, mapping : UInt64) -> Unit {
+  self.probed = true
+  if mapping != 0UL && self.immutable() {
+    self.immutable_at = mapping
+  }
+}
+
+///|
 fn Page::validate(self : Page, epoch : UInt64, mapping : UInt64) -> Bool {
   if mapping != 0UL && self.immutable_at == mapping {
     self.linked_epoch = epoch
   } else if self.linked_epoch != epoch {
-    guard code_current(self.base, self.epoch) else { return false }
-    if self.dependencies {
-      guard !self.borrowed.is_empty() else { return false }
-      for other in self.borrowed {
-        guard code_current(other, self.epoch) else { return false }
-      }
-    }
+    guard self.immutable() else { return false }
     self.linked_epoch = epoch
     self.immutable_at = mapping
+    self.probed = true
+  } else if !self.probed && shared_code() {
+    self.probe(mapping)
   }
   true
 }
@@ -88,7 +106,8 @@ fn Entry::descriptor(self : Entry) -> UInt64 {
   ((self.samples_left >= 0).to_uint64() << 41) |
   ((trial || timing.timer is Some(_) || plan.trace).to_uint64() << 42) |
   // Bit 3 in the dispatch flag byte permits chargeShort.
-  ((self.remaining != 0UL && !plan.trace && !trial).to_uint64() << 43)
+  ((self.remaining != 0UL && !plan.trace && !trial).to_uint64() << 43) |
+  (self.polls.to_uint64() << 44)
 }
 
 ///|

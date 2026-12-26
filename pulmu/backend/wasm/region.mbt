@@ -1859,6 +1859,19 @@ pub fn emit(
     },
     summary~,
     regional=region_order is Some(_),
+    // A short block with an unconditional cross-page successor
+    // reaches check_transition before another label can run. Require
+    // that property at every entry, not just at the first root.
+    polls=across &&
+      series is None &&
+      !mapped &&
+      blocks.all(b => {
+        let count = b.steps.length()
+        count > 0 &&
+        count <= 64 &&
+        @cfg.fixed_target(b.steps[count - 1]) is Some(goal) &&
+        goal - (b.pc & 0xfffffffffffff000UL) >= 4096UL
+      }),
   )
   if measure is Some(mark) {
     mark(7, 0)

@@ -312,6 +312,7 @@ fn Code::finish(
   indexed : Array[@cfg.Block]?,
   summary~ : Array[Int32]? = None,
   regional~ : Bool = false,
+  polls~ : Bool = false,
 ) -> Bytes {
   let m = Code::new()
   m.raw(b"\x00asm\x01\x00\x00\x00")
@@ -528,7 +529,8 @@ fn Code::finish(
     m.op(6)
     m.payload(globals)
   }
-  let exported = 1 + (indexed is Some(_)).to_int() + (routes > 0).to_int()
+  let exported = 1 + (indexed is Some(_)).to_int() + (routes > 0).to_int() +
+    polls.to_int()
   m.op(7)
   m.op(1 + 4 * exported)
   m.op(exported)
@@ -538,6 +540,11 @@ fn Code::finish(
     m.raw(b"\x01j\x00")
   }
   m.op(imported)
+  // An alias of the linked entry, never a second function or ABI.
+  if polls {
+    m.raw(b"\x01v\x00")
+    m.op(imported)
+  }
   if routes > 0 {
     m.raw(b"\x01p\x00")
     m.op(imported + with_entry)
