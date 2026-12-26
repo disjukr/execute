@@ -1,0 +1,6 @@
+import {
+  "disjukr/pulmu/x86/decode" @x86,
+  "disjukr/pulmu/runtime/frame",
+}
+
+supported_targets = "-all+wasm"

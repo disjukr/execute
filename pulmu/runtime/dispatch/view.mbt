@@ -12,8 +12,8 @@ pub fn probe_code(pc : UInt64) -> Int32 {
   }
   let offset = (pc - image.base).to_int()
   ignore(
-    decode(image.code, offset, image.wide) catch {
-      e => return decode_error(e)
+    @decoder.decode(image.code, offset, image.wide) catch {
+      e => return @decoder.reason(e)
     },
   )
   0

@@ -9,14 +9,14 @@ let input : Ref[Bytes] = Ref(b"")
 #export_name("reserveCode")
 pub fn reserve_code(size : Int32) -> Int32 {
   input.val = Bytes::make(size, 0)
-  snapshot_pointer(input.val)
+  @frame.snapshot_pointer(input.val)
 }
 
 ///|
 /// The inspection surface is stripped from the production engine.
 #export_name("inspectDecode")
 pub fn inspect_decode(offset : Int32, wide : Bool) -> Int32 {
-  let ins = decode(input.val, offset, wide) catch {
+  let ins = @decoder.decode(input.val, offset, wide) catch {
     Truncated => return -2
     TooLong => return -3
     Unsupported => return -4
@@ -28,7 +28,7 @@ pub fn inspect_decode(offset : Int32, wide : Bool) -> Int32 {
 ///|
 #export_name("inspectOperand")
 pub fn inspect_operand(offset : Int32, wide : Bool) -> UInt64 {
-  let ins = decode(input.val, offset, wide) catch { _ => return 0UL }
+  let ins = @decoder.decode(input.val, offset, wide) catch { _ => return 0UL }
   let op : @x86.Operand = match ins.op {
     Move(_, src) => src
     Lea(_, address) => Mem(address)

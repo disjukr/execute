@@ -1,10 +1,14 @@
 import {
+  "disjukr/pulmu/tier0/decoder",
+  "disjukr/pulmu/tier0/cache",
+  "disjukr/pulmu/tier0/prepare",
+  "disjukr/pulmu/runtime/frame",
   "disjukr/pulmu/x86/decode" @x86,
   "disjukr/pulmu/x86/fp",
   "disjukr/pulmu/x86/flags",
   "disjukr/pulmu/compiler/ir",
   "disjukr/pulmu/tier0/prepare/handler",
-  "disjukr/pulmu/cpu/tape",
+  "disjukr/pulmu/tier0/cache/tape",
   "disjukr/pulmu/runtime/memory/bounds",
   "disjukr/pulmu/runtime/profile",
 }

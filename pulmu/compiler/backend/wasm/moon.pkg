@@ -1,6 +1,6 @@
 import {
   "disjukr/pulmu/runtime/memory/bounds",
-  "disjukr/pulmu/cpu/tape",
+  "disjukr/pulmu/tier0/cache/tape",
   "disjukr/pulmu/x86/decode" @x86,
   "disjukr/pulmu/x86/fp",
   "disjukr/pulmu/compiler/optimize",

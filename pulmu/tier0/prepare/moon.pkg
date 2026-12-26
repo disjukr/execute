@@ -1,0 +1,6 @@
+import {
+  "disjukr/pulmu/x86/decode" @x86,
+  "disjukr/pulmu/x86/fp",
+  "disjukr/pulmu/compiler/ir",
+  "disjukr/pulmu/tier0/cache/tape",
+}

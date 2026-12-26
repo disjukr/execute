@@ -140,7 +140,16 @@ fn vectors(c : Catalog) -> Unit {
     }
     for s in [x2, mem] {
       c.add(Vex(SwizzleBytes, x0, l, s, both), 8)
-      c.add(Vex(Rearrange(@emit.MAP0, @emit.MAP1, @emit.MAP2, @emit.MAP3), x0, l, s, both), 128)
+      c.add(
+        Vex(
+          Rearrange(@emit.MAP0, @emit.MAP1, @emit.MAP2, @emit.MAP3),
+          x0,
+          l,
+          s,
+          both,
+        ),
+        128,
+      )
       for i in 0..<5 {
         for w in [32, 64] {
           c.add(Vex(Arithmetic(@handler.floats[i]), x0, l, s, both), w)

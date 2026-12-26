@@ -19,10 +19,7 @@ extern "wasm" fn shared_code() -> Bool = "dispatch" "sharedEpoch"
 extern "wasm" fn mapping_epoch() -> UInt64 = "env" "mappingEpoch"
 
 ///|
-extern "wasm" fn poll_budget(
-  budget : UInt64,
-  immutable_at : UInt64,
-) -> UInt64 = "dispatch" "pollBudget"
+extern "wasm" fn poll_budget(budget : UInt64, immutable_at : UInt64) -> UInt64 = "dispatch" "pollBudget"
 
 ///|
 extern "wasm" fn tier0_entry(
@@ -115,7 +112,7 @@ fn complete(page : Page, n : UInt64, linked : Bool, sweep : Bool) -> Bool {
       return linked
     }
     if linked || (sweep && page.lookup(plan.pc) is Some(_)) {
-      write_slot(frame.val, @ir.SLOTS, 1UL)
+      @frame.write_slot(frame.val, @ir.SLOTS, 1UL)
       plan.stop = 1UL
     }
   } else if linked {
@@ -127,8 +124,8 @@ fn complete(page : Page, n : UInt64, linked : Bool, sweep : Bool) -> Bool {
 ///|
 fn check_truncation(page : Page) -> Unit {
   if plan.stop == 2UL && page.image.unwrap().code.length() == 4096 {
-    write_slot(frame.val, @ir.SLOTS, 10UL)
-    write_slot(frame.val, @ir.SLOTS + 1, page.base + 4096UL)
+    @frame.write_slot(frame.val, @ir.SLOTS, 10UL)
+    @frame.write_slot(frame.val, @ir.SLOTS + 1, page.base + 4096UL)
   }
 }
 
@@ -219,11 +216,7 @@ pub fn retry_chain(
 /// Keep checking that edge and its code epoch before skipping another
 /// identical failed entry on this CPU slice.
 #export_name("retryBlock")
-pub fn retry_block(
-  pc : UInt64,
-  budget : UInt64,
-  extra : Int32,
-) -> UInt64 {
+pub fn retry_block(pc : UInt64, budget : UInt64, extra : Int32) -> UInt64 {
   let page = selected.val.unwrap()
   let mut first = 0UL
   let mut done = 0UL
@@ -275,7 +268,7 @@ pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
   )
   if n == window && window < budget && plan.stop == 0UL {
     plan.stop = 1UL
-    write_slot(frame.val, @ir.SLOTS, 1UL)
+    @frame.write_slot(frame.val, @ir.SLOTS, 1UL)
   }
   ignore(complete(page, n, false, sweep))
   if sweep && threshold >= 0 && n > 0UL && n < budget && plan.stop == 1UL {

@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// Only immutable arrays, pinned by the active snapshot, are referenced
-/// by prepared instructions. Frame and guest pointers are never cached.
-#borrow(words)
-extern "wasm" fn words_pointer(words : FixedArray[UInt64]) -> Int32 =
-  #| (func (param i32) (result i32) (local.get 0))
-
-///|
 extern "wasm" fn form_count() -> Int32 = "handlers" "formCount"
 
 ///|
@@ -41,7 +34,7 @@ fn bind_handler(
 ) -> FixedArray[UInt64] {
   if forms.val.length() == 0 {
     forms.val = FixedArray::make(form_count(), 0UL)
-    copy_forms(words_pointer(forms.val))
+    copy_forms(@frame.words_pointer(forms.val))
   }
   let keys = forms.val
   let record = FixedArray::make(@handler.WORDS, 0UL)
@@ -82,16 +75,6 @@ fn Snapshot::bind(
 }
 
 ///|
-fn decode_error(error : @x86.DecodeError) -> Int32 {
-  match error {
-    Truncated => 2
-    TooLong => 3
-    Unsupported => 4
-    Invalid => 5
-  }
-}
-
-///|
 /// Prepared forms pass the bound address directly. A fused or scalar
 /// fast path that cannot complete an access enters with zero before
 /// making changes. Resolve that single instruction in the same image.
@@ -105,15 +88,15 @@ pub fn execute_decoded(frame : UInt64, pc : UInt64, bound : Int32) -> UInt64 {
     let record = match image.operands.get(offset) {
       Some(record) => record
       None => {
-        let ins = decode(image.code, offset, image.wide) catch {
-          e => return decode_error(e).to_uint64() << 1
+        let ins = @decoder.decode(image.code, offset, image.wide) catch {
+          e => return @decoder.reason(e).to_uint64() << 1
         }
         image.bind(pc, ins)
       }
     }
-    words_pointer(record)
+    @frame.words_pointer(record)
   }
-  let result = invoke_handler(frame, ptr, words_pointer(checks))
+  let result = invoke_handler(frame, ptr, @frame.words_pointer(checks))
   if plan.trace {
     direct[2] += result & 1UL
     counters[19] += 1UL
@@ -124,7 +107,11 @@ pub fn execute_decoded(frame : UInt64, pc : UInt64, bound : Int32) -> UInt64 {
 ///|
 #borrow(record)
 fn inspect_handler(frame : UInt64, record : FixedArray[UInt64]) -> UInt64 {
-  invoke_handler(frame, words_pointer(record), words_pointer(checks))
+  invoke_handler(
+    frame,
+    @frame.words_pointer(record),
+    @frame.words_pointer(checks),
+  )
 }
 
 ///|
@@ -132,8 +119,8 @@ fn inspect_handler(frame : UInt64, record : FixedArray[UInt64]) -> UInt64 {
 /// whose common case normally takes a specialized fast path.
 #export_name("inspectInstruction")
 pub fn inspect_instruction(frame : UInt64, pc : UInt64, wide : Bool) -> UInt64 {
-  let ins = decode(input.val, 0, wide) catch {
-    e => return decode_error(e).to_uint64() << 1
+  let ins = @decoder.decode(input.val, 0, wide) catch {
+    e => return @decoder.reason(e).to_uint64() << 1
   }
   inspect_handler(frame, bind_handler(ins, pc, wide))
 }

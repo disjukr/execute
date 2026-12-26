@@ -52,7 +52,7 @@ fn clear_links() -> Unit {
 ///|
 #export_name("linkBase")
 pub fn link_base() -> Int32 {
-  words_pointer(links)
+  @frame.words_pointer(links)
 }
 
 ///|

@@ -166,7 +166,7 @@ fn Snapshot::expression_hint(
   start : Int32,
   length : Int32,
 ) -> Unit {
-  let cw = read_slot(frame, @ir.FCW)
+  let cw = @frame.read_slot(frame, @ir.FCW)
   let mode = if (cw & 63UL) != 63UL {
     @ir.X87_REJECTED
   } else if (cw & 0xf00UL) != 0UL {

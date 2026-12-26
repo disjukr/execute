@@ -17,7 +17,7 @@ priv struct Block {
   exit : Exit
   mut words : FixedArray[UInt64]
   mut stream : UInt64
-  mut batch : Batch?
+  mut batch : @prepare.Batch?
   count : Ref[Int32]
   size : UInt64
   work : Int32
@@ -26,25 +26,6 @@ priv struct Block {
   mut samples : Int32
   mut taken : Int32
   mut indirect : @ir.BranchHistory?
-}
-
-///|
-/// The branch remains a separate word triple. A partial slice ending
-/// between a flag definition and its consumer can resume at that PC.
-fn mark_zero_consumer(words : Array[UInt64], branch : UInt64) -> Unit {
-  if words.length() < 3 {
-    return
-  }
-  let cc = ((branch >> 8) & 15UL).to_int()
-  let i = words.length() - 3
-  let prev = words[i]
-  if (cc == 4 || cc == 5) &&
-    (prev & 255UL).to_int() is (@tape.ALU | @tape.TEST_REG) &&
-    ((prev >> 44).to_int() & @tape.KEEP_FLAGS) == 0 {
-    let flags = @tape.FOLLOW_ZERO |
-      (if cc == 5 { @tape.INVERT_ZERO } else { 0 })
-    words[i] = prev | (flags.to_uint64() << 44)
-  }
 }
 
 ///|
@@ -59,12 +40,17 @@ fn Snapshot::build(
   track : Bool,
   keep : Bool,
 ) -> Block {
-  let set = if keep { decode_set(pc) } else { 0UL }
+  let set = if keep { @cache.decode_set(pc) } else { 0UL }
   if set != 0UL {
-    if plan.trace {
-      decode_counts[0] += 1UL
-    }
-    if self.find_tape(set, pc, track) {
+    if @cache.find_tape(
+        set,
+        pc,
+        self.decode_mode(track),
+        self.code,
+        (pc - self.base).to_int(),
+        decoded,
+        plan.trace,
+      ) {
       return self.unpack_tape(pc, count, frame)
     }
   }
@@ -92,10 +78,10 @@ fn Snapshot::build(
   let mask = if self.wide { 0xffffffffffffffffUL } else { 0xffffffffUL }
   while at - self.base < 4096UL {
     let offset = (at - self.base).to_int()
-    let ins = decode(self.code, offset, self.wide) catch {
+    let ins = @decoder.decode(self.code, offset, self.wide) catch {
       e => {
         words.push(@tape.encode(@tape.DECODE, 0))
-        words.push(decode_error(e).to_uint64())
+        words.push(@decoder.reason(e).to_uint64())
         words.push(0UL)
         break
       }
@@ -104,11 +90,11 @@ fn Snapshot::build(
     let (word, a, b) = if next > mask {
       (@tape.encode(@tape.HANDLER, ins.len), 0UL, 0UL)
     } else {
-      prepare(ins, next)
+      @prepare.encode(ins, next)
     }
     let op = (word & 255UL).to_int()
     if op == @tape.BRANCH {
-      mark_zero_consumer(words, word)
+      @prepare.mark_zero_consumer(words, word)
     }
     words.push(word)
     // An integer suffix or changed control word ends the expression
@@ -146,7 +132,7 @@ fn Snapshot::build(
       }
       let record = self.bind(at, ins)
       terminal = (record[0] & TERMINAL) != 0UL
-      words.push(words_pointer(record).reinterpret_as_uint().to_uint64())
+      words.push(@frame.words_pointer(record).reinterpret_as_uint().to_uint64())
       complex = true
     } else {
       words.push(if op is (@tape.GO | @tape.BRANCH) { a & mask } else { a })
@@ -204,13 +190,14 @@ fn finish_tape(
   code : FixedArray[UInt64],
 ) -> Block {
   let size = code.length() / 3
-  let leases = can_lease()
+  let leases = @frame.can_lease()
   if leases {
-    group_transfers(code)
+    @prepare.group_transfers(code)
   }
-  let group = batch(code, pc, exit, leases)
+  let back_edge = exit is Branch(_, target) && target == pc
+  let group = @prepare.batch(code, back_edge, leases)
   if group is None && code.length() > 3 {
-    plan_flags(code)
+    @prepare.plan_flags(code)
   }
   {
     pc,
@@ -223,7 +210,7 @@ fn finish_tape(
     // snapshot releases these words. Batches have a varying window.
     stream: if group is None {
       (code.length().to_uint64() << 32) |
-      words_pointer(code).reinterpret_as_uint().to_uint64()
+      @frame.words_pointer(code).reinterpret_as_uint().to_uint64()
     } else {
       0UL
     },
@@ -317,8 +304,9 @@ pub fn inspect_flag_distance(offset : Int32, index : Int32) -> Int32 {
     return -1
   }
   let word = b.words[index * 3]
-  if kind(word) == @tape.ALU && (detail(word) & @tape.KEEP_FLAGS) != 0 {
-    base_reg(word)
+  if @tape.kind(word) == @tape.ALU &&
+    (@tape.detail(word) & @tape.KEEP_FLAGS) != 0 {
+    @tape.base_reg(word)
   } else {
     -1
   }
@@ -334,114 +322,5 @@ pub fn inspect_flag_plan(offset : Int32, index : Int32) -> Int32 {
     b.words[index * 3 + 1].to_int()
   } else {
     -1
-  }
-}
-
-///|
-/// EFLAGS bits read by CMOVcc and SETcc. Inverting a condition does
-/// not change which flags it needs.
-fn condition_flags(cc : Int32) -> Int32 {
-  match cc & 14 {
-    0 => 0x800
-    2 => 0x001
-    4 => 0x040
-    6 => 0x041
-    8 => 0x080
-    10 => 0x004
-    12 => 0x880
-    _ => 0x8c0
-  }
-}
-
-///|
-/// Walk the register-only stretches of one decoded block backwards.
-/// Every exit, call, unclassified handler and possible fault observes
-/// all six arithmetic flags. The bound covers every dead flag, even if
-/// several different partial writes must run to kill the entire set.
-fn plan_flags(code : FixedArray[UInt64]) -> Unit {
-  let all = 0x8d5
-  let mut live = all
-  let mut bound = code.length()
-  // Only a register ADC/SBB can consume a private carry. No fault,
-  // unknown shift or other carry reader can lie on the path.
-  let mut carry_use = -1
-  for i = code.length() - 3; i >= 0; i = i - 3 {
-    let word = code[i]
-    let op = kind(word)
-    let bits = detail(word)
-    let register = (bits & (@tape.MEMORY_LEFT | @tape.MEMORY_RIGHT)) == 0
-    let writes = match op {
-      @tape.ALU if register => {
-        if (bits & @tape.KEEP_FLAGS) != 0 {
-          continue
-        }
-        let writes = if (bits & @tape.KEEP_CF) != 0 { all - 1 } else { all }
-        let needed = live & writes
-        if (needed & 0x41) == needed {
-          // A register ALU has no address. Its mode records the last
-          // mandatory overwrite. Its displacement records live flags.
-          // When only carry is live, require enough fuel to reach the
-          // actual consumer, even across any number of INC and DEC.
-          let forward = needed == 1 && carry_use >= 0
-          let distance = ((if forward { carry_use } else { bound }) - i) / 3
-          if forward {
-            code[carry_use] = code[carry_use] |
-              (@tape.LOCAL_CF.to_uint64() << 44)
-          }
-          code[i + 1] = if forward {
-            @tape.FORWARD_CF
-          } else {
-            needed.to_uint64()
-          }
-          code[i] = word |
-            (@tape.KEEP_FLAGS.to_uint64() << 44) |
-            (distance.to_uint64() << 32)
-        }
-        if (writes & 1) != 0 {
-          carry_use = if (bits & @tape.USE_CF) != 0 { i } else { -1 }
-        }
-        writes
-      }
-      @tape.TEST_REG => {
-        carry_use = -1
-        all
-      }
-      @tape.PRODUCT if register => {
-        carry_use = -1
-        0x801
-      }
-      @tape.SHIFT if register => {
-        carry_use = -1
-        // CL can be zero. Only a known nonzero count kills the flags.
-        let mask = if bytes(word) == 8 { 63UL } else { 31UL }
-        if (bits & @tape.IMMEDIATE) == 0 || (code[i + 2] & mask) == 0UL {
-          continue
-        }
-        all
-      }
-      @tape.SETCC | @tape.CMOV if register => {
-        let reads = condition_flags(bits)
-        if (reads & 1) != 0 {
-          carry_use = -1
-        }
-        live = live | reads
-        continue
-      }
-      @tape.FIELD if register => continue
-      @tape.COPY | @tape.SET | @tape.NOP | @tape.ADDR => continue
-      _ => {
-        live = all
-        carry_use = -1
-        continue
-      }
-    }
-    let preserved = all ^ writes
-    if (live & preserved) == preserved {
-      bound = i
-    }
-    live = live & preserved
-    if op == @tape.ALU && (bits & @tape.USE_CF) != 0 {
-      live = live | 1
-    }
   }
 }

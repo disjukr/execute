@@ -127,7 +127,10 @@ fn encode_scalar(
 }
 
 ///|
-fn prepare(ins : @x86.Instruction, next : UInt64) -> (UInt64, UInt64, UInt64) {
+pub fn encode(
+  ins : @x86.Instruction,
+  next : UInt64,
+) -> (UInt64, UInt64, UInt64) {
   let n = ins.len
   let general = (@tape.encode(@tape.HANDLER, n), 0UL, 0UL)
   if ins.locked {

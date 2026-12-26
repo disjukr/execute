@@ -6,11 +6,6 @@
 priv struct Cursor {}
 
 ///|
-#borrow(bytes)
-extern "wasm" fn snapshot_pointer(bytes : Bytes) -> Int32 =
-  #| (func (param i32) (result i32) (local.get 0))
-
-///|
 extern "wasm" fn scan_begin(
   address : Int32,
   available : Int32,
@@ -75,14 +70,18 @@ impl @x86.Encoding for Cursor with fn address(_, m, bits, rex, wide) {
 
 ///|
 #borrow(code)
-fn decode(
+pub fn decode(
   code : Bytes,
   offset : Int32,
   wide : Bool,
 ) -> @x86.Instruction raise @x86.DecodeError {
   guard offset >= 0 && offset < code.length() else { raise Truncated }
   let p = checked(
-    scan_begin(snapshot_pointer(code) + offset, code.length() - offset, wide),
+    scan_begin(
+      @frame.snapshot_pointer(code) + offset,
+      code.length() - offset,
+      wide,
+    ),
   )
   let segment : @x86.Segment = match p >> 26 {
     1 => ES
@@ -104,4 +103,14 @@ fn decode(
     (p & 1024) != 0,
     segment,
   )
+}
+
+///|
+pub fn reason(error : @x86.DecodeError) -> Int32 {
+  match error {
+    Truncated => 2
+    TooLong => 3
+    Unsupported => 4
+    Invalid => 5
+  }
 }

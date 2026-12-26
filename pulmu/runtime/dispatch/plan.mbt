@@ -320,7 +320,7 @@ fn plan_visit(
   plan.tracked = tracked
   let words = block.window(frame, left, threshold)
   (words.length().to_uint64() << 32) |
-  words_pointer(words).reinterpret_as_uint().to_uint64()
+  @frame.words_pointer(words).reinterpret_as_uint().to_uint64()
 }
 
 ///|
@@ -441,7 +441,7 @@ fn Block::extra_work(self : Block) -> Int32 {
   let mut extra = 0
   for i = 0; i < self.words.length(); i = i + 3 {
     let word = self.words[i]
-    match kind(word) {
+    match @tape.kind(word) {
       @tape.TRANSFER => {
         let n = ((word >> 16).to_int() & 255) + 1
         extra += 1
