@@ -70,7 +70,7 @@ fn Code::observe_transfer(
   index : Int32,
   cycle : Bool,
 ) -> Unit {
-  let id = c.epoch_global.to_int() + c.leased.to_int() + index
+  let id = c.imported_globals() + index
   c.with_index(0x23, id)
   let fallthrough = block.steps[block.steps.length() - 1].next
   let branch = @cfg.two_targets(block) && block.successors.contains(fallthrough)

@@ -4079,6 +4079,9 @@ dispatch_service:;
         regs.gpr[0]=wow64_module(regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
         break;
     case INIT_WOW_TEB:
+#ifdef EXECUTE_PULMU_CPU
+        pulmu_prepare_low_pages();
+#endif
         active->wow_leaf_gate=(uint32_t)regs.gpr[2];
         active->wow_context=(uint32_t)regs.gpr[8];
         regs.tls_base[0] = regs.gpr[1];

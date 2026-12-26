@@ -353,7 +353,8 @@ export class PagedCpu {
     this.#module = module;
     this.#space = space;
     this.#env = { memory, page: space.page, version: space.codeVersion, epochAddress,
-      codeCurrent: space.codeCurrent, mappingEpoch: space.mappingEpoch, tagOffset: space.tagOffset };
+      codeCurrent: space.codeCurrent, mappingEpoch: space.mappingEpoch, tagOffset: space.tagOffset,
+      lowPages: longMode ? 0n : space.lowPages?.() ?? 0n };
     const shared = versionedLocks ? VERSIONED_LOCKS : lock !== null;
     this.#options = { ...options, shared, paged: true, relocate: true };
     // Tier 0 never installs code, including offers from other CPUs.

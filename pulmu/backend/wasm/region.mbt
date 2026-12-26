@@ -640,19 +640,22 @@ pub fn emit(
   // Keep a wide baseline compact. The process adapter already has
   // the current tags and the exclusive-reader fast path. Narrow loops
   // and the optimized tiers can still keep their private banks.
+  let pe32 = relocate is Some((_, false))
   let compact_moves = outline &&
     !optimize &&
     !mapped &&
     short_access &&
     versioned &&
     shared &&
-    !across &&
     parameters == 0 &&
     series is None &&
     blocks.length() >= 4 &&
-    weights is Some(profile) &&
+    // A multi-page join often enters through a call and leaves through
+    // an indirect return. The private mapping lease survives both edges.
+    (pe32 || (!across && weights is Some(_))) &&
     !blocks.any(b => {
       b.successors.contains(b.pc) &&
+      weights is Some(profile) &&
       profile.get(b.pc) is Some(w) &&
       @cfg.observed_trips(b, w) >= 12
     })

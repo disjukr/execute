@@ -144,6 +144,47 @@ static uint64_t *pte(uintptr_t va) {
 }
 
 #ifdef EXECUTE_PULMU_CPU
+/* A 4 MiB index for the low 4 GiB of a WoW64 process. A nonzero
+ * entry is the host frame number of a private, resident, ordinary
+ * read/write page. The mapping writer owns this table. CPUs only
+ * dereference entries while holding the exclusive mapping lease.
+ * Never admit a write-watch page, even after its first write. */
+static uint32_t *low_pages;
+
+EXPORT("pulmuLowPages") uintptr_t pulmu_low_pages(void)
+{
+    return (uintptr_t)__atomic_load_n(&low_pages,__ATOMIC_ACQUIRE);
+}
+
+static uint32_t low_frame(uint64_t state,unsigned flags)
+{
+    const unsigned mask=PTE_IMAGE|PTE_SECTION|PTE_DIRTY|((EXEC|READ|WRITE)<<1);
+    if ((state>>10)>UINT32_MAX ||
+        (state&mask)!=(PTE_DIRTY|((READ|WRITE)<<1)) ||
+        (flags&(VM_BORROWED|VM_WRITE_WATCH|VM_RESIDENT))!=VM_RESIDENT)
+        return 0;
+    return (uint32_t)(state>>10);
+}
+
+EXPORT("pulmuPrepareLowPages") void pulmu_prepare_low_pages(void)
+{
+    if (pulmu_low_pages()) return;
+    begin_mapping();
+    if (!low_pages) {
+        uint32_t *table=vm_frames((1u<<20)*sizeof(*table));
+        if (table) {
+            for (unsigned slab=0;slab<2048;++slab) {
+                struct leaf *leaf=lookup((uintptr_t)slab<<21,0);
+                if (!leaf) continue;
+                for (unsigned i=0;i<512;++i)
+                    table[slab*512+i]=low_frame(leaf->entries[i],leaf->page_flags[i]);
+            }
+            __atomic_store_n(&low_pages,table,__ATOMIC_RELEASE);
+        }
+    }
+    end_mapping();
+}
+
 /* A PE mapping already owns contiguous frames for every section. Leave
  * complete 64 KiB groups untouched until one of their pages is used. The
  * broker holds an immutable snapshot across all the process's workers.
@@ -207,6 +248,8 @@ void vm_defer_image(struct vm_image *image, uintptr_t va, unsigned offset, size_
         ++image->refs;
         for (unsigned j=0;j<IMAGE_PAGES;++j)
             leaf->entries[first+j]|=PTE_IMAGE;
+        if (low_pages && va+n<=UINT32_MAX)
+            __builtin_memset(low_pages+((va+n)>>12),0,IMAGE_PAGES*sizeof(*low_pages));
     }
 }
 
@@ -505,6 +548,7 @@ void vm_install(uintptr_t va, unsigned prot, unsigned rights, int committed, int
         ((rights || (flags&VM_WRITE_WATCH)) ? dirty : 0);
 #ifdef EXECUTE_PULMU_CPU
     code_mapping(va,leaf->entries[idx],updated);
+    if (low_pages && va<=UINT32_MAX) low_pages[va>>12]=low_frame(updated,flags);
 #endif
     leaf->entries[idx]=updated;
     leaf->protection[idx]=prot;
@@ -571,6 +615,7 @@ static void clear_table(uint64_t *table,unsigned shift,uintptr_t pos,uintptr_t e
                 account_page(leaf,idx,0);
 #ifdef EXECUTE_PULMU_CPU
                 code_mapping(pos,table[idx],0);
+                if (low_pages && pos<=UINT32_MAX) low_pages[pos>>12]=0;
 #endif
                 table[idx]=0;
             } else if (shift>12) {

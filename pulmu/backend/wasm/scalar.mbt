@@ -80,18 +80,42 @@ fn Code::private_span(c : Code, tags : Int32, width : Int32?) -> Unit {
 }
 
 ///|
+/// Frame-relative tags can certify access on either side of 4 GiB.
+/// Check the high bits before deriving an offset into the optional
+/// low page index. Four bytes per frame give (address >> 10) & -4.
 fn Code::private_frame(
   c : Code,
   tags : Int32,
   scratch : Int32,
   depth : Int32,
+  low : Bool,
 ) -> Unit {
-  c.cached_frame(RUNTIME_TAGS, scratch, Some(3), lease_tags=Some(tags), depth~)
+  if low {
+    c.with_index(0x23, tags + 1)
+    c.op(0x50)
+    c.get(1)
+    c.lit(0xffffffffUL)
+    c.raw(b"\x56\x72\x04\x7e")
+  }
+  let exit = depth + low.to_int()
+  c.cached_frame(RUNTIME_TAGS, scratch, Some(3), lease_tags=Some(tags), depth=exit)
   c.tee(scratch)
   c.lit(4095UL)
   c.raw(b"\x83\x50\x45")
-  c.with_index(0x0d, depth)
+  c.with_index(0x0d, exit)
   c.get(scratch)
+  if low {
+    c.op(0x05)
+    c.with_index(0x23, tags + 1)
+    c.get(1)
+    c.raw(b"\x42\x0a\x88\x42\x7c\x83\x7c")
+    c.mem(0x35, 2, 0)
+    c.tee(scratch)
+    c.op(0x50)
+    c.with_index(0x0d, exit)
+    c.get(scratch)
+    c.raw(b"\x42\x0c\x86\x0b")
+  }
 }
 
 ///|
@@ -104,6 +128,7 @@ fn Code::select_delta(
   tag : Int32,
   delta : Int32,
   width : Int32?,
+  low : Bool,
 ) -> Unit {
   c.private_span(tags, width)
   c.raw(b"\x02\x40")
@@ -112,7 +137,7 @@ fn Code::select_delta(
   c.op(0x84)
   c.get(tag)
   c.raw(b"\x51\x0d\x00")
-  c.private_frame(tags, 4, 1)
+  c.private_frame(tags, 4, 1, low)
   c.get(1)
   c.lit(0xfffffffffffff000UL)
   c.raw(b"\x83\x7d")
@@ -122,10 +147,10 @@ fn Code::select_delta(
 
 ///|
 /// The general probe returns -1 if the operand needs synchronization.
-fn leased_page(tags : Int32) -> Code {
+fn leased_page(tags : Int32, low : Bool) -> Code {
   let c = Code::new()
   c.raw(b"\x00\x02\x40")
-  c.select_delta(tags, 2, 3, None)
+  c.select_delta(tags, 2, 3, None, low)
   c.get(3)
   c.raw(b"\x0f\x0b\x42\x7f\x0b")
   c
@@ -167,14 +192,15 @@ fn Code::private_move(c : Code, index : Int32, size : Int32) -> Unit {
 }
 
 ///|
-/// PE32 wrappers take the frame, address and data. Select the width
-/// statically and tail-call the adapter on a miss with those arguments.
-fn short_move(index : Int32, tags : Int32, slow : Int32) -> Code {
+/// Resolve a PE32 move using the writer's index. Unlike a remembered
+/// page, this needs no pair of tag and delta arguments or results.
+/// A segmented address above 4 GiB keeps all its high bits.
+fn indexed_move(index : Int32, tags : Int32, slow : Int32) -> Code {
   let c = Code::new()
   let size = index & 3
   c.raw(b"\x01\x01\x7e\x02\x40")
   c.private_span(tags, Some(1 << size))
-  c.private_frame(tags, 3, 0)
+  c.private_frame(tags, 3, 0, true)
   c.get(1)
   c.lit(4095UL)
   c.raw(b"\x83\x7c")
@@ -195,7 +221,7 @@ fn cached_move(index : Int32, tags : Int32, slow : Int32) -> Code {
   let c = Code::new()
   let size = index & 3
   c.raw(b"\x00\x02\x40")
-  c.select_delta(tags, 3, 4, Some(1 << size))
+  c.select_delta(tags, 3, 4, Some(1 << size), false)
   c.get(1)
   c.get(4)
   c.op(0x7c)
@@ -542,7 +568,7 @@ fn Code::move_call(
   high~ : Int32? = None,
 ) -> Unit {
   c.publish_word()
-  let fast = c.leased && !c.short_moves() && bytes is (1 | 2 | 4 | 8)
+  let fast = c.leased && !c.low_index() && bytes is (1 | 2 | 4 | 8)
   c.get(FRAME)
   c.value(a)
   if store is Some(id) {

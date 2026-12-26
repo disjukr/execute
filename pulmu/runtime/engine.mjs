@@ -20,6 +20,7 @@ export function bindEngine(module, env, {
   engine.timing(!!clock, !!price, !!sample);
   const { fp, fpMeta, assist, cpuProbe: probe, leaseTags } = engine;
   Object.assign(env, { fp, fpMeta, assist, probe, leaseTags });
+  env.lowPages ??= 0n;
   for (let i = 0; i < 10; ++i) env["m" + i] = engine["m" + i];
   if (trace) for (let i = 0; i < 26; ++i) {
     const key = "a" + String.fromCharCode(65 + i);

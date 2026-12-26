@@ -44,6 +44,7 @@ enum { READ = 1, WRITE = 2, EXEC = 4 };
  * this lease and the side effects that require the page service instead. */
 enum { PULMU_SECTION = 8, PULMU_CODE = 16 };
 uint64_t pulmu_page_lookup(uint64_t va,unsigned access);
+void pulmu_prepare_low_pages(void);
 #endif
 enum { VM_ALLOC, VM_FREE, VM_PROTECT, VM_GUEST_ALLOC };
 extern unsigned guest_dynamic_code_policy;

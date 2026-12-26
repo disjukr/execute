@@ -56,8 +56,15 @@ priv struct Code {
 }
 
 ///|
-fn Code::short_moves(self : Code) -> Bool {
+fn Code::low_index(self : Code) -> Bool {
   self.leased && self.relocate is Some((_, false))
+}
+
+///|
+/// The counter numbers are fixed before the body knows its last move.
+/// Use the same layout for the writer, reader and import section.
+fn Code::imported_globals(self : Code) -> Int32 {
+  self.epoch_global.to_int() + self.leased.to_int() + self.low_index().to_int()
 }
 
 ///|
@@ -365,11 +372,11 @@ fn Code::finish(
   let reader_type = guard_type + 2 * guards.to_int()
   let wrap = self.leased && self.move_calls.any(m => m.1 < 8)
   let probe = !self.lease_calls.is_empty()
-  let short = self.short_moves()
+  let low = self.low_index()
   let local_type = reader_type + (routes > 0).to_int()
-  types.op(local_type + (wrap && !short).to_int())
+  types.op(local_type + (wrap && !low).to_int())
   types.entry_type()
-  let globals_count = self.epoch_global.to_int() + self.leased.to_int()
+  let globals_count = self.imported_globals()
   imports.op(imported + 1 + globals_count)
   if self.paged {
     types.raw(b"\x60\x02\x7e\x7f\x01\x7e")
@@ -436,7 +443,7 @@ fn Code::finish(
   if routes > 0 {
     types.raw(b"\x60\x01\x7f\x01\x7e")
   }
-  if wrap && !short {
+  if wrap && !low {
     types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x04\x7e\x7e\x7e\x7e")
   }
   m.op(1)
@@ -449,6 +456,9 @@ fn Code::finish(
   if self.leased {
     imports.raw(b"\x03env\x09leaseTags\x03\x7f\x01")
   }
+  if low {
+    imports.raw(b"\x03env\x08lowPages\x03\x7e\x00")
+  }
   imports.memory(maximum, private_memory~)
   m.op(2)
   m.payload(imports)
@@ -457,7 +467,7 @@ fn Code::finish(
   let helpers = []
   let start = with_entry + (routes > 0).to_int()
   if probe {
-    helpers.push(leased_page(self.epoch_global.to_int()))
+    helpers.push(leased_page(self.epoch_global.to_int(), low))
     for offset in self.lease_calls {
       self.bytes[offset] = (imported + start).to_byte()
     }
@@ -471,8 +481,8 @@ fn Code::finish(
       if refs[index] < 0 {
         refs[index] = imported + start + helpers.length()
         let tags = self.epoch_global.to_int()
-        helpers.push(if short {
-          short_move(index, tags, move_ids[index])
+        helpers.push(if low {
+          indexed_move(index, tags, move_ids[index])
         } else {
           cached_move(index, tags, move_ids[index])
         })
@@ -507,7 +517,7 @@ fn Code::finish(
     m.op(reader_type)
   }
   for i, _ in helpers {
-    m.op(if probe && i == 0 { 0 } else if short { move_index + 1 } else { local_type })
+    m.op(if probe && i == 0 { 0 } else if low { move_index + 1 } else { local_type })
   }
   if routes > 0 {
     let globals = Code::new()
