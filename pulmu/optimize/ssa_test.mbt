@@ -58,7 +58,6 @@ test "masked x87 groups end before a changed control word or an unrelated suffix
     code in [
       b"\xd9\xe8\xdb\xe3", // fld1 / fninit
        b"\xd9\xe8\xd9\x2b", // fld1 / fldcw [rbx]
-       b"\xd9\xe8\xd9\xe0\x90", // an unrelated suffix in the second part
     ] {
     let steps = sequence(code)
     assert_true(
@@ -68,7 +67,24 @@ test "masked x87 groups end before a changed control word or an unrelated suffix
 }
 
 ///|
-test "binary32 x87 expressions close only at a precise C1 replacement" {
+test "both tiers isolate a live x87 result from a following integer suffix" {
+  for suffix in [b"\x90", b"\x49\x75\xf9", b"\xeb\x00"] {
+    let steps = sequence(b"\xd9\x03\xd8\x43\x04" + suffix)
+    for parts in [@optimize.baseline(steps), @optimize.optimize(steps)] {
+      let (next, plan) = @optimize.single_x87(steps, parts, 0).unwrap()
+      assert_eq(next, 2)
+      assert_eq(parts[next].start, 2)
+      assert_eq(plan.stages[0].last.next, 5UL)
+      assert_true(plan.stages[0].exit is Rounded(_, _, _, _))
+      let (stop, body) = @optimize.masked_x87(steps, parts, 0).unwrap()
+      assert_eq(stop, 2)
+      assert_eq(body.next, 5UL)
+    }
+  }
+}
+
+///|
+test "binary32 x87 expressions preserve only the last rounding direction" {
   let steps = sequence(b"\xd9\x03\xd9\x43\x04\xde\xc9\xd9\x5b\x08")
   let (end, plan) = @optimize.single_x87(steps, @optimize.baseline(steps), 0).unwrap()
   assert_eq(end, 4)
@@ -80,10 +96,17 @@ test "binary32 x87 expressions close only at a precise C1 replacement" {
   assert_eq(stage.slots[7], 2)
   assert_eq(stage.slots[6], 1)
   assert_true(stage.exit is Write(_, _, 2))
+  let arithmetic = sequence(b"\xd9\x03\xd8\xc9")
+  let (n, rounded) = @optimize.single_x87(
+    arithmetic,
+    @optimize.baseline(arithmetic),
+    0,
+  ).unwrap()
+  assert_eq(n, 2)
+  assert_true(rounded.stages[0].exit is Rounded(2, _, 0, 1))
   for
     bytes in [
-      b"\xd9\x03\xd8\xc9", // arithmetic C1 exposed
-       b"\xd9\x03\xd9\x2b\xd9\x1b", // control word changed
+      b"\xd9\x03\xd9\x2b\xd9\x1b", // control word changed
        b"\xd9\x03\xdb\x3b", // extended store
        b"\xd9\x03\xd9\xf2\xd9\x1b", // tangent
        b"\xd9\x03\xd9\xc7\xd9\x1b", // a live source overlaps a push

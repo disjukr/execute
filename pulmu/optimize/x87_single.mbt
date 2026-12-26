@@ -16,7 +16,8 @@ pub(all) enum SingleValue {
 pub(all) enum SingleExit {
   Write(Int32, Int32, Int32)
   Test(Int32, Int32, Bool)
-  Pop
+  Finish
+  Rounded(Int32, Int32, Int32, Int32)
 }
 
 ///|
@@ -146,9 +147,9 @@ fn Stack::argument(s : Stack, step : @ir.Step, arg : @x86.FloatArg) -> Int32 {
 }
 
 ///|
-/// Only a store or comparison that overwrites C1 may terminate an
-/// arithmetic expression. PE must already be sticky at run time. A
-/// sign change and an exact load, store or comparison need no PE guard.
+/// A final arithmetic result needs its own C1. Earlier results can
+/// omit the direction when a later instruction will overwrite it.
+/// Arithmetic requires PE to be sticky at run time.
 pub fn single_x87(
   steps : Array[@ir.Step],
   parts : Array[Fragment],
@@ -173,6 +174,7 @@ pub fn single_x87(
     arithmetic: false,
   }
   let stages : Array[SingleStage] = []
+  let mut pending = None
   let mut wide = false
   for i = first; i < parts.length() && i < first + 12; i = i + 1 {
     let index = start + i - first
@@ -196,7 +198,7 @@ pub fn single_x87(
       Load(arg) => {
         let v = s.argument(step, arg)
         guard v >= 0 && s.push_value(v) else { break }
-        continue
+        Finish
       }
       Exchange(j) => {
         let a = s.read(0)
@@ -204,13 +206,13 @@ pub fn single_x87(
         guard a >= 0 && b >= 0 else { break }
         s.slots[s.slot(0)] = b
         s.slots[s.slot(j)] = a
-        continue
+        Finish
       }
       Sign(abs) => {
         let a = s.read(0)
         guard a >= 0 else { break }
         s.slots[s.slot(0)] = s.append_value(Sign(a, abs))
-        continue
+        Finish
       }
       Arithmetic(kind, dst, arg, reverse, pop) if kind
         is (@fp.ADD | @fp.SUB | @fp.MUL | @fp.DIV | @fp.SQRT) => {
@@ -222,11 +224,12 @@ pub fn single_x87(
         guard a >= 0 && b >= 0 else { break }
         s.arithmetic = true
         let (left, right) = if reverse { (b, a) } else { (a, b) }
-        s.slots[s.slot(dst)] = s.append_value(Calculate(kind, left, right))
+        let id = s.append_value(Calculate(kind, left, right))
+        s.slots[s.slot(dst)] = id
         if pop && !s.pop_value() {
           break
         }
-        continue
+        Rounded(id, kind, left, right)
       }
       Store(Stack(j), pop, false) => {
         let cell = s.slot(j)
@@ -236,10 +239,7 @@ pub fn single_x87(
         if pop && !s.pop_value() {
           break
         }
-        if s.height > 0 {
-          continue
-        }
-        Pop
+        Finish
       }
       Store(Real(_, fmt), pop, false) if fmt is (@fp.F32 | @fp.F64) => {
         let addr = data_address(step)
@@ -264,7 +264,7 @@ pub fn single_x87(
       }
       _ => break
     }
-    stages.push({
+    let stage : SingleStage = {
       count: i + 1 - first,
       height: s.height,
       limit: s.values.length(),
@@ -276,13 +276,23 @@ pub fn single_x87(
       exit,
       last: step,
       opcode,
-    })
-    if !(exit is Write(_, _, _)) || stages.length() == 4 {
-      break
     }
+    if exit is (Write(_, _, _) | Test(_, _, _)) {
+      pending = None
+      stages.push(stage)
+      if exit is Test(_, _, _) || stages.length() == 4 {
+        break
+      }
+    } else {
+      pending = Some(stage)
+    }
+  }
+  if pending is Some(stage) {
+    stages.push(stage)
   }
   guard !stages.is_empty() else { return None }
   let last = stages[stages.length() - 1]
+  guard last.count >= 2 else { return None }
   while s.values.length() > last.limit {
     ignore(s.values.pop())
   }

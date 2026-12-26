@@ -419,6 +419,59 @@ fn Code::fp_compare(
 }
 
 ///|
+/// Leave only the final rounding direction visible. All operands are
+/// exact binary32 values. A product fits in 48 bits. Subtract the larger
+/// addend first so a tiny nonzero term cannot disappear from the sum.
+/// For division the residual is relative to the dividend. Multiplying
+/// the residual by its sign reference tests a magnitude increase. The
+/// exponent range of both products is safely inside binary64.
+fn Code::fp_increment(
+  c : Code,
+  result : Int32,
+  op : Int32,
+  left : Int32,
+  right : Int32,
+) -> Unit {
+  fn wide(id : Int32) -> Unit {
+    c.fp_number(id)
+    c.op(0xbb)
+  }
+  wide(result)
+  match op {
+    @fp.ADD | @fp.SUB => {
+      c.fp_magnitude(left)
+      c.fp_magnitude(right)
+      c.raw(b"\x5a\x04\x7c")
+      wide(result)
+      wide(left)
+      c.op(0xa1)
+      wide(right)
+      c.op(if op == @fp.ADD { 0xa1 } else { 0xa0 })
+      c.op(0x05)
+      wide(result)
+      wide(right)
+      c.op(if op == @fp.ADD { 0xa1 } else { 0xa0 })
+      wide(left)
+      c.raw(b"\xa1\x0b")
+    }
+    @fp.MUL => {
+      wide(left)
+      wide(right)
+      c.raw(b"\xa2\xa1")
+      wide(result)
+    }
+    _ => {
+      wide(if op == @fp.DIV { right } else { result })
+      c.op(0xa2)
+      wide(left)
+      c.op(0xa1)
+      wide(if op == @fp.DIV { left } else { result })
+    }
+  }
+  c.raw(b"\xa2\x44\x00\x00\x00\x00\x00\x00\x00\x00\x64\xad\x42\x09\x86")
+}
+
+///|
 fn Code::fp_commit(
   c : Code,
   stage : @optimize.SingleStage,
@@ -428,6 +481,10 @@ fn Code::fp_commit(
     c.value(@ir.FSW)
     c.lit(0xfdffUL)
     c.op(0x83)
+    if stage.exit is Rounded(result, op, left, right) {
+      c.fp_increment(result, op, left, right)
+      c.op(0x84)
+    }
     c.set(VALUE + @ir.FSW)
   }
   for i, id in stage.slots {
@@ -536,7 +593,7 @@ fn Code::fp_expression(
         memory = Some(FP_ADDRESS)
       }
       Test(left, right, integer) => c.fp_compare(left, right, integer)
-      Pop => ()
+      Finish | Rounded(_, _, _, _) => ()
     }
     if @ir.x87_observation() {
       let begin = if k == 0 { 0 } else { plan.stages[k - 1].count }

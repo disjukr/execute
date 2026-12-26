@@ -382,6 +382,10 @@ fn boundary(steps : Array[@ir.Step], i : Int32, split_stores : Bool) -> Bool {
   steps[i - 1].branches ||
   steps[i - 1].event is Some(_) ||
   (split_stores && !steps[i - 1].stores.is_empty()) ||
+  // Keep the final step of an x87 group visible to both compilers.
+  // A following integer update or branch must not absorb the step
+  // that supplies the observable C1 or comparison result.
+  (i >= 2 && steps[i - 1].x87 is Some(_) && steps[i - 2].x87 is Some(_)) ||
   effects(steps[i])
 }
 
