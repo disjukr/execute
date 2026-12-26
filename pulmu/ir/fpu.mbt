@@ -11,19 +11,26 @@ fn fp_bytes(fmt : Int32) -> Int32 {
 }
 
 ///|
+/// Nearest 80-bit images of the x87 load constants. The load and
+/// constant-store optimizer both apply RC to these same words.
+pub fn x87_constant(i : Int32) -> (UInt64, UInt64) {
+  match i {
+    0 => (0x8000000000000000UL, 0x3fffUL)
+    1 => (0xd49a784bcd1b8afeUL, 0x4000UL)
+    2 => (0xb8aa3b295c17f0bcUL, 0x3fffUL)
+    3 => (0xc90fdaa22168c235UL, 0x4000UL)
+    4 => (0x9a209a84fbcff799UL, 0x3ffdUL)
+    5 => (0xb17217f7d1cf79acUL, 0x3ffeUL)
+    _ => (0UL, 0UL)
+  }
+}
+
+///|
 fn Step::fp_arg(s : Step, arg : @x86.FloatArg) -> (Int32, Int32, Int32) {
   match arg {
     Stack(i) => (ST + 2 * i, ST + 2 * i + 1, @fp.EXT)
     Constant(i) => {
-      let (sig, exp) = match i {
-        0 => (0x8000000000000000UL, 0x3fffUL)
-        1 => (0xd49a784bcd1b8afeUL, 0x4000UL)
-        2 => (0xb8aa3b295c17f0bcUL, 0x3fffUL)
-        3 => (0xc90fdaa22168c235UL, 0x4000UL)
-        4 => (0x9a209a84fbcff799UL, 0x3ffdUL)
-        5 => (0xb17217f7d1cf79acUL, 0x3ffeUL)
-        _ => (0UL, 0UL)
-      }
+      let (sig, exp) = x87_constant(i)
       // The five irrational constants are rounded to extended precision
       // using RC alone. FLDL2T rounds down at nearest, the others up.
       // Loading the constant never sets PE or reports an increment.

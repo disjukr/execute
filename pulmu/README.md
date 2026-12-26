@@ -19,7 +19,7 @@ moon test --target native
 ## Check the x87 results independently
 
 From the repository root, run `node --test lib/tests/pulmu-x87.mjs`.
-The test runs the reference interpreter and Tiers 0, 1 and 2 in i386
+The test runs the reference interpreter and Tiers 0 through 3 in i386
 and AMD64 mode. It checks raw 80-bit stack contents, including empty
 slots, physical tags, control and status, memory and comparison flags.
 The expected digests come from a separate x86-64 processor. No kwemu
@@ -38,7 +38,11 @@ node --test lib/tests/pulmu-x87.mjs
 Each record selects a fixed instruction in the helper. It restores the
 input with FRSTOR and reads back the result with non-waiting FNSAVE.
 Guest pointers and opcodes are checked against the guest instruction
-and operand, independently of the host's pointer reporting.
+and operand, independently of the host's pointer reporting. For the
+five irrational load constants followed by FSTP, the saved hardware
+state of each load becomes the input to the store. The test compares
+both store widths, all eight stack positions and all four rounding
+modes at each supported precision.
 
 ## Run the Windows process tests
 
@@ -365,6 +369,10 @@ The [x87 expression planner](optimize/x87_single.mbt) tracks push and
 pop locations relative to the incoming TOP. A closing store or comparison
 overwrites C1. With masked exceptions, exact inputs and a checked stack,
 the [Wasm emitter](backend/wasm/x87.mbt) can keep binary32 values in locals.
+An adjacent irrational constant load and popping store select between
+precomputed destination words using the control word. The popped cell
+keeps the full 80-bit value, even for a binary32 store. This also records
+the store's rounding direction in C1 and sets the precision flag.
 Arithmetic additionally requires 24-bit precision, nearest rounding and
 a sticky precision flag. The first failed guard resumes the original
 instructions at the start of the expression. A store that changed code

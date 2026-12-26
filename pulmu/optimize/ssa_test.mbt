@@ -805,3 +805,33 @@ test "restored PE32 return checks retain their original limit and stack base" {
     assert_eq(cache.counts().0, if i == 1 { 1 } else { 0 })
   }
 }
+
+///|
+test "x87 constants preserve the physical extended cell after a single popping store" {
+  for long_mode in [false, true] {
+    for code in [b"\xd9\xeb\xdd\x1b", b"\xd9\xeb\xd9\x1b"] {
+      let steps = sequence(code, long_mode~)
+      for parts in [@optimize.baseline(steps), @optimize.optimize(steps)] {
+        let (next, plan) = @optimize.single_x87(steps, parts, 0).unwrap()
+        assert_eq(next, 2)
+        assert_eq(plan.values.length(), 0)
+        assert_eq(plan.stages.length(), 1)
+        let s = plan.stages[0]
+        assert_true(s.exit is WriteConstant(_, _, 3))
+        assert_eq(s.empty, 0xc000)
+        assert_eq(s.vacant, 0x4000)
+        assert_eq(s.height, 0)
+      }
+    }
+    for
+      code in [
+        b"\xd9\xeb", b"\xd9\xeb\xdd\x13", b"\xd9\xeb\xdb\x1b", b"\xd9\xeb\xdb\x3b",
+        b"\xd9\xeb\xd9\xe0\xdd\x1b", b"\xd9\xeb\xd8\xcb\xdd\x1b", b"\xd9\xeb\x90\xdd\x1b",
+      ] {
+      let steps = sequence(code, long_mode~)
+      assert_true(
+        @optimize.single_x87(steps, @optimize.baseline(steps), 0) is None,
+      )
+    }
+  }
+}

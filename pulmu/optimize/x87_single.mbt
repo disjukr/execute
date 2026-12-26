@@ -15,6 +15,7 @@ pub(all) enum SingleValue {
 ///|
 pub(all) enum SingleExit {
   Write(Int32, Int32, Int32)
+  WriteConstant(Int32, Int32, Int32)
   Test(Int32, Int32, Bool)
   Finish
   Rounded(Int32, Int32, Int32, Int32)
@@ -205,6 +206,7 @@ pub fn single_x87(
   let stages : Array[SingleStage] = []
   let mut pending = None
   let mut wide = false
+  let mut constant = None
   for i = first; i < parts.length() && i < first + 12; i = i + 1 {
     let index = start + i - first
     let part = parts[i]
@@ -223,7 +225,19 @@ pub fn single_x87(
       step.x87 is Some((op, opcode)) else {
       break
     }
+    // Irrational constants have no exact binary32 or binary64 local.
+    // Accept only the adjacent popping store and retain its 80-bit
+    // image separately. No arithmetic can read a narrowed constant.
+    if constant is Some(_) &&
+      !(op is Store(Real(_, @fp.F32 | @fp.F64), true, false)) {
+      break
+    }
     let exit = match op {
+      Load(Constant(k)) if i == first && k >= 1 && k <= 5 => {
+        guard s.push_value(-1) else { break }
+        constant = Some(k)
+        Finish
+      }
       Load(arg) => {
         let v = s.argument(step, arg)
         guard v >= 0 && s.push_value(v) else { break }
@@ -281,6 +295,11 @@ pub fn single_x87(
         }
         Finish
       }
+      Store(Real(_, fmt), true, false) if constant is Some(k) => {
+        let addr = data_address(step)
+        guard addr >= 0 && s.pop_value() else { break }
+        WriteConstant(addr, fmt, k)
+      }
       Store(Real(_, fmt), pop, _) if fmt
         is (@fp.F32 | @fp.F64 | @fp.I16 | @fp.I32 | @fp.I64) => {
         let addr = data_address(step)
@@ -317,6 +336,11 @@ pub fn single_x87(
       exit,
       last: step,
       opcode,
+    }
+    if exit is WriteConstant(_, _, _) {
+      pending = None
+      stages.push(stage)
+      break
     }
     if exit is (Write(_, _, _) | Test(_, _, _)) {
       pending = None

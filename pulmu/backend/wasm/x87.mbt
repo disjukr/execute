@@ -661,6 +661,40 @@ fn Code::fp_increment(
 }
 
 ///|
+/// These constants are positive and strictly between two adjacent
+/// representations at each precision. Select the upper one for RC=up
+/// and also for RC=nearest when the nearest value rounded up.
+fn Code::fp_constant_up(c : Code, nearest_up : Bool) -> Unit {
+  c.value(@ir.FCW)
+  if nearest_up {
+    c.lit(0x400UL)
+    c.raw(b"\x83\x50")
+  } else {
+    c.lit(0xc00UL)
+    c.op(0x83)
+    c.lit(0x800UL)
+    c.op(0x51)
+  }
+  c.op(0xad)
+}
+
+///|
+/// Evaluate the nearest store at compile time. None of the five
+/// constants is a halfway case at either destination precision. The
+/// one-bit RC adjustment of the extended significand cannot change
+/// the lower destination word. FP_TEMP carries the increment to C1.
+fn Code::fp_constant_bits(c : Code, k : Int32, fmt : Int32) -> Unit {
+  let (sig, exp) = @ir.x87_constant(k)
+  let desc = @fp.code(@fp.COPY, @fp.EXT, @fp.EXT, fmt)
+  let (bits, meta) = @fp.apply(desc, sig, exp, sig, exp, 0x37fUL)
+  let increment = (meta >> 25) & 1UL
+  c.lit(bits - increment)
+  c.fp_constant_up(increment != 0UL)
+  c.tee(c.slot(FP_TEMP))
+  c.op(0x7c)
+}
+
+///|
 fn Code::fp_commit(
   c : Code,
   stage : @optimize.SingleStage,
@@ -676,8 +710,25 @@ fn Code::fp_commit(
       c.op(0x84)
     } else if stage.exit is Write(_, @fp.I16 | @fp.I32 | @fp.I64, id) {
       c.fp_integer_status(id)
+    } else if stage.exit is WriteConstant(_, _, _) {
+      c.lit(0x20UL)
+      c.op(0x84)
+      c.value(FP_TEMP)
+      c.raw(b"\x42\x09\x86\x84")
     }
     c.set(VALUE + @ir.FSW)
+  }
+  if stage.exit is WriteConstant(_, _, k) {
+    // The pop restores TOP and the original empty tag. FXSAVE still
+    // exposes the loaded constant in the cell just below TOP.
+    let (sig, exp) = @ir.x87_constant(k)
+    let nearest_up = k != 1
+    c.lit(if nearest_up { sig - 1UL } else { sig })
+    c.fp_constant_up(nearest_up)
+    c.op(0x7c)
+    c.set(VALUE + @ir.ST + 14)
+    c.lit(exp)
+    c.set(VALUE + @ir.ST + 15)
   }
   for i, id in stage.slots {
     if id >= 0 {
@@ -784,6 +835,12 @@ fn Code::fp_expression(
     }
     first = stage.limit
     match stage.exit {
+      WriteConstant(addr, fmt, k) => {
+        c.fp_constant_bits(k, fmt)
+        c.set(c.slot(FP_BITS))
+        c.fp_memory(stage.last, addr, fmt, true)
+        memory = Some(FP_ADDRESS)
+      }
       Write(addr, fmt, id) => {
         if fmt is (@fp.I16 | @fp.I32 | @fp.I64) {
           if @ir.x87_observation() {
@@ -821,7 +878,7 @@ fn Code::fp_expression(
   }
   let final_stage = plan.stages[last]
   c.fp_commit(final_stage, memory, double)
-  if final_stage.exit is Write(_, _, _) {
+  if final_stage.exit is (Write(_, _, _) | WriteConstant(_, _, _)) {
     c.check_alias(depth + last + 2)
   }
   c.with_index(0x0c, last + 1)
