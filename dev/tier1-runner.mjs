@@ -12,16 +12,20 @@ function equal(actual,expected,message="Unexpected result") {
   if (actual!==expected) throw Error(message+" (got "+actual+", expected "+expected+")");
 }
 
-export function prepare({image,standalone,source,tier}) {
+export function prepare({image,source,tier}) {
   const module=new WebAssembly.Module(image);
   const sections=WebAssembly.Module.customSections(module,"execute.pulmu");
-  equal(sections.length,Number(standalone),"Unexpected CPU");
-  const cpuCompiler=standalone ? new WebAssembly.Module(sections[0]) : undefined;
+  equal(sections.length,1,"Expected one embedded Pulmu compiler");
+  const cpuCompiler=new WebAssembly.Module(sections[0]);
   // Force the same initial threshold on both sides. The normal adapter
   // increases it with each baseline request, which a direct Tier 2 run
   // never makes. Only change this benchmark's in-memory copy.
-  if (tier!==undefined) {
-    check(standalone && (tier===1 || tier===2));
+  if (tier===0) {
+    const mode="longMode: !compat, tier: 1,";
+    equal(source.split(mode).length,2,"Unknown Pulmu adapter");
+    source=source.replace(mode,"longMode: !compat, tier: 0,");
+  } else if (tier!==undefined) {
+    check(tier===1 || tier===2);
     const mode="longMode: !compat, tier: 1,", warm="warmup, follow:";
     for (const marker of [mode,warm]) equal(source.split(marker).length,2,"Unknown Pulmu adapter");
     source=source.replace(mode,"longMode: !compat, tier: "+tier+",").replace(warm,"warmup: 48, follow:");
@@ -30,12 +34,11 @@ export function prepare({image,standalone,source,tier}) {
   return {module,cpuCompiler,run,create,tier};
 }
 
-export async function launch({module,cpuCompiler,run,create,tier=1},file,libraries,probe,withPeer,broker) {
-  const pending=new Map(),slices=[];
-  let core,stats,modules=0,bytes=0,calls=0,handbacks=0;
+export async function launch({module,cpuCompiler,run,create,tier=1},file,libraries,detail,withPeer,broker) {
+  const slices=[];
+  let core,stats;
   const execution={attach(c){core=c;},beginMapping:noop,endMapping:noop,
     release:noop,acquire:noop,checkpoint:noop};
-  const timing={bindCycles:noop,resume:noop,pause:noop,elapsed:now};
   // Register a suspended peer in each real process so the measured
   // thread uses shared memory. No second worker or scheduling noise.
   let registered=false;
@@ -52,68 +55,30 @@ export async function launch({module,cpuCompiler,run,create,tier=1},file,librari
       return {status:0,values:[peerHandle,peerId]};
     },
   } : undefined;
-  // One producer and one subscriber. Publication already queues its
-  // module, so a following request for that generation needs no reply.
-  if (broker) broker.receive=message=>pending.set(message.slot,message);
-  const jit={
-    baseline:broker?.baseline,
-    pages:broker?.pages,
-    publish({slot,generation,bytes:code}) {
-      check(!cpuCompiler);
-      bytes+=code.length;
-      if (broker) return broker.send({kind:"jitCompile",slot,generation,bytes:code},[code.buffer]);
-      pending.set(slot,{generation,module:new WebAssembly.Module(code)});
-    },
-    request:noop,
-    retire({slot,generation}) {
-      if (broker) return broker.send({kind:"jitRetire",slot,generation});
-      pending.set(slot,null);
-    },
-    hasNotifications:broker?.hasNotifications??(()=>false),
-    traceCpu:probe && cpuCompiler ? event=>{if (event.final) stats=event;} : undefined,
-    install(c) {
+  const timing={bindCycles:noop,pause:noop,elapsed:now,
+    resume() {
       if (peer && !slices.length) {
-        // Keep normal standalone DLL resolution and teardown intact.
         Object.assign(processOptions,peer);
-        try { equal(c.CreateThread(0n,0n,c.pc(),0n,4,0n),BigInt(peerHandle)); }
+        try { equal(core.CreateThread(0n,0n,core.pc(),0n,4,0n),BigInt(peerHandle)); }
         finally { delete processOptions.request; delete processOptions.registerThread; }
         check(registered);
       }
-      slices.push({ms:now(),charged:Number(c.threadInstructionCharge())});
-      if (!pending.size) return;
-      const table=c.jitTable;
-      const versions=new BigUint64Array(c.memory.buffer,Number(c.jitVersions()),table.length);
-      for (const [slot,entry] of pending) {
-        let target=null;
-        if (entry) {
-          const env={memory:c.memory,table:c.__indirect_function_table};
-          const f=new WebAssembly.Instance(entry.module,{env}).exports.f;
-          // Only the extra diagnostic run crosses JS for each kwemu entry.
-          function observe(...args) {
-            const result=f(...args);
-            ++calls;
-            if ((result&255n)<64n) ++handbacks;
-            return result;
-          }
-          target=probe ? new WebAssembly.Instance(probe,{env:{observe}}).exports.f : f;
-          ++modules;
-        }
-        table.set(slot,target);
-        versions[slot]=entry?.generation??0n;
-      }
-      pending.clear();
+      slices.push({ms:now(),charged:Number(core.threadInstructionCharge())});
     },
+  };
+  const jit={
+    baseline:broker?.baseline, pages:broker?.pages,
+    hasNotifications:broker?.hasNotifications??(()=>false),
+    traceCpu:detail ? event=>{if (event.final) stats=event;} : undefined,
   };
   const processOptions={cpuCompiler,libraries,jit,execution,timing};
   const begin=now();
   const exit=await run(module,file,noop,processOptions);
   const end=now();
   equal(exit,42);
-  equal(core.pulmuRetired?.()??0n,0n,"Unexpected legacy optimization");
   const charged=Number(core.threadInstructionCharge());
   check(charged>0 && slices.length);
-  if (probe) {
-    if (!cpuCompiler) return {charged,modules,bytes,calls,handbacks};
+  if (detail) {
     check(stats);
     if (!broker?.pages?.promotions) {
       equal(stats.tier2Retired,tier===2 ? stats.retired-stats.precompiledRetired : 0n);
