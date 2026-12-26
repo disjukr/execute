@@ -60,81 +60,102 @@ fn Code::cached_frame(
 }
 
 ///|
-/// Match both rights for a private page. The offset must still be live
-/// at every use. A service may end the lease in the middle of a block.
-/// Return the last address on this page (never zero) and the translation
-/// delta. A failed probe leaves the access to the synchronized adapter.
+/// Reuse the entry signature. A valid translation delta is aligned to
+/// 4096 bytes, so -1 unambiguously requests a synchronized access.
+/// The caller only updates its local cache after a successful probe.
 fn leased_page(tags : Int32) -> Code {
   let c = Code::new()
-  c.raw(b"\x01\x01\x7e\x02\x40")
-  c.cached_frame(RUNTIME_TAGS, 3, Some(3), lease_tags=Some(tags))
-  c.tee(3)
+  c.raw(b"\x00\x02\x40")
+  c.with_index(0x23, tags)
+  c.raw(b"\x45\x0d\x00")
+  c.get(1)
   c.lit(4095UL)
-  c.raw(b"\x83\x50\x45\x0d\x00")
+  c.op(0x83)
+  c.get(4)
+  c.raw(b"\x56\x0d\x00")
   c.get(1)
   c.lit(4095UL)
   c.op(0x84)
+  c.get(2)
+  c.raw(b"\x51\x04\x40\x20\x03\x0f\x0b")
+  c.cached_frame(RUNTIME_TAGS, 4, Some(3), lease_tags=Some(tags))
+  c.tee(3)
+  c.lit(4095UL)
+  c.raw(b"\x83\x50\x45\x0d\x00")
   c.get(3)
   c.get(1)
   c.lit(0xfffffffffffff000UL)
-  c.raw(b"\x83\x7d\x0f\x0b\x42\x00\x42\x00\x0b")
+  c.raw(b"\x83\x7d\x0f\x0b\x42\x7f\x0b")
   c
 }
 
 ///|
 /// One private page per activation. The caller emits the slow arm
 /// inside the outer block and patches the local probe index at finish.
-fn Code::fast_move(
-  c : Code,
-  a : Int32,
-  bytes : Int32,
-  store : Int32?,
-  result : Int32,
-) -> Int32 {
-  c.value(a)
-  c.set(MOVE_ADDRESS)
-  if store is Some(id) {
-    c.value(id)
-    c.set(MOVE_INPUT)
-  }
+fn Code::private_address(c : Code, bytes : Int32) -> Unit {
   c.raw(b"\x02\x40\x02\x40")
-  c.with_index(0x23, c.epoch_global.to_int())
-  c.raw(b"\x45\x0d\x00")
-  if bytes > 1 {
-    c.get(MOVE_ADDRESS)
-    c.lit(4095UL)
-    c.op(0x83)
-    c.lit((4096 - bytes).to_uint64())
-    c.raw(b"\x56\x0d\x00")
-  }
+  c.get(FRAME)
+  c.get(MOVE_ADDRESS)
+  c.get(MOVE_TAG)
+  c.get(MOVE_DELTA)
+  c.lit((4096 - bytes).to_uint64())
+  c.op(0x10)
+  c.lease_calls.push(c.bytes.length())
+  c.op(0)
+  c.tee(MOVE_DELTA)
+  c.raw(b"\x42\x7f\x51\x0d\x00")
   c.get(MOVE_ADDRESS)
   c.lit(4095UL)
   c.op(0x84)
-  c.get(MOVE_TAG)
-  c.raw(b"\x52\x04\x40")
-  c.get(FRAME)
-  c.get(MOVE_ADDRESS)
-  c.lit(0UL)
-  c.op(0x10)
-  let at = c.bytes.length()
-  c.op(0)
-  c.set(MOVE_DELTA)
-  c.tee(MOVE_TAG)
-  c.raw(b"\x50\x0d\x01\x0b")
+  c.set(MOVE_TAG)
   c.get(MOVE_ADDRESS)
   c.get(MOVE_DELTA)
   c.op(0x7c)
-  if store is Some(_) {
-    c.get(MOVE_INPUT)
-    c.mem([0x3c, 0x3d, 0x3e, 0x37][bytes.ctz()], 0, 0)
+}
+
+///|
+/// One wrapper per width/direction. Carry the last validated translation
+/// in the caller's locals. Return an invalid tag after a service call.
+fn cached_move(index : Int32, probe : Int32, slow : Int32) -> Code {
+  let c = Code::new()
+  let size = index & 3
+  c.op(0)
+  c.get(0)
+  c.get(1)
+  c.get(3)
+  c.get(4)
+  c.lit((4096 - (1 << size)).to_uint64())
+  c.with_index(0x10, probe)
+  c.tee(4)
+  c.raw(b"\x42\x7f\x52\x04\x40")
+  c.get(1)
+  c.get(4)
+  c.op(0x7c)
+  if index >= 4 {
+    c.get(2)
+    c.mem([0x3c, 0x3d, 0x3e, 0x37][size], 0, 0)
     c.lit(0UL)
-    c.set(result)
   } else {
-    c.mem([0x31, 0x33, 0x35, 0x29][bytes.ctz()], 0, 0)
-    c.set(c.slot(result))
+    c.mem([0x31, 0x33, 0x35, 0x29][size], 0, 0)
   }
+  c.lit(0UL)
+  c.get(1)
+  c.lit(4095UL)
+  c.raw(b"\x84\x20\x04\x0f\x0b")
+  c.get(0)
+  c.get(1)
+  c.get(2)
+  c.with_index(0x10, slow)
+  c.raw(b"\x42\x00\x42\x00\x0b")
+  c
+}
+
+///|
+/// A failed lookup overwrote the delta. Invalidate its matching tag.
+fn Code::private_slow(c : Code) -> Unit {
   c.raw(b"\x0c\x01\x0b")
-  at
+  c.lit(0UL)
+  c.set(MOVE_TAG)
 }
 
 ///|
@@ -451,33 +472,24 @@ fn Code::move_call(
   high~ : Int32? = None,
 ) -> Unit {
   c.publish_word()
-  let branch = if c.leased && bytes is (1 | 2 | 4 | 8) {
-    c.fast_move(a, bytes, store, result)
-  } else {
-    -1
-  }
+  let fast = c.leased && bytes is (1 | 2 | 4 | 8)
   c.get(FRAME)
-  if branch >= 0 {
-    c.get(MOVE_ADDRESS)
-    if store is Some(_) {
-      c.get(MOVE_INPUT)
+  c.value(a)
+  if store is Some(id) {
+    if high is Some(hi) {
+      c.vector(id, hi)
     } else {
-      c.lit(0UL)
+      c.value(id)
     }
   } else {
-    c.value(a)
-    if store is Some(id) {
-      if high is Some(hi) {
-        c.vector(id, hi)
-      } else {
-        c.value(id)
-      }
-    } else {
-      c.lit(0UL)
-      if bytes == 16 {
-        c.raw(b"\xfd\x12")
-      }
+    c.lit(0UL)
+    if bytes == 16 {
+      c.raw(b"\xfd\x12")
     }
+  }
+  if fast {
+    c.get(MOVE_TAG)
+    c.get(MOVE_DELTA)
   }
   c.op(0x10)
   let index = if bytes == 16 {
@@ -489,8 +501,12 @@ fn Code::move_call(
   } else {
     bytes.ctz() + (if store is Some(_) { 4 } else { 0 })
   }
-  c.move_calls.push((c.bytes.length(), index, branch))
+  c.move_calls.push((c.bytes.length(), index))
   c.op(0)
+  if fast {
+    c.set(MOVE_DELTA)
+    c.set(MOVE_TAG)
+  }
   c.set(STOP)
   if store is None {
     if high is Some(hi) {
@@ -519,9 +535,6 @@ fn Code::move_call(
     c.get(result)
   }
   c.set(FAULT)
-  c.with_index(0x0c, depth + 1 + (branch >= 0).to_int())
+  c.with_index(0x0c, depth + 1)
   c.op(0x0b)
-  if branch >= 0 {
-    c.op(0x0b)
-  }
 }

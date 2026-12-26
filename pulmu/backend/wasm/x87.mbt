@@ -153,15 +153,30 @@ fn Code::fp_read_span(
     c.op(0x56)
     c.replay_if(0)
   }
-  c.bank = if c.batch { translation_bank(step, id) } else { 0 }
-  c.map_operand(0, FP_ADDRESS, reads.extent, false, FP_POINTER)
-  c.set(c.slot(FP_POINTER))
-  c.sample_values(FP_POINTER, false, () => {
+  fn read() -> Unit {
     for (i, offset, bytes) in reads.loads {
       c.scalar_load(FP_POINTER, offset, bytes)
       c.set(c.slot(FP_VALUE + i))
     }
-  })
+  }
+  // The same private mapping can cover every operand and a later
+  // scalar store. No service can run between the check and these loads.
+  let fast = c.leased && c.outline && !c.batch
+  if fast {
+    c.value(FP_ADDRESS)
+    c.set(MOVE_ADDRESS)
+    c.private_address(reads.extent)
+    c.set(c.slot(FP_POINTER))
+    read()
+    c.private_slow()
+  }
+  c.bank = if c.batch { translation_bank(step, id) } else { 0 }
+  c.map_operand(fast.to_int(), FP_ADDRESS, reads.extent, false, FP_POINTER)
+  c.set(c.slot(FP_POINTER))
+  c.sample_values(FP_POINTER, false, read)
+  if fast {
+    c.op(0x0b)
+  }
   let (last, delta, _) = reads.loads[reads.loads.length() - 1]
   if delta != 0 {
     c.value(FP_ADDRESS)

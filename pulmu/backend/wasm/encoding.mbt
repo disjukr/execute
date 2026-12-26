@@ -50,8 +50,8 @@ priv struct Code {
   read_calls : Array[Int32]
   version_calls : Array[Int32]
   probe_calls : Array[Int32]
-  // Adapter call index, move kind and optional private-page probe.
-  move_calls : Array[(Int32, Int32, Int32)]
+  lease_calls : Array[Int32]
+  move_calls : Array[(Int32, Int32)]
   mut outline : Bool
 }
 
@@ -111,6 +111,7 @@ fn Code::new(
     read_calls: [],
     version_calls: [],
     probe_calls: [],
+    lease_calls: [],
     move_calls: [],
     outline: false,
   }
@@ -312,7 +313,7 @@ fn Code::finish(
   let move_index = probe_index + (!self.probe_calls.is_empty()).to_int()
   let mut imported = move_index
   let move_ids = FixedArray::make(10, -1)
-  for (offset, index, _) in self.move_calls {
+  for (offset, index) in self.move_calls {
     if move_ids[index] < 0 {
       move_ids[index] = imported
       imported += 1
@@ -357,7 +358,9 @@ fn Code::finish(
     None => 0
   }
   let reader_type = guard_type + 2 * guards.to_int()
-  types.op(reader_type + (routes > 0).to_int())
+  let wrap = self.leased && self.move_calls.any(m => m.1 < 8)
+  let local_type = reader_type + (routes > 0).to_int()
+  types.op(local_type + wrap.to_int())
   types.entry_type()
   let globals_count = self.epoch_global.to_int() + self.leased.to_int()
   imports.op(imported + 1 + globals_count)
@@ -426,6 +429,9 @@ fn Code::finish(
   if routes > 0 {
     types.raw(b"\x60\x01\x7f\x01\x7e")
   }
+  if wrap {
+    types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x04\x7e\x7e\x7e\x7e")
+  }
   m.op(1)
   m.payload(types)
   if self.epoch_global {
@@ -443,14 +449,23 @@ fn Code::finish(
   let with_entry = count + (indexed is Some(_)).to_int()
   let helpers = []
   let start = with_entry + (routes > 0).to_int()
-  if self.leased {
-    for (_, _, offset) in self.move_calls {
-      if offset >= 0 {
-        if helpers.is_empty() {
-          helpers.push(leased_page(self.epoch_global.to_int()))
-        }
-        self.bytes[offset] = (imported + start).to_byte()
+  if wrap || !self.lease_calls.is_empty() {
+    helpers.push(leased_page(self.epoch_global.to_int()))
+    for offset in self.lease_calls {
+      self.bytes[offset] = (imported + start).to_byte()
+    }
+  }
+  if wrap {
+    let refs = FixedArray::make(8, -1)
+    for (offset, index) in self.move_calls {
+      if index >= 8 {
+        continue
       }
+      if refs[index] < 0 {
+        refs[index] = imported + start + helpers.length()
+        helpers.push(cached_move(index, imported + start, move_ids[index]))
+      }
+      self.bytes[offset] = refs[index].to_byte()
     }
   }
   let total = start + helpers.length()
@@ -479,8 +494,8 @@ fn Code::finish(
   if routes > 0 {
     m.op(reader_type)
   }
-  for _ in helpers {
-    m.op(move_index + 1)
+  for i, _ in helpers {
+    m.op(if i == 0 { 0 } else { local_type })
   }
   if routes > 0 {
     let globals = Code::new()
