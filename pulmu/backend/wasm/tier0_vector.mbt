@@ -218,9 +218,9 @@ fn Code::t_vector(c : Code, op : Int32, slow : Int32) -> Unit {
 fn Code::t_fast_packed(c : Code, slow : Int32) -> Unit {
   // The same rounding, exception and lane guards as the compiler.
   c.get(T_TEMP)
-  c.lit(0x7020UL)
+  c.lit(0x7000UL)
   c.op(0x83)
-  c.lit(0x1020UL)
+  c.lit(0x1000UL)
   c.raw(b"\x51\x04\x40")
   for op in [@fp.ADD, @fp.SUB, @fp.MUL, @fp.DIV, @fp.SQRT] {
     c.t_operand(2)
@@ -228,6 +228,17 @@ fn Code::t_fast_packed(c : Code, slow : Int32) -> Unit {
     c.raw(b"\x51\x04\x40")
     c.checked_float4(op, () => c.get(T_VA), () => c.get(T_VB), false, T_VOUT)
     c.raw(b"\x45\x04\x40")
+    // A masked, already set PE cannot change. Otherwise detect the
+    // first inexact lane before publishing the complete vector.
+    c.get(T_TEMP)
+    c.raw(b"\x42\x20\x83\x50\x04\x40")
+    c.inexact_float4(op, () => c.get(T_VA), () => c.get(T_VB), T_VOUT)
+    c.raw(b"\x04\x40")
+    c.get(FRAME)
+    c.get(T_TEMP)
+    c.raw(b"\x42\x20\x84")
+    c.mem(0x37, 3, @ir.MXCSR * 8)
+    c.raw(b"\x0b\x0b")
     c.t_vput(T_VOUT)
     c.with_index(0x0c, slow + 4)
     c.raw(b"\x0b\x0b")

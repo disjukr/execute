@@ -107,6 +107,81 @@ fn Code::checked_float4(
 }
 
 ///|
+/// The input and result range checks have already succeeded. Return
+/// one i32 if any of the four lanes rounded. Test the inverse of each
+/// sum against both inputs so the larger addend is always subtracted
+/// from the result. A tiny lost addend survives this test even when
+/// recomputing the sum in binary64 would round it away.
+fn Code::inexact_float4(
+  c : Code,
+  op : Int32,
+  left : () -> Unit,
+  right : () -> Unit,
+  dest : Int32,
+) -> Unit {
+  if op == @fp.ADD || op == @fp.SUB {
+    c.get(dest)
+    right()
+    c.float_op(if op == @fp.ADD { @fp.SUB } else { @fp.ADD })
+    left()
+    c.raw(b"\xfd\x42") // f32x4.ne
+    if op == @fp.ADD {
+      c.get(dest)
+      left()
+    } else {
+      left()
+      c.get(dest)
+    }
+    c.float_op(@fp.SUB)
+    right()
+    c.raw(b"\xfd\x42\xfd\x50\xfd\x53")
+    return
+  }
+  // Two finite binary32 significands have at most 48 product bits.
+  // Multiply each pair in binary64, including z*y for division and
+  // z*z for square root. A rounded binary32 inverse can hide error.
+  for high in [false, true] {
+    fn promote(src : () -> Unit) -> Unit {
+      src()
+      if high {
+        c.raw(b"\xfd\x1d\x01\xfd\x12") // high half -> low two lanes
+      }
+      c.raw(b"\xfd\x5f") // f64x2.promote_low_f32x4
+    }
+    fn result() -> Unit {
+      c.get(dest)
+    }
+    if op == @fp.MUL {
+      promote(left)
+    } else {
+      promote(result)
+    }
+    if op == @fp.SQRT {
+      promote(result)
+    } else {
+      promote(right)
+    }
+    c.with_index(0xfd, 0xf2) // f64x2.mul
+    if op == @fp.MUL {
+      promote(result)
+    } else {
+      promote(left)
+    }
+    c.raw(b"\xfd\x48") // f64x2.ne
+    if op == @fp.DIV {
+      // A zero dividend can yield exact zero with an infinite divisor.
+      // The inverse multiplication would be NaN in that lane.
+      promote(left)
+      c.raw(b"\x42\x00\xfd\x12\xfd\x47\xfd\x4f") // andnot (x == 0)
+    }
+    if high {
+      c.raw(b"\xfd\x50")
+    }
+  }
+  c.raw(b"\xfd\x53")
+}
+
+///|
 /// Keep a register recurrence in v128. No result escapes until every
 /// input and intermediate lane has passed. A failed guard replays the
 /// individual instructions with their exception and rounding semantics.
@@ -186,7 +261,7 @@ fn Code::float_chain(
 
 ///|
 /// Compute all lanes with standard SIMD when x86 round-to-nearest-even
-/// agrees and precision is already sticky and masked. Results at or below
+/// agrees and precision is masked. Results at or below
 /// the smallest normal, infinities and NaNs go through the full evaluator.
 /// A zero result can be exact, or an underflow hidden by rounding.
 fn Code::float4(
@@ -200,9 +275,9 @@ fn Code::float4(
 ) -> Unit {
   self.raw(b"\x02\x7e") // block (result i64)
   self.value(ctrl)
-  self.lit(0x7020UL)
+  self.lit(0x7000UL)
   self.op(0x83)
-  self.lit(0x1020UL)
+  self.lit(0x1000UL)
   self.raw(b"\x51\x04\x40")
   self.checked_float4(
     op,
@@ -211,7 +286,11 @@ fn Code::float4(
     a == b && ah == bh,
     VECTOR,
   )
-  self.raw(b"\x45\x04\x40\x42\x00\x0c\x02\x0b\x0b")
+  self.raw(b"\x45\x04\x40")
+  self.value(ctrl)
+  self.raw(b"\x42\x20\x83\x50\x04\x7e")
+  self.inexact_float4(op, () => self.vector(a, ah), () => self.vector(b, bh), VECTOR)
+  self.raw(b"\xad\x42\x05\x86\x05\x42\x00\x0b\x0c\x02\x0b\x0b")
   // Recover all four values and their exception bits with the same
   // scalar helper as ADDSS etc. No XMM half has been committed yet.
   self.fp = true
