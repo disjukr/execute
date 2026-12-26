@@ -5,7 +5,8 @@ has its own [MIT license](LICENSE). It does not import the Zig compiler or
 kwemu. Execute offers an opt-in standalone process build. The existing engine
 remains the default while Windows compatibility and performance are measured.
 
-See the [optimization roadmap (한국어)](ROADMAP.md) for benchmarks and planned work across all four tiers.
+See the [roadmap](ROADMAP.md), [implementation and test coverage](VERIFICATION.md)
+and [benchmark results](PROGRESS.md) for all four tiers. These documents are in Korean.
 
 Use MoonBit 1.0.0-rc2 (tested with `ca74ebe6d`) from this directory.
 
