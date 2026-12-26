@@ -52,6 +52,28 @@ function verify(report,index) {
   return {cpu:{mode:engine.mode,sha256:engine.sha256},signature,metrics,samples,rate:sim.rate};
 }
 
+// These are the rounded HUD values from two independent JIT runs per
+// CPU. Never derive a new expectation from the report being checked.
+const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
+
+export function checkTrackMania(report,index=0) {
+  const {cpu,signature,samples}=verify(report,index);
+  if (signature.executable!==reference.executable || signature.settings!==reference.settings ||
+      !isDeepStrictEqual(report.drive.inputs.map(({frame,key})=>[frame,key]),reference.controls))
+    throw Error("Run "+(index+1)+" does not match the recorded A01 game, settings and inputs");
+  const result={cpu,samples:samples.length,changed:0};
+  for (const key of ["speed","distance"]) {
+    if (reference[key].length!==samples.length) throw Error("Incomplete A01 reference for "+key);
+  }
+  for (const [i,{timeMs,speed,distance}] of samples.entries()) {
+    if (speed===reference.speed[i] && distance===reference.distance[i]) continue;
+    ++result.changed;
+    result.first??={timeMs,expected:{speed:reference.speed[i],distance:reference.distance[i]},
+      actual:{speed,distance}};
+  }
+  return result;
+}
+
 function median(data) {
   const s=data.toSorted((a,b)=>a-b),i=Math.floor(s.length/2);
   return s.length%2 ? s[i] : (s[i-1]+s[i])/2;
@@ -130,5 +152,11 @@ export function compareTrackMania(reports) {
 
 if (import.meta.main) {
   const paths=process.argv.slice(2);
-  console.log(JSON.stringify(compareTrackMania(paths.map(p=>JSON.parse(readFileSync(p,"utf8")))),null,2));
+  const check=paths[0]==="--check-reference";
+  if (check) paths.shift();
+  if (!paths.length) throw Error("Supply a fixed A01 report");
+  const reports=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
+  const result=check ? reports.map(checkTrackMania) : compareTrackMania(reports);
+  console.log(JSON.stringify(result,null,2));
+  if (check && result.some(r=>r.changed)) process.exitCode=1;
 }

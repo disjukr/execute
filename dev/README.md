@@ -1590,6 +1590,19 @@ distance gain invalidates this score. The displayed speed and distance
 are rounded observations. Agreement does not establish equality of
 internal vehicle state or the exact time when the game polls its queue.
 
+To check a single run without installing a second CPU, use the recorded
+[A01 reference](fixtures/trackmania-a01.json). The two kwemu JIT and two
+Pulmu Tier 1 runs recorded on 2026-12-26 agreed on all 161 displayed speeds
+and distances. See the [run log](../pulmu/PROGRESS.md) for the conditions.
+
+```powershell
+node dev/compare-trackmania.mjs --check-reference build/fixed-worker/tm.json
+```
+
+The command accepts one or more reports and fails if the game, settings,
+controls or drive sequence differ. It prints the number of changed samples
+and the earliest divergent time and values. It makes no timing comparison.
+
 Pass the `tm.json` files to the comparison tool in launch order. The
 first pair defines A and B. Reverse the order every other pair. Use
 fresh runs with one fixed start and a full menu round trip each time.

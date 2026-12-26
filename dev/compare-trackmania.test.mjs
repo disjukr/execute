@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import test from "node:test";
 import assert from "node:assert/strict";
-import {compareTrackMania} from "./compare-trackmania.mjs";
+import {readFileSync} from "node:fs";
+import {checkTrackMania,compareTrackMania} from "./compare-trackmania.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs} from "./trackmania-solo.mjs";
 
@@ -68,4 +69,28 @@ test("mismatched CPU policy, settings, timing, state and controls invalidate a p
     change(reports[1]);
     assert.throws(()=>compareTrackMania(reports),/Run 2|changed in run 2/,String(change));
   }
+});
+
+test("a single A01 round trip can catch a transient HUD change without a second runtime",()=>{
+  const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
+  const report=fixture("worker",240);
+  report.sha256=reference.executable;
+  report.systemConfigSha256=reference.settings;
+  const samples=report.drive.simulation.samples;
+  for (const [i,sample] of samples.entries()) {
+    sample.speed=reference.speed[i];
+    sample.distance=reference.distance[i];
+  }
+  assert.deepEqual(checkTrackMania(report),{cpu:{mode:"worker",sha256:report.engine.sha256},
+    samples:161,changed:0});
+  samples[16].speed++;
+  samples[16].distance--;
+  samples[32].distance++;
+  const {changed,first}=checkTrackMania(report);
+  assert.equal(changed,2);
+  assert.deepEqual(first,{timeMs:2240,expected:{speed:113,distance:38},actual:{speed:114,distance:37}});
+  assert.throws(()=>checkTrackMania({...report,systemConfigSha256:"4".repeat(64)}),/recorded A01/);
+  assert.throws(()=>checkTrackMania({...report,sha256:"5".repeat(64)}),/recorded A01/);
+  samples[100].tick++;
+  assert.throws(()=>checkTrackMania(report),/simulation/);
 });
