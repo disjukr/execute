@@ -13,7 +13,8 @@ fn Code::scan(
 ) -> Unit {
   let skip = @bounds.scan_skip(scan.width)
   let count = match scan.search {
-    Some((_, cost)) => cost
+    Some(UntilZero(_)) => 6
+    Some(Counted(_, _) | IndexedZero(_)) => 5
     None => count
   }
   let sample = c.short_access && c.versioned
@@ -24,18 +25,45 @@ fn Code::scan(
   c.lit((count * (skip + 1)).to_uint64())
   c.op(0x5a)
   c.crosses(ptr, 16)
-  c.raw(b"\x45\x71\x04\x40")
+  c.raw(b"\x45\x71")
+  // A full vector must fit even if the candidate is the first lane.
+  // A wrapped count of zero still runs one scalar comparison.
+  match scan.search {
+    Some(Counted(remaining, _)) => {
+      c.value(remaining)
+      c.lit((skip + 1).to_uint64())
+      c.raw(b"\x5a\x71")
+    }
+    Some(IndexedZero(limit)) => {
+      c.value(limit)
+      c.value(scan.index)
+      c.op(0x7d)
+      c.lit((skip + 1).to_uint64())
+      c.raw(b"\x5a\x71")
+    }
+    _ => ()
+  }
+  c.raw(b"\x04\x40")
   if sample {
     c.begin_sample(ptr)
   }
   c.value(ptr)
-  // Compare against zero, then find the first matching lane. Mark
-  // the last lane unconditionally so the scalar step can set flags.
+  // A counted search treats embedded zeroes as ordinary data.
+  // Reserve the last lane so the scalar step can set flags.
   c.raw(b"\xfd\x00\x00\x00")
-  if scan.search is Some(_) {
-    c.tee(VECTOR)
+  fn splat(reg : Int32) -> Unit {
+    c.value(reg)
+    c.op(0xa7)
+    c.with_index(0xfd, if scan.width == 1 { 15 } else { 16 })
   }
-  c.raw(b"\x41\x00\xfd\x0f")
+  if scan.search is Some(Counted(_, Some(needle))) {
+    splat(needle)
+  } else {
+    if scan.search is Some(UntilZero(_)) {
+      c.tee(VECTOR)
+    }
+    c.raw(b"\x41\x00\xfd\x0f")
+  }
   let eq = match scan.width {
     1 => 35
     2 => 45
@@ -43,11 +71,9 @@ fn Code::scan(
     _ => 214
   }
   c.with_index(0xfd, eq)
-  if scan.search is Some((needle, _)) {
+  if scan.search is Some(UntilZero(needle)) {
     c.get(VECTOR)
-    c.value(needle)
-    c.op(0xa7)
-    c.with_index(0xfd, if scan.width == 1 { 15 } else { 16 })
+    splat(needle)
     c.with_index(0xfd, eq)
     c.raw(b"\xfd\x50")
   }
@@ -74,17 +100,23 @@ fn Code::scan(
   c.lit(scan.increment)
   c.raw(b"\x7e\x7c")
   c.set(VALUE + scan.index)
+  if scan.search is Some(Counted(remaining, _)) {
+    c.value(remaining)
+    c.get(ITERATIONS)
+    c.op(0x7d)
+    c.set(VALUE + remaining)
+  }
   c.get(FUEL)
   c.get(ITERATIONS)
   c.lit(count.to_uint64())
   c.raw(b"\x7e\x7d")
   c.set(FUEL)
   if scan.search is Some(_) {
-    // The cursor is the sole address input of the first instruction.
-    // Resume its scalar load on the candidate in this same mapping.
+    // The cursor may count elements. Move the translated pointer
+    // in bytes, keeping the candidate in the current mapping.
     c.value(ptr)
     c.get(ITERATIONS)
-    c.lit(scan.increment)
+    c.lit(scan.width.to_uint64())
     c.raw(b"\x7e\x7c")
     c.set(c.slot(ptr))
   } else {

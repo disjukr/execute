@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// Which lane can end the loop, and what state its scalar tail needs.
+pub(all) enum Search {
+  UntilZero(Int32) // a matching or zero element
+  Counted(Int32, Int32?) // remaining element count, needle register or zero
+  IndexedZero(Int32) // exclusive end index
+}
+
+///|
 /// An affine address, a single induction variable and a zero test on
 /// the loaded element. All other changes are overwritten by the next
 /// scalar iteration. Accept the original masked compare as well as the
@@ -9,7 +17,7 @@ pub(all) struct Scan {
   index : Int32
   increment : UInt64
   width : Int32
-  search : (Int32, Int32)? // needle register, instructions on the non-match path
+  search : Search?
 }
 
 ///|
@@ -114,6 +122,77 @@ pub fn scan(s : @ir.Step) -> Scan? {
 }
 
 ///|
+/// A bounded search never reads past its logical length. Only the
+/// first comparison can fault. Both exits reconstruct their flags in
+/// the scalar tail, including when the count is exactly one vector.
+fn counted_search(
+  image : @ir.Image,
+  blocks : Array[@cfg.Block],
+  labels : Map[UInt64, Int32],
+  head : @cfg.Block,
+) -> Scan? {
+  let steps = head.steps
+  guard steps.length() == 2 &&
+    instruction(image, steps[0])
+    is Some({ op: Binary(Cmp, Mem(a), rhs), bits, .. }) &&
+    bits is (8 | 16) &&
+    a.address_bits == 64 &&
+    a.segment == Flat &&
+    a.base >= 0 &&
+    a.base < @ir.PC &&
+    instruction(image, steps[1]) is Some({ op: JumpIf(4, _), .. }) &&
+    labels.get(steps[1].next) is Some(dst) else {
+    return None
+  }
+  let tail = blocks[dst].steps
+  guard tail.length() == 3 &&
+    instruction(image, tail[0])
+    is Some({ op: Binary(Add, Reg(index), Imm(n)), bits: 64, .. }) &&
+    instruction(image, tail[1]) is Some({ op, bits: 64, .. }) &&
+    instruction(image, tail[2]) is Some({ op: JumpIf(5, delta), .. }) &&
+    tail[2].next + delta.to_int64().reinterpret_as_uint64() == head.pc else {
+    return None
+  }
+  let width = bits / 8
+  if op is Binary(Cmp, Reg(u), Reg(v)) {
+    guard n == 1UL &&
+      u != v &&
+      (u == index || v == index) &&
+      rhs is Imm(0UL) &&
+      a.base != index &&
+      a.index == index &&
+      1 << a.shift == width else {
+      return None
+    }
+    let limit = if u == index { v } else { u }
+    return Some({
+      index,
+      increment: n,
+      width,
+      search: Some(IndexedZero(limit)),
+    })
+  }
+  let remaining = match op {
+    Binary(Add, Reg(r), Imm(0xffffffffffffffffUL))
+    | Binary(Sub, Reg(r), Imm(1UL))
+    | Unary(Dec, Reg(r)) => r
+    _ => return None
+  }
+  guard a.index < 0 &&
+    a.base == index &&
+    remaining != index &&
+    n == width.to_uint64() else {
+    return None
+  }
+  let needle = match rhs {
+    Reg(reg) if reg != index && reg != remaining => Some(reg)
+    Imm(0UL) => None
+    _ => return None
+  }
+  Some({ index, increment: n, width, search: Some(Counted(remaining, needle)), })
+}
+
+///|
 /// A search for the first or last occurrence. A lane can only be
 /// skipped if it is nonzero and its low bits differ from the needle.
 /// Wider comparisons can reject more candidates on the scalar path.
@@ -124,9 +203,11 @@ pub fn search(
   head : @cfg.Block,
 ) -> Scan? {
   let steps = head.steps
-  guard image.long_mode &&
-    steps.length() is (3 | 6) &&
-    head.successors.length() == 2 &&
+  guard image.long_mode && head.successors.length() == 2 else { return None }
+  if steps.length() == 2 {
+    return counted_search(image, blocks, labels, head)
+  }
+  guard steps.length() is (3 | 6) &&
     steps[0].nodes.any(n => n is Load(_, 0, 1 | 2)) &&
     instruction(image, steps[0])
     is Some({ op: Extend(Reg(temp), Mem(a), bits, _), bits: 32 | 64, .. }) &&
@@ -180,5 +261,5 @@ pub fn search(
     tail[2].next + delta.to_int64().reinterpret_as_uint64() == head.pc else {
     return None
   }
-  Some({ index: a.base, increment: n, width, search: Some((needle, 6)), })
+  Some({ index: a.base, increment: n, width, search: Some(UntilZero(needle)), })
 }
