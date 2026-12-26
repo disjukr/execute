@@ -11,8 +11,8 @@ function collect(tid, access, gates) {
   const returns=new Uint32Array(gates.length);
   const names = new Map(), files = new Map();
   let last = performance.now(), previous = 0, sampled = 0;
-  let modules = Object.create(null), calls = Object.create(null), published = 0;
-  let installed = 0, retired = 0, installMs = 0;
+  let modules = Object.create(null), calls = Object.create(null);
+  let installs = Object.create(null), installed = 0, installMs = 0;
   function flush(force = false) {
     const now = performance.now();
     if (!force && now-last < 400) return;
@@ -22,22 +22,27 @@ function collect(tid, access, gates) {
     returns.fill(0);
     console.debug("Execute startup", JSON.stringify({
       tid, time:performance.timeOrigin+now, elapsed:now-last,
-      active:active-previous, modules, calls, published, installed, retired, installMs, services,
+      active:active-previous, modules, calls, installs, installed, installMs, services,
     }));
     last = now;
     previous = active;
     modules = Object.create(null);
     calls = Object.create(null);
-    published = installed = retired = installMs = 0;
+    installs = Object.create(null);
+    installed = installMs = 0;
   }
   flush(true);
   return {
     flush,
-    jit() { published++; },
-    install(count, removed, start) {
-      installed += count;
-      retired += removed;
-      installMs += performance.now()-start;
+    install({tier, starts, ms}) {
+      // A single region can bind entries on several pages. Each binding
+      // reports its starts, and only the first carries the elapsed time.
+      const row = installs[tier] ??= { pages: 0, entries: 0, ms: 0 };
+      row.pages++;
+      row.entries += starts.length;
+      row.ms += ms;
+      installed++;
+      installMs += ms;
     },
     // A completed trap leaves RIP on the RET following its two-byte gate.
     // Count observations separately from the CPU samples and broker waits.
@@ -104,10 +109,6 @@ export async function instrumentWorkers(source, destination) {
   }
   await patch("process-worker.js",[
     ["const timing={", "const profile=("+collect+")(data.tid,()=>totalActive,"+JSON.stringify(builtinGateLayout().gates)+"); const timing={ profile,"],
-    ["publish(block) {", "publish(block) { profile.jit();"],
-    ["if (!pending.size) return;", "if (!pending.size) return; const started=performance.now(); let count=0, removed=0;"],
-    ["core.jitTable.set(slot,f);", "core.jitTable.set(slot,f); if(f) count++; else removed++;"],
-    ["pending.clear();", "pending.clear(); profile.install(count,removed,started);"],
     ["Atomics.store(mailbox,0,0);","profile.flush(); const begin=performance.now(); Atomics.store(mailbox,0,0);"],
     ["const status = mailbox[1]", "profile.request(message,mailbox,begin); const status = mailbox[1]"],
     ["audioRequest(message);","const audioStart=performance.now(); audioRequest(message);"],
@@ -117,6 +118,8 @@ export async function instrumentWorkers(source, destination) {
     ["\n  close();","\n  profile.flush(true); close();"],
   ]);
   await patch("run.js",[
+    ["onInstall: trace ? ({ms}) => { ++installed; installMs += ms; } : undefined",
+     "onInstall: event => { if (trace) { ++installed; installMs += event.ms; } options.timing?.profile?.install(event); }"],
     ["const result=step();","const result=step(); if (!result) options.timing?.profile.service(core.pc());"],
     ["readingLoader || !options.thread || !core.NtCurrentTeb", "readingLoader || !core.NtCurrentTeb"],
     ["finally { options.timing?.pause(); }",

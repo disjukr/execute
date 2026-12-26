@@ -166,9 +166,10 @@ using the built-in gate order from the checkout. Profile matching assets.
 Callbacks within a step and services that exit directly can be absent.
 Use these counts for call frequency only. A slice ending at a heap service
 may have spent most of its time in the caller.
-For the shared JIT, `published` counts generated modules. Each worker
-reports its own `installed` instances, `retired` table entries and
-`installMs` spent updating the table. The latter excludes compilation
+Each worker reports Pulmu page bindings in `installed` and their total
+duration in `installMs`. The `installs` map groups bindings, entry counts
+and elapsed milliseconds by tier. A multi-page region counts once per
+page and its duration is charged once. The timing excludes compilation
 in the broker. Intervals can be incomplete at shutdown. Concurrent
 workers overlap.
 Chrome samples every 5 ms through first display where DevTools responds.

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { builtinGateLayout } from "../lib/process/builtins-pe.js";
+import { pulmuRunnerSources, pulmuWorkerSources } from "../pulmu/runtime/js/build.mjs";
 import { instrumentWorkers, startupReport } from "./windows-startup-profile.mjs";
 
 async function output(t) {
@@ -47,12 +48,14 @@ test("associate guest samples with a thread and exclude post-display work", asyn
   assert.deepEqual(result.cpu[0].wasm, { "process.wasm wasm-function[7]": 1 });
 });
 
-test("private profiling counts completed heap service returns separately from waits",async t=>{
+test("private profiling separates Pulmu installations, service returns and waits",async t=>{
   const folder=await output(t);
   const assets=join(folder,"execute-runtime");
   await mkdir(assets,{recursive:true});
-  for (const name of ["process-worker.js","run.js","threads.js"])
-    await copyFile(new URL("../lib/browser/"+name,import.meta.url),join(assets,name));
+  const workerSource=await readFile(new URL("../lib/browser/process-worker.js",import.meta.url),"utf8");
+  await writeFile(join(assets,"process-worker.js"),pulmuWorkerSources()+"\n"+workerSource);
+  await writeFile(join(assets,"run.js"),pulmuRunnerSources(new Uint8Array())["run.js"]);
+  await copyFile(new URL("../lib/browser/threads.js",import.meta.url),join(assets,"threads.js"));
   const dest=join(folder,"profile");
   await instrumentWorkers(folder,dest);
   const worker=await readFile(join(dest,"execute-runtime","process-worker.js"),"utf8");
@@ -62,6 +65,26 @@ test("private profiling counts completed heap service returns separately from wa
   const events=[];
   const collector=new Function("data","totalActive","console",
     worker.slice(start,end)+"return profile;")({tid:7},0,{debug:(_,s)=>events.push(JSON.parse(s))});
+  const runner=await readFile(join(dest,"execute-runtime","run.js"),"utf8");
+  const begin=runner.indexOf("function createProcessor(");
+  const finish=runner.indexOf("return createProcessor; })();",begin);
+  assert.ok(begin>=0 && finish>begin);
+  // Use the generated worker's real options and callbacks with a CPU that
+  // binds a two-page region and an AOT page. No trace mode is required.
+  class Cpu {
+    constructor(_,options) { this.options=options; this.frame=[0n]; }
+    run() {
+      this.options.onInstall({tier:1,starts:[0,16],ms:1.25});
+      this.options.onInstall({tier:1,starts:[8],ms:0});
+      this.options.onInstall({tier:3,starts:[4],ms:2});
+      return 1n;
+    }
+  }
+  const make=new Function("PagedCpu","const LOCK=0,LOCK_MASK=1,STOP=0;\n"+
+    runner.slice(begin,finish)+"return createProcessor;")(Cpu);
+  const processCpu=make(null,{}, {buffer:new ArrayBuffer(32)},1n,String,
+    {cpuCompiler:{},cpuExecution:{},timing:{profile:collector}});
+  assert.equal(processCpu(0n,1n,false),1n);
   const gate=builtinGateLayout().gates.indexOf("HEAP_ALLOC");
   assert.ok(gate>=0);
   const pc=0x7ff000051003n+2n*BigInt(gate);
@@ -72,6 +95,14 @@ test("private profiling counts completed heap service returns separately from wa
   collector.flush(true);
   assert.deepEqual(events.at(-2).services,{HEAP_ALLOC:1});
   assert.deepEqual(events.at(-1).services,{});
+  assert.deepEqual(events.at(-2).installs,{
+    1:{pages:2,entries:3,ms:1.25},3:{pages:1,entries:1,ms:2},
+  });
+  assert.equal(events.at(-2).installed,3);
+  assert.equal(events.at(-2).installMs,3.25);
+  assert.deepEqual(events.at(-1).installs,{});
+  assert.equal(events.at(-1).installed,0);
+  assert.equal(events.at(-1).installMs,0);
   // An import failure closes the worker before the collector exists.
   // Only the normal exit may flush it.
   const messages=[];
