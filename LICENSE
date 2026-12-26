@@ -7,18 +7,19 @@ it has been copied or adapted into Execute.
 
 Component                         License
 Original Execute code             MIT
-kwemu and code derived from it    GPL-2.0-or-later
+Execute GPL components            GPL-2.0-or-later, per file notices
+unkernel Vulkan ICD               GPL-2.0-or-later
+unkernel WebGPU renderer          MIT
 Wine and code derived from it     LGPL-2.1-or-later, subject to per-file notices
 WebAudio TinySynth                Apache-2.0
 
 Distributed WebAssembly modules
 
-process.wasm combines Execute, kwemu, and Wine code. The combined binary is
+process.wasm combines Execute, Pulmu and Wine code. The combined binary is
 distributed under GPL-3.0-only. Its source components retain their licenses.
 process-server.wasm combines Execute code with Wine server code and is
 distributed under LGPL-2.1-or-later.
-pulmu.wasm combines the MIT-licensed Pulmu compiler with kwemu's x86 decoder.
-The combined binary is distributed under GPL-2.0-or-later.
+The embedded Pulmu compiler and execution module retain their MIT license.
 
 The GPLv3 text is in LICENSES/GPL-3.0-only.txt in the source repository.
 Runtime distributions include this notice and the license texts in their
