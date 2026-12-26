@@ -147,6 +147,38 @@ fn Step::st_result(
 }
 
 ///|
+/// Only the diagnostic compiler and handler generator enable this at
+/// build time. Returning the status keeps the event in SSA order, even
+/// across a fused run which overwrites FIP and FOP several times.
+pub const OBSERVE_X87 = 1024
+
+///|
+let observe_x87 : Ref[Bool] = Ref(false)
+
+///|
+pub fn enable_x87_observation() -> Unit {
+  observe_x87.val = true
+}
+
+///|
+fn Step::observe_status(s : Step, bits : Int32) -> Unit {
+  s.put(
+    FSW,
+    s.node(
+      Assist(
+        OBSERVE_X87,
+        s.current(FSW),
+        s.current(FOP),
+        FCW,
+        bits,
+        s.current(FIP),
+        s.code_address(s.next),
+      ),
+    ),
+  )
+}
+
+///|
 /// Unmasked pre-computation errors leave the entire destination,
 /// including TOP, tags and the old contents of popped slots, intact.
 /// A later waiting instruction delivers the exception. Stores can
@@ -156,11 +188,15 @@ fn Step::fp_status(
   bits : Int32,
   compare~ : Bool = false,
   suppress~ : Int32 = 7,
+  observe~ : Bool = true,
 ) -> Unit {
   let keep = if compare { 0xb8ffUL } else { 0xfdffUL }
   let value = s.bin(Or, s.bin(And, s.current(FSW), s.lit(keep)), bits)
   let pending = s.bin(And, s.trim(value, 6), s.bin(Xor, s.lit(63UL), FCW))
   s.put(FSW, s.node(Select(pending, s.bin(Or, value, s.lit(0x8080UL)), value)))
+  if observe && observe_x87.val {
+    s.observe_status(bits)
+  }
   let failed = s.bin(And, pending, s.lit(suppress.to_uint64()))
   let writes = s.writes.filter(w => {
     let slot = w.0

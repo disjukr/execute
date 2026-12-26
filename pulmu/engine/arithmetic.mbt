@@ -16,6 +16,19 @@ pub fn calculate(
   ctrl : UInt64,
 ) -> UInt64 {
   let desc = if code < 0 { code.lnot() } else { code }
+  if (desc & 16384) == 0 {
+    let (lo, hi, route) = @fp.x87(desc, x, xh, y, yh, ctrl)
+    if plan.trace {
+      floating.desc = desc
+      floating.route = route
+      floating.x = x
+      floating.xh = xh
+      floating.y = y
+      floating.yh = yh
+    }
+    fp_extra.val = hi
+    return lo
+  }
   let (lo, hi) = @fp.apply(desc, x, xh, y, yh, ctrl)
   if code < 0 {
     // The emitter requested both halves of an SSE binary32 pair.
@@ -42,6 +55,10 @@ pub fn assist(
   n : UInt64,
   m : UInt64,
 ) -> UInt64 {
+  if code == @ir.OBSERVE_X87 && plan.trace {
+    floating.observe(ah, b, bh, n, m)
+    return a
+  }
   @ir.assist(code, a, ah, b, bh, n, m)
 }
 

@@ -216,6 +216,12 @@ export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
      /** Body timings for tiers 0..3, then 4x4 transitions in source order, then clock overhead. */
      timings?:{samples:number; ns:number; calls?:number; retired?:number}[];
+     /** Only for builds with PULMU_X87_TRACE and runtime tracing enabled. */
+     x87?:{mode:number; dropped:number;
+       operations:{tier:number; opcode:number; cw:number; status:number; count:number; path:number;
+         descriptor?:number; operands?:string[]}[];
+       pairs:{from:{tier:number; opcode:number}; to:{tier:number; opcode:number};
+         adjacent:boolean; count:number}[]}[];
      /** Per-CPU installations and directly entered functions. Binary
       * sizes exclude native code, engine metadata and guest RAM. */
      usage?:{entries:number; entered:number; functions:number; called:number;

@@ -44,3 +44,9 @@ pub fn assist(
 ) -> UInt64 {
   @ir.assist(code, a, ah, b, bh, n, m)
 }
+
+///|
+#export_name("traceX87")
+pub fn trace_x87() -> Unit {
+  @ir.enable_x87_observation()
+}

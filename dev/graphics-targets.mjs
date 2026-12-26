@@ -295,6 +295,14 @@ async function run(call) {
     if (!out) return;
     const {data}=await call("Page.captureScreenshot",{format:"png"});
     writeFileSync(join(out,label+"-"+suffix+".png"),Buffer.from(data,"base64"));
+    if (detailed && ["menu","white","ready","start","drive","driven"].includes(suffix)) {
+      // Detailed runs are separate from timing. Keep the smaller
+      // cumulative counters at stage boundaries for interval deltas.
+      const expression = "({capturedMs:performance.now(), stats:pulmuStats(), threads:pulmuThreads()})";
+      const snapshot = await call("Runtime.evaluate", {expression, returnByValue:true});
+      if (!snapshot.result?.value) throw Error("No CPU trace at " + suffix);
+      writeFileSync(join(out,"pulmu-"+suffix+".json"),JSON.stringify(snapshot.result.value)+"\n");
+    }
   }
   async function click([x,y]) {
     for (const type of ["mouseMoved","mousePressed","mouseReleased"]) {

@@ -23,6 +23,7 @@ export class Compiler {
 
   constructor(module, {readProfile, epochAddress = 0n, tagOffset = 0} = {}) {
     this.#vm = new WebAssembly.Instance(module).exports;
+    this.#vm.traceX87?.();
     this.#profiles = !!readProfile;
     if (readProfile) {
       this.#vm.connectProfile(readProfile);

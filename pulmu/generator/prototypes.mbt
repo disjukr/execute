@@ -278,3 +278,9 @@ fn prototypes() -> Catalog {
 pub fn handler_count() -> Int32 {
   prototypes().forms.length()
 }
+
+///|
+#export_name("traceX87")
+pub fn trace_x87() -> Unit {
+  @ir.enable_x87_observation()
+}

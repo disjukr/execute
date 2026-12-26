@@ -12,6 +12,9 @@ pub fn assist(
   n : UInt64,
   m : UInt64,
 ) -> UInt64 {
+  if code == OBSERVE_X87 {
+    return a
+  }
   if code >= 512 {
     let mut crc = a
     let mut data = b

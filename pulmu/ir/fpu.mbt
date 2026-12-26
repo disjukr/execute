@@ -222,6 +222,9 @@ fn Step::fpu(
     Examine => s.fp_examine()
     _ => abort("unhandled FPU operation")
   }
+  if observe_x87.val && op is (Free(_) | Examine | Advance(_)) {
+    s.observe_status(s.lit(0UL))
+  }
 }
 
 ///|
@@ -248,7 +251,7 @@ fn Step::trig(s : Step, kind : Int32, push : Bool) -> Unit {
     } else {
       s.fp_calculate(@fp.COS, x, x, @fp.EXT)
     }
-    s.fp_status(s.node(Select(fault, failure, extra)))
+    s.fp_status(s.node(Select(fault, failure, extra)), observe=false)
     s.rotate_stack(-1)
     s.st_result(0, fault, next, high)
     let out = s.bit(status, 10)

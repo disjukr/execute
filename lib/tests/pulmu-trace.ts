@@ -48,6 +48,7 @@ export function collectPulmu(target: object) {
         return {thread,final:t.final,cpuMs:t.cpuMs,pulmuMs:t.pulmuMs,serviceMs:t.serviceMs,installMs:t.installMs,
           ...(t.baseline && {baseline:t.baseline}),
           ...(t.timings && {timings:t.timings}),
+          ...(details.get(thread)?.x87 && {x87:details.get(thread)?.x87}),
           ...(details.get(thread)?.usage && {usage:details.get(thread)?.usage}),
           ...(details.get(thread)?.hostWaits && {hostWaits:details.get(thread)?.hostWaits}),
           ...(t.transfers && {transfers:t.transfers,edges:details.get(thread)?.edges}),

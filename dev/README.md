@@ -1516,6 +1516,24 @@ Chrome with a fresh profile and disable compiled packs. Check the
 `tm.json`. Keep `--trace-pulmu` for separate diagnostics in a Pulmu run
 with `--out`. It saves the CPU samples in `pulmu.json`.
 
+For x87 diagnostics, set `PULMU_X87_TRACE=1` when building a separate
+Pulmu runtime. Then run with `--trace-pulmu`. This adds observation calls
+to the generated Tier 0 and JIT code. They are absent from regular builds.
+The harness also saves cumulative CPU counts at menu, White, ready, start,
+drive and driven in `pulmu-*.json`. Subtract matching counters for a given
+thread and mode to isolate a phase. Detailed snapshots can lag by a few
+seconds, so compare performance only with tracing off.
+
+The `x87` arrays group stack operations by tier, opcode (without memory
+address bits), precision and rounding controls, exception mask, raised
+flags and C1. Path 0 is stack-only work, 1 and 2 are exact loads and
+stores, 3 and 4 are general conversions and arithmetic. Each row with an
+arithmetic descriptor retains one raw operand pair in hexadecimal. The
+pair table marks consecutive instruction addresses with `adjacent`.
+Counters describe attempts at the status update, before the destination
+store. A faulting store that restarts can appear twice. A nonzero
+`dropped` count means the per-CPU table filled.
+
 ```powershell
 node dev/graphics-targets.mjs --runtime build/windows-pulmu --tm "$game\TmForever.exe" --tm-engine worker --tm-roundtrip --tm-frame-ms 94 --tm-system-config "$preset" --tm-openings 1 --tm-drive-ms 180000 --fonts-dir "$env:SystemRoot\Fonts" --out build/worker-a01
 ```

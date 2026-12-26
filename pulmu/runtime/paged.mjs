@@ -528,6 +528,34 @@ export class PagedCpu {
     return windows;
   }
 
+  // Only an instrumented build records x87 events. Counts are per
+  // worker and cumulative. Capture the first pair of raw operands for
+  // each path so a trace can become a deterministic arithmetic test.
+  x87() {
+    if (!this.#samples) return;
+    const n = this.#engine.x87Count();
+    if (!n) return;
+    const read = (i, field) => unsigned(this.#engine.x87Data(i, field));
+    const form = key => ({tier:Number(key >> 11n & 3n), opcode:Number(key & 2047n) | 0xd800});
+    const operations = [], pairs = [];
+    for (let i = 0; i < n; ++i) {
+      const key = read(i, 0), count = Number(read(i, 1));
+      if (key >> 63n) {
+        pairs.push({from:form(key >> 13n), to:form(key), adjacent:!!(key >> 26n & 1n), count});
+        continue;
+      }
+      const path = Number(key >> 35n);
+      const row = {...form(key), cw:Number(key >> 13n & 0xf3fn),
+        status:Number(key >> 25n & 0x27fn), count, path};
+      if (path) {
+        row.descriptor = Number(read(i, 2));
+        row.operands = [3, 4, 5, 6].map(field => read(i, field).toString(16));
+      }
+      operations.push(row);
+    }
+    return {operations, pairs, dropped:Number(read(-1, 0))};
+  }
+
   // Register traffic is exact. Edges are sampled in the linked
   // dispatcher and intentionally exclude branches within one body.
   transfers() {
@@ -1824,7 +1852,13 @@ export class PagedCpu {
         if (this.#space.epoch() === epoch) this.invalidate();
         f[STOP] = 0n;
       } else if (f[STOP] === NEXT) {
-        if (!n) throw Error("Paged translation did not enter its starting block");
+        if (!n) {
+          const pc = f[PC], region = this.#regions.get(pc & MASK);
+          const tier = region?.entries.get(pc)?.tier ?? 0;
+          throw Error("Paged translation did not enter its starting block at 0x" + pc.toString(16)
+            + " (tier " + tier + ", epoch " + epoch + "/" + region?.epoch
+            + ", budget " + (budget-retired) + ", prefix " + advanced + ")");
+        }
       } else break;
     }
     // Apply timing decisions after the last instruction of the slice.

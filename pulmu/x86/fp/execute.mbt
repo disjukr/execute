@@ -131,6 +131,24 @@ fn operation(
 }
 
 ///|
+/// A zero route identifies stack-only work. Arithmetic helpers report
+/// their actual path to the optional x87 instruction trace.
+pub fn x87(
+  desc : Int32,
+  x : UInt64,
+  xh : UInt64,
+  y : UInt64,
+  yh : UInt64,
+  control : UInt64,
+) -> (UInt64, UInt64, Int32) {
+  if (desc & 31) == COPY {
+    return x87_copy(desc, x, xh, control)
+  }
+  let (lo, hi) = precise(desc, x, xh, y, yh, control)
+  (lo, hi, 4)
+}
+
+///|
 /// Return the result bits and a second word containing the optional
 /// extended exponent/sign and the exception and condition-code bits.
 pub fn apply(
@@ -142,8 +160,9 @@ pub fn apply(
   control : UInt64,
 ) -> (UInt64, UInt64) {
   let op = desc & 31
-  if op == COPY && (desc & 16384) == 0 {
-    return x87_copy(desc, x, xh, control)
+  if (desc & 16384) == 0 {
+    let (lo, hi, _) = x87(desc, x, xh, y, yh, control)
+    return (lo, hi)
   }
   if op >= ADD &&
     op <= SQRT &&

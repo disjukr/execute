@@ -161,6 +161,9 @@ fn next_trial(old : Entry?, joined : Bool, tier : Int32) -> Trial? {
 #export_name("beginBody")
 pub fn begin_body(slot : Int32, budget : UInt64) -> Unit {
   let entry = targets[slot].unwrap()
+  if plan.trace {
+    floating.tier = entry.tier
+  }
   if timing.timer is Some(timer) {
     timing.sampled = timer.begin(entry.tier)
     // The first call can have a short budget. Replace its entry
@@ -184,6 +187,9 @@ pub fn begin_body(slot : Int32, budget : UInt64) -> Unit {
 
 ///|
 fn Entry::measure(entry : Entry, slot : Int32, n : UInt64) -> Unit {
+  if plan.trace {
+    floating.tier = 0
+  }
   if timing.start >= 0.0 && entry.trial is Some(t) && t.left > 0 {
     t.record(n, clock() - timing.start)
     timing.start = -1.0
