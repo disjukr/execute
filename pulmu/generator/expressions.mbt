@@ -82,8 +82,16 @@ fn Body::expression(self : Body, node : @ir.Node) -> String {
       "(call $shift (i32.const \{@handler.tag(@handler.shifts, k)}) (i32.const \{w}) \{v(a)} \{v(b)})"
     Lanes(k, w, a, b) =>
       "(call $lanes (i32.const \{@handler.tag(@handler.packed, k)}) (i32.const \{w}) \{v(a)} \{v(b)})"
-    Load(ptr, offset, w) =>
-      "(call $read (local.get $frame) \{self.pointer(ptr)} (i32.const \{offset}) (i32.const \{w}) (local.get $locked))"
+    Load(ptr, offset, w) => {
+      // Acquire once for a pure update. An ordinary store releases the
+      // stripe itself. LOCK-prefixed forms still use the outer release.
+      let keep = if self.step.single_update() {
+        "(i32.or (local.get $locked) (i32.const 2))"
+      } else {
+        "(local.get $locked)"
+      }
+      "(call $read (local.get $frame) \{self.pointer(ptr)} (i32.const \{offset}) (i32.const \{w}) \{keep})"
+    }
     TrapIf(_, _) | SkipIfZero(_, _) | CommitIf(_, _) | Check(_, _, _, _) =>
       abort("instruction effect used as a value")
   }

@@ -235,6 +235,39 @@ pub(all) struct Step {
 }
 
 ///|
+/// One checked address, one read and a store back to the same bytes.
+/// Holding the writer's stripe across this instruction is safe only if
+/// nothing in the interval can exit, call the host or take another lock.
+pub fn Step::single_update(self : Step) -> Bool {
+  guard self.stores.length() == 1 else { return false }
+  let store = self.stores[0]
+  let p = store.address - SLOTS
+  guard store.offset == 0 &&
+    store.bytes is (1 | 2 | 4 | 8) &&
+    p >= 0 &&
+    p + 1 < self.nodes.length() &&
+    self.nodes[p] is Check(_, width, _, true) &&
+    width == store.bytes &&
+    self.nodes[p + 1] is Load(ptr, 0, len) &&
+    ptr == store.address &&
+    len == width else {
+    return false
+  }
+  for i, n in self.nodes {
+    if i == p || i == p + 1 {
+      continue
+    }
+    match n {
+      Literal(_) | Parameter(_) | CodeAddress(_) | Bin(_, _, _) | Bit(_, _) |
+      Select(_, _, _) | SignExtend(_, _) | EvenParity(_) | Auxiliary(_, _, _) |
+      Overflow(_, _, _, _, _) | Carry(_, _, _, _) | Borrow(_, _, _) => ()
+      _ => return false
+    }
+  }
+  true
+}
+
+///|
 pub fn mask(bits : Int32) -> UInt64 {
   0xffffffffffffffffUL >> (64 - bits)
 }

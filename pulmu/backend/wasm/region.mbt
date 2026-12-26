@@ -39,7 +39,16 @@ fn Code::step(
   }
   // Translating a page may enter a section lease or the fault handler.
   // Resolve the entire writable operand before taking the memory lock.
-  let rmw = step.barrier && self.shared && !step.stores.is_empty()
+  let rmw = self.shared &&
+    !step.stores.is_empty() &&
+    (step.barrier ||
+      (!owned &&
+        !grouped_reads &&
+        cycle is None &&
+        scan is None &&
+        flags is None &&
+        span is None &&
+        step.single_update()))
   if step.barrier {
     self.publish_word()
   }

@@ -216,7 +216,10 @@
     (if (i32.and (i32.wrap_i64 (local.get $last)) (i32.const 1))
       (then
         (local.set $last (i64.and (local.get $last) (i64.const -4096)))
-        (if (i32.and (global.get $exclusive) (i32.eqz (local.get $locked)))
+        ;; Bit zero is a guest LOCK. Bit one only asks to keep a
+        ;; shared stripe until the following ordinary store.
+        (if (i32.and (global.get $exclusive)
+              (i32.eqz (i32.and (local.get $locked) (i32.const 1))))
           (then (return_call $pieces (local.get $p) (local.get $last)
             (local.get $off) (local.get $size) (i32.const 0) (i64.const 0))))))
     (block $exclusive
