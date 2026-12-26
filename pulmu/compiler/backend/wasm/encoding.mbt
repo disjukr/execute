@@ -374,8 +374,7 @@ fn Code::finish(
   let wrap = self.leased && self.move_calls.any(m => m.1 < 8)
   let probe = !self.lease_calls.is_empty()
   let low = self.low_index()
-  let local_type = reader_type + (routes > 0).to_int()
-  types.op(local_type + (wrap && !low).to_int())
+  types.op(reader_type + (routes > 0).to_int())
   types.entry_type()
   let globals_count = self.imported_globals()
   imports.op(imported + 1 + globals_count)
@@ -444,9 +443,6 @@ fn Code::finish(
   if routes > 0 {
     types.raw(b"\x60\x01\x7f\x01\x7e")
   }
-  if wrap && !low {
-    types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x04\x7e\x7e\x7e\x7e")
-  }
   m.op(1)
   m.payload(types)
   if self.epoch_global {
@@ -482,11 +478,7 @@ fn Code::finish(
       if refs[index] < 0 {
         refs[index] = imported + start + helpers.length()
         let tags = self.epoch_global.to_int()
-        helpers.push(if low {
-          indexed_move(index, tags, move_ids[index])
-        } else {
-          cached_move(index, tags, move_ids[index])
-        })
+        helpers.push(indexed_move(index, tags, move_ids[index], low))
       }
       self.bytes[offset] = refs[index].to_byte()
     }
@@ -518,7 +510,7 @@ fn Code::finish(
     m.op(reader_type)
   }
   for i, _ in helpers {
-    m.op(if probe && i == 0 { 0 } else if low { move_index + 1 } else { local_type })
+    m.op(if probe && i == 0 { 0 } else { move_index + 1 })
   }
   if routes > 0 {
     let globals = Code::new()

@@ -110,6 +110,7 @@ fn Code::private_frame(
   scratch : Int32,
   depth : Int32,
   low : Bool,
+  rights~ : Int32 = 3,
 ) -> Unit {
   if low {
     c.with_index(0x23, tags + 1)
@@ -119,7 +120,13 @@ fn Code::private_frame(
     c.raw(b"\x56\x72\x04\x7e")
   }
   let exit = depth + low.to_int()
-  c.cached_frame(RUNTIME_TAGS, scratch, Some(3), lease_tags=Some(tags), depth=exit)
+  c.cached_frame(
+    RUNTIME_TAGS,
+    scratch,
+    Some(rights),
+    lease_tags=Some(tags),
+    depth=exit,
+  )
   c.tee(scratch)
   c.lit(4095UL)
   c.raw(b"\x83\x50\x45")
@@ -133,38 +140,25 @@ fn Code::private_frame(
 }
 
 ///|
-/// Inside the caller's slow-path block, put a valid translation
-/// delta in the nominated local. Scalar wrappers pass their width
-/// at compile time. A general span passes the last valid offset.
-fn Code::select_delta(
-  c : Code,
-  tags : Int32,
-  tag : Int32,
-  delta : Int32,
-  width : Int32?,
-  low : Bool,
-) -> Unit {
-  c.private_span(tags, width)
+/// Reuse the last read/write translation for other checked spans in
+/// this activation. Input locals hold frame, address, tag, delta and
+/// last valid offset. Return -1 on a miss, replacing the caller's delta.
+fn leased_page(tags : Int32, low : Bool) -> Code {
+  let c = Code::new()
+  c.raw(b"\x00\x02\x40")
+  c.private_span(tags, None)
   c.raw(b"\x02\x40")
   c.get(1)
   c.lit(4095UL)
   c.op(0x84)
-  c.get(tag)
+  c.get(2)
   c.raw(b"\x51\x0d\x00")
   c.private_frame(tags, 4, 1, low)
   c.get(1)
   c.lit(0xfffffffffffff000UL)
   c.raw(b"\x83\x7d")
-  c.set(delta)
+  c.set(3)
   c.op(0x0b)
-}
-
-///|
-/// The general probe returns -1 if the operand needs synchronization.
-fn leased_page(tags : Int32, low : Bool) -> Code {
-  let c = Code::new()
-  c.raw(b"\x00\x02\x40")
-  c.select_delta(tags, 2, 3, None, low)
   c.get(3)
   c.raw(b"\x0f\x0b\x42\x7f\x0b")
   c
@@ -206,17 +200,20 @@ fn Code::private_move(c : Code, index : Int32, size : Int32) -> Unit {
 }
 
 ///|
-/// Resolve a PE32 move using the writer's index. Unlike a remembered
-/// page, this needs no pair of tag and delta arguments or results.
-/// A segmented address above 4 GiB keeps all its high bits.
-fn indexed_move(index : Int32, tags : Int32, slow : Int32) -> Code {
+/// Both address modes use the adapter's three-argument signature.
+/// A miss tail-calls the synchronized helper with unchanged inputs.
+/// PE32 can additionally consult the writer's low-address table.
+fn indexed_move(index : Int32, tags : Int32, slow : Int32, low : Bool) -> Code {
   let c = Code::new()
   let size = index & 3
   c.raw(b"\x01\x01\x7e\x02\x40")
   c.private_span(tags, Some(1 << size))
-  // The four-byte caller already probed the low index. A missing
-  // entry may still be served by the full-address lease tags.
-  c.private_frame(tags, 3, 0, size != 2)
+  // A PE32 dword caller already probed the low index. A missing
+  // entry can still be served by a full-address translation tag.
+  // An AMD64 helper consumes its own translation before returning.
+  // No later store can reuse a read-only entry, or vice versa.
+  let rights = if low { 3 } else if index < 4 { 1 } else { 2 }
+  c.private_frame(tags, 3, 0, low && size != 2, rights~)
   c.get(1)
   c.lit(4095UL)
   c.raw(b"\x83\x7c")
@@ -227,30 +224,6 @@ fn indexed_move(index : Int32, tags : Int32, slow : Int32) -> Code {
   c.get(2)
   c.with_index(0x12, slow)
   c.op(0x0b)
-  c
-}
-
-///|
-/// One wrapper per width/direction. Carry the last validated translation
-/// in the caller's locals. Return an invalid tag after a service call.
-fn cached_move(index : Int32, tags : Int32, slow : Int32) -> Code {
-  let c = Code::new()
-  let size = index & 3
-  c.raw(b"\x00\x02\x40")
-  c.select_delta(tags, 3, 4, Some(1 << size), false)
-  c.get(1)
-  c.get(4)
-  c.op(0x7c)
-  c.private_move(index, size)
-  c.lit(0UL)
-  c.get(1)
-  c.lit(4095UL)
-  c.raw(b"\x84\x20\x04\x0f\x0b")
-  c.get(0)
-  c.get(1)
-  c.get(2)
-  c.with_index(0x10, slow)
-  c.raw(b"\x42\x00\x42\x00\x0b")
   c
 }
 
@@ -655,7 +628,6 @@ fn Code::move_call(
   if direct {
     c.indexed_dword(a, store, result)
   }
-  let fast = c.leased && !c.low_index() && bytes is (1 | 2 | 4 | 8)
   c.get(FRAME)
   if direct {
     c.get(MOVE_ADDRESS)
@@ -674,10 +646,6 @@ fn Code::move_call(
       c.raw(b"\xfd\x12")
     }
   }
-  if fast {
-    c.get(MOVE_TAG)
-    c.get(MOVE_DELTA)
-  }
   c.op(0x10)
   let index = if bytes == 16 {
     if store is Some(_) {
@@ -690,10 +658,6 @@ fn Code::move_call(
   }
   c.move_calls.push((c.bytes.length(), index))
   c.op(0)
-  if fast {
-    c.set(MOVE_DELTA)
-    c.set(MOVE_TAG)
-  }
   c.set(STOP)
   if store is None {
     if high is Some(hi) {
