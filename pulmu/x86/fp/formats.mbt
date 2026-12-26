@@ -22,6 +22,9 @@ pub const I64 = 5
 pub const U32 = 6
 
 ///|
+pub const BCD = 7
+
+///|
 fn integer_bits(kind : Int32) -> Int32 {
   if kind == I16 {
     16

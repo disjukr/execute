@@ -21,6 +21,7 @@ pub(all) enum FpuOp {
   FreePop(Int32)
   Sign(Bool)
   Examine
+  Extract
   Trig(Int32, Bool)
   Status(Operand)
   Initialize
@@ -85,6 +86,8 @@ fn[S : Encoding] Reader::x87(
           g != 2,
           g == 1,
         )
+      (0xdf, 4) => Load(Real(addr, @fp.BCD))
+      (0xdf, 6) => Store(Real(addr, @fp.BCD), true, false)
       (0xdb | 0xdf, 5) =>
         Load(Real(addr, if b == 0xdb { @fp.EXT } else { @fp.I64 }))
       (0xdb | 0xdf, 7) =>
@@ -111,7 +114,7 @@ fn[S : Encoding] Reader::x87(
     (0xd9, 0xc0..<=0xc7) => Load(Stack(i))
     (0xd9 | 0xdd | 0xdf, 0xc8..<=0xcf) => Exchange(i)
     (0xd9, 0xd8..<=0xdf) => StorePopUnchecked(i)
-    (0xd9, 0xd0) => return self.done(Nop, width)
+    (0xd9, 0xd0) | (0xdb, 0xe0 | 0xe1 | 0xe4) => return self.done(Nop, width)
     (0xd9, 0xe0 | 0xe1) => Sign(m == 0xe1)
     (0xd9, 0xe4) => Compare(Constant(6), 0, false, false)
     (0xd9, 0xe5) => Examine
@@ -120,6 +123,7 @@ fn[S : Encoding] Reader::x87(
     (0xd9, 0xf1) => Arithmetic(@fp.LOG, 1, Stack(0), false, true)
     (0xd9, 0xf2) => Trig(@fp.TAN, true)
     (0xd9, 0xf3) => Arithmetic(@fp.ATAN, 1, Stack(0), false, true)
+    (0xd9, 0xf4) => Extract
     (0xd9, 0xf5) => Arithmetic(@fp.REM_NEAREST, 0, Stack(1), false, false)
     (0xd9, 0xf6 | 0xf7) => Advance(if m == 0xf6 { -1 } else { 1 })
     (0xd9, 0xf8) => Arithmetic(@fp.REM, 0, Stack(1), false, false)

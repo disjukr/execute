@@ -3,7 +3,7 @@
 ///|
 fn fp_bytes(fmt : Int32) -> Int32 {
   match fmt {
-    @fp.EXT => 10
+    @fp.EXT | @fp.BCD => 10
     @fp.F64 | @fp.I64 => 8
     @fp.I16 => 2
     _ => 4
@@ -50,7 +50,7 @@ fn Step::fp_arg(s : Step, arg : @x86.FloatArg) -> (Int32, Int32, Int32) {
       s.put(FDP, p)
       let bytes = fp_bytes(fmt)
       let ptr = s.node(Check(p, bytes, false, false))
-      if fmt == @fp.EXT {
+      if fmt == @fp.EXT || fmt == @fp.BCD {
         (s.node(Load(ptr, 0, 8)), s.node(Load(ptr, 8, 2)), fmt)
       } else {
         (s.node(Load(ptr, 0, bytes)), s.lit(0UL), fmt)
@@ -86,11 +86,17 @@ fn Step::fp_store(s : Step, arg : @x86.FloatArg, truncate : Bool) -> Unit {
       let p = s.address(addr)
       s.put(FDP, p)
       let bytes = fp_bytes(fmt)
-      if fmt == @fp.EXT {
-        s.fp_status(s.node(Select(empty, fault, s.lit(0UL))))
+      if fmt == @fp.EXT || fmt == @fp.BCD {
+        let (low, high, status) = if fmt == @fp.BCD {
+          let x = (ST, ST + 1, @fp.EXT)
+          s.fp_calculate(@fp.COPY, x, x, fmt)
+        } else {
+          (ST, ST + 1, s.lit(0UL))
+        }
+        s.fp_status(s.node(Select(empty, fault, status)), suppress=31)
         let ptr = s.node(Check(p, bytes, false, true))
-        let lo = s.node(Select(empty, s.lit(0xc000000000000000UL), ST))
-        let hi = s.node(Select(empty, s.lit(0xffffUL), ST + 1))
+        let lo = s.node(Select(empty, s.lit(0xc000000000000000UL), low))
+        let hi = s.node(Select(empty, s.lit(0xffffUL), high))
         s.stores.push({ address: ptr, offset: 0, bytes: 8, value: lo, })
         s.stores.push({ address: ptr, offset: 8, bytes: 2, value: hi, })
       } else {
@@ -175,6 +181,19 @@ fn Step::fpu(
       if pop {
         s.st_pop(1)
       }
+    }
+    Extract => {
+      let x = s.fp_arg(Stack(0))
+      let (lo, hi, status) = s.fp_calculate(@fp.EXPONENT, x, x, @fp.EXT)
+      let missing = s.st_empty(0)
+      let full = s.bin(Eq, s.st_empty(7), s.lit(0UL))
+      let fault = s.bin(Or, missing, full)
+      let failure = s.node(Select(full, s.lit(0x241UL), s.lit(0x41UL)))
+      s.fp_status(s.node(Select(fault, failure, status)))
+      s.st_result(0, fault, lo, hi)
+      s.rotate_stack(-1)
+      let (sig, high, _) = s.fp_calculate(@fp.SIGNIFICAND, x, x, @fp.EXT)
+      s.st_result(0, fault, sig, high)
     }
     Trig(kind, push) => s.trig(kind, push)
     Arithmetic(kind, dst, src, reverse, pop) => {

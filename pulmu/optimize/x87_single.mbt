@@ -295,7 +295,7 @@ pub fn single_x87(
         }
         Finish
       }
-      Store(Real(_, fmt), true, false) if constant is Some(k) => {
+      Store(Real(_, fmt), true, false) if constant is Some(k) && fmt != @fp.BCD => {
         let addr = data_address(step)
         guard addr >= 0 && s.pop_value() else { break }
         WriteConstant(addr, fmt, k)

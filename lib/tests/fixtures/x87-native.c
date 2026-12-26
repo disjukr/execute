@@ -154,6 +154,10 @@ static int execute(unsigned char *data) {
     CASE(0xdf,0xc9);
     CASE(0xdf,0xd1);
     CASE(0xdf,0xd9);
+    // FXTRACT and packed BCD through [RBX].
+    CASE(0xd9,0xf4);
+    CASE(0xdf,0x23);
+    CASE(0xdf,0x33);
     default: return 0;
   }
   data[126] = flags >> 8;

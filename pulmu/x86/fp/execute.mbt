@@ -61,6 +61,12 @@ pub const REM = 18
 pub const REM_NEAREST = 19
 
 ///|
+pub const EXPONENT = 20
+
+///|
+pub const SIGNIFICAND = 21
+
+///|
 /// An operation descriptor is constant in each lifted instruction.
 pub fn code(
   op : Int32,
@@ -142,6 +148,15 @@ pub fn x87(
   control : UInt64,
 ) -> (UInt64, UInt64, Int32) {
   let op = desc & 31
+  if op == EXPONENT || op == SIGNIFICAND {
+    return extract_part(op, x, xh)
+  }
+  if op == COPY && ((desc >> 5) & 7) == BCD {
+    return unpack_decimal(x, xh)
+  }
+  if op == COPY && ((desc >> 11) & 7) == BCD {
+    return pack_decimal(x, xh, control)
+  }
   if op == CMP || op == UCMP {
     return x87_compare(desc, x, xh, y, yh, control)
   }
