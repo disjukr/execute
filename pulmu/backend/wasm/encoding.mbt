@@ -50,7 +50,7 @@ priv struct Code {
   read_calls : Array[Int32]
   version_calls : Array[Int32]
   probe_calls : Array[Int32]
-  // Adapter call index, move kind and optional typed if for a local hit.
+  // Adapter call index, move kind and optional private-page probe.
   move_calls : Array[(Int32, Int32, Int32)]
   mut outline : Bool
 }
@@ -444,20 +444,13 @@ fn Code::finish(
   let helpers = []
   let start = with_entry + (routes > 0).to_int()
   if self.leased {
-    for kind in [2, 6] {
-      if move_ids[kind] < 0 {
-        continue
-      }
-      for (_, index, branch) in self.move_calls {
-        if index == kind {
-          // The typed if begins with its signature and a direct call.
-          self.bytes[branch] = (move_index + 1).to_byte()
-          self.bytes[branch + 2] = (imported + start + helpers.length()).to_byte()
+    for (_, _, offset) in self.move_calls {
+      if offset >= 0 {
+        if helpers.is_empty() {
+          helpers.push(leased_page(self.epoch_global.to_int()))
         }
+        self.bytes[offset] = (imported + start).to_byte()
       }
-      helpers.push(
-        local_move(self.epoch_global.to_int(), move_ids[kind], kind == 6),
-      )
     }
   }
   let total = start + helpers.length()
