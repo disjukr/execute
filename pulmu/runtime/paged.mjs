@@ -1332,10 +1332,17 @@ export class PagedCpu {
     const two = this.#regions.get(b & MASK)?.entries.get(b);
     if (!one?.blocks || !two?.blocks || one === two || one.tier !== two.tier) return;
     if (one.joining || two.joining) return;
-    // Small functions amortize a whole-body merge. For larger graphs
-    // keep the baseline intact until a measured path can pay for Tier 2.
+    // Keep measured graphs available for Tier 2 path selection.
     let roots, path;
-    if (one.blocks.length <= 8 || two.blocks.length <= 8)
+    const small = one.blocks.length <= 8 || two.blocks.length <= 8;
+    // The dispatcher saw the same destination repeatedly. A short
+    // continuation on this page can still be part of a large function.
+    // Keep all entry points and the same total bound for a local merge.
+    const local = !small && this.#offload && one.tier === 1 &&
+      (a & MASK) === (b & MASK) && !one.observer && !two.observer &&
+      one.blocks.every(pc => (pc & MASK) === (a & MASK)) &&
+      two.blocks.every(pc => (pc & MASK) === (a & MASK));
+    if (small || local)
       roots = [...new Set([a, b, ...one.blocks, ...two.blocks])];
     if (!roots || roots.length > 40) {
       if (this.#samples && one.tier === 1) {
@@ -1347,6 +1354,7 @@ export class PagedCpu {
       if (!path) return;
       roots = path.roots;
     }
+    if (local && !this.#ownsPath(roots, one, two)) return;
     const tier = path ? 2 : one.tier;
     const epoch = this.#space.epoch(), chunks = new Map();
     for (const pc of roots) {
@@ -1389,7 +1397,7 @@ export class PagedCpu {
       ++this.#joinsRequested;
       this.#compileRegion(origin, chunks, message, result => {
         if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
-        if (path && !this.#ownsPath(roots, one, two)) return;
+        if ((path || local) && !this.#ownsPath(roots, one, two)) return;
         if (tier === 1 && result.compileMs > 0) this.#recordCost(result.compileMs, roots.length);
         const begin = path && performance.now();
         if (!this.#installJoin(a, b, one, two, chunks, roots, result.module, result.wasmBytes, origin, plan.edges, !!path)) return;
