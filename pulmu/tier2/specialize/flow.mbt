@@ -12,31 +12,8 @@ pub(all) struct EntryFact {
 
 ///|
 pub(all) struct Plan {
-  parts : Array[Fragment]
+  parts : Array[@optimize.Fragment]
   guards : Array[EntryFact]
-}
-
-///|
-/// Track integer and flag arguments read before their first assignment.
-/// Code addresses are relocations and never ordinary integer constants.
-fn arguments(block : @cfg.Block) -> Array[Int32] {
-  let seen = FixedArray::make(@ir.OF + 1, false)
-  let args = []
-  fn use_arg(id : Int32) -> Unit {
-    if id <= @ir.OF && id != @ir.PC && !seen[id] {
-      seen[id] = true
-      args.push(id)
-    }
-  }
-  for step in block.steps {
-    step.each_input(use_arg)
-    for (slot, _) in step.writes {
-      if slot <= @ir.OF {
-        seen[slot] = true
-      }
-    }
-  }
-  args
 }
 
 ///|
@@ -50,17 +27,19 @@ pub fn specialize(
   grouped~ : Bool = false,
   group_reads~ : Bool = false,
   group_stores~ : Bool = false,
-  reuse~ : (WorkerCache, Array[BlockFacts])? = None,
+  reuse~ : (@baseline.WorkerCache, Array[@baseline.BlockFacts])? = None,
 ) -> Array[Plan] {
   let n = blocks.length()
   let labels = Map([])
   let args = match reuse {
     Some((_, facts)) => facts.map(f => f.arguments())
-    None => blocks.map(arguments)
+    None => blocks.map(@baseline.arguments)
   }
   let pending = FixedArray::make(n, false)
   let visited = FixedArray::make(n, false)
-  let incoming = FixedArray::makei(n, _ => FixedArray::make(@ir.SLOTS, any_bits))
+  let incoming = FixedArray::makei(n, _ => {
+    FixedArray::make(@ir.SLOTS, @optimize.any_bits)
+  })
   let plans : Array[Plan] = []
   // Select fault and store boundaries once, even if a loop changes the
   // incoming facts. The guided JIT must preserve the checked access
@@ -70,7 +49,7 @@ pub fn specialize(
   } else if grouped {
     Some(
       blocks.map(b => {
-        baseline(
+        @optimize.baseline(
           b.steps,
           group_reads~,
           group_stores~,
@@ -123,14 +102,7 @@ pub fn specialize(
         guards.push({ slot, mask, expected: b.must, })
       }
     }
-    let parts = if groups is Some(all) {
-      all[i].map(part => {
-        let (folded, _) = fuse([part.step], 0, 1, state, None)
-        { ..part, step: folded.step, single_page: folded.single_page, }
-      })
-    } else {
-      analyze(block.steps, true, false, state)
-    }
+    let parts = @optimize.refine(block.steps, groups.map(all => all[i]), state)
     plans[i] = { parts, guards, }
     let last = parts[parts.length() - 1].step
     let fixed = @cfg.fixed_target(last)
@@ -150,15 +122,15 @@ pub fn specialize(
       let mut changed = !visited[dst]
       for slot in args[dst] {
         let old = incoming[dst][slot]
-        let fact = if continuation { any_bits } else { state[slot] }
-        let merged : Bits = if !visited[dst] {
+        let fact = if continuation { @optimize.any_bits } else { state[slot] }
+        let merged : @optimize.Bits = if !visited[dst] {
           fact
         } else {
           { must: old.must & fact.must, may: old.may | fact.may, }
         }
         if old.must != merged.must || old.may != merged.may {
           incoming[dst][slot] = if visited[dst] && dst <= i {
-            any_bits
+            @optimize.any_bits
           } else {
             merged
           }

@@ -5,10 +5,10 @@ fn flow_at(
   code : Bytes,
   entries : Array[UInt64],
   dst : UInt64,
-) -> @optimize.Plan {
+) -> @specialize.Plan {
   let image = @ir.Image::new(code, 0UL)
   let blocks = @cfg.discover(image, entries)
-  let plans = @optimize.specialize(blocks)
+  let plans = @specialize.specialize(blocks)
   for i, b in blocks {
     if b.pc == dst {
       return plans[i]

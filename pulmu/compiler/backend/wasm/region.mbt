@@ -592,7 +592,7 @@ pub fn emit(
   advice~ : Map[UInt64, Int32]? = None,
   x87~ : Map[UInt64, Int32]? = None,
   region_order~ : Map[UInt64, Int32]? = None,
-  cache~ : @optimize.WorkerCache? = None,
+  cache~ : @baseline.WorkerCache? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
   epoch_address~ : UInt64 = 0UL,
   epoch_global~ : Bool = false,
@@ -643,7 +643,7 @@ pub fn emit(
   // selected bases and limit once on every entry, including linked
   // labels. A short isolated transfer rarely pays for a base guard.
   let (blocks, segments, reuse) = if short_access && image is Some(source) {
-    @optimize.prepare_region(
+    @baseline.prepare_region(
       blocks,
       source,
       cache,
@@ -851,7 +851,7 @@ pub fn emit(
   }
   let plans = if optimize && paged && deopt {
     Some(
-      @optimize.specialize(
+      @specialize.specialize(
         blocks,
         reuse~,
         grouped=short_access,
@@ -1905,7 +1905,7 @@ pub fn emit(
 /// grouping pass to collect metrics about a baseline.
 fn describe(
   blocks : Array[@cfg.Block],
-  plans : Array[@optimize.Plan]?,
+  plans : Array[@specialize.Plan]?,
   mark : (Int32, Int32) -> Unit,
 ) -> Unit {
   let mut nodes = 0

@@ -4,13 +4,13 @@
 /// A bit is definitely set in must, possibly set in may. These are
 /// also unsigned lower and upper bounds, including after wrapping
 /// arithmetic. In particular a relocated PC is never a constant.
-priv struct Bits {
+pub(all) struct Bits {
   must : UInt64
   may : UInt64
 }
 
 ///|
-let any_bits : Bits = { must: 0UL, may: 0xffffffffffffffffUL, }
+pub let any_bits : Bits = { must: 0UL, may: 0xffffffffffffffffUL, }
 
 ///|
 let flag_bits : Bits = { must: 0UL, may: 1UL, }

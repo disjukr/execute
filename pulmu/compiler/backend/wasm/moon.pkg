@@ -1,4 +1,6 @@
 import {
+  "disjukr/pulmu/tier1/baseline",
+  "disjukr/pulmu/tier2/specialize",
   "disjukr/pulmu/runtime/memory/bounds",
   "disjukr/pulmu/tier0/cache/tape",
   "disjukr/pulmu/x86/decode" @x86,

@@ -210,7 +210,7 @@ pub fn successor(index : Int32) -> UInt64 {
 }
 
 ///|
-let worker_cache : Ref[@optimize.WorkerCache?] = Ref(None)
+let worker_cache : Ref[@baseline.WorkerCache?] = Ref(None)
 
 ///|
 #export_name("compile")
@@ -267,7 +267,7 @@ pub fn compile(
   let outline = product.observed is Some(_)
   let worker = if session.input_slot >= 0 && !regional && outline && deopt {
     if worker_cache.val is None {
-      worker_cache.val = Some(@optimize.WorkerCache::new())
+      worker_cache.val = Some(@baseline.WorkerCache::new())
     }
     worker_cache.val
   } else {

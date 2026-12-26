@@ -412,6 +412,24 @@ pub fn optimize(
 }
 
 ///|
+/// Fold a block with the caller's incoming facts. Keep every supplied
+/// baseline fragment boundary and update facts for the next fragment.
+pub fn refine(
+  steps : Array[@ir.Step],
+  groups : Array[Fragment]?,
+  state : FixedArray[Bits],
+) -> Array[Fragment] {
+  if groups is Some(parts) {
+    parts.map(part => {
+      let (folded, _) = fuse([part.step], 0, 1, state, None)
+      { ..part, step: folded.step, single_page: folded.single_page, }
+    })
+  } else {
+    analyze(steps, true, false, state)
+  }
+}
+
+///|
 fn analyze(
   steps : Array[@ir.Step],
   split_stores : Bool,
@@ -500,7 +518,7 @@ fn data_base_mask(node : @ir.Node) -> Int32 {
 /// Bits 0..3 refer to ES, CS, SS and DS bases. Bit 4 guards the CS
 /// limit. Compile both kinds of checks together so a CALL or RET
 /// has one compact step while the worker retains the original lift.
-fn flat_block(b : @cfg.Block, flat_data : Bool) -> (@cfg.Block, Int32) {
+pub fn flat_block(b : @cfg.Block, flat_data : Bool) -> (@cfg.Block, Int32) {
   let mut mask = 0
   let mut steps = b.steps
   for i, s in b.steps {

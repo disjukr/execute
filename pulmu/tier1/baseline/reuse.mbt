@@ -29,8 +29,8 @@ pub struct BlockFacts {
   stores : Bool
   priv mut inputs : Array[Int32]?
   priv mut options : Int32
-  priv mut parts : Array[Fragment]?
-  priv mut mixed : Result[Mixed, MixedSkip]?
+  priv mut parts : Array[@optimize.Fragment]?
+  priv mut mixed : Result[@optimize.Mixed, @optimize.MixedSkip]?
 }
 
 ///|
@@ -87,7 +87,7 @@ fn WorkerCache::analyze(
       let (block, segment_guards) = if image.long_mode {
         (b, 0)
       } else {
-        flat_block(b, flat_data)
+        @optimize.flat_block(b, flat_data)
       }
       let facts = {
         block,
@@ -121,7 +121,7 @@ pub fn WorkerCache::counts(cache : WorkerCache) -> (Int32, Int32) {
 }
 
 ///|
-fn BlockFacts::arguments(self : BlockFacts) -> Array[Int32] {
+pub fn BlockFacts::arguments(self : BlockFacts) -> Array[Int32] {
   if self.inputs is Some(inputs) {
     return inputs
   }
@@ -139,13 +139,13 @@ pub fn WorkerCache::baseline(
   facts : BlockFacts,
   group_reads~ : Bool,
   group_stores~ : Bool,
-) -> Array[Fragment] {
+) -> Array[@optimize.Fragment] {
   let flags = group_reads.to_int() + group_stores.to_int() * 2
   if facts.options == flags && facts.parts is Some(parts) {
     cache.groups += 1
     return parts
   }
-  let parts = baseline(
+  let parts = @optimize.baseline(
     facts.block.steps,
     group_reads~,
     group_stores~,
@@ -161,11 +161,11 @@ pub fn WorkerCache::baseline(
 /// both answers. Eligibility, weight and lease checks stay at use sites.
 pub fn BlockFacts::mixed_plan(
   self : BlockFacts,
-) -> (Result[Mixed, MixedSkip], Bool) {
+) -> (Result[@optimize.Mixed, @optimize.MixedSkip], Bool) {
   if self.mixed is Some(plan) {
     return (plan, true)
   }
-  let plan = mixed_block(self.block.steps)
+  let plan = @optimize.mixed_block(self.block.steps)
   self.mixed = Some(plan)
   (plan, false)
 }
@@ -191,7 +191,7 @@ pub fn prepare_region(
   for i, b in blocks {
     let (changed, used) = match reuse {
       Some((_, facts)) => (facts[i].block, facts[i].segment_guards)
-      None => flat_block(b, flat_data)
+      None => @optimize.flat_block(b, flat_data)
     }
     if used != 0 {
       if mask == 0 {

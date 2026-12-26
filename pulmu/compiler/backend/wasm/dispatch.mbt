@@ -64,7 +64,7 @@ fn Code::lookup(
   lo : Int32,
   hi : Int32,
   depth : Int32,
-  plans : Array[@optimize.Plan]?,
+  plans : Array[@specialize.Plan]?,
   origin : UInt64?,
   direct : Bool,
 ) -> Unit {
@@ -143,7 +143,7 @@ fn Code::lookup(
 fn Code::dispatch(
   c : Code,
   blocks : Array[@cfg.Block],
-  plans : Array[@optimize.Plan]?,
+  plans : Array[@specialize.Plan]?,
   series : @optimize.Series?,
   measure : ((Int32, Int32) -> Unit)?,
   indexed~ : Bool,
