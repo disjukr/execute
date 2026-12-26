@@ -16,6 +16,9 @@ pub(all) enum FpuOp {
   Arithmetic(Int32, Int32, FloatArg, Bool, Bool)
   Compare(FloatArg, Int32, Bool, Bool)
   Exchange(Int32)
+  MoveIf(Int32, Int32)
+  StorePopUnchecked(Int32)
+  FreePop(Int32)
   Sign(Bool)
   Examine
   Trig(Int32, Bool)
@@ -106,7 +109,8 @@ fn[S : Encoding] Reader::x87(
   let op = match (b, m) {
     (0xd8, _) => arithmetic(g, Stack(i), 0, false, false)
     (0xd9, 0xc0..<=0xc7) => Load(Stack(i))
-    (0xd9, 0xc8..<=0xcf) => Exchange(i)
+    (0xd9 | 0xdd | 0xdf, 0xc8..<=0xcf) => Exchange(i)
+    (0xd9, 0xd8..<=0xdf) => StorePopUnchecked(i)
     (0xd9, 0xd0) => return self.done(Nop, width)
     (0xd9, 0xe0 | 0xe1) => Sign(m == 0xe1)
     (0xd9, 0xe4) => Compare(Constant(6), 0, false, false)
@@ -126,17 +130,25 @@ fn[S : Encoding] Reader::x87(
     (0xd9, 0xfd) => Arithmetic(@fp.SCALE, 0, Stack(1), false, false)
     (0xd9, 0xfe) => Trig(@fp.SIN, false)
     (0xd9, 0xff) => Trig(@fp.COS, false)
+    (0xda | 0xdb, 0xc0..<=0xdf) => {
+      let cc = if g == 3 { 10 } else { (g + 1) * 2 }
+      MoveIf(i, cc + (b & 1))
+    }
     (0xda, 0xe9) => Compare(Stack(1), 2, true, false)
     (0xdb, 0xe2) => Clear
     (0xdb, 0xe3) => Initialize
     (0xdb | 0xdf, 0xe8..<=0xf7) =>
       Compare(Stack(i), if b == 0xdf { 1 } else { 0 }, m < 0xf0, true)
+    (0xdc, 0xd0..<=0xdf) => Compare(Stack(i), g - 2, false, false)
+    (0xde, 0xd0..<=0xd7) => Compare(Stack(i), 1, false, false)
     (0xde, 0xd9) => Compare(Stack(1), 2, false, false)
     (0xdc | 0xde, _) if g != 2 && g != 3 =>
       arithmetic(g, Stack(0), i, true, b == 0xde)
     (0xdd, 0xc0..<=0xc7) => Free(i)
     (0xdd, 0xd0..<=0xdf) => Store(Stack(i), g == 3, false)
     (0xdd, 0xe0..<=0xef) => Compare(Stack(i), g - 4, true, false)
+    (0xdf, 0xc0..<=0xc7) => FreePop(i)
+    (0xdf, 0xd0..<=0xdf) => Store(Stack(i), true, false)
     (0xdf, 0xe0) => Status(Reg(0))
     _ => raise Unsupported
   }

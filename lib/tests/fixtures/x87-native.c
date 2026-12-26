@@ -13,7 +13,9 @@
 // guest. FNSAVE is non-waiting, so an unmasked result can be inspected
 // before a following FWAIT. It also resets the FPU for the next case.
 #define CASE(a,b) case (a * 256 + b): \
-    __asm__ volatile("frstor (%[state])\n\t" \
+    __asm__ volatile("movzbl 126(%[state]), %%eax\n\t" \
+                     "movb %%al, %%ah\n\txorb %%al, %%al\n\tsahf\n\t" \
+                     "frstor (%[state])\n\t" \
                      ".byte " #a "," #b "\n\t" \
                      "fnsave (%[state])\n\t" \
                      "lahf\n\tseto %%al" \
@@ -130,6 +132,28 @@ static int execute(unsigned char *data) {
     CASE(0xd9,0xe5);
     CASE(0xd9,0xfc);
     CASE(0xd9,0xd0);
+    // FCMOVcc, including ST(0) and ST(7).
+    CASE(0xda,0xc0);
+    CASE(0xda,0xc1);
+    CASE(0xda,0xc9);
+    CASE(0xda,0xd1);
+    CASE(0xda,0xd9);
+    CASE(0xdb,0xc1);
+    CASE(0xdb,0xc9);
+    CASE(0xdb,0xd1);
+    CASE(0xdb,0xd9);
+    CASE(0xdb,0xdf);
+    // Alternate encodings of stack operations.
+    CASE(0xd9,0xd9);
+    CASE(0xdc,0xd1);
+    CASE(0xdc,0xd9);
+    CASE(0xdd,0xc9);
+    CASE(0xde,0xd1);
+    CASE(0xdf,0xc0);
+    CASE(0xdf,0xc1);
+    CASE(0xdf,0xc9);
+    CASE(0xdf,0xd1);
+    CASE(0xdf,0xd9);
     default: return 0;
   }
   data[126] = flags >> 8;

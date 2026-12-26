@@ -217,6 +217,32 @@ fn Step::fpu(
       }
       s.st_pop(n)
     }
+    MoveIf(i, cc) => {
+      // Even an untaken FCMOV checks both tags. A successful move
+      // copies all 80 bits, including a signaling NaN, without rounding.
+      let missing = s.st_missing(0, Stack(i))
+      let c1 = s.bin(And, FSW, s.lit(0x200UL))
+      s.fp_status(s.node(Select(missing, s.lit(0x41UL), c1)))
+      let take = s.condition(cc)
+      s.st_result(
+        0,
+        missing,
+        s.node(Select(take, ST + 2 * i, ST)),
+        s.node(Select(take, ST + 2 * i + 1, ST + 1)),
+      )
+    }
+    StorePopUnchecked(i) => {
+      // D9 D8+i pops even when the source is empty. In that case
+      // the destination retains its old contents and tag.
+      s.fp_status(s.lit(0UL))
+      let empty = s.st_empty(0)
+      let dst = ST + 2 * i
+      s.put(dst, s.node(Select(empty, dst, ST)))
+      s.put(dst + 1, s.node(Select(empty, dst + 1, ST + 1)))
+      s.tag(i, s.classify(ST, ST + 1))
+      s.put(FTW, s.node(Select(empty, FTW, s.current(FTW))))
+      s.st_pop(1)
+    }
     Exchange(i) => {
       let first = s.st_empty(0)
       let second = s.st_empty(i)
@@ -239,12 +265,18 @@ fn Step::fpu(
         },
       )
     }
-    Free(i) => s.tag(i, s.lit(3UL))
+    Free(i) | FreePop(i) => {
+      s.put(FSW, s.bin(And, FSW, s.lit(0xfdffUL)))
+      s.tag(i, s.lit(3UL))
+      if op is FreePop(_) {
+        s.st_pop(1)
+      }
+    }
     Advance(amount) => s.rotate_stack(amount)
     Examine => s.fp_examine()
     _ => abort("unhandled FPU operation")
   }
-  if observe_x87.val && op is (Free(_) | Examine | Advance(_)) {
+  if observe_x87.val && op is (Free(_) | FreePop(_) | Examine | Advance(_)) {
     s.observe_status(s.lit(0UL))
   }
 }
