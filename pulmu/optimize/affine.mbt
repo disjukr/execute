@@ -241,6 +241,64 @@ fn power_step(
 }
 
 ///|
+/// Only the header may fault. Its check must use the incoming registers
+/// on every lap. FS/GS and flags are rejected by the regular input test.
+fn stable_read_header(s : @ir.Step, written : FixedArray[Bool]) -> Bool {
+  let stable = FixedArray::make(s.nodes.length(), false)
+  for i, n in s.nodes {
+    let mut fixed = true
+    n.each_input(id => {
+      let changed = if id < @ir.SLOTS {
+        written[id]
+      } else {
+        !stable[id - @ir.SLOTS]
+      }
+      if changed {
+        fixed = false
+      }
+    })
+    if n is Check(_, _, _, false) {
+      return fixed
+    }
+    stable[i] = fixed
+  }
+  false
+}
+
+///|
+/// Value numbering has already made equal address expressions refer
+/// to the same ID. Remove only repeated checks. Each ordered load must
+/// still observe current memory and its own synchronization generation.
+fn share_header_read(step : @ir.Step) -> @ir.Step? {
+  let mut first = -1
+  let redundant = Map([])
+  for i, n in step.nodes {
+    match n {
+      Check(_, _, _, false) => {
+        if first < 0 {
+          first = i
+        } else if step.nodes[first] == n {
+          redundant[@ir.SLOTS + i] = true
+        } else {
+          return None
+        }
+      }
+      Load(_, offset, width) => {
+        if first < 0 {
+          return None
+        }
+        step.nodes[i] = Load(@ir.SLOTS + first, offset, width)
+      }
+      _ => ()
+    }
+  }
+  if first < 0 {
+    return None
+  }
+  Some(compact(step, None, [], Some(redundant)))
+}
+
+///|
 /// Fold pure affine updates or fuse a few nonlinear trips behind the
 /// same exit proof. The final ordinary trip owns PC and all flags.
 pub fn affine_loop(image : @ir.Image, b : @cfg.Block) -> AffineLoop? {
@@ -250,13 +308,21 @@ pub fn affine_loop(image : @ir.Image, b : @cfg.Block) -> AffineLoop? {
   let count = b.steps.length()
   let written = FixedArray::make(@ir.SLOTS, false)
   let live = FixedArray::make(@ir.SLOTS, false)
+  let mut reads = false
   for i, s in b.steps {
     guard !s.barrier &&
       s.stores.is_empty() &&
       s.event is None &&
       s.branches == (i + 1 == count) &&
       (i + 1 == count || s.next == b.steps[i + 1].pc) &&
-      s.nodes.all(n => pure_integer(n) || n is (Count(_, _) | ByteSwap(_))) else {
+      s.nodes.all(n => {
+        if n is (Check(_, 1 | 2 | 4 | 8, _, false) | Load(_, _, _)) {
+          reads = true
+          true
+        } else {
+          pure_integer(n) || n is (Count(_, _) | ByteSwap(_))
+        }
+      }) else {
       return None
     }
     s.each_input(id => if id < @ir.SLOTS && !written[id] { live[id] = true })
@@ -266,6 +332,9 @@ pub fn affine_loop(image : @ir.Image, b : @cfg.Block) -> AffineLoop? {
       }
       written[slot] = true
     }
+  }
+  if reads && !stable_read_header(b.steps[0], written) {
+    return None
   }
   let (fragment, _) = fuse(
     b.steps,
@@ -295,7 +364,7 @@ pub fn affine_loop(image : @ir.Image, b : @cfg.Block) -> AffineLoop? {
   for n in body.nodes {
     forms.push(linear_node(n, forms, body.nodes))
   }
-  let mut folded = true
+  let mut folded = !reads
   for (slot, id) in body.writes {
     if slot >= @ir.PC {
       continue
@@ -376,7 +445,13 @@ pub fn affine_loop(image : @ir.Image, b : @cfg.Block) -> AffineLoop? {
       None,
     )
     let writes = unrolled.step.writes.filter(w => w.0 < @ir.PC && live[w.0])
-    compact({ ..unrolled.step, writes, branches: false, }, None, [], None)
+    let repeated = { ..unrolled.step, writes, branches: false, }
+    if reads {
+      guard share_header_read(repeated) is Some(shared) else { return None }
+      shared
+    } else {
+      compact(repeated, None, [], None)
+    }
   }
   Some({ step, count, factor, cc, bits, left, right, checks, folded, })
 }

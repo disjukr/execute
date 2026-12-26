@@ -1070,7 +1070,7 @@ pub fn emit(
         (trips == 0 || (counted is None && trips >= 8)) &&
         !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
         @optimize.affine_loop(snapshot, block) is Some(plan) {
-        c.affine(plan)
+        c.affine(plan, blocks.length() - index + 1)
         affine += plan.folded.to_int()
         linear_tests += (!plan.folded).to_int()
       } else if counted is Some(countdown) {

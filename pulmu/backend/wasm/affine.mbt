@@ -3,7 +3,7 @@
 ///|
 /// Execute only complete prefixes. If a boundary could be crossed,
 /// fall through without changing the frame, fuel or branch flags.
-fn Code::affine(c : Code, plan : @optimize.AffineLoop) -> Unit {
+fn Code::affine(c : Code, plan : @optimize.AffineLoop, depth : Int32) -> Unit {
   let mask = @ir.mask(plan.bits)
   let signed = plan.cc >= 12
   fn trim() -> Unit {
@@ -93,6 +93,7 @@ fn Code::affine(c : Code, plan : @optimize.AffineLoop) -> Unit {
     last(plan.right, REMAINDER)
     check_order()
   }
-  c.step(plan.step, 1, count)
+  // An inaccessible header operand stops at the original loop PC.
+  c.step(plan.step, depth + 2, count)
   c.raw(b"\x0c\x00\x0b\x0b")
 }
