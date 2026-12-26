@@ -17,11 +17,13 @@ fn Code::cached_frame(
   scratch : Int32,
   access : Int32?,
   lease_tags~ : Int32? = None,
+  depth~ : Int32 = 0,
 ) -> Unit {
   // ((va >> 12) ^ (va >> 18)) & 63 in units of eight bytes.
   if offset == RUNTIME_TAGS && lease_tags is None {
     c.with_index(0x23, 2)
-    c.raw(b"\x45\x0d\x00")
+    c.op(0x45)
+    c.with_index(0x0d, depth)
   }
   c.get(1)
   c.raw(b"\x42\x09\x88")
@@ -54,38 +56,62 @@ fn Code::cached_frame(
     c.lit(kind.to_uint64())
     c.op(0x84)
   }
-  c.raw(b"\x52\x0d\x00")
+  c.op(0x52)
+  c.with_index(0x0d, depth)
   c.get(scratch)
   c.mem(0x29, 3, offset + 512)
 }
 
 ///|
-/// Reuse the entry signature. A valid translation delta is aligned to
-/// 4096 bytes, so -1 unambiguously requests a synchronized access.
-/// The caller only updates its local cache after a successful probe.
-fn leased_page(tags : Int32) -> Code {
-  let c = Code::new()
-  c.raw(b"\x00\x02\x40")
+/// Inside the caller's slow-path block, put a valid translation
+/// delta in the nominated local. Scalar wrappers pass their width
+/// at compile time. A general span passes the last valid offset.
+fn Code::select_delta(
+  c : Code,
+  tags : Int32,
+  tag : Int32,
+  delta : Int32,
+  width : Int32?,
+) -> Unit {
   c.with_index(0x23, tags)
   c.raw(b"\x45\x0d\x00")
-  c.get(1)
-  c.lit(4095UL)
-  c.op(0x83)
-  c.get(4)
-  c.raw(b"\x56\x0d\x00")
+  if width != Some(1) {
+    c.get(1)
+    c.lit(4095UL)
+    c.op(0x83)
+    if width is Some(bytes) {
+      c.lit((4096 - bytes).to_uint64())
+    } else {
+      c.get(4)
+    }
+    c.raw(b"\x56\x0d\x00")
+  }
+  c.raw(b"\x02\x40")
   c.get(1)
   c.lit(4095UL)
   c.op(0x84)
-  c.get(2)
-  c.raw(b"\x51\x04\x40\x20\x03\x0f\x0b")
-  c.cached_frame(RUNTIME_TAGS, 4, Some(3), lease_tags=Some(tags))
-  c.tee(3)
+  c.get(tag)
+  c.raw(b"\x51\x0d\x00")
+  c.cached_frame(RUNTIME_TAGS, 4, Some(3), lease_tags=Some(tags), depth=1)
+  c.tee(delta)
   c.lit(4095UL)
-  c.raw(b"\x83\x50\x45\x0d\x00")
-  c.get(3)
+  c.raw(b"\x83\x50\x45\x0d\x01")
+  c.get(delta)
   c.get(1)
   c.lit(0xfffffffffffff000UL)
-  c.raw(b"\x83\x7d\x0f\x0b\x42\x7f\x0b")
+  c.raw(b"\x83\x7d")
+  c.set(delta)
+  c.op(0x0b)
+}
+
+///|
+/// The general probe returns -1 if the operand needs synchronization.
+fn leased_page(tags : Int32) -> Code {
+  let c = Code::new()
+  c.raw(b"\x00\x02\x40")
+  c.select_delta(tags, 2, 3, None)
+  c.get(3)
+  c.raw(b"\x0f\x0b\x42\x7f\x0b")
   c
 }
 
@@ -116,18 +142,11 @@ fn Code::private_address(c : Code, bytes : Int32) -> Unit {
 ///|
 /// One wrapper per width/direction. Carry the last validated translation
 /// in the caller's locals. Return an invalid tag after a service call.
-fn cached_move(index : Int32, probe : Int32, slow : Int32) -> Code {
+fn cached_move(index : Int32, tags : Int32, slow : Int32) -> Code {
   let c = Code::new()
   let size = index & 3
-  c.op(0)
-  c.get(0)
-  c.get(1)
-  c.get(3)
-  c.get(4)
-  c.lit((4096 - (1 << size)).to_uint64())
-  c.with_index(0x10, probe)
-  c.tee(4)
-  c.raw(b"\x42\x7f\x52\x04\x40")
+  c.raw(b"\x00\x02\x40")
+  c.select_delta(tags, 3, 4, Some(1 << size))
   c.get(1)
   c.get(4)
   c.op(0x7c)

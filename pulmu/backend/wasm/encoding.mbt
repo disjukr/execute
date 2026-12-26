@@ -449,7 +449,8 @@ fn Code::finish(
   let with_entry = count + (indexed is Some(_)).to_int()
   let helpers = []
   let start = with_entry + (routes > 0).to_int()
-  if wrap || !self.lease_calls.is_empty() {
+  let probe = !self.lease_calls.is_empty()
+  if probe {
     helpers.push(leased_page(self.epoch_global.to_int()))
     for offset in self.lease_calls {
       self.bytes[offset] = (imported + start).to_byte()
@@ -463,7 +464,7 @@ fn Code::finish(
       }
       if refs[index] < 0 {
         refs[index] = imported + start + helpers.length()
-        helpers.push(cached_move(index, imported + start, move_ids[index]))
+        helpers.push(cached_move(index, self.epoch_global.to_int(), move_ids[index]))
       }
       self.bytes[offset] = refs[index].to_byte()
     }
@@ -495,7 +496,7 @@ fn Code::finish(
     m.op(reader_type)
   }
   for i, _ in helpers {
-    m.op(if i == 0 { 0 } else { local_type })
+    m.op(if probe && i == 0 { 0 } else { local_type })
   }
   if routes > 0 {
     let globals = Code::new()
