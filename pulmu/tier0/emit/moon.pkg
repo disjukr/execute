@@ -1,0 +1,5 @@
+import {
+  "disjukr/pulmu/tier0/prepare/handler",
+  "disjukr/pulmu/x86/decode" @x86,
+  "disjukr/pulmu/compiler/ir",
+}

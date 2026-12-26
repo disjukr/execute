@@ -6,8 +6,8 @@ test "every instruction prototype fits the handler check buffer" {
   let mut count = 0
   for key, form in catalog.forms {
     let (ins, wide) = form
-    assert_eq(@handler.bind(catalog.args, ins, BASE_PC, wide), key)
-    let step = @ir.lift(ins, BASE_PC, long_mode=wide)
+    assert_eq(@handler.bind(catalog.args, ins, @emit.BASE_PC, wide), key)
+    let step = @ir.lift(ins, @emit.BASE_PC, long_mode=wide)
     let mut checks = 0
     for node in step.nodes {
       if node is Check(_, _, _, _) {
@@ -18,9 +18,9 @@ test "every instruction prototype fits the handler check buffer" {
     if !(ins.op is StackAll(_)) {
       assert_true(checks <= 2)
     }
-    let body : Body = { ins, step, pointers: {}, }
-    assert_true(body.emit().length() > 0)
-    assert_eq(body.pointers.length(), checks)
+    let (wat, operands) = @emit.body(ins, step)
+    assert_true(wat.length() > 0)
+    assert_eq(operands, checks)
     count += 1
   }
   assert_true(count >= 1000)

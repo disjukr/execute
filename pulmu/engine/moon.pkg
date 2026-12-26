@@ -3,7 +3,7 @@ import {
   "disjukr/pulmu/x86/fp",
   "disjukr/pulmu/x86/flags",
   "disjukr/pulmu/compiler/ir",
-  "disjukr/pulmu/cpu/handler",
+  "disjukr/pulmu/tier0/prepare/handler",
   "disjukr/pulmu/cpu/tape",
   "disjukr/pulmu/runtime/memory/bounds",
   "disjukr/pulmu/runtime/profile",

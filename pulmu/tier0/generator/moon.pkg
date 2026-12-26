@@ -1,6 +1,7 @@
 import {
+  "disjukr/pulmu/tier0/emit",
   "disjukr/pulmu/compiler/backend/wasm",
-  "disjukr/pulmu/cpu/handler",
+  "disjukr/pulmu/tier0/prepare/handler",
   "disjukr/pulmu/x86/decode" @x86,
   "disjukr/pulmu/x86/fp",
   "disjukr/pulmu/compiler/ir",

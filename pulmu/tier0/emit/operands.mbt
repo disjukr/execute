@@ -1,6 +1,36 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+pub const BASE_PC = 0x1000000UL
+
+///|
+pub const RELATIVE = 17
+
+///|
+pub const EXTRA = 0x16789
+
+///|
+pub const FIELD = 0x5a53UL
+
+///|
+pub const SELECTOR = 0x6385
+
+///|
+/// A selector can encode 256 different source maps. Use distinct
+/// non-identity masks for the template so select_bytes retains the
+/// shuffle node. The handler reads the real maps from the operands.
+pub const MAP0 = 0x0102030405060708UL
+
+///|
+pub const MAP1 = 0x1112131415161718UL
+
+///|
+pub const MAP2 = 0x090a0b0c0d0e0f10UL
+
+///|
+pub const MAP3 = 0x191a1b1c1d1e1f00UL
+
+///|
 /// Compile a single lifted instruction to straight-line Wasm. Checked
 /// translations are the only per-call storage outside Wasm locals.
 priv struct Body {

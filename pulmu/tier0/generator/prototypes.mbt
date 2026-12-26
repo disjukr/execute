@@ -11,21 +11,6 @@ priv struct Catalog {
 }
 
 ///|
-const BASE_PC = 0x1000000UL
-
-///|
-const RELATIVE = 17
-
-///|
-const EXTRA = 0x16789
-
-///|
-const FIELD = 0x5a53UL
-
-///|
-const SELECTOR = 0x6385
-
-///|
 let location : @x86.Address = {
   base: -1,
   index: -1,
@@ -70,7 +55,7 @@ fn Catalog::add(
   wide~ : Bool = true,
 ) -> Unit {
   let ins : @x86.Instruction = { op, bits: w, locked: false, len: 1, }
-  let key = @handler.bind(self.args, ins, BASE_PC, wide)
+  let key = @handler.bind(self.args, ins, @emit.BASE_PC, wide)
   if !self.forms.contains(key) {
     self.forms[key] = (ins, wide)
   }
@@ -86,7 +71,7 @@ fn integers(c : Catalog, w : Int32) -> Unit {
   }
   for seg in @handler.segments {
     for store in [false, true] {
-      c.add(MoveOffset(FIELD, seg, store), w)
+      c.add(MoveOffset(@emit.FIELD, seg, store), w)
     }
   }
   for d in dest {
@@ -133,7 +118,7 @@ fn integers(c : Catalog, w : Int32) -> Unit {
     } else {
       for k in @handler.bits {
         c.add(BitTest(k, d, r1), w)
-        c.add(BitTest(k, d, Imm(FIELD)), w)
+        c.add(BitTest(k, d, Imm(@emit.FIELD)), w)
       }
       for seg in 0..<6 {
         for load in [false, true] {
@@ -202,14 +187,14 @@ fn stack_and_strings(c : Catalog, wide : Bool) -> Unit {
     c.add(Pop(Reg(@ir.SP)), w, wide~)
     c.add(Pop(Mem({ ..location, base: @ir.SP, })), w, wide~)
     c.add(Leave, w, wide~)
-    c.add(Call(RELATIVE), w, wide~)
-    c.add(Ret(EXTRA), w, wide~)
+    c.add(Call(@emit.RELATIVE), w, wide~)
+    c.add(Ret(@emit.EXTRA), w, wide~)
     for pop in [false, true] {
       if !wide {
         c.add(StackAll(pop), w, wide~)
       }
       c.add(FlagMove(pop, true), w, wide~)
-      c.add(FarReturn(EXTRA, pop), w, wide~)
+      c.add(FarReturn(@emit.EXTRA, pop), w, wide~)
       for seg in 0..<6 {
         c.add(SegmentStack(seg, pop), w, wide~)
       }
@@ -249,8 +234,8 @@ fn prototypes() -> Catalog {
       WaitFpu,
       ReadXcr,
       Emms,
-      Jump(RELATIVE),
-      FarImmediate(FIELD, SELECTOR),
+      Jump(@emit.RELATIVE),
+      FarImmediate(@emit.FIELD, @emit.SELECTOR),
     ] {
     c.add(op, 32)
   }
@@ -258,17 +243,17 @@ fn prototypes() -> Catalog {
     c.add(System(ev), 32)
   }
   for cc in 0..<16 {
-    c.add(JumpIf(cc, RELATIVE), 32)
+    c.add(JumpIf(cc, @emit.RELATIVE), 32)
   }
   for kind in 0..<4 {
     for width in [16, 32, 64] {
-      c.add(CountBranch(kind, RELATIVE), width)
+      c.add(CountBranch(kind, @emit.RELATIVE), width)
     }
   }
   c.add(Xlat(location), 8)
   c.add(Salc, 8, wide=false)
   for flag in [false, true] {
-    c.add(AdjustRadix(flag, FIELD), 8, wide=false)
+    c.add(AdjustRadix(flag, @emit.FIELD), 8, wide=false)
     for subtract in [false, true] {
       c.add(DecimalAdjust(flag, subtract), 8, wide=false)
     }

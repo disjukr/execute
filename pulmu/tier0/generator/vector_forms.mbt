@@ -1,21 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// A selector can encode 256 different source maps. Use distinct
-/// non-identity masks for the template so select_bytes retains the
-/// shuffle node. The handler reads the real maps from the operands.
-const MAP0 = 0x0102030405060708UL
-
-///|
-const MAP1 = 0x1112131415161718UL
-
-///|
-const MAP2 = 0x090a0b0c0d0e0f10UL
-
-///|
-const MAP3 = 0x191a1b1c1d1e1f00UL
-
-///|
 fn vectors(c : Catalog) -> Unit {
   let d = @handler.FIRST
   let l = d + 1
@@ -62,7 +47,7 @@ fn vectors(c : Catalog) -> Unit {
     c.add(TestVector(d, s), 128)
     c.add(MinPosition(d, s), 16)
     c.add(Swizzle(x0, s), 128)
-    c.add(Shuffle(x0, s, MAP0, MAP1), 128)
+    c.add(Shuffle(x0, s, @emit.MAP0, @emit.MAP1), 128)
     for k in 0..<8 {
       c.add(MultipleSad(d, s, k), 16)
     }
@@ -96,12 +81,12 @@ fn vectors(c : Catalog) -> Unit {
       }
     }
   }
-  c.add(Shuffle(x0, Imm(0UL), MAP0, MAP1), 128)
+  c.add(Shuffle(x0, Imm(0UL), @emit.MAP0, @emit.MAP1), 128)
   c.add(MoveMask(d, mm1), 8)
   for s in [mm1, mem] {
     c.add(Swizzle(mm0, s), 64)
     for w in [32, 64] {
-      c.add(Shuffle(mm0, s, MAP0, 0UL), w)
+      c.add(Shuffle(mm0, s, @emit.MAP0, 0UL), w)
     }
     c.add(Narrow(mm0, s, true), 8)
     c.add(Narrow(mm0, s, false), 8)
@@ -111,7 +96,7 @@ fn vectors(c : Catalog) -> Unit {
     }
   }
   for (dst, reg) in [(x0, x1), (mm0, mm1)] {
-    for s in [reg, mem, @x86.Imm(FIELD)] {
+    for s in [reg, mem, @x86.Imm(@emit.FIELD)] {
       for w in [16, 32, 64] {
         for i in 0..<(if w == 64 { 2 } else { 3 }) {
           c.add(PackedShift(@handler.shifts[i], dst, s), w)
@@ -155,7 +140,7 @@ fn vectors(c : Catalog) -> Unit {
     }
     for s in [x2, mem] {
       c.add(Vex(SwizzleBytes, x0, l, s, both), 8)
-      c.add(Vex(Rearrange(MAP0, MAP1, MAP2, MAP3), x0, l, s, both), 128)
+      c.add(Vex(Rearrange(@emit.MAP0, @emit.MAP1, @emit.MAP2, @emit.MAP3), x0, l, s, both), 128)
       for i in 0..<5 {
         for w in [32, 64] {
           c.add(Vex(Arithmetic(@handler.floats[i]), x0, l, s, both), w)
