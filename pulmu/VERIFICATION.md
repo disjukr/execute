@@ -93,8 +93,8 @@
 | `motion` | [불변식 이동](optimize/motion.mbt) | [앞선 레지스터 쓰기와 의존식](optimize/motion_test.mbt). 주소 계산을 옮겨도 읽기와 권한 검사를 생략하지 않는다. |
 | `memory` | [메모리 분석](optimize/memory.mbt), [공유 동기화](backend/wasm/sync.mbt) | [부분·겹침·별칭](optimize/memory_test.mbt), `paired compare-exchange`, `aliased locked` |
 | `integer`, `xmm` | [산술](ir/arithmetic.mbt), [스택](backend/wasm/stack.mbt), [SIMD](backend/wasm/simd.mbt) | `narrow carry chains`, `outlined POP and RET`, `VEX shuffles` |
-| `scan` | [문자열 순회](optimize/scan.mbt), [비교](optimize/compare.mbt), [벡터 읽기](backend/wasm/scan.mbt) | [확장 조건](optimize/scan_test.mbt), `SIMD scans preserve`. 탐색 종류별로 별도 대조가 필요하다. |
-| `affine` | [귀납 변수](optimize/induction.mbt), [반복 전개](optimize/unroll.mbt), [누적식](optimize/reduction.mbt) | `prepared induction prefixes`, `sustained count-down loops`. 양쪽 피연산자가 모두 변하는 비교의 범위와 순환을 따로 확인한다. |
+| `scan` | [문자열 순회](optimize/scan.mbt), [비교](optimize/compare.mbt), [벡터 읽기](backend/wasm/scan.mbt) | [확장 조건](optimize/scan_test.mbt), `SIMD scans preserve`, `bounded SIMD searches`로 첫·마지막 일치, 바이트·워드, 가변 탐색값과 길이 제한을 대조한다. |
+| `affine` | [귀납 변수](optimize/induction.mbt), [반복 전개](optimize/unroll.mbt), [누적식](optimize/reduction.mbt), [점화식](optimize/affine.mbt) | `prepared induction prefixes`, `sustained count-down loops`, `affine prefixes with moving bounds`로 양쪽 경계의 진행과 순환을 확인한다. |
 | `trace` | [프로필](ir/cfg/profile.mbt), [경로 선택](optimize/path.mbt), [메모리 경로](optimize/record_path.mbt) | `a guarded Tier 2 path`, `old return address`, `different page or mode` |
 | `relocation` | [호출 대상](ir/cfg/returns.mbt), [재배치](backend/wasm/encoding.mbt), [CPU 바인딩](runtime/paged.mjs) | `relocatable code preserves RIP`, `two relocated CPUs`, `private link proves` |
 | `emit`, `wasm` | [Wasm 생성](backend/wasm/region.mbt), [인코딩](backend/wasm/encoding.mbt) | [인코딩 검사](backend/wasm/encoding_wbtest.mbt), `both compiler targets`, `frame across frame changes` |
@@ -105,7 +105,7 @@
 | [원본](interpreter) | 현재 실행 경로 | 확인할 동작 |
 |---|---|---|
 | `state`, `banks` | [공통 프레임](engine/frame.wat), [핸들러](engine/handlers.wat) | `warm integer, vector and x87 slices`, `common entry ABI`에서 레지스터 묶음 복사와 별도 프레임 전환이 없음을 확인한다. |
-| `bus` | [메모리 어댑터](engine/memory.wat), [페이지 검사](backend/wasm/pages.mbt) | `adapter miss`, `split operands lock`, 별칭과 잠금 세대 |
+| `bus` | [메모리 어댑터](engine/memory.wat), [페이지 검사](backend/wasm/pages.mbt) | `adapter miss`, `split operands lock`, `split scalar moves`, 별칭과 잠금 세대 |
 | `prepared` | [명령 준비](engine/prepare.mbt), [페이지](engine/pages.mbt), [캐시](engine/cache.mbt) | `overlapping entry tapes`, `after snapshot eviction`, 코드 교체 뒤 재준비 |
 | `branch`, `direct` | [직접 실행](engine/block.mbt), [정수](backend/wasm/tier0_alu.mbt), [벡터](backend/wasm/tier0_vector.mbt) | `prepared zero branches`, 플래그·부분 레지스터 및 XMM 차등 검사 |
 | `countdown`, `induction`, `loop` | [반복 실행](backend/wasm/tier0_loop.mbt), [일괄 처리](engine/batch.mbt) | `summarizes only complete countdown trips`, `generated Tier 0 folds proven`, `prepared induction prefixes` |
@@ -115,5 +115,5 @@
 
 - 원본 명령 분류와 실제 생성기 지원 범위, SIMD 정밀도 예외의 누적 여부, 원자 연산의 실행 비용을 같은 입력에서 비교한다. 패치나 소스 파일에 대응 코드가 존재하는 것만으로 이 검사를 대신할 수 없다.
 - 공유 슬롯을 참조하는 대신 복사하는 방식에 대해서는 페이지 퇴출과 다중 CPU 교체의 기능 검사에 더해 메모리·경합 비용을 확인한다. 낮은 적중률에서 퇴출이나 경합으로 생기는 손해도 포함한다.
-- Zig의 제한 길이 탐색, 마지막 문자 탐색, 움직이는 경계의 반복식, 경로 중간의 확인 주기와 실행 실패 누적 시 재시도 정책을 각각 대조한다. 다른 구현은 재실행량과 종료 상태를 함께 검사한다.
+- Zig의 반복 불변 메모리 읽기가 있는 점화식, 경로 중간의 확인 주기와 실행 실패 누적 시 재시도 정책을 각각 대조한다. 다른 구현은 재실행량과 종료 상태를 함께 검사한다.
 - 같은 입력과 빌드 설정에서 두 게임의 Tier 0, Tier 1, 자동 승급과 AOT를 비교한다. 이전 실행 기록을 쓰는 비교는 첫 실행과 구분한다. 차이가 남으면 kwemu를 유지한다.
