@@ -226,11 +226,29 @@ To include the API-set heap allocation case on Windows, set
 Other platforms include the case by default. Set the variable to `1` to skip it
 on any platform.
 
-## Experimental AMD64 function compilation
+## Pulmu CPU and benchmarks
 
-Windows launchers use Pulmu by default for AMD64 guests. This includes
-startup compilation, hot functions, traces across functions, launch
-profiles and precompiled functions from bundled DLLs.
+From the repository root, initialize all three submodules, install the
+tools pinned in [mise.toml](../mise.toml), and install the
+[MoonBit SDK](https://www.moonbitlang.com/download/) with its matching
+core library. CI uses `1.0.0-rc2+ca74ebe6d`. Keep `moon`, `wat2wasm`,
+`wasm-merge`, `wasm-opt`, `zig`, Node and pnpm on PATH.
+
+```sh
+git submodule update --init vendor/wine vendor/freetype vendor/unkernel
+pnpm install --frozen-lockfile
+moon version --all
+node lib/build.js --with-tests build/windows-tests
+node lib/tests/check.mjs build/windows-tests
+```
+
+The Windows launchers use [Pulmu](../pulmu/README.md) for both PE32
+and AMD64 programs. By default the generated interpreter starts
+execution, the worker pool compiles baseline code, and the runtime can
+promote hot paths. Verified DLL pages can run as soon as they arrive.
+Use `--no-tier2` to disable promotion while keeping baseline compilation
+and bundled DLLs active. The [Helltaker launcher](#helltaker-on-direct3d-11)
+also supports isolated tests without packs.
 
 ```sh
 pnpm dev:godot
@@ -239,97 +257,54 @@ pnpm dev:apps --open sumatra
 pnpm dev:chrome --offline
 ```
 
-For comparison, add `--no-pulmu` to skip the compiler pool, profile and
-compilation cache. The bundled DLL optimizations stay active.
-The existing `--pulmu` flag still selects background compilation explicitly.
+Reload the same origin to exercise saved profiles and compiled pages.
+Clearing IndexedDB database `execute-pulmu-pages` removes both. In an
+untrusted environment use an isolated browser profile. Module caches
+can contain guest code and constants.
 
-Reload the same URL to exercise startup with the learned profile. The
-browser keeps image identifiers, hot relative addresses and instruction
-counts for frequently used cycles in IndexedDB for this origin. It also
-caches generated Wasm for hot functions. These binaries contain guest
-program bytes and constants. Use a trusted origin and clear the
-`execute-pulmu` database to discard both the hints and compiled code.
-Restarting the server on a new port starts a new profile.
-To keep the same origin across restarts, choose an unused loopback port
-and run e.g. `pnpm dev:godot --port 4173` each time. Open the
-freshly printed URL in the same browser profile. The random path still
-changes on every launch. Use separate ports for unrelated projects.
+Append `#trace-pulmu` to a development desktop URL, or use
+`--trace-pulmu` with a supported test runner. `pulmuStats()` in the page
+console returns the latest cumulative totals. `pulmuThreads()` and
+`pulmuFunctions()` break work down by thread and installed entry.
+`pulmuSnapshot()` returns the most recent detailed samples for each
+thread together with a session ID. Collect diagnostics and timings in
+separate launches.
 
-To trace compilation and actual execution, append `#trace-pulmu` to the
-URL before loading it and enable verbose console messages. The counters
-are cumulative per guest thread. The `group` field separates launches
-that reuse the same PID and TID, including a project import followed by
-the game. Run `window.pulmuStats()` in the host
-console for a summary. The `startup` counters show how many translations
-of file bytes were ready or pending when requested by the loader and
-subsequently matched the live code. `cycles` counts compiled paths across
-functions, including `replayed` paths from the profile. `cycleRetired`
-counts guest instructions that actually ran on those paths. The
-`precompiledRetired` counter covers execution of build-time DLL modules.
-Both counts are already included in `retired`. The separate `builtinCalls`
-counter counts verified service entries. The `cache`, `compilation` and
-`execution` fields report module reuse, compiler costs and cumulative
-worker times. Leave tracing off for timing runs.
+### Tier comparisons
 
-### kwemu and the standalone MoonBit Tier 1
-
-Use the same x64 Windows programs on the two baseline JITs. To reuse a
-pair of `--with-tests` builds pass `--kwemu DIR --pulmu DIR`. Without
-these paths the runner builds or reuses the Windows development runtimes.
+Use one build and identical PE bytes on both sides. Pass
+`--runtime build/windows-tests` to reuse the build above. The default
+compares Tier 0 and synchronous Tier 1. Use `--tiers` to compare the two
+JITs at a fixed threshold of 48 visits, `--async` for synchronous and
+background Tier 1 or `--promote` for background Tier 1 with and without
+automatic Tier 2 promotion.
 
 ```sh
 node dev/bench-tier1.mjs --all --rounds 8 --detail --out build/tier1.json
 node dev/bench-tier1.mjs --browser --all --peer --rounds 8 --out build/tier1-chrome.json
 node dev/bench-tier1.mjs --async --all --rounds 5 --detail --out build/tier1-async.json
 node dev/bench-tier1.mjs --controls --rounds 8
-node dev/bench-tier1.mjs --interpreter --peer --detail add-reg add-mem jump-near scene-tree heap
+node dev/bench-tier1.mjs --tier0 --peer --detail add-reg add-mem jump-near scene-tree heap
 node dev/bench-tier1.mjs --cold --rounds 8 --detail
-node dev/bench-tier1.mjs --startup --interpreter --peer --rounds 8 --detail
+node dev/bench-tier1.mjs --startup --tier0 --peer --rounds 8 --detail
 node dev/bench-tier1.mjs --fanout --rounds 8
 node dev/bench-tier1.mjs --handlers --peer --rounds 8 --detail
 node dev/bench-tier1.mjs --scene --rounds 8
 node dev/bench-tier1.mjs pulmu hot cycle pages leaf heap
+node dev/bench-tier1.mjs --tiers --detail hot
+node dev/bench-tier1.mjs --promote --detail hot
 ```
 
-Each sample starts an empty process with the same PE bytes, external
-DLLs and a fresh JIT cache. The runner preloads each engine's process
-module, discards one warm-up run, alternates the order and checks the
-exit code and x86 instruction charge on every run. The main time starts
-at the first CPU slice. The JSON also records setup, the entire launch,
-the median absolute deviation and the individual samples. The middle
-rate uses slice boundaries between 15% and 85% of the instruction count.
-Short samples without enough coverage have no middle rate.
+The runner verifies the checksum and charged instruction count for
+both columns. The default host is Node. `--browser` runs in a dedicated
+Chrome worker. `--peer` registers a suspended guest thread before
+timing. Only the main guest thread runs.
 
-`--peer` creates one suspended guest thread in both engines before
-timing. Only the main thread executes. This exercises the synchronized
-memory paths without adding scheduling or lock contention.
-
-`--interpreter` keeps both engines on their usual paths before promotion.
-The runner raises the two warmup thresholds in memory and rejects JIT
-publication or compilation. This preserves decode caches, heat tracking
-and verified host services. The separate `--detail` run also checks that
-no generated code ran. Pulmu reports host service instructions separately
-as `hostRetired`. Repeated loops measure cached interpretation. Use
-`--cold` to vary how often each distinct loop runs.
-
-By default the runner uses Node. `--browser` runs the same benchmark
-in a dedicated worker in a temporary headless Chrome profile. Transfers
-over loopback and messages to the worker are outside the timed interval.
-The JSON identifies the host and V8 versions. The default Node and
-`--browser` measurements compile modules synchronously. `--detail` uses `wat2wasm` to count
-entries into the generated functions in an extra untimed run. The
-engines can execute very different numbers of instructions per entry.
-Both keep their verified host service paths.
-
-`--async` runs in Chrome with a fresh broker for each launch. The broker
-starts before the timed interval. Pulmu starts one compiler alongside
-the CPU without waiting for it to load. More workers start on demand.
-Execution time includes publication, background translation overlapping
-execution and delivery to the running CPU. Each engine uses
-its own production scheduling code. A short program can exit before a
-compilation finishes. The extra diagnostic run records the Pulmu request
-counts under `pulmu.trace.baseline`. Use the Helltaker commands below
-to include graphics, multiple active guest threads and shared pages.
+The asynchronous comparisons use a fresh Chrome broker per launch.
+Time includes the wait for any background compilation that stalls the
+guest. The guest can also finish while a job is pending. `--detail`
+performs a separate diagnostic run. Each result includes its own tier
+labels, worker configuration and build digest.
 
 Each JSON sample also records `slices`, `p95SliceMs` and `maxSliceMs`.
 These are the number of execution slices, the 95th percentile and the
@@ -361,7 +336,7 @@ still pending at process exit.
 block reads and writes a stack slot, updates a checksum and jumps to the
 next block. Only the final block loops back. This exercises initial
 decoding and repeated visits without the small register-only countdown
-shortcut that can complete a `--cold` loop. Pair with `--interpreter`
+shortcut that can complete a `--cold` loop. Pair with `--tier0`
 to isolate the cost of those visits from JIT compilation.
 
 Three more groups use Zig. `--fanout` varies the number of regular
@@ -374,175 +349,75 @@ checks its checksum against an independent JavaScript calculation.
 a recursive walk and a recursive walk with function pointers. All three
 check every frame against a binary32 reference.
 
-### Legacy Pulmu optimization benchmarks
+### Browser benchmarks and profiles
 
 ```sh
-pnpm bench:pulmu
-pnpm bench:pulmu --hot
-pnpm bench:pulmu --pages --detail
-pnpm bench:pulmu --dispatch --detail
-pnpm bench:pulmu --vary --detail
-pnpm bench:pulmu --guards --trace-dir build/guard-profile
-pnpm bench:pulmu --inline --detail
-pnpm bench:pulmu --dll teb
-pnpm bench:pulmu --dll heap
-pnpm bench:pulmu --dll alloc
-pnpm bench:pulmu --dll crt
-pnpm bench:pulmu --dll pack
-pnpm bench:pulmu --dll link
-pnpm bench:pulmu --dll branch
-pnpm bench:pulmu --dll math --aot-profile build/math-profile.json
-pnpm bench:pulmu --dll thunk
-pnpm bench:pulmu --godot
-pnpm bench:pulmu --godot --exe D:/Godot/Godot.exe --rounds 7
-pnpm bench:pulmu --godot --iterations 500000
-pnpm bench:pulmu --godot --iterations 2000000 --split
-pnpm bench:pulmu --godot --iterations 2000000 --split --compare-cache --trace-dir build/godot-cache
+pnpm bench:pulmu --hot --detail
+pnpm bench:pulmu --pages
+pnpm bench:pulmu --guards
+pnpm bench:pulmu --dll crt --trace-dir build/crt
+pnpm bench:pulmu --hot --compare-cache --rounds 8
+pnpm bench:pulmu --godot --split --iterations 2000000 --trace-dir build/godot-profile
 ```
 
-The benchmark uses temporary headless Chrome profiles. Set `CHROME` to
-override the browser path. The first command measures a register-only
-sum in a Win64 PE after loading its assets. The DLL fixtures use the same
-process-group boundary. `teb` sets and reads back the per-thread error one
-million times. `heap` checks allocation, reallocation, size and free for
-100,000 blocks through ntdll. `alloc` exercises the same heap via UCRT
-`malloc`, `calloc`, `realloc`, `_msize` and `free`, checking the first
-block against the caller's process heap. `crt` calls the narrow and wide
-length functions, `strcmp`, `wcscmp` and `memcmp` across a page boundary.
-`pack` tests byte and UTF-16 searches in a lazy DLL module. `link` and
-`branch` check direct calls in KernelBase and Shlwapi. `math` checks
-the binary64 results of `floor` and `modf` and the exact sign masks from
-`_dsign` and `_fdsign`. It also checks the sign and payload bits from
-`copysign` and `copysignf` using masks loaded from the DLL. `thunk` calls through an import
-jump. `--hot` exercises live Tier 2 promotion and `--inline` checks the
-warm return path of an indirect call. `--pages` checks two million calls
-to a byte-order comparison with a CMP instruction split over two code
-pages, including an untaken arm on the second page. `--guards` switches
-from split data loads to aligned ones at the same address in the code.
-`--dispatch` exercises two callers that share a register jump with
-alternating targets. `--vary` switches targets on each visit from one
-caller and checks that a full two-call period runs on relaunch.
-The optional `--detail` flag prints
-the busiest translations in diagnostic runs.
-These compare the same DLLs under the two CPU tiers. Both tiers use
-the built-in Win64 service path and precompiled CRT modules. The benchmark
-explicitly disables the compiler worker for the JIT column. The Pulmu
-column uses the current default and can trace calls and returns across
-executable and DLL boundaries.
+Each condition gets a separate loopback origin in a disposable Chrome
+profile. Set `CHROME` to select the browser. The default comparison
+holds the build and the bundled DLLs fixed, toggling only Tier 2
+promotion. `--compare-cache` keeps promotion enabled and resets one
+origin's IndexedDB before each sample. To include an earlier build of
+the same runtime, pass `--baseline DIR`. Each guest must exit with code
+42. `--trace-dir` saves the initial and repeated automatic runs as
+`cold.json` and `warm.json`, plus the untraced samples in `timings.json`.
 
-Use `--compare-cache` to measure the value of learned profiles and saved
-Wasm together. Both timed conditions enable dynamic compilation. Only
-the fresh condition clears IndexedDB before each navigation on its own
-loopback origin in the disposable browser profile. The trained condition
-keeps learning after warmup. Host HTTP and browser code caches remain
-enabled in both. Warmup seeds the fresh origin and checks that the next
-diagnostic launch starts without profile hints. The reset happens outside
-the measured interval.
-
-For an AMD64 inventory or a Chrome execution breakdown, run
+### Analyze a build or a trace
 
 ```sh
 pnpm report:pulmu
 pnpm report:pulmu --dll ucrtbase --json
 pnpm report:pulmu --passes --dll shlwapi --rounds 5
 pnpm report:pulmu --passes --dll ucrtbase --tier tier2 --json
-node dev/windows-chrome.mjs --runtime PATH --out build/chrome-test --trace-pulmu
+node dev/windows-chrome.mjs --runtime build/windows-tests --out build/chrome-test --trace-pulmu
 pnpm report:pulmu --trace build/chrome-test/pulmu.json
 pnpm report:pulmu --trace build/chrome-test/pulmu.json --dll chrome.dll --functions --sort misses --limit 20
-pnpm bench:pulmu --godot --split --iterations 2000000 --trace-dir build/godot-profile
+pnpm report:pulmu --timings --trace build/crt/warm.json
+pnpm report:pulmu --coverage --trace build/crt/warm.json --runtime build/windows-tests
 pnpm report:pulmu --trace build/godot-profile/warm.json --functions --sort retired --limit 10
 ```
 
-The inventory counts PE entry points, including private functions. It
-does not measure Wine API coverage. `aot` includes translated prefixes.
-`interior` counts additional profiled entry points inside a function.
-`interiorAot` counts those included in the shipped modules. Both are
-subsets of the corresponding entry totals.
-`retOnly` is the subset with only static RET exits and no calls. A live
-guard can still stop such a path. `linked` includes statically combined
-calls, and `resumed` also covers the caller's continuation. `pgo` and
-`sampled` count layouts selected from observed workloads and ABI tests.
-`preferred` counts entries placed in the first file of their group by
-the profile. A trace also reports successful pack reads across all
-images, including individual gzip members in `-extra.bin` files. Sizes
-describe compressed responses and decoded buffers. A server can return
-the whole file for a byte range and the worker can share that response.
-A read can hit the browser cache and multiple reads can overlap.
-The remaining routes are direct service gates, thin x86, entries that
-made no progress on the test inputs and unsupported translations.
+The DLL inventory counts i386 and AMD64 roots, missed entries and
+discovered blocks. `--passes` recompiles identical instruction windows
+using the embedded compiler for each selected tier. It reports compiler
+work. Use `--trace` to count
+instructions that actually retired. `--functions` groups entries by
+image, RVA and tier. `workerMs` sums sampled intervals, which can
+overlap between threads. `shortBudget` counts misses with too little
+budget for the selected entry.
 
-`--passes` replays the original x86 bytes of standalone packed entries
-through the requested compiler (`tier1`, `tier2` or the default `aot`).
-The first row uses all optional passes. Each subsequent row disables one.
-For every source the tool rotates the run order, discards one warmup per
-variant and times three rounds by default. An entry must compile in every
-variant to contribute to any row. Linked calls use a separate pipeline
-and are omitted. `changed` counts bodies whose bytes differ from the first
-row. `live` sums live IR nodes. `wasmBytes` precedes Binaryen and packing.
-`compilerMs` is the median per-round sum of instrumented compiler stages.
-Stage costs include shared work, with read loop analysis in `loops` and
-repeat scans in `emit`. Use `bench:pulmu` to measure actual guest execution.
+Use `--since START` to subtract an earlier snapshot from the same trace
+session. `--timings` includes sampled tier transitions, and `--coverage`
+distinguishes loaded packs from executed code. Keep the original build
+for the static image and page data.
 
-With `--trace`, `entries` counts distinct RVAs per image. The `aot` and
-`traces` columns show disjoint subsets of retired instructions. Worker
-times can overlap. The automated Chrome runner also writes a DLL-only
-`aot-profile.json` suitable for [offline layout training](../lib/pulmu/README.md#embedded-win64-calls).
-The report flags a mismatch between per-thread totals and per-entry
-snapshots. JSON output preserves instruction and call counts as strings.
+### Train DLL packs
 
-`--functions` combines all threads for each image, RVA and tier. The
-`disk` column counts translation instances sourced from persistent storage.
-`longest` is the maximum number of instructions completed in one dispatch.
-`skipped` counts visits passed straight to kwemu after repeated misses.
-`shortBudget` counts misses with less than the entry block's required
-instruction budget. Older traces show zero for unavailable counters.
-`--limit` affects the displayed rows only. Totals include every match.
-Use `--trace-dir` to inspect the two unmeasured Pulmu launches in
-`cold.json` and `warm.json`. The separate `timings.json` records each
-untraced launch in execution order with the original millisecond values.
-Match samples by `round`. The `jit` and `pulmu` runs use the current build,
-and `baseJit` and `basePulmu` use the optional baseline. Both JIT modes
-retain the DLL optimizations shipped with their respective runtimes.
-With `--compare-cache`, `fresh` and `baseFresh` replace the JIT samples.
-Godot also reports loading the executable, startup up to the script
-request, and script request to exit. With `--split`, loop and shutdown
-are subintervals of that last phase.
-The interactive `dev:apps`, `dev:blender`, `dev:chrome` and `dev:godot`
-launchers accept `--trace-pulmu` for inspecting `window.pulmuStats()`,
-`window.pulmuThreads()` and `window.pulmuFunctions()` in the host browser.
-
-To refresh the DLL profile from multiple workloads, record each launch
-against the same test runtime. In this example `PATH` is the directory
-containing `tests/pulmu-libraries.json`. Use separate output directories.
+Replace PATH with the test build that supplied the traces.
 
 ```sh
 pnpm bench:pulmu --runtime PATH --dll alloc --trace-dir build/alloc
 pnpm bench:pulmu --runtime PATH --godot --iterations 500000 --trace-dir build/script
-pnpm train:pulmu --runtime PATH --base lib/pulmu/standard.json --trace build/alloc/cold.json --trace build/alloc/warm.json --trace build/script/cold.json --trace build/script/warm.json --out build/candidate.json
+pnpm train:pulmu --runtime PATH --base pulmu/tier3/profile/standard.json --trace build/alloc/cold.json --trace build/alloc/warm.json --trace build/script/cold.json --trace build/script/warm.json --out build/candidate.json
 node lib/build.js --with-tests --aot-profile build/candidate.json build/trained
 pnpm train:pulmu --runtime build/trained --verified build/candidate.json --out build/selected.json
 ```
 
-Use `--trace` once per final snapshot. Chrome and Godot also produce
-`pulmu.json` for this purpose. The tool pools votes across all launches
-before deciding whether a branch has a majority. It rejects repeated
-sessions and DLL image keys absent from the specified build. For older
-traces without a session identifier it detects repeated file paths only.
-The optional `--base` preserves hints selected in that build for code
-absent from the new observations. Its votes are never added to fresh
-ones. The final command keeps only layouts, interior entries and pack
-preferences selected by the rebuilt runtime. Review `build/selected.json`
-and rebuild with it before replacing the standard profile.
+Use one final snapshot per session. The trainer resolves the image name,
+page key and offset against the build report. It records full-source
+digests and counts for eligible interior entries. A candidate becomes
+a reusable profile after rebuilding and checking the selected entries.
+Chrome and Godot can also save an `aot-profile.json` next to their
+diagnostic traces. See [Tier 3](../pulmu/tier3/README.md) for pack lookup.
 
-Use `--baseline PATH` to include a second Pulmu-capable runtime, for
-example a previous directory under `build/windows-dev`. Each round runs
-both selected conditions on each build. Separate browser origins isolate the Pulmu
-profiles. DLL benchmarks serve the same test page and PE from the
-current build on both origins, so the older build can predate the test.
-
-```sh
-pnpm bench:pulmu --dll heap --baseline PATH --rounds 8
-```
+### Godot benchmark
 
 `--godot` measures end-to-end startup of a local Win64 Godot build,
 including local executable transfer and a small headless GDScript
@@ -564,11 +439,9 @@ includes the first read. The final interval includes the second read
 and shutdown. These markers are omitted from the default benchmark.
 
 Each run checks the guest result. Separate diagnostic launches verify
-the CPU path, profile write and replay before alternating five timed pairs
-with telemetry off. The reported ratio divides the first condition's
-median by the second's. The pair count shows how often the second finished
-sooner in the same round. See [Pulmu](../lib/pulmu/README.md) for the
-compilation model.
+the selected CPU policy before five untraced pairs run in alternating
+order. The reported ratio divides the first condition's median by the
+second's. The pair count shows how often the second finished sooner.
 
 ## Windows apps
 
@@ -637,23 +510,19 @@ game binaries, Unity data, Mono and dialogue JSON files. The guest has no
 external network and its saves last only for this page load.
 
 ```sh
-pnpm dev:helltaker --pulmu-cpu
-pnpm dev:helltaker --pulmu-cpu --first-frame --repeat 2
-pnpm dev:helltaker --runtime build/pulmu-process --measure 10 --out build/helltaker-run
-pnpm dev:helltaker --tier1 --measure 18 --puzzle --out build/kwemu-board
-pnpm dev:helltaker --pulmu-cpu --tier1 --measure 18 --puzzle --out build/pulmu-board
+pnpm dev:helltaker
+pnpm dev:helltaker --first-frame --repeat 2
+pnpm dev:helltaker --runtime build/windows-tests --measure 10 --out build/helltaker-run
+pnpm dev:helltaker --tier1 --measure 18 --puzzle --out build/tier1-board
 pnpm dev:helltaker --tier1-mode worker --measure 5 --puzzle --out build/pulmu-worker
-pnpm dev:helltaker --interpreter --measure 5 --out build/kwemu-interpreter
-pnpm dev:helltaker --pulmu-cpu --interpreter --measure 5 --out build/pulmu-interpreter
 pnpm dev:helltaker --tier0 --measure 5 --puzzle --out build/pulmu-tier0
 ```
 
-Use `--tier1` to compare the two baseline JITs. It turns off both
-background optimization and packaged DLL translations for this launch.
-Baseline code sharing between guest threads and verified host service
-entries stay enabled. `--no-pulmu` alone still permits packaged DLL code.
+Use `--tier1` to turn off automatic promotion and packaged DLL translations
+for this launch. Baseline sharing between guest threads and verified host
+service entries stay enabled. Use `--no-tier2` to keep bundled DLL code.
 
-`--tier1-mode` selects the Pulmu CPU and implies `--tier1`. Use `sync`
+`--tier1-mode` implies `--tier1`. Use `sync`
 for synchronous compilation, `module` to send emitted Wasm to the browser
 broker, and `worker` to move page translation to the compiler pool too.
 All three accept the same `--runtime` and leave it unchanged. Use a
@@ -666,36 +535,34 @@ memory in an untraced run, especially for applications with large pools.
 time includes queueing and compilation. The time from receipt to linking
 can include a long wait for a parked guest to return to the page.
 
-Use `--interpreter` to keep the same setup and postpone all Tier 1
-compilation for a diagnostic run. This uses the same pre-promotion mode
-as `dev/bench-tier1.mjs`. The launcher rejects unexpected JIT work and
-keeps the on-disk runtime intact. Compare the same game milestone with
-`--tier1` in a fresh launch.
+Use `--tier0` for the generated Wasm interpreter without promotion,
+compiled DLLs or leaf shortcuts. This mode checks that no JIT work
+is requested and leaves the on-disk runtime intact.
 
-Use `--tier0` to exercise Pulmu's standalone interpreter. It selects
-the MoonBit CPU automatically and runs without promotion, compiled DLLs
-or host leaf shortcuts. It also accepts `--live-cpu` or an explicit
-Pulmu build via `--runtime`. Use `--interpreter` for comparisons with
-kwemu that include the usual host services and warmup counters.
+For a paired comparison from a single build, alternate runs with fresh
+profiles. `worker` and `promote` exclude DLL packs.
+
+```sh
+node dev/bench-helltaker.mjs --engine base=worker=build/windows-tests --engine auto=promote=build/windows-tests --rounds 4 --out build/helltaker-pairs
+```
 
 For short CPU development cycles, both Helltaker and Godot accept
 `--live-cpu`. This compiles the current MoonBit bridge and serves it with
 its JS bindings from memory. The first run needs a Windows build. Later
-runs reuse the cached Windows side after edits under `pulmu/`. You can also
-select a compatible standalone build with `--runtime`. A change to Windows
+runs reuse the cached Windows side after edits to MoonBit or WAT sources. You can also
+select a compatible build with `--runtime`. A change to Windows
 code or to the process ABI needs an updated base runtime.
 
 ```sh
 pnpm dev:helltaker --live-cpu --first-frame
-pnpm dev:helltaker --runtime build/pulmu-process --live-cpu --measure 10
+pnpm dev:helltaker --runtime build/windows-tests --live-cpu --measure 10
 pnpm dev:godot --live-cpu --play
 ```
 
 If the compiler bytes differ, the live session runs DLLs through the
 current JIT and skips stale AOT packs. A matching compiler keeps the
 packs. The selected build and other running sessions stay unchanged.
-Use `--pulmu-cpu` without `--live-cpu` to test a complete release-style
-set of freshly verified packs.
+Omit `--live-cpu` to test a complete build with freshly verified packs.
 
 For a quick startup check, `--first-frame` stops after the first successful
 draw of a WebGPU bitmap. This can be the splash screen. Use `--measure N`
@@ -782,8 +649,8 @@ With `--trace-pulmu` it also saves `pulmu.json` and a matching
 `aot-profile.json` for training bundled DLLs. The runner tries the
 guest window's close button after sampling to flush the counters. If the
 game stays open, `closed` is false and work since the latest reports
-may be missing. Use `--no-pulmu` for a separate launch without
-dynamic compilation. The measurement uses its own temporary loopback
+may be missing. Use `--no-tier2` for a separate launch with baseline
+compilation and bundled code. The measurement uses its own temporary loopback
 port and leaves the interactive launcher unchanged.
 
 The trace also saves `pulmu-start.json` and `pulmu-end.json` around the
@@ -1425,11 +1292,6 @@ point with a known unsupported mode. A `blocked` row names the dependency
 or upstream behavior that prevents connecting it. Re-run the import audit
 against current assets to check whether the recorded export coverage has changed.
 
-## CPU benchmarks
-
-The [standalone x64 JIT comparison](x64-jit/README.md) runs matched x86-64
-loops through Execute’s kwemu and a pinned v64 compiler under Node.
-
 ## Local graphics compatibility runs
 
 Build the test pages with `node lib/build.js --with-tests build/windows-tests`.
@@ -1506,15 +1368,13 @@ scores a lap.
 node dev/graphics-targets.mjs --tm "$game\TmForever.exe" --tm-roundtrip --tm-frame-ms 94 --fonts-dir "$env:SystemRoot\Fonts" --out build/roundtrip
 ```
 
-For an A01 CPU comparison, build both runtimes with tests. Use the same
-installation, settings snapshot, frame budget and inputs for each run.
-Add `--tm-engine kwemu` or `--tm-engine kwemu-nojit` to the corresponding
-kwemu runtime. With a standalone Pulmu runtime select `tier0`, `worker`
-(asynchronous Tier 1) or `promote` (automatic Tier 2). These modes start
-Chrome with a fresh profile and disable compiled packs. Check the
-`engine`, `inputs`, `sha256`, `systemConfigSha256` and `ok` fields in
-`tm.json`. Keep `--trace-pulmu` for separate diagnostics in a Pulmu run
-with `--out`. It saves the CPU samples in `pulmu.json`.
+For an A01 CPU comparison, build once with `--with-tests`. Keep the
+installation, settings snapshot, frame budget and inputs fixed. Use
+`--tm-engine tier0`, `--tm-engine worker` (asynchronous Tier 1) or
+`--tm-engine promote` (automatic Tier 2). These modes start Chrome with
+a fresh profile and disable compiled packs. Check the `engine`, `inputs`,
+`sha256`, `systemConfigSha256` and `ok` fields in `tm.json`. For a separate
+diagnostic run use `--trace-pulmu` and `--out` to save `pulmu.json`.
 
 Use `--tm-engine profile` and `--tm-engine profile-aot` with the same
 standalone build, `--out`, `--tm-fixed-step` and `--tm-roundtrip`.
@@ -1603,10 +1463,10 @@ distance gain invalidates this score. The displayed speed and distance
 are rounded observations. Agreement does not establish equality of
 internal vehicle state or the exact time when the game polls its queue.
 
-To check a single run without installing a second CPU, use the recorded
-[A01 reference](fixtures/trackmania-a01.json). The two kwemu JIT and two
-Pulmu Tier 1 runs recorded on 2026-12-26 agreed on all 161 displayed speeds
-and distances. See the [run log](../pulmu/PROGRESS.md) for the conditions.
+To check one run against the [recorded A01 reference](fixtures/trackmania-a01.json),
+use the following command. Four independent runs on 2026-12-26 agreed on
+all 161 displayed speeds and distances. The [run log](../pulmu/PROGRESS.md)
+records the settings.
 
 ```powershell
 node dev/compare-trackmania.mjs --check-reference build/fixed-worker/tm.json
@@ -1622,7 +1482,7 @@ geometry on each frame. The window pairs it with the HUD using the
 presentation tick. Compare the 16 raw binary32 words per frame with
 
 ```powershell
-node dev/compare-trackmania.mjs --compare-views build/kw-view/tm.json build/worker-view/tm.json
+node dev/compare-trackmania.mjs --compare-views build/auto-view/tm.json build/worker-view/tm.json
 ```
 
 The command reports the first differing sample and matrix word. Missing,
@@ -1640,7 +1500,7 @@ first pair defines A and B. Reverse the order every other pair. Use
 fresh runs with one fixed start and a full menu round trip each time.
 
 ```powershell
-node dev/compare-trackmania.mjs build/kw1/tm.json build/worker1/tm.json build/worker2/tm.json build/kw2/tm.json
+node dev/compare-trackmania.mjs build/auto1/tm.json build/worker1/tm.json build/worker2/tm.json build/auto2/tm.json
 ```
 
 The tool verifies the CPU policies, settings, game, controls, clock and

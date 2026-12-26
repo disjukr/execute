@@ -52,24 +52,22 @@ Use the reactive `muted` prop to control sound. The `locale` prop selects the AN
 
 Supply a reactive shortcut list to update the desktop. Implement `onShortcutRename(path, label)` and `onShortcutRemove(path)` to enable those actions. Removing a shortcut leaves its file and any running process intact.
 
-AMD64 guests use [Pulmu](pulmu/README.md) by default. Background workers
-compile PE entry points, hot functions and repeated paths across functions.
-Execute also ships translations of selected functions in its own DLLs.
-kwemu keeps running during compilation and handles unsupported
-instructions or a mismatch with the mapped code. PE32 launches keep their
-existing execution path.
+[Pulmu](https://github.com/disjukr/execute/tree/main/pulmu) executes both
+i386 and AMD64 code. The generated Wasm interpreter starts running while
+background workers compile frequently visited blocks. A process can also
+use precompiled DLL pages when their complete instruction bytes match.
+All four tiers share the same guest registers and Memory64 mappings.
 
-Launch profiles in the browser's `execute-pulmu` IndexedDB database let
-later launches on the same origin compile frequently used paths earlier.
-They contain image identifiers, relative addresses and counts. A separate
-store in the same database caches Wasm for hot functions, including
-program bytes and constants. Only use this cache on a trusted origin.
-The compiler verifies the current code and build before reuse. Clearing
-the database discards both stores. Storage is optional.
+Set `tier2={false}` on `ExecuteDesktop` to disable automatic promotion
+from baseline code to the optimizing JIT. Baseline compilation and bundled
+DLL packs stay active. Pass `onPulmu` separately to collect compiler jobs,
+pack reads and per-thread instruction counters.
 
-Set `pulmu={false}` on `ExecuteDesktop` to skip the compiler pool, profile
-and compilation cache. Bundled DLL optimizations remain active.
-Pass `onPulmu` separately to collect diagnostic events.
+The optional `execute-pulmu-pages` IndexedDB database stores profiles
+and compiled modules on the current origin. Profiles identify frequently
+visited offsets. A module record can include program bytes and constants.
+Use a trusted origin. The runtime checks the build and the complete code
+window before reuse. Clearing this database removes both stores.
 
 An executable launch can specify arguments and a working directory:
 
@@ -468,7 +466,7 @@ and exit-table routines. SHCore supplies in-memory streams, URLMon detects
 MIME types, Version queries version-resource blocks, and BCrypt implements
 guest-side hashing with SymCrypt. Kernel32 and KernelBase expose additional Wine
 synchronization and mapping functions backed by the guest kernel. To look up
-coverage for a specific application, run the [AMD64 import audit](../dev/README.md#auditing-amd64-guest-dlls).
+coverage for a specific application, run the [AMD64 import audit](../dev/README.md#auditing-guest-dlls).
 
 ## Package DLL search
 
@@ -630,6 +628,7 @@ hold alternative providers selected by the runtime.
 | `dxgi.dll`, `dcomp.dll` | Adapter and surface discovery and DirectComposition objects. | `dxgi`, `dlls/dcomp.c` |
 | `d3d11/dxgi.dll`, `d3d11/dcomp.dll`, `d3d11/d2d1.dll` | WebGPU-backed swap chains, composition surfaces and Direct2D drawing. | `dxgi` |
 | `d3d11/d3d10.dll`, `d3d11/d3d11.dll`, `d3d11/d3d12.dll` | Direct3D device entry points, resources and command submission. | `dxgi` |
+| `windowscodecs.dll` | Windows Imaging Component factories, streams and image codecs. | `dlls/windowscodecs.c`, `dlls/windowscodecs-build.js` |
 | `vulkan-1.dll` | Vulkan entry points and command encoding from unkernel's driver. | `vulkan` |
 | `wow64host.exe` | AMD64 guest bootstrap that loads the x86 executable and handles 32/64-bit transitions. | `wow64/host.c` |
 | `i386-ntdll.dll` | 32-bit native system and process queries, RTL bitmap operations, critical sections and exception handling. | `wow64/ntdll.c`, `wow64/system-information.h` |
@@ -667,16 +666,17 @@ hold alternative providers selected by the runtime.
 
 ### WebAssembly, browser workers and data
 
-| Files in `dist/assets/` | Purpose | Source under `lib/` |
+| Files in `dist/assets/` | Purpose | Source relative to `lib/` |
 | --- | --- | --- |
-| `process.wasm`, `process-server.wasm` | Emulate the guest CPU with kwemu, dispatch Wine system calls and share guest objects and synchronization across workers. | `process`, `kwemu`, `wine/server` |
-| `pulmu.wasm`, `pulmu-worker.js` | Compile AMD64 functions in background workers by default. | `pulmu`, `kwemu` |
-| `pulmu-runtime.bin`, `pulmu-kernelbase.bin`, `pulmu-com.bin`, `pulmu-services.bin` | Load verified AMD64 runtime and service code on demand. | `pulmu`, `wine` |
-| `pulmu-desktop.bin`, `pulmu-graphics.bin`, `pulmu-fonts.bin` | Load verified AMD64 UI and graphics code on demand. | `pulmu`, `wine` |
-| `pulmu-icu-0.bin`, `pulmu-icu-1.bin`, `pulmu-icu-2.bin`, `pulmu-icu-3.bin` | Load only the relevant ranges of ICU code. | `pulmu`, `wine` |
-| `pulmu-runtime-extra.bin`, `pulmu-kernelbase-extra.bin`, `pulmu-com-extra.bin`, `pulmu-services-extra.bin` | Additional runtime and service bodies requested by a matching DLL entry. | `pulmu`, `wine` |
-| `pulmu-desktop-extra.bin`, `pulmu-graphics-extra.bin`, `pulmu-fonts-extra.bin` | Additional UI and graphics bodies requested by a matching DLL entry. | `pulmu`, `wine` |
-| `pulmu-icu-0-extra.bin`, `pulmu-icu-1-extra.bin`, `pulmu-icu-2-extra.bin`, `pulmu-icu-3-extra.bin` | Additional ICU bodies requested by a matching DLL entry. | `pulmu`, `wine` |
+| `process.wasm` | Load the guest and dispatch Windows services. Contains Pulmu's compiler and common execution module. | `process`, `../pulmu`, `wine` |
+| `process-server.wasm` | Manage processes, handles and waits across workers. | `wine/server` |
+| `pulmu-compiler-worker.js` | Compile baseline and optimized modules for both x86 modes. | `../pulmu/runtime/js` |
+| `pulmu-runtime.bin`, `pulmu-kernelbase.bin`, `pulmu-com.bin`, `pulmu-services.bin` | Load verified runtime and service DLL pages on demand. | `../pulmu/tier3/pack`, `wine` |
+| `pulmu-desktop.bin`, `pulmu-graphics.bin`, `pulmu-fonts.bin` | Load verified UI and graphics DLL pages. | `../pulmu/tier3/pack`, `wine` |
+| `pulmu-icu.bin` | Load the ICU page index and priority pages. | `../pulmu/tier3/pack`, `wine` |
+| `pulmu-runtime-extra.bin`, `pulmu-kernelbase-extra.bin`, `pulmu-com-extra.bin`, `pulmu-services-extra.bin` | Additional runtime and service pages. | `../pulmu/tier3/pack`, `wine` |
+| `pulmu-desktop-extra.bin`, `pulmu-graphics-extra.bin`, `pulmu-fonts-extra.bin` | Additional UI and graphics pages. | `../pulmu/tier3/pack`, `wine` |
+| `pulmu-icu-extra.bin` | Additional ICU pages fetched in compressed ranges. | `../pulmu/tier3/pack`, `wine` |
 | `d3d9-dxt.wasm` | Decode compressed texture blocks. | `wine/d3d9` |
 | `vulkan.js` | Translate SPIR-V to WGSL, reflect pipeline bindings and render with WebGPU. | `browser/graphics/spirv`, `browser/graphics/vulkan-runtime.js` |
 | `run.js`, `process-worker.js`, `server-worker.js`, `threads.js`, `process-services.js` | Load PE files, start workers and route requests between guest code and the browser. | `browser`, `build.js` |
@@ -703,7 +703,7 @@ describe the current package.
    version. The tag pins [Wine](https://github.com/wine-mirror/wine),
    [unkernel](https://github.com/pithings/unkernel) and
    [FreeType](https://github.com/freetype/freetype) as Git submodules.
-   The local kwemu patches are in `lib/kwemu/patches/`. The
+   The Vulkan driver and WebGPU renderer come from unkernel. The
    [publish workflow](https://github.com/disjukr/execute/blob/main/.github/workflows/publish-lib.yml)
    builds from the tag and packs `lib/`. Component licenses are in `dist/licenses/`.
 2. Check the npm tarball's SHA-512 integrity against your trusted lockfile.
@@ -729,6 +729,5 @@ to check one file against the corresponding entry.
 
 ## License
 
-Original Execute code, including the Pulmu compiler, is MIT-licensed.
-`pulmu.wasm` combines Pulmu with kwemu's x86 decoder and is distributed under GPL-2.0-or-later.
+Original Execute and Pulmu code is MIT-licensed, including the compiler and execution modules embedded in `process.wasm`.
 The distributed `process.wasm` is GPL-3.0-only and `process-server.wasm` is LGPL-2.1-or-later. The Vulkan guest DLL uses unkernel's GPL-2.0-or-later driver. The WebGPU renderer uses its MIT-licensed JavaScript sources and Execute's SPIR-V translator. The package includes component notices and license texts in `dist/licenses/`.
