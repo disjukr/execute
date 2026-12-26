@@ -47,6 +47,13 @@ fn[S : Encoding] Reader::extended(
   width : Int32,
 ) -> Instruction raise DecodeError {
   let b = self.byte()
+  if b == 0x0d || (b >= 0x18 && b <= 0x1f) {
+    // Consume the complete addressing form without touching the
+    // operand. This includes PREFETCH, reserved NOPs and ENDBR
+    // on a CPU with MPX and CET disabled.
+    ignore(self.rm(self.byte(), width))
+    return self.done(Nop, width)
+  }
   if !self.op16 && self.rep == 0 {
     if b == 0x77 {
       return self.done(Emms, 64)
@@ -146,14 +153,7 @@ fn[S : Encoding] Reader::extended(
     }
     return self.done(FloatMath(op, dst, src, self.rep != 0), w)
   }
-  if b == 0x1e && self.rep == 0xf3 {
-    if self.byte() is (0xfa | 0xfb) {
-      return self.done(Nop, width)
-    }
-    raise Unsupported
-  }
-  if ((b == 0xbc || b == 0xbd) && self.rep != 0xf2) ||
-    (b == 0xb8 && self.rep == 0xf3) {
+  if b is (0xbc | 0xbd) || (b == 0xb8 && self.rep == 0xf3) {
     let kind = match b {
       0xb8 => Population
       0xbc => if self.rep == 0xf3 { Trailing } else { Forward }
@@ -174,7 +174,16 @@ fn[S : Encoding] Reader::extended(
     let m = self.byte()
     return self.done(Crc32(self.reg(m, 32), self.rm(m, bits)), bits)
   }
-  if self.rep != 0 && !(self.rep == 0xf2 && b >= 0x80 && b <= 0x8f) {
+  // Only drop a redundant repeat on known scalar encodings.
+  // The remaining SIMD maps and state operations still distinguish
+  // mandatory prefixes from unavailable instructions.
+  if self.rep != 0 &&
+    !(
+      b is (0x01 | 0x05 | 0x0b | 0x31 | 0xc0 | 0xc1 | 0xc3 | 0xc7) ||
+      (b >= 0x40 && b <= 0x4f) ||
+      (b >= 0x80 && b <= 0xbf && b != 0xae) ||
+      (b >= 0xc8 && b <= 0xcf)
+    ) {
     raise Unsupported
   }
   if b is (0xc4 | 0xc5) || (b == 0x3a && self.op16) {
@@ -284,12 +293,6 @@ fn[S : Encoding] Reader::extended(
       }
     0x05 if self.long_mode => self.done(System(Syscall), width)
     0x0b => self.done(Ud2, width)
-    0x0d | 0x18 => {
-      // Prefetch hints consume the whole addressing form. They do not
-      // probe a data page or deliver an access fault for the operand.
-      guard self.rm(self.byte(), 8) is Mem(_) else { raise Invalid }
-      self.done(Nop, width)
-    }
     0xc3 if !self.op16 => {
       let m = self.byte()
       let dst = self.rm(m, width)
@@ -319,7 +322,7 @@ fn[S : Encoding] Reader::extended(
     0xa0 | 0xa1 | 0xa8 | 0xa9 =>
       self.done(
         SegmentStack(if b < 0xa8 { 4 } else { 5 }, (b & 1) != 0),
-        if self.op16 {
+        if width == 16 {
           16
         } else if self.long_mode {
           64
@@ -392,14 +395,6 @@ fn[S : Encoding] Reader::extended(
         bits,
       )
     }
-    0x1f => {
-      let m = self.byte()
-      if group(m) != 0 {
-        raise Unsupported
-      }
-      ignore(self.rm(m, width))
-      self.done(Nop, width)
-    }
     0xb6 | 0xb7 | 0xbe | 0xbf => {
       let bits = if (b & 1) == 0 { 8 } else { 16 }
       let m = self.byte()
@@ -467,7 +462,7 @@ fn[S : Encoding] Reader::opcode(
 ) -> Instruction raise DecodeError {
   let long_mode = r.long_mode
   let w = if (r.rex & 8) != 0 { 64 } else if r.op16 { 16 } else { 32 }
-  let stack = if r.op16 { 16 } else if long_mode { 64 } else { 32 }
+  let stack = if w == 16 { 16 } else if long_mode { 64 } else { 32 }
   let short = if (b & 1) == 0 { 8 } else { w }
   if b == 0x0f {
     return r.extended(w)
@@ -652,7 +647,7 @@ fn[S : Encoding] Reader::opcode(
     }
     0xa8 | 0xa9 => r.done(Binary(Test, Reg(0), r.literal(short)), short)
     0xc2 | 0xc3 => {
-      if r.op16 {
+      if stack == 16 {
         raise Unsupported
       }
       r.done(Ret(if b == 0xc2 { r.imm(16).to_int() } else { 0 }), stack)
@@ -668,11 +663,14 @@ fn[S : Encoding] Reader::opcode(
     0xe0 | 0xe1 | 0xe2 | 0xe3 =>
       r.done(CountBranch(b & 3, r.signed(8)), r.address_bits())
     0xe8 | 0xe9 => {
-      if r.op16 {
+      if !long_mode && r.op16 {
         raise Unsupported
       }
       let offset = r.signed(32)
-      r.done(if b == 0xe8 { Call(offset) } else { Jump(offset) }, stack)
+      r.done(
+        if b == 0xe8 { Call(offset) } else { Jump(offset) },
+        if long_mode { 64 } else { 32 },
+      )
     }
     0xeb => r.done(Jump(r.signed(8)), w)
     0xf6 | 0xf7 => {
@@ -695,7 +693,7 @@ fn[S : Encoding] Reader::opcode(
             Unary(if group(m) == 0 { Inc } else { Dec }, r.rm(m, short)),
             short,
           )
-        2 | 4 if b == 0xff && !r.op16 =>
+        2 | 4 if b == 0xff && stack != 16 =>
           r.done(Indirect(r.rm(m, stack), group(m) == 2), stack)
         5 if b == 0xff => {
           guard r.rm(m, w) is Mem(addr) else { raise Invalid }
