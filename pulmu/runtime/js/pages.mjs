@@ -360,7 +360,7 @@ export function createPulmuPageClient(index,send,promotions=true,heat) {
   function image(base,size,handle) { send({kind:"pulmuPageImage",base,size,handle}); }
   const subscribed=new Map();
   function observe(bytes,longMode,maximum,offer,shared=true,base) {
-    const {hash}=pulmuPageKey(bytes,longMode,maximum,shared);
+    const {hash,key}=pulmuPageKey(bytes,longMode,maximum,shared);
     let id,reported;
     function reference() {
       if (id!==undefined) return {id};
@@ -407,7 +407,7 @@ export function createPulmuPageClient(index,send,promotions=true,heat) {
     }
     subscribe();
     return {
-      reference,abandon,length:bytes.length,
+      key,reference,abandon,length:bytes.length,
       charge: heat ? charge : undefined,
       warmed(offset) { return reported?.has(offset); },
       publish(artifact) { post(artifact); },

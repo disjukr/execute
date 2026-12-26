@@ -444,7 +444,10 @@ export class PagedCpu {
         this.#bodies.set(run, body);
       }
     }
-    this.#samples.push({pc, tier, cache, body, linkIndex:body && body.links++});
+    // Save only the routing key at install time. A later snapshot can
+    // describe a replacement mapping or an already evicted translation.
+    const pageKey = body && this.#regions.get(pc & MASK)?.channel?.key;
+    this.#samples.push({pc, tier, cache, body, linkIndex:body && body.links++, pageKey});
   }
 
   profile(usage) {

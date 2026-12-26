@@ -276,6 +276,8 @@ export type PulmuEvent = {group:number; pid:number} & (
        earlyEntries:number;earlyPages:number};
      /** Cumulative samples by translation, on exit and periodically during execution. */
     entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string;
+       /** Routing hint for an offline profile. Never authorizes a translation. */
+       pageKey?:string;
        /** Per-thread function and installation order. Reinstalls count as new links. */
        bodyId?:number; bodyBytes?:number; links?:number; linkIndex?:number;
        /** Page offset, instructions per block, completed visits and taken
