@@ -1378,14 +1378,15 @@ export class PagedCpu {
     // Keep measured graphs available for Tier 2 path selection.
     let roots, path;
     const small = one.blocks.length <= 8 || two.blocks.length <= 8;
-    // The dispatcher saw the same destination repeatedly. A short
-    // continuation on this page can still be part of a large function.
-    // Keep all entry points and the same total bound for a local merge.
-    const local = !small && this.#offload && one.tier === 1 &&
-      (a & MASK) === (b & MASK) && !one.observer && !two.observer &&
-      one.blocks.every(pc => (pc & MASK) === (a & MASK)) &&
-      two.blocks.every(pc => (pc & MASK) === (a & MASK));
-    if (small || local)
+    // The dispatcher saw the same destination repeatedly. Retain
+    // every entry point of both graphs. A PE32 loop can span several
+    // pages even when neither side is a short continuation.
+    const merge = !small && this.#offload && one.tier === 1 &&
+      !one.observer && !two.observer &&
+      (!this.#longMode || ((a & MASK) === (b & MASK) &&
+        one.blocks.every(pc => (pc & MASK) === (a & MASK)) &&
+        two.blocks.every(pc => (pc & MASK) === (a & MASK))));
+    if (small || merge)
       roots = [...new Set([a, b, ...one.blocks, ...two.blocks])];
     if (!roots || roots.length > 40) {
       if (this.#samples && one.tier === 1) {
@@ -1397,7 +1398,7 @@ export class PagedCpu {
       if (!path) return;
       roots = path.roots;
     }
-    if (local && !this.#ownsPath(roots, one, two)) return;
+    if (merge && !this.#ownsPath(roots, one, two)) return;
     const tier = path ? 2 : one.tier;
     const epoch = this.#space.epoch(), chunks = new Map();
     for (const pc of roots) {
@@ -1412,7 +1413,7 @@ export class PagedCpu {
       chunks.set(base, region);
     }
     if (this.#offload) {
-      if (chunks.size > 8) return;
+      if (chunks.size > (merge ? 3 : 8)) return;
       const origin = a & MASK;
       const plan = {blocks:roots};
       this.#regionEdges(plan);
@@ -1440,7 +1441,7 @@ export class PagedCpu {
       ++this.#joinsRequested;
       this.#compileRegion(origin, chunks, message, result => {
         if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
-        if ((path || local) && !this.#ownsPath(roots, one, two)) return;
+        if ((path || merge) && !this.#ownsPath(roots, one, two)) return;
         if (tier === 1 && result.compileMs > 0) this.#recordCost(result.compileMs, roots.length);
         const begin = path && performance.now();
         if (!this.#installJoin(a, b, one, two, chunks, roots, result.module, result.wasmBytes, origin, plan.edges, !!path)) return;
