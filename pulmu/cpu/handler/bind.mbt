@@ -260,6 +260,10 @@ pub fn bind(
       target(d)
       form.key(35, 0, native=true)
     }
+    Xlat(a) => {
+      address(out, a)
+      form.key(79, 0)
+    }
     FarJump(a) => {
       address(out, a)
       form.key(36, 0)

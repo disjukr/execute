@@ -565,6 +565,18 @@ fn[S : Encoding] Reader::opcode(
     0x9e | 0x9f => r.done(FlagMove(b == 0x9e, false), 8)
     0xf5 | 0xf8 | 0xf9 =>
       r.done(CarryFlag(if b == 0xf5 { -1 } else { b & 1 }), 1)
+    0xd7 =>
+      r.done(
+        Xlat({
+          base: 3,
+          index: -1,
+          shift: 0,
+          displacement: 0,
+          address_bits: r.address_bits(),
+          segment: r.data_segment(-1),
+        }),
+        8,
+      )
     0xc9 => r.done(Leave, stack)
     0xca | 0xcb | 0xcf =>
       r.done(

@@ -196,6 +196,13 @@ fn lift_into(
       }
       s.put(PC, s.code_address(next))
     }
+    Xlat(addr) => {
+      // AL is unsigned and participates in address-size wrapping before
+      // the segment base is applied. A fault must leave AL untouched.
+      let p = s.address(addr, delta=Some(s.trim(0, 8)))
+      let ptr = s.node(Check(p, 1, false, false))
+      s.write(Reg(0), s.node(Load(ptr, 0, 1)), 8)
+    }
     MoveOffset(offset, segment, store) => {
       let addr = s.segment(s.lit(offset), segment)
       let ptr = s.node(Check(addr, w / 8, false, store))

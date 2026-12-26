@@ -90,6 +90,7 @@ pub(all) enum Op {
   Nop
   Ud2
   Move(Operand, Operand)
+  Xlat(Address)
   MoveOffset(UInt64, Segment, Bool)
   Extend(Operand, Operand, Int32, Bool)
   Lea(Operand, Address)
