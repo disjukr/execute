@@ -39,6 +39,7 @@ fn compact(
   single : Array[Int32],
   redundant : Map[Int32, Bool]?,
   guards~ : Array[(Int32, UInt64)]? = None,
+  flat_data~ : Bool = false,
 ) -> @ir.Step {
   let size = @ir.SLOTS + s.nodes.length()
   let live = FixedArray::make(size, false)
@@ -84,6 +85,10 @@ fn compact(
   let nodes = []
   for i, n in s.nodes {
     if live[@ir.SLOTS + i] {
+      if flat_data && data_base_mask(n) != 0 && n is Bin(Add, _, offset) {
+        mapping[@ir.SLOTS + i] = rename(offset)
+        continue
+      }
       mapping[@ir.SLOTS + i] = @ir.SLOTS + nodes.length()
       if n is Check(address, width, aligned, _) &&
         width > 0 &&
@@ -447,46 +452,81 @@ fn analyze(
 }
 
 ///|
-/// Remove only the compatibility limit test on the actual PC value.
-/// Normal memory checks remain live, including an indirect CALL source.
-/// The input steps may be shared by the worker cache or by another tier.
-pub fn flat_code_segment(blocks : Array[@cfg.Block]) -> Array[@cfg.Block]? {
-  let mut result : Array[@cfg.Block]? = None
-  for i, block in blocks {
-    let last = block.steps.length() - 1
-    let s = block.steps[last]
-    if !s.branches || s.event is Some(_) || !(@cfg.call(s) || @cfg.returns(s)) {
-      continue
-    }
-    fn node(id : Int32) -> @ir.Node? {
-      if id >= @ir.SLOTS {
-        Some(s.nodes[id - @ir.SLOTS])
-      } else {
-        None
-      }
-    }
-    for j, guard_node in s.nodes {
-      if guard_node is TrapIf(cond, 18) &&
-        node(cond) is Some(Bin(Lt, limit, sum)) &&
-        node(limit) is Some(Literal(0xffffffffUL)) &&
-        node(sum) is Some(Bin(Add, dest, bias)) &&
-        node(bias) is Some(Bin(Shr, @ir.CODE_SELECTORS, shift)) &&
-        node(shift) is Some(Literal(32UL)) &&
-        s.writes.contains((@ir.PC, dest)) {
-        let changed = match result {
-          Some(copy) => copy
-          None => {
-            let copy = blocks.copy()
-            result = Some(copy)
-            copy
-          }
-        }
-        let steps = block.steps.copy()
-        steps[last] = compact(s, None, [], Some(Map([(@ir.SLOTS + j, true)])))
-        changed[i] = { ..block, steps, }
-        break
-      }
+pub const CS_LIMIT_GUARD = 16
+
+///|
+/// Elide only the compatibility limit test on the committed PC.
+/// An indirect call still has to validate and load its target.
+fn code_limit(s : @ir.Step) -> Int32? {
+  guard s.branches && s.event is None && (@cfg.call(s) || @cfg.returns(s)) else {
+    return None
+  }
+  fn node(id : Int32) -> @ir.Node? {
+    if id >= @ir.SLOTS {
+      Some(s.nodes[id - @ir.SLOTS])
+    } else {
+      None
     }
   }
-  result
+  for j, check in s.nodes {
+    if check is TrapIf(cond, 18) &&
+      node(cond) is Some(Bin(Lt, limit, sum)) &&
+      node(limit) is Some(Literal(0xffffffffUL)) &&
+      node(sum) is Some(Bin(Add, dest, bias)) &&
+      node(bias) is Some(Bin(Shr, @ir.CODE_SELECTORS, shift)) &&
+      node(shift) is Some(Literal(32UL)) &&
+      s.writes.contains((@ir.PC, dest)) {
+      return Some(@ir.SLOTS + j)
+    }
+  }
+  None
+}
+
+///|
+/// A PE32 effective address wraps before its segment base is added.
+/// Only discard that final addition under a live zero-base guard.
+/// Preserve address-size truncation, checks and all FS/GS arithmetic.
+fn data_base_mask(node : @ir.Node) -> Int32 {
+  if node is Bin(Add, seg, _) &&
+    seg >= @ir.DATA_BASES &&
+    seg < @ir.DATA_BASES + 4 {
+    1 << (seg - @ir.DATA_BASES)
+  } else {
+    0
+  }
+}
+
+///|
+/// Bits 0..3 refer to ES, CS, SS and DS bases. Bit 4 guards the CS
+/// limit. Compile both kinds of checks together so a CALL or RET
+/// has one compact step while the worker retains the original lift.
+fn flat_block(b : @cfg.Block, flat_data : Bool) -> (@cfg.Block, Int32) {
+  let mut mask = 0
+  let mut steps = b.steps
+  for i, s in b.steps {
+    let mut used = 0
+    if flat_data {
+      for n in s.nodes {
+        used = used | data_base_mask(n)
+      }
+    }
+    let limit = if i + 1 == b.steps.length() && code_limit(s) is Some(id) {
+      used = used | CS_LIMIT_GUARD
+      Some(Map([(id, true)]))
+    } else {
+      None
+    }
+    if used != 0 {
+      if mask == 0 {
+        steps = b.steps.copy()
+      }
+      mask = mask | used
+      steps[i] = compact(s, None, [], limit, flat_data~)
+    }
+  }
+  if mask == 0 {
+    (b, 0)
+  } else {
+    ({ ..b, steps, }, mask)
+  }
 }

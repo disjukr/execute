@@ -605,21 +605,19 @@ pub fn emit(
   // An observed promotion still has a live interpreter for splits and
   // short tails. Offline and unprofiled code keeps full split handlers.
   let short_access = paged && deopt && (!optimize || outline)
-  // Segment loads terminate a region. A flat compatibility CS can be
-  // checked once, before any entry (including direct linked entries).
-  let flat = if short_access && image is Some(source) && !source.long_mode {
-    @optimize.flat_code_segment(blocks)
+  // Changes to segment descriptors terminate a region. Check the
+  // selected bases and limit once on every entry, including linked
+  // labels. A short isolated transfer rarely pays for a base guard.
+  let (blocks, segments, reuse) = if short_access && image is Some(source) {
+    @optimize.prepare_region(
+      blocks,
+      source,
+      cache,
+      flat_data=!source.long_mode &&
+        (blocks.length() > 1 || blocks.any(b => b.steps.length() >= 4)),
+    )
   } else {
-    None
-  }
-  let blocks = flat.unwrap_or(blocks)
-  let reuse = if short_access &&
-    cache is Some(memo) &&
-    image is Some(source) &&
-    blocks.all(b => source.contains(b.pc)) {
-    Some((memo, memo.analyze(blocks, source)))
-  } else {
-    None
+    (blocks, 0, None)
   }
   let looping = !records &&
     outline &&
@@ -691,9 +689,30 @@ pub fn emit(
   )
   c.get(BUDGET)
   c.set(FUEL)
-  if flat is Some(_) {
-    c.get(FRAME)
-    c.mem(0x28, 2, @ir.CODE_SELECTORS * 8 + 4)
+  if segments != 0 {
+    let code_limit = (segments & @optimize.CS_LIMIT_GUARD) != 0
+    let data_bases = segments & 15
+    if code_limit {
+      c.get(FRAME)
+      c.mem(0x28, 2, @ir.CODE_SELECTORS * 8 + 4)
+    }
+    if data_bases != 0 {
+      let mut seen = false
+      for i in 0..<4 {
+        if (data_bases & (1 << i)) != 0 {
+          c.get(FRAME)
+          c.mem(0x29, 3, (@ir.DATA_BASES + i) * 8)
+          if seen {
+            c.op(0x84)
+          }
+          seen = true
+        }
+      }
+      c.raw(b"\x50\x45")
+      if code_limit {
+        c.op(0x72)
+      }
+    }
     c.raw(b"\x04\x40")
     c.get(BUDGET)
     c.raw(b"\x50\x45\x04\x40")

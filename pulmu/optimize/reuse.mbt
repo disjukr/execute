@@ -21,6 +21,9 @@ pub fn WorkerCache::new() -> WorkerCache {
 /// all inter-block facts from this job's roots and observed edges.
 pub struct BlockFacts {
   priv block : @cfg.Block
+  priv raw : Array[@ir.Step]
+  priv flat_data : Bool
+  priv segment_guards : Int32
   priv range : @ir.LiftedRange?
   cycle : Bool
   stores : Bool
@@ -62,10 +65,11 @@ pub fn WorkerCache::restore(
 }
 
 ///|
-pub fn WorkerCache::analyze(
+fn WorkerCache::analyze(
   cache : WorkerCache,
   blocks : Array[@cfg.Block],
   image : @ir.Image,
+  flat_data : Bool,
 ) -> Array[BlockFacts] {
   cache.hits = 0
   cache.groups = 0
@@ -73,14 +77,23 @@ pub fn WorkerCache::analyze(
     let index = bucket(image, b.pc)
     if cache.slots[index] is Some(old) &&
       old.block.pc == b.pc &&
-      same_steps(old.block.steps, b.steps) &&
+      old.flat_data == flat_data &&
+      same_steps(old.raw, b.steps) &&
       old.block.successors == b.successors {
       cache.hits += 1
       old
     } else {
       let retain = b.steps.length() <= 24
+      let (block, segment_guards) = if image.long_mode {
+        (b, 0)
+      } else {
+        flat_block(b, flat_data)
+      }
       let facts = {
-        block: b,
+        block,
+        raw: b.steps,
+        flat_data,
+        segment_guards,
         range: if retain {
           image.capture_range(b.steps)
         } else {
@@ -155,4 +168,38 @@ pub fn BlockFacts::mixed_plan(
   let plan = mixed_block(self.block.steps)
   self.mixed = Some(plan)
   (plan, false)
+}
+
+///|
+/// Restored image ranges always contain the original, unguarded steps.
+/// A specialized grouping can be reused only together with its mask.
+/// Retain the new job's entry and successor metadata.
+pub fn prepare_region(
+  blocks : Array[@cfg.Block],
+  source : @ir.Image,
+  cache : WorkerCache?,
+  flat_data~ : Bool,
+) -> (Array[@cfg.Block], Int32, (WorkerCache, Array[BlockFacts])?) {
+  let reuse = if cache is Some(memo) && blocks.all(b => source.contains(b.pc)) {
+    Some((memo, memo.analyze(blocks, source, flat_data)))
+  } else {
+    None
+  }
+  guard !source.long_mode else { return (blocks, 0, reuse) }
+  let mut result = blocks
+  let mut mask = 0
+  for i, b in blocks {
+    let (changed, used) = match reuse {
+      Some((_, facts)) => (facts[i].block, facts[i].segment_guards)
+      None => flat_block(b, flat_data)
+    }
+    if used != 0 {
+      if mask == 0 {
+        result = blocks.copy()
+      }
+      result[i] = { ..b, steps: changed.steps, }
+      mask = mask | used
+    }
+  }
+  (result, mask, reuse)
 }
