@@ -8,6 +8,7 @@
   (import "adapter" "cpuPage" (func $page (param i64 i32) (result i64)))
   (import "adapter" "cpuProbe" (func $probe (param i64 i64) (result i64)))
   (import "adapter" "sharing" (global $sharing i32))
+  (import "adapter" "exclusive" (global $exclusive (mut i32)))
   (global $held (mut i32) (i32.const 0))
   (global $low (mut i64) (i64.const 0))
   (global $high (mut i64) (i64.const 0))
@@ -156,6 +157,37 @@
       (local.set $start (i32.add (local.get $start) (i32.const 1)))
       (br_if $each (local.tee $size (i32.sub (local.get $size) (i32.const 1)))))
     (local.get $v))
+
+  ;; A split scalar move may finish without giving up the compiled
+  ;; region when both translations are already covered by this CPU's
+  ;; exclusive mapping lease. Never call a service between the probes.
+  ;; A miss returns the ordinary replay request without changing memory.
+  (func (export "cachedSplit") (param $frame i64) (param $va i64)
+      (param $data i64) (param $width i32) (param $write i32) (result i64 i64)
+    (local $page i64) (local $first i64) (local $last i64) (local $access i64)
+    (block $miss
+      (br_if $miss (i32.eqz (global.get $exclusive)))
+      (local.set $page (i64.and (local.get $va) (i64.const -4096)))
+      (br_if $miss (i64.eq (local.get $page) (i64.const -4096)))
+      (local.set $access (i64.add (i64.const 1) (i64.extend_i32_u (local.get $write))))
+      (local.set $first (call $probe (local.get $frame)
+        (i64.or (local.get $page) (local.get $access))))
+      (br_if $miss (i64.eq (local.get $first) (i64.const -1)))
+      (local.set $last (call $probe (local.get $frame)
+        (i64.or (i64.add (local.get $page) (i64.const 4096)) (local.get $access))))
+      (br_if $miss (i64.eq (local.get $last) (i64.const -1)))
+      ;; Executable aliases require the synchronized write path.
+      (br_if $miss (i32.and (local.get $write)
+        (i32.wrap_i64 (i64.or (local.get $first) (local.get $last)))))
+      (local.set $data (call $pieces
+        (i64.or (i64.and (local.get $first) (i64.const -4096))
+                (i64.and (local.get $va) (i64.const 4095)))
+        (i64.and (local.get $last) (i64.const -4096))
+        (i32.const 0) (local.get $width) (local.get $write)
+        (select (local.get $data) (i64.const 0) (local.get $write))))
+      (return (select (i64.const 0) (local.get $data) (local.get $write)) (i64.const 0)))
+    (i64.load $guest offset=128 (local.get $frame))
+    (i64.const 26))
 
   (func (export "operandRead") (param $frame i64) (param $slot i32)
       (param $off i32) (param $size i32) (param $locked i32) (result i64)

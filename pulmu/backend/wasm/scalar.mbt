@@ -204,7 +204,7 @@ fn move_access(
     // thread always tail-calls the synchronized public move.
     c.with_index(0x23, SOLE)
     c.raw(b"\x45\x04\x40\x20\x00\x20\x01\x20\x02")
-    c.with_index(0x12, 3 + index)
+    c.with_index(0x12, 4 + index)
     c.op(0x0b)
   }
   if measured >= 0 {
@@ -262,13 +262,21 @@ fn move_access(
       }
       c.count_move(MOVE_SPLIT)
     })
-    c.get(0)
-    c.mem(0x29, 3, @ir.PC * 8)
     if wide {
+      c.get(0)
+      c.mem(0x29, 3, @ir.PC * 8)
       c.raw(b"\xfd\x12")
+      c.lit(26UL)
+      c.op(0x0f)
+    } else {
+      c.get(0)
+      c.get(1)
+      c.get(2)
+      c.with_index(0x41, width)
+      c.with_index(0x41, write.to_int())
+      c.with_index(0x12, 1)
     }
-    c.lit(26UL)
-    c.raw(b"\x0f\x0b")
+    c.op(0x0b)
   }
   if cache_offset != 0 {
     // The process owns these private data translations until the
@@ -337,7 +345,7 @@ fn move_access(
     c.get(0)
     c.get(1)
     c.get(2)
-    c.with_index(0x12, 3 + index)
+    c.with_index(0x12, 4 + index)
   } else {
     c.get(1)
     c.with_index(0x41, if write { 2 } else { 1 })
