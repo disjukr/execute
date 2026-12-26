@@ -20,6 +20,11 @@ const T_RESULT = 22
 const T_TEMP = 23
 
 ///|
+/// Private to a single prepared run. A marked ADC/SBB is reachable
+/// only after the earlier producer has set this local.
+const T_LOCAL_CF = 36
+
+///|
 fn Code::t_detail(c : Code, mask : Int32) -> Unit {
   c.t_word(44, mask.to_uint64())
   c.op(0xa7)
@@ -132,12 +137,9 @@ fn Code::t_rhs(c : Code) -> Unit {
 }
 
 ///|
-fn Code::t_arithmetic_flags(c : Code) -> Unit {
+fn Code::t_carry_out(c : Code) -> Unit {
   // Addition compares result and lhs. Subtraction compares lhs and
   // rhs. Equality also carries (borrows) when the old carry was set.
-  c.t_detail(@tape.KEEP_CF)
-  c.raw(b"\x45\x04\x40")
-  c.get(FRAME)
   c.get(T_KIND)
   c.raw(b"\x50\x04\x7f")
   c.get(T_RESULT)
@@ -156,6 +158,14 @@ fn Code::t_arithmetic_flags(c : Code) -> Unit {
   c.op(0x51)
   c.get(T_CARRY)
   c.raw(b"\xa7\x71\x72\x0b\xad")
+}
+
+///|
+fn Code::t_arithmetic_flags(c : Code) -> Unit {
+  c.t_detail(@tape.KEEP_CF)
+  c.raw(b"\x45\x04\x40")
+  c.get(FRAME)
+  c.t_carry_out()
   c.mem(0x37, 3, @ir.CF * 8)
   c.op(0x0b)
   c.get(FRAME)
@@ -215,8 +225,12 @@ fn Code::t_alu(c : Code, slow : Int32) -> Unit {
   c.op(0x0b)
   c.t_detail(@tape.USE_CF)
   c.raw(b"\x04\x7e")
+  c.t_detail(@tape.LOCAL_CF)
+  c.raw(b"\x04\x7e")
+  c.get(T_LOCAL_CF)
+  c.op(0x05)
   c.t_read(@ir.CF)
-  c.raw(b"\x05\x42\x00\x0b")
+  c.raw(b"\x0b\x05\x42\x00\x0b")
   c.set(T_CARRY)
   c.get(T_KIND)
   c.raw(b"\x50\x04\x7e")
@@ -258,9 +272,35 @@ fn Code::t_alu(c : Code, slow : Int32) -> Unit {
   c.raw(b"\x04\x40")
   c.get(FUEL)
   c.t_word(32, 4095UL)
-  c.op(0x56)
-  c.with_index(0x0d, slow + 2)
+  c.raw(b"\x56\x04\x40")
+  c.t_operand(1)
+  c.tee(T_TEMP)
+  c.op(0x50)
+  c.with_index(0x0d, slow + 3)
+  c.get(T_TEMP)
+  c.raw(b"\xa7\x41\xc0\x00\x71\x04\x40")
+  c.get(FRAME)
+  c.get(T_RESULT)
+  c.raw(b"\x50\xad")
+  c.mem(0x37, 3, @ir.ZF * 8)
   c.op(0x0b)
+  c.get(T_TEMP)
+  c.raw(b"\xa7\x41\x03\x71\x04\x40")
+  // Logical operations clear CF. Arithmetic produces a normalized bit.
+  c.get(T_KIND)
+  c.raw(b"\x42\x02\x54\x04\x7e")
+  c.t_carry_out()
+  c.raw(b"\x05\x42\x00\x0b")
+  c.set(T_LOCAL_CF)
+  c.get(T_TEMP)
+  c.lit(@tape.FORWARD_CF)
+  c.raw(b"\x52\x04\x40")
+  c.get(FRAME)
+  c.get(T_LOCAL_CF)
+  c.mem(0x37, 3, @ir.CF * 8)
+  c.raw(b"\x0b\x0b")
+  c.with_index(0x0c, slow + 3)
+  c.raw(b"\x0b\x0b")
   c.t_szp()
   c.get(T_KIND)
   c.raw(b"\x42\x02\x54\x04\x40")

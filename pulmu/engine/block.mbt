@@ -325,6 +325,19 @@ pub fn inspect_flag_distance(offset : Int32, index : Int32) -> Int32 {
 }
 
 ///|
+/// Which flags can be calculated directly on a long enough slice.
+#export_name("inspectFlagPlan")
+pub fn inspect_flag_plan(offset : Int32, index : Int32) -> Int32 {
+  if inspect_flag_distance(offset, index) > 0 &&
+    selected.val is Some({ image: Some(image), .. }) &&
+    image.block(offset) is Some(b) {
+    b.words[index * 3 + 1].to_int()
+  } else {
+    -1
+  }
+}
+
+///|
 /// EFLAGS bits read by CMOVcc and SETcc. Inverting a condition does
 /// not change which flags it needs.
 fn condition_flags(cc : Int32) -> Int32 {
@@ -349,6 +362,9 @@ fn plan_flags(code : FixedArray[UInt64]) -> Unit {
   let all = 0x8d5
   let mut live = all
   let mut bound = code.length()
+  // Only a register ADC/SBB can consume a private carry. No fault,
+  // unknown shift or other carry reader can lie on the path.
+  let mut carry_use = -1
   for i = code.length() - 3; i >= 0; i = i - 3 {
     let word = code[i]
     let op = kind(word)
@@ -360,20 +376,42 @@ fn plan_flags(code : FixedArray[UInt64]) -> Unit {
           continue
         }
         let writes = if (bits & @tape.KEEP_CF) != 0 { all - 1 } else { all }
-        if (live & writes) == 0 {
-          // A register ALU has no address. Use its 12 mode bits for
-          // the distance to the last required overwrite. The first
-          // and last starts lie in one 4 KiB window.
-          let distance = (bound - i) / 3
+        let needed = live & writes
+        if (needed & 0x41) == needed {
+          // A register ALU has no address. Its mode records the last
+          // mandatory overwrite. Its displacement records live flags.
+          // When only carry is live, require enough fuel to reach the
+          // actual consumer, even across any number of INC and DEC.
+          let forward = needed == 1 && carry_use >= 0
+          let distance = ((if forward { carry_use } else { bound }) - i) / 3
+          if forward {
+            code[carry_use] = code[carry_use] |
+              (@tape.LOCAL_CF.to_uint64() << 44)
+          }
+          code[i + 1] = if forward {
+            @tape.FORWARD_CF
+          } else {
+            needed.to_uint64()
+          }
           code[i] = word |
             (@tape.KEEP_FLAGS.to_uint64() << 44) |
             (distance.to_uint64() << 32)
         }
+        if (writes & 1) != 0 {
+          carry_use = if (bits & @tape.USE_CF) != 0 { i } else { -1 }
+        }
         writes
       }
-      @tape.TEST_REG => all
-      @tape.PRODUCT if register => 0x801
+      @tape.TEST_REG => {
+        carry_use = -1
+        all
+      }
+      @tape.PRODUCT if register => {
+        carry_use = -1
+        0x801
+      }
       @tape.SHIFT if register => {
+        carry_use = -1
         // CL can be zero. Only a known nonzero count kills the flags.
         let mask = if bytes(word) == 8 { 63UL } else { 31UL }
         if (bits & @tape.IMMEDIATE) == 0 || (code[i + 2] & mask) == 0UL {
@@ -382,13 +420,18 @@ fn plan_flags(code : FixedArray[UInt64]) -> Unit {
         all
       }
       @tape.SETCC | @tape.CMOV if register => {
-        live = live | condition_flags(bits)
+        let reads = condition_flags(bits)
+        if (reads & 1) != 0 {
+          carry_use = -1
+        }
+        live = live | reads
         continue
       }
       @tape.FIELD if register => continue
       @tape.COPY | @tape.SET | @tape.NOP | @tape.ADDR => continue
       _ => {
         live = all
+        carry_use = -1
         continue
       }
     }

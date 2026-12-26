@@ -197,6 +197,16 @@ pub const FOLLOW_ZERO = 8192
 pub const INVERT_ZERO = 16384
 
 ///|
+/// Register ADC/SBB reads the private carry supplied by an earlier
+/// operation in the same prepared block.
+pub const LOCAL_CF = 32768
+
+///|
+/// Register ALU displacement when KEEP_FLAGS is conditional. Bits 0
+/// and 6 request an architectural CF or ZF. Bit 1 forwards CF instead.
+pub const FORWARD_CF : UInt64 = 2UL
+
+///|
 pub fn encode(
   op : Int32,
   length : Int32,

@@ -533,8 +533,9 @@ fn tier0_loop() -> Code {
   let c = Code::new(short_access=true, versioned=true)
   // 5..15 i64, 16 stream, 17 index, 18..23 integer scratch,
   // 24..26 vector operands, 27..33 leased loop state, 34 word count,
-  // 35 decoded arguments (zero for a checked single-instruction retry).
-  c.raw(b"\x06\x0b\x7e\x02\x7f\x06\x7e\x03\x7b\x07\x7e\x02\x7f")
+  // 35 decoded arguments (zero for a checked single-instruction retry),
+  // 36 carry forwarded inside a register-only stretch.
+  c.raw(b"\x07\x0b\x7e\x02\x7f\x06\x7e\x03\x7b\x07\x7e\x02\x7f\x01\x7e")
   c.t_read(@ir.PC)
   c.set(T_PC)
   c.get(BUDGET)
