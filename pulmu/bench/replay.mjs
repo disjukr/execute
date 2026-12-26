@@ -50,12 +50,13 @@ function ahead(module, part, roots, wide, maximum) {
   }};
 }
 
-function bind(module, part, wide, tier, desc, trace, mode="checked") {
-  const {config,pages,calls:lookups} = memoryFor(module,part,wide,mode,trace);
+function bind(module, part, wide, tier, desc, trace, mode="checked", observed=false, countPages=false) {
+  const {config,pages,calls:lookups} = memoryFor(module,part,wide,mode,countPages);
   const label = tier === -1 ? "Reference" : "Tier "+tier;
   let installed = 0;
   const cpu = tier === -1 ? new ReferenceCpu(config) : new PagedCpu(module,{
     ...config, tier, trace, deopt:true,
+    ...(observed && (tier === 1 || tier === 2) && {follow:"observed",warmup:2}),
     pages:tier === 3 ? ahead(module,part,desc.roots,wide,config.maximum) : undefined,
     onInstall:({tier:actual}) => { if (actual === tier) ++installed; },
     onCompile:tier === 3 ? ({pc}) => {throw Error("Dynamic compilation in AOT replay at "+hex(pc));} : undefined,
@@ -136,18 +137,22 @@ function bind(module, part, wide, tier, desc, trace, mode="checked") {
   function metrics() {
     const {calls,retired,tier2Retired,precompiledRetired,repairs} = cpu.counters();
     return {installed, calls:Number(calls), jit:Number(retired), tier2:Number(tier2Retired),
-      aot:Number(precompiledRetired), repairs:Number(repairs),
-      pageReads:lookups.read, pageWrites:lookups.write, codeFetches:lookups.fetch, dataWalks:lookups.walks};
+      aot:Number(precompiledRetired), repairs:Number(repairs)};
   }
-  return {pass,path,metrics};
+  function traffic() {
+    lookups.read=lookups.write=lookups.fetch=lookups.walks=0;
+    pass();
+    return {pageReads:lookups.read,pageWrites:lookups.write,codeFetches:lookups.fetch,dataWalks:lookups.walks};
+  }
+  return {pass,path,metrics,traffic};
 }
 
-export function replay(module, sample, {rounds=9, edges=true, transfers=false, memory="checked"}={}) {
+export function replay(module, sample, {rounds=9, edges=true, transfers=false, memory="checked", observed=false}={}) {
   check(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 10000,"Invalid timing rounds");
   check(["checked","shared","exclusive"].includes(memory),"Invalid replay memory policy");
   const {wide,parts} = decodeRecording(sample);
   const descriptions = parts.map(p=>describePart(p,wide));
-  const result = {image:sample.image, rva:sample.rva, stage:sample.stage, wide, memory,
+  const result = {image:sample.image, rva:sample.rva, stage:sample.stage, wide, memory, observed,
     response:boundary(parts), parts:[], retired:0, timings:[]};
   for (const [i,part] of parts.entries()) {
     const desc = descriptions[i];
@@ -161,14 +166,18 @@ export function replay(module, sample, {rounds=9, edges=true, transfers=false, m
     // The independent CPU must reach every PC, including the final fault.
     bind(module,part,wide,-1,desc,false).path(true);
     for (let tier=0; tier<=3; ++tier) {
-      const cpu = bind(module,part,wide,tier,desc,true,memory);
+      const cpu = bind(module,part,wide,tier,desc,true,memory,observed);
       cpu.pass();
       const stats = cpu.metrics();
       if (edges) cpu.path(false);
-      row.tiers.push(stats);
-      // Tracing suppresses some lease optimizations. Exercise the normal
-      // untraced path even in a correctness-only replay.
-      if (!rounds && memory === "exclusive") bind(module,part,wide,tier,desc,false,memory).pass();
+      // Wasm tracing suppresses some lease optimizations. Count page
+      // services on a different, untraced CPU, outside timed instances.
+      const normal = bind(module,part,wide,tier,desc,false,memory,observed,true);
+      const first = normal.traffic();
+      normal.pass();
+      normal.pass();
+      const warm = normal.traffic();
+      row.tiers.push({...stats,...first,warm});
     }
     result.parts.push(row);
     result.retired += part.retired;
@@ -179,10 +188,11 @@ export function replay(module, sample, {rounds=9, edges=true, transfers=false, m
   const runners = [];
   for (let tier=0; tier<=3; ++tier) {
     const start = performance.now();
-    const engines = parts.map((part,i)=>bind(module,part,wide,tier,descriptions[i],false,memory));
+    const engines = parts.map((part,i)=>bind(module,part,wide,tier,descriptions[i],false,memory,observed));
     const setupMs = performance.now()-start;
     const run = () => engines.reduce((sum,cpu)=>sum+cpu.pass(),0);
     const coldMs = run();
+    run();
     run();
     runners.push({tier,setupMs,coldMs,run,samples:[]});
   }

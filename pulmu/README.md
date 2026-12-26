@@ -364,6 +364,12 @@ slice and then the recorded branches, calls and returns. Use
 `--transfers` with `--out` to include the ordered transfers. Tier 3
 compiles the observed page entries before execution. Tier 1 and Tier 2
 use their synchronous compilers so a short capture can enter each tier.
+`--observed` sends the JIT through the short Tier 0 warmup and recorded
+branch path (`follow: "observed"`, threshold 2). This exercises the
+compiler's existing profile reader without worker scheduling noise.
+The report counts retirements in traced code. It counts page service
+calls in untraced code during the first and fourth passes. The second
+and third passes let cold entries finish warming up.
 The timed instances run separately, without tracing. The report separates
 setup, first execution and warm samples. Restore and checks are outside
 the timed intervals. Compare the selected changes again in the games.

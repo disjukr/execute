@@ -16,11 +16,12 @@ export function recordingCompiler(runtime) {
 function main() {
   const {values,positionals}=parseArgs({allowPositionals:true,options:{
     runtime:{type:"string"},rounds:{type:"string"},out:{type:"string"},transfers:{type:"boolean"},
-    memory:{type:"string"},stage:{type:"string"},help:{type:"boolean"},
+    observed:{type:"boolean"},memory:{type:"string"},stage:{type:"string"},help:{type:"boolean"},
   }});
   if (values.help) {
-    console.log("node dev/replay-pulmu.mjs --runtime DIR [--rounds N] [--stage NAME] [--memory checked|shared|exclusive] [--transfers] [--out JSON] SEGMENT_OR_DIRECTORY ...\n"+
+    console.log("node dev/replay-pulmu.mjs --runtime DIR [--rounds N] [--stage NAME] [--observed] [--memory checked|shared|exclusive] [--transfers] [--out JSON] SEGMENT_OR_DIRECTORY ...\n"+
       "Check logged PCs against the MoonBit reference and all four tiers. Set --rounds 0 for checks only.\n"+
+      "--observed uses Tier 0 observations for the synchronous JIT with a short warmup.\n"+
       "Reports include local addresses when --transfers is on. Keep captures private.");
     return;
   }
@@ -36,7 +37,7 @@ function main() {
     const sample=JSON.parse(bytes);
     if (values.stage && values.stage!==sample.stage) continue;
     try {
-      const result=replay(module,sample,{rounds,memory:values.memory,transfers:values.transfers});
+      const result=replay(module,sample,{rounds,observed:values.observed,memory:values.memory,transfers:values.transfers});
       const sum=fn=>result.parts.reduce((total,p)=>total+fn(p),0);
       const count=type=>sum(p=>p.counts[type]??0);
       rows.push({name:basename(path),sha256:createHash("sha256").update(bytes).digest("hex"),...result});
@@ -51,6 +52,6 @@ function main() {
   if (!rows.length) throw Error("No matching recordings");
   console.log(rows.length,"recordings matched reference and Tiers 0 through 3");
   if (values.out) writeFileSync(values.out,JSON.stringify({node:process.version,v8:process.versions.v8,
-    compiler:sha256,rounds,memory:rows[0].memory,rows},null,2)+"\n",{mode:0o600});
+    compiler:sha256,rounds,observed:rows[0].observed,memory:rows[0].memory,rows},null,2)+"\n",{mode:0o600});
 }
 if (import.meta.main) main();
