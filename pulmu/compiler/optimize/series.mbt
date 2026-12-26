@@ -11,7 +11,7 @@ pub(all) struct Series {
 }
 
 ///|
-fn same_effect(s : @ir.Step, t : @ir.Step, offset : UInt64) -> Bool {
+pub fn same_effect(s : @ir.Step, t : @ir.Step, offset : UInt64) -> Bool {
   if t.pc != s.pc + offset ||
     t.next != s.next + offset ||
     t.branches != s.branches ||

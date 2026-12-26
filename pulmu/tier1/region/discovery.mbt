@@ -27,7 +27,7 @@ fn Reader::open(self : Reader, pc : UInt64) -> @ir.Image? {
     return Some(image)
   }
   let read = self.query
-  let meta = read(self.root, pc, OPEN)
+  let meta = read(self.root, pc, @profile.OPEN)
   guard meta != 0UL else { return None }
   let length = meta.to_int() & 16383
   let counts = (meta >> 16).to_int() & 65535
@@ -44,9 +44,9 @@ fn Reader::open(self : Reader, pc : UInt64) -> @ir.Image? {
   let image = @ir.Image::new(
     Bytes::from_array(code[:length]),
     base,
-    long_mode=(meta & WIDE) != 0UL,
+    long_mode=(meta & @profile.WIDE) != 0UL,
   )
-  if (meta & RETURNS) != 0UL {
+  if (meta & @profile.RETURNS) != 0UL {
     image.observations.track_returns(many=true)
   }
   for _ in 0..<counts {
@@ -104,24 +104,32 @@ pub fn discover(
   let heat = if reader.visits.get(root) is Some(v) { v.val } else { 0 }
   let sweep = heat == 1 && image.observations.first_sweep(reader.visits)
   for other, cell in reader.visits {
-    if other != root && (sweep || warmed_together(cell.val, heat)) {
+    if other != root && (sweep || @profile.warmed_together(cell.val, heat)) {
       entries.push(other)
     }
   }
-  let at = query(root, root, if sweep { SWEEP_CALLER } else { CALLER })
+  let at = query(
+    root,
+    root,
+    if sweep {
+      @profile.SWEEP_CALLER
+    } else {
+      @profile.CALLER
+    },
+  )
   let continuation = if at != root { Some(at) } else { None }
   let peers = Map([])
   let mut rejoin = None
   fn neighbor(pc : UInt64) -> @ir.Image? {
-    let info = query(root, pc, FETCH)
-    guard (info & PRESENT) != 0UL else { return None }
+    let info = query(root, pc, @profile.FETCH)
+    guard (info & @profile.PRESENT) != 0UL else { return None }
     let base = pc & 0xfffffffffffff000UL
     let visits = info.to_int()
     // Returning to an already compiled caller needs direct evidence of
     // the reverse transition. Merely sharing a generation is insufficient.
     if (continuation == Some(pc) || rejoin == Some(base)) &&
       visits < 0 &&
-      (info & CANDIDATE) != 0UL {
+      (info & @profile.CANDIDATE) != 0UL {
       peers[base] = true
       rejoin = Some(base)
       return reader.open(pc)
@@ -135,7 +143,7 @@ pub fn discover(
     None
   }
   fn leaf(pc : UInt64) -> @ir.Image? {
-    if (query(root, pc, FETCH) & LEAF) != 0UL {
+    if (query(root, pc, @profile.FETCH) & @profile.LEAF) != 0UL {
       reader.open(pc)
     } else {
       None

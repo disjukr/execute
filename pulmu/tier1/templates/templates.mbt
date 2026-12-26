@@ -33,7 +33,7 @@ pub fn Template::matches(self : Template, body : Array[@cfg.Block]) -> Bool {
     }
     for j, s in a.steps {
       let t = b.steps[j]
-      guard same_effect(s, t, delta) else { return false }
+      guard @optimize.same_effect(s, t, delta) else { return false }
       for k, node in s.nodes {
         match node {
           CodeAddress(pc) =>
@@ -73,7 +73,7 @@ fn template_inputs(
     }
     for j, s in a.steps {
       let t = b.steps[j]
-      guard same_effect(s, t, delta) else { return None }
+      guard @optimize.same_effect(s, t, delta) else { return None }
       for k, node in s.nodes {
         match node {
           CodeAddress(pc) =>

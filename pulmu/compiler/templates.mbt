@@ -5,9 +5,9 @@
 /// instantiated functions under the same IDs. Installed links own
 /// their function and argument independently of these search tables.
 priv struct TemplateCache {
-  variants : Array[(@optimize.Template, Bytes, Int32)]
+  variants : Array[(@templates.Template, Bytes, Int32)]
   catalog : Map[(Int32, UInt64, Int32), Array[(Array[@cfg.Block], Int32)]]
-  patterns : Map[(Int32, UInt64, UInt64), Array[@optimize.Pattern]]
+  patterns : Map[(Int32, UInt64, UInt64), Array[@templates.Pattern]]
   mut seq : Int32
 }
 
@@ -28,7 +28,7 @@ let translation_tags : Ref[Bool] = Ref(false)
 /// Include the memory limits and synchronization mode in both keys.
 fn TemplateCache::emit(
   self : TemplateCache,
-  groups : Array[@optimize.Template],
+  groups : Array[@templates.Template],
   image : @ir.Image,
   sharing : Int32,
   maximum : UInt64,
@@ -125,7 +125,7 @@ fn TemplateCache::reuse(
           seen[p.id] = rows
           self.variants.push(
             (
-              @optimize.Template::{
+              @templates.Template::{
                 blocks: p.body,
                 bindings: rows,
                 parameters: p.parameters,
@@ -167,7 +167,7 @@ pub fn template_count(index : Int32) -> Int32 {
 }
 
 ///|
-fn template_entry(group : @optimize.Template, index : Int32) -> UInt64 {
+fn template_entry(group : @templates.Template, index : Int32) -> UInt64 {
   let width = group.blocks.length()
   group.bindings[index / width].origin +
   (group.blocks[index % width].pc - group.blocks[0].pc)

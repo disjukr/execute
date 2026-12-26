@@ -344,7 +344,7 @@ pub fn compile(
     }
   }
   let templates = if bind && (blocks.length() >= 32 || reused) {
-    @optimize.templates(
+    @templates.templates(
       blocks.filter(b => b.pc - session.image.base < 4096UL),
       session.image,
       force=reused,

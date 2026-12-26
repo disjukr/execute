@@ -7,10 +7,10 @@ test "a template field must fit its slot and preserve the instruction's effects"
   }
   let input = image(b"\x48\xb8\x11\x00\x00\x00\x00\x00\x00\x00\xc3")
   let blocks = @cfg.discover(input, [input.base], paged=true)
-  let groups = @optimize.templates(blocks, input, force=true).unwrap()
+  let groups = @templates.templates(blocks, input, force=true).unwrap()
   let (_, pattern) = groups[0].pattern(input, 1).unwrap()
   let scratch = @ir.StepBuffer::new()
-  fn bind(code : Bytes) -> @optimize.Binding? {
+  fn bind(code : Bytes) -> @templates.Binding? {
     pattern.bind(image(code), input.base, scratch)
   }
   assert_true(

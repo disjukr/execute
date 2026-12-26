@@ -1,4 +1,6 @@
 import {
+  "disjukr/pulmu/tier1/templates",
+  "disjukr/pulmu/tier1/region",
   "disjukr/pulmu/x86/fp",
   "disjukr/pulmu/runtime/memory/mmu",
   "disjukr/pulmu/runtime/memory/bounds",

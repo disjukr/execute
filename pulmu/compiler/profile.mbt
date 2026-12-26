@@ -19,7 +19,7 @@ pub fn configure_process(epoch_address : UInt64, cache_offset : Int32) -> Unit {
 ///|
 #export_name("observeBranches")
 pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
-  let plan = @profile.discover(product.entries, read_profile, across~, regroup~)
+  let plan = @region.discover(product.entries, read_profile, across~, regroup~)
   session.input_slot = -1
   session.image = plan.image
   product.observed = Some(plan.observed)

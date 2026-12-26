@@ -98,7 +98,7 @@ pub fn Pattern::bind(
     let t = image.step(s.pc + delta, retain=false, scratch=Some(scratch)) catch {
       _ => return None
     }
-    guard same_effect(s, t, delta) else { return None }
+    guard @optimize.same_effect(s, t, delta) else { return None }
     for k, node in s.nodes {
       match node {
         CodeAddress(addr) =>

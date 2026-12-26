@@ -2,37 +2,39 @@
 
 ///|
 fn sample(root : UInt64, pc : UInt64, field : Int32) -> UInt64 {
-  if field == CALLER {
+  if field == @profile.CALLER {
     return 0x3000UL
   }
-  if field == FETCH {
+  if field == @profile.FETCH {
     return match pc {
-      0x2000UL => PRESENT | 7UL
-      0x2002UL => PRESENT | 4UL
-      0x2004UL => PRESENT | 3UL
-      0x2006UL => PRESENT | 9UL
-      0x3000UL | 0x3002UL | 0x4000UL => PRESENT | CANDIDATE | 0xffffffffUL
-      0x5000UL => PRESENT | CANDIDATE | LEAF | 0xfffffffeUL
+      0x2000UL => @profile.PRESENT | 7UL
+      0x2002UL => @profile.PRESENT | 4UL
+      0x2004UL => @profile.PRESENT | 3UL
+      0x2006UL => @profile.PRESENT | 9UL
+      0x3000UL | 0x3002UL | 0x4000UL =>
+        @profile.PRESENT | @profile.CANDIDATE | 0xffffffffUL
+      0x5000UL =>
+        @profile.PRESENT | @profile.CANDIDATE | @profile.LEAF | 0xfffffffeUL
       _ => 0UL
     }
   }
   if root == pc {
     return match field {
-      OPEN => header(10, true, true, 4, 2)
+      @profile.OPEN => @profile.header(10, true, true, 4, 2)
       0 => 0x909090909090e0ffUL
       1 => 0x90c3UL
-      2 => visit(0, 8)
-      3 => visit(2, 2)
-      4 => visit(4, 1)
-      5 => visit(6, -2)
+      2 => @profile.visit(0, 8)
+      3 => @profile.visit(2, 2)
+      4 => @profile.visit(4, 1)
+      5 => @profile.visit(6, -2)
       6 | 8 => 0UL
       7 => 0x2002UL
       9 => 0x2000UL
       _ => abort("unexpected field")
     }
   }
-  if field == OPEN {
-    header(8, false, false, 0, 0)
+  if field == @profile.OPEN {
+    @profile.header(8, false, false, 0, 0)
   } else {
     0x9090909090909090UL
   }
