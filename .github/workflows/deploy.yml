@@ -24,7 +24,10 @@ jobs:
           persist-credentials: false
 
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
+      - name: Install MoonBit
+        run: bash .github/scripts/setup-moonbit.sh
       - run: pnpm install --frozen-lockfile
+      - run: moon -C pulmu test --target wasm,wasm-gc --deny-warn
 
       - name: Build production output
         env:
@@ -34,7 +37,7 @@ jobs:
         run: |
           pnpm dlx vercel@68.5.0 pull --yes --environment=production --token="$VERCEL_TOKEN"
           pnpm dlx vercel@68.5.0 build --prod --token="$VERCEL_TOKEN"
-          for file in process.wasm process-server.wasm kernelbase.dll i386-kernel32.dll; do
+          for file in process.wasm process-server.wasm pulmu-compiler-worker.js kernelbase.dll i386-kernel32.dll vulkan-1.dll; do
             test -s ".vercel/output/static/execute-runtime/$file"
           done
 

@@ -60,6 +60,10 @@ jobs:
 
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
 
+      - name: Install MoonBit
+        if: ${{ !inputs.check_only }}
+        run: bash .github/scripts/setup-moonbit.sh
+
       - name: Install dependencies
         if: ${{ !inputs.check_only }}
         run: pnpm install --frozen-lockfile
