@@ -161,7 +161,7 @@ test "frame placement excludes PC and values written on a self edge" {
     },
   ]
   let c = Code::new()
-  let dirty = c.plan_slots(blocks, sparse=true)
+  let dirty = c.plan_slots(blocks, sparse=true, profile=None)
   assert_true(dirty[@ir.PC] > 0)
   assert_false(c.in_frame(@ir.PC))
   assert_true(c.in_frame(0))
@@ -170,7 +170,53 @@ test "frame placement excludes PC and values written on a self edge" {
   assert_true(c.in_frame(6))
   assert_false(c.in_frame(11))
   let plain = Code::new()
-  let ordinary = plain.plan_slots(blocks, sparse=false)
+  let ordinary = plain.plan_slots(blocks, sparse=false, profile=None)
   assert_true(ordinary[6] > 0)
   assert_false(plain.in_frame(6))
+}
+
+///|
+test "profiled frame placement changes cold inputs without hiding dirty registers" {
+  let image = @ir.Image::new(
+    b"\x48\x89\xd1\x48\x89\xd1\x48\x89\xde\xeb\xfb\x90", 0UL,
+  )
+  let blocks : Array[@cfg.Block] = [
+    {
+      pc: 0UL,
+      root: true,
+      steps: [image.step(0UL), image.step(3UL)],
+      successors: [6UL],
+    },
+    {
+      pc: 6UL,
+      root: false,
+      steps: [image.step(6UL), image.step(9UL)],
+      successors: [6UL],
+    },
+    { pc: 11UL, root: true, steps: [image.step(11UL)], successors: [], },
+  ]
+  for (size, busiest, cold) in [(2, 128, true), (1, 128, false), (2, 16, false)] {
+    let row : @ir.BlockWeight = {
+      size,
+      visits: 1,
+      taken: 0,
+      samples: 1,
+      slow: false,
+    }
+    let profile = Map([
+      (0UL, row),
+      (6UL, { ..row, size: 2, }),
+      (11UL, { ..row, size: 1, visits: busiest, }),
+    ])
+    let c = Code::new()
+    let dirty = c.plan_slots(blocks, sparse=true, profile=Some(profile))
+    assert_eq(c.in_frame(1), cold)
+    assert_eq(c.in_frame(2), cold)
+    assert_eq(dirty[1], 2)
+    assert_eq(dirty[2], 0)
+    assert_false(c.in_frame(3))
+    assert_false(c.in_frame(6))
+    assert_true(dirty[6] > 0)
+    assert_false(c.in_frame(@ir.PC))
+  }
 }
