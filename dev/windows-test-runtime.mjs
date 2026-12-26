@@ -44,11 +44,11 @@ export function windowsTestPort(value) {
 function sourceKeys(root) {
   const git=(...args)=>execFileSync("git",args,{cwd:root,encoding:"utf8",windowsHide:true});
   const hash=createHash("sha256");
-  hash.update(git("ls-files","--stage","-z","--","vendor/wine","vendor/freetype"));
+  hash.update(git("ls-files","--stage","-z","--","vendor/wine","vendor/unkernel","vendor/freetype"));
   const host=hash.copy();
   // lib/build.js also copies notices from the repository root.
   const inputs=git("ls-files","--cached","--others","--exclude-standard","-z","--",
-    "lib","pulmu","vendor/kwvk","LICENSE","LICENSES","package.json","pnpm-lock.yaml","pnpm-workspace.yaml");
+    "lib","pulmu","LICENSE","LICENSES","package.json","pnpm-lock.yaml","pnpm-workspace.yaml");
   for (const file of inputs.split("\0").filter(Boolean).sort()) {
     const path=join(root,file);
     if (!lstatSync(path,{throwIfNoEntry:false})?.isFile()) continue;
