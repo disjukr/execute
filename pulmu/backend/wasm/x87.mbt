@@ -432,12 +432,24 @@ fn Code::fp_commit(
   }
   for i, id in stage.slots {
     if id >= 0 {
-      let live = i >= 8 - stage.height || (stage.empty & (1 << (2 * i))) == 0
+      let live = (stage.vacant & (1 << (2 * i))) == 0
       c.fp_image(i, id, live)
     }
   }
-  if stage.height != 0 {
-    // Only an intermediate exit can still have temporary pushes.
+  // Popping a register that was live on entry leaves its 80-bit
+  // image observable. Mark all such physical tags empty in one rotation.
+  let popped = stage.vacant & stage.occupied
+  if popped != 0 {
+    c.value(@ir.FTW)
+    c.lit((3 * popped).to_uint64() * 65537UL)
+    c.lit(16UL)
+    c.value(@ir.FSW)
+    c.raw(b"\x42\x0a\x88\x42\x0e\x83\x7d\x88")
+    c.lit(65535UL)
+    c.raw(b"\x83\x84")
+    c.set(VALUE + @ir.FTW)
+  }
+  if (stage.height & 7) != 0 {
     // Update the physical tags before changing TOP. Include all empty
     // cells in the logical rotation just as an individual push would.
     let rotate = Array::makei(16, i => {
@@ -448,7 +460,7 @@ fn Code::fp_commit(
     c.lit(0xc7ffUL)
     c.op(0x83)
     c.value(@ir.FSW)
-    c.lit(stage.height.to_uint64() << 11)
+    c.lit((stage.height & 7).to_uint64() << 11)
     c.op(0x7d)
     c.lit(0x3800UL)
     c.raw(b"\x83\x84")

@@ -100,7 +100,9 @@ fn Snapshot::build(
             if pos != last + 3 {
               start = -1
             }
-            if action is Load(_) && start < 0 {
+            if action
+              is (Load(_) | Sign(_) | Exchange(_) | Arithmetic(_, _, _, _, _)) &&
+              start < 0 {
               start = offset
               begin = pos
             }

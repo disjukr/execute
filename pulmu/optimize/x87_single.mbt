@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// A balanced expression can represent each temporary by a binary32 and
+/// An expression can represent each temporary by a binary32 and
 /// defer TOP, tags and all eight physical register images until the last
 /// operation. Slot numbers are relative to the incoming TOP throughout.
 pub(all) enum SingleValue {
@@ -36,6 +36,7 @@ pub(all) struct SingleStage {
   slots : FixedArray[Int32]
   empty : Int32
   occupied : Int32
+  vacant : Int32
   arithmetic : Bool
   exit : SingleExit
   last : @ir.Step
@@ -50,6 +51,8 @@ priv struct Stack {
   mut height : Int32
   mut empty : Int32
   mut occupied : Int32
+  mut live : Int32
+  mut vacant : Int32
   mut arithmetic : Bool
 }
 
@@ -61,16 +64,45 @@ fn Stack::append_value(s : Stack, v : SingleValue) -> Int32 {
 }
 
 ///|
-/// A cell below the local pushes must be live on entry. It cannot
-/// overlap an initially empty slot, including a previous temporary.
+/// Each even bit represents a physical cell relative to the incoming
+/// TOP. Empty and occupied describe the entry guard. Vacant and live
+/// describe changes made by this expression, including a pop followed
+/// by a new push into the very same physical register.
 fn Stack::slot(s : Stack, i : Int32) -> Int32 {
   let cell = (i - s.height) & 7
-  if i >= s.height {
-    let bit = 1 << (2 * cell)
-    guard (s.empty & bit) == 0 else { return -1 }
+  let bit = 1 << (2 * cell)
+  guard (s.vacant & bit) == 0 else { return -1 }
+  if (s.live & bit) == 0 {
     s.occupied = s.occupied | bit
+    s.live = s.live | bit
   }
   cell
+}
+
+///|
+fn Stack::push_value(s : Stack, v : Int32) -> Bool {
+  let cell = (-s.height - 1) & 7
+  let bit = 1 << (2 * cell)
+  guard (s.live & bit) == 0 else { return false }
+  if (s.vacant & bit) == 0 {
+    s.empty = s.empty | (3 * bit)
+  }
+  s.height += 1
+  s.live = s.live | bit
+  s.vacant = s.vacant & bit.lnot()
+  s.slots[cell] = v
+  true
+}
+
+///|
+fn Stack::pop_value(s : Stack) -> Bool {
+  let cell = s.slot(0)
+  guard cell >= 0 else { return false }
+  let bit = 1 << (2 * cell)
+  s.live = s.live & bit.lnot()
+  s.vacant = s.vacant | bit
+  s.height -= 1
+  true
 }
 
 ///|
@@ -125,7 +157,10 @@ pub fn single_x87(
 ) -> (Int32, SingleExpression)? {
   guard first >= 0 && first + 1 < parts.length() else { return None }
   let start = parts[first].start
-  guard steps[start].x87 is Some((Load(_), _)) else { return None }
+  guard steps[start].x87
+    is Some((Load(_) | Sign(_) | Exchange(_) | Arithmetic(_, _, _, _, _), _)) else {
+    return None
+  }
   let s : Stack = {
     values: [],
     slots: FixedArray::make(8, -1),
@@ -133,10 +168,11 @@ pub fn single_x87(
     height: 0,
     empty: 0,
     occupied: 0,
+    live: 0,
+    vacant: 0,
     arithmetic: false,
   }
   let stages : Array[SingleStage] = []
-  let mut complete = 0
   let mut wide = false
   for i = first; i < parts.length() && i < first + 12; i = i + 1 {
     let index = start + i - first
@@ -156,19 +192,10 @@ pub fn single_x87(
       step.x87 is Some((op, opcode)) else {
       break
     }
-    if s.height == 0 && !(op is Load(_)) {
-      break
-    }
     let exit = match op {
       Load(arg) => {
         let v = s.argument(step, arg)
-        guard v >= 0 && s.height < 8 else { break }
-        s.height += 1
-        let cell = 8 - s.height
-        let mask = 3 << (2 * cell)
-        guard (mask & s.occupied) == 0 else { break }
-        s.empty = s.empty | mask
-        s.slots[cell] = v
+        guard v >= 0 && s.push_value(v) else { break }
         continue
       }
       Exchange(j) => {
@@ -196,9 +223,8 @@ pub fn single_x87(
         s.arithmetic = true
         let (left, right) = if reverse { (b, a) } else { (a, b) }
         s.slots[s.slot(dst)] = s.append_value(Calculate(kind, left, right))
-        if pop {
-          s.height -= 1
-          guard s.height > 0 else { break }
+        if pop && !s.pop_value() {
+          break
         }
         continue
       }
@@ -207,28 +233,33 @@ pub fn single_x87(
         let a = s.read(0)
         guard cell >= 0 && a >= 0 else { break }
         s.slots[cell] = a
-        if pop {
-          s.height -= 1
+        if pop && !s.pop_value() {
+          break
         }
-        if s.height != 0 {
+        if s.height > 0 {
           continue
         }
         Pop
       }
       Store(Real(_, fmt), pop, false) if fmt is (@fp.F32 | @fp.F64) => {
         let addr = data_address(step)
-        guard s.height > 0 && addr >= 0 else { break }
         let v = s.read(0)
-        if pop {
-          s.height -= 1
+        guard v >= 0 && addr >= 0 else { break }
+        if pop && !s.pop_value() {
+          break
         }
         Write(addr, fmt, v)
       }
       Compare(arg, n, _, integer) => {
         let a = s.read(0)
         let b = s.argument(step, arg)
-        guard s.height == n && a >= 0 && b >= 0 else { break }
-        s.height = 0
+        guard a >= 0 && b >= 0 else { break }
+        if n > 0 && !s.pop_value() {
+          break
+        }
+        if n == 2 && !s.pop_value() {
+          break
+        }
         Test(a, b, integer)
       }
       _ => break
@@ -240,23 +271,18 @@ pub fn single_x87(
       slots: s.slots.copy(),
       empty: s.empty,
       occupied: s.occupied,
+      vacant: s.vacant,
       arithmetic: s.arithmetic,
       exit,
       last: step,
       opcode,
     })
-    if s.height == 0 {
-      complete = stages.length()
-    }
     if !(exit is Write(_, _, _)) || stages.length() == 4 {
       break
     }
   }
-  guard complete > 0 else { return None }
-  while stages.length() > complete {
-    ignore(stages.pop())
-  }
-  let last = stages[complete - 1]
+  guard !stages.is_empty() else { return None }
+  let last = stages[stages.length() - 1]
   while s.values.length() > last.limit {
     ignore(s.values.pop())
   }

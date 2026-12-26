@@ -1363,7 +1363,7 @@ pub fn emit(
             parameters == 0 &&
             motion is None &&
             known is None &&
-            block.steps[fragment.start].x87 is Some((Load(_), _)) &&
+            block.steps[fragment.start].x87 is Some(_) &&
             @optimize.single_x87(block.steps, parts, i, x87~)
             is Some((until, plan)) {
             c.fp_expression(plan, depth, block.steps, fragment.start)
