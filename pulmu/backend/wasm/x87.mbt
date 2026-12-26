@@ -258,9 +258,9 @@ fn Code::fp_number(c : Code, id : Int32) -> Unit {
 }
 
 ///|
-fn Code::fp_magnitude(c : Code, id : Int32) -> Unit {
+fn Code::fp_magnitude(c : Code, id : Int32, double~ : Bool = false) -> Unit {
   c.value(FP_VALUE + id)
-  c.lit(0x7fffffffUL)
+  c.lit(if double { 0x7fffffffffffffffUL } else { 0x7fffffffUL })
   c.op(0x83)
 }
 
@@ -296,8 +296,24 @@ fn Code::fp_normal(c : Code, id : Int32, product : (Int32, Int32?)?) -> Unit {
 }
 
 ///|
-/// Push an exact binary32 encoding from the logical, extended register.
-fn Code::fp_source(c : Code, i : Int32) -> Unit {
+/// For normal binary64 values and signed zero, the extended image is
+/// exact. Denormals, infinities and NaNs still use the x87 helper.
+fn Code::fp_double_input(c : Code, i : Int32) -> Unit {
+  c.fp_magnitude(i, double=true)
+  c.tee(c.slot(FP_TEMP))
+  c.lit(0x0010000000000000UL)
+  c.op(0x7d)
+  c.lit(0x7fe0000000000000UL)
+  c.op(0x5a)
+  c.value(FP_TEMP)
+  c.raw(b"\x50\x45\x71\x0d\x00")
+}
+
+///|
+/// Require an exact encoding of the logical, extended input. Reject
+/// a missing integer bit, any discarded fraction or a biased exponent
+/// outside the selected normal range before testing the sign.
+fn Code::fp_source(c : Code, i : Int32, double : Bool) -> Unit {
   let sig = @ir.ST + 2 * i
   c.value(sig + 1)
   c.lit(32767UL)
@@ -308,32 +324,38 @@ fn Code::fp_source(c : Code, i : Int32) -> Unit {
   c.lit(0UL)
   c.op(0x05)
   c.value(sig)
-  c.lit(0x800000ffffffffffUL)
+  c.lit(if double { 0x80000000000007ffUL } else { 0x800000ffffffffffUL })
   c.op(0x83)
   c.lit(0x8000000000000000UL)
   c.op(0x52)
   c.value(FP_TEMP)
-  c.lit(16257UL)
+  c.lit(if double { 15361UL } else { 16257UL })
   c.op(0x7d)
-  c.lit(254UL)
+  c.lit(if double { 2046UL } else { 254UL })
   c.raw(b"\x5a\x72\x0d\x01")
   c.value(FP_TEMP)
-  c.lit(16256UL)
-  c.raw(b"\x7d\x42\x17\x86")
+  c.lit(if double { 15360UL } else { 16256UL })
+  c.op(0x7d)
+  c.lit(if double { 52UL } else { 23UL })
+  c.op(0x86)
   c.value(sig)
-  c.raw(b"\x42\x28\x88")
-  c.lit(0x7fffffUL)
+  c.lit(if double { 11UL } else { 40UL })
+  c.op(0x88)
+  c.lit(if double { 0xfffffffffffffUL } else { 0x7fffffUL })
   c.raw(b"\x83\x84\x0b")
   c.value(sig + 1)
   c.lit(32768UL)
-  c.raw(b"\x83\x42\x10\x86\x84")
+  c.op(0x83)
+  c.lit(if double { 48UL } else { 16UL })
+  c.raw(b"\x86\x84")
 }
 
 ///|
-fn Code::fp_convert(c : Code, fmt : Int32, bits : Int32) -> Unit {
+fn Code::fp_convert(c : Code, fmt : Int32, bits : Int32, double : Bool) -> Unit {
   c.value(bits)
   match fmt {
     @fp.F32 => ()
+    @fp.F64 if double => ()
     @fp.F64 => {
       // Reject a changed NaN payload, signed zero or fraction before
       // checking the narrowed exponent. No host rounding mode is used.
@@ -348,7 +370,7 @@ fn Code::fp_convert(c : Code, fmt : Int32, bits : Int32) -> Unit {
       c.op(0xa7)
       if fmt == @fp.I16 {
         c.op(0xc1)
-      } else {
+      } else if !double {
         // [-2^24, 2^24] has no holes in binary32.
         c.lit(0x1000000UL)
         c.raw(b"\xa7\x6a")
@@ -357,7 +379,7 @@ fn Code::fp_convert(c : Code, fmt : Int32, bits : Int32) -> Unit {
         c.value(bits)
         c.op(0xa7)
       }
-      c.raw(b"\xb2\xbc\xad")
+      c.raw(if double { b"\xb7\xbd" } else { b"\xb2\xbc\xad" })
     }
   }
 }
@@ -392,28 +414,44 @@ fn Code::fp_result(
   i : Int32,
   v : @optimize.SingleValue,
   loaded : Bool,
+  double : Bool,
 ) -> Unit {
   let slot = c.slot(FP_VALUE + i)
   match v {
-    Source(cell) => c.fp_source(cell)
-    Number(n) => c.lit(n)
+    Source(cell) => c.fp_source(cell, double)
+    Number(n) => {
+      c.lit(n)
+      if double {
+        c.raw(b"\xa7\xbe\xbb\xbd")
+      }
+    }
     Sign(arg, abs) => {
       c.value(FP_VALUE + arg)
-      c.lit(if abs { 0x7fffffffUL } else { 0x80000000UL })
+      let sign = if double { 0x8000000000000000UL } else { 0x80000000UL }
+      c.lit(if abs { sign - 1UL } else { sign })
       c.op(if abs { 0x83 } else { 0x85 })
     }
     Memory(step, addr, fmt) => {
       if !loaded {
         c.fp_memory(step, addr, fmt, false)
       }
-      c.fp_convert(fmt, if loaded { FP_VALUE + i } else { FP_BITS })
+      c.fp_convert(fmt, if loaded { FP_VALUE + i } else { FP_BITS }, double)
     }
     Calculate(op, left, right) => c.fp_calculation(op, left, right)
   }
   c.set(slot)
   match v {
-    Memory(_, _, fmt) if fmt == @fp.F32 || fmt == @fp.F64 =>
+    Memory(_, _, @fp.F64) if double => c.fp_double_input(i)
+    Memory(_, _, @fp.F32 | @fp.F64) => {
       c.fp_normal(i, None)
+      if double {
+        // Reject non-normal m32 operands before widening. A subnormal
+        // could otherwise lose its denormal-operand exception.
+        c.fp_number(i)
+        c.raw(b"\xbb\xbd")
+        c.set(slot)
+      }
+    }
     Calculate(@fp.MUL, left, right) => c.fp_normal(i, Some((left, Some(right))))
     Calculate(@fp.DIV, left, _) => c.fp_normal(i, Some((left, None)))
     Calculate(_, _, _) => c.fp_normal(i, None)
@@ -471,26 +509,36 @@ fn Code::fp_guard(c : Code, plan : @optimize.SingleStage) -> Unit {
 ///|
 /// Restore the exact 80-bit image, even of a newly emptied cell. A
 /// subsequent FXSAVE or MMX instruction can observe both words.
-fn Code::fp_image(c : Code, i : Int32, id : Int32, live : Bool) -> Unit {
+fn Code::fp_image(
+  c : Code,
+  i : Int32,
+  id : Int32,
+  live : Bool,
+  double : Bool,
+) -> Unit {
   let slot = VALUE + @ir.ST + i * 2
-  c.fp_magnitude(id)
+  c.fp_magnitude(id, double~)
   c.set(c.slot(FP_TEMP))
   c.value(FP_VALUE + id)
-  c.lit(0x800000UL)
-  c.raw(b"\x84\x42\x28\x86")
+  c.lit(if double { 0x10000000000000UL } else { 0x800000UL })
+  c.op(0x84)
+  c.lit(if double { 11UL } else { 40UL })
+  c.op(0x86)
   c.lit(0UL)
   c.value(FP_TEMP)
   c.raw(b"\x50\x45\x1b")
   c.set(slot)
   c.value(FP_TEMP)
-  c.raw(b"\x42\x17\x88")
-  c.lit(16256UL)
+  c.lit(if double { 52UL } else { 23UL })
+  c.op(0x88)
+  c.lit(if double { 15360UL } else { 16256UL })
   c.op(0x7c)
   c.lit(0UL)
   c.value(FP_TEMP)
   c.raw(b"\x50\x45\x1b")
   c.value(FP_VALUE + id)
-  c.raw(b"\x42\x10\x88")
+  c.lit(if double { 48UL } else { 16UL })
+  c.op(0x88)
   c.lit(0x8000UL)
   c.raw(b"\x83\x84")
   c.set(slot + 1)
@@ -522,17 +570,26 @@ fn Code::fp_compare(
   left : Int32,
   right : Int32,
   integer : Bool,
+  double : Bool,
 ) -> Unit {
-  fn condition(op : Int32) -> Unit {
-    c.fp_number(left)
-    c.fp_number(right)
-    c.op(op)
+  fn condition(single_op : Int32, double_op : Int32) -> Unit {
+    if double {
+      c.value(FP_VALUE + left)
+      c.op(0xbf)
+      c.value(FP_VALUE + right)
+      c.op(0xbf)
+      c.op(double_op)
+    } else {
+      c.fp_number(left)
+      c.fp_number(right)
+      c.op(single_op)
+    }
     c.op(0xad)
   }
   if integer {
-    condition(0x5d)
+    condition(0x5d, 0x63)
     c.set(VALUE + @ir.CF)
-    condition(0x5b)
+    condition(0x5b, 0x61)
     c.set(VALUE + @ir.ZF)
     for f in [@ir.PF, @ir.OF, @ir.SF, @ir.AF] {
       c.lit(0UL)
@@ -542,9 +599,9 @@ fn Code::fp_compare(
     c.value(@ir.FSW)
     c.lit(0xb8ffUL)
     c.op(0x83)
-    condition(0x5d)
+    condition(0x5d, 0x63)
     c.raw(b"\x42\x08\x86\x84")
-    condition(0x5b)
+    condition(0x5b, 0x61)
     c.raw(b"\x42\x0e\x86\x84")
     c.set(VALUE + @ir.FSW)
   }
@@ -608,6 +665,7 @@ fn Code::fp_commit(
   c : Code,
   stage : @optimize.SingleStage,
   address : Int32?,
+  double : Bool,
 ) -> Unit {
   if !(stage.exit is Test(_, _, false)) {
     c.value(@ir.FSW)
@@ -624,7 +682,7 @@ fn Code::fp_commit(
   for i, id in stage.slots {
     if id >= 0 {
       let live = (stage.vacant & (1 << (2 * i))) == 0
-      c.fp_image(i, id, live)
+      c.fp_image(i, id, live, double)
     }
   }
   // A register written by FST may have had any tag on entry. Only a
@@ -681,6 +739,7 @@ fn Code::fp_expression(
   steps : Array[@ir.Step],
   start : Int32,
 ) -> Int32 {
+  let double = plan.double_transfers()
   let mut shared_reads = 0
   c.held = false
   c.vector_count = 0
@@ -718,7 +777,7 @@ fn Code::fp_expression(
         shared_reads += span.loads.length() - 1
         loaded = c.fp_read_span(step, id, span)
       }
-      c.fp_result(i, v, i <= loaded)
+      c.fp_result(i, v, i <= loaded, double)
       if v is Memory(_, _, _) {
         memory = Some(FP_ADDRESS)
       }
@@ -732,7 +791,7 @@ fn Code::fp_expression(
           }
           let trunc = stage.last.x87 is Some((Store(_, _, true), _))
           c.fp_integer(id, fmt, trunc)
-        } else if fmt == @fp.F64 {
+        } else if fmt == @fp.F64 && !double {
           c.fp_number(id)
           c.raw(b"\xbb\xbd")
         } else {
@@ -742,7 +801,7 @@ fn Code::fp_expression(
         c.fp_memory(stage.last, addr, fmt, true)
         memory = Some(FP_ADDRESS)
       }
-      Test(left, right, integer) => c.fp_compare(left, right, integer)
+      Test(left, right, integer) => c.fp_compare(left, right, integer, double)
       Finish | Rounded(_, _, _, _) => ()
     }
     if @ir.x87_observation() {
@@ -761,14 +820,14 @@ fn Code::fp_expression(
     }
   }
   let final_stage = plan.stages[last]
-  c.fp_commit(final_stage, memory)
+  c.fp_commit(final_stage, memory, double)
   if final_stage.exit is Write(_, _, _) {
     c.check_alias(depth + last + 2)
   }
   c.with_index(0x0c, last + 1)
   for i = last - 1; i >= 0; i = i - 1 {
     c.op(0x0b)
-    c.fp_commit(plan.stages[i], Some(saved))
+    c.fp_commit(plan.stages[i], Some(saved), double)
     c.value(changed)
     c.set(ALIAS)
     c.check_alias(depth + i + 2)

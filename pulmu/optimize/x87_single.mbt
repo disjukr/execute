@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// An expression can represent each temporary by a binary32 and
+/// An expression can represent each temporary in a local and
 /// defer TOP, tags and all eight physical register images until the last
 /// operation. Slot numbers are relative to the incoming TOP throughout.
 pub(all) enum SingleValue {
@@ -438,4 +438,15 @@ pub fn single_reads(
   } else {
     None
   }
+}
+
+///|
+/// A transfer or comparison need not narrow its inputs to binary32.
+/// Every signed dword is exact in binary64. Restrict this representation
+/// to expressions with no rounded result, including intermediate stores.
+pub fn SingleExpression::double_transfers(plan : SingleExpression) -> Bool {
+  plan.stages.all(s => {
+    !s.arithmetic && s.exit is (Write(_, @fp.F64, _) | Finish | Test(_, _, _))
+  }) &&
+  plan.values.any(v => v is (Source(_) | Memory(_, _, @fp.I32 | @fp.F64)))
 }
