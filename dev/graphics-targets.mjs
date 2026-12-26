@@ -10,12 +10,13 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {sampleAio, createAioDriver} from "./aio-gui.mjs";
+import {installDriveClock, receiveDriveClock, readRaceHud} from "./trackmania-clock.mjs";
 import {sampleSolo, createSoloDriver, SoloDriveError} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 import {prepareEngine, promotionsEnabled} from "./bench-cpu.mjs";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
-  "tm-engine":{type:"string"},"trace-pulmu":{type:"boolean"},
+  "tm-fixed-step":{type:"boolean"},"tm-engine":{type:"string"},"trace-pulmu":{type:"boolean"},
   "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},"tm-steer":{type:"boolean"},...Object.fromEntries(
   ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","system-dir","tm-frame-ms","tm-drive-ms","tm-openings","tm-system-config"].map(name=>[name,{type:"string"}]))}});
 const interactive=!!values.interactive;
@@ -43,18 +44,21 @@ if (solo && target!=="tm") throw Error("--tm-solo requires --tm FILE");
 const realTime=!!values["tm-real-time"];
 if (realTime && (!solo || values["tm-frame-ms"]!==undefined))
   throw Error("--tm-real-time requires solo or interactive TrackMania without --tm-frame-ms");
-const frameMs=values["tm-frame-ms"]===undefined ? undefined : Number(values["tm-frame-ms"]);
+const fixed=!!values["tm-fixed-step"];
+const frameMs=values["tm-frame-ms"]===undefined ? (fixed ? 40 : undefined) : Number(values["tm-frame-ms"]);
 if (frameMs!==undefined && (!solo || !Number.isFinite(frameMs) || frameMs<1 || frameMs>1000))
   throw Error("--tm-frame-ms requires --tm-solo, --tm-roundtrip or interactive --tm, and a frame budget between 1 and 1000 ms");
 const limit=solo ? 3600000 : 600000;
 const timeout=Number(values.timeout ?? (solo ? 1500000 : gui ? 120000 : target==="chess" ? 150000 : 30000));
 if (!Number.isInteger(timeout) || timeout<1000 || timeout>limit) throw Error("Expected timeout in ms between 1000 and "+limit);
-const driveMs=Number(values["tm-drive-ms"] ?? 0);
-if (values["tm-drive-ms"]!==undefined && (!solo || interactive || !Number.isInteger(driveMs) || driveMs<1000 || driveMs>=timeout))
+const driveMs=Number(values["tm-drive-ms"] ?? (fixed ? Math.min(300000,timeout-1) : 0));
+if ((fixed || values["tm-drive-ms"]!==undefined) && (!solo || interactive || !Number.isInteger(driveMs) || driveMs<1000 || driveMs>=timeout))
   throw Error("--tm-drive-ms requires automated solo driving for at least 1000 ms and less than the timeout");
-const openings=values["tm-openings"]===undefined ? undefined : Number(values["tm-openings"]);
+const openings=values["tm-openings"]===undefined ? (fixed ? 1 : undefined) : Number(values["tm-openings"]);
 if (openings!==undefined && (!driveMs || !Number.isSafeInteger(openings) || openings<1))
   throw Error("--tm-openings requires a positive start count and --tm-drive-ms as the limit per start");
+if (fixed && (frameMs!==40 || realTime || !solo || interactive))
+  throw Error("--tm-fixed-step requires an automated solo drive with a 40 ms frame budget");
 const steer=!!values["tm-steer"] || openings!==undefined;
 if (steer && !driveMs) throw Error("--tm-steer requires --tm-drive-ms");
 const systemConfig=values["tm-system-config"];
@@ -150,6 +154,15 @@ for (const dir of ["assets","assets/d3d11","assets/directwrite","demo"]) {
 if (engine) for (const [name,bytes] of engine.override) {
   if (!files.has("assets/"+name)) throw Error("Missing benchmark asset "+name);
   files.set("assets/"+name,bytes);
+}
+// The fixed-step clock is installed only in this server's in-memory
+// copy of the services script. It cannot affect a normal game launch.
+const clockChannel=fixed && randomUUID();
+if (fixed) {
+  const path="assets/process-services.js";
+  const source=files.get(path);
+  files.set(path,Buffer.concat([typeof source==="string"?readFileSync(source):source,
+    Buffer.from("\n;("+installDriveClock.toString()+")("+JSON.stringify(clockChannel)+");\n")]));
 }
 const prefix="/"+randomUUID()+"/";
 const server=createServer((req,res)=>{
@@ -312,12 +325,16 @@ async function run(call) {
   }
   const url=guestUrl();
   const report={target,api,sha256,systemConfigSha256,d3d9FrameBudgetMs:realTime ? false : frameMs ?? (solo ? "auto" : undefined),localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
-  if (engine) {
-    report.engine=engine.config;
+  if (engine || fixed) {
+    report.engine=engine?.config;
     report.detailed=detailed;
-    report.inputs={driveMs,steer,openings,roundtrip};
+    report.inputs={driveMs,steer,openings,roundtrip,fixed};
   }
-  const driver=solo && createSoloDriver(call,capture,report,sleep,driveMs,steer,openings);
+  if (fixed) await call("Page.enable");
+  if (fixed) await call("Page.addScriptToEvaluateOnNewDocument",{
+    source:"("+receiveDriveClock.toString()+")("+JSON.stringify(clockChannel)+","+readRaceHud.toString()+")",
+  });
+  const driver=solo && createSoloDriver(call,capture,report,sleep,driveMs,steer,openings,fixed);
   if (steer) {
     driveFrame=driver.frame;
     await call("Runtime.enable");

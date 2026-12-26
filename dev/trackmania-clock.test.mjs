@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MIT
+import assert from "node:assert/strict";
+import test from "node:test";
+import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
+import {installDriveClock, receiveDriveClock, readRaceHud} from "./trackmania-clock.mjs";
+
+function clockFixture() {
+  const src=readFileSync(new URL("../lib/browser/frame-clock.js",import.meta.url),"utf8");
+  let control;
+  const api=runInNewContext(src+"\n;("+installDriveClock.toString()+")('sample');"+
+    "({createFrameClock,frameClockTime,updateFrameClock})",{
+      postMessage(data) { control=structuredClone(data.control); },
+    });
+  const server=api.createFrameClock(40),client=structuredClone(server);
+  return {
+    control,
+    present:(now,active=true)=>api.updateFrameClock(server,now,active),
+    time:now=>api.frameClockTime(client,now),
+  };
+}
+
+test("the isolated A01 clock advances one step per successful present and resumes normal pacing",()=>{
+  const {control,present,time}=clockFixture();
+  present(500);
+  assert.equal(time(604),541);
+  Atomics.store(control,0,1);
+  present(604);
+  assert.equal(time(1000),541);
+  assert.equal(time(300),541);
+  present(2000);
+  assert.equal(time(2050),581);
+  Atomics.store(control,3,60);
+  present(2100);
+  assert.equal(time(2200),641);
+  present(2400);
+  assert.equal(time(3500),681);
+  assert.equal(Atomics.load(control,1),4);
+  assert.equal(Atomics.load(control,2),0);
+  Atomics.store(control,0,0);
+  present(3600);
+  assert.equal(time(3704),722);
+  present(3704,false);
+  assert.equal(time(4000),1018);
+});
+
+test("a clock-dependent wait breaks out and invalidates the drive",()=>{
+  const {control,present,time}=clockFixture();
+  Atomics.store(control,0,1);
+  present(100);
+  assert.equal(time(8100),100);
+  assert.equal(Atomics.load(control,2),0);
+  assert.equal(time(8500),500);
+  assert.equal(Atomics.load(control,2),1);
+  present(8600);
+  assert.equal(time(8704),641);
+});
+
+test("the HUD reader distinguishes zero, blank, one and malformed segmented digits",()=>{
+  const points=new Set();
+  const light=(x,y)=>points.has(Math.round(x)+":"+y);
+  const draw=(x,pattern,small=false)=>{
+    const dx=small?3.3:8.7;
+    const [a,b,c,d,e]=small?[747,750,753,756,759]:[769,775,783,791,798];
+    const leds=[[x,a],[x+dx,b],[x+dx,d],[x,e],[x-dx,d],[x-dx,b],[x,c]];
+    for (const i of pattern) points.add(leds[i].map(Math.round).join(":"));
+  };
+  assert.deepEqual(readRaceHud(light),{timeMs:null,speed:null,distance:null});
+  draw(563.5,"012345");
+  draw(602,"012345");
+  draw(630,"0123456");
+  draw(669.5,"012345");
+  draw(698,"012345");
+  draw(1209.5,"12");
+  draw(1238,"01236");
+  draw(1200.8,"12",true);
+  draw(1212.1,"01346",true);
+  draw(1223.3,"01236",true);
+  assert.deepEqual(readRaceHud(light),{timeMs:8000,speed:13,distance:123});
+  draw(1181,"6");
+  assert.equal(readRaceHud(light).speed,null);
+  points.clear();
+  points.add("550:783");
+  points.add("552:783");
+  draw(573.5,"012345");
+  draw(612,"012345");
+  draw(640,"01346");
+  draw(679.5,"1256");
+  draw(708,"012");
+  assert.equal(readRaceHud(light).timeMs,-2470);
+});
+
+test("the server control joins only its own page and aligns once before the start",()=>{
+  const control=new Int32Array(new SharedArrayBuffer(16));
+  let received=0;
+  class Worker extends EventTarget {}
+  const window={Worker};
+  const server="https://example.test/server-worker.js";
+  runInNewContext("("+receiveDriveClock.toString()+")('local',null)",{
+    Worker,window,URL,document:{baseURI:server},
+  });
+  const deliver=(worker,kind)=>{
+    worker.dispatchEvent(Object.assign(new Event("message"),{data:{kind,control}}));
+  };
+  const client=new window.Worker(server);
+  client.addEventListener("message",()=>received++);
+  deliver(new window.Worker("cpu-worker.js"),"local");
+  deliver(client,"other");
+  assert.equal(received,1);
+  assert.equal(window.driveClock,undefined);
+  deliver(client,"local");
+  assert.equal(received,1);
+  assert.equal(window.driveClock,control);
+  deliver(client,"local");
+  assert.equal(received,2);
+  window.raceHud=timeMs=>({timeMs});
+  control[0]=1;
+  control[1]=7;
+  window.alignCountdown(-2530);
+  control[1]=9;
+  window.alignCountdown(-2490);
+  assert.equal(control[3],0);
+  control[1]=10;
+  window.alignCountdown(null);
+  window.alignCountdown(-2470);
+  assert.equal(control[3],70);
+  assert.equal(control[0],2);
+  control[3]=0;
+  window.alignCountdown(-2470);
+  assert.equal(control[3],0);
+  control[0]=1;
+  window.alignCountdown(-2400);
+  control[1]+=3;
+  window.alignCountdown(-2280);
+  assert.equal(control[3],0);
+  assert.equal(control[0],2);
+});

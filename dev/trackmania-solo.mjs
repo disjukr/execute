@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
+import {driveSimulation} from "./trackmania-clock.mjs";
+
 // Only used with a local Nations Forever installation. This function
 // is serialized into the page and must not capture Node or module bindings.
 export function sampleSolo(canvas,rect) {
+  if (window.alignCountdown) window.alignCountdown(canvas);
   const scratch=window.soloSample??=document.createElement("canvas");
   if (scratch.width!==790 || scratch.height!==503) {
     scratch.width=790;
@@ -42,6 +45,7 @@ export function sampleSolo(canvas,rect) {
     road.push((rgb[i]+rgb[i+1]*2+rgb[i+2])>>2);
   }
   return {
+    clockStalled:window.driveClock && Atomics.load(window.driveClock,2)!==0,
     road,rect:[rect.x,rect.y,rect.width,rect.height],
     // Buttons alone can also be present in a loading overlay. Look for
     // each menu's own banner, panel and controls in client coordinates.
@@ -78,9 +82,10 @@ export function sampleSolo(canvas,rect) {
 // interval ending before the jump so later stalls or collisions cannot
 // improve the comparison.
 const openingFrames=68;
-const steering=new Map([[11,39],[19,-39],[21,37],[27,-37],[51,37],[57,-37],[68,39],[72,-39]]);
-// Finish the last turn and its key release before restarting the race.
-const restartFrame=80;
+const regularSteering=new Map([[11,39],[19,-39],[21,37],[27,-37],[51,37],[57,-37],[68,39],[72,-39]]);
+// Sample both endpoints of a 6.4 s interval beginning 1.6 s into the race.
+const fixedSteering=new Map([[7,39],[14,-39],[17,37],[23,-37],[49,39],[66,-39],[68,37],[86,-37]]);
+const fixedFrames=161;
 
 function frameGaps(frames) {
   const gaps=frames.slice(1).map((t,i)=>t-frames[i]).sort((a,b)=>a-b);
@@ -90,19 +95,38 @@ function frameGaps(frames) {
 
 // Measure copies to the driving window's canvas. Game ticks can be paced
 // and the 100 ms menu probe can miss frames. Neither measures delivery.
-async function measureDrive(call,duration,sleep,steer,limit) {
+async function measureDrive(call,duration,sleep,steer,limit,steering,restartFrame,fixed) {
   const start=await call("Runtime.evaluate",{expression:`(() => {
     const canvas=document.querySelector(".execute-window canvas");
     const ctx=canvas.getContext("2d");
     const draw=ctx.drawImage;
-    const frames=[];
+    const frames=[],samples=[];
+    const control=${fixed} && window.driveClock;
+    let adjustment=0;
     const cap=${limit ? restartFrame : 0};
     const turns=new Set(${JSON.stringify(steer ? [...steering.keys()] : [])});
     const first=performance.now();
     ctx.drawImage=function(image,...args) {
       const result=draw.call(this,image,...args);
       if ((!cap || frames.length<cap) && image instanceof ImageBitmap && this.globalCompositeOperation==="copy" && canvas.isConnected) {
-        frames.push(performance.now()-first);
+        const presented=performance.now()-first;
+        if (control) {
+          if (Atomics.load(control,2)) { window.drivePresented(String(cap)); return result; }
+          const hud=window.raceHud(canvas);
+          if (!frames.length) {
+            if (hud.timeMs===null) return result;
+            if (hud.timeMs<1600) {
+              const partial=(1600-hud.timeMs)%40;
+              if (partial && !adjustment) {
+                Atomics.store(control,3,40+partial);
+                adjustment=partial;
+              }
+              return result;
+            }
+          }
+          samples.push({...hud,tick:Atomics.load(control,1),presented});
+        }
+        frames.push(presented);
         if (turns.has(frames.length) || frames.length===cap) window.drivePresented(String(frames.length));
       }
       return result;
@@ -113,7 +137,8 @@ async function measureDrive(call,duration,sleep,steer,limit) {
       delete window.stopDriveMeter;
       // Inspect the final screen only after the interval has ended.
       const qualityPrompt=(${sampleSolo.toString()})(canvas,canvas.getBoundingClientRect()).qualityPrompt;
-      return {elapsedMs,frames,width:canvas.width,height:canvas.height,qualityPrompt};
+      return {elapsedMs,frames,width:canvas.width,height:canvas.height,qualityPrompt,
+        samples,adjustment,stalled:control && !!Atomics.load(control,2)};
     };
   })()`});
   if (start.exceptionDetails) throw Error(start.exceptionDetails.exception?.description);
@@ -134,6 +159,15 @@ async function measureDrive(call,duration,sleep,steer,limit) {
     result.opening={frames:openingFrames,elapsedMs:span,fps:1000*(openingFrames-1)/span,
       ...frameGaps(frames.slice(0,openingFrames))};
   }
+  if (fixed) {
+    const {samples,stalled}=end.result.value;
+    const sim=result.simulation=driveSimulation(samples,stalled);
+    sim.adjustment=end.result.value.adjustment;
+    if (sim.rate) {
+      result.elapsedMs=sim.wallMs;
+      result.fps=(samples.length-1)*1000/sim.wallMs;
+    }
+  }
   return result;
 }
 
@@ -143,7 +177,9 @@ export class SoloDriveError extends Error {}
 
 // Use only ordinary mouse and keyboard events. Retry only while the same
 // control is visible. A slow frame can consume a click before a menu is live.
-export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false,openings) {
+export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false,openings,fixed=false) {
+  const restartFrame=fixed ? fixedFrames : 80;
+  const steering=fixed ? fixedSteering : regularSteering;
   const stages=report.stages={};
   const runs=openings && (report.openings=[]);
   let attempt=stages,limit;
@@ -192,6 +228,9 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
   }
   async function release() {
     await pending;
+    if (held && fixed) await call("Runtime.evaluate",{
+      expression:"Atomics.store(window.driveClock,0,0); Atomics.store(window.driveClock,3,0)",
+    });
     if (held) await key("ArrowUp","ArrowUp",38,false);
     held=false;
     if (turnKey) await key(turnKey.name,turnKey.name,turnKey.value,false);
@@ -204,6 +243,7 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
   }
   async function step({solo:s,ms,changed}) {
     if (!s) return;
+    if (fixed && s.clockStalled) throw new SoloDriveError("A01 simulation clock stalled");
     if (s.qualityPrompt && stages.opponents) {
       await release();
       return interrupted();
@@ -242,6 +282,12 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
         // A delayed Delete may leave the previous race visible. Wait for
         // the distance counter to go back to its single starting digit.
         if (runs?.length && s.distance>3) return;
+        if (fixed) {
+          const result=await call("Runtime.evaluate",{
+            expression:"window.driveClock && Atomics.store(window.driveClock,0,1)",returnByValue:true,
+          });
+          if (result.result?.value!==1) throw new SoloDriveError("A01 clock was not attached");
+        }
         await key("ArrowUp","ArrowUp",38,true);
         held=true;
         await record("start",ms,attempt);
@@ -257,9 +303,16 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
         try {
           if (driveMs) {
             if (runs) limit=new AbortController();
-            report.drive=await measureDrive(call,driveMs,sleep,steer,limit);
+            report.drive=await measureDrive(call,driveMs,sleep,steer,limit,steering,restartFrame,fixed);
             if (report.drive.qualityPrompt) await interrupted();
             await shot("driven");
+            if (fixed) {
+              const sim=report.drive.simulation;
+              if (sim.stalled) throw new SoloDriveError("A01 simulation clock stalled");
+              if (!sim.rate) throw new SoloDriveError("Incomplete fixed A01 simulation at sample "+
+                (sim.firstMismatch<0 ? sim.samples.length : sim.firstMismatch));
+              if (sim.stopped>=0) throw new SoloDriveError("No A01 distance gain for one second at sample "+sim.stopped);
+            }
           }
         } finally { limit=undefined; await release(); }
         if (steer) {
@@ -267,6 +320,9 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
           if (sent.length!==expected.length || sent.some((n,i)=>n!==expected[i]))
             throw new SoloDriveError("Incomplete steering sequence");
           report.drive.steeringFrames=sent.splice(0);
+          if (fixed) report.drive.inputs=report.drive.steeringFrames.map(frame=>({
+            frame,timeMs:report.drive.simulation.samples[frame-1].timeMs,key:steering.get(frame),
+          }));
         }
         if (runs) {
           if (report.drive.frames!==restartFrame)

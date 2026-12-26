@@ -4,7 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { createSoloDriver, sampleSolo, SoloDriveError } from "./trackmania-solo.mjs";
 
-async function drive(frames,steer,skipFrame,intervals,prompt=false,shots=[]) {
+async function drive(frames,steer,skipFrame,intervals,prompt=false,shots=[],fixed) {
   const events=[],report={};
   const drawImage=()=>{};
   const ctx=Object.create({drawImage});
@@ -21,6 +21,18 @@ async function drive(frames,steer,skipFrame,intervals,prompt=false,shots=[]) {
   const page={ImageBitmap:class {},performance:{now:()=>now},document:{querySelector:()=>canvas}};
   page.soloSample={getContext:()=>scratch};
   page.window=page;
+  if (fixed) {
+    const clock=page.driveClock=new Int32Array(new SharedArrayBuffer(16));
+    let index=0;
+    page.raceHud=()=>{
+      const i=index++;
+      clock[1]=100+i;
+      if (i===37 && fixed.tick!==undefined) clock[1]=fixed.tick;
+      if (i===37 && fixed.stall) clock[2]=1;
+      const hud={timeMs:1600+i*40,speed:95,distance:fixed.stopped ? 20 : 20+i};
+      return i===37 ? {...hud,...fixed,tick:clock[1]} : hud;
+    };
+  }
   async function call(method,params) {
     if (method==="Runtime.evaluate") return {result:{value:runInNewContext(params.expression,page)}};
     assert.equal(method,"Input.dispatchKeyEvent");
@@ -37,7 +49,7 @@ async function drive(frames,steer,skipFrame,intervals,prompt=false,shots=[]) {
     }
     options.signal?.throwIfAborted();
   }
-  const driver=createSoloDriver(call,async name=>shots.push(name),report,deliver,30000,steer,intervals?.length);
+  const driver=createSoloDriver(call,async name=>shots.push(name),report,deliver,30000,steer,intervals?.length,!!fixed);
   if (steer) page.drivePresented=n=>{ if (Number(n)!==skipFrame) driver.frame(Number(n)); };
   report.stages.opponents=1;
   const solo={timer:300,title:80,wheels:1000,speed:30,distance:8,road:Array(25).fill(0)};
@@ -53,6 +65,7 @@ async function drive(frames,steer,skipFrame,intervals,prompt=false,shots=[]) {
     await driver.step({solo,ms:ms++,changed:100});
     await driver.step({solo:{...solo,road:Array(25).fill(80)},ms:ms++,changed:100});
   }
+  if (fixed) assert.equal(page.driveClock[0],0);
   assert.equal(driver.complete,true);
   await driver.release();
   assert.equal(ctx.drawImage,drawImage);
@@ -138,3 +151,26 @@ test("the offline click tracks two buttons as the explanation changes height",as
     assert.equal(sample().offlineY,0);
   }
 });
+
+test("fixed A01 uses elapsed simulation time and checks the entire input trajectory",async()=>{
+  const {drive,events}=await runFixed();
+  assert.equal(drive.frames,161);
+  assert.equal(drive.simulation.rate,6400/(67*250+93*50));
+  assert.equal(drive.simulation.firstMismatch,-1);
+  assert.equal(drive.simulation.stopped,-1);
+  assert.equal(drive.simulation.samples[0].timeMs,1600);
+  assert.equal(drive.simulation.samples.at(-1).timeMs,8000);
+  assert.equal(events.length,drive.steeringFrames.length+2);
+  assert.deepEqual(events[0],["ArrowUp","rawKeyDown"]);
+  assert.deepEqual(events.at(-1),["ArrowUp","keyUp"]);
+});
+
+test("a repeated present, missing HUD digit, stall or stationary second invalidates the run",async()=>{
+  for (const change of [{tick:54},{timeMs:1680},{speed:null},{distance:null},{stall:true},{stopped:true}]) {
+    await assert.rejects(runFixed(change),SoloDriveError);
+  }
+});
+
+function runFixed(change={}) {
+  return drive(175,true,undefined,[250],false,[],change);
+}

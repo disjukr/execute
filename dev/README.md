@@ -1556,6 +1556,30 @@ least two frames must arrive during that interval. The guest clock may run
 slower than wall time. Compare the HUD in the `drive` and `driven` screenshots
 to check how much race time passed.
 
+Use `--tm-fixed-step` for a repeatable A01 drive. This opts the local test
+server into a separate clock after the race HUD appears. A successful
+present advances guest time by 40 ms. The driver aligns the clock to the
+countdown and can make one additional alignment before scoring begins.
+No shipped runtime file changes. This is a test of simulation throughput.
+Use a separate ordinary run to check real-time pacing.
+
+```powershell
+node dev/graphics-targets.mjs --runtime build/windows-pulmu --tm "$game\TmForever.exe" --tm-engine worker --tm-roundtrip --tm-fixed-step --tm-system-config "$preset" --fonts-dir "$env:SystemRoot\Fonts" --out build/fixed-worker
+```
+
+The defaults are one start and a five-minute wall limit per measured
+drive. Keep the accelerator held from countdown. The driver presses and
+releases right, left, right and left at fixed HUD times. `drive.inputs`
+records the requested key transitions and their corresponding frames.
+The HUD reader samples race time, speed and distance on every copy from
+1.60 to 8.00 seconds inclusive. This expects the original 1264 × 805
+layout. `drive.simulation.rate` divides 6400 ms by the wall time between
+the first and last of 161 samples. An unreadable digit, missing tick,
+eight-second clock stall, missed steering event or full second without
+distance gain invalidates this score. The displayed speed and distance
+are rounded observations. Agreement does not establish equality of
+internal vehicle state or the exact tick of keyboard consumption.
+
 Add `--tm-steer` with `--tm-drive-ms` to compare the A01 opening turns.
 The driver sends left and right arrow events on fixed presentation counts.
 `drive.opening` measures the 67 gaps from the first to the 68th delivered

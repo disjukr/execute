@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: MIT
+// These functions are serialized by graphics-targets for one local run.
+// They have no dependencies outside the worker or the test page.
+
+// Install in the test server's copy of process-services.js. The normal
+// launcher and both CPU builds retain exactly the same clock code.
+export function installDriveClock(channel) {
+  const create=createFrameClock, read=frameClockTime, update=updateFrameClock;
+  const fixed=-2, limitMs=8000;
+  createFrameClock=function(budget) {
+    const clock=create(budget);
+    const control=clock.driveControl=new Int32Array(new SharedArrayBuffer(16));
+    postMessage({kind:channel,control});
+    return clock;
+  };
+  frameClockTime=function(clock,now) {
+    // A test that requires the guest clock to run between presents
+    // must fail rather than leave the movie, input or shutdown stuck.
+    const {sequence,anchors,driveControl:control}=clock;
+    for (;;) {
+      const version=Atomics.load(sequence,0);
+      if (version&1) continue;
+      if (sequence[1]!==fixed) {
+        const t=read(clock,now);
+        if (version===Atomics.load(sequence,0)) return t;
+        continue;
+      }
+      const wall=anchors[0],guest=anchors[1];
+      if (version!==Atomics.load(sequence,0)) continue;
+      const late=now-wall-limitMs;
+      if (late<=0) return guest;
+      Atomics.store(control,2,1);
+      return guest+late;
+    }
+  };
+  updateFrameClock=function(clock,now,active) {
+    const {sequence,anchors,budget,driveControl:control}=clock;
+    if (!active || !Atomics.load(control,0) || Atomics.load(control,2))
+      return update(clock,now,active);
+    // First align with the ordinary paced clock. During countdown the
+    // page may request one partial step to align the race HUD.
+    const next=frameClockTime(clock,now);
+    const step=Atomics.exchange(control,3,0) || budget;
+    const guest=sequence[1]===fixed ? next+step : Math.ceil(next);
+    Atomics.add(sequence,0,1);
+    anchors[0]=now;
+    anchors[1]=guest;
+    sequence[1]=fixed;
+    Atomics.add(sequence,0,1);
+    Atomics.add(control,1,1);
+  };
+}
+
+export function receiveDriveClock(channel,readHud) {
+  let scratch;
+  window.raceHud=canvas=>{
+    if (!scratch) {
+      const strip=document.createElement("canvas");
+      strip.width=1264;
+      strip.height=64;
+      scratch=strip.getContext("2d",{willReadFrequently:true});
+    }
+    const height=64*canvas.height/805;
+    scratch.drawImage(canvas,0,canvas.height-height,canvas.width,height,0,0,1264,64);
+    const data=scratch.getImageData(0,0,1264,64).data;
+    return readHud((x,y)=>{
+      const i=((y-741)*1264+x)*4;
+      return Math.min(data[i],data[i+1],data[i+2])>=165;
+    });
+  };
+  // Set the phase while the car is still stationary. Wait until the
+  // last unpaced present has left the pipeline. Use the countdown
+  // only once even if a menu probe samples the same frame twice.
+  let alignAt;
+  window.alignCountdown=canvas=>{
+    const control=window.driveClock;
+    if (!control || Atomics.load(control,0)!==1) {
+      alignAt=undefined;
+      return;
+    }
+    const tick=Atomics.load(control,1);
+    alignAt??=tick+3;
+    if (tick<alignAt) return;
+    const {timeMs}=window.raceHud(canvas);
+    if (timeMs===null || timeMs>=0) return;
+    const correction=(-timeMs)%40;
+    if (correction) Atomics.store(control,3,40+correction);
+    Atomics.store(control,0,2);
+  };
+  // SharedArrayBuffer must travel over the dedicated worker's own
+  // message port. A BroadcastChannel can span agent clusters.
+  window.Worker=class extends Worker {
+    constructor(...args) {
+      super(...args);
+      if (new URL(args[0],document.baseURI).pathname.endsWith("/server-worker.js")) {
+        const receive=event=>{
+          if (event.data?.kind!==channel) return;
+          event.stopImmediatePropagation();
+          this.removeEventListener("message",receive,true);
+          window.driveClock=event.data.control;
+        };
+        this.addEventListener("message",receive,true);
+      }
+    }
+  };
+}
+
+// The racing HUD uses segmented digits. Return null on an ambiguous
+// cell. Never guess a missing digit from the preceding physical state.
+export function readRaceHud(white) {
+  const digits=[63,6,91,79,102,109,125,7,127,111];
+  function digit(x,small=false) {
+    const dx=small ? 3.3 : 8.7;
+    const [a,b,c,d,e]=small ? [747,750,753,756,759] : [769,775,783,791,798];
+    function light(cx,y) {
+      const radius=small ? 1 : 2;
+      for (let i=-radius;i<=radius;++i)
+        if (white(Math.round(cx)+i,y)) return 1;
+      return 0;
+    }
+    const mask=light(x,a) | light(x+dx,b)<<1 | light(x+dx,d)<<2 | light(x,e)<<3 |
+      light(x-dx,d)<<4 | light(x-dx,b)<<5 | light(x,c)<<6;
+    if (!(mask&~6) && light(x+2,b) && light(x+2,d)) return 1;
+    return mask===0 ? undefined : digits.indexOf(mask);
+  }
+  function number(cells,pad) {
+    let value;
+    for (const d of cells) {
+      if (d===undefined && value===undefined && !pad) continue;
+      if (d===undefined || d<0) return null;
+      value=(value??0)*10+d;
+    }
+    return value??null;
+  }
+  const negative=white(550,783) && white(552,783);
+  const timer=number([563.5,602,630,669.5,698].map(x=>digit(x+(negative?10:0))),true);
+  const speed=number([1181,1209.5,1238].map(x=>digit(x)));
+  const distance=number([1200.8,1212.1,1223.3].map(x=>digit(x,true)));
+  const timeMs=timer===null ? null : (negative?-1:1)*(60000*Math.floor(timer/10000)+timer%10000*10);
+  return {timeMs,speed,distance};
+}
+
+// Validate independently of the driver so comparison tools can also
+// reject incomplete or stale reports. The tick sequence may start on
+// different countdown frames. The HUD timer must agree on every copy.
+export function driveSimulation(samples,stalled) {
+  const firstMismatch=samples.findIndex((s,i)=>
+    s.timeMs!==1600+i*40 || s.tick!==samples[0].tick+i ||
+    !Number.isSafeInteger(s.tick) || !Number.isFinite(s.presented) ||
+    !Number.isSafeInteger(s.speed) || !Number.isSafeInteger(s.distance) ||
+    s.speed<0 || s.distance<0 || (i>0 && s.presented<=samples[i-1].presented));
+  const result={stepMs:40,samples,stalled,firstMismatch};
+  if (samples.length!==161 || firstMismatch!==-1 || stalled!==false) return result;
+  const wallMs=samples.at(-1).presented-samples[0].presented;
+  const simulationMs=samples.at(-1).timeMs-samples[0].timeMs;
+  // Retain a valid clock trace after a collision, but do not give credit
+  // for cheap frames against a wall. Check every sliding second.
+  const stopped=samples.findIndex((s,i)=>i>=25 && s.distance<=samples[i-25].distance);
+  return {...result,simulationMs,wallMs,rate:simulationMs/wallMs,stopped};
+}
