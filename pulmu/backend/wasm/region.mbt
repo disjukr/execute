@@ -884,6 +884,8 @@ pub fn emit(
   let mut path_guards = 0
   let mut path_loops = 0
   let mut inductions = 0
+  let mut affine = 0
+  let mut linear_tests = 0
   let mut unrolled = 0
   let mut copies = 0
   let mut omitted = 0
@@ -1036,11 +1038,20 @@ pub fn emit(
       parameters == 0 &&
       series is None &&
       image is Some(snapshot) {
-      if @optimize.countdown(snapshot, block) is Some(countdown) {
-        if countdown.induction(snapshot) is Some(plan) {
-          c.induction(plan, block.steps.length())
-          inductions += 1
-        } else if optimize && stream is Some(plan) && trips >= 16 {
+      let counted = @optimize.countdown(snapshot, block)
+      if counted is Some(countdown) &&
+        countdown.induction(snapshot) is Some(plan) {
+        c.induction(plan, block.steps.length())
+        inductions += 1
+      } else if optimize &&
+        (trips == 0 || (counted is None && trips >= 8)) &&
+        !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
+        @optimize.affine_loop(snapshot, block) is Some(plan) {
+        c.affine(plan)
+        affine += plan.folded.to_int()
+        linear_tests += (!plan.folded).to_int()
+      } else if counted is Some(countdown) {
+        if optimize && stream is Some(plan) && trips >= 16 {
           reduction = countdown.reduction(snapshot, plan)
         } else if optimize {
           if plans is Some(flow) && !flow[index].guards.is_empty() {
@@ -1805,6 +1816,8 @@ pub fn emit(
     mark(93, single_groups)
     mark(94, single_steps)
     mark(95, single_reads)
+    mark(96, affine)
+    mark(97, linear_tests)
     mark(6, 0)
   }
   let wasm = c.finish(

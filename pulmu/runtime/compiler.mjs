@@ -80,7 +80,7 @@ export class Compiler {
       "recordPaths","recordBlocks","recordCalls","deadStores","recordLoops",
       "advisedBlocks","avoidedMixed","avoidedArrays","failedGuards","avoidedPaths",
       "profiledReadGroups","profiledWriteGroups","profiledSections","profiledChecksSaved",
-      "singleGroups","singleSteps","singleReadsSaved"];
+      "singleGroups","singleSteps","singleReadsSaved","affineLoops","affineUnrolled"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))
