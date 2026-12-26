@@ -40,7 +40,7 @@ pub fn Template::pattern(
     for step in b.steps {
       if step.pc != next ||
         step.event is Some(_) ||
-        step.nodes.any(n => n is SkipIfZero(_, _)) {
+        step.nodes.any(n => n is (SkipIfZero(_, _) | CommitIf(_, _))) {
         return None
       }
       if step.nodes.any(n => n is Parameter(_)) {

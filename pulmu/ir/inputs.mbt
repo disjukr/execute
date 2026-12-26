@@ -7,6 +7,12 @@
 pub fn Node::each_input(self : Node, visit : (Int32) -> Unit) -> Unit {
   match self {
     Literal(_) | Parameter(_) | CodeAddress(_) => ()
+    CommitIf(cond, writes) => {
+      visit(cond)
+      for (_, value) in writes {
+        visit(value)
+      }
+    }
     FloatMeta(a)
     | Int32ToDouble(a, _)
     | SignExtend(a, _)

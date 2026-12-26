@@ -43,6 +43,8 @@ fn map_inputs(n : @ir.Node, rename : (Int32) -> Int32) -> @ir.Node {
     Bin(op, a, b) => Bin(op, rename(a), rename(b))
     Select(c, y, z) => Select(rename(c), rename(y), rename(z))
     SkipIfZero(a, next) => SkipIfZero(rename(a), next)
+    CommitIf(a, writes) =>
+      CommitIf(rename(a), writes.map(w => (w.0, rename(w.1))))
     TrapIf(a, reason) => TrapIf(rename(a), reason)
     Check(a, w, aligned, write) => Check(rename(a), w, aligned, write)
     Load(a, offset, w) => Load(rename(a), offset, w)
@@ -75,6 +77,7 @@ fn Values::add(self : Values, node : @ir.Node) -> Int32 {
     | FloatMeta(_)
     | Float4(_, _, _, _, _, _)
     | Float4Half(_, _)
+    | CommitIf(_, _)
     | SkipIfZero(_, _)
     | TrapIf(_, _)))
   if pure && self.seen.get(node) is Some(other) {
@@ -194,7 +197,8 @@ fn Values::fold(self : Values, n : @ir.Node) -> Int32 {
         return self.add(Literal(@ir.quotient(h, l, divisor)))
       }
     Bin(op, a, b) => return self.binary(op, a, b)
-    TrapIf(a, 21) if self.bits(a).may == 0UL => return self.add(Literal(0UL))
+    CommitIf(a, _) | TrapIf(a, 21) if self.bits(a).may == 0UL =>
+      return self.add(Literal(0UL))
     Lanes(op, w, a, b) => {
       if a == b && op is (Xor | Sub | Greater | AndNot) {
         return self.add(Literal(0UL))

@@ -56,20 +56,24 @@ fn Step::fp_calculate(
 
 ///|
 fn Step::fp_store(s : Step, arg : @x86.FloatArg, truncate : Bool) -> Unit {
+  let empty = s.st_empty(0)
+  let fault = s.lit(0x41UL)
   match arg {
     Stack(i) => {
-      s.st_write(i, ST, ST + 1)
-      s.fp_status(s.lit(0UL))
+      s.fp_status(s.node(Select(empty, fault, s.lit(0UL))))
+      s.st_result(i, empty, ST, ST + 1)
     }
     Real(addr, fmt) => {
       let p = s.address(addr)
       s.put(FDP, p)
       let bytes = fp_bytes(fmt)
-      let ptr = s.node(Check(p, bytes, false, true))
       if fmt == @fp.EXT {
-        s.stores.push({ address: ptr, offset: 0, bytes: 8, value: ST, })
-        s.stores.push({ address: ptr, offset: 8, bytes: 2, value: ST + 1, })
-        s.fp_status(s.lit(0UL))
+        s.fp_status(s.node(Select(empty, fault, s.lit(0UL))))
+        let ptr = s.node(Check(p, bytes, false, true))
+        let lo = s.node(Select(empty, s.lit(0xc000000000000000UL), ST))
+        let hi = s.node(Select(empty, s.lit(0xffffUL), ST + 1))
+        s.stores.push({ address: ptr, offset: 0, bytes: 8, value: lo, })
+        s.stores.push({ address: ptr, offset: 8, bytes: 2, value: hi, })
       } else {
         let value = (ST, ST + 1, @fp.EXT)
         let (bits, _, status) = s.fp_calculate(
@@ -82,8 +86,15 @@ fn Step::fp_store(s : Step, arg : @x86.FloatArg, truncate : Bool) -> Unit {
           value,
           fmt,
         )
-        s.stores.push({ address: ptr, offset: 0, bytes, value: bits, })
-        s.fp_status(status)
+        let indefinite = match fmt {
+          @fp.F32 => 0xffc00000UL
+          @fp.F64 => 0xfff8000000000000UL
+          _ => 1UL << (bytes * 8 - 1)
+        }
+        s.fp_status(s.node(Select(empty, fault, status)), suppress=31)
+        let ptr = s.node(Check(p, bytes, false, true))
+        let result = s.node(Select(empty, s.lit(indefinite), bits))
+        s.stores.push({ address: ptr, offset: 0, bytes, value: result, })
       }
     }
     Constant(_) => abort("invalid FPU destination")
@@ -122,9 +133,20 @@ fn Step::fpu(
       } else {
         s.fp_calculate(@fp.COPY, x, x, @fp.EXT)
       }
-      s.fp_status(status)
+      let room = s.st_empty(7)
+      let full = s.bin(Eq, room, s.lit(0UL))
+      let (fault, status) = if arg is Stack(i) {
+        let missing = s.st_empty(i)
+        (
+          s.bin(Or, missing, full),
+          s.node(Select(missing, s.lit(0x41UL), status)),
+        )
+      } else {
+        (full, status)
+      }
+      s.fp_status(s.node(Select(full, s.lit(0x241UL), status)))
       s.rotate_stack(-1)
-      s.st_write(0, lo, hi)
+      s.st_result(0, fault, lo, hi)
     }
     Store(arg, pop, truncate) => {
       s.fp_store(arg, truncate)
@@ -138,8 +160,12 @@ fn Step::fpu(
       let b = s.fp_arg(src)
       let (x, y) = if reverse { (b, a) } else { (a, b) }
       let (lo, hi, status) = s.fp_calculate(kind, x, y, @fp.EXT)
-      s.fp_status(status, compare=kind == @fp.REM || kind == @fp.REM_NEAREST)
-      s.st_write(dst, lo, hi)
+      let missing = s.st_missing(dst, src)
+      s.fp_status(
+        s.node(Select(missing, s.lit(0x41UL), status)),
+        compare=kind == @fp.REM || kind == @fp.REM_NEAREST,
+      )
+      s.st_result(dst, missing, lo, hi)
       if pop {
         s.st_pop(1)
       }
@@ -155,34 +181,41 @@ fn Step::fpu(
         s.fp_arg(src),
         @fp.EXT,
       )
+      let status = s.node(Select(s.st_missing(0, src), s.lit(0x4541UL), status))
       if integer {
-        s.fp_status(s.trim(status, 6))
         s.put(CF, s.bit(status, 8))
         s.put(PF, s.bit(status, 10))
         s.put(ZF, s.bit(status, 14))
         for slot in [OF, SF, AF] {
           s.put(slot, s.lit(0UL))
         }
+        s.fp_status(s.trim(status, 7))
       } else {
         s.fp_status(status, compare=true)
       }
       s.st_pop(n)
     }
     Exchange(i) => {
-      s.st_write(0, ST + 2 * i, ST + 2 * i + 1)
-      s.st_write(i, ST, ST + 1)
-      s.fp_status(s.lit(0UL))
+      let first = s.st_empty(0)
+      let second = s.st_empty(i)
+      let fault = s.bin(Or, first, second)
+      s.fp_status(s.node(Select(fault, s.lit(0x41UL), s.lit(0UL))))
+      s.st_result(0, second, ST + 2 * i, ST + 2 * i + 1)
+      s.st_result(i, first, ST, ST + 1)
     }
     Sign(abs) => {
-      s.put(
-        ST + 1,
+      let empty = s.st_empty(0)
+      s.fp_status(s.node(Select(empty, s.lit(0x41UL), s.lit(0UL))))
+      s.st_result(
+        0,
+        empty,
+        ST,
         if abs {
           s.trim(ST + 1, 15)
         } else {
           s.bin(Xor, ST + 1, s.lit(0x8000UL))
         },
       )
-      s.fp_status(s.lit(0UL))
     }
     Free(i) => s.tag(i, s.lit(3UL))
     Advance(amount) => s.rotate_stack(amount)
@@ -197,18 +230,27 @@ fn Step::fpu(
 fn Step::trig(s : Step, kind : Int32, push : Bool) -> Unit {
   let x = s.fp_arg(Stack(0))
   let (lo, hi, status) = s.fp_calculate(kind, x, x, @fp.EXT)
+  let missing = s.st_empty(0)
+  let full = if push {
+    s.bin(Eq, s.st_empty(7), s.lit(0UL))
+  } else {
+    s.lit(0UL)
+  }
+  let fault = s.bin(Or, missing, full)
+  let failure = s.node(Select(full, s.lit(0x241UL), s.lit(0x41UL)))
+  let status = s.node(Select(fault, failure, status))
   s.put(FSW, s.bin(And, FSW, s.lit(0xfbffUL)))
   s.fp_status(status)
-  s.st_write(0, lo, hi)
+  s.st_result(0, fault, lo, hi)
   if push {
     let (next, high, extra) = if kind == @fp.TAN {
       (s.lit(0x8000000000000000UL), s.lit(16383UL), s.lit(0UL))
     } else {
       s.fp_calculate(@fp.COS, x, x, @fp.EXT)
     }
-    s.fp_status(extra)
+    s.fp_status(s.node(Select(fault, failure, extra)))
     s.rotate_stack(-1)
-    s.st_write(0, next, high)
+    s.st_result(0, fault, next, high)
     let out = s.bit(status, 10)
     for i in 0..<16 {
       let slot = ST + i

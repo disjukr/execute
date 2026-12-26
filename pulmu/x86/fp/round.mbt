@@ -42,8 +42,12 @@ fn rounded(
   l : UInt64,
 ) -> (Value, Int32) {
   let min = 1 - f.limit
-  let tiny = e < min
-  let mut exp = if tiny { min } else { e }
+  // For unmasked x87 register exceptions, wrap the exponent by
+  // 3 * 2^13. Keep the full significand until precision rounding.
+  // A masked result would have lost these bits in the gradual shift.
+  let wrap = e < min && (f.traps & UNDERFLOW) != 0
+  let tiny = e < min && !wrap
+  let mut exp = if wrap { e + 24576 } else if tiny { min } else { e }
   let (hi, lo) = if tiny { shift(h, l, min - e) } else { (h, l) }
   let cut = 64 - f.precision
   let (bits, lost) = shift(hi, lo, cut)
@@ -53,7 +57,11 @@ fn rounded(
     sig = TOP
     exp += 1
   }
-  if exp > f.limit {
+  let mut flags = if wrap { UNDERFLOW } else { 0 }
+  if exp > f.limit && (f.traps & OVERFLOW) != 0 {
+    exp -= 24576
+    flags = flags | OVERFLOW
+  } else if exp > f.limit {
     let inf = f.mode == 0 || (f.mode == 1 && neg) || (f.mode == 2 && !neg)
     if inf {
       return (infinity(neg), OVERFLOW | INEXACT | INCREMENT)
@@ -63,7 +71,9 @@ fn rounded(
       OVERFLOW | INEXACT,
     )
   }
-  let mut flags = if inc { INCREMENT } else { 0 }
+  if inc {
+    flags = flags | INCREMENT
+  }
   if lost != 0UL {
     flags = flags | INEXACT
     if tiny && sig < TOP {

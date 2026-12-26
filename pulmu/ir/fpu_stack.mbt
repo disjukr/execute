@@ -108,11 +108,66 @@ fn Step::st_pop(s : Step, n : Int32) -> Unit {
 }
 
 ///|
-fn Step::fp_status(s : Step, bits : Int32, compare~ : Bool = false) -> Unit {
+/// A physical tag of 11 names an empty register. Use the incoming TOP
+/// here, even for operations which will push, pop, or exchange slots.
+fn Step::st_empty(s : Step, index : Int32) -> Int32 {
+  let offset = s.bin(Shr, FSW, s.lit(10UL))
+  let bit = if index == 0 {
+    offset
+  } else {
+    s.bin(Add, offset, s.lit((2 * index).to_uint64()))
+  }
+  let pos = s.bin(And, bit, s.lit(14UL))
+  s.bin(Eq, s.trim(s.bin(Shr, FTW, pos), 2), s.lit(3UL))
+}
+
+///|
+fn Step::st_missing(s : Step, dest : Int32, arg : @x86.FloatArg) -> Int32 {
+  let first = s.st_empty(dest)
+  if arg is Stack(i) && i != dest {
+    s.bin(Or, first, s.st_empty(i))
+  } else {
+    first
+  }
+}
+
+///|
+fn Step::st_result(
+  s : Step,
+  i : Int32,
+  invalid : Int32,
+  lo : Int32,
+  hi : Int32,
+) -> Unit {
+  s.st_write(
+    i,
+    s.node(Select(invalid, s.lit(0xc000000000000000UL), lo)),
+    s.node(Select(invalid, s.lit(0xffffUL), hi)),
+  )
+}
+
+///|
+/// Unmasked pre-computation errors leave the entire destination,
+/// including TOP, tags and the old contents of popped slots, intact.
+/// A later waiting instruction delivers the exception. Stores can
+/// also be suppressed by unmasked range exceptions.
+fn Step::fp_status(
+  s : Step,
+  bits : Int32,
+  compare~ : Bool = false,
+  suppress~ : Int32 = 7,
+) -> Unit {
   let keep = if compare { 0xb8ffUL } else { 0xfdffUL }
   let value = s.bin(Or, s.bin(And, s.current(FSW), s.lit(keep)), bits)
   let pending = s.bin(And, s.trim(value, 6), s.bin(Xor, s.lit(63UL), FCW))
   s.put(FSW, s.node(Select(pending, s.bin(Or, value, s.lit(0x8080UL)), value)))
+  let failed = s.bin(And, pending, s.lit(suppress.to_uint64()))
+  let writes = s.writes.filter(w => {
+    let slot = w.0
+    slot is (FIP | FOP | FDP | FSW) || (slot >= CF && slot <= OF)
+  })
+  writes.push((PC, s.code_address(s.next)))
+  ignore(s.node(CommitIf(failed, writes)))
 }
 
 ///|

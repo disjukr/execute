@@ -44,6 +44,8 @@ pub fn masked_x87(
   inputs[@ir.FCW] = { must: 63UL, may: any_bits.may, }
   let (part, _) = fuse(steps, start, end, inputs, None)
   // A guard can remove a wait only if its pending bit is provably zero.
-  guard !part.step.nodes.any(n => n is TrapIf(_, _)) else { return None }
+  guard !part.step.nodes.any(n => n is (TrapIf(_, _) | CommitIf(_, _))) else {
+    return None
+  }
   Some((first + end - start, part.step))
 }

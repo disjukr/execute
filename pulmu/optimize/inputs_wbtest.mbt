@@ -31,6 +31,7 @@ test "read-only IR walks and SSA renaming visit the same operands in order" {
     ByteSwap(1, 32),
     Carry(1, 2, 0xffUL, 3),
     Borrow(1, 2, 3),
+    CommitIf(1, [(33, 2), (35, 3)]),
     SkipIfZero(1, 34UL),
     TrapIf(1, 35),
     Check(1, 32, true, false),

@@ -121,15 +121,20 @@ fn integer(x : Value, kind : Int32, mode : Int32) -> (UInt64, Int32) {
 fn format(kind : Int32, ctrl : Int32, sse : Bool) -> Format {
   let mode = if sse { (ctrl >> 13) & 3 } else { (ctrl >> 10) & 3 }
   match kind {
-    F32 => { precision: 24, limit: 127, mode, }
-    F64 => { precision: 53, limit: 1023, mode, }
+    F32 => { precision: 24, limit: 127, mode, traps: 0, }
+    F64 => { precision: 53, limit: 1023, mode, traps: 0, }
     _ => {
       let precision = match (ctrl >> 8) & 3 {
         0 => 24
         2 => 53
         _ => 64
       }
-      { precision, limit: 16383, mode, }
+      let traps = if kind == EXT && !sse {
+        ctrl.lnot() & (UNDERFLOW | OVERFLOW)
+      } else {
+        0
+      }
+      { precision, limit: 16383, mode, traps, }
     }
   }
 }

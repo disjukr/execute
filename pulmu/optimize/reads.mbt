@@ -117,6 +117,7 @@ pub fn record_span(
           | FloatEval(_, _, _, _, _, _)
           | Float4(_, _, _, _, _, _)
           | SkipIfZero(_, _)
+          | CommitIf(_, _)
           | TrapIf(_, _)
           | Quotient(_, _, _) => return None
           _ => ()

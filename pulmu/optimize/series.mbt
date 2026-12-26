@@ -56,7 +56,7 @@ fn matches(
           return false
         }
       }
-      SkipIfZero(_, _) => return false
+      SkipIfZero(_, _) | CommitIf(_, _) => return false
       _ => if node != t.nodes[j] { return false }
     }
   }

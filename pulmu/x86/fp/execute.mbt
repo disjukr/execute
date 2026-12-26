@@ -242,6 +242,16 @@ fn precise(
     let status = compare(a, b, op == UCMP) | fa | fb
     return (0UL, status.to_uint64() << 16)
   }
+  if !sse &&
+    dst == EXT &&
+    (ctrl & DENORMAL) == 0 &&
+    ((fa | fb) & DENORMAL) != 0 &&
+    !a.nan() &&
+    !b.nan() {
+    // An unmasked source exception prevents the operation, including
+    // any inexact result it would otherwise produce.
+    return (0UL, DENORMAL.to_uint64() << 16)
+  }
   let (result, flags) = if op == ROUND {
     let mode = if !sse || (desc & (4 << 15)) != 0 {
       f.mode
@@ -290,6 +300,9 @@ fn precise(
       raised = raised | extra
       (n, 0UL)
     }
+  }
+  if !sse && dst != EXT && (raised & ctrl.lnot() & (UNDERFLOW | OVERFLOW)) != 0 {
+    raised = raised & (INEXACT | INCREMENT).lnot()
   }
   if sse {
     raised = raised & 63

@@ -84,7 +84,7 @@ fn Body::expression(self : Body, node : @ir.Node) -> String {
       "(call $lanes (i32.const \{@handler.tag(@handler.packed, k)}) (i32.const \{w}) \{v(a)} \{v(b)})"
     Load(ptr, offset, w) =>
       "(call $read (local.get $frame) \{self.pointer(ptr)} (i32.const \{offset}) (i32.const \{w}) (local.get $locked))"
-    TrapIf(_, _) | SkipIfZero(_, _) | Check(_, _, _, _) =>
+    TrapIf(_, _) | SkipIfZero(_, _) | CommitIf(_, _) | Check(_, _, _, _) =>
       abort("instruction effect used as a value")
   }
 }

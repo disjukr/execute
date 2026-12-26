@@ -44,6 +44,7 @@ priv struct Format {
   precision : Int32
   limit : Int32
   mode : Int32
+  traps : Int32
 }
 
 ///|

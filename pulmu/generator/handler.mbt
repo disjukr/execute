@@ -16,7 +16,8 @@ fn Body::emit(self : Body) -> String {
   )
   line("(local $err i32) (local $result i64)")
   for i, n in step.nodes {
-    if !(n is (Check(_, _, _, _) | SkipIfZero(_, _) | TrapIf(_, _))) {
+    if !(n
+      is (Check(_, _, _, _) | SkipIfZero(_, _) | CommitIf(_, _) | TrapIf(_, _))) {
       line("(local $t\{i + @ir.SLOTS} i64)")
     }
   }
@@ -50,6 +51,18 @@ fn Body::emit(self : Body) -> String {
             $|     (local.set $result (i64.const 19))))
           ),
         )
+      }
+      CommitIf(cond, writes) => {
+        line("(if (i64.ne \{self.value(cond)} (i64.const 0)) (then")
+        for (slot, id) in writes {
+          line(
+            "(call $slot (local.get $frame) \{self.slot(slot)}) \{self.value(id)}",
+          )
+        }
+        for _ in writes {
+          line("i64.store $guest")
+        }
+        line("(return (i64.const 1))))")
       }
       SkipIfZero(a, next) =>
         line(

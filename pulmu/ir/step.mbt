@@ -197,6 +197,9 @@ pub(all) enum Node {
   Carry(Int32, Int32, UInt64, Int32)
   Borrow(Int32, Int32, Int32)
   SkipIfZero(Int32, UInt64)
+  // Alternate retirement before the normal destinations and stores.
+  // The write list, including the resume PC, is a parallel assignment.
+  CommitIf(Int32, Array[(Int32, Int32)])
   TrapIf(Int32, Int32)
   Check(Int32, Int32, Bool, Bool)
   Load(Int32, Int32, Int32)

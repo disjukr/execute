@@ -89,6 +89,18 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
       Carry(a, b, mask, cin) =>
         @flags.carry(v[a], v[b], mask, v[cin] != 0UL).to_uint64()
       Borrow(a, b, cin) => @flags.borrow(v[a], v[b], v[cin] != 0UL).to_uint64()
+      CommitIf(cond, writes) => {
+        if v[cond] != 0UL {
+          for j, entry in writes {
+            self.pending[j] = v[entry.1]
+          }
+          for j, entry in writes {
+            v[entry.0] = self.pending[j]
+          }
+          return true
+        }
+        0UL
+      }
       SkipIfZero(a, next) => {
         if v[a] == 0UL {
           v[@ir.PC] = next

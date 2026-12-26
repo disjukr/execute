@@ -40,7 +40,7 @@ pub fn Template::matches(self : Template, body : Array[@cfg.Block]) -> Bool {
             if t.nodes[k] != CodeAddress(pc + delta) {
               return false
             }
-          SkipIfZero(_, _) => return false
+          SkipIfZero(_, _) | CommitIf(_, _) => return false
           _ => if t.nodes[k] != node { return false }
         }
       }
@@ -92,7 +92,7 @@ fn template_inputs(
               args.push((i, j, k))
             }
           }
-          SkipIfZero(_, _) | Parameter(_) => return None
+          SkipIfZero(_, _) | CommitIf(_, _) | Parameter(_) => return None
           _ => if node != t.nodes[k] { return None }
         }
       }

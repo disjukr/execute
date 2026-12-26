@@ -450,6 +450,15 @@ fn Code::node(self : Code, node : @ir.Node, depth : Int32, id : Int32) -> Unit {
     }
     Carry(a, b, m, cin) => self.carry(a, b, cin, Some(m))
     Borrow(a, b, cin) => self.carry(a, b, cin, None)
+    CommitIf(cond, writes) => {
+      self.value(cond)
+      self.raw(b"\x50\x45\x04\x40")
+      self.assign(writes)
+      self.retire(1)
+      self.with_index(0x0c, depth)
+      self.op(0x0b)
+      self.lit(0UL)
+    }
     SkipIfZero(a, next) => {
       self.value(a)
       self.raw(b"\x50\x04\x40")
