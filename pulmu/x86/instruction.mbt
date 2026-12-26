@@ -131,6 +131,7 @@ pub(all) enum Op {
   FlagMove(Bool, Bool)
   CarryFlag(Int32)
   Leave
+  StackAll(Bool)
   Indirect(Operand, Bool)
   Ret(Int32)
   Push(Operand)

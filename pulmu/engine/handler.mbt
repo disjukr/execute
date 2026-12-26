@@ -21,9 +21,9 @@ extern "wasm" fn invoke_handler(
 ) -> UInt64 = "handlers" "executeHandler"
 
 ///|
-/// Two checked operands, each with a first and last physical address.
+/// Each checked operand has a first and last physical address.
 /// The generated instruction returns before these slots can be reused.
-let checks : FixedArray[UInt64] = FixedArray::make(4, 0UL)
+let checks : FixedArray[UInt64] = FixedArray::make(@handler.MAX_CHECKS * 2, 0UL)
 
 ///|
 let forms : Ref[FixedArray[UInt64]] = Ref([])

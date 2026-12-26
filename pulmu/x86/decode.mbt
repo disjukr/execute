@@ -561,6 +561,7 @@ fn[S : Encoding] Reader::opcode(
       r.done(SegmentMove(segment, r.rm(m, width), b == 0x8e), width)
     }
     0x9b => r.done(WaitFpu, w)
+    0x60 | 0x61 if !long_mode => r.done(StackAll(b == 0x61), stack)
     0x9c | 0x9d => r.done(FlagMove(b == 0x9d, true), stack)
     0x9e | 0x9f => r.done(FlagMove(b == 0x9e, false), 8)
     0xf5 | 0xf8 | 0xf9 =>

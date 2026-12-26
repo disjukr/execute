@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-test "every instruction prototype lifts with at most two checked operands" {
+test "every instruction prototype fits the handler check buffer" {
   let catalog = prototypes()
   let mut count = 0
   for key, form in catalog.forms {
@@ -14,7 +14,10 @@ test "every instruction prototype lifts with at most two checked operands" {
         checks += 1
       }
     }
-    assert_true(checks <= 2)
+    assert_true(checks <= @handler.MAX_CHECKS)
+    if !(ins.op is StackAll(_)) {
+      assert_true(checks <= 2)
+    }
     let body : Body = { ins, step, pointers: {}, }
     assert_true(body.emit().length() > 0)
     assert_eq(body.pointers.length(), checks)

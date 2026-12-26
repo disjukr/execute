@@ -7,6 +7,10 @@
 pub const WORDS = 8
 
 ///|
+/// One pair of physical addresses per access, up to eight for PUSHAD.
+pub const MAX_CHECKS = 8
+
+///|
 pub const NEXT = 1
 
 ///|
@@ -283,6 +287,7 @@ pub fn bind(
       form.key(41, load.to_int() * 2 + stack.to_int(), native=true)
     CarryFlag(value) => form.key(42, value + 1, width=0)
     Leave => form.key(43, 0, native=true)
+    StackAll(pop) => form.key(80, pop.to_int())
     Indirect(s, call) => form.one(44, s, p=call.to_int(), native=true)
     Ret(n) => {
       out[IMMEDIATE] = n.to_uint64()

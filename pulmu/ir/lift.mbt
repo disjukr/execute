@@ -90,6 +90,31 @@ fn Step::pop(
 }
 
 ///|
+/// PUSHA saves the original (E)SP. POPA skips the corresponding
+/// word without reading it. Keep a check for each stack access so
+/// wrapping, SS translation and the first fault follow guest order.
+fn Step::stack_all(s : Step, pop : Bool, width : Int32) -> Unit {
+  let bytes = width / 8
+  let mut sp = SP
+  for i in 0..<8 {
+    if !pop {
+      sp = s.trim(s.bin(Sub, sp, s.lit(bytes.to_uint64())), 32)
+      let address = s.node(Check(s.segment(sp, SS), bytes, false, true))
+      s.stores.push({ address, offset: 0, bytes, value: i, })
+    } else {
+      let reg = 7 - i
+      if reg != SP {
+        let p = s.segment(s.trim(sp, 32), SS)
+        let address = s.node(Check(p, bytes, false, false))
+        s.write(Reg(reg), s.node(Load(address, 0, bytes)), width)
+      }
+      sp = s.trim(s.bin(Add, sp, s.lit(bytes.to_uint64())), 32)
+    }
+  }
+  s.put(SP, sp)
+}
+
+///|
 pub fn lift(
   ins : @x86.Instruction,
   pc : UInt64,
@@ -343,6 +368,7 @@ fn lift_into(
           s.lit(value.to_uint64())
         },
       )
+    StackAll(pop) => s.stack_all(pop, w)
     Leave => {
       let bp = s.trim(5, native)
       let ptr = s.node(

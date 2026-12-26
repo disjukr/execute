@@ -35,7 +35,7 @@ fn Body::emit(self : Body) -> String {
       Check(a, w, aligned, write) => {
         let flags = write.to_int() | (aligned.to_int() << 1)
         self.pointers[id] = self.pointers.length() * 16
-        guard self.pointers.length() <= 2 else {
+        guard self.pointers.length() <= @handler.MAX_CHECKS else {
           abort("too many checked operands")
         }
         line(

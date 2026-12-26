@@ -199,6 +199,9 @@ fn stack_and_strings(c : Catalog, wide : Bool) -> Unit {
     c.add(Call(RELATIVE), w, wide~)
     c.add(Ret(EXTRA), w, wide~)
     for pop in [false, true] {
+      if !wide {
+        c.add(StackAll(pop), w, wide~)
+      }
       c.add(FlagMove(pop, true), w, wide~)
       c.add(FarReturn(EXTRA, pop), w, wide~)
       for seg in 0..<6 {
