@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT
+import {PageSpace, READ, WRITE} from "../runtime/js/paged.mjs";
+
+// Leave the first 64 KiB for the CPU frame, translation tags and 256
+// versioned stripes. Reserve the optional 4 MiB index only for PE32.
+// Rebuild every host address. Guest aliases share one backing page.
+export function memoryFor(module, part, longMode, mode, trace) {
+  const mappings = Array.from(part.map.values());
+  const cached = mode !== "checked";
+  const direct = cached && !longMode && mappings.some(m => m.cache === 7);
+  const start = 65536 + (direct ? 4*1024*1024 : 0);
+  const maximum = BigInt(start / 65536 + Math.ceil(part.pages.length / 16));
+  const memory = new WebAssembly.Memory({initial:maximum,maximum,shared:true,address:"i64"});
+  const space = new PageSpace(module,memory);
+  const physical = i => start + i * 4096;
+  const pages = part.pages.map((_,i) => Buffer.from(memory.buffer,physical(i),4096));
+  const low = direct && new Uint32Array(memory.buffer,65536,1<<20);
+  for (const [va,{index,rights,cache}] of part.map) {
+    space.map(va,BigInt(physical(index)),rights | (cache & 3));
+    if (low && cache === 7) low[Number(va >> 12n)] = physical(index) >>> 12;
+  }
+  const config = {space,maximum,lock:4096n,lockMask:255n*64n,versionedLocks:true,longMode};
+  space.epochAddress = 20480n;
+  new BigUint64Array(memory.buffer,20480,1)[0] = space.epoch();
+  space.mappingEpoch = () => 1n;
+  space.codeCurrent = va => !!part.map.get(BigInt.asUintN(64,va))?.immutable;
+  const calls = {read:0,write:0,fetch:0,walks:0};
+  const page = space.page;
+  if (cached) {
+    // Mirror pulmu_page in lib/process/pulmu-cpu.h. Only a mapping the
+    // process actually cached can fill a tag. Never promote a section or
+    // an executable write to a private translation.
+    space.tagOffset = 2048;
+    const tags = new BigUint64Array(memory.buffer,space.tagOffset,64*3);
+    space.page = (va,access) => {
+      if (access !== READ && access !== WRITE) return page(va,access);
+      const base = BigInt.asUintN(64,va) & ~4095n;
+      const slot = Number(((base >> 12n) ^ (base >> 18n)) & 63n);
+      const tag = tags[slot];
+      if ((tag & ~3n) === base && (tag & BigInt(access))) return tags[slot+64];
+      if (trace) ++calls.walks;
+      const host = page(va,access);
+      if (host !== -1n) {
+        const bits = part.map.get(base)?.cache & 3;
+        if (bits & access) {
+          const stripe = ((host >> 12n) ^ (host >> 20n)) & 255n;
+          tags[slot+64] = host;
+          tags[slot+128] = config.lock + stripe*64n;
+          tags[slot] = base | BigInt(bits);
+        }
+      }
+      return host;
+    };
+    if (low) space.lowPages = () => 65536n;
+    // A single reader is eligible for the dispatcher's exclusive lease.
+    // With two readers every access follows the synchronized path.
+    new Int32Array(memory.buffer,20544,2)[0] = mode === "exclusive" ? 1 : 2;
+    space.bindCpuLease = use => use(20544n,1);
+  }
+  if (trace) {
+    const lookup = space.page;
+    space.page = (va,access) => {
+      if (access === READ) ++calls.read;
+      else if (access === WRITE) ++calls.write;
+      else ++calls.fetch;
+      if (!cached && (access === READ || access === WRITE)) ++calls.walks;
+      return lookup(va,access);
+    };
+  }
+  return {config,pages,calls};
+}

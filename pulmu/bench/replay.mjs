@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: MIT
+import {Compiler, VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
+import {PagedCpu} from "../runtime/js/paged.mjs";
+import {PC, LOCK, STOP} from "../runtime/js/flat.mjs";
+import {memoryFor} from "./replay-memory.mjs";
+import {ReferenceCpu} from "../reference/bridge/cpu.mjs";
+import {decodeRecording, describePart, fetchWindow, boundary} from "./interval.mjs";
+
+const hex = n => "0x"+n.toString(16);
+const median = values => {
+  const sorted = values.slice().sort((a,b) => a-b);
+  return (sorted[sorted.length >> 1] + sorted[(sorted.length-1) >> 1]) / 2;
+};
+
+function check(condition,message) {
+  if (!condition) throw Error(message);
+}
+
+// Compile the observed page entries before execution. The production page
+// offer path still compares all code including the 14-byte fetch suffix.
+// A missing entry must not turn the AOT measurement into a JIT benchmark.
+function ahead(module, part, roots, wide, maximum) {
+  const compiler = new Compiler(module);
+  const prepared = new Map();
+  for (const [base,entries] of roots) {
+    const source = fetchWindow(part,base);
+    const pending = new Set(entries);
+    const artifacts = [];
+    while (pending.size) {
+      const batch = Array.from(pending).slice(0,64);
+      compiler.load(source,base,wide);
+      const bytes = compiler.compile(batch,maximum,
+        {tier:3,shared:VERSIONED_LOCKS,paged:true,relocate:true,deopt:true});
+      check(bytes?.length,"No AOT code for "+hex(batch[0]));
+      const starts = compiler.blocks().map(pc => Number(pc-base));
+      const before = pending.size;
+      for (const pc of compiler.blocks()) pending.delete(pc);
+      check(pending.size < before,"Missing AOT root "+hex(batch[0]));
+      artifacts.push({module:new WebAssembly.Module(bytes),tier:3,starts,deopt:true,cache:"aot"});
+    }
+    prepared.set(base,{source,artifacts});
+  }
+  return {promotions:false,observe(code,_mode,_limit,offer,_sharing,base) {
+    const page = prepared.get(base);
+    if (page) {
+      check(page.source.equals(code),"Changed AOT page "+hex(base));
+      for (const artifact of page.artifacts) offer(artifact);
+    }
+    return {publish(){},close(){}};
+  }};
+}
+
+function bind(module, part, wide, tier, desc, trace, mode="checked") {
+  const {config,pages,calls:lookups} = memoryFor(module,part,wide,mode,trace);
+  const label = tier === -1 ? "Reference" : "Tier "+tier;
+  let installed = 0;
+  const cpu = tier === -1 ? new ReferenceCpu(config) : new PagedCpu(module,{
+    ...config, tier, trace, deopt:true,
+    pages:tier === 3 ? ahead(module,part,desc.roots,wide,config.maximum) : undefined,
+    onInstall:({tier:actual}) => { if (actual === tier) ++installed; },
+    onCompile:tier === 3 ? ({pc}) => {throw Error("Dynamic compilation in AOT replay at "+hex(pc));} : undefined,
+  });
+  function reset() {
+    cpu.frame.set(part.before);
+    for (let i=0; i<pages.length; ++i) pages[i].set(part.pages[i].initial);
+  }
+  function verify(n) {
+    check(n === BigInt(part.retired),label+" retired "+n+" instead of "+part.retired);
+    for (let i=0; i<LOCK; ++i) {
+      if (part.after[i] !== cpu.frame[i])
+        throw Error(label+" frame["+i+"] "+hex(cpu.frame[i])+" instead of "+hex(part.after[i]));
+    }
+    for (let i=0; i<pages.length; ++i) {
+      const expected = part.pages[i].final;
+      if (!pages[i].equals(expected)) {
+        const at = pages[i].findIndex((b,j) => b!==expected[j]);
+        throw Error(label+" page "+i+" byte "+hex(at)+" = "+pages[i][at]+" instead of "+expected[at]);
+      }
+    }
+  }
+  function apply(at) {
+    const changes = part.inputs.get(at);
+    if (!changes) return;
+    for (const {index,offset,old,data} of changes) {
+      const page = pages[index];
+      check(page.subarray(offset,offset+old.length).equals(old),
+        label+" page "+index+" differs before external write at "+at);
+      page.set(data,offset);
+    }
+  }
+  function path(single) {
+    reset();
+    let retired = 0n, pos = 0;
+    const runTo = end => {
+      if (end === pos) return;
+      const pc = part.pcs[pos];
+      if (cpu.frame[PC] !== pc) throw Error(label+" diverged before instruction "+pos+
+        " at "+hex(cpu.frame[PC])+" instead of "+hex(pc));
+      const n = cpu.run(BigInt(end-pos));
+      retired += n;
+      if (end < part.pcs.length && (cpu.frame[STOP] || n !== BigInt(end-pos)))
+        throw Error(label+" stopped early before instruction "+end);
+      apply(end);
+      pos = end;
+    };
+    if (single) {
+      for (let i=1; i<=part.pcs.length; ++i) runTo(i);
+    } else {
+      const stops = new Set([...desc.events.map(([at])=>at+1),...part.inputs.keys()]);
+      for (const end of Array.from(stops).sort((a,b)=>a-b)) runTo(end);
+      runTo(part.pcs.length);
+    }
+    verify(retired);
+  }
+  const chunks = [];
+  let offset = 0;
+  for (const end of new Set([...part.inputs.keys(),part.pcs.length])) {
+    chunks.push({end,budget:BigInt(end-offset)});
+    offset=end;
+  }
+  function pass() {
+    reset();
+    let ms=0, retired=0n;
+    for (const {end,budget} of chunks) {
+      const start = performance.now();
+      const n = cpu.run(budget);
+      ms += performance.now()-start;
+      retired += n;
+      if (end < part.pcs.length) check(n === budget && !cpu.frame[STOP] && cpu.frame[PC] === part.pcs[end],
+        label+" diverged before external write at "+end);
+      apply(end);
+    }
+    verify(retired);
+    return ms;
+  }
+  function metrics() {
+    const {calls,retired,tier2Retired,precompiledRetired,repairs} = cpu.counters();
+    return {installed, calls:Number(calls), jit:Number(retired), tier2:Number(tier2Retired),
+      aot:Number(precompiledRetired), repairs:Number(repairs),
+      pageReads:lookups.read, pageWrites:lookups.write, codeFetches:lookups.fetch, dataWalks:lookups.walks};
+  }
+  return {pass,path,metrics};
+}
+
+export function replay(module, sample, {rounds=9, edges=true, transfers=false, memory="checked"}={}) {
+  check(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 10000,"Invalid timing rounds");
+  check(["checked","shared","exclusive"].includes(memory),"Invalid replay memory policy");
+  const {wide,parts} = decodeRecording(sample);
+  const descriptions = parts.map(p=>describePart(p,wide));
+  const result = {image:sample.image, rva:sample.rva, stage:sample.stage, wide, memory,
+    response:boundary(parts), parts:[], retired:0, timings:[]};
+  for (const [i,part] of parts.entries()) {
+    const desc = descriptions[i];
+    const row = {retired:part.retired, stop:part.stop, distinct:desc.distinct,
+      immutable:Array.from(part.map.values()).filter(m=>m.immutable).length,
+      cached:Array.from(part.map.values()).filter(m=>m.cache).length,
+      direct:Array.from(part.map.values()).filter(m=>m.cache===7).length,
+      pages:part.pages.length, mappings:part.map.size, changedBytes:desc.changedBytes,
+      counts:desc.counts, transfers:desc.events.length, externalWrites:part.inputs.size, tiers:[]};
+    if (transfers) row.edges = desc.events;
+    // The independent CPU must reach every PC, including the final fault.
+    bind(module,part,wide,-1,desc,false).path(true);
+    for (let tier=0; tier<=3; ++tier) {
+      const cpu = bind(module,part,wide,tier,desc,true,memory);
+      cpu.pass();
+      const stats = cpu.metrics();
+      if (edges) cpu.path(false);
+      row.tiers.push(stats);
+      // Tracing suppresses some lease optimizations. Exercise the normal
+      // untraced path even in a correctness-only replay.
+      if (!rounds && memory === "exclusive") bind(module,part,wide,tier,desc,false,memory).pass();
+    }
+    result.parts.push(row);
+    result.retired += part.retired;
+  }
+  if (!rounds) return result;
+  // Give the timed run its own clean instances. Validation, state restore,
+  // compilation and the independent oracle are outside the warm interval.
+  const runners = [];
+  for (let tier=0; tier<=3; ++tier) {
+    const start = performance.now();
+    const engines = parts.map((part,i)=>bind(module,part,wide,tier,descriptions[i],false,memory));
+    const setupMs = performance.now()-start;
+    const run = () => engines.reduce((sum,cpu)=>sum+cpu.pass(),0);
+    const coldMs = run();
+    run();
+    runners.push({tier,setupMs,coldMs,run,samples:[]});
+  }
+  for (let i=0; i<rounds; ++i) {
+    for (let j=0; j<4; ++j) {
+      const runner = runners[(j+i)%4];
+      runner.samples.push(runner.run());
+    }
+  }
+  for (const {tier,setupMs,coldMs,samples} of runners) {
+    const ms = median(samples);
+    result.timings.push({tier, setupMs, coldMs, ms, madMs:median(samples.map(x=>Math.abs(x-ms))),
+      ns:result.retired ? ms*1e6/result.retired : null, samples});
+  }
+  return result;
+}

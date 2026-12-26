@@ -1435,6 +1435,12 @@ least two frames must arrive during that interval. The guest clock may run
 slower than wall time. Compare the HUD in the `drive` and `driven` screenshots
 to check how much race time passed.
 
+### Fixed A01 drive
+
+To [save CPU intervals](../pulmu/README.md#save-and-replay-guest-instructions),
+add `--record-pulmu` to the command below and use a private `--out` directory.
+Keep these runs separate from timing comparisons.
+
 Use `--tm-fixed-step` for a repeatable A01 drive. This opts the local test
 server into a separate clock after the race HUD appears. A successful
 present advances guest time by 40 ms during driving. While the car is

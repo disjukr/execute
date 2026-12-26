@@ -299,6 +299,75 @@ It excludes shared guest RAM, JavaScript objects and browser-generated
 machine code. A page sweep can lower `prepared` and `decoded` without
 shrinking the underlying linear memory.
 
+### Save and replay guest instructions
+
+A local capture runs a short prefix in the generated Tier 0 interpreter,
+on the guest's own CPU frame. It charges those instructions once and
+continues with the remaining budget. Only the instrumented worker has
+the recorder. The files under `--out DIR/segments` contain live program
+code and memory. **Use a private output directory and keep it local.**
+The temporary page receives the records through its dedicated worker.
+The server only serves the original list of read-only assets.
+
+From the repository root, supply a new output directory on each run.
+
+```sh
+pnpm dev:helltaker --runtime build/pulmu-process --tier1 --measure 3 --puzzle --record-pulmu --out build/unity-capture
+pnpm replay:pulmu --runtime build/pulmu-process --rounds 0 build/unity-capture/segments
+pnpm replay:pulmu --runtime build/pulmu-process --rounds 12 --out build/unity-cost.json build/unity-capture/segments/001.json
+```
+
+Add `--record-pulmu` to a [fixed A01 drive](../dev/README.md#fixed-a01-drive)
+using `--tm-engine worker --tm-roundtrip --tm-fixed-step --out build/a01-capture`.
+Select course loading or driving separately.
+
+```sh
+pnpm replay:pulmu --runtime build/pulmu-process --stage loading build/a01-capture/segments
+pnpm replay:pulmu --runtime build/pulmu-process --stage driving --rounds 12 --out build/driving-cost.json build/a01-capture/segments
+```
+
+The [recorder](bench/record.mjs) stores the initial and final frame,
+the ordered instruction addresses, observed permissions and the pages
+accessed by the CPU. Aliases refer to a single backing page. The replay
+provides its own lock storage. When execution resumes after an external
+event, the next part supplies its recorded registers and visible memory
+effects. The [replay](bench/replay.mjs) checks the previous part before
+applying that input. It never calls Windows services or emulates the
+schedule of other threads. When another worker changes memory between
+instructions, replay checks the old bytes, applies the recorded write
+and resumes at the same PC. A race within a single instruction can
+still invalidate a sample. Keep mismatches as diagnostic failures.
+
+The default `--memory checked` provides a page lookup service with no
+process translation tags. Use `--memory shared` to restore the observed
+cache permissions and two mapping readers, or `--memory exclusive` to
+allow the dispatcher to claim the single reader. Both use the
+[process layout](bench/replay-memory.mjs) for 64 translation entries and
+256 stripes. In PE32, only the recorded low-page entries allow direct
+access. A mapping certificate also covers the 14-byte instruction fetch
+suffix. The validation pass counts calls to the page service separately
+from actual page table walks. Timings include the JavaScript cost of
+rebuilding a tag on a miss. They cannot predict lock contention.
+
+```sh
+pnpm replay:pulmu --runtime build/pulmu-process --memory shared --rounds 12 --out build/shared.json build/unity-capture/segments
+pnpm replay:pulmu --runtime build/pulmu-process --memory exclusive --rounds 12 --out build/exclusive.json build/unity-capture/segments
+```
+
+The report counts adjacent memory loads and stores that use the same
+register and width. A pointer load replaces its own base register with
+a pointer-sized value. These counts help locate copy and traversal loops.
+A single occurrence cannot identify the purpose of a routine.
+
+The independent interpreter checks each PC. Every tier checks the full
+slice and then the recorded branches, calls and returns. Use
+`--transfers` with `--out` to include the ordered transfers. Tier 3
+compiles the observed page entries before execution. Tier 1 and Tier 2
+use their synchronous compilers so a short capture can enter each tier.
+The timed instances run separately, without tracing. The report separates
+setup, first execution and warm samples. Restore and checks are outside
+the timed intervals. Compare the selected changes again in the games.
+
 ### Local application packs
 
 Select hot executable pages from an application and its DLLs. Use the
