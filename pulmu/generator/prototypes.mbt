@@ -260,6 +260,13 @@ fn prototypes() -> Catalog {
     }
   }
   c.add(Xlat(location), 8)
+  c.add(Salc, 8, wide=false)
+  for flag in [false, true] {
+    c.add(AdjustRadix(flag, FIELD), 8, wide=false)
+    for subtract in [false, true] {
+      c.add(DecimalAdjust(flag, subtract), 8, wide=false)
+    }
+  }
   for flag in [-1, 0, 1] {
     c.add(CarryFlag(flag), 1)
   }

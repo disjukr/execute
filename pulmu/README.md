@@ -67,6 +67,25 @@ $env:PULMU_SSE_ORACLE = (Resolve-Path build/sse-native.exe).Path
 node --test lib/tests/pulmu-sse.mjs
 ```
 
+## IA-32 decimal adjustments
+
+Run `node --test lib/tests/pulmu-decimal.mjs` from the repository root.
+The test compares all five execution paths with a saved digest of
+6,400 hardware cases. It covers each AL input, incoming AF and CF
+for DAA, DAS, AAA and AAS, and several AAM and AAD radices.
+Only defined flags contribute to the digest. A separate regression
+checks the fault PC and unchanged state for AAM with a zero divisor.
+
+For a direct comparison on a Windows host that supports 32-bit x86
+processes, build the [IA-32 helper](../lib/tests/fixtures/decimal-native.c).
+It executes a fixed set of instructions selected by number.
+
+```powershell
+zig cc -target x86-windows-gnu -O2 lib/tests/fixtures/decimal-native.c -o build/decimal-native.exe
+$env:PULMU_DECIMAL_ORACLE = (Resolve-Path build/decimal-native.exe).Path
+node --test lib/tests/pulmu-decimal.mjs
+```
+
 ## Run the Windows process tests
 
 From the repository root, use the Execute build tools, MoonBit and

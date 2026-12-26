@@ -91,6 +91,9 @@ pub(all) enum Op {
   Ud2
   Move(Operand, Operand)
   Xlat(Address)
+  DecimalAdjust(Bool, Bool)
+  AdjustRadix(Bool, UInt64)
+  Salc
   MoveOffset(UInt64, Segment, Bool)
   Extend(Operand, Operand, Int32, Bool)
   Lea(Operand, Address)

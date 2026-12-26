@@ -556,6 +556,11 @@ fn[S : Encoding] Reader::opcode(
     0x9e | 0x9f => r.done(FlagMove(b == 0x9e, false), 8)
     0xf5 | 0xf8 | 0xf9 =>
       r.done(CarryFlag(if b == 0xf5 { -1 } else { b & 1 }), 1)
+    0x27 | 0x2f | 0x37 | 0x3f if !long_mode =>
+      r.done(DecimalAdjust(b >= 0x30, (b & 8) != 0), 8)
+    0xd4 | 0xd5 if !long_mode =>
+      r.done(AdjustRadix(b == 0xd4, r.imm(8)), 8)
+    0xd6 if !long_mode => r.done(Salc, 8)
     0xd7 =>
       r.done(
         Xlat({

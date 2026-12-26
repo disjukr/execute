@@ -292,6 +292,13 @@ pub fn bind(
     CarryFlag(value) => form.key(42, value + 1, width=0)
     Leave => form.key(43, 0, native=true)
     StackAll(pop) => form.key(80, pop.to_int())
+    DecimalAdjust(ascii, subtract) =>
+      form.key(82, 2 * ascii.to_int() + subtract.to_int())
+    AdjustRadix(divide, base) => {
+      out[IMMEDIATE] = base
+      form.key(83, divide.to_int())
+    }
+    Salc => form.key(84, 0)
     Indirect(s, call) => form.one(44, s, p=call.to_int(), native=true)
     Ret(n) => {
       out[IMMEDIATE] = n.to_uint64()

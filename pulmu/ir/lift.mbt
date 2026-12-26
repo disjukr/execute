@@ -186,6 +186,9 @@ fn lift_into(
           s.bin(And, REST, s.lit(0x400UL.lnot()))
         },
       )
+    DecimalAdjust(ascii, subtract) => s.decimal_adjust(ascii, subtract)
+    AdjustRadix(divide, base) => s.adjust_radix(divide, base)
+    Salc => s.write(Reg(0), s.bin(Sub, s.lit(0UL), CF), 8)
     Emms => s.put(FTW, s.lit(65535UL))
     Mmx(dst, src, kind) => {
       s.enter_mmx()
