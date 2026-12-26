@@ -9,67 +9,36 @@ function asset(runtime,name) {
   return readFileSync(file);
 }
 
-// Measure the actual pre-promotion paths, including visit counters.
-// Zero disables kwemu's verified leaf calls and selects immediate JIT
-// on a Pulmu JIT tier. Only the in-memory source for this launch changes.
-export function beforePromotion(source,standalone,{tier0=false}={}) {
-  function replaceOnce(target,replacement) {
-    if (source.split(target).length!==2) throw Error("Unknown Tier 1 adapter");
-    source=source.replace(target,replacement);
-  }
-  if (standalone) {
-    // A standalone interpreter ignores promotion counters and code
-    // offers altogether. Keep the JIT-enabled warmup comparison separate.
-    if (tier0) replaceOnce("longMode: !compat, tier: 1,","longMode: !compat, tier: 0,");
-    replaceOnce("warmup, follow:",
-      (tier0?"":"warmup: 0x7fffffff, ")+'onCompile(){throw Error("Unexpected Pulmu promotion");}, follow:');
-  } else {
-    if (tier0) throw Error("--tier0 requires a Pulmu CPU runtime.");
-    replaceOnce("core.setSharedJitThreshold?.(isI386(file) ? 32768 : 131072)",
-      "core.setSharedJitThreshold(0x7fffffff)");
-    replaceOnce("options.jit.publish({slot,generation,pc,bytes});",'throw Error("Unexpected kwemu promotion");');
-  }
-  return source;
-}
-
-// --no-pulmu disables background compilation, but normal launches still
-// have DLL packs. Keep the page registry alive with an empty routing table
-// so the standalone CPU can share its baseline modules between threads.
-export function tier1Assets(runtime,manifest,overrides,{tier0=false,interpreter=false,"tier1-mode":mode}={}) {
-  const flag=tier0?"--tier0":interpreter?"--interpreter":"--tier1";
-  if (manifest.pulmu) throw Error("Choose "+flag+" or --pulmu.");
+// Leave page sharing active without exposing any bundled code. Each
+// override is private to this launch, including when serving a live build.
+export function tier1Assets(runtime,manifest,overrides,{tier0=false,"tier1-mode":mode}={}) {
+  if (manifest.tier2) throw Error("Choose "+(tier0?"--tier0":"--tier1")+" or --tier2.");
   const assets=new Map(overrides);
-  let server=assets.get("server-worker.js")??asset(runtime,"server-worker.js");
-  for (const name of ["pulmuManifest","precompiledLibraries"])
-    if (!server.includes("const "+name+" = ")) throw Error("Missing runtime table "+name);
-  // Only the worker comparison needs a warm translator. A broker with
-  // no pool still supports asynchronous compilation of local Wasm bytes.
-  if (tier0 || interpreter || mode==="sync" || mode==="module")
-    server=Buffer.from(server.toString()
-      .replace("createPulmuBaselineBroker(compilePage,notifyCpu)","createPulmuBaselineBroker(undefined,notifyCpu)")
-      .replace("createPulmuBaselineBroker(compilePage)","createPulmuBaselineBroker()"));
-  if (mode) {
-    // Keep every comparison on the same process image and promotion
-    // policy. Only the asynchronous compiler client changes.
-    if (!server.includes("const standalonePulmu = true;")) throw Error("--tier1-mode requires a Pulmu CPU runtime.");
-    const worker=(assets.get("process-worker.js")??asset(runtime,"process-worker.js")).toString();
-    const target="const baseline = data.cpuCompiler ?";
-    if (worker.split(target).length!==2 || worker.split("baseline.offload=true;").length!==2)
-      throw Error("Unknown Pulmu baseline client");
-    if (mode==="sync") assets.set("process-worker.js",Buffer.from(worker.replace(target,"const baseline = false ?")));
-    if (mode==="module") assets.set("process-worker.js",Buffer.from(worker.replace("baseline.offload=true;","baseline.offload=false;")));
+  const read=name=>(assets.get(name)??asset(runtime,name)).toString();
+  function replace(source,from,to) {
+    if (source.split(from).length!==2) throw Error("Unknown Pulmu adapter for "+from);
+    return source.replace(from,to);
   }
-  if (interpreter || tier0) {
-    const mode=/^const standalonePulmu = (true|false);$/m.exec(server.toString());
-    if (!mode) throw Error("Unknown process CPU");
-    const source=assets.get("run.js")??asset(runtime,"run.js");
-    assets.set("run.js",Buffer.from(beforePromotion(source.toString(),mode[1]==="true",{tier0})));
+  let server=read("server-worker.js");
+  if (!server.includes("const pulmuManifest = ")) throw Error("Missing Pulmu page manifest.");
+  if (tier0 || mode==="sync" || mode==="module") {
+    server=replace(server,"createPulmuBaselineBroker(compilePage,notifyCpu)",
+      "createPulmuBaselineBroker(undefined,notifyCpu)");
   }
-  assets.set("server-worker.js",Buffer.concat([server,Buffer.from(
-    "\nObject.assign(pulmuManifest,{files:[],images:{},pages:{}});\n"+
-    "for (const key of Object.keys(precompiledLibraries)) delete precompiledLibraries[key];\n"
-  )]));
-  manifest.pulmu=false;
+  if (mode==="sync" || mode==="module") {
+    const proc=read("process-worker.js");
+    const worker=mode==="sync" ? replace(proc,"pages, baseline,", "pages,") :
+      replace(proc,"baseline.offload=true;","baseline.offload=false;");
+    assets.set("process-worker.js",Buffer.from(worker));
+  }
+  if (tier0) {
+    let run=replace(read("run.js"),"longMode: !compat, tier: 1,","longMode: !compat, tier: 0,");
+    run=replace(run,"warmup, follow:",'onCompile(){throw Error("Unexpected Pulmu promotion");}, follow:');
+    assets.set("run.js",Buffer.from(run));
+  }
+  assets.set("server-worker.js",Buffer.from(server+
+    "\nObject.assign(pulmuManifest,{files:[],images:{},pages:{}});\n"));
+  manifest.tier2=false;
   return assets;
 }
 
@@ -78,7 +47,7 @@ export function tier1Assets(runtime,manifest,overrides,{tier0=false,interpreter=
 export function liveCpuAssets(runtime,compile=buildPulmuCompiler,log=console.log) {
   const original=asset(runtime,"process.wasm");
   const sections=WebAssembly.Module.customSections(new WebAssembly.Module(original),"execute.pulmu");
-  if (sections.length!==1) throw Error("--live-cpu needs a standalone --pulmu-cpu runtime.");
+  if (sections.length!==1) throw Error("--live-cpu requires one embedded Pulmu compiler.");
   const previous=Buffer.from(sections[0]);
   const trailer=pulmuCompilerSection(previous);
   if (!original.subarray(-trailer.length).equals(trailer)) throw Error("Unexpected Pulmu compiler section layout.");

@@ -8,7 +8,7 @@ import {launchOrder,parseEngine,profileCompiler,promotionsEnabled,replayWorker} 
 import {summarizeRounds} from "./bench-helltaker.mjs";
 
 test("application comparisons separate the model under test from automatic promotion",()=>{
-  for (const mode of ["kwemu","kwemu-nojit","tier0","worker","module","sync","aot"])
+  for (const mode of ["tier0","worker","module","sync","aot"])
     assert.equal(promotionsEnabled(mode),false,mode);
   for (const mode of ["promote","full","profile","profile-aot"])
     assert.equal(promotionsEnabled(mode),true,mode);
@@ -17,10 +17,10 @@ test("application comparisons separate the model under test from automatic promo
 test("only a background Pulmu compiler accepts a positive worker cap",()=>{
   assert.deepEqual(parseEngine("two=worker@2=a=b"),{label:"two",mode:"worker",maxWorkers:2,path:"a=b"});
   assert.equal(parseEngine("automatic=promote=build").maxWorkers,undefined);
-  assert.equal(parseEngine("ref=kwemu-nojit=build").mode,"kwemu-nojit");
+  assert.equal(parseEngine("ref=tier0=build").mode,"tier0");
   assert.equal(parseEngine("history=profile=build").mode,"profile");
   assert.equal(parseEngine("packs=profile-aot@2=build").maxWorkers,2);
-  for (const mode of ["kwemu@1","kwemu-nojit@1","tier0@1","module@1","worker@-1","worker@0","promote@2.5","full@9007199254740992"])
+  for (const mode of ["invalid@1","sync@1","tier0@1","module@1","worker@-1","worker@0","promote@2.5","full@9007199254740992"])
     assert.throws(()=>parseEngine("bad="+mode+"=build"));
 });
 

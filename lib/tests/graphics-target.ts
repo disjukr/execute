@@ -140,7 +140,7 @@ try {
   status.hidden=true;
   const launch = () => runExecutable({path, cwd, args, d3d11Preview: target === "interop" || (target === "aio" && ["dx10", "dx11", "dx12", "gui"].includes(api))}, {
     assetsURL: "../assets/", display, fileSystem, apiSetSchema, isMuted: () => !interactive,
-    pulmu: promotions, onPulmu: tracePulmu,
+    tier2: promotions, onPulmu: tracePulmu,
     registry: target === "chess" ? {
       hasKey: key => key.hive==="HKEY_CURRENT_USER" && key.path.toLowerCase()==="volatile environment",
       readValue(key, name) {

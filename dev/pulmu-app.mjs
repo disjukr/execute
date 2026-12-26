@@ -39,8 +39,7 @@ export function buildPulmuApp({runtime,out,trace,image,pages,roots,primary,passe
   const server=readFileSync(join(src,worker),"utf8");
   const pattern=/^const pulmuManifest = (.+);$/gm;
   const tables=[...server.matchAll(pattern)];
-  if (!server.includes("const standalonePulmu = true;") || tables.length!==1)
-    throw Error("Expected a standalone Pulmu CPU runtime");
+  if (tables.length!==1) throw Error("Expected one Pulmu DLL manifest");
   const manifest=JSON.parse(tables[0][1]);
   if (!manifest.pages || Object.hasOwn(manifest.pages,"application"))
     throw Error("Use a fresh runtime without an application pack");

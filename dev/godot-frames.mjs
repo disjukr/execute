@@ -124,7 +124,7 @@ export async function measureGodot({server,entry,runtime},options,durationMs) {
       "(median gap",result.medianGapMs,"ms, p95",result.p95GapMs,"ms)");
     if (out) {
       writeFileSync(join(out,"frames.json"),JSON.stringify({
-        method:options.method??"mobile",pulmu:options.pulmu!==false,trace,...result,
+        method:options.method??"mobile",tier2:options.tier2!==false,trace,...result,
       },null,2)+"\n");
       const {data}=await call("Page.captureScreenshot",{format:"png"});
       writeFileSync(join(out,"window.png"),Buffer.from(data,"base64"));

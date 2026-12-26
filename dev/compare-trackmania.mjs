@@ -2,12 +2,11 @@
 // Compare independent, uninstrumented round trips in actual launch order.
 import {readFileSync} from "node:fs";
 import {isDeepStrictEqual} from "node:util";
-import {promotionsEnabled} from "./bench-cpu.mjs";
+import {cpuModes,promotionsEnabled} from "./bench-cpu.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs,frameGaps} from "./trackmania-solo.mjs";
 
 const digest=/^[0-9a-f]{64}$/;
-const modes=["kwemu","kwemu-nojit","tier0","worker","promote","profile","profile-aot"];
 
 function verify(report,index,views=false,learning=false) {
   const {target,engine,probe,inputs,drive,stages}=report;
@@ -18,7 +17,7 @@ function verify(report,index,views=false,learning=false) {
     !report.engineError && !report.driveError,"must be a successful TrackMania exit");
   if (views) check(report.views===true,"needs --tm-views");
   else check(report.detailed===false && !report.views,"must be untraced");
-  check(modes.includes(engine?.mode) && digest.test(engine.sha256) &&
+  check(cpuModes.includes(engine?.mode) && digest.test(engine.sha256) &&
     probe?.promotions===promotionsEnabled(engine.mode),"has no verified CPU policy");
   check(digest.test(report.sha256) && digest.test(report.systemConfigSha256) &&
     probe.systemConfigRead===true && probe.resources===764 && probe.resourceBytes===488555492,

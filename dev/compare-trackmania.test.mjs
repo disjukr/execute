@@ -15,7 +15,7 @@ function fixture(mode,gap) {
     .map((stage,i)=>[stage,10000*(i+1)+(i>=10?gap*160:0)]));
   const inputs=fixedInputs();
   return {target:"tm",ok:true,noOpponent:true,status:"Exit code 0",detailed:false,stages,d3d9FrameBudgetMs:40,
-    engine:{mode,sha256:(mode==="kwemu"?"0":"1").repeat(64)},sha256:"2".repeat(64),systemConfigSha256:"3".repeat(64),
+    engine:{mode,sha256:(mode==="tier0"?"0":"1").repeat(64)},sha256:"2".repeat(64),systemConfigSha256:"3".repeat(64),
     probe:{resources:764,resourceBytes:488555492,systemConfigRead:true,promotions:mode==="promote"},
     inputs:{driveMs:300000,roundtrip:true,fixed:true,presentKeys:true,openings:1,steer:true},
     drive:{frames:161,elapsedMs:160*gap,steeringFrames:inputs.map(s=>s.frame),inputs,
@@ -23,7 +23,7 @@ function fixture(mode,gap) {
 }
 
 test("A01 pairs use launch order, recompute frame times and separate within-build drift",()=>{
-  const reports=[fixture("kwemu",400),fixture("worker",200),fixture("worker",240),fixture("kwemu",300)];
+  const reports=[fixture("tier0",400),fixture("worker",200),fixture("worker",240),fixture("tier0",300)];
   reports[1].drive.simulation.samples[20].distance++;
   for (const r of reports.slice(1,3)) r.drive.simulation.samples[50].speed-=2;
   const {metrics,hud,balanced,pairs}=compareTrackMania(reports);
@@ -65,14 +65,14 @@ test("mismatched CPU policy, settings, timing, state and controls invalidate a p
     r=>r.drive.simulation.phaseMs=0,r=>delete r.drive.simulation.phaseMs,r=>r.drive.simulation.adjustment=10,
     r=>r.drive.steeringTicks[2]++,r=>r.inputs.presentKeys=false,r=>r.stages.quit=0,r=>r.drive.elapsedMs--,r=>r.drive.width--,
   ]) {
-    const reports=[fixture("kwemu",400),fixture("worker",300)];
+    const reports=[fixture("tier0",400),fixture("worker",300)];
     change(reports[1]);
     assert.throws(()=>compareTrackMania(reports),/Run 2|changed in run 2/,String(change));
   }
 });
 
 test("A01 views compare all binary32 words independently of rounded HUD readings",()=>{
-  const a=fixture("kwemu",200),b=fixture("worker",400);
+  const a=fixture("tier0",200),b=fixture("worker",400);
   for (const report of [a,b]) {
     report.views=true;
     for (const [i,s] of report.drive.simulation.samples.entries()) {

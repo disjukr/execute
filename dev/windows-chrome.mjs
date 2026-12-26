@@ -33,13 +33,13 @@ const values = parseWindowsTestArgs({
     .map(name => [name, {type:"string"}])),
 });
 if (values.help) {
-  console.log("node dev/windows-chrome.mjs [--chrome PATH] [--runtime DIR | --pulmu-cpu] [--fonts-dir DIR]\n" +
+  console.log("node dev/windows-chrome.mjs [--chrome PATH] [--runtime DIR] [--fonts-dir DIR]\n" +
     "  --interactive                                           Open a disposable desktop\n" +
     "  --serve [--rebuild]                                     Open a local Execute desktop with public web browsing\n" +
     "  --port NUMBER                                           Reuse a loopback origin across --serve launches\n" +
     "  --folder DIR                                            Copy a folder into the guest Desktop (repeatable with --serve)\n" +
     "  --offline                                               Use the local test page without external networking\n" +
-    "  --no-pulmu                                              Disable AMD64 background compilation and launch profiles\n" +
+    "  --no-tier2                                              Disable automatic Tier 2 promotion\n" +
     "  --trace-pulmu                                           Collect worker timings and DLL profile votes\n" +
     "  --gpu                                                   Use Windows ANGLE with Execute D3D11 and WebGPU (default)\n" +
     "  --disable-gpu                                           Run with software compositing and WebGL disabled\n" +
@@ -273,7 +273,7 @@ if (streamTest) {
 if (values.pdf) include(resolve(values.pdf),"C:\\Test\\document.pdf");
 if (lang==="ko" && !fonts["malgun.ttf"]) throw Error("Use --fonts-dir with malgun.ttf for --lang ko");
 const chromeRuntime="build/windows-chrome-runtime";
-const runtime=values.runtime!==undefined || values["pulmu-cpu"] || serve ? windowsTestRuntime(values) :
+const runtime=values.runtime!==undefined || serve ? windowsTestRuntime(values) :
   resolve(existsSync(join(chromeRuntime,page)) ? chromeRuntime : "build/windows-tests");
 if (!existsSync(join(runtime,page))) throw Error("Build the test runtime with node lib/build.js --with-tests " + runtime);
 routes.set(page,join(runtime,page));
@@ -289,7 +289,7 @@ const youtubeMedia = !!values["youtube-media"];
 if (youtubeMedia && !site) throw Error("--youtube-media requires --site https://www.youtube.com/...");
 const transport = (publicWeb || site) && siteTransport(sites,undefined,{youtubeMedia,publicWeb});
 const manifest = Buffer.from(JSON.stringify({version,files,fonts,url:internal ? home : url,lang,interactive,desktop:serve,publicWeb,
-  icons:serve ? await windowsShellIcons() : undefined, directories:imports.directories, pulmu:values.pulmu,
+  icons:serve ? await windowsShellIcons() : undefined, directories:imports.directories, tier2:values.tier2,
   graphics,streamTracks:streamHttp ? trackSizes.length : undefined,
   sites:sites.map(s => s.hostname),webgl:!!(values.webgl || values.shader),offlineApp,youtubeMedia,shadertoy}));
 const prefix = "/" + randomUUID() + "/";

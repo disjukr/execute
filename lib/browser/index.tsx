@@ -74,9 +74,8 @@ export interface ExecuteDesktopProps {
   muted?: boolean;
   /** Pace D3D9 beyond a frame budget in ms. PE32 auto-detects sustained slow rendering. False keeps wall time. */
   d3d9FrameBudgetMs?: number | false;
-  /** AMD64 background compilation and launch profiles are enabled by default.
-   * Set false to skip both while keeping the bundled DLL optimizations. */
-  pulmu?: boolean;
+  /** Allow automatic Tier 2 promotion. Baseline compilation and bundled DLL code stay enabled. */
+  tier2?: boolean;
   /** Opt in to compiler timings and per-thread instruction counters. */
   onPulmu?: (event: import("./launch").PulmuEvent) => void;
   locale?: ExecuteLocale;
@@ -1071,7 +1070,7 @@ export function ExecuteDesktop(props: ExecuteDesktopProps): JSX.Element {
       audioState,
       isMuted: () => !!props.muted,
       d3d9FrameBudgetMs: props.d3d9FrameBudgetMs,
-      pulmu: props.pulmu,
+      tier2: props.tier2,
       onPulmu: props.onPulmu,
       locale: props.locale,
       fileSystem,

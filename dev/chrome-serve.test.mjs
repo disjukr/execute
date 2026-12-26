@@ -20,12 +20,12 @@ test("a folder snapshot rejects duplicate roots and links out of the selection",
   assert.throws(()=>snapshotChromeFolders([folder]),/link or special file/);
 });
 
-for (const [mode,options,url,publicWeb,pulmu] of [
+for (const [mode,options,url,publicWeb,tier2] of [
   ["web",[],"https://duckduckgo.com/",true],
   ["custom page",["--url","https://example.org/"],"https://example.org/",true],
   ["offline",["--offline"],"http://execute.test:8080/",false],
-  ["compiler opt-out",["--offline","--no-pulmu"],"http://execute.test:8080/",false,false],
-  ["explicit compiler",["--offline","--pulmu"],"http://execute.test:8080/",false,true],
+  ["promotion opt-out",["--offline","--no-tier2"],"http://execute.test:8080/",false,false],
+  ["explicit promotion",["--offline","--tier2"],"http://execute.test:8080/",false,true],
   ["compiler trace",["--offline","--trace-pulmu"],"http://execute.test:8080/",false],
   ["guest folder",["--offline"],"http://execute.test:8080/",false],
   ["WebCodecs",["--webcodecs"],"file:///C:/Test/page.html",false],
@@ -85,7 +85,7 @@ for (const [mode,options,url,publicWeb,pulmu] of [
   assert.equal(manifest.files.some(f=>f.path.endsWith("d3dcompiler_47.dll")),mode!=="CPU");
   assert.equal(manifest.files.some(f=>f.path.endsWith("vk_swiftshader.dll")),false);
   assert.equal(manifest.publicWeb,publicWeb);
-  assert.equal(manifest.pulmu,pulmu);
+  assert.equal(manifest.tier2,tier2);
   assert.equal(manifest.version,version);
   assert.equal(manifest.lang,"ko");
   assert.equal(manifest.fonts["malgun.ttf"],"Malgun Gothic");

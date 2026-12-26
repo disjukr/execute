@@ -17,30 +17,27 @@ import {liveCpuAssets,tier1Assets} from "./pulmu-live.mjs";
 import {pulmuCompilerSection} from "../lib/process/pulmu-build.js";
 import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} from "./windows-test-runtime.mjs";
 
-test("Windows launchers inherit Pulmu defaults and forward explicit overrides",()=>{
+test("Windows launchers share one runtime and forward automatic promotion overrides",()=>{
   const parse=(...args)=>parseWindowsTestArgs({},args);
-  assert.equal(parse().pulmu,undefined);
-  assert.equal(parse("--no-pulmu").pulmu,false);
-  assert.equal(parse("--pulmu").pulmu,true);
-  assert.equal(parse("--pulmu-cpu")["pulmu-cpu"],true);
+  assert.equal(parse().tier2,undefined);
+  assert.equal(parse("--no-tier2").tier2,false);
+  assert.equal(parse("--tier2").tier2,true);
   const live=(...args)=>parseWindowsTestArgs({"live-cpu":{type:"boolean"}},["--live-cpu",...args]);
-  assert.equal(live()["pulmu-cpu"],true);
+  assert.equal(live()["live-cpu"],true);
   assert.equal(live("--runtime",".").runtime,".");
-  const solo=(...args)=>parseWindowsTestArgs({
-    tier0:{type:"boolean"},tier1:{type:"boolean"},interpreter:{type:"boolean"},
-  },["--tier0",...args]);
-  assert.equal(solo()["pulmu-cpu"],true);
-  assert.equal(solo("--runtime",".")["pulmu-cpu"],undefined);
-  for (const mode of ["--tier1","--interpreter","--pulmu"])
+  const solo=(...args)=>parseWindowsTestArgs({tier0:{type:"boolean"},tier1:{type:"boolean"}},["--tier0",...args]);
+  assert.equal(solo().tier0,true);
+  assert.equal(solo("--runtime",".").tier0,true);
+  for (const mode of ["--tier1","--tier2"])
     assert.throws(()=>solo(mode),/Choose --tier0/);
   assert.equal(windowsTestRuntime(parse("--runtime",".")),process.cwd());
-  assert.throws(()=>parse("--runtime",".","--pulmu-cpu"),/Choose --runtime/);
+  assert.throws(()=>parse("--runtime",".","--rebuild"),/Choose --runtime/);
   const server={address:()=>({port:1234})};
   const url=options=>windowsTestUrl(server,"/app/test.html",options);
   assert.equal(url(parse()),"http://127.0.0.1:1234/app/test.html");
   assert.equal(url(parse("--trace-pulmu")),"http://127.0.0.1:1234/app/test.html#trace-pulmu");
-  assert.equal(parse("--trace-pulmu").pulmu,undefined);
-  assert.throws(()=>parse("--no-pulmu","--pulmu"),/Choose --pulmu/);
+  assert.equal(parse("--trace-pulmu").tier2,undefined);
+  assert.throws(()=>parse("--no-tier2","--tier2"),/Choose --tier2/);
   assert.throws(()=>parse("--no-unknown"),/Unknown option/);
 });
 
@@ -129,33 +126,31 @@ test("Chrome and apps reuse a complete runtime without overwriting live sessions
   execFileSync("git",["init","-q"],{cwd:root,windowsHide:true});
   file("lib/build.js",`
     const fs=require("node:fs"),path=require("node:path");
-    const output=process.argv.at(-1),cpu=process.argv.includes("--pulmu-cpu");
+    const output=process.argv.at(-1);
     for (const folder of ["tests","assets","licenses"]) fs.mkdirSync(path.join(output,folder));
     fs.copyFileSync("LICENSE",path.join(output,"licenses/LICENSE"));
     fs.copyFileSync("LICENSES/extra.txt",path.join(output,"licenses/extra.txt"));
-    if (!cpu) fs.copyFileSync("vendor/unkernel/LICENSE",path.join(output,"licenses/kwemu"));
-    for (const name of ["assets/process.wasm","assets/run.js",
-                        ...(cpu ? ["assets/process-worker.js","assets/server-worker.js"] : ["assets/pulmu-worker.js","assets/pulmu.wasm"]),
+    for (const name of ["assets/process.wasm","assets/run.js","licenses/Pulmu",
+                        "assets/process-worker.js","assets/server-worker.js","assets/pulmu-compiler-worker.js",
                         "tests/windows-apps.html","tests/windows-chrome.html"])
       fs.copyFileSync("lib/source.c",path.join(output,name));
   `);
   const start=(force=false)=>windowsTestRuntime(force,root);
   file("LICENSE","original");
   file("LICENSES/extra.txt","component");
-  file("vendor/unkernel/LICENSE","kwemu");
   file("lib/source.c","first");
   const first=start();
-  const cpu={"pulmu-cpu":true};
-  const standalone=start(cpu);
-  assert.notEqual(first,standalone);
-  assert.equal(start(cpu),standalone);
+  assert.equal(start(),first);
   file("pulmu/compiler/compiler.mbt","updated compiler");
-  const live={...cpu,"live-cpu":true};
-  assert.equal(start(live),standalone);
-  assert.notEqual(start(cpu),standalone);
-  assert.equal(start(),first);
+  const live={"live-cpu":true};
+  assert.equal(start(live),first);
+  const updated=start();
+  assert.notEqual(updated,first);
+  assert.equal(start(),updated);
   file("build/example.log","local");
-  assert.equal(start(),first);
+  assert.equal(start(),updated);
+  file("pulmu/runtime/js/policy.js","new worker API");
+  assert.notEqual(start(live),updated);
   file("lib/source.c","other");
   const liveUpdated=start(live);
   assert.equal(readFileSync(join(liveUpdated,"assets/run.js"),"utf8"),"other");
@@ -176,8 +171,8 @@ test("Chrome and apps reuse a complete runtime without overwriting live sessions
   assert.notEqual(changed,revised);
   assert.equal(readFileSync(join(changed,"licenses/extra.txt"),"utf8"),"updated component");
   assert.equal(start(),changed);
-  for (const file of ["tests/windows-chrome.html","assets/pulmu-worker.js","assets/pulmu.wasm",
-                      "licenses/LICENSE","licenses/kwemu"]) {
+  for (const file of ["tests/windows-chrome.html","assets/process-worker.js","assets/pulmu-compiler-worker.js",
+                      "assets/server-worker.js","assets/process.wasm","licenses/LICENSE","licenses/Pulmu"]) {
     const current=start();
     unlinkSync(join(current,file));
     assert.notEqual(start(),current);
@@ -297,96 +292,74 @@ test("the isolated Blender launcher rejects missing and modified Mesa inputs",as
   await assert.rejects(blenderInputs(root,root),/Unexpected SHA-256.*opengl32/);
 });
 
-test("Tier 1 disables both DLL catalogs and keeps an empty page registry for baseline sharing",t=>{
+test("Tier 1 keeps an empty page registry for baseline sharing",t=>{
   const {root,file}=setup(t);
-  const source="const pulmuManifest = {files:[1],images:{one:1},pages:{two:2}};\n"+
-    "const precompiledLibraries = {three:3};";
+  const source="const pulmuManifest = {files:[1],images:{one:1},pages:{two:2}};";
   const path=file("assets/server-worker.js",source);
   const live=new Map([["server-worker.js",Buffer.from(source+"\ndelete pulmuManifest.pages;")],
     ["run.js",Buffer.from("test")]]);
-  assert.throws(()=>tier1Assets(root,{pulmu:true}),/Choose/);
+  assert.throws(()=>tier1Assets(root,{tier2:true}),/Choose/);
   for (const overrides of [undefined,live]) {
     const manifest={};
     const assets=tier1Assets(root,manifest,overrides);
-    assert.equal(manifest.pulmu,false);
+    assert.equal(manifest.tier2,false);
     assert.equal(assets.get("run.js"),overrides?.get("run.js"));
-    const tables=Function(assets.get("server-worker.js")+"\nreturn [pulmuManifest,precompiledLibraries]")();
-    assert.deepEqual(tables,[{files:[],images:{},pages:{}},{}]);
+    const tables=Function(assets.get("server-worker.js")+"\nreturn pulmuManifest")();
+    assert.deepEqual(tables,{files:[],images:{},pages:{}});
   }
   assert.equal(readFileSync(path,"utf8"),source);
   assert.equal(live.get("server-worker.js").toString(),source+"\ndelete pulmuManifest.pages;");
 });
 
-test("Helltaker compares three baseline schedulers with a single standalone process image",t=>{
+test("Helltaker compares three baseline schedulers with a single process image",t=>{
   const {root,file}=setup(t);
   const mode=(name,...args)=>parseWindowsTestArgs({
-    "tier1-mode":{type:"string"},tier0:{type:"boolean"},interpreter:{type:"boolean"},
+    "tier1-mode":{type:"string"},tier0:{type:"boolean"},
   },["--tier1-mode",name,...args]);
   assert.throws(()=>mode("other"),/--tier1-mode/);
-  for (const flag of ["--tier0","--pulmu","--interpreter"])
+  for (const flag of ["--tier0","--tier2"])
     assert.throws(()=>mode("worker",flag),/--tier1-mode/);
-  const server="const pulmuManifest = {};\nconst precompiledLibraries = {};\n";
-  file("assets/server-worker.js",server+"const standalonePulmu = true;\ncreatePulmuBaselineBroker(compilePage);");
+  const server="const pulmuManifest = {};\n";
+  file("assets/server-worker.js",server+"createPulmuBaselineBroker(compilePage,notifyCpu);");
   const read=name=>readFileSync(new URL("../lib/"+name,import.meta.url),"utf8");
   const proc=read("process/pulmu-baseline.js")+read("browser/process-worker.js");
   const path=file("assets/process-worker.js",proc);
   for (const name of ["sync","module","worker"]) {
     const options=mode(name,"--runtime",root);
-    assert.equal(mode(name)["pulmu-cpu"],true);
-    assert.equal(options["pulmu-cpu"],undefined);
     assert.equal(options.tier1,true);
     const manifest={};
     const assets=tier1Assets(root,manifest,undefined,options);
     const worker=assets.get("process-worker.js")?.toString()??proc;
-    assert.equal(worker.includes("const baseline = data.cpuCompiler ?"),name!=="sync");
+    assert.equal(worker.includes("pages, baseline,"),name!=="sync");
     assert.equal(worker.includes("baseline.offload=false;"),name==="module");
-    assert.equal(assets.get("server-worker.js").includes("createPulmuBaselineBroker(compilePage)"),name==="worker");
-    assert.equal(manifest.pulmu,false);
+    assert.equal(assets.get("server-worker.js").includes("createPulmuBaselineBroker(compilePage,notifyCpu)"),name==="worker");
+    assert.equal(manifest.tier2,false);
     assert.equal(assets.has("process.wasm"),false);
     assert.equal(assets.has("run.js"),false);
   }
   assert.equal(readFileSync(path,"utf8"),proc);
-  file("assets/server-worker.js",server+"const standalonePulmu = false;");
-  assert.throws(()=>tier1Assets(root,{},undefined,mode("module")),/requires a Pulmu CPU/);
+  file("assets/server-worker.js",server);
+  assert.throws(()=>tier1Assets(root,{},undefined,mode("module")),/Unknown Pulmu adapter/);
 });
 
-test("interpreter measurements preserve host services and isolate both warmup overrides",t=>{
+test("Tier 0 forbids JIT promotion and keeps host services available",t=>{
   const {root,file}=setup(t);
-  const server="const pulmuManifest = {};\nconst precompiledLibraries = {};\n";
-  const run=readFileSync(new URL("../lib/browser/run.js",import.meta.url),"utf8");
-  const cpu=readFileSync(new URL("../lib/process/pulmu-runner.js",import.meta.url),"utf8");
-  file("assets/server-worker.js",server+"const standalonePulmu = false;\n");
-  const path=file("assets/run.js",run);
-  const options={interpreter:true};
-  const kw=tier1Assets(root,{},undefined,options).get("run.js").toString();
-  assert.match(kw,/core\.setSharedJitThreshold\(0x7fffffff\)/);
-  assert.match(kw,/throw Error\("Unexpected kwemu promotion"\)/);
-  assert.equal(readFileSync(path,"utf8"),run);
-  const live=new Map([["server-worker.js",Buffer.from(server+"const standalonePulmu = true;\ncreatePulmuBaselineBroker(compilePage);")],
-    ["run.js",Buffer.from(cpu+run)]]);
-  const manifest={};
-  const unpromoted=tier1Assets(root,manifest,live,options);
-  assert.ok(unpromoted.get("server-worker.js").includes("createPulmuBaselineBroker()"));
-  const pulmu=unpromoted.get("run.js").toString();
-  assert.equal(manifest.pulmu,false);
-  assert.match(pulmu,/warmup: 0x7fffffff/);
-  assert.match(pulmu,/throw Error\("Unexpected Pulmu promotion"\)/);
-  assert.match(pulmu,/space\.lookupBlock/);
-  assert.match(pulmu,/longMode: !compat, tier: 1,/);
-  const solo={tier0:true};
-  const interpreter=tier1Assets(root,{},live,solo);
-  assert.ok(interpreter.get("server-worker.js").includes("createPulmuBaselineBroker()"));
-  const tier0=interpreter.get("run.js").toString();
-  assert.match(tier0,/longMode: !compat, tier: 0,/);
-  assert.doesNotMatch(tier0,/warmup: 0x7fffffff/);
-  assert.match(tier0,/throw Error\("Unexpected Pulmu promotion"\)/);
-  assert.throws(()=>tier1Assets(root,{},undefined,solo),/requires a Pulmu CPU/);
-  assert.throws(()=>tier1Assets(root,{pulmu:true},live,solo),/Choose --tier0/);
-  assert.equal(live.get("run.js").toString(),cpu+run);
-  live.set("run.js",Buffer.from(run));
-  assert.throws(()=>tier1Assets(root,{},live,options),/Unknown Tier 1 adapter/);
-  live.set("server-worker.js",Buffer.from(server));
-  assert.throws(()=>tier1Assets(root,{},live,options),/Unknown process CPU/);
+  const server="const pulmuManifest = {};\ncreatePulmuBaselineBroker(compilePage,notifyCpu);";
+  file("assets/server-worker.js",server);
+  const live=new Map([["run.js",Buffer.from("space.lookupBlock; longMode: !compat, tier: 1, warmup, follow:")]]);
+  const options={tier0:true},manifest={};
+  const assets=tier1Assets(root,manifest,live,options);
+  assert.equal(manifest.tier2,false);
+  assert.ok(assets.get("server-worker.js").includes("createPulmuBaselineBroker(undefined,notifyCpu)"));
+  const source=assets.get("run.js").toString();
+  assert.match(source,/longMode: !compat, tier: 0,/);
+  assert.match(source,/throw Error\("Unexpected Pulmu promotion"\)/);
+  assert.match(source,/space\.lookupBlock/);
+  assert.throws(()=>tier1Assets(root,{tier2:true},live,options),/Choose --tier0/);
+  live.set("run.js",Buffer.from("unexpected"));
+  assert.throws(()=>tier1Assets(root,{},live,options),/Unknown Pulmu adapter/);
+  live.set("server-worker.js",Buffer.from("unexpected"));
+  assert.throws(()=>tier1Assets(root,{},live,options),/Missing Pulmu page manifest/);
 });
 
 test("a live CPU launch keeps matching packs and isolates a changed compiler from another server",async t=>{
@@ -401,9 +374,9 @@ test("a live CPU launch keeps matching packs and isolates a changed compiler fro
   const js=file("assets/server-worker.js","const pulmuManifest = {pages:{old:1}};");
   const wasm=file("assets/process.wasm",empty);
   const load=compiler=>liveCpuAssets(root,()=>compiler,()=>{});
-  assert.throws(()=>load(empty),/standalone/);
+  assert.throws(()=>load(empty),/embedded/);
   file("assets/process.wasm",Buffer.concat([original,pulmuCompilerSection(empty)]));
-  assert.throws(()=>load(empty),/standalone/);
+  assert.throws(()=>load(empty),/embedded/);
   file("assets/process.wasm",original);
   assert.throws(()=>load(Buffer.from([1])),/Invalid Pulmu compiler/);
   assert(!load(empty).has("server-worker.js"));

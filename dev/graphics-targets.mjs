@@ -13,7 +13,7 @@ import {sampleAio, createAioDriver} from "./aio-gui.mjs";
 import {installDriveClock, receiveDriveClock, readRaceHud, scheduleDriveKeys, attachViewRecorder} from "./trackmania-clock.mjs";
 import {sampleSolo, createSoloDriver, SoloDriveError, fixedInputs} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
-import {prepareEngine, promotionsEnabled} from "./bench-cpu.mjs";
+import {cpuModes, prepareEngine, promotionsEnabled} from "./bench-cpu.mjs";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-fixed-step":{type:"boolean"},"tm-engine":{type:"string"},"trace-pulmu":{type:"boolean"},
@@ -35,15 +35,15 @@ const gui=api==="gui";
 const label=api ? target+"-"+api : target;
 const runtime=resolve(values.runtime ?? "build/windows-tests");
 const mode=values["tm-engine"];
-if (mode!==undefined && (!solo || interactive || !["kwemu","kwemu-nojit","worker","tier0","promote","profile","profile-aot"].includes(mode)))
-  throw Error("--tm-engine requires automated solo testing with kwemu, kwemu-nojit, tier0, worker, promote, profile or profile-aot");
+if (mode!==undefined && (!solo || interactive || !cpuModes.includes(mode)))
+  throw Error("--tm-engine requires automated solo testing with one of "+cpuModes.join(", "));
 const repeat=mode==="profile" || mode==="profile-aot";
 if (repeat && (!roundtrip || !values["tm-fixed-step"] || !values.out))
   throw Error("Profile comparisons require --tm-fixed-step, --tm-roundtrip and --out");
 const engine=mode && prepareEngine("tm="+mode+"="+runtime);
 const detailed=!!values["trace-pulmu"];
-if (detailed && (!engine || mode.startsWith("kwemu") || !values.out))
-  throw Error("--trace-pulmu requires a Pulmu --tm-engine and --out");
+if (detailed && (!engine || !values.out))
+  throw Error("--trace-pulmu requires --tm-engine and --out");
 if (solo && target!=="tm") throw Error("--tm-solo requires --tm FILE");
 const realTime=!!values["tm-real-time"];
 if (realTime && (!solo || values["tm-frame-ms"]!==undefined))
@@ -224,7 +224,7 @@ async function connect() {
     const {id,result,error,method,params}=JSON.parse(data);
     if (method==="Runtime.bindingCalled" && params.name==="drivePresented")
       driveFrame?.(Number(params.payload));
-    if (method==="Log.entryAdded" && params.entry.text.startsWith("kwemu JIT compilation failed"))
+    if (method==="Log.entryAdded" && params.entry.text.startsWith("Pulmu worker unavailable"))
       jitFailure ??= params.entry.text;
     calls.get(id)?.(result,error);
   };

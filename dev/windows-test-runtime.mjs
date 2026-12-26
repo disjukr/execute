@@ -5,30 +5,24 @@ import {existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync,
 import {basename, join, resolve} from "node:path";
 import {parseArgs} from "node:util";
 
-// Leave the choice to the runtime by default, just like ExecuteDesktop.
-// Keep --pulmu for scripts that explicitly enable it on older runtimes.
 export function parseWindowsTestArgs(options,args) {
   const {values}=parseArgs({args,options:{
-    ...options,runtime:{type:"string"},"pulmu-cpu":{type:"boolean"},port:{type:"string"},rebuild:{type:"boolean"},help:{type:"boolean"},
-    pulmu:{type:"boolean"},"no-pulmu":{type:"boolean"},"trace-pulmu":{type:"boolean"},
+    ...options,runtime:{type:"string"},port:{type:"string"},rebuild:{type:"boolean"},help:{type:"boolean"},
+    tier2:{type:"boolean"},"no-tier2":{type:"boolean"},"trace-pulmu":{type:"boolean"},
   }});
-  if (values.runtime!==undefined && (values.rebuild || values["pulmu-cpu"]))
-    throw Error("Choose --runtime or a local build with --rebuild / --pulmu-cpu.");
+  if (values.runtime!==undefined && values.rebuild) throw Error("Choose --runtime or --rebuild.");
+  if (values["no-tier2"]) {
+    if (values.tier2) throw Error("Choose --tier2 or --no-tier2.");
+    values.tier2=false;
+  }
   const mode=values["tier1-mode"];
   if (mode!==undefined) {
     if (!["sync","module","worker"].includes(mode)) throw Error("Expected --tier1-mode sync, module or worker.");
-    if (values.tier0 || values.interpreter || values.pulmu)
-      throw Error("--tier1-mode selects the baseline JIT. Omit --tier0, --interpreter and --pulmu.");
+    if (values.tier0 || values.tier2) throw Error("--tier1-mode selects Tier 1. Omit --tier0 and --tier2.");
     values.tier1=true;
-    if (values.runtime===undefined) values["pulmu-cpu"]=true;
   }
-  if (values.tier0 && (values.tier1 || values.interpreter || values.pulmu))
-    throw Error("Choose --tier0, --tier1, --interpreter or --pulmu.");
-  if ((values["live-cpu"] || values.tier0) && values.runtime===undefined) values["pulmu-cpu"]=true;
-  if (values["no-pulmu"]) {
-    if (values.pulmu) throw Error("Choose --pulmu or --no-pulmu.");
-    values.pulmu=false;
-  }
+  if ([values.tier0,values.tier1,values.tier2].filter(Boolean).length>1)
+    throw Error("Choose --tier0, --tier1 or --tier2.");
   return values;
 }
 
@@ -47,29 +41,28 @@ export function windowsTestPort(value) {
 
 // Both local launchers use the same --with-tests build. Include edits and
 // untracked source files, but never the output trees or installed programs.
-function sourceKeys(root,cpu) {
+function sourceKeys(root) {
   const git=(...args)=>execFileSync("git",args,{cwd:root,encoding:"utf8",windowsHide:true});
   const hash=createHash("sha256");
-  hash.update(git("ls-files","--stage","-z","--","vendor/wine","vendor/unkernel","vendor/freetype"));
-  const host=cpu && hash.copy();
+  hash.update(git("ls-files","--stage","-z","--","vendor/wine","vendor/freetype"));
+  const host=hash.copy();
   // lib/build.js also copies notices from the repository root.
   const inputs=git("ls-files","--cached","--others","--exclude-standard","-z","--",
-    "lib",...(cpu ? ["pulmu"] : []),"LICENSE","LICENSES","package.json","pnpm-lock.yaml","pnpm-workspace.yaml");
+    "lib","pulmu","vendor/kwvk","LICENSE","LICENSES","package.json","pnpm-lock.yaml","pnpm-workspace.yaml");
   for (const file of inputs.split("\0").filter(Boolean).sort()) {
     const path=join(root,file);
     if (!lstatSync(path,{throwIfNoEntry:false})?.isFile()) continue;
     const bytes=readFileSync(path);
     const header=file+"\0"+bytes.length+"\0";
     hash.update(header).update(bytes);
-    if (host && !file.startsWith("pulmu/")) host.update(header).update(bytes);
+    if (!file.startsWith("pulmu/") || !/\.(mbt|wat)$/.test(file)) host.update(header).update(bytes);
   }
-  return {key:hash.digest("hex"),hostKey:host ? host.digest("hex") : ""};
+  return {key:hash.digest("hex"),hostKey:host.digest("hex")};
 }
 
-function complete(dir,cpu) {
-  return ["assets/process.wasm","assets/run.js","licenses/LICENSE",
-    ...(cpu ? ["assets/process-worker.js","assets/server-worker.js"] :
-      ["assets/pulmu.wasm","assets/pulmu-worker.js","licenses/kwemu"]),
+function complete(dir) {
+  return ["assets/process.wasm","assets/run.js","assets/process-worker.js","assets/server-worker.js",
+    "assets/pulmu-compiler-worker.js","licenses/LICENSE","licenses/Pulmu",
     "tests/windows-apps.html","tests/windows-chrome.html"]
     .every(name=>existsSync(join(dir,name)));
 }
@@ -77,16 +70,15 @@ function complete(dir,cpu) {
 export function windowsTestRuntime(options=false,root=resolve(import.meta.dirname,".."),log=process.stdout) {
   if (options.runtime!==undefined) return resolve(options.runtime);
   const rebuild=typeof options==="boolean" ? options : options.rebuild;
-  const cpu=!!options["pulmu-cpu"];
   const cache=join(root,"build/windows-dev");
-  const current=join(cache,cpu ? "current-pulmu-cpu" : "current");
-  const {key,hostKey}=sourceKeys(root,cpu);
+  const current=join(cache,"current");
+  const {key,hostKey}=sourceKeys(root);
   if (!rebuild && existsSync(current)) {
     const [version,name,host]=readFileSync(current,"utf8").split("\n");
     // The live launchers replace the CPU in memory. The Windows side of
     // the runtime must still match, including its lock and frame layout.
-    const reusable=version===key || (cpu && options["live-cpu"] && host===hostKey);
-    if (reusable && /^runtime-[a-zA-Z0-9]+$/.test(name) && complete(join(cache,name),cpu))
+    const reusable=version===key || (options["live-cpu"] && host===hostKey);
+    if (reusable && /^runtime-[a-zA-Z0-9]+$/.test(name) && complete(join(cache,name)))
       return join(cache,name);
   }
   // Servers may still be serving an earlier build. Only publish a fresh
@@ -94,12 +86,12 @@ export function windowsTestRuntime(options=false,root=resolve(import.meta.dirnam
   log.write("Building the Execute Windows test runtime…\n");
   mkdirSync(cache,{recursive:true});
   const runtime=mkdtempSync(join(cache,"runtime-"));
-  execFileSync(process.execPath,[join(root,"lib/build.js"),"--with-tests",...(cpu ? ["--pulmu-cpu"] : []),runtime],
+  execFileSync(process.execPath,[join(root,"lib/build.js"),"--with-tests",runtime],
     {stdio:["inherit",log,"inherit"],cwd:root,windowsHide:true});
-  if (!complete(runtime,cpu)) throw Error("Incomplete Windows test runtime in "+runtime);
-  if (sourceKeys(root,cpu).key===key) {
+  if (!complete(runtime)) throw Error("Incomplete Windows test runtime in "+runtime);
+  if (sourceKeys(root).key===key) {
     const pending=join(runtime,"current");
-    writeFileSync(pending,key+"\n"+basename(runtime)+(cpu ? "\n"+hostKey : ""));
+    writeFileSync(pending,key+"\n"+basename(runtime)+"\n"+hostKey);
     renameSync(pending,current);
   }
   return runtime;

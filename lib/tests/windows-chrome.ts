@@ -10,7 +10,7 @@ import { downloadContent, testNetwork } from "./chrome-network";
 import "../browser/style.css";
 
 type Inputs = {
-  pulmu?: boolean;
+  tier2?: boolean;
   icons?: ExecuteShellIcons;
   directories?: string[];
   version: string;
@@ -71,7 +71,7 @@ async function loadInput(index:number, size:number, path:string) {
 async function prepare() {
   const response = await fetch("chrome-inputs");
   if (!response.ok) throw Error("Use dev/windows-chrome.mjs to provide a local Chrome installation.");
-  const { files, directories = [], fonts, icons, version, url, lang, sites, interactive, desktop, publicWeb, graphics, webgl, offlineApp, youtubeMedia, shadertoy, streamTracks, pulmu }: Inputs = await response.json();
+  const { files, directories = [], fonts, icons, version, url, lang, sites, interactive, desktop, publicWeb, graphics, webgl, offlineApp, youtubeMedia, shadertoy, streamTracks, tier2 }: Inputs = await response.json();
   if (webgl && (sites.length || url!=="file:///C:/Test/page.html"))
     throw Error("--webgl is only available for the offline WebGL test");
   if (shadertoy && (new URL(url).origin!=="https://www.shadertoy.com" || sites[0]!=="www.shadertoy.com" ||
@@ -162,7 +162,7 @@ async function prepare() {
   const filePicker=workspacePicker(storage,downloads);
   const dataProtectionKey=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
   const shortcut={path:app + "chrome.exe", args, d3d11Preview:graphics==="d3d11"};
-  const providers={assetsURL:"../assets/",locale:"ko_KR" as const,fileSystem,filePicker,registry,dataProtectionKey,pulmu,onPulmu:tracePulmu};
+  const providers={assetsURL:"../assets/",locale:"ko_KR" as const,fileSystem,filePicker,registry,dataProtectionKey,tier2,onPulmu:tracePulmu};
   const network=()=>testNetwork(path => {
     if (probe.requests.length < 256) probe.requests.push(path);
   }, sites,offlineApp ? (probe.session===1 ? "install" : "offline") : undefined,youtubeMedia,stream,publicWeb);

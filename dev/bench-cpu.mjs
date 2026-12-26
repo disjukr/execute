@@ -6,6 +6,8 @@ import {existsSync,readFileSync,realpathSync} from "node:fs";
 import {join} from "node:path";
 import {tier1Assets} from "./pulmu-live.mjs";
 
+export const cpuModes=["tier0","sync","module","worker","promote","aot","full","profile","profile-aot"];
+
 // Rotate a balanced Latin square. For an odd number of engines the
 // reversed second square balances immediate predecessor effects.
 export function launchOrder(engines,round) {
@@ -19,8 +21,8 @@ export function promotionsEnabled(mode) {
 }
 
 export function parseEngine(spec) {
-  const parts=/^([a-zA-Z0-9_-]+)=(kwemu|kwemu-nojit|tier0|sync|module|worker|promote|aot|full|profile|profile-aot)(?:@([1-9]\d*))?=(.+)$/.exec(spec);
-  if (!parts) throw Error("Expected --engine NAME=MODE=DIR");
+  const parts=/^([a-zA-Z0-9_-]+)=([a-z0-9-]+)(?:@([1-9]\d*))?=(.+)$/.exec(spec);
+  if (!parts || !cpuModes.includes(parts[2])) throw Error("Expected --engine NAME=MODE=DIR");
   const [,label,mode,limit,path]=parts;
   const maxWorkers=limit && Number(limit);
   if (limit && (!Number.isSafeInteger(maxWorkers) || !["worker","promote","aot","full","profile","profile-aot"].includes(mode)))
@@ -50,7 +52,7 @@ export function replayWorker(source) {
 
 function compilerCap(source,maxWorkers) {
   if (!maxWorkers) return source;
-  const target="onJob:tracePool}) : undefined;";
+  const target="onJob:tracePool});";
   if (!source.includes("Math.min(maxWorkers, available,") || source.toString().split(target).length!==2)
     throw Error("Runtime lacks a configurable compiler pool");
   return Buffer.from(source.toString().replace(target,"maxWorkers:"+maxWorkers+", "+target));
@@ -59,10 +61,7 @@ function compilerCap(source,maxWorkers) {
 export function prepareEngine(spec) {
   const {label,mode,maxWorkers,path}=parseEngine(spec),root=realpathSync(path);
   const file=name=>join(root,"assets",name);
-  const standalone=readFileSync(file("server-worker.js"),"utf8").includes("const standalonePulmu = true;");
-  if (standalone===(mode==="kwemu" || mode==="kwemu-nojit")) throw Error("Runtime does not match "+mode+" in "+root);
   const override=mode==="aot" || mode==="full" ? new Map() : tier1Assets(root,{},undefined,{
-    interpreter:mode==="kwemu-nojit",
     tier0:mode==="tier0","tier1-mode":["sync","module","worker"].includes(mode) ? mode : undefined,
   });
   // Both study modes learn with the very same packs disabled. The

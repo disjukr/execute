@@ -54,7 +54,7 @@ async function main() {
   if (values.help) {
     console.log("node dev/bench-helltaker.mjs --engine NAME=MODE=DIR --engine NAME=MODE=DIR --out DIR\n"+
       "  [--game DIR] [--rounds N] [--repeat N] [--measure SECONDS] [--trace-pulmu] [--resume]\n"+
-      "Modes include kwemu, kwemu-nojit, tier0, sync, module, worker, promote, aot and full. The first engine is the reference.\n"+
+      "Modes include tier0, sync, module, worker, promote, aot and full. The first engine is the reference.\n"+
       "Use profile and profile-aot with --repeat 2 for history replay without a compiled page cache. Only profile-aot enables packs after launch 1.\n"+
       "Append @N to a background mode to cap concurrent compilers, e.g. --engine two=worker@2=DIR.");
     return;
@@ -96,8 +96,8 @@ async function main() {
       }
       console.log("Round",i+1,"of",count,label);
       changed=true;
-      const pulmu=promotionsEnabled(mode);
-      const inputs={...data,manifest:{...data.manifest,pulmu}};
+      const tier2=promotionsEnabled(mode);
+      const inputs={...data,manifest:{...data.manifest,tier2}};
       const app=appServer(root,inputs,override);
       const beforeRepeat=replay && (()=>app.setAsset("server-worker.js",replay));
       const reports=await measureHelltaker(app,{...options,out:dir,beforeRepeat},sample);

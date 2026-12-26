@@ -183,12 +183,12 @@ if (import.meta.main) {
     open:{type:"string"},
   });
   if (values.help) {
-    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH | --pulmu-cpu] [--no-pulmu] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
+    console.log("pnpm dev:apps [--open file|sumatra|bandizip|bandiview|blender|render|convert] [--runtime PATH] [--no-tier2] [--trace-pulmu] [--port NUMBER] [--rebuild]\n"+
       "Override a detected program using --sumatra EXE, --bandizip EXE, --bandiview EXE, --blender EXE.");
   } else {
     const port=windowsTestPort(values.port);
     const data=await appInputs(values);
-    data.manifest.pulmu=values.pulmu;
+    data.manifest.tier2=values.tier2;
     data.manifest.icons=await windowsShellIcons();
     const runtime=windowsTestRuntime(values);
     if (!existsSync(join(runtime,page))) throw Error("Missing app test page. Build the runtime with --with-tests.");

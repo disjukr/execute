@@ -332,7 +332,8 @@ interface LaunchOptions {
   locale?: ExecuteLocale;
   /** Pace D3D9 beyond a frame budget in ms. PE32 auto-detects sustained slow rendering. False keeps wall time. */
   d3d9FrameBudgetMs?: number | false;
-  pulmu?: boolean;
+  /** Allow automatic promotion from baseline code to Tier 2. Defaults to true. */
+  tier2?: boolean;
   onPulmu?: (event: PulmuEvent) => void;
   audioState?: EventTarget;
   isMuted?: () => boolean;
@@ -360,7 +361,7 @@ export async function runExecutable(
     assetsURL = "./execute-runtime/",
     locale: requestedLocale,
     d3d9FrameBudgetMs,
-    pulmu,
+    tier2,
     onPulmu,
     audioState,
     isMuted,
@@ -509,7 +510,7 @@ export async function runExecutable(
       d3d9FrameBudgetMs: d3d9FrameBudgetMs ?? (x86 ? "auto" : undefined),
       d3d11,
       runtimeVulkan: !x86,
-      pulmu,
+      tier2,
       onPulmu,
       runtimeD3D11: preview,
       d3d11Status: d3d11?.statusWord,
