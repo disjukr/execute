@@ -24,7 +24,19 @@ fn Step::fp_arg(s : Step, arg : @x86.FloatArg) -> (Int32, Int32, Int32) {
         5 => (0xb17217f7d1cf79acUL, 0x3ffeUL)
         _ => (0UL, 0UL)
       }
-      (s.lit(sig), s.lit(exp), @fp.EXT)
+      // The five irrational constants are rounded to extended precision
+      // using RC alone. FLDL2T rounds down at nearest, the others up.
+      // Loading the constant never sets PE or reports an increment.
+      let nearest = s.lit(sig)
+      let lo = match i {
+        1 => {
+          let up = s.bin(Eq, s.bin(And, FCW, s.lit(0xc00UL)), s.lit(0x800UL))
+          s.bin(Add, nearest, up)
+        }
+        2..<=5 => s.bin(Sub, nearest, s.bit(FCW, 10))
+        _ => nearest
+      }
+      (lo, s.lit(exp), @fp.EXT)
     }
     Real(addr, fmt) => {
       let p = s.address(addr)
