@@ -303,6 +303,16 @@ Run `pnpm test:pulmu:moonbit` from the repository root with the build
 tools above and Zig on PATH. Set `PULMU_FULL=1` to continue through the
 final return in every program and expand the decoder matrix.
 
+Set `PULMU_SNAPSHOTS=1` to run the same suite without building or loading
+kwemu. The [standalone reference](../lib/tests/pulmu-reference.mjs) then
+supplies per-instruction diagnostics. In both modes the
+[recorded checkpoints](../lib/tests/pulmu-checkpoints.mjs) verify the
+original reference states and the number of comparisons per test. These
+cover the PE programs, defined register and flag results, XMM lanes,
+memory and intermediate service exits. The PE cases use a separate
+digest for the final return under `PULMU_FULL=1`. Prefer the regular
+mode when checking a change against a fresh vendor build.
+
 * [Engine tests](../lib/tests/pulmu-engine.mjs) exercise the generated
   CPU, including the common entry ABI, branch accounting, invalidation,
   leases, split operands and precise exits. They also invoke the bound
@@ -319,7 +329,7 @@ final return in every program and expand the decoder matrix.
   split loads and stores. Half the graphs drop their decoded pages before
   the second pass. Set `PULMU_FULL=1` to exercise 2,048 graphs per mode.
 * The PE tests run self-contained AMD64 programs at their image addresses
-  against a separate kwemu test instance. They compare the reference
+  against a separate kwemu test instance by default. They compare the reference
   interpreter, compiled regions from both compiler targets, Tier 0 and
   live promotion at instruction boundaries.
 
