@@ -250,6 +250,8 @@ pub fn bind(
       form.two(28, d, i, p=2 * tag(bits, k) + (i is Imm(_)).to_int())
     Scan(k, d, s) => form.two(29, d, s, p=tag(scans, k))
     ByteSwap(d) => form.one(30, d)
+    MoveSwap(d, s) => form.two(85, d, s)
+    AdjustPrivilege(d, s) => form.two(86, d, s)
     SetIf(cc, d) => form.one(31, d, p=cc)
     MoveIf(cc, d, s) => form.two(32, d, s, p=cc)
     Jump(d) => {

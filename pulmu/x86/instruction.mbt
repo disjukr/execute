@@ -121,6 +121,8 @@ pub(all) enum Op {
   BitTest(BitKind, Operand, Operand)
   Scan(ScanKind, Operand, Operand)
   ByteSwap(Operand)
+  MoveSwap(Operand, Operand)
+  AdjustPrivilege(Operand, Operand)
   SetIf(Int32, Operand)
   MoveIf(Int32, Operand, Operand)
   Jump(Int32)

@@ -330,6 +330,20 @@ fn lift_into(
     BitTest(kind, dst, index) => s.test_bit(kind, dst, index, w)
     Scan(kind, dst, src) => s.scan(kind, dst, src, w)
     ByteSwap(dst) => s.write(dst, s.node(ByteSwap(s.read(dst, w), w)), w)
+    MoveSwap(dst, src) => s.write(dst, s.node(ByteSwap(s.read(src, w), w)), w)
+    AdjustPrivilege(dst, src) => {
+      // ARPL checks write permission only when it raises the RPL.
+      // The other path commits ZF and PC without a store or lock.
+      let old = s.read(dst, 16)
+      let requested = s.trim(s.read(src, 16), 2)
+      let unchanged = s.bin(Eq, s.bin(Lt, s.trim(old, 2), requested), s.lit(0UL))
+      ignore(
+        s.node(CommitIf(unchanged, [(PC, s.code_address(next)), (ZF, s.lit(0UL))])),
+      )
+      let value = s.bin(Or, s.bin(And, old, s.lit(0xfffcUL)), requested)
+      s.write(dst, value, 16)
+      s.put(ZF, s.lit(1UL))
+    }
     SetIf(cc, dst) => s.write(dst, s.condition(cc), w)
     MoveIf(cc, dst, src) => {
       // CMOV faults on a bad source even when the condition is false.

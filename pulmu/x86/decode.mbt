@@ -199,6 +199,16 @@ fn[S : Encoding] Reader::extended(
   }
   if b == 0x38 {
     let ext = self.byte()
+    if ext is (0xf0 | 0xf1) {
+      let m = self.byte()
+      let reg = self.reg(m, width)
+      let mem = self.rm(m, width)
+      guard mem is Mem(_) else { raise Invalid }
+      return self.done(
+        if ext == 0xf0 { MoveSwap(reg, mem) } else { MoveSwap(mem, reg) },
+        width,
+      )
+    }
     if ext <= 0xb || (ext >= 0x1c && ext <= 0x1e) {
       return self.supplemental(ext)
     }
@@ -600,6 +610,10 @@ fn[S : Encoding] Reader::opcode(
         r.done(Move(dst, r.rm(m, w)), w)
       }
     }
+    0x63 => {
+      let m = r.byte()
+      r.done(AdjustPrivilege(r.rm(m, 16), r.reg(m, 16)), 16)
+    }
     0x69 | 0x6b => {
       let m = r.byte()
       let src = r.rm(m, w)
@@ -682,7 +696,7 @@ fn[S : Encoding] Reader::opcode(
       let m = r.byte()
       let dst = r.rm(m, short)
       match group(m) {
-        0 => r.done(Binary(Test, dst, r.literal(short)), short)
+        0 | 1 => r.done(Binary(Test, dst, r.literal(short)), short)
         2 => r.done(Unary(Not, dst), short)
         3 => r.done(Unary(Neg, dst), short)
         6 | 7 => r.done(Divide(dst, group(m) == 7), short)

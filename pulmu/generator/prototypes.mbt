@@ -175,6 +175,12 @@ fn integers(c : Catalog, w : Int32) -> Unit {
   } else {
     c.add(Lea(r0, location), w)
     c.add(ByteSwap(r0), w)
+    c.add(MoveSwap(r0, mem), w)
+    c.add(MoveSwap(mem, r1), w)
+    if w == 16 {
+      c.add(AdjustPrivilege(r0, r1), w, wide=false)
+      c.add(AdjustPrivilege(mem, r1), w, wide=false)
+    }
     c.add(ExtendPair, w)
     c.add(FarJump(location), w)
   }
