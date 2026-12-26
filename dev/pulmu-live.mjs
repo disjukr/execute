@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {lstatSync,readFileSync,realpathSync} from "node:fs";
 import {join} from "node:path";
-import {buildPulmuCompiler,pulmuCompilerSection,pulmuRunnerSources} from "../lib/process/pulmu-build.js";
+import {buildPulmuCompiler,pulmuCompilerSection,pulmuRunnerSources} from "../pulmu/runtime/js/build.mjs";
 
 function asset(runtime,name) {
   const file=join(runtime,"assets",name);

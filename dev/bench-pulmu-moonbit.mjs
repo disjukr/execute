@@ -5,12 +5,12 @@ import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { withDesktopBrowser } from "../lib/tests/desktop-browser.mjs";
 import { fixture, names } from "../lib/tests/pulmu-moonbit-fixtures.mjs";
-import { buildCompilerImage } from "../lib/process/pulmu-build.js";
+import { buildCompilerImage } from "../pulmu/runtime/js/build.mjs";
 
 const root = resolve(import.meta.dirname, "../pulmu");
 const files = new Map([["/", ["text/html", "<!doctype html><title>Pulmu</title>"]]]);
 for (const file of ["compiler.mjs", "flat.mjs"])
-  files.set("/" + file, ["text/javascript", readFileSync(join(root, "runtime", file))]);
+  files.set("/" + file, ["text/javascript", readFileSync(join(root, "runtime/js", file))]);
 const targets = ["wasm", "wasm-gc"];
 for (const target of targets) {
   files.set("/" + target, ["application/wasm", buildCompilerImage(target)]);

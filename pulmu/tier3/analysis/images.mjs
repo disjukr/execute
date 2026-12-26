@@ -5,9 +5,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { isI386, pulmuImageKey } from "../../../lib/browser/pe.js";
 import { linkedExports } from "../../../lib/process/builtins-pe.js";
-import { pulmuExecutableSections, pulmuExecutableWindow } from "../../../lib/process/pulmu-page-cache.js";
+import { pulmuExecutableSections, pulmuExecutableWindow } from "../../runtime/memory/page-cache.mjs";
 import { pulmuFunctionKey, pulmuSourceKey } from "../profile/training.mjs";
-import { packTransfer } from "../../runtime/paged.mjs";
+import { packTransfer } from "../../runtime/js/paged.mjs";
 
 // Combine only counters for identical block boundaries. A new entry
 // can split a block, so different sizes or branch kinds at the same PC

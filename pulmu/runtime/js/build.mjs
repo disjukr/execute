@@ -3,10 +3,10 @@ import { createHash } from "node:crypto";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { buildPulmuEngine } from "./pulmu-engine.js";
-import { runCommand } from "../build-tools.js";
+import { buildPulmuEngine } from "../dispatch/build.mjs";
+import { runCommand } from "../../../lib/build-tools.js";
 
-const root = resolve(import.meta.dirname, "../../pulmu");
+const root = resolve(import.meta.dirname, "../..");
 const read = file => readFileSync(file, "utf8");
 const compilerFeatures = ["--enable-gc", "--enable-reference-types", "--enable-multivalue",
   "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext",
@@ -94,25 +94,40 @@ export function addPulmuCpu(assets, target = "wasm-gc") {
   return new WebAssembly.Module(compiler);
 }
 
+// The microbenchmarks serve the same sources as ES modules. Production
+// workers receive a classic script so they need no extra network requests.
+export const pulmuWorkerModules = [
+  "runtime/memory/page-cache.mjs", "runtime/profile/history.mjs", "runtime/js/pages.mjs",
+  "tier1/baseline/broker.mjs", "runtime/js/scheduler.mjs",
+];
+
+function inlineModule(file) {
+  return read(join(root, file)).replace(/^import .*;\r?$/gm, "").replace(/^export /gm, "");
+}
+
+export function pulmuWorkerSources() {
+  return pulmuWorkerModules.map(inlineModule).join("\n");
+}
+
 export function pulmuRunnerSources(processImage) {
   const runtime = ["compiler", "engine", "flat", "demand", "paged"].map(file =>
-    read(join(root, "runtime", file + ".mjs")).replace(/^import .*;\r?$/gm, "").replace(/^export /gm, ""));
-  const optimizer = read(join(import.meta.dirname, "pulmu-optimize.js"));
+    read(join(import.meta.dirname, file + ".mjs")).replace(/^import .*;\r?$/gm, "").replace(/^export /gm, ""));
+  const optimizer = read(join(import.meta.dirname, "optimize.mjs"));
   const build = createHash("sha256").update("pulmu:memory64:pages:v2")
     .update(processImage).update(runtime[0]).update(optimizer).digest("hex");
   const worker = [
     "const pulmuBuild = " + JSON.stringify(build) + ";",
     runtime[0],
-    read(join(import.meta.dirname,"pulmu-page-cache.js")).replace(/^export /gm, ""),
+    read(join(import.meta.dirname,"../memory/page-cache.mjs")).replace(/^export /gm, ""),
     optimizer.replace(/^import .*;\r?$/gm, "").replace(/^export /gm, ""),
-    read(join(import.meta.dirname, "pulmu-compiler-worker.js")),
+    read(join(import.meta.dirname, "compiler-worker.js")),
   ].join("\n");
   // Workers, desktop fixtures and the synchronous API all load run.js.
   const runner = [
     "const createPulmuProcessor = (() => {", ...runtime,
-    read(join(import.meta.dirname, "pulmu-runner.js")).replace(/^export /gm, ""),
+    read(join(import.meta.dirname, "runner.js")).replace(/^export /gm, ""),
     "return createProcessor; })();",
-    read(join(import.meta.dirname, "../browser/run.js")),
+    read(join(import.meta.dirname, "../../../lib/browser/run.js")),
   ].join("\n");
   return {"pulmu-compiler-worker.js": worker, "run.js": runner};
 }

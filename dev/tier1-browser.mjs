@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import {pulmuWorkerModules} from "../pulmu/runtime/js/build.mjs";
 import {readFileSync} from "node:fs";
 import {createServer} from "node:http";
 import {join} from "node:path";
@@ -8,15 +9,15 @@ import {withDesktopBrowser} from "../lib/tests/desktop-browser.mjs";
 // CPU worker may not yield to promises until a message is signalled.
 async function startBroker({data:{module,jitNotifications,promote}}) {
   const cpu={jitNotifications,postMessage:message=>postMessage(message)};
-  const {createPulmuBaselineBroker}=await import("/process/pulmu-baseline.js");
-  const {createPulmuCompiler}=await import("/pulmu/scheduler.js");
+  const {createPulmuBaselineBroker}=await import("/tier1/baseline/broker.mjs");
+  const {createPulmuCompiler}=await import("/runtime/js/scheduler.mjs");
   const compile=createPulmuCompiler(()=>{
     const worker=new Worker("/pulmu-compiler-worker.js");
     worker.postMessage({kind:"pulmuInit",module});
     return worker;
   });
   const broker=createPulmuBaselineBroker(compile);
-  const {createPulmuPageRegistry}=await import("/process/pulmu-pages.js");
+  const {createPulmuPageRegistry}=await import("/runtime/js/pages.mjs");
   const pages=createPulmuPageRegistry({compile:promote ? compile : undefined});
   onmessage=({data})=>{
     // No file-backed cache. A previous run must never seed this one.
@@ -36,8 +37,8 @@ async function workerMain({dlls,peer,cpus}) {
   const image=await read("/cpu"),source=new TextDecoder().decode(await read("/source"));
   const engines=cpus.map(cpu=>prepare({...cpu,image,source}));
   const background=cpus.some(cpu=>cpu.background);
-  const client=background && (await import("/process/pulmu-baseline.js")).createPulmuBaselineClient;
-  const pageClient=background && (await import("/process/pulmu-pages.js")).createPulmuPageClient;
+  const client=background && (await import("/tier1/baseline/broker.mjs")).createPulmuBaselineClient;
+  const pageClient=background && (await import("/runtime/js/pages.mjs")).createPulmuPageClient;
   async function open(module,promote) {
     const worker=new Worker("/broker.mjs",{type:"module"});
     const jitNotifications=new Int32Array(new SharedArrayBuffer(4));
@@ -98,9 +99,8 @@ export async function inBrowser({engines,files,libraries,peer},measure) {
   const config={dlls:Object.keys(libraries),peer,
     cpus:engines.map(({tier,promote,background})=>({tier,promote,background}))};
   if (config.cpus.some(cpu=>cpu.background)) {
-    for (const name of ["process/pulmu-baseline.js","process/pulmu-pages.js","process/pulmu-page-cache.js","process/pulmu-history.js",
-      "pulmu/scheduler.js"])
-      assets.set("/"+name,["text/javascript",readFileSync(new URL("../lib/"+name,import.meta.url))]);
+    for (const name of pulmuWorkerModules)
+      assets.set("/"+name,["text/javascript",readFileSync(new URL("../pulmu/"+name,import.meta.url))]);
     assets.set("/broker.mjs",["text/javascript",
       "onmessage=e=>("+startBroker+")(e).catch(e=>postMessage({error:String(e.stack??e)}));"]);
     assets.set("/pulmu-compiler-worker.js",["text/javascript",

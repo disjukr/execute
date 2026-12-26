@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { Compiler } from "../../pulmu/runtime/compiler.mjs";
+import { Compiler } from "./compiler.mjs";
 
 // Keep only the current upload in each of 64 slots. No live guest
 // memory, layout hints or module references are retained. The id is

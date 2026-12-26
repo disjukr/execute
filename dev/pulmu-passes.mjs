@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Compiler } from "../pulmu/runtime/compiler.mjs";
-import { pulmuPageKey } from "../lib/process/pulmu-pages.js";
+import { Compiler } from "../pulmu/runtime/js/compiler.mjs";
+import { pulmuPageKey } from "../pulmu/runtime/js/pages.mjs";
 import { createPulmuPacks } from "../pulmu/tier3/pack/packs.mjs";
 
 function median(samples) {

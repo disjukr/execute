@@ -8,7 +8,7 @@ import { join } from "node:path";
 export function createPulmuBuildCache(dir, compiler, passes, binaryen) {
   mkdirSync(dir,{recursive:true});
   const seed=createHash("sha256").update("pulmu-aot-v1").update(compiler)
-    .update(readFileSync(new URL("../../runtime/compiler.mjs",import.meta.url)))
+    .update(readFileSync(new URL("../../runtime/js/compiler.mjs",import.meta.url)))
     .update(readFileSync(new URL("./postprocess.mjs",import.meta.url)))
     .update(readFileSync(new URL("./build.mjs",import.meta.url)))
     .update(JSON.stringify([passes,binaryen]));

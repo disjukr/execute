@@ -14,7 +14,7 @@ import {blenderInputs,mesaFiles} from "./windows-blender.mjs";
 import {godotInputs} from "./windows-godot.mjs";
 import {helltakerInputs} from "./windows-helltaker.mjs";
 import {liveCpuAssets,tier1Assets} from "./pulmu-live.mjs";
-import {pulmuCompilerSection} from "../lib/process/pulmu-build.js";
+import {pulmuCompilerSection} from "../pulmu/runtime/js/build.mjs";
 import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} from "./windows-test-runtime.mjs";
 
 test("Windows launchers share one runtime and forward automatic promotion overrides",()=>{
@@ -321,8 +321,8 @@ test("Helltaker compares three baseline schedulers with a single process image",
     assert.throws(()=>mode("worker",flag),/--tier1-mode/);
   const server="const pulmuManifest = {};\n";
   file("assets/server-worker.js",server+"createPulmuBaselineBroker(compilePage,notifyCpu);");
-  const read=name=>readFileSync(new URL("../lib/"+name,import.meta.url),"utf8");
-  const proc=read("process/pulmu-baseline.js")+read("browser/process-worker.js");
+  const read=name=>readFileSync(new URL("../"+name,import.meta.url),"utf8");
+  const proc=read("pulmu/tier1/baseline/broker.mjs")+read("lib/browser/process-worker.js");
   const path=file("assets/process-worker.js",proc);
   for (const name of ["sync","module","worker"]) {
     const options=mode(name,"--runtime",root);

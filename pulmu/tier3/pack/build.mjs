@@ -3,13 +3,13 @@
 // application build supplies a bounded plan of observed executable pages.
 // Loader fixups and modified code continue through the live CPU.
 import { readFileSync, writeFileSync } from "node:fs";
-import { Compiler, VERSIONED_LOCKS } from "../../runtime/compiler.mjs";
+import { Compiler, VERSIONED_LOCKS } from "../../runtime/js/compiler.mjs";
 import { optimizePulmuPages } from "./postprocess.mjs";
 import { pulmuTraining } from "../profile/training.mjs";
 import { pulmuGroup, writePulmuPacks } from "./encode.mjs";
 import { createPulmuAotVerifier } from "./verify.mjs";
 import { analyzePulmuImage, pulmuBlockWeights, pulmuImages } from "../analysis/images.mjs";
-import { pulmuPageKey, samePulmuPage } from "../../../lib/process/pulmu-pages.js";
+import { pulmuPageKey, samePulmuPage } from "../../runtime/js/pages.mjs";
 
 // The entry map is covered by the same pack digest as its Wasm. It is
 // read once on demand instead of embedding all block PCs in the broker.

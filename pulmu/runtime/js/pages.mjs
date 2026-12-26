@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { createPulmuPageCache, pulmuExecutableSections, pulmuExecutableWindow } from "./pulmu-page-cache.js";
-import { createPulmuHistory } from "./pulmu-history.js";
+import { createPulmuPageCache, pulmuExecutableSections, pulmuExecutableWindow } from "../memory/page-cache.mjs";
+import { createPulmuHistory } from "../profile/history.mjs";
 
 // Page keys only route messages. A module is reusable when both CPUs use
 // the same ABI and the complete fetch window matches byte for byte.

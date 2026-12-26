@@ -34,7 +34,7 @@ test("the AOT replay requires a pack matching the embedded compiler",()=>{
 });
 
 test("the profile compiler preserves live hints without reading or writing persistent code",async()=>{
-  const source=readFileSync(new URL("../lib/process/pulmu-compiler-worker.js",import.meta.url),"utf8");
+  const source=readFileSync(new URL("../pulmu/runtime/js/compiler-worker.js",import.meta.url),"utf8");
   assert.throws(()=>profileCompiler(""),/Runtime lacks/);
   const events=[];
   const send=runInNewContext(profileCompiler(source)+"\nonmessage",{

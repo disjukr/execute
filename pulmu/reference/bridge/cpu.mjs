@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { runCommand } from "../../../lib/build-tools.js";
-import { PC, STOP, FAULT, LOCK, LOCK_MASK, FRAME_BYTES } from "../../runtime/flat.mjs";
+import { PC, STOP, FAULT, LOCK, LOCK_MASK, FRAME_BYTES } from "../../runtime/js/flat.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const references = new Map(), adapters = new Map();

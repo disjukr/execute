@@ -2,9 +2,9 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { runCommand } from "../build-tools.js";
+import { runCommand } from "../../../lib/build-tools.js";
 
-const root = resolve(import.meta.dirname, "../../pulmu");
+const root = resolve(import.meta.dirname, "../..");
 const features = ["--enable-multimemory", "--enable-memory64", "--enable-threads",
   "--enable-multivalue", "--enable-bulk-memory", "--enable-reference-types",
   "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-tail-call", "--enable-simd"];

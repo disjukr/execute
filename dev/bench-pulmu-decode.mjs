@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
-import { bindEngine, keepPage } from "../pulmu/runtime/engine.mjs";
+import { bindEngine, keepPage } from "../pulmu/runtime/js/engine.mjs";
 
 const control=4096n, table=8192n;
 const widths=[8,16,32,64,128,256];
