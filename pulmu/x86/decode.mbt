@@ -600,6 +600,8 @@ fn[S : Encoding] Reader::opcode(
     0xfc | 0xfd => r.done(Direction(b == 0xfd), w)
     0xcc => r.done(System(Breakpoint), w)
     0xcd if r.byte() == 3 => r.done(System(Interrupt3), w)
+    0xce if !long_mode => r.done(System(InterruptOverflow), w)
+    0xf1 => r.done(System(Interrupt1), w)
     0x63 if long_mode => {
       let m = r.byte()
       let dst = r.reg(m, w)

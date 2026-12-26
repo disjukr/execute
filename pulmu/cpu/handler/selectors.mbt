@@ -111,6 +111,8 @@ pub let events : FixedArray[@x86.Event] = [
   Breakpoint,
   Syscall,
   Interrupt3,
+  Interrupt1,
+  InterruptOverflow,
   ReadClock,
   ReadClockAux,
   ProcessorId,

@@ -234,7 +234,7 @@ fn prepare(ins : @x86.Instruction, next : UInt64) -> (UInt64, UInt64, UInt64) {
         code.to_uint64(),
       )
     }
-    System(event) =>
+    System(event) if event != InterruptOverflow =>
       (@tape.encode(@tape.SYSTEM, n), event.code().to_uint64(), 0UL)
     Ud2 => (@tape.encode(@tape.TRAP, n), 23UL, 0UL)
     MoveIf(cc, Reg(i), Reg(j)) =>

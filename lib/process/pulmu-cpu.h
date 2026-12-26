@@ -285,10 +285,13 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
     cpu->ev=(process_event){0};
     switch (reason) {
     case 0: return CPU_BUDGET;
-    case 11: case 13:
-        cpu->ev.insn=reason==11 ? 0xcc : 0xcd;
+    case 11: case 13: case 28:
+        cpu->ev.insn=reason==11 ? 0xcc : reason==13 ? 0xcd : 0xf1;
         return CPU_BREAKPOINT;
     case 12: return CPU_SYSCALL;
+    case 29:
+        cpu->ev.insn=0xc0000095u; /* STATUS_INTEGER_OVERFLOW */
+        return CPU_EXCEPTION;
     case 21: {
         const unsigned pending=r->fpu_sw & ~r->fpu_cw & 63;
         cpu->ev.insn=(pending & 1) ? ((r->fpu_sw & 64) ? 0xc0000092u : 0xc0000090u)

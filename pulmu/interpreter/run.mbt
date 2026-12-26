@@ -195,6 +195,10 @@ fn Cpu::execute(self : Cpu, step : @ir.Step) -> Bool {
   for i, entry in step.writes {
     v[entry.0] = self.pending[i]
   }
+  // Early commits such as an untaken INTO bypass event delivery.
+  if step.event is Some(event) {
+    self.stop = System(event)
+  }
   true
 }
 
@@ -537,8 +541,7 @@ fn Cpu::advance(
         if !ok {
           return retired
         }
-        if step.event is Some(event) {
-          self.stop = System(event)
+        if self.stop is System(_) {
           return retired + 1UL
         }
         if entry && retain && threshold > 0 && !(self.stop is CodeChanged) {

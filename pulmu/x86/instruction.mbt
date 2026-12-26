@@ -213,6 +213,8 @@ pub(all) enum Event {
   Breakpoint
   Syscall
   Interrupt3
+  Interrupt1
+  InterruptOverflow
   ReadClock
   ReadClockAux
   ProcessorId
@@ -225,6 +227,8 @@ pub fn Event::code(self : Event) -> Int32 {
     Breakpoint => 11
     Syscall => 12
     Interrupt3 => 13
+    Interrupt1 => 28
+    InterruptOverflow => 29
     ReadClock => 14
     ReadClockAux => 15
     ProcessorId => 16

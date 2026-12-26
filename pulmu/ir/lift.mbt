@@ -227,6 +227,11 @@ fn lift_into(
     Multiply(src, signed) => s.multiply(None, Reg(0), src, w, signed)
     SignedProduct(dst, a, b) => s.multiply(Some(dst), a, b, w, true)
     System(kind) => {
+      // INTO raises a trap at the following instruction. With OF
+      // clear, retire normally and skip delivery of the event.
+      if kind == InterruptOverflow {
+        ignore(s.node(SkipIfZero(OF, next)))
+      }
       if kind == Syscall {
         s.put(1, s.code_address(next))
         s.put(11, s.flags())
