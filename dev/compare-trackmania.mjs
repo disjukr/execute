@@ -9,14 +9,15 @@ import {fixedInputs,frameGaps} from "./trackmania-solo.mjs";
 const digest=/^[0-9a-f]{64}$/;
 const modes=["kwemu","kwemu-nojit","tier0","worker","promote"];
 
-function verify(report,index) {
+function verify(report,index,views=false) {
   const {target,engine,probe,inputs,drive,stages}=report;
   const check=(condition,message)=>{
     if (!condition) throw Error("Run "+(index+1)+" "+message);
   };
   check(target==="tm" && report.ok===true && report.status==="Exit code 0" &&
-    !report.engineError && !report.driveError && report.detailed===false,
-    "must be a successful untraced TrackMania exit");
+    !report.engineError && !report.driveError,"must be a successful TrackMania exit");
+  if (views) check(report.views===true,"needs --tm-views");
+  else check(report.detailed===false && !report.views,"must be untraced");
   check(modes.includes(engine?.mode) && digest.test(engine.sha256) &&
     probe?.promotions===promotionsEnabled(engine.mode),"has no verified CPU policy");
   check(digest.test(report.sha256) && digest.test(report.systemConfigSha256) &&
@@ -37,6 +38,7 @@ function verify(report,index) {
   check(Number.isInteger(phaseMs) && phaseMs>=1 && phaseMs<=10 && adjustment===0,
     "has an unverified countdown phase");
   check(Array.isArray(samples),"has no HUD observations");
+  if (!views) check(samples.every(sample=>!sample.view),"contains diagnostic view samples");
   const sim=driveSimulation(samples,stalled);
   check(sim.stopped===-1 && sim.wallMs>0 && sim.wallMs<stages.leave-stages.drive &&
     sim.wallMs===drive.elapsedMs && sim.rate===drive.simulation.rate,
@@ -57,11 +59,18 @@ function verify(report,index) {
 const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
 
 export function checkTrackMania(report,index=0) {
-  const {cpu,signature,samples}=verify(report,index);
+  const run=report.views ? viewRun(report,index) : verify(report,index);
+  const {cpu,signature,samples}=run;
   if (signature.executable!==reference.executable || signature.settings!==reference.settings ||
       !isDeepStrictEqual(report.drive.inputs.map(({frame,key})=>[frame,key]),reference.controls))
     throw Error("Run "+(index+1)+" does not match the recorded A01 game, settings and inputs");
   const result={cpu,samples:samples.length,changed:0};
+  if (report.views) {
+    if (reference.views?.length!==samples.length || reference.views.some(bits=>
+      !Array.isArray(bits) || bits.length!==16 || !bits.every(v=>(v>>>0)===v)))
+      throw Error("Incomplete A01 view reference");
+    result.views=diffViews(reference.views,run);
+  }
   for (const key of ["speed","distance"]) {
     if (reference[key].length!==samples.length) throw Error("Incomplete A01 reference for "+key);
   }
@@ -118,9 +127,56 @@ function trajectory(a,b) {
   return result;
 }
 
+// Compare the actual binary32 words submitted for perspective geometry.
+// A constant transform gives no evidence about the car's movement.
+function viewBits({view,timeMs},index) {
+  const bits=view?.bits;
+  if (!Array.isArray(bits) || bits.length!==16 || !bits.every(v=>(v>>>0)===v) ||
+      ![view.draws,view.perspective,view.count,view.next].every(Number.isSafeInteger) ||
+      view.next<0 || view.count<=view.next || view.count+view.next>view.perspective ||
+      view.perspective>view.draws)
+    throw Error("Run "+(index+1)+" has no unique view at "+timeMs+" ms");
+  if (!new Float32Array(Uint32Array.from(bits).buffer).every(Number.isFinite))
+    throw Error("Run "+(index+1)+" has a nonfinite view at "+timeMs+" ms");
+  return bits;
+}
+
+function viewRun(report,index) {
+  const run=verify(report,index,true);
+  run.bits=run.samples.map(sample=>viewBits(sample,index));
+  if (run.bits.every(row=>isDeepStrictEqual(run.bits[0],row)))
+    throw Error("Run "+(index+1)+" has a stationary view");
+  return run;
+}
+
+function diffViews(expected,run) {
+  const result={changed:0,words:0};
+  for (const [i,row] of run.bits.entries()) {
+    let changes=0;
+    for (const [j,word] of row.entries()) if (word!==expected[i][j]) {
+      ++changes;
+      result.first??={timeMs:run.samples[i].timeMs,element:j,a:expected[i][j],b:word};
+    }
+    if (changes) ++result.changed;
+    result.words+=changes;
+  }
+  return result;
+}
+
+export function compareTrackManiaViews(reports) {
+  if (reports.length<2) throw Error("Supply at least two view captures");
+  const [first,...others]=reports.map(viewRun);
+  return others.map((run,i)=>{
+    if (!isDeepStrictEqual(run.signature,first.signature)) throw Error("Game, settings or inputs changed in run "+(i+2));
+    if (isDeepStrictEqual(first.samples,run.samples)) throw Error("Duplicate view capture");
+    return {a:first.cpu,b:run.cpu,samples:run.samples.length,...diffViews(first.bits,run),
+      hud:trajectory([first],[run])};
+  });
+}
+
 export function compareTrackMania(reports) {
   if (!reports.length || reports.length%2) throw Error("Supply complete A01 pairs in launch order");
-  const runs=reports.map(verify),a=[],b=[],pairs=[];
+  const runs=reports.map((report,i)=>verify(report,i)),a=[],b=[],pairs=[];
   const engines=runs.slice(0,2).map(r=>r.cpu);
   if (isDeepStrictEqual(...engines)) throw Error("The first pair must identify two different engines or builds");
   const records=new Set();
@@ -153,10 +209,13 @@ export function compareTrackMania(reports) {
 if (import.meta.main) {
   const paths=process.argv.slice(2);
   const check=paths[0]==="--check-reference";
-  if (check) paths.shift();
+  const views=paths[0]==="--compare-views";
+  if (check || views) paths.shift();
   if (!paths.length) throw Error("Supply a fixed A01 report");
   const reports=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
-  const result=check ? reports.map(checkTrackMania) : compareTrackMania(reports);
+  const result=views ? compareTrackManiaViews(reports) : check ? reports.map(checkTrackMania) :
+    compareTrackMania(reports);
   console.log(JSON.stringify(result,null,2));
-  if (check && result.some(r=>r.changed)) process.exitCode=1;
+  if ((check || views) && result.some(r=>r.changed || r.views?.changed ||
+    (views && (r.hud.speed.changed || r.hud.distance.changed)))) process.exitCode=1;
 }

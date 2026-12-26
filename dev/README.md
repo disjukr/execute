@@ -1603,6 +1603,25 @@ The command accepts one or more reports and fails if the game, settings,
 controls or drive sequence differ. It prints the number of changed samples
 and the earliest divergent time and values. It makes no timing comparison.
 
+For a separate rendering check, add `--tm-views` to each fixed drive.
+The server records the view transform used most often for perspective
+geometry on each frame. The window pairs it with the HUD using the
+presentation tick. Compare the 16 raw binary32 words per frame with
+
+```powershell
+node dev/compare-trackmania.mjs --compare-views build/kw-view/tm.json build/worker-view/tm.json
+```
+
+The command reports the first differing sample and matrix word. Missing,
+ambiguous, nonfinite or stationary views invalidate the comparison.
+The camera transform can reveal differences too small for the HUD.
+It cannot replace a full vehicle state snapshot. Keep these captures
+out of timing comparisons. A CPU trace may accompany this check.
+
+With `--tm-views`, `--check-reference` also checks all 2,576 matrix words
+against the recorded drive and reports the first mismatching element.
+In a diagnostic run the HUD and the view have separate change counts.
+
 Pass the `tm.json` files to the comparison tool in launch order. The
 first pair defines A and B. Reverse the order every other pair. Use
 fresh runs with one fixed start and a full menu round trip each time.

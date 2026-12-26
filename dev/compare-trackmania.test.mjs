@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {checkTrackMania,compareTrackMania} from "./compare-trackmania.mjs";
+import {checkTrackMania,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs} from "./trackmania-solo.mjs";
 
@@ -69,6 +69,61 @@ test("mismatched CPU policy, settings, timing, state and controls invalidate a p
     change(reports[1]);
     assert.throws(()=>compareTrackMania(reports),/Run 2|changed in run 2/,String(change));
   }
+});
+
+test("A01 views compare all binary32 words independently of rounded HUD readings",()=>{
+  const a=fixture("kwemu",200),b=fixture("worker",400);
+  for (const report of [a,b]) {
+    report.views=true;
+    for (const [i,s] of report.drive.simulation.samples.entries()) {
+      const matrix=new Float32Array(16);
+      for (const j of [0,5,10,15]) matrix[j]=1;
+      matrix[12]=i;
+      s.view={draws:15,perspective:8,count:6,next:2,bits:[...new Uint32Array(matrix.buffer)]};
+    }
+  }
+  assert.throws(()=>compareTrackMania([a,b]),/untraced/);
+  assert.throws(()=>compareTrackManiaViews([a,a]),/Duplicate/);
+  b.detailed=true;
+  const view=b.drive.simulation.samples[5].view;
+  assert.equal(compareTrackManiaViews([a,b])[0].changed,0);
+  view.bits[1]=0x80000000;
+  ++view.bits[0];
+  const [record]=compareTrackManiaViews([a,b]);
+  assert.equal(record.changed,1);
+  assert.equal(record.words,2);
+  assert.equal(record.hud.distance.changed,0);
+  assert.deepEqual(record.first,{timeMs:1800,element:0,a:0x3f800000,b:0x3f800001});
+  view.bits[0]=0x7fc00000;
+  assert.throws(()=>compareTrackManiaViews([a,b]),/nonfinite view at 1800 ms/);
+  view.next=view.count;
+  assert.throws(()=>compareTrackManiaViews([a,b]),/no unique view/);
+  for (const s of b.drive.simulation.samples) s.view=a.drive.simulation.samples[0].view;
+  assert.throws(()=>compareTrackManiaViews([a,b]),/stationary/);
+});
+
+test("an A01 diagnostic capture detects one-bit view changes against the recorded drive",()=>{
+  const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
+  const report=fixture("worker",240);
+  report.sha256=reference.executable;
+  report.systemConfigSha256=reference.settings;
+  report.views=true;
+  report.detailed=true;
+  const samples=report.drive.simulation.samples;
+  for (const [i,sample] of samples.entries()) {
+    sample.speed=reference.speed[i];
+    sample.distance=reference.distance[i];
+    sample.view={draws:12,perspective:9,count:8,next:1,bits:reference.views[i].slice()};
+  }
+  assert.deepEqual(checkTrackMania(report).views,{changed:0,words:0});
+  const bits=samples[16].view.bits;
+  bits[3]=0x80000000;
+  ++bits[12];
+  const result=checkTrackMania(report);
+  assert.equal(result.changed,0);
+  assert.deepEqual(result.views,{changed:1,words:2,first:{timeMs:2240,element:3,a:0,b:0x80000000}});
+  delete samples[21].view;
+  assert.throws(()=>checkTrackMania(report),/no unique view/);
 });
 
 test("a single A01 round trip can catch a transient HUD change without a second runtime",()=>{
