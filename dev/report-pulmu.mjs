@@ -2,8 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { pulmuPipeline } from "../lib/pulmu/compile.js";
-import { replayPasses } from "./pulmu-passes.mjs";
+import { passOrder, replayPasses } from "./pulmu-passes.mjs";
 import { pulmuCoverage } from "./pulmu-coverage.mjs";
 import { pulmuTimings } from "./pulmu-timings.mjs";
 import { windowsTestRuntime } from "./windows-test-runtime.mjs";
@@ -16,7 +15,7 @@ const {values} = parseArgs({options:{
 }});
 if (values.help) {
   console.log("pnpm report:pulmu [--runtime DIR | --trace pulmu.json [--since START] [--functions] [--sort KEY] [--limit N]] [--dll NAME] [--json]\n"+
-    "Count AMD64 entries or summarize a trace by image. --functions groups by image, RVA and tier.\n"+
+    "Count PE32 and AMD64 page entries or summarize a trace by image. --functions groups by image, RVA and tier.\n"+
     "--since compares two pulmuSnapshot() files from the same session. Only active instances are counted.\n"+
     "Sort traces by workerMs (default), calls, misses, retired, aot or traces. --functions also has skipped and shortBudget.\n"+
     "Totals include all matching rows.\n"+
@@ -25,7 +24,7 @@ if (values.help) {
     "pnpm report:pulmu --coverage --trace pulmu.json [--runtime DIR] [--dll NAME] [--limit N] [--json]\n"+
     "Measure actual pack use and list the hottest dynamically executed RVAs. The runtime adds static page and function data.\n"+
     "pnpm report:pulmu --passes [--tier tier1|tier2|aot] [--rounds N] [--dll NAME] [--runtime DIR] [--json]\n"+
-    "Recompile standalone packed entries with one optional pass disabled at a time (default aot, 3 rounds).");
+    "Compare all three compilation tiers on identical DLL pages. --tier selects the baseline (default aot, 3 rounds).");
   process.exit(0);
 }
 if (values.timings && (!values.trace || values.coverage || values.functions || values.sort || values.dll || values.since))
@@ -37,7 +36,7 @@ if (values.since !== undefined && !values.trace) throw Error("--since requires a
 if (values.trace && values.passes) throw Error("--passes requires a test build, not an execution trace");
 if (!values.passes && (values.tier !== undefined || values.rounds !== undefined)) throw Error("--tier and --rounds require --passes");
 const tier = values.tier ?? "aot", rounds = Number(values.rounds ?? 3);
-if (values.passes) pulmuPipeline(tier);
+if (values.passes) passOrder(tier);
 if (!Number.isSafeInteger(rounds) || rounds < 1) throw Error("Expected a positive integer for --rounds");
 if (!values.trace && (values.functions || values.sort !== undefined || values.limit !== undefined))
   throw Error("--functions, --sort and --limit require --trace");
@@ -49,20 +48,13 @@ if (limit !== undefined && (!Number.isSafeInteger(limit) || limit <= 0)) throw E
 const matches = image => !values.dll || image.toLowerCase().includes(values.dll.toLowerCase());
 
 function inventory({images}) {
-  return images.filter(({name}) => matches(name)).map(({name,functions}) => {
-    const count = predicate => functions.filter(predicate).length;
-    const route = kind => count(f => f.route === kind);
-    const aot = f => f.route === "packed" || f.route === "inline";
+  return images.filter(({name})=>matches(name)).map(({name,longMode,functions,pages,stats})=>{
+    const entries=pages.reduce((sum,page)=>sum+page.entries.length,0);
+    const missed=pages.reduce((sum,page)=>sum+(page.missing?.length??0),0);
     return {
-      image:name, entries:functions.length, aot:count(aot),
-      interior:count(f => f.interior), interiorAot:count(f => f.interior && aot(f)),
-      // This proves only that all statically visible exits are RETs.
-      // Page, budget, code and data guards can still leave the module.
-      retOnly:count(f => aot(f) && f.returns && !f.calls.length && !f.indirectCalls && !f.indirectJumps && !f.exits),
-      linked:count(f => !!f.linked), resumed:count(f => !!f.linked?.continued),
-      pgo:count(f => f.layout?.trained), sampled:count(f => f.layout && !f.layout.trained),
-      preferred:count(f => f.preferred),
-      direct:route("direct"), thin:route("thin"), idle:route("unexercised"), unsupported:route("unsupported"),
+      image:name, i386:Number(!longMode), amd64:Number(longMode), functions:functions.length,
+      exports:stats.exports, unwind:stats.unwind, pages:pages.length, entries, aot:entries-missed,
+      missed, trained:stats.trained, discovered:stats.discovered, blocks:stats.blocks,
     };
   });
 }
@@ -203,7 +195,7 @@ if (values.coverage) {
   const result=pulmuCoverage(data,{runtime:values.runtime,matches,limit});
   if (values.json) console.log(JSON.stringify(result,(_,v)=>typeof v==="bigint" ? String(v) : v));
   else {
-    console.log("Standalone pack use among attributed JIT and AOT instructions. Excluded host instructions",
+    console.log("Page pack use among attributed JIT and AOT instructions. Excluded host instructions",
       String(result.host),"and unmapped instructions",String(result.unattributed));
     printTable([...result.rows,result.total],Object.keys(result.total),"percent");
     if (result.unserved.length) {
@@ -217,9 +209,9 @@ if (values.passes) {
   const result = await replayPasses(runtime,data,matches,tier,rounds);
   if (values.json) console.log(JSON.stringify(result));
   else {
-    console.log(tier,result.entries,"standalone packed entries,",result.excluded,"excluded,",rounds,"timed rounds.");
+    console.log(tier,result.entries,"packed pages,",result.excluded,"excluded,",rounds,"timed rounds.");
     console.log("Median compiler stage totals in ms. Changed counts different Wasm bodies before wasm-opt. No guest execution.");
-    printTable(result.rows,Object.keys(result.rows[0]),"compilerMs");
+    printTable(result.rows,[...new Set(result.rows.flatMap(row=>Object.keys(row)))],"compilerMs");
     console.log("Default stages (ms)",Object.entries(result.stageMs).map(([name,ms]) => name+"="+ms.toFixed(2)).join(" "));
   }
   process.exit(0);
@@ -247,7 +239,7 @@ if (values.json) {
 } else {
   console.log(values.trace
     ? "Executed Pulmu entries by image and RVA. Worker times can overlap. AOT and traces count retired instructions."
-    : "AMD64 entry points, including private functions. AOT includes translated prefixes. Direct service gates are separate.");
+    : "Page entries by image. AOT counts covered roots. Shared pages count once per image.");
   if (data.intervalMs !== undefined)
     console.log("Snapshots taken",data.intervalMs.toFixed(2),"ms apart. Each thread uses its most recent detailed report.");
   if (values.functions) console.log("Instances count active per-thread translations. Disk counts those from the persistent cache."+

@@ -1,20 +1,27 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { compilePulmu, pulmuPipeline } from "../lib/pulmu/compile.js";
+import { Compiler } from "../pulmu/runtime/compiler.mjs";
+import { pulmuPageKey } from "../lib/process/pulmu-pages.js";
 import { createPulmuPacks } from "../lib/pulmu/packs.js";
 
 function median(samples) {
   const sorted = samples.toSorted((a,b) => a-b);
   return (sorted[(sorted.length-1)>>1]+sorted[sorted.length>>1])/2;
 }
+const tiers = {tier1:1,tier2:2,aot:3};
+
+export function passOrder(tier) {
+  if (!Object.hasOwn(tiers,tier)) throw Error("Unknown Pulmu tier " + tier);
+  return [tier,...Object.keys(tiers).filter(other => other !== tier)];
+}
 
 // Rotate the first variant and keep exactly the same sources in all totals.
 // A missing translation must not count as a reduction in code size or time.
 export function comparePasses(sources, tier, rounds, compile) {
-  const variants = [[], ...pulmuPipeline(tier).map(pass => [pass])];
-  const rows = variants.map(([disabled = "none"]) => ({
-    disabled, changed:0, wasmBytes:0, live:0, times:Array(rounds).fill(0),
+  const variants = passOrder(tier);
+  const rows = variants.map(variant => ({
+    tier:variant, changed:0, wasmBytes:0, live:0, times:Array(rounds).fill(0),
   }));
   const stages = {};
   let entries = 0;
@@ -35,7 +42,9 @@ export function comparePasses(sources, tier, rounds, compile) {
       const row = rows[i], {wasm,metrics} = samples[0];
       if (Buffer.compare(original,wasm)) ++row.changed;
       row.wasmBytes += wasm.byteLength;
-      row.live += metrics.live;
+      row.live += metrics.live ?? 0;
+      for (const name of ["blocks","instructions","groups","guards","mixedBlocks","integerPaths","forwardedLoads"])
+        if (metrics[name] !== undefined) row[name] = (row[name] ?? 0) + metrics[name];
       for (const [round,sample] of samples.entries()) {
         for (const [name,ms] of Object.entries(sample.metrics.timings)) {
           row.times[round] += ms;
@@ -44,7 +53,7 @@ export function comparePasses(sources, tier, rounds, compile) {
       }
     }
   }
-  if (!entries) throw Error("No standalone packed Pulmu entries compiled in every variant");
+  if (!entries) throw Error("No packed Pulmu pages compiled in every variant");
   const stageMs = Object.fromEntries(Object.entries(stages).map(([name,times]) => [name,median(times)]));
   return {tier,rounds,entries,excluded:sources.length-entries,stageMs,
     rows:rows.map(({times,...row}) => ({...row,compilerMs:median(times)}))};
@@ -53,18 +62,43 @@ export function comparePasses(sources, tier, rounds, compile) {
 export async function replayPasses(runtime, {manifest,images}, matches, tier, rounds) {
   const asset = name => readFileSync(join(runtime,"assets",name));
   const packs = createPulmuPacks(manifest, name => new Response(asset(name)));
-  const sources = [];
-  for (const {key,name,functions} of images) {
-    if (!matches(name)) continue;
-    for (const {route,rva,linked,layout,span} of functions) {
-      if (route !== "packed" || linked) continue;
-      const entry = await packs.find(key,rva);
-      if (!entry || entry.linked || entry.source.length !== span)
-        throw Error("Missing or inconsistent Pulmu source at "+name+"+0x"+rva.toString(16));
-      sources.push({bytes:entry.source,rva,layout:layout && {length:layout.length,delta:0}});
+  const routes = new Map();
+  for (const [family,rows] of Object.entries(manifest.pages))
+    for (const [key,index] of rows) routes.set(family+"/"+index,key);
+  // A shared page may include roots from another image. Replay the
+  // union used by the pack builder once if any of its users matched.
+  const pages = new Map();
+  for (const {name,pages:list} of images) {
+    for (const {family,index,entries} of list) {
+      const id=family+"/"+index;
+      if (!routes.has(id)) continue;
+      if (!pages.has(id)) pages.set(id,{family,index,entries:new Set(),selected:false});
+      const page=pages.get(id);
+      page.selected ||= matches(name);
+      for (const offset of entries) page.entries.add(offset);
     }
   }
-  const {instance} = await WebAssembly.instantiate(asset("pulmu.wasm"));
-  return comparePasses(sources,tier,rounds,({bytes,rva,layout},disable) =>
-    compilePulmu(instance.exports,bytes,0,{tier,disable,measure:true,rva,layout}));
+  const sources = [];
+  const base=0x10000000n;
+  for (const [id,{family,index,entries,selected}] of pages) {
+    if (!selected) continue;
+    const key=routes.get(id);
+    const [mode,sharing,limit]=key.split("/");
+    const longMode=mode==="1", shared=Number(sharing), maximum=BigInt(limit);
+    const entry=await packs.find(family,index);
+    if (!entry || pulmuPageKey(entry.source,longMode,maximum,shared).key!==key)
+      throw Error("Missing or inconsistent Pulmu page "+id);
+    sources.push({bytes:entry.source,longMode,shared,maximum,pcs:[...entries].map(n=>base+BigInt(n))});
+  }
+  const processModule=new WebAssembly.Module(asset("process.wasm"));
+  const sections=WebAssembly.Module.customSections(processModule,"execute.pulmu");
+  if (sections.length!==1) throw Error("Expected one embedded Pulmu compiler");
+  const compiler=new Compiler(new WebAssembly.Module(sections[0]));
+  return comparePasses(sources,tier,rounds,({bytes,longMode,shared,maximum,pcs},variant)=>{
+    const measure=compiler.measureNext();
+    compiler.load(bytes,base,longMode);
+    const wasm=compiler.compile(pcs,maximum,{tier:tiers[variant],paged:true,shared,relocate:true,deopt:true});
+    const metrics=measure(performance.now());
+    return wasm && {wasm,metrics};
+  });
 }

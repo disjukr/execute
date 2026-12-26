@@ -456,25 +456,25 @@ test("pack coverage distinguishes host shortcuts, mixed tiers, active pages and 
   assert.equal(isolated.unserved[0].plan,"image");
 });
 
-test("pass comparisons rotate variants, discard warmup and keep a paired set of translations", () => {
+test("pass comparisons rotate tiers, discard warmup and keep a paired set of translations", () => {
   const order = [], runs = new Map();
-  const result = comparePasses(["a","b","c"],"tier1",2,(source,[disabled = "none"]) => {
-    order.push(disabled);
-    const key = source+disabled;
+  const result = comparePasses(["a","b","c"],"tier1",2,(source,variant) => {
+    order.push(variant);
+    const key = source+variant;
     const round = runs.get(key) ?? 0;
     runs.set(key,round+1);
-    if (source === "b" && disabled === "loops" && round === 2) return null;
+    if (source === "b" && variant === "aot" && round === 2) return null;
     // A pass can change the emitted bytes without changing their length.
-    const wasm = Uint8Array.of(source === "c" && disabled === "vectorize" ? 1 : 0);
-    return {wasm,metrics:{live:1,timings:{lift:round || 100,emit:disabled === "loops" ? 1 : 2}}};
+    const wasm = Uint8Array.of(source === "c" && variant === "tier2" ? 1 : 0);
+    return {wasm,metrics:{live:1,timings:{lift:round || 100,emit:variant === "aot" ? 1 : 2}}};
   });
-  assert.deepEqual(order.slice(0,9),["none","vectorize","loops","vectorize","loops","none","loops","none","vectorize"]);
+  assert.deepEqual(order.slice(0,9),["tier1","tier2","aot","tier2","aot","tier1","aot","tier1","tier2"]);
   assert.deepEqual(result,{tier:"tier1",rounds:2,entries:2,excluded:1,stageMs:{lift:3,emit:4},rows:[
-    {disabled:"none",changed:0,wasmBytes:2,live:2,compilerMs:7},
-    {disabled:"vectorize",changed:1,wasmBytes:2,live:2,compilerMs:7},
-    {disabled:"loops",changed:0,wasmBytes:2,live:2,compilerMs:5},
+    {tier:"tier1",changed:0,wasmBytes:2,live:2,compilerMs:7},
+    {tier:"tier2",changed:1,wasmBytes:2,live:2,compilerMs:7},
+    {tier:"aot",changed:0,wasmBytes:2,live:2,compilerMs:5},
   ]});
-  assert.throws(() => comparePasses(["x"],"aot",1,() => null),/No standalone/);
+  assert.throws(() => comparePasses(["x"],"aot",1,() => null),/No packed/);
 });
 
 test("reject invalid pass options before attempting a build", () => {
@@ -484,21 +484,19 @@ test("reject invalid pass options before attempting a build", () => {
   assert.throws(() => report("--passes","--rounds","0"),/positive integer/);
 });
 
-test("the DLL inventory distinguishes entry coverage, complete RET graphs and direct gates", t => {
+test("the DLL inventory counts PE32 and AMD64 roots, including uncompiled entries", t => {
   const dir = fixture(t);
-  const functions = [
-    {route:"packed",returns:1,calls:[],layout:{trained:true},preferred:true},
-    {route:"inline",returns:1,calls:[],exits:1,interior:{owner:8}},
-    {route:"packed",calls:[[0,16]],linked:{continued:{}}},
-    ...["direct","thin","unexercised","unsupported"].map(route => ({route})),
-  ];
-  writeFileSync(join(dir,"tests/pulmu-libraries.json"),
-    JSON.stringify({images:[{name:"a.dll",functions},{name:"b.dll",functions}]}));
+  const functions = [{rva:0x1000},{rva:0x1010}];
+  const pages = [{base:0x1000,entries:[0,16,20],missing:[16]}];
+  const stats = {exports:1,unwind:0,trained:1,discovered:0,blocks:4};
+  const images = [{name:"a.dll",longMode:true,functions,pages,stats:{...stats,unwind:1}},
+    {name:"b.dll",longMode:false,functions,pages,stats}];
+  writeFileSync(join(dir,"tests/pulmu-libraries.json"),JSON.stringify({images}));
   const {rows,total} = report("--runtime",dir);
   assert.equal(rows.length,2);
-  assert.deepEqual(total,{image:"Total",entries:14,aot:6,interior:2,interiorAot:2,retOnly:2,linked:2,resumed:2,
-    pgo:2,sampled:0,preferred:2,direct:2,thin:2,idle:2,unsupported:2});
-  assert.equal(report("--runtime",dir,"--dll","A.DLL").total.entries,7);
+  assert.deepEqual(total,{image:"Total",i386:1,amd64:1,functions:4,exports:2,unwind:1,
+    pages:2,entries:6,aot:4,missed:2,trained:2,discovered:0,blocks:8});
+  assert.equal(report("--runtime",dir,"--dll","A.DLL").total.entries,3);
 });
 
 test("worker traces count each RVA once per image and exclude dynamic traces from AOT instructions", t => {
