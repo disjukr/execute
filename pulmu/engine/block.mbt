@@ -160,7 +160,7 @@ fn Snapshot::build(
         exit = Jump(target(d))
         break
       }
-      JumpIf(_, d) => {
+      JumpIf(_, d) | CountBranch(_, d) => {
         exit = Branch(next & mask, target(d))
         break
       }

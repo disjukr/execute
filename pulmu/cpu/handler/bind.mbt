@@ -260,6 +260,10 @@ pub fn bind(
       target(d)
       form.key(34, cc, width=0)
     }
+    CountBranch(kind, d) => {
+      target(d)
+      form.key(81, kind)
+    }
     Call(d) => {
       target(d)
       form.key(35, 0, native=true)

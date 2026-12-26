@@ -122,6 +122,8 @@ pub(all) enum Op {
   MoveIf(Int32, Operand, Operand)
   Jump(Int32)
   JumpIf(Int32, Int32)
+  // Low two opcode bits, signed rel8. Width selects CX, ECX or RCX.
+  CountBranch(Int32, Int32)
   Call(Int32)
   FarJump(Address)
   FarImmediate(UInt64, Int32)

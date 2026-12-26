@@ -665,6 +665,8 @@ fn[S : Encoding] Reader::opcode(
       let dst = r.rm(m, short)
       r.done(Move(dst, r.literal(short)), short)
     }
+    0xe0 | 0xe1 | 0xe2 | 0xe3 =>
+      r.done(CountBranch(b & 3, r.signed(8)), r.address_bits())
     0xe8 | 0xe9 => {
       if r.op16 {
         raise Unsupported

@@ -254,6 +254,11 @@ fn prototypes() -> Catalog {
   for cc in 0..<16 {
     c.add(JumpIf(cc, RELATIVE), 32)
   }
+  for kind in 0..<4 {
+    for width in [16, 32, 64] {
+      c.add(CountBranch(kind, RELATIVE), width)
+    }
+  }
   c.add(Xlat(location), 8)
   for flag in [-1, 0, 1] {
     c.add(CarryFlag(flag), 1)

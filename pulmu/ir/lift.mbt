@@ -142,7 +142,8 @@ fn lift_into(
     _ => None
   }
   let branches = event is Some(_) ||
-    ins.op is (Ud2 | Jump(_) | JumpIf(_, _) | Indirect(_, _) | Call(_) | Ret(_)) ||
+    ins.op
+    is (Ud2 | Jump(_) | JumpIf(_, _) | CountBranch(_, _) | Indirect(_, _) | Call(_) | Ret(_)) ||
     (ins.op is StringOp(_, _, _, rep) && rep != 0)
   let s : Step = {
     nodes: buffer.nodes,
@@ -400,6 +401,24 @@ fn lift_into(
         PC,
         s.node(Select(s.condition(cc), target(delta), s.code_address(next))),
       )
+    CountBranch(kind, delta) => {
+      // JCXZ tests without writing. LOOPcc reads the old ZF and
+      // decrements with address-size wrapping, preserving every flag.
+      let zero = s.lit(0UL)
+      let take = if kind == 3 {
+        s.bin(Eq, s.trim(1, w), zero)
+      } else {
+        let n = s.trim(s.bin(Sub, 1, s.lit(1UL)), w)
+        s.write(Reg(1), n, w)
+        let more = s.bin(Lt, zero, n)
+        if kind == 2 {
+          more
+        } else {
+          s.bin(And, more, s.condition(if kind == 0 { 5 } else { 4 }))
+        }
+      }
+      s.put(PC, s.node(Select(take, target(delta), s.code_address(next))))
+    }
     Call(delta) => {
       let dest = target(delta)
       stack_target(dest)
