@@ -216,12 +216,11 @@ fn Code::dispatch(
       c.raw(b"\x54\x0d\x00")
     }
   }
-  if series is Some(_) ||
-    (
-      c.short_access &&
-      blocks.length() >= 4 &&
-      !(c.relocate is Some((_, false)))
-    ) {
+  // A linked loop enters by label and usually runs lookup only to
+  // leave the region. Forward PE32 blocks still enter by PC, so keep
+  // their existing offset search without an extra range branch.
+  let bound = indexed || !(c.relocate is Some((_, false)))
+  if series is Some(_) || (c.short_access && blocks.length() >= 4 && bound) {
     // A return often leaves the region altogether. Reject an address
     // outside its span before walking the dispatch tree. Normalize the
     // guest PC once so the tree only compares small offsets.

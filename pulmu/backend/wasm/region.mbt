@@ -744,11 +744,16 @@ pub fn emit(
     parameters == 0 &&
     series is None &&
     blocks.length() >= 6 &&
-    relocate is Some((origin, true)) &&
-    blocks.all(b => {
-      (b.pc - origin).to_int().to_int64().reinterpret_as_uint64() ==
-      b.pc - origin
-    })
+    relocate is Some((origin, long_mode)) &&
+    // A PE32 label encodes the full modular difference. A 64-bit
+    // origin requires every displacement to be sign-extendible.
+    (
+      !long_mode ||
+      blocks.all(b => {
+        (b.pc - origin).to_int().to_int64().reinterpret_as_uint64() ==
+        b.pc - origin
+      })
+    )
   if paged {
     c.lit(0UL)
     c.set(BASE)

@@ -149,6 +149,15 @@ function entryLayout(module) {
   return { labels, frameInputs: data.getUint8(0), frameOutputs: data.getUint8(1), wasmLocals: data.getUint16(2,true) };
 }
 
+// PE32 origins can rotate the sorted PC order on relocation. Convert
+// the guest delta to the same signed 32-bit key as the layout. Never
+// truncate an AMD64 displacement.
+function entryLabel(layout, pc, origin, longMode) {
+  if (!layout?.labels) return 0;
+  const delta = Number(pc - origin);
+  return layout.labels.get(longMode ? delta : delta | 0) ?? 0;
+}
+
 function baselineBinding(entry, base) {
   return entry.origin !== undefined && entry.origin !== base
     ? {run:entry.run, origin:entry.origin, arg:0n} : entry.run;
@@ -1500,7 +1509,7 @@ export class PagedCpu {
       }
       bound.get(base).push(Number(pc - base));
       // Preserve the owner and relocation of each recovery point.
-      const label = layout?.labels?.get(Number(pc - (origin ?? base))) ?? 0;
+      const label = entryLabel(layout, pc, origin ?? base, this.#longMode);
       if (path) {
         entry.baselines.set(pc, baselineBinding(old, base));
         region.failures?.delete(pc);
@@ -1590,7 +1599,7 @@ export class PagedCpu {
         region.failures?.delete(start);
         region.entries.set(start, optimized, false);
         this.#engine.markRegion(base, start, run, origin,
-          layout?.labels?.get(Number(start - origin)) ?? 0);
+          entryLabel(layout, start, origin, this.#longMode));
         this.#note(start, 2, "region", run, result.wasmBytes, layout);
         if (this.#options.onInstall) {
           if (!installed.has(base)) installed.set(base, []);
