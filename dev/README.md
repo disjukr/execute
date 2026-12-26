@@ -1533,10 +1533,14 @@ due to control settings, input encoding or result range. Path 9 compares
 ordered encodings directly and 10 handles exceptional comparisons. Path
 11 converts to a signed integer directly. Path 12 rounds to an ordinary
 binary32 or binary64 memory value. Each row with an arithmetic
-descriptor retains one raw operand pair in hexadecimal. The
-pair table marks consecutive instruction addresses with `adjacent`.
-Counters describe attempts at the status update, before the destination
-store. A faulting store that restarts can appear twice. A nonzero
+descriptor retains one raw operand pair in hexadecimal. Path 13 counts
+instructions committed by a binary32 expression. Its intermediate
+status is unavailable. The pair table marks consecutive addresses with
+`adjacent` and identifies expression members with `fromSingle` and
+`toSingle`. The `guards` rows classify failed attempts by reason at the
+restart opcode. Failed attempts stay out of operation and pair totals.
+Outside expressions the counters describe attempts at the status update,
+before the destination store. A faulting store can appear twice. A nonzero
 `dropped` count means the per-CPU table filled.
 
 ```powershell

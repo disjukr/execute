@@ -10,6 +10,7 @@ priv struct X87Trace {
   rows : Array[FixedArray[UInt64]]
   mut dropped : UInt64
   mut tier : Int32
+  mut direct : Bool
   mut previous : UInt64
   mut next : UInt64
   mut route : Int32
@@ -26,6 +27,7 @@ let floating : X87Trace = {
   rows: [],
   dropped: 0UL,
   tier: 0,
+  direct: false,
   previous: 0UL,
   next: 0UL,
   route: 0,
@@ -70,18 +72,33 @@ fn X87Trace::observe(
     opcode & 0x7ffUL
   }
   let tag = (t.tier.to_uint64() << 11) | form
+  let direct = (opcode & 0x800UL) != 0UL
+  if (opcode & 0x1000UL) != 0UL {
+    t.count(
+      0x4000000000000000UL | tag | ((control & 0xf3fUL) << 13) | (bits << 25),
+      false,
+    )
+    return
+  }
+  let route = if direct { 13 } else { t.route }
   let key = tag |
     ((control & 0xf3fUL) << 13) |
     ((bits & 0x27fUL) << 25) |
-    (t.route.to_uint64() << 35)
-  t.count(key, true)
+    (route.to_uint64() << 35)
+  t.count(key, !direct)
   if t.previous != 0UL {
     let adjacent = (pc == t.next).to_uint64()
     t.count(
-      0x8000000000000000UL | ((t.previous - 1UL) << 13) | tag | (adjacent << 26),
+      0x8000000000000000UL |
+      ((t.previous - 1UL) << 13) |
+      tag |
+      (adjacent << 26) |
+      (t.direct.to_uint64() << 27) |
+      (direct.to_uint64() << 28),
       false,
     )
   }
+  t.direct = direct
   t.previous = tag + 1UL
   t.next = next
   t.route = 0

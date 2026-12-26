@@ -537,23 +537,29 @@ export class PagedCpu {
     if (!n) return;
     const read = (i, field) => unsigned(this.#engine.x87Data(i, field));
     const form = key => ({tier:Number(key >> 11n & 3n), opcode:Number(key & 2047n) | 0xd800});
-    const operations = [], pairs = [];
+    const operations = [], pairs = [], guards = [];
+    const reasons = [null, "control", "precision", "stack", "register", "binary32", "binary64", "integer", "range", "memory"];
     for (let i = 0; i < n; ++i) {
       const key = read(i, 0), count = Number(read(i, 1));
       if (key >> 63n) {
-        pairs.push({from:form(key >> 13n), to:form(key), adjacent:!!(key >> 26n & 1n), count});
+        pairs.push({from:form(key >> 13n), to:form(key), adjacent:!!(key >> 26n & 1n), count,
+          fromSingle:!!(key >> 27n & 1n), toSingle:!!(key >> 28n & 1n)});
+        continue;
+      }
+      if (key >> 62n) {
+        guards.push({...form(key), cw:Number(key >> 13n & 0xf3fn), reason:reasons[Number(key >> 25n & 15n)], count});
         continue;
       }
       const path = Number(key >> 35n);
       const row = {...form(key), cw:Number(key >> 13n & 0xf3fn),
-        status:Number(key >> 25n & 0x27fn), count, path};
-      if (path) {
+        status:path === 13 ? null : Number(key >> 25n & 0x27fn), count, path};
+      if (path && path !== 13) {
         row.descriptor = Number(read(i, 2));
         row.operands = [3, 4, 5, 6].map(field => read(i, field).toString(16));
       }
       operations.push(row);
     }
-    return {operations, pairs, dropped:Number(read(-1, 0))};
+    return {operations, pairs, guards, dropped:Number(read(-1, 0))};
   }
 
   // Register traffic is exact. Edges are sampled in the linked

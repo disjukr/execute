@@ -15,7 +15,42 @@ const FP_BITS : Int32 = FP_POINTER + 1
 const FP_TEMP : Int32 = FP_BITS + 1
 
 ///|
-const FP_VALUE : Int32 = FP_TEMP + 1
+const FP_REASON : Int32 = FP_TEMP + 1
+
+///|
+const FP_VALUE : Int32 = FP_REASON + 1
+
+///|
+fn Code::fp_reason(c : Code, why : Int32) -> Unit {
+  c.lit(why.to_uint64())
+  c.set(c.slot(FP_REASON))
+}
+
+///|
+/// A committed expression has no intermediate status bits. Report
+/// that separately from an exact operation whose status is zero.
+/// A failed attempt is a guard event, never a retired instruction.
+fn Code::fp_observe(c : Code, step : @ir.Step, failed : Bool) -> Unit {
+  c.lit(@ir.OBSERVE_X87.to_uint64())
+  c.op(0xa7)
+  c.lit(0UL)
+  let (_, code) = step.x87.unwrap()
+  c.lit((code | (if failed { 0x1000 } else { 0x800 })).to_uint64())
+  c.value(@ir.FCW)
+  if failed {
+    c.value(FP_REASON)
+    c.lit(9UL)
+    c.get(STOP)
+    c.raw(b"\x50\x1b")
+  } else {
+    c.lit(0UL)
+  }
+  c.address(step.pc)
+  c.address(step.next)
+  c.op(0x10)
+  c.assists.push(c.bytes.length())
+  c.raw(b"\x00\x1a")
+}
 
 ///|
 /// Address expressions come from Step::address, before SSA or template
@@ -259,16 +294,26 @@ fn Code::fp_result(c : Code, i : Int32, v : @optimize.SingleValue) -> Unit {
 /// A 3 denotes an empty cell, so both bits must be set for each push
 /// and at least one must be clear for each live input.
 fn Code::fp_guard(c : Code, plan : @optimize.SingleStage) -> Unit {
+  if @ir.x87_observation() {
+    c.fp_reason(1)
+  }
   c.value(@ir.FCW)
   c.lit(if plan.arithmetic { 0xf3fUL } else { 0x3fUL })
   c.op(0x83)
   c.lit(0x3fUL)
   c.op(0x52)
   if plan.arithmetic {
+    if @ir.x87_observation() {
+      c.raw(b"\x0d\x00\x41\x00")
+      c.fp_reason(2)
+    }
     c.value(@ir.FSW)
     c.raw(b"\x42\x20\x83\x50\x72")
   }
   c.raw(b"\x0d\x00")
+  if @ir.x87_observation() {
+    c.fp_reason(3)
+  }
   c.value(@ir.FTW)
   c.lit(65537UL)
   c.op(0x7e)
@@ -430,6 +475,8 @@ fn Code::fp_expression(
   c : Code,
   plan : @optimize.SingleExpression,
   depth : Int32,
+  steps : Array[@ir.Step],
+  start : Int32,
 ) -> Unit {
   c.held = false
   c.vector_count = 0
@@ -443,6 +490,21 @@ fn Code::fp_expression(
   for k, stage in plan.stages {
     for i = first; i < stage.limit; i = i + 1 {
       let v = plan.values[i]
+      if @ir.x87_observation() {
+        match v {
+          Source(_) => c.fp_reason(4)
+          Memory(_, _, fmt) =>
+            c.fp_reason(
+              match fmt {
+                @fp.F32 => 5
+                @fp.F64 => 6
+                _ => 7
+              },
+            )
+          Calculate(_, _, _) => c.fp_reason(8)
+          _ => ()
+        }
+      }
       c.fp_result(i, v)
       if v is Memory(_, _, _) {
         memory = Some(FP_ADDRESS)
@@ -463,6 +525,12 @@ fn Code::fp_expression(
       }
       Test(left, right, integer) => c.fp_compare(left, right, integer)
       Pop => ()
+    }
+    if @ir.x87_observation() {
+      let begin = if k == 0 { 0 } else { plan.stages[k - 1].count }
+      for i in begin..<stage.count {
+        c.fp_observe(steps[start + i], false)
+      }
     }
     if k != last {
       c.raw(b"\x02\x40")
@@ -485,9 +553,15 @@ fn Code::fp_expression(
     c.value(changed)
     c.set(ALIAS)
     c.check_alias(depth + i + 2)
+    if @ir.x87_observation() {
+      c.fp_observe(steps[start + plan.stages[i].count], true)
+    }
     c.replay(depth + i + 2, expression=true)
   }
   c.op(0x0b)
+  if @ir.x87_observation() {
+    c.fp_observe(steps[start], true)
+  }
   c.replay(depth + 1, expression=true)
   c.op(0x0b)
 }

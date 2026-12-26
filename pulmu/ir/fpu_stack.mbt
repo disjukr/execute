@@ -161,6 +161,11 @@ pub fn enable_x87_observation() -> Unit {
 }
 
 ///|
+pub fn x87_observation() -> Bool {
+  observe_x87.val
+}
+
+///|
 fn Step::observe_status(s : Step, bits : Int32) -> Unit {
   s.put(
     FSW,
