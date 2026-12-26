@@ -36,12 +36,14 @@ if (verified) {
     if (seen.has(id)) throw Error("Duplicate trace or session in "+path);
     seen.add(id);
     for (const row of entries) {
-      if (!row.training) continue;
-      if (!keys.has(row.training.key)) throw Error("DLL image differs from --runtime in "+path);
+      if (!row.training && !row.pageKey) continue;
+      if (row.training && !keys.has(row.training.key)) throw Error("DLL image differs from --runtime in "+path);
       rows.push(row);
     }
   }
   if (!rows.length) throw Error("No DLL training observations in these traces");
   const fresh = await trainPulmu(report,fetchAsset,rows);
+  if (!fresh.preferred?.length && !fresh.regions)
+    throw Error("No DLL training observations matched the runtime");
   savePulmuTraining(out,base ? mergePulmuTraining(await accepted(base),fresh) : fresh,rows.length);
 }

@@ -58,6 +58,38 @@ function interiorSites(images,rows) {
   return regions;
 }
 
+// A page key is only a routing hint. Resolve it in this build's pack
+// index, at the reported DLL name and RVA. Persist a digest of the full
+// source window, never the routing key, the load address or the image name.
+function pageObservations({manifest,images}, rows) {
+  if (!manifest.pages) return [];
+  const routes = new Map();
+  for (const [family,pages] of Object.entries(manifest.pages))
+    routes.set(family,new Map(pages.map(([key,index])=>[index,key])));
+  const leaf = name => name.replaceAll("\\","/").split("/").at(-1).toLowerCase();
+  const byKey = new Map();
+  for (const image of images) {
+    const file = leaf(image.name);
+    const name = image.longMode ? file : file.replace(/^i386-/,"");
+    for (const page of image.pages ?? []) {
+      const key = routes.get(page.family)?.get(page.index);
+      if (!key) continue;
+      const id = [key,name,page.base].join("/");
+      // Do not guess an owner when two directory entries coincide.
+      byKey.set(id,byKey.has(id) ? null : {image,page});
+    }
+  }
+  const matched = [];
+  for (const {pageKey,image,rva,cache,calls,retired} of rows) {
+    if (!pageKey || typeof image !== "string" || cache==="host" ||
+        !Number.isSafeInteger(rva) || rva<0 || rva>=2**32 ||
+        ![Number(calls),Number(retired)].every(n => Number.isSafeInteger(n) && n>0)) continue;
+    const hit = byKey.get([pageKey,leaf(image),rva-rva%4096].join("/"));
+    if (hit) matched.push({...hit,rva,calls,retired,training:{key:hit.image.key,hot:true}});
+  }
+  return matched;
+}
+
 // Convert a final snapshot per run into compiler hints. A cancellation
 // vote is a lower bound. Count other runs and threads in the denominator
 // even when they disagree or never found a majority of their own.
@@ -65,6 +97,15 @@ export async function trainPulmu({manifest,images}, fetchAsset, rows) {
   const packs = createPulmuPacks(manifest, fetchAsset);
   const names = new Map(images.map(({key,name}) => [key,name]));
   const candidates = new Map(), preferred = new Set();
+  const observations = pageObservations({manifest,images},rows);
+  const seen = new Set();
+  for (const {image,page} of observations) {
+    if (seen.has(page)) continue;
+    seen.add(page);
+    const entry = await packs.find(page.family,page.index);
+    if (!entry) throw Error("Missing DLL page while training");
+    preferred.add(pulmuSourceKey(image.name,page.base,entry.source));
+  }
   for (const {training,rva,cache,linked,calls} of rows) {
     if (!training || cache !== "pack") continue;
     const {key,length,balance} = training;
@@ -90,7 +131,7 @@ export async function trainPulmu({manifest,images}, fetchAsset, rows) {
     for (const [length,count] of votes)
       if (calls > 1 && count > calls/2) layouts[id] = {length,calls,votes:count};
   }
-  const regions = interiorSites(images,rows);
+  const regions = interiorSites(images,[...rows,...observations]);
   return {version:1,layouts,...(Object.keys(regions).length && {regions}),
     ...(preferred.size && {preferred:[...preferred].sort()})};
 }
@@ -113,10 +154,14 @@ export function pulmuTraining(profile) {
   const ids = profile.preferred ?? [];
   if (!Array.isArray(ids) || !ids.every(id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id)))
     throw Error("Invalid Pulmu DLL pack preferences");
-  return {layouts:pulmuLayouts(profile),regions:pulmuRegions(profile),preferred:new Set(ids)};
+  return {layouts:layoutVotes(profile),regions:pulmuRegions(profile),preferred:new Set(ids)};
 }
 
-export function pulmuLayouts({version,layouts}) {
+export function pulmuLayouts(profile) {
+  return new Map([...layoutVotes(profile)].map(([id,vote]) => [id,vote.length]));
+}
+
+function layoutVotes({version,layouts}) {
   if (version !== 1 || !layouts || typeof layouts !== "object" || Array.isArray(layouts))
     throw Error("Unsupported Pulmu DLL training profile");
   const hints = new Map();
@@ -124,7 +169,7 @@ export function pulmuLayouts({version,layouts}) {
     if (!/^[0-9a-f]{64}$/.test(id) || ![length,calls,votes].every(Number.isSafeInteger) ||
         length < 1 || length > 4096 || calls <= 1 || votes <= calls/2 || votes > calls)
       throw Error("Invalid Pulmu DLL layout vote");
-    hints.set(id,length);
+    hints.set(id,{length,calls,votes});
   }
   return hints;
 }

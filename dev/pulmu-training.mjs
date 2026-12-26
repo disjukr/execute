@@ -19,15 +19,34 @@ export async function acceptedPulmuTraining({images,manifest}, fetchAsset, candi
   const hints = pulmuTraining(candidate);
   const packs = createPulmuPacks(manifest,fetchAsset);
   const layouts = new Map(), regions = new Map(), preferred = new Set();
-  for (const {name,key,functions} of images) {
+  for (const {name,key,functions,pages=[]} of images) {
+    const covered = new Set();
+    for (const {base,family,index,entries,missing,preferredSource} of pages) {
+      if (!missing || entries.length===missing.length) continue;
+      for (const offset of entries) if (!missing.includes(offset)) covered.add(base+offset);
+      if (!hints.preferred.has(preferredSource)) continue;
+      const entry = await packs.find(family,index);
+      if (!entry) throw Error("Missing preferred DLL page");
+      if (pulmuSourceKey(name,base,entry.source)===preferredSource) preferred.add(preferredSource);
+    }
     const owners = new Map(functions.filter(f => f.functionKey).map(f => [f.rva,f.functionKey]));
     for (const fn of functions) {
+      if (fn.preferredSource && covered.has(fn.rva)) {
+        if (hints.preferred.has(fn.preferredSource)) preferred.add(fn.preferredSource);
+        const vote = hints.layouts.get(fn.preferredSource);
+        if (vote) layouts.set(fn.preferredSource,vote);
+      }
+      for (const site of hints.regions.get(fn.functionKey) ?? []) {
+        if (fn.rva+site.offset >= fn.end || !covered.has(fn.rva+site.offset)) continue;
+        if (!regions.has(fn.functionKey)) regions.set(fn.functionKey,new Map());
+        regions.get(fn.functionKey).set(site.offset,site);
+      }
       if (fn.route !== "packed" || !fn.preferred) continue;
       const entry = await packs.find(key,fn.rva);
       if (!entry) throw Error("Missing preferred DLL pack entry");
       const id = pulmuSourceKey(name,fn.rva,entry.source);
       if (hints.preferred.has(id)) preferred.add(id);
-      if (fn.layout?.trained && fn.layout.length === hints.layouts.get(id)) {
+      if (fn.layout?.trained && fn.layout.length === hints.layouts.get(id)?.length) {
         const {length,calls,votes} = candidate.layouts[id];
         layouts.set(id,{length,calls,votes});
       }
@@ -62,7 +81,7 @@ export function mergePulmuTraining(base, fresh) {
 export async function writePulmuTraining(runtime, path, rows) {
   const report = JSON.parse(readFileSync(join(runtime,"tests/pulmu-libraries.json")));
   const result = await trainPulmu(report, name => new Response(readFileSync(join(runtime,"assets",name))), rows);
-  savePulmuTraining(path,result,rows.filter(r => r.training).length);
+  savePulmuTraining(path,result,rows.filter(r => r.training || r.pageKey).length);
 }
 
 export function savePulmuTraining(path, result, entries) {

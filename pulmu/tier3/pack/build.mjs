@@ -90,6 +90,7 @@ export function packagePulmuCpu(assets, {
       for (const offset of entries)
         job.entries.set(offset, Math.max(job.entries.get(offset) ?? 0,weights.get(offset) ?? 0));
       const record = {base,entries,family:job.family,index:job.index};
+      if (page.preferredSource) record.preferredSource = page.preferredSource;
       job.users.push(record);
       info.pages.push(record);
       totals.entries += entries.length;

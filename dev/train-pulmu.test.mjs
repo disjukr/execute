@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { encodePulmuPack } from "../pulmu/tier3/pack/encode.mjs";
-import { pulmuSourceKey } from "../pulmu/tier3/profile/training.mjs";
-import { mergePulmuTraining } from "./pulmu-training.mjs";
+import { pulmuSourceKey, trainPulmu } from "../pulmu/tier3/profile/training.mjs";
+import { acceptedPulmuTraining, mergePulmuTraining } from "./pulmu-training.mjs";
+import { pulmuPageKey } from "../pulmu/runtime/memory/page-key.mjs";
 
 const name = "sample.dll", key = "test", source = Buffer.from([0x31,0xc0,0xc3]);
 const id = pulmuSourceKey(name,16,source), owner = "1".repeat(64);
@@ -73,4 +74,43 @@ test("training rejects overlapping captures, a mismatched DLL build and invalid 
   assert.throws(() => run("--trace","wrong"),/DLL image differs/);
   assert.throws(() => run("--trace","first","--verified","second"),/Choose --trace/);
   assert.throws(() => run("--verified","first","--base","second"),/Choose --trace/);
+});
+
+test("DLL page observations select only a matching build, mode, name and address", async () => {
+  const bytes = Buffer.alloc(4110,0xcc);
+  bytes.set(source,16);
+  const family="runtime", index=3;
+  const {data,digest,size,ranges:[{start,end,first,count}]} = encodePulmuPack([{key:family,entries:[
+    {fn:{rva:index,span:1,preferred:true},source:bytes,body:{wasm:Buffer.alloc(1)}},
+  ]}]);
+  const fetchAsset=()=>new Response(data);
+  const pageId=pulmuSourceKey(name,4096,bytes);
+  const pageKey=pulmuPageKey(bytes,true,262144n,2).key;
+  const manifest={files:[{name:"test.bin",digest,size}],images:{[family]:[[start,end,0,first,count]]},
+    pages:{[family]:[[pageKey,index]]}};
+  const page={base:4096,family,index,entries:[16,18],missing:[]};
+  const image={name,key,longMode:true,pages:[page],functions:[{rva:4112,end:4115,functionKey:owner}]};
+  const report={images:[image],manifest};
+  const row={pageKey,image:"C:\\Program Files\\SAMPLE.DLL",rva:4114,tier:"tier1",calls:"3",retired:"9"};
+  const bad=[{image:"renamed.dll"},{pageKey:pulmuPageKey(bytes,false,262144n,2).key},
+    {pageKey:"unknown"},{rva:18},{rva:-1},{calls:"0"},{retired:"0"},{cache:"host"}];
+  const rejects=bad.map(delta=>({...row,...delta}));
+  const train=rows=>trainPulmu(report,fetchAsset,rows);
+  const empty={version:1,layouts:{}};
+  assert.deepEqual(await train(rejects),empty);
+  assert.deepEqual(await trainPulmu({...report,images:[image,image]},fetchAsset,[row]),empty);
+  const candidate=await train([row,...rejects,row]);
+  const regions={[owner]:[{offset:2,calls:6,retired:18}]};
+  assert.deepEqual(candidate,{...empty,regions,preferred:[pageId]});
+  const accept=()=>acceptedPulmuTraining(report,fetchAsset,candidate);
+  page.preferredSource=pageId;
+  assert.deepEqual(await accept(),candidate);
+  page.missing=[18];
+  assert.deepEqual(await accept(),{...empty,preferred:[pageId]});
+  page.missing=[16,18];
+  assert.deepEqual(await accept(),empty);
+  Object.assign(image,{name:"i386-"+name,longMode:false});
+  const mode32=pulmuPageKey(bytes,false,262144n,2).key;
+  manifest.pages[family][0][0]=mode32;
+  assert.deepEqual((await train([{...row,pageKey:mode32}])).preferred,[pulmuSourceKey(image.name,4096,bytes)]);
 });

@@ -175,7 +175,10 @@ export function analyzePulmuImage(compiler, {name,file,embedded}, profile = {}) 
     if (bytes && (profile.preferred?.size || profile.layouts?.size)) {
       const id = pulmuSourceKey(name,rva,bytes);
       const weight = profile.layouts?.get(id)?.calls ?? (profile.preferred?.has(id) ? 1 : 0);
-      if (weight) add(rva,"trained",weight);
+      if (weight) {
+        owner.preferredSource = id;
+        add(rva,"trained",weight);
+      }
     }
   }
   // A page can be reached again from a different page. Discover only
@@ -197,7 +200,11 @@ export function analyzePulmuImage(compiler, {name,file,embedded}, profile = {}) 
   for (const page of list) {
     stats.blocks += page.starts.size;
     page.entries = [...page.entries].sort((a,b) => (page.weights.get(b) ?? 0)-(page.weights.get(a) ?? 0) || a-b);
-    page.preferred = page.weights.size > 0;
+    if (profile.preferred?.size) {
+      const id = pulmuSourceKey(name,page.base,page.bytes);
+      if (profile.preferred.has(id)) page.preferredSource = id;
+    }
+    page.preferred = page.weights.size > 0 || !!page.preferredSource;
   }
   stats.pages = pages.size;
   return {name,key,longMode,embedded:!!embedded,functions:[...functions.values()].sort((a,b)=>a.rva-b.rva),stats,pages:list};
