@@ -4,7 +4,15 @@ import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import {runInNewContext} from "node:vm";
 import {measurementOptions,openingScene,puzzlePosition} from "./helltaker-frames.mjs";
-import {launchOrder,parseEngine,profileCompiler,replayWorker,summarizeRounds} from "./bench-helltaker.mjs";
+import {launchOrder,parseEngine,profileCompiler,promotionsEnabled,replayWorker} from "./bench-cpu.mjs";
+import {summarizeRounds} from "./bench-helltaker.mjs";
+
+test("application comparisons separate the model under test from automatic promotion",()=>{
+  for (const mode of ["kwemu","kwemu-nojit","tier0","worker","module","sync","aot"])
+    assert.equal(promotionsEnabled(mode),false,mode);
+  for (const mode of ["promote","full","profile","profile-aot"])
+    assert.equal(promotionsEnabled(mode),true,mode);
+});
 
 test("only a background Pulmu compiler accepts a positive worker cap",()=>{
   assert.deepEqual(parseEngine("two=worker@2=a=b"),{label:"two",mode:"worker",maxWorkers:2,path:"a=b"});

@@ -2,6 +2,7 @@
 // Never give a compatibility probe the host file system, registry or shell.
 import { memoryFileSystem } from "../browser/file-system";
 import { runExecutable } from "../browser/launch";
+import { tracePulmu } from "./pulmu-trace";
 import "../browser/style.css";
 
 import { targets, apis, compilerFiles, uiFonts } from "./graphics-inputs.js";
@@ -18,10 +19,12 @@ if (interactive) {
   status.textContent="Loading…";
   status.hidden=false;
 }
+const promotions = target==="tm" && params.has("solo") && params.has("promotions")
+  ? params.get("promotions")==="1" : undefined;
 const events: {ms: number, kind: string, title?: string}[] = [];
 const output = new TextDecoder();
 const probe = { events, stdout: "", resources:0, resourceBytes:0, files: [] as string[], fontReads: [] as string[],
-  systemFiles:0, systemReads:[] as string[], systemApiSet:false, systemConfigRead:false,
+  promotions, systemFiles:0, systemReads:[] as string[], systemApiSet:false, systemConfigRead:false,
   savedGameBytes:0, savedMoves:[] as string[], localizedFolders:0, firstExitMs:0 };
 Object.assign(window, { graphicsProbe: probe });
 
@@ -137,6 +140,7 @@ try {
   status.hidden=true;
   const launch = () => runExecutable({path, cwd, args, d3d11Preview: target === "interop" || (target === "aio" && ["dx10", "dx11", "dx12", "gui"].includes(api))}, {
     assetsURL: "../assets/", display, fileSystem, apiSetSchema, isMuted: () => !interactive,
+    pulmu: promotions, onPulmu: tracePulmu,
     registry: target === "chess" ? {
       hasKey: key => key.hive==="HKEY_CURRENT_USER" && key.path.toLowerCase()==="volatile environment",
       readValue(key, name) {

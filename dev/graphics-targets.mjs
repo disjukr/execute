@@ -12,8 +12,10 @@ import {parseArgs} from "node:util";
 import {sampleAio, createAioDriver} from "./aio-gui.mjs";
 import {sampleSolo, createSoloDriver, SoloDriveError} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
+import {prepareEngine, promotionsEnabled} from "./bench-cpu.mjs";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
+  "tm-engine":{type:"string"},"trace-pulmu":{type:"boolean"},
   "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},"tm-steer":{type:"boolean"},...Object.fromEntries(
   ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","system-dir","tm-frame-ms","tm-drive-ms","tm-openings","tm-system-config"].map(name=>[name,{type:"string"}]))}});
 const interactive=!!values.interactive;
@@ -30,6 +32,13 @@ const api=target==="aio" ? values.api ?? "dx11" : undefined;
 const gui=api==="gui";
 const label=api ? target+"-"+api : target;
 const runtime=resolve(values.runtime ?? "build/windows-tests");
+const mode=values["tm-engine"];
+if (mode!==undefined && (!solo || interactive || !["kwemu","kwemu-nojit","worker","tier0","promote"].includes(mode)))
+  throw Error("--tm-engine requires automated solo testing with kwemu, kwemu-nojit, tier0, worker or promote");
+const engine=mode && prepareEngine("tm="+mode+"="+runtime);
+const detailed=!!values["trace-pulmu"];
+if (detailed && (!engine || mode.startsWith("kwemu") || !values.out))
+  throw Error("--trace-pulmu requires a Pulmu --tm-engine and --out");
 if (solo && target!=="tm") throw Error("--tm-solo requires --tm FILE");
 const realTime=!!values["tm-real-time"];
 if (realTime && (!solo || values["tm-frame-ms"]!==undefined))
@@ -138,6 +147,10 @@ for (const dir of ["assets","assets/d3d11","assets/directwrite","demo"]) {
       files.set(dir+"/"+entry.name,join(runtime,dir,entry.name));
   }
 }
+if (engine) for (const [name,bytes] of engine.override) {
+  if (!files.has("assets/"+name)) throw Error("Missing benchmark asset "+name);
+  files.set("assets/"+name,bytes);
+}
 const prefix="/"+randomUUID()+"/";
 const server=createServer((req,res)=>{
   const path=new URL(req.url,"http://localhost").pathname;
@@ -158,7 +171,8 @@ let chrome, launchError, socket, driveFrame;
 function guestUrl() {
   const params=new URLSearchParams({target,...(system && {system:"local"}),...(solo && {solo:"1"}),...(frameMs && {frameMs}),...(realTime && {realTime:"1"}),
     ...(systemConfig && {systemConfig:"local"}),...(interactive && {interactive:"1"}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
-  return "http://127.0.0.1:"+server.address().port+prefix+page+"?"+params;
+  if (engine) params.set("promotions",promotionsEnabled(mode) ? "1" : "0");
+  return "http://127.0.0.1:"+server.address().port+prefix+page+"?"+params+(detailed ? "#trace-pulmu" : "");
 }
 async function connect() {
   const portFile=join(profile,"DevToolsActivePort");
@@ -290,6 +304,11 @@ async function run(call) {
   }
   const url=guestUrl();
   const report={target,api,sha256,systemConfigSha256,d3d9FrameBudgetMs:realTime ? false : frameMs ?? (solo ? "auto" : undefined),localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
+  if (engine) {
+    report.engine=engine.config;
+    report.detailed=detailed;
+    report.inputs={driveMs,steer,openings,roundtrip};
+  }
   const driver=solo && createSoloDriver(call,capture,report,sleep,driveMs,steer,openings);
   if (steer) {
     driveFrame=driver.frame;
@@ -428,6 +447,19 @@ async function run(call) {
   if (driveMs && !(report.drive?.frames>=2)) report.ok=false;
   if (steer && !report.drive?.opening) report.ok=false;
   if (openings && report.openings.length!==openings) report.ok=false;
+  if (engine && report.probe?.promotions!==promotionsEnabled(mode)) {
+    report.ok=false;
+    report.engineError="The test page did not apply the requested CPU policy. Rebuild with tests.";
+  }
+  if (detailed) {
+    const snapshot=await call("Runtime.evaluate",{expression:"pulmuSnapshot()",returnByValue:true});
+    if (!snapshot.result?.value?.threads?.length) {
+      report.ok=false;
+      report.traceError="Missing Pulmu samples";
+    } else {
+      writeFileSync(join(out,"pulmu.json"),JSON.stringify(snapshot.result.value)+"\n");
+    }
+  }
   if (system && !report.probe?.systemFiles) {
     report.ok=false;
     report.systemError="The guest did not load the system DLL index. Rebuild the test pages.";

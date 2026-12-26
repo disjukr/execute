@@ -1,21 +1,15 @@
 // SPDX-License-Identifier: MIT
 import {createHash} from "node:crypto";
-import {existsSync,mkdirSync,readFileSync,realpathSync,writeFileSync} from "node:fs";
+import {existsSync,mkdirSync,readFileSync,writeFileSync} from "node:fs";
 import {cpus} from "node:os";
 import {join} from "node:path";
 import {parseArgs} from "node:util";
 import {measureHelltaker,measurementOptions} from "./helltaker-frames.mjs";
-import {tier1Assets} from "./pulmu-live.mjs";
+import {launchOrder, prepareEngine, promotionsEnabled} from "./bench-cpu.mjs";
 import {appServer} from "./windows-apps.mjs";
 import {helltakerInputs} from "./windows-helltaker.mjs";
 
-// Rotate a balanced Latin square. For an odd number of engines the
-// reversed second square balances immediate predecessor effects.
-export function launchOrder(engines,round) {
-  const n=engines.length;
-  const order=engines.map((_,i)=>engines[(round+(i%2 ? (i+1)/2 : n-i/2))%n]);
-  return n%2 && Math.floor(round/n)%2 ? order.reverse() : order;
-}
+export {launchOrder, parseEngine, profileCompiler, replayWorker} from "./bench-cpu.mjs";
 
 function median(values) {
   const a=values.toSorted((a,b)=>a-b),i=a.length>>1;
@@ -49,72 +43,6 @@ export function summarizeRounds(labels,rounds,repeat) {
   });
 }
 
-export function parseEngine(spec) {
-  const parts=/^([a-zA-Z0-9_-]+)=(kwemu|kwemu-nojit|tier0|sync|module|worker|promote|aot|full|profile|profile-aot)(?:@([1-9]\d*))?=(.+)$/.exec(spec);
-  if (!parts) throw Error("Expected --engine NAME=MODE=DIR");
-  const [,label,mode,limit,path]=parts;
-  const maxWorkers=limit && Number(limit);
-  if (limit && (!Number.isSafeInteger(maxWorkers) || !["worker","promote","aot","full","profile","profile-aot"].includes(mode)))
-    throw Error("Invalid compiler worker limit");
-  return {label,mode,maxWorkers,path};
-}
-
-// Keep IndexedDB history and asynchronous promotion active, but never
-// restore or persist compiled bodies during a profile comparison.
-export function profileCompiler(source) {
-  const ack="const ack=resolvePulmuInput(windows,data);";
-  if (source.split(ack).length!==2 || !source.includes("data.disk && await restorePulmuPage") ||
-      !source.includes("data.disk && result.wasm"))
-    throw Error("Runtime lacks separate executable profiles and compiled pages");
-  return source.replace(ack,ack+"\n    delete data.disk;");
-}
-
-// A live-CPU overlay invalidates old packs. Refuse an AOT comparison
-// with such a build, even if its original manifest is still in the file.
-export function replayWorker(source) {
-  const tables=[...source.toString().matchAll(/^const pulmuManifest = (.+);$/gm)];
-  if (tables.length!==1 || source.includes("delete pulmuManifest.pages;") ||
-      !Object.values(JSON.parse(tables[0][1]).pages??{}).some(rows=>rows.length))
-    throw Error("profile-aot requires an enabled Pulmu CPU pack");
-  return source;
-}
-
-function compilerCap(source,maxWorkers) {
-  if (!maxWorkers) return source;
-  const target="onJob:tracePool}) : undefined;";
-  if (!source.includes("Math.min(maxWorkers, available,") || source.toString().split(target).length!==2)
-    throw Error("Runtime lacks a configurable compiler pool");
-  return Buffer.from(source.toString().replace(target,"maxWorkers:"+maxWorkers+", "+target));
-}
-
-function prepare(spec) {
-  const {label,mode,maxWorkers,path}=parseEngine(spec),root=realpathSync(path);
-  const file=name=>join(root,"assets",name);
-  const standalone=readFileSync(file("server-worker.js"),"utf8").includes("const standalonePulmu = true;");
-  if (standalone===(mode==="kwemu" || mode==="kwemu-nojit")) throw Error("Runtime does not match "+mode+" in "+root);
-  const override=mode==="aot" || mode==="full" ? new Map() : tier1Assets(root,{},undefined,{
-    interpreter:mode==="kwemu-nojit",
-    tier0:mode==="tier0","tier1-mode":["sync","module","worker"].includes(mode) ? mode : undefined,
-  });
-  // Both study modes learn with the very same packs disabled. The
-  // browser keeps that origin's history through the next navigation.
-  const name="server-worker.js";
-  if (maxWorkers) override.set(name,compilerCap(override.get(name)??readFileSync(file(name)),maxWorkers));
-  if (mode==="profile" || mode==="profile-aot") {
-    const worker="pulmu-compiler-worker.js";
-    const source=override.get(worker)??readFileSync(file(worker));
-    override.set(worker,Buffer.from(profileCompiler(source.toString())));
-  }
-  const replay=mode==="profile-aot" ? compilerCap(replayWorker(readFileSync(file(name))),maxWorkers) : undefined;
-  const hash=createHash("sha256");
-  for (const name of ["process.wasm","server-worker.js","process-worker.js","process-services.js","threads.js",
-    "run.js","pulmu-compiler-worker.js"]) {
-    if (override.has(name) || existsSync(file(name))) hash.update(name).update(override.get(name)??readFileSync(file(name)));
-  }
-  if (replay) hash.update("replay").update(replay);
-  return {root,override,replay,config:{label,mode,maxWorkers,sha256:hash.digest("hex")}};
-}
-
 const json=value=>JSON.stringify(value,null,2)+"\n";
 
 async function main() {
@@ -134,7 +62,7 @@ async function main() {
   const {out,game}=values, count=Number(values.rounds??4);
   if (!Number.isSafeInteger(count) || count<=0 || !out?.trim() || !(values.engine?.length>=2))
     throw Error("Expected at least two --engine values, --out and a positive round count");
-  const engines=values.engine.map(prepare);
+  const engines=values.engine.map(prepareEngine);
   const labels=engines.map(e=>e.config.label);
   if (new Set(labels.map(name=>name.toLowerCase())).size!==labels.length) throw Error("Duplicate engine label");
   const options={puzzle:true,measure:values.measure??"5",repeat:values.repeat,"trace-pulmu":!!values["trace-pulmu"]};
@@ -168,7 +96,7 @@ async function main() {
       }
       console.log("Round",i+1,"of",count,label);
       changed=true;
-      const pulmu=["promote","full","profile","profile-aot"].includes(mode);
+      const pulmu=promotionsEnabled(mode);
       const inputs={...data,manifest:{...data.manifest,pulmu}};
       const app=appServer(root,inputs,override);
       const beforeRepeat=replay && (()=>app.setAsset("server-worker.js",replay));

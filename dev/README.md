@@ -1506,6 +1506,20 @@ scores a lap.
 node dev/graphics-targets.mjs --tm "$game\TmForever.exe" --tm-roundtrip --tm-frame-ms 94 --fonts-dir "$env:SystemRoot\Fonts" --out build/roundtrip
 ```
 
+For an A01 CPU comparison, build both runtimes with tests. Use the same
+installation, settings snapshot, frame budget and inputs for each run.
+Add `--tm-engine kwemu` or `--tm-engine kwemu-nojit` to the corresponding
+kwemu runtime. With a standalone Pulmu runtime select `tier0`, `worker`
+(asynchronous Tier 1) or `promote` (automatic Tier 2). These modes start
+Chrome with a fresh profile and disable compiled packs. Check the
+`engine`, `inputs`, `sha256`, `systemConfigSha256` and `ok` fields in
+`tm.json`. Keep `--trace-pulmu` for separate diagnostics in a Pulmu run
+with `--out`. It saves the CPU samples in `pulmu.json`.
+
+```powershell
+node dev/graphics-targets.mjs --runtime build/windows-pulmu --tm "$game\TmForever.exe" --tm-engine worker --tm-roundtrip --tm-frame-ms 94 --tm-system-config "$preset" --tm-openings 1 --tm-drive-ms 180000 --fonts-dir "$env:SystemRoot\Fonts" --out build/worker-a01
+```
+
 To measure sustained driving, add `--tm-drive-ms 66000` to either automated
 solo test. After it confirms acceleration and road motion, the driver keeps
 the throttle down without polling pixels. The `drive` section reports copies
