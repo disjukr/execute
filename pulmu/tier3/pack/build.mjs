@@ -9,7 +9,7 @@ import { pulmuTraining } from "../profile/training.mjs";
 import { pulmuGroup, writePulmuPacks } from "./encode.mjs";
 import { createPulmuAotVerifier } from "./verify.mjs";
 import { analyzePulmuImage, pulmuBlockWeights, pulmuImages } from "../analysis/images.mjs";
-import { pulmuPageKey, samePulmuPage } from "../../runtime/js/pages.mjs";
+import { pulmuPageKey, samePulmuPage } from "../../runtime/memory/page-key.mjs";
 
 // The entry map is covered by the same pack digest as its Wasm. It is
 // read once on demand instead of embedding all block PCs in the broker.

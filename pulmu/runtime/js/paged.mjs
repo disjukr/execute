@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
-import { BaselineDemand, TransferDemand } from "./demand.mjs";
+import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
+import { TransferDemand } from "../../tier2/trace/demand.mjs";
 import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;

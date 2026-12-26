@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { samePulmuPage } from "./pages.mjs";
+import { samePulmuPage } from "../memory/page-key.mjs";
 
 // Use the workers' existing user-time accounting. Threads sleeping in a
 // host call or on a mapping lock do not reserve an entire host processor.

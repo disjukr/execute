@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { pulmuPageKey, samePulmuPage } from "../../runtime/js/pages.mjs";
+import { pulmuPageKey, samePulmuPage } from "../../runtime/memory/page-key.mjs";
 
 // The guest only yields to the worker message loop when a notification
 // arrives. Waiting on WebAssembly.compile() in that same worker could

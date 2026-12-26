@@ -97,7 +97,8 @@ export function addPulmuCpu(assets, target = "wasm-gc") {
 // The microbenchmarks serve the same sources as ES modules. Production
 // workers receive a classic script so they need no extra network requests.
 export const pulmuWorkerModules = [
-  "runtime/memory/page-cache.mjs", "runtime/profile/history.mjs", "runtime/js/pages.mjs",
+  "runtime/memory/page-key.mjs", "runtime/memory/page-cache.mjs", "runtime/profile/history.mjs",
+  "tier2/promotion/profile.mjs", "tier3/pack/lookup.mjs", "runtime/js/pages.mjs",
   "tier1/baseline/broker.mjs", "runtime/js/scheduler.mjs",
 ];
 
@@ -110,22 +111,24 @@ export function pulmuWorkerSources() {
 }
 
 export function pulmuRunnerSources(processImage) {
-  const runtime = ["compiler", "engine", "flat", "demand", "paged"].map(file =>
-    read(join(import.meta.dirname, file + ".mjs")).replace(/^import .*;\r?$/gm, "").replace(/^export /gm, ""));
+  const runtime = [
+    "runtime/js/compiler.mjs", "runtime/js/engine.mjs", "runtime/js/flat.mjs",
+    "tier1/baseline/demand.mjs", "tier2/trace/demand.mjs", "runtime/js/paged.mjs",
+  ].map(inlineModule);
   const optimizer = read(join(import.meta.dirname, "optimize.mjs"));
   const build = createHash("sha256").update("pulmu:memory64:pages:v2")
     .update(processImage).update(runtime[0]).update(optimizer).digest("hex");
   const worker = [
     "const pulmuBuild = " + JSON.stringify(build) + ";",
     runtime[0],
-    read(join(import.meta.dirname,"../memory/page-cache.mjs")).replace(/^export /gm, ""),
+    inlineModule("runtime/memory/page-cache.mjs"),
     optimizer.replace(/^import .*;\r?$/gm, "").replace(/^export /gm, ""),
     read(join(import.meta.dirname, "compiler-worker.js")),
   ].join("\n");
   // Workers, desktop fixtures and the synchronous API all load run.js.
   const runner = [
     "const createPulmuProcessor = (() => {", ...runtime,
-    read(join(import.meta.dirname, "runner.js")).replace(/^export /gm, ""),
+    inlineModule("runtime/js/runner.js"),
     "return createProcessor; })();",
     read(join(import.meta.dirname, "../../../lib/browser/run.js")),
   ].join("\n");

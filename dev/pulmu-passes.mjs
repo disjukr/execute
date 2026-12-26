@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Compiler } from "../pulmu/runtime/js/compiler.mjs";
-import { pulmuPageKey } from "../pulmu/runtime/js/pages.mjs";
+import { pulmuPageKey } from "../pulmu/runtime/memory/page-key.mjs";
 import { createPulmuPacks } from "../pulmu/tier3/pack/packs.mjs";
 
 function median(samples) {
