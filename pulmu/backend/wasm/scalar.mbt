@@ -80,16 +80,17 @@ fn Code::private_span(c : Code, tags : Int32, width : Int32?) -> Unit {
 }
 
 ///|
-/// A nonzero entry certifies a resident private RW data page. Both
+/// A nonzero entry certifies a resident private RW data page. All
 /// callers check the whole address and the lifetime of the lease first.
 fn Code::low_frame(
   c : Code,
   table : Int32,
   scratch : Int32,
   exit : Int32,
+  address~ : Int32 = 1,
 ) -> Unit {
   c.with_index(0x23, table)
-  c.get(1)
+  c.get(address)
   c.raw(b"\x42\x0a\x88\x42\x7c\x83\x7c")
   c.mem(0x35, 2, 0)
   c.tee(scratch)
@@ -213,7 +214,9 @@ fn indexed_move(index : Int32, tags : Int32, slow : Int32) -> Code {
   let size = index & 3
   c.raw(b"\x01\x01\x7e\x02\x40")
   c.private_span(tags, Some(1 << size))
-  c.private_frame(tags, 3, 0, true)
+  // The four-byte caller already probed the low index. A missing
+  // entry may still be served by the full-address lease tags.
+  c.private_frame(tags, 3, 0, size != 2)
   c.get(1)
   c.lit(4095UL)
   c.raw(b"\x83\x7c")
@@ -596,6 +599,48 @@ fn pair_loads(step : @ir.Step, ptr : Int32) -> (Int32, Int32)? {
 ///|
 /// A load returns a logical SSA value (possibly a pair in v128).
 /// A store instead returns the alias bit in the specified Wasm local.
+/// A PE32 dword move can use the table without crossing a helper
+/// boundary. Reject a high segment base and a split in one test.
+/// The inner exit resumes at indexed_move with the original address.
+/// STOP is scratch only between a successful probe and the outer exit.
+fn Code::indexed_dword(
+  c : Code,
+  a : Int32,
+  store : Int32?,
+  result : Int32,
+) -> Unit {
+  let tags = c.epoch_global.to_int()
+  c.value(a)
+  c.set(MOVE_ADDRESS)
+  c.raw(b"\x02\x40\x02\x40")
+  c.with_index(0x23, tags)
+  c.raw(b"\x45\x0d\x00")
+  c.with_index(0x23, tags + 1)
+  c.raw(b"\x50\x0d\x00")
+  c.get(MOVE_ADDRESS)
+  c.lit(0xffffffff00000fffUL)
+  c.op(0x83)
+  c.lit(4092UL)
+  c.raw(b"\x56\x0d\x00")
+  c.low_frame(tags + 1, STOP, 0, address=MOVE_ADDRESS)
+  c.get(MOVE_ADDRESS)
+  c.lit(4095UL)
+  c.raw(b"\x83\x7c")
+  if store is Some(id) {
+    c.value(id)
+    c.mem(0x3e, 0, 0)
+    c.lit(0UL)
+    c.set(result)
+  } else {
+    c.mem(0x35, 0, 0)
+    c.set(c.slot(result))
+  }
+  c.lit(0UL)
+  c.set(STOP)
+  c.raw(b"\x0c\x01\x0b")
+}
+
+///|
 fn Code::move_call(
   c : Code,
   a : Int32,
@@ -606,9 +651,17 @@ fn Code::move_call(
   high~ : Int32? = None,
 ) -> Unit {
   c.publish_word()
+  let direct = bytes == 4 && c.low_index()
+  if direct {
+    c.indexed_dword(a, store, result)
+  }
   let fast = c.leased && !c.low_index() && bytes is (1 | 2 | 4 | 8)
   c.get(FRAME)
-  c.value(a)
+  if direct {
+    c.get(MOVE_ADDRESS)
+  } else {
+    c.value(a)
+  }
   if store is Some(id) {
     if high is Some(hi) {
       c.vector(id, hi)
@@ -669,6 +722,9 @@ fn Code::move_call(
     c.get(result)
   }
   c.set(FAULT)
-  c.with_index(0x0c, depth + 1)
+  c.with_index(0x0c, depth + 1 + direct.to_int())
   c.op(0x0b)
+  if direct {
+    c.op(0x0b)
+  }
 }
