@@ -1158,6 +1158,26 @@ WINE_IMPORT("init_guest_thread") void init_guest_thread(uintptr_t,uintptr_t,uint
 __attribute__((import_module("browser"),import_name("registerThread")))
 extern void register_thread(struct guest_thread *state,unsigned tid,uintptr_t native_stack,uintptr_t wine_stack);
 
+#ifdef EXECUTE_PULMU_CPU
+/* Published once on the first additional thread. The table contains
+ * no guest mappings or pointers to a worker's private decoder. The
+ * low bits carry a set mask for engine/cache.wat. A zero word keeps
+ * the CPU local on single-threaded processes and allocation failure. */
+static uint64_t pulmu_decode_table;
+EXPORT("pulmuDecodeControl") uint64_t pulmu_decode_control(void)
+{
+    return (uintptr_t)&pulmu_decode_table;
+}
+
+static void pulmu_share_decoder(void)
+{
+    enum { SETS = 128, SET_BYTES = 3 * PAGE };
+    if (__atomic_load_n(&pulmu_decode_table,__ATOMIC_RELAXED)) return;
+    void *table=vm_frames(SETS*SET_BYTES);
+    if (table) __atomic_store_n(&pulmu_decode_table,(uintptr_t)table|(SETS-1),__ATOMIC_RELEASE);
+}
+#endif
+
 static void release_thread_memory(struct guest_thread *t)
 {
     size_t size = 0;
@@ -1227,6 +1247,9 @@ EXPORT("new_guest_thread") uint32_t new_guest_thread(size_t reserve, size_t comm
     t->affinity=affinity ? affinity : process_affinity;
     t->ideal_processor=64;
     begin_mapping();
+#ifdef EXECUTE_PULMU_CPU
+    pulmu_share_decoder();
+#endif
     t->next=main_thread.next;
     main_thread.next=t;
     end_mapping();
