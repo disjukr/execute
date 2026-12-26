@@ -66,6 +66,49 @@ pub fn seal(base : UInt64, long_mode : Bool) -> Unit {
 }
 
 ///|
+/// Describe instructions in a recorded PC stream with the same decoder as
+/// the reference interpreter. The low four bits are the instruction length.
+/// This export belongs to the differential test bridge only.
+#export_name("instructionInfo")
+pub fn instruction_info(at : Int32) -> Int32 {
+  let image = session.image
+  guard at >= 0 && at < image.code.length() else { return 0 }
+  let ins = @x86.decode(image.code, at, long_mode=image.long_mode) catch {
+    _ => return 0
+  }
+  let kind = match ins.op {
+    Jump(_) | FarJump(_) | FarImmediate(_, _) => 1
+    JumpIf(_, _) | CountBranch(_, _) => 2
+    Indirect(_, false) => 3
+    Call(_) => 4
+    Indirect(_, true) => 5
+    Ret(_) | FarReturn(_, _) => 6
+    System(_) => 7
+    StringOp(Movs, _, _, _) => 8
+    StringOp(_, _, _, _) => 9
+    X87(_, _) => 10
+    // Preserve the transfer width and register number to recognize
+    // adjacent copies in the dynamic instruction stream.
+    Move(Reg(dst), Mem(addr)) => {
+      let kind = if dst == addr.base &&
+        addr.index < 0 &&
+        dst != 4 &&
+        ins.bits == (if image.long_mode { 64 } else { 32 }) {
+        15
+      } else {
+        11
+      }
+      kind | (dst << 4) | (ins.bits << 8)
+    }
+    Move(Mem(_), Reg(src)) => 12 | (src << 4) | (ins.bits << 8)
+    VectorMove(Xmm(dst), Mem(_), _) => 13 | (dst << 4) | (ins.bits << 8)
+    VectorMove(Mem(_), Xmm(src), _) => 14 | (src << 4) | (ins.bits << 8)
+    _ => 0
+  }
+  (kind << 4) | ins.len
+}
+
+///|
 #export_name("putData")
 pub fn put_data(index : Int32, byte : Byte) -> Unit {
   session.cpu.data[index] = byte

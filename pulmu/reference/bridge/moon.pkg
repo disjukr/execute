@@ -1,5 +1,6 @@
 import {
   "disjukr/pulmu/compiler/ir",
+  "disjukr/pulmu/x86/decode" @x86,
   "disjukr/pulmu/reference/interpreter",
   "disjukr/pulmu/compiler/backend/wasm",
 }
