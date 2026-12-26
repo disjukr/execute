@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { createSoloDriver, sampleSolo, SoloDriveError } from "./trackmania-solo.mjs";
+import { createDriveKeys } from "./trackmania-clock.mjs";
+import { fixedInputs, createSoloDriver, sampleSolo, SoloDriveError } from "./trackmania-solo.mjs";
 
 async function drive(frames,steer,skipFrame,intervals,prompt=false,shots=[],fixed) {
   const events=[],report={};
@@ -21,14 +22,17 @@ async function drive(frames,steer,skipFrame,intervals,prompt=false,shots=[],fixe
   const page={ImageBitmap:class {},performance:{now:()=>now},document:{querySelector:()=>canvas}};
   page.soloSample={getContext:()=>scratch};
   page.window=page;
+  let keys;
   if (fixed) {
-    const clock=page.driveClock=new Int32Array(new SharedArrayBuffer(16));
+    const clock=page.driveClock=new Int32Array(new SharedArrayBuffer(4*(5+fixedInputs().length)));
+    keys=createDriveKeys(clock,fixedInputs(),event=>{ if (!fixed.rejected) keys.accepted(event); });
     let index=0;
     page.raceHud=()=>{
       const i=index++;
       clock[1]=100+i;
       if (i===37 && fixed.tick!==undefined) clock[1]=fixed.tick;
       if (i===37 && fixed.stall) clock[2]=1;
+      keys.present();
       const hud={timeMs:1600+i*40,speed:95,distance:fixed.stopped ? 20 : 20+i};
       return i===37 ? {...hud,...fixed,tick:clock[1]} : hud;
     };
@@ -36,6 +40,7 @@ async function drive(frames,steer,skipFrame,intervals,prompt=false,shots=[],fixe
   async function call(method,params) {
     if (method==="Runtime.evaluate") return {result:{value:runInNewContext(params.expression,page)}};
     assert.equal(method,"Input.dispatchKeyEvent");
+    keys?.key({vk:params.windowsVirtualKeyCode,flags:params.type==="keyUp"?3:1});
     events.push([params.key,params.type]);
   }
   let pass=0;
@@ -160,13 +165,14 @@ test("fixed A01 uses elapsed simulation time and checks the entire input traject
   assert.equal(drive.simulation.stopped,-1);
   assert.equal(drive.simulation.samples[0].timeMs,1600);
   assert.equal(drive.simulation.samples.at(-1).timeMs,8000);
+  assert.deepEqual([...drive.steeringTicks],drive.inputs.map(s=>99+s.frame));
   assert.equal(events.length,drive.steeringFrames.length+2);
   assert.deepEqual(events[0],["ArrowUp","rawKeyDown"]);
   assert.deepEqual(events.at(-1),["ArrowUp","keyUp"]);
 });
 
 test("a repeated present, missing HUD digit, stall or stationary second invalidates the run",async()=>{
-  for (const change of [{tick:54},{timeMs:1680},{speed:null},{distance:null},{stall:true},{stopped:true}]) {
+  for (const change of [{tick:54},{timeMs:1680},{speed:null},{distance:null},{stall:true},{stopped:true},{rejected:true}]) {
     await assert.rejects(runFixed(change),SoloDriveError);
   }
 });

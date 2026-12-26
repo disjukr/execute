@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
-import {installDriveClock, receiveDriveClock, readRaceHud} from "./trackmania-clock.mjs";
+import {createDriveKeys, scheduleDriveKeys, installDriveClock, receiveDriveClock, readRaceHud} from "./trackmania-clock.mjs";
 
 function clockFixture() {
   const src=readFileSync(new URL("../lib/browser/frame-clock.js",import.meta.url),"utf8");
@@ -134,4 +134,46 @@ test("the server control joins only its own page and aligns once before the star
   window.alignCountdown(-2280);
   assert.equal(control[3],0);
   assert.equal(control[0],2);
+});
+
+test("the presenter releases queued arrows exactly once and checks delivery",()=>{
+  const inputs=[{frame:7,key:39},{frame:14,key:-39}];
+  const control=new Int32Array(new SharedArrayBuffer(28));
+  const events=[];
+  let accept=true;
+  const keys=createDriveKeys(control,inputs,event=>{
+    events.push(event);
+    if (accept) keys.accepted(event);
+  });
+  const down={vk:39,flags:1},up={vk:39,flags:3};
+  keys.key(down);
+  control[1]=control[4]=103;
+  keys.key({vk:38,flags:1});
+  keys.key(down);
+  keys.key(up);
+  control[1]=108;
+  keys.present();
+  assert.equal(events.length,2);
+  control[1]=109;
+  keys.present();
+  keys.present();
+  assert.equal(events.length,3);
+  control[1]=116;
+  keys.present();
+  assert.deepEqual(events,[down,{vk:38,flags:1},down,up]);
+  assert.deepEqual([...control.slice(5)],[109,116]);
+  control[1]=control[4]=200;
+  control[5]=0;
+  keys.key(down);
+  accept=false;
+  control[1]=206;
+  keys.present();
+  assert.equal(control[5],-1);
+  control[5]=0;
+  control[1]=control[4]=300;
+  control[1]+=6;
+  keys.key(down);
+  assert.equal(control[5],-1);
+  assert.equal(events.length,5);
+  assert.throws(()=>scheduleDriveKeys("clickFocus.key(event);",inputs),/Missing or ambiguous/);
 });

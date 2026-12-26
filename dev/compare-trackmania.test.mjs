@@ -16,9 +16,9 @@ function fixture(mode,gap) {
   return {target:"tm",ok:true,status:"Exit code 0",detailed:false,stages,d3d9FrameBudgetMs:40,
     engine:{mode,sha256:(mode==="kwemu"?"0":"1").repeat(64)},sha256:"2".repeat(64),systemConfigSha256:"3".repeat(64),
     probe:{resources:764,resourceBytes:488555492,systemConfigRead:true,promotions:mode==="promote"},
-    inputs:{driveMs:300000,roundtrip:true,fixed:true,openings:1,steer:true},
+    inputs:{driveMs:300000,roundtrip:true,fixed:true,presentKeys:true,openings:1,steer:true},
     drive:{frames:161,elapsedMs:160*gap,steeringFrames:inputs.map(s=>s.frame),inputs,
-      width:1264,height:805,simulation:driveSimulation(samples,false)}};
+      steeringTicks:inputs.map(s=>99+s.frame),width:1264,height:805,simulation:driveSimulation(samples,false)}};
 }
 
 test("A01 pairs use launch order, recompute frame times and separate within-build drift",()=>{
@@ -61,7 +61,7 @@ test("mismatched CPU policy, settings, timing, state and controls invalidate a p
     r=>r.drive.simulation.samples[8].tick++,r=>r.drive.simulation.samples[7].distance=null,
     r=>r.drive.simulation.samples[160].presented++,r=>r.drive.simulation.samples.pop(),
     r=>r.drive.simulation.stalled=true,r=>r.drive.simulation.rate*=2,
-    r=>r.stages.quit=0,r=>r.drive.elapsedMs--,r=>r.drive.width--,
+    r=>r.drive.steeringTicks[2]++,r=>r.inputs.presentKeys=false,r=>r.stages.quit=0,r=>r.drive.elapsedMs--,r=>r.drive.width--,
   ]) {
     const reports=[fixture("kwemu",400),fixture("worker",300)];
     change(reports[1]);

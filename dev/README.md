@@ -1571,6 +1571,11 @@ The defaults are one start and a five-minute wall limit per measured
 drive. Keep the accelerator held from countdown. The driver presses and
 releases right, left, right and left at fixed HUD times. `drive.inputs`
 records the requested key transitions and their corresponding frames.
+The page sends real arrow events three frames early. The test server
+holds them until the specified present, before it resumes the rendering
+thread. `drive.steeringTicks` must match all eight HUD sample ticks
+at which the server accepted the keys. This catches scheduling jitter
+between a browser draw and delivery to the guest keyboard queue.
 The HUD reader samples race time, speed and distance on every copy from
 1.60 to 8.00 seconds inclusive. This expects the original 1264 × 805
 layout. `drive.simulation.rate` divides 6400 ms by the wall time between
@@ -1578,7 +1583,7 @@ the first and last of 161 samples. An unreadable digit, missing tick,
 eight-second clock stall, missed steering event or full second without
 distance gain invalidates this score. The displayed speed and distance
 are rounded observations. Agreement does not establish equality of
-internal vehicle state or the exact tick of keyboard consumption.
+internal vehicle state or the exact time when the game polls its queue.
 
 Pass the `tm.json` files to the comparison tool in launch order. The
 first pair defines A and B. Reverse the order every other pair. Use

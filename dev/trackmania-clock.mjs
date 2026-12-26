@@ -4,12 +4,12 @@
 
 // Install in the test server's copy of process-services.js. The normal
 // launcher and both CPU builds retain exactly the same clock code.
-export function installDriveClock(channel) {
+export function installDriveClock(channel,transitions=0) {
   const create=createFrameClock, read=frameClockTime, update=updateFrameClock;
   const fixed=-2, limitMs=8000;
   createFrameClock=function(budget) {
     const clock=create(budget);
-    const control=clock.driveControl=new Int32Array(new SharedArrayBuffer(16));
+    const control=clock.driveControl=new Int32Array(new SharedArrayBuffer(4*(5+transitions)));
     postMessage({kind:channel,control});
     return clock;
   };
@@ -157,4 +157,64 @@ export function driveSimulation(samples,stalled) {
   // for cheap frames against a wall. Check every sliding second.
   const stopped=samples.findIndex((s,i)=>i>=25 && s.distance<=samples[i-25].distance);
   return {...result,simulationMs,wallMs,rate:simulationMs/wallMs,stopped};
+}
+
+// Let the real page send key events a few frames early. Dispatch them
+// after the server advances the simulation clock and before it resumes
+// the presenting thread. A late key must invalidate the whole drive.
+export function createDriveKeys(control,inputs,deliver) {
+  const queue=[];
+  let base=0,next=0,delivering;
+  function synchronize() {
+    const start=Atomics.load(control,4);
+    if (start!==base) {
+      base=start;
+      next=0;
+      queue.length=0;
+    }
+    return base;
+  }
+  function fail() { Atomics.store(control,5,-1); }
+  function key(event) {
+    if (!synchronize() || (event.vk!==37 && event.vk!==39)) return deliver(event);
+    const input=inputs[next];
+    const value=event.flags&2 ? -event.vk : event.vk;
+    if (!input || value!==input.key) return fail();
+    const tick=base+input.frame-1;
+    if (tick<=Atomics.load(control,1)) return fail();
+    queue.push({event,tick,slot:5+next++});
+  }
+  function present() {
+    if (!synchronize()) return;
+    const tick=Atomics.load(control,1);
+    if (!queue.length || tick<queue[0].tick) return;
+    const entry=queue.shift();
+    if (tick!==entry.tick) return fail();
+    delivering=entry.event;
+    deliver(entry.event);
+    if (delivering) fail();
+    else if (Atomics.load(control,5)!==-1) Atomics.store(control,entry.slot,tick);
+    delivering=undefined;
+  }
+  function accepted(event) {
+    if (delivering===event) delivering=undefined;
+  }
+  return {key,present,accepted};
+}
+
+// Apply to the in-memory copy only. Require unique hooks in both CPU
+// builds and observe successful keyboard delivery on the normal path.
+export function scheduleDriveKeys(source,inputs) {
+  function edit(from,to) {
+    if (source.split(from).length!==2) throw Error("Missing or ambiguous A01 input hook "+from);
+    source=source.replace(from,()=>to);
+  }
+  const create="const clickFocus=createClickFocus(event=>{";
+  const update="const rate=updateFrameClock(frameClock,performance.now(),active);";
+  edit("clickFocus.key(event);","driveKeys.key(event);");
+  edit(create,"const driveKeys=("+createDriveKeys.toString()+")(frameClock.driveControl,"+
+    JSON.stringify(inputs)+",event=>clickFocus.key(event));\n  "+create);
+  edit("directKeyboard(event);","directKeyboard(event); driveKeys.accepted(event);");
+  edit(update,update+"\n    if (active) driveKeys.present();");
+  return source;
 }

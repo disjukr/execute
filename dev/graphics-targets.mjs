@@ -10,8 +10,8 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {sampleAio, createAioDriver} from "./aio-gui.mjs";
-import {installDriveClock, receiveDriveClock, readRaceHud} from "./trackmania-clock.mjs";
-import {sampleSolo, createSoloDriver, SoloDriveError} from "./trackmania-solo.mjs";
+import {installDriveClock, receiveDriveClock, readRaceHud, scheduleDriveKeys} from "./trackmania-clock.mjs";
+import {sampleSolo, createSoloDriver, SoloDriveError, fixedInputs} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 import {prepareEngine, promotionsEnabled} from "./bench-cpu.mjs";
 
@@ -155,14 +155,17 @@ if (engine) for (const [name,bytes] of engine.override) {
   if (!files.has("assets/"+name)) throw Error("Missing benchmark asset "+name);
   files.set("assets/"+name,bytes);
 }
-// The fixed-step clock is installed only in this server's in-memory
-// copy of the services script. It cannot affect a normal game launch.
+// Only this test server sees the fixed clock and queued key events.
+// Keep the two CPU builds and their on-disk assets unmodified.
 const clockChannel=fixed && randomUUID();
 if (fixed) {
+  const worker="assets/server-worker.js",entry=files.get(worker);
+  const keys=fixedInputs();
+  files.set(worker,Buffer.from(scheduleDriveKeys((typeof entry==="string"?readFileSync(entry):entry).toString(),keys)));
   const path="assets/process-services.js";
   const source=files.get(path);
   files.set(path,Buffer.concat([typeof source==="string"?readFileSync(source):source,
-    Buffer.from("\n;("+installDriveClock.toString()+")("+JSON.stringify(clockChannel)+");\n")]));
+    Buffer.from("\n;("+installDriveClock.toString()+")("+JSON.stringify(clockChannel)+","+keys.length+");\n")]));
 }
 const prefix="/"+randomUUID()+"/";
 const server=createServer((req,res)=>{
@@ -328,7 +331,7 @@ async function run(call) {
   if (engine || fixed) {
     report.engine=engine?.config;
     report.detailed=detailed;
-    report.inputs={driveMs,steer,openings,roundtrip,fixed};
+    report.inputs={driveMs,steer,openings,roundtrip,fixed,presentKeys:fixed||undefined};
   }
   if (fixed) await call("Page.enable");
   if (fixed) await call("Page.addScriptToEvaluateOnNewDocument",{

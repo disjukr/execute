@@ -22,7 +22,7 @@ function verify(report,index) {
   check(digest.test(report.sha256) && digest.test(report.systemConfigSha256) &&
     probe.systemConfigRead===true && probe.resources===764 && probe.resourceBytes===488555492,
     "has incomplete game or SystemConfig data");
-  check(inputs?.roundtrip===true && inputs.fixed===true && inputs.openings===1 &&
+  check(inputs?.roundtrip===true && inputs.fixed===true && inputs.presentKeys===true && inputs.openings===1 &&
     inputs.steer===true && report.d3d9FrameBudgetMs===40 && drive?.frames===161 &&
     drive.width===1264 && drive.height===805,"needs one fixed A01 round trip");
   let last=0;
@@ -39,6 +39,8 @@ function verify(report,index) {
   check(sim.stopped===-1 && sim.wallMs>0 && sim.wallMs<stages.leave-stages.drive &&
     sim.wallMs===drive.elapsedMs && sim.rate===drive.simulation.rate,
     "has an interrupted or inconsistent simulation");
+  check(isDeepStrictEqual(drive.steeringTicks,drive.inputs.map(s=>samples[s.frame-1].tick)),
+    "has unverified steering ticks");
   const {medianMs,p90Ms,worstMs}=frameGaps(samples.map(s=>s.presented));
   const signature={executable:report.sha256,settings:report.systemConfigSha256,
     fonts:report.localFonts,compiler:report.localCompiler,inputs};

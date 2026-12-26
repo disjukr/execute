@@ -108,6 +108,7 @@ async function measureDrive(call,duration,sleep,steer,limit,steering,restartFram
     const control=${fixed} && window.driveClock;
     let adjustment=0;
     const cap=${limit ? restartFrame : 0};
+    const lead=${fixed ? 3 : 0};
     const turns=new Set(${JSON.stringify(steer ? [...steering.keys()] : [])});
     const first=performance.now();
     ctx.drawImage=function(image,...args) {
@@ -128,10 +129,16 @@ async function measureDrive(call,duration,sleep,steer,limit,steering,restartFram
               return result;
             }
           }
-          samples.push({...hud,tick:Atomics.load(control,1),presented});
+          const tick=Atomics.load(control,1);
+          if (!frames.length) {
+            control.fill(0,5);
+            Atomics.store(control,4,tick);
+          }
+          samples.push({...hud,tick,presented});
         }
         frames.push(presented);
-        if (turns.has(frames.length) || frames.length===cap) window.drivePresented(String(frames.length));
+        if (turns.has(frames.length+lead)) window.drivePresented(String(frames.length+lead));
+        else if (frames.length===cap) window.drivePresented(String(cap));
       }
       return result;
     };
@@ -142,7 +149,7 @@ async function measureDrive(call,duration,sleep,steer,limit,steering,restartFram
       // Inspect the final screen only after the interval has ended.
       const qualityPrompt=(${sampleSolo.toString()})(canvas,canvas.getBoundingClientRect()).qualityPrompt;
       return {elapsedMs,frames,width:canvas.width,height:canvas.height,qualityPrompt,
-        samples,adjustment,stalled:control && !!Atomics.load(control,2)};
+        samples,adjustment,steeringTicks:control && Array.from(control.slice(5)),stalled:control && !!Atomics.load(control,2)};
     };
   })()`});
   if (start.exceptionDetails) throw Error(start.exceptionDetails.exception?.description);
@@ -167,6 +174,7 @@ async function measureDrive(call,duration,sleep,steer,limit,steering,restartFram
     const {samples,stalled}=end.result.value;
     const sim=result.simulation=driveSimulation(samples,stalled);
     sim.adjustment=end.result.value.adjustment;
+    result.steeringTicks=end.result.value.steeringTicks;
     if (sim.rate) {
       result.elapsedMs=sim.wallMs;
       result.fps=(samples.length-1)*1000/sim.wallMs;
@@ -233,7 +241,7 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
   async function release() {
     await pending;
     if (held && fixed) await call("Runtime.evaluate",{
-      expression:"Atomics.store(window.driveClock,0,0); Atomics.store(window.driveClock,3,0)",
+      expression:"Atomics.store(window.driveClock,4,0); Atomics.store(window.driveClock,0,0); Atomics.store(window.driveClock,3,0)",
     });
     if (held) await key("ArrowUp","ArrowUp",38,false);
     held=false;
@@ -324,6 +332,9 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
           if (sent.length!==expected.length || sent.some((n,i)=>n!==expected[i]))
             throw new SoloDriveError("Incomplete steering sequence");
           report.drive.steeringFrames=sent.splice(0);
+          if (fixed && (report.drive.steeringTicks.length!==expected.length ||
+              expected.some((n,i)=>report.drive.steeringTicks[i]!==report.drive.simulation.samples[n-1].tick)))
+            throw new SoloDriveError("Steering was not delivered on the requested A01 tick");
           if (fixed) report.drive.inputs=report.drive.steeringFrames.map(frame=>({
             frame,timeMs:report.drive.simulation.samples[frame-1].timeMs,key:steering.get(frame),
           }));
