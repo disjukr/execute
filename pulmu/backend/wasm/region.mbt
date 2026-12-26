@@ -796,6 +796,8 @@ pub fn emit(
   let mut hoisted = 0
   let mut x87_groups = 0
   let mut x87_steps = 0
+  let mut single_groups = 0
+  let mut single_steps = 0
   let mut pointer_loops = 0
   let mut mixed_blocks = 0
   let mut mixed_stack = 0
@@ -1338,6 +1340,20 @@ pub fn emit(
         }
         if record is None && series is None && c.short_access && compare is None {
           if paged &&
+            parameters == 0 &&
+            motion is None &&
+            known is None &&
+            block.steps[fragment.start].x87 is Some((Load(_), _)) &&
+            @optimize.single_x87(block.steps, parts, i) is Some((until, plan)) {
+            c.fp_expression(plan, until - i, depth)
+            x87_groups += 1
+            x87_steps += until - i
+            single_groups += 1
+            single_steps += until - i
+            processed = until
+            continue
+          }
+          if paged &&
             motion is None &&
             known is None &&
             block.steps[fragment.start].writes is [(@ir.FIP, _), ..] &&
@@ -1707,6 +1723,8 @@ pub fn emit(
     mark(90, profiled_write_groups)
     mark(91, profiled_sections)
     mark(92, profiled_checks_saved)
+    mark(93, single_groups)
+    mark(94, single_steps)
     mark(6, 0)
   }
   let wasm = c.finish(

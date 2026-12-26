@@ -123,6 +123,9 @@ fn Step::fpu(
     _ => ()
   }
   s.fp_wait()
+  if !observe_x87.val {
+    s.x87 = Some((op, opcode))
+  }
   s.put(FIP, s.code_address(s.pc))
   s.put(FOP, s.lit(opcode.to_uint64()))
   match op {

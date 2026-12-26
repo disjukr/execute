@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// All expression temporaries use the same scratch space as a normal
+/// step. No value is live across its exit except architectural state.
+const FP_ADDRESS : Int32 = @ir.SLOTS
+
+///|
+const FP_POINTER : Int32 = FP_ADDRESS + 1
+
+///|
+const FP_BITS : Int32 = FP_POINTER + 1
+
+///|
+const FP_TEMP : Int32 = FP_BITS + 1
+
+///|
+const FP_VALUE : Int32 = FP_TEMP + 1
+
+///|
+/// Address expressions come from Step::address, before SSA or template
+/// rewriting. The compiler never needs a second x86 decoder here.
+fn Code::fp_address(c : Code, step : @ir.Step, id : Int32) -> Unit {
+  if id < @ir.SLOTS {
+    c.value(id)
+    return
+  }
+  match step.nodes[id - @ir.SLOTS] {
+    Literal(n) => c.lit(n)
+    CodeAddress(pc) => c.address(pc)
+    Bin(op, a, b) => {
+      c.fp_address(step, a)
+      c.fp_address(step, b)
+      c.binary(op)
+    }
+    _ => abort("invalid x87 address expression")
+  }
+}
+
+///|
+/// Use the existing permission, stripe and alias rules. A failed
+/// translation leaves the expression before its only possible store.
+fn Code::fp_memory(
+  c : Code,
+  step : @ir.Step,
+  id : Int32,
+  format : Int32,
+  write : Bool,
+) -> Unit {
+  let width = match format {
+    @fp.I16 => 2
+    @fp.F64 => 8
+    _ => 4
+  }
+  c.fp_address(step, id)
+  c.set(c.slot(FP_ADDRESS))
+  c.pinned = false
+  if c.outline {
+    if write {
+      c.move_call(FP_ADDRESS, width, Some(FP_BITS), ALIAS, 0)
+    } else {
+      c.move_call(FP_ADDRESS, width, None, FP_BITS, 0)
+    }
+    return
+  }
+  if c.batch || !c.shared {
+    c.bank = translation_bank(step, id)
+  }
+  c.map_operand(0, FP_ADDRESS, width, write, FP_POINTER)
+  c.set(c.slot(FP_POINTER))
+  if write {
+    if c.shared {
+      c.acquire(FP_POINTER)
+    }
+    c.store({ address: FP_POINTER, offset: 0, bytes: width, value: FP_BITS, })
+    if c.shared && !c.batch {
+      c.release()
+    }
+  } else {
+    if c.shared && c.versioned {
+      c.sample_load(FP_POINTER, 0, width)
+    } else {
+      if c.shared {
+        c.acquire(FP_POINTER)
+      }
+      c.scalar_load(FP_POINTER, 0, width)
+      if c.shared {
+        c.release()
+      }
+    }
+    c.set(c.slot(FP_BITS))
+  }
+}
+
+///|
+fn Code::fp_number(c : Code, id : Int32) -> Unit {
+  c.value(FP_VALUE + id)
+  c.raw(b"\xa7\xbe") // wrap i64, reinterpret f32
+}
+
+///|
+fn Code::fp_magnitude(c : Code, id : Int32) -> Unit {
+  c.value(FP_VALUE + id)
+  c.lit(0x7fffffffUL)
+  c.op(0x83)
+}
+
+///|
+/// Both signs of zero are valid. For products and quotients, loss to
+/// zero or rounding up to the smallest normal must use extended precision.
+/// A sum of two binary32 inputs is an integer multiple of 2^-149.
+fn Code::fp_normal(c : Code, id : Int32, nonzero : Int32?) -> Unit {
+  c.fp_magnitude(id)
+  c.tee(c.slot(FP_TEMP))
+  let low = if nonzero is Some(_) { 0x800001UL } else { 0x800000UL }
+  c.lit(low)
+  c.op(0x7d)
+  c.lit(0x7f800000UL - low)
+  c.op(0x5a) // outside the normal interval
+  c.value(FP_TEMP)
+  c.raw(b"\x50\x45")
+  if nonzero is Some(mask) {
+    c.value(mask)
+    c.raw(b"\x50\x45\x72")
+  }
+  c.raw(b"\x71\x0d\x00")
+}
+
+///|
+/// Push an exact binary32 encoding from the logical, extended register.
+fn Code::fp_source(c : Code, i : Int32) -> Unit {
+  let sig = @ir.ST + 2 * i
+  c.value(sig + 1)
+  c.lit(32767UL)
+  c.op(0x83)
+  c.tee(c.slot(FP_TEMP))
+  c.value(sig)
+  c.raw(b"\x84\x50\x04\x7e") // both fields zero
+  c.lit(0UL)
+  c.op(0x05)
+  c.value(sig)
+  c.lit(0x800000ffffffffffUL)
+  c.op(0x83)
+  c.lit(0x8000000000000000UL)
+  c.op(0x52)
+  c.value(FP_TEMP)
+  c.lit(16257UL)
+  c.op(0x7d)
+  c.lit(254UL)
+  c.raw(b"\x5a\x72\x0d\x01")
+  c.value(FP_TEMP)
+  c.lit(16256UL)
+  c.raw(b"\x7d\x42\x17\x86")
+  c.value(sig)
+  c.raw(b"\x42\x28\x88")
+  c.lit(0x7fffffUL)
+  c.raw(b"\x83\x84\x0b")
+  c.value(sig + 1)
+  c.lit(32768UL)
+  c.raw(b"\x83\x42\x10\x86\x84")
+}
+
+///|
+fn Code::fp_convert(c : Code, fmt : Int32) -> Unit {
+  c.value(FP_BITS)
+  match fmt {
+    @fp.F32 => ()
+    @fp.F64 => {
+      // Reject a changed NaN payload, signed zero or fraction before
+      // checking the narrowed exponent. No host rounding mode is used.
+      c.raw(b"\xbf\xb6\xbc\xad")
+      c.tee(c.slot(FP_TEMP))
+      c.raw(b"\xa7\xbe\xbb\xbd")
+      c.value(FP_BITS)
+      c.raw(b"\x52\x0d\x00")
+      c.value(FP_TEMP)
+    }
+    _ => {
+      c.op(0xa7)
+      if fmt == @fp.I16 {
+        c.op(0xc1)
+      } else {
+        // [-2^24, 2^24] has no holes in binary32.
+        c.lit(0x1000000UL)
+        c.raw(b"\xa7\x6a")
+        c.lit(0x2000000UL)
+        c.raw(b"\xa7\x4b\x0d\x00")
+        c.value(FP_BITS)
+        c.op(0xa7)
+      }
+      c.raw(b"\xb2\xbc\xad")
+    }
+  }
+}
+
+///|
+fn Code::fp_calculation(
+  c : Code,
+  op : Int32,
+  left : Int32,
+  right : Int32,
+) -> Unit {
+  c.fp_number(left)
+  if op == @fp.SQRT {
+    c.op(0x91)
+  } else {
+    c.fp_number(right)
+    c.op(
+      match op {
+        @fp.ADD => 0x92
+        @fp.SUB => 0x93
+        @fp.MUL => 0x94
+        _ => 0x95
+      },
+    )
+  }
+  c.raw(b"\xbc\xad")
+}
+
+///|
+fn Code::fp_result(c : Code, i : Int32, v : @optimize.SingleValue) -> Unit {
+  let slot = c.slot(FP_VALUE + i)
+  match v {
+    Source(cell) => c.fp_source(cell)
+    Number(n) => c.lit(n)
+    Sign(arg, abs) => {
+      c.value(FP_VALUE + arg)
+      c.lit(if abs { 0x7fffffffUL } else { 0x80000000UL })
+      c.op(if abs { 0x83 } else { 0x85 })
+    }
+    Memory(step, addr, fmt) => {
+      c.fp_memory(step, addr, fmt, false)
+      c.fp_convert(fmt)
+    }
+    Calculate(op, left, right) => c.fp_calculation(op, left, right)
+  }
+  c.set(slot)
+  match v {
+    Memory(_, _, fmt) if fmt == @fp.F32 || fmt == @fp.F64 =>
+      c.fp_normal(i, None)
+    Calculate(op, left, right) if op == @fp.MUL || op == @fp.DIV => {
+      c.fp_magnitude(left)
+      c.raw(b"\x50\x45")
+      if op == @fp.MUL {
+        c.fp_magnitude(right)
+        c.raw(b"\x50\x45\x71")
+      }
+      c.op(0xad)
+      c.set(c.slot(FP_BITS))
+      c.fp_normal(i, Some(FP_BITS))
+    }
+    Calculate(_, _, _) => c.fp_normal(i, None)
+    _ => ()
+  }
+}
+
+///|
+/// Rotate the physical tag bits into the incoming logical order once.
+/// A 3 denotes an empty cell, so both bits must be set for each push
+/// and at least one must be clear for each live input.
+fn Code::fp_guard(c : Code, plan : @optimize.SingleExpression) -> Unit {
+  c.value(@ir.FCW)
+  c.lit(if plan.arithmetic { 0xf3fUL } else { 0x3fUL })
+  c.op(0x83)
+  c.lit(0x3fUL)
+  c.op(0x52)
+  if plan.arithmetic {
+    c.value(@ir.FSW)
+    c.raw(b"\x42\x20\x83\x50\x72")
+  }
+  c.raw(b"\x0d\x00")
+  c.value(@ir.FTW)
+  c.lit(65537UL)
+  c.op(0x7e)
+  c.value(@ir.FSW)
+  c.raw(b"\x42\x0a\x88\x42\x0e\x83\x88")
+  if plan.occupied != 0 {
+    c.tee(c.slot(FP_TEMP))
+  }
+  c.lit(plan.empty.to_uint64())
+  c.op(0x83)
+  c.lit(plan.empty.to_uint64())
+  c.op(0x52)
+  if plan.occupied != 0 {
+    c.value(FP_TEMP)
+    c.value(FP_TEMP)
+    c.raw(b"\x42\x01\x88\x83")
+    c.lit(plan.occupied.to_uint64())
+    c.raw(b"\x83\x50\x45\x72")
+  }
+  c.raw(b"\x0d\x00")
+}
+
+///|
+/// Restore the exact 80-bit image, even of a newly emptied cell. A
+/// subsequent FXSAVE or MMX instruction can observe both words.
+fn Code::fp_image(c : Code, i : Int32, id : Int32, live : Bool) -> Unit {
+  let slot = VALUE + @ir.ST + i * 2
+  c.fp_magnitude(id)
+  c.set(c.slot(FP_TEMP))
+  c.value(FP_VALUE + id)
+  c.lit(0x800000UL)
+  c.raw(b"\x84\x42\x28\x86")
+  c.lit(0UL)
+  c.value(FP_TEMP)
+  c.raw(b"\x50\x45\x1b")
+  c.set(slot)
+  c.value(FP_TEMP)
+  c.raw(b"\x42\x17\x88")
+  c.lit(16256UL)
+  c.op(0x7c)
+  c.lit(0UL)
+  c.value(FP_TEMP)
+  c.raw(b"\x50\x45\x1b")
+  c.value(FP_VALUE + id)
+  c.raw(b"\x42\x10\x88")
+  c.lit(0x8000UL)
+  c.raw(b"\x83\x84")
+  c.set(slot + 1)
+  if live {
+    // All surviving writes are either normal (tag 0) or zero (tag 1).
+    c.value(@ir.FSW)
+    c.raw(b"\x42\x0a\x88")
+    if i != 0 {
+      c.lit((2 * i).to_uint64())
+      c.op(0x7c)
+    }
+    c.raw(b"\x42\x0e\x83")
+    c.set(c.slot(FP_BITS))
+    c.value(@ir.FTW)
+    c.lit(3UL)
+    c.value(FP_BITS)
+    c.raw(b"\x86\x42\x7f\x85\x83")
+    c.value(FP_TEMP)
+    c.raw(b"\x50\xad")
+    c.value(FP_BITS)
+    c.raw(b"\x86\x84")
+    c.set(VALUE + @ir.FTW)
+  }
+}
+
+///|
+fn Code::fp_compare(
+  c : Code,
+  left : Int32,
+  right : Int32,
+  integer : Bool,
+) -> Unit {
+  fn condition(op : Int32) -> Unit {
+    c.fp_number(left)
+    c.fp_number(right)
+    c.op(op)
+    c.op(0xad)
+  }
+  if integer {
+    condition(0x5d)
+    c.set(VALUE + @ir.CF)
+    condition(0x5b)
+    c.set(VALUE + @ir.ZF)
+    for f in [@ir.PF, @ir.OF, @ir.SF, @ir.AF] {
+      c.lit(0UL)
+      c.set(VALUE + f)
+    }
+  } else {
+    c.value(@ir.FSW)
+    c.lit(0xb8ffUL)
+    c.op(0x83)
+    condition(0x5d)
+    c.raw(b"\x42\x08\x86\x84")
+    condition(0x5b)
+    c.raw(b"\x42\x0e\x86\x84")
+    c.set(VALUE + @ir.FSW)
+  }
+}
+
+///|
+/// Each guard branches to the same replay exit. No path out of the
+/// expression after the store can take it, even for a code alias.
+fn Code::fp_expression(
+  c : Code,
+  plan : @optimize.SingleExpression,
+  count : Int32,
+  depth : Int32,
+) -> Unit {
+  c.held = false
+  c.vector_count = 0
+  c.raw(b"\x02\x40\x02\x40")
+  c.fp_guard(plan)
+  let mut memory = false
+  for i, v in plan.values {
+    c.fp_result(i, v)
+    if v is Memory(_, _, _) {
+      memory = true
+    }
+  }
+  match plan.exit {
+    Write(addr, fmt, id) => {
+      if fmt == @fp.F64 {
+        c.fp_number(id)
+        c.raw(b"\xbb\xbd")
+      } else {
+        c.value(FP_VALUE + id)
+      }
+      c.set(c.slot(FP_BITS))
+      c.fp_memory(plan.last, addr, fmt, true)
+      memory = true
+    }
+    Test(left, right, integer) => c.fp_compare(left, right, integer)
+    Pop => ()
+  }
+  if !(plan.exit is Test(_, _, false)) {
+    c.value(@ir.FSW)
+    c.lit(0xfdffUL)
+    c.op(0x83)
+    c.set(VALUE + @ir.FSW)
+  }
+  for i, id in plan.slots {
+    if id >= 0 {
+      c.fp_image(i, id, (plan.empty & (1 << (2 * i))) == 0)
+    }
+  }
+  if memory {
+    c.value(FP_ADDRESS)
+    c.set(VALUE + @ir.FDP)
+  }
+  c.address(plan.last.pc)
+  c.set(VALUE + @ir.FIP)
+  c.lit(plan.opcode.to_uint64())
+  c.set(VALUE + @ir.FOP)
+  c.address(plan.last.next)
+  c.set(VALUE + @ir.PC)
+  c.retire(count)
+  if plan.exit is Write(_, _, _) {
+    c.check_alias(depth + 2)
+  }
+  c.raw(b"\x0c\x01\x0b")
+  c.replay(depth + 1)
+  c.op(0x0b)
+}

@@ -68,6 +68,33 @@ test "masked x87 groups end before a changed control word or an unrelated suffix
 }
 
 ///|
+test "binary32 x87 expressions close only at a precise C1 replacement" {
+  let steps = sequence(b"\xd9\x03\xd9\x43\x04\xde\xc9\xd9\x5b\x08")
+  let (end, plan) = @optimize.single_x87(steps, @optimize.baseline(steps), 0).unwrap()
+  assert_eq(end, 4)
+  assert_eq(plan.empty, 0xf000)
+  assert_eq(plan.occupied, 0)
+  assert_true(plan.arithmetic)
+  assert_eq(plan.values.length(), 3)
+  assert_eq(plan.slots[7], 2)
+  assert_eq(plan.slots[6], 1)
+  assert_true(plan.exit is Write(_, _, 2))
+  for
+    bytes in [
+      b"\xd9\x03\xd8\xc9", // arithmetic C1 exposed
+       b"\xd9\x03\xd9\x2b\xd9\x1b", // control word changed
+       b"\xd9\x03\xdb\x3b", // extended store
+       b"\xd9\x03\xd9\xf2\xd9\x1b", // tangent
+       b"\xd9\x03\xd9\xc7\xd9\x1b", // a live source overlaps a push
+    ] {
+    let steps = sequence(bytes)
+    assert_true(
+      @optimize.single_x87(steps, @optimize.baseline(steps), 0) is None,
+    )
+  }
+}
+
+///|
 test "only a balanced affine address can reuse a translation" {
   fn can_reuse(code : Bytes) -> Bool {
     let parts = @optimize.baseline(

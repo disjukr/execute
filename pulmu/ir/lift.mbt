@@ -151,6 +151,7 @@ fn lift_into(
     pc,
     next,
     branches,
+    x87: None,
     rmw: None,
     event,
     barrier: ins.locked || ins.op is Fence,

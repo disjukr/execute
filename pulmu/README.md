@@ -360,7 +360,17 @@ complemented descriptor requests the status in the upper 32 bits of
 the result. For scalar SSE and packed binary64 arithmetic the emitter
 uses Wasm directly when precision is masked and sticky, rounding is to
 nearest and the data cannot raise another exception. Binary64 fallback
-and x87 keep the separate metadata call. Each CPU creates its own
+and standalone x87 operations keep the separate metadata call.
+The [x87 expression planner](optimize/x87_single.mbt) tracks push and
+pop locations relative to the incoming TOP. A closing store or comparison
+overwrites C1. With masked exceptions, exact inputs and a checked stack,
+the [Wasm emitter](backend/wasm/x87.mbt) can keep binary32 values in locals.
+Arithmetic additionally requires 24-bit precision, nearest rounding and
+a sticky precision flag. The first failed guard resumes the original
+instructions at the start of the expression. A store that changed code
+exits after committing the result and all popped register images.
+
+Each CPU creates its own
 synchronous compiler on demand. A [read-only port](engine/view.mbt)
 supplies code bytes, visit counts and observed branch targets from the
 same validated generation. Background compilers receive page-relative

@@ -79,7 +79,8 @@ export class Compiler {
       "arrayLoops","alignedArrays","sampledArrays","skippedArrays","vectorReductions",
       "recordPaths","recordBlocks","recordCalls","deadStores","recordLoops",
       "advisedBlocks","avoidedMixed","avoidedArrays","failedGuards","avoidedPaths",
-      "profiledReadGroups","profiledWriteGroups","profiledSections","profiledChecksSaved"];
+      "profiledReadGroups","profiledWriteGroups","profiledSections","profiledChecksSaved",
+      "singleGroups","singleSteps"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))

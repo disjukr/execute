@@ -467,6 +467,12 @@ fn Code::replay_if(self : Code, depth : Int32) -> Unit {
   if self.held {
     self.release()
   }
+  self.replay(depth + 1)
+  self.op(0x0b)
+}
+
+///|
+fn Code::replay(self : Code, depth : Int32) -> Unit {
   // The frame still holds this module's entry PC. Report it separately
   // from the exact restart PC, even for an inlined instruction.
   self.get(FRAME)
@@ -474,8 +480,7 @@ fn Code::replay_if(self : Code, depth : Int32) -> Unit {
   self.set(FAULT)
   self.lit(26UL)
   self.set(STOP)
-  self.with_index(0x0c, depth + 1)
-  self.op(0x0b)
+  self.with_index(0x0c, depth)
 }
 
 ///|

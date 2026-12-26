@@ -225,6 +225,9 @@ pub(all) struct Step {
   branches : Bool
   barrier : Bool
   event : @x86.Event?
+  // Original instruction for guarded x87 expression selection. Only
+  // meaningful on an individual, unmodified lift.
+  mut x87 : (@x86.FpuOp, Int32)?
   // Builder-only handle for a writable operand already translated by read.
   mut rmw : (@x86.Address, Int32, Int32)?
 }
