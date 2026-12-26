@@ -5,8 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { encodePulmuPack } from "../lib/pulmu/pack-build.js";
-import { pulmuSourceKey } from "../lib/pulmu/training.js";
+import { encodePulmuPack } from "../pulmu/tier3/pack/encode.mjs";
+import { pulmuSourceKey } from "../pulmu/tier3/profile/training.mjs";
 import { mergePulmuTraining } from "./pulmu-training.mjs";
 
 const name = "sample.dll", key = "test", source = Buffer.from([0x31,0xc0,0xc3]);

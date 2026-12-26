@@ -3,11 +3,11 @@
 // provides seeds, never an assertion that all call targets are known.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { isI386, pulmuImageKey } from "../browser/pe.js";
-import { linkedExports } from "./builtins-pe.js";
-import { pulmuExecutableSections, pulmuExecutableWindow } from "./pulmu-page-cache.js";
-import { pulmuFunctionKey, pulmuSourceKey } from "../pulmu/training.js";
-import { packTransfer } from "../../pulmu/runtime/paged.mjs";
+import { isI386, pulmuImageKey } from "../../../lib/browser/pe.js";
+import { linkedExports } from "../../../lib/process/builtins-pe.js";
+import { pulmuExecutableSections, pulmuExecutableWindow } from "../../../lib/process/pulmu-page-cache.js";
+import { pulmuFunctionKey, pulmuSourceKey } from "../profile/training.mjs";
+import { packTransfer } from "../../runtime/paged.mjs";
 
 // Combine only counters for identical block boundaries. A new entry
 // can split a block, so different sizes or branch kinds at the same PC

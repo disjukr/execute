@@ -3,7 +3,7 @@
 // with its original memory64 ABI and imports.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runCommand } from "../build-tools.js";
+import { runCommand } from "../../../lib/build-tools.js";
 
 function leb(n) {
   const bytes = [];

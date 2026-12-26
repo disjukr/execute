@@ -2,7 +2,7 @@
 // Build tools only. Match one named image, entry RVA and exact checked
 // source, independently of load addresses and link timestamps.
 import { createHash } from "node:crypto";
-import { createPulmuPacks } from "./packs.js";
+import { createPulmuPacks } from "../pack/packs.mjs";
 
 export function pulmuSourceKey(image,rva,bytes) {
   return createHash("sha256").update(JSON.stringify([image,rva])).update(bytes).digest("hex");

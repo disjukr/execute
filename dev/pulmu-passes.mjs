@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Compiler } from "../pulmu/runtime/compiler.mjs";
 import { pulmuPageKey } from "../lib/process/pulmu-pages.js";
-import { createPulmuPacks } from "../lib/pulmu/packs.js";
+import { createPulmuPacks } from "../pulmu/tier3/pack/packs.mjs";
 
 function median(samples) {
   const sorted = samples.toSorted((a,b) => a-b);

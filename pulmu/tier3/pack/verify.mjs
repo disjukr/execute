@@ -2,10 +2,10 @@
 // Build-only differential execution. Each module sees private scratch
 // memory, no OS services and no guest or host files. Authority to use a
 // package still comes from the build manifest and exact mapped bytes.
-import { Compiler, VERSIONED_LOCKS } from "../../pulmu/runtime/compiler.mjs";
-import { bindEngine, keepPage } from "../../pulmu/runtime/engine.mjs";
-import { PageSpace, READ, WRITE } from "../../pulmu/runtime/paged.mjs";
-import { PC, STOP, LOCK, LOCK_MASK, MXCSR, FCW, FTW, FRAME_BYTES, writeFlags } from "../../pulmu/runtime/flat.mjs";
+import { Compiler, VERSIONED_LOCKS } from "../../runtime/compiler.mjs";
+import { bindEngine, keepPage } from "../../runtime/engine.mjs";
+import { PageSpace, READ, WRITE } from "../../runtime/paged.mjs";
+import { PC, STOP, LOCK, LOCK_MASK, MXCSR, FCW, FTW, FRAME_BYTES, writeFlags } from "../../runtime/flat.mjs";
 
 export function createPulmuAotVerifier(module, maximum) {
   const memory = new WebAssembly.Memory({address:"i64",shared:true,initial:1n,maximum});

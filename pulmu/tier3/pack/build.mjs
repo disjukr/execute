@@ -3,13 +3,13 @@
 // application build supplies a bounded plan of observed executable pages.
 // Loader fixups and modified code continue through the live CPU.
 import { readFileSync, writeFileSync } from "node:fs";
-import { Compiler, VERSIONED_LOCKS } from "../../pulmu/runtime/compiler.mjs";
-import { optimizePulmuPages } from "../pulmu/postprocess.js";
-import { pulmuTraining } from "../pulmu/training.js";
-import { pulmuGroup, writePulmuPacks } from "../pulmu/pack-build.js";
-import { createPulmuAotVerifier } from "./pulmu-aot-verify.js";
-import { analyzePulmuImage, pulmuBlockWeights, pulmuImages } from "./pulmu-analysis.js";
-import { pulmuPageKey, samePulmuPage } from "./pulmu-pages.js";
+import { Compiler, VERSIONED_LOCKS } from "../../runtime/compiler.mjs";
+import { optimizePulmuPages } from "./postprocess.mjs";
+import { pulmuTraining } from "../profile/training.mjs";
+import { pulmuGroup, writePulmuPacks } from "./encode.mjs";
+import { createPulmuAotVerifier } from "./verify.mjs";
+import { analyzePulmuImage, pulmuBlockWeights, pulmuImages } from "../analysis/images.mjs";
+import { pulmuPageKey, samePulmuPage } from "../../../lib/process/pulmu-pages.js";
 
 // The entry map is covered by the same pack digest as its Wasm. It is
 // read once on demand instead of embedding all block PCs in the broker.
@@ -48,7 +48,7 @@ export function appendPulmuManifest(manifest, part) {
 export function packagePulmuCpu(assets, {
   module, work, embedded, report, maximum = 262144n, images = pulmuImages(assets,embedded), application,
   passes = "default", cache,
-  profile = pulmuTraining(JSON.parse(readFileSync(new URL("../pulmu/standard.json",import.meta.url)))),
+  profile = pulmuTraining(JSON.parse(readFileSync(new URL("../profile/standard.json",import.meta.url)))),
 }) {
   const compiler = new Compiler(module);
   const verify = createPulmuAotVerifier(module,maximum);

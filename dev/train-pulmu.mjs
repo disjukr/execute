@@ -2,7 +2,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { trainPulmu } from "../lib/pulmu/training.js";
+import { trainPulmu } from "../pulmu/tier3/profile/training.mjs";
 import { acceptedPulmuTraining, mergePulmuTraining, savePulmuTraining } from "./pulmu-training.mjs";
 
 const {values:{runtime,trace:traces=[],base,verified,out,help}} = parseArgs({options:{
