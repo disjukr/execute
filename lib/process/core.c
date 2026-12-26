@@ -80,6 +80,7 @@ struct guest_thread {
     uint64_t page_version;
     struct execution_cpu processor;
     process_cpu *executing;
+    uint64_t builtin_leaf_returns;
 #else
     uint64_t jit_versions[KW_SHARED_JIT_SLOTS];
     uint64_t jit_requested[KW_SHARED_JIT_SLOTS];

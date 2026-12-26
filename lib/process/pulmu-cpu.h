@@ -151,8 +151,8 @@ EXPORT("pulmuLeafTarget") uint64_t pulmu_leaf_target(uint64_t pc)
     return pair[0]==0xcc && pair[1]==0xc3 ? gate : 0;
 }
 
-/* Same typed entry as a generated Wasm block. Keep the RET and service
- * dispatch on their regular paths. A short quantum can end after either
+/* Same typed entry as a generated Wasm block. Dispatch the service after
+ * releasing the CPU. A short quantum can end after either
  * MOV RAX,imm64 or JMP RAX, exactly as in the interpreter. */
 EXPORT("pulmuLeaf") uint64_t pulmu_leaf(uint64_t *f, uint64_t base_pc,
                                        uint64_t a, uint64_t b, uint64_t budget)
@@ -183,6 +183,36 @@ __attribute__((import_module("thread"),import_name("chainPulmu")))
 extern uint64_t chain_pulmu(unsigned mode,uint64_t *frame,uint64_t budget,uint64_t epoch,uint64_t pc);
 extern uint64_t pulmu_epoch(void);
 
+/* A service may change the stack, page permissions and code before
+ * resuming at its RET. Use only current, private translations after
+ * reacquiring the mapping lease. Leave every miss to normal execution. */
+static int pulmu_gate_return(struct guest_thread *thread, process_cpu *cpu, process_regs *r)
+{
+    const uint64_t pc=r->rip, sp=r->gpr[4];
+    if (!(pc&1) || (pc&~(uint64_t)(PAGE-1))!=gates || r->is_compat ||
+        (r->other_flags&0x40100) || sp>=VA_LIMIT || (sp&7)) return 0;
+    if (cpu->leaf_tags[1]!=(gates|EXEC) ||
+        *(const unsigned char *)(uintptr_t)(cpu->leaf_hosts[1]+(pc&(PAGE-1)))!=0xc3) return 0;
+    const unsigned slot=(unsigned)((sp>>12)^(sp>>18))&63;
+    const uint64_t tag=(sp&~(uint64_t)(PAGE-1))|READ;
+    if ((thread->page_tags[slot]&~(uint64_t)WRITE)!=tag) return 0;
+    const uint64_t *lock=(const uint64_t *)(uintptr_t)thread->page_locks[slot];
+    const uint64_t stamp=__atomic_load_n(lock,__ATOMIC_ACQUIRE);
+    if ((stamp&1) || stamp==UINT64_MAX-1) return 0;
+    const uintptr_t host=thread->page_hosts[slot]+(sp&(PAGE-1));
+    const uint64_t target=__atomic_load_n((const uint64_t *)host,__ATOMIC_ACQUIRE);
+    if (target>=VA_LIMIT || __atomic_load_n(lock,__ATOMIC_ACQUIRE)!=stamp) return 0;
+    r->rip=target;
+    r->gpr[4]=sp+8;
+    ++thread->builtin_leaf_returns;
+    return 1;
+}
+
+EXPORT("pulmuLeafReturns") uint64_t pulmu_leaf_returns(void)
+{
+    return active ? active->builtin_leaf_returns : 0;
+}
+
 static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *offset)
 {
     struct guest_thread *thread=active;
@@ -212,6 +242,10 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
          * The normal dispatcher handles cold PCs, repairs and generation
          * changes using the exact frame and the remaining quantum. */
         f[124]=f[125]=0;
+        if (pulmu_gate_return(thread,cpu,r)) {
+            ++cpu->icount;
+            if (!--cpu->budget) break;
+        }
         const uint64_t epoch=pulmu_epoch();
         const unsigned mode=(!!r->is_compat)|(sole<<1);
         uint64_t retired=chain_pulmu(mode,f,cpu->budget,epoch,f[16]);
