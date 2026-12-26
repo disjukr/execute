@@ -17,7 +17,7 @@ import {cpuModes, prepareEngine, promotionsEnabled} from "./bench-cpu.mjs";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-fixed-step":{type:"boolean"},"tm-engine":{type:"string"},"trace-pulmu":{type:"boolean"},
-  "tm-views":{type:"boolean"},
+  "tm-views":{type:"boolean"},"record-pulmu":{type:"boolean"},
   "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},"tm-steer":{type:"boolean"},...Object.fromEntries(
   ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","system-dir","tm-frame-ms","tm-drive-ms","tm-openings","tm-system-config"].map(name=>[name,{type:"string"}]))}});
 const interactive=!!values.interactive;
@@ -52,6 +52,13 @@ const fixed=!!values["tm-fixed-step"];
 const views=!!values["tm-views"];
 if (views && (!fixed || !values.out || !engine || !roundtrip))
   throw Error("--tm-views requires --tm-fixed-step, --tm-engine, --tm-roundtrip and --out");
+let recording;
+if (values["record-pulmu"]) {
+  if (!fixed || !values.out || !engine || !roundtrip || repeat)
+    throw Error("--record-pulmu requires a single --tm-engine, --tm-fixed-step, --tm-roundtrip and --out");
+  const {instrumentRecording}=await import("./pulmu-record.mjs");
+  recording=instrumentRecording(runtime,engine.override,"tm");
+}
 const frameMs=values["tm-frame-ms"]===undefined ? (fixed ? 40 : undefined) : Number(values["tm-frame-ms"]);
 if (frameMs!==undefined && (!solo || !Number.isFinite(frameMs) || frameMs<1 || frameMs>1000))
   throw Error("--tm-frame-ms requires --tm-solo, --tm-roundtrip or interactive --tm, and a frame budget between 1 and 1000 ms");
@@ -348,6 +355,7 @@ async function run(call,training) {
   if (out) mkdirSync(out,{recursive:true});
   async function capture(suffix) {
     if (!out) return;
+    if (recording) await recording.stage(call,suffix);
     const {data}=await call("Page.captureScreenshot",{format:"png"});
     writeFileSync(join(out,label+"-"+suffix+".png"),Buffer.from(data,"base64"));
     if (detailed && ["menu","white","ready","start","drive","driven"].includes(suffix)) {
@@ -369,11 +377,12 @@ async function run(call,training) {
   const report={target,api,sha256,systemConfigSha256,d3d9FrameBudgetMs:realTime ? false : frameMs ?? (solo ? "auto" : undefined),localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
   if (engine || fixed) {
     report.engine=first ? {...engine.config,mode:"profile",sha256:engine.trainingSha256} : engine?.config;
-    report.detailed=detailed;
+    report.detailed=detailed || !!recording;
     if (views) report.views=true;
     report.inputs={driveMs,steer,openings,roundtrip,fixed,presentKeys:fixed||undefined};
   }
   if (fixed && !training) await call("Page.enable");
+  if (recording) await recording.install(call);
   if (fixed && !training) await call("Page.addScriptToEvaluateOnNewDocument",{
     source:"("+receiveDriveClock.toString()+")("+JSON.stringify(clockChannel)+","+readRaceHud.toString()+")",
   });
@@ -521,6 +530,7 @@ async function run(call,training) {
     report.ok=false;
     report.engineError="The test page did not apply the requested CPU policy. Rebuild with tests.";
   }
+  if (recording) await recording.save(call,out);
   if (detailed) {
     const snapshot=await call("Runtime.evaluate",{expression:"pulmuSnapshot()",returnByValue:true});
     if (!snapshot.result?.value?.threads?.length) {

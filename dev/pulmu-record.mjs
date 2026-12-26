@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: MIT
+import {randomUUID} from "node:crypto";
+import {readFileSync, mkdirSync, writeFileSync} from "node:fs";
+import {join} from "node:path";
+import {recordSlice} from "../pulmu/bench/record.mjs";
+
+// Inlined only into the selected test server's in-memory runner. A recording
+// consumes part of the existing instruction budget. Never run the prefix twice.
+function recordProcess(name, image, compiler, execution, space, maximum, images, tid, control) {
+  if (!control) throw Error("Missing recording control");
+  const stages = ["","unity","loading","driving"];
+  // A shared cap bounds both work and memory, even with many guest
+  // threads. Forward directly to the parent. A broadcast would queue
+  // the same guest pages in all the other workers, including blocked ones.
+  function submit(stage, sample) {
+    const service = sample.parts.length === 2;
+    if (!service && sample.parts[0].retired < 256) return;
+    const slot = stage * 3 - 1 + Number(service);
+    if (Atomics.add(control,slot,1) < (service ? 4 : 16))
+      postMessage({kind:name,sample});
+  }
+  const session = {};
+  let next = 0, range, pending;
+  return function run(machine, frame, budget, compat, advanced, epoch) {
+    const stage = Atomics.load(control,0);
+    const state = machine.frame;
+    const ready = !advanced && !state[STOP] && budget > 0n;
+    const previous = pending;
+    pending = undefined;
+    // Record the first actual re-entry, including the service response,
+    // only if the same thread resumes on the same frame and in the same ISA.
+    const resumed = previous && previous.stage === stage && ready && previous.frame === frame && previous.compat === compat;
+    if (previous && !resumed) submit(previous.stage,previous.sample);
+    let sample;
+    if (resumed) {
+      sample = previous.sample;
+    } else if (stage && ready && budget >= 256n && performance.now() >= next &&
+        Atomics.load(control,stage * 3 - 2) < 128 &&
+        (Atomics.load(control,stage * 3 - 1) < 16 || Atomics.load(control,stage * 3) < 4)) {
+      if (!range) {
+        range = images().find(row => row.name.toLowerCase() === image);
+        if (!range) next = performance.now() + 100;
+      }
+      const pc = state[PC];
+      if (range && pc >= range.base && pc < range.end && Atomics.add(control,stage * 3 - 2,1) < 128) {
+        sample = {version:1, abi:ABI, image, rva:Number(pc - range.base),
+          stage:stages[stage], thread:String(tid), wide:!compat, parts:[]};
+      }
+    }
+    if (!sample) return machine.run(budget, advanced, epoch);
+    const {retired, stop, slice} = recordSlice(compiler, {
+      space, frame, maximum, execution, longMode:!compat, session,
+      lock:state[LOCK], lockMask:state[LOCK_MASK], versionedLocks:true,
+    }, budget);
+    if (slice) sample.parts.push(slice);
+    if (slice && !resumed && Atomics.load(control,stage * 3) < 4 &&
+        [11,12,13,14,15,16,20,28].includes(stop)) {
+      pending = {sample, frame, compat, stage};
+    } else if (sample.parts.length) {
+      submit(stage,sample);
+    }
+    const delay = stage === 2 ? 1200 : 450;
+    next = performance.now() + (slice && slice.retired >= 256 ? delay : 170);
+    if (stop || retired === budget) return retired;
+    return retired + machine.run(budget - retired);
+  };
+}
+
+// Only the top-level test page receives snapshots. CDP pulls them from
+// memory. The loopback server keeps its read-only list of allowed assets.
+function receive(name, game) {
+  if (window.top !== window || location.protocol !== "http:") return;
+  const saved = [];
+  let control;
+  window.Worker=class extends Worker {
+    constructor(...args) {
+      super(...args);
+      if (!new URL(args[0],document.baseURI).pathname.endsWith("/server-worker.js")) return;
+      this.addEventListener("message",event=>{
+        const data=event.data;
+        if (data?.kind!==name) return;
+        event.stopImmediatePropagation();
+        if (data.control) control=data.control;
+        if (data.sample) saved.push(data.sample);
+      },true);
+    }
+  };
+  window[name] = op => {
+    if (op === "take") return saved.shift() ?? null;
+    if (op === "done") {
+      if (!control) throw Error("No recording worker");
+      Atomics.store(control,0,0);
+      return saved.length;
+    }
+    if (game === "tm") {
+      if (op === "white") Atomics.store(control,0,2);
+      if (op === "ready" || op === "driven") Atomics.store(control,0,0);
+      if (op === "drive") Atomics.store(control,0,3);
+    }
+  };
+}
+
+export function instrumentRecording(runtime, assets, game) {
+  const name = randomUUID();
+  const image = game === "tm" ? "tmforever.exe" : "unityplayer.dll";
+  let target = "run.js";
+  let source = (assets.get(target) ?? readFileSync(join(runtime,"assets",target))).toString();
+  function edit(marker, text) {
+    if (source.split(marker).length !== 2) throw Error("Rebuild the Pulmu runtime before recording at " + marker);
+    source = source.replace(marker, () => text);
+  }
+  const anchor = "const instances = new Map();";
+  edit(anchor,anchor+"\n"+recordSlice+"\nconst record=("+recordProcess+")("+
+    JSON.stringify(name)+","+JSON.stringify(image)+",compiler,execution,space,maximum,traceImages,options.tid,options.recordControl);");
+  // Let all initial slice entries reach the sampler, even on warm pages.
+  edit("if (!trace && machine.warmChain) {","if (false) {");
+  edit("try { retired = machine.run(budget, advanced, epoch); }",
+    "try { retired = record(machine, frame, budget, compat, advanced, epoch); }");
+  assets.set(target,Buffer.from(source));
+  target = "server-worker.js";
+  source = (assets.get(target) ?? readFileSync(join(runtime,"assets",target))).toString();
+  const marker = "const keyGeneration = new Int32Array(new SharedArrayBuffer(4));";
+  edit(marker,marker+"\n  const recordControl = new Int32Array(new SharedArrayBuffer(40));\n"+
+    "  recordControl[0] = "+Number(game !== "tm")+";\n"+
+    "  postMessage({kind:"+JSON.stringify(name)+",control:recordControl});");
+  edit("keyGeneration:keyGeneration.buffer,", "keyGeneration:keyGeneration.buffer, recordControl,");
+  const msg = "function receive({data:msg,currentTarget}) {";
+  edit(msg,msg+"\n        if (msg.kind==="+JSON.stringify(name)+") return postMessage(msg);");
+  assets.set(target,Buffer.from(source));
+  const hook = "window["+JSON.stringify(name)+"]";
+  async function control(call,op) {
+    const {result,exceptionDetails} = await call("Runtime.evaluate",{
+      expression:hook+"("+JSON.stringify(op)+")", returnByValue:true,
+    });
+    if (exceptionDetails) throw Error(exceptionDetails.exception?.description || exceptionDetails.text);
+    return result.value;
+  }
+  return {
+    install:call => call("Page.addScriptToEvaluateOnNewDocument",{
+      source:"("+receive+")("+JSON.stringify(name)+","+JSON.stringify(game)+")",
+    }),
+    stage:control,
+    async save(call,out) {
+      const count = await control(call,"done");
+      if (!Number.isInteger(count) || count < 1 || count > 40) throw Error("Invalid CPU sample count: "+count);
+      const root = join(out,"segments");
+      mkdirSync(root,{recursive:true});
+      const totals = {};
+      for (let i = 1; i <= count; ++i) {
+        const sample = await control(call,"take");
+        if (sample?.image !== image || !["unity","loading","driving"].includes(sample.stage))
+          throw Error("Invalid CPU sample");
+        const path = join(root,String(i).padStart(3,"0")+".json");
+        writeFileSync(path,JSON.stringify(sample)+"\n",{flag:"wx",mode:0o600});
+        totals[sample.stage] = (totals[sample.stage] ?? 0) + 1;
+      }
+      console.log("Saved local CPU recordings",totals,root);
+    },
+  };
+}

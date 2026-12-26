@@ -32,10 +32,10 @@ export function helltakerInputs({game=resolve("build/graphics/helltaker")}={}) {
 
 if (import.meta.main) {
   const options=parseWindowsTestArgs({game:{type:"string"},"first-frame":{type:"boolean"},"live-cpu":{type:"boolean"},
-    "tier1-mode":{type:"string"},
+    "tier1-mode":{type:"string"},"record-pulmu":{type:"boolean"},
     tier0:{type:"boolean"},tier1:{type:"boolean"},puzzle:{type:"boolean"},measure:{type:"string"},out:{type:"string"},repeat:{type:"string"}});
   if (options.help) {
-    console.log("pnpm dev:helltaker [--game DIR] [--runtime PATH] [--live-cpu] [--tier0 | --tier1 | --no-tier2] [--trace-pulmu]\n"+
+    console.log("pnpm dev:helltaker [--game DIR] [--runtime PATH] [--live-cpu] [--tier0 | --tier1 | --no-tier2] [--trace-pulmu] [--record-pulmu]\n"+
       "                    [--port NUMBER] [--rebuild] [--first-frame | --measure SECONDS [--puzzle]] [--repeat N] [--out DIR]\n"+
       "Uses your local Windows game in build/graphics/helltaker by default. The guest has no external network.\n"+
       "--live-cpu builds the current MoonBit CPU over a compatible Windows runtime for this launch.\n"+
@@ -44,6 +44,7 @@ if (import.meta.main) {
       "--tier1-mode sync|module|worker implies --tier1. Choose synchronous compilation,\n"+
       "  asynchronous Wasm compilation, or background x86 translation and Wasm compilation.\n"+
       "--first-frame stops at the first WebGPU bitmap. --measure checks Enter and measures the first dialogue.\n"+
+      "--record-pulmu saves private Unity CPU and memory snapshots under --out for offline replay.\n"+
       "--puzzle advances to the first board and measures it after verifying two moves.\n"+
       "--repeat keeps the same temporary browser profile across launches. --out saves timing data and screenshots.");
   } else {
@@ -51,12 +52,18 @@ if (import.meta.main) {
     const meter=options["first-frame"] || options.puzzle || options.measure!==undefined || options.out!==undefined ||
       options.repeat!==undefined ? await import("./helltaker-frames.mjs") : undefined;
     const sample=meter?.measurementOptions(options);
+    if (options["record-pulmu"] && (!options.out || !sample?.durationMs || sample.repeat!==1))
+      throw Error("--record-pulmu requires one --measure launch with --out");
     const data=helltakerInputs(options);
     data.manifest.tier2=options.tier2;
     const runtime=realpathSync(windowsTestRuntime(options));
     let assets=options["live-cpu"] ? (await import("./pulmu-live.mjs")).liveCpuAssets(runtime) : undefined;
     if (options.tier0 || options.tier1)
       assets=(await import("./pulmu-live.mjs")).tier1Assets(runtime,data.manifest,assets,options);
+    if (options["record-pulmu"]) {
+      const {instrumentRecording}=await import("./pulmu-record.mjs");
+      options.recording=instrumentRecording(runtime,assets??=new Map(),"helltaker");
+    }
     const {server,entry}=appServer(runtime,data,assets);
     if (meter) await meter.measureHelltaker({server,entry},options,sample);
     else server.listen(port,"127.0.0.1",()=>{

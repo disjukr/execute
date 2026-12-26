@@ -101,6 +101,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
   if (out) mkdirSync(out,{recursive:true});
   await withDesktopBrowser([server],async ({call,evaluate,until})=>{
     await call("Page.enable");
+    if (options.recording) await options.recording.install(call);
     await call("Page.addScriptToEvaluateOnNewDocument",{
       source:"("+installFrameMeter+")('gameFrames');window.openingScene="+openingScene+
         ";window.puzzlePosition="+puzzlePosition+";",
@@ -169,6 +170,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
         const first=await milestone("frame");
         console.log("First WebGPU bitmap",Math.round(first.first),"ms");
         const result={run:i,windowMs,firstFrameMs:first.first};
+        if (options.recording) result.recording=true;
         if (tracing) await sampleWorkers("frame",result.firstFrameMs);
         if (durationMs) {
           const prompt=await milestone("prompt");
@@ -223,6 +225,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
           json(dir,"frames.json",result);
           await shot("window");
           if (tracing) json(dir,"pulmu.json",{...await evaluate("pulmuSnapshot()"),milestones});
+          if (options.recording) await options.recording.save(call,dir);
         }
       } catch (error) {
         await shot("failure").catch(()=>{});
