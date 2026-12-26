@@ -1503,6 +1503,8 @@ The camera transform can reveal differences too small for the HUD.
 It cannot replace a full vehicle state snapshot. Keep these captures
 out of timing comparisons. A CPU trace may accompany this check.
 
+`--check-reference` accepts CPU traces with or without camera data. Use
+these reports for correctness only. Timing comparisons reject both forms.
 With `--tm-views`, `--check-reference` also checks all 2,576 matrix words
 against the recorded drive and reports the first mismatching element.
 In a diagnostic run the HUD and the view have separate change counts.

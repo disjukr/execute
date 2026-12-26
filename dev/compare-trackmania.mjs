@@ -8,7 +8,8 @@ import {fixedInputs,frameGaps} from "./trackmania-solo.mjs";
 
 const digest=/^[0-9a-f]{64}$/;
 
-function verify(report,index,views=false,learning=false) {
+function verify(report,index,purpose="timing",learning=false) {
+  const views=purpose==="views";
   const {target,engine,probe,inputs,drive,stages}=report;
   const check=(condition,message)=>{
     if (!condition) throw Error("Run "+(index+1)+" "+message);
@@ -16,6 +17,8 @@ function verify(report,index,views=false,learning=false) {
   check(target==="tm" && report.ok===true && report.status==="Exit code 0" &&
     !report.engineError && !report.driveError,"must be a successful TrackMania exit");
   if (views) check(report.views===true,"needs --tm-views");
+  else if (purpose==="reference") check(typeof report.detailed==="boolean" && !report.views,
+    "needs an explicit trace setting and no camera observations");
   else check(report.detailed===false && !report.views,"must be untraced");
   check(cpuModes.includes(engine?.mode) && digest.test(engine.sha256) &&
     probe?.promotions===promotionsEnabled(engine.mode),"has no verified CPU policy");
@@ -59,7 +62,7 @@ function verify(report,index,views=false,learning=false) {
       check(!packed && h.training===undefined,"needs one training launch with no packs");
     } else {
       check(h.training?.engine?.mode==="profile","needs a completed training launch");
-      const first=verify(h.training,index,views,true);
+      const first=verify(h.training,index,purpose,true);
       check(isDeepStrictEqual(first.signature,signature) && !isDeepStrictEqual(first.samples,samples),
         "has mismatched or reused training data");
       check((first.cpu.sha256===engine.sha256)!==packed,"has an invalid replay build");
@@ -81,7 +84,7 @@ export function checkTrackMania(report,index=0) {
 }
 
 function checkReference(report,index,learning) {
-  const run=report.views ? viewRun(report,index,learning) : verify(report,index,false,learning);
+  const run=report.views ? viewRun(report,index,learning) : verify(report,index,"reference",learning);
   const {cpu,signature,samples}=run;
   if (signature.executable!==reference.executable || signature.settings!==reference.settings ||
       !isDeepStrictEqual(report.drive.inputs.map(({frame,key})=>[frame,key]),reference.controls))
@@ -169,7 +172,7 @@ function viewBits({view,timeMs},index) {
 }
 
 function viewRun(report,index,learning=false) {
-  const run=verify(report,index,true,learning===true);
+  const run=verify(report,index,"views",learning===true);
   run.bits=run.samples.map(sample=>viewBits(sample,index));
   if (run.bits.every(row=>isDeepStrictEqual(run.bits[0],row)))
     throw Error("Run "+(index+1)+" has a stationary view");

@@ -138,11 +138,16 @@ test("a single A01 round trip can catch a transient HUD change without a second 
   }
   assert.deepEqual(checkTrackMania(report),{cpu:{mode:"worker",sha256:report.engine.sha256},
     samples:161,changed:0});
+  const traced={...report,detailed:true};
+  assert.deepEqual(checkTrackMania(traced),checkTrackMania(report));
+  assert.throws(()=>compareTrackMania([traced,fixture("tier0",400)]),/untraced/);
+  assert.throws(()=>checkTrackMania({...traced,detailed:undefined}),/explicit trace/);
   samples[16].speed++;
   samples[16].distance--;
   samples[32].distance++;
   const {changed,first}=checkTrackMania(report);
   assert.equal(changed,2);
+  assert.deepEqual(checkTrackMania(traced),checkTrackMania(report));
   assert.deepEqual(first,{timeMs:2240,expected:{speed:113,distance:38},actual:{speed:114,distance:37}});
   assert.throws(()=>checkTrackMania({...report,systemConfigSha256:"4".repeat(64)}),/recorded A01/);
   assert.throws(()=>checkTrackMania({...report,sha256:"5".repeat(64)}),/recorded A01/);
