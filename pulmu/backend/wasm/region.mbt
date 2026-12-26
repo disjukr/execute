@@ -674,11 +674,15 @@ pub fn emit(
   let c = Code::new(
     compact=true,
     epoch_global~,
-    leased=outline &&
-      short_access &&
-      shared &&
+    leased=shared &&
       versioned &&
-      blocks.length() >= 4,
+      (
+        (outline && short_access && blocks.length() >= 4) ||
+        (
+          split_repair &&
+          blocks.any(b => b.steps.any(step => step.x87 is Some(_)))
+        )
+      ),
     shared~,
     versioned~,
     paged~,

@@ -98,10 +98,28 @@ fn Code::fp_memory(
     }
     return
   }
+  // Validate a private translation for this operand. Crossings,
+  // aliasing writes and lost leases still need both page checks.
+  let fast = !c.short_access && c.leased
+  if fast {
+    c.value(FP_ADDRESS)
+    c.set(MOVE_ADDRESS)
+    c.private_address(width)
+    if write {
+      c.value(FP_BITS)
+      c.mem([0x3c, 0x3d, 0x3e, 0x37][width.ctz()], 0, 0)
+      c.lit(0UL)
+      c.set(ALIAS)
+    } else {
+      c.mem([0x31, 0x33, 0x35, 0x29][width.ctz()], 0, 0)
+      c.set(c.slot(FP_BITS))
+    }
+    c.private_slow()
+  }
   if c.batch || !c.shared {
     c.bank = translation_bank(step, id)
   }
-  c.map_operand(0, FP_ADDRESS, width, write, FP_POINTER)
+  c.map_operand(fast.to_int(), FP_ADDRESS, width, write, FP_POINTER)
   c.set(c.slot(FP_POINTER))
   if write {
     if c.shared {
@@ -124,6 +142,9 @@ fn Code::fp_memory(
       }
     }
     c.set(c.slot(FP_BITS))
+  }
+  if fast {
+    c.op(0x0b)
   }
 }
 
