@@ -1723,10 +1723,10 @@ export class PagedCpu {
       return;
     }
     this.#activate(base, region);
-    // A split can occur after several internal branches. Rebuild the
-    // same group of local entries together so that handling a split
-    // does not turn every remaining edge into a dispatcher transition.
-    const starts = split
+    // Keep the group intact for a split memory access. An x87 guard
+    // only invalidates the invoking entry. Leave unrelated starts in
+    // the original module, including their tier and direct edges.
+    const starts = split && expression === undefined
       ? [...region.entries.keys()].filter(key => region.entries.get(key) === entry)
       : [pc];
     const begin = performance.now();
