@@ -1,5 +1,19 @@
 // SPDX-License-Identifier: MIT
+import {execFileSync} from "node:child_process";
+import {join} from "node:path";
 import {PageSpace, READ, WRITE} from "../runtime/js/paged.mjs";
+
+let adapter;
+function cachedLookup(memory, part, tags, locks, lookup) {
+  if (part.map.size>256) throw Error("Too many mappings for a recording");
+  adapter ??= new WebAssembly.Module(execFileSync("wat2wasm",[
+    join(import.meta.dirname,"replay-cache.wat"),"--enable-memory64","--enable-threads",
+    "--enable-tail-call","-o","-",
+  ]));
+  const {page,allow}=new WebAssembly.Instance(adapter,{env:{memory,tags:BigInt(tags),locks,lookup}}).exports;
+  for(const [va,{cache}] of part.map) if (cache & 3) allow(va,BigInt(cache & 3));
+  return page;
+}
 
 // Leave the first 64 KiB for the CPU frame, translation tags and 256
 // versioned stripes. Reserve the optional 4 MiB index only for PE32.
@@ -27,30 +41,14 @@ export function memoryFor(module, part, longMode, mode, trace) {
   const calls = {read:0,write:0,fetch:0,walks:0};
   const page = space.page;
   if (cached) {
-    // Mirror pulmu_page in lib/process/pulmu-cpu.h. Only a mapping the
-    // process actually cached can fill a tag. Never promote a section or
-    // an executable write to a private translation.
+    // Only validation enters JS on misses. The timed CPU calls the
+    // same Wasm page walker as checked mode, behind the data tags.
     space.tagOffset = 2048;
-    const tags = new BigUint64Array(memory.buffer,space.tagOffset,64*3);
-    space.page = (va,access) => {
-      if (access !== READ && access !== WRITE) return page(va,access);
-      const base = BigInt.asUintN(64,va) & ~4095n;
-      const slot = Number(((base >> 12n) ^ (base >> 18n)) & 63n);
-      const tag = tags[slot];
-      if ((tag & ~3n) === base && (tag & BigInt(access))) return tags[slot+64];
-      if (trace) ++calls.walks;
-      const host = page(va,access);
-      if (host !== -1n) {
-        const bits = part.map.get(base)?.cache & 3;
-        if (bits & access) {
-          const stripe = ((host >> 12n) ^ (host >> 20n)) & 255n;
-          tags[slot+64] = host;
-          tags[slot+128] = config.lock + stripe*64n;
-          tags[slot] = base | BigInt(bits);
-        }
-      }
-      return host;
+    const lookup = !trace ? page : (va,access) => {
+      if (access === READ || access === WRITE) ++calls.walks;
+      return page(va,access);
     };
+    space.page = cachedLookup(memory,part,space.tagOffset,config.lock,lookup);
     if (low) space.lowPages = () => 65536n;
     // A single reader is eligible for the dispatcher's exclusive lease.
     // With two readers every access follows the synchronized path.

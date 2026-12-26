@@ -346,8 +346,10 @@ allow the dispatcher to claim the single reader. Both use the
 256 stripes. In PE32, only the recorded low-page entries allow direct
 access. A mapping certificate also covers the 14-byte instruction fetch
 suffix. The validation pass counts calls to the page service separately
-from actual page table walks. Timings include the JavaScript cost of
-rebuilding a tag on a miss. They cannot predict lock contention.
+from actual page table walks. The [replay adapter](bench/replay-cache.wat)
+uses WABT's `wat2wasm` to keep tag hits and fills inside Wasm during
+timing. Misses still use the test page table. Independent runs cannot
+predict lock contention.
 
 ```sh
 pnpm replay:pulmu --runtime build/pulmu-process --memory shared --rounds 12 --out build/shared.json build/unity-capture/segments
