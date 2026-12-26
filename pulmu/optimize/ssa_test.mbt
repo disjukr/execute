@@ -33,12 +33,30 @@ test "fully masked x87 arithmetic fuses logical rotations and preserves a checke
 }
 
 ///|
-test "masked x87 groups end before a new fault, a store or a changed control word" {
+test "masked x87 groups keep ordered reads and commit only the last store" {
+  // fild [rbx] / fmul st1 / fadd [rbx+4] / fstp [rbx+8] / fld1
+  let steps = sequence(b"\xdb\x03\xd8\xc9\xd8\x43\x04\xd9\x5b\x08\xd9\xe8")
+  for parts in [@optimize.baseline(steps), @optimize.optimize(steps)] {
+    let (end, body) = @optimize.masked_x87(steps, parts, 0).unwrap()
+    assert_eq(end, 4)
+    assert_eq(body.next, 10UL)
+    assert_false(body.nodes.any(n => n is (TrapIf(_, _) | CommitIf(_, _))))
+    assert_eq(body.nodes.filter(n => n is Check(_, _, _, false)).length(), 2)
+    assert_eq(body.nodes.filter(n => n is Load(_, 0, 4)).length(), 2)
+    assert_eq(body.nodes.filter(n => n is Check(_, _, _, true)).length(), 1)
+    assert_eq(body.stores.length(), 1)
+    assert_eq(body.stores[0].bytes, 4)
+    assert_true(
+      body.nodes[body.stores[0].address - @ir.SLOTS] is Check(_, 4, false, true),
+    )
+  }
+}
+
+///|
+test "masked x87 groups end before a changed control word or an unrelated suffix" {
   for
     code in [
-      b"\xd9\xe8\xd9\x03", // fld1 / fld dword [rbx]
-       b"\xd9\xe8\xd9\x1b", // fld1 / fstp dword [rbx]
-       b"\xd9\xe8\xdb\xe3", // fld1 / fninit
+      b"\xd9\xe8\xdb\xe3", // fld1 / fninit
        b"\xd9\xe8\xd9\x2b", // fld1 / fldcw [rbx]
        b"\xd9\xe8\xd9\xe0\x90", // an unrelated suffix in the second part
     ] {

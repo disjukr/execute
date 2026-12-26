@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// Fuse a run of x87 register calculations under one exception-mask
-/// guard. Only the leading instruction may read memory. All changes to
-/// the logical stack, physical tags, FIP, FDP and FOP are ordinary SSA
-/// assignments, including the contents of newly emptied registers.
+/// Fuse a run under one exception-mask guard. Reads keep their order.
+/// Only the last instruction may store, so a failed translation before
+/// commit can replay from the first instruction. Logical stack rotations,
+/// physical tags, FIP, FDP and FOP become ordinary SSA assignments.
 pub fn masked_x87(
   steps : Array[@ir.Step],
   parts : Array[Fragment],
@@ -20,7 +20,6 @@ pub fn masked_x87(
     guard !step.barrier &&
       !step.branches &&
       step.event is None &&
-      step.stores.is_empty() &&
       step.writes is [(@ir.FIP, _), ..] &&
       !step.writes.any(w => w.0 == @ir.FCW) &&
       (i == first || step.pc == steps[end - 1].next) else {
@@ -28,8 +27,6 @@ pub fn masked_x87(
     }
     if step.nodes.any(n => {
         match n {
-          Check(_, _, _, write) => write || i != first
-          Load(_, _, _) => i != first
           SkipIfZero(_, _) => true
           TrapIf(_, reason) => reason != 21
           _ => false
@@ -38,6 +35,9 @@ pub fn masked_x87(
       break
     }
     end += 1
+    if !step.stores.is_empty() {
+      break
+    }
   }
   guard end - start >= 2 else { return None }
   let inputs = FixedArray::make(@ir.SLOTS, any_bits)

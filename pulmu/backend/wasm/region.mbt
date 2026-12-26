@@ -1351,7 +1351,25 @@ pub fn emit(
             c.lit(63UL)
             c.op(0x52)
             c.replay_if(depth)
-            c.step(fused, depth, until - i)
+            if fused.nodes.any(n => n is Check(_, _, _, _)) {
+              // No architectural effects precede the final store.
+              // A fault in a later operand needs the state *after*
+              // earlier instructions. Replay from the group's PC so
+              // each successful instruction commits before the fault.
+              c.raw(b"\x02\x40\x02\x40")
+              c.step(fused, 0, until - i)
+              c.raw(b"\x0c\x01\x0b")
+              // An executable alias is reported after the store,
+              // register changes and retirement. Never replay it.
+              c.get(STOP)
+              c.lit(9UL)
+              c.op(0x52)
+              c.replay_if(depth + 1)
+              c.with_index(0x0c, depth + 1)
+              c.op(0x0b)
+            } else {
+              c.step(fused, depth, until - i)
+            }
             x87_groups += 1
             x87_steps += until - i
             processed = until
