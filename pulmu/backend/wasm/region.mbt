@@ -89,6 +89,19 @@ fn Code::step(
       continue
     }
     let node = step.nodes[i]
+    if grouped_reads && node is TrapIf(cond, 18) {
+      // The preceding POPs have not committed. Resolve a bad RET at
+      // its own PC by replaying the group as individual instructions.
+      self.value(cond)
+      self.raw(b"\x50\x45\x04\x40")
+      if self.held {
+        self.release()
+      }
+      self.replay(depth + 1)
+      self.op(0x0b)
+      i += 1
+      continue
+    }
     // Recheck the address after combining steps. A stack access or
     // any unrelated translation must still run its regular checks.
     if span is Some(field) &&

@@ -179,6 +179,7 @@ fn record_block(
             value
           }
         }
+        TrapIf(_, 18) if path => v.add(n)
         _ if pure_integer(n) => v.fold(n)
         _ => return Err(Effect)
       }

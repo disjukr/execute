@@ -54,6 +54,21 @@ fn register_transfer(cache_offset : Int32) -> Code {
     }
     c.spin(5, stamp=8)
     c.op(0x0b)
+    if direction == 3 {
+      // Read the target once under the lease or lock, before changing
+      // any registers. An invalid return must restart at the first POP.
+      c.get(6)
+      c.get(7)
+      c.op(0x7c)
+      c.mem(0x29, 0, 0)
+      c.set(26)
+      c.t_invalid_target64(26)
+      c.raw(b"\x04\x40")
+      c.with_index(0x23, MOVE_EXCLUSIVE)
+      c.raw(b"\x45\x04\x40")
+      c.unlock(5, scratch=8, stamp=8)
+      c.raw(b"\x0b\x42\x00\x0f\x0b")
+    }
     c.raw(b"\x03\x40")
     c.get(3)
     c.raw(b"\xa7\x41\x0f\x71")
@@ -98,8 +113,7 @@ fn register_transfer(cache_offset : Int32) -> Code {
     c.raw(b"\x50\x45\x0d\x00\x0b")
     if direction == 3 {
       c.transfer_slot(pc=true)
-      c.get(6)
-      c.mem(0x29, 0, 0)
+      c.get(26)
       c.mem(0x37, 3, 0)
     }
     c.with_index(0x23, MOVE_EXCLUSIVE)
@@ -148,6 +162,10 @@ fn Code::sample_transfer(c : Code, returning : Bool) -> Unit {
   }
   c.end_sample(word=5, generation=8)
   c.raw(b"\x45\x0d\x00")
+  if returning {
+    c.t_invalid_target64(26)
+    c.raw(b"\x04\x40\x42\x00\x0f\x0b")
+  }
   visit(fn(i) {
     c.get(0)
     c.get(3)

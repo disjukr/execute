@@ -163,11 +163,16 @@ fn lift_into(
       (next + delta.to_int64().reinterpret_as_uint64()) & mask(native),
     )
   }
-  fn stack_target(dest : Int32) -> Unit {
+  fn near_target(dest : Int32) -> Unit {
     if native == 32 {
       let bias = s.bin(Shr, CODE_SELECTORS, s.lit(32UL))
       let invalid = s.bin(Lt, s.lit(0xffffffffUL), s.bin(Add, dest, bias))
       ignore(s.node(TrapIf(invalid, 18)))
+    } else {
+      // Both canonical halves fit in one unsigned 48-bit range after
+      // biasing. Validate before CALL pushes or RET commits the pop.
+      let biased = s.bin(Add, dest, s.lit(0x800000000000UL))
+      ignore(s.node(TrapIf(s.bin(Shr, biased, s.lit(48UL)), 18)))
     }
   }
   match ins.op {
@@ -443,21 +448,23 @@ fn lift_into(
     }
     Call(delta) => {
       let dest = target(delta)
-      stack_target(dest)
+      near_target(dest)
       s.push(s.code_address(next), w / 8, native)
       s.put(PC, dest)
     }
     Indirect(src, call) => {
       let dest = s.read(src, w)
+      if call || native == 64 {
+        near_target(dest)
+      }
       if call {
-        stack_target(dest)
         s.push(s.code_address(next), w / 8, native)
       }
       s.put(PC, dest)
     }
     Ret(pop) => {
       let dest = s.pop(w / 8, pop, native)
-      stack_target(dest)
+      near_target(dest)
       s.put(PC, dest)
     }
     Push(src) => s.push(s.read(src, w), w / 8, native)

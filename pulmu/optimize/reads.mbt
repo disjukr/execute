@@ -112,6 +112,9 @@ pub fn record_span(
               stores += 1
             }
           }
+          // The template's RET still validates its stack operand
+          // independently after publishing any bound record stores.
+          TrapIf(_, 18) if !looping && @cfg.returns(s) => ()
           Check(_, _, _, _)
           | Assist(_, _, _, _, _, _, _)
           | FloatEval(_, _, _, _, _, _)
@@ -175,6 +178,9 @@ fn scalar_read(s : @ir.Step) -> Read? {
         }
         loaded = true
       }
+      // A final RET can guard its loaded target. A failed group
+      // replays from the first load to report the original fault PC.
+      TrapIf(_, 18) if loaded && @cfg.returns(s) => ()
       _ if pure_integer(node) => ()
       _ => return None
     }

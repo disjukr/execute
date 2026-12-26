@@ -242,6 +242,14 @@ fn Code::t_access(
 }
 
 ///|
+/// Test the same 48-bit canonical range as the lifted near transfer.
+fn Code::t_invalid_target64(c : Code, slot : Int32) -> Unit {
+  c.get(slot)
+  c.lit(0x800000000000UL)
+  c.raw(b"\x7c\x42\x30\x88\x50\x45")
+}
+
+///|
 fn Code::t_target32(c : Code, slot : Int32, slow : Int32) -> Unit {
   // The high dword holds the distance from the compatibility CS limit
   // to 2^32-1. On a fault the generated handler reports the exact PC.
@@ -459,6 +467,10 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
       c.t_read(@ir.SP)
       c.set(T_ADDR)
       c.t_access(false, slow, stack=true)
+      if op == @tape.RETURN {
+        c.t_invalid_target64(T_DATA)
+        c.with_index(0x0d, slow)
+      }
       c.get(FRAME)
       c.get(T_ADDR)
       c.t_operand(1)
@@ -488,6 +500,8 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
         c.t_get(8)
       }
       c.set(T_TARGET)
+      c.t_invalid_target64(T_TARGET)
+      c.with_index(0x0d, slow)
       if op == @tape.CALL || op == @tape.PUSH_IP || op == @tape.CALL_MEM {
         c.get(T_NEXT)
         c.set(T_DATA)

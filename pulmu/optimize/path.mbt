@@ -22,7 +22,8 @@ fn safe_steps(b : @cfg.Block) -> Bool {
       return false
     }
     for n in s.nodes {
-      guard pure_integer(n) || n is (Count(_, _) | ByteSwap(_, _)) else {
+      guard pure_integer(n) ||
+        n is (Count(_, _) | ByteSwap(_, _) | TrapIf(_, 18)) else {
         return false
       }
     }

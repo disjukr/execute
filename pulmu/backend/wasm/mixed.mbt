@@ -84,6 +84,16 @@ fn Code::mixed(
         c.op(0x7c)
       }
       _ if !checked => continue
+      TrapIf(cond, 18) => {
+        // Record paths have not published this trip's stores or
+        // registers. Release their stripe and retry the original head.
+        c.value(cond)
+        c.raw(b"\x50\x45\x04\x40")
+        c.unlock(LOCK_LOW)
+        c.with_index(0x0c, if stream { 3 } else { 1 })
+        c.op(0x0b)
+        continue
+      }
       Load(_, _, _) if reduction is Some(_) => c.get(CARRY_OUT)
       Load(ptr, offset, bytes) =>
         c.scalar_load(ptr, offset, bytes, aligned=plan.alignment >= bytes)

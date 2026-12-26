@@ -11,7 +11,9 @@ fn Code::integer_path(
   epoch : UInt64?,
 ) -> Unit {
   let s = path.step
-  let cycle = if path.repeats && path.guards.is_empty() {
+  let checked = !path.guards.is_empty() ||
+    s.nodes.any(n => n is TrapIf(_, 18))
+  let cycle = if path.repeats && !checked {
     @optimize.cycle(s)
   } else {
     None
@@ -28,12 +30,20 @@ fn Code::integer_path(
   c.lit(path.count.to_uint64())
   c.op(0x54)
   c.with_index(0x0d, levels - 1)
-  if path.guards.is_empty() {
+  if !checked {
     c.step(s, depth + levels, path.count, cycle~)
   } else {
     c.constants = Some(s.nodes)
     for i, node in s.nodes {
       if node is (Literal(_) | CodeAddress(_)) {
+        continue
+      }
+      if node is TrapIf(cond, 18) {
+        // Like a missed profile guard, an invalid near target must
+        // restart this trip before reporting the precise fault.
+        c.value(cond)
+        c.raw(b"\x50\x45")
+        c.with_index(0x0d, levels - 1)
         continue
       }
       let id = @ir.SLOTS + i
