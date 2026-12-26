@@ -545,9 +545,9 @@ fn Code::fp_commit(
       c.fp_image(i, id, live)
     }
   }
-  // Popping a register that was live on entry leaves its 80-bit
-  // image observable. Mark all such physical tags empty in one rotation.
-  let popped = stage.vacant & stage.occupied
+  // A register written by FST may have had any tag on entry. Only a
+  // cell proven empty on entry can skip the final empty tag write.
+  let popped = stage.vacant & stage.empty.lnot()
   if popped != 0 {
     c.value(@ir.FTW)
     c.lit((3 * popped).to_uint64() * 65537UL)

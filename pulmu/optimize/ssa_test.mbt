@@ -104,10 +104,18 @@ test "binary32 x87 expressions preserve only the last rounding direction" {
   ).unwrap()
   assert_eq(n, 2)
   assert_true(rounded.stages[0].exit is Rounded(2, _, 0, 1))
+  // The two transfers can run separately, but never across FLDCW.
+  let changed = sequence(b"\xd9\x03\xd9\x2b\xd9\x1b")
+  for parts in [@optimize.baseline(changed), @optimize.optimize(changed)] {
+    let (load, _) = @optimize.single_x87(changed, parts, 0).unwrap()
+    assert_eq(load, 1)
+    assert_true(@optimize.single_x87(changed, parts, 1) is None)
+    let (store, _) = @optimize.single_x87(changed, parts, 2).unwrap()
+    assert_eq(store, 3)
+  }
   for
     bytes in [
-      b"\xd9\x03\xd9\x2b\xd9\x1b", // control word changed
-       b"\xd9\x03\xdb\x3b", // extended store
+      b"\xd9\x03\xdb\x3b", // extended store
        b"\xd9\x03\xd9\xf2\xd9\x1b", // tangent
        b"\xd9\x03\xd9\xc7\xd9\x1b", // a live source overlaps a push
     ] {
@@ -116,6 +124,32 @@ test "binary32 x87 expressions preserve only the last rounding direction" {
       @optimize.single_x87(steps, @optimize.baseline(steps), 0) is None,
     )
   }
+}
+
+///|
+test "x87 transfers across integer instructions and overwriting empty stack cells" {
+  for long_mode in [false, true] {
+    let steps = sequence(b"\xd9\x03\x90\xd9\x5b\x04\x90\xdd\xd8", long_mode~)
+    for parts in [@optimize.baseline(steps), @optimize.optimize(steps)] {
+      for i in [0, 2, 4] {
+        let (next, expr) = @optimize.single_x87(steps, parts, i).unwrap()
+        assert_eq(next, i + 1)
+        assert_false(expr.stages[0].arithmetic)
+        if i == 4 {
+          assert_eq(expr.stages[0].occupied, 1)
+          assert_eq(expr.values.length(), 0)
+        }
+      }
+    }
+  }
+  let steps = sequence(b"\xdd\xd9\xdd\xd8")
+  let (_, p) = @optimize.single_x87(steps, @optimize.baseline(steps), 0).unwrap()
+  let s = p.stages[0]
+  assert_eq(s.occupied, 1)
+  assert_eq(s.empty, 0)
+  assert_eq(s.vacant, 5)
+  assert_eq(s.slots[1], 0)
+  assert_eq(s.height, -2)
 }
 
 ///|

@@ -147,6 +147,21 @@ fn Stack::argument(s : Stack, step : @ir.Step, arg : @x86.FloatArg) -> Int32 {
 }
 
 ///|
+fn single_transfer(step : @ir.Step) -> Bool {
+  match step.x87 {
+    Some(
+      (
+        Load(Real(_, @fp.F32))
+        | Store(Real(_, @fp.F32), _, false)
+        | Store(Stack(_), true, false),
+        _,
+      ),
+    ) => true
+    _ => false
+  }
+}
+
+///|
 /// A final arithmetic result needs its own C1. Earlier results can
 /// omit the direction when a later instruction will overwrite it.
 /// Arithmetic requires PE to be sticky at run time.
@@ -156,10 +171,12 @@ pub fn single_x87(
   first : Int32,
   x87~ : Map[UInt64, Int32]? = None,
 ) -> (Int32, SingleExpression)? {
-  guard first >= 0 && first + 1 < parts.length() else { return None }
+  guard first >= 0 && first < parts.length() else { return None }
   let start = parts[first].start
-  guard steps[start].x87
-    is Some((Load(_) | Sign(_) | Exchange(_) | Arithmetic(_, _, _, _, _), _)) else {
+  guard steps[start].x87 is Some((initial, _)) else { return None }
+  let entry = start == 0 || steps[start - 1].x87 is None
+  guard initial is (Load(_) | Sign(_) | Exchange(_) | Arithmetic(_, _, _, _, _)) ||
+    (entry && initial is Store(_, _, false)) else {
     return None
   }
   let s : Stack = {
@@ -231,10 +248,21 @@ pub fn single_x87(
         }
         Rounded(id, kind, left, right)
       }
+      Store(Stack(0), true, false) => {
+        // A pop to itself exposes the old physical image, even when
+        // the input cannot be represented as a binary32.
+        guard s.pop_value() else { break }
+        Finish
+      }
       Store(Stack(j), pop, false) => {
-        let cell = s.slot(j)
         let a = s.read(0)
-        guard cell >= 0 && a >= 0 else { break }
+        guard a >= 0 else { break }
+        // FST only reads ST0. Its destination may be empty on entry
+        // or may have just been popped by an earlier stage.
+        let cell = (j - s.height) & 7
+        let bit = 1 << (2 * cell)
+        s.live = s.live | bit
+        s.vacant = s.vacant & bit.lnot()
         s.slots[cell] = a
         if pop && !s.pop_value() {
           break
@@ -292,7 +320,15 @@ pub fn single_x87(
   }
   guard !stages.is_empty() else { return None }
   let last = stages[stages.length() - 1]
-  guard last.count >= 2 else { return None }
+  // Keep an unsupported or profiled-out run together for masked_x87.
+  // Isolated transfers need no arithmetic precision or sticky PE guard.
+  if last.count == 1 {
+    guard entry &&
+      (start + 1 == steps.length() || steps[start + 1].x87 is None) &&
+      single_transfer(steps[start]) else {
+      return None
+    }
+  }
   while s.values.length() > last.limit {
     ignore(s.values.pop())
   }
