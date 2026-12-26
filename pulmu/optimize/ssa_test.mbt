@@ -72,13 +72,14 @@ test "binary32 x87 expressions close only at a precise C1 replacement" {
   let steps = sequence(b"\xd9\x03\xd9\x43\x04\xde\xc9\xd9\x5b\x08")
   let (end, plan) = @optimize.single_x87(steps, @optimize.baseline(steps), 0).unwrap()
   assert_eq(end, 4)
-  assert_eq(plan.empty, 0xf000)
-  assert_eq(plan.occupied, 0)
-  assert_true(plan.arithmetic)
+  let stage = plan.stages[0]
+  assert_eq(stage.empty, 0xf000)
+  assert_eq(stage.occupied, 0)
+  assert_true(stage.arithmetic)
   assert_eq(plan.values.length(), 3)
-  assert_eq(plan.slots[7], 2)
-  assert_eq(plan.slots[6], 1)
-  assert_true(plan.exit is Write(_, _, 2))
+  assert_eq(stage.slots[7], 2)
+  assert_eq(stage.slots[6], 1)
+  assert_true(stage.exit is Write(_, _, 2))
   for
     bytes in [
       b"\xd9\x03\xd8\xc9", // arithmetic C1 exposed

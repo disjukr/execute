@@ -258,7 +258,7 @@ fn Code::fp_result(c : Code, i : Int32, v : @optimize.SingleValue) -> Unit {
 /// Rotate the physical tag bits into the incoming logical order once.
 /// A 3 denotes an empty cell, so both bits must be set for each push
 /// and at least one must be clear for each live input.
-fn Code::fp_guard(c : Code, plan : @optimize.SingleExpression) -> Unit {
+fn Code::fp_guard(c : Code, plan : @optimize.SingleStage) -> Unit {
   c.value(@ir.FCW)
   c.lit(if plan.arithmetic { 0xf3fUL } else { 0x3fUL })
   c.op(0x83)
@@ -374,66 +374,120 @@ fn Code::fp_compare(
 }
 
 ///|
-/// Each guard branches to the same replay exit. No path out of the
-/// expression after the store can take it, even for a code alias.
-fn Code::fp_expression(
+fn Code::fp_commit(
   c : Code,
-  plan : @optimize.SingleExpression,
-  count : Int32,
-  depth : Int32,
+  stage : @optimize.SingleStage,
+  address : Int32?,
 ) -> Unit {
-  c.held = false
-  c.vector_count = 0
-  c.raw(b"\x02\x40\x02\x40")
-  c.fp_guard(plan)
-  let mut memory = false
-  for i, v in plan.values {
-    c.fp_result(i, v)
-    if v is Memory(_, _, _) {
-      memory = true
-    }
-  }
-  match plan.exit {
-    Write(addr, fmt, id) => {
-      if fmt == @fp.F64 {
-        c.fp_number(id)
-        c.raw(b"\xbb\xbd")
-      } else {
-        c.value(FP_VALUE + id)
-      }
-      c.set(c.slot(FP_BITS))
-      c.fp_memory(plan.last, addr, fmt, true)
-      memory = true
-    }
-    Test(left, right, integer) => c.fp_compare(left, right, integer)
-    Pop => ()
-  }
-  if !(plan.exit is Test(_, _, false)) {
+  if !(stage.exit is Test(_, _, false)) {
     c.value(@ir.FSW)
     c.lit(0xfdffUL)
     c.op(0x83)
     c.set(VALUE + @ir.FSW)
   }
-  for i, id in plan.slots {
+  for i, id in stage.slots {
     if id >= 0 {
-      c.fp_image(i, id, (plan.empty & (1 << (2 * i))) == 0)
+      let live = i >= 8 - stage.height || (stage.empty & (1 << (2 * i))) == 0
+      c.fp_image(i, id, live)
     }
   }
-  if memory {
-    c.value(FP_ADDRESS)
+  if stage.height != 0 {
+    // Only an intermediate exit can still have temporary pushes.
+    // Update the physical tags before changing TOP. Include all empty
+    // cells in the logical rotation just as an individual push would.
+    let rotate = Array::makei(16, i => {
+      (@ir.ST + i, @ir.ST + ((i - 2 * stage.height) & 15))
+    })
+    c.assign(rotate)
+    c.value(@ir.FSW)
+    c.lit(0xc7ffUL)
+    c.op(0x83)
+    c.value(@ir.FSW)
+    c.lit(stage.height.to_uint64() << 11)
+    c.op(0x7d)
+    c.lit(0x3800UL)
+    c.raw(b"\x83\x84")
+    c.set(VALUE + @ir.FSW)
+  }
+  if address is Some(a) {
+    c.value(a)
     c.set(VALUE + @ir.FDP)
   }
-  c.address(plan.last.pc)
+  c.address(stage.last.pc)
   c.set(VALUE + @ir.FIP)
-  c.lit(plan.opcode.to_uint64())
+  c.lit(stage.opcode.to_uint64())
   c.set(VALUE + @ir.FOP)
-  c.address(plan.last.next)
+  c.address(stage.last.next)
   c.set(VALUE + @ir.PC)
-  c.retire(count)
-  if plan.exit is Write(_, _, _) {
-    c.check_alias(depth + 2)
+  c.retire(stage.count)
+}
+
+///|
+/// Each store ends one stage. Continue with locals alone on success.
+/// The failure edge restores exactly the last completed stage, including
+/// its FDP and popped images. An executable alias returns immediately.
+fn Code::fp_expression(
+  c : Code,
+  plan : @optimize.SingleExpression,
+  depth : Int32,
+) -> Unit {
+  c.held = false
+  c.vector_count = 0
+  let last = plan.stages.length() - 1
+  let saved = FP_VALUE + plan.values.length()
+  let changed = saved + 1
+  c.raw(b"\x02\x40\x02\x40")
+  c.fp_guard(plan.stages[last])
+  let mut first = 0
+  let mut memory = None
+  for k, stage in plan.stages {
+    for i = first; i < stage.limit; i = i + 1 {
+      let v = plan.values[i]
+      c.fp_result(i, v)
+      if v is Memory(_, _, _) {
+        memory = Some(FP_ADDRESS)
+      }
+    }
+    first = stage.limit
+    match stage.exit {
+      Write(addr, fmt, id) => {
+        if fmt == @fp.F64 {
+          c.fp_number(id)
+          c.raw(b"\xbb\xbd")
+        } else {
+          c.value(FP_VALUE + id)
+        }
+        c.set(c.slot(FP_BITS))
+        c.fp_memory(stage.last, addr, fmt, true)
+        memory = Some(FP_ADDRESS)
+      }
+      Test(left, right, integer) => c.fp_compare(left, right, integer)
+      Pop => ()
+    }
+    if k != last {
+      c.raw(b"\x02\x40")
+      c.value(FP_ADDRESS)
+      c.set(c.slot(saved))
+      c.get(ALIAS)
+      c.tee(c.slot(changed))
+      c.raw(b"\x50\x45\x0d\x00")
+    }
   }
-  c.raw(b"\x0c\x01\x0b")
+  let final_stage = plan.stages[last]
+  c.fp_commit(final_stage, memory)
+  if final_stage.exit is Write(_, _, _) {
+    c.check_alias(depth + last + 2)
+  }
+  c.with_index(0x0c, last + 1)
+  for i = last - 1; i >= 0; i = i - 1 {
+    c.op(0x0b)
+    c.fp_commit(plan.stages[i], Some(saved))
+    c.value(changed)
+    c.set(ALIAS)
+    c.check_alias(depth + i + 2)
+    c.replay(depth + i + 2)
+  }
+  c.op(0x0b)
   c.replay(depth + 1)
   c.op(0x0b)
 }

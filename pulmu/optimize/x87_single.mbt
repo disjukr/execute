@@ -22,6 +22,16 @@ pub(all) enum SingleExit {
 ///|
 pub(all) struct SingleExpression {
   values : Array[SingleValue]
+  stages : Array[SingleStage]
+}
+
+///|
+/// A store is externally visible as soon as it succeeds. Keep the SSA
+/// names at that boundary for a later guard exit or a code-alias exit.
+pub(all) struct SingleStage {
+  count : Int32
+  height : Int32
+  limit : Int32
   // SSA index of the most recent write, including a popped slot.
   slots : FixedArray[Int32]
   empty : Int32
@@ -124,26 +134,31 @@ pub fn single_x87(
     occupied: 0,
     arithmetic: false,
   }
+  let stages : Array[SingleStage] = []
+  let mut complete = 0
   for i = first; i < parts.length() && i < first + 12; i = i + 1 {
     let index = start + i - first
     let part = parts[i]
-    guard part.start == index && part.end == index + 1 else { return None }
+    guard part.start == index && part.end == index + 1 else { break }
     let step = steps[index]
     guard !step.barrier &&
       !step.branches &&
       step.event is None &&
       (i == first || step.pc == steps[index - 1].next) &&
       step.x87 is Some((op, opcode)) else {
-      return None
+      break
+    }
+    if s.height == 0 && !(op is Load(_)) {
+      break
     }
     let exit = match op {
       Load(arg) => {
         let v = s.argument(step, arg)
-        guard v >= 0 && s.height < 8 else { return None }
+        guard v >= 0 && s.height < 8 else { break }
         s.height += 1
         let cell = 8 - s.height
         let mask = 3 << (2 * cell)
-        guard (mask & s.occupied) == 0 else { return None }
+        guard (mask & s.occupied) == 0 else { break }
         s.empty = s.empty | mask
         s.slots[cell] = v
         continue
@@ -151,14 +166,14 @@ pub fn single_x87(
       Exchange(j) => {
         let a = s.read(0)
         let b = s.read(j)
-        guard a >= 0 && b >= 0 else { return None }
+        guard a >= 0 && b >= 0 else { break }
         s.slots[s.slot(0)] = b
         s.slots[s.slot(j)] = a
         continue
       }
       Sign(abs) => {
         let a = s.read(0)
-        guard a >= 0 else { return None }
+        guard a >= 0 else { break }
         s.slots[s.slot(0)] = s.append_value(Sign(a, abs))
         continue
       }
@@ -166,20 +181,20 @@ pub fn single_x87(
         is (@fp.ADD | @fp.SUB | @fp.MUL | @fp.DIV | @fp.SQRT) => {
         let a = s.read(dst)
         let b = s.argument(step, arg)
-        guard a >= 0 && b >= 0 else { return None }
+        guard a >= 0 && b >= 0 else { break }
         s.arithmetic = true
         let (left, right) = if reverse { (b, a) } else { (a, b) }
         s.slots[s.slot(dst)] = s.append_value(Calculate(kind, left, right))
         if pop {
           s.height -= 1
-          guard s.height > 0 else { return None }
+          guard s.height > 0 else { break }
         }
         continue
       }
       Store(Stack(j), pop, false) => {
         let cell = s.slot(j)
         let a = s.read(0)
-        guard cell >= 0 && a >= 0 else { return None }
+        guard cell >= 0 && a >= 0 else { break }
         s.slots[cell] = a
         if pop {
           s.height -= 1
@@ -189,34 +204,50 @@ pub fn single_x87(
         }
         Pop
       }
-      Store(Real(_, fmt), true, false) if fmt is (@fp.F32 | @fp.F64) => {
+      Store(Real(_, fmt), pop, false) if fmt is (@fp.F32 | @fp.F64) => {
         let addr = data_address(step)
-        guard s.height == 1 && addr >= 0 else { return None }
-        Write(addr, fmt, s.read(0))
+        guard s.height > 0 && addr >= 0 else { break }
+        let v = s.read(0)
+        if pop {
+          s.height -= 1
+        }
+        Write(addr, fmt, v)
       }
       Compare(arg, n, _, integer) => {
         let a = s.read(0)
         let b = s.argument(step, arg)
-        guard s.height == n && a >= 0 && b >= 0 else { return None }
+        guard s.height == n && a >= 0 && b >= 0 else { break }
+        s.height = 0
         Test(a, b, integer)
       }
-      _ => return None
+      _ => break
     }
-    return Some(
-      (
-        i + 1,
-        {
-          values: s.values,
-          slots: s.slots,
-          empty: s.empty,
-          occupied: s.occupied,
-          arithmetic: s.arithmetic,
-          exit,
-          last: step,
-          opcode,
-        },
-      ),
-    )
+    stages.push({
+      count: i + 1 - first,
+      height: s.height,
+      limit: s.values.length(),
+      slots: s.slots.copy(),
+      empty: s.empty,
+      occupied: s.occupied,
+      arithmetic: s.arithmetic,
+      exit,
+      last: step,
+      opcode,
+    })
+    if s.height == 0 {
+      complete = stages.length()
+    }
+    if !(exit is Write(_, _, _)) || stages.length() == 4 {
+      break
+    }
   }
-  None
+  guard complete > 0 else { return None }
+  while stages.length() > complete {
+    ignore(stages.pop())
+  }
+  let last = stages[complete - 1]
+  while s.values.length() > last.limit {
+    ignore(s.values.pop())
+  }
+  Some((first + last.count, { values: s.values, stages, }))
 }

@@ -1345,7 +1345,7 @@ pub fn emit(
             known is None &&
             block.steps[fragment.start].x87 is Some((Load(_), _)) &&
             @optimize.single_x87(block.steps, parts, i) is Some((until, plan)) {
-            c.fp_expression(plan, until - i, depth)
+            c.fp_expression(plan, depth)
             x87_groups += 1
             x87_steps += until - i
             single_groups += 1
