@@ -22,6 +22,7 @@ priv struct Snapshot {
   // Snapshot ownership bounds the references and keeps them acyclic.
   ready : FixedArray[Block?]
   mut retained : Int32
+  mut hand : Int32
   mut x87 : Map[Int32, Int32]?
   operands : Map[Int32, FixedArray[UInt64]]
 }
@@ -99,6 +100,7 @@ pub fn keep_page(
     groups: FixedArray::make(32, None),
     ready: FixedArray::make(256, None),
     retained: 0,
+    hand: 0,
     x87: None,
     operands: {},
   })
@@ -127,32 +129,61 @@ fn Snapshot::block(self : Snapshot, offset : Int32) -> Block? {
 }
 
 ///|
-/// Many interior entries can describe the same long suffix. Limit
-/// cached tapes to one instruction per page byte. The previous tape
-/// has been released by finish() before we start preparing another.
-/// Keep the profile and the bound operands, each already
-/// bounded by the number of distinct entry addresses.
-fn Snapshot::release_tapes(self : Snapshot) -> Unit {
+/// Two offsets can hash to the same ready slot. Evict only its owner.
+fn Snapshot::forget_ready(self : Snapshot, pc : UInt64) -> Unit {
+  let slot = ready_slot(pc.to_int())
+  if self.ready[slot] is Some(block) && block.pc == pc {
+    self.ready[slot] = None
+  }
+}
+
+///|
+/// Overlapping entries can retain many copies of a suffix. Reclaim
+/// single-use tapes first, then short-lived ones and finally even
+/// pending or frequently executed tapes if a long suffix needs them.
+/// Visit cells, branch histories and bound operands stay live. The
+/// last borrowed stream has already been released by finish().
+fn Snapshot::make_room(self : Snapshot, size : Int32) -> Unit {
   let empty : FixedArray[UInt64] = []
-  for group in self.groups {
-    if group is Some(g) {
-      for item in g {
-        if item is Some(block) {
-          block.stream = 0UL
-          block.words = empty
-          block.batch = None
+  let limit = 4096 - size
+  // Reclaim a little slack on the cold pass. Only reclaim hot tapes
+  // when necessary. Rotate among allocated groups without a hit cost.
+  for pass in 0..<3 {
+    let goal = if pass == 0 { limit.min(3584) } else { limit }
+    for _ in 0..<32 {
+      let index = self.hand
+      self.hand = (index + 1) & 31
+      guard self.groups[index] is Some(group) else { continue }
+      for item in group {
+        guard item is Some(b) && b.words.length() != 0 else { continue }
+        let visits = b.count.val
+        if pass < 2 &&
+          (
+            visits == COMPILING ||
+            visits >= (if pass == 0 { 2 } else { PREPARE_AFTER })
+          ) {
+          continue
+        }
+        self.forget_ready(b.pc)
+        self.retained -= b.size.to_int()
+        b.stream = 0UL
+        b.words = empty
+        b.batch = None
+        if self.retained <= goal {
+          return
         }
       }
     }
+    if self.retained <= limit {
+      return
+    }
   }
-  self.ready.fill(None)
-  self.retained = 0
 }
 
 ///|
 fn Snapshot::remember(self : Snapshot, offset : Int32, block : Block) -> Unit {
   if self.retained + block.size.to_int() > 4096 {
-    self.release_tapes()
+    self.make_room(block.size.to_int())
   }
   self.retained += block.size.to_int()
   let slot = offset >> 7

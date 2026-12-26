@@ -70,7 +70,7 @@ fn Entry::release(self : Entry) -> Unit {
 
 ///|
 fn Snapshot::discard(self : Snapshot, offset : Int32) -> Unit {
-  self.ready[ready_slot(offset)] = None
+  self.forget_ready(self.base + offset.to_uint64())
   if self.groups[offset >> 7] is Some(g) {
     if g[offset & 127] is Some(b) && b.words.length() > 0 {
       self.retained -= b.size.to_int()
