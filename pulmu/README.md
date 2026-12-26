@@ -299,6 +299,45 @@ It excludes shared guest RAM, JavaScript objects and browser-generated
 machine code. A page sweep can lower `prepared` and `decoded` without
 shrinking the underlying linear memory.
 
+### Dispatch and register passing
+
+```sh
+node dev/bench-pulmu-links.mjs --runtime build/pulmu-process --verify
+node dev/bench-pulmu-links.mjs --runtime build/pulmu-process --verify --jit
+node dev/bench-pulmu-links.mjs --runtime build/pulmu-process --rounds 15 > build/links.json
+node dev/bench-pulmu-links.mjs --runtime build/pulmu-process --rounds 15 --reverse > build/links-reverse.json
+node dev/bench-pulmu-links.mjs --runtime build/pulmu-process --jit > build/links-jit.json
+```
+
+This V8 experiment needs `wat2wasm`. It runs the packaged dispatcher with
+2 to 64 separate Wasm modules. Each implements one AMD64 `LOOP`. Every
+other edge has a known successor. The control returns to the dispatcher
+after each instruction. The next two variants use an imported call or
+`return_call`, saving the full state required by the example. `carry`
+skips the intermediate PC and stop reason stores. `live` also passes RCX
+in the spare argument of the dedicated successor entry. All external
+entries keep the common five-argument ABI.
+
+`--verify` runs a separate untimed check with dispatch counters. It
+asserts the exact number of calls from the dispatcher for each working
+and invalid link. Runs without this flag disable the counters.
+
+Each configuration checks short budgets, an invalid link, a stale epoch
+and the final fallthrough before timing. The JSON includes individual
+samples, median nanoseconds per instruction, median absolute deviation
+and ratios paired with the dispatcher. `--reverse` reverses the order of
+module counts. This isolates a favorable case for direct calls. It omits
+the cost of discovering, installing and invalidating links in a game.
+
+`--jit` runs the same instructions through the packaged Tier 1 compiler.
+It compares one entry per module, a separate Wasm wrapper that calls a
+pair of existing modules directly, one JIT body per pair, and one JIT
+body for the whole loop. The wrapper checks the committed PC, budget,
+stop reason, link validity and live epoch. The two merged layouts check
+short budgets and final state within the same immutable code page.
+JSON records the number of bodies and wrappers and the sum of their
+Wasm byte lengths. Repeat with `--reverse` to check for order effects.
+
 ### Save and replay guest instructions
 
 A local capture runs a short prefix in the generated Tier 0 interpreter,
