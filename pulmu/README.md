@@ -49,15 +49,16 @@ modes at each supported precision.
 
 Run `node --test lib/tests/pulmu-sse.mjs` from the repository root.
 The test covers packed single and double addition, subtraction,
-multiplication, division and square root. It checks every destination
-lane, the unchanged source, MXCSR and instruction completion in i386
+multiplication, division and square root, plus COMI and UCOMI at both
+precisions. It checks destination lanes, the unchanged source, MXCSR,
+the six comparison flags and instruction completion in i386
 and AMD64 mode. The digest includes each input and its expected output.
 Cases cover all four rounding modes, both states of the precision flag,
 denormals-are-zero, flush-to-zero and competing exceptions within a lane.
 
 For a record-by-record comparison, compile the optional
 [SSE helper](../lib/tests/fixtures/sse-native.c) on x86-64. It selects
-one of ten fixed instructions, masks hardware traps and restores MXCSR
+one of fourteen fixed instructions, masks hardware traps and restores MXCSR
 before writing each response. The normal test uses the saved digests.
 
 ```powershell

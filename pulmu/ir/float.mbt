@@ -72,15 +72,29 @@ fn Step::compare_float(
   } else {
     unordered
   }
-  ignore(
-    s.node(
-      TrapIf(s.bin(And, invalid, s.bin(Xor, s.lit(1UL), s.bit(MXCSR, 7))), 19),
-    ),
+  // A NaN outranks a denormal operand. With DAZ, either sign of
+  // a subnormal compares as zero and cannot raise DE.
+  let one = s.lit(1UL)
+  let limit = s.lit(if w == 32 { 0x007fffffUL } else { 0x000fffffffffffffUL })
+  fn subnormal(v : Int32) -> Int32 {
+    s.bin(Lt, s.bin(Sub, s.trim(v, w - 1), one), limit)
+  }
+  let da = subnormal(a)
+  let db = subnormal(b)
+  let daz = s.bit(MXCSR, 6)
+  let de = s.bin(
+    And,
+    s.bin(Or, da, db),
+    s.bin(Xor, one, s.bin(Or, daz, unordered)),
   )
-  s.put(MXCSR, s.bin(Or, MXCSR, invalid))
+  let raised = s.bin(Or, invalid, s.bin(Shl, de, one))
+  s.sse_status(raised)
+  s.finish_sse()
+  let x = s.node(Select(s.bin(And, da, daz), s.lit(0UL), a))
+  let y = s.node(Select(s.bin(And, db, daz), s.lit(0UL), b))
   s.put(PF, unordered)
-  s.put(ZF, s.bin(Or, unordered, s.node(FloatBinary(Predicate(0), w, a, b))))
-  s.put(CF, s.bin(Or, unordered, s.node(FloatBinary(Predicate(1), w, a, b))))
+  s.put(ZF, s.bin(Or, unordered, s.node(FloatBinary(Predicate(0), w, x, y))))
+  s.put(CF, s.bin(Or, unordered, s.node(FloatBinary(Predicate(1), w, x, y))))
   for f in [OF, AF, SF] {
     s.put(f, s.lit(0UL))
   }
