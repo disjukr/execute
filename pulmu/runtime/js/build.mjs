@@ -106,8 +106,13 @@ function inlineModule(file) {
   return read(join(root, file)).replace(/^import .*;\r?$/gm, "").replace(/^export /gm, "");
 }
 
+// Both classic workers start with the same scheduling and sharing code.
+// Development launches can update this prefix without rebuilding Windows.
+export const workerStart = "// Begin Pulmu worker modules\n";
+export const workerEnd = "\n// End Pulmu worker modules";
+
 export function pulmuWorkerSources() {
-  return pulmuWorkerModules.map(inlineModule).join("\n");
+  return workerStart + pulmuWorkerModules.map(inlineModule).join("\n") + workerEnd;
 }
 
 export function pulmuRunnerSources(processImage) {

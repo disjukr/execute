@@ -14,7 +14,7 @@ import {blenderInputs,mesaFiles} from "./windows-blender.mjs";
 import {godotInputs} from "./windows-godot.mjs";
 import {helltakerInputs} from "./windows-helltaker.mjs";
 import {liveCpuAssets,tier1Assets} from "./pulmu-live.mjs";
-import {pulmuCompilerSection} from "../pulmu/runtime/js/build.mjs";
+import {pulmuCompilerSection,pulmuWorkerSources,workerStart,workerEnd} from "../pulmu/runtime/js/build.mjs";
 import {parseWindowsTestArgs,windowsTestPort,windowsTestRuntime,windowsTestUrl} from "./windows-test-runtime.mjs";
 
 test("Windows launchers share one runtime and forward automatic promotion overrides",()=>{
@@ -371,6 +371,7 @@ test("a live CPU launch keeps matching packs and isolates a changed compiler fro
   file("demo/demo.js");
   file("assets/run.js","old");
   file("assets/pulmu-compiler-worker.js","old");
+  file("assets/process-worker.js","old");
   const js=file("assets/server-worker.js","const pulmuManifest = {pages:{old:1}};");
   const wasm=file("assets/process.wasm",empty);
   const load=compiler=>liveCpuAssets(root,()=>compiler,()=>{});
@@ -399,6 +400,37 @@ test("a live CPU launch keeps matching packs and isolates a changed compiler fro
   }
   assert.deepEqual(readFileSync(wasm),original);
   assert.equal(readFileSync(js,"utf8"),"const pulmuManifest = {pages:{old:1}};");
+});
+
+test("live CPU updates both worker prefixes and leaves host code and packaged files intact",t=>{
+  const {root,file}=setup(t);
+  const empty=Buffer.from("0061736d01000000","hex");
+  const changed=Buffer.concat([empty,Buffer.from("00020141","hex")]);
+  file("assets/process.wasm",Buffer.concat([empty,pulmuCompilerSection(empty)]));
+  const old=workerStart+"const old = 1;"+workerEnd;
+  const host="\nconst pulmuManifest = {pages:{old:1}};";
+  const process="\n// process code";
+  const server=file("assets/server-worker.js",old+host);
+  const client=file("assets/process-worker.js",old+process);
+  const load=compiler=>liveCpuAssets(root,()=>compiler,()=>{});
+  const current=pulmuWorkerSources();
+  for (const compiler of [empty,changed]) {
+    const assets=load(compiler);
+    const suffix=compiler===empty?"":"\ndelete pulmuManifest.pages;\n";
+    assert.equal(assets.get("server-worker.js").toString(),current+host+suffix);
+    assert.equal(assets.get("process-worker.js").toString(),current+process);
+  }
+  assert.equal(readFileSync(server,"utf8"),old+host);
+  assert.equal(readFileSync(client,"utf8"),old+process);
+  file("assets/process-worker.js",current+process);
+  assert(!load(empty).has("process-worker.js"));
+  for (const name of ["server-worker.js","process-worker.js"]) {
+    for (const broken of [workerStart,workerStart+old,old+workerEnd,"old"]) {
+      file("assets/"+name,broken);
+      assert.throws(()=>load(empty),/worker boundary/);
+    }
+    file("assets/"+name,old);
+  }
 });
 
 test("a repeat launch can change a registered asset on the same origin",async t=>{

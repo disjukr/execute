@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import {lstatSync,readFileSync,realpathSync} from "node:fs";
 import {join} from "node:path";
-import {buildPulmuCompiler,pulmuCompilerSection,pulmuRunnerSources} from "../pulmu/runtime/js/build.mjs";
+import {buildPulmuCompiler,pulmuCompilerSection,pulmuRunnerSources,
+  pulmuWorkerSources,workerStart,workerEnd} from "../pulmu/runtime/js/build.mjs";
 
 function asset(runtime,name) {
   const file=join(runtime,"assets",name);
@@ -57,13 +58,26 @@ export function liveCpuAssets(runtime,compile=buildPulmuCompiler,log=console.log
   const image=changed ? Buffer.concat([original.subarray(0,-trailer.length),pulmuCompilerSection(compiler)]) : original;
   const assets=new Map([["process.wasm",image]]);
   for (const [name,source] of Object.entries(pulmuRunnerSources(image))) assets.set(name,Buffer.from(source));
+  const server=asset(runtime,"server-worker.js");
+  const workers=[["server-worker.js",server],["process-worker.js",asset(runtime,"process-worker.js")]];
+  if (workers.some(([,src])=>src.includes(workerStart)||src.includes(workerEnd))) {
+    const shared=Buffer.from(pulmuWorkerSources());
+    for (const [name,src] of workers) {
+      const end=src.indexOf(workerEnd);
+      if (end<workerStart.length || src.lastIndexOf(workerStart)!==0 ||
+          src.lastIndexOf(workerEnd)!==end) throw Error("Invalid Pulmu worker boundary in "+name);
+      const n=end+workerEnd.length;
+      if (!src.subarray(0,n).equals(shared))
+        assets.set(name,Buffer.concat([shared,src.subarray(n)]));
+    }
+  }
   if (changed) {
     // Old DLL code could contain precisely the bug under test. Remove
     // its page routes before the classic worker handles the first launch.
     // The process digest already separates the persistent tier-2 cache.
-    const server=asset(runtime,"server-worker.js");
     if (!server.includes("const pulmuManifest = ")) throw Error("Missing Pulmu page manifest.");
-    assets.set("server-worker.js",Buffer.concat([server,Buffer.from("\ndelete pulmuManifest.pages;\n")]));
+    assets.set("server-worker.js",Buffer.concat([assets.get("server-worker.js")??server,
+      Buffer.from("\ndelete pulmuManifest.pages;\n")]));
     log("Live Pulmu CPU · compiler changed · using JIT for DLLs in this session");
   } else log("Live Pulmu CPU · reusing matching DLL packs");
   return assets;

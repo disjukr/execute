@@ -554,9 +554,11 @@ node dev/bench-helltaker.mjs --engine base=worker=build/windows-tests --engine a
 
 For short CPU development cycles, both Helltaker and Godot accept
 `--live-cpu`. This compiles the current MoonBit bridge and serves it with
-its JS bindings from memory. The first run needs a Windows build. Later
-runs reuse the cached Windows side after edits to MoonBit or WAT sources. You can also
-select a compatible build with `--runtime`. A change to Windows
+its JS bindings from memory. With a current Windows build the same
+launch also updates the CPU scheduler, page sharing and compilation
+broker in both classic workers. Older runtimes without worker boundaries
+keep their packaged worker code. Rebuild once before testing changes to
+those modules. Select a compatible build with `--runtime`. A change to Windows
 code or to the process ABI needs an updated base runtime.
 
 ```sh
