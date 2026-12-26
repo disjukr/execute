@@ -1791,7 +1791,7 @@ export class PagedCpu {
     this.#recordCost(compileMs, starts.length);
     for (const start of starts) region.entries.delete(start);
     this.#install(base, region, { module, starts: starts.map(start => Number(start - base)), tier: 1,
-      compileMs, wasmBytes:bytes.length, splitRepair, deopt:numeric && !splitRepair,
+      cache: "repair", compileMs, wasmBytes:bytes.length, splitRepair, deopt:numeric && !splitRepair,
       rank: split && entry.rank === 1 ? undefined : entry.rank });
     if (retry) {
       ++retry.recompiled;

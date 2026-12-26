@@ -136,7 +136,8 @@ if (options.help) {
         k.middleNs?.toFixed(2)??"-",p.middleNs?.toFixed(2)??"-");
       if (options.detail) console.log("  JIT entries",k.trace.calls,p.trace.calls,"modules",k.trace.modules,p.trace.modules);
       if (options.detail && (options.promote || options.tiers))
-        console.log("  Tier 2 retired",p.trace.tier2Retired,"of",row.charged);
+        console.log("  Tier 2 retired",p.trace.tier2Retired,"of",row.charged,
+          "baseline repairs retired",p.trace.repairRetired);
       report.results.push(row);
     }
   }

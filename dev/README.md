@@ -301,6 +301,11 @@ both columns. The default host is Node. `--browser` runs in a dedicated
 Chrome worker. `--peer` registers a suspended guest thread before
 timing. Only the main guest thread runs.
 
+With `--tiers`, a persistent guard failure or page crossing can replace
+a Tier 2 entry with a local baseline. The diagnostic run reports those
+instructions as `repairRetired` separately from `tier2Retired`. The
+fixed Tier 2 column rejects other baseline entries.
+
 The asynchronous comparisons use a fresh Chrome broker per launch.
 Time includes the wait for any background compilation that stalls the
 guest. The guest can also finish while a job is pending. `--detail`

@@ -189,7 +189,9 @@ node dev/bench-tier1.mjs --runtime build/pulmu-process --promote --peer --detail
 `--tier0` compares the generated interpreter with synchronous Tier 1.
 `--async` compares synchronous and worker compilation at Tier 1.
 `--tiers` forces each synchronous compiler on the same PE with a fixed
-48-visit threshold. Each tier still discovers its own regions.
+48-visit threshold. Each tier still discovers its own regions. Persistent
+guard failures and page splits can trigger a local Tier 1 repair.
+`repairRetired` counts instructions in those replacement bodies.
 `--promote` compares two asynchronous launches of the same Pulmu build
 in Chrome. Only the second can promote hot entries to Tier 2. Both use
 an empty page registry on launch, without DLL packs or a disk profile.
