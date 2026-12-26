@@ -38,8 +38,12 @@
   (global $retired (export "leaseRetired") (mut i64) (i64.const 0))
   (global $contended (export "leaseContended") (mut i64) (i64.const 0))
 
-  (func (export "useMappingLease") (param $word i64)
-    (global.set $readers (local.get $word)))
+  ;; A participant may arrange for all its readers and writers to
+  ;; announce contention before sleeping on a CPU-owned mapping.
+  (global $announce (mut i32) (i32.const 0))
+  (func (export "useMappingLease") (param $word i64) (param $announceWaits i32)
+    (global.set $readers (local.get $word))
+    (global.set $announce (local.get $announceWaits)))
 
   (func $beginLease (param $budget i64)
     (if (i64.eqz (global.get $readers)) (then (return)))
@@ -63,7 +67,12 @@
     (global.set $exclusive (i32.const 0))
     (if (global.get $trace)
       (then (global.set $retired (i64.add (global.get $retired) (local.get $n)))))
-    (i32.atomic.store (global.get $readers) (i32.const 1))
+    ;; Publish the reader and inspect contention in one atomic step.
+    ;; A waiter arriving later sees the new value in its compareExchange
+    ;; or in wait's value check. Outside this protocol always notify.
+    (if (i32.and (global.get $announce)
+          (i32.ne (i32.atomic.rmw.xchg (global.get $readers) (i32.const 1)) (i32.const -3)))
+      (then (return)))
     (if (memory.atomic.notify (global.get $readers) (i32.const -1))
       (then
         ;; Give blocked workers a chance to acquire a reader first.
