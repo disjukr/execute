@@ -68,6 +68,23 @@ fn Code::lookup(
   origin : UInt64?,
   direct : Bool,
 ) -> Unit {
+  // A PE32 relocation can rotate the unsigned sort order. A DLL at a
+  // high address may call code below it, while the same negative delta
+  // wraps above the DLL at the compiler's synthetic base. Search the
+  // entire tree in the original coordinate system, including a separate
+  // set of entries outside a folded series. A linear scan only needs ==.
+  let origin = if origin is None &&
+    hi - lo > 3 &&
+    c.relocate is Some((_, false)) {
+    let first = ordered[lo].0
+    c.value(@ir.PC)
+    c.address(first)
+    c.raw(b"\x7d\xa7\xad")
+    c.set(TARGET)
+    Some(first)
+  } else {
+    origin
+  }
   fn compare(pc : UInt64) -> Unit {
     if origin is Some(first) {
       c.get(TARGET)
@@ -213,6 +230,9 @@ fn Code::dispatch(
     c.value(@ir.PC)
     c.address(first)
     c.op(0x7d)
+    if c.relocate is Some((_, false)) {
+      c.raw(b"\xa7\xad")
+    }
     c.tee(TARGET)
     let last = match series {
       Some(plan) => plan.last
