@@ -63,16 +63,7 @@ fn Code::cached_frame(
 }
 
 ///|
-/// Inside the caller's slow-path block, put a valid translation
-/// delta in the nominated local. Scalar wrappers pass their width
-/// at compile time. A general span passes the last valid offset.
-fn Code::select_delta(
-  c : Code,
-  tags : Int32,
-  tag : Int32,
-  delta : Int32,
-  width : Int32?,
-) -> Unit {
+fn Code::private_span(c : Code, tags : Int32, width : Int32?) -> Unit {
   c.with_index(0x23, tags)
   c.raw(b"\x45\x0d\x00")
   if width != Some(1) {
@@ -86,17 +77,42 @@ fn Code::select_delta(
     }
     c.raw(b"\x56\x0d\x00")
   }
+}
+
+///|
+fn Code::private_frame(
+  c : Code,
+  tags : Int32,
+  scratch : Int32,
+  depth : Int32,
+) -> Unit {
+  c.cached_frame(RUNTIME_TAGS, scratch, Some(3), lease_tags=Some(tags), depth~)
+  c.tee(scratch)
+  c.lit(4095UL)
+  c.raw(b"\x83\x50\x45")
+  c.with_index(0x0d, depth)
+  c.get(scratch)
+}
+
+///|
+/// Inside the caller's slow-path block, put a valid translation
+/// delta in the nominated local. Scalar wrappers pass their width
+/// at compile time. A general span passes the last valid offset.
+fn Code::select_delta(
+  c : Code,
+  tags : Int32,
+  tag : Int32,
+  delta : Int32,
+  width : Int32?,
+) -> Unit {
+  c.private_span(tags, width)
   c.raw(b"\x02\x40")
   c.get(1)
   c.lit(4095UL)
   c.op(0x84)
   c.get(tag)
   c.raw(b"\x51\x0d\x00")
-  c.cached_frame(RUNTIME_TAGS, 4, Some(3), lease_tags=Some(tags), depth=1)
-  c.tee(delta)
-  c.lit(4095UL)
-  c.raw(b"\x83\x50\x45\x0d\x01")
-  c.get(delta)
+  c.private_frame(tags, 4, 1)
   c.get(1)
   c.lit(0xfffffffffffff000UL)
   c.raw(b"\x83\x7d")
@@ -140,6 +156,39 @@ fn Code::private_address(c : Code, bytes : Int32) -> Unit {
 }
 
 ///|
+fn Code::private_move(c : Code, index : Int32, size : Int32) -> Unit {
+  if index >= 4 {
+    c.get(2)
+    c.mem([0x3c, 0x3d, 0x3e, 0x37][size], 0, 0)
+    c.lit(0UL)
+  } else {
+    c.mem([0x31, 0x33, 0x35, 0x29][size], 0, 0)
+  }
+}
+
+///|
+/// PE32 wrappers take the frame, address and data. Select the width
+/// statically and tail-call the adapter on a miss with those arguments.
+fn short_move(index : Int32, tags : Int32, slow : Int32) -> Code {
+  let c = Code::new()
+  let size = index & 3
+  c.raw(b"\x01\x01\x7e\x02\x40")
+  c.private_span(tags, Some(1 << size))
+  c.private_frame(tags, 3, 0)
+  c.get(1)
+  c.lit(4095UL)
+  c.raw(b"\x83\x7c")
+  c.private_move(index, size)
+  c.raw(b"\x42\x00\x0f\x0b")
+  c.get(0)
+  c.get(1)
+  c.get(2)
+  c.with_index(0x12, slow)
+  c.op(0x0b)
+  c
+}
+
+///|
 /// One wrapper per width/direction. Carry the last validated translation
 /// in the caller's locals. Return an invalid tag after a service call.
 fn cached_move(index : Int32, tags : Int32, slow : Int32) -> Code {
@@ -150,13 +199,7 @@ fn cached_move(index : Int32, tags : Int32, slow : Int32) -> Code {
   c.get(1)
   c.get(4)
   c.op(0x7c)
-  if index >= 4 {
-    c.get(2)
-    c.mem([0x3c, 0x3d, 0x3e, 0x37][size], 0, 0)
-    c.lit(0UL)
-  } else {
-    c.mem([0x31, 0x33, 0x35, 0x29][size], 0, 0)
-  }
+  c.private_move(index, size)
   c.lit(0UL)
   c.get(1)
   c.lit(4095UL)
@@ -499,7 +542,7 @@ fn Code::move_call(
   high~ : Int32? = None,
 ) -> Unit {
   c.publish_word()
-  let fast = c.leased && bytes is (1 | 2 | 4 | 8)
+  let fast = c.leased && !c.short_moves() && bytes is (1 | 2 | 4 | 8)
   c.get(FRAME)
   c.value(a)
   if store is Some(id) {

@@ -56,6 +56,11 @@ priv struct Code {
 }
 
 ///|
+fn Code::short_moves(self : Code) -> Bool {
+  self.leased && self.relocate is Some((_, false))
+}
+
+///|
 fn Code::new(
   compact~ : Bool = false,
   shared~ : Bool = false,
@@ -359,8 +364,10 @@ fn Code::finish(
   }
   let reader_type = guard_type + 2 * guards.to_int()
   let wrap = self.leased && self.move_calls.any(m => m.1 < 8)
+  let probe = !self.lease_calls.is_empty()
+  let short = self.short_moves()
   let local_type = reader_type + (routes > 0).to_int()
-  types.op(local_type + wrap.to_int())
+  types.op(local_type + (wrap && !short).to_int())
   types.entry_type()
   let globals_count = self.epoch_global.to_int() + self.leased.to_int()
   imports.op(imported + 1 + globals_count)
@@ -429,7 +436,7 @@ fn Code::finish(
   if routes > 0 {
     types.raw(b"\x60\x01\x7f\x01\x7e")
   }
-  if wrap {
+  if wrap && !short {
     types.raw(b"\x60\x05\x7e\x7e\x7e\x7e\x7e\x04\x7e\x7e\x7e\x7e")
   }
   m.op(1)
@@ -449,7 +456,6 @@ fn Code::finish(
   let with_entry = count + (indexed is Some(_)).to_int()
   let helpers = []
   let start = with_entry + (routes > 0).to_int()
-  let probe = !self.lease_calls.is_empty()
   if probe {
     helpers.push(leased_page(self.epoch_global.to_int()))
     for offset in self.lease_calls {
@@ -464,7 +470,12 @@ fn Code::finish(
       }
       if refs[index] < 0 {
         refs[index] = imported + start + helpers.length()
-        helpers.push(cached_move(index, self.epoch_global.to_int(), move_ids[index]))
+        let tags = self.epoch_global.to_int()
+        helpers.push(if short {
+          short_move(index, tags, move_ids[index])
+        } else {
+          cached_move(index, tags, move_ids[index])
+        })
       }
       self.bytes[offset] = refs[index].to_byte()
     }
@@ -496,7 +507,7 @@ fn Code::finish(
     m.op(reader_type)
   }
   for i, _ in helpers {
-    m.op(if probe && i == 0 { 0 } else { local_type })
+    m.op(if probe && i == 0 { 0 } else if short { move_index + 1 } else { local_type })
   }
   if routes > 0 {
     let globals = Code::new()
