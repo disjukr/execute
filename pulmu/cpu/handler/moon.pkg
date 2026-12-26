@@ -1,4 +1,4 @@
 import {
-  "disjukr/pulmu/x86",
-  "disjukr/pulmu/ir",
+  "disjukr/pulmu/x86/decode" @x86,
+  "disjukr/pulmu/compiler/ir",
 }

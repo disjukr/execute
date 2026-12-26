@@ -1,0 +1,8 @@
+import {
+  "disjukr/pulmu/runtime/memory/bounds",
+  "disjukr/pulmu/compiler/cfg",
+  "disjukr/pulmu/x86/decode" @x86,
+  "disjukr/pulmu/x86/fp",
+  "disjukr/pulmu/compiler/ir",
+  "disjukr/pulmu/x86/flags",
+}

@@ -1,12 +1,12 @@
 import {
-  "disjukr/pulmu/x86",
+  "disjukr/pulmu/x86/decode" @x86,
   "disjukr/pulmu/x86/fp",
   "disjukr/pulmu/x86/flags",
-  "disjukr/pulmu/ir",
+  "disjukr/pulmu/compiler/ir",
   "disjukr/pulmu/cpu/handler",
   "disjukr/pulmu/cpu/tape",
-  "disjukr/pulmu/cpu/bounds",
-  "disjukr/pulmu/cpu/profile",
+  "disjukr/pulmu/runtime/memory/bounds",
+  "disjukr/pulmu/runtime/profile",
 }
 
 pkgtype(kind: "foreign_library")

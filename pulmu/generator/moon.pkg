@@ -1,9 +1,9 @@
 import {
-  "disjukr/pulmu/backend/wasm",
+  "disjukr/pulmu/compiler/backend/wasm",
   "disjukr/pulmu/cpu/handler",
-  "disjukr/pulmu/x86",
+  "disjukr/pulmu/x86/decode" @x86,
   "disjukr/pulmu/x86/fp",
-  "disjukr/pulmu/ir",
+  "disjukr/pulmu/compiler/ir",
   "moonbitlang/core/encoding/utf8",
 }
 

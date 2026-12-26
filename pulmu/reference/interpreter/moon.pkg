@@ -1,0 +1,9 @@
+import {
+  "disjukr/pulmu/x86/fp",
+  "disjukr/pulmu/runtime/memory/mmu",
+  "disjukr/pulmu/runtime/memory/bounds",
+  "disjukr/pulmu/x86/decode" @x86,
+  "disjukr/pulmu/x86/flags",
+  "disjukr/pulmu/compiler/ir",
+  "moonbitlang/core/debug",
+}

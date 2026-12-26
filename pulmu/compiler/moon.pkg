@@ -1,12 +1,12 @@
 import {
   "disjukr/pulmu/x86/fp",
-  "disjukr/pulmu/cpu/mmu",
-  "disjukr/pulmu/cpu/bounds",
-  "disjukr/pulmu/cpu/profile",
-  "disjukr/pulmu/ir",
-  "disjukr/pulmu/backend/wasm",
-  "disjukr/pulmu/ir/cfg",
-  "disjukr/pulmu/optimize",
+  "disjukr/pulmu/runtime/memory/mmu",
+  "disjukr/pulmu/runtime/memory/bounds",
+  "disjukr/pulmu/runtime/profile",
+  "disjukr/pulmu/compiler/ir",
+  "disjukr/pulmu/compiler/backend/wasm",
+  "disjukr/pulmu/compiler/cfg",
+  "disjukr/pulmu/compiler/optimize",
 }
 
 pkgtype(kind: "foreign_library")

@@ -53,7 +53,7 @@ function prove(pkg) {
 
 try {
   prove("x86/flags");
-  prove("cpu/bounds");
+  prove("runtime/memory/bounds");
 } finally {
   rmSync(target, { recursive: true, force: true });
 }

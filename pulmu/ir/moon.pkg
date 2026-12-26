@@ -1,6 +1,0 @@
-import {
-  "disjukr/pulmu/x86/fp",
-  "moonbitlang/core/float",
-  "disjukr/pulmu/cpu/bounds",
-  "disjukr/pulmu/x86",
-}

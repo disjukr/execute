@@ -1,0 +1,11 @@
+import {
+  "disjukr/pulmu/compiler/ir",
+  "disjukr/pulmu/reference/interpreter",
+  "disjukr/pulmu/compiler/backend/wasm",
+}
+
+pkgtype(kind: "foreign_library")
+
+options(
+  targets: { "paged.mbt": [ "wasm-gc" ] },
+)

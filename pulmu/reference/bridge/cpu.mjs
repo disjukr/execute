@@ -3,16 +3,16 @@
 // register array and Memory64 accessors. It never accepts compiled entries.
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { runCommand } from "../build-tools.js";
-import { PC, STOP, FAULT, LOCK, LOCK_MASK, FRAME_BYTES } from "../../pulmu/runtime/flat.mjs";
+import { runCommand } from "../../../lib/build-tools.js";
+import { PC, STOP, FAULT, LOCK, LOCK_MASK, FRAME_BYTES } from "../../runtime/flat.mjs";
 
-const root = resolve(import.meta.dirname, "../../pulmu");
+const root = resolve(import.meta.dirname, "../..");
 const references = new Map(), adapters = new Map();
 
 export function referenceModule(target = "wasm-gc") {
   if (!references.has(target)) {
-    runCommand([process.env.MOON ?? "moon", "build", "reference", "--target", target, "--release", "--deny-warn"], root);
-    const image = join(root, "_build", target, "release/build/reference/reference.wasm");
+    runCommand([process.env.MOON ?? "moon", "build", "reference/bridge", "--target", target, "--release", "--deny-warn"], root);
+    const image = join(root, "_build", target, "release/build/reference/bridge/bridge.wasm");
     const module = new WebAssembly.Module(readFileSync(image));
     if (WebAssembly.Module.imports(module).length) throw Error("Reference CPU has host imports");
     references.set(target, module);
