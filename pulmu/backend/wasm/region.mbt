@@ -840,7 +840,18 @@ pub fn emit(
     indexed~,
     track_inputs=batch && outline && !mapped && blocks.length() > 1,
   )
-  let returns = if optimize {
+  // Independent baseline roots often include both a direct callee
+  // and its continuation before a return edge has been profiled.
+  // Keep existing observed destinations ahead of any static prediction.
+  let predict = !optimize &&
+    pe32 &&
+    inputs is None &&
+    series is None &&
+    !mapped &&
+    short_access &&
+    blocks.length() >= 3 &&
+    blocks.any(b => b.successors.is_empty() && @cfg.returns(b.steps[b.steps.length() - 1]))
+  let returns = if optimize || predict {
     Some(@cfg.return_sites(blocks, labels))
   } else {
     None
@@ -1681,6 +1692,7 @@ pub fn emit(
     // The committed PC is compared by link, including after a POP of
     // an overwritten return address. Never bypass an independent guard.
     let exit = if returns is Some(sites) &&
+      (optimize || block.successors.is_empty()) &&
       sites[index] >= 0 &&
       !(plans is Some(flow) && !flow[sites[index]].guards.is_empty()) {
       { ..block, successors: [blocks[sites[index]].pc], }
