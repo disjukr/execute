@@ -18,7 +18,7 @@
     "train:pulmu": "node dev/train-pulmu.mjs",
     "report:pulmu": "node dev/report-pulmu.mjs",
     "test:pulmu:browser": "node lib/tests/pulmu-process-browser.mjs build/pulmu-process",
-    "test:pulmu:process": "node lib/build.js --pulmu-cpu --with-tests build/pulmu-process && node lib/tests/pulmu-process.mjs build/pulmu-process",
+    "test:pulmu:process": "node lib/build.js --with-tests build/pulmu-process && node lib/tests/pulmu-process.mjs build/pulmu-process",
     "test:pulmu:moonbit": "node --test --test-concurrency=1 lib/tests/pulmu-engine.mjs lib/tests/pulmu-x87.mjs lib/tests/pulmu-sse.mjs lib/tests/pulmu-decimal.mjs lib/tests/pulmu-moonbit.mjs",
     "dev:windows-host": "pnpm build:runtime && vite --config dev/vite.config.ts --mode windows-host",
     "test:windows-host": "node --test dev/windows-host.test.ts",

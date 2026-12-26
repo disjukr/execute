@@ -2,8 +2,6 @@
 #ifndef EXECUTE_CPU_H
 #define EXECUTE_CPU_H
 
-/* The Windows host uses the selected CPU's register layout. */
-#ifdef EXECUTE_PULMU_CPU
 /* The Windows register file is also the live execution frame. A host
  * callback can save the architectural context without saving private
  * address translations. RFLAGS is packed only for host consumers. */
@@ -72,12 +70,11 @@ typedef struct {
 typedef struct {
     uint64_t budget, icount;
     process_event ev;
-    unsigned section_code;
+    unsigned section_open, section_code;
     /* Separate translations for the last builtin thunk and gate.
      * Their bytes and the loader binding are still checked on every use. */
     uint64_t leaf_tags[2], leaf_hosts[2];
 } process_cpu;
-#define PROCESS_CPU_SIZE sizeof(process_cpu)
 
 enum { CPU_BUDGET=0, CPU_SYSCALL=1, CPU_FAULT=2, CPU_EXCEPTION=3, CPU_BREAKPOINT=4 };
 
@@ -92,28 +89,4 @@ static inline void cpu_load_segment(process_regs *r,unsigned index,uint16_t sele
     case 5: r->gs=selector; break;
     }
 }
-/* Revoked along with the thread's data tags on a mapping change. */
-static inline void cpu_flush(process_cpu *p,uint64_t start,uint64_t end)
-{
-    (void)start; (void)end;
-    p->leaf_tags[0]=p->leaf_tags[1]=0;
-}
-static inline void cpu_set_root(process_cpu *p,uintptr_t root) { (void)root; cpu_flush(p,0,0); }
-#else
-#include "kw_emu.h"
-typedef struct kw_x64_regs process_regs;
-typedef struct kw_event process_event;
-typedef struct kw_cpu process_cpu;
-#define PROCESS_CPU_SIZE KW_CPU_SIZE
-#define CPU_BUDGET KW_EV_BUDGET
-#define CPU_SYSCALL KW_EV_SYSCALL
-#define CPU_FAULT KW_EV_FAULT
-#define CPU_BREAKPOINT KW_EV_BREAKPOINT
-#define cpu_init kw_cpu_init
-#define cpu_load_segment kw_x64_load_segment
-#define cpu_set_root kw_set_pgd
-#define cpu_flush kw_flush_tlb_range
-static inline uint64_t process_read_flags(const process_regs *r) { return r->rflags; }
-static inline void process_write_flags(process_regs *r,uint64_t value) { r->rflags=value; }
-#endif
 #endif

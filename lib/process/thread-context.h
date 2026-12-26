@@ -46,11 +46,7 @@ static void get_fx_state(const process_regs *r, __typeof__(((struct thread_conte
         if (((r->fpu_tw>>(2*i))&3)!=3) fp->tags|=1u<<i;
         __builtin_memcpy(fp->st[i],&r->st[(top+i)&7],10);
     }
-#ifdef EXECUTE_PULMU_CPU
     __builtin_memcpy(fp->xmm,r->xmm,16*xmm_count);
-#else
-    for (unsigned i=0;i<xmm_count;i++) __builtin_memcpy(fp->xmm[i],r->ymm[i],16);
-#endif
 }
 
 /* Wine ntdll/unix/unix_private.h, set_context_exception_reporting_flags.
@@ -83,7 +79,7 @@ static unsigned restore_wow64_registers(struct guest_thread *t,struct thread_con
                       ctx->fs!=saved->fs || ctx->gs!=saved->gs)) return 0xc00000bb;
     if (flags&1) {
         if (ctx->cs!=saved->cs || ctx->ss!=saved->ss) return 0xc00000bb;
-        /* The same user-mode flag mask as kwemu's IRET. */
+        /* Restrict IRET to user-mode flags. */
         const uint32_t mask=0x254dd5;
         saved->eflags=(saved->eflags&~mask)|(ctx->eflags&mask)|2;
         saved->esp=ctx->esp; saved->ebp=ctx->ebp; saved->eip=ctx->eip;

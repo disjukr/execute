@@ -37,9 +37,8 @@ compare:
     bswapq %rax
     bswapq %rcx
     cmpq %rcx, %rax
-# Give the interior continuation its own unwind extent. If the dispatcher
-# falls back to kwemu here, compiling the continuation by itself must not
-# also mark the out-of-line return below.
+# Give the interior continuation its own unwind extent. Compiling it
+# by itself must leave the out-of-line return below independent.
 .seh_proc continuation
 continuation:
     .seh_endprologue
@@ -50,7 +49,7 @@ continuation:
 .seh_endproc
 
 # Untaken arm on a different 64-byte chunk of the continuation page.
-# The second-page guard cannot depend on kwemu executing this arm first.
+# The second-page guard also covers code that has never run.
 .fill 128, 1, 0xcc
 equal:
     xorl %eax, %eax

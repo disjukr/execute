@@ -7,15 +7,10 @@
 static int has_access(uintptr_t,size_t,unsigned);
 void lock_guest_atomic(void);
 void unlock_guest_atomic(void);
-#ifdef EXECUTE_PULMU_CPU
 void pulmu_lock_word(uintptr_t host);
 void pulmu_unlock_word(uintptr_t host);
 EXPORT("lockAtomic") void lock_atomic(uintptr_t host) { pulmu_lock_word(host); }
 EXPORT("unlockAtomic") void unlock_atomic(uintptr_t host) { pulmu_unlock_word(host); }
-#else
-EXPORT("lockAtomic") void lock_atomic(uintptr_t host) { (void)host; lock_guest_atomic(); }
-EXPORT("unlockAtomic") void unlock_atomic(uintptr_t host) { (void)host; unlock_guest_atomic(); }
-#endif
 EXPORT("guestCas128") int guest_cas128(uintptr_t dest, uint64_t high, uint64_t low, uintptr_t expected) {
     uint64_t *value = guest_span(dest,0,16,READ|WRITE);
     uint64_t compare[2];
@@ -115,7 +110,6 @@ enum { VM_BORROWED=1, VM_RESIDENT=2, VM_PRIVATE_COMMIT=4, VM_WRITE_WATCH=8, VM_L
 enum { PTE_DIRTY=0x80, PTE_SECTION=0x100, PTE_IMAGE=0x200 };
 static struct vm_usage usage;
 _Static_assert(sizeof(struct leaf) <= 2*PAGE, "page-table leaf storage");
-uintptr_t vm_root(void) { return (uintptr_t)root; }
 static void *physical(uint64_t entry) { return (void *)((entry >> 10) << 12); }
 static uint64_t encode(void *ptr) { return ((uintptr_t)ptr >> 12) << 10; }
 
@@ -143,7 +137,6 @@ static uint64_t *pte(uintptr_t va) {
     return leaf ? &leaf->entries[(va >> 12)&511] : NULL;
 }
 
-#ifdef EXECUTE_PULMU_CPU
 /* A 4 MiB index for the low 4 GiB of a WoW64 process. A nonzero
  * entry is the host frame number of a private, resident, ordinary
  * read/write page. The mapping writer owns this table. CPUs only
@@ -285,28 +278,7 @@ static void detach_image(struct leaf *leaf,unsigned idx,uintptr_t pos,uintptr_t 
     vm_close_image(chunk->image);
     chunk->image=NULL;
 }
-#else
-unsigned vm_capture_image(unsigned file, size_t length, int executable, unsigned *handle, unsigned *headers)
-{
-    (void)file; (void)length; (void)executable; (void)handle; (void)headers;
-    return 0;
-}
-struct vm_image *vm_adopt_image(unsigned handle) { (void)handle; return NULL; }
-void vm_read_image(struct vm_image *image, unsigned offset, void *dest, unsigned size)
-{
-    (void)image; (void)offset; (void)dest; (void)size;
-    __builtin_trap();
-}
-struct vm_image *vm_open_image(unsigned handle) { (void)handle; return NULL; }
-void vm_close_image(struct vm_image *image) { (void)image; }
-void vm_defer_image(struct vm_image *image, uintptr_t va, unsigned offset, size_t bytes)
-{
-    (void)image; (void)va; (void)offset; (void)bytes;
-    __builtin_trap();
-}
-#endif
 
-#ifdef EXECUTE_PULMU_CPU
 /* The mapping writer invalidates cached data translations on every CPU.
  * Only executable mapping changes or code writes invalidate a fetch
  * snapshot. Sections always need a fresh lease. */
@@ -402,13 +374,10 @@ uint64_t pulmu_page_lookup(uint64_t va,unsigned access)
     if (!flags) flags=(unsigned)(state>>1)&((state&PTE_DIRTY) ? READ|WRITE : READ);
     return (uintptr_t)physical(state) | flags;
 }
-#endif
 void *vm_host(uintptr_t va) {
     uint64_t *p = pte(va);
     uint64_t state=p ? __atomic_load_n(p,__ATOMIC_ACQUIRE) : 0;
-#ifdef EXECUTE_PULMU_CPU
     if (state&PTE_IMAGE) page_in(va);
-#endif
     return state ? (char *)physical(state)+(va%PAGE) : NULL;
 }
 static void clear_table(uint64_t *,unsigned,uintptr_t,uintptr_t,int);
@@ -546,10 +515,8 @@ void vm_install(uintptr_t va, unsigned prot, unsigned rights, int committed, int
     const uint64_t updated=frame | (rights ? 0x51 | (rights<<1) : 0) |
         ((flags&VM_BORROWED) ? PTE_SECTION : 0) |
         ((rights || (flags&VM_WRITE_WATCH)) ? dirty : 0);
-#ifdef EXECUTE_PULMU_CPU
     code_mapping(va,leaf->entries[idx],updated);
     if (low_pages && va<=UINT32_MAX) low_pages[va>>12]=low_frame(updated,flags);
-#endif
     leaf->entries[idx]=updated;
     leaf->protection[idx]=prot;
 }
@@ -596,7 +563,7 @@ void clear_guest_write_watch(uintptr_t start,uintptr_t end)
         const unsigned index=(va>>12)&511;
         if (leaf && (leaf->page_flags[index]&VM_WRITE_WATCH)) leaf->entries[index]&=~(uint64_t)PTE_DIRTY;
     }
-    if (start<end) invalidate_pages(start,end);
+    if (start<end) invalidate_pages();
 }
 static void clear_table(uint64_t *table,unsigned shift,uintptr_t pos,uintptr_t end,int pending_only) {
     while (pos < end) {
@@ -607,16 +574,12 @@ static void clear_table(uint64_t *table,unsigned shift,uintptr_t pos,uintptr_t e
             void *child=physical(table[idx]);
             if (shift==12 && (!pending_only || !((struct leaf *)table)->protection[idx])) {
                 struct leaf *leaf=(struct leaf *)table;
-#ifdef EXECUTE_PULMU_CPU
                 detach_image(leaf,idx,pos,end);
-#endif
                 leaf->protection[idx]=0;
                 if (!(leaf->page_flags[idx]&VM_BORROWED)) vm_release_frames(child,PAGE);
                 account_page(leaf,idx,0);
-#ifdef EXECUTE_PULMU_CPU
                 code_mapping(pos,table[idx],0);
                 if (low_pages && pos<=UINT32_MAX) low_pages[pos>>12]=0;
-#endif
                 table[idx]=0;
             } else if (shift>12) {
                 clear_table(child,shift-9,pos,next,pending_only);
@@ -643,13 +606,9 @@ static inline uint8_t *access_page(uint64_t va,unsigned access,int *section) {
     uint64_t *e=pte(va);
     uint64_t state=e ? __atomic_load_n(e,__ATOMIC_ACQUIRE) : 0;
     if (!e || ((state>>1)&access)!=access) guest_fault(va,access);
-#ifdef EXECUTE_PULMU_CPU
     if (state&PTE_IMAGE) page_in(va);
-#endif
     if (access&WRITE) {
-#ifdef EXECUTE_PULMU_CPU
         if (may_write_code(state)) pulmu_code_changed();
-#endif
         if (!(state&PTE_DIRTY)) mark_guest_write_watch(va);
         if (section) *section=!!(state&PTE_SECTION);
         else if (state&PTE_SECTION) section_access((uintptr_t)physical(state)/PAGE,SECTION_NATIVE_WRITE);
@@ -778,10 +737,8 @@ void *guest_linear(uintptr_t va,size_t size,unsigned access) {
         uint64_t state=__atomic_load_n(e,__ATOMIC_ACQUIRE);
         if ((state&required)!=required) return NULL;
         uintptr_t host=(uintptr_t)physical(state);
-#ifdef EXECUTE_PULMU_CPU
         if (state&PTE_IMAGE) page_in(at);
         if ((access&WRITE) && may_write_code(state)) pulmu_code_changed();
-#endif
         if ((access&WRITE) && (state&PTE_SECTION)) section_access(host/PAGE,SECTION_NATIVE_WRITE);
         if (at==start) base=host;
         else if (host!=base+(at-start)) return NULL;

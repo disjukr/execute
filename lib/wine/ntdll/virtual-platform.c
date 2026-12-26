@@ -115,7 +115,7 @@ static void set_view_page_vprot(const struct file_view *view,void *addr,size_t s
         for (uintptr_t va=start; va<start+size; va+=PAGE)
             vm_install(va,prot,rights,prot&VPROT_COMMITTED,private_view,write_watch);
     }
-    invalidate_pages(start,start+size);
+    invalidate_pages();
 }
 static void set_page_vprot(void *addr,size_t size,BYTE prot)
 {
@@ -251,7 +251,7 @@ int map_shared_user_data(unsigned processors, unsigned physical_pages, const uns
     data->TickCountMultiplier = 1u << 24;
     data->ActiveGroupCount = 1;
     data->UnparkedProcessorCount = processors;
-    /* kwemu models PAUSE as one instruction and RDTSC advances 10 ticks per instruction. */
+    /* PAUSE retires once. RDTSC advances ten ticks per instruction. */
     data->CyclesPerYield = 10;
     /* One stable revision for the guest's empty feature override stores. */
     data->FeatureConfigurationChangeStamp.LowPart = 1;
@@ -524,7 +524,7 @@ uint32_t query_guest_system_information(unsigned kind, uintptr_t buffer, unsigne
     {
         SYSTEM_CPU_INFORMATION cpu = {0};
         cpu.ProcessorArchitecture = shared->NativeProcessorArchitecture;
-        /* CPUID leaf 1 EAX = 000a0671 in unkernel. */
+        /* Preserve the Win32 processor level and revision across builds. */
         cpu.ProcessorLevel = 6;
         cpu.ProcessorRevision = 0xa701;
         cpu.MaximumProcessors = processors;
@@ -1672,7 +1672,7 @@ void discard_guest_data_view(uintptr_t address)
     struct file_view *view = find_view((void *)address,PAGE);
     if (view && (uintptr_t)view->base == address) {
         vm_clear(address,view->size);
-        invalidate_pages(address,address+view->size);
+        invalidate_pages();
         delete_view(view);
     }
     end_mapping();

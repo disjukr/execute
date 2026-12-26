@@ -63,8 +63,6 @@ int memcmp(const void *left,const void *right,size_t size)
     return 0;
 }
 
-extern void execute_section_access(process_cpu *,uint64_t,uint64_t,unsigned);
-
 extern void pulmu_code_changed(void);
 
 EXPORT("pulmuTagOffset") unsigned pulmu_tag_offset(void)
@@ -100,7 +98,9 @@ EXPORT("pulmuPage") uint64_t pulmu_page(uint64_t va,unsigned access)
         thread->page_tags[slot]=(tag&~UINT64_C(3))|(translation&(READ|WRITE));
     }
     if (translation&PULMU_SECTION) {
-        execute_section_access(cpu,va,host,access==WRITE);
+        /* Section mappings require a broker lease on every invocation. */
+        cpu->section_open=1;
+        section_access(host>>12,access==WRITE ? SECTION_WRITE : SECTION_READ);
         if (access==EXEC) cpu->section_code=1;
     }
     if (access==WRITE && (translation&PULMU_CODE)) {
@@ -220,7 +220,7 @@ static unsigned execute_x64_run(process_cpu *cpu, process_regs *r, uint64_t *off
     /* One generation covers data and executable translations. The
      * mapping read lease keeps it stable for the current invocation. */
     if (thread->page_version!=mapping_version) {
-        cpu_flush(cpu,0,0);
+        cpu->leaf_tags[0]=cpu->leaf_tags[1]=0;
         __builtin_memset(thread->page_tags,0,sizeof(thread->page_tags));
         thread->page_version=mapping_version;
     }

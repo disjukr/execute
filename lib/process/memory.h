@@ -39,13 +39,11 @@ struct vm_usage current_vm_usage(void);
 void guest_read(void *out, uintptr_t va, size_t size);
 void guest_write(uintptr_t va, const void *in, size_t size);
 enum { READ = 1, WRITE = 2, EXEC = 4 };
-#ifdef EXECUTE_PULMU_CPU
 /* Successful translations carry the permissions that can be reused under
  * this lease and the side effects that require the page service instead. */
 enum { PULMU_SECTION = 8, PULMU_CODE = 16 };
 uint64_t pulmu_page_lookup(uint64_t va,unsigned access);
 void pulmu_prepare_low_pages(void);
-#endif
 enum { VM_ALLOC, VM_FREE, VM_PROTECT, VM_GUEST_ALLOC };
 extern unsigned guest_dynamic_code_policy;
 unsigned guest_system_images_only(void);
@@ -69,8 +67,7 @@ uint32_t child_virtual_memory_info(uintptr_t address,void *info);
 uint32_t child_memory_call(unsigned operation,uintptr_t process,uintptr_t *addr,size_t *size,
                            uintptr_t zero_bits,unsigned flags,unsigned protection,unsigned *old);
 uint32_t child_memory_transfer(uint64_t process,unsigned operation,uintptr_t args);
-uintptr_t vm_root(void);
-void invalidate_pages(uint64_t start, uint64_t end);
+void invalidate_pages(void);
 __attribute__((import_module("browser"), import_name("fault"), noreturn))
 void guest_memory_fault(uint64_t address,unsigned access,uint32_t status);
 static inline void guest_fault(uint64_t address,unsigned access)
