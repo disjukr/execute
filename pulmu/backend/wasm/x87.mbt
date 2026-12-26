@@ -268,21 +268,31 @@ fn Code::fp_magnitude(c : Code, id : Int32) -> Unit {
 /// Both signs of zero are valid. For products and quotients, loss to
 /// zero or rounding up to the smallest normal must use extended precision.
 /// A sum of two binary32 inputs is an integer multiple of 2^-149.
-fn Code::fp_normal(c : Code, id : Int32, nonzero : Int32?) -> Unit {
+fn Code::fp_normal(c : Code, id : Int32, product : (Int32, Int32?)?) -> Unit {
   c.fp_magnitude(id)
   c.tee(c.slot(FP_TEMP))
-  let low = if nonzero is Some(_) { 0x800001UL } else { 0x800000UL }
+  let low = if product is Some(_) { 0x800001UL } else { 0x800000UL }
   c.lit(low)
   c.op(0x7d)
   c.lit(0x7f800000UL - low)
-  c.op(0x5a) // outside the normal interval
-  c.value(FP_TEMP)
-  c.raw(b"\x50\x45")
-  if nonzero is Some(mask) {
-    c.value(mask)
-    c.raw(b"\x50\x45\x72")
+  c.op(0x5a)
+  if product is Some((left, right)) {
+    // Only an out-of-range result can require the input zero tests.
+    // A division needs a zero numerator, a product either zero input.
+    c.raw(b"\x04\x40")
+    c.value(FP_TEMP)
+    c.raw(b"\x50\x45\x0d\x01")
+    c.fp_magnitude(left)
+    c.raw(b"\x50\x45")
+    if right is Some(j) {
+      c.fp_magnitude(j)
+      c.raw(b"\x50\x45\x71")
+    }
+    c.raw(b"\x0d\x01\x0b")
+  } else {
+    c.value(FP_TEMP)
+    c.raw(b"\x50\x45\x71\x0d\x00")
   }
-  c.raw(b"\x71\x0d\x00")
 }
 
 ///|
@@ -404,17 +414,8 @@ fn Code::fp_result(
   match v {
     Memory(_, _, fmt) if fmt == @fp.F32 || fmt == @fp.F64 =>
       c.fp_normal(i, None)
-    Calculate(op, left, right) if op == @fp.MUL || op == @fp.DIV => {
-      c.fp_magnitude(left)
-      c.raw(b"\x50\x45")
-      if op == @fp.MUL {
-        c.fp_magnitude(right)
-        c.raw(b"\x50\x45\x71")
-      }
-      c.op(0xad)
-      c.set(c.slot(FP_BITS))
-      c.fp_normal(i, Some(FP_BITS))
-    }
+    Calculate(@fp.MUL, left, right) => c.fp_normal(i, Some((left, Some(right))))
+    Calculate(@fp.DIV, left, _) => c.fp_normal(i, Some((left, None)))
     Calculate(_, _, _) => c.fp_normal(i, None)
     _ => ()
   }
