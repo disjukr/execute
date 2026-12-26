@@ -208,7 +208,7 @@ test("CPU trace reports completed broker waits per operation and keeps them with
         assert.equal(!!timing.waits,tracePulmu);
         timing.resume();
         const send=entries=>jit.traceCpu?.({kind:"pulmuStats",calls:1n,retired:1n,
-          charged:1n,cycleRetired:0n,precompiledRetired:0n,builtinCalls:0n,misses:0n,
+          charged:1n,precompiledRetired:0n,builtinCalls:0n,misses:0n,
           entries,timings:Array.from({length:21},()=>({samples:0,ns:0}))});
         // A local cache hit needs no broker round trip.
         request({op:"getKeyboardState",key:1});
@@ -517,17 +517,29 @@ test("worker traces count each RVA once per image and exclude dynamic traces fro
 
 test("snapshot differences keep replaced entries distinct, drop idle rows and omit all-time maxima", t => {
   const dir = fixture(t), target = {}, collect = collectPulmu(target);
+  let rows;
   const save = name => {
     const path = join(dir,name+".json");
-    writeFileSync(path,JSON.stringify(target.pulmuSnapshot()));
+    // Retain the fields of previously recorded traces as an on-disk fixture.
+    const data=target.pulmuSnapshot();
+    for (const entry of data.entries) {
+      const {traced,skipped}=rows[entry.instance];
+      entry.traced=String(traced);
+      if (skipped) entry.skipped=String(skipped);
+    }
+    writeFileSync(path,JSON.stringify(data));
     return path;
   };
   const row = {pc:0x140000100n,rva:0x100,image:"app.exe",tier:"aot",calls:2n,misses:1n,
     retired:9007199254740993n,traced:0n,elapsed:5,longest:8n};
   const second = {...row,cache:"disk",elapsed:2};
-  const reportRows = entries => collect({kind:"pulmuStats",group:1,pid:4,tid:8,entries,
-    charged:1n,retired:entries.reduce((n,r)=>n+r.retired,0n),cycleRetired:0n,
-    calls:0n,builtinCalls:0n,misses:0n,precompiledRetired:0n,final:false});
+  const reportRows = entries => {
+    rows=entries;
+    collect({kind:"pulmuStats",group:1,pid:4,tid:8,
+      entries:entries.map(({elapsed,...entry},instance) => ({...entry,instance,timing:{ns:elapsed*1e6}})),
+      charged:1n,retired:entries.reduce((n,r)=>n+r.retired,0n),
+      calls:0n,builtinCalls:0n,misses:0n,precompiledRetired:0n,final:false});
+  };
   reportRows([row,second]);
   const start = save("start");
   reportRows([row,{...second,retired:second.retired+18n,calls:4n,traced:3n,elapsed:9},

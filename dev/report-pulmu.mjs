@@ -123,8 +123,8 @@ function execution({entries}) {
     group.calls += BigInt(row.calls);
     group.misses += BigInt(row.misses);
     group.retired += BigInt(row.retired);
-    group.traces += BigInt(row.traced);
-    if (row.tier === "aot") group.aot += BigInt(row.retired)-BigInt(row.traced);
+    group.traces += BigInt(row.traced ?? 0);
+    if (row.tier === "aot") group.aot += BigInt(row.retired)-BigInt(row.traced ?? 0);
     group.workerMs += row.elapsed;
   }
   const rows = [...groups.values()].sort((a,b) => a[sort] === b[sort] ? 0 : a[sort] > b[sort] ? -1 : 1);
@@ -238,7 +238,7 @@ if (values.json) {
   console.log(JSON.stringify({rows,total,unattributed:gap,packs,intervalMs:data.intervalMs},(_,v) => typeof v === "bigint" ? String(v) : v));
 } else {
   console.log(values.trace
-    ? "Executed Pulmu entries by image and RVA. Worker times can overlap. AOT and traces count retired instructions."
+    ? "Executed Pulmu entries by image and RVA. Worker times sum sampled intervals and can overlap. AOT and traces count retired instructions."
     : "Page entries by image. AOT counts covered roots. Shared pages count once per image.");
   if (data.intervalMs !== undefined)
     console.log("Snapshots taken",data.intervalMs.toFixed(2),"ms apart. Each thread uses its most recent detailed report.");

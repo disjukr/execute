@@ -92,10 +92,10 @@ export function createProcessor(module, core, memory, maximum, location, options
     const cpuMs = core.cpuMs();
     const entries = (final || now - details >= 2500) ? [] : undefined;
     if (entries) details = now;
-    const result = {kind:"pulmuStats",cpuMs,serviceMs:core.serviceMs(),pulmuMs:cpuMs,installMs,
+    const result = {kind:"pulmuStats",cpuMs,serviceMs:core.serviceMs(),installMs,
       ...(baselineStats && {baseline:{...baselineStats}}),
-      charged,installed,final,calls:0n,retired:0n,packedRetired:0n,inlinedRetired:0n,entries,
-      tier2Retired:0n,precompiledRetired:0n,cycleRetired:0n,misses:0n,shortBudget:0n,repairs:0n,builtinCalls:core.builtinLeafCalls(),invalidated:0};
+      charged,installed,final,calls:0n,retired:0n,entries,
+      tier2Retired:0n,precompiledRetired:0n,misses:0n,shortBudget:0n,repairs:0n,builtinCalls:core.builtinLeafCalls()};
     const images = entries && traceImages();
     function describe(pc) {
       const image = images.find(image => pc >= image.base && pc < image.end);
@@ -144,8 +144,7 @@ export function createProcessor(module, core, memory, maximum, location, options
         entries.push({...row, instance: row.instance * 4 + key,
           ...(row.bodyId!==undefined && {bodyId:row.bodyId * 4 + key}),
           tier: tier === 3 ? "aot" : tier === 2 ? "tier2" : "tier1",
-          linked:true, image:image?.name, rva:image ? Number(pc-image.base) : Number(pc&4095n),
-          skipped:0n,traced:0n,elapsed:0});
+          image:image?.name, rva:image ? Number(pc-image.base) : Number(pc&4095n)});
       }
       for (const key of Object.keys(counts)) result[key] += counts[key];
     }

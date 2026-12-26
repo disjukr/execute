@@ -191,9 +191,9 @@ interface PulmuMetrics {
 }
 /** Timings are in ms. Counters are cumulative per (group, pid, tid).
  * group identifies a traced launch, including its child processes.
- * cpuMs includes pulmuMs. serviceMs excludes reentrant guest CPU time.
+ * serviceMs excludes reentrant guest CPU time.
  * Both clocks pause for broker and mapping waits on the process worker.
- * charged covers all CPU tiers, including kwemu's REP iteration charges. */
+ * charged covers all CPU tiers, including REP iteration charges. */
 export type PulmuEvent = {group:number; pid:number} & (
   /** One verified pack chunk for the process group (pid 0). Sizes in
    * bytes. Compressed counts response bytes once, including a full
@@ -201,19 +201,11 @@ export type PulmuEvent = {group:number; pid:number} & (
   | {kind:"pulmuPack"; name:string; extra:boolean; compressed:number; size:number; elapsed:number}
   /** One physical job in the shared pool (pid 0), independent of the
    * number of subscribers. Elapsed excludes queueing and disk reads. */
-  | {kind:"pulmuJob"; elapsed:number; promotion:boolean; tier:"tier1"|"tier2"|"trace";
+  | {kind:"pulmuJob"; elapsed:number; promotion:boolean; tier:"tier1"|"tier2";
      costMs?:number; savedMs?:number;
      metrics?:PulmuMetrics; subscribers?:number; sourceBytes?:number;
      outcome:"built"|"restored"|"unsupported"|"failed"|"unchanged"|"cancelled"|"abandoned"}
-  | {kind:"pulmuCompiled"; pc:bigint; span:number; prefix:number; reason:"entry"|"pdata"|"profile"|"hot"|"builtin"|"promote"|"resume"|"follow";
-     profile?:{calls:number; retired:number; misses:number; next:bigint; balance:number; length?:number; costMs:number; savedMs:number};
-     precompiled?:boolean; tier:"tier1"|"tier2"|"aot"; metrics?:PulmuMetrics;
-     cache?:"joined"|"memory"|"disk"|"inline"|"pack";
-     startup?:"ready"|"pending"; elapsed:number; foldedLoops:number; unrolledLoops:number}
-  | {kind:"pulmuProfiled"; pc:bigint; cached?:boolean; cachedTrace?:boolean}
-  | {kind:"pulmuCycle"; pc:bigint; length:number; elapsed:number; replay:boolean; inline?:boolean; forward?:boolean;
-     cache?:"joined"|"memory"|"disk"; metrics?:PulmuMetrics}
-  | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; cycleRetired:bigint; charged:bigint;
+  | {kind:"pulmuStats"; tid:number; installed:number; calls:bigint; retired:bigint; charged:bigint;
      /** Body timings for tiers 0..3, then 4x4 transitions in source order, then clock overhead. */
      timings?:{samples:number; ns:number; calls?:number; retired?:number}[];
      /** Only for builds with PULMU_X87_TRACE and runtime tracing enabled. */
@@ -282,9 +274,8 @@ export type PulmuEvent = {group:number; pid:number} & (
        memory:number;joined:number;sourceBytes:number;referenceBytes:number;
        queueMs:number;advanced:number;deferred:number;priced:number;expectedCostMs:number;expectedSavingsMs:number;
        earlyEntries:number;earlyPages:number};
-     /** Cumulative samples by translation, on exit and periodically during execution.
-      * traced is the subset retired by a cycle or inline path. */
-    entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string; linked:boolean;
+     /** Cumulative samples by translation, on exit and periodically during execution. */
+    entries?:{pc:bigint; instance?:number; image?:string; rva:number; tier:"tier1"|"tier2"|"aot"; cache?:string;
        /** Per-thread function and installation order. Reinstalls count as new links. */
        bodyId?:number; bodyBytes?:number; links?:number; linkIndex?:number;
        /** Page offset, instructions per block, completed visits and taken
@@ -295,16 +286,12 @@ export type PulmuEvent = {group:number; pid:number} & (
        timing?:{samples:number; ns:number; retired:number};
        /** Median ns per retired instruction in long runs of the same entry. */
        trial?:{before:number; after:number; reverted:boolean};
-       /** Bundled DLLs can report hot interior RVAs. Unlinked pack entries
-        * also vote for an observed path length. */
-       training?:{key:string; length:number; balance:bigint; hot?:boolean};
-       /** skipped counts visits handed straight to kwemu after repeated misses.
-        * shortBudget is the subset of misses below the requested entry charge. */
-       skipped:bigint; shortBudget:bigint;
-       calls:bigint; retired:bigint; misses:bigint; traced:bigint; longest:bigint; elapsed:number}[];
-     cpuMs:number; pulmuMs:number; serviceMs:number; installMs:number;
-     builtinCalls:bigint; precompiledRetired:bigint; packedRetired:bigint; tier2Retired:bigint; inlinedRetired:bigint;
-     misses:bigint; invalidated:number; final:boolean}
+       /** Misses caused by an insufficient instruction budget. */
+       shortBudget:bigint;
+       calls:bigint; retired:bigint; misses:bigint; longest:bigint}[];
+     cpuMs:number; serviceMs:number; installMs:number;
+     builtinCalls:bigint; precompiledRetired:bigint; tier2Retired:bigint;
+     misses:bigint; shortBudget:bigint; repairs:bigint; final:boolean}
 );
 
 export interface ExecutePrinter {
