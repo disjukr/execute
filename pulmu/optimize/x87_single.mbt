@@ -152,7 +152,7 @@ fn single_candidate(step : @ir.Step) -> Bool {
     Some(
       (
         Load(Real(_, @fp.F32 | @fp.F64 | @fp.I16 | @fp.I32))
-        | Store(Real(_, @fp.F32 | @fp.F64), _, false)
+        | Store(Real(_, @fp.F32 | @fp.F64 | @fp.I16 | @fp.I32 | @fp.I64), _, _)
         | Store(Stack(_), true, false)
         | Arithmetic(
           @fp.ADD
@@ -188,7 +188,7 @@ pub fn single_x87(
   guard steps[start].x87 is Some((initial, _)) else { return None }
   let entry = start == 0 || steps[start - 1].x87 is None
   guard initial is (Load(_) | Sign(_) | Exchange(_) | Arithmetic(_, _, _, _, _)) ||
-    (entry && initial is (Store(_, _, false) | Compare(_, _, _, _))) else {
+    (entry && initial is (Store(_, _, _) | Compare(_, _, _, _))) else {
     return None
   }
   let s : Stack = {
@@ -281,7 +281,8 @@ pub fn single_x87(
         }
         Finish
       }
-      Store(Real(_, fmt), pop, false) if fmt is (@fp.F32 | @fp.F64) => {
+      Store(Real(_, fmt), pop, _) if fmt
+        is (@fp.F32 | @fp.F64 | @fp.I16 | @fp.I32 | @fp.I64) => {
         let addr = data_address(step)
         let v = s.read(0)
         guard v >= 0 && addr >= 0 else { break }
@@ -320,7 +321,10 @@ pub fn single_x87(
     if exit is (Write(_, _, _) | Test(_, _, _)) {
       pending = None
       stages.push(stage)
-      if exit is Test(_, _, _) || stages.length() == 4 {
+      // An inexact integer conversion adds sticky PE. End the plan
+      // here so a later store cannot hide that exception or its C1.
+      if exit is (Test(_, _, _) | Write(_, @fp.I16 | @fp.I32 | @fp.I64, _)) ||
+        stages.length() == 4 {
         break
       }
     } else {

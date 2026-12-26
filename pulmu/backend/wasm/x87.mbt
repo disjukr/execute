@@ -84,7 +84,7 @@ fn Code::fp_memory(
 ) -> Unit {
   let width = match format {
     @fp.I16 => 2
-    @fp.F64 => 8
+    @fp.F64 | @fp.I64 => 8
     _ => 4
   }
   c.fp_address(step, id)
@@ -170,6 +170,70 @@ fn Code::fp_read_span(
     c.set(c.slot(FP_ADDRESS))
   }
   last
+}
+
+///|
+/// Every input here is a normal binary32 number or signed zero. Round
+/// before testing the range. At the negative endpoint the exact power
+/// of two is valid. The positive endpoint is already out of range.
+/// A failed guard replays before writing memory or raising PE.
+fn Code::fp_integer(c : Code, id : Int32, fmt : Int32, truncate : Bool) -> Unit {
+  fn round(op : Int32) -> Unit {
+    c.fp_number(id)
+    c.op(op)
+  }
+  if truncate {
+    round(0x8f)
+  } else {
+    // Nearest is by far the most frequent control mode.
+    c.value(@ir.FCW)
+    c.lit(0xc00UL)
+    c.op(0x83)
+    c.tee(c.slot(FP_TEMP))
+    c.raw(b"\x50\x04\x7d")
+    round(0x90)
+    c.op(0x05)
+    c.value(FP_TEMP)
+    c.lit(0x400UL)
+    c.raw(b"\x51\x04\x7d")
+    round(0x8e)
+    c.op(0x05)
+    c.value(FP_TEMP)
+    c.lit(0x800UL)
+    c.raw(b"\x51\x04\x7d")
+    round(0x8d)
+    c.op(0x05)
+    round(0x8f)
+    c.raw(b"\x0b\x0b\x0b")
+  }
+  let bits = match fmt {
+    @fp.I16 => 16
+    @fp.I32 => 32
+    _ => 64
+  }
+  c.raw(b"\xbc\xad")
+  c.tee(c.slot(FP_TEMP))
+  c.lit(0x7fffffffUL)
+  c.op(0x83)
+  c.lit((126 + bits).to_uint64() << 23)
+  c.value(FP_TEMP)
+  c.raw(b"\x42\x1f\x88\x7c\x5a\x0d\x00")
+  c.value(FP_TEMP)
+  c.raw(b"\xa7\xbe\xae")
+}
+
+///|
+/// An integer store terminates the group. Its rounded binary32 bits
+/// survive translation in FP_TEMP. Preserve sticky PE, replace C1.
+fn Code::fp_integer_status(c : Code, id : Int32) -> Unit {
+  c.value(FP_TEMP)
+  c.value(FP_VALUE + id)
+  c.raw(b"\x52\xad\x42\x05\x86\x84")
+  c.value(FP_TEMP)
+  c.lit(0x7fffffffUL)
+  c.op(0x83)
+  c.fp_magnitude(id)
+  c.raw(b"\x56\xad\x42\x09\x86\x84")
 }
 
 ///|
@@ -536,6 +600,8 @@ fn Code::fp_commit(
     if stage.exit is Rounded(result, op, left, right) {
       c.fp_increment(result, op, left, right)
       c.op(0x84)
+    } else if stage.exit is Write(_, @fp.I16 | @fp.I32 | @fp.I64, id) {
+      c.fp_integer_status(id)
     }
     c.set(VALUE + @ir.FSW)
   }
@@ -644,7 +710,13 @@ fn Code::fp_expression(
     first = stage.limit
     match stage.exit {
       Write(addr, fmt, id) => {
-        if fmt == @fp.F64 {
+        if fmt is (@fp.I16 | @fp.I32 | @fp.I64) {
+          if @ir.x87_observation() {
+            c.fp_reason(7)
+          }
+          let trunc = stage.last.x87 is Some((Store(_, _, true), _))
+          c.fp_integer(id, fmt, trunc)
+        } else if fmt == @fp.F64 {
           c.fp_number(id)
           c.raw(b"\xbb\xbd")
         } else {
