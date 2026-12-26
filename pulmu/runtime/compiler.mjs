@@ -147,7 +147,7 @@ export class Compiler {
 
   compile(entries, maximum, { follow = true, tier = 1, shared = false, paged = false, relocate = false,
     deopt = false, privateMemory = false, installed, hints, weights, advice, regionProfile, across = false, regroup = false,
-    bindTemplates = false, planRegion = false } = {}) {
+    bindTemplates = false, planRegion = false, splitRepair = false } = {}) {
     const vm = this.#vm;
     if (hints) for (const hint of hints) vm.applyBaselineHint(hint);
     if (weights && vm.applyWeight) for (const weight of weights) vm.applyWeight(weight);
@@ -165,7 +165,7 @@ export class Compiler {
     if (follow === "observed" && this.#profiles)
       vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
-      Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion));
+      Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion), Number(splitRepair));
     if (planRegion && size === 0 && vm.blockCount()) return { planned:true };
     // Only a live Tier 1 caller can opt in to a batch of private
     // bindings. A zero-length body refers to an existing instance.

@@ -579,6 +579,7 @@ pub fn emit(
   parameters~ : Int32 = 0,
   records~ : Bool = false,
   deopt~ : Bool = false,
+  split_repair~ : Bool = false,
   entry_layout~ : Bool = false,
   image~ : @ir.Image? = None,
   shared~ : Bool = false,
@@ -1122,6 +1123,12 @@ pub fn emit(
       reused_loads += path.plan.reused
       c.mixed(path.plan, path.count, None, path_depth=Some((depth, path_epoch)))
     }
+    // A repair retains two-page memory operations. Still form x87
+    // expressions behind the ordinary block budget check. Leave the
+    // scalar budgeting of every unrelated block intact.
+    let repair_fp = split_repair &&
+      block.steps.length() > 1 &&
+      block.steps.any(step => step.x87 is Some(_))
     let mut terminal = block.steps[block.steps.length() - 1]
     if optimize && !short_access {
       let parts = if plans is Some(flow) {
@@ -1185,7 +1192,8 @@ pub fn emit(
         }
       }
       c.aliases = None
-    } else if deopt && (block.steps.length() > 1 || plans is Some(_)) {
+    } else if repair_fp ||
+      (deopt && (block.steps.length() > 1 || plans is Some(_))) {
       // A short quantum resumes at this block's committed PC. Direct
       // branches and loop backedges must pass through the same guard.
       c.get(FUEL)
@@ -1388,8 +1396,9 @@ pub fn emit(
         } else {
           depth
         }
-        if record is None && series is None && c.short_access && compare is None {
-          if paged &&
+        if record is None && series is None && compare is None {
+          if (c.short_access || repair_fp) &&
+            paged &&
             parameters == 0 &&
             motion is None &&
             known is None &&
@@ -1409,6 +1418,8 @@ pub fn emit(
             processed = until
             continue
           }
+        }
+        if record is None && series is None && c.short_access && compare is None {
           if paged &&
             motion is None &&
             known is None &&
@@ -1474,7 +1485,8 @@ pub fn emit(
           grouped_reads=fragment.grouped_reads,
           grouped_stores=fragment.grouped_stores,
           remember_store=repeated is Some(_),
-          flags=if !cycle &&
+          flags=if short_access &&
+            !cycle &&
             series is None &&
             compare is None &&
             i + 1 == parts.length() {

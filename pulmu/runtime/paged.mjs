@@ -933,6 +933,7 @@ export class PagedCpu {
   #install(base, region, artifact, optional = false) {
     const begin = this.#options.onInstall && performance.now();
     const entry = { tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
+    if (artifact.splitRepair) entry.splitRepair = true;
     const run = this.#instantiate(artifact.module, optional,
       artifact.tier === 1 && region.channel?.promote ? entry : undefined);
     if (!run) {
@@ -1713,6 +1714,9 @@ export class PagedCpu {
   #recover(base, region, pc, elapsed, split, retry, expression) {
     const entry = region.entries.get(pc);
     if (!entry || (split ? entry.tier > 2 : entry.tier < 2 && !entry.bound)) return;
+    // A two-page body already checks both mappings. A later operand
+    // fault in an x87 expression only needs precise instruction replay.
+    if (entry.splitRepair && split && expression === undefined) return;
     if (retry) ++retry.eligible;
     const failures = expression === undefined
       ? (region.failures ??= new Map()) : (region.x87Failures ??= new Map());
@@ -1744,6 +1748,7 @@ export class PagedCpu {
     // page crossings. Keep short accesses and exclude the precise resume
     // site, including the first operation after a committed store.
     let hints;
+    const splitRepair = split && (!numeric || !!entry.splitRepair);
     if (numeric) {
       this.#engine.rejectX87(expression);
       const count = this.#engine.localEdges(base);
@@ -1752,7 +1757,7 @@ export class PagedCpu {
     }
     this.#compiler.load(region.code, base, this.#longMode);
     const bytes = this.#compiler.compile(starts, this.#maximum, {
-      ...this.#options, tier: 1, deopt: numeric, follow: false, hints,
+      ...this.#options, tier: 1, deopt: numeric && !splitRepair, splitRepair, follow: false, hints,
       shared: this.#options.soleThread ? false : this.#options.shared,
     });
     if (!bytes) return;
@@ -1761,7 +1766,8 @@ export class PagedCpu {
     this.#recordCost(compileMs, starts.length);
     for (const start of starts) region.entries.delete(start);
     this.#install(base, region, { module, starts: starts.map(start => Number(start - base)), tier: 1,
-      compileMs, deopt:numeric, rank: split && entry.rank === 1 ? undefined : entry.rank });
+      compileMs, wasmBytes:bytes.length, splitRepair, deopt:numeric && !splitRepair,
+      rank: split && entry.rank === 1 ? undefined : entry.rank });
     if (retry) {
       ++retry.recompiled;
       retry.compileMs += compileMs;

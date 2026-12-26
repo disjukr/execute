@@ -118,7 +118,7 @@ fn Code::fp_memory(
       if c.shared {
         c.acquire(FP_POINTER)
       }
-      c.scalar_load(FP_POINTER, 0, width)
+      c.checked_load(FP_POINTER, 0, width)
       if c.shared {
         c.release()
       }
@@ -790,6 +790,9 @@ fn Code::fp_expression(
   steps : Array[@ir.Step],
   start : Int32,
 ) -> Int32 {
+  // A preceding fragment's single-page proof describes its own IR
+  // pointers. A split repair must validate both pages of each operand.
+  c.single_page = None
   let double = plan.double_transfers()
   let mut shared_reads = 0
   c.held = false
@@ -821,6 +824,7 @@ fn Code::fp_expression(
         }
       }
       if i > loaded &&
+        c.short_access &&
         c.shared &&
         c.versioned &&
         v is Memory(step, id, _) &&

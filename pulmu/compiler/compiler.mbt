@@ -225,6 +225,7 @@ pub fn compile(
   private_memory : Bool,
   bind_templates : Bool,
   plan_region : Bool,
+  split_repair : Bool,
 ) -> Int32 {
   template_cache.variants.clear()
   let measure = observe_compile.val
@@ -440,6 +441,7 @@ pub fn compile(
       outline~,
       series~,
       deopt=paged && deopt,
+      split_repair=paged && !deopt && tier == 1 && split_repair,
       // JIT entry labels are private to one layout. Offline batches
       // must end at the original code section.
       entry_layout=tier < 3,
