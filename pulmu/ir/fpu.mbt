@@ -144,7 +144,9 @@ fn Step::fpu(
       } else {
         (full, status)
       }
-      s.fp_status(s.node(Select(full, s.lit(0x241UL), status)))
+      // An unmasked denormal load still pushes the extended value.
+      // Invalid operation (including stack overflow) prevents the push.
+      s.fp_status(s.node(Select(full, s.lit(0x241UL), status)), suppress=1)
       s.rotate_stack(-1)
       s.st_result(0, fault, lo, hi)
     }

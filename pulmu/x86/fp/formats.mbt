@@ -39,14 +39,7 @@ fn decode(kind : Int32, lo : UInt64, hi : UInt64, daz : Bool) -> (Value, Int32) 
       let exp = hi.to_int() & 32767
       let neg = (hi & 32768UL) != 0UL
       if exp == 0 {
-        (
-          normalized(neg, -16382, lo),
-          if lo != 0UL && lo < TOP {
-            DENORMAL
-          } else {
-            0
-          },
-        )
+        (normalized(neg, -16382, lo), if lo != 0UL { DENORMAL } else { 0 })
       } else if lo < TOP {
         (indefinite(), INVALID)
       } else {

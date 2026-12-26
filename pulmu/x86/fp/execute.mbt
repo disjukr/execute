@@ -262,15 +262,39 @@ fn precise(
   }
   let f = format(dst, ctrl, sse)
   if op == CMP || op == UCMP {
-    let status = compare(a, b, op == UCMP) | fa | fb
+    let inputs = if !sse && (a.nan() || b.nan()) {
+      (fa | fb) & DENORMAL.lnot()
+    } else {
+      fa | fb
+    }
+    let status = compare(a, b, op == UCMP) | inputs
     return (0UL, status.to_uint64() << 16)
   }
+  if !sse && dst == EXT && (a.nan() || b.nan()) {
+    // An unsupported encoding takes precedence over any NaN. Choose
+    // the larger payload (positive on a tie) before quieting an SNaN.
+    // A simultaneous denormal operand does not signal in this case.
+    let unsupported = ((fa | fb) & INVALID) != 0
+    let selected = if unsupported {
+      indefinite()
+    } else if b.nan() &&
+      (!a.nan() || b.sig > a.sig || (b.sig == a.sig && !b.neg)) {
+      b.quiet()
+    } else {
+      a.quiet()
+    }
+    let (lo, hi) = extended(selected)
+    let invalid = unsupported || a.signaling() || b.signaling()
+    return (lo, hi | (invalid.to_uint64() << 16))
+  }
+  let priority = !sse &&
+    ((op == DIV && b.exp == ZERO) || (op == SQRT && a.neg && a.exp != ZERO))
   if !sse &&
+    !priority &&
+    op != COPY &&
     dst == EXT &&
     (ctrl & DENORMAL) == 0 &&
-    ((fa | fb) & DENORMAL) != 0 &&
-    !a.nan() &&
-    !b.nan() {
+    ((fa | fb) & DENORMAL) != 0 {
     // An unmasked source exception prevents the operation, including
     // any inexact result it would otherwise produce.
     return (0UL, DENORMAL.to_uint64() << 16)
@@ -291,6 +315,9 @@ fn precise(
     } else {
       flags
     }
+  } else if priority {
+    // Invalid square root and division by zero precede the input DE.
+    flags
   } else if !sse && dst != EXT {
     // FST and the integer stores do not signal a denormal operand.
     // The destination may still underflow, round or be invalid.
@@ -301,6 +328,13 @@ fn precise(
   let (lo, hi) = match dst {
     EXT => extended(result)
     F32 | F64 => {
+      if !sse &&
+        (ctrl & UNDERFLOW) == 0 &&
+        result.exp != ZERO &&
+        result.exp < 1 - f.limit {
+        // Even an exact tiny store is suppressed when UE is unmasked.
+        raised = raised | UNDERFLOW
+      }
       let flush = sse &&
         (ctrl & 0x8000) != 0 &&
         result.exp != ZERO &&
