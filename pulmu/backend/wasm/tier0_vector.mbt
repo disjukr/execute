@@ -222,28 +222,56 @@ fn Code::t_fast_packed(c : Code, slow : Int32) -> Unit {
   c.op(0x83)
   c.lit(0x1000UL)
   c.raw(b"\x51\x04\x40")
-  for op in [@fp.ADD, @fp.SUB, @fp.MUL, @fp.DIV, @fp.SQRT] {
-    c.t_operand(2)
-    c.lit(op.to_uint64())
-    c.raw(b"\x51\x04\x40")
-    c.checked_float4(op, () => c.get(T_VA), () => c.get(T_VB), false, T_VOUT)
-    c.raw(b"\x45\x04\x40")
-    // A masked, already set PE cannot change. Otherwise detect the
-    // first inexact lane before publishing the complete vector.
-    c.get(T_TEMP)
-    c.raw(b"\x42\x20\x83\x50\x04\x40")
-    c.inexact_float4(op, () => c.get(T_VA), () => c.get(T_VB), T_VOUT)
-    c.raw(b"\x04\x40")
-    c.get(FRAME)
-    c.get(T_TEMP)
-    c.raw(b"\x42\x20\x84")
-    c.mem(0x37, 3, @ir.MXCSR * 8)
-    c.raw(b"\x0b\x0b")
-    c.t_vput(T_VOUT)
-    c.with_index(0x0c, slow + 4)
-    c.raw(b"\x0b\x0b")
+  // The tape contains a full evaluator descriptor for binary64,
+  // and just the operation number for binary32.
+  c.t_word(24, 255UL)
+  c.raw(b"\x42\x08\x51\x04\x40")
+  for wide in [true, false] {
+    if !wide {
+      c.op(0x05)
+    }
+    for op in [@fp.ADD, @fp.SUB, @fp.MUL, @fp.DIV, @fp.SQRT] {
+      let code = if wide {
+        @fp.code(op, @fp.F64, @fp.F64, @fp.F64, sse=true)
+      } else {
+        op
+      }
+      fn left() -> Unit {
+        c.get(T_VA)
+      }
+      fn right() -> Unit {
+        c.get(T_VB)
+      }
+      c.t_operand(2)
+      c.lit(code.to_uint64())
+      c.raw(b"\x51\x04\x40")
+      if wide {
+        c.checked_float2(op, left, right, false, T_VOUT)
+      } else {
+        c.checked_float4(op, left, right, false, T_VOUT)
+      }
+      c.raw(b"\x45\x04\x40")
+      // A masked, already set PE cannot change. Otherwise detect the
+      // first inexact lane before publishing the complete vector.
+      c.get(T_TEMP)
+      c.raw(b"\x42\x20\x83\x50\x04\x40")
+      if wide {
+        c.inexact_float2(op, left, right, T_VOUT)
+      } else {
+        c.inexact_float4(op, left, right, T_VOUT)
+      }
+      c.raw(b"\x04\x40")
+      c.get(FRAME)
+      c.get(T_TEMP)
+      c.raw(b"\x42\x20\x84")
+      c.mem(0x37, 3, @ir.MXCSR * 8)
+      c.raw(b"\x0b\x0b")
+      c.t_vput(T_VOUT)
+      c.with_index(0x0c, slow + 5)
+      c.raw(b"\x0b\x0b")
+    }
   }
-  c.op(0x0b)
+  c.raw(b"\x0b\x0b")
 }
 
 ///|

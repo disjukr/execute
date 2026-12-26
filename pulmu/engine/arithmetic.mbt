@@ -219,7 +219,15 @@ pub fn frame_sse(
   control : UInt64,
 ) -> UInt64 {
   if code < 0 {
-    pending_status.val = float4(code.lnot(), a, ah, b, bh, control)
+    let packed = code.lnot()
+    if (packed & 16384) != 0 {
+      let (lo, f0) = @fp.apply(packed, a, 0UL, b, 0UL, control)
+      let (hi, f1) = @fp.apply(packed, ah, 0UL, bh, 0UL, control)
+      fp_high.val = hi
+      pending_status.val = (f0 | f1) >> 16
+      return lo
+    }
+    pending_status.val = float4(packed, a, ah, b, bh, control)
     return fp_low.val
   }
   let fast = @fp.sticky_result(code, a, b, control)

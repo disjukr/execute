@@ -301,7 +301,9 @@ fn prepare(ins : @x86.Instruction, next : UInt64) -> (UInt64, UInt64, UInt64) {
         hi & 0x1f1f1f1f1f1f1f1fUL,
       )
     FloatMath(op, i, src, scalar) => {
-      let desc = if scalar {
+      // Four singles carry the operation alone. Two doubles share
+      // the explicit binary64 descriptor with their scalar IR lanes.
+      let desc = if scalar || ins.bits == 64 {
         @ir.scalar_arithmetic(op, ins.bits)
       } else {
         @ir.packed_arithmetic(op, ins.bits)
