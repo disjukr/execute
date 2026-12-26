@@ -874,7 +874,11 @@ export class PagedCpu {
     if (!this.#longMode || this.#options.tier === 0 || !this.#space.lookupBlock) return;
     const run = this.#space.lookupBlock(pc, region.code, Number(pc - base));
     if (!run) return;
-    const entry = { run, tier: 3, rank: Infinity };
+    return this.#linkBuiltin(pc, base, region, run, 3);
+  }
+
+  #linkBuiltin(pc, base, region, run, tier) {
+    const entry = { run, tier, rank: Infinity };
     region.offers.delete(pc);
     region.entries.set(pc, entry, false);
     this.#engine.linkPage(base, region.epoch, run, false, false);
@@ -1203,6 +1207,12 @@ export class PagedCpu {
     if (reason) {
       this.frame[STOP] = reason;
       return false;
+    }
+    // A one-byte breakpoint needs neither a compilation request nor
+    // a private module. Keep the normal epoch, mapping and link checks.
+    if (region.code[Number(pc-base)] === 0xcc && (this.#longMode || pc !== 0xffffffffn)) {
+      this.#linkBuiltin(pc, base, region, this.#engine.int3, 1);
+      return true;
     }
     const begin = performance.now();
     const deopt = !!this.#options.deopt;

@@ -30,6 +30,17 @@
   (import "adapter" "tagOffset" (global $tagOffset i32))
   (global $leaseTags (export "leaseTags") (mut i32) (i32.const 0))
 
+  ;; After normal code validation one CC byte is a complete block.
+  ;; All modes share this body. A wrapping PE32 PC still uses the
+  ;; instruction with its ordinary address-size rules.
+  (func (export "int3") (type $entry)
+      (param $frame i64) (param i64 i64 i64) (param $budget i64) (result i64)
+    (if (i64.eqz (local.get $budget)) (then (return (i64.const 0))))
+    (i64.store $guest offset=128 (local.get $frame)
+      (i64.add (i64.load $guest offset=128 (local.get $frame)) (i64.const 1)))
+    (i64.store $guest offset=992 (local.get $frame) (i64.const 11))
+    (i64.const 1))
+
   ;; ProcessExecution holds one mapping reader for this CPU. Converting
   ;; 1 to -2 excludes new readers and writers without waiting for peers.
   ;; An address of zero disables the lease on other embeddings. The
