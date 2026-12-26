@@ -53,7 +53,13 @@ fn Step::classify(s : Step, sig : Int32, high : Int32) -> Int32 {
   let e = s.trim(high, 15)
   let zero = s.lit(0UL)
   let empty_exp = s.bin(Eq, e, zero)
-  let abnormal = s.bin(Or, empty_exp, s.bin(Eq, e, s.lit(32767UL)))
+  // FLD m80fp copies unsupported encodings verbatim. A nonzero
+  // exponent without the explicit integer bit is a special tag too.
+  let abnormal = s.bin(
+    Or,
+    s.bin(Eq, s.bit(sig, 63), zero),
+    s.bin(Or, empty_exp, s.bin(Eq, e, s.lit(32767UL))),
+  )
   let v = s.node(Select(abnormal, s.lit(2UL), zero))
   s.node(Select(s.bin(And, empty_exp, s.bin(Eq, sig, zero)), s.lit(1UL), v))
 }

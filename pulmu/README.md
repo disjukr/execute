@@ -16,6 +16,30 @@ moon test --target wasm-gc
 moon test --target native
 ```
 
+## Check the x87 results independently
+
+From the repository root, run `node --test lib/tests/pulmu-x87.mjs`.
+The test runs the reference interpreter and Tiers 0, 1 and 2 in i386
+and AMD64 mode. It checks raw 80-bit stack contents, including empty
+slots, physical tags, control and status, memory and comparison flags.
+The expected digests come from a separate x86-64 processor. No kwemu
+build, native helper or game files are needed for the normal run.
+
+To inspect an individual mismatching input on x86-64, build the optional
+[hardware oracle](../lib/tests/fixtures/x87-native.c) and point
+`PULMU_X87_ORACLE` at it. For example, in PowerShell with Zig on PATH,
+
+```powershell
+zig cc -O2 -mno-red-zone lib/tests/fixtures/x87-native.c -o build/x87-native.exe
+$env:PULMU_X87_ORACLE = (Resolve-Path build/x87-native.exe).Path
+node --test lib/tests/pulmu-x87.mjs
+```
+
+Each record selects a fixed instruction in the helper. It restores the
+input with FRSTOR and reads back the result with non-waiting FNSAVE.
+Guest pointers and opcodes are checked against the guest instruction
+and operand, independently of the host's pointer reporting.
+
 ## Run the Windows process tests
 
 From the repository root, use the Execute build tools, MoonBit and

@@ -258,6 +258,10 @@ fn precise(
     } else {
       flags
     }
+  } else if !sse && dst != EXT {
+    // FST and the integer stores do not signal a denormal operand.
+    // The destination may still underflow, round or be invalid.
+    (fa & DENORMAL.lnot()) | flags
   } else {
     fa | fb | flags
   }

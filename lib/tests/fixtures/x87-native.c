@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: MIT
+// Native x86-64 test oracle. Each 128-byte record contains a 108-byte
+// FRSTOR image, a 16-byte operand, a two-byte case ID and two flag bytes.
+// Guest bytes are data only. Every instruction below is fixed at build time.
+#include <stdint.h>
+#include <stdio.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
+// The test cases address the operand through [RBX], like [EBX] in the
+// guest. FNSAVE is non-waiting, so an unmasked result can be inspected
+// before a following FWAIT. It also resets the FPU for the next case.
+#define CASE(a,b) case (a * 256 + b): \
+    __asm__ volatile("frstor (%[state])\n\t" \
+                     ".byte " #a "," #b "\n\t" \
+                     "fnsave (%[state])\n\t" \
+                     "lahf\n\tseto %%al" \
+                     : "=&a"(flags) : [state] "r"(data), "b"(data + 108) \
+                     : "memory", "cc", "st", "st(1)", "st(2)", "st(3)", \
+                       "st(4)", "st(5)", "st(6)", "st(7)"); \
+    break
+
+static int execute(unsigned char *data) {
+  unsigned flags;
+  switch (data[124] * 256 + data[125]) {
+    // add
+    CASE(0xd8,0xc1);
+    CASE(0xd8,0x03);
+    CASE(0xdc,0x03);
+    CASE(0xde,0x03);
+    CASE(0xda,0x03);
+    CASE(0xde,0xc1);
+    // sub
+    CASE(0xd8,0xe1);
+    CASE(0xd8,0x23);
+    CASE(0xdc,0x23);
+    CASE(0xda,0x23);
+    CASE(0xde,0x23);
+    CASE(0xde,0xe9);
+    CASE(0xd8,0xe9);
+    CASE(0xd8,0x2b);
+    CASE(0xdc,0x2b);
+    CASE(0xda,0x2b);
+    CASE(0xde,0x2b);
+    CASE(0xde,0xe1);
+    // mul
+    CASE(0xd8,0xc9);
+    CASE(0xd8,0x0b);
+    CASE(0xdc,0x0b);
+    CASE(0xde,0x0b);
+    CASE(0xda,0x0b);
+    CASE(0xde,0xc9);
+    // div
+    CASE(0xd8,0xf1);
+    CASE(0xd8,0x33);
+    CASE(0xdc,0x33);
+    CASE(0xde,0x33);
+    CASE(0xda,0x33);
+    CASE(0xde,0xf9);
+    CASE(0xd8,0xf9);
+    CASE(0xd8,0x3b);
+    CASE(0xdc,0x3b);
+    CASE(0xde,0x3b);
+    CASE(0xda,0x3b);
+    CASE(0xde,0xf1);
+    // sqrt
+    CASE(0xd9,0xfa);
+    // cmp
+    CASE(0xd8,0xd1);
+    CASE(0xd8,0xd9);
+    CASE(0xde,0xd9);
+    CASE(0xdd,0xe1);
+    CASE(0xdd,0xe9);
+    CASE(0xda,0xe9);
+    CASE(0xdb,0xf1);
+    CASE(0xdf,0xf1);
+    CASE(0xdb,0xe9);
+    CASE(0xdf,0xe9);
+    CASE(0xd8,0x13);
+    CASE(0xd8,0x1b);
+    CASE(0xdc,0x13);
+    CASE(0xdc,0x1b);
+    CASE(0xda,0x13);
+    CASE(0xda,0x1b);
+    CASE(0xde,0x13);
+    CASE(0xde,0x1b);
+    CASE(0xd9,0xe4);
+    // load
+    CASE(0xd9,0x03);
+    CASE(0xdd,0x03);
+    CASE(0xdb,0x2b);
+    CASE(0xdf,0x03);
+    CASE(0xdb,0x03);
+    CASE(0xdf,0x2b);
+    CASE(0xd9,0xc1);
+    CASE(0xd9,0xe8);
+    CASE(0xd9,0xee);
+    // store
+    CASE(0xd9,0x13);
+    CASE(0xd9,0x1b);
+    CASE(0xdd,0x13);
+    CASE(0xdd,0x1b);
+    CASE(0xdb,0x3b);
+    CASE(0xdd,0xd1);
+    CASE(0xdd,0xd9);
+    CASE(0xdd,0xd8);
+    // integer
+    CASE(0xdf,0x13);
+    CASE(0xdf,0x1b);
+    CASE(0xdb,0x13);
+    CASE(0xdb,0x1b);
+    CASE(0xdf,0x3b);
+    CASE(0xdf,0x0b);
+    CASE(0xdb,0x0b);
+    CASE(0xdd,0x0b);
+    // stack
+    CASE(0xd9,0xc9);
+    CASE(0xd9,0xf6);
+    CASE(0xd9,0xf7);
+    CASE(0xdd,0xc1);
+    CASE(0xd9,0xe0);
+    CASE(0xd9,0xe1);
+    CASE(0xd9,0xe5);
+    CASE(0xd9,0xfc);
+    CASE(0xd9,0xd0);
+    default: return 0;
+  }
+  data[126] = flags >> 8;
+  data[127] = flags & 1;
+  return 1;
+}
+
+int main(void) {
+#ifdef _WIN32
+  _setmode(_fileno(stdin), _O_BINARY);
+  _setmode(_fileno(stdout), _O_BINARY);
+#endif
+  unsigned char data[128];
+  size_t n;
+  while ((n = fread(data, 1, sizeof data, stdin))) {
+    if (n != sizeof data || !execute(data)) return 2;
+    if (fwrite(data, sizeof data, 1, stdout) != 1) return 3;
+  }
+  return ferror(stdin) || fflush(stdout) != 0;
+}
