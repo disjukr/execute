@@ -407,6 +407,20 @@ fn prepare(ins : @x86.Instruction, next : UInt64) -> (UInt64, UInt64, UInt64) {
         next + d.to_int64().reinterpret_as_uint64(),
         0UL,
       )
+    Call(d) if ins.bits == 32 =>
+      (
+        @tape.encode(@tape.CALL32, n),
+        (next + d.to_int64().reinterpret_as_uint64()) & 0xffffffffUL,
+        0UL,
+      )
+    Ret(delta) if ins.bits == 32 =>
+      (@tape.encode(@tape.RETURN32, n), (delta + 4).to_uint64(), 0UL)
+    Indirect(Reg(i), true) if ins.bits == 32 =>
+      (@tape.encode(@tape.PUSH_IP32, n, a=i), 0UL, 0UL)
+    Push(Reg(i)) if ins.bits == 32 =>
+      (@tape.encode(@tape.PUSH32, n, a=i), 0UL, 0UL)
+    Pop(Reg(i)) if ins.bits == 32 =>
+      (@tape.encode(@tape.POP32, n, a=i), 4UL, 0UL)
     Call(d) if ins.bits == 64 =>
       (
         @tape.encode(@tape.CALL, n),

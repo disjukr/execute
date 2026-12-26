@@ -69,7 +69,9 @@ pub const FDP = 69
 pub const FOP = 70
 
 ///|
-/// User descriptors for the compatibility and long-mode code selectors.
+/// Compatibility and long-mode code selectors in the low two words.
+/// The high dword is the complement of the compatibility CS limit.
+/// A flat Windows code segment has a zero bias.
 pub const CODE_SELECTORS = 71
 
 ///|

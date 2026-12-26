@@ -191,6 +191,7 @@ fn Code::t_access(
   write : Bool,
   slow : Int32,
   stack~ : Bool = false,
+  dword~ : Bool = false,
 ) -> Unit {
   fn call(index : Int32) -> Unit {
     c.get(FRAME)
@@ -205,7 +206,7 @@ fn Code::t_access(
     c.set(T_DATA)
   }
   if stack {
-    call(3)
+    call(if dword { 2 } else { 3 })
   } else {
     c.raw(b"\x02\x40")
     c.t_leased_access(write)
@@ -237,6 +238,69 @@ fn Code::t_access(
   }
   if !stack {
     c.op(0x0b)
+  }
+}
+
+///|
+fn Code::t_target32(c : Code, slot : Int32, slow : Int32) -> Unit {
+  // The high dword holds the distance from the compatibility CS limit
+  // to 2^32-1. On a fault the generated handler reports the exact PC.
+  c.get(slot)
+  c.t_read(@ir.CODE_SELECTORS)
+  c.raw(b"\x42\x20\x88\x7c\x42\x20\x88\x50\x45")
+  c.with_index(0x0d, slow)
+}
+
+///|
+/// Keep the logical ESP distinct from the translated SS address. Calls
+/// validate before the push. RET validates after the pop read and before
+/// either register changes, even for an unsigned 65535-byte cleanup.
+fn Code::t_stack32(c : Code, op : Int32, slow : Int32) -> Unit {
+  let pop = op is (@tape.RETURN32 | @tape.POP32)
+  if op == @tape.CALL32 || op == @tape.PUSH_IP32 {
+    if op == @tape.CALL32 {
+      c.t_operand(1)
+    } else {
+      c.t_get(8)
+      c.raw(b"\xa7\xad")
+    }
+    c.set(T_TARGET)
+    c.t_target32(T_TARGET, slow)
+    c.get(T_NEXT)
+    c.set(T_DATA)
+  } else if op == @tape.PUSH32 {
+    c.t_get(8)
+    c.set(T_DATA)
+  }
+  c.t_read(@ir.SP)
+  if !pop {
+    c.raw(b"\x42\x04\x7d")
+  }
+  c.raw(b"\xa7\xad")
+  c.tee(T_LEFT)
+  c.t_read(@ir.DATA_BASES + 2)
+  c.op(0x7c)
+  c.set(T_ADDR)
+  c.t_access(!pop, slow, stack=true, dword=true)
+  if op == @tape.RETURN32 {
+    c.t_target32(T_DATA, slow)
+    c.get(T_DATA)
+    c.set(T_NEXT)
+  }
+  c.get(FRAME)
+  c.get(T_LEFT)
+  if pop {
+    c.t_operand(1)
+    c.raw(b"\x7c\xa7\xad")
+  }
+  c.mem(0x37, 3, @ir.SP * 8)
+  if op == @tape.POP32 {
+    c.t_slot(8)
+    c.get(T_DATA)
+    c.mem(0x37, 3, 0)
+  } else if op == @tape.CALL32 || op == @tape.PUSH_IP32 {
+    c.get(T_TARGET)
+    c.set(T_NEXT)
   }
 }
 
@@ -381,6 +445,11 @@ fn Code::t_action(c : Code, op : Int32, slow : Int32) -> Unit {
       c.set(T_DATA)
       c.t_access(true, slow)
     }
+    @tape.CALL32
+    | @tape.PUSH_IP32
+    | @tape.RETURN32
+    | @tape.PUSH32
+    | @tape.POP32 => c.t_stack32(op, slow)
     @tape.PUSH => {
       c.t_get(8)
       c.set(T_DATA)

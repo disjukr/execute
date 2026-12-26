@@ -605,6 +605,14 @@ pub fn emit(
   // An observed promotion still has a live interpreter for splits and
   // short tails. Offline and unprofiled code keeps full split handlers.
   let short_access = paged && deopt && (!optimize || outline)
+  // Segment loads terminate a region. A flat compatibility CS can be
+  // checked once, before any entry (including direct linked entries).
+  let flat = if short_access && image is Some(source) && !source.long_mode {
+    @optimize.flat_code_segment(blocks)
+  } else {
+    None
+  }
+  let blocks = flat.unwrap_or(blocks)
   let reuse = if short_access &&
     cache is Some(memo) &&
     image is Some(source) &&
@@ -678,6 +686,17 @@ pub fn emit(
   )
   c.get(BUDGET)
   c.set(FUEL)
+  if flat is Some(_) {
+    c.get(FRAME)
+    c.mem(0x28, 2, @ir.CODE_SELECTORS * 8 + 4)
+    c.raw(b"\x04\x40")
+    c.get(BUDGET)
+    c.raw(b"\x50\x45\x04\x40")
+    c.get(FRAME)
+    c.lit(25UL)
+    c.mem(0x37, 3, @ir.SLOTS * 8)
+    c.raw(b"\x0b\x42\x00\x0f\x0b")
+  }
   if batch {
     c.get(BUDGET)
     c.set(ACQUIRED_FUEL)

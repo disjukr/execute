@@ -162,6 +162,13 @@ fn lift_into(
       (next + delta.to_int64().reinterpret_as_uint64()) & mask(native),
     )
   }
+  fn stack_target(dest : Int32) -> Unit {
+    if native == 32 {
+      let bias = s.bin(Shr, CODE_SELECTORS, s.lit(32UL))
+      let invalid = s.bin(Lt, s.lit(0xffffffffUL), s.bin(Add, dest, bias))
+      ignore(s.node(TrapIf(invalid, 18)))
+    }
+  }
   match ins.op {
     Nop | Fence => ()
     // An intentional invalid-opcode fault is a terminal instruction.
@@ -394,17 +401,24 @@ fn lift_into(
         s.node(Select(s.condition(cc), target(delta), s.code_address(next))),
       )
     Call(delta) => {
+      let dest = target(delta)
+      stack_target(dest)
       s.push(s.code_address(next), w / 8, native)
-      s.put(PC, target(delta))
+      s.put(PC, dest)
     }
     Indirect(src, call) => {
       let dest = s.read(src, w)
       if call {
+        stack_target(dest)
         s.push(s.code_address(next), w / 8, native)
       }
       s.put(PC, dest)
     }
-    Ret(pop) => s.put(PC, s.pop(w / 8, pop, native))
+    Ret(pop) => {
+      let dest = s.pop(w / 8, pop, native)
+      stack_target(dest)
+      s.put(PC, dest)
+    }
     Push(src) => s.push(s.read(src, w), w / 8, native)
     Pop(dst) => {
       let value = s.pop(w / 8, 0, native)

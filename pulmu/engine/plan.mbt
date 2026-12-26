@@ -447,6 +447,11 @@ fn Block::extra_work(self : Block) -> Int32 {
       @tape.LOAD
       | @tape.STORE
       | @tape.STORE_IMM
+      | @tape.CALL32
+      | @tape.RETURN32
+      | @tape.PUSH_IP32
+      | @tape.PUSH32
+      | @tape.POP32
       | @tape.CALL
       | @tape.PUSH
       | @tape.RETURN

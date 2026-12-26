@@ -438,3 +438,48 @@ fn analyze(
   }
   fragments
 }
+
+///|
+/// Remove only the compatibility limit test on the actual PC value.
+/// Normal memory checks remain live, including an indirect CALL source.
+/// The input steps may be shared by the worker cache or by another tier.
+pub fn flat_code_segment(blocks : Array[@cfg.Block]) -> Array[@cfg.Block]? {
+  let mut result : Array[@cfg.Block]? = None
+  for i, block in blocks {
+    let last = block.steps.length() - 1
+    let s = block.steps[last]
+    if !s.branches || s.event is Some(_) || !(@cfg.call(s) || @cfg.returns(s)) {
+      continue
+    }
+    fn node(id : Int32) -> @ir.Node? {
+      if id >= @ir.SLOTS {
+        Some(s.nodes[id - @ir.SLOTS])
+      } else {
+        None
+      }
+    }
+    for j, guard_node in s.nodes {
+      if guard_node is TrapIf(cond, 18) &&
+        node(cond) is Some(Bin(Lt, limit, sum)) &&
+        node(limit) is Some(Literal(0xffffffffUL)) &&
+        node(sum) is Some(Bin(Add, dest, bias)) &&
+        node(bias) is Some(Bin(Shr, @ir.CODE_SELECTORS, shift)) &&
+        node(shift) is Some(Literal(32UL)) &&
+        s.writes.contains((@ir.PC, dest)) {
+        let changed = match result {
+          Some(copy) => copy
+          None => {
+            let copy = blocks.copy()
+            result = Some(copy)
+            copy
+          }
+        }
+        let steps = block.steps.copy()
+        steps[last] = compact(s, None, [], Some(Map([(@ir.SLOTS + j, true)])))
+        changed[i] = { ..block, steps, }
+        break
+      }
+    }
+  }
+  result
+}

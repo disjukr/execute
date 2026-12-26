@@ -115,7 +115,7 @@ fn Block::sample(b : Block) -> Unit {
         counters[34] += length.to_uint64()
         continue i + length * 3
       }
-      @tape.PUSH | @tape.POP => 35
+      @tape.PUSH | @tape.POP | @tape.PUSH32 | @tape.POP32 => 35
       @tape.COPY | @tape.SET | @tape.FIELD => 36
       @tape.ADDR => 37
       @tape.WIDE_LOAD
@@ -134,6 +134,9 @@ fn Block::sample(b : Block) -> Unit {
       | @tape.BRANCH
       | @tape.INDIRECT
       | @tape.INDIRECT_MEM
+      | @tape.RETURN32
+      | @tape.CALL32
+      | @tape.PUSH_IP32
       | @tape.RETURN
       | @tape.CALL
       | @tape.CALL_MEM

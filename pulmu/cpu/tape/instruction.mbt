@@ -122,7 +122,22 @@ pub const PRODUCT = 37
 pub const TEST_REG = 38
 
 ///|
-pub const COUNT = 39
+pub const CALL32 = 39
+
+///|
+pub const RETURN32 = 40
+
+///|
+pub const PUSH_IP32 = 41
+
+///|
+pub const PUSH32 = 42
+
+///|
+pub const POP32 = 43
+
+///|
+pub const COUNT = 44
 
 ///|
 /// Integer detail bits. The low three select the calculation independently
