@@ -1,9 +1,25 @@
 # Pulmu
 
-Independent x86-to-WebAssembly engine under development in MoonBit. The module
-has its own [MIT license](LICENSE). It does not import the Zig compiler or
-kwemu. Execute offers an opt-in standalone process build. The existing engine
-remains the default while Windows compatibility and performance are measured.
+Pulmu is Execute's x86-to-WebAssembly engine for i386 and AMD64. It is
+written in MoonBit and has its own [MIT license](LICENSE). Every tier
+uses the same [Memory64 frame](runtime/frame) and [dispatcher](runtime/dispatch).
+A thread keeps its registers, flags, instruction budget and mappings as
+it moves between tiers.
+
+| Execution tier | When code is produced | What runs |
+| --- | --- | --- |
+| [Tier 0](tier0/README.md) | At build time | Generated instruction handlers consume decoded operands. |
+| [Tier 1](tier1/README.md) | During execution | A baseline JIT translates frequently visited blocks and regions. |
+| [Tier 2](tier2/README.md) | On promotion | An optimizing JIT specializes hot paths using Tier 1 observations. |
+| [Tier 3](tier3/README.md) | Offline | Verified pages from an image pack run when the mapped code matches. |
+
+The [x86 definitions](x86), [lifter](compiler/ir), [control flow](compiler/cfg),
+[optimizations](compiler/optimize) and [Wasm backend](compiler/backend/wasm)
+share instruction semantics. The [runtime](runtime/js) binds the CPU to
+[memory](runtime/memory), [profiles](runtime/profile) and compiler workers.
+The [reference interpreter](reference/interpreter) and its [test bridge](reference/bridge)
+run separately for differential checks. The [benchmarks](bench) exercise
+the compiler and generated code.
 
 See the [roadmap](ROADMAP.md), [implementation and test coverage](VERIFICATION.md)
 and [benchmark results](PROGRESS.md) for all four tiers. These documents are in Korean.
@@ -23,8 +39,8 @@ From the repository root, run `node --test lib/tests/pulmu-x87.mjs`.
 The test runs the reference interpreter and Tiers 0 through 3 in i386
 and AMD64 mode. It checks raw 80-bit stack contents, including empty
 slots, physical tags, control and status, memory and comparison flags.
-The expected digests come from a separate x86-64 processor. No kwemu
-build, native helper or game files are needed for the normal run.
+The expected digests come from a separate x86-64 processor. The normal
+run uses the saved digests without a native helper or game files.
 
 To inspect an individual mismatching input on x86-64, build the optional
 [hardware oracle](../lib/tests/fixtures/x87-native.c) and point
@@ -93,14 +109,13 @@ WABT's `wat2wasm` on PATH. Run `pnpm test:pulmu:process`. To keep a build
 and run the tests separately, use the following commands.
 
 ```sh
-node lib/build.js --pulmu-cpu --with-tests build/pulmu-process
+node lib/build.js --with-tests build/pulmu-process
 node lib/tests/pulmu-process.mjs build/pulmu-process
 ```
 
-Use a separate output directory for each engine. The standalone build
-uses Execute's existing PE loader, virtual memory, services and Wine
-libraries. It skips the kwemu build, the Zig CPU and the legacy AOT packs.
-[The engine build](../lib/process/pulmu-engine.js) compiles the MoonBit
+The process uses Execute's PE loader, virtual memory, services and Wine
+libraries for both instruction sets.
+[The engine build](runtime/dispatch/build.mjs) compiles the MoonBit
 decoder and planner to linear Wasm, generates the Tier 0 handlers, and
 assembles the dispatch, memory and instruction helpers. Binaryen links
 the components with `wasm-merge` and optimizes the result with
@@ -127,19 +142,20 @@ process regression suite against the same artifacts.
 
 ## Launch a local Windows app
 
-The development launchers accept `--pulmu-cpu` to build and reuse the
-independent engine. Each engine has its own cache entry. To use an
-existing test build, supply its directory with `--runtime`.
+Use the [development launchers](../dev/README.md#pulmu-cpu-and-benchmarks)
+from the repository root. Pass `--runtime` to reuse an existing Windows
+build. Use `--no-tier2` to keep baseline compilation and bundled DLL
+pages while disabling automatic promotion.
 
 ```sh
-pnpm dev:godot --pulmu-cpu --manager
+pnpm dev:godot --manager
 pnpm dev:godot --runtime build/pulmu-process --play --measure 10
-pnpm dev:helltaker --pulmu-cpu --first-frame
+pnpm dev:helltaker --first-frame
 pnpm dev:helltaker --live-cpu --first-frame
 pnpm dev:helltaker --runtime build/pulmu-process --measure 10 --out build/helltaker-run
-pnpm dev:chrome --pulmu-cpu
-pnpm dev:apps --pulmu-cpu
-pnpm dev:blender --pulmu-cpu --vulkan
+pnpm dev:chrome
+pnpm dev:apps
+pnpm dev:blender --vulkan
 ```
 
 Use [`--live-cpu`](../dev/README.md#helltaker-on-direct3d-11) with Helltaker
@@ -153,27 +169,25 @@ in an isolated guest and samples WebGPU frames after startup.
 [Helltaker](../dev/README.md#helltaker-on-direct3d-11) can stop at the
 first bitmap or check the first Enter response before sampling dialogue.
 
-To time the Win64 interpreter with the same settings used before JIT
-promotion, add `--interpreter`. This mode disables DLL packs and background
-optimization and raises the promotion threshold for the measurement.
-To test standalone Tier 0 with no host leaf shortcuts, run
-`pnpm dev:helltaker --tier0 --measure 3 --puzzle`.
-Use `--pulmu-cpu --tier1` to include baseline compilation. Compare
+For an isolated Helltaker run use `--tier0` for the generated interpreter
+or `--tier1` for the baseline JIT. Both skip offline DLL pages. Compare
 `--tier1-mode worker`, `--tier1-mode module` and `--tier1-mode sync`
-on the same runtime to isolate translation and browser compilation.
-For a controlled comparison with a local kwemu build, run the following
-from the repository root.
+with the same build to separate translation and browser compilation.
+
+### Compare execution tiers
+
+Use the [tier benchmarks](../dev/README.md#tier-comparisons) to compare
+different settings against the same PE bytes and Windows runtime.
 
 ```sh
-node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --browser --peer --interpreter --detail --rounds 5 add-mem load-linked store pushes jump-far f32 f32x4 scene-tree handlers-mixed startup-1 startup-8
-node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --async --detail --rounds 5 --all
-node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --async --peer --detail --rounds 9 field-read field-store record-loop scaled-loop
-node dev/bench-tier1.mjs --kwemu build/kwemu-process --pulmu build/pulmu-process --tier0 --peer --browser --detail --rounds 5 add-mem load-linked
-node dev/bench-tier1.mjs --pulmu build/pulmu-process --tiers --peer --browser --detail --rounds 5 hot cycle field-read record-loop
-node dev/bench-tier1.mjs --pulmu build/pulmu-process --promote --peer --detail --rounds 5 --out build/promote.json hot cycle field-read record-loop
+node dev/bench-tier1.mjs --runtime build/pulmu-process --tier0 --peer --browser --detail --rounds 5 add-mem load-linked
+node dev/bench-tier1.mjs --runtime build/pulmu-process --async --detail --rounds 5 --all
+node dev/bench-tier1.mjs --runtime build/pulmu-process --tiers --peer --browser --detail --rounds 5 hot cycle field-read record-loop
+node dev/bench-tier1.mjs --runtime build/pulmu-process --promote --peer --detail --rounds 5 --out build/promote.json hot cycle field-read record-loop
 ```
 
-Use `--tier0` for the standalone interpreter without host leaf calls.
+`--tier0` compares the generated interpreter with synchronous Tier 1.
+`--async` compares synchronous and worker compilation at Tier 1.
 `--tiers` forces each synchronous compiler on the same PE with a fixed
 48-visit threshold. Each tier still discovers its own regions.
 `--promote` compares two asynchronous launches of the same Pulmu build
@@ -187,25 +201,20 @@ The field tests put arithmetic between neighboring loads or stores.
 The record and scaled loops split the store and reload across blocks.
 Use `--peer` to exercise shared memory with a suspended second thread.
 
-The benchmark alternates the engines and checks the retired instruction
-count. In interpreter mode a separate trace verifies that neither engine
-entered generated code. In asynchronous mode it counts entries into
-generated code and reports worker activity. `--peer` keeps a second guest
-thread suspended while the main thread
-executes. Compare the wall time to first dialogue separately from the
-interpreter measurements since the application also waits for input,
-workers and graphics.
+The benchmark alternates configurations and checks the checksum and
+retired instruction count. `--detail` measures worker activity and tier
+usage in a separate run. Application times also include input, worker
+scheduling and graphics.
 
 ### Paired Helltaker measurements
 
-Use a local game installation and fresh runtime directories for each
-compiler build. Compare kwemu JIT with asynchronous Tier 1 first. Run a
-second comparison on that same Pulmu build to isolate automatic Tier 2
-promotion. From the repository root, run
+Use a local game installation. Compare asynchronous Tier 1 and automatic
+promotion on the same build. A separate pair can measure the effect of
+adding packs to the optimizing configuration.
 
 ```sh
-node dev/bench-helltaker.mjs --engine ref=kwemu=build/kwemu-process --engine base=worker=build/pulmu-process --rounds 8 --out build/puzzle-jit
 node dev/bench-helltaker.mjs --engine base=worker=build/pulmu-process --engine opt=promote=build/pulmu-process --rounds 8 --out build/puzzle-promotion
+node dev/bench-helltaker.mjs --engine opt=promote=build/pulmu-process --engine packed=full=build/pulmu-process --rounds 8 --out build/puzzle-packs
 ```
 
 Each engine gets a new Chrome profile in each round. Launches within a
@@ -215,10 +224,7 @@ verifies two moves and writes paired ratios against the first engine to
 finish or extend a matching experiment. Keep `--trace-pulmu` in a separate
 experiment because tracing changes the dispatch path.
 
-The `kwemu` mode uses kwemu JIT. Pair `kwemu-nojit` with `tier0` for an
-interpreter comparison. It keeps kwemu's built-in leaf calls, raises the
-promotion threshold and fails the run on a JIT publication. The runtime
-on disk stays unchanged. Pulmu modes include `tier0`, `sync`,
+Available modes include `tier0`, `sync`,
 `module`, `worker`, `promote` (automatic Tier 2), `aot` (packs with Tier 1)
 and `full` (packs and automatic Tier 2). For replay comparisons, `profile`
 and `profile-aot` keep automatic promotion and learned profiles enabled.
@@ -230,7 +236,7 @@ mode, for example `--engine one=worker@1=build/pulmu-process` and
 `--engine two=worker@2=build/pulmu-process`. Guest CPU pressure and the
 queue length can still reduce concurrency below that cap.
 
-With `--trace-pulmu`, the standalone CPU samples execution time at
+With `--trace-pulmu`, the CPU samples execution time at
 irregular intervals inside the linked dispatcher. Run
 `node dev/report-pulmu.mjs --timings --trace path/to/pulmu.json --limit 12`
 to see worker totals, bodies by tier and image, and the time between
@@ -345,15 +351,13 @@ Run `pnpm test:pulmu:moonbit` from the repository root with the build
 tools above and Zig on PATH. Set `PULMU_FULL=1` to continue through the
 final return in every program and expand the decoder matrix.
 
-Set `PULMU_SNAPSHOTS=1` to run the same suite without building or loading
-kwemu. The [standalone reference](../lib/tests/pulmu-reference.mjs) then
-supplies per-instruction diagnostics. In both modes the
+The [test bridge](reference/bridge/cpu.mjs) runs an independent
+MoonBit interpreter for per-instruction diagnostics. The
 [recorded checkpoints](../lib/tests/pulmu-checkpoints.mjs) verify the
 original reference states and the number of comparisons per test. These
-cover the PE programs, defined register and flag results, XMM lanes,
-memory and intermediate service exits. The PE cases use a separate
-digest for the final return under `PULMU_FULL=1`. Prefer the regular
-mode when checking a change against a fresh vendor build.
+cover PE programs, defined register and flag results, XMM lanes, memory
+and intermediate service exits. The PE cases use a separate digest for
+the final return under `PULMU_FULL=1`.
 
 * [Engine tests](../lib/tests/pulmu-engine.mjs) exercise the generated
   CPU, including the common entry ABI, branch accounting, invalidation,
@@ -363,17 +367,16 @@ mode when checking a change against a fresh vendor build.
   groups, x87 escapes, VEX forms and vector immediates in both modes.
 * [Differential tests](../lib/tests/pulmu-differential.mjs) instantiate
   the production CPU without a compiler. They compare it to the
-  [standalone MoonBit reference](reference/paged.mbt) in both modes,
+  [MoonBit reference adapter](reference/bridge/paged.mbt) in both modes,
   checking the entire frame, retired count, memory and lock release.
   Fetch tests split instructions at every byte with and without an
   executable successor page. Seeded block graphs revisit 32 entries with
   different budgets, direct and indirect branches, calls and
   split loads and stores. Half the graphs drop their decoded pages before
   the second pass. Set `PULMU_FULL=1` to exercise 2,048 graphs per mode.
-* The PE tests run self-contained AMD64 programs at their image addresses
-  against a separate kwemu test instance by default. They compare the reference
-  interpreter, compiled regions from both compiler targets, Tier 0 and
-  live promotion at instruction boundaries.
+* The PE tests run self-contained AMD64 programs at their image addresses.
+  They compare the reference interpreter, compiled regions from both
+  compiler targets, Tier 0 and live promotion at instruction boundaries.
 
 The reference modules are test fixtures. The process image and CPU
 workers contain no reference interpreter or switching path to one.
@@ -381,10 +384,11 @@ workers contain no reference interpreter or switching path to one.
 To compare the packed DLL snapshots directly with the reference CPU, run
 `node lib/tests/pulmu-dll-differential.mjs build/pulmu-process` after the
 Windows test build. This loads each verified pack, reads the actual
-`pulmu.starts` section, then exercises Tier 0 at every listed address
-with budgets of one and 23 instructions. The scratch address space has
-two data pages and no OS services. The build separately compares the
-postprocessed Tier 3 bodies against Tier 0.
+`pulmu.starts` section, then compares Tier 0 and the installed Tier 3 body
+with the reference at every listed address. Each check uses budgets of
+one and 23 instructions. The scratch address space has two data pages
+and no OS services. The build separately compares the postprocessed
+Tier 3 bodies against Tier 0.
 
 For a local application pack, run
 `node lib/tests/pulmu-dll-differential.mjs build/local-app --application`.
@@ -398,10 +402,10 @@ a writable mapping and a zero return address in place of Windows startup.
 ## Generated code
 
 Use `buildCompilerImage("wasm-gc")` or `buildCompilerImage("wasm")` from
-[the build helpers](../lib/process/pulmu-build.js) for a standalone
+[the build helpers](runtime/js/build.mjs) for a standalone
 compiler. This also binds the optional synchronous profile reader.
 Pass the resulting bytes through `new WebAssembly.Module(bytes)` to
-[Compiler](runtime/compiler.mjs) or [FlatCpu](runtime/flat.mjs). The
+[Compiler](runtime/js/compiler.mjs) or [FlatCpu](runtime/js/flat.mjs). The
 compiler takes a snapshot of the instructions. Call `load` again to replace
 it, even when new bytes are mapped at the same address. For a paged CPU,
 use `buildPulmuCompiler()` to package the compiler and execution image
@@ -417,10 +421,10 @@ the result. For scalar SSE and packed binary64 arithmetic the emitter
 uses Wasm directly when precision is masked and sticky, rounding is to
 nearest and the data cannot raise another exception. Binary64 fallback
 and standalone x87 operations keep the separate metadata call.
-The [x87 expression planner](optimize/x87_single.mbt) tracks push and
+The [x87 expression planner](compiler/optimize/x87_single.mbt) tracks push and
 pop locations relative to the incoming TOP. A closing store or comparison
 overwrites C1. With masked exceptions, exact inputs and a checked stack,
-the [Wasm emitter](backend/wasm/x87.mbt) can keep binary32 values in locals.
+the [Wasm emitter](compiler/backend/wasm/x87.mbt) can keep binary32 values in locals.
 An adjacent irrational constant load and popping store select between
 precomputed destination words using the control word. The popped cell
 keeps the full 80-bit value, even for a binary32 store. This also records
@@ -431,7 +435,7 @@ instructions at the start of the expression. A store that changed code
 exits after committing the result and all popped register images.
 
 Each CPU creates its own
-synchronous compiler on demand. A [read-only port](engine/view.mbt)
+synchronous compiler on demand. A [read-only port](runtime/dispatch/view.mbt)
 supplies code bytes, visit counts and observed branch targets from the
 same validated generation. Background compilers receive page-relative
 hints with each job. Paged regions additionally import `env.page`. The memory's
@@ -442,7 +446,7 @@ code, epoch identifies the validated snapshot, and the entry argument
 is private to the selected body. A plain entry accepts zero. The same
 type in flat mode takes data offset and size in place of epoch and
 argument. Only committed instructions count. The frame holds the slots
-from [the IR](ir/step.mbt), then a stop reason, a fault address, a lock pointer and a stripe mask.
+from [the IR](compiler/ir/step.mbt), then a stop reason, a fault address, a lock pointer and a stripe mask.
 ABI 5 includes segment selectors and bases, floating-point control and status,
 the physical x87 stack and both halves of YMM registers. Only slots
 used by a region are transferred to Wasm locals.
@@ -487,18 +491,18 @@ The shared mode serializes guest memory accesses, holding the word
 across an entire locked read-modify-write. This also covers operations
 that span an alignment or page boundary. Raw users of the generated
 module set `shared: true` at compile time and put the lock address in
-the `LOCK` slot in [the frame layout](runtime/flat.mjs). Omit it only for
+the `LOCK` slot in [the frame layout](runtime/js/flat.mjs). Omit it only for
 single-owner data. The flat reference interpreter uses private storage.
 
 ### Tier 0
 
 Pass `{tier: 0}` to `PagedCpu` for interpretation alone. This mode ignores
-JIT thresholds and shared code offers. The same [generated loop](backend/wasm/tier0.mbt)
-handles warmup, standalone execution and precise exits from compiled code.
+JIT thresholds and shared code offers. The same [generated loop](compiler/backend/wasm/tier0.mbt)
+handles warmup, interpreter-only execution and precise exits from compiled code.
 
-When an entry first runs, the [decoder](engine/decode.mbt) reads a private
+When an entry first runs, the [decoder](tier0/decoder/decode.mbt) reads a private
 page snapshot and up to 14 executable bytes of the next page.
-A [bounded cursor](engine/decoder.wat) handles prefixes, ModR/M, SIB,
+A [bounded cursor](tier0/decoder/decoder.wat) handles prefixes, ModR/M, SIB,
 displacements and immediates. Both decoders use the x86 opcode definitions.
 The planner stops at a control transfer, terminal event, decode error
 or the end of the starting page. Each entry has an independent visit
@@ -506,28 +510,28 @@ count. Overlapping entries share a limit of 4,096 prepared instructions
 per page. Reclaiming the instruction sequences at this limit preserves
 heat, observed targets and branch counts.
 
-When changing active pages, the runtime [checks for a sweep](runtime/paged.mjs)
-every four seconds. The [engine](engine/registry.mbt) drops decoded pages
+When changing active pages, the runtime [checks for a sweep](runtime/js/paged.mjs)
+every four seconds. The [engine](runtime/dispatch/registry.mbt) drops decoded pages
 that went unused for a full interval, including their operands and local
 branch history. Visit counters and installed JIT entries survive a sweep.
 Parking a CPU can drop all its decoded pages immediately. Neither operation
 changes when code is checked for writes and mapping changes.
 
-At build time the [generator](generator/handler.mbt) feeds representative
-[instruction forms](generator/prototypes.mbt) to the shared IR lifter.
+At build time the [generator](tier0/emit/handler.mbt) feeds representative
+[instruction forms](tier0/generator/prototypes.mbt) to the shared IR lifter.
 It emits straight-line Wasm for each distinct body. The linked execution
 module includes a private function table and a sorted index of forms.
 Tier 0 never constructs IR or interprets a second instruction language.
 The compiler still lifts actual guest instructions for Tiers 1 through 3.
 
-[Preparation](engine/prepare.mbt) encodes each instruction in three
+[Preparation](tier0/prepare/prepare.mbt) encodes each instruction in three
 64-bit words. Common operations execute inline in the generated loop.
-Other instructions point to [bound operands](cpu/handler/bind.mbt) with
+Other instructions point to [bound operands](tier0/prepare/handler/bind.mbt) with
 the handler index, next PC, register numbers, addressing fields and
 immediates. The handler reads the live frame, checks the complete access
 and commits the effects for one guest instruction. A split access on an
 inline path can also invoke that instruction's handler before committing.
-Overlapping blocks share records by byte offset. The [code snapshot](engine/pages.mbt)
+Overlapping blocks share records by byte offset. The [code snapshot](runtime/dispatch/pages.mbt)
 owns these records until invalidation, including when individual entries
 have been promoted. A record holds no frame pointer or translated address.
 
@@ -540,12 +544,12 @@ the CPU handles the original transfers individually. Guarded arithmetic
 uses precise helpers when rounding or observable exceptions require them.
 An unmasked SSE exception leaves the destination and MXCSR untouched.
 
-The [VEX decoder](x86/vex.mbt) handles packed integer arithmetic and
+The [VEX decoder](x86/decode/vex.mbt) handles packed integer arithmetic and
 logic, packed floating add, subtract, multiply, divide and square root,
 vector moves, byte permutations, immediate shuffles, unpacking and the
 two vector clear instructions. It leaves other extensions to the usual
 unsupported-instruction exit. Guest feature reporting is unchanged.
-The [lifter](ir/vex.mbt) uses two 128-bit operations for a 256-bit vector.
+The [lifter](compiler/ir/vex.mbt) uses two 128-bit operations for a 256-bit vector.
 It checks the complete memory range before either half can commit and
 tests the union of newly raised exceptions against the original MXCSR.
 A VEX.128 register destination clears its upper half. Legacy SSE retains it.
@@ -553,14 +557,14 @@ The Wasm emitter keeps up to eight packed intermediates in vector locals
 and extracts individual words on demand. Signed dword to double conversion
 is exact and requires no floating-point status calls.
 
-For a [loop on a single data page](engine/batch.mbt), Tier 0 can reuse
+For a [loop on a single data page](tier0/prepare/batch.mbt), Tier 0 can reuse
 one translation and lock across several visits. Before each batch the
 planner checks the static span, permissions and mapping. The generated
 loop rechecks each effective address, even after a load changes the
 base register. It publishes before a page miss or callback, on exit and
 periodically on back edges.
 
-For a register-only countdown, the [induction proof](ir/induction.mbt)
+For a register-only countdown, the [induction proof](compiler/ir/induction.mbt)
 can summarize complete iterations up to the budget or promotion boundary.
 A short loop with independent updates can finish in Tier 0 after its
 first observed back edge when the whole countdown fits in the slice.
@@ -595,8 +599,8 @@ at once. Small modules and upgrades to running code still link eagerly.
 
 In a browser, the CPU snapshots the hot entry offsets, repeated local
 destinations and the last two observed targets of each local indirect
-branch. The [broker](../lib/process/pulmu-baseline.js) sends the immutable
-fetch window and these hints to the [compiler pool](../lib/pulmu/scheduler.js).
+branch. The [broker](tier1/baseline/broker.mjs) sends the immutable
+fetch window and these hints to the [compiler pool](runtime/js/scheduler.mjs).
 It gives live Tier 1 requests priority over speculative optimization.
 Workers translate at an arbitrary base with no guest memory or register
 imports. Baseline jobs can share work if the complete fetch window,
@@ -717,7 +721,7 @@ the old loop before the next fetch.
 With automatic promotion enabled, the browser can retain file-relative
 entry offsets, local indirect destinations, pairs of joined entries,
 estimated work and compilation cost, and the results of promotion trials.
-The [history](../lib/process/pulmu-history.js) groups observations by
+The [history](runtime/profile/history.mjs) groups observations by
 application and mapped image. Writes are batched. Only a matching
 executable window from the mapped file can supply a record. A new
 compiler may reuse positive hints, while a guard failure or slow trial
@@ -737,14 +741,14 @@ up to 64 pages per image and 128 per launch. An active request can join a
 matching job. Cached Tier 2 pages and application packs take precedence.
 Matching entry metadata, compiler build, complete input bytes and Wasm
 are checked before linking a cached module. The normal CPU can always
-continue without IndexedDB. The [page cache](../lib/process/pulmu-page-cache.js)
+continue without IndexedDB. The [page cache](runtime/memory/page-cache.mjs)
 retains up to 1,024 modules (256 KiB each) and 2,048 page histories. It
 evicts older records in batches. A Tier 1-only benchmark bypasses this
 learning path.
 
 ### Parking idle workers
 
-In the standalone Windows adapter a long wait can outlive the browser
+In the Windows adapter a long wait can outlive the browser
 worker that started it. After one second, an idle x64 secondary thread
 can release its worker at a top-level thread-pool wait or a non-alertable
 single-object wait. The Wine server still owns the original deadline,
@@ -845,7 +849,7 @@ even in a polling loop, independently of the remaining CPU budget.
 
 ### Dispatch and frame ownership
 
-The [Wasm dispatcher](engine/dispatch.wat) resolves the current PC against
+The [Wasm dispatcher](runtime/dispatch/dispatch.wat) resolves the current PC against
 a generation-checked link cache. One Memory64 frame stays authoritative
 across every Tier 0, Tier 1, Tier 2 and Tier 3 call. The dispatcher passes
 its address through the common five-argument ABI. No transition copies
@@ -922,7 +926,7 @@ suffix on the following page, after a mapping change.
 
 ## Paged execution
 
-[PagedCpu and PageSpace](runtime/paged.mjs) can execute directly from a
+[PagedCpu and PageSpace](runtime/js/paged.mjs) can execute directly from a
 sparse virtual address space. Map aligned guest and host pages with
 read, write and execute bits 1, 2 and 4. Use `space.write` for subsequent
 host edits so executable aliases are invalidated. Each CPU owns its
@@ -1004,7 +1008,7 @@ They check the carry and borrow of bounded unsigned addition and
 subtraction including carry-in, even at the 64-bit boundary. The
 executable comparisons avoid overflowing intermediates. The memory
 contracts cover mapping and page boundaries, lock order, versioned
-reads and scan lengths. The [budget contracts](cpu/bounds/charge.mbt)
+reads and scan lengths. The [budget contracts](runtime/memory/bounds/charge.mbt)
 also check how many complete blocks fit before a slice or promotion
 boundary, and how many countdown iterations may be skipped while
 reserving the last flag update. The arithmetic performed by each

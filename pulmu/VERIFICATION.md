@@ -1,8 +1,8 @@
 # 풀무 실행 경로 검증표
 
-[로드맵](ROADMAP.md)의 이관 항목을 구현 위치와 회귀 검사에 연결한다. 숫자와 비교 조건은 [실험 기록](PROGRESS.md)에 남긴다. 이 표의 행은 제거 승인이나 모든 입력의 동등성 증명을 뜻하지 않는다. 마지막 절에서 남은 검증을 따로 관리한다.
+[로드맵](ROADMAP.md)의 각 항목을 구현 위치와 회귀 검사에 연결한다. 수치와 비교 조건은 [실험 기록](PROGRESS.md)에 남긴다. 아래 표는 확인한 사례와 추가 검증이 필요한 차이를 구분한다.
 
-기준은 [kwemu ABI 10, 81da182](../vendor/unkernel/src/emu/kwemu.zig)와 [패치 설명](../lib/kwemu/README.md), [Zig 풀무](../lib/pulmu/README.md), [이전 MoonBit 실행기](interpreter)다. 패치가 원본에 흡수된 번호는 원본 표에 적었다.
+이관 전 기준은 kwemu ABI 10(`81da182`), Execute의 패치 41개와 Zig 풀무, [이전 MoonBit 실행기](reference/interpreter)다. 패치 설명과 Zig 구현은 이관 전 커밋에서 `git show 9a26bdb0:lib/kwemu/README.md`와 `git show 9a26bdb0:lib/pulmu/README.md`로 확인할 수 있다. 원본에 흡수된 패치는 원본 표에 번호를 적었다. 현재 빌드는 `vendor/unkernel`의 Vulkan 구현을 사용한다.
 
 ## 검사 위치
 
@@ -10,112 +10,114 @@
 
 - [공통 실행 모듈](../lib/tests/pulmu-engine.mjs)에서 디코딩과 예산, 캐시, 분기 및 소유권을 검사한다.
 - [컴파일러와 JIT](../lib/tests/pulmu-moonbit.mjs)에서 같은 CPU 프레임으로 실행 전후를 대조한다. [별도 명령·블록 생성기](../lib/tests/pulmu-differential.mjs)와 [워커 검사](../lib/tests/pulmu-workers.mjs)도 사용한다.
+- [SSE](../lib/tests/pulmu-sse.mjs)와 [BCD](../lib/tests/pulmu-decimal.mjs)도 하드웨어에서 얻은 기대값을 사용한다. [PE 체크포인트](../lib/tests/pulmu-checkpoints.mjs)는 참조 인터프리터와 공유하는 오류를 잡는다.
+- [DLL 팩 대조](../lib/tests/pulmu-dll-differential.mjs)는 배포 모듈의 각 진입점에서 짧은 예산과 긴 예산으로 Tier 0과 Tier 3을 참조 실행기와 비교한다.
 - [x87 하드웨어 대조](../lib/tests/pulmu-x87.mjs)는 두 ISA의 참조 실행기와 Tier 0~3을 별도로 검사한다.
 - [내장 함수와 서비스](../lib/tests/pulmu-leaves.mjs), [브라우저 프로세스](../lib/tests/pulmu-browser-fixtures.mjs)는 패키지에서 실제 진입과 개수, 무효화를 확인한다.
 - [A01 비교](../dev/compare-trackmania.mjs)의 `--check-reference`는 저장한 시점별 속도·거리를 대조한다. 카메라 행렬을 포함한 실행에서는 `--compare-views`도 사용한다. 화면 수치와 카메라만으로 차량 물리 상태 전체를 증명할 수 없다.
 
 ## 원본에 포함된 동작
 
-원본 파일은 `src/x64`를 기준으로 표시한다. 공통 모듈은 [빌드 코드](../lib/process/pulmu-engine.js)에서 생성한다. 실행 중 이전 인터프리터를 호출하지 않는다.
+원본 파일은 `src/x64`를 기준으로 표시한다. 공통 모듈은 [빌드 코드](runtime/dispatch/build.mjs)에서 생성한다. 실행 중 이전 인터프리터를 호출하지 않는다.
 
 | 원본 | 대응 구현 | 검사 |
 |---|---|---|
-| `decode`, `tier`, `run`, `opexec` | [디코더](engine/decoder.wat)와 [준비](engine/prepare.mbt)에서 선택한 명령은 [생성된 핸들러](backend/wasm/tier0.mbt)로 실행한다. | `generated decode and Tier 0`, `prepared block graphs`, `fetch truncation` |
-| `alu`, `intops`, `ops*`, `jit/{alu,intx,flags}` | [산술](ir/arithmetic.mbt)·[시프트](ir/shift.mbt)·[나눗셈](ir/divide.mbt), [Tier 0 ALU](backend/wasm/tier0_alu.mbt) | `partial registers and shift counts`, `narrow carry chains` |
-| `segment`, `ctrl`, `jit/branch` · 0001 | [세그먼트](ir/segments.mbt)와 [원거리 분기](ir/lift.mbt)에서 모드 변경 전에 실행 영역을 닫는다. | `far transfers terminate`, `relocatable code preserves RIP`, `live CS limit` |
-| 0020 | [역방향 분석](engine/block.mbt)에서 Carry 소비까지 필요한 명령 수를 구한다. 짧은 예산은 현재 명령의 플래그를 남긴다. | `Tier 0 forwards carry`, `elides only flags` |
-| `simd_ops`, `sse_avx`, `jit/{mmx,vec,vecf,vech}` · 0021 | [VEX](ir/vex.mbt), [정수 벡터](backend/wasm/simd.mbt), [부동소수점](backend/wasm/float4.mbt), [Tier 0 벡터](backend/wasm/tier0_vector.mbt) | `VEX packed`, `MMX refers to physical`, `packed arithmetic`, `f32x4`, [실제 x86-64 상태](../lib/tests/pulmu-sse.mjs)와 양쪽 모드의 참조 실행기·Tier 0~3 산술·비교 결과와 MXCSR, COMI·UCOMI 예외 비교 |
-| `state`, `x87`, `jit/x87` | [스택](ir/fpu_stack.mbt)·[환경](ir/fpu_state.mbt), [수치 연산](x86/fp), [한 묶음의 실행](backend/wasm/x87.mbt) | `native 80-bit snapshots`, `masked x87 groups`와 아래 x87 표 |
-| `jit/{common,emit,mem}`과 `src/emu/{kwemu,jitcore}` | [등록](engine/registry.mbt)·[호출](engine/dispatch.wat), [프레임](engine/frame.wat), [메모리](engine/memory.wat), [JIT](backend/wasm/region.mbt) | `dispatcher passes origin`, `common entry ABI`, `aliased`, `live epoch` |
+| `decode`, `tier`, `run`, `opexec` | [디코더](tier0/decoder/decoder.wat)와 [준비](tier0/prepare/prepare.mbt)에서 선택한 명령은 [생성된 핸들러](compiler/backend/wasm/tier0.mbt)로 실행한다. | `generated decode and Tier 0`, `prepared block graphs`, `fetch truncation` |
+| `alu`, `intops`, `ops*`, `jit/{alu,intx,flags}` | [산술](compiler/ir/arithmetic.mbt)·[시프트](compiler/ir/shift.mbt)·[나눗셈](compiler/ir/divide.mbt), [Tier 0 ALU](compiler/backend/wasm/tier0_alu.mbt) | `partial registers and shift counts`, `narrow carry chains` |
+| `segment`, `ctrl`, `jit/branch` · 0001 | [세그먼트](compiler/ir/segments.mbt)와 [원거리 분기](compiler/ir/lift.mbt)에서 모드 변경 전에 실행 영역을 닫는다. | `far transfers terminate`, `relocatable code preserves RIP`, `live CS limit` |
+| 0020 | [역방향 분석](runtime/dispatch/block.mbt)에서 Carry 소비까지 필요한 명령 수를 구한다. 짧은 예산은 현재 명령의 플래그를 남긴다. | `Tier 0 forwards carry`, `elides only flags` |
+| `simd_ops`, `sse_avx`, `jit/{mmx,vec,vecf,vech}` · 0021 | [VEX](compiler/ir/vex.mbt), [정수 벡터](compiler/backend/wasm/simd.mbt), [부동소수점](compiler/backend/wasm/float4.mbt), [Tier 0 벡터](compiler/backend/wasm/tier0_vector.mbt) | `VEX packed`, `MMX refers to physical`, `packed arithmetic`, `f32x4`, [실제 x86-64 상태](../lib/tests/pulmu-sse.mjs)와 양쪽 모드의 참조 실행기·Tier 0~3 산술·비교 결과와 MXCSR, COMI·UCOMI 예외 비교 |
+| `state`, `x87`, `jit/x87` | [스택](compiler/ir/fpu_stack.mbt)·[환경](compiler/ir/fpu_state.mbt), [수치 연산](x86/fp), [한 묶음의 실행](compiler/backend/wasm/x87.mbt) | `native 80-bit snapshots`, `masked x87 groups`와 아래 x87 표 |
+| `jit/{common,emit,mem}`과 `src/emu/{kwemu,jitcore}` | [등록](runtime/dispatch/registry.mbt)·[호출](runtime/dispatch/dispatch.wat), [프레임](runtime/frame/frame.wat), [메모리](runtime/memory/memory.wat), [JIT](compiler/backend/wasm/region.mbt) | `dispatcher passes origin`, `common entry ABI`, `aliased`, `live epoch` |
 
 ## 공유 메모리, 코드 검증과 실행
 
 | 패치 | 대응 구현 | 검증 범위 |
 |---|---|---|
-| 0002 | [공유 명령 캐시](engine/cache.mbt), [프로세스](../lib/process/core.c), [컴파일 작업](../lib/process/pulmu-baseline.js) | `shared tapes bind`과 워커 간 모듈 게시. 코드 페이지와 각 CPU의 프레임은 분리한다. |
-| 0003 | [연속 바이트 대조](engine/cache.wat), [페이지 스냅샷](runtime/paged.mjs) | `revalidated code window`와 `shared tape compares`에서 본문·끝과 두 번째 페이지를 따로 바꾼다. |
-| 0004 | [공유 슬롯](engine/cache.mbt), [개인 블록](engine/block.mbt) | `ages cold ways`, `colliding direct branches`, `evicts a hot stream` |
-| 0005 | [페이지 수명](engine/pages.mbt), [캐시 재검증](runtime/paged.mjs) | `survive unrelated mappings`, `remap at a linked edge`, `rewrites its successor` |
-| 0006 | [Wasm 임포트](backend/wasm/encoding.mbt), [생성 모듈](backend/wasm/engine.mbt) | `shares one linked module`, `batched DLL pages`. 컴파일러는 명령 스냅샷을 받고 실행할 때 CPU별 임포트를 묶는다. |
-| 0007 | [피연산자 저장](engine/cache.mbt) | `shared tapes bind`, `cached x87 span`. 포인터를 공유하지 않고 각 CPU에서 피연산자를 복원한다. |
-| 0008 | [명령 블록 소유권](engine/block.mbt), [공유 복사](engine/cache.wat) | 조회 중에만 세트를 잠그며 실행 중에는 CPU가 별도 사본을 보유한다. `shared tapes`와 동시 교체 검사를 사용한다. |
-| 0009 | [꼬리 비교](engine/cache.wat) | `exact instruction span`은 마지막 바이트를 포함하고 이후 바이트는 무시한다. |
-| 0010 | [가변 길이 출력](backend/wasm/encoding.mbt) | A01에서 관측한 `0x76b000`의 긴 묶음도 128 KiB를 넘어 생성·검증한다. 크기와 실행 범위는 실험 기록에 있다. |
-| 0013 | [분기 연결](backend/wasm/dispatch.mbt) | `Tier 1 merges preserve`, `short budgets`, `a promotion interrupts` |
-| 0014 | [코드 세대](engine/links.mbt), [매핑 검사](../lib/process/memory.c), [실행 예산](engine/dispatch.wat) | `immutable page`, `original full validation`, `mutable code polls`, `only proven immutable entries`에서 같은 페이지의 반복, 인라인한 코드와 실행 창의 끝을 검사한다. |
-| 0017 | [16개 가변 슬롯](engine/cache.mbt) | `ages cold ways`와 [세트 수 비교](../dev/bench-pulmu-decode.mjs)로 적중, 교체, 경합과 메모리를 구별한다. |
-| 0018 | [예산](engine/dispatch.mbt), [부분 이탈](backend/wasm/region.mbt) | `every slice length`, `short budgets`, `partial trips`. 완료한 명령만 청구한다. `retry eviction`과 `short budget and guard retries`로 주소별 승급 기록과 저장 공간 상한도 확인한다. |
-| 0019 | [다중 페이지 묶음](runtime/paged.mjs) | `Tier 1 merges preserve`, `PE32 pages`, `a private link proves`. 빌드 완료 시 원본 페이지도 다시 확인한다. |
-| 0022 | [CPU별 명령 페이지](engine/pages.mbt) | `after snapshot eviction`, `discontiguous tail`과 블록 교체 검사. CPU별 사본은 공유 슬롯의 퇴출을 막지 않는다. |
-| 0027 | [분기 기록](engine/hints.mbt), [목적지 선택](ir/cfg/blocks.mbt) | `observed indirect branches`, `observed indirect paths`, `old return address` |
-| 0028 | [참조 수명](engine/cache.mbt), [등록 슬롯](engine/registry.mbt) | 실행 구간 동안 공유 슬롯 포인터를 보관하지 않아 호스트 복귀 때 공유 테이블을 순회하지 않는다. `registry reuses slots`와 퇴출 검사를 사용한다. |
-| 0036 | [페이지별 구독](runtime/paged.mjs)과 [비동기 작업](../lib/process/pulmu-baseline.js) | `releases cancelled subscriptions`, `discard covered starts`. 취소·교체 시 요청의 수명과 현재 명령 바이트를 검사한다. |
-| 0037 | [공통 INT3](engine/dispatch.wat), [연결](runtime/paged.mjs) | `standalone INT3 links`, `repeated one-way jump`. 단일 CC와 CD 03을 분리하고 권한 회수와 별칭 덮어쓰기를 대조한다. |
-| 0038 | [진입 가드](optimize/ssa.mbt), [JIT 진입](backend/wasm/region.mbt) | `PE32 entry guards`, `live CS limit`, `alignment before translation` |
-| 0039 | [매핑](../lib/process/memory.c), [변환 재사용](backend/wasm/scalar.mbt) | `section service revokes`, `reread the live mapping lease`, `mapping and section lifetime` |
-| 0040 | [다중 페이지 검사](backend/wasm/dispatch.mbt), [관측된 분기](ir/cfg/blocks.mbt) | AMD64의 상위 주소, 재배치, 간접 분기와 실행 중 매핑 회수 |
-| 0041 | [세트별 첫 슬롯 예측](engine/cache.mbt), [반복 분기](engine/block.mbt) | `shared tapes bind`, `colliding direct branches`. 힌트가 틀리면 다른 슬롯을 검사한다. |
-| 0042 | [SIMD 비교](engine/cache.wat) | `shared tape compares`와 정렬되지 않은 창 양 끝을 포함한 재검증 |
-| 0043 | [진입점 우선 조회](runtime/paged.mjs), [코드 팩](../lib/process/pulmu-aot.js) | `dense AOT links`, `irregular Win64 routines`과 브라우저의 DLL별 실제 완료 명령 수 |
+| 0002 | [공유 명령 캐시](runtime/dispatch/cache.mbt), [프로세스](../lib/process/core.c), [컴파일 작업](tier1/baseline/broker.mjs) | `shared tapes bind`과 워커 간 모듈 게시. 코드 페이지와 각 CPU의 프레임은 분리한다. |
+| 0003 | [연속 바이트 대조](tier0/cache/cache.wat), [페이지 스냅샷](runtime/js/paged.mjs) | `revalidated code window`와 `shared tape compares`에서 본문·끝과 두 번째 페이지를 따로 바꾼다. |
+| 0004 | [공유 슬롯](runtime/dispatch/cache.mbt), [개인 블록](runtime/dispatch/block.mbt) | `ages cold ways`, `colliding direct branches`, `evicts a hot stream` |
+| 0005 | [페이지 수명](runtime/dispatch/pages.mbt), [캐시 재검증](runtime/js/paged.mjs) | `survive unrelated mappings`, `remap at a linked edge`, `rewrites its successor` |
+| 0006 | [Wasm 임포트](compiler/backend/wasm/encoding.mbt), [생성 모듈](compiler/backend/wasm/engine.mbt) | `shares one linked module`, `batched DLL pages`. 컴파일러는 명령 스냅샷을 받고 실행할 때 CPU별 임포트를 묶는다. |
+| 0007 | [피연산자 저장](runtime/dispatch/cache.mbt) | `shared tapes bind`, `cached x87 span`. 포인터를 공유하지 않고 각 CPU에서 피연산자를 복원한다. |
+| 0008 | [명령 블록 소유권](runtime/dispatch/block.mbt), [공유 복사](tier0/cache/cache.wat) | 조회 중에만 세트를 잠그며 실행 중에는 CPU가 별도 사본을 보유한다. `shared tapes`와 동시 교체 검사를 사용한다. |
+| 0009 | [꼬리 비교](tier0/cache/cache.wat) | `exact instruction span`은 마지막 바이트를 포함하고 이후 바이트는 무시한다. |
+| 0010 | [가변 길이 출력](compiler/backend/wasm/encoding.mbt) | A01에서 관측한 `0x76b000`의 긴 묶음도 128 KiB를 넘어 생성·검증한다. 크기와 실행 범위는 실험 기록에 있다. |
+| 0013 | [분기 연결](compiler/backend/wasm/dispatch.mbt) | `Tier 1 merges preserve`, `short budgets`, `a promotion interrupts` |
+| 0014 | [코드 세대](runtime/dispatch/links.mbt), [매핑 검사](../lib/process/memory.c), [실행 예산](runtime/dispatch/dispatch.wat) | `immutable page`, `original full validation`, `mutable code polls`, `only proven immutable entries`에서 같은 페이지의 반복, 인라인한 코드와 실행 창의 끝을 검사한다. |
+| 0017 | [16개 가변 슬롯](runtime/dispatch/cache.mbt) | `ages cold ways`와 [세트 수 비교](../dev/bench-pulmu-decode.mjs)로 적중, 교체, 경합과 메모리를 구별한다. |
+| 0018 | [예산](runtime/dispatch/dispatch.mbt), [부분 이탈](compiler/backend/wasm/region.mbt) | `every slice length`, `short budgets`, `partial trips`. 완료한 명령만 청구한다. `retry eviction`과 `short budget and guard retries`로 주소별 승급 기록과 저장 공간 상한도 확인한다. |
+| 0019 | [다중 페이지 묶음](runtime/js/paged.mjs) | `Tier 1 merges preserve`, `PE32 pages`, `a private link proves`. 빌드 완료 시 원본 페이지도 다시 확인한다. |
+| 0022 | [CPU별 명령 페이지](runtime/dispatch/pages.mbt) | `after snapshot eviction`, `discontiguous tail`과 블록 교체 검사. CPU별 사본은 공유 슬롯의 퇴출을 막지 않는다. |
+| 0027 | [분기 기록](runtime/dispatch/hints.mbt), [목적지 선택](compiler/cfg/blocks.mbt) | `observed indirect branches`, `observed indirect paths`, `old return address` |
+| 0028 | [참조 수명](runtime/dispatch/cache.mbt), [등록 슬롯](runtime/dispatch/registry.mbt) | 실행 구간 동안 공유 슬롯 포인터를 보관하지 않아 호스트 복귀 때 공유 테이블을 순회하지 않는다. `registry reuses slots`와 퇴출 검사를 사용한다. |
+| 0036 | [페이지별 구독](runtime/js/paged.mjs)과 [비동기 작업](tier1/baseline/broker.mjs) | `releases cancelled subscriptions`, `discard covered starts`. 취소·교체 시 요청의 수명과 현재 명령 바이트를 검사한다. |
+| 0037 | [공통 INT3](runtime/dispatch/dispatch.wat), [연결](runtime/js/paged.mjs) | `standalone INT3 links`, `repeated one-way jump`. 단일 CC와 CD 03을 분리하고 권한 회수와 별칭 덮어쓰기를 대조한다. |
+| 0038 | [진입 가드](compiler/optimize/ssa.mbt), [JIT 진입](compiler/backend/wasm/region.mbt) | `PE32 entry guards`, `live CS limit`, `alignment before translation` |
+| 0039 | [매핑](../lib/process/memory.c), [변환 재사용](compiler/backend/wasm/scalar.mbt) | `section service revokes`, `reread the live mapping lease`, `mapping and section lifetime` |
+| 0040 | [다중 페이지 검사](compiler/backend/wasm/dispatch.mbt), [관측된 분기](compiler/cfg/blocks.mbt) | AMD64의 상위 주소, 재배치, 간접 분기와 실행 중 매핑 회수 |
+| 0041 | [세트별 첫 슬롯 예측](runtime/dispatch/cache.mbt), [반복 분기](runtime/dispatch/block.mbt) | `shared tapes bind`, `colliding direct branches`. 힌트가 틀리면 다른 슬롯을 검사한다. |
+| 0042 | [SIMD 비교](tier0/cache/cache.wat) | `shared tape compares`와 정렬되지 않은 창 양 끝을 포함한 재검증 |
+| 0043 | [진입점 우선 조회](runtime/js/paged.mjs), [코드 팩](tier3/pack/build.mjs) | `dense AOT links`, `irregular Win64 routines`과 브라우저의 DLL별 실제 완료 명령 수 |
 | 0044 | [Win64 서비스](../lib/process/pulmu-cpu.h) | `checkBuiltinLeaves`에서 MOVABS/JMP, INT3, RET와 정렬된 스택, 코드 교체, 권한 회수 후 PC 및 명령 수를 검사한다. |
 
 ## PE32 호출과 x87
 
 | 패치 | 대응 구현 | 검증 범위 |
 |---|---|---|
-| 0011 | [x87_compare](x86/fp/copy.mbt), [fp_compare](backend/wasm/x87.mbt) | FCOM·FCOMI에서 부호가 다른 유한수, ±0, 무한대와 NaN을 구별한다. 네이티브 상태와 EFLAGS를 `pulmu-x87.mjs`에서 비교한다. |
-| 0012 | [준비](engine/prepare.mbt)·[생성](backend/wasm/tier0.mbt), [JIT](backend/wasm/region.mbt) | `PE32 CALL and RET imm16`과 `PE32 near stack transfers`는 CS 한계, SS 기준 주소와 ESP 순환 및 실패 후 스택을 확인한다. |
-| 0015 | [연속 주소 분석](optimize/x87_single.mbt), [fp_read_span](backend/wasm/x87.mbt) | `an x87 read span replays`와 `a compiled x87 read group`은 분할 접근, 부재 페이지, FDP와 다른 CPU의 쓰기를 확인한다. |
-| 0016 | [single_x87](optimize/x87_single.mbt), [fp_guard](backend/wasm/x87.mbt) | `guarded binary32 x87`과 `x87 live inputs`에서 24비트·최근접·누적 PE 및 태그 가드를 검사한다. |
-| 0023 | [fp_expression](backend/wasm/x87.mbt) | 앞선 저장 뒤의 실패에서 `a failed later x87 guard`가 TOP·태그·FDP와 메모리를 확인한다. |
-| 0024 | [fp_commit](backend/wasm/x87.mbt) | `a balanced x87 expression`과 `the final x87 store through a code alias`는 pop한 셀의 실제 값과 저장 횟수를 확인한다. |
-| 0025 | [Stack::read](optimize/x87_single.mbt), [fp_source](backend/wasm/x87.mbt) | `x87 live inputs`에서 원래 스택 값과 새로 쓴 값이 섞이는 연산을 검증한다. |
-| 0026 | [fp_normal](backend/wasm/x87.mbt) | `guarded binary32 x87`에는 정확한 0, 언더플로로 0이 되는 경우와 최소 정상값 경계가 포함된다. |
+| 0011 | [x87_compare](x86/fp/copy.mbt), [fp_compare](compiler/backend/wasm/x87.mbt) | FCOM·FCOMI에서 부호가 다른 유한수, ±0, 무한대와 NaN을 구별한다. 네이티브 상태와 EFLAGS를 `pulmu-x87.mjs`에서 비교한다. |
+| 0012 | [준비](tier0/prepare/prepare.mbt)·[생성](compiler/backend/wasm/tier0.mbt), [JIT](compiler/backend/wasm/region.mbt) | `PE32 CALL and RET imm16`과 `PE32 near stack transfers`는 CS 한계, SS 기준 주소와 ESP 순환 및 실패 후 스택을 확인한다. |
+| 0015 | [연속 주소 분석](compiler/optimize/x87_single.mbt), [fp_read_span](compiler/backend/wasm/x87.mbt) | `an x87 read span replays`와 `a compiled x87 read group`은 분할 접근, 부재 페이지, FDP와 다른 CPU의 쓰기를 확인한다. |
+| 0016 | [single_x87](compiler/optimize/x87_single.mbt), [fp_guard](compiler/backend/wasm/x87.mbt) | `guarded binary32 x87`과 `x87 live inputs`에서 24비트·최근접·누적 PE 및 태그 가드를 검사한다. |
+| 0023 | [fp_expression](compiler/backend/wasm/x87.mbt) | 앞선 저장 뒤의 실패에서 `a failed later x87 guard`가 TOP·태그·FDP와 메모리를 확인한다. |
+| 0024 | [fp_commit](compiler/backend/wasm/x87.mbt) | `a balanced x87 expression`과 `the final x87 store through a code alias`는 pop한 셀의 실제 값과 저장 횟수를 확인한다. |
+| 0025 | [Stack::read](compiler/optimize/x87_single.mbt), [fp_source](compiler/backend/wasm/x87.mbt) | `x87 live inputs`에서 원래 스택 값과 새로 쓴 값이 섞이는 연산을 검증한다. |
+| 0026 | [fp_normal](compiler/backend/wasm/x87.mbt) | `guarded binary32 x87`에는 정확한 0, 언더플로로 0이 되는 경우와 최소 정상값 경계가 포함된다. |
 | 0029 | [quotient_word, root_parts](x86/fp/roots.mbt) | [독립 비트별 계산](x86/fp/roots_wbtest.mbt)과 80비트 하드웨어 결과를 비교한다. |
-| 0030 | [fp_calculation](backend/wasm/x87.mbt) | `guarded binary32 x87`에서 양방향 나눗셈과 제곱근, 예외를 확인한다. |
-| 0031 | [정수 읽기와 스택 쓰기](optimize/x87_single.mbt) | `x87 transfers preserve`, `x87 live inputs`에서 dword 정수와 FST·FSTP, 빈 셀을 검사한다. |
+| 0030 | [fp_calculation](compiler/backend/wasm/x87.mbt) | `guarded binary32 x87`에서 양방향 나눗셈과 제곱근, 예외를 확인한다. |
+| 0031 | [정수 읽기와 스택 쓰기](compiler/optimize/x87_single.mbt) | `x87 transfers preserve`, `x87 live inputs`에서 dword 정수와 FST·FSTP, 빈 셀을 검사한다. |
 | 0032 | [저장 변환](x86/fp/copy.mbt), [반올림](x86/fp/round.mbt) | 하드웨어로 두 저장 폭의 정확한 값, 비정확한 값, PE와 C1을 비교한다. |
-| 0033 | [fp_increment](backend/wasm/x87.mbt) | `checkExpressions`에서 다음 명령이 덮어쓰기 전의 반올림 방향을 검사한다. |
-| 0034 | [fp_double_input, fp_convert](backend/wasm/x87.mbt) | `x87 transfers preserve`에서 소수부와 부호 있는 0을 검사한다. 산술식이 없는 경우 배정밀도 전체를 유지한다. |
-| 0035 | [fp_integer](backend/wasm/x87.mbt), [정수 변환](x86/fp/copy.mbt) | `compiled x87 integer stores`에서 FIST·FISTP·FISTTP의 폭, 부호, 반올림, 범위와 C1을 검사한다. |
+| 0033 | [fp_increment](compiler/backend/wasm/x87.mbt) | `checkExpressions`에서 다음 명령이 덮어쓰기 전의 반올림 방향을 검사한다. |
+| 0034 | [fp_double_input, fp_convert](compiler/backend/wasm/x87.mbt) | `x87 transfers preserve`에서 소수부와 부호 있는 0을 검사한다. 산술식이 없는 경우 배정밀도 전체를 유지한다. |
+| 0035 | [fp_integer](compiler/backend/wasm/x87.mbt), [정수 변환](x86/fp/copy.mbt) | `compiled x87 integer stores`에서 FIST·FISTP·FISTTP의 폭, 부호, 반올림, 범위와 C1을 검사한다. |
 
 ## Zig 컴파일러
 
-[각 원본 파일](../lib/pulmu/src)의 이름에서 확장자를 생략했다. 아래 표는 구조와 확인 가능한 사례를 연결한다. 같은 명령과 입력에서 비용이 같은지는 별도 실험 대상이다.
+`9a26bdb0:lib/pulmu/src`에 있는 각 파일의 이름에서 확장자를 생략했다. 아래 표는 구조와 확인 가능한 사례를 연결한다. 같은 명령과 입력에서 비용이 같은지는 별도 실험 대상이다.
 
 | 원본 | 현재 구현 | 검사와 비교점 |
 |---|---|---|
-| `decode`, `graph` | [이미지](ir/image.mbt), [블록 탐색](ir/cfg/blocks.mbt) | [CFG 검사](ir/cfg/blocks_test.mbt), 실행 중인 페이지의 마지막 명령과 겹친 진입점 |
-| `compiler`, `layout` | [컴파일러](compiler/compiler.mbt), [배치와 분기](backend/wasm/dispatch.mbt) | `direct self edges`, `promotion interrupts`, 짧은 예산에서 반복을 마치기 전의 PC |
-| `lift`, `ir`, `uses` | [리프터](ir/lift.mbt), [입력](ir/inputs.mbt), [SSA](optimize/ssa.mbt) | [피연산자 순서](optimize/inputs_wbtest.mbt)와 별도 명령 차등 검사 |
-| `flow`, `sccp` | [제어 흐름](optimize/flow.mbt), [알려진 비트](optimize/bits.mbt) | [합류와 루프](optimize/flow_test.mbt), [연산별 범위](optimize/bits_wbtest.mbt) |
-| `values`, `rewrite`, `placement` | [값 재사용](optimize/values.mbt), [종료 플래그](optimize/exit_flags.mbt), [코드 생성](backend/wasm/values.mbt) | [SSA 검사](optimize/ssa_test.mbt), `sparse register writes`. 부수 효과와 종료 때만 필요한 상태를 구별한다. |
-| `motion` | [불변식 이동](optimize/motion.mbt) | [앞선 레지스터 쓰기와 의존식](optimize/motion_test.mbt). 주소 계산을 옮겨도 읽기와 권한 검사를 생략하지 않는다. |
-| `memory` | [메모리 분석](optimize/memory.mbt), [공유 동기화](backend/wasm/sync.mbt) | [부분·겹침·별칭](optimize/memory_test.mbt), `paired compare-exchange`, `aliased locked`. [같은 주소 읽기·쓰기](ir/update_test.mbt)와 `checked scalar update`에서 페이지를 걸치는 잠금 횟수와 오류 시점을 확인한다. |
-| `integer`, `xmm` | [산술](ir/arithmetic.mbt), [스택](backend/wasm/stack.mbt), [SIMD](backend/wasm/simd.mbt) | `narrow carry chains`, `outlined POP and RET`, `VEX shuffles` |
-| `scan` | [문자열 순회](optimize/scan.mbt), [비교](optimize/compare.mbt), [벡터 읽기](backend/wasm/scan.mbt) | [확장 조건](optimize/scan_test.mbt), `SIMD scans preserve`, `bounded SIMD searches`로 첫·마지막 일치, 바이트·워드, 가변 탐색값과 길이 제한을 대조한다. |
-| `affine` | [귀납 변수](optimize/induction.mbt), [반복 전개](optimize/unroll.mbt), [누적식](optimize/reduction.mbt), [점화식](optimize/affine.mbt) | `prepared induction prefixes`, `sustained count-down loops`, `affine prefixes with moving bounds`로 양쪽 경계의 진행과 순환을 확인한다. [불변 헤더 주소](optimize/affine_read_test.mbt)와 `affine prefixes reuse`로 검사만 합치고 매회 읽는지, 읽기 실패 시 원래 PC를 보존하는지 확인한다. |
-| `trace` | [프로필](ir/cfg/profile.mbt), [경로 선택](optimize/path.mbt), [메모리 경로](optimize/record_path.mbt) | `a guarded Tier 2 path`, `old return address`, `different page or mode` |
-| `relocation` | [호출 대상](ir/cfg/returns.mbt), [재배치](backend/wasm/encoding.mbt), [CPU 바인딩](runtime/paged.mjs) | `relocatable code preserves RIP`, `two relocated CPUs`, `private link proves` |
-| `emit`, `wasm` | [Wasm 생성](backend/wasm/region.mbt), [인코딩](backend/wasm/encoding.mbt) | [인코딩 검사](backend/wasm/encoding_wbtest.mbt), `both compiler targets`, `frame across frame changes` |
-| `emit.pollAfter` | [공통 디스패처](engine/dispatch.wat), [직접 진입](engine/dispatch.mbt), [다중 페이지 분기](backend/wasm/dispatch.mbt) | `the polling budget preserves`, `a region can poll internally`로 최대 64명령 뒤에 검사하고, 변경되지 않는 실행 창과 자체 검사 경로는 긴 예산을 유지하는지 확인한다. |
-| [Zig 바인딩의 실패 누적](../lib/process/pulmu.h) | [반복 실패 판정](runtime/paged.mjs), [한 블록씩 재실행](engine/dispatch.mbt) | `repeated zero-progress splits`, `retry runs stop`, `split backoff across JIT blocks`, `retry links expire`로 즉시 재진입과 세 페이지 순환, JIT 실행량·해시 충돌·복구 시점·다음 구간에서의 재진입을 비교한다. |
-| `oracle` | [별도 참조](reference), [차등 검사](../lib/tests/pulmu-differential.mjs) | 저장된 기준 CPU 상태와 비교하고 실시간 kwemu 대조도 별도로 실행할 수 있다. |
+| `decode`, `graph` | [이미지](compiler/ir/image.mbt), [블록 탐색](compiler/cfg/blocks.mbt) | [CFG 검사](compiler/cfg/blocks_test.mbt), 실행 중인 페이지의 마지막 명령과 겹친 진입점 |
+| `compiler`, `layout` | [컴파일러](compiler/compiler.mbt), [배치와 분기](compiler/backend/wasm/dispatch.mbt) | `direct self edges`, `promotion interrupts`, 짧은 예산에서 반복을 마치기 전의 PC |
+| `lift`, `ir`, `uses` | [리프터](compiler/ir/lift.mbt), [입력](compiler/ir/inputs.mbt), [SSA](compiler/optimize/ssa.mbt) | [피연산자 순서](compiler/optimize/inputs_wbtest.mbt)와 별도 명령 차등 검사 |
+| `flow`, `sccp` | [제어 흐름](tier2/specialize/flow.mbt), [알려진 비트](compiler/optimize/bits.mbt) | [합류와 루프](tier2/specialize/flow_test.mbt), [연산별 범위](compiler/optimize/bits_wbtest.mbt) |
+| `values`, `rewrite`, `placement` | [값 재사용](compiler/optimize/values.mbt), [종료 플래그](compiler/optimize/exit_flags.mbt), [코드 생성](compiler/backend/wasm/values.mbt) | [SSA 검사](compiler/optimize/ssa_test.mbt), `sparse register writes`. 부수 효과와 종료 때만 필요한 상태를 구별한다. |
+| `motion` | [불변식 이동](compiler/optimize/motion.mbt) | [앞선 레지스터 쓰기와 의존식](compiler/optimize/motion_test.mbt). 주소 계산을 옮겨도 읽기와 권한 검사를 생략하지 않는다. |
+| `memory` | [메모리 분석](compiler/optimize/memory.mbt), [공유 동기화](compiler/backend/wasm/sync.mbt) | [부분·겹침·별칭](compiler/optimize/memory_test.mbt), `paired compare-exchange`, `aliased locked`. [같은 주소 읽기·쓰기](compiler/ir/update_test.mbt)와 `checked scalar update`에서 페이지를 걸치는 잠금 횟수와 오류 시점을 확인한다. |
+| `integer`, `xmm` | [산술](compiler/ir/arithmetic.mbt), [스택](compiler/backend/wasm/stack.mbt), [SIMD](compiler/backend/wasm/simd.mbt) | `narrow carry chains`, `outlined POP and RET`, `VEX shuffles` |
+| `scan` | [문자열 순회](compiler/optimize/scan.mbt), [비교](compiler/optimize/compare.mbt), [벡터 읽기](compiler/backend/wasm/scan.mbt) | [확장 조건](compiler/optimize/scan_test.mbt), `SIMD scans preserve`, `bounded SIMD searches`로 첫·마지막 일치, 바이트·워드, 가변 탐색값과 길이 제한을 대조한다. |
+| `affine` | [귀납 변수](compiler/optimize/induction.mbt), [반복 전개](compiler/optimize/unroll.mbt), [누적식](compiler/optimize/reduction.mbt), [점화식](compiler/optimize/affine.mbt) | `prepared induction prefixes`, `sustained count-down loops`, `affine prefixes with moving bounds`로 양쪽 경계의 진행과 순환을 확인한다. [불변 헤더 주소](compiler/optimize/affine_read_test.mbt)와 `affine prefixes reuse`로 검사만 합치고 매회 읽는지, 읽기 실패 시 원래 PC를 보존하는지 확인한다. |
+| `trace` | [프로필](compiler/cfg/profile.mbt), [경로 선택](tier2/trace/path.mbt), [메모리 경로](tier2/trace/record_path.mbt) | `a guarded Tier 2 path`, `old return address`, `different page or mode` |
+| `relocation` | [호출 대상](compiler/cfg/returns.mbt), [재배치](compiler/backend/wasm/encoding.mbt), [CPU 바인딩](runtime/js/paged.mjs) | `relocatable code preserves RIP`, `two relocated CPUs`, `private link proves` |
+| `emit`, `wasm` | [Wasm 생성](compiler/backend/wasm/region.mbt), [인코딩](compiler/backend/wasm/encoding.mbt) | [인코딩 검사](compiler/backend/wasm/encoding_wbtest.mbt), `both compiler targets`, `frame across frame changes` |
+| `emit.pollAfter` | [공통 디스패처](runtime/dispatch/dispatch.wat), [직접 진입](runtime/dispatch/dispatch.mbt), [다중 페이지 분기](compiler/backend/wasm/dispatch.mbt) | `the polling budget preserves`, `a region can poll internally`로 최대 64명령 뒤에 검사하고, 변경되지 않는 실행 창과 자체 검사 경로는 긴 예산을 유지하는지 확인한다. |
+| Zig 바인딩의 실패 누적 (`9a26bdb0:lib/process/pulmu.h`) | [반복 실패 판정](runtime/js/paged.mjs), [한 블록씩 재실행](runtime/dispatch/dispatch.mbt) | `repeated zero-progress splits`, `retry runs stop`, `split backoff across JIT blocks`, `retry links expire`로 즉시 재진입과 세 페이지 순환, JIT 실행량·해시 충돌·복구 시점·다음 구간에서의 재진입을 비교한다. |
+| `oracle` | [별도 참조](reference/bridge), [차등 검사](../lib/tests/pulmu-differential.mjs) | 명령별로 참조 인터프리터와 대조하고 저장된 기준 상태와 비교 횟수를 별도로 검사한다. |
 
 ## 이전 MoonBit 실행기
 
-| [원본](interpreter) | 현재 실행 경로 | 확인할 동작 |
+| [원본](reference/interpreter) | 현재 실행 경로 | 확인할 동작 |
 |---|---|---|
-| `state`, `banks` | [공통 프레임](engine/frame.wat), [핸들러](engine/handlers.wat) | `warm integer, vector and x87 slices`, `common entry ABI`에서 레지스터 묶음 복사와 별도 프레임 전환이 없음을 확인한다. |
-| `bus` | [메모리 어댑터](engine/memory.wat), [페이지 검사](backend/wasm/pages.mbt) | `adapter miss`, `split operands lock`, `split scalar moves`, 별칭과 잠금 세대, `mixed-mode LOCK XADD`에서 4개 티어·두 ISA가 반환한 각 값의 유일성 |
-| `prepared` | [명령 준비](engine/prepare.mbt), [페이지](engine/pages.mbt), [캐시](engine/cache.mbt) | `overlapping entry tapes`, `after snapshot eviction`, 코드 교체 뒤 재준비 |
-| `branch`, `direct` | [직접 실행](engine/block.mbt), [정수](backend/wasm/tier0_alu.mbt), [벡터](backend/wasm/tier0_vector.mbt) | `prepared zero branches`, 플래그·부분 레지스터 및 XMM 차등 검사 |
-| `countdown`, `induction`, `loop` | [반복 실행](backend/wasm/tier0_loop.mbt), [일괄 처리](engine/batch.mbt) | `summarizes only complete countdown trips`, `generated Tier 0 folds proven`, `prepared induction prefixes` |
-| `profile`, `run` | [프로필](engine/profile.mbt), [디스패치](engine/dispatch.mbt), [완료 집계](engine/account.mbt) | `warmup bins`, `promotion counters`, `dispatcher passes origin`, `live epoch` |
+| `state`, `banks` | [공통 프레임](runtime/frame/frame.wat), [핸들러](tier0/emit/handlers.wat) | `warm integer, vector and x87 slices`, `common entry ABI`에서 레지스터 묶음 복사와 별도 프레임 전환이 없음을 확인한다. |
+| `bus` | [메모리 어댑터](runtime/memory/memory.wat), [페이지 검사](compiler/backend/wasm/pages.mbt) | `adapter miss`, `split operands lock`, `split scalar moves`, 별칭과 잠금 세대, `mixed-mode LOCK XADD`에서 4개 티어·두 ISA가 반환한 각 값의 유일성 |
+| `prepared` | [명령 준비](tier0/prepare/prepare.mbt), [페이지](runtime/dispatch/pages.mbt), [캐시](runtime/dispatch/cache.mbt) | `overlapping entry tapes`, `after snapshot eviction`, 코드 교체 뒤 재준비 |
+| `branch`, `direct` | [직접 실행](runtime/dispatch/block.mbt), [정수](compiler/backend/wasm/tier0_alu.mbt), [벡터](compiler/backend/wasm/tier0_vector.mbt) | `prepared zero branches`, 플래그·부분 레지스터 및 XMM 차등 검사 |
+| `countdown`, `induction`, `loop` | [반복 실행](compiler/backend/wasm/tier0_loop.mbt), [일괄 처리](tier0/prepare/batch.mbt) | `summarizes only complete countdown trips`, `generated Tier 0 folds proven`, `prepared induction prefixes` |
+| `profile`, `run` | [프로필](runtime/dispatch/profile.mbt), [디스패치](runtime/dispatch/dispatch.mbt), [완료 집계](runtime/dispatch/account.mbt) | `warmup bins`, `promotion counters`, `dispatcher passes origin`, `live epoch` |
 
-## 제거 전에 확인할 차이
+## 추가 검증이 필요한 차이
 
 - 원본 명령 분류와 실제 생성기 지원 범위, SIMD 정밀도 예외의 누적 여부, 원자 연산의 실행 비용을 같은 입력에서 비교한다. 패치나 소스 파일에 대응 코드가 존재하는 것만으로 이 검사를 대신할 수 없다.
 - 공유 슬롯을 참조하는 대신 복사하는 방식에 대해서는 페이지 퇴출과 다중 CPU 교체의 기능 검사에 더해 메모리·경합 비용을 확인한다. 낮은 적중률에서 퇴출이나 경합으로 생기는 손해도 포함한다.
-- Zig와의 비교에서 실행 중 코드 변경을 감지하는 경로와 CPU 스케줄러의 외부 이벤트 처리를 구별한다. 여러 페이지의 실행 도중 외부 신호를 관찰하는 지연과 매핑 변경 시점의 안전성을 확인한다.
-- 같은 입력과 빌드 설정에서 두 게임의 Tier 0, Tier 1, 자동 승급과 AOT를 비교한다. 이전 실행 기록을 쓰는 비교는 첫 실행과 구분한다. 차이가 남으면 kwemu를 유지한다.
+- 실행 중 코드 변경을 감지하는 경로와 CPU 스케줄러의 외부 이벤트 처리를 구별한다. 여러 페이지의 실행 도중 외부 신호를 관찰하는 지연과 매핑 변경 시점의 안전성을 확인한다.
+- 같은 입력과 빌드 설정에서 두 게임의 Tier 0, Tier 1, 자동 승급과 AOT를 비교한다. 이전 실행 기록을 쓰는 비교는 첫 실행과 구분한다.
