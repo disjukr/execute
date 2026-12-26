@@ -40,7 +40,7 @@ pub fn account(slot : Int32, n : UInt64, stop : Int32) -> Unit {
       row[2] = row[2].max(n)
       if stop == 24 {
         row[4] += 1UL
-      } else if stop is (25 | 26) {
+      } else if stop is (25 | 26 | 27) {
         row[3] += 1UL
       }
     }

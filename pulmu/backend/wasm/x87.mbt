@@ -485,9 +485,9 @@ fn Code::fp_expression(
     c.value(changed)
     c.set(ALIAS)
     c.check_alias(depth + i + 2)
-    c.replay(depth + i + 2)
+    c.replay(depth + i + 2, expression=true)
   }
   c.op(0x0b)
-  c.replay(depth + 1)
+  c.replay(depth + 1, expression=true)
   c.op(0x0b)
 }

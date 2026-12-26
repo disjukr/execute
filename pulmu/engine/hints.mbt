@@ -101,6 +101,7 @@ pub fn baseline_profile(root : UInt64, bind : Bool) -> Int32 {
     baseline_hints.clear()
     -1
   } else {
+    image.x87_hints()
     baseline_hints.length()
   }
 }
@@ -118,6 +119,7 @@ pub fn baseline_hint(i : Int32) -> Int32 {
 pub fn local_edges(base : UInt64) -> Int32 {
   baseline_hints.clear()
   if pages.get(base) is Some(page) && page.image is Some(image) {
+    image.x87_hints()
     image.history.each_indirect(fn(offset, target) {
       let delta = target - base
       if delta < 4096UL {
@@ -152,4 +154,54 @@ pub fn read_region_edges(base : UInt64) -> Int32 {
 #export_name("regionEdge")
 pub fn region_edge(i : Int32) -> UInt64 {
   region_edges[i]
+}
+
+///|
+/// The decoder retains only a page offset, a bounded length and the
+/// control class at entry. Do not sample each repeated execution. A
+/// changed control word within a block invalidates that class.
+fn Snapshot::expression_hint(
+  self : Snapshot,
+  frame : UInt64,
+  start : Int32,
+  length : Int32,
+) -> Unit {
+  let cw = read_slot(frame, @ir.FCW)
+  let mode = if (cw & 63UL) != 63UL {
+    @ir.X87_REJECTED
+  } else if (cw & 0xf00UL) != 0UL {
+    @ir.X87_WIDE
+  } else {
+    0
+  }
+  self.note_x87(start, mode | (length.min(15) << 12))
+}
+
+///|
+fn Snapshot::note_x87(self : Snapshot, offset : Int32, value : Int32) -> Unit {
+  if self.x87 is None {
+    self.x87 = Some(Map([]))
+  }
+  let table = self.x87.unwrap()
+  if table.get(offset) is Some(old) && (old & @ir.X87_REJECTED) != 0 {
+    return
+  }
+  table[offset] = @ir.X87_HINT | offset | value
+}
+
+///|
+#export_name("rejectX87")
+pub fn reject_x87(pc : UInt64) -> Unit {
+  if pages.get(pc & 0xfffffffffffff000UL) is Some({ image: Some(image), .. }) {
+    image.note_x87((pc - image.base).to_int(), @ir.X87_REJECTED)
+  }
+}
+
+///|
+fn Snapshot::x87_hints(self : Snapshot) -> Unit {
+  if self.x87 is Some(table) {
+    for _, hint in table {
+      baseline_hints.push(hint)
+    }
+  }
 }

@@ -121,6 +121,7 @@ pub fn single_x87(
   steps : Array[@ir.Step],
   parts : Array[Fragment],
   first : Int32,
+  x87~ : Map[UInt64, Int32]? = None,
 ) -> (Int32, SingleExpression)? {
   guard first >= 0 && first + 1 < parts.length() else { return None }
   let start = parts[first].start
@@ -136,11 +137,18 @@ pub fn single_x87(
   }
   let stages : Array[SingleStage] = []
   let mut complete = 0
+  let mut wide = false
   for i = first; i < parts.length() && i < first + 12; i = i + 1 {
     let index = start + i - first
     let part = parts[i]
     guard part.start == index && part.end == index + 1 else { break }
     let step = steps[index]
+    if x87 is Some(table) && table.get(step.pc) is Some(evidence) {
+      if (evidence & @ir.X87_REJECTED) != 0 {
+        break
+      }
+      wide = wide || (evidence & @ir.X87_WIDE) != 0
+    }
     guard !step.barrier &&
       !step.branches &&
       step.event is None &&
@@ -179,6 +187,9 @@ pub fn single_x87(
       }
       Arithmetic(kind, dst, arg, reverse, pop) if kind
         is (@fp.ADD | @fp.SUB | @fp.MUL | @fp.DIV | @fp.SQRT) => {
+        if wide {
+          break
+        }
         let a = s.read(dst)
         let b = s.argument(step, arg)
         guard a >= 0 && b >= 0 else { break }

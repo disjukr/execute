@@ -568,6 +568,7 @@ pub fn emit(
   optimize~ : Bool = false,
   weights~ : Map[UInt64, @ir.BlockWeight]? = None,
   advice~ : Map[UInt64, Int32]? = None,
+  x87~ : Map[UInt64, Int32]? = None,
   region_order~ : Map[UInt64, Int32]? = None,
   cache~ : @optimize.WorkerCache? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
@@ -1344,7 +1345,8 @@ pub fn emit(
             motion is None &&
             known is None &&
             block.steps[fragment.start].x87 is Some((Load(_), _)) &&
-            @optimize.single_x87(block.steps, parts, i) is Some((until, plan)) {
+            @optimize.single_x87(block.steps, parts, i, x87~)
+            is Some((until, plan)) {
             c.fp_expression(plan, depth)
             x87_groups += 1
             x87_steps += until - i

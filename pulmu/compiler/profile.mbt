@@ -35,7 +35,14 @@ pub fn observe_branches(across : Bool, regroup : Bool) -> Unit {
 pub fn apply_baseline_hint(hint : Int32) -> Unit {
   let image = session.image
   let pc = image.base + (hint & 4095).to_uint64()
-  if (hint & @profile.INDIRECT_HINT) != 0 {
+  if (hint & @ir.X87_HINT) != 0 {
+    if product.x87 is None {
+      product.x87 = Some(Map([]))
+    }
+    let table = product.x87.unwrap()
+    // Several roots can report a site. Prefer the more conservative class.
+    table[pc] = table.get(pc).unwrap_or(0) | hint
+  } else if (hint & @profile.INDIRECT_HINT) != 0 {
     image.observe_indirect(image.base + ((hint >> 12) & 4095).to_uint64(), pc)
   } else {
     if product.observed is None {

@@ -51,11 +51,21 @@ fn mark_zero_consumer(words : Array[UInt64], branch : UInt64) -> Unit {
 /// Decode exactly one basic block. Common operations go straight to
 /// the compact tape. Other operations carry a direct pointer to the
 /// handler and operands bound by the decoder.
-fn Snapshot::build(self : Snapshot, pc : UInt64, count : Ref[Int32]) -> Block {
+fn Snapshot::build(
+  self : Snapshot,
+  pc : UInt64,
+  count : Ref[Int32],
+  frame : UInt64,
+  track : Bool,
+) -> Block {
   let words = []
   let mut at = pc
   let mut exit = Exit::Next
   let mut complex = false
+  let mut sample = track
+  let mut start = -1
+  let mut begin = 0
+  let mut last = 0
   let mask = if self.wide { 0xffffffffffffffffUL } else { 0xffffffffUL }
   while at - self.base < 4096UL {
     let offset = (at - self.base).to_int()
@@ -80,6 +90,29 @@ fn Snapshot::build(self : Snapshot, pc : UInt64, count : Ref[Int32]) -> Block {
     words.push(word)
     let mut terminal = false
     if op == @tape.HANDLER {
+      if sample {
+        match ins.op {
+          FloatControl(_, true, false)
+          | X87(Initialize | Environment(_, true, _) | FxState(_, true), _) =>
+            sample = false
+          X87(action, _) => {
+            let pos = words.length()
+            if pos != last + 3 {
+              start = -1
+            }
+            if action is Load(_) && start < 0 {
+              start = offset
+              begin = pos
+            }
+            if action is (Compare(_, _, _, _) | Store(_, _, _)) && start >= 0 {
+              self.expression_hint(frame, start, 1 + (pos - begin) / 3)
+              start = -1
+            }
+            last = pos
+          }
+          _ => ()
+        }
+      }
       let record = self.bind(at, ins)
       terminal = (record[0] & TERMINAL) != 0UL
       words.push(words_pointer(record).reinterpret_as_uint().to_uint64())

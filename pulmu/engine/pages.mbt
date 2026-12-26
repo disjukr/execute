@@ -22,6 +22,7 @@ priv struct Snapshot {
   // Snapshot ownership bounds the references and keeps them acyclic.
   ready : FixedArray[Block?]
   mut retained : Int32
+  mut x87 : Map[Int32, Int32]?
   operands : Map[Int32, FixedArray[UInt64]]
 }
 
@@ -98,6 +99,7 @@ pub fn keep_page(
     groups: FixedArray::make(32, None),
     ready: FixedArray::make(256, None),
     retained: 0,
+    x87: None,
     operands: {},
   })
   input.val = b""

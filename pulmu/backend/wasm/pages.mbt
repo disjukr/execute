@@ -472,13 +472,22 @@ fn Code::replay_if(self : Code, depth : Int32) -> Unit {
 }
 
 ///|
-fn Code::replay(self : Code, depth : Int32) -> Unit {
+fn Code::replay(self : Code, depth : Int32, expression~ : Bool = false) -> Unit {
   // The frame still holds this module's entry PC. Report it separately
   // from the exact restart PC, even for an inlined instruction.
   self.get(FRAME)
   self.mem(0x29, 3, @ir.PC * 8)
   self.set(FAULT)
-  self.lit(26UL)
+  if expression {
+    // A failed split, permission or translation check already set STOP.
+    // Only a numeric guard should opt this expression out of a repair.
+    self.lit(27UL)
+    self.lit(26UL)
+    self.get(STOP)
+    self.raw(b"\x50\x1b")
+  } else {
+    self.lit(26UL)
+  }
   self.set(STOP)
   self.with_index(0x0c, depth)
 }

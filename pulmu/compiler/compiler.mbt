@@ -7,6 +7,7 @@ priv struct Translation {
   starts : Array[UInt64]
   mut observed : Map[UInt64, Ref[Int32]]?
   mut weights : Map[UInt64, @ir.BlockWeight]?
+  mut x87 : Map[UInt64, Int32]?
   mut advice : Map[UInt64, Int32]?
   mut neighbor : ((UInt64) -> @ir.Image?)?
   mut leaf : ((UInt64) -> @ir.Image?)?
@@ -21,6 +22,7 @@ let product : Translation = {
   starts: [],
   observed: None,
   weights: None,
+  x87: None,
   advice: None,
   neighbor: None,
   leaf: None,
@@ -229,6 +231,8 @@ pub fn compile(
   observe_compile.val = None
   let weights = product.weights
   product.weights = None
+  let x87 = product.x87
+  product.x87 = None
   let advice = product.advice
   product.advice = None
   if measure is Some(mark) {
@@ -426,6 +430,7 @@ pub fn compile(
       maximum,
       weights~,
       advice~,
+      x87~,
       region_order~,
       cache~,
       optimize=tier >= 2,

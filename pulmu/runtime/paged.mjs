@@ -6,7 +6,7 @@ import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
 const MASK = ~4095n;
-const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n, SPLIT = 26n;
+const NEXT = 1n, TRUNCATED = 2n, CODE_CHANGED = 9n, PROMOTE = 22n, DEOPT = 24n, GUARD = 25n, SPLIT = 26n, X87_GUARD = 27n;
 const unsigned = n => BigInt.asUintN(64, n);
 
 // A body can have many entry points. Attribute its cost once and
@@ -366,7 +366,7 @@ export class PagedCpu {
       this.#samples = [];
       const retry = () => ({exits:0, retired:0, retryMs:0});
       const repair = () => ({...retry(), eligible:0, recompiled:0, compileMs:0});
-      this.#retries = {budget:retry(), guard:{...repair(), restored:0}, split:repair()};
+      this.#retries = {budget:retry(), guard:{...repair(), restored:0}, split:repair(), x87:repair()};
     }
     if (this.#warmup > 0 && (options.tier ?? 1) === 1) this.#baseline = options.baseline;
     this.#offload = this.#baseline?.offload && this.#warmGroups && options.deopt;
@@ -1124,7 +1124,7 @@ export class PagedCpu {
     // The client's postMessage transfers the hints buffer. Keep only
     // local indirect predictions for upgrades after the CPU is parked.
     const indirect = region.channel?.promote
-      ? profile.hints.filter(hint => hint & (1 << 24)) : undefined;
+      ? profile.hints.filter(hint => hint & ((1 << 24) | (1 << 26))) : undefined;
     const input = this.#baseline.pageRefs && !this.#options.soleThread && region.channel?.reference
       ? {channels:[region.channel]} : {bytes:region.code};
     // Snapshot before deferJit replaces local counts with a sentinel.
@@ -1694,13 +1694,15 @@ export class PagedCpu {
   // replace the external link for the repeatedly mismatched PC. A repair
   // is local to this worker and has the old rank to prevent the same
   // shared module from replacing it on the next delivery.
-  #recover(base, region, pc, elapsed, split, retry) {
+  #recover(base, region, pc, elapsed, split, retry, expression) {
     const entry = region.entries.get(pc);
     if (!entry || (split ? entry.tier > 2 : entry.tier < 2 && !entry.bound)) return;
     if (retry) ++retry.eligible;
-    const failures = region.failures ??= new Map();
-    let record = failures.get(pc);
-    if (!record) failures.set(pc,record={count:0,ms:0});
+    const failures = expression === undefined
+      ? (region.failures ??= new Map()) : (region.x87Failures ??= new Map());
+    const failure = expression ?? pc;
+    let record = failures.get(failure);
+    if (!record) failures.set(failure,record={count:0,ms:0});
     ++record.count;
     record.ms += elapsed;
     if (entry.path) this.#pathDemand.recover(elapsed);
@@ -1708,7 +1710,8 @@ export class PagedCpu {
         (this.#cost === undefined || record.ms < this.#cost))) return;
     // The original short baseline can also split. Only reuse it on
     // an assumption failure. A split requires full memory handlers.
-    if (entry.tier === 2) region.channel?.feedback?.({pc:Number(pc-base), reason:split?"split":"guard"});
+    const numeric = expression !== undefined && (expression & MASK) === base;
+    if (entry.tier === 2 && !numeric) region.channel?.feedback?.({pc:Number(pc-base), reason:split?"split":"guard"});
     if (!split && this.#restoreBaseline(base, region, pc, entry)) {
       if (retry) ++retry.restored;
       return;
@@ -1721,9 +1724,19 @@ export class PagedCpu {
       ? [...region.entries.keys()].filter(key => region.entries.get(key) === entry)
       : [pc];
     const begin = performance.now();
+    // A failed numeric guard says nothing about other expressions or
+    // page crossings. Keep short accesses and exclude the precise resume
+    // site, including the first operation after a committed store.
+    let hints;
+    if (numeric) {
+      this.#engine.rejectX87(expression);
+      const count = this.#engine.localEdges(base);
+      hints = Array.from({length:count}, (_, i) => this.#engine.baselineHint(i))
+        .filter(hint => (hint & (1 << 26)) !== 0);
+    }
     this.#compiler.load(region.code, base, this.#longMode);
     const bytes = this.#compiler.compile(starts, this.#maximum, {
-      ...this.#options, tier: 1, deopt: false, follow: false,
+      ...this.#options, tier: 1, deopt: numeric, follow: false, hints,
       shared: this.#options.soleThread ? false : this.#options.shared,
     });
     if (!bytes) return;
@@ -1732,7 +1745,7 @@ export class PagedCpu {
     this.#recordCost(compileMs, starts.length);
     for (const start of starts) region.entries.delete(start);
     this.#install(base, region, { module, starts: starts.map(start => Number(start - base)), tier: 1,
-      compileMs, rank: split && entry.rank === 1 ? undefined : entry.rank });
+      compileMs, deopt:numeric, rank: split && entry.rank === 1 ? undefined : entry.rank });
     if (retry) {
       ++retry.recompiled;
       retry.compileMs += compileMs;
@@ -1817,18 +1830,19 @@ export class PagedCpu {
         }
       }
       retired += n;
-      if (f[STOP] === DEOPT || f[STOP] === GUARD || f[STOP] === SPLIT) {
+      if (f[STOP] === DEOPT || f[STOP] === GUARD || f[STOP] === SPLIT || f[STOP] === X87_GUARD) {
         // A typed chain can stop in a different module than its entry.
         // The current PC and the exact remaining budget belong to that
         // page. Neither the failing instruction nor its effects ran yet.
-        const fallback = f[PC], split = f[STOP] === SPLIT, guard = f[STOP] !== DEOPT;
+        const numeric = f[STOP] === X87_GUARD;
+        const fallback = f[PC], split = numeric || f[STOP] === SPLIT, guard = f[STOP] !== DEOPT;
         const source = split ? f[FAULT] : fallback;
         const at = fallback & MASK, current = this.#regions.get(at);
         if (guard) ++this.#misses;
         else ++this.#shortBudget;
         if (!current || retired >= budget) throw Error("Invalid Pulmu deoptimization");
         this.#activate(at, current);
-        const retry = this.#retries?.[split ? "split" : guard ? "guard" : "budget"];
+        const retry = this.#retries?.[numeric ? "x87" : split ? "split" : guard ? "guard" : "budget"];
         const begin = (guard || retry) && performance.now();
         const resumed = unsigned(this.#engine.runPage(budget-retired, guard ? -2 : -1, false));
         let elapsed;
@@ -1836,7 +1850,7 @@ export class PagedCpu {
           const base = source & MASK, owner = this.#regions.get(base);
           if (owner) {
             elapsed = performance.now() - begin;
-            this.#recover(base, owner, source, elapsed, split, retry);
+            this.#recover(base, owner, source, elapsed, split, retry, numeric ? fallback : undefined);
           }
         }
         if (retry) {

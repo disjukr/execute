@@ -37,3 +37,14 @@ pub fn BlockWeight::unpack(word : UInt64) -> BlockWeight? {
   }
   Some({ visits, size, slow: (word & (1UL << 34)) != 0UL, taken, samples, })
 }
+
+///|
+/// Page-relative x87 hints carry a 4-bit run length at bits 12..15.
+/// They can change plan selection but cannot prove any run-time guard.
+pub const X87_HINT : Int32 = 1 << 26
+
+///|
+pub const X87_WIDE : Int32 = 1 << 16
+
+///|
+pub const X87_REJECTED : Int32 = 1 << 17

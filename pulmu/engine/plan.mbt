@@ -264,7 +264,7 @@ fn plan_visit(
   let block = match existing {
     Some(b) if b.words.length() > 0 => b
     _ => {
-      let b = image.build(pc, cell)
+      let b = image.build(pc, cell, frame, threshold > 0)
       if tracked {
         image.remember(offset, b)
       }
