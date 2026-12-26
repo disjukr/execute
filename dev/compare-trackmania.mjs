@@ -22,7 +22,7 @@ function verify(report,index) {
   check(digest.test(report.sha256) && digest.test(report.systemConfigSha256) &&
     probe.systemConfigRead===true && probe.resources===764 && probe.resourceBytes===488555492,
     "has incomplete game or SystemConfig data");
-  check(inputs?.roundtrip===true && inputs.fixed===true && inputs.presentKeys===true && inputs.openings===1 &&
+  check(report.noOpponent===true && inputs?.roundtrip===true && inputs.fixed===true && inputs.presentKeys===true && inputs.openings===1 &&
     inputs.steer===true && report.d3d9FrameBudgetMs===40 && drive?.frames===161 &&
     drive.width===1264 && drive.height===805,"needs one fixed A01 round trip");
   let last=0;
@@ -33,7 +33,9 @@ function verify(report,index) {
   }
   check(isDeepStrictEqual(drive.inputs,fixedInputs()) &&
     isDeepStrictEqual(drive.steeringFrames,drive.inputs.map(s=>s.frame)),"has a different steering sequence");
-  const {samples,stalled}=drive.simulation??{};
+  const {samples,stalled,phaseMs,adjustment}=drive.simulation??{};
+  check(Number.isInteger(phaseMs) && phaseMs>=1 && phaseMs<=10 && adjustment===0,
+    "has an unverified countdown phase");
   check(Array.isArray(samples),"has no HUD observations");
   const sim=driveSimulation(samples,stalled);
   check(sim.stopped===-1 && sim.wallMs>0 && sim.wallMs<stages.leave-stages.drive &&

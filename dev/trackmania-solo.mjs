@@ -44,6 +44,7 @@ export function sampleSolo(canvas,rect) {
     const i=(y*790+x)*4;
     road.push((rgb[i]+rgb[i+1]*2+rgb[i+2])>>2);
   }
+  const noneSelected=count(362,293,96,21,green)>10;
   return {
     clockStalled:window.driveClock && Atomics.load(window.driveClock,2)!==0,
     road,rect:[rect.x,rect.y,rect.width,rect.height],
@@ -56,7 +57,12 @@ export function sampleSolo(canvas,rect) {
     grid:count(243,204,84,11,white)>345 && count(344,204,84,11,white)>345 && count(254,305,55,9,white)>240,
     load:count(15,66,155,31,white)>3500 && count(614,317,153,31,white)>3300,
     ready:count(640,395,16,10,orange)>80,
-    rivals:count(274,125,235,15,green)>2300 && count(363,296,102,31,gray)>250 && count(80,120,155,287,black)>42000,
+    rivals:count(274,125,235,15,green)>2300 && (noneSelected || count(363,296,102,31,gray)>250) &&
+      count(80,120,155,287,black)>42000,
+    noneSelected,
+    // The medal and its dark nameplate replace the sky on the grid.
+    hasOpponent:count(10,10,27,19,(r,g,b)=>r>150 && g>100 && b>55)>150 &&
+      count(55,6,86,15,(r,g,b)=>r<90 && g<90 && b<90)>520,
     // The game's performance prompt leaves the race HUD visible underneath.
     qualityPrompt:count(222,214,353,38,gray)>10500 && count(220,298,130,12,white)>900 &&
       count(440,298,130,12,white)>900 && count(262,265,260,10,white)>1550,
@@ -84,7 +90,7 @@ export function sampleSolo(canvas,rect) {
 const openingFrames=68;
 const regularSteering=new Map([[11,39],[19,-39],[21,37],[27,-37],[51,37],[57,-37],[68,39],[72,-39]]);
 // Sample both endpoints of a 6.4 s interval beginning 1.6 s into the race.
-const fixedSteering=new Map([[7,39],[14,-39],[17,37],[23,-37],[49,39],[66,-39],[68,37],[86,-37]]);
+const fixedSteering=new Map([[7,39],[14,-39],[17,37],[23,-37],[48,39],[66,-39],[68,37],[89,-37],[93,37],[142,-37]]);
 const fixedFrames=161;
 
 export function fixedInputs() {
@@ -149,7 +155,8 @@ async function measureDrive(call,duration,sleep,steer,limit,steering,restartFram
       // Inspect the final screen only after the interval has ended.
       const qualityPrompt=(${sampleSolo.toString()})(canvas,canvas.getBoundingClientRect()).qualityPrompt;
       return {elapsedMs,frames,width:canvas.width,height:canvas.height,qualityPrompt,
-        samples,adjustment,steeringTicks:control && Array.from(control.slice(5)),stalled:control && !!Atomics.load(control,2)};
+        samples,adjustment,phaseMs:control && window.drivePhase,
+        steeringTicks:control && Array.from(control.slice(5)),stalled:control && !!Atomics.load(control,2)};
     };
   })()`});
   if (start.exceptionDetails) throw Error(start.exceptionDetails.exception?.description);
@@ -174,6 +181,7 @@ async function measureDrive(call,duration,sleep,steer,limit,steering,restartFram
     const {samples,stalled}=end.result.value;
     const sim=result.simulation=driveSimulation(samples,stalled);
     sim.adjustment=end.result.value.adjustment;
+    sim.phaseMs=end.result.value.phaseMs;
     result.steeringTicks=end.result.value.steeringTicks;
     if (sim.rate) {
       result.elapsedMs=sim.wallMs;
@@ -289,14 +297,17 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
       lastClick=ms;
       return;
     }
-    if (stages.opponents && s.timer>235 && s.title>60 && s.wheels>900) {
+    if ((stages.opponents || (fixed && stages.ready)) && s.timer>235 && s.title>60 && s.wheels>900) {
+      if (!stages.opponents) throw new SoloDriveError("A01 skipped the opponent selection");
       if (!held) {
+        if (fixed && s.hasOpponent) throw new SoloDriveError("A01 started with a medal opponent");
+        if (fixed) report.noOpponent=true;
         // A delayed Delete may leave the previous race visible. Wait for
         // the distance counter to go back to its single starting digit.
         if (runs?.length && s.distance>3) return;
         if (fixed) {
           const result=await call("Runtime.evaluate",{
-            expression:"window.driveClock && Atomics.store(window.driveClock,0,1)",returnByValue:true,
+            expression:"window.drivePhase=0;window.driveClock && Atomics.store(window.driveClock,0,1)",returnByValue:true,
           });
           if (result.result?.value!==1) throw new SoloDriveError("A01 clock was not attached");
         }
@@ -321,6 +332,8 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
             if (fixed) {
               const sim=report.drive.simulation;
               if (sim.stalled) throw new SoloDriveError("A01 simulation clock stalled");
+              if (!Number.isInteger(sim.phaseMs) || sim.phaseMs<1 || sim.phaseMs>10 || sim.adjustment!==0)
+                throw new SoloDriveError("A01 countdown alignment failed");
               if (!sim.rate) throw new SoloDriveError("Incomplete fixed A01 simulation at sample "+
                 (sim.firstMismatch<0 ? sim.samples.length : sim.firstMismatch));
               if (sim.stopped>=0) throw new SoloDriveError("No A01 distance gain for one second at sample "+sim.stopped);
@@ -365,6 +378,16 @@ export function createSoloDriver(call,capture,report,sleep,driveMs=0,steer=false
       s.offlineY && !stages.profile ? "offline" : undefined;
     if (screen!==name) { screen=name; stable=ms; }
     if (!screen || ms-stable<400 || ms-lastClick<3000) return;
+    // A delayed present can keep the full progress bar on screen even
+    // after Enter. Do not queue a second Enter for the opponent menu.
+    if (screen==="ready" && stages.ready && ms-lastClick<15000) return;
+    // A click processed before motion can select the highlighted gold
+    // opponent. Wait for the actual last row to turn green first.
+    if (screen==="opponents" && !s.noneSelected) {
+      await pointAt(s.rect,0.512,0.623);
+      lastClick=ms;
+      return;
+    }
     lastClick=ms;
     await record(screen,ms);
     switch (screen) {

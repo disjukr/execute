@@ -68,24 +68,50 @@ export function receiveDriveClock(channel,readHud) {
       return Math.min(data[i],data[i+1],data[i+2])>=165;
     });
   };
-  // Set the phase while the car is still stationary. Wait until the
-  // last unpaced present has left the pipeline. Use the countdown
-  // only once even if a menu probe samples the same frame twice.
-  let alignAt;
+  // The HUD rounds to 10 ms. A rounded countdown alone leaves the
+  // steering phase ambiguous by up to a physics tick. Add one ms
+  // every third present until the display advances by an extra 10 ms,
+  // then align that boundary to the 40 ms grid before the car moves.
+  let calibrating=false;
   window.alignCountdown=canvas=>{
     const control=window.driveClock;
-    if (!control || Atomics.load(control,0)!==1) {
-      alignAt=undefined;
-      return;
+    if (!control || Atomics.load(control,0)!==1 || calibrating) return;
+    calibrating=true;
+    window.drivePhase=0;
+    const ctx=canvas.getContext("2d"),draw=ctx.drawImage;
+    const start=Atomics.load(control,1);
+    let baseline,step=0,sent;
+    function finish(phase) {
+      window.drivePhase=phase;
+      calibrating=false;
+      delete ctx.drawImage;
+      Atomics.store(control,0,2);
     }
-    const tick=Atomics.load(control,1);
-    alignAt??=tick+3;
-    if (tick<alignAt) return;
-    const {timeMs}=window.raceHud(canvas);
-    if (timeMs===null || timeMs>=0) return;
-    const correction=(-timeMs)%40;
-    if (correction) Atomics.store(control,3,40+correction);
-    Atomics.store(control,0,2);
+    ctx.drawImage=function(image,...args) {
+      const result=draw.call(this,image,...args);
+      if (image instanceof ImageBitmap && this.globalCompositeOperation==="copy" && canvas.isConnected) {
+        const tick=Atomics.load(control,1)-start;
+        const {timeMs}=window.raceHud(canvas);
+        if (timeMs!==null && tick>=3) {
+          baseline??=timeMs-40*tick;
+          const extra=timeMs-40*tick-baseline;
+          if (timeMs>=0 || tick<sent || (extra!==0 && extra!==10)) finish(-1);
+          else if (extra===10) {
+            const correction=(-timeMs)%40;
+            if (correction) Atomics.store(control,3,40+correction);
+            finish(step);
+          } else if (sent===undefined || tick>=sent+3) {
+            if (step===10) finish(-1);
+            else {
+              Atomics.store(control,3,41);
+              step++;
+              sent=tick;
+            }
+          }
+        }
+      }
+      return result;
+    };
   };
   // SharedArrayBuffer must travel over the dedicated worker's own
   // message port. A BroadcastChannel can span agent clusters.

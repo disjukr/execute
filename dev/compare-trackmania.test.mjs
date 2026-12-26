@@ -13,12 +13,12 @@ function fixture(mode,gap) {
     "start","accelerating","drive","leave","pause","returned","home","quit"]
     .map((stage,i)=>[stage,10000*(i+1)+(i>=10?gap*160:0)]));
   const inputs=fixedInputs();
-  return {target:"tm",ok:true,status:"Exit code 0",detailed:false,stages,d3d9FrameBudgetMs:40,
+  return {target:"tm",ok:true,noOpponent:true,status:"Exit code 0",detailed:false,stages,d3d9FrameBudgetMs:40,
     engine:{mode,sha256:(mode==="kwemu"?"0":"1").repeat(64)},sha256:"2".repeat(64),systemConfigSha256:"3".repeat(64),
     probe:{resources:764,resourceBytes:488555492,systemConfigRead:true,promotions:mode==="promote"},
     inputs:{driveMs:300000,roundtrip:true,fixed:true,presentKeys:true,openings:1,steer:true},
     drive:{frames:161,elapsedMs:160*gap,steeringFrames:inputs.map(s=>s.frame),inputs,
-      steeringTicks:inputs.map(s=>99+s.frame),width:1264,height:805,simulation:driveSimulation(samples,false)}};
+      steeringTicks:inputs.map(s=>99+s.frame),width:1264,height:805,simulation:{...driveSimulation(samples,false),phaseMs:2,adjustment:0}}};
 }
 
 test("A01 pairs use launch order, recompute frame times and separate within-build drift",()=>{
@@ -54,13 +54,14 @@ test("an A01 comparison keeps automatic promotions separate and rejects reused r
 
 test("mismatched CPU policy, settings, timing, state and controls invalidate a pair",()=>{
   for (const change of [
-    r=>r.detailed=true,r=>r.probe.promotions=true,r=>r.inputs.fixed=false,
+    r=>r.noOpponent=false,r=>r.detailed=true,r=>r.probe.promotions=true,r=>r.inputs.fixed=false,
     r=>r.sha256="f".repeat(64),r=>r.systemConfigSha256="e".repeat(64),
     r=>r.probe.systemConfigRead=false,r=>r.probe.resources--,r=>r.d3d9FrameBudgetMs++,
     r=>r.drive.inputs[2].key=39,r=>r.drive.inputs[1].timeMs++,r=>r.drive.steeringFrames.pop(),
     r=>r.drive.simulation.samples[8].tick++,r=>r.drive.simulation.samples[7].distance=null,
     r=>r.drive.simulation.samples[160].presented++,r=>r.drive.simulation.samples.pop(),
     r=>r.drive.simulation.stalled=true,r=>r.drive.simulation.rate*=2,
+    r=>r.drive.simulation.phaseMs=0,r=>delete r.drive.simulation.phaseMs,r=>r.drive.simulation.adjustment=10,
     r=>r.drive.steeringTicks[2]++,r=>r.inputs.presentKeys=false,r=>r.stages.quit=0,r=>r.drive.elapsedMs--,r=>r.drive.width--,
   ]) {
     const reports=[fixture("kwemu",400),fixture("worker",300)];

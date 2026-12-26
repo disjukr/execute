@@ -94,10 +94,11 @@ test("the server control joins only its own page and aligns once before the star
   const control=new Int32Array(new SharedArrayBuffer(16));
   let received=0;
   class Worker extends EventTarget {}
+  class ImageBitmap {}
   const window={Worker};
   const server="https://example.test/server-worker.js";
   runInNewContext("("+receiveDriveClock.toString()+")('local',null)",{
-    Worker,window,URL,document:{baseURI:server},
+    Worker,window,URL,ImageBitmap,document:{baseURI:server},
   });
   const deliver=(worker,kind)=>{
     worker.dispatchEvent(Object.assign(new Event("message"),{data:{kind,control}}));
@@ -113,27 +114,53 @@ test("the server control joins only its own page and aligns once before the star
   assert.equal(window.driveClock,control);
   deliver(client,"local");
   assert.equal(received,2);
-  window.raceHud=timeMs=>({timeMs});
+  const original=()=>true;
+  const ctx=Object.assign(Object.create({drawImage:original}),{globalCompositeOperation:"copy"});
+  const canvas={isConnected:true,getContext:()=>ctx};
+  window.raceHud=()=>({timeMs:canvas.timeMs});
+  function present(tick,timeMs) {
+    canvas.timeMs=timeMs;
+    control[1]=tick;
+    const step=Atomics.exchange(control,3,0);
+    assert.equal(ctx.drawImage(new ImageBitmap()),true);
+    return step;
+  }
+  for (const extra of [1,2,10]) {
+    control[0]=1;
+    control[1]=7;
+    window.alignCountdown(canvas);
+    const hook=ctx.drawImage;
+    window.alignCountdown(canvas);
+    assert.equal(ctx.drawImage,hook);
+    present(8,-2550);
+    present(9,null);
+    assert.equal(control[3],0);
+    let tick=10,time=-2470;
+    for (let i=0;i<extra;i++) {
+      present(tick,time);
+      assert.equal(control[3],41);
+      assert.equal(control[0],1);
+      if (i<extra-1) {
+        assert.equal(present(tick+1,time+40),41);
+        assert.equal(present(tick+2,time+80),0);
+        tick+=3;
+        time+=120;
+      }
+    }
+    assert.equal(present(tick+1,time+50),41);
+    assert.equal(window.drivePhase,extra);
+    assert.equal(control[0],2);
+    assert.equal(control[3],40+(-(time+50))%40);
+    assert.equal(ctx.drawImage,original);
+    control[3]=0;
+  }
   control[0]=1;
-  control[1]=7;
-  window.alignCountdown(-2530);
-  control[1]=9;
-  window.alignCountdown(-2490);
-  assert.equal(control[3],0);
-  control[1]=10;
-  window.alignCountdown(null);
-  window.alignCountdown(-2470);
-  assert.equal(control[3],70);
-  assert.equal(control[0],2);
-  control[3]=0;
-  window.alignCountdown(-2470);
-  assert.equal(control[3],0);
-  control[0]=1;
-  window.alignCountdown(-2400);
-  control[1]+=3;
-  window.alignCountdown(-2280);
-  assert.equal(control[3],0);
-  assert.equal(control[0],2);
+  control[1]=0;
+  window.alignCountdown(canvas);
+  present(3,-1010);
+  present(4,-950); // unexpected jump of 60 ms
+  assert.equal(window.drivePhase,-1);
+  assert.equal(ctx.drawImage,original);
 });
 
 test("the presenter releases queued arrows exactly once and checks delivery",()=>{

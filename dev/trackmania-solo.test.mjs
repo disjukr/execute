@@ -38,7 +38,11 @@ async function drive(frames,steer,skipFrame,intervals,prompt=false,shots=[],fixe
     };
   }
   async function call(method,params) {
-    if (method==="Runtime.evaluate") return {result:{value:runInNewContext(params.expression,page)}};
+    if (method==="Runtime.evaluate") {
+      const value=runInNewContext(params.expression,page);
+      if (fixed && page.driveClock[0]===1) page.drivePhase=fixed.phaseMs??3;
+      return {result:{value}};
+    }
     assert.equal(method,"Input.dispatchKeyEvent");
     keys?.key({vk:params.windowsVirtualKeyCode,flags:params.type==="keyUp"?3:1});
     events.push([params.key,params.type]);
@@ -157,11 +161,60 @@ test("the offline click tracks two buttons as the explanation changes height",as
   }
 });
 
+test("solo waits for the no-opponent highlight and rejects a medal on the grid",async()=>{
+  const canvas={width:1264,height:805},rect={x:0,y:0,width:1264,height:805};
+  const bytes=new Uint8ClampedArray(790*503*4);
+  const ctx={drawImage(){},clearRect(){},getImageData:()=>({data:bytes})};
+  const page={window:{soloSample:{getContext:()=>ctx}},canvas,rect};
+  const sample=()=>runInNewContext("("+sampleSolo.toString()+")(canvas,rect)",page);
+  function fill(x,y,w,h,color) {
+    for (let j=y;j<y+h;j++) for (let i=x;i<x+w;i++) bytes.set(color,4*(790*j+i));
+  }
+  fill(274,125,235,15,[15,150,10]);
+  fill(363,296,102,31,[60,60,60]);
+  const report={},events=[];
+  const driver=createSoloDriver(async(_,e)=>events.push(e),async()=>{},report,async()=>{},
+    300000,true,1,true);
+  report.stages.ready=3000;
+  const solo=sample();
+  assert(solo.rivals && !solo.noneSelected);
+  await driver.step({solo,ms:5000});
+  await driver.step({solo,ms:5500});
+  assert.deepEqual(events.map(e=>e.type),["mouseMoved"]);
+  assert.equal(report.stages.opponents,undefined);
+  fill(370,298,10,5,[5,200,20]);
+  const selected=sample();
+  assert(selected.rivals && selected.noneSelected);
+  await driver.step({solo:selected,ms:9000});
+  assert.equal(report.stages.opponents,9000);
+  assert(events.some(e=>e.type==="mousePressed"));
+  fill(10,10,27,19,[235,215,160]);
+  const grid={...sample(),rivals:false,timer:255,title:80,wheels:1200};
+  assert.equal(grid.hasOpponent,true);
+  await assert.rejects(driver.step({solo:grid,ms:13000}),/medal opponent/);
+  assert.equal(report.noOpponent,undefined);
+});
+
+test("a delayed loading screen cannot queue Enter on the default medal",async()=>{
+  const events=[],report={};
+  const driver=createSoloDriver(async(_,e)=>events.push(e),async()=>{},report,async()=>{},
+    300000,true,1,true);
+  report.stages.white=1000;
+  for (const ms of [3000,3600,6800,11000]) {
+    await driver.step({solo:{load:true,ready:true},ms});
+  }
+  assert.deepEqual(events.map(e=>e.type),["rawKeyDown","keyUp"]);
+  await assert.rejects(driver.step({solo:{timer:255,title:80,wheels:1200},ms:13500}),
+    /skipped the opponent selection/);
+  assert.equal(report.noOpponent,undefined);
+});
+
 test("fixed A01 uses elapsed simulation time and checks the entire input trajectory",async()=>{
   const {drive,events}=await runFixed();
   assert.equal(drive.frames,161);
   assert.equal(drive.simulation.rate,6400/(67*250+93*50));
   assert.equal(drive.simulation.firstMismatch,-1);
+  assert.equal(drive.simulation.phaseMs,3);
   assert.equal(drive.simulation.stopped,-1);
   assert.equal(drive.simulation.samples[0].timeMs,1600);
   assert.equal(drive.simulation.samples.at(-1).timeMs,8000);
@@ -172,7 +225,7 @@ test("fixed A01 uses elapsed simulation time and checks the entire input traject
 });
 
 test("a repeated present, missing HUD digit, stall or stationary second invalidates the run",async()=>{
-  for (const change of [{tick:54},{timeMs:1680},{speed:null},{distance:null},{stall:true},{stopped:true},{rejected:true}]) {
+  for (const change of [{phaseMs:-1},{phaseMs:11},{tick:54},{timeMs:1680},{speed:null},{distance:null},{stall:true},{stopped:true},{rejected:true}]) {
     await assert.rejects(runFixed(change),SoloDriveError);
   }
 });

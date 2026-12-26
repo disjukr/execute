@@ -1558,9 +1558,12 @@ to check how much race time passed.
 
 Use `--tm-fixed-step` for a repeatable A01 drive. This opts the local test
 server into a separate clock after the race HUD appears. A successful
-present advances guest time by 40 ms. The driver aligns the clock to the
-countdown and can make one additional alignment before scoring begins.
-No shipped runtime file changes. This is a test of simulation throughput.
+present advances guest time by 40 ms during driving. While the car is
+stationary, the driver adds 1 ms to every third step until the HUD advances
+by an extra 10 ms. It aligns that digit change with the 40 ms grid.
+`drive.simulation.phaseMs` reports how many single milliseconds this took.
+The test rejects a missing boundary or any later correction. The shipped
+runtime retains its regular clock.
 Use a separate ordinary run to check real-time pacing.
 
 ```powershell
@@ -1568,12 +1571,14 @@ node dev/graphics-targets.mjs --runtime build/windows-pulmu --tm "$game\TmForeve
 ```
 
 The defaults are one start and a five-minute wall limit per measured
-drive. Keep the accelerator held from countdown. The driver presses and
-releases right, left, right and left at fixed HUD times. `drive.inputs`
+drive. The driver waits for the no-opponent row to be highlighted and
+checks the starting grid for a medal. It holds the accelerator from
+countdown and presses and releases right, left, right, left and left
+at fixed HUD times. `drive.inputs`
 records the requested key transitions and their corresponding frames.
 The page sends real arrow events three frames early. The test server
 holds them until the specified present, before it resumes the rendering
-thread. `drive.steeringTicks` must match all eight HUD sample ticks
+thread. `drive.steeringTicks` must match all ten HUD sample ticks
 at which the server accepted the keys. This catches scheduling jitter
 between a browser draw and delivery to the guest keyboard queue.
 The HUD reader samples race time, speed and distance on every copy from
