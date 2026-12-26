@@ -225,12 +225,12 @@ pub fn retry_block(
   extra : Int32,
 ) -> UInt64 {
   let page = selected.val.unwrap()
-  skipped.val = 0
+  let mut first = 0UL
   let mut done = 0UL
   for visit in 0..<(extra + 1) {
     let n = run_page(budget - done, -2, false)
-    if visit > 0 {
-      skipped_block(n)
+    if plan.trace && visit == 0 {
+      first = n
     }
     done += n
     if visit == extra ||
@@ -239,6 +239,13 @@ pub fn retry_block(
       plan.stop != 1UL ||
       plan.pc != pc ||
       next_pc(frame.val, page.epoch) != pc {
+      // Do not publish counts between consecutive trips. The first
+      // visit is the mandatory replay of the original failure.
+      skipped.val = visit
+      if plan.trace && visit > 0 {
+        counters[56] += visit.to_uint64()
+        counters[57] += done - first
+      }
       break
     }
   }

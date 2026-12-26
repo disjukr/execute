@@ -1915,15 +1915,21 @@ export class PagedCpu {
           blocked.epoch === epoch && blocked.reason === f[STOP];
         const extra = repeated
           ? Math.min(255, blocked.extra + 1, Math.max(0, this.#warmup - blocked.visits - 1)) : 0;
-        blocked = stalled ? {entry:stalled, pc:fallback, reason:f[STOP], epoch, extra,
-          visits:repeated ? blocked.visits + 1 : 1, pending:0, retry} : undefined;
+        if (repeated) {
+          ++blocked.visits;
+          blocked.extra = extra;
+        } else {
+          blocked = stalled ? {entry:stalled, pc:fallback, reason:f[STOP], epoch,
+            visits:1, extra:0, pending:0, retry, record:undefined} : undefined;
+        }
         const resumed = unsigned(extra
           ? this.#engine.retryBlock(fallback,budget-retired,extra)
           : this.#engine.runPage(budget-retired, guard ? -2 : -1, false));
-        const skipped = extra ? this.#engine.retryVisits() : 0;
+        const same = f[STOP] === NEXT && f[PC] === fallback;
+        const skipped = extra && !same ? this.#engine.retryVisits() : extra;
         if (blocked) {
           blocked.visits += skipped;
-          if (f[STOP] === NEXT && f[PC] !== fallback) blocked.pending = extra - skipped;
+          if (!same && f[STOP] === NEXT) blocked.pending = extra - skipped;
         }
         let elapsed;
         if (guard && resumed && f[STOP] !== CODE_CHANGED && this.#space.epoch() === epoch) {
