@@ -57,7 +57,18 @@ fn Snapshot::build(
   count : Ref[Int32],
   frame : UInt64,
   track : Bool,
+  keep : Bool,
 ) -> Block {
+  let set = if keep { decode_set(pc) } else { 0UL }
+  if set != 0UL {
+    if plan.trace {
+      decode_counts[0] += 1UL
+    }
+    if self.find_tape(set, pc, track) {
+      return self.unpack_tape(pc, count, frame)
+    }
+  }
+  let mut hints : Array[Int32]? = None
   let words = []
   let mut at = pc
   let mut exit = Exit::Next
@@ -67,6 +78,13 @@ fn Snapshot::build(
   let mut span = 0
   fn finish_span() -> Unit {
     if span > 0 {
+      if set != 0UL {
+        let hint = start | (span << 12)
+        match hints {
+          Some(items) => items.push(hint)
+          None => hints = Some([hint])
+        }
+      }
       self.expression_hint(frame, start, span)
       span = 0
     }
@@ -167,8 +185,25 @@ fn Snapshot::build(
     }
   }
   finish_span()
-  let size = words.length() / 3
   let code = FixedArray::makei(words.length(), i => words[i])
+  if set != 0UL {
+    self.share_tape(set, pc, track, at, exit, complex, code, hints)
+  }
+  finish_tape(pc, at, exit, count, complex, code)
+}
+
+///|
+/// The same decoded block can run on a CPU with a different lease.
+/// Form private groups only after reconstituting local operands.
+fn finish_tape(
+  pc : UInt64,
+  at : UInt64,
+  exit : Exit,
+  count : Ref[Int32],
+  complex : Bool,
+  code : FixedArray[UInt64],
+) -> Block {
+  let size = code.length() / 3
   let leases = can_lease()
   if leases {
     group_transfers(code)

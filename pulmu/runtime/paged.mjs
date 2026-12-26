@@ -391,6 +391,7 @@ export class PagedCpu {
       sample: this.#measured ? options.sampleClock : undefined,
       price: this.#timed && options.promoteAfter === undefined,
     });
+    if (space.decodeControl) this.#engine.useDecodeCache(space.decodeControl);
     if (this.#linked && shared === VERSIONED_LOCKS && space.tagOffset && !options.soleThread)
       space.bindCpuLease?.(this.#engine.useMappingLease, this.#engine.releaseMappingLease);
   }
@@ -610,6 +611,10 @@ export class PagedCpu {
     const direct=["directCalls","directRetired","directSteps","decodeBlocks","decodeSteps",
       "decodeDeopt","decodeCold","decodeRetained","decodeUncached","uncachedSteps"];
     direct.forEach((key,i)=>{result[key]=Number(this.#engine.directMetric(i))});
+    if (this.#space.decodeControl) {
+      const counters=["tapeLookups","tapeHits","tapePublished","tapeBusy","tapeEvictions","tapePredicted","tapeBytes"];
+      counters.forEach((key,i)=>{result[key]=Number(this.#engine.decodeMetric(i))});
+    }
     // The live adapter owns these globals. No shared guest memory or
     // callbacks are needed for the optional outlined-move profile.
     if (this.#env.aA) {
