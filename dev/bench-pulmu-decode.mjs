@@ -118,7 +118,7 @@ if (!isMainThread) {
 } else {
   const root=process.argv[2], repeat=Number(process.argv[3] ?? 5);
   if (!root || !Number.isSafeInteger(repeat) || repeat<1)
-    throw Error("Pass a --pulmu-cpu build directory and optionally a repetition count");
+    throw Error("Pass a runtime build directory and optionally a repetition count");
   const host=new WebAssembly.Module(readFileSync(join(root,"assets","process.wasm")));
   const [compiler]=WebAssembly.Module.customSections(host,"execute.pulmu");
   const [engine]=WebAssembly.Module.customSections(new WebAssembly.Module(compiler),"pulmu.execution");

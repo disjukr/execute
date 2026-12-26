@@ -13,7 +13,7 @@ function assemble(input) {
 }
 
 const roots = process.argv.slice(2);
-if (!roots.length) throw Error("Pass one or more --pulmu-cpu build directories");
+if (!roots.length) throw Error("Pass one or more runtime build directories");
 
 const yieldCpu = new WebAssembly.Instance(assemble(`(module (func (export "yield")))`)).exports.yield;
 const driver = assemble(`(module
