@@ -99,7 +99,7 @@
 | `relocation` | [호출 대상](ir/cfg/returns.mbt), [재배치](backend/wasm/encoding.mbt), [CPU 바인딩](runtime/paged.mjs) | `relocatable code preserves RIP`, `two relocated CPUs`, `private link proves` |
 | `emit`, `wasm` | [Wasm 생성](backend/wasm/region.mbt), [인코딩](backend/wasm/encoding.mbt) | [인코딩 검사](backend/wasm/encoding_wbtest.mbt), `both compiler targets`, `frame across frame changes` |
 | `emit.pollAfter` | [공통 디스패처](engine/dispatch.wat), [직접 진입](engine/dispatch.mbt), [다중 페이지 분기](backend/wasm/dispatch.mbt) | `the polling budget preserves`, `a region can poll internally`로 최대 64명령 뒤에 검사하고, 변경되지 않는 실행 창과 자체 검사 경로는 긴 예산을 유지하는지 확인한다. |
-| [Zig 바인딩의 실패 누적](../lib/process/pulmu.h) | [반복 실패 판정](runtime/paged.mjs), [한 블록씩 재실행](engine/dispatch.mbt) | `repeated zero-progress splits`, `retry runs stop`으로 같은 진입점의 연속 실패, 다음 실행의 첫 재시도, 분기·짧은 예산·코드 변경 시 중단과 복구를 검사한다. |
+| [Zig 바인딩의 실패 누적](../lib/process/pulmu.h) | [반복 실패 판정](runtime/paged.mjs), [한 블록씩 재실행](engine/dispatch.mbt) | `repeated zero-progress splits`, `retry runs stop`, `split backoff across JIT blocks`, `retry links expire`로 즉시 재진입과 세 페이지 순환, JIT 실행량·해시 충돌·복구 시점·다음 구간에서의 재진입을 비교한다. |
 | `oracle` | [별도 참조](reference), [차등 검사](../lib/tests/pulmu-differential.mjs) | 저장된 기준 CPU 상태와 비교하고 실시간 kwemu 대조도 별도로 실행할 수 있다. |
 
 ## 이전 MoonBit 실행기
@@ -117,5 +117,5 @@
 
 - 원본 명령 분류와 실제 생성기 지원 범위, SIMD 정밀도 예외의 누적 여부, 원자 연산의 실행 비용을 같은 입력에서 비교한다. 패치나 소스 파일에 대응 코드가 존재하는 것만으로 이 검사를 대신할 수 없다.
 - 공유 슬롯을 참조하는 대신 복사하는 방식에 대해서는 페이지 퇴출과 다중 CPU 교체의 기능 검사에 더해 메모리·경합 비용을 확인한다. 낮은 적중률에서 퇴출이나 경합으로 생기는 손해도 포함한다.
-- Zig와의 비교에서 실행 중 코드 변경을 감지하는 경로와 CPU 스케줄러의 외부 이벤트 처리를 구별한다. 여러 블록을 거쳐 다시 실패하는 경우와 같은 PC에 즉시 복귀하는 경우의 재실행량도 따로 확인한다.
+- Zig와의 비교에서 실행 중 코드 변경을 감지하는 경로와 CPU 스케줄러의 외부 이벤트 처리를 구별한다. 여러 페이지의 실행 도중 외부 신호를 관찰하는 지연과 매핑 변경 시점의 안전성을 확인한다.
 - 같은 입력과 빌드 설정에서 두 게임의 Tier 0, Tier 1, 자동 승급과 AOT를 비교한다. 이전 실행 기록을 쓰는 비교는 첫 실행과 구분한다. 차이가 남으면 kwemu를 유지한다.
