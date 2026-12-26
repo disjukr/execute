@@ -141,10 +141,16 @@ pub fn x87(
   yh : UInt64,
   control : UInt64,
 ) -> (UInt64, UInt64, Int32) {
-  if (desc & 31) == COPY {
+  let op = desc & 31
+  if op == CMP || op == UCMP {
+    return x87_compare(desc, x, xh, y, yh, control)
+  }
+  if op == TRUNCATE || (op == COPY && ((desc >> 11) & 7) >= I16) {
+    return x87_integer(desc, x, xh, control)
+  }
+  if op == COPY {
     return x87_copy(desc, x, xh, control)
   }
-  let op = desc & 31
   if op >= ADD && op <= SQRT {
     return x87_binary(desc, x, xh, y, yh, control)
   }

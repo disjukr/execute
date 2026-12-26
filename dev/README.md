@@ -1529,8 +1529,11 @@ address bits), precision and rounding controls, exception mask, raised
 flags and C1. Path 0 is stack-only work, 1 and 2 are exact loads and
 stores, 3 and 4 are general conversions and arithmetic. Path 6 uses
 single-precision arithmetic. Paths 5, 7 and 8 use extended arithmetic
-due to control settings, input encoding or result range. Each row with an
-arithmetic descriptor retains one raw operand pair in hexadecimal. The
+due to control settings, input encoding or result range. Path 9 compares
+ordered encodings directly and 10 handles exceptional comparisons. Path
+11 converts to a signed integer directly. Path 12 rounds to an ordinary
+binary32 or binary64 memory value. Each row with an arithmetic
+descriptor retains one raw operand pair in hexadecimal. The
 pair table marks consecutive instruction addresses with `adjacent`.
 Counters describe attempts at the status update, before the destination
 store. A faulting store that restarts can appear twice. A nonzero

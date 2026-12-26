@@ -57,16 +57,106 @@ fn x87_copy(
       return (s, 0UL, 2)
     }
     let out = exp - 16383 + bias
-    if out >= 1 &&
-      out <= 2 * bias &&
-      x >= TOP &&
-      (x & ((1UL << shift) - 1UL)) == 0UL {
-      return (
-        s | (out.to_uint64() << (63 - shift)) | ((x ^ TOP) >> shift),
-        0UL,
-        2,
-      )
+    if out >= 1 && out <= 2 * bias && x >= TOP {
+      let bits = s | (out.to_uint64() << (63 - shift)) | ((x ^ TOP) >> shift)
+      let tail = x << (64 - shift)
+      if tail == 0UL {
+        return (bits, 0UL, 2)
+      }
+      // A carry out of the largest exponent can also signal overflow.
+      // Only the ordinary range can round by incrementing the encoding.
+      if out < 2 * bias {
+        let mode = (control.to_int() >> 10) & 3
+        let inc = up(mode, s != 0UL, tail, (bits & 1UL) != 0UL)
+        let flags = if inc { INEXACT | INCREMENT } else { INEXACT }
+        return (bits + inc.to_uint64(), flags.to_uint64() << 16, 12)
+      }
     }
+  }
+  let (lo, hi) = precise(desc, x, xh, 0UL, 0UL, control)
+  (lo, hi, 3)
+}
+
+///|
+/// Infinities, normal values and signed zeros have an ordered raw
+/// encoding. Do not compare pseudo-denormals or NaNs as integers.
+fn ordered_extended(sig : UInt64, high : UInt64) -> Bool {
+  let e = high & 32767UL
+  if e == 0UL {
+    sig == 0UL
+  } else {
+    sig >= TOP && (e != 32767UL || sig == TOP)
+  }
+}
+
+///|
+fn x87_compare(
+  desc : Int32,
+  a : UInt64,
+  ah : UInt64,
+  b : UInt64,
+  bh : UInt64,
+  control : UInt64,
+) -> (UInt64, UInt64, Int32) {
+  let right = (desc >> 8) & 7
+  if ordered_extended(a, ah) {
+    let (y, yh, valid) = if right == EXT {
+      (b, bh, ordered_extended(b, bh))
+    } else {
+      let (sig, high, route) = x87_copy(
+        code(COPY, right, right, EXT),
+        b,
+        bh,
+        control,
+      )
+      (sig, high, route == 1)
+    }
+    if valid {
+      if (ah == yh && a == y) || (a == 0UL && y == 0UL) {
+        return (0UL, 0x40000000UL, 9)
+      }
+      let negative = ah >= 32768UL
+      let below = if negative != (yh >= 32768UL) {
+        negative
+      } else {
+        negative != (ah < yh || (ah == yh && a < y))
+      }
+      return (0UL, below.to_uint64() << 24, 9)
+    }
+  }
+  let (lo, hi) = precise(desc, a, ah, b, bh, control)
+  (lo, hi, 10)
+}
+
+///|
+/// FIST and FISTTP share the significand rounding logic with the
+/// precise path. Valid integer results never require a host float or
+/// a signed conversion, including the negative 64-bit endpoint.
+fn x87_integer(
+  desc : Int32,
+  x : UInt64,
+  xh : UInt64,
+  control : UInt64,
+) -> (UInt64, UInt64, Int32) {
+  let e = (xh & 32767UL).to_int()
+  if e == 0 && x == 0UL {
+    return (0UL, 0UL, 11)
+  }
+  if e > 0 && e < 32767 && x >= TOP {
+    let mode = if (desc & 31) == TRUNCATE {
+      3
+    } else {
+      (control.to_int() >> 10) & 3
+    }
+    let dst = (desc >> 11) & 7
+    let (lo, flags) = integer_bits_result(
+      x,
+      e - 16383,
+      xh >= 32768UL,
+      dst,
+      mode,
+    )
+    return (lo, flags.to_uint64() << 16, 11)
   }
   let (lo, hi) = precise(desc, x, xh, 0UL, 0UL, control)
   (lo, hi, 3)
