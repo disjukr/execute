@@ -1516,6 +1516,19 @@ Chrome with a fresh profile and disable compiled packs. Check the
 `tm.json`. Keep `--trace-pulmu` for separate diagnostics in a Pulmu run
 with `--out`. It saves the CPU samples in `pulmu.json`.
 
+Use `--tm-engine profile` and `--tm-engine profile-aot` with the same
+standalone build, `--out`, `--tm-fixed-step` and `--tm-roundtrip`.
+Each command runs A01 twice in a fresh Chrome profile. The first run
+trains the page history with packs disabled. The second starts a fresh
+guest on the same origin. Only `profile-aot` enables packs on this run.
+Both runs disable persistence and restoration of compiled pages.
+The main `tm.json` reports the second drive and includes the first drive
+under `history.training`. The first screenshots are in `training/`.
+The harness checks the profile count, the empty compiled page store and
+pack transfers after exit. Pack bytes measure downloads. Check actual
+Tier 3 execution separately with `--trace-pulmu`. Pass the main reports
+to `compare-trackmania.mjs` in AB BA order.
+
 For x87 diagnostics, set `PULMU_X87_TRACE=1` when building a separate
 Pulmu runtime. Then run with `--trace-pulmu`. This adds observation calls
 to the generated Tier 0 and JIT code. They are absent from regular builds.

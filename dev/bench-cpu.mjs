@@ -80,6 +80,7 @@ export function prepareEngine(spec) {
     "run.js","pulmu-compiler-worker.js"]) {
     if (override.has(name) || existsSync(file(name))) hash.update(name).update(override.get(name)??readFileSync(file(name)));
   }
+  const trainingSha256=hash.copy().digest("hex");
   if (replay) hash.update("replay").update(replay);
-  return {root,override,replay,config:{label,mode,maxWorkers,sha256:hash.digest("hex")}};
+  return {root,override,replay,trainingSha256,config:{label,mode,maxWorkers,sha256:hash.digest("hex")}};
 }

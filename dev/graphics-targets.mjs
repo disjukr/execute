@@ -35,8 +35,11 @@ const gui=api==="gui";
 const label=api ? target+"-"+api : target;
 const runtime=resolve(values.runtime ?? "build/windows-tests");
 const mode=values["tm-engine"];
-if (mode!==undefined && (!solo || interactive || !["kwemu","kwemu-nojit","worker","tier0","promote"].includes(mode)))
-  throw Error("--tm-engine requires automated solo testing with kwemu, kwemu-nojit, tier0, worker or promote");
+if (mode!==undefined && (!solo || interactive || !["kwemu","kwemu-nojit","worker","tier0","promote","profile","profile-aot"].includes(mode)))
+  throw Error("--tm-engine requires automated solo testing with kwemu, kwemu-nojit, tier0, worker, promote, profile or profile-aot");
+const repeat=mode==="profile" || mode==="profile-aot";
+if (repeat && (!roundtrip || !values["tm-fixed-step"] || !values.out))
+  throw Error("Profile comparisons require --tm-fixed-step, --tm-roundtrip and --out");
 const engine=mode && prepareEngine("tm="+mode+"="+runtime);
 const detailed=!!values["trace-pulmu"];
 if (detailed && (!engine || mode.startsWith("kwemu") || !values.out))
@@ -162,27 +165,36 @@ if (engine) for (const [name,bytes] of engine.override) {
 // Only this test server sees the fixed clock and queued key events.
 // Keep the two CPU builds and their on-disk assets unmodified.
 const clockChannel=fixed && randomUUID();
+function fixedWorker(entry) {
+  const scheduled=scheduleDriveKeys((typeof entry==="string"?readFileSync(entry):entry).toString(),fixedInputs());
+  return Buffer.from(views?attachViewRecorder(scheduled):scheduled);
+}
 if (fixed) {
-  const worker="assets/server-worker.js",entry=files.get(worker);
+  const worker="assets/server-worker.js";
   const keys=fixedInputs();
-  const scheduled=scheduleDriveKeys((typeof entry==="string"?readFileSync(entry):entry).toString(),keys);
-  files.set(worker,Buffer.from(views?attachViewRecorder(scheduled):scheduled));
+  files.set(worker,fixedWorker(files.get(worker)));
   const path="assets/process-services.js";
   const source=files.get(path);
   files.set(path,Buffer.concat([typeof source==="string"?readFileSync(source):source,
     Buffer.from("\n;("+installDriveClock.toString()+")("+JSON.stringify(clockChannel)+","+keys.length+","+views+");\n")]));
 }
 const prefix="/"+randomUUID()+"/";
+let packs=0,packBytes=0;
 const server=createServer((req,res)=>{
   const path=new URL(req.url,"http://localhost").pathname;
   const file=path.startsWith(prefix) && files.get(path.slice(prefix.length));
   if (!file || req.method!=="GET" || req.headers.host!==server.address().address+":"+server.address().port)
     return res.writeHead(404).end();
+  const bytes=typeof file==="string" ? readFileSync(file) : file;
+  if (repeat && /^assets\/pulmu-[^/]+\.bin$/.test(path.slice(prefix.length))) {
+    ++packs;
+    packBytes+=bytes.length;
+  }
   const type={".js":"text/javascript",".css":"text/css",".html":"text/html",".wasm":"application/wasm"}[extname(path)];
   res.writeHead(200,{"Content-Type":type ?? "application/octet-stream",
     "Cross-Origin-Opener-Policy":"same-origin","Cross-Origin-Embedder-Policy":"require-corp",
     "Cross-Origin-Resource-Policy":"same-origin","Referrer-Policy":"no-referrer","Cache-Control":"no-store"});
-  res.end(typeof file==="string" ? readFileSync(file) : file);
+  res.end(bytes);
 });
 const root=resolve(tmpdir());
 const profile=mkdtempSync(join(root,"execute-graphics-"));
@@ -309,8 +321,30 @@ function sample(chess,solo,aio) {
   return state;
 }
 
-async function run(call) {
-  const out=values.out && resolve(values.out);
+// Inspect the benchmark origin only after a successful exit. A cold
+// launch or an IndexedDB module hit cannot stand in for a profile replay.
+async function historySize() {
+  const db=await new Promise((accept,reject)=>{
+    const open=indexedDB.open("execute-pulmu-pages");
+    open.onupgradeneeded=()=>open.transaction.abort();
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>accept(open.result);
+  });
+  try {
+    const stores=["profiles","modules"];
+    const tx=db.transaction(stores,"readonly");
+    const [profiles,modules]=await Promise.all(stores.map(name=>new Promise((accept,reject)=>{
+      const count=tx.objectStore(name).count();
+      count.onsuccess=()=>accept(count.result);
+      count.onerror=()=>reject(count.error);
+    })));
+    return {profiles,modules};
+  } finally { db.close(); }
+}
+
+async function run(call,training) {
+  const first=repeat && !training;
+  const out=values.out && resolve(values.out,first?"training":".");
   if (out) mkdirSync(out,{recursive:true});
   async function capture(suffix) {
     if (!out) return;
@@ -334,20 +368,22 @@ async function run(call) {
   const url=guestUrl();
   const report={target,api,sha256,systemConfigSha256,d3d9FrameBudgetMs:realTime ? false : frameMs ?? (solo ? "auto" : undefined),localCompiler:!!compiler,localFonts:!!fonts,changedSamples:0,longestAnimationMs:0};
   if (engine || fixed) {
-    report.engine=engine?.config;
+    report.engine=first ? {...engine.config,mode:"profile",sha256:engine.trainingSha256} : engine?.config;
     report.detailed=detailed;
     if (views) report.views=true;
     report.inputs={driveMs,steer,openings,roundtrip,fixed,presentKeys:fixed||undefined};
   }
-  if (fixed) await call("Page.enable");
-  if (fixed) await call("Page.addScriptToEvaluateOnNewDocument",{
+  if (fixed && !training) await call("Page.enable");
+  if (fixed && !training) await call("Page.addScriptToEvaluateOnNewDocument",{
     source:"("+receiveDriveClock.toString()+")("+JSON.stringify(clockChannel)+","+readRaceHud.toString()+")",
   });
   const driver=solo && createSoloDriver(call,capture,report,sleep,driveMs,steer,openings,fixed);
   if (steer) {
     driveFrame=driver.frame;
-    await call("Runtime.enable");
-    await call("Runtime.addBinding",{name:"drivePresented"});
+    if (!training) {
+      await call("Runtime.enable");
+      await call("Runtime.addBinding",{name:"drivePresented"});
+    }
   }
   const shell=gui && createAioDriver(click,capture,report);
   if (solo) await call("Emulation.setFocusEmulationEnabled",{enabled:true});
@@ -502,10 +538,20 @@ async function run(call) {
     report.ok=false;
     report.systemConfigError="The guest did not read the selected settings snapshot";
   }
+  if (repeat && report.ok) {
+    const size=await call("Runtime.evaluate",{expression:"("+historySize.toString()+")()",awaitPromise:true,returnByValue:true});
+    const {profiles,modules}=size.result?.value ?? {};
+    report.history={profiles,modules,packs,packBytes,training};
+    if (!profiles || modules!==0 || !!packs!==!!(training && engine.replay)) {
+      report.ok=false;
+      report.engineError="Incomplete profile, unexpected compiled page cache or wrong AOT pack policy";
+    }
+  }
   const json=JSON.stringify(report,null,2);
   if (out) writeFileSync(join(out,label+".json"),json+"\n");
   console.log(json);
   if (!report.ok) process.exitCode=1;
+  return report;
 }
 try {
   await new Promise((done,fail)=>server.once("error",fail).listen(0,"127.0.0.1",done));
@@ -526,7 +572,16 @@ try {
     finally { process.off("SIGINT",stop); }
   } else {
     chrome.on("error",err=>launchError=err);
-    await run(await connect());
+    const call=await connect();
+    const first=await run(call);
+    if (repeat && first.ok) {
+      // Reuse only origin history. A fresh document creates a fresh
+      // guest and a fresh simulation clock on the same CDP session.
+      driveFrame=undefined;
+      await call("Page.navigate",{url:"about:blank"});
+      if (engine.replay) files.set("assets/server-worker.js",fixedWorker(engine.replay));
+      await run(call,first);
+    }
   }
 } finally {
   socket?.close();

@@ -149,3 +149,37 @@ test("a single A01 round trip can catch a transient HUD change without a second 
   samples[100].tick++;
   assert.throws(()=>checkTrackMania(report),/simulation/);
 });
+
+test("A01 replays need the same training build, recorded profiles and isolated pack use",()=>{
+  function trained(packed,gap) {
+    const training=fixture("profile",gap+100);
+    const report=fixture(packed?"profile-aot":"profile",gap);
+    training.probe.promotions=report.probe.promotions=true;
+    training.history={profiles:17,modules:0,packs:0,packBytes:0};
+    report.history={...training.history,training};
+    if (packed) {
+      report.engine.sha256="4".repeat(64);
+      Object.assign(report.history,{packs:2,packBytes:5930});
+    }
+    return report;
+  }
+  const a=trained(false,160),b=trained(true,164);
+  const result=compareTrackMania([a,b]);
+  assert.equal(result.signature.training,a.engine.sha256);
+  assert.equal(result.metrics.wallMs.a.median,160*160);
+  assert.equal(result.metrics.wallMs.b.median,160*164);
+  for(const change of [
+    r=>delete r.history.training, r=>r.history.modules++,r=>r.history.profiles=0,
+    r=>r.history.packs=0,r=>r.history.packBytes=-1,r=>r.history.training.history.packs++,
+    r=>r.history.training.history.modules++,r=>r.history.training.drive=r.drive,
+    r=>r.history.training.engine.sha256="9".repeat(64),r=>r.history.training.engine.sha256=r.engine.sha256,
+    r=>r.history.training.systemConfigSha256="6".repeat(64),r=>r.history.training.ok=false,
+    r=>r.history.training.history.training=structuredClone(a),
+  ]) {
+    const broken=structuredClone(b);
+    change(broken);
+    assert.throws(()=>compareTrackMania([a,broken]),/Run 2|changed in run 2/,String(change));
+  }
+  assert.throws(()=>compareTrackMania([fixture("promote",166),b]),/changed in run 2/);
+  assert.throws(()=>compareTrackMania([a.history.training,b]),/completed training/);
+});

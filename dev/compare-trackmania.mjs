@@ -7,9 +7,9 @@ import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs,frameGaps} from "./trackmania-solo.mjs";
 
 const digest=/^[0-9a-f]{64}$/;
-const modes=["kwemu","kwemu-nojit","tier0","worker","promote"];
+const modes=["kwemu","kwemu-nojit","tier0","worker","promote","profile","profile-aot"];
 
-function verify(report,index,views=false) {
+function verify(report,index,views=false,learning=false) {
   const {target,engine,probe,inputs,drive,stages}=report;
   const check=(condition,message)=>{
     if (!condition) throw Error("Run "+(index+1)+" "+message);
@@ -48,6 +48,25 @@ function verify(report,index,views=false) {
   const {medianMs,p90Ms,worstMs}=frameGaps(samples.map(s=>s.presented));
   const signature={executable:report.sha256,settings:report.systemConfigSha256,
     fonts:report.localFonts,compiler:report.localCompiler,inputs};
+  const replay=engine.mode==="profile" || engine.mode==="profile-aot";
+  if (replay) {
+    const h=report.history;
+    const packed=engine.mode==="profile-aot";
+    check(Number.isSafeInteger(h?.profiles) && h.profiles>0 && h.modules===0,
+      "needs recorded profiles and no compiled modules");
+    check(Number.isSafeInteger(h.packs) && Number.isSafeInteger(h.packBytes) &&
+      (packed ? h.packs>0 && h.packBytes>0 : h.packs===0 && h.packBytes===0),"has the wrong AOT pack policy");
+    if (learning) {
+      check(!packed && h.training===undefined,"needs one training launch with no packs");
+    } else {
+      check(h.training?.engine?.mode==="profile","needs a completed training launch");
+      const first=verify(h.training,index,views,true);
+      check(isDeepStrictEqual(first.signature,signature) && !isDeepStrictEqual(first.samples,samples),
+        "has mismatched or reused training data");
+      check((first.cpu.sha256===engine.sha256)!==packed,"has an invalid replay build");
+      signature.training=first.cpu.sha256;
+    }
+  } else check(!report.history,"cannot use history during a cold launch");
   const metrics={menuMs:stages.menu,loadMs:stages.ready-stages.white,
     gridMs:stages.start-stages.opponents,startMs:stages.start,motionMs:stages.drive,
     wallMs:sim.wallMs,medianMs,p90Ms,worstMs};
@@ -59,12 +78,21 @@ function verify(report,index,views=false) {
 const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
 
 export function checkTrackMania(report,index=0) {
-  const run=report.views ? viewRun(report,index) : verify(report,index);
+  return checkReference(report,index,false);
+}
+
+function checkReference(report,index,learning) {
+  const run=report.views ? viewRun(report,index,learning) : verify(report,index,false,learning);
   const {cpu,signature,samples}=run;
   if (signature.executable!==reference.executable || signature.settings!==reference.settings ||
       !isDeepStrictEqual(report.drive.inputs.map(({frame,key})=>[frame,key]),reference.controls))
     throw Error("Run "+(index+1)+" does not match the recorded A01 game, settings and inputs");
   const result={cpu,samples:samples.length,changed:0};
+  if (report.history?.training) {
+    const first=checkReference(report.history.training,index,true);
+    if (first.changed || first.views?.changed)
+      throw Error("Run "+(index+1)+" differs from the reference during training");
+  }
   if (report.views) {
     if (reference.views?.length!==samples.length || reference.views.some(bits=>
       !Array.isArray(bits) || bits.length!==16 || !bits.every(v=>(v>>>0)===v)))
@@ -141,8 +169,8 @@ function viewBits({view,timeMs},index) {
   return bits;
 }
 
-function viewRun(report,index) {
-  const run=verify(report,index,true);
+function viewRun(report,index,learning=false) {
+  const run=verify(report,index,true,learning===true);
   run.bits=run.samples.map(sample=>viewBits(sample,index));
   if (run.bits.every(row=>isDeepStrictEqual(run.bits[0],row)))
     throw Error("Run "+(index+1)+" has a stationary view");
@@ -165,7 +193,7 @@ function diffViews(expected,run) {
 
 export function compareTrackManiaViews(reports) {
   if (reports.length<2) throw Error("Supply at least two view captures");
-  const [first,...others]=reports.map(viewRun);
+  const [first,...others]=reports.map((r,i)=>viewRun(r,i));
   return others.map((run,i)=>{
     if (!isDeepStrictEqual(run.signature,first.signature)) throw Error("Game, settings or inputs changed in run "+(i+2));
     if (isDeepStrictEqual(first.samples,run.samples)) throw Error("Duplicate view capture");
