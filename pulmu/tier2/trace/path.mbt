@@ -13,25 +13,6 @@ pub(all) struct IntegerPath {
 }
 
 ///|
-fn safe_steps(b : @cfg.Block) -> Bool {
-  for i, s in b.steps {
-    guard !s.barrier &&
-      s.event is None &&
-      s.stores.is_empty() &&
-      (!s.branches || i + 1 == b.steps.length()) else {
-      return false
-    }
-    for n in s.nodes {
-      guard pure_integer(n) ||
-        n is (Count(_, _) | ByteSwap(_, _) | TrapIf(_, 18)) else {
-        return false
-      }
-    }
-  }
-  true
-}
-
-///|
 /// Follow direct transfers and, in the optimizing tier, observed arms
 /// and biased register jumps. No target inferred from a profile
 /// is trusted. The regular region retains every independent entry.
@@ -64,7 +45,7 @@ pub fn integer_path(
       !path.contains(k) &&
       b.pc >> 12 == head.pc >> 12 &&
       count + b.steps.length() <= 32 &&
-      safe_steps(b) else {
+      @optimize.safe_path_steps(b) else {
       break
     }
     path.push(k)
@@ -99,54 +80,9 @@ pub fn integer_path(
   // With no observed weight require a loop. A cold acyclic chain is
   // already served by its ordinary labels without duplicating the body.
   guard repeats || (warm && count >= 3) else { return None }
-  let args = FixedArray::makei(@ir.SLOTS, i => i)
-  let ids = FixedArray::make(@ir.SLOTS + scratch, 0)
-  let v : Values = {
-    nodes: [],
-    seen: Map([]),
-    facts: [],
-    inputs: FixedArray::make(@ir.SLOTS, any_bits),
+  guard @optimize.fuse_path(blocks, path, scratch) is Some((step, guards)) else {
+    return None
   }
-  let guards = []
-  fn resolve(id : Int32) -> Int32 {
-    if id < @ir.SLOTS {
-      args[id]
-    } else {
-      ids[id]
-    }
-  }
-  for pos, k in path {
-    let b = blocks[k]
-    for s in b.steps {
-      for j, node in s.nodes {
-        ids[@ir.SLOTS + j] = v.fold(map_inputs(node, resolve))
-      }
-      commit_versions(args, s, resolve)
-    }
-    if pos + 1 < path.length() {
-      let to = blocks[path[pos + 1]].pc
-      let pc = args[@ir.PC]
-      if pc >= @ir.SLOTS && v.nodes[pc - @ir.SLOTS] is CodeAddress(actual) {
-        // An earlier constant may prove the predicted arm impossible.
-        guard actual == to else { return None }
-      } else {
-        guards.push((pc, to))
-        args[@ir.PC] = v.add(CodeAddress(to))
-      }
-    }
-  }
-  let step = compact(
-    {
-      ..tail.steps[tail.steps.length() - 1],
-      pc: head.pc,
-      nodes: v.nodes,
-      writes: changed_versions(args),
-    },
-    None,
-    [],
-    None,
-    guards=Some(guards),
-  )
   for k in path {
     covered[k] = true
   }

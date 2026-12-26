@@ -1149,7 +1149,7 @@ pub fn emit(
       path_count < 4 &&
       paths is Some(covered) &&
       !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
-      @optimize.integer_path(
+      @trace.integer_path(
         blocks, labels, index, covered, preferred, weights, optimize,
       )
       is Some(path) {
@@ -1171,7 +1171,7 @@ pub fn emit(
       parameters == 0 &&
       record_paths < 4 &&
       !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
-      @optimize.record_path(blocks, labels, index, weights) is Some(path) &&
+      @trace.record_path(blocks, labels, index, weights) is Some(path) &&
       (!batch || path.plan.repeats) {
       record_paths += 1
       record_blocks += path.blocks

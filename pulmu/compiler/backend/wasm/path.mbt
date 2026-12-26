@@ -6,7 +6,7 @@
 /// handles indirect exits to guarded blocks and unmapped destinations.
 fn Code::integer_path(
   c : Code,
-  path : @optimize.IntegerPath,
+  path : @trace.IntegerPath,
   depth : Int32,
   epoch : UInt64?,
 ) -> Unit {

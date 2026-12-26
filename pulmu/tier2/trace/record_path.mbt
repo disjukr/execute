@@ -2,7 +2,7 @@
 
 ///|
 pub(all) struct RecordPath {
-  plan : Mixed
+  plan : @optimize.Mixed
   blocks : Int32
   count : Int32
   calls : Int32
@@ -11,7 +11,7 @@ pub(all) struct RecordPath {
 ///|
 /// A direct call contributes its pushed code address to the same SSA
 /// as its callee. A prospective return site only guides discovery.
-/// record_block must prove the actual intermediate PC at every edge,
+/// The optimizer must prove the actual intermediate PC at every edge,
 /// including the result of any overwrite of the saved address.
 pub fn record_path(
   blocks : Array[@cfg.Block],
@@ -75,35 +75,10 @@ pub fn record_path(
     let count = boundaries.length()
     let (length, calls) = boundaries.pop().unwrap()
     let prefix = steps[:length].to_owned()
-    if record_block(prefix, false, path=true) is Ok(plan) &&
+    if @optimize.mixed_path(prefix) is Ok(plan) &&
       (calls > 0 || plan.removed > 0 || plan.forwarded > 0 || plan.reused > 0) {
       return Some({ plan, blocks: count, count: length, calls, })
     }
   }
   None
-}
-
-///|
-/// Every access here has one common checked base. All loads were
-/// either forwarded or scheduled before commitment. An earlier write
-/// is unobservable only when all its bytes are covered before the
-/// exclusive stripe is released. Partial survivors keep their width.
-fn remaining_stores(stores : Array[@ir.Store]) -> Array[@ir.Store] {
-  let kept = []
-  for i, first in stores {
-    let mut covered = 0
-    for j in (i + 1)..<stores.length() {
-      let other = stores[j]
-      let start = first.offset.max(other.offset)
-      let end = (first.offset + first.bytes).min(other.offset + other.bytes)
-      if start < end {
-        covered = covered |
-          (((1 << (end - start)) - 1) << (start - first.offset))
-      }
-    }
-    if covered != (1 << first.bytes) - 1 {
-      kept.push(first)
-    }
-  }
-  kept
 }

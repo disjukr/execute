@@ -372,3 +372,34 @@ pub fn profiled_record(
   }
   None
 }
+
+///|
+/// Every access here has one common checked base. All loads were
+/// either forwarded or scheduled before commitment. An earlier write
+/// is unobservable only when all its bytes are covered before the
+/// exclusive stripe is released. Partial survivors keep their width.
+fn remaining_stores(stores : Array[@ir.Store]) -> Array[@ir.Store] {
+  let kept = []
+  for i, first in stores {
+    let mut covered = 0
+    for j in (i + 1)..<stores.length() {
+      let other = stores[j]
+      let start = first.offset.max(other.offset)
+      let end = (first.offset + first.bytes).min(other.offset + other.bytes)
+      if start < end {
+        covered = covered |
+          (((1 << (end - start)) - 1) << (start - first.offset))
+      }
+    }
+    if covered != (1 << first.bytes) - 1 {
+      kept.push(first)
+    }
+  }
+  kept
+}
+
+///|
+/// Check intermediate PCs before forwarding stores across block boundaries.
+pub fn mixed_path(steps : Array[@ir.Step]) -> Result[Mixed, MixedSkip] {
+  record_block(steps, false, path=true)
+}

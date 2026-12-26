@@ -1,4 +1,5 @@
 import {
+  "disjukr/pulmu/tier2/trace",
   "disjukr/pulmu/tier1/baseline",
   "disjukr/pulmu/tier2/specialize",
   "disjukr/pulmu/runtime/memory/bounds",
