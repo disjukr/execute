@@ -64,8 +64,13 @@ fn Snapshot::build(
   let mut complex = false
   let mut sample = track
   let mut start = -1
-  let mut begin = 0
-  let mut last = 0
+  let mut span = 0
+  fn finish_span() -> Unit {
+    if span > 0 {
+      self.expression_hint(frame, start, span)
+      span = 0
+    }
+  }
   let mask = if self.wide { 0xffffffffffffffffUL } else { 0xffffffffUL }
   while at - self.base < 4096UL {
     let offset = (at - self.base).to_int()
@@ -88,29 +93,35 @@ fn Snapshot::build(
       mark_zero_consumer(words, word)
     }
     words.push(word)
+    // An integer suffix or changed control word ends the expression
+    // even when its final result remains in a live ST register.
+    if span > 0 && !(ins.op is X87(_, _)) {
+      finish_span()
+    }
     let mut terminal = false
     if op == @tape.HANDLER {
       if sample {
         match ins.op {
           FloatControl(_, true, false)
-          | X87(Initialize | Environment(_, true, _) | FxState(_, true), _) =>
+          | X87(Initialize | Environment(_, true, _) | FxState(_, true), _) => {
+            finish_span()
             sample = false
+          }
           X87(action, _) => {
-            let pos = words.length()
-            if pos != last + 3 {
-              start = -1
+            let end = action is (Compare(_, _, _, _) | Store(_, _, _))
+            if end ||
+              action
+              is (Load(_) | Sign(_) | Exchange(_) | Arithmetic(_, _, _, _, _)) {
+              if span == 0 {
+                start = offset
+              }
+              span += 1
+              if end {
+                finish_span()
+              }
+            } else {
+              finish_span()
             }
-            if action
-              is (Load(_) | Sign(_) | Exchange(_) | Arithmetic(_, _, _, _, _)) &&
-              start < 0 {
-              start = offset
-              begin = pos
-            }
-            if action is (Compare(_, _, _, _) | Store(_, _, _)) && start >= 0 {
-              self.expression_hint(frame, start, 1 + (pos - begin) / 3)
-              start = -1
-            }
-            last = pos
           }
           _ => ()
         }
@@ -155,6 +166,7 @@ fn Snapshot::build(
       _ => at = next & mask
     }
   }
+  finish_span()
   let size = words.length() / 3
   let code = FixedArray::makei(words.length(), i => words[i])
   let leases = can_lease()

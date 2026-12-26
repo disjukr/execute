@@ -147,13 +147,25 @@ fn Stack::argument(s : Stack, step : @ir.Step, arg : @x86.FloatArg) -> Int32 {
 }
 
 ///|
-fn single_transfer(step : @ir.Step) -> Bool {
+fn single_candidate(step : @ir.Step) -> Bool {
   match step.x87 {
     Some(
       (
-        Load(Real(_, @fp.F32))
-        | Store(Real(_, @fp.F32), _, false)
-        | Store(Stack(_), true, false),
+        Load(Real(_, @fp.F32 | @fp.F64 | @fp.I16 | @fp.I32))
+        | Store(Real(_, @fp.F32 | @fp.F64), _, false)
+        | Store(Stack(_), true, false)
+        | Arithmetic(
+          @fp.ADD
+          | @fp.SUB
+          | @fp.MUL
+          | @fp.DIV
+          | @fp.SQRT,
+          _,
+          _,
+          _,
+          _,
+        )
+        | Compare(_, _, _, _),
         _,
       ),
     ) => true
@@ -176,7 +188,7 @@ pub fn single_x87(
   guard steps[start].x87 is Some((initial, _)) else { return None }
   let entry = start == 0 || steps[start - 1].x87 is None
   guard initial is (Load(_) | Sign(_) | Exchange(_) | Arithmetic(_, _, _, _, _)) ||
-    (entry && initial is Store(_, _, false)) else {
+    (entry && initial is (Store(_, _, false) | Compare(_, _, _, _))) else {
     return None
   }
   let s : Stack = {
@@ -321,11 +333,11 @@ pub fn single_x87(
   guard !stages.is_empty() else { return None }
   let last = stages[stages.length() - 1]
   // Keep an unsupported or profiled-out run together for masked_x87.
-  // Isolated transfers need no arithmetic precision or sticky PE guard.
+  // An isolated operation still publishes its own C1 or comparison.
   if last.count == 1 {
     guard entry &&
       (start + 1 == steps.length() || steps[start + 1].x87 is None) &&
-      single_transfer(steps[start]) else {
+      single_candidate(steps[start]) else {
       return None
     }
   }

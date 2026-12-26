@@ -153,6 +153,27 @@ test "x87 transfers across integer instructions and overwriting empty stack cell
 }
 
 ///|
+test "isolated x87 arithmetic retains its last rounding or comparison before a suffix" {
+  for long_mode in [false, true] {
+    // FILD, FDIV, SQRT, FCOMP, interspersed with integer NOPs.
+    let steps = sequence(
+      b"\xdb\x03\x90\xd8\x73\x08\x90\xd9\xfa\x90\xd8\x5b\x08\x90",
+      long_mode~,
+    )
+    for parts in [@optimize.baseline(steps), @optimize.optimize(steps)] {
+      for i in [0, 2, 4, 6] {
+        let (next, expr) = @optimize.single_x87(steps, parts, i).unwrap()
+        let stage = expr.stages[0]
+        assert_eq(next, i + 1)
+        assert_eq(stage.arithmetic, i == 2 || i == 4)
+        assert_eq(stage.exit is Rounded(_, _, _, _), stage.arithmetic)
+        assert_eq(stage.exit is Test(_, _, _), i == 6)
+      }
+    }
+  }
+}
+
+///|
 test "x87 snapshots cover ordered reads with identical address terms and trims" {
   fn window(code : Bytes, long_mode : Bool) -> @optimize.SingleReads? {
     let steps = sequence(code, long_mode~)

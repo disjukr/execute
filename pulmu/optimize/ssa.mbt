@@ -387,7 +387,7 @@ fn boundary(steps : Array[@ir.Step], i : Int32, split_stores : Bool) -> Bool {
   // that supplies the observable C1 or comparison result.
   (
     steps[i - 1].x87 is Some(_) &&
-    ((i >= 2 && steps[i - 2].x87 is Some(_)) || single_transfer(steps[i - 1]))
+    ((i >= 2 && steps[i - 2].x87 is Some(_)) || single_candidate(steps[i - 1]))
   ) ||
   effects(steps[i])
 }
