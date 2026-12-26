@@ -580,6 +580,7 @@ export class PagedCpu {
     const read = i => Number(unsigned(this.#engine.jitCounter(i)));
     const result = {refills:read(4), revisits:read(5), revisited:read(6), samples:read(7),
       restores:read(8), saves:read(9), loaded:read(10), stored:read(11),
+      skippedRetries:read(56), skippedRetired:read(57),
       prepared:read(12), pendingPrepared:read(13), batched:read(14), fullState:read(15),
       vectorState:read(16), replays:read(17), partialReplays:read(18), handlerAttempts:read(19),
       systemState:read(20), carriedSlots:read(47),
@@ -1729,7 +1730,7 @@ export class PagedCpu {
   // replace the external link for the repeatedly mismatched PC. A repair
   // is local to this worker and has the old rank to prevent the same
   // shared module from replacing it on the next delivery.
-  #recover(base, region, pc, elapsed, split, retry, expression) {
+  #recover(base, region, pc, elapsed, split, retry, expression, skipped) {
     const entry = region.entries.get(pc);
     if (!entry || (split ? entry.tier > 2 : entry.tier < 2 && !entry.bound)) return;
     // A two-page body already checks both mappings. A later operand
@@ -1741,7 +1742,7 @@ export class PagedCpu {
     const failure = expression ?? pc;
     let record = failures.get(failure);
     if (!record) failures.set(failure,record={count:0,ms:0});
-    ++record.count;
+    record.count += 1 + skipped;
     record.ms += elapsed;
     if (entry.path) this.#pathDemand.recover(elapsed);
     if (record.count < 2 || (record.count < this.#warmup &&
@@ -1826,6 +1827,7 @@ export class PagedCpu {
     let handback = advanced !== undefined && f[STOP] !== 0n;
     if (!handback) f[STOP] = f[FAULT] = 0n;
     let retired = handback ? 0n : advanced ?? 0n;
+    let blocked;
     while (retired < budget) {
       let epoch, n;
       if (handback) {
@@ -1890,13 +1892,27 @@ export class PagedCpu {
         this.#activate(at, current);
         const retry = this.#retries?.[numeric ? "x87" : split ? "split" : guard ? "guard" : "budget"];
         const begin = (guard || retry) && performance.now();
-        const resumed = unsigned(this.#engine.runPage(budget-retired, guard ? -2 : -1, false));
+        // A cold operand gets an immediate second try. Back off only
+        // after the exact same entry repeatedly retires nothing, and
+        // only for as long as the checked block branches back to it.
+        const stalled = guard && !n && source === fallback && this.#linked &&
+          current.entries.get(fallback);
+        const extra = stalled && blocked?.entry === stalled && blocked.pc === fallback &&
+          blocked.epoch === epoch && blocked.reason === f[STOP]
+          ? Math.min(255, blocked.extra + 1, Math.max(0, this.#warmup - blocked.visits - 1)) : 0;
+        blocked = stalled ? {entry:stalled, pc:fallback, reason:f[STOP], epoch, extra,
+          visits:extra ? blocked.visits + extra + 1 : 1} : undefined;
+        const resumed = unsigned(extra
+          ? this.#engine.retryBlock(fallback,budget-retired,extra)
+          : this.#engine.runPage(budget-retired, guard ? -2 : -1, false));
+        if (blocked && (f[STOP] !== NEXT || f[PC] !== fallback)) blocked = undefined;
         let elapsed;
         if (guard && resumed && f[STOP] !== CODE_CHANGED && this.#space.epoch() === epoch) {
           const base = source & MASK, owner = this.#regions.get(base);
           if (owner) {
             elapsed = performance.now() - begin;
-            this.#recover(base, owner, source, elapsed, split, retry, numeric ? fallback : undefined);
+            this.#recover(base, owner, source, elapsed, split, retry,
+              numeric ? fallback : undefined, blocked ? extra : 0);
           }
         }
         if (retry) {

@@ -138,6 +138,38 @@ pub fn complete_warm(n : UInt64) -> Bool {
 }
 
 ///|
+/// Only a repeated guard at the entry itself can request extra
+/// attempts. The single-block threshold stops at the first edge.
+/// Keep checking that edge and its code epoch before skipping another
+/// identical failed entry on this CPU slice.
+#export_name("retryBlock")
+pub fn retry_block(
+  pc : UInt64,
+  budget : UInt64,
+  extra : Int32,
+) -> UInt64 {
+  let page = selected.val.unwrap()
+  let mut done = 0UL
+  for visit in 0..<(extra + 1) {
+    let n = run_page(budget - done, -2, false)
+    if visit > 0 && plan.trace {
+      counters[56] += 1UL
+      counters[57] += n
+    }
+    done += n
+    if visit == extra ||
+      done == budget ||
+      n == 0UL ||
+      plan.stop != 1UL ||
+      plan.pc != pc ||
+      next_pc(frame.val, page.epoch) != pc {
+      break
+    }
+  }
+  done
+}
+
+///|
 #export_name("runPage")
 pub fn run_page(budget : UInt64, threshold : Int32, sweep : Bool) -> UInt64 {
   let page = selected.val.unwrap()
