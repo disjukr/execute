@@ -23,25 +23,33 @@ pairs of different targets and requires the remaining votes for one
 address to cover at least three quarters of the original visits.
 It keeps the candidate and count in private Wasm globals. The worker gets
 relative links between selected labels. Each return reads the guest stack
-and checks the actual PC. A hot
-prefix can end at a committed instruction before an unsupported step or
-an unpredictable branch. The compiler checks the whole path budget at
-entry. Landing on the last instruction with exactly zero fuel takes
-precedence over the side exit. Other entries keep their original bindings.
-If the hot edge leads back to an interior label, only the suffix repeats.
+and checks the actual PC. A hot prefix can end at a committed
+instruction before an unsupported step or an unpredictable branch.
+A straight path can check the whole trip budget at entry. If the hot
+edge leads back to an interior label, only the suffix repeats.
+
+A loop can also follow two busy arms back to the same entry. The
+selector walks measured edges forward from the entry and backward
+from its incoming edges. It keeps the intersection only when it
+contains both ends of the observed handoff and both arms of a split.
+Each block checks its own budget. A side exit with exactly zero fuel
+reports budget exhaustion. Other entries keep their original bindings.
 
 The selector has no floating point prerequisites. The backend can
 specialize x87, vector and memory operations that occur on the chosen
-path. The private worker charges estimated compilation, installation,
-delivery and recovery costs. Use the same build with the `worker`,
-`loop` and `paths` benchmark policies to check the actual return,
-including the cost of collecting block counts.
+path. At installation the dispatcher subtracts the crossings already
+served by Tier 1, reads frame traffic from the new module and charges
+compilation, linking and recent recovery costs. Use the same build with
+the `worker`, `loop` and `paths` benchmark policies to check the actual
+return, including the cost of collecting block counts.
 
 For a stable crossing, the dispatcher can time repeated visits to the
 same entry within one uninterrupted chain. The interval includes other
-bodies and dispatch. It discards a partial window on a yield. It can
-restore a retained Tier 1 entry after two separate groups of slower
-windows. Without enough matched windows it makes no timing decision.
+bodies and dispatch. A slice with fewer than 8,192 instructions left
+cannot start a window. The dispatcher discards a partial window on a
+yield and can restore a retained Tier 1 entry after two separate
+groups of slower windows. Without enough matched windows it makes
+no timing decision.
 
 The narrower `loop` policy uses sampled Tier 1 crossings
 without per-page promotion counters. The [call loop planner](trace/call_loop.mbt)

@@ -2,7 +2,8 @@
 
 ///|
 /// Only the first block is callable. Edges map the primary path in
-/// order. It ends in a backedge or an explicit exit to the current PC.
+/// order to a backedge or exit. An empty list selects ordinary checked
+/// links on every arm of a graph without a prepaid spine.
 pub(all) struct SingleEntry {
   blocks : Array[@cfg.Block]
   edges : Array[@ir.LoopEdge]
@@ -73,6 +74,160 @@ pub fn hot_path(
     entry.visits >= 8 else {
     return None
   }
+  let path = hot_spine(roots, pages, profile, entry)
+  if path is Some(spine) &&
+    spine.edges.last() is Some(last) &&
+    !(last.transfer is Exit) {
+    return path
+  }
+  guard roots.any(pc => {
+    profile.get(pc) is Some(w) &&
+    w.visits * 8 >= entry.visits &&
+    w.samples >= 4 &&
+    w.taken.min(w.samples - w.taken) * 8 >= w.samples
+  }) else {
+    return path
+  }
+  match hot_component(roots, pages, profile, entry) {
+    Some(component) => Some(component)
+    None => path
+  }
+}
+
+///|
+/// A frequent handoff may be part of a loop with two busy arms.
+/// Keep only labels both reached from the entry and able to return
+/// to it along measured edges. A disconnected busy block cannot pay
+/// for this loop. The ordinary checked links handle each branch and
+/// each budget boundary, including exits into an unselected arm.
+fn hot_component(
+  roots : Array[UInt64],
+  pages : Map[UInt64, @ir.Image],
+  profile : Map[UInt64, @ir.BlockWeight],
+  entry : @ir.BlockWeight,
+) -> SingleEntry? {
+  let head = roots[0]
+  let labels = Map([])
+  for pc in roots {
+    labels[pc] = true
+  }
+  let blocks : Array[@cfg.Block] = []
+  let incoming : Map[UInt64, Array[UInt64]] = Map([])
+  let queue : Array[(UInt64, Array[UInt64])] = [(head, [])]
+  let seen = Map([(head, true)])
+  let splits = []
+  let mut budget = 320
+  for i = 0; i < queue.length() && blocks.length() < 32; i = i + 1 {
+    let (pc, stack) = queue[i]
+    let mut after = stack
+    guard profile.get(pc) is Some(row) &&
+      row.visits * 8 >= entry.visits &&
+      row.size <= budget &&
+      observed_block(pages, labels, pc, row.size, pc == head) is Some(block) &&
+      block.steps.length() == row.size else {
+      continue
+    }
+    let last = block.steps[block.steps.length() - 1]
+    let next = []
+    let mut conditional = false
+    if @cfg.fixed_target(last) is Some(dst) {
+      if @cfg.call(last) {
+        guard profile.get(dst) is Some(callee) &&
+          inline_call(entry, row, callee, 100) else {
+          continue
+        }
+        after = stack.copy()
+        after.push(last.next)
+      }
+      next.push(dst)
+    } else if @cfg.two_targets(block) {
+      conditional = true
+      guard row.samples >= 4 && block.successors.contains(last.next) else {
+        continue
+      }
+      for dst in block.successors {
+        let votes = if dst == last.next {
+          row.samples - row.taken
+        } else {
+          row.taken
+        }
+        if votes * 8 >= row.samples {
+          next.push(dst)
+        }
+      }
+      if next.length() == 2 {
+        splits.push((pc, next[0], next[1]))
+      }
+    } else if @cfg.returns(last) {
+      // Propagate a candidate continuation across either arm. If a
+      // shared block has several callers we keep just the first
+      // context. A different actual RET always exits at its real PC.
+      after = stack.copy()
+      match after.pop() {
+        Some(site) => next.push(site)
+        None => {
+          let source = pages[pc & 0xfffffffffffff000UL]
+          guard source.destinations(pc) is Some((to, other)) && to == other else {
+            continue
+          }
+          next.push(to)
+        }
+      }
+    } else {
+      continue
+    }
+    for dst in next {
+      guard labels.contains(dst) else { continue }
+      match incoming.get(dst) {
+        Some(parents) => parents.push(pc)
+        None => incoming[dst] = [pc]
+      }
+      if !seen.contains(dst) {
+        seen[dst] = true
+        queue.push((dst, after))
+      }
+    }
+    // Keep the literal cold arm for condition and flag analysis.
+    blocks.push(
+      if conditional {
+        block
+      } else {
+        { ..block, successors: next, }
+      },
+    )
+    budget -= row.size
+  }
+  guard incoming.contains(head) && !splits.is_empty() else { return None }
+  let reaches = Map([(head, true)])
+  let pending = [head]
+  for i = 0; i < pending.length(); i = i + 1 {
+    guard incoming.get(pending[i]) is Some(parents) else { continue }
+    for pc in parents {
+      if !reaches.contains(pc) {
+        reaches[pc] = true
+        pending.push(pc)
+      }
+    }
+  }
+  guard reaches.contains(roots[1]) &&
+    splits.any(split => {
+      let (pc, a, b) = split
+      reaches.contains(pc) && reaches.contains(a) && reaches.contains(b)
+    }) else {
+    return None
+  }
+  // Empty edges means there is no straight-line prefix whose entire
+  // budget can be prepaid. Each destination checks its own budget.
+  Some({ blocks: blocks.filter(b => reaches.contains(b.pc)), edges: [], })
+}
+
+///|
+fn hot_spine(
+  roots : Array[UInt64],
+  pages : Map[UInt64, @ir.Image],
+  profile : Map[UInt64, @ir.BlockWeight],
+  entry : @ir.BlockWeight,
+) -> SingleEntry? {
   let labels = Map([])
   for pc in roots {
     labels[pc] = true

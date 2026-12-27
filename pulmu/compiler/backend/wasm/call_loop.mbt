@@ -189,7 +189,9 @@ fn forward_loop(blocks : Array[@cfg.Block], spine : Int32) -> LoopOrder? {
       }
       if labels.get(dst) is Some(j) {
         if j == 0 {
-          guard i == spine - 1 else { return None }
+          // A graph without a prepaid spine can branch to its
+          // public header from any budget-checked block.
+          guard spine == 0 || i == spine - 1 else { return None }
         } else {
           targets[i].push(j)
           incoming[j] += 1
