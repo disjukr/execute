@@ -128,7 +128,7 @@ pub fn begin_body(slot : Int32, budget : UInt64) -> Unit {
     // The first call can have a short budget. Replace its entry
     // timestamp until this PC actually retires work. Use the timer's
     // own sample when it is already measuring the current call.
-    if entry.tier == 1 && entry.sample is Some(row) && row[1] == 0UL {
+    if entry.tier <= 2 && entry.sample is Some(row) && row[1] == 0UL {
       let now = if timing.sampled >= 0.0 {
         timing.sampled
       } else {

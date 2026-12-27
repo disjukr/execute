@@ -468,7 +468,9 @@ export class PagedCpu {
     // Save only the routing key at install time. A later snapshot can
     // describe a replacement mapping or an already evicted translation.
     const pageKey = body && this.#regions.get(pc & MASK)?.channel?.key;
-    this.#samples.push({pc, tier, cache, body, linkIndex:body && body.links++, pageKey});
+    const sample = {pc, tier, cache, body, linkIndex:body && body.links++, pageKey};
+    this.#samples.push(sample);
+    return sample;
   }
 
   profile(usage, returns) {
@@ -486,7 +488,9 @@ export class PagedCpu {
           ++entered;
         }
       }
-      if (!calls) continue;
+      // A usage snapshot also accounts for private entries replaced
+      // or evicted before a single instruction was dispatched to them.
+      if (!calls && !(usage && sample.pathTiming)) continue;
       const count = this.#measured && Number(unsigned(this.#engine.jitMetric(i, 5)));
       const {body,...row}=sample;
       const retired = unsigned(this.#engine.jitMetric(i, 1));
@@ -494,6 +498,8 @@ export class PagedCpu {
         const ms = Number(unsigned(this.#engine.jitMetric(i, 8))) / 1e6;
         body.job.first = Math.min(body.job.first ?? ms, ms);
       }
+      if (row.pathTiming && retired)
+        row.pathTiming = {...row.pathTiming, firstMs:Number(unsigned(this.#engine.jitMetric(i, 8))) / 1e6};
       result.push({ ...row, instance: i, calls, retired,
         ...(body && {bodyId:body.id,bodyBytes:body.bytes,links:body.links,...body.layout}),
         ...(count && { timing: {samples:count, ns:Number(unsigned(this.#engine.jitMetric(i, 6))),
@@ -1548,7 +1554,7 @@ export class PagedCpu {
       const begin = (planning || this.#paths) && performance.now();
       let proposal, displaced;
       const compileMs = result.compileMs ?? result.elapsed;
-      const layout = planning ? entryLayout(result.module) : undefined;
+      const layout = planning || this.#measured ? entryLayout(result.module) : undefined;
       let spent = 0;
       if (counts) {
         // A retained baseline supplies historical votes. Only the
@@ -1583,6 +1589,7 @@ export class PagedCpu {
           return;
         }
       }
+      if (this.#measured && layout) layout.traceShape = proposal?.shape ?? pathShape(result.module, roots);
       if (!this.#installJoin(a, b, one, two, chunks, [head], result.module, result.wasmBytes, origin, [], true, layout, proposal)) return;
       // Only after the new body is callable can an overlapping prefix
       // release its private binding. A failed link leaves it intact.
@@ -1815,7 +1822,14 @@ export class PagedCpu {
         this.#engine.markJoined(base, pc, run, origin ?? base, label, !!entry.polls);
       }
       region.entries.set(pc, entry, false);
-      this.#note(pc, tier, path ? "path" : "joined", run, size, layout);
+      const sample = this.#note(pc, tier, path ? "path" : "joined", run, size, layout);
+      if (sample && layout?.traceShape) {
+        const {traceShape} = layout;
+        // Distinguish different paths published at the same head. Keep
+        // the clock on this CPU, including the first call that retires.
+        sample.pathTiming = {installedMs:this.#options.sampleClock(), closed:traceShape.closed,
+          blocks:traceShape.blocks.map(b=>[String(b.pc), b.steps, b.next===undefined ? "" : String(b.next), b.arm])};
+      }
     }
     if (this.#options.onInstall) {
       let ms = performance.now() - installed;
