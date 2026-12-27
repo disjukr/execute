@@ -16,7 +16,10 @@ the selected entries while the CPU continues on its installed code.
 An experimental loop-only policy uses the same sampled Tier 1 crossings
 without per-page promotion counters. The [call loop planner](trace/call_loop.mbt)
 follows a PE32 caller, a callee and a nested leaf through the observed
-block boundaries. Only the callee's entry changes. The [Wasm loop](../compiler/backend/wasm/call_loop.mbt)
+block boundaries. If the second branch still lacks the target of a direct
+call or its continuation, Tier 1 can keep joining the missing blocks.
+A later crossing can nominate the expanded path. Only the callee's entry
+changes. The [Wasm loop](../compiler/backend/wasm/call_loop.mbt)
 checks the budget for the primary path at its header. A second branch
 can stay in the same function if its blocks lead back to the caller.
 It checks the budget for each block and for the remaining caller code.

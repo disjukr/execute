@@ -452,7 +452,9 @@ node dev/replay-pulmu.mjs --runtime build/pulmu-process --memory exclusive \
 
 This selects parts containing both entries and requires immutable code
 windows. The profile supplies the public labels of the two Tier 1 bodies.
-Only recorded bytes are compiled. `parts[].regions` compares both bodies
+A cold call can name an entry on a page that this segment never used.
+Replay keeps the label as a boundary and compiles only recorded bytes.
+`parts[].regions` compares both bodies
 with the same pair after replacing just the callee entry. It counts JIT
 calls, Tier 2 instructions, and frame inputs and outputs weighted by calls.
 `regionTimings` alternates the two prepared configurations after a

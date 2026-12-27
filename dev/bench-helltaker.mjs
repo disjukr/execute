@@ -5,7 +5,7 @@ import {cpus} from "node:os";
 import {join} from "node:path";
 import {parseArgs} from "node:util";
 import {measureHelltaker,measurementOptions} from "./helltaker-frames.mjs";
-import {launchOrder, prepareEngine, promotionPolicy} from "./bench-cpu.mjs";
+import {cpuModes, launchOrder, prepareEngine, promotionPolicy} from "./bench-cpu.mjs";
 import {appServer} from "./windows-apps.mjs";
 import {helltakerInputs} from "./windows-helltaker.mjs";
 
@@ -54,7 +54,8 @@ async function main() {
   if (values.help) {
     console.log("node dev/bench-helltaker.mjs --engine NAME=MODE=DIR --engine NAME=MODE=DIR --out DIR\n"+
       "  [--game DIR] [--rounds N] [--repeat N] [--measure SECONDS] [--trace-pulmu] [--resume]\n"+
-      "Modes include tier0, sync, module, worker, promote, aot and full. The first engine is the reference.\n"+
+      "Available modes are "+cpuModes.join(", ")+". The first engine is the reference.\n"+
+      "Compare worker with loop to isolate sampled PE32 call-loop promotion.\n"+
       "Use profile and profile-aot with --repeat 2 for history replay without a compiled page cache. Only profile-aot enables packs after launch 1.\n"+
       "Append @N to a background mode to cap concurrent compilers, e.g. --engine two=worker@2=DIR.");
     return;
