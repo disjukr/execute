@@ -45,14 +45,18 @@ fn Code::step(
   // Resolve the entire writable operand before taking the memory lock.
   let rmw = self.shared &&
     !step.stores.is_empty() &&
-    (step.barrier ||
-      (!owned &&
+    (
+      step.barrier ||
+      (
+        !owned &&
         !grouped_reads &&
         cycle is None &&
         scan is None &&
         flags is None &&
         span is None &&
-        step.single_update()))
+        step.single_update()
+      )
+    )
   if step.barrier {
     self.publish_word()
   }
@@ -409,6 +413,14 @@ fn Code::step(
     self.get(FUEL)
     self.lit((count + plan.needed).to_uint64())
     self.op(0x54)
+    if plan.leased {
+      // With no live stack range, preserve the predecessor's flags
+      // in case the following access faults or needs scalar replay.
+      self.with_index(0x23, self.epoch_global.to_int())
+      self.raw(b"\x45\x72")
+      self.get(FIELD_PTR)
+      self.raw(b"\x50\x72")
+    }
     if plan.arm is Some(pc) {
       self.value(plan.target)
       self.address(pc)
@@ -1643,7 +1655,24 @@ pub fn emit(
             series is None &&
             compare is None &&
             i + 1 == parts.length() {
-            @optimize.exit_flags(fragment.step, blocks, labels, block)
+            let leased_word = if primary &&
+              c.stack_fields is Some(_) &&
+              loop_edges is Some(edges) &&
+              index + 1 < edges.length() &&
+              !fragment.step.branches &&
+              block.successors is [pc] &&
+              blocks[index + 1].pc == pc {
+              c.stack_comparison(blocks[index + 1].steps[0])
+            } else {
+              None
+            }
+            @optimize.exit_flags(
+              fragment.step,
+              blocks,
+              labels,
+              block,
+              leased_word~,
+            )
           } else {
             None
           },

@@ -105,6 +105,30 @@ fn Code::stack_word_offset(c : Code, step : @ir.Step, id : Int32) -> Int32? {
 }
 
 ///|
+/// Issue a proof for one exact dword projection. The first comparison
+/// must replace flags before any other observable effect. The backend
+/// still tests the lease and pointer at the preceding flag definition.
+fn Code::stack_comparison(c : Code, step : @ir.Step) -> Int32? {
+  guard !step.branches &&
+    !step.barrier &&
+    step.event is None &&
+    step.stores.is_empty() &&
+    step.writes.all(w => w.0 >= @ir.PC && w.0 <= @ir.OF) else {
+    return None
+  }
+  for i, n in step.nodes {
+    if n is Check(a, 4, false, false) &&
+      c.stack_word_offset(step, a) is Some(_) &&
+      i + 1 < step.nodes.length() &&
+      step.nodes[i + 1] is Load(ptr, 0, 4) &&
+      ptr == @ir.SLOTS + i {
+      return Some(ptr)
+    }
+  }
+  None
+}
+
+///|
 /// One public entry and one loop header. Side entries still belong to
 /// the original baseline. The optional second arm shares the same
 /// locals. Only verified edges can set its re-entry index.

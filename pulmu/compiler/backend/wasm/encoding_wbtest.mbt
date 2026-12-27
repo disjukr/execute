@@ -290,3 +290,37 @@ test "profiled frame placement changes cold inputs without hiding dirty register
     assert_false(c.in_frame(@ir.PC))
   }
 }
+
+///|
+test "only an exact protected stack comparison can kill the preceding add flags" {
+  // The immediate and the displacement are deliberately different.
+  let image = @ir.Image::new(
+    b"\x83\xc1\x01\x3b\x4c\x24\x0c\x72\xf7",
+    0UL,
+    long_mode=false,
+  )
+  let (blocks, _, _) = @baseline.prepare_region(
+    @cfg.discover(image, [0UL, 3UL], follow=false),
+    image,
+    None,
+    flat_data=true,
+  )
+  let labels = Map([(0UL, 0), (3UL, 1)])
+  let add = blocks[0].steps[0]
+  let cmp = blocks[1].steps[0]
+  let c = Code::new(compact=true, short_access=true, paged=true)
+  let offsets = Map([(3UL, 4)])
+  c.stack_fields = Some((offsets, 0, 19))
+  assert_true(c.stack_comparison(cmp) is None)
+  c.stack_fields = Some((offsets, 0, 20))
+  let word = c.stack_comparison(cmp).unwrap()
+  fn plan(ptr : Int32?) -> @optimize.ExitFlags? {
+    @optimize.exit_flags(add, blocks, labels, blocks[0], leased_word=ptr)
+  }
+  assert_true(plan(None) is None)
+  assert_true(plan(Some(word + 1)) is None)
+  let guarded = plan(Some(word)).unwrap()
+  assert_true(guarded.leased)
+  assert_eq(guarded.late.length(), 6)
+  assert_true(guarded.live.any(w => w.0 == 1))
+}

@@ -11,6 +11,7 @@ pub(all) struct ExitFlags {
   target : Int32
   arm : UInt64?
   needed : Int32
+  leased : Bool
 }
 
 ///|
@@ -41,18 +42,30 @@ fn pure_integer(n : @ir.Node) -> Bool {
 ///|
 /// A destination can start with register moves before its first flag
 /// update. Stop at any instruction that could expose the old state.
-fn replaced(steps : Array[@ir.Step]) -> Int32 {
+fn replaced(steps : Array[@ir.Step], word : Int32?) -> Int32 {
   let mut unread = -1
   let mut killed = 0
   fn use_value(id : Int32) -> Unit {
     unread = unread & write_bit(id).lnot()
   }
-  for s in steps {
+  for index, s in steps {
     if s.barrier || !s.stores.is_empty() || s.event is Some(_) {
       break
     }
-    for n in s.nodes {
-      guard pure_integer(n) else { return killed }
+    for i, n in s.nodes {
+      // Only the exact check and load certified by the predecessor
+      // can be ignored. A second load could expose the old flags.
+      guard pure_integer(n) ||
+        (
+          index == 0 &&
+          word is Some(ptr) &&
+          (
+            (@ir.SLOTS + i == ptr && n is Check(_, 4, false, false)) ||
+            (@ir.SLOTS + i == ptr + 1 && n is Load(base, 0, 4) && base == ptr)
+          )
+        ) else {
+        return killed
+      }
       n.each_input(use_value)
     }
     let mut mask = 0
@@ -74,6 +87,7 @@ pub fn exit_flags(
   blocks : Array[@cfg.Block],
   labels : Map[UInt64, Int32],
   block : @cfg.Block,
+  leased_word~ : Int32? = None,
 ) -> ExitFlags? {
   guard s.writes.length() >= 4 &&
     s.event is None &&
@@ -82,6 +96,7 @@ pub fn exit_flags(
     return None
   }
   let closed = @cfg.two_targets(block)
+  let word = if closed { None } else { leased_word }
   guard closed ||
     (block.successors is [only] && @cfg.fixed_target(s) == Some(only)) else {
     return None
@@ -105,7 +120,7 @@ pub fn exit_flags(
       continue
     }
     let next = blocks[dst]
-    let dead = replaced(next.steps) & written
+    let dead = replaced(next.steps, word) & written
     let common = if mask == 0 { dead } else { mask & dead }
     // Keep a guarded single arm when extending the plan to both
     // destinations would leave too few results to pay for the guard.
@@ -147,7 +162,7 @@ pub fn exit_flags(
     }
   }
   if saving {
-    Some({ early, live, late, target, arm, needed, })
+    Some({ early, live, late, target, arm, needed, leased: word is Some(_), })
   } else {
     None
   }
