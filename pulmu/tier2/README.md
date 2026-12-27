@@ -17,8 +17,20 @@ An experimental loop-only policy uses the same sampled Tier 1 crossings
 without per-page promotion counters. The [call loop planner](trace/call_loop.mbt)
 follows a PE32 caller, a callee and a nested leaf through the observed
 block boundaries. Only the callee's entry changes. The [Wasm loop](../compiler/backend/wasm/call_loop.mbt)
-checks a whole trip's budget and the actual branch and return targets.
-Side exits keep the committed CPU state and use existing dispatch links.
+checks the budget for the primary path at its header. A second branch
+can stay in the same function if its blocks lead back to the caller.
+It checks the budget for each block and for the remaining caller code.
+Each return loads the actual address and checks it against the known
+continuations. Side exits keep the committed CPU state and use existing
+dispatch links.
+
+Every incoming edge must agree on the stack displacement before the
+loop can reuse a private stack translation. A missing lease restores
+ordinary memory accesses and the flags needed by a faulting comparison.
+The [x87 emitter](../compiler/backend/wasm/x87.mbt) can carry binary32
+values and tag checks through a single incoming edge. It materializes
+the full register images for exits and discards those assumptions at
+joins and backedges.
 
 **Handoff.** A promotion needs eligible observations and enough expected
 work to justify its cost. The dispatcher [samples the result](promotion/trial.mbt).

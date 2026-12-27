@@ -460,6 +460,15 @@ single-step pass through the recorded pages. Setup and that pass are
 outside the timed samples. Use `--tm-engine worker` and `--tm-engine loop`
 to include asynchronous compilation and installation in a real drive.
 
+With `--checkpoints`, `parts[].loopBudgets` counts an additional check
+of each prepared configuration. Replay selects the shortest and longest
+complete trips of at most 512 instructions that visit the return PC.
+For each distinct length it restores the same recorded entry for every
+budget from one instruction through the full trip, applies external
+writes at their original positions, and compares the frame and memory
+to the reference CPU. The number is zero when a recording contains
+only a partial trip or no eligible trip.
+
 The report counts retirements in traced code. It counts page service
 calls in untraced code during the first and fourth passes. The second
 and third passes let cold entries finish warming up.
