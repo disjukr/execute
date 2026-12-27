@@ -6,6 +6,7 @@ pub(all) enum LoopTransfer {
   Direct
   Conditional
   Return
+  Exit
 }
 
 ///|

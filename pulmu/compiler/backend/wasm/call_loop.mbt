@@ -309,7 +309,19 @@ fn Code::loop_edge(
   again : Bool,
   indexed : Bool,
 ) -> Unit {
-  let base = pc & 0xfffff000UL
+  let base = pc & 0xfffffffffffff000UL
+  // A final conditional can leave the trace with exactly zero fuel.
+  // In that case budget exhaustion wins over the side exit.
+  if again {
+    c.yield_if_spent(depth)
+  }
+  if edge.transfer is Exit {
+    c.check_transition(base, None, epoch_address, depth)
+    c.lit(1UL)
+    c.set(STOP)
+    c.with_index(0x0c, depth)
+    return
+  }
   if !(edge.transfer is Direct) {
     c.value(@ir.PC)
     c.address(edge.expected)
@@ -319,10 +331,6 @@ fn Code::loop_edge(
     c.set(STOP)
     c.with_index(0x0c, depth + 1)
     c.op(0x0b)
-  }
-  // The only edge that can exhaust a whole trip is its final call.
-  if again {
-    c.yield_if_spent(depth)
   }
   c.check_transition(base, Some(edge.expected), epoch_address, depth)
   if again {

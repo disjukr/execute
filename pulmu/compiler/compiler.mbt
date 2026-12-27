@@ -226,7 +226,7 @@ pub fn compile(
   bind_templates : Bool,
   plan_region : Bool,
   split_repair : Bool,
-  call_loop : Bool,
+  path_kind : Int32,
 ) -> Int32 {
   template_cache.variants.clear()
   let measure = observe_compile.val
@@ -312,22 +312,28 @@ pub fn compile(
     relocate &&
     session.image.long_mode &&
     session.image.many_returns()
-  // A rejected loop must leave the original bodies installed. Never
+  // A rejected path must leave the original bodies installed. Never
   // compile a generic region under a single-entry request.
-  let route = if call_loop &&
+  let requested = path_kind != 0
+  let route = if requested &&
     regional &&
     tier == 2 &&
     paged &&
     relocate &&
     deopt &&
-    sharing == 2 &&
-    !session.image.long_mode {
-    @trace.call_loop(product.entries, region_pages)
+    sharing == 2 {
+    match path_kind {
+      1 if !session.image.long_mode =>
+        @trace.call_loop(product.entries, region_pages)
+      2 if weights is Some(rows) =>
+        @trace.hot_path(product.entries, region_pages, rows)
+      _ => None
+    }
   } else {
     None
   }
   let blocks = match series {
-    _ if call_loop =>
+    _ if requested =>
       match route {
         Some(path) => path.blocks
         None => []
@@ -402,7 +408,7 @@ pub fn compile(
       continue
     }
     if (series is None || block.pc - session.image.base >= 4096UL) &&
-      (!call_loop || block.root) {
+      (!requested || block.root) {
       product.starts.push(block.pc)
     }
     if paged && !keep && block.pc - session.image.base < 4096UL {

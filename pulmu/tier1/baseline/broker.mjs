@@ -159,7 +159,15 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
       // The scheduler also checks every byte of the concatenated windows.
       // A region must never enter the registry or disk under one page key.
       const layout=request.windows.map(({delta,length})=>delta+":"+length);
-      const key=[request.callLoop ? "loop" : "region",page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),
+      // Branch direction can select a different hot spine from the
+      // same immutable inputs and labels. Keep these jobs distinct.
+      if (request.hotPath && (!(request.weights instanceof BigUint64Array) ||
+          !(request.advice instanceof Uint32Array) || !request.weights.length ||
+          request.weights.length > 128 || request.weights.length !== request.advice.length))
+        return finish();
+      const path = request.hotPath ? "path/"+request.weights.join(",")+"/"+request.advice.join(",")
+        : request.callLoop ? "loop" : "region";
+      const key=[path,page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),
         request.edges.join(","),installed?.join(",")].join("/")+(request.advice===true ? "/profile" : "");
       const baseline=request.tier==="tier1";
       job.ticket=compile({...request,kind:"pulmuPageCompile",key,tier:baseline?"tier1":"tier2",

@@ -1,14 +1,6 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// The first block is the only callable entry. Edges map the primary
-/// cycle in order. Additional blocks can return only to its latch.
-pub(all) struct CallLoop {
-  blocks : Array[@cfg.Block]
-  edges : Array[@ir.LoopEdge]
-}
-
-///|
 fn near_call(
   pages : Map[UInt64, @ir.Image],
   site : UInt64,
@@ -162,7 +154,7 @@ fn loop_arm(
 pub fn call_loop(
   roots : Array[UInt64],
   pages : Map[UInt64, @ir.Image],
-) -> CallLoop? {
+) -> SingleEntry? {
   guard roots.length() >= 2 && roots.length() <= 128 else { return None }
   let (head, latch) = if near_call(pages, roots[0], roots[1]) {
     (roots[1], roots[0])

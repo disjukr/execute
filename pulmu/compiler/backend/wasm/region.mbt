@@ -729,7 +729,7 @@ pub fn emit(
   let mapped = span is Some(_)
   let across = paged &&
     image is Some(source) &&
-    blocks.any(b => b.pc - source.base >= 4096UL)
+    (traced || blocks.any(b => b.pc - source.base >= 4096UL))
   // Keep a wide baseline compact. The process adapter already has
   // the current tags and the exclusive-reader fast path. Narrow loops
   // and the optimized tiers can still keep their private banks.
@@ -1918,7 +1918,7 @@ pub fn emit(
       // stack write and the callee's budget guard stay in place.
       c.yield_if_spent(depth)
       c.check_transition(
-        block.pc & 0xfffff000UL,
+        block.pc & 0xfffffffffffff000UL,
         Some(blocks[o.sources[pos + 1]].pc),
         epoch_address,
         depth,
