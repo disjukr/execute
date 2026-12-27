@@ -57,6 +57,18 @@ pub fn account(slot : Int32, n : UInt64, stop : Int32) -> Unit {
 }
 
 ///|
+/// A restored baseline must not spend its next sample or timing
+/// budget on the same peer. The caller just unlinked this PC. Wait
+/// for the full stability threshold on a different destination.
+#export_name("retryPair")
+pub fn retry_pair(base : UInt64, pc : UInt64, peer : UInt64) -> Unit {
+  let entry = pages[base].entries[pc]
+  entry.candidate = peer
+  entry.stable = Some(peer)
+  entry.samples_left = 0
+}
+
+///|
 #export_name("sampleEdge")
 pub fn sample_edge(
   slot : Int32,

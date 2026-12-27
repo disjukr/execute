@@ -1560,6 +1560,13 @@ export class PagedCpu {
     if (one.tier === 1 && one.observer && this.#options.pages?.hotPaths)
       (one.handoffs ??= new Map()).set(a, b);
     if (one.joining || two.joining) return;
+    if (one.rejectedPeer !== undefined || two.rejectedPeer !== undefined) {
+      // Never republish the same losing pair or merge a restored PC
+      // into a new Tier 1 body to bypass its cooldown. A new crossing
+      // still has to earn a fresh private compilation.
+      if (one.rejectedPeer === b || two.rejectedPeer === a || one.run === two.run) return;
+      return this.#singleEntry(a, b, one, two);
+    }
     // Keep measured graphs available for Tier 2 path selection.
     let roots, path;
     const small = one.blocks.length <= 8 || two.blocks.length <= 8;
@@ -1709,6 +1716,13 @@ export class PagedCpu {
       const label = entryLabel(layout, pc, origin ?? base, this.#longMode);
       if (path) {
         entry.baselines.set(pc, baselineBinding(old, base));
+        // At most one second chance per original entry. Keep no extra
+        // code snapshot and never transfer feedback to another CPU.
+        if (blocks.length === 1 && this.#options.pages?.hotPaths &&
+            old.tier === 1 && old.observer && old.rejectedPeer === undefined) {
+          entry.retry = {blocks:old.blocks, origin:old.origin, observer:old.observer,
+            edges:old.edges, polls:old.polls, rejectedPeer:pc === a ? b : a};
+        }
         region.failures?.delete(pc);
         if ((region.offers.get(pc)?.tier ?? 0) <= tier) region.offers.delete(pc);
         this.#engine.markRegion(base, pc, run, origin, label, !!entry.polls);
@@ -1901,9 +1915,11 @@ export class PagedCpu {
     region.failures?.delete(pc);
     const bound = typeof baseline !== "function";
     const run = bound ? baseline.run : baseline;
-    region.entries.set(pc, {run, tier:1, rank:entry.rank, bound}, false);
+    const retry = entry.retry;
+    region.entries.set(pc, {run, tier:1, rank:entry.rank, bound, ...retry}, false);
     if (bound) this.#engine.markBound(base, pc, run, baseline.origin, baseline.arg, 0n);
-    else this.#engine.markJit(base, pc, run, 0n, 1, false, false, 0);
+    else this.#engine.markJit(base, pc, run, 0n, 1, false, false, 0, !!retry?.polls);
+    if (retry) this.#engine.retryPair(base, pc, retry.rejectedPeer);
     this.#note(pc, 1, "fallback", run);
     ++this.#repairs;
     return true;
