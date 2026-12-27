@@ -16,12 +16,13 @@ export function recordingCompiler(runtime) {
 function main() {
   const {values,positionals}=parseArgs({allowPositionals:true,options:{
     runtime:{type:"string"},rounds:{type:"string"},out:{type:"string"},transfers:{type:"boolean"},
-    checkpoints:{type:"boolean"},observed:{type:"boolean"},memory:{type:"string"},stage:{type:"string"},help:{type:"boolean"},
+    "promote-after":{type:"string"},checkpoints:{type:"boolean"},observed:{type:"boolean"},memory:{type:"string"},stage:{type:"string"},help:{type:"boolean"},
   }});
   if (values.help) {
-    console.log("node dev/replay-pulmu.mjs --runtime DIR [--rounds N] [--stage NAME] [--observed] [--checkpoints] [--memory checked|shared|exclusive] [--transfers] [--out JSON] SEGMENT_OR_DIRECTORY ...\n"+
+    console.log("node dev/replay-pulmu.mjs --runtime DIR [--rounds N] [--stage NAME] [--observed] [--promote-after N] [--checkpoints] [--memory checked|shared|exclusive] [--transfers] [--out JSON] SEGMENT_OR_DIRECTORY ...\n"+
       "Check logged PCs against the MoonBit reference and all four tiers. Set --rounds 0 for checks only.\n"+
       "--observed uses Tier 0 observations for the synchronous JIT with a short warmup.\n"+
+      "--promote-after N adds matched worker runs with and without Tier 2, using synchronous replies.\n"+
       "--checkpoints compares every CPU slot and data page after short budgets and transfers.\n"+
       "Reports include local addresses when --transfers is on. Keep captures private.");
     return;
@@ -29,6 +30,7 @@ function main() {
   if (!values.runtime || !positionals.length) throw Error("Supply --runtime and a recording or directory");
   const {module,sha256}=recordingCompiler(values.runtime);
   const rounds=Number(values.rounds??9);
+  const promoteAfter=values["promote-after"]===undefined ? undefined : Number(values["promote-after"]);
   const paths=positionals.flatMap(path=>statSync(path).isDirectory() ?
     readdirSync(path).filter(name=>/^\d+\.json$/.test(name)).sort().map(name=>join(path,name)) : [path]);
   const rows=[];
@@ -39,7 +41,7 @@ function main() {
     if (values.stage && values.stage!==sample.stage) continue;
     try {
       const result=replay(module,sample,{rounds,observed:values.observed,memory:values.memory,
-        checkpoints:values.checkpoints,transfers:values.transfers});
+        promoteAfter,checkpoints:values.checkpoints,transfers:values.transfers});
       const sum=fn=>result.parts.reduce((total,p)=>total+fn(p),0);
       const count=type=>sum(p=>p.counts[type]??0);
       rows.push({name:basename(path),sha256:createHash("sha256").update(bytes).digest("hex"),...result});
@@ -47,7 +49,9 @@ function main() {
         ...(values.checkpoints ? [sum(p=>p.checkpoints),"checkpoints"] : []),
         sum(p=>p.changedBytes),"changed bytes",count("x87"),"x87",sum(p=>p.transfers),"transfers",
         sum(p=>p.externalWrites),"input boundaries",count("copyPairs"),"copy pairs",count("pointerLoad"),"pointer loads",
-        result.timings.map(t=>"T"+t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn").join("  "));
+        result.timings.map(t=>"T"+t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn").join("  "),
+        ...(promoteAfter ? [sum(p=>p.workers[1].afterFour.tier2),"Tier 2 instructions in four passes",
+          ...(result.workerTimings??[]).map(t=>t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn")] : []));
     } catch (e) {
       throw Error("Failed "+path+": "+e.message,{cause:e});
     }
@@ -55,6 +59,6 @@ function main() {
   if (!rows.length) throw Error("No matching recordings");
   console.log(rows.length,"recordings matched reference and Tiers 0 through 3");
   if (values.out) writeFileSync(values.out,JSON.stringify({node:process.version,v8:process.versions.v8,
-    compiler:sha256,rounds,observed:rows[0].observed,memory:rows[0].memory,rows},null,2)+"\n",{mode:0o600});
+    compiler:sha256,rounds,promoteAfter,observed:rows[0].observed,memory:rows[0].memory,rows},null,2)+"\n",{mode:0o600});
 }
 if (import.meta.main) main();

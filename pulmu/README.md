@@ -423,6 +423,21 @@ runs on separate untraced instances after two full passes. AOT gets
 additional restart points only for this check. Use `--rounds 0` to
 skip timing.
 
+Use `--promote-after 1024` to add two worker runs on the same input.
+Both use the page registry and the worker compiler with a two-visit
+warmup. Only the second can request Tier 2. The compiler responds
+synchronously. The fixed instruction threshold replaces the browser
+cost model to make promotion reproducible on short captures. Use the
+actual browser to measure worker contention and installation latency.
+
+In JSON, `parts[].workers` reports the first pass and the cumulative
+`afterFour` counters, including Tier 2 requests, installations, bytes
+and retired instructions. A request alone does not establish that
+optimized code ran. The optional checkpoint comparison includes both
+worker runs. `workerTimings` alternates their order separately from
+the four individual tiers. A nonzero `jobsDuringTiming` means that the
+samples include additional compilation after warmup.
+
 The report counts retirements in traced code. It counts page service
 calls in untraced code during the first and fourth passes. The second
 and third passes let cold entries finish warming up.

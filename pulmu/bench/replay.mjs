@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {Compiler, VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
+import {createPulmuPageClient, createPulmuPageRegistry} from "../runtime/js/pages.mjs";
+import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {PagedCpu} from "../runtime/js/paged.mjs";
 import {PC, LOCK, STOP} from "../runtime/js/flat.mjs";
 import {memoryFor} from "./replay-memory.mjs";
@@ -50,15 +52,55 @@ function ahead(module, part, roots, wide, maximum) {
   }};
 }
 
-function bind(module, part, wide, tier, desc, trace, mode="checked", observed=false, countPages=false) {
+// Both runs use the same worker and page logic. Only one may promote.
+// Respond synchronously and price work at a fixed instruction count so
+// a slow build cannot defer an installation beyond a checkpoint.
+function workerSetup(module, promote, after, trace) {
+  const counters = {baseline:0, requests:0, installed:0, bytes:0, paths:0, guards:0, records:0};
+  const optimize = createPulmuOptimizer(module);
+  function submit(request, receive) {
+    const result = optimize(trace ? {...request,measure:true} : request);
+    if (request.tier === "tier2") ++counters.requests;
+    if (result.tier === 2) {
+      counters.bytes += result.wasmBytes;
+      if (trace) {
+        counters.paths += result.metrics.integerPaths ?? 0;
+        counters.guards += result.metrics.pathGuards ?? 0;
+        counters.records += result.metrics.recordPaths ?? 0;
+      }
+    } else if (result.tier === 1) {
+      ++counters.baseline;
+    }
+    receive(result);
+    return {cancel(){}};
+  }
+  const worker = {};
+  const registry = createPulmuPageRegistry({
+    compile:submit, notify:(_id,msg)=>client.receive(msg),
+  });
+  const client = createPulmuPageClient(registry.index,msg=>registry.handle(worker,msg,worker),promote);
+  return {
+    counters,
+    options:{pages:client, baseline:Object.assign(submit,{offload:true}), follow:"observed",
+      warmup:2, promoteAfter:after, promotionClock:false},
+  };
+}
+
+function bind(module, part, wide, id, desc, trace, mode="checked", observed=false, countPages=false) {
+  const tier = typeof id === "number" ? id : 1;
+  const worker = typeof id === "number" ? null : workerSetup(module,id.promote,id.after,trace);
   const {config,pages,calls:lookups} = memoryFor(module,part,wide,mode,countPages);
-  const label = tier === -1 ? "Reference" : "Tier "+tier;
+  const label = tier === -1 ? "Reference" : worker ? id.name : "Tier "+tier;
   let installed = 0, compiled = 0, emittedBytes = 0;
   const cpu = tier === -1 ? new ReferenceCpu(config) : new PagedCpu(module,{
     ...config, tier, trace, deopt:true,
     ...(observed && (tier === 1 || tier === 2) && {follow:"observed",warmup:2}),
     pages:tier === 3 ? ahead(module,part,desc.roots,wide,config.maximum) : undefined,
-    onInstall:({tier:actual}) => { if (actual === tier) ++installed; },
+    ...worker?.options,
+    onInstall:({tier:actual}) => {
+      if (actual === tier) ++installed;
+      if (worker && actual === 2) ++worker.counters.installed;
+    },
     onCompile:({pc,size}) => {
       if (tier === 3) throw Error("Dynamic compilation in AOT replay at "+hex(pc));
       ++compiled;
@@ -142,7 +184,8 @@ function bind(module, part, wide, tier, desc, trace, mode="checked", observed=fa
   }
   function metrics() {
     const {calls,retired,tier2Retired,precompiledRetired,repairs} = cpu.counters();
-    return {installed, compiled, emittedBytes, calls:Number(calls), jit:Number(retired), tier2:Number(tier2Retired),
+    return {...(worker && {mode:id.name,worker:{...worker.counters}}),
+      installed, compiled, emittedBytes, calls:Number(calls), jit:Number(retired), tier2:Number(tier2Retired),
       aot:Number(precompiledRetired), repairs:Number(repairs)};
   }
   function traffic() {
@@ -150,12 +193,13 @@ function bind(module, part, wide, tier, desc, trace, mode="checked", observed=fa
     pass();
     return {pageReads:lookups.read,pageWrites:lookups.write,codeFetches:lookups.fetch,dataWalks:lookups.walks};
   }
-  return {pass,path,cursor,metrics,traffic};
+  const work = () => compiled + (worker ? worker.counters.baseline + worker.counters.requests : 0);
+  return {pass,path,cursor,metrics,traffic,work};
 }
 
 // Exercise small budgets and both sides of a sample of recorded
 // transfers. Never run a slice across a recorded external write.
-function checkRestarts(module, part, wide, desc, memory, observed) {
+function checkRestarts(module, part, wide, desc, memory, observed, ids) {
   const size = part.pcs.length;
   const stops = new Set([...part.inputs.keys(),size]);
   for (const n of [1,2,3,7,8,15,16,31,32,63,64,65,127,128,129]) {
@@ -174,7 +218,7 @@ function checkRestarts(module, part, wide, desc, memory, observed) {
   // only to this AOT run. The measured code keeps its original layout.
   const layout = describePart(part,wide,stops);
   const next = bind(module,part,wide,-1,desc,false,memory).cursor();
-  const tiers = [0,1,2,3].map(tier=>{
+  const tiers = ids.map(tier=>{
     const instance = bind(module,part,wide,tier,layout,false,memory,observed);
     instance.pass();
     instance.pass();
@@ -184,7 +228,7 @@ function checkRestarts(module, part, wide, desc, memory, observed) {
     const expected = next(end);
     for (const [tier,advance] of tiers.entries()) {
       const actual = advance(end);
-      const label = "Tier "+tier+" at checkpoint "+end;
+      const label = (ids[tier].name ?? "Tier "+tier)+" at checkpoint "+end;
       check(actual.retired === expected.retired,label+" retirement mismatch");
       const slot = actual.frame.findIndex((x,i)=>x!==expected.frame[i]);
       if (slot >= 0) throw Error(label+" frame["+slot+"] "+hex(actual.frame[slot])+
@@ -201,14 +245,21 @@ function checkRestarts(module, part, wide, desc, memory, observed) {
 }
 
 export function replay(module, sample, {
-  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false,
+  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter,
 }={}) {
   check(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 10000,"Invalid timing rounds");
   check(["checked","shared","exclusive"].includes(memory),"Invalid replay memory policy");
+  const ids = [0,1,2,3];
+  if (promoteAfter !== undefined) {
+    check(Number.isSafeInteger(promoteAfter) && promoteAfter > 0 && promoteAfter <= 0x7fffffff,
+      "Invalid promotion threshold");
+    ids.push({name:"worker",promote:false,after:promoteAfter},{name:"promote",promote:true,after:promoteAfter});
+  }
   const {wide,parts} = decodeRecording(sample);
   const descriptions = parts.map(p=>describePart(p,wide));
   const result = {image:sample.image, rva:sample.rva, stage:sample.stage, wide, memory, observed,
     response:boundary(parts), parts:[], retired:0, timings:[]};
+  if (promoteAfter !== undefined) result.promoteAfter = promoteAfter;
   if (sample.retiredBefore !== undefined) result.retiredBefore = sample.retiredBefore;
   for (const [i,part] of parts.entries()) {
     const desc = descriptions[i];
@@ -221,10 +272,14 @@ export function replay(module, sample, {
     if (transfers) row.edges = desc.events;
     // The independent CPU must reach every PC, including the final fault.
     bind(module,part,wide,-1,desc,false).path(true);
-    for (let tier=0; tier<=3; ++tier) {
+    for (const tier of ids) {
       const cpu = bind(module,part,wide,tier,desc,true,memory,observed);
       cpu.pass();
       const stats = cpu.metrics();
+      if (typeof tier !== "number") {
+        for (let pass=1; pass<4; ++pass) cpu.pass();
+        stats.afterFour = cpu.metrics();
+      }
       if (edges) cpu.path(false);
       // Wasm tracing suppresses some lease optimizations. Count page
       // services on a different, untraced CPU, outside timed instances.
@@ -233,17 +288,19 @@ export function replay(module, sample, {
       normal.pass();
       normal.pass();
       const warm = normal.traffic();
-      row.tiers.push({...stats,...first,warm});
+      const list = typeof tier === "number" ? row.tiers : (row.workers ??= []);
+      list.push({...stats,...first,warm});
     }
-    if (checkpoints) row.checkpoints = checkRestarts(module,part,wide,desc,memory,observed);
+    if (checkpoints) row.checkpoints = checkRestarts(module,part,wide,desc,memory,observed,ids);
     result.parts.push(row);
     result.retired += part.retired;
   }
   if (!rounds) return result;
-  // Give the timed run its own clean instances. Validation, state restore,
-  // compilation and the independent oracle are outside the warm interval.
+  // Give the timed run its own clean instances. Keep state restoration
+  // and validation outside the clock. Report any work triggered by
+  // a late promotion or repair during the samples.
   const runners = [];
-  for (let tier=0; tier<=3; ++tier) {
+  for (const tier of ids) {
     const start = performance.now();
     const engines = parts.map((part,i)=>bind(module,part,wide,tier,descriptions[i],false,memory,observed));
     const setupMs = performance.now()-start;
@@ -251,17 +308,23 @@ export function replay(module, sample, {
     const coldMs = run();
     run();
     run();
-    runners.push({tier,setupMs,coldMs,run,samples:[]});
+    const work = () => engines.reduce((sum,cpu)=>sum+cpu.work(),0);
+    runners.push({tier:tier.name ?? tier,setupMs,coldMs,run,samples:[],work,initial:work()});
   }
-  for (let i=0; i<rounds; ++i) {
-    for (let j=0; j<4; ++j) {
-      const runner = runners[(j+i)%4];
-      runner.samples.push(runner.run());
+  for (const group of [runners.slice(0,4),runners.slice(4)]) {
+    if (!group.length) continue;
+    for (let i=0; i<rounds; ++i) {
+      for (let j=0; j<group.length; ++j) {
+        const runner = group[(j+i)%group.length];
+        runner.samples.push(runner.run());
+      }
     }
   }
-  for (const {tier,setupMs,coldMs,samples} of runners) {
+  for (const {tier,setupMs,coldMs,samples,work,initial} of runners) {
     const ms = median(samples);
-    result.timings.push({tier, setupMs, coldMs, ms, madMs:median(samples.map(x=>Math.abs(x-ms))),
+    const timings = typeof tier === "number" ? result.timings : (result.workerTimings ??= []);
+    const jobs = typeof tier === "number" ? {} : {jobsDuringTiming:work()-initial};
+    timings.push({tier, ...jobs, setupMs, coldMs, ms, madMs:median(samples.map(x=>Math.abs(x-ms))),
       ns:result.retired ? ms*1e6/result.retired : null, samples});
   }
   return result;
