@@ -21,6 +21,89 @@ const FP_REASON : Int32 = FP_TEMP + 1
 const FP_VALUE : Int32 = FP_REASON + 1
 
 ///|
+/// Compile-time facts for a guarded x87 expression. The bit pairs are
+/// in logical ST(i) order. The eight cached binary32 words stay in the
+/// same locals across a push, exchange, or pop. Only the bias changes.
+priv struct FloatFacts {
+  mode : Int32
+  bias : Int32
+  empty : Int32
+  occupied : Int32
+  words : Int32
+}
+
+///|
+let unknown_float : FloatFacts = {
+  mode: 0,
+  bias: 0,
+  empty: 0,
+  occupied: 0,
+  words: 0,
+}
+
+///|
+/// Only a unique earlier predecessor can supply this label's state.
+/// Joins, independently reachable labels and loop headers start fresh.
+fn float_predecessors(
+  blocks : Array[@cfg.Block],
+  labels : Map[UInt64, Int32],
+) -> FixedArray[Int32] {
+  let parents = FixedArray::make(blocks.length(), -1)
+  for i, b in blocks {
+    for pc in b.successors {
+      if labels.get(pc) is Some(dst) {
+        parents[dst] = if parents[dst] == -1 && dst > i { i } else { -2 }
+      }
+    }
+  }
+  parents
+}
+
+///|
+fn Code::remember_float(
+  c : Code,
+  s : @optimize.SingleStage,
+  double : Bool,
+) -> Unit {
+  guard c.float_facts is Some(prior) else { return }
+  let mut occupied = prior.occupied | s.occupied
+  let mut empty = prior.empty | s.empty
+  let mut words = prior.words
+  for i, id in s.slots {
+    let bit = 1 << (2 * i)
+    if (s.vacant & bit) != 0 {
+      empty = empty | (3 * bit)
+      occupied = occupied & bit.lnot()
+      words = words & bit.lnot()
+    } else if id >= 0 {
+      occupied = occupied | bit
+      empty = empty & (3 * bit).lnot()
+      if double {
+        words = words & bit.lnot()
+      } else {
+        words = words | bit
+        c.value(FP_VALUE + id)
+        c.set(FP_WORDS + ((prior.bias + i) & 7))
+      }
+    }
+  }
+  fn rotate(bits : Int32) -> Int32 {
+    ((bits * 65537) >> ((-2 * s.height) & 14)) & 65535
+  }
+  c.float_facts = Some({
+    mode: if s.arithmetic {
+      2
+    } else {
+      prior.mode.max(1)
+    },
+    bias: (prior.bias - s.height) & 7,
+    empty: rotate(empty),
+    occupied: rotate(occupied),
+    words: rotate(words),
+  })
+}
+
+///|
 fn Code::fp_reason(c : Code, why : Int32) -> Unit {
   c.lit(why.to_uint64())
   c.set(c.slot(FP_REASON))
@@ -380,6 +463,13 @@ fn Code::fp_double_input(c : Code, i : Int32) -> Unit {
 /// a missing integer bit, any discarded fraction or a biased exponent
 /// outside the selected normal range before testing the sign.
 fn Code::fp_source(c : Code, i : Int32, double : Bool) -> Unit {
+  if c.float_facts is Some(facts) && (facts.words & (1 << (2 * i))) != 0 {
+    c.get(FP_WORDS + ((facts.bias + i) & 7))
+    if double {
+      c.raw(b"\xa7\xbe\xbb\xbd")
+    }
+    return
+  }
   let sig = @ir.ST + 2 * i
   c.value(sig + 1)
   c.lit(32767UL)
@@ -531,23 +621,31 @@ fn Code::fp_result(
 /// A 3 denotes an empty cell, so both bits must be set for each push
 /// and at least one must be clear for each live input.
 fn Code::fp_guard(c : Code, plan : @optimize.SingleStage) -> Unit {
-  if @ir.x87_observation() {
-    c.fp_reason(1)
-  }
-  c.value(@ir.FCW)
-  c.lit(if plan.arithmetic { 0xf3fUL } else { 0x3fUL })
-  c.op(0x83)
-  c.lit(0x3fUL)
-  c.op(0x52)
-  if plan.arithmetic {
+  let prior = c.float_facts.unwrap_or(unknown_float)
+  if prior.mode < 1 + plan.arithmetic.to_int() {
     if @ir.x87_observation() {
-      c.raw(b"\x0d\x00\x41\x00")
-      c.fp_reason(2)
+      c.fp_reason(1)
     }
-    c.value(@ir.FSW)
-    c.raw(b"\x42\x20\x83\x50\x72")
+    c.value(@ir.FCW)
+    c.lit(if plan.arithmetic { 0xf3fUL } else { 0x3fUL })
+    c.op(0x83)
+    c.lit(0x3fUL)
+    c.op(0x52)
+    if plan.arithmetic {
+      if @ir.x87_observation() {
+        c.raw(b"\x0d\x00\x41\x00")
+        c.fp_reason(2)
+      }
+      c.value(@ir.FSW)
+      c.raw(b"\x42\x20\x83\x50\x72")
+    }
+    c.raw(b"\x0d\x00")
   }
-  c.raw(b"\x0d\x00")
+  let empty = plan.empty & prior.empty.lnot()
+  let occupied = plan.occupied & prior.occupied.lnot()
+  if c.float_facts is Some(_) && empty == 0 && occupied == 0 {
+    return
+  }
   if @ir.x87_observation() {
     c.fp_reason(3)
   }
@@ -556,18 +654,18 @@ fn Code::fp_guard(c : Code, plan : @optimize.SingleStage) -> Unit {
   c.op(0x7e)
   c.value(@ir.FSW)
   c.raw(b"\x42\x0a\x88\x42\x0e\x83\x88")
-  if plan.occupied != 0 {
+  if occupied != 0 {
     c.tee(c.slot(FP_TEMP))
   }
-  c.lit(plan.empty.to_uint64())
+  c.lit(empty.to_uint64())
   c.op(0x83)
-  c.lit(plan.empty.to_uint64())
+  c.lit(empty.to_uint64())
   c.op(0x52)
-  if plan.occupied != 0 {
+  if occupied != 0 {
     c.value(FP_TEMP)
     c.value(FP_TEMP)
     c.raw(b"\x42\x01\x88\x83")
-    c.lit(plan.occupied.to_uint64())
+    c.lit(occupied.to_uint64())
     c.raw(b"\x83\x50\x45\x72")
   }
   c.raw(b"\x0d\x00")
@@ -1063,6 +1161,9 @@ fn Code::fp_expression(
     }
   }
   let final_stage = plan.stages[last]
+  // Only the successful arm can reach the next expression. Keep
+  // the complete 80-bit recovery image, including every popped cell.
+  c.remember_float(final_stage, double)
   c.fp_commit(final_stage, memory, double)
   if final_stage.exit is (Write(_, _, _) | WriteConstant(_, _, _)) {
     c.check_alias(depth + last + 2)

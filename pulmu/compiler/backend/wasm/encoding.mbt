@@ -43,6 +43,7 @@ priv struct Code {
   mut set_offset : Int32
   mut after_set : Int32
   mut fp : Bool
+  mut float_facts : FloatFacts?
   assists : Array[Int32]
   lock_calls : Array[Int32]
   take_calls : Array[Int32]
@@ -118,6 +119,7 @@ fn Code::new(
     set_offset: -1,
     after_set: -1,
     fp: false,
+    float_facts: None,
     assists: [],
     lock_calls: [],
     take_calls: [],

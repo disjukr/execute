@@ -27,6 +27,12 @@ fn Code::step(
   span~ : (Int32, Int32)? = None,
   looping~ : Bool = false,
 ) -> Unit {
+  if self.float_facts is Some(_) &&
+    step.writes.any(w => {
+      (w.0 >= @ir.FCW && w.0 <= @ir.FTW) || (w.0 >= @ir.ST && w.0 < @ir.ST + 16)
+    }) {
+    self.float_facts = Some(unknown_float)
+  }
   if self.stack_fields is Some((offsets, low, high)) {
     self.fields = offsets.get(step.pc).map(d => (@ir.SP, low - d, high - d))
   }
@@ -1027,10 +1033,24 @@ pub fn emit(
   let mut avoided_arrays = 0
   let mut failed_guards = 0
   let mut avoided_paths = 0
+  let float_states = if traced {
+    Some(
+      (
+        float_predecessors(blocks, labels),
+        FixedArray::make(blocks.length(), unknown_float),
+      ),
+    )
+  } else {
+    None
+  }
   let mut measured_loops = 0
   let mut observed_trips = 0
   let mut sustained_loops = 0
   for index, block in blocks {
+    if float_states is Some((parents, states)) {
+      let src = parents[index]
+      c.float_facts = Some(if src < 0 { unknown_float } else { states[src] })
+    }
     c.pinned = false
     let hint = if optimize { matching_advice(block, advice) } else { 0 }
     let failed = hint < 0
@@ -1825,6 +1845,9 @@ pub fn emit(
         }
         c.step(step, depth, 1, flags~, span~, looping~)
       }
+    }
+    if float_states is Some((_, states)) && c.float_facts is Some(state) {
+      states[index] = state
     }
     if summary is Some(words) &&
       relocate is Some((base, _)) &&
