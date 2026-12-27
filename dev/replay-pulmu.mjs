@@ -18,16 +18,17 @@ function main() {
   const {values,positionals}=parseArgs({allowPositionals:true,options:{
     runtime:{type:"string"},rounds:{type:"string"},out:{type:"string"},transfers:{type:"boolean"},
     "hot-path":{type:"boolean"},"loop-profile":{type:"string"},"early-body":{type:"string"},"call-loop":{type:"string"},"loop-repeats":{type:"string"},
-    "promote-after":{type:"string"},checkpoints:{type:"boolean"},observed:{type:"boolean"},memory:{type:"string"},stage:{type:"string"},help:{type:"boolean"},
+    "compare-tier2":{type:"string"},"promote-after":{type:"string"},checkpoints:{type:"boolean"},observed:{type:"boolean"},memory:{type:"string"},stage:{type:"string"},help:{type:"boolean"},
   }});
   if (values.help) {
-    console.log("node dev/replay-pulmu.mjs --runtime DIR [--rounds N] [--stage NAME] [--observed] [--promote-after N | --hot-path | --loop-profile FILE --call-loop HEAD,SITE [--early-body ID] [--loop-repeats N]] [--checkpoints] [--memory checked|shared|exclusive] [--transfers] [--out JSON] SEGMENT_OR_DIRECTORY ...\n"+
+    console.log("node dev/replay-pulmu.mjs --runtime DIR [--rounds N] [--stage NAME] [--observed] [--promote-after N | --hot-path | --loop-profile FILE --call-loop HEAD,SITE [--early-body ID] [--loop-repeats N]] [--compare-tier2 DIR] [--checkpoints] [--memory checked|shared|exclusive] [--transfers] [--out JSON] SEGMENT_OR_DIRECTORY ...\n"+
       "Check logged PCs against the MoonBit reference and all four tiers. Set --rounds 0 for checks only.\n"+
       "--observed uses Tier 0 observations for the synchronous JIT with a short warmup.\n"+
       "--promote-after N adds matched worker runs with and without Tier 2, using synchronous replies.\n"+
       "--hot-path trains on completed Tier 1 blocks, then compares the same page bodies with one entry replaced.\n"+
       "--loop-profile uses Tier 1 public entry points from pulmu.json. Pass the callee and return PC in decimal or hex.\n"+
       "--early-body ID also checks a previous path alone and alongside the larger loop. Skip segments without one.\n"+
+      "--compare-tier2 DIR compiles the same private request twice. Reject a changed path. Keep one runtime.\n"+
       "--loop-repeats N also times complete trips without intervening external writes. Repeat each round N times.\n"+
       "--checkpoints compares every CPU slot and data page after short budgets and transfers.\n"+
       "Reports include local addresses when --transfers is on. Keep captures private.");
@@ -35,6 +36,7 @@ function main() {
   }
   if (!values.runtime || !positionals.length) throw Error("Supply --runtime and a recording or directory");
   const {module,sha256}=recordingCompiler(values.runtime);
+  const other=values["compare-tier2"]===undefined?undefined:recordingCompiler(values["compare-tier2"]);
   const rounds=Number(values.rounds??9);
   const promoteAfter=values["promote-after"]===undefined ? undefined : Number(values["promote-after"]);
   const loopRepeats=Number(values["loop-repeats"]??0);
@@ -62,7 +64,7 @@ function main() {
     if (values.stage && values.stage!==sample.stage) continue;
     try {
       const result=replay(module,sample,{rounds,observed:values.observed,memory:values.memory,
-        promoteAfter,callLoop,earlier,hotPath,loopRepeats,checkpoints:values.checkpoints,transfers:values.transfers});
+        promoteAfter,callLoop,earlier,hotPath,compareTier2:other?.module,loopRepeats,checkpoints:values.checkpoints,transfers:values.transfers});
       if (!result) continue;
       const sum=fn=>result.parts.reduce((total,p)=>total+fn(p),0);
       const count=type=>sum(p=>p.counts[type]??0);
@@ -86,6 +88,6 @@ function main() {
   if (!rows.length) throw Error("No matching recordings");
   console.log(rows.length,"recordings matched reference and Tiers 0 through 3");
   if (values.out) writeFileSync(values.out,JSON.stringify({node:process.version,v8:process.versions.v8,
-    compiler:sha256,rounds,promoteAfter,...(hotPath&&{hotPath}),callLoop:callLoop?.map(group=>group.map(String)),observed:rows[0].observed,memory:rows[0].memory,rows},null,2)+"\n",{mode:0o600});
+    compiler:sha256,candidate:other?.sha256,rounds,promoteAfter,...(hotPath&&{hotPath}),callLoop:callLoop?.map(group=>group.map(String)),observed:rows[0].observed,memory:rows[0].memory,rows},null,2)+"\n",{mode:0o600});
 }
 if (import.meta.main) main();

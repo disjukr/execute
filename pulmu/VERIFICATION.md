@@ -34,6 +34,7 @@
 - `--loop-repeats N`은 외부 쓰기를 건너지 않는 온전한 순환만 이어서 실행한다. `recorded PE32 entries`와 `loop budget checks`는 첫 진입과 재개 위치, 명령 수와 실행 횟수를 검증한다. 매번 상태를 초기화하고 실행 시간만 잰 뒤 모든 프레임 슬롯과 페이지를 대조한다.
 - [후보 경합](tier2/promotion/candidates.mjs)은 `a growing handoff`와 `newly observed successors`에서 두 ISA의 제출·설치 순서, 먼저 실행된 본문, 늦거나 비싼 결과와 페이지 변경을 검사한다. `path candidates`는 보관 개수와 확장 횟수, 추가 이익 계산을 검사한다. 첫 설치와 교체 후에 Tier 2 명령 수, 레지스터와 저장 후 메모리를 별도로 비교한다.
 - `--loop-profile FILE --call-loop HEAD,SITE --early-body ID`는 같은 스레드의 이전 Tier 1 `bodyId`를 사용한다. 두 기존 본문을 유지하고 이전 경계로 생성한 일반 경로를 복귀 PC에 설치한 `early`와, 큰 루프도 함께 설치한 `overlap`을 각각 확인한다. 이전 경계로 후보를 만들지 못한 구간은 제외한다. 이 비교로 후보 자체의 비용을 확인하고, 실제 설치 순서·지연과 회수는 별도 실행에서 확인한다.
+- `--compare-tier2 DIR`을 `--hot-path`나 `--call-loop`와 함께 쓰면 두 빌드가 같은 코드와 분기 기록으로 준비한 Tier 2 본문을 한 실행 환경에서 비교한다. 진입점, 블록 구성과 주 전이가 달라지면 비교를 중단한다. `--loop-repeats N`은 두 본문만 순서를 바꿔 실행하고 참조·일반 티어와 짧은 예산 대조는 유지한다. `parts[].comparison`의 생성 시간은 준비 중 한 번의 측정치다. 설치 시간은 `regions[].pathInstallMs`로 별도 기록하고 실제 앱에서 시작과 주행을 다시 비교한다.
 - [A01 비교](../dev/compare-trackmania.mjs)의 `--check-reference`는 저장한 시점별 속도·거리를 대조한다. 카메라 행렬을 포함한 실행에서는 `--compare-views`도 사용한다. 화면 수치와 카메라만으로 차량 물리 상태 전체를 증명할 수 없다.
 
 - `a worker can reuse baseline groups`와 `changing one instruction`은 [워커가 보관하는 원본 블록](tier1/baseline/reuse.mbt)에서 같은 범위의 명령과 인자를 가져오고, 바이트·다음 페이지 접두부·실행 모드·분기·블록 경계가 달라진 부분을 재분석하는지 검사한다. [범위 검증](compiler/ir/image.mbt)과 [승급 프로필](tier2/promotion/profile.mjs)은 코드와 관측값의 수명을 구분한다.

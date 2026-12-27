@@ -34,8 +34,8 @@ export function loopEntries(entries,head,site,body) {
 // Recreate both existing regions once. Replace only the callee binding
 // in the second run. Siblings and the continuation use the same modules.
 // No mutable windows or external responses may change the source code.
-function regionBuilder(module,part,maximum) {
-  const optimize=createPulmuOptimizer(module);
+function regionBuilder(module,part,maximum,compare) {
+  const optimize=compare?.(part)??createPulmuOptimizer(module);
   return function build(pcs,loop,profile) {
     const base=page(pcs[0]),chunks=new Map(),entries=[];
     for (const pc of pcs) {
@@ -66,15 +66,15 @@ function regionBuilder(module,part,maximum) {
       throw Error("Recorded code does not match the selected "+(loop?"loop":"baseline"));
     const starts=result.starts.filter(x=>x>=0n && x<4096n).map(Number);
     return {base,source:chunks.get(base),module:result.module,tier:result.tier,starts,
-      deopt:true,wasmBytes:result.wasmBytes};
+      deopt:true,wasmBytes:result.wasmBytes,candidate:result.candidate};
   };
 }
 
-function compilePair(module,part,maximum,groups,early) {
-  const build=regionBuilder(module,part,maximum);
+function compilePair(module,part,maximum,groups,early,compare) {
+  const build=regionBuilder(module,part,maximum,compare);
   const [head,site]=groups.map(g=>g[0]);
   const [callee,caller]=groups.map(pcs=>build(pcs,false));
-  const loop=build([...new Set([head,site,...groups.flat()])],true);
+  const {candidate,...loop}=build([...new Set([head,site,...groups.flat()])],true);
   const rest={...callee,starts:callee.starts.filter(x=>x!==Number(head-callee.base))};
   function pages(bodies) {
     return {promotions:false,observe(bytes,_wide,_limit,offer,_shared,base) {
@@ -93,6 +93,9 @@ function compilePair(module,part,maximum,groups,early) {
     // both bindings at once without changing either translation.
     plans.push(pages([early,callee,other]),pages([loop,early,rest,other]));
   }
+  if (candidate) plans.push(pages([
+    {...loop,module:candidate.module,wasmBytes:candidate.wasmBytes},rest,caller,
+  ]));
   return plans;
 }
 
@@ -116,12 +119,14 @@ export function earlyEntry(module,part,maximum,groups,rows) {
   return regionBuilder(module,part,maximum)(hot.map(r=>r.pc),false,profile);
 }
 
-export function loopVariants(module,groups,earlier) {
+export function loopVariants(module,groups,earlier,compare) {
   const cache=new WeakMap();
-  return (earlier?["region","loop","early","overlap"]:["region","loop"]).map((name,index)=>({
+  const names=earlier?["region","loop","early","overlap"]:["region","loop"];
+  if (compare) names.push("candidate");
+  return names.map((name,index)=>({
     name,head:groups[0][0],site:groups[1][0],
     prepare(part,maximum) {
-      if (!cache.has(part)) cache.set(part,compilePair(module,part,maximum,groups,earlier?.get(part)));
+      if (!cache.has(part)) cache.set(part,compilePair(module,part,maximum,groups,earlier?.get(part),compare));
       return cache.get(part)[index];
     },
   }));

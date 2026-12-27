@@ -17,8 +17,8 @@ function source(part,base) {
 // The live guest log supplies boundaries and transition order. Measure
 // actual votes on one independent Tier 1 pass. Never substitute a count
 // inferred from the loop trip count or from native branch offsets.
-export function pathTraining(module,part,wide,desc) {
-  const optimize=createPulmuOptimizer(module);
+export function pathTraining(module,part,wide,desc,compare) {
+  const optimize=compare?.(part)??createPulmuOptimizer(module);
   function baseline(maximum,training) {
     const bodies=new Map();
     for (const [base,roots] of desc.roots) {
@@ -115,7 +115,11 @@ export function pathTraining(module,part,wide,desc) {
         if (!initial.get(page(item))?.result.starts.includes(Number(item-page(item))))
           throw Error("Missing baseline entry in path replay");
       }
-      return {head,site,plans:[pages(initial,false),pages(initial,false,path)],
+      const plans=[pages(initial,false),pages(initial,false,path)];
+      if (result.candidate) plans.push(pages(initial,false,{
+        base,offset,result:{...result.candidate,starts:[offset]},
+      }));
+      return {head,site,plans,
         selected:{head:head.toString(16),site:site.toString(16),crossings:count,entries:entered,blocks:result.metrics.blocks,
           calls:result.metrics.traceCalls,x87:result.metrics.traceX87,loop:result.metrics.traceLoops,
           bytes:result.wasmBytes,compileMs:result.compileMs}};

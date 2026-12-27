@@ -94,13 +94,14 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
   const prepared = id.prepare?.(part,config.maximum);
   const worker = typeof id === "number" || prepared ? null : workerSetup(module,id.promote,id.after,trace);
   const label = tier === -1 ? "Reference" : id.name ?? "Tier "+tier;
-  let installed = 0, compiled = 0, emittedBytes = 0;
+  let installed = 0, compiled = 0, emittedBytes = 0, pathInstallMs = 0;
   const cpu = tier === -1 ? new ReferenceCpu(config) : new PagedCpu(module,{
     ...config, tier, trace, deopt:true,
     ...(observed && (tier === 1 || tier === 2) && {follow:"observed",warmup:2}),
     pages:tier === 3 ? ahead(module,part,desc.roots,wide,config.maximum) : prepared,
     ...worker?.options,
-    onInstall:({tier:actual}) => {
+    onInstall:({tier:actual,ms}) => {
+      if (prepared && actual===2) pathInstallMs+=ms;
       if (actual === tier) ++installed;
       if (worker && actual === 2) ++worker.counters.installed;
     },
@@ -211,7 +212,7 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
       const {inputs,outputs} = transfers();
       return {mode:id.name,calls:Number(calls-initial.calls),jit:Number(retired-initial.retired),
         tier2:Number(tier2Retired-initial.tier2Retired),repairs:Number(repairs-initial.repairs),
-        inputs:inputs-initial.inputs,outputs:outputs-initial.outputs};
+        inputs:inputs-initial.inputs,outputs:outputs-initial.outputs,pathInstallMs};
     }
     return {...(worker && {mode:id.name,worker:{...worker.counters}}),
       installed, compiled, emittedBytes, calls:Number(calls), jit:Number(retired), tier2:Number(tier2Retired),
@@ -241,8 +242,8 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
 
 // Subtract all single-instruction preload work, including completed
 // one-step blocks. Interior entries remain part of the same Tier 1 body.
-function trainPath(module,part,wide,desc,memory,earlier) {
-  const {training,choose}=pathTraining(module,part,wide,desc);
+function trainPath(module,part,wide,desc,memory,earlier,compare) {
+  const {training,choose}=pathTraining(module,part,wide,desc,compare);
   const run=bind(module,part,wide,training,desc,true,memory);
   const before=run.votes();
   run.pass();
@@ -416,14 +417,48 @@ function checkRestarts(module, part, wide, desc, memory, observed, ids) {
     ...(loop && {loopBudgets:checkLoopBudgets(part,reference,variants,loop)})};
 }
 
+// Feed both generators the very same immutable windows, labels and
+// branch votes. A matching head alone is insufficient. The private
+// section also fixes block lengths, edge polarity and closed exits.
+function compareEntry(module,other,results) {
+  function shape(result) {
+    const sections=WebAssembly.Module.customSections(result.module,"pulmu:path");
+    check(sections.length===1,"Missing private path descriptor");
+    return Buffer.from(sections[0]);
+  }
+  function describe({metrics:m,wasmBytes,compileMs}) {
+    return {wasmBytes,compileMs,emitMs:m.emitMs,browserMs:m.browserMs,locals:m.wasmLocals,
+      inputs:m.frameInputs,outputs:m.frameOutputs,flagRecipes:m.flagRecipes,recoveryOps:m.recoveryOps};
+  }
+  return part=>{
+    const original=createPulmuOptimizer(module),candidate=createPulmuOptimizer(other);
+    // Warm both worker caches with identical Tier 1 requests. Only
+    // the original baselines are installed or used to collect votes.
+    return request=>{
+      const job=request.tier==="tier2"?{...request,measure:true}:request;
+      const a=original(job), b=candidate(job);
+      if (job.tier!=="tier2" || !a.module) return a;
+      check(b.module && b.starts.length===1 && a.starts.length===1 &&
+        a.starts[0]===b.starts[0] && shape(a).equals(shape(b)),
+        "Tier 2 comparison changed the selected path");
+      results.set(part,{changed:!Buffer.from(a.wasm).equals(b.wasm),
+        original:describe(a),candidate:describe(b)});
+      return {...a,candidate:b};
+    };
+  };
+}
+
 export function replay(module, sample, {
-  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, earlier, hotPath=false, loopRepeats=0,
+  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, earlier, hotPath=false, loopRepeats=0, compareTier2,
 }={}) {
   check(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 10000,"Invalid timing rounds");
   check(["checked","shared","exclusive"].includes(memory),"Invalid replay memory policy");
   check(Number.isSafeInteger(loopRepeats) && loopRepeats>=0 && loopRepeats<=10000 &&
     (!loopRepeats || ((callLoop || hotPath) && rounds)),"Loop repeats need a prepared call loop or path and timing rounds");
   check(!hotPath || (!callLoop && promoteAfter===undefined),"Choose one private path or worker policy");
+  check(!compareTier2 || hotPath || callLoop,"Compiler comparison requires a private path");
+  const results=new Map();
+  const compare=compareTier2 && compareEntry(module,compareTier2,results);
   const ids = [0,1,2,3];
   if (promoteAfter !== undefined) {
     check(Number.isSafeInteger(promoteAfter) && promoteAfter > 0 && promoteAfter <= 0x7fffffff,
@@ -443,7 +478,7 @@ export function replay(module, sample, {
       if (!body) return null;
       candidates.set(part,body);
     }
-    ids.push(...loopVariants(module,callLoop,candidates));
+    ids.push(...loopVariants(module,callLoop,candidates,compare));
     observed=true;
   }
   const paths=new Map();
@@ -451,11 +486,12 @@ export function replay(module, sample, {
     observed=true;
     for (const [i,part] of parts.entries()) {
       if(![...part.map.values()].some(m=>m.immutable)) return null;
-      const path=trainPath(module,part,wide,descriptions[i],memory);
+      const path=trainPath(module,part,wide,descriptions[i],memory,undefined,compare);
       if(!path) return null;
       paths.set(part,path);
     }
-    ids.push(...["region","path"].map((name,i)=>({
+    const names=compare?["region","path","candidate"]:["region","path"];
+    ids.push(...names.map((name,i)=>({
       name,paths,prepare:part=>paths.get(part).plans[i],
     })));
   }
@@ -496,9 +532,13 @@ export function replay(module, sample, {
         tier.prepare ? (row.regions ??= []) : (row.workers ??= []);
       list.push({...stats,...first,warm});
     }
+    if (compare) row.comparison=results.get(part);
     if (checkpoints) Object.assign(row,checkRestarts(module,part,wide,desc,memory,observed,ids));
     if (loopRepeats) {
-      const variants=ids.filter(id=>id.prepare).map(id=>({
+      // With two generators rotate just the matched pair. The
+      // original Tier 1 control still runs all correctness checks.
+      const prepared=ids.filter(id=>id.prepare);
+      const variants=(compare?[prepared[1],prepared.at(-1)]:prepared).map(id=>({
         id:paths.get(part) ? {...id,head:paths.get(part).head,site:paths.get(part).site} : id,
         // Repeated samples can reach the normal Tier 1 join threshold
         // and replace the control halfway through a timing run. Both
