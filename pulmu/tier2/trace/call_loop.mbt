@@ -61,12 +61,14 @@ fn loop_block(
 /// All paths must rejoin at the caller's latch via a verified RET.
 /// A shared leaf has a single body, with a set of possible return PCs.
 /// No indirect edge may resume in the middle of the primary path.
+/// Some([]) leaves a cold or unsupported arm on the baseline.
+/// None defers the entire promotion until Tier 1 has more labels.
 fn loop_arm(
   pages : Map[UInt64, @ir.Image],
   labels : Map[UInt64, Bool],
   start : UInt64,
   latch : UInt64,
-) -> Array[@cfg.Block] {
+) -> Array[@cfg.Block]? {
   let queue = [(start, latch)]
   let seen = Map([])
   let index : Map[UInt64, @cfg.Block] = Map([])
@@ -74,12 +76,14 @@ fn loop_arm(
   let mut remaining = 384
   for pos = 0; pos < queue.length(); pos = pos + 1 {
     let (pc, site) = queue[pos]
-    guard pc <= 0xffffffffUL && site <= 0xffffffffUL else { return [] }
+    guard pc <= 0xffffffffUL && site <= 0xffffffffUL else { return Some([]) }
     let key = pc | (site << 32)
     if seen.contains(key) {
       continue
     }
-    guard seen.length() < 64 && labels.get(pc) != Some(false) else { return [] }
+    guard seen.length() < 64 && labels.get(pc) != Some(false) else {
+      return Some([])
+    }
     seen[key] = true
     let block = match index.get(pc) {
       Some(b) => b
@@ -97,7 +101,9 @@ fn loop_arm(
         } else {
           continue
         }
-        guard blocks.length() < 40 && !targets.contains(pc) else { return [] }
+        guard blocks.length() < 40 && !targets.contains(pc) else {
+          return Some([])
+        }
         let item = { ..b, successors: targets, }
         remaining -= b.steps.length()
         index[pc] = item
@@ -107,13 +113,19 @@ fn loop_arm(
     }
     let last = block.steps[block.steps.length() - 1]
     if @cfg.returns(last) {
-      guard site != pc else { return [] }
+      guard site != pc else { return Some([]) }
       block.successors.push(site)
       if site != latch {
         queue.push((site, latch))
       }
     } else if @cfg.call(last) {
-      guard site == latch && last.next != latch else { return [] }
+      guard site == latch && last.next != latch else { return Some([]) }
+      // A baseline may still be joining the nested call. Installing
+      // only the short return now would remove the sampled head from
+      // Tier 1, preventing the enlarged graph from being nominated.
+      guard labels.contains(block.successors[0]) && labels.contains(last.next) else {
+        return None
+      }
       queue.push((block.successors[0], last.next))
     } else {
       for dst in block.successors {
@@ -138,8 +150,8 @@ fn loop_arm(
       }
     }
   }
-  guard reaches.contains(start) else { return [] }
-  blocks.filter(b => reaches.contains(b.pc))
+  guard reaches.contains(start) else { return Some([]) }
+  Some(blocks.filter(b => reaches.contains(b.pc)))
 }
 
 ///|
@@ -249,7 +261,9 @@ pub fn call_loop(
         return None
       }
       if alternative is Some(entry) {
-        let side = loop_arm(pages, labels, entry, latch)
+        guard loop_arm(pages, labels, entry, latch) is Some(side) else {
+          return None
+        }
         if !side.any(b => b.pc != entry && cold.contains(b.pc)) {
           for b in side {
             blocks.push(b)

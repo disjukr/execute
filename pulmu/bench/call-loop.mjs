@@ -39,7 +39,13 @@ function compilePair(module,part,maximum,groups) {
       const at=page(pc);
       if (!chunks.has(at)) {
         const bytes=fetchWindow(part,at);
-        if (!bytes) continue;
+        if (!bytes) {
+          // A recording omits pages the guest never touched. Preserve
+          // the profile boundary for a cold call. The loop builder can
+          // only emit instructions from a supplied immutable window.
+          if (loop) entries.push(pc-base);
+          continue;
+        }
         if (!part.map.get(at).immutable ||
             (bytes.length>4096 && !part.map.get(at+4096n).immutable))
           throw Error("Call loop replay requires immutable code windows");
