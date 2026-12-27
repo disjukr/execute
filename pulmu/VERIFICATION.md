@@ -32,6 +32,10 @@
 - `--loop-repeats N`은 외부 쓰기를 건너지 않는 온전한 순환만 이어서 실행한다. `recorded PE32 entries`와 `loop budget checks`는 첫 진입과 재개 위치, 명령 수와 실행 횟수를 검증한다. 매번 상태를 초기화하고 실행 시간만 잰 뒤 모든 프레임 슬롯과 페이지를 대조한다.
 - [A01 비교](../dev/compare-trackmania.mjs)의 `--check-reference`는 저장한 시점별 속도·거리를 대조한다. 카메라 행렬을 포함한 실행에서는 `--compare-views`도 사용한다. 화면 수치와 카메라만으로 차량 물리 상태 전체를 증명할 수 없다.
 
+- `a worker can reuse baseline groups`와 `changing one instruction`은 [워커가 보관하는 원본 블록](tier1/baseline/reuse.mbt)에서 같은 범위의 명령과 인자를 가져오고, 바이트·다음 페이지 접두부·실행 모드·분기·블록 경계가 달라진 부분을 재분석하는지 검사한다. [범위 검증](compiler/ir/image.mbt)과 [승급 프로필](tier2/promotion/profile.mjs)은 코드와 관측값의 수명을 구분한다.
+- [컴파일 워커 검사](../lib/tests/pulmu-workers.mjs)에서 `compiler inputs require`는 확인된 코드 창, 누락과 재전송을, `baseline subscribers share`는 서로 다른 구독자의 시작점과 ABI를 검사한다. `busy compilers`는 준비 통지를 기다리지 않는 워커의 수명, `guest pressure`와 `a compiler cap`은 스레드 생성·종료와 동시성 제한을 다룬다.
+- [실제 게임 비교](../dev/bench-cpu.mjs)에서는 같은 초기 프로필로 순서를 바꾼다. 별도 추적에서 워커별 대기와 전송, CPU별로 설치한 본문과 최초 완료한 명령을 확인한다. 대기·컴파일 비용에는 동시 작업이 포함되며 설치 후 사용하지 않은 바이트는 본문마다 한 번만 센다.
+
 ## 원본에 포함된 동작
 
 원본 파일은 `src/x64`를 기준으로 표시한다. 공통 모듈은 [빌드 코드](runtime/dispatch/build.mjs)에서 생성한다. 실행 중 이전 인터프리터를 호출하지 않는다.
