@@ -932,6 +932,25 @@ ends that privilege before it waits. The dispatcher releases the lease
 on exit and skips the next 32 attempts if the release woke a peer.
 Other hosts leave this mechanism disabled.
 
+A nonzero entry in the optional PE32 `lowPages` index certifies exactly
+one aligned 4 KiB page of resident, private, dirty read/write data. The
+mapping writer excludes image and section backing, executable aliases,
+borrowed pages and write watch. A zero entry conveys no permission.
+An access of width `n` at `address` can use a page at `base` only when
+the unsigned 64-bit difference `address - base` is at most `4096 - n`.
+Compute the effective address with the guest's address size first.
+Keep any segment base in the full address. A crossing operand still
+needs validation of both pages before its first store.
+
+The lease pins the mapping generation. A block may carry a translation
+across an edge only while the same exclusive lease remains live. At a
+join, check the incoming page and range on the edge actually taken.
+Neither a register name nor a successful check on a sibling edge proves
+access. A callback can clear `leaseTags` before returning to the same
+body. That body cannot renew the lease. A later invocation starts
+without local proofs, even if it observes the same guest PC or virtual
+page. Checks for a change to executable code remain independent.
+
 Baseline loops may retain a versioned stripe across ordinary stores
 and sample reads of another stripe without waiting. Several independently
 entered blocks can share one observed Tier 1 module. The compiler tracks
