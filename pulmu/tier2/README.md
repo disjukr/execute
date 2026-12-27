@@ -17,11 +17,16 @@ The experimental `paths` policy on i386 and AMD64 uses a stable
 Tier 1 handoff and completed block counts. Its [path selector](trace/hot_path.mbt)
 starts at the observed entry and follows reachable successors using
 branch votes. A call can join the path if its frequency and likely
-savings justify its size. Each return checks the actual guest PC. A hot
+savings justify its size. With no inlined caller, a RET can follow a
+selected label if at least four completed returns agreed on the target.
+Tier 1 keeps these observations in private Wasm globals. The worker gets
+relative links between selected labels. Each return reads the guest stack
+and checks the actual PC. A hot
 prefix can end at a committed instruction before an unsupported step or
 an unpredictable branch. The compiler checks the whole path budget at
 entry. Landing on the last instruction with exactly zero fuel takes
 precedence over the side exit. Other entries keep their original bindings.
+If the hot edge leads back to an interior label, only the suffix repeats.
 
 The selector has no floating point prerequisites. The backend can
 specialize x87, vector and memory operations that occur on the chosen
@@ -29,6 +34,12 @@ path. The private worker charges estimated compilation, installation,
 delivery and recovery costs. Use the same build with the `worker`,
 `loop` and `paths` benchmark policies to check the actual return,
 including the cost of collecting block counts.
+
+For a stable crossing, the dispatcher can time repeated visits to the
+same entry within one uninterrupted chain. The interval includes other
+bodies and dispatch. It discards a partial window on a yield. It can
+restore a retained Tier 1 entry after two separate groups of slower
+windows. Without enough matched windows it makes no timing decision.
 
 The narrower `loop` policy uses sampled Tier 1 crossings
 without per-page promotion counters. The [call loop planner](trace/call_loop.mbt)
