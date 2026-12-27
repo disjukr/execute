@@ -175,13 +175,13 @@ if (engine) for (const [name,bytes] of engine.override) {
 // Keep the two CPU builds and their on-disk assets unmodified.
 const clockChannel=fixed && randomUUID();
 let loopNotices=false;
-if (fixed && (mode==="loop" || mode==="worker")) {
+if (fixed && ["loop","paths","worker"].includes(mode)) {
   const path="assets/run.js",source=files.get(path);
   const run=reportLoopInstall((typeof source==="string"?readFileSync(source):source).toString(),clockChannel);
   if (run) {
     files.set(path,Buffer.from(run));
     loopNotices=true;
-  } else if (mode==="loop") throw Error("Missing call loop installation");
+  } else if (mode!=="worker") throw Error("Missing path installation hook");
 }
 function fixedWorker(entry) {
   const scheduled=scheduleDriveKeys((typeof entry==="string"?readFileSync(entry):entry).toString(),fixedInputs());
@@ -224,7 +224,7 @@ function guestUrl() {
     ...(systemConfig && {systemConfig:"local"}),...(interactive && {interactive:"1"}),...(api && {api}),...(compiler && {compiler:"local"}),...(fonts && {fonts:"local"})});
   if (engine) {
     const policy=promotionPolicy(mode);
-    params.set("promotions",policy==="loop" ? policy : policy ? "1" : "0");
+    params.set("promotions",typeof policy==="string" ? policy : policy ? "1" : "0");
   }
   return "http://127.0.0.1:"+server.address().port+prefix+page+"?"+params+(detailed ? "#trace-pulmu" : "");
 }

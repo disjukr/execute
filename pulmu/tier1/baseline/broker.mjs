@@ -165,7 +165,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
           !(request.advice instanceof Uint32Array) || !request.weights.length ||
           request.weights.length > 128 || request.weights.length !== request.advice.length))
         return finish();
-      const path = request.hotPath ? "path/"+request.weights.join(",")+"/"+request.advice.join(",")
+      const path = request.hotPath ? (request.callLoop ? "paths/" : "path/")+request.weights.join(",")+"/"+request.advice.join(",")
         : request.callLoop ? "loop" : "region";
       const key=[path,page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),
         request.edges.join(","),installed?.join(",")].join("/")+(request.advice===true ? "/profile" : "");

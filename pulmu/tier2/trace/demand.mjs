@@ -5,6 +5,7 @@
 export class TransferDemand {
   #unit = 0.233;
   #penalty = 0;
+  #delay = 0;
 
   forecast(first, second, rows) {
     const crossings = Math.min(first.visits, second.visits);
@@ -24,6 +25,40 @@ export class TransferDemand {
     const costMs = this.#unit * Math.sqrt(selected.length) + this.#penalty;
     this.#penalty *= 0.875;
     if (savedMs > costMs) return {selected, forecast:{costMs, savedMs}};
+  }
+
+  // A stable sampled handoff gives endpoints, not the path. Keep a
+  // bounded set of observed labels for the decoder to follow. A busy
+  // unrelated inner loop must neither vote for the handoff nor hide
+  // its branch direction by saturating the compact counters.
+  path(first, second, rows, slots) {
+    const crossings = Math.min(first.visits, second.visits);
+    if (crossings < 4096) return;
+    const hot = rows.filter(row => row !== first && row !== second && row.visits * 4 >= crossings)
+      .sort((a, b) => b.visits - a.visits);
+    const selected = [first, second, ...hot.slice(0, 126)];
+    // Value one eliminated dispatch. Discount for guard returns and
+    // avoid crediting more checks or frame transfers than either end
+    // could save. The compiler still proves each elimination separately.
+    const bias = row => row.branch ? Math.max(row.branch-row.visits,2*row.visits-row.branch)/row.visits : 1;
+    const hit = bias(first) * bias(second);
+    const checks = Math.min(2, first.word >>> 20 & 15, second.word >>> 20 & 15);
+    const boundary = 23 + Math.min(16,slots) + 4*checks;
+    const remaining = Math.min(262144,crossings*3);
+    const savedMs = remaining * (hit*boundary - (1-hit)*23) * 1e-6;
+    // At most 32 reachable blocks are emitted. Time during which the
+    // old body stayed live reduces the horizon for recouping this cost.
+    const blocks = Math.min(32,selected.length);
+    const costMs = this.#unit * Math.sqrt(blocks) + this.#penalty + this.#delay;
+    this.#penalty *= 0.875;
+    this.#delay *= 0.875;
+    if (savedMs>costMs) return {selected, blocks, forecast:{costMs,savedMs}};
+  }
+
+  settle(compileMs, installMs, elapsed, count) {
+    this.complete(compileMs, installMs, count);
+    const delay = Math.max(0,elapsed-(compileMs||0)-installMs);
+    this.#delay = this.#delay*0.875 + Math.min(4,delay)*0.125;
   }
 
   // Keep queue delay out of the price. Cap the influence of one

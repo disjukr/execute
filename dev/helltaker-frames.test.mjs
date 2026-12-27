@@ -13,6 +13,8 @@ test("application comparisons separate the model under test from automatic promo
   for (const mode of ["promote","full","profile","profile-aot"])
     assert.equal(promotionPolicy(mode),true,mode);
   assert.equal(promotionPolicy("loop"),"loop");
+  assert.equal(promotionPolicy("paths"),"paths");
+  assert.equal(parseEngine("traces=paths@2=build").maxWorkers,2);
 });
 
 test("only a background Pulmu compiler accepts a positive worker cap",()=>{

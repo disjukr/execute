@@ -165,7 +165,7 @@ export class Compiler {
     if (follow === "observed" && this.#profiles)
       vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
-      Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion), Number(splitRepair), hotPath ? 2 : Number(!!callLoop));
+      Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion), Number(splitRepair), Number(!!callLoop) | (hotPath ? 2 : 0));
     if (planRegion && size === 0 && vm.blockCount()) return { planned:true };
     // Only a live Tier 1 caller can opt in to a batch of private
     // bindings. A zero-length body refers to an existing instance.

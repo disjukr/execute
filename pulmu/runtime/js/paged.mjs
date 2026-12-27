@@ -952,7 +952,7 @@ export class PagedCpu {
     const entry = { tier: artifact.tier, rank: artifact.rank ?? artifact.tier };
     if (artifact.splitRepair) entry.splitRepair = true;
     const run = this.#instantiate(artifact.module, optional, entry,
-      artifact.tier === 1 && region.channel?.promote);
+      artifact.tier === 1 && (this.#options.pages?.hotPaths || region.channel?.promote));
     if (!run) {
       for (const offset of artifact.starts) {
         if (!Number.isInteger(offset) || offset < 0 || offset >= 4096) continue;
@@ -965,6 +965,10 @@ export class PagedCpu {
     const dense = denseArtifact(artifact);
     const packed = this.#engine.linkPage(base, region.epoch, run, dense, !!region.dependencies);
     const layout = !packed ? entryLayout(artifact.module) : undefined;
+    if (entry.observer) {
+      entry.observer.inputs = layout?.frameInputs ?? 0;
+      entry.observer.outputs = layout?.frameOutputs ?? 0;
+    }
     // A fast baseline leaves a small margin for a second translation.
     // Estimate an eighth of a nanosecond saved per retired instruction.
     // Count actual compiler work, independently of delivery latency.
@@ -977,7 +981,7 @@ export class PagedCpu {
     // include private code borrowed from other pages.
     if (this.#warmGroups && artifact.tier <= 2 && !artifact.rank && artifact.deopt) {
       entry.blocks = artifact.pcs ?? Array.from(artifact.starts, offset => base + BigInt(offset));
-      if (threshold && artifact.pcs) {
+      if ((threshold || entry.observer) && artifact.pcs) {
         if (artifact.edges) entry.edges = artifact.edges;
         else this.#regionEdges(entry);
       }
@@ -1191,7 +1195,7 @@ export class PagedCpu {
       forecast={costMs:this.#cost,savedMs:work*16e-6};
     }
     const request = { ...profile, ...input, weights, forecast, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
-    if (region.channel?.promote) request.advice = true;
+    if (this.#options.pages?.hotPaths || region.channel?.promote) request.advice = true;
     this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
       if (!this.#accept(pc, base, region, { module, starts, wasmBytes, deopt:true, tier:1, compileMs:planMs + compileMs,
         weights:region.channel?.promote ? weights : undefined, sites, indirect, cache }, true)) return false;
@@ -1357,6 +1361,20 @@ export class PagedCpu {
         one.tier !== 1 || !one.observer || !two.observer ||
         one.requested || two.requested || !this.#regions.get(a & MASK)?.channel?.promote ||
         !this.#regions.get(b & MASK)?.channel?.promote) return;
+    const {rows, starts} = this.#transferRows(a, b, one, two);
+    const first = rows.get(a), second = rows.get(b);
+    if (!first || !second) return;
+    const demand = this.#pathDemand ??= new TransferDemand();
+    const proposal = demand.forecast(first, second, [...rows.values()]);
+    if (!proposal) return;
+    const {selected, forecast} = proposal;
+    const roots = selected.map(row => row.pc);
+    if (!this.#ownsPath(roots, one, two)) return;
+    for (const pc of roots) starts.delete(pc);
+    return {roots, starts, ...this.#packPath(selected, roots), forecast};
+  }
+
+  #transferRows(a, b, one, two) {
     const rows = new Map(), starts = new Set();
     for (const [entry, start] of [[one, a], [two, b]]) {
       const members = new Set(entry.blocks);
@@ -1374,22 +1392,18 @@ export class PagedCpu {
         rows.set(pc, {pc, word, size, visits, branch});
       });
     }
-    const first = rows.get(a), second = rows.get(b);
-    if (!first || !second) return;
-    const demand = this.#pathDemand ??= new TransferDemand();
-    const proposal = demand.forecast(first, second, [...rows.values()]);
-    if (!proposal) return;
-    const {selected, forecast} = proposal;
-    const roots = selected.map(row => row.pc);
-    if (!this.#ownsPath(roots, one, two)) return;
-    for (const pc of roots) starts.delete(pc);
-    const advice = Uint32Array.from(selected, ({word}, i) => (word & ~4095) | i);
-    // Price the crossing at full precision above. Independent saturation
-    // would make a busy path and all its side exits look equally hot.
+    return {rows, starts};
+  }
+
+  #packPath(selected, roots) {
+    const order = new Map(roots.map((pc, i) => [pc, i]));
+    const advice = Uint32Array.from(selected, row => (row.word & ~4095) | order.get(row.pc));
+    // One scale preserves relative frequency and either direction of
+    // a branch even when an inner loop has very large counts.
     const scale = Math.max(1, ...selected.map(row => row.visits / 16383));
-    const weights = BigUint64Array.from(selected, (row, i) =>
-      packTransfer(i, row.size, row.visits, row.branch, scale));
-    return {roots, starts, advice, weights, forecast};
+    const weights = BigUint64Array.from(selected, row =>
+      packTransfer(order.get(row.pc), row.size, row.visits, row.branch, scale));
+    return {advice, weights};
   }
 
   // Match the displacement in the caller's existing fetch window
@@ -1404,15 +1418,29 @@ export class PagedCpu {
     return delta === Number(BigInt.asIntN(32, callee - site));
   }
 
-  // A stable transfer between two large baselines can keep recurring
-  // after they no longer fit a single baseline job. Send their entry
-  // boundaries, not their state. The worker accepts only a closed path
-  // through a direct call, its caller's loop test and a nested leaf.
-  #callLoop(a, b, one, two, roots) {
-    if (!this.#options.pages?.callLoops || !this.#offload || this.#longMode ||
-        this.#options.soleThread || this.#options.shared !== VERSIONED_LOCKS ||
-        one.tier !== 1 || (a & MASK) === (b & MASK) || !roots || roots.length > 128) return;
-    if (!this.#relativeCall(a, b) && !this.#relativeCall(b, a)) return;
+  // A private job can reuse both baselines' public boundaries. The
+  // first stable transfer supplies a seed on either ISA. The optional
+  // PE32 layout can also use the original unprofiled loop policy.
+  #singleEntry(a, b, one, two, roots) {
+    const pages = this.#options.pages;
+    if (!pages?.callLoops || !this.#offload || this.#options.soleThread ||
+        this.#options.shared !== VERSIONED_LOCKS || one.tier !== 1) return;
+    const callLoop = !this.#longMode && (a & MASK) !== (b & MASK) && roots?.length <= 128 &&
+      (this.#relativeCall(a, b) || this.#relativeCall(b, a));
+    let path;
+    if (pages.hotPaths && one.observer && two.observer) {
+      const {rows} = this.#transferRows(a, b, one, two);
+      const first = rows.get(a), second = rows.get(b);
+      if (first && second) {
+        const demand = this.#pathDemand ??= new TransferDemand();
+        path = demand.path(first, second, [...rows.values()],
+          Math.min(one.observer.outputs, two.observer.inputs));
+      }
+    }
+    if (!callLoop) {
+      if (!path) return;
+      roots = path.selected.map(row => row.pc);
+    }
     const chunks = new Map();
     for (const pc of roots) {
       const base = pc & MASK;
@@ -1423,7 +1451,15 @@ export class PagedCpu {
     }
     const origin = a & MASK;
     const message = this.#regionJob(origin, chunks, roots, [], "tier2");
-    message.callLoop = true;
+    if (callLoop) message.callLoop = true;
+    if (path) {
+      Object.assign(message, this.#packPath(path.selected, roots), {hotPath:true,forecast:path.forecast});
+      if (this.#paths) {
+        this.#paths.pathEstimatedMs += path.forecast.costMs;
+        this.#paths.pathSavingsMs += path.forecast.savedMs;
+      }
+    }
+    const launched = path && performance.now();
     one.joining = two.joining = true;
     ++this.#joinsRequested;
     if (this.#paths) {
@@ -1432,20 +1468,28 @@ export class PagedCpu {
     }
     this.#compileRegion(origin, chunks, message, result => {
       if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
-      // Only the callee's public binding moves. The caller and every
-      // side exit retain the baseline and all of its private links.
-      const head = BigInt.asUintN(32, origin + result.starts[0]);
-      const begin = this.#paths && performance.now();
+      // Only the head changes. All side exits and all pre-existing
+      // interior entry points retain their exact baseline bindings.
+      const head = BigInt.asUintN(this.#longMode ? 64 : 32, origin + result.starts[0]);
+      const begin = (path || this.#paths) && performance.now();
       if (!this.#installJoin(a, b, one, two, chunks, [head], result.module, result.wasmBytes, origin, [], true)) return;
       ++this.#joinsInstalled;
       this.#joinCompileMs += result.elapsed ?? 0;
+      if (path) {
+        const now = performance.now();
+        this.#pathDemand.settle(result.compileMs ?? result.elapsed, now-begin, now-launched, path.blocks);
+      }
       if (this.#paths) {
         ++this.#paths.pathInstalled;
         ++this.#paths.pathOutputs;
         this.#paths.pathCompileMs += result.compileMs ?? result.elapsed ?? 0;
         this.#paths.pathInstallMs += performance.now() - begin;
       }
-    }, () => { one.joining = two.joining = false; });
+    }, rejected => {
+      one.joining = two.joining = false;
+      if (path && rejected)
+        this.#pathDemand.settle(rejected.elapsed, 0, performance.now()-launched, path.blocks);
+    });
   }
 
   // A recurrent transfer can keep live values in one set of Wasm
@@ -1462,7 +1506,7 @@ export class PagedCpu {
     // every entry point of both graphs. A PE32 loop can span several
     // pages even when neither side is a short continuation.
     const merge = !small && this.#offload && one.tier === 1 &&
-      !one.observer && !two.observer &&
+      (this.#options.pages?.hotPaths || (!one.observer && !two.observer)) &&
       (!this.#longMode || ((a & MASK) === (b & MASK) &&
         one.blocks.every(pc => (pc & MASK) === (a & MASK)) &&
         two.blocks.every(pc => (pc & MASK) === (a & MASK))));
@@ -1475,7 +1519,7 @@ export class PagedCpu {
         ++this.#paths.pathLarge;
       }
       path = this.#hotPath(a, b, one, two);
-      if (!path) return this.#callLoop(a, b, one, two, roots);
+      if (!path) return this.#singleEntry(a, b, one, two, roots);
       roots = path.roots;
     }
     if (merge && !this.#ownsPath(roots, one, two)) return;
@@ -1560,11 +1604,16 @@ export class PagedCpu {
     const tier = path ? 2 : one.tier;
     const installed = this.#options.onInstall && performance.now();
     const entry = path ? {tier, rank:tier, path:true, baselines:new Map()} : {tier, rank:tier, blocks, origin};
-    const profile = tier === 1 && chunks.size > 1 && chunks.get(a & MASK).channel?.promote;
+    const profile = tier === 1 && (this.#options.pages?.hotPaths ||
+      (chunks.size > 1 && chunks.get(a & MASK).channel?.promote));
     const run = this.#instantiate(mod, origin !== undefined, entry, profile);
     if (!run) return false;
     entry.run = run;
     const layout = entryLayout(mod);
+    if (entry.observer) {
+      entry.observer.inputs = layout?.frameInputs ?? 0;
+      entry.observer.outputs = layout?.frameOutputs ?? 0;
+    }
     if (profile) {
       if (edges) entry.edges = edges;
       else this.#regionEdges(entry);
@@ -1704,10 +1753,10 @@ export class PagedCpu {
   #compileRegion(origin, chunks, message, install, settled) {
     let ticket, active = true, delivered = false;
     const owner = chunks.get(origin);
-    function release() {
+    function release(rejected) {
       active = false;
       for (const region of chunks.values()) region.promotions.delete(job);
-      settled?.();
+      settled?.(rejected);
     }
     const job = { cancel() {
       if (!active) return;
@@ -1719,10 +1768,11 @@ export class PagedCpu {
       if (!active || delivered) return;
       delivered = true;
       const starts = result?.starts;
-      if (!result?.module || (message.callLoop
-        ? starts?.length !== 1 || (starts[0] !== message.entries[0] && starts[0] !== message.entries[1])
+      if (!result?.module || (message.callLoop || message.hotPath
+        ? starts?.length !== 1 || (starts[0] !== message.entries[0] &&
+          (!message.callLoop || starts[0] !== message.entries[1]))
         : !coversRegion(message.entries, starts))) {
-        release();
+        release(result);
         return;
       }
       this.#queue(origin, owner, {finish:() => {
@@ -1758,7 +1808,8 @@ export class PagedCpu {
     const request = {tier, entries, windows, edges, atomicEpoch:!!this.#env.epochAddress,
       maximum:this.#maximum, longMode:this.#longMode,
       shared:this.#options.soleThread ? false : this.#options.shared};
-    if (tier === "tier1" && chunks.size > 1 && chunks.get(origin).channel?.promote)
+    if (tier === "tier1" && (this.#options.pages?.hotPaths ||
+        (chunks.size > 1 && chunks.get(origin).channel?.promote)))
       request.advice = true;
     if (this.#baseline.pageRefs && !this.#options.soleThread) {
       const channels = Array.from(chunks.values(), region => region.channel);

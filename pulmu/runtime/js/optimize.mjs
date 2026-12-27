@@ -63,7 +63,7 @@ export function createPulmuOptimizer(module) {
         tier, shared, paged: true, relocate: true, deopt: true, hints, weights, advice, installed: installed?.map(at),
       });
     }
-    if (!wasm) return { unsupported: true };
+    if (!wasm) return { unsupported: true, ...(hotPath && {elapsed:performance.now()-start}) };
     const emitted = performance.now();
     const module = new WebAssembly.Module(wasm);
     const prepare = tier === 1;

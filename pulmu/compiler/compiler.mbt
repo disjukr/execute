@@ -315,22 +315,29 @@ pub fn compile(
   // A rejected path must leave the original bodies installed. Never
   // compile a generic region under a single-entry request.
   let requested = path_kind != 0
-  let route = if requested &&
+  let private_path = requested &&
     regional &&
     tier == 2 &&
     paged &&
     relocate &&
     deopt &&
-    sharing == 2 {
-    match path_kind {
-      1 if !session.image.long_mode =>
-        @trace.call_loop(product.entries, region_pages)
-      2 if weights is Some(rows) =>
-        @trace.hot_path(product.entries, region_pages, rows)
-      _ => None
-    }
+    sharing == 2
+  // Keep the closed PE32 layout eligible as an independent optimization.
+  // Other candidates use the same counter-driven selector on either ISA.
+  let closed = if private_path &&
+    (path_kind & 1) != 0 &&
+    !session.image.long_mode {
+    @trace.call_loop(product.entries, region_pages)
   } else {
     None
+  }
+  let route = if private_path &&
+    (path_kind & 2) != 0 &&
+    closed is None &&
+    weights is Some(rows) {
+    @trace.hot_path(product.entries, region_pages, rows)
+  } else {
+    closed
   }
   let blocks = match series {
     _ if requested =>
@@ -456,8 +463,8 @@ pub fn compile(
     @wasm.emit(
       blocks,
       maximum,
-      weights~,
-      advice~,
+      weights=if closed is Some(_) { None } else { weights },
+      advice=if closed is Some(_) { None } else { advice },
       x87~,
       region_order~,
       loop_edges=route.map(path => path.edges),

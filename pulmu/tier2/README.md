@@ -13,7 +13,24 @@ repeated crossing between two compiled regions, [PagedCpu](../runtime/js/paged.m
 can also [price a smaller path](trace/demand.mjs). A worker compiles
 the selected entries while the CPU continues on its installed code.
 
-An experimental loop-only policy uses the same sampled Tier 1 crossings
+The experimental `paths` policy on i386 and AMD64 uses a stable
+Tier 1 handoff and completed block counts. Its [path selector](trace/hot_path.mbt)
+starts at the observed entry and follows reachable successors using
+branch votes. A call can join the path if its frequency and likely
+savings justify its size. Each return checks the actual guest PC. A hot
+prefix can end at a committed instruction before an unsupported step or
+an unpredictable branch. The compiler checks the whole path budget at
+entry. Landing on the last instruction with exactly zero fuel takes
+precedence over the side exit. Other entries keep their original bindings.
+
+The selector has no floating point prerequisites. The backend can
+specialize x87, vector and memory operations that occur on the chosen
+path. The private worker charges estimated compilation, installation,
+delivery and recovery costs. Use the same build with the `worker`,
+`loop` and `paths` benchmark policies to check the actual return,
+including the cost of collecting block counts.
+
+The narrower `loop` policy uses sampled Tier 1 crossings
 without per-page promotion counters. The [call loop planner](trace/call_loop.mbt)
 follows a PE32 caller, a callee and a nested leaf through the observed
 block boundaries. If the second branch still lacks the target of a direct
