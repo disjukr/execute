@@ -1512,7 +1512,7 @@ export class PagedCpu {
     if (callLoop) message.callLoop = true;
     const crosses = counts ? Math.min(counts[0].visits, counts[1].visits) : 0;
     const pool = planning && (this.#candidates ??= new PathCandidates());
-    const pending = pool && pool.start(a, b, one, two, roots.length, crosses, evidence);
+    const pending = pool && pool.start(a, b, one, two, roots.length, crosses, evidence, roots);
     if (pool && !pending) return;
     if (pairCount) message.pairCount = pairCount;
     if (path) {
@@ -1591,6 +1591,7 @@ export class PagedCpu {
       }
       if (this.#measured && layout) layout.traceShape = proposal?.shape ?? pathShape(result.module, roots);
       if (!this.#installJoin(a, b, one, two, chunks, [head], result.module, result.wasmBytes, origin, [], true, layout, proposal)) return;
+      if (proposal) pool.covered(proposal.ends,proposal.shape.labels);
       // Only after the new body is callable can an overlapping prefix
       // release its private binding. A failed link leaves it intact.
       if (displaced) for (const old of displaced) {

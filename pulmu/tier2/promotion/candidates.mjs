@@ -30,47 +30,62 @@ export function pathShape(module, roots) {
   return {head:blocks[0].pc,blocks,labels,closed,spine};
 }
 
-// Keep only seed addresses, a size and the original observations.
-// Receiving a different result or seeing the same handoff again is not
-// a reason to resubmit. Only a change to an endpoint can wake a seed.
+// A stable transfer through an interior label can reveal another
+// owner, too. Subscribe only the seeds that used that label. Keep
+// addresses and bounded votes, never the old executable modules.
 export class PathCandidates {
   #records=new Set();
   #byPC=new Map();
   #pending=new Set();
   #changed=new Set();
+  #waiting=new Map();
 
-  #remove(seed) {
-    this.#records.delete(seed);
-    this.#changed.delete(seed);
-    for (const pc of [seed.a,seed.b]) {
+  #track(seed,labels) {
+    if (seed.labels) for (const pc of seed.labels) {
+      if (labels?.has(pc)) continue;
       const peers=this.#byPC.get(pc);
       peers.delete(seed);
       if (!peers.size) this.#byPC.delete(pc);
     }
+    if (labels) for (const pc of labels) {
+      if (seed.labels?.has(pc)) continue;
+      if (!this.#byPC.has(pc)) this.#byPC.set(pc,new Set());
+      this.#byPC.get(pc).add(seed);
+    }
+    seed.labels=labels;
+  }
+
+  #remove(seed) {
+    this.#records.delete(seed);
+    this.#waiting.delete(seed);
+    this.#changed.delete(seed);
+    this.#track(seed);
   }
 
   forget(base) {
-    for (const seed of this.#records)
-      if ((seed.a&-4096n)===base || (seed.b&-4096n)===base) this.#remove(seed);
+    for (const seed of this.#records) {
+      if (seed.waitingFor?.some(pc=>(pc&-4096n)===base)) {
+        this.#remove(seed);
+        continue;
+      }
+      for (const pc of seed.labels) if ((pc&-4096n)===base) {
+        this.#remove(seed);
+        break;
+      }
+    }
   }
 
   // Keep overlapping worker jobs bounded. The same transfer may
   // grow while its earlier translation is still running.
-  start(a,b,one,two,extent,crossings,rows) {
-    if (this.#pending.size>=16) return;
+  start(a,b,one,two,extent,crossings,rows,roots) {
     let seed;
     const prior=this.#byPC.get(a);
-    if (prior) for (const item of prior) if (item.a===b || item.b===b) {
+    if (prior) for (const item of prior) if ((item.a===a && item.b===b) || (item.a===b && item.b===a)) {
       seed=item;
       break;
     }
-    if (seed && (seed.attempts>=8 || seed.extent>=extent)) return;
-    let concurrent=0;
-    for (const job of this.#pending) {
-      if (job.seed===seed) {
-        if (++concurrent>=2 || job.extent>=extent) return;
-      } else if (job.one===one || job.one===two || job.two===one || job.two===two) return;
-    }
+    if (seed && (seed.attempts>=8 || seed.extent>extent ||
+        (seed.extent===extent && (!roots || roots.every(pc=>seed.labels.has(pc)))))) return;
     if (!seed) {
       if (this.#records.size>=64) {
         // Every pending request must still be reachable by its seed.
@@ -80,14 +95,35 @@ export class PathCandidates {
           break;
         }
       }
-      seed={a,b,extent,attempts:0,crossings:0,branches:new Map()};
+      seed={a,b,extent:0,attempts:0,crossings:0,branches:new Map()};
       this.#records.add(seed);
-      for (const pc of [a,b]) {
-        if (!this.#byPC.has(pc)) this.#byPC.set(pc,new Set());
-        this.#byPC.get(pc).add(seed);
+      this.#track(seed,new Set([a,b]));
+    }
+    // A different pair can use the same two owners. Losing its one
+    // nomination here would make selection depend on worker latency.
+    // Remember only the seed until a place opens up. The next attempt
+    // re-reads the owners, live counters and actual code generation.
+    this.#changed.delete(seed);
+    this.#waiting.delete(seed);
+    seed.waitingFor=roots;
+    let concurrent=0;
+    for (const job of this.#pending) {
+      if (job.seed===seed) {
+        if (++concurrent>=2) {
+          this.#waiting.set(seed,seed);
+          return;
+        }
+      } else if (job.one===one || job.one===two || job.two===one || job.two===two) {
+        this.#waiting.set(seed,job.seed);
+        return;
       }
     }
-    this.#changed.delete(seed);
+    if (this.#pending.size>=16) {
+      this.#waiting.set(seed,null);
+      return;
+    }
+    seed.waitingFor=undefined;
+    if (roots) this.#track(seed,new Set(roots));
     seed.crossings=Math.max(seed.crossings,crossings);
     // A baseline join may reset its counters just as a second arm
     // becomes available. Keep a bounded probability, not old readers.
@@ -102,7 +138,24 @@ export class PathCandidates {
     return job;
   }
 
-  finish(job) { this.#pending.delete(job); }
+  finish(job) {
+    if (!this.#pending.delete(job)) return;
+    for (const [seed,blocked] of this.#waiting) if (blocked===null || blocked===job.seed) {
+      this.#waiting.delete(seed);
+      this.#changed.add(seed);
+    }
+  }
+
+  // A job can incorporate more than the two observed endpoints. A
+  // first attempt waiting for that exact crossing is now redundant.
+  covered(ends,labels) {
+    for (const [pc,to] of ends) {
+      const group=this.#byPC.get(pc);
+      if (group) for (const seed of group)
+        if (!seed.attempts && ((seed.a===pc && seed.b===to) || (seed.b===pc && seed.a===to)) &&
+            seed.waitingFor?.every(label=>labels.has(label))) this.#remove(seed);
+    }
+  }
 
   get changed() { return this.#changed.size>0; }
 
@@ -120,6 +173,7 @@ export class PathCandidates {
     const changed=this.#changed;
     this.#changed=new Set();
     for (const seed of changed) {
+      if (!this.#records.has(seed)) continue;
       const {a,b}=seed;
       const one=pathSource(lookup(a)),two=pathSource(lookup(b));
       if (!one?.observer || !two?.observer || one===two || one.run===two.run ||
