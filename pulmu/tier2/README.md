@@ -23,17 +23,21 @@ changes. The [Wasm loop](../compiler/backend/wasm/call_loop.mbt)
 checks the budget for the primary path at its header. A second branch
 can stay in the same function if its blocks lead back to the caller.
 It checks the budget for each block and for the remaining caller code.
-Each return loads the actual address and checks it against the known
-continuations. Side exits keep the committed CPU state and use existing
-dispatch links.
+When removing the outer backedge yields a forward layout, the emitter
+can inline small shared leaves at each direct call. It keeps the original
+block indices for SSA and stack proofs. A return still reads the guest
+stack and tests the actual address against its own continuation. Other
+layouts use indexed branches. Side exits retain the committed CPU state
+and use existing dispatch links.
 
 Every incoming edge must agree on the stack displacement before the
 loop can reuse a private stack translation. A missing lease restores
 ordinary memory accesses and the flags needed by a faulting comparison.
-The [x87 emitter](../compiler/backend/wasm/x87.mbt) can carry binary32
-values and tag checks through a single incoming edge. It materializes
-the full register images for exits and discards those assumptions at
-joins and backedges.
+The [x87 emitter](../compiler/backend/wasm/x87.mbt) carries tag checks
+and known binary32 values down a single incoming edge. At joins and
+backedges a mask tracks the representation of each logical cell. Raw
+register access and every exit restore the 80-bit images, including
+cells left empty by a pop.
 
 **Handoff.** A promotion needs eligible observations and enough expected
 work to justify its cost. The dispatcher [samples the result](promotion/trial.mbt).
