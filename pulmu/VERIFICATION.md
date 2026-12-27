@@ -13,6 +13,7 @@
 - [SSE](../lib/tests/pulmu-sse.mjs)와 [BCD](../lib/tests/pulmu-decimal.mjs)도 하드웨어에서 얻은 기대값을 사용한다. [PE 체크포인트](../lib/tests/pulmu-checkpoints.mjs)는 참조 인터프리터와 공유하는 오류를 잡는다.
 - [DLL 팩 대조](../lib/tests/pulmu-dll-differential.mjs)는 배포 모듈의 각 진입점에서 짧은 예산과 긴 예산으로 Tier 0과 Tier 3을 참조 실행기와 비교한다.
 - [x87 하드웨어 대조](../lib/tests/pulmu-x87.mjs)는 두 ISA의 참조 실행기와 Tier 0~3을 별도로 검사한다.
+- `SSE and both VEX widths`는 SSE와 VEX.128·256을 섞은 두 JIT의 결과를 명령마다 대조한다. 두 ISA에서 MXCSR, YMM 상위 절반, 각 제수 레인의 예외 PC를 확인한다. `scalar SSE sequences`는 단정밀도·배정밀도에서 직전 결과 읽기, 쓰기 전 읽기, 같은 레지스터에 연속 쓰기와 부분 예산을 검사한다.
 - [내장 함수와 서비스](../lib/tests/pulmu-leaves.mjs), [브라우저 프로세스](../lib/tests/pulmu-browser-fixtures.mjs)는 패키지에서 실제 진입과 개수, 무효화를 확인한다.
 - [게임 구간 재생](bench/replay.mjs)의 `--checkpoints`로 짧은 예산과 분기 전후, 외부 쓰기 경계에서 네 티어와 참조 실행기의 128개 슬롯과 전체 페이지를 대조한다. [회귀 검사](../lib/tests/pulmu-replay.mjs)는 분할 접근과 예외, 혼합 티어, 재개 지점에 따른 AOT 구성도 확인한다.
 - [공통 경로](tier2/trace/hot_path.mbt)는 `Tier 2 follows either`, `a frequent prefix`, `prices individual nested callees`, `stable Tier 1 transfers`로 검사한다. 두 ISA에서 조건 분기의 양쪽 경로, 중첩 호출별 비용과 복귀 주소 변경, 연산 도중의 예외, 예산이 정확히 소진되는 마지막 분기를 비교한다.
