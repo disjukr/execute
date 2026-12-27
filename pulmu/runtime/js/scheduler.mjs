@@ -234,8 +234,7 @@ export function createPulmuCompiler(start, {
       const parallel = running;
       // Sustained page compilation gets one spare after several real
       // submissions. A one-off request still loads only one compiler.
-      if (awaitReady &&
-          ++slot.uses === 4 && running === pool.size && canGrow &&
+      if (++slot.uses === 4 && awaitReady && running === pool.size && canGrow &&
           pool.size < Math.min(available,maxWorkers,3)) {
         const standby = spawn();
         if (standby) releaseIdle(standby);
