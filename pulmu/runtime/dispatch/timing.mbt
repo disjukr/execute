@@ -9,6 +9,8 @@ let assessed : Array[(UInt64, @promotion.Trial)] = []
 ///|
 priv struct Timing {
   mut enabled : Bool
+  mut paths : Bool
+  mut window_start : Double
   mut price : Bool
   mut timer : DispatchTimer?
   mut start : Double
@@ -18,6 +20,8 @@ priv struct Timing {
 ///|
 let timing : Timing = {
   enabled: false,
+  paths: false,
+  window_start: -1.0,
   price: false,
   timer: None,
   start: -1.0,
@@ -26,8 +30,14 @@ let timing : Timing = {
 
 ///|
 #export_name("timing")
-pub fn configure_timing(enabled : Bool, price : Bool, sampling : Bool) -> Unit {
+pub fn configure_timing(
+  enabled : Bool,
+  price : Bool,
+  sampling : Bool,
+  paths : Bool,
+) -> Unit {
   timing.enabled = enabled
+  timing.paths = enabled && paths
   timing.price = price
   if sampling && plan.trace {
     timing.timer = Some({
@@ -58,15 +68,45 @@ pub fn promotion_estimate(pc : UInt64, savings : Bool) -> Double {
 ///|
 fn next_trial(old : Entry?, joined : Bool, tier : Int32) -> @promotion.Trial? {
   if joined {
-    return old.unwrap().trial
+    // A Tier 1 join changes the measured path before nomination.
+    let prior = old.unwrap().trial
+    return if prior is Some(t) && t.windows { None } else { prior }
   }
   if tier == 2 && old is Some({ tier: 1, trial: Some(t), .. }) {
     let rate = t.rate()
     if rate > 0.0 {
-      return Some(@promotion.Trial::new(rate))
+      return Some(@promotion.Trial::new(rate, windows=t.windows))
     }
   }
   None
+}
+
+///|
+/// At most one interval is open inside a runChain call. Its local
+/// start budget and PC cannot leak into a later CPU slice.
+#export_name("beginWindow")
+pub fn begin_window(slot : Int32, left : UInt64) -> Bool {
+  guard targets[slot] is Some({ trial: Some(t), .. }) && t.reserve() else {
+    // A normal refill recomputes fast dispatch eligibility.
+    links[slot * LINE + 5] = 0UL
+    return false
+  }
+  guard left >= @promotion.MIN_TIMED else { return false }
+  timing.window_start = clock()
+  true
+}
+
+///|
+#export_name("finishWindow")
+pub fn finish_window(slot : Int32, count : UInt64, own : UInt64) -> Unit {
+  guard targets[slot] is Some({ trial: Some(t), .. }) else { return }
+  t.window(count, own, clock() - timing.window_start)
+  if t.left == 0 {
+    if t.baseline > 0.0 && t.rate() > 0.0 {
+      assessed.push((links[slot * LINE], t))
+    }
+    links[slot * LINE + 5] = 0UL
+  }
 }
 
 ///|
@@ -92,6 +132,7 @@ pub fn begin_body(slot : Int32, budget : UInt64) -> Unit {
   }
   timing.start = if budget >= @promotion.MIN_TIMED &&
     entry.trial is Some(t) &&
+    !t.windows &&
     t.left > 0 {
     clock()
   } else {

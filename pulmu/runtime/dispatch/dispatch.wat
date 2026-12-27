@@ -23,6 +23,8 @@
   (import "engine" "account" (func $account (param i32 i64 i32)))
   (import "engine" "beginSamples" (func $beginSamples))
   (import "engine" "beginBody" (func $begin (param i32 i64)))
+  (import "engine" "beginWindow" (func $beginWindow (param i32 i64) (result i32)))
+  (import "engine" "finishWindow" (func $finishWindow (param i32 i64 i64)))
   (import "engine" "sampleEdge" (func $sample (param i32 i64 i64 i32 i64)))
   (import "engine" "miss" (func $miss (param i64 i64 i64)))
   (import "engine" "mayEnter" (func $mayEnter (param i64) (result i32)))
@@ -147,6 +149,7 @@
     (local $base i32) (local $slot i32) (local $p i32) (local $id i32)
     (local $left i64) (local $previous i64) (local $mapping i64) (local $n i64)
     (local $limit i32) (local $tick i32) (local $flags i32) (local $slice i64)
+    (local $head i64) (local $first i64) (local $own i64) (local $work i64)
     (if (i64.eqz (local.get $budget)) (then (return (i64.const 0))))
     (if (global.get $trace) (then (call $beginSamples)))
     (if (i64.ne (local.get $epoch) (global.get $lastEpoch))
@@ -188,11 +191,35 @@
                 (i64.extend_i32_u (i32.and (local.get $flags) (i32.const 16))))))
             (if (i32.ne (local.get $id) (i32.const -1))
               (then
+                ;; One clock pair per uninterrupted span of linked calls.
+                ;; PC identity survives link table collisions. Returning
+                ;; from this chain always drops an unfinished interval.
+                (if (i32.and (local.get $flags) (i32.const 64))
+                  (then
+                    (if (i64.eqz (local.get $first))
+                      (then
+                        (if (call $beginWindow (local.get $slot) (local.get $left))
+                          (then
+                            (local.set $head (local.get $pc))
+                            (local.set $first (local.get $left))
+                            (local.set $own (i64.const 0))))))))
                 (if (i32.and (local.get $flags) (i32.const 4))
                   (then (call $begin (local.get $slot) (local.get $slice))))
                 (local.set $n (call_indirect $targets (type $entry)
                   (local.get $frame) (i64.load $state offset=24 (local.get $p)) (local.get $epoch)
                   (i64.load $state offset=32 (local.get $p)) (local.get $slice) (local.get $id)))
+                (if (i32.and (local.get $flags) (i32.const 64))
+                  (then
+                    (if (i32.and (i64.ne (local.get $first) (i64.const 0))
+                          (i64.eq (local.get $head) (local.get $pc)))
+                      (then
+                        (local.set $own (i64.add (local.get $own) (local.get $n)))
+                        (local.set $work (i64.add (local.get $n)
+                          (i64.sub (local.get $first) (local.get $left))))
+                        (if (i64.ge_u (local.get $work) (i64.const 8192))
+                          (then
+                            (call $finishWindow (local.get $slot) (local.get $work) (local.get $own))
+                            (local.set $first (i64.const 0))))))))
                 (if (i32.and (local.get $flags) (i32.const 1))
                   (then
                     (block $charged

@@ -32,3 +32,42 @@ test "small savings cap the new threshold and never revive spent credit" {
   assert_eq(t.estimate(true), 0.0)
   assert_eq(t.price(7500000UL), 31500000UL)
 }
+
+///|
+test "only uninterrupted windows with enough work from this PC count" {
+  let t = @promotion.Trial::new(0.0, windows=true)
+  for _ in 0..<6 {
+    t.window(4096UL, 4096UL, 0.01)
+    t.window(65536UL, 8191UL, 0.01)
+    t.window(65536UL, 65536UL, 51.0)
+  }
+  assert_eq(t.rate(), 0.0)
+  for _ in 0..<5 {
+    assert_true(t.reserve())
+    t.window(65536UL, 8192UL, 1.024)
+  }
+  assert_eq(t.rate(), 15.625)
+  assert_false(t.reserve())
+  let short = @promotion.Trial::new(0.0, windows=true)
+  for _ in 0..<100 {
+    ignore(short.reserve())
+  }
+  assert_eq(short.left, 0)
+  assert_eq(short.rate(), 0.0)
+}
+
+///|
+test "a cold optimized body must still be slow on a second interval" {
+  let t = @promotion.Trial::new(15.625, windows=true)
+  for _ in 0..<9 {
+    assert_true(t.reserve())
+    t.window(65536UL, 65536UL, 4.096)
+  }
+  assert_eq(t.rate(), 0.0)
+  for _ in 0..<17 {
+    assert_true(t.reserve())
+    t.window(65536UL, 65536UL, 0.512)
+  }
+  assert_eq(t.rate(), 7.8125)
+  assert_eq(t.left, 0)
+}

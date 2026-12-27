@@ -385,13 +385,14 @@ export class PagedCpu {
     if (this.#offload && options.adaptiveBaseline && charge)
       this.#demand = new BaselineDemand(options.baselineStats, options.demandClock);
     this.#measured = !!(options.trace && options.sampleClock);
-    this.#timed = !!(this.#linked && this.#options.pages?.promotions && options.promotionClock !== false);
+    const paths = !!(this.#offload && options.pages?.hotPaths);
+    this.#timed = !!(this.#linked && (paths || options.pages?.promotions) && options.promotionClock !== false);
     this.#engine = bindEngine(options.execution ?? Compiler.execution(module), this.#env, {
       frame, shared, soleThread: options.soleThread, trace: options.trace, linked: this.#linked,
       heat: charge ? this.#charge.bind(this) : undefined,
       clock: this.#timed ? options.promotionClock ?? (() => performance.now()) : undefined,
       sample: this.#measured ? options.sampleClock : undefined,
-      price: this.#timed && options.promoteAfter === undefined,
+      paths, price: this.#timed && options.promoteAfter === undefined,
     });
     if (space.decodeControl) this.#engine.useDecodeCache(space.decodeControl);
     if (this.#linked && shared === VERSIONED_LOCKS && space.tagOffset && !options.soleThread)

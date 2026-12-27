@@ -88,6 +88,17 @@ pub fn sample_edge(
     e.samples_left = STABLE_SAMPLES
   }
   e.samples_left -= 1
+  if timing.paths &&
+    e.samples_left == STABLE_SAMPLES / 2 &&
+    from != to &&
+    e.tier == 1 &&
+    e.remaining == 0UL &&
+    e.trial is None {
+    // Start at the halfway point. A worker can return before a full
+    // slice has run after the final edge observation.
+    e.trial = Some(@promotion.Trial::new(0.0, windows=true))
+    links[slot * LINE + 5] = e.descriptor()
+  }
   if e.samples_left == 0 {
     e.stable = Some(to)
     if from != to {

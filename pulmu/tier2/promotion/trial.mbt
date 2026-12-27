@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// Compare only long executions of the same external PC. Tiny entries
-/// would measure the host clock itself. A limited number of calls also
-/// bounds the cost when a loop suddenly becomes a short path.
+/// Page promotions compare long invocations. A nominated private
+/// path can have many tiny invocations per loop. Compare windows of
+/// linked execution at the same PC so the clock stays off that edge.
 pub struct Trial {
   baseline : Double
   budget : UInt64
+  windows : Bool
+  priv mut first : Double
   priv mut goal : UInt64
   priv rates : Array[Double]
   priv mut skip : Int32
@@ -19,13 +21,25 @@ pub struct Trial {
 pub const MIN_TIMED = 8192UL
 
 ///|
-pub fn Trial::new(baseline : Double, budget~ : UInt64 = 0UL) -> Trial {
+pub fn Trial::new(
+  baseline : Double,
+  budget~ : UInt64 = 0UL,
+  windows~ : Bool = false,
+) -> Trial {
   {
     baseline,
     budget,
+    windows,
+    first: 0.0,
     goal: 0UL,
     rates: [],
-    skip: 2,
+    skip: if !windows {
+      2
+    } else if baseline > 0.0 {
+      4
+    } else {
+      0
+    },
     left: 64,
     retired: 0UL,
     ms: 0.0,
@@ -55,12 +69,62 @@ pub fn Trial::record(t : Trial, count : UInt64, elapsed : Double) -> Unit {
 }
 
 ///|
+/// Reserve an attempt before the first clock read. Even if a trap,
+/// a suspension or a different PC ends every chain, work stays bounded.
+pub fn Trial::reserve(t : Trial) -> Bool {
+  guard t.windows && t.left > 0 else { return false }
+  t.left -= 1
+  t.left > 0
+}
+
+///|
+/// Measure the complete interval, including intermediate dispatches.
+/// Reject windows dominated by unrelated work. A newly installed
+/// module has to lose twice, with a warm-up gap between the two runs.
+pub fn Trial::window(
+  t : Trial,
+  count : UInt64,
+  own : UInt64,
+  elapsed : Double,
+) -> Unit {
+  guard t.windows &&
+    t.left > 0 &&
+    count >= MIN_TIMED &&
+    own >= count >> 3 &&
+    own <= count &&
+    elapsed > 0.0 &&
+    elapsed < 50.0 else {
+    return
+  }
+  if t.skip > 0 {
+    t.skip -= 1
+    return
+  }
+  t.rates.push(elapsed * 1000000.0 / count.to_double())
+  if t.rates.length() == 5 {
+    if t.baseline > 0.0 && t.first == 0.0 {
+      t.rates.sort()
+      t.first = t.rates[2]
+      t.rates.clear()
+      t.skip = 12
+    } else {
+      t.left = 0
+    }
+  }
+}
+
+///|
 /// Require several independent windows before treating a rate as a
 /// reference. Ignore single stalls from GC, compilation and preemption.
 pub fn Trial::rate(t : Trial) -> Double {
   let n = t.rates.length()
   if n < 3 {
     return 0.0
+  }
+  if t.windows && t.baseline > 0.0 {
+    guard t.first > 0.0 && n == 5 else { return 0.0 }
+    t.rates.sort()
+    return t.first.min(t.rates[2])
   }
   t.rates.sort()
   t.rates[n / 2]
