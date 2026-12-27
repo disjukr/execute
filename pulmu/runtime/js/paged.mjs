@@ -1392,6 +1392,18 @@ export class PagedCpu {
     return {roots, starts, advice, weights, forecast};
   }
 
+  // Match the displacement in the caller's existing fetch window
+  // before sending a multi-page job. This is only a negative filter.
+  // The compiler must still decode the actual instruction stream and
+  // prove the direct call and both return sites.
+  #relativeCall(site, callee) {
+    const at = BigInt.asUintN(32, site - 5n);
+    const bytes = this.#regions.get(at & MASK)?.code, offset = Number(at & 4095n);
+    if (!bytes || offset + 5 > bytes.length) return false;
+    const delta = new DataView(bytes.buffer, bytes.byteOffset + offset + 1, 4).getInt32(0, true);
+    return delta === Number(BigInt.asIntN(32, callee - site));
+  }
+
   // A stable transfer between two large baselines can keep recurring
   // after they no longer fit a single baseline job. Send their entry
   // boundaries, not their state. The worker accepts only a closed path
@@ -1400,6 +1412,7 @@ export class PagedCpu {
     if (!this.#options.pages?.callLoops || !this.#offload || this.#longMode ||
         this.#options.soleThread || this.#options.shared !== VERSIONED_LOCKS ||
         one.tier !== 1 || (a & MASK) === (b & MASK) || !roots || roots.length > 128) return;
+    if (!this.#relativeCall(a, b) && !this.#relativeCall(b, a)) return;
     const chunks = new Map();
     for (const pc of roots) {
       const base = pc & MASK;
