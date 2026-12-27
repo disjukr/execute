@@ -203,17 +203,23 @@ fn Code::private_move(c : Code, index : Int32, size : Int32) -> Unit {
 /// Both address modes use the adapter's three-argument signature.
 /// A miss tail-calls the synchronized helper with unchanged inputs.
 /// PE32 can additionally consult the writer's low-address table.
-fn indexed_move(index : Int32, tags : Int32, slow : Int32, low : Bool) -> Code {
+fn indexed_move(
+  index : Int32,
+  tags : Int32,
+  slow : Int32,
+  low : Bool,
+  retry_low : Bool,
+) -> Code {
   let c = Code::new()
   let size = index & 3
   c.raw(b"\x01\x01\x7e\x02\x40")
   c.private_span(tags, Some(1 << size))
-  // A PE32 dword caller already probed the low index. A missing
+  // Only a failed field guard can skip the PE32 dword probe. A missing
   // entry can still be served by a full-address translation tag.
   // An AMD64 helper consumes its own translation before returning.
   // No later store can reuse a read-only entry, or vice versa.
   let rights = if low { 3 } else if index < 4 { 1 } else { 2 }
-  c.private_frame(tags, 3, 0, low && size != 2, rights~)
+  c.private_frame(tags, 3, 0, low && (size != 2 || retry_low), rights~)
   c.get(1)
   c.lit(4095UL)
   c.raw(b"\x83\x7c")
@@ -570,6 +576,139 @@ fn pair_loads(step : @ir.Step, ptr : Int32) -> (Int32, Int32)? {
 }
 
 ///|
+/// Keep the outer PE32 mask. A full-width address using the same
+/// register can disagree above 4 GiB or after a wrapped addition.
+/// Do not fold an intervening mask, segment term or scaled index.
+fn private_field(nodes : Array[@ir.Node], address : Int32) -> (Int32, Int32)? {
+  guard address >= @ir.SLOTS && nodes[address - @ir.SLOTS] is Bin(And, a, b) else {
+    return None
+  }
+  let id = if b >= @ir.SLOTS && nodes[b - @ir.SLOTS] is Literal(0xffffffffUL) {
+    a
+  } else if a >= @ir.SLOTS && nodes[a - @ir.SLOTS] is Literal(0xffffffffUL) {
+    b
+  } else {
+    return None
+  }
+  if id < @ir.PC {
+    return Some((id, 0))
+  }
+  guard id >= @ir.SLOTS else { return None }
+  let (base, delta) = match nodes[id - @ir.SLOTS] {
+    Bin(Add, a, b) if b >= @ir.SLOTS && nodes[b - @ir.SLOTS] is Literal(d) =>
+      (a, d)
+    Bin(Add, a, b) if a >= @ir.SLOTS && nodes[a - @ir.SLOTS] is Literal(d) =>
+      (b, d)
+    Bin(Sub, a, b) if b >= @ir.SLOTS && nodes[b - @ir.SLOTS] is Literal(d) =>
+      (a, 0UL - d)
+    _ => return None
+  }
+  if base >= @ir.PC {
+    return None
+  }
+  // Relative offsets are signed modulo 2^32. Restrict the plan to
+  // small fields even when a later check could cover a wider span.
+  let d = delta.to_int()
+  if d < -256 || d > 256 {
+    return None
+  }
+  Some((base, d))
+}
+
+///|
+/// Bind a range to an unchanged base only if at least two labels
+/// access it. A crossing span needs individual translations.
+fn Code::bind_fields(
+  c : Code,
+  blocks : Array[@cfg.Block],
+  dirty : FixedArray[Int32],
+) -> Unit {
+  let last = FixedArray::make(@ir.PC, -1)
+  let labels = FixedArray::make(@ir.PC, 0)
+  let uses = FixedArray::make(@ir.PC, 0)
+  let lower = FixedArray::make(@ir.PC, 256)
+  let upper = FixedArray::make(@ir.PC, -256)
+  let mut best = -1
+  for index, b in blocks {
+    for step in b.steps {
+      for n in step.nodes {
+        guard n is Check(a, 4, false, _) &&
+          private_field(step.nodes, a) is Some((reg, d)) &&
+          dirty[reg] == 0 else {
+          continue
+        }
+        if last[reg] != index {
+          labels[reg] += 1
+          last[reg] = index
+        }
+        uses[reg] += 1
+        lower[reg] = lower[reg].min(d)
+        upper[reg] = upper[reg].max(d + 4)
+        if labels[reg] >= 2 &&
+          uses[reg] >= 3 &&
+          (best < 0 || uses[reg] > uses[best]) {
+          best = reg
+        }
+      }
+    }
+  }
+  guard best >= 0 else { return }
+  let low = lower[best]
+  let high = upper[best]
+  c.fields = Some((best, low, high))
+}
+
+///|
+/// Only a PE32 address with the same projection and a certified
+/// offset can use this pointer. An SSA substitution gets its own check.
+fn Code::field_offset(c : Code, address : Int32, bytes : Int32) -> Int32? {
+  guard c.fields is Some((reg, low, high)) &&
+    c.aliases is None &&
+    c.constants is Some(nodes) &&
+    private_field(nodes, address) is Some((base, d)) &&
+    base == reg &&
+    d >= low &&
+    d + bytes <= high else {
+    return None
+  }
+  Some(d - low)
+}
+
+///|
+/// The pointer lives only in this activation. Revoking the private
+/// mapping lease forces every following field onto its precise path.
+fn Code::field_pointer(c : Code) -> Unit {
+  let (reg, low, high) = c.fields.unwrap()
+  let tags = c.epoch_global.to_int()
+  c.with_index(0x23, tags)
+  c.raw(b"\x45\x0d\x00")
+  c.get(FIELD_PTR)
+  c.raw(b"\x50\x04\x40")
+  c.with_index(0x23, tags + 1)
+  c.raw(b"\x50\x0d\x01")
+  c.value(reg)
+  if low != 0 {
+    c.lit(low.to_int64().reinterpret_as_uint64())
+    c.op(0x7c)
+  }
+  // Form the lowest covered PE32 address. A range wrapping at
+  // 4 GiB necessarily crosses the end of the first page.
+  c.raw(b"\xa7\xad")
+  c.tee(MOVE_ADDRESS)
+  c.lit(4095UL)
+  c.op(0x83)
+  c.lit((4096 - high + low).to_uint64())
+  c.raw(b"\x56\x0d\x01")
+  c.low_frame(tags + 1, FIELD_PTR, 1, address=MOVE_ADDRESS)
+  c.get(MOVE_ADDRESS)
+  c.lit(4095UL)
+  c.raw(b"\x83\x7c")
+  c.set(FIELD_PTR)
+  c.op(0x0b)
+  c.get(FIELD_PTR)
+}
+
+///|
 /// Reject a high segment base and a split in one test. A group of
 /// stack moves needs the same permissions on a single low page as an
 /// individual dword. The caller puts the guest address in MOVE_ADDRESS
@@ -600,22 +739,36 @@ fn Code::indexed_dword(
   store : Int32?,
   result : Int32,
 ) -> Unit {
-  c.value(a)
-  c.set(MOVE_ADDRESS)
+  let bound = c.field_offset(a, 4)
+  if bound is None {
+    c.value(a)
+    c.set(MOVE_ADDRESS)
+  }
   c.raw(b"\x02\x40\x02\x40")
-  c.indexed_span(4, STOP)
+  let offset = if bound is Some(d) {
+    c.field_pointer()
+    d
+  } else {
+    c.indexed_span(4, STOP)
+    0
+  }
   if store is Some(id) {
     c.value(id)
-    c.mem(0x3e, 0, 0)
+    c.mem(0x3e, 0, offset)
     c.lit(0UL)
     c.set(result)
   } else {
-    c.mem(0x35, 0, 0)
+    c.mem(0x35, 0, offset)
     c.set(c.slot(result))
   }
   c.lit(0UL)
   c.set(STOP)
   c.raw(b"\x0c\x01\x0b")
+  if bound is Some(_) {
+    // Construct the original guest address only on a miss.
+    c.value(a)
+    c.set(MOVE_ADDRESS)
+  }
 }
 
 ///|

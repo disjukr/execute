@@ -150,9 +150,17 @@ fn Code::step(
     // without publishing any state or replacing the containing module.
     if private_group && node is Check(a, bytes, false, write) {
       let ptr = @ir.SLOTS + i
-      self.value(a)
-      self.set(MOVE_ADDRESS)
-      self.indexed_span(bytes, TARGET)
+      if self.field_offset(a, bytes) is Some(offset) {
+        self.field_pointer()
+        if offset > 0 {
+          self.lit(offset.to_uint64())
+          self.op(0x7c)
+        }
+      } else {
+        self.value(a)
+        self.set(MOVE_ADDRESS)
+        self.indexed_span(bytes, TARGET)
+      }
       self.set(self.slot(ptr))
       if !write {
         self.read_group(step, ptr)
@@ -847,6 +855,9 @@ pub fn emit(
       entry_layout &&
       blocks.length() >= 4,
   )
+  if compact_moves && pe32 {
+    c.bind_fields(blocks, dirty)
+  }
   // Several checked blocks can share one short-slice exit. Keep it
   // outside both dispatch loops, next to the common register save.
   let checked = if short_access && blocks.length() > 1 {

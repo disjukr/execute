@@ -109,7 +109,10 @@ const MOVE_DELTA : Int32 = MOVE_TAG + 1
 const MOVE_ADDRESS : Int32 = MOVE_DELTA + 1
 
 ///|
-const VALUE : Int32 = MOVE_ADDRESS + 1
+const FIELD_PTR : Int32 = MOVE_ADDRESS + 1
+
+///|
+const VALUE : Int32 = FIELD_PTR + 1
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

@@ -951,6 +951,19 @@ body. That body cannot renew the lease. A later invocation starts
 without local proofs, even if it observes the same guest PC or virtual
 page. Checks for a change to executable code remain independent.
 
+A wide PE32 baseline can bind one range of dword fields to a stack or
+object register that no label in the body writes. The compiler requires
+at least three checks across two or more labels with the same 32-bit
+address mask. It checks the whole range on the first field access,
+even after direct entry into a later label.
+The index must certify a private, readable and writable data page.
+Later accesses use the saved pointer and a constant displacement while
+`leaseTags` is live. If the range spans pages or wraps, each field
+takes its own checked path. Merely entering a label never grants
+access to a field outside the validated range.
+A failed check recomputes the original guest address so that the
+first failing instruction reports its own fault.
+
 Baseline loops may retain a versioned stripe across ordinary stores
 and sample reads of another stripe without waiting. Several independently
 entered blocks can share one observed Tier 1 module. The compiler tracks

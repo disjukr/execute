@@ -24,6 +24,7 @@ priv struct Code {
   stripes : StripePlan
   probe : Bool
   mut bank : Int32
+  mut fields : (Int32, Int32, Int32)?
   relocate : (UInt64, Bool)?
   mut held : Bool
   // Every path through the current block already acquired the record
@@ -95,6 +96,7 @@ fn Code::new(
     stripes,
     probe,
     bank: 0,
+    fields: None,
     relocate,
     held: false,
     pinned: false,
@@ -478,7 +480,15 @@ fn Code::finish(
       if refs[index] < 0 {
         refs[index] = imported + start + helpers.length()
         let tags = self.epoch_global.to_int()
-        helpers.push(indexed_move(index, tags, move_ids[index], low))
+        helpers.push(
+          indexed_move(
+            index,
+            tags,
+            move_ids[index],
+            low,
+            self.fields is Some(_),
+          ),
+        )
       }
       self.bytes[offset] = refs[index].to_byte()
     }

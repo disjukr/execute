@@ -133,6 +133,76 @@ test "local IDs grow beyond a single LEB without changing the parameter ABI" {
 }
 
 ///|
+test "a bound PE32 field needs the same base on every incoming path" {
+  let reg = @ir.SP
+  let s = @ir.SLOTS
+  let nodes : Array[@ir.Node] = [
+    Literal(0xffffffffUL),
+    Literal(0xfffffffcUL),
+    Bin(Add, 1, s + 1),
+    Bin(And, s + 2, s),
+    Bin(Add, s + 3, s + 1),
+    Bin(Add, 1, reg),
+    Bin(And, s, reg),
+    Bin(And, s + 4, s),
+  ]
+  assert_eq(private_field(nodes, s + 3), Some((1, -4)))
+  assert_true(private_field(nodes, s + 2) is None)
+  assert_true(private_field(nodes, s + 4) is None)
+  assert_true(private_field(nodes, s + 5) is None)
+  assert_true(private_field(nodes, reg) is None)
+  assert_eq(private_field(nodes, s + 6), Some((reg, 0)))
+  assert_true(private_field(nodes, s + 7) is None)
+  // Two adjacent loads in a single label do not establish reuse.
+  let image = @ir.Image::new(
+    b"\x8b\x04\x24\x8b\x54\x24\x04\x89\x44\x24\x08\x89\xfc",
+    0UL,
+    long_mode=false,
+  )
+  let blocks : Array[@cfg.Block] = [
+    {
+      pc: 0UL,
+      root: true,
+      steps: [image.step(0UL), image.step(3UL)],
+      successors: [7UL],
+    },
+    { pc: 7UL, root: true, steps: [image.step(7UL)], successors: [], },
+  ]
+  let (blocks, _, _) = @baseline.prepare_region(
+    blocks,
+    image,
+    None,
+    flat_data=true,
+  )
+  let c = Code::new(compact=true, short_access=true, paged=true)
+  let writes = c.plan_slots(blocks, sparse=false, profile=None)
+  c.bind_fields([blocks[0]], writes)
+  assert_true(c.fields is None)
+  c.bind_fields(blocks, writes)
+  assert_eq(c.fields, Some((reg, 0, 12)))
+  // Rebinding and wide accesses cannot extend a proof after the plan.
+  c.constants = Some(nodes)
+  assert_eq(c.field_offset(s + 6, 4), Some(0))
+  assert_true(c.field_offset(s + 6, 16) is None)
+  assert_true(c.field_offset(s + 3, 4) is None)
+  assert_true(c.field_offset(reg, 4) is None)
+  c.aliases = Some(FixedArray::make(nodes.length(), 0))
+  assert_true(c.field_offset(s + 6, 4) is None)
+  // An alternate entry assigning ESP makes the activation-wide
+  // assumption invalid even if the ordinary path skips that label.
+  blocks.push({
+    pc: 11UL,
+    root: true,
+    steps: [image.step(11UL)],
+    successors: [7UL],
+  })
+  let other = Code::new(compact=true, short_access=true, paged=true)
+  let changed = other.plan_slots(blocks, sparse=false, profile=None)
+  other.bind_fields(blocks, changed)
+  assert_true(other.fields is None)
+}
+
+///|
 test "frame placement excludes PC and values written on a self edge" {
   // Read RAX three times, write RCX twice, then loop copying RBX to RDX.
   let image = @ir.Image::new(
