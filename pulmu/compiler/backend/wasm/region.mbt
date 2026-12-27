@@ -27,6 +27,9 @@ fn Code::step(
   span~ : (Int32, Int32)? = None,
   looping~ : Bool = false,
 ) -> Unit {
+  if self.stack_fields is Some((offsets, low, high)) {
+    self.fields = offsets.get(step.pc).map(d => (@ir.SP, low - d, high - d))
+  }
   self.single_page = single
   self.vector_count = 0
   self.held = owned
@@ -861,7 +864,7 @@ pub fn emit(
       entry_layout &&
       blocks.length() >= 4,
   )
-  if compact_moves && pe32 {
+  if compact_moves && pe32 && !(traced && c.bind_stack(blocks)) {
     c.bind_fields(blocks, dirty)
   }
   // Several checked blocks can share one short-slice exit. Keep it

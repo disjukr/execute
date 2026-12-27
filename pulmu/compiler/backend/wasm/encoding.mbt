@@ -25,6 +25,7 @@ priv struct Code {
   probe : Bool
   mut bank : Int32
   mut fields : (Int32, Int32, Int32)?
+  mut stack_fields : (Map[UInt64, Int32], Int32, Int32)?
   relocate : (UInt64, Bool)?
   mut held : Bool
   // Every path through the current block already acquired the record
@@ -97,6 +98,7 @@ fn Code::new(
     probe,
     bank: 0,
     fields: None,
+    stack_fields: None,
     relocate,
     held: false,
     pinned: false,
@@ -486,7 +488,7 @@ fn Code::finish(
             tags,
             move_ids[index],
             low,
-            self.fields is Some(_),
+            self.fields is Some(_) || self.stack_fields is Some(_),
           ),
         )
       }
