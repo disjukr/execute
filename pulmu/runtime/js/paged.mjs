@@ -1492,7 +1492,22 @@ export class PagedCpu {
       // interior entry points retain their exact baseline bindings.
       const head = BigInt.asUintN(this.#longMode ? 64 : 32, origin + result.starts[0]);
       const begin = (path || this.#paths) && performance.now();
-      if (!this.#installJoin(a, b, one, two, chunks, [head], result.module, result.wasmBytes, origin, [], true)) return;
+      let layout;
+      if (path && !callLoop) {
+        // The endpoint counters belong to these exact unmodified
+        // bindings. Treat wrapped evidence as stale, never as a gain.
+        const [first,second] = path.selected;
+        const used = (observer,row) => Number(observer.read(row.index)&0xffffffffn)-row.visits;
+        const spent = Math.min(used(one.observer,first),used(two.observer,second));
+        const before = one.observer.inputs + one.observer.outputs + two.observer.inputs + two.observer.outputs;
+        layout = entryLayout(result.module);
+        const compileMs = result.compileMs ?? result.elapsed;
+        if (!this.#pathDemand.install(path,before,layout,compileMs,spent)) {
+          this.#pathDemand.settle(compileMs,0,performance.now()-launched,path.blocks);
+          return;
+        }
+      }
+      if (!this.#installJoin(a, b, one, two, chunks, [head], result.module, result.wasmBytes, origin, [], true, layout)) return;
       ++this.#joinsInstalled;
       this.#joinCompileMs += result.elapsed ?? 0;
       if (path) {
@@ -1620,7 +1635,7 @@ export class PagedCpu {
     this.#installJoin(a, b, one, two, chunks, blocks, mod, bytes.length);
   }
 
-  #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges, path = false) {
+  #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges, path = false, layout) {
     const tier = path ? 2 : one.tier;
     const installed = this.#options.onInstall && performance.now();
     const entry = path ? {tier, rank:tier, path:true, baselines:new Map()} : {tier, rank:tier, blocks, origin};
@@ -1629,7 +1644,7 @@ export class PagedCpu {
     const run = this.#instantiate(mod, origin !== undefined, entry, profile);
     if (!run) return false;
     entry.run = run;
-    const layout = entryLayout(mod);
+    layout ??= entryLayout(mod);
     if (entry.observer) {
       entry.observer.inputs = layout?.frameInputs ?? 0;
       entry.observer.outputs = layout?.frameOutputs ?? 0;

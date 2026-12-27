@@ -6,6 +6,7 @@ export class TransferDemand {
   #unit = 0.233;
   #penalty = 0;
   #delay = 0;
+  #link = 0.1;
 
   forecast(first, second, rows) {
     const crossings = Math.min(first.visits, second.visits);
@@ -43,20 +44,36 @@ export class TransferDemand {
     const bias = row => row.branch ? Math.max(row.branch-row.visits,2*row.visits-row.branch)/row.visits : 1;
     const hit = bias(first) * bias(second);
     const checks = Math.min(2, first.word >>> 20 & 15, second.word >>> 20 & 15);
-    const boundary = 23 + Math.min(16,slots) + 4*checks;
+    slots = Math.min(16,slots);
+    const boundary = 23 + slots + 4*checks;
     const remaining = Math.min(262144,crossings*3);
     const savedMs = remaining * (hit*boundary - (1-hit)*23) * 1e-6;
     // At most 32 reachable blocks are emitted. Time during which the
     // old body stayed live reduces the horizon for recouping this cost.
     const blocks = Math.min(32,selected.length);
-    const costMs = this.#unit * Math.sqrt(blocks) + this.#penalty + this.#delay;
+    const penalty = this.#penalty + this.#delay;
+    const costMs = this.#unit * Math.sqrt(blocks) + penalty;
     this.#penalty *= 0.875;
     this.#delay *= 0.875;
-    if (savedMs>costMs) return {selected, blocks, forecast:{costMs,savedMs}};
+    if (savedMs>costMs) return {selected, blocks, hit, remaining, slots, checks, penalty, forecast:{costMs,savedMs}};
+  }
+
+  // Reprice the actual prologue and epilogue before changing the
+  // binding. The driver can keep executing both baselines while the
+  // job is queued. Do not spend that part of the forecast twice.
+  install(plan, before, after, compileMs, spent) {
+    if (!after || !Number.isFinite(before) || !(spent>=0)) return false;
+    const remaining = Math.max(0,plan.remaining-spent);
+    const slots = Math.min(plan.slots,before-after.frameInputs-after.frameOutputs);
+    const credit = plan.hit*(23+slots+4*plan.checks) - (1-plan.hit)*23;
+    const savedMs = remaining * credit * 1e-6;
+    const costMs = compileMs === undefined ? plan.forecast.costMs : compileMs + this.#link + plan.penalty;
+    return savedMs > costMs;
   }
 
   settle(compileMs, installMs, elapsed, count) {
     this.complete(compileMs, installMs, count);
+    if (installMs>0 && Number.isFinite(installMs)) this.#link = (this.#link*7 + Math.min(1,installMs))/8;
     const delay = Math.max(0,elapsed-(compileMs||0)-installMs);
     this.#delay = this.#delay*0.875 + Math.min(4,delay)*0.125;
   }
