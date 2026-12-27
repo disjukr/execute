@@ -27,7 +27,7 @@ function main() {
       "--promote-after N adds matched worker runs with and without Tier 2, using synchronous replies.\n"+
       "--hot-path trains on completed Tier 1 blocks, then compares the same page bodies with one entry replaced.\n"+
       "--loop-profile uses Tier 1 public entry points from pulmu.json. Pass the callee and return PC in decimal or hex.\n"+
-      "--early-body ID adds a private path from a previous Tier 1 callee in the same profile. Skip segments without one.\n"+
+      "--early-body ID also checks a previous path alone and alongside the larger loop. Skip segments without one.\n"+
       "--loop-repeats N also times complete trips without intervening external writes. Repeat each round N times.\n"+
       "--checkpoints compares every CPU slot and data page after short budgets and transfers.\n"+
       "Reports include local addresses when --transfers is on. Keep captures private.");

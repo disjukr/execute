@@ -88,7 +88,10 @@ function compilePair(module,part,maximum,groups,early) {
   const plans=[pages([callee,caller]),pages([loop,rest,caller])];
   if (early) {
     const other={...caller,starts:caller.starts.filter(x=>x!==Number(site-caller.base))};
-    plans.push(pages([early,callee,other]));
+    // A return through an interior side exit can still visit the
+    // prefix even after the larger body owns the callee. Compare
+    // both bindings at once without changing either translation.
+    plans.push(pages([early,callee,other]),pages([loop,early,rest,other]));
   }
   return plans;
 }
@@ -115,7 +118,7 @@ export function earlyEntry(module,part,maximum,groups,rows) {
 
 export function loopVariants(module,groups,earlier) {
   const cache=new WeakMap();
-  return (earlier?["region","loop","early"]:["region","loop"]).map((name,index)=>({
+  return (earlier?["region","loop","early","overlap"]:["region","loop"]).map((name,index)=>({
     name,head:groups[0][0],site:groups[1][0],
     prepare(part,maximum) {
       if (!cache.has(part)) cache.set(part,compilePair(module,part,maximum,groups,earlier?.get(part)));
