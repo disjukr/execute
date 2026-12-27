@@ -27,7 +27,7 @@ const {module,sha256}=recordingCompiler(values.runtime);
 const runtime=Compiler.execution(module);
 const pc=0x140001000n;
 const kinds=values.jit ? ["dispatch","bridge","pair","region"] :
-  ["dispatch","direct","tail","carry","live"];
+  ["dispatch","table","direct","table-tail","tail","carry","live"];
 
 // An ordinary entry f retires one instruction. A linked entry g has an
 // exclusive predecessor. A tail call returns their combined count. The
@@ -35,7 +35,11 @@ const kinds=values.jit ? ["dispatch","bridge","pair","region"] :
 function wat(mode,front) {
   const link=front && mode!=="dispatch";
   const live=mode==="live",carry=live || mode==="carry";
-  const imports=link?'(import "env" "next" (func $next (type $entry)))':'';
+  const table=mode==="table" || mode==="table-tail";
+  const regular=mode==="direct" || mode==="table";
+  const imports=!link ? "" : table
+    ? '(import "env" "targets" (table $targets 1 funcref))'
+    : '(import "env" "next" (func $next (type $entry)))';
   function body(name,paired=false) {
     const get=paired&&live?'(local.get $arg)':'(i64.load offset=8 (local.get $frame))';
     const flush=`(i64.store offset=8 (local.get $frame) (local.get $v))
@@ -43,8 +47,11 @@ function wat(mode,front) {
         (i64.store offset=${STOP*8} (local.get $frame) (i64.extend_i32_u (i64.gt_u (local.get $fuel) (i64.const 1))))`;
     const args=`(local.get $frame) (local.get $base) (local.get $epoch) ${live?'(local.get $v)':'(i64.const 0)'}
           (i64.sub (local.get $fuel) (i64.const 1))`;
-    const forward=mode==="direct" ?
-      `(return (i64.add (i64.const 1) (call $next ${args})))` : `(return_call $next ${args})`;
+    const call=regular ? "call" : "return_call";
+    const invoke=table
+      ? `(${call}_indirect $targets (type $entry) ${args} (i32.const 0))`
+      : `(${call} $next ${args})`;
+    const forward=regular ? `(return (i64.add (i64.const 1) ${invoke}))` : invoke;
     return `(func (export "${name}") (type $entry)
       (param $frame i64) (param $base i64) (param $epoch i64) (param $arg i64) (param $fuel i64) (result i64)
       (local $v i64) (local $to i64)
@@ -60,7 +67,7 @@ function wat(mode,front) {
           ${carry&&!live?'(i64.store offset=8 (local.get $frame) (local.get $v))':''}
           ${forward}))`:''}
       ${!link||carry?flush:''}
-      (i64.const ${paired&&mode!=="direct"?2:1}))`;
+      (i64.const ${paired&&!regular?2:1}))`;
   }
   return `(module (type $entry (func (param i64 i64 i64 i64 i64) (result i64)))
     (import "env" "memory" (memory i64 1 1 shared))
@@ -158,16 +165,27 @@ function build(mode,n) {
   const cpu=bindEngine(runtime,env,{shared:2,trace:values.verify});
   const valid=new WebAssembly.Global({value:"i32",mutable:true},1);
   w[256]=1n;
+  const bindings=[];
   let shape;
   if(values.jit) shape=installJit(mode,n,cpu,env,valid);
   else {
+    // A table can replace one successor without rebuilding either JIT
+    // body. Use the same validation and stores as the direct variants.
+    const indirect=mode==="table" || mode==="table-tail";
     let next;
     for(let i=n-1;i>=0;--i) {
       const addr=pc+BigInt(2*i);
       // A distinct custom section keeps each site a separate Wasm module.
       const bytes=Buffer.concat([variant(mode,!(i&1)),Buffer.from([0,3,1,65,i])]);
       const target=pc+BigInt((2*i+2)%(2*n));
-      const instance=new WebAssembly.Instance(new WebAssembly.Module(bytes),{env:{...env,next,valid,pc:addr,target}});
+      const targets=indirect && !(i&1)
+        ? new WebAssembly.Table({element:"anyfunc",initial:1}) : undefined;
+      if(targets) {
+        targets.set(0,next);
+        bindings.push([targets,next]);
+      }
+      const instance=new WebAssembly.Instance(new WebAssembly.Module(bytes),
+        {env:{...env,next,targets,valid,pc:addr,target}});
       const {f,g}=instance.exports;
       next=g;
       if(i===n-1) cpu.linkPage(pc,1n,f,0,0);
@@ -190,6 +208,7 @@ function build(mode,n) {
     for(const budget of new Set([1n,2n,3n,7n,4096n,BigInt(n)])) {
       const rcx=budget===BigInt(n)?budget:10000n;
       valid.value=use;
+      for(const [table,target] of bindings) table.set(0,use ? target : null);
       w[1]=rcx;
       w[PC]=pc;
       w[256]=epoch;

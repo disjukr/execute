@@ -312,8 +312,10 @@ node dev/bench-pulmu-links.mjs --runtime build/pulmu-process --jit > build/links
 This V8 experiment needs `wat2wasm`. It runs the packaged dispatcher with
 2 to 64 separate Wasm modules. Each implements one AMD64 `LOOP`. Every
 other edge has a known successor. The control returns to the dispatcher
-after each instruction. The next two variants use an imported call or
-`return_call`, saving the full state required by the example. `carry`
+after each instruction. Four variants compare table lookup (`table`,
+`table-tail`) and an imported successor (`direct`, `tail`) with ordinary
+and tail calls. All four save the same state. An invalid table link
+contains a null function reference until reinstallation. `carry`
 skips the intermediate PC and stop reason stores. `live` also passes RCX
 in the spare argument of the dedicated successor entry. All external
 entries keep the common five-argument ABI.

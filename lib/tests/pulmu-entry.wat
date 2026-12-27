@@ -3,6 +3,25 @@
 ;; the PC in slot 5. No decoder or compiler is involved in link tests.
 (module
   (import "env" "memory" (memory i64 0 262144 shared))
+  ;; A nonzero argument is a direct edge. A zero argument returns to
+  ;; the dynamic PC in slot 5. Slot 6 can request an epoch change
+  ;; exactly after a chosen instruction in the middle of a chain.
+  (func (export "edge") (param $frame i64) (param $origin i64) (param $epoch i64)
+      (param $arg i64) (param $budget i64) (result i64)
+    (local $n i64)
+    (local.set $n (i64.add (i64.load (local.get $frame)) (i64.const 1)))
+    (i64.store (local.get $frame) (local.get $n))
+    (i64.store offset=8 (local.get $frame) (local.get $origin))
+    (i64.store offset=16 (local.get $frame) (local.get $epoch))
+    (i64.store offset=24 (local.get $frame) (local.get $arg))
+    (i64.store offset=32 (local.get $frame) (local.get $budget))
+    (i64.store offset=128 (local.get $frame)
+      (select (i64.load offset=40 (local.get $frame)) (local.get $arg) (i64.eqz (local.get $arg))))
+    (if (i64.eq (local.get $n) (i64.load offset=48 (local.get $frame)))
+      (then (i64.atomic.store (i64.const 2048) (i64.add (local.get $epoch) (i64.const 1)))))
+    (i64.store offset=992 (local.get $frame)
+      (i64.extend_i32_u (i64.gt_u (local.get $budget) (i64.const 1))))
+    (i64.const 1))
   (func (export "f") (param $frame i64) (param $origin i64) (param $epoch i64)
       (param $arg i64) (param $budget i64) (result i64)
     (i64.store (local.get $frame) (i64.add (i64.load (local.get $frame)) (i64.const 1)))
