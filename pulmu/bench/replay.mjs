@@ -492,7 +492,11 @@ export function replay(module, sample, {
     if (loopRepeats) {
       const variants=ids.filter(id=>id.prepare).map(id=>({
         id:paths.get(part) ? {...id,head:paths.get(part).head,site:paths.get(part).site} : id,
-        cpu:bind(module,part,wide,id,desc,false,memory,observed),
+        // Repeated samples can reach the normal Tier 1 join threshold
+        // and replace the control halfway through a timing run. Both
+        // plans already have their entries. Keep the dynamic policy
+        // for the full replay and any required guard repair.
+        cpu:bind(module,part,wide,id,desc,false,memory,false),
       }));
       row.loopWindow=timeLoop(part,reference,variants,rounds,loopRepeats);
     }
