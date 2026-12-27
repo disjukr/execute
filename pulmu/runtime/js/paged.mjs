@@ -904,11 +904,12 @@ export class PagedCpu {
     if (!this.#canClaim(previous, entry) || this.#hostBlock(start, base, region)) return false;
     if (entry.tier === 2 && previous?.tier === 1) {
       // Page validation still covers the baseline's dependencies.
-      // Bound templates also need the exact original private arguments.
+      // Templates need the original private arguments. A joined body
+      // can be anchored on a different page even at the same offset.
       const baseline = previous.bound ? {
         run:previous.run, origin:this.#engine.boundValue(base,start,true),
         arg:this.#engine.boundValue(base,start,false),
-      } : previous.run;
+      } : baselineBinding(previous, base);
       (entry.baselines ??= new Map()).set(start, baseline);
       // The retained entry keeps its own counters alive. Releasing
       // the last recovery binding also releases its reader.
