@@ -8,6 +8,7 @@ priv struct Spill {
   index : Int32
   scale : Int32
   displacement : UInt64
+  masked : Bool
   advance : UInt64
   width : Int32
 }
@@ -31,15 +32,16 @@ fn spill(s : @ir.Step) -> Spill? {
     }
   }
   guard operand is Some(a) else { return None }
-  let (base, index, scale, displacement) = if a >= @ir.SLOTS &&
-    s.nodes[a - @ir.SLOTS] is Bin(Sub, reg, k) &&
+  let input = before_address_mask(s, a)
+  let (base, index, scale, displacement) = if input >= @ir.SLOTS &&
+    s.nodes[input - @ir.SLOTS] is Bin(Sub, reg, k) &&
     reg == @ir.SP &&
     k >= @ir.SLOTS &&
     s.nodes[k - @ir.SLOTS] is Literal(d) &&
     d == width.to_uint64() {
     (reg, -1, 0, 0UL - d)
   } else {
-    guard address_terms(s, a) is Some(terms) else { return None }
+    guard address_terms(s, input) is Some(terms) else { return None }
     terms
   }
   let mut advance = 0UL
@@ -52,7 +54,12 @@ fn spill(s : @ir.Step) -> Spill? {
     }
     advance = displacement
   }
-  Some({ base, index, scale, displacement, advance, width, })
+  // A pair of PE32 dword stores already has two cheap inlined
+  // accesses. Reserve the range check for longer stack spills.
+  if input != a && advance == 0UL {
+    return None
+  }
+  Some({ base, index, scale, displacement, masked: input != a, advance, width, })
 }
 
 ///|
@@ -71,13 +78,15 @@ fn covered_stores(
   let offsets = [0]
   for j = start + 1; j < steps.length(); j = j + 1 {
     let step = steps[j]
-    if between_fields(step) &&
+    if !first.masked &&
+      between_fields(step) &&
       !step.writes.any(p => p.0 == first.base || p.0 == first.index) {
       continue
     }
     guard spill(step) is Some(next) &&
       next.base == first.base &&
       next.index == first.index &&
+      next.masked == first.masked &&
       next.scale == first.scale else {
       break
     }
@@ -106,7 +115,9 @@ fn covered_stores(
     }
     offsets.push(delta.to_int())
   }
-  guard offsets.length() > 1 else { return None }
+  guard offsets.length() > (if first.masked { 2 } else { 1 }) else {
+    return None
+  }
   let end = start + offsets.length()
   let nodes : Array[@ir.Node] = [
     Literal(first.displacement + low.to_int64().reinterpret_as_uint64()),
@@ -121,6 +132,13 @@ fn covered_stores(
       index = @ir.SLOTS + 3
     }
     nodes.push(Bin(Add, address, index))
+    address = @ir.SLOTS + nodes.length() - 1
+  }
+  if first.masked {
+    // Check the lowest address after applying the guest's wrap. The
+    // one-page guard rejects a group straddling either end of PE32.
+    nodes.push(Literal(0xffffffffUL))
+    nodes.push(Bin(And, address, @ir.SLOTS + nodes.length() - 1))
     address = @ir.SLOTS + nodes.length() - 1
   }
   let check = @ir.SLOTS + nodes.length()

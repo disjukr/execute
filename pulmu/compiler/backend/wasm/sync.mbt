@@ -468,6 +468,16 @@ fn Code::end_sample(
 }
 
 ///|
+fn Code::read_group(self : Code, step : @ir.Step, ptr : Int32) -> Unit {
+  for i, n in step.nodes {
+    if n is Load(_, offset, bytes) {
+      self.scalar_load(ptr, offset, bytes)
+      self.set(self.slot(@ir.SLOTS + i))
+    }
+  }
+}
+
+///|
 /// Validate one read-only interval, preserving the original widths and
 /// order. No result escapes before the final generation check.
 fn Code::sample_group(
@@ -476,15 +486,7 @@ fn Code::sample_group(
   ptr : Int32,
   repeat~ : Bool = false,
 ) -> Unit {
-  fn read() -> Unit {
-    for i, n in step.nodes {
-      if n is Load(_, offset, bytes) {
-        self.scalar_load(ptr, offset, bytes)
-        self.set(self.slot(@ir.SLOTS + i))
-      }
-    }
-  }
-  self.sample_values(ptr, repeat, read)
+  self.sample_values(ptr, repeat, () => self.read_group(step, ptr))
 }
 
 ///|

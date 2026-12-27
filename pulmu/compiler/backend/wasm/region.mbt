@@ -18,6 +18,7 @@ fn Code::step(
   single~ : Array[Int32]? = None,
   grouped_reads~ : Bool = false,
   grouped_stores~ : Bool = false,
+  private_group~ : Bool = false,
   saved~ : Int32 = -1,
   cycle~ : @optimize.Cycle? = None,
   flags~ : @optimize.ExitFlags? = None,
@@ -141,6 +142,22 @@ fn Code::step(
     if cycle is Some(_) && node is Check(_, _, _, true) {
       self.get(SAVED_PTR)
       self.set(self.slot(@ir.SLOTS + i))
+      i += 1
+      continue
+    }
+    // A private group has exactly one check before its loads or
+    // stores. A failed probe branches to the untouched scalar sequence
+    // without publishing any state or replacing the containing module.
+    if private_group && node is Check(a, bytes, false, write) {
+      let ptr = @ir.SLOTS + i
+      self.value(a)
+      self.set(MOVE_ADDRESS)
+      self.indexed_span(bytes, TARGET)
+      self.set(self.slot(ptr))
+      if !write {
+        self.read_group(step, ptr)
+        sampled = true
+      }
       i += 1
       continue
     }
@@ -330,7 +347,7 @@ fn Code::step(
       }
     }
   } else {
-    if self.shared && !self.held && !step.stores.is_empty() {
+    if !private_group && self.shared && !self.held && !step.stores.is_empty() {
       self.acquire(step.stores[0].address)
     }
     if !self.store_pair(step.stores) {
@@ -338,7 +355,10 @@ fn Code::step(
         self.store(store)
       }
     }
-    if self.shared && !step.stores.is_empty() && (!self.batch || step.barrier) {
+    if !private_group &&
+      self.shared &&
+      !step.stores.is_empty() &&
+      (!self.batch || step.barrier) {
       self.release()
     }
   }
@@ -844,7 +864,11 @@ pub fn emit(
   if span is Some((base, extent)) {
     c.record_page(base, extent, looping)
   }
-  let group_reads = short_access && (versioned || !shared)
+  // Use the PE32 stack group only when its fast arm can probe the
+  // private low index. Keep ordinary scalar moves in smaller modules.
+  let group_reads = short_access &&
+    (versioned || !shared) &&
+    (!pe32 || !shared || (c.leased && !batch && series is None))
   let group_stores = group_reads && !mapped && series is None
   if measure is Some(mark) {
     mark(3, 0)
@@ -1529,6 +1553,34 @@ pub fn emit(
           @optimize.scan(fragment.step)
         } else {
           None
+        }
+        if (fragment.grouped_reads || fragment.grouped_stores) &&
+          c.low_index() &&
+          !c.batch &&
+          motion is None &&
+          known is None &&
+          repeated is None &&
+          record is None &&
+          scan is None &&
+          span is None &&
+          compare is None {
+          // The block guard above paid for the full budget. A stack
+          // straddling a page only needs the original moves on this visit.
+          c.raw(b"\x02\x40\x02\x40")
+          c.step(
+            fragment.step,
+            depth + 2,
+            count,
+            grouped_reads=fragment.grouped_reads,
+            grouped_stores=fragment.grouped_stores,
+            private_group=true,
+          )
+          c.raw(b"\x0c\x01\x0b")
+          for pos in fragment.start..<fragment.end {
+            c.step(block.steps[pos], depth + 1, 1)
+          }
+          c.op(0x0b)
+          continue
         }
         if motion is Some(pre) {
           c.aliases = Some(pre.remap[i])

@@ -295,6 +295,48 @@ test "coalesce indexed scalar operands only while both address inputs agree" {
 }
 
 ///|
+test "combine flat PE32 stack runs under one wrapping check" {
+  fn group(bytes : Bytes, flat : Bool) -> Array[@optimize.Fragment] {
+    let image = @ir.Image::new(bytes, 0UL, long_mode=false)
+    let b = @cfg.discover(image, [0UL])[0]
+    let (guarded, _) = @optimize.flat_block(b, flat)
+    @optimize.baseline(guarded.steps, group_reads=true, group_stores=true)
+  }
+  let pushes = group(b"\x50\x54\x53\x52", true)
+  assert_eq(pushes.length(), 1)
+  assert_true(pushes[0].grouped_stores)
+  let nodes = pushes[0].step.nodes
+  assert_true(
+    nodes.any(n => {
+      n is Check(a, 16, false, true) &&
+      nodes[a - @ir.SLOTS] is Bin(And, _, k) &&
+      nodes[k - @ir.SLOTS] is Literal(0xffffffffUL)
+    }),
+  )
+  assert_false(group(b"\x50\x51\x52", false)[0].grouped_stores)
+  assert_false(group(b"\x50\x51", true)[0].grouped_stores)
+  // A register copy between two stack stores is not a third spill.
+  assert_false(group(b"\x50\x89\xc2\x51", true)[0].grouped_stores)
+  assert_false(group(b"\x58\x89\xc2\x59\x5b", true)[0].grouped_reads)
+  let fields = group(b"\x89\x03\x89\x53\x04\x89\x43\x08\x89\x53\x0c", true)
+  assert_false(fields[0].grouped_stores)
+  let pops = group(b"\x58\x59\x5b\xc3", true)
+  assert_eq(pops.length(), 1)
+  assert_true(pops[0].grouped_reads)
+  assert_true(pops[0].step.nodes.any(n => n is Check(_, 16, false, false)))
+  for
+    bytes in [
+      b"\x5c\x5b", // POP ESP
+       b"\x8b\x03\x64\x8b\x4b\x04", // FS
+       b"\x67\x8b\x07\x67\x8b\x4f\x04", // 16-bit address wrap
+    ] {
+    assert_false(group(bytes, true)[0].grouped_reads)
+  }
+  let mixed = sequence(b"\x67\x89\x03\x89\x4b\x04")
+  assert_false(@optimize.baseline(mixed, group_stores=true)[0].grouped_stores)
+}
+
+///|
 test "adjacent writes preserve source order and reject extra effects" {
   let code = sequence(b"\x50\x51\x54\x53")
   assert_eq(@optimize.baseline(code).length(), 4)

@@ -6,8 +6,24 @@ priv struct Read {
   index : Int32
   scale : Int32
   displacement : UInt64
+  masked : Bool
   width : Int32
   ptr : Int32
+}
+
+///|
+/// Only the outer 32-bit address mask is interchangeable with taking
+/// offsets inside a checked page. A 4 GiB wrap also crosses a page.
+/// Keep narrower masks and the addition of segment bases intact.
+fn before_address_mask(s : @ir.Step, id : Int32) -> Int32 {
+  if id >= @ir.SLOTS &&
+    s.nodes[id - @ir.SLOTS] is Bin(And, input, k) &&
+    k >= @ir.SLOTS &&
+    s.nodes[k - @ir.SLOTS] is Literal(0xffffffffUL) {
+    input
+  } else {
+    id
+  }
 }
 
 ///|
@@ -158,9 +174,13 @@ fn scalar_read(s : @ir.Step) -> Read? {
   for i, node in s.nodes {
     match node {
       Check(a, width, false, false) => {
+        let input = before_address_mask(s, a)
         guard checked is None &&
           width is (1 | 2 | 4 | 8) &&
-          address_terms(s, a) is Some((base, index, scale, displacement)) else {
+          address_terms(s, input) is Some((base, index, scale, displacement)) else {
+          return None
+        }
+        if input != a && (base != @ir.SP || index >= 0 || displacement != 0UL) {
           return None
         }
         checked = Some(Read::{
@@ -168,6 +188,7 @@ fn scalar_read(s : @ir.Step) -> Read? {
           index,
           scale,
           displacement,
+          masked: input != a,
           width,
           ptr: @ir.SLOTS + i,
         })
@@ -193,22 +214,23 @@ fn scalar_read(s : @ir.Step) -> Read? {
 }
 
 ///|
-/// Recognize an exact full-width stack adjustment. POP RSP replaces
-/// the stack pointer with its input and must end a group.
-fn advance(s : @ir.Step, base : Int32, index : Int32) -> UInt64? {
+/// Recognize stack adjustments at the addressing width of the group.
+/// POP ESP and POP RSP replace the stack pointer and end the group.
+fn advance(s : @ir.Step, first : Read) -> UInt64? {
   let mut distance = 0UL
-  for (slot, v) in s.writes {
-    if slot == index {
+  for (slot, value) in s.writes {
+    if slot == first.index {
       return None
     }
-    if slot != base {
+    if slot != first.base {
       continue
     }
-    guard base == @ir.SP &&
+    let v = if first.masked { before_address_mask(s, value) } else { value }
+    guard first.base == @ir.SP &&
       distance == 0UL &&
       v >= @ir.SLOTS &&
       s.nodes[v - @ir.SLOTS] is Bin(Add, reg, k) &&
-      reg == base &&
+      reg == first.base &&
       k >= @ir.SLOTS &&
       s.nodes[k - @ir.SLOTS] is Literal(n) &&
       n != 0UL else {
@@ -245,8 +267,10 @@ fn covered_reads(
   let mut displacement = 0UL
   for i = start + 1; i < steps.length(); i = i + 1 {
     let previous = steps[i - 1]
-    guard !previous.branches &&
-      advance(previous, first.base, first.index) is Some(delta_base) else {
+    guard !previous.branches && advance(previous, first) is Some(delta_base) else {
+      break
+    }
+    if first.masked && delta_base == 0UL {
       break
     }
     displacement += delta_base
@@ -254,13 +278,14 @@ fn covered_reads(
     // still participate in SSA and in the address check above.
     let step = steps[i]
     guard scalar_read(step) is Some(next) else {
-      if between_fields(step) {
+      if !first.masked && between_fields(step) {
         continue
       }
       break
     }
     guard next.base == first.base &&
       next.index == first.index &&
+      next.masked == first.masked &&
       next.scale == first.scale else {
       break
     }
@@ -282,6 +307,9 @@ fn covered_reads(
     }
     list.push(delta.to_int())
     offsets = Some(list)
+  }
+  if first.masked && offsets is Some(tail) && tail.length() < 3 {
+    return None
   }
   offsets.map(list => (list, span.to_int()))
 }

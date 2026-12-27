@@ -570,22 +570,12 @@ fn pair_loads(step : @ir.Step, ptr : Int32) -> (Int32, Int32)? {
 }
 
 ///|
-/// A load returns a logical SSA value (possibly a pair in v128).
-/// A store instead returns the alias bit in the specified Wasm local.
-/// A PE32 dword move can use the table without crossing a helper
-/// boundary. Reject a high segment base and a split in one test.
-/// The inner exit resumes at indexed_move with the original address.
-/// STOP is scratch only between a successful probe and the outer exit.
-fn Code::indexed_dword(
-  c : Code,
-  a : Int32,
-  store : Int32?,
-  result : Int32,
-) -> Unit {
+/// Reject a high segment base and a split in one test. A group of
+/// stack moves needs the same permissions on a single low page as an
+/// individual dword. The caller puts the guest address in MOVE_ADDRESS
+/// and opens the block that leads to its scalar path on a miss.
+fn Code::indexed_span(c : Code, bytes : Int32, scratch : Int32) -> Unit {
   let tags = c.epoch_global.to_int()
-  c.value(a)
-  c.set(MOVE_ADDRESS)
-  c.raw(b"\x02\x40\x02\x40")
   c.with_index(0x23, tags)
   c.raw(b"\x45\x0d\x00")
   c.with_index(0x23, tags + 1)
@@ -593,12 +583,27 @@ fn Code::indexed_dword(
   c.get(MOVE_ADDRESS)
   c.lit(0xffffffff00000fffUL)
   c.op(0x83)
-  c.lit(4092UL)
+  c.lit((4096 - bytes).to_uint64())
   c.raw(b"\x56\x0d\x00")
-  c.low_frame(tags + 1, STOP, 0, address=MOVE_ADDRESS)
+  c.low_frame(tags + 1, scratch, 0, address=MOVE_ADDRESS)
   c.get(MOVE_ADDRESS)
   c.lit(4095UL)
   c.raw(b"\x83\x7c")
+}
+
+///|
+/// On a miss resume at indexed_move with the original address.
+/// STOP is scratch only between a successful probe and the outer exit.
+fn Code::indexed_dword(
+  c : Code,
+  a : Int32,
+  store : Int32?,
+  result : Int32,
+) -> Unit {
+  c.value(a)
+  c.set(MOVE_ADDRESS)
+  c.raw(b"\x02\x40\x02\x40")
+  c.indexed_span(4, STOP)
   if store is Some(id) {
     c.value(id)
     c.mem(0x3e, 0, 0)
