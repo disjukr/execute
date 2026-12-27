@@ -28,6 +28,13 @@ instruction before an unsupported step or an unpredictable branch.
 A straight path can check the whole trip budget at entry. If the hot
 edge leads back to an interior label, only the suffix repeats.
 
+While preparing a private job the CPU can read observations from
+up to two more Tier 1 bodies. A frequent observed handoff or a
+return vote can nominate an owner. All selected pages enter the
+same snapshot check. The worker decodes the original bytes and
+the CPU rechecks the borrowed owners before installation. Only
+the two original endpoints contribute to the crossing estimate.
+
 A loop can also follow two busy arms back to the same entry. The
 selector walks measured edges forward from the entry and backward
 from its incoming edges. It keeps the intersection only when it

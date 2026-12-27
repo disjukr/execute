@@ -1,4 +1,28 @@
 // SPDX-License-Identifier: MIT
+// A seed can enter a callee whose return reaches a different
+// baseline. Use only observed destinations as discovery hints. Bound
+// both failed lookups and additional owners, including cyclic chains.
+// Adding labels earns no extra credit for the original crossing.
+export function expandTransfers(rows, first, second, collect) {
+  const floor = Math.min(first.visits, second.visits) / 4;
+  const tried = new Set();
+  for (let count = 0; count < 2 && tried.size < 8;) {
+    let best, votes = 0;
+    for (const row of rows.values()) {
+      if (row.visits < floor || row.visits <= votes) continue;
+      for (const pc of [row.target, row.peer]) {
+        if (pc === undefined || rows.has(pc) || tried.has(pc)) continue;
+        best = pc;
+        votes = row.visits;
+        break;
+      }
+    }
+    if (best === undefined) return;
+    tried.add(best);
+    if (collect(best)) ++count;
+  }
+}
+
 // A stable external transfer connects two compiled graphs. Project
 // only a bounded number of repeat crossings, since an inner loop can
 // give either endpoint many more visits than the transfer itself.

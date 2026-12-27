@@ -2,7 +2,7 @@
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
-import { TransferDemand } from "../../tier2/trace/demand.mjs";
+import { expandTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
 import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
@@ -1394,9 +1394,9 @@ export class PagedCpu {
     return {roots, starts, ...this.#packPath(selected, roots), forecast};
   }
 
-  #transferRows(a, b, one, two) {
+  #transferRows(a, b, one, two, extra) {
     const rows = new Map(), starts = new Set();
-    for (const [entry, start] of [[one, a], [two, b]]) {
+    const collect = (entry, start) => {
       const members = new Set(entry.blocks);
       for (const pc of members) starts.add(pc);
       const regional = !!entry.edges;
@@ -1409,7 +1409,20 @@ export class PagedCpu {
         // label may both report this PC. Never add the two counts.
         const prior = rows.get(pc);
         if (prior && prior.visits >= visits) return;
-        rows.set(pc, {pc, word, size, visits, branch, index, target});
+        rows.set(pc, {pc, word, size, visits, branch, index, target, peer:entry.handoffs?.get(pc)});
+      });
+    };
+    collect(one, a);
+    collect(two, b);
+    const first = rows.get(a), second = rows.get(b);
+    if (extra && first?.visits >= 4096 && second?.visits >= 4096) {
+      expandTransfers(rows, first, second, pc => {
+        const entry = this.#regions.get(pc & MASK)?.entries.get(pc);
+        if (!entry?.observer || !entry.blocks || entry.tier !== 1 || entry.joining ||
+            entry === one || entry === two || extra.has(entry)) return false;
+        extra.set(entry, pc);
+        collect(entry, pc);
+        return true;
       });
     }
     return {rows, starts};
@@ -1447,9 +1460,11 @@ export class PagedCpu {
         this.#options.shared !== VERSIONED_LOCKS || one.tier !== 1) return;
     const callLoop = !this.#longMode && (a & MASK) !== (b & MASK) && roots?.length <= 128 &&
       (this.#relativeCall(a, b) || this.#relativeCall(b, a));
-    let path;
+    let path, extra;
     if (pages.hotPaths && one.observer && two.observer) {
-      const {rows} = this.#transferRows(a, b, one, two);
+      // Keep the independent PE32 layout's original entry order.
+      if (!callLoop) extra = new Map();
+      const {rows} = this.#transferRows(a, b, one, two, extra);
       const first = rows.get(a), second = rows.get(b);
       if (first && second) {
         const demand = this.#pathDemand ??= new TransferDemand();
@@ -1489,6 +1504,10 @@ export class PagedCpu {
     }
     this.#compileRegion(origin, chunks, message, result => {
       if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
+      // The code snapshots are checked by compileRegion. Also drop
+      // stale evidence if a borrowed public binding changed in flight.
+      if (extra) for (const [entry, pc] of extra)
+        if (this.#regions.get(pc & MASK)?.entries.get(pc) !== entry) return;
       // Only the head changes. All side exits and all pre-existing
       // interior entry points retain their exact baseline bindings.
       const head = BigInt.asUintN(this.#longMode ? 64 : 32, origin + result.starts[0]);
@@ -1534,6 +1553,8 @@ export class PagedCpu {
     const one = this.#regions.get(a & MASK)?.entries.get(a);
     const two = this.#regions.get(b & MASK)?.entries.get(b);
     if (!one?.blocks || !two?.blocks || one === two || one.tier !== two.tier) return;
+    if (one.tier === 1 && one.observer && this.#options.pages?.hotPaths)
+      (one.handoffs ??= new Map()).set(a, b);
     if (one.joining || two.joining) return;
     // Keep measured graphs available for Tier 2 path selection.
     let roots, path;

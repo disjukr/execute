@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {packTransfer, returnLinks} from "../runtime/js/paged.mjs";
+import {expandTransfers} from "../tier2/trace/demand.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {fetchWindow} from "./interval.mjs";
 
@@ -51,8 +52,8 @@ export function pathTraining(module,part,wide,desc) {
     const candidates=new Map();
     // Locate the next *entered* body on the recorded path, skipping
     // labels executed entirely inside a baseline. Each replay baseline
-    // owns one page. Match live nominations by using only those two
-    // owners as inputs to the private compiler.
+    // owns one page. Only an observed return or frequent handoff can
+    // bring another owner into the private job.
     let prior;
     for (let i=0;i<part.retired;++i) {
       const pc=part.pcs[i], row=rows.get(pc);
@@ -69,15 +70,24 @@ export function pathTraining(module,part,wide,desc) {
       const [site,count]=[...counts].sort((a,b)=>b[1]-a[1])[0];
       const crossings=Math.min(count,rows.get(head).entries,rows.get(site).entries);
       if (crossings>=4) seeds.push({head,site,count:crossings,entries:rows.get(head).entries});
+      if (crossings>=4 && crossings*4>=rows.get(head).entries*3) rows.get(head).peer=site;
     }
     seeds.sort((a,b)=>b.count-a.count);
     for(const {head,site,count,entries:entered} of seeds.slice(0,16)) {
       const base=page(head), chunks=new Map(), selected=[];
-      const sorted=[rows.get(head),rows.get(site),...[...rows.values()]
+      const pool=new Map();
+      function collect(pc) {
+        const owner=page(pc);
+        if (!rows.has(pc) || !source(part,owner)) return false;
+        for (const row of rows.values()) if (page(row.pc)===owner) pool.set(row.pc,row);
+        return true;
+      }
+      if (!collect(head) || !collect(site)) continue;
+      expandTransfers(pool,rows.get(head),rows.get(site),collect);
+      const sorted=[rows.get(head),rows.get(site),...[...pool.values()]
         .filter(row=>row.pc!==head && row.pc!==site).sort((a,b)=>b.visits-a.visits)];
       for (const row of sorted) {
         const at=page(row.pc);
-        if(at!==base && at!==page(site)) continue;
         if(!chunks.has(at)) {
           const window=source(part,at);
           if(!window) continue;
