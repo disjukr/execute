@@ -314,7 +314,7 @@ pub fn compile(
     session.image.many_returns()
   // A rejected path must leave the original bodies installed. Never
   // compile a generic region under a single-entry request.
-  let requested = path_kind != 0
+  let requested = (path_kind & 3) != 0
   let private_path = requested &&
     regional &&
     tier == 2 &&
@@ -493,6 +493,7 @@ pub fn compile(
       advice=if closed is Some(_) { None } else { advice },
       x87~,
       region_order~,
+      record_returns=tier == 1 && (path_kind & 4) != 0,
       loop_edges=route.map(path => path.edges),
       cache~,
       optimize=tier >= 2,

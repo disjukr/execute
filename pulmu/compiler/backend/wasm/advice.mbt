@@ -61,14 +61,15 @@ fn rejection_code(reason : @optimize.MixedSkip) -> Int32 {
 
 ///|
 /// Per-instance Tier 1 counts never cross the guest ABI. Only a complete
-/// block reaching its transfer gets a vote. The high word is zero without
-/// a literal branch, or the sample count plus non-fallthrough transfers.
-/// Counts are hints for the next compiler, never a source of successors.
+/// block reaching its transfer gets a vote. For literal branches the
+/// high word holds visits plus non-fallthrough transfers. An optional
+/// RET counter instead records repeated predictions. Neither is proof.
 fn Code::observe_transfer(
   c : Code,
   block : @cfg.Block,
   index : Int32,
   cycle : Bool,
+  record_return : Bool,
 ) -> Unit {
   let id = c.imported_globals() + index
   c.with_index(0x23, id)
@@ -94,6 +95,14 @@ fn Code::observe_transfer(
     }
     c.get(FUEL)
     c.set(ROUTE_FUEL)
+  } else if record_return {
+    // The low word still counts completed blocks. The high word now
+    // counts hits on the preceding return address, not branch arms.
+    c.lit(0x100000001UL)
+    c.lit(1UL)
+    c.with_index(0x23, id + 1)
+    c.value(@ir.PC)
+    c.raw(b"\x51\x1b")
   } else if branch {
     c.lit(0x200000001UL)
     c.lit(0x100000001UL)
@@ -105,4 +114,8 @@ fn Code::observe_transfer(
   }
   c.op(0x7c)
   c.with_index(0x24, id)
+  if record_return {
+    c.value(@ir.PC)
+    c.with_index(0x24, id + 1)
+  }
 }

@@ -133,8 +133,18 @@ pub fn hot_path(
       transfer = Return
       match stack.pop() {
         Some(site) => site
-        None if labels.get(peer) == Some(true) => peer
-        _ => break
+        // The entry may be inside a callee. A RET can lead to
+        // another label in the same baseline before the observed
+        // handoff, or to an outer caller after it. Guard the committed
+        // PC on each such edge, just like an inlined return.
+        None => {
+          let source = pages[pc & 0xfffffffffffff000UL]
+          match source.destinations(pc) {
+            Some((to, other)) if to == other && labels.contains(to) => to
+            None if labels.get(peer) == Some(true) => peer
+            _ => break
+          }
+        }
       }
     } else {
       break

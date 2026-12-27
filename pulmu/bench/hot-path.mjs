@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
-import {packTransfer} from "../runtime/js/paged.mjs";
+import {packTransfer, returnLinks} from "../runtime/js/paged.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {fetchWindow} from "./interval.mjs";
 
@@ -25,7 +25,7 @@ export function pathTraining(module,part,wide,desc) {
       if (!bytes || roots.size>128) continue;
       const entries=Array.from(roots,pc=>Number(pc-base));
       const result=optimize({bytes,entries,hints:Uint32Array.from(entries),longMode:wide,
-        tier:"tier1",maximum,shared:VERSIONED_LOCKS,advice:training});
+        tier:"tier1",maximum,shared:VERSIONED_LOCKS,advice:training?"returns":false});
       if (result.module) bodies.set(base,{bytes,result});
     }
     return bodies;
@@ -90,8 +90,8 @@ export function pathTraining(module,part,wide,desc) {
       const windows=Array.from(chunks,([at,bytes])=>({delta:at-base,length:bytes.length}));
       const entries=selected.map(row=>row.pc-base);
       const scale=Math.max(1,...selected.map(row=>row.visits/16383));
-      const result=optimize({bytes:Buffer.concat([...chunks.values()]),windows,entries,edges:[],
-        longMode:wide,maximum,tier:"tier2",atomicEpoch:true,shared:VERSIONED_LOCKS,hotPath:true,measure:true,
+      const result=optimize({bytes:Buffer.concat([...chunks.values()]),windows,entries,
+        edges:returnLinks(selected).map(pc=>pc-base),longMode:wide,maximum,tier:"tier2",atomicEpoch:true,shared:VERSIONED_LOCKS,hotPath:true,measure:true,
         weights:BigUint64Array.from(selected,(r,i)=>packTransfer(i,r.size,r.visits,r.branch,scale)),
         advice:Uint32Array.from(selected,(r,i)=>i+r.size*4096)});
       if (!result.module) continue;

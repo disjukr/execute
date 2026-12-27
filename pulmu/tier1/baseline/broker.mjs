@@ -155,6 +155,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
     }
     const {bytes,longMode,maximum,shared,entries,hints,installed}=request;
     const page=pulmuPageKey(bytes,longMode,maximum,shared);
+    const profile=request.advice==="returns" ? "/returns" : request.advice===true ? "/profile" : "";
     if (request.windows) {
       // The scheduler also checks every byte of the concatenated windows.
       // A region must never enter the registry or disk under one page key.
@@ -168,23 +169,24 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
       const path = request.hotPath ? (request.callLoop ? "paths/" : "path/")+request.weights.join(",")+"/"+request.advice.join(",")
         : request.callLoop ? "loop" : "region";
       const key=[path,page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),
-        request.edges.join(","),installed?.join(",")].join("/")+(request.advice===true ? "/profile" : "");
+        request.edges.join(","),installed?.join(",")].join("/")+profile;
       const baseline=request.tier==="tier1";
       job.ticket=compile({...request,kind:"pulmuPageCompile",key,tier:baseline?"tier1":"tier2",
         reason:baseline?"hot":"promote",rva:Number(entries[0])},finish);
       return;
     }
-    for (const hit of pages.get(page.key) ?? []) {
+    const coverage=page.key+profile;
+    for (const hit of pages.get(coverage) ?? []) {
       if (!entries.every(pc=>hit.starts.includes(pc)) || !samePulmuPage(hit.bytes,bytes)) continue;
       const cost=recent.get(hit);
       recent.delete(hit);
       recent.set(hit,cost);
       return finish({...hit,elapsed:0,cache:"memory"});
     }
-    const key=["baseline",page.key,entries.join(","),hints.join(","),installed.join(",")].join("/");
-    job.ticket=compile({...request,kind:"pulmuPageCompile",key,coverage:page.key,inputHash:page.hash,
+    const key=["baseline",coverage,entries.join(","),hints.join(","),installed.join(",")].join("/");
+    job.ticket=compile({...request,kind:"pulmuPageCompile",key,coverage,inputHash:page.hash,
       tier:"tier1",reason:"hot",rva:entries[0]},result=>{
-      if (result && !result.cache) remember(page.key,bytes,result);
+      if (result && !result.cache) remember(coverage,bytes,result);
       finish(result);
     });
   }

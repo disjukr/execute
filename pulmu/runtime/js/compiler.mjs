@@ -140,7 +140,7 @@ export class Compiler {
       const regionProfile = tier === 2 && advice instanceof Uint32Array && weights instanceof BigUint64Array &&
         advice.length === weights.length && advice.length <= 128 ? {advice,weights} : undefined;
       return this.compile(entries, maximum, { tier, shared, paged: true, relocate: true, deopt: true,
-        installed, advice:advice === true, regionProfile, callLoop, hotPath });
+        installed, advice:tier === 1 ? advice : false, regionProfile, callLoop, hotPath });
     } finally {
       vm.clearRegion();
     }
@@ -153,7 +153,7 @@ export class Compiler {
     if (hints) for (const hint of hints) vm.applyBaselineHint(hint);
     if (weights && vm.applyWeight) for (const weight of weights) vm.applyWeight(weight);
     if (vm.applyAdvice) {
-      if (tier === 1 && advice === true) vm.applyAdvice(0);
+      if (tier === 1 && (advice === true || advice === "returns")) vm.applyAdvice(0);
       else if (tier === 2 && advice instanceof Uint32Array && advice.length <= 128)
         for (const word of advice) vm.applyAdvice(word);
     }
@@ -166,7 +166,8 @@ export class Compiler {
     if (follow === "observed" && this.#profiles)
       vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
-      Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion), Number(splitRepair), Number(!!callLoop) | (hotPath ? 2 : 0));
+      Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion), Number(splitRepair),
+      Number(!!callLoop) | (hotPath ? 2 : 0) | (tier === 1 && advice === "returns" ? 4 : 0));
     if (planRegion && size === 0 && vm.blockCount()) return { planned:true };
     // Only a live Tier 1 caller can opt in to a batch of private
     // bindings. A zero-length body refers to an existing instance.

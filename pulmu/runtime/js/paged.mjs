@@ -46,9 +46,17 @@ function forEachTransfer({module, read}, version, accept) {
   for (let i = 1; i < data.byteLength; i += 4) {
     const word = data.getUint32(i, true), size = word >>> 12 & 255;
     if (!size) continue;
-    const raw = unsigned(read((i-1)/4)), visits = Number(raw & 0xffffffffn), branch = Number(raw >> 32n);
-    if (branch && (branch < visits || branch > 2 * visits)) continue;
-    accept(word, size, visits, branch);
+    const index = (i-1)/4, raw = unsigned(read(index));
+    const visits = Number(raw & 0xffffffffn), high = Number(raw >> 32n);
+    if (i+4 < data.byteLength && data.getUint32(i+4,true) === 0) {
+      // The first RET has no predecessor. Only reuse a PC if every
+      // subsequent return agreed. A miss is still a valid block vote.
+      const target = visits >= 4 && high === visits-1 ? unsigned(read(index+1)) : undefined;
+      accept(word, size, visits, 0, index, target);
+      i += 4;
+    } else if (!high || (high >= visits && high <= 2 * visits)) {
+      accept(word, size, visits, high, index);
+    }
   }
 }
 
@@ -56,7 +64,7 @@ function forEachTransfer({module, read}, version, accept) {
 // compiler's completed-block counters, once per body and source page.
 // A private region needs its original entry order. With no such order,
 // forEachTransfer rejects a version 2 table instead of guessing PCs.
-function attachBlockCounts(rows, readers) {
+function attachBlockCounts(rows, readers, returns) {
   if (!readers.size) return;
   const counts = new Map();
   for (const row of rows) {
@@ -67,9 +75,10 @@ function attachBlockCounts(rows, readers) {
     if (reader) {
       readers.delete(bodyId);
       const pages = new Map(), {observer, order} = reader;
-      forEachTransfer(observer, order ? 2 : 1, (word, size, visits, branch) => {
+      forEachTransfer(observer, order ? 2 : 1, (word, size, visits, branch, _index, target) => {
         const key = word & 4095, at = order ? order[key] : base + BigInt(key);
         if (at === undefined || !visits) return;
+        if (target !== undefined) returns?.set(at, target);
         const page = at & MASK;
         let blocks = pages.get(page);
         if (!blocks) pages.set(page, blocks = []);
@@ -83,6 +92,14 @@ function attachBlockCounts(rows, readers) {
       pages.delete(base);
     }
   }
+}
+
+// Private RET evidence refers only to selected labels. Normalize the
+// pair to the job origin before sending anything to another worker.
+export function returnLinks(selected) {
+  const roots = new Set(selected.map(row => row.pc)), links = [];
+  for (const {pc,target} of selected) if (roots.has(target)) links.push(pc,target);
+  return links;
 }
 
 // The upper counter is zero for plain transfers, visits + taken
@@ -451,7 +468,7 @@ export class PagedCpu {
     this.#samples.push({pc, tier, cache, body, linkIndex:body && body.links++, pageKey});
   }
 
-  profile(usage) {
+  profile(usage, returns) {
     const result = [];
     const all = usage && new Set(), used = usage && new Set();
     let entries=0, entered=0;
@@ -502,7 +519,7 @@ export class PagedCpu {
           }
         }
       }
-      attachBlockCounts(result, readers);
+      attachBlockCounts(result, readers, returns);
       for (const body of active) backups.delete(body);
       for (const body of all) recordBaselineUse(usage, body);
       const sum=(set,key)=>{
@@ -1196,7 +1213,8 @@ export class PagedCpu {
       forecast={costMs:this.#cost,savedMs:work*16e-6};
     }
     const request = { ...profile, ...input, weights, forecast, maximum:this.#maximum, longMode:this.#longMode, shared, installed };
-    if (this.#options.pages?.hotPaths || region.channel?.promote) request.advice = true;
+    if (this.#options.pages?.hotPaths) request.advice = "returns";
+    else if (region.channel?.promote) request.advice = true;
     this.#defer(base, region, profile.entries, request, ({module, starts, elapsed = 0, compileMs = elapsed, wasmBytes, cache}) => {
       if (!this.#accept(pc, base, region, { module, starts, wasmBytes, deopt:true, tier:1, compileMs:planMs + compileMs,
         weights:region.channel?.promote ? weights : undefined, sites, indirect, cache }, true)) return false;
@@ -1381,7 +1399,7 @@ export class PagedCpu {
       const members = new Set(entry.blocks);
       for (const pc of members) starts.add(pc);
       const regional = !!entry.edges;
-      forEachTransfer(entry.observer, regional ? 2 : 1, (word, size, visits, branch) => {
+      forEachTransfer(entry.observer, regional ? 2 : 1, (word, size, visits, branch, index, target) => {
         const key = word & 4095;
         const pc = regional ? entry.blocks[key] : (start & MASK) + BigInt(key);
         if (!visits || pc === undefined || !members.has(pc) ||
@@ -1390,7 +1408,7 @@ export class PagedCpu {
         // label may both report this PC. Never add the two counts.
         const prior = rows.get(pc);
         if (prior && prior.visits >= visits) return;
-        rows.set(pc, {pc, word, size, visits, branch});
+        rows.set(pc, {pc, word, size, visits, branch, index, target});
       });
     }
     return {rows, starts};
@@ -1451,7 +1469,8 @@ export class PagedCpu {
       chunks.set(base, region);
     }
     const origin = a & MASK;
-    const message = this.#regionJob(origin, chunks, roots, [], "tier2");
+    const returns = path ? returnLinks(path.selected) : [];
+    const message = this.#regionJob(origin, chunks, roots, returns, "tier2");
     if (callLoop) message.callLoop = true;
     if (path) {
       Object.assign(message, this.#packPath(path.selected, roots), {hotPath:true,forecast:path.forecast});
@@ -1809,9 +1828,10 @@ export class PagedCpu {
     const request = {tier, entries, windows, edges, atomicEpoch:!!this.#env.epochAddress,
       maximum:this.#maximum, longMode:this.#longMode,
       shared:this.#options.soleThread ? false : this.#options.shared};
-    if (tier === "tier1" && (this.#options.pages?.hotPaths ||
-        (chunks.size > 1 && chunks.get(origin).channel?.promote)))
-      request.advice = true;
+    if (tier === "tier1") {
+      if (this.#options.pages?.hotPaths) request.advice = "returns";
+      else if (chunks.size > 1 && chunks.get(origin).channel?.promote) request.advice = true;
+    }
     if (this.#baseline.pageRefs && !this.#options.soleThread) {
       const channels = Array.from(chunks.values(), region => region.channel);
       if (channels.every(channel => channel?.reference)) return {...request, channels};

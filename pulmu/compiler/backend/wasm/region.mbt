@@ -650,6 +650,7 @@ pub fn emit(
   advice~ : Map[UInt64, Int32]? = None,
   x87~ : Map[UInt64, Int32]? = None,
   region_order~ : Map[UInt64, Int32]? = None,
+  record_returns~ : Bool = false,
   loop_edges~ : Array[@ir.LoopEdge]? = None,
   cache~ : @baseline.WorkerCache? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
@@ -1890,8 +1891,17 @@ pub fn emit(
           }
       })
       is Some(key) {
-      c.observe_transfer(block, words.length(), cycle)
+      // A zero word after a return reserves one extra private global
+      // for the actual 64-bit PC. Always keep room for every real row.
+      let target = record_returns &&
+        !cycle &&
+        words.length() + count - pos < 128 &&
+        @cfg.returns(terminal)
+      c.observe_transfer(block, words.length(), cycle, target)
       words.push(summary_word(block, key, mixed_result, cycle, array_refused))
+      if target {
+        words.push(0)
+      }
     }
     // Closed two-arm branches and all blocks in the return graph use
     // the regular verified links. Only the primary spine may fall

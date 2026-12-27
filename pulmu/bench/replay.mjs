@@ -224,11 +224,11 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
   }
   const work = () => compiled + (worker ? worker.counters.baseline + worker.counters.requests : 0);
   function votes() {
-    const rows=new Map();
-    const profile=cpu.profile({});
+    const rows=new Map(), returns=new Map();
+    const profile=cpu.profile({},returns);
     for(const entry of profile) for(const [offset,size,visits,taken] of entry.blockCounts??[]) {
       const pc=(entry.pc&-4096n)+BigInt(offset);
-      rows.set(pc,{pc,size,visits,branch:taken<0?0:visits+taken,entries:0});
+      rows.set(pc,{pc,size,visits,branch:taken<0?0:visits+taken,entries:0,target:returns.get(pc)});
     }
     for(const e of profile) {
       const row=rows.get(e.pc);
