@@ -85,13 +85,12 @@ fn next_trial(old : Entry?, joined : Bool, tier : Int32) -> @promotion.Trial? {
 /// At most one interval is open inside a runChain call. Its local
 /// start budget and PC cannot leak into a later CPU slice.
 #export_name("beginWindow")
-pub fn begin_window(slot : Int32, left : UInt64) -> Bool {
+pub fn begin_window(slot : Int32) -> Bool {
   guard targets[slot] is Some({ trial: Some(t), .. }) && t.reserve() else {
     // A normal refill recomputes fast dispatch eligibility.
     links[slot * LINE + 5] = 0UL
     return false
   }
-  guard left >= @promotion.MIN_TIMED else { return false }
   timing.window_start = clock()
   true
 }

@@ -23,7 +23,7 @@
   (import "engine" "account" (func $account (param i32 i64 i32)))
   (import "engine" "beginSamples" (func $beginSamples))
   (import "engine" "beginBody" (func $begin (param i32 i64)))
-  (import "engine" "beginWindow" (func $beginWindow (param i32 i64) (result i32)))
+  (import "engine" "beginWindow" (func $beginWindow (param i32) (result i32)))
   (import "engine" "finishWindow" (func $finishWindow (param i32 i64 i64)))
   (import "engine" "sampleEdge" (func $sample (param i32 i64 i64 i32 i64)))
   (import "engine" "miss" (func $miss (param i64 i64 i64)))
@@ -105,6 +105,8 @@
     (call $endLease (i64.const 0)))
 
   (global $tick (mut i32) (i32.const 4093))
+  ;; Keep the minimum work for admission and completion identical.
+  (global $minWindow i64 (i64.const 8192))
   ;; A zero-length stop can follow successful entries in this chain.
   ;; Save only the PC of an entry that made no progress.
   (global $empty (mut i64) (i64.const -1))
@@ -196,9 +198,12 @@
                 ;; from this chain always drops an unfinished interval.
                 (if (i32.and (local.get $flags) (i32.const 64))
                   (then
-                    (if (i64.eqz (local.get $first))
+                    ;; Hundreds of tiny calls can fit after the last
+                    ;; complete window. None can reserve another one.
+                    (if (i32.and (i64.eqz (local.get $first))
+                          (i64.ge_u (local.get $left) (global.get $minWindow)))
                       (then
-                        (if (call $beginWindow (local.get $slot) (local.get $left))
+                        (if (call $beginWindow (local.get $slot))
                           (then
                             (local.set $head (local.get $pc))
                             (local.set $first (local.get $left))
@@ -216,7 +221,7 @@
                         (local.set $own (i64.add (local.get $own) (local.get $n)))
                         (local.set $work (i64.add (local.get $n)
                           (i64.sub (local.get $first) (local.get $left))))
-                        (if (i64.ge_u (local.get $work) (i64.const 8192))
+                        (if (i64.ge_u (local.get $work) (global.get $minWindow))
                           (then
                             (call $finishWindow (local.get $slot) (local.get $work) (local.get $own))
                             (local.set $first (i64.const 0))))))))
