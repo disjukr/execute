@@ -27,11 +27,20 @@ fn Code::step(
   span~ : (Int32, Int32)? = None,
   looping~ : Bool = false,
 ) -> Unit {
-  if self.float_facts is Some(_) &&
-    step.writes.any(w => {
-      (w.0 >= @ir.FCW && w.0 <= @ir.FTW) || (w.0 >= @ir.ST && w.0 < @ir.ST + 16)
-    }) {
-    self.float_facts = Some(unknown_float)
+  if self.float_facts is Some(state) {
+    // A scalar x87 operation, MMX or a state save may read the raw
+    // exponent, or write just one half of a register pair.
+    let mut raw = step.writes.any(w => w.0 >= @ir.ST && w.0 < @ir.ST + 16)
+    step.each_input(id => if id >= @ir.ST && id < @ir.ST + 16 { raw = true })
+    if raw && state.may_defer {
+      self.fp_materialize()
+    }
+    if raw || step.writes.any(w => w.0 >= @ir.FCW && w.0 <= @ir.FTW) {
+      self.float_facts = Some({
+        ..unknown_float,
+        may_defer: !raw && state.may_defer,
+      })
+    }
   }
   if self.stack_fields is Some((offsets, low, high)) {
     self.fields = offsets.get(step.pc).map(d => (@ir.SP, low - d, high - d))
@@ -1033,7 +1042,9 @@ pub fn emit(
   let mut avoided_arrays = 0
   let mut failed_guards = 0
   let mut avoided_paths = 0
-  let float_states = if traced {
+  // Integer loops need neither a recovery mask nor ST inputs.
+  let float_states = if traced &&
+    blocks.any(b => b.steps.any(s => s.x87 is Some(_))) {
     Some(
       (
         float_predecessors(blocks, labels),
@@ -1939,6 +1950,9 @@ pub fn emit(
   // Faults and short budgets can leave the loop without taking an edge.
   c.batch = batch
   c.publish_word()
+  if float_states is Some(_) {
+    c.fp_materialize()
+  }
   let mut outputs = 0
   for slot, changed in dirty {
     // Raw IR includes complete stack rotations for FLD and FSTP. A

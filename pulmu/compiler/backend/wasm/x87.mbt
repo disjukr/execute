@@ -22,23 +22,25 @@ const FP_VALUE : Int32 = FP_REASON + 1
 
 ///|
 /// Compile-time facts for a guarded x87 expression. The bit pairs are
-/// in logical ST(i) order. The eight cached binary32 words stay in the
-/// same locals across a push, exchange, or pop. Only the bias changes.
+/// in logical ST(i) order. A known word has a pending binary32 image
+/// in the significand local, even after a logical rotation.
 priv struct FloatFacts {
   mode : Int32
-  bias : Int32
   empty : Int32
   occupied : Int32
   words : Int32
+  // A raw consumer restores all cells, including popped values for
+  // which the occupied-word facts no longer hold.
+  may_defer : Bool
 }
 
 ///|
 let unknown_float : FloatFacts = {
   mode: 0,
-  bias: 0,
   empty: 0,
   occupied: 0,
   words: 0,
+  may_defer: true,
 }
 
 ///|
@@ -82,8 +84,6 @@ fn Code::remember_float(
         words = words & bit.lnot()
       } else {
         words = words | bit
-        c.value(FP_VALUE + id)
-        c.set(FP_WORDS + ((prior.bias + i) & 7))
       }
     }
   }
@@ -96,10 +96,10 @@ fn Code::remember_float(
     } else {
       prior.mode.max(1)
     },
-    bias: (prior.bias - s.height) & 7,
     empty: rotate(empty),
     occupied: rotate(occupied),
     words: rotate(words),
+    may_defer: prior.may_defer || (!double && s.slots.any(id => id >= 0)),
   })
 }
 
@@ -463,13 +463,35 @@ fn Code::fp_double_input(c : Code, i : Int32) -> Unit {
 /// a missing integer bit, any discarded fraction or a biased exponent
 /// outside the selected normal range before testing the sign.
 fn Code::fp_source(c : Code, i : Int32, double : Bool) -> Unit {
-  if c.float_facts is Some(facts) && (facts.words & (1 << (2 * i))) != 0 {
-    c.get(FP_WORDS + ((facts.bias + i) & 7))
-    if double {
-      c.raw(b"\xa7\xbe\xbb\xbd")
-    }
-    return
+  guard c.float_facts is Some(facts) && facts.may_defer else {
+    return c.fp_extended_source(i, double, 0)
   }
+  // A join or backedge can carry either encoding. A proven word
+  // on the unique predecessor needs no dynamic representation test.
+  let known = (facts.words & (1 << (2 * i))) != 0
+  if !known {
+    c.get(FP_PENDING)
+    c.lit(1UL << (i * 8))
+    c.raw(b"\x83\x50\x04\x7e")
+    c.fp_extended_source(i, double, 1)
+    c.op(0x05)
+  }
+  c.value(@ir.ST + 2 * i)
+  if double {
+    c.raw(b"\xa7\xbe\xbb\xbd")
+  }
+  if !known {
+    c.op(0x0b)
+  }
+}
+
+///|
+fn Code::fp_extended_source(
+  c : Code,
+  i : Int32,
+  double : Bool,
+  depth : Int32,
+) -> Unit {
   let sig = @ir.ST + 2 * i
   c.value(sig + 1)
   c.lit(32767UL)
@@ -488,7 +510,8 @@ fn Code::fp_source(c : Code, i : Int32, double : Bool) -> Unit {
   c.lit(if double { 15361UL } else { 16257UL })
   c.op(0x7d)
   c.lit(if double { 2046UL } else { 254UL })
-  c.raw(b"\x5a\x72\x0d\x01")
+  c.raw(b"\x5a\x72")
+  c.with_index(0x0d, depth + 1)
   c.value(FP_TEMP)
   c.lit(if double { 15360UL } else { 16256UL })
   c.op(0x7d)
@@ -672,8 +695,63 @@ fn Code::fp_guard(c : Code, plan : @optimize.SingleStage) -> Unit {
 }
 
 ///|
-/// Restore the exact 80-bit image, even of a newly emptied cell. A
-/// subsequent FXSAVE or MMX instruction can observe both words.
+/// Restore a normal number or either signed zero from its exact bits.
+/// The input resides outside the destination and scratch slots.
+fn Code::fp_expand(c : Code, slot : Int32, bits : Int32, double : Bool) -> Unit {
+  c.get(bits)
+  c.lit(if double { 0x7fffffffffffffffUL } else { 0x7fffffffUL })
+  c.op(0x83)
+  c.set(c.slot(FP_TEMP))
+  c.get(bits)
+  c.lit(if double { 0x10000000000000UL } else { 0x800000UL })
+  c.op(0x84)
+  c.lit(if double { 11UL } else { 40UL })
+  c.op(0x86)
+  c.lit(0UL)
+  c.get(c.slot(FP_TEMP))
+  c.raw(b"\x50\x45\x1b")
+  c.set(slot)
+  c.get(c.slot(FP_TEMP))
+  c.lit(if double { 52UL } else { 23UL })
+  c.op(0x88)
+  c.lit(if double { 15360UL } else { 16256UL })
+  c.op(0x7c)
+  c.lit(0UL)
+  c.get(c.slot(FP_TEMP))
+  c.raw(b"\x50\x45\x1b")
+  c.get(bits)
+  c.lit(if double { 48UL } else { 16UL })
+  c.op(0x88)
+  c.lit(0x8000UL)
+  c.raw(b"\x83\x84")
+  c.set(slot + 1)
+}
+
+///|
+/// Full-width consumers and every exit see the real 80-bit cells.
+/// The logical mask rotates with ST, including registers that were
+/// popped. No guest bit pattern doubles as a private sentinel.
+fn Code::fp_materialize(c : Code) -> Unit {
+  c.get(FP_PENDING)
+  c.raw(b"\x50\x45\x04\x40")
+  for i in 0..<8 {
+    let slot = VALUE + @ir.ST + 2 * i
+    c.get(FP_PENDING)
+    c.lit(1UL << (i * 8))
+    c.raw(b"\x83\x50\x45\x04\x40")
+    c.get(slot)
+    c.set(c.slot(FP_BITS))
+    c.fp_expand(slot, c.slot(FP_BITS), false)
+    c.op(0x0b)
+  }
+  c.lit(0UL)
+  c.set(FP_PENDING)
+  c.op(0x0b)
+}
+
+///|
+/// The low significand local holds either a normal x87 significand or
+/// a guarded binary32 word. The tag and status always reflect x87.
 fn Code::fp_image(
   c : Code,
   i : Int32,
@@ -682,31 +760,16 @@ fn Code::fp_image(
   double : Bool,
 ) -> Unit {
   let slot = VALUE + @ir.ST + i * 2
-  c.fp_magnitude(id, double~)
-  c.set(c.slot(FP_TEMP))
-  c.value(FP_VALUE + id)
-  c.lit(if double { 0x10000000000000UL } else { 0x800000UL })
-  c.op(0x84)
-  c.lit(if double { 11UL } else { 40UL })
-  c.op(0x86)
-  c.lit(0UL)
-  c.value(FP_TEMP)
-  c.raw(b"\x50\x45\x1b")
-  c.set(slot)
-  c.value(FP_TEMP)
-  c.lit(if double { 52UL } else { 23UL })
-  c.op(0x88)
-  c.lit(if double { 15360UL } else { 16256UL })
-  c.op(0x7c)
-  c.lit(0UL)
-  c.value(FP_TEMP)
-  c.raw(b"\x50\x45\x1b")
-  c.value(FP_VALUE + id)
-  c.lit(if double { 48UL } else { 16UL })
-  c.op(0x88)
-  c.lit(0x8000UL)
-  c.raw(b"\x83\x84")
-  c.set(slot + 1)
+  if c.float_facts is Some(_) && !double {
+    c.value(FP_VALUE + id)
+    c.set(slot)
+    if live {
+      c.fp_magnitude(id)
+      c.set(c.slot(FP_TEMP))
+    }
+  } else {
+    c.fp_expand(slot, c.slot(FP_VALUE + id), double)
+  }
   if live {
     // All surviving writes are either normal (tag 0) or zero (tag 1).
     c.value(@ir.FSW)
@@ -909,11 +972,42 @@ fn Code::fp_commit(
     c.lit(exp)
     c.set(VALUE + @ir.ST + 15)
   }
+  let mut pending = 0UL
+  let mut filled = if stage.exit is WriteConstant(_, _, _) {
+    1UL << 56
+  } else {
+    0UL
+  }
   for i, id in stage.slots {
     if id >= 0 {
       let live = (stage.vacant & (1 << (2 * i))) == 0
       c.fp_image(i, id, live, double)
+      if double {
+        filled = filled | (1UL << (i * 8))
+      } else {
+        pending = pending | (1UL << (i * 8))
+      }
     }
+  }
+  let rotation = (stage.height & 7) * 8
+  if c.float_facts is Some(_) &&
+    (pending != 0UL || filled != 0UL || rotation != 0) {
+    // One bit per byte permits the same modulo-eight permutation as
+    // the logical stack with a single i64.rotl for either direction.
+    c.get(FP_PENDING)
+    if filled != 0UL {
+      c.lit(filled.lnot())
+      c.op(0x83)
+    }
+    if pending != 0UL {
+      c.lit(pending)
+      c.op(0x84)
+    }
+    if rotation != 0 {
+      c.lit(rotation.to_uint64())
+      c.op(0x89)
+    }
+    c.set(FP_PENDING)
   }
   // A register written by FST may have had any tag on entry. Only a
   // cell proven empty on entry can skip the final empty tag write.
@@ -1162,7 +1256,7 @@ fn Code::fp_expression(
   }
   let final_stage = plan.stages[last]
   // Only the successful arm can reach the next expression. Keep
-  // the complete 80-bit recovery image, including every popped cell.
+  // enough bits to restore every cell, including popped values.
   c.remember_float(final_stage, double)
   c.fp_commit(final_stage, memory, double)
   if final_stage.exit is (Write(_, _, _) | WriteConstant(_, _, _)) {
