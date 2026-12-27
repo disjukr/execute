@@ -324,3 +324,38 @@ test "only an exact protected stack comparison can kill the preceding add flags"
   assert_eq(guarded.late.length(), 6)
   assert_true(guarded.live.any(w => w.0 == 1))
 }
+
+///|
+test "only private direct callers can share an inlined return block" {
+  // A short arm returns to 3. The longer arm calls the same RET at
+  // 19 twice, then rejoins 3. The latch at 3 calls the header at 0.
+  let image = @ir.Image::new(
+    b"\x75\x06\xc3\xe8\xf8\xff\xff\xff\xe8\x06\x00\x00\x00\xe8\x01\x00\x00\x00\xc3\xc3",
+    0UL,
+    long_mode=false,
+  )
+  fn block(pc : UInt64, successors : Array[UInt64]) -> @cfg.Block raise {
+    { pc, root: pc == 0UL, steps: [image.step(pc)], successors, }
+  }
+  let body = [
+    block(0UL, [8UL, 2UL]),
+    block(2UL, [3UL]),
+    block(3UL, [0UL]),
+    block(8UL, [19UL]),
+    block(19UL, [13UL, 18UL]),
+    block(13UL, [19UL]),
+    block(18UL, [3UL]),
+  ]
+  let result = forward_loop(body, 3).unwrap()
+  assert_eq(result.sources, [0, 1, 3, 4, 5, 4, 6, 2])
+  assert_eq(result.labels[3UL], 7)
+  assert_eq(result.sites[3], 13UL)
+  assert_eq(result.sites[5], 18UL)
+  assert_false(result.labels.contains(19UL))
+  // A jump into the leaf has no proven return site. A loop inside
+  // the secondary arm would also need its own dispatch target.
+  body[6] = block(18UL, [19UL])
+  assert_true(forward_loop(body, 3) is None)
+  body[6] = block(18UL, [8UL])
+  assert_true(forward_loop(body, 3) is None)
+}

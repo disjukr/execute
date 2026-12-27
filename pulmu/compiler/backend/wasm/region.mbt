@@ -933,8 +933,12 @@ pub fn emit(
   } else {
     None
   }
+  let order = match loop_edges {
+    Some(edges) => forward_loop(blocks, edges.length())
+    None => None
+  }
   let (labels, direct, inputs, indexed) = if loop_edges is Some(edges) {
-    c.loop_entry(blocks, edges)
+    c.loop_entry(blocks, edges, order)
   } else {
     c.dispatch(
       blocks,
@@ -1057,7 +1061,16 @@ pub fn emit(
   let mut measured_loops = 0
   let mut observed_trips = 0
   let mut sustained_loops = 0
-  for index, block in blocks {
+  let (count, destinations) = match order {
+    Some(o) => (o.sources.length(), o.labels)
+    None => (blocks.length(), labels)
+  }
+  for pos in 0..<count {
+    let index = match order {
+      Some(o) => o.sources[pos]
+      None => pos
+    }
+    let block = blocks[index]
     if float_states is Some((parents, states)) {
       let src = parents[index]
       c.float_facts = Some(if src < 0 { unknown_float } else { states[src] })
@@ -1230,7 +1243,7 @@ pub fn emit(
     if cycle {
       c.raw(b"\x03\x40")
     }
-    let depth = blocks.length() - index + 1 + cycle.to_int()
+    let depth = count - pos + 1 + cycle.to_int()
     let primary = if loop_edges is Some(edges) && index < edges.length() {
       c.loop_budget(edges, blocks, index, depth)
       true
@@ -1891,11 +1904,32 @@ pub fn emit(
         index + 1 == edges.length(),
         !direct,
       )
+      if order is Some(_) && index + 1 < edges.length() {
+        // The short RET skips the long arm to reach their latch.
+        let skip = destinations[edges[index].expected] - pos - 1
+        if skip > 0 {
+          c.with_index(0x0c, skip)
+        }
+      }
+      continue
+    }
+    if order is Some(o) && o.sites.contains(pos + 1) {
+      // Only a proved direct CALL can precede an inlined leaf. The
+      // stack write and the callee's budget guard stay in place.
+      c.yield_if_spent(depth)
+      c.check_transition(
+        block.pc & 0xfffff000UL,
+        Some(blocks[o.sources[pos + 1]].pc),
+        epoch_address,
+        depth,
+      )
       continue
     }
     // The committed PC is compared by link, including after a POP of
     // an overwritten return address. Never bypass an independent guard.
-    let exit = if returns is Some(sites) &&
+    let exit = if order is Some(o) && o.sites.get(pos) is Some(site) {
+      { ..block, successors: [site], }
+    } else if returns is Some(sites) &&
       (optimize || block.successors.is_empty()) &&
       sites[index] >= 0 &&
       !(plans is Some(flow) && !flow[sites[index]].guards.is_empty()) {
@@ -1919,13 +1953,17 @@ pub fn emit(
     c.link(
       exit,
       terminal,
-      labels,
-      index,
+      destinations,
+      pos,
       depth,
       cycle,
       across,
       epoch_address,
-      checked,
+      if order is Some(_) {
+        None
+      } else {
+        checked
+      },
       direct~,
       repeating~,
       local_batch=separate && c.batch,

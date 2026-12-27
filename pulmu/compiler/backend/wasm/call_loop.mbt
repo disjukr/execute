@@ -129,6 +129,98 @@ fn Code::stack_comparison(c : Code, step : @ir.Step) -> Int32? {
 }
 
 ///|
+/// The source indices stay stable for SSA, stack proofs and deopt.
+/// Only the order of Wasm labels changes. A copied leaf can return
+/// directly to its own continuation after testing the real guest PC.
+priv struct LoopOrder {
+  sources : Array[Int32]
+  labels : Map[UInt64, Int32]
+  sites : Map[Int32, UInt64]
+}
+
+///|
+/// Remove the outer backedge and try to lay out a DAG. Collapse small
+/// shared RET blocks into the direct calls that reach them. An extra
+/// entry, a large leaf or a second cycle keeps the indexed layout.
+fn forward_loop(blocks : Array[@cfg.Block], spine : Int32) -> LoopOrder? {
+  guard spine < blocks.length() else { return None }
+  let labels = Map([])
+  let leaves = Map([])
+  for i, block in blocks {
+    labels[block.pc] = i
+    if i >= spine &&
+      block.successors.length() > 1 &&
+      @cfg.returns(block.steps[block.steps.length() - 1]) {
+      guard block.steps.length() <= 8 && !block.steps.any(s => s.x87 is Some(_)) else {
+        return None
+      }
+      leaves[block.pc] = i
+    }
+  }
+  let nested = Map([])
+  let incoming = FixedArray::make(blocks.length(), 0)
+  let targets : FixedArray[Array[Int32]] = FixedArray::makei(blocks.length(), _ => {
+    []
+  })
+  let mut copies = 0
+  for i, block in blocks {
+    if leaves.contains(block.pc) {
+      incoming[i] = -1
+      continue
+    }
+    for target in block.successors {
+      let dst = if leaves.get(target) is Some(k) {
+        let last = block.steps[block.steps.length() - 1]
+        guard i >= spine &&
+          block.successors.length() == 1 &&
+          @cfg.call(last) &&
+          @cfg.fixed_target(last) == Some(target) &&
+          blocks[k].successors.contains(last.next) &&
+          !leaves.contains(last.next) &&
+          labels.contains(last.next) else {
+          return None
+        }
+        copies += blocks[k].steps.length()
+        guard copies <= 48 else { return None }
+        nested[i] = (k, last.next)
+        last.next
+      } else {
+        target
+      }
+      if labels.get(dst) is Some(j) {
+        if j == 0 {
+          guard i == spine - 1 else { return None }
+        } else {
+          targets[i].push(j)
+          incoming[j] += 1
+        }
+      }
+    }
+  }
+  let order : LoopOrder = { sources: [], labels: Map([]), sites: Map([]), }
+  // Prefer the original spine at every choice. In particular its
+  // straight edges stay adjacent until the short and long arms meet.
+  for _ in 0..<(blocks.length() - leaves.length()) {
+    let mut i = 0
+    while i < blocks.length() && incoming[i] != 0 {
+      i += 1
+    }
+    guard i < blocks.length() else { return None }
+    incoming[i] = -1
+    order.labels[blocks[i].pc] = order.sources.length()
+    order.sources.push(i)
+    if nested.get(i) is Some((leaf, site)) {
+      order.sites[order.sources.length()] = site
+      order.sources.push(leaf)
+    }
+    for j in targets[i] {
+      incoming[j] -= 1
+    }
+  }
+  Some(order)
+}
+
+///|
 /// One public entry and one loop header. Side entries still belong to
 /// the original baseline. The optional second arm shares the same
 /// locals. Only verified edges can set its re-entry index.
@@ -136,6 +228,7 @@ fn Code::loop_entry(
   c : Code,
   blocks : Array[@cfg.Block],
   edges : Array[@ir.LoopEdge],
+  order : LoopOrder?,
 ) -> (Map[UInt64, Int32], Bool, FixedArray[Int32]?, Bool) {
   let labels = Map([])
   c.value(@ir.PC)
@@ -163,9 +256,15 @@ fn Code::loop_entry(
   c.raw(b"\x03\x40")
   for index, block in blocks {
     labels[block.pc] = index
+  }
+  let count = match order {
+    Some(o) => o.sources.length()
+    None => blocks.length()
+  }
+  for _ in 0..<count {
     c.raw(b"\x02\x40")
   }
-  let straight = blocks.length() == edges.length()
+  let straight = order is Some(_) || blocks.length() == edges.length()
   if !straight {
     c.resume_labels(blocks.length())
   }
