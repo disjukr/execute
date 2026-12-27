@@ -34,6 +34,12 @@ return vote can nominate an owner. All selected pages enter the
 same snapshot check. The worker decodes the original bytes and
 the CPU rechecks the borrowed owners before installation. Only
 the two original endpoints contribute to the crossing estimate.
+A private entry can lend its retained Tier 1 observations to another
+pair of live baselines. Every return still checks its current PC.
+If the wider graph cannot close, the selector can keep a shorter
+path through both endpoints. It may stop at an unconditional exit
+from the original pair. The broker keys this boundary separately.
+A deferred call loop keeps its seeds available for a later join.
 
 A loop can also follow two busy arms back to the same entry. The
 selector walks measured edges forward from the entry and backward
@@ -56,7 +62,10 @@ bodies and dispatch. A slice with fewer than 8,192 instructions left
 cannot start a window. The dispatcher discards a partial window on a
 yield and can restore a retained Tier 1 entry after two separate
 groups of slower windows. Without enough matched windows it makes
-no timing decision.
+no timing decision. After restoring a baseline, the dispatcher
+can nominate the same entry once more if a different destination
+meets the stability and cost thresholds. It cannot nominate the
+losing transfer again. This history stays local to the running CPU.
 
 The narrower `loop` policy uses sampled Tier 1 crossings
 without per-page promotion counters. The [call loop planner](trace/call_loop.mbt)

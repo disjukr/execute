@@ -16,15 +16,18 @@
 - [내장 함수와 서비스](../lib/tests/pulmu-leaves.mjs), [브라우저 프로세스](../lib/tests/pulmu-browser-fixtures.mjs)는 패키지에서 실제 진입과 개수, 무효화를 확인한다.
 - [게임 구간 재생](bench/replay.mjs)의 `--checkpoints`로 짧은 예산과 분기 전후, 외부 쓰기 경계에서 네 티어와 참조 실행기의 128개 슬롯과 전체 페이지를 대조한다. [회귀 검사](../lib/tests/pulmu-replay.mjs)는 분할 접근과 예외, 혼합 티어, 재개 지점에 따른 AOT 구성도 확인한다.
 - [공통 경로](tier2/trace/hot_path.mbt)는 `Tier 2 follows either`, `a frequent prefix`, `prices individual nested callees`, `stable Tier 1 transfers`로 검사한다. 두 ISA에서 조건 분기의 양쪽 경로, 중첩 호출별 비용과 복귀 주소 변경, 연산 도중의 예외, 예산이 정확히 소진되는 마지막 분기를 비교한다.
-- `two busy arms`와 `a split callee`는 명령 수가 다른 양쪽 분기로 같은 루프에 복귀할 때 블록마다 예산을 검사한다. 한쪽만 실행한 뒤 되돌아가거나 저장 직전 오류가 나도 참조 실행기와 같은 프레임과 메모리를 남겨야 한다. 호출 지점 외에 스택에 실제로 기록한 복귀 주소도 바꾼다.
+- `two busy arms`와 `a split callee`는 명령 수가 다른 양쪽 분기로 같은 루프에 복귀할 때 블록마다 예산을 검사한다. 한쪽만 실행한 뒤 되돌아가거나 저장 직전 오류가 나도 참조 실행기와 같은 프레임과 메모리를 남겨야 한다. 호출 지점 외에 스택에 실제로 기록한 복귀 주소도 바꾼다. `a second cycle`은 내부에서 한 번 더 도는 반복과 인덱스로 지정한 주소의 저장 횟수를 대조한다.
 - `installing a private path`와 `short slice tails`는 설치가 늦어지면 잔여 횟수에 따라 같은 제안을 기각하는지, 짧은 예산만 받은 구간이 이후의 시간 비교에 필요한 기회를 소모하지 않는지 검사한다.
+- `a losing private pair`는 손실이 반복돼 원래 진입점으로 돌아간 다음의 분기 방향을 바꾼다. 같은 전이에 대한 중복 요청은 없어야 한다. 새 목적지에서 다시 손해를 본 뒤에는 어느 쪽도 재승급하지 않는다.
 - [기록한 경로 선택](bench/hot-path.mjs)은 `node dev/replay-pulmu.mjs --runtime DIR --hot-path --checkpoints --memory exclusive --rounds 0 SEGMENTS`와 `--memory shared`로 검사한다. 기록된 불변 페이지마다 Tier 1 본문을 준비하고 한 번 실행해 완료된 블록의 방문·분기 수와 연속 RET의 실제 목적지를 읽는다. 주소 기록과 외부 진입 수로 페이지 사이의 전이 후보를 정한다. 기록에 서비스 응답이 있으면 응답 양쪽 모두 경로가 있는 경우만 고른다. 각 경로의 호출과 x87 수는 선택한 코드에만 해당한다. `--loop-repeats`로 완전한 순환의 실행 시간을 비교할 때는 준비·컴파일 비용을 별도로 보고한다.
 - [연속 복귀와 경로 이탈](../lib/tests/pulmu-moonbit.mjs)은 두 ISA에서 첫 번째 또는 두 번째 RET의 주소가 달라지거나 스택에 접근할 수 없는 상황을 대조한다. 내부 반복은 처음 들어온 부분을 한 번만 실행해야 한다. [워커 검사](../lib/tests/pulmu-workers.mjs)는 복귀를 관측하는 Tier 1 본문과 일반 본문의 캐시, 반환 목적지가 다른 Tier 2 요청을 구분한다.
 - `a third measured owner`는 세 Tier 1 본문을 넘나드는 루프의 단일 진입점과 실제 복귀 주소를 확인한다. 컴파일을 기다리는 사이 새로 빌린 페이지만 해제해도 승급이 취소되고 정확한 주소에서 중단돼야 한다. `path demand expands`로 후보 탐색 한도와 순환·저빈도 처리도 검사한다.
+- `another private path`는 승급한 진입점에 남은 Tier 1 관측을 빌려 네 페이지를 연결한다. 예전 RET 목적지와 현재 주소가 다를 때 정확히 한 번씩 저장하고, 대기 중 빌린 진입점의 매핑을 해제하면 해당 결과를 설치하지 않아야 한다.
+- `a private prefix keeps`는 더 큰 루프가 성립하지 않을 때 두 본문 밖의 경계까지 실행한 상태를 확인한다. 같은 가중치라도 원래 본문에 속한 진입점이 다르면 작업을 구분한다. 다른 진입점을 거치지 않는 내부 순환에는 전이를 제거한 이득을 부여하지 않는다.
 - `--loop-repeats` 결과의 `loopWindow.timings`에서 양쪽 `jobsDuringTiming`이 모두 0인 쌍만 실행 시간 비교에 사용한다. 같은 기록의 여러 구간은 SHA-256과 구간 순번으로 대응시킨다. 실제 앱 비교에는 준비와 컴파일 도중의 실행도 포함한다.
 - 두 게임의 `worker`·`loop`·`paths` 정책은 같은 자산을 사용한다. 상세 추적 실행은 [본문별 실행 시간](../dev/pulmu-body-times.mjs)을 `pulmu-drive-costs.json` 또는 `pulmu-start-costs.json`과 `pulmu-board-costs.json`에 저장한다. 표본 수와 보정한 시간을 스레드·티어별로 비교한다. 프레임 시간과 FPS 실측에는 추적을 끈다.
 - [호출 루프](tier2/trace/call_loop.mbt)의 두 경로와 복귀 주소는 `PE32 call loop`, `sampled Tier 2 call loop`, `published call loop`로 확인한다. 같은 함수를 두 번 호출할 때의 각 복귀 주소, 다른 경로로 덮어쓴 복귀 주소, 경로별로 다른 ESP, 예외 직전의 플래그와 x87 물리 레지스터를 포함한다. [스택 비교 검사](compiler/backend/wasm/encoding_wbtest.mbt)는 정확한 범위와 읽기 명령이 일치할 때만 플래그 계산을 건너뛰는지 확인한다.
-- `a call loop waits`는 중첩 호출의 목적지나 복귀 지점이 아직 Tier 1에 없으면 승급을 미루는지 확인한다. `a recorded loop can name`은 프로필에 목적지가 있고 해당 페이지를 방문하지 않은 경우에 기록된 코드만 사용하는지 확인한다.
+- `a call loop waits`는 중첩 호출의 목적지나 복귀 지점이 아직 Tier 1에 없으면 승급을 미루는지 확인한다. 일반 경로 선택기가 먼저 같은 진입점을 차지해서도 안 된다. `a recorded loop can name`은 프로필에 목적지가 있고 해당 페이지를 방문하지 않은 경우에 기록된 코드만 사용하는지 확인한다.
 - [기록한 호출 루프 재생](bench/call-loop.mjs)에 `--checkpoints`를 지정하면 두 본문 구성에서 같은 진입 상태를 복원해 가장 짧고 긴 순환의 모든 명령 예산을 검사한다. `loop budget checks`는 진입 시점과 순환 도중에 외부 쓰기가 있는 경우도 확인한다.
 - `--loop-repeats N`은 외부 쓰기를 건너지 않는 온전한 순환만 이어서 실행한다. `recorded PE32 entries`와 `loop budget checks`는 첫 진입과 재개 위치, 명령 수와 실행 횟수를 검증한다. 매번 상태를 초기화하고 실행 시간만 잰 뒤 모든 프레임 슬롯과 페이지를 대조한다.
 - [A01 비교](../dev/compare-trackmania.mjs)의 `--check-reference`는 저장한 시점별 속도·거리를 대조한다. 카메라 행렬을 포함한 실행에서는 `--compare-views`도 사용한다. 화면 수치와 카메라만으로 차량 물리 상태 전체를 증명할 수 없다.
