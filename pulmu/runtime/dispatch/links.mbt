@@ -127,7 +127,13 @@ pub fn refill(pc : UInt64, epoch : UInt64, mapping : UInt64) -> Int32 {
     warm[slot] = None
     links[i + 3] = entry.origin
     links[i + 4] = entry.arg
-    links[i + 5] = entry.descriptor()
+    let bits = entry.descriptor()
+    // A slot without timing or accounting obligations may bypass the
+    // window split only when code is fixed or the callee polls it.
+    // Refreshing a trial or a new installation drops this permission.
+    let fast = (bits & (5UL << 40)) == 0UL &&
+      (entry.polls || page.immutable_at != 0UL || !shared_code())
+    links[i + 5] = bits | (fast.to_uint64() << 45)
   } else {
     guard warmup.val >= 0 &&
       page.image is Some(_) &&

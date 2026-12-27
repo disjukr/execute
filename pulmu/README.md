@@ -1013,6 +1013,13 @@ its address through the common five-argument ABI. No transition copies
 banks into a separate interpreter register file. A compiled body can
 use Wasm locals internally and must publish all live state on exit.
 
+Each refill determines whether a call needs a promotion charge, a
+timer or a shorter polling budget. A single bit lets the same loop
+call a validated target with the full remaining budget when all three
+can be omitted. The next edge still checks the stop reason, the live
+code epoch and the actual PC. A new installation clears the link.
+Publishing a new promotion balance clears the shortcut as well.
+
 The Windows host keeps this frame in each guest thread's
 [register file](../lib/process/cpu.h). General registers, XMM and YMM
 halves, and x87 registers stay in place across service calls. Only Windows

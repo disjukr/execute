@@ -174,46 +174,53 @@
             (local.set $id (call $refill (local.get $pc) (local.get $epoch) (local.get $mapping)))
             (br_if $unresolved (i32.eqz (local.get $id))))
           (local.set $flags (i32.load8_u $state offset=45 (local.get $p)))
-          ;; A version-checking JIT body can consume the full quantum
-          ;; without implying anything about the next code generation.
-          (local.set $slice (call $window (local.get $left)
-            (i64.or (i64.load $state offset=16 (local.get $p))
-              (i64.extend_i32_u (i32.and (local.get $flags) (i32.const 16))))))
-          (if (i32.ne (local.get $id) (i32.const -1))
-            (then
-              (if (i32.and (local.get $flags) (i32.const 4))
-                (then (call $begin (local.get $slot) (local.get $slice))))
-              (local.set $n (call_indirect $targets (type $entry)
-                (local.get $frame) (i64.load $state offset=24 (local.get $p)) (local.get $epoch)
-                (i64.load $state offset=32 (local.get $p)) (local.get $slice) (local.get $id)))
-              (if (i32.and (local.get $flags) (i32.const 1))
-                (then
-                  (block $charged
-                    ;; With no active trial or trace, a short call can
-                    ;; leave the promotion balance strictly positive.
-                    ;; All other cases go through full accounting.
-                    (if (i32.and (local.get $flags) (i32.const 8))
-                      (then (br_if $charged (call $charge (local.get $slot) (local.get $n)))))
-                    (call $account (local.get $slot) (local.get $n)
-                      (i32.load $guest offset=992 (local.get $frame)))))))
-            (else
-              (if (i32.load $state offset=32 (local.get $p))
-                (then
-                  (local.set $n (call $retryWarm (local.get $slot) (local.get $slice))))
-                (else
-                  (local.set $limit (call $selectWarm (local.get $slot)))
-                  (br_if $unresolved (i32.lt_s (local.get $limit) (i32.const 0)))
-                  (local.set $n (call $tier0 (local.get $frame) (i64.load $state offset=24 (local.get $p))
-                    (local.get $epoch) (i64.or (i64.extend_i32_u (local.get $limit)) (i64.const 0x100000000))
-                    (local.get $slice)))
-                  (br_if $unresolved (call $completeWarm (local.get $n)))))))
-          ;; Only an artificial budget stop becomes NEXT. A trap,
-          ;; promotion or guard on instruction 64 retains its exact exit.
-          (if (i64.ne (local.get $slice) (local.get $left))
-            (then
-              (if (i32.and (i64.eq (local.get $n) (local.get $slice))
-                    (i64.eqz (i64.load $guest offset=992 (local.get $frame))))
-                (then (i64.store $guest offset=992 (local.get $frame) (i64.const 1))))))
+          (block $retired
+            (if (i32.and (local.get $flags) (i32.const 32))
+              (then
+                (local.set $n (call_indirect $targets (type $entry)
+                  (local.get $frame) (i64.load $state offset=24 (local.get $p)) (local.get $epoch)
+                  (i64.load $state offset=32 (local.get $p)) (local.get $left) (local.get $id)))
+                (br $retired)))
+            ;; A version-checking JIT body can consume the full quantum
+            ;; without implying anything about the next code generation.
+            (local.set $slice (call $window (local.get $left)
+              (i64.or (i64.load $state offset=16 (local.get $p))
+                (i64.extend_i32_u (i32.and (local.get $flags) (i32.const 16))))))
+            (if (i32.ne (local.get $id) (i32.const -1))
+              (then
+                (if (i32.and (local.get $flags) (i32.const 4))
+                  (then (call $begin (local.get $slot) (local.get $slice))))
+                (local.set $n (call_indirect $targets (type $entry)
+                  (local.get $frame) (i64.load $state offset=24 (local.get $p)) (local.get $epoch)
+                  (i64.load $state offset=32 (local.get $p)) (local.get $slice) (local.get $id)))
+                (if (i32.and (local.get $flags) (i32.const 1))
+                  (then
+                    (block $charged
+                      ;; With no active trial or trace, a short call can
+                      ;; leave the promotion balance strictly positive.
+                      ;; All other cases go through full accounting.
+                      (if (i32.and (local.get $flags) (i32.const 8))
+                        (then (br_if $charged (call $charge (local.get $slot) (local.get $n)))))
+                      (call $account (local.get $slot) (local.get $n)
+                        (i32.load $guest offset=992 (local.get $frame)))))))
+              (else
+                (if (i32.load $state offset=32 (local.get $p))
+                  (then
+                    (local.set $n (call $retryWarm (local.get $slot) (local.get $slice))))
+                  (else
+                    (local.set $limit (call $selectWarm (local.get $slot)))
+                    (br_if $unresolved (i32.lt_s (local.get $limit) (i32.const 0)))
+                    (local.set $n (call $tier0 (local.get $frame) (i64.load $state offset=24 (local.get $p))
+                      (local.get $epoch) (i64.or (i64.extend_i32_u (local.get $limit)) (i64.const 0x100000000))
+                      (local.get $slice)))
+                    (br_if $unresolved (call $completeWarm (local.get $n)))))))
+            ;; Only an artificial budget stop becomes NEXT. A trap,
+            ;; promotion or guard on instruction 64 retains its exact exit.
+            (if (i64.ne (local.get $slice) (local.get $left))
+              (then
+                (if (i32.and (i64.eq (local.get $n) (local.get $slice))
+                      (i64.eqz (i64.load $guest offset=992 (local.get $frame))))
+                  (then (i64.store $guest offset=992 (local.get $frame) (i64.const 1)))))))
           (br_if $done (i64.eqz (local.get $n)))
           (br_if $done (i64.eqz (local.tee $left (i64.sub (local.get $left) (local.get $n)))))
           (local.set $previous (local.get $pc))

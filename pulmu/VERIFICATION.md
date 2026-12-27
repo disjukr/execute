@@ -101,6 +101,7 @@
 | `relocation` | [호출 대상](compiler/cfg/returns.mbt), [재배치](compiler/backend/wasm/encoding.mbt), [CPU 바인딩](runtime/js/paged.mjs) | `relocatable code preserves RIP`, `two relocated CPUs`, `private link proves` |
 | `emit`, `wasm` | [Wasm 생성](compiler/backend/wasm/region.mbt), [인코딩](compiler/backend/wasm/encoding.mbt) | [인코딩 검사](compiler/backend/wasm/encoding_wbtest.mbt), `both compiler targets`, `frame across frame changes` |
 | `emit.pollAfter` | [공통 디스패처](runtime/dispatch/dispatch.wat), [직접 진입](runtime/dispatch/dispatch.mbt), [다중 페이지 분기](compiler/backend/wasm/dispatch.mbt) | `the polling budget preserves`, `a region can poll internally`로 최대 64명령 뒤에 검사하고, 변경되지 않는 실행 창과 자체 검사 경로는 긴 예산을 유지하는지 확인한다. |
+| 모듈 사이의 연결 | [실행 루프](runtime/dispatch/dispatch.wat)와 [연결 상태](runtime/dispatch/links.mbt) | `short installed entries`, `unmetered calls`, `a return through an unresolved link`로 같은 세대 교체, 긴 인자, 충돌, 예산 경계, 실행 중 신호와 PC 0을 검사한다. [V8 비교](../dev/bench-pulmu-links.mjs)의 `--verify`로 직접·간접 호출과 꼬리 호출의 디스패치 수를 검증한다. |
 | Zig 바인딩의 실패 누적 (`9a26bdb0:lib/process/pulmu.h`) | [반복 실패 판정](runtime/js/paged.mjs), [한 블록씩 재실행](runtime/dispatch/dispatch.mbt) | `repeated zero-progress splits`, `retry runs stop`, `split backoff across JIT blocks`, `retry links expire`로 즉시 재진입과 세 페이지 순환, JIT 실행량·해시 충돌·복구 시점·다음 구간에서의 재진입을 비교한다. |
 | `oracle` | [별도 참조](reference/bridge), [차등 검사](../lib/tests/pulmu-differential.mjs) | 명령별로 참조 인터프리터와 대조하고 저장된 기준 상태와 비교 횟수를 별도로 검사한다. |
 
