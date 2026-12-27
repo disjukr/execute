@@ -842,6 +842,74 @@ fn Code::fp_commit(
 }
 
 ///|
+/// A store-free stage can read two structures in alternating order.
+/// Prove both private PE32 spans before consuming either. Zero at
+/// the first pointer selects the ordinary versioned scalar loads for
+/// this entire stage, still interleaved with their numeric guards.
+fn Code::fp_read_pairs(
+  c : Code,
+  values : Array[@optimize.SingleValue],
+  first : Int32,
+  limit : Int32,
+  pointer : Int32,
+) -> Map[Int32, (Int32, Int32)]? {
+  guard c.stack_fields is Some(_) &&
+    c.outline &&
+    c.low_index() &&
+    limit - first >= 4 else {
+    return None
+  }
+  let ranges : Array[(Int32, Int32, Int32)] = []
+  let loads : Map[Int32, (Int32, Int32)] = Map([])
+  let mut count = 0
+  for i = first; i < limit; i = i + 1 {
+    guard values[i] is Memory(s, a, fmt) else { continue }
+    guard fmt == @fp.F32 && private_field(s.nodes, a) is Some((base, d)) else {
+      return None
+    }
+    let mut group = -1
+    for j, (reg, low, end) in ranges {
+      if reg == base {
+        group = j
+        ranges[j] = (reg, low.min(d), end.max(d + 4))
+        break
+      }
+    }
+    if group < 0 {
+      guard ranges.length() < 2 else { return None }
+      group = ranges.length()
+      ranges.push((base, d, d + 4))
+    }
+    loads[i] = (group, d)
+    count += 1
+  }
+  guard ranges.length() == 2 && count >= 4 else { return None }
+  c.raw(b"\x02\x40\x02\x40")
+  for i, (reg, low, high) in ranges {
+    c.value(reg)
+    if low != 0 {
+      c.lit(low.to_int64().reinterpret_as_uint64())
+      c.op(0x7c)
+    }
+    c.raw(b"\xa7\xad")
+    c.set(MOVE_ADDRESS)
+    let slot = c.slot(pointer + i)
+    c.indexed_span(high - low, slot)
+    c.set(slot)
+  }
+  c.raw(b"\x0c\x01\x0b")
+  c.lit(0UL)
+  c.set(c.slot(pointer))
+  c.op(0x0b)
+  for i = first; i < limit; i = i + 1 {
+    if loads.get(i) is Some((g, d)) {
+      loads[i] = (pointer + g, d - ranges[g].1)
+    }
+  }
+  Some(loads)
+}
+
+///|
 /// Each store ends one stage. Continue with locals alone on success.
 /// The failure edge restores exactly the last completed stage, including
 /// its FDP and popped images. An executable alias returns immediately.
@@ -868,6 +936,8 @@ fn Code::fp_expression(
   let mut memory = None
   for k, stage in plan.stages {
     let mut loaded = -1
+    let pointer = changed + 1
+    let pairs = c.fp_read_pairs(plan.values, first, stage.limit, pointer)
     for i = first; i < stage.limit; i = i + 1 {
       let v = plan.values[i]
       if @ir.x87_observation() {
@@ -885,7 +955,23 @@ fn Code::fp_expression(
           _ => ()
         }
       }
-      if i > loaded &&
+      let pair = match pairs {
+        Some(addresses) => addresses.get(i)
+        None => None
+      }
+      if pair is Some((span, offset)) && v is Memory(step, addr, _) {
+        c.fp_address(step, addr)
+        c.set(c.slot(FP_ADDRESS))
+        c.pinned = false
+        c.value(pointer)
+        c.raw(b"\x50\x04\x40")
+        c.move_call(FP_ADDRESS, 4, None, FP_VALUE + i, 1, indexed=false)
+        c.op(0x05)
+        c.scalar_load(span, offset, 4)
+        c.set(c.slot(FP_VALUE + i))
+        c.op(0x0b)
+        loaded = i
+      } else if i > loaded &&
         c.short_access &&
         c.shared &&
         c.versioned &&

@@ -787,9 +787,10 @@ fn Code::move_call(
   result : Int32,
   depth : Int32,
   high~ : Int32? = None,
+  indexed~ : Bool = true,
 ) -> Unit {
   c.publish_word()
-  let direct = bytes == 4 && c.low_index()
+  let direct = indexed && bytes == 4 && c.low_index()
   if direct {
     c.indexed_dword(a, store, result)
   }
