@@ -5,6 +5,7 @@ import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {PagedCpu} from "../runtime/js/paged.mjs";
 import {PC, LOCK, STOP} from "../runtime/js/flat.mjs";
 import {memoryFor} from "./replay-memory.mjs";
+import {loopVariants} from "./call-loop.mjs";
 import {ReferenceCpu} from "../reference/bridge/cpu.mjs";
 import {decodeRecording, describePart, fetchWindow, boundary} from "./interval.mjs";
 
@@ -88,14 +89,15 @@ function workerSetup(module, promote, after, trace) {
 
 function bind(module, part, wide, id, desc, trace, mode="checked", observed=false, countPages=false) {
   const tier = typeof id === "number" ? id : 1;
-  const worker = typeof id === "number" ? null : workerSetup(module,id.promote,id.after,trace);
   const {config,pages,calls:lookups} = memoryFor(module,part,wide,mode,countPages);
-  const label = tier === -1 ? "Reference" : worker ? id.name : "Tier "+tier;
+  const prepared = id.prepare?.(part,config.maximum);
+  const worker = typeof id === "number" || prepared ? null : workerSetup(module,id.promote,id.after,trace);
+  const label = tier === -1 ? "Reference" : id.name ?? "Tier "+tier;
   let installed = 0, compiled = 0, emittedBytes = 0;
   const cpu = tier === -1 ? new ReferenceCpu(config) : new PagedCpu(module,{
     ...config, tier, trace, deopt:true,
     ...(observed && (tier === 1 || tier === 2) && {follow:"observed",warmup:2}),
-    pages:tier === 3 ? ahead(module,part,desc.roots,wide,config.maximum) : undefined,
+    pages:tier === 3 ? ahead(module,part,desc.roots,wide,config.maximum) : prepared,
     ...worker?.options,
     onInstall:({tier:actual}) => {
       if (actual === tier) ++installed;
@@ -182,8 +184,23 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
     verify(retired);
     return ms;
   }
+  // Touch every recorded code page before using a multi-page body.
+  // Exclude this preparation pass from all steady state counters.
+  if (prepared) path(true);
+  function transfers() {
+    const rows = cpu.profile();
+    const slots = key => rows.reduce((n,e)=>n+Number(e.calls)*(e[key]??0),0);
+    return {inputs:slots("frameInputs"),outputs:slots("frameOutputs")};
+  }
+  const initial = prepared && trace ? {...cpu.counters(),...transfers()} : {};
   function metrics() {
     const {calls,retired,tier2Retired,precompiledRetired,repairs} = cpu.counters();
+    if (prepared) {
+      const {inputs,outputs} = transfers();
+      return {mode:id.name,calls:Number(calls-initial.calls),jit:Number(retired-initial.retired),
+        tier2:Number(tier2Retired-initial.tier2Retired),repairs:Number(repairs-initial.repairs),
+        inputs:inputs-initial.inputs,outputs:outputs-initial.outputs};
+    }
     return {...(worker && {mode:id.name,worker:{...worker.counters}}),
       installed, compiled, emittedBytes, calls:Number(calls), jit:Number(retired), tier2:Number(tier2Retired),
       aot:Number(precompiledRetired), repairs:Number(repairs)};
@@ -206,6 +223,15 @@ function checkRestarts(module, part, wide, desc, memory, observed, ids) {
     if (n < size) {
       stops.add(n);
       stops.add(size-n);
+    }
+  }
+  const loop = ids.find(id=>id.prepare);
+  if (loop) {
+    const entry = part.pcs.indexOf(loop.head);
+    const back = part.pcs.indexOf(loop.head,entry+1);
+    for (const at of [entry,back]) {
+      if (at<0) continue;
+      for (const delta of [-1,0,1]) if (at+delta>0 && at+delta<size) stops.add(at+delta);
     }
   }
   const stride = Math.max(1,Math.ceil(desc.events.length/16));
@@ -245,7 +271,7 @@ function checkRestarts(module, part, wide, desc, memory, observed, ids) {
 }
 
 export function replay(module, sample, {
-  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter,
+  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop,
 }={}) {
   check(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 10000,"Invalid timing rounds");
   check(["checked","shared","exclusive"].includes(memory),"Invalid replay memory policy");
@@ -256,6 +282,12 @@ export function replay(module, sample, {
     ids.push({name:"worker",promote:false,after:promoteAfter},{name:"promote",promote:true,after:promoteAfter});
   }
   const {wide,parts} = decodeRecording(sample);
+  if (callLoop) {
+    check(promoteAfter===undefined,"Choose a prepared loop or adaptive worker promotion");
+    if (wide || !parts.every(p=>callLoop.every(group=>p.pcs.includes(group[0])))) return null;
+    ids.push(...loopVariants(module,callLoop));
+    observed=true;
+  }
   const descriptions = parts.map(p=>describePart(p,wide));
   const result = {image:sample.image, rva:sample.rva, stage:sample.stage, wide, memory, observed,
     response:boundary(parts), parts:[], retired:0, timings:[]};
@@ -276,7 +308,7 @@ export function replay(module, sample, {
       const cpu = bind(module,part,wide,tier,desc,true,memory,observed);
       cpu.pass();
       const stats = cpu.metrics();
-      if (typeof tier !== "number") {
+      if (typeof tier !== "number" && !tier.prepare) {
         for (let pass=1; pass<4; ++pass) cpu.pass();
         stats.afterFour = cpu.metrics();
       }
@@ -288,7 +320,8 @@ export function replay(module, sample, {
       normal.pass();
       normal.pass();
       const warm = normal.traffic();
-      const list = typeof tier === "number" ? row.tiers : (row.workers ??= []);
+      const list = typeof tier === "number" ? row.tiers :
+        tier.prepare ? (row.regions ??= []) : (row.workers ??= []);
       list.push({...stats,...first,warm});
     }
     if (checkpoints) row.checkpoints = checkRestarts(module,part,wide,desc,memory,observed,ids);
@@ -322,7 +355,8 @@ export function replay(module, sample, {
   }
   for (const {tier,setupMs,coldMs,samples,work,initial} of runners) {
     const ms = median(samples);
-    const timings = typeof tier === "number" ? result.timings : (result.workerTimings ??= []);
+    const timings = typeof tier === "number" ? result.timings :
+      callLoop ? (result.regionTimings ??= []) : (result.workerTimings ??= []);
     const jobs = typeof tier === "number" ? {} : {jobsDuringTiming:work()-initial};
     timings.push({tier, ...jobs, setupMs, coldMs, ms, madMs:median(samples.map(x=>Math.abs(x-ms))),
       ns:result.retired ? ms*1e6/result.retired : null, samples});

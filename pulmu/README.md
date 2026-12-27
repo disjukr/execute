@@ -439,6 +439,27 @@ worker runs. `workerTimings` alternates their order separately from
 the four individual tiers. A nonzero `jobsDuringTiming` means that the
 samples include additional compilation after warmup.
 
+To compare a specific PE32 call loop, take the callee PC and its return
+PC from an asynchronous Tier 1 trace. Use the same guest image and
+addresses as the recording. For example, pass both PCs in hexadecimal
+to the replay command.
+
+```sh
+node dev/replay-pulmu.mjs --runtime build/pulmu-process --memory exclusive \
+  --loop-profile build/a01-worker/pulmu.json --call-loop "$callee,$return_pc" \
+  --stage driving --checkpoints --out build/loop.json build/a01-capture/segments
+```
+
+This selects parts containing both entries and requires immutable code
+windows. The profile supplies the public labels of the two Tier 1 bodies.
+Only recorded bytes are compiled. `parts[].regions` compares both bodies
+with the same pair after replacing just the callee entry. It counts JIT
+calls, Tier 2 instructions, and frame inputs and outputs weighted by calls.
+`regionTimings` alternates the two prepared configurations after a
+single-step pass through the recorded pages. Setup and that pass are
+outside the timed samples. Use `--tm-engine worker` and `--tm-engine loop`
+to include asynchronous compilation and installation in a real drive.
+
 The report counts retirements in traced code. It counts page service
 calls in untraced code during the first and fourth passes. The second
 and third passes let cold entries finish warming up.

@@ -4,6 +4,7 @@ import {basename,join} from "node:path";
 import {parseArgs} from "node:util";
 import {createHash} from "node:crypto";
 import {replay} from "../pulmu/bench/replay.mjs";
+import {loopEntries} from "../pulmu/bench/call-loop.mjs";
 
 export function recordingCompiler(runtime) {
   const processImage = new WebAssembly.Module(readFileSync(join(runtime,"assets","process.wasm")));
@@ -16,13 +17,15 @@ export function recordingCompiler(runtime) {
 function main() {
   const {values,positionals}=parseArgs({allowPositionals:true,options:{
     runtime:{type:"string"},rounds:{type:"string"},out:{type:"string"},transfers:{type:"boolean"},
+    "loop-profile":{type:"string"},"call-loop":{type:"string"},
     "promote-after":{type:"string"},checkpoints:{type:"boolean"},observed:{type:"boolean"},memory:{type:"string"},stage:{type:"string"},help:{type:"boolean"},
   }});
   if (values.help) {
-    console.log("node dev/replay-pulmu.mjs --runtime DIR [--rounds N] [--stage NAME] [--observed] [--promote-after N] [--checkpoints] [--memory checked|shared|exclusive] [--transfers] [--out JSON] SEGMENT_OR_DIRECTORY ...\n"+
+    console.log("node dev/replay-pulmu.mjs --runtime DIR [--rounds N] [--stage NAME] [--observed] [--promote-after N | --loop-profile FILE --call-loop HEAD,SITE] [--checkpoints] [--memory checked|shared|exclusive] [--transfers] [--out JSON] SEGMENT_OR_DIRECTORY ...\n"+
       "Check logged PCs against the MoonBit reference and all four tiers. Set --rounds 0 for checks only.\n"+
       "--observed uses Tier 0 observations for the synchronous JIT with a short warmup.\n"+
       "--promote-after N adds matched worker runs with and without Tier 2, using synchronous replies.\n"+
+      "--loop-profile uses Tier 1 public entry points from pulmu.json. Pass the callee and return PC in decimal or hex.\n"+
       "--checkpoints compares every CPU slot and data page after short budgets and transfers.\n"+
       "Reports include local addresses when --transfers is on. Keep captures private.");
     return;
@@ -31,6 +34,14 @@ function main() {
   const {module,sha256}=recordingCompiler(values.runtime);
   const rounds=Number(values.rounds??9);
   const promoteAfter=values["promote-after"]===undefined ? undefined : Number(values["promote-after"]);
+  let callLoop;
+  if (values["call-loop"]!==undefined || values["loop-profile"]!==undefined) {
+    const pcs=values["call-loop"]?.split(",");
+    if (!values["loop-profile"] || pcs?.length!==2 || !pcs.every(pc=>/^(?:0x[0-9a-f]{1,8}|[0-9]{1,10})$/i.test(pc)))
+      throw Error("Expected --loop-profile FILE --call-loop HEAD,SITE");
+    const profile=JSON.parse(readFileSync(values["loop-profile"],"utf8"));
+    callLoop=loopEntries(profile.entries,...pcs.map(BigInt));
+  }
   const paths=positionals.flatMap(path=>statSync(path).isDirectory() ?
     readdirSync(path).filter(name=>/^\d+\.json$/.test(name)).sort().map(name=>join(path,name)) : [path]);
   const rows=[];
@@ -41,7 +52,8 @@ function main() {
     if (values.stage && values.stage!==sample.stage) continue;
     try {
       const result=replay(module,sample,{rounds,observed:values.observed,memory:values.memory,
-        promoteAfter,checkpoints:values.checkpoints,transfers:values.transfers});
+        promoteAfter,callLoop,checkpoints:values.checkpoints,transfers:values.transfers});
+      if (!result) continue;
       const sum=fn=>result.parts.reduce((total,p)=>total+fn(p),0);
       const count=type=>sum(p=>p.counts[type]??0);
       rows.push({name:basename(path),sha256:createHash("sha256").update(bytes).digest("hex"),...result});
@@ -50,6 +62,8 @@ function main() {
         sum(p=>p.changedBytes),"changed bytes",count("x87"),"x87",sum(p=>p.transfers),"transfers",
         sum(p=>p.externalWrites),"input boundaries",count("copyPairs"),"copy pairs",count("pointerLoad"),"pointer loads",
         result.timings.map(t=>"T"+t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn").join("  "),
+        ...(callLoop ? [sum(p=>p.regions[1].tier2),"loop instructions",
+          ...(result.regionTimings??[]).map(t=>t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn")] : []),
         ...(promoteAfter ? [sum(p=>p.workers[1].afterFour.tier2),"Tier 2 instructions in four passes",
           ...(result.workerTimings??[]).map(t=>t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn")] : []));
     } catch (e) {
@@ -59,6 +73,6 @@ function main() {
   if (!rows.length) throw Error("No matching recordings");
   console.log(rows.length,"recordings matched reference and Tiers 0 through 3");
   if (values.out) writeFileSync(values.out,JSON.stringify({node:process.version,v8:process.versions.v8,
-    compiler:sha256,rounds,promoteAfter,observed:rows[0].observed,memory:rows[0].memory,rows},null,2)+"\n",{mode:0o600});
+    compiler:sha256,rounds,promoteAfter,callLoop:callLoop?.map(group=>group.map(String)),observed:rows[0].observed,memory:rows[0].memory,rows},null,2)+"\n",{mode:0o600});
 }
 if (import.meta.main) main();
