@@ -847,9 +847,6 @@ pub fn emit(
       entry_layout &&
       blocks.length() >= 4,
   )
-  if pe32 && c.sparse is Some(_) && blocks.length() >= 6 {
-    c.plan_bank(dirty)
-  }
   // Several checked blocks can share one short-slice exit. Keep it
   // outside both dispatch loops, next to the common register save.
   let checked = if short_access && blocks.length() > 1 {
@@ -1008,9 +1005,6 @@ pub fn emit(
       failed_guards += failed.to_int()
     }
     c.op(0x0b)
-    if c.deferred is Some(bank) {
-      bank.start = c.bytes.length()
-    }
     // A self edge can stay in its own Wasm loop, bypassing the region
     // dispatch table. Other entries still have their usual labels.
     let (cycle, writes) = match reuse {
@@ -1833,13 +1827,8 @@ pub fn emit(
   // Faults and short budgets can leave the loop without taking an edge.
   c.batch = batch
   c.publish_word()
-  c.finish_bank(blocks.length())
   let mut outputs = 0
   for slot, changed in dirty {
-    if c.deferred is Some(bank) && bank.first == slot {
-      c.with_index(0x20, bank.flag)
-      c.raw(b"\x50\x45\x04\x40")
-    }
     // Raw IR includes complete stack rotations for FLD and FSTP. A
     // fused expression can leave most physical cells untouched. Only
     // an allocated local can hold a change on any emitted path.
@@ -1849,16 +1838,7 @@ pub fn emit(
       id < c.locals.length() &&
       c.locals[id] >= 0 {
       c.save(slot, id)
-      if !(c.deferred is Some(bank) && slot >= bank.first && slot < bank.end) {
-        outputs += 1
-      }
-    }
-    if c.deferred is Some(bank) && slot >= bank.first && slot < bank.end {
-      // The common prologue and its layout metrics cover eager inputs.
-      c.used[slot] = false
-      if slot + 1 == bank.end {
-        c.op(0x0b)
-      }
+      outputs += 1
     }
   }
   c.save(@ir.SLOTS, STOP)
