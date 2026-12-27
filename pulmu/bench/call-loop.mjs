@@ -2,12 +2,13 @@
 import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {fetchWindow} from "./interval.mjs";
+import {packTransfer,returnLinks} from "../runtime/js/paged.mjs";
 
 const page = pc => pc & -4096n;
 
 // A trace supplies public entry boundaries only. Always lift from
 // this recording's immutable bytes with the current compiler.
-export function loopEntries(entries,head,site) {
+export function loopEntries(entries,head,site,body) {
   if (!Array.isArray(entries) || ![head,site].every(x=>x===BigInt.asUintN(32,x)) ||
       page(head)===page(site)) throw Error("Expected two PE32 entries on different pages");
   const rows=entries.filter(e=>(e.tier==="tier1" || e.tier===1) && e.bodyId!=null);
@@ -17,7 +18,10 @@ export function loopEntries(entries,head,site) {
     if (!row) throw Error("Missing Tier 1 owner of "+pc.toString(16));
     return row;
   }
-  const a=owner(head),b=owner(site,a.thread);
+  const current=owner(head),b=owner(site,current.thread);
+  const a=body===undefined?current:rows.find(e=>e.bodyId===body &&
+    e.thread===current.thread && BigInt(e.pc)===head);
+  if (!a) throw Error("Missing Tier 1 body for recorded callee");
   if (a.bodyId===b.bodyId) throw Error("Entries already belong to a single body");
   const roots=entry=>[...new Set([BigInt(entry.pc),...rows
     .filter(e=>e.thread===entry.thread && e.bodyId===entry.bodyId).map(e=>BigInt(e.pc))])];
@@ -30,10 +34,9 @@ export function loopEntries(entries,head,site) {
 // Recreate both existing regions once. Replace only the callee binding
 // in the second run. Siblings and the continuation use the same modules.
 // No mutable windows or external responses may change the source code.
-function compilePair(module,part,maximum,groups) {
+function regionBuilder(module,part,maximum) {
   const optimize=createPulmuOptimizer(module);
-  const [head,site]=groups.map(g=>g[0]);
-  function build(pcs,loop) {
+  return function build(pcs,loop,profile) {
     const base=page(pcs[0]),chunks=new Map(),entries=[];
     for (const pc of pcs) {
       const at=page(pc);
@@ -56,13 +59,20 @@ function compilePair(module,part,maximum,groups) {
     if (!chunks.has(base) || chunks.size>8) throw Error("Invalid call loop windows");
     const windows=Array.from(chunks,([at,bytes])=>({delta:at-base,length:bytes.length}));
     const result=optimize({bytes:Buffer.concat([...chunks.values()]),entries,windows,edges:[],
-      callLoop:loop,tier:loop?"tier2":"tier1",longMode:false,atomicEpoch:true,shared:VERSIONED_LOCKS,maximum});
+      callLoop:loop,tier:loop || profile?"tier2":"tier1",longMode:false,atomicEpoch:true,
+      shared:VERSIONED_LOCKS,maximum,...profile});
+    if (profile && !result.module) return;
     if (!result.module || !result.starts.includes(pcs[0]-base))
       throw Error("Recorded code does not match the selected "+(loop?"loop":"baseline"));
     const starts=result.starts.filter(x=>x>=0n && x<4096n).map(Number);
     return {base,source:chunks.get(base),module:result.module,tier:result.tier,starts,
       deopt:true,wasmBytes:result.wasmBytes};
-  }
+  };
+}
+
+function compilePair(module,part,maximum,groups,early) {
+  const build=regionBuilder(module,part,maximum);
+  const [head,site]=groups.map(g=>g[0]);
   const [callee,caller]=groups.map(pcs=>build(pcs,false));
   const loop=build([...new Set([head,site,...groups.flat()])],true);
   const rest={...callee,starts:callee.starts.filter(x=>x!==Number(head-callee.base))};
@@ -75,15 +85,40 @@ function compilePair(module,part,maximum,groups) {
       return {publish(){},close(){}};
     }};
   }
-  return [pages([callee,caller]),pages([loop,rest,caller])];
+  const plans=[pages([callee,caller]),pages([loop,rest,caller])];
+  if (early) {
+    const other={...caller,starts:caller.starts.filter(x=>x!==Number(site-caller.base))};
+    plans.push(pages([early,callee,other]));
+  }
+  return plans;
 }
 
-export function loopVariants(module,groups) {
+// The smaller candidate is a control. Give the generic selector the
+// original public labels and votes from the same recorded interval.
+// The full loop and reference regions always use the later boundaries.
+// No recorded votes become executable bytes or synthetic trip counts.
+export function earlyEntry(module,part,maximum,groups,rows) {
+  const [head,site]=groups.map(g=>g[0]);
+  const first=rows.get(site), second=rows.get(head);
+  if (!first || !second) return;
+  const floor=Math.min(first.visits,second.visits)/4;
+  const pool=[...new Set(groups.flat())].map(pc=>rows.get(pc))
+    .filter(row=>row && row!==first && row!==second && row.visits>=floor)
+    .sort((a,b)=>b.visits-a.visits);
+  const hot=[first,second,...pool];
+  const scale=Math.max(1,...hot.map(r=>r.visits/16383)),base=page(site);
+  const profile={hotPath:true,edges:returnLinks(hot).map(pc=>pc-base),
+    advice:Uint32Array.from(hot,(r,i)=>i+r.size*4096),
+    weights:BigUint64Array.from(hot,(r,i)=>packTransfer(i,r.size,r.visits,r.branch,scale))};
+  return regionBuilder(module,part,maximum)(hot.map(r=>r.pc),false,profile);
+}
+
+export function loopVariants(module,groups,earlier) {
   const cache=new WeakMap();
-  return ["region","loop"].map((name,index)=>({
+  return (earlier?["region","loop","early"]:["region","loop"]).map((name,index)=>({
     name,head:groups[0][0],site:groups[1][0],
     prepare(part,maximum) {
-      if (!cache.has(part)) cache.set(part,compilePair(module,part,maximum,groups));
+      if (!cache.has(part)) cache.set(part,compilePair(module,part,maximum,groups,earlier?.get(part)));
       return cache.get(part)[index];
     },
   }));

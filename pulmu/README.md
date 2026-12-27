@@ -476,6 +476,16 @@ the Wasm size in bytes, and the page time in milliseconds when the notice
 arrived. A missing promotion stays in the results with an empty array.
 Use a separate trace to check how much code actually ran in that loop.
 
+To measure an earlier competing path, add `--early-body ID`. Choose
+the earlier callee's Tier 1 `bodyId` on the same thread in the profile.
+The `early` control uses those boundaries and fresh votes from a
+separate Tier 1 pass. It replaces the return PC with the generic path
+while retaining the same two baseline regions. Segments where the
+generic selector cannot produce that path are skipped. Compare
+`parts[].regions` and `parts[].loopWindow` to see how much each version
+actually covers. The worker and live installation order are tested
+separately.
+
 Add `--loop-repeats 32` to measure the longest continuous run of complete
 trips in each part, selected by instruction count. A trip has to visit
 the return site and reach the callee again within 512 instructions.

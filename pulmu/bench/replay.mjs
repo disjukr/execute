@@ -5,7 +5,7 @@ import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {PagedCpu} from "../runtime/js/paged.mjs";
 import {PC, LOCK, STOP} from "../runtime/js/flat.mjs";
 import {memoryFor} from "./replay-memory.mjs";
-import {loopVariants} from "./call-loop.mjs";
+import {earlyEntry,loopVariants} from "./call-loop.mjs";
 import {pathTraining} from "./hot-path.mjs";
 import {ReferenceCpu} from "../reference/bridge/cpu.mjs";
 import {decodeRecording, describePart, fetchWindow, boundary} from "./interval.mjs";
@@ -241,7 +241,7 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
 
 // Subtract all single-instruction preload work, including completed
 // one-step blocks. Interior entries remain part of the same Tier 1 body.
-function trainPath(module,part,wide,desc,memory) {
+function trainPath(module,part,wide,desc,memory,earlier) {
   const {training,choose}=pathTraining(module,part,wide,desc);
   const run=bind(module,part,wide,training,desc,true,memory);
   const before=run.votes();
@@ -258,7 +258,7 @@ function trainPath(module,part,wide,desc,memory) {
     }
     if(!row.visits) rows.delete(pc);
   }
-  return choose(run.maximum,rows);
+  return earlier?earlyEntry(module,part,run.maximum,earlier,rows):choose(run.maximum,rows);
 }
 
 function sameState(actual,expected,label) {
@@ -417,7 +417,7 @@ function checkRestarts(module, part, wide, desc, memory, observed, ids) {
 }
 
 export function replay(module, sample, {
-  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, hotPath=false, loopRepeats=0,
+  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, earlier, hotPath=false, loopRepeats=0,
 }={}) {
   check(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 10000,"Invalid timing rounds");
   check(["checked","shared","exclusive"].includes(memory),"Invalid replay memory policy");
@@ -431,13 +431,21 @@ export function replay(module, sample, {
     ids.push({name:"worker",promote:false,after:promoteAfter},{name:"promote",promote:true,after:promoteAfter});
   }
   const {wide,parts} = decodeRecording(sample);
+  const descriptions = parts.map(p=>describePart(p,wide));
+  if (earlier) check(callLoop && earlier.length===2 &&
+    earlier.every((g,i)=>g[0]===callLoop[i][0]),"Early replay needs the same two entries");
   if (callLoop) {
     check(promoteAfter===undefined,"Choose a prepared loop or adaptive worker promotion");
     if (wide || !parts.every(p=>callLoop.every(group=>p.pcs.includes(group[0])))) return null;
-    ids.push(...loopVariants(module,callLoop));
+    const candidates=earlier && new Map();
+    if (earlier) for (const [i,part] of parts.entries()) {
+      const body=trainPath(module,part,wide,descriptions[i],memory,earlier);
+      if (!body) return null;
+      candidates.set(part,body);
+    }
+    ids.push(...loopVariants(module,callLoop,candidates));
     observed=true;
   }
-  const descriptions = parts.map(p=>describePart(p,wide));
   const paths=new Map();
   if(hotPath) {
     observed=true;
