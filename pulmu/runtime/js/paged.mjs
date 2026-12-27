@@ -1547,7 +1547,13 @@ export class PagedCpu {
         two.blocks.every(pc => (pc & MASK) === (a & MASK))));
     if (small || merge)
       roots = [...new Set([a, b, ...one.blocks, ...two.blocks])];
-    if (!roots || roots.length > 40) {
+    // Keep independent cross-page graphs available for path selection.
+    // Joining two large bodies can exhaust the baseline's label budget
+    // before either side has absorbed its small callees. The hottest
+    // handoff would then become invisible to the edge sampler. Still
+    // allow small extensions and same-page consolidation.
+    const separate = merge && this.#options.pages?.hotPaths && (a & MASK) !== (b & MASK);
+    if (!roots || roots.length > 40 || separate) {
       if (this.#samples && one.tier === 1) {
         this.#paths ??= {pathLarge:0, pathRequested:0, pathInstalled:0, pathInputs:0, pathOutputs:0,
           pathEstimatedMs:0, pathSavingsMs:0, pathCompileMs:0, pathInstallMs:0};
