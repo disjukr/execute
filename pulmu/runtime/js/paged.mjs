@@ -49,9 +49,10 @@ function forEachTransfer({module, read}, version, accept) {
     const index = (i-1)/4, raw = unsigned(read(index));
     const visits = Number(raw & 0xffffffffn), high = Number(raw >> 32n);
     if (i+4 < data.byteLength && data.getUint32(i+4,true) === 0) {
-      // The first RET has no predecessor. Only reuse a PC if every
-      // subsequent return agreed. A miss is still a valid block vote.
-      const target = visits >= 4 && high === visits-1 ? unsigned(read(index+1)) : undefined;
+      // The residual vote margin is a lower bound even with several
+      // different callers. Keep a strong candidate, never a tie.
+      const target = visits >= 4 && high <= visits && high*4 >= visits*3
+        ? unsigned(read(index+1)) : undefined;
       accept(word, size, visits, 0, index, target);
       i += 4;
     } else if (!high || (high >= visits && high <= 2 * visits)) {

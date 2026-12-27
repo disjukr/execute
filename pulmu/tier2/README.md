@@ -18,8 +18,10 @@ Tier 1 handoff and completed block counts. Its [path selector](trace/hot_path.mb
 starts at the observed entry and follows reachable successors using
 branch votes. A call can join the path if its frequency and likely
 savings justify its size. With no inlined caller, a RET can follow a
-selected label if at least four completed returns agreed on the target.
-Tier 1 keeps these observations in private Wasm globals. The worker gets
+selected label after four or more completed returns. Tier 1 cancels
+pairs of different targets and requires the remaining votes for one
+address to cover at least three quarters of the original visits.
+It keeps the candidate and count in private Wasm globals. The worker gets
 relative links between selected labels. Each return reads the guest stack
 and checks the actual PC. A hot
 prefix can end at a committed instruction before an unsupported step or

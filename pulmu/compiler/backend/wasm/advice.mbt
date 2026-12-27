@@ -63,7 +63,7 @@ fn rejection_code(reason : @optimize.MixedSkip) -> Int32 {
 /// Per-instance Tier 1 counts never cross the guest ABI. Only a complete
 /// block reaching its transfer gets a vote. For literal branches the
 /// high word holds visits plus non-fallthrough transfers. An optional
-/// RET counter instead records repeated predictions. Neither is proof.
+/// RET counter instead records the surviving vote margin. Neither is proof.
 fn Code::observe_transfer(
   c : Code,
   block : @cfg.Block,
@@ -96,10 +96,17 @@ fn Code::observe_transfer(
     c.get(FUEL)
     c.set(ROUTE_FUEL)
   } else if record_return {
-    // The low word still counts completed blocks. The high word now
-    // counts hits on the preceding return address, not branch arms.
+    // Cancel pairs of unlike return addresses. With an empty high
+    // word, the next completed RET starts a new candidate. A rare
+    // exit cannot overwrite a strong candidate just before sampling.
+    c.value(@ir.PC)
+    c.with_index(0x23, id + 1)
+    c.with_index(0x23, id)
+    c.lit(0x100000000UL)
+    c.raw(b"\x54\x1b")
+    c.with_index(0x24, id + 1)
     c.lit(0x100000001UL)
-    c.lit(1UL)
+    c.lit(0xffffffff00000001UL)
     c.with_index(0x23, id + 1)
     c.value(@ir.PC)
     c.raw(b"\x51\x1b")
@@ -114,8 +121,4 @@ fn Code::observe_transfer(
   }
   c.op(0x7c)
   c.with_index(0x24, id)
-  if record_return {
-    c.value(@ir.PC)
-    c.with_index(0x24, id + 1)
-  }
 }
