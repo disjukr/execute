@@ -13,6 +13,7 @@ priv struct Code {
   bytes : Array[Byte]
   used : FixedArray[Bool]
   mut sparse : FixedArray[Int32]?
+  mut deferred : DeferredBank?
   shared : Bool
   versioned : Bool
   paged : Bool
@@ -85,6 +86,7 @@ fn Code::new(
     bytes: [],
     used: FixedArray::make(@ir.SLOTS, false),
     sparse: None,
+    deferred: None,
     shared,
     versioned,
     paged,
@@ -192,6 +194,17 @@ fn Code::address(self : Code, pc : UInt64) -> Unit {
 /// logical IDs during emission. Unused IDs cost no Wasm stack space.
 /// Helper bodies with an explicit local layout bypass this mapping.
 fn Code::local_index(self : Code, id : Int32) -> Int32 {
+  if id >= VALUE + @ir.XMM &&
+    id < VALUE + @ir.YMM_HIGH &&
+    self.deferred is Some(bank) &&
+    bank.start != 0 &&
+    id >= VALUE + bank.first &&
+    id < VALUE + bank.end {
+    // The same label can reach several emitters. One entry test covers
+    // all of them, even when only a side exit needs this register.
+    bank.entries.push(bank.start)
+    bank.start = 0
+  }
   if self.locals.is_empty() || id < 5 {
     return id
   }
@@ -602,7 +615,7 @@ fn Code::finish(
     function.get(SIZE)
     function.set(self.locals[PARAM])
   }
-  function.bytes.append(self.bytes)
+  self.append_body(function)
   let functions = Code::new()
   functions.op(total)
   functions.payload(function)
