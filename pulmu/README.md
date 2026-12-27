@@ -228,6 +228,7 @@ experiment because tracing changes the dispatch path.
 
 Available modes include `tier0`, `sync`, `module`, `worker`,
 `loop` (experimental promotion of sampled PE32 call loops only),
+`paths` (experimental private paths on i386 and AMD64),
 `promote` (normal automatic Tier 2), `aot` (packs with Tier 1)
 and `full` (packs and automatic Tier 2). For replay comparisons, `profile`
 and `profile-aot` keep automatic promotion and learned profiles enabled.
@@ -372,6 +373,14 @@ position in that stage. Select course loading or driving separately.
 pnpm replay:pulmu --runtime build/pulmu-process --stage loading build/a01-capture/segments
 pnpm replay:pulmu --runtime build/pulmu-process --stage driving --rounds 12 --out build/driving-cost.json build/a01-capture/segments
 ```
+
+For either game, add `--record-page RVA` to `--record-pulmu` to start
+captures only on the 4 KiB page containing a measured image offset.
+Use a decimal or hexadecimal RVA from the Unity player or the track
+executable. You can supply up to 64 offsets. The filter applies to the
+first instruction of a capture. A recorded service response can resume
+elsewhere. Replay the result with `--hot-path --checkpoints` to check
+a private promotion against the reference and the original Tier 1 code.
 
 The [recorder](bench/record.mjs) stores the initial and final frame,
 the ordered instruction addresses, observed permissions and the pages

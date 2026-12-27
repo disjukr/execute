@@ -6,7 +6,7 @@ import {recordSlice} from "../pulmu/bench/record.mjs";
 
 // Inlined only into the selected test server's in-memory runner. A recording
 // consumes part of the existing instruction budget. Never run the prefix twice.
-function recordProcess(name, image, compiler, execution, space, maximum, images, tid, control, spacing) {
+function recordProcess(name, image, compiler, execution, space, maximum, images, tid, control, spacing, pages) {
   if (!control) throw Error("Missing recording control");
   const stages = ["","unity","loading","driving"];
   // A shared cap bounds both work and memory, even with many guest
@@ -51,7 +51,9 @@ function recordProcess(name, image, compiler, execution, space, maximum, images,
         if (!range) next = performance.now() + 100;
       }
       const pc = state[PC];
-      if (range && pc >= range.base && pc < range.end && Atomics.add(control,stage * 3 - 2,1) < 128) {
+      if (range && pc >= range.base && pc < range.end &&
+          (!pages.length || pages.includes(Number((pc-range.base)>>12n))) &&
+          Atomics.add(control,stage * 3 - 2,1) < 128) {
         sample = {version:1, abi:ABI, image, rva:Number(pc - range.base),
           stage:stages[stage], thread:String(tid), retiredBefore:String(position), wide:!compat, parts:[]};
       }
@@ -116,9 +118,21 @@ function receive(name, game) {
   };
 }
 
+// Keep the capture tied to an image offset across ASLR. Only the
+// initial entry is filtered. Service responses keep their actual PC.
+export function recordingPages(values=[]) {
+  if (!Array.isArray(values) || values.length>64) throw RangeError("Expected up to 64 recording pages");
+  return [...new Set(values.map(s=>{
+    if (typeof s!=="string" || !/^(?:0x[0-9a-f]+|[0-9]+)$/i.test(s) || Number(s)>0xffffffff)
+      throw RangeError("Expected a 32-bit image RVA for --record-page");
+    return Number(s)>>>12;
+  }))];
+}
+
 export function instrumentRecording(runtime, assets, game, {
-  loading = 500_000_000, driving = 100_000_000,
+  loading = 500_000_000, driving = 100_000_000, entries,
 } = {}) {
+  const pages = recordingPages(entries);
   const spacing = [loading,driving];
   if (spacing.some(n => !Number.isSafeInteger(n) || n <= 0))
     throw new RangeError("Expected a positive instruction interval");
@@ -133,7 +147,7 @@ export function instrumentRecording(runtime, assets, game, {
   const anchor = "const instances = new Map();";
   edit(anchor,anchor+"\n"+recordSlice+"\nconst record=("+recordProcess+")("+
     JSON.stringify(name)+","+JSON.stringify(image)+",compiler,execution,space,maximum,traceImages,options.tid,options.recordControl,"+
-    JSON.stringify(spacing)+");");
+    JSON.stringify(spacing)+","+JSON.stringify(pages)+");");
   // Let all initial slice entries reach the sampler, even on warm pages.
   edit("if (!trace && machine.warmChain) {","if (false) {");
   edit("try { retired = machine.run(budget, advanced, epoch); }",

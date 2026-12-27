@@ -32,7 +32,7 @@ export function helltakerInputs({game=resolve("build/graphics/helltaker")}={}) {
 
 if (import.meta.main) {
   const options=parseWindowsTestArgs({game:{type:"string"},"first-frame":{type:"boolean"},"live-cpu":{type:"boolean"},
-    "tier1-mode":{type:"string"},"record-pulmu":{type:"boolean"},
+    "tier1-mode":{type:"string"},"record-pulmu":{type:"boolean"},"record-page":{type:"string",multiple:true},
     tier0:{type:"boolean"},tier1:{type:"boolean"},puzzle:{type:"boolean"},measure:{type:"string"},out:{type:"string"},repeat:{type:"string"}});
   if (options.help) {
     console.log("pnpm dev:helltaker [--game DIR] [--runtime PATH] [--live-cpu] [--tier0 | --tier1 | --no-tier2] [--trace-pulmu] [--record-pulmu]\n"+
@@ -45,6 +45,7 @@ if (import.meta.main) {
       "  asynchronous Wasm compilation, or background x86 translation and Wasm compilation.\n"+
       "--first-frame stops at the first WebGPU bitmap. --measure checks Enter and measures the first dialogue.\n"+
       "--record-pulmu saves private Unity CPU and memory snapshots under --out for offline replay.\n"+
+      "--record-page RVA selects the Unity image page of the first instruction. Repeat for multiple pages.\n"+
       "--puzzle advances to the first board and measures it after verifying two moves.\n"+
       "--repeat keeps the same temporary browser profile across launches. --out saves timing data and screenshots.");
   } else {
@@ -52,6 +53,7 @@ if (import.meta.main) {
     const meter=options["first-frame"] || options.puzzle || options.measure!==undefined || options.out!==undefined ||
       options.repeat!==undefined ? await import("./helltaker-frames.mjs") : undefined;
     const sample=meter?.measurementOptions(options);
+    if (options["record-page"] && !options["record-pulmu"]) throw Error("--record-page requires --record-pulmu");
     if (options["record-pulmu"] && (!options.out || !sample?.durationMs || sample.repeat!==1))
       throw Error("--record-pulmu requires one --measure launch with --out");
     const data=helltakerInputs(options);
@@ -62,7 +64,7 @@ if (import.meta.main) {
       assets=(await import("./pulmu-live.mjs")).tier1Assets(runtime,data.manifest,assets,options);
     if (options["record-pulmu"]) {
       const {instrumentRecording}=await import("./pulmu-record.mjs");
-      options.recording=instrumentRecording(runtime,assets??=new Map(),"helltaker");
+      options.recording=instrumentRecording(runtime,assets??=new Map(),"helltaker",{entries:options["record-page"]});
     }
     const {server,entry}=appServer(runtime,data,assets);
     if (meter) await meter.measureHelltaker({server,entry},options,sample);
