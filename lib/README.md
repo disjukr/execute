@@ -59,9 +59,10 @@ use precompiled DLL pages when their complete instruction bytes match.
 All four tiers share the same guest registers and Memory64 mappings.
 
 Set `tier2={false}` on `ExecuteDesktop` to disable automatic promotion
-from baseline code to the optimizing JIT. Baseline compilation and bundled
-DLL packs stay active. Pass `onPulmu` separately to collect compiler jobs,
-pack reads and per-thread instruction counters.
+from baseline code to the optimizing JIT. The experimental `tier2="loop"`
+setting limits promotion to sampled PE32 call loops. Both settings keep
+baseline compilation and bundled DLL packs active. Pass `onPulmu` separately
+to collect compiler jobs, pack reads and per-thread instruction counters.
 
 The optional `execute-pulmu-pages` IndexedDB database stores profiles
 and compiled modules on the current origin. Profiles identify frequently

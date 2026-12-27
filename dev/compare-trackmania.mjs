@@ -2,7 +2,7 @@
 // Compare independent, uninstrumented round trips in actual launch order.
 import {readFileSync} from "node:fs";
 import {isDeepStrictEqual} from "node:util";
-import {cpuModes,promotionsEnabled} from "./bench-cpu.mjs";
+import {cpuModes,promotionPolicy} from "./bench-cpu.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs,frameGaps} from "./trackmania-solo.mjs";
 
@@ -21,7 +21,7 @@ function verify(report,index,purpose="timing",learning=false) {
     "needs an explicit trace setting and no camera observations");
   else check(report.detailed===false && !report.views,"must be untraced");
   check(cpuModes.includes(engine?.mode) && digest.test(engine.sha256) &&
-    probe?.promotions===promotionsEnabled(engine.mode),"has no verified CPU policy");
+    probe?.promotions===promotionPolicy(engine.mode),"has no verified CPU policy");
   check(digest.test(report.sha256) && digest.test(report.systemConfigSha256) &&
     probe.systemConfigRead===true && probe.resources===764 && probe.resourceBytes===488555492,
     "has incomplete game or SystemConfig data");

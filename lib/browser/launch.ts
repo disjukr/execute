@@ -321,8 +321,8 @@ interface LaunchOptions {
   locale?: ExecuteLocale;
   /** Pace D3D9 beyond a frame budget in ms. PE32 auto-detects sustained slow rendering. False keeps wall time. */
   d3d9FrameBudgetMs?: number | false;
-  /** Allow automatic promotion from baseline code to Tier 2. Defaults to true. */
-  tier2?: boolean;
+  /** Use normal Tier 2 promotion (default), disable it, or promote only sampled PE32 call loops. */
+  tier2?: boolean | "loop";
   onPulmu?: (event: PulmuEvent) => void;
   audioState?: EventTarget;
   isMuted?: () => boolean;

@@ -552,6 +552,9 @@ profiles. `worker` and `promote` exclude DLL packs.
 node dev/bench-helltaker.mjs --engine base=worker=build/windows-tests --engine auto=promote=build/windows-tests --rounds 4 --out build/helltaker-pairs
 ```
 
+To isolate sampled PE32 call loops, use `auto=loop=build/windows-tests`.
+On AMD64 this measures any startup overhead of the policy with no eligible loops.
+
 For short CPU development cycles, both Helltaker and Godot accept
 `--live-cpu`. This compiles the current MoonBit bridge and serves it with
 its JS bindings from memory. With a current Windows build the same
@@ -1378,8 +1381,9 @@ node dev/graphics-targets.mjs --tm "$game\TmForever.exe" --tm-roundtrip --tm-fra
 
 For an A01 CPU comparison, build once with `--with-tests`. Keep the
 installation, settings snapshot, frame budget and inputs fixed. Use
-`--tm-engine tier0`, `--tm-engine worker` (asynchronous Tier 1) or
-`--tm-engine promote` (automatic Tier 2). These modes start Chrome with
+`--tm-engine tier0`, `--tm-engine worker` (asynchronous Tier 1),
+`--tm-engine loop` (Tier 1 plus automatic promotion of sampled PE32 call
+loops only) or `--tm-engine promote` (normal Tier 2). These modes start Chrome with
 a fresh profile and disable compiled packs. Check the `engine`, `inputs`,
 `sha256`, `systemConfigSha256` and `ok` fields in `tm.json`. For a separate
 diagnostic run use `--trace-pulmu` and `--out` to save `pulmu.json`.

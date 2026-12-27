@@ -4,20 +4,22 @@ import {readFileSync} from "node:fs";
 import {test} from "node:test";
 import {runInNewContext} from "node:vm";
 import {measurementOptions,openingScene,puzzlePosition} from "./helltaker-frames.mjs";
-import {launchOrder,parseEngine,profileCompiler,promotionsEnabled,replayWorker} from "./bench-cpu.mjs";
+import {launchOrder,parseEngine,profileCompiler,promotionPolicy,replayWorker} from "./bench-cpu.mjs";
 import {summarizeRounds} from "./bench-helltaker.mjs";
 
 test("application comparisons separate the model under test from automatic promotion",()=>{
   for (const mode of ["tier0","worker","module","sync","aot"])
-    assert.equal(promotionsEnabled(mode),false,mode);
+    assert.equal(promotionPolicy(mode),false,mode);
   for (const mode of ["promote","full","profile","profile-aot"])
-    assert.equal(promotionsEnabled(mode),true,mode);
+    assert.equal(promotionPolicy(mode),true,mode);
+  assert.equal(promotionPolicy("loop"),"loop");
 });
 
 test("only a background Pulmu compiler accepts a positive worker cap",()=>{
   assert.deepEqual(parseEngine("two=worker@2=a=b"),{label:"two",mode:"worker",maxWorkers:2,path:"a=b"});
   assert.equal(parseEngine("automatic=promote=build").maxWorkers,undefined);
   assert.equal(parseEngine("ref=tier0=build").mode,"tier0");
+  assert.equal(parseEngine("calls=loop@2=build").maxWorkers,2);
   assert.equal(parseEngine("history=profile=build").mode,"profile");
   assert.equal(parseEngine("packs=profile-aot@2=build").maxWorkers,2);
   for (const mode of ["invalid@1","sync@1","tier0@1","module@1","worker@-1","worker@0","promote@2.5","full@9007199254740992"])

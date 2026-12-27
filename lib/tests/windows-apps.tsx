@@ -11,7 +11,7 @@ import "../browser/style.css";
 type App = "sumatra" | "bandizip" | "bandiview" | "blender";
 type Task = App | "convert" | "render";
 type Inputs = {
-  tier2?: boolean;
+  tier2?: import("../browser/index").ExecuteDesktopProps["tier2"];
   icons?: ExecuteShellIcons;
   files: {path:string;size:number}[];
   fonts: Record<string,string>;
@@ -168,7 +168,7 @@ function showStartup(label:string, waitForEditor:boolean) {
 // stay on the guest drive, including the editor's imported resources.
 function mountIsolated(fileSystem: ReturnType<typeof installedFiles>["fileSystem"],
   registry:ReturnType<typeof profileRegistry>, shortcut:Inputs["shortcuts"][number],
-  backend:NonNullable<Inputs["isolated"]>, tier2?:boolean, prepare?:LaunchSpec) {
+  backend:NonNullable<Inputs["isolated"]>, tier2?:Inputs["tier2"], prepare?:LaunchSpec) {
   document.title=shortcut.label+" · Execute";
   document.getElementById("open-file")?.remove();
   const desktop=document.getElementById("desktop")!;

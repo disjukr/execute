@@ -5,7 +5,7 @@ import {cpus} from "node:os";
 import {join} from "node:path";
 import {parseArgs} from "node:util";
 import {measureHelltaker,measurementOptions} from "./helltaker-frames.mjs";
-import {launchOrder, prepareEngine, promotionsEnabled} from "./bench-cpu.mjs";
+import {launchOrder, prepareEngine, promotionPolicy} from "./bench-cpu.mjs";
 import {appServer} from "./windows-apps.mjs";
 import {helltakerInputs} from "./windows-helltaker.mjs";
 
@@ -96,7 +96,7 @@ async function main() {
       }
       console.log("Round",i+1,"of",count,label);
       changed=true;
-      const tier2=promotionsEnabled(mode);
+      const tier2=promotionPolicy(mode);
       const inputs={...data,manifest:{...data.manifest,tier2}};
       const app=appServer(root,inputs,override);
       const beforeRepeat=replay && (()=>app.setAsset("server-worker.js",replay));

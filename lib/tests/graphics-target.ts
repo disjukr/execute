@@ -19,8 +19,8 @@ if (interactive) {
   status.textContent="Loading…";
   status.hidden=false;
 }
-const promotions = target==="tm" && params.has("solo") && params.has("promotions")
-  ? params.get("promotions")==="1" : undefined;
+const policy = target==="tm" && params.has("solo") ? params.get("promotions") : null;
+const promotions = policy===null ? undefined : policy==="loop" ? "loop" : policy==="1";
 const events: {ms: number, kind: string, title?: string}[] = [];
 const output = new TextDecoder();
 const probe = { events, stdout: "", resources:0, resourceBytes:0, files: [] as string[], fontReads: [] as string[],

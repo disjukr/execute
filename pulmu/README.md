@@ -226,8 +226,9 @@ verifies two moves and writes paired ratios against the first engine to
 finish or extend a matching experiment. Keep `--trace-pulmu` in a separate
 experiment because tracing changes the dispatch path.
 
-Available modes include `tier0`, `sync`,
-`module`, `worker`, `promote` (automatic Tier 2), `aot` (packs with Tier 1)
+Available modes include `tier0`, `sync`, `module`, `worker`,
+`loop` (experimental promotion of sampled PE32 call loops only),
+`promote` (normal automatic Tier 2), `aot` (packs with Tier 1)
 and `full` (packs and automatic Tier 2). For replay comparisons, `profile`
 and `profile-aot` keep automatic promotion and learned profiles enabled.
 Both disable the persistent cache of compiled pages. Only `profile-aot`

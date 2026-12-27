@@ -53,6 +53,16 @@ test("an A01 comparison keeps automatic promotions separate and rejects reused r
   assert.throws(()=>compareTrackMania([a,b,c,a]),/stable builds/);
 });
 
+test("an A01 report identifies loop-only promotion on the same build",()=>{
+  const baseline=fixture("worker",300),candidate=fixture("loop",295);
+  for (const other of [false,true]) {
+    candidate.probe.promotions=other;
+    assert.throws(()=>compareTrackMania([baseline,candidate]),/verified CPU policy/);
+  }
+  candidate.probe.promotions="loop";
+  assert.equal(compareTrackMania([baseline,candidate]).pairs.length,1);
+});
+
 test("mismatched CPU policy, settings, timing, state and controls invalidate a pair",()=>{
   for (const change of [
     r=>r.noOpponent=false,r=>r.detailed=true,r=>r.probe.promotions=true,r=>r.inputs.fixed=false,
