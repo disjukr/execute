@@ -156,12 +156,21 @@ pub fn hot_path(
   }
   guard blocks.length() >= 2 else { return None }
   if !closed {
-    // An open path should at least remove the observed handoff, or
-    // pay for its own entry and exit by fusing multiple hot labels.
-    guard labels.get(peer) == Some(false) || blocks.length() >= 4 else {
+    // An existing Tier 1 body may already connect dozens of labels.
+    // Only give an open prefix credit for a handoff it actually spans.
+    guard labels.get(peer) == Some(false) else { return None }
+    let i = blocks.length() - 1
+    let tail = blocks[i]
+    let last = tail.steps[tail.steps.length() - 1]
+    // An exit into a busy internal continuation can put the dispatch
+    // straight back. A rejected callee still has a real call boundary,
+    // and a split before a trap can keep its committed prefix.
+    if !@cfg.call(last) &&
+      tail.successors.any(pc => {
+        profile.get(pc) is Some(row) && row.visits * 4 >= entry.visits
+      }) {
       return None
     }
-    let i = blocks.length() - 1
     blocks[i] = { ..blocks[i], successors: [], }
     if edges.length() > i {
       ignore(edges.pop())
