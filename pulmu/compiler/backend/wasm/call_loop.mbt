@@ -91,6 +91,20 @@ fn Code::bind_stack(c : Code, blocks : Array[@cfg.Block]) -> Bool {
 }
 
 ///|
+/// Locate a dword from its original masked address, even when the
+/// consumer is emitted outside the scalar step.
+fn Code::stack_word_offset(c : Code, step : @ir.Step, id : Int32) -> Int32? {
+  guard c.stack_fields is Some((offsets, low, high)) &&
+    offsets.get(step.pc) is Some(bias) &&
+    private_field(step.nodes, id) is Some((@ir.SP, d)) &&
+    bias + d >= low &&
+    bias + d + 4 <= high else {
+    return None
+  }
+  Some(bias + d - low)
+}
+
+///|
 /// One public entry and one loop header. Side entries still belong to
 /// the original baseline. The optional second arm shares the same
 /// locals. Only verified edges can set its re-entry index.

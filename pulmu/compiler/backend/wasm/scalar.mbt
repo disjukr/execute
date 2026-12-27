@@ -678,7 +678,6 @@ fn Code::field_offset(c : Code, address : Int32, bytes : Int32) -> Int32? {
 /// The pointer lives only in this activation. Revoking the private
 /// mapping lease forces every following field onto its precise path.
 fn Code::field_pointer(c : Code) -> Unit {
-  let (reg, low, high) = c.fields.unwrap()
   let tags = c.epoch_global.to_int()
   c.with_index(0x23, tags)
   c.raw(b"\x45\x0d\x00")
@@ -690,6 +689,7 @@ fn Code::field_pointer(c : Code) -> Unit {
     c.get(FIELD_PTR)
     return
   }
+  let (reg, low, high) = c.fields.unwrap()
   c.raw(b"\x50\x04\x40")
   c.with_index(0x23, tags + 1)
   c.raw(b"\x50\x0d\x01")
@@ -745,14 +745,32 @@ fn Code::indexed_dword(
   a : Int32,
   store : Int32?,
   result : Int32,
+  word : (Int32, Int32?)?,
 ) -> Unit {
-  let bound = c.field_offset(a, 4)
+  let bound = match word {
+    Some((offset, _)) => Some(offset)
+    // SSA may prove the upper word zero and remove the address
+    // mask. Only this scalar arm also verifies that fact at use.
+    None if a == @ir.SP &&
+      c.stack_fields is Some(_) &&
+      c.aliases is None &&
+      c.constants is Some(_) &&
+      c.fields is Some((@ir.SP, low, high)) &&
+      low <= 0 &&
+      high >= 4 => Some(-low)
+    None => c.field_offset(a, 4)
+  }
   if bound is None {
     c.value(a)
     c.set(MOVE_ADDRESS)
   }
   c.raw(b"\x02\x40\x02\x40")
   let offset = if bound is Some(d) {
+    if a == @ir.SP {
+      c.value(@ir.SP)
+      c.lit(0xffffffffUL)
+      c.raw(b"\x56\x0d\x00")
+    }
     c.field_pointer()
     d
   } else {
@@ -765,7 +783,14 @@ fn Code::indexed_dword(
     c.lit(0UL)
     c.set(result)
   } else {
-    c.mem(0x35, 0, offset)
+    if word is Some((_, Some(value))) {
+      // Both the store and this read are covered by the still-live
+      // private mapping. Keep the byte-exact local on this arm only.
+      c.op(0x1a)
+      c.value(value)
+    } else {
+      c.mem(0x35, 0, offset)
+    }
     c.set(c.slot(result))
   }
   c.lit(0UL)
@@ -788,11 +813,12 @@ fn Code::move_call(
   depth : Int32,
   high~ : Int32? = None,
   indexed~ : Bool = true,
+  word~ : (Int32, Int32?)? = None,
 ) -> Unit {
   c.publish_word()
   let direct = indexed && bytes == 4 && c.low_index()
   if direct {
-    c.indexed_dword(a, store, result)
+    c.indexed_dword(a, store, result, word)
   }
   c.get(FRAME)
   if direct {

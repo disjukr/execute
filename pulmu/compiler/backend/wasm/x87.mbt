@@ -81,6 +81,7 @@ fn Code::fp_memory(
   id : Int32,
   format : Int32,
   write : Bool,
+  prior~ : (Int32, Int32)? = None,
 ) -> Unit {
   let width = match format {
     @fp.I16 => 2
@@ -91,10 +92,20 @@ fn Code::fp_memory(
   c.set(c.slot(FP_ADDRESS))
   c.pinned = false
   if c.outline {
-    if write {
-      c.move_call(FP_ADDRESS, width, Some(FP_BITS), ALIAS, 0)
+    let word = if width == 4 && c.stack_word_offset(step, id) is Some(at) {
+      let forwarded = if prior is Some((offset, value)) && offset == at {
+        Some(value)
+      } else {
+        None
+      }
+      Some((at, forwarded))
     } else {
-      c.move_call(FP_ADDRESS, width, None, FP_BITS, 0)
+      None
+    }
+    if write {
+      c.move_call(FP_ADDRESS, width, Some(FP_BITS), ALIAS, 0, word~)
+    } else {
+      c.move_call(FP_ADDRESS, width, None, FP_BITS, 0, word~)
     }
     return
   }
@@ -470,6 +481,7 @@ fn Code::fp_result(
   v : @optimize.SingleValue,
   loaded : Bool,
   double : Bool,
+  prior : (Int32, Int32)?,
 ) -> Unit {
   let slot = c.slot(FP_VALUE + i)
   match v {
@@ -488,7 +500,7 @@ fn Code::fp_result(
     }
     Memory(step, addr, fmt) => {
       if !loaded {
-        c.fp_memory(step, addr, fmt, false)
+        c.fp_memory(step, addr, fmt, false, prior~)
       }
       c.fp_convert(fmt, if loaded { FP_VALUE + i } else { FP_BITS }, double)
     }
@@ -936,6 +948,16 @@ fn Code::fp_expression(
   let mut memory = None
   for k, stage in plan.stages {
     let mut loaded = -1
+    // Only an immediately preceding binary32 store may supply a
+    // value. Each stage is free of writes before its terminal effect.
+    let prior = if k > 0 &&
+      !double &&
+      plan.stages[k - 1].exit is Write(addr, @fp.F32, id) &&
+      c.stack_word_offset(plan.stages[k - 1].last, addr) is Some(offset) {
+      Some((offset, FP_VALUE + id))
+    } else {
+      None
+    }
     let pointer = changed + 1
     let pairs = c.fp_read_pairs(plan.values, first, stage.limit, pointer)
     for i = first; i < stage.limit; i = i + 1 {
@@ -980,7 +1002,7 @@ fn Code::fp_expression(
         shared_reads += span.loads.length() - 1
         loaded = c.fp_read_span(step, id, span, plan.values)
       }
-      c.fp_result(i, v, i <= loaded, double)
+      c.fp_result(i, v, i <= loaded, double, prior)
       if v is Memory(_, _, _) {
         memory = Some(FP_ADDRESS)
       }
