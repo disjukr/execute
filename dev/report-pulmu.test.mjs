@@ -8,6 +8,36 @@ import { join } from "node:path";
 import test from "node:test";
 import { collectPulmu } from "../lib/tests/pulmu-trace.ts";
 import { comparePasses } from "./pulmu-passes.mjs";
+import {captureBodyTimes,bodyTimes} from "./pulmu-body-times.mjs";
+
+test("body times isolate measured entries between synchronized thread snapshots",()=>{
+  function thread(id,clock,scale=1) {
+    const timings=Array(21).fill(null);
+    timings[1]={calls:scale*4000,samples:scale*100,ns:scale*100*(50+clock)};
+    timings[2]={calls:0,samples:0,ns:0};
+    timings[20]={samples:scale*100,ns:scale*100*clock};
+    return {thread:id,timings};
+  }
+  function entry(thread,instance,samples,ns,pc="8192") {
+    return {thread,instance,tier:"tier1",timing:{samples,ns},pc};
+  }
+  const start={session:"a",capturedMs:1,threads:[thread("x",10)],entries:[entry("x",0,100,6000)]};
+  const end={session:"a",capturedMs:2,threads:[thread("x",10,2),thread("y",30)],
+    entries:[entry("x",0,105,6670),entry("x",1,10,480),entry("y",0,10,2300),entry("x",2,3,10,"16384")]};
+  const before=runInNewContext("("+captureBodyTimes+")(start)",{start});
+  const after=captureBodyTimes(end);
+  const {entries,totals}=bodyTimes(after,before);
+  assert.equal(totals.length,2);
+  assert.equal(totals[0].calls,4000);
+  assert.equal(totals[0].estimatedMs,0.2);
+  assert.deepEqual(entries.map(e=>[e.thread,e.samples,e.percent,e.estimatedMs]),
+    [["y",10,40,0.08],["x",15,20,0.04],["x",3,0,0]]);
+  assert.throws(()=>bodyTimes(before,after),/ordered/);
+  assert.throws(()=>bodyTimes(after,{...before,session:"b"}),/session/);
+  assert.throws(()=>bodyTimes({...after,entries:[{...after.entries[0],samples:1}]},before),/cumulative/);
+  before.entries[0].pc="123";
+  assert.throws(()=>bodyTimes(after,before),/identity/);
+});
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(),"pulmu-report-"));

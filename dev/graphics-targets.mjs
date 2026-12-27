@@ -15,6 +15,7 @@ import {installDriveClock, receiveDriveClock, readRaceHud, scheduleDriveKeys, at
 import {sampleSolo, createSoloDriver, SoloDriveError, fixedInputs} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 import {cpuModes, prepareEngine, promotionPolicy} from "./bench-cpu.mjs";
+import {captureBodyTimes,bodyTimes} from "./pulmu-body-times.mjs";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-fixed-step":{type:"boolean"},"tm-engine":{type:"string"},"trace-pulmu":{type:"boolean"},
@@ -366,6 +367,7 @@ async function run(call,training) {
   const first=repeat && !training;
   const out=values.out && resolve(values.out,first?"training":".");
   if (out) mkdirSync(out,{recursive:true});
+  let driveSamples;
   async function capture(suffix) {
     if (!out) return;
     if (recording) await recording.stage(call,suffix);
@@ -374,10 +376,18 @@ async function run(call,training) {
     if (detailed && ["menu","white","ready","start","drive","driven"].includes(suffix)) {
       // Detailed runs are separate from timing. Keep the smaller
       // cumulative counters at stage boundaries for interval deltas.
-      const expression = "({capturedMs:performance.now(), stats:pulmuStats(), threads:pulmuThreads()})";
+      const costs=suffix==="drive" || suffix==="driven";
+      const sample=costs ? ", samples:("+captureBodyTimes+")(pulmuSnapshot())" : "";
+      const expression = "({capturedMs:performance.now(), stats:pulmuStats(), threads:pulmuThreads()"+sample+"})";
       const snapshot = await call("Runtime.evaluate", {expression, returnByValue:true});
       if (!snapshot.result?.value) throw Error("No CPU trace at " + suffix);
-      writeFileSync(join(out,"pulmu-"+suffix+".json"),JSON.stringify(snapshot.result.value)+"\n");
+      const {samples,...summary}=snapshot.result.value;
+      writeFileSync(join(out,"pulmu-"+suffix+".json"),JSON.stringify(summary)+"\n");
+      if (suffix==="drive") driveSamples=samples;
+      if (suffix==="driven" && driveSamples) {
+        const times=bodyTimes(samples,driveSamples);
+        writeFileSync(join(out,"pulmu-drive-costs.json"),JSON.stringify(times)+"\n");
+      }
     }
   }
   async function click([x,y]) {

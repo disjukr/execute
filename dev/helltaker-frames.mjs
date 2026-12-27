@@ -5,6 +5,7 @@ import {setTimeout as wait} from "node:timers/promises";
 import {withDesktopBrowser} from "../lib/tests/desktop-browser.mjs";
 import {framesBetween,installFrameMeter} from "./bitmap-frames.mjs";
 import {windowsTestUrl} from "./windows-test-runtime.mjs";
+import {captureBodyTimes,bodyTimes} from "./pulmu-body-times.mjs";
 
 export function measurementOptions(options) {
   const {measure,port,out}=options;
@@ -114,10 +115,15 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
       // cumulative waits at the scene boundaries so puzzle movement
       // and the later frame-rate sample do not enter startup totals.
       const milestones=[];
+      let boardSamples;
       async function sampleWorkers(scene,ms) {
         const threads=await evaluate(`pulmuThreads().filter(t=>t.hostWaits || t.usage?.baselines).map(
           ({thread,cpuMs,hostWaits,usage})=>({thread,cpuMs,hostWaits,baselines:usage?.baselines}))`);
         milestones.push({scene,ms,threads});
+        if (scene==="board") {
+          boardSamples=await evaluate("("+captureBodyTimes+")(pulmuSnapshot())");
+          json(dir,"pulmu-start-costs.json",bodyTimes(boardSamples));
+        }
       }
       const tracing=dir && options["trace-pulmu"];
       const shot=async name=>{
@@ -224,7 +230,11 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
         if (dir) {
           json(dir,"frames.json",result);
           await shot("window");
-          if (tracing) json(dir,"pulmu.json",{...await evaluate("pulmuSnapshot()"),milestones});
+          if (tracing) {
+            const snapshot=await evaluate("pulmuSnapshot()");
+            json(dir,"pulmu.json",{...snapshot,milestones});
+            if (boardSamples) json(dir,"pulmu-board-costs.json",bodyTimes(captureBodyTimes(snapshot),boardSamples));
+          }
           if (options.recording) await options.recording.save(call,dir);
         }
       } catch (error) {
