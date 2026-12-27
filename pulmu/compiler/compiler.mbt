@@ -322,22 +322,21 @@ pub fn compile(
     relocate &&
     deopt &&
     sharing == 2
-  // Keep the closed PE32 layout eligible as an independent optimization.
-  // Other candidates use the same counter-driven selector on either ISA.
-  let closed = if private_path &&
+  let layout : @trace.CallLoop = if private_path &&
     (path_kind & 1) != 0 &&
     !session.image.long_mode {
     @trace.call_loop(product.entries, region_pages)
   } else {
-    None
+    Unmatched
   }
-  let route = if private_path &&
-    (path_kind & 2) != 0 &&
-    closed is None &&
-    weights is Some(rows) {
-    @trace.hot_path(product.entries, region_pages, rows)
-  } else {
-    closed
+  let route = match layout {
+    Ready(path) => Some(path)
+    // A pending join is still growing the same candidate. Replacing
+    // either endpoint would remove the evidence for the larger loop.
+    Pending => None
+    Unmatched if private_path && (path_kind & 2) != 0 && weights is Some(rows) =>
+      @trace.hot_path(product.entries, region_pages, rows)
+    Unmatched => None
   }
   let blocks = match series {
     _ if requested =>
@@ -489,8 +488,8 @@ pub fn compile(
     @wasm.emit(
       blocks,
       maximum,
-      weights=if closed is Some(_) { None } else { weights },
-      advice=if closed is Some(_) { None } else { advice },
+      weights=if layout is Ready(_) { None } else { weights },
+      advice=if layout is Ready(_) { None } else { advice },
       x87~,
       region_order~,
       record_returns=tier == 1 && (path_kind & 4) != 0,

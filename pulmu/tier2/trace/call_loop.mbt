@@ -147,6 +147,16 @@ fn loop_arm(
 }
 
 ///|
+/// A closed layout can temporarily lack a nested callee that the
+/// baseline is still joining. An immediately available shorter path
+/// would remove a seed and prevent a later nomination.
+pub(all) enum CallLoop {
+  Ready(SingleEntry)
+  Pending
+  Unmatched
+}
+
+///|
 /// Tier 1 supplies the two ends of a recurring transfer, in either
 /// direction, followed by the existing block boundaries. Re-lift only
 /// the selected blocks from immutable windows. Unrelated exits and
@@ -154,14 +164,14 @@ fn loop_arm(
 pub fn call_loop(
   roots : Array[UInt64],
   pages : Map[UInt64, @ir.Image],
-) -> SingleEntry? {
-  guard roots.length() >= 2 && roots.length() <= 128 else { return None }
+) -> CallLoop {
+  guard roots.length() >= 2 && roots.length() <= 128 else { return Unmatched }
   let (head, latch) = if near_call(pages, roots[0], roots[1]) {
     (roots[1], roots[0])
   } else if near_call(pages, roots[1], roots[0]) {
     (roots[0], roots[1])
   } else {
-    return None
+    return Unmatched
   }
   let labels = Map([])
   for pc in roots {
@@ -179,7 +189,7 @@ pub fn call_loop(
   let mut floating = false
   while blocks.length() < 16 {
     guard loop_block(pages, labels, pc, 128 - retired) is Some(raw) else {
-      return None
+      return Unmatched
     }
     labels[pc] = false
     let block = { ..raw, root: pc == head, }
@@ -195,15 +205,15 @@ pub fn call_loop(
           // Verify the actual instruction stream reaches the call
           // we initially recognized at the sampled continuation.
           guard target == head && last.next == latch && back && leaf && floating else {
-            return None
+            return Unmatched
           }
         } else {
-          guard stack.length() == 1 && !leaf else { return None }
+          guard stack.length() == 1 && !leaf else { return Unmatched }
           leaf = true
         }
         stack.push(last.next)
       } else if target == head {
-        return None
+        return Unmatched
       }
       pc = target
     } else if @cfg.returns(last) && stack.pop() is Some(site) {
@@ -213,9 +223,9 @@ pub fn call_loop(
       // Follow the caller's backward loop test and the straight arm
       // of each forward test. Either may exit at its actual target.
       let taken = block.successors[0]
-      guard block.successors[1] == last.next else { return None }
+      guard block.successors[1] == last.next else { return Unmatched }
       if taken < last.pc {
-        guard stack.is_empty() && !back else { return None }
+        guard stack.is_empty() && !back else { return Unmatched }
         back = true
         cold.push(last.next)
         pc = taken
@@ -231,7 +241,7 @@ pub fn call_loop(
       }
       transfer = Conditional
     } else {
-      return None
+      return Unmatched
     }
     // Neither call continuations nor cold branches are entries into
     // specialized code. Preserve both literal arms for flag liveness.
@@ -245,16 +255,16 @@ pub fn call_loop(
     edges.push({ transfer, expected: pc, retired, })
     if pc == head {
       guard @cfg.call(last) && last.next == latch && back && stack.length() == 1 else {
-        return None
+        return Unmatched
       }
       // Interior entries require the predecessor's exact facts. Do not
       // let another arm alias a label or discard its outgoing flags.
       guard !cold.any(dst => labels.get(dst) == Some(false)) else {
-        return None
+        return Unmatched
       }
       if alternative is Some(entry) {
         guard loop_arm(pages, labels, entry, latch) is Some(side) else {
-          return None
+          return Pending
         }
         if !side.any(b => b.pc != entry && cold.contains(b.pc)) {
           for b in side {
@@ -262,8 +272,8 @@ pub fn call_loop(
           }
         }
       }
-      return Some({ blocks, edges, })
+      return Ready({ blocks, edges, })
     }
   }
-  None
+  Unmatched
 }
