@@ -620,6 +620,7 @@ pub fn emit(
   advice~ : Map[UInt64, Int32]? = None,
   x87~ : Map[UInt64, Int32]? = None,
   region_order~ : Map[UInt64, Int32]? = None,
+  loop_edges~ : Array[@ir.LoopEdge]? = None,
   cache~ : @baseline.WorkerCache? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
   epoch_address~ : UInt64 = 0UL,
@@ -646,7 +647,10 @@ pub fn emit(
   } else {
     None
   }
-  let blocks = if optimize {
+  let traced = loop_edges is Some(_)
+  let blocks = if traced {
+    blocks
+  } else if optimize {
     @cfg.layout(blocks, preferred~)
   } else if outline && deopt && series is None {
     call_layout(blocks, preferred)
@@ -681,7 +685,8 @@ pub fn emit(
   } else {
     (blocks, 0, None)
   }
-  let looping = !records &&
+  let looping = !traced &&
+    !records &&
     outline &&
     series is None &&
     blocks.length() > 1 &&
@@ -700,7 +705,7 @@ pub fn emit(
   // and the optimized tiers can still keep their private banks.
   let pe32 = relocate is Some((_, false))
   let compact_moves = outline &&
-    !optimize &&
+    (!optimize || traced) &&
     !mapped &&
     short_access &&
     versioned &&
@@ -848,7 +853,8 @@ pub fn emit(
   let dirty = c.plan_slots(
     blocks,
     profile=weights,
-    sparse=short_access &&
+    sparse=!traced &&
+      short_access &&
       outline &&
       !mapped &&
       series is None &&
@@ -897,14 +903,18 @@ pub fn emit(
   } else {
     None
   }
-  let (labels, direct, inputs, indexed) = c.dispatch(
-    blocks,
-    plans,
-    series,
-    measure,
-    indexed~,
-    track_inputs=batch && outline && !mapped && blocks.length() > 1,
-  )
+  let (labels, direct, inputs, indexed) = if loop_edges is Some(edges) {
+    c.loop_entry(blocks, edges)
+  } else {
+    c.dispatch(
+      blocks,
+      plans,
+      series,
+      measure,
+      indexed~,
+      track_inputs=batch && outline && !mapped && blocks.length() > 1,
+    )
+  }
   // Independent baseline roots often include both a direct callee
   // and its continuation before a return edge has been profiled.
   // Keep existing observed destinations ahead of any static prediction.
@@ -915,8 +925,10 @@ pub fn emit(
     !mapped &&
     short_access &&
     blocks.length() >= 3 &&
-    blocks.any(b => b.successors.is_empty() && @cfg.returns(b.steps[b.steps.length() - 1]))
-  let returns = if optimize || predict {
+    blocks.any(b => {
+      b.successors.is_empty() && @cfg.returns(b.steps[b.steps.length() - 1])
+    })
+  let returns = if !traced && (optimize || predict) {
     Some(@cfg.return_sites(blocks, labels))
   } else {
     None
@@ -947,7 +959,8 @@ pub fn emit(
   let mut forwarded_loads = 0
   let mut reused_loads = 0
   let path_epoch = if across { Some(epoch_address) } else { None }
-  let paths = if short_access &&
+  let paths = if !traced &&
+    short_access &&
     outline &&
     !batch &&
     (!across || optimize) &&
@@ -1194,6 +1207,7 @@ pub fn emit(
       path_loops += path.repeats.to_int()
       c.integer_path(path, depth, path_epoch)
     } else if optimize &&
+      !traced &&
       !cycle &&
       !skip_record &&
       short_access &&
@@ -1290,17 +1304,19 @@ pub fn emit(
       (deopt && (block.steps.length() > 1 || plans is Some(_))) {
       // A short quantum resumes at this block's committed PC. Direct
       // branches and loop backedges must pass through the same guard.
-      c.get(FUEL)
-      c.lit(block.steps.length().to_uint64())
-      c.op(0x54)
-      if checked is Some(_) {
-        c.with_index(0x0d, depth + 1)
-      } else {
-        c.raw(b"\x04\x40")
-        c.lit(24UL)
-        c.set(STOP)
-        c.with_index(0x0c, depth + 1)
-        c.op(0x0b)
+      if !traced {
+        c.get(FUEL)
+        c.lit(block.steps.length().to_uint64())
+        c.op(0x54)
+        if checked is Some(_) {
+          c.with_index(0x0d, depth + 1)
+        } else {
+          c.raw(b"\x04\x40")
+          c.lit(24UL)
+          c.set(STOP)
+          c.with_index(0x0c, depth + 1)
+          c.op(0x0b)
+        }
       }
       let parts = if plans is Some(flow) {
         flow[index].parts
@@ -1781,6 +1797,16 @@ pub fn emit(
       is Some(key) {
       c.observe_transfer(block, words.length(), cycle)
       words.push(summary_word(block, key, mixed_result, cycle, array_refused))
+    }
+    if loop_edges is Some(edges) {
+      c.loop_edge(
+        edges[index],
+        block.pc,
+        depth,
+        epoch_address,
+        index + 1 == blocks.length(),
+      )
+      continue
     }
     // The committed PC is compared by link, including after a POP of
     // an overwritten return address. Never bypass an independent guard.

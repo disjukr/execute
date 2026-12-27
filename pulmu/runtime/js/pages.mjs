@@ -356,6 +356,10 @@ export function createPulmuPageRegistry({notify, onEvent, compile, aot, version,
 // Installation is deliberately lazy. Most threads visit only a few
 // blocks of a shared DLL. Their memories, frames and imports stay local.
 export function createPulmuPageClient(index,send,promotions=true,heat) {
+  // Loop-only promotion uses Tier 1's existing sampled transfers.
+  // Leave page requests, counters and trial timers off in this mode.
+  const callLoops=promotions==="loop";
+  if (callLoops) promotions=false;
   let seq=0;
   function image(base,size,handle) { send({kind:"pulmuPageImage",base,size,handle}); }
   const subscribed=new Map();
@@ -431,5 +435,5 @@ export function createPulmuPageClient(index,send,promotions=true,heat) {
     if (!channel || !samePulmuPage(bytes,channel.bytes)) return;
     for (const artifact of modules) channel.offer(artifact);
   }
-  return {observe,receive,image,promotions,sharedHeat:!!heat};
+  return {observe,receive,image,promotions,callLoops,sharedHeat:!!heat};
 }

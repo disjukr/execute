@@ -159,7 +159,7 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
       // The scheduler also checks every byte of the concatenated windows.
       // A region must never enter the registry or disk under one page key.
       const layout=request.windows.map(({delta,length})=>delta+":"+length);
-      const key=["region",page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),
+      const key=[request.callLoop ? "loop" : "region",page.key,+!!request.atomicEpoch,layout.join(","),entries.join(","),
         request.edges.join(","),installed?.join(",")].join("/")+(request.advice===true ? "/profile" : "");
       const baseline=request.tier==="tier1";
       job.ticket=compile({...request,kind:"pulmuPageCompile",key,tier:baseline?"tier1":"tier2",

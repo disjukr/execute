@@ -13,6 +13,13 @@ repeated crossing between two compiled regions, [PagedCpu](../runtime/js/paged.m
 can also [price a smaller path](trace/demand.mjs). A worker compiles
 the selected entries while the CPU continues on its installed code.
 
+An experimental loop-only policy uses the same sampled Tier 1 crossings
+without per-page promotion counters. The [call loop planner](trace/call_loop.mbt)
+follows a PE32 caller, a callee and a nested leaf through the observed
+block boundaries. Only the callee's entry changes. The [Wasm loop](../compiler/backend/wasm/call_loop.mbt)
+checks a whole trip's budget and the actual branch and return targets.
+Side exits keep the committed CPU state and use existing dispatch links.
+
 **Handoff.** A promotion needs eligible observations and enough expected
 work to justify its cost. The dispatcher [samples the result](promotion/trial.mbt).
 A slower path or a failed guard can return execution to the baseline.

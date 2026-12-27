@@ -1392,6 +1392,49 @@ export class PagedCpu {
     return {roots, starts, advice, weights, forecast};
   }
 
+  // A stable transfer between two large baselines can keep recurring
+  // after they no longer fit a single baseline job. Send their entry
+  // boundaries, not their state. The worker accepts only a closed path
+  // through a direct call, its caller's loop test and a nested leaf.
+  #callLoop(a, b, one, two, roots) {
+    if (!this.#options.pages?.callLoops || !this.#offload || this.#longMode ||
+        this.#options.soleThread || this.#options.shared !== VERSIONED_LOCKS ||
+        one.tier !== 1 || (a & MASK) === (b & MASK) || !roots || roots.length > 128) return;
+    const chunks = new Map();
+    for (const pc of roots) {
+      const base = pc & MASK;
+      if (chunks.has(base)) continue;
+      const region = this.#regions.get(base);
+      if (!region || chunks.size === 8) return;
+      chunks.set(base, region);
+    }
+    const origin = a & MASK;
+    const message = this.#regionJob(origin, chunks, roots, [], "tier2");
+    message.callLoop = true;
+    one.joining = two.joining = true;
+    ++this.#joinsRequested;
+    if (this.#paths) {
+      ++this.#paths.pathRequested;
+      this.#paths.pathInputs += roots.length;
+    }
+    this.#compileRegion(origin, chunks, message, result => {
+      if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
+      // Only the callee's public binding moves. The caller and every
+      // side exit retain the baseline and all of its private links.
+      const head = BigInt.asUintN(32, origin + result.starts[0]);
+      const begin = this.#paths && performance.now();
+      if (!this.#installJoin(a, b, one, two, chunks, [head], result.module, result.wasmBytes, origin, [], true)) return;
+      ++this.#joinsInstalled;
+      this.#joinCompileMs += result.elapsed ?? 0;
+      if (this.#paths) {
+        ++this.#paths.pathInstalled;
+        ++this.#paths.pathOutputs;
+        this.#paths.pathCompileMs += result.compileMs ?? result.elapsed ?? 0;
+        this.#paths.pathInstallMs += performance.now() - begin;
+      }
+    }, () => { one.joining = two.joining = false; });
+  }
+
   // A recurrent transfer can keep live values in one set of Wasm
   // locals and skip the dispatch lookup. Compile at a slice boundary.
   #join(a, b) {
@@ -1419,7 +1462,7 @@ export class PagedCpu {
         ++this.#paths.pathLarge;
       }
       path = this.#hotPath(a, b, one, two);
-      if (!path) return;
+      if (!path) return this.#callLoop(a, b, one, two, roots);
       roots = path.roots;
     }
     if (merge && !this.#ownsPath(roots, one, two)) return;
@@ -1662,7 +1705,10 @@ export class PagedCpu {
     const receive = result => {
       if (!active || delivered) return;
       delivered = true;
-      if (!result?.module || !coversRegion(message.entries, result.starts)) {
+      const starts = result?.starts;
+      if (!result?.module || (message.callLoop
+        ? starts?.length !== 1 || (starts[0] !== message.entries[0] && starts[0] !== message.entries[1])
+        : !coversRegion(message.entries, starts))) {
         release();
         return;
       }
@@ -1751,7 +1797,7 @@ export class PagedCpu {
     if (!record) failures.set(failure,record={count:0,ms:0});
     record.count += 1 + skipped;
     record.ms += elapsed;
-    if (entry.path) this.#pathDemand.recover(elapsed);
+    if (entry.path) this.#pathDemand?.recover(elapsed);
     if (record.count < 2 || (record.count < this.#warmup &&
         (this.#cost === undefined || record.ms < this.#cost))) return record;
     // The original short baseline can also split. Only reuse it on
@@ -1982,7 +2028,7 @@ export class PagedCpu {
       const reverted = after > before * 1.25 && this.#restoreBaseline(base, region, pc, entry);
       if (reverted) {
         ++this.#reverted;
-        if (entry.path) this.#pathDemand.recover();
+        if (entry.path) this.#pathDemand?.recover();
       }
       const sample = this.#samples?.findLast(e => e.pc === pc && e.tier === 2);
       if (sample) sample.trial = {before, after, reverted};

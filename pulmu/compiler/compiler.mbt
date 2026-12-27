@@ -226,6 +226,7 @@ pub fn compile(
   bind_templates : Bool,
   plan_region : Bool,
   split_repair : Bool,
+  call_loop : Bool,
 ) -> Int32 {
   template_cache.variants.clear()
   let measure = observe_compile.val
@@ -311,11 +312,30 @@ pub fn compile(
     relocate &&
     session.image.long_mode &&
     session.image.many_returns()
-  // On the first repeat of a wide set of callees, an untaken arm
-  // has no history yet. Include local static targets so a later call
-  // need not warm another fragment of the same function.
+  // A rejected loop must leave the original bodies installed. Never
+  // compile a generic region under a single-entry request.
+  let route = if call_loop &&
+    regional &&
+    tier == 2 &&
+    paged &&
+    relocate &&
+    deopt &&
+    sharing == 2 &&
+    !session.image.long_mode {
+    @trace.call_loop(product.entries, region_pages)
+  } else {
+    None
+  }
   let blocks = match series {
+    _ if call_loop =>
+      match route {
+        Some(path) => path.blocks
+        None => []
+      }
     Some(plan) => plan.blocks
+    // On the first repeat of a wide set of callees, an untaken arm
+    // has no history yet. Include static targets so a subsequent
+    // call need not warm another fragment of the same function.
     None if bind &&
       product.observed is Some(counts) &&
       product.entries.length() > 0 &&
@@ -381,7 +401,8 @@ pub fn compile(
     if templates is Some(_) && block.pc - session.image.base >= 4096UL {
       continue
     }
-    if series is None || block.pc - session.image.base >= 4096UL {
+    if (series is None || block.pc - session.image.base >= 4096UL) &&
+      (!call_loop || block.root) {
       product.starts.push(block.pc)
     }
     if paged && !keep && block.pc - session.image.base < 4096UL {
@@ -433,6 +454,7 @@ pub fn compile(
       advice~,
       x87~,
       region_order~,
+      loop_edges=route.map(path => path.edges),
       cache~,
       optimize=tier >= 2,
       measure~,
