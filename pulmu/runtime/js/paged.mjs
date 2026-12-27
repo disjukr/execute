@@ -1419,11 +1419,15 @@ export class PagedCpu {
     const first = rows.get(a), second = rows.get(b);
     if (extra && first?.visits >= 4096 && second?.visits >= 4096) {
       expandTransfers(rows, first, second, pc => {
-        const entry = this.#regions.get(pc & MASK)?.entries.get(pc);
-        if (!entry?.observer || !entry.blocks || entry.tier !== 1 || entry.joining ||
-            entry === one || entry === two || extra.has(entry)) return false;
-        extra.set(entry, pc);
-        collect(entry, pc);
+        const binding = this.#regions.get(pc & MASK)?.entries.get(pc);
+        // Two live baselines nominate the path. Other owners may
+        // already have installed a private entry. Their retained
+        // counters can guide discovery, never increase the forecast.
+        const source = binding?.tier === 1 ? binding : binding?.retry;
+        if (!source?.observer || !source.blocks || binding.joining ||
+            source === one || source === two || extra.has(binding)) return false;
+        extra.set(binding, pc);
+        collect(source, pc);
         return true;
       });
     }
@@ -1556,9 +1560,11 @@ export class PagedCpu {
   #join(a, b) {
     const one = this.#regions.get(a & MASK)?.entries.get(a);
     const two = this.#regions.get(b & MASK)?.entries.get(b);
-    if (!one?.blocks || !two?.blocks || one === two || one.tier !== two.tier) return;
-    if (one.tier === 1 && one.observer && this.#options.pages?.hotPaths)
+    if (!one?.blocks || !two || one === two) return;
+    if (one.tier === 1 && one.observer && this.#options.pages?.hotPaths &&
+        ((two.tier === 1 && two.blocks) || two.retry))
       (one.handoffs ??= new Map()).set(a, b);
+    if (!two.blocks || one.tier !== two.tier) return;
     if (one.joining || two.joining) return;
     if (one.rejectedPeer !== undefined || two.rejectedPeer !== undefined) {
       // Never republish the same losing pair or merge a restored PC
