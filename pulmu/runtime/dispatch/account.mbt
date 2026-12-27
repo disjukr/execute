@@ -69,24 +69,6 @@ pub fn retry_pair(base : UInt64, pc : UInt64, peer : UInt64) -> Unit {
 }
 
 ///|
-/// No worker received this handoff. Drop just the previous nomination
-/// once its blocking job settles. The normal sampler must see a full
-/// stable run again before another request can enter the queue.
-#export_name("recheckPair")
-pub fn recheck_pair(base : UInt64, pc : UInt64, peer : UInt64) -> Unit {
-  guard pages.get(base) is Some(page) &&
-    page.entries.get(pc) is Some(e) &&
-    e.tier == 1 &&
-    e.stable == Some(peer) &&
-    e.samples_left == 0 &&
-    e.candidate == peer else {
-    return
-  }
-  e.stable = None
-  e.samples_left = STABLE_SAMPLES
-}
-
-///|
 #export_name("sampleEdge")
 pub fn sample_edge(
   slot : Int32,
