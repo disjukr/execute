@@ -85,6 +85,22 @@ fn Code::loop_entry(
   c.lit(1UL)
   c.set(STOP)
   c.raw(b"\x0c\x02\x0b")
+  if c.stack_fields is Some((_, low, high)) {
+    // The backedge restores the low word of ESP. Test the entire
+    // activation once, including both return addresses. Zero is the
+    // miss sentinel for a split, a missing lease or an invalid page.
+    c.raw(b"\x02\x40")
+    c.value(@ir.SP)
+    if low != 0 {
+      c.lit(low.to_int64().reinterpret_as_uint64())
+      c.op(0x7c)
+    }
+    c.raw(b"\xa7\xad")
+    c.set(MOVE_ADDRESS)
+    c.indexed_span(high - low, FIELD_PTR)
+    c.set(FIELD_PTR)
+    c.op(0x0b)
+  }
   c.raw(b"\x03\x40")
   c.get(FUEL)
   c.lit(edges[edges.length() - 1].retired.to_uint64())

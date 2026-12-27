@@ -683,6 +683,13 @@ fn Code::field_pointer(c : Code) -> Unit {
   c.with_index(0x23, tags)
   c.raw(b"\x45\x0d\x00")
   c.get(FIELD_PTR)
+  if c.stack_fields is Some(_) {
+    // The loop preheader has either validated the whole range or
+    // left the sentinel. A dropped lease still takes the scalar arm.
+    c.raw(b"\x50\x0d\x00")
+    c.get(FIELD_PTR)
+    return
+  }
   c.raw(b"\x50\x04\x40")
   c.with_index(0x23, tags + 1)
   c.raw(b"\x50\x0d\x01")
