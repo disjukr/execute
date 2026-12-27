@@ -23,6 +23,7 @@
 - [연속 복귀와 경로 이탈](../lib/tests/pulmu-moonbit.mjs)은 두 ISA에서 첫 번째 또는 두 번째 RET의 주소가 달라지거나 스택에 접근할 수 없는 상황을 대조한다. 내부 반복은 처음 들어온 부분을 한 번만 실행해야 한다. [워커 검사](../lib/tests/pulmu-workers.mjs)는 복귀를 관측하는 Tier 1 본문과 일반 본문의 캐시, 반환 목적지가 다른 Tier 2 요청을 구분한다.
 - `a third measured owner`는 세 Tier 1 본문을 넘나드는 루프의 단일 진입점과 실제 복귀 주소를 확인한다. 컴파일을 기다리는 사이 새로 빌린 페이지만 해제해도 승급이 취소되고 정확한 주소에서 중단돼야 한다. `path demand expands`로 후보 탐색 한도와 순환·저빈도 처리도 검사한다.
 - `another private path`는 승급한 진입점에 남은 Tier 1 관측을 빌려 네 페이지를 연결한다. 예전 RET 목적지와 현재 주소가 다를 때 정확히 한 번씩 저장하고, 대기 중 빌린 진입점의 매핑을 해제하면 해당 결과를 설치하지 않아야 한다.
+- `private x87 joins`, `private x87 rotations`, `private x87 exits`는 i386·AMD64에서 정밀도·제어 워드가 다른 분기, 저장 뒤 다음 접근의 실패와 80비트 저장을 짧은 명령 예산마다 참조 실행기와 비교한다. TOP의 여덟 위치, 빈 셀 사이의 태그, 환경 저장과 복원, pop 뒤 남은 가수·지수와 메모리 변경을 포함한다.
 - `a private prefix keeps`는 더 큰 루프가 성립하지 않을 때 두 본문 밖의 경계까지 실행한 상태를 확인한다. 같은 가중치라도 원래 본문에 속한 진입점이 다르면 작업을 구분한다. 다른 진입점을 거치지 않는 내부 순환에는 전이를 제거한 이득을 부여하지 않는다.
 - `--loop-repeats` 결과의 `loopWindow.timings`에서 양쪽 `jobsDuringTiming`이 모두 0인 쌍만 실행 시간 비교에 사용한다. 같은 기록의 여러 구간은 SHA-256과 구간 순번으로 대응시킨다. 실제 앱 비교에는 준비와 컴파일 도중의 실행도 포함한다.
 - 두 게임의 `worker`·`loop`·`paths` 정책은 같은 자산을 사용한다. 상세 추적 실행은 [본문별 실행 시간](../dev/pulmu-body-times.mjs)을 `pulmu-drive-costs.json` 또는 `pulmu-start-costs.json`과 `pulmu-board-costs.json`에 저장한다. 표본 수와 보정한 시간을 스레드·티어별로 비교한다. 프레임 시간과 FPS 실측에는 추적을 끈다.
