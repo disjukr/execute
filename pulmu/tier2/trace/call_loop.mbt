@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// The first block is the only callable entry. Every other block has
-/// one predecessor on this path, even across a nested CALL/RET pair.
+/// The first block is the only callable entry. Edges map the primary
+/// cycle in order. Additional blocks can return only to its latch.
 pub(all) struct CallLoop {
   blocks : Array[@cfg.Block]
   edges : Array[@ir.LoopEdge]
@@ -20,6 +20,126 @@ fn near_call(
   }
   let s = source.step(pc) catch { _ => return false }
   s.next == site && @cfg.call(s) && @cfg.fixed_target(s) == Some(callee)
+}
+
+///|
+/// Stop at existing Tier 1 labels, even on a linear fallthrough. The
+/// extra bytes at the end of a window can only finish an instruction.
+fn loop_block(
+  pages : Map[UInt64, @ir.Image],
+  labels : Map[UInt64, Bool],
+  start : UInt64,
+  limit : Int32,
+) -> @cfg.Block? {
+  let base = start & 0xfffff000UL
+  guard labels.get(start) == Some(true) &&
+    pages.get(base) is Some(source) &&
+    !source.long_mode else {
+    return None
+  }
+  let steps = []
+  let mut pc = start
+  while steps.length() < limit && pc - base < 4096UL {
+    let s = source.step(pc) catch { _ => return None }
+    guard s.event is None && !s.barrier else { return None }
+    steps.push(s)
+    if s.branches || labels.contains(s.next) {
+      return Some({
+        pc: start,
+        root: false,
+        steps,
+        successors: @cfg.targets(s),
+      })
+    }
+    pc = s.next
+  }
+  None
+}
+
+///|
+/// Follow the other arm only through the baseline's existing labels.
+/// All paths must rejoin at the caller's latch via a verified RET.
+/// A shared leaf has a single body, with a set of possible return PCs.
+/// No indirect edge may resume in the middle of the primary path.
+fn loop_arm(
+  pages : Map[UInt64, @ir.Image],
+  labels : Map[UInt64, Bool],
+  start : UInt64,
+  latch : UInt64,
+) -> Array[@cfg.Block] {
+  let queue = [(start, latch)]
+  let seen = Map([])
+  let index : Map[UInt64, @cfg.Block] = Map([])
+  let blocks = []
+  let mut remaining = 384
+  for pos = 0; pos < queue.length(); pos = pos + 1 {
+    let (pc, site) = queue[pos]
+    guard pc <= 0xffffffffUL && site <= 0xffffffffUL else { return [] }
+    let key = pc | (site << 32)
+    if seen.contains(key) {
+      continue
+    }
+    guard seen.length() < 64 && labels.get(pc) != Some(false) else { return [] }
+    seen[key] = true
+    let block = match index.get(pc) {
+      Some(b) => b
+      None => {
+        guard loop_block(pages, labels, pc, remaining) is Some(b) else {
+          continue
+        }
+        let last = b.steps[b.steps.length() - 1]
+        let targets = if @cfg.returns(last) {
+          []
+        } else if @cfg.fixed_target(last) is Some(dst) {
+          [dst]
+        } else if @cfg.two_targets(b) {
+          b.successors
+        } else {
+          continue
+        }
+        guard blocks.length() < 40 && !targets.contains(pc) else { return [] }
+        let item = { ..b, successors: targets, }
+        remaining -= b.steps.length()
+        index[pc] = item
+        blocks.push(item)
+        item
+      }
+    }
+    let last = block.steps[block.steps.length() - 1]
+    if @cfg.returns(last) {
+      guard site != pc else { return [] }
+      block.successors.push(site)
+      if site != latch {
+        queue.push((site, latch))
+      }
+    } else if @cfg.call(last) {
+      guard site == latch && last.next != latch else { return [] }
+      queue.push((block.successors[0], last.next))
+    } else {
+      for dst in block.successors {
+        queue.push((dst, site))
+      }
+    }
+  }
+  // Reject branches into a main-path label even when discovered
+  // after an early return. Keep only blocks that can return to the
+  // latch. Unknown targets remain precise exits to their old binding.
+  let reaches = Map([])
+  reaches[latch] = true
+  let mut changed = true
+  while changed {
+    changed = false
+    for i = blocks.length() - 1; i >= 0; i = i - 1 {
+      let b = blocks[i]
+      if !reaches.contains(b.pc) &&
+        b.successors.any(dst => reaches.contains(dst)) {
+        reaches[b.pc] = true
+        changed = true
+      }
+    }
+  }
+  guard reaches.contains(start) else { return [] }
+  blocks.filter(b => reaches.contains(b.pc))
 }
 
 ///|
@@ -47,41 +167,22 @@ pub fn call_loop(
   let edges : Array[@ir.LoopEdge] = []
   let stack = [latch]
   let cold = []
+  let mut alternative = None
   let mut pc = head
   let mut retired = 0
   let mut back = false
   let mut leaf = false
   let mut floating = false
   while blocks.length() < 16 {
-    let base = pc & 0xfffff000UL
-    guard labels.get(pc) == Some(true) &&
-      pages.get(base) is Some(source) &&
-      !source.long_mode else {
+    guard loop_block(pages, labels, pc, 128 - retired) is Some(raw) else {
       return None
     }
     labels[pc] = false
-    let start = pc
-    let steps = []
-    while true {
-      guard retired < 128 && pc - base < 4096UL else { return None }
-      let s = source.step(pc) catch { _ => return None }
-      guard s.event is None && !s.barrier else { return None }
-      if s.x87 is Some(_) && !stack.is_empty() {
-        floating = true
-      }
-      steps.push(s)
-      retired += 1
-      if s.branches || labels.contains(s.next) {
-        break
-      }
-      pc = s.next
-    }
-    let last = steps[steps.length() - 1]
-    let block : @cfg.Block = {
-      pc: start,
-      root: start == head,
-      steps,
-      successors: @cfg.targets(last),
+    let block = { ..raw, root: pc == head, }
+    let last = block.steps[block.steps.length() - 1]
+    retired += block.steps.length()
+    if !stack.is_empty() && block.steps.any(s => s.x87 is Some(_)) {
+      floating = true
     }
     let mut transfer : @ir.LoopTransfer = Direct
     if @cfg.fixed_target(last) is Some(target) {
@@ -115,6 +216,12 @@ pub fn call_loop(
         cold.push(last.next)
         pc = taken
       } else {
+        if leaf &&
+          stack.length() == 1 &&
+          labels.get(taken) == Some(true) &&
+          alternative is None {
+          alternative = Some(taken)
+        }
         cold.push(taken)
         pc = last.next
       }
@@ -140,6 +247,14 @@ pub fn call_loop(
       // let another arm alias a label or discard its outgoing flags.
       guard !cold.any(dst => labels.get(dst) == Some(false)) else {
         return None
+      }
+      if alternative is Some(entry) {
+        let side = loop_arm(pages, labels, entry, latch)
+        if !side.any(b => b.pc != entry && cold.contains(b.pc)) {
+          for b in side {
+            blocks.push(b)
+          }
+        }
       }
       return Some({ blocks, edges, })
     }

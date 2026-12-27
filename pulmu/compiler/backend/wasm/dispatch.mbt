@@ -262,14 +262,20 @@ fn Code::dispatch(
   }
   c.raw(b"\x0c\x02\x0b")
   open_labels()
+  c.resume_labels(blocks.length())
+  (labels, false, inputs, indexed)
+}
+
+///|
+/// Only a statically resolved backedge can supply this index.
+fn Code::resume_labels(c : Code, count : Int32) -> Unit {
   c.get(DISPATCH)
   c.op(0xa7)
-  c.with_index(0x0e, blocks.length())
-  for i = 0; i < blocks.length(); i = i + 1 {
+  c.with_index(0x0e, count)
+  for i = 0; i < count; i = i + 1 {
     c.uint(i)
   }
-  c.uint(blocks.length() + 1)
-  (labels, false, inputs, indexed)
+  c.uint(count + 1)
 }
 
 ///|
@@ -351,6 +357,7 @@ fn Code::link(
   repeating~ : Bool,
   local_batch~ : Bool,
   publish_on_lookup~ : Bool,
+  closed_region~ : Bool = false,
 ) -> Unit {
   let fixed = if repeating { None } else { @cfg.fixed_target(last) }
   let closed = c.short_access && fixed is None && @cfg.two_targets(block)
@@ -453,7 +460,9 @@ fn Code::link(
     c.with_index(0x0d, label)
     tested = true
   }
-  if fixed is Some(_) || closed {
+  // A private call loop has no arbitrary-PC entry. Even a RET into
+  // another label must leave if it was not a proved successor.
+  if fixed is Some(_) || closed || closed_region {
     c.lit(1UL)
     c.set(STOP)
     c.with_index(0x0c, depth)

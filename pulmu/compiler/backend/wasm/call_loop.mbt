@@ -37,11 +37,21 @@ fn stack_delta(nodes : Array[@ir.Node], value : Int32) -> Int32? {
 /// write permission, lease and page before deriving any host pointer.
 fn Code::bind_stack(c : Code, blocks : Array[@cfg.Block]) -> Bool {
   let offsets : Map[UInt64, Int32] = Map([])
-  let mut bias = 0
+  let by_pc = Map([])
+  for b in blocks {
+    by_pc[b.pc] = b
+  }
+  let initial = Map([])
+  initial[blocks[0].pc] = 0
+  let pending = [blocks[0]]
   let mut low = 0
   let mut high = 0
   let mut count = 0
-  for block in blocks {
+  // Every predecessor must agree at a join, including each possible
+  // return to the latch and each call into the same nested function.
+  for i = 0; i < pending.length(); i = i + 1 {
+    let block = pending[i]
+    let mut bias = initial[block.pc]
     for step in block.steps {
       guard !offsets.contains(step.pc) else { return false }
       offsets[step.pc] = bias
@@ -63,16 +73,27 @@ fn Code::bind_stack(c : Code, blocks : Array[@cfg.Block]) -> Bool {
         }
       }
     }
+    for dst in block.successors {
+      guard by_pc.get(dst) is Some(next) else { continue }
+      if initial.get(dst) is Some(value) {
+        guard value == bias else { return false }
+      } else {
+        initial[dst] = bias
+        pending.push(next)
+      }
+    }
   }
-  guard bias == 0 && count >= 3 && high - low <= 1024 else { return false }
+  guard pending.length() == blocks.length() && count >= 3 && high - low <= 1024 else {
+    return false
+  }
   c.stack_fields = Some((offsets, low, high))
   true
 }
 
 ///|
 /// One public entry and one loop header. Side entries still belong to
-/// the original baseline. A full trip needs a single budget check. A
-/// short remainder resumes at the header with no effects from the trip.
+/// the original baseline. The optional second arm shares the same
+/// locals. Only verified edges can set its re-entry index.
 fn Code::loop_entry(
   c : Code,
   blocks : Array[@cfg.Block],
@@ -102,14 +123,39 @@ fn Code::loop_entry(
     c.op(0x0b)
   }
   c.raw(b"\x03\x40")
-  c.get(FUEL)
-  c.lit(edges[edges.length() - 1].retired.to_uint64())
-  c.raw(b"\x54\x0d\x03")
   for index, block in blocks {
     labels[block.pc] = index
     c.raw(b"\x02\x40")
   }
-  (labels, true, None, false)
+  let straight = blocks.length() == edges.length()
+  if !straight {
+    c.resume_labels(blocks.length())
+  }
+  (labels, straight, None, false)
+}
+
+///|
+/// The primary cycle needs a single trip guard. A RET from the
+/// second arm can reach the latch with a smaller residual budget.
+/// Demand the remaining suffix there before its first instruction.
+fn Code::loop_budget(
+  c : Code,
+  edges : Array[@ir.LoopEdge],
+  blocks : Array[@cfg.Block],
+  index : Int32,
+  depth : Int32,
+) -> Unit {
+  let last = edges.length() - 1
+  if index != 0 {
+    guard edges.length() < blocks.length() else { return }
+    let call = blocks[last].steps
+    guard blocks[index].pc == call[call.length() - 1].next else { return }
+  }
+  let prefix = if index > 0 { edges[index - 1].retired } else { 0 }
+  c.get(FUEL)
+  c.lit((edges[last].retired - prefix).to_uint64())
+  c.op(0x54)
+  c.with_index(0x0d, depth + 1)
 }
 
 ///|
@@ -124,6 +170,7 @@ fn Code::loop_edge(
   depth : Int32,
   epoch_address : UInt64,
   again : Bool,
+  indexed : Bool,
 ) -> Unit {
   let base = pc & 0xfffff000UL
   if !(edge.transfer is Direct) {
@@ -142,6 +189,10 @@ fn Code::loop_edge(
   }
   c.check_transition(base, Some(edge.expected), epoch_address, depth)
   if again {
+    if indexed {
+      c.lit(0UL)
+      c.set(DISPATCH)
+    }
     c.with_index(0x0c, depth - 2)
   }
 }

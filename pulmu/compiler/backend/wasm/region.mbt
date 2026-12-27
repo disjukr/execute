@@ -1188,6 +1188,12 @@ pub fn emit(
       c.raw(b"\x03\x40")
     }
     let depth = blocks.length() - index + 1 + cycle.to_int()
+    let primary = if loop_edges is Some(edges) && index < edges.length() {
+      c.loop_budget(edges, blocks, index, depth)
+      true
+    } else {
+      false
+    }
     if !cycle &&
       skip_integer &&
       path_count < 4 &&
@@ -1307,7 +1313,7 @@ pub fn emit(
       (deopt && (block.steps.length() > 1 || plans is Some(_))) {
       // A short quantum resumes at this block's committed PC. Direct
       // branches and loop backedges must pass through the same guard.
-      if !traced {
+      if !primary {
         c.get(FUEL)
         c.lit(block.steps.length().to_uint64())
         c.op(0x54)
@@ -1807,13 +1813,20 @@ pub fn emit(
       c.observe_transfer(block, words.length(), cycle)
       words.push(summary_word(block, key, mixed_result, cycle, array_refused))
     }
-    if loop_edges is Some(edges) {
+    // Closed two-arm branches and all blocks in the return graph use
+    // the regular verified links. Only the primary spine may fall
+    // straight through without another budget or destination check.
+    if primary &&
+      loop_edges is Some(edges) &&
+      !(edges[index].transfer is Conditional &&
+      block.successors.all(to => labels.contains(to))) {
       c.loop_edge(
         edges[index],
         block.pc,
         depth,
         epoch_address,
-        index + 1 == blocks.length(),
+        index + 1 == edges.length(),
+        !direct,
       )
       continue
     }
@@ -1854,6 +1867,7 @@ pub fn emit(
       repeating~,
       local_batch=separate && c.batch,
       publish_on_lookup=!separate && inputs is Some(_),
+      closed_region=traced,
     )
     if cycle {
       c.op(0x0b)
