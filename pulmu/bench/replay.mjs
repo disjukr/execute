@@ -109,9 +109,9 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
       emittedBytes += size;
     },
   });
-  function reset() {
-    cpu.frame.set(part.before);
-    for (let i=0; i<pages.length; ++i) pages[i].set(part.pages[i].initial);
+  function reset(snapshot=part) {
+    cpu.frame.set(snapshot.before);
+    for (let i=0; i<pages.length; ++i) pages[i].set(snapshot.pages[i].initial);
   }
   function verify(n) {
     check(n === BigInt(part.retired),label+" retired "+n+" instead of "+part.retired);
@@ -137,9 +137,9 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
       page.set(data,offset);
     }
   }
-  function cursor() {
-    reset();
-    let retired = 0n, pos = 0;
+  function cursor(snapshot,entry=0) {
+    reset(snapshot);
+    let retired = BigInt(entry), pos = entry;
     return end => {
       const pc = part.pcs[pos];
       if (cpu.frame[PC] !== pc) throw Error(label+" diverged before instruction "+pos+
@@ -214,6 +214,59 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
   return {pass,path,cursor,metrics,traffic,work};
 }
 
+function sameState(actual,expected,label) {
+  check(actual.retired === expected.retired,label+" retirement mismatch");
+  const slot = actual.frame.findIndex((x,i)=>x!==expected.frame[i]);
+  if (slot >= 0) throw Error(label+" frame["+slot+"] "+hex(actual.frame[slot])+
+    " instead of "+hex(expected.frame[slot]));
+  for (const [i,page] of actual.pages.entries()) {
+    if (!page.equals(expected.pages[i])) {
+      const byte = page.findIndex((x,j)=>x!==expected.pages[i][j]);
+      throw Error(label+" page "+i+" differs at "+hex(byte));
+    }
+  }
+}
+
+// Consecutive short slices often prevent a whole-trip guard from
+// succeeding. Restore the same entry for each budget instead. Include
+// the shortest and longest complete call cycle in this recording.
+function checkLoopBudgets(part, reference, variants, {head,site}) {
+  let entry=-1, latch=-1, shortest, longest;
+  for (const [i,pc] of part.pcs.entries()) {
+    if (pc===site) latch=i;
+    if (pc!==head) continue;
+    const length=i-entry;
+    if (entry>=0 && latch>entry && length<=512) {
+      if (!shortest || length<shortest.length) shortest={entry,length};
+      if (!longest || length>longest.length) longest={entry,length};
+    }
+    entry=i;
+  }
+  if (!shortest) return 0;
+  const spans=shortest.length===longest.length ? [shortest] : [shortest,longest];
+  let checked=0;
+  for (const {entry,length} of spans) {
+    const next=reference.cursor();
+    const writes=[...part.inputs.keys()].filter(at=>at>entry && at<entry+length);
+    let snapshot;
+    if (entry>0) {
+      for (const at of part.inputs.keys()) if (at<entry) next(at);
+      const {frame,pages}=next(entry);
+      snapshot={before:frame.slice(0,LOCK),pages:pages.map(page=>({initial:Buffer.from(page)}))};
+    }
+    for (let end=entry+1; end<=entry+length; ++end) {
+      const expected=next(end);
+      for (const {name,instance} of variants) {
+        const advance=instance.cursor(snapshot,entry);
+        for (const at of writes) if (at<end) advance(at);
+        sameState(advance(end),expected,name+" at loop entry "+entry+" budget "+(end-entry));
+      }
+      ++checked;
+    }
+  }
+  return checked;
+}
+
 // Exercise small budgets and both sides of a sample of recorded
 // transfers. Never run a slice across a recorded external write.
 function checkRestarts(module, part, wide, desc, memory, observed, ids) {
@@ -243,31 +296,25 @@ function checkRestarts(module, part, wide, desc, memory, observed, ids) {
   // A cut can land inside an immutable basic block. Add those roots
   // only to this AOT run. The measured code keeps its original layout.
   const layout = describePart(part,wide,stops);
-  const next = bind(module,part,wide,-1,desc,false,memory).cursor();
+  const reference = bind(module,part,wide,-1,desc,false,memory);
+  const next = reference.cursor();
+  const variants = [];
   const tiers = ids.map(tier=>{
     const instance = bind(module,part,wide,tier,layout,false,memory,observed);
     instance.pass();
     instance.pass();
+    if (tier.prepare) variants.push({name:tier.name,instance});
     return instance.cursor();
   });
   for (const end of Array.from(stops).sort((a,b)=>a-b)) {
     const expected = next(end);
     for (const [tier,advance] of tiers.entries()) {
-      const actual = advance(end);
       const label = (ids[tier].name ?? "Tier "+tier)+" at checkpoint "+end;
-      check(actual.retired === expected.retired,label+" retirement mismatch");
-      const slot = actual.frame.findIndex((x,i)=>x!==expected.frame[i]);
-      if (slot >= 0) throw Error(label+" frame["+slot+"] "+hex(actual.frame[slot])+
-        " instead of "+hex(expected.frame[slot]));
-      for (const [i,page] of actual.pages.entries()) {
-        if (!page.equals(expected.pages[i])) {
-          const byte = page.findIndex((x,j)=>x!==expected.pages[i][j]);
-          throw Error(label+" page "+i+" differs at "+hex(byte));
-        }
-      }
+      sameState(advance(end),expected,label);
     }
   }
-  return stops.size;
+  return {checkpoints:stops.size,
+    ...(loop && {loopBudgets:checkLoopBudgets(part,reference,variants,loop)})};
 }
 
 export function replay(module, sample, {
@@ -324,7 +371,7 @@ export function replay(module, sample, {
         tier.prepare ? (row.regions ??= []) : (row.workers ??= []);
       list.push({...stats,...first,warm});
     }
-    if (checkpoints) row.checkpoints = checkRestarts(module,part,wide,desc,memory,observed,ids);
+    if (checkpoints) Object.assign(row,checkRestarts(module,part,wide,desc,memory,observed,ids));
     result.parts.push(row);
     result.retired += part.retired;
   }

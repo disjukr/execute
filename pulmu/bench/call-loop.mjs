@@ -75,7 +75,7 @@ function compilePair(module,part,maximum,groups) {
 export function loopVariants(module,groups) {
   const cache=new WeakMap();
   return ["region","loop"].map((name,index)=>({
-    name,head:groups[0][0],
+    name,head:groups[0][0],site:groups[1][0],
     prepare(part,maximum) {
       if (!cache.has(part)) cache.set(part,compilePair(module,part,maximum,groups));
       return cache.get(part)[index];

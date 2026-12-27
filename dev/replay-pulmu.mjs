@@ -63,6 +63,7 @@ function main() {
         sum(p=>p.externalWrites),"input boundaries",count("copyPairs"),"copy pairs",count("pointerLoad"),"pointer loads",
         result.timings.map(t=>"T"+t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn").join("  "),
         ...(callLoop ? [sum(p=>p.regions[1].tier2),"loop instructions",
+          ...(values.checkpoints ? [sum(p=>p.loopBudgets),"independent loop budgets"] : []),
           ...(result.regionTimings??[]).map(t=>t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn")] : []),
         ...(promoteAfter ? [sum(p=>p.workers[1].afterFour.tier2),"Tier 2 instructions in four passes",
           ...(result.workerTimings??[]).map(t=>t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn")] : []));
