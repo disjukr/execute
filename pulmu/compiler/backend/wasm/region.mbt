@@ -1244,7 +1244,11 @@ pub fn emit(
       c.raw(b"\x03\x40")
     }
     let depth = count - pos + 1 + cycle.to_int()
-    let primary = if loop_edges is Some(edges) && index < edges.length() {
+    // At an interior self edge the regular cycle emitter supplies
+    // the backedge, local budget guard and loop-invariant motion.
+    let primary = if !cycle &&
+      loop_edges is Some(edges) &&
+      index < edges.length() {
       c.loop_budget(edges, blocks, index, depth)
       true
     } else {

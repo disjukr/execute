@@ -148,7 +148,16 @@ pub fn hot_path(
       { ..block, successors: [next], }
     }
     edges.push({ transfer, expected: next, retired, })
-    if next == head {
+    // A public preheader can lead to an inner cycle. Keep the
+    // preheader outside the repeat. The selected arm must reach the
+    // actual peer and the backedge must have evidence of repetition.
+    if next == head ||
+      (
+        labels.get(next) == Some(false) &&
+        labels.get(peer) == Some(false) &&
+        profile.get(next) is Some(target) &&
+        target.visits >= 2 * entry.visits
+      ) {
       closed = true
       break
     }

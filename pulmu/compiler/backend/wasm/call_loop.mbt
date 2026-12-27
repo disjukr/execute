@@ -267,6 +267,18 @@ fn Code::loop_entry(
   let straight = order is Some(_) || blocks.length() == edges.length()
   if !straight {
     c.resume_labels(blocks.length())
+  } else if edges.length() == blocks.length() &&
+    edges.last() is Some(last) &&
+    !(last.transfer is Exit) &&
+    labels.get(last.expected) is Some(start) &&
+    start > 0 &&
+    start + 1 < blocks.length() {
+    // Only the verified backedge can reach this loop with spent fuel.
+    // A one-block inner cycle instead uses its own ordinary local loop.
+    c.get(FUEL)
+    c.get(BUDGET)
+    c.op(0x52)
+    c.with_index(0x0d, start)
   }
   (labels, straight, None, false)
 }
@@ -284,9 +296,16 @@ fn Code::loop_budget(
 ) -> Unit {
   let last = edges.length() - 1
   if index != 0 {
-    guard edges.length() < blocks.length() else { return }
-    let call = blocks[last].steps
-    guard blocks[index].pc == call[call.length() - 1].next else { return }
+    if edges.length() < blocks.length() {
+      let call = blocks[last].steps
+      guard blocks[index].pc == call[call.length() - 1].next else { return }
+    } else {
+      // Subsequent trips skip the prefix charged at the public entry.
+      guard !(edges[last].transfer is Exit) &&
+        edges[last].expected == blocks[index].pc else {
+        return
+      }
+    }
   }
   let prefix = if index > 0 { edges[index - 1].retired } else { 0 }
   c.get(FUEL)
