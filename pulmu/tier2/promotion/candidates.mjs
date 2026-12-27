@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: MIT
+// Public ownership and private execution are separate. A private entry
+// keeps the exact baseline binding (including its observer) for as long
+// as this code snapshot lives. Never walk a chain of old versions.
+export function pathSource(entry) {
+  return entry?.proposal?.source ?? entry;
+}
+
+// An optimized entry publishes only its head. The compiler's private
+// section describes the actual blocks, not the potentially much larger
+// set of input labels. Indices refer to this request, never to addresses
+// in a different instance. None of these facts authorize execution.
+export function pathShape(module, roots) {
+  const sections=WebAssembly.Module.customSections(module,"pulmu:path");
+  if (sections.length!==1) return;
+  const data=new Uint8Array(sections[0]);
+  if (data.length<12 || data.length>642 || data.length%5!==2 || data[0]!==1) return;
+  const spine=data[1]&127, closed=!!(data[1]&128), blocks=[], labels=new Set();
+  if (spine>(data.length-2)/5 || (!spine && !closed)) return;
+  for (let i=2;i<data.length;i+=5) {
+    const pc=roots[data[i]], steps=data[i+1]+((data[i+2]&1)<<8);
+    const next=data[i+3]===255 ? undefined : roots[data[i+3]];
+    const arm=data[i+4];
+    if (arm>2 || arm && next===undefined) return;
+    if (pc===undefined || !steps || labels.has(pc) || (next===undefined && data[i+3]!==255)) return;
+    labels.add(pc);
+    blocks.push({pc,steps,checks:data[i+2]>>>1,next,arm});
+  }
+  if (blocks.some(b=>b.next!==undefined && !labels.has(b.next))) return;
+  return {head:blocks[0].pc,blocks,labels,closed,spine};
+}
+
+// Keep only seed addresses, a size and the original observations.
+// Receiving a different result or seeing the same handoff again is not
+// a reason to resubmit. Only a change to an endpoint can wake a seed.
+export class PathCandidates {
+  #records=new Set();
+  #byPC=new Map();
+  #pending=new Set();
+  #changed=new Set();
+
+  #remove(seed) {
+    this.#records.delete(seed);
+    this.#changed.delete(seed);
+    for (const pc of [seed.a,seed.b]) {
+      const peers=this.#byPC.get(pc);
+      peers.delete(seed);
+      if (!peers.size) this.#byPC.delete(pc);
+    }
+  }
+
+  forget(base) {
+    for (const seed of this.#records)
+      if ((seed.a&-4096n)===base || (seed.b&-4096n)===base) this.#remove(seed);
+  }
+
+  // Keep overlapping worker jobs bounded. The same transfer may
+  // grow while its earlier translation is still running.
+  start(a,b,one,two,extent,crossings,rows) {
+    if (this.#pending.size>=16) return;
+    let seed;
+    const prior=this.#byPC.get(a);
+    if (prior) for (const item of prior) if (item.a===b || item.b===b) {
+      seed=item;
+      break;
+    }
+    if (seed && (seed.attempts>=8 || seed.extent>=extent)) return;
+    let concurrent=0;
+    for (const job of this.#pending) {
+      if (job.seed===seed) {
+        if (++concurrent>=2 || job.extent>=extent) return;
+      } else if (job.one===one || job.one===two || job.two===one || job.two===two) return;
+    }
+    if (!seed) {
+      if (this.#records.size>=64) {
+        // Every pending request must still be reachable by its seed.
+        const busy=new Set(Array.from(this.#pending,job=>job.seed));
+        for (const old of this.#records) if (!busy.has(old)) {
+          this.#remove(old);
+          break;
+        }
+      }
+      seed={a,b,extent,attempts:0,crossings:0,branches:new Map()};
+      this.#records.add(seed);
+      for (const pc of [a,b]) {
+        if (!this.#byPC.has(pc)) this.#byPC.set(pc,new Set());
+        this.#byPC.get(pc).add(seed);
+      }
+    }
+    this.#changed.delete(seed);
+    seed.crossings=Math.max(seed.crossings,crossings);
+    // A baseline join may reset its counters just as a second arm
+    // becomes available. Keep a bounded probability, not old readers.
+    if (rows) for (const {pc,branch,visits} of rows.values()) {
+      if (!branch || visits<4 || (seed.branches.size>=128 && !seed.branches.has(pc))) continue;
+      seed.branches.set(pc,(branch-visits)/visits);
+    }
+    seed.extent=Math.max(extent,seed.extent);
+    ++seed.attempts;
+    const job={seed,one,two,extent};
+    this.#pending.add(job);
+    return job;
+  }
+
+  finish(job) { this.#pending.delete(job); }
+
+  get changed() { return this.#changed.size>0; }
+
+  observed(pc) {
+    const rows=this.#byPC.get(pc);
+    if (rows) for (const seed of rows) if (seed.attempts<8) this.#changed.add(seed);
+  }
+
+  joined(blocks) {
+    for (const pc of blocks) this.observed(pc);
+  }
+
+  refresh(lookup,submit) {
+    if (!this.#changed.size) return;
+    const changed=this.#changed;
+    this.#changed=new Set();
+    for (const seed of changed) {
+      const {a,b}=seed;
+      const one=pathSource(lookup(a)),two=pathSource(lookup(b));
+      if (!one?.observer || !two?.observer || one===two || one.run===two.run ||
+          !one.blocks || !two.blocks || one.rejectedPeer!==undefined || two.rejectedPeer!==undefined) continue;
+      submit(a,b,one,two);
+    }
+  }
+}
+
+// Compare both versions over the same future crossings. A fused pair
+// of existing labels inside a single Tier 1 body saves no dispatch.
+// Each observed cross-body transition can contribute at most once.
+export function pricePath(shape,lookup,layout,a,b,hit=1,branches) {
+  const ends=new Map(), active=new Set();
+  let checks=0, recoveries=0;
+  const include=(pc,to)=>{
+    const left=pathSource(lookup(pc)), right=pathSource(lookup(to));
+    if (!left || !right || left.run===right.run || ends.has(pc)) return;
+    ends.set(pc,to);
+  };
+  for (const block of shape.blocks) {
+    const prior=lookup(block.pc)?.proposal;
+    if (prior) active.add(prior);
+    if (block.next!==undefined) include(block.pc,block.next);
+    checks+=block.checks;
+    if (block.arm) {
+      const taken=branches?.get(block.pc);
+      if (taken>=0 && taken<=1) recoveries+=block.arm===1?taken:1-taken;
+    }
+  }
+  if (!shape.spine) {
+    // A checked component has no single preferred arm. Count only
+    // the stable handoff, never infer a second one in reverse.
+    include(a,b);
+    if (pathSource(lookup(b))?.handoffs?.get(b)===a) include(b,a);
+  }
+  const first=pathSource(lookup(a))?.observer,second=pathSource(lookup(b))?.observer;
+  const before=first && second ? first.inputs+first.outputs+second.inputs+second.outputs : 0;
+  // Growing a loop can also grow the prologue. Cap the credit but
+  // keep the full debit for newly live values.
+  const slots=Math.min(16,before-layout.frameInputs-layout.frameOutputs);
+  const saved=23*(ends.size+Math.min(1,recoveries))+slots+4*Math.min(2,checks,ends.size);
+  const gain=hit*saved-(1-hit)*23;
+  return {shape,ends,gain,active,a,b};
+}
+
+// A new head can subsume an already installed prefix at the other
+// end of the crossing. Keep unrelated branches and other loops intact.
+// Lowering cost, lost work during delivery, expected exits, and growth
+// of the resident code all charge the challenger, never the incumbent.
+export function replacePath(quote,remaining,setupMs,bytes) {
+  const displaced=[];
+  let gain=quote.gain;
+  for (const old of quote.active) {
+    const same=old.shape.head===quote.shape.head;
+    const pair=(quote.a===old.a && quote.b===old.b) || (quote.a===old.b && quote.b===old.a);
+    const covered=old.ends.size && [...old.ends].every(([pc,to])=>quote.ends.get(pc)===to);
+    if (!same && !covered && !pair) {
+      if (old.shape.closed && quote.ends.size && [...quote.ends].every(([pc,to])=>old.ends.get(pc)===to))
+        return;
+      continue;
+    }
+    if (old.shape.closed && !quote.shape.closed) return;
+    if (old.replaced || !(quote.gain>old.gain)) return;
+    gain-=old.gain;
+    displaced.push(old);
+  }
+  if (displaced.length) {
+    const savedMs=remaining*gain*1e-6;
+    // A second copy of an equal-size body costs no extra residency.
+    const growth=Math.max(0,bytes-displaced.reduce((n,x)=>n+x.bytes,0));
+    if (!(savedMs>setupMs+growth*1e-6)) return;
+  }
+  return displaced;
+}

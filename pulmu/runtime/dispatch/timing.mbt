@@ -72,6 +72,14 @@ fn next_trial(old : Entry?, joined : Bool, tier : Int32) -> @promotion.Trial? {
     let prior = old.unwrap().trial
     return if prior is Some(t) && t.windows { None } else { prior }
   }
+  // A larger private path is still measured against the original
+  // Tier 1 window. The short prefix is not a new baseline.
+  if tier == 2 &&
+    old is Some({ tier: 2, trial: Some(t), .. }) &&
+    t.windows &&
+    t.baseline > 0.0 {
+    return Some(@promotion.Trial::new(t.baseline, windows=true))
+  }
   if tier == 2 && old is Some({ tier: 1, trial: Some(t), .. }) {
     let rate = t.rate()
     if rate > 0.0 {

@@ -3,6 +3,7 @@ import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
 import { expandTransfers, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
+import { PathCandidates, pathShape, pathSource, pricePath, replacePath } from "../../tier2/promotion/candidates.mjs";
 import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
@@ -350,6 +351,7 @@ export class PagedCpu {
   #joinsInstalled = 0;
   #joinCompileMs = 0;
   #pathDemand;
+  #candidates;
   #paths;
   #redundant = 0;
   #linkFailures = 0;
@@ -705,6 +707,7 @@ export class PagedCpu {
   invalidate() {
     for (const region of this.#regions.values()) this.#close(region);
     this.#regions.clear();
+    this.#candidates = undefined;
     this.#templates.clear();
     this.#pending.clear();
     this.#active = undefined;
@@ -802,6 +805,7 @@ export class PagedCpu {
     }
     if (previous) {
       this.#close(previous);
+      this.#candidates?.forget(base);
       this.#engine.dropPage(base);
     }
     if (!code) {
@@ -1411,7 +1415,7 @@ export class PagedCpu {
         const prior = rows.get(pc);
         if (!initial && starts.has(pc)) return;
         if (prior && prior.visits >= visits) return;
-        rows.set(pc, {pc, word, size, visits, branch, index, target, peer:entry.handoffs?.get(pc)});
+        rows.set(pc, {pc, word, size, visits, branch, index, target, peer:entry.handoffs?.get(pc), owner:entry});
       });
     };
     collect(one, a);
@@ -1423,7 +1427,7 @@ export class PagedCpu {
         // Two live baselines nominate the path. Other owners may
         // already have installed a private entry. Their retained
         // counters can guide discovery, never increase the forecast.
-        const source = binding?.tier === 1 ? binding : binding?.retry;
+        const source = binding?.tier === 1 ? binding : binding?.proposal?.source ?? binding?.retry;
         if (!source?.observer || !source.blocks || binding.joining ||
             source === one || source === two || extra.has(binding)) return false;
         extra.set(binding, pc);
@@ -1434,14 +1438,15 @@ export class PagedCpu {
     return {rows, starts};
   }
 
-  #packPath(selected, roots) {
+  #packPath(selected, roots, trim, factor = 1) {
     const order = new Map(roots.map((pc, i) => [pc, i]));
     const advice = Uint32Array.from(selected, row => (row.word & ~4095) | order.get(row.pc));
     // One scale preserves relative frequency and either direction of
     // a branch even when an inner loop has very large counts.
-    const scale = Math.max(1, ...selected.map(row => row.visits / 16383));
+    const length = row => trim && row.owner === trim ? factor : 1;
+    const scale = Math.max(1, ...selected.map(row => row.visits / length(row) / 16383));
     const weights = BigUint64Array.from(selected, row =>
-      packTransfer(order.get(row.pc), row.size, row.visits, row.branch, scale));
+      packTransfer(order.get(row.pc), row.size, row.visits, row.branch, scale * length(row)));
     return {advice, weights};
   }
 
@@ -1466,13 +1471,17 @@ export class PagedCpu {
         this.#options.shared !== VERSIONED_LOCKS || one.tier !== 1) return;
     const callLoop = !this.#longMode && (a & MASK) !== (b & MASK) && roots?.length <= 128 &&
       (this.#relativeCall(a, b) || this.#relativeCall(b, a));
-    let path, extra, pairCount;
-    if (pages.hotPaths && one.observer && two.observer) {
+    let path, extra, pairCount, counts, evidence;
+    const planning = pages.hotPaths && one.observer && two.observer;
+    const beginAnalysis = planning && performance.now();
+    if (planning) {
       // Keep the independent PE32 layout's original entry order.
       if (!callLoop) extra = new Map();
       const {rows, starts} = this.#transferRows(a, b, one, two, extra);
+      evidence = rows;
       const first = rows.get(a), second = rows.get(b);
       if (first && second) {
+        counts = [first, second];
         const demand = this.#pathDemand ??= new TransferDemand();
         path = demand.path(first, second, [...rows.values()],
           Math.min(one.observer.outputs, two.observer.inputs));
@@ -1495,23 +1504,40 @@ export class PagedCpu {
     const returns = path ? returnLinks(path.selected) : [];
     const message = this.#regionJob(origin, chunks, roots, returns, "tier2");
     if (callLoop) message.callLoop = true;
+    const crosses = counts ? Math.min(counts[0].visits, counts[1].visits) : 0;
+    const pool = planning && (this.#candidates ??= new PathCandidates());
+    const pending = pool && pool.start(a, b, one, two, roots.length, crosses, evidence);
+    if (pool && !pending) return;
     if (pairCount) message.pairCount = pairCount;
     if (path) {
-      Object.assign(message, this.#packPath(path.selected, roots), {hotPath:true,forecast:path.forecast});
+      // An installed entry freezes its old Tier 1 counter while the
+      // other owner keeps counting. Compare equal observation windows
+      // for direction selection only. Never increase visits or extend
+      // the admission horizon.
+      const [first, second] = counts;
+      const trim = first.visits > second.visits && this.#regions.get(b & MASK).entries.get(b) !== two
+        ? first : second.visits > first.visits && this.#regions.get(a & MASK).entries.get(a) !== one
+        ? second : undefined;
+      const profile = this.#packPath(path.selected, roots, trim?.owner, trim && trim.visits / crosses);
+      Object.assign(message, profile, {hotPath:true, forecast:path.forecast});
       if (this.#paths) {
         this.#paths.pathEstimatedMs += path.forecast.costMs;
         this.#paths.pathSavingsMs += path.forecast.savedMs;
       }
     }
-    const launched = path && performance.now();
-    one.joining = two.joining = true;
+    const launched = planning && performance.now();
+    // A private job no longer blocks a baseline join. The latter
+    // can supply labels that were missing from the earlier request.
+    if (!pending) one.joining = two.joining = true;
     ++this.#joinsRequested;
     if (this.#paths) {
       ++this.#paths.pathRequested;
       this.#paths.pathInputs += roots.length;
     }
     this.#compileRegion(origin, chunks, message, result => {
-      if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
+      const lookup = pc => this.#regions.get(pc & MASK)?.entries.get(pc);
+      const current = pc => pending ? pathSource(lookup(pc)) : lookup(pc);
+      if (current(a) !== one || current(b) !== two) return;
       // The code snapshots are checked by compileRegion. Also drop
       // stale evidence if a borrowed public binding changed in flight.
       if (extra) for (const [entry, pc] of extra)
@@ -1519,23 +1545,52 @@ export class PagedCpu {
       // Only the head changes. All side exits and all pre-existing
       // interior entry points retain their exact baseline bindings.
       const head = BigInt.asUintN(this.#longMode ? 64 : 32, origin + result.starts[0]);
-      const begin = (path || this.#paths) && performance.now();
-      let layout;
-      if (path && !callLoop) {
-        // The endpoint counters belong to these exact unmodified
-        // bindings. Treat wrapped evidence as stale, never as a gain.
-        const [first,second] = path.selected;
-        const used = (observer,row) => Number(observer.read(row.index)&0xffffffffn)-row.visits;
-        const spent = Math.min(used(one.observer,first),used(two.observer,second));
+      const begin = (planning || this.#paths) && performance.now();
+      let proposal, displaced;
+      const compileMs = result.compileMs ?? result.elapsed;
+      const layout = planning ? entryLayout(result.module) : undefined;
+      let spent = 0;
+      if (counts) {
+        // A retained baseline supplies historical votes. Only the
+        // live endpoint can report work spent since this request.
+        const used = (entry,row) => Number(entry.observer.read(row.index)&0xffffffffn)-row.visits;
+        const left = used(one,counts[0]), right = used(two,counts[1]);
+        spent = lookup(a)!==one ? right : lookup(b)!==two ? left : Math.min(left,right);
+      }
+      if (pending) {
+        const shape = pathShape(result.module, roots);
+        if (!shape || shape.head !== head || !layout || spent < 0) return;
+        const quote = pricePath(shape,lookup,layout,a,b,path?.hit,pending.seed.branches);
+        const remaining = Math.max(0,Math.min(262144,3*pending.seed.crossings)-spent);
+        const setup = launched-beginAnalysis + (compileMs ?? path?.forecast.costMs ?? 0) +
+          (path?.penalty ?? 0) + (this.#pathDemand?.linkCost() ?? 0.1);
+        displaced = replacePath(quote,remaining,setup,result.wasmBytes);
+        if (!displaced) {
+          if (path) this.#pathDemand.settle(compileMs,0,performance.now()-launched,path.blocks);
+          return;
+        }
+        const source = current(head);
+        proposal = {source,shape,a,b,ends:quote.ends,gain:quote.gain,bytes:result.wasmBytes,
+          replaced:displaced.length!==0 || source.rejectedPeer!==undefined};
+      }
+      // An overlapping promotion has just paid for each additional
+      // crossing. A second admission based on the two endpoints alone
+      // would ignore the work retained inside the promoted entry.
+      if (path && !callLoop && !displaced?.length) {
         const before = one.observer.inputs + one.observer.outputs + two.observer.inputs + two.observer.outputs;
-        layout = entryLayout(result.module);
-        const compileMs = result.compileMs ?? result.elapsed;
         if (!this.#pathDemand.install(path,before,layout,compileMs,spent)) {
           this.#pathDemand.settle(compileMs,0,performance.now()-launched,path.blocks);
           return;
         }
       }
-      if (!this.#installJoin(a, b, one, two, chunks, [head], result.module, result.wasmBytes, origin, [], true, layout)) return;
+      if (!this.#installJoin(a, b, one, two, chunks, [head], result.module, result.wasmBytes, origin, [], true, layout, proposal)) return;
+      // Only after the new body is callable can an overlapping prefix
+      // release its private binding. A failed link leaves it intact.
+      if (displaced) for (const old of displaced) {
+        const pc = old.shape.head, entry = lookup(pc);
+        if (pc !== head && entry?.proposal === old)
+          this.#restoreBaseline(pc & MASK,this.#regions.get(pc & MASK),pc,entry,true);
+      }
       ++this.#joinsInstalled;
       this.#joinCompileMs += result.elapsed ?? 0;
       if (path) {
@@ -1549,10 +1604,17 @@ export class PagedCpu {
         this.#paths.pathInstallMs += performance.now() - begin;
       }
     }, rejected => {
-      one.joining = two.joining = false;
+      if (pending) pool.finish(pending);
+      else one.joining = two.joining = false;
       if (path && rejected)
         this.#pathDemand.settle(rejected.elapsed, 0, performance.now()-launched, path.blocks);
     });
+  }
+
+  #observeHandoff(owner,from,to) {
+    if (owner.handoffs?.get(from) === to) return;
+    (owner.handoffs ??= new Map()).set(from,to);
+    this.#candidates?.observed(from);
   }
 
   // A recurrent transfer can keep live values in one set of Wasm
@@ -1560,10 +1622,23 @@ export class PagedCpu {
   #join(a, b) {
     const one = this.#regions.get(a & MASK)?.entries.get(a);
     const two = this.#regions.get(b & MASK)?.entries.get(b);
+    if (one?.proposal || two?.proposal) {
+      const left = pathSource(one), right = pathSource(two);
+      if (!left?.observer || !right?.observer || left===right || left.run===right.run ||
+          left.joining || right.joining || left.rejectedPeer!==undefined || right.rejectedPeer!==undefined) return;
+      // A sampled exit from an inlined block does not describe
+      // the original baseline. Prefer two live sources in this
+      // slice before borrowing an older observation for a new pair.
+      if (one === left) this.#observeHandoff(left,a,b);
+      return () => {
+        if (!left.joining && !right.joining)
+          this.#singleEntry(a,b,left,right,[...new Set([a,b,...left.blocks,...right.blocks])]);
+      };
+    }
     if (!one?.blocks || !two || one === two) return;
     if (one.tier === 1 && one.observer && this.#options.pages?.hotPaths &&
         ((two.tier === 1 && two.blocks) || two.retry))
-      (one.handoffs ??= new Map()).set(a, b);
+      this.#observeHandoff(one,a,b);
     if (!two.blocks || one.tier !== two.tier) return;
     if (one.joining || two.joining) return;
     if (one.rejectedPeer !== undefined || two.rejectedPeer !== undefined) {
@@ -1680,10 +1755,11 @@ export class PagedCpu {
     this.#installJoin(a, b, one, two, chunks, blocks, mod, bytes.length);
   }
 
-  #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges, path = false, layout) {
+  #installJoin(a, b, one, two, chunks, blocks, mod, size, origin, edges, path = false, layout, proposal) {
     const tier = path ? 2 : one.tier;
     const installed = this.#options.onInstall && performance.now();
     const entry = path ? {tier, rank:tier, path:true, baselines:new Map()} : {tier, rank:tier, blocks, origin};
+    if (proposal) entry.proposal = proposal;
     const profile = tier === 1 && (this.#options.pages?.hotPaths ||
       (chunks.size > 1 && chunks.get(a & MASK).channel?.promote));
     const run = this.#instantiate(mod, origin !== undefined, entry, profile);
@@ -1707,7 +1783,8 @@ export class PagedCpu {
     }
     const bound = new Map();
     for (const pc of blocks) {
-      const base = pc & MASK, region = chunks.get(base), old = region.entries.get(pc);
+      const base = pc & MASK, region = chunks.get(base);
+      const old = proposal ? pathSource(region.entries.get(pc)) : region.entries.get(pc);
       // Another module may own a borrowed continuation or a repair.
       if (old !== one && old !== two) continue;
       if (!bound.has(base)) {
@@ -1724,7 +1801,7 @@ export class PagedCpu {
         entry.baselines.set(pc, baselineBinding(old, base));
         // At most one second chance per original entry. Keep no extra
         // code snapshot and never transfer feedback to another CPU.
-        if (blocks.length === 1 && this.#options.pages?.hotPaths &&
+        if (blocks.length === 1 && this.#options.pages?.hotPaths && !proposal?.replaced &&
             old.tier === 1 && old.observer && old.rejectedPeer === undefined) {
           entry.retry = {blocks:old.blocks, origin:old.origin, observer:old.observer,
             edges:old.edges, polls:old.polls, rejectedPeer:pc === a ? b : a};
@@ -1747,6 +1824,7 @@ export class PagedCpu {
         ms = 0;
       }
     }
+    if (tier === 1) this.#candidates?.joined(blocks);
     if (!path && (a & MASK) === (b & MASK)) chunks.get(a & MASK).channel?.feedback?.({
       pc:Number(a & 4095n), peer:Number(b & 4095n),
     });
@@ -1914,7 +1992,7 @@ export class PagedCpu {
 
   // Reactivate exactly one existing entry at a committed boundary.
   // Retaining the rank suppresses redelivery and promotion oscillation.
-  #restoreBaseline(base, region, pc, entry) {
+  #restoreBaseline(base, region, pc, entry, displaced = false) {
     const baseline = entry.baselines?.get(pc);
     if (!baseline) return false;
     entry.baselines.delete(pc);
@@ -1926,8 +2004,8 @@ export class PagedCpu {
     if (bound) this.#engine.markBound(base, pc, run, baseline.origin, baseline.arg, 0n);
     else this.#engine.markJit(base, pc, run, 0n, 1, false, false, 0, !!retry?.polls);
     if (retry) this.#engine.retryPair(base, pc, retry.rejectedPeer);
-    this.#note(pc, 1, "fallback", run);
-    ++this.#repairs;
+    this.#note(pc, 1, displaced ? "replaced" : "fallback", run);
+    if (!displaced) ++this.#repairs;
     return true;
   }
 
@@ -2194,13 +2272,22 @@ export class PagedCpu {
       // A hot two-way edge can nominate both directions in one slice.
       // Avoid a second request even if a worker rejects the first inline.
       const pairs = count > 1 ? new Map() : undefined;
+      let borrowed;
       for (let i = count; i; --i) {
         const to = unsigned(this.#engine.takePair());
         const from = unsigned(this.#engine.takePair());
         if (pairs?.get(to) === from) continue;
         pairs?.set(from, to);
-        this.#join(from, to);
+        const later = this.#join(from, to);
+        if (later) (borrowed ??= []).push(later);
       }
+      if (this.#candidates?.changed) this.#candidates.refresh(
+        pc => this.#regions.get(pc & MASK)?.entries.get(pc),
+        (a,b,one,two) => {
+          if (!one.joining && !two.joining) this.#singleEntry(a,b,one,two,
+            [...new Set([a,b,...one.blocks,...two.blocks])]);
+        });
+      if (borrowed) for (const submit of borrowed) submit();
     }
     if (this.#linked && this.#options.pages && this.#options.pages.promotions !== false) {
       for (let i = this.#engine.hotCount(); i; --i) {

@@ -106,6 +106,8 @@ export class TransferDemand {
     return savedMs > costMs;
   }
 
+  linkCost() { return this.#link; }
+
   settle(compileMs, installMs, elapsed, count) {
     this.complete(compileMs, installMs, count);
     if (installMs>0 && Number.isFinite(installMs)) this.#link = (this.#link*7 + Math.min(1,installMs))/8;

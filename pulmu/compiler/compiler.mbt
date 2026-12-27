@@ -250,8 +250,9 @@ pub fn compile(
     for index, pc in product.entries {
       roots[pc] = index
     }
-    if tier == 1 &&
-      advice is Some(_) &&
+    // A private Tier 2 job also needs the request order to report
+    // which of the nominated labels actually survived selection.
+    if ((tier == 1 && advice is Some(_)) || (tier == 2 && (path_kind & 3) != 0)) &&
       product.entries.length() <= 128 &&
       roots.length() == product.entries.length() {
       region_order = Some(roots)

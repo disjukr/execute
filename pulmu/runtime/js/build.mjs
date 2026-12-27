@@ -118,6 +118,7 @@ export function pulmuWorkerSources() {
 export function pulmuRunnerSources(processImage) {
   const runtime = [
     "runtime/js/compiler.mjs", "runtime/js/engine.mjs", "runtime/js/flat.mjs",
+    "tier2/promotion/candidates.mjs",
     "tier1/baseline/demand.mjs", "tier2/trace/demand.mjs", "runtime/js/paged.mjs",
   ].map(inlineModule);
   const optimizer = read(join(import.meta.dirname, "optimize.mjs"));

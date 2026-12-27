@@ -41,6 +41,18 @@ path through both endpoints. It may stop at an unconditional exit
 from the original pair. The broker keys this boundary separately.
 A deferred call loop keeps its seeds available for a later join.
 
+For the experimental policy, the [candidate tracker](promotion/candidates.mjs)
+keeps the original entry, branch and return observations behind each
+private binding. A new stable transfer or a larger Tier 1 body can
+wake a related pair at the next slice boundary. Each CPU tracks up to
+64 pairs, with at most 16 pending jobs and two in flight per pair.
+The compiler describes emitted blocks and guarded successors using
+request indices in the optional `pulmu:path` section. A larger body
+must earn back its additional compilation, linking and code cost
+after subtracting savings from the live path. Installation checks the
+original bindings and code pages again. A superseded head on another
+page is restored only after its replacement is callable.
+
 A loop can also follow two busy arms back to the same entry. The
 selector walks measured edges forward from the entry and backward
 from its incoming edges. It keeps the intersection only when it

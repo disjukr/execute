@@ -317,6 +317,7 @@ fn Code::finish(
   layout : Int32?,
   indexed : Array[@cfg.Block]?,
   summary~ : Array[Int32]? = None,
+  route~ : (Map[UInt64, Int32], Array[@cfg.Block], Array[@ir.LoopEdge])? = None,
   regional~ : Bool = false,
   polls~ : Bool = false,
 ) -> Bytes {
@@ -535,7 +536,9 @@ fn Code::finish(
     m.op(6)
     m.payload(globals)
   }
-  let exported = 1 + (indexed is Some(_)).to_int() + (routes > 0).to_int() +
+  let exported = 1 +
+    (indexed is Some(_)).to_int() +
+    (routes > 0).to_int() +
     polls.to_int()
   m.op(7)
   m.op(1 + 4 * exported)
@@ -683,6 +686,59 @@ fn Code::finish(
           m.op((delta >> (i * 8)) & 255)
         }
       }
+    }
+  }
+  if route is Some((roots, selected, edges)) {
+    // Charge only emitted transitions. Use request ordinals, including
+    // for a rotated entry and for windows below the relocation origin.
+    // No guest addresses or path metadata enter the executable body.
+    m.op(0)
+    m.uint(13 + selected.length() * 5)
+    m.raw(b"\x0apulmu:path")
+    m.op(1)
+    let closed = !(edges.last() is Some({ transfer: Exit, .. }))
+    m.op(edges.length() | (closed.to_int() << 7))
+    let live = Map([])
+    for block in selected {
+      live[block.pc] = true
+    }
+    for i, block in selected {
+      let mut checks = 0
+      for step in block.steps {
+        for node in step.nodes {
+          if node is Check(_, _, _, _) {
+            checks += 1
+          }
+        }
+      }
+      let n = block.steps.length()
+      m.op(roots[block.pc])
+      m.op(n & 255)
+      m.op((n >> 8) | (checks.min(127) << 1))
+      // A checked component has no privileged direction. In a
+      // straight prefix the last edge returns to the dispatcher.
+      m.op(
+        if i < edges.length() && !(edges[i].transfer is Exit) {
+          roots[edges[i].expected]
+        } else {
+          255
+        },
+      )
+      // The other arm of a primary guard can newly become a local
+      // successor. Report its polarity for the baseline branch vote.
+      m.op(
+        if i < edges.length() &&
+          edges[i].transfer is Conditional &&
+          block.successors.all(dst => live.contains(dst)) {
+          if edges[i].expected == block.steps[n - 1].next {
+            1
+          } else {
+            2
+          }
+        } else {
+          0
+        },
+      )
     }
   }
   if summary is Some(words) && !words.is_empty() {

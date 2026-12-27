@@ -9,7 +9,10 @@ import {createDriveKeys, scheduleDriveKeys, installDriveClock, receiveDriveClock
 test("the fixed drive records only successful call loop installations",()=>{
   const source=readFileSync(new URL("../pulmu/runtime/js/paged.mjs",import.meta.url),"utf8");
   const patched=reportLoopInstall(source,"drive");
-  const old=source.replace("origin, [], true, layout))","origin, [], true))");
+  const previous=source.replace("origin, [], true, layout, proposal))","origin, [], true, layout))");
+  assert.notEqual(previous,source);
+  assert.match(reportLoopInstall(previous,"drive"),/const notice = new BroadcastChannel/);
+  const old=previous.replace("origin, [], true, layout))","origin, [], true))");
   assert.match(reportLoopInstall(old,"drive"),/const notice = new BroadcastChannel/);
   assert.throws(()=>reportLoopInstall(source+old,"drive"),/Ambiguous/);
   assert.throws(()=>reportLoopInstall(source+source,"drive"),/Ambiguous/);

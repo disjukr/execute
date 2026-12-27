@@ -2109,6 +2109,13 @@ pub fn emit(
       None
     },
     summary~,
+    route=if entry_layout &&
+      loop_edges is Some(edges) &&
+      region_order is Some(roots) {
+      Some((roots, blocks, edges))
+    } else {
+      None
+    },
     regional=region_order is Some(_),
     // A short block with an unconditional cross-page successor
     // reaches check_transition before another label can run. Require
