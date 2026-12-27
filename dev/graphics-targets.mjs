@@ -10,7 +10,8 @@ import {basename, dirname, extname, join, resolve} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
 import {parseArgs} from "node:util";
 import {sampleAio, createAioDriver} from "./aio-gui.mjs";
-import {installDriveClock, receiveDriveClock, readRaceHud, scheduleDriveKeys, attachViewRecorder} from "./trackmania-clock.mjs";
+import {installDriveClock, receiveDriveClock, readRaceHud, scheduleDriveKeys, attachViewRecorder,
+  reportLoopInstall, receiveLoopInstalls} from "./trackmania-clock.mjs";
 import {sampleSolo, createSoloDriver, SoloDriveError, fixedInputs} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 import {cpuModes, prepareEngine, promotionPolicy} from "./bench-cpu.mjs";
@@ -172,6 +173,15 @@ if (engine) for (const [name,bytes] of engine.override) {
 // Only this test server sees the fixed clock and queued key events.
 // Keep the two CPU builds and their on-disk assets unmodified.
 const clockChannel=fixed && randomUUID();
+let loopNotices=false;
+if (fixed && (mode==="loop" || mode==="worker")) {
+  const path="assets/run.js",source=files.get(path);
+  const run=reportLoopInstall((typeof source==="string"?readFileSync(source):source).toString(),clockChannel);
+  if (run) {
+    files.set(path,Buffer.from(run));
+    loopNotices=true;
+  } else if (mode==="loop") throw Error("Missing call loop installation");
+}
 function fixedWorker(entry) {
   const scheduled=scheduleDriveKeys((typeof entry==="string"?readFileSync(entry):entry).toString(),fixedInputs());
   return Buffer.from(views?attachViewRecorder(scheduled):scheduled);
@@ -386,6 +396,9 @@ async function run(call,training) {
   }
   if (fixed && !training) await call("Page.enable");
   if (recording) await recording.install(call);
+  if (loopNotices) await call("Page.addScriptToEvaluateOnNewDocument",{
+    source:"("+receiveLoopInstalls.toString()+")("+JSON.stringify(clockChannel)+")",
+  });
   if (fixed && !training) await call("Page.addScriptToEvaluateOnNewDocument",{
     source:"("+receiveDriveClock.toString()+")("+JSON.stringify(clockChannel)+","+readRaceHud.toString()+")",
   });
@@ -522,6 +535,10 @@ async function run(call,training) {
   report.status=report.driveError || state?.status || (driven ? "A01 solo acceleration and road motion verified" :
     report.dialog ? "blocked by dialog" : "timed out");
   report.probe=state?.probe;
+  if (loopNotices) {
+    const receipt=await call("Runtime.evaluate",{expression:"window.installedLoops",returnByValue:true});
+    report.installedLoops=receipt.result.value;
+  }
   report.ok=roundtrip ? !!report.stages?.quit && report.status==="Exit code 0" :
     gui ? !!report.restoredMs && report.status==="Exit code 0" :
     solo ? driven : target==="chess" ? !!report.closedMs :

@@ -461,6 +461,11 @@ calls, Tier 2 instructions, and frame inputs and outputs weighted by calls.
 single-step pass through the recorded pages. Setup and that pass are
 outside the timed samples. Use `--tm-engine worker` and `--tm-engine loop`
 to include asynchronous compilation and installation in a real drive.
+For either policy the fixed-step harness records `installedLoops` when the
+build supports call loops. Each entry contains the public head in hex,
+the Wasm size in bytes, and the page time in milliseconds when the notice
+arrived. A missing promotion stays in the results with an empty array.
+Use a separate trace to check how much code actually ran in that loop.
 
 Add `--loop-repeats 32` to measure the longest continuous run of complete
 trips in each part, selected by instruction count. A trip has to visit

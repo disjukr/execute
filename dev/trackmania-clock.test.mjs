@@ -4,7 +4,29 @@ import test from "node:test";
 import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
 import {createDriveKeys, scheduleDriveKeys, installDriveClock, receiveDriveClock, readRaceHud,
-  createViewRecorder, attachViewRecorder} from "./trackmania-clock.mjs";
+  createViewRecorder, attachViewRecorder, reportLoopInstall, receiveLoopInstalls} from "./trackmania-clock.mjs";
+
+test("the fixed drive records only successful call loop installations",()=>{
+  const source=readFileSync(new URL("../pulmu/runtime/js/paged.mjs",import.meta.url),"utf8");
+  const patched=reportLoopInstall(source,"drive");
+  assert.throws(()=>reportLoopInstall(source+source,"drive"),/Ambiguous/);
+  assert.equal(reportLoopInstall("","drive"),undefined);
+  const {0:hook}=patched.match(/if \(!this\.#installJoin\(.*\[head\].*\)\) return;\s+const notice = new BroadcastChannel[\s\S]*?notice\.close\(\);/);
+  const run="(function (){"+hook.replace(/this\.#installJoin\(.*\)/,"accepted)")+"})()";
+  const window={},messages=new Map();
+  class BroadcastChannel {
+    constructor(name){ this.name=name; }
+    set onmessage(receive){ messages.set(this.name,receive); }
+    postMessage(data){ messages.get(this.name)({data}); }
+    close(){}
+  }
+  const env={window,BroadcastChannel,performance:{now:()=>42.3},head:0x120n,result:{wasmBytes:1234}};
+  runInNewContext("("+receiveLoopInstalls.toString()+")('drive')",env);
+  runInNewContext(run,{...env,accepted:false});
+  assert.equal(window.installedLoops.length,0);
+  runInNewContext(run,{...env,accepted:true});
+  assert.deepEqual(JSON.parse(JSON.stringify(window.installedLoops)),[{head:"120",bytes:1234,ms:42}]);
+});
 
 test("view sampling copies only perspective draws for the matching present",()=>{
   const source=readFileSync(new URL("../lib/browser/server-worker.js",import.meta.url),"utf8");

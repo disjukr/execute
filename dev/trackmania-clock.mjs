@@ -190,6 +190,24 @@ export function createViewRecorder(clock) {
   };
 }
 
+// Timed runs keep detailed tracing off. Send one receipt per installed
+// loop so a missed or partial promotion is visible in the same report.
+export function reportLoopInstall(source,channel) {
+  const target="if (!this.#installJoin(a, b, one, two, chunks, [head], result.module, result.wasmBytes, origin, [], true)) return;";
+  if (!source.includes(target)) return; // A baseline-only build.
+  if (source.split(target).length!==2) throw Error("Ambiguous call loop installation");
+  return source.replace(target,()=>target+`
+      const notice = new BroadcastChannel(${JSON.stringify(channel)});
+      notice.postMessage({head:head.toString(16),bytes:result.wasmBytes});
+      notice.close();`);
+}
+
+export function receiveLoopInstalls(channel) {
+  const notices=new BroadcastChannel(channel);
+  window.installedLoops=[];
+  notices.onmessage=({data})=>window.installedLoops.push({...data,ms:Math.round(performance.now())});
+}
+
 export function attachViewRecorder(source) {
   const clock="const presenting=frameClock && new Map();";
   const draw="return renderer9.transfer(q);";
