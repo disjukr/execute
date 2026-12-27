@@ -25,6 +25,7 @@ pub(all) enum SingleExit {
 pub(all) struct SingleExpression {
   values : Array[SingleValue]
   stages : Array[SingleStage]
+  status_before_pop : Bool
 }
 
 ///|
@@ -175,6 +176,88 @@ fn single_candidate(step : @ir.Step) -> Bool {
 }
 
 ///|
+/// Require the exact lifted word projection. An environment store,
+/// FWAIT or an unrelated integer step must keep its own fault boundary.
+fn reads_status_ax(step : @ir.Step) -> Bool {
+  let b = @ir.SLOTS
+  !step.barrier &&
+  !step.branches &&
+  step.event is None &&
+  step.stores.is_empty() &&
+  step.nodes
+  is [
+    Literal(0xffffUL),
+    Bin(And, @ir.FSW, mask),
+    Literal(0xffffffffffff0000UL),
+    Bin(And, 0, keep),
+    Bin(Or, high, low),
+    CodeAddress(pc),
+  ] &&
+  mask == b &&
+  keep == b + 2 &&
+  high == b + 3 &&
+  low == b + 1 &&
+  pc == step.next &&
+  step.writes is [(0, ax), (@ir.PC, next)] &&
+  ax == b + 4 &&
+  next == b + 5
+}
+
+///|
+/// An already guarded comparison can supply AX without publishing
+/// the physical stack first. The next pop copies ST0 to ST1, then
+/// exposes ST1. Both cells, including the popped image, retain the
+/// same exact value. Earlier stores keep their own recovery stages.
+fn status_pop(
+  stage : SingleStage,
+  steps : Array[@ir.Step],
+  parts : Array[Fragment],
+  next : Int32,
+) -> SingleStage? {
+  guard stage.exit is Test(_, _, false) &&
+    stage.last.x87 is Some((Compare(_, 0, _, false), _)) &&
+    stage.height >= 2 &&
+    next + 1 < parts.length() else {
+    return None
+  }
+  let i = parts[next].start
+  guard parts[next].end == i + 1 &&
+    parts[next + 1].start == i + 1 &&
+    parts[next + 1].end == i + 2 else {
+    return None
+  }
+  let word = steps[i]
+  let pop = steps[i + 1]
+  guard word.pc == stage.last.next &&
+    reads_status_ax(word) &&
+    pop.pc == word.next &&
+    pop.x87 is Some((Store(Stack(1), true, false), opcode)) &&
+    !pop.barrier &&
+    !pop.branches &&
+    pop.event is None else {
+    return None
+  }
+  let top = -stage.height & 7
+  let to = (top + 1) & 7
+  guard stage.slots[top] >= 0 &&
+    stage.slots[to] >= 0 &&
+    (stage.vacant & ((1 << (2 * top)) | (1 << (2 * to)))) == 0 else {
+    return None
+  }
+  let slots = stage.slots.copy()
+  slots[to] = slots[top]
+  Some({
+    ..stage,
+    count: stage.count + 2,
+    height: stage.height - 1,
+    slots,
+    vacant: stage.vacant | (1 << (2 * top)),
+    last: pop,
+    opcode,
+  })
+}
+
+///|
 /// A final arithmetic result needs its own C1. Earlier results can
 /// omit the direction when a later instruction will overwrite it.
 /// Arithmetic requires PE to be sticky at run time.
@@ -183,6 +266,7 @@ pub fn single_x87(
   parts : Array[Fragment],
   first : Int32,
   x87~ : Map[UInt64, Int32]? = None,
+  comparison_tail~ : Bool = false,
 ) -> (Int32, SingleExpression)? {
   guard first >= 0 && first < parts.length() else { return None }
   let start = parts[first].start
@@ -207,7 +291,10 @@ pub fn single_x87(
   let mut pending = None
   let mut wide = false
   let mut constant = None
-  for i = first; i < parts.length() && i < first + 12; i = i + 1 {
+  let limit = first + 12
+  for i = first
+      i < parts.length() && i < limit + comparison_tail.to_int()
+      i = i + 1 {
     let index = start + i - first
     let part = parts[i]
     guard part.start == index && part.end == index + 1 else { break }
@@ -222,7 +309,8 @@ pub fn single_x87(
       !step.branches &&
       step.event is None &&
       (i == first || step.pc == steps[index - 1].next) &&
-      step.x87 is Some((op, opcode)) else {
+      step.x87 is Some((op, opcode)) &&
+      (i < limit || op is Compare(_, _, _, _)) else {
       break
     }
     // Irrational constants have no exact binary32 or binary64 local.
@@ -372,7 +460,23 @@ pub fn single_x87(
   while s.values.length() > last.limit {
     ignore(s.values.pop())
   }
-  Some((first + last.count, { values: s.values, stages, }))
+  if comparison_tail &&
+    x87 is None &&
+    status_pop(last, steps, parts, first + last.count) is Some(end) {
+    stages[stages.length() - 1] = end
+    return Some(
+      (
+        first + end.count,
+        { values: s.values, stages, status_before_pop: true, },
+      ),
+    )
+  }
+  Some(
+    (
+      first + last.count,
+      { values: s.values, stages, status_before_pop: false, },
+    ),
+  )
 }
 
 ///|

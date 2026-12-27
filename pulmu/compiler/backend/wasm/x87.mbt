@@ -750,6 +750,20 @@ fn Code::fp_constant_bits(c : Code, k : Int32, fmt : Int32) -> Unit {
 }
 
 ///|
+/// Physical tag rotation still uses the entry TOP. Form the logical
+/// status at an arbitrary point before committing the final pop.
+fn Code::fp_status_at(c : Code, height : Int32) -> Unit {
+  c.value(@ir.FSW)
+  c.lit(0xc7ffUL)
+  c.op(0x83)
+  c.value(@ir.FSW)
+  c.lit((height & 7).to_uint64() << 11)
+  c.op(0x7d)
+  c.lit(0x3800UL)
+  c.raw(b"\x83\x84")
+}
+
+///|
 fn Code::fp_commit(
   c : Code,
   stage : @optimize.SingleStage,
@@ -811,14 +825,7 @@ fn Code::fp_commit(
       (@ir.ST + i, @ir.ST + ((i - 2 * stage.height) & 15))
     })
     c.assign(rotate)
-    c.value(@ir.FSW)
-    c.lit(0xc7ffUL)
-    c.op(0x83)
-    c.value(@ir.FSW)
-    c.lit((stage.height & 7).to_uint64() << 11)
-    c.op(0x7d)
-    c.lit(0x3800UL)
-    c.raw(b"\x83\x84")
+    c.fp_status_at(stage.height)
     c.set(VALUE + @ir.FSW)
   }
   if address is Some(a) {
@@ -917,13 +924,25 @@ fn Code::fp_expression(
         c.fp_memory(stage.last, addr, fmt, true)
         memory = Some(FP_ADDRESS)
       }
-      Test(left, right, integer) => c.fp_compare(left, right, integer, double)
+      Test(left, right, integer) => {
+        c.fp_compare(left, right, integer, double)
+        if plan.status_before_pop {
+          c.value(0)
+          c.lit(0xffffffffffff0000UL)
+          c.op(0x83)
+          c.fp_status_at(stage.height + 1)
+          c.op(0x84)
+          c.set(VALUE)
+        }
+      }
       Finish | Rounded(_, _, _, _) => ()
     }
     if @ir.x87_observation() {
       let begin = if k == 0 { 0 } else { plan.stages[k - 1].count }
       for i in begin..<stage.count {
-        c.fp_observe(steps[start + i], false)
+        if steps[start + i].x87 is Some(_) {
+          c.fp_observe(steps[start + i], false)
+        }
       }
     }
     if k != last {

@@ -84,6 +84,50 @@ test "both tiers isolate a live x87 result from a following integer suffix" {
 }
 
 ///|
+test "a trace can expose the comparison TOP in AX before committing the pop" {
+  // Load 1, add 1 repeatedly, store and pop. Push zero and reload
+  // the stored word. A thirteenth instruction compares ST0 with ST1.
+  let prefix = b"\xd9\xe8\xd8\x03\xd8\x03\xd8\x03\xd8\x03\xd8\x03\xd8\x03\xd8\x03\xd8\x03\xd9\x1b\xd9\xee\xd9\x03\xd8\xd1"
+  for wide in [false, true] {
+    let steps = sequence(prefix + b"\xdf\xe0\xdd\xd9", long_mode=wide)
+    let parts = @optimize.baseline(steps)
+    let (end, plan) = @optimize.single_x87(
+      steps,
+      parts,
+      0,
+      comparison_tail=true,
+    ).unwrap()
+    assert_eq(end, 15)
+    assert_true(plan.status_before_pop)
+    assert_eq(plan.stages.length(), 2)
+    assert_eq(plan.stages[0].count, 10)
+    assert_eq(plan.stages[0].height, 0)
+    let last = plan.stages[1]
+    assert_eq(last.height, 1)
+    assert_eq(last.slots[6], last.slots[7])
+    assert_eq(last.vacant, 1 << 12)
+    assert_true(last.exit is Test(_, _, false))
+    let (old, baseline) = @optimize.single_x87(steps, parts, 0).unwrap()
+    assert_eq(old, 12)
+    assert_false(baseline.status_before_pop)
+    for
+      tail in [
+        b"\x66\x89\xc0\xdd\xd9", b"\xdf\xe0\xdd\xd8", b"\x9b\xdf\xe0\xdd\xd9",
+      ] {
+      let other = sequence(prefix + tail, long_mode=wide)
+      let (at, unmatched) = @optimize.single_x87(
+        other,
+        @optimize.baseline(other),
+        0,
+        comparison_tail=true,
+      ).unwrap()
+      assert_eq(at, 13)
+      assert_false(unmatched.status_before_pop)
+    }
+  }
+}
+
+///|
 test "binary32 x87 expressions preserve only the last rounding direction" {
   let steps = sequence(b"\xd9\x03\xd9\x43\x04\xde\xc9\xd9\x5b\x08")
   let (end, plan) = @optimize.single_x87(steps, @optimize.baseline(steps), 0).unwrap()

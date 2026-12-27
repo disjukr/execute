@@ -1516,7 +1516,13 @@ pub fn emit(
             motion is None &&
             known is None &&
             block.steps[fragment.start].x87 is Some(_) &&
-            @optimize.single_x87(block.steps, parts, i, x87~)
+            @optimize.single_x87(
+              block.steps,
+              parts,
+              i,
+              x87~,
+              comparison_tail=traced,
+            )
             is Some((until, plan)) {
             single_reads += c.fp_expression(
               plan,
