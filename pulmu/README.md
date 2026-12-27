@@ -462,6 +462,15 @@ single-step pass through the recorded pages. Setup and that pass are
 outside the timed samples. Use `--tm-engine worker` and `--tm-engine loop`
 to include asynchronous compilation and installation in a real drive.
 
+Add `--loop-repeats 32` to measure the longest continuous run of complete
+trips in each part, selected by instruction count. A trip has to visit
+the return site and reach the callee again within 512 instructions.
+An external write breaks the series. Each repetition restores the same
+reference CPU and memory state, times just execution, then compares every
+CPU slot and page. `parts[].loopWindow` gives the entry offset in retired
+instructions, trips, instruction count, repeats and alternating timings.
+It is null when the part has no complete run without an external write.
+
 With `--checkpoints`, `parts[].loopBudgets` counts an additional check
 of each prepared configuration. Replay selects the shortest and longest
 complete trips of at most 512 instructions that visit the return PC.

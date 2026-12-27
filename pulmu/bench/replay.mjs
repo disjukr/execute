@@ -184,6 +184,17 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
     verify(retired);
     return ms;
   }
+  function window(snapshot,budget,expected,count) {
+    let ms=0;
+    for (let i=0;i<count;++i) {
+      reset(snapshot);
+      const start=performance.now();
+      const n=cpu.run(budget);
+      ms+=performance.now()-start;
+      sameState({retired:n,frame:cpu.frame,pages},expected,label+" after call loop");
+    }
+    return ms/count;
+  }
   // Touch every recorded code page before using a multi-page body.
   // Exclude this preparation pass from all steady state counters.
   if (prepared) path(true);
@@ -211,7 +222,7 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
     return {pageReads:lookups.read,pageWrites:lookups.write,codeFetches:lookups.fetch,dataWalks:lookups.walks};
   }
   const work = () => compiled + (worker ? worker.counters.baseline + worker.counters.requests : 0);
-  return {pass,path,cursor,metrics,traffic,work};
+  return {pass,path,cursor,window,metrics,traffic,work};
 }
 
 function sameState(actual,expected,label) {
@@ -227,20 +238,71 @@ function sameState(actual,expected,label) {
   }
 }
 
-// Consecutive short slices often prevent a whole-trip guard from
-// succeeding. Restore the same entry for each budget instead. Include
-// the shortest and longest complete call cycle in this recording.
-function checkLoopBudgets(part, reference, variants, {head,site}) {
-  let entry=-1, latch=-1, shortest, longest;
+// Retain complete cycles that visited the recorded continuation. The
+// selector uses only recorded PCs, independently of either JIT.
+function* loopTrips(part,{head,site}) {
+  let entry=-1,latch=-1;
   for (const [i,pc] of part.pcs.entries()) {
     if (pc===site) latch=i;
     if (pc!==head) continue;
     const length=i-entry;
-    if (entry>=0 && latch>entry && length<=512) {
-      if (!shortest || length<shortest.length) shortest={entry,length};
-      if (!longest || length>longest.length) longest={entry,length};
-    }
+    if (entry>=0 && latch>entry && length<=512) yield {entry,length};
     entry=i;
+  }
+}
+
+// Time the longest uninterrupted stretch of complete trips, by retired
+// instructions. An input at the entry belongs to the saved snapshot.
+// Neither a service response nor a later write can cross the clock.
+function timeLoop(part,reference,variants,rounds,repeats) {
+  let best,current;
+  const inputs=Array.from(part.inputs.keys());
+  for (const {entry,length} of loopTrips(part,variants[0].id)) {
+    if (inputs.some(at=>at>entry && at<=entry+length)) continue;
+    if (current?.end===entry) {
+      current.end+=length;
+      ++current.trips;
+    } else current={entry,end:entry+length,trips:1};
+    if (!best || current.end-current.entry>best.end-best.entry) best=current;
+  }
+  if (!best) return null;
+  const {entry,end,trips}=best;
+  const advance=reference.cursor();
+  let snapshot=part;
+  if (entry>0) {
+    for (const at of inputs) if (at<entry) advance(at);
+    const {frame,pages}=advance(entry);
+    snapshot={before:frame.slice(0,LOCK),pages:pages.map(p=>({initial:Buffer.from(p)}))};
+  }
+  const budget=BigInt(end-entry);
+  const expected={...advance(end),retired:budget};
+  const rows=variants.map(({id,cpu})=>{
+    const run=count=>cpu.window(snapshot,budget,expected,count);
+    run(8);
+    return {tier:id.name,samples:[],run,before:cpu.work()};
+  });
+  for (let i=0;i<rounds;++i) {
+    for (let j=0;j<rows.length;++j) {
+      const row=rows[(i+j)%rows.length];
+      row.samples.push(row.run(repeats));
+    }
+  }
+  const timings=rows.map(({tier,samples,before},i)=>{
+    const ms=median(samples);
+    return {tier,ms,ns:ms*1e6/(end-entry),samples,madMs:median(samples.map(t=>Math.abs(t-ms))),
+      jobsDuringTiming:variants[i].cpu.work()-before};
+  });
+  return {entry,retired:end-entry,trips,repeats,timings};
+}
+
+// Consecutive short slices often prevent a whole-trip guard from
+// succeeding. Restore the same entry for each budget instead. Include
+// the shortest and longest complete call cycle in this recording.
+function checkLoopBudgets(part, reference, variants, loop) {
+  let shortest,longest;
+  for (const trip of loopTrips(part,loop)) {
+    if (!shortest || trip.length<shortest.length) shortest=trip;
+    if (!longest || trip.length>longest.length) longest=trip;
   }
   if (!shortest) return 0;
   const spans=shortest.length===longest.length ? [shortest] : [shortest,longest];
@@ -318,10 +380,12 @@ function checkRestarts(module, part, wide, desc, memory, observed, ids) {
 }
 
 export function replay(module, sample, {
-  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop,
+  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, loopRepeats=0,
 }={}) {
   check(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 10000,"Invalid timing rounds");
   check(["checked","shared","exclusive"].includes(memory),"Invalid replay memory policy");
+  check(Number.isSafeInteger(loopRepeats) && loopRepeats>=0 && loopRepeats<=10000 &&
+    (!loopRepeats || (callLoop && rounds)),"Loop repeats need a prepared call loop and timing rounds");
   const ids = [0,1,2,3];
   if (promoteAfter !== undefined) {
     check(Number.isSafeInteger(promoteAfter) && promoteAfter > 0 && promoteAfter <= 0x7fffffff,
@@ -350,7 +414,8 @@ export function replay(module, sample, {
       counts:desc.counts, transfers:desc.events.length, externalWrites:part.inputs.size, tiers:[]};
     if (transfers) row.edges = desc.events;
     // The independent CPU must reach every PC, including the final fault.
-    bind(module,part,wide,-1,desc,false).path(true);
+    const reference=bind(module,part,wide,-1,desc,false);
+    reference.path(true);
     for (const tier of ids) {
       const cpu = bind(module,part,wide,tier,desc,true,memory,observed);
       cpu.pass();
@@ -372,6 +437,12 @@ export function replay(module, sample, {
       list.push({...stats,...first,warm});
     }
     if (checkpoints) Object.assign(row,checkRestarts(module,part,wide,desc,memory,observed,ids));
+    if (loopRepeats) {
+      const variants=ids.filter(id=>id.prepare).map(id=>({
+        id,cpu:bind(module,part,wide,id,desc,false,memory,observed),
+      }));
+      row.loopWindow=timeLoop(part,reference,variants,rounds,loopRepeats);
+    }
     result.parts.push(row);
     result.retired += part.retired;
   }

@@ -18,6 +18,7 @@
 - [호출 루프](tier2/trace/call_loop.mbt)의 두 경로와 복귀 주소는 `PE32 call loop`, `sampled Tier 2 call loop`, `published call loop`로 확인한다. 같은 함수를 두 번 호출할 때의 각 복귀 주소, 다른 경로로 덮어쓴 복귀 주소, 경로별로 다른 ESP, 예외 직전의 플래그와 x87 물리 레지스터를 포함한다. [스택 비교 검사](compiler/backend/wasm/encoding_wbtest.mbt)는 정확한 범위와 읽기 명령이 일치할 때만 플래그 계산을 건너뛰는지 확인한다.
 - `a call loop waits`는 중첩 호출의 목적지나 복귀 지점이 아직 Tier 1에 없으면 승급을 미루는지 확인한다. `a recorded loop can name`은 프로필에 목적지가 있고 해당 페이지를 방문하지 않은 경우에 기록된 코드만 사용하는지 확인한다.
 - [기록한 호출 루프 재생](bench/call-loop.mjs)에 `--checkpoints`를 지정하면 두 본문 구성에서 같은 진입 상태를 복원해 가장 짧고 긴 순환의 모든 명령 예산을 검사한다. `loop budget checks`는 진입 시점과 순환 도중에 외부 쓰기가 있는 경우도 확인한다.
+- `--loop-repeats N`은 외부 쓰기를 건너지 않는 온전한 순환만 이어서 실행한다. `recorded PE32 entries`와 `loop budget checks`는 첫 진입과 재개 위치, 명령 수와 실행 횟수를 검증한다. 매번 상태를 초기화하고 실행 시간만 잰 뒤 모든 프레임 슬롯과 페이지를 대조한다.
 - [A01 비교](../dev/compare-trackmania.mjs)의 `--check-reference`는 저장한 시점별 속도·거리를 대조한다. 카메라 행렬을 포함한 실행에서는 `--compare-views`도 사용한다. 화면 수치와 카메라만으로 차량 물리 상태 전체를 증명할 수 없다.
 
 ## 원본에 포함된 동작
