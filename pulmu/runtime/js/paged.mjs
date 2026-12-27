@@ -1504,7 +1504,7 @@ export class PagedCpu {
       }
     }
     const launched = path && performance.now();
-    one.joining = two.joining = true;
+    const release = this.#reserveJoin(a, b, one, two);
     ++this.#joinsRequested;
     if (this.#paths) {
       ++this.#paths.pathRequested;
@@ -1549,10 +1549,26 @@ export class PagedCpu {
         this.#paths.pathInstallMs += performance.now() - begin;
       }
     }, rejected => {
-      one.joining = two.joining = false;
+      release();
       if (path && rejected)
         this.#pathDemand.settle(rejected.elapsed, 0, performance.now()-launched, path.blocks);
     });
+  }
+
+  // The dispatcher nominates a stable destination only once. A job
+  // for another pair of labels may use one of the same graphs. On
+  // completion, allow the missed source to earn a new nomination.
+  #reserveJoin(a, b, one, two) {
+    const flight = one.joining = two.joining = {a,b};
+    return () => {
+      one.joining = two.joining = undefined;
+      if (!flight.waiting) return;
+      for (const [from,{entry,to}] of flight.waiting) {
+        const base = from & MASK;
+        if (this.#regions.get(base)?.entries.get(from) === entry && entry.handoffs?.get(from) === to)
+          this.#engine.recheckPair(base, from, to);
+      }
+    };
   }
 
   // A recurrent transfer can keep live values in one set of Wasm
@@ -1565,7 +1581,18 @@ export class PagedCpu {
         ((two.tier === 1 && two.blocks) || two.retry))
       (one.handoffs ??= new Map()).set(a, b);
     if (!two.blocks || one.tier !== two.tier) return;
-    if (one.joining || two.joining) return;
+    const flight = one.joining || two.joining;
+    if (flight) {
+      // Neither direction of an actual request may use this to
+      // bypass the admission decision or a prior trial rollback.
+      if (one.handoffs?.get(a) === b && two.observer &&
+          one.rejectedPeer === undefined && two.rejectedPeer === undefined &&
+          !(flight.a === a && flight.b === b) && !(flight.a === b && flight.b === a)) {
+        const waiting = flight.waiting ??= new Map();
+        if (waiting.size < 128) waiting.set(a, {entry:one, to:b});
+      }
+      return;
+    }
     if (one.rejectedPeer !== undefined || two.rejectedPeer !== undefined) {
       // Never republish the same losing pair or merge a restored PC
       // into a new Tier 1 body to bypass its cooldown. A new crossing
@@ -1641,7 +1668,7 @@ export class PagedCpu {
       }
       // A merge is optional. Leave both installed bodies runnable,
       // including their remaining promotion budgets and measurements.
-      one.joining = two.joining = true;
+      const release = this.#reserveJoin(a, b, one, two);
       ++this.#joinsRequested;
       this.#compileRegion(origin, chunks, message, result => {
         if (chunks.get(origin).entries.get(a) !== one || chunks.get(b & MASK).entries.get(b) !== two) return;
@@ -1661,7 +1688,7 @@ export class PagedCpu {
         }
         ++this.#joinsInstalled;
         this.#joinCompileMs += result.elapsed ?? 0;
-      }, () => { one.joining = two.joining = false; });
+      }, release);
       return;
     }
     for (const [base, region] of chunks) if (base !== (a & MASK)) this.#activate(base, region);
