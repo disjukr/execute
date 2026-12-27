@@ -118,7 +118,7 @@ export function fetchWindow(part, base) {
 // The PC log comes from live execution, not the compiler under test.
 // Decode each distinct PC once. Preserve the order and direction of all
 // transfers, including conditional fallthrough and indirect calls.
-export function describePart(part, wide) {
+export function describePart(part, wide, restarts) {
   const decoder = new WebAssembly.Instance(referenceModule()).exports;
   const known = new Map(), roots = new Map(), events = [];
   const counts = {};
@@ -155,7 +155,7 @@ export function describePart(part, wide) {
     // Polls on mutable code can cut anywhere in a straight-line
     // block. A guard retry can also change the phase of the next poll.
     // Prepare those restart PCs without splitting immutable loops.
-    if (start || part.inputs.has(i) || !part.map.get(base).immutable) {
+    if (start || part.inputs.has(i) || restarts?.has(i) || !part.map.get(base).immutable) {
       if (!roots.has(base)) roots.set(base,new Set());
       roots.get(base).add(pc);
     }

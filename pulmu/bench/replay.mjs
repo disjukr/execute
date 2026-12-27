@@ -93,11 +93,10 @@ function bind(module, part, wide, tier, desc, trace, mode="checked", observed=fa
       page.set(data,offset);
     }
   }
-  function path(single) {
+  function cursor() {
     reset();
     let retired = 0n, pos = 0;
-    const runTo = end => {
-      if (end === pos) return;
+    return end => {
       const pc = part.pcs[pos];
       if (cpu.frame[PC] !== pc) throw Error(label+" diverged before instruction "+pos+
         " at "+hex(cpu.frame[PC])+" instead of "+hex(pc));
@@ -107,15 +106,18 @@ function bind(module, part, wide, tier, desc, trace, mode="checked", observed=fa
         throw Error(label+" stopped early before instruction "+end);
       apply(end);
       pos = end;
+      if (end === part.pcs.length) verify(retired);
+      return {retired,frame:cpu.frame,pages};
     };
+  }
+  function path(single) {
+    const runTo = cursor();
     if (single) {
       for (let i=1; i<=part.pcs.length; ++i) runTo(i);
     } else {
-      const stops = new Set([...desc.events.map(([at])=>at+1),...part.inputs.keys()]);
+      const stops = new Set([...desc.events.map(([at])=>at+1),...part.inputs.keys(),part.pcs.length]);
       for (const end of Array.from(stops).sort((a,b)=>a-b)) runTo(end);
-      runTo(part.pcs.length);
     }
-    verify(retired);
   }
   const chunks = [];
   let offset = 0;
@@ -148,10 +150,59 @@ function bind(module, part, wide, tier, desc, trace, mode="checked", observed=fa
     pass();
     return {pageReads:lookups.read,pageWrites:lookups.write,codeFetches:lookups.fetch,dataWalks:lookups.walks};
   }
-  return {pass,path,metrics,traffic};
+  return {pass,path,cursor,metrics,traffic};
 }
 
-export function replay(module, sample, {rounds=9, edges=true, transfers=false, memory="checked", observed=false}={}) {
+// Exercise small budgets and both sides of a sample of recorded
+// transfers. Never run a slice across a recorded external write.
+function checkRestarts(module, part, wide, desc, memory, observed) {
+  const size = part.pcs.length;
+  const stops = new Set([...part.inputs.keys(),size]);
+  for (const n of [1,2,3,7,8,15,16,31,32,63,64,65,127,128,129]) {
+    if (n < size) {
+      stops.add(n);
+      stops.add(size-n);
+    }
+  }
+  const stride = Math.max(1,Math.ceil(desc.events.length/16));
+  for (let i=0; i<desc.events.length; i+=stride) {
+    const [at] = desc.events[i];
+    if (at) stops.add(at);
+    stops.add(at+1);
+  }
+  // A cut can land inside an immutable basic block. Add those roots
+  // only to this AOT run. The measured code keeps its original layout.
+  const layout = describePart(part,wide,stops);
+  const next = bind(module,part,wide,-1,desc,false,memory).cursor();
+  const tiers = [0,1,2,3].map(tier=>{
+    const instance = bind(module,part,wide,tier,layout,false,memory,observed);
+    instance.pass();
+    instance.pass();
+    return instance.cursor();
+  });
+  for (const end of Array.from(stops).sort((a,b)=>a-b)) {
+    const expected = next(end);
+    for (const [tier,advance] of tiers.entries()) {
+      const actual = advance(end);
+      const label = "Tier "+tier+" at checkpoint "+end;
+      check(actual.retired === expected.retired,label+" retirement mismatch");
+      const slot = actual.frame.findIndex((x,i)=>x!==expected.frame[i]);
+      if (slot >= 0) throw Error(label+" frame["+slot+"] "+hex(actual.frame[slot])+
+        " instead of "+hex(expected.frame[slot]));
+      for (const [i,page] of actual.pages.entries()) {
+        if (!page.equals(expected.pages[i])) {
+          const byte = page.findIndex((x,j)=>x!==expected.pages[i][j]);
+          throw Error(label+" page "+i+" differs at "+hex(byte));
+        }
+      }
+    }
+  }
+  return stops.size;
+}
+
+export function replay(module, sample, {
+  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false,
+}={}) {
   check(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 10000,"Invalid timing rounds");
   check(["checked","shared","exclusive"].includes(memory),"Invalid replay memory policy");
   const {wide,parts} = decodeRecording(sample);
@@ -184,6 +235,7 @@ export function replay(module, sample, {rounds=9, edges=true, transfers=false, m
       const warm = normal.traffic();
       row.tiers.push({...stats,...first,warm});
     }
+    if (checkpoints) row.checkpoints = checkRestarts(module,part,wide,desc,memory,observed);
     result.parts.push(row);
     result.retired += part.retired;
   }

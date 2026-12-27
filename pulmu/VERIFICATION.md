@@ -14,6 +14,7 @@
 - [DLL 팩 대조](../lib/tests/pulmu-dll-differential.mjs)는 배포 모듈의 각 진입점에서 짧은 예산과 긴 예산으로 Tier 0과 Tier 3을 참조 실행기와 비교한다.
 - [x87 하드웨어 대조](../lib/tests/pulmu-x87.mjs)는 두 ISA의 참조 실행기와 Tier 0~3을 별도로 검사한다.
 - [내장 함수와 서비스](../lib/tests/pulmu-leaves.mjs), [브라우저 프로세스](../lib/tests/pulmu-browser-fixtures.mjs)는 패키지에서 실제 진입과 개수, 무효화를 확인한다.
+- [게임 구간 재생](bench/replay.mjs)의 `--checkpoints`로 짧은 예산과 분기 전후, 외부 쓰기 경계에서 네 티어와 참조 실행기의 128개 슬롯과 전체 페이지를 대조한다. [회귀 검사](../lib/tests/pulmu-replay.mjs)는 분할 접근과 예외, 혼합 티어, 재개 지점에 따른 AOT 구성도 확인한다.
 - [A01 비교](../dev/compare-trackmania.mjs)의 `--check-reference`는 저장한 시점별 속도·거리를 대조한다. 카메라 행렬을 포함한 실행에서는 `--compare-views`도 사용한다. 화면 수치와 카메라만으로 차량 물리 상태 전체를 증명할 수 없다.
 
 ## 원본에 포함된 동작

@@ -415,6 +415,14 @@ use their synchronous compilers so a short capture can enter each tier.
 `--observed` sends the JIT through the short Tier 0 warmup and recorded
 branch path (`follow: "observed"`, threshold 2). This exercises the
 compiler's existing profile reader without worker scheduling noise.
+Add `--checkpoints` to compare all 128 frame slots, retired counts and
+every mapped page against the interpreter at intermediate stops. These
+include short budgets, the 64-instruction poll boundary, a sample of
+branch and call sites, and every recorded external write. The check
+runs on separate untraced instances after two full passes. AOT gets
+additional restart points only for this check. Use `--rounds 0` to
+skip timing.
+
 The report counts retirements in traced code. It counts page service
 calls in untraced code during the first and fourth passes. The second
 and third passes let cold entries finish warming up.

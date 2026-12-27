@@ -16,12 +16,13 @@ export function recordingCompiler(runtime) {
 function main() {
   const {values,positionals}=parseArgs({allowPositionals:true,options:{
     runtime:{type:"string"},rounds:{type:"string"},out:{type:"string"},transfers:{type:"boolean"},
-    observed:{type:"boolean"},memory:{type:"string"},stage:{type:"string"},help:{type:"boolean"},
+    checkpoints:{type:"boolean"},observed:{type:"boolean"},memory:{type:"string"},stage:{type:"string"},help:{type:"boolean"},
   }});
   if (values.help) {
-    console.log("node dev/replay-pulmu.mjs --runtime DIR [--rounds N] [--stage NAME] [--observed] [--memory checked|shared|exclusive] [--transfers] [--out JSON] SEGMENT_OR_DIRECTORY ...\n"+
+    console.log("node dev/replay-pulmu.mjs --runtime DIR [--rounds N] [--stage NAME] [--observed] [--checkpoints] [--memory checked|shared|exclusive] [--transfers] [--out JSON] SEGMENT_OR_DIRECTORY ...\n"+
       "Check logged PCs against the MoonBit reference and all four tiers. Set --rounds 0 for checks only.\n"+
       "--observed uses Tier 0 observations for the synchronous JIT with a short warmup.\n"+
+      "--checkpoints compares every CPU slot and data page after short budgets and transfers.\n"+
       "Reports include local addresses when --transfers is on. Keep captures private.");
     return;
   }
@@ -37,11 +38,13 @@ function main() {
     const sample=JSON.parse(bytes);
     if (values.stage && values.stage!==sample.stage) continue;
     try {
-      const result=replay(module,sample,{rounds,observed:values.observed,memory:values.memory,transfers:values.transfers});
+      const result=replay(module,sample,{rounds,observed:values.observed,memory:values.memory,
+        checkpoints:values.checkpoints,transfers:values.transfers});
       const sum=fn=>result.parts.reduce((total,p)=>total+fn(p),0);
       const count=type=>sum(p=>p.counts[type]??0);
       rows.push({name:basename(path),sha256:createHash("sha256").update(bytes).digest("hex"),...result});
       console.log(basename(path),sample.stage,sample.image+"+0x"+sample.rva.toString(16),result.retired,"instructions",
+        ...(values.checkpoints ? [sum(p=>p.checkpoints),"checkpoints"] : []),
         sum(p=>p.changedBytes),"changed bytes",count("x87"),"x87",sum(p=>p.transfers),"transfers",
         sum(p=>p.externalWrites),"input boundaries",count("copyPairs"),"copy pairs",count("pointerLoad"),"pointer loads",
         result.timings.map(t=>"T"+t.tier+" "+(t.ns?.toFixed(2)??"-")+" ns/insn").join("  "));
