@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
 import {packTransfer, returnLinks} from "../runtime/js/paged.mjs";
-import {expandTransfers} from "../tier2/trace/demand.mjs";
+import {expandTransfers,orderTransfers} from "../tier2/trace/demand.mjs";
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {fetchWindow} from "./interval.mjs";
 
@@ -83,6 +83,7 @@ export function pathTraining(module,part,wide,desc) {
         return true;
       }
       if (!collect(head) || !collect(site)) continue;
+      const owners=new Set(pool.keys());
       expandTransfers(pool,rows.get(head),rows.get(site),collect);
       const sorted=[rows.get(head),rows.get(site),...[...pool.values()]
         .filter(row=>row.pc!==head && row.pc!==site).sort((a,b)=>b.visits-a.visits)];
@@ -98,9 +99,10 @@ export function pathTraining(module,part,wide,desc) {
       }
       if (selected[0]?.pc!==head || selected[1]?.pc!==site) continue;
       const windows=Array.from(chunks,([at,bytes])=>({delta:at-base,length:bytes.length}));
+      const pairCount=orderTransfers(selected,owners);
       const entries=selected.map(row=>row.pc-base);
       const scale=Math.max(1,...selected.map(row=>row.visits/16383));
-      const result=optimize({bytes:Buffer.concat([...chunks.values()]),windows,entries,
+      const result=optimize({bytes:Buffer.concat([...chunks.values()]),windows,entries,pairCount,
         edges:returnLinks(selected).map(pc=>pc-base),longMode:wide,maximum,tier:"tier2",atomicEpoch:true,shared:VERSIONED_LOCKS,hotPath:true,measure:true,
         weights:BigUint64Array.from(selected,(r,i)=>packTransfer(i,r.size,r.visits,r.branch,scale)),
         advice:Uint32Array.from(selected,(r,i)=>i+r.size*4096)});

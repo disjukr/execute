@@ -335,7 +335,12 @@ pub fn compile(
     // either endpoint would remove the evidence for the larger loop.
     Pending => None
     Unmatched if private_path && (path_kind & 2) != 0 && weights is Some(rows) =>
-      @trace.hot_path(product.entries, region_pages, rows)
+      @trace.hot_path(
+        product.entries,
+        region_pages,
+        rows,
+        pair_count=path_kind >> 3,
+      )
     Unmatched => None
   }
   let blocks = match series {

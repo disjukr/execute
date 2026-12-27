@@ -67,6 +67,7 @@ pub fn hot_path(
   roots : Array[UInt64],
   pages : Map[UInt64, @ir.Image],
   profile : Map[UInt64, @ir.BlockWeight],
+  pair_count~ : Int32,
 ) -> SingleEntry? {
   guard roots.length() >= 2 &&
     roots.length() <= 128 &&
@@ -74,7 +75,7 @@ pub fn hot_path(
     entry.visits >= 8 else {
     return None
   }
-  let path = hot_spine(roots, pages, profile, entry)
+  let path = hot_spine(roots, pages, profile, entry, pair_count)
   if path is Some(spine) &&
     spine.edges.last() is Some(last) &&
     !(last.transfer is Exit) {
@@ -222,11 +223,42 @@ fn hot_component(
 }
 
 ///|
+/// The two seed owners may have a profitable prefix even if following
+/// another body would split that body before a busy continuation.
+/// Stop only at a real crossing out of the original pair, after the
+/// observed peer. A conditional with a second interior arm cannot
+/// claim that saving. No new instructions need to be lifted here.
+fn prefix_boundary(
+  roots : Array[UInt64],
+  pair_count : Int32,
+  blocks : Array[@cfg.Block],
+  edges : Array[@ir.LoopEdge],
+) -> Int32? {
+  guard pair_count >= 2 && pair_count < roots.length() else { return None }
+  let initial = Map([])
+  for i in 0..<pair_count {
+    initial[roots[i]] = true
+  }
+  let mut reached = false
+  for i, edge in edges {
+    if blocks[i].pc == roots[1] {
+      reached = true
+    }
+    if !initial.contains(edge.expected) {
+      guard reached && !(edge.transfer is Conditional) else { return None }
+      return Some(i + 1)
+    }
+  }
+  None
+}
+
+///|
 fn hot_spine(
   roots : Array[UInt64],
   pages : Map[UInt64, @ir.Image],
   profile : Map[UInt64, @ir.BlockWeight],
   entry : @ir.BlockWeight,
+  pair_count : Int32,
 ) -> SingleEntry? {
   let labels = Map([])
   for pc in roots {
@@ -328,13 +360,12 @@ fn hot_spine(
     }
     pc = next
   }
-  guard blocks.length() >= 2 else { return None }
+  // An inner loop cannot claim a crossing that it never reaches.
+  guard blocks.length() >= 2 && labels.get(peer) == Some(false) else {
+    return None
+  }
   if !closed {
-    // An existing Tier 1 body may already connect dozens of labels.
-    // Only give an open prefix credit for a handoff it actually spans.
-    guard labels.get(peer) == Some(false) else { return None }
-    let i = blocks.length() - 1
-    let tail = blocks[i]
+    let tail = blocks[blocks.length() - 1]
     let last = tail.steps[tail.steps.length() - 1]
     // An exit into a busy internal continuation can put the dispatch
     // straight back. A rejected callee still has a real call boundary,
@@ -343,8 +374,18 @@ fn hot_spine(
       tail.successors.any(pc => {
         profile.get(pc) is Some(row) && row.visits * 4 >= entry.visits
       }) {
-      return None
+      guard prefix_boundary(roots, pair_count, blocks, edges) is Some(count) else {
+        return None
+      }
+      while blocks.length() > count {
+        ignore(blocks.pop())
+      }
+      while edges.length() > count {
+        ignore(edges.pop())
+      }
+      retired = edges[count - 1].retired
     }
+    let i = blocks.length() - 1
     blocks[i] = { ..blocks[i], successors: [], }
     if edges.length() > i {
       ignore(edges.pop())

@@ -2,7 +2,7 @@
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
-import { expandTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
+import { expandTransfers, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
 import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
 export const READ = 1, WRITE = 2, EXECUTE = 4, EXECUTE_FAULT = 10;
@@ -1398,7 +1398,8 @@ export class PagedCpu {
     const rows = new Map(), starts = new Set();
     const collect = (entry, start) => {
       const members = new Set(entry.blocks);
-      for (const pc of members) starts.add(pc);
+      const initial = entry === one || entry === two;
+      if (initial) for (const pc of members) starts.add(pc);
       const regional = !!entry.edges;
       forEachTransfer(entry.observer, regional ? 2 : 1, (word, size, visits, branch, index, target) => {
         const key = word & 4095;
@@ -1408,6 +1409,7 @@ export class PagedCpu {
         // A borrowed continuation and the page that owns the public
         // label may both report this PC. Never add the two counts.
         const prior = rows.get(pc);
+        if (!initial && starts.has(pc)) return;
         if (prior && prior.visits >= visits) return;
         rows.set(pc, {pc, word, size, visits, branch, index, target, peer:entry.handoffs?.get(pc)});
       });
@@ -1460,16 +1462,17 @@ export class PagedCpu {
         this.#options.shared !== VERSIONED_LOCKS || one.tier !== 1) return;
     const callLoop = !this.#longMode && (a & MASK) !== (b & MASK) && roots?.length <= 128 &&
       (this.#relativeCall(a, b) || this.#relativeCall(b, a));
-    let path, extra;
+    let path, extra, pairCount;
     if (pages.hotPaths && one.observer && two.observer) {
       // Keep the independent PE32 layout's original entry order.
       if (!callLoop) extra = new Map();
-      const {rows} = this.#transferRows(a, b, one, two, extra);
+      const {rows, starts} = this.#transferRows(a, b, one, two, extra);
       const first = rows.get(a), second = rows.get(b);
       if (first && second) {
         const demand = this.#pathDemand ??= new TransferDemand();
         path = demand.path(first, second, [...rows.values()],
           Math.min(one.observer.outputs, two.observer.inputs));
+        if (path && extra?.size) pairCount = orderTransfers(path.selected, starts);
       }
     }
     if (!callLoop) {
@@ -1488,6 +1491,7 @@ export class PagedCpu {
     const returns = path ? returnLinks(path.selected) : [];
     const message = this.#regionJob(origin, chunks, roots, returns, "tier2");
     if (callLoop) message.callLoop = true;
+    if (pairCount) message.pairCount = pairCount;
     if (path) {
       Object.assign(message, this.#packPath(path.selected, roots), {hotPath:true,forecast:path.forecast});
       if (this.#paths) {

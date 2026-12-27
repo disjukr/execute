@@ -23,6 +23,17 @@ export function expandTransfers(rows, first, second, collect) {
   }
 }
 
+// Preserve the original pair as a candidate when extra owners are
+// explored. The stable sort keeps the two seeds first and preserves
+// visit order within each set. Zero denotes an unextended proposal.
+export function orderTransfers(selected, initial) {
+  const home = row => initial.has(row.pc);
+  const count = selected.filter(home).length;
+  if (count === selected.length) return 0;
+  selected.sort((a,b) => Number(home(b)) - Number(home(a)));
+  return count;
+}
+
 // A stable external transfer connects two compiled graphs. Project
 // only a bounded number of repeat crossings, since an inner loop can
 // give either endpoint many more visits than the transfer itself.
