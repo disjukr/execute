@@ -368,6 +368,32 @@ pub fn compile(
   if measure is Some(mark) {
     mark(1, blocks.length())
     mark(47, restored)
+    if route is Some(path) {
+      // Report the actual path before lowering. A recording can also
+      // contain calls and floating operations outside the selected code.
+      let mut calls = 0
+      let mut floating = 0
+      for b in blocks {
+        for step in b.steps {
+          if @cfg.call(step) {
+            calls += 1
+          }
+          if step.x87 is Some(_) {
+            floating += 1
+          }
+        }
+      }
+      mark(98, calls)
+      mark(99, floating)
+      mark(
+        100,
+        if path.edges.last() is Some({ transfer: Exit, .. }) {
+          0
+        } else {
+          1
+        },
+      )
+    }
   }
   if regional && tier == 2 {
     // Specialize along the hot entry. Any direct entry into an interior

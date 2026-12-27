@@ -15,6 +15,9 @@
 - [x87 하드웨어 대조](../lib/tests/pulmu-x87.mjs)는 두 ISA의 참조 실행기와 Tier 0~3을 별도로 검사한다.
 - [내장 함수와 서비스](../lib/tests/pulmu-leaves.mjs), [브라우저 프로세스](../lib/tests/pulmu-browser-fixtures.mjs)는 패키지에서 실제 진입과 개수, 무효화를 확인한다.
 - [게임 구간 재생](bench/replay.mjs)의 `--checkpoints`로 짧은 예산과 분기 전후, 외부 쓰기 경계에서 네 티어와 참조 실행기의 128개 슬롯과 전체 페이지를 대조한다. [회귀 검사](../lib/tests/pulmu-replay.mjs)는 분할 접근과 예외, 혼합 티어, 재개 지점에 따른 AOT 구성도 확인한다.
+- [공통 경로](tier2/trace/hot_path.mbt)는 `Tier 2 follows either`, `a frequent prefix`, `prices individual nested callees`, `stable Tier 1 transfers`로 검사한다. 두 ISA에서 조건 분기의 양쪽 경로, 중첩 호출별 비용과 복귀 주소 변경, 연산 도중의 예외, 예산이 정확히 소진되는 마지막 분기를 비교한다.
+- [기록한 경로 선택](bench/hot-path.mjs)은 `node dev/replay-pulmu.mjs --runtime DIR --hot-path --checkpoints --memory exclusive --rounds 0 SEGMENTS`와 `--memory shared`로 검사한다. 기록된 불변 페이지마다 Tier 1 본문을 준비하고 한 번 실행해 완료된 블록의 방문·분기 수를 읽는다. 주소 기록과 외부 진입 수로 페이지 사이의 전이 후보를 정한다. 기록에 서비스 응답이 있으면 응답 양쪽 모두 경로가 있는 경우만 고른다. 각 경로의 호출과 x87 수는 선택한 코드에만 해당한다. `--loop-repeats`로 완전한 순환의 실행 시간을 비교할 때는 준비·컴파일 비용을 별도로 보고한다.
+- 두 게임의 `worker`·`loop`·`paths` 정책은 같은 자산을 사용한다. 상세 추적 실행은 [본문별 실행 시간](../dev/pulmu-body-times.mjs)을 `pulmu-drive-costs.json` 또는 `pulmu-start-costs.json`과 `pulmu-board-costs.json`에 저장한다. 표본 수와 보정한 시간을 스레드·티어별로 비교한다. 프레임 시간과 FPS 실측에는 추적을 끈다.
 - [호출 루프](tier2/trace/call_loop.mbt)의 두 경로와 복귀 주소는 `PE32 call loop`, `sampled Tier 2 call loop`, `published call loop`로 확인한다. 같은 함수를 두 번 호출할 때의 각 복귀 주소, 다른 경로로 덮어쓴 복귀 주소, 경로별로 다른 ESP, 예외 직전의 플래그와 x87 물리 레지스터를 포함한다. [스택 비교 검사](compiler/backend/wasm/encoding_wbtest.mbt)는 정확한 범위와 읽기 명령이 일치할 때만 플래그 계산을 건너뛰는지 확인한다.
 - `a call loop waits`는 중첩 호출의 목적지나 복귀 지점이 아직 Tier 1에 없으면 승급을 미루는지 확인한다. `a recorded loop can name`은 프로필에 목적지가 있고 해당 페이지를 방문하지 않은 경우에 기록된 코드만 사용하는지 확인한다.
 - [기록한 호출 루프 재생](bench/call-loop.mjs)에 `--checkpoints`를 지정하면 두 본문 구성에서 같은 진입 상태를 복원해 가장 짧고 긴 순환의 모든 명령 예산을 검사한다. `loop budget checks`는 진입 시점과 순환 도중에 외부 쓰기가 있는 경우도 확인한다.

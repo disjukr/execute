@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MIT
+import {VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
+import {packTransfer} from "../runtime/js/paged.mjs";
+import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
+import {fetchWindow} from "./interval.mjs";
+
+const page = pc => pc & -4096n;
+
+function source(part,base) {
+  const bytes=fetchWindow(part,base);
+  if (!bytes || !part.map.get(base).immutable ||
+      (bytes.length>4096 && !part.map.get(base+4096n).immutable)) return;
+  return bytes;
+}
+
+// The live guest log supplies boundaries and transition order. Measure
+// actual votes on one independent Tier 1 pass. Never substitute a count
+// inferred from the loop trip count or from native branch offsets.
+export function pathTraining(module,part,wide,desc) {
+  const optimize=createPulmuOptimizer(module);
+  function baseline(maximum,training) {
+    const bodies=new Map();
+    for (const [base,roots] of desc.roots) {
+      const bytes=source(part,base);
+      if (!bytes || roots.size>128) continue;
+      const entries=Array.from(roots,pc=>Number(pc-base));
+      const result=optimize({bytes,entries,hints:Uint32Array.from(entries),longMode:wide,
+        tier:"tier1",maximum,shared:VERSIONED_LOCKS,advice:training});
+      if (result.module) bodies.set(base,{bytes,result});
+    }
+    return bodies;
+  }
+  function pages(bodies,training,path) {
+    return {promotions:false,hotPaths:training,observe(bytes,_wide,_limit,offer,_shared,base) {
+      const body=bodies.get(base);
+      if (body) {
+        if (!body.bytes.equals(bytes)) throw Error("Changed training window");
+        if (path?.base===base) {
+          offer(path.result);
+          const starts=body.result.starts.filter(i=>i!==path.offset);
+          if (starts.length) offer({...body.result,starts});
+        } else offer(body.result);
+      }
+      return {publish(){},close(){}};
+    }};
+  }
+  const training={name:"training",prepare(_,maximum) {
+    return pages(baseline(maximum,true),true);
+  }};
+  function choose(maximum,rows) {
+    const candidates=new Map();
+    // Locate the next *entered* body on the recorded path, skipping
+    // labels executed entirely inside a baseline. Each replay baseline
+    // owns one page. Match live nominations by using only those two
+    // owners as inputs to the private compiler.
+    let prior;
+    for (let i=0;i<part.retired;++i) {
+      const pc=part.pcs[i], row=rows.get(pc);
+      if (!row?.entries) continue;
+      if (prior && prior.pc!==pc && page(prior.pc)!==page(pc) && prior.visits>=8) {
+        let edges=candidates.get(prior.pc);
+        if(!edges) candidates.set(prior.pc,edges=new Map());
+        edges.set(pc,(edges.get(pc)??0)+1);
+      }
+      prior=row;
+    }
+    const seeds=[];
+    for (const [head,counts] of candidates) {
+      const [site,count]=[...counts].sort((a,b)=>b[1]-a[1])[0];
+      const crossings=Math.min(count,rows.get(head).entries,rows.get(site).entries);
+      if (crossings>=4) seeds.push({head,site,count:crossings,entries:rows.get(head).entries});
+    }
+    seeds.sort((a,b)=>b.count-a.count);
+    for(const {head,site,count,entries:entered} of seeds.slice(0,16)) {
+      const base=page(head), chunks=new Map(), selected=[];
+      const sorted=[rows.get(head),rows.get(site),...[...rows.values()]
+        .filter(row=>row.pc!==head && row.pc!==site).sort((a,b)=>b.visits-a.visits)];
+      for (const row of sorted) {
+        const at=page(row.pc);
+        if(at!==base && at!==page(site)) continue;
+        if(!chunks.has(at)) {
+          const window=source(part,at);
+          if(!window) continue;
+          chunks.set(at,window);
+        }
+        selected.push(row);
+        if(selected.length===128) break;
+      }
+      if (selected[0]?.pc!==head || selected[1]?.pc!==site) continue;
+      const windows=Array.from(chunks,([at,bytes])=>({delta:at-base,length:bytes.length}));
+      const entries=selected.map(row=>row.pc-base);
+      const scale=Math.max(1,...selected.map(row=>row.visits/16383));
+      const result=optimize({bytes:Buffer.concat([...chunks.values()]),windows,entries,edges:[],
+        longMode:wide,maximum,tier:"tier2",atomicEpoch:true,shared:VERSIONED_LOCKS,hotPath:true,measure:true,
+        weights:BigUint64Array.from(selected,(r,i)=>packTransfer(i,r.size,r.visits,r.branch,scale)),
+        advice:Uint32Array.from(selected,(r,i)=>i+r.size*4096)});
+      if (!result.module) continue;
+      if(result.starts.length!==1 || result.starts[0]!==entries[0]) throw Error("Unexpected path entry");
+      const offset=Number(head-base);
+      const path={base,offset,result:{...result,starts:[offset]}};
+      const initial=baseline(maximum,false);
+      for(const item of [head,site]) {
+        if (!initial.get(page(item))?.result.starts.includes(Number(item-page(item))))
+          throw Error("Missing baseline entry in path replay");
+      }
+      return {head,site,plans:[pages(initial,false),pages(initial,false,path)],
+        selected:{head:head.toString(16),site:site.toString(16),crossings:count,entries:entered,blocks:result.metrics.blocks,
+          calls:result.metrics.traceCalls,x87:result.metrics.traceX87,loop:result.metrics.traceLoops,
+          bytes:result.wasmBytes,compileMs:result.compileMs}};
+    }
+  }
+  return {training,choose};
+}

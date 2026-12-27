@@ -6,6 +6,7 @@ import {PagedCpu} from "../runtime/js/paged.mjs";
 import {PC, LOCK, STOP} from "../runtime/js/flat.mjs";
 import {memoryFor} from "./replay-memory.mjs";
 import {loopVariants} from "./call-loop.mjs";
+import {pathTraining} from "./hot-path.mjs";
 import {ReferenceCpu} from "../reference/bridge/cpu.mjs";
 import {decodeRecording, describePart, fetchWindow, boundary} from "./interval.mjs";
 
@@ -222,7 +223,42 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
     return {pageReads:lookups.read,pageWrites:lookups.write,codeFetches:lookups.fetch,dataWalks:lookups.walks};
   }
   const work = () => compiled + (worker ? worker.counters.baseline + worker.counters.requests : 0);
-  return {pass,path,cursor,window,metrics,traffic,work};
+  function votes() {
+    const rows=new Map();
+    const profile=cpu.profile({});
+    for(const entry of profile) for(const [offset,size,visits,taken] of entry.blockCounts??[]) {
+      const pc=(entry.pc&-4096n)+BigInt(offset);
+      rows.set(pc,{pc,size,visits,branch:taken<0?0:visits+taken,entries:0});
+    }
+    for(const e of profile) {
+      const row=rows.get(e.pc);
+      if(row && e.tier===1) row.entries+=Number(e.calls-e.shortBudget-e.misses);
+    }
+    return rows;
+  }
+  return {pass,path,cursor,window,metrics,traffic,work,votes,maximum:config.maximum};
+}
+
+// Subtract all single-instruction preload work, including completed
+// one-step blocks. Interior entries remain part of the same Tier 1 body.
+function trainPath(module,part,wide,desc,memory) {
+  const {training,choose}=pathTraining(module,part,wide,desc);
+  const run=bind(module,part,wide,training,desc,true,memory);
+  const before=run.votes();
+  run.pass();
+  const rows=run.votes();
+  for(const [pc,row] of rows) {
+    const prior=before.get(pc);
+    if(prior) {
+      check(row.size===prior.size && row.visits>=prior.visits && row.branch>=prior.branch,
+        "Non-cumulative Tier 1 path measurements");
+      row.entries-=prior.entries;
+      row.visits-=prior.visits;
+      row.branch-=prior.branch;
+    }
+    if(!row.visits) rows.delete(pc);
+  }
+  return choose(run.maximum,rows);
 }
 
 function sameState(actual,expected,label) {
@@ -340,7 +376,8 @@ function checkRestarts(module, part, wide, desc, memory, observed, ids) {
       stops.add(size-n);
     }
   }
-  const loop = ids.find(id=>id.prepare);
+  const prepared = ids.find(id=>id.prepare);
+  const loop = prepared?.paths?.get(part) ?? prepared;
   if (loop) {
     const entry = part.pcs.indexOf(loop.head);
     const back = part.pcs.indexOf(loop.head,entry+1);
@@ -380,12 +417,13 @@ function checkRestarts(module, part, wide, desc, memory, observed, ids) {
 }
 
 export function replay(module, sample, {
-  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, loopRepeats=0,
+  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, hotPath=false, loopRepeats=0,
 }={}) {
   check(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 10000,"Invalid timing rounds");
   check(["checked","shared","exclusive"].includes(memory),"Invalid replay memory policy");
   check(Number.isSafeInteger(loopRepeats) && loopRepeats>=0 && loopRepeats<=10000 &&
-    (!loopRepeats || (callLoop && rounds)),"Loop repeats need a prepared call loop and timing rounds");
+    (!loopRepeats || ((callLoop || hotPath) && rounds)),"Loop repeats need a prepared call loop or path and timing rounds");
+  check(!hotPath || (!callLoop && promoteAfter===undefined),"Choose one private path or worker policy");
   const ids = [0,1,2,3];
   if (promoteAfter !== undefined) {
     check(Number.isSafeInteger(promoteAfter) && promoteAfter > 0 && promoteAfter <= 0x7fffffff,
@@ -400,6 +438,19 @@ export function replay(module, sample, {
     observed=true;
   }
   const descriptions = parts.map(p=>describePart(p,wide));
+  const paths=new Map();
+  if(hotPath) {
+    observed=true;
+    for (const [i,part] of parts.entries()) {
+      if(![...part.map.values()].some(m=>m.immutable)) return null;
+      const path=trainPath(module,part,wide,descriptions[i],memory);
+      if(!path) return null;
+      paths.set(part,path);
+    }
+    ids.push(...["region","path"].map((name,i)=>({
+      name,paths,prepare:part=>paths.get(part).plans[i],
+    })));
+  }
   const result = {image:sample.image, rva:sample.rva, stage:sample.stage, wide, memory, observed,
     response:boundary(parts), parts:[], retired:0, timings:[]};
   if (promoteAfter !== undefined) result.promoteAfter = promoteAfter;
@@ -413,6 +464,7 @@ export function replay(module, sample, {
       pages:part.pages.length, mappings:part.map.size, changedBytes:desc.changedBytes,
       counts:desc.counts, transfers:desc.events.length, externalWrites:part.inputs.size, tiers:[]};
     if (transfers) row.edges = desc.events;
+    if (hotPath) row.path=paths.get(part).selected;
     // The independent CPU must reach every PC, including the final fault.
     const reference=bind(module,part,wide,-1,desc,false);
     reference.path(true);
@@ -439,7 +491,8 @@ export function replay(module, sample, {
     if (checkpoints) Object.assign(row,checkRestarts(module,part,wide,desc,memory,observed,ids));
     if (loopRepeats) {
       const variants=ids.filter(id=>id.prepare).map(id=>({
-        id,cpu:bind(module,part,wide,id,desc,false,memory,observed),
+        id:paths.get(part) ? {...id,head:paths.get(part).head,site:paths.get(part).site} : id,
+        cpu:bind(module,part,wide,id,desc,false,memory,observed),
       }));
       row.loopWindow=timeLoop(part,reference,variants,rounds,loopRepeats);
     }
@@ -474,7 +527,7 @@ export function replay(module, sample, {
   for (const {tier,setupMs,coldMs,samples,work,initial} of runners) {
     const ms = median(samples);
     const timings = typeof tier === "number" ? result.timings :
-      callLoop ? (result.regionTimings ??= []) : (result.workerTimings ??= []);
+      (callLoop || hotPath) ? (result.regionTimings ??= []) : (result.workerTimings ??= []);
     const jobs = typeof tier === "number" ? {} : {jobsDuringTiming:work()-initial};
     timings.push({tier, ...jobs, setupMs, coldMs, ms, madMs:median(samples.map(x=>Math.abs(x-ms))),
       ns:result.retired ? ms*1e6/result.retired : null, samples});
