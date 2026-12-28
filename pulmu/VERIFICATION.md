@@ -12,6 +12,8 @@
 - [컴파일러와 JIT](../lib/tests/pulmu-moonbit.mjs)에서 같은 CPU 프레임으로 실행 전후를 대조한다. [별도 명령·블록 생성기](../lib/tests/pulmu-differential.mjs)와 [워커 검사](../lib/tests/pulmu-workers.mjs)도 사용한다.
 - [SSE](../lib/tests/pulmu-sse.mjs)와 [BCD](../lib/tests/pulmu-decimal.mjs)도 하드웨어에서 얻은 기대값을 사용한다. [PE 체크포인트](../lib/tests/pulmu-checkpoints.mjs)는 참조 인터프리터와 공유하는 오류를 잡는다.
 - [DLL 팩 대조](../lib/tests/pulmu-dll-differential.mjs)는 배포 모듈의 각 진입점에서 짧은 예산과 긴 예산으로 Tier 0과 Tier 3을 참조 실행기와 비교한다.
+- [호출 경계 비교](../dev/bench-pulmu-boundaries.mjs)는 로컬 Zig로 PE32·AMD64 게스트와 독립 DLL을 빌드한다. `node dev/bench-pulmu-boundaries.mjs --runtime <빌드 경로> --calls 120000 --rounds 18 --out <결과 파일>`로 같은 함수 본문을 직접 호출하거나 포인터와 실제 IAT를 통해 호출한다. 두 번 예열한 뒤 각 쌍의 순서를 뒤집는다. 출력의 `ns`는 호출당 시간 중앙값, `delta`는 같은 회차에 `from` 조건을 뺀 차이의 중앙값이다. 짧은 서비스는 프로세스 ID·힙 핸들 조회와 인자 세 개를 쓰는 힙 크기 조회로 구분한다. 이 차이에는 서비스의 실제 처리도 포함된다.
+- `--trace`는 서비스와 CPU의 경과 시간을 별도 실행에서 확인하는 용도다. `counters` 각 행은 `fields` 순서로 한 구간의 합계를 담는다. 같은 실행 중 구간 경계를 표시하는 콘솔 출력 1회와 분기 비용을 포함한다. `amd64LeafCalls`는 확인된 내장 진입 횟수이고 `fastReturns`에는 출력 함수의 복귀도 포함될 수 있다. 워커 RPC와 게임 시각은 이 도구의 측정 범위 밖이다.
 - [x87 하드웨어 대조](../lib/tests/pulmu-x87.mjs)는 두 ISA의 참조 실행기와 Tier 0~3을 별도로 검사한다.
 - `SSE and both VEX widths`는 SSE와 VEX.128·256을 섞은 두 JIT의 결과를 명령마다 대조한다. 두 ISA에서 MXCSR, YMM 상위 절반, 각 제수 레인의 예외 PC를 확인한다. `scalar SSE sequences`는 단정밀도·배정밀도에서 직전 결과 읽기, 쓰기 전 읽기, 같은 레지스터에 연속 쓰기와 부분 예산을 검사한다.
 - [내장 함수와 서비스](../lib/tests/pulmu-leaves.mjs), [브라우저 프로세스](../lib/tests/pulmu-browser-fixtures.mjs)는 패키지에서 실제 진입과 개수, 무효화를 확인한다.
