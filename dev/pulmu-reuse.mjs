@@ -350,7 +350,10 @@ export function configureStudy(engine,game,{input,from,detailed,repeat=1}) {
   const identity=digest([game,input,engine.trainingSha256,
     digest(readFileSync(join(engine.root,"assets","pe.js")))].join("/"));
   const id=JSON.stringify(randomUUID());
-  let data,sample;
+  // The harness and frozen seed live across rounds. Browser state
+  // belongs to one CDP connection and is consumed exactly once.
+  const launches=new WeakMap(),origins=new Set();
+  let data;
   if (learning) setupTraining(engine,id);
   else {
     data=loadStudy(from,identity,mode.slice(6));
@@ -362,7 +365,7 @@ export function configureStudy(engine,game,{input,from,detailed,repeat=1}) {
   const harness=createHash("sha256");
   for (const [name,bytes] of engine.override)
     harness.update(name).update(bytes.toString().replaceAll(id,"<channel>"));
-  engine.config.studySha256=harness.update(String(collect)).digest("hex");
+  engine.config.studySha256=harness.update(String(collect)).update(String(configureStudy)).digest("hex");
   async function evaluate(call,action) {
     const {result,exceptionDetails}=await call("Runtime.evaluate",{
       expression:"window["+id+"]("+JSON.stringify(action)+")",awaitPromise:true,returnByValue:true,
@@ -372,13 +375,24 @@ export function configureStudy(engine,game,{input,from,detailed,repeat=1}) {
   }
   return {
     assets:data?.assets,
-    install:call=>call("Page.addScriptToEvaluateOnNewDocument",{source:"("+collect+")("+id+","+detailed+")"}),
+    install(call) {
+      launches.set(call,{});
+      return call("Page.addScriptToEvaluateOnNewDocument",{source:"("+collect+")("+id+","+detailed+")"});
+    },
     async stage(call,stage) {
-      if (sample || stage!==(game==="tm"?"drive":"board")) return;
-      sample=await evaluate(call,mode);
+      const launch=launches.get(call);
+      if (!launch) throw Error("Missing startup installation");
+      if (launch.sample || stage!==(game==="tm"?"drive":"board")) return;
+      const sample=await evaluate(call,mode);
+      if (!Number.isFinite(sample.timeOrigin)) throw Error("Missing startup origin");
+      if (origins.has(sample.timeOrigin)) throw Error("Duplicate startup origin");
+      origins.add(sample.timeOrigin);
+      launch.sample=sample;
     },
     async save(call,out) {
+      const sample=launches.get(call)?.sample;
       if (!sample) throw Error("Missing startup boundary");
+      launches.delete(call);
       const {profiles,...receipt}=sample;
       if (learning) {
         const rows=[];
