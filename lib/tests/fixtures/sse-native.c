@@ -82,6 +82,8 @@ int main(void)
         case 11: COMPARE("ucomiss"); break;
         case 12: COMPARE("comisd"); break;
         case 13: COMPARE("ucomisd"); break;
+        case 14: RUN("cvtsd2ss"); break;
+        case 15: RUN("cvtpd2ps"); break;
         default: return 1;
         }
         if (fwrite(&out,1,sizeof(out),stdout)!=sizeof(out)) return 1;
