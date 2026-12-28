@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {checkTrackMania,comparePolicies,compareStartup,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
+import {checkTrackMania,compareBuilds,comparePolicies,compareStartup,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs} from "./trackmania-solo.mjs";
 
@@ -47,6 +47,44 @@ test("startup squares use one game and build, verified inputs and round-local di
   assert.throws(()=>compareStartup([...rows,...rows]),/Expected|Duplicate/);
   rows[8].engine.sha256="9".repeat(64);
   assert.throws(()=>compareStartup(rows),/configuration/);
+});
+
+test("A01 build comparisons hold the policy fixed across three and four arms",()=>{
+  const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
+  for (const orders of [["012","120","201","210","021","102"],["0132","1203","2310","3021"]]) {
+    const n=orders[0].length;
+    const rows=orders.flatMap((order,round)=>[...order].map(d=>{
+      const report=fixture("worker",202+round*5-Number(d));
+      report.engine.sha256=d.repeat(64);
+      report.sha256=reference.executable;
+      report.systemConfigSha256=reference.settings;
+      for (const [k,s] of report.drive.simulation.samples.entries()) {
+        s.speed=reference.speed[k];
+        s.distance=reference.distance[k];
+      }
+      return report;
+    }));
+    const {predecessorsBalanced,mode,builds,pairs}=compareBuilds(rows,n);
+    assert(predecessorsBalanced);
+    assert.equal(mode,"worker");
+    assert.equal(builds.C,"2".repeat(64));
+    assert.equal(pairs.length,n*(n-1)/2);
+    for (const {from,to,metrics,byOrder} of pairs) {
+      assert.equal(metrics.wallMs.difference.median,160*(from.charCodeAt(0)-to.charCodeAt(0)));
+      assert.equal(byOrder.forward.count,orders.length/2);
+      assert.equal(byOrder.reverse.count,orders.length/2);
+    }
+    assert.throws(()=>compareBuilds(rows.slice(n),n),/balanced/);
+    assert.throws(()=>compareBuilds([...rows,...rows],n),/Duplicate/);
+    const changed=structuredClone(rows);
+    changed[n].engine.mode="loop";
+    changed[n].probe.promotions="loop";
+    assert.throws(()=>compareBuilds(changed,n),/Expected/);
+    rows.at(-1).engine.sha256="9".repeat(64);
+    assert.throws(()=>compareBuilds(rows,n),/Expected/);
+    rows[1].engine.sha256=rows[0].engine.sha256;
+    assert.throws(()=>compareBuilds(rows,n),/distinct/);
+  }
 });
 
 test("policy comparisons include missing installations and keep both launch orders",()=>{

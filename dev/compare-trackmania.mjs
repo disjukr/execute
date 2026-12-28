@@ -244,7 +244,22 @@ export function comparePolicies(reports) {
   return compareSquare(reports,modes,[[0,1],[0,2],[1,2]],true);
 }
 
-function compareSquare(reports,modes,comparisons,orders=false) {
+// Compare successive changes or a two-factor experiment while keeping
+// the CPU policy fixed. The first round identifies the builds. Use the
+// puzzle benchmark's order even for four arms (A, B, D, C on round one).
+export function compareBuilds(reports,n) {
+  if (![3,4].includes(n) || !reports.length || reports.length%(n===3?18:16))
+    throw Error("Supply complete, balanced squares of three or four builds in launch order");
+  const labels=[..."ABCD"].slice(0,n),builds={};
+  const mode=reports[0].engine?.mode;
+  for (const [i,label] of launchOrder(labels,0).entries())
+    builds[label]=reports[i].engine?.sha256;
+  if (new Set(Object.values(builds)).size!==n) throw Error("Expected distinct builds");
+  const pairs=labels.flatMap((_,i)=>labels.slice(i+1).map((_,j)=>[i,i+j+1]));
+  return compareSquare(reports,labels,pairs,true,{mode,builds});
+}
+
+function compareSquare(reports,modes,comparisons,orders=false,variants) {
   const n=modes.length,rounds=reports.length/n;
   const runs=new Map(modes.map(m=>[m,[]])),seen=new Set();
   let signature,build,seed;
@@ -253,12 +268,14 @@ function compareSquare(reports,modes,comparisons,orders=false) {
     if (checkTrackMania(report,i).changed) throw Error("A01 differs from the fixed HUD reference");
     const mode=launchOrder(modes,Math.floor(i/n))[i%n];
     const {cpu,metrics}=run;
-    if (cpu.mode!==mode) throw Error("Expected "+mode+" at launch "+(i+1));
+    if (variants ? cpu.mode!==variants.mode || cpu.sha256!==variants.builds[mode] : cpu.mode!==mode)
+      throw Error("Expected "+mode+" at launch "+(i+1));
     signature??=run.signature;
     build??=cpu.sha256;
     if (cpu.seed) seed??=cpu.seed;
     const group=runs.get(mode);
-    if (!isDeepStrictEqual(signature,run.signature) || build!==cpu.sha256 || (cpu.seed && cpu.seed!==seed) ||
+    if (!isDeepStrictEqual(signature,run.signature) || (!variants && build!==cpu.sha256) ||
+        (cpu.seed && cpu.seed!==seed) ||
         (group.length && !isDeepStrictEqual(cpu,group[0].cpu))) throw Error("A01 configuration changed");
     const id=JSON.stringify([report.stages,metrics,run.samples.map(s=>s.presented)]);
     if (seen.has(id)) throw Error("Duplicate A01 observation");
@@ -286,7 +303,7 @@ function compareSquare(reports,modes,comparisons,orders=false) {
     }
     pairs.push(pair);
   }
-  return {signature,build,seed,rounds,predecessorsBalanced:rounds%(2*n)===0,pairs};
+  return {signature,...(variants??{build}),seed,rounds,predecessorsBalanced:rounds%(n%2?2*n:n)===0,pairs};
 }
 
 export function compareTrackMania(reports) {
@@ -330,11 +347,14 @@ if (import.meta.main) {
   const views=paths[0]==="--compare-views";
   const startup=paths[0]==="--startup";
   const policies=paths[0]==="--policies";
-  if (check || views || startup || policies) paths.shift();
+  const builds=paths[0]==="--builds";
+  if (check || views || startup || policies || builds) paths.shift();
+  const count=builds?Number(paths.shift()):0;
   if (!paths.length) throw Error("Supply a fixed A01 report");
   const reports=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
   const result=views ? compareTrackManiaViews(reports) : check ? reports.map(checkTrackMania) :
-    startup ? compareStartup(reports) : policies ? comparePolicies(reports) : compareTrackMania(reports);
+    startup ? compareStartup(reports) : policies ? comparePolicies(reports) :
+      builds ? compareBuilds(reports,count) : compareTrackMania(reports);
   console.log(JSON.stringify(result,null,2));
   if ((check || views) && result.some(r=>r.changed || r.views?.changed ||
     (views && (r.hud.speed.changed || r.hud.distance.changed)))) process.exitCode=1;
