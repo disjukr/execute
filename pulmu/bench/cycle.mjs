@@ -134,6 +134,45 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit) {
     tier2:shape(job,original),fixed:shape(request,fixed),identical:Buffer.from(original.wasm).equals(fixed.wasm)};
 }
 
+// A self-contained loop inside one executable page needs no observed
+// handoff. The fixed candidate exposes the head alone, so a cold exit
+// past the backedge returns to the ordinary dispatcher.
+function preparePage(module,part,wide,desc,maximum,head,lengths,limit) {
+  const base=baseOf(head), bytes=fetchWindow(part,base);
+  check(bytes && part.map.get(base).immutable &&
+    (bytes.length===4096 || part.map.get(base+4096n).immutable),"Expected immutable loop page");
+  const edge=desc.events.find(([i,type])=>type==="branch" && part.pcs[i+1]===head && part.pcs[i]>=head);
+  check(edge,"Missing backward branch to page loop");
+  const site=part.pcs[edge[0]];
+  const {ranges,counts}=cycleRanges(part,{head,site},lengths,limit);
+  check(ranges.length && ranges.every(r=>part.pcs.subarray(r.entry,r.end).every(pc=>baseOf(pc)===base)),
+    "No complete cycles within the requested page");
+  const optimize=createPulmuOptimizer(module);
+  function build(name) {
+    const fixed=name==="fixed";
+    const offset=Number(head-base);
+    const result=optimize({tier:name==="tier1"?"tier1":"tier2",longMode:wide,shared:VERSIONED_LOCKS,
+      maximum,measure:true,bytes,entries:fixed?[head-base]:[offset],
+      ...(fixed && {windows:[{delta:0n,length:bytes.length}],edges:[],atomicEpoch:true})});
+    check(result.module && result.starts.includes(fixed?head-base:offset),"Cannot compile page loop");
+    const {module:body,wasmBytes:size,compileMs,metrics,wasm}=result;
+    const artifact={...result,starts:result.starts.map(Number)};
+    const prepare=()=>({promotions:false,observe(code,_wide,_max,offer,_shared,at) {
+      if (at===base) {
+        check(bytes.equals(code),"Changed loop bytes");
+        offer(artifact);
+      }
+      return {publish(){},close(){}};
+    }});
+    return {name,wasm,prepare,bindings:[{pc:head,base,module:body,bytes:size}],
+      info:{blocks:metrics.blocks,bytes:size,compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs}};
+  }
+  const variants=["tier1","tier2","fixed"].map(build);
+  const [first,current,pruned]=variants;
+  return {head,site,ranges,counts,variants,tier1:[first.info],tier2:current.info,fixed:pruned.info,
+    wasm:{tier2:current.wasm,fixed:pruned.wasm},identical:Buffer.from(current.wasm).equals(pruned.wasm)};
+}
+
 export function assemble(wat) {
   return execFileSync("wat2wasm",["-","--enable-threads","--enable-memory64","-o","-"],
     {input:wat,windowsHide:true,maxBuffer:4*1024*1024});
@@ -247,7 +286,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
   return {trips:work,orders,timings:data};
 }
 
-export function benchCycles(module,sample,{groups,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
+export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
   extra,save}={}) {
   check(["exclusive","shared","checked"].includes(mode),"Invalid memory policy");
   check(Number.isSafeInteger(rounds) && rounds>=0 && rounds<=10000 &&
@@ -258,7 +297,10 @@ export function benchCycles(module,sample,{groups,lengths,mode="exclusive",limit
   check(parts.length===1 && (!groups || !wide),"Expected one uninterrupted interval");
   const [part]=parts,desc=describePart(part,wide);
   const reference=bind(module,part,wide,-1,desc,false,mode);
-  const plan=prepare(module,part,wide,desc,mode,reference.maximum,groups,lengths,limit);
+  check(pageLoop===undefined || !groups && typeof pageLoop==="bigint" && pageLoop===BigInt.asUintN(wide?64:32,pageLoop),
+    "Supply one valid page loop address or call loop");
+  const plan=pageLoop===undefined?prepare(module,part,wide,desc,mode,reference.maximum,groups,lengths,limit):
+    preparePage(module,part,wide,desc,reference.maximum,pageLoop,lengths,limit);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
   const windows=snapshots(reference,part,ranges);
   const context={module,part,wide,mode,head,site,windows,save,plan};

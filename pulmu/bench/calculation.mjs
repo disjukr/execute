@@ -2,12 +2,13 @@
 // Diagnostic calculations for immutable recordings only. Nothing here
 // installs code on a guest or accepts live mappings or callbacks.
 import {readFileSync} from "node:fs";
-import {FCW, FSW, FTW} from "../runtime/js/flat.mjs";
+import {FCW, FSW, FTW, MXCSR, XMM} from "../runtime/js/flat.mjs";
 import {sameState} from "./replay.mjs";
 import {assemble, directMemory} from "./cycle.mjs";
 
 const calculations={
   plane:{wide:false,lengths:[58,79],reads:{planes:4,plane:16,position:12,motion:12,objects:4,index:4},writes:{stack:144}},
+  stereo:{wide:true,lengths:[155],reads:{stepWord:8,pcm:8},writes:{phaseWord:8,output:32}},
   scan:{wide:true,lengths:[7],reads:{record:8},writes:{}},
 };
 const source=name=>readFileSync(new URL("./"+name+".wat",import.meta.url),"utf8");
@@ -26,7 +27,7 @@ function checked(op) {
 function addressProof(part,pages,layout) {
   const slots=[],imports={};
   for (const [name,size] of Object.entries({...layout.reads,...layout.writes})) {
-    const rights=Object.hasOwn(layout.writes,name)?3:1;
+    const rights=name==="output"?2:Object.hasOwn(layout.writes,name)?3:1;
     const bases=new Map();
     slots.push({name,size,rights,bases});
     imports[name]=va=>{
@@ -72,6 +73,13 @@ function compute(context,name,layout) {
     }
     spec.push("(global $site i32 (i32.const "+site+"))",
       "(global $return i32 (i32.const "+(head+21n)+"))",source("sub32"));
+  }
+  if (name==="stereo") {
+    for (const {before} of windows) {
+      if (before[MXCSR]!==0x1fa0n || before[XMM+26]!==0x3f800000n || before[XMM+27]!==0n)
+        throw Error("Expected default rounding, sticky precision and a scalar unit vector");
+    }
+    spec.push(source("sub32"));
   }
   function make(imported) {
     const addresses=proof.slots.map(s=>imported ?
