@@ -1439,7 +1439,7 @@ export class PagedCpu {
     const first = rows.get(a), second = rows.get(b);
     if (extra && first?.visits >= 4096 && second?.visits >= 4096) {
       const borrow = pc => {
-        if (extra.size === 2 || rows.has(pc)) return false;
+        if (rows.has(pc)) return false;
         const binding = this.#regions.get(pc & MASK)?.entries.get(pc);
         // Two live baselines nominate the path. Other owners may
         // already have installed a private entry. Their retained
@@ -1453,8 +1453,7 @@ export class PagedCpu {
       };
       // A decoded destination must still have its own Tier 1 binding
       // and evidence of use. Give it priority over unrelated returns.
-      if (required) for (const pc of required) borrow(pc);
-      if (extra.size < 2) expandTransfers(rows, first, second, borrow);
+      expandTransfers(rows, first, second, borrow, required);
     }
     return {rows, starts};
   }

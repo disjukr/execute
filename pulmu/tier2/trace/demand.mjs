@@ -3,10 +3,17 @@
 // baseline. Use only observed destinations as discovery hints. Bound
 // both failed lookups and additional owners, including cyclic chains.
 // Adding labels earns no extra credit for the original crossing.
-export function expandTransfers(rows, first, second, collect) {
+export function expandTransfers(rows, first, second, collect, required) {
   const floor = Math.min(first.visits, second.visits) / 4;
   const tried = new Set();
-  for (let count = 0; count < 2 && tried.size < 8;) {
+  // The speculation budget covers guesses about future transfers.
+  // Decoded dependencies have a separate bound of two missing labels
+  // per attempt. Each lookup still requires a live, observed binding.
+  // Never let speculative peers evict those labels from the request.
+  let count = 0;
+  if (required) for (const pc of required)
+    if (!rows.has(pc) && collect(pc)) ++count;
+  while (count < 2 && tried.size < 8) {
     let best, votes = 0;
     for (const row of rows.values()) {
       if (row.visits < floor || row.visits <= votes) continue;
