@@ -43,7 +43,16 @@ fn add(f : Format, a : Value, b : Value) -> (Value, Int32) {
 }
 
 ///|
-fn product(a : UInt64, b : UInt64) -> (UInt64, UInt64) {
+/// The two words cross helper boundaries for every series term.
+/// Return them directly instead of allocating a tuple per product.
+#valtype
+priv struct WordPair {
+  hi : UInt64
+  lo : UInt64
+}
+
+///|
+fn product(a : UInt64, b : UInt64) -> WordPair {
   let mask = 0xffffffffUL
   let ah = a >> 32
   let bh = b >> 32
@@ -52,7 +61,7 @@ fn product(a : UInt64, b : UInt64) -> (UInt64, UInt64) {
   let x = ah * bl
   let y = al * bh
   let carry = ((al * bl) >> 32) + (x & mask) + (y & mask)
-  (ah * bh + (x >> 32) + (y >> 32) + (carry >> 32), a * b)
+  { hi: ah * bh + (x >> 32) + (y >> 32) + (carry >> 32), lo: a * b, }
 }
 
 ///|
@@ -67,7 +76,7 @@ fn multiply(f : Format, x : Value, y : Value) -> (Value, Int32) {
   if x.exp == ZERO || y.exp == ZERO {
     return (zero(neg), 0)
   }
-  let (h, l) = product(x.sig, y.sig)
+  let { hi: h, lo: l, } = product(x.sig, y.sig)
   if h >= TOP {
     rounded(f, neg, x.exp + y.exp + 1, h, l)
   } else {

@@ -24,12 +24,12 @@ test "fixed power constants and high product enclose the low terms" {
     for b in cases {
       let n = pair(a, b)
       for div in [2UL, 3UL, 31UL, 64UL, 127UL, 128UL] {
-        let (h, l) = fraction_divide(a, b, div)
+        let { hi: h, lo: l, } = fraction_divide(a, b, div)
         assert_eq(pair(h, l), n / @bigint.BigInt::from_uint64(div))
       }
       for x in cases {
         for y in cases {
-          let (hi, lo) = fraction_product(a, b, x, y)
+          let { hi, lo, } = fraction_product(a, b, x, y)
           let diff = ((n * pair(x, y)) >> 128) - pair(hi, lo)
           assert_true(diff >= 0N && diff < 3N)
         }

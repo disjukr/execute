@@ -6,33 +6,28 @@
 /// discarded low halves of the two cross products and the entire
 /// low-low product each contribute less than one.
 #inline
-fn fraction_product(
-  a : UInt64,
-  b : UInt64,
-  c : UInt64,
-  d : UInt64,
-) -> (UInt64, UInt64) {
-  let (hi, lo) = product(a, c)
-  let (x, _) = product(a, d)
-  let (y, _) = product(b, c)
+fn fraction_product(a : UInt64, b : UInt64, c : UInt64, d : UInt64) -> WordPair {
+  let { hi, lo, } = product(a, c)
+  let { hi: x, .. } = product(a, d)
+  let { hi: y, .. } = product(b, c)
   let part = lo + x
   let last = part + y
-  (hi + (part < lo).to_uint64() + (last < part).to_uint64(), last)
+  { hi: hi + (part < lo).to_uint64() + (last < part).to_uint64(), lo: last, }
 }
 
 ///|
 /// Divide by a small positive series index. Each remaining digit has
 /// room for the entire remainder of the preceding division.
 #inline
-fn fraction_divide(hi : UInt64, lo : UInt64, d : UInt64) -> (UInt64, UInt64) {
+fn fraction_divide(hi : UInt64, lo : UInt64, d : UInt64) -> WordPair {
   if hi == 0UL {
-    return (0UL, lo / d)
+    return { hi: 0UL, lo: lo / d, }
   }
   let top = hi / d
   let mid = ((hi - top * d) << 32) | (lo >> 32)
   let next = mid / d
   let last = ((mid - next * d) << 32) | (lo & 0xffffffffUL)
-  (top, (next << 32) | (last / d))
+  { hi: top, lo: (next << 32) | (last / d), }
 }
 
 ///|
@@ -92,21 +87,21 @@ fn binary_log_fraction(sig : UInt64) -> (UInt64, UInt64) {
   let d = (sig >> 1) + (TOP >> 1)
   let a = quotient_significand(n, d)
   let b = quotient_significand(quotient_remainder(n, d, a), d)
-  let (sh, sl) = fraction_product(a, b, a, b)
+  let { hi: sh, lo: sl, } = fraction_product(a, b, a, b)
   let mut ph = a
   let mut pl = b
   let mut sum_h = a
   let mut sum_l = b
   for i = 3UL; (ph | pl) != 0UL; i = i + 2UL {
-    let (h, l) = fraction_product(ph, pl, sh, sl)
+    let { hi: h, lo: l, } = fraction_product(ph, pl, sh, sl)
     ph = h
     pl = l
-    let (x, y) = fraction_divide(h, l, i)
+    let { hi: x, lo: y, } = fraction_divide(h, l, i)
     sum_l += y
     sum_h += x + (sum_l < y).to_uint64()
   }
   // floor(2^127 / ln(2)). Scaling by four is exact since log2(m) < 1.
-  let (h, l) = fraction_product(
+  let { hi: h, lo: l, } = fraction_product(
     sum_h, sum_l, 0xb8aa3b295c17f0bbUL, 0xbe87fed0691d3e88UL,
   )
   ((h << 2) | (l >> 62), l << 2)
@@ -132,7 +127,7 @@ fn binary_log_product(y : Value, x : Value, ctrl : UInt64) -> (UInt64, UInt64) {
       (base + dh, dl)
     }
   }
-  let (hi, lo) = fraction_product(h, l, y.sig, 0UL)
+  let { hi, lo, } = fraction_product(h, l, y.sig, 0UL)
   fraction_round(ctrl, y.neg != (x.exp < 0), y.exp + bits + 1, hi, lo)
 }
 
@@ -146,7 +141,7 @@ fn binary_log_product(y : Value, x : Value, ctrl : UInt64) -> (UInt64, UInt64) {
 /// Positive partial sums are strictly below 1. For negative x each
 /// even term is smaller than the preceding odd term.
 fn binary_exp2m1(x : Value, ctrl : UInt64) -> (UInt64, UInt64) {
-  let (h, l) = fraction_product(
+  let { hi: h, lo: l, } = fraction_product(
     x.sig,
     0UL,
     0xb17217f7d1cf79abUL,
@@ -160,8 +155,8 @@ fn binary_exp2m1(x : Value, ctrl : UInt64) -> (UInt64, UInt64) {
   let mut sum_h = a
   let mut sum_l = b
   for i = 2UL; (th | tl) != 0UL; i = i + 1UL {
-    let (ph, pl) = fraction_product(th, tl, a, b)
-    let (u, v) = fraction_divide(ph, pl, i)
+    let { hi: ph, lo: pl, } = fraction_product(th, tl, a, b)
+    let { hi: u, lo: v, } = fraction_divide(ph, pl, i)
     th = u
     tl = v
     if x.neg && (i & 1UL) == 0UL {
