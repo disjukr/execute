@@ -338,7 +338,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save}={}) {
+  extra,costs,save,inspect}={}) {
   check(["exclusive","shared","checked"].includes(mode),"Invalid memory policy");
   check(Number.isSafeInteger(rounds) && rounds>=0 && rounds<=10000 &&
     [repeats,warmup].every(x=>Number.isSafeInteger(x) && x>=0 && x<=100000) && repeats>0,"Invalid repeat count");
@@ -367,5 +367,6 @@ export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusi
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
     ...compareCycles(rows,windows,{rounds,repeats,warmup}),
     audit:variants.map(id=>audit(module,part,wide,desc,mode,id,windows)),
+    inspection:inspect?.(context),
     native:additional.find(row=>row.native)?.native({rounds,warmup,repeats})};
 }

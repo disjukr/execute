@@ -2,6 +2,7 @@
 import {readFileSync,writeFileSync,mkdirSync} from "node:fs";
 import {parseArgs} from "node:util";
 import {join} from "node:path";
+import {sampleV8} from "./sample-pulmu-v8.mjs";
 import {recordingCompiler} from "./replay-pulmu.mjs";
 import {loopEntries} from "../pulmu/bench/call-loop.mjs";
 import {benchCycles} from "../pulmu/bench/cycle.mjs";
@@ -11,7 +12,7 @@ import {decompose} from "../pulmu/bench/costs.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
   ...Object.fromEntries(["runtime","loop-profile","call-loop","page-loop","lengths","limit","memory","rounds",
-    "repeats","warmup","out","save-wasm","calculation","native"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
+    "repeats","warmup","out","save-wasm","calculation","native","profile-v8","v8-ms"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
   boundaries:{type:"boolean"},help:{type:"boolean"},
 }});
 if (values.help) {
@@ -46,6 +47,16 @@ if (values.help) {
       for (const [name,bytes] of Object.entries(modules))
         writeFileSync(join(dir,name+".wasm"),bytes,{flag:"wx"});
     };
+  }
+  if (values["profile-v8"]) {
+    if (!values.out || options.rounds!==0 || options.warmup!==0 || values.native)
+      throw Error("Use the V8 diagnostic driver separately from timing");
+    const artifacts=new Map(),write=options.save;
+    options.save=group=>{
+      for (const [key,bytes] of Object.entries(group)) artifacts.set(key,bytes);
+      write?.(group);
+    };
+    options.inspect=context=>sampleV8(context,artifacts,values["profile-v8"].split(","),Number(values["v8-ms"]));
   }
   const result=benchCycles(module,read(positionals[0]),options);
   const json=JSON.stringify({sha256,engine:process.versions.v8,arch:process.arch,
