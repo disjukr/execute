@@ -8,9 +8,52 @@ export function captureBodyTimes({session,capturedMs,threads,entries}) {
     threads:threads.filter(t=>t.timings?.length===21).map(({thread,timings:t})=>({
       thread,clock:t[20],tier1:t[1],tier2:t[2],
     })),
+    counts:entries.filter(e=>e.calls!==undefined && (e.tier==="tier1" || e.tier==="tier2"))
+      .map(e=>[e.thread,e.instance,e.tier,e.pc,+e.calls,+e.retired,+e.misses,+e.shortBudget]),
+    blocks:entries.flatMap(e=>(e.blockCounts??[]).map(([offset,size,visits,direction])=>
+      [e.thread,e.bodyId,String((BigInt(e.pc)&-4096n)+BigInt(offset)),size,visits,direction])),
     entries:entries.filter(e=>e.timing && (e.tier==="tier1" || e.tier==="tier2")).map(
       ({thread,tier,instance,image,rva,pc,timing})=>({thread,tier,instance,image,rva,pc,...timing})),
   };
+}
+
+// A sampled call can span many loop iterations. Preserve the independent
+// cumulative counts for the same interval, including the start value of
+// a body whose first timing sample arrives after the interval begins.
+function intervalCounts(end,start) {
+  const id=([thread,index])=>thread+"/"+index;
+  const before=new Map(start?.counts?.map(a=>[id(a),a]));
+  const work=new Map();
+  const site=([thread,,tier,pc])=>[thread,tier,pc].join("/");
+  for (const item of end.counts??[]) {
+    const prior=before.get(id(item));
+    if (prior && site(prior)!==site(item)) throw Error("CPU counter identity changed");
+    const key=site(item);
+    let sum=work.get(key);
+    if (!sum) work.set(key,sum={calls:0,retired:0,misses:0,shortBudget:0});
+    let i=4;
+    for (const k of ["calls","retired","misses","shortBudget"]) {
+      const n=item[i]-(prior?.[i]??0);
+      if (!Number.isSafeInteger(n) || n<0) throw Error("Invalid cumulative "+k);
+      sum[k]+=n;
+      ++i;
+    }
+  }
+  // Only an active Tier 1 instance exposes its observer. Do not fill
+  // gaps for replaced or missing observers from the sampled call data.
+  const previous=new Map(start?.blocks?.map(b=>[b.slice(0,3).join("/"),b]));
+  const blocks=[];
+  for (const item of end.blocks??[]) {
+    const [thread,body,pc,size,total,direction]=item;
+    const earlier=previous.get(item.slice(0,3).join("/"));
+    if (earlier && (size!==earlier[3] || (direction<0)!==(earlier[5]<0))) throw Error("CPU block identity changed");
+    const visits=total-(earlier?.[4]??0);
+    const taken=direction<0?undefined:direction-(earlier?.[5]??0);
+    if (!Number.isSafeInteger(visits) || visits<0 || (taken!==undefined &&
+        (!Number.isSafeInteger(taken) || taken<0 || taken>visits))) throw Error("Invalid block counts");
+    if (visits) blocks.push({thread,body,pc,size,visits,taken});
+  }
+  return {work,blocks};
 }
 
 // Linked calls are sampled at jittered intervals. Estimate the time
@@ -28,6 +71,7 @@ export function bodyTimes(end,start) {
     if (!Number.isSafeInteger(n) || n<0) throw Error("Invalid cumulative "+field);
     return n;
   }
+  const {work,blocks}=intervalCounts(end,start);
   const groups=new Map();
   for (const e of end.entries) {
     const prev=initial.get(key(e));
@@ -63,8 +107,9 @@ export function bodyTimes(end,start) {
     const basis=scale.get(row.thread+"/"+row.tier);
     if (!basis?.ns) continue;
     const corrected=Math.max(0,ns-basis.clockNs*row.samples);
-    entries.push({...row,sampledNs:ns,estimatedMs:corrected*basis.factor,percent:100*corrected/basis.ns});
+    const counts=work.get([row.thread,row.tier,row.pc].join("/"));
+    entries.push({...row,...counts,sampledNs:ns,estimatedMs:corrected*basis.factor,percent:100*corrected/basis.ns});
   }
-  return {fromMs:start?.capturedMs??0,toMs:end.capturedMs,totals,
+  return {fromMs:start?.capturedMs??0,toMs:end.capturedMs,totals,blocks,
     entries:entries.sort((a,b)=>b.estimatedMs-a.estimatedMs)};
 }

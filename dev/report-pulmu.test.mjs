@@ -39,6 +39,25 @@ test("body times isolate measured entries between synchronized thread snapshots"
   assert.throws(()=>bodyTimes(after,before),/identity/);
 });
 
+test("body intervals keep actual work separate from timing samples and active block visits",()=>{
+  const timings=Array(21).fill({calls:10,samples:10,ns:300});
+  timings[20]={samples:10,ns:50};
+  const entry={thread:"x",tier:"tier1",instance:3,pc:"8200",bodyId:41,
+    calls:"101",retired:"16000",shortBudget:"3",misses:"1",blockCounts:[[8,8,2000,1995],[16,3,2,-1]]};
+  const run=({entries,ms})=>runInNewContext("("+captureBodyTimes+")(x)",{
+    x:{session:"s",capturedMs:ms,threads:ms===2?[{thread:"x",timings}]:[],entries}});
+  const start=run({entries:[entry],ms:1});
+  const final={...entry,calls:"106",retired:"16320",shortBudget:"4",
+    timing:{ns:300,samples:1,retired:77},blockCounts:[[8,8,2040,2034],[16,3,3,-1]]};
+  const end=run({entries:[final],ms:2});
+  const {entries:[cost],blocks}=bodyTimes(end,start);
+  assert.deepEqual([cost.samples,cost.calls,cost.retired,cost.misses,cost.shortBudget],[1,5,320,0,1]);
+  assert.deepEqual(blocks.map(b=>[b.pc,b.size,b.visits,b.taken]),[["8200",8,40,39],["8208",3,1,undefined]]);
+  assert.throws(()=>bodyTimes(run({entries:[{...final,calls:"90"}],ms:2}),start),/cumulative calls/);
+  assert.throws(()=>bodyTimes(run({entries:[{...final,blockCounts:[[8,8,2000,1996]]}],ms:2}),start),/block counts/);
+  assert.throws(()=>bodyTimes(run({entries:[{...final,pc:"8192"}],ms:2}),start),/counter identity/);
+});
+
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(),"pulmu-report-"));
   t.after(() => rmSync(root,{recursive:true,force:true}));
