@@ -1696,13 +1696,15 @@ pub fn emit(
               comparison_tail=traced,
             )
             is Some((until, plan)) {
-            single_reads += c.fp_expression(
+            let (saved_reads, removed) = c.fp_expression(
               plan,
               depth,
               block.steps,
               fragment.start,
               field_copies,
             )
+            single_reads += saved_reads
+            dead_stores += removed
             x87_groups += 1
             x87_steps += until - i
             single_groups += 1

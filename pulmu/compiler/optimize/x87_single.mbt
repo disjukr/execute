@@ -569,6 +569,39 @@ pub fn single_reads(
 }
 
 ///|
+/// Every binary32 value accepted by the expression is a finite
+/// normal word or signed zero. Its immediately forwarded reload
+/// cannot take a numerical exit. Keep both stores if any other
+/// input, conversion or calculation could need an intermediate
+/// checkpoint. In particular a second load can form a read group
+/// which no longer uses the first store's local.
+pub fn SingleExpression::overwritten_word(
+  plan : SingleExpression,
+  k : Int32,
+  location : (@ir.Step, Int32) -> Int32?,
+) -> Bool {
+  guard k + 1 < plan.stages.length() else { return false }
+  let first = plan.stages[k]
+  let next = plan.stages[k + 1]
+  guard first.exit is Write(a, @fp.F32, _) &&
+    next.exit is Write(b, @fp.F32, _) &&
+    location(first.last, a) is Some(offset) &&
+    location(next.last, b) == Some(offset) else {
+    return false
+  }
+  let mut forwarded = false
+  for i = first.limit; i < next.limit; i = i + 1 {
+    match plan.values[i] {
+      Sign(_, _) | Number(_) => ()
+      Memory(step, id, @fp.F32) if !forwarded &&
+        location(step, id) == Some(offset) => forwarded = true
+      _ => return false
+    }
+  }
+  true
+}
+
+///|
 /// A transfer or comparison need not narrow its inputs to binary32.
 /// Every signed dword is exact in binary64. Restrict this representation
 /// to expressions with no rounded result, including intermediate stores.

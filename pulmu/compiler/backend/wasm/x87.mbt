@@ -165,6 +165,7 @@ fn Code::fp_memory(
   format : Int32,
   write : Bool,
   prior~ : (Int32, Int32)? = None,
+  overwritten~ : Bool = false,
 ) -> Unit {
   let width = match format {
     @fp.I16 => 2
@@ -175,6 +176,22 @@ fn Code::fp_memory(
   c.set(c.slot(FP_ADDRESS))
   c.pinned = false
   if c.outline {
+    if overwritten {
+      // Only a live, writable, non-code stack page may hide the
+      // first store. The next stage forwards its exact word and
+      // overwrites all four bytes within the prepaid block budget.
+      // The ordinary arm must still report this store's own fault
+      // or executable alias at its original checkpoint.
+      c.raw(b"\x02\x40\x02\x40")
+      c.field_pointer()
+      c.op(0x1a)
+      c.lit(0UL)
+      c.set(ALIAS)
+      c.raw(b"\x0c\x01\x0b")
+      c.move_call(FP_ADDRESS, 4, Some(FP_BITS), ALIAS, 1, indexed=false)
+      c.op(0x0b)
+      return
+    }
     let word = if width == 4 && c.stack_word_offset(step, id) is Some(at) {
       let forwarded = if prior is Some((offset, value)) && offset == at {
         Some(value)
@@ -1160,12 +1177,13 @@ fn Code::fp_expression(
   steps : Array[@ir.Step],
   start : Int32,
   copies : RegionValues?,
-) -> Int32 {
+) -> (Int32, Int32) {
   // A preceding fragment's single-page proof describes its own IR
   // pointers. A split repair must validate both pages of each operand.
   c.single_page = None
   let double = plan.double_transfers()
   let mut shared_reads = 0
+  let mut dead = 0
   c.held = false
   c.vector_count = 0
   let last = plan.stages.length() - 1
@@ -1255,6 +1273,17 @@ fn Code::fp_expression(
         memory = Some(FP_ADDRESS)
       }
     }
+    let overwritten = c.outline &&
+      c.low_index() &&
+      c.stack_fields is Some(_) &&
+      !c.batch &&
+      !@ir.x87_observation() &&
+      !double &&
+      k < last &&
+      plan.overwritten_word(k, (s, id) => c.stack_word_offset(s, id))
+    if overwritten {
+      dead += 1
+    }
     first = stage.limit
     match stage.exit {
       WriteConstant(addr, fmt, k) => {
@@ -1277,7 +1306,7 @@ fn Code::fp_expression(
           c.value(FP_VALUE + id)
         }
         c.set(c.slot(FP_BITS))
-        c.fp_memory(stage.last, addr, fmt, true)
+        c.fp_memory(stage.last, addr, fmt, true, overwritten~)
         memory = Some(FP_ADDRESS)
       }
       Test(left, right, integer) => {
@@ -1336,5 +1365,5 @@ fn Code::fp_expression(
   }
   c.replay(depth + 1, expression=true)
   c.op(0x0b)
-  shared_reads
+  (shared_reads, dead)
 }
