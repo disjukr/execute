@@ -3120,6 +3120,20 @@ static unsigned transfer_file(unsigned service, uint64_t handle, uint64_t buffer
     return !error;
 }
 
+/* Exclude nested guest execution from a service and charge reentrant
+ * services once. Both native and compatibility gates use this interval. */
+static double begin_service_clock(void)
+{
+    if (!active->trace_pulmu || active->service_depth++) return 0;
+    return pulmu_clock() - active->cpu_ms;
+}
+
+static void end_service_clock(double begin)
+{
+    if (active->trace_pulmu && !--active->service_depth)
+        active->service_ms += pulmu_clock() - active->cpu_ms - begin;
+}
+
 static int wow64_leaf_call(unsigned cleanup)
 {
     const unsigned service=(uint32_t)regs.gpr[0];
@@ -3854,7 +3868,12 @@ resume:
         unhandled_memory_fault();
     if (regs.is_compat && breakpoint_opcode==0xcc && active->wow_leaf_gate) {
         const uint64_t cleanup=regs.rip-1-active->wow_leaf_gate;
-        if (cleanup<=20 && !(cleanup&3)) return wow64_leaf_call((unsigned)cleanup);
+        if (cleanup<=20 && !(cleanup&3)) {
+            const double begin=begin_service_clock();
+            const int result=wow64_leaf_call((unsigned)cleanup);
+            end_service_clock(begin);
+            return result;
+        }
     }
     slot = regs.rip - 1 - gates;
     if (slot == 0) {
@@ -3883,10 +3902,7 @@ dispatch_service:;
             regs.gpr[1]<(uint32_t)-12 && (uint32_t)regs.gpr[2])
             return STEP_WAIT_SINGLE;
     }
-    /* A service can call guest code which dispatches more services.
-     * Charge only the outer invocation and exclude reentrant CPU time. */
-    const int trace_service = active->trace_pulmu && !active->service_depth++;
-    const double service_start = trace_service ? pulmu_clock() - active->cpu_ms : 0;
+    const double service_start=begin_service_clock();
     if (wow64_leaf[service]) {
         regs.gpr[0]=wine_leaf(service,regs.gpr[1],regs.gpr[2],regs.gpr[8],regs.gpr[9]);
     } else switch (service) {
@@ -4822,10 +4838,7 @@ dispatch_service:;
     /* A verified non-callback gate can resume without a round trip
      * through JS. Never hold pins or a CPU across Wine (including waits).
      * Recheck mappings and debit the original scheduling quantum. */
-    if (active->trace_pulmu) {
-        --active->service_depth;
-        if (trace_service) active->service_ms += pulmu_clock() - active->cpu_ms - service_start;
-    }
+    end_service_clock(service_start);
     if (resume_leaf && active->icount - start < quantum) goto resume;
     return 0;
 }

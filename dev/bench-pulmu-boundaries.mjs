@@ -11,13 +11,14 @@ import { runInNewContext, runInThisContext } from "node:vm";
 const {values}=parseArgs({options:{
   runtime:{type:"string"},work:{type:"string"},rounds:{type:"string"},
   calls:{type:"string"},isa:{type:"string"},trace:{type:"boolean"},
-  help:{type:"boolean"},reverse:{type:"boolean"},out:{type:"string"},
+  help:{type:"boolean"},verify:{type:"boolean"},reverse:{type:"boolean"},out:{type:"string"},
 }});
 if (values.help) {
-  console.log("node dev/bench-pulmu-boundaries.mjs --runtime DIR [--calls N] [--rounds N] [--isa i386|amd64] [--trace] [--reverse] [--work DIR] [--out FILE]");
+  console.log("node dev/bench-pulmu-boundaries.mjs --runtime DIR [--calls N] [--rounds N] [--isa i386|amd64] [--trace|--verify] [--reverse] [--work DIR] [--out FILE]");
   process.exit(0);
 }
-const rounds=Number(values.rounds??12), calls=Number(values.calls??120000);
+const rounds=Number(values.rounds??(values.verify?2:12));
+const calls=Number(values.calls??(values.verify?6000:120000));
 if (!values.runtime || ![rounds,calls].every(n=>Number.isSafeInteger(n)&&n>0) ||
     rounds>1000 || calls>0x7fffffff || (values.isa&&!["i386","amd64"].includes(values.isa)))
   throw Error("Supply a runtime, a valid ISA and positive bounded integer counts");
@@ -197,7 +198,7 @@ async function bench(wide) {
   const execution={attach(value){core=value;},beginMapping:empty,endMapping:empty,acquire:empty,
     release:empty,checkpoint:empty};
   const jit={hasNotifications:()=>false};
-  let prev,index=0,finished=false;
+  let prev,index=0,finished=false,ticks=0,steps=0;
   const times=[],phases=[];
   function mark(bytes) {
     const now=performance.now();
@@ -206,7 +207,7 @@ async function bench(wide) {
     const id=bytes[0];
     assert.equal(id,order[index]??255);
     const counters=[Number(core.builtinLeafCalls()),Number(core.pulmuLeafReturns()),
-      Number(core.threadCycles()),...(values.trace?[core.cpuMs(),core.serviceMs()]:[])];
+      Number(core.threadCycles()),...(values.verify||values.trace?[core.cpuMs(),core.serviceMs()]:[]),...(values.verify?[steps]:[])];
     if(prev) {
       const row=times.at(-1);
       row[lanes[prev.id]]=1e6*(now-prev.now)/calls;
@@ -228,14 +229,36 @@ async function bench(wide) {
     throw Error("Unexpected boundary fixture request "+op);
   }
   const getI386Imports=()=>runInNewContext(read("wow64-imports.js")+"\nwow64Imports");
-  const timing={bindCycles:empty,pause:empty,elapsed:()=>performance.now(),
-    resume(){if(values.trace)core.tracePulmu();}};
+  const timing={bindCycles:empty,pause:empty,
+    elapsed:()=>values.verify?++ticks:performance.now(),
+    resume(){
+      if(values.trace||values.verify) core.tracePulmu();
+      // Verification drives the ordinary worker step until the final
+      // marker. A deterministic clock charges one tick per service.
+      if(values.verify) while(!finished) {
+        ++steps;
+        assert.equal(core.step(),0);
+      }
+    }};
   const result=await run(processModule,exe,mark,{libraries,execution,request,jit,timing,getI386Imports,systemDllPaths:true});
   assert.equal(result,42);
   assert.equal(index,order.length);
   assert(finished);
   const rows=times.slice(2);
   assert(rows.every(row=>lanes.every(id=>Number.isFinite(row[id]))));
+  if(values.verify) {
+    const samples=phases.slice(2);
+    for(const row of samples) {
+      for(const name of wide?["size"]:["pid","heap","size"]) {
+        const plain=name==="size"?row.dll3:row.dll;
+        // The marker is in the same service on both intervals.
+        assert.equal(row[name][4]-plain[4],calls,name+" service accounting");
+      }
+    }
+    const fields=["amd64LeafCalls","fastReturns","threadCycles","cpuTicks","serviceTicks","steps"];
+    console.log(wide?"AMD64":"i386",fields,samples[0]);
+    return {fields,samples};
+  }
   const median=a=>{const v=a.toSorted((x,y)=>x-y);return (v[v.length>>1]+v[(v.length-1)>>1])/2;};
   const stats=a=>{const mid=median(a);return [mid,median(a.map(v=>Math.abs(v-mid)))].map(x=>+x.toFixed(2));};
   const valuesFor=key=>rows.map(row=>row[key]);
@@ -253,7 +276,7 @@ async function bench(wide) {
     fields:["amd64LeafCalls","fastReturns","threadCycles",...(values.trace?["cpuMs","serviceMs"]:[])],
     counters:phases.slice(2)};
 }
-const result={runtime:values.runtime,rounds,calls,reverse:!!values.reverse,trace:!!values.trace};
+const result={runtime:values.runtime,verify:!!values.verify,rounds,calls,reverse:!!values.reverse,trace:!!values.trace};
 for(const wide of [false,true]) {
   const name=wide?"amd64":"i386";
   if(!values.isa || values.isa===name) result[name]=await bench(wide);
