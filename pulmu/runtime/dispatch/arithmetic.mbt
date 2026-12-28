@@ -17,7 +17,14 @@ pub fn calculate(
 ) -> UInt64 {
   let desc = if code < 0 { code.lnot() } else { code }
   if (desc & 16384) == 0 {
-    let (lo, hi, route) = @fp.x87(desc, x, xh, y, yh, ctrl)
+    let op = desc & 31
+    let (lo, hi, route) = if op == @fp.LOG ||
+      op == @fp.LOG1P ||
+      op == @fp.EXP2M1 {
+      power_result(desc, x, xh, y, yh, ctrl)
+    } else {
+      @fp.x87(desc, x, xh, y, yh, ctrl)
+    }
     if plan.trace {
       floating.desc = desc
       floating.route = route
