@@ -5,14 +5,15 @@ import {join} from "node:path";
 import {recordingCompiler} from "./replay-pulmu.mjs";
 import {loopEntries} from "../pulmu/bench/call-loop.mjs";
 import {benchCycles} from "../pulmu/bench/cycle.mjs";
+import {calculation} from "../pulmu/bench/calculation.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
   ...Object.fromEntries(["runtime","loop-profile","call-loop","lengths","limit","memory","rounds",
-    "repeats","warmup","out","save-wasm"].map(key=>[key,{type:"string"}])),help:{type:"boolean"},
+    "repeats","warmup","out","save-wasm","calculation"].map(key=>[key,{type:"string"}])),help:{type:"boolean"},
 }});
 if (values.help) {
   console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR --lengths N[,N...] "+
-    "[--loop-profile FILE --call-loop HEAD,SITE] [--limit TRIPS] [--memory exclusive|shared|checked] "+
+    "[--loop-profile FILE --call-loop HEAD,SITE] [--calculation plane|scan] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--save-wasm NEW_DIR] RECORDING\n"+
     "Without a loop profile, train the path on one Tier 1 pass. Times are ns per complete cycle.\n"+
     "Keep recordings and generated modules private.");
@@ -29,6 +30,7 @@ if (values.help) {
   const options={groups,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
   for (const key of ["rounds","repeats","warmup","limit"]) if (values[key]!==undefined)
     options[key]=Number(values[key]);
+  if (values.calculation) options.extra=calculation(values.calculation);
   const dir=values["save-wasm"];
   if (dir) {
     mkdirSync(dir);
@@ -39,7 +41,7 @@ if (values.help) {
   }
   const result=benchCycles(module,read(positionals[0]),options);
   const json=JSON.stringify({sha256,engine:process.versions.v8,arch:process.arch,
-    options:{...options,groups:undefined},...result},null,2)+"\n";
+    options:{...options,groups:undefined,calculation:values.calculation},...result},null,2)+"\n";
   if (values.out) writeFileSync(values.out,json);
   else process.stdout.write(json);
 }
