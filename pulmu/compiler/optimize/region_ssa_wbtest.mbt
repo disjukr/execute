@@ -91,6 +91,49 @@ test "numbering cannot reuse an address produced on just one incoming edge" {
 }
 
 ///|
+test "memory forwarding keeps disjoint stores but rejects partial and page aliases" {
+  for mode in [false, true] {
+    let first = ssa_block(0UL, b"\xd9\x46\x04\xeb\x0b", [16UL], long_mode=mode)
+    let last = ssa_block(32UL, b"\xd9\x46\x04", [], long_mode=mode)
+    fn proof(bytes : Bytes) -> ReadProof {
+      let writes = ssa_block(16UL, bytes, [32UL], long_mode=mode)
+      let reads = field_plan([first, writes, last]).unwrap()
+      reads[32UL].proof
+    }
+    // Offsets 0..3 and 8..11 are adjacent. A different guest page
+    // can refer to exactly the same four bytes in physical memory.
+    assert_true(proof(b"\x89\x16\xeb\x0c") is Unchanged)
+    assert_true(proof(b"\x89\x56\x08\xeb\x0b") is Unchanged)
+    assert_true(proof(b"\x89\x56\x01\xeb\x0b") is Recheck)
+    assert_true(proof(b"\x89\x56\x04\xeb\x0b") is Recheck)
+    assert_true(proof(b"\x89\x56\x07\xeb\x0b") is Recheck)
+    assert_true(proof(b"\x89\x96\x04\x10\x00\x00\xeb\x08") is Recheck)
+    assert_true(proof(b"\x89\x57\x04\xeb\x0b") is Recheck)
+  }
+}
+
+///|
+test "a write on just one incoming edge can kill the value without killing its address" {
+  let first = ssa_block(0UL, b"\xd9\x46\x04\x75\x0b", [5UL, 16UL])
+  let left = ssa_block(5UL, b"\xeb\x19", [32UL])
+  let last = ssa_block(32UL, b"\xd9\x46\x04", [])
+  for
+    (byte, reuse) in [
+      (b"\x89\x56\x08\xeb\x0b", true),
+      (b"\x89\x56\x06\xeb\x0b", false),
+    ] {
+    let right = ssa_block(16UL, byte, [32UL])
+    let uses = field_plan([first, left, right, last]).unwrap()
+    assert_eq(uses[0UL].slot, uses[32UL].slot)
+    assert_eq(uses[32UL].proof is Unchanged, reuse)
+  }
+  let span = ReadProof::StackRange(9, 13)
+  assert_true(span.join(Unchanged) is StackRange(9, 13))
+  assert_true(span.join(StackRange(2, 6)) is StackRange(2, 13))
+  assert_true(span.join(Recheck) is Recheck)
+}
+
+///|
 test "region SSA shares one updated index between a checked comparison and an array address" {
   for mode in [false, true] {
     let blocks = [

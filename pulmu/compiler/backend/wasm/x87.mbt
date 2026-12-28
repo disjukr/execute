@@ -1057,7 +1057,7 @@ fn Code::fp_read_pairs(
   limit : Int32,
   pointer : Int32,
   copies : RegionValues?,
-) -> Map[Int32, (Int32, Int32)]? {
+) -> Map[Int32, (Int32, Int32, Int32)]? {
   guard c.stack_fields is Some(_) &&
     c.outline &&
     c.low_index() &&
@@ -1065,7 +1065,7 @@ fn Code::fp_read_pairs(
     return None
   }
   let ranges : Array[(Int32, Int32, Int32, UInt64)] = []
-  let loads : Map[Int32, (Int32, Int32)] = Map([])
+  let loads : Map[Int32, (Int32, Int32, Int32)] = Map([])
   let mut count = 0
   for i = first; i < limit; i = i + 1 {
     guard values[i] is Memory(s, a, fmt) else { continue }
@@ -1094,32 +1094,56 @@ fn Code::fp_read_pairs(
       group = ranges.length()
       ranges.push((base, d, d + 4, s.pc))
     }
-    loads[i] = (group, d)
+    loads[i] = (group, d, -1)
     count += 1
   }
   guard ranges.length() == 2 && count >= 4 else { return None }
+  let mut reused = 0
   c.raw(b"\x02\x40\x02\x40")
   for i, (reg, low, high, pc) in ranges {
-    if !c.reuse_address(copies, pc) {
-      c.value(reg)
-      if low != 0 {
-        c.lit(low.to_int64().reinterpret_as_uint64())
-        c.op(0x7c)
-      }
-      c.raw(b"\xa7\xad")
-    }
-    c.set(MOVE_ADDRESS)
     let slot = c.slot(pointer + i)
-    c.indexed_span(high - low, slot)
+    if copies is Some(state) && c.reuse_range(state, i, loads, values) {
+      reused = reused | (1 << i)
+    } else {
+      if !c.reuse_address(copies, pc) {
+        c.value(reg)
+        if low != 0 {
+          c.lit(low.to_int64().reinterpret_as_uint64())
+          c.op(0x7c)
+        }
+        c.raw(b"\xa7\xad")
+      }
+      c.set(MOVE_ADDRESS)
+      c.indexed_span(high - low, slot)
+    }
     c.set(slot)
   }
   c.raw(b"\x0c\x01\x0b")
   c.lit(0UL)
   c.set(c.slot(pointer))
   c.op(0x0b)
+  let leaders = [-1, -1]
   for i = first; i < limit; i = i + 1 {
-    if loads.get(i) is Some((g, d)) {
-      loads[i] = (pointer + g, d - ranges[g].1)
+    if loads.get(i) is Some((g, d, _)) {
+      let mut saved = -1
+      if copies is Some(state) &&
+        values[i] is Memory(s, _, _) &&
+        state.uses.get(s.pc) is Some(access) {
+        if (reused & (1 << g)) != 0 {
+          saved = access.slot
+        } else if access.capture && access.proof is Unchanged {
+          let extent = ranges[g].2 - ranges[g].1
+          leaders[g] = c.save_range(
+            state,
+            pointer,
+            g,
+            extent,
+            access.slot,
+            leaders[g],
+          )
+        }
+      }
+      loads[i] = (pointer + g, d - ranges[g].1, saved)
     }
   }
   Some(loads)
@@ -1192,7 +1216,7 @@ fn Code::fp_expression(
         Some(addresses) => addresses.get(i)
         None => None
       }
-      if pair is Some((span, offset)) && v is Memory(step, addr, _) {
+      if pair is Some((span, offset, cached)) && v is Memory(step, addr, _) {
         if !c.reuse_address(copies, step.pc) {
           c.fp_address(step, addr)
           c.save_address(copies, step.pc)
@@ -1203,9 +1227,19 @@ fn Code::fp_expression(
         c.raw(b"\x50\x04\x40")
         c.move_call(FP_ADDRESS, 4, None, FP_VALUE + i, 1, indexed=false)
         c.op(0x05)
-        c.scalar_load(span, offset, 4)
+        if cached >= 0 {
+          c.get(READ_COPY + cached)
+        } else {
+          c.scalar_load(span, offset, 4)
+        }
         c.set(c.slot(FP_VALUE + i))
         c.op(0x0b)
+        if copies is Some(state) &&
+          state.uses.get(step.pc)
+          is Some({ slot, capture: true, proof: Unchanged, }) {
+          c.value(FP_VALUE + i)
+          c.set(READ_COPY + slot)
+        }
         loaded = i
       } else if i > loaded &&
         c.short_access &&

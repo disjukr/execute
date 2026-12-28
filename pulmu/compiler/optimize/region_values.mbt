@@ -115,16 +115,101 @@ fn ValueNumbers::field(
 pub const REGION_COPIES = 8
 
 ///|
-pub(all) struct RegionAccess {
-  slot : Int32
-  capture : Bool
+/// A matching virtual address alone only authorizes Recheck.
+/// A stack write needs a physical comparison on the leased arm.
+#derive(Eq)
+pub(all) enum ReadProof {
+  Recheck
+  Unchanged
+  StackRange(Int32, Int32)
 }
 
 ///|
-#derive(Eq)
+pub(all) struct RegionAccess {
+  slot : Int32
+  capture : Bool
+  proof : ReadProof
+}
+
+///|
 priv struct AvailableField {
   pc : UInt64
   block : Int32
+  proof : ReadProof
+}
+
+///|
+/// Even two different virtual pages can name one physical page.
+/// Equal affine bases give a conservative test in the invariant
+/// page offset. Check both directions, including wrapped offsets.
+fn FieldAddress::disjoint(
+  a : FieldAddress,
+  b : FieldAddress,
+  bytes : Int32,
+) -> Bool {
+  a.base == b.base &&
+  a.index == b.index &&
+  a.scale == b.scale &&
+  a.mask == b.mask &&
+  a.segment == b.segment &&
+  ((a.displacement - b.displacement) & 4095UL) >= bytes.to_uint64() &&
+  ((b.displacement - a.displacement) & 4095UL) >= 4UL
+}
+
+///|
+/// Walk only intervening stores. At most eight live copies reach
+/// generated code. Keep an unavailable read's address number intact.
+fn ValueNumbers::write_field(
+  v : ValueNumbers,
+  item : RegionStep,
+  step : @ir.Step,
+  store : @ir.Store,
+  stack : ((@ir.Step, Int32, Int32) -> Int32?)?,
+  available : Map[FieldAddress, AvailableField],
+) -> Unit {
+  let span = match stack {
+    Some(resolve) => word_store(step, store, resolve)
+    None => None
+  }
+  let dst = if span is None &&
+    store.address >= @ir.SLOTS &&
+    step.nodes[store.address - @ir.SLOTS] is Check(a, _, _, true) {
+    v
+    .field(item, step, a)
+    .map(field => {
+      ..field,
+      displacement: (field.displacement + store.offset.to_uint64()) & field.mask,
+    })
+  } else {
+    None
+  }
+  for address, origin in available {
+    if origin.proof is Recheck ||
+      (dst is Some(other) && address.disjoint(other, store.bytes)) {
+      continue
+    }
+    let proof = match span {
+      Some(at) => {
+        let end = at + store.bytes
+        origin.proof.join(StackRange(at, end))
+      }
+      None => ReadProof::Recheck
+    }
+    available[address] = { ..origin, proof, }
+  }
+}
+
+///|
+/// All paths reaching a use must agree about the range's origin.
+/// Different intervening writes can share a guard for their union.
+/// An ambiguous store kills the read proof, preserving the address.
+fn ReadProof::join(a : ReadProof, b : ReadProof) -> ReadProof {
+  match (a, b) {
+    (Recheck, _) | (_, Recheck) => Recheck
+    (Unchanged, _) => b
+    (_, Unchanged) => a
+    (StackRange(l, h), StackRange(x, y)) => StackRange(l.min(x), h.max(y))
+  }
 }
 
 ///|
@@ -144,10 +229,19 @@ fn RegionGraph::available_fields(
   }
   let common = Map([])
   for address, field in fields {
+    let mut proof = field.proof
     if parents.all(p => {
-        defined.get(p) is Some(arm) && arm.get(address) == Some(field)
+        if defined.get(p) is Some(arm) &&
+          arm.get(address) is Some(other) &&
+          other.pc == field.pc &&
+          other.block == field.block {
+          proof = proof.join(other.proof)
+          true
+        } else {
+          false
+        }
       }) {
-      common[address] = field
+      common[address] = { ..field, proof, }
     }
   }
   common
@@ -161,6 +255,7 @@ fn RegionGraph::repeated_fields(
   g : RegionGraph,
   candidates : Map[UInt64, Bool],
   blocks : Array[@cfg.Block],
+  stack : ((@ir.Step, Int32, Int32) -> Int32?)?,
 ) -> Map[UInt64, RegionAccess]? {
   guard blocks.length() >= 2 && blocks.length() <= 64 else { return None }
   guard candidates.length() >= 2 && candidates.length() <= 128 else {
@@ -203,15 +298,27 @@ fn RegionGraph::repeated_fields(
                   None if next < REGION_COPIES => {
                     let slot = next
                     next += 1
-                    uses[origin.pc] = { slot, capture: true, }
+                    uses[origin.pc] = { slot, capture: true, proof: Recheck, }
                     slot
                   }
                   _ => continue
                 }
-                uses[original.pc] = { slot, capture: false, }
+                if !(origin.proof is Recheck) {
+                  uses[origin.pc] = { slot, capture: true, proof: Unchanged, }
+                }
+                uses[original.pc] = {
+                  slot,
+                  capture: false,
+                  proof: origin.proof,
+                }
               }
               Some(_) => ()
-              None => available[address] = { pc: original.pc, block, }
+              None =>
+                available[address] = {
+                  pc: original.pc,
+                  block,
+                  proof: Unchanged,
+                }
             }
           }
         }
@@ -227,6 +334,18 @@ fn RegionGraph::repeated_fields(
         s.nodes.any(n => n is Assist(_, _, _, _, _, _, _)) {
         available.clear()
         continue
+      }
+      // A grouped store's actual effect can cover several guest
+      // writes. Use the checked width and offset from the emitted IR.
+      if !available.is_empty() && !s.stores.is_empty() {
+        let effect = if item.after.retired == item.before.retired + 1 {
+          blocks[block].steps[item.before.retired]
+        } else {
+          s
+        }
+        for store in effect.stores {
+          v.write_field(item, effect, store, stack, available)
+        }
       }
       for (slot, id) in s.writes {
         if slot < @ir.PC {

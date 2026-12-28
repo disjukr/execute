@@ -285,7 +285,7 @@ pub fn optimize_region(
     input_flags = input_flags || used[slot]
   }
   let fields = if field_sites is Some(sites) {
-    graph.repeated_fields(sites, blocks)
+    graph.repeated_fields(sites, blocks, stack_slot)
   } else {
     None
   }

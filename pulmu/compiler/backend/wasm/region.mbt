@@ -2115,6 +2115,8 @@ pub fn emit(
   }
   if measure is Some(mark) && field_copies is Some(saved) {
     mark(103, saved.addresses)
+    mark(104, saved.reads)
+    mark(105, saved.guards)
   }
   if measure is Some(mark) && c.recipes is Some(cases) {
     mark(101, cases.length())
