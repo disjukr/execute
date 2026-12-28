@@ -46,6 +46,21 @@
 - [컴파일 워커 검사](../lib/tests/pulmu-workers.mjs)에서 `compiler inputs require`는 확인된 코드 창, 누락과 재전송을, `baseline subscribers share`는 서로 다른 구독자의 시작점과 ABI를 검사한다. `busy compilers`는 준비 통지를 기다리지 않는 워커의 수명, `guest pressure`와 `a compiler cap`은 스레드 생성·종료와 동시성 제한을 다룬다.
 - [실제 게임 비교](../dev/bench-cpu.mjs)에서는 같은 초기 프로필로 순서를 바꾼다. 별도 추적에서 워커별 대기와 전송, CPU별로 설치한 본문과 최초 완료한 명령을 확인한다. 대기·컴파일 비용에는 동시 작업이 포함되며 설치 후 사용하지 않은 바이트는 본문마다 한 번만 센다.
 
+## 같은 계산의 순환당 시간
+
+[순환 비교](../dev/bench-pulmu-cycle.mjs)는 한 구간의 전체 PC 기록을 먼저 참조 실행기로 확인한다. 다음은 로컬 입력을 사용한 예다. 게임 빌드가 바뀌면 기록에서 해당 주소와 순환 길이를 다시 찾는다.
+
+```sh
+node dev/bench-pulmu-cycle.mjs --runtime DIR --loop-profile TRACE --call-loop 0x9cc130,0x9cec2b --lengths 58,79 --calculation plane --rounds 0 --limit 1 A01.json
+node dev/bench-pulmu-cycle.mjs --runtime DIR --lengths 7 --calculation scan SCAN.json
+node dev/bench-pulmu-cycle.mjs --runtime DIR --page-loop 0xec4c50 --lengths 155 --calculation stereo STEREO.json
+```
+
+- `--limit 1`은 각 순환의 끝에서 스택의 비활성 셀까지 포함한 전체 프레임과 모든 페이지를 확인한다. 지정을 생략하면 같은 진입점까지의 연속 순환을 최대 128개씩 묶는다. 진행 중 외부 쓰기는 허용하지 않는다. 계산의 가정이나 메모리 검증이 실패하면 중단한다.
+- `--rounds 42 --warmup 768 --repeats 256`으로 준비된 호출과 실제 디스패처를 교대해 비교한다. `timings[].ns`는 유용한 순환 하나당 시간이다. `audit`은 시간 측정 후 별도 실행에서 집계한 처리 티어와 완료 명령 수다. `--save-wasm NEW_DIR`은 진단용 모듈을 새 디렉터리에 쓴다. 기록과 생성한 코드는 로컬에만 둔다.
+- [독립 계산](bench/calculation.mjs)은 참조 결과를 생성 코드에 넣지 않는다. 모든 입력의 주소 범위를 검증하고 같은 값과 분기, 동일한 메모리 결과를 요구한다. 정상 경로에 한정하므로 이 실행 속도를 제품에서 보장할 수 있는 상한으로 사용하지 않는다.
+- 선택적으로 `zig cc -std=c11 -O3 -ffp-contract=off -fno-fast-math pulmu/bench/calculation.c -o build/cycle.exe`로 로컬 네이티브 대조군을 만들고 `--native build/cycle.exe`를 지정한다. little-endian x64에서 직접 빌드한 실행 파일만 사용한다. 같은 입력과 기대 상태를 별도 프로세스에 전달한다. `native.ns`는 입력 전달·복원과 결과 비교를 제외한 시간이다.
+
 ## 원본에 포함된 동작
 
 원본 파일은 `src/x64`를 기준으로 표시한다. 공통 모듈은 [빌드 코드](runtime/dispatch/build.mjs)에서 생성한다. 실행 중 이전 인터프리터를 호출하지 않는다.
