@@ -5,7 +5,7 @@ import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {test} from "node:test";
 import {runInNewContext} from "node:vm";
-import {measurementOptions,openingScene,puzzlePosition} from "./helltaker-frames.mjs";
+import {installPuzzleKeys,measurementOptions,movementTimes,openingScene,puzzlePosition} from "./helltaker-frames.mjs";
 import {launchOrder,parseEngine,prepareEngine,profileCompiler,promotionPolicy,replayWorker} from "./bench-cpu.mjs";
 import {summarizeRounds} from "./bench-helltaker.mjs";
 
@@ -26,6 +26,35 @@ test("changing a game renderer, audio DLL, or the packaged desktop invalidates t
     hash=identity();
     assert.equal(identity(),hash);
   }
+});
+
+test("puzzle input uses presentation time and keeps verification distinct from the next frame",()=>{
+  let now=15;
+  const handlers={},window={gameFrames:[10],addEventListener:(name,cb,capture)=>{
+    assert.equal(capture,true);
+    handlers[name]=cb;
+  }};
+  runInNewContext("("+installPuzzleKeys+")()",{window,performance:{now:()=>now}});
+  handlers.keydown({code:"Enter"});
+  handlers.keydown({code:"ArrowLeft",repeat:true});
+  for (const code of ["ArrowLeft","ArrowDown"]) {
+    handlers.keydown({code});
+    window.gameFrames.push(now+3,now+8);
+    now+=10;
+    handlers.keyup({code});
+    window.gameFrames.push(now+6);
+    now+=10;
+  }
+  const result={boardFrame:1,leftFrame:4,downFrame:7};
+  const {puzzleKeys:keys,gameFrames:frames}=window;
+  assert.equal(keys.length,4);
+  assert.deepEqual(movementTimes(result,keys,frames),{
+    leftInputMs:15,leftInputFrame:1,leftReleaseMs:25,leftReleaseFrame:3,leftNextFrameMs:18,
+    downInputMs:35,downInputFrame:4,downReleaseMs:45,downReleaseFrame:6,downNextFrameMs:38,
+  });
+  assert.throws(()=>movementTimes(result,keys.slice(1),frames),/ArrowLeft/);
+  assert.throws(()=>movementTimes({...result,leftFrame:5},keys,frames),/ArrowDown/);
+  assert.throws(()=>movementTimes(result,keys,frames.slice(1)),/ArrowLeft/);
 });
 
 test("application comparisons separate the model under test from automatic promotion",()=>{

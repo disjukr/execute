@@ -78,6 +78,39 @@ export function puzzlePosition(data,width,height) {
   if (tile>=0) return tiles[tile][2];
 }
 
+// Keep input timestamps on the same clock as gameFrames without a CDP
+// round trip on either side of a key press. The tile scan confirms a
+// result after the hold and settle interval, not its first visible frame.
+export function installPuzzleKeys() {
+  window.puzzleKeys=[];
+  for (const type of ["keydown","keyup"])
+    window.addEventListener(type,e=>{
+      if ((e.code==="ArrowLeft" || e.code==="ArrowDown") && !e.repeat)
+        window.puzzleKeys.push({type,code:e.code,ms:performance.now(),count:window.gameFrames.length});
+    },true);
+}
+
+export function movementTimes(result,keys,frames) {
+  const times={};
+  let previous=result.boardFrame;
+  for (const [i,name] of ["left","down"].entries()) {
+    const press=keys[2*i],release=keys[2*i+1];
+    const code=i?"ArrowDown":"ArrowLeft",confirmed=result[name+"Frame"];
+    if (press?.type!=="keydown" || release?.type!=="keyup" || press.code!==code || release.code!==code ||
+        !(previous<=press.count && press.count<=release.count && release.count<=confirmed &&
+          confirmed<=frames.length && frames[press.count-1]<=press.ms && press.ms<=release.ms &&
+          press.ms<=frames[confirmed-1]))
+      throw Error("Missing or out-of-order puzzle input for "+code);
+    times[name+"InputMs"]=press.ms;
+    times[name+"InputFrame"]=press.count;
+    times[name+"ReleaseMs"]=release.ms;
+    times[name+"ReleaseFrame"]=release.count;
+    times[name+"NextFrameMs"]=frames[press.count];
+    previous=confirmed;
+  }
+  return times;
+}
+
 function state(scan) {
   const status=document.querySelector("output"),frames=window.gameFrames;
   if (!status || !frames) return;
@@ -110,7 +143,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
     });
     await call("Page.addScriptToEvaluateOnNewDocument",{
       source:"("+installFrameMeter+")('gameFrames');window.openingScene="+openingScene+
-        ";window.puzzlePosition="+puzzlePosition+";",
+        ";window.puzzlePosition="+puzzlePosition+";"+(options.puzzle?"("+installPuzzleKeys+")()":""),
     });
     const url=windowsTestUrl(server,entry,options);
     for (let i=1; i<=repeat; ++i) {
@@ -206,6 +239,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
               await press("Enter",13,3,17);
             },30);
             result.boardMs=scene.latest;
+            result.boardFrame=scene.count;
             await options.study?.stage(call,"board");
             if (tracing) await sampleWorkers("board",result.boardMs);
             console.log("First puzzle",Math.round(scene.latest),"ms");
@@ -220,6 +254,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
                 if (board?.scene===target) return board;
               });
               result[target+"Ms"]=scene.latest;
+              result[target+"Frame"]=scene.count;
               console.log("Verified",key,Math.round(scene.latest),"ms");
             }
           }
@@ -230,7 +265,9 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
             s=await read(false);
             if (!s) throw Error("Lost the guest window during measurement.");
           }
-          Object.assign(result,framesBetween(await evaluate("gameFrames"),scene.latest,durationMs));
+          const [frames,keys]=await evaluate("[gameFrames,window.puzzleKeys]");
+          if (options.puzzle) Object.assign(result,movementTimes(result,keys,frames));
+          Object.assign(result,framesBetween(frames,scene.latest,durationMs));
           console.log(result.count,"WebGPU bitmaps in",durationMs/1000,"s,",result.perSecond.toFixed(2),
             "per second, median gap",result.medianGapMs,"ms, p95",result.p95GapMs,"ms");
         }
