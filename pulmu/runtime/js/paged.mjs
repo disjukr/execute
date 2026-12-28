@@ -1414,14 +1414,21 @@ export class PagedCpu {
       forEachTransfer(entry.observer, regional ? 2 : 1, (word, size, visits, branch, index, target) => {
         const key = word & 4095;
         const pc = regional ? entry.blocks[key] : (start & MASK) + BigInt(key);
-        if (!visits || pc === undefined || !members.has(pc) ||
+        if (pc === undefined || !members.has(pc) ||
             ((pc === a || pc === b) && pc !== start)) return;
+        // An owner can be replaced before it has recorded its first
+        // trip. Never add counts across generations. The current
+        // counter is still the only clock for charging worker delay.
+        const live = visits, earlier = entry.earlier?.get(pc);
+        if (earlier?.size === size && earlier.visits > visits)
+          ({visits,branch,target} = earlier);
+        if (!visits) return;
         // A borrowed continuation and the page that owns the public
         // label may both report this PC. Never add the two counts.
         const prior = rows.get(pc);
         if (!initial && starts.has(pc)) return;
         if (prior && prior.visits >= visits) return;
-        rows.set(pc, {pc, word, size, visits, branch, index, target, peer:entry.handoffs?.get(pc), owner:entry});
+        rows.set(pc, {pc, word, size, visits, live, branch, index, target, peer:entry.handoffs?.get(pc), owner:entry});
       });
     };
     collect(one, a);
@@ -1543,11 +1550,11 @@ export class PagedCpu {
     this.#compileRegion(origin, chunks, message, result => {
       const lookup = pc => this.#regions.get(pc & MASK)?.entries.get(pc);
       const current = pc => pending ? pathSource(lookup(pc)) : lookup(pc);
-      if (current(a) !== one || current(b) !== two) return;
+      if (current(a) !== one || current(b) !== two) return pool && pool.stale(pending);
       // The code snapshots are checked by compileRegion. Also drop
       // stale evidence if a borrowed public binding changed in flight.
       if (extra) for (const [entry, pc] of extra)
-        if (this.#regions.get(pc & MASK)?.entries.get(pc) !== entry) return;
+        if (this.#regions.get(pc & MASK)?.entries.get(pc) !== entry) return pool.stale(pending);
       // Only the head changes. All side exits and all pre-existing
       // interior entry points retain their exact baseline bindings.
       const head = BigInt.asUintN(this.#longMode ? 64 : 32, origin + result.starts[0]);
@@ -1559,7 +1566,7 @@ export class PagedCpu {
       if (counts) {
         // A retained baseline supplies historical votes. Only the
         // live endpoint can report work spent since this request.
-        const used = (entry,row) => Number(entry.observer.read(row.index)&0xffffffffn)-row.visits;
+        const used = (entry,row) => Number(entry.observer.read(row.index)&0xffffffffn)-row.live;
         const left = used(one,counts[0]), right = used(two,counts[1]);
         spent = lookup(a)!==one ? right : lookup(b)!==two ? left : Math.min(left,right);
       }
@@ -1633,14 +1640,14 @@ export class PagedCpu {
     if (one?.proposal || two?.proposal) {
       const left = pathSource(one), right = pathSource(two);
       if (!left?.observer || !right?.observer || left===right || left.run===right.run ||
-          left.joining || right.joining || left.rejectedPeer!==undefined || right.rejectedPeer!==undefined) return;
+          left.rejectedPeer!==undefined || right.rejectedPeer!==undefined) return;
       // A sampled exit from an inlined block does not describe
       // the original baseline. Prefer two live sources in this
       // slice before borrowing an older observation for a new pair.
       if (one === left) this.#observeHandoff(left,a,b);
       return () => {
-        if (!left.joining && !right.joining)
-          this.#singleEntry(a,b,left,right,[...new Set([a,b,...left.blocks,...right.blocks])]);
+        if (left.joining || right.joining) this.#candidates.watch(a,b);
+        else this.#singleEntry(a,b,left,right,[...new Set([a,b,...left.blocks,...right.blocks])]);
       };
     }
     if (!one?.blocks || !two || one === two) return;
@@ -1648,12 +1655,14 @@ export class PagedCpu {
         ((two.tier === 1 && two.blocks) || two.retry))
       this.#observeHandoff(one,a,b);
     if (!two.blocks || one.tier !== two.tier) return;
-    if (one.joining || two.joining) return;
+    const busy = one.joining || two.joining;
+    if (busy && !(this.#offload && this.#options.pages?.hotPaths && this.#options.pages.callLoops &&
+        one.tier === 1 && one.observer && two.observer && one.run !== two.run)) return;
     if (one.rejectedPeer !== undefined || two.rejectedPeer !== undefined) {
       // Never republish the same losing pair or merge a restored PC
       // into a new Tier 1 body to bypass its cooldown. A new crossing
       // still has to earn a fresh private compilation.
-      if (one.rejectedPeer === b || two.rejectedPeer === a || one.run === two.run) return;
+      if (busy || one.rejectedPeer === b || two.rejectedPeer === a || one.run === two.run) return;
       return this.#singleEntry(a, b, one, two);
     }
     // Keep measured graphs available for Tier 2 path selection.
@@ -1681,11 +1690,15 @@ export class PagedCpu {
           pathEstimatedMs:0, pathSavingsMs:0, pathCompileMs:0, pathInstallMs:0};
         ++this.#paths.pathLarge;
       }
+      if (busy) {
+        (this.#candidates ??= new PathCandidates()).watch(a,b);
+        return;
+      }
       path = this.#hotPath(a, b, one, two);
       if (!path) return this.#singleEntry(a, b, one, two, roots);
       roots = path.roots;
     }
-    if (merge && !this.#ownsPath(roots, one, two)) return;
+    if (busy || (merge && !this.#ownsPath(roots, one, two))) return;
     const tier = path ? 2 : one.tier;
     const epoch = this.#space.epoch(), chunks = new Map();
     for (const pc of roots) {
@@ -1744,7 +1757,12 @@ export class PagedCpu {
         }
         ++this.#joinsInstalled;
         this.#joinCompileMs += result.elapsed ?? 0;
-      }, () => { one.joining = two.joining = false; });
+      }, () => {
+        one.joining = two.joining = false;
+        // Also wake subscriptions when a worker declines the merge.
+        // Draining runs only after all accepted owners are installed.
+        if (tier === 1) this.#candidates?.joined(roots);
+      });
       return;
     }
     for (const [base, region] of chunks) if (base !== (a & MASK)) this.#activate(base, region);
@@ -1789,12 +1807,24 @@ export class PagedCpu {
         entry.indirect.set(base, prior ? Uint32Array.from(new Set([...prior, ...edges])) : edges);
       }
     }
+    // Preserve numeric votes only for a watched join. Never hold the
+    // retiring Wasm instance or reassign feedback from borrowed PCs.
+    const previous = tier === 1 && entry.observer && one.observer && two.observer &&
+      this.#candidates?.watches(blocks) ? this.#transferRows(a,b,one,two).rows : undefined;
     const bound = new Map();
     for (const pc of blocks) {
       const base = pc & MASK, region = chunks.get(base);
       const old = proposal ? pathSource(region.entries.get(pc)) : region.entries.get(pc);
       // Another module may own a borrowed continuation or a repair.
       if (old !== one && old !== two) continue;
+      if (previous) {
+        const row = previous.get(pc);
+        if (row?.owner === old) {
+          const {size,visits,branch,target,peer} = row;
+          (entry.earlier ??= new Map()).set(pc,{size,visits,branch,target});
+          if (peer !== undefined) (entry.handoffs ??= new Map()).set(pc,peer);
+        }
+      }
       if (!bound.has(base)) {
         for (const [other, snapshot] of chunks) if (other !== base) {
           this.#engine.borrow(base, other);
@@ -1839,7 +1869,6 @@ export class PagedCpu {
         ms = 0;
       }
     }
-    if (tier === 1) this.#candidates?.joined(blocks);
     if (!path && (a & MASK) === (b & MASK)) chunks.get(a & MASK).channel?.feedback?.({
       pc:Number(a & 4095n), peer:Number(b & 4095n),
     });

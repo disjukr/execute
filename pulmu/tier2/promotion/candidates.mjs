@@ -75,30 +75,46 @@ export class PathCandidates {
     }
   }
 
+  // A stable edge is emitted once. When a Tier 1 join is consuming
+  // either owner, keep the addresses until the join settles.
+  watch(a,b) {
+    const prior=this.#byPC.get(a);
+    if (prior) for (const seed of prior)
+      if ((seed.a===a && seed.b===b) || (seed.a===b && seed.b===a)) return seed;
+    if (this.#records.size>=64) {
+      // Every pending request must still be reachable by its seed.
+      const busy=new Set(Array.from(this.#pending,job=>job.seed));
+      for (const old of this.#records) if (!busy.has(old)) {
+        this.#remove(old);
+        break;
+      }
+    }
+    const seed={a,b,extent:0,attempts:0,crossings:0,branches:new Map()};
+    this.#records.add(seed);
+    this.#track(seed,new Set([a,b]));
+    return seed;
+  }
+
+  watches(blocks) {
+    return blocks.some(pc=>this.#byPC.has(pc));
+  }
+
+  // The worker decoded valid bytes but its original owners changed.
+  // Permit the same extent again only for the latest such request.
+  // A growing job, eviction and invalidation supersede this result.
+  stale({seed,attempt}) {
+    if (this.#records.has(seed) && seed.attempts===attempt && attempt<8) {
+      seed.extent=0;
+      this.#changed.add(seed);
+    }
+  }
+
   // Keep overlapping worker jobs bounded. The same transfer may
   // grow while its earlier translation is still running.
   start(a,b,one,two,extent,crossings,rows,roots) {
-    let seed;
-    const prior=this.#byPC.get(a);
-    if (prior) for (const item of prior) if ((item.a===a && item.b===b) || (item.a===b && item.b===a)) {
-      seed=item;
-      break;
-    }
-    if (seed && (seed.attempts>=8 || seed.extent>extent ||
-        (seed.extent===extent && (!roots || roots.every(pc=>seed.labels.has(pc)))))) return;
-    if (!seed) {
-      if (this.#records.size>=64) {
-        // Every pending request must still be reachable by its seed.
-        const busy=new Set(Array.from(this.#pending,job=>job.seed));
-        for (const old of this.#records) if (!busy.has(old)) {
-          this.#remove(old);
-          break;
-        }
-      }
-      seed={a,b,extent:0,attempts:0,crossings:0,branches:new Map()};
-      this.#records.add(seed);
-      this.#track(seed,new Set([a,b]));
-    }
+    const seed=this.watch(a,b);
+    if (seed.attempts>=8 || seed.extent>extent ||
+        (seed.extent===extent && (!roots || roots.every(pc=>seed.labels.has(pc))))) return;
     // A different pair can use the same two owners. Losing its one
     // nomination here would make selection depend on worker latency.
     // Remember only the seed until a place opens up. The next attempt
@@ -133,7 +149,7 @@ export class PathCandidates {
     }
     seed.extent=Math.max(extent,seed.extent);
     ++seed.attempts;
-    const job={seed,one,two,extent};
+    const job={seed,one,two,extent,attempt:seed.attempts};
     this.#pending.add(job);
     return job;
   }
