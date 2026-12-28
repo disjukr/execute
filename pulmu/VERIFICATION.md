@@ -16,6 +16,7 @@
 - `--trace`는 서비스와 CPU의 경과 시간을 별도 실행에서 확인하는 용도다. `counters` 각 행은 `fields` 순서로 한 구간의 합계를 담는다. 같은 실행 중 구간 경계를 표시하는 콘솔 출력 1회와 분기 비용을 포함한다. `amd64LeafCalls`는 확인된 내장 진입 횟수이고 `fastReturns`에는 출력 함수의 복귀도 포함될 수 있다. 워커 RPC와 게임 시각은 이 도구의 측정 범위 밖이다.
 - `node dev/bench-pulmu-boundaries.mjs --runtime <빌드 경로> --verify`는 고정 시계로 게스트 호출과 서비스의 대응을 검사한다. 표시용 출력 비용을 제외하고 서비스당 한 틱이 집계되어야 한다. 32비트의 프로세스 ID·힙 핸들·힙 크기 조회와 64비트의 힙 크기 조회에서 실행기 호출 수가 5만 명령 단위의 실행 예산과 맞는지 함께 확인한다. `--verify`로 얻은 수치는 시간 비교에서 제외한다.
 - [x87 하드웨어 대조](../lib/tests/pulmu-x87.mjs)는 두 ISA의 참조 실행기와 Tier 0~3을 별도로 검사한다.
+- `x87 compare status before copying and popping`은 FCOM·FCOMP·FCOMPP 뒤에 `FNSTSW AX`와 `FSTP ST(i)`가 이어지는 768개 입력을 각 실행기와 ISA에서 검사한다. 실제 CPU의 첫 FNSAVE에서 AX 기대값을 얻고, 그 상태를 복원해 FSTP 이후의 태그·TOP·상태와 pop한 슬롯을 포함한 80비트 셀 여덟 개를 고정했다. `PULMU_X87_ORACLE`을 지정하면 입력별로 대조한다.
 - `x87 power results and hardware stores`는 두 ISA의 FYL2X·FYL2XP1·F2XM1에서 참조와 Tier 0~3의 80비트 결과, pop한 셀과 상태를 매번 정확히 대조한다. [네이티브 프로그램](../lib/tests/fixtures/x87-native.c)을 다시 빌드해 `PULMU_X87_ORACLE`로 지정하면 중간 결과에서 가수의 최하위 단위 한 칸과 C1만 차이를 허용한다. 이 허용 범위는 실제 CPU의 초월 함수와 비교할 때에만 적용한다. 뒤따르는 FSTP의 단정도 저장값, 태그, TOP과 상태는 실제 CPU 및 고정 기대값과 완전히 일치해야 한다.
 - `SSE and both VEX widths`는 SSE와 VEX.128·256을 섞은 두 JIT의 결과를 명령마다 대조한다. 두 ISA에서 MXCSR, YMM 상위 절반, 각 제수 레인의 예외 PC를 확인한다. `scalar SSE sequences`는 단정밀도·배정밀도에서 직전 결과 읽기, 쓰기 전 읽기, 같은 레지스터에 연속 쓰기와 부분 예산을 검사한다.
 - [내장 함수와 서비스](../lib/tests/pulmu-leaves.mjs), [브라우저 프로세스](../lib/tests/pulmu-browser-fixtures.mjs)는 패키지에서 실제 진입과 개수, 무효화를 확인한다.
