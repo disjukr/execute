@@ -204,14 +204,49 @@ function pairDriver(maximum,bindings) {
       (local.get $done)))`));
 }
 
+// Drive the complete measurement from inside the real lease. Setting only
+// the exported inline tag pointer misses the adapter's private ownership
+// flag, so out-of-line loads and stores would still synchronize. The
+// outer call is a harness callback and is never on the measurement clock.
+let leaseCallback;
+function leaseScope(engine,space) {
+  leaseCallback??=new WebAssembly.Module(assemble(`(module
+    (import "bench" "sample" (func $sample))
+    (func (export "f") (param i64 i64 i64 i64 i64) (result i64)
+      (call $sample) (i64.const 1)))`));
+  let invoke;
+  const {f}=new WebAssembly.Instance(leaseCallback,{bench:{sample:()=>invoke()}}).exports;
+  const pc=0x1000n,epoch=space.epoch();
+  space.bindCpuLease(engine.useMappingLease);
+  engine.linkPage(pc,epoch,f,false,false);
+  engine.markJit(pc,pc,f,0n,1,false,false,0);
+  return sample=>{
+    let value,done=false;
+    invoke=()=>{
+      check(!done && engine.leaseTags.value===space.tagOffset,"Could not acquire isolated lease");
+      value=sample();
+      check(engine.leaseTags.value===space.tagOffset,"Unexpected mapping change");
+      done=true;
+    };
+    try {
+      const n=engine.runChain(0n,1n,epoch,pc);
+      check(done && n===1n && engine.leaseTags.value===0,"Invalid lease interval");
+    } finally {
+      invoke=undefined;
+      engine.releaseMappingLease();
+    }
+    return value;
+  };
+}
+
 export function directMemory(module,part,wide,mode) {
   const {config,pages}=memoryFor(module,part,wide,mode,false);
   const {maximum,space,lock,lockMask}=config;
   const {memory,epochAddress,tagOffset,codeVersion:version,page,codeCurrent,mappingEpoch}=space;
   const env={memory,version,page,tagOffset,epochAddress,codeCurrent,mappingEpoch,
     lowPages:wide?0n:space.lowPages?.()??0n};
-  bindEngine(Compiler.execution(module),env,{frame:0n,shared:VERSIONED_LOCKS});
-  env.leaseTags.value=mode==="exclusive"?tagOffset:0;
+  const engine=bindEngine(Compiler.execution(module),env,{frame:0n,shared:VERSIONED_LOCKS});
+  const scope=mode==="exclusive"?leaseScope(engine,space):undefined;
   const frame=new BigUint64Array(memory.buffer,0,FRAME_BYTES/8);
   frame[LOCK]=lock;
   frame[LOCK+1]=lockMask;
@@ -219,7 +254,7 @@ export function directMemory(module,part,wide,mode) {
     frame.set(snapshot.before);
     for (let i=0;i<pages.length;i++) pages[i].set(snapshot.pages[i].initial);
   }
-  return {env,frame,pages,reset,maximum,epoch:space.epoch()};
+  return {env,frame,pages,reset,scope,maximum,epoch:space.epoch()};
 }
 
 function standalone(module,part,wide,mode,{name,bindings}) {
@@ -254,6 +289,9 @@ export function summary(xs) {
 export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
   const work=windows.reduce((n,w)=>n+w.lengths.length,0);
   function measure(row,count) {
+    return row.scope?row.scope(()=>sample(row,count)):sample(row,count);
+  }
+  function sample(row,count) {
     let ms=0;
     for (let pass=0;pass<count;pass++) for (const window of windows) {
       row.reset(window);
@@ -269,7 +307,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
     const row=typeof item==="function" ? (rows[i]=item()) : item;
     const firstNs=measure(row,1);
     if (warmup) measure(row,warmup);
-    return {mode:row.name,firstNs,installMs:row.installMs,preloadMs:row.preloadMs,
+    return {mode:row.name,firstNs,bytes:row.bytes,installMs:row.installMs,preloadMs:row.preloadMs,
       compiled:row.work?.(),ns:[]};
   });
   const orders=[];
@@ -303,6 +341,7 @@ export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusi
     preparePage(module,part,wide,desc,reference.maximum,pageLoop,lengths,limit);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
   const windows=snapshots(reference,part,ranges);
+  check(mode!=="exclusive" || windows.every(w=>w.budget<=50000n),"Window exceeds exclusive lease budget");
   const context={module,part,wide,mode,head,site,windows,save,plan};
   const additional=extra?.(context)??[];
   save?.(plan.wasm);
