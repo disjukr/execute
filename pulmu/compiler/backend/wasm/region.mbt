@@ -448,7 +448,7 @@ fn Code::step(
       // in case the following access faults or needs scalar replay.
       self.with_index(0x23, self.epoch_global.to_int())
       self.raw(b"\x45\x72")
-      self.get(FIELD_PTR)
+      self.get(STACK_PTR)
       self.raw(b"\x50\x72")
     }
     if plan.arm is Some(pc) {
@@ -911,8 +911,13 @@ pub fn emit(
       entry_layout &&
       blocks.length() >= 4,
   )
-  if compact_moves && pe32 && !(traced && c.bind_stack(blocks)) {
-    c.bind_fields(blocks, dirty)
+  if compact_moves && pe32 {
+    if traced {
+      c.stack_fields = stack_layout(blocks)
+    }
+    if c.stack_fields is None {
+      c.bind_fields(blocks, dirty)
+    }
   }
   // Several checked blocks can share one short-slice exit. Keep it
   // outside both dispatch loops, next to the common register save.
@@ -1655,6 +1660,26 @@ pub fn emit(
       } else {
         depth
       }
+      // A block in a multi-entry module can use the same stack
+      // projection as a closed trace. Do not carry that proof past
+      // the next label or expose it to rewritten integer fragments.
+      let enclosing_stack = c.stack_fields
+      let fp_stack = if !traced &&
+        c.outline &&
+        c.low_index() &&
+        !c.batch &&
+        !cycle &&
+        motion is None &&
+        compare is None &&
+        record is None &&
+        series is None &&
+        block.steps.any(s => s.x87 is Some(_)) {
+        let stack = stack_layout([block], x87_only=true)
+        c.open_stack(stack, true)
+        stack
+      } else {
+        enclosing_stack
+      }
       for i, fragment in parts {
         if i < processed {
           continue
@@ -1697,6 +1722,7 @@ pub fn emit(
               comparison_tail=traced,
             )
             is Some((until, plan)) {
+            c.stack_fields = fp_stack
             let (saved_reads, removed) = c.fp_expression(
               plan,
               depth,
@@ -1705,6 +1731,7 @@ pub fn emit(
               field_copies,
               prune_stores,
             )
+            c.stack_fields = enclosing_stack
             single_reads += saved_reads
             dead_stores += removed
             x87_groups += 1

@@ -29,13 +29,16 @@ fn stack_delta(nodes : Array[@ir.Node], value : Int32) -> Int32? {
 }
 
 ///|
-/// Entry is exclusive to the loop head. Every nested PUSH, POP, CALL
+/// One entry anchors each projection. Every nested PUSH, POP, CALL
 /// and RET shifts the bounds relative to the current ESP. Require
 /// exactly the original ESP at the backedge and a unique displacement
 /// at every instruction, including each scalar restart of a group.
 /// The existing private field check still verifies the entire span,
 /// write permission, lease and page before deriving any host pointer.
-fn Code::bind_stack(c : Code, blocks : Array[@cfg.Block]) -> Bool {
+fn stack_layout(
+  blocks : Array[@cfg.Block],
+  x87_only~ : Bool = false,
+) -> (Map[UInt64, Int32], Int32, Int32)? {
   let offsets : Map[UInt64, Int32] = Map([])
   let by_pc = Map([])
   for b in blocks {
@@ -53,10 +56,11 @@ fn Code::bind_stack(c : Code, blocks : Array[@cfg.Block]) -> Bool {
     let block = pending[i]
     let mut bias = initial[block.pc]
     for step in block.steps {
-      guard !offsets.contains(step.pc) else { return false }
+      guard !offsets.contains(step.pc) else { return None }
       offsets[step.pc] = bias
       for node in step.nodes {
         if node is Check(a, size, false, _) &&
+          (!x87_only || (step.x87 is Some(_) && size == 4)) &&
           private_field(step.nodes, a) is Some((@ir.SP, d)) {
           low = low.min(bias + d)
           high = high.max(bias + d + size)
@@ -66,17 +70,17 @@ fn Code::bind_stack(c : Code, blocks : Array[@cfg.Block]) -> Bool {
       for (slot, value) in step.writes {
         if slot == @ir.SP {
           guard stack_delta(step.nodes, value) is Some(delta) else {
-            return false
+            return None
           }
           bias += delta
-          guard bias >= -512 && bias <= 512 else { return false }
+          guard bias >= -512 && bias <= 512 else { return None }
         }
       }
     }
     for dst in block.successors {
       guard by_pc.get(dst) is Some(next) else { continue }
       if initial.get(dst) is Some(value) {
-        guard value == bias else { return false }
+        guard value == bias else { return None }
       } else {
         initial[dst] = bias
         pending.push(next)
@@ -84,10 +88,9 @@ fn Code::bind_stack(c : Code, blocks : Array[@cfg.Block]) -> Bool {
     }
   }
   guard pending.length() == blocks.length() && count >= 3 && high - low <= 1024 else {
-    return false
+    return None
   }
-  c.stack_fields = Some((offsets, low, high))
-  true
+  Some((offsets, low, high))
 }
 
 ///|
@@ -228,6 +231,35 @@ fn forward_loop(blocks : Array[@cfg.Block], spine : Int32) -> LoopOrder? {
 }
 
 ///|
+/// Validate metadata only. Both an entire single-entry loop and one
+/// ordinary basic block can project the stack from their own entry.
+fn Code::open_stack(
+  c : Code,
+  layout : (Map[UInt64, Int32], Int32, Int32)?,
+  revisit : Bool,
+) -> Unit {
+  if layout is Some((_, low, high)) {
+    // A side entry can reach the block with a different ESP. Reset
+    // the sentinel before the first guard, even on a second visit.
+    if revisit {
+      c.lit(0UL)
+      c.set(STACK_PTR)
+    }
+    c.raw(b"\x02\x40")
+    c.value(@ir.SP)
+    if low != 0 {
+      c.lit(low.to_int64().reinterpret_as_uint64())
+      c.op(0x7c)
+    }
+    c.raw(b"\xa7\xad")
+    c.set(MOVE_ADDRESS)
+    c.indexed_span(high - low, STACK_PTR)
+    c.set(STACK_PTR)
+    c.op(0x0b)
+  }
+}
+
+///|
 /// One public entry and one loop header. Side entries still belong to
 /// the original baseline. The optional second arm shares the same
 /// locals. Only verified edges can set its re-entry index.
@@ -245,22 +277,7 @@ fn Code::loop_entry(
   c.lit(1UL)
   c.set(STOP)
   c.raw(b"\x0c\x02\x0b")
-  if c.stack_fields is Some((_, low, high)) {
-    // The backedge restores the low word of ESP. Test the entire
-    // activation once, including both return addresses. Zero is the
-    // miss sentinel for a split, a missing lease or an invalid page.
-    c.raw(b"\x02\x40")
-    c.value(@ir.SP)
-    if low != 0 {
-      c.lit(low.to_int64().reinterpret_as_uint64())
-      c.op(0x7c)
-    }
-    c.raw(b"\xa7\xad")
-    c.set(MOVE_ADDRESS)
-    c.indexed_span(high - low, FIELD_PTR)
-    c.set(FIELD_PTR)
-    c.op(0x0b)
-  }
+  c.open_stack(c.stack_fields, false)
   if cursor is Some(plan) {
     c.open_range(plan, edges[edges.length() - 1].retired)
   }

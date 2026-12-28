@@ -112,7 +112,10 @@ const MOVE_ADDRESS : Int32 = MOVE_DELTA + 1
 const FIELD_PTR : Int32 = MOVE_ADDRESS + 1
 
 ///|
-const FP_PENDING : Int32 = FIELD_PTR + 1
+const STACK_PTR : Int32 = FIELD_PTR + 1
+
+///|
+const FP_PENDING : Int32 = STACK_PTR + 1
 
 ///|
 const FLAG_TAG : Int32 = FP_PENDING + 1

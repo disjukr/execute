@@ -166,6 +166,7 @@ fn Code::fp_memory(
   write : Bool,
   prior~ : (Int32, Int32)? = None,
   overwritten~ : Bool = false,
+  window~ : FloatWindow? = None,
 ) -> Unit {
   let width = match format {
     @fp.I16 => 2
@@ -202,7 +203,13 @@ fn Code::fp_memory(
     } else {
       None
     }
-    if write {
+    if window is Some(w) {
+      let forwarded = match word {
+        Some((_, value)) => value
+        None => None
+      }
+      c.fp_window_move(w, step, write, forwarded)
+    } else if write {
       c.move_call(FP_ADDRESS, width, Some(FP_BITS), ALIAS, 0, word~)
     } else {
       c.move_call(FP_ADDRESS, width, None, FP_BITS, 0, word~)
@@ -612,6 +619,7 @@ fn Code::fp_result(
   loaded : Bool,
   double : Bool,
   prior : (Int32, Int32)?,
+  window : FloatWindow?,
 ) -> Unit {
   let slot = c.slot(FP_VALUE + i)
   match v {
@@ -630,7 +638,7 @@ fn Code::fp_result(
     }
     Memory(step, addr, fmt) => {
       if !loaded {
-        c.fp_memory(step, addr, fmt, false, prior~)
+        c.fp_memory(step, addr, fmt, false, prior~, window~)
       }
       c.fp_convert(fmt, if loaded { FP_VALUE + i } else { FP_BITS }, double)
     }
@@ -1192,6 +1200,14 @@ fn Code::fp_expression(
   let changed = saved + 1
   c.raw(b"\x02\x40\x02\x40")
   c.fp_guard(plan.stages[last])
+  let window = if prune_stores {
+    None
+  } else {
+    c.fp_window(plan, changed + 1, copies)
+  }
+  if window is Some(w) {
+    shared_reads += w.saved_reads
+  }
   let mut first = 0
   let mut memory = None
   for k, stage in plan.stages {
@@ -1207,13 +1223,11 @@ fn Code::fp_expression(
       None
     }
     let pointer = changed + 1
-    let pairs = c.fp_read_pairs(
-      plan.values,
-      first,
-      stage.limit,
-      pointer,
-      copies,
-    )
+    let pairs = if window is Some(_) {
+      None
+    } else {
+      c.fp_read_pairs(plan.values, first, stage.limit, pointer, copies)
+    }
     for i = first; i < stage.limit; i = i + 1 {
       let v = plan.values[i]
       if @ir.x87_observation() {
@@ -1260,7 +1274,8 @@ fn Code::fp_expression(
           c.set(READ_COPY + slot)
         }
         loaded = i
-      } else if i > loaded &&
+      } else if window is None &&
+        i > loaded &&
         c.short_access &&
         c.shared &&
         c.versioned &&
@@ -1269,7 +1284,7 @@ fn Code::fp_expression(
         shared_reads += span.loads.length() - 1
         loaded = c.fp_read_span(step, id, span, plan.values)
       }
-      c.fp_result(i, v, i <= loaded, double, prior)
+      c.fp_result(i, v, i <= loaded, double, prior, window)
       if v is Memory(_, _, _) {
         memory = Some(FP_ADDRESS)
       }
@@ -1291,7 +1306,7 @@ fn Code::fp_expression(
       WriteConstant(addr, fmt, k) => {
         c.fp_constant_bits(k, fmt)
         c.set(c.slot(FP_BITS))
-        c.fp_memory(stage.last, addr, fmt, true)
+        c.fp_memory(stage.last, addr, fmt, true, window~)
         memory = Some(FP_ADDRESS)
       }
       Write(addr, fmt, id) => {
@@ -1308,7 +1323,7 @@ fn Code::fp_expression(
           c.value(FP_VALUE + id)
         }
         c.set(c.slot(FP_BITS))
-        c.fp_memory(stage.last, addr, fmt, true, overwritten~)
+        c.fp_memory(stage.last, addr, fmt, true, overwritten~, window~)
         memory = Some(FP_ADDRESS)
       }
       Test(left, right, integer) => {

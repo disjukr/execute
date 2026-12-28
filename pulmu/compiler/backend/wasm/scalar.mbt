@@ -682,14 +682,15 @@ fn Code::field_pointer(c : Code) -> Unit {
   let tags = c.epoch_global.to_int()
   c.with_index(0x23, tags)
   c.raw(b"\x45\x0d\x00")
-  c.get(FIELD_PTR)
   if c.stack_fields is Some(_) {
-    // The loop preheader has either validated the whole range or
-    // left the sentinel. A dropped lease still takes the scalar arm.
+    // The preheader has either validated the whole range or left
+    // the sentinel. A dropped lease still takes the scalar arm.
+    c.get(STACK_PTR)
     c.raw(b"\x50\x0d\x00")
-    c.get(FIELD_PTR)
+    c.get(STACK_PTR)
     return
   }
+  c.get(FIELD_PTR)
   let (reg, low, high) = c.fields.unwrap()
   c.raw(b"\x50\x04\x40")
   c.with_index(0x23, tags + 1)
@@ -722,11 +723,22 @@ fn Code::field_pointer(c : Code) -> Unit {
 /// individual dword. The caller puts the guest address in MOVE_ADDRESS
 /// and opens the block that leads to its scalar path on a miss.
 fn Code::indexed_span(c : Code, bytes : Int32, scratch : Int32) -> Unit {
+  c.indexed_guard()
+  c.indexed_pointer(bytes, scratch)
+}
+
+///|
+fn Code::indexed_guard(c : Code) -> Unit {
   let tags = c.epoch_global.to_int()
   c.with_index(0x23, tags)
   c.raw(b"\x45\x0d\x00")
   c.with_index(0x23, tags + 1)
   c.raw(b"\x50\x0d\x00")
+}
+
+///|
+fn Code::indexed_pointer(c : Code, bytes : Int32, scratch : Int32) -> Unit {
+  let tags = c.epoch_global.to_int()
   c.get(MOVE_ADDRESS)
   c.lit(0xffffffff00000fffUL)
   c.op(0x83)
