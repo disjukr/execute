@@ -34,6 +34,23 @@ export function orderTransfers(selected, initial) {
   return count;
 }
 
+// A request with an explicit boundary list needs even the cold
+// interior labels in their original order. Extend it with measured
+// transfers only. Do not rebase the first two owners or let an
+// unrelated borrowed page evict an existing boundary.
+export function extendBoundaries(roots, selected) {
+  const labels=new Set(roots), pages=new Set(roots.map(pc=>pc&-4096n));
+  const rows=selected.filter(({pc})=>{
+    if (labels.has(pc)) return true;
+    const base=pc&-4096n;
+    if (labels.size>=128 || (pages.size>=8 && !pages.has(base))) return false;
+    pages.add(base);
+    labels.add(pc);
+    return true;
+  });
+  return {roots:[...labels], rows, pairCount:labels.size>roots.length ? roots.length : 0};
+}
+
 // A stable external transfer connects two compiled graphs. Project
 // only a bounded number of repeat crossings, since an inner loop can
 // give either endpoint many more visits than the transfer itself.

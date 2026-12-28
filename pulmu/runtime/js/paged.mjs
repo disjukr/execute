@@ -2,7 +2,7 @@
 import { Compiler, VERSIONED_LOCKS } from "./compiler.mjs";
 import { baselineProfile, bindEngine, keepPage } from "./engine.mjs";
 import { BaselineDemand } from "../../tier1/baseline/demand.mjs";
-import { expandTransfers, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
+import { expandTransfers, extendBoundaries, orderTransfers, TransferDemand } from "../../tier2/trace/demand.mjs";
 import { PathCandidates, pathShape, pathSource, pricePath, replacePath } from "../../tier2/promotion/candidates.mjs";
 import { FRAME_BYTES, PC, STOP, FAULT, LOCK, LOCK_MASK } from "./flat.mjs";
 
@@ -1488,8 +1488,10 @@ export class PagedCpu {
     const planning = pages.hotPaths && one.observer && two.observer;
     const beginAnalysis = planning && performance.now();
     if (planning) {
-      // Keep the independent PE32 layout's original entry order.
-      if (!callLoop) extra = new Map();
+      // A measured transfer can complete a loop even while a shared
+      // callee retains its own baseline. Never require a baseline join
+      // to make its labels visible to an optimizing request.
+      extra = new Map();
       const {rows, starts} = this.#transferRows(a, b, one, two, extra);
       evidence = rows;
       const first = rows.get(a), second = rows.get(b);
@@ -1498,8 +1500,22 @@ export class PagedCpu {
         const demand = this.#pathDemand ??= new TransferDemand();
         path = demand.path(first, second, [...rows.values()],
           Math.min(one.observer.outputs, two.observer.inputs));
-        if (path && extra?.size) pairCount = orderTransfers(path.selected, starts);
       }
+      if (path && extra.size) {
+        if (callLoop) {
+          const expanded = extendBoundaries(roots, path.selected);
+          roots = expanded.roots;
+          pairCount = expanded.pairCount;
+          path.selected = expanded.rows;
+        } else pairCount = orderTransfers(path.selected, starts);
+        // The frequency and page limits can discard an entire owner.
+        // Its later replacement must not cancel an unrelated result.
+        const used = new Set(path.selected.map(row => row.owner));
+        for (const binding of extra.keys()) {
+          const source = binding.tier === 1 ? binding : binding.proposal?.source ?? binding.retry;
+          if (!used.has(source)) extra.delete(binding);
+        }
+      } else extra = undefined;
     }
     if (!callLoop) {
       if (!path) return;
