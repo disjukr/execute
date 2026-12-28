@@ -3869,9 +3869,15 @@ resume:
     if (regs.is_compat && breakpoint_opcode==0xcc && active->wow_leaf_gate) {
         const uint64_t cleanup=regs.rip-1-active->wow_leaf_gate;
         if (cleanup<=20 && !(cleanup&3)) {
+            const unsigned service=(uint32_t)regs.gpr[0];
             const double begin=begin_service_clock();
             const int result=wow64_leaf_call((unsigned)cleanup);
             end_service_clock(begin);
+            /* Only the register-sized Wine leaves are callback-free.
+             * Keep GUI, audio and file transfers at a worker boundary.
+             * RET and stack cleanup still execute in the PE32 guest. */
+            if (!result && (flags & BATCH_LEAVES) && service<IMPORT_COUNT &&
+                wow64_leaf[service] && active->icount-start<quantum) goto resume;
             return result;
         }
     }

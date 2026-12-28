@@ -253,6 +253,10 @@ async function bench(wide) {
         const plain=name==="size"?row.dll3:row.dll;
         // The marker is in the same service on both intervals.
         assert.equal(row[name][4]-plain[4],calls,name+" service accounting");
+        // Each worker step is limited to 50,000 guest instructions
+        // of ten virtual cycles each. A write marker ends its own step.
+        const quanta=Math.ceil(row[name][2]/500000);
+        assert.equal(row[name][5],quanta,name+" service steps");
       }
     }
     const fields=["amd64LeafCalls","fastReturns","threadCycles","cpuTicks","serviceTicks","steps"];
