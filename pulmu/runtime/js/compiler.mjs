@@ -115,6 +115,15 @@ export class Compiler {
     return Array.from({ length: vm.blockCount() }, (_, i) => BigInt.asUintN(64, vm.blockPc(i)));
   }
 
+  missingLabels(width, base) {
+    const vm = this.#vm;
+    // Pinned replay builds may predate the discovery hints.
+    const count = vm.missingLabelCount?.();
+    if (!count || count > 2) return;
+    const missing = Array.from({length:count}, (_, i) => BigInt.asIntN(width, vm.successor(i)-base));
+    return {missing, waitingForLabels:!!vm.waitingForLabels()};
+  }
+
   discover(entries, installed = []) {
     const vm = this.#vm;
     for (const pc of installed) vm.installed(pc);

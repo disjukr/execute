@@ -38,8 +38,27 @@ export function orderTransfers(selected, initial) {
 // interior labels in their original order. Extend it with measured
 // transfers only. Do not rebase the first two owners or let an
 // unrelated borrowed page evict an existing boundary.
-export function extendBoundaries(roots, selected) {
+export function extendBoundaries(roots, selected, evidence, required) {
   const labels=new Set(roots), pages=new Set(roots.map(pc=>pc&-4096n));
+  if (required?.size) {
+    // A callee may return through a colder conditional successor.
+    // Include observed interior labels of a requested owner even
+    // below the nomination threshold. Preserve the original pair.
+    const owners=new Set(), ordered=new Set();
+    for (const pc of required) {
+      const row=evidence.get(pc);
+      if (row && !labels.has(pc)) {
+        ordered.add(row);
+        owners.add(row.owner);
+      }
+    }
+    if (owners.size) {
+      for (const row of selected) ordered.add(row);
+      for (const row of evidence.values())
+        if (!labels.has(row.pc) && owners.has(row.owner)) ordered.add(row);
+      selected=[...ordered];
+    }
+  }
   const rows=selected.filter(({pc})=>{
     if (labels.has(pc)) return true;
     const base=pc&-4096n;

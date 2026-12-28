@@ -204,6 +204,26 @@ pub fn discover() -> Int32 {
 }
 
 ///|
+/// For a rejected private request return just the first unresolved
+/// transfer. These are labels to look up in the current Tier 1 map,
+/// never authorization to run code or a request to fetch guest bytes.
+#export_name("missingLabelCount")
+pub fn missing_label_count() -> Int32 {
+  exits.length()
+}
+
+///|
+let waiting_for_labels : Ref[Bool] = Ref(false)
+
+///|
+/// A pending cold arm must keep the current entry live. Failure
+/// to follow an optional hot successor is only an advisory hint.
+#export_name("waitingForLabels")
+pub fn waits_for_labels() -> Bool {
+  waiting_for_labels.val
+}
+
+///|
 #export_name("successor")
 pub fn successor(index : Int32) -> UInt64 {
   exits[index]
@@ -323,10 +343,14 @@ pub fn compile(
     relocate &&
     deopt &&
     sharing == 2
+  if requested {
+    exits.clear()
+    waiting_for_labels.val = false
+  }
   let layout : @trace.CallLoop = if private_path &&
     (path_kind & 1) != 0 &&
     !session.image.long_mode {
-    @trace.call_loop(product.entries, region_pages)
+    @trace.call_loop(product.entries, region_pages, missing=exits)
   } else {
     Unmatched
   }
@@ -334,13 +358,17 @@ pub fn compile(
     Ready(path) => Some(path)
     // A pending join is still growing the same candidate. Replacing
     // either endpoint would remove the evidence for the larger loop.
-    Pending => None
+    Pending => {
+      waiting_for_labels.val = true
+      None
+    }
     Unmatched if private_path && (path_kind & 2) != 0 && weights is Some(rows) =>
       @trace.hot_path(
         product.entries,
         region_pages,
         rows,
         pair_count=path_kind >> 3,
+        missing=exits,
       )
     Unmatched => None
   }

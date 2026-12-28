@@ -948,6 +948,9 @@ export class PagedCpu {
     if ((region.offers.get(start)?.tier ?? 0) <= entry.tier) region.offers.delete(start);
     region.failures?.delete(start);
     region.entries.set(start, entry, dense);
+    // A newly observed label can resolve a pending call before
+    // the first crossing has met the stable-edge threshold.
+    if (entry.observer) this.#candidates?.observed(start);
     return true;
   }
 
@@ -1404,7 +1407,7 @@ export class PagedCpu {
     return {roots, starts, ...this.#packPath(selected, roots), forecast};
   }
 
-  #transferRows(a, b, one, two, extra) {
+  #transferRows(a, b, one, two, extra, required) {
     const rows = new Map(), starts = new Set();
     const collect = (entry, start) => {
       const members = new Set(entry.blocks);
@@ -1435,7 +1438,8 @@ export class PagedCpu {
     collect(two, b);
     const first = rows.get(a), second = rows.get(b);
     if (extra && first?.visits >= 4096 && second?.visits >= 4096) {
-      expandTransfers(rows, first, second, pc => {
+      const borrow = pc => {
+        if (extra.size === 2 || rows.has(pc)) return false;
         const binding = this.#regions.get(pc & MASK)?.entries.get(pc);
         // Two live baselines nominate the path. Other owners may
         // already have installed a private entry. Their retained
@@ -1446,7 +1450,11 @@ export class PagedCpu {
         extra.set(binding, pc);
         collect(source, pc);
         return true;
-      });
+      };
+      // A decoded destination must still have its own Tier 1 binding
+      // and evidence of use. Give it priority over unrelated returns.
+      if (required) for (const pc of required) borrow(pc);
+      if (extra.size < 2) expandTransfers(rows, first, second, borrow);
     }
     return {rows, starts};
   }
@@ -1487,12 +1495,14 @@ export class PagedCpu {
     let path, extra, pairCount, counts, evidence;
     const planning = pages.hotPaths && one.observer && two.observer;
     const beginAnalysis = planning && performance.now();
+    const pool = planning && (this.#candidates ??= new PathCandidates());
     if (planning) {
       // A measured transfer can complete a loop even while a shared
       // callee retains its own baseline. Never require a baseline join
       // to make its labels visible to an optimizing request.
       extra = new Map();
-      const {rows, starts} = this.#transferRows(a, b, one, two, extra);
+      const required = pool.required(a,b);
+      const {rows, starts} = this.#transferRows(a, b, one, two, extra, required);
       evidence = rows;
       const first = rows.get(a), second = rows.get(b);
       if (first && second) {
@@ -1501,16 +1511,21 @@ export class PagedCpu {
         path = demand.path(first, second, [...rows.values()],
           Math.min(one.observer.outputs, two.observer.inputs));
       }
-      if (path && extra.size) {
+      if (extra.size && (path || (callLoop && required?.size))) {
+        let selected = path?.selected ?? [];
         if (callLoop) {
-          const expanded = extendBoundaries(roots, path.selected);
+          // A decoded callee and its continuation may be colder
+          // than the sampled path. Preserve the pair even when its
+          // profile alone did not justify a speculative hot spine.
+          const expanded = extendBoundaries(roots, selected, rows, required);
           roots = expanded.roots;
           pairCount = expanded.pairCount;
-          path.selected = expanded.rows;
-        } else pairCount = orderTransfers(path.selected, starts);
+          selected = expanded.rows;
+          if (path) path.selected = selected;
+        } else pairCount = orderTransfers(selected, starts);
         // The frequency and page limits can discard an entire owner.
         // Its later replacement must not cancel an unrelated result.
-        const used = new Set(path.selected.map(row => row.owner));
+        const used = new Set(selected.map(row => row.owner));
         for (const binding of extra.keys()) {
           const source = binding.tier === 1 ? binding : binding.proposal?.source ?? binding.retry;
           if (!used.has(source)) extra.delete(binding);
@@ -1534,7 +1549,6 @@ export class PagedCpu {
     const message = this.#regionJob(origin, chunks, roots, returns, "tier2");
     if (callLoop) message.callLoop = true;
     const crosses = counts ? Math.min(counts[0].visits, counts[1].visits) : 0;
-    const pool = planning && (this.#candidates ??= new PathCandidates());
     const pending = pool && pool.start(a, b, one, two, roots.length, crosses, evidence, roots);
     if (pool && !pending) return;
     if (pairCount) message.pairCount = pairCount;
@@ -1635,8 +1649,20 @@ export class PagedCpu {
         this.#paths.pathInstallMs += performance.now() - begin;
       }
     }, rejected => {
-      if (pending) pool.finish(pending);
-      else one.joining = two.joining = false;
+      if (pending) {
+        const width = this.#longMode ? 64 : 32;
+        let missing;
+        if (rejected?.missing?.length) {
+          const lookup = pc => this.#regions.get(pc & MASK)?.entries.get(pc);
+          if (pathSource(lookup(a)) !== one || pathSource(lookup(b)) !== two ||
+              (extra && [...extra].some(([entry,pc]) => lookup(pc) !== entry))) {
+            pool.stale(pending);
+          } else {
+            missing = rejected.missing.map(delta => BigInt.asUintN(width,origin+delta));
+          }
+        }
+        pool.finish(pending,missing,rejected?.waitingForLabels);
+      } else one.joining = two.joining = false;
       if (path && rejected)
         this.#pathDemand.settle(rejected.elapsed, 0, performance.now()-launched, path.blocks);
     });

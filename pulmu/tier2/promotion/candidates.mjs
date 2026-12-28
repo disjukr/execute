@@ -77,10 +77,21 @@ export class PathCandidates {
 
   // A stable edge is emitted once. When a Tier 1 join is consuming
   // either owner, keep the addresses until the join settles.
-  watch(a,b) {
+  #find(a,b) {
     const prior=this.#byPC.get(a);
     if (prior) for (const seed of prior)
       if ((seed.a===a && seed.b===b) || (seed.a===b && seed.b===a)) return seed;
+  }
+
+  // Resolve a missing direct transfer against this CPU's live public
+  // labels. Do not carry a worker, code snapshot or entry across jobs.
+  required(a,b) {
+    return this.#find(a,b)?.required;
+  }
+
+  watch(a,b) {
+    const existing=this.#find(a,b);
+    if (existing) return existing;
     if (this.#records.size>=64) {
       // Every pending request must still be reachable by its seed.
       const busy=new Set(Array.from(this.#pending,job=>job.seed));
@@ -113,8 +124,16 @@ export class PathCandidates {
   // grow while its earlier translation is still running.
   start(a,b,one,two,extent,crossings,rows,roots) {
     const seed=this.watch(a,b);
-    if (seed.attempts>=8 || seed.extent>extent ||
-        (seed.extent===extent && (!roots || roots.every(pc=>seed.labels.has(pc))))) return;
+    if (seed.attempts>=8) return;
+    // Only a label requested by the latest failed selection can
+    // justify a smaller input. A mandatory missing callee is not
+    // supplied by growing a disconnected arm of either owner.
+    // Do not alternate between two borrowed sets each lacking
+    // one of the required callees. A join can free a place later.
+    if (seed.callees) for (const pc of seed.callees) if (!roots?.includes(pc)) return;
+    const resolved=seed.need && roots && seed.need.every(pc=>roots.includes(pc));
+    if (!resolved && (seed.extent>extent ||
+        (seed.extent===extent && (!roots || roots.every(pc=>seed.labels.has(pc)))))) return;
     // A different pair can use the same two owners. Losing its one
     // nomination here would make selection depend on worker latency.
     // Remember only the seed until a place opens up. The next attempt
@@ -139,6 +158,9 @@ export class PathCandidates {
       return;
     }
     seed.waitingFor=undefined;
+    seed.need=undefined;
+    if (seed.required) for (const pc of seed.required)
+      if (!roots?.includes(pc)) seed.required.delete(pc);
     if (roots) this.#track(seed,new Set(roots));
     seed.crossings=Math.max(seed.crossings,crossings);
     // A baseline join may reset its counters just as a second arm
@@ -154,8 +176,18 @@ export class PathCandidates {
     return job;
   }
 
-  finish(job) {
+  finish(job,missing,waitingForLabels=false) {
     if (!this.#pending.delete(job)) return;
+    const {seed,attempt}=job;
+    if (missing?.length && missing.length<=2 && this.#records.has(seed) &&
+        seed.attempts===attempt && attempt<8 &&
+        missing.every(pc=>!seed.labels.has(pc))) {
+      seed.need=missing;
+      if (waitingForLabels) for (const pc of missing) (seed.callees??=new Set()).add(pc);
+      seed.required=new Set([...(seed.callees??[]),...missing,...(seed.required??[])]);
+      this.#track(seed,new Set([...seed.labels,...missing]));
+      this.#changed.add(seed);
+    }
     for (const [seed,blocked] of this.#waiting) if (blocked===null || blocked===job.seed) {
       this.#waiting.delete(seed);
       this.#changed.add(seed);

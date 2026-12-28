@@ -60,6 +60,7 @@ fn loop_arm(
   labels : Map[UInt64, Bool],
   start : UInt64,
   latch : UInt64,
+  missing : Array[UInt64],
 ) -> Array[@cfg.Block]? {
   let queue = [(start, latch)]
   let seen = Map([])
@@ -116,6 +117,12 @@ fn loop_arm(
       // only the short return now would remove the sampled head from
       // Tier 1, preventing the enlarged graph from being nominated.
       guard labels.contains(block.successors[0]) && labels.contains(last.next) else {
+        if !labels.contains(block.successors[0]) {
+          missing.push(block.successors[0])
+        }
+        if !labels.contains(last.next) {
+          missing.push(last.next)
+        }
         return None
       }
       queue.push((block.successors[0], last.next))
@@ -164,6 +171,7 @@ pub(all) enum CallLoop {
 pub fn call_loop(
   roots : Array[UInt64],
   pages : Map[UInt64, @ir.Image],
+  missing~ : Array[UInt64] = [],
 ) -> CallLoop {
   guard roots.length() >= 2 && roots.length() <= 128 else { return Unmatched }
   let (head, latch) = if near_call(pages, roots[0], roots[1]) {
@@ -189,6 +197,9 @@ pub fn call_loop(
   let mut floating = false
   while blocks.length() < 16 {
     guard loop_block(pages, labels, pc, 128 - retired) is Some(raw) else {
+      if !labels.contains(pc) {
+        missing.push(pc)
+      }
       return Unmatched
     }
     labels[pc] = false
@@ -263,7 +274,7 @@ pub fn call_loop(
         return Unmatched
       }
       if alternative is Some(entry) {
-        guard loop_arm(pages, labels, entry, latch) is Some(side) else {
+        guard loop_arm(pages, labels, entry, latch, missing) is Some(side) else {
           return Pending
         }
         if !side.any(b => b.pc != entry && cold.contains(b.pc)) {

@@ -119,11 +119,11 @@ export function createPulmuBaselineBroker(compile,notify=postPulmuUpdate) {
     if (!jobs) requests.set(worker,jobs=new Map());
     const job={};
     jobs.set(id,job);
-    function finish({module,starts,elapsed,compileMs,wasmBytes,cache,queueMs}={}) {
+    function finish({module,starts,elapsed,compileMs,wasmBytes,cache,queueMs,missing,waitingForLabels}={}) {
       if (jobs.get(id)!==job) return;
       jobs.delete(id);
       notify(worker,{kind:"pulmuBaseline",id,module,starts,elapsed,compileMs,wasmBytes,cache,
-        ...(queueMs!==undefined && {queueMs})});
+        ...(missing && {missing,waitingForLabels}), ...(queueMs!==undefined && {queueMs})});
     }
     if (wasm) {
       const begin=performance.now();

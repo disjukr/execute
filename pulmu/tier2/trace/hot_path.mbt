@@ -68,6 +68,7 @@ pub fn hot_path(
   pages : Map[UInt64, @ir.Image],
   profile : Map[UInt64, @ir.BlockWeight],
   pair_count~ : Int32,
+  missing~ : Array[UInt64] = [],
 ) -> SingleEntry? {
   guard roots.length() >= 2 &&
     roots.length() <= 128 &&
@@ -75,7 +76,7 @@ pub fn hot_path(
     entry.visits >= 8 else {
     return None
   }
-  let path = hot_spine(roots, pages, profile, entry, pair_count)
+  let path = hot_spine(roots, pages, profile, entry, pair_count, missing)
   if path is Some(spine) &&
     spine.edges.last() is Some(last) &&
     !(last.transfer is Exit) {
@@ -259,6 +260,7 @@ fn hot_spine(
   profile : Map[UInt64, @ir.BlockWeight],
   entry : @ir.BlockWeight,
   pair_count : Int32,
+  missing : Array[UInt64],
 ) -> SingleEntry? {
   let labels = Map([])
   for pc in roots {
@@ -275,6 +277,10 @@ fn hot_spine(
   let mut confidence = 100
   let mut closed = false
   while blocks.length() < 32 && retired < 192 {
+    if !labels.contains(pc) && !cold.contains(pc) {
+      missing.push(pc)
+      break
+    }
     guard labels.get(pc) == Some(true) &&
       !cold.contains(pc) &&
       profile.get(pc) is Some(row) &&
@@ -295,6 +301,9 @@ fn hot_spine(
       if @cfg.call(last) {
         guard profile.get(dst) is Some(callee) &&
           inline_call(entry, row, callee, confidence) else {
+          if !labels.contains(dst) {
+            missing.push(dst)
+          }
           break
         }
         stack.push(last.next)
