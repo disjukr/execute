@@ -61,6 +61,14 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --page-loop 0xec4c50 --lengths 155 
 - [독립 계산](bench/calculation.mjs)은 참조 결과를 생성 코드에 넣지 않는다. 모든 입력의 주소 범위를 검증하고 같은 값과 분기, 동일한 메모리 결과를 요구한다. 정상 경로에 한정하므로 이 실행 속도를 제품에서 보장할 수 있는 상한으로 사용하지 않는다.
 - 선택적으로 `zig cc -std=c11 -O3 -ffp-contract=off -fno-fast-math pulmu/bench/calculation.c -o build/cycle.exe`로 로컬 네이티브 대조군을 만들고 `--native build/cycle.exe`를 지정한다. little-endian x64에서 직접 빌드한 실행 파일만 사용한다. 같은 입력과 기대 상태를 별도 프로세스에 전달한다. `native.ns`는 입력 전달·복원과 결과 비교를 제외한 시간이다.
 
+### 비용 분해와 V8 진단
+
+- `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
+- `--boundaries`는 고정 Tier 2를 전체 구간에 한 번 호출한 경우, 매 바퀴 프레임을 내보내는 경우와 실제 디스패처로 복귀하는 경우를 구분한다. `dispatchSplit`은 매 바퀴 첫 명령 직후 예산을 끊는다. 중간 종료 상태를 참조 실행기와 대조하고 실제 호출 및 하위 티어 재실행량을 보고한다. `--memory shared`는 독자 두 명을 등록한다. 동시에 쓰는 스레드는 없다.
+- `--costs`는 단독 매핑에서만 사용할 수 있다. `--calculation plane`이나 `--calculation stereo`와 함께 쓰거나 직접 계산이 없는 넓은 PE32 호출 루프에 쓴다. 생성한 Wasm을 다시 조립한 `reassembled`가 비용 분해의 기준이다. 한 번도 실행하지 않은 분기와 두 방향이 모두 관측된 분기는 고정하지 않는다. 직접 주소는 모든 방문에서 실제 매핑을 검증하고, 스칼라 대조군은 원래 헬퍼의 결과와 MXCSR을 별도로 검사한다. `combined`는 여러 의미를 함께 제한한 대조군이다. 저장된 입력 밖에서의 오류·변경·외부 신호는 보존하지 않으므로 제품에 설치할 수 없다.
+- x64 Node와 WABT에서 `node dev/profile-pulmu-cycle.mjs NEW_DIR --targets tier2,fixed,stereo --ms 12000 -- --runtime DIR --page-loop 0xec4c50 --lengths 155 --calculation stereo STEREO.json`으로 코드와 PC 표본을 얻는다. 첫 인수는 새 디렉터리이고 `--` 뒤의 옵션은 순환 비교와 같다. `--rounds`, `--warmup`, `--save-wasm`, `--out`은 진단 도구가 지정한다.
+- `wasm/`에 검증한 모듈을 보존하고 실행 복사본에 함수 이름만 추가한다. `proof.json`의 해시로 원본을 대조한다. 시계와 입력 복원 비용이 표본을 가리지 않도록 128회씩 묶어 이전에 달라진 바이트와 전체 레지스터를 매번 복원한다. 매 호출 완료량, 최초 및 묶음 종료 시 프레임·전체 페이지를 검사한다. `v8.txt`와 `profile.log`에서 같은 주소·이름의 컴파일을 찾는다. `report.json`의 `covered`는 최적화 본문 안에서 직접 PC 표본을 얻은 기본 블록의 합이다. 표본이 부족한 블록이나 헬퍼 내부의 시간을 포함하지 않는다. `stackReads`와 `stackWrites`는 프레임 포인터 아래의 실제 접근을 센다. 일부가 컴파일러의 임시 저장소일 수 있다. `explicitBounds`는 V8 x64의 16GiB 경계 상수 비교만 세며 보호된 메모리 접근은 따로 센다. 진단 세션의 소요 시간은 성능 수치로 사용하지 않는다. 로그는 로컬에만 보관한다.
+
 ## 원본에 포함된 동작
 
 원본 파일은 `src/x64`를 기준으로 표시한다. 공통 모듈은 [빌드 코드](runtime/dispatch/build.mjs)에서 생성한다. 실행 중 이전 인터프리터를 호출하지 않는다.
