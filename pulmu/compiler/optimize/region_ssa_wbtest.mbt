@@ -134,6 +134,35 @@ test "a write on just one incoming edge can kill the value without killing its a
 }
 
 ///|
+test "a measured stride follows the header phi and stops at an open edge" {
+  for mode in [false, true] {
+    for down in [false, true] {
+      let change = if down {
+        b"\x83\xef\x04\xeb\x0b"
+      } else {
+        b"\x83\xc7\x04\xeb\x0b"
+      }
+      let blocks = [
+        ssa_block(0UL, change, [16UL], long_mode=mode),
+        ssa_block(16UL, b"\x8b\x07\xeb\xec", [0UL], long_mode=mode),
+      ]
+      let parts = blocks.map(b => optimize(b.steps, split_stores=true))
+      let edges : Array[@ir.LoopEdge] = [
+        { transfer: Direct, expected: 16UL, retired: 2, },
+        { transfer: Direct, expected: 0UL, retired: 4, },
+      ]
+      let graph = region_graph(blocks, parts, edges).unwrap()
+      let site = graph.stream(blocks, edges).unwrap()
+      assert_true(site.stable)
+      assert_eq(site.stride, if down { -4 } else { 4 })
+      let last = edges[1]
+      edges[1] = { ..last, transfer: Exit, }
+      assert_true(graph.stream(blocks, edges) is None)
+    }
+  }
+}
+
+///|
 test "region SSA shares one updated index between a checked comparison and an array address" {
   for mode in [false, true] {
     let blocks = [
@@ -159,6 +188,19 @@ test "region SSA shares one updated index between a checked comparison and an ar
     assert_eq(g.phis[index].args, [7, updated])
     assert_eq(g.code[1][0].value(7), updated)
     assert_eq(g.code[2][0].value(7), updated)
+    let edges : Array[@ir.LoopEdge] = [
+      { transfer: Direct, expected: 16UL, retired: 2, },
+      { transfer: Conditional, expected: 32UL, retired: 4, },
+      { transfer: Direct, expected: 0UL, retired: 9, },
+    ]
+    // The table has 32-byte records but a fresh base is read on each
+    // trip. Estimate the locality without hoisting that read.
+    guard g.stream(blocks, edges) is Some(site) else {
+      fail("missing record stride")
+    }
+    assert_eq(site.block, 2)
+    assert_eq(site.stride, 32)
+    assert_false(site.stable)
     let plan = optimize_region(blocks, parts, [], [[], [], []]).unwrap()
     assert_false(plan.input_flags)
     assert_true(plan.branches[1] is Some({ slot: @ir.CF, .. }))

@@ -81,7 +81,7 @@ export class Compiler {
       "advisedBlocks","avoidedMixed","avoidedArrays","failedGuards","avoidedPaths",
       "profiledReadGroups","profiledWriteGroups","profiledSections","profiledChecksSaved",
       "singleGroups","singleSteps","singleReadsSaved","affineLoops","affineUnrolled",
-      "traceCalls","traceX87","traceLoops","flagRecipes","recoveryOps","regionAddresses","regionLoads","regionAliasGuards"];
+      "traceCalls","traceX87","traceLoops","flagRecipes","recoveryOps","regionAddresses","regionLoads","regionAliasGuards","regionStreams"];
     let last;
     if (this.#vm.measureCompile) {
       // (module (import "e" "t" (func (param i32 i32))) (export "t" (func 0)))

@@ -738,6 +738,49 @@ fn Code::indexed_span(c : Code, bytes : Int32, scratch : Int32) -> Unit {
 }
 
 ///|
+/// Keep one low-page translation in this activation. Testing the
+/// actual address against the last valid dword start handles signed
+/// and wrapped indices without trusting the estimated stride. Every
+/// hit still needs the live lease and performs the original read.
+fn Code::stream_dword(c : Code) -> Unit {
+  let tags = c.epoch_global.to_int()
+  c.with_index(0x23, tags)
+  c.raw(b"\x45\x0d\x00")
+  // A zero-initialized last address is never a valid page bound.
+  // Otherwise [last - 4092, last] cannot wrap, even for page zero.
+  c.get(STREAM_LAST)
+  c.get(MOVE_ADDRESS)
+  c.op(0x7d)
+  c.lit(4092UL)
+  c.op(0x56)
+  c.get(STREAM_LAST)
+  c.raw(b"\x50\x72\x04\x40")
+  c.with_index(0x23, tags + 1)
+  c.raw(b"\x50\x0d\x01")
+  c.get(MOVE_ADDRESS)
+  c.lit(0xffffffff00000fffUL)
+  c.op(0x83)
+  c.lit(4092UL)
+  c.raw(b"\x56\x0d\x01")
+  c.low_frame(tags + 1, STOP, 1, address=MOVE_ADDRESS)
+  c.get(MOVE_ADDRESS)
+  c.lit(0xfffffffffffff000UL)
+  c.op(0x83)
+  c.op(0x7d)
+  c.set(STREAM_BIAS)
+  c.get(MOVE_ADDRESS)
+  c.lit(4095UL)
+  c.op(0x84)
+  c.lit(3UL)
+  c.op(0x7d)
+  c.set(STREAM_LAST)
+  c.op(0x0b)
+  c.get(MOVE_ADDRESS)
+  c.get(STREAM_BIAS)
+  c.op(0x7c)
+}
+
+///|
 /// On a miss resume at indexed_move with the original address.
 /// STOP is scratch only between a successful probe and the outer exit.
 fn Code::indexed_dword(
@@ -747,6 +790,7 @@ fn Code::indexed_dword(
   result : Int32,
   word : (Int32, Int32?)?,
   from_stack : @optimize.SavedWord?,
+  stream : Bool,
 ) -> Unit {
   let bound = if from_stack is Some(saved) {
     Some(saved.offset)
@@ -778,6 +822,10 @@ fn Code::indexed_dword(
     }
     c.field_pointer()
     d
+  } else if stream && store is None {
+    c.stream_dword()
+    c.stream_reads += 1
+    0
   } else {
     c.indexed_span(4, STOP)
     0
@@ -829,11 +877,12 @@ fn Code::move_call(
   indexed~ : Bool = true,
   word~ : (Int32, Int32?)? = None,
   from_stack~ : @optimize.SavedWord? = None,
+  stream~ : Bool = false,
 ) -> Unit {
   c.publish_word()
   let direct = indexed && bytes == 4 && c.low_index()
   if direct {
-    c.indexed_dword(a, store, result, word, from_stack)
+    c.indexed_dword(a, store, result, word, from_stack, stream)
   }
   c.get(FRAME)
   if direct {

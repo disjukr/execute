@@ -24,6 +24,7 @@ fn Code::step(
   flags~ : @optimize.ExitFlags? = None,
   deferred~ : @optimize.DeferredFlags? = None,
   stack_word~ : @optimize.SavedWord? = None,
+  stream~ : Int32 = -1,
   remember_store~ : Bool = false,
   owned~ : Bool = false,
   span~ : (Int32, Int32)? = None,
@@ -260,7 +261,15 @@ fn Code::step(
         } else {
           None
         }
-        self.move_call(a, bytes, None, ptr + 1, depth, from_stack~)
+        self.move_call(
+          a,
+          bytes,
+          None,
+          ptr + 1,
+          depth,
+          from_stack~,
+          stream=ptr == stream,
+        )
         i = next
         continue
       }
@@ -956,6 +965,7 @@ pub fn emit(
       flow.map(p => p.parts),
       edges,
       flow.map(p => p.guards.map(g => g.slot)),
+      scan_stream=c.low_index() && compact_moves,
       field_sites=if c.low_index() && c.stack_fields is Some(_) && !batch {
         paired_fields(blocks)
       } else {
@@ -1796,6 +1806,17 @@ pub fn emit(
           depth,
           count,
           deferred~,
+          stream=if primary &&
+            motion is None &&
+            combined is None &&
+            record is None &&
+            region is Some({ stream: Some(site), .. }) &&
+            site.block == index &&
+            site.part == i {
+            site.pointer
+          } else {
+            -1
+          },
           stack_word~,
           scan~,
           span~,
@@ -2231,6 +2252,7 @@ pub fn emit(
     mark(90, profiled_write_groups)
     mark(91, profiled_sections)
     mark(92, profiled_checks_saved)
+    mark(106, c.stream_reads)
     mark(93, single_groups)
     mark(94, single_steps)
     mark(95, single_reads)
