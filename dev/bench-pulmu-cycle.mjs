@@ -9,11 +9,11 @@ import {calculation} from "../pulmu/bench/calculation.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
   ...Object.fromEntries(["runtime","loop-profile","call-loop","page-loop","lengths","limit","memory","rounds",
-    "repeats","warmup","out","save-wasm","calculation"].map(key=>[key,{type:"string"}])),help:{type:"boolean"},
+    "repeats","warmup","out","save-wasm","calculation","native"].map(key=>[key,{type:"string"}])),help:{type:"boolean"},
 }});
 if (values.help) {
   console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR --lengths N[,N...] "+
-    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD] [--calculation plane|scan|stereo] [--limit TRIPS] [--memory exclusive|shared|checked] "+
+    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD] [--calculation plane|scan|stereo] [--native EXE] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle.\n"+
     "Keep recordings and generated modules private.");
@@ -31,7 +31,8 @@ if (values.help) {
   for (const key of ["rounds","repeats","warmup","limit"]) if (values[key]!==undefined)
     options[key]=Number(values[key]);
   if (values["page-loop"]!==undefined) options.pageLoop=BigInt(values["page-loop"]);
-  if (values.calculation) options.extra=calculation(values.calculation);
+  if (values.native && !values.calculation) throw Error("--native needs --calculation");
+  if (values.calculation) options.extra=calculation(values.calculation,values.native);
   const dir=values["save-wasm"];
   if (dir) {
     mkdirSync(dir);

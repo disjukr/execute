@@ -364,5 +364,6 @@ export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusi
   return {mode,wide,head:head.toString(16),site:site.toString(16),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
     ...compareCycles(rows,windows,{rounds,repeats,warmup}),
-    audit:variants.map(id=>audit(module,part,wide,desc,mode,id,windows))};
+    audit:variants.map(id=>audit(module,part,wide,desc,mode,id,windows)),
+    native:additional.find(row=>row.native)?.native({rounds,warmup,repeats})};
 }
