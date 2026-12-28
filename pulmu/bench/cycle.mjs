@@ -174,7 +174,7 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit) {
 }
 
 export function assemble(wat) {
-  return execFileSync("wat2wasm",["-","--enable-threads","--enable-memory64","-o","-"],
+  return execFileSync("wat2wasm",["-","--enable-threads","--enable-memory64","--enable-tail-call","-o","-"],
     {input:wat,windowsHide:true,maxBuffer:4*1024*1024});
 }
 
@@ -338,7 +338,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,save}={}) {
+  extra,costs,save}={}) {
   check(["exclusive","shared","checked"].includes(mode),"Invalid memory policy");
   check(Number.isSafeInteger(rounds) && rounds>=0 && rounds<=10000 &&
     [repeats,warmup].every(x=>Number.isSafeInteger(x) && x>=0 && x<=100000) && repeats>0,"Invalid repeat count");
@@ -359,9 +359,11 @@ export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusi
   const context={module,part,wide,mode,head,site,windows,save,plan};
   const additional=extra?.(context)??[];
   save?.(plan.wasm);
-  const rows=[...variants.map(id=>standalone(module,part,wide,mode,id)),...additional,
+  const comparison=costs?.(context);
+  const rows=comparison?[standalone(module,part,wide,mode,variants[2]),...additional,...comparison.rows]:
+    [...variants.map(id=>standalone(module,part,wide,mode,id)),...additional,
     ...variants.map(id=>()=>dispatched(module,part,wide,desc,mode,id))];
-  return {mode,wide,head:head.toString(16),site:site.toString(16),counts,ranges,tier1,tier2,fixed,identical,
+  return {mode,wide,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
     ...compareCycles(rows,windows,{rounds,repeats,warmup}),
     audit:variants.map(id=>audit(module,part,wide,desc,mode,id,windows)),
