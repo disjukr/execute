@@ -966,6 +966,7 @@ pub fn emit(
         !batch &&
         !mapped &&
         parameters == 0,
+      fold_region=true,
       field_sites=if c.low_index() && c.stack_fields is Some(_) && !batch {
         paired_fields(blocks)
       } else {
@@ -986,6 +987,19 @@ pub fn emit(
       plan.spans.any(v => v is Some({ flags: Some(_), .. }))
     ) {
     c.recipes = Some([])
+  }
+  let plans = if plans is Some(flow) &&
+    region is Some({ schedule: Some(schedule), .. }) {
+    if measure is Some(mark) {
+      mark(108, schedule.reused)
+      mark(109, schedule.eliminated)
+      mark(110, schedule.branches)
+    }
+    Some(
+      Array::makei(flow.length(), i => { ..flow[i], parts: schedule.parts[i], }),
+    )
+  } else {
+    plans
   }
   let field_copies = region_values(region)
   let order = match loop_edges {
@@ -2047,8 +2061,16 @@ pub fn emit(
       loop_edges is Some(edges) &&
       !(edges[index].transfer is Conditional &&
       block.successors.all(to => labels.contains(to))) {
+      let edge = edges[index]
+      let edge = if edge.transfer is Conditional &&
+        region is Some({ schedule: Some(plan), .. }) &&
+        plan.targets[index] == Some(edge.expected) {
+        { ..edge, transfer: Direct, }
+      } else {
+        edge
+      }
       c.loop_edge(
-        edges[index],
+        edge,
         index + 1,
         block.pc,
         depth,

@@ -253,6 +253,7 @@ fn RegionGraph::available_fields(
 /// duplicate PC in overlapping streams cannot identify a unique use.
 fn RegionGraph::repeated_fields(
   g : RegionGraph,
+  v : ValueNumbers,
   candidates : Map[UInt64, Bool],
   blocks : Array[@cfg.Block],
   stack : ((@ir.Step, Int32, Int32) -> Int32?)?,
@@ -260,11 +261,6 @@ fn RegionGraph::repeated_fields(
   guard blocks.length() >= 2 && blocks.length() <= 64 else { return None }
   guard candidates.length() >= 2 && candidates.length() <= 128 else {
     return None
-  }
-  let v : ValueNumbers = {
-    names: Map([]),
-    expressions: Map([]),
-    first: g.count,
   }
   let defined = Map([])
   let sites = Map([])
@@ -275,7 +271,6 @@ fn RegionGraph::repeated_fields(
       continue
     }
     let body = g.code[block]
-    v.enter(g, body[0].before)
     let available = g.available_fields(block, defined)
     for item in body {
       let s = item.step
@@ -323,12 +318,6 @@ fn RegionGraph::repeated_fields(
           }
         }
       }
-      if s.nodes.any(n => {
-          n is SkipIfZero(_, _) ||
-          (n is CommitIf(_, writes) && writes.any(w => w.0 < @ir.PC))
-        }) {
-        return None
-      }
       if s.barrier ||
         s.event is Some(_) ||
         s.nodes.any(n => n is Assist(_, _, _, _, _, _, _)) {
@@ -345,11 +334,6 @@ fn RegionGraph::repeated_fields(
         }
         for store in effect.stores {
           v.write_field(item, effect, store, stack, available)
-        }
-      }
-      for (slot, id) in s.writes {
-        if slot < @ir.PC {
-          v.names[item.after.slots[slot]] = v.number(item, id, 5)
         }
       }
     }

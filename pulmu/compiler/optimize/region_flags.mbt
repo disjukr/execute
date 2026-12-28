@@ -36,6 +36,7 @@ pub(all) struct RegionPlan {
   fields : Map[UInt64, RegionAccess]?
   spans : Array[StackSpan?]
   cursor : RegionRange?
+  schedule : RegionSchedule?
   input_flags : Bool
 }
 
@@ -88,6 +89,7 @@ fn RegionGraph::normal_uses(
   self : RegionGraph,
   blocks : Array[@cfg.Block],
   guards : Array[Array[Int32]],
+  preserve_raw~ : Bool = false,
   branches : Array[BranchFlag?],
 ) -> FixedArray[Bool] {
   let used = FixedArray::make(self.count, false)
@@ -128,7 +130,7 @@ fn RegionGraph::normal_uses(
         // A normalized constant shift drops the old flags from a
         // zero-count arm proved impossible. Only demand those raw
         // operands if the backend can still emit the original steps.
-        if item.raw_inputs || raw.x87 is Some(_) {
+        if item.raw_inputs || preserve_raw || raw.x87 is Some(_) {
           raw.each_input(id => {
             if arithmetic_flag(id) && (defined & (1 << id)) == 0 {
               need(item.value(id))
@@ -256,6 +258,7 @@ pub fn optimize_region(
   guards : Array[Array[Int32]],
   stack_slot~ : ((@ir.Step, Int32, Int32) -> Int32?)? = None,
   field_sites~ : Map[UInt64, Bool]? = None,
+  fold_region~ : Bool = false,
   scan_range~ : Bool = false,
 ) -> RegionPlan? {
   guard guards.length() == blocks.length() &&
@@ -263,8 +266,45 @@ pub fn optimize_region(
     region_graph(blocks, parts, edges) is Some(graph) else {
     return None
   }
+  let cursor = if scan_range {
+    graph.counted_range(blocks, edges, guards=Some(guards))
+  } else {
+    None
+  }
+  let fold = fold_region &&
+    cursor is None &&
+    blocks.length() > 1 &&
+    blocks.length() <= 63 &&
+    graph.count <= 8192
+  let before = if fold || field_sites is Some(_) {
+    graph.numbers()
+  } else {
+    None
+  }
+  let (graph, parts, schedule, numbers) = if fold &&
+    before is Some(values) &&
+    graph.sparse(blocks, parts, values) is Some(plan) &&
+    plan.verify(blocks, edges) is Some(next) {
+    (
+      next,
+      plan.parts,
+      Some(plan),
+      if field_sites is Some(_) {
+        next.numbers()
+      } else {
+        None
+      },
+    )
+  } else {
+    (graph, parts, None, before)
+  }
   let branches = graph.code.map(body => selected_flag(body[body.length() - 1]))
-  let used = graph.normal_uses(blocks, guards, branches)
+  let used = graph.normal_uses(
+    blocks,
+    guards,
+    branches,
+    preserve_raw=schedule is Some(_),
+  )
   let flags = graph.code.map(body => {
     body.map(item => delayed_flags(item.step, item.after, used))
   })
@@ -286,15 +326,10 @@ pub fn optimize_region(
   for slot in @ir.CF..<(@ir.OF + 1) {
     input_flags = input_flags || used[slot]
   }
-  let fields = if field_sites is Some(sites) {
-    graph.repeated_fields(sites, blocks, stack_slot)
+  let fields = if field_sites is Some(sites) && numbers is Some(values) {
+    graph.repeated_fields(values, sites, blocks, stack_slot)
   } else {
     None
   }
-  let cursor = if scan_range {
-    graph.counted_range(blocks, edges, guards=Some(guards))
-  } else {
-    None
-  }
-  Some({ flags, branches, stack, fields, spans, cursor, input_flags, })
+  Some({ flags, branches, stack, fields, spans, schedule, cursor, input_flags, })
 }

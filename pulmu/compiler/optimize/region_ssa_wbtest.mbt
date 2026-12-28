@@ -179,6 +179,76 @@ test "region induction combines phase, scale, displacement and address width" {
 }
 
 ///|
+fn schedule_test(blocks : Array[@cfg.Block]) -> RegionSchedule? {
+  let parts = blocks.map(b => optimize(b.steps, split_stores=true))
+  let guards = blocks.map(_ => [])
+  optimize_region(blocks, parts, [], guards, fold_region=true).unwrap().schedule
+}
+
+///|
+test "GVN reuses a live scalar definition across a jump on both ISAs" {
+  for mode in [false, true] {
+    // LEA EAX,[ECX+EDX]. Reverse base and index in the consumer.
+    let head = ssa_block(0UL, b"\x8d\x04\x11\xeb\x0b", [16UL], long_mode=mode)
+    let tail = ssa_block(32UL, b"\x8d\x34\x0a", [], long_mode=mode)
+    fn run(code : Bytes) -> RegionSchedule? {
+      let middle = ssa_block(16UL, code, [32UL], long_mode=mode)
+      schedule_test([head, middle, tail])
+    }
+    let plan = run(b"\xeb\x0e").unwrap()
+    assert_true(plan.reused > 0 && plan.eliminated > 0)
+    assert_true(plan.parts[2][0].step.writes.contains((6, 0)))
+    // A change to an input or to the register holding the result
+    // invalidates the copy. The unmodified input PC still retires.
+    for clobber in [b"\xff\xc1\xeb\x0c", b"\xff\xc0\xeb\x0c"] {
+      if run(clobber) is Some(other) {
+        assert_eq(other.reused, 0)
+      }
+    }
+  }
+}
+
+///|
+test "SCCP follows executable phi inputs through a block that never reads the constant" {
+  for mode in [false, true] {
+    let blocks = [
+      ssa_block(0UL, b"\xb8\x01\x00\x00\x00\xeb\x09", [16UL], long_mode=mode),
+      ssa_block(16UL, b"\xeb\x0e", [32UL], long_mode=mode),
+      ssa_block(32UL, b"\x83\xf8\x01\x74\x0b", [48UL, 37UL], long_mode=mode),
+      ssa_block(37UL, b"\xb8\x02\x00\x00\x00\xeb\x14", [64UL], long_mode=mode),
+      ssa_block(48UL, b"\xeb\x0e", [64UL], long_mode=mode),
+      ssa_block(64UL, b"\x83\xf8\x01\x74\x0b", [80UL, 69UL], long_mode=mode),
+    ]
+    let plan = schedule_test(blocks).unwrap()
+    assert_eq(plan.branches, 2)
+    assert_eq(plan.targets[2], Some(48UL))
+    assert_eq(plan.targets[5], Some(80UL))
+    assert_false(plan.reachable[3])
+    let verified = plan.verify(blocks, []).unwrap()
+    assert_eq(verified.pred[5], [4])
+    assert_true(verified.valid(blocks, plan.parts))
+    // An independent public entry reopens both arms at the join.
+    blocks[3] = { ..blocks[3], root: true, }
+    assert_eq(schedule_test(blocks).unwrap().targets[5], None)
+  }
+}
+
+///|
+test "a backedge that changes the first-trip constant keeps the loop condition live" {
+  for mode in [false, true] {
+    let blocks = [
+      ssa_block(0UL, b"\xb8\x01\x00\x00\x00\xeb\x09", [16UL], long_mode=mode),
+      ssa_block(16UL, b"\x83\xf8\x01\x74\x0b", [32UL, 21UL], long_mode=mode),
+      ssa_block(32UL, b"\x83\xc0\x01\xeb\xeb", [16UL], long_mode=mode),
+    ]
+    if schedule_test(blocks) is Some(plan) {
+      assert_eq(plan.targets[1], None)
+      assert_eq(plan.branches, 0)
+    }
+  }
+}
+
+///|
 test "region SSA shares one updated index between a checked comparison and an array address" {
   for mode in [false, true] {
     let blocks = [
