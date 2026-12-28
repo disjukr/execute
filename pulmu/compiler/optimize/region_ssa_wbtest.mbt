@@ -134,32 +134,48 @@ test "a write on just one incoming edge can kill the value without killing its a
 }
 
 ///|
-test "a measured stride follows the header phi and stops at an open edge" {
-  for mode in [false, true] {
-    for down in [false, true] {
-      let change = if down {
-        b"\x83\xef\x04\xeb\x0b"
-      } else {
-        b"\x83\xc7\x04\xeb\x0b"
-      }
-      let blocks = [
-        ssa_block(0UL, change, [16UL], long_mode=mode),
-        ssa_block(16UL, b"\x8b\x07\xeb\xec", [0UL], long_mode=mode),
-      ]
-      let parts = blocks.map(b => optimize(b.steps, split_stores=true))
-      let edges : Array[@ir.LoopEdge] = [
-        { transfer: Direct, expected: 16UL, retired: 2, },
-        { transfer: Direct, expected: 0UL, retired: 4, },
-      ]
-      let graph = region_graph(blocks, parts, edges).unwrap()
-      let site = graph.stream(blocks, edges).unwrap()
-      assert_true(site.stable)
-      assert_eq(site.stride, if down { -4 } else { 4 })
-      let last = edges[1]
-      edges[1] = { ..last, transfer: Exit, }
-      assert_true(graph.stream(blocks, edges) is None)
+test "region induction combines phase, scale, displacement and address width" {
+  fn detect(
+    wide : Bool,
+    after : Bool,
+    body : Bytes,
+    change : Bytes,
+  ) -> RegionRange? {
+    let first = if after { change } else { body }
+    let second = if after { body } else { change }
+    let blocks = [
+      ssa_block(0UL, first, [16UL], long_mode=wide),
+      ssa_block(16UL, second, [0UL], long_mode=wide),
+    ]
+    let parts = blocks.map(b => optimize(b.steps, split_stores=true))
+    let edges : Array[@ir.LoopEdge] = [
+      { transfer: Direct, expected: 16UL, retired: 1, },
+      { transfer: Direct, expected: 0UL, retired: 2, },
+    ]
+    let graph = region_graph(blocks, parts, edges).unwrap()
+    graph.counted_range(blocks, edges)
+  }
+  let read = b"\x8b\x44\xbb\x0c"
+  for wide in [false, true] {
+    let up = if wide { b"\x48\x83\xc7\x01" } else { b"\x83\xc7\x01" }
+    let down = if wide { b"\x48\x83\xef\x01" } else { b"\x83\xef\x01" }
+    for after in [false, true] {
+      let forward = detect(wide, after, read, up).unwrap()
+      assert_eq(forward.stride, 4)
+      assert_eq(forward.offset, if after { 16UL } else { 12UL })
+      assert_eq(forward.terms.length(), 2)
+      let reverse = detect(wide, after, read, down).unwrap()
+      assert_eq(reverse.stride, -4)
+      assert_eq(reverse.offset, if after { 8UL } else { 12UL })
+      assert_true(detect(wide, after, read, b"\x01\xcf") is None)
+      assert_true(detect(wide, after, b"\x89\x44\xbb\x0c", up) is None)
     }
   }
+  // The next EDI update wraps at 32 bits but this read uses RDI.
+  assert_true(detect(true, false, read, b"\x83\xc7\x01") is None)
+  assert_true(
+    detect(true, true, b"\x67\x8b\x44\xbb\x0c", b"\x83\xc7\x01") is Some(_),
+  )
 }
 
 ///|
@@ -193,14 +209,8 @@ test "region SSA shares one updated index between a checked comparison and an ar
       { transfer: Conditional, expected: 32UL, retired: 4, },
       { transfer: Direct, expected: 0UL, retired: 9, },
     ]
-    // The table has 32-byte records but a fresh base is read on each
-    // trip. Estimate the locality without hoisting that read.
-    guard g.stream(blocks, edges) is Some(site) else {
-      fail("missing record stride")
-    }
-    assert_eq(site.block, 2)
-    assert_eq(site.stride, 32)
-    assert_false(site.stable)
+    // A reloaded base defeats the proof even when the index is affine.
+    assert_true(g.counted_range(blocks, edges) is None)
     let plan = optimize_region(blocks, parts, [], [[], [], []]).unwrap()
     assert_false(plan.input_flags)
     assert_true(plan.branches[1] is Some({ slot: @ir.CF, .. }))

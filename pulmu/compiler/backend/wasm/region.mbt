@@ -24,7 +24,7 @@ fn Code::step(
   flags~ : @optimize.ExitFlags? = None,
   deferred~ : @optimize.DeferredFlags? = None,
   stack_word~ : @optimize.SavedWord? = None,
-  stream~ : Int32 = -1,
+  cursor~ : @optimize.RegionRange? = None,
   remember_store~ : Bool = false,
   owned~ : Bool = false,
   span~ : (Int32, Int32)? = None,
@@ -96,6 +96,9 @@ fn Code::step(
     (_, Some(plan), _) => Some(plan.early)
     (_, _, Some(plan)) => Some(plan.early)
     _ => None
+  }
+  if cursor is Some(plan) {
+    i = self.range_read(step, plan, depth)
   }
   while i < step.nodes.length() {
     if cycle is Some(plan) && i == plan.header {
@@ -261,15 +264,7 @@ fn Code::step(
         } else {
           None
         }
-        self.move_call(
-          a,
-          bytes,
-          None,
-          ptr + 1,
-          depth,
-          from_stack~,
-          stream=ptr == stream,
-        )
+        self.move_call(a, bytes, None, ptr + 1, depth, from_stack~)
         i = next
         continue
       }
@@ -965,7 +960,12 @@ pub fn emit(
       flow.map(p => p.parts),
       edges,
       flow.map(p => p.guards.map(g => g.slot)),
-      scan_stream=c.low_index() && compact_moves,
+      scan_range=shared &&
+        versioned &&
+        outline &&
+        !batch &&
+        !mapped &&
+        parameters == 0,
       field_sites=if c.low_index() && c.stack_fields is Some(_) && !batch {
         paired_fields(blocks)
       } else {
@@ -993,7 +993,14 @@ pub fn emit(
     None => None
   }
   let (labels, direct, inputs, indexed) = if loop_edges is Some(edges) {
-    c.loop_entry(blocks, edges, order)
+    let cursor = match region {
+      Some(plan) => plan.cursor
+      None => None
+    }
+    if cursor is Some(_) {
+      c.leased = true
+    }
+    c.loop_entry(blocks, edges, order, cursor)
   } else {
     c.dispatch(
       blocks,
@@ -1806,16 +1813,19 @@ pub fn emit(
           depth,
           count,
           deferred~,
-          stream=if primary &&
+          cursor=if primary &&
             motion is None &&
             combined is None &&
             record is None &&
-            region is Some({ stream: Some(site), .. }) &&
-            site.block == index &&
-            site.part == i {
-            site.pointer
+            scan is None &&
+            compare is None &&
+            span is None &&
+            region is Some({ cursor: Some(walk), .. }) &&
+            walk.block == index &&
+            walk.part == i {
+            Some(walk)
           } else {
-            -1
+            None
           },
           stack_word~,
           scan~,
@@ -2252,7 +2262,7 @@ pub fn emit(
     mark(90, profiled_write_groups)
     mark(91, profiled_sections)
     mark(92, profiled_checks_saved)
-    mark(106, c.stream_reads)
+    mark(106, c.range_reads)
     mark(93, single_groups)
     mark(94, single_steps)
     mark(95, single_reads)

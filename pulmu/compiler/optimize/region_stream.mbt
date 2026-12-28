@@ -1,73 +1,18 @@
 // SPDX-License-Identifier: MIT
 
 ///|
-/// An estimate picks where to place one checked reader. It is never
-/// used as a pointer. A spilled index or an intervening write can
-/// change the actual address on any trip.
-pub(all) struct Stream {
+/// One scalar read on every completed trip around a straight region.
+/// The original GPR, flags, branch and all exit maps remain live. The
+/// extra cursor may only be used inside a certified private page.
+pub(all) struct RegionRange {
   block : Int32
   part : Int32
   pointer : Int32
+  width : Int32
+  terms : Array[(Int32, UInt64)]
+  offset : UInt64
+  narrow : Bool
   stride : Int32
-  stable : Bool
-}
-
-///|
-priv struct Advance {
-  bytes : Int32
-  stable : Bool
-}
-
-///|
-/// Recognize a modular add to a GPR. A PE32 add can truncate the
-/// result, a 64-bit update cannot carry a nested truncation.
-fn RegionStep::increment(self : RegionStep, slot : Int32, id : Int32) -> Int32? {
-  guard slot < @ir.PC && slot != @ir.SP && id >= @ir.SLOTS else { return None }
-  let nodes = self.step.nodes
-  fn immediate(i : Int32) -> UInt64? {
-    if i >= @ir.SLOTS && nodes[i - @ir.SLOTS] is Literal(k) {
-      Some(k)
-    } else {
-      None
-    }
-  }
-  let node = nodes[id - @ir.SLOTS]
-  let masked = node is Bin(And, _, _)
-  let value = match node {
-    Bin(And, a, b) if immediate(b) == Some(0xffffffffUL) && a >= @ir.SLOTS =>
-      nodes[a - @ir.SLOTS]
-    Bin(And, a, b) if immediate(a) == Some(0xffffffffUL) && b >= @ir.SLOTS =>
-      nodes[b - @ir.SLOTS]
-    _ => node
-  }
-  fn is_source(i : Int32) -> Bool {
-    if i == slot {
-      true
-    } else if masked && i >= @ir.SLOTS {
-      match nodes[i - @ir.SLOTS] {
-        Bin(And, a, b) =>
-          (a == slot && immediate(b) == Some(0xffffffffUL)) ||
-          (b == slot && immediate(a) == Some(0xffffffffUL))
-        _ => false
-      }
-    } else {
-      false
-    }
-  }
-  let delta = match value {
-    Bin(Add, a, b) if is_source(a) && immediate(b) is Some(k) => k
-    Bin(Add, a, b) if is_source(b) && immediate(a) is Some(k) => k
-    Bin(Sub, a, b) if is_source(a) && immediate(b) is Some(k) => 0UL - k
-    _ => return None
-  }
-  let n = delta.to_int()
-  guard n != 0 &&
-    n >= -256 &&
-    n <= 256 &&
-    (masked || n.to_int64().reinterpret_as_uint64() == delta) else {
-    return None
-  }
-  Some(n)
 }
 
 ///|
@@ -101,110 +46,168 @@ fn RegionGraph::recurrence(
 }
 
 ///|
-fn advance_scale(x : Advance, scale : Int32) -> Advance? {
-  let stride = x.bytes * scale
-  if stride != 0 && stride >= -512 && stride <= 512 {
-    Some({ bytes: stride, stable: x.stable, })
-  } else {
-    None
+/// The nontrivial prefix must do nothing except compute the address.
+/// A literal reused after the load is still an immediate at its use.
+/// Requiring the check and load to be adjacent excludes any intervening
+/// effect, including the first half of an unaligned pair.
+fn range_prefix(s : @ir.Step, stop : Int32) -> Bool {
+  for i in 0..<stop {
+    guard s.nodes[i] is (Literal(_) | Bin(Add | Sub | And | Mul | Shl, _, _)) else {
+      return false
+    }
   }
+  let mut used = false
+  fn read(id : Int32) -> Unit {
+    if id >= @ir.SLOTS &&
+      id <= @ir.SLOTS + stop &&
+      !(s.nodes[id - @ir.SLOTS] is Literal(_)) {
+      used = true
+    }
+  }
+  for i in (stop + 2)..<s.nodes.length() {
+    s.nodes[i].each_input(read)
+  }
+  for (_, id) in s.writes {
+    read(id)
+  }
+  !used
 }
 
 ///|
-/// Propagate the predicted stride along the hot spine. Drop the
-/// induction proof when adding a separately loaded base. The reader
-/// always checks the entire current address and a valid lease.
-fn RegionGraph::stream(
+/// Use the same modulo-affine form as the single-block optimizer.
+/// A 32-bit truncation in an expression is safe only if the final
+/// address also discards carry out of bit 31.
+fn range_form(s : @ir.Step, id : Int32) -> Linear? {
+  guard id >= 0 && id < @ir.SLOTS + s.nodes.length() else { return None }
+  let forms : Array[Linear?] = Array::makei(@ir.SLOTS, i => {
+    if i < @ir.PC {
+      Some({ row: Row::register(i), narrow: false, masked: false, })
+    } else {
+      None
+    }
+  })
+  for i = 0; i + @ir.SLOTS <= id; i = i + 1 {
+    forms.push(linear_node(s.nodes[i], forms, s.nodes))
+  }
+  guard forms[id] is Some(x) && (!x.narrow || x.masked) else { return None }
+  Some(x)
+}
+
+///|
+/// Verify a unique latch and a unique definition for each varying
+/// address term. All other terms are immutable loop inputs. A branch
+/// can leave early, but it cannot skip a read and stay in this loop.
+fn RegionGraph::counted_range(
   g : RegionGraph,
   blocks : Array[@cfg.Block],
   edges : Array[@ir.LoopEdge],
-) -> Stream? {
-  let n = edges.length()
-  // Only walk the selected spine, even if a cold arm accounts for
-  // most of this region's definitions.
+) -> RegionRange? {
+  let n = blocks.length()
   guard n >= 2 &&
-    n <= 48 &&
-    !(edges[n - 1].transfer is Exit) &&
-    edges[n - 1].expected == blocks[0].pc else {
+    n <= 12 &&
+    edges.length() == n &&
+    g.count <= 4096 &&
+    g.pred[0].length() == 2 &&
+    g.pred[0].contains(n) &&
+    g.pred[0].contains(n - 1) else {
     return None
   }
-  let rates : Map[Int32, Advance] = Map([])
-  let mut budget = 2048
-  let mut candidate : Stream? = None
-  for b in 0..<n {
+  let changes : FixedArray[(Int32, Int32, Int32)?] = FixedArray::make(
+    @ir.PC,
+    None,
+  )
+  let mut access = None
+  let mut budget = 512
+  for b, edge in edges {
+    guard edge.transfer is (Direct | Conditional) &&
+      edge.expected == blocks[(b + 1) % n].pc &&
+      (b == 0 || (g.pred[b].length() == 1 && g.pred[b][0] == b - 1)) else {
+      return None
+    }
     for k, item in g.code[b] {
-      guard !item.raw_inputs else { continue }
-      let nodes = item.step.nodes
-      budget -= nodes.length()
-      guard budget >= 0 else { return None }
-      fn prior(i : Int32) -> Advance? {
-        rates.get(item.value(i))
+      let s = item.step
+      budget -= s.nodes.length()
+      guard budget >= 0 &&
+        !item.raw_inputs &&
+        !s.barrier &&
+        s.event is None &&
+        s.stores.is_empty() else {
+        return None
       }
-      fn constant(i : Int32) -> UInt64? {
-        if i >= @ir.SLOTS && nodes[i - @ir.SLOTS] is Literal(v) {
-          Some(v)
-        } else {
-          None
-        }
-      }
-      for i, node in nodes {
-        let id = i + @ir.SLOTS
-        let next = match node {
-          Bin(And, a, d) if constant(d) == Some(0xffffffffUL) => prior(a)
-          Bin(And, a, d) if constant(a) == Some(0xffffffffUL) => prior(d)
-          Bin(Shl, a, d) if prior(a) is Some(x) &&
-            constant(d) is Some(bits) &&
-            bits <= 8UL => advance_scale(x, 1 << bits.to_int())
-          Bin(Mul, a, d) if prior(a) is Some(x) &&
-            constant(d) is Some(scale) &&
-            scale <= 256UL => advance_scale(x, scale.to_int())
-          Bin(Mul, a, d) if prior(d) is Some(x) &&
-            constant(a) is Some(scale) &&
-            scale <= 256UL => advance_scale(x, scale.to_int())
-          Bin(op, a, d) if op is (Add | Sub) &&
-            prior(a) is Some(x) &&
-            prior(d) is None =>
-            Some({ ..x, stable: x.stable && constant(d) is Some(_), })
-          Bin(Add, a, d) if prior(d) is Some(x) && prior(a) is None =>
-            Some({ ..x, stable: x.stable && constant(a) is Some(_), })
-          Check(a, 4, false, false) if prior(a) is Some(x) &&
-            i + 1 < nodes.length() &&
-            nodes[i + 1] is Load(p, 0, 4) &&
-            p == id => {
-            let choice : Stream = {
-              block: b,
-              part: k,
-              pointer: id,
-              stride: x.bytes,
-              stable: x.stable,
+      for i, node in s.nodes {
+        match node {
+          Check(a, width, false, false) if width is (1 | 2 | 4 | 8) => {
+            guard access is None &&
+              i + 1 < s.nodes.length() &&
+              s.nodes[i + 1] is Load(p, 0, bytes) &&
+              p == i + @ir.SLOTS &&
+              bytes == width &&
+              range_prefix(s, i) else {
+              return None
             }
-            if x.stable {
-              return Some(choice)
-            }
-            if candidate is None {
-              candidate = Some(choice)
-            }
-            None
+            access = Some((b, k, i, a, width))
           }
-          _ => None
-        }
-        if next is Some(x) {
-          rates[item.first + i] = x
+          Load(p, _, _) if i > 0 &&
+            p == i - 1 + @ir.SLOTS &&
+            s.nodes[i - 1] is Check(_, _, false, false) => ()
+          _ => if !pure_integer(node) { return None }
         }
       }
-      for (slot, id) in item.step.writes {
-        guard slot < @ir.PC && slot != @ir.SP else { continue }
-        let output = item.after.slots[slot]
-        if item.increment(slot, id) is Some(bytes) {
-          rates[output] = {
-            bytes,
-            stable: g.recurrence(slot, item.value(slot), output, n - 1),
-          }
-        } else if prior(id) is Some(x) {
-          rates[output] = x
+      for (slot, id) in s.writes {
+        guard slot < @ir.PC else { continue }
+        changes[slot] = match changes[slot] {
+          Some(_) => Some((-1, -1, -1))
+          None => Some((b, k, id))
         }
       }
     }
   }
-  candidate
+  guard access is Some((block, part, i, a, width)) &&
+    range_form(g.code[block][part].step, a) is Some(form) else {
+    return None
+  }
+  let mask = if form.masked { 0xffffffffUL } else { 0xffffffffffffffffUL }
+  let terms = []
+  let mut offset = form.row.bias
+  let mut stride = 0UL
+  for reg, coefficient in form.row.terms {
+    let factor = coefficient & mask
+    if factor == 0UL {
+      continue
+    }
+    terms.push((reg, factor))
+    guard terms.length() <= 3 else { return None }
+    if changes[reg] is Some((b, k, id)) {
+      guard b >= 0 else { return None }
+      let update = g.code[b][k]
+      guard g.recurrence(reg, update.value(reg), update.after.slots[reg], n - 1) &&
+        range_form(update.step, id) is Some(step) &&
+        (!step.masked || form.masked) &&
+        step.row.same(Row::register(reg), mask) else {
+        return None
+      }
+      let add = factor * step.row.bias
+      if b < block || (b == block && k < part) {
+        offset += add
+      }
+      stride += add
+    }
+  }
+  let bytes = stride.to_int()
+  guard bytes != 0 &&
+    bytes >= -512 &&
+    bytes <= 512 &&
+    (form.masked || bytes.to_int64().reinterpret_as_uint64() == stride) else {
+    return None
+  }
+  Some({
+    block,
+    part,
+    pointer: i + @ir.SLOTS,
+    width,
+    terms,
+    offset: offset & mask,
+    narrow: form.masked,
+    stride: bytes,
+  })
 }

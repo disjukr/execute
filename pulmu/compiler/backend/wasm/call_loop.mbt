@@ -236,6 +236,7 @@ fn Code::loop_entry(
   blocks : Array[@cfg.Block],
   edges : Array[@ir.LoopEdge],
   order : LoopOrder?,
+  cursor : @optimize.RegionRange?,
 ) -> (Map[UInt64, Int32], Bool, FixedArray[Int32]?, Bool) {
   let labels = Map([])
   c.value(@ir.PC)
@@ -259,6 +260,9 @@ fn Code::loop_entry(
     c.indexed_span(high - low, FIELD_PTR)
     c.set(FIELD_PTR)
     c.op(0x0b)
+  }
+  if cursor is Some(plan) {
+    c.open_range(plan, edges[edges.length() - 1].retired)
   }
   c.raw(b"\x03\x40")
   for index, block in blocks {

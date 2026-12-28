@@ -35,7 +35,7 @@ pub(all) struct RegionPlan {
   stack : RegionStack?
   fields : Map[UInt64, RegionAccess]?
   spans : Array[StackSpan?]
-  stream : Stream?
+  cursor : RegionRange?
   input_flags : Bool
 }
 
@@ -256,7 +256,7 @@ pub fn optimize_region(
   guards : Array[Array[Int32]],
   stack_slot~ : ((@ir.Step, Int32, Int32) -> Int32?)? = None,
   field_sites~ : Map[UInt64, Bool]? = None,
-  scan_stream~ : Bool = false,
+  scan_range~ : Bool = false,
 ) -> RegionPlan? {
   guard guards.length() == blocks.length() &&
     guards.all(row => row.all(slot => slot >= 0 && slot < @ir.SLOTS)) &&
@@ -291,6 +291,10 @@ pub fn optimize_region(
   } else {
     None
   }
-  let stream = if scan_stream { graph.stream(blocks, edges) } else { None }
-  Some({ flags, branches, stack, fields, spans, stream, input_flags, })
+  let cursor = if scan_range {
+    graph.counted_range(blocks, edges)
+  } else {
+    None
+  }
+  Some({ flags, branches, stack, fields, spans, cursor, input_flags, })
 }

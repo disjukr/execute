@@ -133,13 +133,13 @@ const RANGE_COPY : Int32 = ADDRESS_COPY + @optimize.REGION_COPIES
 const READ_COPY : Int32 = RANGE_COPY + @optimize.REGION_COPIES
 
 ///|
-const STREAM_LAST : Int32 = READ_COPY + @optimize.REGION_COPIES
+const RANGE_ROOM : Int32 = READ_COPY + @optimize.REGION_COPIES
 
 ///|
-const STREAM_BIAS : Int32 = STREAM_LAST + 1
+const RANGE_ADDRESS : Int32 = RANGE_ROOM + 1
 
 ///|
-const VALUE : Int32 = STREAM_BIAS + 1
+const VALUE : Int32 = RANGE_ADDRESS + 1
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
