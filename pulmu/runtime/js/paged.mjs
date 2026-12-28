@@ -1453,7 +1453,12 @@ export class PagedCpu {
       };
       // A decoded destination must still have its own Tier 1 binding
       // and evidence of use. Give it priority over unrelated returns.
-      expandTransfers(rows, first, second, borrow, required);
+      expandTransfers(rows, first, second, borrow, required, pc => {
+        const owner = this.#regions.get(pc & MASK)?.entries.get(pc);
+        const source = pathSource(owner);
+        if (source?.observer && !owner.joining && source.rejectedPeer === undefined)
+          return source.handoffs?.get(pc);
+      });
     }
     return {rows, starts};
   }
@@ -1675,7 +1680,7 @@ export class PagedCpu {
 
   // A recurrent transfer can keep live values in one set of Wasm
   // locals and skip the dispatch lookup. Compile at a slice boundary.
-  #join(a, b) {
+  #join(a, b, ready) {
     const one = this.#regions.get(a & MASK)?.entries.get(a);
     const two = this.#regions.get(b & MASK)?.entries.get(b);
     if (one?.proposal || two?.proposal) {
@@ -1736,7 +1741,17 @@ export class PagedCpu {
         return;
       }
       path = this.#hotPath(a, b, one, two);
-      if (!path) return this.#singleEntry(a, b, one, two, roots);
+      if (!path) {
+        if (!ready || !one.observer || !two.observer)
+          return this.#singleEntry(a, b, one, two, roots);
+        // Publish the other sampled handoffs from this slice before
+        // spending a private compilation on an incomplete prefix.
+        ready.push(() => {
+          if (one.joining || two.joining) (this.#candidates ??= new PathCandidates()).watch(a,b);
+          else this.#singleEntry(a,b,one,two,roots);
+        });
+        return;
+      }
       roots = path.roots;
     }
     if (busy || (merge && !this.#ownsPath(roots, one, two))) return;
@@ -2357,15 +2372,17 @@ export class PagedCpu {
       // A hot two-way edge can nominate both directions in one slice.
       // Avoid a second request even if a worker rejects the first inline.
       const pairs = count > 1 ? new Map() : undefined;
+      const ready = pairs && this.#options.pages?.hotPaths ? [] : undefined;
       let borrowed;
       for (let i = count; i; --i) {
         const to = unsigned(this.#engine.takePair());
         const from = unsigned(this.#engine.takePair());
         if (pairs?.get(to) === from) continue;
         pairs?.set(from, to);
-        const later = this.#join(from, to);
+        const later = this.#join(from, to, ready);
         if (later) (borrowed ??= []).push(later);
       }
+      if (ready) for (const submit of ready) submit();
       if (this.#candidates?.changed) this.#candidates.refresh(
         pc => this.#regions.get(pc & MASK)?.entries.get(pc),
         (a,b,one,two) => {

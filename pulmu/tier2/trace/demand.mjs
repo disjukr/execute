@@ -3,7 +3,7 @@
 // baseline. Use only observed destinations as discovery hints. Bound
 // both failed lookups and additional owners, including cyclic chains.
 // Adding labels earns no extra credit for the original crossing.
-export function expandTransfers(rows, first, second, collect, required) {
+export function expandTransfers(rows, first, second, collect, required, handoff) {
   const floor = Math.min(first.visits, second.visits) / 4;
   const tried = new Set();
   // The speculation budget covers guesses about future transfers.
@@ -13,6 +13,20 @@ export function expandTransfers(rows, first, second, collect, required) {
   let count = 0;
   if (required) for (const pc of required)
     if (!rows.has(pc) && collect(pc)) ++count;
+  // A complete chain of stable Tier 1 dispatches can close a loop
+  // beyond the speculative frontier. Follow only the live peers and
+  // bound the walk by the region window limit. A break or an inner
+  // cycle grants no additional owners to this pair.
+  if (handoff && first.peer === second.pc && second.peer !== undefined) {
+    const seen = new Set([first.pc, second.pc]);
+    let pc = second.peer;
+    while (pc !== undefined && !seen.has(pc) && seen.size < 8) {
+      seen.add(pc);
+      pc = handoff(pc);
+    }
+    if (pc === first.pc) for (const label of seen)
+      if (!rows.has(label) && collect(label)) ++count;
+  }
   while (count < 2 && tried.size < 8) {
     let best, votes = 0;
     for (const row of rows.values()) {

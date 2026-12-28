@@ -148,7 +148,11 @@ export class PathCandidates {
           this.#waiting.set(seed,seed);
           return;
         }
-      } else if (job.one===one || job.one===two || job.two===one || job.two===two) {
+      } else if (job.one===one || job.one===two || job.two===one || job.two===two ||
+          (roots && job.labels?.size===roots.length && roots.every(pc=>job.labels.has(pc)))) {
+        // A different rotation can nominate the same loop through
+        // disjoint seed owners. Wait for the actual path descriptor.
+        // A rejected job or partial spine leaves this request live.
         this.#waiting.set(seed,job.seed);
         return;
       }
@@ -171,7 +175,7 @@ export class PathCandidates {
     }
     seed.extent=Math.max(extent,seed.extent);
     ++seed.attempts;
-    const job={seed,one,two,extent,attempt:seed.attempts};
+    const job={seed,one,two,extent,attempt:seed.attempts,labels:roots && seed.labels};
     this.#pending.add(job);
     return job;
   }
