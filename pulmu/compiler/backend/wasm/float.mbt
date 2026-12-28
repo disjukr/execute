@@ -63,10 +63,15 @@ fn Code::nearest_sse(
 ) -> Bool {
   let op = code & 31
   let kind = (code >> 11) & 7
-  guard (kind == @fp.F32 || kind == @fp.F64) &&
-    op >= @fp.ADD &&
-    op <= @fp.SQRT &&
-    code == @fp.code(op, kind, kind, kind, sse=true) else {
+  let signed = code == @fp.code(@fp.COPY, @fp.I32, @fp.I32, @fp.F32, sse=true) ||
+    code == @fp.code(@fp.COPY, @fp.I64, @fp.I64, @fp.F32, sse=true)
+  guard signed ||
+    (
+      (kind == @fp.F32 || kind == @fp.F64) &&
+      op >= @fp.ADD &&
+      op <= @fp.SQRT &&
+      code == @fp.code(op, kind, kind, kind, sse=true)
+    ) else {
     return false
   }
   let (width, mask, normal, infinity) = if kind == @fp.F32 {
@@ -92,6 +97,23 @@ fn Code::nearest_sse(
   self.op(0x83)
   self.lit(0x1020UL)
   self.raw(b"\x52\x0d\x00")
+  if signed {
+    // Every signed integer converts to zero or a finite normal. Wasm
+    // rounds the original integer directly, even at the i64 midpoint.
+    // Only precision can be raised, and the guard already covered it.
+    self.value(a)
+    if ((code >> 5) & 7) == @fp.I32 {
+      self.raw(b"\xa7\xb2")
+    } else {
+      self.op(0xb4)
+    }
+    self.float_bits(32)
+    self.set(dest)
+    self.lit(0UL)
+    self.set(meta)
+    self.raw(b"\x0c\x01\x0b")
+    return true
+  }
   reject_subnormal(a)
   if b != a {
     reject_subnormal(b)
