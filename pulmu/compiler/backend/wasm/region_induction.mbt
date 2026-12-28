@@ -58,10 +58,20 @@ fn Code::open_range(
     c.raw(b"\x83\x7c")
   }
   c.set(RANGE_ADDRESS)
+  c.range_limit(plan, MOVE_ADDRESS)
+  c.op(0x0b)
+}
+
+///|
+fn Code::range_limit(
+  c : Code,
+  plan : @optimize.RegionRange,
+  address : Int32,
+) -> Unit {
   if plan.stride > 0 {
     c.lit((4097 - plan.width).to_uint64())
   }
-  c.get(MOVE_ADDRESS)
+  c.get(address)
   c.lit(4095UL)
   c.op(0x83)
   if plan.stride > 0 {
@@ -71,7 +81,6 @@ fn Code::open_range(
     c.op(0x7c)
   }
   c.set(RANGE_ROOM)
-  c.op(0x0b)
 }
 
 ///|
@@ -97,12 +106,22 @@ fn Code::scan_range(
 ) -> Unit {
   let saved = c.constants
   let stack = c.stack
-  c.constants = Some(run.body.nodes)
-  c.stack = None
   c.raw(b"\x02\x40\x03\x40")
+  // The companion local of a Check holds the page's stripe. Pure
+  // nodes consume only the value locals, so the stripe stays live.
+  c.get(c.slot(plan.pointer) + 1)
+  c.lit(0xffffffffffffffffUL)
+  c.raw(b"\x51\x04\x7e")
   c.get(RANGE_ADDRESS)
   c.mem([0x31, 0x33, 0x35, 0x29][plan.width.ctz()], 0, 0)
+  c.op(0x05)
+  c.get(RANGE_ADDRESS)
+  c.set(c.slot(plan.pointer))
+  c.sample_load(plan.pointer, 0, plan.width)
+  c.op(0x0b)
   c.set(PARAM)
+  c.constants = Some(run.body.nodes)
+  c.stack = None
   c.get(FUEL)
   c.lit((2 * run.fuel).to_uint64())
   c.op(0x54)
@@ -153,29 +172,51 @@ fn Code::range_read(
   guard s.nodes[check] is Check(a, _, _, _) else { return 0 }
   c.publish_word()
   c.pinned = false
+  fn address() -> Unit {
+    for i in 0..<check {
+      if !(s.nodes[i] is Literal(_)) && !(c.stack is Some(uses) && uses[i] == 1) {
+        c.node(s.nodes[i], depth + 1, @ir.SLOTS + i)
+        c.set(c.slot(@ir.SLOTS + i))
+      }
+    }
+  }
+  if plan.scan is Some(run) && (run.polls.is_empty() || c.epoch_global) {
+    // The first checked read is at the original fault site. Within
+    // this prefix no service or page transition can change a mapping.
+    // Reuse its translation, sampling each shared read independently.
+    c.get(RANGE_ROOM)
+    c.raw(b"\x50\x04\x40")
+    address()
+    c.node(s.nodes[check], depth + 1, plan.pointer)
+    c.set(RANGE_ADDRESS)
+    c.range_limit(plan, RANGE_ADDRESS)
+    c.op(0x05)
+    c.lit(0xffffffffffffffffUL)
+    c.set(c.slot(plan.pointer) + 1)
+    c.op(0x0b)
+    c.scan_range(plan, run)
+    c.set(c.slot(plan.pointer + 1))
+    // The last trip either leaves or consumes the remaining page or
+    // instruction budget. A new prefix always rechecks its first read.
+    c.lit(0UL)
+    c.set(RANGE_ROOM)
+    c.range_reads += 1
+    return check + 2
+  }
   c.raw(b"\x02\x40\x02\x40")
   c.with_index(0x23, c.epoch_global.to_int())
   c.op(0x45)
   c.get(RANGE_ROOM)
   c.lit(0UL)
   c.raw(b"\x57\x72\x0d\x00")
-  if plan.scan is Some(run) && (run.polls.is_empty() || c.epoch_global) {
-    c.scan_range(plan, run)
-  } else {
-    c.get(RANGE_ADDRESS)
-    c.mem([0x31, 0x33, 0x35, 0x29][plan.width.ctz()], 0, 0)
-  }
+  c.get(RANGE_ADDRESS)
+  c.mem([0x31, 0x33, 0x35, 0x29][plan.width.ctz()], 0, 0)
   c.set(c.slot(plan.pointer + 1))
   c.range_next(plan.stride)
   c.raw(b"\x0c\x01\x0b")
   c.lit(0UL)
   c.set(RANGE_ROOM)
-  for i in 0..<check {
-    if !(s.nodes[i] is Literal(_)) && !(c.stack is Some(uses) && uses[i] == 1) {
-      c.node(s.nodes[i], depth + 1, @ir.SLOTS + i)
-      c.set(c.slot(@ir.SLOTS + i))
-    }
-  }
+  address()
   if c.outline {
     c.move_call(a, plan.width, None, plan.pointer + 1, depth + 1)
   } else {
