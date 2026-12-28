@@ -51,7 +51,7 @@ fn power_result(
       return (table[i + 6], table[i + 7], (key >> 32).to_int())
     }
   }
-  let (lo, hi, route) = @fp.x87(desc, x, xh, y, yh, ctrl)
+  let (lo, hi, route) = @fp.x87_power(desc, x, xh, y, yh, ctrl)
   let victim = table[base].to_int()
   table[base] = ((victim + 1) % POWER_WAYS).to_uint64()
   let i = base + 1 + victim * POWER_WORDS
