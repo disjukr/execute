@@ -95,6 +95,25 @@ fn range_form(s : @ir.Step, id : Int32) -> Linear? {
 }
 
 ///|
+/// Verify that a full-width or wrapping pointer is advanced by a
+/// constant in the address's own domain. A zero-extended update
+/// cannot stand in for the original 64-bit induction variable.
+fn Linear::advance(
+  address : Linear,
+  update : @ir.Step,
+  reg : Int32,
+  id : Int32,
+) -> UInt64? {
+  let mask = if address.masked { 0xffffffffUL } else { 0xffffffffffffffffUL }
+  guard range_form(update, id) is Some(step) &&
+    (!step.masked || address.masked) &&
+    step.row.same(Row::register(reg), mask) else {
+    return None
+  }
+  Some(step.row.bias)
+}
+
+///|
 /// Verify a unique latch and a unique definition for each varying
 /// address term. All other terms are immutable loop inputs. A branch
 /// can leave early, but it cannot skip a read and stay in this loop.
@@ -183,12 +202,10 @@ fn RegionGraph::counted_range(
       guard b >= 0 else { return None }
       let update = g.code[b][k]
       guard g.recurrence(reg, update.value(reg), update.after.slots[reg], n - 1) &&
-        range_form(update.step, id) is Some(step) &&
-        (!step.masked || form.masked) &&
-        step.row.same(Row::register(reg), mask) else {
+        form.advance(update.step, reg, id) is Some(delta) else {
         return None
       }
-      let add = factor * step.row.bias
+      let add = factor * delta
       if b < block || (b == block && k < part) {
         offset += add
       }

@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// All uses of one affine base in a single trip, including the
+/// displacement of each checked operand in the original IR. A span
+/// proves translation only. It never proves absence of aliasing.
+pub(all) struct ArraySpan {
+  terms : Array[(Int32, UInt64)]
+  low : Int32
+  high : Int32
+  narrow : Bool
+  stride : Int32
+  rights : Int32
+  pointers : Array[(Int32, Int32)]
+}
+
+///|
+pub(all) struct ArrayWalk {
+  starts : Array[Int32]
+  spans : Array[ArraySpan]
+  distance : Int32
+}
+
+///|
+/// A single self edge has one latch. A contributing register must
+/// either be invariant or be defined exactly once by adding a constant
+/// to itself. A guard failure keeps the entire ordinary block available.
+pub fn array_walk(steps : Array[@ir.Step]) -> ArrayWalk? {
+  guard steps.length() >= 4 &&
+    steps.length() <= 20 &&
+    steps.any(s => !s.stores.is_empty()) else {
+    return None
+  }
+  let changes : FixedArray[(Int32, Int32)?] = FixedArray::make(@ir.PC, None)
+  let mut next = @ir.SLOTS
+  let mut checks = 0
+  for k, s in steps {
+    guard !s.barrier &&
+      s.x87 is None &&
+      s.event is None &&
+      s.stores.length() <= 1 &&
+      (!s.branches || k == steps.length() - 1) else {
+      return None
+    }
+    next = next.max(@ir.SLOTS + s.nodes.length())
+    for (reg, id) in s.writes {
+      if reg < @ir.PC {
+        changes[reg] = if changes[reg] is None {
+          Some((k, id))
+        } else {
+          Some((-1, -1))
+        }
+      }
+    }
+    for n in s.nodes {
+      match n {
+        Check(_, _, _, _) => checks += 1
+        // The numeric evaluator operates on bits and MXCSR only.
+        // A lane trap still exits at the original in-order instruction.
+        Load(_, _, _)
+        | FloatEval(_, _, _, _, _, _)
+        | FloatMeta(_)
+        | FloatBinary(_, _, _, _)
+        | Int32ToDouble(_, _)
+        | Lanes(_, _, _, _)
+        | TrapIf(_, 19) => ()
+        _ => if !pure_integer(n) { return None }
+      }
+    }
+  }
+  guard checks >= 3 && checks <= 8 else { return None }
+  let spans : Array[ArraySpan] = []
+  let starts = []
+  let mut distance = 0
+  for k, s in steps {
+    starts.push(next)
+    let mut checked = false
+    for node in s.nodes {
+      guard node is Check(a, width, aligned, write) else { continue }
+      guard !checked &&
+        !aligned &&
+        width is (1 | 2 | 4 | 8) &&
+        write == !s.stores.is_empty() &&
+        range_form(s, a) is Some(form) else {
+        return None
+      }
+      checked = true
+      let mask = if form.masked { 0xffffffffUL } else { 0xffffffffffffffffUL }
+      let terms = []
+      let mut bias = form.row.bias
+      let mut stride = 0UL
+      for reg, scale in form.row.terms {
+        let factor = scale & mask
+        if factor == 0UL {
+          continue
+        }
+        terms.push((reg, factor))
+        if changes[reg] is Some((pos, id)) {
+          guard pos >= 0 && form.advance(steps[pos], reg, id) is Some(delta) else {
+            return None
+          }
+          let add = factor * delta
+          if pos < k {
+            bias += add
+          }
+          stride += add
+        }
+      }
+      let advance = stride.to_int()
+      let d = bias.to_int()
+      guard terms.length() >= 1 &&
+        terms.length() <= 2 &&
+        d >= -1024 &&
+        d <= 1024 &&
+        advance >= -512 &&
+        advance <= 512 &&
+        (
+          form.masked ||
+          (
+            advance.to_int64().reinterpret_as_uint64() == stride &&
+            d.to_int64().reinterpret_as_uint64() == bias
+          )
+        ) else {
+        return None
+      }
+      if advance != 0 {
+        guard distance == 0 || distance == advance.abs() else { return None }
+        distance = advance.abs()
+      }
+      let rights = if write { 2 } else { 1 }
+      let mut at = -1
+      for j, span in spans {
+        if span.narrow == form.masked && span.terms == terms {
+          at = j
+          break
+        }
+      }
+      if at < 0 {
+        guard spans.length() < 3 else { return None }
+        spans.push({
+          terms,
+          low: d,
+          high: d + width,
+          narrow: form.masked,
+          stride: advance,
+          rights,
+          pointers: [(next, d)],
+        })
+      } else {
+        let old = spans[at]
+        old.pointers.push((next, d))
+        spans[at] = {
+          ..old,
+          low: old.low.min(d),
+          high: old.high.max(d + width),
+          rights: old.rights | rights,
+        }
+      }
+      next += 1
+    }
+    // A read-modify-write needs both rights and its own ordering rules.
+    // Accept only a plain scalar projection of the original check.
+    for node in s.nodes {
+      if node is Load(ptr, offset, size) {
+        guard checked &&
+          ptr >= @ir.SLOTS &&
+          offset == 0 &&
+          s.nodes[ptr - @ir.SLOTS] is Check(_, width, false, false) &&
+          width == size else {
+          return None
+        }
+      }
+    }
+    for store in s.stores {
+      guard checked &&
+        store.offset == 0 &&
+        store.address >= @ir.SLOTS &&
+        s.nodes[store.address - @ir.SLOTS] is Check(_, width, false, true) &&
+        width == store.bytes else {
+        return None
+      }
+    }
+  }
+  guard distance > 0 && spans.length() >= 2 && spans.length() < checks else {
+    return None
+  }
+  Some({ starts, spans, distance, })
+}

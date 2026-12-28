@@ -37,29 +37,59 @@ fn Code::open_range(
   if c.low_index() {
     c.indexed_span(plan.width, TARGET)
   } else {
-    c.get(MOVE_ADDRESS)
-    c.lit(4095UL)
-    c.op(0x83)
-    c.lit((4096 - plan.width).to_uint64())
-    c.raw(b"\x56\x0d\x00")
-    c.cached_frame(
-      RUNTIME_TAGS,
-      TARGET,
-      Some(1),
-      lease_tags=Some(tags),
-      address=MOVE_ADDRESS,
-    )
-    c.tee(TARGET)
-    c.lit(4095UL)
-    c.raw(b"\x83\x50\x45\x0d\x00")
-    c.get(TARGET)
-    c.get(MOVE_ADDRESS)
-    c.lit(4095UL)
-    c.raw(b"\x83\x7c")
+    c.range_pointer(plan.width, 1)
   }
   c.set(RANGE_ADDRESS)
   c.range_limit(plan, MOVE_ADDRESS)
   c.op(0x0b)
+}
+
+///|
+/// A lease may certify a read, write or both. Never accept a tag
+/// collision, an executable alias or a page-crossing operand.
+fn Code::range_pointer(c : Code, width : Int32, rights : Int32) -> Unit {
+  c.get(MOVE_ADDRESS)
+  c.lit(4095UL)
+  c.op(0x83)
+  c.lit((4096 - width).to_uint64())
+  c.raw(b"\x56\x0d\x00")
+  c.cached_frame(
+    RUNTIME_TAGS,
+    TARGET,
+    Some(rights),
+    lease_tags=Some(c.epoch_global.to_int()),
+    address=MOVE_ADDRESS,
+  )
+  c.tee(TARGET)
+  c.lit(4095UL)
+  c.raw(b"\x83\x50\x45\x0d\x00")
+  c.get(TARGET)
+  c.get(MOVE_ADDRESS)
+  c.lit(4095UL)
+  c.raw(b"\x83\x7c")
+}
+
+///|
+/// Number of byte positions on this page up to the last valid start,
+/// including the current one. The first width check has succeeded.
+fn Code::range_bytes(
+  c : Code,
+  width : Int32,
+  stride : Int32,
+  address : Int32,
+) -> Unit {
+  if stride > 0 {
+    c.lit((4097 - width).to_uint64())
+  }
+  c.get(address)
+  c.lit(4095UL)
+  c.op(0x83)
+  if stride > 0 {
+    c.op(0x7d)
+  } else {
+    c.lit(1UL)
+    c.op(0x7c)
+  }
 }
 
 ///|
@@ -68,18 +98,7 @@ fn Code::range_limit(
   plan : @optimize.RegionRange,
   address : Int32,
 ) -> Unit {
-  if plan.stride > 0 {
-    c.lit((4097 - plan.width).to_uint64())
-  }
-  c.get(address)
-  c.lit(4095UL)
-  c.op(0x83)
-  if plan.stride > 0 {
-    c.op(0x7d)
-  } else {
-    c.lit(1UL)
-    c.op(0x7c)
-  }
+  c.range_bytes(plan.width, plan.stride, address)
   c.set(RANGE_ROOM)
 }
 

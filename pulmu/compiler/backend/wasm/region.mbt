@@ -308,7 +308,12 @@ fn Code::step(
       i += 1
       continue
     }
-    let protect = self.shared && !self.held && node is Load(_, _, _)
+    // A saved pointer can also be covered by an exclusive array
+    // span. It carries no stripe and never enters the reader protocol.
+    let protect = self.shared &&
+      !self.held &&
+      !(private_group && saved >= 0) &&
+      node is Load(_, _, _)
     if protect &&
       self.versioned &&
       !rmw &&
@@ -1009,6 +1014,25 @@ pub fn emit(
     plans
   }
   let field_copies = region_values(region)
+  // Select before numbering the optional per-block observation globals.
+  let arrays : Map[Int32, @optimize.ArrayWalk] = Map([])
+  if short_access &&
+    versioned &&
+    shared &&
+    !mapped &&
+    !traced &&
+    series is None &&
+    parameters == 0 &&
+    (batch || c.leased) {
+    for index, block in blocks {
+      if block.successors.contains(block.pc) &&
+        !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
+        @optimize.array_walk(block.steps) is Some(plan) {
+        arrays[index] = plan
+        c.leased = true
+      }
+    }
+  }
   let order = match loop_edges {
     Some(edges) => forward_loop(blocks, edges.length())
     None => None
@@ -1329,6 +1353,14 @@ pub fn emit(
         c.set(c.slot(pre.base + i))
       }
     }
+    let array = if cycle && motion is None && walk is None && stream is None {
+      arrays.get(index)
+    } else {
+      None
+    }
+    if array is Some(plan) {
+      c.open_array_walk(plan, block.steps.length())
+    }
     if cycle {
       c.raw(b"\x03\x40")
     }
@@ -1525,6 +1557,15 @@ pub fn emit(
           c.with_index(0x0c, depth + 1)
           c.op(0x0b)
         }
+      }
+      // Both arms start after the ordinary budget check and rejoin
+      // before the same backedge, transfer observation and epoch test.
+      let depth = if array is Some(plan) {
+        array_loops += 1
+        c.array_trip(plan, block.steps, depth)
+        depth + 1
+      } else {
+        depth
       }
       let parts = if plans is Some(flow) {
         flow[index].parts
@@ -2090,6 +2131,9 @@ pub fn emit(
       if walk is Some(body) && compare is None && search is None {
         pointer_loops += 1
         c.pointer_cycle(body, block.steps.length())
+      }
+      if array is Some(_) {
+        c.op(0x0b)
       }
     } else {
       for i, step in block.steps {
