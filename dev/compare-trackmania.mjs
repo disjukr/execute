@@ -231,11 +231,26 @@ export function compareStartup(reports) {
   const modes=["worker","promote","reuse-profile","reuse-tier1","reuse-tier2"];
   const n=modes.length,rounds=reports.length/n;
   if (!rounds || rounds%n) throw Error("Supply whole five-round startup squares in launch order");
+  return compareSquare(reports,modes,[[0,1],[1,2],[2,3],[3,4],[1,4],[0,4]]);
+}
+
+// All six permutations of the three CPU policies in one immutable
+// runtime. Include runs that never installed a path. Eligibility is
+// determined by the selected policy and successful drive, not by hits.
+export function comparePolicies(reports) {
+  const modes=["worker","loop","paths"];
+  if (!reports.length || reports.length%(2*modes.length**2))
+    throw Error("Supply whole six-round policy squares in launch order");
+  return compareSquare(reports,modes,[[0,1],[0,2],[1,2]],true);
+}
+
+function compareSquare(reports,modes,comparisons,orders=false) {
+  const n=modes.length,rounds=reports.length/n;
   const runs=new Map(modes.map(m=>[m,[]])),seen=new Set();
   let signature,build,seed;
   for (const [i,report] of reports.entries()) {
     const run=verify(report,i);
-    if (checkTrackMania(report,i).changed) throw Error("A01 startup differs from the fixed HUD reference");
+    if (checkTrackMania(report,i).changed) throw Error("A01 differs from the fixed HUD reference");
     const mode=launchOrder(modes,Math.floor(i/n))[i%n];
     const {cpu,metrics}=run;
     if (cpu.mode!==mode) throw Error("Expected "+mode+" at launch "+(i+1));
@@ -244,21 +259,32 @@ export function compareStartup(reports) {
     if (cpu.seed) seed??=cpu.seed;
     const group=runs.get(mode);
     if (!isDeepStrictEqual(signature,run.signature) || build!==cpu.sha256 || (cpu.seed && cpu.seed!==seed) ||
-        (group.length && !isDeepStrictEqual(cpu,group[0].cpu))) throw Error("Startup configuration changed");
+        (group.length && !isDeepStrictEqual(cpu,group[0].cpu))) throw Error("A01 configuration changed");
     const id=JSON.stringify([report.stages,metrics,run.samples.map(s=>s.presented)]);
-    if (seen.has(id)) throw Error("Duplicate startup observation");
+    if (seen.has(id)) throw Error("Duplicate A01 observation");
     seen.add(id);
     group.push(run);
   }
   const pairs=[];
-  for (const [i,j] of [[0,1],[1,2],[2,3],[3,4],[1,4],[0,4]]) {
+  for (const [i,j] of comparisons) {
     const a=runs.get(modes[i]),b=runs.get(modes[j]),metrics={};
     for (const key of Object.keys(a[0].metrics))
       if ([...a,...b].every(r=>Number.isFinite(r.metrics[key])))
         metrics[key]=compareMetric(a.map((row,k)=>[row.metrics[key],b[k].metrics[key]]));
-    pairs.push({from:modes[i],to:modes[j],metrics,
-      rates:[a,b].map(group=>describe(group.map(r=>r.rate))),
-      fpsPercent:describe(a.map((row,k)=>(b[k].rate/row.rate-1)*100))});
+    const delta=a.map((row,k)=>(b[k].rate/row.rate-1)*100);
+    const pair={from:modes[i],to:modes[j],metrics,
+      rates:[a,b].map(group=>describe(group.map(r=>r.rate))),fpsPercent:describe(delta)};
+    if (orders) {
+      const forward=[],reverse=[];
+      for (const [k,value] of delta.entries()) {
+        const order=launchOrder(modes,k);
+        (order.indexOf(modes[i])<order.indexOf(modes[j]) ? forward : reverse).push(value);
+      }
+      pair.wins=delta.filter(v=>v>0).length;
+      pair.byOrder={forward:{count:forward.length,...describe(forward)},
+        reverse:{count:reverse.length,...describe(reverse)}};
+    }
+    pairs.push(pair);
   }
   return {signature,build,seed,rounds,predecessorsBalanced:rounds%(2*n)===0,pairs};
 }
@@ -303,11 +329,12 @@ if (import.meta.main) {
   const check=paths[0]==="--check-reference";
   const views=paths[0]==="--compare-views";
   const startup=paths[0]==="--startup";
-  if (check || views || startup) paths.shift();
+  const policies=paths[0]==="--policies";
+  if (check || views || startup || policies) paths.shift();
   if (!paths.length) throw Error("Supply a fixed A01 report");
   const reports=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
   const result=views ? compareTrackManiaViews(reports) : check ? reports.map(checkTrackMania) :
-    startup ? compareStartup(reports) : compareTrackMania(reports);
+    startup ? compareStartup(reports) : policies ? comparePolicies(reports) : compareTrackMania(reports);
   console.log(JSON.stringify(result,null,2));
   if ((check || views) && result.some(r=>r.changed || r.views?.changed ||
     (views && (r.hud.speed.changed || r.hud.distance.changed)))) process.exitCode=1;

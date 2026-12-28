@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {checkTrackMania,compareStartup,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
+import {checkTrackMania,comparePolicies,compareStartup,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs} from "./trackmania-solo.mjs";
 
@@ -47,6 +47,44 @@ test("startup squares use one game and build, verified inputs and round-local di
   assert.throws(()=>compareStartup([...rows,...rows]),/Expected|Duplicate/);
   rows[8].engine.sha256="9".repeat(64);
   assert.throws(()=>compareStartup(rows),/configuration/);
+});
+
+test("policy comparisons include missing installations and keep both launch orders",()=>{
+  const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
+  const modes=["worker","loop","paths"];
+  const rows=["012","120","201","210","021","102"].flatMap((order,round)=>[...order].map(d=>{
+    const mode=modes[d],report=fixture(mode,210+round*7-Number(d));
+    report.sha256=reference.executable;
+    report.systemConfigSha256=reference.settings;
+    report.probe.promotions=mode==="worker"?false:mode;
+    report.installedLoops=[];
+    for (const [k,s] of report.drive.simulation.samples.entries()) {
+      s.speed=reference.speed[k];
+      s.distance=reference.distance[k];
+    }
+    return report;
+  }));
+  const result=comparePolicies(rows),pair=result.pairs[1];
+  assert(result.predecessorsBalanced);
+  assert.equal(result.rounds,6);
+  assert.equal(pair.from,"worker");
+  assert.equal(pair.to,"paths");
+  assert.equal(pair.metrics.wallMs.difference.median,-320);
+  assert.equal(pair.wins,6);
+  assert.equal(pair.byOrder.forward.count,3);
+  assert.equal(pair.byOrder.reverse.count,3);
+  assert(pair.byOrder.forward.median>0 && pair.byOrder.reverse.median>0);
+  assert.throws(()=>comparePolicies(rows.slice(0,9)),/whole six/);
+  assert.throws(()=>comparePolicies(rows.toReversed()),/Expected/);
+  assert.throws(()=>comparePolicies([...rows,...rows]),/Duplicate/);
+  rows[8].engine.sha256="8".repeat(64);
+  assert.throws(()=>comparePolicies(rows),/configuration/);
+  rows[8].engine.sha256=rows[0].engine.sha256;
+  rows[5].detailed=true;
+  assert.throws(()=>comparePolicies(rows),/untraced/);
+  rows[5].detailed=false;
+  ++rows[1].drive.simulation.samples[117].speed;
+  assert.throws(()=>comparePolicies(rows),/HUD/);
 });
 
 test("startup comparisons reject training, changing seeds and switched instrumentation",()=>{
