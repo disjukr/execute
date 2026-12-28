@@ -16,6 +16,7 @@ pub(all) struct ArraySpan {
 
 ///|
 pub(all) struct ArrayWalk {
+  parts : Array[Fragment]
   starts : Array[Int32]
   spans : Array[ArraySpan]
   distance : Int32
@@ -32,7 +33,6 @@ pub fn array_walk(steps : Array[@ir.Step]) -> ArrayWalk? {
     return None
   }
   let changes : FixedArray[(Int32, Int32)?] = FixedArray::make(@ir.PC, None)
-  let mut next = @ir.SLOTS
   let mut checks = 0
   for k, s in steps {
     guard !s.barrier &&
@@ -42,7 +42,6 @@ pub fn array_walk(steps : Array[@ir.Step]) -> ArrayWalk? {
       (!s.branches || k == steps.length() - 1) else {
       return None
     }
-    next = next.max(@ir.SLOTS + s.nodes.length())
     for (reg, id) in s.writes {
       if reg < @ir.PC {
         changes[reg] = if changes[reg] is None {
@@ -69,13 +68,22 @@ pub fn array_walk(steps : Array[@ir.Step]) -> ArrayWalk? {
     }
   }
   guard checks >= 3 && checks <= 8 else { return None }
+  // Each part begins at its only faultable instruction. Share the
+  // ordinary integer and SSE work between hits and misses.
+  let parts = baseline(steps)
+  let mut next = @ir.SLOTS
+  for part in parts {
+    next = next.max(@ir.SLOTS + part.step.nodes.length())
+  }
   let spans : Array[ArraySpan] = []
   let starts = []
   let mut distance = 0
-  for k, s in steps {
+  for part in parts {
+    let k = part.start
+    let s = part.step
     starts.push(next)
     let mut checked = false
-    for node in s.nodes {
+    for j, node in s.nodes {
       guard node is Check(a, width, aligned, write) else { continue }
       guard !checked &&
         !aligned &&
@@ -83,6 +91,24 @@ pub fn array_walk(steps : Array[@ir.Step]) -> ArrayWalk? {
         write == !s.stores.is_empty() &&
         range_form(s, a) is Some(form) else {
         return None
+      }
+      // The slow arm uses a scalar adapter at this exact memory
+      // instruction. Delay a store only across pure integer work.
+      if write {
+        guard s.stores is [field] &&
+          field.address == @ir.SLOTS + j &&
+          field.bytes == width &&
+          field.offset == 0 &&
+          s.nodes[j + 1:].all(pure_integer) else {
+          return None
+        }
+      } else {
+        guard j + 1 < s.nodes.length() &&
+          s.nodes[j + 1] is Load(ptr, 0, len) &&
+          ptr == @ir.SLOTS + j &&
+          len == width else {
+          return None
+        }
       }
       checked = true
       let mask = if form.masked { 0xffffffffUL } else { 0xffffffffffffffffUL }
@@ -158,25 +184,14 @@ pub fn array_walk(steps : Array[@ir.Step]) -> ArrayWalk? {
       }
       next += 1
     }
-    // A read-modify-write needs both rights and its own ordering rules.
-    // Accept only a plain scalar projection of the original check.
-    for node in s.nodes {
-      if node is Load(ptr, offset, size) {
-        guard checked &&
-          ptr >= @ir.SLOTS &&
-          offset == 0 &&
-          s.nodes[ptr - @ir.SLOTS] is Check(_, width, false, false) &&
-          width == size else {
-          return None
-        }
-      }
-    }
-    for store in s.stores {
-      guard checked &&
-        store.offset == 0 &&
-        store.address >= @ir.SLOTS &&
-        s.nodes[store.address - @ir.SLOTS] is Check(_, width, false, true) &&
-        width == store.bytes else {
+    guard checked || s.stores.is_empty() else { return None }
+    for j, node in s.nodes {
+      if node is Load(ptr, _, _) &&
+        (
+          j == 0 ||
+          ptr != @ir.SLOTS + j - 1 ||
+          !(s.nodes[j - 1] is Check(_, _, false, false))
+        ) {
         return None
       }
     }
@@ -184,5 +199,5 @@ pub fn array_walk(steps : Array[@ir.Step]) -> ArrayWalk? {
   guard distance > 0 && spans.length() >= 2 && spans.length() < checks else {
     return None
   }
-  Some({ starts, spans, distance, })
+  Some({ parts, starts, spans, distance, })
 }

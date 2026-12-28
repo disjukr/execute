@@ -9,6 +9,27 @@ fn Code::retire(self : Code, count : Int32) -> Unit {
 }
 
 ///|
+fn Code::block_budget(
+  c : Code,
+  count : Int32,
+  depth : Int32,
+  checked : Bool,
+) -> Unit {
+  c.get(FUEL)
+  c.lit(count.to_uint64())
+  c.op(0x54)
+  if checked {
+    c.with_index(0x0d, depth + 1)
+  } else {
+    c.raw(b"\x04\x40")
+    c.lit(24UL)
+    c.set(STOP)
+    c.with_index(0x0c, depth + 1)
+    c.op(0x0b)
+  }
+}
+
+///|
 fn Code::step(
   self : Code,
   step : @ir.Step,
@@ -19,6 +40,7 @@ fn Code::step(
   grouped_reads~ : Bool = false,
   grouped_stores~ : Bool = false,
   private_group~ : Bool = false,
+  array_pointer~ : Int32 = -1,
   saved~ : Int32 = -1,
   cycle~ : @optimize.Cycle? = None,
   flags~ : @optimize.ExitFlags? = None,
@@ -159,6 +181,25 @@ fn Code::step(
     }
     if early is Some(live) && !live[@ir.SLOTS + i] {
       i += 1
+      continue
+    }
+    if array_pointer >= 0 && node is Check(a, bytes, false, write) {
+      let ptr = @ir.SLOTS + i
+      if write {
+        move_to = Some(a)
+        i += 1
+      } else {
+        self.get(RANGE_ROOM)
+        self.raw(b"\x50\x04\x40")
+        self.move_call(a, bytes, None, ptr + 1, depth + 1, indexed=false)
+        self.op(0x05)
+        self.get(self.slot(array_pointer))
+        self.set(self.slot(ptr))
+        self.scalar_load(ptr, 0, bytes)
+        self.set(self.slot(ptr + 1))
+        self.op(0x0b)
+        i += 2
+      }
       continue
     }
     if known >= 0 && node is Check(_, _, _, _) {
@@ -308,12 +349,7 @@ fn Code::step(
       i += 1
       continue
     }
-    // A saved pointer can also be covered by an exclusive array
-    // span. It carries no stripe and never enters the reader protocol.
-    let protect = self.shared &&
-      !self.held &&
-      !(private_group && saved >= 0) &&
-      node is Load(_, _, _)
+    let protect = self.shared && !self.held && node is Load(_, _, _)
     if protect &&
       self.versioned &&
       !rmw &&
@@ -378,6 +414,24 @@ fn Code::step(
         depth,
         high=Some(step.stores[1].value),
       )
+    } else if array_pointer >= 0 {
+      self.get(RANGE_ROOM)
+      self.raw(b"\x50\x04\x40")
+      self.move_call(
+        a,
+        store.bytes,
+        Some(store.value),
+        ALIAS,
+        depth + 1,
+        indexed=false,
+      )
+      self.op(0x05)
+      self.get(self.slot(array_pointer))
+      self.set(self.slot(store.address))
+      self.store(store)
+      self.lit(0UL)
+      self.set(ALIAS)
+      self.op(0x0b)
     } else {
       self.move_call(a, store.bytes, Some(store.value), ALIAS, depth)
     }
@@ -1429,7 +1483,11 @@ pub fn emit(
       block.steps.length() > 1 &&
       block.steps.any(step => step.x87 is Some(_))
     let mut terminal = block.steps[block.steps.length() - 1]
-    if optimize && !short_access {
+    if array is Some(plan) {
+      array_loops += 1
+      c.block_budget(block.steps.length(), depth, checked is Some(_))
+      c.array_trip(plan, depth)
+    } else if optimize && !short_access {
       let parts = if plans is Some(flow) {
         flow[index].parts
       } else {
@@ -1545,27 +1603,7 @@ pub fn emit(
       // A short quantum resumes at this block's committed PC. Direct
       // branches and loop backedges must pass through the same guard.
       if !primary {
-        c.get(FUEL)
-        c.lit(block.steps.length().to_uint64())
-        c.op(0x54)
-        if checked is Some(_) {
-          c.with_index(0x0d, depth + 1)
-        } else {
-          c.raw(b"\x04\x40")
-          c.lit(24UL)
-          c.set(STOP)
-          c.with_index(0x0c, depth + 1)
-          c.op(0x0b)
-        }
-      }
-      // Both arms start after the ordinary budget check and rejoin
-      // before the same backedge, transfer observation and epoch test.
-      let depth = if array is Some(plan) {
-        array_loops += 1
-        c.array_trip(plan, block.steps, depth)
-        depth + 1
-      } else {
-        depth
+        c.block_budget(block.steps.length(), depth, checked is Some(_))
       }
       let parts = if plans is Some(flow) {
         flow[index].parts
@@ -2131,9 +2169,6 @@ pub fn emit(
       if walk is Some(body) && compare is None && search is None {
         pointer_loops += 1
         c.pointer_cycle(body, block.steps.length())
-      }
-      if array is Some(_) {
-        c.op(0x0b)
       }
     } else {
       for i, step in block.steps {

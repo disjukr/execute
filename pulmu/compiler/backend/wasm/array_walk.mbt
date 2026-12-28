@@ -2,14 +2,17 @@
 
 ///|
 /// Translate the ranges of a self loop without touching guest data.
-/// A miss leaves zero room and goes through the original block, where
-/// page callbacks and faults occur in instruction order. The local
+/// A miss leaves zero room and uses the ordinary move adapters, with
+/// callbacks and faults in original instruction order. The local
 /// limit is the minimum number of bytes left including this trip.
 fn Code::open_array_walk(
   c : Code,
   walk : @optimize.ArrayWalk,
   count : Int32,
 ) -> Unit {
+  // Drop any predecessor's stripes before either arm. The ordinary
+  // adapter owns each shared access from here through the latch.
+  c.publish_word()
   let tags = c.epoch_global.to_int()
   c.lit(0UL)
   c.set(RANGE_ROOM)
@@ -66,29 +69,35 @@ fn Code::open_array_walk(
       moving = true
     }
   }
-  c.publish_word()
   c.get(RANGE_ADDRESS)
   c.set(RANGE_ROOM)
   c.op(0x0b)
 }
 
 ///|
-/// Reuse the loop's normal backedge, epoch, budget and transfer
-/// counters. Each instruction retains its original width and PC,
-/// including a trap between a successful store and a later read.
+/// The original arithmetic and the commit of each memory instruction
+/// are shared. Once the prefix is exhausted only ordinary moves run.
 fn Code::array_trip(
   c : Code,
   walk : @optimize.ArrayWalk,
-  steps : Array[@ir.Step],
   depth : Int32,
 ) -> Unit {
-  c.get(RANGE_ROOM)
-  c.op(0x50)
   c.with_index(0x23, c.epoch_global.to_int())
-  c.raw(b"\x45\x72\x45\x04\x40")
-  for i, step in steps {
-    c.step(step, depth + 1, 1, saved=walk.starts[i], private_group=true)
+  c.raw(b"\x45\x04\x40")
+  c.lit(0UL)
+  c.set(RANGE_ROOM)
+  c.op(0x0b)
+  let batch = c.batch
+  c.batch = false
+  for i, part in walk.parts {
+    c.step(
+      part.step,
+      depth,
+      part.end - part.start,
+      array_pointer=walk.starts[i],
+    )
   }
+  c.batch = batch
   // A pointer may move beyond the page only after its last use.
   // Zero room prevents dereferencing it on the next backedge.
   for span in walk.spans {
@@ -108,8 +117,5 @@ fn Code::array_trip(
   c.get(RANGE_ROOM)
   c.lit(walk.distance.to_uint64())
   c.raw(b"\x56\x1b")
-  c.set(RANGE_ROOM)
-  c.op(0x05)
-  c.lit(0UL)
   c.set(RANGE_ROOM)
 }
