@@ -338,7 +338,8 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect}={}) {
+  extra,costs,save,inspect,compare}={}) {
+  check(!compare || (!costs && !inspect),"Compare code generators separately from diagnostic variants");
   check(["exclusive","shared","checked"].includes(mode),"Invalid memory policy");
   check(Number.isSafeInteger(rounds) && rounds>=0 && rounds<=10000 &&
     [repeats,warmup].every(x=>Number.isSafeInteger(x) && x>=0 && x<=100000) && repeats>0,"Invalid repeat count");
@@ -350,8 +351,10 @@ export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusi
   const reference=bind(module,part,wide,-1,desc,false,mode);
   check(pageLoop===undefined || !groups && typeof pageLoop==="bigint" && pageLoop===BigInt.asUintN(wide?64:32,pageLoop),
     "Supply one valid page loop address or call loop");
-  const plan=pageLoop===undefined?prepare(module,part,wide,desc,mode,reference.maximum,groups,lengths,limit):
-    preparePage(module,part,wide,desc,reference.maximum,pageLoop,lengths,limit);
+  const build=compiler=>pageLoop===undefined?
+    prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit):
+    preparePage(compiler,part,wide,desc,reference.maximum,pageLoop,lengths,limit);
+  const plan=build(module);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
   const windows=snapshots(reference,part,ranges);
   check(mode!=="exclusive" || windows.every(w=>w.budget<=50000n),"Window exceeds exclusive lease budget");
@@ -363,10 +366,31 @@ export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusi
   const rows=comparison?[standalone(module,part,wide,mode,variants[2]),...additional,...comparison.rows]:
     [...variants.map(id=>standalone(module,part,wide,mode,id)),...additional,
     ...variants.map(id=>()=>dispatched(module,part,wide,desc,mode,id))];
-  return {mode,wide,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),counts,ranges,tier1,tier2,fixed,identical,
+  let candidate,other;
+  const identify=key=>"candidate"+key[0].toUpperCase()+key.slice(1);
+  if (compare) {
+    const runtime=compiler=>WebAssembly.Module.customSections(compiler,"pulmu.execution");
+    const a=runtime(module),b=runtime(compare);
+    check(a.length===1 && b.length===1 && Buffer.from(a[0]).equals(Buffer.from(b[0])),
+      "Code generator comparison requires the same execution module");
+    other=build(compare);
+    check(head===other.head && site===other.site && JSON.stringify(ranges)===JSON.stringify(other.ranges),
+      "Code generators did not select the same cycles");
+    candidate={tier1:other.tier1,tier2:other.tier2,fixed:other.fixed,identical:other.identical};
+    const rename=row=>({...row,name:identify(row.name)});
+    for (const id of other.variants) {
+      id.seed=windows[0];
+      rows.push(rename(standalone(compare,part,wide,mode,id)));
+    }
+    for (const id of other.variants)
+      rows.push(()=>rename(dispatched(compare,part,wide,desc,mode,id)));
+    save?.({candidateTier2:other.wasm.tier2,candidateFixed:other.wasm.fixed});
+  }
+  return {mode,wide,candidate,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
     ...compareCycles(rows,windows,{rounds,repeats,warmup}),
-    audit:variants.map(id=>audit(module,part,wide,desc,mode,id,windows)),
+    audit:[...variants.map(id=>audit(module,part,wide,desc,mode,id,windows)),
+      ...(other?.variants.map(id=>({...audit(compare,part,wide,desc,mode,id,windows),mode:identify(id.name)}))??[])],
     inspection:inspect?.(context),
     native:additional.find(row=>row.native)?.native({rounds,warmup,repeats})};
 }

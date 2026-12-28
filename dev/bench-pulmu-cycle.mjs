@@ -11,12 +11,12 @@ import {boundaries} from "../pulmu/bench/boundaries.mjs";
 import {decompose} from "../pulmu/bench/costs.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
-  ...Object.fromEntries(["runtime","loop-profile","call-loop","page-loop","lengths","limit","memory","rounds",
+  ...Object.fromEntries(["runtime","compare-runtime","loop-profile","call-loop","page-loop","lengths","limit","memory","rounds",
     "repeats","warmup","out","save-wasm","calculation","native","profile-v8","v8-ms"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
   boundaries:{type:"boolean"},help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR --lengths N[,N...] "+
+  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] --lengths N[,N...] "+
     "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD] [--calculation plane|scan|stereo] [--native EXE] [--costs | --boundaries] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle.\n"+
@@ -31,7 +31,8 @@ if (values.help) {
     if (pcs?.length!==2 || !values["loop-profile"]) throw Error("Expected --loop-profile and --call-loop HEAD,SITE");
     groups=loopEntries(read(values["loop-profile"]).entries,...pcs.map(BigInt));
   }
-  const options={groups,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
+  const candidate=values["compare-runtime"] && recordingCompiler(values["compare-runtime"]);
+  const options={groups,compare:candidate?.module,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
   for (const key of ["rounds","repeats","warmup","limit"]) if (values[key]!==undefined)
     options[key]=Number(values[key]);
   if (values["page-loop"]!==undefined) options.pageLoop=BigInt(values["page-loop"]);
@@ -59,8 +60,8 @@ if (values.help) {
     options.inspect=context=>sampleV8(context,artifacts,values["profile-v8"].split(","),Number(values["v8-ms"]));
   }
   const result=benchCycles(module,read(positionals[0]),options);
-  const json=JSON.stringify({sha256,engine:process.versions.v8,arch:process.arch,
-    options:{...options,costs:values.costs,boundaries:values.boundaries,groups:undefined,pageLoop:values["page-loop"],calculation:values.calculation},...result},null,2)+"\n";
+  const json=JSON.stringify({sha256,candidateSha256:candidate?.sha256,engine:process.versions.v8,arch:process.arch,
+    options:{...options,compare:undefined,costs:values.costs,boundaries:values.boundaries,groups:undefined,pageLoop:values["page-loop"],calculation:values.calculation},...result},null,2)+"\n";
   if (values.out) writeFileSync(values.out,json);
   else process.stdout.write(json);
 }
