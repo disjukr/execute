@@ -1,6 +1,94 @@
 // SPDX-License-Identifier: MIT
 
 ///|
+/// The probed stripe path and the leased private stack path use the
+/// same renamed operands. A stack span needs no second translation.
+fn Code::record_values(
+  c : Code,
+  s : @ir.Step,
+  alignment : Int32,
+  reduced : Bool,
+  stream : Bool,
+  offset~ : Int32? = None,
+  deferred~ : @optimize.DeferredFlags? = None,
+) -> Unit {
+  c.constants = Some(s.nodes)
+  // All nodes before the single Check compute its guest address.
+  // We already have the host page and the checked byte offset.
+  let mut checked = false
+  for i, node in s.nodes {
+    let id = @ir.SLOTS + i
+    if deferred is Some(flags) && !flags.early[id] {
+      continue
+    }
+    match node {
+      Literal(_) | CodeAddress(_) => continue
+      Check(_, _, _, _) => {
+        checked = true
+        if offset is Some(at) {
+          c.field_pointer()
+          if at != 0 {
+            c.lit(at.to_uint64())
+            c.op(0x7c)
+          }
+        } else {
+          c.get(FIRST)
+          c.get(SAVED_PTR)
+          c.op(0x7c)
+        }
+      }
+      _ if !checked => continue
+      TrapIf(cond, 18) => {
+        // Record paths have not published this trip's stores or
+        // registers. Release their stripe and retry the original head.
+        c.value(cond)
+        c.raw(b"\x50\x45\x04\x40")
+        c.unlock(LOCK_LOW)
+        c.with_index(0x0c, if stream { 3 } else { 1 })
+        c.op(0x0b)
+        continue
+      }
+      Load(_, _, _) if reduced => c.get(CARRY_OUT)
+      Load(ptr, offset, bytes) =>
+        c.scalar_load(ptr, offset, bytes, aligned=alignment >= bytes)
+      _ => c.node(node, 0, id)
+    }
+    c.set(c.slot(id))
+  }
+}
+
+///|
+/// One entry guard covers each checked scalar access. Nothing may call
+/// the host until every load, write and register assignment commits.
+/// Leave an open label around the original fully checked block.
+fn Code::stack_span(
+  c : Code,
+  span : @optimize.StackSpan,
+  count : Int32,
+) -> Unit {
+  c.raw(b"\x02\x40\x02\x40")
+  c.record_values(
+    span.step,
+    1,
+    false,
+    false,
+    offset=Some(span.offset),
+    deferred=span.flags,
+  )
+  for store in span.step.stores {
+    c.store(store)
+  }
+  if span.flags is Some(flags) {
+    c.delay_flags(flags)
+  } else {
+    c.assign(span.step.writes)
+  }
+  c.retire(count)
+  c.constants = None
+  c.raw(b"\x0c\x01\x0b")
+}
+
+///|
 /// Enter the regular block on a miss, a split span or an executable
 /// alias. No callback after taking the stripe. The caller has reserved
 /// the budget for every instruction, including the terminal transfer.
@@ -69,38 +157,7 @@ fn Code::mixed(
   } else if stream {
     c.raw(b"\x02\x40\x03\x40")
   }
-  c.constants = Some(s.nodes)
-  // All nodes before the single Check compute its guest address.
-  // We already have the host page and the checked byte offset.
-  let mut checked = false
-  for i, node in s.nodes {
-    let id = @ir.SLOTS + i
-    match node {
-      Literal(_) | CodeAddress(_) => continue
-      Check(_, _, _, _) => {
-        checked = true
-        c.get(FIRST)
-        c.get(SAVED_PTR)
-        c.op(0x7c)
-      }
-      _ if !checked => continue
-      TrapIf(cond, 18) => {
-        // Record paths have not published this trip's stores or
-        // registers. Release their stripe and retry the original head.
-        c.value(cond)
-        c.raw(b"\x50\x45\x04\x40")
-        c.unlock(LOCK_LOW)
-        c.with_index(0x0c, if stream { 3 } else { 1 })
-        c.op(0x0b)
-        continue
-      }
-      Load(_, _, _) if reduction is Some(_) => c.get(CARRY_OUT)
-      Load(ptr, offset, bytes) =>
-        c.scalar_load(ptr, offset, bytes, aligned=plan.alignment >= bytes)
-      _ => c.node(node, 0, id)
-    }
-    c.set(c.slot(id))
-  }
+  c.record_values(s, plan.alignment, reduction is Some(_), stream)
   if sampled && reduction is None {
     // Speculative values stay in scratch locals until the generation
     // agrees. Re-enter the scalar path for this trip on a conflict.

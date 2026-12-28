@@ -34,6 +34,78 @@ pub(all) struct RegionStack {
 pub const STACK_COPIES = 16
 
 ///|
+/// A private region has already related every ESP displacement to
+/// the original entry. Only one validated page may contain this
+/// entire activation. Offset is relative to that page's bound range.
+pub(all) struct StackSpan {
+  step : @ir.Step
+  offset : Int32
+  checks : Int32
+  forwarded : Int32
+  reused : Int32
+  removed : Int32
+  flags : DeferredFlags?
+}
+
+///|
+/// Fuse scalar moves and arithmetic between adjacent recovery points.
+/// The block budget is paid up front, the lease forbids interference
+/// and all stores stay invisible until the final register assignment.
+/// The ordinary arm keeps every fault and intermediate guest PC.
+fn RegionGraph::stack_span(
+  self : RegionGraph,
+  index : Int32,
+  blocks : Array[@cfg.Block],
+  address : (@ir.Step, Int32, Int32) -> Int32?,
+  used : FixedArray[Bool],
+) -> StackSpan? {
+  let block = blocks[index]
+  let steps = block.steps
+  guard steps.length() >= 2 &&
+    steps.length() <= 24 &&
+    !block.successors.contains(block.pc) &&
+    @cfg.fixed_target(steps[steps.length() - 1]) is Some(_) else {
+    return None
+  }
+  // Require more than one check even after local SSA grouping.
+  let mut checks = 0
+  let body = self.code[index]
+  for item in body {
+    for effect in item.effects {
+      match effect {
+        Access(i) if item.step.nodes[i] is Check(_, _, _, _) => checks += 1
+        Barrier | Event => return None
+        _ => ()
+      }
+    }
+  }
+  guard checks >= 2 else { return None }
+  // The scalar arm may have folded a flag input that no longer
+  // resides in a local. Never reintroduce such an input here.
+  for step in steps {
+    let mut reads_flags = false
+    step.each_input(id => if arithmetic_flag(id) { reads_flags = true })
+    if reads_flags {
+      return None
+    }
+  }
+  guard record_block(steps, false, fields=true, stack=Some(address)) is Ok(plan) else {
+    return None
+  }
+  let point = body[body.length() - 1].after
+  let flags = delayed_flags(plan.step, point, used, covered=true)
+  Some({
+    step: plan.step,
+    offset: plan.low.to_int(),
+    checks,
+    forwarded: plan.forwarded,
+    reused: plan.reused,
+    removed: plan.removed,
+    flags,
+  })
+}
+
+///|
 fn word_store(
   step : @ir.Step,
   store : @ir.Store,

@@ -33,6 +33,7 @@ pub(all) struct RegionPlan {
   flags : Array[Array[DeferredFlags?]]
   branches : Array[BranchFlag?]
   stack : RegionStack?
+  spans : Array[StackSpan?]
   input_flags : Bool
 }
 
@@ -164,18 +165,22 @@ fn RegionGraph::normal_uses(
 ///|
 /// Split the expression DAG at the last hot use. Capture only the
 /// frontier, never an address to load after the guest could change it.
-fn delayed_flags(item : RegionStep, used : FixedArray[Bool]) -> DeferredFlags? {
-  let s = item.step
+fn delayed_flags(
+  s : @ir.Step,
+  after : Point,
+  used : FixedArray[Bool],
+  covered~ : Bool = false,
+) -> DeferredFlags? {
   guard !s.barrier &&
     s.event is None &&
-    s.stores.is_empty() &&
+    (covered || s.stores.is_empty()) &&
     s.writes.any(w => w.0 == @ir.PF) else {
     return None
   }
   let live = []
   let late = []
   for pair in s.writes {
-    if arithmetic_flag(pair.0) && !used[item.after.slots[pair.0]] {
+    if arithmetic_flag(pair.0) && !used[after.slots[pair.0]] {
       late.push(pair)
     } else {
       live.push(pair)
@@ -189,10 +194,15 @@ fn delayed_flags(item : RegionStep, used : FixedArray[Bool]) -> DeferredFlags? {
   for (_, id) in live {
     mark(id)
   }
+  for store in s.stores {
+    mark(store.address)
+    mark(store.value)
+  }
   let mut saved = 0
   for i = s.nodes.length() - 1; i >= 0; i = i - 1 {
     let n = s.nodes[i]
-    if n is (Check(_, _, _, false) | Load(_, _, _)) {
+    if n is (Check(_, _, _, false) | Load(_, _, _)) ||
+      (covered && n is Check(_, _, _, true)) {
       early[@ir.SLOTS + i] = true
     } else if !pure_integer(n) {
       return None
@@ -251,7 +261,16 @@ pub fn optimize_region(
   }
   let branches = graph.code.map(body => selected_flag(body[body.length() - 1]))
   let used = graph.normal_uses(blocks, guards, branches)
-  let flags = graph.code.map(body => body.map(item => delayed_flags(item, used)))
+  let flags = graph.code.map(body => {
+    body.map(item => delayed_flags(item.step, item.after, used))
+  })
+  let spans = Array::makei(edges.length(), i => {
+    if stack_slot is Some(address) && guards[i].is_empty() {
+      graph.stack_span(i, blocks, address, used)
+    } else {
+      None
+    }
+  })
   let stack = match stack_slot {
     Some(address) => graph.stack_words(blocks, parts, address)
     None => None
@@ -263,5 +282,5 @@ pub fn optimize_region(
   for slot in @ir.CF..<(@ir.OF + 1) {
     input_flags = input_flags || used[slot]
   }
-  Some({ flags, branches, stack, input_flags, })
+  Some({ flags, branches, stack, spans, input_flags, })
 }

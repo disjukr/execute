@@ -81,6 +81,7 @@ fn record_block(
   stream : Bool,
   path~ : Bool = false,
   fields~ : Bool = false,
+  stack~ : ((@ir.Step, Int32, Int32) -> Int32?)? = None,
 ) -> Result[Mixed, MixedSkip] {
   guard steps.length() >= 2 && steps.length() <= 24 else { return Err(Shape) }
   let writes = steps.any(s => !s.stores.is_empty())
@@ -127,7 +128,15 @@ fn record_block(
       ids[@ir.SLOTS + i] = match n {
         Check(a, 1 | 2 | 4 | 8 as width, false, write) => {
           rights = rights | (if write { 2 } else { 1 })
-          guard v.relative(a) is Some((reg, d)) && (base == -1 || base == reg) else {
+          // A proved range can also cover a moving, truncated ESP.
+          // Project the original operand at this instruction, before
+          // renaming away its base. Only a private span uses this arm.
+          let projection = match (stack, node) {
+            (Some(project), Check(id, _, _, _)) =>
+              project(s, id, width).map(d => (@ir.SP, d))
+            _ => v.relative(a)
+          }
+          guard projection is Some((reg, d)) && (base == -1 || base == reg) else {
             return Err(Address)
           }
           base = reg
@@ -262,7 +271,11 @@ fn record_block(
     offset: offsets[s.address].0 - low + s.offset,
     value: remap(s.value),
   })
-  let committed = if path { remaining_stores(writes) } else { writes }
+  let committed = if path || stack is Some(_) {
+    remaining_stores(writes)
+  } else {
+    writes
+  }
   let step = compact(
     {
       ..steps[steps.length() - 1],

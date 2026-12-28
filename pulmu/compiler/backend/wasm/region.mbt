@@ -966,7 +966,10 @@ pub fn emit(
     None
   }
   if region is Some(plan) &&
-    plan.flags.any(parts => parts.any(v => v is Some(_))) {
+    (
+      plan.flags.any(parts => parts.any(v => v is Some(_))) ||
+      plan.spans.any(v => v is Some({ flags: Some(_), .. }))
+    ) {
     c.recipes = Some([])
   }
   let order = match loop_edges {
@@ -1578,7 +1581,29 @@ pub fn emit(
       } else {
         None
       }
-      let depth = if combined is Some(plan) {
+      let private_span = if primary &&
+        c.outline &&
+        !c.batch &&
+        motion is None &&
+        combined is None &&
+        record is None &&
+        search is None &&
+        compare is None &&
+        region is Some(graph) {
+        graph.spans[index]
+      } else {
+        None
+      }
+      let depth = if private_span is Some(span) {
+        c.stack_span(span, block.steps.length())
+        mixed_blocks += 1
+        mixed_stack += 1
+        profiled_checks_saved += span.checks - 1
+        forwarded_loads += span.forwarded
+        reused_loads += span.reused
+        dead_stores += span.removed
+        depth + 1
+      } else if combined is Some(plan) {
         c.mixed(plan, block.steps.length(), reduction)
         vector_reductions += (reduction is Some(_)).to_int()
         if plan.stride == 0 {
@@ -1837,7 +1862,7 @@ pub fn emit(
           }
         }
       }
-      if combined is Some(_) {
+      if combined is Some(_) || private_span is Some(_) {
         c.op(0x0b)
       }
       if known is Some({ starts, forwarded, }) {
