@@ -670,6 +670,7 @@ pub fn emit(
   record_returns~ : Bool = false,
   loop_edges~ : Array[@ir.LoopEdge]? = None,
   fold_region~ : Bool = false,
+  prune_stores~ : Bool = false,
   cache~ : @baseline.WorkerCache? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
   epoch_address~ : UInt64 = 0UL,
@@ -1702,6 +1703,7 @@ pub fn emit(
               block.steps,
               fragment.start,
               field_copies,
+              prune_stores,
             )
             single_reads += saved_reads
             dead_stores += removed

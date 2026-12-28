@@ -1177,6 +1177,7 @@ fn Code::fp_expression(
   steps : Array[@ir.Step],
   start : Int32,
   copies : RegionValues?,
+  prune_stores : Bool,
 ) -> (Int32, Int32) {
   // A preceding fragment's single-page proof describes its own IR
   // pointers. A split repair must validate both pages of each operand.
@@ -1273,7 +1274,8 @@ fn Code::fp_expression(
         memory = Some(FP_ADDRESS)
       }
     }
-    let overwritten = c.outline &&
+    let overwritten = prune_stores &&
+      c.outline &&
       c.low_index() &&
       c.stack_fields is Some(_) &&
       !c.batch &&

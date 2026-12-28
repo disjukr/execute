@@ -451,17 +451,17 @@ function compareEntry(module,other,results,options) {
 }
 
 export function replay(module, sample, {
-  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, earlier, hotPath=false, loopRepeats=0, compareTier2, foldRegion=false,
+  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, earlier, hotPath=false, loopRepeats=0, compareTier2, foldRegion=false, pruneStores=false,
 }={}) {
   check(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 10000,"Invalid timing rounds");
   check(["checked","shared","exclusive"].includes(memory),"Invalid replay memory policy");
   check(Number.isSafeInteger(loopRepeats) && loopRepeats>=0 && loopRepeats<=10000 &&
     (!loopRepeats || ((callLoop || hotPath) && rounds)),"Loop repeats need a prepared call loop or path and timing rounds");
   check(!hotPath || (!callLoop && promoteAfter===undefined),"Choose one private path or worker policy");
-  check(!foldRegion || compareTier2,"Region folding requires a candidate");
+  check(!(foldRegion || pruneStores) || compareTier2,"Region comparison requires a candidate");
   check(!compareTier2 || hotPath || callLoop,"Compiler comparison requires a private path");
   const results=new Map();
-  const compare=compareTier2 && compareEntry(module,compareTier2,results,{foldRegion});
+  const compare=compareTier2 && compareEntry(module,compareTier2,results,{foldRegion,pruneStores});
   const ids = [0,1,2,3];
   if (promoteAfter !== undefined) {
     check(Number.isSafeInteger(promoteAfter) && promoteAfter > 0 && promoteAfter <= 0x7fffffff,

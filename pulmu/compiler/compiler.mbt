@@ -529,6 +529,7 @@ pub fn compile(
       record_returns=tier == 1 && (path_kind & 4) != 0,
       loop_edges=route.map(path => path.edges),
       fold_region=private_path && (path_kind & 1024) != 0,
+      prune_stores=private_path && (path_kind & 2048) != 0,
       cache~,
       optimize=tier >= 2,
       measure~,

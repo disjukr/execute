@@ -39,6 +39,7 @@
 - `--loop-profile FILE --call-loop HEAD,SITE --early-body ID`는 같은 스레드의 이전 Tier 1 `bodyId`를 사용한다. 두 기존 본문을 유지하고 이전 경계로 생성한 일반 경로를 복귀 PC에 설치한 `early`와, 큰 루프도 함께 설치한 `overlap`을 각각 확인한다. 이전 경계로 후보를 만들지 못한 구간은 제외한다. 이 비교로 후보 자체의 비용을 확인하고, 실제 설치 순서·지연과 회수는 별도 실행에서 확인한다.
 - `--compare-tier2 DIR`을 `--hot-path`나 `--call-loop`와 함께 쓰면 두 빌드가 같은 코드와 분기 기록으로 준비한 Tier 2 본문을 한 실행 환경에서 비교한다. 진입점, 블록 구성과 주 전이가 달라지면 비교를 중단한다. `--loop-repeats N`은 두 본문만 순서를 바꿔 실행하고 참조·일반 티어와 짧은 예산 대조는 유지한다. `parts[].comparison`의 생성 시간은 준비 중 한 번의 측정치다. 설치 시간은 `regions[].pathInstallMs`로 별도 기록하고 실제 앱에서 시작과 주행을 다시 비교한다.
 - `--fold-region`은 비교 대상에만 영역 단위의 정수식 재사용과 조건부 상수 전파를 적용한다. `--compare-tier2`를 생략하면 같은 컴파일러로 대조한다. `--hot-path`나 `--call-loop` 중 하나가 필요하다. `parts[].comparison`의 `regionExpressions`, `regionDeadNodes`, `regionBranches`는 각각 재사용한 식, 줄어든 IR 노드와 상수로 확정한 분기 수다. 게임 실행과 일반 재생의 기본값에는 적용하지 않는다.
+- `--prune-stores`는 같은 방식으로 단독 스택의 x87 저장 생략만 비교한다. `--fold-region`과 함께 사용하면 결합한 결과를 비교한다. `deadStores`는 생략할 수 있는 정적 저장 위치 수다. 실제 실행 횟수는 단독 접근 조건과 페이지 확인 결과에 따라 달라진다.
 - [A01 비교](../dev/compare-trackmania.mjs)의 `--check-reference`는 저장한 시점별 속도·거리를 대조한다. 카메라 행렬을 포함한 실행에서는 `--compare-views`도 사용한다. 화면 수치와 카메라만으로 차량 물리 상태 전체를 증명할 수 없다.
 
 - `a worker can reuse baseline groups`와 `changing one instruction`은 [워커가 보관하는 원본 블록](tier1/baseline/reuse.mbt)에서 같은 범위의 명령과 인자를 가져오고, 바이트·다음 페이지 접두부·실행 모드·분기·블록 경계가 달라진 부분을 재분석하는지 검사한다. [범위 검증](compiler/ir/image.mbt)과 [승급 프로필](tier2/promotion/profile.mjs)은 코드와 관측값의 수명을 구분한다.
