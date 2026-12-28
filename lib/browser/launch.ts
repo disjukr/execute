@@ -263,6 +263,9 @@ export type PulmuEvent = {group:number; pid:number} & (
        codeWrites?:number; samePage?:number; sameStripe?:number; readLocks?:number};
      edges?:{source:string;target:string;tier:number;samples:number;retired:number}[];
      hostWaits?:{operation:string;calls:number;ms:number;maxMs:number;
+       /** D3D9 or OpenAL calls. The measured service spans are
+        * contained in the worker waits, including synchronous replies. */
+       commands?:{command:number;param?:number;calls:number;ms:number;serviceCalls:number;serviceMs:number}[];
        /** Wine object service time and completed waits on the broker clock. */
        broker?:{immediate:number;deferred:number;serviceMs:number;pendingMs:number;resumeMs:number;
          wakes:{source:string;calls:number;ms:number;maxMs:number}[]}
