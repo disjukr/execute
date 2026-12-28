@@ -49,7 +49,7 @@ fn Code::float_binary(
 }
 
 ///|
-/// Inside this block precision is both masked and already sticky.
+/// Require masked, sticky precision for potentially inexact results.
 /// The result is speculative until all normal-range checks have passed.
 /// A rejected lane falls through to the complete SSE evaluator.
 fn Code::nearest_sse(
@@ -65,7 +65,9 @@ fn Code::nearest_sse(
   let kind = (code >> 11) & 7
   let signed = code == @fp.code(@fp.COPY, @fp.I32, @fp.I32, @fp.F32, sse=true) ||
     code == @fp.code(@fp.COPY, @fp.I64, @fp.I64, @fp.F32, sse=true)
+  let narrow = code == @fp.code(@fp.COPY, @fp.F64, @fp.F64, @fp.F32, sse=true)
   guard signed ||
+    narrow ||
     (
       (kind == @fp.F32 || kind == @fp.F64) &&
       op >= @fp.ADD &&
@@ -96,13 +98,38 @@ fn Code::nearest_sse(
   self.lit(0x7020UL)
   self.op(0x83)
   self.lit(0x1020UL)
-  self.raw(b"\x52\x0d\x00")
-  if signed {
-    // Every signed integer converts to zero or a finite normal. Wasm
-    // rounds the original integer directly, even at the i64 midpoint.
-    // Only precision can be raised, and the guard already covered it.
+  self.op(0x52)
+  if narrow {
+    // In the inclusive normal binary32 interval, losing any of the
+    // bottom 29 fraction bits is the only possible exception. Exact
+    // conversions (including signed zero) work under every MXCSR.
     self.value(a)
-    if ((code >> 5) & 7) == @fp.I32 {
+    self.lit(0x1fffffffUL)
+    self.raw(b"\x83\x50\x45\x71")
+  }
+  self.raw(b"\x0d\x00")
+  if signed || narrow {
+    if narrow {
+      // Test the source, not the rounded result. A value below the
+      // minimum normal can round up to it and still raise underflow.
+      let smallest = 0x3810000000000000UL
+      let largest = 0x47efffffe0000000UL
+      self.value(a)
+      self.lit(0x7fffffffffffffffUL)
+      self.op(0x83)
+      self.tee(FP_PACKED)
+      self.lit(smallest)
+      self.op(0x7d)
+      self.lit(largest - smallest)
+      self.op(0x56)
+      self.get(FP_PACKED)
+      self.raw(b"\x50\x45\x71\x0d\x00")
+    }
+    // Convert once from the original format, also at i64 midpoints.
+    self.value(a)
+    if narrow {
+      self.raw(b"\xbf\xb6")
+    } else if ((code >> 5) & 7) == @fp.I32 {
       self.raw(b"\xa7\xb2")
     } else {
       self.op(0xb4)
