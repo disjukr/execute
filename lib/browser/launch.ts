@@ -265,7 +265,7 @@ export type PulmuEvent = {group:number; pid:number} & (
      hostWaits?:{operation:string;calls:number;ms:number;maxMs:number;
        /** D3D9 or OpenAL calls. The measured service spans are
         * contained in the worker waits, including synchronous replies. */
-       commands?:{command:number;param?:number;calls:number;ms:number;serviceCalls:number;serviceMs:number}[];
+       commands?:{command:number;param?:number;calls:number;ms:number;signals?:number;serviceCalls:number;serviceMs:number}[];
        /** Process-wide position and velocity FIFO. Read one snapshot per process. */
        updates?:{submitted:number;completed:number;signals:number;batches:number;
          queueUs:number;maxUs:number;serviceUs:number};
