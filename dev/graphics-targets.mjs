@@ -16,6 +16,7 @@ import {sampleSolo, createSoloDriver, SoloDriveError, fixedInputs} from "./track
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
 import {cpuModes, prepareEngine, promotionPolicy} from "./bench-cpu.mjs";
 import {captureBodyTimes,bodyTimes} from "./pulmu-body-times.mjs";
+import {installGameAudioMeter} from "./game-audio-meter.mjs";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
   "tm-fixed-step":{type:"boolean"},"tm-engine":{type:"string"},"trace-pulmu":{type:"boolean"},
@@ -379,7 +380,7 @@ async function run(call,training) {
       // cumulative counters at stage boundaries for interval deltas.
       const costs=suffix==="drive" || suffix==="driven";
       const sample=costs ? ", samples:("+captureBodyTimes+")(pulmuSnapshot())" : "";
-      const expression = "({capturedMs:performance.now(), stats:pulmuStats(), threads:pulmuThreads()"+sample+"})";
+      const expression = "({capturedMs:performance.now(), audio:gameAudio(), stats:pulmuStats(), threads:pulmuThreads()"+sample+"})";
       const snapshot = await call("Runtime.evaluate", {expression, returnByValue:true});
       if (!snapshot.result?.value) throw Error("No CPU trace at " + suffix);
       const {samples,...summary}=snapshot.result.value;
@@ -407,6 +408,9 @@ async function run(call,training) {
   }
   if (fixed && !training) await call("Page.enable");
   if (recording) await recording.install(call);
+  if (detailed) await call("Page.addScriptToEvaluateOnNewDocument",{
+    source:"("+installGameAudioMeter+")()",
+  });
   if (loopNotices) await call("Page.addScriptToEvaluateOnNewDocument",{
     source:"("+receiveLoopInstalls.toString()+")("+JSON.stringify(clockChannel)+")",
   });
@@ -563,7 +567,7 @@ async function run(call,training) {
   }
   if (recording) await recording.save(call,out);
   if (detailed) {
-    const snapshot=await call("Runtime.evaluate",{expression:"pulmuSnapshot()",returnByValue:true});
+    const snapshot=await call("Runtime.evaluate",{expression:"({...pulmuSnapshot(),audio:gameAudio()})",returnByValue:true});
     if (!snapshot.result?.value?.threads?.length) {
       report.ok=false;
       report.traceError="Missing Pulmu samples";

@@ -6,6 +6,7 @@ import {withDesktopBrowser} from "../lib/tests/desktop-browser.mjs";
 import {framesBetween,installFrameMeter} from "./bitmap-frames.mjs";
 import {windowsTestUrl} from "./windows-test-runtime.mjs";
 import {captureBodyTimes,bodyTimes} from "./pulmu-body-times.mjs";
+import {installGameAudioMeter} from "./game-audio-meter.mjs";
 
 export function measurementOptions(options) {
   const {measure,port,out}=options;
@@ -103,6 +104,9 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
   await withDesktopBrowser([server],async ({call,evaluate,until})=>{
     await call("Page.enable");
     if (options.recording) await options.recording.install(call);
+    if (out && options["trace-pulmu"]) await call("Page.addScriptToEvaluateOnNewDocument",{
+      source:"("+installGameAudioMeter+")()",
+    });
     await call("Page.addScriptToEvaluateOnNewDocument",{
       source:"("+installFrameMeter+")('gameFrames');window.openingScene="+openingScene+
         ";window.puzzlePosition="+puzzlePosition+";",
@@ -119,7 +123,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
       async function sampleWorkers(scene,ms) {
         const threads=await evaluate(`pulmuThreads().filter(t=>t.hostWaits || t.usage?.baselines).map(
           ({thread,cpuMs,hostWaits,usage})=>({thread,cpuMs,hostWaits,baselines:usage?.baselines}))`);
-        milestones.push({scene,ms,threads});
+        milestones.push({scene,ms,threads,audio:await evaluate("gameAudio()")});
         if (scene==="board") {
           boardSamples=await evaluate("("+captureBodyTimes+")(pulmuSnapshot())");
           json(dir,"pulmu-start-costs.json",bodyTimes(boardSamples));
@@ -232,7 +236,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
           await shot("window");
           if (tracing) {
             const snapshot=await evaluate("pulmuSnapshot()");
-            json(dir,"pulmu.json",{...snapshot,milestones});
+            json(dir,"pulmu.json",{...snapshot,milestones,audio:await evaluate("gameAudio()")});
             if (boardSamples) json(dir,"pulmu-board-costs.json",bodyTimes(captureBodyTimes(snapshot),boardSamples));
           }
           if (options.recording) await options.recording.save(call,dir);
