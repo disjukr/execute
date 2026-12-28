@@ -158,8 +158,9 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit) {
 }
 
 // A self-contained loop inside one executable page needs no observed
-// handoff. The fixed candidate exposes the head alone, so a cold exit
-// past the backedge returns to the ordinary dispatcher.
+// handoff. Keep only block boundaries visited by the selected trips.
+// Both arms of a split can lead back to the same latch. An unvisited
+// exit still returns to the ordinary dispatcher.
 function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret) {
   const base=baseOf(head), bytes=fetchWindow(part,base);
   check(bytes && part.map.get(base).immutable &&
@@ -175,11 +176,9 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret) {
   check(ranges.length && ranges.every(r=>part.pcs.subarray(r.entry,r.end).every(pc=>baseOf(pc)===base)),
     "No complete cycles or calls within the requested page");
   const labels=new Set([head-base]);
-  if (ret!==undefined) {
-    const roots=desc.roots.get(base);
-    for (const {entry,end} of ranges) for (const pc of part.pcs.subarray(entry,end)) {
-      if (roots.has(pc)) labels.add(pc-base);
-    }
+  const roots=desc.roots.get(base);
+  for (const {entry,end} of ranges) for (const pc of part.pcs.subarray(entry,end)) {
+    if (roots.has(pc)) labels.add(pc-base);
   }
   const optimize=createPulmuOptimizer(module);
   function build(name) {
