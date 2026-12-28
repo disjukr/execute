@@ -367,7 +367,7 @@ pub fn compile(
         product.entries,
         region_pages,
         rows,
-        pair_count=path_kind >> 3,
+        pair_count=(path_kind >> 3) & 127,
         missing=exits,
       )
     Unmatched => None
@@ -528,6 +528,7 @@ pub fn compile(
       region_order~,
       record_returns=tier == 1 && (path_kind & 4) != 0,
       loop_edges=route.map(path => path.edges),
+      fold_region=private_path && (path_kind & 1024) != 0,
       cache~,
       optimize=tier >= 2,
       measure~,

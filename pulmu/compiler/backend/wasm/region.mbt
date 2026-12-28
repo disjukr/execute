@@ -669,6 +669,7 @@ pub fn emit(
   region_order~ : Map[UInt64, Int32]? = None,
   record_returns~ : Bool = false,
   loop_edges~ : Array[@ir.LoopEdge]? = None,
+  fold_region~ : Bool = false,
   cache~ : @baseline.WorkerCache? = None,
   measure~ : ((Int32, Int32) -> Unit)? = None,
   epoch_address~ : UInt64 = 0UL,
@@ -966,7 +967,7 @@ pub fn emit(
         !batch &&
         !mapped &&
         parameters == 0,
-      fold_region=true,
+      fold_region~,
       field_sites=if c.low_index() && c.stack_fields is Some(_) && !batch {
         paired_fields(blocks)
       } else {

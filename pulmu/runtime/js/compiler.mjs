@@ -136,7 +136,7 @@ export class Compiler {
 
   // Load the origin last. Its base is the relocation anchor for all
   // emitted code, including calls made through a different page.
-  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 2, installed, advice, weights, callLoop, hotPath, pairCount }) {
+  compileRegion(bytes, windows, edges, entries, maximum, { shared, longMode, atomicEpoch, tier = 2, installed, advice, weights, callLoop, hotPath, pairCount, foldRegion }) {
     const vm = this.#vm;
     let end = bytes.length;
     try {
@@ -148,7 +148,7 @@ export class Compiler {
       }
       for (let i = 0; i < edges.length; i += 2) vm.regionJump(edges[i], edges[i+1]);
       const regionProfile = tier === 2 && advice instanceof Uint32Array && weights instanceof BigUint64Array &&
-        advice.length === weights.length && advice.length <= 128 ? {advice,weights} : undefined;
+        advice.length === weights.length && advice.length <= 128 ? {advice,weights,foldRegion} : undefined;
       return this.compile(entries, maximum, { tier, shared, paged: true, relocate: true, deopt: true,
         installed, advice:tier === 1 ? advice : false, regionProfile, callLoop, hotPath, pairCount });
     } finally {
@@ -176,11 +176,13 @@ export class Compiler {
     if (follow === "observed" && this.#profiles)
       vm.observeBranches(Number(across && paged && tier <= 2), Number(regroup));
     // Bits 3..9 count initial owner labels ahead of a borrowed suffix.
+    // Bit 10 is an explicit request from the offline region comparison.
+    const fold = regionProfile?.foldRegion === true ? 1024 : 0;
     const initial = hotPath && Number.isInteger(pairCount) && pairCount >= 2 &&
       pairCount < entries.length && pairCount < 128 ? pairCount : 0;
     const size = vm.compile(Number(!!follow), maximum, tier, Number(shared), Number(paged), Number(relocate),
       Number(deopt), Number(privateMemory), Number(bindTemplates), Number(planRegion), Number(splitRepair),
-      Number(!!callLoop) | (hotPath ? 2 : 0) | (tier === 1 && advice === "returns" ? 4 : 0) | initial << 3);
+      Number(!!callLoop) | (hotPath ? 2 : 0) | (tier === 1 && advice === "returns" ? 4 : 0) | initial << 3 | fold);
     if (planRegion && size === 0 && vm.blockCount()) return { planned:true };
     // Only a live Tier 1 caller can opt in to a batch of private
     // bindings. A zero-length body refers to an existing instance.

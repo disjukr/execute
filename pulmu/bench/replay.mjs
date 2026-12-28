@@ -420,7 +420,7 @@ function checkRestarts(module, part, wide, desc, memory, observed, ids) {
 // Feed both generators the very same immutable windows, labels and
 // branch votes. A matching head alone is insufficient. The private
 // section also fixes block lengths, edge polarity and closed exits.
-function compareEntry(module,other,results) {
+function compareEntry(module,other,results,options) {
   function shape(result) {
     const sections=WebAssembly.Module.customSections(result.module,"pulmu:path");
     check(sections.length===1,"Missing private path descriptor");
@@ -428,10 +428,12 @@ function compareEntry(module,other,results) {
   }
   function describe({metrics:m,wasmBytes,compileMs}) {
     return {wasmBytes,compileMs,emitMs:m.emitMs,browserMs:m.browserMs,locals:m.wasmLocals,
-      inputs:m.frameInputs,outputs:m.frameOutputs,flagRecipes:m.flagRecipes,recoveryOps:m.recoveryOps};
+      inputs:m.frameInputs,outputs:m.frameOutputs,flagRecipes:m.flagRecipes,recoveryOps:m.recoveryOps,
+      regionExpressions:m.regionExpressions??0,regionDeadNodes:m.regionDeadNodes??0,regionBranches:m.regionBranches??0,
+      deadStores:m.deadStores??0};
   }
   return part=>{
-    const original=createPulmuOptimizer(module),candidate=createPulmuOptimizer(other);
+    const original=createPulmuOptimizer(module),candidate=createPulmuOptimizer(other,options);
     // Warm both worker caches with identical Tier 1 requests. Only
     // the original baselines are installed or used to collect votes.
     return request=>{
@@ -449,16 +451,17 @@ function compareEntry(module,other,results) {
 }
 
 export function replay(module, sample, {
-  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, earlier, hotPath=false, loopRepeats=0, compareTier2,
+  rounds=9, edges=true, transfers=false, memory="checked", observed=false, checkpoints=false, promoteAfter, callLoop, earlier, hotPath=false, loopRepeats=0, compareTier2, foldRegion=false,
 }={}) {
   check(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 10000,"Invalid timing rounds");
   check(["checked","shared","exclusive"].includes(memory),"Invalid replay memory policy");
   check(Number.isSafeInteger(loopRepeats) && loopRepeats>=0 && loopRepeats<=10000 &&
     (!loopRepeats || ((callLoop || hotPath) && rounds)),"Loop repeats need a prepared call loop or path and timing rounds");
   check(!hotPath || (!callLoop && promoteAfter===undefined),"Choose one private path or worker policy");
+  check(!foldRegion || compareTier2,"Region folding requires a candidate");
   check(!compareTier2 || hotPath || callLoop,"Compiler comparison requires a private path");
   const results=new Map();
-  const compare=compareTier2 && compareEntry(module,compareTier2,results);
+  const compare=compareTier2 && compareEntry(module,compareTier2,results,{foldRegion});
   const ids = [0,1,2,3];
   if (promoteAfter !== undefined) {
     check(Number.isSafeInteger(promoteAfter) && promoteAfter > 0 && promoteAfter <= 0x7fffffff,
