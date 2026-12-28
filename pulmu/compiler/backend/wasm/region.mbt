@@ -956,6 +956,11 @@ pub fn emit(
       flow.map(p => p.parts),
       edges,
       flow.map(p => p.guards.map(g => g.slot)),
+      field_sites=if c.low_index() && c.stack_fields is Some(_) && !batch {
+        paired_fields(blocks)
+      } else {
+        None
+      },
       stack_slot=if c.stack_fields is Some(_) && c.low_index() {
         Some((s, id, width) => c.stack_word_offset(s, id, size=width))
       } else {
@@ -972,6 +977,7 @@ pub fn emit(
     ) {
     c.recipes = Some([])
   }
+  let field_copies = region_values(region)
   let order = match loop_edges {
     Some(edges) => forward_loop(blocks, edges.length())
     None => None
@@ -1663,6 +1669,7 @@ pub fn emit(
               depth,
               block.steps,
               fragment.start,
+              field_copies,
             )
             x87_groups += 1
             x87_steps += until - i
@@ -2105,6 +2112,9 @@ pub fn emit(
   c.publish_word()
   if float_states is Some(_) {
     c.fp_materialize()
+  }
+  if measure is Some(mark) && field_copies is Some(saved) {
+    mark(103, saved.addresses)
   }
   if measure is Some(mark) && c.recipes is Some(cases) {
     mark(101, cases.length())

@@ -1056,6 +1056,7 @@ fn Code::fp_read_pairs(
   first : Int32,
   limit : Int32,
   pointer : Int32,
+  copies : RegionValues?,
 ) -> Map[Int32, (Int32, Int32)]? {
   guard c.stack_fields is Some(_) &&
     c.outline &&
@@ -1063,7 +1064,7 @@ fn Code::fp_read_pairs(
     limit - first >= 4 else {
     return None
   }
-  let ranges : Array[(Int32, Int32, Int32)] = []
+  let ranges : Array[(Int32, Int32, Int32, UInt64)] = []
   let loads : Map[Int32, (Int32, Int32)] = Map([])
   let mut count = 0
   for i = first; i < limit; i = i + 1 {
@@ -1072,30 +1073,41 @@ fn Code::fp_read_pairs(
       return None
     }
     let mut group = -1
-    for j, (reg, low, end) in ranges {
+    for j, (reg, low, end, pc) in ranges {
       if reg == base {
         group = j
-        ranges[j] = (reg, low.min(d), end.max(d + 4))
+        ranges[j] = (
+          reg,
+          low.min(d),
+          end.max(d + 4),
+          if d < low {
+            s.pc
+          } else {
+            pc
+          },
+        )
         break
       }
     }
     if group < 0 {
       guard ranges.length() < 2 else { return None }
       group = ranges.length()
-      ranges.push((base, d, d + 4))
+      ranges.push((base, d, d + 4, s.pc))
     }
     loads[i] = (group, d)
     count += 1
   }
   guard ranges.length() == 2 && count >= 4 else { return None }
   c.raw(b"\x02\x40\x02\x40")
-  for i, (reg, low, high) in ranges {
-    c.value(reg)
-    if low != 0 {
-      c.lit(low.to_int64().reinterpret_as_uint64())
-      c.op(0x7c)
+  for i, (reg, low, high, pc) in ranges {
+    if !c.reuse_address(copies, pc) {
+      c.value(reg)
+      if low != 0 {
+        c.lit(low.to_int64().reinterpret_as_uint64())
+        c.op(0x7c)
+      }
+      c.raw(b"\xa7\xad")
     }
-    c.raw(b"\xa7\xad")
     c.set(MOVE_ADDRESS)
     let slot = c.slot(pointer + i)
     c.indexed_span(high - low, slot)
@@ -1123,6 +1135,7 @@ fn Code::fp_expression(
   depth : Int32,
   steps : Array[@ir.Step],
   start : Int32,
+  copies : RegionValues?,
 ) -> Int32 {
   // A preceding fragment's single-page proof describes its own IR
   // pointers. A split repair must validate both pages of each operand.
@@ -1151,7 +1164,13 @@ fn Code::fp_expression(
       None
     }
     let pointer = changed + 1
-    let pairs = c.fp_read_pairs(plan.values, first, stage.limit, pointer)
+    let pairs = c.fp_read_pairs(
+      plan.values,
+      first,
+      stage.limit,
+      pointer,
+      copies,
+    )
     for i = first; i < stage.limit; i = i + 1 {
       let v = plan.values[i]
       if @ir.x87_observation() {
@@ -1174,7 +1193,10 @@ fn Code::fp_expression(
         None => None
       }
       if pair is Some((span, offset)) && v is Memory(step, addr, _) {
-        c.fp_address(step, addr)
+        if !c.reuse_address(copies, step.pc) {
+          c.fp_address(step, addr)
+          c.save_address(copies, step.pc)
+        }
         c.set(c.slot(FP_ADDRESS))
         c.pinned = false
         c.value(pointer)

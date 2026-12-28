@@ -124,7 +124,10 @@ const FLAG_COPY : Int32 = FLAG_TAG + 1
 const STACK_COPY : Int32 = FLAG_COPY + 4
 
 ///|
-const VALUE : Int32 = STACK_COPY + @optimize.STACK_COPIES
+const ADDRESS_COPY : Int32 = STACK_COPY + @optimize.STACK_COPIES
+
+///|
+const VALUE : Int32 = ADDRESS_COPY + @optimize.REGION_COPIES
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

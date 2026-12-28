@@ -19,6 +19,78 @@ fn ssa_block(
 }
 
 ///|
+fn field_plan(blocks : Array[@cfg.Block]) -> Map[UInt64, RegionAccess]? {
+  let parts = blocks.map(b => optimize(b.steps, split_stores=true))
+  let guards = blocks.map(_ => [])
+  let sites = Map([])
+  for block in blocks {
+    for step in block.steps {
+      sites[step.pc] = true
+    }
+  }
+  let plan = optimize_region(blocks, parts, [], guards, field_sites=Some(sites)).unwrap()
+  plan.fields
+}
+
+///|
+test "region address numbers share index and displacement through an unchanged branch" {
+  for mode in [false, true] {
+    let field = b"\xd9\x44\xbe\x04"
+    let entry = ssa_block(
+      0UL,
+      b"\xd9\x44\xbe\x04\x75\x0a",
+      [6UL, 16UL],
+      long_mode=mode,
+    )
+    let left = ssa_block(6UL, b"\xeb\x18", [32UL], long_mode=mode)
+    let tail = ssa_block(32UL, field, [], long_mode=mode)
+    fn plan(right : Bytes, last : @cfg.Block) -> Map[UInt64, RegionAccess]? {
+      field_plan([
+        entry,
+        left,
+        ssa_block(16UL, right, [32UL], long_mode=mode),
+        last,
+      ])
+    }
+    let result = plan(b"\x31\xc0\xeb\x0c", tail).unwrap()
+    assert_true(result[0UL].capture)
+    assert_false(result[32UL].capture)
+    assert_eq(result[0UL].slot, result[32UL].slot)
+    // One arm updates the base or the scaled index.
+    assert_true(plan(b"\xff\xc6\xeb\x0c", tail) is None)
+    assert_true(plan(b"\xff\xc7\xeb\x0c", tail) is None)
+    for other in [b"\xd9\x44\xbe\x05", b"\xd9\x44\x7e\x04"] {
+      assert_true(
+        plan(b"\xeb\x0e", ssa_block(32UL, other, [], long_mode=mode)) is None,
+      )
+    }
+  }
+}
+
+///|
+test "the same register does not prove equal addresses across a truncation or a segment change" {
+  let head = ssa_block(0UL, b"\xd9\x46\x04\xeb\x0b", [16UL], long_mode=true)
+  let full = ssa_block(16UL, b"\xd9\x46\x04", [], long_mode=true)
+  assert_true(field_plan([head, full]) is Some(_))
+  for other in [b"\x67\xd9\x46\x04", b"\x64\xd9\x46\x04"] {
+    assert_true(
+      field_plan([head, ssa_block(16UL, other, [], long_mode=true)]) is None,
+    )
+  }
+}
+
+///|
+test "numbering cannot reuse an address produced on just one incoming edge" {
+  let blocks = [
+    ssa_block(0UL, b"\x75\x0e", [2UL, 16UL]),
+    ssa_block(2UL, b"\xd9\x46\x04\xeb\x19", [32UL]),
+    ssa_block(16UL, b"\xeb\x0e", [32UL]),
+    ssa_block(32UL, b"\xd9\x46\x04", []),
+  ]
+  assert_true(field_plan(blocks) is None)
+}
+
+///|
 test "region SSA shares one updated index between a checked comparison and an array address" {
   for mode in [false, true] {
     let blocks = [

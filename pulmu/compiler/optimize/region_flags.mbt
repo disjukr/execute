@@ -33,6 +33,7 @@ pub(all) struct RegionPlan {
   flags : Array[Array[DeferredFlags?]]
   branches : Array[BranchFlag?]
   stack : RegionStack?
+  fields : Map[UInt64, RegionAccess]?
   spans : Array[StackSpan?]
   input_flags : Bool
 }
@@ -253,6 +254,7 @@ pub fn optimize_region(
   edges : Array[@ir.LoopEdge],
   guards : Array[Array[Int32]],
   stack_slot~ : ((@ir.Step, Int32, Int32) -> Int32?)? = None,
+  field_sites~ : Map[UInt64, Bool]? = None,
 ) -> RegionPlan? {
   guard guards.length() == blocks.length() &&
     guards.all(row => row.all(slot => slot >= 0 && slot < @ir.SLOTS)) &&
@@ -282,5 +284,10 @@ pub fn optimize_region(
   for slot in @ir.CF..<(@ir.OF + 1) {
     input_flags = input_flags || used[slot]
   }
-  Some({ flags, branches, stack, spans, input_flags, })
+  let fields = if field_sites is Some(sites) {
+    graph.repeated_fields(sites, blocks)
+  } else {
+    None
+  }
+  Some({ flags, branches, stack, fields, spans, input_flags, })
 }
