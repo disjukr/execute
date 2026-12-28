@@ -1408,7 +1408,11 @@ pub fn emit(
       } else {
         None
       }
+      let mut processed = 0
       for k, fragment in parts {
+        if k < processed {
+          continue
+        }
         if motion is Some(pre) {
           c.aliases = Some(pre.remap[k])
         }
@@ -1417,6 +1421,51 @@ pub fn emit(
         let count = fragment.end - fragment.start
         if fragment.start > 0 {
           c.yield_if_spent(depth)
+        }
+        // An unprofiled optimized page keeps fragment-level budgeting
+        // and its full memory adapter. The x87 stack proof uses only
+        // the decoded steps, so it does not depend on observing a path.
+        // Pay for the expression exactly where its first step would run.
+        if paged &&
+          deopt &&
+          parameters == 0 &&
+          series is None &&
+          motion is None &&
+          compare is None &&
+          block.steps[fragment.start].x87 is Some(_) &&
+          @optimize.single_x87(
+            block.steps,
+            parts,
+            k,
+            x87~,
+            comparison_tail=true,
+          )
+          is Some((until, plan)) {
+          c.get(FUEL)
+          c.lit((until - k).to_uint64())
+          c.op(0x54)
+          c.raw(b"\x04\x40")
+          c.lit(24UL)
+          c.set(STOP)
+          c.with_index(0x0c, depth + 1)
+          c.op(0x0b)
+          ignore(
+            c.fp_expression(
+              plan,
+              depth,
+              block.steps,
+              fragment.start,
+              None,
+              false,
+            ),
+          )
+          terminal = parts[until - 1].step
+          x87_groups += 1
+          x87_steps += until - k
+          single_groups += 1
+          single_steps += until - k
+          processed = until
+          continue
         }
         if count == 1 {
           c.step(fragment.step, depth, 1, single~)
