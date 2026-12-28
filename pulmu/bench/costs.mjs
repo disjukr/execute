@@ -113,15 +113,28 @@ function layout({code,moves},plane) {
     }
   }
   check(conditional.size && access.size && (plane?!ops.size:ops.size),"Wrong calculation for decomposition");
+  // PE32 windows can share the lease and table tests over several
+  // straight-line probes. Match the failure edge, not a fixed distance
+  // to the first test. A call or control join ends this proof.
+  let lease;
   if (plane) for (const [i,line] of code.entries()) {
-    if (line!=="global.get $env.lowPages" || code[i+7]!=="i64.load32_u") continue;
+    if (/^(?:call|return|loop |block |if |br |br_table |end|else)/.test(line)) lease=undefined;
+    if (line!=="global.get $env.lowPages") continue;
+    if (code[i+1]==="i64.eqz" && code[i-3]==="global.get $env.leaseTags" &&
+        code[i-2]==="i32.eqz" && /^br_if \$B\d+$/.test(code[i-1]) && code[i-1]===code[i+2]) {
+      lease=[i-1,i+2];
+      continue;
+    }
+    if (code[i+7]!=="i64.load32_u") continue;
     const addr=code[i+1];
     const limit=Number(code[i-3].split(" ")[1]);
-    check(/^local.get/.test(addr) && code[i-12]==="global.get $env.leaseTags" &&
-      code[i-9]===line && code[i-6]===addr && limit>0 && limit<4096 &&
+    check(lease && code[lease[1]]===code[i-1] && code[i-1]===code[i+10] &&
+      /^local.get \$l\d+$/.test(addr) && (code[i-6]===addr || code[i-6]===addr.replace("get","tee")) &&
+      code[i-5]==="i64.const -4294963201" && code[i-4]==="i64.and" &&
+      limit>0 && limit<4096 && code[i-2]==="i64.gt_u" && code[i+9]==="i64.eqz" &&
       code.slice(i+2,i+7).join(" ")==="i64.const 10 i64.shr_u i64.const -4 i64.and i64.add",
       "Unrecognized low memory address");
-    for (const at of [i-10,i-7,i-1,i+10]) {
+    for (const at of [...lease,i-1,i+10]) {
       check(conditional.has(at),"Unrecognized low memory guard");
       conditional.get(at).group="mapping";
     }
@@ -298,6 +311,7 @@ export function decompose(name) {
   return context=>{
     check(context.mode==="exclusive","Counterfactuals require an isolated exclusive replay");
     const plane=name==="plane";
+    if (plane) check(!context.wide,"A low-page diagnostic requires a PE32 recording");
     const wat=decode(context.plan.wasm.fixed);
     const map=layout(wat,plane);
     const stats=witness(context,wat,map,plane);

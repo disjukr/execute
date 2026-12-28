@@ -38,7 +38,7 @@ if (values.help) {
     options[key]=Number(values[key]);
   if (values["page-loop"]!==undefined) options.pageLoop=BigInt(values["page-loop"]);
   if (values["page-call"]!==undefined) {
-    if (values.calculation || values.boundaries || values.costs)
+    if (values.calculation || values.boundaries)
       throw Error("The selected comparison requires a cycle");
     options.pageCall=values["page-call"].split(",").map(BigInt);
   }
@@ -46,7 +46,7 @@ if (values.help) {
     throw Error("Choose one comparison");
   if (values.widths) options.costs=physicalWidths;
   if (values.boundaries) options.costs=boundaries;
-  if (values.costs) options.costs=decompose(values.calculation??(groups && "plane"));
+  if (values.costs) options.costs=decompose(values.calculation??((groups || options.pageCall) && "plane"));
   if (values.native && !values.calculation) throw Error("--native needs --calculation");
   if (values.calculation) options.extra=calculation(values.calculation,values.native,values.costs);
   const dir=values["save-wasm"];
