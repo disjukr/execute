@@ -358,6 +358,7 @@ fn Code::link(
   local_batch~ : Bool,
   publish_on_lookup~ : Bool,
   closed_region~ : Bool = false,
+  branch~ : @optimize.BranchFlag? = None,
 ) -> Unit {
   let fixed = if repeating { None } else { @cfg.fixed_target(last) }
   let closed = c.short_access && fixed is None && @cfg.two_targets(block)
@@ -454,9 +455,7 @@ fn Code::link(
       }
       return
     }
-    c.value(@ir.PC)
-    c.address(target)
-    c.op(0x51)
+    c.compare_pc(target, branch, true)
     c.with_index(0x0d, label)
     tested = true
   }

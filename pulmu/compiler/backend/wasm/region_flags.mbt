@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Zero means the original flags are still in the frame. After a full
+/// assignment use -1 for ordinary locals and a positive recipe index
+/// for a lazy value. Partial writers are fences in the region analysis.
+/// All complete assignments write PF, including the scalar replay arm.
+fn Code::discard_flags(c : Code, id : Int32) -> Unit {
+  if id == VALUE + @ir.PF && c.recipes is Some(_) {
+    c.lit(0xffffffffffffffffUL)
+    c.with_index(0x21, c.local_index(FLAG_TAG))
+  }
+}
+
+///|
+/// No architectural assignment or tag change until all faulting work
+/// has completed. Capture the old register values before a parallel
+/// assignment can overwrite them. Identical exit programs share code.
+fn Code::delay_flags(c : Code, plan : @optimize.DeferredFlags) -> Unit {
+  let cases = c.recipes.unwrap()
+  let mut tag = 0
+  for i, existing in cases {
+    if existing == plan.recover {
+      tag = i + 1
+      break
+    }
+  }
+  if tag == 0 {
+    cases.push(plan.recover)
+    tag = cases.length()
+  }
+  for i, id in plan.capture {
+    c.value(id)
+    c.set(FLAG_COPY + i)
+  }
+  c.assign(plan.live)
+  c.lit(tag.to_uint64())
+  c.set(FLAG_TAG)
+}
+
+///|
+/// All observable exits converge here, including a budget cut, a page
+/// fault, a failed code guard and a mismatched return address. Only
+/// pure integer expressions consume the frozen operands.
+fn Code::recover_flags(c : Code) -> Unit {
+  guard c.recipes is Some(cases) && !cases.is_empty() else { return }
+  c.recipes = None
+  let count = cases.length()
+  for _ in 0..<(count + 1) {
+    c.raw(b"\x02\x40")
+  }
+  c.get(FLAG_TAG)
+  c.op(0xa7)
+  c.with_index(0x0e, count + 1)
+  c.uint(count)
+  for i in 0..<count {
+    c.uint(i)
+  }
+  c.uint(count)
+  for i, program in cases {
+    c.op(0x0b)
+    for j, node in program.nodes {
+      match node {
+        Parameter(arg) => c.get(FLAG_COPY + arg)
+        _ => c.node(node, 0, @ir.SLOTS + j)
+      }
+      c.set(c.slot(@ir.SLOTS + j))
+    }
+    c.assign(program.writes)
+    if i + 1 < count {
+      c.with_index(0x0c, count - i - 1)
+    }
+  }
+  c.op(0x0b)
+}
+
+///|
+/// Keep the actual PC for faults and side exits. A proved Jcc can use
+/// its live predicate instead of comparing two relocated addresses.
+fn Code::compare_pc(
+  c : Code,
+  target : UInt64,
+  branch : @optimize.BranchFlag?,
+  equal : Bool,
+) -> Unit {
+  if branch is Some(b) &&
+    b.set != b.clear &&
+    (target == b.set || target == b.clear) {
+    c.value(b.slot)
+    c.op(0x50)
+    if (target == b.set) == equal {
+      c.op(0x45)
+    }
+  } else {
+    c.value(@ir.PC)
+    c.address(target)
+    c.op(if equal { 0x51 } else { 0x52 })
+  }
+}

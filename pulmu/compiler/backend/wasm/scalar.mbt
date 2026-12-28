@@ -746,19 +746,24 @@ fn Code::indexed_dword(
   store : Int32?,
   result : Int32,
   word : (Int32, Int32?)?,
+  from_stack : @optimize.SavedWord?,
 ) -> Unit {
-  let bound = match word {
-    Some((offset, _)) => Some(offset)
-    // SSA may prove the upper word zero and remove the address
-    // mask. Only this scalar arm also verifies that fact at use.
-    None if a == @ir.SP &&
-      c.stack_fields is Some(_) &&
-      c.aliases is None &&
-      c.constants is Some(_) &&
-      c.fields is Some((@ir.SP, low, high)) &&
-      low <= 0 &&
-      high >= 4 => Some(-low)
-    None => c.field_offset(a, 4)
+  let bound = if from_stack is Some(saved) {
+    Some(saved.offset)
+  } else {
+    match word {
+      Some((offset, _)) => Some(offset)
+      // SSA may prove the upper word zero and remove the address
+      // mask. Only this scalar arm also verifies that fact at use.
+      None if a == @ir.SP &&
+        c.stack_fields is Some(_) &&
+        c.aliases is None &&
+        c.constants is Some(_) &&
+        c.fields is Some((@ir.SP, low, high)) &&
+        low <= 0 &&
+        high >= 4 => Some(-low)
+      None => c.field_offset(a, 4)
+    }
   }
   if bound is None {
     c.value(a)
@@ -783,7 +788,16 @@ fn Code::indexed_dword(
     c.lit(0UL)
     c.set(result)
   } else {
-    if word is Some((_, Some(value))) {
+    if from_stack is Some(saved) {
+      // Only the successful private arm may consume a guarded value.
+      // Even a 64-bit input register contributed exactly four bytes.
+      c.op(0x1a)
+      match saved.value {
+        WordRegister(reg) => c.value(reg)
+        WordCopy(copy) => c.get(STACK_COPY + copy)
+      }
+      c.raw(b"\xa7\xad")
+    } else if word is Some((_, Some(value))) {
       // Both the store and this read are covered by the still-live
       // private mapping. Keep the byte-exact local on this arm only.
       c.op(0x1a)
@@ -814,11 +828,12 @@ fn Code::move_call(
   high~ : Int32? = None,
   indexed~ : Bool = true,
   word~ : (Int32, Int32?)? = None,
+  from_stack~ : @optimize.SavedWord? = None,
 ) -> Unit {
   c.publish_word()
   let direct = indexed && bytes == 4 && c.low_index()
   if direct {
-    c.indexed_dword(a, store, result, word)
+    c.indexed_dword(a, store, result, word, from_stack)
   }
   c.get(FRAME)
   if direct {

@@ -22,6 +22,8 @@ fn Code::step(
   saved~ : Int32 = -1,
   cycle~ : @optimize.Cycle? = None,
   flags~ : @optimize.ExitFlags? = None,
+  deferred~ : @optimize.DeferredFlags? = None,
+  stack_word~ : @optimize.SavedWord? = None,
   remember_store~ : Bool = false,
   owned~ : Bool = false,
   span~ : (Int32, Int32)? = None,
@@ -88,9 +90,10 @@ fn Code::step(
   let mut field_access = false
   let mut move_to = None
   let mut known = saved
-  let early = match (cycle, flags) {
-    (Some(plan), _) => Some(plan.early)
-    (_, Some(plan)) => Some(plan.early)
+  let early = match (cycle, flags, deferred) {
+    (Some(plan), _, _) => Some(plan.early)
+    (_, Some(plan), _) => Some(plan.early)
+    (_, _, Some(plan)) => Some(plan.early)
     _ => None
   }
   while i < step.nodes.length() {
@@ -249,7 +252,15 @@ fn Code::step(
         if aligned {
           self.require_aligned(depth, a, bytes)
         }
-        self.move_call(a, bytes, None, ptr + 1, depth)
+        let from_stack = if bytes == 4 &&
+          stack_word is Some(saved) &&
+          saved.ptr == ptr &&
+          self.stack_word_offset(step, a) == Some(saved.offset) {
+          stack_word
+        } else {
+          None
+        }
+        self.move_call(a, bytes, None, ptr + 1, depth, from_stack~)
         i = next
         continue
       }
@@ -446,6 +457,8 @@ fn Code::step(
     self.assign(plan.late)
     self.op(0x0b)
     self.commit_values(plan.live)
+  } else if deferred is Some(plan) {
+    self.delay_flags(plan)
   } else {
     self.assign(step.writes)
   }
@@ -934,6 +947,28 @@ pub fn emit(
   } else {
     None
   }
+  let region = if short_access &&
+    loop_edges is Some(edges) &&
+    plans is Some(flow) &&
+    series is None {
+    @optimize.optimize_region(
+      blocks,
+      flow.map(p => p.parts),
+      edges,
+      flow.map(p => p.guards.map(g => g.slot)),
+      stack_slot=if c.stack_fields is Some(_) && c.low_index() {
+        Some((s, id, width) => c.stack_word_offset(s, id, size=width))
+      } else {
+        None
+      },
+    )
+  } else {
+    None
+  }
+  if region is Some(plan) &&
+    plan.flags.any(parts => parts.any(v => v is Some(_))) {
+    c.recipes = Some([])
+  }
   let order = match loop_edges {
     Some(edges) => forward_loop(blocks, edges.length())
     None => None
@@ -1089,6 +1124,12 @@ pub fn emit(
       failed_guards += failed.to_int()
     }
     c.op(0x0b)
+    if region is Some({ stack: Some(words), .. }) {
+      for (reg, capture) in words.save[index] {
+        c.value(reg)
+        c.set(STACK_COPY + capture)
+      }
+    }
     // A self edge can stay in its own Wasm loop, bypassing the region
     // dispatch table. Other entries still have their usual labels.
     let (cycle, writes) = match reuse {
@@ -1245,6 +1286,7 @@ pub fn emit(
       c.raw(b"\x03\x40")
     }
     let depth = count - pos + 1 + cycle.to_int()
+    let mut branch = None
     // At an interior self edge the regular cycle emitter supplies
     // the backedge, local budget guard and loop-invariant motion.
     let primary = if !cycle &&
@@ -1688,10 +1730,41 @@ pub fn emit(
         if motion is Some(pre) {
           c.aliases = Some(pre.remap[i])
         }
+        // Only this ordinary arm uses the SSA split. Specialized
+        // loops and fallback groups still perform their exact writes.
+        let deferred = if region is Some(plan) &&
+          !cycle &&
+          scan is None &&
+          compare is None &&
+          combined is None &&
+          record is None &&
+          !fragment.grouped_reads &&
+          !fragment.grouped_stores {
+          if i + 1 == parts.length() {
+            branch = plan.branches[index]
+          }
+          plan.flags[index][i]
+        } else {
+          None
+        }
+        let stack_word = if region is Some({ stack: Some(words), .. }) &&
+          c.outline &&
+          !cycle &&
+          motion is None &&
+          combined is None &&
+          record is None &&
+          words.read[index][i] is Some(word) {
+          forwarded_loads += 1
+          Some(word)
+        } else {
+          None
+        }
         c.step(
           fragment.step,
           depth,
           count,
+          deferred~,
+          stack_word~,
           scan~,
           span~,
           looping~,
@@ -1699,7 +1772,8 @@ pub fn emit(
           grouped_reads=fragment.grouped_reads,
           grouped_stores=fragment.grouped_stores,
           remember_store=repeated is Some(_),
-          flags=if short_access &&
+          flags=if region is None &&
+            short_access &&
             !cycle &&
             series is None &&
             compare is None &&
@@ -1917,6 +1991,7 @@ pub fn emit(
         epoch_address,
         index + 1 == edges.length(),
         !direct,
+        branch~,
       )
       if order is Some(_) && index + 1 < edges.length() {
         // The short RET skips the long arm to reach their latch.
@@ -1983,6 +2058,7 @@ pub fn emit(
       local_batch=separate && c.batch,
       publish_on_lookup=!separate && inputs is Some(_),
       closed_region=traced,
+      branch~,
     )
     if cycle {
       c.op(0x0b)
@@ -2005,8 +2081,30 @@ pub fn emit(
   if float_states is Some(_) {
     c.fp_materialize()
   }
+  if measure is Some(mark) && c.recipes is Some(cases) {
+    mark(101, cases.length())
+    let mut cold = 0
+    for program in cases {
+      for node in program.nodes {
+        if !(node is (Parameter(_) | Literal(_) | CodeAddress(_))) {
+          cold += 1
+        }
+      }
+    }
+    mark(102, cold)
+  }
+  let untouched = c.recipes is Some(_) &&
+    region is Some({ input_flags: false, .. })
+  c.recover_flags()
   let mut outputs = 0
   for slot, changed in dirty {
+    if untouched && slot == @ir.CF {
+      // An early budget cut or fault can precede the first definition.
+      // Until then the frame already contains the exact output.
+      c.raw(b"\x02\x40")
+      c.get(FLAG_TAG)
+      c.raw(b"\x50\x0d\x00")
+    }
     // Raw IR includes complete stack rotations for FLD and FSTP. A
     // fused expression can leave most physical cells untouched. Only
     // an allocated local can hold a change on any emitted path.
@@ -2017,6 +2115,14 @@ pub fn emit(
       c.locals[id] >= 0 {
       c.save(slot, id)
       outputs += 1
+    }
+    if untouched && slot >= @ir.CF && slot <= @ir.OF {
+      // Code::save also marks a local as an input to the prologue.
+      // SSA has checked all uses, including joins and the backedge.
+      c.used[slot] = false
+      if slot == @ir.OF {
+        c.op(0x0b)
+      }
     }
   }
   c.save(@ir.SLOTS, STOP)

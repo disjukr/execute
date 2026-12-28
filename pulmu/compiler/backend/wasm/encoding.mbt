@@ -44,6 +44,7 @@ priv struct Code {
   mut after_set : Int32
   mut fp : Bool
   mut float_facts : FloatFacts?
+  mut recipes : Array[@optimize.FlagRecovery]?
   assists : Array[Int32]
   lock_calls : Array[Int32]
   take_calls : Array[Int32]
@@ -120,6 +121,7 @@ fn Code::new(
     after_set: -1,
     fp: false,
     float_facts: None,
+    recipes: None,
     assists: [],
     lock_calls: [],
     take_calls: [],
@@ -222,6 +224,7 @@ fn Code::in_frame(self : Code, slot : Int32) -> Bool {
 
 ///|
 fn Code::tee(self : Code, idx : Int32) -> Unit {
+  self.discard_flags(idx)
   if idx >= VALUE && idx < VALUE + @ir.SLOTS && self.in_frame(idx - VALUE) {
     self.set(idx)
     self.with_index(0x20, self.local_index(idx))
@@ -253,6 +256,7 @@ fn Code::get(self : Code, idx : Int32) -> Unit {
 
 ///|
 fn Code::set(self : Code, idx : Int32) -> Unit {
+  self.discard_flags(idx)
   self.previous_set = idx
   self.set_offset = self.bytes.length()
   self.with_index(0x21, self.local_index(idx))

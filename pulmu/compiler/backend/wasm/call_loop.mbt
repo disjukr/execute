@@ -93,12 +93,17 @@ fn Code::bind_stack(c : Code, blocks : Array[@cfg.Block]) -> Bool {
 ///|
 /// Locate a dword from its original masked address, even when the
 /// consumer is emitted outside the scalar step.
-fn Code::stack_word_offset(c : Code, step : @ir.Step, id : Int32) -> Int32? {
+fn Code::stack_word_offset(
+  c : Code,
+  step : @ir.Step,
+  id : Int32,
+  size~ : Int32 = 4,
+) -> Int32? {
   guard c.stack_fields is Some((offsets, low, high)) &&
     offsets.get(step.pc) is Some(bias) &&
     private_field(step.nodes, id) is Some((@ir.SP, d)) &&
     bias + d >= low &&
-    bias + d + 4 <= high else {
+    bias + d + size <= high else {
     return None
   }
   Some(bias + d - low)
@@ -329,6 +334,7 @@ fn Code::loop_edge(
   epoch_address : UInt64,
   again : Bool,
   indexed : Bool,
+  branch~ : @optimize.BranchFlag? = None,
 ) -> Unit {
   let base = pc & 0xfffffffffffff000UL
   // A final conditional can leave the trace with exactly zero fuel.
@@ -344,9 +350,8 @@ fn Code::loop_edge(
     return
   }
   if !(edge.transfer is Direct) {
-    c.value(@ir.PC)
-    c.address(edge.expected)
-    c.raw(b"\x52\x04\x40")
+    c.compare_pc(edge.expected, branch, false)
+    c.raw(b"\x04\x40")
     c.check_transition(base, None, epoch_address, depth + 1)
     c.lit(1UL)
     c.set(STOP)

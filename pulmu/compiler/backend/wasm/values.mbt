@@ -115,7 +115,16 @@ const FIELD_PTR : Int32 = MOVE_ADDRESS + 1
 const FP_PENDING : Int32 = FIELD_PTR + 1
 
 ///|
-const VALUE : Int32 = FP_PENDING + 1
+const FLAG_TAG : Int32 = FP_PENDING + 1
+
+///|
+const FLAG_COPY : Int32 = FLAG_TAG + 1
+
+///|
+const STACK_COPY : Int32 = FLAG_COPY + 4
+
+///|
+const VALUE : Int32 = STACK_COPY + @optimize.STACK_COPIES
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {
