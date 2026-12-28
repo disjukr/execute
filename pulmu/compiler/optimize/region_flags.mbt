@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Values used only to reconstruct the guest on exit have a different
+/// lifetime from operands of subsequent instructions. A recipe never
+/// contains memory, a floating helper, a trap or another guest effect.
+/// Parameter(i) is a captured scalar, not a live architectural slot.
+#derive(Eq)
+pub(all) struct FlagRecovery {
+  nodes : Array[@ir.Node]
+  writes : Array[(Int32, Int32)]
+}
+
+///|
+pub(all) struct DeferredFlags {
+  early : FixedArray[Bool]
+  live : Array[(Int32, Int32)]
+  capture : Array[Int32]
+  recover : FlagRecovery
+}
+
+///|
+/// The two possible committed PCs are already known. Test the boolean
+/// that selected them, even when it was produced in an earlier block.
+pub(all) struct BranchFlag {
+  slot : Int32
+  set : UInt64
+  clear : UInt64
+}
+
+///|
+pub(all) struct RegionPlan {
+  flags : Array[Array[DeferredFlags?]]
+  branches : Array[BranchFlag?]
+  stack : RegionStack?
+  input_flags : Bool
+}
+
+///|
+fn arithmetic_flag(slot : Int32) -> Bool {
+  slot >= @ir.CF && slot <= @ir.OF
+}
+
+///|
+/// Recognise a flag or its boolean negation. The flag must still
+/// contain exactly the value used by the Select after parallel commit.
+fn selected_flag(item : RegionStep) -> BranchFlag? {
+  let s = item.step
+  guard s.branches && s.event is None && !s.barrier else { return None }
+  for (dst, value) in s.writes {
+    guard dst == @ir.PC &&
+      value >= @ir.SLOTS &&
+      s.nodes[value - @ir.SLOTS] is Select(cond, yes, no) &&
+      yes >= @ir.SLOTS &&
+      no >= @ir.SLOTS &&
+      s.nodes[yes - @ir.SLOTS] is CodeAddress(a) &&
+      s.nodes[no - @ir.SLOTS] is CodeAddress(b) else {
+      continue
+    }
+    let (bit, set, clear) = if cond >= @ir.SLOTS &&
+      s.nodes[cond - @ir.SLOTS] is Bin(Eq, x, y) &&
+      y >= @ir.SLOTS &&
+      s.nodes[y - @ir.SLOTS] is Literal(0UL) {
+      (x, b, a)
+    } else {
+      (cond, a, b)
+    }
+    for (slot, id) in s.writes {
+      if arithmetic_flag(slot) && id == bit {
+        return Some({ slot, set, clear, })
+      }
+    }
+    if arithmetic_flag(bit) && item.value(bit) == item.after.slots[bit] {
+      return Some({ slot: bit, set, clear, })
+    }
+  }
+  None
+}
+
+///|
+/// Compute uses of each version including those flowing through joins
+/// and backedges. Demand on a block parameter reaches every incoming
+/// value. Exit points retain complete maps even for non-demanded slots.
+fn RegionGraph::normal_uses(
+  self : RegionGraph,
+  blocks : Array[@cfg.Block],
+  guards : Array[Array[Int32]],
+  branches : Array[BranchFlag?],
+) -> FixedArray[Bool] {
+  let used = FixedArray::make(self.count, false)
+  let queue = []
+  fn need(id : Int32) -> Unit {
+    if !used[id] {
+      used[id] = true
+      if self.phis.contains(id) {
+        queue.push(id)
+      }
+    }
+  }
+  for block, body in self.code {
+    for slot in guards[block] {
+      need(body[0].before.slots[slot])
+    }
+    if branches[block] is Some(branch) {
+      need(self.out[block][branch.slot])
+    }
+    need(self.out[block][@ir.PC])
+    for item in body {
+      let s = item.step
+      s.each_input(id => if id < @ir.SLOTS { need(item.value(id)) })
+      // A grouped check can fall back to the original instructions.
+      // Preserve raw operands read before a flag's first definition.
+      // A partial writer must not leave a stale recipe for a changed
+      // bit, or discard an untouched bit needed at another exit.
+      let mut defined = 0
+      let mut changed_flags = 0
+      for (slot, _) in s.writes {
+        if arithmetic_flag(slot) {
+          changed_flags += 1
+        }
+      }
+      let mut fence = changed_flags != 0 && changed_flags != @ir.OF - @ir.CF + 1
+      for i in item.before.retired..<item.after.retired {
+        let raw = blocks[block].steps[i]
+        // A normalized constant shift drops the old flags from a
+        // zero-count arm proved impossible. Only demand those raw
+        // operands if the backend can still emit the original steps.
+        if item.raw_inputs || raw.x87 is Some(_) {
+          raw.each_input(id => {
+            if arithmetic_flag(id) && (defined & (1 << id)) == 0 {
+              need(item.value(id))
+            }
+          })
+        }
+        let mut changed = 0
+        for (slot, _) in raw.writes {
+          if arithmetic_flag(slot) {
+            changed = changed | (1 << slot)
+          }
+        }
+        if (changed != 0 && changed.popcnt() != @ir.OF - @ir.CF + 1) ||
+          raw.event is Some(_) ||
+          raw.barrier ||
+          raw.nodes.any(n => n is CommitIf(_, _)) {
+          fence = true
+        }
+        defined = defined | changed
+      }
+      if fence {
+        for slot in @ir.CF..<(@ir.OF + 1) {
+          need(item.value(slot))
+        }
+      }
+    }
+  }
+  while queue.pop() is Some(id) {
+    for arg in self.phis[id].args {
+      need(arg)
+    }
+  }
+  used
+}
+
+///|
+/// Split the expression DAG at the last hot use. Capture only the
+/// frontier, never an address to load after the guest could change it.
+fn delayed_flags(item : RegionStep, used : FixedArray[Bool]) -> DeferredFlags? {
+  let s = item.step
+  guard !s.barrier &&
+    s.event is None &&
+    s.stores.is_empty() &&
+    s.writes.any(w => w.0 == @ir.PF) else {
+    return None
+  }
+  let live = []
+  let late = []
+  for pair in s.writes {
+    if arithmetic_flag(pair.0) && !used[item.after.slots[pair.0]] {
+      late.push(pair)
+    } else {
+      live.push(pair)
+    }
+  }
+  guard late.length() >= 3 else { return None }
+  let early = FixedArray::make(@ir.SLOTS + s.nodes.length(), false)
+  fn mark(id : Int32) -> Unit {
+    early[id] = true
+  }
+  for (_, id) in live {
+    mark(id)
+  }
+  let mut saved = 0
+  for i = s.nodes.length() - 1; i >= 0; i = i - 1 {
+    let n = s.nodes[i]
+    if n is (Check(_, _, _, false) | Load(_, _, _)) {
+      early[@ir.SLOTS + i] = true
+    } else if !pure_integer(n) {
+      return None
+    }
+    if early[@ir.SLOTS + i] {
+      n.each_input(mark)
+    } else if !(n is (Literal(_) | CodeAddress(_))) {
+      saved += 1
+    }
+  }
+  guard saved > 0 else { return None }
+  let nodes : Array[@ir.Node] = []
+  let capture = []
+  let ids = FixedArray::make(early.length(), -1)
+  fn rename(id : Int32) -> Int32 {
+    if ids[id] < 0 {
+      ids[id] = @ir.SLOTS + nodes.length()
+      if id >= @ir.SLOTS &&
+        s.nodes[id - @ir.SLOTS] is (Literal(_) | CodeAddress(_)) {
+        nodes.push(s.nodes[id - @ir.SLOTS])
+      } else {
+        nodes.push(Parameter(capture.length()))
+        capture.push(id)
+      }
+    }
+    ids[id]
+  }
+  for i, node in s.nodes {
+    if !early[@ir.SLOTS + i] && !(node is (Literal(_) | CodeAddress(_))) {
+      let remapped = map_inputs(node, rename)
+      ids[@ir.SLOTS + i] = @ir.SLOTS + nodes.length()
+      nodes.push(remapped)
+    }
+  }
+  let writes = late.map(pair => (pair.0, rename(pair.1)))
+  guard capture.length() <= 4 && saved + late.length() > capture.length() + 1 else {
+    return None
+  }
+  Some({ early, live, capture, recover: { nodes, writes, }, })
+}
+
+///|
+/// Run only on a private Tier 2 path, after baseline analysis and
+/// specialization have fixed the precise fault/commit boundaries.
+pub fn optimize_region(
+  blocks : Array[@cfg.Block],
+  parts : Array[Array[Fragment]],
+  edges : Array[@ir.LoopEdge],
+  guards : Array[Array[Int32]],
+  stack_slot~ : ((@ir.Step, Int32, Int32) -> Int32?)? = None,
+) -> RegionPlan? {
+  guard guards.length() == blocks.length() &&
+    guards.all(row => row.all(slot => slot >= 0 && slot < @ir.SLOTS)) &&
+    region_graph(blocks, parts, edges) is Some(graph) else {
+    return None
+  }
+  let branches = graph.code.map(body => selected_flag(body[body.length() - 1]))
+  let used = graph.normal_uses(blocks, guards, branches)
+  let flags = graph.code.map(body => body.map(item => delayed_flags(item, used)))
+  let stack = match stack_slot {
+    Some(address) => graph.stack_words(blocks, parts, address)
+    None => None
+  }
+  // Before the first full definition, every exit can still see the
+  // untouched frame. An incoming read, guard or partial assignment on
+  // any arm requires the original set in locals instead.
+  let mut input_flags = false
+  for slot in @ir.CF..<(@ir.OF + 1) {
+    input_flags = input_flags || used[slot]
+  }
+  Some({ flags, branches, stack, input_flags, })
+}

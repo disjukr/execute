@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: MIT
+
+///|
+/// Each word names the GPR version written by a dominating store.
+/// Only the backend's existing stack-range proof
+/// can supply an offset. All stores still execute in program order.
+#derive(Eq)
+priv struct WordSource {
+  block : Int32
+  reg : Int32
+  version : Int32
+}
+
+///|
+pub(all) enum WordValue {
+  WordRegister(Int32)
+  WordCopy(Int32)
+}
+
+///|
+pub(all) struct SavedWord {
+  ptr : Int32
+  offset : Int32
+  value : WordValue
+}
+
+///|
+pub(all) struct RegionStack {
+  save : Array[Array[(Int32, Int32)]]
+  read : Array[Array[SavedWord?]]
+}
+
+///|
+pub const STACK_COPIES = 16
+
+///|
+fn word_store(
+  step : @ir.Step,
+  store : @ir.Store,
+  address : (@ir.Step, Int32, Int32) -> Int32?,
+) -> Int32? {
+  guard store.address >= @ir.SLOTS &&
+    step.nodes[store.address - @ir.SLOTS] is Check(a, size, false, true) &&
+    store.offset >= 0 &&
+    store.offset + store.bytes <= size &&
+    address(step, a, size) is Some(offset) else {
+    return None
+  }
+  Some(offset + store.offset)
+}
+
+///|
+/// Meet reaching stores at a memory phi. An unseen backedge, a
+/// synthetic root or a different definition on any arm discards
+/// that fact. This also keeps values local to one loop iteration.
+fn RegionGraph::stack_input(
+  self : RegionGraph,
+  version : Int32,
+  stored : Map[Int32, Map[Int32, WordSource]],
+) -> Map[Int32, WordSource] {
+  if self.phis.get(version) is Some(phi) {
+    guard phi.args is [first, ..] && stored.get(first) is Some(initial) else {
+      return Map([])
+    }
+    let common = Map([])
+    for at, source in initial {
+      if phi.args.all(id => {
+          stored.get(id) is Some(arm) && arm.get(at) == Some(source)
+        }) {
+        common[at] = source
+      }
+    }
+    common
+  } else {
+    match stored.get(version) {
+      Some(map) => map.copy()
+      None => Map([])
+    }
+  }
+}
+
+///|
+/// The proof is conditional on a still-live exclusive lease and
+/// the physical range checked in the private entry prologue. A read
+/// through a shared mapping always follows its original load path.
+fn RegionGraph::stack_words(
+  self : RegionGraph,
+  blocks : Array[@cfg.Block],
+  parts : Array[Array[Fragment]],
+  address : (@ir.Step, Int32, Int32) -> Int32?,
+) -> RegionStack? {
+  let save = Array::makei(blocks.length(), _ => [])
+  let read : Array[Array[SavedWord?]] = self.code.map(body => {
+    Array::make(body.length(), None)
+  })
+  let copies = Map([])
+  let stored : Map[Int32, Map[Int32, WordSource]] = Map([])
+  for block in self.order {
+    if block == blocks.length() {
+      continue
+    }
+    let body = self.code[block]
+    let entry = body[0].before
+    let facts = self.stack_input(entry.slots[@ir.SLOTS], stored)
+    let cycle = blocks[block].successors.contains(blocks[block].pc)
+    for part, item in body {
+      let s = item.step
+      if s.barrier ||
+        s.event is Some(_) ||
+        s.nodes.any(n => {
+          n is (Assist(_, _, _, _, _, _, _) | CommitIf(_, _) | SkipIfZero(_, _))
+        }) {
+        facts.clear()
+        continue
+      }
+      // A RET always loads and compares the guest's actual return
+      // address. Keep multi-projection and grouped accesses intact.
+      if !cycle &&
+        (!s.branches || @cfg.fixed_target(s) is Some(_)) &&
+        !parts[block][part].grouped_reads &&
+        s.x87 is None &&
+        s.stores.is_empty() {
+        for i, node in s.nodes {
+          guard node is Load(ptr, 0, 4) &&
+            ptr == @ir.SLOTS + i - 1 &&
+            ptr >= @ir.SLOTS &&
+            s.nodes[i - 1] is Check(a, 4, false, false) &&
+            address(s, a, 4) is Some(offset) &&
+            facts.get(offset) is Some(source) else {
+            continue
+          }
+          let value = if item.value(source.reg) == source.version {
+            // Includes arguments produced in the caller before a PUSH.
+            // An inlined callee can consume the same local directly.
+            WordRegister(source.reg)
+          } else if self.code[source.block][0].before.slots[source.reg] ==
+            source.version {
+            let key = (source.block, source.version)
+            let copy = match copies.get(key) {
+              Some(k) => k
+              None if copies.length() < STACK_COPIES => {
+                let k = copies.length()
+                copies[key] = k
+                save[source.block].push((source.reg, k))
+                k
+              }
+              _ => continue
+            }
+            WordCopy(copy)
+          } else {
+            continue
+          }
+          read[block][part] = Some({ ptr, offset, value, })
+          break
+        }
+      }
+      for effect in item.effects {
+        guard effect is Store(index) else { continue }
+        let store = s.stores[index]
+        guard word_store(s, store, address) is Some(at) else {
+          // Includes arbitrary pointers and aliases through a second
+          // virtual mapping. Never assume that different bases disjoin.
+          facts.clear()
+          continue
+        }
+        // Dwords may be unaligned. Invalidate every overlapping byte.
+        for offset in (at - 3)..<(at + store.bytes) {
+          facts.remove(offset)
+        }
+        // The 32-bit lift masks a GPR before storing it. Peel exactly
+        // that mask, since the receiving local will truncate again.
+        let value = store.value
+        let reg = if value >= @ir.SLOTS &&
+          s.nodes[value - @ir.SLOTS] is Bin(And, x, k) &&
+          k >= @ir.SLOTS &&
+          s.nodes[k - @ir.SLOTS] is Literal(0xffffffffUL) {
+          x
+        } else {
+          value
+        }
+        if !cycle && store.bytes == 4 && reg < @ir.PC {
+          facts[at] = { block, reg, version: item.value(reg), }
+        }
+      }
+    }
+    stored[self.out[block][@ir.SLOTS]] = facts
+  }
+  if read.any(group => group.any(word => word is Some(_))) {
+    Some({ save, read, })
+  } else {
+    None
+  }
+}

@@ -73,7 +73,11 @@ fn Control::common(self : Control, x : Int32, y : Int32) -> Int32 {
 }
 
 ///|
-fn control(blocks : Array[Block]) -> Control {
+/// The same synthetic root and edge ordering feed the layout pass and
+/// Tier 2's block arguments. A private path does not need dominators.
+pub fn flow_order(
+  blocks : Array[Block],
+) -> (Array[Array[Int32]], Array[Array[Int32]], Array[Int32]) {
   let n = blocks.length()
   let succ = Array::makei(n + 1, _ => [])
   let pred = Array::makei(n + 1, _ => [])
@@ -94,6 +98,13 @@ fn control(blocks : Array[Block]) -> Control {
     }
   }
   let order = postorder(succ, pred)
+  (succ, pred, order)
+}
+
+///|
+fn control(blocks : Array[Block]) -> Control {
+  let n = blocks.length()
+  let (succ, pred, order) = flow_order(blocks)
   let rank = FixedArray::make(n + 1, 0)
   for i, index in order {
     rank[index] = i
