@@ -6,6 +6,7 @@ import {join} from "node:path";
 import {parseArgs} from "node:util";
 import {measureHelltaker,measurementOptions} from "./helltaker-frames.mjs";
 import {cpuModes, launchOrder, prepareEngine, promotionPolicy} from "./bench-cpu.mjs";
+import {configureStudy,studyModes} from "./pulmu-reuse.mjs";
 import {appServer} from "./windows-apps.mjs";
 import {helltakerInputs} from "./windows-helltaker.mjs";
 
@@ -49,7 +50,7 @@ async function main() {
   const {values}=parseArgs({options:{
     engine:{type:"string",multiple:true},game:{type:"string"},out:{type:"string"},
     rounds:{type:"string"},measure:{type:"string"},repeat:{type:"string"},
-    "trace-pulmu":{type:"boolean"},resume:{type:"boolean"},help:{type:"boolean"},
+    "trace-pulmu":{type:"boolean"},"reuse-from":{type:"string"},resume:{type:"boolean"},help:{type:"boolean"},
   }});
   if (values.help) {
     console.log("node dev/bench-helltaker.mjs --engine NAME=MODE=DIR --engine NAME=MODE=DIR --out DIR\n"+
@@ -57,11 +58,14 @@ async function main() {
       "Available modes are "+cpuModes.join(", ")+". The first engine is the reference.\n"+
       "Compare worker with loop to isolate sampled PE32 call-loop promotion.\n"+
       "Use profile and profile-aot with --repeat 2 for history replay without a compiled page cache. Only profile-aot enables packs after launch 1.\n"+
+      "Train local packs with --engine seed=learn=DIR --trace-pulmu. Point --reuse-from at the output engine's reuse directory.\n"+
       "Append @N to a background mode to cap concurrent compilers, e.g. --engine two=worker@2=DIR.");
     return;
   }
-  const {out,game}=values, count=Number(values.rounds??4);
-  if (!Number.isSafeInteger(count) || count<=0 || !out?.trim() || !(values.engine?.length>=2))
+  const learning=values.engine?.some(s=>s.includes("=learn="));
+  const {out,game}=values, count=Number(values.rounds??(learning?1:4));
+  if (learning && (count!==1 || values.engine.length!==1)) throw Error("Use one separate learning launch");
+  if (!Number.isSafeInteger(count) || count<=0 || !out?.trim() || !(values.engine?.length>=(learning ? 1 : 2)))
     throw Error("Expected at least two --engine values, --out and a positive round count");
   const engines=values.engine.map(prepareEngine);
   const labels=engines.map(e=>e.config.label);
@@ -73,8 +77,14 @@ async function main() {
   const data=helltakerInputs({game});
   const inputsHash=createHash("sha256").update(json(data.manifest.files));
   for (const file of data.inputs) if (/\.(dll|exe)$/i.test(file)) inputsHash.update(readFileSync(file));
+  const files=inputsHash.digest("hex");
+  const from=values["reuse-from"];
+  if (from && !engines.some(e=>studyModes.slice(1).includes(e.config.mode)))
+    throw Error("--reuse-from requires a reuse engine");
+  for (const engine of engines)
+    engine.study=configureStudy(engine,"ht",{input:files,from,detailed:options["trace-pulmu"],repeat:sample.repeat});
   const config={version:1,cpu:cpus()[0]?.model,trace:options["trace-pulmu"],...sample,
-    engines:engines.map(e=>e.config),files:inputsHash.digest("hex")};
+    engines:engines.map(e=>e.config),files};
   const manifest=join(out,"experiment.json");
   if (existsSync(out)) {
     if (!values.resume || !existsSync(manifest) || readFileSync(manifest,"utf8")!==json(config))
@@ -88,7 +98,7 @@ async function main() {
   for (let i=0;i<count;++i) {
     const rows=Object.create(null);
     let changed=false;
-    for (const {root,override,replay,config:{label,mode}} of launchOrder(engines,i)) {
+    for (const {root,override,replay,study,config:{label,mode}} of launchOrder(engines,i)) {
       const dir=join(out,"round-"+(i+1),"engine-"+label);
       const path=join(dir,"completed.json");
       if (existsSync(path)) {
@@ -99,9 +109,9 @@ async function main() {
       changed=true;
       const tier2=promotionPolicy(mode);
       const inputs={...data,manifest:{...data.manifest,tier2}};
-      const app=appServer(root,inputs,override);
+      const app=appServer(root,inputs,override,study?.assets);
       const beforeRepeat=replay && (()=>app.setAsset("server-worker.js",replay));
-      const reports=await measureHelltaker(app,{...options,out:dir,beforeRepeat},sample);
+      const reports=await measureHelltaker(app,{...options,out:dir,beforeRepeat,study},sample);
       rows[label]=reports.map(({frames,...row})=>row);
       summarizeRounds([label],[rows],sample.repeat);
       writeFileSync(path,json(rows[label]),{flag:"wx"});

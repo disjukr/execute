@@ -103,6 +103,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
   if (out) mkdirSync(out,{recursive:true});
   await withDesktopBrowser([server],async ({call,evaluate,until})=>{
     await call("Page.enable");
+    await options.study?.install(call);
     if (options.recording) await options.recording.install(call);
     if (out && options["trace-pulmu"]) await call("Page.addScriptToEvaluateOnNewDocument",{
       source:"("+installGameAudioMeter+")()",
@@ -125,7 +126,9 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
           ({thread,cpuMs,hostWaits,usage})=>({thread,cpuMs,hostWaits,baselines:usage?.baselines}))`);
         milestones.push({scene,ms,threads,audio:await evaluate("gameAudio()")});
         if (scene==="board") {
-          boardSamples=await evaluate("("+captureBodyTimes+")(pulmuSnapshot())");
+          const start=await evaluate("(s=>({stats:s.stats,threads:s.threads,samples:("+captureBodyTimes+")(s)}))(pulmuSnapshot())");
+          boardSamples=start.samples;
+          json(dir,"pulmu-start.json",{stats:start.stats,threads:start.threads});
           json(dir,"pulmu-start-costs.json",bodyTimes(boardSamples));
         }
       }
@@ -203,6 +206,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
               await press("Enter",13,3,17);
             },30);
             result.boardMs=scene.latest;
+            await options.study?.stage(call,"board");
             if (tracing) await sampleWorkers("board",result.boardMs);
             console.log("First puzzle",Math.round(scene.latest),"ms");
             await shot("board");
@@ -239,6 +243,7 @@ export async function measureHelltaker({server,entry},options,{durationMs,repeat
             json(dir,"pulmu.json",{...snapshot,milestones,audio:await evaluate("gameAudio()")});
             if (boardSamples) json(dir,"pulmu-board-costs.json",bodyTimes(captureBodyTimes(snapshot),boardSamples));
           }
+          await options.study?.save(call,dir);
           if (options.recording) await options.recording.save(call,dir);
         }
       } catch (error) {

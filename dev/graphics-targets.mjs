@@ -14,12 +14,13 @@ import {installDriveClock, receiveDriveClock, readRaceHud, scheduleDriveKeys, at
   reportLoopInstall, receiveLoopInstalls} from "./trackmania-clock.mjs";
 import {sampleSolo, createSoloDriver, SoloDriveError, fixedInputs} from "./trackmania-solo.mjs";
 import {targets, apis, compilerFiles, uiFonts} from "../lib/tests/graphics-inputs.js";
+import {configureStudy,studyModes} from "./pulmu-reuse.mjs";
 import {cpuModes, prepareEngine, promotionPolicy} from "./bench-cpu.mjs";
 import {captureBodyTimes,bodyTimes} from "./pulmu-body-times.mjs";
 import {installGameAudioMeter} from "./game-audio-meter.mjs";
 
 const {values} = parseArgs({options:{interactive:{type:"boolean"},"tm-solo":{type:"boolean"},
-  "tm-fixed-step":{type:"boolean"},"tm-engine":{type:"string"},"trace-pulmu":{type:"boolean"},
+  "tm-fixed-step":{type:"boolean"},"tm-engine":{type:"string"},"reuse-from":{type:"string"},"trace-pulmu":{type:"boolean"},
   "tm-views":{type:"boolean"},"record-pulmu":{type:"boolean"},"record-page":{type:"string",multiple:true},
   "tm-roundtrip":{type:"boolean"},"tm-real-time":{type:"boolean"},"tm-steer":{type:"boolean"},...Object.fromEntries(
   ["runtime","aio","tm","chess","api","timeout","out","compiler-dir","fonts-dir","system-dir","tm-frame-ms","tm-drive-ms","tm-openings","tm-system-config"].map(name=>[name,{type:"string"}]))}});
@@ -53,6 +54,9 @@ if (realTime && (!solo || values["tm-frame-ms"]!==undefined))
   throw Error("--tm-real-time requires solo or interactive TrackMania without --tm-frame-ms");
 const fixed=!!values["tm-fixed-step"];
 const views=!!values["tm-views"];
+if (studyModes.includes(mode) && (!fixed || !roundtrip || !values.out || values["record-pulmu"]))
+  throw Error("Use a separate startup study with --tm-fixed-step, --tm-roundtrip and --out");
+if (values["reuse-from"] && !studyModes.slice(1).includes(mode)) throw Error("--reuse-from requires a reuse engine");
 if (views && (!fixed || !values.out || !engine || !roundtrip))
   throw Error("--tm-views requires --tm-fixed-step, --tm-engine, --tm-roundtrip and --out");
 let recording;
@@ -108,6 +112,8 @@ if (systemConfig) {
   systemConfigSha256=createHash("sha256").update(snapshot).digest("hex");
   files.set("tests/content/tm/system-config.gbx",snapshot);
 }
+const study=configureStudy(engine,"tm",{input:[sha256,systemConfigSha256].join("/"),
+  from:values["reuse-from"],detailed});
 for (const name of targets[target]) {
   files.set("tests/content/"+target+"/"+name,name===targets[target][0] ? input :
     readFileSync(join(dirname(exe),name)));
@@ -173,6 +179,7 @@ if (engine) for (const [name,bytes] of engine.override) {
   if (!files.has("assets/"+name)) throw Error("Missing benchmark asset "+name);
   files.set("assets/"+name,bytes);
 }
+for (const [name,data] of study?.assets??[]) files.set("assets/"+name,data);
 // Only this test server sees the fixed clock and queued key events.
 // Keep the two CPU builds and their on-disk assets unmodified.
 const clockChannel=fixed && randomUUID();
@@ -372,6 +379,7 @@ async function run(call,training) {
   let driveSamples;
   async function capture(suffix) {
     if (!out) return;
+    await study?.stage(call,suffix);
     if (recording) await recording.stage(call,suffix);
     const {data}=await call("Page.captureScreenshot",{format:"png"});
     writeFileSync(join(out,label+"-"+suffix+".png"),Buffer.from(data,"base64"));
@@ -388,6 +396,9 @@ async function run(call,training) {
       if (suffix==="drive") driveSamples=samples;
       if (suffix==="driven" && driveSamples) {
         const times=bodyTimes(samples,driveSamples);
+        // Reuse the same boundary and defer the extra report until
+        // after the measured drive. No additional sampling in the game.
+        writeFileSync(join(out,"pulmu-start-costs.json"),JSON.stringify(bodyTimes(driveSamples))+"\n");
         writeFileSync(join(out,"pulmu-drive-costs.json"),JSON.stringify(times)+"\n");
       }
     }
@@ -407,6 +418,7 @@ async function run(call,training) {
     report.inputs={driveMs,steer,openings,roundtrip,fixed,presentKeys:fixed||undefined};
   }
   if (fixed && !training) await call("Page.enable");
+  await study?.install(call);
   if (recording) await recording.install(call);
   if (detailed) await call("Page.addScriptToEvaluateOnNewDocument",{
     source:"("+installGameAudioMeter+")()",
@@ -565,6 +577,7 @@ async function run(call,training) {
     report.ok=false;
     report.engineError="The test page did not apply the requested CPU policy. Rebuild with tests.";
   }
+  if (report.ok) await study?.save(call,out);
   if (recording) await recording.save(call,out);
   if (detailed) {
     const snapshot=await call("Runtime.evaluate",{expression:"({...pulmuSnapshot(),audio:gameAudio()})",returnByValue:true});

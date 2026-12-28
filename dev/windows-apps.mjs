@@ -130,7 +130,7 @@ export async function appInputs(options={},locations=defaults()) {
   return {inputs,manifest:{files,fonts,shortcuts,open}};
 }
 
-export function appServer(runtime,{inputs,manifest},overrides) {
+export function appServer(runtime,{inputs,manifest},overrides,study) {
   const routes=new Map([[page,join(runtime,page)],["tests/app-inputs",Buffer.from(JSON.stringify(manifest))]]);
   inputs.forEach((file,i)=>routes.set("tests/app-inputs/"+i,file));
   for (const folder of ["assets","demo"]) {
@@ -143,6 +143,11 @@ export function appServer(runtime,{inputs,manifest},overrides) {
     routes.set(route,bytes);
   }
   if (overrides) for (const [name,bytes] of overrides) setAsset(name,bytes);
+  for (const [name,bytes] of study??[]) {
+    if (!/^pulmu-study-(profile|tier[12])(-\d+)?\.bin$/.test(name) || !Buffer.isBuffer(bytes))
+      throw Error("Invalid study asset");
+    routes.set("assets/"+name,bytes);
+  }
   const prefix="/"+randomUUID()+"/";
   const server=createServer((req,res)=>{
     if (req.method!=="GET" || req.headers.host!=="127.0.0.1:"+server.address().port || !req.url.startsWith(prefix))

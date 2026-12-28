@@ -4,9 +4,10 @@
 import {createHash} from "node:crypto";
 import {existsSync,readFileSync,realpathSync} from "node:fs";
 import {join} from "node:path";
+import {studyModes} from "./pulmu-reuse.mjs";
 import {tier1Assets} from "./pulmu-live.mjs";
 
-export const cpuModes=["tier0","sync","module","worker","loop","paths","promote","aot","full","profile","profile-aot"];
+export const cpuModes=["tier0","sync","module","worker","loop","paths","promote","aot","full","profile","profile-aot",...studyModes];
 
 // Rotate a balanced Latin square. For an odd number of engines the
 // reversed second square balances immediate predecessor effects.
@@ -18,7 +19,7 @@ export function launchOrder(engines,round) {
 
 export function promotionPolicy(mode) {
   if (mode==="loop" || mode==="paths") return mode;
-  return ["promote","full","profile","profile-aot"].includes(mode);
+  return ["promote","full","profile","profile-aot",...studyModes].includes(mode);
 }
 
 export function parseEngine(spec) {
