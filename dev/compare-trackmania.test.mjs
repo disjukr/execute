@@ -42,6 +42,23 @@ test("A01 pairs use launch order, recompute frame times and separate within-buil
   assert.equal(pairs[1].hud.distance.changed,0);
 });
 
+test("A01 measures successful key delivery through the next canvas copy and the exit tail",()=>{
+  const a=fixture("worker",300),b=fixture("promote",200);
+  for (const r of [a,b]) r.drive.accepted=r.drive.inputs.map(({frame},i)=>
+    r.drive.simulation.samples[frame-1].presented-(r===a?20:10)-i);
+  const {metrics}=compareTrackMania([a,b]);
+  assert.equal(metrics.inputFrameMs.a.median,24.5);
+  assert.equal(metrics.inputFrameP90Ms.b.median,18);
+  assert.equal(metrics.inputFrameMs.difference.median,-10);
+  assert.equal(metrics.exitMs.a.median,40000);
+  b.drive.accepted[2]=0;
+  assert.throws(()=>compareTrackMania([a,b]),/outside its tick/);
+  b.drive.accepted.pop();
+  assert.throws(()=>compareTrackMania([a,b]),/incomplete input/);
+  delete b.drive.accepted;
+  assert.equal(compareTrackMania([a,b]).metrics.inputFrameMs,undefined);
+});
+
 test("an A01 comparison keeps automatic promotions separate and rejects reused reports",()=>{
   const a=fixture("worker",400),b=fixture("promote",300),c=fixture("promote",200);
   assert.equal(compareTrackMania([a,b]).balanced,false);

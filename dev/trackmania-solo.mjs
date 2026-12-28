@@ -156,7 +156,10 @@ async function measureDrive(call,duration,sleep,steer,limit,steering,restartFram
       const qualityPrompt=(${sampleSolo.toString()})(canvas,canvas.getBoundingClientRect()).qualityPrompt;
       return {elapsedMs,frames,width:canvas.width,height:canvas.height,qualityPrompt,
         samples,adjustment,phaseMs:control && window.drivePhase,
-        steeringTicks:control && Array.from(control.slice(5)),stalled:control && !!Atomics.load(control,2)};
+        steeringTicks:control && Array.from(control.slice(5)),
+        accepted:control && window.driveAccepted && Array.from(window.driveAccepted,
+          time=>time-performance.timeOrigin-first),
+        stalled:control && !!Atomics.load(control,2)};
     };
   })()`});
   if (start.exceptionDetails) throw Error(start.exceptionDetails.exception?.description);
@@ -183,6 +186,7 @@ async function measureDrive(call,duration,sleep,steer,limit,steering,restartFram
     sim.adjustment=end.result.value.adjustment;
     sim.phaseMs=end.result.value.phaseMs;
     result.steeringTicks=end.result.value.steeringTicks;
+    if (end.result.value.accepted) result.accepted=end.result.value.accepted;
     if (sim.rate) {
       result.elapsedMs=sim.wallMs;
       result.fps=(samples.length-1)*1000/sim.wallMs;

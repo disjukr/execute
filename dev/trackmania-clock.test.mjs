@@ -238,10 +238,11 @@ test("the presenter releases queued arrows exactly once and checks delivery",()=
   const control=new Int32Array(new SharedArrayBuffer(28));
   const events=[];
   let accept=true;
+  const times=new Float64Array(new SharedArrayBuffer(16));
   const keys=createDriveKeys(control,inputs,event=>{
     events.push(event);
     if (accept) keys.accepted(event);
-  });
+  },times);
   const down={vk:39,flags:1},up={vk:39,flags:3};
   keys.key(down);
   control[1]=control[4]=103;
@@ -259,6 +260,7 @@ test("the presenter releases queued arrows exactly once and checks delivery",()=
   keys.present();
   assert.deepEqual(events,[down,{vk:38,flags:1},down,up]);
   assert.deepEqual([...control.slice(5)],[109,116]);
+  assert(times[0]>=performance.timeOrigin && times[1]>=times[0]);
   control[1]=control[4]=200;
   control[5]=0;
   keys.key(down);

@@ -15,7 +15,8 @@ export function installDriveClock(channel,transitions=0,views=false) {
       Atomics.store(view,0,-1);
       clock.driveView=view;
     }
-    postMessage({kind:channel,control,view});
+    const accepted=clock.driveAccepted=new Float64Array(new SharedArrayBuffer(8*transitions));
+    postMessage({kind:channel,control,view,accepted});
     return clock;
   };
   frameClockTime=function(clock,now) {
@@ -129,6 +130,7 @@ export function receiveDriveClock(channel,readHud) {
           event.stopImmediatePropagation();
           this.removeEventListener("message",receive,true);
           window.driveClock=event.data.control;
+          window.driveAccepted=event.data.accepted;
           if (event.data.view) {
             const words=event.data.view, read=window.raceHud;
             window.raceHud=canvas=>{
@@ -275,7 +277,7 @@ export function driveSimulation(samples,stalled) {
 // Let the real page send key events a few frames early. Dispatch them
 // after the server advances the simulation clock and before it resumes
 // the presenting thread. A late key must invalidate the whole drive.
-export function createDriveKeys(control,inputs,deliver) {
+export function createDriveKeys(control,inputs,deliver,times) {
   const queue=[];
   let base=0,next=0,delivering;
   function synchronize() {
@@ -306,7 +308,12 @@ export function createDriveKeys(control,inputs,deliver) {
     delivering=entry.event;
     deliver(entry.event);
     if (delivering) fail();
-    else if (Atomics.load(control,5)!==-1) Atomics.store(control,entry.slot,tick);
+    else if (Atomics.load(control,5)!==-1) {
+      // Publish the timestamp before the tick. The test page converts
+      // both clocks to the same monotonic timeline after the drive.
+      if (times) times[entry.slot-5]=performance.timeOrigin+performance.now();
+      Atomics.store(control,entry.slot,tick);
+    }
     delivering=undefined;
   }
   function accepted(event) {
@@ -326,7 +333,7 @@ export function scheduleDriveKeys(source,inputs) {
   const update="const rate=updateFrameClock(frameClock,performance.now(),active);";
   edit("clickFocus.key(event);","driveKeys.key(event);");
   edit(create,"const driveKeys=("+createDriveKeys.toString()+")(frameClock.driveControl,"+
-    JSON.stringify(inputs)+",event=>clickFocus.key(event));\n  "+create);
+    JSON.stringify(inputs)+",event=>clickFocus.key(event),frameClock.driveAccepted);\n  "+create);
   edit("directKeyboard(event);","directKeyboard(event); driveKeys.accepted(event);");
   edit(update,update+"\n    if (active) driveKeys.present();");
   return source;

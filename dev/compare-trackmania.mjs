@@ -71,7 +71,22 @@ function verify(report,index,purpose="timing",learning=false) {
   } else check(!report.history,"cannot use history during a cold launch");
   const metrics={menuMs:stages.menu,loadMs:stages.ready-stages.white,
     gridMs:stages.start-stages.opponents,startMs:stages.start,motionMs:stages.drive,
-    wallMs:sim.wallMs,medianMs,p90Ms,worstMs};
+    wallMs:sim.wallMs,medianMs,p90Ms,worstMs,exitMs:stages.quit-stages.leave};
+  // At each verified steering tick measure from delivery to the
+  // following canvas copy. This excludes the scripted input lead
+  // and makes no claim about physical display or input latency.
+  if (drive.accepted!==undefined) {
+    check(Array.isArray(drive.accepted) && drive.accepted.length===drive.inputs.length,
+      "has incomplete input times");
+    const delays=drive.inputs.map(({frame},i)=>{
+      const t=drive.accepted[i];
+      check(Number.isFinite(t) && t>=samples[frame-2].presented && t<samples[frame-1].presented,
+        "has an input time outside its tick");
+      return samples[frame-1].presented-t;
+    }).sort((x,y)=>x-y);
+    metrics.inputFrameMs=median(delays);
+    metrics.inputFrameP90Ms=delays[Math.ceil(delays.length*0.9)-1];
+  }
   return {cpu:{mode:engine.mode,sha256:engine.sha256},signature,metrics,samples,rate:sim.rate};
 }
 
@@ -231,7 +246,8 @@ export function compareTrackMania(reports) {
   }
   const metrics={};
   for (const key of Object.keys(a[0].metrics))
-    metrics[key]=compareMetric(a.map((r,i)=>[r.metrics[key],b[i].metrics[key]]));
+    if (runs.every(r=>r.metrics[key]!==undefined))
+      metrics[key]=compareMetric(a.map((r,i)=>[r.metrics[key],b[i].metrics[key]]));
   return {engines,signature:a[0].signature,pairs,balanced:a.length%2===0,metrics,
     rate:[a,b].map(group=>describe(group.map(r=>r.rate))),hud:trajectory(a,b)};
 }
