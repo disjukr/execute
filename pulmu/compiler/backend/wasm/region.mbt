@@ -1719,7 +1719,7 @@ pub fn emit(
               parts,
               i,
               x87~,
-              comparison_tail=traced,
+              comparison_tail=traced || c.short_access,
             )
             is Some((until, plan)) {
             c.stack_fields = fp_stack

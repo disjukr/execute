@@ -204,20 +204,34 @@ fn reads_status_ax(step : @ir.Step) -> Bool {
 }
 
 ///|
-/// An already guarded comparison can supply AX without publishing
-/// the physical stack first. The next pop copies ST0 to ST1, then
-/// exposes ST1. Both cells, including the popped image, retain the
-/// same exact value. Earlier stores keep their own recovery stages.
-fn status_pop(
+/// FST ST(i) reads only ST0. Its destination may be empty on entry or
+/// have been vacated earlier in the expression. Name the source before
+/// rotating, retaining both physical images for a later state save.
+fn Stack::copy_top(s : Stack, j : Int32, pop : Bool) -> Bool {
+  let id = s.read(0)
+  guard id >= 0 else { return false }
+  let cell = (j - s.height) & 7
+  let bit = 1 << (2 * cell)
+  s.live = s.live | bit
+  s.vacant = s.vacant & bit.lnot()
+  s.slots[cell] = id
+  !pop || s.pop_value()
+}
+
+///|
+/// The comparison has already applied its own zero, one or two pops to
+/// the virtual stack. FNSTSW observes that TOP. The following register
+/// copy uses the same stack as an ordinary FSTP, with no intervening
+/// memory or control effect. Earlier stores keep their recovery stages.
+fn Stack::status_pop(
+  s : Stack,
   stage : SingleStage,
   steps : Array[@ir.Step],
   parts : Array[Fragment],
   next : Int32,
+  x87 : Map[UInt64, Int32]?,
 ) -> SingleStage? {
-  guard stage.exit is Test(_, _, false) &&
-    stage.last.x87 is Some((Compare(_, 0, _, false), _)) &&
-    stage.height >= 2 &&
-    next + 1 < parts.length() else {
+  guard stage.exit is Test(_, _, false) && next + 1 < parts.length() else {
     return None
   }
   let i = parts[next].start
@@ -228,33 +242,74 @@ fn status_pop(
   }
   let word = steps[i]
   let pop = steps[i + 1]
+  if x87 is Some(table) &&
+    table.get(pop.pc) is Some(hint) &&
+    (hint & @ir.X87_REJECTED) != 0 {
+    return None
+  }
   guard word.pc == stage.last.next &&
     reads_status_ax(word) &&
     pop.pc == word.next &&
-    pop.x87 is Some((Store(Stack(1), true, false), opcode)) &&
+    pop.x87 is Some((Store(Stack(j), true, false), opcode)) &&
+    j != 0 &&
     !pop.barrier &&
     !pop.branches &&
-    pop.event is None else {
+    pop.event is None &&
+    s.copy_top(j, true) else {
     return None
   }
-  let top = -stage.height & 7
-  let to = (top + 1) & 7
-  guard stage.slots[top] >= 0 &&
-    stage.slots[to] >= 0 &&
-    (stage.vacant & ((1 << (2 * top)) | (1 << (2 * to)))) == 0 else {
-    return None
-  }
-  let slots = stage.slots.copy()
-  slots[to] = slots[top]
   Some({
     ..stage,
     count: stage.count + 2,
-    height: stage.height - 1,
-    slots,
-    vacant: stage.vacant | (1 << (2 * top)),
+    height: s.height,
+    limit: s.values.length(),
+    slots: s.slots.copy(),
+    occupied: s.occupied,
+    vacant: s.vacant,
     last: pop,
     opcode,
   })
+}
+
+///|
+/// At the normal expression boundary, keep the recovery state and
+/// value count until we know whether the next comparison actually
+/// consumes a value from this expression.
+priv struct ComparisonCut {
+  values : Int32
+  stages : Int32
+  pending : SingleStage?
+}
+
+///|
+/// The stack only passes earlier definitions into later instructions.
+/// Follow SSA edges, not adjacency. In particular a pair of freshly
+/// loaded operands does not justify extending the preceding expression.
+/// A memory dependency alone is not a forwarding proof here.
+fn ComparisonCut::feeds(
+  cut : ComparisonCut,
+  values : Array[SingleValue],
+  stages : Array[SingleStage],
+) -> Bool {
+  guard stages.length() > cut.stages &&
+    stages.last() is Some({ exit: Test(a, b, _), .. }) else {
+    return false
+  }
+  if a < cut.values || b < cut.values {
+    return true
+  }
+  let flow = FixedArray::make(values.length() - cut.values, false)
+  fn earlier(id : Int32) -> Bool {
+    id < cut.values || flow[id - cut.values]
+  }
+  for i = cut.values; i < values.length(); i = i + 1 {
+    flow[i - cut.values] = match values[i] {
+      Calculate(_, l, r) => earlier(l) || earlier(r)
+      Sign(id, _) => earlier(id)
+      Source(_) | Number(_) | Memory(_, _, _) => false
+    }
+  }
+  earlier(a) || earlier(b)
 }
 
 ///|
@@ -291,10 +346,12 @@ pub fn single_x87(
   let mut pending = None
   let mut wide = false
   let mut constant = None
-  let limit = first + 12
-  for i = first
-      i < parts.length() && i < limit + comparison_tail.to_int()
-      i = i + 1 {
+  let width = 12
+  let limit = first + width
+  let mut cut : ComparisonCut? = None
+  // Inspect at most one more group, even in an unbroken run without
+  // a comparison. Rejected prefixes must take linear time overall.
+  for i = first; i < parts.length() && i < limit + width; i = i + 1 {
     let index = start + i - first
     let part = parts[i]
     guard part.start == index && part.end == index + 1 else { break }
@@ -309,9 +366,19 @@ pub fn single_x87(
       !step.branches &&
       step.event is None &&
       (i == first || step.pc == steps[index - 1].next) &&
-      step.x87 is Some((op, opcode)) &&
-      (i < limit || op is Compare(_, _, _, _)) else {
+      step.x87 is Some((op, opcode)) else {
       break
+    }
+    if i == limit {
+      guard comparison_tail else { break }
+      if !(op is Compare(_, _, _, _)) {
+        guard s.live != 0 else { break }
+        cut = Some({
+          values: s.values.length(),
+          stages: stages.length(),
+          pending,
+        })
+      }
     }
     // Irrational constants have no exact binary32 or binary64 local.
     // Accept only the adjacent popping store and retain its 80-bit
@@ -369,18 +436,7 @@ pub fn single_x87(
         Finish
       }
       Store(Stack(j), pop, false) => {
-        let a = s.read(0)
-        guard a >= 0 else { break }
-        // FST only reads ST0. Its destination may be empty on entry
-        // or may have just been popped by an earlier stage.
-        let cell = (j - s.height) & 7
-        let bit = 1 << (2 * cell)
-        s.live = s.live | bit
-        s.vacant = s.vacant & bit.lnot()
-        s.slots[cell] = a
-        if pop && !s.pop_value() {
-          break
-        }
+        guard s.copy_top(j, pop) else { break }
         Finish
       }
       Store(Real(_, fmt), true, false) if constant is Some(k) && fmt != @fp.BCD => {
@@ -443,6 +499,14 @@ pub fn single_x87(
       pending = Some(stage)
     }
   }
+  if cut is Some(boundary) && !boundary.feeds(s.values, stages) {
+    // The attempted suffix was independent, did not reach a test,
+    // or encountered a barrier. Keep exactly the original checkpoints.
+    while stages.length() > boundary.stages {
+      ignore(stages.pop())
+    }
+    pending = boundary.pending
+  }
   if pending is Some(stage) {
     stages.push(stage)
   }
@@ -461,8 +525,7 @@ pub fn single_x87(
     ignore(s.values.pop())
   }
   if comparison_tail &&
-    x87 is None &&
-    status_pop(last, steps, parts, first + last.count) is Some(end) {
+    s.status_pop(last, steps, parts, first + last.count, x87) is Some(end) {
     stages[stages.length() - 1] = end
     return Some(
       (

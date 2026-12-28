@@ -67,6 +67,55 @@ test "masked x87 groups end before a changed control word or an unrelated suffix
 }
 
 ///|
+test "a live SSA value extends to its comparison but unrelated tests start fresh" {
+  let add = b"\xd8\x03"
+  let mut left = b"\xd9\xe8"
+  for _ in 0..<11 {
+    left = left + add
+  }
+  let suffix = b"\xd8\xd9\xdf\xe0\xdd\xd9"
+  for wide in [false, true] {
+    // No comparison operand is a direct reference to the cut.
+    // The old ST0 is used through both arithmetic and a sign change.
+    let program = left + add + b"\xd9\xe1\xd9\xee" + suffix
+    let steps = sequence(program, long_mode=wide)
+    for parts in [@optimize.baseline(steps), @optimize.optimize(steps)] {
+      let (end, plan) = @optimize.single_x87(
+        steps,
+        parts,
+        0,
+        comparison_tail=true,
+      ).unwrap()
+      assert_eq(end, 18)
+      assert_true(plan.status_before_pop)
+      assert_eq(plan.stages.length(), 1)
+      assert_eq(plan.stages[0].height, 0)
+      let (base, _) = @optimize.single_x87(steps, parts, 0).unwrap()
+      assert_eq(base, 12)
+    }
+    for
+      tail in [
+        b"\xd9\xe8\xd9\xee" + suffix,
+        add + b"\x90" + suffix,
+        b"\xd9\x1b\xd9\xe8\xd9\xee" + suffix,
+      ] {
+      let other = sequence(left + tail, long_mode=wide)
+      let (end, plan) = @optimize.single_x87(
+        other,
+        @optimize.baseline(other),
+        0,
+        comparison_tail=true,
+      ).unwrap()
+      assert_eq(end, 12)
+      assert_false(plan.status_before_pop)
+      assert_eq(plan.stages.length(), 1)
+      assert_true(plan.stages[0].exit is Rounded(_, _, _, _))
+      assert_eq(plan.values.length(), plan.stages[0].limit)
+    }
+  }
+}
+
+///|
 test "both tiers isolate a live x87 result from a following integer suffix" {
   for suffix in [b"\x90", b"\x49\x75\xf9", b"\xeb\x00"] {
     let steps = sequence(b"\xd9\x03\xd8\x43\x04" + suffix)
@@ -124,6 +173,73 @@ test "a trace can expose the comparison TOP in AX before committing the pop" {
       assert_eq(at, 13)
       assert_false(unmatched.status_before_pop)
     }
+  }
+}
+
+///|
+test "an x87 status copy uses the stack left by FCOMP and FCOMPP" {
+  // ST2 = 1, ST1 = 0, ST0 = the memory word. FCOMP pops the
+  // comparison input. FNSTSW AX then sees TOP-2 before FSTP ST(1).
+  let start = b"\xd9\xe8\xd9\xee\xd9\x03"
+  let one = start + b"\xd8\xda\xdf\xe0\xdd\xd9"
+  // With two pops, ST0 at the copy is the oldest constant. ST(2)
+  // lies outside the expression's pushes and needs no incoming tag.
+  let two = start + b"\xde\xd9\xdf\xe0\xdd\xda"
+  for wide in [false, true] {
+    for code in [one, two] {
+      let steps = sequence(code, long_mode=wide)
+      for parts in [@optimize.baseline(steps), @optimize.optimize(steps)] {
+        let (end, plan) = @optimize.single_x87(
+          steps,
+          parts,
+          0,
+          comparison_tail=true,
+        ).unwrap()
+        assert_eq(end, 6)
+        assert_true(plan.status_before_pop)
+        assert_eq(plan.stages.length(), 1)
+        let s = plan.stages[0]
+        assert_eq(s.occupied, 0)
+        assert_eq(s.count, 6)
+        assert_eq(s.last.pc, 10UL)
+        // Unrelated observations cannot forbid the register copy.
+        // A rejection at that copy must still terminate the group.
+        for (pc, count) in [(10UL, 4), (12UL, 6)] {
+          let (observed, _) = @optimize.single_x87(
+            steps,
+            parts,
+            0,
+            x87=Some(Map([(pc, @ir.X87_REJECTED)])),
+            comparison_tail=true,
+          ).unwrap()
+          assert_eq(observed, count)
+        }
+        if code == one {
+          assert_eq(s.height, 1)
+          assert_eq(s.slots[7], s.slots[6])
+          assert_eq(s.vacant, (1 << 10) | (1 << 12))
+        } else {
+          assert_eq(s.height, 0)
+          assert_eq(s.slots[1], s.slots[7])
+          assert_eq(s.vacant, (1 << 10) | (1 << 12) | (1 << 14))
+        }
+      }
+    }
+    // If the copy consumes an incoming ST0, include its entry guard
+    // and add its SSA input after the comparison operands.
+    let src = sequence(b"\xd9\xe8\xd8\x1b\xdf\xe0\xdd\xd9", long_mode=wide)
+    let (_, p) = @optimize.single_x87(
+      src,
+      @optimize.baseline(src),
+      0,
+      comparison_tail=true,
+    ).unwrap()
+    assert_true(p.status_before_pop)
+    let last = p.stages[0]
+    assert_eq(last.occupied, 1)
+    assert_eq(last.height, -1)
+    assert_eq(last.limit, p.values.length())
+    assert_true(p.values[last.slots[1]] is Source(0))
   }
 }
 
