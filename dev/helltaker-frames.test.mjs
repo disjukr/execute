@@ -1,11 +1,32 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
+import {join} from "node:path";
+import {tmpdir} from "node:os";
 import {test} from "node:test";
 import {runInNewContext} from "node:vm";
 import {measurementOptions,openingScene,puzzlePosition} from "./helltaker-frames.mjs";
-import {launchOrder,parseEngine,profileCompiler,promotionPolicy,replayWorker} from "./bench-cpu.mjs";
+import {launchOrder,parseEngine,prepareEngine,profileCompiler,promotionPolicy,replayWorker} from "./bench-cpu.mjs";
 import {summarizeRounds} from "./bench-helltaker.mjs";
+
+test("changing a game renderer, audio DLL, or the packaged desktop invalidates the benchmark identity",t=>{
+  const dir=mkdtempSync(join(tmpdir(),"execute-bench-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  mkdirSync(join(dir,"assets"));
+  mkdirSync(join(dir,"tests"));
+  const identity=()=>prepareEngine("test=full="+dir).config.sha256;
+  let hash=identity();
+  for (const path of ["assets/d3d9-broker.js","assets/i386-d3d9.dll","assets/i386-openal32.dll",
+      "tests/graphics-target.html","tests/windows-apps.html"]) {
+    writeFileSync(join(dir,path),"A");
+    assert.notEqual(identity(),hash,path);
+    hash=identity();
+    writeFileSync(join(dir,path),"B");
+    assert.notEqual(identity(),hash,path);
+    hash=identity();
+    assert.equal(identity(),hash);
+  }
+});
 
 test("application comparisons separate the model under test from automatic promotion",()=>{
   for (const mode of ["tier0","worker","module","sync","aot"])

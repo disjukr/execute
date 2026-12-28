@@ -77,8 +77,14 @@ export function prepareEngine(spec) {
   const replay=mode==="profile-aot" ? compilerCap(replayWorker(readFileSync(file(name))),maxWorkers) : undefined;
   const hash=createHash("sha256");
   for (const name of ["process.wasm","server-worker.js","process-worker.js","process-services.js","threads.js",
-    "run.js","pulmu-compiler-worker.js"]) {
+    "run.js","pulmu-compiler-worker.js","d3d9-broker.js","i386-d3d9.dll","i386-openal32.dll"]) {
     if (override.has(name) || existsSync(file(name))) hash.update(name).update(override.get(name)??readFileSync(file(name)));
+  }
+  // Vite puts the content hashes of each page's desktop and audio
+  // modules into its script and preload URLs.
+  for (const page of ["tests/graphics-target.html","tests/windows-apps.html"]) {
+    const path=join(root,page);
+    if (existsSync(path)) hash.update(page).update(readFileSync(path));
   }
   const trainingSha256=hash.copy().digest("hex");
   if (replay) hash.update("replay").update(replay);
