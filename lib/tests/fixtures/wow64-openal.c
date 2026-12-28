@@ -92,6 +92,17 @@ void start(void)
     alGetSourcef(id,GAIN,&v);
     alGetSource3f(id,POSITION,&x,&y,&z);
     if (v!=0.5f || x!=-2.5f || y!=0.5f || z!=1.5f || alGetError()) ExitProcess(10);
+    /* The first failure wins across vector setters and local validation. */
+    alSource3f(0,POSITION,1.f,2.f,3.f);
+    alSource3f(id,GAIN,0.f,0.f,0.f);
+    if (alGetError()!=0xa001 || alGetError()) ExitProcess(31);
+    alSource3f(id,GAIN,0.f,0.f,0.f);
+    alSource3f(0,POSITION,1.f,2.f,3.f);
+    if (alGetError()!=0xa002 || alGetError()) ExitProcess(32);
+    for (int i=0;i<70;i++) alSource3f(id,POSITION,(float)i,0.f,0.f);
+    alGetSource3f(id,POSITION,&x,&y,&z);
+    if (x!=69.f || y!=0.f || z!=0.f || alGetError()) ExitProcess(33);
+    alSource3f(id,POSITION,-2.5f,0.5f,1.5f);
     /* A scalar hit must not hide a change made through another setter. */
     alSourcef(id,GAIN,0.5f);
     void *other=alcCreateContext(dev,NULL);
