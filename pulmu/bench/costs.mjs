@@ -79,9 +79,17 @@ function decode(wasm) {
   return {code,rewrite,moves};
 }
 
+function movesLikeSlowAccess(code,i) {
+  return /^call \$f\d+$/.test(code[i+4]);
+}
+
 function controlGroup(code,i) {
   const before=code.slice(Math.max(i-6,0),i).join(" ");
   if (/213070643[12] i64.ge_u/.test(before)) return "normal";
+  if (/i64.const 32 i64.and i64.eqz i32.or$/.test(before) ||
+      /i64.const (\d+) i64.and i64.const \1 i64.ne$/.test(before)) return "numeric";
+  if (/global.get \$env.leaseTags i32.eqz br_if \$B\d+ local.get \$l\d+ i64.eqz$/.test(before) ||
+      /i64.eqz$/.test(before) && code[i+1]==="local.get $p0" && movesLikeSlowAccess(code,i)) return "span";
   if (/global.get \$env.epochAddress i64.atomic.load local.get \$l\d+ i64.ne$/.test(before)) return "epoch";
   if (/local.get \$l5 i64.const \d+ i64.lt_u$/.test(before)) return "budget";
   if (/global.get \$env.leaseTags i32.eqz$/.test(before)) return "lease";
@@ -231,7 +239,7 @@ function pointer(name,slot) {
 // Erasing a guard alone must not be counted as erasing its input load.
 function simplify(wat,map,options) {
   const helpers=new Set();
-  const {fp,index,direct,privateAccess,epoch,budget,guards,normal}=options;
+  const {fp,index,direct,privateAccess,epoch,budget,guards,normal,numeric,spans}=options;
   const body=wat.code.slice();
   for (const [i,site] of map.access) {
     if (!site.calls || !direct) continue;
@@ -265,7 +273,9 @@ function simplify(wat,map,options) {
     } else if (group==="budget" && budget && zero && !one ||
                group==="mapping" && index && zero && !one ||
                group==="normal" && normal && (zero>0)!==(one>0) ||
-               guards && ["other","lease","split"].includes(group) && (zero>0)!==(one>0)) {
+               numeric && group==="numeric" && (zero>0)!==(one>0) ||
+               spans && (group==="lease" || group==="span") && (zero>0)!==(one>0) ||
+               guards && ["other","lease","span","split","numeric"].includes(group) && (zero>0)!==(one>0)) {
       body[i]="drop\ni32.const "+Number(!!one)+"\n"+body[i];
     }
   }
@@ -293,7 +303,9 @@ export function decompose(name) {
     const stats=witness(context,wat,map,plane);
     const effects=plane?{
       noMapChecks:{index:true},direct:{direct:true},memory:{index:true,direct:true},
-      epoch:{epoch:true},budget:{budget:true},normal:{normal:true},checks:{guards:true},
+      spans:{spans:true},address:{index:true,direct:true,spans:true},
+      epoch:{epoch:true},budget:{budget:true},normal:{normal:true},numeric:{numeric:true,normal:true},
+      checks:{guards:true},
       control:{normal:true,guards:true,budget:true,epoch:true},
       combined:{normal:true,guards:true,budget:true,epoch:true,index:true,direct:true},
     }:{

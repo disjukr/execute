@@ -91,14 +91,43 @@ function nativeControl(file,name,context,proof,{rounds,warmup,repeats}) {
   return {...result,...(rounds && summary(result.ns))};
 }
 
-function compute(context,name,layout,file) {
+// Retain the same arithmetic and final frame. Change only whether
+// flags and popped x87 registers are materialized at every backedge.
+// Work on the independent reference kernel, never on a guest module.
+function publication(source,flags,late) {
+  function replace(a,b) {
+    if (source.split(a).length!==2) throw Error("Unexpected plane kernel");
+    source=source.replace(a,()=>b);
+  }
+  const latch="    (local.set $used (i64.add (local.get $used) (local.get $steps)))";
+  const compare="(call $sub32 (local.get $index) (i32.const -1))";
+  if (flags) {
+    replace("  "+compare+"\n","");
+    replace(latch,"    "+compare+"\n"+latch);
+  }
+  if (late) {
+    const local="  (local $steps i64)";
+    replace(local,"  (local $saved f32) (local $dirty i32)\n"+local);
+    replace("(call $extended (i64.const 656) (local.get $z))",
+      "(local.set $dirty (i32.const 1)) (local.set $saved (local.get $z))");
+    const two="    (call $extended (i64.const 672) (local.get $value))\n"+
+      "    (call $extended (i64.const 688) (local.get $value))";
+    replace(two,"");
+    const exit="  (i64.store (i64.const 0) (i64.extend_i32_u (local.get $a)))";
+    replace(exit,"  (if (local.get $dirty) (then (call $extended (i64.const 656) (local.get $saved))))\n"+
+      two+"\n"+exit);
+  }
+  return source;
+}
+
+function compute(context,name,layout,file,exposure) {
   const {module,part,wide,mode,head,site,windows,save}=context;
   if (layout.wide!==wide || !windows.every(w=>w.lengths.every(n=>layout.lengths.includes(n))))
     throw Error("Unexpected architecture or cycle length for "+name);
   const data=directMemory(module,part,wide,mode);
   const {env,pages,maximum,frame}=data;
   const proof=addressProof(part,pages,layout);
-  const body=source(name);
+  const body=exposure?publication(source(name),exposure.flags,exposure.late):source(name);
   const spec=[];
   if (name==="plane") {
     for (const {before,entry} of windows) {
@@ -133,15 +162,22 @@ function compute(context,name,layout,file) {
     sameState({retired,frame,pages},w.expected,name+" validator @"+w.entry);
   }
   const bytes=make(false);
-  save?.({[name]:bytes});
+  const label=exposure?.label??name;
+  save?.({[label]:bytes});
   const start=performance.now();
   const f=new WebAssembly.Instance(new WebAssembly.Module(bytes),{env}).exports.f;
-  return {...data,name,native:file && (options=>nativeControl(file,name,context,proof,options)),
+  return {...data,name:label,native:file && (options=>nativeControl(file,name,context,proof,options)),
     installMs:performance.now()-start,bytes:bytes.length,
     run:budget=>f(0n,0n,0n,0n,budget)};
 }
 
-export function calculation(name,file) {
+export function calculation(name,file,exposure=false) {
   if (!Object.hasOwn(calculations,name)) throw Error("Unknown cycle calculation");
-  return context=>[compute(context,name,calculations[name],file)];
+  return context=>{
+    const rows=[compute(context,name,calculations[name],file)];
+    if (exposure && name==="plane") for (const option of [
+      {label:"eachFlags",flags:true},{label:"lateX87",late:true},{label:"eachFlagsLateX87",flags:true,late:true},
+    ]) rows.push(compute(context,name,calculations[name],undefined,option));
+    return rows;
+  };
 }

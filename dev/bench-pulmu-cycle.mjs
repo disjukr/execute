@@ -38,7 +38,7 @@ if (values.help) {
   if (values.boundaries) options.costs=boundaries;
   if (values.costs) options.costs=decompose(values.calculation??(groups && "plane"));
   if (values.native && !values.calculation) throw Error("--native needs --calculation");
-  if (values.calculation) options.extra=calculation(values.calculation,values.native);
+  if (values.calculation) options.extra=calculation(values.calculation,values.native,values.costs);
   const dir=values["save-wasm"];
   if (dir) {
     mkdirSync(dir);
