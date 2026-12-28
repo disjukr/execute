@@ -88,19 +88,20 @@ function workerSetup(module, promote, after, trace) {
   };
 }
 
-function bind(module, part, wide, id, desc, trace, mode="checked", observed=false, countPages=false) {
+export function bind(module, part, wide, id, desc, trace, mode="checked", observed=false, countPages=false) {
   const tier = typeof id === "number" ? id : 1;
   const {config,pages,calls:lookups} = memoryFor(module,part,wide,mode,countPages);
   const prepared = id.prepare?.(part,config.maximum);
   const worker = typeof id === "number" || prepared ? null : workerSetup(module,id.promote,id.after,trace);
   const label = tier === -1 ? "Reference" : id.name ?? "Tier "+tier;
-  let installed = 0, compiled = 0, emittedBytes = 0, pathInstallMs = 0;
+  let installMs = 0, installed = 0, compiled = 0, emittedBytes = 0, pathInstallMs = 0;
   const cpu = tier === -1 ? new ReferenceCpu(config) : new PagedCpu(module,{
     ...config, tier, trace, deopt:true,
     ...(observed && (tier === 1 || tier === 2) && {follow:"observed",warmup:2}),
     pages:tier === 3 ? ahead(module,part,desc.roots,wide,config.maximum) : prepared,
     ...worker?.options,
     onInstall:({tier:actual,ms}) => {
+      installMs+=ms;
       if (prepared && actual===2) pathInstallMs+=ms;
       if (actual === tier) ++installed;
       if (worker && actual === 2) ++worker.counters.installed;
@@ -237,12 +238,13 @@ function bind(module, part, wide, id, desc, trace, mode="checked", observed=fals
     }
     return rows;
   }
-  return {pass,path,cursor,window,metrics,traffic,work,votes,maximum:config.maximum};
+  return {pass,path,cursor,window,metrics,traffic,work,votes,maximum:config.maximum,
+    cycle:{reset,installMs,run:budget=>cpu.run(budget),frame:cpu.frame,pages}};
 }
 
 // Subtract all single-instruction preload work, including completed
 // one-step blocks. Interior entries remain part of the same Tier 1 body.
-function trainPath(module,part,wide,desc,memory,earlier,compare) {
+export function trainPath(module,part,wide,desc,memory,earlier,compare) {
   const {training,choose}=pathTraining(module,part,wide,desc,compare);
   const run=bind(module,part,wide,training,desc,true,memory);
   const before=run.votes();
@@ -262,7 +264,7 @@ function trainPath(module,part,wide,desc,memory,earlier,compare) {
   return earlier?earlyEntry(module,part,run.maximum,earlier,rows):choose(run.maximum,rows);
 }
 
-function sameState(actual,expected,label) {
+export function sameState(actual,expected,label) {
   check(actual.retired === expected.retired,label+" retirement mismatch");
   const slot = actual.frame.findIndex((x,i)=>x!==expected.frame[i]);
   if (slot >= 0) throw Error(label+" frame["+slot+"] "+hex(actual.frame[slot])+
@@ -277,7 +279,7 @@ function sameState(actual,expected,label) {
 
 // Retain complete cycles that visited the recorded continuation. The
 // selector uses only recorded PCs, independently of either JIT.
-function* loopTrips(part,{head,site}) {
+export function* loopTrips(part,{head,site}) {
   let entry=-1,latch=-1;
   for (const [i,pc] of part.pcs.entries()) {
     if (pc===site) latch=i;

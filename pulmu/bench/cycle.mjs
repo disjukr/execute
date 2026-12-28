@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: MIT
+// Compare work between two visits to the same recorded PC. Keep the
+// reference, preparation, restoration and page comparisons off the clock.
+import {execFileSync} from "node:child_process";
+import {PC, STOP, LOCK, FRAME_BYTES} from "../runtime/js/flat.mjs";
+import {Compiler, VERSIONED_LOCKS} from "../runtime/js/compiler.mjs";
+import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
+import {bindEngine} from "../runtime/js/engine.mjs";
+import {pathShape} from "../tier2/promotion/candidates.mjs";
+import {decodeRecording, describePart, fetchWindow} from "./interval.mjs";
+import {bind, trainPath, loopTrips, sameState} from "./replay.mjs";
+import {loopVariants} from "./call-loop.mjs";
+import {memoryFor} from "./replay-memory.mjs";
+
+const baseOf=pc=>pc&-4096n;
+const now=()=>performance.now();
+function check(ok,reason) {
+  if (!ok) throw Error(reason);
+}
+
+export function cycleRanges(part, route, lengths, limit=128) {
+  check(Number.isSafeInteger(limit) && limit>0 && limit<=65536,"Invalid trip limit");
+  const counts={},ranges=[];
+  const inputs=[...part.inputs.keys()];
+  let current;
+  for (const {entry,length} of loopTrips(part,route)) {
+    counts[length]=(counts[length]??0)+1;
+    if (!lengths.includes(length) || inputs.some(at=>entry<at && at<=entry+length)) continue;
+    if (current?.end!==entry || current.lengths.length===limit) {
+      current={entry,end:entry,lengths:[]};
+      ranges.push(current);
+    }
+    current.end+=length;
+    current.lengths.push(length);
+  }
+  return {counts,ranges};
+}
+
+function snapshots(reference,part,ranges) {
+  reference.path(true);
+  const cursor=reference.cursor();
+  let pos=-1, state;
+  function advance(end) {
+    if (end===pos) return state;
+    for (const at of part.inputs.keys()) if (at>pos && at<end) cursor(at);
+    state=cursor(end);
+    pos=end;
+    return state;
+  }
+  return ranges.map(({entry,end,lengths})=>{
+    const {frame,pages}=advance(entry);
+    const before=frame.slice(0,LOCK);
+    const source=pages.map(page=>({initial:Buffer.from(page)}));
+    const result=advance(end), budget=BigInt(end-entry);
+    const expected={frame:result.frame.slice(),pages:result.pages.map(page=>Buffer.from(page)),retired:budget};
+    check(expected.frame[PC]===before[PC] && !expected.frame[STOP],"Not a complete cycle");
+    return {entry,end,lengths,before,pages:source,expected,budget};
+  });
+}
+
+// Pruning a PE32 call graph discards only nomination labels. The compiler
+// still decodes the same immutable pages and supplies every guard and exit.
+// A two-block scan can already be identical to its fixed path.
+function specialize(data,head,pcs) {
+  const keep=data.entries.map(offset=>pcs.has(baseOf(head)+offset));
+  if (!data.callLoop || keep.every(Boolean)) return data;
+  check(keep[0] && keep[1] && !data.weights && !data.edges.length,"Expected unweighted call loop");
+  return {...data,entries:data.entries.filter((_,i)=>keep[i])};
+}
+
+function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit) {
+  const optimize=createPulmuOptimizer(module);
+  const bodies=new WeakMap();
+  let job,original;
+  const compile=()=>request=>{
+    const result=optimize({...request,measure:true});
+    if (result.module) bodies.set(result.module,result);
+    if (request.tier==="tier2" && result.module) {
+      job=request;
+      original=result;
+    }
+    return result;
+  };
+  let plans,route;
+  if (groups) {
+    const ids=loopVariants(module,groups,undefined,compile);
+    plans=ids.map(id=>id.prepare(part,maximum));
+    route=ids[0];
+  } else {
+    route=trainPath(module,part,wide,desc,mode,undefined,compile);
+    plans=route?.plans;
+  }
+  check(plans && original,"No measured Tier 2 path");
+  const {head,site}=route,base=baseOf(head);
+  const {ranges,counts}=cycleRanges(part,route,lengths,limit);
+  check(ranges.length,"No complete cycles for these lengths");
+  const visited=new Set();
+  for (const {entry,end} of ranges) for (let i=entry;i<end;i++) visited.add(part.pcs[i]);
+  const request=specialize(job,head,visited);
+  const fixed=optimize({...request,measure:true});
+  check(fixed.module && fixed.starts.length===1 && fixed.starts[0]===head-base,"Lost specialized entry");
+  const variants=[];
+  for (const [name,pages] of [["tier1",plans[0]],["tier2",plans[1]],["fixed",plans[1]]]) {
+    const channel={...pages,observe(bytes,wide,max,offer,shared,at) {
+      return pages.observe(bytes,wide,max,body=>{
+        if (name==="fixed" && body.module===original.module)
+          body={...body,module:fixed.module,wasmBytes:fixed.wasmBytes};
+        offer(body);
+      },shared,at);
+    }};
+    // Recover the actual binding for either entry from the prepared
+    // page client. Baseline siblings keep their original module.
+    const bindings=[];
+    for (const pc of name==="tier1"?[head,site]:[head]) {
+      const at=baseOf(pc);
+      channel.observe(fetchWindow(part,at),wide,maximum,body=>{
+        if (body.starts.includes(Number(pc-at))) bindings.push({pc,base:at,module:body.module,bytes:body.wasmBytes});
+      },VERSIONED_LOCKS,at);
+    }
+    check(bindings.length===(name==="tier1"?2:1),"Missing or ambiguous entry");
+    variants.push({name,prepare:()=>channel,bindings});
+  }
+  function shape(data,result) {
+    const path=pathShape(result.module,data.entries.map(offset=>BigInt.asUintN(wide?64:32,base+offset)));
+    check(path?.closed,"Expected a closed Tier 2 loop");
+    return {blocks:path.blocks.length,spine:path.spine,bytes:result.wasmBytes,compileMs:result.compileMs,
+      emitMs:result.metrics.emitMs,wasmMs:result.metrics.browserMs};
+  }
+  const tier1=variants[0].bindings.map(({module})=>{
+    const {wasmBytes:bytes,compileMs,metrics}=bodies.get(module);
+    return {bytes,compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs};
+  });
+  return {head,site,ranges,variants,counts,tier1,wasm:{tier2:original.wasm,fixed:fixed.wasm},
+    tier2:shape(job,original),fixed:shape(request,fixed),identical:Buffer.from(original.wasm).equals(fixed.wasm)};
+}
+
+export function assemble(wat) {
+  return execFileSync("wat2wasm",["-","--enable-threads","--enable-memory64","-o","-"],
+    {input:wat,windowsHide:true,maxBuffer:4*1024*1024});
+}
+
+// Tier 1 consists of two functions. Use a fixed pair of calls with a
+// checked continuation to measure it without the general dispatcher.
+// This driver can only execute the observed handoff in a private replay.
+function pairDriver(maximum,bindings) {
+  const [first,second]=bindings;
+  const call=(name,b)=>`(if (i64.ne (i64.load offset=${8*PC} (i64.const 0)) (i64.const ${b.pc})) (then unreachable))
+    (local.set $n (call $${name} (i64.const 0) (i64.const ${b.base}) (local.get $epoch)
+      (i64.const 0) (i64.sub (local.get $budget) (local.get $done))))
+    (if (i64.eqz (local.get $n)) (then unreachable))
+    (if (i64.gt_u (i64.load offset=${8*STOP} (i64.const 0)) (i64.const 1)) (then unreachable))
+    (i64.store offset=${8*STOP} (i64.const 0) (i64.const 0))
+    (local.set $done (i64.add (local.get $done) (local.get $n)))`;
+  return new WebAssembly.Module(assemble(`(module
+    (type $f (func (param i64 i64 i64 i64 i64) (result i64)))
+    (import "env" "memory" (memory i64 1 ${maximum} shared))
+    (import "env" "first" (func $first (type $f)))
+    (import "env" "second" (func $second (type $f)))
+    (func (export "f") (param i64 i64) (param $epoch i64) (param i64) (param $budget i64) (result i64)
+      (local $done i64) (local $n i64)
+      (loop $again
+        ${call("first",first)}
+        ${call("second",second)}
+        (br_if $again (i64.lt_u (local.get $done) (local.get $budget))))
+      (local.get $done)))`));
+}
+
+export function directMemory(module,part,wide,mode) {
+  const {config,pages}=memoryFor(module,part,wide,mode,false);
+  const {maximum,space,lock,lockMask}=config;
+  const {memory,epochAddress,tagOffset,codeVersion:version,page,codeCurrent,mappingEpoch}=space;
+  const env={memory,version,page,tagOffset,epochAddress,codeCurrent,mappingEpoch,
+    lowPages:wide?0n:space.lowPages?.()??0n};
+  bindEngine(Compiler.execution(module),env,{frame:0n,shared:VERSIONED_LOCKS});
+  env.leaseTags.value=mode==="exclusive"?tagOffset:0;
+  const frame=new BigUint64Array(memory.buffer,0,FRAME_BYTES/8);
+  frame[LOCK]=lock;
+  frame[LOCK+1]=lockMask;
+  function reset(snapshot) {
+    frame.set(snapshot.before);
+    for (let i=0;i<pages.length;i++) pages[i].set(snapshot.pages[i].initial);
+  }
+  return {env,frame,pages,reset,maximum,epoch:space.epoch()};
+}
+
+function standalone(module,part,wide,mode,{name,bindings}) {
+  const data=directMemory(module,part,wide,mode);
+  const {env,epoch,maximum}=data;
+  const driver=bindings.length>1 && pairDriver(maximum,bindings);
+  const start=now();
+  const [first,second]=bindings.map(body=>new WebAssembly.Instance(body.module,{env}).exports.f);
+  const f=driver?new WebAssembly.Instance(driver,{env:{memory:env.memory,first,second}}).exports.f:first;
+  const base=bindings[0].base;
+  return {...data,name,installMs:now()-start,run:budget=>f(0n,base,epoch,0n,budget)};
+}
+
+function dispatched(module,part,wide,desc,mode,id) {
+  const start=now();
+  const cpu=bind(module,part,wide,id,desc,false,mode);
+  const preloadMs=now()-start;
+  return {...cpu.cycle,name:id.name+"Dispatch",work:cpu.work,preloadMs};
+}
+
+function median(xs) {
+  const sorted=xs.toSorted((a,b)=>a-b);
+  return (sorted[(xs.length-1)>>1]+sorted[xs.length>>1])/2;
+}
+export function summary(xs) {
+  const middle=median(xs);
+  return {median:middle,mad:median(xs.map(x=>Math.abs(x-middle)))};
+}
+
+// Exact reverse pairs balance first/last position and direction. Results
+// are consumed and validated after every timed call, including the first.
+export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
+  const work=windows.reduce((n,w)=>n+w.lengths.length,0);
+  function measure(row,count) {
+    let ms=0;
+    for (let pass=0;pass<count;pass++) for (const window of windows) {
+      row.reset(window);
+      const budget=window.budget;
+      const start=now();
+      const retired=row.run(budget);
+      ms+=now()-start;
+      sameState({retired,frame:row.frame,pages:row.pages},window.expected,row.name+" @"+window.entry);
+    }
+    return ms*1e6/(work*count);
+  }
+  const data=rows.map((item,i)=>{
+    const row=typeof item==="function" ? (rows[i]=item()) : item;
+    const firstNs=measure(row,1);
+    if (warmup) measure(row,warmup);
+    return {mode:row.name,firstNs,installMs:row.installMs,preloadMs:row.preloadMs,
+      compiled:row.work?.(),ns:[]};
+  });
+  const orders=[];
+  for (let round=0;round<rounds;round++) {
+    const order=rows.map((_,i)=>(i+(round>>1))%rows.length);
+    if (round%2) order.reverse();
+    for (const i of order) data[i].ns.push(measure(rows[i],repeats));
+    orders.push(order);
+  }
+  for (const [i,result] of data.entries()) {
+    check(rows[i].work?.()===result.compiled,"Work submitted during timing");
+    if (rounds) Object.assign(result,summary(result.ns));
+  }
+  return {trips:work,orders,timings:data};
+}
+
+export function benchCycles(module,sample,{groups,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
+  extra,save}={}) {
+  check(["exclusive","shared","checked"].includes(mode),"Invalid memory policy");
+  check(Number.isSafeInteger(rounds) && rounds>=0 && rounds<=10000 &&
+    [repeats,warmup].every(x=>Number.isSafeInteger(x) && x>=0 && x<=100000) && repeats>0,"Invalid repeat count");
+  check(Array.isArray(lengths) && lengths.length && lengths.every(n=>Number.isSafeInteger(n)&&n>=1&&n<=512),
+    "Supply recorded instruction lengths");
+  const {parts,wide}=decodeRecording(sample);
+  check(parts.length===1 && (!groups || !wide),"Expected one uninterrupted interval");
+  const [part]=parts,desc=describePart(part,wide);
+  const reference=bind(module,part,wide,-1,desc,false,mode);
+  const plan=prepare(module,part,wide,desc,mode,reference.maximum,groups,lengths,limit);
+  const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
+  const windows=snapshots(reference,part,ranges);
+  const context={module,part,wide,mode,head,site,windows,save,plan};
+  const additional=extra?.(context)??[];
+  save?.(plan.wasm);
+  const rows=[...variants.map(id=>standalone(module,part,wide,mode,id)),...additional,
+    ...variants.map(id=>()=>dispatched(module,part,wide,desc,mode,id))];
+  return {mode,wide,head:head.toString(16),site:site.toString(16),counts,ranges,tier1,tier2,fixed,identical,
+    instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
+    ...compareCycles(rows,windows,{rounds,repeats,warmup})};
+}

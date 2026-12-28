@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: MIT
+import {readFileSync,writeFileSync,mkdirSync} from "node:fs";
+import {parseArgs} from "node:util";
+import {join} from "node:path";
+import {recordingCompiler} from "./replay-pulmu.mjs";
+import {loopEntries} from "../pulmu/bench/call-loop.mjs";
+import {benchCycles} from "../pulmu/bench/cycle.mjs";
+
+const {values,positionals}=parseArgs({allowPositionals:true,options:{
+  ...Object.fromEntries(["runtime","loop-profile","call-loop","lengths","limit","memory","rounds",
+    "repeats","warmup","out","save-wasm"].map(key=>[key,{type:"string"}])),help:{type:"boolean"},
+}});
+if (values.help) {
+  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR --lengths N[,N...] "+
+    "[--loop-profile FILE --call-loop HEAD,SITE] [--limit TRIPS] [--memory exclusive|shared|checked] "+
+    "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--save-wasm NEW_DIR] RECORDING\n"+
+    "Without a loop profile, train the path on one Tier 1 pass. Times are ns per complete cycle.\n"+
+    "Keep recordings and generated modules private.");
+} else {
+  if (!values.runtime || positionals.length!==1) throw Error("Supply a runtime and one recording");
+  const read=file=>JSON.parse(readFileSync(file,"utf8"));
+  const {module,sha256}=recordingCompiler(values.runtime);
+  let groups;
+  if (values["loop-profile"] || values["call-loop"]) {
+    const pcs=values["call-loop"]?.split(",");
+    if (pcs?.length!==2 || !values["loop-profile"]) throw Error("Expected --loop-profile and --call-loop HEAD,SITE");
+    groups=loopEntries(read(values["loop-profile"]).entries,...pcs.map(BigInt));
+  }
+  const options={groups,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
+  for (const key of ["rounds","repeats","warmup","limit"]) if (values[key]!==undefined)
+    options[key]=Number(values[key]);
+  const dir=values["save-wasm"];
+  if (dir) {
+    mkdirSync(dir);
+    options.save=modules=>{
+      for (const [name,bytes] of Object.entries(modules))
+        writeFileSync(join(dir,name+".wasm"),bytes,{flag:"wx"});
+    };
+  }
+  const result=benchCycles(module,read(positionals[0]),options);
+  const json=JSON.stringify({sha256,engine:process.versions.v8,arch:process.arch,
+    options:{...options,groups:undefined},...result},null,2)+"\n";
+  if (values.out) writeFileSync(values.out,json);
+  else process.stdout.write(json);
+}
