@@ -266,6 +266,9 @@ export type PulmuEvent = {group:number; pid:number} & (
        /** D3D9 or OpenAL calls. The measured service spans are
         * contained in the worker waits, including synchronous replies. */
        commands?:{command:number;param?:number;calls:number;ms:number;serviceCalls:number;serviceMs:number}[];
+       /** Process-wide position and velocity FIFO. Read one snapshot per process. */
+       updates?:{submitted:number;completed:number;signals:number;batches:number;
+         queueUs:number;maxUs:number;serviceUs:number};
        /** Wine object service time and completed waits on the broker clock. */
        broker?:{immediate:number;deferred:number;serviceMs:number;pendingMs:number;resumeMs:number;
          wakes:{source:string;calls:number;ms:number;maxMs:number}[]}
