@@ -333,6 +333,7 @@ fn Code::loop_budget(
 fn Code::loop_edge(
   c : Code,
   edge : @ir.LoopEdge,
+  ordinal : Int32,
   pc : UInt64,
   depth : Int32,
   epoch_address : UInt64,
@@ -362,7 +363,23 @@ fn Code::loop_edge(
     c.with_index(0x0c, depth + 1)
     c.op(0x0b)
   }
-  c.check_transition(base, Some(edge.expected), epoch_address, depth)
+  if c.range_scans > 0 && c.epoch_global && edge.expected - base >= 4096UL {
+    // A failed poll inside the scan has already accepted every earlier
+    // crossing. Rechecking those here could stop one block too early.
+    c.get(RANGE_FAILED)
+    c.raw(b"\x50\x04\x40")
+    c.check_transition(base, Some(edge.expected), epoch_address, depth + 1)
+    c.op(0x05)
+    c.get(RANGE_FAILED)
+    c.lit(ordinal.to_uint64())
+    c.raw(b"\x51\x04\x40")
+    c.lit(9UL)
+    c.set(STOP)
+    c.with_index(0x0c, depth + 2)
+    c.raw(b"\x0b\x0b")
+  } else {
+    c.check_transition(base, Some(edge.expected), epoch_address, depth)
+  }
   if again {
     if indexed {
       c.lit(0UL)

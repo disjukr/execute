@@ -292,7 +292,7 @@ pub fn optimize_region(
     None
   }
   let cursor = if scan_range {
-    graph.counted_range(blocks, edges)
+    graph.counted_range(blocks, edges, guards=Some(guards))
   } else {
     None
   }

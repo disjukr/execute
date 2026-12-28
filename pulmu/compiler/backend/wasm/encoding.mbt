@@ -57,6 +57,7 @@ priv struct Code {
   lease_calls : Array[Int32]
   move_calls : Array[(Int32, Int32)]
   mut range_reads : Int32
+  mut range_scans : Int32
   mut outline : Bool
 }
 
@@ -135,6 +136,7 @@ fn Code::new(
     lease_calls: [],
     move_calls: [],
     range_reads: 0,
+    range_scans: 0,
     outline: false,
   }
 }

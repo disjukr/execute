@@ -2049,6 +2049,7 @@ pub fn emit(
       block.successors.all(to => labels.contains(to))) {
       c.loop_edge(
         edges[index],
+        index + 1,
         block.pc,
         depth,
         epoch_address,
@@ -2263,6 +2264,7 @@ pub fn emit(
     mark(91, profiled_sections)
     mark(92, profiled_checks_saved)
     mark(106, c.range_reads)
+    mark(107, c.range_scans)
     mark(93, single_groups)
     mark(94, single_steps)
     mark(95, single_reads)

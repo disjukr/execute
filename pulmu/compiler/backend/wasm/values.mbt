@@ -139,7 +139,10 @@ const RANGE_ROOM : Int32 = READ_COPY + @optimize.REGION_COPIES
 const RANGE_ADDRESS : Int32 = RANGE_ROOM + 1
 
 ///|
-const VALUE : Int32 = RANGE_ADDRESS + 1
+const RANGE_FAILED : Int32 = RANGE_ADDRESS + 1
+
+///|
+const VALUE : Int32 = RANGE_FAILED + 1
 
 ///|
 fn Code::value(self : Code, id : Int32) -> Unit {

@@ -75,6 +75,70 @@ fn Code::open_range(
 }
 
 ///|
+fn Code::range_next(c : Code, stride : Int32) -> Unit {
+  c.get(RANGE_ADDRESS)
+  c.lit(stride.to_int64().reinterpret_as_uint64())
+  c.op(0x7c)
+  c.set(RANGE_ADDRESS)
+  c.get(RANGE_ROOM)
+  c.lit(stride.abs().to_uint64())
+  c.op(0x7d)
+  c.set(RANGE_ROOM)
+}
+
+///|
+/// Consume a prefix with no observable exit. Reserve one entire trip
+/// for the ordinary path. Its first load has already occurred and is
+/// passed directly to that path, including on a side exit or stale code.
+fn Code::scan_range(
+  c : Code,
+  plan : @optimize.RegionRange,
+  run : @optimize.RangeScan,
+) -> Unit {
+  let saved = c.constants
+  let stack = c.stack
+  c.constants = Some(run.body.nodes)
+  c.stack = None
+  c.raw(b"\x02\x40\x03\x40")
+  c.get(RANGE_ADDRESS)
+  c.mem([0x31, 0x33, 0x35, 0x29][plan.width.ctz()], 0, 0)
+  c.set(PARAM)
+  c.get(FUEL)
+  c.lit((2 * run.fuel).to_uint64())
+  c.op(0x54)
+  c.get(RANGE_ROOM)
+  c.lit(plan.stride.abs().to_uint64())
+  c.raw(b"\x58\x72\x0d\x01")
+  for i, n in run.body.nodes {
+    if !(n is (Literal(_) | CodeAddress(_))) {
+      let id = @ir.SLOTS + i
+      c.node(n, 0, id)
+      c.set(c.slot(id))
+    }
+  }
+  c.value(run.leave)
+  c.raw(b"\x50\x45\x0d\x01")
+  // Every branch matched. Check the same crossings, in order. If
+  // code changes, remember exactly which edge has to stop the guest.
+  for ordinal in run.polls {
+    c.raw(b"\x23\x00\xfe\x11\x03\x00")
+    c.get(EPOCH)
+    c.raw(b"\x52\x04\x40")
+    c.lit(ordinal.to_uint64())
+    c.set(RANGE_FAILED)
+    c.raw(b"\x0c\x02\x0b")
+  }
+  c.assign(run.body.writes)
+  c.retire(run.fuel)
+  c.range_next(plan.stride)
+  c.raw(b"\x0c\x00\x0b\x0b")
+  c.constants = saved
+  c.stack = stack
+  c.get(PARAM)
+  c.range_scans += 1
+}
+
+///|
 /// Each completed trip consumes exactly one slot. Nothing assumes
 /// that the guest's end comparison will allow another trip. On a
 /// revoked lease or an exhausted page resume the original address
@@ -95,17 +159,14 @@ fn Code::range_read(
   c.get(RANGE_ROOM)
   c.lit(0UL)
   c.raw(b"\x57\x72\x0d\x00")
-  c.get(RANGE_ADDRESS)
-  c.mem([0x31, 0x33, 0x35, 0x29][plan.width.ctz()], 0, 0)
+  if plan.scan is Some(run) && (run.polls.is_empty() || c.epoch_global) {
+    c.scan_range(plan, run)
+  } else {
+    c.get(RANGE_ADDRESS)
+    c.mem([0x31, 0x33, 0x35, 0x29][plan.width.ctz()], 0, 0)
+  }
   c.set(c.slot(plan.pointer + 1))
-  c.get(RANGE_ADDRESS)
-  c.lit(plan.stride.to_int64().reinterpret_as_uint64())
-  c.op(0x7c)
-  c.set(RANGE_ADDRESS)
-  c.get(RANGE_ROOM)
-  c.lit(plan.stride.abs().to_uint64())
-  c.op(0x7d)
-  c.set(RANGE_ROOM)
+  c.range_next(plan.stride)
   c.raw(b"\x0c\x01\x0b")
   c.lit(0UL)
   c.set(RANGE_ROOM)
@@ -115,7 +176,14 @@ fn Code::range_read(
       c.set(c.slot(@ir.SLOTS + i))
     }
   }
-  c.move_call(a, plan.width, None, plan.pointer + 1, depth + 1)
+  if c.outline {
+    c.move_call(a, plan.width, None, plan.pointer + 1, depth + 1)
+  } else {
+    c.node(s.nodes[check], depth + 1, plan.pointer)
+    c.set(c.slot(plan.pointer))
+    c.sample_load(plan.pointer, 0, plan.width)
+    c.set(c.slot(plan.pointer + 1))
+  }
   c.op(0x0b)
   c.range_reads += 1
   check + 2
