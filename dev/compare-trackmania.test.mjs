@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {checkTrackMania,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
+import {checkTrackMania,compareStartup,compareTrackMania,compareTrackManiaViews} from "./compare-trackmania.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs} from "./trackmania-solo.mjs";
 
@@ -21,6 +21,53 @@ function fixture(mode,gap) {
     drive:{frames:161,elapsedMs:160*gap,steeringFrames:inputs.map(s=>s.frame),inputs,
       steeringTicks:inputs.map(s=>99+s.frame),width:1264,height:805,simulation:{...driveSimulation(samples,false),phaseMs:2,adjustment:0}}};
 }
+
+test("startup squares use one game and build, verified inputs and round-local differences",()=>{
+  const reference=JSON.parse(readFileSync(new URL("./fixtures/trackmania-a01.json",import.meta.url)));
+  const modes=["worker","promote","reuse-profile","reuse-tier1","reuse-tier2"];
+  const rows=Array.from({length:25},(_,i)=>{
+    const round=Math.floor(i/5),k=(round+[0,1,4,2,3][i%5])%5;
+    const mode=modes[k],report=fixture(mode,200+round*7-k);
+    report.sha256=reference.executable;
+    report.systemConfigSha256=reference.settings;
+    report.probe.promotions=mode!=="worker";
+    if (mode.startsWith("reuse-")) Object.assign(report.engine,{seed:"6".repeat(64),studySha256:"7".repeat(64)});
+    for (const [j,sample] of report.drive.simulation.samples.entries()) {
+      sample.speed=reference.speed[j];
+      sample.distance=reference.distance[j];
+    }
+    return report;
+  });
+  const result=compareStartup(rows);
+  assert.equal(result.rounds,5);
+  assert.equal(result.predecessorsBalanced,false);
+  assert.equal(result.pairs[2].metrics.wallMs.difference.median,-160);
+  assert.equal(result.pairs[5].metrics.wallMs.winsB,5);
+  assert.throws(()=>compareStartup(rows.slice(0,20)),/whole five/);
+  assert.throws(()=>compareStartup([...rows,...rows]),/Expected|Duplicate/);
+  rows[8].engine.sha256="9".repeat(64);
+  assert.throws(()=>compareStartup(rows),/configuration/);
+});
+
+test("startup comparisons reject training, changing seeds and switched instrumentation",()=>{
+  function run(mode,gap) {
+    const r=fixture(mode,gap);
+    r.probe.promotions=true;
+    r.engine.seed="5".repeat(64);
+    r.engine.studySha256="7".repeat(64);
+    return r;
+  }
+  const a=run("reuse-profile",125), b=run("reuse-tier2",120);
+  assert.equal(compareTrackMania([a,b]).engines[0].seed,a.engine.seed);
+  assert.throws(()=>compareTrackMania([a,run("learn",100)]),/training/);
+  const next=run("reuse-tier2",118);
+  next.engine.studySha256="9".repeat(64);
+  assert.throws(()=>compareTrackMania([a,b,next,run("reuse-profile",129)]),/stable builds/);
+  b.engine.seed="6".repeat(64);
+  assert.throws(()=>compareTrackMania([a,b]),/same frozen seed/);
+  delete b.engine.seed;
+  assert.throws(()=>compareTrackMania([a,b]),/needs a frozen startup seed/);
+});
 
 test("A01 pairs use launch order, recompute frame times and separate within-build drift",()=>{
   const reports=[fixture("tier0",400),fixture("worker",200),fixture("worker",240),fixture("tier0",300)];

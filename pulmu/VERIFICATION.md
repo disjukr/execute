@@ -69,6 +69,21 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --page-loop 0xec4c50 --lengths 155 
 - x64 Node와 WABT에서 `node dev/profile-pulmu-cycle.mjs NEW_DIR --targets tier2,fixed,stereo --ms 12000 -- --runtime DIR --page-loop 0xec4c50 --lengths 155 --calculation stereo STEREO.json`으로 코드와 PC 표본을 얻는다. 첫 인수는 새 디렉터리이고 `--` 뒤의 옵션은 순환 비교와 같다. `--rounds`, `--warmup`, `--save-wasm`, `--out`은 진단 도구가 지정한다.
 - `wasm/`에 검증한 모듈을 보존하고 실행 복사본에 함수 이름만 추가한다. `proof.json`의 해시로 원본을 대조한다. 시계와 입력 복원 비용이 표본을 가리지 않도록 128회씩 묶어 이전에 달라진 바이트와 전체 레지스터를 매번 복원한다. 매 호출 완료량, 최초 및 묶음 종료 시 프레임·전체 페이지를 검사한다. `v8.txt`와 `profile.log`에서 같은 주소·이름의 컴파일을 찾는다. `report.json`의 `covered`는 최적화 본문 안에서 직접 PC 표본을 얻은 기본 블록의 합이다. 표본이 부족한 블록이나 헬퍼 내부의 시간을 포함하지 않는다. `stackReads`와 `stackWrites`는 프레임 포인터 아래의 실제 접근을 센다. 일부가 컴파일러의 임시 저장소일 수 있다. `explicitBounds`는 V8 x64의 16GiB 경계 상수 비교만 세며 보호된 메모리 접근은 따로 센다. 진단 세션의 소요 시간은 성능 수치로 사용하지 않는다. 로그는 로컬에만 보관한다.
 
+## 시작 구간의 프로필과 코드 재사용
+
+[실험 도구](../dev/pulmu-reuse.mjs)는 빌드 결과를 메모리에서만 수정한다. 선행 실행은 프로필과 함께 실제 컴파일에 쓰인 코드 바이트와 Wasm을 **로컬 전용** PLM4 팩에 담는다. 게임과 DLL의 코드가 포함되므로 공유·커밋하지 않는다. 직접 생성하고 신뢰하는 디렉터리만 지정한다. 해시는 파일 변조를 인증하는 서명이 아니다.
+
+```sh
+node dev/bench-helltaker.mjs --engine seed=learn=DIR --trace-pulmu --out build/ht-train
+node dev/bench-helltaker.mjs --engine base=worker=DIR --engine cold=promote=DIR --engine history=reuse-profile=DIR --engine one=reuse-tier1=DIR --engine two=reuse-tier2=DIR --reuse-from build/ht-train/round-1/engine-seed/reuse --measure 3 --rounds 5 --out build/ht-start
+```
+
+- `DIR`은 동일한 테스트 런타임이다. 트랙매니아는 기존 A01 고정 주행 명령에 `--tm-engine learn --trace-pulmu --out build/tm-train`을 적용한다. 다음 실행은 `--tm-engine worker`, `promote`와 세 재사용 모드 각각에 독립 출력 디렉터리를 사용한다. 재사용할 때만 `--reuse-from build/tm-train/reuse`를 추가한다. 모든 실행은 별도 Chrome 프로필에서 시작한다. 측정 라운드마다 순서를 바꾸고 고정 조향과 속도·거리를 다시 검증한다.
+- `worker`는 비동기 Tier 1, `promote`는 새 프로필의 자동 승급이다. 나머지 세 조건은 동일한 승급 정책에 같은 선행 기록을 제공한다. `reuse-profile`은 프로필만 읽는다. `reuse-tier1`과 `reuse-tier2`는 차례로 Tier 1과 Tier 2의 실제 요청에 응답할 수 있는 팩을 추가한다. 기본 제공 Tier 3 팩은 모든 조건에서 끈다. 컴파일러 큐, 설치·이탈과 최초 실행은 남아 있다. 기존 실행과 코드 키·페이지·진입점이 맞아야 재사용한다. 로컬 용량이나 영속화 정책을 결정하는 제품 경로에는 연결하지 않았다.
+- 상세 추적은 별도 실행한다. `node dev/report-pulmu-reuse.mjs DIR...`에 해당 실행의 `reuse.json`을 담은 디렉터리들을 넘긴다. 헬테이커 첫 퍼즐과 A01 첫 이동에서 선행 기록과 조회를 마감한다. 실제 읽기·SHA-256·압축 해제·인덱스 구성은 팩당 한 번, 준비된 모듈 재요청은 호출별로 센다. 진단에서만 복제되는 모듈에 번호를 붙여 설치와 첫 유효 명령을 연결한다. 스레드별 상세 행은 마지막 관측까지이므로 미사용량은 상한이다. 프로필 조회와 팩 대기는 겹친다. 컴파일 합계와 스레드 시간을 시작 경과 시간에서 빼지 않는다.
+- A01 시간 비교에는 `node dev/compare-trackmania.mjs --startup REPORT...`로 `tm.json`들을 실제 실행 순서대로 넘긴다. 한 라운드에 다섯 조건을 각각 한 번 실행한다. 위 명령의 순서로 `worker, promote, reuse-profile, reuse-tier1, reuse-tier2`에 0부터 번호를 붙인다. 첫 라운드는 0·1·4·2·3이고 이후 번호를 5로 나눈 나머지로 한 칸씩 옮긴다. 다섯 라운드로 실행 위치를 균형 있게 맞춘다. 열 라운드라면 여섯 번째부터 각 라운드의 순서를 뒤집어 직전 실행 영향도 균형을 맞춘다. 게임·설정·빌드·모드별 계측 코드·훈련 팩 식별자, 조향·고정 시점별 속도와 거리, 종료를 검사하고 같은 라운드의 결과끼리 비교한다.
+
+
 ## 원본에 포함된 동작
 
 원본 파일은 `src/x64`를 기준으로 표시한다. 공통 모듈은 [빌드 코드](runtime/dispatch/build.mjs)에서 생성한다. 실행 중 이전 인터프리터를 호출하지 않는다.

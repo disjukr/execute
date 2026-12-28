@@ -2,7 +2,7 @@
 // Compare independent, uninstrumented round trips in actual launch order.
 import {readFileSync} from "node:fs";
 import {isDeepStrictEqual} from "node:util";
-import {cpuModes,promotionPolicy} from "./bench-cpu.mjs";
+import {cpuModes,launchOrder,promotionPolicy} from "./bench-cpu.mjs";
 import {driveSimulation} from "./trackmania-clock.mjs";
 import {fixedInputs,frameGaps} from "./trackmania-solo.mjs";
 
@@ -50,6 +50,9 @@ function verify(report,index,purpose="timing",learning=false) {
   const {medianMs,p90Ms,worstMs}=frameGaps(samples.map(s=>s.presented));
   const signature={executable:report.sha256,settings:report.systemConfigSha256,
     fonts:report.localFonts,compiler:report.localCompiler,inputs};
+  const reuse=engine.mode.startsWith("reuse-");
+  if (reuse) check(digest.test(engine.seed) && digest.test(engine.studySha256),"needs a frozen startup seed and harness");
+  if (engine.mode==="learn") check(purpose==="reference","cannot use training for timings");
   const replay=engine.mode==="profile" || engine.mode==="profile-aot";
   if (replay) {
     const h=report.history;
@@ -87,7 +90,8 @@ function verify(report,index,purpose="timing",learning=false) {
     metrics.inputFrameMs=median(delays);
     metrics.inputFrameP90Ms=delays[Math.ceil(delays.length*0.9)-1];
   }
-  return {cpu:{mode:engine.mode,sha256:engine.sha256},signature,metrics,samples,rate:sim.rate};
+  return {cpu:{mode:engine.mode,sha256:engine.sha256,
+    ...(reuse && {seed:engine.seed,studySha256:engine.studySha256})},signature,metrics,samples,rate:sim.rate};
 }
 
 // These are the rounded HUD values from two independent JIT runs per
@@ -219,10 +223,52 @@ export function compareTrackManiaViews(reports) {
   });
 }
 
+// Five variants in the same order as the puzzle benchmark. Keep pairs
+// within a round, including profile vs fresh promotion and each extra
+// tier vs its predecessor. An odd square balances positions. A reversed
+// second square balances predecessor effects.
+export function compareStartup(reports) {
+  const modes=["worker","promote","reuse-profile","reuse-tier1","reuse-tier2"];
+  const n=modes.length,rounds=reports.length/n;
+  if (!rounds || rounds%n) throw Error("Supply whole five-round startup squares in launch order");
+  const runs=new Map(modes.map(m=>[m,[]])),seen=new Set();
+  let signature,build,seed;
+  for (const [i,report] of reports.entries()) {
+    const run=verify(report,i);
+    if (checkTrackMania(report,i).changed) throw Error("A01 startup differs from the fixed HUD reference");
+    const mode=launchOrder(modes,Math.floor(i/n))[i%n];
+    const {cpu,metrics}=run;
+    if (cpu.mode!==mode) throw Error("Expected "+mode+" at launch "+(i+1));
+    signature??=run.signature;
+    build??=cpu.sha256;
+    if (cpu.seed) seed??=cpu.seed;
+    const group=runs.get(mode);
+    if (!isDeepStrictEqual(signature,run.signature) || build!==cpu.sha256 || (cpu.seed && cpu.seed!==seed) ||
+        (group.length && !isDeepStrictEqual(cpu,group[0].cpu))) throw Error("Startup configuration changed");
+    const id=JSON.stringify([report.stages,metrics,run.samples.map(s=>s.presented)]);
+    if (seen.has(id)) throw Error("Duplicate startup observation");
+    seen.add(id);
+    group.push(run);
+  }
+  const pairs=[];
+  for (const [i,j] of [[0,1],[1,2],[2,3],[3,4],[1,4],[0,4]]) {
+    const a=runs.get(modes[i]),b=runs.get(modes[j]),metrics={};
+    for (const key of Object.keys(a[0].metrics))
+      if ([...a,...b].every(r=>Number.isFinite(r.metrics[key])))
+        metrics[key]=compareMetric(a.map((row,k)=>[row.metrics[key],b[k].metrics[key]]));
+    pairs.push({from:modes[i],to:modes[j],metrics,
+      rates:[a,b].map(group=>describe(group.map(r=>r.rate))),
+      fpsPercent:describe(a.map((row,k)=>(b[k].rate/row.rate-1)*100))});
+  }
+  return {signature,build,seed,rounds,predecessorsBalanced:rounds%(2*n)===0,pairs};
+}
+
 export function compareTrackMania(reports) {
   if (!reports.length || reports.length%2) throw Error("Supply complete A01 pairs in launch order");
   const runs=reports.map((report,i)=>verify(report,i)),a=[],b=[],pairs=[];
   const engines=runs.slice(0,2).map(r=>r.cpu);
+  if (engines.every(e=>e.seed) && engines[0].seed!==engines[1].seed)
+    throw Error("Startup reuse requires the same frozen seed");
   if (isDeepStrictEqual(...engines)) throw Error("The first pair must identify two different engines or builds");
   const records=new Set();
   for (let i=0;i<runs.length;i++) {
@@ -256,11 +302,12 @@ if (import.meta.main) {
   const paths=process.argv.slice(2);
   const check=paths[0]==="--check-reference";
   const views=paths[0]==="--compare-views";
-  if (check || views) paths.shift();
+  const startup=paths[0]==="--startup";
+  if (check || views || startup) paths.shift();
   if (!paths.length) throw Error("Supply a fixed A01 report");
   const reports=paths.map(p=>JSON.parse(readFileSync(p,"utf8")));
   const result=views ? compareTrackManiaViews(reports) : check ? reports.map(checkTrackMania) :
-    compareTrackMania(reports);
+    startup ? compareStartup(reports) : compareTrackMania(reports);
   console.log(JSON.stringify(result,null,2));
   if ((check || views) && result.some(r=>r.changed || r.views?.changed ||
     (views && (r.hud.speed.changed || r.hud.distance.changed)))) process.exitCode=1;
