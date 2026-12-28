@@ -275,6 +275,19 @@ function dispatched(module,part,wide,desc,mode,id) {
   return {...cpu.cycle,name:id.name+"Dispatch",work:cpu.work,preloadMs};
 }
 
+
+// Tracing changes the adapter code path. Check the actual owner and
+// retirement separately, after the last clock sample.
+function audit(module,part,wide,desc,mode,id,windows) {
+  const cpu=bind(module,part,wide,id,desc,true,mode);
+  for (const w of windows) cpu.window(w,w.budget,w.expected,1);
+  const {calls,jit,tier2,repairs}=cpu.metrics();
+  const count=windows.reduce((n,w)=>n+Number(w.budget),0);
+  check(jit===count && tier2===(id.name==="tier1"?0:count) && repairs===0,
+    "Dispatcher did not use the prepared "+id.name+" throughout the selected window");
+  return {mode:id.name,calls,jit,tier2,repairs};
+}
+
 function median(xs) {
   const sorted=xs.toSorted((a,b)=>a-b);
   return (sorted[(xs.length-1)>>1]+sorted[xs.length>>1])/2;
@@ -342,6 +355,7 @@ export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusi
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
   const windows=snapshots(reference,part,ranges);
   check(mode!=="exclusive" || windows.every(w=>w.budget<=50000n),"Window exceeds exclusive lease budget");
+  for (const id of variants) id.seed=windows[0];
   const context={module,part,wide,mode,head,site,windows,save,plan};
   const additional=extra?.(context)??[];
   save?.(plan.wasm);
@@ -349,5 +363,6 @@ export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusi
     ...variants.map(id=>()=>dispatched(module,part,wide,desc,mode,id))];
   return {mode,wide,head:head.toString(16),site:site.toString(16),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
-    ...compareCycles(rows,windows,{rounds,repeats,warmup})};
+    ...compareCycles(rows,windows,{rounds,repeats,warmup}),
+    audit:variants.map(id=>audit(module,part,wide,desc,mode,id,windows))};
 }

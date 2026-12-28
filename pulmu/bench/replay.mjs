@@ -200,6 +200,9 @@ export function bind(module, part, wide, id, desc, trace, mode="checked", observ
   }
   // Touch every recorded code page before using a multi-page body.
   // Exclude this preparation pass from all steady state counters.
+  // A locally compiled prefix may already cover a later loop head.
+  // Claim the supplied cycle binding first on its own reference state.
+  if (prepared && id.seed) window(id.seed,id.seed.budget,id.seed.expected,1);
   if (prepared) path(true);
   function transfers() {
     const rows = cpu.profile();
