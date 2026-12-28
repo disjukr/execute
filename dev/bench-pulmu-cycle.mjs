@@ -12,15 +12,15 @@ import {physicalWidths} from "../pulmu/bench/widths.mjs";
 import {decompose} from "../pulmu/bench/costs.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
-  ...Object.fromEntries(["runtime","compare-runtime","loop-profile","call-loop","page-loop","lengths","limit","memory","rounds",
+  ...Object.fromEntries(["runtime","compare-runtime","loop-profile","call-loop","page-loop","page-call","lengths","limit","memory","rounds",
     "repeats","warmup","out","save-wasm","calculation","native","profile-v8","v8-ms"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
   widths:{type:"boolean"},boundaries:{type:"boolean"},help:{type:"boolean"},
 }});
 if (values.help) {
   console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] --lengths N[,N...] "+
-    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD] [--calculation plane|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
+    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD | --page-call HEAD,RET] [--calculation plane|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--save-wasm NEW_DIR] RECORDING\n"+
-    "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle.\n"+
+    "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
     "Keep recordings and generated modules private.");
 } else {
   if (!values.runtime || positionals.length!==1) throw Error("Supply a runtime and one recording");
@@ -37,6 +37,11 @@ if (values.help) {
   for (const key of ["rounds","repeats","warmup","limit"]) if (values[key]!==undefined)
     options[key]=Number(values[key]);
   if (values["page-loop"]!==undefined) options.pageLoop=BigInt(values["page-loop"]);
+  if (values["page-call"]!==undefined) {
+    if (values.calculation || values.boundaries || values.costs)
+      throw Error("The selected comparison requires a cycle");
+    options.pageCall=values["page-call"].split(",").map(BigInt);
+  }
   if ([values.boundaries,values.costs,values.widths].filter(Boolean).length>1)
     throw Error("Choose one comparison");
   if (values.widths) options.costs=physicalWidths;
@@ -64,7 +69,7 @@ if (values.help) {
   }
   const result=benchCycles(module,read(positionals[0]),options);
   const json=JSON.stringify({sha256,candidateSha256:candidate?.sha256,engine:process.versions.v8,arch:process.arch,
-    options:{...options,compare:undefined,costs:values.costs,boundaries:values.boundaries,widths:values.widths,groups:undefined,pageLoop:values["page-loop"],calculation:values.calculation},...result},null,2)+"\n";
+    options:{...options,compare:undefined,costs:values.costs,boundaries:values.boundaries,widths:values.widths,groups:undefined,pageLoop:values["page-loop"],pageCall:values["page-call"],calculation:values.calculation},...result},null,2)+"\n";
   if (values.out) writeFileSync(values.out,json);
   else process.stdout.write(json);
 }

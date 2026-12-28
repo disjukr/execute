@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Compare work between two visits to the same recorded PC. Keep the
+// Compare complete recorded cycles or leaf invocations. Keep the
 // reference, preparation, restoration and page comparisons off the clock.
 import {execFileSync} from "node:child_process";
 import {PC, STOP, LOCK, FRAME_BYTES} from "../runtime/js/flat.mjs";
@@ -18,12 +18,34 @@ function check(ok,reason) {
   if (!ok) throw Error(reason);
 }
 
-export function cycleRanges(part, route, lengths, limit=128) {
+// Include the complete callee, up to and including its own RET. Require
+// a CALL to the entry. Other incoming edges can have different stacks.
+// A nested call cancels the outer interval. Never time a prefix with the
+// return address or stack effects missing from the final comparison.
+function* leafTrips(part,events,head,site) {
+  let entry=-1;
+  for (const [i,type] of events) {
+    if (i>=part.retired) break;
+    if (type==="call" || type==="indirectCall") {
+      entry=part.pcs[i+1]===head?i+1:-1;
+    } else if (type==="return" || type==="system") {
+      if (entry>=0 && type==="return" && part.pcs[i]===site && i-entry<512)
+        yield {entry,length:i+1-entry};
+      entry=-1;
+    }
+  }
+}
+
+export function cycleRanges(part,route,lengths,limit=128) {
+  return selectedRanges(part,loopTrips(part,route),lengths,limit);
+}
+
+function selectedRanges(part,trips,lengths,limit) {
   check(Number.isSafeInteger(limit) && limit>0 && limit<=65536,"Invalid trip limit");
   const counts={},ranges=[];
   const inputs=[...part.inputs.keys()];
   let current;
-  for (const {entry,length} of loopTrips(part,route)) {
+  for (const {entry,length} of trips) {
     counts[length]=(counts[length]??0)+1;
     if (!lengths.includes(length) || inputs.some(at=>entry<at && at<=entry+length)) continue;
     if (current?.end!==entry || current.lengths.length===limit) {
@@ -36,7 +58,7 @@ export function cycleRanges(part, route, lengths, limit=128) {
   return {counts,ranges};
 }
 
-function snapshots(reference,part,ranges) {
+function snapshots(reference,part,ranges,leaf) {
   reference.path(true);
   const cursor=reference.cursor();
   let pos=-1, state;
@@ -53,7 +75,8 @@ function snapshots(reference,part,ranges) {
     const source=pages.map(page=>({initial:Buffer.from(page)}));
     const result=advance(end), budget=BigInt(end-entry);
     const expected={frame:result.frame.slice(),pages:result.pages.map(page=>Buffer.from(page)),retired:budget};
-    check(expected.frame[PC]===before[PC] && !expected.frame[STOP],"Not a complete cycle");
+    const next=leaf?(part.pcs[end]??part.after[PC]):before[PC];
+    check(expected.frame[PC]===next && !expected.frame[STOP],"Incomplete cycle or call");
     return {entry,end,lengths,before,pages:source,expected,budget};
   });
 }
@@ -137,24 +160,35 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit) {
 // A self-contained loop inside one executable page needs no observed
 // handoff. The fixed candidate exposes the head alone, so a cold exit
 // past the backedge returns to the ordinary dispatcher.
-function preparePage(module,part,wide,desc,maximum,head,lengths,limit) {
+function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret) {
   const base=baseOf(head), bytes=fetchWindow(part,base);
   check(bytes && part.map.get(base).immutable &&
     (bytes.length===4096 || part.map.get(base+4096n).immutable),"Expected immutable loop page");
-  const edge=desc.events.find(([i,type])=>type==="branch" && part.pcs[i+1]===head && part.pcs[i]>=head);
-  check(edge,"Missing backward branch to page loop");
-  const site=part.pcs[edge[0]];
-  const {ranges,counts}=cycleRanges(part,{head,site},lengths,limit);
+  let site=ret;
+  if (site===undefined) {
+    const edge=desc.events.find(([i,type])=>type==="branch" && part.pcs[i+1]===head && part.pcs[i]>=head);
+    check(edge,"Missing backward branch to page loop");
+    site=part.pcs[edge[0]];
+  }
+  const trips=ret===undefined?loopTrips(part,{head,site}):leafTrips(part,desc.events,head,site);
+  const {ranges,counts}=selectedRanges(part,trips,lengths,limit);
   check(ranges.length && ranges.every(r=>part.pcs.subarray(r.entry,r.end).every(pc=>baseOf(pc)===base)),
-    "No complete cycles within the requested page");
+    "No complete cycles or calls within the requested page");
+  const labels=new Set([head-base]);
+  if (ret!==undefined) {
+    const roots=desc.roots.get(base);
+    for (const {entry,end} of ranges) for (const pc of part.pcs.subarray(entry,end)) {
+      if (roots.has(pc)) labels.add(pc-base);
+    }
+  }
   const optimize=createPulmuOptimizer(module);
   function build(name) {
     const fixed=name==="fixed";
     const offset=Number(head-base);
     const result=optimize({tier:name==="tier1"?"tier1":"tier2",longMode:wide,shared:VERSIONED_LOCKS,
-      maximum,measure:true,bytes,entries:fixed?[head-base]:[offset],
+      maximum,measure:true,bytes,entries:fixed?[...labels]:[offset],
       ...(fixed && {windows:[{delta:0n,length:bytes.length}],edges:[],atomicEpoch:true})});
-    check(result.module && result.starts.includes(fixed?head-base:offset),"Cannot compile page loop");
+    check(result.module && result.starts.includes(fixed?head-base:offset),"Cannot compile page entry");
     const {module:body,wasmBytes:size,compileMs,metrics,wasm}=result;
     const artifact={...result,starts:result.starts.map(Number)};
     const prepare=()=>({promotions:false,observe(code,_wide,_max,offer,_shared,at) {
@@ -337,7 +371,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
   return {trips:work,orders,timings:data};
 }
 
-export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
+export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
   extra,costs,save,inspect,compare}={}) {
   check(!compare || (!costs && !inspect),"Compare code generators separately from diagnostic variants");
   check(["exclusive","shared","checked"].includes(mode),"Invalid memory policy");
@@ -349,14 +383,18 @@ export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusi
   check(parts.length===1 && (!groups || !wide),"Expected one uninterrupted interval");
   const [part]=parts,desc=describePart(part,wide);
   const reference=bind(module,part,wide,-1,desc,false,mode);
-  check(pageLoop===undefined || !groups && typeof pageLoop==="bigint" && pageLoop===BigInt.asUintN(wide?64:32,pageLoop),
-    "Supply one valid page loop address or call loop");
-  const build=compiler=>pageLoop===undefined?
+  const valid=pc=>typeof pc==="bigint" && pc===BigInt.asUintN(wide?64:32,pc);
+  check(pageCall===undefined || (Array.isArray(pageCall) && pageCall.length===2 &&
+    valid(pageCall[0]) && valid(pageCall[1]) && pageLoop===undefined && !groups),
+    "Supply one valid page call");
+  check(pageLoop===undefined || (!groups && valid(pageLoop)),"Supply one valid page loop");
+  const entry=pageCall?.[0]??pageLoop;
+  const build=compiler=>entry===undefined?
     prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit):
-    preparePage(compiler,part,wide,desc,reference.maximum,pageLoop,lengths,limit);
+    preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.[1]);
   const plan=build(module);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
-  const windows=snapshots(reference,part,ranges);
+  const windows=snapshots(reference,part,ranges,!!pageCall);
   check(mode!=="exclusive" || windows.every(w=>w.budget<=50000n),"Window exceeds exclusive lease budget");
   for (const id of variants) id.seed=windows[0];
   const context={module,part,wide,mode,desc,head,site,windows,save,plan};
