@@ -3,14 +3,15 @@ import {execFileSync} from "node:child_process";
 import {join} from "node:path";
 import {PageSpace, READ, WRITE} from "../runtime/js/paged.mjs";
 
-let adapter;
-function cachedLookup(memory, part, tags, locks, lookup) {
+let adapter,adapterBytes;
+function cachedLookup(memory, part, tags, locks, lookup, variant) {
   if (part.map.size>256) throw Error("Too many mappings for a recording");
-  adapter ??= new WebAssembly.Module(execFileSync("wat2wasm",[
+  adapterBytes ??= execFileSync("wat2wasm",[
     join(import.meta.dirname,"replay-cache.wat"),"--enable-memory64","--enable-threads",
     "--enable-tail-call","-o","-",
-  ]));
-  const {page,allow}=new WebAssembly.Instance(adapter,{env:{memory,tags:BigInt(tags),locks,lookup}}).exports;
+  ]);
+  const active=variant ? variant.adapter(adapterBytes) : (adapter??=new WebAssembly.Module(adapterBytes));
+  const {page,allow}=new WebAssembly.Instance(active,{env:{memory,tags:BigInt(tags),locks,lookup}}).exports;
   for(const [va,{cache}] of part.map) if (cache & 3) allow(va,BigInt(cache & 3));
   return page;
 }
@@ -18,13 +19,16 @@ function cachedLookup(memory, part, tags, locks, lookup) {
 // Leave the first 64 KiB for the CPU frame, translation tags and 256
 // versioned stripes. Reserve the optional 4 MiB index only for PE32.
 // Rebuild every host address. Guest aliases share one backing page.
-export function memoryFor(module, part, longMode, mode, trace) {
+export function memoryFor(module, part, longMode, mode, trace, variant) {
   const mappings = Array.from(part.map.values());
   const cached = mode !== "checked";
   const direct = cached && !longMode && mappings.some(m => m.cache === 7);
   const start = 65536 + (direct ? 4*1024*1024 : 0);
   const maximum = BigInt(start / 65536 + Math.ceil(part.pages.length / 16));
-  const memory = new WebAssembly.Memory({initial:maximum,maximum,shared:true,address:"i64"});
+  if (variant && maximum>=65536n) throw Error("Physical width replay needs a sub-4 GiB arena");
+  const memory = new WebAssembly.Memory(variant?.low ?
+    {initial:Number(maximum),maximum:Number(maximum),shared:true} :
+    {initial:maximum,maximum,shared:true,address:"i64"});
   const space = new PageSpace(module,memory);
   const physical = i => start + i * 4096;
   const pages = part.pages.map((_,i) => Buffer.from(memory.buffer,physical(i),4096));
@@ -48,7 +52,7 @@ export function memoryFor(module, part, longMode, mode, trace) {
       if (access === READ || access === WRITE) ++calls.walks;
       return page(va,access);
     };
-    space.page = cachedLookup(memory,part,space.tagOffset,config.lock,lookup);
+    space.page = cachedLookup(memory,part,space.tagOffset,config.lock,lookup,variant);
     if (low) space.lowPages = () => 65536n;
     // A single reader is eligible for the dispatcher's exclusive lease.
     // With two readers every access follows the synchronized path.

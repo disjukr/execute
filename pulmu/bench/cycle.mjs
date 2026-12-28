@@ -239,13 +239,13 @@ function leaseScope(engine,space) {
   };
 }
 
-export function directMemory(module,part,wide,mode) {
-  const {config,pages}=memoryFor(module,part,wide,mode,false);
+export function directMemory(module,part,wide,mode,variant) {
+  const {config,pages}=memoryFor(module,part,wide,mode,false,variant);
   const {maximum,space,lock,lockMask}=config;
   const {memory,epochAddress,tagOffset,codeVersion:version,page,codeCurrent,mappingEpoch}=space;
   const env={memory,version,page,tagOffset,epochAddress,codeCurrent,mappingEpoch,
     lowPages:wide?0n:space.lowPages?.()??0n};
-  const engine=bindEngine(Compiler.execution(module),env,{frame:0n,shared:VERSIONED_LOCKS});
+  const engine=bindEngine(variant?.execution??Compiler.execution(module),env,{frame:0n,shared:VERSIONED_LOCKS});
   const scope=mode==="exclusive"?leaseScope(engine,space):undefined;
   const frame=new BigUint64Array(memory.buffer,0,FRAME_BYTES/8);
   frame[LOCK]=lock;
@@ -362,7 +362,7 @@ export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusi
   const context={module,part,wide,mode,desc,head,site,windows,save,plan};
   const additional=extra?.(context)??[];
   save?.(plan.wasm);
-  const comparison=costs?.(context);
+  const comparison=costs?.(context,additional);
   const rows=comparison?[standalone(module,part,wide,mode,variants[2]),...additional,...comparison.rows]:
     [...variants.map(id=>standalone(module,part,wide,mode,id)),...additional,
     ...variants.map(id=>()=>dispatched(module,part,wide,desc,mode,id))];
