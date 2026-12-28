@@ -211,11 +211,12 @@ export function bind(module, part, wide, id, desc, trace, mode="checked", observ
   }
   const initial = prepared && trace ? {...cpu.counters(),...transfers()} : {};
   function metrics() {
-    const {calls,retired,tier2Retired,precompiledRetired,repairs} = cpu.counters();
+    const {calls,retired,tier2Retired,precompiledRetired,repairs,shortBudget,misses} = cpu.counters();
     if (prepared) {
       const {inputs,outputs} = transfers();
       return {mode:id.name,calls:Number(calls-initial.calls),jit:Number(retired-initial.retired),
         tier2:Number(tier2Retired-initial.tier2Retired),repairs:Number(repairs-initial.repairs),
+        shortBudget:Number(shortBudget-initial.shortBudget),misses:Number(misses-initial.misses),
         inputs:inputs-initial.inputs,outputs:outputs-initial.outputs,pathInstallMs};
     }
     return {...(worker && {mode:id.name,worker:{...worker.counters}}),

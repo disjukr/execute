@@ -6,15 +6,17 @@ import {recordingCompiler} from "./replay-pulmu.mjs";
 import {loopEntries} from "../pulmu/bench/call-loop.mjs";
 import {benchCycles} from "../pulmu/bench/cycle.mjs";
 import {calculation} from "../pulmu/bench/calculation.mjs";
+import {boundaries} from "../pulmu/bench/boundaries.mjs";
 import {decompose} from "../pulmu/bench/costs.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
   ...Object.fromEntries(["runtime","loop-profile","call-loop","page-loop","lengths","limit","memory","rounds",
-    "repeats","warmup","out","save-wasm","calculation","native"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},help:{type:"boolean"},
+    "repeats","warmup","out","save-wasm","calculation","native"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
+  boundaries:{type:"boolean"},help:{type:"boolean"},
 }});
 if (values.help) {
   console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR --lengths N[,N...] "+
-    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD] [--calculation plane|scan|stereo] [--native EXE] [--costs] [--limit TRIPS] [--memory exclusive|shared|checked] "+
+    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD] [--calculation plane|scan|stereo] [--native EXE] [--costs | --boundaries] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle.\n"+
     "Keep recordings and generated modules private.");
@@ -32,6 +34,8 @@ if (values.help) {
   for (const key of ["rounds","repeats","warmup","limit"]) if (values[key]!==undefined)
     options[key]=Number(values[key]);
   if (values["page-loop"]!==undefined) options.pageLoop=BigInt(values["page-loop"]);
+  if (values.boundaries && values.costs) throw Error("Choose one comparison");
+  if (values.boundaries) options.costs=boundaries;
   if (values.costs) options.costs=decompose(values.calculation??(groups && "plane"));
   if (values.native && !values.calculation) throw Error("--native needs --calculation");
   if (values.calculation) options.extra=calculation(values.calculation,values.native);
@@ -45,7 +49,7 @@ if (values.help) {
   }
   const result=benchCycles(module,read(positionals[0]),options);
   const json=JSON.stringify({sha256,engine:process.versions.v8,arch:process.arch,
-    options:{...options,costs:values.costs,groups:undefined,pageLoop:values["page-loop"],calculation:values.calculation},...result},null,2)+"\n";
+    options:{...options,costs:values.costs,boundaries:values.boundaries,groups:undefined,pageLoop:values["page-loop"],calculation:values.calculation},...result},null,2)+"\n";
   if (values.out) writeFileSync(values.out,json);
   else process.stdout.write(json);
 }

@@ -356,7 +356,7 @@ export function benchCycles(module,sample,{groups,pageLoop,lengths,mode="exclusi
   const windows=snapshots(reference,part,ranges);
   check(mode!=="exclusive" || windows.every(w=>w.budget<=50000n),"Window exceeds exclusive lease budget");
   for (const id of variants) id.seed=windows[0];
-  const context={module,part,wide,mode,head,site,windows,save,plan};
+  const context={module,part,wide,mode,desc,head,site,windows,save,plan};
   const additional=extra?.(context)??[];
   save?.(plan.wasm);
   const comparison=costs?.(context);
