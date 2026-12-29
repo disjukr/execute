@@ -245,3 +245,72 @@ pub fn array_walk(
   }
   Some({ parts, fields, spans, distance, partial: covered != checks, })
 }
+
+///|
+/// A capture or a tier transition may expose a public entry in the
+/// middle of a straight-line loop. Keep each original suffix as a
+/// label, but let the complete header run the proven array body. No
+/// branch, callback or page transition may be hidden by the copy.
+/// Count and check the full trip even on the header's first visit.
+pub fn close_array_walks(
+  blocks : Array[@cfg.Block],
+) -> (Array[@cfg.Block], Map[Int32, ArrayWalk]) {
+  let walks : Map[Int32, ArrayWalk] = Map([])
+  let labels = Map([])
+  for i, b in blocks {
+    labels[b.pc] = i
+  }
+  let mut result = blocks
+  let mut extra = 0
+  for tail in blocks {
+    guard @cfg.two_targets(tail) else { continue }
+    let limit = tail.steps[tail.steps.length() - 1].next
+    for entry in tail.successors {
+      guard entry < tail.pc &&
+        limit > tail.pc &&
+        limit - (entry & 0xfffffffffffff000UL) <= 4096UL &&
+        labels.get(entry) is Some(index) &&
+        !walks.contains(index) else {
+        continue
+      }
+      let header = blocks[index]
+      let mut b = header
+      let mut length = header.steps.length()
+      let chain = [b]
+      while b.pc < tail.pc && chain.length() < 4 {
+        let last = b.steps[b.steps.length() - 1]
+        guard !last.branches &&
+          b.successors is [next] &&
+          next == last.next &&
+          next > b.pc &&
+          next <= tail.pc &&
+          labels.get(next) is Some(n) else {
+          break
+        }
+        b = blocks[n]
+        length += b.steps.length()
+        chain.push(b)
+      }
+      let cost = length - header.steps.length()
+      guard b.pc == tail.pc && length <= 192 && extra + cost <= 192 else {
+        continue
+      }
+      let steps = []
+      for part in chain {
+        for step in part.steps {
+          steps.push(step)
+        }
+      }
+      guard array_walk(steps, partial=true) is Some(plan) && plan.partial else {
+        continue
+      }
+      if walks.is_empty() {
+        result = blocks.copy()
+      }
+      extra += cost
+      walks[index] = plan
+      result[index] = { ..header, steps, successors: tail.successors, }
+    }
+  }
+  (result, walks)
+}

@@ -789,7 +789,28 @@ pub fn emit(
   // Changes to segment descriptors terminate a region. Check the
   // selected bases and limit once on every entry, including linked
   // labels. A short isolated transfer rarely pays for a base guard.
-  let (blocks, segments, reuse) = if short_access && image is Some(source) {
+  // A PE32 page without advice can still close a walk. Use the
+  // ordinary guarded segment projection before proving the range.
+  let try_arrays = array_walks &&
+    paged &&
+    deopt &&
+    versioned &&
+    shared &&
+    !traced &&
+    series is None &&
+    parameters == 0
+  let (blocks, segments, reuse) = if image is Some(source) &&
+    (
+      short_access ||
+      (
+        try_arrays &&
+        optimize &&
+        !source.long_mode &&
+        blocks.any(b => {
+          @cfg.two_targets(b) && b.successors.any(dst => dst <= b.pc)
+        })
+      )
+    ) {
     @baseline.prepare_region(
       blocks,
       source,
@@ -812,6 +833,15 @@ pub fn emit(
     None
   }
   let mapped = span is Some(_)
+  // Build a closed trip from the prepared steps, preserving the
+  // segment mask. Recompute facts when the original header changed.
+  let eligible = try_arrays && !mapped
+  let (blocks, closed_walks) = if eligible && optimize && blocks.length() > 1 {
+    @optimize.close_array_walks(blocks)
+  } else {
+    (blocks, Map([]))
+  }
+  let reuse = if closed_walks.is_empty() { reuse } else { None }
   let across = paged &&
     image is Some(source) &&
     (traced || blocks.any(b => b.pc - source.base >= 4096UL))
@@ -1080,22 +1110,16 @@ pub fn emit(
   // Select before numbering the optional per-block observation globals.
   let arrays : Map[Int32, @optimize.ArrayWalk] = Map([])
   // A paged Tier 2 job can discover several labels before it has
-  // weights. The array proof supplies its own lease even when the
-  // other blocks in that module still use ordinary checked accesses.
-  if array_walks &&
-    paged &&
-    deopt &&
-    versioned &&
-    shared &&
-    !mapped &&
-    !traced &&
-    series is None &&
-    parameters == 0 &&
-    (optimize || (short_access && (batch || c.leased))) {
+  // weights. A certified loop supplies its own lease in that case.
+  if eligible && (optimize || (short_access && (batch || c.leased))) {
     for index, block in blocks {
       if block.successors.contains(block.pc) &&
         !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
-        @optimize.array_walk(block.steps, partial=optimize) is Some(plan) {
+        (match closed_walks.get(index) {
+          Some(plan) => Some(plan)
+          None => @optimize.array_walk(block.steps, partial=optimize)
+        })
+        is Some(plan) {
         arrays[index] = plan
         c.leased = true
       }
