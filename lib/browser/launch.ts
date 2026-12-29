@@ -240,6 +240,11 @@ export type PulmuEvent = {group:number; pid:number} & (
        budgetExits?:number; budgetRetired?:number; budgetRetryMs?:number;
        guardExits?:number; guardRetired?:number; guardRetryMs?:number;
        guardEligible?:number; guardRecompiled?:number; guardCompileMs?:number; guardRestored?:number;
+       /** The attempted Tier 1 work is part of the guard totals, not an extra execution. */
+       factExits?:number; factRedirected?:number; factAvailable?:number; factShort?:number;
+       factAttempts?:number; factRetired?:number; factStalled?:number; factAgain?:number;
+       x87Exits?:number; x87Retired?:number; x87RetryMs?:number;
+       x87Eligible?:number; x87Recompiled?:number; x87CompileMs?:number;
        splitExits?:number; splitRetired?:number; splitRetryMs?:number;
        splitEligible?:number; splitRecompiled?:number; splitCompileMs?:number;
        /** Retired by prepared Tier 0 blocks. Pending, batched and bank counts are overlapping subsets. */

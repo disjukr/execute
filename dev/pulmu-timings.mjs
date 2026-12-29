@@ -83,7 +83,7 @@ function entryDistribution(entries) {
 }
 
 // Linked timing samples exclude page discovery, guest waits and host
-// calls. Keep exact execution counts and time spent in Tier 0 retries
+// calls. Keep exact execution counts and time spent on the next entry
 // separate. Never scale an absent sample or mix clocks between threads.
 export function pulmuTimings({threads,entries,stats},limit) {
   if (!Array.isArray(threads) || !threads.some(t=>t.timings?.length===21))
@@ -138,13 +138,17 @@ export function pulmuTimings({threads,entries,stats},limit) {
         pendingPercent:retired ? 100*pendingPrepared/retired : null,
         general,decodeBlocks,decodeSteps,decodeDeopt});
     }
-    for (const reason of ["budget","guard","split"]) {
+    for (const reason of ["budget","guard","split","x87"]) {
       const exits=m?.[reason+"Exits"];
       if (!exits) continue;
       retries.push({thread,reason,exits,retired:m[reason+"Retired"],retryMs:m[reason+"RetryMs"],
         ...(reason==="budget" ? {} : {eligible:m[reason+"Eligible"],
           recompiled:m[reason+"Recompiled"],compileMs:m[reason+"CompileMs"]}),
-        ...(reason==="guard" && {restored:m.guardRestored})});
+        ...(reason==="guard" && {restored:m.guardRestored}),
+        ...(reason==="guard" && m.factExits>0 && {
+          facts:m.factExits,redirected:m.factRedirected,available:m.factAvailable,short:m.factShort,
+          attempts:m.factAttempts,stalled:m.factStalled,again:m.factAgain,
+          tier1:m.factRetired,tier0:m.guardRetired-m.factRetired})});
     }
     if (m?.warm1!==undefined) {
       const {warm1,warm4,warm16,warm64,warm256,warm512,warm1024,warm2048}=m;
