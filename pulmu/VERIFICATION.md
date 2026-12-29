@@ -155,6 +155,13 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [단일 헤더 승급](runtime/js/paged.mjs)에 실험 옵션 `loopBodies: "window"`를 지정한다. [페이지 검증을 재사용하는 본문](#페이지-안의-순환-묶음)을 생성할 수 있는 헤더만 설치한다. `count-window`에서는 Wasm 인스턴스의 `q.value`로 일반 경로와 분리해 성공한 반복을 센다. 계수는 진단에서만 사용한다.
 - 헬테이커에서 155명령 보간 헤더의 요청·설치·첫 실행과 평가 뒤 유지, 첫 퍼즐과 두 차례 이동 이후의 누적 완료를 확인했다. A01은 대상 밖인 PE32 회귀 대조군이다. 두 게임에서 같은 컴파일러로 프로필을 매번 비우고 네 쌍씩 교차 비교했다. [수치와 적용 판정](PROGRESS.md#loop-window-games-252).
 
+### 분기가 있는 x87 함수
+
+- [함수 분석](compiler/optimize/float_leaf.mbt)은 PE32에서 첫 블록에 x87이 있고 한 코드 페이지에 닫히는 비순환 함수의 흐름을 따라간다. 모든 반환에서 비어 있는 가상 스택, 비교 상태와 분기별 최종 셀, 동일 폭 저장과 전달된 값, 정확한 명령 수를 구한다. [분석 검사](compiler/optimize/float_leaf_wbtest.mbt)는 경로 누락과 부분 겹침을 거부한다.
+- [생성기](compiler/backend/wasm/float_leaf.mbt)는 제어 워드와 누적 PE, TOP 0과 빈 태그, 주소·권한·비겹침과 버전, 원래 값의 범위와 정확한 단정도 변환, 선택한 반환까지의 예산을 검사한다. 쓰기 권한을 확보하고 읽은 버전이 일치할 때만 최종 스택 바이트와 CPU 상태를 반영한다. 조건이 깨지면 원래 진입의 정밀 경로를 사용한다.
+- [실행 검사](../lib/tests/pulmu-moonbit.mjs) `Whole x87`은 예산, 제어·상태어, 부호 있는 0과 범위 경계, 비정상 입력, 포인터 별칭, 읽기와 쓰기의 세대 충돌 및 중단 후 재개를 대조한다. [재생 검사](../lib/tests/pulmu-replay.mjs) `whole function replay`는 두 길이의 호출에서 완료와 중단 시 프레임·메모리·예산, T1과 고정 경로 바이트를 확인한다.
+- [재생 도구](../dev/bench-pulmu-cycle.mjs)의 A01 022·032 녹화에 `--page-call 0x9b73d0,0x9b74ac,0x9b757e --lengths 36,57,78,99,124,143 --calculation vector --float-functions --limit 128`을 사용한다. `--memory exclusive`와 `--memory shared` 각각에서 시간 측정과 별도로 `--check-cuts --slots`를 검사하고 `--float-functions` 대신 `--count-functions`로 실제 완료를 센다. [실험 기록](PROGRESS.md#vector-leaf-253).
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
