@@ -13,6 +13,7 @@ pub(all) enum LeafFlow {
 ///|
 priv struct LeafExit {
   used : UInt64
+  operands : UInt64
   origins : FixedArray[(Int32, Int32)?]
   count : Int32
   writes : Array[(Int32, Int32)]
@@ -26,6 +27,8 @@ pub(all) struct FloatLeaf {
   spans : Array[ArraySpan]
   reads : Map[Int32, (Int32, Int32)]
   reals : Map[Int32, Int32]
+  fields : Map[Int32, UInt64]?
+  operand_masks : Array[UInt64]
   flow : LeafFlow
   prefix : LeafPrefix?
   counts : Array[Int32]
@@ -49,6 +52,7 @@ pub(all) struct FloatLeaf {
 /// that reach a use are private to its incoming path.
 priv struct LeafState {
   mut used : UInt64
+  mut operands : UInt64
   regs : FixedArray[Int32]
   origins : FixedArray[(Int32, Int32)?]
   stack : Stack
@@ -84,6 +88,7 @@ priv struct LeafBuilder {
   spans : Array[ArraySpan]
   reads : Map[Int32, (Int32, Int32)]
   reals : Map[Int32, Int32]
+  fields : Map[Int32, UInt64]?
   ranges : Map[Int32, Binary32]
   exits : Array[LeafExit]
   mut visits : Int32
@@ -555,7 +560,18 @@ fn LeafBuilder::argument(
         g.load(state, loc, width) is Some(raw) else {
         return None
       }
-      g.real(raw, fmt)
+      guard g.real(raw, fmt) is Some(id) else { return None }
+      // Track actual x87 memory operands, including dead loads.
+      // A raw word used as an integer on another arm does not need
+      // a floating-point guard there. Forwarded SSA values retain
+      // the check at their original floating-point read.
+      if g.fields is Some(fields) && g.reals.contains(raw) {
+        if !fields.contains(raw) {
+          fields[raw] = 1UL << fields.length().min(63)
+        }
+        state.operands = state.operands | fields[raw]
+      }
+      Some(id)
     }
     _ => None
   }
@@ -750,6 +766,7 @@ fn begin_leaf(
   pointers : Bool,
   more_paths~ : Bool = false,
   long_calls~ : Bool = false,
+  track_inputs~ : Bool = false,
 ) -> (LeafBuilder, LeafState) {
   let g : LeafBuilder = {
     v: {
@@ -770,6 +787,11 @@ fn begin_leaf(
     spans: [],
     reads: Map([]),
     reals: Map([]),
+    fields: if track_inputs {
+      Some(Map([]))
+    } else {
+      None
+    },
     ranges: Map([]),
     exits: [],
     visits: 0,
@@ -779,6 +801,7 @@ fn begin_leaf(
   }
   let state : LeafState = {
     used: 0UL,
+    operands: 0UL,
     regs: FixedArray::makei(@ir.SLOTS, i => i),
     origins: FixedArray::makei(@ir.PC, i => Some((i, 0))),
     stack: {
@@ -810,6 +833,7 @@ fn LeafBuilder::finish_path(g : LeafBuilder, state : LeafState) -> LeafFlow {
   let index = g.exits.length()
   g.exits.push({
     used: state.used,
+    operands: state.operands,
     origins: state.origins,
     count: state.count,
     writes,
@@ -941,6 +965,15 @@ fn LeafBuilder::finish_leaf(
     spans: g.spans,
     reads: g.reads,
     reals: g.reals,
+    fields: g.fields,
+    operand_masks: if g.fields is Some(fields) &&
+      fields.length() <= 64 &&
+      fields.length() == g.reals.length() &&
+      g.exits.any(e => e.operands != g.exits[0].operands) {
+      g.exits.map(e => e.operands)
+    } else {
+      []
+    },
     flow,
     prefix,
     counts: g.exits.map(e => e.count),

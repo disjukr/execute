@@ -267,7 +267,7 @@ pub fn float_cycle(
   let count = match limit {
     4 => 3
     5 => 7
-    6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 => 20
+    6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 => 20
     _ => limit.min(3)
   }
   let paths = cycle_routes(blocks, primary, count)
@@ -277,6 +277,7 @@ pub fn float_cycle(
       true,
       more_paths=limit >= 3,
       long_calls=limit >= 5,
+      track_inputs=limit == 15,
     )
     let guards = []
     if g.cycle_path(blocks, paths, 0, state, guards) is Some(flow) &&

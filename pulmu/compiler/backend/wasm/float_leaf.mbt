@@ -53,9 +53,13 @@ fn Code::leaf_inputs(
   plan : @optimize.FloatLeaf,
   ready : FixedArray[Bool],
   mask~ : UInt64? = None,
+  fields~ : UInt64? = None,
   depth~ : Int32 = 0,
 ) -> Unit {
   for raw, id in plan.reals {
+    if fields is Some(active) && (active & plan.fields.unwrap()[raw]) == 0UL {
+      continue
+    }
     if mask is Some(bits) && (bits & (1UL << plan.reads[raw].0)) == 0UL {
       continue
     }
@@ -133,6 +137,7 @@ fn Code::leaf_choose(
   ready : FixedArray[Bool],
   depth : Int32,
   schedule : (LoopSnapshot, UInt64)?,
+  inputs : UInt64,
 ) -> Unit {
   match flow {
     Guarded(checks, continuation) => {
@@ -150,22 +155,36 @@ fn Code::leaf_choose(
             opened~,
             fail=depth,
           )
-          c.leaf_inputs(plan, ready, mask=Some(more), depth~)
+          if plan.operand_masks.is_empty() {
+            c.leaf_inputs(plan, ready, mask=Some(more), depth~)
+          }
         }
         Some((snapshot, needed))
       } else {
         None
       }
+      // A new operand can be on an already active page. Require
+      // its check exactly once, after opening any dependent span.
+      let active = if plan.operand_masks.is_empty() {
+        0UL
+      } else {
+        let required = leaf_scope(continuation, plan.operand_masks)
+        let extra = required & inputs.lnot()
+        if extra != 0UL {
+          c.leaf_inputs(plan, ready, fields=Some(extra), depth~)
+        }
+        required
+      }
       c.leaf_guards(plan, checks, ready, depth)
-      c.leaf_choose(plan, continuation, homes, ready, depth, after)
+      c.leaf_choose(plan, continuation, homes, ready, depth, after, active)
     }
     Fork(flag, yes, no) => {
       c.leaf_define(plan, flag, ready)
       c.value(flag)
       c.raw(b"\x50\x45\x04\x40")
-      c.leaf_choose(plan, yes, homes, ready.copy(), depth + 1, schedule)
+      c.leaf_choose(plan, yes, homes, ready.copy(), depth + 1, schedule, inputs)
       c.op(0x05)
-      c.leaf_choose(plan, no, homes, ready, depth + 1, schedule)
+      c.leaf_choose(plan, no, homes, ready, depth + 1, schedule, inputs)
       c.op(0x0b)
     }
     Return(arm) => {
@@ -438,7 +457,12 @@ fn Code::float_leaf(
       c.leaf_define(plan, p.extra, ready)
     }
   }
-  c.leaf_inputs(plan, ready, mask=initial)
+  let inputs = if plan.operand_masks.is_empty() {
+    None
+  } else {
+    Some(leaf_scope(plan.flow, plan.operand_masks))
+  }
+  c.leaf_inputs(plan, ready, mask=initial, fields=inputs)
   for i, out in plan.outputs {
     if out.common {
       let id = out.values[0]
@@ -454,6 +478,7 @@ fn Code::float_leaf(
     ready,
     0,
     initial.map(bits => (snapshot, bits)),
+    inputs.unwrap_or(0UL),
   )
   c.constants = None
   c.aliases = None
