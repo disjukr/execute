@@ -15,6 +15,20 @@ function instrument(wasm) {
   const commit=lines.findIndex(s=>s==="global.set $q");
   if(entry<0 || open<=entry || commit<=open || !lines.slice(open,commit).includes("call $env.probe"))
     throw Error("Expected a counted x87 cycle with checked inputs");
+  // The periodic release before q and the epoch/exit cleanup after q
+  // use the same writer, saved stamp and instruction-count local.
+  // Do not charge a precise-path store following a failed admission.
+  const periodic=lines.findIndex((s,i)=>i<commit && s==="i64.atomic.store" &&
+    lines[i-1]==="i64.add" && lines[i-2]==="i64.const 2" &&
+    lines[i-6]==="i64.gt_u" && lines[i-8]?.startsWith("local.tee "));
+  function cleanup(i) {
+    return periodic>=open && lines[i]==="i64.atomic.store" &&
+      lines[i-8]===lines[periodic-8].replace("local.tee ","local.get ") &&
+      lines[i-7]==="i64.eqz" && lines[i-6]==="i32.eqz" &&
+      [1,2,3,4].every(n=>lines[i-n]===lines[periodic-n]);
+  }
+  if(periodic>=open && lines.filter((_,i)=>i>commit && cleanup(i)).length!==2)
+    throw Error("Unrecognized stack publication boundary");
   const metrics=new Set();
   function mark(name,typed=false) {
     metrics.add(name);
@@ -24,6 +38,7 @@ function instrument(wasm) {
     if(i===entry) return [
       '(import "check" "tick" (func $tick (param i32)))',
       '(import "check" "observed" (func $observed (param i64 i32) (result i64)))',line].join("\n");
+    if(i>commit && cleanup(i)) return mark("releases")+"\n"+line;
     if(i<open || i>commit) return line;
     if(i===open) return mark("attempts")+"\n"+line;
     if(i===commit) return mark("commits")+"\n"+line;

@@ -62,7 +62,7 @@ fn Code::trip_tick(c : Code, index : Int32) -> Unit {
 
 ///|
 /// A branch ID is tentative until all writes and registers commit.
-/// No generation is pinned while updating these private counters.
+/// The counters are private Wasm globals, updated without a call.
 fn Code::trip_commit(c : Code, selected : Int32) -> Unit {
   c.trip_tick(0)
   let n = c.arm_steps.length()

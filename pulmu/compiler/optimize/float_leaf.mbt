@@ -35,6 +35,7 @@ pub(all) struct FloatLeaf {
   resident_pages : Bool
   pinned_spans : UInt64
   share_stamps : Bool
+  hold_stack : Bool
   arithmetic_inputs : FixedArray[Bool]?
   outputs : Array[LeafOutput]
   forwarded : Int32
@@ -947,6 +948,7 @@ fn LeafBuilder::finish_leaf(
     cache_pages: reuse >= 3,
     resident_pages: reuse >= 4,
     share_stamps: reuse >= 6,
+    hold_stack: reuse == 8,
     arithmetic_inputs: if reuse >= 5 {
       Some(leaf_operands(g.v.nodes))
     } else {

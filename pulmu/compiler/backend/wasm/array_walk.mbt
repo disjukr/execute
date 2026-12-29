@@ -83,6 +83,7 @@ fn Code::array_probe(
   cache~ : Int32 = -1,
   fail~ : Int32 = 0,
   resident~ : Bool = false,
+  held~ : Int32 = -1,
 ) -> Unit {
   c.get(MOVE_ADDRESS)
   c.lit(4095UL)
@@ -118,6 +119,13 @@ fn Code::array_probe(
     c.raw(b"\x50\x0d\x00")
     c.low_frame(table, word, 0, address=MOVE_ADDRESS)
     c.raw(b"\x0c\x01\x0b")
+    // Never enter a metadata helper under a carried stack claim.
+    // The enclosing trip publishes before taking the precise route.
+    if held >= 0 {
+      c.get(held)
+      c.raw(b"\x50\x45")
+      c.trip_abort(TRIP_MAPPING, fail + 1 + (cache >= 0).to_int())
+    }
   }
   c.get(FRAME)
   c.get(TARGET)

@@ -213,6 +213,86 @@ fn Code::leaf_present(c : Code, homes : LeafHomes, bit : UInt64) -> Unit {
 }
 
 ///|
+/// Bounded publication requires a single invariant stack writer, a
+/// fixed upper bound on every arm and a pinned mapping reader. The
+/// writer's cached page tag is redundant once its address is pinned.
+/// Use that local for the unpublished instruction count, initially 0.
+fn Code::leaf_writer(
+  c : Code,
+  plan : @optimize.FloatLeaf,
+  pages : Int32,
+) -> Int32 {
+  guard plan.hold_stack &&
+    pages >= 0 &&
+    c.low_index() &&
+    plan.prefix is Some(p) &&
+    p.extra < 0 &&
+    plan.counts.all(n => n > 0 && 2UL * n.to_uint64() <= @ir.PUBLISH_INTERVAL) else {
+    return -1
+  }
+  let mut writer = -1
+  for i, s in plan.spans {
+    if (s.rights & 2) != 0 {
+      guard writer < 0 &&
+        s.pointer == @ir.SP &&
+        s.rights == 3 &&
+        (plan.pinned_spans & (1UL << i)) != 0UL else {
+        return -1
+      }
+      writer = i
+    }
+  }
+  if writer < 0 {
+    -1
+  } else {
+    pages + 2 * writer
+  }
+}
+
+///|
+/// An early exit owns a stripe only if a previous trip committed.
+/// The failing trip has written nothing. Publish the committed prefix.
+fn Code::leaf_release(c : Code, s : LoopSnapshot) -> Unit {
+  if s.held >= 0 {
+    c.get(s.held)
+    c.raw(b"\x50\x45\x04\x40")
+    c.loop_release(s, 0, true)
+    c.op(0x0b)
+  }
+}
+
+///|
+/// Always leave room for the longest next trip. A new group must
+/// acquire the writer again, even with unchanged address metadata.
+fn Code::leaf_publish(
+  c : Code,
+  s : LoopSnapshot,
+  count : Int32,
+  costs : Array[Int32],
+) -> Unit {
+  if s.held < 0 {
+    c.loop_publish(s)
+    return
+  }
+  let mut longest = 0
+  for cost in costs {
+    longest = longest.max(cost)
+  }
+  c.with_index(0x23, c.epoch_global.to_int())
+  c.raw(b"\x45\x04\x40")
+  c.get(s.held)
+  c.get(count)
+  c.op(0x7c)
+  c.tee(s.held)
+  c.lit(@ir.PUBLISH_INTERVAL - longest.to_uint64())
+  c.raw(b"\x56\x04\x40")
+  c.loop_release(s, 0, true)
+  c.lit(0UL)
+  c.set(s.held)
+  c.raw(b"\x0b\x0b")
+}
+
+///|
 /// One successful transfer. All memory, control, numerical and
 /// budget checks lead to the original entry before its first effect.
 /// There are no further helper calls, traps or version checks once
@@ -290,9 +370,11 @@ fn Code::float_leaf(
   c.lit(0xffffUL)
   c.op(0x52)
   c.trip_abort(TRIP_CONTROL, 0)
+  let held = c.leaf_writer(plan, pages)
   let snapshot = c.loop_snapshot(
     plan.spans,
     pages~,
+    held~,
     roots=if plan.share_stamps { plan.pages } else { [] },
   )
   if plan.prefix is None {
@@ -323,7 +405,15 @@ fn Code::float_leaf(
       )
       c.op(0x0b)
       for i = 0; i < n; i = i + 1 {
-        if (pinned & (1UL << i)) != 0UL {
+        if (pinned & (1UL << i)) == 0UL {
+          continue
+        }
+        if held >= 0 && snapshot.writers[0] == i {
+          c.get(held)
+          c.raw(b"\x50\x04\x40")
+          c.loop_sample(snapshot, i, i + 1, fail=1)
+          c.op(0x0b)
+        } else {
           c.loop_sample(snapshot, i, i + 1)
         }
       }
@@ -369,7 +459,7 @@ fn Code::float_leaf(
   c.aliases = None
   // This one snapshot spans the caller, the call instruction and
   // the callee. The code epoch must still match while every input
-  // generation is live. On a miss no writer has been acquired.
+  // generation is live. A miss can still own an earlier trip's stripe.
   if plan.prefix is Some(_) {
     c.raw(b"\x23\x00\xfe\x11\x03\x00")
     c.get(EPOCH)
@@ -397,7 +487,7 @@ fn Code::float_leaf(
       }
     }
   }
-  c.loop_publish(snapshot)
+  c.leaf_publish(snapshot, homes.count, plan.counts)
   let mut pending = 0UL
   for i, out in plan.outputs {
     match out.target {
@@ -457,6 +547,7 @@ fn Code::float_leaf(
     c.op(0x52)
     c.get(FUEL)
     c.raw(b"\x50\x45\x71\x04\x40")
+    c.leaf_release(snapshot)
     if exit_depth > 0 {
       c.lit(9UL)
       c.set(STOP)
@@ -479,6 +570,7 @@ fn Code::float_leaf(
     c.get(FUEL)
     c.lit(shortest.to_uint64())
     c.raw(b"\x5a\x71\x0d\x01\x0b\x0b")
+    c.leaf_release(snapshot)
     if exit_depth > 0 {
       // The graph and the precise labels share the same locals.
       // On a miss only the actual head and RET continuation may

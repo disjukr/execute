@@ -8,6 +8,7 @@ priv struct LoopSnapshot {
   words : Array[(Int32, Int32)]
   writers : Array[Int32]
   pages : Int32
+  held : Int32
   roots : Array[@optimize.LeafPage?]
 }
 
@@ -16,6 +17,7 @@ fn Code::loop_snapshot(
   c : Code,
   spans : Array[@optimize.ArraySpan],
   pages~ : Int32 = -1,
+  held~ : Int32 = -1,
   roots~ : Array[@optimize.LeafPage?] = [],
 ) -> LoopSnapshot {
   let n = spans.length()
@@ -29,21 +31,40 @@ fn Code::loop_snapshot(
     }
   }
   words.push((c.slot(@ir.SLOTS + n + 1), base + n))
-  { words, writers, pages, roots, }
+  { words, writers, pages, roots, held, }
 }
 
 ///|
-/// The root is unconditional and was sampled first. If this read uses
-/// its stripe, validation of the root covers both loads, including a
-/// possible alias of a writer or a hash collision on unrelated pages.
-/// No borrowed stamp survives a commit. Both tests use the same word
-/// addresses and the same active arm, even when the mapping missed.
+/// Borrow an unconditional sample only across this speculative trip.
+/// For the sole writer, either its initial generation is checked by
+/// the claim or its stripe is already held across the backedge.
 fn Code::distinct_stripe(c : Code, s : LoopSnapshot, i : Int32) -> Bool {
-  guard i < s.roots.length() && s.roots[i] is Some(page) else { return false }
-  c.get(s.words[i].0)
-  c.get(s.words[page.source].0)
-  c.raw(b"\x52\x04\x40")
-  true
+  let writer = if s.held >= 0 { s.writers[0] } else { -1 }
+  let root = if i < s.roots.length() && s.roots[i] is Some(page) {
+    page.source
+  } else {
+    -1
+  }
+  let test_writer = writer >= 0 && i != writer && root != writer
+  if root >= 0 {
+    c.get(s.words[i].0)
+    c.get(s.words[root].0)
+    c.op(0x52)
+  }
+  if test_writer {
+    c.get(s.words[i].0)
+    c.get(s.words[writer].0)
+    c.op(0x52)
+    if root >= 0 {
+      c.op(0x71)
+    }
+  }
+  if test_writer || root >= 0 {
+    c.raw(b"\x04\x40")
+    true
+  } else {
+    false
+  }
 }
 
 ///|
@@ -145,8 +166,13 @@ fn Code::loop_validate(
     c.get(word)
     c.raw(b"\xfe\x11\x03\x00")
     c.get(stamp)
-    c.loop_overlap(s, word, count)
-    c.raw(b"\xad\x84\x52")
+    if s.held >= 0 {
+      // The distinct-stripe branch has excluded the only writer.
+      c.op(0x52)
+    } else {
+      c.loop_overlap(s, word, count)
+      c.raw(b"\xad\x84\x52")
+    }
     c.with_index(0x0d, fail + conditional.to_int() + distinct.to_int())
     if distinct {
       c.op(0x0b)
@@ -173,12 +199,13 @@ fn Code::loop_claim(
   c.raw(b"\x02\x40")
   c.with_index(0x23, c.epoch_global.to_int())
   c.raw(b"\x0d\x00")
-  // On a backedge we still own every writer. Read-only inputs
-  // must remain at their initial version through this trip too.
-  if window is Some(w) {
-    c.get(w.done)
+  // Already owned writers need no second claim. Every active
+  // read must still agree with the version sampled for this trip.
+  let held = if window is Some(w) { w.done } else { s.held }
+  if held >= 0 {
+    c.get(held)
     c.raw(b"\x50\x45\x04\x40")
-    c.loop_validate(s, indexed, 2)
+    c.loop_validate(s, indexed, 2, deferred~)
     c.raw(b"\x0c\x01\x0b")
   }
   for _ in s.writers {

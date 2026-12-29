@@ -10,6 +10,7 @@ fn Code::span_probe(
   fail : Int32,
   cache~ : Int32 = -1,
   resident~ : Bool = false,
+  held~ : Int32 = -1,
 ) -> Unit {
   let width = span.high - span.low
   if resident &&
@@ -18,7 +19,7 @@ fn Code::span_probe(
     (span.rights == 1 || span.rights == 3) {
     // MOVE_ADDRESS has already wrapped at 32 bits. This route
     // also computes the stripe when the reader isn't exclusive.
-    c.array_probe(width, span.rights, word, cache~, fail~, resident=true)
+    c.array_probe(width, span.rights, word, cache~, fail~, resident=true, held~)
   } else if c.low_index() && span.narrow {
     c.raw(b"\x02\x7e\x02\x40")
     c.indexed_span(width, TARGET)
@@ -88,7 +89,13 @@ fn Code::span_reuse(
     c.raw(b"\x83\x7c")
   }
   c.op(0x05)
-  c.span_probe(span, word, fail + 1, resident=plan.resident_pages)
+  c.span_probe(
+    span,
+    word,
+    fail + 1,
+    resident=plan.resident_pages,
+    held=snapshot.held,
+  )
   if lease.bias != 0 {
     // The same memory instruction handles misses. Subtract the
     // folded offset only after validating the real effective address.

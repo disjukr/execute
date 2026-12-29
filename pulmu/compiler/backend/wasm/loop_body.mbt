@@ -150,9 +150,13 @@ fn Code::loop_spans(
         plan.pages[i] is Some(page) {
         c.span_reuse(plan, page, s, i, fail)
       } else {
-        let cache = if s.pages < 0 { -1 } else { s.pages + 2 * i }
+        let cache = if s.pages < 0 || (s.held >= 0 && s.writers[0] == i) {
+          -1
+        } else {
+          s.pages + 2 * i
+        }
         let resident = definitions is Some((leaf, _)) && leaf.resident_pages
-        c.span_probe(span, s.words[i].0, fail, cache~, resident~)
+        c.span_probe(span, s.words[i].0, fail, cache~, resident~, held=s.held)
       }
     } else {
       c.range_pointer(width, span.rights)
