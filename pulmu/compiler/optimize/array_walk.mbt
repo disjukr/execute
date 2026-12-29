@@ -11,24 +11,84 @@ pub(all) struct ArraySpan {
   narrow : Bool
   stride : Int32
   rights : Int32
-  pointers : Array[(Int32, Int32)]
+  pointer : Int32
 }
 
 ///|
 pub(all) struct ArrayWalk {
   parts : Array[Fragment]
-  starts : Array[Int32]
+  // At most one checked scalar operand per baseline fragment.
+  // (span, displacement) is absent for dynamic addresses and pure work.
+  fields : Array[(Int32, Int32)?]
   spans : Array[ArraySpan]
   distance : Int32
+  partial : Bool
+}
+
+///|
+/// Recover a field's displacement on the first trip and the byte
+/// increment between trips in the address's own arithmetic domain.
+fn array_field(
+  steps : Array[@ir.Step],
+  changes : FixedArray[(Int32, Int32)?],
+  k : Int32,
+  s : @ir.Step,
+  address : Int32,
+) -> (Array[(Int32, UInt64)], Bool, Int32, Int32)? {
+  guard range_form(s, address) is Some(form) else { return None }
+  let mask = if form.masked { 0xffffffffUL } else { 0xffffffffffffffffUL }
+  let terms = []
+  let mut bias = form.row.bias
+  let mut stride = 0UL
+  for reg, scale in form.row.terms {
+    let factor = scale & mask
+    if factor == 0UL {
+      continue
+    }
+    terms.push((reg, factor))
+    if changes[reg] is Some((pos, id)) {
+      guard pos >= 0 && form.advance(steps[pos], reg, id) is Some(delta) else {
+        return None
+      }
+      let add = factor * delta
+      if pos < k {
+        bias += add
+      }
+      stride += add
+    }
+  }
+  let advance = stride.to_int()
+  let d = bias.to_int()
+  guard terms.length() >= 1 &&
+    terms.length() <= 2 &&
+    d >= -1024 &&
+    d <= 1024 &&
+    advance >= -512 &&
+    advance <= 512 &&
+    (
+      form.masked ||
+      (
+        advance.to_int64().reinterpret_as_uint64() == stride &&
+        d.to_int64().reinterpret_as_uint64() == bias
+      )
+    ) else {
+    return None
+  }
+  Some((terms, form.masked, d, advance))
 }
 
 ///|
 /// A single self edge has one latch. A contributing register must
 /// either be invariant or be defined exactly once by adding a constant
 /// to itself. A guard failure keeps the entire ordinary block available.
-pub fn array_walk(steps : Array[@ir.Step]) -> ArrayWalk? {
+/// Tier 2 can keep ordinary indexed reads between certified accesses.
+/// Limit the extra analysis to loops with frequent reusable fields.
+pub fn array_walk(
+  steps : Array[@ir.Step],
+  partial~ : Bool = false,
+) -> ArrayWalk? {
   guard steps.length() >= 4 &&
-    steps.length() <= 20 &&
+    steps.length() <= (if partial { 192 } else { 20 }) &&
     steps.any(s => !s.stores.is_empty()) else {
     return None
   }
@@ -61,13 +121,17 @@ pub fn array_walk(steps : Array[@ir.Step]) -> ArrayWalk? {
         | FloatMeta(_)
         | FloatBinary(_, _, _, _)
         | Int32ToDouble(_, _)
+        | Float4(_, _, _, _, _, _)
+        | Float4Half(_, _)
         | Lanes(_, _, _, _)
         | TrapIf(_, 19) => ()
         _ => if !pure_integer(n) { return None }
       }
     }
   }
-  guard checks >= 3 && checks <= 8 else { return None }
+  guard checks >= 3 && checks <= (if partial { 48 } else { 8 }) else {
+    return None
+  }
   // Each part begins at its only faultable instruction. Share the
   // ordinary integer and SSE work between hits and misses.
   let parts = baseline(steps)
@@ -76,30 +140,44 @@ pub fn array_walk(steps : Array[@ir.Step]) -> ArrayWalk? {
     next = next.max(@ir.SLOTS + part.step.nodes.length())
   }
   let spans : Array[ArraySpan] = []
-  let starts = []
+  let fields = Array::make(parts.length(), None)
+  let mut covered = 0
   let mut distance = 0
-  for part in parts {
-    let k = part.start
+  for i, part in parts {
     let s = part.step
-    starts.push(next)
     let mut checked = false
     for j, node in s.nodes {
-      guard node is Check(a, width, aligned, write) else { continue }
+      guard node is Check(a, width, false, write) else {
+        // Only a load from this exact check may consume its pointer.
+        if node is Check(_, _, _, _) {
+          return None
+        }
+        if node is Load(ptr, offset, bytes) &&
+          (
+            j == 0 ||
+            ptr != @ir.SLOTS + j - 1 ||
+            offset != 0 ||
+            !(s.nodes[j - 1] is Check(_, n, false, _) && n == bytes)
+          ) {
+          return None
+        }
+        continue
+      }
       guard !checked &&
-        !aligned &&
         width is (1 | 2 | 4 | 8) &&
-        write == !s.stores.is_empty() &&
-        range_form(s, a) is Some(form) else {
+        write == !s.stores.is_empty() else {
         return None
       }
-      // The slow arm uses a scalar adapter at this exact memory
-      // instruction. Delay a store only across pure integer work.
+      checked = true
+      let update = write && s.single_update()
       if write {
+        // Only a private, validated read/write page can replace the
+        // ordinary locked read-modify-write. No barriers or traps.
         guard s.stores is [field] &&
           field.address == @ir.SLOTS + j &&
           field.bytes == width &&
           field.offset == 0 &&
-          s.nodes[j + 1:].all(pure_integer) else {
+          (if update { partial } else { s.nodes[j + 1:].all(pure_integer) }) else {
           return None
         }
       } else {
@@ -110,71 +188,41 @@ pub fn array_walk(steps : Array[@ir.Step]) -> ArrayWalk? {
           return None
         }
       }
-      checked = true
-      let mask = if form.masked { 0xffffffffUL } else { 0xffffffffffffffffUL }
-      let terms = []
-      let mut bias = form.row.bias
-      let mut stride = 0UL
-      for reg, scale in form.row.terms {
-        let factor = scale & mask
-        if factor == 0UL {
+      guard array_field(steps, changes, part.start, s, a)
+        is Some((terms, narrow, d, advance)) else {
+        // A varying index can depend on an earlier load or a store
+        // through another mapping. Keep that access in program order.
+        if partial && !write {
           continue
         }
-        terms.push((reg, factor))
-        if changes[reg] is Some((pos, id)) {
-          guard pos >= 0 && form.advance(steps[pos], reg, id) is Some(delta) else {
-            return None
-          }
-          let add = factor * delta
-          if pos < k {
-            bias += add
-          }
-          stride += add
-        }
-      }
-      let advance = stride.to_int()
-      let d = bias.to_int()
-      guard terms.length() >= 1 &&
-        terms.length() <= 2 &&
-        d >= -1024 &&
-        d <= 1024 &&
-        advance >= -512 &&
-        advance <= 512 &&
-        (
-          form.masked ||
-          (
-            advance.to_int64().reinterpret_as_uint64() == stride &&
-            d.to_int64().reinterpret_as_uint64() == bias
-          )
-        ) else {
         return None
       }
       if advance != 0 {
         guard distance == 0 || distance == advance.abs() else { return None }
         distance = advance.abs()
       }
-      let rights = if write { 2 } else { 1 }
+      let rights = if update { 3 } else if write { 2 } else { 1 }
       let mut at = -1
-      for j, span in spans {
-        if span.narrow == form.masked && span.terms == terms {
-          at = j
+      for index, span in spans {
+        if span.narrow == narrow && span.terms == terms {
+          at = index
           break
         }
       }
       if at < 0 {
         guard spans.length() < 3 else { return None }
+        at = spans.length()
         spans.push({
           terms,
           low: d,
           high: d + width,
-          narrow: form.masked,
+          narrow,
           stride: advance,
           rights,
-          pointers: [(next, d)],
+          pointer: next + at,
         })
       } else {
         let old = spans[at]
-        old.pointers.push((next, d))
         spans[at] = {
           ..old,
           low: old.low.min(d),
@@ -182,22 +230,18 @@ pub fn array_walk(steps : Array[@ir.Step]) -> ArrayWalk? {
           rights: old.rights | rights,
         }
       }
-      next += 1
+      fields[i] = Some((at, d))
+      covered += 1
     }
     guard checked || s.stores.is_empty() else { return None }
-    for j, node in s.nodes {
-      if node is Load(ptr, _, _) &&
-        (
-          j == 0 ||
-          ptr != @ir.SLOTS + j - 1 ||
-          !(s.nodes[j - 1] is Check(_, _, false, false))
-        ) {
-        return None
-      }
-    }
   }
-  guard distance > 0 && spans.length() >= 2 && spans.length() < checks else {
+  // A missed guard still pays for the preheader. Avoid a speculative
+  // prefix for sparse fields or an entirely invariant set of bases.
+  guard distance > 0 &&
+    spans.length() >= 2 &&
+    spans.length() < covered &&
+    (covered == checks || (covered >= 4 && 2 * covered >= checks)) else {
     return None
   }
-  Some({ parts, starts, spans, distance, })
+  Some({ parts, fields, spans, distance, partial: covered != checks, })
 }

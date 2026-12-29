@@ -15,8 +15,11 @@ test "a counted array walk keeps independent byte limits and an invariant descri
   assert_eq(p.spans[1].high, 16)
   assert_eq(p.spans[2].rights, 2)
   assert_eq(p.spans[2].stride, 4)
-  assert_eq(p.starts[1], p.starts[0] + 1)
-  assert_eq(p.starts[4], p.starts[3])
+  assert_eq(p.fields[0], Some((0, 0)))
+  assert_eq(p.fields[1], Some((1, 0)))
+  assert_eq(p.fields[3], None)
+  assert_eq(p.fields[4], Some((1, 8)))
+  assert_false(p.partial)
   let back = sequence(
     b"\x8b\x04\x16\x03\x03\x89\x06\x48\x83\xee\x04\x48\x3b\x73\x08\x77\xef",
   )
@@ -44,4 +47,38 @@ test "an access following an induction update uses its new displacement on the f
   assert_eq(p.spans[0].low, 4)
   assert_eq(p.spans[2].low, 4)
   assert_eq(p.spans[2].high, 8)
+}
+
+///|
+test "partial array proof retains a data-dependent index and covers the in-place update" {
+  // Load the cursor, read the indexed word, add it to the next
+  // field, then store both results and advance the output by eight.
+  let steps = sequence(
+    b"\x8b\x0b\x0f\xbf\x04\x4a\x01\x43\x04\x8b\x73\x04\x89\x37\x89\x47\x04\x48\x83\xc7\x08\x83\xed\x01\x75\xe6",
+  )
+  assert_true(@optimize.array_walk(steps) is None)
+  let plan = @optimize.array_walk(steps, partial=true).unwrap()
+  assert_true(plan.partial)
+  assert_eq(plan.spans.length(), 2)
+  assert_eq(plan.spans[0].rights, 3)
+  assert_eq(plan.spans[0].high, 8)
+  assert_eq(plan.spans[1].stride, 8)
+  assert_eq(plan.spans[1].high, 8)
+  assert_eq(plan.fields[0], Some((0, 0)))
+  assert_eq(plan.fields[1], None)
+  assert_eq(plan.fields[2], Some((0, 4)))
+  assert_eq(plan.fields[4], Some((1, 0)))
+  assert_eq(plan.fields[5], Some((1, 4)))
+}
+
+///|
+test "a partial range cannot authorize a dynamic, narrowed or locked write" {
+  for
+    code in [
+      b"\x8b\x0b\x0f\xbf\x04\x4a\x01\x43\x04\x8b\x73\x04\x89\x37\x89\x47\x04\x48\x01\xc7\x83\xed\x01\x75\xe7",
+      b"\x8b\x0b\x0f\xbf\x04\x4a\x01\x43\x04\x8b\x73\x04\x89\x37\x89\x47\x04\x83\xc7\x08\x83\xed\x01\x75\xe7",
+      b"\x8b\x0b\x0f\xbf\x04\x4a\xf0\x01\x43\x04\x8b\x73\x04\x89\x37\x89\x47\x04\x48\x83\xc7\x08\x83\xed\x01\x75\xe5",
+    ] {
+    assert_true(@optimize.array_walk(sequence(code), partial=true) is None)
+  }
 }

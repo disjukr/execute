@@ -1079,19 +1079,23 @@ pub fn emit(
   let field_copies = region_values(region)
   // Select before numbering the optional per-block observation globals.
   let arrays : Map[Int32, @optimize.ArrayWalk] = Map([])
+  // A paged Tier 2 job can discover several labels before it has
+  // weights. The array proof supplies its own lease even when the
+  // other blocks in that module still use ordinary checked accesses.
   if array_walks &&
-    short_access &&
+    paged &&
+    deopt &&
     versioned &&
     shared &&
     !mapped &&
     !traced &&
     series is None &&
     parameters == 0 &&
-    (batch || c.leased) {
+    (optimize || (short_access && (batch || c.leased))) {
     for index, block in blocks {
       if block.successors.contains(block.pc) &&
         !(plans is Some(flow) && !flow[index].guards.is_empty()) &&
-        @optimize.array_walk(block.steps) is Some(plan) {
+        @optimize.array_walk(block.steps, partial=optimize) is Some(plan) {
         arrays[index] = plan
         c.leased = true
       }
@@ -1359,6 +1363,7 @@ pub fn emit(
       None
     }
     let motion = if cycle &&
+      !arrays.contains(index) &&
       walk is None &&
       stream is None &&
       plans is Some(flow) &&

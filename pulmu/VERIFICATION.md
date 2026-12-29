@@ -109,6 +109,7 @@ node dev/bench-pulmu-cycle.mjs --runtime BEFORE --compare-runtime AFTER --page-l
 ### 배열과 변환
 
 - `node dev/bench-pulmu-cycle.mjs --runtime DIR --array-walks --page-loop 0xeeb710 --lengths 10 --rounds 0 --warmup 0 RECORDING`으로 헬테이커 초기화의 정수 배열 루프를 검사한다. 변환 루프는 `--page-loop 0xeeb740 --lengths 12`다. 실제 PC와 길이는 기록에서 확인한다. 같은 빌드의 후보에만 다중 배열 범위 검사를 적용하고 단독·공유 각각 프레임과 페이지를 확인한다. `candidate`의 `arrayLoops`는 생성한 위치 수다. 기본 게임 실행은 이 옵션을 사용하지 않는다.
+- `node dev/bench-pulmu-cycle.mjs --runtime DIR --array-walks --page-loop 0xec4c50 --lengths 155 --calculation stereo --memory exclusive --rounds 52 --warmup 768 --repeats 192 RECORDING`으로 위치 누산과 인덱스 읽기가 섞인 루프를 비교한다. `--memory shared`로 동기화가 필요한 조건도 검사한다. [부분 범위 분석](compiler/optimize/array_walk.mbt)은 쓰기에 필요한 모든 주소와 읽기 중 일부를 증명한다. 나머지 읽기와 별칭은 게스트 순서를 따른다. `partial array walks`에서 i386과 AMD64의 동적 주소, 같은 물리 페이지를 가리키는 두 주소, 부분 겹침, 읽기 전용·미매핑·권한 회수, 짧은 예산과 마지막 페이지를 검사한다.
 - `private array walks`는 두 ISA에서 전진·후진, 여러 가상 주소로 겹친 저장, 페이지 끝, 읽기·쓰기 권한, 주소 순환, 예산, 실행 코드 별칭과 임대 회수를 검증한다. `leased array walks require`는 재생의 두 조건에서 같은 명령 수와 티어를 확인한다. `single and packed narrowing`과 `direct SSE narrowing`은 변환의 누적 플래그, 마스킹하지 않은 예외, 후속 레인 실패와 상위 레인을 검사한다.
 
 ### 루프 마지막 분기의 프레임 왕복
