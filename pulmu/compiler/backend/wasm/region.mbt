@@ -1579,7 +1579,7 @@ pub fn emit(
     let mut terminal = block.steps[block.steps.length() - 1]
     let link_depth = depth
     if body is Some(program) {
-      c.loop_body(program, loop_bodies)
+      c.loop_body(program, loop_bodies, block.pc)
       forwarded_loads += program.forwarded
       dead_stores += program.eliminated
     }

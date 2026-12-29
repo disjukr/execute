@@ -34,13 +34,14 @@ fn Code::loop_sample(
   s : LoopSnapshot,
   first : Int32,
   last : Int32,
+  fail~ : Int32 = 0,
 ) -> Unit {
   c.with_index(0x23, c.epoch_global.to_int())
   c.raw(b"\x45\x04\x40")
   for i in first..<last {
     let (word, stamp) = s.words[i]
     c.get(word)
-    c.start_generation(word, stamp, fail=1)
+    c.start_generation(word, stamp, fail=1 + fail)
   }
   c.op(0x0b)
 }
@@ -91,15 +92,50 @@ fn Code::loop_release(
 }
 
 ///|
+fn Code::loop_validate(
+  c : Code,
+  s : LoopSnapshot,
+  indexed : Bool,
+  fail : Int32,
+) -> Unit {
+  let count = s.writers.length()
+  for i, pair in s.words {
+    if s.writers.contains(i) || (!indexed && i + 1 == s.words.length()) {
+      continue
+    }
+    let (word, stamp) = pair
+    c.get(word)
+    c.raw(b"\xfe\x11\x03\x00")
+    c.get(stamp)
+    c.loop_overlap(s, word, count)
+    c.raw(b"\xad\x84\x52")
+    c.with_index(0x0d, fail)
+  }
+}
+
+///|
 /// Try to own every writer at its observed generation, without ever
 /// waiting on a second lock. Then revalidate each input. If a reader
 /// aliases a writer's stripe, its observed generation must match the
 /// one we now own. Everything that could miss precedes guest stores.
-fn Code::loop_claim(c : Code, s : LoopSnapshot, indexed : Bool) -> Unit {
+fn Code::loop_claim(
+  c : Code,
+  s : LoopSnapshot,
+  indexed : Bool,
+  window : LoopWindow?,
+) -> Unit {
   let count = s.writers.length()
   c.raw(b"\x02\x40")
   c.with_index(0x23, c.epoch_global.to_int())
   c.raw(b"\x0d\x00")
+  // On a backedge we still own every writer. Read-only inputs
+  // must remain at their initial version through this trip too.
+  if window is Some(w) {
+    c.get(w.done)
+    c.raw(b"\x50\x45\x04\x40")
+    c.loop_validate(s, indexed, 2)
+    c.raw(b"\x0c\x01\x0b")
+  }
   for _ in s.writers {
     c.raw(b"\x02\x40")
   }
@@ -125,17 +161,7 @@ fn Code::loop_claim(c : Code, s : LoopSnapshot, indexed : Bool) -> Unit {
     // A miss on the first word skips the entire rollback ladder.
     c.with_index(0x0d, if i == 0 { count + 1 } else { count - i })
   }
-  for i, pair in s.words {
-    if s.writers.contains(i) || (!indexed && i + 1 == s.words.length()) {
-      continue
-    }
-    let (word, stamp) = pair
-    c.get(word)
-    c.raw(b"\xfe\x11\x03\x00")
-    c.get(stamp)
-    c.loop_overlap(s, word, count)
-    c.raw(b"\xad\x84\x52\x0d\x00")
-  }
+  c.loop_validate(s, indexed, 0)
   c.with_index(0x0c, count)
   for i = count - 1; i >= 0; i = i - 1 {
     c.op(0x0b)

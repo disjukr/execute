@@ -66,6 +66,7 @@ fn Code::loop_spans(
   c : Code,
   spans : Array[@optimize.ArraySpan],
   snapshot : LoopSnapshot?,
+  window : LoopWindow?,
 ) -> Unit {
   for i, span in spans {
     c.lit(span.low.to_int64().reinterpret_as_uint64())
@@ -89,10 +90,16 @@ fn Code::loop_spans(
     }
     let pointer = c.slot(@ir.SLOTS + i)
     c.set(pointer)
+    if window is Some(w) {
+      c.loop_room(w, span)
+    }
     for j in 0..<i {
       let old = spans[j]
       if ((old.rights | span.rights) & 2) != 0 {
         let other = c.slot(@ir.SLOTS + j)
+        if old.stride != span.stride && window is Some(w) {
+          c.loop_convergence(w, pointer, other)
+        }
         c.get(pointer)
         c.get(other)
         c.lit((old.high - old.low).to_uint64())
@@ -117,20 +124,27 @@ fn Code::loop_index(
   width : Int32,
   first : Bool,
   snapshot : LoopSnapshot?,
+  window : LoopWindow?,
 ) -> Unit {
   let tag = c.slot(@ir.SLOTS + spans.length())
   let page = tag + 1
   c.value(address)
   c.set(MOVE_ADDRESS)
   if first {
+    let skip = (window is Some(_)).to_int()
+    if window is Some(w) {
+      c.raw(b"\x02\x40")
+      c.get(w.done)
+      c.raw(b"\x50\x45\x0d\x00")
+    }
     c.get(MOVE_ADDRESS)
     c.lit(0xfffffffffffff000UL)
     c.op(0x83)
     c.set(tag)
     if snapshot is Some(s) {
       let i = spans.length()
-      c.array_probe(width, 1, s.words[i].0)
-      c.loop_sample(s, i, i + 1)
+      c.array_probe(width, 1, s.words[i].0, fail=skip)
+      c.loop_sample(s, i, i + 1, fail=skip)
     } else {
       c.range_pointer(width, 1)
     }
@@ -143,14 +157,18 @@ fn Code::loop_index(
         c.get(page)
         c.raw(b"\x7d")
         c.lit(4096UL)
-        c.raw(b"\x54\x0d\x00")
+        c.op(0x54)
+        c.with_index(0x0d, skip)
       }
+    }
+    if window is Some(_) {
+      c.op(0x0b)
     }
   }
   c.get(MOVE_ADDRESS)
   c.get(tag)
   c.op(0x7d)
-  if !first {
+  if !first || window is Some(_) {
     c.tee(TARGET)
     c.lit((4096 - width).to_uint64())
     c.raw(b"\x56\x0d\x00")
@@ -164,7 +182,12 @@ fn Code::loop_index(
 /// Enclose the ordinary precise emitter in the remaining outer block.
 /// Every miss branches out of the inner block with no guest effects.
 /// Success joins the original link, polling and budget accounting.
-fn Code::loop_body(c : Code, plan : @optimize.LoopBody, flags : Int32) -> Unit {
+fn Code::loop_body(
+  c : Code,
+  plan : @optimize.LoopBody,
+  flags : Int32,
+  pc : UInt64,
+) -> Unit {
   let snapshot = if (flags & 4) != 0 {
     c.publish_word()
     Some(c.loop_snapshot(plan))
@@ -197,14 +220,30 @@ fn Code::loop_body(c : Code, plan : @optimize.LoopBody, flags : Int32) -> Unit {
     c.raw(b"\xa7\x4b\x0d\x00")
   }
   let n = plan.spans.length()
-  c.loop_spans(plan.spans, snapshot)
-  let scratch = if snapshot is Some(s) {
-    c.loop_sample(s, 0, n)
+  let scratch = if snapshot is Some(_) {
     @ir.SLOTS + n + 2 + (n + 2) / 2
   } else {
     @ir.SLOTS + n + 1
   }
-  let homes = loop_homes(plan, scratch)
+  let window = if snapshot is Some(_) && (flags & 8) != 0 {
+    c.loop_window(plan, scratch)
+  } else {
+    None
+  }
+  if window is Some(w) {
+    c.lit(4096UL)
+    c.set(w.room)
+  }
+  c.loop_spans(plan.spans, snapshot, window)
+  if snapshot is Some(s) {
+    c.loop_sample(s, 0, n)
+  }
+  if window is Some(w) {
+    c.lit(0UL)
+    c.set(w.done)
+    c.raw(b"\x03\x40\x02\x40")
+  }
+  let homes = loop_homes(plan, scratch + (window is Some(_)).to_int())
   c.aliases = Some(homes)
   c.constants = Some(plan.nodes)
   let mut first = true
@@ -221,7 +260,7 @@ fn Code::loop_body(c : Code, plan : @optimize.LoopBody, flags : Int32) -> Unit {
             displacement
           }
           Indexed(address) => {
-            c.loop_index(plan.spans, address, width, first, snapshot)
+            c.loop_index(plan.spans, address, width, first, snapshot, window)
             first = false
             0
           }
@@ -251,7 +290,7 @@ fn Code::loop_body(c : Code, plan : @optimize.LoopBody, flags : Int32) -> Unit {
     c.set(c.slot(homes[i]))
   }
   if snapshot is Some(s) {
-    c.loop_claim(s, !first)
+    c.loop_claim(s, !first, window)
   }
   // All input versions and physical ranges now agree. Until we
   // publish, no transfer, helper or fault can leave the commit.
@@ -269,7 +308,7 @@ fn Code::loop_body(c : Code, plan : @optimize.LoopBody, flags : Int32) -> Unit {
       store.offset,
     )
   }
-  if snapshot is Some(s) {
+  if window is None && snapshot is Some(s) {
     c.loop_publish(s)
   }
   c.assign(plan.writes)
@@ -281,6 +320,10 @@ fn Code::loop_body(c : Code, plan : @optimize.LoopBody, flags : Int32) -> Unit {
     c.with_index(0x23, counter)
     c.raw(b"\x42\x01\x7c")
     c.with_index(0x24, counter)
+  }
+  if window is Some(w) && snapshot is Some(s) {
+    c.loop_advance(w, plan, pc)
+    c.loop_publish(s)
   }
   c.raw(b"\x0c\x01\x0b")
 }
