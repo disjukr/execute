@@ -96,7 +96,7 @@ function specialize(data,head,pcs) {
   return {...data,entries:data.entries.filter((_,i)=>keep[i])};
 }
 
-function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,options) {
+function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLengths,options) {
   const optimize=createPulmuOptimizer(module,options);
   const bodies=new WeakMap();
   let job,original;
@@ -122,8 +122,17 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,options
   const {head,site}=route,base=baseOf(head);
   const {ranges,counts}=cycleRanges(part,route,lengths,limit);
   check(ranges.length,"No complete cycles for these lengths");
+  // Hold the compiled graph constant while measuring one branch.
+  // Count instructions only in the selected ranges. Additional paths
+  // for the fixed compiler must themselves be complete recorded trips.
+  const training=fixedLengths?cycleRanges(part,route,fixedLengths,limit).ranges:ranges;
+  if (fixedLengths) {
+    const observed=new Set(training.flatMap(r=>r.lengths));
+    check(fixedLengths.every(n=>observed.has(n)) &&
+      ranges.every(r=>r.lengths.every(n=>observed.has(n))),"Fixed profile does not cover the measured trips");
+  }
   const visited=new Set();
-  for (const {entry,end} of ranges) for (let i=entry;i<end;i++) visited.add(part.pcs[i]);
+  for (const {entry,end} of training) for (let i=entry;i<end;i++) visited.add(part.pcs[i]);
   const request=specialize(job,head,visited);
   const fixed=optimize({...request,measure:true});
   check(fixed.module && fixed.starts.length===1 && fixed.starts[0]===head-base,"Lost specialized entry");
@@ -391,7 +400,9 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,fixedLengths}={}) {
+  check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
+    fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!frameCells || (compare && pageLoop===undefined && !pageCall),"Compare x87 cells on a private path");
   check(!arrayWalks || (compare && pageLoop!==undefined),"Compare array walks on a single page loop");
   check(!compare || (!costs && !inspect),"Compare code generators separately from diagnostic variants");
@@ -411,7 +422,7 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   check(pageLoop===undefined || (!groups && valid(pageLoop)),"Supply one valid page loop");
   const entry=pageCall?.[0]??pageLoop;
   const build=(compiler,candidate=false)=>entry===undefined?
-    prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit,candidate?{frameCells}:undefined):
+    prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit,fixedLengths,candidate?{frameCells}:undefined):
     preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.slice(1),candidate && arrayWalks);
   const plan=build(module);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;

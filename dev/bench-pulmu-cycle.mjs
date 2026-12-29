@@ -14,13 +14,13 @@ import {decompose} from "../pulmu/bench/costs.mjs";
 import {probeSlots} from "../pulmu/bench/slots.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
-  ...Object.fromEntries(["runtime","compare-runtime","loop-profile","call-loop","page-loop","page-call","lengths","limit","memory","rounds",
+  ...Object.fromEntries(["runtime","compare-runtime","loop-profile","call-loop","page-loop","page-call","lengths","fixed-lengths","limit","memory","rounds",
     "repeats","warmup","out","save-wasm","calculation","native","profile-v8","v8-ms"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
   widths:{type:"boolean"},boundaries:{type:"boolean"},"array-walks":{type:"boolean"},"frame-cells":{type:"boolean"},
   slots:{type:"boolean"},help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --frame-cells] --lengths N[,N...] "+
+  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --frame-cells] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
     "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD | --page-call HEAD,RET[,RET...]] [--calculation plane|triangle|vector|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
@@ -38,6 +38,7 @@ if (values.help) {
   const candidate=values["compare-runtime"] ? recordingCompiler(values["compare-runtime"]) :
     values["array-walks"] || values["frame-cells"] ? {module,sha256} : undefined;
   const options={groups,compare:candidate?.module,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
+  if (values["fixed-lengths"]!==undefined) options.fixedLengths=values["fixed-lengths"].split(",").map(Number);
   if (values["array-walks"]) options.arrayWalks=true;
   if (values["frame-cells"]) options.frameCells=true;
   if (values.slots) options.probe=probeSlots;
