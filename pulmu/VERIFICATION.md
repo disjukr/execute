@@ -300,6 +300,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [단위 검사](compiler/optimize/loop_body_wbtest.mbt)에서 헤더 순서 변경, 잘못된 간선과 지원 범위 밖의 SSE 나눗셈을 확인한다. [실행 검사](../lib/tests/pulmu-moonbit.mjs)에서는 헤더와 두 중간 진입점, 예산 1~33, 두 종류의 메모리 접근, 분할 읽기·쓰기와 충돌에 대한 정밀 복구를 확인한다.
 - [재생 도구](../dev/bench-pulmu-cycle.mjs)에서 `--page-loop 0xec4c50 --lengths 155 --calculation stereo --loop-window --loop-baseline window`와 이전·현재 컴파일러를 사용한다. `--check-cuts`와 완료 횟수는 시간 측정과 나눈다. [보간 녹화 네 건](PROGRESS.md#split-entries-278)에서 경로 고정 Tier 2만 바뀌었다.
 
+### 세 페이지의 중첩 호출과 반환
+
+- [재생 명령](../dev/bench-pulmu-cycle.mjs)에서 `--nested-entry 0x569a20,0x9b73d0,0x569a92,0x56c0dd --lengths 111,132,153,178,199 --calculation bounds --memory shared`로 A01 `a01-diag15-b/segments/022.json` 등을 비교한다. 단독은 `exclusive`, 한 순환은 `--limit 1`, 중간 이탈은 `--rounds 0 --warmup 0 --check-cuts`로 나눈다.
+- [호출 구동기](bench/cycle.mjs)가 원래 진입 PC와 두 호출에 해당하는 세 개의 T1 모듈, 중간 반환 PC를 확인한다. 범용 T2는 실제 T1 전이에서 선택한다. [직접 구현의 검사](bench/calculation.mjs)는 호출·반환 PC와 분기별 명령 수, 각 읽기·쓰기와 물리 별칭을 확인하고 단일 순환과 묶음 실행에서 참조 프레임과 모든 페이지를 대조한다.
+- [합성 검사](../lib/tests/pulmu-replay.mjs)의 `a third baseline page`에서 중간 반환이 잘못된 경우와 3개 페이지를 구분할 수 없는 경우도 거부한다. [기준 측정과 제외 조건](PROGRESS.md#bounds-281)을 따른다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
