@@ -84,7 +84,16 @@ function pathInterval(current,prior,commits) {
   });
   if (commits!==total || commits>ready || ready>started || !Number.isSafeInteger(instructions))
     throw Error("Inconsistent function paths");
-  return {started,ready,arms,instructions,aborted:started-commits,late:ready-commits};
+  const result={started,ready,arms,instructions,aborted:started-commits,late:ready-commits};
+  if (current.reasons!==undefined || prior?.reasons!==undefined) {
+    const keys=Object.keys(current.reasons??{}).sort();
+    if (!keys.length || (prior && keys.join("/")!==Object.keys(prior.reasons??{}).sort().join("/")))
+      throw Error("Function rejection counters changed");
+    result.reasons=Object.fromEntries(keys.map(k=>[k,diff(current.reasons[k],prior?.reasons[k])]));
+    if (Object.values(result.reasons).reduce((n,x)=>n+x,0)!==started-ready)
+      throw Error("Inconsistent function rejection counts");
+  }
+  return result;
 }
 
 function intervalFunctions(end,start) {

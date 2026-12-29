@@ -90,6 +90,12 @@ test("counted function paths retain arm identity and distinguish late aborts",()
   assert.equal(bodyTimes(end).functions[0].paths.instructions,214);
   assert.equal(bodyTimes(end,end).functions[0].paths.instructions,0);
   const withCounts=x=>({...entry,functionPaths:{...entry.functionPaths,...x}});
+  const early=snap([withCounts({started:13,reasons:{mapping:2,budget:0}})],1);
+  const late=snap([withCounts({reasons:{budget:1,mapping:2}})]);
+  assert.deepEqual(bodyTimes(late,early).functions[0].paths.reasons,{budget:1,mapping:0});
+  assert.throws(()=>bodyTimes(late,start),/rejection/);
+  assert.throws(()=>bodyTimes(snap([withCounts({reasons:{mapping:1}})])),/rejection/);
+  assert.throws(()=>bodyTimes(snap([withCounts({reasons:{budget:2,mapping:1}})]),early),/path count/);
   assert.throws(()=>bodyTimes(snap([entry,withCounts({started:15})])),/Inconsistent/);
   for(const value of [{started:11},{ready:9},{ready:15},{arms:[[19,0],[19,8],[31,2]]},
     {arms:[[19,2],[19,7],[31,2]]},{arms:[[19,1],[20,7],[31,2]]},{arms:[[19,8],[31,2]]},

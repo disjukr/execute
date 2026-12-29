@@ -63,6 +63,7 @@ priv struct Code {
   mut range_scans : Int32
   mut outline : Bool
   mut arm_steps : Array[Int32]
+  mut count_aborts : Bool
 }
 
 ///|
@@ -144,6 +145,7 @@ fn Code::new(
     range_scans: 0,
     outline: false,
     arm_steps: [],
+    count_aborts: false,
   }
 }
 
@@ -546,7 +548,7 @@ fn Code::finish(
   let arm_count = if self.arm_steps.is_empty() {
     0
   } else {
-    2 + self.arm_steps.length()
+    2 + self.arm_steps.length() + TRIP_ABORTS
   }
   let private_globals = routes + trip_counter.to_int() + arm_count
   if private_globals > 0 {
@@ -565,7 +567,7 @@ fn Code::finish(
     (routes > 0).to_int() +
     polls.to_int()
   m.op(7)
-  m.op(1 + 4 * exported)
+  m.uint(1 + 4 * exported)
   m.op(exported)
   m.raw(b"\x01f\x00")
   if indexed is Some(_) {

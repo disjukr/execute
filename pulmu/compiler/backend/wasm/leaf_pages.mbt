@@ -88,7 +88,7 @@ fn Code::span_reuse(
     c.tee(TARGET)
     c.lit(lease.bias.to_uint64())
     c.op(0x54)
-    c.with_index(0x0d, fail + 1)
+    c.trip_abort(TRIP_SPLIT, fail + 1)
     c.get(TARGET)
     c.lit(lease.bias.to_uint64())
     c.op(0x7d)

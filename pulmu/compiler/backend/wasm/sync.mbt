@@ -448,11 +448,11 @@ fn Code::start_generation(
   self.raw(b"\xfe\x11\x03\x00")
   self.tee(generation)
   self.raw(b"\xa7\x41\x01\x71")
-  self.with_index(0x0d, fail)
+  self.trip_abort(TRIP_GENERATION, fail)
   self.get(generation)
   self.lit(0xfffffffffffffffeUL)
   self.op(0x51)
-  self.with_index(0x0d, fail)
+  self.trip_abort(TRIP_GENERATION, fail)
 }
 
 ///|

@@ -190,7 +190,7 @@ fn Code::loop_spans(
         c.span_start(pointer, definitions, i)
         c.lit(width.to_uint64())
         c.raw(b"\x7c\x54\x71")
-        c.with_index(0x0d, fail)
+        c.trip_abort(TRIP_OVERLAP, fail)
       }
     }
   }

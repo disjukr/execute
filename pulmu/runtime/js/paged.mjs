@@ -25,8 +25,12 @@ function completionCounters(module,exports) {
   const lengths=new DataView(parts[0]);
   const arms=Array.from({length:lengths.byteLength/2},(_,i)=>
     [lengths.getUint16(i*2,true),exports[String.fromCharCode(65+i)]]);
-  if (arms.every(([steps,counter])=>steps && counter instanceof WebAssembly.Global))
+  if (arms.every(([steps,counter])=>steps && counter instanceof WebAssembly.Global)) {
+    const reasons=["control","split","mapping","overlap","conversion","magnitude",
+      "path","budget","generation","epoch"].map((name,i)=>[name,exports[i]]);
     counts.paths={started:exports.r,ready:exports.s,arms};
+    if (reasons.every(([,g])=>g instanceof WebAssembly.Global)) counts.paths.reasons=reasons;
+  }
   return counts;
 }
 
@@ -543,6 +547,8 @@ export class PagedCpu {
         if (paths) row.functionPaths = {
           started:Number(paths.started.value), ready:Number(paths.ready.value),
           arms:paths.arms.map(([steps,counter])=>[steps,Number(counter.value)]),
+          ...(paths.reasons && {reasons:Object.fromEntries(
+            paths.reasons.map(([name,counter])=>[name,Number(counter.value)]))}),
         };
       }
       if (row.pathTiming && retired)

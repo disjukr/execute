@@ -8,8 +8,10 @@ import {sameState} from "./replay.mjs";
 function instrument(wasm) {
   const lines=disassemble(wasm);
   const entry=lines.findIndex(s=>s.startsWith("(func $f "));
-  const open=lines.findIndex((s,i)=>s==="i64.const 65535" &&
-    lines[i+1]==="i64.ne" && lines[i+2]?.startsWith("br_if "));
+  const test=lines.findIndex((s,i)=>s==="i64.const 65535" && lines[i+1]==="i64.ne");
+  // Counted rejection branches wrap the original guard in an if.
+  const open=test<0 ? -1 : lines[test+2]?.startsWith("br_if ") ? test+3 :
+    lines[test+2]?.startsWith("if") ? lines.indexOf("end",test+3)+1 : -1;
   const commit=lines.findIndex(s=>s==="global.set $q");
   if(entry<0 || open<=entry || commit<=open || !lines.slice(open,commit).includes("call $env.probe"))
     throw Error("Expected a counted x87 cycle with checked inputs");
@@ -22,8 +24,8 @@ function instrument(wasm) {
     if(i===entry) return [
       '(import "check" "tick" (func $tick (param i32)))',
       '(import "check" "observed" (func $observed (param i64 i32) (result i64)))',line].join("\n");
-    if(i<open+3 || i>commit) return line;
-    if(i===open+3) return mark("attempts")+"\n"+line;
+    if(i<open || i>commit) return line;
+    if(i===open) return mark("attempts")+"\n"+line;
     if(i===commit) return mark("commits")+"\n"+line;
     if(line==="call $env.probe") return line+"\n"+mark("tagChecks",true);
     if(line==="i64.load32_u" && lines[i-7]==="global.get $env.lowPages")

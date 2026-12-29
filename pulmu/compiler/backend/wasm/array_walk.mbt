@@ -88,7 +88,7 @@ fn Code::array_probe(
   c.op(0x83)
   c.lit((4096 - width).to_uint64())
   c.op(0x56)
-  c.with_index(0x0d, fail)
+  c.trip_abort(TRIP_SPLIT, fail)
   let frame = if cache < 0 { TARGET } else { cache + 1 }
   c.get(MOVE_ADDRESS)
   c.lit(0xfffffffffffff000UL)
@@ -114,7 +114,7 @@ fn Code::array_probe(
   c.tee(frame)
   c.lit(4095UL)
   c.raw(b"\x83\x50\x45")
-  c.with_index(0x0d, fail + (cache >= 0).to_int())
+  c.trip_abort(TRIP_MAPPING, fail + (cache >= 0).to_int())
   c.stripe(FRAME, frame)
   c.set(word)
   if cache >= 0 {

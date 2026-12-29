@@ -65,7 +65,7 @@ fn Code::leaf_inputs(
       c.op(0xbb)
       c.as_float(64, raw)
       c.op(0x62)
-      c.with_index(0x0d, depth)
+      c.trip_abort(TRIP_CONVERSION, depth)
     }
     c.value(id)
     c.lit(0x7fffffffUL)
@@ -77,7 +77,7 @@ fn Code::leaf_inputs(
     c.op(0x56)
     c.get(TARGET)
     c.raw(b"\x50\x45\x71")
-    c.with_index(0x0d, depth)
+    c.trip_abort(TRIP_MAGNITUDE, depth)
   }
 }
 
@@ -107,7 +107,7 @@ fn Code::leaf_guards(
     if !sense {
       c.op(0x45)
     }
-    c.with_index(0x0d, depth)
+    c.trip_abort(TRIP_PATH, depth)
   }
 }
 
@@ -176,7 +176,7 @@ fn Code::leaf_choose(
       }
       c.tee(homes.count)
       c.op(0x54)
-      c.with_index(0x0d, depth)
+      c.trip_abort(TRIP_BUDGET, depth)
       let mut mask = 0UL
       for i, out in plan.outputs {
         let id = out.values[arm]
@@ -263,6 +263,7 @@ fn Code::float_leaf(
   c.raw(b"\x54\x0d\x00")
   if !c.arm_steps.is_empty() {
     c.trip_tick(1)
+    c.count_aborts = true
   }
   // Masked exceptions, binary32 precision, nearest, sticky PE,
   // no pending exception summary, an empty x87 stack and entry TOP zero.
@@ -270,15 +271,18 @@ fn Code::float_leaf(
   c.lit(0xf3fUL)
   c.op(0x83)
   c.lit(0x3fUL)
-  c.raw(b"\x52\x0d\x00")
+  c.op(0x52)
+  c.trip_abort(TRIP_CONTROL, 0)
   c.value(@ir.FSW)
   c.lit(0xb8a0UL)
   c.op(0x83)
   c.lit(0x20UL)
-  c.raw(b"\x52\x0d\x00")
+  c.op(0x52)
+  c.trip_abort(TRIP_CONTROL, 0)
   c.value(@ir.FTW)
   c.lit(0xffffUL)
-  c.raw(b"\x52\x0d\x00")
+  c.op(0x52)
+  c.trip_abort(TRIP_CONTROL, 0)
   let snapshot = c.loop_snapshot(plan.spans, pages~)
   if plan.prefix is None {
     c.loop_spans(plan.spans, Some(snapshot), None, anchors=Some(plan.reads))
@@ -330,9 +334,11 @@ fn Code::float_leaf(
   if plan.prefix is Some(_) {
     c.raw(b"\x23\x00\xfe\x11\x03\x00")
     c.get(EPOCH)
-    c.raw(b"\x52\x0d\x00")
+    c.op(0x52)
+    c.trip_abort(TRIP_EPOCH, 0)
   }
   if !c.arm_steps.is_empty() {
+    c.count_aborts = false
     c.trip_tick(2)
   }
   c.loop_claim(
