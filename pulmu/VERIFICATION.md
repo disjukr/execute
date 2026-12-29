@@ -106,6 +106,22 @@ node dev/bench-pulmu-cycle.mjs --runtime DIR --lengths 52,53,73,74,94,95,115,116
 - [삼각형 대조군](bench/triangle.wat)은 [평면](bench/plane.wat)의 앞부분에 거리 상한과 투영한 삼각형 외부 판정을 잇는다. 020 기록의 닫힌 42바퀴에서 순서대로 한 바퀴씩 실행한 완료량을 확인하고, 묶음 실행과 개별 실행의 프레임 전체와 페이지를 참조 실행기에 대조한다. 호출·복귀가 쓴 스택과 pop 이후 남은 80비트 셀까지 확인한다. 투영한 점이 내부에 있는 경우와 순환에서 벗어나는 입력은 범위 밖이다.
 - 검증할 때마다 변경 불가능한 코드 페이지에서 상수의 위치를 구하고, 단정도 최근접 반올림, 이미 설정된 정밀도 예외 비트, 매핑·권한·페이지 경계, 입력과 임시 저장 공간의 비겹침을 확인한다. 곱셈·덧셈·나눗셈마다 반올림하고 0과 유한한 정규값만 허용한다. [독립 입력 검사](../lib/tests/pulmu-replay.mjs)의 `projected triangle control`에서 거리와 세 모서리의 거절 조건, 경로 순서·별칭·정밀도·재배치 반례를 확인한다. 이 대조군은 측정 중에 주소 변환, 공유 동기화, 순환 도중의 중단·복구 비용을 생략한다.
 
+### 단일 헤더의 Region SSA 본문과 정밀 재개
+
+- [루프](compiler/optimize/loop_body.mbt)는 같은 블록으로 돌아오는 AMD64의 배열 접근과 단정도 SSE 연산을 대상으로 한다. 공통 리프터가 만든 단편을 Region SSA에 넣고 헤더의 합류값과 마지막 출력을 연결한다. 중간에 배리어, 외부 이벤트, 지원하지 않는 수치 연산이나 증명할 수 없는 메모리 관계가 있으면 이 변환을 생략한다.
+- [수치 범위](compiler/optimize/loop_floats.mbt)는 단정도 값의 절댓값 상한과 2의 거듭제곱으로 나타낸 최소 간격을 추적한다. 독립 XMM 입력의 절댓값은 2⁻³⁵ 이상 4 이하, MXCSR은 최근접 반올림과 마스킹된 누적 정밀도 예외를 검사한다. 정수 변환·덧셈·뺄셈·곱셈의 각 결과를 원래 순서로 반올림한다. 작은 수끼리 곱해 비정규수가 가능해지거나 나눗셈 등이 나타나면 일반 경로를 유지한다.
+- [Wasm 생성](compiler/backend/wasm/loop_body.mbt)에서 반복 한 번의 전체 예산, 단독 매핑 수명, 고정 구간의 권한·물리적 겹침, 인덱스 기반 읽기의 페이지와 쓰기 영역을 확인한다. 이전 저장을 덮는 쓰기는 중간 읽기에 도달하는 값을 먼저 연결한 뒤 제거한다. 마지막 검사까지 모든 결과를 로컬에 두며 실패하면 현재 반복의 첫 PC·남은 예산·메모리를 그대로 둔 채 정밀 경로에서 실행한다. 완료 뒤의 분기와 중단은 기존 디스패처 규약을 쓴다.
+- [분석 검사](compiler/optimize/loop_body_wbtest.mbt)와 [실행 검사](../lib/tests/pulmu-moonbit.mjs)의 `Region SSA loop commits`는 부분 겹침, 동일 물리 페이지, 저장 이후 읽기 실패, 읽기 전용, 페이지 끝, 도중 회수, 예외 마스크·반올림·범위 양 끝과 바로 바깥, NaN·무한대·부호 있는 0과 1~33명령을 검사한다. Tier 1과 Tier 3 바이트 동일성, 계수기가 없는 일반 빌드와 별도 계수 빌드를 확인한다.
+- 재생의 `--loop-bodies`는 같은 컴파일러에서 비교할 Tier 2에만 적용한다. `--count-loops`로 대체하고 `--rounds 0 --warmup 0`을 주면 독립 호출의 첫 실행과 재사용 때 실제 커밋한 횟수가 `timings[].trips`에 남는다. 강제 이탈과 시간 측정은 분리한다. `--loop-profile`을 빼면 일반 페이지, `--memory shared`는 공유 조건이다.
+
+```sh
+node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-profile "$PROFILE" --calculation stereo --lengths 155 --limit 128 --memory exclusive --loop-bodies --check-cuts --slots --rounds 0 --warmup 0 "$RECORD"
+node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-profile "$PROFILE" --calculation stereo --lengths 155 --limit 128 --memory exclusive --count-loops --rounds 0 --warmup 0 "$RECORD"
+node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-profile "$PROFILE" --calculation stereo --lengths 155 --limit 128 --memory exclusive --loop-bodies --rounds 52 --warmup 768 --repeats 192 "$RECORD"
+```
+
+[검사·측정 결과](PROGRESS.md#whole-loop-247)는 008·012·014·016에서 매 명령의 상태와 이어서 남은 구간의 결과까지 확인했다. 이 경로의 직접 Wasm 구현은 비교용이다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
