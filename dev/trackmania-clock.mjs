@@ -201,7 +201,13 @@ export function reportLoopInstall(source,channel) {
   const [target]=installs;
   return source.replace(target,()=>target+`
       const notice = new BroadcastChannel(${JSON.stringify(channel)});
-      notice.postMessage({head:head.toString(16),bytes:result.wasmBytes});
+      const receipt = {head:head.toString(16),bytes:result.wasmBytes};
+      ${target.includes(", proposal")?`if (proposal?.shape) {
+        receipt.closed = proposal.shape.closed;
+        receipt.spine = proposal.shape.spine;
+        receipt.blocks = proposal.shape.blocks.length;
+      }`:""}
+      notice.postMessage(receipt);
       notice.close();`);
 }
 

@@ -26,12 +26,20 @@ test("the fixed drive records only successful call loop installations",()=>{
     postMessage(data){ messages.get(this.name)({data}); }
     close(){}
   }
-  const env={window,BroadcastChannel,performance:{now:()=>42.3},head:0x120n,result:{wasmBytes:1234}};
+  const env={window,BroadcastChannel,performance:{now:()=>42.3},head:0x120n,result:{wasmBytes:1234},proposal:undefined};
   runInNewContext("("+receiveLoopInstalls.toString()+")('drive')",env);
   runInNewContext(run,{...env,accepted:false});
   assert.equal(window.installedLoops.length,0);
   runInNewContext(run,{...env,accepted:true});
   assert.deepEqual(JSON.parse(JSON.stringify(window.installedLoops)),[{head:"120",bytes:1234,ms:42}]);
+  const shape={spine:4,blocks:Array(12),closed:false};
+  runInNewContext(run,{...env,accepted:true,proposal:{shape}});
+  assert.deepEqual(JSON.parse(JSON.stringify(window.installedLoops[1])),
+    {head:"120",bytes:1234,ms:42,closed:false,spine:4,blocks:12});
+  const legacy=reportLoopInstall(old,"drive");
+  const body=legacy.slice(legacy.indexOf("const notice = new BroadcastChannel"),legacy.indexOf("notice.close();"));
+  assert.match(body,/notice\.postMessage\(receipt\)/);
+  assert.doesNotMatch(body,/proposal/);
 });
 
 test("view sampling copies only perspective draws for the matching present",()=>{
