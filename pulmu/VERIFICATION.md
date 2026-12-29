@@ -199,8 +199,14 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 ### 삼각형 거리 상한의 수치 가드와 복귀
 
 - [x87 값 그래프](compiler/optimize/float_leaf.mbt)에서 단정도 나눗셈과 범위를 정적으로 증명하지 못한 덧셈·뺄셈·곱셈을 결과의 지수·영 여부로 검사한다. 최근접 24비트와 이미 설정된 정밀도 비트, 비어 있는 물리 스택 등 공통 가정이 필요하다. 0으로 나누기, 오버플로, 0으로 반올림된 비영 곱과 곱셈·나눗셈의 최소 정규값 경계는 기존 경로에서 실행한다. 검증된 입력의 부호 있는 0은 유지한다.
-- [합성 실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining checks rounded`는 서로 다른 세 경로와 짧은 예산을 단독·공유 매핑에서 검사한다. 부분 커밋에서는 같은 위치에서 기존 Tier 2의 PC, 이탈 사유, 오류 정보, 레지스터와 메모리까지 일치해야 한다. Tier 0 재개 후에는 참조 실행기와 비교한다.
+- [합성 실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining checks`는 서로 다른 세 경로와 짧은 예산을 단독·공유 매핑에서 검사한다. 부분 커밋에서는 같은 위치에서 기존 Tier 2의 PC, 이탈 사유, 오류 정보, 레지스터와 메모리까지 일치해야 한다. Tier 0 재개 후에는 참조 실행기와 비교한다.
 - [37블록 녹화](PROGRESS.md#triangle-checked-263)에서는 `--cycle-pass checked --cycle-baseline fork`로 두 평면 분기와 비교한다. `--count-functions --rounds 0 --warmup 0`으로 전체 순환과 평면만 고른 부분집합의 완료 수를 따로 확인한다.
+
+### 분기에 따라 달라지는 호출 순환의 메모리 검증
+
+- [값 그래프](compiler/optimize/float_leaf.mbt)는 각 종료점까지 쓰는 범위, 주소가 의존하는 상위 입력, 모든 쓰기 범위를 기록한다. [코드 생성기](compiler/backend/wasm/float_leaf.mbt)는 모든 분기에서 공통으로 쓰는 범위를 먼저 검사하고 나머지는 선택한 분기에서 연다. [스냅샷](compiler/backend/wasm/loop_snapshot.mbt)의 쓰기 커밋 때는 이번 반복에서 실제로 읽은 페이지의 세대만 재확인한다.
+- [실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining checks products and division`은 같은 입력을 즉시 검사와 분기별 검사로 실행한다. 분모가 매핑되지 않았거나 페이지를 넘거나 스택과 겹쳐도 짧은 분기는 실행할 수 있다. 분모를 사용하는 긴 분기에서의 오류는 기존 Tier 2의 중단 상태와 대조한다.
+- [37블록 녹화](PROGRESS.md#triangle-deferred-264)에서 `--cycle-pass deferred --cycle-baseline checked`를 사용한다. 평면 분기만 고른 020은 `--lengths 58`, 022와 023은 `--lengths 58,79`를 지정한다. 계수와 시간 측정을 분리한다.
 
 ### 비용 분해와 V8 진단
 
