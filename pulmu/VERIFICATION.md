@@ -214,6 +214,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [값 분석](compiler/optimize/float_leaf.mbt)은 32비트 상수 인덱스를 변위로 흡수하고 서로 다른 페이지의 절대 상수를 별도 입력으로 취급한다. 정수 나눗셈은 모든 예외 조건이 거짓이고 결과와 쓰이는 나머지가 상수로 접힐 때만 허용한다. [컴파일 검사](compiler/optimize/float_cycle_wbtest.mbt)는 0으로 나누기, 부호 있는 오버플로, 런타임 피제수와 잘못된 반환을 거부한다. [실행 검사](../lib/tests/pulmu-replay.mjs)의 `call loop inlining distinguishes different returns`는 같은 중첩 함수를 두 위치에서 호출하고 각 명령에서 중단·재개한다.
 - [37블록 녹화](PROGRESS.md#triangle-complete-265)의 `--cycle-pass complete --cycle-baseline deferred`가 긴 경로의 추가 효과를 비교한다. `--cycle-pass deep`은 최대 7경로를 선택한다. `--cycle-baseline deep`으로 같은 입력에서 그 차이를 확인한다.
 
+### 긴 투영 경로의 설치와 순환 완료
+
+- [독립 재생](PROGRESS.md#triangle-complete-265)과 별도로 같은 빌드의 `paths`와 `jit.fpFunctions="complete"`를 비교한다. [헬테이커](../dev/bench-helltaker.mjs)는 첫 퍼즐과 두 번 이동 후 3초, [A01](../dev/graphics-targets.mjs)은 `--tm-engine paths --tm-roundtrip --tm-fixed-step`으로 새 프로필을 사용했다. 게임마다 교대 실행 12회와 비교 전후 기준 실행 각 1회를 확인했다.
+- [고정 입력 검증](../dev/compare-trackmania.mjs)의 `--check-reference`로 주행 161시점, 메뉴 복귀와 종료 코드 0을 확인했다. 계수는 `"count-complete"`와 `--trace-pulmu`에서만 읽었다. 자세한 관측은 실행 조건을 바꿔 시간 비교에서 제외했다.
+- 실행 중인 데모 번들의 [수집기](../lib/tests/pulmu-trace.ts)가 본문별 `functionCommits`의 0과 양수를 전달해야 한다. 재사용한 패키지에서 CPU 파일만 갱신하면 이전 수집기가 남을 수 있다. [구간 차분](../dev/pulmu-body-times.mjs)의 `functions`에서 같은 본문에 연결된 여러 PC를 한 번만 센다. [실게임 측정](PROGRESS.md#triangle-games-265)에서 확인한 값은 37블록 본문의 모든 성공한 순환을 합친 것이다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
