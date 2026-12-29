@@ -14,14 +14,14 @@ import {decompose} from "../pulmu/bench/costs.mjs";
 import {probeSlots} from "../pulmu/bench/slots.mjs";
 
 const {values,positionals}=parseArgs({allowPositionals:true,options:{
-  ...Object.fromEntries(["runtime","compare-runtime","loop-profile","call-loop","page-loop","page-call","lengths","fixed-lengths","limit","memory","rounds",
+  ...Object.fromEntries(["runtime","compare-runtime","loop-profile","call-loop","page-loop","page-call","leaf-site","lengths","fixed-lengths","limit","memory","rounds",
     "repeats","warmup","out","save-wasm","calculation","native","profile-v8","v8-ms"].map(key=>[key,{type:"string"}])),costs:{type:"boolean"},
   widths:{type:"boolean"},boundaries:{type:"boolean"},"array-walks":{type:"boolean"},"frame-cells":{type:"boolean"},
-  slots:{type:"boolean"},help:{type:"boolean"},
+  "check-cuts":{type:"boolean"},slots:{type:"boolean"},help:{type:"boolean"},
 }});
 if (values.help) {
-  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --frame-cells] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
-    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...]] [--calculation plane|triangle|vector|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
+  console.log("node dev/bench-pulmu-cycle.mjs --runtime DIR [--compare-runtime DIR] [--array-walks | --frame-cells] [--check-cuts] --lengths N[,N...] [--fixed-lengths N[,N...]] "+
+    "[--loop-profile FILE --call-loop HEAD,SITE | --page-loop HEAD [--loop-profile FILE] | --page-call HEAD,RET[,RET...] [--loop-profile FILE --leaf-site PC]] [--calculation plane|triangle|vector|scan|stereo] [--native EXE] [--costs | --boundaries | --widths] [--limit TRIPS] [--memory exclusive|shared|checked] "+
     "[--rounds N] [--warmup N] [--repeats N] [--out FILE] [--slots] [--save-wasm NEW_DIR] RECORDING\n"+
     "With neither loop option, train the path on one Tier 1 pass. Times are ns per complete cycle or leaf call.\n"+
     "Keep recordings and generated modules private.");
@@ -29,8 +29,13 @@ if (values.help) {
   if (!values.runtime || positionals.length!==1) throw Error("Supply a runtime and one recording");
   const read=file=>JSON.parse(readFileSync(file,"utf8"));
   const {module,sha256}=recordingCompiler(values.runtime);
-  let groups,pageProfile;
-  if (values["loop-profile"] && values["page-loop"] && !values["call-loop"]) {
+  let groups,pageProfile,leafProfile,leafSite;
+  if (values["leaf-site"]!==undefined) {
+    if (!values["loop-profile"] || !values["page-call"] || values["call-loop"])
+      throw Error("Use --leaf-site with --page-call and --loop-profile");
+    leafProfile=read(values["loop-profile"]);
+    leafSite=BigInt(values["leaf-site"]);
+  } else if (values["loop-profile"] && values["page-loop"] && !values["call-loop"]) {
     pageProfile=read(values["loop-profile"]);
   } else if (values["loop-profile"] || values["call-loop"]) {
     const pcs=values["call-loop"]?.split(",");
@@ -39,10 +44,11 @@ if (values.help) {
   }
   const candidate=values["compare-runtime"] ? recordingCompiler(values["compare-runtime"]) :
     values["array-walks"] || values["frame-cells"] ? {module,sha256} : undefined;
-  const options={groups,pageProfile,compare:candidate?.module,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
+  const options={groups,pageProfile,leafProfile,leafSite,compare:candidate?.module,lengths:values.lengths?.split(",").map(Number),mode:values.memory};
   if (values["fixed-lengths"]!==undefined) options.fixedLengths=values["fixed-lengths"].split(",").map(Number);
   if (values["array-walks"]) options.arrayWalks=true;
   if (values["frame-cells"]) options.frameCells=true;
+  if (values["check-cuts"]) options.checkpoints=true;
   if (values.slots) options.probe=probeSlots;
   for (const key of ["rounds","repeats","warmup","limit"]) if (values[key]!==undefined)
     options[key]=Number(values[key]);
@@ -84,7 +90,7 @@ if (values.help) {
   const result=benchCycles(module,JSON.parse(recording.toString("utf8")),options);
   const json=JSON.stringify({sha256,candidateSha256:candidate?.sha256,inputSha256,groupsSha256,
     engine:process.versions.v8,arch:process.arch,
-    options:{...options,pageProfile:undefined,compare:undefined,costs:values.costs,boundaries:values.boundaries,widths:values.widths,groups:undefined,pageLoop:values["page-loop"],pageCall:values["page-call"],calculation:values.calculation},...result},null,2)+"\n";
+    options:{...options,pageProfile:undefined,leafProfile:undefined,leafSite:values["leaf-site"],compare:undefined,costs:values.costs,boundaries:values.boundaries,widths:values.widths,groups:undefined,pageLoop:values["page-loop"],pageCall:values["page-call"],calculation:values.calculation},...result},null,2)+"\n";
   if (values.out) writeFileSync(values.out,json);
   else process.stdout.write(json);
 }

@@ -5,8 +5,8 @@
 import {createPulmuOptimizer} from "../runtime/js/optimize.mjs";
 import {pathShape} from "../tier2/promotion/candidates.mjs";
 import {decodeRecording,describePart,fetchWindow} from "./interval.mjs";
-import {bind,trainPath,sameState} from "./replay.mjs";
-import {compareCycles,snapshots} from "./cycle.mjs";
+import {bind,trainPath} from "./replay.mjs";
+import {compareCycles,snapshots,checkedCuts} from "./cycle.mjs";
 import {probeSlots} from "./slots.mjs";
 
 function check(condition,message) {
@@ -36,24 +36,6 @@ export function exitRanges(part,[head,site,tail,next],headSteps,tailSteps) {
     }
   }
   return ranges;
-}
-
-function checkedCuts(reference,variants,windows) {
-  let budgets=0;
-  for (const w of windows) {
-    const advance=reference.cursor(w,w.entry);
-    const final={...w.expected,retired:BigInt(w.end)};
-    for (let at=w.entry+1;at<=w.end;at++) {
-      const expected=advance(at);
-      for (const {name,cpu} of variants) {
-        const run=cpu.cursor(w,w.entry);
-        sameState(run(at),expected,name+" exit cut "+at);
-        if (at<w.end) sameState(run(w.end),final,name+" resumed "+at);
-      }
-      ++budgets;
-    }
-  }
-  return budgets;
 }
 
 // The comparison may add one exit block. Every other block must keep its

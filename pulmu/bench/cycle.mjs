@@ -12,6 +12,7 @@ import {pathShape} from "../tier2/promotion/candidates.mjs";
 import {decodeRecording, describePart, fetchWindow} from "./interval.mjs";
 import {bind, trainPath, loopTrips, sameState} from "./replay.mjs";
 import {loopVariants,recordedPageLoop,pageTransfer,importLimit} from "./call-loop.mjs";
+import {leafEvidence,leafRequest,leafUsage} from "./leaf.mjs";
 import {memoryFor} from "./replay-memory.mjs";
 
 export {summary};
@@ -61,6 +62,24 @@ function selectedRanges(part,trips,lengths,limit) {
     current.lengths.push(length);
   }
   return {counts,ranges};
+}
+
+export function checkedCuts(reference,variants,windows) {
+  let budgets=0;
+  for (const w of windows) {
+    const advance=reference.cursor(w,w.entry);
+    const final={...w.expected,retired:BigInt(w.end)};
+    for (let at=w.entry+1;at<=w.end;at++) {
+      const expected=advance(at);
+      for (const {name,cpu} of variants) {
+        const run=cpu.cursor(w,w.entry);
+        sameState(run(at),expected,name+" exit cut "+at);
+        if (at<w.end) sameState(run(w.end),final,name+" resumed "+at);
+      }
+      ++budgets;
+    }
+  }
+  return budgets;
 }
 
 export function snapshots(reference,part,ranges,leaf) {
@@ -176,7 +195,7 @@ function prepare(module,part,wide,desc,mode,maximum,groups,lengths,limit,fixedLe
 // handoff. Keep only block boundaries visited by the selected trips.
 // Both arms of a split can lead back to the same latch. An unvisited
 // exit still returns to the ordinary dispatcher.
-function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayWalks,observed) {
+function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayWalks,observed,leaf) {
   const base=baseOf(head), bytes=fetchWindow(part,base);
   check(bytes && part.map.get(base).immutable &&
     (bytes.length===4096 || part.map.get(base+4096n).immutable),"Expected immutable loop page");
@@ -196,8 +215,9 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
     if (roots.has(pc)) labels.add(pc-base);
   }
   const optimize=createPulmuOptimizer(module,{arrayWalks:observed && arrayWalks?"tier2":arrayWalks});
-  maximum=importLimit(bytes,wide,maximum,observed?.pageKey);
-  let transfer;
+  maximum=importLimit(bytes,wide,maximum,observed?.pageKey??leaf?.evidence.headKey);
+  const pair=leaf && leafRequest(leaf.evidence,part,wide,maximum,head,leaf.site);
+  let transfer,baseline;
   function build(name) {
     const fixed=name==="fixed";
     const offset=Number(head-base);
@@ -205,23 +225,35 @@ function preparePage(module,part,wide,desc,maximum,head,lengths,limit,ret,arrayW
       maximum,measure:true,bytes,entries:fixed?[...labels]:[offset],
       ...(observed && !fixed && {hints:Uint32Array.of(offset),
         ...(name==="tier1"?{advice:"returns"}:transfer)}),
+      ...(pair && !fixed && (name==="tier1"?pair.baseline:pair.path)),
       ...(fixed && {windows:[{delta:0n,length:bytes.length}],edges:[],atomicEpoch:true})});
-    check(result.module && result.starts.includes(fixed?head-base:offset),"Cannot compile page entry");
+    check(result.module && result.starts.includes(fixed || (pair && name==="tier2")?head-base:offset),"Cannot compile page entry");
     const {module:body,wasmBytes:size,compileMs,metrics,wasm}=result;
     if (observed && !fixed) {
       check(metrics.blocks===1 && result.starts.length===1,"Expected the single observed loop header");
       if (name==="tier1") transfer=pageTransfer(observed,body);
     }
     const artifact={...result,starts:result.starts.map(Number)};
+    const leafPath=pair && name==="tier2" && leafUsage(body,pair.roots,part,ranges,leaf.site);
+    if (pair && name==="tier1") {
+      check(artifact.starts.length===pair.baseline.entries.length &&
+        pair.baseline.entries.every(pc=>artifact.starts.includes(pc)),"Unexpected Tier 1 leaf entries");
+      baseline={...artifact,starts:artifact.starts.filter(pc=>pc!==offset)};
+    }
+    if (leafPath) check(artifact.starts.length===1 && leafPath.exits.every(pc=>
+      baseline.starts.includes(Number(BigInt("0x"+pc)-base))),"Missing Tier 1 continuation");
     const prepare=()=>({promotions:false,observe(code,_wide,_max,offer,_shared,at) {
       if (at===base) {
         check(bytes.equals(code),"Changed loop bytes");
         offer(artifact);
+        if (leafPath && baseline.starts.length) offer(baseline);
       }
       return {publish(){},close(){}};
     }});
-    return {name,wasm,prepare,bindings:[{pc:head,base,module:body,bytes:size}],
-      info:{blocks:metrics.blocks,bytes:size,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
+    const bindings=[{pc:head,base,module:body,bytes:size}];
+    if (leafPath?.continuations) bindings.push({base,module:baseline.module,bytes:baseline.wasmBytes});
+    return {name,wasm,prepare,bindings,leafPath,
+      info:{...(leafPath && {leafPath}),blocks:metrics.blocks,bytes:size,sha256:digest(wasm),compileMs,emitMs:metrics.emitMs,wasmMs:metrics.browserMs,
         ...(arrayWalks && {arrayLoops:metrics.arrayLoops})}};
   }
   const variants=["tier1","tier2","fixed"].map(build);
@@ -235,12 +267,14 @@ export function assemble(wat) {
     {input:wat,windowsHide:true,maxBuffer:4*1024*1024});
 }
 
-// Tier 1 consists of two functions. Use a fixed pair of calls with a
-// checked continuation to measure it without the general dispatcher.
-// This driver can only execute the observed handoff in a private replay.
-function pairDriver(maximum,bindings) {
+// A Tier 1 call loop uses a fixed pair of calls. A private leaf can
+// return once to any public continuation in its own Tier 1 page. Its
+// entry lookup checks the PC and the audit checks the actual owner.
+function pairDriver(maximum,bindings,leaf) {
   const [first,second]=bindings;
-  const call=(name,b)=>`(if (i64.ne (i64.load offset=${8*PC} (i64.const 0)) (i64.const ${b.pc})) (then unreachable))
+  const guard=b=>b.pc===undefined?"":`(if (i64.ne (i64.load offset=${8*PC} (i64.const 0))
+      (i64.const ${b.pc})) (then unreachable))`;
+  const call=(name,b)=>`${guard(b)}
     (local.set $n (call $${name} (i64.const 0) (i64.const ${b.base}) (local.get $epoch)
       (i64.const 0) (i64.sub (local.get $budget) (local.get $done))))
     (if (i64.eqz (local.get $n)) (then unreachable))
@@ -256,8 +290,8 @@ function pairDriver(maximum,bindings) {
       (local $done i64) (local $n i64)
       (loop $again
         ${call("first",first)}
-        ${call("second",second)}
-        (br_if $again (i64.lt_u (local.get $done) (local.get $budget))))
+        ${leaf?`(if (i64.lt_u (local.get $done) (local.get $budget)) (then ${call("second",second)}))`:call("second",second)}
+        ${leaf?"":"(br_if $again (i64.lt_u (local.get $done) (local.get $budget)))"})
       (local.get $done)))`));
 }
 
@@ -314,10 +348,10 @@ export function directMemory(module,part,wide,mode,variant) {
   return {env,frame,pages,reset,scope,maximum,epoch:space.epoch()};
 }
 
-function standalone(module,part,wide,mode,{name,bindings}) {
+function standalone(module,part,wide,mode,{name,bindings,leafPath}) {
   const data=directMemory(module,part,wide,mode);
   const {env,epoch,maximum}=data;
-  const driver=bindings.length>1 && pairDriver(maximum,bindings);
+  const driver=bindings.length>1 && pairDriver(maximum,bindings,leafPath);
   const start=now();
   const [first,second]=bindings.map(body=>new WebAssembly.Instance(body.module,{env}).exports.f);
   const f=driver?new WebAssembly.Instance(driver,{env:{memory:env.memory,first,second}}).exports.f:first;
@@ -340,7 +374,10 @@ function audit(module,part,wide,desc,mode,id,windows) {
   for (const w of windows) cpu.window(w,w.budget,w.expected,1);
   const {calls,jit,tier2,repairs,misses,shortBudget,inputs,outputs}=cpu.metrics();
   const count=windows.reduce((n,w)=>n+Number(w.budget),0);
-  check(jit===count && tier2===(id.name==="tier1"?0:count) && repairs===0,
+  const usage=id.leafPath;
+  if (usage) check(!misses && !shortBudget && calls===windows.length+usage.continuations,
+    "Unexpected call or repair in mixed-tier leaf");
+  check(jit===count && tier2===(usage?usage.retired:id.name==="tier1"?0:count) && repairs===0,
     "Dispatcher did not use the prepared "+id.name+" throughout the selected window");
   return {mode:id.name,calls,jit,tier2,repairs,misses,shortBudget,inputs,outputs};
 }
@@ -408,7 +445,7 @@ export function compareCycles(rows,windows,{rounds,repeats,warmup}) {
 }
 
 export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode="exclusive",limit=128,rounds=12,repeats=32,warmup=16,
-  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,fixedLengths,pageProfile}={}) {
+  extra,costs,save,inspect,probe,compare,arrayWalks=false,frameCells=false,fixedLengths,pageProfile,leafProfile,leafSite,checkpoints=false}={}) {
   check(fixedLengths===undefined || (groups && Array.isArray(fixedLengths) && fixedLengths.length>0 &&
     fixedLengths.every(n=>Number.isSafeInteger(n) && n>=1 && n<=512)),"Expected fixed lengths on a call loop");
   check(!frameCells || (compare && pageLoop===undefined && !pageCall),"Compare x87 cells on a private path");
@@ -432,9 +469,12 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   const observed=pageProfile===undefined?undefined:recordedPageLoop(pageProfile,pageLoop);
   check(!observed || lengths.every(n=>n===observed.size),"Unexpected observed loop length");
   const entry=pageCall?.[0]??pageLoop;
+  check((leafProfile===undefined && leafSite===undefined) ||
+    (pageCall && valid(leafSite) && leafProfile && !costs && !inspect),"Expected a profiled page call");
+  const leaf=leafProfile && {site:leafSite,evidence:leafEvidence(leafProfile,entry,leafSite)};
   const build=(compiler,candidate=false)=>entry===undefined?
     prepare(compiler,part,wide,desc,mode,reference.maximum,groups,lengths,limit,fixedLengths,candidate?{frameCells}:undefined):
-    preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.slice(1),candidate && arrayWalks,observed);
+    preparePage(compiler,part,wide,desc,reference.maximum,entry,lengths,limit,pageCall?.slice(1),candidate && arrayWalks,observed,leaf);
   const plan=build(module);
   const {head,site,ranges,counts,variants,tier1,tier2,fixed,identical}=plan;
   const windows=snapshots(reference,part,ranges,!!pageCall);
@@ -478,10 +518,15 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
     }
   }
   const checked=[],slots=[];
+  let cuts=0;
   function verify(compiler,ids,label) {
     const results=ids.map(id=>audit(compiler,part,wide,desc,mode,id,windows));
     const name=row=>({...row,mode:label(row.mode)});
     checked.push(...results.map(name));
+    if (checkpoints) {
+      const runs=ids.map(id=>({name:label(id.name),cpu:bind(compiler,part,wide,id,desc,true,mode)}));
+      cuts=checkedCuts(reference,runs,windows);
+    }
     if (probe) {
       const run=(id,trace)=>bind(compiler,part,wide,id,desc,trace,mode);
       slots.push(...probe(ids,run,windows,results).map(name));
@@ -490,9 +535,10 @@ export function benchCycles(module,sample,{groups,pageLoop,pageCall,lengths,mode
   verify(module,variants,key=>key);
   if (other) verify(compare,other.variants,identify);
   return {mode,wide,candidate,costs:comparison?.stats,head:head.toString(16),site:site.toString(16),observed,
+    ...(leaf && {leaf:{...leaf.evidence,site:leafSite.toString(16)}}),
     ...(pageCall && {returnSites:pageCall.slice(1).map(pc=>pc.toString(16))}),counts,ranges,tier1,tier2,fixed,identical,
     instructions:ranges.reduce((n,r)=>n+r.end-r.entry,0),total:part.retired,
-    ...timing,gap,audit:checked,slots:probe?slots:undefined,
+    ...timing,gap,audit:checked,...(checkpoints && {cuts}),slots:probe?slots:undefined,
     inspection:inspect?.(context),
     native:additional.find(row=>row.native)?.native({rounds,warmup,repeats})};
 }
