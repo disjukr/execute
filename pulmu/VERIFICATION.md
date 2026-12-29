@@ -190,6 +190,12 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - [수집기](../lib/tests/pulmu-trace.ts)에서 `functionCommits`의 부재와 0회를 구분한다. [구간별 결과](../dev/pulmu-body-times.mjs)의 `functions`는 같은 스레드의 같은 본문에 속한 진입들이 공유하는 카운터를 한 번만 차분한다. 계수가 없던 과거 실행의 완료 수는 복원하지 않는다. `4f76eae7`과 `0ed1d2d7`의 구간 검사 21건, 워커 관련 검사 2건, `pnpm check`와 `pnpm exec tsc -p lib/tsconfig.json --noEmit`를 통과했다.
 - [두 게임 비교](PROGRESS.md#sweep-games-260)에서 완료 계수는 `jit.fpFunctions="count-retry"`와 상세 추적을 켠 별도 실행으로 확인한다. 시간 측정에서는 계수를 끄고 `installedLoops`에서 실제 헤더와 설치 시점·닫힌 블록 수·용량을 본다. 호출자의 인라인 경로와 피호출자부터 시작하는 다른 순환을 별도로 기록한다.
 
+### 삼각형 판정의 두 평면 분기
+
+- [호출 순환](compiler/optimize/float_cycle.mbt)에서 이미 디코딩한 내부 라벨과 호출별 반환 주소로 같은 역방향 간선을 닫는 대체 경로를 찾는다. 공통 접두부 뒤의 두 상태는 독립적이다. 고른 쪽의 조건과 예산이 모두 맞아야 쓰기를 커밋한다. 한쪽을 증명하지 못하면 컴파일할 때 주 경로만 남긴다.
+- [분기 검사](compiler/optimize/float_cycle_wbtest.mbt)는 두 방향의 서로 다른 명령 수, 복원한 32비트 주소와 별도 포인터, x87 스택이 남는 잘못된 경로를 검사한다. [실행 검사](../lib/tests/pulmu-replay.mjs)는 두 반환 모두에서 명령별 중단과 재개, 세대 변경, 예상과 다른 RET와 스택 별칭을 검사한다. [요청 분류](tier2/specialize/function-options.mjs)는 메인 실행기와 컴파일 워커에 공유한다.
+- 위 37블록 입력의 `--spine-functions`를 `--cycle-pass fork`로 바꾸고 첫 경로와 직접 비교하려면 `--cycle-baseline spine`을 추가한다. [녹화별 계수와 비교표](PROGRESS.md#triangle-fork-262)에서 58·79명령 47회와 117명령 이상의 나머지 25회를 구분했다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
