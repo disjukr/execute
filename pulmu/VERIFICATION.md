@@ -324,6 +324,10 @@ node dev/bench-pulmu-cycle.mjs --runtime "$RUNTIME" --page-loop 0xec4c50 --loop-
 - `feasible`은 [선택 경로](compiler/optimize/float_cycle.mbt) 안의 호출 직후에 실제로 계산한 PC가 알려진 후속 블록의 상수일 때 도달할 수 없는 분기를 버린다. 최대 20개 대안을 시도하고 한 경로 384명령, 후보 한 번의 분석에 2,048명령 방문 제한을 유지한다. 증명에 쓰인 조건과 동적 복귀 주소를 계속 검사한다.
 - [단위 검사](compiler/optimize/float_cycle_wbtest.mbt)와 [세 페이지 실행](../lib/tests/pulmu-replay.mjs)의 `weighted PE32`는 한 경로에서만 확정되는 분기, 같은 주소와 다른 가상 주소를 통한 물리 별칭, 1바이트·한 워드 겹침과 경계 직후 읽기, 변경한 RET, 매 명령 예산에서 참조 상태를 대조한다. [독립 재생과 조건별 완료 수](PROGRESS.md#bounds-feasible-288)를 함께 확인한다.
 
+### 중첩 호출과 실주행 시작점
+
+- [같은 컴파일러의 두 설정](PROGRESS.md#bounds-games-288)으로 A01 고정 입력 4쌍과 비교 전후 실행에서 속도·거리 161시점, 조향 뒤 화면, 메뉴 복귀와 종료를 확인했다. 추가 실행은 [카메라 기준](../dev/compare-trackmania.mjs)과도 일치했다. 헬테이커는 첫 퍼즐 뒤 두 키의 누름·해제, 다음 표시와 이동 확인을 분리했다. 중첩 호출의 실주행 이득은 확정하지 않았다.
+
 ### 비용 분해와 V8 진단
 
 - `--compare-runtime DIR`을 지정하면 두 빌드에서 내장 실행 모듈과 순환 범위가 같은지 확인하고 같은 스냅샷에서 양쪽 컴파일러의 단독·디스패처 결과를 교대 측정한다. `candidate`로 시작하는 행이 비교 빌드다. 두 조건 모두 실제로 선택한 티어에서 전 명령을 마쳐야 한다.
